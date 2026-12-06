@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, MethodInvocation, SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_guard.dart' as guard;
 
 String _body(String source, String name) {
@@ -20,21 +23,40 @@ void main() {
   final String manga = File(
     'lib/src/media/manga/reader/manga_fushi_page.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
+  // 进度写入 / 学习统计归页面拆出的两个对象（第 4 批拆漫画页 State）。
+  final String mangaProgress = File(
+    'lib/src/media/manga/reader/page/manga_progress_recorder.dart',
+  ).readAsStringSync().replaceAll('\r\n', '\n');
+  final String mangaStudy = File(
+    'lib/src/media/manga/reader/page/manga_study_session.dart',
+  ).readAsStringSync().replaceAll('\r\n', '\n');
   final String episode = File(
     'lib/src/pages/implementations/video_fushi/episode.part.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
   test('video persistence and study collection reject review before writing', () {
+    // 本页一切断点写入（本地 / 网页档 / 远端流）都经 _recordProgress 这一个出口，
+    // 回看拦截只在它开头判一次；远端的「记进度 + 上报」以它返回的戳为准，没写就不报。
+    expect(
+      _body(video, '_recordProgress'),
+      startsWith('{if(_sourceReviewActive)return'),
+      reason: 'review must return before any persistence side effect',
+    );
     for (final String method in <String>[
-      '_persistPosition',
-      '_persistRemotePosition',
+      '_recordLocalProgress',
+      '_recordAndReportRemoteProgress',
     ]) {
       expect(
         _body(video, method),
-        startsWith('{if(_sourceReviewActive)return;'),
-        reason: 'review must return before any persistence side effect',
+        contains('_recordProgress('),
+        reason: 'every playback write goes through the single gated exit',
       );
     }
+    expect(
+      _body(video, '_recordAndReportRemoteProgress'),
+      contains('if(nowMs==null)return;'),
+      reason: 'nothing recorded (review / gated) means nothing reported',
+    );
     expect(
       _body(video, '_ensureWatchTracker'),
       startsWith('{if(_sourceReviewActive||_discLearningBlocked)return;'),
@@ -59,7 +81,7 @@ void main() {
     'BUG-3490 remote review streams directly; every server report is gated',
     () {
       // 回看远端视频不再要求先下载：起播协商前不得有回看拦截。
-      final int load = video.indexOf('Future<void> _loadRemoteEpisode(');
+      final int load = video.indexOf('Future<void> _loadRemoteStream(');
       // 取流自 gap-remote-4（3bad0d66de）起与开播位置并行发：先用
       // `.remoteVideoStreamUrls(info.id, ...)` 拿 Future、后 await，锚点跟着改。
       final int request = video.indexOf('.remoteVideoStreamUrls(info.id', load);
@@ -82,10 +104,15 @@ void main() {
       for (final String gated in <String>[
         '_remoteReportGate.position(',
         '_remoteReportGate.start(',
-        '.paused(session, info.id, positionMs, paused: !playing)',
+        '.paused(session, playback.info.id, positionMs, paused: !playing)',
         '_remoteReportGate.stop(',
       ]) {
-        expect(video, contains(gated), reason: gated);
+        // 按去空白比：dart format 会把 `_remoteReportGate\n.start(` 折成链式两行。
+        expect(
+          guard.compactCode(video),
+          contains(guard.compactCode(gated)),
+          reason: gated,
+        );
       }
       expect(
         video,
@@ -101,18 +128,18 @@ void main() {
         contains('_startRemotePlaybackSession('),
       );
       final int start = video.indexOf('void _startRemotePlaybackSession(');
-      final int startSend = video.indexOf('_remoteReportGate.start(', start);
+      final int startSend = video.indexOf('_remoteReportGate', start);
       expect(
         video.substring(start, startSend),
-        contains('if (_lastReportedRemotePlaying != null) return;'),
+        contains('if (playback.lastReportedPlaying != null) return;'),
       );
       // 媒体库在线条目（粘贴链接 / YouTube / 在线视频源剧集）同样直接在线回看：
       // 不再提示先下载，回看中也不进网页播放器（站点播放器会记观看记录）。
       final int streamBook = video.indexOf('if (isStreamVideoBook(row))');
-      // 网页站分流（原生页网页档 / 内置网页播放器页）收在 web_source.part.dart 的
-      // `_openWebSource`，主壳里只剩这一处调用。
+      // 网页站分流（原生页网页档）收在 web_source.part.dart 的网页档控制器
+      // `_WebVideoPlaybackController.open`，主壳里只剩这一处调用。
       final int webpagePlayer = video.indexOf(
-        'await _openWebSource(row);',
+        'await web.open(row);',
         streamBook,
       );
       expect(streamBook, greaterThan(0));
@@ -122,10 +149,16 @@ void main() {
         streamBranch,
         isNot(contains('card_source_review_local_required')),
       );
+      // 分流判据按条目的本地路径（受管根解析后）判网页站，与格式无关；第 3 批起
+      // videoPath 是 StoredPath，判网页站前先换成本机文本。按去空白比，dart format
+      // 怎么折行都不影响。
       expect(
-        streamBranch,
+        guard.compactCode(streamBranch),
         contains(
-          'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer(row.videoPath))',
+          guard.compactCode(
+            'if (!_sourceReviewActive && shouldOpenInWebVideoPlayer('
+            'rootRegistry.localPathOrEmpty(row.videoPath),))',
+          ),
         ),
       );
     },
@@ -217,20 +250,51 @@ void main() {
   test(
     'manga review gates positions, chapter state and the reading ledger',
     () {
+      // 回看判据只经宿主一处给出，两个对象在各自入口拦。
+      expect(manga, contains('bool get progressSuspended => _review.active;'));
+      expect(manga, contains('suspended: () => _review.active,'));
       for (final String signature in <String>[
-        'void _noteVisiblePages() {',
-        'void _ensureStudyClock(FushiDatabase db) {',
-        'Future<void> _persistPosition(int page, double fraction) async {',
-        'Future<void> _saveCurrentChapterState({int? readAt}) async {',
+        'Future<void> persist(int page, double fraction) async {',
+        'Future<void> saveCurrentChapter() async {',
       ]) {
         expect(
-          manga,
-          contains('$signature\n    if (_sourceReviewActive) return;'),
+          mangaProgress,
+          contains('$signature\n    if (_host.progressSuspended'),
         );
       }
-      expect(manga, contains('entry.copyWith(currentChapterIndex: index)'));
-      expect(manga, contains('chapter.key == widget.sourceReview!.chapterId'));
-      expect(manga, contains('_readLedger.reset();'));
+      for (final String signature in <String>[
+        'bool arrive(int start, int end) {',
+        '    required PreferencesRepository prefs,\n  }) {',
+      ]) {
+        expect(
+          mangaStudy,
+          contains('$signature\n    if (_suspended()) return'),
+        );
+      }
+      // 换章归 MangaReaderNavigator（L4 第三轮 2/2）：回看态只在内存里换章，不写书架。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+        ).readAsStringSync(),
+        contains(
+          '_host.navHostSourceReviewActive\n'
+          '          ? entry.copyWith(currentChapterIndex: index)',
+        ),
+      );
+      // 卡片来源定位只在装载链里套用一次（MangaChapterLoader，第 5 批拆漫画页 State）。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+        ).readAsStringSync(),
+        contains('chapter.key == sourceReview!.chapterId'),
+      );
+      // 回看转正常阅读归 MangaSourceReviewController（第 6 批）：先清回看账本再起表。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_source_review_controller.dart',
+        ).readAsStringSync(),
+        contains('_study.resetLedger();'),
+      );
     },
   );
 
@@ -285,7 +349,7 @@ void main() {
           in <({String source, String method, String kind})>[
             (
               source: audio,
-              method: 'Future<void> _selectAudioTrack(',
+              method: 'Future<void> _persistAudioTrackChoice(',
               kind: 'audioTrack',
             ),
             (
@@ -298,34 +362,15 @@ void main() {
               method: 'Future<void> _setSecondaryDelayMs(',
               kind: 'secondaryDelay',
             ),
+            // 字幕选择的唯一写出口（H7 第二步：落点是后端给的 VideoSubtitleStore）。
             (
               source: video,
-              method: 'void _rememberRemoteSubtitleSource(',
+              method: 'Future<void> _savePrimarySubtitle(',
               kind: 'primarySubtitle',
             ),
             (
-              source: subtitle,
-              method: 'Future<bool> _selectSubtitleSource(',
-              kind: 'primarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _selectSubtitleOff(',
-              kind: 'primarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<bool> _selectSecondarySubtitleSource(',
-              kind: 'secondarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _selectSecondarySubtitleOff(',
-              kind: 'secondarySubtitle',
-            ),
-            (
-              source: subtitle,
-              method: 'Future<void> _clearRemoteSecondarySubtitle(',
+              source: video,
+              method: 'Future<void> _saveSecondarySubtitle(',
               kind: 'secondarySubtitle',
             ),
           ]) {
@@ -340,20 +385,57 @@ void main() {
           reason: site.method,
         );
       }
-      // 远端主字幕只经 _rememberRemoteSubtitleSource；直调 AppModel 的只剩清理。
+      // 各字幕例程只经上面两个出口写选择（_remember* 是它们的不等版）。
+      for (final (String method, String exit) in <(String, String)>[
+        ('Future<bool> _selectSubtitleSource(', '_savePrimarySubtitle('),
+        ('Future<void> _selectSubtitleOff(', '_savePrimarySubtitle('),
+        ('Future<bool> _applyRemoteSubtitle(', '_rememberPrimarySubtitle('),
+        ('Future<void> _clearRemoteSubtitle(', '_rememberPrimarySubtitle('),
+        (
+          'Future<bool> _selectSecondarySubtitleSource(',
+          '_saveSecondarySubtitle(',
+        ),
+        (
+          'Future<void> _selectSecondarySubtitleOff(',
+          '_saveSecondarySubtitle(',
+        ),
+        (
+          'Future<void> _clearRemoteSecondarySubtitle(',
+          '_rememberSecondarySubtitle(',
+        ),
+      ]) {
+        final int at = subtitle.indexOf(method);
+        expect(at, greaterThan(0), reason: method);
+        final String body = subtitle.substring(
+          at,
+          subtitle.indexOf('\n  }\n', at),
+        );
+        expect(body, contains(exit), reason: method);
+      }
+      // 绕过暂存出口直写存取策略的只剩清理（删档后清回无偏好，见下一条用例）。
+      // 按语法树数调用（注释里的同名文本不算）。
+      final DartSource reviewSources = DartSource.files(<String>[
+        'lib/src/pages/implementations/video_fushi_page.dart',
+        'lib/src/pages/implementations/video_fushi/audio_track.part.dart',
+        'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
+      ]);
       expect(
-        RegExp(
-          r'appModel\.setRemoteSubtitleSource\(',
-        ).allMatches(subtitle).length,
+        <MethodInvocation>[
+          for (final CompilationUnit unit in reviewSources.units)
+            for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+              if (const <String>{
+                    'savePrimary',
+                    'saveSecondary',
+                  }.contains(call.methodName.name) &&
+                  call.realTarget is SimpleIdentifier &&
+                  (call.realTarget! as SimpleIdentifier).name ==
+                      '_subtitleStore')
+                call,
+        ].length,
         1,
       );
-      expect(
-        RegExp(
-          r'\(\) async \{\n\s*final int nowMs = await _stampRemoteStringPref\(',
-        ).allMatches(all).length,
-        greaterThanOrEqualTo(3),
-        reason: 'remote secondary subtitle writes are deferred closures too',
-      );
+      expect(all, isNot(contains('setRemoteSubtitleSource(')));
+      expect(all, isNot(contains('stampSecondarySubtitle(')));
       expect(
         all,
         isNot(contains('unawaited(() async {\n      final int nowMs')),
@@ -380,9 +462,10 @@ void main() {
     );
     expect(
       body,
-      contains('unawaited(appModel.setRemoteSubtitleSource(uid, ep, null));'),
+      contains(
+        'await _subtitleStore.savePrimary(_progressKeyOf(session), null);',
+      ),
     );
-    expect(body, contains('await widget.repo.saveSubtitleSelection('));
   });
 
   test('BUG-3490 library online items mint fingerprint-less links', () {
@@ -392,7 +475,10 @@ void main() {
     final String router = File(
       'lib/src/anki/card_source_router.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    expect(mining, contains('_resolvedStreamInfo != null &&'));
+    // 本页按库行解析出来的远端（不是调用方交进来的）才是媒体库里的在线条目：判定在
+    // 后端上（VideoPlaybackBackend.streamsLibraryEntry，见
+    // test/media/video/backend/video_playback_backend_test.dart）。
+    expect(mining, contains('_backend.streamsLibraryEntry &&'));
     expect(
       mining,
       contains('CardSourceLink.isContentAddressedVideoUid(sourceUid)'),
@@ -412,6 +498,6 @@ void main() {
       contains('if (source != null && source.fingerprint != null) {'),
     );
     // 在线合集：链接 uid 已定位成员，链接里的 episodeIndex 不得盖掉它。
-    expect(video, contains('((_resolvedStreamStartIndex == null'));
+    expect(video, contains('((remote.launchStartIndex == null'));
   });
 }

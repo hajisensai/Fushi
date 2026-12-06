@@ -14,16 +14,18 @@ import '../helpers/source_guard.dart';
 ///
 /// 书架列书曾对每本各查一次阅读位置（`findByBookUid`，Drift 单连接串行，
 /// `Future.wait` 重叠不了 SQL），现在一次 `findAllByBookUid()` 取完；有声书健康度
-/// 同理走 `resolveAllHealth`。源码级守卫是这些私有方法的最强可落地层。
+/// 就在已读出的 `audiobooks` 行上（v183 `i2/state` 起偏好里不再有健康度覆盖），
+/// 不另查。源码级守卫是这些私有方法的最强可落地层。
 void main() {
   String read(String rel) => File(rel).readAsStringSync();
 
   group('metadata-only callers do not pull chaptersJson', () {
     const List<String> thinCallers = <String>[
       '../packages/fushi_engine/lib/epub/epub_importer.dart',
-      'lib/src/pdf/pdf_importer.dart',
+      '../packages/fushi_engine/lib/pdf/pdf_importer.dart',
       '../packages/fushi_engine/lib/media/manga/manga_importer.dart',
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/epub/book_content_restore.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
       '../packages/fushi_engine/lib/stats/stat_facts.dart',
       'lib/src/pages/implementations/reader_fushi_history_page.dart',
       'lib/src/pages/implementations/reader_history/books.part.dart',
@@ -37,13 +39,17 @@ void main() {
     // 613d85abc6 起按「标题 + 来源路径」认身份、去重不再枚举书库，强求它出现
     // getEpubBookMetas() 等于逼它为了过守卫把整表读回来。
     const Set<String> noLibraryEnumeration = <String>{
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
     };
     // 判重 / 目录归属的书库快照交给共用编排去取的调用方 → 必须出现的委托调用。
     // 漫画导入自 BUG-4840 起走 EpubImporter.placeUnderResolvedTitle（锁外定书名、
     // 锁内重取快照），快照由 epub_importer.dart 取，那一侧仍受本组的瘦投影约束。
     const Map<String, String> delegatesLibrarySnapshot = <String, String>{
       '../packages/fushi_engine/lib/media/manga/manga_importer.dart':
+          'EpubImporter.placeUnderResolvedTitle(',
+      // PDF 的跳过预检与落位判重自 UXtYShn4Yj 起都交给共用实现（预检在
+      // book_content_restore.dart，那一侧同样在本组受瘦投影约束）。
+      '../packages/fushi_engine/lib/pdf/pdf_importer.dart':
           'EpubImporter.placeUnderResolvedTitle(',
     };
     for (final String rel in thinCallers) {
@@ -125,24 +131,27 @@ void main() {
       );
     });
 
-    test('audiobook health is resolved in one prefix query', () {
+    test('audiobook health comes from the already-loaded rows', () {
       final String src = read(
         'lib/src/pages/implementations/reader_fushi_history_page.dart',
       );
       final int start = src.indexOf('_loadAllAudiobookInfo()');
       expect(start, greaterThan(0));
       final String body = src.substring(start, src.indexOf('\n  }\n', start));
-      expect(body.contains('resolveAllHealth('), isTrue);
       expect(
-        body.contains('resolveHealth(entry'),
-        isFalse,
-        reason: '每本一条 getPref 是 N+1',
+        body.contains('AudiobookHealth.fromAudiobook(entry.value)'),
+        isTrue,
+      );
+      expect(
+        RegExp(r'\bawait\b').allMatches(body).length,
+        1,
+        reason: '只有 buildBookKeyMap 一次查询；循环里再 await 就是 N+1',
       );
     });
 
     test('local source listing does not stat every file', () {
       final String src = read(
-        'lib/src/media/source_library/source_file_system.dart',
+        '../packages/fushi_engine/lib/media/library_scan/source_file_system.dart',
       );
       final int start = src.indexOf('class LocalSourceFileSystem');
       final int end = src.indexOf('listSiblingNames', start);

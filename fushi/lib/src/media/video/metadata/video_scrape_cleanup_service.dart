@@ -1,7 +1,6 @@
 /// 视频刮削记录、生成 sidecar 与兼容封面投影的全局清理边界。
 library;
 
-import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -13,6 +12,8 @@ import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindUiOfDbValue;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
@@ -271,9 +272,9 @@ class VideoScrapeCleanupService {
     final List<MediaCollectionRow> collections = await database
         .getAllMediaCollections();
     final List<MediaImageRow> mediaImages = await database.getAllMediaImages();
-    final Map<int, String> legacyScrapedMediaImagePaths = <int, String>{
+    final Map<int, StoredPath> legacyScrapedMediaImagePaths = <int, StoredPath>{
       for (final CollectionScrapeMetaRow meta in collectionMeta)
-        if (meta.backdropPath case final String path when path.isNotEmpty)
+        if (meta.backdropPath case final StoredPath path)
           meta.collectionId: path,
     };
     final List<MediaSourceRow> sources = await database.getAllMediaSources();
@@ -320,15 +321,16 @@ class VideoScrapeCleanupService {
 
     final Set<String> protectedCoverPathKeys = <String>{
       for (final VideoBookRow book in books)
-        if (book.coverPath case final String path
+        if (book.coverPath case final StoredPath path
             when _protectedCoverOrigins.contains(
               coverMeta[book.bookUid]?.origin,
             ))
-          _pathKey(path),
+          _storedPathKey(path),
       // sourceUrl=null 是表级契约中的手动附加图，即使存在陈旧 artifact ledger
       // 也不能按旧 SHA 删除其当前文件。
       for (final MediaImageRow image in mediaImages)
-        if (image.sourceUrl == null) _pathKey(image.path),
+        if (image.sourceUrl == null)
+          _pathKey(rootRegistry.localPathOrEmpty(image.path)),
     };
     final _ArtifactCleanupSummary artifactSummary =
         await _deleteGeneratedArtifacts(
@@ -350,18 +352,20 @@ class VideoScrapeCleanupService {
           protectedArtifactPathKeys: artifactSummary.protectedPathKeys,
         );
 
-    final Map<String, String> clearBookCoverPaths = <String, String>{
+    final Map<String, StoredPath> clearBookCoverPaths = <String, StoredPath>{
       for (final VideoBookRow book in books)
-        if (book.coverPath case final String path
-            when artifactSummary.clearedPathKeys.contains(_pathKey(path)) &&
-                !protectedCoverPathKeys.contains(_pathKey(path)))
+        if (book.coverPath case final StoredPath path
+            when artifactSummary.clearedPathKeys.contains(
+                  _storedPathKey(path),
+                ) &&
+                !protectedCoverPathKeys.contains(_storedPathKey(path)))
           book.bookUid: path,
       ...legacySummary.clearBookCoverPaths,
     };
-    final Map<int, String> clearCollectionCoverPaths = <int, String>{
+    final Map<int, StoredPath> clearCollectionCoverPaths = <int, StoredPath>{
       for (final MediaCollectionRow collection in collections)
-        if (collection.coverPath case final String path
-            when artifactSummary.clearedPathKeys.contains(_pathKey(path)))
+        if (collection.coverPath case final StoredPath path
+            when artifactSummary.clearedPathKeys.contains(_storedPathKey(path)))
           collection.id: path,
     };
     try {
@@ -416,14 +420,16 @@ class VideoScrapeCleanupService {
     final Set<String> protectedPathKeys = <String>{};
     final Set<int> protectedArtifactIds = <int>{};
     for (final VideoSidecarArtifactRow artifact in artifacts) {
-      final String target = p.normalize(p.absolute(artifact.path));
+      final String target = p.normalize(
+        p.absolute(rootRegistry.localPathOrEmpty(artifact.path)),
+      );
       final String pathKey = _pathKey(target);
       final int? sourceId = artifact.sourceId;
       final MediaSourceRow? source = sourceId == null
           ? null
           : sources[sourceId];
       if (source == null ||
-          source.mediaKind != 'video' ||
+          sourceKindUiOfDbValue(source.mediaKind)?.videoScrape != true ||
           source.transport != 'local' ||
           !_isSupportedArtifactPath(artifact.artifactKind, target) ||
           protectedMediaPathKeys.contains(pathKey) ||
@@ -626,22 +632,23 @@ class VideoScrapeCleanupService {
     };
     final Set<String> retainedReferenceKeys = <String>{
       for (final VideoBookRow book in books)
-        if (book.coverPath case final String path
+        if (book.coverPath case final StoredPath path
             when !_isLegacyCleanupOrigin(coverMeta[book.bookUid]?.origin))
-          _pathKey(path),
+          _storedPathKey(path),
       for (final MediaCollectionRow collection in collections)
-        if (collection.coverPath case final String path) _pathKey(path),
+        if (collection.coverPath case final StoredPath path)
+          _storedPathKey(path),
     };
     int deleted = 0;
     int protected = 0;
-    final Map<String, String> clearBookCoverPaths = <String, String>{};
+    final Map<String, StoredPath> clearBookCoverPaths = <String, StoredPath>{};
     final Set<String> clearAutoScrapedMetaUids = <String>{};
     final Set<String> clearCleanupPendingMetaUids = <String>{};
 
     for (final String bookUid in coverMeta.keys.toList(growable: false)) {
       CoverMeta meta = coverMeta[bookUid]!;
       final VideoBookRow? book = booksByUid[bookUid];
-      final String? path = book?.coverPath;
+      final String? path = rootRegistry.tryResolveNullable(book?.coverPath);
       if (path != null &&
           path.isNotEmpty &&
           (meta.origin == CoverOrigin.autoScraped ||
@@ -687,7 +694,7 @@ class VideoScrapeCleanupService {
       }
       final String pathKey = _pathKey(path);
       if (clearedArtifactPathKeys.contains(pathKey)) {
-        clearBookCoverPaths[bookUid] = path;
+        clearBookCoverPaths[bookUid] = book.coverPath!;
         _recordLegacyMetaClear(
           bookUid,
           meta.origin,
@@ -735,7 +742,7 @@ class VideoScrapeCleanupService {
         case _FileDisposition.missing:
           break;
       }
-      clearBookCoverPaths[bookUid] = path;
+      clearBookCoverPaths[bookUid] = book.coverPath!;
       _recordLegacyMetaClear(
         bookUid,
         (await coverMetaStore.get(bookUid))?.origin ?? meta.origin,
@@ -1143,21 +1150,16 @@ class VideoScrapeCleanupService {
   static Set<String> _mediaPathKeys(Iterable<VideoBookRow> books) {
     final Set<String> result = <String>{};
     for (final VideoBookRow book in books) {
-      if (!_isRemotePath(book.videoPath)) result.add(_pathKey(book.videoPath));
-      final String? playlistJson = book.playlistJson;
-      if (playlistJson == null || playlistJson.isEmpty) continue;
-      try {
-        final Object? decoded = jsonDecode(playlistJson);
-        if (decoded is! List<Object?>) continue;
-        for (final Object? value in decoded) {
-          if (value is! Map<String, Object?>) continue;
-          final Object? path = value['path'];
-          if (path is String && path.isNotEmpty && !_isRemotePath(path)) {
-            result.add(_pathKey(path));
-          }
+      if (!_isRemotePath(rootRegistry.localPathOrEmpty(book.videoPath))) {
+        result.add(_pathKey(rootRegistry.localPathOrEmpty(book.videoPath)));
+      }
+      for (final StoredPlaylistEntry entry
+          in book.playlistJson ?? const <StoredPlaylistEntry>[]) {
+        // 读不出 / 本机解析不了的那一集不在本机磁盘上，护不护都一样。
+        final String? path = rootRegistry.tryResolveElement(entry.path);
+        if (path != null && path.isNotEmpty && !_isRemotePath(path)) {
+          result.add(_pathKey(path));
         }
-      } on FormatException {
-        // 损坏 playlist 仍至少由 videoPath 护住；清理不因用户旧数据而中断。
       }
     }
     return result;
@@ -1169,6 +1171,10 @@ class VideoScrapeCleanupService {
     final Uri? uri = Uri.tryParse(value);
     return uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
   }
+
+  /// [_pathKey] 的库内形态版（解析成本机路径后同一口径）。
+  static String _storedPathKey(StoredPath value) =>
+      _pathKey(rootRegistry.localPathOrEmpty(value));
 
   static String _pathKey(String value) {
     final String normalized = p.normalize(p.absolute(value));
@@ -1211,7 +1217,7 @@ class _LegacyCoverCleanupSummary {
 
   final int deleted;
   final int protected;
-  final Map<String, String> clearBookCoverPaths;
+  final Map<String, StoredPath> clearBookCoverPaths;
   final Set<String> clearAutoScrapedMetaUids;
   final Set<String> clearCleanupPendingMetaUids;
 }

@@ -1,35 +1,48 @@
 import 'dart:ffi';
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_ffi_view/native_library.dart';
 
-DynamicLibrary _openNativeLib() {
-  // 宿主显式给了绝对路径（无头服务端按 bundle 布局 `bin/../lib/` 定位）就只认它：
-  // 找错库时宁可在这里抛出，也不悄悄退回裸名加载一份别处的旧库。
-  final String? override = FushidictsFfiBindings.libraryPathOverride;
-  if (override != null && override.isNotEmpty) {
-    return DynamicLibrary.open(override);
-  }
-  if (Platform.isAndroid) return DynamicLibrary.open('libfushidicts_ffi.so');
-  if (Platform.isWindows) return DynamicLibrary.open('fushidicts_ffi.dll');
-  if (Platform.isMacOS) return DynamicLibrary.open('libfushidicts_ffi.dylib');
-  if (Platform.isLinux) return _openLinuxBundled('libfushidicts_ffi.so');
-  if (Platform.isIOS) return DynamicLibrary.process();
-  throw UnsupportedError(
-    'fushidicts: unsupported platform ${Platform.operatingSystem}',
-  );
+export 'package:fushi_ffi_view/native_library.dart'
+    show NativeLibraryUnavailableError;
+
+/// 环境变量：显式指定 fushidicts 原生库的绝对路径（测试 / CI / 手工部署）。登记表
+/// `native/crates.json` 里 fushidicts 的 `env_prefix`（`FUSHI_DICTS`）加 `_LIB`：CI 的
+/// `.github/actions/host-test-libs` 用它把测试指向按登记表编出的那份库。
+const String kFushiDictsLibEnv = 'FUSHI_DICTS_LIB';
+
+/// fushidicts 原生库（C++ 模块）的 spec（登记表 `native/crates.json`；加载规则见
+/// [NativeLibraryLoader]）。硬依赖：加载失败抛 [NativeLibraryUnavailableError]。iOS 由 Xcode 工程
+/// 静态链进主二进制。
+const NativeLibrarySpec kFushiDictsSpec = NativeLibrarySpec(
+  name: 'fushidicts',
+  envVar: kFushiDictsLibEnv,
+  windows: 'fushidicts_ffi.dll',
+  macos: 'libfushidicts_ffi.dylib',
+  linux: 'libfushidicts_ffi.so',
+  android: 'libfushidicts_ffi.so',
+  check: _checkBindings,
+  buildHint:
+      'build it with native/fushidicts/build_*.{ps1,sh} (tool/native_libs.ps1 / tool/bootstrap.sh run them)',
+);
+
+/// 核心符号表能整份构造（C++ 模块没有 ABI 握手；缺符号抛 [ArgumentError]，加载器记成这个候选的失败
+/// 原因、统一转成 [NativeLibraryUnavailableError]）。
+String? _checkBindings(DynamicLibrary lib) {
+  FushidictsFfiBindings._of(lib);
+  return null;
 }
 
-/// Linux bundle 把随包 .so 装在 `<exe 目录>/lib/`。runner 的 RUNPATH
-/// (`$ORIGIN/lib`) 只作用于 exe 自己的直接依赖，**不**作用于 Dart VM（在
-/// libflutter_linux_gtk.so 里）发起的 `dlopen`，所以裸名加载找不到它——
-/// pdfium_dart 在 Linux 上同样按这个绝对路径加载。exe 旁没有（flutter test /
-/// 纯 Dart 宿主）时退回裸名，交给 LD_LIBRARY_PATH / 系统路径。
-DynamicLibrary _openLinuxBundled(String name) {
-  final String bundled =
-      '${File(Platform.resolvedExecutable).parent.path}/lib/$name';
-  if (File(bundled).existsSync()) return DynamicLibrary.open(bundled);
-  return DynamicLibrary.open(name);
+/// 打开 fushidicts 原生库：[FushidictsFfiBindings.libraryPathOverride] 点名了文件就只认它，否则按
+/// [NativeLibraryLoader] 的默认候选（本 isolate 缓存）。打不开一律抛 [NativeLibraryUnavailableError]：
+/// 下面几个「按需解析」的可选导出只把**这份库没有那个符号**当成 null（`providesSymbol` 探），库本身
+/// 加载不了不是「不支持」，不并进去。
+DynamicLibrary _openNativeLib() {
+  final String? override = FushidictsFfiBindings.libraryPathOverride;
+  return (override != null && override.isNotEmpty
+          ? NativeLibraryLoader.load(kFushiDictsSpec, libraryPath: override)
+          : NativeLibraryLoader.instance(kFushiDictsSpec))
+      .library;
 }
 
 // ── C struct mirrors ────────────────────────────────────────────────
@@ -313,15 +326,6 @@ typedef _QueryKanjiDart =
 
 typedef _FreeKanjiResultsDart = void Function(Pointer<FfiKanjiResults> r);
 
-typedef _LookupPopupJsonDart =
-    Pointer<Utf8> Function(
-      Pointer<Void> handle,
-      Pointer<Utf8> text,
-      int maxResults,
-      int scanLength,
-      int maxTerms,
-    );
-
 typedef _FreeStringDart = void Function(Pointer<Utf8> s);
 
 // [text] 是带长 UTF-8 缓冲（[textBytes] 字节，不靠结尾 NUL 定界）：Dart 字符串里
@@ -362,9 +366,16 @@ class FushidictsFfiBindings {
   /// 一旦创建就缓存，之后改它不会换库。
   static String? libraryPathOverride;
 
-  FushidictsFfiBindings() {
-    _lib = _openNativeLib();
+  /// 打开库并解析全部核心符号；库加载不了、或缺核心符号（库比绑定旧，加载时 [kFushiDictsSpec] 的
+  /// `check` 就判掉了）都抛 [NativeLibraryUnavailableError]。
+  FushidictsFfiBindings() : this._of(_openNativeLib());
 
+  FushidictsFfiBindings._of(DynamicLibrary lib) {
+    _lib = lib;
+    _bindSymbols();
+  }
+
+  void _bindSymbols() {
     import_ = _lib
         .lookupFunction<
           FfiImportResult Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>),
@@ -536,17 +547,6 @@ class FushidictsFfiBindings {
           Void Function(Pointer<FfiKanjiResults>),
           _FreeKanjiResultsDart
         >('fushidicts_free_kanji_results');
-    lookupPopupJson = _lib
-        .lookupFunction<
-          Pointer<Utf8> Function(
-            Pointer<Void>,
-            Pointer<Utf8>,
-            Int32,
-            Int32,
-            Int32,
-          ),
-          _LookupPopupJsonDart
-        >('fushidicts_lookup_popup_json');
     freeString = _lib
         .lookupFunction<Void Function(Pointer<Utf8>), _FreeStringDart>(
           'fushidicts_free_string',
@@ -563,6 +563,7 @@ class FushidictsFfiBindings {
       'fushidicts_match_length',
     );
   }
+
   late final DynamicLibrary _lib;
 
   late final _ImportDart import_;
@@ -612,7 +613,6 @@ class FushidictsFfiBindings {
   late final _FreeMediaDart freeMedia;
   late final _QueryKanjiDart queryKanji;
   late final _FreeKanjiResultsDart freeKanjiResults;
-  late final _LookupPopupJsonDart lookupPopupJson;
   late final _FreeStringDart freeString;
   late final _TokenizeDart tokenize;
   late final _FreeTokenizeResultDart freeTokenizeResult;
@@ -632,14 +632,11 @@ typedef EnsureRedirectFlagDart = int Function(Pointer<Utf8> dir);
 /// 大小一致的标记文件就直接读它返回；否则整本扫描（单本最多约 1 s）并写回标记。
 /// 返回 1 = 含纯重定向 glossary，0 = 不含，-1 = 读不了。不需要查询句柄。
 EnsureRedirectFlagDart? lookupEnsureRedirectFlag() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_EnsureRedirectFlagNative, EnsureRedirectFlagDart>(
-          'fushidicts_ensure_redirect_flag',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_ensure_redirect_flag')) return null;
+  return lib.lookupFunction<_EnsureRedirectFlagNative, EnsureRedirectFlagDart>(
+    'fushidicts_ensure_redirect_flag',
+  );
 }
 
 // ── 存量词典原地升级（按需解析） ───────────────────────────────────
@@ -659,14 +656,11 @@ typedef UpgradeDictionaryDart =
 /// 旧文件）/ 1 已升级 / 2 不适用（保持旧式、照常可用）/ -1 失败（词典原样可用）。
 /// 不需要查询句柄；大词典单本可达秒级，必须放后台 isolate。
 UpgradeDictionaryDart? lookupUpgradeDictionary() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_UpgradeDictionaryNative, UpgradeDictionaryDart>(
-          'fushidicts_upgrade_dictionary',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_upgrade_dictionary')) return null;
+  return lib.lookupFunction<_UpgradeDictionaryNative, UpgradeDictionaryDart>(
+    'fushidicts_upgrade_dictionary',
+  );
 }
 
 typedef _TidyDictionaryNative = Int32 Function(Pointer<Utf8> dictDir);
@@ -680,14 +674,11 @@ typedef TidyDictionaryDart = int Function(Pointer<Utf8> dictDir);
 /// 返回 3（待升级）；装不进新索引的返回 2；读不了返回 -1。宿主每次启动静默调用，有待
 /// 升级的先征得用户同意再调 [lookupUpgradeDictionary]。会碰磁盘，放后台 isolate。
 TidyDictionaryDart? lookupTidyDictionary() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_TidyDictionaryNative, TidyDictionaryDart>(
-          'fushidicts_tidy_dictionary',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_tidy_dictionary')) return null;
+  return lib.lookupFunction<_TidyDictionaryNative, TidyDictionaryDart>(
+    'fushidicts_tidy_dictionary',
+  );
 }
 
 // ── zstd 文件解压（按需解析） ───────────────────────────────────────
@@ -703,14 +694,11 @@ typedef ZstdDecompressFileDart =
 /// 的原生库若还是没有这个导出的旧版本，整套查词绑定会在构造时一起抛。单独解析
 /// 让缺符号只影响这一个功能（返回 null，调用方报「本平台不支持」）。
 ZstdDecompressFileDart? lookupZstdDecompressFile() {
-  try {
-    return _openNativeLib()
-        .lookupFunction<_ZstdDecompressFileNative, ZstdDecompressFileDart>(
-          'fushidicts_zstd_decompress_file',
-        );
-  } on ArgumentError {
-    return null;
-  }
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_zstd_decompress_file')) return null;
+  return lib.lookupFunction<_ZstdDecompressFileNative, ZstdDecompressFileDart>(
+    'fushidicts_zstd_decompress_file',
+  );
 }
 
 // ── 语料词元（「我库里的例句」，按需解析） ───────────────────────────────
@@ -740,17 +728,17 @@ typedef FreeBytesDart = void Function(Pointer<Uint8> p);
 /// [lookupZstdDecompressFile]：这是「我库里的例句」建索引的喂入路径，随包旧库缺这个导出
 /// 时只让建索引报不可用，不连累查词绑定）。线格式见 native/fushidicts/fushidicts_ffi.cpp。
 ({CorpusTermsDart corpusTerms, FreeBytesDart freeBytes})? lookupCorpusTerms() {
-  try {
-    final DynamicLibrary lib = _openNativeLib();
-    return (
-      corpusTerms: lib.lookupFunction<_CorpusTermsNative, CorpusTermsDart>(
-        'fushidicts_corpus_terms',
-      ),
-      freeBytes: lib.lookupFunction<_FreeBytesNative, FreeBytesDart>(
-        'fushidicts_free_bytes',
-      ),
-    );
-  } on ArgumentError {
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_corpus_terms') ||
+      !lib.providesSymbol('fushidicts_free_bytes')) {
     return null;
   }
+  return (
+    corpusTerms: lib.lookupFunction<_CorpusTermsNative, CorpusTermsDart>(
+      'fushidicts_corpus_terms',
+    ),
+    freeBytes: lib.lookupFunction<_FreeBytesNative, FreeBytesDart>(
+      'fushidicts_free_bytes',
+    ),
+  );
 }

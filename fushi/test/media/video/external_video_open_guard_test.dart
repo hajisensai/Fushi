@@ -10,9 +10,9 @@ import 'package:test/test.dart';
 ///
 /// `_openExternalVideo` runs on the global navigator from the widget tree, so a
 /// full behaviour test would need the whole app + a navigator + a real DB. The
-/// repository dedup half (findByVideoPath / isDuplicateVideoPath same-source
-/// semantics) is covered by a real behaviour test in
-/// test/media/video/video_book_repository_test.dart; here we pin the call-site
+/// dedup half (path identity of the single video intake) is covered by a real
+/// behaviour test in packages/fushi_engine/test/media/video/
+/// video_library_intake_test.dart; here we pin the call-site
 /// wiring at the source level so a future refactor can't silently drop one of
 /// the three fixes.
 void main() {
@@ -78,28 +78,29 @@ void main() {
             'so externally-opened videos are not coverless',
       );
       expect(
-        body.indexOf('await repo.findByVideoPath('),
+        body.indexOf('prepare: (String bookUid, VideoBookRow? existing)'),
         lessThan(body.indexOf('await extractVideoCover(')),
         reason:
-            'cover extraction is for newly-created rows only: the dedup '
-            'early-return must run before the extractor',
+            'cover extraction is for newly-created rows only: it lives in the '
+            'intake preparer, which VideoLibraryIntake calls only for rows it '
+            'is about to create',
       );
     });
 
-    test('② dedups by videoPath via the repository single source', () {
+    test('② dedups by videoPath via the single video intake', () {
       final String body = upsertBody();
       expect(
         body,
-        contains('await repo.findByVideoPath(videoPath)'),
+        contains('VideoLibraryIntake(repo.database).admitLocalFiles('),
         reason:
-            'must reuse the repository videoPath comparison (same source '
-            'as isDuplicateVideoPath) to reuse an already-imported bookUid '
-            'instead of inserting a second video/ext/<sha1> row',
+            'must go through the single video intake, whose path identity '
+            'reuses an already-imported row (any bookUid) instead of '
+            'inserting a second video/ext/<sha1> row',
       );
       expect(
-        body.indexOf('await repo.findByVideoPath('),
-        lessThan(body.indexOf('await repo.saveVideoBook(')),
-        reason: 'dedup must happen before inserting a new row',
+        body,
+        contains('identity: VideoPathIdentity('),
+        reason: 'the external entry is identified by its (normalized) path',
       );
     });
 

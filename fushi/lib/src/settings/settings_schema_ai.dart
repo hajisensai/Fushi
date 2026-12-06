@@ -202,13 +202,12 @@ SettingsDestination buildAiDestination() {
             id: 'ai.web_knowledge.custom',
             searchTitle: t.ai_web_knowledge_custom_title,
             cliList: buildWebKnowledgeCustomCliList(),
-            rowsBuilder: (SettingsContext c) => c.appModel.isPreferencesReady
-                ? buildAiWebKnowledgeCustomSiteRows(
-                    c.context,
-                    c.appModel.prefsRepo,
-                    c.refresh,
-                  )
-                : const <Widget>[],
+            rowsBuilder: (SettingsContext c) =>
+                buildAiWebKnowledgeCustomSiteRows(
+                  c.context,
+                  c.appModel.prefsRepo,
+                  c.refresh,
+                ),
           ),
         ],
       ),
@@ -536,7 +535,6 @@ SettingsDestination buildAiDestination() {
 /// 在渲染时按 id 回查本页 schema 的那一组，而不是在构造期捕获 item 列表——
 /// [buildAiDestination] 必须保持零参的纯字面量树（见其文档）。
 String? _aiSectionModifiedSummary(String sectionId, SettingsContext context) {
-  if (!context.appModel.isPreferencesReady) return null;
   final SettingsSection section = buildAiDestination().sections.firstWhere(
     (SettingsSection candidate) => candidate.id == sectionId,
   );

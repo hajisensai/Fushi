@@ -14,14 +14,7 @@ import 'package:material_ui/material_ui.dart';
 /// 唯一清单：下载页（`BrowsePage._buildTasks` 经 [nestDownloadTaskSources] 逐个
 /// 套上各来源段）与侧栏下载速览（`loadDownloadTaskSnapshot`）都按它枚举，两边都
 /// 是穷尽 switch——新加一个来源，两处不接上就编不过，速览不会再漏掉页面上有的任务。
-enum DownloadTaskSource {
-  transcribe,
-  legacy,
-  direct,
-  manga,
-  remote,
-  interconnect,
-}
+enum DownloadTaskSource { transcribe, direct, manga, remote, interconnect }
 
 /// 一个来源段：把本来源此刻的条目交给 [tasks]（下游）混进统一列表。
 typedef DownloadTaskSourceWrapper =

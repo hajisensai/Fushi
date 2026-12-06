@@ -17,6 +17,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 书架侧（EPUB + SRT 混合库）批量合集三档组合 / 解散 widget 测试。
 ///
@@ -97,7 +98,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -144,13 +145,15 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookClientLoader: () async => null,
+            ),
           ),
         ),
       ),

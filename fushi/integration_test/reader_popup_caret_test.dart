@@ -1,8 +1,8 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,14 +11,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'test_helpers.dart';
@@ -75,15 +75,13 @@ void main() {
       expect(appModel.isInitialised, isTrue);
 
       // ── Ensure a term dictionary with our known word exists ──────────
-      var probe = await appModel.searchDictionary(
-        searchTerm: knownWord,
-        searchWithWildcards: false,
+      var probe = await appModel.dictionaryLookup.lookup(
+        LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
       );
       if (probe.entries.isEmpty) {
         await _importTestDictionary(tester, appModel);
-        probe = await appModel.searchDictionary(
-          searchTerm: knownWord,
-          searchWithWildcards: false,
+        probe = await appModel.dictionaryLookup.lookup(
+          LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
         );
       }
       expect(
@@ -166,7 +164,7 @@ void main() {
       // Invoke the reader's onTextSelected handler directly with a word the
       // dictionary resolves (bypasses EPUB glyph hit-testing).
       await eval!(
-        "window.flutter_inappwebview.callHandler('onTextSelected',"
+        "window.fushiBridge.emit('onTextSelected',"
         "JSON.stringify({text:'$knownWord',sentence:'$knownWord これはテストです。',"
         'rect:null,normalizedOffset:null,normalizedLength:null,sentenceOffset:0,'
         'sentenceNormalizedOffset:null,sentenceNormalizedLength:null}))',
@@ -353,7 +351,7 @@ Future<void> _importTestDictionary(
   await zipFile.writeAsBytes(zipBytes, flush: true);
 
   final Completer<void> done = Completer<void>();
-  await appModel.importDictionary(
+  await appModel.dictionaryMaintenance.importDictionary(
     file: zipFile,
     progressNotifier: ValueNotifier<String>(''),
     onImportSuccess: () {

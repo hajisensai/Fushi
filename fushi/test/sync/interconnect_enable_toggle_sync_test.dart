@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/i18n/**
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -93,7 +95,7 @@ void main() {
         child: const MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
-              child: MediaSourcesView(mediaKind: 'book'),
+              child: MediaSourcesView(kind: SourceLibraryKind.book),
             ),
           ),
         ),

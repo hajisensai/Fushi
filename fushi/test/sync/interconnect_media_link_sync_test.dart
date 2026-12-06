@@ -21,7 +21,7 @@ void main() {
       bookKey: bookKey,
       title: bookKey,
       epubPath: '/tmp/$bookKey.epub',
-      extractDir: '/tmp/$bookKey',
+      extractDir: rootRegistry.toStored('/tmp/$bookKey'),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: 0,
@@ -37,8 +37,8 @@ void main() {
       GalgamesCompanion.insert(
         id: id,
         name: id,
-        exePath: 'Z:\\vn\\$id\\$id.exe',
-        workdir: 'Z:\\vn\\$id',
+        exePath: rootRegistry.toStored('Z:\\vn\\$id\\$id.exe'),
+        workdir: rootRegistry.toStored('Z:\\vn\\$id'),
         addedAt: 1700000000000,
       ),
     );
@@ -53,7 +53,7 @@ void main() {
     );
   }
 
-  /// 一轮 client ↔ host 同步（与 SyncOrchestrator._syncMediaLinksLive 同形）。
+  /// 一轮 client ↔ host 同步（与 清单内核 manifest_sync.part.dart 同形）。
   Future<void> syncPair(FushiDatabase client, FushiDatabase host) async {
     final MediaLinkManifest remote = await loadLocalMediaLinkManifest(host);
     await applyMediaLinkManifest(client, remote);

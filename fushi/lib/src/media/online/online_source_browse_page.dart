@@ -21,6 +21,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -36,56 +37,14 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-/// 一个浏览列表（「热门」「最新」或源声明的 listing）。
-@immutable
-class OnlineBrowseListing {
-  const OnlineBrowseListing({required this.id, required this.label});
+export 'package:fushi/src/media/online/host/online_source_session.dart';
 
-  final String id;
-  final String label;
-}
-
-/// 一次取页的查询：[listingId] 为 null = 搜索（用 [text]）。
-@immutable
-class OnlineBrowseQuery {
-  const OnlineBrowseQuery.listing(String this.listingId)
-    : text = '',
-      filtered = false;
-  const OnlineBrowseQuery.search(this.text)
-    : listingId = null,
-      filtered = false;
-  const OnlineBrowseQuery._({
-    required this.listingId,
-    required this.text,
-    required this.filtered,
-  });
-
-  final String? listingId;
-  final String text;
-
-  /// 用户是否动过筛选（LNReader 只在动过后才把筛选值带给插件）。
-  final bool filtered;
-
-  bool get isSearch => listingId == null;
-
-  OnlineBrowseQuery withFiltered() =>
-      OnlineBrowseQuery._(listingId: listingId, text: text, filtered: true);
-}
-
-/// 一页结果。
-typedef OnlineBrowsePageResult<T> = ({List<T> items, bool hasNextPage});
-
-/// 应用筛选后浏览页落到哪儿。
-enum OnlineBrowseFilterTarget {
-  /// 切到搜索（Mihon：筛选只作用在 search 上）。
-  search,
-
-  /// 回到第一个列表并清空搜索词（LNReader：筛选作用在热门上）。
-  firstListing,
-}
-
-/// 一个源在浏览页里的全部差异。
+/// 一个源在浏览页里的 **UI** 差异（架构重构 M3：取数在 [session]，这里只管标题 / 封面 /
+/// 筛选弹框 / 跳详情 / 验证入口）。
 abstract class OnlineSourceCatalog<T> {
+  /// 取数会话：浏览页、AI 操作目录、找片渠道共用同一个实现。
+  OnlineSourceSession<T> get session;
+
   /// 页面标题（源名）。
   String get title;
 
@@ -96,22 +55,24 @@ abstract class OnlineSourceCatalog<T> {
   String get keyPrefix;
 
   /// 进页准备：解析源上下文、拉筛选定义 / 列表清单。失败直接抛，页面显示错误。
-  Future<void> prepare();
+  Future<void> prepare() => session.prepare();
 
   /// 浏览列表，[prepare] 之后有效。空 = 只能搜索。
-  List<OnlineBrowseListing> get listings;
+  List<OnlineBrowseListing> get listings => session.listings;
 
   /// 有没有筛选可调（[prepare] 之后有效）。
-  bool get hasFilters;
+  bool get hasFilters => session.hasFilters;
 
-  /// 弹筛选框；返回 null = 取消。
+  /// 弹筛选框改 [session] 的筛选；返回 null = 取消，否则返回 [session] 的
+  /// [OnlineSourceSession.filterTarget]。
   Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context);
 
-  Future<OnlineBrowsePageResult<T>> fetch(OnlineBrowseQuery query, int page);
+  Future<OnlineBrowsePageResult<T>> fetch(OnlineBrowseQuery query, int page) =>
+      session.fetch(query, page);
 
   /// 条目的稳定身份（去重、控件 key）。
-  String keyOf(T item);
-  String titleOf(T item);
+  String keyOf(T item) => session.keyOf(item);
+  String titleOf(T item) => session.titleOf(item);
 
   /// 封面 widget：交给 [ShelfCoverFrame] 裁圆角并铺满，自己不要再裁圆角；
   /// 图片用 `BoxFit.cover` 填满。
@@ -149,13 +110,17 @@ abstract class OnlineSourceCatalog<T> {
   /// 切列表时清空搜索框。
   bool get clearQueryOnListingChange => false;
 
-  /// 源不报「还有下一页」时，按「这一页有新条目」推断。
+  /// 源报「还有下一页」时以它为准（且这一页真有新条目）；源不报（
+  /// [OnlineSourceSession.reportsHasNextPage] 为 false，如 LNReader 插件）时按「这一页
+  /// 有新条目」推断。
   bool resolveHasNextPage({
     required bool reported,
     required bool reset,
     required int received,
     required int added,
-  }) => reported && received > 0 && (reset || added > 0);
+  }) => session.reportsHasNextPage
+      ? reported && received > 0 && (reset || added > 0)
+      : added > 0;
 
   String get emptyText => t.mihon_source_no_results;
 

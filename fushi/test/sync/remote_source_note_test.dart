@@ -15,6 +15,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String sourceId = '00112233-4455-4677-8899-aabbccddeeff';
 final CardSourceLink sourceLink = CardSourceLink(
@@ -35,6 +36,7 @@ final String ownerIdentity = sourcePeerPairingIdentity(
     token: 'owner',
     fingerprintSha256: 'fp',
   ),
+  null,
 );
 
 class _Service
@@ -51,8 +53,9 @@ class _Service
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) async {
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
     prepared = payload;
     return <String, String>{'Sentence': payload.sentence};
   }
@@ -164,8 +167,9 @@ void main() {
           repo: repo,
           pinnedClientFactory: clientForPin,
         );
-        await first.readSourceNote(sourceId);
-        final String savedIdentity = first.sourcePeerIdentity(sourceId)!;
+        final String savedIdentity = (await first.readSourceNote(
+          sourceId,
+        ))!.peerIdentity!;
         expect(savedIdentity, ownerIdentity);
         await repo.setFushiClientUrls(<FushiClientUrl>[
           FushiClientUrl(
@@ -196,7 +200,6 @@ void main() {
           throwsStateError,
         );
         expect(requests, 1);
-        expect(restarted.sourcePeerIdentity(sourceId), isNull);
       },
     );
   }
@@ -267,7 +270,7 @@ void main() {
         'fushi_source_test_',
       );
       final _Service service = _Service();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: dir.path,
         port: 0,
         token: 'token',
@@ -401,6 +404,7 @@ void main() {
             sentence: '',
             sourceLink: sourceLink,
           ),
+          original: original,
         ),
         throwsStateError,
       );
@@ -411,6 +415,171 @@ void main() {
         ),
         throwsStateError,
       );
+      // 读在本机 / 复习里的句柄绝不经对端写，也不拿它去挑一台主机。
+      await expectLater(
+        client.patchSourceNote(
+          original: original.locatedAt(const LocalAnkiSourceNoteLocation()),
+          fields: <String, String>{'Sentence': 'new'},
+        ),
+        throwsStateError,
+      );
     },
   );
+
+  group('writes follow the handle location, never the per-source binding', () {
+    const FushiClientUrl hostA = FushiClientUrl(
+      url: 'http://host-a:8765',
+      token: 'a',
+    );
+    const FushiClientUrl hostB = FushiClientUrl(
+      url: 'http://host-b:8765',
+      token: 'b',
+    );
+    final ForwardedMinePayload payload = ForwardedMinePayload(
+      rawPayloadJson: '{}',
+      sentence: 'new sentence',
+      sourceLink: sourceLink,
+    );
+
+    /// 每台主机的请求路径；读 / prepare / patch 都应答成功，这样「按错的主机发出去」
+    /// 会真的成功返回，而不是因为别的原因抛错把断言变成空转。
+    ({FushiRemoteMiningClient client, Map<String, List<String>> seen})
+    clientOver(SyncRepository repo) {
+      final Map<String, List<String>> seen = <String, List<String>>{
+        'host-a': <String>[],
+        'host-b': <String>[],
+      };
+      final FushiRemoteMiningClient client = FushiRemoteMiningClient(
+        repo: repo,
+        httpClient: MockClient((http.Request request) async {
+          seen[request.url.host]!.add(request.url.path);
+          if (request.url.path.endsWith('/read')) {
+            return _json(<String, dynamic>{
+              'ok': true,
+              'note': encodeRemoteSourceNote(original),
+            });
+          }
+          if (request.url.path.endsWith('/prepare')) {
+            return _json(<String, dynamic>{
+              'ok': true,
+              'fields': <String, String>{'Sentence': 'prepared'},
+            });
+          }
+          return _json(<String, dynamic>{'ok': true});
+        }),
+      );
+      return (client: client, seen: seen);
+    }
+
+    Future<SyncRepository> pairedRepo() async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        DatabaseConnection(NativeDatabase.memory()),
+      );
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      await repo.setFushiClientUrls(const <FushiClientUrl>[hostA, hostB]);
+      return repo;
+    }
+
+    /// 客户端绑定时按配对账本认身份（[HostIdentity.of]），测试取同一份口径。
+    Future<String> pairingOf(SyncRepository repo, FushiClientUrl row) async =>
+        sourcePeerPairingIdentity(
+          row,
+          (await repo.getHostIdentityBook()).identityOf(row),
+        );
+
+    test(
+      'a locally read handle is rejected even when the source is bound',
+      () async {
+        final SyncRepository repo = await pairedRepo();
+        final (
+          :FushiRemoteMiningClient client,
+          :Map<String, List<String>> seen,
+        ) = clientOver(
+          repo,
+        );
+        await client.bindSourcePeer(
+          sourceId,
+          hostA.url,
+          pairingIdentity: await pairingOf(repo, hostA),
+        );
+        expect(await client.readSourceNote(sourceId), isNotNull);
+        expect(seen['host-a'], <String>['/api/anki/source/read']);
+
+        // 绑定已在：只要退回「按 sourceId 查绑定」，下面两次写就会发到 host-a 并成功。
+        final AnkiSourceNote local = original.locatedAt(
+          const LocalAnkiSourceNoteLocation(),
+        );
+        await expectLater(
+          client.prepareForwardedSourceNote(payload, original: local),
+          throwsStateError,
+        );
+        await expectLater(
+          client.patchSourceNote(
+            original: local,
+            fields: <String, String>{'Sentence': 'new'},
+          ),
+          throwsStateError,
+        );
+        expect(seen['host-a'], <String>['/api/anki/source/read']);
+        expect(seen['host-b'], isEmpty);
+      },
+    );
+
+    test(
+      'a handle read on host A writes to A while the source is bound to B',
+      () async {
+        final SyncRepository repo = await pairedRepo();
+        final (
+          client: FushiRemoteMiningClient first,
+          seen: Map<String, List<String>> firstSeen,
+        ) = clientOver(
+          repo,
+        );
+        await first.bindSourcePeer(
+          sourceId,
+          hostA.url,
+          pairingIdentity: await pairingOf(repo, hostA),
+        );
+        final AnkiSourceNote fromA = (await first.readSourceNote(sourceId))!;
+        expect(firstSeen['host-a'], <String>['/api/anki/source/read']);
+        // 同一 client 内一条出处的读绑定不可改投：改绑到 B 直接拒绝，后续读也只去 A。
+        await expectLater(
+          first.bindSourcePeer(
+            sourceId,
+            hostB.url,
+            pairingIdentity: await pairingOf(repo, hostB),
+          ),
+          throwsStateError,
+        );
+
+        // 句柄从 A 读出、而当前 client 对同一出处的绑定是 B（续了一份落在 B 的草稿）：
+        // prepare / patch 必须跟着句柄去 A，绑定表不参与选主机。
+        final (
+          client: FushiRemoteMiningClient boundToB,
+          seen: Map<String, List<String>> seen,
+        ) = clientOver(
+          repo,
+        );
+        await boundToB.bindSourcePeer(
+          sourceId,
+          hostB.url,
+          pairingIdentity: await pairingOf(repo, hostB),
+        );
+        expect(
+          await boundToB.prepareForwardedSourceNote(payload, original: fromA),
+          <String, String>{'Sentence': 'prepared'},
+        );
+        await boundToB.patchSourceNote(
+          original: fromA,
+          fields: <String, String>{'Sentence': 'new'},
+        );
+        expect(seen['host-a'], <String>[
+          '/api/anki/source/prepare',
+          '/api/anki/source/patch',
+        ]);
+        expect(seen['host-b'], isEmpty);
+      },
+    );
+  });
 }

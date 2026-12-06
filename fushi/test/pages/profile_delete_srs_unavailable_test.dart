@@ -15,7 +15,8 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_profile_cleanup.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsGenState, SrsStoreNotMigrated;
+import 'package:fushi_srs/fushi_srs.dart'
+    show FfiFsrsEngine, SrsGenState, SrsStoreNotMigrated;
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
@@ -55,6 +56,7 @@ void main() {
           },
           activeStore: () async => null,
           deviceId: () async => 'dev',
+          engine: FfiFsrsEngine.create,
           supportRoot: () async => support,
           backupRoot: () async => Directory('${support.path}/backups'),
         ),

@@ -19,9 +19,13 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
+import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -30,18 +34,23 @@ const String _videoUid = 'vid-live-race';
 
 /// 可以把 live 位置写入挂住的 host：[gate] 非 null 时每次 PUT 先等它，并计数
 /// 到达 host 的 PUT 与 GET。
-class _GatedHost extends LocalLibraryHostService {
-  _GatedHost({
-    required super.db,
-    required super.dictionaryResourceRoot,
-    required super.packages,
-    required super.refreshDictionaryCache,
-    required super.runExclusive,
-  });
+class _GatedHost extends DelegatingLibraryHostService {
+  _GatedHost(LocalLibraryHostService super.inner) : _local = inner;
+
+  final LocalLibraryHostService _local;
 
   Completer<void>? gate;
   int puts = 0;
   int gets = 0;
+
+  /// 交给 server 的模块表：库服务与 live 位置写入模块换成带计数 / 闸门的这两层，其余模块原样。
+  late final LibraryHostModules modules = replaceLibraryModules(
+    _local.modules,
+    library: this,
+    livePositionWrite: HostProvided<LivePositionWriteHost>(
+      _GatedLiveWrites(this, _local.livePositions),
+    ),
+  );
 
   @override
   Future<({int positionMs, int updatedAtMs})> getVideoPosition(
@@ -51,6 +60,12 @@ class _GatedHost extends LocalLibraryHostService {
     gets++;
     return super.getVideoPosition(id, episodeIndex: episodeIndex);
   }
+}
+
+class _GatedLiveWrites extends DelegatingLivePositionWriteHost {
+  _GatedLiveWrites(this._owner, super.inner);
+
+  final _GatedHost _owner;
 
   @override
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
@@ -60,8 +75,8 @@ class _GatedHost extends LocalLibraryHostService {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
   }) async {
-    puts++;
-    final Completer<void>? g = gate;
+    _owner.puts++;
+    final Completer<void>? g = _owner.gate;
     if (g != null) await g.future;
     return super.putVideoPositionChecked(
       id,
@@ -100,11 +115,12 @@ void main() {
     work = await Directory.systemTemp.createTemp('live_race_');
     hostDb = _memDb();
     host = _GatedHost(
-      db: hostDb,
-      dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
-      refreshDictionaryCache: () async {},
-      runExclusive: (Future<void> Function() body) => body(),
+      partialLibraryHost(
+        database: () => hostDb,
+        dictionaryResourceRoot: Directory(work.path),
+        refreshDictionaryCache: () async {},
+        runExclusive: (Future<void> Function() body) => body(),
+      ),
     );
     final File videoFile = File(p.join(work.path, 'race.mp4'))
       ..writeAsBytesSync(<int>[0, 1, 2, 3]);
@@ -112,15 +128,15 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _videoUid,
         title: 'race',
-        videoPath: videoFile.path,
+        videoPath: rootRegistry.toStored(videoFile.path),
       ),
     );
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
       allowLan: false,
-      libraryService: host,
+      libraryModules: host.modules,
     );
     await server.start();
     clientDb = _memDb();
@@ -128,7 +144,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );
@@ -154,14 +170,8 @@ void main() {
       );
 
   Future<void> setLocal(int pos, int at) async {
-    await clientDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_videoUid),
-      pos,
-    );
-    await clientDb.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey(_videoUid),
-      at,
-    );
+    await setTestVideoPositionMs(clientDb, _videoUid, pos);
+    await setTestVideoPositionAt(clientDb, _videoUid, at);
   }
 
   Future<int> hostPos() async =>
@@ -174,10 +184,10 @@ void main() {
     await sync.recordBaseline(_videoUid, 10000);
     await setLocal(20000, now - 5000);
     // 判定时读到的 host（旧快照）。
-    final PlaybackPosition staleRemote = await sync.remotePosition(_videoUid);
+    final PlaybackPosition staleRemote = await sync.remoteValue(_videoUid);
 
     expect(
-      await sync.reportLive(_videoUid, _pos(30000, now)),
+      (await sync.reportLive(_videoUid, _pos(30000, now))).result,
       LiveReportResult.confirmed,
     );
     expect(await hostPos(), 30000);
@@ -187,7 +197,7 @@ void main() {
           _videoUid,
           local: _pos(20000, now - 5000),
           remote: staleRemote,
-          expectedRemotePositions: <int>[staleRemote.positionMs],
+          expected: <int>[staleRemote.positionMs],
         );
 
     expect(pushed.status, LivePushStatus.superseded);
@@ -207,28 +217,20 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
     // 先让 client 学到 host 能力（新 host 直接 PUT，不先 GET），PUT 计数只看写。
-    await sync.remotePosition(_videoUid);
+    await sync.remoteValue(_videoUid);
     host
       ..puts = 0
       ..gate = Completer<void>();
 
     final SyncRunReport report = SyncRunReport();
-    final Future<void> sweep = orch.syncVideoProgressLiveForTest(
-      report,
-      backend,
-    );
-    final Future<LiveReportResult> live = sync.reportLive(
-      _videoUid,
-      _pos(25000, now),
-    );
+    final Future<void> sweep = orch.runKinds(report, const <SyncKindId>{
+      SyncKindId.videoProgress,
+    });
+    final Future<({LiveReportResult result, int? baseline})> live = sync
+        .reportLive(_videoUid, _pos(25000, now));
     await _until(() => host.puts >= 1);
     // 给第二个写者足够时间：没有条目锁时它此刻已经到达 host。
     await Future<void>.delayed(const Duration(milliseconds: 400));
@@ -246,7 +248,7 @@ void main() {
     await host.putVideoPosition(_videoUid, 10000, now - 10000);
     final InterconnectPlaybackPositionSync sync = videoSync();
     await sync.recordBaseline(_videoUid, 10000);
-    await sync.remotePosition(_videoUid);
+    await sync.remoteValue(_videoUid);
     host
       ..puts = 0
       ..gate = Completer<void>();

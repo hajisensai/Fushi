@@ -32,7 +32,7 @@ void main() {
         bookKey: 'BookA',
         title: 'BookA',
         epubPath: '/tmp/a.epub',
-        extractDir: '/tmp/a',
+        extractDir: rootRegistry.toStored('/tmp/a'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -47,7 +47,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/v1',
         title: 'V1',
-        videoPath: '/tmp/v1.mp4',
+        videoPath: rootRegistry.toStored('/tmp/v1.mp4'),
       ),
     );
     // keepLocalOnly（默认）不写传播墓碑。
@@ -58,7 +58,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/v1',
         title: 'V1',
-        videoPath: '/tmp/v1.mp4',
+        videoPath: rootRegistry.toStored('/tmp/v1.mp4'),
       ),
     );
     await repo.deleteVideoBook('video/v1', scope: DeleteScope.syncEverywhere);
@@ -68,7 +68,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/v1',
         title: 'V1',
-        videoPath: '/tmp/v1.mp4',
+        videoPath: rootRegistry.toStored('/tmp/v1.mp4'),
       ),
     );
     expect(await db.getSyncDeletionTombstonesOfType('video'), isEmpty);

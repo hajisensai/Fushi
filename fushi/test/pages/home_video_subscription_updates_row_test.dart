@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -19,7 +20,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// 视频首页「已更新未看」行（订阅的番剧「更新了就看，跟收菜一样」）的行为门：
 ///
@@ -32,6 +36,8 @@ import '../helpers/test_platform_services.dart';
 /// 2026-10-28 起首屏主卡是满宽 [FushiContinueHero]，原横排版主卡右侧的「已更新
 /// 未看」面板撤掉：宽窄屏都是一条横滚行，两种宽度各测一遍「出现」。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -129,13 +135,19 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('video/ep$ep'),
           title: Value<String>('Ep$ep'),
-          videoPath: Value<String>('/abs/ep$ep.mp4'),
-          importedAt: Value<int?>(nowMs - (4 - ep) * 1000),
-          lastPlayedAt: Value<int?>(watched ? nowMs - (4 - ep) * 500 : null),
-          completedAt: Value<DateTime?>(
-            watched ? DateTime.fromMillisecondsSinceEpoch(nowMs) : null,
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/abs/ep$ep.mp4'),
           ),
+          importedAt: Value<int?>(nowMs - (4 - ep) * 1000),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        'video/ep$ep',
+        playedAt: watched ? nowMs - (4 - ep) * 500 : null,
+        completedAt: watched
+            ? DateTime.fromMillisecondsSinceEpoch(nowMs)
+            : null,
       );
       await db.addToCollection(cid, MediaKind.video, 'video/ep$ep');
     }

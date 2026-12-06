@@ -12,10 +12,9 @@ VideoBookRow _row({required String videoPath, String? streamSpecJson}) =>
     VideoBookRow(
       bookUid: 'video/stream/abc',
       title: 'stream',
-      videoPath: videoPath,
+      videoPath: rootRegistry.toStored(videoPath),
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
       streamSpecJson: streamSpecJson,
     );
 
@@ -124,10 +123,11 @@ void main() {
     VideoBookRow ytRow() => VideoBookRow(
       bookUid: 'video/stream/yt:dQw4w9WgXcQ',
       title: 'yt',
-      videoPath: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      videoPath: rootRegistry.toStored(
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      ),
       lastPositionMs: 0,
       currentEpisode: 0,
-      delayMs: 0,
       streamSpecJson: null,
     );
 

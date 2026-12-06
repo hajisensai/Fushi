@@ -5,7 +5,7 @@
 /// the same size, so the byte-balanced shards ended up 33–42 minutes apart
 /// (CI 2026-10-20). `suite_timings.json` holds the measured milliseconds of every
 /// suite from the CI event logs (`unit-test-events-*` artifacts) and is refreshed
-/// with `dart run tool/update_suite_timings.dart <flutter_test.jsonl>...`.
+/// with `dart tool/update_suite_timings.dart <flutter_test.jsonl>...`.
 ///
 /// The file is checked in rather than fetched at CI time on purpose: every shard
 /// must compute the identical partition, and a download could see a different

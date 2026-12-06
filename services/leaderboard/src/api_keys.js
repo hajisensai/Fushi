@@ -5,6 +5,7 @@
 // 两种密钥互不通用：拍板台密钥碰不到反馈，反馈密钥碰不到拍板台。
 
 import { HttpError, b64urlEncode, hex, randomId, sha256 } from './util.js';
+import { bearerToken } from './credentials.js';
 
 /**
  * @typedef {object} KeyKind
@@ -90,11 +91,11 @@ export async function revokeApiKey(env, kind, account, keyId, now) {
  * @returns {Promise<{id: string, nickname: string, role: string, key_id: string}>}
  */
 export async function apiKeyAccount(env, kind, request, now) {
-  const m = /^Bearer\s+(\S+)$/.exec(request.headers.get('Authorization') || '');
-  if (!m || !kind.re.test(m[1])) throw new HttpError(401, kind.missingCode);
+  const token = bearerToken(request);
+  if (!kind.re.test(token)) throw new HttpError(401, kind.missingCode);
   const row = await env.DB.prepare(`SELECT k.id AS key_id, k.last_used_at AS key_used_at, a.id, a.nickname, a.role
     FROM ${kind.table} k JOIN accounts a ON a.id = k.account_id
-    WHERE k.token_hash = ?1 AND k.revoked_at IS NULL`).bind(await apiKeyHash(m[1])).first();
+    WHERE k.token_hash = ?1 AND k.revoked_at IS NULL`).bind(await apiKeyHash(token)).first();
   if (!row || !kind.roleOk(row.role)) throw new HttpError(401, kind.badCode);
   if (!row.key_used_at || now - row.key_used_at >= API_KEY_LIMITS.touchEveryMs) {
     await env.DB.prepare(`UPDATE ${kind.table} SET last_used_at = ?2 WHERE id = ?1`).bind(row.key_id, now).run();

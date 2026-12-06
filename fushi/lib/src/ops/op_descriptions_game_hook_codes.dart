@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_game_hook_code_routes.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
@@ -14,16 +13,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - 导出写用户磁盘（`overwrite` 覆盖已有文件），irreversible。
 List<OpDescription> describeGameHookCodeOps(OpDescribeKit kit) {
   final GameHookCodeCtlDeps deps = gameHookCodeCtlDeps(kit.context);
-  final OpAvailability Function() available = kit
-      .all(<OpAvailability Function()>[
-        () => deps.available()
-            ? const OpAvailability.available()
-            : const OpAvailability.unavailable(
-                'platform_unsupported',
-                'Galgame Hook 只支持 Windows',
-              ),
-        kit.whenModule(ModuleId.games),
-      ]);
   return <OpDescription>[
     OpDescription(
       id: 'game.hook-codes.list',
@@ -32,7 +21,6 @@ List<OpDescription> describeGameHookCodeOps(OpDescribeKit kit) {
       summary:
           'Saved LunaHook hook codes (per game exe / module SHA-256, codepage, '
           'label) used to pick the text thread automatically.',
-      availability: available,
     ),
     OpDescription(
       id: 'game.hook-codes.export',
@@ -43,7 +31,6 @@ List<OpDescription> describeGameHookCodeOps(OpDescribeKit kit) {
           'on the text hook page). An existing file is only replaced with '
           'overwrite.',
       risk: OpRisk.irreversible,
-      availability: available,
       params: const <OpParam>[
         OpParam.string(
           'path',
@@ -64,7 +51,6 @@ List<OpDescription> describeGameHookCodeOps(OpDescribeKit kit) {
           'Replace the saved hook codes with a .tsv file (like "Import hook '
           'codes"; not merged). Undo restores the previous list.',
       risk: OpRisk.write,
-      availability: available,
       params: const <OpParam>[
         OpParam.string(
           'path',

@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/**
+
 /// 远端视频「导入 / 重定时的字幕自动上传 host 并设为默认」+「远端视频也能对轴 /
 /// 重定时」守卫。
 ///
@@ -23,6 +25,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -30,10 +33,11 @@ import 'package:fushi/src/sync/remote_disc_share.dart'
     show RemoteDiscTitleAudioUnsupported;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 const String _srtOriginal =
     '1\n'
@@ -55,10 +59,9 @@ FushiDatabase _memDb() =>
 LocalLibraryHostService _hostService({
   required FushiDatabase db,
   required Directory work,
-}) => LocalLibraryHostService(
-  db: db,
+}) => partialLibraryHost(
+  database: () => db,
   dictionaryResourceRoot: work,
-  packages: SyncAssetPackageService(db: db),
   refreshDictionaryCache: () async {},
   runExclusive: (Future<void> Function() body) => body(),
   videoSubtitleExplicitLanguage: () => 'ja',
@@ -73,7 +76,7 @@ Future<InterconnectSyncBackend> _clientBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -89,7 +92,7 @@ Future<File> _seedVideo(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/movie',
       title: 'Movie',
-      videoPath: vid.path,
+      videoPath: rootRegistry.toStored(vid.path),
     ),
   );
   return vid;
@@ -105,11 +108,11 @@ Future<(File, File)> _seedPlaylist(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/show',
       title: 'Show',
-      videoPath: ep1.path,
-      playlistJson: Value<String?>(
-        jsonEncode(<Map<String, String>>[
-          <String, String>{'title': 'EP1', 'path': ep1.path},
-          <String, String>{'title': 'EP2', 'path': ep2.path},
+      videoPath: rootRegistry.toStored(ep1.path),
+      playlistJson: Value<List<StoredPlaylistEntry>?>(
+        storedPlaylist(<({String title, String path})>[
+          (title: 'EP1', path: ep1.path),
+          (title: 'EP2', path: ep2.path),
         ]),
       ),
     ),
@@ -183,7 +186,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
 
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/movie',
         format: '.ass',
@@ -209,7 +212,7 @@ void main() {
         landed.path,
       );
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
-      expect(row.subtitleSource, landed.path);
+      expect(localSubtitleSourceText(row.subtitleSource), landed.path);
       expect(row.subtitleFormat, 'ass');
     });
 
@@ -227,7 +230,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
 
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/movie',
         format: 'srt',
@@ -259,7 +262,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
 
-      final String placed = await svc.importDefaultVideoSubtitle(
+      final String placed = await svc.videos.importDefaultVideoSubtitle(
         upload,
         id: 'video/show',
         format: 'srt',
@@ -278,8 +281,12 @@ void main() {
         ep2Ja.path,
       );
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/show'))!;
-      expect(row.videoPath, ep1.path);
-      expect(row.subtitleSource, isNull, reason: '行上的字幕源属于第 0 集');
+      expect(rootRegistry.resolveNullable(row.videoPath), ep1.path);
+      expect(
+        localSubtitleSourceText(row.subtitleSource),
+        isNull,
+        reason: '行上的字幕源属于第 0 集',
+      );
       expect(await db.getCuesForBook('video/show'), isEmpty);
       expect(ep2.existsSync(), isTrue);
 
@@ -287,7 +294,7 @@ void main() {
       final File again = File(p.join(work.path, 'upload2.tmp'))
         ..writeAsStringSync(_srtUploaded);
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           again,
           id: 'video/show',
           format: 'srt',
@@ -308,7 +315,7 @@ void main() {
       for (int i = 0; i < 2; i++) {
         final File upload = File(p.join(work.path, 'upload$i.tmp'))
           ..writeAsStringSync('$_srtUploaded\n$i\n');
-        await svc.importDefaultVideoSubtitle(
+        await svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/movie',
           format: 'srt',
@@ -336,7 +343,7 @@ void main() {
         ..writeAsStringSync(_srtUploaded);
       final LocalLibraryHostService svc = _hostService(db: db, work: work);
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/nope',
           format: 'srt',
@@ -344,7 +351,7 @@ void main() {
         throwsStateError,
       );
       expect(
-        () => svc.importDefaultVideoSubtitle(
+        () => svc.videos.importDefaultVideoSubtitle(
           upload,
           id: 'video/movie',
           format: 'exe',
@@ -368,7 +375,7 @@ void main() {
       vidDir = Directory(p.join(work.path, 'vids'))
         ..createSync(recursive: true);
       await _seedVideo(hostDb, vidDir);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,
@@ -448,7 +455,7 @@ void main() {
       final VideoBookRow row = (await hostDb.getVideoBookByBookUid(
         'video/movie',
       ))!;
-      expect(row.subtitleSource, oldJa.path);
+      expect(localSubtitleSourceText(row.subtitleSource), oldJa.path);
     });
 
     test('client 没有学习语言标记（后缀只有 .srt）：host 照样认出格式并设为默认', () async {
@@ -485,7 +492,7 @@ void main() {
           'video/show',
           sub,
           suffix: '.ja.srt',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
         ),
         RemoteSubtitleDefaultUpload.applied,
       );
@@ -678,7 +685,11 @@ void main() {
 
         expect(subtitlePuts, 0, reason: '老 host 会按 .ja.srt 覆盖旧字幕，一个 PUT 都不能发');
         expect(hostJa.readAsBytesSync(), before);
-        expect(capabilityProbes, 1, reason: '同一 host 基址的能力位只探一次（缓存）');
+        expect(
+          capabilityProbes,
+          2,
+          reason: '能力表不设有效期：每次都问 host（host 带 ETag 时走 304 重验）',
+        );
       });
     }
 
@@ -698,7 +709,7 @@ void main() {
           'video/movie',
           sub,
           suffix: '.ja.srt',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
         ),
         RemoteSubtitleDefaultUpload.hostUnsupported,
       );
@@ -1080,7 +1091,7 @@ void main() {
         'Future<void> _uploadRemoteSubtitleToHost(',
       );
       const String gate =
-          'if (!appModel.videoSubtitleAutoUploadToHost) return;';
+          'if (!appModel.prefsRepo.videoSubtitleAutoUploadToHost) return;';
       final int gateAt = upload.indexOf(gate);
       expect(gateAt, isNonNegative, reason: '「导入的字幕自动上传到服务端」关掉时必须直接返回');
       expect(gateAt, lessThan(upload.indexOf('_remoteHostVideoTarget()')));
@@ -1106,7 +1117,10 @@ void main() {
     });
 
     test('对轴 / 重定时入口不再只认本地视频文件', () {
-      expect(part, isNot(contains('!_isRemote && _currentVideoPath != null')));
+      expect(
+        part,
+        isNot(contains('_backend.remote == null && _currentVideoPath != null')),
+      );
       // 自动对轴只看前几分钟，走对轴音源：整集音源优先，媒体服务器流再退到
       // 只裁前 N 分钟（BUG-3290 批次）；ASR 转录要整集，仍只认整集音源。
       expect(
