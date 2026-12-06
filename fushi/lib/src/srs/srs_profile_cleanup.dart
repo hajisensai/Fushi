@@ -50,7 +50,6 @@ import 'package:fushi/src/srs/srs_generation_kind.dart'
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// [SrsProfileCleanup] 的依赖（测试注入）。
 class SrsProfileCleanupDeps {
