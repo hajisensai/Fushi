@@ -64,7 +64,8 @@ void main() {
       () => identityOf(
         const QbConnectionConfig(backend: QbConnectionConfig.backendFushiHost),
       ),
-      throwsArgumentError,
+      // 还没选下载设备是用户配置的运行期状态，不是调用方违约：领域异常，不是 ArgumentError。
+      throwsA(isA<VideoDownloadBackendUnavailable>()),
     );
   });
 }

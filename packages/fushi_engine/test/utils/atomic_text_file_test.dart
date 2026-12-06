@@ -1,3 +1,4 @@
+// tests-for-changes: packages/fushi_engine/lib/ocr/**
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -220,12 +221,29 @@ void main() {
     // 临时文件名只能来自 temporaryFileForAtomicWrite（BUG-4801）。
     expect(helper, isNot(contains(r"${target.path}.tmp'")));
 
-    final String folderJob = File(
-      'lib/ocr/manga_ocr_folder_job.dart',
-    ).readAsStringSync();
-    expect(folderJob, contains('writeTextFileAtomically('));
-    expect(folderJob, isNot(contains('.rename(')));
-    expect(folderJob, isNot(contains("'.tmp'")));
-    expect(folderJob, isNot(contains(r".path}.tmp'")));
+    // 漫画 OCR 落盘的文本（逐页缓存、整卷中间产物、大模型裁图缓存、模型指纹记忆化）都经
+    // helper 写：这几个写者点名必须调用它。
+    for (final String writer in <String>[
+      'lib/ocr/manga_ocr_page_cache_store.dart',
+      'lib/ocr/manga_ocr_volume_runner.dart',
+      'lib/ocr/manga_ai_ocr_refiner.dart',
+      'lib/ocr/manga_ocr_model_fingerprint.dart',
+    ]) {
+      expect(
+        File(writer).readAsStringSync(),
+        contains('writeTextFileAtomically('),
+        reason: writer,
+      );
+    }
+    // 整个 OCR 目录里不许再手写临时文件名（`<目标>.tmp` 之类）：固定名会让并发写者互相
+    // 截断（BUG-4801），手写的 rename 也绕过 Windows 上的替换互斥与 POSIX 语义（BUG-5651）。
+    for (final File f in Directory(
+      'lib/ocr',
+    ).listSync(recursive: true).whereType<File>()) {
+      if (!f.path.endsWith('.dart')) continue;
+      final String source = f.readAsStringSync();
+      expect(source, isNot(contains(".tmp'")), reason: f.path);
+      expect(source, isNot(contains('.tmp"')), reason: f.path);
+    }
   });
 }

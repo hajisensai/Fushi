@@ -638,9 +638,7 @@ class FushiComputeImage {
     }
   }
 
-  /// `ffc_image_ai_crops*` 的失败：坐标换算后非有限（invalidArgument）抛与旧 `floor()` / `ceil()` 逐字
-  /// 一致的 [UnsupportedError]（调用方按这条文案认「整份作废」，所以不拼原生原因）；其余原样抛 [failed]。
-  /// AI 裁剪的失败：框来自检测模型的输出（运行期），坐标是 Infinity / NaN 时内核按输入拒收
+  /// AI 裁剪（`ffc_image_ai_crops*`）的失败：框来自检测模型的输出（运行期），坐标是 Infinity / NaN 时内核按输入拒收
   /// （调用时声明 `invalidArgument` 为输入码）→ [FormatException]；其余原样抛。
   static Never _throwAiCropsFailure(NativeCallException failed) {
     if (failed is NativeInputRejected) {
@@ -1608,7 +1606,7 @@ class FushiComputeImage {
   /// 解码整页（按 EXIF 转正）并裁出 [boxes]（每条 ltrb，坐标系为 [pageWidth]×[pageHeight]，
   /// `<= 0` 时按解码尺寸）：外扩 [padding]，长边超过 [maxSide] 均值缩小、短边不足 [minSide]
   /// 立方放大（`package:image` 的 cubic 逐位复刻），各编码成 PNG。裁不出的块为 null；整页解
-  /// 不开返回 null。坐标换算后非有限抛 [UnsupportedError]（同旧 `floor()` / `ceil()`）。
+  /// 不开返回 null。坐标换算后非有限抛 [FormatException]（[_throwAiCropsFailure]）。
   List<Uint8List?>? aiCrops(
     Uint8List bytes, {
     required double pageWidth,
@@ -1676,7 +1674,7 @@ class FushiComputeImage {
 
   /// [aiCrops] 的原始像素版：输入是**不透明** RGBA（[width]×[height]，行跨度 [stride]，缺省
   /// 紧排），不经解码；裁出的块编成 RGB PNG。尺寸 / 跨度 / 长度不合法抛 [ArgumentError]，
-  /// 坐标换算后非有限抛 [UnsupportedError]（同 [aiCrops]）。
+  /// 坐标换算后非有限抛 [FormatException]（同 [aiCrops]）。
   List<Uint8List?> aiCropsRgba(
     Uint8List rgba, {
     required int width,
