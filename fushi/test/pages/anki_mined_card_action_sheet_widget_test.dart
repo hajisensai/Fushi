@@ -504,9 +504,13 @@ void main() {
   });
 
   test('buildAnkiFieldPreviewHtml wraps the field and forbids scripts', () {
-    final String html = buildAnkiFieldPreviewHtml('<b>x</b>', dark: true);
+    final String html = buildAnkiFieldPreviewHtml(
+      '<b>x</b>',
+      foreground: const Color(0xFF123456),
+    );
     expect(html, contains('<body><b>x</b></body>'));
     expect(html, contains("default-src 'none'"));
+    expect(html, contains('color:#123456'));
   });
 
   testWidgets(

@@ -3,6 +3,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/srs/srs_card_appearance.dart' show srsCardCssColor;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
@@ -21,9 +22,10 @@ const int kAnkiFieldCollapsedLines = 8;
 
 /// 字段值预览页的 HTML 文档：与制卡 / 复习卡面同一条路径——把字段 HTML 原样放进
 /// WebView 渲染，所以 yomitan 释义的样式、`<ul>`、`<ruby>` 都按浏览器规则出来；
-/// 页面禁脚本（CSP）、禁外链请求，只放行 `data:` / 内联样式。
-String buildAnkiFieldPreviewHtml(String value, {required bool dark}) {
-  final String fg = dark ? '#e6e1e5' : '#1c1b1f';
+/// 页面禁脚本（CSP）、禁外链请求，只放行 `data:` / 内联样式。正文色取宿主主题的
+/// [foreground]（通常 `colorScheme.onSurface`），不另立色值。
+String buildAnkiFieldPreviewHtml(String value, {required Color foreground}) {
+  final String fg = srsCardCssColor(foreground);
   return '<!doctype html><html><head><meta charset="utf-8">'
       '<meta name="viewport" content="width=device-width,initial-scale=1">'
       '<meta http-equiv="Content-Security-Policy" '
@@ -95,7 +97,7 @@ class _AnkiFieldValueViewState extends State<AnkiFieldValueView> {
           initialData: InAppWebViewInitialData(
             data: buildAnkiFieldPreviewHtml(
               widget.value,
-              dark: theme.brightness == Brightness.dark,
+              foreground: theme.colorScheme.onSurface,
             ),
             mimeType: 'text/html',
             encoding: 'utf-8',
