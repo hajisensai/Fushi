@@ -15,6 +15,8 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
     show dbSourcePrefKey, kReaderSourcePersistedKey;
 import 'package:fushi_engine/profile/combo/settings_tree.dart';
 
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository, kFloatingLyricWindowRectPrefKey;
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
@@ -30,6 +32,10 @@ abstract final class FushiComboNode {
   static const String miningNoteType = 'mining.note_type';
   static const String miningTagsDupes = 'mining.tags_dupes';
   static const String miningCardContent = 'mining.card_content';
+
+  /// 制卡 › 制卡按钮：查词弹窗词条头的按钮排布与额外制卡按钮（制卡方案，拍板台
+  /// b1JDe8McbS）。视频组合可以只拆这一个节点（让「＋音频」排第一）。
+  static const String miningButtons = 'mining.buttons';
 
   static const String appearance = 'appearance';
   static const String appearanceTheme = 'appearance.theme';
@@ -160,6 +166,15 @@ SettingsTree _buildFushiSettingsTree() {
               SettingKeyMatcher(
                 category: _anki,
                 keys: <String>{'compactGlossaries', 'embedMedia'},
+              ),
+            ],
+          ),
+          const SettingsNode.leaf(
+            id: FushiComboNode.miningButtons,
+            matchers: <SettingKeyMatcher>[
+              SettingKeyMatcher(
+                category: _pref,
+                keys: <String>{kPopupHeaderButtonsPrefKey},
               ),
             ],
           ),

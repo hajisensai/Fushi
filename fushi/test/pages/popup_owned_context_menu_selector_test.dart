@@ -26,7 +26,14 @@ void main() {
       reason: '已制卡 ✓ 的右键由 popup.js 弹覆写 / 查看选择单，宿主菜单必须让位',
     );
     expect(
-      parts.where((String s) => s == '.mine-button'),
+      parts,
+      contains('.mine-scheme-button[data-mined="1"]:not([data-mining="1"])'),
+      reason: '制卡方案按钮与一键「+」同一个 buildMineButton，已制卡 ✓ 的右键同样自管',
+    );
+    expect(
+      parts.where(
+        (String s) => s == '.mine-button' || s == '.mine-scheme-button',
+      ),
       isEmpty,
       reason: '未制卡 + 的右键 popup.js 不拦，宿主搜索 / 复制菜单照常',
     );

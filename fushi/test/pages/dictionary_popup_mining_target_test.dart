@@ -249,8 +249,8 @@ void main() {
                   onLinkClick: (String query, Rect rect) {},
                   onMineEntry: (Map<String, String> fields) async =>
                       const MinePopupResult(),
-                  onDuplicateCheck: (String expression, String reading) async =>
-                      false,
+                  onDuplicateCheck:
+                      (String expression, String reading, _) async => false,
                 ),
               ),
             ),

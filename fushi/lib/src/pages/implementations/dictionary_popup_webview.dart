@@ -93,13 +93,15 @@ const Duration kPopupNativeSelectLongPressDuration = Duration(
 ///   - `.audio-button` / `.fushi-audio-menu`：`bindAudioSourceMenuTriggers`（手势走共享的
 ///     `bindPopupSecondaryActionTriggers`）弹选源菜单，
 ///     菜单本身吞 contextmenu；
-///   - 已制卡的 `.mine-button`：`bindMinedCardManageTriggers` 只在
+///   - 已制卡的 `.mine-button` 与制卡方案按钮 `.mine-scheme-button`（拍板台 b1JDe8McbS，
+///     每颗都是同一个 `buildMineButton` 造的）：`bindMinedCardManageTriggers` 只在
 ///     `data-mined === '1' && data-mining !== '1'` 时拦截（未制卡 + 不拦，宿主菜单照常），
 ///     选择器按同一判据收窄。
 /// popup.js 新增自管右键的元素时同步这里。
 const String kPopupOwnedContextMenuSelector =
     '.audio-button, .fushi-audio-menu, '
-    '.mine-button[data-mined="1"]:not([data-mining="1"])';
+    '.mine-button[data-mined="1"]:not([data-mining="1"]), '
+    '.mine-scheme-button[data-mined="1"]:not([data-mining="1"])';
 
 /// 在 WebView 视口 CSS px 坐标 ([dx], [dy]) 处做命中测试的脚本：命中
 /// [kPopupOwnedContextMenuSelector] 任一元素（或其后代）返回 true。
@@ -540,7 +542,14 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   /// 失败回包回来时据此决定原因由弹窗就地说，还是弹窗已不在、改由宿主 toast（见
   /// [MineFailureNotice]）。null = 本 WebView 挂载期间一直在屏上（整页嵌入的查词结果区）。
   final bool Function()? isSessionOnScreen;
-  final Future<bool> Function(String expression, String reading)?
+
+  /// 查重。[overrides] 非 null = 制卡方案按钮（拍板台 b1JDe8McbS）问「这种卡」制过没有
+  /// （卡组 / 笔记类型 / 第一字段按方案算，`BaseAnkiRepository.isDuplicateFor`）。
+  final Future<bool> Function(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  )?
   onDuplicateCheck;
 
   /// TODO-614：覆写范围=「全部」时，按与查重同一条件反查一张可覆写的已存在 note id
@@ -3740,7 +3749,14 @@ JSON.stringify((function(){
                   final expression = data['expression']?.toString() ?? '';
                   final reading = data['reading']?.toString() ?? '';
                   if (expression.isEmpty) return false;
-                  return widget.onDuplicateCheck!(expression, reading);
+                  final Object? overrides = data['overrides'];
+                  return widget.onDuplicateCheck!(
+                    expression,
+                    reading,
+                    overrides is Map
+                        ? MiningRequestOverrides.fromJson(overrides)
+                        : null,
+                  );
                 }
                 return false;
               },

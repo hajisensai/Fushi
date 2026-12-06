@@ -85,12 +85,13 @@ class AnkiSyncMiner with AnkiNoteComposer {
       );
 
   Future<MineOutcome> _mine(
-    AnkiSettings settings,
+    AnkiSettings loaded,
     String rawPayloadJson,
     AnkiMiningContext context,
   ) async {
-    final AnkiNoteType? noteType = selectedNoteType(settings);
-    if (noteType == null) return const MineOutcome.notConfigured();
+    if (selectedNoteType(loaded) == null) {
+      return const MineOutcome.notConfigured();
+    }
 
     // 「高级制卡」的卡组覆盖在 payload 里，目标卡组必须在 payload 解析之后才能定
     // （与 AnkiConnect / AnkiDroid / AnkiMobile 三个后端同一判据，见
@@ -101,7 +102,7 @@ class AnkiSyncMiner with AnkiNoteComposer {
         Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map),
       );
     } catch (e, stack) {
-      if (resolveSelectedDeck(settings) == null) {
+      if (resolveSelectedDeck(loaded) == null) {
         return const MineOutcome.notConfigured();
       }
       return MineOutcome.failure(
@@ -110,6 +111,10 @@ class AnkiSyncMiner with AnkiNoteComposer {
         stackTrace: stack,
       );
     }
+    // 这一次的制卡方案（笔记类型 / 字段模板，拍板台 b1JDe8McbS）叠到设置上，下面一律
+    // 用这一份（与 AnkiConnect / AnkiDroid / AnkiMobile 同一入口）。
+    final AnkiSettings settings = loaded.forRequest(payload.overrides);
+    final AnkiNoteType noteType = selectedNoteType(settings)!;
 
     final AnkiDeck? deck = resolveTargetDeck(settings, payload);
     if (deck == null) return const MineOutcome.notConfigured();

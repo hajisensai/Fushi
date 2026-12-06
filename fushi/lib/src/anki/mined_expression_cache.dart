@@ -264,7 +264,11 @@ class MinedExpressionCacheAnkiRepository extends DelegatingAnkiRepository {
     final bool inAnki =
         outcome.result == MineResult.success ||
         outcome.result == MineResult.duplicate;
-    if (inAnki && !inner.switchesAppPerNote) {
+    // 制卡方案换了卡组 / 笔记类型 / 第一字段（拍板台 b1JDe8McbS）时，这张卡不在缓存作用域
+    // （当前设置的卡组 + 笔记类型 + 词形）里：记进去会让一键「+」离线时误画 ✓。
+    if (inAnki &&
+        !inner.switchesAppPerNote &&
+        !_changesNoteIdentity(rawPayloadJson)) {
       final String expression = _expressionOf(rawPayloadJson);
       final String? scope = await inner.minedCacheScope();
       if (scope != null && expression.isNotEmpty) {
@@ -292,6 +296,20 @@ class MinedExpressionCacheAnkiRepository extends DelegatingAnkiRepository {
         e,
         stack,
       );
+    }
+  }
+
+  /// 这次请求带的制卡方案是否换了笔记身份（[MiningRequestOverrides.changesNoteIdentity]）。
+  static bool _changesNoteIdentity(String rawPayloadJson) {
+    try {
+      final Object? json = jsonDecode(rawPayloadJson);
+      if (json is! Map) return false;
+      return MiningRequestOverrides.readFrom(
+            json.cast<String, dynamic>(),
+          )?.changesNoteIdentity ??
+          false;
+    } on FormatException {
+      return false;
     }
   }
 

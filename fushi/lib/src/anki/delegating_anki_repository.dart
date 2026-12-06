@@ -72,6 +72,16 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
     String reading,
   ) => inner.findMatchingNotes(expression, reading);
 
+  /// 同 [isDuplicateFor]：不改身份走本层的 [findMatchingNotes]，改了才转里层。
+  @override
+  Future<List<MinedNoteRef>> findMatchingNotesFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) => overrides == null || !overrides.changesNoteIdentity
+      ? findMatchingNotes(expression, reading)
+      : inner.findMatchingNotesFor(expression, reading, overrides);
+
   @override
   Future<Map<String, String>?> noteFields(int noteId) =>
       inner.noteFields(noteId);
@@ -135,6 +145,17 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   @override
   Future<bool> isDuplicate(String expression, String reading) =>
       inner.isDuplicate(expression, reading);
+
+  /// 不改卡身份的查询走**本层自己的** [isDuplicate]（子类可能在这一层回答，如离线
+  /// 缓存、本机复习）；按制卡方案改了身份的才原样转给里层（拍板台 b1JDe8McbS）。
+  @override
+  Future<bool> isDuplicateFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) => overrides == null || !overrides.changesNoteIdentity
+      ? isDuplicate(expression, reading)
+      : inner.isDuplicateFor(expression, reading, overrides);
 
   @override
   Future<bool?> probeDuplicate(String expression, String reading) =>
