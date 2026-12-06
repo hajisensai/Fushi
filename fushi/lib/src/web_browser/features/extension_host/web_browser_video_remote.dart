@@ -4,10 +4,13 @@ import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/video/video_remote_binding_support.dart';
+import 'package:fushi/src/media/video/video_subtitle_track_texts.dart'
+    show subtitleStreamTextInWindow;
 import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart';
 import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_subtitle_panel.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteMineResult;
@@ -804,8 +807,14 @@ class WebBrowserVideoRemote extends ChangeNotifier {
       stillFrameAtMs: (selection.startMs + cue.delayMs).clamp(0, 1 << 30),
       sentence: '',
       cueSentence: null,
-      // 浏览器扩展的页面播放器只回报当前那一条字幕，没有主 / 副两条流可取。
-      subtitleTracks: null,
+      // 浏览器扩展的页面播放器只有一条字幕流（就是主字幕）：主字幕原文按与本机制卡同一取法
+      // 从这条流取（手机冻结的合并区间、未 pad，换到播放器轴）；没有副字幕流。
+      subtitleTracks: webBrowserRemoteSubtitleTracks(
+        cues: session.audioCues,
+        delayMs: cue.delayMs,
+        startMs: selection.startMs,
+        endMs: selection.endMs,
+      ),
     ), parsed.overrides);
     final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
     // 手机送来的词典媒体已在 [parseVideoRemoteMineRequest] 里清洗过（只留落在词典资源根
@@ -823,6 +832,7 @@ class WebBrowserVideoRemote extends ChangeNotifier {
       fields: fields,
       sentence: sentence,
       cueSentence: selection.cueSentence,
+      subtitleTracks: range.subtitleTracks,
       documentTitle: session.title,
       clipStartMs: range.clipStartMs,
       clipEndMs: range.clipEndMs,
@@ -851,6 +861,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
   required Map<String, String> fields,
   required String sentence,
   required String cueSentence,
+  required SubtitleTrackTexts? subtitleTracks,
   required String documentTitle,
   required int clipStartMs,
   required int clipEndMs,
@@ -891,6 +902,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
       fields: fields,
       sentence: sentence,
       cueSentence: cueSentence,
+      subtitleTracks: subtitleTracks,
       documentTitle: title,
       youtubeVideoId: id,
       clipStartMs: clipStartMs,
@@ -909,6 +921,7 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
     fields: fields,
     sentence: sentence,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: title,
     screenshotBytes: screenshot,
     cueStartMs: cueStartMs,
@@ -919,6 +932,24 @@ ImmersionMinePayload webBrowserRemoteMinePayload({
     clipSourcePart: clipSource ? part : null,
     clipSourcePlayurlBody: clipSource ? playurl : null,
   );
+}
+
+/// 网页播放器遥控制卡的主 / 副字幕原文：页面只有一条字幕流 [cues]（扩展回报的那条，即主
+/// 字幕），取它在字幕时基区间 `[startMs, endMs)`（按 [delayMs] 换到播放器轴）内的原文；
+/// 没有副字幕流。取法与本机制卡同一实现（[subtitleStreamTextInWindow]）。
+SubtitleTrackTexts? webBrowserRemoteSubtitleTracks({
+  required List<AudioCue> cues,
+  required int delayMs,
+  required int startMs,
+  required int endMs,
+}) {
+  final String? primary = subtitleStreamTextInWindow(
+    cues: cues,
+    delayMs: delayMs,
+    windowStartMs: startMs + delayMs,
+    windowEndMs: endMs + delayMs,
+  );
+  return primary == null ? null : SubtitleTrackTexts(primary: primary);
 }
 
 /// 一个被遥控的网页视频（某个标签页里的某个 videoKey）。

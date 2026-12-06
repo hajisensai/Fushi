@@ -2996,6 +2996,21 @@ class VideoPlayerController extends ChangeNotifier
     windowEndMs: windowEndMs,
   );
 
+  /// [subtitleTrackTextsInWindow] 的「字幕坐标区间」版：`[startMs, endMs)` 是 [anchor] 所属流
+  /// 的字幕文件坐标（制卡句未 pad 的区间，入队 / 遥控制卡冻结的就是它），按该流的生效调轴
+  /// （[delayMsForCue]）换到播放器轴再取——与本机制卡 `_resolveVideoMiningRange` 同一换法。
+  SubtitleTrackTexts? subtitleTrackTextsForCueRange({
+    required AudioCue anchor,
+    required int startMs,
+    required int endMs,
+  }) {
+    final int delayMs = delayMsForCue(anchor);
+    return subtitleTrackTextsInWindow(
+      windowStartMs: (startMs + delayMs).clamp(0, 1 << 30),
+      windowEndMs: (endMs + delayMs).clamp(0, 1 << 30),
+    );
+  }
+
   /// [miningCues]（BUG-1592 有效 cue 流）对应的生效调轴：主流非空用主轨
   /// [_delayMs]，主流为空落副字幕流时用 [effectiveSecondaryDelayMs]。制卡按位置
   /// 解析锚点 / 裁剪逆变换必须与该流的 cue 命中同一根时间轴（TODO-2837）。

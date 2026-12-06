@@ -49,6 +49,7 @@ import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
 import 'migrations/v184_release_payload.dart';
 import 'migrations/v185/runner.dart';
+import 'migrations/v186/runner.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
@@ -4179,6 +4180,16 @@ base class FushiDatabase extends _$FushiDatabase
           host: hostContext,
           columnExists: _columnExists,
           tableExists: _tableExists,
+        );
+      }
+      if (due(186)) {
+        // v186（第 8 批）：本批全部持久化变化的唯一台阶——网页档制卡队列的主 / 副字幕
+        // 原文列（拍板台 design-di6Ket2Np7-web-queue）。见 migrations/v186/runner.dart；
+        // 各段可重跑。
+        await runV186Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
         );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源

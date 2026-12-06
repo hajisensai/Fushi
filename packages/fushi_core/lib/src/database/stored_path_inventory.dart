@@ -1650,6 +1650,8 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'href',
     'sentence',
     'cue_sentence',
+    'primary_subtitle',
+    'secondary_subtitle',
     'fields_json',
     'status',
     'error',
