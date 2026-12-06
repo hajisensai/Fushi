@@ -34,7 +34,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show openLocalVideoBook;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -170,11 +171,11 @@ Future<String> _seedVideo(VideoBookRepository repo) async {
     '${dir.path}${Platform.pathSeparator}danmaku-perf.danmaku.xml',
   ).writeAsString(_danmakuXml());
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('danmaku-perf'),
-      videoPath: Value(File(videoPath).absolute.path),
+      videoPath: Value(rootRegistry.toStored(File(videoPath).absolute.path)),
     ),
   );
   return bookUid;
@@ -311,12 +312,12 @@ void main() {
     int onAfterEnable = 0;
     if (videoReady) {
       await hooks().debugPlay();
-      await appModel.setVideoDanmakuEnabled(false);
+      await appModel.prefsRepo.setVideoDanmakuEnabled(false);
       await hooks().debugSeekMs(0);
       await _wait(2000);
       await _measure('off#1 pos0-12s', budgetMs);
 
-      await appModel.setVideoDanmakuEnabled(true);
+      await appModel.prefsRepo.setVideoDanmakuEnabled(true);
       await hooks().debugSeekMs(1000);
       await _wait(9000); // 第一条弹幕滚完一屏，屏上条数进入稳态
       onAfterEnable = _onScreenDanmaku();
@@ -326,12 +327,12 @@ void main() {
       await _wait(9000);
       await _measure('on-dense pos40-50s', budgetMs);
 
-      await appModel.setVideoDanmakuEnabled(false);
+      await appModel.prefsRepo.setVideoDanmakuEnabled(false);
       await _wait(1000);
       await _measure('off#2 pos51-61s', budgetMs);
 
       // 观感对照帧：暂停在固定位置，修前修后同一画面。
-      await appModel.setVideoDanmakuEnabled(true);
+      await appModel.prefsRepo.setVideoDanmakuEnabled(true);
       await hooks().debugPause();
       await hooks().debugSeekMs(45000);
       await _wait(2500);

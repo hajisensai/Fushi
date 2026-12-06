@@ -223,6 +223,7 @@ void main() {
               core: srs.core,
               profileUid: uid,
               deviceId: 'dev-dst',
+              engine: const SrsTestEngine(),
             ),
             '月',
           );

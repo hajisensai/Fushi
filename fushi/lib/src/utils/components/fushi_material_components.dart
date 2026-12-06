@@ -6,6 +6,7 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // SelectedContent 住在 rendering 层（selection.dart），material 不转出它。
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, BoxParentData, RenderShiftedBox, SelectedContent;
@@ -21,8 +22,6 @@ import 'package:flutter/services.dart'
         SystemChannels,
         TextInputAction,
         TextInputFormatter;
-import 'package:macos_ui/macos_ui.dart'
-    show MacosTextField, MacosIcon, OverlayVisibilityMode;
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -189,7 +188,9 @@ class _FushiGlassPressHighlightState extends State<FushiGlassPressHighlight> {
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
       child: AnimatedContainer(
-        duration: _pressed ? Duration.zero : const Duration(milliseconds: 150),
+        duration: _pressed
+            ? Duration.zero
+            : fushiMotionDuration(context, Durations.short3),
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
           color: _pressed ? pressedColor : Colors.transparent,
@@ -323,12 +324,12 @@ class _FushiCardState extends State<FushiCard>
   );
 
   void _retarget() {
-    if (!mounted || !_animated || !fushiExpressiveMotionEnabled(context)) {
+    if (!mounted || !_animated || !fushiMotionEnabled(context)) {
       return;
     }
     _ensureSpring().animateTo(
       _stateLevel,
-      animate: fushiExpressiveMotionEnabled(context),
+      animate: fushiMotionEnabled(context),
     );
   }
 
@@ -485,8 +486,7 @@ class _FushiCardState extends State<FushiCard>
     // 弹簧在首次需要时以「当前状态」为初值建好，之后的悬停 / 按下才有过渡。
     if (_animated) _ensureSpring();
     // 动效关（墨水屏 / 减弱动态效果）或未首次交互时直接取状态值，不建弹簧。
-    final Animation<double> level =
-        _animated && fushiExpressiveMotionEnabled(context)
+    final Animation<double> level = _animated && fushiMotionEnabled(context)
         ? _spring!.animation
         : AlwaysStoppedAnimation<double>(_animated ? _stateLevel : 0);
     return AnimatedBuilder(
@@ -502,7 +502,7 @@ class _FushiCardState extends State<FushiCard>
         // 颜色走状态时长渐变（AnimatedContainer）；圆角 / 投影由弹簧逐帧给值，
         // AnimatedContainer 只在两帧之间补间，弹簧仍是形变节奏的唯一来源。
         return AnimatedContainer(
-          duration: einkSafeDuration(context, fushiMd3StateDuration),
+          duration: fushiMotionDuration(context, fushiMd3StateDuration),
           curve: fushiMd3StateCurve,
           decoration: ShapeDecoration(
             color: color,
@@ -889,7 +889,7 @@ class _FushiListItemState extends State<FushiListItem> {
           : Colors.transparent,
     );
     final Widget material = AnimatedContainer(
-      duration: einkSafeDuration(context, FushiMotion.short),
+      duration: fushiMotionDuration(context, FushiMotion.short),
       curve: FushiMotion.standard,
       margin: EdgeInsets.symmetric(horizontal: inset),
       decoration: BoxDecoration(
@@ -1076,8 +1076,7 @@ class _FushiListItemState extends State<FushiListItem> {
 
 /// 搜索框形态层（[FushiSearchBar] 的底）。
 ///
-/// @design dual —— MD3：40 高填充胶囊（large 档 56 的 M3 SearchBar）；macOS 原生
-/// 平台：MacosTextField；Apple 设计系统：iOS 27 `tertiarySystemFill` 实色搜索
+/// @design dual —— MD3：40 高填充胶囊（large 档 56 的 M3 SearchBar）；Apple 设计系统：iOS 27 `tertiarySystemFill` 实色搜索
 /// 胶囊（高 36、无描边、灰放大镜 / 占位字、有内容时灰色 ⊗），macOS 27 宽窗
 /// 高 28、13pt（见 `FushiTextFieldControl` 的 Apple 分支）。
 class FushiSearchField extends StatelessWidget {
@@ -1379,26 +1378,6 @@ class FushiSearchField extends StatelessWidget {
               ? FushiAppleLargeSearchScope(child: field)
               : field;
         },
-      );
-    } else if (isMacosPlatform(context)) {
-      // macOS-native: MacosTextField maps the search field faithfully —
-      // search-icon prefix, native clear button (clearButtonMode), and it keeps
-      // onSubmitted (MacosSearchField drops it, which would break enter-to-search).
-      searchBar = MacosTextField(
-        key: fieldKey,
-        controller: controller,
-        focusNode: focusNode,
-        autofocus: autofocus,
-        placeholder: hintText,
-        keyboardType: keyboardType,
-        autocorrect: _autocorrect,
-        prefix: Padding(
-          padding: const EdgeInsets.only(left: 6, right: 2),
-          child: leading ?? const MacosIcon(CupertinoIcons.search),
-        ),
-        clearButtonMode: OverlayVisibilityMode.editing,
-        onChanged: onChanged,
-        onSubmitted: onSubmitted,
       );
     } else {
       searchBar = ValueListenableBuilder<TextEditingValue>(
@@ -2660,7 +2639,7 @@ class _FushiTagChipState extends State<FushiTagChip> {
       children: contentChildren,
     );
     final Widget chip = AnimatedContainer(
-      duration: einkSafeDuration(context, fushiMd3StateDuration),
+      duration: fushiMotionDuration(context, fushiMd3StateDuration),
       curve: fushiMd3StateCurve,
       padding: EdgeInsets.symmetric(
         horizontal: tokens.spacing.gap,
@@ -3317,7 +3296,7 @@ class FushiColorSwatch extends StatelessWidget {
       width: resolvedWidth,
       height: resolvedHeight,
       child: AnimatedContainer(
-        duration: fushiMd3StateDuration,
+        duration: fushiMotionDuration(context, fushiMd3StateDuration),
         curve: fushiMd3StateCurve,
         decoration: BoxDecoration(
           color: color,
@@ -3460,7 +3439,7 @@ class _AppleSwatchPressDimState extends State<_AppleSwatchPressDim> {
             opacity: _pressed ? 0.5 : 1,
             duration: _pressed
                 ? Duration.zero
-                : einkSafeDuration(context, const Duration(milliseconds: 150)),
+                : fushiMotionDuration(context, Durations.short3),
             child: widget.child,
           ),
         ),
@@ -3718,7 +3697,7 @@ class FushiSchemeSwatch extends StatelessWidget {
         children: <Widget>[
           Positioned.fill(
             child: AnimatedContainer(
-              duration: fushiMd3StateDuration,
+              duration: fushiMotionDuration(context, fushiMd3StateDuration),
               curve: fushiMd3StateCurve,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(radius + ring + gap),
@@ -5261,9 +5240,7 @@ Widget _headerOverflowMenuButton(List<FushiIconButton> collapsed) {
     key: kFushiHeaderOverflowMenuKey,
     builder: (BuildContext anchorContext) => FushiIconButton(
       // Apple：iOS 导航栏的「更多」是横向 ⋯。
-      icon: isGlassDesign(anchorContext)
-          ? FushiIcons.moreHoriz
-          : FushiIcons.more,
+      icon: FushiRoleIcons.of(anchorContext).more,
       tooltip: t.common_more_actions,
       // Apple：收进来的动作带角标（如待确认身份数）时 ⋯ 也亮红点，不让提醒随
       // 收起消失（设计稿 v5）。M3E 不变。
@@ -5333,6 +5310,7 @@ Future<void> _showHeaderOverflowMenu(
 class FushiShellHeaderActions extends StatefulWidget {
   const FushiShellHeaderActions({
     required this.actions,
+    this.appleDesktopActions = const <Widget>[],
     this.appleFloating = false,
     this.search,
     this.menuAnchor,
@@ -5340,6 +5318,11 @@ class FushiShellHeaderActions extends StatefulWidget {
   });
 
   final List<Widget> actions;
+
+  /// 只在 Apple macOS 档（Apple 设计系统且 [fushiAppleUsesMacMetrics]）排在
+  /// [actions] 最前的动作：macOS 工具栏惯例放进工具栏的动作（如推荐页「刷新」），
+  /// iOS 走下拉刷新、M3E 放在内容段头，那两处不出现。
+  final List<Widget> appleDesktopActions;
 
   /// 这份动作所属页头的菜单锚点（见 [FushiPageHeader.menuAnchor]）：铺满本
   /// 动作组，菜单从外壳浮动工具栏胶囊里的触发按钮下方弹出。
@@ -5352,6 +5335,16 @@ class FushiShellHeaderActions extends StatefulWidget {
   /// Apple 设计系统下画成悬浮工具栏胶囊（库页外壳的浮动工具栏行：
   /// `FushiToolbar(floating: true)`，横滑视口不裁投影）。MD3 不受影响。
   final bool appleFloating;
+
+  /// 这一档实际排出的动作列表（唯一实现）：Apple macOS 档把
+  /// [appleDesktopActions] 排在 [actions] 最前，其余档只有 [actions]。
+  /// 排版（[_FushiShellHeaderActionsState]）与换组身份
+  /// （[FushiFloatingActionsPill]）都从这里取，两处看到的是同一组按钮。
+  List<Widget> resolvedActions(BuildContext context) => <Widget>[
+    if (isGlassDesign(context) && fushiAppleUsesMacMetrics(context))
+      ...appleDesktopActions,
+    ...actions,
+  ];
 
   @override
   State<FushiShellHeaderActions> createState() =>
@@ -5371,6 +5364,7 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
   }
 
   Widget _buildActions(BuildContext context, bool apple) {
+    final List<Widget> actions = widget.resolvedActions(context);
     // 库页「页头大字」顶栏（重设计外壳，MD3 与 Apple 都生效）：每个动作一枚
     // 连体按钮。收进「⋯」的判定照旧，只是每颗按钮更宽（48 + 间隙 3，估算口径
     // 一颗约 44），预算按比例收紧，免得估算放得下、实际排不下。
@@ -5383,12 +5377,12 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
           context,
           actions: masthead && apple && widget.search != null
               ? <Widget>[
-                  for (final Widget action in widget.actions)
+                  for (final Widget action in actions)
                     if (action.key !=
                         const ValueKey<String>('fushi-header-search-button'))
                       action,
                 ]
-              : widget.actions,
+              : actions,
           budget: masthead
               ? (constraints.maxWidth - 16) *
                     (44 /
@@ -5517,6 +5511,7 @@ class FushiPageScaffold extends StatefulWidget {
     this.headerCompact,
     this.extendBodyBehindHeader = true,
     this.header,
+    this.materialHeader,
     this.headerTitle,
     this.revealTitleAfterScroll,
     this.masthead,
@@ -5556,6 +5551,16 @@ class FushiPageScaffold extends StatefulWidget {
   /// [headerBottom] 不再生效，返回键由 [header] 自己画。[title] 仍作页面名
   /// 进无障碍语义。
   final Widget? header;
+
+  /// 只在 M3E（含墨水屏）下生效的 [header]：Apple 设计系统的二级页走标准导航栏
+  /// （由 [title] / [actions] / [headerBottom] 组成），不画页面自绘的整条页头。
+  /// 「M3E 是自绘悬浮顶栏、Apple 是系统导航栏」的页面传它，不在页面里按皮肤
+  /// 挑 [header]。[header] 非 null 时以 [header] 为准。
+  final Widget? materialHeader;
+
+  /// 当前设计系统下实际生效的整条页头（[header]，否则 M3E 下的 [materialHeader]）。
+  Widget? headerOf(BuildContext context) =>
+      header ?? (isGlassDesign(context) ? null : materialHeader);
   final String? subtitle;
   final Widget body;
 
@@ -5715,12 +5720,13 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     // Apple（Cupertino）的二级页默认是 iOS 27 / macOS 27 导航栏（下面的
     // [FushiPageHeader] 导航行），不走页头大字；显式 `masthead: true`（库页等）
     // 照旧。
+    final Widget? pageHeader = widget.headerOf(context);
     final bool masthead =
-        widget.masthead ?? (widget.header == null && !isGlassDesign(context));
+        widget.masthead ?? (pageHeader == null && !isGlassDesign(context));
     if (masthead && shellRedesignActive(context)) {
       return _buildMasthead(context);
     }
-    if (widget.header is FushiStaticMasthead && shellRedesignActive(context)) {
+    if (pageHeader is FushiStaticMasthead && shellRedesignActive(context)) {
       return _buildModuleMasthead(context);
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -5732,12 +5738,12 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     Widget buildHeader(bool? titleRevealed) => FushiScrollAwayChrome(
       controller: _chrome,
       enabled: floatingChrome,
-      child: widget.header != null
+      child: pageHeader != null
           ? Semantics(
               label: widget.title,
               container: true,
               explicitChildNodes: true,
-              child: widget.header,
+              child: pageHeader,
             )
           : widget.headerTitle != null
           ? FushiPageHeader.customTitle(
@@ -5910,7 +5916,7 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
                 label: widget.title,
                 container: true,
                 explicitChildNodes: true,
-                child: widget.header,
+                child: widget.headerOf(context),
               ),
               child: NotificationListener<ScrollNotification>(
                 onNotification: (ScrollNotification notification) {
@@ -7426,6 +7432,15 @@ class FushiEditorPanel extends StatelessWidget {
     );
   }
 }
+
+/// 浮层面板（[FushiPopupSurface]）实际呈现的底色：Apple 下面板是系统材质
+/// （secondarySystemGroupedBackground 色系），M3E 下就是调用方给的 [material]。浮层
+/// 里要与面板同色的不透明盖板、WebView 首帧底色取它，深色下才不会一块纯黑
+/// （systemGroupedBackground）压在面板上闪一下。
+Color fushiPopupPanelColor(BuildContext context, Color material) =>
+    isGlassDesign(context)
+    ? appleColorsOf(context).secondaryGroupedBackground
+    : material;
 
 class FushiPopupSurface extends StatelessWidget {
   const FushiPopupSurface({

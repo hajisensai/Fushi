@@ -25,7 +25,7 @@ import 'package:fushi/i18n/strings.g.dart';
 ///
 /// 正文经 [SettingsDestination.body] 逃生口渲染 [StorageUsageView]；取数与所有
 /// 删除接线在 [StorageUsageActions]（书 `ReaderFushiSource.deleteBook`、词典
-/// `AppModel.deleteDictionary`…，控制通道 `storage.cli.*` 共用同一份），widget
+/// `DictionaryMaintenanceService.deleteDictionary`…，控制通道 `storage.cli.*` 共用同一份），widget
 /// 自身零裸磁盘删除。
 SettingsDestination buildStorageDestination() {
   return SettingsDestination(
@@ -99,7 +99,7 @@ SettingsDestination buildStorageDestination() {
     // 页面只收一份原语接线（与控制通道同一份），不逐个原语转发
     // （曾漏传 videosProvider / deleteVideo，视频明细在设置页里退回空列表）。
     body: (SettingsContext c) => StorageUsageView(
-      service: StorageUsageService(),
+      service: StorageUsageService.shared,
       actions: StorageUsageActions.of(c),
     ),
     bodySearchEntries: <SettingsBodySearchEntry>[

@@ -1,9 +1,9 @@
 /// 操作目录与进程内调用器（spec §3、§4）。
 library;
 
-import '../ctl_routes.dart';
-import 'fushi_op.dart';
-import 'op_spec.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 谁在调用。决定 [OpParam.userGate] 参数从哪来。
 enum OpCaller {
@@ -118,9 +118,10 @@ class OpCatalog {
 
 /// 进程内调用器：AI 助手与 `/api/admin/ops/call` 都经它调操作。
 ///
-/// 参数严格校验（未知参数、类型、枚举、必填一律 400 回给调用方），表态参数按
-/// [OpCaller] 处理，再经与 HTTP 直连同一个 [OpArgs.parse]（进程内口径）得到 [OpArgs]
-/// 调 [FushiOp.run]——与按钮、`fushi_cli` 走同一个方法。
+/// 表态参数按 [OpCaller] 处理（模型不许给），再经与 HTTP 直连同一个 [FushiOp.parse]
+/// 得到 [OpArgs]（未知参数、类型、枚举、必填一律 400 回给调用方——进程内调用不像 HTTP
+/// 那样对未声明参数告警放行）调 [FushiOp.run]——
+/// 与按钮、`fushi_cli` 走同一个方法。
 class OpInvoker {
   OpInvoker(this.catalog, {bool Function()? ready})
     : _ready = ready ?? _alwaysReady;
@@ -144,27 +145,18 @@ class OpInvoker {
   }) async {
     final FushiOp? op = catalog[id];
     if (op == null) throw CtlFailure.notFound('没有这个操作：$id');
-    final OpAvailability availability = op.currentAvailability();
-    if (!availability.isAvailable) {
-      throw CtlFailure.rejected(
-        '${availability.code}'
-        '${availability.message == null ? '' : ': ${availability.message}'}',
-      );
-    }
-    if (op.decl.requiresReady && !_ready()) {
-      throw const CtlFailure.conflict('not_ready');
-    }
-    final OpArgs call = buildCall(
-      op,
-      args,
-      caller: caller,
-      grantedGates: grantedGates,
-    );
     final OpUndo? undo = captureUndo ? op.undo : null;
-    final Map<String, Object?> before = undo?.capture == null
-        ? const <String, Object?>{}
-        : await undo!.capture!(call);
-    final Object? result = await op.run(call);
+    late final OpArgs call;
+    Map<String, Object?> before = const <String, Object?>{};
+    // 「未就绪」门与可用性门在操作的唯一入口里（[FushiOp.runWith] →
+    // [CtlRoute.invokeWith]），先于参数校验与撤销快照——这里不再另查一遍。
+    final Object? result = await op.runWith(() async {
+      call = buildCall(op, args, caller: caller, grantedGates: grantedGates);
+      final Future<Map<String, Object?>> Function(OpArgs call)? capture =
+          undo?.capture;
+      if (capture != null) before = await capture(call);
+      return call;
+    }, ready: _ready());
     return OpInvocation(
       op: op,
       result: result,
@@ -175,8 +167,9 @@ class OpInvoker {
   /// 校验参数并拼出 [OpArgs]（单独暴露给测试与「确认卡片」预览）。
   ///
   /// 这里只做进程内调用独有的两件事——表态参数由谁给（模型不许给）、对象参数铺进
-  /// body 顶层——然后交给 [OpArgs.parse]（进程内口径：拒绝未知参数、查必填），转换
-  /// 只有 [coerceOpParam] 一份。
+  /// body 顶层——然后交给 [FushiOp.parse]（与 HTTP 直连同一个：查必填、转换；未知参数
+  /// 在这里就拒绝——只认参数的正式名，旧名 [OpParam.legacyNames] 不收），转换只有
+  /// [coerceOpParam] 一份。
   OpArgs buildCall(
     FushiOp op,
     Map<String, Object?> args, {
@@ -195,9 +188,9 @@ class OpInvoker {
       }
       if (entry.value == null) continue;
       if (param.inPath) {
-        pathParams[param.name] = '${_coerce(param, entry.value!)}';
+        pathParams[param.name] = '${coerceOpParam(param, entry.value!)}';
       } else if (param.spread) {
-        final Object value = _coerce(param, entry.value!);
+        final Object value = coerceOpParam(param, entry.value!);
         for (final MapEntry<String, Object?> e
             in (value as Map<String, Object?>).entries) {
           if (declared.containsKey(e.key)) {
@@ -206,8 +199,11 @@ class OpInvoker {
           body[e.key] = e.value;
         }
       } else {
-        // 旧路径的 handler 直接读 body：放转换后的值（与 [OpArgs.values] 同一份）。
-        body[param.name] = _coerce(param, entry.value!);
+        // 旧路径的 handler 直接读 body：放转换后的值。OpSpec 来路的原样放，由
+        // [FushiOp.parse] 统一转换（空白字符串在那里才定算不算给了）。
+        body[param.name] = op.declared
+            ? entry.value
+            : coerceOpParam(param, entry.value!);
       }
     }
     for (final String gate in grantedGates) {
@@ -222,8 +218,7 @@ class OpInvoker {
         throw CtlFailure.badRequest('$name 缺失');
       }
     }
-    return OpArgs.parse(
-      op.decl,
+    return op.parse(
       CtlCall(
         method: op.decl.method,
         path: op.decl.fillPath(pathParams),
@@ -231,10 +226,6 @@ class OpInvoker {
         body: body,
         fromModel: caller == OpCaller.model,
       ),
-      surface: OpCallSurface.inProcess,
     );
   }
-
-  static Object _coerce(OpParam param, Object value) =>
-      coerceOpParam(param, value, OpCallSurface.inProcess);
 }

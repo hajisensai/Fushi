@@ -28,7 +28,7 @@ import FlutterMacOS
 /// 而且要 `reserve(locale:)`、有 `maximumReservedLocales` 上限。区别是这份资产由
 /// **系统**保管、多 app 共享、不占我们的包体。UI 上如实这么说，别吹成零下载。
 enum FushiSpeechTranscriber {
-  static let channelName = "app.fushi.reader/apple_speech"
+  static let channelName = FushiChannelName.appleSpeech
 
   /// 反向通知进度用；`transcribe` 是长任务（整本有声书几小时）。
   private static var channel: FlutterMethodChannel?

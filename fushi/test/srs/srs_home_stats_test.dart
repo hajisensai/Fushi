@@ -45,7 +45,6 @@ void main() {
         'empty': false,
         'earliestDay': today,
         'firstDay': today - 29,
-        'retrievabilityAvailable': true,
         'todayStats': <Object?>[
           count,
           0,

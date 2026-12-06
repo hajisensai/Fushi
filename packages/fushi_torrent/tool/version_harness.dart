@@ -1,6 +1,6 @@
 // 端到端工具链证明 harness（阶段1a）。
 //
-// 用法：dart run tool/version_harness.dart <fushi_torrent_ffi.dll 绝对路径>
+// 用法：dart tool/version_harness.dart <fushi_torrent_ffi.dll 绝对路径>
 // 缺省参数时按平台默认名从系统搜索路径加载。
 //
 // 经 DynamicLibrary 加载 native/fushi_torrent 构建出的库 → 调

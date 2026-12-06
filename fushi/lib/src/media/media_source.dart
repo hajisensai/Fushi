@@ -14,7 +14,7 @@ import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException;
 import 'package:fushi/src/media/media_cover_service.dart';
-import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/components/cache_image_provider.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -107,15 +107,40 @@ abstract class MediaSource {
   /// Call from [AppModel.initialise] before initialising media sources.
   static void setDatabase(FushiDatabase db) => _sharedDb = db;
 
+  /// [setDatabase] 的反向：[db] 这一代连接关闭时调，只清仍指向它的那份。
+  static void clearDatabase(FushiDatabase db) {
+    if (identical(_sharedDb, db)) _sharedDb = null;
+  }
+
+  /// 测试夹具判「来源偏好接没接库」（没接就由测试显式接一份内存库）。
+  @visibleForTesting
+  static bool get hasDatabase => _sharedDb != null;
+
   /// Shared database for subclasses that persist beyond the preference cache
   /// (e.g. ReaderFushiSource writing back epubBooks.author for BUG-220). Null
   /// until [setDatabase] runs in [AppModel.initialise].
   @protected
   FushiDatabase? get sharedDatabase => _sharedDb;
 
-  /// In-memory preference cache for this source. Loaded from the Drift
-  /// database on [initialise] and written through on [setPreference].
-  final Map<String, dynamic> _preferences = {};
+  /// 来源偏好的唯一缓存：共享连接的 [PrefsCore]（已叠作品级配置会话）。来源自己不存任何
+  /// 副本——本类只是它上面 `src:<uniqueKey>:` 命名空间的视图，所以切 Profile、别的进程
+  /// 改过、作品会话进出之后不存在「来源缓存还没刷新」这一态。
+  ///
+  /// 没接数据库（[setDatabase] 之前、[clearDatabase] 之后）就读写直接抛，与
+  /// `PrefsCore` 没装载就读同口径：没有「落到进程内存、读默认值、写不落库」的回退分支。
+  /// 测试显式 [setDatabase] 一个内存库。
+  static PrefsCore get _prefs {
+    final FushiDatabase? db = _sharedDb;
+    if (db == null) {
+      throw InvariantError(
+        'MediaSource 偏好在接数据库之前被读写：先 MediaSource.setDatabase(db)',
+      );
+    }
+    return appPrefsCore(db);
+  }
+
+  /// 整表重读共享偏好缓存（绕过连接的偏好写入口、直接改了 `preferences` 行之后用）。
+  static Future<void> reloadSharedPreferences() => _prefs.load();
 
   /// Whether or not [initialise] has been called for this source.
   bool _initialised = false;
@@ -123,61 +148,33 @@ abstract class MediaSource {
   String _dbPrefKey(String key) => dbSourcePrefKey(uniqueKey, key);
 
   /// This function is run at startup. It is not called again if already run.
+  ///
+  /// 共享偏好缓存由 AppModel 的初始化路径先装载（各条路径都在交出已装载的偏好仓库之后
+  /// 才初始化来源）：来源不问「装载了没有」、不自己装载，装载顺序错了读偏好就抛。
   Future<void> initialise() async {
     if (_initialised) {
       return;
     } else {
-      await _loadPreferencesFromDb();
       await prepareResources();
       _initialised = true;
     }
   }
 
-  Future<void> _loadPreferencesFromDb() async {
-    final db = _sharedDb;
-    if (db == null) return;
-    // Clear first so keys deleted by a profile switch (applyProfile deletes
-    // pref rows absent from the new profile) don't survive as stale cache
-    // entries. Every in-memory pref is written through to the DB on set, so
-    // nothing is lost by reloading from the authoritative DB state.
-    _preferences.clear();
-    final prefix = dbSourcePrefKey(uniqueKey, '');
-    // 反馈 kEFPY4cuKZ：打开的作品带着作品级配置时，本来源的作品级键取会话覆盖层。
-    final all = WorkProfileScope.instance.effectivePrefs(
-      await db.getAllPrefs(),
-    );
-    for (final entry in all.entries) {
-      if (entry.key.startsWith(prefix)) {
-        final shortKey = entry.key.substring(prefix.length);
-        _preferences[shortKey] = PrefCodec.decodeUntyped(entry.value);
-      }
-    }
-  }
-
-  /// Reload preferences from the database, e.g. after a profile switch.
-  Future<void> refreshPreferencesFromDb() async {
-    await _loadPreferencesFromDb();
-  }
-
   /// Get the preference value for a certain parameter [key] for this source.
   T getPreference<T>({required String key, required T defaultValue}) {
-    final value = _preferences[key];
+    final Object? value = _prefs.getUntyped(_dbPrefKey(key));
     if (value is T) return value;
     if (T == double && value is int) return value.toDouble() as T;
-    _preferences[key] = defaultValue;
     return defaultValue;
   }
 
-  /// 读**已持久化**（或本会话显式写过）的偏好值；没有就返回 null，且**不**像
-  /// [getPreference] 那样把默认值回填进缓存。
+  /// 读**已持久化**的偏好值；没有就返回 null（「未设置」这一态）。
   ///
-  /// BUG-2770：同一个键要按两套默认值解读时必须走这里——`enable_swipe_to_close`
-  /// 的鼠标半边默认按平台（Windows/Linux false）、触摸半边默认 true。经
-  /// [getPreference] 读的话，先被读到的那个默认值会写进缓存，另一半再读就把它当成
-  /// 「用户设置」，「未设置」这一态就丢了。
+  /// BUG-2770：同一个键要按两套默认值解读时走这里——`enable_swipe_to_close` 的鼠标半边
+  /// 默认按平台（Windows/Linux false）、触摸半边默认 true。
   @protected
   T? readStoredPreference<T>(String key) {
-    final value = _preferences[key];
+    final Object? value = _prefs.getUntyped(_dbPrefKey(key));
     return value is T ? value : null;
   }
 
@@ -197,39 +194,22 @@ abstract class MediaSource {
 
   /// Set the preference [value] for a certain parameter [key] for this source.
   Future<void> setPreference<T>({required String key, required T value}) async {
-    _preferences[key] = value;
-    final String dbKey = _dbPrefKey(key);
-    if (WorkProfileScope.instance.overrides(dbKey)) {
-      await WorkProfileScope.instance.write(dbKey, PrefCodec.encode(value));
-      return;
-    }
-    final db = _sharedDb;
-    if (db != null) {
-      try {
-        await db.setPref(_dbPrefKey(key), PrefCodec.encode(value));
-      } catch (e, stack) {
-        ErrorLogService.instance.log('MediaSource.setPref', e, stack);
-        debugPrint('[MediaSource] setPref write-through err: $e');
-      }
+    try {
+      // 作品级配置会话接管的键由 [PrefsCore] 改道进会话覆盖层。
+      await _prefs.setRaw(_dbPrefKey(key), PrefCodec.encode(value));
+    } catch (e, stack) {
+      ErrorLogService.instance.log('MediaSource.setPref', e, stack);
+      debugPrint('[MediaSource] setPref write-through err: $e');
     }
   }
 
   /// Delete the preference for a certain parameter [key] for this source.
   Future<void> deletePreference({required String key}) async {
-    _preferences.remove(key);
-    final String dbKey = _dbPrefKey(key);
-    if (WorkProfileScope.instance.overrides(dbKey)) {
-      await WorkProfileScope.instance.write(dbKey, null);
-      return;
-    }
-    final db = _sharedDb;
-    if (db != null) {
-      try {
-        await db.deletePref(_dbPrefKey(key));
-      } catch (e, stack) {
-        ErrorLogService.instance.log('MediaSource.deletePref', e, stack);
-        debugPrint('[MediaSource] deletePref write-through err: $e');
-      }
+    try {
+      await _prefs.remove(_dbPrefKey(key));
+    } catch (e, stack) {
+      ErrorLogService.instance.log('MediaSource.deletePref', e, stack);
+      debugPrint('[MediaSource] deletePref write-through err: $e');
     }
   }
 
@@ -582,23 +562,40 @@ abstract class MediaSource {
   String getOverrideThumbnailFilename({
     required AppModel appModel,
     required MediaItem item,
-  }) => _overrideThumbnailPath(
-    appModel,
-    '${item.mediaIdentifier}/override_thumbnail',
-  );
+  }) => _overrideThumbnailFilenameIn(appModel.thumbnailsDirectory, item);
 
   /// BUG-1317 之前的旧封面文件名（把源键烧进 hashCode）。只用于读取期回退与清除。
   String legacyOverrideThumbnailFilename({
     required AppModel appModel,
     required MediaItem item,
     required String sourceId,
-  }) => _overrideThumbnailPath(
-    appModel,
+  }) => _legacyOverrideThumbnailFilenameIn(
+    appModel.thumbnailsDirectory,
+    item,
+    sourceId,
+  );
+
+  /// override 封面文件只住在缩略图目录下：存取它们只要这一个目录（删书收尾经
+  /// [clearOverrideValues] 只收目录，不收整个宿主）。
+  String _overrideThumbnailFilenameIn(
+    Directory thumbnailsDirectory,
+    MediaItem item,
+  ) => _overrideThumbnailPath(
+    thumbnailsDirectory,
+    '${item.mediaIdentifier}/override_thumbnail',
+  );
+
+  String _legacyOverrideThumbnailFilenameIn(
+    Directory thumbnailsDirectory,
+    MediaItem item,
+    String sourceId,
+  ) => _overrideThumbnailPath(
+    thumbnailsDirectory,
     '${item.mediaIdentifier}/$sourceId/override_thumbnail',
   );
 
-  String _overrideThumbnailPath(AppModel appModel, String key) =>
-      path.join(appModel.thumbnailsDirectory.path, key.hashCode.toString());
+  String _overrideThumbnailPath(Directory thumbnailsDirectory, String key) =>
+      path.join(thumbnailsDirectory.path, key.hashCode.toString());
 
   /// Given a [MediaItem], return its override display title.
   String? getOverrideTitleFromMediaItem(MediaItem item) {
@@ -708,16 +705,16 @@ abstract class MediaSource {
   }
 
   /// 删除一个条目全部旧文件名形态的 override 封面（BUG-1317 清理）。
-  void _deleteLegacyOverrideThumbnails({
-    required AppModel appModel,
-    required MediaItem item,
-  }) {
+  void _deleteLegacyOverrideThumbnails(
+    Directory thumbnailsDirectory,
+    MediaItem item,
+  ) {
     for (final MediaSource legacy in legacyOverrideStores) {
       final File legacyFile = File(
-        legacyOverrideThumbnailFilename(
-          appModel: appModel,
-          item: item,
-          sourceId: legacy.uniqueKey,
+        _legacyOverrideThumbnailFilenameIn(
+          thumbnailsDirectory,
+          item,
+          legacy.uniqueKey,
         ),
       );
       if (legacyFile.existsSync()) {
@@ -791,14 +788,12 @@ abstract class MediaSource {
     // BUG-1317 存量：本机的名字可能还躺在旧键上，规范键行不存在。不先收敛的话
     // 下面的 LWW 会把「本机没改过名」误判成真，无条件采纳对端 → 本机改名静默丢失。
     await _convergeLegacyOverrideTitleRow(item: item, canonicalDbKey: dbKey);
-    final bool written = await db.setPrefIfNewer(
+    // DB 拒绝了本机就继续显示自己的名字：偏好缓存只在真写入时由连接的写入口更新。
+    return db.setPrefIfNewer(
       dbKey,
       PrefCodec.encode(title),
       updatedAt: updatedAt,
     );
-    // 写穿内存缓存只在真写入时做——DB 拒绝了本机就该继续显示自己的名字。
-    if (written) store._preferences[shortKey] = title;
-    return written;
   }
 
   /// [adoptOverrideTitleIfNewer] 的前置步骤：把还留在 BUG-1317 旧键上的本机改名
@@ -828,7 +823,6 @@ abstract class MediaSource {
         PrefCodec.encode(value),
         updatedAt: 0,
       );
-      overrideStore._preferences[getOverrideTitleKey(item)] = value;
       await legacy.deletePreference(key: legacyShortKey);
       return;
     }
@@ -856,10 +850,23 @@ abstract class MediaSource {
     required MediaItem item,
     required File? file,
     required bool clearOverrideImage,
+  }) => _writeOverrideThumbnail(
+    appModel.thumbnailsDirectory,
+    item: item,
+    file: file,
+    clearOverrideImage: clearOverrideImage,
+  );
+
+  /// [setOverrideThumbnailFromMediaItem] 的落盘本体：只碰缩略图目录。
+  Future<void> _writeOverrideThumbnail(
+    Directory thumbnailsDirectory, {
+    required MediaItem item,
+    required File? file,
+    required bool clearOverrideImage,
   }) async {
-    String filename = getOverrideThumbnailFilename(
-      appModel: appModel,
-      item: item,
+    final String filename = _overrideThumbnailFilenameIn(
+      thumbnailsDirectory,
+      item,
     );
 
     // BUG-1018 (附带): only touch the disk when there is an actual change. The
@@ -896,7 +903,7 @@ abstract class MediaSource {
     // BUG-1317: 无论清除还是换图，旧文件名（源键烧进 hash）都必须一起清掉——
     // 清除时留着会被 [resolveOverrideThumbnailFile] 的回退「复活」，换图时留着
     // 只是永不再读的孤儿文件。
-    _deleteLegacyOverrideThumbnails(appModel: appModel, item: item);
+    _deleteLegacyOverrideThumbnails(thumbnailsDirectory, item);
 
     // 统一封面服务不变量（P3）：override 缩略图是「同路径覆盖写/删除」——filename
     // 由 hashCode 派生、换图不换路径，而 ImageCache 按 (path, scale) 而非内容缓存
@@ -909,13 +916,16 @@ abstract class MediaSource {
   }
 
   /// Used to clear override values of a [MediaItem] upon deletion.
+  ///
+  /// override 书名在源偏好里、override 封面文件在 [thumbnailsDirectory] 下：只收这一个目录，
+  /// 互联 host 删书收尾（不持有整个宿主）也能调。
   Future<void> clearOverrideValues({
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     required MediaItem item,
   }) async {
     await clearOverrideTitle(item);
-    await setOverrideThumbnailFromMediaItem(
-      appModel: appModel,
+    await _writeOverrideThumbnail(
+      thumbnailsDirectory,
       item: item,
       file: null,
       clearOverrideImage: true,

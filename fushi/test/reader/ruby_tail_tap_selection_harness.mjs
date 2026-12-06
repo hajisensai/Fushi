@@ -4,7 +4,7 @@
 // ② 高亮只在完整覆盖 ruby 全部基字时才整元素加类，部分覆盖按字符范围画（等于查词范围）。
 import assert from 'node:assert/strict';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
-import { readPayload } from './reader_harness_support.js';
+import { readPayload, shellObjectLiteral } from './reader_harness_support.js';
 
 const scripts = readPayload();
 if (!resolveChrome()) {
@@ -15,11 +15,9 @@ const driver = await launchChromeDriver();
 let count = 0;
 try {
   for (const shell of scripts.shells) {
-    const start = shell.indexOf('window.fushiReader = {');
-    const end = shell.indexOf('\n};', start);
-    assert.ok(start >= 0 && end > start, 'production reader object exists');
+    const readerJs = 'window.fushiReader = ' + shellObjectLiteral(shell) + ';';
     const source = 'const C = {};\n' + scripts.units + '\n' +
-      shell.slice(start, end + 3) + '\n' + scripts.selection;
+      readerJs + '\n' + scripts.selection;
     const html = '<!doctype html><meta charset="utf-8">' +
       '<style>html,body{margin:0}body{padding:30px;font:20px/1.6 serif;width:520px}</style><body>';
     const result = await driver.evalOnPage(html, `(async () => {

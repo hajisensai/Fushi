@@ -357,3 +357,113 @@ fn note_views_are_the_host_materialize_of_the_read_edits() {
     }
     ffsrs_store_close(h);
 }
+
+/// `read deck_tree` / `read note_type_views` 的回包：表 `t` 的行 (规范 ID, v, n) 与表 `e` 的行 (j, st)。
+#[allow(clippy::type_complexity)]
+fn config_view_rows(
+    h: *mut SrsCoreHandle,
+    q: Value,
+) -> (Value, Vec<(String, String, usize)>, Vec<(String, String)>) {
+    let (v, files) = call(h, &g4req("read", T1, q.clone()), None)
+        .unwrap_or_else(|(rc, e)| panic!("{q}: {rc} {e}"));
+    assert_eq!(
+        files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["t", "e"]
+    );
+    let (cols, views) = decode(&files[0].1);
+    assert_eq!(cols, ["id", "v", "n"]);
+    let (cols, edits) = decode(&files[1].1);
+    assert_eq!(cols, ["j", "st"]);
+    (
+        v,
+        views
+            .into_iter()
+            .map(|r| (r[0].clone(), r[1].clone(), r[2].parse().unwrap()))
+            .collect(),
+        edits
+            .into_iter()
+            .map(|r| (r[0].clone(), r[1].clone()))
+            .collect(),
+    )
+}
+
+/// 宿主以前的两跳物化（`read entities` + `read edits` → `ffsrs_materialize` 的 [group] 组）交出的那一项。
+fn host_materialized_group(group: &str, payload: &str, edits: &[(String, String)]) -> Value {
+    let header = format!(r#"[{{"t":"{group}","n":{},"rec":{payload}}}]"#, edits.len());
+    let (mut text, mut offs, mut servers) = (String::new(), vec![0u32], Vec::new());
+    for (j, st) in edits {
+        text.push_str(j);
+        offs.push(text.len() as u32);
+        servers.push(if st == "∅" {
+            crate::history::NONE_I64
+        } else {
+            st.parse().unwrap()
+        });
+    }
+    let out =
+        crate::registers::materialize(header.as_bytes(), text.as_bytes(), &offs, &servers).unwrap();
+    let mut out: Vec<Value> = serde_json::from_slice(&out).unwrap();
+    out.remove(0)
+}
+
+/// `read deck_tree` / `read note_type_views` 与它们替掉的宿主两跳（`read entities {kind}` + `read edits` +
+/// `ffsrs_materialize`）逐字相同：实体一个不少、修改行与 `read edits` 一行不差、`v` 与宿主物化的那一项相等。
+#[test]
+fn config_views_are_the_host_materialize_of_the_read_edits() {
+    let m = migrated();
+    for (q, kind) in [
+        (json!({"q": "deck_tree"}), "deck"),
+        (json!({"q": "note_type_views"}), "notetype"),
+    ] {
+        let (_, views, edits) = config_view_rows(m.h, q);
+        let all: Vec<String> = read_rows(m.h, json!({"q": "entities", "kind": kind}))
+            .into_iter()
+            .map(|r| r[0].clone())
+            .collect();
+        assert!(!all.is_empty(), "{kind}: the fixture has some");
+        assert_eq!(
+            views.iter().map(|v| v.0.clone()).collect::<Vec<_>>(),
+            all,
+            "{kind}: every entity of the kind, in id order"
+        );
+        assert_eq!(views.iter().map(|v| v.2).sum::<usize>(), edits.len());
+        let mut at = 0;
+        for (eid, v, n) in views {
+            let mine = &edits[at..at + n];
+            at += n;
+            let want: Vec<(String, String)> =
+                read_rows(m.h, json!({"q": "edits", "kind": kind, "ids": [eid]}))
+                    .into_iter()
+                    .map(|r| (r[1].clone(), r[2].clone()))
+                    .collect();
+            assert_eq!(mine, want.as_slice(), "{eid}: rows = read edits");
+            let ent = read_rows(m.h, json!({"q": "entities", "ids": [eid]}));
+            let parsed: Value = serde_json::from_str(&v).unwrap();
+            assert_eq!(v, canonical(&parsed), "{eid}: canonical json");
+            assert_eq!(
+                parsed,
+                host_materialized_group(kind, &ent[0][2], mine),
+                "{eid}"
+            );
+        }
+    }
+}
+
+/// `read note_type_views {ids}`：只出请求的、是笔记类型的；缺的与别的种类跳过。
+#[test]
+fn note_type_views_by_id_skip_missing_and_other_kinds() {
+    let m = migrated();
+    let all: Vec<String> = read_rows(m.h, json!({"q": "entities", "kind": "notetype"}))
+        .into_iter()
+        .map(|r| r[0].clone())
+        .collect();
+    let first = all[0].clone();
+    let (_, views, _) = config_view_rows(
+        m.h,
+        json!({"q": "note_type_views", "ids": ["missing", first, N1]}),
+    );
+    assert_eq!(
+        views.iter().map(|v| v.0.clone()).collect::<Vec<_>>(),
+        [first]
+    );
+}

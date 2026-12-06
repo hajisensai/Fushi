@@ -4,6 +4,7 @@ import 'dart:typed_data' show Float64List;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 /// 粗滚轮一档才需要补间；触控板 / 高精度滚轮本来就连续上报小 delta，再套一层动画
@@ -81,7 +82,9 @@ class WheelGlideSimulation extends Simulation {
   /// 最近一次被求值的时刻（= 最近一帧画出来的位置），供下一档接续速度。
   double _lastT = 0;
 
-  double _u(double time) => ((time + _lead) / _t).clamp(0.0, 1.0).toDouble();
+  /// 归一化进度；时长为 0（动效关闭）时一开始就在终点。
+  double _u(double time) =>
+      _t <= 0 ? 1 : ((time + _lead) / _t).clamp(0.0, 1.0).toDouble();
 
   @override
   double x(double time) {
@@ -108,7 +111,7 @@ class WheelGlideSimulation extends Simulation {
   double get velocityAtLastFrame => dx(_lastT);
 
   @override
-  bool isDone(double time) => time + _lead >= _t;
+  bool isDone(double time) => _u(time) >= 1;
 }
 
 /// 静止起步时的归一化初速（见 [WheelGlideSimulation]）。
@@ -254,7 +257,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     }
     if (event is! PointerScrollEvent) return;
     if (event.kind != PointerDeviceKind.mouse) return;
-    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return;
+    if (!fushiMotionEnabled(context)) return;
     if (!_classifyCoarse(event)) return;
     _resolving = event;
     _steps.clear();
@@ -373,6 +376,11 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     final double carry = running != null && running.forward == forward
         ? running.glide?.velocityAtLastFrame ?? 0
         : 0;
+    // 与其它动效同一道门（减弱动态效果 / 墨水屏）：时长只取 [fushiMotionDuration]。
+    final Duration duration = fushiMotionDuration(
+      context,
+      kDesktopWheelScrollDuration,
+    );
     final Future<void> done;
     final WheelGlideSimulation? glide;
     if (p is ScrollPositionWithSingleContext) {
@@ -380,6 +388,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
         from: step.from,
         to: target,
         startVelocity: carry,
+        duration: duration,
         lead: _frameInterval(p),
       );
       final DrivenScrollActivity activity = DrivenScrollActivity.simulation(
@@ -395,7 +404,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       glide = null;
       done = p.animateTo(
         target,
-        duration: kDesktopWheelScrollDuration,
+        duration: duration,
         curve: Curves.easeOutCubic,
       );
     }

@@ -1,0 +1,12 @@
+## BUG-5785 · E3 视频扫描仍整表 listAll 两次（同名去重 / 搬家识别、指纹补算），成员表按来源替代不了
+- **报告**：2026-12-02（第 3 批 E3 复审 #4802：设计 §3.3「替代并删除」列了这一项，落地没做，只写在 PR 正文里）
+- **真实性**：✅ 设计项未落地，且设计写的替代手段不成立。根因：
+  - `packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart:4045` `_importVideos` 开头 `_videoRepo.listAll()`，派生四样东西：`existingKeys`（全库 `book_uid`，给 `uniqueVideoBookUid` 防撞名）、`existingPaths` / `rowByPath`（全库归一路径，重扫去重，含手动导入 / 别的来源的行）、`rowByUid`（全库按 uid，BUG-2979 / BUG-5530 搬家识别：旧行可能在**别的来源或没有来源**）。
+  - 同文件 `:4328` 扫描收尾 `backfillVideoContentFingerprints(rows: _videoRepo.listAll(), …)`：给全库还没有指纹的本地行补指纹（不限本来源）。
+  - 来源成员表 `source_entries` 主键是 `(source_id, rel_path)`，只回答「本来源根下这个 rel 属于谁」；上面四样都是**跨来源**按路径 / uid / 指纹查，成员表回答不了。v182/v183 的 `video_path` 还是绝对路径（D2 之前），按路径查只能对 `video_books` 全表扫（没有路径索引，且比较要按 `normalizeVideoPath` 归一）。
+- **[x] ① 已修复**（2026-12-06，批 7 `arch/b7-verify-landed`，按拍板台 `design-b3-e3-video-listall` 方案 a；D2-app 已在 develop，`video_path` 在来源根 / 受管根下是规范的 `fushi-src://` / `fushi-root://`）。整表读后来从扫描器挪进了入库单一入口 `VideoLibraryIntake` 的 `_Snapshot.load`（`db.allVideoBooks()`，所有视频入库路径共用），根因在那里修：
+  - `_Snapshot` 换成按需查的 `_AdmissionBatch`（`packages/fushi_engine/lib/media/video/video_library_intake.dart`）：按 uid = 主键查（`getVideoBookByBookUid`）；同名防撞 = 同名族主键范围查（`FushiDatabase.videoBookUidsInFamily`：`book_uid = base OR book_uid ∈ [base (, base ))`）；重扫去重 / 跨来源、无来源旧行 = 库内形态等值查（`FushiDatabase.videoBooksAtStoredPaths`，查请求路径经 `rootRegistry.toStored` 的写法——根下唯一，根外 `ExternalPath` 按写入方原样存，查原样 / 正斜杠归一 / Windows 反斜杠归一三种，再按 `normalizeVideoPath` 精确比对）；搬家识别 = 文件名族 uid 主键查旧行。本批自己的决定（新建占用的 uid、认领的路径、用掉的搬家候选）仍记在批内、跨条可见。
+  - 指纹补算 `backfillVideoContentFingerprints` 去掉 `rows` / `known` 参数，缺指纹的行改成一条反联接查询（`FushiDatabase.videoBooksWithoutContentFingerprint`，`NOT EXISTS video_content_fingerprints`），点名复查的 `recheckUids` 按主键取；扫描器 `_importVideos` 收尾不再 `_videoRepo.listAll()`。
+  - 遗留（已写进批 7 PR 的「需要拍板」）：`video_books.video_path` 没有索引，等值查是 SQLite 内的表扫描（不再把整表读进 Dart、不逐行归一）；加索引要升 schema（v185），与根外路径存规范形态一起另拍。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/video/video_library_intake_test.dart`：「按需查：根外旧行换一种写法也认同一行；同名族接着编号」（库里存正斜杠写法的根外行被本机原样路径认回；同名族 `video/02`、`video/02 (2)` 已占时新建 `video/02 (3)`，前缀相同的 `video/02x` 不算族内）、「指纹补算只取缺指纹的行与点名复查的行」、「入库单一入口、来源扫描与指纹补算不整表读 video_books」源码守卫；原有搬家 / 去重 / 归属用例不改。
+- **备注**：PR #4802 正文「需要拍板 / 偏离设计之处」第 6 条指向本条。

@@ -14,10 +14,12 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_video.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 // TODO-1116/1119 / BUG-545 real render verification.
 //
@@ -94,16 +96,12 @@ Widget _harness({required Widget Function(SettingsContext) builder}) {
         useMaterial3: true,
         platform: TargetPlatform.windows,
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-        extensions: <ThemeExtension<dynamic>>[
-          FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-        ],
       ),
       home: Consumer(
         builder: (BuildContext context, WidgetRef ref, _) {
           return builder(
             SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -265,7 +263,22 @@ void main() {
 }
 
 class _NoticeTestAppModel extends AppModel {
-  _NoticeTestAppModel() : super(testPlatformServices());
+  _NoticeTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _NoticeTestAppModelPrefs
+            ? prefsRepo
+            : _NoticeTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_NoticeTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _NoticeTestAppModelPrefs extends PreferencesRepository {
+  _NoticeTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;

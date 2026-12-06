@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// BUG-2097 回归守卫：推荐包下载**不得**再由新手引导页持有。
@@ -122,27 +123,44 @@ void main() {
     // 光断言这两个串各自出现过是**恒真**的：`_bodyWithMiniBar` 在本条 bug 之前
     // 就存在，把 `RecommendedPackDownloadMiniBar()` 挪进只有移动端那一支，两条
     // 断言照样全绿。真正要钉的是「迷你条在那个共用点的函数体**里**」。
-    // 窗口取到函数体结束，不用「锚点 + 固定字符数」（注释一增删就够不到，本仓
-    // 刚在 PR#1230 上因此红过一次 CI）。
-    const String anchor = 'Widget _bodyWithMiniBar() {';
-    final int at = home.indexOf(anchor);
-    expect(at, greaterThan(0), reason: '共用点改名了，守卫需更新');
-    final int end = home.indexOf('\n  }', at);
-    expect(end, greaterThan(at), reason: '找不到 _bodyWithMiniBar 结尾，守卫需更新');
-    final String body = home.substring(at, end);
+    // 成员按语法树取（BUG-5876；改名 / 挪走时报出新落点），注释与字符串掩成空白。
+    final DartSource homePage = DartSource.library(homePagePath);
+    String memberBody(String name) => maskCommentsAndStrings(
+      homePage.declarationCode(name, owner: '_HomePageState'),
+    );
+    final String body = memberBody('_bodyWithMiniBar');
     expect(
       body.contains('RecommendedPackDownloadMiniBar('),
       isTrue,
       reason:
-          '迷你条必须挂在三套布局（移动底栏 / 桌面 rail / macOS）的共用点里，'
+          '迷你条必须挂在两套布局（移动底栏 / 桌面 rail）的共用点里，'
           '否则换个平台就看不见',
     );
-    // 三处布局都得走这个共用点，否则「共用」本身是假的。
+    // 每套布局都得走这个共用点，否则「共用」本身是假的。原来按「出现次数 ≥ 4」
+    // 数（一处定义 + 移动 / 桌面 rail / 隐藏的 macOS 原生侧栏壳各一处）；隐藏
+    // 设计系统整删后只数次数既对不上、也说明不了是哪套布局漏了，改成逐个布局
+    // 钉调用链：移动布局直接调共用点；两套宽屏布局（MD3 rail、Apple 侧栏壳）都
+    // 经 `_homeContentPane()`，后者调共用点。
     expect(
-      RegExp(r'_bodyWithMiniBar\(\)').allMatches(home).length,
-      greaterThanOrEqualTo(4),
-      reason: '一处定义 + 三套布局各一处调用；少一处就有平台看不见迷你条',
+      memberBody('_buildMobileLayout'),
+      contains('_bodyWithMiniBar()'),
+      reason: '移动布局必须经共用点挂迷你条',
     );
+    expect(
+      memberBody('_homeContentPane'),
+      contains('_bodyWithMiniBar()'),
+      reason: '宽屏内容区必须经共用点挂迷你条',
+    );
+    for (final String wideLayout in <String>[
+      '_buildDesktopLayout',
+      '_appleSidebarShell',
+    ]) {
+      expect(
+        memberBody(wideLayout),
+        contains('_homeContentPane()'),
+        reason: '$wideLayout 必须用共用的宽屏内容区，否则这套布局看不见迷你条',
+      );
+    }
   });
 
   test('设置页宽屏内联路径同样订阅下载阶段', () {

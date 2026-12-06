@@ -17,21 +17,34 @@ import 'dart:io';
 
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 
-/// 截屏识字实际要跑的引擎。
-enum ScreenOcrEngine { localModel, systemOcr, googleLens }
+/// 截屏识字实际要跑的引擎：漫画 OCR 引擎（[MangaOcrEngineId]）里能识别单张截图的
+/// 那三个。身份就是 [engine]，不另立字符串。
+enum ScreenOcrEngine {
+  localModel(MangaOcrEngineId.localOnnx),
+  systemOcr(MangaOcrEngineId.systemOcr),
+  googleLens(MangaOcrEngineId.googleLens);
 
-/// 截屏识字的引擎设置（偏好 `screen_ocr.engine`，wire 值冻结）。
+  const ScreenOcrEngine(this.engine);
+
+  final MangaOcrEngineId engine;
+}
+
+/// 截屏识字的引擎设置（偏好 `screen_ocr.engine`，wire 值冻结 = 引擎的
+/// [MangaOcrEngineId.wireName]）。
 enum ScreenOcrEngineSetting {
   /// 跟随全局 OCR 引擎偏好（出厂默认）。
-  followGlobal(''),
-  localModel('local_onnx'),
-  systemOcr('system_ocr'),
-  googleLens('google_lens');
+  followGlobal(null),
+  localModel(ScreenOcrEngine.localModel),
+  systemOcr(ScreenOcrEngine.systemOcr),
+  googleLens(ScreenOcrEngine.googleLens);
 
-  const ScreenOcrEngineSetting(this.storageValue);
+  const ScreenOcrEngineSetting(this.pinned);
+
+  /// 单独指定的引擎；null = 跟随全局。
+  final ScreenOcrEngine? pinned;
 
   /// 偏好里存的值；`''` = 跟随全局。
-  final String storageValue;
+  String get storageValue => pinned?.engine.wireName ?? '';
 
   /// 不认识的值（旧版本 / 手改）按跟随全局处理。
   static ScreenOcrEngineSetting fromStorage(String raw) {

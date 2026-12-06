@@ -12,7 +12,7 @@ import 'dart:convert';
 /// 再回头从中间读时会把整段真实首读压成 0（部分观测 + 标量水位 = 静默永久压制）。
 /// 区间并集对任意顺序都正确，没有特殊情况。
 ///
-/// 序列化为 JSON `[[start,end],...]`（视频按 `videoWatchCoveragePrefKey` 存偏好表）；
+/// 序列化为 JSON `[[start,end],...]`（视频 / 音乐存 `media_play_coverage` 表）；
 /// 解析容错：非法输入当空。
 class IntervalCoverage {
   IntervalCoverage([Iterable<(int, int)> ranges = const <(int, int)>[]]) {

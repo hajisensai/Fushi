@@ -8,9 +8,11 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 反馈 6nBmSBj_2W：互联远端视频的片段导出——host 裁无字幕原料段（`clipvideo`
 /// 端点 + `videoClipExport` 能力位），client 下载后在本机烧字幕。
@@ -77,7 +79,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String url, String tok) async => true,
   );
@@ -111,7 +113,7 @@ Future<FushiSyncServer> _startServer(
   FushiLibraryHostService library,
   String token,
 ) async {
-  final FushiSyncServer server = FushiSyncServer(
+  final FushiSyncServer server = partialSyncServer(
     syncDataDir: Directory.systemTemp.createTempSync('hbk_clip_srv').path,
     port: 0,
     token: token,
@@ -176,7 +178,7 @@ void main() {
         dest,
         startMs: 61000,
         endMs: 64500,
-        episodeIndex: 2,
+        episodeIndex: HostEpisodeIndex(2),
         audioStreamIndex: 1,
         audioStreamCount: 2,
       );

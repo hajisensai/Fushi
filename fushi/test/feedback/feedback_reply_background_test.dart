@@ -389,7 +389,7 @@ void main() {
       // 消息只带路径与前缀。
       Future<void> writer(String prefix) async {
         final ReceivePort done = ReceivePort();
-        await Isolate.spawn(_concurrentStateWriter, <Object>[
+        await spawnJobScopedIsolate(_concurrentStateWriter, <Object>[
           root.path,
           prefix,
           done.sendPort,

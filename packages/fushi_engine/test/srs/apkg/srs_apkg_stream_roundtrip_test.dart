@@ -363,10 +363,9 @@ void main() {
     );
 
     test('排程内核文件到文件解 zstd，结果与旧格式包相同', () async {
-      final FushiFsrs? lib = FushiFsrs.tryLoad(
+      final FushiFsrs lib = FushiFsrs.load(
         libraryPath: fushiFsrsPrebuiltPath(),
       );
-      if (lib == null) fail('fushi_fsrs native library unavailable');
       final Directory tmp = _tmp();
       final Uint8List col = legacyCollection();
       final File latest = File('${tmp.path}/latest.apkg')
@@ -387,11 +386,8 @@ void main() {
         options: kFullOptions,
         storeMedia: (String name, Uint8List b) async => name,
         zstdDecompressFile: (String i, String o) =>
-            switch (FfiFsrsEngine.zstdDecompressFile(i, o, library: lib)) {
-              null => null,
-              SrsZstdFileResult.ok => true,
-              _ => false,
-            },
+            FfiFsrsEngine.zstdDecompressFile(i, o, library: lib) ==
+            SrsZstdFileResult.ok,
       );
       final SrsImportReport ry = await importAnkiPackageFile(
         store: y,
@@ -404,7 +400,7 @@ void main() {
       expect(rx.notesAdded, greaterThan(0));
       expect(await _materialized(x), await _materialized(y));
 
-      // 截断的帧：数据非法（不是「内核不可用」）。
+      // 截断的帧：数据非法。
       final Uint8List frame = zstdRawFrame(col);
       final File bad = File('${tmp.path}/bad.apkg')
         ..writeAsBytesSync(
@@ -430,7 +426,7 @@ void main() {
       );
     });
 
-    test('排程内核不可用：明确报 needsKernel，不留临时目录', () async {
+    test('zstd 帧解不开：明确报 corrupt，不留临时目录', () async {
       final Directory tmp = _tmp();
       final File f = File('${tmp.path}/latest.apkg')
         ..writeAsBytesSync(
@@ -442,13 +438,13 @@ void main() {
           store: s,
           file: f,
           storeMedia: (String name, Uint8List b) async => name,
-          zstdDecompressFile: (String i, String o) => null,
+          zstdDecompressFile: (String i, String o) => false,
         ),
         throwsA(
           isA<SrsImportException>().having(
             (SrsImportException e) => e.code,
             'code',
-            SrsImportException.needsKernel,
+            SrsImportException.corrupt,
           ),
         ),
       );

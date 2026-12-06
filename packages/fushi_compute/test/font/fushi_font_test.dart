@@ -1,6 +1,6 @@
 // WOFF2 → sfnt（ffc_font_woff2_to_sfnt）：回归向量逐字节一致 + 结构合法 + 坏输入。
 //
-// 原生库是硬依赖：找不到库就失败（FushiComputeUnavailableError），不 skip。测试宿主下
+// 原生库是硬依赖：找不到库就失败（NativeLibraryUnavailableError），不 skip。测试宿主下
 // 加载器自动向上找 native/fushi_compute/prebuilt/<平台>/；FUSHI_COMPUTE_LIB 可覆盖。
 //
 // 回归向量（woff2_vectors.json）的 sfnt 哈希来自已删除的纯 Dart 解码器，Rust 输出在删除前

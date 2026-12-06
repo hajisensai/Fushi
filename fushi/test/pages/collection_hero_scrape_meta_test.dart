@@ -13,6 +13,11 @@ import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// BUG-1310 守卫：合集详情页 hero 展示刮削回来的作品资料。
 ///
@@ -32,6 +37,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// 整宽在顶、自带背景带；放送日期收成年份胶囊；页头（[MediaPosterDetailChrome]）
 /// 常驻一份作品名（滚过 hero 后淡入），所以标题断言限定在 hero 卡内。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -73,7 +79,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
@@ -107,7 +113,7 @@ void main() {
   }) async {
     await db.updateMediaCollectionCoverPath(
       collectionId,
-      coverPath ?? existingCoverPath,
+      rootRegistry.toStored(coverPath ?? existingCoverPath),
     );
     await db.upsertCollectionScrapeMeta(
       CollectionScrapeMetaCompanion.insert(
@@ -133,7 +139,7 @@ void main() {
             MediaImagesCompanion.insert(
               collectionId: Value<int?>(collectionId),
               kind: MediaImageKind.backdrop.dbValue,
-              path: backdropPath,
+              path: rootRegistry.toStored(backdropPath),
             ),
         ]);
     if (confirmedTitle != null) {
@@ -194,7 +200,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     await settleCoverProbes(tester);
   }
@@ -206,7 +212,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     await settleCoverProbes(tester);
   }
@@ -489,7 +495,7 @@ void main() {
   testWidgets('合集封面路径悬空 → 详情页 hero 回落到刮削的规范封面', (WidgetTester tester) async {
     await db.updateMediaCollectionCoverPath(
       collectionId,
-      '/moved-away/series/poster.jpg',
+      rootRegistry.toStored('/moved-away/series/poster.jpg'),
     );
     final int workId = await db.upsertVideoMetadataWork(
       VideoMetadataWorksCompanion.insert(
@@ -506,7 +512,9 @@ void main() {
           provider: 'tmdb',
           kind: 'cover',
           remoteUrl: 'https://image.example/moved-poster.jpg',
-          localPath: const Value<String?>('/moved-away/cache/poster.jpg'),
+          localPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable('/moved-away/cache/poster.jpg'),
+          ),
           updatedAt: 1,
         ),
       ],
@@ -567,7 +575,10 @@ void main() {
     // 网络盘上的同步文件 API 一律记账；两张图都已不在，探测落定后落到远程封面。
     final String netPoster = '${coverDir.path}/__fushi_net_mount__/poster.jpg';
     final String netCache = '${coverDir.path}/__fushi_net_mount__/cache.jpg';
-    await db.updateMediaCollectionCoverPath(collectionId, netPoster);
+    await db.updateMediaCollectionCoverPath(
+      collectionId,
+      rootRegistry.toStored(netPoster),
+    );
     final int workId = await db.upsertVideoMetadataWork(
       VideoMetadataWorksCompanion.insert(
         collectionId: Value<int?>(collectionId),
@@ -583,7 +594,9 @@ void main() {
           provider: 'tmdb',
           kind: 'cover',
           remoteUrl: 'https://image.example/net-poster.jpg',
-          localPath: Value<String?>(netCache),
+          localPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(netCache),
+          ),
           updatedAt: 1,
         ),
       ],

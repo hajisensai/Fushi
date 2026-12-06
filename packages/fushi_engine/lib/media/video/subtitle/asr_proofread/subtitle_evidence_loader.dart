@@ -17,7 +17,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_asr_subtitles/asr_subtitles.dart'
@@ -27,7 +26,8 @@ import 'package:fushi_asr_subtitles/asr_subtitles.dart'
         SubtitleSyncDecisionKind,
         uniqueCueStarts;
 import 'package:fushi_audio/fushi_audio_core.dart' show readTextWithEncoding;
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show fushiDebugPrint, runIsolateWithRoots;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_transfer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_burned_in_evidence.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
@@ -300,7 +300,7 @@ class SubtitleEvidenceCollector implements SubtitleEvidenceSource {
           asrReference,
         );
         if (t != null) tracks.add(t);
-      } catch (e) {
+      } on Exception catch (e) {
         fushiDebugPrint('[SubtitleEvidence] skip sidecar "$path": $e');
       }
     }
@@ -320,7 +320,7 @@ class SubtitleEvidenceCollector implements SubtitleEvidenceSource {
         }
       } on SubtitlePipelineCancelled {
         rethrow;
-      } catch (e) {
+      } on Exception catch (e) {
         fushiDebugPrint('[SubtitleEvidence] embedded probe failed: $e');
       }
       final SubtitleBurnedInReader? hard = burnedIn;
@@ -363,7 +363,7 @@ class SubtitleEvidenceCollector implements SubtitleEvidenceSource {
     if (format == null) return null;
     final String original = await readTextWithEncoding(File(path));
     final Uint8List bytes = Uint8List.fromList(utf8.encode(original));
-    final EmbeddedReferenceSyncResult sync = await Isolate.run(
+    final EmbeddedReferenceSyncResult sync = await runIsolateWithRoots(
       () => syncSubtitleBytesToReferences(
         subtitleBytes: bytes,
         references: asrReference,
@@ -501,7 +501,7 @@ String? _sidecarLanguageTag(String path, String videoPath) {
 Future<List<SubtitleEvidenceCue>> _parse(
   SubtitleFormat format,
   String content,
-) => Isolate.run(() => parseSubtitleEvidenceCues(format, content));
+) => runIsolateWithRoots(() => parseSubtitleEvidenceCues(format, content));
 
 /// 字幕全文 → 证据行（纯函数）。ASS 走样式参考解析（保留样式名判招牌 / 歌词），
 /// SRT / VTT 走通用解析器。按开始时间升序。

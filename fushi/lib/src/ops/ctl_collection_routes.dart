@@ -36,7 +36,7 @@ List<CtlRoute> buildCollectionCtlRoutes(OpContext context) {
       finishTracking: context.appModel.libraryFinishTracking,
     ),
     aiSettings: () => context.appModel.prefsRepo,
-    isReadonly: () => context.appModel.isMigrationReadonly,
+    gates: context.gates,
   );
 }
 
@@ -47,15 +47,8 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
   required LibraryCtlShelf Function() shelf,
   required AiSettingsSource Function() aiSettings,
   CollectionAiClientFactory? aiClientFactory,
-  bool Function()? isReadonly,
+  required OpGates gates,
 }) {
-  // 与书架管理其它写路由同一闸门：数据已迁到新版时旧版只读。dry-run 不写库，放行。
-  void requireWritable({bool dryRun = false}) {
-    if (!dryRun && (isReadonly?.call() ?? false)) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
-
   return <CtlRoute>[
     CtlRoute.put('$kCollectionCtlRoot/:id/order', (CtlCall call) async {
       final FushiDatabase db = database();
@@ -63,7 +56,6 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
       final MediaCollectionRow collection = await _collection(db, call);
       final List<String> tokens = call.stringList('keys');
       if (tokens.isEmpty) throw const CtlFailure.badRequest('keys 缺失');
-      requireWritable();
       final List<MediaCollectionItemRow> rows = await db.getCollectionItems(
         collection.id,
       );
@@ -75,14 +67,13 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
       await db.reorderCollectionItems(collection.id, ordered);
       await _markManual(db, collection.id);
       return s.collectionDetail(collection.id);
-    }),
+    }, availabilityFor: gates.writes),
     CtlRoute.post('$kCollectionCtlRoot/:id/sort', (CtlCall call) async {
       final FushiDatabase db = database();
       final LibraryCtlShelf s = shelf();
       final MediaCollectionRow collection = await _collection(db, call);
       final String by = call.requireString('by');
       final bool dryRun = call.optBool('dryRun') ?? false;
-      requireWritable(dryRun: dryRun);
       switch (by) {
         case 'title' || 'imported':
           return _sortByRule(
@@ -121,7 +112,7 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
           );
       }
       throw CtlFailure.badRequest('by 只能是 title / imported / ai：$by');
-    }),
+    }, availabilityFor: gates.writesUnless(isDryRunCall)),
   ];
 }
 
