@@ -22,6 +22,7 @@ import 'package:fushi_anki/fushi_anki.dart' show CardSourceLink;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
@@ -166,7 +167,8 @@ class SrsHtmlCardView extends ConsumerStatefulWidget {
   ConsumerState<SrsHtmlCardView> createState() => _SrsHtmlCardViewState();
 }
 
-class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView> {
+class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView>
+    with StateResourceScope<SrsHtmlCardView> {
   final ScrollController _scroll = ScrollController();
   final FocusNode _selectionFocus = FocusNode(
     debugLabel: 'srs-html-selection',
@@ -186,15 +188,24 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView> {
   @override
   void initState() {
     super.initState();
-    widget.bottomInset?.addListener(_onBottomInset);
+    _listenBottomInset();
+  }
+
+  /// 挂 / 换底部留白监听；没有时用空撤销顶掉旧槽位。
+  void _listenBottomInset() {
+    final Listenable? inset = widget.bottomInset;
+    if (inset != null) {
+      listenTo(inset, _onBottomInset, slot: #bottomInset);
+    } else {
+      onTeardown(() {}, slot: #bottomInset);
+    }
   }
 
   @override
   void didUpdateWidget(SrsHtmlCardView old) {
     super.didUpdateWidget(old);
     if (old.bottomInset != widget.bottomInset) {
-      old.bottomInset?.removeListener(_onBottomInset);
-      widget.bottomInset?.addListener(_onBottomInset);
+      _listenBottomInset();
     }
     if (old.face.cardId != widget.face.cardId ||
         old.face.showingAnswer != widget.face.showingAnswer) {
@@ -204,7 +215,6 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView> {
 
   @override
   void dispose() {
-    widget.bottomInset?.removeListener(_onBottomInset);
     _scroll.dispose();
     _selectionFocus.dispose();
     super.dispose();

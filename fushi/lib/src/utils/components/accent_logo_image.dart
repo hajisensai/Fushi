@@ -11,6 +11,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/utils/misc/logo_accent_tint.dart';
 import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
@@ -192,7 +193,8 @@ class AccentLogoTintBuilder extends StatefulWidget {
   State<AccentLogoTintBuilder> createState() => _AccentLogoTintBuilderState();
 }
 
-class _AccentLogoTintBuilderState extends State<AccentLogoTintBuilder> {
+class _AccentLogoTintBuilderState extends State<AccentLogoTintBuilder>
+    with StateResourceScope<AccentLogoTintBuilder> {
   late LogoAccentTint _settled = LogoAccentTint.fromAccent(
     widget.accent.toARGB32(),
   );
@@ -202,7 +204,7 @@ class _AccentLogoTintBuilderState extends State<AccentLogoTintBuilder> {
   @override
   void initState() {
     super.initState();
-    appLogoFollowsAccent.addListener(_onSwitchChanged);
+    listenTo(appLogoFollowsAccent, _onSwitchChanged);
   }
 
   void _onSwitchChanged() {
@@ -224,21 +226,17 @@ class _AccentLogoTintBuilderState extends State<AccentLogoTintBuilder> {
     if (next == _pending) return;
     _pending = next;
     _timer?.cancel();
-    _timer = Timer(widget.settle, () {
-      final LogoAccentTint? pending = _pending;
-      if (!mounted || pending == null) return;
-      setState(() {
-        _settled = pending;
-        _pending = null;
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    appLogoFollowsAccent.removeListener(_onSwitchChanged);
-    _timer?.cancel();
-    super.dispose();
+    _timer = ownTimer(
+      Timer(widget.settle, () {
+        final LogoAccentTint? pending = _pending;
+        if (!mounted || pending == null) return;
+        setState(() {
+          _settled = pending;
+          _pending = null;
+        });
+      }),
+      slot: #settle,
+    );
   }
 
   @override

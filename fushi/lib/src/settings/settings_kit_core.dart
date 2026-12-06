@@ -5,6 +5,7 @@ import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
@@ -705,7 +706,8 @@ class SettingsSearchBar extends StatefulWidget {
   State<SettingsSearchBar> createState() => _SettingsSearchBarState();
 }
 
-class _SettingsSearchBarState extends State<SettingsSearchBar> {
+class _SettingsSearchBarState extends State<SettingsSearchBar>
+    with StateResourceScope<SettingsSearchBar> {
   FocusNode? _ownFocusNode;
 
   FocusNode get _focusNode =>
@@ -714,27 +716,25 @@ class _SettingsSearchBarState extends State<SettingsSearchBar> {
   @override
   void initState() {
     super.initState();
-    _focusNode.addListener(_onFocusChanged);
-    widget.controller.addListener(_onTextChanged);
+    listenTo(_focusNode, _onFocusChanged, slot: #focus);
+    listenTo(widget.controller, _onTextChanged, slot: #text);
   }
 
   @override
   void didUpdateWidget(SettingsSearchBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onTextChanged);
-      widget.controller.addListener(_onTextChanged);
+      listenTo(widget.controller, _onTextChanged, slot: #text);
     }
     if (oldWidget.focusNode != widget.focusNode) {
-      (oldWidget.focusNode ?? _ownFocusNode)?.removeListener(_onFocusChanged);
-      _focusNode.addListener(_onFocusChanged);
+      listenTo(_focusNode, _onFocusChanged, slot: #focus);
     }
   }
 
   @override
   void dispose() {
-    _focusNode.removeListener(_onFocusChanged);
-    widget.controller.removeListener(_onTextChanged);
+    // 先摘监听再释放自有 FocusNode。
+    releaseResources();
     _ownFocusNode?.dispose();
     super.dispose();
   }
@@ -1017,7 +1017,8 @@ class SettingsFloatingHeader extends StatefulWidget {
   State<SettingsFloatingHeader> createState() => _SettingsFloatingHeaderState();
 }
 
-class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
+class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
+    with StateResourceScope<SettingsFloatingHeader> {
   bool _collapsed = false;
 
   /// 页头大字形态（重设计外壳，墨水屏除外）下的滚动偏移（封顶
@@ -1031,23 +1032,25 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
   @override
   void initState() {
     super.initState();
-    widget.scrollController?.addListener(_onScroll);
+    _listenScroll();
   }
 
   @override
   void didUpdateWidget(SettingsFloatingHeader oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scrollController != widget.scrollController) {
-      oldWidget.scrollController?.removeListener(_onScroll);
-      widget.scrollController?.addListener(_onScroll);
+      _listenScroll();
       _onScroll();
     }
   }
 
-  @override
-  void dispose() {
-    widget.scrollController?.removeListener(_onScroll);
-    super.dispose();
+  void _listenScroll() {
+    final ScrollController? controller = widget.scrollController;
+    if (controller != null) {
+      listenTo(controller, _onScroll, slot: #scroll);
+    } else {
+      onTeardown(() {}, slot: #scroll);
+    }
   }
 
   void _onScroll() {
@@ -1358,7 +1361,8 @@ class SettingsSectionJumpBar extends StatefulWidget {
   State<SettingsSectionJumpBar> createState() => _SettingsSectionJumpBarState();
 }
 
-class _SettingsSectionJumpBarState extends State<SettingsSectionJumpBar> {
+class _SettingsSectionJumpBarState extends State<SettingsSectionJumpBar>
+    with StateResourceScope<SettingsSectionJumpBar> {
   final ScrollController _controller = ScrollController();
 
   /// 每个分组胶囊一把 key，按分组 id 取：定位当前胶囊的几何用。分组集合变了就
@@ -1399,7 +1403,7 @@ class _SettingsSectionJumpBarState extends State<SettingsSectionJumpBar> {
   void _scheduleRevealActive({required bool animate}) {
     final String? id = widget.activeId;
     if (id == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+    schedulePostFrame((Duration _) {
       if (!mounted || !_controller.hasClients) return;
       final BuildContext? chipContext = _chipKeys[id]?.currentContext;
       final RenderObject? chip = chipContext?.findRenderObject();

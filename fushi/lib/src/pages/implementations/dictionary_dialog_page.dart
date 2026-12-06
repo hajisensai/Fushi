@@ -75,6 +75,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 // ── BUG-1493：下载/导入两阶段的可归因进度 ──────────────────────────────
 //
@@ -459,19 +460,6 @@ class _DictionaryDialogPageState extends BasePageState {
 
   @override
   void dispose() {
-    DictionaryRepository.remoteDictionariesRevision.removeListener(
-      _onRemoteDictionariesChanged,
-    );
-    SyncRepository.fushiClientUrlsRevision.removeListener(
-      _onRemoteDictionariesChanged,
-    );
-    RemoteDictionaryCatalogService.catalogRevision.removeListener(
-      _onRemoteDictionariesChanged,
-    );
-    RemoteDictionaryCatalogService.reachabilityRevision.removeListener(
-      _onReachabilityChanged,
-    );
-    DictionaryFileHealthMonitor.instance.removeListener(_onFileHealthChanged);
     _revision.dispose();
     for (final FocusNode node in _rowFocusNodes.values) {
       node.dispose();
@@ -488,23 +476,27 @@ class _DictionaryDialogPageState extends BasePageState {
     super.initState();
     // 服务器词典目录刷新 / 配置写入 / 配对列表（设备名、「用它查词典」开关）变化时
     // 跟着重建：服务器行由词典仓库持有，页面不存镜像。
-    DictionaryRepository.remoteDictionariesRevision.addListener(
+    listenTo(
+      DictionaryRepository.remoteDictionariesRevision,
       _onRemoteDictionariesChanged,
     );
-    SyncRepository.fushiClientUrlsRevision.addListener(
+    listenTo(
+      SyncRepository.fushiClientUrlsRevision,
       _onRemoteDictionariesChanged,
     );
     // 关掉「用它查词典」的 host 不在仓库的服务器行里，它的目录变化只走目录广播。
-    RemoteDictionaryCatalogService.catalogRevision.addListener(
+    listenTo(
+      RemoteDictionaryCatalogService.catalogRevision,
       _onRemoteDictionariesChanged,
     );
-    RemoteDictionaryCatalogService.reachabilityRevision.addListener(
+    listenTo(
+      RemoteDictionaryCatalogService.reachabilityRevision,
       _onReachabilityChanged,
     );
     // BUG-5489：词典文件状态（不在 / 读不到）由 AppModel 的装载路径判定，变了就重建
     // 行标签、顶部横幅与详情（sheet 经 [_revision] 跟着刷新）。
-    DictionaryFileHealthMonitor.instance.addListener(_onFileHealthChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    listenTo(DictionaryFileHealthMonitor.instance, _onFileHealthChanged);
+    schedulePostFrame((_) {
       if (!mounted) return;
       unawaited(_loadServerSources());
       unawaited(_loadProfileName());
@@ -513,14 +505,14 @@ class _DictionaryDialogPageState extends BasePageState {
       final DictionaryImportAction? action =
           (widget as DictionaryDialogPage).initialAction;
       if (action != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           if (mounted) unawaited(runImportAction(action));
         });
       }
       final List<String> paths =
           (widget as DictionaryDialogPage).initialImportPaths;
       if (paths.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           debugPrint(
             '[fushi-drop] [dictionary-dialog] initialImportPaths=${paths.length}',
           );
@@ -4761,20 +4753,16 @@ class DictionaryDownloadProgressAutoCloser extends StatefulWidget {
 }
 
 class _DictionaryDownloadProgressAutoCloserState
-    extends State<DictionaryDownloadProgressAutoCloser> {
+    extends State<DictionaryDownloadProgressAutoCloser>
+    with StateResourceScope<DictionaryDownloadProgressAutoCloser> {
   @override
   void initState() {
     super.initState();
     widget.phase.addListener(_onPhaseChanged);
+    onTeardown(() => widget.phase.removeListener(_onPhaseChanged));
     // 任务可能在对话框插进树之前就跑完了（本地覆盖导入的极快路径），此时不会再有
     // 任何一次 phase 变化来触发关闭，必须在首帧后补查一次。
-    WidgetsBinding.instance.addPostFrameCallback((_) => _onPhaseChanged());
-  }
-
-  @override
-  void dispose() {
-    widget.phase.removeListener(_onPhaseChanged);
-    super.dispose();
+    schedulePostFrame((_) => _onPhaseChanged());
   }
 
   void _onPhaseChanged() {

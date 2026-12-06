@@ -56,6 +56,7 @@ import 'package:fushi/src/utils/components/fushi_scroll_motion.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show shelfCoverCard;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 曲目行是否换成 [MusicTrackRowSurface]（重设计外壳生效、非墨水屏）。
 bool musicTrackRowSurfaceActive(BuildContext context) =>
@@ -712,29 +713,23 @@ class MusicNowPlayingMatch extends StatefulWidget {
   State<MusicNowPlayingMatch> createState() => _MusicNowPlayingMatchState();
 }
 
-class _MusicNowPlayingMatchState extends State<MusicNowPlayingMatch> {
+class _MusicNowPlayingMatchState extends State<MusicNowPlayingMatch>
+    with StateResourceScope<MusicNowPlayingMatch> {
   late bool _playing = widget.isCurrent();
 
   @override
   void initState() {
     super.initState();
-    widget.listenable.addListener(_changed);
+    listenTo(widget.listenable, _changed, slot: #listenable);
   }
 
   @override
   void didUpdateWidget(MusicNowPlayingMatch oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.listenable != widget.listenable) {
-      oldWidget.listenable.removeListener(_changed);
-      widget.listenable.addListener(_changed);
+      listenTo(widget.listenable, _changed, slot: #listenable);
     }
     _playing = widget.isCurrent();
-  }
-
-  @override
-  void dispose() {
-    widget.listenable.removeListener(_changed);
-    super.dispose();
   }
 
   void _changed() {

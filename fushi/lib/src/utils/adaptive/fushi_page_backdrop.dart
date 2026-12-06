@@ -1,5 +1,6 @@
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
@@ -463,7 +464,8 @@ class FushiCoveredPageSnapshot extends StatefulWidget {
       _FushiCoveredPageSnapshotState();
 }
 
-class _FushiCoveredPageSnapshotState extends State<FushiCoveredPageSnapshot> {
+class _FushiCoveredPageSnapshotState extends State<FushiCoveredPageSnapshot>
+    with StateResourceScope<FushiCoveredPageSnapshot> {
   final SnapshotController _controller = SnapshotController();
 
   /// 已排了「隔两帧开拍」、还没轮到。转场途中页面照常重建（`didUpdateWidget`
@@ -476,23 +478,31 @@ class _FushiCoveredPageSnapshotState extends State<FushiCoveredPageSnapshot> {
   @override
   void initState() {
     super.initState();
-    widget.secondaryAnimation.addStatusListener(_onStatus);
+    _listenStatus();
     _sync();
+  }
+
+  /// 挂 / 换被盖进度的状态监听：同槽位先撤上一条（先登记撤销再挂）。
+  void _listenStatus() {
+    final Animation<double> animation = widget.secondaryAnimation;
+    onTeardown(
+      () => animation.removeStatusListener(_onStatus),
+      slot: #secondaryAnimation,
+    );
+    animation.addStatusListener(_onStatus);
   }
 
   @override
   void didUpdateWidget(FushiCoveredPageSnapshot oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.secondaryAnimation != widget.secondaryAnimation) {
-      oldWidget.secondaryAnimation.removeStatusListener(_onStatus);
-      widget.secondaryAnimation.addStatusListener(_onStatus);
+      _listenStatus();
     }
     _sync();
   }
 
   @override
   void dispose() {
-    widget.secondaryAnimation.removeStatusListener(_onStatus);
     _controller.dispose();
     super.dispose();
   }

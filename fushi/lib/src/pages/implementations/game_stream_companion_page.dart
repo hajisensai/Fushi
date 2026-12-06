@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -155,7 +156,8 @@ class GameStreamCompanionPage extends StatefulWidget {
       _GameStreamCompanionPageState();
 }
 
-class _GameStreamCompanionPageState extends State<GameStreamCompanionPage> {
+class _GameStreamCompanionPageState extends State<GameStreamCompanionPage>
+    with StateResourceScope<GameStreamCompanionPage> {
   final GlobalKey<DictionaryPopupWebViewState> _dictionaryKey =
       GlobalKey<DictionaryPopupWebViewState>();
   StreamSubscription<GameStreamCompanionDictionaryCommand>? _commands;
@@ -165,15 +167,20 @@ class _GameStreamCompanionPageState extends State<GameStreamCompanionPage> {
   @override
   void initState() {
     super.initState();
-    _commands = _controller.commands.listen(_runCommand);
+    _commands = ownSubscription(
+      _controller.commands.listen(_runCommand),
+      slot: #commands,
+    );
   }
 
   @override
   void didUpdateWidget(GameStreamCompanionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      unawaited(_commands?.cancel());
-      _commands = _controller.commands.listen(_runCommand);
+      _commands = ownSubscription(
+        _controller.commands.listen(_runCommand),
+        slot: #commands,
+      );
     }
   }
 

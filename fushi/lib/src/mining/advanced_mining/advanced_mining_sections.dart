@@ -30,6 +30,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
@@ -1321,7 +1322,8 @@ class AdvancedMiningRangeBar extends StatefulWidget {
   State<AdvancedMiningRangeBar> createState() => _AdvancedMiningRangeBarState();
 }
 
-class _AdvancedMiningRangeBarState extends State<AdvancedMiningRangeBar> {
+class _AdvancedMiningRangeBarState extends State<AdvancedMiningRangeBar>
+    with StateResourceScope<AdvancedMiningRangeBar> {
   final FocusNode _startFocus = FocusNode(debugLabel: 'miningRangeStart');
   final FocusNode _endFocus = FocusNode(debugLabel: 'miningRangeEnd');
 
@@ -1356,6 +1358,11 @@ class _AdvancedMiningRangeBarState extends State<AdvancedMiningRangeBar> {
   void initState() {
     super.initState();
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
+    onTeardown(
+      () => FocusManager.instance.removeHighlightModeListener(
+        _onHighlightModeChanged,
+      ),
+    );
   }
 
   @override
@@ -1370,7 +1377,6 @@ class _AdvancedMiningRangeBarState extends State<AdvancedMiningRangeBar> {
 
   @override
   void dispose() {
-    FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
     _startFocus.dispose();
     _endFocus.dispose();
     super.dispose();
@@ -2009,7 +2015,8 @@ class AdvancedMiningFrameThumb extends StatefulWidget {
       _AdvancedMiningFrameThumbState();
 }
 
-class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb> {
+class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb>
+    with StateResourceScope<AdvancedMiningFrameThumb> {
   Timer? _timer;
   int _gen = 0;
   Uint8List? _bytes;
@@ -2034,9 +2041,12 @@ class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb> {
   }
 
   void _schedule() {
-    _timer?.cancel();
     final int gen = ++_gen;
-    _timer = Timer(AdvancedMiningFrameThumb.debounce, () => _fetch(gen));
+    _timer?.cancel();
+    _timer = ownTimer(
+      Timer(AdvancedMiningFrameThumb.debounce, () => _fetch(gen)),
+      slot: #thumbTimer,
+    );
   }
 
   Future<void> _fetch(int gen) async {

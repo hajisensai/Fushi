@@ -33,6 +33,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/tts/system_tts_provider.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
@@ -228,7 +229,8 @@ class TtsVoiceSettingsPage extends StatefulWidget {
   State<TtsVoiceSettingsPage> createState() => _TtsVoiceSettingsPageState();
 }
 
-class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage> {
+class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
+    with StateResourceScope<TtsVoiceSettingsPage> {
   late List<TtsVoicePreset> _presets = widget.services.store.loadPresets();
   late String? _activeId = widget.services.store.activePreset()?.id;
 
@@ -255,7 +257,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage> {
   /// 选中 [id]；窄屏再推进它的编辑页（宽屏右侧窗格已经显示它）。
   void _focusPreset(String id) {
     _selectedId = id;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       if (!ttsUsesWideLayout(MediaQuery.sizeOf(context).width)) {
         unawaited(_openEditor(id));
@@ -542,7 +544,8 @@ class _TtsVoiceEditorPage extends StatefulWidget {
   State<_TtsVoiceEditorPage> createState() => _TtsVoiceEditorPageState();
 }
 
-class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
+class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
+    with StateResourceScope<_TtsVoiceEditorPage> {
   final Map<String, TextEditingController> _controllers =
       <String, TextEditingController>{};
   late final TextEditingController _testText = TextEditingController(
@@ -581,9 +584,17 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
   void initState() {
     super.initState();
     _local.addListener(_onLocalEngine);
+    onTeardown(() => _local.removeListener(_onLocalEngine));
     _localIrodori.addListener(_onLocalEngine);
+    onTeardown(() => _localIrodori.removeListener(_onLocalEngine));
     widget.services.localVoicevox.addListener(_onLocalEngine);
+    onTeardown(
+      () => widget.services.localVoicevox.removeListener(_onLocalEngine),
+    );
     widget.services.localAivisSpeech.addListener(_onLocalEngine);
+    onTeardown(
+      () => widget.services.localAivisSpeech.removeListener(_onLocalEngine),
+    );
     _maybeAutoDetectVoicepeak(_preset);
   }
 
@@ -593,10 +604,6 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
 
   @override
   void dispose() {
-    _local.removeListener(_onLocalEngine);
-    _localIrodori.removeListener(_onLocalEngine);
-    widget.services.localVoicevox.removeListener(_onLocalEngine);
-    widget.services.localAivisSpeech.removeListener(_onLocalEngine);
     _testCancel?.cancel();
     unawaited(_releaseTestPlayer());
     for (final TextEditingController c in _controllers.values) {
