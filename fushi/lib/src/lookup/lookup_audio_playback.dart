@@ -31,6 +31,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 
 export 'package:fushi/src/utils/misc/word_audio_cache.dart'
     show kWordAudioCacheMaxFiles;
+export 'package:fushi/src/lookup/lookup_word_audio_entries.dart';
 export 'package:fushi_engine/dictionary/word_audio_request.dart';
 
 /// 单次本地音频库查询的**预算**上限：超过就不再等，把控制权还给 UI
@@ -124,28 +125,6 @@ Future<String?> resolveLookupAudioUrl(
     profileView: profileView,
   );
 }
-
-/// [lookupWordAudioEntries] 里代表「TTS 兜底声音」的那一项（不是可请求的 URL，
-/// 只当标记；解析一律走 [resolveLookupAudioUrl]）。
-const String kLookupTtsFallbackAudioEntry = 'fushi://tts-fallback';
-
-/// 查词表面能从哪里拿到单词音频，按 [resolveLookupAudioUrl] 的解析顺序：已启用的
-/// 音频源，然后是用户显式选过的 TTS 兜底声音（[lookupTtsFallbackVoiceOf]）。
-///
-/// 这是弹窗 `window.audioSources`（in-app 弹窗与 app 外查词窗共用的注入）和浏览器
-/// 扩展查词响应 `audioSources` 的唯一来源；popup.js / 扩展只看它非空就渲染 ♪、
-/// 触发自动朗读。BUG-5747：以前下发的只有已启用音频源——源全关、只选了兜底声音时
-/// ♪ 整颗不渲染、自动朗读不响，兜底声音在查词里永远够不着，而单击 ♪ 走的
-/// [resolveLookupAudioUrl] 明明能合成。两边从同一份「能播什么」派生，就不会再分叉。
-///
-/// [prefs]：兜底声音按哪份配置读（App 当前配置，或浏览器扩展所选配置的偏好）。
-List<String> lookupWordAudioEntries({
-  required List<String> enabledSources,
-  required PreferencesRepository prefs,
-}) => <String>[
-  ...enabledSources,
-  if (lookupTtsFallbackVoiceOf(prefs) != null) kLookupTtsFallbackAudioEntry,
-];
 
 List<AudioSourceConfig> _lookupAudioSourceConfigs(
   LookupAudioHost host,
