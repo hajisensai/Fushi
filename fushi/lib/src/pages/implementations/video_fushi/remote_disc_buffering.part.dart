@@ -14,6 +14,8 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
     final bool suggest = _remoteDiscBufferingMonitor.update(
       buffering: controller.isBuffering,
       now: DateTime.now(),
+      playing: controller.isPlaying,
+      seeking: controller.seekInFlight,
     );
     if (!suggest) return;
     if (appModel.prefsRepo.videoDiscRemoteBufferingNoticeSuppressed) return;

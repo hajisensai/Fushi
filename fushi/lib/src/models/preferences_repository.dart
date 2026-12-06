@@ -11,7 +11,10 @@ import 'package:fushi_dictionary/fushi_dictionary.dart'
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
-    show kDesktopCloseToTrayPref;
+    show
+        kDesktopCloseToTrayPref,
+        kFloatingBallIdleOpacityPref,
+        kFloatingBallSizePref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -61,6 +64,7 @@ import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
+import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart'
     show kVideoDownloadTargetSourceIdPrefKey;
 import 'package:fushi/src/media/music/music_resume.dart';
@@ -1594,6 +1598,33 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setFloatingBallShowLabels(bool value) async {
     await setPref('floating_ball.show_labels', value);
+    notifyListeners();
+  }
+
+  /// 应用内悬浮球球径（dp）与收起态不透明度；读出时夹进可调范围，坏值落回出厂。
+  /// 应用外原生球不读这两项（原生几何另有常量）。
+  double get floatingBallSize {
+    final double d = get(kFloatingBallSizePref);
+    if (!d.isFinite) return kReaderFloatingBallSize;
+    return d.clamp(kReaderFloatingBallMinSize, kReaderFloatingBallMaxSize);
+  }
+
+  Future<void> setFloatingBallSize(double value) async {
+    await set(kFloatingBallSizePref, value);
+    notifyListeners();
+  }
+
+  double get floatingBallIdleOpacity {
+    final double d = get(kFloatingBallIdleOpacityPref);
+    if (!d.isFinite) return kReaderFloatingBallIdleOpacity;
+    return d.clamp(
+      kReaderFloatingBallMinIdleOpacity,
+      kReaderFloatingBallMaxIdleOpacity,
+    );
+  }
+
+  Future<void> setFloatingBallIdleOpacity(double value) async {
+    await set(kFloatingBallIdleOpacityPref, value);
     notifyListeners();
   }
 

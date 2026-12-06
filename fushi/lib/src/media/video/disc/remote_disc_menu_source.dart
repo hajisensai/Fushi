@@ -284,27 +284,61 @@ RemoteDiscStreamBlock? remoteDiscStreamBlockFor(DiscShareManifest manifest) =>
 
 /// 流式原盘的「反复缓冲」判据（拍板决策：只给一条可关闭的提示，绝不强制切换）。
 ///
-/// 只数**起播之后**的缓冲：开盘时的第一次缓冲是建立连接、预读索引，不说明带宽不够。
-/// [window] 内出现 [threshold] 次「播放中 → 缓冲」就该提示；一个会话至多提示一次。
+/// 只数**连续播放中的停顿**：开盘时的第一次缓冲是建立连接、预读索引，菜单跳转 / seek /
+/// 切标题 / 暂停后恢复引起的缓冲是「用户动了播放位置」，都不说明带宽不够。具体：
+/// - 缓冲起点那一刻必须是播放态且没有 seek 在途；
+/// - 最近 [grace] 内出现过暂停或 seek 在途，视为用户刚动过，这次缓冲不算；
+/// - 一次缓冲期间用户暂停或 seek，这次缓冲整个作废。
+/// [window] 内累计 [threshold] 次停顿就该提示；一个会话至多提示一次。
 class RemoteDiscBufferingMonitor {
   RemoteDiscBufferingMonitor({
     this.threshold = 3,
     this.window = const Duration(minutes: 2),
+    this.grace = const Duration(seconds: 3),
   });
 
   final int threshold;
   final Duration window;
+  final Duration grace;
   final List<DateTime> _stalls = <DateTime>[];
   bool _playedOnce = false;
   bool _buffering = false;
+  bool _currentCounted = false;
   bool _suggested = false;
 
-  /// 喂一次缓冲态；返回 true = 现在该提示。
-  bool update({required bool buffering, required DateTime now}) {
+  /// 上一次喂入时是否处于扰动（暂停 / 菜单 / seek 在途）。
+  bool _disturbed = false;
+
+  /// 扰动最后一次被看到的时刻，含扰动**结束**那一刻：暂停期间 controller 不发通知
+  /// （位置冻结），只记「看到暂停」会让宽限从按下暂停算起，暂停超过 [grace] 再恢复时
+  /// 恢复瞬间的缓冲就漏判成停顿；所以由扰动转回正常播放的第一次喂入也盖一次章。
+  DateTime? _lastDisturbedAt;
+
+  /// 喂一次状态；返回 true = 现在该提示。[playing] = 播放器处于播放态（非暂停 /
+  /// 非菜单），[seeking] = 有 seek 在途。
+  bool update({
+    required bool buffering,
+    required DateTime now,
+    bool playing = true,
+    bool seeking = false,
+  }) {
+    final bool disturbed = !playing || seeking;
+    if (disturbed || _disturbed) _lastDisturbedAt = now;
+    _disturbed = disturbed;
+    if (disturbed) {
+      if (_buffering && _currentCounted && _stalls.isNotEmpty) {
+        _stalls.removeLast();
+        _currentCounted = false;
+      }
+    }
+    if (!buffering && playing && !seeking) _playedOnce = true;
     final bool started = buffering && !_buffering;
-    if (!buffering) _playedOnce = true;
     _buffering = buffering;
-    if (!started || !_playedOnce || _suggested) return false;
+    if (!buffering) _currentCounted = false;
+    if (!started || disturbed || !_playedOnce || _suggested) return false;
+    final DateTime? last = _lastDisturbedAt;
+    if (last != null && now.difference(last) < grace) return false;
+    _currentCounted = true;
     _stalls
       ..add(now)
       ..removeWhere((DateTime at) => now.difference(at) > window);

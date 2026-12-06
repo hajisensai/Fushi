@@ -38,6 +38,8 @@ import 'package:fushi/src/models/preference_keys.dart'
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
+import 'package:fushi/src/reader/reader_floating_ball.dart'
+    show kReaderFloatingBallIdleOpacity, kReaderFloatingBallSize;
 import 'package:fushi/src/models/theme_notifier.dart'
     show kCustomThemeDefaultSeed;
 import 'package:fushi/src/utils/misc/update_check_cache.dart'
@@ -50,6 +52,24 @@ const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
   'desktop_close_to_tray',
   defaultValue: false,
   policy: PrefPolicy.profileUnsynced,
+  kind: PrefKind.setting,
+);
+
+/// 应用内悬浮球球径（dp，设置 → 悬浮球 → 大小）与收起态不透明度。存的是用户拖到的原值，
+/// 读出时由 `PreferencesRepository.floatingBallSize` / `floatingBallIdleOpacity` 夹进
+/// 可调范围。应用外原生球不读这两项（原生几何固定 48）。随 Profile、可同步，与
+/// `floating_ball.*` 其余外观设置同一策略。
+const PrefKey<double> kFloatingBallSizePref = PrefKey<double>(
+  'floating_ball.size',
+  defaultValue: kReaderFloatingBallSize,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+const PrefKey<double> kFloatingBallIdleOpacityPref = PrefKey<double>(
+  'floating_ball.idle_opacity',
+  defaultValue: kReaderFloatingBallIdleOpacity,
+  policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );
 
@@ -87,6 +107,8 @@ const PrefKey<bool> kUpdateSystemNotificationsEnabledPref = PrefKey<bool>(
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
+  kFloatingBallSizePref,
+  kFloatingBallIdleOpacityPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
   // 形状的按 profileUnsynced），只是补上形态。

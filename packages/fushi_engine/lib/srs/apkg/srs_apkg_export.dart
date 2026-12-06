@@ -35,7 +35,8 @@ typedef SrsMediaLoad = Future<Uint8List?> Function(String name);
 /// revlog 只导 [SrsLogKind.review]、`time` 写真实用时不截断、只导有复习日志的笔记；牌组 / 预设 /
 /// 笔记类型 / 模板名换成编号，字段名由 [fieldNames] 给，模板正文换成只引用首字段的占位、CSS 清空，
 /// 标签清空，guid 换成 `sha256(guid)` 前 10 位；字段值由 [fieldValues] 给（不保留的写空串）；另建
-/// `fushi_revlog_origin`（每条 revlog 的 [SrsReviewLog.origin]）与 `fushi_donation_meta`（[meta]）两张表。
+/// `fushi_revlog_origin`（每条 revlog 的 [SrsReviewLog.origin]）、`fushi_revlog_timing`（记了翻面前用时的 revlog 的
+/// [SrsReviewLog.questionMs]）与 `fushi_donation_meta`（[meta]）三张表。
 /// 不带 fushi-ext、不带媒体由调用方的 [SrsAnkiExportOptions.ankiCompatible] 与不传 `loadMedia` 保证。
 class SrsApkgRedaction {
   const SrsApkgRedaction({
@@ -397,6 +398,16 @@ class _Exporter {
       final PreparedStatement? insOrigin = redaction == null
           ? null
           : db.prepare('INSERT INTO fushi_revlog_origin VALUES (?,?)');
+      // 翻面前用时（Anki revlog 没有这一列）：只有记了它的复习有一行，`revlog.time` 仍是正反面合计。
+      if (redaction != null) {
+        db.execute(
+          'CREATE TABLE fushi_revlog_timing '
+          '(id INTEGER PRIMARY KEY, question_ms INTEGER NOT NULL)',
+        );
+      }
+      final PreparedStatement? insTiming = redaction == null
+          ? null
+          : db.prepare('INSERT INTO fushi_revlog_timing VALUES (?,?)');
       final Map<String, int> revlogIds = <String, int>{};
       final Map<String, int> extLogCards = <String, int>{};
       final Map<String, Object?> extNotes = <String, Object?>{};
@@ -527,6 +538,8 @@ class _Exporter {
             SrsReviewType.toAnki(l.reviewType),
           ]);
           insOrigin?.execute(<Object?>[id, l.origin]);
+          final int? questionMs = l.questionMs;
+          if (questionMs != null) insTiming?.execute(<Object?>[id, questionMs]);
           lastIvl[cid] = ivl;
         }
 
@@ -605,6 +618,7 @@ class _Exporter {
         insCard.close();
         insRev.close();
         insOrigin?.close();
+        insTiming?.close();
       }
 
       ext?.finish(<String, Object?>{
