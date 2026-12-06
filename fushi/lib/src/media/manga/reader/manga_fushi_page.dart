@@ -23,6 +23,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/profile/combo/work_combo_panel.dart'
+    show showWorkComboDialog, workComboToolbarItem;
+import 'package:fushi/src/pages/implementations/profile_management_page.dart'
+    show askWorkComboSaveAsName;
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart'
     show TtsServices;
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
@@ -2322,6 +2326,42 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   MangaChromeAction? chromeHostJumpHistoryMenuAction() => _jump.menuAction();
+
+  /// 「本作品配置：…」：解析入参取本页进作品会话时登记的那份（[WorkProfileScope.contextOf]）。
+  @override
+  MangaChromeAction? chromeHostWorkComboMenuAction() {
+    final WorkProfileScope scope = WorkProfileScope.instance;
+    final WorkComboContext? work = scope.contextOf(this);
+    final ProfileUiState profiles = ref.read(profileViewModelProvider);
+    final FushiToolbarItem? item = workComboToolbarItem(
+      work: work,
+      layers: scope.sessionOf(this)?.layers ?? const {},
+      listedNames: <int, String>{
+        for (final ProfileRow p in profiles.profiles) p.id: p.name,
+      },
+      defaultName: profiles.activeProfile?.name ?? '',
+      onOpen: () {
+        if (work == null) return;
+        unawaited(
+          showWorkComboDialog(
+            context,
+            editing: ref.read(profileViewModelProvider.notifier),
+            work: work,
+            title: _bookRow?.title ?? '',
+            askName: askWorkComboSaveAsName,
+          ),
+        );
+      },
+    );
+    if (item == null) return null;
+    return MangaChromeAction(
+      key: item.key,
+      icon: item.icon,
+      label: item.label,
+      onPressed: item.onPressed,
+      slot: MangaChromeSlot.overflow,
+    );
+  }
 
   @override
   ({List<double> back, List<double> forward})? chromeHostJumpMarks() =>

@@ -8,7 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/profile/combo/combo_repository.dart'
-    show ComboMigrationReport;
+    show ComboDocument, ComboMigrationReport;
 import 'package:fushi/src/profile/profile_deletion_cascade.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/combo/combo_editing.dart';
@@ -322,6 +322,13 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
         languageTag: languageTag,
         mediaType: mediaType,
       ),
+      context: bookUid == null
+          ? null
+          : WorkComboContext(
+              bookUid: bookUid,
+              mediaType: mediaType,
+              languageTag: languageTag,
+            ),
     );
     if (!installed) return;
     if (endWhen != null) {
@@ -618,6 +625,38 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
   }) => _profileDraftCoordinator._runProfileMutation(
     (_ProfileDraftMutation _) =>
         _repo.restoreWorkNode(bookUid: bookUid, nodeId: nodeId),
+  );
+
+  /// 组合 [profileId] 此刻的拆分（操作目录撤销快照，[ProfileRepository.comboSplitsOf]）。
+  Future<ComboDocument> comboSplitsOf(int profileId) =>
+      _repo.comboSplitsOf(profileId);
+
+  /// 把组合 [profileId] 的拆分整份换回 [document]（撤销）；激活配置时重新应用。
+  Future<void> replaceComboSplits(int profileId, ComboDocument document) =>
+      _profileDraftCoordinator._runProfileMutation((
+        _ProfileDraftMutation mutation,
+      ) async {
+        final bool reapply = await _repo.replaceComboSplits(
+          profileId,
+          document,
+        );
+        if (!reapply) return;
+        mutation.invalidateDrafts();
+        await _repo.applyProfile(profileId);
+        await _onProfileApplied();
+      });
+
+  /// 作品 [bookUid] 作品层此刻的快照（[ProfileRepository.workComboSnapshotOf]）。
+  Future<WorkComboSnapshot> workComboSnapshotOf(String bookUid) =>
+      _repo.workComboSnapshotOf(bookUid);
+
+  /// 把作品 [bookUid] 的作品层换回 [before]（撤销）；false = 已被后来的改绑取代、没动。
+  Future<bool> restoreWorkComboSnapshot(
+    String bookUid,
+    WorkComboSnapshot before,
+  ) => _profileDraftCoordinator._runProfileMutation(
+    (_ProfileDraftMutation _) =>
+        _repo.restoreWorkComboSnapshot(bookUid, before),
   );
 
   /// 作品上的匿名组合「存成组合」，之后出现在配置列表里。

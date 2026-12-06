@@ -32,6 +32,7 @@ import 'package:fushi/src/ops/ctl_library_routes.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
+import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -109,6 +110,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildLibraryCtlRoutes(context),
     ...buildDictionaryCtlRoutes(context),
     ...buildSettingsCtlRoutes(context),
+    ..._routesOf(buildProfileComboOps(context)),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
     ..._routesOf(buildDownloadJobOps(context)),

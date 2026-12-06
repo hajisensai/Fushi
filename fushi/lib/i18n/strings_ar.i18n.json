@@ -9421,6 +9421,7 @@
   "profile_combo_work_anonymous_name": "Work: ${title}",
   "profile_combo_work_bound_shared": "This work uses the combo “${name}”, which other works may share. Edit it from Profiles.",
   "profile_combo_work_local_label": "Only this work",
+  "profile_combo_work_menu_item": "This work: ${source}",
   "profile_combo_work_save_as": "Save as combo",
   "profile_combo_work_saved": "Saved as a combo",
   "profile_confirm_delete": "حذف الملف الشخصي \"$name\"؟",

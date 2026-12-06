@@ -288,6 +288,94 @@ void main() {
     });
   });
 
+  group('撤销快照（操作目录的拆 / 恢复可撤销）', () {
+    test('组合：恢复继承后整份换回，单独设置的值也回来；复习库归属保留此刻的', () async {
+      await repo.splitComboNode(combo, FushiComboNode.appearanceFonts);
+      await repo.combos.writeSettings(combo, <SettingKey, String?>{
+        pref(font): PrefCodec.encode('["Mincho"]'),
+      }, scope: ComboScope.mediaType);
+      final ComboDocument before = await repo.comboSplitsOf(combo);
+
+      await repo.restoreComboNode(combo, FushiComboNode.appearanceFonts);
+      await repo.splitComboSrsLibrary(combo);
+      expect(
+        (await decoded(combo)).document.splitLeafIds,
+        <String>{FushiComboNode.srsLibrary},
+      );
+
+      expect(await repo.replaceComboSplits(combo, before), isFalse);
+      final DecodedComboRows after = await decoded(combo);
+      expect(after.document.splitLeafIds, <String>{
+        FushiComboNode.appearanceFonts,
+        FushiComboNode.srsLibrary,
+      });
+      expect(
+        after.document.splits[FushiComboNode.appearanceFonts]![pref(font)],
+        PrefCodec.encode('["Mincho"]'),
+      );
+    });
+
+    test('组合：激活配置换回后要求重新应用', () async {
+      await repo.splitComboNode(combo, FushiComboNode.appearanceTheme);
+      final ComboDocument before = await repo.comboSplitsOf(combo);
+      await repo.setActiveProfileId(combo);
+      expect(await repo.replaceComboSplits(combo, before), isTrue);
+    });
+
+    test('作品：第一次拆的撤销 = 撤掉匿名组合回到跟随默认', () async {
+      final WorkComboSnapshot before = await repo.workComboSnapshotOf(book);
+      expect(before.workLocalProfileId, isNull);
+      expect(before.sharedProfileId, isNull);
+      await repo.splitWorkNode(
+        bookUid: book,
+        mediaType: ProfileMediaKind.epub,
+        nodeId: FushiComboNode.appearanceFonts,
+        anonymousName: 'Work: Book',
+      );
+      final int workId = (await repo.getBookProfileId(book))!;
+
+      expect(await repo.restoreWorkComboSnapshot(book, before), isTrue);
+      expect(await repo.getBookProfileId(book), isNull);
+      expect(await db.getProfileById(workId), isNull);
+    });
+
+    test('作品：全部恢复删掉的匿名组合按快照重建并绑回，拆分值原样', () async {
+      await repo.splitWorkNode(
+        bookUid: book,
+        mediaType: ProfileMediaKind.epub,
+        nodeId: FushiComboNode.appearanceFonts,
+        anonymousName: 'Work: Book',
+      );
+      final WorkComboSnapshot before = await repo.workComboSnapshotOf(book);
+      expect(before.workLocalName, 'Work: Book');
+      await repo.restoreWorkNode(
+        bookUid: book,
+        nodeId: FushiComboNode.appearanceFonts,
+      );
+      expect(await repo.getBookProfileId(book), isNull);
+
+      expect(await repo.restoreWorkComboSnapshot(book, before), isTrue);
+      final int rebuilt = (await repo.getBookProfileId(book))!;
+      final DecodedComboRows d = await decoded(rebuilt);
+      expect(d.role, ComboRole.workLocal);
+      expect(d.document.splits, before.workLocalDocument!.splits);
+      expect((await db.getProfileById(rebuilt))!.name, 'Work: Book');
+    });
+
+    test('作品：之后被改绑到普通组合时撤销不动它（被取代）', () async {
+      final WorkComboSnapshot before = await repo.workComboSnapshotOf(book);
+      await repo.splitWorkNode(
+        bookUid: book,
+        mediaType: ProfileMediaKind.epub,
+        nodeId: FushiComboNode.appearanceFonts,
+        anonymousName: 'Work: Book',
+      );
+      await repo.setBookProfile(book, combo);
+      expect(await repo.restoreWorkComboSnapshot(book, before), isFalse);
+      expect(await repo.getBookProfileId(book), combo);
+    });
+  });
+
   group('分享 JSON v2', () {
     test('导出带单独设置的叶子；导入时与本机默认同值的声明拆分也保留', () async {
       await repo.splitComboNode(combo, FushiComboNode.appearanceTheme);

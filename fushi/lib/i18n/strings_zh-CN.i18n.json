@@ -9421,6 +9421,7 @@
   "profile_combo_work_anonymous_name": "作品：${title}",
   "profile_combo_work_bound_shared": "这部作品用的是组合「${name}」，别的作品可能也在用，要改请到配置管理里编辑它。",
   "profile_combo_work_local_label": "仅此作品",
+  "profile_combo_work_menu_item": "本作品配置：${source}",
   "profile_combo_work_save_as": "存成组合",
   "profile_combo_work_saved": "已存成组合",
   "profile_confirm_delete": "删除配置「$name」？",

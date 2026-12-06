@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi_core/fushi_core.dart' show ProfileMediaKind;
 
 import 'package:fushi/src/profile/profile_repository.dart'
@@ -48,4 +49,22 @@ abstract interface class ComboEditing {
 
   /// 作品上的匿名组合「存成组合」。
   Future<void> saveWorkComboAs({required String bookUid, required String name});
+}
+
+/// 一次作品会话按什么解析绑定层：作品 uid、内容语言、媒体类型（`enterWorkSession` 的入参）。
+///
+/// 阅读器 / 播放器「⋯」里的「本作品配置」（拍板台 design-avatar-combo-placement ④）与生效值表
+/// 用会话登记的这一份（`WorkProfileScope.contextOf`），不在各页面另判一次媒体类型 / 语言——
+/// 与会话解析出的绑定层同源。
+@immutable
+class WorkComboContext {
+  const WorkComboContext({
+    required this.bookUid,
+    required this.mediaType,
+    this.languageTag,
+  });
+
+  final String bookUid;
+  final ProfileMediaKind mediaType;
+  final String? languageTag;
 }

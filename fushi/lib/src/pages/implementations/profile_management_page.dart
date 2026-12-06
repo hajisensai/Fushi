@@ -784,6 +784,20 @@ class ProfileDeleteDialog extends StatelessWidget {
 }
 
 /// 配置名输入框（新建 / 复制 / 改名，及作品「存成组合」）。
+/// 作品上的匿名组合「存成组合」时问名字（书架「作品配置」与阅读器 / 播放器「⋯」里的生效值表
+/// 共用，见 `WorkComboPanel.askName`）。取消返回 null。
+Future<String?> askWorkComboSaveAsName(
+  BuildContext context,
+  String initialName,
+) => showAppDialog<String>(
+  context: context,
+  builder: (BuildContext dialogContext) => ProfileNameDialog(
+    title: t.profile_combo_work_save_as,
+    initialName: initialName,
+    submitLabel: t.profile_combo_work_save_as,
+  ),
+);
+
 class ProfileNameDialog extends StatefulWidget {
   const ProfileNameDialog({
     required this.title,

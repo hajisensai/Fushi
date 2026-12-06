@@ -1825,6 +1825,97 @@ class ProfileRepository {
     return workId;
   }
 
+  // ── 组合编辑的撤销快照（操作目录的 AI 写操作必须可撤销，设计 §5）─────────
+
+  /// 组合 [profileId] 此刻的拆分（激活配置按活偏好改基，与编辑页看到的一致）。撤销用：执行前抓、
+  /// 撤销时经 [replaceComboSplits] 整份换回，恢复继承丢掉的单独设置值也回得来。
+  Future<ComboDocument> comboSplitsOf(int profileId) async {
+    final int? defaultId = await combos.defaultComboId();
+    if (defaultId == null) throw StateError('combo format not ready');
+    return _currentDocumentOf(profileId, defaultId: defaultId);
+  }
+
+  /// 把组合 [profileId] 的拆分整份换回 [document]（[comboSplitsOf] 抓的快照）。复习库归属保留它
+  /// 此刻的（独立库只能经合并回到共享库，撤销不碰它）。返回 true = [profileId] 是激活配置，调用方
+  /// 要 [applyProfile] 让活偏好换成换回后的值。
+  Future<bool> replaceComboSplits(int profileId, ComboDocument document) async {
+    final ({ComboDocument document, ComboRole role, int defaultId}) target =
+        await _editableCombo(profileId);
+    final Map<SettingKey, String>? srs =
+        target.document.splits[FushiComboNode.srsLibrary];
+    await combos.saveDocument(
+      profileId,
+      ComboDocument(<String, Map<SettingKey, String>>{
+        for (final MapEntry<String, Map<SettingKey, String>> e
+            in document.splits.entries)
+          if (e.key != FushiComboNode.srsLibrary) e.key: e.value,
+        FushiComboNode.srsLibrary: ?srs,
+      }),
+      role: target.role,
+    );
+    return profileId == await getActiveProfileId();
+  }
+
+  /// 作品 [bookUid] 作品层此刻的状态（撤销作品上的直接拆分 / 恢复用）：跟随默认、挂普通组合，
+  /// 或挂作品上的匿名组合（连同它的名字与拆分）。
+  Future<WorkComboSnapshot> workComboSnapshotOf(String bookUid) async {
+    final int? workId = await getBookProfileId(bookUid);
+    if (workId == null) return const WorkComboSnapshot.followDefault();
+    final DecodedComboRows decoded = decodeComboRows(
+      combos.tree,
+      await combos.rowsOf(workId),
+    );
+    if (decoded.role != ComboRole.workLocal) {
+      return WorkComboSnapshot.shared(workId);
+    }
+    return WorkComboSnapshot.workLocal(
+      profileId: workId,
+      name: (await _db.getProfileById(workId))?.name ?? '',
+      document: decoded.document,
+    );
+  }
+
+  /// 把作品 [bookUid] 的作品层换回 [before]（[workComboSnapshotOf] 抓的快照）。只撤作品上的匿名组合
+  /// 这一种改动：此刻作品层挂的是别的普通组合（之后被手动改绑过）时不动，返回 false（被后来的
+  /// 改动取代）。匿名组合在「全部恢复」时已被删掉的，按快照的名字与拆分重建并绑回。
+  Future<bool> restoreWorkComboSnapshot(
+    String bookUid,
+    WorkComboSnapshot before,
+  ) async {
+    final WorkComboSnapshot now = await workComboSnapshotOf(bookUid);
+    if (now.sharedProfileId != null &&
+        now.sharedProfileId != before.sharedProfileId) {
+      return false;
+    }
+    switch (before) {
+      case WorkComboSnapshot(sharedProfileId: final int id):
+        if (now.sharedProfileId == id) return true;
+        await setBookProfile(bookUid, id);
+        return true;
+      case WorkComboSnapshot(workLocalDocument: final ComboDocument document):
+        final int? keep = now.workLocalProfileId;
+        await _db.transaction(() async {
+          int id = keep ?? 0;
+          if (keep == null) {
+            final int nowMs = DateTime.now().millisecondsSinceEpoch;
+            id = await _db.insertProfile(
+              ProfilesCompanion.insert(
+                name: await uniqueProfileName(_db, before.workLocalName ?? ''),
+                createdAt: nowMs,
+                updatedAt: nowMs,
+              ),
+            );
+            await _db.setBookProfile(bookUid, id);
+          }
+          await combos.saveDocument(id, document, role: ComboRole.workLocal);
+        });
+        return true;
+      default:
+        if (now.workLocalProfileId != null) await removeBookProfile(bookUid);
+        return true;
+    }
+  }
+
   /// [profileId] 是作品上的匿名组合、且已不挂在任何作品 / 媒体类型 / 语言上时删掉它（它不出现在
   /// 配置列表里，留着就是看不见的孤儿）。
   Future<void> _dropOrphanWorkLocalCombo(int profileId) async {
@@ -2219,6 +2310,36 @@ class ComboEditorData {
         kComboSrsLibraryKey,
       )] ==
       kComboSrsLibraryOwn;
+}
+
+/// 作品层的一份快照（[ProfileRepository.workComboSnapshotOf]）：三种之一——跟随默认、挂普通组合
+/// [sharedProfileId]、挂作品上的匿名组合（[workLocalProfileId] + 名字 + 拆分）。
+class WorkComboSnapshot {
+  const WorkComboSnapshot.followDefault()
+    : sharedProfileId = null,
+      workLocalProfileId = null,
+      workLocalName = null,
+      workLocalDocument = null;
+
+  const WorkComboSnapshot.shared(int profileId)
+    : sharedProfileId = profileId,
+      workLocalProfileId = null,
+      workLocalName = null,
+      workLocalDocument = null;
+
+  const WorkComboSnapshot.workLocal({
+    required int profileId,
+    required String name,
+    required ComboDocument document,
+  }) : sharedProfileId = null,
+       workLocalProfileId = profileId,
+       workLocalName = name,
+       workLocalDocument = document;
+
+  final int? sharedProfileId;
+  final int? workLocalProfileId;
+  final String? workLocalName;
+  final ComboDocument? workLocalDocument;
 }
 
 /// 作品的「最终生效值」表（[ProfileRepository.loadWorkComboTable]）。

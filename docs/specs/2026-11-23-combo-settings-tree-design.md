@@ -342,8 +342,23 @@
   也落在共享库外看不见；现在建成「设置全继承 + 复习库为它自己的独立库」的组合。
 - 界面文件不 import 视图模型（连着 AppModel，会进最大 import 环）：编辑动作走窄接口 `ComboEditing`（`ProfileViewModel`
   实现），合并流程与配置名输入框由调用方注入。
-- 未做（登记在拍板台留言）：首页配置胶囊的作品内来源显示；ctl 操作目录的组合读写路由（AI 可撤销写操作）；冲突多时的批量
-  选择（阶段 5 遗留）。
+- 2026-12-07 重叠到 develop 时补完原先未做的两项（冲突多时的批量选择已随阶段 5 重叠补上）：
+  - **阅读器 / 播放器「⋯」里的「本作品配置：…」**（拍板台 design-avatar-combo-placement ④，首页胶囊只管默认层，作品内来源
+    在这里看）：小说 / 有声书阅读器、漫画阅读器、视频播放器（MD3 与 Apple 两套顶栏）的「⋯」恒有一项，文字是这部作品
+    命中的绑定层与组合（作品 → 媒体类型 → 语言，几层同时命中全列；都没命中 = 默认），点开是同一张最终生效值表
+    （`showWorkComboDialog`，可直接拆 / 存成组合；改绑仍在书架「作品配置」）。只有一份配置且没有绑定时不出现。解析入参
+    （作品 uid / 媒体类型 / 语言）由 `enterWorkSession` 登记在 `WorkProfileScope.contextOf(owner)`，各页面不再另判一次。
+    书的媒体类型判据 `resolveBookProfileContext` 随 develop 改按有声书单一身份（`resolveReaderBook`）判，漫画按
+    `epub_books.format`（库操作判种类的同一列）判。
+  - **ctl 操作目录的组合读写**（声明 `packages/fushi_cli/lib/src/ops/specs/profile_combo_ops.dart`，实现
+    `fushi/lib/src/ops/ctl_profile_combo_routes.dart`，CLI `combo` 组）：`profile.combo.show / split / restore`、
+    `profile.work-combo.show / split / restore`。拆 / 恢复都可撤销：执行前抓整份拆分快照（组合 `comboSplitsOf`；作品
+    `workComboSnapshotOf`，含匿名组合的名字与拆分），撤销整份换回（恢复继承丢掉的值回得来，「全部恢复」删掉的匿名组合按
+    快照重建），作品之后被改绑到普通组合时撤销报「被取代」不动。复习库归属（`srs.library`）不经操作目录改：独立库只能经
+    合并回到共享，合并要逐条裁决冲突，留给用户在组合编辑页做。
+  - 备份合并的组合规则随 develop 的 B7 收口搬到 `backup_merge/backup_merge_engine.dart`：只经 `BackupMergeTarget` 读写，
+    用到的组合纯函数逐个点名进 `fushi_backup_merge_database_handle` 白名单；「（备份）」配置建组合行的逻辑随
+    `insertSrsRestoredProfile` 在 `backup_srs_merge.dart`。
 
 ## 6. 分期与登记
 

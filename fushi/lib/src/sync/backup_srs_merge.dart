@@ -4,7 +4,11 @@ library;
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
-    show FushiComboNode, fushiSettingsTree, kComboSrsLibraryKey, kComboSrsLibraryOwn;
+    show
+        FushiComboNode,
+        fushiSettingsTree,
+        kComboSrsLibraryKey,
+        kComboSrsLibraryOwn;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/profile/combo/combo_resolver.dart'
     show ComboDocument;

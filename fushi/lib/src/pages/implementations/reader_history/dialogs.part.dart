@@ -322,15 +322,7 @@ class _BookProfileDialogState extends State<_BookProfileDialog> {
       workLocalLabel: _workLocal ? t.profile_combo_work_local_label : null,
       comboPanel: WorkComboPanel(
         editing: widget.editing,
-        askName: (BuildContext ctx, String initialName) =>
-            showAppDialog<String>(
-              context: ctx,
-              builder: (BuildContext dialogContext) => ProfileNameDialog(
-                title: t.profile_combo_work_save_as,
-                initialName: initialName,
-                submitLabel: t.profile_combo_work_save_as,
-              ),
-            ),
+        askName: askWorkComboSaveAsName,
         bookUid: widget.bookUid,
         title: widget.title,
         mediaType: widget.mediaType,
