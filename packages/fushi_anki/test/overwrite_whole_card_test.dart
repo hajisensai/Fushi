@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-2606：覆盖已有卡 = 让它变成「此刻新制会得到的那张」——字段与标签都是。
 ///
@@ -195,7 +196,7 @@ void main() {
   });
 
   group('AnkiDroid 覆盖：通道带 clearUnspecified + tags', () {
-    const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+    const MethodChannel channel = FushiChannels.anki;
 
     test('单次 updateNoteFields 调用带 clearUnspecified:true 与新制那组标签', () async {
       final List<MethodCall> calls = <MethodCall>[];

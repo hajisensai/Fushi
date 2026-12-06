@@ -10,3 +10,4 @@
 - 本地 `.nfo` sidecar 是用户已有资料的离线兼容输入。同一作品可保持字段权威；与手动确认的新身份冲突时不混入新作品，保留原文件并提示，继续遵守覆盖保护。历史 ID 不能触发已退役 provider 网络请求。
 - 发现、字幕、资源搜索与元数据刮削是不同域：AniList 若仍用于发现/字幕身份，不得进入刮削 registry；Nyaa/Torznab/OpenSubtitles/Jimaku 等资源或字幕模块不受“刮削 provider”清单约束。Fushi 发现页不得装配或展示 Bangumi source。
 - AniDB 协议必须遵守其客户端注册、限流和缓存规则；没有已登记的 client identity 或所需凭据时必须在发请求前判 unavailable，不得冒用 Shoko 的 client 标识，也不得靠无界重试绕过限流。
+- **没配置的可选资料源不算出错**（2026-11-29）：标题搜索链没有候选时，结论只由配置好的源决定——它们都明确答「查无」→ 查无（`notFound`），哪怕链上别的源没配置（服务端默认没有 TMDB key）；配置好的源请求失败 / 不可达 / 被限流，或链上一家都没配置 → 资料源不可用。唯一合成处是 `VideoMetadataResolver._mergeUnmatched`，不在记账处或任务终态加特例。「查无」是当时那套配置下的结论：一家源配没配置只取决于配置快照，快照指纹（`runtimeFingerprint`，含 TMDB key）变了补刮账本就作废，所以后来配上 key 的作品会立刻重试，不需要把「问过哪些源」另记进原因码。

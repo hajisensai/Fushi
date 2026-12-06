@@ -5,6 +5,9 @@ console.log('[Fushi] content script v48 loaded (BUG-688: popup Shadow DOM isolat
 // 诊断标记：写进 <html> 的 data-*，页面 Console（主世界）可读，用来隔空排查划词为何不触发
 // （隔离世界的全局变量在页面 console 里看不到，故用 DOM 属性桥接）。
 try { document.documentElement.setAttribute('data-fushi-cs', 'v48'); } catch (_) {}
+// 开关的缺省值只在 settings-manifest.js 写一次（manifest.json 先于本文件装入它）；本文件读开关
+// 一律经 FUSHI_CS_SETTINGS.toggle / toggleDefault，不写字面回落（架构重构 M3）。
+const FUSHI_CS_SETTINGS = globalThis.FUSHI_SETTINGS_MANIFEST;
 // TODO-1190：网页源文里高亮被查的词。selection.js 默认走 CSS Custom Highlight API
 // （CSS.highlights.set('fushi-selection', …) + content.css 的 ::highlight(fushi-selection)）。
 // 但 content script 跑在**隔离世界**：在隔离世界注册的 highlight 不会被页面渲染引擎绘制
@@ -18,7 +21,12 @@ window.__fushiCssHighlightsSupported = false;
 // 设计，注入宿主页后宿主页自身 hover/click 会误触 selectText→clearSelection，拆掉刚画的划词高亮；
 // popup.js 读此 flag 后只处理落在 #entries-container 内的事件（content.js 与 popup.js 同隔离世界共享 window）。
 window.__fushiExtension = true;
-const FUSHI_MAX_LEN = 12;
+// BUG-5485：交给引擎的取词文本上限，不是扫描窗口。窗口长度由 app 的「扫描长度」设置
+// （FushiDicts.scanLength，出厂 16、上限 32）在引擎侧切；这里只要给足文本，与 app 阅读器 /
+// 内置浏览器调 selectText 传的 400 同值。旧值 12 在发出前就把超过 12 个字母的英文词拦腰
+// 截断（procrastination → procrastinat，引擎查无此词、弹窗不出），也让用户调大的扫描长度
+// 在扩展里不生效。
+const FUSHI_MAX_LEN = 400;
 let fushiContainer = null;
 // BUG-688：弹窗渲染进 Shadow DOM，宿主网页 CSS 无法穿透 shadow 边界（ruby/行距/定位等
 // 与 in-app WebView 弹窗一致）。fushiHost 是挂在宿主页的 shadow 宿主元素（负责 fixed 定位），
@@ -127,22 +135,20 @@ function fushiReportVisibleAfterPaint(ctx, container) {
 // subtitleHoverPause 只作升级兼容读取，避免用户更新扩展后原选择突然丢失。
 // 默认**开启**，对齐 app 侧 pauseOnLookup 默认 true（TODO-1108）；从未做过选择的用户
 // 查词即暂停、关窗即恢复（恢复侧见 fushiRemoveContainer）。
-let fushiPauseOnLookup = true;
+let fushiPauseOnLookup = FUSHI_CS_SETTINGS.toggleDefault('subtitlePauseOnLookup');
 let fushiHasPauseOnLookupPref = false;
 // 「离开查词即继续播放」（对齐 app 侧 resume_on_lookup_leave 默认开）：悬停发起的查词会话里
 // 指针离开字幕与弹窗即自动关窗续播，见下方 fushiShouldAutoResumeOnHoverLeave。
-let fushiResumeOnLookupLeave = true;
+let fushiResumeOnLookupLeave = FUSHI_CS_SETTINGS.toggleDefault('subtitleResumeOnLookupLeave');
 function fushiApplyPauseOnLookupPrefs(saved) {
   saved = saved || {};
-  fushiResumeOnLookupLeave = typeof saved.subtitleResumeOnLookupLeave === 'boolean'
-    ? saved.subtitleResumeOnLookupLeave
-    : true;
+  fushiResumeOnLookupLeave = FUSHI_CS_SETTINGS.toggle(saved, 'subtitleResumeOnLookupLeave');
   fushiHasPauseOnLookupPref = typeof saved.subtitlePauseOnLookup === 'boolean';
   fushiPauseOnLookup = fushiHasPauseOnLookupPref
     ? saved.subtitlePauseOnLookup
     : (typeof saved.subtitleHoverPause === 'boolean'
         ? saved.subtitleHoverPause
-        : true);
+        : FUSHI_CS_SETTINGS.toggleDefault('subtitlePauseOnLookup'));
 }
 // 因查词被**我们**暂停的那个 <video>；null=没有。它是恢复侧唯一真相源（对齐 app 的
 // _pausedForLookup 不变式）：用户自己暂停的视频绝不因关弹窗被播起来。
@@ -512,11 +518,17 @@ try {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes) return;
     if (changes.subtitleResumeOnLookupLeave) {
-      fushiResumeOnLookupLeave = changes.subtitleResumeOnLookupLeave.newValue === true;
+      fushiResumeOnLookupLeave = FUSHI_CS_SETTINGS.toggle(
+        { subtitleResumeOnLookupLeave: changes.subtitleResumeOnLookupLeave.newValue },
+        'subtitleResumeOnLookupLeave',
+      );
     }
     if (changes.subtitlePauseOnLookup) {
       fushiHasPauseOnLookupPref = true;
-      fushiPauseOnLookup = changes.subtitlePauseOnLookup.newValue === true;
+      fushiPauseOnLookup = FUSHI_CS_SETTINGS.toggle(
+        { subtitlePauseOnLookup: changes.subtitlePauseOnLookup.newValue },
+        'subtitlePauseOnLookup',
+      );
     } else if (changes.subtitleHoverPause && !fushiHasPauseOnLookupPref) {
       fushiPauseOnLookup = changes.subtitleHoverPause.newValue === true;
     }
@@ -529,7 +541,7 @@ try {
 try {
   const fushiApplyAsrMergePref = (s) => {
     if (typeof window.fushiSetAsrSentenceMerge === 'function') {
-      window.fushiSetAsrSentenceMerge(!!s && s.subtitleMergeAsrSentences === true);
+      window.fushiSetAsrSentenceMerge(FUSHI_CS_SETTINGS.toggle(s, 'subtitleMergeAsrSentences'));
     }
   };
   const fushiAsrMergePrefPromise = chrome.storage.local.get(['subtitleMergeAsrSentences'], fushiApplyAsrMergePref);
@@ -545,7 +557,7 @@ try {
 // 「按住 Shift 悬停查词」总开关（storage.shiftHoverLookup，默认开）。Shift 在不少站点/输入场景
 // 另有用途（选区扩展、站点快捷键），用户可以关掉这条入口，只留点击 / 悬浮字幕自动查词等
 // 其余入口。只认显式 false；storage.onChanged 实时生效。
-let fushiShiftHoverLookup = true;
+let fushiShiftHoverLookup = FUSHI_CS_SETTINGS.toggleDefault('shiftHoverLookup');
 // 悬停查词的触发键（反馈 ulS75hVkAK，对齐 Yomitan 的 scan modifier）：storage.scanModifier，
 // shift（默认，旧行为）/ ctrl / alt / meta（⌘ / Win）/ none（不按键，指针停在字上即查）；未知值回落 shift。
 // 变量 / 函数名里的 "Shift" 是历史名，语义已是「悬停查词触发键」。side-panel.js 的字幕行
@@ -624,7 +636,12 @@ try {
   }
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes) return;
-    if (changes.shiftHoverLookup) fushiShiftHoverLookup = changes.shiftHoverLookup.newValue !== false;
+    if (changes.shiftHoverLookup) {
+      fushiShiftHoverLookup = FUSHI_CS_SETTINGS.toggle(
+        { shiftHoverLookup: changes.shiftHoverLookup.newValue },
+        'shiftHoverLookup',
+      );
+    }
     if (changes.scanModifier) fushiScanModifier = fushiNormalizeScanModifier(changes.scanModifier.newValue);
     if (changes.scanDelay) fushiScanDelayMs = fushiNormalizeScanDelay(changes.scanDelay.newValue);
     // 换了触发键或延迟：按旧设置排着的那次扫描作废，下次 mousemove 按新设置走。
@@ -1949,15 +1966,20 @@ function fushiApplyNetflixNextEpisodeHiding(hide) {
 function fushiReadNextEpisodeHide() {
   try {
     chrome.storage.local.get(['netflixHideNextEpisode'], (r) => {
-      fushiApplyNetflixNextEpisodeHiding(!(r && r.netflixHideNextEpisode === false));
+      fushiApplyNetflixNextEpisodeHiding(FUSHI_CS_SETTINGS.toggle(r, 'netflixHideNextEpisode'));
     });
-  } catch (_) { fushiApplyNetflixNextEpisodeHiding(true); }
+  } catch (_) {
+    fushiApplyNetflixNextEpisodeHiding(FUSHI_CS_SETTINGS.toggleDefault('netflixHideNextEpisode'));
+  }
 }
 try {
   fushiReadNextEpisodeHide();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.netflixHideNextEpisode) {
-      fushiApplyNetflixNextEpisodeHiding(changes.netflixHideNextEpisode.newValue !== false);
+      fushiApplyNetflixNextEpisodeHiding(FUSHI_CS_SETTINGS.toggle(
+        { netflixHideNextEpisode: changes.netflixHideNextEpisode.newValue },
+        'netflixHideNextEpisode',
+      ));
     }
   });
 } catch (_) {}
@@ -1985,7 +2007,7 @@ try {
 // 两者同时成立时取并集（manual 更强，全藏）。用 bool + 特例分支会立刻长出
 // 「谁把 style 摘掉了」的竞态，原因集合让「谁要求藏什么」变成可直接读的数据。
 const FUSHI_HIDE_SUBS_ID = 'fushi-hide-subs';
-let fushiSubtitleHidden = false;                       // 'manual' 原因的镜像（storage 同步用）
+let fushiSubtitleHidden = FUSHI_CS_SETTINGS.toggleDefault('subtitleHidden');                       // 'manual' 原因的镜像（storage 同步用）
 const fushiSubtitleHideReasons = new Set();
 
 // 站点原生字幕渲染层。制卡取词（fushiSubtitleTextNow / fushiSubtitleCaretAtPoint）要读这些
@@ -2072,7 +2094,7 @@ window.fushiSubtitleManuallyHidden = function () {
 function fushiReadSubtitleHidden() {
   try {
     chrome.storage.local.get(['subtitleHidden'], (r) => {
-      fushiSubtitleHidden = !!(r && r.subtitleHidden === true);
+      fushiSubtitleHidden = FUSHI_CS_SETTINGS.toggle(r, 'subtitleHidden');
       fushiSetSubtitleHideReason('manual', fushiSubtitleHidden);
     });
   } catch (_) {}
@@ -2081,7 +2103,10 @@ try {
   fushiReadSubtitleHidden();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.subtitleHidden) {
-      fushiSubtitleHidden = changes.subtitleHidden.newValue === true;
+      fushiSubtitleHidden = FUSHI_CS_SETTINGS.toggle(
+        { subtitleHidden: changes.subtitleHidden.newValue },
+        'subtitleHidden',
+      );
       fushiSetSubtitleHideReason('manual', fushiSubtitleHidden);
     }
   });
@@ -3126,7 +3151,7 @@ function fushiSendLookup(term, anchorRect, cueWindow, fromSidePanel, lookupAncho
       });
       // TODO-1150（yomitan 式）：弹窗钉在被查词旁 + 高亮词。匹配长度取服务端 result.bestLength（日语=
       // 去屈折后命中的词长，与 app 阅读器 lookupHighlightCharCount → result.bestLength 同源），只高亮真正
-      // 匹配的词而非整个 12 字扫描窗；缺失/为 0 时回落扫描窗长度 term.length。
+      // 匹配的词而非整段取词文本；缺失/为 0 时回落取词文本长度 term.length。
       const best = resp.data.result && typeof resp.data.result.bestLength === 'number'
         ? resp.data.result.bestLength
         : 0;

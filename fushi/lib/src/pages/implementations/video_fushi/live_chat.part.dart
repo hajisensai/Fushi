@@ -19,16 +19,29 @@ extension _VideoLiveChat on _VideoFushiPageState {
   /// 当前视频有没有聊天回放（控制条按钮 / 竖屏页签据此出现）。
   bool get _hasLiveChat => _liveChat != null;
 
-  /// 视频就绪（首开 / 换集 / 换源）后调：当前是 YouTube 流就探测聊天回放。同一个视频、
+  /// 聊天回放探测用的 YouTube 观看地址：mpv 流（[_currentYoutubeWatchUrl]），或网页档里
+  /// 已落书、站点此刻仍在播的那一集（反馈 C7c1ck6RMU：Windows 上 YouTube 默认走网页档，
+  /// 从前只认 mpv 流，PC 上按钮永远不出）。站内点去了还没落书的视频时为 null。
+  String? get _liveChatYoutubeWatchUrl {
+    return liveChatWatchUrl(
+      streamUrl: _currentYoutubeWatchUrl,
+      boundEpisodeUrl: _driver.liveChatEpisodeUrl,
+      lastHref: _driver.siteHref,
+    );
+  }
+
+  /// 视频就绪（首开 / 换集 / 换源；网页档是开页、站内换视频、新一集落书）后调：当前是 YouTube 流就探测聊天回放。同一个视频、
   /// 同一个播放器复用已有会话；换了视频先撤掉旧的（按钮立刻消失），探测到再换上新的。
   ///
   /// 探测三种结局分开处理（BUG-5411）：有 → 换上会话；没有 → 不出按钮；探测失败（引擎已
   /// 写诊断日志）→ 换上「探测失败」占位，按钮照出、聊天栏显示失败与「重试」，重试回到
   /// 这里重新探测（占位留着、显示加载中，结果出来再整体换掉，不闪一下收起）。
   Future<void> _loadLiveChatForCurrentVideo() async {
-    final int seq = ++_liveChatProbeSeq;
+    final VideoEpisodeTask seq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.liveChatProbe,
+    );
     final VideoPlayerController? controller = _controller;
-    final String? watchUrl = _currentYoutubeWatchUrl;
+    final String? watchUrl = _liveChatYoutubeWatchUrl;
     final String? videoId = watchUrl == null
         ? null
         : youtubeVideoIdOrNull(watchUrl);
@@ -43,7 +56,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
     if (!sameVideo) _replaceLiveChat(null, controller: null);
     if (videoId == null || controller == null) return;
     final YoutubeChatReplayProbe probe = await probeYoutubeChatReplay(videoId);
-    if (!mounted || seq != _liveChatProbeSeq) return;
+    if (!mounted || !seq.isCurrent) return;
     if (!identical(_controller, controller)) return;
     final VideoLiveChatReplay? next = switch (probe) {
       YoutubeChatReplayAvailable(:final String entryContinuation) =>
@@ -64,7 +77,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
         !_liveChatVisible.value &&
         videoLiveChatOpensOnLoad(
           wasOpen: wasOpen,
-          autoOpen: appModel.videoLiveChatAutoOpen,
+          autoOpen: appModel.prefsRepo.videoLiveChatAutoOpen,
           probeFailed: next.probeFailed,
         )) {
       _openLiveChat();
@@ -312,7 +325,7 @@ extension _VideoLiveChat on _VideoFushiPageState {
   /// 偏好仓库通知：「聊天栏显示用户名」变了就重建（设置面板里切换即时生效）。
   void _onLiveChatPrefsChanged() {
     if (!mounted) return;
-    final bool value = appModel.videoLiveChatShowAuthor;
+    final bool value = appModel.prefsRepo.videoLiveChatShowAuthor;
     if (value == _liveChatShowAuthorPref) return;
     _rebuild(() => _liveChatShowAuthorPref = value);
   }

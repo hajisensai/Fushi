@@ -12,6 +12,8 @@
 /// `onKeyEvent` 天然互斥、不会双触发。
 library;
 
+import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
+    show kMouseHoldRepeatDelay, kMouseHoldRepeatInterval;
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 /// 一次鼠标按下**先到谁手里**：宿主 Flutter，还是原生 WebView。
@@ -112,6 +114,10 @@ bool get hostOwnsWebViewHoverLookup => isMacOSPlatform;
 ///
 /// [installMouseListeners] 为 true 时额外装 `mousedown`/`auxclick`/`contextmenu`
 /// 监听。默认 false：只用键盘的宿主生成的脚本里完全不含鼠标块（零行为变化）。
+///
+/// [viaEventBridge] 为 true 时命中经 `window.fushiBridge.emit` 发回（阅读器的三种文档：
+/// 事件带文档信封，由 `ReaderJsRouter` 丢弃过期文档的按键，见
+/// `webViewEventBridgeScript`）；默认 false：直接 `callHandler`，与既有宿主逐字一致。
 /// 注意它与 [mouseButtons] 是否为空**无关**——弹窗要在「用户当前没绑鼠标键、之后
 /// 才绑上」时也能生效，listener 必须恒装、只让表变。
 ///
@@ -126,12 +132,14 @@ String webViewKeyBridgeScript({
   List<String> keys = const <String>[],
   List<int> mouseButtons = const <int>[],
   bool installMouseListeners = false,
+  bool repeatMouseHold = false,
   bool deferToPopupModal = false,
   bool forwardRepeats = true,
   bool reportRepeats = false,
   bool stopPropagation = false,
   bool listenOnWindow = false,
   bool yieldActivationToKeyboardFocus = false,
+  bool viaEventBridge = false,
 }) {
   // 空键表 + 不装鼠标监听**是合法的**：脚本每次注入都覆盖 window 上的 token 表，
   // 宿主靠「注入空 spec」来清掉热槽 WebView 上残留的旧表（弹窗跨查词长期存活）。
@@ -156,6 +164,16 @@ String webViewKeyBridgeScript({
     '__fushiKeyBridgeButtons_$handlerName',
   );
   final String repeatArg = reportRepeats ? ', !!e.repeat' : '';
+  // 发送：经事件发送口（自带宿主可用性判断、永不同步抛错）或直接 callHandler。
+  String send(String args) => viaEventBridge
+      ? 'window.fushiBridge.emit($args)'
+      : 'window.flutter_inappwebview.callHandler($args)';
+  // [tail] 紧跟在发送语句之后、与它同一个可用性分支里（鼠标按住连发的启动）。
+  String guardedSend(String args, {String tail = ''}) => viaEventBridge
+      ? '    ${send(args)};$tail'
+      : '    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {\n'
+            '      ${send(args)};$tail\n'
+            '    }';
   final String repeatGuard = forwardRepeats
       ? ''
       : '\n    if (e.repeat) return;';
@@ -184,15 +202,29 @@ String webViewKeyBridgeScript({
     } catch (err) { return false; }
   }'''
       : '';
-  final String mouseListeners = installMouseListeners
+  assert(
+    installMouseListeners || !repeatMouseHold,
+    'repeatMouseHold needs installMouseListeners',
+  );
+  // 按住连发：首次按下照常回传，之后按键盘自动重复的节奏带 `true` 再回传同一个
+  // token，handler 回 false（这个动作不连发）或松开即停。
+  final String mouseHoldStart = repeatMouseHold
       ? '''
+      var _b = e.button;
+      window.__fushiMouseHold.start(_b, function() {
+        return ${send("'$handlerName', 'Mouse' + _b, true")};
+      });'''
+      : '';
+  final String mouseHoldInstall = repeatMouseHold
+      ? webViewMouseHoldRepeatScript
+      : '';
+  final String mouseListeners = installMouseListeners
+      ? '''$mouseHoldInstall
   document.addEventListener('mousedown', function(e) {
     if (!e || e.button === 0) return;$popupModalGuard
     if ((window[$buttonsVar] || []).indexOf(e.button) === -1) return;
     e.preventDefault();$propagationGuard
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('$handlerName', 'Mouse' + e.button);
-    }
+${guardedSend("'$handlerName', 'Mouse' + e.button", tail: mouseHoldStart)}
   }, {capture: true});
   document.addEventListener('auxclick', function(e) {
     if (!e) return;$popupModalGuard
@@ -239,12 +271,57 @@ String webViewKeyBridgeScript({
     }
     if (_hit === null) return;
     e.preventDefault();$propagationGuard
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('$handlerName', _hit$repeatArg);
-    }
+${guardedSend("'$handlerName', _hit$repeatArg")}
   }, {capture: true});
 $mouseListeners  })();''';
 }
+
+/// 页内**鼠标按住连发**的公共 JS（装一次，`window.__fushiMouseHold`）。
+///
+/// 指针归 WebView 的平台（[hostOwnsWebViewPointerInput] 为 false）上，宿主
+/// `dispatchClaimedMouseAction` 的按住连发收不到这片区域的指针，只能在页内补同一份
+/// 语义：`start(button, send)` 在 [kMouseHoldRepeatDelay] 后按
+/// [kMouseHoldRepeatInterval] 反复调 `send()`。每一次都等上一次 `callHandler` 的
+/// 回包才排下一次（Dart 慢时自动降速、不积压），回包是 `false`（这个动作不连发 /
+/// 页面不再接）就停；这颗键 `mouseup`、窗口失焦、页面隐藏也停。
+///
+/// 阅读器正文、歌词模式、漫画鼠标桥三处共用：同一时刻文档里只有一颗键在连发。
+final String webViewMouseHoldRepeatScript =
+    '''
+  if (!window.__fushiMouseHold) {
+    window.__fushiMouseHold = (function() {
+      var timer = null, button = -1, gen = 0;
+      function stop() {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        button = -1;
+        gen++;
+      }
+      function start(b, send) {
+        stop();
+        button = b;
+        var my = gen;
+        function tick() {
+          timer = null;
+          Promise.resolve(send()).then(function(ok) {
+            if (my !== gen) return;
+            if (ok === false) { stop(); return; }
+            timer = setTimeout(tick, ${kMouseHoldRepeatInterval.inMilliseconds});
+          }, function() { if (my === gen) stop(); });
+        }
+        timer = setTimeout(tick, ${kMouseHoldRepeatDelay.inMilliseconds});
+      }
+      document.addEventListener('mouseup', function(e) {
+        if (e && e.button === button) stop();
+      }, {capture: true});
+      window.addEventListener('blur', stop);
+      document.addEventListener('visibilitychange', function() {
+        if (document.hidden) stop();
+      });
+      return {start: start, stop: stop};
+    })();
+  }
+''';
 
 /// 把 Dart 字符串转成安全的 JS 单引号字面量（键名可能含引号 / 反斜杠）。
 String _jsStringLiteral(String value) {

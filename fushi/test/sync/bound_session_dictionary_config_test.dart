@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/fushi_remote_lookup_client.dart'
+    show RemoteLookupDictionaryConfigFor;
 import 'package:fushi/src/sync/game_stream_client.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -38,8 +40,7 @@ void main() {
   });
 
   Future<Map<String, dynamic>> streamLookupBody({
-    RemoteLookupDictionaryConfig? Function(FushiClientUrl candidate)?
-    dictionaryConfigFor,
+    RemoteLookupDictionaryConfigFor? dictionaryConfigFor,
   }) async {
     Map<String, dynamic>? body;
     final InterconnectGameStreamDictionaryLookup lookup =
@@ -76,8 +77,8 @@ void main() {
   test('串流查词带上接收端对这台 host 的词典选择', () async {
     final List<String> askedHosts = <String>[];
     final Map<String, dynamic> body = await streamLookupBody(
-      dictionaryConfigFor: (FushiClientUrl candidate) {
-        askedHosts.add(remoteDictionaryHostIdOf(candidate));
+      dictionaryConfigFor: (String hostKey) {
+        askedHosts.add(hostKey);
         return const RemoteLookupDictionaryConfig(
           excluded: <String>{'B'},
           order: <String>['C', 'A'],
@@ -96,34 +97,40 @@ void main() {
 
   test('接收端没有可说的（null）⇒ 不发 dictionaries 字段，host 用自己的配置', () async {
     final Map<String, dynamic> body = await streamLookupBody(
-      dictionaryConfigFor: (FushiClientUrl candidate) => null,
+      dictionaryConfigFor: (String hostKey) => null,
     );
     expect(body.containsKey(kRemoteLookupDictionariesField), isFalse);
     final Map<String, dynamic> legacy = await streamLookupBody();
     expect(legacy.containsKey(kRemoteLookupDictionariesField), isFalse);
   });
 
-  test('串流与遥控的生产装配都接上 AppModel.remoteLookupDictionaryConfigFor', () {
-    // 回归钉：词典选择要一路从 AppModel 传到绑定会话的查词客户端；任何一处漏传，接收端
-    // 关掉的词典在串流 / 遥控里又会冒出来。
-    const Map<String, String> wiring = <String, String>{
-      'lib/src/pages/implementations/video_remote_page.dart':
-          'dictionaryConfigFor: _appModel.remoteLookupDictionaryConfigFor',
-      'lib/src/pages/implementations/game_stream_library_page.dart':
-          'dictionaryConfigFor: appModel.remoteLookupDictionaryConfigFor',
-      'lib/src/sync/sync_settings_schema.dart':
-          'ctx.appModel.remoteLookupDictionaryConfigFor',
-      'lib/src/pages/implementations/game_stream_join_page.dart':
-          'dictionaryConfigFor: widget.dictionaryConfigFor',
-      'lib/src/pages/implementations/game_stream_session_opener.dart':
-          'dictionaryConfigFor: dictionaryConfigFor',
-    };
-    wiring.forEach((String path, String needle) {
-      expect(
-        File(path).readAsStringSync(),
-        contains(needle),
-        reason: '$path 应把接收端词典选择传下去',
-      );
-    });
-  });
+  test(
+    '串流与遥控的生产装配都接上 DictionaryLookupService.remoteLookupDictionaryConfigFor',
+    () {
+      // 回归钉：词典选择要一路从 AppModel 传到绑定会话的查词客户端；任何一处漏传，接收端
+      // 关掉的词典在串流 / 遥控里又会冒出来。
+      const Map<String, String> wiring = <String, String>{
+        'lib/src/pages/implementations/video_remote_page.dart':
+            'dictionaryConfigFor: ref.read(dictionaryLookupProvider)'
+            '.remoteLookupDictionaryConfigFor',
+        'lib/src/pages/implementations/game_stream_library_page.dart':
+            'dictionaryConfigFor: '
+            'appModel.dictionaryLookup.remoteLookupDictionaryConfigFor',
+        'lib/src/sync/sync_settings_schema.dart':
+            'ctx.appModel.dictionaryLookup.remoteLookupDictionaryConfigFor',
+        'lib/src/pages/implementations/game_stream_join_page.dart':
+            'dictionaryConfigFor: widget.dictionaryConfigFor',
+        'lib/src/pages/implementations/game_stream_session_opener.dart':
+            'dictionaryConfigFor: dictionaryConfigFor',
+      };
+      wiring.forEach((String path, String needle) {
+        // 比较前去掉空白：格式化怎么折行都不影响接线判定。
+        expect(
+          File(path).readAsStringSync().replaceAll(RegExp(r'\s+'), ''),
+          contains(needle.replaceAll(RegExp(r'\s+'), '')),
+          reason: '$path 应把接收端词典选择传下去',
+        );
+      });
+    },
+  );
 }

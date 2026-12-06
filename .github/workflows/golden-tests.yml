@@ -46,11 +46,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
       # 与发布 workflow 的 Windows job 同法：只缓存 pub、不缓存 SDK
       # （理由与实测见 build-multiplatform.yml windows job 同处注释）。
       # 不装 flutter-engine-overlay：它只替换 flutter_windows.dll（桌面 app 的
       # 合成器 HDR），flutter test 用的 flutter_tester 不受影响。
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
         with:
           flutter-version: '3.50.0'
           cache: false
@@ -58,16 +60,21 @@ jobs:
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
         with:
           purpose: test
-      - name: Flutter pub get
-        working-directory: fushi
-        run: flutter pub get --enforce-lockfile
-      - name: Apply pub cache patches
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
         shell: bash
         run: bash ci/apply-patches.sh
+      - name: Flutter pub get
+        if: ${{ success() }}
+        working-directory: fushi
+        run: flutter pub get --enforce-lockfile
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
+        if: ${{ success() }}
+        id: i18n
         uses: ./.github/actions/gen-i18n
       # 只给 test/goldens 目录：裸 `--tags golden` 会让 flutter test 把 test/ 下全部
       # ~3.5k 个 suite 逐个编译加载来找标签（首轮实测：编译约 27 分钟，43 张 40 秒跑完后进程又空转
@@ -77,6 +84,7 @@ jobs:
       # 这种被 dart format 拆成多行的写法按行 grep 抓不到。正则与用例由
       # fushi/test/build/golden_tests_location_guard_test.dart 钉住（单测分片里跑，含变异用例）。
       - name: Golden tests live under test/goldens
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         working-directory: fushi
         shell: bash
         run: |
@@ -86,19 +94,15 @@ jobs:
             echo "::error title=Golden test outside test/goldens::这些文件带 golden 标签但不在 test/goldens 下，本 workflow 不会跑到它们：$stray"
             exit 1
           fi
-      # 计算内核 fushi_compute 是硬依赖：先编 Windows DLL、导出 FUSHI_COMPUTE_LIB 给 flutter_tester。
-      - name: Build fushi_compute (Windows DLL)
-        uses: ./.github/actions/setup-fushi-compute
-      # RWKV-Instant 排程推理 fushi_rwkv 同为硬依赖（无 Dart 回退）：同样的输入，导出 FUSHI_RWKV_LIB。
-      - name: Build fushi_rwkv (Windows DLL)
-        uses: ./.github/actions/setup-fushi-rwkv
-      # 音乐胖核心 fushi_music 同为 app 硬依赖：同样的输入，导出 FUSHI_MUSIC_LIB。
-      - name: Build fushi_music (Windows DLL)
-        uses: ./.github/actions/setup-fushi-music
-      # 音乐胖核心 fushi_corpus 同为 app 硬依赖：同样的输入，导出 FUSHI_CORPUS_LIB。
-      - name: Build fushi_corpus (Windows DLL)
-        uses: ./.github/actions/setup-fushi-corpus
+      # 主机测试库（登记表 native/crates.json 的 host_test_lib）没有第二份 Dart 实现：先按登记表编出
+      # Windows DLL 并导出 <CRATE>_LIB 给 flutter_tester。清单由 action 读登记表，这里不列库名，
+      # 所以新增的库不会像以前那样在这条 workflow 里漏备。
+      - name: Build the host test libraries (native/crates.json)
+        id: hostlibs
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: ./.github/actions/host-test-libs
       - name: Run golden tests
+        if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
         working-directory: fushi
         run: flutter test --no-pub --tags golden test/goldens
       # 失败图落点：ToleranceGoldenComparator（test/flutter_test_config.dart）继承
@@ -108,6 +112,8 @@ jobs:
       # 兜住将来 test/goldens 下再分子目录的情况。
       - name: Upload golden failure images
         if: failure()
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golden-failures

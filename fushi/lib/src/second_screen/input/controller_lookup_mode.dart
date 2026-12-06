@@ -10,6 +10,7 @@ import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// The one controller lookup mode shared by reader, video, manga and music
 /// (S6 of the dual-screen companion; the only controller lookup since the
@@ -168,7 +169,7 @@ class ControllerLookupMode extends ChangeNotifier {
   }
 
   ControllerLookupStyle get style => ControllerLookupStyle.resolve(
-    _target?.readPref(kControllerLookupStylePrefKey),
+    _target?.prefs.getPref(kControllerLookupStylePrefKey),
   );
 
   /// A page claims the mode while it is on screen. A later claim replaces an
@@ -386,8 +387,10 @@ class ControllerLookupMode extends ChangeNotifier {
 
   /// The [ShortcutScope.controllerLookup] action [button] is bound to in
   /// [shortcutRegistry]; null when unbound (or no registry).
-  ShortcutAction? actionFor(GamepadButton button) => shortcutRegistry
-      ?.resolveGamepad(button, scope: ShortcutScope.controllerLookup);
+  ShortcutAction? actionFor(GamepadButton button) => shortcutRegistry?.resolve(
+    ShortcutSurface.controllerLookup,
+    GamepadShortcutInput(button),
+  );
 
   bool _isPanelButton(GamepadButton b) =>
       b.isDpad || b == GamepadButton.a || b == GamepadButton.b;

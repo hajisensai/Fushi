@@ -1,3 +1,4 @@
+// tests-for-changes: native/galgame_hook/hook/adapters/**
 // BUG-1882 源码守卫：direct galCard 点游戏区域时，第一整个点击只关闭查词框，
 // 不得穿透到游戏推进台词。
 //

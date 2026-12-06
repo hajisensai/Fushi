@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:fushi/src/media/video/ass_font_metrics.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -243,9 +244,7 @@ class SubtitleEmbeddedFontLoader {
         _byVideoPath[videoPath] = families;
         return families;
       }
-      final Directory tempDir = await Directory.systemTemp.createTemp(
-        'fushi_subfonts_',
-      );
+      final Directory tempDir = await createScratchTemp('fushi_subfonts_');
       try {
         final List<File> extracted = await _dumpAttachments(
           videoPath,
@@ -326,10 +325,11 @@ class SubtitleEmbeddedFontLoader {
       ..add(videoPath);
     // 退出码忽略（无输出文件恒非 0）；只认写出的文件。
     await _backend.run(args, _dumpTimeout);
-    return <File>[
-      for (final File f in targets)
-        if (f.existsSync() && f.lengthSync() > 0) f,
-    ];
+    final List<File> written = <File>[];
+    for (final File f in targets) {
+      if (await f.exists() && await f.length() > 0) written.add(f);
+    }
+    return written;
   }
 
   /// 读字体文件 → 解析 family 名 → 按每个 family 名注册（同字节可挂多名）。

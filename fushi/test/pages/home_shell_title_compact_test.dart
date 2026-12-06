@@ -12,19 +12,31 @@ void main() {
 
   test('MD3 窄窗：查词不画外壳标题（底部导航已标明）', () {
     expect(
-      homeShellTitleFor(HomeTab.dictionaries, apple: false, compact: true),
+      homeShellTitleFor(
+        HomeTab.dictionaries,
+        titleInNavigationBar: false,
+        compact: true,
+      ),
       isNull,
     );
   });
 
   test('MD3 宽窗 / Apple：查词照常有外壳标题', () {
     expect(
-      homeShellTitleFor(HomeTab.dictionaries, apple: false, compact: false),
+      homeShellTitleFor(
+        HomeTab.dictionaries,
+        titleInNavigationBar: false,
+        compact: false,
+      ),
       t.nav_lookup,
     );
     for (final bool compact in <bool>[false, true]) {
       expect(
-        homeShellTitleFor(HomeTab.dictionaries, apple: true, compact: compact),
+        homeShellTitleFor(
+          HomeTab.dictionaries,
+          titleInNavigationBar: true,
+          compact: compact,
+        ),
         t.nav_lookup,
         reason: 'Apple 保留 iOS 根页大标题（compact=$compact）',
       );
@@ -41,7 +53,7 @@ void main() {
       HomeTab.web,
     ]) {
       expect(
-        homeShellTitleFor(tab, apple: false, compact: true),
+        homeShellTitleFor(tab, titleInNavigationBar: false, compact: true),
         isNotNull,
         reason: '$tab：窄窗本来就不叠这条标题，但页头靠它判「外壳已画同名标题」',
       );

@@ -17,7 +17,8 @@
 /// - [SrsGenState.sealedOldOnly]：只剩封存旧库，不自动重建，给恢复说明。
 /// - [SrsStoreMigrating]（-5）/ [SrsGenState.migratingElsewhere]：别的窗口在迁移，稍后重试。
 /// - [SrsStoreLegacyUnmigrated]（-6）：旁边有没迁移的旧库，两份都原样保留。
-/// - [SrsLegacyMainDatabasePending]：协议 1 的数据还在主库里，原样保留。
+/// - [SrsLegacyMainDatabasePending]（只有主进程会遇到）：协议 1 的数据还在主库里。同一块迁移面板，说明换成「先导入再
+///   升级」；「开始升级」先导入（导入中只说「导入旧复习数据」、不能取消），再走同一条迁移。导入成功之前主库的数据不动。
 /// - 非主进程（弹窗 / 查词窗）：只提示去主窗口完成升级，不在这里迁移。
 ///
 /// 文案不吓人：迁移无损，旧库封存不删。MD3 与 Apple 两套都走 [FushiPlaceholderMessage] 与 Fushi 按钮，
@@ -132,9 +133,11 @@ class SrsGenerationView extends ConsumerWidget {
     );
     final Widget body = switch (kind) {
       SrsGenerationKind.migrate ||
-      SrsGenerationKind.retryFailed => _MigrationPanel(
+      SrsGenerationKind.retryFailed ||
+      SrsGenerationKind.legacyMainDatabase => _MigrationPanel(
         controller: ref.watch(srsGen4MigrationProvider),
         failedBefore: kind == SrsGenerationKind.retryFailed,
+        legacyMain: kind == SrsGenerationKind.legacyMainDatabase,
         previousFailure: switch (error) {
           SrsStoreNotMigrated(:final SrsGen4MigrationFailure? failure) =>
             failure,
@@ -189,14 +192,10 @@ class _StaticState extends StatelessWidget {
         t.srs_gen4_legacy_unmigrated,
         true,
       ),
-      SrsGenerationKind.legacyMainDatabase => (
-        FushiIcons.storage,
-        t.srs_gen4_legacy_main_db,
-        true,
-      ),
       SrsGenerationKind.ready ||
       SrsGenerationKind.migrate ||
-      SrsGenerationKind.retryFailed => (FushiIcons.refresh, '', true),
+      SrsGenerationKind.retryFailed ||
+      SrsGenerationKind.legacyMainDatabase => (FushiIcons.refresh, '', true),
     };
     final VoidCallback? onRetry = this.onRetry;
     return FushiStaggeredEntrance(
@@ -226,11 +225,15 @@ class _MigrationPanel extends StatelessWidget {
   const _MigrationPanel({
     required this.controller,
     required this.failedBefore,
+    required this.legacyMain,
     required this.previousFailure,
   });
 
   final SrsGen4MigrationController controller;
   final bool failedBefore;
+
+  /// 打开错误是 [SrsLegacyMainDatabasePending]：协议 1 的数据还在主库里，「开始升级」先导入再迁移。
+  final bool legacyMain;
 
   /// 上次没完成的原因（内核判定，随打开错误带来）；不是 [SrsGenState.migrationFailed] = null。
   final SrsGen4MigrationFailure? previousFailure;
@@ -250,7 +253,9 @@ class _MigrationPanel extends StatelessWidget {
     if (outcome != null) return srsGen4OutcomeText(outcome);
     if (c.error != null) return t.srs_gen4_failed;
     if (failedBefore) return srsGen4FailureText(previousFailure);
-    return t.srs_gen4_needs_migration;
+    return legacyMain
+        ? t.srs_gen4_legacy_main_db_import
+        : t.srs_gen4_needs_migration;
   }
 
   Widget _buildFor(BuildContext context) {
@@ -270,7 +275,10 @@ class _MigrationPanel extends StatelessWidget {
         reason.isNotEmpty;
     // 不能开始（主库正在关，或启动还没初始化完）：按钮置灰；只有真的在关才说「正在关闭数据库」。
     final bool blockedStart = !running && !controller.canStart;
-    final String? report = controller.failureFor(previousFailure)?.reportPath;
+    // 中止的报告（内核判定），或这次出错时内核写下的错误报告：两种都给「发给开发者」。
+    final String? report =
+        controller.failureFor(previousFailure)?.reportPath ??
+        controller.errorReportPath;
     final List<String> details = <String>[
       if (!running && showReason) reason,
       if (!running && error != null) '$error',
@@ -384,27 +392,29 @@ class _ProgressBlock extends StatelessWidget {
     final TextTheme text = Theme.of(context).textTheme;
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final double gap = FushiDesignTokens.of(context).spacing.gap;
+    // 迁移之前的协议 1 主库表导入：一个事务，没有分步进度、不能取消。
+    final bool importing = controller.importing;
     final SrsGen4MigrationProgress? p = controller.progress;
     final SrsGen4MigrationStep step = p?.step ?? SrsGen4MigrationStep.space;
     final int stepCount = SrsGen4MigrationStep.values.length;
-    final double? value = p == null || p.total <= 0
+    final double? value = importing || p == null || p.total <= 0
         ? null
         : (p.done / p.total).clamp(0.0, 1.0);
-    final bool beforeCommit = step.cancellable;
+    final bool beforeCommit = !importing && step.cancellable;
+    final String label = importing
+        ? t.srs_gen4_step_import
+        : srsGen4StepLabel(step);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Text(
-          '${step.index + 1}/$stepCount  ${srsGen4StepLabel(step)}',
+          importing ? label : '${step.index + 1}/$stepCount  $label',
           style: text.titleSmall,
           textAlign: TextAlign.center,
         ),
         SizedBox(height: gap),
-        FushiLinearProgressIndicator(
-          value: value,
-          semanticsLabel: srsGen4StepLabel(step),
-        ),
+        FushiLinearProgressIndicator(value: value, semanticsLabel: label),
         if (beforeCommit) ...<Widget>[
           SizedBox(height: gap),
           Text(

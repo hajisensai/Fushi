@@ -12,7 +12,7 @@ void main() {
 
       // 有声书播放条 reversed: 与设置条 reversed 局部变量都应来自新键。
       expect(
-        src.contains('appModel.reverseReaderBottomBar'),
+        src.contains('appModel.prefsRepo.reverseReaderBottomBar'),
         isTrue,
         reason: 'reader bottom bars must read the dedicated reader pref',
       );

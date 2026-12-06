@@ -27,6 +27,8 @@ import androidx.annotation.NonNull;
 import android.net.Uri;
 
 import io.flutter.embedding.engine.FlutterEngine;
+import io.flutter.plugin.common.EventChannel;
+import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
 import android.provider.Settings;
@@ -54,6 +56,7 @@ import java.util.regex.Pattern;
 
 import app.fushi.reader.constants.ChannelNames;
 import app.fushi.reader.constants.FloatingColors;
+import app.fushi.reader.constants.FushiEngineChannels;
 import app.fushi.reader.constants.PreferenceKeys;
 
 import androidx.documentfile.provider.DocumentFile;
@@ -63,17 +66,8 @@ import android.content.Context;
 import android.content.res.Configuration;
 import app.fushi.reader.mihon.MihonChannelHandler;
 
-public class MainActivity extends AudioServiceActivity {
-    private static final String VOLUME_KEY_CHANNEL = ChannelNames.VOLUME_KEYS;
-    private static final String SAF_CHANNEL = ChannelNames.SAF;
-    private static final String UPDATE_CHANNEL = ChannelNames.UPDATE;
-    private static final String FONTS_CHANNEL = ChannelNames.FONTS;
-    private static final String FLOATING_LYRIC_CHANNEL = ChannelNames.FLOATING_LYRIC;
-    private static final String FLOATING_DICT_CHANNEL = ChannelNames.FLOATING_DICT;
-    private static final String SPLASH_CHANNEL = ChannelNames.SPLASH;
-    private static final String LIFECYCLE_CHANNEL = ChannelNames.LIFECYCLE;
-    private static final String ICON_CHANNEL = ChannelNames.ICON_SWITCH;
-    private static final String SCREEN_BRIGHTNESS_CHANNEL = ChannelNames.SCREEN_BRIGHTNESS;
+public class MainActivity extends AudioServiceActivity
+        implements FushiEngineChannels.MainEngine, FushiEngineChannels.LookupImeMethodHandler {
     private static final String SPLASH_PREFS = PreferenceKeys.FILE_SPLASH;
     private static final int SAF_PICK_DIR_REQUEST = 1001;
     // BUG-427/TODO-852: install-permission gate result code. Distinct from
@@ -287,6 +281,7 @@ public class MainActivity extends AudioServiceActivity {
     @Override
     protected void onDestroy() {
         CrossAppAudioChannel.unregisterMain();
+        SrsWriteRelay.detachMain(getFlutterEngine());
         if (ttsChannelHandler != null) {
             ttsChannelHandler.destroy();
         }
@@ -647,42 +642,219 @@ public class MainActivity extends AudioServiceActivity {
         StartupTrace.mark("engine-ready");
         super.configureFlutterEngine(flutterEngine);
         StartupTrace.mark("plugins-registered");
-        StartupTrace.registerWith(flutterEngine.getDartExecutor().getBinaryMessenger());
-        FloatingDictService.initEngineGroup(getApplicationContext());
+        // 主引擎该有的 app 通道由通道清单（fushi/tool/platform_channels/manifest.dart）生成的
+        // FushiEngineChannels.MainEngine 约束：清单加了通道而这里没有对应 bind 就编译不过。
+        FushiEngineChannels.bindMainEngine(flutterEngine, this);
+        StartupTrace.mark("channels-installed");
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler startupTraceHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return StartupTrace.handler();
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler srsWriteRelayHostHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        // BUG-5542：辅助进程（:popup / :second_screen）转交来的复习写入交给本引擎执行；本引擎开主库前
+        // 先让替它执行写入的无界面引擎（若有）交出主库。
+        return SrsWriteRelay.attachMain(flutterEngine, channel, getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler feedbackReplyWorkHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 反馈回复后台检查的排程：纯原生 Worker，不起 Flutter 引擎（反馈 yjn-3h8B-7）。
-        app.fushi.reader.feedback.FeedbackReplyWorkChannel.registerWith(
-                flutterEngine, getApplicationContext());
-        SelectionActionChannel.registerWith(flutterEngine, this);
+        return app.fushi.reader.feedback.FeedbackReplyWorkChannel.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler selectionActionsHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return SelectionActionChannel.handler(this);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler shareHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 文件分享：Dart 侧先异步落好快照，这里只拼 Intent，主线程不做文件 I/O（BUG-4740）。
-        FushiShareChannel.registerWith(flutterEngine, this);
-        SystemOcrChannel.registerWith(flutterEngine, this);
+        return FushiShareChannel.handler(this);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler systemOcrHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return SystemOcrChannel.handler(this);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler deviceOwnerAuthHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 上锁作品解锁的系统验证（生物识别 / 设备锁屏，拍板台 qiqSbvdxrk）。
-        DeviceOwnerAuthChannel.registerWith(flutterEngine, this);
-        ClipboardImageChannel.registerWith(flutterEngine, getApplicationContext());
+        return DeviceOwnerAuthChannel.handler(this);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler clipboardImageHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return ClipboardImageChannel.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler einkRefreshHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 墨水屏全刷的厂商 EPD 通道（反射探测，需要 Activity 的 decorView）。
-        EinkRefreshChannel.registerWith(flutterEngine, this);
-        SystemProxyChannel.registerWith(flutterEngine, getApplicationContext());
-        NetworkChangeChannel.registerWith(flutterEngine, getApplicationContext());
+        return EinkRefreshChannel.handler(this);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler systemProxyHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return SystemProxyChannel.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public EventChannel.StreamHandler networkChangeHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull EventChannel channel) {
+        return NetworkChangeChannel.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler processExitHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 上次进程退出原因 + onTrimMemory 记录（Dart previous_exit_log.dart 启动时读一次）。
-        ProcessExitChannel.registerWith(flutterEngine, getApplicationContext());
+        return ProcessExitChannel.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler openWithHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 「用其他应用打开」/ 分享进来的书：content:// 复制进缓存后交 Dart 入库。
-        OpenWithChannel.registerWith(flutterEngine, getApplicationContext());
-        MigrationChannelHandler.registerWith(flutterEngine, getApplicationContext());
-        DownloadKeepAliveService.registerWith(flutterEngine, getApplicationContext());
+        return OpenWithChannel.handler(channel, getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler migrationHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return MigrationChannelHandler.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler downloadKeepAliveHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return DownloadKeepAliveService.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler notificationChannelsHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 通知渠道显示名跟界面语言（拍板台 left3621）。
-        NotificationChannelNames.registerWith(flutterEngine, getApplicationContext());
+        return NotificationChannelNames.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler floatingBallHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 全局悬浮球（系统常驻球 + 截屏 OCR）。传 Activity：申请悬浮窗权限 / 发起截屏确认
         // 都要从 Activity 起，不必再补 NEW_TASK。
-        FloatingBallChannel.registerWith(flutterEngine, this);
-        // 跨应用语音缓存（拍板 oqk37s3QFL）：主引擎接管采集服务的状态回调。
-        CrossAppAudioChannel.registerWith(flutterEngine, this, true);
-        app.fushi.reader.widgets.WidgetChannel.registerWith(flutterEngine, getApplicationContext());
-        // 第二块屏宿主（副屏伴侣 / 串流查词面板）：列显示器、把面板拉到另一块屏上并转发消息与手柄键。
-        SecondScreenDisplay.registerWith(flutterEngine, this);
+        return FloatingBallChannel.handler(flutterEngine, channel, this);
+    }
 
-        volumeKeyChannel = new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(), VOLUME_KEY_CHANNEL);
-        volumeKeyChannel.setMethodCallHandler((call, result) -> {
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler crossAppAudioHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        // 跨应用语音缓存（拍板 oqk37s3QFL）：主引擎接管采集服务的状态回调。
+        return CrossAppAudioChannel.handler(channel, this, true);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler widgetsHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return app.fushi.reader.widgets.WidgetChannel.handler(getApplicationContext());
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler secondScreenHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        // 第二块屏宿主（副屏伴侣 / 串流查词面板）：列显示器、把面板拉到另一块屏上并转发消息与手柄键。
+        return SecondScreenDisplay.handler(channel, this);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler ankiHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return ankiChannelHandler.handler();
+    }
+
+    @NonNull
+    @Override
+    public FushiEngineChannels.TtsMethodHandler ttsHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return ttsChannelHandler.attach(channel);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler nfcTagWriterHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return nfcTagWriterChannelHandler.attach(channel);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler pictureInPictureHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return pictureInPictureChannelHandler.attach(channel);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler musicOutputHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return musicOutputChannelHandler.attach(channel);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler mihonHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        // 漫画扩展是可选子系统：Mihon 运行时这次初始化失败（见 onCreate）时，通道照样按
+        // 清单注册，只是一律答 UNAVAILABLE（Dart 侧映射成 MihonRuntimeException）。
+        if (mihonChannelHandler == null) {
+            return (call, result) -> result.error(
+                    "UNAVAILABLE", "Mihon runtime failed to initialise this session", null);
+        }
+        return mihonChannelHandler.attach(channel);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler volumeKeysHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        volumeKeyChannel = channel;
+        return (call, result) -> {
             if ("setInterceptEnabled".equals(call.method)) {
                 Object arg = call.arguments;
                 volumeKeyIntercept = arg instanceof Boolean && (Boolean) arg;
@@ -690,25 +862,14 @@ public class MainActivity extends AudioServiceActivity {
             } else {
                 result.notImplemented();
             }
-        });
+        };
+    }
 
-        ankiChannelHandler.register(flutterEngine);
-        ttsChannelHandler.register(flutterEngine);
-        if (nfcTagWriterChannelHandler != null) {
-            nfcTagWriterChannelHandler.register(flutterEngine);
-        }
-        if (pictureInPictureChannelHandler != null) {
-            pictureInPictureChannelHandler.register(flutterEngine);
-        }
-        if (musicOutputChannelHandler != null) {
-            musicOutputChannelHandler.register(flutterEngine);
-        }
-        if (mihonChannelHandler != null) {
-            mihonChannelHandler.register(flutterEngine);
-        }
-
-        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), SAF_CHANNEL)
-            .setMethodCallHandler((call, result) -> {
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler safHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return (call, result) -> {
                 switch (call.method) {
                     case "pickAndCopyDirectory": {
                         String destPath = call.argument("destPath");
@@ -776,10 +937,14 @@ public class MainActivity extends AudioServiceActivity {
                     default:
                         result.notImplemented();
                 }
-            });
+            };
+    }
 
-        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), UPDATE_CHANNEL)
-            .setMethodCallHandler((call, result) -> {
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler updateHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return (call, result) -> {
                 if ("installApk".equals(call.method)) {
                     String path = call.argument("path");
                     if (path == null || path.isEmpty()) {
@@ -853,10 +1018,14 @@ public class MainActivity extends AudioServiceActivity {
                 } else {
                     result.notImplemented();
                 }
-            });
+            };
+    }
 
-        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), SPLASH_CHANNEL)
-            .setMethodCallHandler((call, result) -> {
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler splashHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return (call, result) -> {
                 SharedPreferences prefs = getSharedPreferences(SPLASH_PREFS, MODE_PRIVATE);
                 switch (call.method) {
                     case "setSplashColor": {
@@ -892,11 +1061,15 @@ public class MainActivity extends AudioServiceActivity {
                     default:
                         result.notImplemented();
                 }
-            });
+            };
+    }
 
-        floatingLyricChannel = new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(), FLOATING_LYRIC_CHANNEL);
-        floatingLyricChannel.setMethodCallHandler((call, result) -> {
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler floatingLyricHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        floatingLyricChannel = channel;
+        return (call, result) -> {
                 switch (call.method) {
                     case "show": {
                         if (!Settings.canDrawOverlays(context)) {
@@ -1037,31 +1210,34 @@ public class MainActivity extends AudioServiceActivity {
                     default:
                         result.notImplemented();
                 }
-            });
+            };
+    }
 
+    @NonNull
+    @Override
+    public FushiEngineChannels.LookupImeMethodHandler lookupImeHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // 查词输入法语言：Android 切不了系统输入法，这里只把用户选的语言存下来，
         // 供两个**原生** EditText 查词框（悬浮词典 / 弹窗词典）当 hintLocales 用。
-        // Flutter 的查词框走 TextField.hintLocales 参数，不经这条。
-        new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.LOOKUP_IME)
-                .setMethodCallHandler((call, result) -> {
-                    if ("persistLanguage".equals(call.method)) {
-                        Object tag = call.arguments();
-                        LookupImeHint.store(
-                                getApplicationContext(),
-                                tag instanceof String ? (String) tag : "");
-                        result.success(null);
-                        return;
-                    }
-                    // setLanguage / probe 是桌面与 iOS 的真·切换接口，Android 没有
-                    // 对应能力，让 Dart 侧走 MissingPluginException 的静默分支。
-                    result.notImplemented();
-                });
+        // Flutter 的查词框走 TextField.hintLocales 参数，不经这条。setLanguage / probe 是
+        // 桌面与 iOS 的真·切换接口，清单里 Android 没登记，Dart 侧按 isSupported 不发。
+        return this;
+    }
 
-        floatingDictChannel = new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(), FLOATING_DICT_CHANNEL);
-        floatingDictChannel.setMethodCallHandler((call, result) -> {
+    @Override
+    public void lookupImePersistLanguage(
+            @NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        Object tag = call.arguments();
+        LookupImeHint.store(getApplicationContext(), tag instanceof String ? (String) tag : "");
+        result.success(null);
+    }
+
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler floatingDictHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        floatingDictChannel = channel;
+        return (call, result) -> {
             switch (call.method) {
                 case "show": {
                     if (!Settings.canDrawOverlays(context)) {
@@ -1126,10 +1302,14 @@ public class MainActivity extends AudioServiceActivity {
                 default:
                     result.notImplemented();
             }
-        });
+        };
+    }
 
-        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), FONTS_CHANNEL)
-            .setMethodCallHandler((call, result) -> {
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler fontsHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return (call, result) -> {
                 if ("listSystemFonts".equals(call.method)) {
                     ioExecutor.execute(() -> {
                         // 只从系统字体配置取「族名」：fonts.xml 的 <family name> 与 <alias name>
@@ -1178,22 +1358,30 @@ public class MainActivity extends AudioServiceActivity {
                 } else {
                     result.notImplemented();
                 }
-            });
+            };
+    }
 
-        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), LIFECYCLE_CHANNEL)
-            .setMethodCallHandler((call, result) -> {
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler lifecycleHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return (call, result) -> {
                 if ("moveTaskToBack".equals(call.method)) {
                     moveTaskToBack(true);
                     result.success(null);
                 } else {
                     result.notImplemented();
                 }
-            });
+            };
+    }
 
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler iconSwitchHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // BUG-4326：旧版长按图标菜单同步会把自定义图标快捷方式误置灰，启动时把它恢复。
         IconSwitchHelper.restoreCustomShortcut(this);
-        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), ICON_CHANNEL)
-            .setMethodCallHandler((call, result) -> {
+        return (call, result) -> {
                 switch (call.method) {
                     case "getCurrentIcon":
                         result.success(IconSwitchHelper.getCurrentIcon(this));
@@ -1217,10 +1405,14 @@ public class MainActivity extends AudioServiceActivity {
                         result.notImplemented();
                         break;
                 }
-            });
+            };
+    }
 
-        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), ChannelNames.APP_SHORTCUTS)
-            .setMethodCallHandler((call, result) -> {
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler appShortcutsHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return (call, result) -> {
                 if ("setShortcuts".equals(call.method)) {
                     List<Map<String, String>> items = call.argument("items");
                     String disabledMessage = call.argument("disabledMessage");
@@ -1234,17 +1426,20 @@ public class MainActivity extends AudioServiceActivity {
                 } else {
                     result.notImplemented();
                 }
-            });
+            };
+    }
 
+    @NonNull
+    @Override
+    public MethodChannel.MethodCallHandler screenBrightnessHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
         // TODO-057: window-level screen brightness for the video player's
         // left-half vertical drag. We set THIS WINDOW's brightness override
         // (WindowManager.LayoutParams.screenBrightness in 0..1); it never
         // touches the system Settings value and is dropped automatically when
         // the window goes away. restoreBrightness sets it back to
         // BRIGHTNESS_OVERRIDE_NONE (-1) so the display follows the system again.
-        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(),
-                SCREEN_BRIGHTNESS_CHANNEL)
-            .setMethodCallHandler((call, result) -> {
+        return (call, result) -> {
                 switch (call.method) {
                     case "getBrightness": {
                         runOnUiThread(() -> {
@@ -1297,8 +1492,7 @@ public class MainActivity extends AudioServiceActivity {
                         result.notImplemented();
                         break;
                 }
-            });
-        StartupTrace.mark("channels-installed");
+            };
     }
 
     private void persistFloatingLyricOptions(Object rawArgs) {

@@ -2,6 +2,7 @@ import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 
 /// Host-owned service configuration that a paired child may import over the
 /// authenticated interconnect channel.
@@ -120,6 +121,7 @@ class InterconnectServiceConfigSnapshot {
     });
   }
 
+  @remoteJsonParser
   factory InterconnectServiceConfigSnapshot.fromJson(
     Map<String, Object?> json,
   ) {
@@ -157,6 +159,7 @@ class InterconnectServiceConfigSnapshot {
   /// （[kBangumiTokenScopedWatermarkPrefs]），与设置页写令牌那条路径共用同一条
   /// 不变式：不归零，子设备就永远不会把「换账号之前看完的条目」推给新账号。
   /// 水位归零本身不计入返回值——它是令牌那一行的副作用，不是导入的一条配置。
+  @rawPrefAccess
   Future<int> applyTo(FushiDatabase db) async {
     int changed = 0;
     bool bangumiTokenChanged = false;

@@ -139,7 +139,6 @@ Map<String, Object?> _report(SrsStatsReport d) {
     'empty': d.isEmpty,
     'earliestDay': d.earliestDay,
     'firstDay': d.firstDay,
-    'retrievabilityAvailable': d.retrievabilityAvailable,
     'todayStats': <Object?>[
       ts.count,
       ts.durationMs,
@@ -258,8 +257,7 @@ void main() {
   });
 
   Future<void> scenario(String name, {required bool rwkv}) async {
-    final FsrsEngine? engine = FfiFsrsEngine.tryCreate();
-    expect(engine, isNotNull, reason: 'native fushi_fsrs (FUSHI_FSRS_LIB)');
+    final FsrsEngine engine = FfiFsrsEngine.create();
     int t = _nows.first;
     // 冻结库是协议 3 的 srs.db：经换代迁移（用户升级的同一条路）再开新代库。
     final TestSrs srs = await openMigratedTestSrs(

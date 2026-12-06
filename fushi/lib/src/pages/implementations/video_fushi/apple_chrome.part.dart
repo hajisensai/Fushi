@@ -1,15 +1,15 @@
 part of '../video_fushi_page.dart';
 
-/// 视频播放器 Apple（Cupertino，判据唯一是 `isGlassDesign(context)` →
-/// [_appleChrome]）外观：方案 C「分层」（Apple TV app / AVKit 式，用户 2026-11-24
+/// 视频播放器 Apple（Cupertino，经 [_VideoChromeSkin] 选中
+/// [_VideoAppleChromeSkin]）外观：方案 C「分层」（Apple TV app / AVKit 式，用户 2026-11-24
 /// 拍板，效果图 `fushi/build/video_player_cupertino_design/index.html`），按用户修改
 /// 去掉画面中央的大三键。M3E（含 iOS / macOS 上的 M3E 用户）完全不走这里。
 ///
 /// - 左上：返回玻璃圆钮 + 靠左标题；右上：一枚玻璃胶囊（少量动作 + 唯一的「⋯」）。
-/// - 桌面（macOS 宽窗）：底部一条单行宽浮动玻璃条——播放 / −10 / +10 · 前导簇 ·
+/// - 桌面（macOS 宽窗）：底部一条单行宽浮动玻璃条——播放 / −N / +N · 前导簇 ·
 ///   已播时间 · 进度条（行内）· 剩余时间 · 后随簇。
 /// - 触屏（iOS 横屏）：进度条 + 两端时间一行（fork 原生进度条，横滑 seek 预览照旧），
-///   其下左右两枚玻璃胶囊（左：播放 / −10 / +10 · 前导簇；右：后随簇）。
+///   其下左右两枚玻璃胶囊（左：播放 / −N / +N · 前导簇；右：后随簇）。
 /// - 画面中央任何时候都不放控件（[_m3eCenterControlsBar] 对 Apple 恒空）。
 ///
 /// 区域归属是纯函数 [planVideoAppleChrome]；放不下时逐颗收进「⋯」仍是
@@ -35,9 +35,9 @@ extension _VideoAppleChrome on _VideoFushiPageState {
         renders: _shouldRenderControlItem,
       );
 
-  /// 桌面 Apple：进度条在底部条行内（fork 不再单独画进度条）。
+  /// 桌面 Apple：进度条在底部条行内（fork 不再单独画进度条）。只在 Apple 的
+  /// chrome 契约实现（[_VideoAppleChromeSkin]）与本扩展里读。
   bool get _appleInlineSeekLane =>
-      _appleChrome &&
       _isDesktopVideoControls &&
       _controlsDensity.showBottomButtonBar &&
       _controlsDensity.showSeekBar;
@@ -87,7 +87,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
                   padding: EdgeInsetsDirectional.only(
                     start: 10 * _videoUiScale,
                   ),
-                  child: _topBarTitleText(
+                  child: _appleTopBarTitleText(
                     alignment: AlignmentDirectional.centerStart,
                   ),
                 )
@@ -137,7 +137,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   /// 按钮自带插入时的弹簧缩放 + 淡入（强调态 [FushiToolbarButton]）。
   ///
   /// 「⋯」是整套 chrome 唯一的常驻溢出菜单：被移出播放器的全部动作（M3E 分在右上 /
-  /// 右下两个「⋯」）、触屏收进来的截图、跳转记录都在这里；传输组（播放 / ±10）恒在
+  /// 右下两个「⋯」）、触屏收进来的截图、跳转记录都在这里；传输组（播放 / ±N）恒在
   /// 底部条，不进菜单。跳转记录随历史变化、全屏路由不随页面 setState 重建，所以整组
   /// 包一层 [ListenableBuilder]（与 M3E 右上组同一个 listenable）。
   Widget _appleTopTrailingGroup(
@@ -150,7 +150,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
       listenable: _videoJumpToolbarListenable,
       builder: (BuildContext jumpContext, Widget? _) {
         final VideoBarEntry? jumpMenu = _videoJumpHistoryMenuEntry(jumpContext);
-        final Widget? webHosting = _webHostingButton(desktop: desktop);
+        final Widget? webHosting = _driver.hostingButton(desktop: desktop);
         final List<VideoBarEntry> entries = <VideoBarEntry>[
           // 有条件出现的条目钉死（不参与收起）、带身份键：插在前面时后面的按钮
           // 不错位继承状态。
@@ -291,7 +291,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
           p,
           controller,
           desktop: desktop,
-          // 传输组恒在（画面中央不再有第二套），放不下时最后才收（±10 仍可收，
+          // 传输组恒在（画面中央不再有第二套），放不下时最后才收（±N 仍可收，
           // 播放 / 暂停本就是钉死项）。
         ),
       for (final VideoApplePlacement p in plan.bottomLeading)
@@ -499,7 +499,9 @@ extension _VideoAppleChrome on _VideoFushiPageState {
       ),
     );
     if (!times) return capsules;
-    final double side = _videoSeekBarSideInset - _videoAppleButtonBarSideInset;
+    final double side =
+        _videoSeekBarSideInset -
+        _VideoFushiPageState._videoAppleButtonBarSideInset;
     return Stack(
       clipBehavior: Clip.none,
       children: <Widget>[

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 /// 网页视频制卡队列的接线守卫。页面（`web_video_fushi_page.dart`）与会话
 /// （`web_video_session.dart`）都要真 WebView2 才跑得起来，行为规则已抽到
@@ -53,11 +54,7 @@ void main() {
         hasLength(1),
       );
       // 原生播放器页：只有「制卡优先」档（非底层合成 = 可捕获档）回抄。
-      final String native = maskComments(
-        File(
-          'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-        ).readAsStringSync(),
-      );
+      final String native = maskComments(readWebVideoControllerSource());
       final Iterable<RegExpMatch> calls = RegExp(
         r'syncWebVideoLoginToBrowser\(',
       ).allMatches(native);
@@ -183,16 +180,18 @@ void main() {
       );
     });
 
-    test('续播点写库只有 _persistPosition 一个出口，且先过判据', () {
+    test('续播点写库只有 _recordProgress 一个出口，且先过判据', () {
       final String code = maskComments(page);
-      expect(RegExp(r'\.updatePosition\(').allMatches(code), hasLength(1));
+      expect(RegExp(r'\.record\(').allMatches(code), hasLength(1));
       final String persist = maskComments(
-        methodBody(page, 'Future<void> _persistPosition(int posMs) async'),
+        methodBody(page, 'Future<void> _recordProgress(int posMs) async'),
       );
-      expect(persist, contains('.updatePosition('));
-      final int gate = persist.indexOf('if (!_playheadIsUsers) return;');
+      expect(persist, contains('.record('));
+      final int gate = persist.indexOf(
+        'if (!_playheadIsUsers || _row == null) return;',
+      );
       expect(gate, greaterThanOrEqualTo(0));
-      expect(gate, lessThan(persist.indexOf('setPref(')));
+      expect(gate, lessThan(persist.indexOf('.record(')));
     });
 
     test('观看采样只在判据成立时起', () {

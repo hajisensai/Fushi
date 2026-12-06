@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/pubspec_lock.dart';
+
 /// BUG-2871：macOS 查词浮层右侧整条白色竖条。
 ///
 /// 上游 flutter_inappwebview_macos 1.1.2 的 `transparentBackground: true` 只把
@@ -30,16 +32,14 @@ void main() {
   test(
     'pubspec.lock pins flutter_inappwebview_macos to the patched version',
     () {
-      final RegExpMatch? m = RegExp(
-        r'flutter_inappwebview_macos:\n(?:\s{4}.*\n)*?\s{4}version: "([^"]+)"',
-      ).firstMatch(read('pubspec.lock'));
+      final PubspecLock lock = PubspecLock.ofRepo(repoRoot.path);
       expect(
-        m,
-        isNotNull,
+        lock.contains('flutter_inappwebview_macos'),
+        isTrue,
         reason: 'flutter_inappwebview_macos must stay in the root pubspec.lock',
       );
       expect(
-        m!.group(1),
+        lock.versionOf('flutter_inappwebview_macos'),
         version,
         reason:
             '锁定版本变了：把 ci/patches/hosted/flutter_inappwebview_macos-*'

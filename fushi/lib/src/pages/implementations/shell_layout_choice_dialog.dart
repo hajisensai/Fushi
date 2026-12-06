@@ -43,7 +43,7 @@ Future<void> maybeShowShellLayoutChoice({
   final ShellContentLayout? chosen = await showAppDialog<ShellContentLayout>(
     context: context,
     builder: (BuildContext dialogContext) => ShellLayoutChoiceDialog(
-      arrangement: appModel.shellBlockArrangement,
+      arrangement: appModel.themeNotifier.shellBlockArrangement,
       covers: covers,
       onConfirm: (ShellContentLayout layout) =>
           Navigator.of(dialogContext).pop(layout),

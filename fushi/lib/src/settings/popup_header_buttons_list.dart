@@ -80,12 +80,12 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
   PopupHeaderButtonsConfig? _pending;
 
   PopupHeaderButtonsConfig get _config =>
-      _pending ?? widget.settingsContext.appModel.popupHeaderButtons;
+      _pending ?? widget.settingsContext.appModel.prefsRepo.popupHeaderButtons;
 
   Future<void> _save(PopupHeaderButtonsConfig next) async {
     setState(() => _pending = next);
     try {
-      await widget.settingsContext.appModel.setPopupHeaderButtons(next);
+      await widget.settingsContext.appModel.prefsRepo.setPopupHeaderButtons(next);
     } finally {
       if (mounted) {
         setState(() => _pending = null);

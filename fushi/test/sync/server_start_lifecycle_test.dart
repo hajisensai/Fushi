@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1573：互联 host 的启动/销毁生命周期 + 手动同步的逐通道隔离。
 ///
@@ -21,15 +22,20 @@ FushiDatabase _memDb() => FushiDatabase.forTesting(
 );
 
 /// 查词服务工厂恒抛：它在 [FushiSyncServer] 构造期被调用，即 `server.start()` 绑端口
-/// **之前**——正是原来没被 try 罩住的那一段。
-FushiSyncServerController _controller(FushiDatabase db) =>
-    FushiSyncServerController(
-      navigatorKey: GlobalKey<NavigatorState>(),
-      database: () => db,
-      syncDataDir: () => Directory.systemTemp.path,
-      remoteLookupServiceFactory: () =>
-          throw StateError('lookup factory exploded'),
-    );
+/// **之前**——正是原来没被 try 罩住的那一段。默认抛业务异常（[Exception]）；[fail]
+/// 换成抛 [Error] 时模拟原生库加载失败。
+FushiSyncServerController _controller(
+  FushiDatabase db, {
+  Never Function() fail = _businessFailure,
+}) => FushiSyncServerController(
+  navigatorKey: GlobalKey<NavigatorState>(),
+  database: () => db,
+  syncDataDir: () => Directory.systemTemp.path,
+  services: partialAppHostServices(remoteLookupServiceFactory: fail),
+);
+
+Never _businessFailure() =>
+    throw const FileSystemException('lookup factory exploded');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,6 +71,30 @@ void main() {
 
     expect(await controller.startIfEnabled(), isA<FushiServerStartError>());
   });
+
+  test(
+    '启动中抛 Error（原生库加载失败）→ 不折成 FushiServerStartError，原样抛给调用方；stop 照样能等到它落地',
+    () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      await SyncRepository(db).setServerEnabled(true);
+      final ArgumentError loadFailure = ArgumentError(
+        'Failed to load dynamic library',
+      );
+      final FushiSyncServerController controller = _controller(
+        db,
+        fail: () => throw loadFailure,
+      );
+      addTearDown(controller.dispose);
+
+      final Future<FushiServerStartOutcome> starting = controller.start();
+      // 停机路径等的是「落地」信号：不接启动的异常，也不被它打断。
+      final Future<void> stopping = controller.stop();
+      await expectLater(starting, throwsA(same(loadFailure)));
+      await stopping;
+      expect(controller.isRunning, isFalse);
+    },
+  );
 
   test('并发两次 start 共用同一次编排，失败结果一致（BUG-1551 不回归）', () async {
     final FushiDatabase db = _memDb();
