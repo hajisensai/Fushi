@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/opaque_window_content_claim.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// BUG-5591: the opaque-content claim may only be held while the route has
@@ -17,7 +18,7 @@ void main() {
 
   setUp(() {
     sent.clear();
-    WindowCaptionChannel.debugWindowsOverride = true;
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall call) async {
           if (call.method == 'setContentOpaque') {
@@ -30,7 +31,7 @@ void main() {
   });
 
   tearDown(() {
-    WindowCaptionChannel.debugWindowsOverride = null;
+    debugFushiChannelPlatformOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });

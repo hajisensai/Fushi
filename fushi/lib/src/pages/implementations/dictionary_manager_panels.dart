@@ -1334,7 +1334,7 @@ enum DictionarySourceFilterKind { all, thisDevice, server, hidden }
 class DictionarySourceFilter {
   const DictionarySourceFilter._(this.kind) : hostId = null;
 
-  /// 某台服务器（`remoteDictionaryHostIdOf` 口径的 host 身份）。
+  /// 某台服务器（`HostIdentity.key`）。
   const DictionarySourceFilter.server(String this.hostId)
     : kind = DictionarySourceFilterKind.server;
 

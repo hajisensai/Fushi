@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/utils/misc/build_version.dart';
+import 'package:fushi_engine/updates/release_model.dart';
 
 enum WindowsUpdateHandoffStatus { installed, incomplete, launchFailed }
 
@@ -573,7 +574,7 @@ abstract final class WindowsUpdateHandoff {
     final WindowsUpdateHandoffRecord? existing = await read(markerFile);
     final bool sameTarget =
         existing != null &&
-        _isSameHandoffTarget(existing.targetVersion, targetVersion);
+        isSameReleaseTarget(existing.targetVersion, targetVersion);
     await _write(
       markerFile,
       WindowsUpdateHandoffRecord(
@@ -635,16 +636,7 @@ abstract final class WindowsUpdateHandoff {
   }) async {
     final WindowsUpdateHandoffRecord? record = await read(markerFile);
     if (record == null) return false;
-    return _isSameHandoffTarget(record.targetVersion, candidateVersion);
-  }
-
-  /// 两个版本串是否指向同一次更新目标：strip 前导 `v` + trim 后精确相等。
-  /// 保留 prerelease 段与 `+build` 元数据（debug 通道用 `+<sha>` 区分构建，
-  /// 不能像语义比较那样丢掉——否则不同 debug 构建会被误判成同一版本而永不重试）。
-  static bool _isSameHandoffTarget(String a, String b) {
-    final String left = _stripLeadingV(a.trim());
-    final String right = _stripLeadingV(b.trim());
-    return left.isNotEmpty && left == right;
+    return isSameReleaseTarget(record.targetVersion, candidateVersion);
   }
 
   static Future<void> markLaunchSucceeded({
@@ -1305,22 +1297,15 @@ RunningCodeVersionEvidence classifyRunningCodeVersion({
   if (runningCodeVersion == null) {
     return RunningCodeVersionEvidence.inconclusive;
   }
-  final String running = _stripBuildMetadata(
-    _stripLeadingV(runningCodeVersion.trim()),
-  );
-  final String target = _stripBuildMetadata(
-    _stripLeadingV(targetVersion.trim()),
-  );
-
-  final int base = _compareBase(_basePart(running), _basePart(target));
+  final int base = compareReleaseVersionBase(runningCodeVersion, targetVersion);
   if (base != 0) {
     return base > 0
         ? RunningCodeVersionEvidence.atLeastTarget
         : RunningCodeVersionEvidence.belowTarget;
   }
 
-  final String? runningPre = _prereleasePart(running);
-  final String? targetPre = _prereleasePart(target);
+  final String? runningPre = releaseVersionPrerelease(runningCodeVersion);
+  final String? targetPre = releaseVersionPrerelease(targetVersion);
   if (runningPre == null && targetPre == null) {
     return RunningCodeVersionEvidence.atLeastTarget;
   }
@@ -1337,7 +1322,7 @@ RunningCodeVersionEvidence classifyRunningCodeVersion({
       runningLabel != targetLabel) {
     return RunningCodeVersionEvidence.inconclusive;
   }
-  return _comparePrerelease(runningPre, targetPre) >= 0
+  return compareReleasePrerelease(runningPre, targetPre) >= 0
       ? RunningCodeVersionEvidence.atLeastTarget
       : RunningCodeVersionEvidence.belowTarget;
 }
@@ -1349,73 +1334,5 @@ String? _channelLabelOf(String? prerelease) {
   return label.isEmpty ? null : label;
 }
 
-bool _isVersionAtLeast(String current, String target) {
-  return _compareVersions(current, target) >= 0;
-}
-
-int _compareVersions(String a, String b) {
-  final String left = _stripBuildMetadata(_stripLeadingV(a.trim()));
-  final String right = _stripBuildMetadata(_stripLeadingV(b.trim()));
-  final int base = _compareBase(_basePart(left), _basePart(right));
-  if (base != 0) return base;
-
-  final String? leftPre = _prereleasePart(left);
-  final String? rightPre = _prereleasePart(right);
-  if (leftPre == null && rightPre == null) return 0;
-  if (leftPre == null) return 1;
-  if (rightPre == null) return -1;
-  return _comparePrerelease(leftPre, rightPre);
-}
-
-String _stripLeadingV(String value) => value.replaceFirst(RegExp(r'^[vV]'), '');
-
-String _stripBuildMetadata(String value) => value.split('+').first;
-
-String _basePart(String value) => value.split('-').first;
-
-String? _prereleasePart(String value) {
-  final int hyphen = value.indexOf('-');
-  if (hyphen < 0 || hyphen == value.length - 1) return null;
-  return value.substring(hyphen + 1);
-}
-
-int _compareBase(String a, String b) {
-  final List<int> left = _segments(a);
-  final List<int> right = _segments(b);
-  final int length = left.length > right.length ? left.length : right.length;
-  for (int i = 0; i < length; i++) {
-    final int lv = i < left.length ? left[i] : 0;
-    final int rv = i < right.length ? right[i] : 0;
-    if (lv != rv) return lv.compareTo(rv);
-  }
-  return 0;
-}
-
-List<int> _segments(String value) {
-  return value
-      .split('.')
-      .map((String part) => int.tryParse(part) ?? 0)
-      .toList(growable: false);
-}
-
-int _comparePrerelease(String a, String b) {
-  final List<String> left = a.split('.');
-  final List<String> right = b.split('.');
-  final int length = left.length > right.length ? left.length : right.length;
-  for (int i = 0; i < length; i++) {
-    if (i >= left.length) return -1;
-    if (i >= right.length) return 1;
-    final int part = _comparePrereleasePart(left[i], right[i]);
-    if (part != 0) return part;
-  }
-  return 0;
-}
-
-int _comparePrereleasePart(String a, String b) {
-  final int? ai = int.tryParse(a);
-  final int? bi = int.tryParse(b);
-  if (ai != null && bi != null) return ai.compareTo(bi);
-  if (ai != null) return -1;
-  if (bi != null) return 1;
-  return a.compareTo(b);
-}
+bool _isVersionAtLeast(String current, String target) =>
+    compareReleaseVersions(current, target) >= 0;

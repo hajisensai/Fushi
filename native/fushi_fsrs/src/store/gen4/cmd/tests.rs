@@ -1201,7 +1201,7 @@ fn stats_match_protocol_3() {
             "r": [0.95, 0.93],
             "ahead": [[0.9, 0.85], [0.8, 0.7], [0.6, 0.5]],
         }})),
-        json!({"now": T0 + DAY, "utcOff": 540, "rollover": 0}),
+        json!({"now": T0 + DAY, "utcOff": 540, "rollover": 0, "models": []}),
     ];
     let sorted = |v: &Value, k: &str| -> Value {
         let mut xs = v[k].as_array().unwrap().clone();
@@ -1243,7 +1243,7 @@ fn stats_match_protocol_3() {
                 &format!("rows.{k} {req}"),
             );
         }
-        for k in ["today", "sources", "retrievabilityAvailable"] {
+        for k in ["today", "sources"] {
             close(&p, &old[k], &new[k], &format!("rows.{k} {req}"));
         }
         assert!(p.g4.is_autocommit());

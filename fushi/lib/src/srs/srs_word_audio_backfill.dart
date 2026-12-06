@@ -15,7 +15,7 @@
 /// - 逐张串行处理（网络来源不并发）；可取消，取消后不再处理后续，已写入的保留。
 library;
 
-import 'package:fushi_anki/fushi_anki_core.dart' show FushiCardFields;
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -81,14 +81,17 @@ class SrsWordAudioBackfillFields {
   factory SrsWordAudioBackfillFields.forProfile(String profileUid) =>
       SrsWordAudioBackfillFields(
         noteTypeId: srsFushiCardNoteTypeId(profileUid),
-        termFieldId: srsFushiCardFieldId(profileUid, FushiCardFields.term),
+        termFieldId: srsFushiCardFieldId(
+          profileUid,
+          FushiFieldRole.term.fushiCardName,
+        ),
         readingFieldId: srsFushiCardFieldId(
           profileUid,
-          FushiCardFields.termReading,
+          FushiFieldRole.termReading.fushiCardName,
         ),
         audioFieldId: srsFushiCardFieldId(
           profileUid,
-          FushiCardFields.termAudio,
+          FushiFieldRole.termAudio.fushiCardName,
         ),
       );
 

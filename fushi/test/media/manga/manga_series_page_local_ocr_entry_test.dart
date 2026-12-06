@@ -17,18 +17,23 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiIconButtonControl;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/memory_prefs.dart';
+import '../../helpers/real_until.dart';
 
 /// 本地漫画作品页（用户 2026-10-14：「本地卷相比在线卷缺好多设置」「ocr 按钮也
 /// 少了」）：识别本卷入口 + 进度横幅、卷信息里的阅读进度、「管理本卷」打开书架
 /// 同一个菜单，以及库里行没了时作品页自己退出。
 class _TestAppModel extends AppModel {
   _TestAppModel(this._db, Directory root) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireLocalAudioForTesting(
       prefsRepo: PreferencesRepository(_db),
       databaseDirectory: root,
@@ -39,6 +44,19 @@ class _TestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   String get mangaOcrEnginePreference => MangaOcrEnginePreference.localOnnx.key;
@@ -115,7 +133,10 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  await db.prefsCore.load();
   addTearDown(db.close);
+  // 作品页读来源偏好（覆盖标题等）：来源接同一份库。
+  await useMemoryMediaSourceDb(db: db);
   final Directory root = Directory.systemTemp.createTempSync(
     'manga_series_local_root_',
   );
@@ -150,7 +171,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
         bookKey: _bookKey,
         title: _bookKey,
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 10,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -206,10 +227,14 @@ Widget _harness(_Fixture f, {Future<void> Function()? showShelfMenu}) {
 /// 真异步（DB / 文件 / 引擎探测）只能在 runAsync 里推进；轮询到 [until] 成立。
 Future<void> _settle(WidgetTester tester, bool Function() until) async {
   await tester.runAsync(() async {
-    for (int i = 0; i < 60 && !until(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-    }
+    await untilRealAsync(
+      () async {
+        await tester.pump();
+        return until();
+      },
+      what: 'until()',
+      interval: const Duration(milliseconds: 50),
+    );
   });
   await tester.pump();
 }
@@ -270,9 +295,14 @@ void main() {
       reason: '本地卷也要看得到识别进度与取消',
     );
 
-    // 在跑时按钮置灰：再点不会重复排。
+    // 在跑时按钮置灰：再点不会重复排。置灰是按钮此刻的状态，直接读；点上去也不会排。
+    expect(
+      tester.widget<FushiIconButtonControl>(ocrButton).onPressed,
+      isNull,
+      reason: '任务在跑 / 排队时按钮置灰',
+    );
     await tester.tap(ocrButton, warnIfMissed: false);
-    await _settle(tester, () => false);
+    await tester.pump();
     expect(f.registry.directories, hasLength(1));
 
     await tester.runAsync(() => f.registry.cancel(_bookKey));
@@ -290,11 +320,13 @@ void main() {
 
     // 阅读器写位置 → 作品页跟着库的写入通知刷新，不用重进。
     await tester.runAsync(
-      () => ReaderPositionRepository(f.db).save(
-        bookUid: _bookUid,
-        sectionIndex: 3,
-        normCharOffset: 0,
-        charOffset: 0,
+      () => ReaderProgressStore(f.db).commit(
+        const LocalProgressWrite(
+          bookUid: _bookUid,
+          sectionIndex: 3,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.exact(0),
+        ),
       ),
     );
     await _settle(tester, () => progress.evaluate().isNotEmpty);
@@ -344,7 +376,14 @@ void main() {
     expect(page, findsOneWidget);
 
     await tester.runAsync(() => f.db.deleteEpubBook(_bookKey));
-    await _settle(tester, () => page.evaluate().isEmpty);
+    // 等的是「作品页的路由出栈了」（pop 之后路由立刻不再 active）。退场转场要推假时钟，
+    // 交给随后的 pumpAndSettle——按「页面已从树上消失」等，在不推假时钟的轮询里永远等不到。
+    bool popped() {
+      final List<Element> pages = page.evaluate().toList();
+      return pages.isEmpty || !(ModalRoute.of(pages.first)?.isActive ?? false);
+    }
+
+    await _settle(tester, popped);
     await tester.pumpAndSettle();
     expect(page, findsNothing);
     expect(find.byKey(const ValueKey<String>('open_series')), findsOneWidget);

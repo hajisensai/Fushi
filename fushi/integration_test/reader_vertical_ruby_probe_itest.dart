@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -199,14 +200,14 @@ void main() {
     }
 
     // Variant A: FULL real reader CSS, continuous vertical.
-    await settings.setViewMode('continuous');
+    await settings.setViewMode(ReaderViewMode.continuous);
     await injectCss(ReaderContentStyles.css(settings: settings));
     final Map<String, dynamic> full = await probe(
       'FULL reader CSS (continuous vertical-rl)',
     );
 
     // Variant B: FULL real reader CSS, paginated vertical.
-    await settings.setViewMode('paginated');
+    await settings.setViewMode(ReaderViewMode.paginated);
     await injectCss(ReaderContentStyles.css(settings: settings));
     await probe('FULL reader CSS (paginated vertical-rl)');
 
@@ -215,7 +216,7 @@ void main() {
     // book's own stylesheet overriding the reader's ruby layout. Each variant
     // keeps the FULL reader CSS and layers a book stylesheet on top, then
     // measures whether the furigana shifts along the column (the bug). ──
-    await settings.setViewMode('continuous');
+    await settings.setViewMode(ReaderViewMode.continuous);
     final String readerCss = ReaderContentStyles.css(settings: settings);
     await injectCss(readerCss);
 

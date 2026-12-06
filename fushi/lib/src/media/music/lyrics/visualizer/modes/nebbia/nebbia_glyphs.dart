@@ -9,7 +9,6 @@
 library;
 
 import 'dart:async';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -20,6 +19,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/nebbia/nebbia_chars.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/nebbia/nebbia_layout.dart'
     show nebbiaClamp;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一笔：折线、累计弧长、总长。
 class NebbiaStroke {
@@ -736,7 +736,7 @@ class NebbiaGlyphCache extends ChangeNotifier {
       if (data == null) return;
       final Uint8List bytes = data.buffer.asUint8List();
       final int count = chars.length;
-      final List<List<List<Offset>>?> polys = await Isolate.run(
+      final List<List<List<Offset>>?> polys = await runIsolateWithRoots(
         () => nebbiaTraceAtlas(bytes, cols, count),
       );
       if (font != _font) return;

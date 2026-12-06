@@ -394,7 +394,7 @@ void main() {
         reason: 'the DWM margins follow the same single policy',
       );
       expect(
-        flutterWindow.contains('call.method_name() == "setContentOpaque"'),
+        flutterWindow.contains('void FlutterWindow::WindowSetContentOpaque('),
         isTrue,
       );
       final int setAt = flutterWindow.indexOf('SetContentOpaque(opaque);');
@@ -405,7 +405,7 @@ void main() {
         reason: 'margins re-derived after the state changed',
       );
       expect(
-        channelDart.contains("invokeMethod<void>('setContentOpaque'"),
+        channelDart.contains('FushiWindowMethods.setContentOpaque,'),
         isTrue,
       );
       final String claim = maskComments(
@@ -478,7 +478,7 @@ void main() {
         isTrue,
       );
       expect(
-        flutterWindow.contains('call.method_name() == "fullscreenTrace"'),
+        flutterWindow.contains('void FlutterWindow::WindowFullscreenTrace('),
         isTrue,
       );
       expect(
@@ -490,12 +490,14 @@ void main() {
     });
 
     test('the window channel exposes setFullscreen/isFullscreen', () {
+      // 方法名契约由通道清单生成（fushi_channels::WindowMethodHandler 纯虚函数），
+      // 这里钉的是 runner 的实现体。
       expect(
-        flutterWindow.contains('call.method_name() == "setFullscreen"'),
+        flutterWindow.contains('void FlutterWindow::WindowSetFullscreen('),
         isTrue,
       );
       expect(
-        flutterWindow.contains('call.method_name() == "isFullscreen"'),
+        flutterWindow.contains('void FlutterWindow::WindowIsFullscreen('),
         isTrue,
       );
       expect(flutterWindow.contains('SetFullscreen(enter);'), isTrue);
@@ -505,12 +507,9 @@ void main() {
         ),
         isTrue,
       );
+      expect(channelDart.contains('FushiWindowMethods.setFullscreen,'), isTrue);
       expect(
-        channelDart.contains("invokeMethod<void>('setFullscreen'"),
-        isTrue,
-      );
-      expect(
-        channelDart.contains("invokeMethod<bool>('isFullscreen')"),
+        channelDart.contains('invoke<bool>(FushiWindowMethods.isFullscreen)'),
         isTrue,
       );
     });

@@ -1,3 +1,7 @@
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: third_party/**
+// tests-for-changes: packages/*/*
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

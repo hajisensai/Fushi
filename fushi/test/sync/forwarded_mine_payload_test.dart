@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 
 /// 互联「制卡到服务端」转发载体的序列化守卫。核心不变式：
@@ -224,6 +225,34 @@ void main() {
     // `if (charPositionText != null) 'charPositionText': charPositionText`
     // 或 fromJson 的 `charPositionText: json['charPositionText'] as String?`
     // 任一行，这几条里就有红的。
+    test('主 / 副字幕原文（反馈 di6Ket2Np7）：往返原样；旧对端不发 = null；空时不写键', () {
+      const ForwardedMinePayload p = ForwardedMinePayload(
+        rawPayloadJson: '{"expression":"猫"}',
+        sentence: '猫がいる',
+        subtitleTracks: SubtitleTrackTexts(primary: '猫がいる', secondary: '有猫'),
+      );
+      final ForwardedMinePayload r = ForwardedMinePayload.fromJson(
+        jsonDecode(jsonEncode(p.toJson())) as Map<String, dynamic>,
+      );
+      expect(
+        r.subtitleTracks,
+        const SubtitleTrackTexts(primary: '猫がいる', secondary: '有猫'),
+      );
+      expect(
+        ForwardedMinePayload.fromJson(<String, dynamic>{
+          'rawPayloadJson': '{}',
+          'sentence': 'x',
+        }).subtitleTracks,
+        isNull,
+      );
+      const ForwardedMinePayload empty = ForwardedMinePayload(
+        rawPayloadJson: '{}',
+        sentence: '',
+        subtitleTracks: SubtitleTrackTexts(),
+      );
+      expect(empty.toJson().containsKey('subtitleTracks'), isFalse);
+    });
+
     test('系列名（出处「系列 → 集」，反馈 MCJLSBR5Wg）：往返原样；旧对端不发 = null；null 不写键', () {
       const ForwardedMinePayload p = ForwardedMinePayload(
         rawPayloadJson: '{"expression":"猫"}',

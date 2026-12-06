@@ -21,7 +21,6 @@ import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/donation/srs_donation_words_page.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -69,9 +68,6 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   SrsDonationPreview? _preview;
   bool _previewFailed = false;
 
-  SrsDonationStatus? _status;
-  bool _statusFailed = false;
-
   late bool _includeWords;
   late Set<String> _excluded;
 
@@ -93,14 +89,14 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     return store == null ? null : srsDonationIdentity(store.profileUid);
   }
 
-  /// 打开复习库，然后捐赠状态（网络）与预览（后台 isolate 读全库）并行取，互不等待。
+  /// 打开复习库，然后算预览（后台 isolate 读全库）。捐赠状态由 [srsDonationStatusProvider] 自己取（网络），
+  /// 与预览互不等待。
   Future<void> _load() async {
     setState(() => _storeFailed = false);
-    final SrsDbStore? store;
+    final SrsDbStore store;
     try {
-      store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
-    } catch (e, stack) {
+      store = await requireSrsStore(ref);
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDonationPage.load', e, stack);
       if (!mounted) return;
       setState(() => _storeFailed = true);
@@ -108,7 +104,6 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     }
     if (!mounted) return;
     setState(() => _store = store);
-    unawaited(_loadStatus());
     await _loadPreview(store);
   }
 
@@ -151,23 +146,6 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     }
   }
 
-  Future<void> _loadStatus() async {
-    final ({String donorId, String donorKey})? id = _identity;
-    if (id == null) return;
-    setState(() => _statusFailed = false);
-    try {
-      final SrsDonationStatus status = await ref
-          .read(srsDonationClientProvider)
-          .status(donorId: id.donorId, donorKey: id.donorKey);
-      if (!mounted) return;
-      setState(() => _status = status);
-    } catch (e, stack) {
-      ErrorLogService.instance.log('SrsDonationPage.status', e, stack);
-      if (!mounted) return;
-      setState(() => _statusFailed = true);
-    }
-  }
-
   Future<void> _setIncludeWords(bool value) async {
     setState(() => _includeWords = value);
     await updateSrsDonationPrefs(
@@ -206,8 +184,11 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       _error = null;
     });
     final AppModel app = ref.read(appProvider);
+    // 只有网络这一步的失败归「捐赠失败」：偏好写入不在这个 try 里，没就绪就照常抛出去，
+    // 不被当成一次上传失败吞掉。
+    final SrsDonationStatus status;
     try {
-      final SrsDonationStatus status = await runSrsDonation(
+      status = await runSrsDonation(
         store: store,
         client: ref.read(srsDonationClientProvider),
         preview: preview,
@@ -227,22 +208,6 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
           setState(() => _progress = sent / total);
         },
       );
-      await updateSrsDonationPrefs(
-        ref,
-        (SrsDonationPrefs p) => p.recordDonation(
-          at: ref.read(srsDonationClockProvider)(),
-          reviews: preview.reviewCount,
-        ),
-      );
-      if (!mounted) return;
-      setState(() {
-        _busy = _Busy.none;
-        _status = status;
-      });
-      FushiToast.show(
-        msg: t.srs_donation_done,
-        severity: ToastSeverity.success,
-      );
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsDonationPage.donate', e, stack);
       if (!mounted) return;
@@ -250,7 +215,13 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         _busy = _Busy.none;
         _error = _errorText(e);
       });
+      return;
     }
+    ref.read(srsDonationStatusProvider.notifier).set(status);
+    await updateSrsDonationPrefs(ref, (SrsDonationPrefs p) => p.clearSnooze());
+    if (!mounted) return;
+    setState(() => _busy = _Busy.none);
+    FushiToast.show(msg: t.srs_donation_done, severity: ToastSeverity.success);
   }
 
   Future<void> _withdraw() async {
@@ -267,24 +238,11 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     );
     if (!ok || !mounted) return;
     setState(() => _busy = _Busy.withdrawing);
+    // 只有网络这一步的失败归「撤回失败」：偏好写入放在 try 外（同 [_donate]）。
     try {
       await ref
           .read(srsDonationClientProvider)
           .withdraw(donorId: id.donorId, donorKey: id.donorKey);
-      await updateSrsDonationPrefs(
-        ref,
-        (SrsDonationPrefs p) => p.clearDonation(),
-      );
-      if (!mounted) return;
-      setState(() {
-        _busy = _Busy.none;
-        _status = const SrsDonationStatus(donated: false);
-        _excluded = <String>{};
-      });
-      FushiToast.show(
-        msg: t.srs_donation_withdrawn,
-        severity: ToastSeverity.success,
-      );
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsDonationPage.withdraw', e, stack);
       if (!mounted) return;
@@ -293,24 +251,40 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         msg: t.srs_donation_withdraw_failed(error: _errorText(e)),
         severity: ToastSeverity.error,
       );
+      return;
     }
+    ref
+        .read(srsDonationStatusProvider.notifier)
+        .set(const SrsDonationStatus.none());
+    await updateSrsDonationPrefs(
+      ref,
+      (SrsDonationPrefs p) => p.clearExcluded(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = _Busy.none;
+      _excluded = <String>{};
+    });
+    FushiToast.show(
+      msg: t.srs_donation_withdrawn,
+      severity: ToastSeverity.success,
+    );
   }
 
   static String _errorText(Object e) => e is SrsDonationHttpException
       ? (e.statusCode == null ? e.message : 'HTTP ${e.statusCode}')
       : '$e';
 
-  /// 本机记得捐过、或服务端说捐过。
+  /// 服务端说捐过（状态没到 / 失败时按没捐过显示「捐赠」，上传本身同一 donorId 覆盖，不会重复）。
   bool get _donated =>
-      _status?.donated ?? ref.read(srsDonationPrefsProvider).donated;
+      ref.watch(srsDonationStatusProvider).valueOrNull?.donated ?? false;
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     return FushiPageScaffold(
       title: t.srs_donation_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
+      header: _buildTopBar(context),
       body: Builder(builder: _buildBody),
     );
   }
@@ -497,29 +471,37 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   }
 
   Widget _statusRow(BuildContext context) {
-    final SrsDonationStatus? status = _status;
+    final AsyncValue<SrsDonationStatus?> remote = ref.watch(
+      srsDonationStatusProvider,
+    );
+    final bool failed = remote.hasError && !remote.isLoading;
+    final SrsDonationRecord? donation = remote.valueOrNull?.donation;
     final String statusText;
-    if (status == null) {
-      statusText = _statusFailed ? t.srs_donation_status_unknown : '…';
-    } else if (!status.donated) {
+    if (failed) {
+      statusText = t.srs_donation_status_unknown;
+    } else if (remote.isLoading || remote.valueOrNull == null) {
+      statusText = '…';
+    } else if (donation == null) {
       statusText = t.srs_donation_status_none;
     } else {
-      final DateTime? at = status.updatedAt;
       statusText = t.srs_donation_status_donated(
-        reviews: status.reviews ?? 0,
-        date: at == null
-            ? '-'
-            : MaterialLocalizations.of(context).formatMediumDate(at.toLocal()),
+        reviews: donation.reviews,
+        date: MaterialLocalizations.of(
+          context,
+        ).formatMediumDate(donation.updatedAt.toLocal()),
       );
     }
     return FushiListItem(
       key: const ValueKey<String>('srs-donation-status'),
       leading: const FushiListLeadingIcon(FushiIcons.cloudSync),
       title: Text(statusText),
-      onTap: _statusFailed
-          ? () => srsRunLogged('SrsDonationPage.status', _loadStatus)
+      onTap: failed
+          ? () => srsRunLogged(
+              'SrsDonationPage.status',
+              () async => ref.invalidate(srsDonationStatusProvider),
+            )
           : null,
-      trailing: _statusFailed ? const FushiIcon(FushiIcons.refresh) : null,
+      trailing: failed ? const FushiIcon(FushiIcons.refresh) : null,
     );
   }
 
@@ -535,10 +517,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       leading: const FushiListLeadingIcon(FushiIcons.dictionary),
       title: Text(t.srs_donation_include_words),
       subtitle: Text(t.srs_donation_include_words_hint),
-      trailing: FushiSwitch.adaptive(
-        value: _includeWords,
-        onChanged: onChanged,
-      ),
+      trailing: FushiSwitch(value: _includeWords, onChanged: onChanged),
       onTap: onChanged == null ? null : () => onChanged(!_includeWords),
     );
   }

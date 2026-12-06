@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 守卫（BUG-1074）：禁止在桌面可达代码里直接使用 image_picker。
 //
 // 本仓钉的 image_picker 0.8.7+5 只带 android/ios/for_web 实现（pubspec.lock），

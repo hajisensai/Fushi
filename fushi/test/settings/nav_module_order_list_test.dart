@@ -10,9 +10,11 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../../integration_test/helpers/focus_driver.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 导航模块排序列表的非指针路径：拖拽只吃鼠标 / 触屏，键盘、手柄与读屏只能靠
 /// 每行的「上移 / 下移」按钮和同名无障碍自定义动作。外加落库失败时乐观顺序
@@ -29,13 +31,13 @@ void main() {
   Future<void> pumpList(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Scaffold(
             body: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 final SettingsContext sctx = SettingsContext(
                   context: context,
-                  appModel: appModel,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -47,7 +49,8 @@ void main() {
                       return NavModuleOrderList(
                         settingsContext: sctx,
                         modules: <ModuleId>[
-                          for (final ModuleId m in appModel.moduleOrder)
+                          for (final ModuleId m
+                              in appModel.prefsRepo.moduleOrder)
                             if (shown.contains(m)) m,
                         ],
                         identityOf: (ModuleId m) =>
@@ -291,7 +294,9 @@ void main() {
 }
 
 class _OrderAppModel extends AppModel {
-  _OrderAppModel(this._order) : super(testPlatformServices());
+  _OrderAppModel(this._order) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   List<ModuleId> _order;
   int? _slot;
@@ -301,17 +306,11 @@ class _OrderAppModel extends AppModel {
   VoidCallback rebuild = () {};
 
   @override
-  List<ModuleId> get moduleOrder => orderModules(_order);
-
-  @override
   ModuleVisibility get moduleVisibility => ModuleVisibility(
     ModuleId.values.toSet(),
     order: _order,
     settingsSlot: _slot,
   );
-
-  @override
-  bool moduleEnabled(ModuleId module) => true;
 
   @override
   Future<void> setModuleOrder(
@@ -328,4 +327,25 @@ class _OrderAppModel extends AppModel {
     _slot = settingsSlot;
     rebuild();
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _OrderAppModelPrefs
+            ? prefsRepo
+            : _OrderAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_OrderAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _OrderAppModelPrefs extends PreferencesRepository {
+  _OrderAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _OrderAppModel _app;
+
+  @override
+  List<ModuleId> get moduleOrder => orderModules(_app._order);
+
+  @override
+  bool moduleEnabled(ModuleId module) => true;
 }

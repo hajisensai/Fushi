@@ -21,7 +21,7 @@ void main() {
   final String src = readReaderPageSource();
 
   test(
-    'setup script records the paginated viewport into _paginatedWidth/Height',
+    'setup script records the paginated viewport into the viewport controller',
     () {
       final String setup = _functionSource(
         src,
@@ -30,55 +30,52 @@ void main() {
       );
       expect(
         setup,
-        contains('_paginatedWidth = screenSize.width'),
+        contains('_viewport.notePaginatedSize(screenSize)'),
         reason:
-            'per-nav config 必须把 dartPageWidth 用的 screenSize.width 记进 _paginatedWidth，'
+            'per-nav config 必须把 dartPageWidth/Height 用的 screenSize 记进视口 controller，'
             '作为 content-ready 后的「已分页基线」。',
-      );
-      expect(
-        setup,
-        contains('_paginatedHeight = screenSize.height'),
-        reason: 'per-nav config 必须同步记录 _paginatedHeight。',
       );
     },
   );
 
   test(
-    'content-ready baseline uses _paginatedWidth, not current MediaQuery',
+    'content-ready baseline uses the paginated size, not current MediaQuery',
     () {
       // _onRestoreComplete：初始首屏 content-ready 的权威路径，postFrame 会调 _syncPageSize。
       final String restore = _functionSource(
         src,
-        '  void _onRestoreComplete()',
+        '  void _onRestoreComplete({required bool revealed})',
         '  bool ',
       );
       expect(
         restore,
-        contains('_lastSyncedWidth = _paginatedWidth'),
+        contains('_viewport.adoptPaginatedBaseline()'),
         reason:
-            '_onRestoreComplete 的同步基线必须取 _paginatedWidth（JS 已分页宽度），'
+            '_onRestoreComplete 的同步基线必须取已分页尺寸（JS 已分页宽高），'
             '否则 postFrame 的 _syncPageSize 比对同值、初始重排恒 no-op（BUG-111）。',
       );
-      expect(
-        restore,
-        contains('_lastSyncedHeight = _paginatedHeight'),
-        reason: '_onRestoreComplete 高度基线同理取 _paginatedHeight。',
+      final String adopt = _functionSource(
+        src,
+        '  void adoptPaginatedBaseline() {',
+        '  }',
       );
+      expect(adopt, contains('_syncedWidth = _paginatedSize.width'));
+      expect(adopt, contains('_syncedHeight = _paginatedSize.height'));
     },
   );
 
   test(
-    'no current-MediaQuery self-flattening of _lastSyncedWidth survives',
+    'no current-MediaQuery self-flattening of the synced baseline survives',
     () {
       expect(
-        src.contains('_lastSyncedWidth = screen.width'),
+        src.contains('_syncedWidth = screen.width'),
         isFalse,
         reason:
             '不得用 content-ready 当前 MediaQuery（screen.width）抹平 _lastSyncedWidth '
             '——这正是 BUG-111 让初始重排校验失效的写法。',
       );
       expect(
-        src.contains('_lastSyncedWidth = screenSync.width'),
+        src.contains('_syncedWidth = screenSync.width'),
         isFalse,
         reason:
             '不得用 _onChapterLoadComplete 的当前 MediaQuery（screenSync.width）抹平 '

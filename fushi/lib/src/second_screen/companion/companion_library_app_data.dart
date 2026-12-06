@@ -26,6 +26,8 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
+import 'package:fushi/src/media/video/video_continue_watching.dart'
+    show VideoLibraryMembership, loadVideoLibraryMembership;
 import 'package:fushi/src/media/video/video_watched_marks.dart'
     show setVideosWatched;
 import 'package:fushi/src/models/app_model.dart';
@@ -69,17 +71,21 @@ import 'package:fushi/src/utils/misc/dashboard_server_continue_feed.dart'
 import 'package:fushi/src/utils/net/app_http_image.dart'
     show AppImageCacheManager;
 import 'package:fushi_audio/fushi_audio.dart'
-    show ReaderPosition, ReaderPositionRepository, SrtBook;
+    show ReaderPosition, ReaderProgressStore, SrtBook;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/stats/stat_facts.dart' show loadStatFacts;
+import 'package:fushi_engine/stats/stat_facts.dart'
+    show loadStatFacts, loadStatRecency;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// [CompanionLibraryData] over the main app (main engine only): the library
 /// providers (`fushiBooksProvider`, `srtBooksProvider`, the home dashboard's
@@ -316,56 +322,49 @@ class AppCompanionLibraryData implements CompanionLibraryData {
   }
 
   /// `media_type|entry_key` → primary collection + its sort index (the raw
-  /// primary membership the books shelf folds by).
-  Future<_Membership> _bookMembership() async {
-    final Map<String, int> primary = await _db.getPrimaryCollectionIdByEntry();
-    return _membershipOf(primary, await _db.getAllCollectionItems());
-  }
-
-  static _Membership _membershipOf(
-    Map<String, int> primary,
-    List<MediaCollectionItemRow> items,
-  ) {
-    final _Membership out = <String, ({int collectionId, int sortIndex})>{};
-    for (final MediaCollectionItemRow m in items) {
-      final String key = '${m.mediaType}|${m.entryKey}';
-      if (primary[key] == m.collectionId) {
-        out[key] = (collectionId: m.collectionId, sortIndex: m.sortIndex);
-      }
-    }
-    return out;
-  }
+  /// primary membership the books shelf folds by). Books and subtitle books
+  /// only: the other kinds' members (tens of thousands of mirrored media
+  /// server episodes) are never asked about here.
+  Future<_Membership> _bookMembership() async =>
+      <String, ({int collectionId, int sortIndex})>{
+        ...await _db.getPrimaryCollectionMembershipOfKind(MediaKind.epub),
+        ...await _db.getPrimaryCollectionMembershipOfKind(MediaKind.srt),
+      };
 
   // ---- videos --------------------------------------------------------------
 
   Future<_VideoLibrary> _videoLibrary() async {
-    final VideoBookRepository repo = VideoBookRepository(_db);
     final MediaVisibility lockVisibility = await MediaVisibility.load(_db);
     final List<VideoBookRow> books = <VideoBookRow>[
-      for (final VideoBookRow v in await repo.listForShelf())
+      for (final VideoBookRow v in await VideoLibraryProjection.of(_db).rows())
         if (!lockVisibility.hidesVideo(v.bookUid)) v,
     ];
     final List<MediaCollectionRow> collections = await _db
         .getAllMediaCollections();
-    final List<MediaCollectionItemRow> items = await _db
-        .getAllCollectionItems();
-    final Map<String, int> primary = applyVideoFolderCollectionPolicy(
-      primary: await _db.getPrimaryCollectionIdByEntry(),
-      collections: collections,
-      items: items,
+    final VideoLibraryMembership resolved = await loadVideoLibraryMembership(
+      _db,
       books: books,
-      sources: await _db.getMediaSourcesByKind('video'),
     );
-    final Map<String, int> watchedAt = await _db.getLatestStudyEndAtByMedia(
+    // 最近观看：共享事实面上的唯一投影（与视频页 / 首页同一份口径）。
+    final Map<String, int> watchedAt = (await loadStatRecency(
+      _db,
       kActivityMediaVideo,
-    );
-    final Map<String, VideoFileSpecRow> specs = await _db.videoFileSpecsByPath(
-      <String>[for (final VideoBookRow v in books) v.videoPath],
+    )).byKey;
+    final Map<String, VideoFileSpecRow> specs = await videoFileSpecsByLocalPath(
+      _db,
+      <String>[
+        for (final VideoBookRow v in books)
+          rootRegistry.localPathOrEmpty(v.videoPath),
+      ],
     );
     return _VideoLibrary(
       books: books,
       collections: collections,
-      membership: _membershipOf(primary, items),
+      membership: <String, ({int collectionId, int sortIndex})>{
+        for (final MapEntry<String, int> e in resolved.primary.entries)
+          if (resolved.memberSortIndex[e.key] case final int sortIndex)
+            e.key: (collectionId: e.value, sortIndex: sortIndex),
+      },
       watchedAt: watchedAt,
       specs: specs,
     );
@@ -378,7 +377,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final DashboardVideoProgress progress = dashboardVideoContinueProgress(
       completed: done,
       positionMs: v.lastPositionMs,
-      durationMs: lib.specs[v.videoPath]?.durationMs,
+      durationMs:
+          lib.specs[rootRegistry.localPathOrEmpty(v.videoPath)]?.durationMs,
       currentEpisode: v.currentEpisode,
       playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
     );
@@ -405,10 +405,10 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       addedAt: v.localAddedAt ?? v.importedAt ?? 0,
       collectionId: member?.collectionId,
       sortIndex: member?.sortIndex,
-      searchTitles: <String>[p.basename(v.videoPath)],
+      searchTitles: <String>[p.basename(storedPathNamingText(v.videoPath))],
       resolveCover: () => dashboardVideoCoverPath(
         collectionCovers: const <String?>[],
-        ownCover: v.coverPath,
+        ownCover: rootRegistry.tryResolveNullable(v.coverPath),
         exists: (String path) => File(path).exists(),
       ),
     );
@@ -447,7 +447,9 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         id: c.id,
         title: c.name,
         resolveCover: () => dashboardVideoCoverPath(
-          collectionCovers: <String?>[c.coverPath],
+          collectionCovers: <String?>[
+            rootRegistry.tryResolveNullable(c.coverPath),
+          ],
           ownCover: null,
           exists: (String path) => File(path).exists(),
         ),
@@ -474,7 +476,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
             subtitle: a.albumArtistCredit,
             addedAt: a.addedAt,
             count: trackCount[a.albumUid],
-            resolveCover: () => _existing(a.coverPath),
+            resolveCover: () =>
+                _existing(rootRegistry.tryResolveNullable(a.coverPath)),
           ),
       ],
       artists: <CompanionLibraryRecord>[
@@ -509,7 +512,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         subtitle: t.artistCredit ?? album?.albumArtistCredit,
         addedAt: t.addedAt,
         searchTitles: <String>[?album?.title],
-        resolveCover: () => _existing(album?.coverPath),
+        resolveCover: () =>
+            _existing(rootRegistry.tryResolveNullable(album?.coverPath)),
       );
 
   @override
@@ -712,7 +716,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       final AudiobookshelfServerConfig? server = _abs(serverKey);
       final AudiobookshelfApi? api = server == null
           ? null
-          : _app.audiobookshelfApis.apiFor(server);
+          : _app.discoveryHost.audiobookshelfApis.apiFor(server);
       if (server == null || api == null) {
         throw StateError('$parentRef is gone');
       }
@@ -948,7 +952,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         : OnlineMangaLibraryEntry.tryParse(row.sourceMetadata);
     final ReaderPosition? position = row == null || row.uid.isEmpty
         ? null
-        : await ReaderPositionRepository(_db).findByBookUid(row.uid);
+        : await ReaderProgressStore(_db).findByBookUid(row.uid);
     final List<CompanionEntrySource> entries;
     final CompanionEntriesKind? entriesKind;
     if (online != null) {
@@ -1120,9 +1124,9 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final Map<String, String?> episodeTitles = <String, String?>{};
     final Map<String, VideoBookRow> rows = <String, VideoBookRow>{};
     if (video) {
-      for (final VideoBookRow v in await VideoBookRepository(
+      for (final VideoBookRow v in await VideoLibraryProjection.of(
         _db,
-      ).listForShelf()) {
+      ).rows()) {
         rows[v.bookUid] = v;
       }
       for (final CompanionLibraryRecord m in members) {
@@ -1167,7 +1171,9 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       finished: members.every((CompanionLibraryRecord m) => m.finished),
       resolveCover: () async {
         final String? own = await dashboardVideoCoverPath(
-          collectionCovers: <String?>[collection!.coverPath],
+          collectionCovers: <String?>[
+            rootRegistry.tryResolveNullable(collection!.coverPath),
+          ],
           ownCover: null,
           exists: (String path) => File(path).exists(),
         );
@@ -1233,7 +1239,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         title: album.title,
         subtitle: album.albumArtistCredit,
         count: tracks.length,
-        resolveCover: () => _existing(album.coverPath),
+        resolveCover: () =>
+            _existing(rootRegistry.tryResolveNullable(album.coverPath)),
       ),
       author: album.albumArtistCredit,
       year: released == null || released.length < 4
@@ -1325,7 +1332,11 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         return null;
       case CompanionLibraryItemKind.musicAlbum:
         return _existing(
-          (await _db.getMusicAlbum(CompanionLibraryRef.keyOf(ref)))?.coverPath,
+          rootRegistry.tryResolveNullable(
+            (await _db.getMusicAlbum(
+              CompanionLibraryRef.keyOf(ref),
+            ))?.coverPath,
+          ),
         );
       case CompanionLibraryItemKind.musicTrack ||
           CompanionLibraryItemKind.musicArtist ||
@@ -1424,7 +1435,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
           kind: CompanionLibraryItemKind.video,
           key: row.bookUid,
           title: row.title,
-          coverPath: row.coverPath,
+          coverPath: rootRegistry.tryResolveNullable(row.coverPath),
         );
       }
     }
@@ -1493,7 +1504,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         final String? albumUid = track?.albumUid;
         if (track == null) return false;
         if (albumUid != null) return _playAlbum(albumUid, startTrack: key);
-        await _app.musicSession.engine.playQueue(<MusicPlayItem>[
+        await _app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
           musicPlayItemOf(track),
         ], context: MusicQueueContext.album);
         unawaited(openWidgetMusicPlayer(_app));
@@ -1568,7 +1579,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final int start = startTrack == null
         ? 0
         : tracks.indexWhere((MusicTrackRow t) => t.trackUid == startTrack);
-    final MusicPlayerEngine engine = _app.musicSession.engine;
+    final MusicPlayerEngine engine = _app.musicHost.musicSession.engine;
     await engine.playQueue(
       <MusicPlayItem>[
         for (final MusicTrackRow t in tracks)
@@ -1579,7 +1590,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       source: MusicPlaySource.album(
         album.albumUid,
         title: album.title,
-        cover: album.coverPath,
+        cover: rootRegistry.tryResolveNullable(album.coverPath),
       ),
     );
     unawaited(openWidgetMusicPlayer(_app));

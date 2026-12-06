@@ -24,6 +24,7 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一次「书库被外部清空」的现场。
 class LibraryVanishIncident {
@@ -128,10 +129,12 @@ class LibrarySentinel {
   const LibrarySentinel._();
 
   /// 书库根里的哨兵文件名（隐藏文件，内容是一个随机 token）。
-  static const String sentinelFileName = AppPaths.librarySentinelFileName;
+  static String get sentinelFileName =>
+      AppStorageArea.librarySentinel.relativePath;
 
   /// support 根里的记录文件名。
-  static const String recordFileName = 'library_sentinel.json';
+  static String get recordFileName =>
+      AppStorageArea.librarySentinelRecord.relativePath;
 
   /// 计条目数的顶层目录：Fushi 自有顶层项去掉不算书库证据的运行目录。
   static Set<String> get countedTopLevelNames => AppPaths
@@ -171,10 +174,18 @@ class LibrarySentinel {
   }
 
   static File _recordFile(Directory supportRoot) =>
-      File(p.join(supportRoot.path, recordFileName));
+      File(AppStorageArea.librarySentinelRecord.pathUnder(supportRoot.path));
 
   static File _sentinelFile(Directory libraryRoot) =>
-      File(p.join(libraryRoot.path, sentinelFileName));
+      File(AppStorageArea.librarySentinel.pathUnder(libraryRoot.path));
+
+  /// 记录 / 哨兵写到一半的那份（各自登记成区域，名字不在这里拼）。
+  static File _recordPendingFile(Directory supportRoot) => File(
+    AppStorageArea.librarySentinelRecordPending.pathUnder(supportRoot.path),
+  );
+
+  static File _sentinelPendingFile(Directory libraryRoot) =>
+      File(AppStorageArea.librarySentinelPending.pathUnder(libraryRoot.path));
 
   static String _newToken() {
     final Random rng = Random.secure();
@@ -185,11 +196,14 @@ class LibrarySentinel {
   }
 
   /// 临时文件 + 改名，整份替换（崩在半途不会留下半截记录 / 哨兵）。
-  static Future<void> _writeAtomic(File target, String content) async {
+  static Future<void> _writeAtomic(
+    File target,
+    File pending,
+    String content,
+  ) async {
     await target.parent.create(recursive: true);
-    final File tmp = File('${target.path}.tmp');
-    await tmp.writeAsString(content, flush: true);
-    await tmp.rename(target.path);
+    await pending.writeAsString(content, flush: true);
+    await pending.rename(target.path);
   }
 
   static Future<Map<String, Object?>?> _readRecord(
@@ -284,7 +298,11 @@ class LibrarySentinel {
     LibraryVanishIncident? incident,
   ) async {
     final String token = _newToken();
-    await _writeAtomic(_sentinelFile(libraryRoot), token);
+    await _writeAtomic(
+      _sentinelFile(libraryRoot),
+      _sentinelPendingFile(libraryRoot),
+      token,
+    );
     await _writeRecord(
       supportRoot,
       token: token,
@@ -306,6 +324,7 @@ class LibrarySentinel {
     required LibraryVanishIncident? incident,
   }) => _writeAtomic(
     _recordFile(supportRoot),
+    _recordPendingFile(supportRoot),
     jsonEncode(<String, Object?>{
       'token': token,
       'root': root,
@@ -328,6 +347,10 @@ class LibrarySentinel {
     final Map<String, Object?>? record = await _readRecord(supportRoot);
     if (record == null || record['incident'] == null) return;
     record['incident'] = null;
-    await _writeAtomic(_recordFile(supportRoot), jsonEncode(record));
+    await _writeAtomic(
+      _recordFile(supportRoot),
+      _recordPendingFile(supportRoot),
+      jsonEncode(record),
+    );
   }
 }

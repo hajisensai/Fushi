@@ -144,21 +144,21 @@
   // 弹窗永远只能有面板那么宽——DOM 画不出面板边界，这是浏览器边界不是落点逻辑。开启后侧栏
   // 点词把词交给宿主页，用页面弹窗渲染（详见 content.js 的 fushiShowLookupFromSidePanel）；
   // 关掉、或宿主页没有内容脚本时，回落到面板内渲染（下面 lookupTerm 的两条路径）。
-  var lookupOnPage = true;
+  var lookupOnPage = globalThis.FUSHI_SETTINGS_MANIFEST.toggleDefault('subtitleLookupOnPage');
   // 侧栏交出去的那轮页面弹窗是否还开着。用于扫词去重：弹窗还在就别对同一个字重复发请求，
   // 弹窗没了（页面点空白/Esc/手动播放，content.js 回 fushiSidePanelLookupGone）就得放行。
   var pageLookupOpen = false;
   try {
     chrome.storage.local.get('subtitleLookupOnPage', function (saved) {
       try { if (chrome.runtime.lastError) return; } catch (_) { return; }
-      if (saved && typeof saved.subtitleLookupOnPage === 'boolean') {
-        lookupOnPage = saved.subtitleLookupOnPage;
-      }
+      lookupOnPage = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(saved, 'subtitleLookupOnPage');
     });
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local' || !changes || !changes.subtitleLookupOnPage) return;
-      var next = changes.subtitleLookupOnPage.newValue;
-      lookupOnPage = typeof next === 'boolean' ? next : true;
+      lookupOnPage = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(
+        { subtitleLookupOnPage: changes.subtitleLookupOnPage.newValue },
+        'subtitleLookupOnPage'
+      );
       // 切换即收拾另一侧的残留：切到页面渲染时关面板内弹窗，切回面板时关页面上那份。
       if (lookupOnPage) closeLookup();
       else closePageLookup();
@@ -166,7 +166,7 @@
   } catch (_) { /* storage 不可用：按默认（页面渲染）走 */ }
   // 「按住 Shift 悬停查词」总开关（与 content.js 同一个 storage.shiftHoverLookup，默认开）。
   // 关掉后字幕行上的 Shift 悬停与「按下 Shift 立即查」都不再触发；点击查词不受影响。
-  var shiftHoverLookup = true;
+  var shiftHoverLookup = globalThis.FUSHI_SETTINGS_MANIFEST.toggleDefault('shiftHoverLookup');
   // 触发键（反馈 ulS75hVkAK）：与 content.js 同一个 storage.scanModifier。下面三个函数是
   // content.js 同名函数的副本（扩展页不装 content.js），scan-modifier.test.js 逐例交叉比对。
   var scanModifier = 'shift';
@@ -219,9 +219,7 @@
   try {
     chrome.storage.local.get(['shiftHoverLookup', 'scanModifier', 'scanDelay'], function (saved) {
       try { if (chrome.runtime.lastError) return; } catch (_) { return; }
-      if (saved && typeof saved.shiftHoverLookup === 'boolean') {
-        shiftHoverLookup = saved.shiftHoverLookup;
-      }
+      shiftHoverLookup = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(saved, 'shiftHoverLookup');
       if (saved && typeof saved.scanModifier === 'string') {
         scanModifier = fushiNormalizeScanModifier(saved.scanModifier);
       }
@@ -231,7 +229,12 @@
     });
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local' || !changes) return;
-      if (changes.shiftHoverLookup) shiftHoverLookup = changes.shiftHoverLookup.newValue !== false;
+      if (changes.shiftHoverLookup) {
+        shiftHoverLookup = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(
+          { shiftHoverLookup: changes.shiftHoverLookup.newValue },
+          'shiftHoverLookup'
+        );
+      }
       if (changes.scanModifier) scanModifier = fushiNormalizeScanModifier(changes.scanModifier.newValue);
       if (changes.scanDelay) scanDelayMs = fushiNormalizeScanDelay(changes.scanDelay.newValue);
       if (changes.scanModifier || changes.scanDelay) cancelScanDelay();

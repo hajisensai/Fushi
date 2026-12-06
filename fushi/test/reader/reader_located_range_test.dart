@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_located_range_script.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-4103（feedback i9n2zSMKgT「跳转回去没高亮」）：卡片来源回跳 / 收藏页 / 制卡历史
@@ -42,7 +42,7 @@ void main() {
       try {
         final File html = File('${temp.path}/test.html');
         html.writeAsStringSync('''<!doctype html><meta charset="utf-8"><head>
-<script>$kStudyUnitJs</script>
+<script>${readerEngineFile('study_unit')}</script>
 <script>${ReaderSelectionScripts.source()}</script>
 <script>$kReaderLocatedRangeJs</script>
 </head><body><script>
@@ -151,7 +151,7 @@ $cases
     test('source review banner is an overlay counted in the top inset', () {
       expect(
         page,
-        isNot(contains('appBar: _sourceReviewSession')),
+        isNot(contains('appBar: _mining.review')),
         reason:
             'Scaffold.appBar 把 WebView 压矮一个横幅，而 dartPageHeight 仍是全窗 '
             'MediaQuery 高度，页底那一条排到 WebView 之外（「底下文字看不见」）',

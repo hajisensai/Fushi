@@ -35,6 +35,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 /// 在线字幕来源的设置入口（WebUI「设置」页 / `PUT /api/admin/settings` /
 /// `ctl settings`）：写与 app 同名的偏好键；key / 密码永不回显；留空 = 不改、
@@ -59,8 +60,7 @@ void main() {
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(adminToken: 'tok');
     await config.save(configFile);
-    prefs = ServerPrefs(db);
-    await prefs.warmUp();
+    prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     final HeadlessHost host = HeadlessHost(
@@ -70,7 +70,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     ctx = AdminContext(
       config: config,
@@ -327,25 +326,21 @@ void main() {
     setUp(() async {
       await buildAdmin();
       forwarded = <String>[];
-      route =
-          buildServerAdminOps(
-            () => (shelf.Request request) async {
-              forwarded.add(await request.readAsString());
-              return api.handle(
-                shelf.Request(
-                  request.method,
-                  request.requestedUri,
-                  body: forwarded.last,
-                ),
-              );
-            },
-          ).routes.firstWhere(
-            (CtlRoute r) =>
-                r.method == 'PUT' && r.pattern == '/api/admin/settings',
+      route = buildServerAdminOps(
+        () => shelfAdminInvoke((shelf.Request request) async {
+          forwarded.add(await request.readAsString());
+          return api.handle(
+            shelf.Request(
+              request.method,
+              request.requestedUri,
+              body: forwarded.last,
+            ),
           );
+        }),
+      ).firstWhere((FushiOp op) => op.id == 'server.settings.set').route;
     });
 
-    Future<Object?> invoke(Map<String, Object?> body) => route.handler(
+    Future<Object?> invoke(Map<String, Object?> body) => route.invoke(
       CtlCall(
         method: 'PUT',
         path: '/api/admin/settings',
@@ -563,7 +558,9 @@ void main() {
         originalRelativePath: p.basename(video.path),
         currentRelativePath: p.basename(video.path),
         targetRelativePath: Value<String?>(p.basename(video.path)),
-        finalAbsolutePath: Value<String?>(video.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(video.path),
+        ),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(2),
@@ -644,7 +641,9 @@ class _RecordingProvider implements VideoSubtitleProvider {
   void close() {}
 }
 
-class _IdleTorrentBackend implements TorrentBackend {
+class _IdleTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   @override
   Future<bool> addTorrent(
     String magnetOrUrl, {
@@ -655,8 +654,10 @@ class _IdleTorrentBackend implements TorrentBackend {
   }) async => true;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -666,7 +667,8 @@ class _IdleTorrentBackend implements TorrentBackend {
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<TorrentStorageResult> renameFile(

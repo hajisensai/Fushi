@@ -869,11 +869,10 @@ function miningDictionaryFor(idx) {
     const entry = window.lookupEntries?.[idx];
     const glossaries = entry && Array.isArray(entry.glossaries) ? entry.glossaries : null;
     if (!glossaries) return '';
-    const hidden = window.hiddenDictionaryNames || [];
     for (const span of lastSelectionSpans) {
         if (span.entry !== idx) continue;
         const dictName = glossaries[span.gloss]?.dictionary;
-        if (typeof dictName === 'string' && dictName && !hidden.includes(dictName)) {
+        if (typeof dictName === 'string' && dictName) {
             return dictName;
         }
     }
@@ -988,6 +987,8 @@ const ICON_PATHS = {
     close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
     // tune（Niratan「调整上下文」按钮：打开制卡前句子上下文调整模态）
     tune: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
+    // Material Symbols「edit_note」：制卡前编辑例句（反馈 uEnwXmBIR0）。
+    editNote: 'M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13.71-.71c.39-.39 1.02-.39 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z',
     // open_in_new（TODO-1360：已制卡的词旁「在 Anki 中打开卡片」按钮，直接跳去
     // Anki 定位该词的已存在卡；仅 data-mined 时显示）
     openInAnki: 'M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z',
@@ -1020,6 +1021,8 @@ const APPLE_ICON_PATHS = {
     close: { viewBox: '-114 -22 568 568', d: 'M6 399 143 262 6 125Q-7 112 6.0 98.0Q19 84 33 98L170 235L307 98Q320 84 334 98Q348 111 334 125L197 262L334 399Q347 412 334 426Q320 440 307 426L170 289L33 426Q20 438 6 426Q-8 413 6 399Z' },
     // slider.horizontal.3
     tune: { viewBox: '-68 -22 568 568', d: 'M293 183Q256 183 244 149H17Q0 149 0 131Q0 114 17 114H244Q256 80 293 80Q329 80 341 114H415Q422 114 427.0 119.0Q432 124 432.0 131.0Q432 138 427.0 143.5Q422 149 415 149H341Q329 183 293 183ZM275.0 149.0Q282 156 293.0 156.0Q304 156 311.0 149.0Q318 142 318.0 131.0Q318 120 311.0 113.0Q304 106 293.0 106.0Q282 106 275.0 113.0Q268 120 268.0 131.0Q268 142 275.0 149.0ZM16 245H93Q105 211 141 211Q178 211 190 245H414Q432 245 432.0 262.0Q432 279 414 279H190Q178 314 141 314Q125 314 111.5 304.0Q98 294 93 279H16Q0 279 0.0 262.0Q0 245 16 245ZM123.0 279.5Q130 287 141.0 287.0Q152 287 159.0 279.5Q166 272 166.0 262.0Q166 252 159.0 244.5Q152 237 141.0 237.0Q130 237 123.0 244.5Q116 252 116.0 262.0Q116 272 123.0 279.5ZM293 444Q256 444 244 410H17Q0 410 0.0 393.0Q0 376 17 376H244Q256 342 293 342Q329 342 341 376H415Q422 376 427.0 381.0Q432 386 432.0 393.0Q432 400 427.0 405.0Q422 410 415 410H341Q329 444 293 444ZM275.0 411.0Q282 418 293.0 418.0Q304 418 311.0 411.0Q318 404 318.0 393.0Q318 382 311.0 375.0Q304 368 293.0 368.0Q282 368 275.0 375.0Q268 382 268.0 393.0Q268 404 275.0 411.0Z' },
+    // square.and.pencil
+    editNote: { viewBox: '-72 -21.4 568 568', d: 'M403 97 374 68 389 52Q402 39 414 51L418 56Q430 68 418 81ZM156 320Q153 321 150.5 318.5Q148 316 150 313L169 273L358 84L387 113L198 302ZM67 480Q0 480 0 413V166Q0 100 67 100H288L253 134H68Q34 134 34 168V411Q34 445 68 445H318Q330 445 337.5 436.0Q345 427 345 411V209L380 175V413Q380 480 319 480Z' },
     // arrow.up.right.square
     openInAnki: { viewBox: '-86.5 -22 568 568', d: 'M67 459Q0 459 0 393V131Q0 65 67 65H327Q395 65 395 131V393Q395 459 327 459ZM68 425H327Q360 425 360 391V133Q360 99 327 99H68Q35 99 35 133V391Q35 425 68 425ZM265 315Q249 315 249 298V261L252 228L221 261L143 339Q138 344 130 344Q114 344 114 329Q114 323 120 317L199 238L232 207L200 210H161Q144 210 144 195Q144 179 161 179H262Q280 179 280 197V298Q280 315 265 315Z' },
     // search
@@ -2224,15 +2227,9 @@ function constructSingleGlossaryHtml(entryIndex) {
         currentGlossary = '';
     };
     
-    // TODO-865 / BUG-419 sibling: hidden term dictionaries stay registered in the
-    // FFI engine (see AppModel.bucketDictPaths — filtering happens at render time),
-    // so entry.glossaries still carries their definitions. The mining payload path
-    // (constructSingleGlossaryHtml / constructGlossaryHtml) must drop them too, the
-    // same way createGlossarySectionWrapper does for the lookup popup, so a disabled
-    // dictionary's glossary never ends up in an Anki card field.
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
+    // 词典可见性不在这里过滤：window.lookupEntries 进 JS 之前，宿主已经按当前词典
+    // 选择把关掉的词典摘掉了（Dart 侧唯一的执行点），这里拿到的就是该显示 / 该制卡的。
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         const dictName = g.dictionary;
         const dictChanged = lastDict !== dictName;
@@ -2299,9 +2296,7 @@ function constructGlossaryHtml(entryIndex) {
     let lastDict = '';
     let prevTags = null;
     
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         const dictName = g.dictionary;
 
@@ -2589,11 +2584,9 @@ async function probeExportImageSizes(entryIndex) {
     if (!entry || typeof Image !== 'function') {
         return sizes;
     }
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     const seen = new Set();
     const probes = [];
     entry.glossaries.forEach(g => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         let content = g.content;
         if (typeof content === 'string') {
             try {
@@ -3589,6 +3582,27 @@ function buildCrossAppAudioButton() {
         button.style.display = '';
         button.classList.add('crossapp-audio-revealed');
     });
+    return button;
+}
+
+// 反馈 uEnwXmBIR0：应用外查词卡「编辑例句后制卡」。点了带 {editSentence: true} 回点同一颗
+// 「+」（fushiPopupMineEntryByIndex，制卡桥仍只此一处调用）：宿主先弹编辑框让用户改例句，
+// 改完照常走这张卡的制卡路径，截图 / 句子音频由宿主照旧带上；在编辑框里取消 = 不制这张卡。
+// 编辑框在宿主那边（Flutter 对话框）：桌面覆盖窗收不到键盘，画不了输入框。
+function buildSentenceEditButton() {
+    const button = el('button', {
+        className: 'inline-action-button ctx-adjust-button sentence-edit-button',
+        // BUG-3210：回点「+」那条路没有 pointerdown，选区只能在这里快照。
+        onpointerdown: () => { snapshotSelection(); },
+        ontouchstart: () => { snapshotSelection(); },
+        onclick: () => {
+            window.fushiPopupMineEntryByIndex(
+                __fushiEntryIndexOf(button), { editSentence: true });
+        },
+    });
+    setButtonIcon(button, 'editNote');
+    if (__fushiPopupReducedMotion()) button.classList.add('no-motion');
+    setInlineButtonTip(button, window.i18nSentenceEdit || '');
     return button;
 }
 
@@ -5811,21 +5825,13 @@ function isRedirectGlossary(glossary) {
 }
 
 function createGlossarySectionWrapper(entry) {
-    // TODO-804: a term dictionary disabled in 词典管理 (its show/hide switch off)
-    // is added to hiddenDictionaryNames by the host. Since BUG-3454 hidden
-    // dictionaries are no longer loaded into the native engine at all
-    // (AppModel.bucketDictPaths); this filter stays as a second line of defence
-    // for the window between a toggle and the scheduled engine reload. Drop them
-    // here, the single grouping point shared by every term-glossary render path,
-    // so a disabled dictionary's definitions never surface in the lookup popup.
-    // Mirrors how collapsedDictionaryNames is consumed in createGlossarySection.
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
+    // 关掉的词典（词典管理里的显示开关）不会出现在 entry.glossaries 里：宿主在把
+    // 词条交给 JS 之前就按当前词典选择过滤了，这里不再有第二层过滤。
     const grouped = {};
     // glossaryIndex 是**原始** entry.glossaries 下标，不是分组后的序号：它是屏幕 DOM 与
     // 制卡导出树之间唯一的共享坐标（选中高亮靠它对齐，见 collectGlossarySelectionSpans）。
-    // 分组、隐藏词典过滤、重定向过滤都会打乱顺序或留空洞，只有原始下标不受影响。
+    // 分组、重定向过滤都会打乱顺序或留空洞，只有原始下标不受影响。
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         if (!grouped[g.dictionary]) grouped[g.dictionary] = [];
         grouped[g.dictionary].push({
@@ -6511,7 +6517,6 @@ const FAVORITE_GLOSSARY_MAX_CHARS = 2000;
 function favoriteGlossaryText(entryIndex) {
     const entry = window.lookupEntries?.[entryIndex];
     if (!entry || !Array.isArray(entry.glossaries)) return '';
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     const sections = [];
     let lastDict = null;
     let current = [];
@@ -6522,7 +6527,6 @@ function favoriteGlossaryText(entryIndex) {
         current = [];
     };
     for (const g of entry.glossaries) {
-        if (hiddenDictionaryNames.includes(g.dictionary)) continue;
         if (isRedirectGlossary(g)) continue;
         if (g.dictionary !== lastDict) {
             flush();
@@ -7369,6 +7373,11 @@ function createEntryHeader(entry, idx) {
     if (miningEnabled && window.__fushiCrossAppAudioHost === true) {
         buttonsContainer.appendChild(buildCrossAppAudioButton());
     }
+    // 反馈 uEnwXmBIR0：应用外查词卡（宿主注入 __fushiPreMineSentenceEdit）给「编辑例句后
+    // 制卡」。回点的是同一颗「+」，所以「+」不渲染时它也不渲染。
+    if (miningEnabled && window.__fushiPreMineSentenceEdit === true) {
+        buttonsContainer.appendChild(buildSentenceEditButton());
+    }
 
     const advancedMining = window.advancedMiningEnabled === true;
     if (miningEnabled && (advancedMining || window.sentenceContextPreviewEnabled)) {
@@ -7647,15 +7656,14 @@ window.fushiPopupEntryDomIndexFor = function(expression, reading, matched) {
 // 流程自己做（它还要配句子音频 / 视频片段）。
 //
 // 选词条（下标是 lookupEntries 下标，与 buildMinePayload 的 entryIndex 同一套）：
-//   ① 表记 + 读音都相同；② 仅表记相同；③ 第一条。每一档都优先「至少有一本未隐藏词典
-//   给了释义」的词条——被隐藏词典过滤空了的词条弹窗里根本不渲染，拿它制卡是一张空卡。
+//   ① 表记 + 读音都相同；② 仅表记相同；③ 第一条。每一档都优先「至少有一条释义」
+//   的词条——没有释义的词条弹窗里根本不渲染，拿它制卡是一张空卡。
 // 没有任何词条时回 null（Dart 据此把这一条记为「词典里没有这个词」）。
 window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
     const entries = window.lookupEntries;
     if (!Array.isArray(entries) || entries.length === 0) return null;
-    const hidden = window.hiddenDictionaryNames || [];
     const hasVisibleGlossary = (entry) => Array.isArray(entry && entry.glossaries)
-        && entry.glossaries.some(g => !hidden.includes(g.dictionary));
+        && entry.glossaries.length > 0;
     const wantExpression = String(expression || '');
     const wantReading = String(reading || '');
     const tiers = [
@@ -10620,9 +10628,7 @@ window.updatePopupIncremental = function() {
                 body.querySelectorAll(':scope > .glossary-group > [data-dictionary]').forEach(
                     node => existingDicts.add(node.getAttribute('data-dictionary')));
                 const grouped = {};
-                const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
                 entry.glossaries.forEach(g => {
-                    if (hiddenDictionaryNames.includes(g.dictionary)) return;
                     if (isRedirectGlossary(g)) return;
                     if (!grouped[g.dictionary]) grouped[g.dictionary] = [];
                     grouped[g.dictionary].push({

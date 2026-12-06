@@ -19,6 +19,8 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/music_server_loudness.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/listenable_wait.dart';
+
 /// 服务器曲目离线副本（v175）：落点、凭据脱敏、下载 → 入库 + 副本行 → 播放项换成本地文件、
 /// 删除副本 / 移出曲库连带删文件、没有服务器配置时仍能放。
 void main() {
@@ -128,12 +130,16 @@ void main() {
     final List<String> transferred = <String>[];
     final List<String> measured = <String>[];
 
-    Future<void> settle(bool Function() done) async {
-      for (int i = 0; i < 200 && !done(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(done(), isTrue);
-    }
+    // 等索引 / 下载中心发出变化信号再判，不按墙钟预算轮询（满载时 1 秒预算会伪红）。
+    Future<void> settle(
+      bool Function() done, {
+      required String what,
+      Listenable? also,
+    }) => untilListenable(
+      Listenable.merge(<Listenable?>[index, downloads, also]),
+      done,
+      what: what,
+    );
 
     setUp(() async {
       root = await Directory.systemTemp.createTemp('musdl');
@@ -193,19 +199,26 @@ void main() {
         await service.download(server, track, album: album),
         MusicServerDownloadStart.started,
       );
-      await settle(() => index.isDownloaded(uid));
+      // 屏障：传输、封面、响度、歌词都在下载步骤里做完，之后才登记进索引。
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
 
       expect(transferred.single, contains('/Items/trk1/Download'));
       final MusicServerDownloadRow row = index.rowOf(uid)!;
-      expect(row.filePath, endsWith('.flac'));
-      expect(File(row.filePath).existsSync(), isTrue);
-      expect(row.coverPath, endsWith('cover.jpg'));
-      expect(File(row.coverPath!).existsSync(), isTrue);
+      expect(rootRegistry.resolveNullable(row.filePath), endsWith('.flac'));
+      expect(File(rootRegistry.resolve(row.filePath)).existsSync(), isTrue);
+      expect(
+        rootRegistry.resolveNullable(row.coverPath),
+        endsWith('cover.jpg'),
+      );
+      expect(File(rootRegistry.resolve(row.coverPath!)).existsSync(), isTrue);
       expect(row.codec, 'flac');
       expect(row.sourceKey, server.serverId);
       expect(row.itemId, 'trk1');
       // 不存任何带凭据的地址。
-      expect(row.filePath, isNot(contains('api_key')));
+      expect(
+        rootRegistry.resolveNullable(row.filePath),
+        isNot(contains('api_key')),
+      );
       final MusicRemoteTrackRow lib = (await db.getMusicRemoteTrack(uid))!;
       expect(lib.libraryAddedAt, 1000);
       expect(lib.kind, MusicRemoteTrackKind.server.wire);
@@ -218,15 +231,18 @@ void main() {
         albumTitle: album.title,
       );
       expect(item.trackUid, uid);
-      expect(item.path, row.filePath);
-      expect(item.coverPath, row.coverPath);
+      expect(item.path, rootRegistry.resolveNullable(row.filePath));
+      expect(item.coverPath, rootRegistry.resolveNullable(row.coverPath));
       expect(item.codec, 'flac');
 
       // 曲库里那一行：没有服务器配置（服务器删了 / 离线）也能放、可用。
       final MusicPlayItem? offline = musicPlayItemOfRemote(lib);
-      expect(offline?.path, row.filePath);
+      expect(offline?.path, rootRegistry.resolveNullable(row.filePath));
       expect(MusicRemoteEntry(lib).available, isTrue);
-      expect(musicRemoteCoverUrlOf(lib), row.coverPath);
+      expect(
+        musicRemoteCoverUrlOf(lib),
+        rootRegistry.resolveNullable(row.coverPath),
+      );
 
       // v176：副本行带服务器种类；服务器配置不在时的播放项照样带服务器身份（离线上报 / 收藏）。
       expect(row.serverKind, 'jellyfin');
@@ -234,9 +250,11 @@ void main() {
       expect(offline?.serverTrack?.serverId, server.serverId);
       expect(offline?.serverTrack?.trackId, 'trk1');
       // 服务器没给曲目增益：下完对本机文件测一次，存进 sidecar 的 measured（不进播放项的 rg）。
-      expect(measured, <String>[row.filePath]);
+      expect(measured, <String>[rootRegistry.resolve(row.filePath)]);
       final MusicServerDownloadSidecar? sidecar =
-          await readMusicServerDownloadLoudness(row.filePath);
+          await readMusicServerDownloadLoudness(
+            rootRegistry.resolve(row.filePath),
+          );
       expect(sidecar?.server, isNull);
       expect(sidecar?.measured?.trackGainDb, closeTo(-6, 1e-9));
       expect(
@@ -285,15 +303,20 @@ void main() {
       );
       final String uid = musicServerTrackUid(rich.serverId, track.id);
       await withLyrics.download(rich, track, album: album);
-      await settle(() => index.isDownloaded(uid));
+      // 屏障：传输、封面、响度、歌词都在下载步骤里做完，之后才登记进索引。
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
 
       expect(saved, <String>['$uid 歌詞']);
       final MusicServerDownloadRow row = index.rowOf(uid)!;
-      final File sidecar = File(musicServerDownloadLoudnessPath(row.filePath));
+      final File sidecar = File(
+        musicServerDownloadLoudnessPath(rootRegistry.resolve(row.filePath)),
+      );
       expect(sidecar.existsSync(), isTrue);
       expect(sidecar.readAsStringSync(), isNot(contains('api_key')));
       expect(
-        (await readMusicServerDownloadLoudness(row.filePath))?.server,
+        (await readMusicServerDownloadLoudness(
+          rootRegistry.resolve(row.filePath),
+        ))?.server,
         const MusicServerLoudness(
           trackGainDb: -3,
           trackPeak: 0.9,
@@ -306,7 +329,7 @@ void main() {
       expect(copy.serverId, rich.serverId);
       expect(copy.trackId, track.id);
       final MusicPlayItem item = musicServerPlayItem(rich, track);
-      expect(item.path, row.filePath);
+      expect(item.path, rootRegistry.resolveNullable(row.filePath));
       expect(item.serverTrack?.trackId, track.id);
       expect(item.serverTrack?.serverId, rich.serverId);
       expect(item.rgTrackGain, -3);
@@ -329,14 +352,17 @@ void main() {
     test('删除副本：行与文件都没了，之后串流；曲目仍在曲库', () async {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
-      await settle(() => index.isDownloaded(uid));
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
       final MusicServerDownloadRow row = index.rowOf(uid)!;
 
       expect(await service.removeDownloads(<String>[uid]), 1);
-      await settle(() => !index.isDownloaded(uid));
-      expect(File(row.filePath).existsSync(), isFalse);
+      await settle(() => !index.isDownloaded(uid), what: '$uid 移出下载索引');
+      expect(File(rootRegistry.resolve(row.filePath)).existsSync(), isFalse);
       // 专辑目录只剩封面 → 连封面与空目录一起删。
-      expect(Directory(p.dirname(row.filePath)).existsSync(), isFalse);
+      expect(
+        Directory(p.dirname(rootRegistry.resolve(row.filePath))).existsSync(),
+        isFalse,
+      );
       expect((await db.getMusicRemoteTrack(uid))?.libraryAddedAt, 1000);
       expect(
         musicServerPlayItem(server, track).path,
@@ -349,29 +375,33 @@ void main() {
     test('移出曲库后：不在曲库的副本连文件一起删（下载 ⊂ 音乐库）', () async {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
-      await settle(() => index.isDownloaded(uid));
-      final String path = index.rowOf(uid)!.filePath;
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
+      final String path = rootRegistry.resolve(index.rowOf(uid)!.filePath);
 
       await db.removeMusicRemoteTracksFromLibrary(<String>[uid], at: 2000);
       // 撤销窗口内：副本还在。
       expect(index.isDownloaded(uid), isTrue);
       expect(await index.dropDownloadsOutsideLibrary(<String>[uid]), 1);
-      await settle(() => !index.isDownloaded(uid));
+      await settle(() => !index.isDownloaded(uid), what: '$uid 移出下载索引');
       expect(File(path).existsSync(), isFalse);
     });
 
     test('接上库（启动）：不在曲库的副本放回曲库，文件不删（副本是设备本地的事实）', () async {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
-      await settle(() => index.isDownloaded(uid));
-      final String path = index.rowOf(uid)!.filePath;
+      await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
+      final String path = rootRegistry.resolve(index.rowOf(uid)!.filePath);
       // 例如合并进来的较新一行清了入库时刻，或撤销窗口里进程被杀。
       await db.removeMusicRemoteTracksFromLibrary(<String>[uid], at: 2000);
 
       final MusicServerDownloadIndex fresh = MusicServerDownloadIndex();
       addTearDown(fresh.dispose);
       fresh.attach(db);
-      await settle(() => fresh.isDownloaded(uid));
+      await settle(
+        () => fresh.isDownloaded(uid),
+        what: '重建的索引 attach 后放回 $uid',
+        also: fresh,
+      );
       expect(await fresh.reconcileIntoLibrary(), 0, reason: 'attach 时已放回');
       expect(File(path).existsSync(), isTrue);
       expect((await db.getMusicRemoteTrack(uid))!.libraryAddedAt, 1000);
@@ -418,6 +448,7 @@ void main() {
       await removal;
       await settle(
         () => !downloads.tasks.containsKey(musicServerDownloadTaskId(uid)),
+        what: '下载中心移除 $uid 的任务',
       );
 
       expect(await db.listMusicServerDownloadsOf(<String>[uid]), isEmpty);
@@ -437,7 +468,7 @@ void main() {
           trackUid: uid,
           sourceKey: server.serverId,
           itemId: track.id,
-          filePath: p.join(root.path, 'x.flac'),
+          filePath: rootRegistry.toStored(p.join(root.path, 'x.flac')),
           downloadedAt: 1,
         ),
         track: musicServerRemoteTrackCompanion(server, track)!,
@@ -456,7 +487,7 @@ void main() {
           trackUid: uid,
           sourceKey: server.serverId,
           itemId: track.id,
-          filePath: p.join(root.path, 'missing.flac'),
+          filePath: rootRegistry.toStored(p.join(root.path, 'missing.flac')),
           downloadedAt: 1,
         ),
         track: musicServerRemoteTrackCompanion(server, track)!,
@@ -477,6 +508,7 @@ void main() {
       await service.download(server, track, album: album);
       await settle(
         () => index.isDownloaded(musicServerTrackUid(server.serverId, 'trk1')),
+        what: 'trk1 下载完成',
       );
       final MusicServerDownloadBatchResult r = await service.downloadAll(
         server,
@@ -490,6 +522,7 @@ void main() {
       expect(r.failed, 0);
       await settle(
         () => index.isDownloaded(musicServerTrackUid(server.serverId, 'trk2')),
+        what: 'trk2 下载完成',
       );
       expect(
         downloads

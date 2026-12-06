@@ -721,7 +721,7 @@ Future<List<SubtitleBatchItem>> runSubtitleBatch({
           item.status = SubtitleBatchStatus.done;
         }
       }
-    } on Object catch (e) {
+    } on Exception catch (e) {
       item.status = SubtitleBatchStatus.failed;
       item.failureStage = stage;
       item.message = '$e';

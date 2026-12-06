@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 // LNReader 插件的公开下载量。
 //
@@ -134,8 +136,8 @@ JsDelivrStatsPage parseJsDelivrFileHits(String body) {
     final Object? name = entry['name'];
     final Object? stats = entry['hits'];
     if (name is! String || name.isEmpty || stats is! Map) continue;
-    final Object? total = stats['total'];
-    if (total is num) hits[name] = total.toInt();
+    final int? total = lnReaderJsonInt(stats['total']);
+    if (total != null) hits[name] = total;
   }
   return (hits: hits, entries: decoded.length);
 }
@@ -248,7 +250,7 @@ class LnReaderDownloadCountsClient {
         if (bytes.length > maxBytesPerPage) return null;
       }
       final String body = utf8.decode(bytes.takeBytes(), allowMalformed: true);
-      return await compute(parseJsDelivrFileHits, body);
+      return await computeWithRoots(parseJsDelivrFileHits, body);
     } on Object {
       // 超时 / DNS / TLS / 限流 / 坏 JSON —— 全都只是「这次没有热度数据」。
       return null;

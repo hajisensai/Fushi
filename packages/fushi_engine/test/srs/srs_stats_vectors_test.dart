@@ -307,7 +307,6 @@ void main() {
         for (final (String, String) e in load.decks)
           <Object?>[e.$2, (await load.cardIdsInDeck(e.$1))..sort()],
       ],
-      'retrievabilityAvailable': d.retrievabilityAvailable,
     };
     if (!write) {
       // FSRS 卡（不按回忆率）的可提取度：只核对有没有值与取值范围（见文件头）；其余逐值。

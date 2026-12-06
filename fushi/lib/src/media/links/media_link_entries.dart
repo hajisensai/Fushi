@@ -147,7 +147,7 @@ Future<MediaLinkEntry> resolveMediaLinkEntry(
         endpoint: endpoint,
         title: video.title,
         inLibrary: true,
-        coverPath: video.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(video.coverPath),
       );
     case MediaLinkKind.videoCollection:
       final int? id = collectionIdOfTagEntryKey(endpoint.key);
@@ -176,7 +176,7 @@ Future<MediaLinkEntry> resolveMediaLinkEntry(
         endpoint: endpoint,
         title: galgameEntryFromRow(game, sources: sources).displayName,
         inLibrary: true,
-        coverPath: game.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(game.coverPath),
       );
     case MediaLinkKind.musicAlbum:
       final MusicAlbumRow? album = await db.getMusicAlbum(endpoint.key);
@@ -185,7 +185,7 @@ Future<MediaLinkEntry> resolveMediaLinkEntry(
         endpoint: endpoint,
         title: album.title,
         inLibrary: true,
-        coverPath: album.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(album.coverPath),
       );
     case MediaLinkKind.musicTrack:
       final MusicTrackRow? track = await db.getMusicTrack(endpoint.key);
@@ -200,7 +200,7 @@ Future<MediaLinkEntry> resolveMediaLinkEntry(
         endpoint: endpoint,
         title: track.title,
         inLibrary: true,
-        coverPath: album?.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
       );
   }
 }
@@ -283,7 +283,7 @@ Future<List<MediaLinkEntry>> loadMediaLinkCandidates(
             endpoint: (kind: kind, key: v.bookUid),
             title: v.title,
             inLibrary: true,
-            coverPath: v.coverPath,
+            coverPath: rootRegistry.tryResolveNullable(v.coverPath),
           ),
         );
       }
@@ -323,7 +323,7 @@ Future<List<MediaLinkEntry>> loadMediaLinkCandidates(
               sources: sources[g.id] ?? const <GalgameSourceRow>[],
             ).displayName,
             inLibrary: true,
-            coverPath: g.coverPath,
+            coverPath: rootRegistry.tryResolveNullable(g.coverPath),
           ),
         );
       }
@@ -334,7 +334,7 @@ Future<List<MediaLinkEntry>> loadMediaLinkCandidates(
             endpoint: (kind: kind, key: a.albumUid),
             title: a.title,
             inLibrary: true,
-            coverPath: a.coverPath,
+            coverPath: rootRegistry.tryResolveNullable(a.coverPath),
           ),
         );
       }
@@ -353,7 +353,7 @@ Future<List<MediaLinkEntry>> loadMediaLinkCandidates(
             // 同名曲目（TV size / 完整版 / 伴奏）靠专辑名区分。
             title: album == null ? tr.title : '${tr.title} · ${album.title}',
             inLibrary: true,
-            coverPath: album?.coverPath,
+            coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
           ),
         );
       }
@@ -388,7 +388,7 @@ Future<_CollectionMembersScan> _scanCollectionMembers(
       }
       continue;
     }
-    final String? cover = row.coverPath;
+    final String? cover = rootRegistry.tryResolveNullable(row.coverPath);
     if (cover != null && cover.isNotEmpty) covers.add(cover);
   }
   return (localCoverCandidates: covers, remoteKeys: remote);
@@ -398,7 +398,7 @@ Future<_CollectionMembersScan> _scanCollectionMembers(
 /// `_collectionPosterProvider`）一致：合集自有层（自有封面 → 原盘盘面图）→ 刮削
 /// 作品海报（cover / poster 的本地文件）→ 成员本地封面借用（从媒体服务器加入的
 /// 剧，各集共用落盘的作品海报）。都没有为 null——有远端成员时区块再按 id 问远端
-/// 要剧海报（[MediaLinksSection.remoteVideoSource]），否则占位图。
+/// 要剧海报（[MediaLinksSection.remoteVideoSources]），否则占位图。
 Future<String?> _videoCollectionPosterPath(
   FushiDatabase db,
   MediaCollectionRow collection,
@@ -419,8 +419,10 @@ Future<String?> _videoCollectionPosterPath(
     final String? scraped = await firstExistingCoverPath(<String>[
       for (final String kind in const <String>['cover', 'poster'])
         for (final VideoMetadataImageRow row in images)
-          if (row.kind == kind && (row.localPath?.isNotEmpty ?? false))
-            row.localPath!,
+          if (row.kind == kind &&
+              (rootRegistry.tryResolveNullable(row.localPath)?.isNotEmpty ??
+                  false))
+            rootRegistry.localPathOrEmpty(row.localPath!),
     ]);
     if (scraped != null) return scraped;
   }

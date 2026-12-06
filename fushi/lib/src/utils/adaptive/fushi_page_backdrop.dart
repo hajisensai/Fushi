@@ -350,8 +350,7 @@ Color fushiOpaquePageColor(BuildContext context) {
 /// [FushiBackdropPageTransitionsBuilder] 还原成它包着的内层 builder，转场动效 / 返回
 /// 手势不变，只是路由不再垫页面底色和背景装饰。
 ///
-/// 给盖在别的 app 上的透明浮窗用（app 外查词 `popup_main`、悬浮词典
-/// `floating_dict_main`）：这类窗口没有「页」，卡片以外必须透出背后的 app。
+/// 给盖在别的 app 上的透明浮窗用（app 外查词 `popup_main`）：这类窗口没有「页」，卡片以外必须透出背后的 app。
 /// 用户主题的转场里带着背景层，`home` 路由一经它就把整窗铺成页面底色 + 形状
 /// （反馈 jDuyvS-Hly「app 外查词底下有多余的背景」）。主题本身（配色 / 组件 /
 /// 墨水屏）照旧跟用户设置走。没垫背景层的主题原样返回。

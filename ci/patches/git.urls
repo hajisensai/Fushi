@@ -1,0 +1,7 @@
+# Upstream repository of each ci/patches/git/<repo>-<sha>/ overlay. The root
+# pubspec overrides that repository's packages with path dependencies on the
+# patched copy fushi/tool/patched_pub.dart builds from <url> at <sha> (the dir
+# name is the only place the sha is written on the Dart side; workspace
+# members depend on those packages with `any`). Bump a pin with
+# `dart fushi/tool/bump_git_dep.dart <repo> <sha>`, never by hand.
+https://github.com/hajisensai/fushi-subtitles.git  fushi-subtitles

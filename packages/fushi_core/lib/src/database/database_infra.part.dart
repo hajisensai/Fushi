@@ -137,266 +137,280 @@ mixin _FushiDbInfra on _$FushiDatabase {
     );
   }
 
-  /// Creates all secondary indexes idempotently. Called from onCreate (fresh
-  /// install) and schema steps that add indexed tables — NOT on every open. Each
-  /// index is guarded by a table-existence check because a partially-migrated
-  /// legacy DB may lack some v1 baseline tables (those are created only in
-  /// onCreate, never in the onUpgrade ladder).
-  Future<void> _ensureIndexes() async {
-    const List<List<String>> indexes = <List<String>>[
-      [
-        'profile_settings',
-        'CREATE INDEX IF NOT EXISTS idx_profile_settings_profile ON profile_settings (profile_id)',
-      ],
-      [
-        'media_type_profiles',
-        'CREATE INDEX IF NOT EXISTS idx_media_type_profiles_profile ON media_type_profiles (profile_id)',
-      ],
-      [
-        'book_profiles',
-        'CREATE INDEX IF NOT EXISTS idx_book_profiles_profile ON book_profiles (profile_id)',
-      ],
-      [
-        'language_profiles',
-        'CREATE INDEX IF NOT EXISTS idx_language_profiles_profile ON language_profiles (profile_id)',
-      ],
-      // bookmarks 索引 v82 起换 book_uid 列，移出本清单（清单会被早期迁移步
-      // 调用，彼时新列不存在）：v82 步与 onCreate 成对内联维护。
-      [
-        'media_items',
-        'CREATE INDEX IF NOT EXISTS idx_media_items_type '
-            'ON media_items (media_type_identifier)',
-      ],
-      [
-        'media_items',
-        'CREATE INDEX IF NOT EXISTS idx_media_items_source '
-            'ON media_items (media_source_identifier)',
-      ],
-      [
-        'audio_cues',
-        'CREATE INDEX IF NOT EXISTS idx_audio_cues_book_key '
-            'ON audio_cues (book_key)',
-      ],
-      [
-        'search_history_items',
-        'CREATE INDEX IF NOT EXISTS idx_search_history_key '
-            'ON search_history_items (history_key)',
-      ],
-      [
-        'audiobooks',
-        'CREATE INDEX IF NOT EXISTS idx_audiobooks_book_key '
-            'ON audiobooks (book_key)',
-      ],
-      [
-        'srt_books',
-        'CREATE INDEX IF NOT EXISTS idx_srt_books_book_key '
-            'ON srt_books (book_key)',
-      ],
-      // BUG-906 (B): hot-path indexes that were missing.
-      // audio_cues is read on every audiobook chapter load via
-      // getCuesForChapter (WHERE book_key AND chapter_href ORDER BY
-      // sentence_index) and findCue (WHERE book_key AND chapter_href AND
-      // sentence_index). The lone single-column idx_audio_cues_book_key can't
-      // serve the chapter_href filter or the sentence_index sort. A composite
-      // (book_key, chapter_href, sentence_index) covers filter + sort for both,
-      // and its leading book_key column still serves the book-only queries.
-      [
-        'audio_cues',
-        'CREATE INDEX IF NOT EXISTS idx_audio_cues_book_chapter_sentence '
-            'ON audio_cues (book_key, chapter_href, sentence_index)',
-      ],
-      // tag_id lookups（v77 合表后一条索引服务全部 kind）：countBooksForTag /
-      // _entryKeysForAllTags 按 tag_id 过滤，PK (media_kind, entry_key, tag_id)
-      // 服务不了 tag_id 单列查询。
-      [
-        'tag_assignments',
-        'CREATE INDEX IF NOT EXISTS idx_tag_assignments_tag_id '
-            'ON tag_assignments (tag_id)',
-      ],
-      // favorite_words is filtered by source_type ('book' | 'video') in
-      // getFavoritesBySource; the table had no index on it.
-      [
-        'favorite_words',
-        'CREATE INDEX IF NOT EXISTS idx_favorite_words_source_type '
-            'ON favorite_words (source_type)',
-      ],
-      // v49：首页 Activity 面板按 timestamp_ms DESC 取最近 N 条（可按 event_type
-      // 过滤），主排序列建索引避免全表扫描 + 排序。
-      [
-        'activity_events',
-        'CREATE INDEX IF NOT EXISTS idx_activity_events_timestamp '
-            'ON activity_events (timestamp_ms DESC)',
-      ],
-      // v69：provider 外部 id 反查、来源任务历史与 sidecar 批次查询是刮削热路径。
-      [
-        'video_metadata_provider_identities',
-        'CREATE INDEX IF NOT EXISTS idx_video_metadata_identity_external '
-            'ON video_metadata_provider_identities (provider, external_id)',
-      ],
-      [
-        'video_source_scrape_runs',
-        'CREATE INDEX IF NOT EXISTS idx_video_scrape_runs_source_started '
-            'ON video_source_scrape_runs (source_id, started_at DESC)',
-      ],
-      // v110：分集行按绑定文件反查（一文件多集后不再是唯一索引）。
-      [
-        'video_metadata_episodes',
-        'CREATE INDEX IF NOT EXISTS idx_video_metadata_episodes_book '
-            'ON video_metadata_episodes (book_uid)',
-      ],
-      // v106：文件级 AniDB 身份按「路径 + 大小」免哈希命中、按作品反查。
-      [
-        'anidb_file_identities',
-        'CREATE INDEX IF NOT EXISTS idx_anidb_file_identities_path '
-            'ON anidb_file_identities (file_path, file_size)',
-      ],
-      [
-        'anidb_file_identities',
-        'CREATE INDEX IF NOT EXISTS idx_anidb_file_identities_anime '
-            'ON anidb_file_identities (anidb_anime_id)',
-      ],
-      [
-        'video_sidecar_artifacts',
-        'CREATE INDEX IF NOT EXISTS idx_video_sidecar_artifacts_source_run '
-            'ON video_sidecar_artifacts (source_id, run_id)',
-      ],
-      // v78：worker claim、任务列表与订阅轮询的热路径。
-      [
-        'video_download_jobs',
-        'CREATE INDEX IF NOT EXISTS idx_video_download_jobs_claim '
-            'ON video_download_jobs '
-            '(lifecycle, next_attempt_at, priority DESC, created_at)',
-      ],
-      [
-        'video_download_jobs',
-        'CREATE UNIQUE INDEX IF NOT EXISTS '
-            'idx_video_download_jobs_fingerprint_torrent '
-            'ON video_download_jobs (fingerprint, torrent_hash) '
-            'WHERE torrent_hash IS NOT NULL',
-      ],
-      [
-        'video_download_jobs',
-        'CREATE INDEX IF NOT EXISTS idx_video_download_jobs_backend_task '
-            'ON video_download_jobs (backend_kind, backend_task_id)',
-      ],
-      [
-        'video_download_job_files',
-        'CREATE INDEX IF NOT EXISTS idx_video_download_job_files_job_status '
-            'ON video_download_job_files (job_id, status)',
-      ],
-      [
-        'video_download_job_subtitles',
-        'CREATE INDEX IF NOT EXISTS idx_video_download_job_subtitles_job_status '
-            'ON video_download_job_subtitles (job_id, status)',
-      ],
-      [
-        'video_download_subscriptions',
-        'CREATE INDEX IF NOT EXISTS idx_video_download_subscriptions_claim '
-            'ON video_download_subscriptions '
-            '(enabled, next_check_at, claim_expires_at)',
-      ],
-      [
-        'video_download_subscription_items',
-        'CREATE INDEX IF NOT EXISTS idx_video_download_subscription_items_state '
-            'ON video_download_subscription_items '
-            '(subscription_id, status, season, episode)',
-      ],
-      [
-        'video_download_subscription_items',
-        'CREATE INDEX IF NOT EXISTS idx_video_download_subscription_items_job '
-            'ON video_download_subscription_items (job_id)',
-      ],
-      // v103：漫画下载队列——同章幂等 + worker 按 (status, created_at) 取最早。
-      // 与 database.dart 的 v103 升级步逐字一致。
-      [
-        'manga_download_jobs',
-        'CREATE UNIQUE INDEX IF NOT EXISTS idx_manga_download_jobs_identity '
-            'ON manga_download_jobs (kind, book_key, chapter_key)',
-      ],
-      [
-        'manga_download_jobs',
-        'CREATE INDEX IF NOT EXISTS idx_manga_download_jobs_status_created '
-            'ON manga_download_jobs (status, created_at)',
-      ],
-    ];
-    for (final List<String> entry in indexes) {
-      if (await _tableExists(entry[0])) {
-        await customStatement(entry[1]);
-      }
+  /// 本库这次开库时 [_reconcileSchemaShape] 补过的东西（`table x` / `column t.c` /
+  /// `index i` / `index i (redefined)`），形状与生成的 schema 一致时为空。守卫测试据此
+  /// 断言「从最老真实库升上来的库不需要任何补齐」（漂移只能由阶梯本身的缺陷造成）。
+  List<String> get schemaShapeRepairs =>
+      List<String>.unmodifiable(_schemaShapeRepairs);
+  final List<String> _schemaShapeRepairs = <String>[];
+
+  /// 库里每张表现有的列名（`pragma_table_info` 一条查询读全库）。
+  Future<Map<String, Set<String>>> _liveColumnsByTable() async {
+    final List<QueryRow> rows = await customSelect(
+      'SELECT m.name AS t, p.name AS c FROM sqlite_master AS m '
+      "JOIN pragma_table_info(m.name) AS p WHERE m.type = 'table'",
+    ).get();
+    final Map<String, Set<String>> byTable = <String, Set<String>>{};
+    for (final QueryRow row in rows) {
+      (byTable[row.read<String>('t')] ??= <String>{}).add(
+        row.read<String>('c'),
+      );
     }
+    return byTable;
   }
 
-  /// 统计按 Profile 分区的两条读路径索引（video-36i）：统计页按
-  /// `(profile_id, date_key)` 取区间。v105 步给升级库建了它们，但 fresh 库的
-  /// onCreate 从来没建——v105 之后新装的库一直缺这两条。
+  /// 已声明（`@TableIndex`，F8）的索引：所在表与它用到的列都已存在时建上。
   ///
-  /// 不进 [_ensureIndexes]：那个清单会被 v105 之前的迁移步调用，彼时
-  /// `profile_id` 列还不存在、CREATE INDEX 当场失败。这里按列存在性守卫，onCreate
-  /// 与 onUpgrade 末尾各调一次：后者让「v105 后新装、缺索引」的存量库在下一次
-  /// 升 schema 时自动补齐（全幂等，已有索引时是 no-op）。
+  /// 索引的唯一来源是表类上的注解——新装库由 `createAll` 建全；迁移台阶在建表 / 加列
+  /// 之后调它（取代原先各台阶手写的 `_ensure*Index` 清单），阶梯收尾以
+  /// [replaceDiffering] 再调一次把索引与声明对齐；每次开库的 [_reconcileSchemaShape]
+  /// 同样调一次，只给版本号与形状对不上的漂移库兜底。列存在性按实时 schema 判：早期
+  /// 台阶上列还没加的索引留给之后的台阶 / 阶梯收尾。
   ///
-  /// v168 起再带单媒体统计读路径的四条等值索引（HBK-AUDIT-042，见函数体）。
-  Future<void> _ensureStatIndexes() async {
-    if (await _tableExists('study_segments') &&
-        await _columnExists('study_segments', 'profile_id')) {
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_study_segments_profile_date '
-        'ON study_segments (profile_id, date_key)',
+  /// [replaceDiffering]：同名索引定义与声明不一致（存量库上的旧定义）时先删再按声明
+  /// 重建；中间台阶不做（只补缺）。返回动过的索引（连同所在表）。
+  Future<List<_SchemaRepair>> _createDeclaredIndexes({
+    bool replaceDiffering = false,
+  }) async {
+    final Map<String, Set<String>> live = await _liveColumnsByTable();
+    final Map<String, String> liveIndexes = <String, String>{
+      for (final QueryRow row in await customSelect(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' "
+        'AND sql IS NOT NULL',
+      ).get())
+        row.read<String>('name'): row.read<String>('sql'),
+    };
+    final Map<String, Set<String>> declaredColumns = <String, Set<String>>{
+      for (final TableInfo<Table, Object?> table in allTables)
+        table.actualTableName: <String>{
+          for (final GeneratedColumn<Object> c in table.$columns) c.name,
+        },
+    };
+    final List<_SchemaRepair> touched = <_SchemaRepair>[];
+    for (final Index index in allSchemaEntities.whereType<Index>()) {
+      final String sql = index.createStatementsByDialect[SqlDialect.sqlite]!;
+      final _DeclaredIndexTarget target = _declaredIndexTargetOf(
+        sql,
+        declaredColumns,
       );
+      final Set<String>? present = live[target.table];
+      if (present == null || !present.containsAll(target.columns)) continue;
+      final String? existing = liveIndexes[index.entityName];
+      if (existing != null) {
+        if (!replaceDiffering ||
+            _normalizeIndexSql(existing) == _normalizeIndexSql(sql)) {
+          continue;
+        }
+        await customStatement('DROP INDEX "${index.entityName}"');
+        touched.add((
+          table: target.table,
+          what: 'index ${index.entityName} (redefined)',
+        ));
+      } else {
+        touched.add((table: target.table, what: 'index ${index.entityName}'));
+      }
+      await customStatement(sql);
     }
-    if (await _tableExists('galgame_sessions') &&
-        await _columnExists('galgame_sessions', 'profile_id')) {
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_galgame_sessions_profile_date '
-        'ON galgame_sessions (profile_id, date_key)',
-      );
+    return touched;
+  }
+
+  /// 开库形状对账（F8，迁移阶梯之外的通用兜底）：按生成的 schema 补齐缺表、缺列、
+  /// 缺失或走样的已声明索引。
+  ///
+  /// 阶梯只认 `user_version`，不认库的真实形状；版本号与形状对不上的库（并行迁移史
+  /// 撞号、版本号先被写高）走不到对应台阶。此前每发现一例就在 beforeOpen 里加一条
+  /// 专项补丁（BUG-2335 的 `_ensureDictionaryExpandedLanguagesColumn`），这里一次覆盖
+  /// 这一类。只做 additive 修补：多出来的表 / 列不动（删列有丢数据风险），改名 / 改
+  /// 类型 / 按值修数据仍归迁移台阶。`NOT NULL` 且无默认值的缺列加不上，只记下来。
+  ///
+  /// 补过的东西记进 [schemaShapeRepairs] 并打日志——它掩盖的是迁移台阶本身的缺陷。
+  /// 测试态（[schemaDriftPolicy] 为 [SchemaDriftPolicy.failOnExistingTableDrift]）下
+  /// **已存在的表**缺列、缺索引或索引走样一律抛 [SchemaShapeDriftError] 列出全部补项：
+  /// 逐版本迁移测试从此测得出台阶缺失（v76 之后新建的表在老库路径上由 createTable
+  /// 按当前形状建出，它们后续的加列台阶只有这些逐版本测试走得到）。整表缺失暂不算——
+  /// 迁移测试手搭局部表的夹具（BUG-5688）还在，第 3 批单次迁移收掉后再一并收紧。
+  Future<void> _reconcileSchemaShape(Migrator m) async {
+    final List<_SchemaRepair> repairs = <_SchemaRepair>[];
+    final Set<String> createdTables = <String>{};
+    final Map<String, Set<String>> live = await _liveColumnsByTable();
+    for (final TableInfo<Table, Object?> table in allTables) {
+      final String name = table.actualTableName;
+      final Set<String>? present = live[name];
+      if (present == null) {
+        await m.createTable(table);
+        createdTables.add(name);
+        repairs.add((table: name, what: 'table $name'));
+        continue;
+      }
+      for (final GeneratedColumn<Object> column in table.$columns) {
+        if (present.contains(column.name)) continue;
+        if (!column.$nullable && column.defaultValue == null) {
+          repairs.add((
+            table: name,
+            what:
+                'column $name.${column.name} '
+                '(NOT NULL without default, not added)',
+          ));
+          continue;
+        }
+        await m.addColumn(table, column);
+        repairs.add((table: name, what: 'column $name.${column.name}'));
+      }
     }
-    // v168（HBK-AUDIT-042 单媒体统计读放大）：统计侧栏只看一本书 / 一个视频时，
-    // 下面几条读路径的等值条件之前都没有可用索引——段表只能按 (profile_id) 扫本
-    // Profile 全部段，计数表 / 视频 legacy 行 / 书表的标题回退整表扫。列序按真实
-    // WHERE 的等值前缀排：
-    // - 段：`profile_id = ? AND media_kind = ? AND media_key = ?`，legacy 无身份段
-    //   再加 `media_key = '' AND title = ?`（getStudySegments 拆成两支各自全等值命中；
-    //   getStudySegmentsForMedia / 删段 / 每媒体最后一段也走这条前缀）；
-    // - 计数：`book_key = ?` 与 `book_key = '' AND title = ?`（MULTI-INDEX OR 两支）；
-    // - 视频 legacy 行：身份支走 (book_uid, date_key) 唯一索引，无身份支按 `title = ?`；
-    // - 书表：`book_key = ?` 走主键，同名判定 `title IN (…) / title = ?` 走 title。
-    if (await _tableExists('study_segments') &&
-        await _columnExists('study_segments', 'profile_id') &&
-        await _columnExists('study_segments', 'media_kind')) {
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_study_segments_profile_media '
-        'ON study_segments (profile_id, media_kind, media_key, title)',
-      );
-    }
-    // v178：段内查词的读取面（[getStudySegmentLookupCounters]）只看 `lookups > 0`
-    // 的段——绝大多数段没有查词，部分索引让它不必扫本 Profile 的全部段。
-    if (await _tableExists('study_segments') &&
-        await _columnExists('study_segments', 'profile_id') &&
-        await _columnExists('study_segments', 'lookups')) {
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_study_segments_profile_lookups '
-        'ON study_segments (profile_id, media_key) WHERE lookups > 0',
-      );
-    }
-    if (await _tableExists('lookup_mining_counters') &&
-        await _columnExists('lookup_mining_counters', 'book_key')) {
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_lookup_mining_counters_book_title '
-        'ON lookup_mining_counters (book_key, title)',
-      );
-    }
-    if (await _tableExists('video_watch_statistics')) {
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_video_watch_statistics_title '
-        'ON video_watch_statistics (title)',
-      );
-    }
-    if (await _tableExists('epub_books')) {
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_epub_books_title '
-        'ON epub_books (title)',
-      );
+    repairs.addAll(await _createDeclaredIndexes(replaceDiffering: true));
+    final List<String> described = <String>[
+      for (final _SchemaRepair r in repairs) r.what,
+    ];
+    _schemaShapeRepairs
+      ..clear()
+      ..addAll(described);
+    if (described.isEmpty) return;
+    fushiDebugPrint(
+      '[fushi-db] schema shape reconciled (${described.length}): '
+      '${described.join(', ')}',
+    );
+    if (schemaDriftPolicy == SchemaDriftPolicy.failOnExistingTableDrift) {
+      final List<String> drift = <String>[
+        for (final _SchemaRepair r in repairs)
+          if (!createdTables.contains(r.table)) r.what,
+      ];
+      if (drift.isNotEmpty) throw SchemaShapeDriftError(drift);
     }
   }
 }
+
+/// 开库形状对账补过的一项：落在哪张表、补了什么（[_FushiDbInfra._reconcileSchemaShape]
+/// 据表名区分「整表新建」与「已存在的表漂移」）。
+typedef _SchemaRepair = ({String table, String what});
+
+/// 开库形状对账遇到已存在表的漂移（缺列 / 缺索引 / 索引走样）时怎么处置（F8）。
+enum SchemaDriftPolicy {
+  /// 生产：补齐并记日志（版本号与真实形状对不上的用户库照常能开）。
+  repairAndLog,
+
+  /// 测试：补完后抛 [SchemaShapeDriftError] 列出全部补项——漂移只可能来自迁移台阶
+  /// 本身的缺陷，在测试里必须当场红，不能被兜底悄悄补上。
+  failOnExistingTableDrift,
+}
+
+/// 测试显式指定的漂移处置；null 时按 [schemaDriftPolicy] 的测试态判据。只给专测
+/// 对账补齐行为本身的测试（同版本漂移库，BUG-2335 / BUG-2162 一类）切到
+/// [SchemaDriftPolicy.repairAndLog]，并在 tearDown 还原成 null。生产代码从不设置它。
+SchemaDriftPolicy? debugSchemaDriftPolicyOverride;
+
+/// 本次开库的漂移处置：测试态严格，其余（app、服务端）补齐。测试态的判据不靠各测试
+/// 入口自己记得打开——`flutter test` 设 `FLUTTER_TEST`；`dart test`（heavy / dist 跑
+/// 纯 Dart 包时用它）没有这个变量，但测试体都跑在 test_api 的 `#test.invoker` zone 里
+/// （flutter_test 同样建在 test_api 上）。对账在发起开库的 isolate 里执行（drift 的
+/// 迁移回调跑在客户端，开库 isolate 只持有连接），所以读到的就是调用方的 zone 与覆盖值。
+SchemaDriftPolicy get schemaDriftPolicy =>
+    debugSchemaDriftPolicyOverride ??
+    (Platform.environment.containsKey('FLUTTER_TEST') ||
+            Zone.current[#test.invoker] != null
+        ? SchemaDriftPolicy.failOnExistingTableDrift
+        : SchemaDriftPolicy.repairAndLog);
+
+/// 测试态开库对账发现已存在的表漂移（见 [SchemaDriftPolicy.failOnExistingTableDrift]）。
+class SchemaShapeDriftError extends Error {
+  SchemaShapeDriftError(this.repairs);
+
+  /// 已存在的表上被补的每一项（`column t.c` / `index i` / `index i (redefined)`）。
+  final List<String> repairs;
+
+  @override
+  String toString() =>
+      'SchemaShapeDriftError: 迁移台阶没把已存在的表升到生成的 schema，开库对账补了 '
+      '${repairs.length} 项（去修对应台阶，不要放宽对账）：${repairs.join(', ')}';
+}
+
+/// 一条已声明索引落在哪张表、用到哪些列（[_FushiDbInfra._createDeclaredIndexes] 据此
+/// 判断能不能在当前形状上建）。
+typedef _DeclaredIndexTarget = ({String table, Set<String> columns});
+
+final RegExp _indexOnHeadRe = RegExp(
+  r'\bON\s+"?(\w+)"?\s*\(',
+  caseSensitive: false,
+);
+final RegExp _indexWhereRe = RegExp(
+  r'^\s*WHERE\s+(.*)$',
+  caseSensitive: false,
+  dotAll: true,
+);
+final RegExp _sqlIdentifierRe = RegExp(r'[A-Za-z_]\w*');
+
+/// 从 `CREATE [UNIQUE] INDEX … ON t (项1 [DESC], …) [WHERE …]` 取出表名与用到的列。
+/// 索引项可以是列，也可以是表达式（`lower(torrent_hash)`，v184）：括号按配对切出整段
+/// 列表，每项里出现的 [declaredColumns] 中该表的列名都算用到（函数名、关键字不算）；
+/// 该表没有登记列时退回取每项的首个标识符。部分索引的 WHERE 同样只认该表的列名。
+_DeclaredIndexTarget _declaredIndexTargetOf(
+  String createIndexSql,
+  Map<String, Set<String>> declaredColumns,
+) {
+  final String sql = createIndexSql.trim();
+  final RegExpMatch? head = _indexOnHeadRe.firstMatch(sql);
+  int? close;
+  if (head != null) {
+    int depth = 1;
+    for (int i = head.end; i < sql.length; i++) {
+      if (sql[i] == '(') depth++;
+      if (sql[i] == ')' && --depth == 0) {
+        close = i;
+        break;
+      }
+    }
+  }
+  final RegExpMatch? where = close == null
+      ? null
+      : _indexWhereRe.firstMatch(sql.substring(close + 1));
+  if (head == null ||
+      close == null ||
+      (sql.substring(close + 1).trim().isNotEmpty && where == null)) {
+    throw FormatException('not a CREATE INDEX statement', createIndexSql);
+  }
+  final String table = head.group(1)!;
+  final Set<String> known = declaredColumns[table] ?? const <String>{};
+  final List<String> items = <String>[];
+  int depth = 0;
+  int itemStart = head.end;
+  for (int i = head.end; i < close; i++) {
+    if (sql[i] == '(') depth++;
+    if (sql[i] == ')') depth--;
+    if (sql[i] == ',' && depth == 0) {
+      items.add(sql.substring(itemStart, i));
+      itemStart = i + 1;
+    }
+  }
+  items.add(sql.substring(itemStart, close));
+  final Set<String> columns = <String>{};
+  for (final String item in items) {
+    final List<String> words = <String>[
+      for (final RegExpMatch token in _sqlIdentifierRe.allMatches(
+        item.replaceAll('"', ''),
+      ))
+        token.group(0)!,
+    ];
+    final Iterable<String> used = words.where(known.contains);
+    columns.addAll(used.isNotEmpty ? used : words.take(1));
+  }
+  if (where != null) {
+    for (final RegExpMatch token in _sqlIdentifierRe.allMatches(
+      where.group(1)!,
+    )) {
+      final String word = token.group(0)!;
+      if (known.contains(word)) columns.add(word);
+    }
+  }
+  return (table: table, columns: columns);
+}
+
+/// 比较索引定义用的规范形：去掉 `IF NOT EXISTS`、引号与末尾分号，空白折叠，括号与
+/// 逗号两侧不留空白，大小写不敏感（SQLite 存进 sqlite_master 的是原文，各台阶手写的
+/// 空白与声明生成的不一定逐字一致）。
+String _normalizeIndexSql(String sql) => sql
+    .replaceAll('"', '')
+    .replaceAll(RegExp(r'\bIF\s+NOT\s+EXISTS\b', caseSensitive: false), '')
+    .replaceAllMapped(RegExp(r'\s*([(),])\s*'), (Match m) => m.group(1)!)
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .replaceAll(RegExp(r';\s*$'), '')
+    .trim()
+    .toLowerCase();

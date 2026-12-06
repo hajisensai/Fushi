@@ -473,7 +473,7 @@ void main() {
 
     DesktopMihonRuntime runtimeWith(MihonCookieJar store) =>
         DesktopMihonRuntime(
-          dataDirectory: directory,
+          runtimeDirectory: directory,
           resourceDirectory: directory,
           cookieJar: store,
         );

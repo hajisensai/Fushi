@@ -329,14 +329,8 @@ ${days.length ? `<div class="card" style="display:block"><b>${num(total.requests
   return layout({ title: 'AI 额度消耗', body });
 }
 
-/**
- * 是否只读网页路径（worker.js 据此在鉴权前分流：网页一律匿名 + 走边缘缓存）。
- * @param {string} path
- * @returns {boolean}
- */
-export function isPagePath(path) {
-  return path === '/rank' || path === '/usage' || USER_RE.test(path) || WORK_RE.test(path);
-}
+/** 只读网页路径（routes.js 据此声明：网页一律匿名 + 走边缘缓存）。 */
+export const PAGE_PATH_RE = new RegExp(`^/(rank|usage|u/${PAGE_ID}|w/${PAGE_ID})$`);
 
 /**
  * 渲染一个只读网页；读取层的 HttpError 转成同状态码的 HTML 错误页（不返回 JSON）。

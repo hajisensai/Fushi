@@ -204,14 +204,16 @@ class GameStreamCompanionState extends GameStreamCompanionHostMessage {
 }
 
 /// The current lookup result, sent only when it changes. [resultJson] is
-/// `DictionarySearchResult.toJson()`; [popupJson] and [dictionaryStyles] are
-/// the host-rendered entries and the host's dictionary CSS, which
-/// `toJson()` leaves out. A null [resultJson] clears the panel.
+/// `DictionarySearchResult.toJson()`; [dictionaryStyles] is the host's
+/// dictionary CSS, which `toJson()` leaves out. The companion rebuilds the
+/// document from [resultJson] and renders it through its own visibility
+/// projection; the companion ships in the same app build as the host, so there
+/// is no older companion to keep a host-rendered copy for. A null [resultJson]
+/// clears the panel.
 class GameStreamCompanionResult extends GameStreamCompanionHostMessage {
   const GameStreamCompanionResult({
     required this.revision,
     this.resultJson,
-    this.popupJson,
     this.dictionaryStyles = const <String, String>{},
   });
 
@@ -219,7 +221,6 @@ class GameStreamCompanionResult extends GameStreamCompanionHostMessage {
       GameStreamCompanionResult(
         revision: _requireInt(json, 'revision'),
         resultJson: _string(json, 'result'),
-        popupJson: _string(json, 'popupJson'),
         dictionaryStyles: _stringMap(json['styles']),
       );
 
@@ -228,7 +229,6 @@ class GameStreamCompanionResult extends GameStreamCompanionHostMessage {
   /// Increases with every result the main engine sends.
   final int revision;
   final String? resultJson;
-  final String? popupJson;
   final Map<String, String> dictionaryStyles;
 
   @override
@@ -236,7 +236,6 @@ class GameStreamCompanionResult extends GameStreamCompanionHostMessage {
     _typeKey: type,
     'revision': revision,
     'result': resultJson,
-    'popupJson': popupJson,
     'styles': dictionaryStyles,
   };
 }
@@ -549,8 +548,7 @@ DictionaryPopupMedia? decodeGameStreamCompanionMedia(Object? value) {
 /// page's side deletes it when the session ends
 /// ([SecondScreenPipe.clearSpills]), so a message nobody read (a panel that
 /// closed first) does not stay behind.
-Directory gameStreamCompanionSpillRoot() =>
-    secondScreenSpillRoot('game_stream_companion');
+Directory gameStreamCompanionSpillRoot() => secondScreenGameStreamSpillRoot();
 
 // ---------------------------------------------------------------------------
 // Companion side: request bookkeeping and the relayed popup resources

@@ -45,13 +45,11 @@ class _ThrowingBackend implements SyncBackend {
 SyncChannel _interconnectOffline() => SyncChannel(
   _ThrowingBackend(SyncPeerUnreachableError()),
   type: SyncBackendType.fushiServer,
-  isInterconnect: true,
 );
 
 SyncChannel _cloudRefused() => SyncChannel(
   _ThrowingBackend(const SocketException('Connection refused')),
   type: SyncBackendType.webDav,
-  isInterconnect: false,
 );
 
 List<String> _allTaskErrors() => <String>[
@@ -145,7 +143,7 @@ void main() {
         bookKey: bookKey,
         title: 'BUG-5368 fixture',
         epubPath: '/tmp/$bookKey/original.epub',
-        extractDir: '/tmp/$bookKey',
+        extractDir: rootRegistry.toStored('/tmp/$bookKey'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,

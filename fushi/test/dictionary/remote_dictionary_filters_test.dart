@@ -59,15 +59,14 @@ RemoteDictionaryMetadataCompanion _catalogRow(
 void main() {
   group('lookupFiltersOf（本机 + 服务器混排）', () {
     test('term 顺序按 order 混排，关掉的服务器词典进隐藏名单', () {
-      final DictionaryLookupFilters filters =
-          DictionaryRepository.lookupFiltersOf(
-            <Dictionary>[_local('JMdict', 0), _local('Local2', 2)],
-            <RemoteDictionary>[
-              _remote('h1', 'Daijirin', 1),
-              _remote('h1', 'Hidden', 3, hidden: true),
-              _remote('h1', 'Freq', 4, type: DictionaryType.frequency),
-            ],
-          );
+      final DictionarySelection filters = DictionaryRepository.lookupFiltersOf(
+        <Dictionary>[_local('JMdict', 0), _local('Local2', 2)],
+        <RemoteDictionary>[
+          _remote('h1', 'Daijirin', 1),
+          _remote('h1', 'Hidden', 3, hidden: true),
+          _remote('h1', 'Freq', 4, type: DictionaryType.frequency),
+        ],
+      );
       expect(filters.termDictionaryOrder, <String>[
         'JMdict',
         'Daijirin',
@@ -78,11 +77,10 @@ void main() {
     });
 
     test('同名时本机那本遮住服务器那本：服务器行的顺序 / 开关不作数', () {
-      final DictionaryLookupFilters filters =
-          DictionaryRepository.lookupFiltersOf(
-            <Dictionary>[_local('JMdict', 5)],
-            <RemoteDictionary>[_remote('h1', 'JMdict', 0, hidden: true)],
-          );
+      final DictionarySelection filters = DictionaryRepository.lookupFiltersOf(
+        <Dictionary>[_local('JMdict', 5)],
+        <RemoteDictionary>[_remote('h1', 'JMdict', 0, hidden: true)],
+      );
       expect(filters.termDictionaryOrder, <String>['JMdict']);
       expect(filters.hiddenDictionaryNames, isEmpty);
     });
@@ -92,8 +90,9 @@ void main() {
         _local('A', 0),
         _local('B', 1, hidden: true),
       ];
-      final DictionaryLookupFilters filters =
-          DictionaryRepository.lookupFiltersOf(local);
+      final DictionarySelection filters = DictionaryRepository.lookupFiltersOf(
+        local,
+      );
       expect(filters.termDictionaryOrder, <String>['A', 'B']);
       expect(filters.hiddenDictionaryNames, <String>{'B'});
     });
@@ -158,17 +157,15 @@ void main() {
     });
   });
 
-  group('forRequesterConfig（App 当 host 按请求方选择查）', () {
+  group('forRequester（App 当 host 按请求方选择查）', () {
     test('排除只认请求方；请求方的顺序在前，本机其余 term 词典按本机顺序接后', () {
-      const DictionaryLookupFilters local = DictionaryLookupFilters(
+      const DictionarySelection local = DictionarySelection(
         hiddenDictionaryNames: <String>{'LocalOff'},
         termDictionaryOrder: <String>['A', 'B', 'C'],
       );
-      final DictionaryLookupFilters out = local.forRequesterConfig(
-        const RemoteLookupDictionaryConfig(
-          excluded: <String>{'B'},
-          order: <String>['C', 'Unknown', 'A'],
-        ),
+      final DictionarySelection out = local.forRequester(
+        excluded: const <String>{'B'},
+        order: const <String>['C', 'Unknown', 'A'],
       );
       expect(out.termDictionaryOrder, <String>['C', 'A', 'B']);
       expect(out.hiddenDictionaryNames, <String>{'B'});

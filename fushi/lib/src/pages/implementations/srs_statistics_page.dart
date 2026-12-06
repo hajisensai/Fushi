@@ -235,7 +235,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
       });
       // 报告 = f(原料, 牌组的卡集)：重读后牌组可能被删（回落到全部）或卡换了牌组，按新的卡集重出。
       unawaited(_refreshCalibrationReport());
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       if (error is SrsStoreOpenBlocked ||
           error is SrsLegacyMainDatabasePending) {
         if (mounted) {
@@ -1242,8 +1242,6 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
       if (_memory == _MemoryView.retrievability && h.total > 0)
         (t.srs_stats_knowledge, t.srs_stats_cards_total(n: h.sum.round())),
     ];
-    final bool unavailable =
-        _memory == _MemoryView.retrievability && !data.retrievabilityAvailable;
     return StatSectionCard(
       key: const ValueKey<String>('srs-stats-memory'),
       title: t.srs_stats_memory_title,
@@ -1285,13 +1283,11 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
             },
           ),
           SizedBox(height: tokens.spacing.card),
-          if (unavailable || h.total == 0)
+          if (h.total == 0)
             Padding(
               padding: EdgeInsets.symmetric(vertical: tokens.spacing.card),
               child: Text(
-                unavailable
-                    ? t.srs_stats_retrievability_unavailable
-                    : t.srs_stats_memory_empty,
+                t.srs_stats_memory_empty,
                 textAlign: TextAlign.center,
                 style: tokens.type.metadata.copyWith(
                   color: scheme.onSurfaceVariant,
@@ -1527,7 +1523,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
         _calibrationFingerprint = fingerprint;
         _calibration = null;
       });
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'SrsStatisticsTab.calibration',
         error,
@@ -1569,7 +1565,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
         _calibration = report;
         _calibrationDeck = deck;
       });
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'SrsStatisticsTab.calibrationReport',
         error,

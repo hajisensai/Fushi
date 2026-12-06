@@ -23,7 +23,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/floating_ball/app_floating_ball_host.dart';
-import 'package:fushi/src/floating_ball/floating_ball_channel.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
@@ -143,7 +143,7 @@ void main() {
       }),
     );
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      FloatingBallChannel.channel.name,
+      FushiChannels.floatingBall.name,
       message,
       (_) {},
     );

@@ -56,7 +56,7 @@ void main() {
       tracks: <MusicTracksCompanion>[
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'song-$uid',
           albumUid: const Value<String?>('album'),
           durationMs: const Value<int?>(90000),
@@ -132,11 +132,14 @@ void main() {
     expect(a.single.ref, stream);
     expect(a.single.offsetMs, 5000);
     expect(await db.listMusicVideos('b'), isEmpty);
-    final Map<(String, String), MusicVideoMatchCheckRow> checks = await db
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
         .allMusicVideoMatchChecks();
     expect(
       checks.keys,
-      containsAll(<(String, String)>[('a', stream), ('b', stream)]),
+      containsAll(<(String, StoredPath)>[
+        ('a', rootRegistry.toStored(stream)),
+        ('b', rootRegistry.toStored(stream)),
+      ]),
     );
     expect(f.matcher.boundThisRun, 1);
   });
@@ -318,8 +321,10 @@ void main() {
           originalRelativePath: '[Grp] Show/SPs/[Grp] Show [NCOP].mkv',
           currentRelativePath: relNcop,
           kind: const Value<String>('extra'),
-          finalAbsolutePath: Value<String?>(
-            p.joinAll(<String>[oldRoot, ...relNcop.split('/')]),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              p.joinAll(<String>[oldRoot, ...relNcop.split('/')]),
+            ),
           ),
           createdAt: 1,
           updatedAt: 1,
@@ -348,6 +353,43 @@ void main() {
     );
     await matcher.schedule();
     expect((await db.listMusicVideos('op')).single.ref, ncop);
+  });
+
+  test('一对出错只跳过这一对：同轮后面的歌照样对，出错的那对不记已对过、下一轮再试', () async {
+    await addTrack('a', p.join(cd, 'a.flac'));
+    await addTrack('b', p.join(cd, 'b.flac'));
+    final f = fresh();
+    final _ThrowingService svc = _ThrowingService(
+      database: db,
+      inner: f.svc,
+      failing: <String>{'a'},
+    );
+    final MusicVideoAutoMatcher matcher = MusicVideoAutoMatcher(
+      database: () => db,
+      enabled: () => true,
+      service: (_) => svc,
+      collect: (Map<String, List<MusicReleaseVideoCandidate>> dirs) async =>
+          <String, MusicVideoNearbyFiles>{
+            for (final String d in dirs.keys)
+              d: collectMusicVideoFilesNear(d, minDiscBytes: 1),
+          },
+    );
+    await matcher.schedule();
+
+    expect(svc.attempted, <String>['a', 'b'], reason: 'a 出错后接着对 b');
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
+        .allMusicVideoMatchChecks();
+    expect(checks.keys, contains(('b', rootRegistry.toStored(stream))));
+    expect(
+      checks.keys,
+      isNot(contains(('a', rootRegistry.toStored(stream)))),
+      reason: '出错不算对过',
+    );
+
+    // 下一轮（例如启动补跑）：a 不再出错，补上绑定。
+    svc.failing.clear();
+    await matcher.schedule();
+    expect((await db.listMusicVideos('a')).single.ref, stream);
   });
 
   test('声纹落库编码往返', () {
@@ -431,5 +473,30 @@ class _PairEngine implements ThemeSongFingerprintEngine {
       matchedItems: 700,
       runItems: 720,
     );
+  }
+}
+
+/// 对齐替身：[failing] 里的曲目抛错（模拟读不了的文件 / 解码失败），其余交给 [inner]。
+class _ThrowingService extends MusicVideoService {
+  _ThrowingService({
+    required super.database,
+    required this.inner,
+    required this.failing,
+  });
+
+  final MusicVideoService inner;
+  final Set<String> failing;
+  final List<String> attempted = <String>[];
+
+  @override
+  Future<({AudioFingerprintMatch? match, bool bound})> alignLocal(
+    MusicTrackRow track,
+    MusicVideoFileStamp video,
+  ) async {
+    attempted.add(track.trackUid);
+    if (failing.contains(track.trackUid)) {
+      throw const FileSystemException('unreadable');
+    }
+    return inner.alignLocal(track, video);
   }
 }

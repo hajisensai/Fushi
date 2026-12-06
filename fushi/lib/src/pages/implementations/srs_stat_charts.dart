@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:material_color_utilities/material_color_utilities.dart'
     show Hct;
 import 'package:fushi_srs/fushi_srs.dart' show srsDayToDate;
@@ -39,7 +40,7 @@ part 'srs_calibration_charts.dart';
 
 /// 复习统计的配色角色。
 @immutable
-class SrsStatColors {
+class SrsStatColors implements FushiSkinStyle {
   const SrsStatColors({
     required this.newCard,
     required this.learn,
@@ -96,8 +97,9 @@ class SrsStatColors {
         surface: surface,
       );
     }
-    if (isGlassDesign(context)) {
-      return SrsStatColors(
+    return fushiStyleBySkin<SrsStatColors>(
+      context,
+      apple: () => SrsStatColors(
         newCard: c.third,
         learn: c.compare,
         young: Color.lerp(c.series, surface, 0.5)!,
@@ -114,8 +116,18 @@ class SrsStatColors {
         empty: empty,
         ink: scheme.onSurfaceVariant,
         surface: surface,
-      );
-    }
+      ),
+      material: () => _material(scheme, surface, empty, dark: dark),
+    );
+  }
+
+  /// MD3：主色色相锚定的 HCT 色环（见 [SrsStatColors.of]）。
+  static SrsStatColors _material(
+    ColorScheme scheme,
+    Color surface,
+    Color empty, {
+    required bool dark,
+  }) {
     final double h = Hct.fromInt(scheme.primary.toARGB32()).hue;
     final double errorHue = Hct.fromInt(scheme.error.toARGB32()).hue;
     // 学习 / 新卡的色相：离主色与错误色都最远的两个（主题换色相时自动避开撞色，

@@ -6,7 +6,7 @@
 ///
 /// 为什么离线命令一律拒绝、连 `status` / `pair ls` 这类看着只读的也不放行：
 /// SQLite WAL 本身允许跨进程「一写多读」，但 `withServerRuntime` 打开运行时这一步
-/// 就不是只读的——Drift 打开即跑 schema 迁移、`ServerPrefs.warmUp` /
+/// 就不是只读的——Drift 打开即跑 schema 迁移、`ServerPrefs.open` /
 /// `ServerIdentity.loadOrCreate` 会补写偏好行、缺 admin_token 时还会改写配置文件；
 /// 迁移与 serve 的写事务并发是真实的损坏 / `SQLITE_BUSY` 风险。只读查询请走
 /// `fushi_server ctl …`（经运行中 serve 的 admin API，读的是同一个连接）。
@@ -19,10 +19,11 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/server_paths.dart';
 
-const String kServerLockFileName = 'fushi_server.lock';
+export 'package:fushi_server/src/server_paths.dart' show kServerLockFileName;
 
 const int _kLockRegionStart = 1 << 20;
 
@@ -133,7 +134,7 @@ class ServerDataLock {
     required String mode,
     String? command,
   }) async {
-    final File file = File(p.join(dataDir, kServerLockFileName));
+    final File file = File(ServerStorageArea.dataLock.pathUnder(dataDir));
     await file.parent.create(recursive: true);
     // append：打开不截断——别人持有时不能把他写的持有者信息清掉。
     final RandomAccessFile raf = await file.open(mode: FileMode.append);

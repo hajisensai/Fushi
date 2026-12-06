@@ -30,8 +30,6 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import app.fushi.reader.constants.ChannelNames;
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -155,32 +153,29 @@ public final class ProcessExitChannel {
         prefs.edit().putString(key, String.join(";", items)).commit();
     }
 
-    public static void registerWith(@NonNull FlutterEngine flutterEngine,
-                                    @NonNull Context context) {
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull Context context) {
         final Context appContext = context.getApplicationContext();
         registerTrimCallbacks(appContext);
         final Handler main = new Handler(Looper.getMainLooper());
-        new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.PROCESS_EXIT)
-            .setMethodCallHandler((call, result) -> {
-                if (!METHOD_CONSUME.equals(call.method)) {
-                    result.notImplemented();
-                    return;
+        return (call, result) -> {
+            if (!METHOD_CONSUME.equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
+            final Number lookback = call.argument("lookbackMs");
+            final long lookbackMs = lookback != null ? lookback.longValue() : 7L * 86400000L;
+            // getHistoricalProcessExitReasons 是 binder IPC，读 trace 是磁盘 IO：不占主线程。
+            EXECUTOR.execute(() -> {
+                try {
+                    final Map<String, Object> out = consume(appContext, lookbackMs);
+                    main.post(() -> result.success(out));
+                } catch (RuntimeException e) {
+                    // 取证本身失败要让 Dart 记下来（PlatformException 进错误日志），不是吞掉。
+                    main.post(() -> result.error("process_exit_failed", e.toString(), null));
                 }
-                final Number lookback = call.argument("lookbackMs");
-                final long lookbackMs = lookback != null ? lookback.longValue() : 7L * 86400000L;
-                // getHistoricalProcessExitReasons 是 binder IPC，读 trace 是磁盘 IO：不占主线程。
-                EXECUTOR.execute(() -> {
-                    try {
-                        final Map<String, Object> out = consume(appContext, lookbackMs);
-                        main.post(() -> result.success(out));
-                    } catch (RuntimeException e) {
-                        // 取证本身失败要让 Dart 记下来（PlatformException 进错误日志），不是吞掉。
-                        main.post(() -> result.error("process_exit_failed", e.toString(), null));
-                    }
-                });
             });
+        };
     }
 
     private static synchronized void registerTrimCallbacks(Context appContext) {

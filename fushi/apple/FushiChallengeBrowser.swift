@@ -23,7 +23,7 @@ final class FushiChallengeBrowser {
        presentationRoot: @escaping () -> ChallengePresentationRoot?) {
     self.presentationRoot = presentationRoot
     channel = FlutterMethodChannel(
-      name: "app.fushi.reader/cloudflare_proxy_browser", binaryMessenger: binaryMessenger)
+      name: FushiChannelName.cloudflareProxyBrowser, binaryMessenger: binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in
       DispatchQueue.main.async {
         guard let self = self else {

@@ -14,29 +14,28 @@ void main() {
   const String barrel = '$dir/update_checker.dart';
   const String net = '$dir/update_checker_net.dart';
   const String download = '$dir/update_checker_download.dart';
-  const String race = '$dir/update_checker_race.dart';
+  const String control = '$dir/update_checker_control.dart';
   const String release = '$dir/update_checker_release.dart';
   const String ui = '$dir/update_checker_ui.dart';
   // 反馈 Pp8XPyve0N：下载会话（浮层 + 取消）与不经对话框的远程更新入口独立成 part，
   // release part 不再为互联远程更新长行数（PR #2100 审查：不上调 release 天花板）。
   const String headless = '$dir/update_checker_headless.dart';
-  // release part 触到行数天花板后，版本 / 通道 / 序号的纯比较逻辑拆成独立 part。
-  const String version = '$dir/update_checker_version.dart';
-  const List<String> parts = <String>[
-    net,
-    download,
-    race,
-    release,
-    ui,
-    headless,
-    version,
-  ];
+  // 版本 / 通道 / 序号的纯比较逻辑与 release 模型下沉到
+  // `packages/fushi_engine/lib/updates/release_model.dart`（app 与 fushi_server 共用）。
+  const String releaseModel =
+      '../packages/fushi_engine/lib/updates/release_model.dart';
+  // 传输层（网络 / 下载 / 竞速）是独立的无 UI 库 update_transfer.dart 的 part；
+  // 门面 / 对话框 / 无头入口是 update_checker.dart 的 part。
+  const String transferBarrel = '$dir/update_transfer.dart';
+  const List<String> transferParts = <String>[net, download, control];
+  const List<String> checkerParts = <String>[release, ui, headless];
+  const List<String> parts = <String>[...transferParts, ...checkerParts];
 
   String read(String path) => File(path).readAsStringSync();
   int lineCount(String path) => File(path).readAsLinesSync().length;
 
-  test('barrel + 7 part files all exist', () {
-    for (final String path in <String>[barrel, ...parts]) {
+  test('barrel + 6 part files all exist', () {
+    for (final String path in <String>[barrel, transferBarrel, ...parts]) {
       expect(File(path).existsSync(), isTrue, reason: '$path must exist');
     }
   });
@@ -152,14 +151,23 @@ void main() {
     'update_checker.dart is a pure barrel (library + imports + part only)',
     () {
       final String source = read(barrel);
-      // 纯 barrel：只声明 library + import + 4 个 part，不含任何类/顶层函数定义。
+      // 纯 barrel：只声明 library + export + import + part，不含任何类/顶层函数定义。
       expect(source, contains('library;'));
-      for (final String part in parts) {
+      for (final String part in checkerParts) {
         final String name = part.split('/').last;
         expect(
           source,
           contains("part '$name';"),
           reason: 'barrel must declare part $name',
+        );
+      }
+      final String transfer = read(transferBarrel);
+      for (final String part in transferParts) {
+        final String name = part.split('/').last;
+        expect(
+          transfer,
+          contains("part '$name';"),
+          reason: 'update_transfer.dart must declare part $name',
         );
       }
       // barrel 不得自带实现：不出现类声明 / @visibleForTesting / UpdateChecker 类体。
@@ -179,10 +187,13 @@ void main() {
 
   test('every part file starts with the same part-of directive', () {
     for (final String path in parts) {
+      final String library = transferParts.contains(path)
+          ? 'update_transfer.dart'
+          : 'update_checker.dart';
       expect(
         read(path),
-        contains("part of 'update_checker.dart';"),
-        reason: '$path must be a part of the update_checker library',
+        contains("part of '$library';"),
+        reason: '$path must be a part of the $library library',
       );
       // part 文件不得自带 import（import 集中在 barrel；part 共享 library 作用域）。
       expect(
@@ -238,25 +249,27 @@ void main() {
     );
   });
 
-  test('download part owns the multi-segment download engine', () {
+  test('download part delegates transfer to the shared engine', () {
     final String source = read(download);
     expect(source, contains('Future<File> downloadUpdateAsset('));
-    expect(source, contains('List<DownloadSegment> planDownloadSegments('));
     expect(source, contains('_downloadSegmented('));
     expect(source, contains('class _UpdateDownloadMetadata'));
     expect(source, contains('class UpdateDownloadPaths'));
-    // 整族不可切断：orchestrator + segment + staging + metadata 同进 download part。
-    expect(source, contains('_concatSegments('));
     expect(source, contains('_resolveStagingPaths('));
+    // 单流与分片都交给 fushi_engine 的通用引擎（与推荐包同一套），不再自带分片实现。
+    expect(source, contains('ResumableDownloader('));
+    expect(source, contains('SegmentedDownloader('));
+    expect(source, contains('DownloadPlan.forConnections('));
+    expect(source, isNot(contains('planDownloadSegments')));
+    expect(source, isNot(contains('_concatSegments')));
+    expect(source, isNot(contains('_runSegmentRequest')));
   });
 
-  test('race part owns the concurrent-probe race + first-byte timeout', () {
-    final String source = read(race);
-    expect(source, contains('raceSelectFastestCandidate('));
-    expect(source, contains('String? selectRaceWinnerUrl('));
-    expect(source, contains('List<String> reorderCandidatesByRaceWinner('));
-    expect(source, contains('class UpdateProbeOutcome'));
+  test('control part owns timeouts, status flip and cancellation tokens', () {
+    final String source = read(control);
     expect(source, contains('class UpdateDownloadStatusController'));
+    expect(source, contains('class UpdateDownloadCancellation'));
+    expect(source, contains('class UpdateCheckCancellation'));
     expect(source, contains('_kFirstByteTimeout'));
   });
 
@@ -276,9 +289,9 @@ void main() {
   });
 
   test(
-    'version part owns the pure version / channel / sequence comparison',
+    'release model owns the pure version / channel / sequence comparison',
     () {
-      final String source = read(version);
+      final String source = read(releaseModel);
       expect(source, contains('bool isUpdateVersionNewer('));
       expect(source, contains('releaseMatchesUpdateChannel('));
       expect(source, contains('normalizeReleaseVersionTag('));
@@ -291,7 +304,7 @@ void main() {
       expect(
         releaseSource,
         isNot(contains('bool isUpdateVersionNewer(')),
-        reason: 'version comparison lives in the version part, not twice',
+        reason: 'version comparison lives in the release model, not twice',
       );
     },
   );
@@ -328,7 +341,7 @@ void main() {
   test('ui part owns dialogs + overlay and not the HttpClient engine', () {
     final String source = read(ui);
     expect(source, contains('class UpdateAvailableDialog'));
-    expect(source, contains('class WindowsUpdateHandoffResultDialog'));
+    expect(source, contains('class UpdateHandoffResultDialog'));
     expect(source, contains('class _DownloadOverlay'));
     expect(source, contains('buildUpdateDownloadOverlayForTest('));
     // UI part 只渲染，不持有网络/下载引擎实现。
@@ -351,12 +364,12 @@ void main() {
       final String source = read(download);
       expect(
         source,
-        contains('_kPerAttemptTimeout = Duration(seconds: 8)'),
+        contains('kUpdatePerAttemptTimeout = Duration(seconds: 8)'),
         reason: 'per-attempt timeout must be compressed to 8s',
       );
       expect(
         source,
-        isNot(contains('_kPerAttemptTimeout = Duration(seconds: 15)')),
+        isNot(contains('kUpdatePerAttemptTimeout = Duration(seconds: 15)')),
         reason: 'the slow 15s per-attempt timeout must not return',
       );
     });
@@ -376,7 +389,7 @@ void main() {
     });
 
     test('probe first-byte timeout stays 5s (fast dead-mirror detection)', () {
-      final String source = read(race);
+      final String source = read(control);
       expect(
         source,
         contains('_kFirstByteTimeout = Duration(seconds: 5)'),
@@ -385,7 +398,7 @@ void main() {
     });
 
     test('cancellation token exposes the in-flight abort hook (TODO-808)', () {
-      final String source = read(race);
+      final String source = read(control);
       // The abort plumbing is what makes cancel() instant; guard it stays
       // wired.
       expect(
@@ -448,10 +461,10 @@ void main() {
     test('check phase client is interruptible via UpdateCheckCancellation '
         '(TODO-821/808 check-side hole)', () {
       final String releaseSource = read(release);
-      final String raceSource = read(race);
+      final String controlSource = read(control);
       // The check token type + its abort wiring must exist.
       expect(
-        raceSource,
+        controlSource,
         contains('class UpdateCheckCancellation'),
         reason: 'check phase needs its own interruptible cancellation token',
       );

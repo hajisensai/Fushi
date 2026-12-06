@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/src/ops/**
+// tests-for-changes: fushi/lib/src/settings/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

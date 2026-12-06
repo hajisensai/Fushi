@@ -49,11 +49,9 @@ class PanoramaBookFlip extends StatefulWidget {
 
 class _PanoramaBookFlipState extends State<PanoramaBookFlip>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: widget.duration,
-  );
+  late final AnimationController _c = AnimationController(vsync: this);
   String? _text;
+  bool _started = false;
 
   @override
   void initState() {
@@ -61,7 +59,26 @@ class _PanoramaBookFlipState extends State<PanoramaBookFlip>
     widget.excerpt?.then((String? v) {
       if (mounted) setState(() => _text = v);
     });
+  }
+
+  /// 时长随墨水屏 / 减弱动态效果归零，得读依赖，所以在这里而不是 initState 起播。
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final Duration duration = fushiMotionDuration(context, widget.duration);
+    if (duration == Duration.zero) {
+      // 不动效：直接落到翻开态。onOpened 会推路由，挂载（build）期间不能调，
+      // 交给本帧结束。
+      _c.value = 1;
+      WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+        if (mounted) widget.onOpened();
+      });
+      return;
+    }
     _c
+      ..duration = duration
       ..addStatusListener((AnimationStatus s) {
         if (s == AnimationStatus.completed) widget.onOpened();
       })

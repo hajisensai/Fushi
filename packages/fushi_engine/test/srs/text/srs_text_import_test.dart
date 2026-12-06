@@ -21,6 +21,7 @@ Future<SrsDbStore> _openStore() async {
     profileUid: _profile,
     deviceId: 'dev',
     trustedClock: SrsTrustedClock(wallClockMs: () => t++, bootClockMs: () => 0),
+    engine: FfiFsrsEngine.create(),
   );
 }
 
@@ -439,6 +440,7 @@ void main() {
           wallClockMs: () => clock++,
           bootClockMs: () => 0,
         ),
+        engine: FfiFsrsEngine.create(),
       );
       SrsTextImportOptions into(SrsDbStore s, String noteTypeId) =>
           SrsTextImportOptions(

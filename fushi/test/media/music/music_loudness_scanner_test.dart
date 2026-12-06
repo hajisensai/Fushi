@@ -34,7 +34,7 @@ MusicTracksCompanion _track(
   int durationMs = 2000,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: path,
+  path: rootRegistry.toStored(path),
   title: uid,
   albumUid: Value<String?>(albumUid),
   rgTrackGain: Value<double?>(gain),
@@ -143,7 +143,7 @@ void main() {
     final List<String> args = musicEbur128Args(
       MusicTrackRow(
         trackUid: 'c',
-        path: '/m/full.flac',
+        path: rootRegistry.toStored('/m/full.flac'),
         cueStartMs: 61500,
         cueEndMs: 120000,
         title: 'c',
