@@ -9124,6 +9124,7 @@
   "pdf_bookmark_added": "Bookmark added",
   "pdf_bookmarks": "Bookmarks",
   "pdf_bookmarks_empty": "No bookmarks yet.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "This PDF has no text layer (scanned image), so lookup is unavailable.",
   "pdf_outline": "Contents",
   "pdf_outline_empty": "This PDF has no contents.",

@@ -9124,6 +9124,7 @@
   "pdf_bookmark_added": "Đã thêm đánh dấu",
   "pdf_bookmarks": "Đánh dấu",
   "pdf_bookmarks_empty": "Chưa có đánh dấu nào.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "PDF này không có lớp văn bản (ảnh quét), nên không thể tra cứu.",
   "pdf_outline": "Mục lục",
   "pdf_outline_empty": "PDF này không có mục lục.",

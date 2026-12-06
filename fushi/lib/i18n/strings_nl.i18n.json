@@ -9124,6 +9124,7 @@
   "pdf_bookmark_added": "Bladwijzer toegevoegd",
   "pdf_bookmarks": "Bladwijzers",
   "pdf_bookmarks_empty": "Nog geen bladwijzers.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "Deze PDF heeft geen tekstlaag (gescande afbeelding), dus opzoeken is niet beschikbaar.",
   "pdf_outline": "Inhoud",
   "pdf_outline_empty": "Deze PDF heeft geen inhoudsopgave.",

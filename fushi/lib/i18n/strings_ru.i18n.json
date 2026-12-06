@@ -9124,6 +9124,7 @@
   "pdf_bookmark_added": "Закладка добавлена",
   "pdf_bookmarks": "Закладки",
   "pdf_bookmarks_empty": "Закладок пока нет.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "В этом PDF нет текстового слоя (отсканированное изображение), поэтому поиск по словарю недоступен.",
   "pdf_outline": "Содержание",
   "pdf_outline_empty": "В этом PDF нет содержания.",
