@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout.dart';
+import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout_editor.dart'
+    show AdvancedMiningLayoutEditor, showAdvancedMiningLayoutEditor;
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout_editor.dart'
     show LyricsControlLayoutEditor;
 import 'package:fushi/src/media/manga/reader/manga_control_layout_editor.dart'
@@ -6,6 +11,7 @@ import 'package:fushi/src/media/manga/reader/manga_control_layout_editor.dart'
 import 'package:fushi/src/media/video/video_control_layout_editor.dart'
     show VideoControlLayoutEditor, VideoImmersiveControlLayoutEditor;
 import 'package:fushi/src/models/module_registry.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_control_editor.dart'
     show VideoRemoteControlEditor;
 import 'package:fushi/src/reader/reader_control_layout_editor.dart'
@@ -44,9 +50,10 @@ class CustomLayoutEntry {
     required this.editor,
     required this.title,
     required this.subtitle,
-    required this.destination,
+    this.destination,
+    this.open,
     this.icon = FushiIcons.dashboardCustomize,
-  });
+  }) : assert((destination == null) != (open == null), '子页与对话框二选一');
 
   /// 集中页里那一行的 settings item id（`appearance.custom_layouts.<名>`）。
   final String id;
@@ -62,7 +69,11 @@ class CustomLayoutEntry {
 
   /// 子页：与各模块设置页里的入口是**同一个** destination（同一份 item、同一份
   /// 偏好），集中页只是目录，不存第二份状态。
-  final SettingsDestination Function() destination;
+  final SettingsDestination Function()? destination;
+
+  /// 编辑器本身是对话框的（高级制卡布局），点行直接开同一个对话框、读写同一份
+  /// 偏好。与 [destination] 二选一。
+  final SettingsItemAction? open;
 }
 
 /// 小节顺序与小节标题（模块 → 标题）。
@@ -75,6 +86,10 @@ List<(SettingsDestinationId, String)> _customLayoutSections() =>
       ),
       (SettingsDestinationId.manga, t.settings_custom_layouts_section_manga),
       (SettingsDestinationId.video, t.settings_custom_layouts_section_video),
+      (
+        SettingsDestinationId.cardCreation,
+        t.settings_custom_layouts_section_mining,
+      ),
     ];
 
 /// 全部布局编辑器的登记表（构造期只读 i18n 常量，与 schema 树同一条缓存纪律）。
@@ -136,7 +151,29 @@ List<CustomLayoutEntry> customLayoutEntries() => <CustomLayoutEntry>[
     subtitle: t.settings_custom_layouts_video_remote_hint,
     destination: buildVideoRemoteLayoutSettingsDestination,
   ),
+  CustomLayoutEntry(
+    id: 'appearance.custom_layouts.advanced_mining',
+    module: SettingsDestinationId.cardCreation,
+    editor: AdvancedMiningLayoutEditor,
+    title: t.popup_advanced_mining_layout_title,
+    subtitle: t.settings_custom_layouts_advanced_mining_hint,
+    open: _openAdvancedMiningLayout,
+  ),
 ];
+
+/// 设置页里打开「高级制卡 › 自定义布局」：与对话框里那颗键同一个编辑器、同一份
+/// 偏好 `advanced_mining_layout`。不在某个具体页面里，所以列出全部分区、给栏位
+/// 选择（窄屏 / 漫画下对话框自己退回单栏，栏位设置照存不误）。
+Future<void> _openAdvancedMiningLayout(SettingsContext c) {
+  final PreferencesRepository prefs = c.appModel.prefsRepo;
+  return showAdvancedMiningLayoutEditor(
+    context: c.context,
+    initial: prefs.advancedMiningLayout,
+    present: AdvancedMiningPanelId.values.toSet(),
+    onChanged: (AdvancedMiningLayout next) =>
+        unawaited(prefs.setAdvancedMiningLayout(next)),
+  );
+}
 
 /// 某一级分类的模块此刻是否开着（模块关掉时它的布局入口一起藏起来）。
 SettingsVisibility _moduleVisible(SettingsDestinationId id) =>
@@ -170,6 +207,7 @@ SettingsDestination buildCustomLayoutsDestination() {
                   subtitle: entry.subtitle,
                   icon: entry.icon,
                   child: entry.destination,
+                  onTap: entry.open,
                 ),
           ],
         ),

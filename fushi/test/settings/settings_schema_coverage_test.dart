@@ -55,6 +55,34 @@ const String _kFloatingBallSceneButtons =
     '各场景的勾选互不影响 / 勾选了但页面此刻没提供的专属按钮跳过';
 
 const Map<String, String> kCoveredElsewhere = <String, String>{
+  // 页眉 / 页脚分区手势（拍板台 JONk4qmF8V）：生效点是阅读器页眉 / 页脚的分区
+  // 点按 / 长按，harness 设置页里没有阅读器。偏好编解码（宽松解码、不可绑动作丢弃）、
+  // 分区命中（绑了的格子跑动作、没绑的落回整条栏）与「每个可绑动作在执行体里有
+  // 分支」由专项单测咬住。
+  'reading/Header left · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header left · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header center · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header center · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header right · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header right · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer left · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer left · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer center · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer center · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer right · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer right · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
   // 外壳样式（PR #3397）：生效点是外壳侧栏 / 库页 / 色块墙 / 主题层表面形状，
   // harness 设置页里没有外壳与库页。偏好 → 应用主题 [FushiShellTheme] 扩展由
   // 专项单测咬住，各消费方只读这一份扩展。

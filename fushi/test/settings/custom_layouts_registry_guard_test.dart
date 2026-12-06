@@ -11,6 +11,10 @@ import 'package:fushi/src/settings/settings_schema_custom_layouts.dart';
 /// 某个播放器 / 阅读器内部的菜单里找到（歌词模式按钮、沉浸模式按钮、遥控器按钮
 /// 原来就是这样漏掉的）。机制：[customLayoutEntries] 是唯一登记源，集中页从它
 /// 派生；本守卫扫 `lib/` 里全部布局编辑器 widget，没登记就红。
+/// 名字带 LayoutEditor 但编辑的不是界面布局的：卡片字段 HTML 的排版（加粗 / 颜色
+/// 等文字格式），是内容编辑器。
+const Set<String> _notUiLayouts = <String>{'SrsHtmlLayoutEditor'};
+
 void main() {
   /// 布局编辑器的命名约定：公开 widget，类名以 `LayoutEditor` / `ControlEditor`
   /// 结尾。排除两类不是「一个编辑器」的：泛型底座 `ControlLayoutEditor` 本身、
@@ -33,6 +37,7 @@ void main() {
         final String name = m.group(1)!;
         if (name == 'ControlLayoutEditor') continue;
         if (name.endsWith('TargetEditor')) continue;
+        if (_notUiLayouts.contains(name)) continue;
         found.add(name);
       }
     }
@@ -94,7 +99,9 @@ void main() {
 
   test('every entry opens a sub-page that actually hosts an editor', () {
     for (final CustomLayoutEntry entry in customLayoutEntries()) {
-      final SettingsDestination sub = entry.destination();
+      // 对话框式编辑器（高级制卡布局）点行直接开对话框，没有子页。
+      if (entry.open != null) continue;
+      final SettingsDestination sub = entry.destination!();
       final bool hasEditor = sub.sections.any(
         (SettingsSection s) =>
             s.items.any((SettingsItem i) => i is SettingsCustomItem),
