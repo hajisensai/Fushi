@@ -22,7 +22,7 @@ void main() {
       final SrsStorage storage = await SrsStorage.open(
         directory: File(dbPath!).parent.path,
       );
-      final FfiFsrsEngine engine = FfiFsrsEngine.tryCreate()!;
+      final FfiFsrsEngine engine = FfiFsrsEngine.create();
       final SrsDbStore store = await SrsDbStore.open(
         core: storage.core,
         profileUid: env['FUSHI_CAL_PROFILE']!,

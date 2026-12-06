@@ -3,14 +3,11 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ownership_script.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-3328：删除收藏 / 标注高亮后查词选区丢失。
@@ -32,13 +29,13 @@ void main() {
         nodeExe,
         'test/reader/favorite_removal_lookup_selection_harness.mjs',
         <String, String>{
-          'paginated': ReaderPaginationScripts.paginatedShellSource(),
-          'continuous': ReaderPaginationScripts.continuousShellSource(),
-          'vn': ReaderVisualNovelScripts.vnShellScript(),
+          'paginated': readerEngineModeJs(ReaderViewMode.paginated),
+          'continuous': readerEngineModeJs(ReaderViewMode.continuous),
+          'vn': readerEngineModeJs(ReaderViewMode.vn),
           'selection': ReaderSelectionScripts.source(),
           // 与生产 engineShell 同序：study units 之后注入句子音频标点归属模块。
           'units':
-              '$kStudyUnitJs\n$kSentenceAudioOwnershipJs\n$kSentenceAudioRelocationJs',
+              '${readerEngineFile('study_unit')}\n${readerEngineFile('sentence_audio_ownership')}\n${readerEngineFile('sentence_audio_relocation')}',
           'bridge': HighlightBridge.debugScriptSource,
         },
         timeout: const Duration(seconds: 75),
@@ -59,9 +56,9 @@ void main() {
       final Map<String, String> sources = <String, String>{
         'selection': ReaderSelectionScripts.source(),
         'bridge': HighlightBridge.debugScriptSource,
-        'paginated': ReaderPaginationScripts.paginatedShellSource(),
-        'continuous': ReaderPaginationScripts.continuousShellSource(),
-        'vn': ReaderVisualNovelScripts.vnShellScript(),
+        'paginated': readerEngineModeJs(ReaderViewMode.paginated),
+        'continuous': readerEngineModeJs(ReaderViewMode.continuous),
+        'vn': readerEngineModeJs(ReaderViewMode.vn),
       };
       for (final MapEntry<String, String> entry in sources.entries) {
         // 剥 // 与 /* */（等长掩码，串里的 // 不误伤），只留代码。

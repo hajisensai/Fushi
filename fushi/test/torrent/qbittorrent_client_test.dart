@@ -205,7 +205,17 @@ void main() {
       expect(client.lastFailure, contains('connection refused'));
       expect(await client.fetchVersion(), isNull);
       expect(await client.addTorrents(<String>['magnet:?xt=x']), isFalse);
-      expect(await client.fetchTorrents(), isEmpty);
+      // 列种子不把连不上折叠成「没有种子」：抛类型化失败，原因带上。
+      await expectLater(
+        client.fetchTorrents(),
+        throwsA(
+          isA<TorrentBackendUnreachable>().having(
+            (TorrentBackendUnreachable e) => e.reason,
+            'reason',
+            contains('connection refused'),
+          ),
+        ),
+      );
       client.close();
     });
 
@@ -566,7 +576,8 @@ void main() {
       expect(infos.first.hash, 'aaa111');
       expect(infos.first.name, 'Show S01');
       expect(infos.first.progress, 0.5);
-      expect(infos.first.state, 'downloading');
+      expect(infos.first.phase, TorrentPhase.downloading);
+      expect(infos.first.rawState, 'downloading');
       expect(infos.first.savePath, '/downloads');
       expect(infos.first.contentPath, '/downloads/Show S01');
       expect(infos.first.amountLeft, 1024);
@@ -624,7 +635,8 @@ void main() {
       expect(infos.single.hash, 'h2');
       expect(infos.single.name, '');
       expect(infos.single.progress, 0.0);
-      expect(infos.single.state, '');
+      expect(infos.single.phase, TorrentPhase.unknown);
+      expect(infos.single.rawState, '');
       expect(infos.single.savePath, '');
       expect(infos.single.contentPath, '');
       expect(infos.single.amountLeft, -1);
@@ -643,7 +655,9 @@ void main() {
         hash: 'h',
         name: 'n',
         progress: progress,
-        state: state,
+        phase: torrentPhaseFromStateWord(state),
+        downloadDone: torrentStateFromWord(state).downloadDone,
+        rawState: state,
         savePath: '',
         contentPath: '',
         amountLeft: amountLeft,

@@ -15,6 +15,7 @@ import 'package:fushi_core/fushi_core.dart' show ProfileRow;
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/inert_profile_repository.dart';
+import '../helpers/memory_prefs.dart';
 
 ProfileRow _profile(int id, String name) =>
     ProfileRow(id: id, name: name, createdAt: 0, updatedAt: 0);
@@ -93,6 +94,8 @@ List<Override> _overrides(_MiningWorld world) => <Override>[
 
 /// 用户建议 #fiwDIpFep7：查词弹窗顶栏就地切换制卡目标（配置 / 牌组）。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('buildDictionaryPopupMiningTargetItems', () {
     test('配置一节 + 牌组一节，当前项打勾，节间有分隔', () {
       final List<PopupMenuEntry<DictionaryPopupMiningTarget>> items =

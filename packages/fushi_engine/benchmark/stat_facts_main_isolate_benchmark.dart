@@ -16,7 +16,16 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 Future<void> main(List<String> args) async {
   final int segmentCount = args.isEmpty ? 120000 : int.parse(args.first);
   final Directory dir = await Directory.systemTemp.createTemp('stat_bench_');
-  final FushiDatabase db = FushiDatabase(dir.path);
+  // 新建的临时库：不跑任何升级段，不需要根表与偏好登记表；基准自己的一次性库，不归只读门。
+  final FushiDatabase db = FushiDatabase.open(
+    dir.path,
+    access: const StorageWriteAccess.exempt('基准：临时目录里的一次性库'),
+    hostContext: DatabaseHostContext(
+      resolveRoots: () async => StorageRootTable.none,
+      prefRegistry: PrefKeyRegistry(const <PrefKeyDef>[]),
+      legacyHints: LegacyRootHints.none,
+    ),
+  );
   try {
     await _seed(db, segmentCount);
     // 空载对照：同一个 1 ms Timer 什么都不做时的最大间隔（Windows 默认计时器粒度约

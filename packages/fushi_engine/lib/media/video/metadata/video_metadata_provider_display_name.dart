@@ -8,6 +8,9 @@ library;
 
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show videoMetadataProviderDisplayName;
+
 typedef VideoMetadataProviderDisplayName =
     String Function(VideoMetadataProviderKind kind);
 
@@ -22,5 +25,4 @@ String defaultVideoMetadataProviderDisplayName(
 };
 
 /// 宿主装配点。
-VideoMetadataProviderDisplayName videoMetadataProviderDisplayName =
-    defaultVideoMetadataProviderDisplayName;
+// `videoMetadataProviderDisplayName` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。

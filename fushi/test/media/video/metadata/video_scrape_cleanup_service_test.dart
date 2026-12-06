@@ -12,6 +12,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 
+import '../../../helpers/video_progress_seed.dart';
+
 FushiDatabase _freshDatabase() => FushiDatabase.forTesting(
   NativeDatabase.memory(
     setup: (CommonDatabase raw) {
@@ -68,12 +70,14 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: 'video-$uid',
-          videoPath: media.path,
-          coverPath: Value<String?>(cover.path),
-          lastPositionMs: const Value<int>(4321),
+          videoPath: rootRegistry.toStored(media.path),
+          coverPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(cover.path),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );
+      await seedVideoProgress(database, uid, positionMs: 4321);
     }
     final File externalMedia = File(
       p.join(sourceDirectory.path, 'external-auto.mkv'),
@@ -89,12 +93,14 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'external-auto',
         title: 'video-external-auto',
-        videoPath: externalMedia.path,
-        coverPath: Value<String?>(externalCover.path),
-        lastPositionMs: const Value<int>(4321),
+        videoPath: rootRegistry.toStored(externalMedia.path),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(externalCover.path),
+        ),
         sourceId: Value<int?>(sourceId),
       ),
     );
+    await seedVideoProgress(database, 'external-auto', positionMs: 4321);
 
     final CoverMetaStore coverMetaStore = CoverMetaStore(coversDirectory);
     await coverMetaStore.set(
@@ -178,7 +184,7 @@ void main() {
           MediaImagesCompanion.insert(
             collectionId: Value<int?>(collectionId),
             kind: MediaImageKind.backdrop.dbValue,
-            path: manualBackdrop.path,
+            path: rootRegistry.toStored(manualBackdrop.path),
           ),
         ]);
     // 即使历史 ledger 错误残留，sourceUrl=null 的手动附加图也必须优先受保护。
@@ -237,7 +243,7 @@ void main() {
     await modifiedPoster.writeAsBytes(modifiedPosterBytes);
     await database.updateMediaCollectionCoverPath(
       collectionId,
-      modifiedPoster.path,
+      rootRegistry.toStored(modifiedPoster.path),
     );
 
     // 即使历史 ledger 损坏并指向真实媒体，类型/扩展名与 media path 双护栏都必须
@@ -280,7 +286,10 @@ void main() {
     final List<MediaImageRow> retainedManualImages = await database
         .getMediaImagesForCollection(collectionId);
     expect(retainedManualImages, hasLength(1));
-    expect(retainedManualImages.single.path, manualBackdrop.path);
+    expect(
+      rootRegistry.resolveNullable(retainedManualImages.single.path),
+      manualBackdrop.path,
+    );
     expect(retainedManualImages.single.sourceUrl, isNull);
 
     final Map<String, VideoBookRow> books = <String, VideoBookRow>{
@@ -292,9 +301,18 @@ void main() {
       unorderedEquals(<String>['auto', 'manual', 'user', 'external-auto']),
     );
     expect(books['auto']!.coverPath, isNull);
-    expect(books['manual']!.coverPath, coverFiles['manual']!.path);
-    expect(books['user']!.coverPath, coverFiles['user']!.path);
-    expect(books['external-auto']!.coverPath, externalCover.path);
+    expect(
+      rootRegistry.resolveNullable(books['manual']!.coverPath),
+      coverFiles['manual']!.path,
+    );
+    expect(
+      rootRegistry.resolveNullable(books['user']!.coverPath),
+      coverFiles['user']!.path,
+    );
+    expect(
+      rootRegistry.resolveNullable(books['external-auto']!.coverPath),
+      externalCover.path,
+    );
     for (final VideoBookRow book in books.values) {
       expect(book.lastPositionMs, 4321);
     }
@@ -323,7 +341,10 @@ void main() {
     expect(collection.name, '用户合集');
     expect(collection.collectionType, 'playlist');
     expect(collection.audioTrackId, 'ja');
-    expect(collection.coverPath, modifiedPoster.path);
+    expect(
+      rootRegistry.resolveNullable(collection.coverPath),
+      modifiedPoster.path,
+    );
     expect(
       (await database.getCollectionItems(
         collectionId,
@@ -366,8 +387,10 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'ep01',
         title: 'ep01',
-        videoPath: media.path,
-        coverPath: Value<String?>(poster.path),
+        videoPath: rootRegistry.toStored(media.path),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(poster.path),
+        ),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -375,8 +398,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'legacy',
         title: 'legacy',
-        videoPath: p.join(sourceDirectory.path, 'legacy.mkv'),
-        coverPath: Value<String?>(legacyCover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, 'legacy.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(legacyCover.path),
+        ),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -462,8 +489,11 @@ void main() {
       for (final VideoBookRow row in await database.allVideoBooks())
         row.bookUid: row,
     };
-    expect(books['ep01']!.coverPath, poster.path);
-    expect(books['legacy']!.coverPath, legacyCover.path);
+    expect(rootRegistry.resolveNullable(books['ep01']!.coverPath), poster.path);
+    expect(
+      rootRegistry.resolveNullable(books['legacy']!.coverPath),
+      legacyCover.path,
+    );
     expect(
       (await CoverMetaStore(coversDirectory).get('legacy'))!.origin,
       CoverOrigin.autoScraped,
@@ -640,8 +670,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -667,7 +701,9 @@ void main() {
     expect(first.protectedLegacyCoverFiles, 1);
     expect(await cover.readAsBytes(), userBytes);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupReplacement);
@@ -678,7 +714,9 @@ void main() {
     ).clearAll();
     expect(await cover.readAsBytes(), userBytes);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupReplacement);
@@ -694,8 +732,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -710,7 +752,9 @@ void main() {
     expect(result.protectedLegacyCoverFiles, 1);
     expect(await cover.readAsBytes(), userBytes);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupReplacement);
@@ -751,8 +795,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(legacyCover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(legacyCover.path),
+        ),
       ),
     );
     await CoverMetaStore(coversDirectory).set(
@@ -789,8 +837,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -810,7 +862,9 @@ void main() {
     expect(await cover.readAsBytes(), userReplacementBytes);
     expect(await quarantine.exists(), isFalse);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupReplacement);
@@ -825,7 +879,9 @@ void main() {
     expect(await cover.readAsBytes(), userReplacementBytes);
     expect(await quarantine.exists(), isFalse);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupReplacement);
@@ -972,8 +1028,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -1001,7 +1061,9 @@ void main() {
     expect(await cover.readAsBytes(), lateUserBytes);
     expect(await quarantine.exists(), isFalse);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupReplacement);
@@ -1072,8 +1134,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -1096,7 +1162,9 @@ void main() {
     expect(await cover.readAsBytes(), occupyingUserBytes);
     expect(await quarantine.readAsBytes(), hiddenUserBytes);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupPending);
@@ -1154,8 +1222,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -1182,7 +1254,9 @@ void main() {
     expect(await cover.readAsBytes(), lateUserBytes);
     expect(await quarantine.readAsBytes(), generatedBytes);
     expect(
-      (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      rootRegistry.resolveNullable(
+        (await database.getVideoBookByBookUid(bookUid))!.coverPath,
+      ),
       cover.path,
     );
     expect((await store.get(bookUid))!.origin, CoverOrigin.cleanupPending);
@@ -1226,7 +1300,7 @@ Future<void> _insertArtifact(
       sourceId: Value<int?>(sourceId),
       runId: Value<int?>(runId),
       artifactKind: artifactKind,
-      path: p.normalize(p.absolute(file.path)),
+      path: rootRegistry.toStored(p.normalize(p.absolute(file.path))),
       sha256: sha256.convert(recordedBytes).toString(),
       fileSize: Value<int?>(recordedBytes.length),
       generatorVersion: 'test',

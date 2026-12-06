@@ -54,9 +54,9 @@ class FushiPredictiveBackPageTransitionsBuilder extends PageTransitionsBuilder {
   final Color? backgroundColor;
 
   @override
-  Duration get transitionDuration => const Duration(
-    milliseconds: FadeForwardsPageTransitionsBuilder.kTransitionMilliseconds,
-  );
+  Duration get transitionDuration => FadeForwardsPageTransitionsBuilder(
+    backgroundColor: backgroundColor,
+  ).transitionDuration;
 
   /// 下层路由的配合动画沿用 [FadeForwardsPageTransitionsBuilder] 的委托转场，
   /// 保证上层页面滑走时下层页面照常配合，不因本包装而丢失。

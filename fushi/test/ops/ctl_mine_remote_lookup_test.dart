@@ -21,6 +21,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../support/app_host_test_assembly.dart';
 
 const String kToken = 'ctl-mine-remote-lookup-token';
 const String kHostDict = 'Fushi Smoke Dict';
@@ -30,6 +31,15 @@ class _HostLookup implements FushiRemoteLookupService {
   final List<String> terms = <String>[];
 
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -109,7 +119,7 @@ void main() {
   setUp(() async {
     dataDir = Directory.systemTemp.createTempSync('fushi_ctl_mine_remote_');
     hostLookup = _HostLookup();
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: dataDir.path,
       port: 0,
       token: kToken,
@@ -123,7 +133,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(kToken);
+    await repo.applyManualFushiClientToken(kToken);
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     // 远端查词总闸由各配对 host 的「用这台服务器查词典」派生（默认开），不再有全局开关。
@@ -168,7 +178,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(
           method: method,
           path: path,
@@ -215,7 +225,7 @@ void main() {
   });
 
   test('替对端查词的服务仍只查本机词典：不把请求再转给 host（防止互为 host 时互相转发）', () async {
-    final DictionarySearchResult? viaHostService = await app
+    final DictionarySearchResult? viaHostService = await app.syncHost
         .createRemoteLookupService()
         .searchDictionary(term: '漢字', wildcards: false, maximumTerms: 10);
     expect(viaHostService, isNull);

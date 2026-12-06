@@ -37,6 +37,8 @@ const fs = require('fs');
 const path = require('path');
 const { compileScript } = require('./reader_harness_support.js');
 const { spawnSync } = require('child_process');
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const mutation = process.argv[2] || null;
 assert.ok(!mutation || mutation.startsWith('--mutant='), 'unknown harness argument');
 
@@ -90,8 +92,8 @@ const mutations = {
     '/* clear while dragging */', '25_viewport_clear_and_bridge_order',
   ],
   skip_empty_notification: [
-    "window.flutter_inappwebview.callHandler('onSelectionCleared');",
-    "if (this.selection) window.flutter_inappwebview.callHandler('onSelectionCleared');", '25_viewport_clear_and_bridge_order',
+    "window.fushiBridge.emit('onSelectionCleared');",
+    "if (this.selection) window.fushiBridge.emit('onSelectionCleared');", '25_viewport_clear_and_bridge_order',
   ],
   hide_until_release: [
     '      this.showSelectionHandles();',
@@ -106,7 +108,7 @@ const mutations = {
     '    this.renderSelectionHighlight();\n  },', '29_handle_listener_live_coordinates_and_bridge',
   ],
   skip_drag_bridge: [
-    "      window.flutter_inappwebview.callHandler('onSelectionDragStarted');",
+    "      window.fushiBridge.emit('onSelectionDragStarted');",
     '      /* stale menu stays up */', '29_handle_listener_live_coordinates_and_bridge',
   ],
   late_end_without_session: [
@@ -164,18 +166,7 @@ function mutateSource(source) {
 
 // ---------------------------------------------------------------- production JS
 function selectionSource() {
-  const dartPath = path.resolve(
-    __dirname,
-    '../../lib/src/reader/reader_selection_scripts.dart',
-  );
-  const dart = fs.readFileSync(dartPath, 'utf8');
-  const marker = 'static String source() => r"""';
-  const start = dart.indexOf(marker);
-  assert.ok(start >= 0, 'reader_selection_scripts.dart source() raw string missing');
-  const bodyStart = start + marker.length;
-  const end = dart.indexOf('""";', bodyStart);
-  assert.ok(end > bodyStart, 'source() raw string terminator missing');
-  return mutateSource(dart.substring(bodyStart, end));
+  return mutateSource(engineFile('selection'));
 }
 
 function selectionObjectLiteral(source) {
@@ -636,6 +627,7 @@ function buildDocument(spec) {
       writingMode: spec.vertical ? 'vertical-rl' : 'horizontal-tb',
     }),
   };
+  installEventBridge(win);
 
   return {
     doc,
@@ -1216,12 +1208,8 @@ scenario('16_text_drag_under_grip_still_advances', () => {
 
 // Execute the actual generated gesture script, replacing only Dart numeric parameters.
 function gestureDriver(dom) {
-  const dart = fs.readFileSync(path.resolve(__dirname, '../../lib/src/reader/reader_selection_scripts.dart'), 'utf8');
-  const method = dart.indexOf('static String longPressDragGestureScript({');
-  const start = dart.indexOf("return '''", method) + "return '''".length;
-  const end = dart.indexOf("''';", start);
-  assert.ok(method >= 0 && start > method && end > start);
-  const script = dart.slice(start, end).replace('$delayMs', '400').replace('$slopSq', '100');
+  const script = '(function(K) {\n' + engineFile('long_press_drag')
+    + '\n})({ longPressDelayMs: 400, tapSlopPx: 10 });';
   const listeners = {};
   const timers = new Map();
   let id = 0;

@@ -4,7 +4,7 @@
 ///   srs_import_options_dialog.dart；记住上次的选择）→ 排进后台导入队列
 ///   （srs_import_task.dart；牌组列表顶上的任务条显示进度）→ 任务条「查看报告」看
 ///   导入报告（[srsImportReportLines] 把 `SrsImportReport` 的各项翻成人话）。媒体经
-///   [SrsMediaStore] 按内容哈希落盘。新格式包而排程内核不可用时报「需要排程内核」。
+///   [SrsMediaStore] 按内容哈希落盘。
 ///   选的是 .csv / .tsv / .txt 时走文本导入（对齐 Anki「导入 → 文本文件」）：原生内核解析出预览 →
 ///   srs_text_import_dialog.dart 选分隔符 / 笔记类型 / 牌组 / 列映射 / 已存在笔记的处理 → 同一个后台队列
 ///   （[runSrsTextImportFile]）。
@@ -39,9 +39,9 @@ import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart'
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -234,7 +234,7 @@ Future<SrsAnkiExport> buildSrsAnkiExport({
 Future<SrsMediaStore?> _readMedia(WidgetRef ref) async {
   try {
     return await ref.read(srsMediaStoreProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsImportEntry.media', e, stack);
     return null;
   }
@@ -262,7 +262,7 @@ Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
     await _openSrsTextImport(context, ref, store, path);
     return;
   }
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiImportOptions? options = await showSrsImportOptionsDialog(
     context: context,
     fileName: File(path).uri.pathSegments.last,
@@ -301,7 +301,7 @@ Future<void> _openSrsTextImport(
     preview = await parseSrsTextFile(path, limit: kSrsTextImportPreviewRows);
     noteTypes = await store.noteTypes();
     decks = await store.deckTree();
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsTextImport.parse', e, stack);
     FushiToast.show(
       msg: srsImportFailureMessage(e),
@@ -450,7 +450,6 @@ Future<void> srsKeepImportedDecksOnFsrsFromReport(
     FushiToast.show(msg: srsActionFailedText(e), severity: ToastSeverity.error);
     return;
   }
-  bumpSrsRevision(ref);
   FushiToast.show(msg: t.srs_import_kept_fsrs(n: n));
 }
 
@@ -504,7 +503,7 @@ Future<void> openSrsExport(
   final SrsMediaStore? media = await _readMedia(ref);
   final bool usesFsrs7 = await srsExportScopeUsesFsrs7(store, deckId: deckId);
   if (!context.mounted) return;
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiExportOptions? options = await showSrsExportOptionsDialog(
     context: context,
     initial: readSrsExportOptions(prefs),
@@ -515,9 +514,8 @@ Future<void> openSrsExport(
   await writeSrsExportOptions(prefs, options);
   try {
     final String fileName = srsExportFileName(deckName);
-    final Directory staging = await (await getTemporaryDirectory()).createTemp(
-      'fushi_srs_export_',
-    );
+    final Directory staging = await (await AppPaths.sessionTempDirectory())
+        .createTemp('fushi_srs_export_');
     final SrsAnkiExport export = await buildSrsAnkiExport(
       store: store,
       media: media,
@@ -602,7 +600,6 @@ Future<void> openSrsMinedHistoryImport(
           db: ref.read(appProvider).database,
           store: store,
         );
-    bumpSrsRevision(ref);
     FushiToast.show(
       msg: t.srs_history_import_done(
         n: result.imported,
@@ -610,6 +607,8 @@ Future<void> openSrsMinedHistoryImport(
       ),
       severity: ToastSeverity.success,
     );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, stack) {
     ErrorLogService.instance.log('openSrsMinedHistoryImport', e, stack);
     FushiToast.show(msg: srsActionFailedText(e), severity: ToastSeverity.error);

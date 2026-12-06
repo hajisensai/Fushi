@@ -36,11 +36,15 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 const bool _enabled = bool.fromEnvironment('FUSHI_SETTINGS_PERF_PROBE');
 
 class _ProbeAppModel extends AppModel {
-  _ProbeAppModel() : super(testPlatformServices());
+  _ProbeAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -52,6 +56,19 @@ class _ProbeAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ProbeAppModelPrefs
+            ? prefsRepo
+            : _ProbeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_ProbeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _ProbeAppModelPrefs extends PreferencesRepository {
+  _ProbeAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;
@@ -405,7 +422,6 @@ void main() {
         final Element home = tester.element(find.byType(SettingsHomePage));
         final SettingsContext ctx = SettingsContext(
           context: home,
-          appModel: model,
           ref: home as WidgetRef,
           readerSource: ReaderFushiSource.instance,
           refresh: () {},

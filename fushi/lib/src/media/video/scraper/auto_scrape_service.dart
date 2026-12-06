@@ -6,7 +6,7 @@
 /// 打开），逐个挂钩子既漏又重复。本服务只认**一条判据**——「库里有哪些本地视频还
 /// 可检查 sidecar」——由调用方在两个时机喂进来：
 /// * 视频页 initState（只补刮 `sourceId == null` 的兼容导入）
-/// * 视频库 uid 集合变化（`watchVideoBookUids` 的既有消费点）
+/// * 视频库 uid 集合变化（书库行读缓存 `VideoLibraryProjection` 的快照）
 ///
 /// 已登记来源的条目由 `VideoSourceScrapeCoordinator` 按来源设置处理；本调度器
 /// 只保留兼容导入的本地封面整理能力。
@@ -25,7 +25,7 @@ import 'package:fushi/src/media/video/scraper/member_cover_cleanup.dart'
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
 /// 自动刮削调度器。生命周期跟随视频页（initState 建 / dispose 销），无全局单例：
@@ -162,7 +162,7 @@ class VideoScrapeAutoService {
   /// 本地 `.strm` 流指针照常算本地：Kodi / Jellyfin 的 `.strm` 库常在同目录带
   /// 同名 NFO / 海报 sidecar，这里只找 sidecar、不读媒体本体。
   static bool _isLocal(VideoBookRow book) {
-    final String path = book.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(book.videoPath);
     return path.isNotEmpty && !isNetworkOnlyVideoPath(path);
   }
 

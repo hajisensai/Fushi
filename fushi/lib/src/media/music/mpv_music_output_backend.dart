@@ -65,6 +65,7 @@ import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_loudness_resolver.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart'
     show setMpvPropertiesInOrder;
 
@@ -451,6 +452,9 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   List<MusicPlayItem> _mpvItems = <MusicPlayItem>[];
 
   Timer? _advanceTimer;
+
+  /// mpv 报的播放态（`stream.playing`）。
+  @playIntentState
   bool _playing = false;
 
   /// 切换期前一首的时长（把下一首的负 `audio-pts` 折算成前一首位置用）。
@@ -768,7 +772,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   Future<bool> _open(
     MusicPlayItem current,
     MusicPlayItem? next, {
-    required bool play,
+    @playbackGate required bool play,
   }) async {
     final Media? reuse = _takeQueuedStream(current);
     final int gen = ++_openGen;

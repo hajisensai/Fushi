@@ -12,6 +12,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job.dart';
@@ -35,7 +36,7 @@ class HostInputWanted {
     if (name is! String || name.isEmpty) {
       throw const FormatException('match: name required');
     }
-    if (sha is! String || !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha)) {
+    if (sha is! String || !isSha256Hex(sha)) {
       throw const FormatException('match: sha256 must be 64 lowercase hex');
     }
     if (size is! int || size < 0) {

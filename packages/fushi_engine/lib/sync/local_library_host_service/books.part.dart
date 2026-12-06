@@ -1,8 +1,43 @@
 part of '../local_library_host_service.dart';
 
 /// 书籍域（B4 按域拆出）：清单（标签 / 主合集 / 改名 / 进度）、导出 / 导入 / 删除、阅读进度、封面路径。
-/// 方法逐字搬自 LocalLibraryHostService。
-mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
+/// 持有自己的装配期依赖（见构造器）。
+@hostAssembly
+final class LocalBookLibraryHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements BookLibraryHost, BookProgressBatchHost {
+  LocalBookLibraryHost({
+    required LibraryHostContext context,
+    required Future<String?> Function(File epubFile) importBookFromFile,
+    required LibraryOverrideTitleAdopter adoptOverrideTitle,
+    required HostSlot<LibraryBookDiskCleanup> bookDiskCleanup,
+    required HostSlot<OnlineMangaHostReader> onlineMangaReader,
+  }) : _importBookFromFile = importBookFromFile,
+       _adoptOverrideTitle = adoptOverrideTitle,
+       _bookDiskCleanup = bookDiskCleanup,
+       _onlineMangaReaderSlot = onlineMangaReader,
+       super(context);
+
+  /// 书籍导入回调。BUG-1503：返回落地后的真实 bookKey（重名加 `(2)` 后缀会改变派生键），
+  /// 供 [importBook] 把推送方随行的显示名挂到正确的书上。
+  final Future<String?> Function(File epubFile) _importBookFromFile;
+
+  /// 推送方随书带来的显示名 → host 本机 override（LWW）。app 注入
+  /// `ReaderFushiSource.adoptOverrideTitleIfNewer`（要写穿 MediaSource 内存缓存）；
+  /// 无头服务端注入只写 DB 的实现（`adoptOverrideTitleInDb`）。
+  final LibraryOverrideTitleAdopter _adoptOverrideTitle;
+
+  /// 书籍磁盘清理（槽位没接时只执行 DB 删除，跳过 AudiobookStorage / SrtBook 清理）。
+  /// 删行成功后才调；`srtUids` 是删行前取到的这本书名下全部字幕书行的 uid。
+  /// app 传 `ReaderFushiSource.cleanupBookFilesForHostDelete`。
+  final HostSlot<LibraryBookDiskCleanup> _bookDiskCleanup;
+  LibraryBookDiskCleanup? get _cleanupBookOnDisk =>
+      _bookDiskCleanup.valueOrNull;
+
+  /// 在线漫画按需取页（槽位没接 = 只供 host 已下载的章，清单里据此不标在线章）。
+  final HostSlot<OnlineMangaHostReader> _onlineMangaReaderSlot;
+  OnlineMangaHostReader? get _onlineMangaReader =>
+      _onlineMangaReaderSlot.valueOrNull;
   // ── 书籍 ─────────────────────────────────────────────────────────────────
 
   /// bookKey → 标签名列表 的一趟映射（TODO-1165，避免逐条 N+1 查询）。
@@ -55,7 +90,7 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     final Map<String, OverrideTitleEntry> overrideTitles =
         await _overrideTitleByBookKey();
     // 阅读进度内联（首页仪表盘「继续」的互联数据源）：percent 与本地首页同源同算
-    // （MediaItems.position/duration），最近阅读时刻取 reader_positions.updatedAt。
+    // （MediaItems.position/duration），最近阅读时刻取书的最近阅读时刻（getBookLastReadAt）。
     // 各一趟批查；旧 client 忽略这两个 additive 字段。
     final Map<String, ({int percent, int updatedAtMs})> progressByKey =
         await _bookProgressByKey();
@@ -77,107 +112,132 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     };
     // 上锁的书（含在上锁合集里的）标 locked：对端未解锁时不出占位卡 / 「继续」。
     final MediaLockSnapshot locks = await MediaLockSnapshot.load(_db);
-    return rows.map((EpubBookRow r) {
-      // EPUB 行的 coverPath 是 EPUB 内部相对 href，必须拼 extractDir 才是磁盘真
-      // 路径；直接 _existingFilePath(相对href) 恒 false → 远端书卡没封面（#4）。
-      final String? coverPath = resolveEpubCoverFilePath(
-        extractDir: r.extractDir,
-        coverPath: r.coverPath,
-      );
-      final BookFormat format = BookFormat.parseOrEpub(r.format);
-      return RemoteBookInfo(
-        title: r.title,
-        // BUG-1488：只在真改过名时非 null（toJson 亦只在与 title 不同时写键）。
-        displayTitle: overrideTitles[r.bookKey]?.title,
-        // BUG-1502：改名时刻随行，让 client 端做 LWW 而不是 insert-if-absent。
-        displayTitleAt: overrideTitles[r.bookKey]?.updatedAt ?? 0,
-        bookKey: r.bookKey,
-        // hasContent（EPUB 内容树可导出）按 format 门控（互联完整支持批次）：由
-        // EPUB 转化来的漫画行 extractDir 里仍留着 EPUB 解压树，旧判据会把它当可
-        // 下载 EPUB 打包——把整套页图 + manga.json 塞进 zip，client 落地成一本
-        // 夹带全部页图的「文字书」、漫画身份静默丢失（坏包）。漫画内容走
-        // hasMangaContent + 漫画包通道。
-        // 在线小说占位书（LNReader）不算可下载内容：对端收到的会是一本补不全的
-        // 书（见 isLnReaderOnlineBookMetadata）。
-        hasContent:
-            format == BookFormat.epub &&
-            !isLnReaderOnlineBookMetadata(r.sourceMetadata) &&
-            resolveExtractedEpubRoot(r.extractDir) != null,
-        format: format.dbValue,
-        hasMangaContent:
-            format == BookFormat.manga &&
-            hasExportableMangaContent(r.extractDir),
-        // 反馈 Jq1_ujHa4t：PDF 此前在这里没有任何内容位（hasContent 是 EPUB 判据、
-        // 恒 false），对端书架按内容位过滤 → host 上的 PDF 在对端整本隐形，同步还报
-        // 「无新增」。PDF 原件在盘上即可下载（包 = 原件，见 pdf_sync_package.dart）。
-        hasPdfContent: hasExportablePdfContent(r),
-        // BUG-2474：在线书架条目（Mihon / Aidoku）根目录只有占位 manga.json，
-        // hasMangaContent 恒 false，但它按章下载的页图就在 <extractDir>/chapters/
-        // 下——标 hasMangaChapters，对端以多章在线作品收下、逐章从这里拉。清单级
-        // 只做一次目录列举（廉价判据），逐章完整性在按章端点上把关。
-        // 本机运行时能按需取页的在线条目（[OnlineMangaHostReader]）章章可读，
-        // 一章没下也要出现在对端——iPhone 没有在线源宿主，互联是它读这些漫画的
-        // 唯一途径。
-        hasMangaChapters:
-            format == BookFormat.manga &&
-            ((r.extractDir.isNotEmpty && hasAnyChapterDirSync(r.extractDir)) ||
-                _servesOnlineMangaChapters(_onlineMangaReader, r)),
-        mangaReadingMode: r.mangaReadingMode,
-        mangaReaderOverrides: _readerOverrideMap(readerOverridesByUid[r.uid]),
-        mangaReaderOverrideUpdatedAt:
-            readerOverridesByUid[r.uid]?.updatedAt ?? 0,
-        mangaReaderOverrideDeleted:
-            readerOverridesByUid[r.uid]?.deleted ?? false,
-        hasEmbeddedCover: coverPath != null,
-        coverPath: coverPath,
-        hasAudiobook: audiobookKeys.contains(r.bookKey),
-        isSubtitleBookBody: subtitleBodyKeys.contains(r.bookKey),
-        tags: tagsByBookKey[r.bookKey] ?? const <String>[],
-        tagsAddedAt: tagAddedAtByKey[r.bookKey] ?? const <String, int>{},
-        tagTombstones: tagTombByKey[r.bookKey] ?? const <String, int>{},
-        // 合集成员键（v83）：epub 成员行 entryKey = 本机 epub_books.uid，书侧组键
-        // 用 r.uid（§2.3 任务5.1 的 wire 面貌仍是 bookKey，与本地键域无关）。
-        // epub|bookKey 兜底：sync 落地的透传行（书当时还没下载）在下一轮 apply
-        // 收敛前仍以对端 bookKey 为键，窗口期内按 bookKey 也查一把，归属不闪断。
-        // srt-backed 有声书兜底：该书以 srt|uid 入合集时，epub 两键都 miss，
-        // 回退查 srt|uid（BUG-812）。散卡（三键都无）= null。
-        collection:
-            membership[MediaKind.epub.compositeKey(r.uid)] ??
-            membership[MediaKind.epub.compositeKey(r.bookKey)] ??
-            (srtUidByBookKey[r.bookKey] != null
-                ? membership[MediaKind.srt.compositeKey(
-                    srtUidByBookKey[r.bookKey]!,
-                  )]
-                : null),
-        progressPercent: progressByKey[r.bookKey]?.percent ?? 0,
-        progressUpdatedAtMs: progressByKey[r.bookKey]?.updatedAtMs ?? 0,
-        // client 书架排序要与本地条目同一把尺子：不下发入库时刻，对端只能给远端
-        // 占位卡造负数假戳，「导入时间」/「最近阅读」两档下远端书恒沉底。
-        importedAt: r.importedAt,
-        // BUG-1119：EpubBooks 行都是可下载 EPUB，显式标 epub（srt-backed 有声书
-        // 的 EPUB 卡语义仍是 epub——与本地 _bookMediaKind 按 hoshi://book/ 身份判
-        // epub 一致，勿标成 srt 造成两端同书异 kind）。standalone SRT 书（身份
-        // hoshi://srtbook/<uid>，无 EpubBooks 行）今天不在本清单，进清单是独立
-        // follow-up。
-        kind: MediaKind.epub,
-        locked: locks.isBookLocked(r.bookKey),
-      );
-    }).toList();
+    // 逐书的文件探测（封面 / EPUB 根 / 漫画页表 / PDF 原件 / 章目录）整批在后台
+    // isolate 里做：app 当 host 时本 isolate 就是 UI isolate（host_background_io.dart）。
+    final List<HostBookProbe> probes = await probeHostBooks(
+      <HostBookProbeInput>[
+        for (final EpubBookRow r in rows) HostBookProbeInput.fromRow(r),
+      ],
+    );
+    return <RemoteBookInfo>[
+      for (int i = 0; i < rows.length; i++)
+        _bookInfo(
+          rows[i],
+          probes[i],
+          overrideTitles: overrideTitles,
+          readerOverridesByUid: readerOverridesByUid,
+          audiobookKeys: audiobookKeys,
+          subtitleBodyKeys: subtitleBodyKeys,
+          tagsByBookKey: tagsByBookKey,
+          tagAddedAtByKey: tagAddedAtByKey,
+          tagTombByKey: tagTombByKey,
+          membership: membership,
+          srtUidByBookKey: srtUidByBookKey,
+          progressByKey: progressByKey,
+          locks: locks,
+        ),
+    ];
   }
 
-  Map<String, Object?> _readerOverrideMap(MangaReaderOverrideRow? row) {
-    if (row == null || row.deleted || row.overridesJson.isEmpty) {
-      return const <String, Object?>{};
-    }
+  /// [listBooks] 的一行：DB 批查结果 + 这本书的文件探测结果 [probe] → 清单条目。
+  RemoteBookInfo _bookInfo(
+    EpubBookRow r,
+    HostBookProbe probe, {
+    required Map<String, OverrideTitleEntry> overrideTitles,
+    required Map<String, MangaReaderOverrideRow> readerOverridesByUid,
+    required Set<String> audiobookKeys,
+    required Set<String> subtitleBodyKeys,
+    required Map<String, List<String>> tagsByBookKey,
+    required Map<String, Map<String, int>> tagAddedAtByKey,
+    required Map<String, Map<String, int>> tagTombByKey,
+    required Map<String, RemoteCollectionMembership> membership,
+    required Map<String, String> srtUidByBookKey,
+    required Map<String, ({int percent, int updatedAtMs})> progressByKey,
+    required MediaLockSnapshot locks,
+  }) {
+    final String? coverPath = probe.coverPath;
+    final BookFormat format = BookFormat.parseOrEpub(r.format);
+    return RemoteBookInfo(
+      title: r.title,
+      // BUG-1488：只在真改过名时非 null（toJson 亦只在与 title 不同时写键）。
+      displayTitle: overrideTitles[r.bookKey]?.title,
+      // BUG-1502：改名时刻随行，让 client 端做 LWW 而不是 insert-if-absent。
+      displayTitleAt: overrideTitles[r.bookKey]?.updatedAt ?? 0,
+      bookKey: r.bookKey,
+      // hasContent（EPUB 内容树可导出）按 format 门控（互联完整支持批次）：由
+      // EPUB 转化来的漫画行 extractDir 里仍留着 EPUB 解压树，旧判据会把它当可
+      // 下载 EPUB 打包——把整套页图 + manga.json 塞进 zip，client 落地成一本
+      // 夹带全部页图的「文字书」、漫画身份静默丢失（坏包）。漫画内容走
+      // hasMangaContent + 漫画包通道。
+      // 在线小说占位书（LNReader）不算可下载内容：对端收到的会是一本补不全的
+      // 书（见 isLnReaderOnlineBookMetadata）。
+      hasContent: probe.hasContent,
+      format: format.dbValue,
+      hasMangaContent: probe.hasMangaContent,
+      // 反馈 Jq1_ujHa4t：PDF 此前在这里没有任何内容位（hasContent 是 EPUB 判据、
+      // 恒 false），对端书架按内容位过滤 → host 上的 PDF 在对端整本隐形，同步还报
+      // 「无新增」。PDF 原件在盘上即可下载（包 = 原件，见 pdf_sync_package.dart）。
+      hasPdfContent: probe.hasPdfContent,
+      // BUG-2474：在线书架条目（Mihon / Aidoku）根目录只有占位 manga.json，
+      // hasMangaContent 恒 false，但它按章下载的页图就在 <extractDir>/chapters/
+      // 下——标 hasMangaChapters，对端以多章在线作品收下、逐章从这里拉。清单级
+      // 只做一次目录列举（廉价判据），逐章完整性在按章端点上把关。
+      // 本机运行时能按需取页的在线条目（[OnlineMangaHostReader]）章章可读，
+      // 一章没下也要出现在对端——iPhone 没有在线源宿主，互联是它读这些漫画的
+      // 唯一途径。
+      hasMangaChapters:
+          format == BookFormat.manga &&
+          (probe.hasMangaChapterDirs ||
+              _servesOnlineMangaChapters(_onlineMangaReader, r)),
+      mangaReadingMode: r.mangaReadingMode,
+      mangaReaderOverridesJson: _readerOverridesJson(
+        readerOverridesByUid[r.uid],
+      ),
+      mangaReaderOverrideUpdatedAt: readerOverridesByUid[r.uid]?.updatedAt ?? 0,
+      mangaReaderOverrideDeleted: readerOverridesByUid[r.uid]?.deleted ?? false,
+      hasEmbeddedCover: coverPath != null,
+      coverPath: coverPath,
+      hasAudiobook: audiobookKeys.contains(r.bookKey),
+      isSubtitleBookBody: subtitleBodyKeys.contains(r.bookKey),
+      tags: tagsByBookKey[r.bookKey] ?? const <String>[],
+      tagsAddedAt: tagAddedAtByKey[r.bookKey] ?? const <String, int>{},
+      tagTombstones: tagTombByKey[r.bookKey] ?? const <String, int>{},
+      // 合集成员键（v83）：epub 成员行 entryKey = 本机 epub_books.uid，书侧组键
+      // 用 r.uid（§2.3 任务5.1 的 wire 面貌仍是 bookKey，与本地键域无关）。
+      // epub|bookKey 兜底：sync 落地的透传行（书当时还没下载）在下一轮 apply
+      // 收敛前仍以对端 bookKey 为键，窗口期内按 bookKey 也查一把，归属不闪断。
+      // srt-backed 有声书兜底：该书以 srt|uid 入合集时，epub 两键都 miss，
+      // 回退查 srt|uid（BUG-812）。散卡（三键都无）= null。
+      collection:
+          membership[MediaKind.epub.compositeKey(r.uid)] ??
+          membership[MediaKind.epub.compositeKey(r.bookKey)] ??
+          (srtUidByBookKey[r.bookKey] != null
+              ? membership[MediaKind.srt.compositeKey(
+                  srtUidByBookKey[r.bookKey]!,
+                )]
+              : null),
+      progressPercent: progressByKey[r.bookKey]?.percent ?? 0,
+      progressUpdatedAtMs: progressByKey[r.bookKey]?.updatedAtMs ?? 0,
+      // client 书架排序要与本地条目同一把尺子：不下发入库时刻，对端只能给远端
+      // 占位卡造负数假戳，「导入时间」/「最近阅读」两档下远端书恒沉底。
+      importedAt: r.importedAt,
+      // BUG-1119：EpubBooks 行都是可下载 EPUB，显式标 epub（srt-backed 有声书
+      // 的 EPUB 卡语义仍是 epub——与本地 _bookMediaKind 按 hoshi://book/ 身份判
+      // epub 一致，勿标成 srt 造成两端同书异 kind）。standalone SRT 书（身份
+      // hoshi://srtbook/<uid>，无 EpubBooks 行）今天不在本清单，进清单是独立
+      // follow-up。
+      kind: MediaKind.epub,
+      locked: locks.isBookLocked(r.bookKey),
+    );
+  }
+
+  /// 库行覆写文本 → 书目下发的规范化 JSON 对象文本（墓碑 / 空 / 坏文本 = `'{}'`）。
+  String _readerOverridesJson(MangaReaderOverrideRow? row) {
+    if (row == null || row.deleted || row.overridesJson.isEmpty) return '{}';
     try {
-      final Object? decoded = jsonDecode(row.overridesJson);
-      if (decoded is! Map) return const <String, Object?>{};
-      return <String, Object?>{
-        for (final MapEntry<Object?, Object?> e in decoded.entries)
-          e.key.toString(): e.value,
-      };
-    } catch (_) {
-      return const <String, Object?>{};
+      return canonicalMangaReaderOverridesJson(jsonDecode(row.overridesJson));
+    } on FormatException {
+      return '{}';
     }
   }
 
@@ -204,19 +264,20 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
   /// 批查全库书籍阅读进度「bookKey → (percent 0..100, 最近阅读毫秒戳)」。
   ///
   /// percent 与本地首页仪表盘「继续」完全同算：`MediaItems.position/duration`
-  /// （书的 MediaItem.mediaIdentifier = `hoshi://book/<bookKey>`）；时刻取
-  /// `reader_positions.updatedAt`。两趟全表读，无逐书查询。
+  /// （书的 MediaItem.mediaIdentifier = `hoshi://book/<bookKey>`）；时刻取书的最近阅读
+  /// 时刻（[FushiDatabase.getBookLastReadAt]，漫画的进度只在章状态上）。全表读，无逐书查询。
   Future<Map<String, ({int percent, int updatedAtMs})>>
   _bookProgressByKey() async {
-    // v82：reader_positions 键 = 书 uid，wire/mediaId 面貌仍是 bookKey——
+    // v82：进度键 = 书 uid，wire/mediaId 面貌仍是 bookKey——
     // 经 epub_books 反查（uid → bookKey）后出 wire。
     final Map<String, String> bookKeyByUid = <String, String>{
       for (final EpubBookRow b in await _db.getAllEpubBooks())
         if (b.uid.isNotEmpty) b.uid: b.bookKey,
     };
     final Map<String, int> updatedAtByKey = <String, int>{
-      for (final ReaderPositionRow r in await _db.getAllReaderPositions())
-        if (bookKeyByUid[r.bookUid] case final String key) key: r.updatedAt,
+      for (final MapEntry<String, int> e
+          in (await _db.getBookLastReadAt()).entries)
+        if (bookKeyByUid[e.key] case final String key) key: e.value,
     };
     final Map<String, ({int percent, int updatedAtMs})> out =
         <String, ({int percent, int updatedAtMs})>{};
@@ -250,12 +311,14 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     // 与 EPUB 包同端点、导入侧内容嗅探分流。扩展名仍 .epub（端点/tmp 命名契约
     // 不变，内容即真相）。
     if (format == BookFormat.manga) {
-      final Directory tmpDir = await Directory.systemTemp.createTemp(
-        'fushi_book_export',
-      );
+      final Directory tmpDir = await createScratchTemp('fushi_book_export');
       final File out = File(p.join(tmpDir.path, '${row.bookKey}.epub'));
-      final bool ok = await repackageMangaBook(row.extractDir, out.path);
+      final bool ok = await repackageMangaBook(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        out.path,
+      );
       if (!ok) {
+        await _deleteTempDir(tmpDir);
         throw StateError('manga book has no exportable content: $title');
       }
       return out;
@@ -265,41 +328,40 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     // 返回的文件，不能把书目录里的原件直接交出去。扩展名用 `.pdf`，端点按扩展名给
     // Content-Type；接收方按内容嗅探分流，不看扩展名。
     if (format == BookFormat.pdf) {
-      if (!hasExportablePdfContent(row)) {
+      if (!await hasExportablePdfContentAsync(row)) {
         throw StateError('pdf book has no file on disk: $title');
       }
-      final Directory tmpDir = await Directory.systemTemp.createTemp(
-        'fushi_book_export',
-      );
+      final Directory tmpDir = await createScratchTemp('fushi_book_export');
       final File out = File(p.join(tmpDir.path, '${row.bookKey}.pdf'));
       await File(pdfBookFilePath(row)).copy(out.path);
       return out;
     }
     if (format != BookFormat.epub ||
-        isLnReaderOnlineBookMetadata(row.sourceMetadata) ||
-        resolveExtractedEpubRoot(row.extractDir) == null) {
-      // EPUB 树缺失：与旧行为一致抛 StateError → 404。
+        isLnReaderOnlineBookMetadata(row.sourceMetadata)) {
+      // 不是 EPUB / 在线小说占位书：与旧行为一致抛 StateError → 404。
       throw StateError('book has no exportable EPUB root: $title');
     }
 
-    final Directory tmpDir = await Directory.systemTemp.createTemp(
-      'fushi_book_export',
-    );
+    final Directory tmpDir = await createScratchTemp('fushi_book_export');
     // 文件名用 title 但扩展名用 .epub，保证重导入时 fileName 是合法 epub 名。
     final String safeBasename = '${row.bookKey}.epub';
     final File out = File(p.join(tmpDir.path, safeBasename));
-    final bool ok = await repackageExtractedEpub(row.extractDir, out.path);
+    // EPUB 根目录的判定与打包在同一个后台 isolate 里（repackageExtractedEpub）：
+    // 找不到根 = 没有可导出的 EPUB 树，与旧行为一致抛 StateError → 404。
+    final bool ok = await repackageExtractedEpub(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+      out.path,
+    );
     if (!ok) {
-      throw StateError('repackage produced no output for book: $title');
+      await _deleteTempDir(tmpDir);
+      throw StateError('book has no exportable EPUB root: $title');
     }
     return out;
   }
 
   /// 把 [epubFile] 导入 host 书库。
   ///
-  /// 生产使用时需在构造器传入 [importBookFromFile] 回调
-  /// （例如 `(f) => EpubImporter.importFromPath(db: db, filePath: f.path, fileName: p.basename(f.path))`）。
-  /// 回调为 null 时抛 [UnsupportedError]。
+  /// PDF 原件不走这里：服务器按内容嗅探后交给 `pdfBooks` 模块（[LocalPdfBookImportHost]）。
   ///
   /// BUG-1503：回调返回**落地后的真实 bookKey**（`EpubImporter.importFromPath` 的
   /// 返回值），显示名才有地方挂——它不能由 [displayTitle] 或 URL 里的 title 推，
@@ -310,37 +372,7 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     String? displayTitle,
     int displayTitleAt = 0,
   }) async {
-    // 反馈 Jq1_ujHa4t：PDF 原件与 EPUB / 漫画包同端点推来，按内容嗅探分流（tmp 文件
-    // 名恒 `<URL 书名>.epub`，扩展名不可信）。标题 = URL 书名（去扩展名），host 端
-    // bookKey 由它派生，与 EPUB / 漫画包同口径。
-    if (await isPdfFile(epubFile)) {
-      final Future<String?> Function(File, String)? pdfImporter =
-          _importPdfBookFromFile;
-      if (pdfImporter == null) {
-        // 本 host 没有 PDF 引擎（无头服务端），能力位也没宣称——新 client 不会推；
-        // 旧 client 不推 PDF。走到这里只能是协议外的调用，如实拒绝。
-        throw UnsupportedError('this host cannot import PDF books');
-      }
-      String? pdfBookKey;
-      await _runExclusive(() async {
-        pdfBookKey = await pdfImporter(
-          epubFile,
-          p.basenameWithoutExtension(epubFile.path),
-        );
-      });
-      await _adoptPushedDisplayTitle(
-        bookKey: pdfBookKey,
-        displayTitle: displayTitle,
-        displayTitleAt: displayTitleAt,
-      );
-      return;
-    }
-    final Future<String?> Function(File)? importer = _importBookFromFile;
-    if (importer == null) {
-      throw UnsupportedError(
-        'importBook requires importBookFromFile callback to be provided',
-      );
-    }
+    final Future<String?> Function(File) importer = _importBookFromFile;
     String? bookKey;
     await _runExclusive(() async {
       bookKey = await importer(epubFile);
@@ -373,27 +405,10 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
         displayTitle.isEmpty) {
       return;
     }
-    // 未注入宿主回调时退到引擎的只写 DB 实现（LWW 判据同 app）：无头服务端与
-    // 内存 DB 测试都走这条；app 注入的版本多做一步写穿 MediaSource 内存缓存。
-    final Future<bool> Function({
-      required String bookKey,
-      required String title,
-      required int updatedAt,
-    })
-    adopt =
-        _adoptOverrideTitle ??
-        ({
-          required String bookKey,
-          required String title,
-          required int updatedAt,
-        }) => adoptOverrideTitleInDb(
-          _db,
-          bookKey: bookKey,
-          title: title,
-          updatedAt: updatedAt,
-        );
+    // 无头服务端注入引擎的只写 DB 实现（LWW 判据同 app）；app 注入的版本多做一步写穿
+    // MediaSource 内存缓存。
     try {
-      await adopt(
+      await _adoptOverrideTitle(
         bookKey: bookKey,
         title: displayTitle,
         updatedAt: displayTitleAt,
@@ -418,12 +433,9 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
       final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
       if (row == null) return; // 幂等：不存在则静默跳过
 
-      // 配对字幕书的 uid 住在即将被级联删掉的 srt_books 行上：删行前先取，DB 行外
-      // 的清理（[_cleanupBookOnDisk]）放到删行**成功之后**——先删有声书持久目录 /
-      // override 封面、再删行失败，书留着而它的有声书副本已经没了。
-      final String? pairedSrtUid = (await _db.getSrtBookByBookKey(
-        row.bookKey,
-      ))?.uid;
+      // DB 行外的清理（[_cleanupBookOnDisk]：override 书名与封面）放到删行**成功之后**——
+      // 先清再删行失败，书留着而它的封面已经没了。解压目录、有声书 / 配对字幕书持久目录
+      // 是这些行的受管文件，删行触发器释放引用、由回收器删（BUG-5825）。
 
       // DB 事务：删除 EpubBooks 行及其所有关联行（readerPositions / bookmarks /
       // srtBooks / audioCues / audiobooks）。见 HBK-AUDIT-041。
@@ -432,7 +444,7 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
         row.bookKey,
         tombstone: true,
       );
-      if (deleted > 0) await _cleanupBookOnDisk?.call(row, pairedSrtUid);
+      if (deleted > 0) await _cleanupBookOnDisk?.call(row);
       // BUG-2945：再记同步删除墓碑。上面的 tombstone 只防旧备份复活，其它设备
       // 拉 /api/tombstones 读的是 sync_deletion_tombstones——host 不写，「从所有
       // 设备删除」就只删掉了发起端与 host 两份。
@@ -444,36 +456,44 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
         );
       }
 
-      // extractDir 磁盘目录：DB 删除后再清理（与 reader_fushi_source 同顺序）。
-      if (row.extractDir.isNotEmpty) {
-        final Directory dir = Directory(row.extractDir);
-        if (await dir.exists()) await dir.delete(recursive: true);
-      }
+      // 解压目录是这一行的受管文件：删行触发器已释放引用，由唯一回收器
+      // `ManagedFileKeeper` 删（BUG-5825），这里不碰磁盘。
     });
   }
 
-  /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。直读 host 自己的
-  /// `reader_positions` 表（与 host 本地阅读该书时同一真相源）；无记录返回
-  /// [RemoteBookProgress.empty]。
+  /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。直读 host 自己的书级进度
+  /// （[FushiDatabase.getBookPosition]，与 host 本地阅读该书时同一真相源；单卷漫画是它那
+  /// 一章状态的投影，设计 §3.9）；无记录 / 章节式漫画返回 [RemoteBookProgress.empty]。
   @override
   Future<RemoteBookProgress> getBookProgress(String bookKey) async {
     // v82：wire 键 bookKey → 本地子表键 uid 换算；书不在库视同无记录。
     final EpubBookRow? book = await _db.getEpubBook(bookKey);
     if (book == null || book.uid.isEmpty) return RemoteBookProgress.empty;
-    final ReaderPositionRow? row = await _db.getReaderPosition(book.uid);
-    if (row == null) return RemoteBookProgress.empty;
-    return RemoteBookProgress(
-      sectionIndex: row.sectionIndex,
-      normCharOffset: row.normCharOffset,
-      charOffset: row.charOffset,
-      updatedAtMs: row.updatedAt,
-    );
+    return _remoteProgressOf(await _db.getBookPosition(book.uid));
   }
+
+  static RemoteBookProgress _remoteProgressOf(BookPosition? p) => p == null
+      ? RemoteBookProgress.empty
+      : RemoteBookProgress(
+          sectionIndex: p.sectionIndex,
+          normCharOffset: p.normCharOffset,
+          charOffset: p.charOffset,
+          updatedAtMs: p.updatedAt,
+        );
+
+  /// 进度仓的落库位置 → wire 面貌（无精确锚为 -1，与 [getBookProgress] 读行同口径）。
+  static RemoteBookProgress _remoteBookProgressOf(ReaderPosition p) =>
+      RemoteBookProgress(
+        sectionIndex: p.sectionIndex,
+        normCharOffset: p.normCharOffset,
+        charOffset: p.charOffset ?? -1,
+        updatedAtMs: p.updatedAt,
+      );
 
   /// 全库书籍进度一次读齐（[BookProgressBatchHost]，反馈 kM-Gb_Xnu-）。
   ///
   /// 与 [getBookProgress] 同口径：wire 键 bookKey 经 epub_books 换算成本地 uid，
-  /// 书不在库 / uid 为空 / 无 `reader_positions` 行的书不进结果。两趟全表读，无逐书查询。
+  /// 书不在库 / uid 为空 / 无书级进度的书不进结果。全表读，无逐书查询。
   @override
   Future<Map<String, RemoteBookProgress>> getAllBookProgress() async {
     final Map<String, String> bookKeyByUid = <String, String>{
@@ -481,19 +501,13 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
         if (b.uid.isNotEmpty) b.uid: b.bookKey,
     };
     return <String, RemoteBookProgress>{
-      for (final ReaderPositionRow r in await _db.getAllReaderPositions())
-        if (bookKeyByUid[r.bookUid] case final String key)
-          key: RemoteBookProgress(
-            sectionIndex: r.sectionIndex,
-            normCharOffset: r.normCharOffset,
-            charOffset: r.charOffset,
-            updatedAtMs: r.updatedAt,
-          ),
+      for (final BookPosition p in (await _db.getAllBookPositions()).values)
+        if (bookKeyByUid[p.bookUid] case final String key)
+          key: _remoteProgressOf(p),
     };
   }
 
-  /// 把 client 上报的书 [bookKey] 进度写入 host 自己的 `reader_positions`
-  /// （TODO-767）。旧口径（无前置条件、丢弃回执），等价于
+  /// 把 client 上报的书 [bookKey] 进度写入 host 自己的书级进度（TODO-767）。旧口径（无前置条件、丢弃回执），等价于
   /// [putBookProgressChecked]`(expected: null)`。
   @override
   Future<void> putBookProgress(
@@ -504,8 +518,7 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
   }
 
   /// 带回执与可选前置条件的书进度写入（BUG-4431，[LivePositionWriteHost]）。判定口径
-  /// 只在 [resolveLiveBookProgressWrite] 一处。
-  @override
+  /// 只在 [resolveRegisterWrite] 一处。
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {
@@ -514,11 +527,13 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     // host 书库不存在该 bookKey → missing，不写孤儿 `reader_positions` 行。
     // （reader_positions 无外键也无 GC，任意 client 上报任意 bookKey 都会落库；
     // 之后 host 若导入同名 sanitize bookKey 的书，恢复时会取到来自别处设备、host
-    // 从没读过的陈旧位置 = 进度污染。与视频 `updateVideoBookPosition`「UPDATE
-    // 不存在即 no-op」语义对齐。syncContent 开时 client 独有书已先经
+    // 从没读过的陈旧位置 = 进度污染。syncContent 开时 client 独有书已先经
     // `_syncBooksContentLive` importBook 推成 host 书，故正常同步不被此闸门误挡。）
     final EpubBookRow? hostBook = await _db.getEpubBook(bookKey);
-    if (hostBook == null || hostBook.uid.isEmpty) {
+    // 章节式漫画没有书级进度（设计 §3.9）：与「不在库」同一个回执，不落任何一行。
+    if (hostBook == null ||
+        hostBook.uid.isEmpty ||
+        !hostBook.progressShape.hasBookLevel) {
       return const LiveBookProgressWriteOutcome(
         result: LiveWriteResult.missing,
         current: RemoteBookProgress.empty,
@@ -530,7 +545,8 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     // 锁内，两个对端并发上报不会互相用旧值盖掉对方。
     //
     // 锁只串住对端之间；本机出站同步（云导入 / 互联 client 落地）与本机阅读器不拿
-    // 这把锁，前者改用 `upsertReaderPositionIfUnchanged` 在事务里比较后写入
+    // 这把锁，前者经书级进度仓（`ReaderProgressStore` 的 `DecidedAgainst`）在事务里比较后
+    // 写入
     // （BUG-3537）。这里的读-比较-写也放进同一个 DB 事务，两边才互不插队：否则
     // 出站落地正好写在本端「读 current」与「写 winner」之间时，会被这里按旧的
     // current 算出的 winner 盖掉。前置条件也在同一事务里比较，才是原子的。
@@ -541,28 +557,56 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
         // 未来时间戳防护在判定函数里：上报戳截到 host 当前时刻 + 余量，已存的
         // 超限毒戳按 0 比较。
         final ({LiveWriteResult result, RemoteBookProgress next}) decision =
-            resolveLiveBookProgressWrite(
+            resolveRegisterWrite(
+              kBookProgressRegister,
               current: current,
               incoming: progress,
               expected: expected,
               nowMs: DateTime.now().millisecondsSinceEpoch,
             );
-        if (decision.result == LiveWriteResult.applied) {
-          final RemoteBookProgress next = decision.next;
-          await _db.upsertReaderPosition(
-            ReaderPositionsCompanion(
-              bookUid: Value(hostBook.uid),
-              sectionIndex: Value(next.sectionIndex),
-              normCharOffset: Value(next.normCharOffset),
-              charOffset: Value(next.charOffset),
-              updatedAt: Value(next.updatedAtMs),
-            ),
+        if (decision.result != LiveWriteResult.applied) {
+          outcome = LiveBookProgressWriteOutcome(
+            result: decision.result,
+            current: decision.next,
           );
+          return;
         }
-        outcome = LiveBookProgressWriteOutcome(
-          result: decision.result,
-          current: decision.next,
-        );
+        final RemoteBookProgress next = decision.next;
+        // 裁决（寄存器语义）对着同一事务里刚读到的 current 做出，落地经书级进度仓的比较后
+        // 写入（文字书一行、单卷漫画那一章的章状态由数据层按形态分派），写入与广播走同一个
+        // 写口。回给对端的是进度仓的结论：写进去了就回落库后的那一行；被挡下（本端在判定后
+        // 变了）就回前置条件不符与现行行，绝不在没落库时告诉对端「已落地」。
+        final ReaderProgressOutcome landed = await ReaderProgressStore(_db)
+            .commit(
+              AdoptedProgressWrite(
+                bookUid: hostBook.uid,
+                sectionIndex: next.sectionIndex,
+                normCharOffset: next.normCharOffset,
+                charAnchor: next.charOffset >= 0
+                    ? ReaderCharAnchor.exact(next.charOffset)
+                    : ReaderCharAnchor.none,
+                sourceStamp: next.updatedAtMs,
+                guard: DecidedAgainst(current.updatedAtMs),
+              ),
+            );
+        outcome = switch (landed) {
+          ReaderProgressWritten(:final ReaderPosition position) =>
+            LiveBookProgressWriteOutcome(
+              result: LiveWriteResult.applied,
+              current: _remoteBookProgressOf(position),
+            ),
+          ReaderProgressKept(current: final ReaderPosition? now) =>
+            LiveBookProgressWriteOutcome(
+              result: LiveWriteResult.preconditionFailed,
+              current: now == null
+                  ? RemoteBookProgress.empty
+                  : _remoteBookProgressOf(now),
+            ),
+          // 只有会话写入会判「已在位」，外来写入不会。
+          ReaderProgressAligned() => throw StateError(
+            'adopted progress write reported aligned',
+          ),
+        };
       }),
     );
     return outcome;
@@ -577,10 +621,19 @@ mixin _LocalLibraryHostBooks on _LocalLibraryHostBase, _LocalLibraryHostShared {
     EpubBookRow? row = await _db.getEpubBook(id);
     row ??= _findBookByTitleOrKey(await _db.getAllEpubBooks(), id);
     if (row == null) return null;
-    return resolveEpubCoverFilePath(
-      extractDir: row.extractDir,
+    return resolveEpubCoverFilePathAsync(
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       coverPath: row.coverPath,
     );
+  }
+
+  /// 导出失败时清掉刚建的临时目录（best-effort）。
+  Future<void> _deleteTempDir(Directory dir) async {
+    try {
+      await dir.delete(recursive: true);
+    } on FileSystemException {
+      // 随系统临时目录策略清理。
+    }
   }
 }
 

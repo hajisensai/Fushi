@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -490,7 +491,7 @@ void main() {
           final ReaderFushiSource source = ReaderFushiSource.instance;
           final String originalMode = source.readerFuriganaMode;
           final String originalWritingMode = source.readerWritingMode;
-          final String originalViewMode = source.readerViewMode;
+          final ReaderViewMode originalViewMode = source.readerViewMode;
           final double originalLineHeight = source.readerLineHeight;
           final double originalFontSize = source.readerFontSize;
           debugPrint(
@@ -502,7 +503,7 @@ void main() {
 
           _RunJs? runJs;
           try {
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await source.setReaderFuriganaMode('off');
             await source.setReaderLineHeight(1.65);
             await _pumpForPref(tester);

@@ -3,12 +3,15 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/sync/backup_service.dart'
-    show backupContentRegistryPrefKeys;
+    show backupContentPrefKeyDefs;
 import 'package:fushi/src/sync/settings_sync.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
 import 'fake_asset_store.dart';
@@ -51,7 +54,6 @@ void main() {
       // 本机路径
       'download_save_root': 'local path',
       'video_screenshot_directory': 'local path',
-      'app_icon_custom_path': 'local path',
       'data_root': 'local data directory',
       // 窗口 / 平台专属
       'desktop_main_window_width': 'window geometry',
@@ -66,7 +68,6 @@ void main() {
       'src:reader_fushi:font_catalog': 'font files on this device',
       'favorite_sentences': 'content',
       // 按条目的内容状态
-      'audiobook_pos_book1': 'reading progress',
       'src:reader_fushi:override_title://fushi://book/abc': 'book rename',
     };
     for (final MapEntry<String, String> e in nonPortable.entries) {
@@ -81,8 +82,45 @@ void main() {
     }
 
     test('内容注册表整份清单都被排除', () {
-      for (final String k in backupContentRegistryPrefKeys) {
+      expect(backupContentPrefKeyDefs, isNotEmpty);
+      for (final PrefKeyDef def in backupContentPrefKeyDefs) {
+        final String k = (def as PrefKey<Object?>).name;
         expect(PortableSettingsPolicy.isPortable(k), isFalse, reason: k);
+        expect(
+          PortableSettingsPolicy.exclusionReason(k),
+          'content registry with its own sync channel',
+        );
+      }
+    });
+
+    test('判定只读登记表的 syncable：声明、键族、形状兜底合并成同一个结论', () {
+      final PrefKeySelection unsyncable = kFushiPrefRegistry.select(
+        PrefTrait.unsyncable,
+      );
+      // 形状兜底是登记表的一条规则，不是本通道另叠的名单。
+      expect(unsyncable.shapes, contains(kNonPortableSettingShapeRule));
+      final List<String> samples = <String>[
+        ...kFushiPrefRegistry.keys.map((PrefKey<Object?> k) => k.name),
+        for (final PrefKeyFamily<Object?> f in kFushiPrefRegistry.families)
+          '${f.prefix}x${f.marker}y${f.suffix}',
+        'theme_follow_app_icon',
+        'some_window_size',
+        'sync_brand_new_flag',
+        'nobody_registered_me',
+      ];
+      for (final String key in samples) {
+        final bool syncable = kFushiPrefRegistry.policyOf(key).syncable;
+        expect(PortableSettingsPolicy.isPortable(key), syncable, reason: key);
+        expect(
+          PortableSettingsPolicy.exclusionReason(key) == null,
+          syncable,
+          reason: key,
+        );
+        expect(unsyncable.contains(key), !syncable, reason: key);
+      }
+      // 登记成「不同步」的固定键一个都不可移植（旧实现只认 Profile 排除 + 内容固定键）。
+      for (final String key in unsyncable.keys) {
+        expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
       }
     });
 
@@ -141,6 +179,7 @@ void main() {
           'reader_settings_panel_side': const PortableSettingValue('s:b', 300),
           'theme_tint_app_logo': const PortableSettingValue('s:v', 0),
         },
+        nowMs: 1000000,
       );
       expect(adopt.keys.toSet(), <String>{
         'custom_themes',
@@ -152,6 +191,7 @@ void main() {
       final Map<String, PortableSettingValue> adopt = settingsToAdopt(
         local: <String, PortableSettingValue>{'custom_themes': newer},
         remote: <String, PortableSettingValue>{'custom_themes': old},
+        nowMs: 1000000,
       );
       expect(adopt, isEmpty);
     });
@@ -166,11 +206,17 @@ void main() {
         entries: <String, PortableSettingValue>{'custom_themes': newer},
       );
       expect(
-        foldSettingsSnapshots(<SettingsSnapshot>[a, b])['custom_themes'],
+        foldSettingsSnapshots(<SettingsSnapshot>[
+          a,
+          b,
+        ], nowMs: 1000000)['custom_themes'],
         newer,
       );
       expect(
-        foldSettingsSnapshots(<SettingsSnapshot>[b, a])['custom_themes'],
+        foldSettingsSnapshots(<SettingsSnapshot>[
+          b,
+          a,
+        ], nowMs: 1000000)['custom_themes'],
         newer,
       );
     });
@@ -239,13 +285,7 @@ void main() {
       audioDatabaseRoot: work,
       tempDir: work,
       deviceId: id,
-      syncStats: false,
-      syncSettings: true,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.settings},
     );
 
     setUp(() async {
@@ -271,13 +311,19 @@ void main() {
       // B 先开同步（云上还没有任何对端快照）→ 发出自己的默认值。
       await SyncRepository(dbB).setSettingsSyncEnabled(true);
       final SyncRunReport rb = SyncRunReport();
-      await orch(dbB, 'devB').syncPortableSettingsForTest(rb);
+      await orch(
+        dbB,
+        'devB',
+      ).runKinds(rb, const <SyncKindId>{SyncKindId.settings});
       expect(rb.errors, isEmpty);
 
       // A 随后开同步：自定义值必须保留。
       await SyncRepository(dbA).setSettingsSyncEnabled(true);
       final SyncRunReport ra = SyncRunReport();
-      await orch(dbA, 'devA').syncPortableSettingsForTest(ra);
+      await orch(
+        dbA,
+        'devA',
+      ).runKinds(ra, const <SyncKindId>{SyncKindId.settings});
       expect(ra.errors, isEmpty);
       expect(ra.settingsImported, 0);
       expect(
@@ -287,14 +333,20 @@ void main() {
       );
 
       // B 下一轮收敛到 A 的自定义值。
-      await orch(dbB, 'devB').syncPortableSettingsForTest(SyncRunReport());
+      await orch(
+        dbB,
+        'devB',
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.settings});
       expect(await dbB.getPref('custom_themes'), 's:A-custom');
 
       // A 关掉再开：不重演，值不动。
       await SyncRepository(dbA).setSettingsSyncEnabled(false);
       await SyncRepository(dbA).setSettingsSyncEnabled(true);
       final SyncRunReport ra2 = SyncRunReport();
-      await orch(dbA, 'devA').syncPortableSettingsForTest(ra2);
+      await orch(
+        dbA,
+        'devA',
+      ).runKinds(ra2, const <SyncKindId>{SyncKindId.settings});
       expect(ra2.settingsImported, 0);
       expect(await dbA.getPref('custom_themes'), 's:A-custom');
     });
@@ -309,14 +361,20 @@ void main() {
       await _setPrefAt(dbB, 'download_save_root', 's:/b/downloads', 5000);
 
       final SyncRunReport ra = SyncRunReport();
-      await orch(dbA, 'devA').syncPortableSettingsForTest(ra);
+      await orch(
+        dbA,
+        'devA',
+      ).runKinds(ra, const <SyncKindId>{SyncKindId.settings});
       expect(ra.errors, isEmpty);
       expect(ra.settingsImported, 0);
       // BUG-4501：本机改过的可移植项随快照发出，计入摘要的「↑N 项设置」。
       expect(ra.settingsExported, 2);
 
       final SyncRunReport rb = SyncRunReport();
-      await orch(dbB, 'devB').syncPortableSettingsForTest(rb);
+      await orch(
+        dbB,
+        'devB',
+      ).runKinds(rb, const <SyncKindId>{SyncKindId.settings});
       expect(rb.errors, isEmpty);
       expect(rb.settingsImported, 2);
       expect(rb.settingsExported, 0, reason: '刚采纳的值回写进本机快照不算本机发出的变更');
@@ -332,10 +390,16 @@ void main() {
       // 对齐之后：B 改一项（更新的时刻）→ A 下一轮采纳；A 上更旧的值不回盖。
       await _setPrefAt(dbB, 'hover_lookup_modifier', 's:ctrl', 9000);
       final SyncRunReport rb2 = SyncRunReport();
-      await orch(dbB, 'devB').syncPortableSettingsForTest(rb2);
+      await orch(
+        dbB,
+        'devB',
+      ).runKinds(rb2, const <SyncKindId>{SyncKindId.settings});
       expect(rb2.settingsExported, 1);
       final SyncRunReport ra2 = SyncRunReport();
-      await orch(dbA, 'devA').syncPortableSettingsForTest(ra2);
+      await orch(
+        dbA,
+        'devA',
+      ).runKinds(ra2, const <SyncKindId>{SyncKindId.settings});
       expect(ra2.settingsImported, 1);
       expect(ra2.settingsExported, 0);
       expect(await dbA.getPref('hover_lookup_modifier'), 's:ctrl');
@@ -343,7 +407,10 @@ void main() {
 
       // 再跑一轮：没有变化就不再写（幂等）。
       final SyncRunReport ra3 = SyncRunReport();
-      await orch(dbA, 'devA').syncPortableSettingsForTest(ra3);
+      await orch(
+        dbA,
+        'devA',
+      ).runKinds(ra3, const <SyncKindId>{SyncKindId.settings});
       expect(ra3.settingsImported, 0);
       expect(ra3.settingsExported, 0);
     });
@@ -352,7 +419,10 @@ void main() {
       await _setPrefAt(dbA, 'custom_themes', 's:t', 10);
       await _setPrefAt(dbA, 'sync_webdav_password', 's:secret', 10);
       await _setPrefAt(dbA, 'download_save_root', 's:/a', 10);
-      await orch(dbA, 'devA').syncPortableSettingsForTest(SyncRunReport());
+      await orch(
+        dbA,
+        'devA',
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.settings});
       final FakeSyncBackend probe = FakeSyncBackend(store);
       final String ns = await probe.ensureNamespace(kSyncSettingsNamespace);
       final AssetEntry? own = await probe.findAsset(

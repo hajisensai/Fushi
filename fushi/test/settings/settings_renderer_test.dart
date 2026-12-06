@@ -8,11 +8,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
-import 'package:fushi/src/settings/cupertino_settings_renderer.dart';
 import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
@@ -22,7 +22,6 @@ import 'package:fushi/src/settings/settings_home_page.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -30,6 +29,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -130,7 +131,6 @@ Widget _buildHome(
       return builder(
         SettingsContext(
           context: context,
-          appModel: ref.read(appProvider),
           ref: ref,
           readerSource: ReaderFushiSource.instance,
           refresh: () {},
@@ -158,7 +158,6 @@ Widget _harness({
   required Widget Function(SettingsContext) builder,
   CupertinoThemeData? cupertinoTheme,
   String designSystem = 'auto',
-  FushiDesignSystemTheme? designSystemTheme,
   AppModel? appModel,
   FushiDatabase? database,
   Map<String, String> extraThemePrefs = const <String, String>{},
@@ -190,10 +189,6 @@ Widget _harness({
           useMaterial3: true,
           platform: platform,
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-          extensions: <ThemeExtension<dynamic>>[
-            designSystemTheme ??
-                FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-          ],
         ),
         home: _buildHome(cupertinoTheme, builder, textScaler),
       ),
@@ -394,52 +389,6 @@ void main() {
       expect(find.byType(DropdownMenu<int>), findsOneWidget);
     },
   );
-
-  testWidgets('cupertino renderer maps schema to Cupertino controls', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(
-      _harness(
-        platform: TargetPlatform.iOS,
-        designSystemTheme: const FushiDesignSystemTheme(
-          FushiDesignSystem.cupertino,
-        ),
-        builder: (SettingsContext settingsContext) {
-          return CupertinoSettingsRenderer().buildDetailPage(
-            settingsContext: settingsContext,
-            destination: _fixtureDestination(),
-          );
-        },
-      ),
-    );
-
-    expect(find.byType(CupertinoPageScaffold), findsOneWidget);
-    expect(find.byType(CupertinoSliverNavigationBar), findsOneWidget);
-    expect(find.byType(AdaptiveSettingsSection), findsOneWidget);
-    expect(find.text('Action'), findsOneWidget);
-    expect(find.byIcon(Icons.play_arrow_outlined), findsNothing);
-    expect(find.byType(CupertinoSwitch), findsOneWidget);
-    expect(find.byIcon(Icons.tune_outlined), findsNothing);
-    expect(find.byIcon(Icons.settings_suggest_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.toggle_on_outlined), findsNothing);
-    // BUG-4205：Cupertino 设计系统但 Apple 设计不生效时，分段不再是原生
-    // CupertinoSlidingSegmentedControl（等宽、不走 fushiSegmentWidths，最长段先
-    // 被截断），而是胶囊分段（SegmentedButton 子类）。
-    expect(
-      find.byWidgetPredicate(
-        (Widget widget) => widget is CupertinoSlidingSegmentedControl,
-      ),
-      findsNothing,
-    );
-    expect(
-      find.byWidgetPredicate((Widget widget) => widget is SegmentedButton),
-      findsOneWidget,
-    );
-    expect(find.byType(CupertinoSlider), findsOneWidget);
-    expect(find.text('Stepper'), findsOneWidget);
-    expect(find.text('Custom builder content'), findsOneWidget);
-  });
-
   testWidgets('material design system keeps Material rows on iOS', (
     WidgetTester tester,
   ) async {
@@ -448,7 +397,6 @@ void main() {
         platform: TargetPlatform.iOS,
         designSystem: 'material',
         builder: (SettingsContext settingsContext) {
-          expect(isCupertinoPlatform(settingsContext.context), isFalse);
           return MaterialSettingsRenderer().buildDetailPage(
             settingsContext: settingsContext,
             destination: _fixtureDestination(),
@@ -465,59 +413,6 @@ void main() {
     expect(find.byType(CupertinoPageScaffold), findsNothing);
     expect(find.byType(CupertinoSlidingSegmentedControl<String>), findsNothing);
   });
-
-  testWidgets('cupertino switch uses theme primary color', (
-    WidgetTester tester,
-  ) async {
-    const Color customPrimary = Color(0xFFE91E63);
-    await tester.pumpWidget(
-      _harness(
-        platform: TargetPlatform.iOS,
-        cupertinoTheme: const CupertinoThemeData(primaryColor: customPrimary),
-        designSystemTheme: const FushiDesignSystemTheme(
-          FushiDesignSystem.cupertino,
-        ),
-        builder: (SettingsContext settingsContext) {
-          return CupertinoSettingsRenderer().buildDetailPage(
-            settingsContext: settingsContext,
-            destination: _fixtureDestination(),
-          );
-        },
-      ),
-    );
-
-    final CupertinoSwitch sw = tester.widget<CupertinoSwitch>(
-      find.byType(CupertinoSwitch),
-    );
-    expect(sw.activeTrackColor, customPrimary);
-  });
-
-  testWidgets('cupertino destination icons use theme primary color', (
-    WidgetTester tester,
-  ) async {
-    const Color customPrimary = Color(0xFFE91E63);
-    await tester.pumpWidget(
-      _harness(
-        platform: TargetPlatform.iOS,
-        cupertinoTheme: const CupertinoThemeData(primaryColor: customPrimary),
-        designSystemTheme: const FushiDesignSystemTheme(
-          FushiDesignSystem.cupertino,
-        ),
-        builder: (SettingsContext settingsContext) {
-          return CupertinoSettingsRenderer().buildDestinationList(
-            settingsContext: settingsContext,
-            destinations: <SettingsDestination>[_fixtureDestination()],
-            selectedDestinationId: SettingsDestinationId.appearance,
-            onDestinationSelected: (_) {},
-          );
-        },
-      ),
-    );
-
-    final Icon icon = tester.widget<Icon>(find.byIcon(Icons.palette_outlined));
-    expect(icon.color, customPrimary);
-  });
-
   testWidgets('material master-detail destinations use fixed groups with '
       'pill selection', (WidgetTester tester) async {
     await tester.pumpWidget(
@@ -825,7 +720,7 @@ void main() {
     final _YomitanRendererTestAppModel appModel =
         _YomitanRendererTestAppModel();
     await _prefsBackedAppModel(db, instance: appModel);
-    await appModel.setFushiApiServerEnabled(true);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
     await tester.pumpWidget(
       _harness(
@@ -860,7 +755,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
 
-    expect(appModel.fushiApiKey, 'mpv-token');
+    expect(appModel.prefsRepo.fushiApiKey, 'mpv-token');
     final PreferencesRepository reloaded = PreferencesRepository(db);
     await reloaded.loadFromDb();
     expect(reloaded.fushiApiKey, 'mpv-token');
@@ -987,69 +882,28 @@ void main() {
       find.byType(AdaptiveSettingsSliderRow),
     );
 
-    expect(appModel.appUiScale, 1.0);
+    expect(appModel.themeNotifier.appUiScale, 1.0);
 
     // 拖动中：onChanged 只更新本地显示值，绝不提交真实缩放——否则全局
     // FushiAppUiScale 的 Transform 会实时重排，滑块在手指下被缩放位移导致
     // 拖动断裂（本次修复的根因）。
     row().onChanged(2.0);
     await tester.pump();
-    expect(appModel.appUiScale, 1.0, reason: '拖动期间不得提交真实缩放');
+    expect(appModel.themeNotifier.appUiScale, 1.0, reason: '拖动期间不得提交真实缩放');
     expect(row().value, 2.0, reason: '滑条显示跟手到本地拖动值');
 
     // 松手：onChangeEnd 一次性提交真实缩放并回落到已提交值。
     row().onChangeEnd!(2.0);
     await tester.pump();
-    expect(appModel.appUiScale, 2.0, reason: '松手提交真实缩放');
+    expect(appModel.themeNotifier.appUiScale, 2.0, reason: '松手提交真实缩放');
     expect(row().value, 2.0);
   });
-
-  testWidgets('appearance custom rows omit Cupertino leading icons', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(
-      _harness(
-        platform: TargetPlatform.iOS,
-        designSystemTheme: const FushiDesignSystemTheme(
-          FushiDesignSystem.cupertino,
-        ),
-        builder: (SettingsContext settingsContext) {
-          final SettingsDestination appearance =
-              buildSettingsSchema(settingsContext).firstWhere(
-                (SettingsDestination destination) =>
-                    destination.id == SettingsDestinationId.appearance,
-              );
-          final SettingsDestination firstSectionOnly = SettingsDestination(
-            id: appearance.id,
-            title: appearance.title,
-            icon: appearance.icon,
-            // 设计系统 / 主题 / 深色模式三条 custom 行住「主题」分区。
-            sections: <SettingsSection>[
-              appearance.sections.firstWhere(
-                (SettingsSection s) => s.id == 'appearance.section.interface',
-              ),
-            ],
-          );
-
-          return CupertinoSettingsRenderer().buildDetailPage(
-            settingsContext: settingsContext,
-            destination: firstSectionOnly,
-          );
-        },
-      ),
-    );
-
-    expect(find.byIcon(Icons.devices_outlined), findsNothing);
-    expect(find.byIcon(Icons.color_lens_outlined), findsNothing);
-    expect(find.byIcon(Icons.contrast_outlined), findsNothing);
-  });
-
   test('settings renderers route schema rows through shared component', () {
     final String material = File(
       'lib/src/settings/material_settings_renderer.dart',
     ).readAsStringSync();
-    final String cupertino = File(
-      'lib/src/settings/cupertino_settings_renderer.dart',
+    final String glass = File(
+      'lib/src/settings/glass_settings_renderer.dart',
     ).readAsStringSync();
     // schema section/item/footer 的渲染收口在共享 settings_schema_widgets，行控件
     // 全部走 settings_shared 的自适应组件（不再两个渲染器各复制一份）。
@@ -1069,7 +923,7 @@ void main() {
     }
 
     // 两渲染器复用共享 SettingsSchemaSection/Item，不再各自渲染行。
-    for (final String src in <String>[material, cupertino]) {
+    for (final String src in <String>[material, glass]) {
       expect(src, contains('SettingsSchemaSection('));
       expect(src, contains('SettingsSchemaItem('));
     }
@@ -1077,7 +931,7 @@ void main() {
     // segmented 派发用类型安全的 SettingsSegmentedItem.dispatchChange（在共享 widget
     // 里），renderer / 共享文件都不再用 `(segmented as dynamic).onChanged` 绕过泛型逆变。
     expect(shared, contains('.dispatchChange('));
-    for (final String src in <String>[material, cupertino, shared]) {
+    for (final String src in <String>[material, glass, shared]) {
       expect(src, isNot(contains('as dynamic).onChanged')));
       expect(src, isNot(contains('segmented.onChanged as Function')));
       expect(
@@ -1146,86 +1000,13 @@ void main() {
     );
     expect(received, 'on', reason: 'onChanged 必须以正确的 String 值触发');
   });
-
-  testWidgets('cupertino segmented change fires onChanged without _TypeError', (
-    WidgetTester tester,
-  ) async {
-    String received = '';
-    await tester.pumpWidget(
-      _harness(
-        platform: TargetPlatform.iOS,
-        designSystemTheme: const FushiDesignSystemTheme(
-          FushiDesignSystem.cupertino,
-        ),
-        builder: (SettingsContext sctx) =>
-            CupertinoSettingsRenderer().buildDetailPage(
-              settingsContext: sctx,
-              destination: segmentedFixture((String v) => received = v),
-            ),
-      ),
-    );
-    await tester.tap(find.text('On'));
-    await tester.pumpAndSettle();
-    expect(
-      tester.takeException(),
-      isNull,
-      reason: '改 String 型 segmented 设置不得抛 _TypeError',
-    );
-    expect(received, 'on', reason: 'onChanged 必须以正确的 String 值触发');
-  });
-
-  // BUG-009 R1：宽屏 master-detail 的 primary 是有限高度的 Expanded；cupertino
-  // 详情过去返回裸 Column，内容超高 → RenderFlex 溢出（真机右下角黄黑条纹）。
-  // 详情必须像 Material 渲染器一样自带滚动视口。
-  testWidgets(
-    'BUG-009: cupertino detail content scrolls in a bounded pane instead of '
-    'overflowing',
-    (WidgetTester tester) async {
-      await tester.pumpWidget(
-        _harness(
-          platform: TargetPlatform.iOS,
-          designSystemTheme: const FushiDesignSystemTheme(
-            FushiDesignSystem.cupertino,
-          ),
-          builder: (SettingsContext settingsContext) {
-            // 模拟宽屏 primary：固定矮高度面板，内容远超其高度。
-            return Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                height: 250,
-                width: 600,
-                child: const CupertinoSettingsRenderer().buildDetailContent(
-                  settingsContext: settingsContext,
-                  destination: _fixtureDestination(),
-                ),
-              ),
-            );
-          },
-        ),
-      );
-
-      expect(
-        tester.takeException(),
-        isNull,
-        reason: 'cupertino 详情在有限高度面板里必须可滚动，不得 RenderFlex 溢出（BUG-009 R1）',
-      );
-      // 详情自身提供可滚动视口（宽屏 primary 与 reader 设置弹窗都复用此路径）。
-      expect(find.byType(Scrollable), findsWidgets);
-    },
-  );
-
   // 宽屏设置全平台同壳（用户 2026-11-17）：设置是常驻主导航旁的普通 tab，宽屏
   // 只有「分类列表 + 详情」二栏，不再有「返回箭头 + 『设置』大标题」的二级页头。
   // 平板 / Linux（无自绘桌面顶栏）曾走「隐藏 rail + 页头返回」的全屏设置。
-  // Cupertino 一支同时咬住 BUG-009 R2 的不溢出。
-  for (final (String label, TargetPlatform platform, FushiDesignSystem system)
-      in <(String, TargetPlatform, FushiDesignSystem)>[
-        (
-          'M3E Android tablet',
-          TargetPlatform.android,
-          FushiDesignSystem.material,
-        ),
-        ('Cupertino iPad', TargetPlatform.iOS, FushiDesignSystem.cupertino),
+  for (final (String label, TargetPlatform platform)
+      in <(String, TargetPlatform)>[
+        ('M3E Android tablet', TargetPlatform.android),
+        ('M3E iPad', TargetPlatform.iOS),
       ]) {
     testWidgets(
       'wide embedded settings ($label): two panes only, no back arrow or '
@@ -1239,7 +1020,6 @@ void main() {
         await tester.pumpWidget(
           _harness(
             platform: platform,
-            designSystemTheme: FushiDesignSystemTheme(system),
             appModel: appModel,
             builder: (SettingsContext _) =>
                 const SettingsHomePage(embedded: true),
@@ -1531,10 +1311,12 @@ void main() {
 }
 
 /// 渲染器测试用的轻量 AppModel：未跑 initialise()、prefsRepo 为空。阅读设置里
-/// 「反转阅读器底栏」开关读 appModel.reverseReaderBottomBar（→ prefsRepo），故显式
+/// 「反转阅读器底栏」开关读 appModel.prefsRepo.reverseReaderBottomBar（→ prefsRepo），故显式
 /// 后备，避免渲染该开关时 _prefsRepo! 空指针（同 _SettingsDialogTestAppModel）。
 class _RendererTestAppModel extends AppModel {
-  _RendererTestAppModel() : super(testPlatformServices());
+  _RendererTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -1546,6 +1328,19 @@ class _RendererTestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _RendererTestAppModelPrefs
+            ? prefsRepo
+            : _RendererTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_RendererTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _RendererTestAppModelPrefs extends PreferencesRepository {
+  _RendererTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;
@@ -1566,12 +1361,22 @@ class _YomitanRendererTestAppModel extends _RendererTestAppModel {
   int serverStops = 0;
 
   @override
+  BrowserExtensionHost createBrowserExtensionHost() =>
+      _CountingBrowserExtensionHost(this);
+}
+
+class _CountingBrowserExtensionHost extends BrowserExtensionHost {
+  _CountingBrowserExtensionHost(this._owner) : super(_owner);
+
+  final _YomitanRendererTestAppModel _owner;
+
+  @override
   Future<void> startFushiApiServer() async {
-    serverStarts++;
+    _owner.serverStarts++;
   }
 
   @override
   Future<void> stopFushiApiServer() async {
-    serverStops++;
+    _owner.serverStops++;
   }
 }

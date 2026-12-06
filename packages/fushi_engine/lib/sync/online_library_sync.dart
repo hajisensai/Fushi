@@ -23,9 +23,10 @@ library;
 
 import 'dart:convert';
 
-import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// host 端点路径。
@@ -71,7 +72,7 @@ class OnlineLibraryItem {
     required this.title,
     required this.addedAt,
     this.updatedAt = 0,
-    this.payload = const <String, Object?>{},
+    this.payloadJson = '{}',
   });
 
   final OnlineLibraryItemKind kind;
@@ -89,8 +90,12 @@ class OnlineLibraryItem {
   /// 只有 LWW 种类（[OnlineLibraryItemKind.music]）用：整行最后改动时刻。
   final int updatedAt;
 
-  /// 种类专属的重开数据（描述符 / 路径 / 规格）。
-  final Map<String, Object?> payload;
+  /// 种类专属的重开数据（描述符 / 路径 / 规格），JSON 对象文本（空 = `'{}'`）。
+  ///
+  /// 对清单层是不透明载荷：各种类在自己的应用处按键校验着读，清单不以原始 JSON
+  /// `Map` 带出形状边界（fushi_lints `fushi_remote_json_parse`）；wire 仍是对象
+  /// `'payload'`，字节不变。
+  final String payloadJson;
 
   /// 账本 / 去重用的复合键。
   String get ledgerKey => '${kind.wire}:$key';
@@ -101,7 +106,7 @@ class OnlineLibraryItem {
     'title': title,
     'addedAt': addedAt,
     if (updatedAt != 0) 'updatedAt': updatedAt,
-    if (payload.isNotEmpty) 'payload': payload,
+    if (payloadJson != '{}') 'payload': jsonDecode(payloadJson),
   };
 
   /// 形状不对 / 未知种类（对端未来新增）返回 null，不让整份清单作废。
@@ -122,9 +127,9 @@ class OnlineLibraryItem {
       title: title is String ? title : '',
       addedAt: addedAt is num ? addedAt.toInt() : 0,
       updatedAt: updatedAt is num ? updatedAt.toInt() : 0,
-      payload: payload is Map
-          ? Map<String, Object?>.from(payload)
-          : const <String, Object?>{},
+      payloadJson: payload is Map && payload.isNotEmpty
+          ? jsonEncode(payload)
+          : '{}',
     );
   }
 }
@@ -146,6 +151,7 @@ class OnlineLibraryManifest implements CanonicalJsonManifest {
 
   /// 结构非法 / 版本过新抛 [FormatException]（严格清单，见 [requireManifestObject]）；
   /// 单条坏条目只丢那一条。
+  @remoteJsonParser
   factory OnlineLibraryManifest.fromJson(Object? json) {
     final Map<String, dynamic> map = requireManifestObject(json, _label);
     requireManifestVersion(map, currentVersion: currentVersion, label: _label);
@@ -203,8 +209,8 @@ abstract interface class OnlineLibraryParticipant {
   );
 }
 
-/// host 端「在线源条目清单」的可选能力（与 [MediaLinkSyncHost] 同范式：server 用
-/// `is` 探测，不实现 → 端点 404、能力位 false，client 记一条「对端版本过旧」）。
+/// host 端「在线源条目清单」的可选能力（与 [MediaLinkSyncHost] 同范式：server
+/// 读 [LibraryHostModules] 的槽位，没装 → 端点 404、能力位 false，client 记一条「对端版本过旧」）。
 abstract interface class OnlineLibrarySyncHost {
   /// host 自己的清单（有的话）+ 信箱里各设备的清单。
   Future<List<OnlineLibraryManifest>> getOnlineLibraryManifests();
@@ -223,9 +229,7 @@ class OnlineLibraryMailbox {
 
   /// 全部设备的清单；读不出的那份跳过（下一次那台设备推送时覆盖）。
   Future<List<OnlineLibraryManifest>> readAll() async {
-    final List<PreferenceRow> rows = await (_db.select(
-      _db.preferences,
-    )..where(($PreferencesTable t) => t.key.like('$keyPrefix%'))).get();
+    final List<PreferenceRow> rows = await _db.getPrefRowsByPrefix(keyPrefix);
     final List<OnlineLibraryManifest> out = <OnlineLibraryManifest>[];
     for (final PreferenceRow row in rows) {
       if (!row.key.startsWith(keyPrefix)) continue;
@@ -243,33 +247,34 @@ class OnlineLibraryMailbox {
     if (manifest.deviceId.isEmpty) {
       throw ArgumentError.value(manifest.deviceId, 'deviceId', 'empty');
     }
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: '$keyPrefix${manifest.deviceId}',
-            value: manifest.canonicalJson(),
-          ),
-        );
+    await _db.putPrefRowUnstamped(
+      '$keyPrefix${manifest.deviceId}',
+      manifest.canonicalJson(),
+    );
   }
 }
 
 /// host 端 [OnlineLibrarySyncHost] 的通用实现：信箱 + 可选的本机参与方。
 ///
 /// [runExclusive] 是同步状态锁（与 client 侧并入本机时同一把）。
+@hostAssembly
 class OnlineLibraryHostEndpoint implements OnlineLibrarySyncHost {
   OnlineLibraryHostEndpoint({
-    required FushiDatabase db,
+    required FushiDatabase Function() database,
     required Future<void> Function(Future<void> Function() body) runExclusive,
-    this.participant,
-  }) : _mailbox = OnlineLibraryMailbox(db),
+    required HostSlot<OnlineLibraryParticipant> participant,
+  }) : _participant = participant,
+       _database = database,
        _runExclusive = runExclusive;
 
-  final OnlineLibraryMailbox _mailbox;
+  /// 每个请求现取连接：host 起来之后库换代（切档案 / 恢复备份），信箱读写的仍是当前那条。
+  final FushiDatabase Function() _database;
+  OnlineLibraryMailbox get _mailbox => OnlineLibraryMailbox(_database());
   final Future<void> Function(Future<void> Function() body) _runExclusive;
 
   /// app 当 host 时的本机参与方；null = 只当信箱（无头服务端）。
-  final OnlineLibraryParticipant? participant;
+  final HostSlot<OnlineLibraryParticipant> _participant;
+  OnlineLibraryParticipant? get participant => _participant.valueOrNull;
 
   @override
   Future<List<OnlineLibraryManifest>> getOnlineLibraryManifests() async {

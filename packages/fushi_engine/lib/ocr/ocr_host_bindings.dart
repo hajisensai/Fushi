@@ -12,16 +12,17 @@
 /// `IsolateMangaOcrVolumeJobRunner.start` 直接抛 [StateError]。
 library;
 
-import 'package:fushi_engine/ocr/ocr_inference.dart';
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show ocrIsolateBootstrap, ocrIsolateBootstrapArg, ocrSessionFactoryBuilder;
 
 /// isolate 引导回调签名：收到 [ocrIsolateBootstrapArg]。
 typedef OcrIsolateBootstrap = void Function(Object? arg);
 
 /// 在后台 isolate 里构造 OCR 会话工厂（顶层函数）。
-OcrSessionFactory Function()? ocrSessionFactoryBuilder;
+// `ocrSessionFactoryBuilder` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
 
 /// 后台 isolate 启动后第一件事（顶层函数；null = 不需要引导）。
-OcrIsolateBootstrap? ocrIsolateBootstrap;
+// `ocrIsolateBootstrap` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
 
 /// 传给 [ocrIsolateBootstrap] 的参数（必须可跨 isolate 发送，如 `RootIsolateToken`）。
-Object? ocrIsolateBootstrapArg;
+// `ocrIsolateBootstrapArg` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。

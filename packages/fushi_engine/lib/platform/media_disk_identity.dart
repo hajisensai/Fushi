@@ -21,11 +21,11 @@ library;
 
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// [a] 与 [b] 两个盘标识（[mediaDiskIdentity]）**可能**是同一块盘：任一判不出（null）
 /// 或有交集即为 true。
@@ -45,7 +45,7 @@ Future<Set<String>?> mediaDiskIdentity(String path) {
     try {
       if (Platform.isWindows) {
         // FFI 调用对断开的网络共享可能阻塞数秒：放后台 isolate，不卡调用方。
-        return await Isolate.run(() => _windowsDiskIdentity(dir));
+        return await runIsolateWithRoots(() => _windowsDiskIdentity(dir));
       }
       if (Platform.isLinux || Platform.isAndroid) {
         return await _linuxDiskIdentity(dir);

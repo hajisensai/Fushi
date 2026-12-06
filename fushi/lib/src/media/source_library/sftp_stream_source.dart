@@ -17,6 +17,7 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show SourceConfig;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/source_library/source_file_system.dart';
@@ -33,8 +34,8 @@ String sftpSourceUrlRoot({required String host, required int port}) =>
 /// 走这同一处，否则改不改端口两边会对不上前缀。
 String sftpSourceUrlRootForConfig(Map<String, Object?> config) =>
     sftpSourceUrlRoot(
-      host: (config['host'] as String?) ?? '',
-      port: (config['port'] as num?)?.toInt() ?? 22,
+      host: SourceConfig(config).string('host') ?? '',
+      port: SourceConfig(config).integer('port') ?? 22,
     );
 
 /// 相对远端路径在地址里的标记段：`<urlRoot>/~/<相对路径>`。

@@ -9,44 +9,30 @@
 /// [SrsFieldInfo.suggestedSize] 等是可视化模板编辑器「按字段自动生成布局」时的默认摆法。
 library;
 
-import 'package:fushi_anki/fushi_anki_core.dart' show FushiCardFields;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show FushiFieldKind, FushiFieldRole;
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/srs/srs_visual_template.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
-/// 字段内容的大类（决定图标、示例怎么画、自动布局放不放）。
-enum SrsFieldKind {
-  /// 普通文字。
-  text,
+/// 字段内容的大类（决定图标、示例怎么画、自动布局放不放）。与字段角色同一个枚举
+/// （[FushiFieldKind]）：已知字段的大类就是它角色上声明的那个。
+typedef SrsFieldKind = FushiFieldKind;
 
-  /// 带格式的 HTML（释义、词典内容）。
-  rich,
-
-  /// 音频（`[sound:...]`）。
-  audio,
-
-  /// 图片（`<img>`）。
-  image,
-
-  /// 开关：填任意字符即开启，本身不显示。
-  flag,
-
-  /// 只给模板脚本用的数据（音调位置、排序用词频），一般不直接显示。
-  data,
-}
-
-/// 一个已知字段的说明。
+/// 一个已知字段的说明。大类与背面顺序来自字段角色（[FushiFieldRole]，唯一登记源），这里只补
+/// 界面用的示例与自动布局摆法。
 class SrsFieldInfo {
   const SrsFieldInfo({
-    required this.kind,
+    required this.role,
     required this.example,
     this.suggestedSize = SrsVisualSize.body,
     this.suggestedFilter = SrsVisualFilter.plain,
-    this.backOrder,
   });
 
-  final SrsFieldKind kind;
+  final FushiFieldRole role;
+
+  SrsFieldKind get kind => role.kind;
 
   /// 示例值（纯文字示意；图片 / 音频给的是说明性的占位文字）。
   final String example;
@@ -55,172 +41,161 @@ class SrsFieldInfo {
   final SrsVisualFilter suggestedFilter;
 
   /// 自动布局时在背面的先后（小的在上）；null = 自动布局不放（开关 / 数据 / 与别的字段重复）。
-  final int? backOrder;
+  int? get backOrder => role.backOrder;
 }
 
-/// 已知字段（按字段名精确匹配）。
-const Map<String, SrsFieldInfo> kSrsKnownFields = <String, SrsFieldInfo>{
-  'Expression': SrsFieldInfo(
-    kind: SrsFieldKind.text,
+/// [role] 的说明（按角色穷举：加一个角色不补这里编译不过）。
+SrsFieldInfo srsFieldInfoOf(FushiFieldRole role) => switch (role) {
+  FushiFieldRole.term => SrsFieldInfo(
+    role: role,
     example: '食べる',
     suggestedSize: SrsVisualSize.display,
   ),
-  'ExpressionFurigana': SrsFieldInfo(
-    kind: SrsFieldKind.text,
+  FushiFieldRole.termFurigana => SrsFieldInfo(
+    role: role,
     example: '食[た]べる',
     suggestedSize: SrsVisualSize.display,
     suggestedFilter: SrsVisualFilter.furigana,
-    backOrder: 0,
   ),
-  'ExpressionReading': SrsFieldInfo(
-    kind: SrsFieldKind.text,
+  FushiFieldRole.termReading => SrsFieldInfo(
+    role: role,
     example: 'たべる',
     suggestedSize: SrsVisualSize.small,
-    backOrder: 1,
   ),
-  'ExpressionAudio': SrsFieldInfo(
-    kind: SrsFieldKind.audio,
+  FushiFieldRole.termAudio => SrsFieldInfo(
+    role: role,
     example: '[sound:taberu.mp3]',
-    backOrder: 2,
   ),
-  'SelectionText': SrsFieldInfo(
-    kind: SrsFieldKind.rich,
-    example: 'to eat',
-    backOrder: 6,
-  ),
-  'MainDefinition': SrsFieldInfo(
-    kind: SrsFieldKind.rich,
+  FushiFieldRole.lookupSelection => SrsFieldInfo(role: role, example: 'to eat'),
+  FushiFieldRole.mainDefinition => SrsFieldInfo(
+    role: role,
     example: '食物を口に入れ、かんで飲みこむ。',
-    backOrder: 7,
   ),
-  'DefinitionPicture': SrsFieldInfo(
-    kind: SrsFieldKind.image,
-    example: '<img>',
-    backOrder: 8,
-  ),
-  'Sentence': SrsFieldInfo(
-    kind: SrsFieldKind.rich,
+  FushiFieldRole.definitionMedia => SrsFieldInfo(role: role, example: '<img>'),
+  FushiFieldRole.sentence => SrsFieldInfo(
+    role: role,
     example: '毎朝パンを<b>食べる</b>。',
     suggestedSize: SrsVisualSize.title,
   ),
-  'SentenceFurigana': SrsFieldInfo(
-    kind: SrsFieldKind.rich,
+  FushiFieldRole.sentenceFurigana => SrsFieldInfo(
+    role: role,
     example: '毎朝[まいあさ]パンを 食[た]べる。',
     suggestedFilter: SrsVisualFilter.furigana,
   ),
-  'SentenceTranslation': SrsFieldInfo(
-    kind: SrsFieldKind.text,
+  FushiFieldRole.sentenceTranslation => SrsFieldInfo(
+    role: role,
     example: 'I eat bread every morning.',
     suggestedSize: SrsVisualSize.small,
-    backOrder: 4,
   ),
-  'SentenceAudio': SrsFieldInfo(
-    kind: SrsFieldKind.audio,
+  FushiFieldRole.sentenceAudio => SrsFieldInfo(
+    role: role,
     example: '[sound:sentence.mp3]',
-    backOrder: 5,
   ),
-  'Picture': SrsFieldInfo(
-    kind: SrsFieldKind.image,
-    example: '<img>',
-    backOrder: 9,
-  ),
-  'Glossary': SrsFieldInfo(
-    kind: SrsFieldKind.rich,
+  FushiFieldRole.media => SrsFieldInfo(role: role, example: '<img>'),
+  FushiFieldRole.glossary => SrsFieldInfo(
+    role: role,
     example: '1. to eat  2. to live on',
     suggestedSize: SrsVisualSize.small,
-    backOrder: 10,
   ),
-  'Hint': SrsFieldInfo(
-    kind: SrsFieldKind.text,
+  FushiFieldRole.hint => SrsFieldInfo(
+    role: role,
     example: '動詞',
     suggestedFilter: SrsVisualFilter.hint,
   ),
-  'IsWordAndSentenceCard': SrsFieldInfo(kind: SrsFieldKind.flag, example: 'x'),
-  'IsClickCard': SrsFieldInfo(kind: SrsFieldKind.flag, example: 'x'),
-  'IsSentenceCard': SrsFieldInfo(kind: SrsFieldKind.flag, example: 'x'),
-  'IsAudioCard': SrsFieldInfo(kind: SrsFieldKind.flag, example: 'x'),
-  'PitchPosition': SrsFieldInfo(kind: SrsFieldKind.data, example: '2'),
-  'PitchCategories': SrsFieldInfo(kind: SrsFieldKind.data, example: 'nakadaka'),
-  'Frequency': SrsFieldInfo(
-    kind: SrsFieldKind.rich,
+  FushiFieldRole.isWordAndSentenceCard ||
+  FushiFieldRole.isClickCard ||
+  FushiFieldRole.isSentenceCard ||
+  FushiFieldRole.isAudioCard => SrsFieldInfo(role: role, example: 'x'),
+  FushiFieldRole.pitchPosition => SrsFieldInfo(role: role, example: '2'),
+  FushiFieldRole.pitchCategories => SrsFieldInfo(
+    role: role,
+    example: 'nakadaka',
+  ),
+  FushiFieldRole.frequency => SrsFieldInfo(
+    role: role,
     example: 'JPDB: 1234',
     suggestedSize: SrsVisualSize.small,
-    backOrder: 11,
   ),
-  'FreqSort': SrsFieldInfo(kind: SrsFieldKind.data, example: '1234'),
-  'MiscInfo': SrsFieldInfo(
-    kind: SrsFieldKind.rich,
+  FushiFieldRole.frequencyRank => SrsFieldInfo(role: role, example: '1234'),
+  FushiFieldRole.source => SrsFieldInfo(
+    role: role,
     example: '『作品名』 00:12:34',
     suggestedSize: SrsVisualSize.small,
-    backOrder: 12,
   ),
 };
 
 /// [fieldName] 的已知说明；不认识返回 null。
 ///
-/// 表按 Lapis 字段名建；Fushi 卡片改了名的 9 个字段（[FushiCardFields]）经 `legacyNameOf` 落到同一条。
-SrsFieldInfo? srsKnownField(String fieldName) =>
-    kSrsKnownFields[FushiCardFields.legacyNameOf(fieldName)];
+/// 按精确字段名认角色（Lapis 名与 Fushi 卡片名都认，[FushiFieldRole.ofFieldName]）：从 Anki
+/// 导入的 Lapis 牌组字段名一模一样，同样受益。
+SrsFieldInfo? srsKnownField(String fieldName) {
+  final FushiFieldRole? role = FushiFieldRole.ofFieldName(fieldName);
+  return role == null ? null : srsFieldInfoOf(role);
+}
 
 /// 已知字段的人话名字（按界面语言）；不认识返回 null。
-String? srsKnownFieldLabel(String fieldName) =>
-    switch (FushiCardFields.legacyNameOf(fieldName)) {
-      'Expression' => t.srs_field_info_expression_name,
-      'ExpressionFurigana' => t.srs_field_info_expression_furigana_name,
-      'ExpressionReading' => t.srs_field_info_expression_reading_name,
-      'ExpressionAudio' => t.srs_field_info_expression_audio_name,
-      'SelectionText' => t.srs_field_info_selection_text_name,
-      'MainDefinition' => t.srs_field_info_main_definition_name,
-      'DefinitionPicture' => t.srs_field_info_definition_picture_name,
-      'Sentence' => t.srs_field_info_sentence_name,
-      'SentenceFurigana' => t.srs_field_info_sentence_furigana_name,
-      'SentenceTranslation' => t.srs_field_info_sentence_translation_name,
-      'SentenceAudio' => t.srs_field_info_sentence_audio_name,
-      'Picture' => t.srs_field_info_picture_name,
-      'Glossary' => t.srs_field_info_glossary_name,
-      'Hint' => t.srs_field_info_hint_name,
-      'IsWordAndSentenceCard' =>
-        t.srs_field_info_is_word_and_sentence_card_name,
-      'IsClickCard' => t.srs_field_info_is_click_card_name,
-      'IsSentenceCard' => t.srs_field_info_is_sentence_card_name,
-      'IsAudioCard' => t.srs_field_info_is_audio_card_name,
-      'PitchPosition' => t.srs_field_info_pitch_position_name,
-      'PitchCategories' => t.srs_field_info_pitch_categories_name,
-      'Frequency' => t.srs_field_info_frequency_name,
-      'FreqSort' => t.srs_field_info_freq_sort_name,
-      'MiscInfo' => t.srs_field_info_misc_info_name,
-      _ => null,
-    };
+String? srsKnownFieldLabel(
+  String fieldName,
+) => switch (FushiFieldRole.ofFieldName(fieldName)) {
+  FushiFieldRole.term => t.srs_field_info_expression_name,
+  FushiFieldRole.termFurigana => t.srs_field_info_expression_furigana_name,
+  FushiFieldRole.termReading => t.srs_field_info_expression_reading_name,
+  FushiFieldRole.termAudio => t.srs_field_info_expression_audio_name,
+  FushiFieldRole.lookupSelection => t.srs_field_info_selection_text_name,
+  FushiFieldRole.mainDefinition => t.srs_field_info_main_definition_name,
+  FushiFieldRole.definitionMedia => t.srs_field_info_definition_picture_name,
+  FushiFieldRole.sentence => t.srs_field_info_sentence_name,
+  FushiFieldRole.sentenceFurigana => t.srs_field_info_sentence_furigana_name,
+  FushiFieldRole.sentenceTranslation =>
+    t.srs_field_info_sentence_translation_name,
+  FushiFieldRole.sentenceAudio => t.srs_field_info_sentence_audio_name,
+  FushiFieldRole.media => t.srs_field_info_picture_name,
+  FushiFieldRole.glossary => t.srs_field_info_glossary_name,
+  FushiFieldRole.hint => t.srs_field_info_hint_name,
+  FushiFieldRole.isWordAndSentenceCard =>
+    t.srs_field_info_is_word_and_sentence_card_name,
+  FushiFieldRole.isClickCard => t.srs_field_info_is_click_card_name,
+  FushiFieldRole.isSentenceCard => t.srs_field_info_is_sentence_card_name,
+  FushiFieldRole.isAudioCard => t.srs_field_info_is_audio_card_name,
+  FushiFieldRole.pitchPosition => t.srs_field_info_pitch_position_name,
+  FushiFieldRole.pitchCategories => t.srs_field_info_pitch_categories_name,
+  FushiFieldRole.frequency => t.srs_field_info_frequency_name,
+  FushiFieldRole.frequencyRank => t.srs_field_info_freq_sort_name,
+  FushiFieldRole.source => t.srs_field_info_misc_info_name,
+  null => null,
+};
 
 /// 已知字段的说明（按界面语言）；不认识返回 null。
-String? srsKnownFieldDescription(String fieldName) =>
-    switch (FushiCardFields.legacyNameOf(fieldName)) {
-      'Expression' => t.srs_field_info_expression_desc,
-      'ExpressionFurigana' => t.srs_field_info_expression_furigana_desc,
-      'ExpressionReading' => t.srs_field_info_expression_reading_desc,
-      'ExpressionAudio' => t.srs_field_info_expression_audio_desc,
-      'SelectionText' => t.srs_field_info_selection_text_desc,
-      'MainDefinition' => t.srs_field_info_main_definition_desc,
-      'DefinitionPicture' => t.srs_field_info_definition_picture_desc,
-      'Sentence' => t.srs_field_info_sentence_desc,
-      'SentenceFurigana' => t.srs_field_info_sentence_furigana_desc,
-      'SentenceTranslation' => t.srs_field_info_sentence_translation_desc,
-      'SentenceAudio' => t.srs_field_info_sentence_audio_desc,
-      'Picture' => t.srs_field_info_picture_desc,
-      'Glossary' => t.srs_field_info_glossary_desc,
-      'Hint' => t.srs_field_info_hint_desc,
-      'IsWordAndSentenceCard' =>
-        t.srs_field_info_is_word_and_sentence_card_desc,
-      'IsClickCard' => t.srs_field_info_is_click_card_desc,
-      'IsSentenceCard' => t.srs_field_info_is_sentence_card_desc,
-      'IsAudioCard' => t.srs_field_info_is_audio_card_desc,
-      'PitchPosition' => t.srs_field_info_pitch_position_desc,
-      'PitchCategories' => t.srs_field_info_pitch_categories_desc,
-      'Frequency' => t.srs_field_info_frequency_desc,
-      'FreqSort' => t.srs_field_info_freq_sort_desc,
-      'MiscInfo' => t.srs_field_info_misc_info_desc,
-      _ => null,
-    };
+String? srsKnownFieldDescription(
+  String fieldName,
+) => switch (FushiFieldRole.ofFieldName(fieldName)) {
+  FushiFieldRole.term => t.srs_field_info_expression_desc,
+  FushiFieldRole.termFurigana => t.srs_field_info_expression_furigana_desc,
+  FushiFieldRole.termReading => t.srs_field_info_expression_reading_desc,
+  FushiFieldRole.termAudio => t.srs_field_info_expression_audio_desc,
+  FushiFieldRole.lookupSelection => t.srs_field_info_selection_text_desc,
+  FushiFieldRole.mainDefinition => t.srs_field_info_main_definition_desc,
+  FushiFieldRole.definitionMedia => t.srs_field_info_definition_picture_desc,
+  FushiFieldRole.sentence => t.srs_field_info_sentence_desc,
+  FushiFieldRole.sentenceFurigana => t.srs_field_info_sentence_furigana_desc,
+  FushiFieldRole.sentenceTranslation =>
+    t.srs_field_info_sentence_translation_desc,
+  FushiFieldRole.sentenceAudio => t.srs_field_info_sentence_audio_desc,
+  FushiFieldRole.media => t.srs_field_info_picture_desc,
+  FushiFieldRole.glossary => t.srs_field_info_glossary_desc,
+  FushiFieldRole.hint => t.srs_field_info_hint_desc,
+  FushiFieldRole.isWordAndSentenceCard =>
+    t.srs_field_info_is_word_and_sentence_card_desc,
+  FushiFieldRole.isClickCard => t.srs_field_info_is_click_card_desc,
+  FushiFieldRole.isSentenceCard => t.srs_field_info_is_sentence_card_desc,
+  FushiFieldRole.isAudioCard => t.srs_field_info_is_audio_card_desc,
+  FushiFieldRole.pitchPosition => t.srs_field_info_pitch_position_desc,
+  FushiFieldRole.pitchCategories => t.srs_field_info_pitch_categories_desc,
+  FushiFieldRole.frequency => t.srs_field_info_frequency_desc,
+  FushiFieldRole.frequencyRank => t.srs_field_info_freq_sort_desc,
+  FushiFieldRole.source => t.srs_field_info_misc_info_desc,
+  null => null,
+};
 
 /// 字段在界面上显示的名字：已知字段给人话名字，其余原样用字段名。
 String srsFieldDisplayName(SrsFieldDef field) =>

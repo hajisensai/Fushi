@@ -1,7 +1,7 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:http/http.dart' as http;
-
 import 'package:fushi_engine/media/torrent/anime_release_descriptor.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';
@@ -76,8 +76,7 @@ String buildPublicVideoIndexMagnet({
 /// 放进一个歪的 hash 不会报错，只会让同一个种子在两家源里各算一条。
 String normalizePublicVideoIndexInfoHash(String raw) {
   final String hash = raw.trim().toLowerCase();
-  if (RegExp(r'^[0-9a-f]{40}$').hasMatch(hash) ||
-      RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
+  if (isTorrentInfoHashHex(hash)) {
     return hash;
   }
   return '';

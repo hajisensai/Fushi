@@ -1,0 +1,541 @@
+// The scheduler's world as the placement policy sees it (sched_policy.dart).
+//
+// One resident scheduler (tool/sched.dart, sched_daemon.dart) is the only
+// place that decides where heavy work runs: on this machine or on another
+// one of the dist workers. Every entry (heavy.dart, dist_test.dart,
+// pre_push_check.dart, flutter_test_failures.dart) is a client of it
+// (sched_client.dart). Design: docs/specs/2026-11-30-compute-scheduler-redesign.md.
+//
+// Pure data: no IO, no clocks. The daemon builds a [SchedWorld] from its live
+// state; the policy turns it into [SchedPlacement]s; `--replay` builds worlds
+// from history and runs the same policy.
+
+import '../test_flow/dist_plan.dart' show DistPlatform, distAnalyzeScopeParent;
+import '../test_flow/heavy_budget.dart'
+    show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
+import '../test_flow/heavy_worktree_key.dart';
+
+/// The name of this machine's node. Every other node is a dist worker slot
+/// group named as in workers.local.json.
+const String kSchedLocalNode = 'local';
+
+/// A checkout as the scheduler keeps worktree-exclusive local runs apart:
+/// made only from a path, through the one spelling of a checkout's identity
+/// (heavy_worktree_key.dart heavyWorktreeKey: absolute, links resolved,
+/// `/`, case-folded where the file system is). A raw path string does not
+/// type-check where one is wanted, so two spellings of one checkout cannot
+/// compare as two (2026-11-30: `D:\...` from heavy.dart and `D:/...` from
+/// jobs did, and both wrote one build/). sched_protocol.dart makes it from
+/// the wire field `worktreeRoot`; test/tools/sched_protocol_test.dart keeps
+/// that the only maker in the daemon.
+extension type const SchedWorktree._(String key) {
+  SchedWorktree.of(String root) : this._(heavyWorktreeKey(root));
+}
+
+/// What a job is. [test] and [itest] split into units that run in batches on
+/// any eligible node; the others are a single unit.
+enum SchedJobKind { test, itest, analyze, build, other }
+
+/// How a slot is named in every log line, note and status: the node and
+/// the slot counted from 1 (`self-linux#1`), the way a worker numbers its
+/// checkouts (`work`, `work-2`; the shim's `lock 1 ...`). Slots are 0-based
+/// everywhere in code; this is the one place they are shown.
+/// (2026-12-04, review of #4869: the daemon wrote `self-linux#0`, the
+/// remote node's messages inside the same line `self-linux#1`, for one
+/// slot.)
+String schedSlotLabel(String node, int slot) => '$node${schedSlotMark(slot)}';
+
+/// [slot] alone as [schedSlotLabel] shows it (`#1`).
+String schedSlotMark(int slot) => '#${slot + 1}';
+
+/// One machine. A remote node with `slots: 2` in workers.local.json is ONE
+/// node with [slots] = 2, not two nodes.
+class SchedNode {
+  const SchedNode({
+    required this.name,
+    required this.platform,
+    required this.capabilities,
+    required this.slots,
+    this.lightSlots = 0,
+    this.memBudgetMb,
+    this.speed = 1.0,
+    this.healthy = true,
+    this.unhealthyWhy,
+    this.flutterVersion,
+    this.cannotPrepare = const <String>{},
+    this.warm = const <int, String>{},
+    this.foreignBookedMb = 0,
+    this.foreignSlots = 0,
+    this.foreignLanes = const <int>{},
+    this.busySlots = const <int>{},
+    this.measuredMb = const <String, int>{},
+    this.memShortWhy,
+  });
+
+  final String name;
+  bool get local => name == kSchedLocalNode;
+  final DistPlatform platform;
+  final Set<String> capabilities;
+
+  /// Concurrent heavy tasks (tests, builds, other; analyze on remote nodes).
+  final int slots;
+
+  /// Extra lanes only analyze tasks use (this machine: kLightSlotCount); an
+  /// analyze task prefers a light lane and falls back to a regular slot.
+  final int lightSlots;
+
+  /// Memory all running tasks together may book: defaultHeavyBudgetMb of
+  /// the node's RAM (this machine: FUSHI_HEAVY_BUDGET_MB or its own RAM; a
+  /// remote node: [schedRemoteLimitMb] of the RAM its probe reported,
+  /// SchedProbe.memTotalMb -- its share, never more than its worker could
+  /// ever admit). Null = RAM unknown (a shim older than `mem_total_mb`):
+  /// slots only. It is also the node's limit: a job one batch of which
+  /// books more here (SchedJob.memMbOn) cannot run on it at all
+  /// (sched_policy.dart _memoryLimitBar).
+  /// 2026-12-02: remote nodes had no budget, so self-linux (16 GB, no swap,
+  /// slots 2) ran a full analyze next to a test batch and the kernel's OOM
+  /// killer took the analysis server (flutter analyze exit 247 = -9).
+  final int? memBudgetMb;
+
+  /// Wall ms per weight ms (DistSpeed.factor); lower is faster.
+  final double speed;
+
+  /// False: no new task goes here ([unhealthyWhy] says why: unreachable,
+  /// paused, low disk, wrong Flutter, worker setup too old).
+  final bool healthy;
+  final String? unhealthyWhy;
+
+  /// The Flutter version the node runs; a job pinned to another version
+  /// (fushi/.fvmrc of its snapshot) does not go here. Null = unknown (not
+  /// probed yet): treated as unhealthy for remote nodes.
+  final String? flutterVersion;
+
+  /// Prepare keys (pub key of a snapshot, see [SchedJob.prepareKey]) this
+  /// node failed to prepare recently (e.g. pub get could not reach github):
+  /// jobs with such a key do not go here until the daemon forgets it.
+  final Set<String> cannotPrepare;
+
+  /// Slot index -> snapshot commit already checked out and prepared there.
+  final Map<int, String> warm;
+
+  /// Only this machine, during the transition: memory and regular slots held
+  /// by tools outside the scheduler (older checkouts' heavy.dart file locks,
+  /// a retiring daemon). They count against [memBudgetMb] and [slots].
+  final int foreignBookedMb;
+  final int foreignSlots;
+
+  /// Light lanes (kLightSlotBase + i) someone else holds (transition layer):
+  /// taken for analyze like [foreignSlots] are for the rest.
+  final Set<int> foreignLanes;
+
+  /// Remote slots that answered busy (someone else's run holds the slot's
+  /// lock) and are not asked again yet. Taken, and for a time nobody here
+  /// knows: unlike this scheduler's own running tasks they have no expected
+  /// end, so no decision may count on them freeing (hold-back, the earliest
+  /// finish, speculation, the ETA). 2026-11-30: they were fed to the policy
+  /// as running tasks ending when the backoff did, so a single-unit job kept
+  /// holding back from a free local slot for a "soon free" remote slot that
+  /// stayed busy, for six minutes.
+  final Set<int> busySlots;
+
+  /// Remote nodes: per memory key ([schedMemKey]: the kind, and the scope
+  /// of an analyze), what one batch needs here by its measured peaks
+  /// (sched_stats.dart schedMeasuredBookMb) -- or more, when a batch of it
+  /// was ended past this node's limit (sched_daemon.dart _measuredOn). A
+  /// key without such a measurement is not in the map ([schedBookMbOn]).
+  final Map<String, int> measuredMb;
+
+  /// Set while the node's worker recently found the machine short of memory
+  /// for a batch (SchedRemoteFailureKind.memory): why; no task goes here
+  /// until the backoff ends.
+  final String? memShortWhy;
+}
+
+/// One unit of work: a test suite (path relative to the package), an itest
+/// file, or the whole of a single-unit job (analyze / build / other: path is
+/// a label).
+class SchedUnit {
+  const SchedUnit({
+    required this.id,
+    required this.path,
+    required this.weightMs,
+    this.platforms,
+    this.capabilities = const <String>{},
+  });
+
+  /// Unique within its job.
+  final int id;
+  final String path;
+
+  /// Estimated wall time on a speed-1.0 node (suite_timings.json weight, or
+  /// the median of the kind for single-unit jobs).
+  final int weightMs;
+
+  /// Null: any platform.
+  final Set<DistPlatform>? platforms;
+  final Set<String> capabilities;
+
+  /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
+  bool get pinned => platforms != null || capabilities.isNotEmpty;
+}
+
+/// What memory of a [kind] job is measured and booked under: the kind, or
+/// for a job of one [scope] (an analyze's: what it analyzes,
+/// test_flow/heavy_analyze_split.dart heavyAnalyzeScope) that kind and
+/// scope. 2026-12-02: the parts of a split whole-app analyze measured and
+/// booked as "analyze" took the whole run's 16 GB each, and their small
+/// peaks would have pulled the whole run's booking down.
+String schedMemKey(SchedJobKind kind, String? scope) =>
+    scope == null ? kind.name : '${kind.name}:$scope';
+
+/// Whether batches under memory key [key] ([schedMemKey]) are all of one
+/// shape, so that one ended at a node's ceiling says what every next one
+/// needs there (sched_daemon.dart _pastCap: a hard floor, and past the
+/// node's budget "cannot run there"): an analyze of one scope, a build. Not
+/// a test (nor an itest): its batches are cut from a queue to the node's slots and
+/// concurrency, one fat batch is no measure of the others, and its key
+/// carries only the shape the client knows (heavy_budget.dart
+/// testMemScope) -- its over-the-ceiling end counts as one more peak
+/// sample of that key, and the batch goes elsewhere (review of #4794: one
+/// fat batch barred every test from a 16 GB node for 14 days).
+bool schedMemKeyFixedShape(String key) => !<String>{
+  SchedJobKind.test.name,
+  SchedJobKind.itest.name,
+}.contains(key.split(':').first);
+
+/// The memory keys a job of [kind] and [scope] books by, its own first and
+/// then each enclosing one ([schedMemKey]; dist_plan.dart
+/// distAnalyzeScopeParent): a part of a split analyze, then its whole
+/// package, then the kind. A key not measured on a node books the first
+/// measured one after it there, its prior ([schedBookMbOn]).
+List<String> schedMemKeyChain(SchedJobKind kind, String? scope) => <String>[
+  for (String? s = scope; s != null; s = distAnalyzeScopeParent(s))
+    schedMemKey(kind, s),
+  kind.name,
+];
+
+/// The first of [keys] ([schedMemKeyChain]) that [measuredMb] holds a
+/// measurement for: the job's own, else its prior; null when none.
+int? schedMeasuredOrPrior(Map<String, int> measuredMb, List<String> keys) {
+  for (final String k in keys) {
+    final int? mb = measuredMb[k];
+    if (mb != null) return mb;
+  }
+  return null;
+}
+
+/// What one batch of a job books on [node]: what it was measured to need
+/// there, else its prior held to the node's budget.
+///
+/// Measured: this machine -- the client's booking [memMb] when it is a
+/// measurement of runs here ([memMeasured], heavy_history
+/// heavyMeasuredBookMb / heavyPastCapMb); another machine -- what batches of
+/// the job's own memory key, the first of [keys] ([schedMemKeyChain]),
+/// measured there ([SchedNode.measuredMb]: p95 + 10% of the peaks its
+/// worker reported, heavy_history heavyBookFromPeaks, or more once one was
+/// ended past the node's ceiling). A measurement past the node's budget
+/// means the job cannot run there (sched_policy.dart _memoryLimitBar).
+///
+/// Not measured, the prior: this machine -- the client's booking (its own
+/// prior: the enclosing scope's measurement here, else the kind's fixed
+/// booking); another machine -- what the first enclosing key measured there
+/// (a part of a split analyze: the whole package's runs), else the kind's
+/// ceiling [capMb] (the client's number says nothing about another OS:
+/// 2026-12-02 a full analyze booked at the Windows desktop's 8 GB was
+/// OOM-killed on self-linux in 36 of 64 runs). A prior is held to the
+/// node's budget, so an unmeasured job can always try a node: it then runs
+/// there alone, under a ceiling of that budget (schedRemoteCapMb; this
+/// machine: its Job), and what it peaks at is its measurement from then on.
+/// 2026-12-02: booked at the 16 GB ceiling, a build that only the 12-13 GB
+/// workers could take could never run anywhere and so was never measured.
+int schedBookMbOn(
+  List<String> keys, {
+  required int memMb,
+  required bool memMeasured,
+  required int capMb,
+  required SchedNode node,
+}) {
+  final int? measured = node.local
+      ? (memMeasured ? memMb : null)
+      : node.measuredMb[keys.first];
+  if (measured != null) return measured;
+  final int prior = node.local
+      ? memMb
+      : schedMeasuredOrPrior(node.measuredMb, keys.skip(1).toList()) ?? capMb;
+  final int? budget = node.memBudgetMb;
+  return budget != null && budget < prior ? budget : prior;
+}
+
+/// The ceiling a remote worker holds one batch to (DIST_MEM_CAP_MB,
+/// worker_proc.sh wp_mem_watch): the kind's ceiling [capMb], and never more
+/// than the node's limit -- its budget, [schedRemoteLimitMb] of its RAM, the
+/// same number that decides whether the job may go there at all -- so a
+/// runaway is ended and reported (and its peak books the kind past the
+/// limit there from then on) instead of taken by the kernel's OOM killer
+/// with whatever else runs there. [memTotalMb] null (RAM unknown): [capMb].
+/// [share]: the node's `memBudgetShare` (DistWorkerConfig.memBudgetShare).
+///
+/// [pastCapMb]: the most a batch of the job's memory key reached when it
+/// was ended at its ceiling there (sched_daemon _pastCap). At or past the
+/// kind's ceiling the key needs more than the kind is given, so a batch is
+/// held to the node's whole limit instead -- it finishes and its peak is a
+/// measurement -- rather than being ended at the same ceiling run after
+/// run (2026-12-02: a part of a split analyze met the 16 GB ceiling; a
+/// node with more to give would have ended it there forever). Past the
+/// limit itself the key cannot run there at all (_memoryLimitBar).
+int schedRemoteCapMb(
+  int capMb,
+  int? memTotalMb, {
+  HeavyBudgetShare share = kHeavyBudgetShare,
+  int? pastCapMb,
+}) {
+  if (memTotalMb == null) return capMb;
+  final int limit = schedRemoteLimitMb(memTotalMb, share: share);
+  if (pastCapMb != null && pastCapMb >= capMb) return limit;
+  return capMb < limit ? capMb : limit;
+}
+
+/// What a remote machine keeps free for its system (DIST_MEM_FLOOR_MB): an
+/// eighth of its RAM, at least 1 GB (RAM unknown: 1 GB).
+int schedRemoteReserveMb(int? memTotalMb) =>
+    memTotalMb == null || memTotalMb ~/ 8 < 1024 ? 1024 : memTotalMb ~/ 8;
+
+/// A remote node's limit and budget (SchedNode.memBudgetMb, sched_daemon
+/// _RemoteNode.memBudgetMb): [share] of its RAM (defaultHeavyBudgetMb,
+/// DistWorkerConfig.memBudgetShare), and never more than the RAM less what
+/// the machine keeps free ([schedRemoteReserveMb]) -- the most its worker
+/// could ever admit (worker_proc.sh wp_mem_admit: available - held - floor
+/// >= need, and available is at most the RAM). The one structural judgment
+/// by memory of a remote node: a batch booked past it cannot run there at
+/// all (sched_policy.dart _memoryLimitBar, a "cannot"), and what the worker
+/// is asked for is held to it ([schedRemoteCapMb] -> [schedRemoteNeedMb]),
+/// so whatever its worker says when it turns a batch down for memory
+/// (mem-short) is about what else holds the machine's memory now, never
+/// that the batch could not fit there: the scheduler treats it as the node
+/// being unavailable for a backoff, bounded by kSchedStalledFor, and never
+/// as a reason the job cannot run there. 2026-12-02: a share near the whole
+/// RAM ("1/1") gave budgets the worker could never admit, and a mem-short
+/// answer was then taken for "cannot run there" -- for a passing shortage
+/// too (another run holding the memory), ending suites that could have
+/// run a few minutes later.
+int schedRemoteLimitMb(
+  int memTotalMb, {
+  HeavyBudgetShare share = kHeavyBudgetShare,
+}) {
+  final int budget = defaultHeavyBudgetMb(memTotalMb, share: share);
+  final int admissible = memTotalMb - schedRemoteReserveMb(memTotalMb);
+  return budget < admissible ? budget : admissible;
+}
+
+/// What one batch is estimated to take on a remote node, for its worker's
+/// admission (DIST_MEM_NEED_MB, worker_proc.sh wp_mem_admit): what batches
+/// of the kind measured there ([measuredMb]), else the client's own booking
+/// [memMb], held to the ceiling [capMb]. Unlike the booking
+/// ([schedBookMbOn]) not the ceiling for an unmeasured kind: the worker
+/// checks the estimate against what the machine really has, and its sampler
+/// ends a batch that outgrows it once the machine runs short -- reported,
+/// its peak measured, so the next estimate is the measurement.
+int schedRemoteNeedMb({
+  required int? measuredMb,
+  required int memMb,
+  required int capMb,
+}) {
+  final int need = measuredMb ?? memMb;
+  return need < capMb ? need : capMb;
+}
+
+/// A job as the policy sees it.
+class SchedJob {
+  const SchedJob({
+    required this.id,
+    required this.session,
+    required this.kind,
+    required this.submittedUs,
+    required this.pending,
+    this.running = 0,
+    this.runningSpeculative = 0,
+    this.localAllowed = true,
+    this.remoteAllowed = false,
+    this.nodes,
+    this.avoid = const <String, Set<int>>{},
+    required this.memMb,
+    required this.capMb,
+    this.memMeasured = false,
+    this.memScope,
+    this.light = false,
+    this.worktreeExclusive,
+    this.flutterVersion,
+    this.prepareKey,
+    this.blockedSinceUs,
+    this.runningUnits = const <SchedUnit>[],
+  });
+
+  final String id;
+
+  /// The client connection it belongs to (fairness is per job, not session).
+  final String session;
+  final SchedJobKind kind;
+  final int submittedUs;
+
+  /// Units not placed yet. Empty with [running] > 0: the job's tail.
+  final List<SchedUnit> pending;
+
+  /// Batches of this job running now (all nodes), and how many of those are
+  /// speculative duplicates.
+  final int running;
+  final int runningSpeculative;
+
+  final bool localAllowed;
+  final bool remoteAllowed;
+
+  /// Null: every node; else only these node names (dist_test --workers).
+  final Set<String>? nodes;
+
+  /// Node name -> unit ids that must not go to that node
+  /// again (a rerun of a red suite on another machine; a unit that hit an
+  /// infrastructure failure there).
+  final Map<String, Set<int>> avoid;
+
+  /// What one batch of this job books on this machine (heavy_budget
+  /// testBookMb / measured book / heavyNeedFor().bookedMb); on any node it
+  /// books [memMbOn] of it, counted against that node's
+  /// [SchedNode.memBudgetMb].
+  final int memMb;
+
+  /// The most one batch of this job may take (heavy_budget's ceiling of its
+  /// kind): what it books on another machine until batches of its kind
+  /// measured there, and the worker's ceiling there (DIST_MEM_CAP_MB).
+  final int capMb;
+
+  /// [memMb] is what runs of this job measured on this machine (else an
+  /// estimate: the kind's fixed booking, an explicit --cap-mb).
+  final bool memMeasured;
+
+  /// What part of its kind this job is, for memory ([schedMemKey]); null:
+  /// the kind as a whole.
+  final String? memScope;
+
+  /// The key its memory is measured and booked under ([schedMemKey]).
+  String get memKey => schedMemKey(kind, memScope);
+
+  /// [memKey], then the keys it books by while not measured
+  /// ([schedMemKeyChain]).
+  List<String> get memKeys => schedMemKeyChain(kind, memScope);
+
+  /// What one batch of this job books on [node] ([schedBookMbOn]).
+  int memMbOn(SchedNode node) => schedBookMbOn(
+    memKeys,
+    memMb: memMb,
+    memMeasured: memMeasured,
+    capMb: capMb,
+    node: node,
+  );
+
+  /// Analyze: may use a light lane.
+  final bool light;
+
+  /// Worktree root when its local runs write build/ (HeavyNeed
+  /// .worktreeExclusive): no two such local tasks of one worktree overlap.
+  final SchedWorktree? worktreeExclusive;
+
+  /// fushi/.fvmrc of the job's snapshot; remote nodes must match.
+  final String? flutterVersion;
+
+  /// Hash of the snapshot's dependency inputs (worker_prepare pub.key);
+  /// see [SchedNode.cannotPrepare].
+  final String? prepareKey;
+
+  /// Since when the job has waited, counted from the first round this
+  /// machine's memory kept it out (schedBlockedSince; cleared when a batch
+  /// of it starts); a job blocked longer than kSchedReserveAfter reserves
+  /// its share (see the policy).
+  final int? blockedSinceUs;
+
+  /// The units of this job's running batches (handed out, not finished).
+  /// The policy needs their platforms, capabilities and weights to place a
+  /// speculative copy of a running batch; a running task with a unit id
+  /// missing here is never copied.
+  final List<SchedUnit> runningUnits;
+
+  int get pendingMs =>
+      pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
+}
+
+/// A batch running now.
+class SchedRunning {
+  const SchedRunning({
+    required this.task,
+    required this.job,
+    required this.node,
+    required this.slot,
+    required this.units,
+    required this.memMb,
+    required this.startedUs,
+    required this.estMs,
+    this.light = false,
+    this.worktreeExclusive,
+    this.duplicateOf,
+  });
+
+  final String task;
+  final String job;
+  final String node;
+
+  /// Slot index on the node (light lanes: kLightSlotBase + i).
+  final int slot;
+  final List<int> units;
+  final int memMb;
+  final int startedUs;
+
+  /// Expected wall time on that node (weights x node speed).
+  final int estMs;
+  final bool light;
+  final SchedWorktree? worktreeExclusive;
+
+  /// A speculative copy of that task (first to finish wins).
+  final String? duplicateOf;
+}
+
+class SchedWorld {
+  const SchedWorld({
+    required this.nowUs,
+    required this.nodes,
+    required this.jobs,
+    required this.running,
+  });
+
+  final int nowUs;
+  final List<SchedNode> nodes;
+  final List<SchedJob> jobs;
+  final List<SchedRunning> running;
+}
+
+/// One decision: run [units] of [job] on [slot] of [node].
+class SchedPlacement {
+  const SchedPlacement({
+    required this.job,
+    required this.node,
+    required this.slot,
+    required this.units,
+    required this.memMb,
+    required this.estMs,
+    this.light = false,
+    this.duplicateOf,
+  });
+
+  final String job;
+  final String node;
+  final int slot;
+  final List<int> units;
+  final int memMb;
+  final int estMs;
+  final bool light;
+
+  /// Set for a speculative copy of a running task.
+  final String? duplicateOf;
+
+  @override
+  String toString() =>
+      'SchedPlacement($job -> ${schedSlotLabel(node, slot)} units=$units mem=$memMb est=$estMs'
+      '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'})';
+}

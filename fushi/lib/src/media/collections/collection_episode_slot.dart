@@ -17,7 +17,12 @@ import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteVideoPlayedMark;
 import 'package:fushi_core/fushi_core.dart'
-    show MediaCollectionItemRow, MediaCollectionRow, MediaKind, VideoBookRow;
+    show
+        MediaCollectionItemRow,
+        MediaCollectionRow,
+        MediaKind,
+        VideoBookRow,
+        rootRegistry;
 
 /// 合集的一个**成员槽**：本地视频行 [local] 或「只在对端、本机没有」的远端占位
 /// [remote]，二者恰一非空。
@@ -69,14 +74,17 @@ class CollectionEpisodeSlot {
   /// 集号 / 分季解析的输入：本地用真实文件路径；远端用 host 下发的文件名
   /// （[RemoteVideoInfo.parseName]：host 刮削后标题已是分集名，按标题解析季号会
   /// 让几十集排成一列，BUG-3613；旧 host / 媒体服务器回落标题）。
-  String get filename => local?.videoPath ?? remote!.parseName;
+  String get filename =>
+      rootRegistry.tryResolveNullable(local?.videoPath) ?? remote!.parseName;
 
   /// 分栏键的底子：本地槽按文件路径派生（手动分栏 / 手动季集指定由调用方经
   /// `loadCollectionSections` 叠上去）；远端槽用 host 下发的生效分栏
   /// （[RemoteVideoInfo.collectionGroupKey]：host 的覆盖表本机没有，BUG-5084），
   /// 旧 host 不下发时按文件名派生。
   String get baseSectionKey => local != null
-      ? collectionGroupKeyForFilename(local!.videoPath)
+      ? collectionGroupKeyForFilename(
+          rootRegistry.localPathOrEmpty(local!.videoPath),
+        )
       : remote!.collectionGroupKey;
 
   int get positionMs => local?.lastPositionMs ?? remote!.positionMs;
@@ -95,7 +103,7 @@ class CollectionEpisodeSlot {
   int? get importedAt => local?.importedAt ?? remote?.importedAt;
 
   /// 封面本地路径（远端槽恒 null，封面走 [remoteCoverUrl]）。
-  String? get coverPath => local?.coverPath;
+  String? get coverPath => rootRegistry.tryResolveNullable(local?.coverPath);
 
   String? get remoteCoverUrl => remote?.coverUrl;
 }
@@ -240,7 +248,8 @@ Map<String, String> pairRemoteEpisodesWithLocal({
 }) {
   if (local.isEmpty || remote.isEmpty) return const <String, String>{};
   final List<int?> localEpisodes = parsedEpisodeNumbersOf(<String>[
-    for (final VideoBookRow row in local) row.videoPath,
+    for (final VideoBookRow row in local)
+      rootRegistry.localPathOrEmpty(row.videoPath),
   ]);
   final Map<CollectionEpisodeIdentity, String?> localByIdentity =
       <CollectionEpisodeIdentity, String?>{};
@@ -248,7 +257,11 @@ Map<String, String> pairRemoteEpisodesWithLocal({
     final int? episode = localEpisodes[i];
     if (episode == null) continue;
     final CollectionEpisodeIdentity identity = (
-      season: parseVideoPath(local[i].videoPath).season ?? 1,
+      season:
+          parseVideoPath(
+            rootRegistry.localPathOrEmpty(local[i].videoPath),
+          ).season ??
+          1,
       episode: episode,
     );
     // 撞号 → 记 null（该身份作废），不按先来后到挑一个。
@@ -327,7 +340,7 @@ class CollectionRemoteContext {
   const CollectionRemoteContext({
     required this.loadRemoteMembers,
     required this.openEpisode,
-    this.coverFetcher,
+    this.coverFetcherFor,
     this.downloadMembers,
     this.scrapeOnHost,
     this.scrapeForHost,
@@ -335,14 +348,15 @@ class CollectionRemoteContext {
     this.downloads,
     this.deleteLocalCopy,
     this.discActions,
-    this.playedMark,
+    this.playedMarkFor,
     this.onPlayedMarked,
   });
 
-  /// 当前远端来源的「已播放」协议（媒体服务器 Jellyfin / Emby）。null = 该来源
-  /// 不支持（互联 / 云盘的看完状态归对端），详情页不给纯远端集出标记菜单项。
-  /// 落地统一走 `setVideosWatched`（本地行 + 服务器回写同一入口）。
-  final RemoteVideoPlayedMark? playedMark;
+  /// 远端集 id → 它所在来源的「已播放」协议（媒体服务器 Jellyfin / Emby）。远端来源
+  /// 可以多个并存（反馈 k5Ey2AglAf），所以按集问；返回 null = 这一集的来源不支持
+  /// （互联 / 云盘的看完状态归对端），详情页不给这一集出标记菜单项。null 函数 = 都不
+  /// 支持。落地统一走 `setVideosWatched`（本地行 + 服务器回写同一入口）。
+  final RemoteVideoPlayedMark? Function(String remoteId)? playedMarkFor;
 
   /// 远端集被标记后通知调用方（作废该来源的清单缓存，之后重读拿到新的已播放）。
   final void Function()? onPlayedMarked;
@@ -363,8 +377,9 @@ class CollectionRemoteContext {
   )
   openEpisode;
 
-  /// 远端封面取数器（钉扎 HTTP 客户端）；null = 远端集只画占位图标。
-  final RemoteCoverFetcher? coverFetcher;
+  /// 远端集的封面取数器（钉扎 HTTP 客户端），按集取——每集配着产出它的那个来源
+  /// （多个远端来源并存，反馈 k5Ey2AglAf）；返回 null = 该集只画占位图标。
+  final RemoteCoverFetcher? Function(RemoteVideoInfo video)? coverFetcherFor;
 
   /// 把本合集**只在对端**的成员整批下载到本机（串行排队，见
   /// `InterconnectDownloadManager.startBatch`）。null = 该远端源不支持下载

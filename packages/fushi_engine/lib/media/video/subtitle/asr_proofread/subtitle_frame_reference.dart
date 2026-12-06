@@ -15,7 +15,8 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show fushiDebugPrint, createScratchTemp;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart'
@@ -163,9 +164,7 @@ Future<Uint8List?> _ffmpegFrame(
   if (isNetworkMediaPath(videoPath) || !await hasLocalMediaFile(videoPath)) {
     return null;
   }
-  final Directory tmp = await Directory.systemTemp.createTemp(
-    'fushi_subtitle_frame_',
-  );
+  final Directory tmp = await createScratchTemp('fushi_subtitle_frame_');
   try {
     final String? produced = await extractVideoFrameViaFfmpeg(
       inputPath: videoPath,

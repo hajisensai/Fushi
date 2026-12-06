@@ -11,7 +11,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_loudness_scanner.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
-import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -74,7 +73,7 @@ class _SlowFfmpeg implements FfmpegBackend {
 
 MusicTracksCompanion _track(String uid) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: uid,
   durationMs: const Value<int?>(2000),
   fileMtimeAt: 1,
@@ -88,8 +87,7 @@ void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('bug5387_'));
   tearDown(() {
-    debugResetSourceScanTempSession();
-    debugSourceScanTempRoot = null;
+    debugScratchRootOverride = null;
     try {
       tmp.deleteSync(recursive: true);
     } on FileSystemException {
@@ -155,7 +153,7 @@ void main() {
     );
     addTearDown(reopened.close);
     expect(
-      await reopened.select(reopened.videoBooks).get(),
+      await reopened.select(reopened.videoBookEntries).get(),
       isEmpty,
       reason: '取消后的扫描一条视频都不能入库',
     );
@@ -216,7 +214,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/01',
             title: '01',
-            videoPath: video.path,
+            videoPath: rootRegistry.toStored(video.path),
           ),
         );
     final VideoContentFingerprint? sampled =

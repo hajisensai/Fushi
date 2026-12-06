@@ -235,7 +235,7 @@ String? resolveLuaSubtitleMirrorTrackId({
   return id;
 }
 
-/// 删除一份字幕镜像 SRT（`systemTemp/fushi_lua_subtitle_mirror` 下的临时文件）。
+/// 删除一份字幕镜像 SRT（`<专属临时根>/fushi_lua_subtitle_mirror` 下的临时文件）。
 ///
 /// [after] 非 null 时先等它完成再删——典型是 libmpv Player 的释放：Windows 上仍被
 /// mpv 打开的文件删不掉。[after] 自身失败不影响删除（释放失败由它自己的调用方报告）。

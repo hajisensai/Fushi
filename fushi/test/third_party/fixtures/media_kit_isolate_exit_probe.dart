@@ -31,6 +31,7 @@ import 'package:media_kit/src/player/native/core/native_library.dart';
 import 'package:media_kit/src/values.dart' show kDebugMode;
 import 'package:vm_service/vm_service.dart' as vm;
 import 'package:vm_service/vm_service_io.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 Future<void> _checkpoint(String message) async {
   stdout.writeln(message);
@@ -170,7 +171,7 @@ Future<void> main(List<String> arguments) async {
   final ReceivePort exited = ReceivePort();
   final ReceivePort failed = ReceivePort();
   final Future<dynamic> exitNotification = exited.first;
-  final Isolate owner = await Isolate.spawn<List<Object>>(
+  final Isolate owner = await spawnJobScopedIsolate<List<Object>>(
     _owner,
     <Object>[ready.sendPort, arguments[0], mode],
     onExit: exited.sendPort,

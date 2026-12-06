@@ -5,16 +5,19 @@
 // 服务端 `POST /v1/me/devices` 把这把公钥挂到同一账户，再把账户信息（非敏感：账户 id、昵称等
 // 公开资料 + 服务地址）回给新设备落档。私钥、恢复码绝不经互联传输——载荷里根本没有它们。
 //
-// 门（与 Profile 传输同一套，见 fushi_sync_server/leaderboard_link.part.dart）：
-//   1. 必须 HTTPS：明文局域网上配对令牌可被嗅探，嗅到的人就能把**自己的**钥匙挂进账户；
-//   2. 只认已配对设备的 per-peer 令牌（共享 token 一律拒）；
-//   3. host 没装配本能力 → 404（旧版），`/api/capabilities` 不声明
+// 门声明在 host 的端点表上（`host_routes.part.dart` 的 `leaderboardLinkGate`），由表按互联统一的
+// 顺序判、统一的格式拒（`InterconnectDenial`）：
+//   1. host 没装配本能力 → 404 `not_available`（旧版 host 也是 404），`/api/capabilities` 不声明
 //      [kInterconnectLeaderboardLinkCapability]；
-//   4. host 用户关了「允许已配对设备自动登录我的账户」（总闸）→ 403 `disabled`；
-//   5. 发起的 peer 没被 host 标记为「我的设备」→ 403 `not_owner_device`。配对常常只是
+//   2. 必须 HTTPS → 403 `https_required`：明文局域网上配对令牌可被嗅探，嗅到的人就能把
+//      **自己的**钥匙挂进账户；
+//   3. 只认已配对设备的 per-peer 令牌（共享 token 一律拒）→ 403 `paired_peer_required`；
+//   4. 发起的 peer 没被 host 标记为「我的设备」→ 403 `not_owner_device`。配对常常只是
 //      借电脑查词 / 串流（朋友的手机也会配），代绑出去的钥匙在服务端是满权限，所以只认
 //      host 主人在配对审批时选了「这是我的设备」、或之后在已配对设备列表里手动标记的 peer；
 //      升级前就配对过的 peer 一律不算（不追溯授权）。
+// 过了门之后才是 handler 的业务拒绝（`leaderboard_link.part.dart`）：
+//   5. host 用户关了「允许已配对设备自动登录我的账户」（总闸）→ 403 `disabled`。
 
 import 'dart:async';
 import 'dart:io';

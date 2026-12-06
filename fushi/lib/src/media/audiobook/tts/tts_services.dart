@@ -3,6 +3,7 @@
 /// 缓存必须全应用一个实例（pin 计数不跨实例），所以统一从这里取。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -21,11 +22,11 @@ import 'package:fushi_engine/tts/tts_pronunciation.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/system_tts_provider.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 class TtsServices {
   TtsServices._(this.prefs)
@@ -130,13 +131,22 @@ class TtsServices {
 
   TtsAudioCache? _cache;
 
+  final StreamController<void> _cacheUsage = StreamController<void>.broadcast();
+
+  /// 这次运行里已经打开过的缓存；还没人用过朗读时为 null（不为了查询去建它）。
+  TtsAudioCache? get openedCache => _cache;
+
+  /// 朗读缓存「有没有句子被钉着」可能变了（存储页的朗读缓存条目据此刷新此刻能不能
+  /// 删）。缓存还没打开时也能先订：打开之后它的变化从这里转出来。
+  Stream<void> get cacheUsageChanges => _cacheUsage.stream;
+
   Future<TtsAudioCache> cache() async {
     final TtsAudioCache? existing = _cache;
     if (existing != null) return existing;
     final Directory support = await enginePaths.supportRootDirectory();
     return _cache ??= TtsAudioCache(
-      root: Directory(p.join(support.path, 'tts_cache')),
-    );
+      root: Directory(AppStorageArea.ttsCache.pathUnder(support.path)),
+    )..addListener(() => _cacheUsage.add(null));
   }
 
   /// 从没配过声音时内置一份「微软 Edge」（免费、免配置，开箱即可朗读）。只在清单

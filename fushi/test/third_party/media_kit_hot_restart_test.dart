@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart' show maskComments;
+import '../helpers/pubspec_lock.dart';
 
 const String _patchPath =
     '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/core/initializer.dart';
@@ -187,12 +188,9 @@ void main() {
     expect(RegExp(r'if\s*\(!_useIsolate\)').allMatches(code), hasLength(2));
     expect(code, contains('InitializerIsolate().create(callback'));
     expect(code, contains('InitializerIsolate().dispose(mpv, ctx)'));
-    final String lock = File('../pubspec.lock').readAsStringSync();
     expect(
-      RegExp(
-        r'  media_kit:\r?\n(?:(?!\r?\n  \w)[\s\S])*',
-      ).firstMatch(lock)?.group(0),
-      contains('version: "1.2.6"'),
+      PubspecLock.ofRepo().versionOf('media_kit'),
+      '1.2.6',
       reason:
           'The initializer patch must track the resolved media_kit version.',
     );

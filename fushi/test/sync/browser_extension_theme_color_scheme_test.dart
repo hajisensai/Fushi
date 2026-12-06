@@ -1,5 +1,5 @@
 // 浏览器扩展「主题：跟随 / 浅色 / 深色」设置：查词请求体带 `colorScheme` 时，
-// `AppModel.browserExtensionThemeColors` 按请求的明暗（而非 app 当前明暗）生成
+// `BrowserExtensionHost.browserExtensionThemeColors` 按请求的明暗（而非 app 当前明暗）生成
 // `--md-*` 等变量，并在 `--fushi-color-scheme` 回显实际采用的明暗；缺省跟随 app。
 import 'dart:io';
 
@@ -14,6 +14,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -65,6 +66,8 @@ void main() {
           'fushi_ext_theme',
         ),
       );
+    // 初始化完成的形态：词典仓库随会话建好并装载（弹窗显示偏好读词典列表，装载前读抛）。
+    await appModel.dictRepo.loadFromDb();
   });
 
   tearDown(() async {
@@ -75,17 +78,16 @@ void main() {
 
   test('缺省跟随 app 当前明暗（浅色 app → light）', () {
     expect(themeNotifier.isDarkMode, isFalse);
-    final Map<String, String> vars = appModel.browserExtensionThemeColors(null);
+    final Map<String, String> vars = appModel.browserExtensionHost
+        .browserExtensionThemeColors(null);
     expect(vars['--fushi-color-scheme'], 'light');
   });
 
   test("请求 'dark' 时按深色生成：回显 dark 且 --md-* 与浅色不同", () {
-    final Map<String, String> light = appModel.browserExtensionThemeColors(
-      'light',
-    );
-    final Map<String, String> dark = appModel.browserExtensionThemeColors(
-      'dark',
-    );
+    final Map<String, String> light = appModel.browserExtensionHost
+        .browserExtensionThemeColors('light');
+    final Map<String, String> dark = appModel.browserExtensionHost
+        .browserExtensionThemeColors('dark');
     expect(light['--fushi-color-scheme'], 'light');
     expect(dark['--fushi-color-scheme'], 'dark');
     // 同一 seed 的明暗 scheme 至少在 surface / on-surface 上不同。
@@ -97,6 +99,9 @@ void main() {
     expect(dark['--text-color'], isNot(light['--text-color']));
     expect(dark['--background-color'], isNot(light['--background-color']));
     // 显式 light 与「跟随（app 当前是浅色）」逐项一致：显式选项不是另一套色。
-    expect(light, appModel.browserExtensionThemeColors(null));
+    expect(
+      light,
+      appModel.browserExtensionHost.browserExtensionThemeColors(null),
+    );
   });
 }

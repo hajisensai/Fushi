@@ -22,15 +22,14 @@
 ///   两种传法都行）
 library;
 
+import 'dart:io';
+
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/onnx/onnx_inference_ort.dart'
     show probeCuda, registerCudaRuntime, selectOrtRuntime;
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_asr_core/asr_core.dart';
 
 /// `--dart-define` 优先；没有就读同名进程环境变量——`tool/run_windows_itest.ps1`

@@ -10,8 +10,8 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:fushi_server/src/cli.dart';
+import 'package:fushi_cli/cli_output.dart' show kExitUnavailable;
 import 'package:fushi_server/src/commands/dict_commands.dart';
-import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -73,6 +73,35 @@ void main() {
         64,
       );
     });
+
+    test('缺词典原生库：dict add 经 CLI 总出口退 69，stderr 点名库与修法（不导入）', () async {
+      // FUSHI_DICTS_LIB 是进程环境，测试进程里改不了：起一个子进程跑真正的 CLI 入口。唯一加载器
+      // （NativeLibraryLoader）把环境变量当第一个候选、不行再试随包位置与测试宿主的本仓 prebuilt，
+      // 所以子进程的工作目录放到仓库外：环境变量指向不存在的文件、向上也找不到 prebuilt，每个候选都
+      // 加载不了。
+      final File zip = File(p.join(tmp.path, 'any.zip'))
+        ..writeAsBytesSync(ZipEncoder().encode(Archive())!);
+      final String missing = p.join(tmp.path, 'no_such_fushidicts_ffi.dll');
+      final ProcessResult r = await Process.run(
+        Platform.resolvedExecutable,
+        <String>[
+          p.absolute(p.join('bin', 'fushi_server.dart')),
+          '-c',
+          config.path,
+          'dict',
+          'add',
+          zip.path,
+        ],
+        workingDirectory: tmp.path,
+        environment: <String, String>{kFushiDictsLibEnv: missing},
+      );
+      final String err = '${r.stderr}';
+      expect(r.exitCode, kExitUnavailable, reason: err);
+      expect(err, contains(missing));
+      expect(err, contains(kFushiDictsLibEnv));
+      expect(err, isNot(contains('Importing')));
+      expect(err, isNot(contains('导入 ')));
+    }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('词典包不存在 → 66；配置不存在 → 66', () async {
       expect(
@@ -385,8 +414,7 @@ void main() {
     });
   });
 
-  final String? libPath = resolveFushiDictsLibraryPath();
-  final bool haveLib = libPath != null && File(libPath).existsSync();
+  // libfushidicts_ffi 是硬依赖（登记表 host_test_lib）：缺库这条直接失败，不 skip。
   test('端到端：dict add 真导入 → dict ls 列出 → dict rm 删除', () async {
     final File zip = File(p.join(tmp.path, 'cli.zip'));
     final Archive archive = Archive();
@@ -471,7 +499,7 @@ void main() {
     );
     expect(jsonDecode(after.stdout.trim()), <Object>[]);
     FushiDicts.nativeLibraryPath = null;
-  }, skip: haveLib ? false : '没有 libfushidicts_ffi（设 $kFushiDictsLibEnv）');
+  });
 }
 
 class _Captured {

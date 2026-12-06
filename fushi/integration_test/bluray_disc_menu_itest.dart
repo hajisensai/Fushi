@@ -12,7 +12,6 @@ import 'package:fushi/src/media/video/video_disc_menu.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/startup/observe_blank_detector.dart';
-import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -23,6 +22,8 @@ import 'helpers/bluray_disc_track_fixture.dart';
 import 'helpers/observe_capture.dart' show observeScreenshotDir;
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+
+import '../test/helpers/video_progress_seed.dart';
 
 /// Real disc VM + native overlay + production video page, never mocked mpv.
 /// Run through tool/run_windows_itest.ps1 with these -DartDefine values:
@@ -108,14 +109,14 @@ void main() {
       final String uid =
           'video/itest-disc-menu-${DateTime.now().microsecondsSinceEpoch}';
       const int resumeSentinel = 12000;
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('BD menu integration fixture'),
-          videoPath: Value(entryPath),
-          lastPositionMs: const Value(resumeSentinel),
+          videoPath: Value(rootRegistry.toStored(entryPath)),
         ),
       );
+      await seedVideoProgress(db, uid, positionMs: resumeSentinel);
       if (verifyTracks) {
         expect(
           entry,
@@ -225,7 +226,12 @@ void main() {
         );
       }
       expect(
-        p.equals((await repo.getByBookUid(titleUid))!.videoPath, expectedPath),
+        p.equals(
+          rootRegistry.localPathOrEmpty(
+            (await repo.getByBookUid(titleUid))!.videoPath,
+          ),
+          expectedPath,
+        ),
         isTrue,
       );
       expect(p.equals(title.debugMiningSource!, expectedPath), isTrue);
