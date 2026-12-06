@@ -841,6 +841,12 @@ void FloatingLyricWindow::DismissNotice() {
   RequestRender();
 }
 
+bool FloatingLyricWindow::NoticeContains(float x, float y) const {
+  return notice_rect_valid_ && x >= notice_rect_.left &&
+         x <= notice_rect_.right && y >= notice_rect_.top &&
+         y <= notice_rect_.bottom;
+}
+
 void FloatingLyricWindow::DrawNotice(float width, float height) {
   notice_rect_valid_ = false;
   const float progress = NoticeProgress(GetTickCount64());
@@ -1720,9 +1726,7 @@ LRESULT FloatingLyricWindow::HandleMessage(HWND hwnd, UINT message,
 
       // 0. 提示胶囊盖在最上层：点它收起，不查词、不拖窗、不触发按钮；带 id 的
       //    （失败胶囊的「点按重试」）同一下回报 Dart 一次。
-      if (notice_rect_valid_ && x >= notice_rect_.left &&
-          x <= notice_rect_.right && y >= notice_rect_.top &&
-          y <= notice_rect_.bottom) {
+      if (NoticeContains(x, y)) {
         const int64_t tapped = notice_id_;
         notice_id_ = 0;
         DismissNotice();
@@ -3163,6 +3167,11 @@ void FloatingLyricWindow::StopHoverLookupPolling() {
 int FloatingLyricWindow::CharIndexAt(float x, float y,
                                      D2D1_RECT_F* out_char_rect) {
   if (text_.empty() || text_layout_ == nullptr) {
+    return -1;
+  }
+  // 提示胶囊盖住的字看不见，也点不到：悬停查词、左键 / 中键 / 侧键查词都经这里判字，
+  // 指针落在胶囊上时一律不命中被它盖住的台词。
+  if (NoticeContains(x, y)) {
     return -1;
   }
   const float local_x = x - text_rect_.left;

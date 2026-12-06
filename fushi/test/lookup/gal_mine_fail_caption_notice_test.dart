@@ -347,6 +347,17 @@ void main() {
       );
       expect(dismiss, greaterThan(0));
       expect(dismiss, lessThan(controls));
+      // 胶囊盖住的台词不判字：悬停 / 左键 / 中键 / 侧键查词都经 CharIndexAt。
+      final int charIndexAt = window.indexOf(
+        'int FloatingLyricWindow::CharIndexAt(',
+      );
+      final int occluded = window.indexOf(
+        'if (NoticeContains(x, y)) {',
+        charIndexAt,
+      );
+      expect(charIndexAt, greaterThan(0));
+      expect(occluded, greaterThan(charIndexAt));
+      expect(occluded, lessThan(window.indexOf('HitTestPoint(', charIndexAt)));
     });
   });
 }

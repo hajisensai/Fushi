@@ -377,6 +377,8 @@ class FloatingLyricWindow {
   void DismissNotice();
   // 把胶囊画进当前 BeginDraw 区间，并记下命中矩形。
   void DrawNotice(float width, float height);
+  // 客户区点 (x, y) 是否落在上一帧画出的胶囊上（点按收起、遮住台词不判字都用它）。
+  bool NoticeContains(float x, float y) const;
   void UpdateToolbarReveal();
   bool CursorInToolbarRevealZone() const;
   // 自动隐藏此刻是否生效。穿透态恒 false——工具条是那时屏幕上唯一还能点的东西
