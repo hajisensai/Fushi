@@ -7,6 +7,8 @@ import 'package:fushi/src/models/library_grid_columns.dart'
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kAnkiSettingsPrefKey,
+        kComboMigrationNoticePendingPrefKey,
+        kComboMigrationReportPrefKey,
         kOnlineLibraryLedgerPrefKey,
         kWhatsNewCardDismissedVersionPrefKey,
         kWhatsNewSeenSeqPrefKey,
@@ -2244,6 +2246,22 @@ class SyncRepository implements InterconnectPairingSource {
       defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.crossProcessState,
+    ),
+    // 配置改成「组合」的迁移报告与「还没提示」标记（拍板台 design-combo-node-split 阶段 3）：
+    // 描述**本库**那一次迁移（组合名、绑定冲突、复习库结论），与 active_profile_id 同族。
+    // 进快照的话切到别的组合会把它剪掉（报告丢失）或把旧报告写回来；跟去别的设备则是
+    // 一份与那边配置对不上的报告。
+    PrefKey<String>(
+      kComboMigrationReportPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey<bool>(
+      kComboMigrationNoticePendingPrefKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
     ),
     // 「本版新内容」看到哪个版本：描述这台设备装过的包，跟去别的设备会误判。
     // 「本版新内容」看到哪个版本：描述本机装过的包，与新手引导标志同族。

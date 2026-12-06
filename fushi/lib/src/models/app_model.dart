@@ -2289,6 +2289,17 @@ class AppModel
   /// repositories / [_isInitialised]. Cleared when the in-flight run completes.
   Future<void>? _initInFlight;
 
+  /// 本实例走的初始化入口（[_runInitialisation] 进门即记；还没初始化时 null）。
+  _InitOutlet? _initOutlet;
+
+  /// 本实例是不是辅助进程的模型（`:popup` 查词进程、无界面复习写入宿主）：只读，不做一次性
+  /// 数据改写（组合格式迁移等）。进程角色由初始化入口决定——库本身不记「谁开的」。还没初始化
+  /// 的实例（测试直接建的模型）按主进程。
+  bool get isAuxiliaryProcess => switch (_initOutlet) {
+    _InitOutlet.dictionaryPopup || _InitOutlet.srsWriteHost => true,
+    _InitOutlet.main || null => false,
+  };
+
   /// Non-null if [initialise] threw; UI should display this instead of spinning.
   String? get initError => _initError;
 
@@ -2753,7 +2764,23 @@ class AppModel
     database,
     platformServices.createAnkiRepository(),
     isDictionaryInstalled: isDictionaryInstalledOnDisk,
+    srsUserData: comboSrsUserData,
+    comboMigrationBackupDirectory: comboMigrationBackupDirectory,
+    normalizesCombos: !isAuxiliaryProcess,
   );
+
+  /// 组合迁移定复习库归属（拍板台 design-srs-shared-library §4.2）：本机复习数据里 [uids] 中哪些有用户数据；
+  /// null = 此刻判断不了（库打不开、主库里还有没搬过的旧复习表……），归属留到下次再定。判据见
+  /// [SrsStorageHost.profileUidsWithUserData]。
+  Future<Set<String>?> comboSrsUserData(List<String> uids) async {
+    final SrsStorageHost? host = _srsStorageHost;
+    if (host == null) return null;
+    return host.profileUidsWithUserData(uids);
+  }
+
+  /// 组合迁移前的原快照备份目录（`<support>/combo_migration_backups/`）。
+  static Future<Directory> comboMigrationBackupDirectory() =>
+      AppPaths.areaDirectory(AppStorageArea.comboMigrationBackups);
 
   @override
   Directory get dictionaryResourceDirectory => _dictionaryResourceDirectory;
@@ -4107,6 +4134,10 @@ class AppModel
       // BUG-1994：切 profile 时「这本词典装没装」只认磁盘目录。闭包是惰性的，
       // 只在 applyProfile（用户操作）里调，那时 late 的资源目录早已就位。
       isDictionaryInstalled: isDictionaryInstalledOnDisk,
+      // 组合迁移（ensureDefaultProfile 里归一）：复习库归属判据与原快照备份。
+      srsUserData: comboSrsUserData,
+      comboMigrationBackupDirectory: comboMigrationBackupDirectory,
+      normalizesCombos: !isAuxiliaryProcess,
     );
     // 系统语音兜底（「朗读声音」里的系统语音预设拿不到 AppModel）按已装词典
     // 的词头语言定语言：现读，词典增删即时生效（BUG-3669）。
@@ -4645,6 +4676,7 @@ class AppModel
   /// 初始化途中读了没装载的偏好这类编程错误）都交给初始化总出口 [_recordInitFailure]，不再抛
   /// （调用方是启动流程本身，再抛没有人接）。三条入口只有这一个 `try`，lint 的 ready-check 按它计一处。
   Future<void> _runInitialisation(_InitOutlet outlet) async {
+    _initOutlet = outlet;
     try {
       switch (outlet) {
         case _InitOutlet.main:
@@ -6023,6 +6055,7 @@ class AppModel
       repository: ProfileRepository(
         _database,
         platformServices.createAnkiRepository(),
+        normalizesCombos: !isAuxiliaryProcess,
       ),
     );
     await prefsRepo.core.settled;

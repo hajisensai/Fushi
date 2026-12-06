@@ -286,6 +286,10 @@ void main() {
         StorageEntryDeletability.no,
       ),
       'srs_backups': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'combo_migration_backups': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'sync-data': (StorageCategoryId.database, StorageEntryDeletability.no),
       'backups': (StorageCategoryId.database, StorageEntryDeletability.no),
       'gpu_runtime': (StorageCategoryId.models, StorageEntryDeletability.no),
