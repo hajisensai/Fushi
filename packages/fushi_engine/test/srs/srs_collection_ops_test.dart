@@ -159,9 +159,9 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
   SrsCollectionOp.renderCard => (
     SrsCollectionOp.renderCard.encodeRequest((
       card: 'c',
-      tts: const SrsCardTtsOptions(fillAudioFields: <String>{'TermAudio'}),
+      tts: const SrsCardTtsOptions.review(templateTags: false),
     )),
-    '{"card":"c","tts":{"tags":true,"fill":["TermAudio"]}}',
+    '{"card":"c","tts":{"tags":false,"fill":true}}',
   ),
   SrsCollectionOp.preview => (
     SrsCollectionOp.preview.encodeRequest('c'),

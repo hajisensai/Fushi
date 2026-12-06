@@ -27,6 +27,7 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsEntityKind, SrsFieldKeys;
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
@@ -213,13 +214,13 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('turning on read-aloud buttons for fields without audio '
-      're-renders the current card: empty SentenceAudio becomes a TTS key', (
+  testWidgets('choosing read-aloud fields in the deck options re-renders the '
+      'current card: empty SentenceAudio becomes a TTS key', (
     WidgetTester tester,
   ) async {
     final SrsDbStore store = await _seed(tester);
     final List<SrsCardFace> faces = <SrsCardFace>[];
-    final ProviderContainer c = await _pumpReview(
+    await _pumpReview(
       tester,
       store: store,
       faces: faces,
@@ -231,7 +232,15 @@ void main() {
     expect(faces.last.showingAnswer, isTrue);
     expect(faces.last.bodyHtml, isNot(contains(kSrsTtsSoundPrefix)));
 
-    c.read(_tts.notifier).state = const SrsReviewTts(fillMissing: true);
+    await tester.runAsync(
+      () => store.editFields(
+        SrsEntityKind.deck,
+        store.defaultDeckId,
+        <String, Object?>{
+          SrsFieldKeys.deckTtsFill: <String>[kSrsSentenceAudioField],
+        },
+      ),
+    );
     await _settle(tester);
     expect(faces.last.showingAnswer, isTrue, reason: '原地重渲，仍在答案面');
     final Match? m = RegExp(
@@ -244,8 +253,8 @@ void main() {
 
   for (final bool apple in <bool>[false, true]) {
     final String ds = apple ? 'Apple' : 'MD3';
-    testWidgets('[$ds] read-aloud sheet: switches write back; the field '
-        'picker only shows while fill is on', (WidgetTester tester) async {
+    testWidgets('[$ds] read-aloud sheet: switches write back; fields '
+        'without audio point to the deck options', (WidgetTester tester) async {
       final List<SrsReviewTts> written = <SrsReviewTts>[];
       await tester.pumpWidget(
         TranslationProvider(
@@ -275,31 +284,27 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final Finder fields = find.byKey(
-        const ValueKey<String>('srs-review-tts-fields'),
-      );
-      expect(fields, findsNothing);
       expect(
         find.byKey(const ValueKey<String>('srs-review-tts-cache-note')),
         findsOneWidget,
       );
+      expect(
+        find.textContaining(t.srs_review_tts_fill_deck_note),
+        findsOneWidget,
+      );
 
       await tester.tap(
-        find.byKey(const ValueKey<String>('srs-review-tts-fill')),
+        find.byKey(const ValueKey<String>('srs-review-tts-template-tags')),
       );
       await tester.pumpAndSettle();
-      expect(written.last.fillMissing, isTrue);
-      expect(written.last.renderOptions.fillAudioFields, <String>{
-        kSrsSentenceAudioField,
-      });
-      expect(fields, findsOneWidget);
+      expect(written.last.templateTags, isFalse);
 
       await tester.tap(
         find.byKey(const ValueKey<String>('srs-review-tts-selection')),
       );
       await tester.pumpAndSettle();
       expect(written.last.speakSelection, isFalse);
-      expect(written.last.fillMissing, isTrue, reason: '前一项改动保留');
+      expect(written.last.templateTags, isFalse, reason: '前一项改动保留');
     });
   }
 }

@@ -2,9 +2,10 @@
 ///
 /// - 识别模板里的 Anki `{{tts}}` 标签（渲染成朗读键）；
 /// - 选中文字时可以朗读；
-/// - 没有音频的字段显示朗读键（例句 / 词头可选）；
 /// - 自动播放也念朗读键；
 /// - 朗读声音（与查词 / 制卡的 TTS 兜底声音同一项）。
+///
+/// 「没有音频的字段显示朗读键」是牌组选项（牌组设置 › 音频，[SrsFieldKeys.deckTtsFill]），不在这里。
 ///
 /// 改了立即生效（按 profile 的偏好 `srs_review_tts`，srs_review_tts.dart）：复习页监听渲染选项，
 /// 当前卡原地重渲。合成的音频怎么缓存见 srs_card_tts_audio.dart。
@@ -13,8 +14,6 @@
 /// 选择器：本文件不进 AppModel 的 import 环，test/build/import_cycle_guard_test.dart）。
 library;
 
-import 'package:fushi_engine/srs/srs_card_tts.dart' show kSrsSentenceAudioField;
-import 'package:fushi_anki/fushi_anki_core.dart' show FushiCardFields;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -22,12 +21,8 @@ import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
-    show FushiSegmentedButton;
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -124,45 +119,6 @@ class _SrsReviewTtsSheetState extends State<SrsReviewTtsSheet> {
             ),
             stagger(
               AdaptiveSettingsSwitchRow(
-                key: const ValueKey<String>('srs-review-tts-fill'),
-                title: t.srs_review_tts_fill,
-                subtitle: t.srs_review_tts_fill_hint,
-                subtitleMaxLines: 4,
-                value: tts.fillMissing,
-                onChanged: (bool v) => _set(tts.copyWith(fillMissing: v)),
-              ),
-            ),
-            stagger(
-              FushiAnimatedSize(
-                duration: fushiMotionDuration(context, FushiMotion.short),
-                curve: FushiMotion.standard,
-                child: tts.fillMissing
-                    ? Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: tokens.spacing.page,
-                          vertical: tokens.spacing.gap,
-                        ),
-                        child: FushiSegmentedButton<String>(
-                          key: const ValueKey<String>('srs-review-tts-fields'),
-                          multiSelectionEnabled: true,
-                          emptySelectionAllowed: true,
-                          selected: tts.fillFields,
-                          segments: <ButtonSegment<String>>[
-                            for (final String f in kSrsReviewTtsFillFieldOrder)
-                              ButtonSegment<String>(
-                                value: f,
-                                label: Text(_fieldLabel(f)),
-                              ),
-                          ],
-                          onSelectionChanged: (Set<String> v) =>
-                              _set(tts.copyWith(fillFields: v)),
-                        ),
-                      )
-                    : const SizedBox(width: double.infinity),
-              ),
-            ),
-            stagger(
-              AdaptiveSettingsSwitchRow(
                 key: const ValueKey<String>('srs-review-tts-autoplay'),
                 title: t.srs_review_tts_autoplay,
                 subtitle: t.srs_review_tts_autoplay_hint,
@@ -190,7 +146,8 @@ class _SrsReviewTtsSheetState extends State<SrsReviewTtsSheet> {
                   0,
                 ),
                 child: Text(
-                  t.srs_review_tts_cache_note,
+                  '${t.srs_review_tts_fill_deck_note}
+${t.srs_review_tts_cache_note}',
                   key: const ValueKey<String>('srs-review-tts-cache-note'),
                   style: context.fushiType.bodySmall.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -204,9 +161,3 @@ class _SrsReviewTtsSheetState extends State<SrsReviewTtsSheet> {
     );
   }
 }
-
-String _fieldLabel(String field) => switch (field) {
-  kSrsSentenceAudioField => t.srs_review_tts_field_sentence,
-  FushiCardFields.termAudio => t.srs_review_tts_field_term,
-  _ => field,
-};

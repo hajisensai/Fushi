@@ -247,32 +247,32 @@ void main() {
   });
 
   group('SrsReviewTts', () {
-    test('默认：认 {{tts}}、选中可朗读、不填字段、自动播放也念', () {
+    test('默认：认 {{tts}}、选中可朗读、自动播放也念；出题按牌组选项填字段', () {
       const SrsReviewTts d = SrsReviewTts();
       expect(SrsReviewTts.decode(''), d);
       expect(SrsReviewTts.decode('not json'), d);
-      expect(d.renderOptions, const SrsCardTtsOptions());
+      expect(
+        d.renderOptions,
+        const SrsCardTtsOptions(templateTags: true, fillFromDeck: true),
+      );
     });
 
-    test('编码往返；只有开着「填字段」时渲染选项才带字段', () {
+    test('编码往返；旧值里的 fill / fields 不再认', () {
       const SrsReviewTts v = SrsReviewTts(
         templateTags: false,
         speakSelection: false,
-        fillMissing: true,
-        fillFields: <String>{'TermAudio', 'SentenceAudio'},
         autoplay: false,
       );
       expect(SrsReviewTts.decode(v.encode()), v);
       expect(
         v.renderOptions,
-        const SrsCardTtsOptions(
-          templateTags: false,
-          fillAudioFields: <String>{'TermAudio', 'SentenceAudio'},
-        ),
+        const SrsCardTtsOptions.review(templateTags: false),
       );
       expect(
-        v.copyWith(fillMissing: false).renderOptions.fillAudioFields,
-        isEmpty,
+        SrsReviewTts.decode(
+          '{"v":1,"tags":true,"fill":true,"fields":["TermAudio"]}',
+        ),
+        const SrsReviewTts(),
       );
     });
   });

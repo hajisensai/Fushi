@@ -4,6 +4,7 @@ import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsEntityKind, SrsFieldKeys;
 import 'package:test/test.dart';
 
 import 'apkg/apkg_test_support.dart';
@@ -212,32 +213,42 @@ void main() {
   });
 
   group('SrsCardTtsOptions', () {
-    test('JSON 往返；不认识的字段名丢掉', () {
-      const SrsCardTtsOptions o = SrsCardTtsOptions(
-        templateTags: false,
-        fillAudioFields: <String>{'SentenceAudio'},
-      );
+    test('JSON 往返；缺省 / 坏值 = 认标签、不填', () {
+      const SrsCardTtsOptions o = SrsCardTtsOptions.review(templateTags: false);
+      expect(o.fillFromDeck, isTrue);
       expect(SrsCardTtsOptions.fromJson(o.toJson()), o);
       expect(
-        SrsCardTtsOptions.fromJson(<String, Object?>{
-          'fill': <Object?>['SentenceAudio', 'Bogus', 3],
-        }).fillAudioFields,
-        <String>{'SentenceAudio'},
+        SrsCardTtsOptions.fromJson(<String, Object?>{'fill': 'yes'}),
+        const SrsCardTtsOptions(),
       );
       expect(SrsCardTtsOptions.fromJson(null), const SrsCardTtsOptions());
+    });
+
+    test('牌组选项里不认识的字段名丢掉', () {
+      expect(srsTtsFillFieldsOf(<String>{'SentenceAudio', 'Bogus'}), <String>{
+        'SentenceAudio',
+      });
     });
   });
 
   group('renderCard', () {
     int t = DateTime.utc(2026, 11, 26, 12).millisecondsSinceEpoch;
 
+    const Map<String, String> word = <String, String>{
+      'Expression': '偶然',
+      'ExpressionReading': 'ぐうぜん',
+      'Sentence': '散歩の途中で偶然会った。',
+    };
+
     Future<SrsRenderedCard> render(
       SrsDbStore s,
       Map<String, String> fieldsByKey, {
+      String? deckId,
       SrsCardTtsOptions tts = const SrsCardTtsOptions(),
     }) async {
       final String note = await s.createNote(
         noteTypeId: s.fushiCardNoteTypeId,
+        deckId: deckId,
         fieldsById: <String, String>{
           srsFushiCardFieldId(kProfile, 'MainDefinition'):
               '<ol><li>by chance</li></ol>',
@@ -250,30 +261,38 @@ void main() {
       return (await s.renderCard(card.id, tts: tts))!;
     }
 
-    test('选了填字段：空的例句音频与单词音频出朗读键，原生卡面字段同一份', () async {
+    bool hasTts(SrsRenderedCard r) =>
+        r.fields.values.join().contains(kSrsTtsSoundPrefix);
+
+    test('牌组选了朗读字段：复习出题时空的例句音频与单词音频出朗读键', () async {
       final SrsDbStore s = await openTestStore(
         profileUid: kProfile,
         deviceId: 'a',
         now: () => t,
       );
-      final SrsRenderedCard plain = await render(s, <String, String>{
-        'Expression': '偶然',
-        'ExpressionReading': 'ぐうぜん',
-        'Sentence': '散歩の途中で偶然会った。',
-      });
-      expect(plain.fields.values.join(), isNot(contains(kSrsTtsSoundPrefix)));
-
-      final SrsRenderedCard filled = await render(
-        s,
-        <String, String>{
-          'Expression': '偶然',
-          'ExpressionReading': 'ぐうぜん',
-          'Sentence': '散歩の途中で偶然会った。',
-        },
-        tts: const SrsCardTtsOptions(
-          fillAudioFields: kSrsTtsFillableAudioFields,
-        ),
+      const SrsCardTtsOptions review = SrsCardTtsOptions.review(
+        templateTags: true,
       );
+      expect(
+        hasTts(await render(s, word, tts: review)),
+        isFalse,
+        reason: '牌组没设朗读字段 = 不出',
+      );
+
+      await s.editFields(SrsEntityKind.deck, s.defaultDeckId, <String, Object?>{
+        SrsFieldKeys.deckTtsFill: <String>[
+          'SentenceAudio',
+          FushiCardFields.termAudio,
+          'Bogus',
+        ],
+      });
+      expect(
+        hasTts(await render(s, word)),
+        isFalse,
+        reason: '不是复习出题（浏览预览 / AnkiConnect）照原样',
+      );
+
+      final SrsRenderedCard filled = await render(s, word, tts: review);
       final String sentenceAudio = FushiCardFields.value(
         filled.fields,
         'SentenceAudio',
@@ -284,6 +303,45 @@ void main() {
       )!;
       expect(_firstTts(sentenceAudio)!.text, '散歩の途中で偶然会った。');
       expect(_firstTts(termAudio)!.text, 'ぐうぜん');
+    });
+
+    test('子牌组继承 own 祖先的朗读字段；自己 own 时看自己的', () async {
+      final SrsDbStore s = await openTestStore(
+        profileUid: kProfile,
+        deviceId: 'a',
+        now: () => t,
+      );
+      const SrsCardTtsOptions review = SrsCardTtsOptions.review(
+        templateTags: true,
+      );
+      final String parent = await s.createDeck('Parent');
+      await s.editFields(SrsEntityKind.deck, parent, <String, Object?>{
+        SrsFieldKeys.deckTtsFill: <String>['SentenceAudio'],
+      });
+      final String kid = await s.createDeck('Kid', parentId: parent);
+      final SrsRenderedCard inherited = await render(
+        s,
+        word,
+        deckId: kid,
+        tts: review,
+      );
+      expect(
+        _firstTts(FushiCardFields.value(inherited.fields, 'SentenceAudio')!),
+        isNotNull,
+      );
+      expect(
+        FushiCardFields.value(inherited.fields, FushiCardFields.termAudio),
+        isNot(contains(kSrsTtsSoundPrefix)),
+      );
+
+      await s.editFields(SrsEntityKind.deck, kid, <String, Object?>{
+        SrsFieldKeys.deckParamsMode: 'own',
+      });
+      expect(
+        hasTts(await render(s, word, deckId: kid, tts: review)),
+        isFalse,
+        reason: 'own 的子牌组没设朗读字段',
+      );
     });
   });
 }

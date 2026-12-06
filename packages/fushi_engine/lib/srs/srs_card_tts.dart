@@ -11,7 +11,8 @@
 /// 那一套，不另起一条播放链；只有「按名字找文件」那一步认出 `fushi-tts:` 前缀改去合成 /
 /// 取缓存（app 侧 srs_card_tts_audio.dart）。
 ///
-/// 「没有音频的字段出朗读键」（[SrsCardTtsOptions.fillAudioFields]）在**渲染前**把空的
+/// 「没有音频的字段出朗读键」（[SrsCardTtsOptions.fillFromDeck]：哪几个字段按卡片所在牌组的
+/// 牌组选项 `ttsFill` 定，随参数继承走 own 祖先）在**渲染前**把空的
 /// `TermAudio`（旧名 `ExpressionAudio`）/ `SentenceAudio` 字段值换成同一种伪声音标记：模板里
 /// 放这个字段的位置（Lapis 的音频容器、`{{#SentenceAudio}}` 区段、原生卡面的发音键）就自然
 /// 出一颗朗读键，不改模板、不写回笔记。
@@ -143,32 +144,32 @@ bool srsIsTtsSoundName(String name) => name.startsWith(kSrsTtsSoundPrefix);
 class SrsCardTtsOptions {
   const SrsCardTtsOptions({
     this.templateTags = true,
-    this.fillAudioFields = const <String>{},
+    this.fillFromDeck = false,
   });
+
+  /// 复习出题用的选项：认 `{{tts}}` 由 [templateTags] 定，按牌组选项填朗读键。
+  const SrsCardTtsOptions.review({required bool templateTags})
+    : this(templateTags: templateTags, fillFromDeck: true);
 
   /// 认模板里的 `{{tts}}`（[srsRenderTtsTags]）。false = 标签整段去掉（不显示原始标记）。
   final bool templateTags;
 
-  /// 这些音频字段（规范名：[FushiCardFields.termAudio] / [kSrsSentenceAudioField]）没有音频时
-  /// 填一颗朗读键（[srsFillTtsAudioFields]）。空 = 不填。
-  final Set<String> fillAudioFields;
+  /// 按卡片所在牌组（own 祖先）的牌组选项 `ttsFill`（fushi_srs `SrsFieldKeys.deckTtsFill`）给
+  /// 没有音频的字段填朗读键（[srsFillTtsAudioFields]）。只有复习出题开（[SrsCardTtsOptions.review]）：
+  /// 浏览预览、模板编辑、AnkiConnect 渲染照原样。
+  final bool fillFromDeck;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'tags': templateTags,
-    'fill': fillAudioFields.toList()..sort(),
+    'fill': fillFromDeck,
   };
 
   /// 远程请求里的选项；缺省 / 坏值 = 默认（认 `{{tts}}`、不填字段）。
   static SrsCardTtsOptions fromJson(Object? raw) {
     if (raw is! Map) return const SrsCardTtsOptions();
-    final Object? fill = raw['fill'];
     return SrsCardTtsOptions(
       templateTags: raw['tags'] != false,
-      fillAudioFields: <String>{
-        if (fill is List)
-          for (final Object? f in fill)
-            if (f is String && kSrsTtsFillableAudioFields.contains(f)) f,
-      },
+      fillFromDeck: raw['fill'] == true,
     );
   }
 
@@ -176,13 +177,15 @@ class SrsCardTtsOptions {
   bool operator ==(Object other) =>
       other is SrsCardTtsOptions &&
       other.templateTags == templateTags &&
-      other.fillAudioFields.length == fillAudioFields.length &&
-      other.fillAudioFields.containsAll(fillAudioFields);
+      other.fillFromDeck == fillFromDeck;
 
   @override
-  int get hashCode =>
-      Object.hash(templateTags, Object.hashAllUnordered(fillAudioFields));
+  int get hashCode => Object.hash(templateTags, fillFromDeck);
 }
+
+/// 牌组选项 `ttsFill` 的值（fushi_srs `SrsDeckView.ttsFillFields`）里认得的字段：不认识的名字丢掉。
+Set<String> srsTtsFillFieldsOf(Set<String> deckValue) =>
+    deckValue.intersection(kSrsTtsFillableAudioFields);
 
 /// 可以「没有音频时出朗读键」的音频字段（规范名）。
 const Set<String> kSrsTtsFillableAudioFields = <String>{

@@ -4455,6 +4455,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     return <String>{...(r['refs']! as List).cast<String>()};
   }
 
+  /// 卡片所在牌组（参数继承到 own 祖先，与自动播放同一判据）的「没有音频就出朗读键」字段。
+  Future<Set<String>> _ttsFillFieldsOf(String deckId) async {
+    final SrsDeckTree tree = await deckTree();
+    final String id = tree.effectiveDeckOf(deckId, fallback: defaultDeckId);
+    if (tree[id] == null) return const <String>{};
+    return srsTtsFillFieldsOf(tree.paramsOwner(id).ttsFillFields);
+  }
+
   Future<SrsSchedulingConfig> schedulingConfigFor(String deckId) async =>
       _schedulingConfigIn(await deckTree(), deckId);
 
@@ -6098,8 +6106,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   ///
   /// 调用方刚取过这张卡的 [cardDetail] 时传进来（[detail]），不再读第二遍（复习页出题 / 预取）。
   ///
-  /// [tts]：朗读键（srs_card_tts.dart）——渲染前给没有音频的字段填朗读键，渲染后把 `{{tts}}` 的
-  /// 输出换成朗读键。缺省认 `{{tts}}`、不填字段。
+  /// [tts]：朗读键（srs_card_tts.dart）——渲染前按卡片所在牌组的 `ttsFill` 选项给没有音频的字段填
+  /// 朗读键（[SrsCardTtsOptions.fillFromDeck]），渲染后把 `{{tts}}` 的输出换成朗读键。缺省认
+  /// `{{tts}}`、不填字段。
   @override
   Future<SrsRenderedCard?> renderCard(
     String cardId, {
@@ -6117,7 +6126,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     // 只登记一次样式）。样式文件还没同步到时去掉引用行，不让 WebView 去请求相对地址。
     final Map<String, String> fields = srsFillTtsAudioFields(
       await expandFields(_fieldsByName(d.note, d.noteType), dropMissing: true),
-      tts.fillAudioFields,
+      tts.fillFromDeck
+          ? await _ttsFillFieldsOf(d.card.deckId)
+          : const <String>{},
     );
     final AnkiCardSpecialFields specials = AnkiCardSpecialFields(
       tags: d.note.tags,
