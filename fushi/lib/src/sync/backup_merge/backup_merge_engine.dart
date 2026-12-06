@@ -7,6 +7,8 @@ import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi/src/models/audio_source_config.dart' show AudioSourceKind;
 import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey, kWorkProfileSessionPrefKey;
+import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
+    show fushiSettingsTree, normalizeLegacySettingKey;
 import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart'
     show joinPrefTag, splitPrefTag;
@@ -48,6 +50,12 @@ import 'package:fushi_engine/media/video/strm_file.dart'
         isNetworkOnlyVideoPath,
         kNetworkStreamSchemes,
         kSourceLibrarySftpScheme;
+import 'package:fushi_engine/profile/combo/combo_rows.dart'
+    show ComboRole, decodeComboRows, kComboRoleKey;
+import 'package:fushi_engine/profile/combo/combo_share.dart'
+    show mergeComboProfileRows;
+import 'package:fushi_engine/profile/combo/settings_tree.dart'
+    show SettingKey, SettingsTree, kComboSyntheticCategory;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart'
     show AggregateMergeService;
 import 'package:fushi_engine/sync/collection_book_identity_index.dart'
@@ -2092,28 +2100,140 @@ class BackupMergeEngine extends BackupMergePreviewer {
     );
   }
 
+  /// 每份 src Profile 的 `profile_settings` 落到本机同名那份（组合阶段 6 的备份合并规则，设计
+  /// `docs/specs/2026-11-23-combo-settings-tree-design.md` §4.4，规则本体在引擎
+  /// [mergeComboProfileRows]）：本机默认组合保持默认；对端的默认组合 / 整份快照按本机默认组合
+  /// diff 成普通组合；两边同名的组合单独设置的叶子取并集、都拆了的叶子整组以本机为准（叶子是
+  /// 原子的，不逐键混拼）；对端的共享复习库指针不带进来。本机还不是组合格式（迁移前）时照旧
+  /// 「本机有的键保留、缺的键补」。[localNames] 是合并前本机已有的 Profile 名。
+  ///
+  /// 本机默认组合的值取它的行（它是激活配置时行是上次切走 / 快照时的值）：只用来判对端哪些
+  /// 叶子与本机默认不同，不改本机任何设置值。
+  Future<void> _mergeProfileSettings(Set<String> localNames) async {
+    final SettingsTree tree = fushiSettingsTree;
+    final Map<int, Map<SettingKey, String>> srcRows =
+        <int, Map<SettingKey, String>>{};
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT profile_id, category, "key", "value" '
+              'FROM $_srcAlias.profile_settings',
+            )
+            .get()) {
+      (srcRows[r.read<int>('profile_id')] ??=
+          <SettingKey, String>{})[SettingKey(
+        r.read<String>('category'),
+        r.read<String>('key'),
+      )] = r.read<String>(
+        'value',
+      );
+    }
+    final Map<String, int> localIdByName = <String, int>{
+      for (final QueryRow r
+          in await _target.select('SELECT id, name FROM profiles').get())
+        r.read<String>('name'): r.read<int>('id'),
+    };
+    int? localDefaultId;
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT profile_id FROM profile_settings '
+              'WHERE category = ? AND "key" = ? AND "value" = ?',
+              variables: <Variable<Object>>[
+                Variable<String>(kComboSyntheticCategory),
+                Variable<String>(kComboRoleKey),
+                Variable<String>(ComboRole.defaults.wire),
+              ],
+            )
+            .get()) {
+      final int id = r.read<int>('profile_id');
+      if (localDefaultId == null || id < localDefaultId) localDefaultId = id;
+    }
+    final bool comboWorld = localDefaultId != null;
+    Future<Map<SettingKey, String>> localRowsOf(int id) async =>
+        _normalizedProfileRows(<SettingKey, String>{
+          for (final QueryRow r
+              in await _target
+                  .select(
+                    'SELECT category, "key", "value" FROM profile_settings '
+                    'WHERE profile_id = ?',
+                    variables: <Variable<Object>>[Variable<int>(id)],
+                  )
+                  .get())
+            SettingKey(r.read<String>('category'), r.read<String>('key')): r
+                .read<String>('value'),
+        }, comboWorld: comboWorld);
+    final Map<SettingKey, String>? localDefaultValues = localDefaultId == null
+        ? null
+        : decodeComboRows(tree, await localRowsOf(localDefaultId)).values;
+
+    for (final QueryRow r
+        in await _target
+            .select('SELECT id, name, uid FROM $_srcAlias.profiles')
+            .get()) {
+      final String name = r.read<String>('name');
+      final int? targetId = localIdByName[name];
+      if (targetId == null) continue;
+      final Map<SettingKey, String>? merged = mergeComboProfileRows(
+        tree: tree,
+        local: localNames.contains(name) ? await localRowsOf(targetId) : null,
+        incoming: _normalizedProfileRows(
+          srcRows[r.read<int>('id')] ?? const <SettingKey, String>{},
+          comboWorld: comboWorld,
+        ),
+        incomingUid: r.readNullable<String>('uid'),
+        localDefaultValues: localDefaultValues,
+      );
+      if (merged == null) continue;
+      await _target.write(
+        BackupMergeTable.profileSettings,
+        'DELETE FROM profile_settings WHERE profile_id = ?',
+        args: <Object?>[targetId],
+      );
+      for (final MapEntry<SettingKey, String> e in merged.entries) {
+        await _target.write(
+          BackupMergeTable.profileSettings,
+          'INSERT INTO profile_settings (profile_id, category, "key", "value") '
+          'VALUES (?, ?, ?, ?)',
+          args: <Object?>[targetId, e.key.category, e.key.key, e.value],
+        );
+      }
+    }
+  }
+
+  /// 组合格式的库里，存量快照的旧 category（`dictionary` / `reader`）换成今天落到的 pref 键再比较
+  /// （与 `ComboRepository.rowsOf` 同一映射，撞键时新式行优先）；迁移前的库原样保留行。
+  static Map<SettingKey, String> _normalizedProfileRows(
+    Map<SettingKey, String> rows, {
+    required bool comboWorld,
+  }) {
+    if (!comboWorld) return rows;
+    final Map<SettingKey, String> modern = <SettingKey, String>{};
+    final Map<SettingKey, String> legacy = <SettingKey, String>{};
+    for (final MapEntry<SettingKey, String> e in rows.entries) {
+      final SettingKey k = normalizeLegacySettingKey(e.key);
+      (identical(k, e.key) ? modern : legacy)[k] = e.value;
+    }
+    return <SettingKey, String>{...legacy, ...modern};
+  }
+
   /// Profiles UNION by name (device keeps its own profile + id on a name clash),
   /// then the three child tables with src profile_id REMAPPED to the target id
   /// resolved by profile name (necessary because Profiles.id is autoincrement --
   /// FK children would otherwise dangle / cross).
   Future<void> _mergeProfilesAndChildren() async {
+    final Set<String> localNames = <String>{
+      for (final QueryRow r
+          in await _target.select('SELECT name FROM profiles').get())
+        r.read<String>('name'),
+    };
     await _target.write(
       BackupMergeTable.profiles,
       'INSERT INTO profiles (name, created_at, updated_at) '
       'SELECT name, created_at, updated_at FROM $_srcAlias.profiles AS s '
       'WHERE NOT EXISTS (SELECT 1 FROM profiles AS t WHERE t.name = s.name)',
     );
-    await _target.write(
-      BackupMergeTable.profileSettings,
-      'INSERT INTO profile_settings (profile_id, category, "key", "value") '
-      'SELECT tp.id, sps.category, sps."key", sps."value" '
-      'FROM $_srcAlias.profile_settings AS sps '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = sps.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
-      'WHERE NOT EXISTS (SELECT 1 FROM profile_settings AS m '
-      'WHERE m.profile_id = tp.id AND m.category = sps.category '
-      'AND m."key" = sps."key")',
-    );
+    await _mergeProfileSettings(localNames);
     await _target.write(
       BackupMergeTable.mediaTypeProfiles,
       'INSERT INTO media_type_profiles (media_type, profile_id) '

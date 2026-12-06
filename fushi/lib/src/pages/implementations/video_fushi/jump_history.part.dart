@@ -244,6 +244,47 @@ extension _VideoJumpBack on _VideoFushiPageState {
     );
   }
 
+  /// 「⋯」溢出菜单里常驻的「本作品配置：…」（拍板台 design-avatar-combo-placement ④）：这部视频
+  /// 此刻按哪几层绑定的哪份组合解析，点开是它的最终生效值表。解析入参取本页进作品会话时登记的
+  /// 那份（[WorkProfileScope.contextOf]）。
+  VideoBarEntry? _videoWorkComboMenuEntry() {
+    final WorkProfileScope scope = WorkProfileScope.instance;
+    final WorkComboContext? work = scope.contextOf(this);
+    final ProfileUiState profiles = ref.read(profileViewModelProvider);
+    final FushiToolbarItem? item = workComboToolbarItem(
+      work: work,
+      layers: scope.sessionOf(this)?.layers ?? const {},
+      listedNames: <int, String>{
+        for (final ProfileRow p in profiles.profiles) p.id: p.name,
+      },
+      defaultName: profiles.activeProfile?.name ?? '',
+      onOpen: () {
+        if (work == null) return;
+        unawaited(
+          showWorkComboDialog(
+            context,
+            editing: ref.read(profileViewModelProvider.notifier),
+            work: work,
+            title: _bookRow?.title ?? '',
+            askName: askWorkComboSaveAsName,
+          ),
+        );
+      },
+    );
+    if (item == null) return null;
+    return VideoBarEntry(
+      cluster: VideoBarCluster.end,
+      folded: true,
+      slotKey: item.key,
+      menuAction: VideoBarMenuAction(
+        icon: item.icon,
+        label: item.label,
+        onSelected: () => item.onPressed?.call(),
+      ),
+      child: const SizedBox.shrink(),
+    );
+  }
+
   /// 「↶ / ↷」两颗按钮（不画时空表）。按钮定义取共用件 [jumpHistoryToolbarItems]
   /// （tooltip / 长按 / key 三页同源），经 [FushiToolbarButton.iconBuilder] 套上
   /// 控制条统一的 [_chromeIconButton]（中性档，插入时弹簧缩放 + 淡入）。
