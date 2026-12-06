@@ -118,6 +118,7 @@ class VideoDownloadEnqueueRequest {
     required this.backendTarget,
     required this.targetSourceId,
     this.subtitlePolicy = VideoDownloadSubtitlePolicy.bestEffort,
+    this.subtitlePin,
     this.priority = 0,
     this.maxAttempts = 6,
     this.coverUrl,
@@ -130,6 +131,11 @@ class VideoDownloadEnqueueRequest {
   final VideoDownloadBackendTarget backendTarget;
   final int targetSourceId;
   final VideoDownloadSubtitlePolicy subtitlePolicy;
+
+  /// 用户手选的字幕条目钉选（v185 `subtitle_pin_json`）：字幕阶段只在这个条目里按包内
+  /// 真实文件名对位。null = 全局字幕语言 + 作品身份自动匹配。[subtitlePolicy] 为
+  /// none 时不起作用。
+  final VideoDownloadSubtitlePin? subtitlePin;
   final int priority;
   final int maxAttempts;
   final String? coverUrl;
@@ -1500,6 +1506,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
               const LibraryVideoOrganization().stored,
             ),
             subtitlePolicy: Value<String>(request.subtitlePolicy.name),
+            subtitlePin: Value<VideoDownloadSubtitlePin?>(request.subtitlePin),
             lifecycle: const Value<String>(VideoDownloadJobLifecycle.active),
             stage: const Value<String>(VideoDownloadJobStage.enqueue),
             priority: Value<int>(request.priority),
@@ -1816,6 +1823,18 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       ...'${season ?? ''}:${episode ?? ''}'.codeUnits,
     ]).toString();
     final String subtitleId = '$jobId:manual:$selectionKey';
+    // 用户点名的字幕不在任务钉选的条目里（别的来源 / 别的条目）：这次点名比当初的条目
+    // 钉选更具体，钉选让位、清掉——否则字幕阶段只在钉选条目里重搜，永远找不回这一条。
+    final VideoDownloadSubtitlePin? pin = job.subtitlePin;
+    if (pin != null &&
+        (candidate.providerId != pin.provider.stored ||
+            candidate.collectionId != pin.entryId)) {
+      await database.setVideoDownloadJobSubtitlePin(
+        jobId: jobId,
+        pin: null,
+        nowAt: now,
+      );
+    }
     await database.upsertVideoDownloadJobSubtitle(
       VideoDownloadJobSubtitlesCompanion(
         subtitleId: Value<String>(subtitleId),

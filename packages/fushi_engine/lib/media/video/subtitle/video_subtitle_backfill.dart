@@ -221,9 +221,11 @@ class VideoSubtitleBackfillService {
       );
     }
 
+    final VideoSubtitleSearchRequest request;
     final ProviderBatchResult<VideoSubtitleCandidate> result;
     try {
-      result = await registry.search(await _request(target, video));
+      request = await _request(target, video);
+      result = await registry.search(request);
     } on Object catch (error) {
       return SubtitleBackfillResult(
         SubtitleBackfillOutcome.failed,
@@ -233,7 +235,7 @@ class VideoSubtitleBackfillService {
     if (result.items.isEmpty) {
       return SubtitleBackfillResult(
         SubtitleBackfillOutcome.noCandidate,
-        detail: registry.describeEmptySearch(result),
+        detail: registry.describeEmptySearch(result, request: request),
       );
     }
 

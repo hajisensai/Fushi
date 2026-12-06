@@ -799,6 +799,14 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       await _pipeline._advance(job, VideoDownloadJobStage.import);
       return;
     }
+    // 用户在选种对话框里手选的条目钉选（v185，拍板台 design-b3-n1-jimaku-pin）：只在
+    // 这个条目里按包内真实文件名对位（请求带 `pinnedEntry`，registry 只问被钉的来源、
+    // 来源按条目 id 直取）。钉选与任务上的手动选片不冲突：`attachSubtitleSelection`
+    // 选了条目之外的字幕会清掉钉选，所以钉选还在时，持久化的选择都出自这个条目。
+    final VideoDownloadSubtitlePin? pin = job.subtitlePin;
+    final VideoSubtitlePinnedEntry? pinnedEntry = pin == null
+        ? null
+        : VideoSubtitlePinnedEntry.of(pin);
     // 按作品的字幕语言一次性解析：整条任务的所有分集共用同一个答案。
     final String? perWorkLanguage = await _resolvePerWorkSubtitleLanguage(job);
     _pipeline._ensureLeaseHeld();
@@ -822,6 +830,15 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         ),
       ];
     }
+    // 自动选片时钉了语言就只要这个语言，并作排序首选——那是用户在对话框里明说的下载
+    // 意图，不是工作台的筛选记忆。没钉语言照全局 / 按作品语言走。续跑 / 手动选中的
+    // 那一条（persistedSelection）是找回一条已经确定的远端条目，语言面由这条选择自己
+    // 推出（见 [_exactRefindLanguages]），不套用任何一套策略语言。
+    final String? pinnedLanguage = pin?.language;
+    final List<String> autoSearchLanguages = pinnedLanguage == null
+        ? searchLanguages
+        : <String>[pinnedLanguage];
+    final String? autoExplicitLanguage = pinnedLanguage ?? perWorkLanguage;
     final List<VideoDownloadJobFileRow> files =
         (await _pipeline.database.getVideoDownloadJobFiles(job.jobId))
             .where(
@@ -890,30 +907,35 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         final File video = File(
           rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
         );
-        final ProviderBatchResult<VideoSubtitleCandidate> result =
-            await subtitleRegistry.search(
-              VideoSubtitleSearchRequest(
-                media: _pipeline
-                    ._mediaReference(job)
-                    .copyWithEpisode(
-                      season: file.season,
-                      episode: file.episode,
-                    ),
-                season: file.season,
-                episode: file.episode,
-                languages: searchLanguages,
-                fingerprint: LocalVideoFingerprint(
-                  fileSize: await video.length(),
-                  fileName: p.basename(video.path),
-                  openSubtitlesMovieHash: await computeOpenSubtitlesMovieHash(
-                    video.path,
-                  ),
+        final VideoSubtitleSearchRequest request = VideoSubtitleSearchRequest(
+          media: _pipeline
+              ._mediaReference(job)
+              .copyWithEpisode(season: file.season, episode: file.episode),
+          season: file.season,
+          episode: file.episode,
+          languages: persistedSelection == null
+              ? autoSearchLanguages
+              : _exactRefindLanguages(
+                  selectionLanguage: persistedSelection.language,
+                  searchLanguages: searchLanguages,
                 ),
-              ),
-            );
+          pinnedEntry: pinnedEntry,
+          fingerprint: LocalVideoFingerprint(
+            fileSize: await video.length(),
+            fileName: p.basename(video.path),
+            openSubtitlesMovieHash: await computeOpenSubtitlesMovieHash(
+              video.path,
+            ),
+          ),
+        );
+        final ProviderBatchResult<VideoSubtitleCandidate> result =
+            await subtitleRegistry.search(request);
         _pipeline._ensureLeaseHeld();
         if (result.items.isEmpty) {
-          final String message = subtitleRegistry.describeEmptySearch(result);
+          final String message = subtitleRegistry.describeEmptySearch(
+            result,
+            request: request,
+          );
           await _recordUnavailableSubtitle(job, file, subtitleId, message);
           if (policy == VideoDownloadSubtitlePolicy.required) {
             throw VideoDownloadPipelineActionRequired(message);
@@ -956,7 +978,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
                 languages: languages,
                 candidates: result.items,
                 videoPath: video.path,
-                explicitLanguage: perWorkLanguage,
+                explicitLanguage: autoExplicitLanguage,
               );
           verified = selection.picked;
           if (verified == null) {
@@ -1544,5 +1566,26 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     }
     await _pipeline._importer._handOffReleaseAudio(source, rows, job.jobId);
     return true;
+  }
+
+  /// 精确重找（续跑的 resolving 行 / 用户点名的 manual 行）用的语言面。
+  ///
+  /// 要找的是一条已经确定的远端条目，它自己的语言必须在搜索面里：resolving 行可能是
+  /// 按钉选语言选出来的（钉 zh、全局只有 ja），manual 行可能是用户在别的语言里点的；
+  /// 只套全局 / 按作品语言重搜，provider 侧的语言过滤（Jimaku 本地按
+  /// `request.languages` 滤文件、其他来源是服务端硬过滤）就会把这条滤掉，续跑报
+  /// 「已不可用」卡进需处理。[searchLanguages] 为空表示不限，保持不限。
+  static List<String> _exactRefindLanguages({
+    required String? selectionLanguage,
+    required List<String> searchLanguages,
+  }) {
+    final String? language = selectionLanguage?.trim();
+    if (searchLanguages.isEmpty || language == null || language.isEmpty) {
+      return searchLanguages;
+    }
+    return <String>[
+      language,
+      ...searchLanguages.where((String value) => value != language),
+    ];
   }
 }
