@@ -11,7 +11,10 @@
 // 标题字样函数就红。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// 函数体里出现任一记号即视为已经过出口。
 const List<String> _routers = <String>[
@@ -47,48 +50,42 @@ const Map<String, String> _exempt = <String, String>{
   'settings/settings_kit_core.dart:groupTitleStyle': '设置分组标题，不是页名',
 };
 
-final RegExp _signature = RegExp(
-  r'^\s*(?:static\s+)?TextStyle\??\s+(_?[A-Za-z0-9]*[Tt]itle[A-Za-z0-9]*Style[A-Za-z0-9]*)\s*\(',
-  multiLine: true,
+/// 页面标题字样函数的名字形状（只判声明名，不扫源码原文）。
+final RegExp _titleStyleName = RegExp(
+  r'^_?[A-Za-z0-9]*[Tt]itle[A-Za-z0-9]*Style[A-Za-z0-9]*$',
 );
 
-/// 从 [start]（签名起点）取函数体：箭头函数取到深度 0 的 `;`，块函数取到配对
-/// 的 `}`。
-String _bodyFrom(String src, int start) {
-  int depth = 0;
-  int i = start;
-  // 先跳过参数表。
-  while (i < src.length && src[i] != '(') {
-    i++;
-  }
-  for (; i < src.length; i++) {
-    final String c = src[i];
-    if (c == '(') depth++;
-    if (c == ')') {
-      depth--;
-      if (depth == 0) {
-        i++;
-        break;
-      }
+/// [src] 里返回 `TextStyle` / `TextStyle?`、名字形如 `*TitleStyle*` 的函数 / 方法（含
+/// 局部函数；getter / setter 不算），配上函数体原文（注释换成等长空白）。按语法树认
+/// 声明与体的边界（regex_declaration_body_guard_test：不拿正则从源码抠函数体）。
+List<(String, String)> _titleStyleFunctions(String src) {
+  final DartSource source = DartSource(src);
+  final List<(String, String)> found = <(String, String)>[];
+  for (final AstNode d in <AstNode>[
+    ...nodesOf<FunctionDeclaration>(source.unit),
+    ...nodesOf<MethodDeclaration>(source.unit),
+  ]) {
+    final String name;
+    final TypeAnnotation? returnType;
+    final FunctionBody body;
+    if (d case FunctionDeclaration(isGetter: false, isSetter: false)) {
+      name = d.name.lexeme;
+      returnType = d.returnType;
+      body = d.functionExpression.body;
+    } else if (d case MethodDeclaration(isGetter: false, isSetter: false)) {
+      name = d.name.lexeme;
+      returnType = d.returnType;
+      body = d.body;
+    } else {
+      continue;
     }
-  }
-  final int arrow = src.indexOf('=>', i);
-  final int brace = src.indexOf('{', i);
-  final bool isArrow = arrow != -1 && (brace == -1 || arrow < brace);
-  final int bodyStart = isArrow ? arrow : brace;
-  depth = 0;
-  for (int k = bodyStart; k < src.length; k++) {
-    final String c = src[k];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') {
-      depth--;
-      if (!isArrow && depth == 0) return src.substring(bodyStart, k + 1);
+    if (returnType is! NamedType || returnType.name.lexeme != 'TextStyle') {
+      continue;
     }
-    if (isArrow && c == ';' && depth == 0) {
-      return src.substring(bodyStart, k + 1);
-    }
+    if (!_titleStyleName.hasMatch(name)) continue;
+    found.add((name, source.code(body)));
   }
-  return src.substring(bodyStart);
+  return found;
 }
 
 void main() {
@@ -110,8 +107,7 @@ void main() {
             .replaceAll(r'\', '/')
             .replaceFirst('lib/src/', '');
         final String src = entity.readAsStringSync();
-        for (final RegExpMatch m in _signature.allMatches(src)) {
-          final String name = m.group(1)!;
+        for (final (String name, String body) in _titleStyleFunctions(src)) {
           if (name.toLowerCase().contains('subtitle')) continue;
           scanned++;
           final String id = '$rel:$name';
@@ -119,7 +115,6 @@ void main() {
             seenExempt.add(id);
             continue;
           }
-          final String body = _bodyFrom(src, m.start);
           if (!_routers.any(body.contains)) offenders.add(id);
         }
       }

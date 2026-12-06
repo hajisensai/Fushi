@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/diagnostics/manga_ocr_diag.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
@@ -12,6 +13,7 @@ import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 拍板台 CL9cgrzfJ1：漫画 OCR 计时诊断。反馈「OCR 开着翻页越来越慢、重进才恢复」
@@ -201,14 +203,17 @@ void main() {
 
   group('类别登记表', () {
     test('VideoDiagCategory 的每个类别都在 feedbackSafe 里登记', () {
-      final String src = maskComments(
-        File('lib/src/diagnostics/video_diag_log.dart').readAsStringSync(),
-      );
-      final int start = src.indexOf('abstract final class VideoDiagCategory');
-      expect(start, greaterThan(0));
-      final Iterable<String> declared = RegExp(
-        r"static const String \w+ = '([^']+)';",
-      ).allMatches(src.substring(start)).map((RegExpMatch m) => m.group(1)!);
+      // 按语法树取 VideoDiagCategory 的 static const String 字段初值（不拿正则抠原文，
+      // regex_declaration_body_guard_test）。
+      final CompilationUnitMember category = DartSource.file(
+        'lib/src/diagnostics/video_diag_log.dart',
+      ).typeDeclaration('VideoDiagCategory');
+      final List<String> declared = <String>[
+        for (final FieldDeclaration f in nodesOf<FieldDeclaration>(category))
+          if (f.isStatic && f.fields.isConst)
+            for (final VariableDeclaration v in f.fields.variables)
+              if (v.initializer case final Expression init?) stringValue(init),
+      ];
       expect(declared, isNotEmpty);
       expect(
         VideoDiagCategory.feedbackSafe.keys.toSet(),

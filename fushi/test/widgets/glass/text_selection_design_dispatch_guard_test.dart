@@ -1,8 +1,10 @@
 // tests-for-changes: fushi/lib/**
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/design_predicate_scan.dart';
-import '../../helpers/source_guard.dart';
 
 // 拍板台 design-arch-b1-platform-look 选 a：文本选区的长按 / 右键菜单、选区手柄、
 // 放大镜的外观只按设计系统（`isGlassDesign`）分，不按宿主平台分。
@@ -24,48 +26,58 @@ import '../../helpers/source_guard.dart';
 const String _implFile = 'lib/src/utils/components/fushi_text_selection.dart';
 const String _componentsDir = 'lib/src/utils/components/';
 
-final RegExp _sdkTextWidget = RegExp(
-  r'(?<![\w.$])(TextField|TextFormField|CupertinoTextField|SelectableText|SelectionArea)(?:\.\w+)?\s*\(',
-);
+/// 会按宿主平台选选区外观的 SDK 文本控件。
+const Set<String> _sdkTextWidgets = <String>{
+  'TextField',
+  'TextFormField',
+  'CupertinoTextField',
+  'SelectableText',
+  'SelectionArea',
+};
 
-/// [code]（已遮掉注释与字符串）里 `(` 在 [open] 处的参数表中，最外层出现的
-/// 命名参数 → 值的原文。
-Map<String, String> _namedArgs(String code, int open) {
-  final Map<String, String> args = <String, String>{};
-  int depth = 0;
-  int i = open;
-  int argStart = open + 1;
-  void flush(int end) {
-    final String arg = code.substring(argStart, end).trim();
-    final RegExpMatch? m = RegExp(r'^(\w+)\s*:(?!:)').firstMatch(arg);
-    if (m != null) args[m.group(1)!] = arg.substring(m.end).trim();
-  }
-
-  for (; i < code.length; i++) {
-    final String c = code[i];
-    if (c == '(' || c == '[' || c == '{') {
-      depth++;
-    } else if (c == ')' || c == ']' || c == '}') {
-      depth--;
-      if (depth == 0) {
-        flush(i);
-        break;
+/// [e] 若是构造 [_sdkTextWidgets] 之一（含命名构造器 `SelectableText.rich(…)`），返回
+/// （控件名, 参数表）；否则 null。未解析的语法树里不带 `new` / `const` 的构造是
+/// [MethodInvocation]，带的是 [InstanceCreationExpression]；`m.TextField(…)` 这类经前缀
+/// 引用的不算（与包装层同名的别处类型）。
+(String, ArgumentList)? _sdkTextWidgetCall(Expression e) {
+  switch (e) {
+    case InstanceCreationExpression():
+      final String type = e.constructorName.type.name.lexeme;
+      if (e.constructorName.type.importPrefix == null &&
+          _sdkTextWidgets.contains(type)) {
+        return (type, e.argumentList);
       }
-    } else if (c == ',' && depth == 1) {
-      flush(i);
-      argStart = i + 1;
-    }
+    case MethodInvocation(:final Expression? target):
+      final String name = e.methodName.name;
+      if (target == null && _sdkTextWidgets.contains(name)) {
+        return (name, e.argumentList);
+      }
+      if (target case SimpleIdentifier(
+        :final String name,
+      ) when _sdkTextWidgets.contains(name)) {
+        return (name, e.argumentList);
+      }
+    default:
   }
-  return args;
+  return null;
 }
 
-/// 违规清单（`路径:行 说明`）。
-List<String> textSelectionOffenders(String path, String code) {
+/// 违规清单（`路径:行 说明`）。[source] 是原文：按语法树认构造调用与命名实参，注释与
+/// 字符串里的同名文本天然不算（regex_declaration_body_guard_test：不拿正则从源码抠值）。
+List<String> textSelectionOffenders(String path, String source) {
   if (path == _implFile) return const <String>[];
   final bool component = path.startsWith(_componentsDir);
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
   final List<String> offenders = <String>[];
-  for (final RegExpMatch m in _sdkTextWidget.allMatches(code)) {
-    final String where = '$path:${lineOf(code, m.start)} ${m.group(1)}';
+  for (final Expression e in nodesOf<Expression>(unit)) {
+    final (String, ArgumentList)? call = _sdkTextWidgetCall(e);
+    if (call == null) continue;
+    final (String widget, ArgumentList argumentList) = call;
+    final int line = unit.lineInfo.getLocation(e.offset).lineNumber;
+    final String where = '$path:$line $widget';
     if (!component) {
       offenders.add(
         '$where — 页面不直接用 SDK 文本控件（菜单 / 手柄 / 放大镜会按平台选外观），'
@@ -73,7 +85,10 @@ List<String> textSelectionOffenders(String path, String code) {
       );
       continue;
     }
-    final Map<String, String> args = _namedArgs(code, m.end - 1);
+    final Map<String, String> args = <String, String>{
+      for (final Expression a in argumentList.arguments)
+        if (a is NamedExpression) a.name.label.name: a.expression.toSource(),
+    };
     final String? controls = args['selectionControls'];
     final String? magnifier = args['magnifierConfiguration'];
     if (controls == null ||
@@ -100,7 +115,7 @@ void main() {
     final MaskedSources sources = MaskedSources(readLibSources());
     final List<String> offenders = <String>[
       for (final String path in sources.raw.keys)
-        ...textSelectionOffenders(path, sources.code(path)),
+        ...textSelectionOffenders(path, sources.raw[path]!),
     ];
     expect(offenders, isEmpty, reason: offenders.join('\n'));
   });
@@ -115,8 +130,6 @@ void main() {
   });
 
   group('守卫自检', () {
-    String mask(String s) => maskCommentsAndStrings(s);
-
     test('页面里的裸 SelectableText / SelectionArea / TextField 红', () {
       for (final String call in <String>[
         "SelectableText('a')",
@@ -128,7 +141,7 @@ void main() {
         expect(
           textSelectionOffenders(
             'lib/src/pages/x.dart',
-            mask('Widget b() => $call;'),
+            'Widget b() => $call;',
           ),
           hasLength(1),
           reason: call,
@@ -145,16 +158,13 @@ Widget b() {
 }
 Widget c() => FushiSelectionArea(child: FushiTextField());
 ''';
-      expect(
-        textSelectionOffenders('lib/src/pages/x.dart', mask(source)),
-        isEmpty,
-      );
+      expect(textSelectionOffenders('lib/src/pages/x.dart', source), isEmpty);
     });
 
     test('组件层缺参数或值不经设计系统判据就红，齐了就绿', () {
       const String missing = 'Widget b() => TextField(controller: c);';
       expect(
-        textSelectionOffenders('${_componentsDir}x.dart', mask(missing)),
+        textSelectionOffenders('${_componentsDir}x.dart', missing),
         hasLength(3),
       );
       const String platformValue = '''
@@ -165,7 +175,7 @@ Widget b() => TextField(
 );
 ''';
       expect(
-        textSelectionOffenders('${_componentsDir}x.dart', mask(platformValue)),
+        textSelectionOffenders('${_componentsDir}x.dart', platformValue),
         hasLength(2),
       );
       const String ok = '''
@@ -176,10 +186,7 @@ Widget b(BuildContext context) => SelectionArea(
   child: Text(f(a, b)),
 );
 ''';
-      expect(
-        textSelectionOffenders('${_componentsDir}x.dart', mask(ok)),
-        isEmpty,
-      );
+      expect(textSelectionOffenders('${_componentsDir}x.dart', ok), isEmpty);
     });
   });
 }

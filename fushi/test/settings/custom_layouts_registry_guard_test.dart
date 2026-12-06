@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_custom_layouts.dart';
@@ -19,11 +21,8 @@ void main() {
   /// 布局编辑器的命名约定：公开 widget，类名以 `LayoutEditor` / `ControlEditor`
   /// 结尾。排除两类不是「一个编辑器」的：泛型底座 `ControlLayoutEditor` 本身、
   /// 只在外面套一层手机 / 平板目标切换的 `*TargetEditor`（它里面那个才是编辑器）。
-  final RegExp editorClass = RegExp(
-    r'^class\s+([A-Z]\w*(?:LayoutEditor|ControlEditor))\b[^{]*\bextends\s+'
-    r'(?:StatelessWidget|StatefulWidget)\b',
-    multiLine: true,
-  );
+  /// 按语法树认类声明（注释里的同名文本不算，regex_declaration_body_guard_test）。
+  const Set<String> widgetBases = <String>{'StatelessWidget', 'StatefulWidget'};
 
   Set<String> scanEditors() {
     final Set<String> found = <String>{};
@@ -32,9 +31,19 @@ void main() {
     ).listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
       if (entity.path.endsWith('.g.dart')) continue;
-      final String source = entity.readAsStringSync();
-      for (final RegExpMatch m in editorClass.allMatches(source)) {
-        final String name = m.group(1)!;
+      final CompilationUnit unit = parseString(
+        content: entity.readAsStringSync(),
+        throwIfDiagnostics: false,
+      ).unit;
+      for (final CompilationUnitMember d in unit.declarations) {
+        if (d is! ClassDeclaration) continue;
+        final String name = d.namePart.typeName.lexeme;
+        if (name.startsWith('_')) continue;
+        if (!name.endsWith('LayoutEditor') && !name.endsWith('ControlEditor')) {
+          continue;
+        }
+        final String? base = d.extendsClause?.superclass.name.lexeme;
+        if (!widgetBases.contains(base)) continue;
         if (name == 'ControlLayoutEditor') continue;
         if (name.endsWith('TargetEditor')) continue;
         if (_notUiLayouts.contains(name)) continue;
@@ -46,7 +55,7 @@ void main() {
 
   test('every layout editor widget is registered in customLayoutEntries', () {
     final Set<String> scanned = scanEditors();
-    // 扫描本身不能空转：已知编辑器一个都扫不到说明正则或路径坏了。
+    // 扫描本身不能空转：已知编辑器一个都扫不到说明判据或路径坏了。
     expect(scanned, contains('ReaderControlLayoutEditor'));
     expect(scanned, contains('VideoRemoteControlEditor'));
 
