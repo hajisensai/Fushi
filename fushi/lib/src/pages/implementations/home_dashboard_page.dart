@@ -963,9 +963,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// **本轮加载时**的统计窗口（今日目标 / 近 7 日日均都用它，BUG-2219：此前目标
   /// 卡在 build 时现算 todayKey，跨午夜后分子对着新的一天、热力图等仍是旧聚合）。
-  /// 跨午夜由 [_midnightReload] 触发一次 [_scheduleReload] 整页重拉。
+  /// 跨午夜由 [_armMidnightReload] 触发一次 [_scheduleReload] 整页重拉。
   StatWindow _statWindow = StatWindow(DateTime.now());
-  Timer? _midnightReload;
 
   /// 首次 [_loadDashboardData] 是否已结束（成功或 fail-open 都算）。
   ///
@@ -1277,8 +1276,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 到下一个本地午夜整页重拉（每次加载重新排一次；页面已卸载则不动）。
   void _armMidnightReload(DateTime now) {
-    _midnightReload?.cancel();
-    _midnightReload = ownTimer(
+    // 同一槽位重排即取消上一个；dispose / 挂载失败由撤销清单取消（BUG-5604）。
+    ownTimer(
       Timer(StatWindow.untilNextStatDayBoundary(now), () {
         if (mounted) _scheduleReload();
       }),
@@ -4604,7 +4603,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Widget _buildStudyHeader(FushiDesignTokens tokens) {
     final AppModel appModel = ref.read(appProvider);
     final StudyGoal? goal = _classicCharsGoal;
-    // BUG-2219：与本轮加载的聚合同一个窗口（跨午夜由 [_midnightReload] 重拉）。
+    // BUG-2219：与本轮加载的聚合同一个窗口（跨午夜由 [_armMidnightReload] 重拉）。
     final StatWindow w = _statWindow;
     final String todayKey = w.todayKey;
     final int todayChars = studyGoalCharsForDay(_dailyRows, todayKey);

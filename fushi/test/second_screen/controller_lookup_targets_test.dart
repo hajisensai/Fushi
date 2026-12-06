@@ -321,7 +321,13 @@ void main() {
       }
       final String mangaSrc = _read(manga);
       expect(mangaSrc, contains(')..attach();'));
-      expect(mangaSrc, contains('_controllerLookup.detach();'));
+      expect(
+        mangaSrc,
+        contains(
+          '_controllerLookupRelease = onTeardown(_controllerLookup.detach);',
+        ),
+      );
+      expect(mangaSrc, contains('_controllerLookupRelease.release();'));
       final String src = _read(music);
       expect(
         src,

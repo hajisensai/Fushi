@@ -63,7 +63,14 @@ void main() {
         '    final String todayKey = w.todayKey;',
       ),
     );
-    expect(src, contains('_midnightReload = Timer('));
+    // 午夜 Timer 经 StateResourceScope 的槽位登记（BUG-5604）：重排即取消上一个。
+    expect(
+      RegExp(
+        r'ownTimer\(\s*Timer\(StatWindow\.untilNextStatDayBoundary\(now\)',
+      ).hasMatch(src),
+      isTrue,
+    );
+    expect(src, contains('slot: #midnightReload'));
     expect(
       RegExp(r'StatWindow\(DateTime\.now\(\)\)').allMatches(src).length,
       1,
