@@ -336,8 +336,10 @@ final class _MutationTrackingBackend implements TorrentBackend {
   );
 
   @override
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls) =>
-      _mutating(() => inner.addTrackers(torrentId, trackerUrls));
+  Future<TorrentTrackerAddResult> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  ) => _mutating(() => inner.addTrackers(torrentId, trackerUrls));
 
   @override
   Future<bool> removeTorrent(String torrentId, {bool deleteFiles = false}) =>

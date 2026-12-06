@@ -1,0 +1,22 @@
+## BUG-5619 · private-torrent-tracker-injection
+- **报告**：2026-11-28（用户：注册 PT 站后自查；U2 站规第 6 条「种子不得出现在其它 tracker」）
+- **真实性**：✅ 真 bug。追加 tracker 的所有入口都不看种子的 private 标志（BEP 27 `info.private=1`），私有种子会被加上订阅列表（`downloads.cli.tracker_auto_add` + `https://cf.trackerslist.com/best.txt`）和宿主附加 tracker，等于把 PT 种子 / passkey 对应的 infohash 公布到公网 tracker，PT 账号会被封。
+  - 根因（修复前 develop `4d853cf791`）：
+    - `native/fushi_torrent/fushi_torrent_ffi.cpp:2120`（`ht_add_trackers`）无条件 `h.add_tracker(...)`，而且元数据未到的磁链也直接加——此时根本不知道是不是私有种子。内置引擎的所有路径都经它：`EmbeddedTorrentBackend` 新任务后追加订阅（`embedded_torrent_backend.dart:179/340`）、`EmbeddedTorrentHost.setExtraTrackers` 把附加 tracker 铺给所有现有种子（`embedded_torrent_host.dart:629`）、互联 host 路由 `POST /api/torrent-engine/torrents/<h>/trackers`（`host_torrent_engine_routes.dart:407`，本机 `InterconnectTorrentEngineBackend._addSubscriptionTrackers` 拉订阅后发过去）。
+    - `packages/fushi_engine/lib/media/torrent/qbittorrent_client.dart:722`（`addTrackers`）直接 `POST /api/v2/torrents/addTrackers`，不查种子属性。
+  - 类问题机制：`TorrentTrackerMutationBackend.addTrackers` 契约只有 `bool`，没有「私有种子拒绝」这一态，判据没有归属，各入口都不判。
+- **[x] ① 已修复** — 判据每个引擎只写一次，契约带上拒绝原因：
+  - 原生 `is_private_torrent()` + `ht_add_trackers`：私有种子返回 `HT_TRACKERS_PRIVATE(-2)` 不加；元数据未到返回 `HT_TRACKERS_DEFERRED(-3)` 不加，挂进 `ht_session_ctx::deferred_trackers`，由 `settle_deferred_trackers`（`drain_alerts` / `ht_list_torrents` 每轮调用）在元数据到达后再判：私有丢弃、公开追加。`ht_list_torrents` 增报 `is_private`。
+  - `TorrentTrackerMutationBackend.addTrackers` 改为返回 `TorrentTrackerAddResult`（added / privateTorrent / pendingMetadata / unverifiable / failed），只有 `added` 是成功；互联路由回 `{ok, result}`，本机原样解析（旧 host 只回 `ok` 时兜底）。
+  - qB：`QBittorrentClient.addTrackers` 先读 `torrents/properties`，只有「元数据已到且 `is_private=false`」才发；元数据未到 / qB 太旧不报 `is_private` 一律 `unverifiable` 不发（qB 不替我们挂起，fail-closed）。
+  - 同类盘点：删掉只被测试引用、专往磁链里塞 `tr=` 的 `appendTrackersToMagnet`（元数据前塞 tracker 正是本 bug 的写法）。
+- **[x] ② 已加自动化测试** —
+  - `packages/fushi_torrent/test/private_torrent_trackers_test.dart`（真 DLL + LocalSeedRig）：私有 .torrent 拒绝且 tracker 列表不变、快照 `isPrivate`；公开 .torrent 照常追加；元数据未到的磁链先挂起不加、元数据到达后公开种子才补上。旧 DLL 下三条全红。
+  - `fushi/test/torrent/qbittorrent_client_test.dart`：is_private=true / 元数据未到 / 旧版无 has_metadata / 不报 is_private / properties 坏 JSON 均不发 `addTrackers`。
+  - `fushi/test/torrent/torrent_backend_test.dart`：订阅开启时私有种子请求序列只到 properties；公开种子 add → properties → addTrackers。
+  - `fushi/test/sync/interconnect_torrent_engine_backend_test.dart`：host 后端拒绝私有种子时，`privateTorrent` 经互联路由原样回到本机。
+- **备注**：
+  - 其它泄露路径已核（libtorrent 2.0.11 源码）：DHT（`torrent.cpp:703`）、LSD（`torrent.cpp:2715`）、PEX（`ut_pex.cpp:635`、`session_impl.cpp:5654`）对私有种子都由 libtorrent 自动关闭；本仓没有任何 per-torrent 重新打开的开关（`ht_session_create` / `ht_apply_session_settings` 只设会话级 enable_dht / enable_lsd；`ht_add_dht_nodes` 只补会话级路由表节点）。web seed 只来自种子文件本身；没有 announce 改写。`announce_to_all_trackers/tiers` 只作用于种子自带 tracker。
+  - 已知、无法从代码修的剩余面：私有种子若以**磁链**添加，元数据到达前 libtorrent 不知道它私有，会照常走 DHT 取元数据（infohash 进 DHT）。PT 站一律发 .torrent 文件，用 .torrent 添加没有这个窗口。
+  - 修复前已被污染的私有种子无法从续传数据自动清理：resume 里的 `trackers` 列表是原有 + 追加的合并结果（info 字典不含 announce），分不出哪些是注入的。
+  - 生效前提：VM102 上的无头 `fushi_server` 必须部署带本修复的 DLL 与 Dart 代码；部署前用户本机 U2 守卫（`u2_state.json` 的 `engine_skips_private_trackers`）保持 false。
