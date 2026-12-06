@@ -135,8 +135,7 @@ class _VideoSourceScrapeTaskPanelState
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_changed);
-    onTeardown(() => widget.controller.removeListener(_changed));
+    listenTo(widget.controller, _changed);
     _lastPhase = widget.controller.progress.phase;
     unawaited(_reloadHistory());
     unawaited(_reloadPendingWorks());

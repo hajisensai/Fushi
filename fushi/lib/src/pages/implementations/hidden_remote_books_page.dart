@@ -59,8 +59,7 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage>
   @override
   void initState() {
     super.initState();
-    widget.prefs.addListener(_onPrefs);
-    onTeardown(() => widget.prefs.removeListener(_onPrefs));
+    listenTo(widget.prefs, _onPrefs);
     _probeRemote();
   }
 

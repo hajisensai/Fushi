@@ -4758,8 +4758,7 @@ class _DictionaryDownloadProgressAutoCloserState
   @override
   void initState() {
     super.initState();
-    widget.phase.addListener(_onPhaseChanged);
-    onTeardown(() => widget.phase.removeListener(_onPhaseChanged));
+    listenTo(widget.phase, _onPhaseChanged);
     // 任务可能在对话框插进树之前就跑完了（本地覆盖导入的极快路径），此时不会再有
     // 任何一次 phase 变化来触发关闭，必须在首帧后补查一次。
     schedulePostFrame((_) => _onPhaseChanged());

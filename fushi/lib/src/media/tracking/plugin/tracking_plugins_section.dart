@@ -93,10 +93,7 @@ class _TrackingPluginsSectionState extends State<TrackingPluginsSection>
   void initState() {
     super.initState();
     listenTo(_manager.changes, _changed);
-    widget.service.statusRevision.addListener(_reloadStatuses);
-    onTeardown(
-      () => widget.service.statusRevision.removeListener(_reloadStatuses),
-    );
+    listenTo(widget.service.statusRevision, _reloadStatuses);
     unawaited(_open());
   }
 

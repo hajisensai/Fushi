@@ -254,8 +254,7 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
   @override
   void initState() {
     super.initState();
-    widget.rangeSelection.addListener(_onRangeChanged);
-    onTeardown(() => widget.rangeSelection.removeListener(_onRangeChanged));
+    listenTo(widget.rangeSelection, _onRangeChanged);
     schedulePostFrame((_) => unawaited(_load()));
   }
 

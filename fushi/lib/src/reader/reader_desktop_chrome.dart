@@ -927,8 +927,7 @@ class _ReaderSideSheetThemesState extends State<_ReaderSideSheetThemes>
   void initState() {
     super.initState();
     _themes = widget.initialThemes;
-    widget.changes.addListener(_refreshThemes);
-    onTeardown(() => widget.changes.removeListener(_refreshThemes));
+    listenTo(widget.changes, _refreshThemes);
     // Also cover a theme change between push and the route's first build.
     schedulePostFrame((_) => _refreshThemes());
   }

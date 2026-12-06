@@ -587,14 +587,8 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
     onTeardown(() => _local.removeListener(_onLocalEngine));
     _localIrodori.addListener(_onLocalEngine);
     onTeardown(() => _localIrodori.removeListener(_onLocalEngine));
-    widget.services.localVoicevox.addListener(_onLocalEngine);
-    onTeardown(
-      () => widget.services.localVoicevox.removeListener(_onLocalEngine),
-    );
-    widget.services.localAivisSpeech.addListener(_onLocalEngine);
-    onTeardown(
-      () => widget.services.localAivisSpeech.removeListener(_onLocalEngine),
-    );
+    listenTo(widget.services.localVoicevox, _onLocalEngine);
+    listenTo(widget.services.localAivisSpeech, _onLocalEngine);
     _maybeAutoDetectVoicepeak(_preset);
   }
 

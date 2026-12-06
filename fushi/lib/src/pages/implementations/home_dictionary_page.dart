@@ -397,8 +397,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
     _searchFocusNode.addListener(_onFocusChanged);
     _imeBinding.attach(focusNode: _searchFocusNode);
-    widget.focusSignal?.addListener(_consumeFocusRequest);
-    onTeardown(() => widget.focusSignal?.removeListener(_consumeFocusRequest));
+    listenTo(widget.focusSignal, _consumeFocusRequest);
     listenTo(DesktopLookupService.instance, _onDesktopLookupPending);
     // TODO-376：挂载即消费一次挂载前已排入的 pending。桌面悬浮字幕点词 / 深链在切到
     // 本 tab *之前* 就把待查词排进 pendingText 并 notify，那次 notify 发生在本页

@@ -36,7 +36,7 @@ void main() {
     );
   });
 
-  test('扫描器自检：已登记 / 自建对象 / 先登记的撤销不计，裸挂逐条报出', () {
+  test('扫描器自检：已登记 / 自建对象 / 先登记的撤销不计，裸挂与撤销时读 widget 逐条报出', () {
     const String source = '''
 class _AState extends State<A> with StateResourceScope<A> {
   final ScrollController _controller = ScrollController();
@@ -55,8 +55,12 @@ class _AState extends State<A> with StateResourceScope<A> {
     );
     listenTo(widget.signal, _on);
     ownTimer(Timer(const Duration(seconds: 1), _on));
-    widget.port?.addListener(_on);
-    onTeardown(() => widget.port?.removeListener(_on));
+    final Port? port = widget.port;
+    port?.addListener(_on);
+    onTeardown(() => port?.removeListener(_on));
+    onTeardown(widget.host.dispose);
+    widget.gate.addListener(_on);
+    onTeardown(() => widget.gate.removeListener(_on)); // 9（撤销时才读 widget）
     _controller.addListener(_on);
     _focus?.addListener(_on);
     _anim = AnimationController(vsync: this)..addStatusListener(_on);
@@ -109,6 +113,7 @@ class _AState extends State<A> with StateResourceScope<A> {
         'initState: hub.addHandler(_onKey)',
         'initState: service.onEvent = _on',
         'didUpdateWidget: old.port.addListener(_on)',
+        'onTeardown: onTeardown(() => widget.gate.removeListener(_on))',
       ],
     );
   });

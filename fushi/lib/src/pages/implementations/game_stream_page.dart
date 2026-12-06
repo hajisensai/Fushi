@@ -377,8 +377,9 @@ class _GameStreamPageState extends State<GameStreamPage>
     // Every controller button goes to the remote game: the companion's
     // lookup mode (hold L1) and R1 panel drive must not take one, also when
     // this stream leaves the second screen to the companion.
-    widget.controllerLookupMode.claimRawInput(this);
-    onTeardown(() => widget.controllerLookupMode.releaseRawInput(this));
+    final ControllerLookupMode lookupMode = widget.controllerLookupMode;
+    lookupMode.claimRawInput(this);
+    onTeardown(() => lookupMode.releaseRawInput(this));
     _syncVolumeBoost();
     unawaited(_startCompanion());
   }

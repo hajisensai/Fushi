@@ -104,8 +104,7 @@ class _AiMcpServersPageState extends State<AiMcpServersPage>
   @override
   void initState() {
     super.initState();
-    widget.prefs.addListener(_onPrefs);
-    onTeardown(() => widget.prefs.removeListener(_onPrefs));
+    listenTo(widget.prefs, _onPrefs);
   }
 
   void _onPrefs() {

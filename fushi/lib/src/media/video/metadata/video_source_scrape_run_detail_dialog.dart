@@ -101,8 +101,7 @@ class _VideoSourceScrapeRunDetailDialogState
   @override
   void initState() {
     super.initState();
-    widget.controller?.addListener(_taskChanged);
-    onTeardown(() => widget.controller?.removeListener(_taskChanged));
+    listenTo(widget.controller, _taskChanged);
   }
 
   void _taskChanged() {

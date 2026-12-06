@@ -974,8 +974,7 @@ class _GalAttachedCalibrationDialogState
     _layout = widget.initialLayout;
     _fontController = TextEditingController(text: _layout.fontFamily);
     _previewTextGeneration = widget.controller.textGeneration;
-    widget.controller.addListener(_adoptNativeDraft);
-    onTeardown(() => widget.controller.removeListener(_adoptNativeDraft));
+    listenTo(widget.controller, _adoptNativeDraft);
   }
 
   @override

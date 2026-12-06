@@ -12,6 +12,8 @@
 // - 算已登记：包在 `ownSubscription(` / `listenTo(` / `ownTimer(` 里；或事件序列里
 //   在它**之前**已有一条与之匹配的 `onTeardown(...)`（摘除同一回调 / 取消同一字段 /
 //   清掉同一属性），或紧跟它的下一条语句就是 `onTeardown(`。
+// - 类里任何 `onTeardown(() => …widget.…)`：撤销闭包在撤销时才读 widget，换过 widget
+//   就摘错对象，一律报出（改 `listenTo(widget.x, cb)` 或先取局部变量）。
 // - 挂在本类自建对象上的监听不算（字段初始化或在本类里被赋成 `Ctor(...)` 的私有字段，
 //   与 State 同生共死）。
 import 'dart:io';
@@ -106,8 +108,51 @@ List<RawAttachment> rawAttachmentsInSource(String source, {String path = ''}) {
       final MethodDeclaration? m = scan.methods[root];
       if (m != null) out.addAll(scan.scanRoot(m));
     }
+    final _WidgetReadingTeardowns late = _WidgetReadingTeardowns();
+    cls.$2.accept(late);
+    for (final MethodInvocation call in late.found) {
+      final String code = call.toSource().replaceAll(RegExp(r'\s+'), ' ');
+      out.add(
+        RawAttachment(
+          path: path,
+          line: unit.lineInfo.getLocation(call.offset).lineNumber,
+          owner: cls.$1,
+          root: 'onTeardown',
+          code: code.length > 120 ? '${code.substring(0, 117)}...' : code,
+        ),
+      );
+    }
   }
   return out;
+}
+
+/// 撤销闭包在**撤销时**才读 `widget.…`：那时的 widget 可能已被父级换成新对象，
+/// 摘的是新对象、挂在旧对象上的监听 / 认领成了孤儿。撤销必须捕获挂的那一刻的
+/// 对象：`listenTo(widget.x, cb)`，或先取局部变量再 `onTeardown(() => x.…)`；
+/// tear-off（`onTeardown(widget.x.dispose)`）在登记时就求值，不算。
+final RegExp _widgetRead = RegExp(r'(?<![\w.$])widget\s*[.?]');
+
+class _WidgetReadingTeardowns extends RecursiveAstVisitor<void> {
+  final List<MethodInvocation> found = <MethodInvocation>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.name == 'onTeardown' && node.realTarget == null) {
+      final _FunctionBodies bodies = _FunctionBodies();
+      node.argumentList.accept(bodies);
+      if (bodies.sources.any(_widgetRead.hasMatch)) found.add(node);
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+class _FunctionBodies extends RecursiveAstVisitor<void> {
+  final List<String> sources = <String>[];
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    sources.add(node.body.toSource());
+  }
 }
 
 class _ClassScan {

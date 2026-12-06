@@ -64,8 +64,7 @@ class _WebBrowserDownloadsPageState extends State<WebBrowserDownloadsPage>
   @override
   void initState() {
     super.initState();
-    widget.store.addListener(_onStoreChanged);
-    onTeardown(() => widget.store.removeListener(_onStoreChanged));
+    listenTo(widget.store, _onStoreChanged);
     unawaited(_load(replay: true));
   }
 
