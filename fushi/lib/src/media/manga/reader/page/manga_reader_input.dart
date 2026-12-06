@@ -327,11 +327,6 @@ const List<ShortcutAction> kMangaCommandKeyActions = <ShortcutAction>[
   ShortcutAction.mangaAudioPlayPause,
   ShortcutAction.mangaAudioPreviousLine,
   ShortcutAction.mangaAudioNextLine,
-  // 查词弹窗自己的四个动作（BUG-5872）：正文 WebView 持焦时弹窗的键也要回到 Dart。
-  ShortcutAction.popupNextEntry,
-  ShortcutAction.popupPrevEntry,
-  ShortcutAction.popupMineEntry,
-  ShortcutAction.popupPlayAudio,
 ];
 
 /// [kMangaCommandKeyActions] 当前键盘绑定的桥 token（[InputBinding.bridgeToken]）。
@@ -355,15 +350,43 @@ List<String> mangaCommandKeyBridgeTokens(FushiShortcutRegistry registry) {
   return tokens;
 }
 
+/// 查词弹窗自己四个动作（[kMangaPopupInputActions] 的键）当前键盘绑定的桥 token：正文
+/// WebView 持焦时弹窗的键也要回到 Dart（BUG-5872）。走命令键桥的 `popupKeys`，**只在
+/// 有可见弹窗时**截获——不然绑在弹窗动作上的 ↑ / ↓ 平时也被截走，webtoon 就失去原生
+/// 滚动，与 [kMangaCommandKeyActions]「不抢原生滚动」的前提相悖。剔除规则与
+/// [mangaCommandKeyBridgeTokens] 相同，且不与它重复。
+List<String> mangaPopupKeyBridgeTokens(FushiShortcutRegistry registry) {
+  final List<String> command = mangaCommandKeyBridgeTokens(registry);
+  final List<String> tokens = <String>[];
+  for (final ShortcutAction action in kMangaPopupInputActions.keys) {
+    for (final InputBinding binding
+        in registry.bindingsFor(action).keyboardBindings) {
+      final String token = binding.bridgeToken;
+      if (_kNavigationBridgeKeys.contains(token) ||
+          _kPanBridgeKeys.contains(token) ||
+          command.contains(token) ||
+          tokens.contains(token)) {
+        continue;
+      }
+      tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
 /// 命令键桥脚本。`forwardRepeats: false`：按住 B 不该来回加删书签；
-/// `stopPropagation: true`：与翻页桥同样独占给 Dart。
-String mangaCommandKeyBridgeScript(List<String> tokens) =>
-    webViewKeyBridgeScript(
-      handlerName: 'onMangaCommandKey',
-      keys: tokens,
-      forwardRepeats: false,
-      stopPropagation: true,
-    );
+/// `stopPropagation: true`：与翻页桥同样独占给 Dart。[popupKeys] 见
+/// [mangaPopupKeyBridgeTokens]。
+String mangaCommandKeyBridgeScript(
+  List<String> tokens, {
+  List<String> popupKeys = const <String>[],
+}) => webViewKeyBridgeScript(
+  handlerName: 'onMangaCommandKey',
+  keys: tokens,
+  popupKeys: popupKeys,
+  forwardRepeats: false,
+  stopPropagation: true,
+);
 
 /// [button] 这次按下归不归「跳到点击句」：绑定解析到它，且漫画页自己的分派计划
 /// （[ShortcutSurface.manga]）没把这个键派给别的动作。

@@ -693,6 +693,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 非 null：换章重装（[loaderHostAdoptChapter]）据此判断是在现有文档上重装，还是等
   /// 重新挂上的 WebView 由 `onWebViewCreated` 装首窗——拿已销毁的 controller
   /// 去 `loadData` 要么抛、要么空等满 10 秒超时（BUG-2884）。
+  /// 命令键桥里弹窗动作的键只在有可见查词弹窗时截获：开关跟随登记处推进当前正文文档
+  /// （[mangaPopupKeyBridgeTokens]）。没有活 WebView 时不推。
+  late final DictionaryPopupKeyBridgeSync _popupKeySync =
+      DictionaryPopupKeyBridgeSync(
+        evaluate: (String source) async =>
+            _controller?.evaluateJavascript(source: source),
+      );
+
   void _releaseWebView() {
     _windowGate.abandon();
     _loadedDocument.invalidate();
@@ -1066,6 +1074,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   void dispose() {
+    _popupKeySync.dispose();
     _resources.dispose();
     _upscale?.dispose();
     _upscale = null;
@@ -5319,15 +5328,18 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     if (!mounted || !_windowGate.owns(ticket)) {
       return;
     }
-    // 命令键桥：键表按当前绑定实时生成，改键后换窗即生效（与鼠标桥同理）。
+    // 命令键桥：键表按当前绑定实时生成，改键后换窗即生效（与鼠标桥同理）。弹窗动作的
+    // 键只在有可见弹窗时截获，装好后按当前可见性补推开关（[_popupKeySync]）。
     await controller.evaluateJavascript(
       source: mangaCommandKeyBridgeScript(
         mangaCommandKeyBridgeTokens(appModel.shortcutRegistry),
+        popupKeys: mangaPopupKeyBridgeTokens(appModel.shortcutRegistry),
       ),
     );
     if (!mounted || !_windowGate.owns(ticket)) {
       return;
     }
+    _popupKeySync.documentReady();
     // 鼠标桥：只在**指针归 WebView** 的平台装。Windows 上指针先到 Flutter，页面根
     // [Listener]（[MangaReaderInputController.handlePointerDown]）已经接住，再装一份就会双触发。
     // 按钮表按当前绑定实时生成，改绑后换窗即生效。

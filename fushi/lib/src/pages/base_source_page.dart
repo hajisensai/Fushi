@@ -1209,6 +1209,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       },
       screen: screen,
       child: DictionaryPopupLayer(
+        // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
+        shortcutRouting: DictionaryPopupShortcutRouting.stack,
         result: item.result,
         restoreScrollTop: item.restoreScrollTop,
         lookupSession: item.lookupSession,

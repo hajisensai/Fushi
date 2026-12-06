@@ -202,24 +202,40 @@ Future<void> warmWebVideoAdblock(
 /// 用户改绑后重开页面即生效），交回 Dart 走同一份动作表。输入框里打字照常放行
 /// （登录页要能输密码，见 [webViewKeyBridgeScript]）。
 String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
-  final Set<String> tokens = <String>{};
-  for (final ShortcutAction action in <ShortcutAction>{
-    ...ShortcutAction.actionsForScope(ShortcutScope.video),
-    ShortcutAction.globalBack,
-    // 查词弹窗自己的四个动作（BUG-5872）：页面 WebView 持焦时弹窗的键也要回到 Dart，
-    // 由页面的 token 落地点按视频计划解析（弹窗可见时覆盖层先命中）。
-    ...ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
-  }) {
-    for (final InputBinding b
-        in registry.bindingsFor(action).keyboardBindings) {
-      tokens.add(b.serialize());
-    }
-  }
+  final ({List<String> keys, List<String> popupKeys}) tokens =
+      webVideoKeyBridgeTokens(registry);
   return webViewKeyBridgeScript(
     handlerName: kWebVideoKeyBridgeHandler,
-    keys: tokens.toList(growable: false),
+    keys: tokens.keys,
+    popupKeys: tokens.popupKeys,
     forwardRepeats: false,
     stopPropagation: true,
+  );
+}
+
+/// [webVideoKeyBridgeScript] 的两张键表：[keys] 恒截获（视频作用域 + 「返回上一级」）；
+/// [popupKeys] 是查词弹窗自己四个动作的键（BUG-5872：页面 WebView 持焦时弹窗的键也要
+/// 回到 Dart，由页面的 token 落地点按视频计划解析），**只在有可见弹窗时**截获——网站是
+/// 第三方内容，弹窗没开时它照常收到这些组合键（默认 Ctrl+Enter）。会话用
+/// [DictionaryPopupKeyBridgeSync] 推开关。已在 [keys] 里的 token 不重复进 [popupKeys]。
+({List<String> keys, List<String> popupKeys}) webVideoKeyBridgeTokens(
+  FushiShortcutRegistry registry,
+) {
+  List<String> tokensOf(Iterable<ShortcutAction> actions) => <String>{
+    for (final ShortcutAction action in actions)
+      for (final InputBinding b
+          in registry.bindingsFor(action).keyboardBindings)
+        b.serialize(),
+  }.toList(growable: false);
+  final List<String> keys = tokensOf(<ShortcutAction>[
+    ...ShortcutAction.actionsForScope(ShortcutScope.video),
+    ShortcutAction.globalBack,
+  ]);
+  return (
+    keys: keys,
+    popupKeys: tokensOf(
+      ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
+    ).where((String t) => !keys.contains(t)).toList(growable: false),
   );
 }
 
@@ -528,6 +544,12 @@ class WebVideoSession {
   InAppWebViewController? _web;
   Object? _viewId;
   bool _disposed = false;
+
+  /// 键桥里弹窗动作的键只在有可见查词弹窗时截获：开关跟随登记处推进当前文档
+  /// （[webVideoKeyBridgeTokens]）。WebView 重建（进程死亡）后 [evaluateRaw] 自动作用在
+  /// 新表面上；每个文档就绪时补推一次（[_onLoadStop]）。
+  late final DictionaryPopupKeyBridgeSync _popupKeySync =
+      DictionaryPopupKeyBridgeSync(evaluate: evaluateRaw);
 
   /// 在途的 [evaluate] 调用，每次调用一个、结束即移出。死进程上的 `evaluateJavascript` 可能永不
   /// 返回：表面死亡时 [recoverFromProcessGone] 把还在飞的全部以 null 结束，在途调用随表面一起
@@ -983,6 +1005,7 @@ class WebVideoSession {
   }
 
   void _onLoadStop() {
+    _popupKeySync.documentReady();
     unawaited(
       evaluateRaw(
         hoverLookupModifierJs(
@@ -1058,6 +1081,7 @@ class WebVideoSession {
     // 登录 / 退出登录浏览器当场可见。BUG-4818：从前这里把可捕获档罐（内置档）的 cookie 抄进
     // 共享罐，那是上一次开内置档页时的旧值，会盖掉共享罐里更新的会话。
     _disposed = true;
+    _popupKeySync.dispose();
     _abandonInflight();
     browserPrefs?.removeListener(_onBrowserPrefsChanged);
     mainFrameUrl.dispose();
