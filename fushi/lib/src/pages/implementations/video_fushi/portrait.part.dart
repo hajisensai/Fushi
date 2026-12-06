@@ -130,9 +130,10 @@ extension _VideoPortrait on _VideoFushiPageState {
             .map((AudioCue c) => c.text.trim())
             .where((String text) => text.isNotEmpty)
             .join('\n'),
-        secondaryObscureMode: appModel.videoSecondarySubtitleObscureMode,
+        secondaryObscureMode:
+            appModel.prefsRepo.videoSecondarySubtitleObscureMode,
         secondaryRevealOnInteraction:
-            appModel.videoSecondarySubtitleObscureReveal,
+            appModel.prefsRepo.videoSecondarySubtitleObscureReveal,
         fontFamily: appModel.subtitleFontFamily,
         fontSize: 22 * _videoUiScale,
       ),
