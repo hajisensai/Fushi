@@ -14,7 +14,7 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart'
         ReaderSideSheetSectionLabel,
         ReaderSideSheetSide,
         showReaderSideSheet;
-import 'package:fushi/src/reader/reader_panel_kit.dart'
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
     show ReaderPanelTab, ReaderPanelTabs;
 import 'package:fushi/src/settings/settings_kit_core.dart'
     show SettingsModifiedRow;
@@ -1501,23 +1501,27 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
   }
 
   Widget _tabsBar() {
-    final List<ReaderPanelTab> tabs = <ReaderPanelTab>[
-      ReaderPanelTab(
+    final List<ReaderPanelTab<int>> tabs = <ReaderPanelTab<int>>[
+      ReaderPanelTab<int>(
+        value: 0,
         label: t.manga_reader_tab_mode,
         icon: FushiIcons.readingMode,
         key: const ValueKey<String>('manga_settings_tab_label_0'),
       ),
-      ReaderPanelTab(
+      ReaderPanelTab<int>(
+        value: 1,
         label: t.manga_reader_general,
         icon: FushiIcons.settings,
         key: const ValueKey<String>('manga_settings_tab_label_1'),
       ),
-      ReaderPanelTab(
+      ReaderPanelTab<int>(
+        value: 2,
         label: t.manga_reader_tab_filters,
         icon: FushiIcons.filter,
         key: const ValueKey<String>('manga_settings_tab_label_2'),
       ),
-      ReaderPanelTab(
+      ReaderPanelTab<int>(
+        value: 3,
         label: t.manga_reader_tab_ocr,
         icon: FushiIcons.ocr,
         key: const ValueKey<String>('manga_settings_tab_label_3'),
@@ -1529,7 +1533,18 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
-          final Widget bar = ReaderPanelTabs(controller: _tabs, tabs: tabs);
+          // 页签按值受控：选中段跟随 TabController（横滑翻页回写），点段 animateTo。
+          // 四段都带图标——放不下时整排横滑（下方），所以强制 showIcons。
+          final Widget bar = ListenableBuilder(
+            listenable: _tabs,
+            builder: (BuildContext context, _) => ReaderPanelTabs<int>(
+              tabs: tabs,
+              selected: _tabs.index,
+              onChanged: _tabs.animateTo,
+              padding: EdgeInsets.zero,
+              showIcons: true,
+            ),
+          );
           if (constraints.maxWidth >= minWidth) return bar;
           return HorizontalDragScrollable(
             child: SingleChildScrollView(

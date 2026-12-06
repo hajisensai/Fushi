@@ -926,7 +926,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'indexOf(needle)',
     ], _textSearch),
   },
-  'lib/src/reader/reader_panel_kit.dart': <String, _Use>{
+  'lib/src/reader/reader_panel_chrome_kit.dart': <String, _Use>{
     'readerHighlightSpans': _Use(<String>[r'substring(0, s)'], _truncate),
   },
   'lib/src/reader/reader_settings.dart': <String, _Use>{

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show FushiJumpProgressMarks;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -21,7 +21,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 阅读器「导航」侧板（目录 / 收藏 / 搜索）的专用视觉件。共享件（页签、进度条、
-/// 引文卡、空状态）在 [reader_panel_kit.dart]。
+/// 引文卡、空状态、形状徽标）在 `reader_panel_chrome_kit.dart`。
 
 /// 目录项的层级：`depth >= 2` 的旧口径（深度 2 起是子节）与 `parent` 链两套
 /// 来源取其一——真实 EPUB 经 `flattenTtuTocEntries` 压平后 depth 恒为 0，层级
@@ -154,7 +154,7 @@ class ReaderTocRow extends StatelessWidget {
     final Color fill = eink ? Colors.transparent : skin.listCurrentFill;
     final double radius = current
         ? style.currentRadius
-        : readerPanelItemRadius(context);
+        : readerPanelSmallRadius(context);
 
     final Widget body = ConstrainedBox(
       constraints: BoxConstraints(minHeight: readerTocRowMinHeight()),

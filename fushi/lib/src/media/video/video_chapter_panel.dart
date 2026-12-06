@@ -3,7 +3,7 @@ import 'package:fushi/src/media/video/video_panel_auto_scroll.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart'
     show formatCueTimestamp;
-import 'package:fushi/src/reader/reader_panel_kit.dart'
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
     show ReaderBadgeShape, readerBadgeShapeBorder;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
