@@ -31,7 +31,10 @@ void main() {
 
   /// 切出 `Gamepads::<name>` 一个定义的函数体（到下一个顶层 `Gamepads::` 定义为止）。
   String bodyOf(String source, String name) {
-    final RegExp defs = RegExp(r'^[\w:<>*& ]+Gamepads::(~?\w+)\(', multiLine: true);
+    final RegExp defs = RegExp(
+      r'^[\w:<>*& ]+Gamepads::(~?\w+)\(',
+      multiLine: true,
+    );
     final List<RegExpMatch> all = defs.allMatches(source).toList();
     final int index = all.indexWhere((RegExpMatch m) => m.group(1) == name);
     expect(index, greaterThanOrEqualTo(0), reason: '找不到 Gamepads::$name 的定义');
@@ -53,7 +56,11 @@ void main() {
       final int xinput = init.indexOf('xinput_start()');
       final int probe = init.indexOf('LoadLibraryW(L"GameInput.dll")');
       expect(xinput, greaterThanOrEqualTo(0), reason: 'init 必须启动 XInput 源');
-      expect(probe, greaterThan(xinput), reason: 'XInput 不能放在缺 GameInput.dll 的早退之后');
+      expect(
+        probe,
+        greaterThan(xinput),
+        reason: 'XInput 不能放在缺 GameInput.dll 的早退之后',
+      );
     });
 
     test('XInput 动态加载，不静态链接（缺 DLL 不能拖垮进程）', () {
@@ -145,7 +152,11 @@ void main() {
       final int start = listener.indexOf('void _wait_for_connections(');
       final int end = listener.indexOf('namespace connection_listener {');
       final String body = listener.substring(start, end);
-      expect(body.contains('break;'), isFalse, reason: 'break 会丢掉同批里排在后面的 jsN 到达');
+      expect(
+        body.contains('break;'),
+        isFalse,
+        reason: 'break 会丢掉同批里排在后面的 jsN 到达',
+      );
       expect(body, contains('continue;'));
       expect(body, contains('if (!type)'), reason: '空的事件类型不能解引用');
     });
@@ -161,14 +172,24 @@ void main() {
     test('条目共享所有权 + 原子 alive；channel 调用转回 GLib 主循环', () {
       expect(gamepadH, contains('std::atomic<bool> alive'));
       expect(gamepadH, contains('std::shared_ptr<GamepadInfo>'));
-      expect(plugin, contains('std::map<std::string, std::shared_ptr<gamepad::GamepadInfo>>'));
+      expect(
+        plugin,
+        contains(
+          'std::map<std::string, std::shared_ptr<gamepad::GamepadInfo>>',
+        ),
+      );
       expect(plugin, contains('g_main_context_invoke_full'));
-      expect(plugin, contains('std::lock_guard<std::mutex> lock(gamepads_mutex)'));
+      expect(
+        plugin,
+        contains('std::lock_guard<std::mutex> lock(gamepads_mutex)'),
+      );
       expect(plugin.contains('throw std::invalid_argument'), isFalse);
       final int emit = plugin.indexOf('static void emit_gamepad_event(');
       final int emitEnd = plugin.indexOf('\n}', emit);
       expect(
-        plugin.substring(emit, emitEnd).contains('fl_method_channel_invoke_method'),
+        plugin
+            .substring(emit, emitEnd)
+            .contains('fl_method_channel_invoke_method'),
         isFalse,
         reason: '读线程不得直调 channel',
       );
@@ -177,14 +198,18 @@ void main() {
 
   group('Apple：断连时补发松开', () {
     test('macOS（ci/patches 覆盖层）', () {
-      const String dir = 'ci/patches/hosted/gamepads_darwin-0.1.2+4/macos/Classes';
+      const String dir =
+          'ci/patches/hosted/gamepads_darwin-0.1.2+4/macos/Classes';
       final String listener = read('$dir/GamepadsListener.swift');
       final String plugin = read('$dir/GamepadsDarwinPlugin.swift');
       final int notify = listener.indexOf('disconnectListener(gamepad)');
       final int remove = listener.indexOf('gamepads.removeAll(');
       expect(notify, greaterThanOrEqualTo(0));
       expect(remove, greaterThan(notify), reason: '先通知插件补发，再丢掉手柄');
-      expect(plugin, contains('gamepads.disconnectListener = onGamepadDisconnected'));
+      expect(
+        plugin,
+        contains('gamepads.disconnectListener = onGamepadDisconnected'),
+      );
       final int release = plugin.indexOf('private func onGamepadDisconnected(');
       expect(release, greaterThanOrEqualTo(0));
       expect(plugin.substring(release), contains('"value": Float(0)'));
@@ -195,8 +220,14 @@ void main() {
         'packages/gamepads_ios/ios/Classes/GamepadsIosPlugin.swift',
       );
       expect(plugin, contains('releaseHeldInputs(gamepadId: gamepadId)'));
-      expect(plugin, contains('heldKeys[gamepadId, default: [:]][key] = isAnalog'));
-      expect(plugin, contains('sendEvent(gamepadId: gamepadId, key: key, value: 0'));
+      expect(
+        plugin,
+        contains('heldKeys[gamepadId, default: [:]][key] = isAnalog'),
+      );
+      expect(
+        plugin,
+        contains('sendEvent(gamepadId: gamepadId, key: key, value: 0'),
+      );
     });
   });
 
@@ -221,8 +252,7 @@ void main() {
       if (path.startsWith('packages/')) {
         expect(
           workspace,
-          contains('  - $path
-'),
+          contains('  - $path\n'),
           reason: '$pkg 不再是 workspace 成员：断连补松开 / XInput 源的修复不在 pub.dev 原包里',
         );
         expect(entry, isNull, reason: '$pkg 应由 workspace 成员顶替，不该出现在锁文件里');
