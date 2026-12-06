@@ -20,10 +20,14 @@ dependencies:
   fushi_asr_core: any
   # 字幕重定时（拿 ASR 转录当参照修好已有字幕的时间轴）。与 fushi_asr_core 同仓，版本同由根 override 决定。
   #
-  # 只依赖 fushi_asr_core，**不含** ONNX 后端：算法那半边住在 fushi_asr 包里的话会
-  # 拖上 fushi_asr_onnx_ffi（archive ^4），而本仓钉 archive ^3.6.1，引进来等于强制一次
-  # archive 4 迁移。上游 PR #7 因此把它拆成了这个零重依赖的包。
+  # 只依赖 fushi_asr_core，不含 ONNX 后端（上游 PR #7 拆出的零重依赖包）。
   fushi_asr_subtitles: any
+  # 桌面三端（Windows / Linux / macOS）的 ONNX 后端：纯 Dart FFI 直连 ONNX Runtime C API
+  # （CPU / CUDA 插件 EP / DirectML / CoreML，DXGI 显存预算、进程级 core 选择、CUDA 空闲释放）。
+  # 与无头 fushi_server 同一份实现；移动端仍走 flutter_onnxruntime 插件。选择点在
+  # lib/src/onnx/onnx_backend.dart（拍板台 design-arch-L3）。它对 archive 的 ^4 约束由根
+  # pubspec 的 archive override + ci/patches 兼容补丁处理。
+  fushi_asr_onnx_ffi: any
   archive: ^3.6.1
   async_zip: ^0.1.0
   audio_service: ^0.18.9
@@ -226,8 +230,8 @@ dependencies:
   # vendored 包见根 pubspec 的 dependency_overrides（third_party/ffmpeg_kit_next_flutter）。
   ffmpeg_kit_next_flutter: ^9.0.0
   web_socket_channel: ^3.0.0
-  # 漫画内置 OCR：ONNX Runtime 五平台绑定（检测 RT-DETR + 识别 manga-ocr）。
-  # 选型见 lib/src/ocr/；EP 策略（CUDA/DirectML/CoreML/CPU）在 ocr_inference.dart。
+  # 移动端（Android / iOS）ONNX Runtime 插件后端；桌面三端走 fushi_asr_onnx_ffi（见上）。
+  # vendored fork 只保留移动端平台，见 third_party/flutter_onnxruntime/PATCHES.md。
   flutter_onnxruntime: ^1.8.3
   hotkey_manager: ^0.2.3
   screen_retriever: ^0.2.0

@@ -19,16 +19,27 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
+    show
+        CudaDevice,
+        CudaDriver,
+        CudaPluginEp,
+        CudaProbe,
+        CudaRegistration,
+        GpuDeviceMemory,
+        OrtCoreSelection,
+        OrtRuntime,
+        OrtRuntimeInfo,
+        queryGpuDeviceMemory;
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
 import 'package:fushi/src/model_assets/app_model_assets.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
@@ -173,13 +184,16 @@ const String _kPrefFile = 'preference.json';
 GpuDetection? _detection;
 
 /// 检测显卡（每进程一次；驱动 / DXGI 查询失败按「没有」处理并记日志）。
-Future<GpuDetection> detectGpu({OnnxRuntime? runtime}) async {
+///
+/// 两项查询都是同步 FFI（`nvcuda.dll` 的 `cuInit` 首次可达百毫秒级、DXGI 枚举
+/// 适配器），放后台 isolate 跑，不卡 UI。两者都不绑定 ORT core，所以在
+/// [selectGpuRuntimeAtStartup] 之前调也不会占住随包 core。
+Future<GpuDetection> detectGpu() async {
   final GpuDetection? cached = _detection;
   if (cached != null) return cached;
-  final OnnxRuntime rt = runtime ?? OnnxRuntime();
   CudaProbe cuda;
   try {
-    cuda = await probeCudaWith(rt);
+    cuda = await Isolate.run<CudaProbe>(CudaDriver.probe);
   } on Object catch (error) {
     cuda = CudaProbe(
       driverVersion: null,
@@ -189,8 +203,10 @@ Future<GpuDetection> detectGpu({OnnxRuntime? runtime}) async {
   }
   bool hardware = false;
   try {
-    final OrtDeviceMemoryInfo? info = await rt.getDeviceMemoryInfo();
-    hardware = info != null && !info.isSoftware;
+    hardware = await Isolate.run<bool>(() {
+      final GpuDeviceMemory? info = queryGpuDeviceMemory();
+      return info != null && !info.isSoftware;
+    });
   } on Object catch (error) {
     debugPrint('[Fushi] DXGI adapter query failed: $error');
   }
@@ -219,7 +235,7 @@ Future<GpuRuntimeStore?> gpuRuntimeToDownload() async {
 }
 
 /// UI 用的 [gpuRuntimeToDownload]：按 `defaultTargetPlatform` 门控（widget 测试
-/// 跑在 Windows 宿主上也不会去碰插件 / 数据根），查询失败按「不需要」——GPU
+/// 跑在 Windows 宿主上也不会去碰驱动 / 数据根），查询失败按「不需要」——GPU
 /// 环境只是加速，不能拦住模型下载。
 Future<GpuRuntimeStore?> gpuRuntimeToDownloadForUi() async {
   if (defaultTargetPlatform != TargetPlatform.windows ||
@@ -357,12 +373,10 @@ String? _selectError;
 
 /// 选中已装好的 DirectML core。ORT 尚未绑定时立即生效（刚下完也一样）；已绑定
 /// 随包 core 则返回失败，需重启。
-Future<OrtRuntimeSelection?> _selectDirectMl() async {
+Future<OrtCoreSelection?> _selectDirectMl() async {
   final GpuRuntimeStore store = await gpuRuntimeStore(GpuRuntimeKind.directml);
   if (!store.isReady) return null;
-  final OrtRuntimeSelection selection = await selectOrtRuntime(
-    store.ortCorePath,
-  );
+  final OrtCoreSelection selection = OrtRuntime.selectCore(store.ortCorePath);
   debugPrint('[Fushi] DirectML core selection: $selection');
   _selectError = selection.ok ? null : selection.error;
   return selection;
@@ -374,7 +388,7 @@ Future<void> onGpuRuntimeInstalled(GpuRuntimeKind kind) async {
   _activation = null;
   if (kind == GpuRuntimeKind.directml &&
       await _effective() == GpuRuntimeKind.directml) {
-    final OrtRuntimeInfo info = await ortRuntimeInfo();
+    final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
     if (!info.loaded) await _selectDirectMl();
   }
 }
@@ -396,14 +410,12 @@ Future<CudaRegistration?> _activate() async {
       return null;
     }
     final GpuRuntimeStore store = await gpuRuntimeStore(GpuRuntimeKind.cuda);
-    final OrtRuntimeInfo info = await ortRuntimeInfo();
+    final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
     if (info.selectedPath.isNotEmpty) {
       // 本进程用的是 DirectML core：CUDA 插件要与随包 core 同一 revision。
       return null;
     }
-    final CudaRegistration registration = await registerCudaRuntime(
-      store.dir.path,
-    );
+    final CudaRegistration registration = CudaPluginEp.register(store.dir.path);
     debugPrint('[Fushi] CUDA runtime registration: $registration');
     return registration;
   } on Object catch (error) {
@@ -468,7 +480,7 @@ Future<GpuAccelerationStatus> gpuAccelerationStatus() async {
   final GpuRuntimeKind? target = resolveGpuRuntime(preference, detection);
   final Set<GpuRuntimeKind> installed = await installedGpuRuntimes();
   final CudaRegistration? registration = await activateGpuRuntime();
-  final OrtRuntimeInfo info = await ortRuntimeInfo();
+  final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
   final GpuRuntimeKind? active = info.selectedPath.isNotEmpty
       ? GpuRuntimeKind.directml
       : (registration?.ok ?? false)
@@ -487,7 +499,9 @@ Future<GpuAccelerationStatus> gpuAccelerationStatus() async {
 }
 
 /// 在探测 EP / 建会话之前确保 GPU 环境已激活的工厂装饰。只给根 isolate 用：
-/// 注册是进程级的，后台 isolate 共享同一个插件实例。
+/// 注册是进程级的（ORT 的 OrtEnv 是进程单例，插件 EP 注册对所有 isolate 可见，
+/// 注册状态记在 `fushi_asr_onnx_ffi` 的进程级共享块里），后台 isolate 建会话时
+/// 直接看得到。
 class GpuAwareOnnxSessionFactory implements asr.OnnxSessionFactory {
   GpuAwareOnnxSessionFactory(this._inner);
 

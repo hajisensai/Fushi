@@ -12,7 +12,7 @@ The nupkg is pinned by SHA-256 (it is machine code that ships in the server
 bundle), and so is each extracted library. Cleanup condition: none needed when
 the GitHub release returns -- NuGet is an equally official channel. A version
 bump must add its pins here (and in
-``third_party/flutter_onnxruntime/linux/CMakeLists.txt``).
+``fushi/linux/onnxruntime.cmake``).
 
 Usage: fetch_onnxruntime_nuget.py <version> <rid> <dest_dir>
   rid: linux-x64 | win-x64

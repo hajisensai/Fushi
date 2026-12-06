@@ -162,14 +162,10 @@ dependency_overrides:
   # third_party/permission_handler_windows/PATCHES.md.
   permission_handler_windows:
     path: third_party/permission_handler_windows
-  # macOS build fix: upstream flutter_onnxruntime 1.8.3 declares ios/macos plugin
-  # platforms whose podspecs pin onnxruntime-objc 1.23 -> forces macOS 14 / iOS 16
-  # deployment target, breaking the "Build Desktop" macOS release job (project is
-  # macOS 10.15). Vendored fork drops the ios/macos plugin-platform declarations
-  # (+ deletes the Apple native trees) so Flutter never registers it into the
-  # macOS Swift package; android/linux/windows native OCR is untouched. Apple's
-  # manga OCR degrades to interconnect-host / Gemini cloud (isLocalOnnxRuntimeAvailable).
-  # See third_party/flutter_onnxruntime/PATCHES.md.
+  # Vendored flutter_onnxruntime: mobile only (android / ios). Desktop
+  # (windows / linux / macos) runs ONNX through fushi_asr_onnx_ffi (pure Dart FFI
+  # on the ORT C API), so the fork drops those plugin platforms and their native
+  # trees. See third_party/flutter_onnxruntime/PATCHES.md.
   flutter_onnxruntime:
     path: third_party/flutter_onnxruntime
   # ---- 打了补丁的第三方包（ci/patches/）--------------------------------------
@@ -231,7 +227,7 @@ dependency_overrides:
   fushi_asr_subtitles:
     path: .dart_tool/fushi_patched/fushi-subtitles/packages/asr_subtitles
   # archive（上面那条 path override，钉 3.6.1）的来由：
-  # fushi_asr_onnx_ffi（仅无头 fushi_server 依赖）把 archive 钉成 ^4.0.0，本仓其余
+  # fushi_asr_onnx_ffi（app 桌面 ONNX 后端 + 无头 fushi_server）把 archive 钉成 ^4.0.0，本仓其余
   # 全部钉 ^3.6.1；pub workspace 只解析一次，两者无法共存。
   #
   # 往上升不是选项：archive 4 移除了 `package:archive/archive_io.dart`（本仓 12+ 个
