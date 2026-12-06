@@ -1270,6 +1270,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   late final YearWrappedLinkQueue _yearWrappedLinks = YearWrappedLinkQueue(
     isActive: () => mounted,
     run: (YearWrappedLink link) => runYearWrappedLink(link, ref),
+    exclusive: true,
   );
 
   /// 桌面小组件的快照采集 / 推送（Android / iOS / macOS 同一份 JSON）；其余平台整个不工作。

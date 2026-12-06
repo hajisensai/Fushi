@@ -31,6 +31,8 @@ library;
 import 'dart:convert';
 import 'dart:io' show ZLibEncoder;
 
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show SentenceSourceKind, sentenceSourceKindOf;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -42,8 +44,10 @@ const int kYearWrappedVersion = 1;
 /// 年度作品最多几部。
 const int kYearWrappedTopWorks = 5;
 
-/// 作品是否私密：[kind] ∈ book / video / game，[key] = 书 bookKey / 视频 bookUid / 游戏 id。
-typedef YearWrappedIsPrivate = bool Function(String kind, String key);
+/// 作品是否私密：[kind] 是活动域种类，[key] = 书 bookKey / 视频 bookUid / 游戏 id /
+/// 音乐 track uid（app 侧传 `MediaPrivacySnapshot.isActivityMediaPrivate`）。
+typedef YearWrappedIsPrivate =
+    bool Function(ActivityMediaKind kind, String key);
 
 /// 复习合计（SRS 统计窗口的一年）。
 typedef YearWrappedReviews = ({int count, int ms, int correct, int rated});
@@ -52,40 +56,54 @@ String _pad2(int n) => n.toString().padLeft(2, '0');
 
 String _dateKeyOf(DateTime d) => '${d.year}-${_pad2(d.month)}-${_pad2(d.day)}';
 
-/// 统计事实的展示分类（与官网 `cat.*` 文案同值）。
+/// 统计事实的展示分类（与官网 `cat.*` 文案同值）。[mediaKind] 是事实 / 会话的落库种类
+/// 串，按 [ActivityMediaKind] 登记解析（复习另有 [kStatMediaReview]）。
 String yearWrappedCategory(String mediaKind, String format) {
-  switch (mediaKind) {
-    case 'book':
-      return format == 'manga'
+  if (mediaKind == kStatMediaReview) return 'review';
+  return switch (ActivityMediaKind.tryParse(mediaKind)) {
+    ActivityMediaKind.book =>
+      format == 'manga'
           ? 'manga'
           : format == 'pdf'
           ? 'pdf'
-          : 'novel';
-    case kStatMediaReview:
-      return 'review';
-    case 'video':
-    case 'game':
-    case 'music':
-      return mediaKind;
-  }
-  return 'other';
+          : 'novel',
+    final ActivityMediaKind kind => kind.dbValue,
+    null => 'other',
+  };
 }
 
-/// 收藏句 / 制卡记录的来源 → 隐私判定用的作品种类（音乐 / 网页视频等不挂私密，返回 null）。
-String? _privacyKindOfSource(String source) => switch (source) {
-  'book' || 'manga' || 'audiobook' => 'book',
-  'video' => 'video',
-  'game' => 'game',
-  _ => null,
-};
+/// 事实 / 会话（落库种类串 + mediaKey）是否属于私密作品；复习与未知种类不挂作品。
+bool _activityPrivate(
+  YearWrappedIsPrivate isPrivate,
+  String mediaKind,
+  String mediaKey,
+) {
+  final ActivityMediaKind? kind = ActivityMediaKind.tryParse(mediaKind);
+  return kind != null && isPrivate(kind, mediaKey);
+}
+
+/// 收藏句 / 制卡记录的来源 → 出处作品的活动域种类（穷尽 switch：加来源时编译期逼着定
+/// 归属）。书内 / 有声书 / 歌词模式 / 漫画的出处身份都是 bookKey；网页视频的身份是网址，
+/// 不是本地作品，不挂私密。未知 / 缺省来源按 [sentenceSourceKindOf] 回退书（宁可多藏）。
+ActivityMediaKind? _activityKindOfSource(String source) =>
+    switch (sentenceSourceKindOf(source)) {
+      SentenceSourceKind.book ||
+      SentenceSourceKind.audiobook ||
+      SentenceSourceKind.lyrics ||
+      SentenceSourceKind.manga => ActivityMediaKind.book,
+      SentenceSourceKind.video => ActivityMediaKind.video,
+      SentenceSourceKind.game => ActivityMediaKind.game,
+      SentenceSourceKind.music => ActivityMediaKind.music,
+      SentenceSourceKind.web => null,
+    };
 
 bool _sourcePrivate(
   YearWrappedIsPrivate isPrivate,
   String source,
   String? key,
 ) {
-  final String? kind = _privacyKindOfSource(source);
-  return kind != null && isPrivate(kind, key ?? '');
+  final ActivityMediaKind? kind = _activityKindOfSource(source);
+  return kind != null && key != null && key.isNotEmpty && isPrivate(kind, key);
 }
 
 /// 收藏句的统计日（v166 前的老行没有 dateKey，按收藏时刻的本地日期）。
@@ -154,8 +172,7 @@ Map<String, Object?> buildYearWrapped({
       speed[half + 1] += f.ms;
     }
     if (f.isReview) continue;
-    final String privacyKind = f.mediaKind == 'book' ? 'book' : f.mediaKind;
-    if (isPrivate(privacyKind, f.mediaKey)) continue;
+    if (_activityPrivate(isPrivate, f.mediaKind, f.mediaKey)) continue;
     final String id = '${f.mediaKind}\u0000${f.identityKey}';
     final _Work w = works.putIfAbsent(id, () => _Work(cat, f.title));
     w.ms += f.ms;
@@ -257,11 +274,9 @@ Map<String, Object?> buildYearWrapped({
   };
 
   String longestTitle = '';
-  if (longest != null) {
-    final String kind = longest.mediaKind == 'book'
-        ? 'book'
-        : longest.mediaKind;
-    if (!isPrivate(kind, longest.mediaKey)) longestTitle = longest.title;
+  if (longest != null &&
+      !_activityPrivate(isPrivate, longest.mediaKind, longest.mediaKey)) {
+    longestTitle = longest.title;
   }
 
   return <String, Object?>{

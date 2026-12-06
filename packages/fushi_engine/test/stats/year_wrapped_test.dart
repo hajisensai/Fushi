@@ -56,13 +56,14 @@ MinedSentenceRow _mined(
   String expr, {
   String title = '吾輩は猫である',
   String? bookKey = 'k1',
+  String source = 'book',
 }) => MinedSentenceRow(
   id: id,
   expression: expr,
   reading: 'よみ',
   glossary: '',
   sentence: '',
-  source: 'book',
+  source: source,
   documentTitle: title,
   bookKey: bookKey,
   dateKey: date,
@@ -75,12 +76,13 @@ FavoriteSentenceRow _favorite(
   String text, {
   String title = '吾輩は猫である',
   String? bookKey = 'k1',
+  String source = 'book',
 }) => FavoriteSentenceRow(
   id: id,
   sentence: text,
   bookTitle: title,
   createdAtUs: 0,
-  source: 'book',
+  source: source,
   bookKey: bookKey,
   dateKey: date,
 );
@@ -98,7 +100,7 @@ Map<String, Object?> _build(
   sessions: facts.sessions,
   year: 2026,
   resetHour: 4,
-  isPrivate: (String kind, String key) => privateKeys.contains(key),
+  isPrivate: (ActivityMediaKind kind, String key) => privateKeys.contains(key),
   mined: mined,
   favoriteSentences: favorites,
   profileName: '',
@@ -235,6 +237,45 @@ void main() {
     expect(p['tm'], <Object>['吾輩は猫である', 1]);
     expect(p.containsKey('q'), isFalse);
     expect(p['fs'], 1);
+  });
+
+  test('书域的每种出处来源（有声书 / 歌词模式 / 漫画）都按 bookKey 判私密', () {
+    final StatFacts facts = StatFacts(
+      daily: <StatFact>[_fact('2026-03-01', ms: _min)],
+      hourly: const <StatFact>[],
+      segments: const <StudySegmentRow>[],
+      legacyActivity: const <ActivityEventRow>[],
+      epubRows: const <EpubBookMeta>[],
+    );
+    for (final String source in <String>['audiobook', 'lyrics', 'manga']) {
+      final Map<String, Object?> p = _build(
+        facts,
+        privateKeys: <String>{'secret'},
+        mined: <MinedSentenceRow>[
+          _mined(
+            1,
+            '2026-03-01',
+            '内緒',
+            title: '秘密の本',
+            bookKey: 'secret',
+            source: source,
+          ),
+        ],
+        favorites: <FavoriteSentenceRow>[
+          _favorite(
+            'a',
+            '2026-03-01',
+            'これは秘密の本の一番いい一文です。',
+            title: '秘密の本',
+            bookKey: 'secret',
+            source: source,
+          ),
+        ],
+      );
+      expect(jsonEncode(p), isNot(contains('秘密の本')), reason: source);
+      expect(p.containsKey('q'), isFalse, reason: source);
+      expect(p.containsKey('tm'), isFalse, reason: source);
+    }
   });
 
   test('凌晨的会话按统计日重置整点落到前一天', () {

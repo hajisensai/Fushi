@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
@@ -24,52 +21,11 @@ import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/stats/wrapped/year_wrapped_link.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/platform/deferred_link_queue.dart';
 
-/// 年度总结深链的排队：冷启动时链接先于 app 初始化到达，就绪后的首帧再落地（同
-/// `LeaderboardDeepLinkQueue`）。同一时刻只留最新的一条。
-class YearWrappedLinkQueue {
-  YearWrappedLinkQueue({required this.isActive, required this.run});
-
-  /// 宿主（根 widget）是否还挂着；帧回调跑到时已卸载就丢弃。
-  final bool Function() isActive;
-
-  /// 真正的落地动作（见 [runYearWrappedLink]）。
-  final Future<void> Function(YearWrappedLink link) run;
-
-  YearWrappedLink? _pending;
-  bool _scheduled = false;
-  bool _running = false;
-
-  @visibleForTesting
-  YearWrappedLink? get pending => _pending;
-
-  /// 链接到达：先存下；[ready]（app 已初始化）时立刻排到下一帧。
-  void enqueue(YearWrappedLink link, {required bool ready}) {
-    _pending = link;
-    if (ready) schedule();
-  }
-
-  /// 有排队的链接就在下一帧落地。根 build 每次都会调，重复调用是 no-op。上一条还在汇总
-  /// 时不并发跑第二条：跑完再看队里有没有新的。
-  void schedule() {
-    if (_scheduled || _running || _pending == null) return;
-    _scheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scheduled = false;
-      final YearWrappedLink? link = _pending;
-      _pending = null;
-      if (link == null || !isActive()) return;
-      _running = true;
-      unawaited(
-        run(link).whenComplete(() {
-          _running = false;
-          if (isActive()) schedule();
-        }),
-      );
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-}
+/// 年度总结深链的冷启动排队（见 [DeferredLinkQueue]）；构造时传 `exclusive: true`——
+/// 上一条还在汇总时不并发跑第二条。
+typedef YearWrappedLinkQueue = DeferredLinkQueue<YearWrappedLink>;
 
 /// 汇总 [link] 那一年并用浏览器打开回跳页（载荷在 `#d=` 片段里）。
 ///
@@ -117,14 +73,7 @@ Future<String> _buildFragment(int year, WidgetRef ref) async {
     ],
     year: year,
     resetHour: FushiDatabase.statDayResetHour,
-    isPrivate: (String kind, String key) =>
-        key.isNotEmpty &&
-        switch (kind) {
-          'book' => privacy.isBookPrivate(key),
-          'video' => privacy.isVideoPrivate(key),
-          'game' => privacy.isGamePrivate(key),
-          _ => false,
-        },
+    isPrivate: privacy.isActivityMediaPrivate,
     mined: await db.getAllMinedSentences(),
     favoriteSentences: await db.getAllFavoriteSentenceRows(),
     profileName: await appModel.activeProfileName() ?? '',
