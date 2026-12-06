@@ -346,6 +346,43 @@ test('applyPopupPalette：预设/自定义/扩展绿下把 --md-* 等覆盖到�
   assert.deepStrictEqual(c2.style.props, {});
 });
 
+test('跟随 Fushi：host 只下发主题身份（无头服务端，无成品色）时按同一算法派生弹窗配色；带成品色时不覆盖', () => {
+  const h = loadTheme({ protocol: 'https:', stored: { extensionPalette: 'app' } });
+  const P = h.sandbox.fushiThemePalette;
+  // fushi_engine extension_popup_appearance.dart 的下发形状：只有身份，没有 --md-* / --background-color。
+  const identity = {
+    '--fushi-theme-seed': 'rgb(31, 73, 89)', '--fushi-theme-variant': 'vibrant',
+    '--fushi-theme-system': '0', '--fushi-theme-neutral': '0', '--fushi-pure-black': '0',
+    '--fushi-popup-max-width': '480px',
+  };
+  const box = () => ({ style: { props: {}, setProperty(k, v) { this.props[k] = v; } } });
+  const c = box();
+  assert.strictEqual(h.theme.applyPopupPalette(c, 'light', identity), true);
+  const expected = P.popupVarsFromTokens(P.derive({ seed: '#1f4959', variant: 'vibrant' }, 'light', { pureBlack: false }));
+  const plain = (o) => JSON.parse(JSON.stringify(o)); // vm 沙箱对象跨 realm，按值比
+  assert.deepStrictEqual(c.style.props, plain(expected), 'app 缺省种子 #1f4959 + vibrant 派生，与 theme.css 缺省同源');
+  assert.match(c.style.props['--background-color'], HEX);
+  const dark = box();
+  assert.strictEqual(h.theme.applyPopupPalette(dark, 'dark', Object.assign({}, identity, { '--fushi-pure-black': '1' })), true);
+  assert.deepStrictEqual(dark.style.props,
+    plain(P.popupVarsFromTokens(P.derive({ seed: '#1f4959', variant: 'vibrant' }, 'dark', { pureBlack: true }))));
+  // app 下发成品色：弹窗照旧吃 app 自己的配色。
+  const withColors = box();
+  assert.strictEqual(h.theme.applyPopupPalette(withColors, 'light',
+    Object.assign({}, identity, { '--background-color': 'rgb(1, 2, 3)', '--md-primary': 'rgb(4, 5, 6)' })), false);
+  assert.deepStrictEqual(withColors.style.props, {});
+  // 没有 theme / 没有种子：不动。
+  assert.strictEqual(h.theme.applyPopupPalette(box(), 'light'), false);
+  assert.strictEqual(h.theme.applyPopupPalette(box(), 'light', { '--fushi-popup-max-width': '480px' }), false);
+});
+
+test('三处弹窗壳把这次查词的 theme 交给 applyPopupPalette（host 只给主题身份时要靠它派生）', () => {
+  for (const f of ['content.js', 'side-panel.js', 'nested-popup.js']) {
+    const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
+    assert.match(src, /fushiTheme\.applyPopupPalette\([^)]*, theme\)/, f);
+  }
+});
+
 // ───────── ③ 接线守卫 ─────────
 
 test('三处弹窗壳都在设 data-theme 之后调 applyPopupPalette；background 镜像 app 配色到 appThemeMirror', () => {

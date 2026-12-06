@@ -3692,7 +3692,7 @@ function fushiApplyTheme(c, theme, applyBox) {
   // 扩展选了预设 / 自定义调色板（theme.js extensionPalette 非 fushi/app）时，弹窗的 --md-* 等
   // 颜色项按同一款调色板覆盖，与设置页 / 侧边栏 / 字幕覆盖层同色；跟随 Fushi 时照旧吃 app 的。
   if (window.fushiTheme && typeof window.fushiTheme.applyPopupPalette === 'function') {
-    window.fushiTheme.applyPopupPalette(c, effective);
+    window.fushiTheme.applyPopupPalette(c, effective, theme);
   }
   // 多列词典（masonry）根因修：popup.js 的 dictColumns() 与 updateEffectiveDictColumns()
   // 都从 document.documentElement 读 --dict-columns（in-app 时 documentElement 就是弹窗自身

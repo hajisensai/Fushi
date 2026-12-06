@@ -423,7 +423,7 @@
     if (scheme === 'dark' || scheme === 'light') lookupContainer.setAttribute('data-theme', scheme);
     // 预设 / 自定义调色板下弹窗颜色项按扩展主题覆盖（见 content.js fushiApplyTheme）。
     if (window.fushiTheme && typeof window.fushiTheme.applyPopupPalette === 'function') {
-      window.fushiTheme.applyPopupPalette(lookupContainer, scheme);
+      window.fushiTheme.applyPopupPalette(lookupContainer, scheme, theme);
     }
     // M3E 视觉层（与页面弹窗同一开关，见 theme.js applyPopupStyle）。
     if (window.fushiTheme && typeof window.fushiTheme.applyPopupStyle === 'function') {
