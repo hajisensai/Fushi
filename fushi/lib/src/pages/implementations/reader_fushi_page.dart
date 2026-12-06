@@ -228,6 +228,7 @@ import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_open_trace.dart';
 import 'package:fushi/src/reader/reader_progress_state.dart';
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
+import 'package:fushi/src/reader/reader_status_bar_actions.dart';
 import 'package:fushi/src/reader/reader_status_bar.dart';
 import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';

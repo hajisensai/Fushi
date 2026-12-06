@@ -1,11 +1,15 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/controls/control_layout.dart';
 import 'package:fushi/src/reader/reader_status_bar.dart';
+import 'package:fushi/src/reader/reader_status_bar_actions.dart';
 import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_bar_layout_editor.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/shortcuts/shortcut_action.dart';
 
 /// 常驻页眉 / 页脚（反馈 JONk4qmF8V）：布局模型、读数文案、页脚并入读数胶囊、
 /// 设置页编辑器。
@@ -243,6 +247,8 @@ void main() {
       bool floating = false,
       bool showTimer = true,
       bool showProgress = true,
+      ReaderStatusBarRowGestures gestures = ReaderStatusBarRowGestures.none,
+      VoidCallback? onTap,
     }) => MaterialApp(
       home: Scaffold(
         body: Align(
@@ -259,6 +265,8 @@ void main() {
             backgroundColor: Colors.black,
             floating: floating,
             slotTexts: slots,
+            slotGestures: gestures,
+            onTap: onTap,
           ),
         ),
       ),
@@ -286,6 +294,39 @@ void main() {
         tester.getCenter(find.text('21:07')).dx,
         lessThan(tester.getCenter(find.text('12 / 38')).dx),
       );
+    });
+
+    testWidgets('bound zones run their action; unbound ones keep the bar tap', (
+      WidgetTester tester,
+    ) async {
+      final List<String> log = <String>[];
+      await tester.pumpWidget(
+        host(
+          slots: (start: '21:07', center: '12 / 38', end: '本章 42%'),
+          onTap: () => log.add('bar'),
+          gestures: ReaderStatusBarRowGestures(
+            start: ReaderStatusBarZoneHandlers(
+              onTap: () => log.add('start.tap'),
+            ),
+            center: ReaderStatusBarZoneHandlers(
+              onLongPress: () => log.add('center.long'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('21:07'));
+      expect(log, <String>['start.tap']);
+      log.clear();
+      // 中格只绑了长按：点按照旧落到整条栏（唤出 / 收起控制栏）。
+      await tester.tap(find.text('12 / 38'));
+      expect(log, <String>['bar']);
+      log.clear();
+      await tester.longPress(find.text('12 / 38'));
+      expect(log, <String>['center.long']);
+      log.clear();
+      // 右格没绑：点文字落到整条栏；点读数胶囊仍是它自己的停表键。
+      await tester.tap(find.text('本章 42%'));
+      expect(log, <String>['bar']);
     });
 
     testWidgets('floating style keeps the readouts in their pill', (
@@ -357,6 +398,98 @@ void main() {
         );
       }
       expect(written, isNull);
+    });
+  });
+
+  group('ReaderStatusBarActions', () {
+    test('defaults bind nothing and round-trip through JSON', () {
+      expect(ReaderStatusBarActions.defaults.isEmpty, isTrue);
+      expect(ReaderStatusBarActions.defaults.encode(), '');
+      final ReaderStatusBarActions actions = ReaderStatusBarActions.defaults
+          .withAction(
+            ReaderStatusBarSlot.footerLeft,
+            ReaderStatusBarGesture.tap,
+            ShortcutAction.readerOpenNavigation,
+          )
+          .withAction(
+            ReaderStatusBarSlot.headerRight,
+            ReaderStatusBarGesture.longPress,
+            ShortcutAction.audiobookPlayPause,
+          );
+      final ReaderStatusBarActions back = ReaderStatusBarActions.decode(
+        actions.encode(),
+      );
+      expect(back, actions);
+      expect(
+        back.actionFor(
+          ReaderStatusBarSlot.footerLeft,
+          ReaderStatusBarGesture.tap,
+        ),
+        ShortcutAction.readerOpenNavigation,
+      );
+      expect(
+        back.actionFor(
+          ReaderStatusBarSlot.footerLeft,
+          ReaderStatusBarGesture.longPress,
+        ),
+        isNull,
+      );
+      expect(
+        back
+            .withAction(
+              ReaderStatusBarSlot.footerLeft,
+              ReaderStatusBarGesture.tap,
+              null,
+            )
+            .withAction(
+              ReaderStatusBarSlot.headerRight,
+              ReaderStatusBarGesture.longPress,
+              null,
+            ),
+        ReaderStatusBarActions.defaults,
+      );
+    });
+
+    test('decode drops bad JSON, unknown zones and unbindable actions', () {
+      expect(
+        ReaderStatusBarActions.decode('nope'),
+        ReaderStatusBarActions.defaults,
+      );
+      final ReaderStatusBarActions d = ReaderStatusBarActions.decode(
+        '{"footer_left.tap":"reader_open_menu",'
+        '"hidden.tap":"reader_open_menu",'
+        '"header_left.tap":"no_such_action",'
+        '"header_center.tap":"reader_lookup_at_cursor",'
+        '"footer_right.long_press":"video_toggle_play_pause"}',
+      );
+      expect(
+        d.actionFor(ReaderStatusBarSlot.footerLeft, ReaderStatusBarGesture.tap),
+        ShortcutAction.readerOpenMenu,
+      );
+      expect(
+        d.encode(),
+        '{"footer_left.tap":"reader_open_menu"}',
+        reason: '其余逐项丢弃',
+      );
+    });
+
+    // 机制守卫：可绑动作取自阅读器 / 有声书 scope，新增动作自动进选择器；每个可绑
+    // 动作都必须在阅读器执行体 `_executeShortcutAction` 里有自己的分支，否则绑了
+    // 什么都不会发生（落进 default 被忽略）。
+    test('every bindable action has a branch in the reader executor', () {
+      final String executor = File(
+        'lib/src/pages/implementations/reader_fushi/caret.part.dart',
+      ).readAsStringSync();
+      final List<ShortcutAction> bindable = readerStatusBarBindableActions();
+      expect(bindable, contains(ShortcutAction.readerPageForward));
+      expect(bindable, isNot(contains(ShortcutAction.readerLookupAtCursor)));
+      for (final ShortcutAction action in bindable) {
+        expect(
+          executor.contains('case ShortcutAction.${action.name}:'),
+          isTrue,
+          reason: '${action.name} 可绑到页眉页脚，但执行体没有分支',
+        );
+      }
     });
   });
 }

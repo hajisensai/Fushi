@@ -14,9 +14,12 @@ import 'package:fushi/src/reader/reader_control_layout.dart';
 import 'package:fushi/src/reader/reader_control_layout_editor.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_status_bar_actions.dart';
 import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_bar_layout_editor.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
+import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_labels.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -1612,7 +1615,64 @@ SettingsDestination buildReaderStatusBarDestination() {
           ),
         ],
       ),
+      // 分区手势（拍板「都加上」）：六个分区 × 点按 / 长按，各一行下拉。动作表与
+      // 键盘 / 手柄 / 鼠标绑定同一张（[readerStatusBarBindableActions]），默认全空。
+      SettingsSection(
+        id: 'reading.section.status_bar_actions',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.reader_status_bar_actions_title,
+        footer: t.reader_status_bar_actions_hint,
+        items: <SettingsItem>[
+          for (final ReaderStatusBarSlot zone in ReaderStatusBarActions.zones)
+            for (final ReaderStatusBarGesture gesture
+                in ReaderStatusBarGesture.values)
+              _readerStatusBarActionItem(zone, gesture),
+        ],
+      ),
     ],
+  );
+}
+
+/// 一个分区一种手势的动作下拉。值是 [ShortcutAction.key]，空串 = 默认（没绑）。
+SettingsSegmentedItem<String> _readerStatusBarActionItem(
+  ReaderStatusBarSlot zone,
+  ReaderStatusBarGesture gesture,
+) {
+  return SettingsSegmentedItem<String>(
+    id:
+        'reading_controls.status_bar_action.'
+        '${zone.storageValue}.${gesture.storageValue}',
+    title: t.reader_status_bar_zone_gesture(
+      zone: readerStatusBarSlotLabel(zone),
+      gesture: switch (gesture) {
+        ReaderStatusBarGesture.tap => t.reader_status_bar_gesture_tap,
+        ReaderStatusBarGesture.longPress =>
+          t.reader_status_bar_gesture_long_press,
+      },
+    ),
+    dropdown: true,
+    controlBelow: false,
+    defaultValue: '',
+    options: <SettingsSegmentOption<String>>[
+      SettingsSegmentOption<String>(
+        value: '',
+        label: t.reader_status_bar_action_none,
+      ),
+      for (final ShortcutAction action in readerStatusBarBindableActions())
+        SettingsSegmentOption<String>(value: action.key, label: action.label),
+    ],
+    selected: (SettingsContext c) =>
+        c.readerSource.statusBarActions.actionFor(zone, gesture)?.key ?? '',
+    onChanged: (SettingsContext c, String value) async {
+      await c.readerSource.setStatusBarActions(
+        c.readerSource.statusBarActions.withAction(
+          zone,
+          gesture,
+          value.isEmpty ? null : ShortcutAction.fromKey(value),
+        ),
+      );
+      notifyReaderChromeChanged(c);
+    },
   );
 }
 

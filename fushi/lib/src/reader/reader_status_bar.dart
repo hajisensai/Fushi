@@ -303,6 +303,7 @@ class ReaderStatusBarRow extends StatelessWidget {
     required this.end,
     required this.style,
     this.trailing,
+    this.gestures = ReaderStatusBarRowGestures.none,
   });
 
   final String? start;
@@ -311,46 +312,100 @@ class ReaderStatusBarRow extends StatelessWidget {
   final TextStyle style;
   final Widget? trailing;
 
+  /// 三格各自的点按 / 长按（分区手势绑定）。没绑的格子不拦手势，落回外层。
+  final ReaderStatusBarRowGestures gestures;
+
   @override
   Widget build(BuildContext context) {
     final Widget? tail = trailing;
     return Row(
       children: <Widget>[
         Expanded(
-          child: ReaderStatusBarSlotLabel(
-            key: const ValueKey<String>('fushi_status_bar_start'),
-            text: start,
-            textAlign: TextAlign.start,
-            style: style,
+          child: gestures.start.wrap(
+            const ValueKey<String>('fushi_status_bar_start_zone'),
+            ReaderStatusBarSlotLabel(
+              key: const ValueKey<String>('fushi_status_bar_start'),
+              text: start,
+              textAlign: TextAlign.start,
+              style: style,
+            ),
           ),
         ),
         Expanded(
-          child: ReaderStatusBarSlotLabel(
-            key: const ValueKey<String>('fushi_status_bar_center'),
-            text: center,
-            textAlign: TextAlign.center,
-            style: style,
+          child: gestures.center.wrap(
+            const ValueKey<String>('fushi_status_bar_center_zone'),
+            ReaderStatusBarSlotLabel(
+              key: const ValueKey<String>('fushi_status_bar_center'),
+              text: center,
+              textAlign: TextAlign.center,
+              style: style,
+            ),
           ),
         ),
         Expanded(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: <Widget>[
-              Flexible(
-                child: ReaderStatusBarSlotLabel(
-                  key: const ValueKey<String>('fushi_status_bar_end'),
-                  text: end,
-                  textAlign: TextAlign.end,
-                  style: style,
+          child: gestures.end.wrap(
+            const ValueKey<String>('fushi_status_bar_end_zone'),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                Flexible(
+                  child: ReaderStatusBarSlotLabel(
+                    key: const ValueKey<String>('fushi_status_bar_end'),
+                    text: end,
+                    textAlign: TextAlign.end,
+                    style: style,
+                  ),
                 ),
-              ),
-              if (end != null && tail != null)
-                const SizedBox(width: kReaderStatusBarTrailingGap),
-              ?tail,
-            ],
+                if (end != null && tail != null)
+                  const SizedBox(width: kReaderStatusBarTrailingGap),
+                ?tail,
+              ],
+            ),
           ),
         ),
       ],
     );
   }
+}
+
+/// 一格分区上绑定的手势回调。两个都空 = 这一格不接手势，点按落回外层（唤出 / 收起
+/// 控制栏）；只绑了长按时点按照样落回外层（不注册点按识别器就不进手势竞技场）。
+@immutable
+class ReaderStatusBarZoneHandlers {
+  const ReaderStatusBarZoneHandlers({this.onTap, this.onLongPress});
+
+  static const ReaderStatusBarZoneHandlers none = ReaderStatusBarZoneHandlers();
+
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  bool get isEmpty => onTap == null && onLongPress == null;
+
+  /// 这一格的命中面：整格（不只文字）都算，读数胶囊等内层手势仍先赢。
+  Widget wrap(Key key, Widget child) {
+    if (isEmpty) return child;
+    return GestureDetector(
+      key: key,
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: child,
+    );
+  }
+}
+
+/// 一条页眉 / 页脚三格（start / center / end）的手势。
+@immutable
+class ReaderStatusBarRowGestures {
+  const ReaderStatusBarRowGestures({
+    this.start = ReaderStatusBarZoneHandlers.none,
+    this.center = ReaderStatusBarZoneHandlers.none,
+    this.end = ReaderStatusBarZoneHandlers.none,
+  });
+
+  static const ReaderStatusBarRowGestures none = ReaderStatusBarRowGestures();
+
+  final ReaderStatusBarZoneHandlers start;
+  final ReaderStatusBarZoneHandlers center;
+  final ReaderStatusBarZoneHandlers end;
 }

@@ -947,6 +947,12 @@ class ReaderSettings {
   Future<void> setStatusBarLayout(String value) =>
       _set<String>('reader_status_bar_layout', value);
 
+  /// 页眉 / 页脚分区手势绑定 JSON（per-reader，`ReaderStatusBarActions.encode`）。
+  /// 空串 = 都没绑（点按仍是唤出 / 收起控制栏）。
+  String get statusBarActions => _get<String>('reader_status_bar_actions', '');
+  Future<void> setStatusBarActions(String value) =>
+      _set<String>('reader_status_bar_actions', value);
+
   bool get keepScreenAwake => _get<bool>('keep_screen_awake', true);
   Future<void> toggleKeepScreenAwake() =>
       _set<bool>('keep_screen_awake', !keepScreenAwake);

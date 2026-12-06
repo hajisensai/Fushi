@@ -3730,6 +3730,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             center: slot(ReaderStatusBarSlot.footerCenter),
             end: slot(ReaderStatusBarSlot.footerRight),
           ),
+          slotGestures: _statusBarRowGestures(ReaderStatusBarSlot.footerSlots),
         );
       },
     );
@@ -3738,9 +3739,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
   Widget _buildStatusFooterWidget({
     required bool centered,
     ({String? start, String? center, String? end})? slotTexts,
+    ReaderStatusBarRowGestures slotGestures = ReaderStatusBarRowGestures.none,
   }) => ReaderStatusFooter(
     key: const ValueKey<String>('fushi_status_footer'),
     slotTexts: slotTexts,
+    slotGestures: slotGestures,
     bottomInset: _viewport.bottomInset,
     centered: centered,
     sessionTotals: _studyClock.sessionTotals,
@@ -3810,6 +3813,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
                     center: slot(ReaderStatusBarSlot.headerCenter),
                     end: slot(ReaderStatusBarSlot.headerRight),
                     style: readerStatusBarTextStyle(_themeTextColor()),
+                    gestures: _statusBarRowGestures(
+                      ReaderStatusBarSlot.headerSlots,
+                    ),
                   );
                 },
               ),
@@ -3817,6 +3823,40 @@ extension _ReaderChrome on _ReaderFushiPageState {
           ),
         ),
       ),
+    );
+  }
+
+  /// 一条栏三格（[slots] = 左 / 中 / 右，对应行里的 start / center / end）的分区
+  /// 手势：读 [ReaderFushiSource.statusBarActions]，绑了的格子点按 / 长按走与键盘 /
+  /// 手柄 / 鼠标同一个执行体 [_executeShortcutAction]；没绑的格子不接手势，点按
+  /// 照旧落到整条栏的唤出 / 收起控制栏。
+  ReaderStatusBarRowGestures _statusBarRowGestures(
+    List<ReaderStatusBarSlot> slots,
+  ) {
+    final ReaderStatusBarActions actions =
+        ReaderFushiSource.instance.statusBarActions;
+    if (actions.isEmpty) return ReaderStatusBarRowGestures.none;
+    ReaderStatusBarZoneHandlers zone(ReaderStatusBarSlot slot) {
+      final ShortcutAction? tap = actions.actionFor(
+        slot,
+        ReaderStatusBarGesture.tap,
+      );
+      final ShortcutAction? longPress = actions.actionFor(
+        slot,
+        ReaderStatusBarGesture.longPress,
+      );
+      return ReaderStatusBarZoneHandlers(
+        onTap: tap == null ? null : () => _executeShortcutAction(tap),
+        onLongPress: longPress == null
+            ? null
+            : () => _executeShortcutAction(longPress),
+      );
+    }
+
+    return ReaderStatusBarRowGestures(
+      start: zone(slots[0]),
+      center: zone(slots[1]),
+      end: zone(slots[2]),
     );
   }
 
@@ -3851,7 +3891,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       chapterTitle: layout.shows(ReaderStatusBarItem.chapterTitle)
           ? _currentChapterLabel()
           : null,
-      bookTitle: _book?.title,
+      bookTitle: _session.book?.title,
       chapterPage: pageFresh ? pageInfo.page : null,
       chapterPageTotal: pageFresh ? pageInfo.total : null,
       chapterChars: _progress.chapterCurrent(section),

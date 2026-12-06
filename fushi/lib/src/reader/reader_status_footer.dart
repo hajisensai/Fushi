@@ -11,6 +11,7 @@ import 'package:fushi/src/reader/reader_chrome_floating.dart'
 import 'package:fushi/src/reader/reader_status_bar.dart'
     show
         ReaderStatusBarRow,
+        ReaderStatusBarRowGestures,
         kReaderStatusBarTrailingGap,
         readerStatusBarTextStyle;
 import 'package:fushi/i18n/strings.g.dart';
@@ -558,12 +559,16 @@ class ReaderStatusFooter extends StatefulWidget {
     this.floating = false,
     this.resting = false,
     this.slotTexts,
+    this.slotGestures = ReaderStatusBarRowGestures.none,
   });
 
   /// 页脚左 / 中 / 右三格的文字（[ReaderStatusBarLayout] 页脚槽位，反馈 JONk4qmF8V）。
   /// null = 页脚没放内容，读数照旧整串贴右（或居中）——老用户的默认形态逐字不变。
   /// 非 null 时整行三等分：左槽靠左、中槽居中、右槽文字紧贴在读数（胶囊）左边。
   final ({String? start, String? center, String? end})? slotTexts;
+
+  /// 页脚三格的分区手势（只在 [slotTexts] 非空、即页脚放了内容时生效）。
+  final ReaderStatusBarRowGestures slotGestures;
 
   /// 悬浮工具栏样式（M3E，默认）：读数是一枚浮在正文上的小胶囊（底色
   /// [backgroundColor]、全圆角、轻阴影），整条带透明——不画整条实体底栏，竖排 /
@@ -778,6 +783,7 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
                     center: slots.center,
                     end: slots.end,
                     style: readerStatusBarTextStyle(widget.textColor),
+                    gestures: widget.slotGestures,
                     trailing: readoutsShown
                         ? (widget.floating
                               ? _pill(context, readouts)
