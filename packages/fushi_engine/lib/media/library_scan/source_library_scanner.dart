@@ -4237,7 +4237,6 @@ class SourceLibraryScanner {
         try {
           await backfillVideoContentFingerprints(
             _db,
-            rows: await _videoRepo.listAll(),
             recheckUids: seenUids,
             fingerprintOf: intake.contentProbe.sampled,
           );

@@ -228,28 +228,37 @@ bool isVideoContentFingerprintCandidate(VideoBookRow row) {
 ///   [videoStorageVolumeRoot]）的行整卷跳过，每个卷只探一次。
 /// - 最后清掉已经没有对应视频行的指纹。
 ///
-/// [known] 给了就复用（调用方刚取过整表），否则这里取一次。[fingerprintOf] 供测试替换。
+/// 按需查（BUG-5785）：缺指纹的行是一条反联接查询（[FushiDatabase.
+/// videoBooksWithoutContentFingerprint]），复查的行按 [recheckUids] 主键逐个取，不整表
+/// 读视频行与指纹表。[fingerprintOf] 供测试替换。
 Future<int> backfillVideoContentFingerprints(
   FushiDatabase db, {
-  List<VideoBookRow>? rows,
-  Map<String, VideoContentFingerprintRow>? known,
   Set<String> recheckUids = const <String>{},
   Future<VideoContentFingerprint?> Function(String path) fingerprintOf =
       computeVideoContentFingerprint,
   bool Function()? isCancelled,
 }) async {
-  final List<VideoBookRow> all =
-      rows ?? await (db.select(db.videoBookEntries)).get();
-  final Map<String, VideoContentFingerprintRow> existing =
-      known ?? await db.allVideoContentFingerprints();
+  final List<({VideoBookRow row, VideoContentFingerprintRow? have})> todo =
+      <({VideoBookRow row, VideoContentFingerprintRow? have})>[
+        for (final VideoBookRow row
+            in await db.videoBooksWithoutContentFingerprint())
+          (row: row, have: null),
+      ];
+  final Set<String> missing = <String>{
+    for (final ({VideoBookRow row, VideoContentFingerprintRow? have}) t in todo)
+      t.row.bookUid,
+  };
+  for (final String uid in recheckUids) {
+    if (missing.contains(uid)) continue;
+    final VideoBookRow? row = await db.getVideoBookByBookUid(uid);
+    if (row == null) continue;
+    todo.add((row: row, have: await db.videoContentFingerprintOf(uid)));
+  }
   final Map<String, bool> volumeOnline = <String, bool>{};
   int written = 0;
-  for (final VideoBookRow row in all) {
+  for (final (:VideoBookRow row, :VideoContentFingerprintRow? have) in todo) {
     if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
-    final VideoContentFingerprintRow? have = existing[row.bookUid];
-    final bool recheck = recheckUids.contains(row.bookUid);
-    if (have != null && !recheck) continue;
     final String path = rootRegistry.localPathOrEmpty(row.videoPath);
     final String? volume = videoStorageVolumeRoot(path);
     if (volume == null) continue;
