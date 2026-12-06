@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // Contract for fushi/tool/worktree_seed/test_kernel_seed.dart: the flutter
 // test compile seed may only hold libraries that live outside every worktree,
 // is keyed on everything that changes its meaning, and is copied (never

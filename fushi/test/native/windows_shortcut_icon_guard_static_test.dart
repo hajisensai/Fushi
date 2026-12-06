@@ -22,7 +22,7 @@ void main() {
 
     // channel 分支：method 名 + 正确入参 key（iconPath，而非 setWindowIcon 的 path）。
     expect(
-      src.contains('"setShortcutIcon"'),
+      src.contains('void FlutterWindow::WindowSetShortcutIcon('),
       isTrue,
       reason: 'channel 必须处理 setShortcutIcon',
     );
@@ -166,12 +166,12 @@ void main() {
   test('Dart syncWindowsShortcutIcons 经 setShortcutIcon 用 iconPath 下发', () {
     final String src = read('lib/src/utils/misc/shortcut_icon_sync.dart');
     expect(
-      src.contains("MethodChannel('app.fushi/window')"),
+      src.contains('FushiChannels.window'),
       isTrue,
       reason: '必须复用 app.fushi/window channel',
     );
     expect(
-      src.contains("'setShortcutIcon'"),
+      src.contains('FushiWindowMethods.setShortcutIcon'),
       isTrue,
       reason: '必须调 setShortcutIcon method',
     );
@@ -210,15 +210,26 @@ void main() {
   });
 
   test('Windows 冷启动恢复窗口图标成功后同步快捷方式', () {
-    final String src = read('lib/main.dart');
+    // 恢复窗口图标的实现在 app_icon_apply.dart 的 restoreWindowsWindowIcon（冷启动与
+    // v183 宿主步骤 d2/layout_app 搬完图标后共用）；main.dart 冷启动必须调它。
+    final String main = compactCode(read('lib/main.dart'));
+    expect(
+      RegExp(
+        r'if\(Platform\.isWindows\)\{'
+        r'_startupWindowIconRestore=restoreWindowsWindowIcon\(',
+      ).hasMatch(main),
+      isTrue,
+      reason: 'main.dart 冷启动必须在 Windows 上经 restoreWindowsWindowIcon 恢复窗口图标',
+    );
+    final String src = read('lib/src/utils/misc/app_icon_apply.dart');
     expect(
       src.contains(
         "import 'package:fushi/src/utils/misc/shortcut_icon_sync.dart';",
       ),
       isTrue,
-      reason: 'main.dart 必须接入快捷方式同步实现',
+      reason: '恢复窗口图标的实现必须接入快捷方式同步实现',
     );
-    // 在「掩注释 + 折叠全部空白」后的语料上匹配：main.dart 走 `dart format`，调用
+    // 在「掩注释 + 折叠全部空白」后的语料上匹配：源文件走 `dart format`，调用
     // 可能被拆行并带尾逗号。`if (applied) {` 与 `unawaited(` 之间只允许空白 / 注释，
     // 不允许插入真实代码（例如先 await 一步再丢后台）。
     final RegExp restoreAndSync = RegExp(

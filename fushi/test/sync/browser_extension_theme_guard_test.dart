@@ -18,9 +18,11 @@ import 'package:test/test.dart';
 void main() {
   group('BUG-688 browser-extension popup theme single-source guard', () {
     test('browserExtensionThemeColors 下发 content.css 真正消费的核心色变量', () {
-      final String src = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
+      final String src =
+          (File('lib/src/models/app_model.dart').readAsStringSync() +
+          File(
+            'lib/src/models/browser_extension_host.dart',
+          ).readAsStringSync());
       // 这些 CSS 变量名在 app_model.dart 中仅由 browserExtensionThemeColors() 产生，
       // 故用全文断言（span 会被长注释推出方法体，反而假阴性）。
       expect(

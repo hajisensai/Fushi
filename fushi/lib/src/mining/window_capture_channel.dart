@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 final RegExp _captureReasonPattern = RegExp(r'^[a-z0-9_]{1,64}$');
 
@@ -29,9 +30,7 @@ String? _readBoundedCaptureReason(Object? value) {
 /// [MissingPluginException] / [PlatformException] 收敛为空列表 / error 结果——
 /// 调用方据此降级（不崩、不静默假成功）。
 abstract final class WindowCaptureChannel {
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi.reader/window_capture',
-  );
+  static const MethodChannel _channel = FushiChannels.windowCapture;
 
   /// 枚举当前可捕获的顶层窗口（有标题、可见、非本 app 自身）。native 不可用或无窗口
   /// 时返回空列表（调用方按空列表提示「未找到窗口」，不崩）。

@@ -8,8 +8,11 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/lookup/swipe_dismiss_wrapper.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('resolveAutoFitPopupHeight', () {
     test('按内容与 WebView 视口的差值收掉底部空白', () {
       expect(

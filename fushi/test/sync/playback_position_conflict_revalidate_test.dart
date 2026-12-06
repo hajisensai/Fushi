@@ -16,13 +16,14 @@ import 'package:fushi/src/sync/sync_compare_dialog.dart' show SyncChoice;
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -53,7 +54,11 @@ void main() {
       final File f = File(p.join(work.path, 'v.mp4'))
         ..writeAsBytesSync(<int>[0, 1, 2, 3]);
       await hostDb.upsertVideoBook(
-        VideoBooksCompanion.insert(bookUid: uid, title: 'V', videoPath: f.path),
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: 'V',
+          videoPath: rootRegistry.toStored(f.path),
+        ),
       );
       server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
@@ -68,7 +73,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       backend = InterconnectSyncBackend.withProbe(
         (String u, String t) async => true,
       );
@@ -84,8 +89,8 @@ void main() {
     });
 
     Future<void> setLocal(int pos, int at) async {
-      await clientDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), pos);
-      await clientDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), at);
+      await setTestVideoPositionMs(clientDb, uid, pos);
+      await setTestVideoPositionAt(clientDb, uid, at);
     }
 
     /// 基线 1000、host 3000、本机 2000：两端都偏离基线 → 冲突视图。
@@ -148,7 +153,7 @@ void main() {
 
       expect(applied, 0);
       expect(
-        await clientDb.getPrefTyped<int>(videoRemotePositionPrefKey(uid), 0),
+        await testVideoPositionMs(clientDb, uid),
         2000,
         reason: '用户没见过的对端值不落到本机',
       );

@@ -62,7 +62,6 @@ class _AListSiteSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     if (!_loaded) {
       _loaded = true;
       _drafts = <_AListDraft>[
@@ -291,7 +290,7 @@ class _AListSiteSettingsSectionState
       for (final _AListDraft draft in _drafts)
         if (draft.toConfig() case final AListSiteConfig config) config,
     ];
-    await appModel.setDiscoveryAListSites(configs);
+    await appModel.discoveryHost.setDiscoveryAListSites(configs);
   }
 
   /// 连接自检：真列一次根目录（游客/账号都走同一条 `fs/list`），报回条目数或

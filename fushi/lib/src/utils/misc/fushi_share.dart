@@ -4,11 +4,11 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -124,7 +124,7 @@ class FushiShare {
     for (final XFile file in files) {
       if (file.path.isNotEmpty &&
           p.isWithin(rootPath, p.normalize(p.absolute(file.path)))) {
-        throw ArgumentError.value(
+        throw ContractError.value(
           file.path,
           'files',
           'must not live inside the share staging directory $rootPath',
@@ -295,7 +295,7 @@ class FushiShare {
         String path = file.path;
         if (path.isEmpty) {
           // 内存型 XFile：落盘到临时文件，供非结果分享通道读取。
-          tmpDir ??= await getTemporaryDirectory();
+          tmpDir ??= await AppPaths.sessionTempDirectory();
           final String name = file.name.isNotEmpty
               ? file.name
               : 'fushi_share_${DateTime.now().microsecondsSinceEpoch}';

@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
@@ -65,7 +66,7 @@ class _QueuedAppModel extends AppModel {
   _QueuedAppModel() : super(testPlatformServices());
 
   @override
-  DiscoveryDownloadQueue get discoveryDownloadQueue => _queue;
+  DiscoveryHost createDiscoveryHost() => _QueuedDiscovery(this);
 
   late final DiscoveryDownloadQueue _queue = DiscoveryDownloadQueue(
     resolvePayload: (DiscoveryResourceItem item) =>
@@ -73,6 +74,15 @@ class _QueuedAppModel extends AppModel {
     importer: (DiscoveryDownloadTask task, File file) async =>
         const DiscoveryImportOutcome(),
   );
+}
+
+class _QueuedDiscovery extends DiscoveryHost {
+  _QueuedDiscovery(this._owner) : super(_owner);
+
+  final _QueuedAppModel _owner;
+
+  @override
+  DiscoveryDownloadQueue get discoveryDownloadQueue => _owner._queue;
 }
 
 void main() {
@@ -338,7 +348,7 @@ void main() {
 
     /// 真入队一条游戏下载（走 [DiscoveryDownloadQueue.enqueue]，不是伪造 tasks）。
     void enqueueGame(_QueuedAppModel appModel, String title) {
-      final bool added = appModel.discoveryDownloadQueue.enqueue(
+      final bool added = appModel.discoveryHost.discoveryDownloadQueue.enqueue(
         _item(title: title),
         destinationDir: tmpDir.path,
       );

@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 
 /// BUG-1789 结构守卫：「哪些文件算一本书」在仓库里被**手抄了四份**，四份必须同时认。

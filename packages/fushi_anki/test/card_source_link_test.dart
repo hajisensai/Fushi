@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -557,7 +558,7 @@ void main() {
   test(
     'AnkiDroid resolves the source ID and sends only the selected fields',
     () async {
-      const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+      const MethodChannel channel = FushiChannels.anki;
       final List<MethodCall> calls = <MethodCall>[];
       final Map<String, String> fields = <String, String>{
         'Sentence': 'original',
@@ -697,6 +698,33 @@ void main() {
     },
   );
 
+  test(
+    'a handle read on another device is never written through local Anki',
+    () async {
+      final _SourceRepository repo = _SourceRepository();
+      final AnkiSourceNote read = (await repo.readSourceNote(_sourceId))!;
+      expect(read.location, isA<LocalAnkiSourceNoteLocation>());
+      await expectLater(
+        repo.patchSourceNote(
+          original: read.locatedAt(const _ElsewhereLocation()),
+          fields: <String, String>{'Sentence': 'replacement'},
+        ),
+        throwsStateError,
+      );
+      expect(repo.written, isNull);
+      // Decoded from the wire / a draft (no location): resolved here, compared as usual.
+      await repo.patchSourceNote(
+        original: AnkiSourceNote(
+          sourceId: read.sourceId,
+          noteId: read.noteId,
+          fields: read.fields,
+        ),
+        fields: <String, String>{'Sentence': 'replacement'},
+      );
+      expect(repo.written, <String, String>{'Sentence': 'replacement'});
+    },
+  );
+
   test('selected-field conflicts reject before writing', () async {
     final _SourceRepository repo = _SourceRepository();
     final AnkiSourceNote original = (await repo.readSourceNote(_sourceId))!;
@@ -752,4 +780,12 @@ void main() {
       }
     },
   );
+}
+
+/// A source note read anywhere but this device's own Anki backend.
+class _ElsewhereLocation extends AnkiSourceNoteLocation {
+  const _ElsewhereLocation();
+
+  @override
+  String get peerUrl => 'https://desktop:8765';
 }

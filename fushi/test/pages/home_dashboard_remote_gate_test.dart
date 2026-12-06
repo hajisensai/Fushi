@@ -113,7 +113,7 @@ void main() {
     await syncRepo.setFushiClientUrls(<FushiClientUrl>[
       const FushiClientUrl(url: 'http://127.0.0.1:9', enabled: true),
     ]);
-    await syncRepo.setFushiClientToken('dash-gate-token');
+    await syncRepo.applyManualFushiClientToken('dash-gate-token');
   });
 
   tearDown(() async {

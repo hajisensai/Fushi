@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/focus_geometry.dart';
 import 'package:fushi/src/focus/page_scroll_registry.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 class FushiFocusScroll {
   const FushiFocusScroll._();
@@ -11,7 +12,7 @@ class FushiFocusScroll {
   /// focus_architecture_static_test 要求焦点驱动滚动只有这一个实现者）。
   static Future<void> ensureVisible(
     BuildContext context, {
-    Duration duration = const Duration(milliseconds: 120),
+    Duration duration = FushiMotion.micro,
     double alignment = 0.5,
     Curve curve = Curves.easeOutCubic,
     ScrollPositionAlignmentPolicy alignmentPolicy =
@@ -20,10 +21,12 @@ class FushiFocusScroll {
     if (!context.mounted) return;
     final ScrollableState? scrollable = Scrollable.maybeOf(context);
     if (scrollable == null) return;
+    // 时长在这唯一的焦点滚动实现里统一过 [fushiMotionDuration]：墨水屏与系统
+    // 「减弱动态效果」下瞬时到位，调用方不必（也不该）各自再判一次。
     await Scrollable.ensureVisible(
       context,
       alignment: alignment,
-      duration: duration,
+      duration: fushiMotionDuration(context, duration),
       curve: curve,
       alignmentPolicy: alignmentPolicy,
     );
@@ -125,7 +128,10 @@ class FushiFocusScroll {
     if ((target - position.pixels).abs() < 0.5) return false;
     position.animateTo(
       target,
-      duration: const Duration(milliseconds: 120),
+      duration: fushiMotionDuration(
+        position.context.storageContext,
+        FushiMotion.micro,
+      ),
       curve: Curves.easeOutCubic,
     );
     return true;
@@ -146,7 +152,10 @@ class FushiFocusScroll {
     if ((target - position.pixels).abs() < 0.5) return false;
     position.animateTo(
       target,
-      duration: const Duration(milliseconds: 200),
+      duration: fushiMotionDuration(
+        position.context.storageContext,
+        Durations.short4,
+      ),
       curve: Curves.easeOutCubic,
     );
     return true;

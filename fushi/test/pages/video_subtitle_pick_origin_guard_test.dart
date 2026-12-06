@@ -103,11 +103,15 @@ void main() {
       final String body = methodBody(src, 'Future<void> _selectSubtitleFrom(');
       expect(
         body,
+        contains('_state._driver.subtitleRoute.remoteControlSelect('),
+      );
+      expect(body, contains('origin: origin,'));
+      expect(
+        methodBody(src, 'Future<void> _selectLibrarySubtitle('),
         contains(
           '_state._selectSubtitleSource(controller, found, origin: origin)',
         ),
       );
-      expect(body, contains('origin: origin,'));
       final String local = methodBody(
         src,
         'Future<bool> _selectSubtitleSource(',

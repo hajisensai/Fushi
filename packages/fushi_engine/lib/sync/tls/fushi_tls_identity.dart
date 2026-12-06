@@ -258,7 +258,7 @@ String tlsSafeCommonName(String name) {
 /// 设备名里一个可用字符都没有时证书用的名字。
 const String kTlsFallbackCommonName = 'fushi-host';
 
-/// 互联 host 基目录下放 TLS 身份的目录名（`HostSubsystemArea.interconnectTlsIdentity`，
+/// 互联 host 基目录下放 TLS 身份的目录名（`EngineStorageArea.interconnectTlsIdentity`，
 /// 两个宿主的落点表都引用它）。
 const String kInterconnectTlsDirName = 'sync-tls';
 

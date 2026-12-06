@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 /// 有声书跟读方式（反馈 tUJsiLpL9d，所有者拍板 A+B）的 Dart 侧：跨页句翻页时刻的换算、
@@ -232,8 +233,7 @@ void main() {
     test('install config carries it, default off', () {
       final Map<String, Object?> json = const ReaderEngineConfig(
         navigationGeneration: 1,
-        continuousMode: true,
-        vnMode: false,
+        viewMode: ReaderViewMode.continuous,
         vnClickAdvance: false,
         scanNonJapaneseText: false,
         hoverAutoLookup: false,

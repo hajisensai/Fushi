@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

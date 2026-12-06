@@ -73,6 +73,7 @@ void main() {
       id: 1,
       label: 'Anime',
       mediaKind: 'video',
+      lastScanId: 0,
       transport: 'local',
       rootPath: '/videos',
       mediaCount: 0,

@@ -24,9 +24,10 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
+
 import 'srs_location_store.dart';
 import 'srs_sync2_round.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
 /// 位置开了加密但本机没有口令：这一轮不同步该位置（UI 提示输入口令）。
 const String kSrsSync2NeedsKey = 'srs location needs passphrase';

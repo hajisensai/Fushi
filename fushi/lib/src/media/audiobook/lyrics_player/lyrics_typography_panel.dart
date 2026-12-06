@@ -18,16 +18,15 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 歌词字号范围（与阅读设置「歌词模式」页的步进器一致）。
 const double kLyricsFontSizeMin = 8;
@@ -122,12 +121,8 @@ class _LyricsTypographyPanelState extends State<LyricsTypographyPanel> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final Color fg = glass ? appleColorsOf(context).label : scheme.onSurface;
-    final Color secondary = glass
-        ? appleColorsOf(context).secondaryLabel
-        : scheme.onSurfaceVariant;
+    final Color fg = FushiRoleColors.of(context).label;
+    final Color secondary = FushiRoleColors.of(context).secondaryLabel;
     final Widget body = Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
       child: Column(
@@ -158,7 +153,7 @@ class _LyricsTypographyPanelState extends State<LyricsTypographyPanel> {
                 '${_size.round()}',
                 key: const ValueKey<String>('lyrics_typography_font_value'),
                 style: theme.textTheme.headlineMedium?.copyWith(
-                  color: glass ? appleColorsOf(context).accent : scheme.primary,
+                  color: FushiRoleColors.of(context).accent,
                   fontWeight: FontWeight.w700,
                   fontFeatures: const <FontFeature>[
                     FontFeature.tabularFigures(),
@@ -246,10 +241,7 @@ class _LyricsTypographyPanelState extends State<LyricsTypographyPanel> {
     }
     return Material(
       type: MaterialType.transparency,
-      child: FushiGlassSurface(
-        borderRadius: BorderRadius.all(Radius.circular(glass ? 22 : 28)),
-        child: body,
-      ),
+      child: FushiFloatingPanelSurface(child: body),
     );
   }
 }

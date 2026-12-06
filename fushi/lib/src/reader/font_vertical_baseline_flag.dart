@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show FushiFont;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// [clearVerticalBaselineFlag] 的结果：下发的字节与（WOFF2 解码成 sfnt 时的）新 MIME。
 typedef VerticalBaselineFontResult = ({Uint8List data, String? mime});
@@ -117,7 +117,7 @@ final VerticalBaselineFontCache readerVerticalBaselineFontCache =
     VerticalBaselineFontCache();
 
 Future<VerticalBaselineFontResult> _patchInBackground(Uint8List data) =>
-    Isolate.run<VerticalBaselineFontResult>(
+    runIsolateWithRoots<VerticalBaselineFontResult>(
       () => clearVerticalBaselineFlag(data),
       debugName: 'clearVerticalBaselineFlag',
     );

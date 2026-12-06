@@ -199,7 +199,7 @@ class LnReaderBookDownload {
     required LnReaderChapter chapter,
     required String imagePrefix,
   }) async {
-    final LnReaderRuntime runtime = manager.runtime;
+    final LnReaderHostRuntime runtime = manager.runtime;
     final String html = await runtime.chapter(plugin.id, chapter.path);
     final String baseUrl = await runtime.resolveUrl(
       plugin.id,

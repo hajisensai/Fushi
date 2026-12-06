@@ -615,7 +615,7 @@ Future<List<LocalShelfEntry>> _videoEntries(
   FushiDatabase db,
   _ShelfBuild build,
 ) async {
-  final List<VideoBookRow> videos = await db.select(db.videoBooks).get();
+  final List<VideoBookRow> videos = await db.select(db.videoBookEntries).get();
   if (videos.isEmpty) return const <LocalShelfEntry>[];
   final List<VideoMetadataWorkRow> works = await db.getAllVideoMetadataWorks();
   final Map<String, VideoMetadataWorkRow> workByBook =
@@ -782,9 +782,12 @@ LocalShelfEntry? _videoEntry(
       unit.members.map((VideoBookRow m) => m.bookUid),
     ),
     localCoverPath:
-        _nonEmpty(collection?.coverPath) ??
+        _nonEmpty(rootRegistry.tryResolveNullable(collection?.coverPath)) ??
         unit.members
-            .map((VideoBookRow m) => _nonEmpty(m.coverPath))
+            .map(
+              (VideoBookRow m) =>
+                  _nonEmpty(rootRegistry.tryResolveNullable(m.coverPath)),
+            )
             .whereType<String>()
             .firstOrNull,
     lastActiveAt: _maxOrNull(
@@ -1067,7 +1070,7 @@ Future<List<LocalShelfEntry>> _gameEntries(
       chars: chars,
       ms: ms,
       counted: build.counts(kActivityMediaGame, <String>[g.id]),
-      localCoverPath: g.coverPath,
+      localCoverPath: rootRegistry.tryResolveNullable(g.coverPath),
       lastActiveAt: totals.lastActive(kActivityMediaGame, g.id),
     );
     if (e != null) out.add(e);

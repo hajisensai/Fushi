@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show fushiDebugPrint, scratchRootDirectory;
 import 'package:meta/meta.dart';
 
 import 'lapis_blocks.dart';
@@ -1042,10 +1042,65 @@ enum AnkiMiningSource {
   manga,
 }
 
+/// 制卡句时间窗内主 / 副两条字幕流各自的原文（反馈 di6Ket2Np7：主字幕、副字幕分别映射到
+/// Anki 字段，对齐 asbplayer 的「按字幕轨映射字段」）。渲染 `{primary-subtitle}` /
+/// `{secondary-subtitle}` 用。
+///
+/// 取法的唯一实现在主 app 的 `subtitleStreamTextInWindow`（与制卡句同一时间窗、按重叠
+/// 取 cue）；本类只是落卡链路上的载体，随 [AnkiMiningContext] 走转发 / 暂存 / 回看草稿，
+/// wire 形状见 [toJson]。某条流没开、没有字幕或窗内没有重叠 cue 时对应字段为 null，
+/// 渲染成空串。
+class SubtitleTrackTexts {
+  const SubtitleTrackTexts({this.primary, this.secondary});
+
+  /// 主字幕流（字幕设置里的「主字幕」）在制卡句时间窗内的原文。
+  final String? primary;
+
+  /// 副字幕流在制卡句时间窗内的原文。
+  final String? secondary;
+
+  /// 两条都没有内容：调用方据此不带这份载体（wire 上整键省略）。
+  bool get isEmpty =>
+      (primary?.isEmpty ?? true) && (secondary?.isEmpty ?? true);
+
+  /// wire 形状（转发 payload / 暂存 meta / 回看草稿共用）：`{"primary": ..., "secondary": ...}`，
+  /// 空的一侧省略。
+  Map<String, String> toJson() => <String, String>{
+    if (primary case final String p when p.isNotEmpty) 'primary': p,
+    if (secondary case final String s when s.isNotEmpty) 'secondary': s,
+  };
+
+  /// [toJson] 的逆。不是对象、或两侧都没有字符串内容时回 null（老 payload 没有这个键）。
+  static SubtitleTrackTexts? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final Object? primary = json['primary'];
+    final Object? secondary = json['secondary'];
+    final SubtitleTrackTexts texts = SubtitleTrackTexts(
+      primary: primary is String && primary.isNotEmpty ? primary : null,
+      secondary: secondary is String && secondary.isNotEmpty ? secondary : null,
+    );
+    return texts.isEmpty ? null : texts;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SubtitleTrackTexts &&
+      other.primary == primary &&
+      other.secondary == secondary;
+
+  @override
+  int get hashCode => Object.hash(primary, secondary);
+
+  @override
+  String toString() =>
+      'SubtitleTrackTexts(primary: $primary, secondary: $secondary)';
+}
+
 class AnkiMiningContext {
   const AnkiMiningContext({
     required this.sentence,
     this.cueSentence,
+    this.subtitleTracks,
     this.documentTitle,
     this.coverPath,
     this.sentenceAudioPath,
@@ -1063,6 +1118,10 @@ class AnkiMiningContext {
   });
   final String sentence;
   final String? cueSentence;
+
+  /// 制卡句时间窗内主 / 副字幕流的原文（`{primary-subtitle}` / `{secondary-subtitle}`）。
+  /// 只有带字幕流的来源（视频页）有值；其余来源为 null，两个占位符渲染成空串。
+  final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final String? coverPath;
   final String? sentenceAudioPath;
@@ -1143,6 +1202,7 @@ class AnkiMiningContext {
   AnkiMiningContext withSourceLink(CardSourceLink? value) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverPath,
     sentenceAudioPath: sentenceAudioPath,
@@ -1175,6 +1235,7 @@ class AnkiMiningContext {
   }) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverRef,
     sentenceAudioPath: sentenceAudioRef,
@@ -1190,6 +1251,61 @@ class AnkiMiningContext {
     sourceLink: sourceLink,
     sourceUrl: sourceUrl,
   );
+}
+
+/// 制卡内容占位符（字段映射里写的 `{xxx}`）的唯一登记表（架构重构 K5）：选择器候选
+/// （[AnkiHandlebarOptions.coreOptions]）、旧别名标注（[AnkiHandlebarOptions.deprecatedAliases]）
+/// 与渲染分派（[AnkiHandlebarRenderer]）都从这一张表出，加一个占位符只改这里，渲染的 `switch`
+/// 会在编译期逼出漏接。
+///
+/// [wire] 是写进用户字段映射 / 卡片模板的字面量，**冻结**（持久化数据）。按词典名展开的
+/// `{single-glossary-<名>}` / `{single-frequency-<名>}` 与任意 n 的 `{glossary-first-<n>}` 是
+/// 带参数的模式，不在表里：表里认不出时由渲染器按前缀 / 模式再认。
+enum AnkiHandlebar {
+  expression('{expression}'),
+  reading('{reading}'),
+  furiganaPlain('{furigana-plain}'),
+  audio('{audio}'),
+  glossary('{glossary}'),
+  glossaryFirst('{glossary-first}'),
+  glossaryFirst2('{glossary-first-2}'),
+  glossaryFirst3('{glossary-first-3}'),
+  selectedGlossary('{selected-glossary}'),
+  popupSelectionText('{popup-selection-text}'),
+  popupSelectionHtml('{popup-selection-html}'),
+  sentence('{sentence}'),
+  cueSentence('{cue-sentence}'),
+  primarySubtitle('{primary-subtitle}'),
+  secondarySubtitle('{secondary-subtitle}'),
+  frequencies('{frequencies}'),
+  frequencyHarmonicRank('{frequency-harmonic-rank}'),
+  pitchAccentPositions('{pitch-accent-positions}'),
+  pitchAccentPositionsInline('{pitch-accent-positions-inline}'),
+  pitchAccentCategories('{pitch-accent-categories}'),
+  phoneticTranscriptions('{phonetic-transcriptions}'),
+  documentTitle('{document-title}'),
+  sourceLink('{source-link}'),
+  clipTimestamp('{clip-timestamp}'),
+  cardImage('{card-image}'),
+  cardVideo('{card-video}'),
+  bookCover('{book-cover}', deprecatedAlias: true),
+  videoClip('{video-clip}', deprecatedAlias: true),
+  sentenceAudio('{sentence-audio}');
+
+  const AnkiHandlebar(this.wire, {this.deprecatedAlias = false});
+
+  final String wire;
+
+  /// 历史命名的旧别名：语义与新键完全等价、渲染同一个值，保留只为兼容老配置与老卡片模板；
+  /// 选择器里默认隐藏、用着时标「已弃用」。
+  final bool deprecatedAlias;
+
+  static final Map<String, AnkiHandlebar> _byWire = <String, AnkiHandlebar>{
+    for (final AnkiHandlebar h in AnkiHandlebar.values) h.wire: h,
+  };
+
+  /// [wire] 对应的占位符；不认识（含带参数的模式）返回 null。
+  static AnkiHandlebar? fromWire(String wire) => _byWire[wire];
 }
 
 class AnkiHandlebarRenderer {
@@ -1220,6 +1336,107 @@ class AnkiHandlebarRenderer {
     AnkiMiningPayload payload,
     AnkiMiningContext context,
   ) {
+    // 登记表里的占位符先认（每个都有自己的分支，`switch` 在编译期逼出漏接）；带参数的模式
+    // （按词典名展开、任意 n 的 `{glossary-first-<n>}`）只处理表外的写法。
+    final AnkiHandlebar? known = AnkiHandlebar.fromWire(handlebar);
+    if (known == null) return _patternValue(handlebar, payload);
+    switch (known) {
+      case AnkiHandlebar.expression:
+        return payload.expression;
+      case AnkiHandlebar.reading:
+        return payload.reading;
+      case AnkiHandlebar.furiganaPlain:
+        return payload.furiganaPlain;
+      case AnkiHandlebar.audio:
+        return payload.audio;
+      case AnkiHandlebar.glossary:
+        return payload.glossary;
+      // BUG-1035：「首选词典释义」= 用户在弹窗里长按选中的那本，没长按才退回排在第一位
+      // 的那本（[AnkiMiningPayload.glossaryFirst]，popup.js 的 singleGlossaries 首项）。
+      //
+      // 此前这里只读 glossaryFirst，而全模板里只有 {selected-glossary} 消费
+      // [AnkiMiningPayload.selectedDictionary]。Lapis 出厂默认把 MainDefinition 映射成
+      // {glossary-first}（lapis_note_type.dart），于是长按选词典对绝大多数用户是**死交互**：
+      // 弹窗把词典标题染成主题色加粗（popup.css `.dict-label.selected`）给了明确「已选中」
+      // 反馈，制出来的卡片主释义却恒是第一本。长按选中本就是「这张卡我要这本词典的释义」，
+      // 让 first 退化成「无选中时的兜底」消除了这个特殊情况，无需任何用户改字段映射。
+      //
+      // 零破坏：没长按 → selectedDictionary 为空 → _singleGlossaryForDictionary 返回 ''
+      // → 原样退回 glossaryFirst，行为逐字节不变。选中的词典名在 singleGlossaries 里查
+      // 不到（理论上不该发生：两者同源于同一 dictName）时同样退回，不产出空字段。
+      case AnkiHandlebar.glossaryFirst:
+        final String selectedGlossary = _singleGlossaryForDictionary(
+          payload,
+          payload.selectedDictionary,
+        );
+        return selectedGlossary.isNotEmpty
+            ? selectedGlossary
+            : payload.glossaryFirst;
+      case AnkiHandlebar.selectedGlossary:
+        return _singleGlossaryForDictionary(
+          payload,
+          payload.selectedDictionary,
+        );
+      case AnkiHandlebar.popupSelectionText:
+        // 选中内容总是如实填入，即使同一段已作为 <mark> 高亮进了释义字段
+        // （BUG-4756：此前在 Lapis 下让位成空，SelectionText 字段就丢了选中文字）。
+        return payload.popupSelectionText;
+      case AnkiHandlebar.popupSelectionHtml:
+        return popupSelectionHtmlValue(payload);
+      case AnkiHandlebar.sentence:
+        return _sentenceValue(payload, context);
+      case AnkiHandlebar.cueSentence:
+        return _cueSentenceValue(payload, context);
+      case AnkiHandlebar.primarySubtitle:
+        return _boldMatched(context.subtitleTracks?.primary ?? '', payload);
+      case AnkiHandlebar.secondarySubtitle:
+        return _boldMatched(context.subtitleTracks?.secondary ?? '', payload);
+      case AnkiHandlebar.frequencies:
+        return payload.frequenciesHtml;
+      case AnkiHandlebar.frequencyHarmonicRank:
+        return payload.freqHarmonicRank;
+      case AnkiHandlebar.pitchAccentPositions:
+        return payload.pitchPositions;
+      case AnkiHandlebar.pitchAccentPositionsInline:
+        return payload.pitchPositionsInline;
+      case AnkiHandlebar.pitchAccentCategories:
+        return payload.pitchCategories;
+      case AnkiHandlebar.phoneticTranscriptions:
+        return payload.phoneticTranscriptions;
+      case AnkiHandlebar.documentTitle:
+        return context.documentTitle ?? '';
+      case AnkiHandlebar.sourceLink:
+        return renderSourceLink(context);
+      case AnkiHandlebar.clipTimestamp:
+        return formatClipTimestamp(context.clipStartMs, context.clipEndMs);
+      // {card-image} 是通用图片键（书籍封面 / 视频 GIF 共用，语义中性、名副其实）：
+      // 阅读器场景 coverPath 是书籍封面，视频场景 coverPath 是 GIF/降级帧（见 video
+      // lookup_mining）。这是 Lapis Picture 字段的默认映射（TODO-1298）。
+      case AnkiHandlebar.cardVideo:
+      case AnkiHandlebar.cardImage:
+        return context.coverPath ?? '';
+      // {book-cover} / {video-clip} 是 {card-image} 的旧别名（历史命名），保留以兼容
+      // 老配置与老卡片模板：三者都读同一个 coverPath，运行时零分叉、媒体嵌入零改动。
+      case AnkiHandlebar.bookCover:
+        return context.coverPath ?? '';
+      case AnkiHandlebar.videoClip:
+        return context.coverPath ?? '';
+      // {sentence-audio} 是句子音频的通用键（语义中性、名副其实）：对应 Lapis
+      // SentenceAudio 字段的默认映射，值就是 sentenceAudioPath（有声书 cue / 视频
+      // 例句音频片段）。旧别名 {sasayaki-audio} 已由 BaseAnkiRepository 的
+      // 载入期迁移一次性改写为本键，渲染器不再受理。
+      case AnkiHandlebar.sentenceAudio:
+        return context.sentenceAudioPath ?? '';
+      // 选择器里的两个固定候选；其余 n 的 `{glossary-first-<n>}` 由 [_patternValue] 的通用模式处理。
+      case AnkiHandlebar.glossaryFirst2:
+        return _firstGlossaries(payload, 2);
+      case AnkiHandlebar.glossaryFirst3:
+        return _firstGlossaries(payload, 3);
+    }
+  }
+
+  /// 表外的带参数占位符；都不是返回空串（未知 handlebar 不让整张卡制卡失败）。
+  static String _patternValue(String handlebar, AnkiMiningPayload payload) {
     if (handlebar.startsWith(_singleGlossaryPrefix)) {
       final dictionary = handlebar.substring(
         _singleGlossaryPrefix.length,
@@ -1252,92 +1469,7 @@ class AnkiHandlebarRenderer {
       final int? count = int.tryParse(firstN.group(1)!);
       return count == null ? '' : _firstGlossaries(payload, count);
     }
-    switch (handlebar) {
-      case '{expression}':
-        return payload.expression;
-      case '{reading}':
-        return payload.reading;
-      case '{furigana-plain}':
-        return payload.furiganaPlain;
-      case '{audio}':
-        return payload.audio;
-      case '{glossary}':
-        return payload.glossary;
-      // BUG-1035：「首选词典释义」= 用户在弹窗里长按选中的那本，没长按才退回排在第一位
-      // 的那本（[AnkiMiningPayload.glossaryFirst]，popup.js 的 singleGlossaries 首项）。
-      //
-      // 此前这里只读 glossaryFirst，而全模板里只有 {selected-glossary} 消费
-      // [AnkiMiningPayload.selectedDictionary]。Lapis 出厂默认把 MainDefinition 映射成
-      // {glossary-first}（lapis_note_type.dart），于是长按选词典对绝大多数用户是**死交互**：
-      // 弹窗把词典标题染成主题色加粗（popup.css `.dict-label.selected`）给了明确「已选中」
-      // 反馈，制出来的卡片主释义却恒是第一本。长按选中本就是「这张卡我要这本词典的释义」，
-      // 让 first 退化成「无选中时的兜底」消除了这个特殊情况，无需任何用户改字段映射。
-      //
-      // 零破坏：没长按 → selectedDictionary 为空 → _singleGlossaryForDictionary 返回 ''
-      // → 原样退回 glossaryFirst，行为逐字节不变。选中的词典名在 singleGlossaries 里查
-      // 不到（理论上不该发生：两者同源于同一 dictName）时同样退回，不产出空字段。
-      case '{glossary-first}':
-        final String selectedGlossary = _singleGlossaryForDictionary(
-          payload,
-          payload.selectedDictionary,
-        );
-        return selectedGlossary.isNotEmpty
-            ? selectedGlossary
-            : payload.glossaryFirst;
-      case '{selected-glossary}':
-        return _singleGlossaryForDictionary(
-          payload,
-          payload.selectedDictionary,
-        );
-      case '{popup-selection-text}':
-        // 选中内容总是如实填入，即使同一段已作为 <mark> 高亮进了释义字段
-        // （BUG-4756：此前在 Lapis 下让位成空，SelectionText 字段就丢了选中文字）。
-        return payload.popupSelectionText;
-      case '{popup-selection-html}':
-        return popupSelectionHtmlValue(payload);
-      case '{sentence}':
-        return _sentenceValue(payload, context);
-      case '{cue-sentence}':
-        return _cueSentenceValue(payload, context);
-      case '{frequencies}':
-        return payload.frequenciesHtml;
-      case '{frequency-harmonic-rank}':
-        return payload.freqHarmonicRank;
-      case '{pitch-accent-positions}':
-        return payload.pitchPositions;
-      case '{pitch-accent-positions-inline}':
-        return payload.pitchPositionsInline;
-      case '{pitch-accent-categories}':
-        return payload.pitchCategories;
-      case '{phonetic-transcriptions}':
-        return payload.phoneticTranscriptions;
-      case '{document-title}':
-        return context.documentTitle ?? '';
-      case '{source-link}':
-        return renderSourceLink(context);
-      case '{clip-timestamp}':
-        return formatClipTimestamp(context.clipStartMs, context.clipEndMs);
-      // {card-image} 是通用图片键（书籍封面 / 视频 GIF 共用，语义中性、名副其实）：
-      // 阅读器场景 coverPath 是书籍封面，视频场景 coverPath 是 GIF/降级帧（见 video
-      // lookup_mining）。这是 Lapis Picture 字段的默认映射（TODO-1298）。
-      case '{card-video}':
-      case '{card-image}':
-        return context.coverPath ?? '';
-      // {book-cover} / {video-clip} 是 {card-image} 的旧别名（历史命名），保留以兼容
-      // 老配置与老卡片模板：三者都读同一个 coverPath，运行时零分叉、媒体嵌入零改动。
-      case '{book-cover}':
-        return context.coverPath ?? '';
-      case '{video-clip}':
-        return context.coverPath ?? '';
-      // {sentence-audio} 是句子音频的通用键（语义中性、名副其实）：对应 Lapis
-      // SentenceAudio 字段的默认映射，值就是 sentenceAudioPath（有声书 cue / 视频
-      // 例句音频片段）。旧别名 {sasayaki-audio} 已由 BaseAnkiRepository 的
-      // 载入期迁移一次性改写为本键，渲染器不再受理。
-      case '{sentence-audio}':
-        return context.sentenceAudioPath ?? '';
-      default:
-        return '';
-    }
+    return '';
   }
 
   /// 作品标题自身作为来源链接；无定位时保留普通标题，不额外重复标题。
@@ -1516,43 +1648,23 @@ class AnkiHandlebarRenderer {
     AnkiMiningContext context,
   ) {
     final String text = context.cueSentence ?? context.sentence;
+    return _boldMatched(text, payload);
+  }
+
+  /// 把查的词在 [text] 里第一次出现处加粗（字幕原文类占位符共用；词不在文本里时原样）。
+  static String _boldMatched(String text, AnkiMiningPayload payload) {
     final String matched = payload.matched;
-    if (matched.isEmpty) return text;
+    if (matched.isEmpty || text.isEmpty) return text;
     return text.replaceFirst(matched, '<b>$matched</b>');
   }
 }
 
 class AnkiHandlebarOptions {
-  static const coreOptions = [
+  /// 字段占位符选择器的固定候选：`-`（不填）+ [AnkiHandlebar] 按声明顺序。
+  static final List<String> coreOptions = List<String>.unmodifiable(<String>[
     '-',
-    '{expression}',
-    '{reading}',
-    '{furigana-plain}',
-    '{audio}',
-    '{glossary}',
-    '{glossary-first}',
-    '{glossary-first-2}',
-    '{glossary-first-3}',
-    '{selected-glossary}',
-    '{popup-selection-text}',
-    '{popup-selection-html}',
-    '{sentence}',
-    '{cue-sentence}',
-    '{frequencies}',
-    '{frequency-harmonic-rank}',
-    '{pitch-accent-positions}',
-    '{pitch-accent-positions-inline}',
-    '{pitch-accent-categories}',
-    '{phonetic-transcriptions}',
-    '{document-title}',
-    '{source-link}',
-    '{clip-timestamp}',
-    '{card-image}',
-    '{card-video}',
-    '{book-cover}',
-    '{video-clip}',
-    '{sentence-audio}',
-  ];
+    for (final AnkiHandlebar h in AnkiHandlebar.values) h.wire,
+  ]);
 
   /// [frequencyDictionaryNames]：频率词典名，各出一个 Yomitan 同名的
   /// `{single-frequency-number-<名>}`（BUG-4272，Yomitan 下拉框里也只列这一个；
@@ -1574,10 +1686,12 @@ class AnkiHandlebarOptions {
   /// 展示与「已弃用」标注，不改变任何写进 `fieldMappings` 的字面量真值。
   /// （音频旧别名 `{sasayaki-audio}` 不在此列：它已由 BaseAnkiRepository 的
   /// 载入期迁移一次性改写为 `{sentence-audio}`，运行时零残留。）
-  static const Set<String> deprecatedAliases = <String>{
-    '{book-cover}',
-    '{video-clip}',
-  };
+  static final Set<String> deprecatedAliases = Set<String>.unmodifiable(
+    <String>{
+      for (final AnkiHandlebar h in AnkiHandlebar.values)
+        if (h.deprecatedAlias) h.wire,
+    },
+  );
 
   /// 字段占位符选择器的候选项：默认隐藏**没被用到的**旧别名（新用户只看到新键，
   /// 少三个等价重复项），但当前字段已经用着的旧别名必须继续出现——否则候选列表
@@ -1756,12 +1870,18 @@ String mimeTypeForPath(String path) {
 /// 制卡时词典媒体（gaiji 外字、词典内嵌图等）落盘缓存目录。
 ///
 /// 流程：主 app 在收到 JS `mineEntry` 负载后，把每个 [DictionaryMedia] 的字节
-/// （`FushiDicts.getMediaFile`）写到这个目录；两个 Anki repo（AnkiConnect /
+/// （`FushiDicts.mediaFiles`）写到这个目录；两个 Anki repo（AnkiConnect /
 /// AnkiDroid）再从这里 **按同一命名** 读出并 storeMediaFile。writer 与 reader
 /// 必须共用 [ankiDictionaryMediaCacheDirPath] + [ankiDictionaryMediaCacheFilename]，
 /// 否则文件名对不上 → repo 读不到 → 卡片留下未替换的 `fushi_dict_N.ext` 坏图。
 String ankiDictionaryMediaCacheDirPath() =>
-    '${Directory.systemTemp.path}/anki-media';
+    '${scratchRootDirectory().path}/$kAnkiMediaStagingDirName';
+
+/// 交给 Anki 的媒体暂存目录在专属临时根下的名字（冻结名：Android 的
+/// `provider_paths.xml` 按它声明 FileProvider 根）。fushi_engine 用它登记
+/// `EngineStorageArea.ankiMediaStaging`；本包在登记表之下，只在
+/// [ankiDictionaryMediaCacheDirPath] 这一处拼路径。
+const String kAnkiMediaStagingDirName = 'anki-media';
 
 /// 词典媒体在缓存目录中的文件名：`fushi_dict_<sha1(dictionary NUL path)>.<ext>`。
 ///
@@ -2428,6 +2548,14 @@ class AnkiCardDueWriteResult {
 /// `scheduling.repositionNewCards`（见 `AnkiConnectService.supportsNativeRepositionNewCards`）。
 /// 抛出时**一张卡都没写**——不会退回去逐卡写 `due`。UI 据此给出「需要支持该接口的
 /// AnkiConnect 版本」的提示，而不是笼统的「重排失败」。
+/// 要更新的既有笔记读不出来（Anki 那边删了 / 连接中途断了）：运行期状态，不是编程错误。
+class AnkiNoteUnreadableException implements Exception {
+  const AnkiNoteUnreadableException();
+
+  @override
+  String toString() => 'Existing note could not be read';
+}
+
 class AnkiRepositionUnsupportedException implements Exception {
   const AnkiRepositionUnsupportedException();
 

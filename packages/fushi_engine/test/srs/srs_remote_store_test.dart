@@ -3,12 +3,12 @@
 // - 写操作同一请求 id 重发只执行一次；作答带基准时卡变了回 stale；
 // - 主机切了配置回 profile_changed；路由的错误码；
 // - V2：信封带集合与规范内置 ID、归一问主机；V1 请求与代号不对一律 426；白名单拒绝越权命令。
-import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;
@@ -820,6 +820,17 @@ void main() {
     row = (await store.cardRow(cardId))!;
     expect(row.suspended, isFalse);
     expect((await store.history(cardId)).lastEffective?.id, isNot(logId));
+  });
+
+  test('执行途中主机关了库（SrsCoreClosedException）：409 failed，不落成 500 internal', () async {
+    // BUG-5724：Dart 侧已关从 StateError 改成 SrsCoreClosedException 后，`_run` 的 `on StateError` 接不到它。
+    final (SrsDbStore store, SrsRemoteStoreService service, _) = await _setUp();
+    await store.core.close();
+    final (int status, Map<String, Object?> body) = await _route(
+      service,
+      <String, Object?>{'profile': _uid, 'op': 'deckTree'},
+    );
+    expect((status, body['error']), (409, SrsRemoteStoreError.failed));
   });
 
   test('错误码：配置变了、不认识的操作、参数不对、模块关着', () async {

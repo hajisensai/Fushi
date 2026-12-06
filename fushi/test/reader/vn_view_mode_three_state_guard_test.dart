@@ -1,20 +1,22 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
-/// TODO-909 源码守卫（源码扫描，沿用仓库既有 `File(...).readAsStringSync()` +
-/// `contains` 模式）。
+/// TODO-909 源码守卫。
 ///
-/// VN 是书籍「第三种 view-mode」（与 `'paginated'` / `'continuous'` 并列）。最大
-/// 结构风险是「二元假设污染三元」：现有大量代码用二元谓词 `isContinuousMode`
-/// （`viewMode == 'continuous'`）把模式一分为二，VN 接入后若哪里漏判，VN 会被
-/// 当成 paginated 静默走错分支（例如吃分页 column 几何，与 VN 独立 stage 打架）。
-///
-/// 本守卫锁住三态接入的「权威分流点」都在位、且没有人新增绕过 `viewMode` 的裸
-/// `== 'continuous'` 二分。headless WebView 在 CI 跑不到，真机行为留真机 Gate；
-/// 本守卫只锁源码结构不回退。
+/// VN 是书籍「第三种 view-mode」（与 `paginated` / `continuous` 并列）。最大结构风险是
+/// 「二元假设污染三元」：VN 若被哪里当成 paginated，会静默走错分支。现在 view-mode
+/// 是 [ReaderViewMode] 枚举（存储值冻结为 `'paginated'` / `'continuous'` / `'vn'`），
+/// 穷举由编译器保证；引擎按 `C.viewMode` 选 mode 工厂，各 mode 的契约由
+/// `test/js/reader_engine_modes.test.mjs` 在 jsdom 里逐 mode 核对。本守卫锁住：存储
+/// 值只在枚举里出现、没人绕过枚举做裸字符串比较、VN 专属接线在位。
 void main() {
   late String settings;
   late String styles;
@@ -30,82 +32,77 @@ void main() {
     schema = File(
       'lib/src/settings/settings_schema_reading.dart',
     ).readAsStringSync();
-    webview = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
-    vnScripts = File(
-      'lib/src/reader/reader_visual_novel_scripts.dart',
-    ).readAsStringSync();
+    webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    );
+    vnScripts = readerEngineFile('mode_vn');
   });
 
   group('TODO-909 VN view-mode three-state guard', () {
     test('reader_settings exposes the strict three-state discriminator', () {
       expect(
         settings.contains(
-          "bool get isContinuousMode => viewMode == 'continuous';",
+          'bool get isContinuousMode => viewMode == ReaderViewMode.continuous;',
         ),
         isTrue,
-        reason: 'isContinuousMode must remain strict viewMode == continuous',
       );
       expect(
-        settings.contains("bool get isVnMode => viewMode == 'vn';"),
+        settings.contains(
+          'bool get isVnMode => viewMode == ReaderViewMode.vn;',
+        ),
         isTrue,
-        reason: 'VN third-state discriminator isVnMode must exist',
       );
     });
 
-    test('the only authoritative viewMode == continuous comparison is the '
-        'isContinuousMode getter', () {
-      final String code = _stripLineComments(settings);
+    test('stored view-mode strings live only in the ReaderViewMode enum', () {
       expect(
-        "viewMode == 'continuous'".allMatches(code).length,
-        1,
-        reason:
-            'view-mode must funnel through isContinuousMode / isVnMode, '
-            'not scattered bare == continuous comparisons',
+        ReaderViewMode.values.map((ReaderViewMode m) => m.storedName).toList(),
+        <String>['paginated', 'continuous', 'vn'],
       );
-      expect(
-        "viewMode == 'vn'".allMatches(code).length,
-        1,
-        reason: 'VN mode must funnel through isVnMode',
+      expect(ReaderViewMode.fromStored('bogus'), ReaderViewMode.paginated);
+      expect(ReaderViewMode.fromStored(null), ReaderViewMode.paginated);
+      final RegExp bare = RegExp(
+        r"""(viewMode|readerViewMode)\s*[!=]=\s*'(continuous|vn|paginated)'""",
       );
+      final List<String> offenders = <String>[];
+      for (final FileSystemEntity e in Directory(
+        'lib',
+      ).listSync(recursive: true)) {
+        if (e is! File || !e.path.endsWith('.dart')) continue;
+        final String code = _stripLineComments(e.readAsStringSync());
+        if (bare.hasMatch(code)) offenders.add(e.path);
+      }
+      expect(offenders, isEmpty, reason: 'compare ReaderViewMode values');
     });
 
-    test('the engine routes VN before the paginated/continuous branches '
-        '(BUG-1140 第二阶段①：分流从 Dart 注入期搬到 JS 运行时)', () {
-      // 改动前：Dart 的 shellScript 按 vnMode/continuousMode 三选一**插值**出一份
-      // shell。现在 Dart 只决定嵌哪一份 shell，运行时分流点是引擎里的
-      // window.__fushiInstallShell（读 C）—— 判据与顺序必须逐条保留。
-      final String engine = ReaderPaginationScripts.engineShell(
-        vnMode: true,
-        continuousMode: false,
-      );
-      final int vnIdx = engine.indexOf('if (C.vnMode)');
-      final int contIdx = engine.indexOf('if (C.continuousMode)');
-      expect(vnIdx, isNonNegative, reason: 'engine must branch on C.vnMode');
+    test('the engine installs the mode chosen by C.viewMode', () {
+      final String shell = readerEngineShellScript(ReaderViewMode.vn);
+      expect(shell.contains('window.__fushiShells.vn = function(C)'), isTrue);
+      final String core = readerEngineFile('core');
+      expect(core.contains('window.__fushiShells[name]'), isTrue);
+      expect(core.contains('return C.viewMode;'), isTrue);
+      // 每种 mode 的 bundle 只装自己的 mode 文件。
+      for (final ReaderViewMode mode in ReaderViewMode.values) {
+        final String bundle = ReaderEngineBundle.assemble(mode);
+        for (final ReaderViewMode other in ReaderViewMode.values) {
+          expect(
+            bundle.contains('window.__fushiShells.${other.storedName} ='),
+            other == mode,
+            reason: '${mode.storedName} bundle vs ${other.storedName} shell',
+          );
+        }
+      }
       expect(
-        contIdx,
-        isNonNegative,
-        reason: 'engine must branch on C.continuousMode',
-      );
-      expect(
-        vnIdx < contIdx,
+        _stripLineComments(webview).contains(
+          RegExp(
+            r'ReaderEngineBundle\.source\(\s*engineConfig\.viewMode,?\s*\)',
+          ),
+        ),
         isTrue,
-        reason: 'vnMode branch must precede continuousMode branch',
-      );
-      expect(
-        engine.contains('window.__fushiShells.vn = function(C)'),
-        isTrue,
-        reason: 'the VN engine must carry the VN shell installer',
-      );
-      // Dart 侧只按 view-mode 选嵌哪一份 shell（memoize 的 key），运行时分流仍读
-      // C —— 不得回到「把 progress / charOffset 之类 per-nav 值插进 shell」的老路。
-      expect(
-        _stripLineComments(
-          webview,
-        ).contains('ReaderPaginationScripts.engineShell('),
-        isTrue,
-        reason: 'webview must build the engine through engineShell(mode)',
+        reason: 'webview must build the engine for the configured mode',
       );
     });
 
@@ -190,12 +187,12 @@ void main() {
 
     test('webview passes all live VN preferences into the shell', () {
       expect(
-        webview.contains('final bool vnMode = s.isVnMode;'),
+        webview.contains('final bool vnMode = viewMode == ReaderViewMode.vn;'),
         isTrue,
         reason: 'webview must derive VN mode from view-mode',
       );
       expect(
-        webview.contains('vnMode: vnMode,'),
+        webview.contains('viewMode: viewMode,'),
         isTrue,
         reason: 'VN mode must reach the engine through ReaderEngineConfig',
       );
@@ -224,20 +221,27 @@ void main() {
       // 手势）。JS 只回传事实，翻页/唤栏由 Dart 判——详见
       // vn_blank_tap_chrome_reveal_bug1195_test.dart。
       expect(
-        webview.contains("callHandler('onVnBlankTap')"),
+        readerEngineFile(
+          'install',
+        ).contains("fushiBridge.emit('onVnBlankTap')"),
         isTrue,
         reason: 'VN blank-tap must be routed to Dart, not paginated in JS',
       );
       expect(
-        webview.contains('fushiVnClickAdvance'),
+        readerEngineFile('install').contains('.blankTapAdvances()'),
         isTrue,
-        reason: 'VN click-advance flag must be injected',
+        reason: 'VN blank-tap routing must ask the mode strategy',
+      );
+      expect(
+        readerEngineFile('mode_vn').contains('!!C.vnClickAdvance'),
+        isTrue,
+        reason: 'VN click-advance flag must be read from the injected config',
       );
     });
 
     test('settings schema exposes the VN third option', () {
       expect(
-        schema.contains("value: 'vn'"),
+        schema.contains('value: ReaderViewMode.vn'),
         isTrue,
         reason: 'view-mode segmented control must offer the VN option',
       );
@@ -248,10 +252,12 @@ void main() {
       );
     });
 
-    test('VN scripts install the three injected dependencies and the Fushi '
+    test('VN scripts install the injected dependencies and the Fushi '
         'restore bridge', () {
+      // 文本语义（可匹配白名单 / 归一化）是 core 的同一份，VN 不再内联副本。
+      expect(vnScripts, isNot(contains('fushiReaderTextSemantics')));
+      expect(vnScripts, contains('return R.textSemantics;'));
       for (final String dep in <String>[
-        'global.fushiReaderTextSemantics',
         'global.fushiReaderVnContentStream',
         'global.fushiReaderVnRangeMap',
         'global.fushiReaderMediaSemantics',
@@ -262,11 +268,13 @@ void main() {
           reason: 'VN shell must inline $dep',
         );
       }
+      // 初次恢复回执与另两个 mode 共用 core 的 R.restoreProtocol（同一份实现）。
+      expect(vnScripts, contains('R.restoreProtocol(C)'));
       expect(
-        _hasGenerationAwareRestoreCall(vnScripts),
+        _hasGenerationAwareRestoreCall(readerEngineFile('core')),
         isTrue,
         reason:
-            'VN restore must forward handler + perf placeholder + the '
+            'restore must forward handler + perf snapshot + the '
             'document navigation generation',
       );
       // The live native bridge CALL must be gone (the bridge name may still
@@ -338,7 +346,7 @@ String _stripLineComments(String source) => maskCommentsAndScriptLines(source);
 
 bool _hasGenerationAwareRestoreCall(String source) {
   return RegExp(
-    r"callHandler\(\s*'onRestoreComplete'\s*,\s*null\s*,\s*"
+    r"'onRestoreComplete',\s*this\.perfSnapshot\(\),\s*"
     r'C\.navigationGeneration\s*\)',
   ).hasMatch(_stripLineComments(source));
 }

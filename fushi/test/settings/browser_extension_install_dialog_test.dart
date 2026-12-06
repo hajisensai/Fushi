@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/i18n/**
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';

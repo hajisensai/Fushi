@@ -1,8 +1,3 @@
-// 漫画有声（成品音频）播放端端到端：手写清单 → 入库（Audiobooks + 每句一条 cue）→
-// 播放编排（句子音频 + 静音条目铺满时间表、纯听 = 去掉页时间）→ 句序驱动（位置 →
-// 高亮哪几块 / 翻到哪页、用户翻页重定位、纯听跳过页停留、占位句照常高亮）→
-// 后台入口（AudiobookSessionLauncher 遇到漫画格式走同一条编排）。
-// 翻页式（spread 两页一组）与条漫（spread 只有一页，isSameSpread 语义）各验一遍。
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -23,11 +18,20 @@ import 'package:fushi/src/media/manga/audio/manga_audio_session.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_silence.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 import 'package:path/path.dart' as p;
+
+// 漫画有声（成品音频）播放端端到端：手写清单 → 入库（Audiobooks + 每句一条 cue）→
+// 播放编排（句子音频 + 静音条目铺满时间表、纯听 = 去掉页时间）→ 句序驱动（位置 →
+// 高亮哪几块 / 翻到哪页、用户翻页重定位、纯听跳过页停留、占位句照常高亮）→
+// 后台入口（AudiobookSessionLauncher 遇到漫画格式走同一条编排）。
+// 翻页式（spread 两页一组）与条漫（spread 只有一页，isSameSpread 语义）各验一遍。
+import '../../../helpers/best_known_position.dart';
+import '../../../helpers/memory_prefs.dart';
 
 /// 手写清单：5 页。
 /// - 第 0 页：两句，同一人；第二句跨两个块（3、4）。
@@ -89,8 +93,15 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
     notifyListeners();
   }
 
+  /// 跳转在途记账归播放器自己，与生产端（有声书控制器）同一个 [SeekTracker]。
+  late final SeekTracker _seekTracker = SeekTracker(
+    livePositionMs: () => LivePositionMs(pos),
+  );
+
   @override
-  int get positionMs => pos;
+  BestKnownPositionMs get positionMs => _seekTracker.bestKnownPosition()!;
+  @override
+  bool get seekInFlight => _seekTracker.inFlight != null;
   @override
   bool get isPlaying => playing;
   @override
@@ -114,10 +125,19 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
 
   @override
   Future<void> seekMs(int ms) async {
-    seeks.add(ms);
+    final SeekRequest request = _seekTracker.begin(
+      kind: SeekKind.plain,
+      targetMs: ms,
+      fromMs: pos,
+    );
     final Completer<void>? gate = seekGate;
-    if (gate != null) await gate.future;
-    pos = ms;
+    Future<void> land() async {
+      seeks.add(ms);
+      if (gate != null) await gate.future;
+      pos = ms;
+    }
+
+    await _seekTracker.awaitCommand(request, land);
     notifyListeners();
   }
 
@@ -176,6 +196,8 @@ void _expectShown(_Host host, int page, List<int> blocks) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('播放编排', () {
     test('条目铺满边看边听时间表；页段与 hold 覆盖照清单', () {
       final MangaRenderManifest m = _manifest();
@@ -399,7 +421,11 @@ void main() {
         driver.onPageChanged(4);
         await Future<void>.delayed(Duration.zero);
         expect(player.seeks, <int>[plan.pageStartMs(4)]);
-        expect(driver.positionMs, plan.pageStartMs(4), reason: '播放条先显示目标');
+        expect(
+          bestKnownMs(driver.positionMs),
+          plan.pageStartMs(4),
+          reason: '播放条先显示目标',
+        );
 
         // 旧文件还在往下播，跨进第 0 页第二句。
         final int shownBefore = host.shown.length;
@@ -435,7 +461,7 @@ void main() {
         driver.onPageChanged(4);
         await Future<void>.delayed(Duration.zero);
         expect(player.seeks, <int>[plan.pageStartMs(2), plan.pageStartMs(4)]);
-        expect(driver.positionMs, plan.pageStartMs(4));
+        expect(bestKnownMs(driver.positionMs), plan.pageStartMs(4));
 
         // 先发的那次落地：用户已经在第 4 页，不显示第 2 页、不翻回去。
         final int shownBefore = host.shown.length;
@@ -444,7 +470,11 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(host.shown.length, shownBefore);
         expect(host.visible, 4);
-        expect(driver.positionMs, plan.pageStartMs(4), reason: '播放条仍显示最后一次目标');
+        expect(
+          bestKnownMs(driver.positionMs),
+          plan.pageStartMs(4),
+          reason: '播放条仍显示最后一次目标',
+        );
 
         player.seekGate = null;
         second.complete();
@@ -520,6 +550,8 @@ void main() {
       driver.setReaderVisible(false);
       expect(driver.mode, MangaPlaybackMode.listenOnly);
       expect(player.seeks, <int>[plan.lineStartMs(2)]);
+      // 跳过页时间的跳转也由播放器记在途：落地前的位置流不再触发显示 / 跳过。
+      await Future<void>.delayed(Duration.zero);
 
       // 阅读器离开（会话后台继续播）同样是纯听。
       driver.setReaderVisible(true);
@@ -527,6 +559,7 @@ void main() {
       player.seeks.clear();
       player.at(plan.pageStartMs(3) + 10);
       expect(player.seeks, <int>[plan.lineStartMs(3)]);
+      await Future<void>.delayed(Duration.zero);
       // 暂停中不跳（恢复播放时再跳）。
       player.playing = false;
       player.seeks.clear();
@@ -641,7 +674,7 @@ void main() {
         );
       }
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey('vol'))!;
+      final Audiobook ab = (await repo.registrationForBook('vol'))!;
       expect(ab.alignmentFormat, kMangaAlignmentFormat);
       expect(ab.alignmentPath, manifestFile.absolute.path);
       expect(ab.audioPaths, <String>[
@@ -706,7 +739,7 @@ void main() {
         ..sort((AudioCue a, AudioCue b) => a.audioFileIndex - b.audioFileIndex);
       expect(cues.map((AudioCue c) => c.endMs), <int>[1200, 800, 1100, 1500]);
       expect(cues[2].text, 'filled');
-      final Audiobook ab = (await repo.findByBookKey('vol'))!;
+      final Audiobook ab = (await repo.registrationForBook('vol'))!;
       expect(ab.audioPaths![2], endsWith('p2b1_s1.wav'));
       expect(ab.audioPaths![1], endsWith('p0b3.wav'));
       expect(await repo.readPositionMs('vol'), 1200 + 800 + 1100 + 300);
@@ -864,7 +897,7 @@ void main() {
           bookKey: 'vol',
           title: 'Volume 1',
           epubPath: p.join(tmp.path, 'vol.cbz'),
-          extractDir: extract.path,
+          extractDir: rootRegistry.toStored(extract.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,

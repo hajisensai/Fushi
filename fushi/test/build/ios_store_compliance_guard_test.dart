@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -193,7 +195,7 @@ void main() {
         reader,
         contains(
           'if(StoreRestrictedCapability.externalDiscovery.isAvailable||'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_bookDiscoveryKinds,))'
           'MediaLibraryViewSpec(kind:MediaLibraryViewKind.discover,',
         ),
@@ -203,10 +205,7 @@ void main() {
       );
       expect(
         reader,
-        contains(
-          'finalboolonline=isOnlineSourcesDomainAvailable('
-          'OnlineSourcesDomain.novel,);',
-        ),
+        contains('finalboolonline=OnlineSourceKind.novel.isDomainAvailable;'),
         reason: '书架来源 / 扩展必须问小说在线源的合规 + 平台门。',
       );
       for (final String kind in <String>['onlineSources', 'extensions']) {
@@ -252,7 +251,7 @@ void main() {
         contains(
           'finalbooluserServerDiscover='
           '!builtInDiscover&&ref.watch(appProvider.select((AppModelappModel)=>'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_userServerKinds,),),);',
         ),
         reason: 'iOS 的漫画发现视图只在没有内置源时、为用户服务器出现。',
@@ -274,7 +273,7 @@ void main() {
         expect(
           manga,
           contains(
-            'if(isOnlineSourcesDomainAvailable(OnlineSourcesDomain.manga))'
+            'if(OnlineSourceKind.manga.isDomainAvailable)'
             'MediaLibraryViewSpec(kind:MediaLibraryViewKind.$kind,',
           ),
           reason: '漫画「$kind」视图必须挂在在线漫画源合规门后。',
@@ -295,10 +294,7 @@ void main() {
       );
       expect(
         video,
-        contains(
-          'finalboolonline=isOnlineSourcesDomainAvailable('
-          'OnlineSourcesDomain.video,);',
-        ),
+        contains('finalboolonline=OnlineSourceKind.anime.isDomainAvailable;'),
       );
       for (final String section in <String>['onlineSources', 'extensions']) {
         expect(
@@ -346,7 +342,7 @@ void main() {
           reader,
           entry,
           'if(StoreRestrictedCapability.externalDiscovery.isAvailable||'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_bookDiscoveryKinds,))',
         );
         // 漫画：恰一处发现入口（BUG-1710），过内置发现门或用户服务器门。
@@ -373,7 +369,7 @@ void main() {
         expectAllGated(
           manga,
           'MediaLibraryViewSpec(kind:MediaLibraryViewKind.$kind,',
-          'if(isOnlineSourcesDomainAvailable(OnlineSourcesDomain.manga))',
+          'if(OnlineSourceKind.manga.isDomainAvailable)',
         );
         expectAllGated(
           video,
@@ -418,7 +414,7 @@ void main() {
       // 判据落在建注册表的那一处，而不是各个源自己判——源是列表字面量里的元素，
       // 逐个加判据只要漏掉一个就是漏掉一整个内容索引站。
       final String appModel = compactCode(
-        read('lib/src/models/app_model.dart'),
+        read('lib/src/models/discovery_host.dart'),
       );
       expect(
         appModel,
@@ -426,7 +422,7 @@ void main() {
           'finalboolbuiltInSources='
           'StoreRestrictedCapability.externalDiscovery.isAvailable;'
           'finalbooluserServerSources='
-          'userConfiguredServersAvailable&&isPreferencesReady;'
+          'userConfiguredServersAvailable;'
           'returnMediaDiscoveryService('
           'sources:<MediaDiscoverySource>['
           'if(builtInSources)..._builtInDiscoverySources(),'
@@ -502,10 +498,14 @@ void main() {
         2,
         reason: '整本下载与单集下载两个入口都问用户服务器判据。',
       );
-      // 下载中心本体（控制通道入队）仍挂 downloads 门。
+      // 下载中心本体（控制通道入队）仍挂 downloads 门：控制通道的门在 op_gates 里按
+      // 声明组合（OpGates.downloadCenter），下载中心各路由挂的就是它。
       expect(
-        compactCode(read('lib/src/ops/ctl_download_support.dart')),
-        contains('if(!StoreRestrictedCapability.downloads.isAvailable){'),
+        compactCode(read('lib/src/ops/op_gates.dart')),
+        contains(
+          'latefinalOpGatedownloadCenter=allGates(<OpGate>['
+          'storeAllows(StoreRestrictedCapability.downloads,',
+        ),
       );
     });
 
@@ -564,14 +564,11 @@ void main() {
           'StoreRestrictedCapability.downloads.isAvailable&&'
           'StoreRestrictedCapability.externalDiscovery.isAvailable';
 
-      // 首页入口：偏好就绪 + 两道门（AI 未指派 / runtime 没起改在点击时引导，
-      // 不再藏入口——藏了新用户就永远找不到它）。
+      // 首页入口：两道门（AI 未指派 / runtime 没起改在点击时引导，不再藏入口——藏了
+      // 新用户就永远找不到它）。
       expect(
         compactCode(read('lib/src/pages/implementations/home_page.dart')),
-        contains(
-          'boolget_canAiAcquire=>appModelNoUpdate.isPreferencesReady&&'
-          '$gates;',
-        ),
+        contains('boolget_canAiAcquire=>$gates;'),
       );
 
       // 设置分类：section 级 visible，正文 / 主从详情 / 搜索索引三条路径共用。
@@ -642,26 +639,20 @@ void main() {
       }
       // 内置发现来源开关仍在 iOS 隐藏的「资源」节。
       expect(resourcesSection, contains("id:'services.discovery_sources'"));
-      final String ctl = compactCode(
-        read('lib/src/ops/ctl_settings_body_discovery.dart'),
+      // 控制通道入口（ops/settings_flow_ops.dart）登记在各自那一行之下，可见性
+      // 随那一行所在的节：内置发现来源跟「资源」节一起在 iOS 隐藏，用户自配
+      // 服务器跟「媒体服务器」节常显。
+      final String registry = compactCode(
+        read('lib/src/ops/settings_flow_ops.dart'),
       );
-      expect(
-        ctl,
-        contains(
-          'bool_userServersAvailable(SettingsContext_)=>'
-          'userConfiguredServersAvailable;',
-        ),
-      );
-      expect(
-        'visible:_userServersAvailable,'.allMatches(ctl).length,
-        3,
-        reason: 'OPDS / AList / ABS 三个控制通道页都问用户服务器判据。',
-      );
-      expect(
-        'visible:_discoveryAvailable,'.allMatches(ctl).length,
-        1,
-        reason: '只剩内置发现来源开关过外部发现门。',
-      );
+      for (final String entry in <String>[
+        "'services.discovery_sources':discoverySourcesFlowOps,",
+        "'services.opds_servers':opdsServerFlowOps,",
+        "'services.alist_sites':alistSiteFlowOps,",
+        "'services.audiobookshelf_servers':audiobookshelfServerFlowOps,",
+      ]) {
+        expect(registry, contains(entry), reason: entry);
+      }
     });
 
     test('漫画在线源三节（浏览模块）由 onlineMangaSource 门控', () {
@@ -693,13 +684,41 @@ void main() {
           read('lib/src/pages/implementations/browse_online_sources_view.dart'),
         ),
         contains(
-          'OnlineSourcesDomain.manga=>'
-          'StoreRestrictedCapability.onlineMangaSource.isAvailable,',
+          'if(visibility.isEnabled(domain.module)&&domain.isDomainAvailable)',
         ),
-        // 漫画域只问合规门、不再叠 Mihon 宿主门：内置 mokuro.moe 不需要扩展宿主，
-        // Linux 上它的开关要有入口（PR #1707 审查）；没有宿主时扩展相关的节由
-        // MangaOnlineSourcesView 自己换成「不可用」说明（上面几条断言钉的就是它）。
-        reason: '浏览页签是否出现漫画域也问同一道合规门。',
+        reason: '浏览页签是否出现某一域只问 OnlineSourceKind 的组合门。',
+      );
+      // 漫画域只问合规门、不再叠 Mihon 宿主门：内置 mokuro.moe 不需要扩展宿主，
+      // Linux 上它的开关要有入口（PR #1707 审查）；没有宿主时扩展相关的节由
+      // MangaOnlineSourcesView 自己换成「不可用」说明（上面几条断言钉的就是它）。
+      // 2026-12 起这条语义收进 OnlineSourceKind：manga 带 hasHostlessSources，
+      // noHost 时 isDomainAvailable 取它，storeRestricted 一律不出现。
+      final String kind = compactCode(
+        read('lib/src/media/online/host/online_source_kind.dart'),
+      );
+      expect(
+        kind,
+        contains(
+          'capability:StoreRestrictedCapability.onlineMangaSource,'
+          'module:ModuleId.manga,',
+        ),
+      );
+      expect(
+        RegExp(
+          r'manga\(capability:StoreRestrictedCapability\.onlineMangaSource,'
+          r'[^)]*hasHostlessSources:true,\)',
+        ).hasMatch(kind),
+        isTrue,
+        reason: '漫画域没有宿主时靠内置 mokuro.moe 出现。',
+      );
+      expect(
+        kind,
+        contains('OnlineSourceAvailability.noHost=>hasHostlessSources,'),
+      );
+      expect(
+        kind,
+        contains('OnlineSourceAvailability.storeRestricted=>false,'),
+        reason: '合规不允许时漫画域整个不出现。',
       );
     });
 
@@ -836,17 +855,25 @@ void main() {
     });
 
     test('视频在线源三段（Aniyomi，浏览模块）由 onlineVideoSource 门控', () {
-      // 判据只写在 video_online_sources_gate.dart 一处（合规门 + 运行时平台门），
+      // 判据只写在 OnlineSourceKind.availability 一处（合规门 × 运行时平台门），
       // 浏览页只问它——这条边界失效是静默的（本地与 CI 全绿、上架才被拒）。
       final String gate = compactCode(
-        read('lib/src/media/video/online/video_online_sources_gate.dart'),
+        read('lib/src/media/online/host/online_source_kind.dart'),
       );
       expect(
         gate,
-        contains(
-          'boolgetisVideoOnlineSourcesAvailable=>'
-          'StoreRestrictedCapability.onlineVideoSource.isAvailable&&'
-          'MihonRuntimeFactory.isSupported;',
+        allOf(
+          contains(
+            'anime(capability:StoreRestrictedCapability.onlineVideoSource,',
+          ),
+          contains(
+            'if(!capability.isAvailable){'
+            'returnOnlineSourceAvailability.storeRestricted;}',
+          ),
+          contains(
+            'OnlineSourceKind.manga||'
+            'OnlineSourceKind.anime=>MihonRuntimeFactory.isSupported,',
+          ),
         ),
       );
       expect(
@@ -863,13 +890,15 @@ void main() {
         sources,
         contains(
           'MihonManager?get_animeManager=>'
-          'isVideoOnlineSourcesAvailable?_appModel.animeMihonManager:null;',
+          'OnlineSourceKind.anime.isAvailable?_appModel.onlineSourcesHost.animeMihonManager:null;',
         ),
         reason: '浏览页取 animeMihonManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
       expect(
         sources,
-        contains('OnlineSourcesDomain.video=>isVideoOnlineSourcesAvailable,'),
+        contains(
+          'if(visibility.isEnabled(domain.module)&&domain.isDomainAvailable)',
+        ),
         reason: '浏览页签是否出现视频域也问同一道门。',
       );
       expect(
@@ -893,9 +922,10 @@ void main() {
         read('lib/src/pages/implementations/video_fushi_page.dart'),
       );
       const String gate =
-          'if(!isVideoOnlineSourcesAvailable){'
+          'if(!OnlineSourceKind.anime.isAvailable){'
           'throwconstAnimeSourceLaunchUnavailable(';
-      const String use = 'manager:appModel.animeMihonManager,';
+      const String use =
+          'manager:appModel.onlineSourcesHost.animeMihonManager,';
       expect(page, contains(gate));
       expect(page, contains(use));
       expect(
@@ -933,14 +963,14 @@ void main() {
     test('收藏跳回在线源集时，重建客户端挂在同一道门后', () {
       // 在线源收藏（originSourceId = anime-source:…）经同步出现在任何平台上；收藏夹 /
       // 手机遥控跳回它时若在门外取扩展 manager，iOS 上就会起在线源宿主。真实来源只在
-      // AppModel 装配一处，门的判据由 live 工厂接 isVideoOnlineSourcesAvailable，
+      // AppModel 装配一处，门的判据由 live 工厂接 OnlineSourceKind.anime.isAvailable，
       // 解析器先问门、门不过不碰 onlineEpisode。
       final String resolver = compactCode(
         read('lib/src/media/favorites/favorite_video_origin.dart'),
       );
       expect(
         resolver,
-        contains('onlineSourcesAvailable:isVideoOnlineSourcesAvailable,'),
+        contains('onlineSourcesAvailable:OnlineSourceKind.anime.isAvailable,'),
       );
       const String gate =
           'if(!sources.onlineSourcesAvailable){'
@@ -961,14 +991,15 @@ void main() {
 
     test('小说源三段（LNReader，浏览模块）由 onlineNovelSource 门控', () {
       final String gate = compactCode(
-        read('lib/src/media/novel/online/novel_online_sources_gate.dart'),
+        read('lib/src/media/online/host/online_source_kind.dart'),
       );
       expect(
         gate,
-        contains(
-          'boolgetisNovelOnlineSourcesAvailable=>'
-          'StoreRestrictedCapability.onlineNovelSource.isAvailable&&'
-          'isLnReaderRuntimeSupported;',
+        allOf(
+          contains(
+            'novel(capability:StoreRestrictedCapability.onlineNovelSource,',
+          ),
+          contains('OnlineSourceKind.novel=>_lnReaderRuntimeSupported,'),
         ),
       );
       expect(
@@ -990,13 +1021,9 @@ void main() {
         sources,
         contains(
           'LnReaderManager?get_novelManager=>'
-          'isNovelOnlineSourcesAvailable?_appModel.lnReaderManager:null;',
+          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.lnReaderManager:null;',
         ),
         reason: '浏览页取 lnReaderManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
-      );
-      expect(
-        sources,
-        contains('OnlineSourcesDomain.novel=>isNovelOnlineSourcesAvailable,'),
       );
       expect(
         sources,
@@ -1011,8 +1038,8 @@ void main() {
       expect(
         onlineBook,
         contains(
-          'if(!(onlineSourcesAvailable??isNovelOnlineSourcesAvailable))'
-          'returnnull;',
+          'if(!(onlineSourcesAvailable??OnlineSourceKind.novel.isAvailable))'
+          '{returnnull;}',
         ),
         reason: '阅读器开在线书时取 lnReaderManager 必须先过在线小说门。',
       );
@@ -1262,7 +1289,7 @@ void main() {
         ),
         contains(
           'if(isMusicPluginSourcesUsable){'
-          'for(finalInstalledMusicPluginpinawaitapp.musicPluginManager.list()){',
+          'for(finalInstalledMusicPluginpinawaitapp.musicHost.musicPluginManager.list()){',
         ),
       );
       expect(
@@ -1276,15 +1303,18 @@ void main() {
       );
       // 插件曲目的播放项会随队列 / 历史恢复到 iOS：取流装配点与歌词来源都挂在门后，没装配时
       // resolveMusicPluginStream 按不可播放处理。
-      final String app = compactCode(read('lib/src/models/app_model.dart'));
+      final String music = compactCode(read('lib/src/models/music_host.dart'));
+      final String app = compactCode(
+        read('lib/src/sync/sync_host_assembly.dart'),
+      );
       expect(
-        app,
+        music,
         contains('if(isMusicPluginSourcesUsable){musicPluginPlaybackHost='),
       );
-      expect(app, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
+      expect(music, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
       // 中继只在本机跑不了插件时装配；替别人代跑只在本机自己能跑时接线。
       expect(
-        app,
+        music,
         contains('relay:_musicPluginRelay=isMusicPluginRelayClient?'),
       );
       expect(

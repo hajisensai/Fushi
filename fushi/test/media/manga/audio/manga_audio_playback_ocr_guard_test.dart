@@ -71,8 +71,8 @@ String _readAloudSource() => File(
     'media',
     'manga',
     'reader',
-    'manga_fushi',
-    'read_aloud.part.dart',
+    'page',
+    'manga_read_aloud_support.dart',
   ),
 ).readAsStringSync();
 
@@ -169,13 +169,37 @@ void main() {
 
     test('播放中 OCR 落定 / 整卷完成 / 缓存补回都重新核对', () {
       expect(
-        _methodBody(src, 'void _pageTextArrived('),
-        contains('_recheckAudioAgainstOcr()'),
+        _methodBody(src, 'void pageTextArrived('),
+        contains('recheckAudioAgainstOcr()'),
       );
       expect(
-        _methodBody(src, 'void _volumeSettled('),
-        contains('_recheckAudioAgainstOcr()'),
+        _methodBody(src, 'void volumeSettled('),
+        contains('recheckAudioAgainstOcr()'),
       );
+      // 缓存补回在 OCR controller：换 payload 后紧跟「补回」出口；页面把这个出口
+      // 接到朗读的重新核对上。
+      final String ocr = File(
+        p.join(
+          'lib',
+          'src',
+          'media',
+          'manga',
+          'reader',
+          'page',
+          'manga_reader_ocr_controller.dart',
+        ),
+      ).readAsStringSync();
+      final int recovered = ocr.indexOf(
+        '_host.ocrHostApplyPayload(recoveredPayload);',
+      );
+      expect(recovered, greaterThanOrEqualTo(0));
+      final int recheck = ocr.indexOf(
+        '_host.ocrVolumeTextRecovered()',
+        recovered,
+      );
+      expect(recheck, greaterThan(recovered));
+      // 紧跟在换 payload 之后（同一段，不是后面别处的调用）。
+      expect(recheck - recovered, lessThan(200));
       final String page = File(
         p.join(
           'lib',
@@ -186,17 +210,12 @@ void main() {
           'manga_fushi_page.dart',
         ),
       ).readAsStringSync();
-      final int recovered = page.indexOf(
-        'setState(() => _payload = recoveredPayload);',
+      expect(
+        page,
+        contains(
+          'void ocrVolumeTextRecovered() => _readAloud.recheckAudioAgainstOcr();',
+        ),
       );
-      expect(recovered, greaterThanOrEqualTo(0));
-      final int recheck = page.indexOf(
-        '_readAloud._recheckAudioAgainstOcr()',
-        recovered,
-      );
-      expect(recheck, greaterThan(recovered));
-      // 紧跟在换 payload 之后（同一段，不是后面别处的调用）。
-      expect(recheck - recovered, lessThan(200));
     });
   });
 }

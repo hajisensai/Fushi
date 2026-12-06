@@ -16,6 +16,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.da
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show videoWebBackendSupportsShortcutAction;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 void main() {
@@ -115,7 +116,7 @@ void main() {
         resolveDictionaryPopupInputToken(
           registry: registry,
           token: token,
-          scope: ShortcutScope.video,
+          surface: ShortcutSurface.video,
         ),
         action,
         reason: token,

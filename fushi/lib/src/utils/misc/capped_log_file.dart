@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-/// 只追加、超限保尾的行日志文件（BUG-5571）。
+/// 只追加、超限保尾的行日志文件（BUG-5571）。仅本进程写入的日志用它；与原生端共写的
+/// 日志用 [rotateLogToBackupIfOverSync]。
 ///
 /// 旧写法（`VideoDiagLog` / `StudyDiagLog` 各抄一份）每追加一行就 `length()`，超了就
 /// 把**整个文件**读回来、UTF-8 解码、`substring` 保尾到**正好**上限、再编码写回。保尾
@@ -94,5 +95,48 @@ class CappedLogFile {
     } on FileSystemException {
       return 0;
     }
+  }
+}
+
+/// 同步读 [file] 末尾至多 [tailBytes] 字节（容错 UTF-8 解码）；从中间截开时丢掉不完整的
+/// 首行。文件不存在 / 读失败返回空串——反馈里的诊断节只是锦上添花，不能让提交失败。
+/// 同步：在 `collectFeedbackLogText` 这个同步汇总点里调用，只读末尾一段。
+String readLogTailSync(File file, {required int tailBytes}) {
+  RandomAccessFile? handle;
+  try {
+    if (!file.existsSync()) return '';
+    handle = file.openSync();
+    final int length = handle.lengthSync();
+    final int start = length > tailBytes ? length - tailBytes : 0;
+    handle.setPositionSync(start);
+    final String text = utf8.decode(
+      handle.readSync(length - start),
+      allowMalformed: true,
+    );
+    if (start == 0) return text;
+    final int firstBreak = text.indexOf('\n');
+    return firstBreak < 0 ? '' : text.substring(firstBreak + 1);
+  } on FileSystemException {
+    return '';
+  } finally {
+    handle?.closeSync();
+  }
+}
+
+/// 与原生端共写的日志（每行打开、追加、关闭，谁都不长期持有句柄）的轮转：超过
+/// [maxBytes] 就整体换名为 `<file>.1`（只留一份旧档），返回是否换了名。
+///
+/// 不像 [CappedLogFile] 那样裁尾重写：重写要先读后写，原生端在两步之间追加的行会被
+/// 覆盖掉；换名是一次原子操作，原生端下一次「打开—追加」自然落到新文件。原生端恰好
+/// 开着文件时换名会失败——保持原文件、返回 false，调用方下一轮再试。
+bool rotateLogToBackupIfOverSync(File file, {required int maxBytes}) {
+  try {
+    if (!file.existsSync() || file.lengthSync() <= maxBytes) return false;
+    final File previous = File('${file.path}.1');
+    if (previous.existsSync()) previous.deleteSync();
+    file.renameSync(previous.path);
+    return true;
+  } on FileSystemException {
+    return false;
   }
 }

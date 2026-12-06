@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
 
+import '../../../helpers/pump_real_until.dart';
+import '../../../helpers/real_until.dart';
 import 'visualizer_test_helpers.dart';
 
 String _l() => 'label';
@@ -602,20 +604,18 @@ void main() {
         ),
       );
       // 真实文件 IO 要在 runAsync 里推进，每一步 await 都要再推一次帧；等到 [until] 成立为止。
-      Future<void> settleIo([bool Function()? until]) async {
-        for (int i = 0; i < 60; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      Future<void> settleIo(bool Function() until, {required String what}) =>
+          pumpRealUntil(
+            tester,
+            until,
+            what: what,
+            realStep: const Duration(milliseconds: 10),
           );
-          await tester.pump();
-          if (until != null && until()) return;
-        }
-      }
 
       final Finder thumb = find.byKey(
         const ValueKey<String>('music_visualizer_asset_select_0000_a.png'),
       );
-      await settleIo(() => thumb.evaluate().isNotEmpty);
+      await settleIo(() => thumb.evaluate().isNotEmpty, what: '素材缩略图出现');
       final Finder editor = find.byKey(
         const ValueKey<String>('music_visualizer_asset_placement_pack'),
       );
@@ -633,12 +633,20 @@ void main() {
       await tester.tap(
         find.descendant(of: editor, matching: find.text('Right')),
       );
-      Map<String, LyricVisualizerAssetPlacement>? saved;
-      await settleIo(() => false);
-      saved = await tester.runAsync(
-        () => store.loadPlacements('tempera', 'default'),
+      // 落盘是一串真实文件 IO（续体挂在测试 zone 里，要 pump 才走）：等磁盘上的摆放真的
+      // 变成「靠右」，而不是转满固定轮数再读一次。
+      LyricVisualizerAssetPlacement? saved;
+      await tester.runAsync(
+        () => untilRealAsync(() async {
+          await tester.pump();
+          saved = (await store.loadPlacements(
+            'tempera',
+            'default',
+          ))['0000_a.png'];
+          return saved?.align == LyricVisualizerAssetAlign.right;
+        }, what: '摆放落盘成「靠右」'),
       );
-      expect(saved!['0000_a.png']!.align, LyricVisualizerAssetAlign.right);
+      expect(saved!.align, LyricVisualizerAssetAlign.right);
     });
 
     test('拒绝越界路径与非法名', () async {

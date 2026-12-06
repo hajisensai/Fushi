@@ -25,7 +25,7 @@ import 'package:fushi/src/models/home_dashboard_panel.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show homeShellTabNotifier, HomeTab;
@@ -47,11 +47,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';
@@ -234,14 +234,14 @@ void main() {
   /// 复习模块开 + 挖词目标（默认 Anki）。
   Future<void> useSrs({required SrsMiningTarget target}) async {
     await appModel.setModuleEnabled(ModuleId.srs, true);
-    await appModel.setSrsMiningTarget(target);
+    await appModel.prefsRepo.setSrsMiningTarget(target);
   }
 
   /// 往偏好 `home_widget_layout` 写一份布局（= 用户编辑过首页）。
   Future<void> storeLayout({
     List<HomeWidgetItem>? compact,
     List<HomeWidgetItem>? wide,
-  }) => appModel.setHomeWidgetLayout(
+  }) => appModel.prefsRepo.setHomeWidgetLayout(
     HomeWidgetLayout(compact: compact, wide: wide),
   );
 
@@ -413,7 +413,7 @@ void main() {
       await settle(tester);
       expect(panel, findsNothing);
       expect(
-        appModel.homeWidgetLayout.compact!.single.kind,
+        appModel.prefsRepo.homeWidgetLayout.compact!.single.kind,
         HomeWidgetKind.srsReview,
         reason: '不可用不改布局',
       );
@@ -736,7 +736,7 @@ void main() {
                 }
               }
               await useSrs(target: SrsMiningTarget.srs);
-              await appModel.setReadingGoalDailyChars(30000);
+              await appModel.prefsRepo.setReadingGoalDailyChars(30000);
               await db.setReadingStatistic(
                 ReadingStatisticsCompanion.insert(
                   title: '陰の実力者になりたくて！',

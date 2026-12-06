@@ -2,21 +2,6 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('Fushi Card fields are Lapis fields under their canonical names', () {
-    expect(FushiCardNoteType.fields, <String>[
-      for (final String f in LapisNoteType.fields) FushiCardFields.canonical(f),
-      FushiCardNoteType.sentenceTranslationField,
-    ]);
-  });
-
-  test('default mappings are Lapis mappings re-keyed to canonical names', () {
-    expect(FushiCardNoteType.defaultFieldMappings, <String, String>{
-      for (final MapEntry<String, String> e
-          in LapisNoteType.defaultFieldMappings.entries)
-        FushiCardFields.canonical(e.key): e.value,
-    });
-  });
-
   test('legacy names resolve to the new names and back', () {
     for (final MapEntry<String, String> e
         in FushiCardFields.legacyNames.entries) {

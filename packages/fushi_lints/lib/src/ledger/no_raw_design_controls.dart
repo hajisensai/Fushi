@@ -222,12 +222,6 @@ abstract final class DesignControls {
       _pending,
     ),
     Allowance(
-      'fushi/lib/src/reader/reader_panel_kit.dart',
-      'FilledButton',
-      1,
-      _pending,
-    ),
-    Allowance(
       'fushi/lib/src/utils/components/fushi_m3e_overlays.dart',
       'Checkbox',
       1,

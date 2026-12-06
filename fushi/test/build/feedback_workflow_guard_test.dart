@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// 守卫：反馈「修复 → 发布」追踪的 CI 接线。
 ///
 /// * `.github/workflows/feedback-link.yml` 只挂 push，处理外部可控的 commit message
@@ -63,7 +65,10 @@ void main() {
       final List<String> exprs = RegExp(
         r'\$\{\{[^}]*\}\}',
       ).allMatches(code).map((RegExpMatch m) => m.group(0)!).toList();
+      // `${{ success() }}`：有副作用的步骤显式要求前面全部成功
+      // （tool/test_flow/ci_step_independence.dart 规则 3），不读任何外部文本。
       expect(exprs.toSet(), <String>{
+        r'${{ success() }}',
         r'${{ github.token }}',
         r'${{ secrets.FEEDBACK_CI_TOKEN }}',
         r'${{ vars.FEEDBACK_API_BASE }}',
@@ -135,6 +140,7 @@ void main() {
         r'\$\{\{[^}]*\}\}',
       ).allMatches(code).map((RegExpMatch m) => m.group(0)!).toList();
       expect(exprs.toSet(), <String>{
+        r'${{ success() }}',
         r'${{ secrets.FEEDBACK_CI_TOKEN }}',
         r'${{ vars.FEEDBACK_API_BASE }}',
         r'${{ vars.BUG_FEEDBACK_MIN_NUMBER }}',
@@ -204,8 +210,10 @@ void main() {
 
   void expectBackfill(String body, String platform) {
     expect(
-      body,
-      contains("if: steps.channel.outputs.publish_manifest == 'true'"),
+      ciConditionSelection(
+        RegExp(r'^\s+if: (.*)$', multiLine: true).firstMatch(body)?.group(1),
+      ),
+      contains("steps.channel.outputs.publish_manifest == 'true'"),
     );
     expect(body, contains('continue-on-error: true'));
     expect(

@@ -1,14 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 /// BUG-1221：漫画页图解析出的路径必须保留磁盘上的**真实大小写**。
 ///
 /// `p.canonicalize` 在 Windows 上会把整条路径折成小写（`path` 包
 /// `style/windows.dart:181` `canonicalizePart(part) => part.toLowerCase()`；POSIX
-/// 无此覆写）。[MangaFushiPage.resolveMangaResource] 此前直接返回它的结果，于是
+/// 无此覆写）。[resolveMangaResource] 此前直接返回它的结果，于是
 /// 漫画包里 `Vol1/P001.JPG` 被记成 `vol1/p001.jpg`。
 ///
 /// 本地跑在 Windows 上时 `File.exists` 不区分大小写，所以**只断言 existsSync 抓不到
@@ -49,10 +49,7 @@ void main() {
   ]) {
     test('解析「$entry」保留真实大小写，与磁盘条目逐字节一致', () {
       writeImage(entry);
-      final String? resolved = MangaFushiPage.resolveMangaResource(
-        root.path,
-        entry,
-      );
+      final String? resolved = resolveMangaResource(root.path, entry);
 
       expect(resolved, isNotNull, reason: '文件真实存在，解析不该返回 null');
       expect(
@@ -71,9 +68,9 @@ void main() {
 
   test('URL 入口 resolveImageUrlToFile 同样保留大小写', () {
     writeImage('Vol1/P001.JPG');
-    final String? resolved = MangaFushiPage.resolveImageUrlToFile(
+    final String? resolved = resolveImageUrlToFile(
       root.path,
-      'https://${MangaFushiPage.kMangaHost}/img/Vol1/P001.JPG',
+      'https://$kMangaHost/img/Vol1/P001.JPG',
     );
     expect(resolved, isNotNull);
     expect(onDiskEntries(), contains(relOf(resolved!)));
@@ -82,7 +79,7 @@ void main() {
   test('百分号编码的混合大小写条目在 URL 入口解码后仍保留大小写', () {
     writeImage('Vol 1/P001.JPG');
     // 解码只在 URL 边界做（BUG-2484），裸路径入口不认 percent-encoding。
-    final String? resolved = MangaFushiPage.resolveImageUrlToFile(
+    final String? resolved = resolveImageUrlToFile(
       root.path,
       'https://manga.local/img/Vol%201/P001.JPG',
     );
@@ -93,17 +90,8 @@ void main() {
   group('大小写保留不削弱穿越守卫', () {
     test('../ 逃逸仍被拒绝', () {
       writeImage('Vol1/P001.JPG');
-      expect(
-        MangaFushiPage.resolveMangaResource(root.path, '../escaped.jpg'),
-        isNull,
-      );
-      expect(
-        MangaFushiPage.resolveMangaResource(
-          root.path,
-          'Vol1/../../escaped.jpg',
-        ),
-        isNull,
-      );
+      expect(resolveMangaResource(root.path, '../escaped.jpg'), isNull);
+      expect(resolveMangaResource(root.path, 'Vol1/../../escaped.jpg'), isNull);
     });
 
     test('大小写不同的 ../ 逃逸也被拒绝（校验侧仍走 canonicalize）', () {
@@ -123,7 +111,7 @@ void main() {
         from: root.path,
       );
       expect(
-        MangaFushiPage.resolveMangaResource(root.path, escape),
+        resolveMangaResource(root.path, escape),
         isNull,
         reason: '解析到 root 之外的真实文件必须被拒绝',
       );
@@ -131,10 +119,7 @@ void main() {
 
     test('缺文件返回 null（不因大小写保留而误判存在）', () {
       writeImage('Vol1/P001.JPG');
-      expect(
-        MangaFushiPage.resolveMangaResource(root.path, 'Vol1/missing.JPG'),
-        isNull,
-      );
+      expect(resolveMangaResource(root.path, 'Vol1/missing.JPG'), isNull);
     });
   });
 }

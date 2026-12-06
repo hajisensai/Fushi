@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 横向剧集轨道的一条展示数据。
 ///
@@ -350,17 +351,13 @@ class _EpisodeRailCardState extends State<_EpisodeRailCard> {
     final FushiMotionScheme motion = context.fushiMotion;
     final bool selected = widget.selected;
     final bool lifted = _lifted;
-    final bool glass = isGlassDesign(context);
-    final bool eink = isEinkTheme(context);
     // 当前集：primary 色块边框（3px 外框，内圆角随之收小）+ 轻微放大；悬停 /
     // 焦点再往上抬一档并加深投影。
     const double frame = 3;
     const double radius = FushiM3eShape.card;
     final double scale = (selected ? 1.03 : 1.0) + (lifted ? 0.03 : 0.0);
-    final List<BoxShadow>? shadow = eink || glass
-        ? null
-        : (lifted || selected)
-        ? fushiM3eCardShadow(context, lifted ? 1 : 0)
+    final List<BoxShadow>? shadow = (lifted || selected)
+        ? fushiCardLiftShadow(context, lifted ? 1 : 0)
         : null;
     final String label = '$_displayNumber. ${widget.entry.title}';
     // 已看完的集：画面与集号 / 标题整体降透明度（与详情页集卡、漫画章节已读
@@ -670,14 +667,21 @@ class _EpisodeProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double v = value.clamp(0.0, 1.0);
-    if (isGlassDesign(context) || isEinkTheme(context)) {
-      return FushiLinearProgressIndicator(
-        value: v,
-        minHeight: 3,
-        color: colorScheme.primary,
-        backgroundColor: Colors.white.withValues(alpha: 0.28),
-      );
-    }
+    Widget thin() => FushiLinearProgressIndicator(
+      value: v,
+      minHeight: 3,
+      color: colorScheme.primary,
+      backgroundColor: Colors.white.withValues(alpha: 0.28),
+    );
+    // Apple / 墨水屏：细实线；M3E：波浪。
+    return FushiSkinSwitch(
+      apple: (BuildContext _) => thin(),
+      material: (BuildContext context) =>
+          isEinkTheme(context) ? thin() : _wavy(context, v),
+    );
+  }
+
+  Widget _wavy(BuildContext context, double v) {
     return SizedBox(
       height: 8,
       child: FushiWavyLinearProgress(

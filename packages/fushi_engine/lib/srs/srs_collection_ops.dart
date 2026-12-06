@@ -478,7 +478,9 @@ enum SrsCollectionOp<Req, Res> {
         _decodeResInTree;
     if (inTree == null) return _decodeRes(json);
     if (tree == null) {
-      throw StateError('SrsCollectionOp.$name: decoding needs the deck tree');
+      throw InvariantError(
+        'SrsCollectionOp.$name: decoding needs the deck tree',
+      );
     }
     return inTree(json, tree);
   }
@@ -527,6 +529,7 @@ typedef SrsAnswerRequest = ({
   String card,
   int rating,
   int durationMs,
+  int? questionMs,
   String? deck,
   SrsCustomStudy? custom,
   bool checkBase,
@@ -690,6 +693,8 @@ Map<String, Object?> _answerArgs(SrsAnswerRequest r) => <String, Object?>{
   'card': r.card,
   'rating': r.rating,
   'durationMs': r.durationMs,
+  // 旧主机不认这个键（原样忽略，日志照旧只记总用时）；旧客户端不发 = null（没记）。
+  if (r.questionMs != null) 'questionMs': r.questionMs,
   'deck': r.deck,
   'custom': SrsRemoteWire.customStudy(r.custom),
   if (r.checkBase) 'checkBase': true,
@@ -699,6 +704,7 @@ SrsAnswerRequest _answerReq(_Args a) => (
   card: a.str('card'),
   rating: a.integer('rating'),
   durationMs: a.integer('durationMs'),
+  questionMs: a.optInt('questionMs'),
   deck: a.optStr('deck'),
   custom: SrsRemoteWire.customStudyFrom(a.raw('custom')),
   checkBase: a.flag('checkBase'),
@@ -879,7 +885,7 @@ Object? _asIs(Object? v) => v;
 
 /// 解码要用牌组树的操作没有不带树的解码器（[SrsCollectionOp.decodeResult] 走 `inTree`）。
 Never _treeOnly(Object? _) =>
-    throw StateError('SrsCollectionOp: this result decodes in a deck tree');
+    throw InvariantError('SrsCollectionOp: this result decodes in a deck tree');
 
 bool _boolFrom(Object? json) => json == true;
 
