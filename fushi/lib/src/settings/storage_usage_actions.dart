@@ -15,13 +15,11 @@ import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart'
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult, deleteVideoBooksWithDecision;
+import 'package:fushi/src/media/video/video_cover_meta_loader.dart';
 import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
     show releaseAutoFrameVideoCover;
-import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart'
-    show CoverMetaStore;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
-import 'package:fushi_engine/media/video/video_storage.dart' show VideoStorage;
 import 'package:fushi_engine/sync/deletion_propagation.dart'
     show DeleteDecision, DeleteScope;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
@@ -232,8 +230,7 @@ class StorageUsageActions {
     return <CoverStorageOwner>[
       VideoCoverStorageOwner(
         rows: db.allVideoBookCoverPaths,
-        coverMeta: () async =>
-            CoverMetaStore(await VideoStorage.coversDir()).all(),
+        coverMeta: () => loadVideoCoverMetaByUid('storage_usage_cover_meta'),
         releaseCover: (String bookUid, String coverPath) =>
             releaseAutoFrameVideoCover(
               db,
