@@ -2,6 +2,8 @@
 ///
 /// - **Beat This!**（CPJKU，ISMIR 2024，final0 检查点，MIT，https://github.com/CPJKU/beat_this）——拍点 / 强拍；
 /// - **htdemucs**（Meta Research Demucs v4，MIT，https://github.com/facebookresearch/demucs）——鼓 / 人声分轨。
+///   Meta 的原仓库已归档，原作者在 https://github.com/adefossez/demucs 继续维护；权重仍是 Meta
+///   发布的那份（MIT），署名不变。
 ///
 /// 两个 ONNX 文件与 folia-major 早期版本下载的是同一份（folia 的模型清单按 sha256 钉死，
 /// `htdemucs.onnx` = sha256 099b5be7…）。托管在本仓预发行 `music-analysis-models-v1`
@@ -94,30 +96,30 @@ bool musicAnalysisModelReady(Directory dir, MusicAnalysisModelFile file) {
 }
 
 /// 下载 [files] 到 [dir] 并逐个校验字节数与 SHA-256；不符的文件删掉并抛 [StateError]（下次重下）。
-/// [onProgress] 收下载器的进度事件；[urlCandidates] / [createClient] 只给测试注入本地服务器。
-Future<void> downloadMusicAnalysisModels(
+/// 流里是下载器的进度事件；[urlCandidates] / [createClient] 只给测试注入本地服务器。
+///
+/// 取消订阅 = 取消：上游下载器是 `async*`，取消在下一块数据处生效，它在 `finally`
+/// 里关连接、留 `.part`；订阅的 `cancel()` 等这一步跑完才返回，所以
+/// `ModelAssetManager` 等它返回后放出单飞键时旧写者已经退出（BUG-3693 那类）。
+Stream<ModelDownloadEvent> downloadMusicAnalysisModels(
   Directory dir,
   List<MusicAnalysisModelFile> files, {
-  void Function(ModelDownloadEvent event)? onProgress,
   List<String> Function(DownloadableModelFile file)? urlCandidates,
   HttpClient Function()? createClient,
-}) async {
+}) async* {
   if (!dir.existsSync()) await dir.create(recursive: true);
   final ModelFileDownloader downloader = ModelFileDownloader(
     urlCandidates: urlCandidates ?? musicAnalysisModelUrlCandidates,
     createClient: createClient,
   );
-  await downloader
-      .downloadAll(
-        files: files,
-        targetDir: dir,
-        isReady: (File f) => files.any(
-          (MusicAnalysisModelFile m) =>
-              p.basename(f.path) == m.fileName &&
-              f.lengthSync() == m.expectedBytes,
-        ),
-      )
-      .forEach((ModelDownloadEvent e) => onProgress?.call(e));
+  yield* downloader.downloadAll(
+    files: files,
+    targetDir: dir,
+    isReady: (File f) => files.any(
+      (MusicAnalysisModelFile m) =>
+          p.basename(f.path) == m.fileName && f.lengthSync() == m.expectedBytes,
+    ),
+  );
   for (final MusicAnalysisModelFile file in files) {
     final String path = p.join(dir.path, file.fileName);
     // 原生 SHA-256，1 MiB 一块异步读（UI isolate 上不长时间阻塞）。

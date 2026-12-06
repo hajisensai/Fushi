@@ -43,7 +43,7 @@ void main() {
           trustedProxies: <String>['127.0.0.1'],
         );
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -54,7 +54,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     await host.start();
     api = AdminApi(

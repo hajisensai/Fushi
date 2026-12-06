@@ -4,11 +4,13 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 void main() {
@@ -92,7 +94,9 @@ void main() {
         jobFileId: Value<int?>(fileId),
         provider: 'jimaku',
         language: const Value<String?>('ja'),
-        stagedPath: const Value<String?>(r'D:\staging\episode.ass'),
+        stagedPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(r'D:\staging\episode.ass'),
+        ),
         status: const Value<String>(VideoDownloadJobSubtitleStatus.staged),
         createdAt: 100,
         updatedAt: 100,
@@ -363,6 +367,69 @@ void main() {
     expect(foreignKeyErrors, isEmpty);
   });
 
+  test('recoverPendingRestore still replays device-local tables when the rest '
+      'of the marker is corrupt', () async {
+    final Directory currentDirectory = Directory(
+      p.join(root.path, 'corrupt-marker-current'),
+    );
+    await currentDirectory.create(recursive: true);
+    final FushiDatabase before = FushiDatabase(currentDirectory.path);
+    await seedDownloadGraph(before, withLocalReferences: true);
+    await before.close();
+
+    final String dbPath = p.join(currentDirectory.path, 'fushi.db');
+    final String bakPath = '$dbPath.pre-restore.bak';
+    final String sidecarPath = p.join(
+      currentDirectory.path,
+      'fushi.db.sync-preserve.json',
+    );
+    await File(dbPath).copy(bakPath);
+
+    final Directory replacementDirectory = Directory(
+      p.join(root.path, 'corrupt-marker-replacement'),
+    );
+    await replacementDirectory.create(recursive: true);
+    final FushiDatabase replacement = FushiDatabase(replacementDirectory.path);
+    await replacement.setPref('reader_font_size', '21');
+    await replacement.close();
+    for (final String suffix in <String>['-wal', '-shm']) {
+      final File sideFile = File('$dbPath$suffix');
+      if (sideFile.existsSync()) await sideFile.delete();
+    }
+    await File(dbPath).delete();
+    await File(p.join(replacementDirectory.path, 'fushi.db')).copy(dbPath);
+
+    // 偏好值不是字符串：整份标记读不懂（设置 / 偏好 / 复习库的处置跳过），但
+    // preserveDeviceLocalTables 这个独立布尔仍读得出，设备本地表照样回灌。
+    await File(sidecarPath).writeAsString(
+      jsonEncode(<String, dynamic>{
+        'mode': 'prefs',
+        'prefs': <String, Object?>{'sync_device_id': 7},
+        'preserveDeviceLocalTables': true,
+      }),
+    );
+
+    await BackupRestoreService.recoverPendingRestore(currentDirectory.path);
+    expect(File(sidecarPath).existsSync(), isFalse);
+
+    final FushiDatabase recovered = FushiDatabase(currentDirectory.path);
+    addTearDown(recovered.close);
+    for (final String table in <String>[
+      'video_download_jobs',
+      'video_download_job_files',
+      'video_download_job_subtitles',
+      'video_download_subscriptions',
+      'video_download_subscription_items',
+    ]) {
+      expect(
+        await count(recovered, table),
+        1,
+        reason: '$table must be replayed from the pre-restore snapshot',
+      );
+    }
+    expect(await recovered.getPref('reader_font_size'), '21');
+  });
+
   test(
     'merge import never adopts attached device-local download rows',
     () async {
@@ -383,7 +450,10 @@ void main() {
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await target.customStatement("ATTACH DATABASE '$safePath' AS mergesrc");
-      await BackupMergeEngine(target).merge();
+      await BackupMergeEngine(
+        BackupMergeTarget(target),
+        source: await mergeSourceOf(target),
+      ).merge();
 
       for (final String table in mergeSkippedDeviceLocalTableNames()) {
         if (!table.startsWith('video_download_')) continue;

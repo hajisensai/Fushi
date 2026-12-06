@@ -14,12 +14,14 @@
 // 成本：与视频同走大附件池（budget.js 'video' 池）与按 IP 的日字节额度，保留期同视频（创建 30 天 /
 // 结案 7 天先到者），见 feedback.js putStreamedAttachment / purgeFeedbackVideos。
 
-/** 样本文件槽位。 */
-export const FILE_SLOT_RE = /^f[0-2]$/;
+import { FEEDBACK_SLOTS, FEEDBACK_WIRE, slotRegExp } from '../contract/feedback_wire.js';
+
+/** 样本文件槽位（名字与个数由契约 FEEDBACK_SLOTS.files 派生）。 */
+export const FILE_SLOT_RE = slotRegExp(FEEDBACK_SLOTS.files);
 
 /**
- * 扩展名 → 魔数分组。客户端 FeedbackLimits.fileExtensions
- * （packages/fushi_engine/lib/feedback/feedback_models.dart）必须同一份，测试按字面量核对。
+ * 扩展名 → 魔数分组。键集合必须等于共享白名单 FEEDBACK_WIRE.fileExtensions（contract/feedback_wire.js，
+ * app 侧由它生成），test/wire_contract.test.js 核对。
  */
 export const FILE_EXTENSIONS = Object.freeze({
   // 纯文本：说明 / 字幕 / 歌词 / 词典 JSON / 表格

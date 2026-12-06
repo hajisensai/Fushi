@@ -24,10 +24,11 @@ import 'package:fushi/src/settings/settings_schema_web_browser.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
-    show GamepadButtonIntent, focusedEditableText;
+    show GamepadButtonIntent, focusedEditableText, resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -89,6 +90,7 @@ import 'package:fushi/src/web_browser/web_browser_sites.dart';
 
 import 'package:fushi/src/web_browser/web_browser_suggestions.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 export 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
 
 /// 站点书签（偏好 `web_browser_sites`），入口页与新标签页起始页共用同一份解析。
@@ -408,18 +410,15 @@ class _FushiWebBrowserHomePageState
   }
 
   Widget _buildEnterButton(BuildContext context) {
-    final bool plain = isGlassDesign(context) || isEinkTheme(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
+    final _BrowserHomeStyle style = _BrowserHomeStyle.of(context);
     return FushiPressScale(
       child: FushiIconButton(
         key: const ValueKey<String>('web-browser-enter'),
         icon: FushiIcons.tab,
         tooltip: t.web_browser_enter,
-        backgroundColor: plain ? null : cs.secondaryContainer,
-        enabledColor: plain ? null : cs.onSecondaryContainer,
-        constraints: plain
-            ? null
-            : const BoxConstraints.tightFor(width: 40, height: 40),
+        backgroundColor: style.enterButtonFill,
+        enabledColor: style.onEnterButtonFill,
+        constraints: style.enterButtonConstraints,
         padTouchTarget: true,
         onTap: () => unawaited(_enterBrowser()),
       ),
@@ -469,9 +468,9 @@ class _FushiWebBrowserHomePageState
                             letterSpacing: -0.5,
                           )
                         : theme.textTheme.titleSmall?.copyWith(
-                            color: isGlassDesign(context)
-                                ? appleColorsOf(context).secondaryLabel
-                                : theme.colorScheme.primary,
+                            color: _BrowserHomeStyle.of(
+                              context,
+                            ).sectionTitleColor,
                             fontWeight: FontWeight.w600,
                           ),
                   ),
@@ -548,9 +547,8 @@ class _FushiWebBrowserHomePageState
       masthead: false,
       // 作 hub 子页时页头由宿主画；独立挂载时 MD3 整条页头不画（见类注释），
       // Apple 走默认大标题。
-      header: widget.hostedByHub || !isGlassDesign(context)
-          ? const SizedBox.shrink()
-          : null,
+      header: widget.hostedByHub ? const SizedBox.shrink() : null,
+      materialHeader: const SizedBox.shrink(),
       // Builder：正文必须用脚手架内部的 context 读 MediaQuery——脚手架在那里
       // 把「状态栏 + 页头」写进 padding.top。直接用本页 context 读到的是脚手架
       // 上层的 0，地址栏会被悬浮页头盖住（2026-10-20 用户截图）。
@@ -753,7 +751,7 @@ class _WebBrowserSiteTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
+    final _BrowserHomeStyle style = _BrowserHomeStyle.of(context);
     final String trimmed = site.name.trim();
     final String name = trimmed.isEmpty ? site.url.host : trimmed;
     final String initial = _siteInitial(name);
@@ -778,12 +776,8 @@ class _WebBrowserSiteTile extends StatelessWidget {
           // favicon——入口页不为几个字节去联网。
           CircleAvatar(
             radius: 20,
-            backgroundColor: glass
-                ? appleColorsOf(context).accent.withValues(alpha: 0.16)
-                : theme.colorScheme.secondaryContainer,
-            foregroundColor: glass
-                ? appleColorsOf(context).accent
-                : theme.colorScheme.onSecondaryContainer,
+            backgroundColor: style.avatarFill,
+            foregroundColor: style.onAvatarFill,
             child: Text(
               initial,
               style: theme.textTheme.titleMedium?.copyWith(
@@ -974,8 +968,14 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   /// 订阅所用的观察者（dispose 时退订；那时不再经 ref 读 AppModel）。
   late final RouteObserver<PageRoute<Object?>> _routeObserver =
       _appModel.routeObserver;
-  bool _bookmarked = false;
+
+  /// 前台页是否已收藏：只有地址栏里的星标用它，异步查回来时只重建地址栏。
+  final ValueNotifier<bool> _bookmarked = ValueNotifier<bool>(false);
   Uri? _bookmarkCheckedFor;
+
+  /// 查词弹窗开着（外壳只关心开合：滚动收起判据、返回键）。查词控制器每次弹窗内容
+  /// 变化都会通知，外壳只在开合翻转时重建，弹窗本身由 [SrsCardLookupHost] 自己订阅。
+  bool _lookupOpen = false;
   bool _systemUiHidden = false;
 
   /// 网页全屏期间设的方向集（null = 没动过，见 [_applyFullscreenDisplay]）。
@@ -1036,7 +1036,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       onlineEnabled: () => !(_tabs.activeTab?.incognito ?? false),
     );
     _addressFocus.addListener(_rebuild);
-    _lookup.addListener(_rebuild);
+    _lookup.addListener(_onLookupChanged);
     unawaited(_restore());
   }
 
@@ -1128,7 +1128,10 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     }
     _tabs.dispose();
     _suggestions.dispose();
-    _lookup.dispose();
+    _lookup
+      ..removeListener(_onLookupChanged)
+      ..dispose();
+    _bookmarked.dispose();
     _addressFocus.dispose();
     super.dispose();
   }
@@ -1146,6 +1149,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
 
   void _rebuild() {
     if (mounted) setState(() {});
+  }
+
+  void _onLookupChanged() {
+    final bool open = _lookup.isOpen;
+    if (open == _lookupOpen) return;
+    _lookupOpen = open;
+    _rebuild();
   }
 
   /// 前台标签页换了：改挂监听、重置滚动收起、按新页同步系统栏与书签星标。
@@ -1179,13 +1189,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     final Uri? url = _tabs.activeTab?.url;
     _bookmarkCheckedFor = url;
     if (url == null) {
-      if (_bookmarked && mounted) setState(() => _bookmarked = false);
+      _bookmarked.value = false;
       return;
     }
     unawaited(
       _store.bookmarkForUrl(url).then((WebBrowserBookmark? b) {
         if (!mounted || _tabs.activeTab?.url != url) return;
-        if ((b != null) != _bookmarked) setState(() => _bookmarked = b != null);
+        _bookmarked.value = b != null;
       }, onError: (Object _) {}),
     );
   }
@@ -1524,7 +1534,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   }
 
   WebBrowserBackStep get _backStep => webBrowserBackStep(
-    lookupOpen: _lookup.isOpen,
+    lookupOpen: _lookupOpen,
     canGoBack: _tabs.activeTab?.canGoBack ?? false,
     overlayOpen: _overlayOpen,
     openedByOtherTab: _openedByOtherTab,
@@ -1573,11 +1583,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveKeyboard(
-      event.logicalKey,
-      modifiers: _pressedModifiers(),
-      scope: ShortcutScope.webBrowser,
-      physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+      ShortcutSurface.webBrowser,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: _pressedModifiers(),
+        physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+      ),
     );
     if (action == null) return KeyEventResult.ignored;
     return runShortcut(action)
@@ -1588,17 +1600,23 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   /// 手柄按钮（桌面轮询的 [GamepadButtonIntent]，Android 的 gameButton* 键事件经全局
   /// wrapper 汇合到同一 Intent）→ 注册表 `webBrowser` scope（反馈 wegu0vewts）。
   /// 返回 false 交回祖先 / GamepadService 的兜底（焦点导航、A 确认、B 返回上一级）。
-  /// 查词弹窗开着时一律让给弹窗的手柄兜底（词条导航 / 制卡 / 发音），与 SRS 复习页
-  /// 同义：浏览器动作（换标签、后退…）不该在弹窗盖着网页时从底下触发。
+  ///
+  /// 解析经 [resolveSurfaceGamepadButton] 按分派计划（[ShortcutSurface.webBrowser]）走，
+  /// 查词弹窗覆盖层的位置由计划决定，命中弹窗动作已在弹窗上执行完。页面层命中的
+  /// 浏览器动作在查词弹窗开着时不执行（执行体让路，与 SRS 复习页同义：换标签、后退…
+  /// 不该在弹窗盖着网页时从底下触发），返回 false 交给下一层——弹窗的手柄兜底。
   @visibleForTesting
   bool handleGamepadButton(GamepadButton button) {
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          _appModel.shortcutRegistry,
+          ShortcutSurface.webBrowser,
+          button,
+        );
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
     if (_lookup.isOpen) return false;
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveGamepad(
-      button,
-      scope: ShortcutScope.webBrowser,
-    );
-    if (action == null) return false;
-    return runShortcut(action);
+    return runShortcut(hit.action);
   }
 
   /// WebView 持焦时键盘桥回传的 token → 注册表解析（与 Flutter 持焦同一条路）。
@@ -1606,10 +1624,9 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (!mounted || !isActive(tab)) return;
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
     if (binding == null) return;
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveKeyboard(
-      binding.key,
-      modifiers: binding.modifiers,
-      scope: ShortcutScope.webBrowser,
+    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+      ShortcutSurface.webBrowser,
+      KeyboardShortcutInput.binding(binding),
     );
     if (action != null) runShortcut(action);
   }
@@ -2020,9 +2037,8 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   // ── 构建：chrome ─────────────────────────────────────────────────────
 
   /// 横向标签栏底色（与 [WebBrowserTabStrip] 自身一致；进标题行时整行同色）。
-  Color _tabStripColor(BuildContext context) => isGlassDesign(context)
-      ? appleColorsOf(context).groupedBackground
-      : Theme.of(context).colorScheme.surface;
+  Color _tabStripColor(BuildContext context) =>
+      FushiRoleColors.of(context).pageBackground;
 
   /// 桌面自绘标题栏下，宽屏横向标签栏直接占标题栏那一行（Chrome / Edge 式），
   /// 不再在空着的标题行下面另起一行。网页全屏、工具栏收成迷你条时退回原排法
@@ -2047,21 +2063,25 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     required WebBrowserSuggestionsDirection direction,
   }) {
     final WebBrowserTab? tab = _tabs.activeTab;
-    return WebBrowserAddressBar(
-      key: _addressBar,
-      url: tab?.url,
-      focusNode: _addressFocus,
-      suggestions: _suggestions,
-      onSubmitted: _submitAddress,
-      onOpenSuggestion: _openSuggestion,
-      bookmarked: _bookmarked,
-      onToggleBookmark: tab?.url != null && !(tab?.incognito ?? true)
-          ? () => unawaited(_toggleBookmark())
-          : null,
-      onReload: reloadInside && tab?.url != null ? _reload : null,
-      incognito: tab?.incognito ?? false,
-      insecure: tab?.error?.kind == WebBrowserLoadErrorKind.certificate,
-      direction: direction,
+    return ValueListenableBuilder<bool>(
+      valueListenable: _bookmarked,
+      builder: (BuildContext context, bool bookmarked, Widget? _) =>
+          WebBrowserAddressBar(
+            key: _addressBar,
+            url: tab?.url,
+            focusNode: _addressFocus,
+            suggestions: _suggestions,
+            onSubmitted: _submitAddress,
+            onOpenSuggestion: _openSuggestion,
+            bookmarked: bookmarked,
+            onToggleBookmark: tab?.url != null && !(tab?.incognito ?? true)
+                ? () => unawaited(_toggleBookmark())
+                : null,
+            onReload: reloadInside && tab?.url != null ? _reload : null,
+            incognito: tab?.incognito ?? false,
+            insecure: tab?.error?.kind == WebBrowserLoadErrorKind.certificate,
+            direction: direction,
+          ),
     );
   }
 
@@ -2203,9 +2223,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   Widget _tabCountButton(BuildContext context) {
     final int count = _tabs.length;
     final ThemeData theme = Theme.of(context);
-    final Color fg = isGlassDesign(context)
-        ? appleColorsOf(context).label
-        : theme.colorScheme.onSurface;
+    final Color fg = FushiRoleColors.of(context).label;
     return FushiTooltip(
       message: t.web_browser_tab_count(count: count),
       child: Semantics(
@@ -2313,9 +2331,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         onVerticalDragEnd: (DragEndDetails _) => expand(),
         child: Container(
           height: kWebBrowserMiniBarHeight,
-          color: isGlassDesign(context)
-              ? appleColorsOf(context).groupedBackground
-              : theme.colorScheme.surface,
+          color: FushiRoleColors.of(context).pageBackground,
           alignment: Alignment.center,
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2336,20 +2352,29 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     );
   }
 
+  /// 加载进度线：只有它订阅前台页的 [WebBrowserTab.progressListenable]，进度每变一个
+  /// 百分点只重建这一条线，外壳不跟着重建。
   Widget _progressLine(BuildContext context) {
     final WebBrowserTab? tab = _tabs.activeTab;
     final bool loading = tab?.loading ?? false;
+    Widget line(double value) => FushiLinearProgressIndicator(
+      key: const ValueKey<String>('web-browser-progress'),
+      value: value,
+      minHeight: 2,
+      backgroundColor: Colors.transparent,
+    );
     return SizedBox(
       height: 2,
       child: AnimatedOpacity(
         opacity: loading ? 1 : 0,
         duration: fushiMotionDuration(context, FushiMotion.short),
-        child: FushiLinearProgressIndicator(
-          key: const ValueKey<String>('web-browser-progress'),
-          value: loading ? tab!.progress : 1,
-          minHeight: 2,
-          backgroundColor: Colors.transparent,
-        ),
+        child: tab == null || !loading
+            ? line(1)
+            : ValueListenableBuilder<double>(
+                valueListenable: tab.progressListenable,
+                builder: (BuildContext context, double value, Widget? _) =>
+                    line(value),
+              ),
       ),
     );
   }
@@ -2358,12 +2383,9 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
 
   Widget _buildStartView(BuildContext context, WebBrowserTab tab) {
     final List<WebBrowserSite> sites = _loadWebBrowserSites(_appModel);
-    final ThemeData theme = Theme.of(context);
     return ColoredBox(
       key: ValueKey<String>('web-browser-start-${tab.id}'),
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).groupedBackground
-          : theme.colorScheme.surface,
+      color: FushiRoleColors.of(context).pageBackground,
       child: FushiEntranceScope(
         child: GridView.builder(
           padding: const EdgeInsets.all(16),
@@ -2498,7 +2520,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
             ? Duration.zero
             : fushiMotionDuration(context, FushiMotion.medium);
         final double maxPanelWidth = box.maxWidth * 0.6;
-        final double storedWidth = _appModel.videoSubtitleListWidth;
+        final double storedWidth = _appModel.prefsRepo.videoSubtitleListWidth;
         final double panelWidth = wide
             ? (_sidePanelWidthDrag ??
                       (storedWidth > 0
@@ -2607,13 +2629,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         onHorizontalDragEnd: (DragEndDetails _) {
           final double? dragged = _sidePanelWidthDrag;
           if (dragged != null) {
-            unawaited(_appModel.setVideoSubtitleListWidth(dragged));
+            unawaited(_appModel.prefsRepo.setVideoSubtitleListWidth(dragged));
           }
           setState(() => _sidePanelWidthDrag = null);
         },
         onDoubleTap: () {
           unawaited(
-            _appModel
+            _appModel.prefsRepo
                 .setVideoSubtitleListWidth(0)
                 .then((_) => mounted ? setState(() {}) : null),
           );
@@ -2864,7 +2886,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       webBrowserToolbarCollapsible(layout: layout, size: size) &&
       webBrowserCollapseOnScroll(_prefs) &&
       !_addressFocus.hasFocus &&
-      !_lookup.isOpen;
+      !_lookupOpen;
 
   /// 软键盘避让（本页不经 Scaffold，得自己做 Scaffold 的 resizeToAvoidBottomInset）：
   /// 整个壳底边让到键盘上方——竖屏底栏（地址栏）随键盘上移不被盖住，网页区域跟着
@@ -2937,100 +2959,104 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       style: _tabStyle,
     );
     final WebBrowserTab? tab = _tabs.activeTab;
-    final Color bg = isGlassDesign(context)
-        ? appleColorsOf(context).groupedBackground
-        : Theme.of(context).colorScheme.surface;
+    final Color bg = FushiRoleColors.of(context).pageBackground;
     final Widget body = _avoidKeyboard(
       context,
       _buildShell(context, layout, size),
     );
     final Duration duration = fushiMotionDuration(context, FushiMotion.medium);
-    // 标签栏画进了标题行：让标题栏把那一段命中让给标签栏。标签网格盖满整页时
-    // 收回，空白标题行照旧能拖窗。
-    return FushiTitleBarPassthroughScope(
-      enabled: !_gridOpen && _tabStripInCaption(context, layout, size),
-      child: PopScope(
-        // 系统返回 / 侧滑 / Esc：先关查词弹窗与临时层，再退网页历史，都退到头
-        // 才离开浏览页。
-        canPop: _backStep == WebBrowserBackStep.leavePage,
-        onPopInvokedWithResult: (bool didPop, Object? _) {
-          if (!didPop) _onBackBlocked();
-        },
-        // 快捷键的承接点必须是**能持焦的 scope**：Flutter 侧按键从 primaryFocus 往上
-        // 冒泡，曾经这里是 `canRequestFocus: false` 的裸 Focus，地址栏回车 / Esc 后
-        // `unfocus()` 把焦点交给路由 scope（在本节点之外），此后 Ctrl+F / Ctrl+T 等一律
-        // 收不到。FocusScope 自己 autofocus，页内任何 unfocus 都落回它身上。
-        // WebView 持 OS 焦点期间的按键仍走 DOM 键盘桥（[_ShortcutKeyBridge]）。
-        //
-        // 手柄：GamepadService 从 primaryFocus 往上派发 GamepadButtonIntent，这层
-        // 只认绑到 webBrowser scope 的按钮，其余显式转发给祖先（裸 CallbackAction
-        // 会让上溯停在本层，焦点导航 / B 返回上一级全失灵，见
-        // [GamepadButtonForwardingAction]）。
-        child: Actions(
-          actions: <Type, Action<Intent>>{
-            GamepadButtonIntent: GamepadButtonForwardingAction(
-              ancestorContext: context,
-              handle: handleGamepadButton,
-            ),
+    // 网页全屏（站点全屏键被截成页内伪全屏）：页面已收起自己的 chrome、网页铺满
+    // 整窗，桌面自绘顶栏也要一起收起——系统栏那一步（[_applySystemUi]）在桌面
+    // 是 no-op，不登记的话窗口按钮组常驻在画面右上角（反馈 WtYMwfPjpe）。
+    return FushiTitleBarContentFullscreenScope(
+      enabled: tab?.fullscreen ?? false,
+      // 标签栏画进了标题行：让标题栏把那一段命中让给标签栏。标签网格盖满整页时
+      // 收回，空白标题行照旧能拖窗。
+      child: FushiTitleBarPassthroughScope(
+        enabled: !_gridOpen && _tabStripInCaption(context, layout, size),
+        child: PopScope(
+          // 系统返回 / 侧滑 / Esc：先关查词弹窗与临时层，再退网页历史，都退到头
+          // 才离开浏览页。
+          canPop: _backStep == WebBrowserBackStep.leavePage,
+          onPopInvokedWithResult: (bool didPop, Object? _) {
+            if (!didPop) _onBackBlocked();
           },
-          child: FocusScope(
-            debugLabel: 'web-browser-shortcuts',
-            autofocus: true,
-            skipTraversal: true,
-            onKeyEvent: _onKeyEvent,
-            child: SrsCardLookupHost(
-              controller: _lookup,
-              // 制卡来源：调用时现读前台标签页（无痕页返回 null，卡片不带来源）。
-              cardSource: () {
-                final WebBrowserTab? active = _tabs.activeTab;
-                final WebBrowserCardSource? source = active == null
-                    ? null
-                    : webBrowserCardSourceOf(active);
-                return source == null
-                    ? null
-                    : (title: source.title, url: source.url);
-              },
-              child: Material(
-                color: bg,
-                child: Semantics(
-                  label: tab == null || tab.displayTitle.isEmpty
-                      ? t.web_browser_title
-                      : tab.displayTitle,
-                  container: true,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      body,
-                      IgnorePointer(
-                        ignoring: !_gridOpen,
-                        child: AnimatedSwitcher(
-                          duration: duration,
-                          switchInCurve: FushiMotion.enter,
-                          switchOutCurve: FushiMotion.exit,
-                          transitionBuilder:
-                              (Widget child, Animation<double> animation) =>
-                                  FadeTransition(
-                                    opacity: fushiUnitClamped(animation),
-                                    child: ScaleTransition(
-                                      scale: Tween<double>(
-                                        begin: 0.96,
-                                        end: 1,
-                                      ).animate(animation),
-                                      child: child,
+          // 快捷键的承接点必须是**能持焦的 scope**：Flutter 侧按键从 primaryFocus 往上
+          // 冒泡，曾经这里是 `canRequestFocus: false` 的裸 Focus，地址栏回车 / Esc 后
+          // `unfocus()` 把焦点交给路由 scope（在本节点之外），此后 Ctrl+F / Ctrl+T 等一律
+          // 收不到。FocusScope 自己 autofocus，页内任何 unfocus 都落回它身上。
+          // WebView 持 OS 焦点期间的按键仍走 DOM 键盘桥（[_ShortcutKeyBridge]）。
+          //
+          // 手柄：GamepadService 从 primaryFocus 往上派发 GamepadButtonIntent，这层
+          // 只认绑到 webBrowser scope 的按钮，其余显式转发给祖先（裸 CallbackAction
+          // 会让上溯停在本层，焦点导航 / B 返回上一级全失灵，见
+          // [GamepadButtonForwardingAction]）。
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              GamepadButtonIntent: GamepadButtonForwardingAction(
+                ancestorContext: context,
+                handle: handleGamepadButton,
+              ),
+            },
+            child: FocusScope(
+              debugLabel: 'web-browser-shortcuts',
+              autofocus: true,
+              skipTraversal: true,
+              onKeyEvent: _onKeyEvent,
+              child: SrsCardLookupHost(
+                controller: _lookup,
+                // 制卡来源：调用时现读前台标签页（无痕页返回 null，卡片不带来源）。
+                cardSource: () {
+                  final WebBrowserTab? active = _tabs.activeTab;
+                  final WebBrowserCardSource? source = active == null
+                      ? null
+                      : webBrowserCardSourceOf(active);
+                  return source == null
+                      ? null
+                      : (title: source.title, url: source.url);
+                },
+                child: Material(
+                  color: bg,
+                  child: Semantics(
+                    label: tab == null || tab.displayTitle.isEmpty
+                        ? t.web_browser_title
+                        : tab.displayTitle,
+                    container: true,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: <Widget>[
+                        body,
+                        IgnorePointer(
+                          ignoring: !_gridOpen,
+                          child: AnimatedSwitcher(
+                            duration: duration,
+                            switchInCurve: FushiMotion.enter,
+                            switchOutCurve: FushiMotion.exit,
+                            transitionBuilder:
+                                (Widget child, Animation<double> animation) =>
+                                    FadeTransition(
+                                      opacity: fushiUnitClamped(animation),
+                                      child: ScaleTransition(
+                                        scale: Tween<double>(
+                                          begin: 0.96,
+                                          end: 1,
+                                        ).animate(animation),
+                                        child: child,
+                                      ),
                                     ),
-                                  ),
-                          child: _gridOpen
-                              ? WebBrowserTabGrid(
-                                  tabs: _tabs.tabs,
-                                  callbacks: _tabCallbacks,
-                                  thumbnails: _thumbnails,
-                                  onDone: () =>
-                                      setState(() => _gridOpen = false),
-                                )
-                              : const SizedBox.shrink(),
+                            child: _gridOpen
+                                ? WebBrowserTabGrid(
+                                    tabs: _tabs.tabs,
+                                    callbacks: _tabCallbacks,
+                                    thumbnails: _thumbnails,
+                                    onDone: () =>
+                                        setState(() => _gridOpen = false),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -3040,4 +3066,60 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
       ),
     );
   }
+}
+
+/// 浏览器入口页的样式契约。
+///
+/// - 「进入浏览器」尾部钮：MD3 是 40 的 secondaryContainer tonal 圆钮（与词典页
+///   搜索栏尾部钮同形）；Apple / 墨水屏不铺底。
+/// - 分节标题色：MD3 primary；Apple secondaryLabel。
+/// - 站点头像：MD3 secondaryContainer tonal 圆；Apple 强调色 16% 淡底 + 强调色字。
+@immutable
+class _BrowserHomeStyle implements FushiSkinStyle {
+  const _BrowserHomeStyle({
+    required this.enterButtonFill,
+    required this.onEnterButtonFill,
+    required this.enterButtonConstraints,
+    required this.sectionTitleColor,
+    required this.avatarFill,
+    required this.onAvatarFill,
+  });
+
+  factory _BrowserHomeStyle.of(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_BrowserHomeStyle>(
+      context,
+      material: () {
+        final bool eink = isEinkTheme(context);
+        return _BrowserHomeStyle(
+          enterButtonFill: eink ? null : cs.secondaryContainer,
+          onEnterButtonFill: eink ? null : cs.onSecondaryContainer,
+          enterButtonConstraints: eink
+              ? null
+              : const BoxConstraints.tightFor(width: 40, height: 40),
+          sectionTitleColor: cs.primary,
+          avatarFill: cs.secondaryContainer,
+          onAvatarFill: cs.onSecondaryContainer,
+        );
+      },
+      apple: () {
+        final FushiAppleColors apple = appleColorsOf(context);
+        return _BrowserHomeStyle(
+          enterButtonFill: null,
+          onEnterButtonFill: null,
+          enterButtonConstraints: null,
+          sectionTitleColor: apple.secondaryLabel,
+          avatarFill: apple.accent.withValues(alpha: 0.16),
+          onAvatarFill: apple.accent,
+        );
+      },
+    );
+  }
+
+  final Color? enterButtonFill;
+  final Color? onEnterButtonFill;
+  final BoxConstraints? enterButtonConstraints;
+  final Color sectionTitleColor;
+  final Color avatarFill;
+  final Color onAvatarFill;
 }

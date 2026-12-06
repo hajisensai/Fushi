@@ -1,3 +1,13 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_torrent/lib/**
+
 /// 守卫（BUG-1498）：**出站 HTTP 客户端的统一装配纪律**。
 ///
 /// ## 为什么要守
@@ -71,10 +81,8 @@ const Map<String, String> kOutboundAssemblyPoints = <String, String>{
       '云同步共享 client 的装配点（BUG-1348）：60s 连接超时 + applyAppProxy',
   'packages/fushi_engine/lib/sync/tls/fushi_pinning_http.dart':
       '互联对端的证书指纹钉扎 client 装配点（自签证书，目标恒为局域网 peer）',
-  'fushi/lib/src/utils/misc/update_checker_net.dart':
-      '更新检查：自建 HttpClient 后立刻 applyAppProxy（每候选镜像单独建，需现场异步解析）',
   'fushi/lib/src/utils/misc/update_checker_release.dart':
-      '更新包下载：同上，逐镜像建 client + applyAppProxy',
+      '更新检查 / 发布列表 / 调试脉搏：自建 HttpClient 后立刻 applyAppProxy（逐镜像建 client，需现场异步解析）',
   'packages/fushi_anki/lib/src/anki_remote_media_http.dart':
       '制卡远程媒体的包内工厂钩子（BUG-1498）：未接线时回退裸 HttpClient，行为与接线前等价',
   'packages/fushi_anki/lib/src/ankiconnect/ankiconnect_installer.dart':
@@ -121,41 +129,27 @@ const Map<String, String> kBareOutboundRegistry = <String, String>{
       '`fushi_server ctl` 打本机正在运行的 serve 管理 API：通配绑定改写成 127.0.0.1，'
       'TLS 按本地证书指纹钉死；走用户代理会把带 admin_token 的本机请求送进代理。',
   // --- 局域网互联（peer 发现 / 配对 / 直连） ---
-  'fushi/lib/src/sync/interconnect_post_transport.dart':
-      '互联 POST 传输：目标恒为已配对的局域网 peer。',
   'fushi/lib/src/sync/sync_settings_schema/interconnect.part.dart':
       '互联配对请求（顶层 http.post 打 <host>/api/pair）：目标恒为用户正在配对的那台 host'
       '（局域网 / 组网地址），走用户代理会把配对请求送到公网出口、到不了对端。',
-  'fushi/lib/src/sync/interconnect_sync_backend.dart':
-      '互联同步 / 远程库 / 远程视频流：pinned client 之外的回退分支，目标仍是局域网 peer。',
-  'fushi/lib/src/sync/interconnect_download_client.dart':
-      '互联代下载客户端：目标恒为已配对 host（局域网 / P2P 本地转发口），'
-      '经代理等于把内网请求发到公网出口。',
-  'fushi/lib/src/sync/interconnect_subscription_client.dart':
-      '互联内容订阅客户端：目标恒为已配对 host，与代下载客户端同一理由。',
-  'fushi/lib/src/sync/interconnect_assistant_client.dart':
-      '互联 AI 助手会话客户端（手机把一句话交给电脑办）：目标恒为已配对 host，与代下载客户端同一理由。',
   'fushi/lib/src/sync/interconnect_host_channel.dart':
-      '互联共享 host 通道（各互联 client 的传输层：明文 client 与按指纹钉扎的 IOClient）：'
-      '目标恒为已配对 host 的某条地址（含 P2P 本地转发口），与代下载客户端同一理由。',
+      '互联共享 host 通道（各互联 client 的传输层）的按指纹钉扎 IOClient：证书只认配对指纹，'
+      '目标恒为已配对 host 的某条地址，经代理等于把内网请求发到公网出口（明文出口走 '
+      'createAppHttpClient 的代理裁决）。各互联功能 client（代下载 / 订阅 / AI 助手 / 查词 / '
+      '制卡…）不再自建 client，一律经它。',
   'packages/fushi_server/lib/src/commands/sync_commands.dart':
       '`fushi_server sync push|pull` 聚合同步：目标恒为用户给出的已配对互联 host'
-      '（https 走指纹钉扎，http 需显式允许），与 interconnect_sync_backend 同一理由。',
+      '（https 走指纹钉扎，http 需显式允许），与 interconnect_host_channel 同一理由。',
   'packages/fushi_engine/lib/sync/pairing/fushi_ping_client.dart':
       '配对 peer 存活 ping：目标是 mDNS 发现出来的局域网地址。',
   'fushi/lib/src/sync/interconnect_peer_addresses.dart':
       '互联地址学习（/api/host/addresses）：目标恒为已配对 host 的某条地址（LAN / IPv6 / '
-      '组网 / P2P 本地转发口 127.0.0.1），与代下载客户端同一理由；隧道口走代理必然取不到。',
-  'fushi/lib/src/models/app_model.dart':
-      '远端查词 / 远端发音共用的 keep-alive client（TODO-744）：目标恒为已配对的局域网 peer。',
-  'fushi/lib/src/pages/implementations/video_remote_page.dart':
-      '手机遥控页的词典资源 client（样式 / 媒体 / 发音由电脑端提供）：目标恒为已配对 host，'
-      '与 app_model 的远端查词 client 同一理由。',
+      '组网 / P2P 本地转发口 127.0.0.1），与 interconnect_host_channel 同一理由；隧道口走代理必然取不到。',
 };
 
 /// 登记在案的文件总数（装配点 + 豁免）。**这是自校验用的哨兵**：改清单必须同步改这个数，
 /// 光靠「新增未登记即红」挡不住「悄悄多登记一条」。
-const int kRegisteredOutboundFileCount = 31;
+const int kRegisteredOutboundFileCount = 23;
 
 /// 裸出站构造的判据。
 ///

@@ -99,7 +99,7 @@ void main() {
       bookKey: title,
       title: title,
       epubPath: '/manga/$title',
-      extractDir: '/manga/$title',
+      extractDir: rootRegistry.toStored('/manga/$title'),
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,

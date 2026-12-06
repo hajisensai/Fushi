@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke-test a fushi_server image: first-start init as a non-root --user, health
 # check, /api/ping, admin API, bundled tools. Used by server-docker.yml (PR CI)
-# and server-docker-publish.yml (before any push), and by hand:
+# and release-server.yml's docker job (before any push), and by hand:
 #
 #   bash packages/fushi_server/docker/smoke_test.sh <image> [--language en|zh]
 #
@@ -87,7 +87,7 @@ if [[ -n "$language" ]]; then
   login="$(curl -fsSk "https://127.0.0.1:$webui_port/")"
   case "$login" in *"<html lang=\"$html_lang\">"*) ;; *) fail "WebUI login page is not lang=$html_lang" ;; esac
   # The server process must not keep FUSHI_LANGUAGE (WebUI Settings decide later).
-  if docker exec "$name" sh -c 'tr "\0" "\n" < /proc/1/environ' | grep -q '^FUSHI_LANGUAGE='; then
+  if grep -q '^FUSHI_LANGUAGE=' < <(docker exec "$name" sh -c 'tr "\0" "\n" < /proc/1/environ'); then
     fail "FUSHI_LANGUAGE is still set for the server process"
   fi
 fi

@@ -227,7 +227,7 @@ void main() {
     final ProfileSettingsView view = builtViews.single;
     expect(
       () => view.prefs.setPref(_scopedPref, 'mutated'),
-      throwsUnsupportedError,
+      throwsA(isA<InvariantError>()),
     );
     await view.ankiSettingsStore.write('{"selectedDeckName":"Other"}');
     expect((await anki.loadSettings()).selectedDeckName, 'DeckA');

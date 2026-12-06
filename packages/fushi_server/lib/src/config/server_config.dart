@@ -7,6 +7,13 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart'
+    show
+        LibraryHost,
+        SourceKindDeferred,
+        SourceKindHosted,
+        SourceKindNotApplicable,
+        SourceLibraryKind;
 import 'package:fushi_engine/sync/fushi_sync_server.dart' show FushiListenScope;
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart'
     show FushiAddressRangeSet;
@@ -15,23 +22,45 @@ import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/config/server_torrent_session_config.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
-/// 服务端扫描根支持的 kind：`fushi_server.yaml` 的 `libraries[].kind`、admin API 新增
-/// 库根与 WebUI 选择框共用这一份，与 `LibraryScanner.scanAll` 的分派一一对应。
-/// `music` 刻意不在内（所有者 2026-10-28 决定延后），见 `docs/agent/server-parity-gaps.md`。
-const List<String> kServerLibraryRootKinds = <String>[
-  'video',
-  'book',
-  'manga',
-  'audiobook',
+/// 服务端扫描根支持的 kind：取自种类登记（`SourceLibraryKind` 里服务端已接的种类），
+/// `fushi_server.yaml` 的 `libraries[].kind`、admin API 新增库根与 WebUI 选择框共用这一份，
+/// 扫描分派（引擎 `SourceLibraryScanner`）按同一份登记走。延后的种类（音乐）与不适用的
+/// 种类（游戏）的原因也写在登记里。
+final List<String> kServerLibraryRootKinds = <String>[
+  for (final SourceLibraryKind kind in SourceLibraryKind.hostedOn(
+    LibraryHost.server,
+  ))
+    kind.dbValue,
 ];
 
-/// [kind] 不是服务端支持的扫描根种类时的说明（含可选值；`music` 额外指向缺口文档）。
-String unsupportedLibraryKindMessage(String kind) => kind == 'music'
-    ? 'kind "music" is not supported by fushi_server yet (music libraries are deferred; '
-          'see docs/agent/server-parity-gaps.md); supported: ${kServerLibraryRootKinds.join(' / ')}'
-    : 'unsupported kind "$kind"; supported: ${kServerLibraryRootKinds.join(' / ')}';
+/// [kind] 不是服务端支持的扫描根种类时的说明（含可选值；登记里延后 / 不适用的种类带上
+/// 登记写明的原因）。
+String unsupportedLibraryKindMessage(String kind) {
+  final String supported = kServerLibraryRootKinds.join(' / ');
+  return switch (SourceLibraryKind.tryParse(kind)?.on(LibraryHost.server)) {
+    SourceKindDeferred(:final String note) =>
+      'kind "$kind" is not supported by fushi_server yet ($note); '
+          'supported: $supported',
+    SourceKindNotApplicable(:final String reason) =>
+      'kind "$kind" does not apply to fushi_server ($reason); '
+          'supported: $supported',
+    SourceKindHosted() ||
+    null => 'unsupported kind "$kind"; supported: $supported',
+  };
+}
+
+/// 配置 / admin API 里的库根种类串 → 登记里的种类：只认服务端已接的种类
+/// （[kServerLibraryRootKinds]），其余抛 [FormatException]（说明见
+/// [unsupportedLibraryKindMessage]）。`fushi_server.yaml` 加载与 admin 新增库根共用这一处。
+SourceLibraryKind parseServerLibraryRootKind(String raw) {
+  final SourceLibraryKind? kind = SourceLibraryKind.tryParse(raw);
+  if (kind == null || !kind.isHostedOn(LibraryHost.server)) {
+    throw FormatException(unsupportedLibraryKindMessage(raw));
+  }
+  return kind;
+}
 
 /// `bind` 配置值 → 互联监听范围（互联 host 与 AnkiConnect 监听的「是否只听本机」判据
 /// 都从这里出，只此一份）：
@@ -74,7 +103,7 @@ class LibraryRootConfig {
   const LibraryRootConfig({
     required this.id,
     required this.path,
-    this.kind = 'video',
+    this.kind = SourceLibraryKind.video,
     this.enabled = true,
   });
 
@@ -96,11 +125,13 @@ class LibraryRootConfig {
         ),
       );
     }
-    final String kind = raw['kind']?.toString() ?? 'video';
-    if (!kServerLibraryRootKinds.contains(kind)) {
-      throw FormatException(
-        'libraries[$index].kind: ${unsupportedLibraryKindMessage(kind)}',
+    final SourceLibraryKind kind;
+    try {
+      kind = parseServerLibraryRootKind(
+        raw['kind']?.toString() ?? SourceLibraryKind.video.dbValue,
       );
+    } on FormatException catch (e) {
+      throw FormatException('libraries[$index].kind: ${e.message}');
     }
     return LibraryRootConfig(
       id: raw['id']?.toString() ?? 'lib$index',
@@ -113,15 +144,17 @@ class LibraryRootConfig {
   final String id;
   final String path;
 
-  /// [kServerLibraryRootKinds] 之一：`video` | `book`（epub）| `manga`（mokuro 卷 / 单文件卷 /
-  /// 页图目录）| `audiobook`（含音频的目录，可带 EPUB / 字幕）。
-  final String kind;
+  /// 库根种类（登记里服务端已接的种类之一，见 [kServerLibraryRootKinds]）：`video` |
+  /// `book`（epub）| `manga`（mokuro 卷 / 单文件卷 / 页图目录）| `audiobook`（含音频的
+  /// 目录，可带 EPUB / 字幕）。带类型——判断种类走登记，不拿落库串比较；yaml / admin JSON
+  /// 里仍写 [SourceLibraryKind.dbValue]。
+  final SourceLibraryKind kind;
   final bool enabled;
 
   Map<String, Object?> toYamlMap() => <String, Object?>{
     'id': id,
     'path': path,
-    'kind': kind,
+    'kind': kind.dbValue,
     'enabled': enabled,
   };
 }
@@ -199,13 +232,11 @@ class ServerConfig {
   ];
 
   /// `language`：WebUI（以及服务端面向人的输出）用的界面语言。
-  static const String languageEnglish = 'en';
-  static const String languageChinese = 'zh';
-  static const List<String> supportedLanguages = <String>[
-    languageEnglish,
-    languageChinese,
-  ];
-  static const String defaultLanguage = languageEnglish;
+  /// 取值与人读输出语言同一份（`package:fushi_cli/cli_output.dart`）。
+  static const String languageEnglish = kOutputLanguageEnglish;
+  static const String languageChinese = kOutputLanguageChinese;
+  static const List<String> supportedLanguages = kOutputLanguages;
+  static const String defaultLanguage = kDefaultOutputLanguage;
 
   /// 已有配置文件里没写 `language` 时用的语言：这些是加这个键之前装的服务端，
   /// 界面一直是中文，升级后保持中文；新装（`init` 写出的配置）才是 [defaultLanguage]。
@@ -223,7 +254,7 @@ class ServerConfig {
     ffprobePath: null,
     adminToken: null,
     uploadQuotaBytes: 50 * 1024 * 1024 * 1024,
-    subtitleLanguage: 'ja',
+    subtitleLanguage: '',
     metadataLocale: defaultMetadataLocale,
     qbittorrentUrl: null,
     qbittorrentUsername: null,
@@ -255,7 +286,11 @@ class ServerConfig {
   final String? adminToken;
   final int uploadQuotaBytes;
 
-  /// 视频 sidecar 字幕匹配语言代码。
+  /// 显式字幕语言代码（下载 / 补字幕的搜索语言、打开视频时自动挑字幕的目标语言）。
+  ///
+  /// 空串 = 自动：跟随每个视频自己的语言（系列字幕语言 > 视频语言 > 刮削原语言 >
+  /// 偏好 `default_content_language`），与 app 字幕工作台默认语言留空时同一条链
+  /// （BUG-5465）。新装默认空串；已有配置文件里写着的值是用户的显式选择，照旧生效。
   final String subtitleLanguage;
 
   /// 刮削资料语言（BCP-47，如 `ja` / `zh-CN`）：TMDB 文字与海报语言、简介语言
@@ -665,7 +700,7 @@ class ServerConfig {
     for (final LibraryRootConfig lib in libraries) {
       b.writeln('  - id: ${_q(lib.id)}');
       b.writeln('    path: ${_q(lib.path)}');
-      b.writeln('    kind: ${_q(lib.kind)}');
+      b.writeln('    kind: ${_q(lib.kind.dbValue)}');
       b.writeln('    enabled: ${lib.enabled}');
     }
     return b.toString();

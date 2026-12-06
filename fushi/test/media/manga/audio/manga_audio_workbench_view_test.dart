@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -44,7 +44,7 @@ Future<List<String>> _pump(
       theme: buildFushiThemeData(
         scheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
         textTheme: Typography.material2021().black,
-        glass: glass ? FushiGlassMaterial.liquid : FushiGlassMaterial.off,
+        glass: glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off,
         glassDesign: glass,
       ),
       home: FushiGlassScope(

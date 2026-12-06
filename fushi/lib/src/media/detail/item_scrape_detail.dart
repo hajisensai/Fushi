@@ -49,7 +49,9 @@ class ItemScrapeDetail {
       final List<ItemImageRow> rows =
           images
               .where(
-                (ItemImageRow r) => r.kind == kind.dbValue && r.path.isNotEmpty,
+                (ItemImageRow r) =>
+                    r.kind == kind.dbValue &&
+                    rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
               )
               .toList()
             ..sort(
@@ -57,7 +59,8 @@ class ItemScrapeDetail {
                   a.position.compareTo(b.position),
             );
       for (final ItemImageRow row in rows) {
-        if (await File(row.path).exists()) return row.path;
+        final String path = rootRegistry.localPathOrEmpty(row.path);
+        if (await File(path).exists()) return path;
       }
       return null;
     }
@@ -127,14 +130,20 @@ class ItemScrapeDetail {
     );
     Future<String?> firstExisting(MediaImageKind kind) async {
       for (final MediaImageRow r in images) {
-        if (r.kind != kind.dbValue || r.path.isEmpty) continue;
-        if (await File(r.path).exists()) return r.path;
+        if (r.kind != kind.dbValue ||
+            rootRegistry.localPathOrEmpty(r.path).isEmpty) {
+          continue;
+        }
+        final String path = rootRegistry.localPathOrEmpty(r.path);
+        if (await File(path).exists()) return path;
       }
       return null;
     }
 
     String? backdrop = await firstExisting(MediaImageKind.backdrop);
-    final String? rowBackdrop = row?.backdropPath;
+    final String? rowBackdrop = rootRegistry.tryResolveNullable(
+      row?.backdropPath,
+    );
     if (backdrop == null &&
         rowBackdrop != null &&
         rowBackdrop.isNotEmpty &&

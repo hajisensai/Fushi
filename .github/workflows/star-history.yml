@@ -8,6 +8,10 @@
 # It never creates releases, tags, or touches any release channel. Commits are
 # pushed with GITHUB_TOKEN, which by GitHub design does NOT trigger downstream
 # workflows (no debug/prerelease build is kicked); [skip ci] is added as well.
+#
+# Scheduled runs use the default branch, `develop` since 2026-11-25 (it used to be
+# `main`); the chart is committed there. develop takes merges all day, so the push
+# rebases and retries instead of failing on a non-fast-forward.
 name: Update Star History
 
 on:
@@ -29,10 +33,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
 
       - name: Generate star history SVG
+        if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: read
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 tool/gen_star_history_svg.py \
@@ -40,6 +51,11 @@ jobs:
             --out docs/assets/star-history.svg
 
       - name: Commit refreshed chart
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: publish
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         shell: bash
         run: |
           # `set -euo pipefail` + 先把 git status 的结果落到变量再判空。
@@ -57,4 +73,15 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add docs/assets/star-history.svg
           git commit -m 'chore(readme): refresh star history chart (TODO-1294) [skip ci]'
-          git push
+          branch="$(git rev-parse --abbrev-ref HEAD)"
+          # checkout 不留 token（persist-credentials: false），只有这一步拿它推送。
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          for attempt in 1 2 3; do
+            if git push "$remote" "HEAD:$branch"; then
+              exit 0
+            fi
+            echo "push rejected (attempt $attempt); rebasing onto origin/$branch"
+            git pull --rebase --autostash "$remote" "$branch"
+          done
+          echo "could not push the refreshed chart after 3 attempts" >&2
+          exit 1

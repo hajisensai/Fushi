@@ -83,14 +83,17 @@ void main() {
         );
         final List<({String name, String design, FushiGlassMaterial tier})>
         configs = <({String name, String design, FushiGlassMaterial tier})>[
-          (name: 'liquid', design: 'glass', tier: FushiGlassMaterial.liquid),
-          (name: 'md3', design: 'material', tier: FushiGlassMaterial.liquid),
+          (name: 'premium', design: 'glass', tier: FushiGlassMaterial.premium),
+          (name: 'md3', design: 'material', tier: FushiGlassMaterial.premium),
         ];
 
         for (int round = 0; round < 1; round++) {
           for (final config in configs) {
-            await appModel.themeNotifier.setGlassMaterial(config.tier);
-            await appModel.themeNotifier.setDesignSystem(config.design);
+            await appModel.themeNotifier.designSystemPreference
+                .setGlassMaterial(config.tier);
+            await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+              config.design,
+            );
             await _settle(tester, 1500);
             // 先切主题再开书：与用户「本来就在该材质下开书」同一顺序。
             await openBookViaProductionPath(tester, bookKey);
@@ -106,7 +109,7 @@ void main() {
             }
             await _settle(tester, 2000);
             final String tag =
-                'r$round/${config.name} resolved=${appModel.glassMaterial.name}';
+                'r$round/${config.name} resolved=${appModel.themeNotifier.designSystemPreference.glassMaterial.name}';
 
             // 阅读器快捷键 T = readerOpenMenu（与用户点齿轮同一 _showAppearanceSheet）。
             // Android 的键码表在 flutter_test 里缺物理键映射，用 windows 键格式模拟。
@@ -241,9 +244,11 @@ void main() {
           }
         }
 
-        await appModel.themeNotifier.setDesignSystem('glass');
-        await appModel.themeNotifier.setGlassMaterial(
-          FushiGlassMaterial.liquid,
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          'glass',
+        );
+        await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+          FushiGlassMaterial.premium,
         );
         await _settle(tester, 1000);
         debugPrint('[sheet-perf] done');

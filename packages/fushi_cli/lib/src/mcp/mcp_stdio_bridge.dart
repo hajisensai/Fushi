@@ -12,9 +12,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../ctl_endpoint.dart';
-import 'mcp_http.dart';
-import 'mcp_server.dart';
+import 'package:fushi_cli/src/cli_output.dart' show ExitCode, kExitOk;
+import 'package:fushi_cli/src/ctl_endpoint.dart';
+import 'package:fushi_cli/src/mcp/mcp_http.dart';
+import 'package:fushi_cli/src/mcp/mcp_server.dart';
 
 /// 配对令牌的环境变量（MCP 客户端配置里的 `env`）。
 const String kMcpTokenEnv = 'FUSHI_MCP_TOKEN';
@@ -57,7 +58,7 @@ class McpStdioBridge {
   ///
   /// 每行独立转发、并发处理：等用户在 app 里确认的工具调用不会挡住 `ping` 等其它
   /// 消息。客户端要等 `initialize` 应答后才发后续消息，会话 id 因此总在之前到手。
-  Future<int> run(Stream<List<int>> input) async {
+  Future<ExitCode> run(Stream<List<int>> input) async {
     await for (final String line
         in input.transform(utf8.decoder).transform(const LineSplitter())) {
       if (line.trim().isEmpty) continue;
@@ -67,7 +68,7 @@ class McpStdioBridge {
     }
     await Future.wait(_inFlight.toList());
     if (_ownsHttp) _http.close(force: true);
-    return 0;
+    return kExitOk;
   }
 
   Future<void> _forward(String line) async {

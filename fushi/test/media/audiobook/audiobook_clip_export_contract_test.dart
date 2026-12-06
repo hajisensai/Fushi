@@ -4,60 +4,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 
 void main() {
-  group('exported card text follows the actual reader selection', () {
-    test('accepts cue text only when it exactly represents the selection', () {
-      const List<AudiobookClipCueSpan> cues = <AudiobookClipCueSpan>[
-        AudiobookClipCueSpan(text: 'first', startMs: 0, endMs: 1000),
-        AudiobookClipCueSpan(text: 'second', startMs: 1000, endMs: 2000),
-      ];
-      expect(
-        audiobookClipCueTextMatchesSelection(
-          selectedText: 'first\nsecond',
-          cueSpans: cues,
-        ),
-        isTrue,
-      );
-    });
-
-    test('rejects subtitle wording or a wider cue than the selected text', () {
-      const List<AudiobookClipCueSpan> cues = <AudiobookClipCueSpan>[
-        AudiobookClipCueSpan(text: 'subtitle wording', startMs: 0, endMs: 1000),
-      ];
-      expect(
-        audiobookClipCueTextMatchesSelection(
-          selectedText: 'epub wording',
-          cueSpans: cues,
-        ),
-        isFalse,
-      );
-      expect(
-        audiobookClipCueTextMatchesSelection(
-          selectedText: 'sub',
-          cueSpans: cues,
-        ),
-        isFalse,
-      );
-    });
-
-    test('reader plan falls back before rendering differing cue text', () {
+  // 拍板 GQoBc2cIjq（选 b）取代 BUG-968 的「不一致只渲选区」契约：画面恒显示覆盖
+  // 这段音频的完整 cue 文本。纯函数行为见 audiobook_clip_selection_emphasis_test.dart。
+  group('exported card text follows the audio it carries', () {
+    test('reader plan renders cue text and emphasizes the selection', () {
       final String source = File(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
       ).readAsStringSync();
-      // BUG-1320：不可导出时不再裸 `return null`——tooLong 的窗口要透传出去
-      // （否则超长选区回落单句锚，静默产出「全文卡片 + 一句声音」）。锚点只取判据本身，
-      // 不再锚返回值形态。
       final int exportable = source.indexOf('if (!result.isExportable) return');
-      final int equalityGate = source.indexOf(
-        'audiobookClipCueTextMatchesSelection(',
+      final int emphasis = source.indexOf(
+        'audiobookClipSelectionEmphasis(',
         exportable,
       );
       final int renderCueText = source.indexOf(
         'text: plan.cueSpans[i].text',
-        equalityGate,
+        emphasis,
       );
       expect(exportable, greaterThanOrEqualTo(0));
-      expect(equalityGate, greaterThan(exportable));
-      expect(renderCueText, greaterThan(equalityGate));
+      expect(emphasis, greaterThan(exportable));
+      expect(renderCueText, greaterThan(emphasis));
+      expect(
+        source.indexOf('emphasis: i < plan.selectionEmphasis.length', emphasis),
+        greaterThan(renderCueText),
+        reason: '逐句帧必须带上选区强调',
+      );
+      // 动态失败后的静态回退同样显示 cue 文本（音频仍是整段 cue 窗口）。
+      expect(source, contains('audiobookClipCardText(dynamicPlan.cueSpans)'));
+      expect(source, contains('text: cardText,'));
     });
   });
 

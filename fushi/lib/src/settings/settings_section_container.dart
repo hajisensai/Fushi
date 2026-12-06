@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_expansion_state.dart';
 import 'package:fushi/src/settings/settings_search.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
 /// Shared disclosure for schema sections and complex body forms.
@@ -17,6 +16,7 @@ class SettingsSectionContainer extends StatefulWidget {
     this.presentation = SettingsSectionPresentation.alwaysExpanded,
     this.searchTargetIds = const <String>[],
     this.expansionState,
+    this.footer,
   });
 
   final String id;
@@ -26,6 +26,9 @@ class SettingsSectionContainer extends StatefulWidget {
   final SettingsSectionPresentation presentation;
   final List<String> searchTargetIds;
   final SettingsExpansionState? expansionState;
+
+  /// 贴在分组卡下方的说明（见 [AdaptiveSettingsSection.footer]）。
+  final Widget? footer;
 
   @override
   State<SettingsSectionContainer> createState() =>
@@ -114,14 +117,7 @@ class _SettingsSectionContainerState extends State<SettingsSectionContainer> {
     return AdaptiveSettingsSection(
       title: widget.title,
       summary: widget.summary,
-      // 「玻璃」设计系统：不可折叠分组的标题在卡片上方（Apple inset grouped /
-      // macOS 系统设置的分组标题），可折叠分组仍把披露头放在卡片里。
-      titlePlacement:
-          isGlassDesign(context) &&
-              !isCupertinoPlatform(context) &&
-              !collapsible
-          ? SettingsSectionTitlePlacement.outside
-          : SettingsSectionTitlePlacement.inside,
+      titlePlacement: SettingsSectionTitlePlacement.adaptive,
       collapsible: collapsible,
       expanded:
           debugSettingsForceExpandAllSections ||
@@ -132,6 +128,7 @@ class _SettingsSectionContainerState extends State<SettingsSectionContainer> {
                 widget.presentation != SettingsSectionPresentation.collapsed,
           ),
       onExpansionChanged: _toggle,
+      footer: widget.footer,
       children: widget.children,
     );
   }

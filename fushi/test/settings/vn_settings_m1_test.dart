@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,12 +45,16 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith(
+            (Ref ref) => AppModel(testPlatformServices()),
+          ),
+        ],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               settingsContext = SettingsContext(
                 context: context,
-                appModel: AppModel(testPlatformServices()),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -92,7 +97,7 @@ void main() {
           'VN item also needs its own runtime gate',
     );
 
-    await readerSettings.setViewMode('vn');
+    await readerSettings.setViewMode(ReaderViewMode.vn);
     expect(vnSection.isVisible(settingsContext), isTrue);
     expect(
       vnSection.items
@@ -113,7 +118,7 @@ void main() {
       reason: 'VN controls must also be reachable from in-reader settings',
     );
 
-    await readerSettings.setViewMode('continuous');
+    await readerSettings.setViewMode(ReaderViewMode.continuous);
     expect(vnSection.isVisible(settingsContext), isFalse);
   });
 
@@ -121,7 +126,7 @@ void main() {
     WidgetTester tester,
   ) async {
     await pumpContext(tester);
-    await readerSettings.setViewMode('vn');
+    await readerSettings.setViewMode(ReaderViewMode.vn);
 
     await (item('reading_vn.reveal_speed') as SettingsSliderItem).onChanged(
       settingsContext,
@@ -168,7 +173,7 @@ void main() {
     'cross-screen sentences when switching to text leads',
     (WidgetTester tester) async {
       await pumpContext(tester);
-      await readerSettings.setViewMode('vn');
+      await readerSettings.setViewMode(ReaderViewMode.vn);
       int settingsChanges = 0;
       ReaderFushiSource.onSettingsChangedLive = () => settingsChanges++;
       addTearDown(() => ReaderFushiSource.onSettingsChangedLive = null);
@@ -218,7 +223,7 @@ void main() {
       expect(layoutReloads, 1);
       expect(settingsChanges, 2);
 
-      await readerSettings.setViewMode('continuous');
+      await readerSettings.setViewMode(ReaderViewMode.continuous);
       expect(pageEnd.isVisible(settingsContext), isFalse);
     },
   );

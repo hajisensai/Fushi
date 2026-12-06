@@ -3,6 +3,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_video_template_service.dart';
+import 'package:fushi/src/anki/delegating_anki_repository.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
+import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
+import 'package:fushi/src/sync/fushi_remote_mining_client.dart'
+    show RemoteMineSender;
 import 'package:fushi_anki/fushi_anki.dart';
 
 const AnkiNoteTypeDefinition baseline = AnkiNoteTypeDefinition(
@@ -92,6 +97,16 @@ class RenamedConnectRepository extends AnkiConnectRepository with FakeBackend {}
 
 class RenamedDroidRepository extends AnkiRepository with FakeBackend {}
 
+/// 制卡链上转发底座外面的装饰层（待发队列 / 自动重排同形）。
+class _Decorator extends DelegatingAnkiRepository {
+  _Decorator(BaseAnkiRepository inner) : super(inner: inner);
+}
+
+class _Sender implements RemoteMineSender {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Matcher throwsTemplate(AnkiVideoTemplateErrorCode code) => throwsA(
   isA<AnkiVideoTemplateException>().having(
     (AnkiVideoTemplateException error) => error.code,
@@ -119,6 +134,26 @@ void main() {
     expected: (await service.read('Kiku'))!,
     options: AnkiVideoTemplateOptions(field: field),
   );
+  // 模板经互联改在主机上、字段映射却是本机设置：转发链一律不可编辑。转发底座外面恒包着
+  // 装饰层，此前按最外层类型判永远判不出来。
+  test('a chain forwarding to a paired device is not editable', () async {
+    final BaseAnkiRepository chain = _Decorator(
+      RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        local: repo,
+        client: _Sender(),
+      ),
+    );
+    expect(chain.supportsNoteTypeEditing, isTrue);
+    final AnkiVideoTemplateService forwarded = AnkiVideoTemplateService(
+      chain,
+      backupDirectoryResolver: () async => directory,
+    );
+    expect(forwarded.supportsEditing, isFalse);
+    expect(await forwarded.read('Kiku'), isNull);
+    expect(service.supportsEditing, isTrue);
+  });
+
   test('backup failure never writes backend', () async {
     service = AnkiVideoTemplateService(
       repo,

@@ -3,23 +3,6 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
-/// 视频「已看过的片内区间并集」偏好键前缀（BUG-2108：观看时长只计首次覆盖）。值是
-/// `WatchCoverage.toJson()`；按视频稳定身份 bookUid 键控，删该视频统计时连带删。
-const String kVideoWatchCoveragePrefPrefix = 'video_watch_coverage_';
-
-String videoWatchCoveragePrefKey(String bookUid) =>
-    '$kVideoWatchCoveragePrefPrefix$bookUid';
-
-/// 远端 host-playlist（同一 id 多集，TODO-885）按集的覆盖并集键（BUG-2587）：
-/// [episodeIndex] == 0 回退到整书 [videoWatchCoveragePrefKey]（与单视频 / 合集成员
-/// 完全同键），index>0 才带 `#ep<index>` 后缀——与断点键
-/// `videoRemotePositionEpisodePrefKey` 同一约定。各集片内区间从 0 起算，共用一份
-/// 并集会把第 2 集起整段判成「已看过」而一秒不计。
-String videoWatchCoverageEpisodePrefKey(String bookUid, int episodeIndex) =>
-    episodeIndex <= 0
-    ? videoWatchCoveragePrefKey(bookUid)
-    : '${videoWatchCoveragePrefKey(bookUid)}#ep$episodeIndex';
-
 /// 「统计日」重置整点的偏好键（int 0..23，默认 0）。见
 /// [FushiDatabase.statDayResetHour]。
 const String kStatDayResetHourPrefKey = 'stats_day_reset_hour';
@@ -75,7 +58,8 @@ mixin _FushiDbStatistics
         _$FushiDatabase,
         _FushiDbPrefsMedia,
         _FushiDbContentMisc,
-        _FushiDbTagsSync {
+        _FushiDbTagsSync,
+        _FushiDbMediaLinks {
   /// 读 [kStudyProfileNameAliasesPrefKey]：本机 Profile id → 落进它的对端名字。
   /// 坏值当空（只影响碑的别名副本，不影响数据本身）。
   Future<Map<int, Set<String>>> getStudyProfileNameAliases() async {
@@ -163,6 +147,27 @@ mixin _FushiDbStatistics
   ) => (select(
     readingStatistics,
   )..where(($ReadingStatisticsTable t) => t.title.equals(title))).get();
+
+  /// 每个统计书名（行的 `title`）最新的 `lastStatisticModified`，一条分组查询读齐。
+  ///
+  /// 云同步给没有书级进度的书（章节式漫画）做「本书有没有变」的本地戳：它们只交换
+  /// 阅读统计，统计文件名里的时间戳就是同一口径（各行 `lastStatisticModified` 取大）。
+  Future<Map<String, int>> getReadingStatisticsLatestModifiedByTitle() async {
+    final Expression<int> latest = readingStatistics.lastStatisticModified
+        .max();
+    final List<TypedResult> rows =
+        await (selectOnly(readingStatistics)
+              ..addColumns(<Expression<Object>>[
+                readingStatistics.title,
+                latest,
+              ])
+              ..groupBy(<Expression<Object>>[readingStatistics.title]))
+            .get();
+    return <String, int>{
+      for (final TypedResult row in rows)
+        row.read(readingStatistics.title)!: row.read(latest) ?? 0,
+    };
+  }
 
   // ── reading hourly logs ─────────────────────────────────────────
   /// 云聚合同步专用：把旧端（不带 format 的 wire 快照）贡献的、无法归因到任何
@@ -356,11 +361,13 @@ mixin _FushiDbStatistics
     return next.difference(now);
   }
 
+  /// 追加一条活动事件。`date_key` 由 DB 层从 [timestampMs] 经 [statDateKeyOf]
+  /// 派生（统计日，跟随重置整点），与学习段 / 游玩会话同一语义——调用方不传日键，
+  /// 也就没法再按日历日自算一份（BUG-5700）。
   Future<void> addActivityEvent({
     required String eventType,
     required String mediaType,
     required String title,
-    required String dateKey,
     required int timestampMs,
     String? mediaKey,
     int? durationMs,
@@ -370,7 +377,7 @@ mixin _FushiDbStatistics
       eventType: eventType,
       mediaType: mediaType,
       title: title,
-      dateKey: dateKey,
+      dateKey: statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(timestampMs)),
       timestampMs: timestampMs,
       mediaKey: Value(mediaKey),
       durationMs: Value(durationMs),
@@ -402,50 +409,6 @@ mixin _FushiDbStatistics
       query.where((t) => t.dateKey.isBiggerOrEqualValue(fromDateKey));
     }
     return query.get();
-  }
-
-  /// 按 date_key 聚合某类活动（首页热力图/趋势按天消费）：返回每天的字符增量与
-  /// 时长合计，`chars_delta` / `duration_ms` 为 null 记 0。在 SQL 侧先聚合，避免把
-  /// 整表活动行拉进内存再分组。
-  Future<List<(String dateKey, int charsDelta, int durationMs)>>
-  getActivityDailyTotals(String eventType) async {
-    final List<QueryRow> rows = await customSelect(
-      'SELECT date_key, '
-      'COALESCE(SUM(chars_delta), 0) AS chars_total, '
-      'COALESCE(SUM(duration_ms), 0) AS duration_total '
-      'FROM activity_events WHERE event_type = ? GROUP BY date_key',
-      variables: [Variable.withString(eventType)],
-    ).get();
-    return [
-      for (final QueryRow row in rows)
-        (
-          row.read<String>('date_key'),
-          row.read<int>('chars_total'),
-          row.read<int>('duration_total'),
-        ),
-    ];
-  }
-
-  /// 某日某类活动按 title 聚合（首页某天详情消费）：返回每个标题的字符/时长合计，
-  /// 按时长（duration_ms 合计）降序。null 记 0。
-  Future<List<(String title, int charsDelta, int durationMs)>>
-  getActivityTitleTotalsForDay(String eventType, String dateKey) async {
-    final List<QueryRow> rows = await customSelect(
-      'SELECT title, '
-      'COALESCE(SUM(chars_delta), 0) AS chars_total, '
-      'COALESCE(SUM(duration_ms), 0) AS duration_total '
-      'FROM activity_events WHERE event_type = ? AND date_key = ? '
-      'GROUP BY title ORDER BY duration_total DESC',
-      variables: [Variable.withString(eventType), Variable.withString(dateKey)],
-    ).get();
-    return [
-      for (final QueryRow row in rows)
-        (
-          row.read<String>('title'),
-          row.read<int>('chars_total'),
-          row.read<int>('duration_total'),
-        ),
-    ];
   }
 
   // ── 活动事件的删除对称性(P4 B2,2026-08-10 用户拍板) ──────────────
@@ -708,9 +671,15 @@ mixin _FushiDbStatistics
   /// 批量形态（聚合同步首轮要落上万段）：墓碑表与激活 Profile 在事务内各读一次，
   /// upsert 走一次 [batch]，不再逐行跨 isolate 查碑 + 插入。事务内只写段、不写碑，
   /// 所以一次读出的墓碑集合与逐行查询看到的完全相同。
+  ///
+  /// 「更新」按 [storedSyncStampOlderThan] 判、落地戳截到 [capFutureSyncStamp]
+  /// （BUG-3367 毒戳纪律，与聚合同步的并集、备份合并同一口径）：对端的毒戳段压不住
+  /// 本机已有段，本机已存的毒戳段会被下一次正常值盖掉。
   Future<void> upsertStudySegmentsIfNewer(
-    Iterable<StudySegmentsCompanion> rows,
-  ) => transaction(() async {
+    Iterable<StudySegmentsCompanion> rows, {
+    int? nowMs,
+  }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final List<StudySegmentsCompanion> inputs = rows.toList();
     if (inputs.isEmpty) return;
     final int? activeProfileId =
@@ -736,7 +705,11 @@ mixin _FushiDbStatistics
         );
     if (writable.isEmpty) return;
     await batch((Batch b) {
-      for (final StudySegmentsCompanion row in writable) {
+      for (final StudySegmentsCompanion input in writable) {
+        final int incomingAt = input.updatedAt.value;
+        final StudySegmentsCompanion row = input.copyWith(
+          updatedAt: Value(capFutureSyncStamp(incomingAt, nowMs: now)),
+        );
         b.insert(
           studySegments,
           row,
@@ -744,7 +717,7 @@ mixin _FushiDbStatistics
             (old) => row.copyWith(profileId: const Value.absent()),
             target: [studySegments.uid],
             where: (old) =>
-                old.updatedAt.isSmallerThanValue(row.updatedAt.value),
+                storedSyncStampOlderThan(old.updatedAt, incomingAt, nowMs: now),
           ),
         );
       }
@@ -765,20 +738,24 @@ mixin _FushiDbStatistics
     required String mediaKey,
     required int deletedAt,
     int? profileId,
+    int? nowMs,
   }) => transaction(() async {
     final int scope = profileId ?? await resolveActiveProfileId();
-    await upsertStudySegmentTombstone(
+    // 按碑实际存着的删除戳压段：对端的毒戳碑没压过已存碑时不多删，落地时也已截过，
+    // 不会把删除之后才开始的段一并删掉。
+    final int landed = await upsertStudySegmentTombstone(
       mediaKind: mediaKind,
       mediaKey: mediaKey,
       deletedAt: deletedAt,
       profileId: scope,
+      nowMs: nowMs,
     );
     await (delete(studySegments)..where(
           (t) =>
               t.profileId.equals(scope) &
               t.mediaKind.equals(mediaKind) &
               t.mediaKey.equals(mediaKey) &
-              t.startAt.isSmallerThanValue(deletedAt),
+              t.startAt.isSmallerThanValue(landed),
         ))
         .go();
   });
@@ -788,27 +765,6 @@ mixin _FushiDbStatistics
 
   Future<List<StudySegmentTombstoneRow>> getStudySegmentTombstones() =>
       select(studySegmentTombstones).get();
-
-  /// 某媒体种类每个 media_key 的最后一段 end_at（书架 / 视频页「最近阅读 / 观看」
-  /// 时刻；legacy 行的 lastModified 由调用方另并）。被用户删成零值的段
-  /// （[zeroStudySegmentsOnDays]）不算「最近看过」。
-  /// v105：只看当前激活 Profile 的段（B Profile 没看过的，在 B 的书架上就不算
-  /// 「最近看过」）。
-  Future<Map<String, int>> getLatestStudyEndAtByMedia(String mediaKind) async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT media_key, MAX(end_at) AS last_end FROM study_segments '
-      'WHERE profile_id = ? AND media_kind = ? '
-      'AND (duration_ms > 0 OR chars > 0 OR pages > 0) '
-      'GROUP BY media_key',
-      variables: [Variable.withInt(profileId), Variable.withString(mediaKind)],
-      readsFrom: {studySegments},
-    ).get();
-    return <String, int>{
-      for (final QueryRow row in rows)
-        row.read<String>('media_key'): row.read<int>('last_end'),
-    };
-  }
 
   /// v178：段内查词（`study_segments.lookups`）按（媒体种类, 媒体, 统计日）聚合成与
   /// `lookup_mining_counters` **同形**的行（拍板台 4KOWK3c2mn）。
@@ -967,6 +923,8 @@ mixin _FushiDbStatistics
         await (delete(gameVoiceCasts)..where((t) => t.gameId.equals(id))).go();
         // v155：单个游戏的刮削资料 / 横版背景图（逻辑外键）同事务清。
         await _purgeItemScrapeRows(this, MediaKind.game, <String>[id]);
+        // 游戏 id 删了不再出现：作品图谱里连着它的行同事务清（BUG-5457）。
+        await purgeMediaLinksForEndpoint((kind: MediaLinkKind.game, key: id));
         return (delete(galgames)..where((t) => t.id.equals(id))).go();
       });
 
@@ -1000,9 +958,9 @@ mixin _FushiDbStatistics
       );
 
   /// 只改本地封面路径（null = 回落默认手柄图标）。
-  Future<int> setGalgameCoverPath(String id, String? path) =>
+  Future<int> setGalgameCoverPath(String id, StoredPath? path) =>
       (update(galgames)..where((t) => t.id.equals(id))).write(
-        GalgamesCompanion(coverPath: Value<String?>(path)),
+        GalgamesCompanion(coverPath: Value<StoredPath?>(path)),
       );
 
   /// 只改该游戏的窗口超分档位（'auto' / 'installed_only' / 'off'；空串 = 未设置，
@@ -1055,13 +1013,32 @@ mixin _FushiDbStatistics
     galgameSources,
   )..where((t) => t.gameId.equals(gameId) & t.source.equals(source))).go();
 
-  /// 落一条游玩会话。返回自增 id。v105：`profile_id` 缺席时盖当前激活 Profile。
-  Future<int> insertGalgameSession(GalgameSessionsCompanion entry) async {
-    final GalgameSessionsCompanion row = entry.profileId.present
-        ? entry
-        : entry.copyWith(profileId: Value(await resolveActiveProfileId()));
-    return into(galgameSessions).insert(row);
-  }
+  /// 落一条游玩会话。返回自增 id。v105：[profileId] 缺省时盖当前激活 Profile。
+  ///
+  /// `date_key` 由 DB 层从 [endMs] 经 [statDateKeyOf] 派生（统计日，跟随重置整点），
+  /// 与学习段（含同一次游玩的 hook 字数段）同一语义：调用方不传日键，同一次游玩的
+  /// 时长与字数不会因一边按日历日、一边按统计日而落到相邻两天（BUG-5700）。
+  Future<int> insertGalgameSession({
+    required String gameId,
+    required int startMs,
+    required int endMs,
+    required int durationSeconds,
+    int? profileId,
+  }) async => into(galgameSessions).insert(
+    GalgameSessionsCompanion.insert(
+      gameId: gameId,
+      startMs: startMs,
+      endMs: endMs,
+      durationSeconds: durationSeconds,
+      dateKey: galgameSessionDateKeyOf(endMs),
+      profileId: Value(profileId ?? await resolveActiveProfileId()),
+    ),
+  );
+
+  /// 游玩会话行的 `date_key`：会话结束时刻所属的统计日。落库与编辑会话
+  /// （[updateStudySession]）共用这一个派生，别处不另算。
+  static String galgameSessionDateKeyOf(int endMs) =>
+      statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(endMs));
 
   /// 某游戏的会话流水，按起始时间倒序（详情页时间线，支持分页）。v105：只看
   /// [profileId]（null = 当前激活 Profile）。
@@ -1168,51 +1145,15 @@ mixin _FushiDbStatistics
     };
   }
 
-  /// 全部游戏按天的游玩时长（秒）与会话数。
-  ///
-  /// 游戏统计页与首页汇总只认 [galgameSessions] 事实表；`activity_events` 是时间线，
-  /// 不能反过来充当时长统计投影。返回全部历史日期，读取端按今日/周/月窗口筛选。
-  Future<Map<String, (int totalSeconds, int sessionCount)>>
-  getAllGalgameDailyTotals() async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT date_key, '
-      'COALESCE(SUM(duration_seconds), 0) AS total_seconds, '
-      'COUNT(*) AS session_count '
-      'FROM galgame_sessions WHERE profile_id = ? GROUP BY date_key',
-      variables: [Variable.withInt(profileId)],
-      readsFrom: {galgameSessions},
-    ).get();
-    return <String, (int, int)>{
-      for (final QueryRow row in rows)
-        row.read<String>('date_key'): (
-          row.read<int>('total_seconds'),
-          row.read<int>('session_count'),
-        ),
-    };
-  }
-
-  /// 某天全部游戏的时长合计（秒），供首页「今日游戏时长」。
-  Future<int> getGalgameSecondsForDay(String dateKey) async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT COALESCE(SUM(duration_seconds), 0) AS total_seconds '
-      'FROM galgame_sessions WHERE profile_id = ? AND date_key = ?',
-      variables: [Variable.withInt(profileId), Variable.withString(dateKey)],
-      readsFrom: {galgameSessions},
-    ).get();
-    return rows.isEmpty ? 0 : rows.first.read<int>('total_seconds');
-  }
-
   /// 首页仪表盘的「数据变了」信号：activity_events / reading_statistics /
-  /// video_watch_statistics / video_books 任一表变更即 emit（不带数据，消费方自行
+  /// video_watch_statistics 等表任一变更即 emit（视频库行见下方表集注释）（不带数据，消费方自行
   /// 重查聚合）。首页据此在阅读/观看/导入落库后**自动刷新**热力图 + 时长 + 活动
   /// 时间轴——否则首页在 pushed 阅读器路由下不重建，读完回来仍是旧数据（用户报
   /// 「打开一本书 Activity 还是空的」）。
   ///
   /// 用手动 [StreamController] + [tableUpdates]，**不用** drift keyed `.watch()`：
   /// 后者取消订阅会遗留缓存保留 `Timer.run`，触发 flutter_test `!timersPending`
-  /// 让 flutter_tester 永不退出（BUG-834，见 [watchVideoBookUids] 详注）。
+  /// 让 flutter_tester 永不退出（BUG-834）。
   /// tableUpdates 流取消时不安排该 Timer，widget 测试可正常收敛。
   Stream<void> watchDashboardDataChanges() {
     late final StreamController<void> controller;
@@ -1230,12 +1171,25 @@ mixin _FushiDbStatistics
                   // 活动流全部从它派生。
                   studySegments,
                   galgameSessions,
-                  videoBooks,
+                  // 视频库行不在这里：`video_books` 的表级监听只许书库行读缓存
+                  // （fushi_engine `VideoLibraryProjection`）一家挂，app 的首页信号
+                  // 在 `watchHomeDataChanges` 里把读缓存的展示变化并进来。
+                  // v183 H1：视频进度不再写 video_books，「继续」的视频断点在这里。
+                  videoProgressRecords,
+                  // 合集归属与合集封面（「继续」的合并卡 / 封面）。从前靠各写入方
+                  // 写完合集后手动 `notifyVideoLibraryChanged` 借 video_books 的表级
+                  // 信号带动首页；现在按数据订阅，写入方不用记得通知谁。合集写入
+                  // 都是低频的整理动作。
+                  mediaCollections,
+                  mediaCollectionItems,
                   // 阅读位置是首页「继续」的数据源（MediaItem.position 与最近阅读时刻
                   // 均派生自它）。此前不在表集里：互联/云同步把更远的对端进度写回
                   // reader_positions 后，首页「继续」不刷新、要重启 app 才生效——
                   // 同步回灌与本机关书是同一张表的写入，理应同一条失效通道。
                   readerPositions,
+                  // v183（设计 §3.9）：漫画的书级进度是章状态的投影，`reader_positions`
+                  // 里没有漫画行，漫画的「继续」随这张表失效。
+                  mangaChapterStates,
                   // BUG-2918：读完标记 `completedAt` 的真相源。「继续」区按它剔除读完
                   // 的书（末页位置永远 < duration，不能只看进度），手动标记 / 阅读器
                   // 自动置完成 / 同步回灌都写这张表，必须同一条失效通道。写入都是低频
@@ -1351,12 +1305,6 @@ mixin _FushiDbStatistics
       target: [videoHourlyLogs.dateKey, videoHourlyLogs.hour],
     ),
   );
-
-  /// 仅当当前 completed_at 为 null 时写入（幂等首次完成；重看不覆盖）。
-  Future<void> markVideoCompleted(String bookUid, DateTime completedAt) =>
-      (update(videoBooks)
-            ..where((t) => t.bookUid.equals(bookUid) & t.completedAt.isNull()))
-          .write(VideoBooksCompanion(completedAt: Value(completedAt)));
 
   // ── favorite words ──────────────────────────────────────────────
   /// 收藏一个词条（幂等：(expression, reading, sourceType) 已存在则跳过）。
@@ -1551,7 +1499,8 @@ mixin _FushiDbStatistics
     }
   });
 
-  /// 取某来源（'book' / 'video'）的全部制卡计数行，供统计页按 dateKey 分桶。
+  /// 取某来源（'book' / 'video'）的全部制卡计数行。统计行读取：生产代码一律经事实面
+  /// （`fushi_stat_fact_reads_via_service`），这里只剩库测试按来源断言用。
   Future<List<MiningStatisticRow>> getMiningStatisticsBySource(
     String sourceType,
   ) => (select(
@@ -1833,8 +1782,8 @@ mixin _FushiDbStatistics
     );
   });
 
-  /// 取某来源（'book' / 'video'）的全部查词/制卡计数行，供统计页汇总 + per-book
-  /// tile 按 title 聚合。
+  /// 取某来源（'book' / 'video'）的全部查词/制卡计数行。统计行读取：生产代码一律经
+  /// 事实面（`fushi_stat_fact_reads_via_service`），这里只剩库测试按来源断言用。
   Future<List<LookupMiningCounterRow>> getLookupMiningCountersBySource(
     String sourceType,
   ) => (select(
@@ -1962,6 +1911,29 @@ mixin _FushiDbStatistics
             ])
             ..limit(limit))
           .get();
+
+  /// 改写一条制卡历史的章内锚点（拍板 hSZjfrcejt：存量小说出处坐标迁移）。只在锚点仍是
+  /// [expectedOffset] / [expectedLength] 时改——读到之后被别的写入动过就不覆盖。返回改到的
+  /// 行数（0 = 行没了或已被改过）。
+  Future<int> updateMinedSentenceCharAnchor(
+    int id, {
+    required int? expectedOffset,
+    required int? expectedLength,
+    required int normCharOffset,
+    required int normCharLength,
+  }) =>
+      (update(minedSentences)..where(
+            (t) =>
+                t.id.equals(id) &
+                t.normCharOffset.equalsNullable(expectedOffset) &
+                t.normCharLength.equalsNullable(expectedLength),
+          ))
+          .write(
+            MinedSentencesCompanion(
+              normCharOffset: Value(normCharOffset),
+              normCharLength: Value(normCharLength),
+            ),
+          );
 
   /// 删除一条制卡历史（按 id）。返回删除的行数。
   Future<int> removeMinedSentence(int id) =>

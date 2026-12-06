@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 /// 守卫：重复条目处置的命名统一（docs/agent/naming.md 命名术语表新增三行）。
 ///
 /// ## 守什么

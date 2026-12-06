@@ -39,7 +39,7 @@ backfillScrapedWorkSubtitles({
 }) async {
   final Set<String> withSubtitle = <String>{
     for (final VideoBookRow book in notice.work.members)
-      if (book.subtitleSource?.trim().isNotEmpty == true) book.bookUid,
+      if (book.subtitleSource != null) book.bookUid,
   };
   final MediaCollectionRow? collection = notice.work.collection;
   final List<SubtitleBackfillTarget> targets = scrapedSubtitleTargets(

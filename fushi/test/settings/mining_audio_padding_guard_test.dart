@@ -162,8 +162,14 @@ void main() {
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
       ).readAsStringSync();
       expect(src, contains('padSentenceRange('));
-      expect(src, contains('headPadMs: appModel.miningAudioHeadPadMs'));
-      expect(src, contains('tailPadMs: appModel.miningAudioTailPadMs'));
+      expect(
+        src,
+        contains('headPadMs: appModel.prefsRepo.miningAudioHeadPadMs'),
+      );
+      expect(
+        src,
+        contains('tailPadMs: appModel.prefsRepo.miningAudioTailPadMs'),
+      );
       expect(
         src,
         contains('controller.cueStreamOwning(cue)'),
@@ -260,8 +266,14 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
       ).readAsStringSync();
-      expect(src, contains('headPadMs: appModel.miningAudioHeadPadMs'));
-      expect(src, contains('tailPadMs: appModel.miningAudioTailPadMs'));
+      expect(
+        src,
+        contains('headPadMs: appModel.prefsRepo.miningAudioHeadPadMs'),
+      );
+      expect(
+        src,
+        contains('tailPadMs: appModel.prefsRepo.miningAudioTailPadMs'),
+      );
     });
 
     test('Anki 设置页：两个滑块行 + 搜索条目，上限与偏好 clamp 共用 kMiningPadMaxMs', () {
@@ -270,10 +282,16 @@ void main() {
       ).readAsStringSync();
       expect(page, contains("id: 'card_creation.anki.mining_audio_head_pad'"));
       expect(page, contains("id: 'card_creation.anki.mining_audio_tail_pad'"));
-      expect(page, contains('value: appModel.miningAudioHeadPadMs'));
-      expect(page, contains('onChanged: appModel.setMiningAudioHeadPadMs'));
-      expect(page, contains('value: appModel.miningAudioTailPadMs'));
-      expect(page, contains('onChanged: appModel.setMiningAudioTailPadMs'));
+      expect(page, contains('value: appModel.prefsRepo.miningAudioHeadPadMs'));
+      expect(
+        page,
+        contains('onChanged: appModel.prefsRepo.setMiningAudioHeadPadMs'),
+      );
+      expect(page, contains('value: appModel.prefsRepo.miningAudioTailPadMs'));
+      expect(
+        page,
+        contains('onChanged: appModel.prefsRepo.setMiningAudioTailPadMs'),
+      );
       expect(page, contains('max: kMiningPadMaxMs.toDouble()'));
 
       final String schema = File(

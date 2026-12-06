@@ -16,7 +16,7 @@ import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dar
 import 'package:fushi/src/media/manga/manga_global_search_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_catalog_view.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart';
@@ -28,7 +28,6 @@ import 'package:fushi/src/pages/implementations/discovery_header.dart';
 import 'package:fushi/src/pages/implementations/media_discovery_page.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -44,6 +43,17 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiFloatingChromeScope;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import 'package:fushi/src/media/import/apple/apple_import_rows.dart'
+    show AppleImportSectionAction;
+import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart';
+import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show fushiAppleUsesMacMetrics;
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsSection;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
+part 'apple/apple_manga_discovery.part.dart';
 
 /// 漫画库「发现」视图：**漫画唯一的发现入口**。
 ///
@@ -74,8 +84,8 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 /// 用户点进去多半是「没有找到可读来源」。现在页面上的每一张卡片都来自真实来源，
 /// 点开即可读。
 ///
-/// 注意 `AppModel.mihonManager` 在不支持的平台上会抛 [UnsupportedError]，所以任何
-/// 读它的路径都必须先过 [MihonRuntimeFactory.isSupported] 这道门。
+/// 注意 `OnlineSourcesHost.mihonManager` 在不支持的平台上会抛 [UnsupportedError]，所以任何
+/// 读它的路径都必须先过 [OnlineSourceKind.manga] 的 [OnlineSourceKind.isAvailable] 这道门。
 ///
 /// 首次切到本视图才发请求（库页壳惰性构建），结果保活在各行 State 里（壳
 /// Offstage 保活），切走切回不重抓；显式刷新走页头按钮。
@@ -161,8 +171,10 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
     super.didChangeDependencies();
     // 监听 manager：来源装载/启停后热门行与来源清单跟着变。
     if (_injected) return;
-    if (!MihonRuntimeFactory.isSupported) return;
-    final MihonManager manager = ref.read(appProvider).mihonManager;
+    if (!OnlineSourceKind.manga.isAvailable) return;
+    final MihonManager manager = ref
+        .read(onlineSourcesHostProvider)
+        .mihonManager;
     if (identical(manager, _mihonManager)) return;
     _mihonManager?.removeListener(_managerChanged);
     _mihonManager = manager..addListener(_managerChanged);
@@ -258,8 +270,7 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
       // 同上 watch 的理由：设置里增删/停用 OPDS 服务器后本节要立刻跟着变，
       // 而本页在库页壳里是 Offstage 保活的。
       opdsServers: ref
-          .watch(appProvider)
-          .prefsRepo
+          .watch(preferencesRepositoryProvider)
           .discoveryOpdsServers
           .where((OpdsServerConfig server) => server.enabled)
           .toList(growable: false),
@@ -281,7 +292,7 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
       )?.actionFor(MediaLibraryViewKind.onlineSources);
 
   /// 页头只在独立 / 库页壳里渲染；不渲染时（embedded、Cupertino）刷新挪进搜索行。
-  bool get _headerVisible => !widget.embedded && !isCupertinoPlatform(context);
+  bool get _headerVisible => !widget.embedded;
 
   Widget _refreshButton() => FushiIconButtonControl(
     key: const ValueKey<String>('manga_discovery_refresh'),
@@ -467,9 +478,13 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
     if (selected != kDiscoveryAllSourcesId) {
       return _buildSelectedSource(catalog, feeds, selected);
     }
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) =>
-          _buildAllSources(catalog, feeds, constraints.maxWidth),
+    // Cupertino：iOS 档来源行 / macOS 档货架流（part 里的 extension），M3E 原样。
+    return FushiSkinSwitch(
+      apple: (BuildContext _) => _buildAppleAllSources(catalog, feeds),
+      material: (BuildContext _) => LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) =>
+            _buildAllSources(catalog, feeds, constraints.maxWidth),
+      ),
     );
   }
 
@@ -762,7 +777,7 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage> {
             key: const ValueKey<String>('manga_discovery_empty'),
             icon: FushiIcons.travelExplore,
             message: t.manga_discovery_empty_title,
-            detail: MihonRuntimeFactory.isSupported
+            detail: OnlineSourceKind.manga.isAvailable
                 ? t.mihon_source_empty
                 : null,
             action: openSources == null
@@ -804,6 +819,26 @@ class _FeedHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget? viewAll = _viewAllButton(feed);
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, viewAll),
+      material: (BuildContext context) => _buildMaterial(context, viewAll),
+    );
+  }
+
+  /// Apple：货架头字阶（标题 + 行尾转圈 /「查看全部 ›」）。
+  Widget _buildApple(BuildContext context, Widget? viewAll) {
+    final double page = appleDiscoveryPageInset(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(page, 24, page, 4),
+      child: AppleDiscoveryShelfHeader(
+        title: t.manga_discovery_source_popular(source: feed.displayName),
+        loading: loading,
+        trailing: viewAll,
+      ),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context, Widget? viewAll) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return FushiSectionTitle(
       t.manga_discovery_source_popular(source: feed.displayName),

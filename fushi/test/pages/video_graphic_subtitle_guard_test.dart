@@ -175,7 +175,7 @@ void main() {
     final String src = readVideoFushiSource();
     expect(
       RegExp(
-        r'_generateSubtitleFromRemoteGraphicTrack\(\s*controller,\s*track,?\s*\)',
+        r'_generateSubtitleFromRemoteGraphicTrack\(\s*sources,\s*controller,\s*track,?\s*\)',
       ).hasMatch(src),
       isTrue,
       reason: '远端字幕轨行下应有整轨 OCR 按钮',
@@ -185,12 +185,20 @@ void main() {
     );
     expect(at, greaterThan(-1));
     final String body = src.substring(at, src.indexOf('\n  }\n', at));
-    // 互联：下载 host 抽好的整轨，绝不读整片流。
+    // 互联：下载 host 抽好的整轨，绝不读整片流（判据与取数在字幕来源端点上）。
+    expect(body.contains('sources.fetchesGraphicTracksFromHost'), isTrue);
+    expect(body.contains('sources.graphicTrackTiming('), isTrue);
+    final String provider = File(
+      'lib/src/media/video/backend/video_subtitle_source_provider.dart',
+    ).readAsStringSync();
     expect(
-      body.contains('client is RemoteVideoGraphicSubtitleTrackFetch'),
+      provider.contains('_client is RemoteVideoGraphicSubtitleTrackFetch'),
       isTrue,
     );
-    expect(body.contains('buildRemoteGraphicSubtitleTimingInput('), isTrue);
+    expect(
+      provider.contains('}) => buildRemoteGraphicSubtitleTimingInput('),
+      isTrue,
+    );
     // 媒体服务器 / URL 流：控制器同一口径（流地址 + 播放会话请求头）。
     expect(
       body.contains('controller.graphicSubtitleTimingInputForTrack('),
@@ -198,7 +206,7 @@ void main() {
     );
     // 互联分支必须先于流地址分支 return。
     expect(
-      body.indexOf('buildRemoteGraphicSubtitleTimingInput('),
+      body.indexOf('sources.graphicTrackTiming('),
       lessThan(body.indexOf('controller.graphicSubtitleTimingInputForTrack(')),
     );
     final int run = src.indexOf(

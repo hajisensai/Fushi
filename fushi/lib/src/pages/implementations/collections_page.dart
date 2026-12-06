@@ -1,7 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -10,13 +11,10 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -53,16 +51,11 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/mining/mined_origin_navigation.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi/src/media/video/media_server/media_server_library.dart'
-    show
-        MediaServerItemLaunch,
-        MediaServerItemLaunchFailure,
-        MediaServerItemLaunchResult,
-        isMediaServerSourceId,
-        resolveMediaServerItemLaunch;
+import 'package:fushi/src/media/favorites/favorite_video_origin.dart';
 import 'package:fushi/src/media/video/remote_client_teardown.dart'
     show closeOwnedRemoteVideoClient;
-import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
+import 'package:fushi/src/sync/remote_library_cache.dart'
+    show remoteLibraryCacheProvider;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadLongPressActions;
@@ -71,6 +64,7 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 enum _CollectionType { sentence, mined, word }
 
@@ -228,7 +222,11 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
   final int episodeCount = playlistEpisodeCount(row.playlistJson);
   if (episodeCount <= 0) {
     // 单视频：直接用 videoPath（与播放器单视频路径一致）。
-    return (filePath: row.videoPath, startMs: startMs, endMs: endMs);
+    return (
+      filePath: rootRegistry.localPathOrEmpty(row.videoPath),
+      startMs: startMs,
+      endMs: endMs,
+    );
   }
 
   // 多集播放列表：按收藏的集索引取那一集的绝对路径。
@@ -236,17 +234,12 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
     0,
     episodeCount - 1,
   );
-  try {
-    final dynamic decoded = jsonDecode(row.playlistJson!);
-    if (decoded is! List) return null;
-    final PlaylistEntry entry = PlaylistEntry.fromJson(
-      decoded[episodeIndex] as Map<String, dynamic>,
-    );
-    if (entry.path.isEmpty) return null;
-    return (filePath: entry.path, startMs: startMs, endMs: endMs);
-  } catch (_) {
-    return null;
-  }
+  // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+  final String? path = rootRegistry.tryResolveElement(
+    row.playlistJson![episodeIndex].path,
+  );
+  if (path == null || path.isEmpty) return null;
+  return (filePath: path, startMs: startMs, endMs: endMs);
 }
 
 /// 用「跳回原文」所需的最小信息重建一条 [MediaItem]。
@@ -300,6 +293,7 @@ class _CollectionItem {
     this.headword,
     this.headwordReading,
     this.originSourceId,
+    this.originLocator,
   });
 
   /// 收藏句表的一行（收藏夹列表与首页「收藏句子」小组件同一映射）。
@@ -319,6 +313,7 @@ class _CollectionItem {
         headword: fav.expression,
         headwordReading: fav.reading,
         originSourceId: fav.originSourceId,
+        originLocator: fav.originLocator,
       );
 
   final _CollectionType type;
@@ -364,6 +359,10 @@ class _CollectionItem {
   /// 收藏时所在远端条目的来源身份（[FavoriteSentence.originSourceId]，收藏句专用；
   /// 制卡历史 / 收藏词没有）。视频跳回原处据此回到那一台媒体服务器（BUG-5402）。
   final String? originSourceId;
+
+  /// 收藏时远端条目的重开规格（[FavoriteSentence.originLocator]，收藏句专用）：在线
+  /// 视频源的一集据此重建播放客户端。
+  final String? originLocator;
 
   bool get isWord => type == _CollectionType.word;
 
@@ -677,41 +676,19 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final cueMap = <String, List<AudioCue>>{};
     final audioFileMap = <String, List<File>>{};
 
-    final audiobookByKey = await abRepo.buildBookKeyMap();
-
+    // 每本书的有声书按单一身份取（v183 I1），cue 与音频文件与会话启动器同一条口径
+    // （[AudiobookRepository.playbackMaterial]）。
     for (final bookKey in allBookKeys) {
-      // SrtBook
-      final srtBook = await srtBookRepo.findByBookKey(bookKey);
-      if (srtBook != null) {
-        final cues = await srtBookRepo.cuesFor(srtBook.uid);
-        if (cues.isNotEmpty) {
-          final audioFiles = await _resolveAudioFiles(
-            audioPaths: srtBook.audioPaths,
-            audioRoot: srtBook.audioRoot,
-          );
-          if (audioFiles.isNotEmpty) {
-            cueMap[bookKey] = cues;
-            audioFileMap[bookKey] = audioFiles;
-            continue;
-          }
-        }
-      }
-
-      // Audiobook (Sasayaki)
-      final ab = audiobookByKey[bookKey];
-      if (ab == null) continue;
-
-      final cues = await abRepo.cuesForBook(ab.bookKey);
-      if (cues.isEmpty) continue;
-
-      final audioFiles = await _resolveAudioFiles(
-        audioPaths: ab.audioPaths,
-        audioRoot: ab.audioRoot,
+      final AudiobookSessionRecord? record = await abRepo.resolveReaderBook(
+        bookKey,
       );
-      if (audioFiles.isEmpty) continue;
-
-      cueMap[bookKey] = cues;
-      audioFileMap[bookKey] = audioFiles;
+      if (record == null) continue;
+      final AudiobookPlaybackMaterial? material = await abRepo.playbackMaterial(
+        record,
+      );
+      if (material == null) continue;
+      cueMap[bookKey] = material.cues;
+      audioFileMap[bookKey] = material.audioFiles;
     }
 
     if (mounted) {
@@ -807,33 +784,6 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     source: item.source,
     rawSnapshot: item.bookTitle,
   );
-
-  Future<List<File>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final files = <File>[];
-      for (final path in audioPaths) {
-        final f = File(path);
-        if (await f.exists()) files.add(f);
-      }
-      return files;
-    }
-    if (audioRoot != null) {
-      final dir = Directory(audioRoot);
-      if (!await dir.exists()) return [];
-      final entries = await dir.list().toList();
-      final files =
-          entries
-              .whereType<File>()
-              .where((f) => AudiobookStorage.isAudioFile(f.path))
-              .toList()
-            ..sort((a, b) => compareAudioFilePath(a.path, b.path));
-      return files;
-    }
-    return [];
-  }
 
   Future<void> _playItemAudio(_CollectionItem item) async {
     final String? bookKey = item.bookKey;
@@ -956,10 +906,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   }) async {
     setState(() => _playingItemKey = itemKey);
     try {
-      final Directory tmpDir = await getTemporaryDirectory();
-      final String outputPath = p.join(
-        tmpDir.path,
-        'collections_audio_segment.aac',
+      final String outputPath = appScratchPath(
+        AppStorageArea.collectionsAudioSegmentTemp,
       );
 
       final String? result = await TtsChannel.instance.extractAudioSegment(
@@ -2150,11 +2098,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                   FushiIcon(
                     icon,
                     size: 20,
-                    // Apple 色板里 tertiary 是系统橙（warning），类型图标在
-                    // Apple 下走单色 secondaryLabel，不给内容行上彩。
-                    color: isGlassDesign(context)
-                        ? appleColorsOf(context).secondaryLabel
-                        : Theme.of(context).colorScheme.tertiary,
+                    color: _CollectionItemRowStyle.of(context).typeIconColor,
                   ),
                   Text(
                     typeLabel,
@@ -2213,14 +2157,10 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                       },
                     ),
                   if (canNavigate)
-                    // Apple 行尾 chevron：小号 tertiaryLabel（iOS disclosure
-                    // indicator 观感）；MD3 维持 24 号 onSurfaceVariant。
                     FushiIcon(
                       FushiIcons.chevronRight,
-                      size: isGlassDesign(context) ? 16 : null,
-                      color: isGlassDesign(context)
-                          ? appleColorsOf(context).tertiaryLabel
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                      size: _CollectionItemRowStyle.of(context).chevronSize,
+                      color: FushiRoleColors.of(context).tertiaryLabel,
                     ),
                 ],
               ),
@@ -2281,38 +2221,10 @@ bool favoriteSentenceOriginReachable(
   visibility,
 );
 
-/// 视频收藏跳不回去时的提示（收藏夹 / 首页「收藏句子」共用）。[hasOrigin] = 收藏
-/// 记着来源身份：此时按 [failure] 分开说「那台服务器没登录 / 条目没了 / 连不上」；
-/// 旧收藏不知道来自哪台，只能笼统提示（来源不在库里，若是媒体服务器串流请登录那台）。
-String videoFavoriteUnavailableMessage(
-  MediaServerItemLaunchFailure? failure, {
-  required bool hasOrigin,
-}) {
-  if (!hasOrigin) {
-    return failure == MediaServerItemLaunchFailure.serverUnreachable
-        ? t.video_favorite_server_unreachable
-        : t.video_favorite_source_unavailable;
-  }
-  return switch (failure) {
-    MediaServerItemLaunchFailure.serverSignedOut =>
-      t.video_favorite_server_signed_out,
-    MediaServerItemLaunchFailure.itemMissing =>
-      t.video_favorite_server_item_missing,
-    MediaServerItemLaunchFailure.serverUnreachable =>
-      t.video_favorite_server_unreachable,
-    null => t.video_favorite_source_unavailable,
-  };
-}
-
-/// 弹 [videoFavoriteUnavailableMessage]。
-void showVideoFavoriteUnavailable(
-  MediaServerItemLaunchFailure? failure, {
-  required bool hasOrigin,
-}) {
-  FushiToast.show(
-    msg: videoFavoriteUnavailableMessage(failure, hasOrigin: hasOrigin),
-    severity: ToastSeverity.error,
-  );
+/// 视频收藏跳不回去时弹出具体原因（收藏夹 / 首页「收藏句子」共用，文案见
+/// [FavoriteVideoOriginFailure.message]，与手机遥控同一份）。
+void showVideoFavoriteUnavailable(FavoriteVideoOriginFailure failure) {
+  FushiToast.show(msg: failure.message, severity: ToastSeverity.error);
 }
 
 /// 收藏句 / 制卡句 / 带锚点收藏词「跳回原文」的唯一实现：收藏夹（列表行与条目菜单）
@@ -2486,16 +2398,16 @@ class FavoriteOriginNavigator {
   Future<void> _openVideoSentence(_CollectionItem item) async {
     final String? bookUid = item.bookKey;
     if (bookUid == null || bookUid.isEmpty) {
-      showVideoFavoriteUnavailable(null, hasOrigin: false);
+      showVideoFavoriteUnavailable(FavoriteVideoOriginFailure.noLink);
       return;
     }
 
     final VideoBookRepository repo = VideoBookRepository(appModel.database);
     final VideoBookRow? row = await repo.getByBookUid(bookUid);
     if (row == null) {
-      // 没有本机库行：从媒体服务器浏览页直接串流（没「加入媒体库」）时收藏的句子，
-      // bookKey 是服务器条目 id，按收藏时记下的来源身份回到那一台服务器（BUG-5402）。
-      await _openMediaServerVideoSentence(repo, bookUid, item);
+      // 没有本机库行：在远端条目上收藏的句子（媒体服务器直接串流 / 互联对端 / 云盘 /
+      // 在线源），bookKey 是该来源内的条目 id，按收藏时记下的来源回去（BUG-5402）。
+      await _openRemoteOriginVideoSentence(repo, bookUid, item);
       return;
     }
 
@@ -2530,46 +2442,44 @@ class FavoriteOriginNavigator {
     );
   }
 
-  /// 媒体服务器串流条目（没入库）的收藏句：按收藏时记下的来源身份
-  /// （[_CollectionItem.originSourceId]）在那一台服务器上取回条目、以远端播放页打开，
-  /// 起播后按收藏的起点 + 原文对到那一句（与手机遥控跳收藏同一条
-  /// `initialRemoteFavorite` 路径）。旧收藏 / 制卡历史没记来源，由解析器挨台问并核对
-  /// 标题。找不回来一律按原因给提示（没登录 / 条目没了 / 连不上），不静默。
-  Future<void> _openMediaServerVideoSentence(
+  /// 远端条目（没入库）的收藏句：按收藏时记下的来源身份
+  /// （[_CollectionItem.originSourceId]）与重开规格（[_CollectionItem.originLocator]）
+  /// 回到那个来源（媒体服务器 / 互联对端 / 云盘 / 在线源，[resolveFavoriteVideoOrigin]）
+  /// 取回条目、以远端播放页打开，起播后按收藏的起点 + 原文对到那一句（与手机遥控跳
+  /// 收藏同一条 `initialRemoteFavorite` 路径）。找不回来一律按原因给提示，不静默。
+  Future<void> _openRemoteOriginVideoSentence(
     VideoBookRepository repo,
     String itemId,
     _CollectionItem item,
   ) async {
-    final String? origin = item.originSourceId;
-    if (origin != null && !isMediaServerSourceId(origin)) {
-      // 来源是互联对端 / 在线源等非媒体服务器：本机没有能按条目 id 找回它的入口。
-      showVideoFavoriteUnavailable(null, hasOrigin: false);
-      return;
-    }
-    final MediaServerItemLaunchResult result;
+    final FavoriteVideoOriginResult result;
     try {
-      result = await resolveMediaServerItemLaunch(
+      result = await resolveFavoriteVideoOrigin(
         itemId: itemId,
-        originSourceId: origin,
+        originSourceId: item.originSourceId,
+        originLocator: item.originLocator,
         expectedTitle: item.bookTitle ?? '',
-        loadConfigs: SyncRepository(appModel.database).getMediaServers,
+        sources: appModel.onlineSourcesHost.favoriteVideoOriginSources(
+          cache: ref.read(remoteLibraryCacheProvider),
+        ),
       );
     } on Object catch (error, stack) {
+      // 读来源配置本身失败（数据库出错）：不知道该去哪儿，按旧收藏的笼统提示。
       ErrorLogService.instance.log(
-        'FavoriteOriginNavigator.openMediaServerVideo',
+        'FavoriteOriginNavigator.openRemoteOriginVideo',
         error,
         stack,
       );
-      showVideoFavoriteUnavailable(null, hasOrigin: origin != null);
+      showVideoFavoriteUnavailable(FavoriteVideoOriginFailure.originUnknown);
       return;
     }
-    final MediaServerItemLaunch? launch = result.launch;
+    final FavoriteVideoOriginLaunch? launch = result.launch;
     if (launch == null) {
-      showVideoFavoriteUnavailable(result.failure, hasOrigin: origin != null);
+      showVideoFavoriteUnavailable(result.failure!);
       return;
     }
     if (!context.mounted) {
-      closeOwnedRemoteVideoClient(launch.client);
+      if (launch.ownsClient) closeOwnedRemoteVideoClient(launch.client);
       return;
     }
     final FavoriteSentence favorite = FavoriteSentence(
@@ -2581,7 +2491,8 @@ class FavoriteOriginNavigator {
       normCharOffset: item.normCharOffset,
       normCharLength: item.normCharLength,
       source: kFavoriteSentenceSourceVideo,
-      originSourceId: origin,
+      originSourceId: item.originSourceId,
+      originLocator: item.originLocator,
     );
     unawaited(
       Navigator.push(
@@ -2592,7 +2503,7 @@ class FavoriteOriginNavigator {
             info: launch.info,
             repo: repo,
             client: launch.client,
-            ownsRemoteClient: true,
+            ownsRemoteClient: launch.ownsClient,
             initialRemoteFavorite: favorite,
             initialSubtitleListVisible: true,
           ),
@@ -3313,4 +3224,31 @@ class _BatchMineSheetState extends State<_BatchMineSheet> {
     if (text == null || text.isEmpty) return null;
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
+}
+
+/// 合集条目行的样式契约。类型图标：MD3 tertiary；Apple 色板里 tertiary 是系统橙
+/// （warning），类型图标走单色 secondaryLabel，不给内容行上彩。行尾 chevron：Apple
+/// 小号 16（iOS disclosure indicator 观感）；MD3 维持默认 24 号。
+@immutable
+class _CollectionItemRowStyle implements FushiSkinStyle {
+  const _CollectionItemRowStyle({
+    required this.typeIconColor,
+    required this.chevronSize,
+  });
+
+  factory _CollectionItemRowStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_CollectionItemRowStyle>(
+        context,
+        material: () => _CollectionItemRowStyle(
+          typeIconColor: Theme.of(context).colorScheme.tertiary,
+          chevronSize: null,
+        ),
+        apple: () => _CollectionItemRowStyle(
+          typeIconColor: appleColorsOf(context).secondaryLabel,
+          chevronSize: 16,
+        ),
+      );
+
+  final Color typeIconColor;
+  final double? chevronSize;
 }

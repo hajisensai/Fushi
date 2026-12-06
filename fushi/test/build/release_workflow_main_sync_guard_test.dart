@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// 守卫：正式版发布后自动把 `main` 同步成 `develop` 的那一步（2026-09-08 用户要求）。
 ///
 /// 不变式：
@@ -11,8 +13,8 @@ import 'package:test/test.dart';
 ///    绝不能动 main；从 main 发的正式版也不跑（main 本身就是正式版代码）。
 /// 3. 排在更新清单发布之后：清单落地 = 资产上传完，那才是「发布成功后」。
 /// 4. 合并方式是 `git merge --no-ff -X theirs`，失败走 `merge --abort` 报错；**绝不 force-push**：
-///    main 上的机器人图表提交让它永远不是 develop 的祖先，纯快进永远失败；而 force 会
-///    抹掉 main 的历史。
+///    main 上的合并提交（与 2026-11-25 前的机器人图表提交）让它永远不是 develop 的祖先，
+///    纯快进永远失败；而 force 会抹掉 main 的历史。
 /// 5. 用 GITHUB_TOKEN 推（不级联触发 main 的 push 构建，不会因此多发一版）。
 void main() {
   final Directory workflowsDir = Directory('../.github/workflows');
@@ -45,10 +47,22 @@ void main() {
   test('只在正式通道跑，且排在更新清单发布之后', () {
     final String yaml = read('release.yml');
     final String body = stepBody(yaml, stepName);
+    // 只认 if 的「选择」部分（CiStep.selection）：`success()` 是规则 3 要求的
+    // 「前面全部成功才推」（tool/test_flow/ci_step_independence.dart）。
+    final RegExpMatch? stepIf = RegExp(
+      r'^\s+if:\s*(.+)$',
+      multiLine: true,
+    ).firstMatch(body);
+    expect(stepIf, isNotNull, reason: '同步步必须带条件');
     expect(
-      body,
-      contains("if: steps.channel.outputs.manifest_channel == 'formal'"),
+      ciConditionConjuncts(stepIf!.group(1)!),
+      contains("steps.channel.outputs.manifest_channel == 'formal'"),
       reason: 'debug / beta / 手动 prerelease 绝不能动 main',
+    );
+    expect(
+      stepIf.group(1),
+      contains('success()'),
+      reason: '推 main 是副作用：前面任何检查红了都不许推',
     );
     final int manifestAt = yaml.indexOf(
       '- name: Publish mirror update manifest (Android assets)',
@@ -67,7 +81,7 @@ void main() {
     expect(
       body,
       contains('git -C "\$WORK" merge --no-ff -X theirs'),
-      reason: 'main 上的机器人图表提交让纯快进永远失败；-X theirs 只让图表 SVG 取 develop 的',
+      reason: 'main 上的合并 / 历史图表提交让纯快进永远失败；-X theirs 只让图表 SVG 取 develop 的',
     );
     expect(body, contains('merge --abort'));
     expect(body, contains('::error title=main sync failed::'));

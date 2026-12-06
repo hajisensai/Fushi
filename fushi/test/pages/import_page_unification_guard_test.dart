@@ -104,16 +104,57 @@ void main() {
     });
 
     test('游戏保留单件入口（无扫描根概念，无文件夹管线）', () {
-      // 导入稿 v2：主方式块「添加游戏」（ImportCollagePage 的方式块）。
+      // 导入稿 v2：主方式块「添加游戏」（ImportPageLayout 的方式块 / 方式行）。
       expect(game, contains('label: t.game_add'));
       expect(game, contains('addGameViaFilePicker'));
     });
 
+    // 提示语按域的登记在来源种类单一登记 `sourceKindUiOf`（E2 SourceKindSpec）：
+    // 共享 importFolder 读当前种类的 `folderImportAsSourceHint`，三个域各在自己的
+    // switch 分支里绑定本域的 key（不许串域、不许漏）。
     test('共享 importFolder 按域出「设为常驻来源」提示语', () {
-      expect(view, contains('Future<void> importFolder()'));
-      expect(view, contains('t.video_import_folder_as_source_hint'));
-      expect(view, contains('t.manga_import_folder_as_source_hint'));
-      expect(view, contains('t.book_import_folder_as_source_hint'));
+      final String importFolder = methodBody(
+        view,
+        'Future<void> importFolder()',
+      );
+      expect(
+        importFolder,
+        contains('_ui.folderImportAsSourceHint'),
+        reason: '提示语要取当前种类登记的那一句',
+      );
+      final String kindUi = _read(
+        'lib/src/media/source_library/source_kind_ui.dart',
+      );
+      // 种类 → UI 登记函数改名或改签名后，anchorIndex 会点名丢失的锚点 fail。
+      final int kindUiStart = anchorIndex(
+        kindUi,
+        'SourceKindUi? sourceKindUiOf(',
+      );
+      const List<String> arms = <String>[
+        'SourceLibraryKind.book =>',
+        'SourceLibraryKind.video =>',
+        'SourceLibraryKind.manga =>',
+        'SourceLibraryKind.music =>',
+        'SourceLibraryKind.game =>',
+        'SourceLibraryKind.audiobook =>',
+      ];
+      for (final (String kind, String key) in <(String, String)>[
+        ('book', 't.book_import_folder_as_source_hint'),
+        ('video', 't.video_import_folder_as_source_hint'),
+        ('manga', 't.manga_import_folder_as_source_hint'),
+      ]) {
+        final String arm = switchCaseBody(
+          kindUi,
+          'SourceLibraryKind.$kind =>',
+          searchFrom: kindUiStart,
+          nextLabels: arms,
+        );
+        expect(
+          arm,
+          contains('folderImportAsSourceHint: () => $key'),
+          reason: '$kind 的「设为常驻来源」提示语要登记成本域的那一句',
+        );
+      }
     });
   });
 
@@ -138,7 +179,7 @@ void main() {
     test('导入页只有导入方式 + 常驻来源，不再挂分段选择器', () {
       for (final String source in <String>[book, manga, video]) {
         expect(source, isNot(contains('ImportPageSegmentBar(')));
-        expect(source, contains('ImportCollagePage('));
+        expect(source, contains('ImportPageLayout('));
         expect(source, contains('MediaSourcesView('));
         expect(source, contains('MediaSourcesPresentation.blocks'));
         expect(source, isNot(contains('QuickImportSection(')));
@@ -150,7 +191,7 @@ void main() {
         expect(
           File(path).existsSync(),
           isFalse,
-          reason: '旧导入页 / 快速导入区已并进 ImportCollagePage（IM1 / IM9），再长出来就是又分叉了',
+          reason: '旧导入页 / 快速导入区已并进 ImportPageLayout（IM1 / IM9），再长出来就是又分叉了',
         );
       }
     });
@@ -191,7 +232,7 @@ void main() {
         contains(r"ValueKey<String>('manga_mihon_extensions_${section.name}')"),
       );
       // 各域是可横滑的 TabBarView 页，经 _BrowseTabKeepAlive 保活（离屏不丢状态）。
-      expect(browse, contains('_BrowseSwipeSections<OnlineSourcesDomain>('));
+      expect(browse, contains('_BrowseSwipeSections<OnlineSourceKind>('));
       // 来源 / 扩展同在「在线源」页签里，按分区各自保活。
       expect(browse, contains(r"'browse-${section.name}-${domain.name}'"));
       expect(browse, contains('bool get wantKeepAlive => true;'));
@@ -234,7 +275,7 @@ void main() {
       );
       expect(
         RegExp(
-          r'_BrowseSwipeSections<(?:OnlineSourcesDomain|_DownloadsResourceDomain|BrowseDownloadsSection)>\(',
+          r'_BrowseSwipeSections<(?:OnlineSourceKind|_DownloadsResourceDomain|BrowseDownloadsSection)>\(',
         ).allMatches(browse),
         hasLength(3),
         reason: '来源 / 扩展共用一处 + 发现 + 下载，共三处二级标签条',

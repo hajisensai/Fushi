@@ -18,7 +18,7 @@ import build  # noqa: E402
 from symdb import Index, changed_files, files_under, live_grep, split_fresh  # noqa: E402
 
 
-def sh(repo: Path, *args: str) -> str:
+def git(repo: Path, *args: str) -> str:
     return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
@@ -26,14 +26,14 @@ class ChangedFilesTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.repo: Path = Path(self.tmp.name)
-        sh(self.repo, 'init', '-q')
-        sh(self.repo, 'config', 'user.email', 't@example.com')
-        sh(self.repo, 'config', 'user.name', 't')
+        git(self.repo, 'init', '-q')
+        git(self.repo, 'config', 'user.email', 't@example.com')
+        git(self.repo, 'config', 'user.name', 't')
         (self.repo / 'a.dart').write_text('class Foo {}\n', encoding='utf-8')
         (self.repo / 'b.dart').write_text('Foo f = Foo();\n', encoding='utf-8')
-        sh(self.repo, 'add', '.')
-        sh(self.repo, 'commit', '-q', '-m', 'base')
-        self.base: str = sh(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, 'add', '.')
+        git(self.repo, 'commit', '-q', '-m', 'base')
+        self.base: str = git(self.repo, 'rev-parse', 'HEAD')
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -43,7 +43,7 @@ class ChangedFilesTest(unittest.TestCase):
 
     def test_committed_uncommitted_and_untracked_changes_all_count(self) -> None:
         (self.repo / 'a.dart').write_text('class Foo { int x = 0; }\n', encoding='utf-8')
-        sh(self.repo, 'commit', '-q', '-am', 'later')
+        git(self.repo, 'commit', '-q', '-am', 'later')
         (self.repo / 'b.dart').write_text('\nFoo f = Foo();\n', encoding='utf-8')
         (self.repo / 'c.dart').write_text('Foo g;\n', encoding='utf-8')
         self.assertEqual(changed_files(self.repo, self.base), {'a.dart', 'b.dart', 'c.dart'})
@@ -68,18 +68,18 @@ class ChineseChangedFilesTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.repo: Path = Path(self.tmp.name)
-        sh(self.repo, 'init', '-q')
-        sh(self.repo, 'config', 'user.email', 't@example.com')
-        sh(self.repo, 'config', 'user.name', 't')
+        git(self.repo, 'init', '-q')
+        git(self.repo, 'config', 'user.email', 't@example.com')
+        git(self.repo, 'config', 'user.name', 't')
         (self.repo / '中文').mkdir()
         (self.repo / '中文' / '甲.dart').write_text('class Jia {}\n', encoding='utf-8')
         (self.repo / '中文' / '乙.dart').write_text('class Yi {}\n', encoding='utf-8')
         (self.repo / '删除.rs').write_text('fn gone() {}\n', encoding='utf-8')
         (self.repo / '暂存.dart').write_text('class Zan {}\n', encoding='utf-8')
         (self.repo / 'a.dart').write_text('class A {}\n', encoding='utf-8')
-        sh(self.repo, 'add', '.')
-        sh(self.repo, 'commit', '-q', '-m', 'base')
-        self.base: str = sh(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, 'add', '.')
+        git(self.repo, 'commit', '-q', '-m', 'base')
+        self.base: str = git(self.repo, 'rev-parse', 'HEAD')
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -88,13 +88,13 @@ class ChineseChangedFilesTest(unittest.TestCase):
         (self.repo / '中文' / '甲.dart').write_text('class Jia { void neuName() {} }\n', encoding='utf-8')
         (self.repo / '删除.rs').unlink()
         (self.repo / '暂存.dart').write_text('class Zan2 {}\n', encoding='utf-8')
-        sh(self.repo, 'add', '暂存.dart')
+        git(self.repo, 'add', '暂存.dart')
         (self.repo / '中文' / '新文件.dart').write_text('class Xin {}\n', encoding='utf-8')
         self.assertEqual(changed_files(self.repo, self.base), {'中文/甲.dart', '删除.rs', '暂存.dart', '中文/新文件.dart'})
 
     def test_cjk_committed_change_drops_index_rows_and_live_grep_finds_new_identifier(self) -> None:
         (self.repo / '中文' / '乙.dart').write_text('class Yi {}\nvoid freshIdent() {}\n', encoding='utf-8')
-        sh(self.repo, 'commit', '-q', '-am', 'later')
+        git(self.repo, 'commit', '-q', '-am', 'later')
         changed = changed_files(self.repo, self.base)
         self.assertEqual(changed, {'中文/乙.dart'})
         fresh, stale = split_fresh(['中文/乙.dart', 'a.dart'], changed)
@@ -146,16 +146,16 @@ class RustFailureTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo: Path = Path(self.tmp.name) / 'repo'
         self.repo.mkdir()
-        sh(self.repo, 'init', '-q')
-        sh(self.repo, 'config', 'user.email', 't@example.com')
-        sh(self.repo, 'config', 'user.name', 't')
+        git(self.repo, 'init', '-q')
+        git(self.repo, 'config', 'user.email', 't@example.com')
+        git(self.repo, 'config', 'user.name', 't')
         crate: Path = self.repo / 'native' / 'fushi_x'
         (crate / 'src').mkdir(parents=True)
         (crate / 'Cargo.toml').write_text('[package]\nname = "fushi_x"\n', encoding='utf-8')
         (crate / 'src' / 'lib.rs').write_text('pub fn only_in_rust() {}\n', encoding='utf-8')
-        sh(self.repo, 'add', '.')
-        sh(self.repo, 'commit', '-q', '-m', 'base')
-        self.head: str = sh(self.repo, 'rev-parse', 'HEAD')
+        git(self.repo, 'add', '.')
+        git(self.repo, 'commit', '-q', '-m', 'base')
+        self.head: str = git(self.repo, 'rev-parse', 'HEAD')
         self.db: Path = Path(self.tmp.name) / 'index.sqlite'
         self.saved: str = build.RUST_ANALYZER
         # 用 python 冒充 rust-analyzer：`python lsif <crate>` 打不开脚本 lsif，退出码 2，等同 lsif 子进程失败
@@ -201,17 +201,17 @@ class CjkRepoRootTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo: Path = Path(td) / '中文仓库'
             repo.mkdir()
-            sh(repo, 'init', '-q')
-            sh(repo, 'config', 'user.email', 't@example.com')
-            sh(repo, 'config', 'user.name', 't')
+            git(repo, 'init', '-q')
+            git(repo, 'config', 'user.email', 't@example.com')
+            git(repo, 'config', 'user.name', 't')
             (repo / 'a.dart').write_text('class Foo {}\n', encoding='utf-8')
-            sh(repo, 'add', '.')
-            sh(repo, 'commit', '-q', '-m', 'base')
+            git(repo, 'add', '.')
+            git(repo, 'commit', '-q', '-m', 'base')
             db: Path = Path(td) / 'index.sqlite'
             env: dict[str, str] = {**os.environ, 'FUSHI_SYMINDEX_DB': str(db)}
             subprocess.run([sys.executable, str(HERE / 'build.py'), '--repo', str(repo), '--skip-dart', '--skip-rust'],
                            env=env, capture_output=True, check=True)
-            self.assertTrue(build.is_current(db, sh(repo, 'rev-parse', 'HEAD')))
+            self.assertTrue(build.is_current(db, git(repo, 'rev-parse', 'HEAD')))
             (repo / 'a.dart').write_text('class Foo {}\nvoid liveOne() {}\n', encoding='utf-8')
             out: str = subprocess.run([sys.executable, str(HERE / 'sym.py'), 'def', 'liveOne'], cwd=repo, env=env,
                                       capture_output=True, text=True, encoding='utf-8', check=True).stdout

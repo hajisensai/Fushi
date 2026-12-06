@@ -1,7 +1,11 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// TODO-1360 / BUG-2051：「已制卡的词旁 ↗『在 Anki 中打开卡片』按钮」可达性链路的
@@ -154,18 +158,10 @@ void main() {
   });
 
   test('BUG-2051 仓库层：↗ 与查重同源，且查询串里不放名字', () {
-    final repo = read(
+    // 方法按语法树取（BUG-5876；不按「下一个 @override」切，邻居改了不影响）。
+    final String body = DartSource.library(
       '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
-    );
-    final int openWordAt = repo.indexOf(
-      'Future<AnkiOpenWordOutcome> openWordInAnki(',
-    );
-    expect(openWordAt, greaterThan(-1));
-    // 方法体 = 到下一个 @override 为止（不用固定窗口：那会随代码长短漂移，
-    // 要么切掉半个方法、要么把邻居的实现算进来，两头都让断言失去判别力）。
-    final int nextOverride = repo.indexOf('\n  @override', openWordAt);
-    expect(nextOverride, greaterThan(openWordAt));
-    final String body = repo.substring(openWordAt, nextOverride);
+    ).declarationCode('openWordInAnki', owner: 'AnkiConnectRepository');
     // 判命中：与查重共用的 dupe 构造器。
     expect(body.contains('ankiDuplicateSearchQuery('), isTrue);
     expect(
@@ -265,10 +261,10 @@ void main() {
       'lib/src/anki/delegating_anki_repository.dart',
       // Issue #1409 / BUG-2698：浏览器扩展车道。扩展弹窗跑在浏览器里、够不着
       // overlay bridge，只能经本机 API（`POST /api/anki/open`）进来；
-      // `_AppModelRemoteLookupService.openWordInAnki` 是那条端点的服务实现，
+      // `_HostRemoteLookupService.openWordInAnki` 是那条端点的服务实现，
       // 与 overlay bridge 同一 `repo.openWordInAnki(expression, reading)` 一行，
       // 不另拼判据。
-      'lib/src/models/app_model.dart',
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
     };
     expect(
       filesWhere('lib', (String code) => code.contains('.openWordInAnki(')),

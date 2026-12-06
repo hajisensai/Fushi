@@ -10,8 +10,6 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isEinkTheme, isGlassDesign;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiAppleSlider;
@@ -25,6 +23,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 控制卡的两种形态。
 enum VideoRemoteControlCardVariant {
@@ -210,10 +209,8 @@ class VideoRemoteControlCard extends StatelessWidget {
               size: ButtonSizeVariant.medium,
               tooltip: _tooltip(item),
               isSelected: _toggleState(item),
-              style: videoRemotePrimaryToggleStyle(
-                context,
-                isToggle: _toggleState(item) != null,
-              ),
+              // 开关键（收藏 / 字幕显隐）关着时也与前后句同一个 tonal 容器成组。
+              toggleKeepsTonalFill: true,
               onPressed: _handler(item),
               icon: FushiIcon(
                 videoRemoteControlIcon(
@@ -236,6 +233,7 @@ class VideoRemoteControlCard extends StatelessWidget {
     final String label = videoRemoteControlLabel(
       item,
       active: videoRemoteControlActive(item, nowPlaying),
+      nowPlaying: nowPlaying,
     );
     if (item == VideoRemoteControlItem.speed) {
       return '$label ${formatVideoRemoteSpeed(nowPlaying.speed)}';
@@ -366,51 +364,6 @@ class VideoRemoteControlCard extends StatelessWidget {
   }
 }
 
-/// 主控制组里开关类按钮（收藏 / 字幕显隐）的 MD3 着色。
-///
-/// M3E tonal 图标按钮的 toggle 未选态退成 surfaceContainer——正好是遥控卡
-/// 自身的底色（[fushiFloatingToolbarPalette] 的 container），于是开关键放进
-/// 主控制行、关着时只剩一个裸图标，和旁边上一句 / 下一句的 tonal 容器不成组
-/// （BUG-3495）。这里让它无论开关都铺与前后句同一个 secondaryContainer：开 /
-/// 关由图标（实心 / 空心）与 M3E 选中形状（圆 → 方圆角）区分，选中语义仍走
-/// `isSelected`。
-///
-/// 非开关按钮、Apple 设计系统（tonal = 中性 bordered 灰底圆钮，未选与前后句
-/// 本就同色）、墨水屏（不套 Expressive 配色）返回 null，沿用组件默认。
-@visibleForTesting
-ButtonStyle? videoRemotePrimaryToggleStyle(
-  BuildContext context, {
-  required bool isToggle,
-}) {
-  if (!isToggle || isGlassDesign(context) || isEinkTheme(context)) return null;
-  final ColorScheme cs = Theme.of(context).colorScheme;
-  Color foreground(Set<WidgetState> states) =>
-      states.contains(WidgetState.disabled)
-      ? cs.onSurface.withValues(alpha: 0.38)
-      : cs.onSecondaryContainer;
-  return ButtonStyle(
-    backgroundColor: WidgetStateProperty.resolveWith<Color?>(
-      (Set<WidgetState> states) => states.contains(WidgetState.disabled)
-          ? cs.onSurface.withValues(alpha: 0.12)
-          : cs.secondaryContainer,
-    ),
-    foregroundColor: WidgetStateProperty.resolveWith<Color?>(foreground),
-    overlayColor: WidgetStateProperty.resolveWith<Color?>((
-      Set<WidgetState> states,
-    ) {
-      final Color fg = foreground(states);
-      if (states.contains(WidgetState.pressed) ||
-          states.contains(WidgetState.focused)) {
-        return fg.withValues(alpha: 0.1);
-      }
-      if (states.contains(WidgetState.hovered)) {
-        return fg.withValues(alpha: 0.08);
-      }
-      return null;
-    }),
-  );
-}
-
 /// 竖屏次组：一排纯图标按钮（每颗 48 命中区，不画分隔线），放不下的按钮收进
 /// 末尾「⋯」（宽度够就全部平铺）。
 class _SecondaryIconRow extends StatelessWidget {
@@ -467,6 +420,7 @@ class _SecondaryIconRow extends StatelessWidget {
                     label: videoRemoteControlLabel(
                       item,
                       active: videoRemoteControlActive(item, nowPlaying),
+                      nowPlaying: nowPlaying,
                     ),
                     selected: videoRemoteControlActive(item, nowPlaying),
                     onPressed: enabled(item) ? () => onControl(item) : null,
@@ -495,7 +449,11 @@ class _IconControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool active = videoRemoteControlActive(item, nowPlaying);
-    String label = videoRemoteControlLabel(item, active: active);
+    String label = videoRemoteControlLabel(
+      item,
+      active: active,
+      nowPlaying: nowPlaying,
+    );
     if (item == VideoRemoteControlItem.speed) {
       label = '$label ${formatVideoRemoteSpeed(nowPlaying.speed)}';
     }
@@ -584,7 +542,7 @@ class _GridTile extends StatelessWidget {
     final bool active = videoRemoteControlActive(item, nowPlaying);
     final String label = item == VideoRemoteControlItem.speed
         ? formatVideoRemoteSpeed(nowPlaying.speed)
-        : videoRemoteControlLabel(item, active: active);
+        : videoRemoteControlLabel(item, active: active, nowPlaying: nowPlaying);
     final String tooltip = item == VideoRemoteControlItem.speed
         ? '${t.playback_speed} $label'
         : label;
@@ -839,18 +797,21 @@ class _VideoRemoteSeekBarState extends State<VideoRemoteSeekBar> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
-      return FushiWavySeekBar(
-        clock: widget.clock,
-        isPlaying: widget.isPlaying,
-        onSeek: widget.onSeek,
-        strokeWidth: widget.strokeWidth,
-        barHeight: widget.barHeight,
-        animateWave: false,
-        debugLabel: 'video-remote-seek',
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (_) => FushiWavySeekBar(
+      clock: widget.clock,
+      isPlaying: widget.isPlaying,
+      onSeek: widget.onSeek,
+      strokeWidth: widget.strokeWidth,
+      barHeight: widget.barHeight,
+      animateWave: false,
+      debugLabel: 'video-remote-seek',
+    ),
+    apple: _buildSlider,
+  );
+
+  /// Apple：系统滑块 + 两端时间。
+  Widget _buildSlider(BuildContext context) {
     final Duration duration = widget.clock.duration;
     final double fraction = _fraction();
     final Duration shown = Duration(

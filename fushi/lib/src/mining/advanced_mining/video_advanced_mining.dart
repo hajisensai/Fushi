@@ -1,6 +1,7 @@
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
     show applyMiningAudioEdgeAdjust;
-import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show MiningRequestOverrides, SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart' show AudioPlaybackRange;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
@@ -18,6 +19,7 @@ typedef VideoMiningRange = ({
   int stillFrameAtMs,
   String sentence,
   String? cueSentence,
+  SubtitleTrackTexts? subtitleTracks,
 });
 
 /// 把本次覆盖项叠到宿主算好的区间上：
@@ -53,6 +55,7 @@ VideoMiningRange applyVideoMiningOverrides(
     stillFrameAtMs: overrides.coverFrameAtMs ?? range.stillFrameAtMs,
     sentence: range.sentence,
     cueSentence: range.cueSentence,
+    subtitleTracks: range.subtitleTracks,
   );
 }
 

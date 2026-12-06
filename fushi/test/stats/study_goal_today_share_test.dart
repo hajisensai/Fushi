@@ -325,7 +325,7 @@ void main() {
       labels: WidgetSnapshotLabels(const <String, String>{}),
       modules: const WidgetModulesInput(),
       media: const <WidgetMediaInput>[],
-      srs: const WidgetSrsInput(),
+      srs: const WidgetSrsInput(provider: WidgetSrsProvider.anki),
       vocab: const <WidgetVocabInput>[],
       immersion: const WidgetImmersionInput(
         charsByDay: <String, int>{'2026-11-17': 10, wed: 5},

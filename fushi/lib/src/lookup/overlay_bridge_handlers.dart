@@ -14,6 +14,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory;
 
+import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
+
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
@@ -21,6 +23,8 @@ import 'package:fushi/src/floating_ball/screen_ocr_card_frame.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
+import 'package:fushi/src/lookup/overlay_queued_mines.dart';
+import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart';
@@ -69,6 +73,9 @@ typedef OverlayMiningHandler =
 /// [sentenceAudio]（拍板 design-cross-app-audio-desktop）：应用外查词那一刻钉住的
 /// 「最近一段其他 app 声音」（跨应用语音缓存开着才有）。默认制卡 / 覆写路径（没有
 /// [miningHandler]）据此截出查词前最后一句语音当句子音频；带委托的表面自己决定。
+///
+/// [preMineSentenceEditor]（反馈 uEnwXmBIR0）：卡上点了「编辑例句后制卡」时宿主用来弹
+/// 编辑框的出口（桌面借主窗弹）。null = 宿主给不出编辑框，照常制卡。
 bool maybeHandleOverlayDeferredBridge({
   required AppModel? model,
   required Object? handler,
@@ -78,6 +85,7 @@ bool maybeHandleOverlayDeferredBridge({
   OverlayMiningHandler? miningHandler,
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  PreMineSentenceEditor? preMineSentenceEditor,
 }) {
   switch (handler) {
     // playWordAudio 桥已删：popup.js 三端统一自己用 HTML5 <audio> 播放解析好的
@@ -115,6 +123,7 @@ bool maybeHandleOverlayDeferredBridge({
           miningHandler,
           isOriginOnScreen,
           sentenceAudio,
+          preMineSentenceEditor,
         ),
       );
       return true;
@@ -185,6 +194,33 @@ bool maybeHandleOverlayDeferredBridge({
         ),
       );
       return true;
+    // review-gal-overlay-mine-fail：「已加入」（后台写卡）的 ✓ 再点一次。native 以前
+    // 不 defer 它、即时回 null，popup.js 读成「还在写入」——写卡早已失败也这么说，永远
+    // 撤不掉。现在照后台写卡台账如实回答（还在写 / 已落地 / 已失败 + 原因），恒回非 null
+    // （与 app 内 queueOverwrite 同契约，BUG-1918）。
+    case 'queueOverwrite':
+      final int? queueOverwriteId = _bridgeIdOf(message);
+      if (queueOverwriteId != null) {
+        unawaited(
+          resolveBridge(
+            queueOverwriteId,
+            queueOverwriteBridgeReply(_firstMapArg(message)).toJson(),
+          ),
+        );
+      }
+      return true;
+    // review-gal-overlay-mine-fail：后台写卡失败、宿主说还能重写的那颗按钮再点 +。
+    // 用台账里同一个一次性入口（与主窗 toast 的「重试」共用）拿原样画面与句音重写，
+    // 回 {accepted}：false = 入口已失效（toast 上已点过 / 被挤出），popup.js 就地说明。
+    case 'retryQueuedMine':
+      final int? retryBridgeId = _bridgeIdOf(message);
+      final bool accepted = retryQueuedMineBridgeReply(message['args']);
+      if (retryBridgeId != null) {
+        unawaited(
+          resolveBridge(retryBridgeId, <String, Object?>{'accepted': accepted}),
+        );
+      }
+      return true;
     case 'updateEntry':
       unawaited(
         _handleUpdateBridge(
@@ -195,6 +231,7 @@ bool maybeHandleOverlayDeferredBridge({
           miningHandler,
           isOriginOnScreen,
           sentenceAudio,
+          preMineSentenceEditor,
         ),
       );
       return true;
@@ -233,12 +270,12 @@ bool maybeHandleOverlayZoomFontStep({
   if (steps == 0) {
     return true;
   }
-  final double current = model.dictionaryFontSize;
+  final double current = model.prefsRepo.dictionaryFontSize;
   final double next = zoomFontSizeAfterSteps(current, steps);
   if (next == current) {
     return true;
   }
-  model.setDictionaryFontSize(next);
+  model.prefsRepo.setDictionaryFontSize(next);
   onFontSizeChanged();
   return true;
 }
@@ -271,6 +308,27 @@ double zoomFontSizeAfterSteps(double current, int steps) {
 String resolveMineSentence(Map<String, String> fields, String sentenceContext) {
   final String fromJs = fields['sentence'] ?? '';
   return fromJs.isNotEmpty ? fromJs : sentenceContext;
+}
+
+/// deferred `queueOverwrite` 桥的回答：[payload] 是 popup.js `buildMinePayload` 组出的
+/// 制卡字段（只用 expression / reading）。见 [OverlayQueuedMines.queueOverwriteReply]。
+@visibleForTesting
+QueuedOverwriteReply queueOverwriteBridgeReply(Map<Object?, Object?> payload) {
+  final String expression = payload['expression']?.toString() ?? '';
+  if (expression.trim().isEmpty) return const QueuedOverwriteReply();
+  return OverlayQueuedMines.queueOverwriteReply(
+    expression: expression,
+    reading: payload['reading']?.toString() ?? '',
+  );
+}
+
+/// deferred `retryQueuedMine` 桥：[args] 是 popup.js 传来的参数表（首个是 token）。
+/// 返回是否真的接下了这次重写（见 [OverlayQueuedMines.retry]）。
+@visibleForTesting
+bool retryQueuedMineBridgeReply(Object? args) {
+  final Object? first = args is List && args.isNotEmpty ? args.first : args;
+  if (first is! num) return false;
+  return OverlayQueuedMines.retry(first.toInt());
 }
 
 int? _bridgeIdOf(Map<String, Object?> message) => (message['__bridgeId'] is num)
@@ -321,7 +379,7 @@ Future<void> _handleAudioBridge(
               matched: matched,
             );
     }
-  } catch (e, st) {
+  } on Exception catch (e, st) {
     glog('audio: EXCEPTION $e\n$st');
     reply = null;
   }
@@ -355,7 +413,7 @@ Future<void> _handleAudioListBridge(
         matched: matched,
       );
     }
-  } catch (e, st) {
+  } on Exception catch (e, st) {
     glog('audio list: EXCEPTION $e $st');
   }
   if (id != null) unawaited(resolveBridge(id, reply));
@@ -440,6 +498,7 @@ Future<void> _handleMineBridge(
   OverlayMiningHandler? miningHandler,
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  PreMineSentenceEditor? preMineSentenceEditor,
 ) async {
   final int? id = _bridgeIdOf(message);
   Map<String, Object?> reply = const <String, Object?>{
@@ -448,12 +507,23 @@ Future<void> _handleMineBridge(
   };
   try {
     final Map<Object?, Object?> raw = _firstMapArg(message);
-    final Map<String, String> fields = <String, String>{
+    final Map<String, String> requested = <String, String>{
       for (final MapEntry<Object?, Object?> e in raw.entries)
         e.key.toString(): e.value?.toString() ?? '',
     };
-    final String expression = fields['expression'] ?? '';
-    if (model != null && expression.isNotEmpty) {
+    final String expression = requested['expression'] ?? '';
+    // 反馈 uEnwXmBIR0：卡上点的是「编辑例句后制卡」就先让用户改例句（默认路径与各表面
+    // 委托共用这一处；委托自己的截图 / 句子音频照旧带上）。取消 = 不制这张卡。
+    final Map<String, String>? fields = model == null || expression.isEmpty
+        ? requested
+        : await applyPreMineSentenceEdit(
+            requested,
+            initialSentence: resolveMineSentence(requested, sentenceContext),
+            editor: preMineSentenceEditor,
+          );
+    if (fields == null) {
+      reply = const MinePopupResult.cancelled().toJson();
+    } else if (model != null && expression.isNotEmpty) {
       if (miningHandler == null) {
         reply = await _mineEntry(
           model,
@@ -476,6 +546,8 @@ Future<void> _handleMineBridge(
         }
       }
     }
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, st) {
     glog('mine: EXCEPTION $e\n$st');
     // BUG-1908：异常此前只写进磁盘日志（glog），浮窗那边什么都不显示。
@@ -597,6 +669,20 @@ Map<String, Object?> overlayMineReply(
   };
 }
 
+/// 截屏识字「制卡时框选截图」框好的结果（[screenOcrOverlayMiningHandler] 的
+/// `pickFrame` 返回值）。
+@immutable
+class ScreenOcrFramePick {
+  const ScreenOcrFramePick(this.overrides, {required this.reportOutcomeOnHost});
+
+  /// 用户框出的卡图范围 / 打码 / 不带图。
+  final MiningRequestOverrides overrides;
+
+  /// 发起制卡的查词卡没能放回屏上：制卡结果只能由宿主在主窗说（主窗这时留在
+  /// 前台）。卡放回来了就为 false，结果照常回给卡片就地说。
+  final bool reportOutcomeOnHost;
+}
+
 /// 桌面截屏识字（冻结层点字）的制卡委托（反馈 Gz7z6Y6Mbr）：与默认的 [_mineEntry] /
 /// [_updateEntry] 同一条写入路径，只多带一张卡图——识别用的整屏截图里所点文字所在的
 /// 文本块（[ScreenOcrCardImage]），按制卡图片质量档裁好走 `coverPath`。偏好「截屏识字
@@ -604,20 +690,21 @@ Map<String, Object?> overlayMineReply(
 /// 这里不再记一遍。
 ///
 /// 拍板 EuOLprw_dV（选 b）：开了「制卡时框选截图」时，新制卡先经 [pickFrame] 让用户
-/// 框截图范围（宿主负责收起冻结层与浮窗、把主窗拉到前台再推框选页）；返回 null =
-/// 用户放弃，这张卡不制。框过的卡结果在主窗 toast（浮窗已经收起）。覆盖已制卡片
+/// 框截图范围（宿主负责收起冻结层与查词卡、把主窗拉到前台再推框选页，框完把主窗
+/// 放回原处、前台还给原程序、查词卡放回原位，反馈 6RETmKY1TH）；返回 null = 用户
+/// 放弃，这张卡不制。结果照常回给放回来的查词卡就地说；卡放不回来时
+/// （[ScreenOcrFramePick.reportOutcomeOnHost]）才由宿主在主窗 toast。覆盖已制卡片
 /// （[updateNoteId]）不弹框选，照旧自动裁。
 OverlayMiningHandler screenOcrOverlayMiningHandler({
   required AppModel model,
   required ScreenOcrCardImage cardImage,
   required String sentenceContext,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
-  Future<MiningRequestOverrides?> Function(ScreenOcrCardImage source)?
-  pickFrame,
+  Future<ScreenOcrFramePick?> Function(ScreenOcrCardImage source)? pickFrame,
 }) {
   return ({required Map<String, String> fields, int? updateNoteId}) async {
     final bool cardImageEnabled = model.prefsRepo.screenOcrCardImage;
-    MiningRequestOverrides? frame;
+    ScreenOcrFramePick? frame;
     if (updateNoteId == null &&
         pickFrame != null &&
         screenOcrCardFrameNeeded(
@@ -628,13 +715,15 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
       frame = await pickFrame(cardImage);
       if (frame == null) return const MinePopupResult.cancelled().toJson();
     }
-    final ScreenOcrCardImagePlan plan = resolveScreenOcrCardImagePlan(frame);
+    final ScreenOcrCardImagePlan plan = resolveScreenOcrCardImagePlan(
+      frame?.overrides,
+    );
     final ({String path, Directory dir})? cover =
         !cardImageEnabled || plan.kind == ScreenOcrCardImageKind.omit
         ? null
         : await writeScreenOcrCardImage(
             cardImage,
-            imageTier: model.miningImageQuality,
+            imageTier: model.prefsRepo.miningImageQuality,
             crop: plan.crop,
             mosaic: plan.mosaic,
           );
@@ -647,7 +736,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
               coverPath: cover?.path,
               recordStats: false,
               sentenceAudio: sentenceAudio,
-              toastOutcome: frame != null,
+              toastOutcome: frame?.reportOutcomeOnHost ?? false,
             )
           : await _updateEntry(
               model,
@@ -959,6 +1048,7 @@ Future<void> _handleUpdateBridge(
   OverlayMiningHandler? miningHandler,
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  PreMineSentenceEditor? preMineSentenceEditor,
 ) async {
   final int? id = _bridgeIdOf(message);
   Map<String, Object?> reply = const <String, Object?>{
@@ -974,12 +1064,23 @@ Future<void> _handleUpdateBridge(
     final Map<Object?, Object?> raw = rawFields is Map
         ? rawFields
         : const <Object?, Object?>{};
-    final Map<String, String> fields = <String, String>{
+    final Map<String, String> requested = <String, String>{
       for (final MapEntry<Object?, Object?> e in raw.entries)
         e.key.toString(): e.value?.toString() ?? '',
     };
-    final String expression = fields['expression'] ?? '';
-    if (model != null && noteId != null && expression.isNotEmpty) {
+    final String expression = requested['expression'] ?? '';
+    // 反馈 uEnwXmBIR0：覆写已制卡片同样可以先改例句（同 [_handleMineBridge]）。
+    final Map<String, String>? fields =
+        model == null || noteId == null || expression.isEmpty
+        ? requested
+        : await applyPreMineSentenceEdit(
+            requested,
+            initialSentence: resolveMineSentence(requested, sentenceContext),
+            editor: preMineSentenceEditor,
+          );
+    if (fields == null) {
+      reply = const MinePopupResult.cancelled().toJson();
+    } else if (model != null && noteId != null && expression.isNotEmpty) {
       if (miningHandler == null) {
         reply = await _updateEntry(
           model,
@@ -993,6 +1094,8 @@ Future<void> _handleUpdateBridge(
         reply = await miningHandler(fields: fields, updateNoteId: noteId);
       }
     }
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, st) {
     glog('update: EXCEPTION $e\n$st');
     // BUG-1908：同 mine 那条——覆写失败也必须在浮窗里说出来。

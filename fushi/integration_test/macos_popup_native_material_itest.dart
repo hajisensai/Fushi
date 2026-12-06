@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,7 +39,7 @@ import 'test_helpers.dart';
 ///   FUSHI_TEST_INPUT=1 FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root-mat \
 ///     flutter test integration_test/macos_popup_native_material_itest.dart \
 ///     -d macos --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root-mat
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kWebViewKey = ValueKey<String>('fushi_webview');
 const Key _kContentReadyKey = ValueKey<String>('fushi_content_ready');
 
@@ -195,7 +196,9 @@ void main() {
     }
 
     // MD3（新库默认设计系统）深 / 浅。
-    await appModel.themeNotifier.setDesignSystem('material');
+    await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+      'material',
+    );
     await appModel.themeNotifier.setBrightnessMode('dark');
     await tester.pump(const Duration(seconds: 1));
     await capture('md3-dark');
@@ -204,8 +207,12 @@ void main() {
     await capture('md3-light');
 
     // 玻璃设计系统深 / 浅。
-    await appModel.themeNotifier.setDesignSystem('glass');
-    await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.frosted);
+    await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+      'glass',
+    );
+    await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+      FushiGlassMaterial.minimal,
+    );
     await tester.pump(const Duration(seconds: 1));
     await capture('glass-light');
     await appModel.themeNotifier.setBrightnessMode('dark');
@@ -213,7 +220,9 @@ void main() {
     await capture('glass-dark');
 
     // 对照：关掉原生材质（旧行为 = 不透明面板）。
-    await appModel.themeNotifier.setDesignSystem('material');
+    await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+      'material',
+    );
     debugNativeMaterialHostSupported = () => false;
     await tester.pump(const Duration(seconds: 1));
     await capture('md3-dark-opaque-control');

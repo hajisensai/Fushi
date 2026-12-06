@@ -19,10 +19,12 @@ void main() {
     final String source = readReaderPageSource();
 
     expect(source, contains('Timer? _gamepadAHoldTimer'));
+    expect(source, contains('_pageTurn.beginGamepadAHold('));
+    expect(source, contains('_pageTurn.endGamepadAHold()'));
     expect(source, contains('_handleGamepadAKeyEvent'));
     expect(source, contains('event is KeyUpEvent'));
     expect(source, contains('event is KeyRepeatEvent'));
-    expect(source, contains('_clearGamepadAHold()'));
+    expect(source, contains('clearGamepadAHold()'));
     expect(source, contains('CaretAction.activate'));
     expect(source, contains('CaretAction.longPress'));
   });

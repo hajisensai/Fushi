@@ -6,7 +6,7 @@
 ///   缓存刷新走这条，日志不在 Dart 侧解码。
 /// - [srsSelectHistories]：内存里的 [SrsReviewLog] → 排序与选取标记（[SrsCardHistory] 的构造）。
 ///
-/// 原生库是硬依赖：加载失败抛 [SrsHistoryKernelUnavailableError]，没有 Dart 回退。
+/// 原生库是硬依赖：加载失败抛 [NativeLibraryUnavailableError]，没有 Dart 回退。
 library;
 
 import 'dart:convert';
@@ -20,15 +20,6 @@ import 'ffi/fushi_fsrs_library.dart';
 import 'fsrs_engine.dart';
 import 'review_log.dart';
 
-/// 原生卡片历史内核（fushi_fsrs）不可用：库没随包 / 编出来的库缺 `ffsrs_history_*` 符号。
-final class SrsHistoryKernelUnavailableError extends StateError {
-  SrsHistoryKernelUnavailableError()
-    : super(
-        'card history kernel (fushi_fsrs ffsrs_history_*) is not available; '
-        'build native/fushi_fsrs (tool/native_libs.ps1) or set FUSHI_FSRS_LIB',
-      );
-}
-
 /// 「没有」在 i64 列里的哨兵（history.rs `NONE_I64`）。
 const int _none = -0x8000000000000000;
 
@@ -38,8 +29,9 @@ const int _stateWords = 14;
 /// history.rs `COLUMN_WORDS`。
 const int _columnWords = 7;
 
-/// history.rs `COLUMN_STRINGS`：列模式每条日志的串（id、writerId、revokes、cardId；同一事件的副本只在同卡上成组）。
-const int _columnStrings = 4;
+/// history.rs `COLUMN_STRINGS`：列模式每条日志的串（id、writerId、revokes、cardId、排序 ID；同一事件的副本只在同卡上
+/// 成组）。排序 ID 是别名归一前的原值日志 ID（新代 `read logs` 的 `oid` 列），与 id 相同时传空串（BUG-5476）。
+const int _columnStrings = 5;
 
 /// history.rs 的 `STATUS_*` 位。
 const int srsHistoryEffective = 1;
@@ -53,8 +45,7 @@ const int srsHistoryClamped = 16;
 /// 同一事件的多 ID 副本里不是代表的那几份，不算有效（history.rs `STATUS_DUPLICATE` / `EventKey`）。
 const int srsHistoryDuplicate = 32;
 
-FushiFsrs _library(FushiFsrs? library) =>
-    library ?? FushiFsrs.instance ?? (throw SrsHistoryKernelUnavailableError());
+FushiFsrs _library(FushiFsrs? library) => library ?? FushiFsrs.instance;
 
 /// 一份卡片历史的当前状态（[srsHistoryStatesFromJson] 的结果）。
 class SrsHistoryState {
@@ -110,7 +101,7 @@ List<SrsHistoryState> srsHistoryStatesFromJson(
       }
       g[k + 1] = i;
     }
-    final Pointer<Uint8> out = lib.bindings.ffsrs_history_states(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_history_states.fn(
       text,
       total,
       offs,
@@ -126,7 +117,7 @@ List<SrsHistoryState> srsHistoryStatesFromJson(
     try {
       return _decodeStates(out.asTypedListOutOfLine(len), histories.length);
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc
@@ -146,7 +137,7 @@ String _takeError(FushiFsrs lib, Pointer<Pointer<Char>> error) {
   try {
     return p.cast<Utf8>().toDartString();
   } finally {
-    lib.bindings.ffsrs_free_string(p);
+    lib.bindings.ffsrs_free_string.fn(p);
   }
 }
 
@@ -239,7 +230,7 @@ List<bool> srsImportEquivalentAny(
     for (int k = 0; k < groups.length; k++) {
       g[k + 1] = g[k] + 1 + groups[k].$2.length;
     }
-    final Pointer<Uint8> out = lib.bindings.ffsrs_import_equivalent(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_import_equivalent.fn(
       text,
       total,
       offs,
@@ -254,7 +245,7 @@ List<bool> srsImportEquivalentAny(
     try {
       return <bool>[for (final int b in out.asTypedListOutOfLine(len)) b == 1];
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc
@@ -296,9 +287,13 @@ typedef SrsHistoryInput = (
 );
 
 /// 一批内存历史的选取，与输入同序；空历史不进原生侧。
+///
+/// [orderIdOf]：日志 ID → 别名归一前的原值日志 ID（新代 `read logs` 的 `oid` 列；null = 与 ID 相同）。同一事件的几份
+/// 副本按它排序、选代表，与内核的排程和统计选同一份（BUG-5476）；不给就按日志 ID。
 List<SrsHistorySelection> srsSelectHistories(
   List<SrsHistoryInput> histories, {
   FushiFsrs? library,
+  String? Function(String eventId)? orderIdOf,
 }) {
   int nLogs = 0;
   for (final SrsHistoryInput h in histories) {
@@ -337,13 +332,14 @@ List<SrsHistorySelection> srsSelectHistories(
           ..add(l.id)
           ..add(l.hlc.writerId)
           ..add(l.revokesId ?? '')
-          ..add(l.cardId);
+          ..add(l.cardId)
+          ..add(orderIdOf?.call(l.id) ?? '');
         i++;
       }
       g[k + 1] = i;
     }
     (text, offs) = strings.toNative();
-    final Pointer<Uint8> out = lib.bindings.ffsrs_history_select(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_history_select.fn(
       ints,
       nLogs,
       text,
@@ -359,7 +355,7 @@ List<SrsHistorySelection> srsSelectHistories(
     try {
       return _decodeSelections(out.asTypedListOutOfLine(len), histories);
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc

@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -10,7 +11,7 @@ import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart'
     show kDragAudioExtensions, kDragBookExtensions, kDragSubtitleExtensions;
 import 'package:fushi/src/media/drag_drop/reader_shelf_drop_router.dart';
-import 'package:fushi/src/media/import/import_collage_page.dart';
+import 'package:fushi/src/media/import/import_page_layout.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
@@ -22,8 +23,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart'
     show openMediaServerSettings;
 import 'package:fushi/src/pages/implementations/media_sources_view.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -167,7 +168,7 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
             icon: FushiIcons.folderOpen,
             label: t.media_import_inbox,
             description: importInboxHintText(
-              folder: ImportInbox.folderNameFor('book') ?? '',
+              folder: ImportInbox.folderNameFor(SourceLibraryKind.book) ?? '',
             ),
             destination: ImportDestination.dialog,
             enabled: _viewKey.currentState?.isBusy != true,
@@ -196,7 +197,7 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
           kind: ImportMethodKind.network,
           icon: FushiIcons.cloud,
           label: t.media_source_add_network,
-          description: importNetworkTransportsSummary('book'),
+          description: importNetworkTransportsSummary(SourceLibraryKind.book),
           destination: ImportDestination.source,
           onTap: _addNetworkSource,
         ),
@@ -242,15 +243,19 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
       kind: DesktopContentKind.readerShelf,
       child: Column(
         children: <Widget>[
-          if (!isCupertinoPlatform(context)) _buildHeader(),
+          // 自绘页头只在 M3E；Apple 走标准导航栏。
+          FushiSkinSwitch(
+            material: (_) => _buildHeader(),
+            apple: (_) => const SizedBox.shrink(),
+          ),
           Expanded(
-            child: ImportCollagePage(
+            child: ImportPageLayout(
               spec: spec,
               onAddSource: () => unawaited(_viewKey.currentState?.addSource()),
               addSourceEnabled: _viewKey.currentState?.isBusy != true,
               sources: MediaSourcesView(
                 key: _viewKey,
-                mediaKind: 'book',
+                kind: SourceLibraryKind.book,
                 presentation: MediaSourcesPresentation.blocks,
                 entranceIndexOffset: spec.sourceEntranceIndex,
                 onConnectServer: () => openMediaServerSettings(context),

@@ -22,7 +22,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '$key.epub',
-        extractDir: '/abs/$key',
+        extractDir: rootRegistry.toStored('/abs/$key'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: importedAt,
@@ -69,7 +69,7 @@ void main() {
     VideoBooksCompanion video({int? importedAt}) => VideoBooksCompanion(
       bookUid: const Value<String>('v1'),
       title: const Value<String>('V'),
-      videoPath: const Value<String>('/abs/v.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/v.mp4')),
       importedAt: Value<int?>(importedAt),
     );
 
@@ -96,7 +96,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 's1',
           title: 'S',
-          srtPath: '/abs/s.srt',
+          srtPath: rootRegistry.toStored('/abs/s.srt'),
           importedAt: 1000,
         ),
       );
@@ -109,7 +109,7 @@ void main() {
           id: Value<int>(inserted.id),
           uid: const Value<String>('s1'),
           title: const Value<String>('S renamed'),
-          srtPath: const Value<String>('/abs/s.srt'),
+          srtPath: Value<StoredPath?>(rootRegistry.toStored('/abs/s.srt')),
           importedAt: const Value<int>(2000),
           localAddedAt: const Value<int?>(1),
         ),

@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "fushi_corpus"
 version = "0.1.0"
+dependencies = [
+ "fushi_ffi_core",
+]
+
+[[package]]
+name = "fushi_ffi_core"
+version = "0.1.0"

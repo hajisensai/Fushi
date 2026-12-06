@@ -148,16 +148,22 @@
 
 实现落点：规划是引擎纯函数 `packages/fushi_engine/lib/profile/combo/combo_migration.dart`
 （`planComboMigration` + `ComboMigrationReport`）；落库在 `ProfileRepository.normalizeCombos`
-（`ensureDefaultProfile` 末尾调，只在主进程）；报告提示 `combo_migration_report_dialog.dart`（首页首帧
+（`ensureDefaultProfile` 末尾调，只在主进程：进程角色由开库宿主给——`AppModel.isAuxiliaryProcess` →
+`ProfileRepository(normalizesCombos:)`，库本身不记谁开的）；报告提示 `combo_migration_report_dialog.dart`（首页首帧
 串行弹框之一 + 配置管理页「组合迁移报告」行）。与下面原设计的差异：
 
 - 不挂在 Drift schema 升级里（那里拿不到 Anki 设置 / 复习库），而是**幂等的归一**：检测到「没有
   默认组合」「有存量快照」「多于一份默认组合」任一种就跑，所以旧备份恢复、合并导入带进来的存量
   快照 / 第二份默认组合下次启动（或进配置页）也会收敛。多余的默认组合降级成差异，它的共享库不是
   留下那份的共享库时拆成 `srs.library = own`。`role` 值不认识（更新版本写的）的 Profile 一行不碰。
-- 迁移备份：原行（剔凭据 / 设备本地偏好）整份写 `<support>/combo_migration_backups/combo_<ms>.json`，
-  写不了就整个不迁；落库在一个事务里。
-- 报告存本机偏好 `combo_migration_report`（JSON）+ `combo_migration_notice_pending`，两键不进快照。
+- 迁移备份：原行（剔凭据 / 设备本地偏好）整份写 `<support>/combo_migration_backups/combo_<ms>.json`
+  （受管存储区域 `AppStorageArea.comboMigrationBackups`，用户数据、不可从存储页删），写不了就整个不迁；
+  落库在一个事务里。
+- 报告存本机偏好 `combo_migration_report`（JSON）+ `combo_migration_notice_pending`，两键在偏好键登记表
+  里登记成设备本地状态（`PrefPolicy.local`）：不进快照 / 分享 / 备份 / 同步。
+- 与「只迁移一次」（架构重构 §4）的关系：这一步不是 schema 台阶，而是每次启动都收敛的归一（旧备份
+  恢复、合并导入随时可能带回存量快照），所以不并进 v185；它在本发版周期内落地，旧格式兼容只覆盖
+  「上一个正式版 → 本版」。降级到组合之前的版本会把组合的差异行当整份快照读（只回退不支持）。
 - 复习库判据用 `srsProfileHasUserData`（铁律 E 的「有数据」：笔记、自建牌组、改过的预设 / 内置
   笔记类型、复习日志都算），比原文「有用户笔记」宽——只建了牌组的 Profile 不会被当成空的并进
   共享库。复习库此刻打不开（换代中），或本机没有复习库文件、主库里却还留着没搬过的协议 1

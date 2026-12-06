@@ -4,7 +4,10 @@ import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
 import 'package:fushi/src/media/manga/web/web_comic_reader_launch.dart';
 import 'package:fushi/src/media/manga/web/web_comic_site_detector.dart';
+import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/settings/settings_schema_web_browser_extension.dart'
+    show kWebBrowserSeekSecondsSetting, webBrowserSeekSecondsOf;
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_storage_provider.dart';
@@ -44,39 +47,48 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
         ? WebComicSiteComicDetector()
         : null,
   );
-  final WebBrowserExtensionHostFeature extensionHost =
-      WebBrowserExtensionHostFeature(
-        // 与「浏览器设置」里的扩展分组共用同一个实例（见 provider 说明）。
-        storage: ref.read(webBrowserExtensionStorageProvider),
-        api: (String path, Map<String, dynamic> body) =>
-            app.extensionApiCore.handle(path, body),
-        lookup: lookup,
-        videoActivity: videoActivity,
-        openSettings: openExtensionSettings,
-        // 手机视频遥控：前台标签页的网页正片登记进同一个遥控宿主（原生播放器页也登记在那）。
-        videoRemote: (WebBrowserExtensionHostFeature host) =>
-            WebBrowserVideoRemote(
-              ports: WebBrowserVideoRemotePorts(
-                request:
-                    (
-                      WebBrowserTab tab,
-                      Map<String, Object?> message,
-                      Duration timeout,
-                    ) => host.request(tab, message, timeout: timeout),
-                runtime: host.runtimeMessage,
-                register: app.videoRemoteHost.register,
-                unregister: app.videoRemoteHost.unregister,
-                controlledBinding: app.videoRemoteHost.controlledBinding,
-                mineImmersion: (ImmersionMinePayload payload) =>
-                    app.createRemoteMiningService().mineImmersion(payload),
-                miningPads: () => (
-                  headPadMs: app.miningAudioHeadPadMs,
-                  tailPadMs: app.miningAudioTailPadMs,
-                ),
-                closeTab: closeTab,
-              ),
-            ),
-      );
+  final WebBrowserExtensionHostFeature
+  extensionHost = WebBrowserExtensionHostFeature(
+    // 与「浏览器设置」里的扩展分组共用同一个实例（见 provider 说明）。
+    storage: ref.read(webBrowserExtensionStorageProvider),
+    api: (String path, Map<String, dynamic> body) =>
+        app.browserExtensionHost.extensionApiCore.handle(path, body),
+    lookup: lookup,
+    videoActivity: videoActivity,
+    openSettings: openExtensionSettings,
+    // 手机视频遥控：前台标签页的网页正片登记进同一个遥控宿主（原生播放器页也登记在那）。
+    videoRemote: (WebBrowserExtensionHostFeature host) => WebBrowserVideoRemote(
+      ports: WebBrowserVideoRemotePorts(
+        request:
+            (
+              WebBrowserTab tab,
+              Map<String, Object?> message,
+              Duration timeout,
+            ) => host.request(tab, message, timeout: timeout),
+        runtime: host.runtimeMessage,
+        register: app.syncHost.videoRemoteHost.register,
+        unregister: app.syncHost.videoRemoteHost.unregister,
+        controlledBinding: app.syncHost.videoRemoteHost.controlledBinding,
+        mineImmersion: (ImmersionMinePayload payload) =>
+            app.syncHost.createRemoteMiningService().mineImmersion(payload),
+        miningPads: () => (
+          headPadMs: app.prefsRepo.miningAudioHeadPadMs,
+          tailPadMs: app.prefsRepo.miningAudioTailPadMs,
+        ),
+        closeTab: closeTab,
+        seekSteps: () => (
+          seekSeconds: webBrowserSeekSecondsOf(
+            ref.read(webBrowserExtensionStorageProvider).get(<String>[
+              kWebBrowserSeekSecondsSetting,
+            ])[kWebBrowserSeekSecondsSetting],
+          ),
+          longSeekSeconds: VideoAsbplayerConfig.decode(
+            app.prefsRepo.videoAsbplayerConfig,
+          ).longSeekSeconds,
+        ),
+      ),
+    ),
+  );
   return <WebBrowserFeature>[
     // 各功能实现在这里登记。
     pageContent,
@@ -105,7 +117,7 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
             database: app.database,
             mediaKey: mediaKey,
             title: title,
-            idleTimeout: app.readingIdleTimeout,
+            idleTimeout: app.prefsRepo.readingIdleTimeout,
           ),
     ),
   ].where((WebBrowserFeature f) => f.available).toList();

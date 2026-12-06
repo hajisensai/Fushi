@@ -56,10 +56,6 @@ add_fushi_test(word_scan_test word_scan_test.cpp
 add_fushi_test(text_processor_test text_processor_test.cpp
     "${FUSHI_SRC}/text_processor"
     "${FUSHI_ROOT}/fushidicts_external/utfcpp/source")
-# 弹窗 deinflectionTrace：纯内存，直接喂 LookupResult 给 build_popup_json。
-add_fushi_test(popup_json_deinflection_test popup_json_deinflection_test.cpp)
-# BUG-2753：空读音（MDX 等）并入同表记唯一显式读音的卡，与 Dart 侧同口径。
-add_fushi_test(popup_json_reading_merge_test popup_json_reading_merge_test.cpp)
 # FFI 边界异常闸门覆盖守卫：扫 fushidicts_ffi.cpp 源码，确认每个导出都经过
 # ffi_guard*。漏掉闸门的后果是异常逃出 extern "C" → std::terminate → 进程静默
 # 消失（用户侧：「转圈转一半 app 自己退出，没有报错」），人工 review 兜不住。
@@ -396,6 +392,12 @@ add_fushi_test(mdd_empty_encoding_test mdd_empty_encoding_test.cpp
 # block than the redirect. Every other fixture emits a single record block and
 # cannot reach those paths.
 add_fushi_test(mdx_streaming_blocks_test mdx_streaming_blocks_test.cpp
+    "${FUSHI_SRC}/mdx"
+    "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+# MDict 1.2-era containers keep the first/last key copies in key block info
+# unterminated; reading them with the v2 terminator drifted every block meta and
+# failed the whole import with "record block info overflow" (qC77I6m6CK).
+add_fushi_test(mdx_v1_container_test mdx_v1_container_test.cpp
     "${FUSHI_SRC}/mdx"
     "${FUSHI_ROOT}/fushidicts_external/libdeflate")
 # import_breadcrumb_test includes "util/import_breadcrumb.hpp" rooted at

@@ -1,23 +1,26 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-461 回归守卫（源码扫描）：连续(滚动)模式收藏句跳转必须把句长(句尾偏移)透传到
 /// JS，按字符**区间**整句对齐进可见区，而不是只把句首贴顶（句尾被阅读底栏切 = 用户报的
 /// 「五五开切句尾」）。
 ///
 /// 数据流：`FavoriteSentence.normCharLength` → `_CollectionItem.normCharLength` →
-/// `Bookmark.charAnchorLength` → 阅读器 `_initialCharOffsetEnd`(charAnchor+len) →
-/// `ReaderPaginationScripts.paginatedShellSource()` → 连续 shell
+/// `Bookmark.charAnchorLength` → 阅读器开书起点 `charOffsetEnd`(charAnchor+len) →
+/// 阅读位置机的恢复目标 `target.charOffsetEnd` → `ReaderEngineConfig` →
+/// `readerEngineModeJs(ReaderViewMode.paginated)` → 连续 shell
 /// `restoreToCharOffset(start, end)` → 连续 `scrollToCharOffset(start, endCharOffset)`
 /// 句尾区间对齐。
 ///
 /// 谁把这条链任一环断掉（句长没透传 / 连续 scrollToCharOffset 退回只锚句首），本测试红。
 void main() {
-  final String jsSrc = File(
-    'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
+  final String jsSrc = readReaderSources(
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+  );
   final String collectionsSrc = File(
     'lib/src/pages/implementations/collections_page.dart',
   ).readAsStringSync();
@@ -33,28 +36,31 @@ void main() {
     );
   });
 
-  test(
-    '阅读器据 charAnchorLength 算句尾锚 _initialCharOffsetEnd 并传 shell (BUG-461)',
-    () {
-      expect(
-        pageSrc.contains('charAnchorLength'),
-        isTrue,
-        reason: '阅读器 restore 必须读 bm.charAnchorLength',
-      );
-      expect(
-        pageSrc.contains('_initialCharOffsetEnd'),
-        isTrue,
-        reason: '阅读器必须算句尾绝对偏移 _initialCharOffsetEnd',
-      );
-      expect(
-        pageSrc.contains('initialCharOffsetEnd: _initialCharOffsetEnd,'),
-        isTrue,
-        reason:
-            'BUG-1140 第二阶段①后改由 ReaderEngineConfig 下发，'
-            '仍必须把 _initialCharOffsetEnd 传给 JS',
-      );
-    },
-  );
+  test('阅读器据 charAnchorLength 算句尾锚并经恢复目标传 shell (BUG-461)', () {
+    expect(
+      pageSrc.contains('charAnchorLength'),
+      isTrue,
+      reason: '阅读器 restore 必须读 bm.charAnchorLength',
+    );
+    expect(
+      pageSrc
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .contains(
+            'charOffsetEnd: precise && len != null && len > 0 ? charAnchor + len : -1,',
+          ),
+      isTrue,
+      reason: '阅读器必须算句尾绝对偏移（charAnchor + 句长）交给开书起点',
+    );
+    expect(
+      pageSrc.contains(
+        'initialCharOffsetEnd: _position.state.target.charOffsetEnd,',
+      ),
+      isTrue,
+      reason:
+          'BUG-1140 第二阶段①后改由 ReaderEngineConfig 下发，'
+          '仍必须把恢复目标的句尾锚传给 JS',
+    );
+  });
 
   test('shellScript / 连续 shell 接受并透传 initialCharOffsetEnd (BUG-461)', () {
     // BUG-1140 第二阶段①：句尾锚从「Dart 注入期插值」改成「运行时读 C」，

@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
@@ -30,7 +30,7 @@ void main() {
         theme: buildFushiThemeData(
           scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
           textTheme: Typography.material2021().black,
-          glass: FushiGlassMaterial.liquid,
+          glass: FushiGlassMaterial.premium,
           glassDesign: true,
         ),
         themeAnimationDuration: Duration.zero,

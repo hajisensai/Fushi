@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
@@ -26,7 +27,9 @@ void main() {
       FushiClientUrl(url: 'http://[2408::5]:38765', hostId: 'A', learned: true),
       FushiClientUrl(url: 'http://other:1', hostId: 'B'),
     ];
-    final FushiPairLink link = interconnectStickerLinkFor(urls, urls.first)!;
+    final HostIdentityBook<FushiClientUrl> book =
+        HostIdentityBook<FushiClientUrl>(urls);
+    final FushiPairLink link = interconnectStickerLinkFor(book, urls.first)!;
     expect(link.hasTicket, isFalse);
     expect(link.hostId, 'A');
     expect(link.fingerprint, 'aa:bb');
@@ -44,7 +47,7 @@ void main() {
       },
     );
     expect(
-      interconnectStickerLinkFor(urls, const FushiClientUrl(url: 'x')),
+      interconnectStickerLinkFor(book, const FushiClientUrl(url: 'x')),
       isNull,
       reason: '没有 hostId 的老条目组不出贴纸',
     );
@@ -52,14 +55,20 @@ void main() {
 
   test('main.dart 的三个深链入口都认 fushi://pair，且统一走确认后配对', () {
     final String main = File('lib/main.dart').readAsStringSync();
-    // 冷启动 argv（Windows 协议注册）、移动端 intent / iOS URL、Windows 单实例转发。
+    final String links = File(
+      'lib/src/platform/incoming_fushi_link.dart',
+    ).readAsStringSync();
+    // 冷启动 argv（Windows 协议注册）、Windows 单实例转发、队列消费各解析一次；
+    // 移动端 intent / iOS URL / macOS 事件流走共用分类器 [FushiIncomingLink]。
     expect(
       RegExp(r'FushiPairLink\.tryParse\(').allMatches(main).length,
-      greaterThanOrEqualTo(4),
-      reason: '三个入口 + 队列消费各一次',
+      greaterThanOrEqualTo(3),
+      reason: 'argv、单实例转发、队列消费各一次',
     );
+    expect(links.contains('FushiPairLink.tryParse(data)'), isTrue);
     expect(main.contains('_pendingPairLinks.add(arg)'), isTrue);
-    expect(main.contains('_queuePairLink(data)'), isTrue);
+    expect(main.contains('case PairIncomingLink(:final String url):'), isTrue);
+    expect(main.contains('_queuePairLink(url)'), isTrue);
     expect(main.contains('_queuePairLink(videoPath)'), isTrue);
     expect(
       main.contains('runInterconnectLinkPairingFlow('),

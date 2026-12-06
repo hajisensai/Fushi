@@ -10,7 +10,7 @@
 // lookup selection's "text node + offset" points.
 import assert from 'node:assert/strict';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
-import { readPayload } from './reader_harness_support.js';
+import { readPayload, shellObjectLiteral } from './reader_harness_support.js';
 
 const scripts = readPayload();
 if (!resolveChrome()) {
@@ -23,10 +23,8 @@ if (!resolveChrome()) {
 const PARAGRAPH = '<p>前の文。猫がいる。後の文です。</p>';
 
 function readerObject(shell) {
-  const start = shell.indexOf('window.fushiReader = {');
-  const end = shell.indexOf('\n};', start);
-  assert.ok(start >= 0 && end > start, 'production reader object exists');
-  return shell.slice(start, end + 3);
+  const readerJs = 'window.fushiReader = ' + shellObjectLiteral(shell) + ';';
+  return readerJs;
 }
 
 function flatPage(shell) {
@@ -57,7 +55,7 @@ function vnPage() {
       // 包裹兜底路径下查词选区不丢，强制关掉 Range。
       '<script>window.__fushiShells={};window.__fushiSentenceAudioRangeMode=false;' +
       'window.flutter_inappwebview={callHandler:()=>{}};' + scripts.units + '</script>' +
-      scripts.vn + '<script>' + scripts.selection +
+      '<script>' + scripts.vn + '</script><script>' + scripts.selection +
       ';window.__fushiShells.vn(' + JSON.stringify(config) + ');</script>' +
       '</head><body>' + PARAGRAPH + '</body></html>',
     setup: `(0, eval)(${JSON.stringify(scripts.bridge)});`,

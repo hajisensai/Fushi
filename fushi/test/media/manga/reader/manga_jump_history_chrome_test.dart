@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart';
+import '../../../helpers/shortcut_scope.dart';
 
 /// 漫画阅读器「跳转记录」的 chrome 接线：顶栏动作胶囊最前面的返回 / 前进图标、
 /// 「⋯」里的面板入口、页码滑块上的落点刻度（所有者 2026-11-02 定稿）。
@@ -24,22 +25,24 @@ void main() {
     required List<FushiToolbarItem> jumpItems,
     List<MangaChromeAction> overflow = const <MangaChromeAction>[],
     int actionCount = 3,
-  }) => MaterialApp(
-    home: MediaQuery(
-      data: MediaQueryData(size: Size(width, 800)),
-      child: Scaffold(
-        body: Align(
-          alignment: Alignment.topCenter,
-          child: SizedBox(
-            width: width,
-            child: MangaReaderTopBar(
-              title: '第38話',
-              floating: true,
-              backTooltip: 'back',
-              onBack: () {},
-              actions: topActions(actionCount),
-              overflowActions: overflow,
-              jumpItems: jumpItems,
+  }) => withShortcutScope(
+    MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(size: Size(width, 800)),
+        child: Scaffold(
+          body: Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: width,
+              child: MangaReaderTopBar(
+                title: '第38話',
+                floating: true,
+                backTooltip: 'back',
+                onBack: () {},
+                actions: topActions(actionCount),
+                overflowActions: overflow,
+                jumpItems: jumpItems,
+              ),
             ),
           ),
         ),
@@ -169,19 +172,21 @@ void main() {
   group('页码滑块刻度', () {
     Widget bottomHost(({List<double> back, List<double> forward})? marks) {
       final ValueNotifier<int> page = ValueNotifier<int>(4);
-      return MaterialApp(
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.bottomCenter,
-            child: SizedBox(
-              width: 400,
-              child: MangaReaderBottomBar(
-                pageCount: 40,
-                pageListenable: page,
-                currentPage: () => page.value,
-                rtl: false,
-                onPageCommitted: (_) {},
-                jumpMarks: marks,
+      return withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(
+                width: 400,
+                child: MangaReaderBottomBar(
+                  pageCount: 40,
+                  pageListenable: page,
+                  currentPage: () => page.value,
+                  rtl: false,
+                  onPageCommitted: (_) {},
+                  jumpMarks: marks,
+                ),
               ),
             ),
           ),

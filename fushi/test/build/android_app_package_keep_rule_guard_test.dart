@@ -208,14 +208,14 @@ void main() {
           'and R8/linkage failures surface as Errors, not Exceptions.',
     );
 
-    final int register = activity.indexOf('mihonChannelHandler.register(');
+    final int register = activity.indexOf('mihonChannelHandler.attach(');
     expect(register, isNonNegative);
     // Narrow window on purpose: MainActivity null-checks the same field at the
     // teardown site too, and a whole-file `contains` is satisfied by that
     // unrelated check even when the register site is left unguarded.
     expect(
-      activity.substring(register < 120 ? 0 : register - 120, register),
-      contains('mihonChannelHandler != null'),
+      activity.substring(register < 320 ? 0 : register - 320, register),
+      contains('mihonChannelHandler == null'),
       reason:
           'If construction was skipped the field is null; registering it '
           'unconditionally would just move the crash to configureFlutterEngine.',

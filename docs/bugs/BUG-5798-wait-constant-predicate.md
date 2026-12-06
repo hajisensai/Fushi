@@ -1,0 +1,12 @@
+## BUG-5798 · 测试等待交给恒值判据：() => false 必然超时、() => true 退回按轮数猜
+- **报告**：2026-12-02（用户：develop 85ae0e9e85 定向批次 feedback_draft / feedback_pages / manga_series_page_local_ocr_entry 判红）
+- **真实性**：✅ 真 bug（测试侧，产品行为无回归）。b906b2a46b 把「轮数封顶」的 `settle` / `settleIo` / `_settle` / `waitUntil` 改成只看状态的 `pumpRealUntil` / `untilReal(Async)` 时，旧调用里「`() => false` = 转满上限再往下走」的写法原样留下，换了语义后必然等到 20 秒兜底超时：
+  - `fushi/test/feedback/feedback_draft_test.dart:252`（BUG-3241 用例）
+  - `fushi/test/feedback/feedback_pages_test.dart:1418 / 1958 / 1993 / 2022 / 2034 / 2238`（BUG-3264、联系方式三条、嵌入右栏 Ctrl+V）
+  - `fushi/test/feedback/feedback_video_account_pages_test.dart:436`、`fushi/test/lookup/gal_hook_overlay_voice_controls_test.dart:142`、`fushi/test/media/manga/manga_series_page_local_ocr_entry_test.dart:285`、`fushi/test/media/manga/manga_series_page_scrape_meta_test.dart:310`（同类，当批没跑到）
+  - `() => true`（`feedback_draft_test.dart:142 / 233 / 279`）是「转满 minRounds 轮」，又回到按轮数猜「草稿读完了」。
+  - 同批另一条：`manga_series_page_local_ocr_entry_test.dart:359`「书被删后作品页退出」等的是「页面已从树上消失」，可 `_settle` 只做不推假时钟的 `pump()`，退场转场永远走不完；旧写法靠 3 秒上限放行、再由 `pumpAndSettle` 走完转场，改成只看状态后必然超时。产品侧 `manga_series_page.dart` `_syncLocalVolume` 的 `Navigator.pop` 照常发生（不是 #4728 OCR 流水线带来的回归）。
+  - 同类的存量轮数等待：`fushi/test/media/music/visualizer/lyric_visualizer_host_test.dart` 的 `settleIo(() => false)`（转满 60 轮再读落盘结果，在 BUG-5767 账本里）。
+- **[x] ① 已修复** — 每处换成被测对象真实的完成信号：草稿存储串行队列走完（`test/feedback/feedback_draft_waits.dart`，防抖窗口取产品侧公开的 `kFeedbackDraftDebounce`）、假服务端「旧请求已答完」计数、`lastContact` 读完计数、剪贴板读取次数、视频压缩取消后半成品目录清空、平台通道回调已答复、OCR 按钮 `onPressed == null`、作品页路由不再 active、刮削资料读取链的收尾查询（drift 拦截器）、磁盘上的摆放真变成「靠右」。提交见 PR（fix/devreds-r6-behavior）。
+- **[x] ② 已加自动化测试** — `fushi/test/build/real_async_wait_ratchet_guard_test.dart` 新增 `constantConditionWaits`：恒值函数字面量交给 `pumpRealUntil` / `untilReal` / `untilRealAsync` / `untilListenable`，或交给同文件里转交判据的本地包装（包装套包装也认）一律判红；存量清零、不留账本（只豁免 helper 自己的契约测试 `test/helpers/wait_helpers_test.dart`）。BUG-5767 账本里 lyric_visualizer_host_test 一行删掉。
+- **备注**：self-mac 上 feedback_pages_test 的「Dart compiler exited unexpectedly」本轮在 develop 4244dc9519 上同机重跑没有复现（36 条用例照常编译执行），属远端机器一次性的编译进程崩溃，不是用例问题。

@@ -20,14 +20,11 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -302,9 +299,8 @@ class _GalLineTtsRulesPageState extends State<GalLineTtsRulesPage> {
     String? hint,
     String? error,
     required ValueChanged<String> onChanged,
-  }) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-    child: FushiTextField(
+  }) => _groupField(
+    FushiTextField(
       key: key,
       initialValue: initial,
       labelText: label,
@@ -316,6 +312,9 @@ class _GalLineTtsRulesPageState extends State<GalLineTtsRulesPage> {
       onChanged: onChanged,
     ),
   );
+
+  /// 分组里一整行的输入框（两套排法见 [SettingsGroupField]）。
+  Widget _groupField(FushiTextField field) => SettingsGroupField(field: field);
 
   Widget _speakerSection() => AdaptiveSettingsSection(
     title: t.gal_line_tts_speaker_section,
@@ -565,9 +564,8 @@ class _GalLineTtsRulesPageState extends State<GalLineTtsRulesPage> {
     return AdaptiveSettingsSection(
       title: t.gal_line_tts_test_section,
       children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: FushiTextField(
+        _groupField(
+          FushiTextField(
             key: const ValueKey<String>('gal-tts-test-input'),
             controller: _sample,
             minLines: 1,
@@ -608,9 +606,7 @@ class _GalLineTtsRulesPageState extends State<GalLineTtsRulesPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     final List<Widget> sections = <Widget>[
       Padding(
         padding: const EdgeInsets.only(bottom: 12),

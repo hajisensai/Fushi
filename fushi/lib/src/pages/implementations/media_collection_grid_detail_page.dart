@@ -43,7 +43,6 @@ import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show ShelfReadStatus;
 import 'package:fushi/src/media/collections/collection_one_key_sort.dart'
@@ -86,6 +85,8 @@ import 'package:fushi/src/pages/implementations/library_view_options.dart'
     show libraryGridSizeClassOf;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 合集详情页（书架 / 漫画库 / 游戏库共用；2026-10-06 M3E 重设计）。
 ///
@@ -458,7 +459,9 @@ class _MediaCollectionGridDetailPageState
     final List<MediaImageRow> rows =
         images
             .where(
-              (MediaImageRow r) => r.kind == kind.dbValue && r.path.isNotEmpty,
+              (MediaImageRow r) =>
+                  r.kind == kind.dbValue &&
+                  rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
             )
             .toList()
           ..sort(
@@ -466,7 +469,8 @@ class _MediaCollectionGridDetailPageState
                 a.position.compareTo(b.position),
           );
     for (final MediaImageRow row in rows) {
-      if (await File(row.path).exists()) return row.path;
+      final String path = rootRegistry.localPathOrEmpty(row.path);
+      if (await File(path).exists()) return path;
     }
     return null;
   }
@@ -569,10 +573,7 @@ class _MediaCollectionGridDetailPageState
         result.deleteStatistics,
       );
     }
-    await deleteMediaCollectionWithAssets(
-      widget.database,
-      widget.collection.id,
-    );
+    await widget.database.deleteMediaCollection(widget.collection.id);
     if (!mounted) return;
     widget.onChanged();
     Navigator.of(context).maybePop();
@@ -1065,38 +1066,38 @@ class _MediaCollectionGridDetailPageState
   /// 裸图标，不装胶囊底。「编辑标签」只在 hero 一处（见 [_buildAppBar]）。
   List<Widget> _headerActions(List<CollectionMemberEntry> arranged) {
     return <Widget>[
-      FushiIconButtonControl(
+      FushiIconButton(
         key: const ValueKey<String>('collection_detail_rename'),
         tooltip: t.rename_collection,
-        icon: const FushiIcon(FushiIcons.rename),
-        onPressed: renameDetailCollection,
+        icon: FushiIcons.rename,
+        onTap: renameDetailCollection,
       ),
       if (_sort != CollectionMemberSort.manual)
-        FushiIconButtonControl(
+        FushiIconButton(
           key: const ValueKey<String>('collection_detail_header_save_order'),
           tooltip: t.collection_detail_save_order,
-          icon: const FushiIcon(FushiIcons.download),
-          onPressed: () => _saveViewOrder(arranged),
+          icon: FushiIcons.download,
+          onTap: () => _saveViewOrder(arranged),
         ),
       if (_artScrapeAvailable) ...<Widget>[
-        FushiIconButtonControl(
+        FushiIconButton(
           key: const ValueKey<String>('collection_detail_art_scrape'),
           tooltip: t.collection_art_scrape_action,
-          icon: const FushiIcon(FushiIcons.imageSearch),
-          onPressed: _scrapeArt,
+          icon: FushiIcons.imageSearch,
+          onTap: _scrapeArt,
         ),
-        FushiIconButtonControl(
+        FushiIconButton(
           key: const ValueKey<String>('collection_detail_art_clear'),
           tooltip: t.collection_art_scrape_clear,
-          icon: const FushiIcon(FushiIcons.deleteSweep),
-          onPressed: _clearArt,
+          icon: FushiIcons.deleteSweep,
+          onTap: _clearArt,
         ),
       ],
-      FushiIconButtonControl(
+      FushiIconButton(
         key: const ValueKey<String>('collection_detail_delete'),
         tooltip: t.delete_collection,
-        icon: const FushiIcon(FushiIcons.delete),
-        onPressed: _delete,
+        icon: FushiIcons.delete,
+        onTap: _delete,
       ),
     ];
   }
@@ -2014,110 +2015,118 @@ class _MediaCollectionGridDetailPageState
   /// iOS 编辑态的玻璃底栏 [BatchActionBar]（「已选 n 项」+ 全选 / 反选 + 动作
   /// 字形），退出编辑仍由工具栏的选择开关 / 返回键负责。
   Widget _buildSelectionBar(List<CollectionMemberEntry> arranged) {
-    if (isGlassDesign(context)) return _buildAppleSelectionBar(arranged);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool hasSelection = _selected.isNotEmpty;
-    final ({
-      Color container,
-      Color foreground,
-      Color selectedContainer,
-      Color selectedForeground,
-    })
-    palette = fushiFloatingToolbarPalette(context);
-    final Widget countPill = FushiFloatingPill(
-      color: palette.container,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          FushiIconButtonControl(
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            icon: const FushiIcon(FushiIcons.close),
-            onPressed: _endSelection,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleSelectionBar(arranged),
+      material: (BuildContext context) {
+        final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+        final bool hasSelection = _selected.isNotEmpty;
+        final ({
+          Color container,
+          Color foreground,
+          Color selectedContainer,
+          Color selectedForeground,
+        })
+        palette = fushiFloatingToolbarPalette(context);
+        final Widget countPill = FushiFloatingPill(
+          color: palette.container,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiIconButtonControl(
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                icon: const FushiIcon(FushiIcons.close),
+                onPressed: _endSelection,
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 12),
+                child: Text(
+                  t.batch_selected_count(n: _selected.length),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(color: palette.foreground),
+                ),
+              ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 12),
-            child: Text(
-              t.batch_selected_count(n: _selected.length),
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(color: palette.foreground),
-            ),
-          ),
-        ],
-      ),
-    );
-    final Widget toolbar = FushiFloatingToolbar(
-      variant: FushiFloatingToolbarVariant.vibrant,
-      groups: <List<FushiToolbarItem>>[
-        <FushiToolbarItem>[
-          FushiToolbarItem(
-            key: const ValueKey<String>('collection_detail_batch_tag'),
-            icon: FushiIcons.tag,
-            label: t.tag_label,
-            onPressed: hasSelection ? _batchTag : null,
-          ),
-          if (widget.onSetMembersCompleted != null) ...<FushiToolbarItem>[
-            FushiToolbarItem(
-              key: const ValueKey<String>('collection_detail_batch_read'),
-              icon: FushiIcons.success,
-              label: t.book_mark_completed_action,
-              onPressed: hasSelection ? () => _batchSetCompleted(true) : null,
-            ),
-            FushiToolbarItem(
-              key: const ValueKey<String>('collection_detail_batch_unread'),
-              icon: FushiIcons.radioUnchecked,
-              label: t.book_mark_uncompleted_action,
-              onPressed: hasSelection ? () => _batchSetCompleted(false) : null,
-            ),
+        );
+        final Widget toolbar = FushiFloatingToolbar(
+          variant: FushiFloatingToolbarVariant.vibrant,
+          groups: <List<FushiToolbarItem>>[
+            <FushiToolbarItem>[
+              FushiToolbarItem(
+                key: const ValueKey<String>('collection_detail_batch_tag'),
+                icon: FushiIcons.tag,
+                label: t.tag_label,
+                onPressed: hasSelection ? _batchTag : null,
+              ),
+              if (widget.onSetMembersCompleted != null) ...<FushiToolbarItem>[
+                FushiToolbarItem(
+                  key: const ValueKey<String>('collection_detail_batch_read'),
+                  icon: FushiIcons.success,
+                  label: t.book_mark_completed_action,
+                  onPressed: hasSelection
+                      ? () => _batchSetCompleted(true)
+                      : null,
+                ),
+                FushiToolbarItem(
+                  key: const ValueKey<String>('collection_detail_batch_unread'),
+                  icon: FushiIcons.radioUnchecked,
+                  label: t.book_mark_uncompleted_action,
+                  onPressed: hasSelection
+                      ? () => _batchSetCompleted(false)
+                      : null,
+                ),
+              ],
+              FushiToolbarItem(
+                key: const ValueKey<String>('collection_detail_batch_move'),
+                icon: FushiIcons.moveFile,
+                label: t.collection_detail_move_to,
+                onPressed: hasSelection ? _batchMove : null,
+              ),
+              FushiToolbarItem(
+                key: const ValueKey<String>('collection_detail_batch_remove'),
+                icon: FushiIcons.removeCircle,
+                label: t.collection_remove_member,
+                onPressed: hasSelection ? _batchRemove : null,
+              ),
+            ],
           ],
-          FushiToolbarItem(
-            key: const ValueKey<String>('collection_detail_batch_move'),
-            icon: FushiIcons.moveFile,
-            label: t.collection_detail_move_to,
-            onPressed: hasSelection ? _batchMove : null,
+        );
+        return Positioned(
+          left: 0,
+          right: 0,
+          bottom: tokens.spacing.card,
+          child: FushiChromeReveal(
+            visible: _selecting,
+            from: AxisDirection.down,
+            child: Center(
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints c) {
+                  if (c.maxWidth >= 640) {
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        countPill,
+                        SizedBox(width: tokens.spacing.gap),
+                        toolbar,
+                      ],
+                    );
+                  }
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      countPill,
+                      SizedBox(height: tokens.spacing.gap),
+                      toolbar,
+                    ],
+                  );
+                },
+              ),
+            ),
           ),
-          FushiToolbarItem(
-            key: const ValueKey<String>('collection_detail_batch_remove'),
-            icon: FushiIcons.removeCircle,
-            label: t.collection_remove_member,
-            onPressed: hasSelection ? _batchRemove : null,
-          ),
-        ],
-      ],
-    );
-    return Positioned(
-      left: 0,
-      right: 0,
-      bottom: tokens.spacing.card,
-      child: FushiChromeReveal(
-        visible: _selecting,
-        from: AxisDirection.down,
-        child: Center(
-          child: LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints c) {
-              if (c.maxWidth >= 640) {
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    countPill,
-                    SizedBox(width: tokens.spacing.gap),
-                    toolbar,
-                  ],
-                );
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  countPill,
-                  SizedBox(height: tokens.spacing.gap),
-                  toolbar,
-                ],
-              );
-            },
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -2340,7 +2349,7 @@ class _MemberGridTile extends StatelessWidget {
   Widget _buildTile(BuildContext context, BorderRadius? blockRadius) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool material =
+    final bool coverMaterial =
         blockRadius != null || _hasCoverMaterial(context, child);
     final BorderRadius radius = blockRadius ?? tokens.radii.cardRadius;
     return ContextMenuTrigger(
@@ -2350,10 +2359,10 @@ class _MemberGridTile extends StatelessWidget {
         child: InkWell(
           borderRadius: radius,
           // 材质卡的悬停 / 按压反馈是卡片自己的抬升 + 扫光，不再垫灰底板。
-          overlayColor: material
+          overlayColor: coverMaterial
               ? const WidgetStatePropertyAll<Color>(Colors.transparent)
               : null,
-          splashFactory: material ? NoSplash.splashFactory : null,
+          splashFactory: coverMaterial ? NoSplash.splashFactory : null,
           onTap: onTap,
           onLongPress: _memberLongPressHandler(
             context,
@@ -2439,7 +2448,7 @@ class _MemberListRow extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final bool apple = isGlassDesign(context);
+    final _MemberRowStyle rowStyle = _MemberRowStyle.of(context);
     final CollectionMemberInfo? info = entry.info;
     final double? progress = info == null
         ? null
@@ -2452,7 +2461,7 @@ class _MemberListRow extends StatelessWidget {
             ShelfReadStatus.finished => t.shelf_filter_read_status_finished,
           };
     final Widget thumb = ClipRRect(
-      borderRadius: BorderRadius.circular(apple ? 6 : 10),
+      borderRadius: rowStyle.thumbRadius,
       child: SizedBox(
         width: 44,
         height: 66,
@@ -2474,14 +2483,8 @@ class _MemberListRow extends StatelessWidget {
       child: Padding(
         padding: EdgeInsets.only(bottom: tokens.spacing.gap),
         child: Material(
-          color: selected
-              ? scheme.secondaryContainer
-              : apple
-              ? Colors.transparent
-              : scheme.surfaceContainerLow,
-          borderRadius: apple
-              ? FushiM3eShape.smallRadius
-              : FushiM3eShape.cardRadius,
+          color: selected ? scheme.secondaryContainer : rowStyle.restFill,
+          borderRadius: rowStyle.rowRadius,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
@@ -2528,15 +2531,9 @@ class _MemberListRow extends StatelessWidget {
                               wavy: false,
                               color:
                                   info?.readStatus == ShelfReadStatus.finished
-                                  ? (apple
-                                        ? appleColorsOf(context).success
-                                        : scheme.tertiary)
-                                  : (apple
-                                        ? appleColorsOf(context).accent
-                                        : scheme.primary),
-                              backgroundColor: apple
-                                  ? appleColorsOf(context).tertiaryFill
-                                  : scheme.secondaryContainer,
+                                  ? (FushiRoleColors.of(context).success)
+                                  : (FushiRoleColors.of(context).accent),
+                              backgroundColor: rowStyle.progressTrack,
                             ),
                           ),
                         ],
@@ -2622,9 +2619,10 @@ class _EmptyCollection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
+    final _EmptyCollectionBadgeStyle badge = _EmptyCollectionBadgeStyle.of(
+      context,
+    );
     return Center(
       child: Padding(
         padding: EdgeInsets.all(tokens.spacing.card * 2),
@@ -2637,17 +2635,13 @@ class _EmptyCollection extends StatelessWidget {
                 width: 112,
                 height: 112,
                 decoration: BoxDecoration(
-                  color: apple
-                      ? appleColorsOf(context).secondaryFill
-                      : scheme.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(apple ? 56 : 36),
+                  color: badge.fill,
+                  borderRadius: badge.radius,
                 ),
                 child: FushiIcon(
                   FushiIcons.collection,
                   size: 52,
-                  color: apple
-                      ? appleColorsOf(context).secondaryLabel
-                      : scheme.onTertiaryContainer,
+                  color: badge.foreground,
                 ),
               ),
               SizedBox(height: tokens.spacing.card),
@@ -2696,14 +2690,14 @@ class _HoverableMemberCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool eink = isEinkTheme(context);
-    final bool material = _hasCoverMaterial(context, child);
+    final bool coverMaterial = _hasCoverMaterial(context, child);
     return FushiHoverLiftRelay(
       cursor: SystemMouseCursors.click,
       builder: (BuildContext context, bool hovering) => Stack(
         fit: StackFit.expand,
         children: <Widget>[
           IgnorePointer(child: child),
-          if (hovering && hoverOverlay && !material)
+          if (hovering && hoverOverlay && !coverMaterial)
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(
@@ -2730,3 +2724,77 @@ class _HoverableMemberCard extends StatelessWidget {
 
 /// 成员卡上下文菜单动作。
 enum _MemberMenuAction { open, remove }
+
+/// 合集成员行的样式契约。M3E：surfaceContainerLow 底的 20 圆角卡、封面 10 圆角、
+/// 进度条轨道 secondaryContainer；Apple：无底的小圆角行、封面 6 圆角、进度条轨道
+/// tertiaryFill。选中态两套都是 secondaryContainer（不在契约里）。
+@immutable
+class _MemberRowStyle implements FushiSkinStyle {
+  const _MemberRowStyle({
+    required this.thumbRadius,
+    required this.restFill,
+    required this.rowRadius,
+    required this.progressTrack,
+  });
+
+  factory _MemberRowStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_MemberRowStyle>(
+        context,
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _MemberRowStyle(
+            thumbRadius: const BorderRadius.all(Radius.circular(10)),
+            restFill: scheme.surfaceContainerLow,
+            rowRadius: FushiM3eShape.cardRadius,
+            progressTrack: scheme.secondaryContainer,
+          );
+        },
+        apple: () => _MemberRowStyle(
+          thumbRadius: const BorderRadius.all(Radius.circular(6)),
+          restFill: Colors.transparent,
+          rowRadius: FushiM3eShape.smallRadius,
+          progressTrack: appleColorsOf(context).tertiaryFill,
+        ),
+      );
+
+  final BorderRadius thumbRadius;
+  final Color restFill;
+  final BorderRadius rowRadius;
+  final Color progressTrack;
+}
+
+/// 空合集插画徽记的样式契约：M3E tertiaryContainer 36 圆角方块；Apple
+/// secondaryFill 圆形 + secondaryLabel 字形。
+@immutable
+class _EmptyCollectionBadgeStyle implements FushiSkinStyle {
+  const _EmptyCollectionBadgeStyle({
+    required this.fill,
+    required this.radius,
+    required this.foreground,
+  });
+
+  factory _EmptyCollectionBadgeStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_EmptyCollectionBadgeStyle>(
+        context,
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _EmptyCollectionBadgeStyle(
+            fill: scheme.tertiaryContainer,
+            radius: const BorderRadius.all(Radius.circular(36)),
+            foreground: scheme.onTertiaryContainer,
+          );
+        },
+        apple: () {
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _EmptyCollectionBadgeStyle(
+            fill: apple.secondaryFill,
+            radius: const BorderRadius.all(Radius.circular(56)),
+            foreground: apple.secondaryLabel,
+          );
+        },
+      );
+
+  final Color fill;
+  final BorderRadius radius;
+  final Color foreground;
+}

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show ffmpegPathOverride, ffmpegPlatformBackendProvider, ffprobePathOverride;
 import 'package:fushi_engine/media/video/bluray/bluray_ffmpeg_input.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_media_session.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_ffmpeg_input.dart';
@@ -10,6 +12,9 @@ import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:meta/meta.dart';
+
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show ffmpegPathOverride, ffmpegPlatformBackendProvider, ffprobePathOverride;
 
 /// 一次 ffmpeg 执行的结果。
 ///
@@ -149,13 +154,13 @@ String extractFfmpegFailureReason(String stderr) {
   const String genericTrailer = 'conversion failed!';
   String? tail;
   String? trailer;
-  for (int i = lines.length - 1; i >= 0; i--) {
-    if (!isErrorLine(lines[i])) continue;
-    if (lines[i].toLowerCase() == genericTrailer) {
-      trailer ??= lines[i];
+  for (final String line in lines.reversed) {
+    if (!isErrorLine(line)) continue;
+    if (line.toLowerCase() == genericTrailer) {
+      trailer ??= line;
       continue;
     }
-    tail = lines[i];
+    tail = line;
     break;
   }
   if (tail != null) {
@@ -163,12 +168,11 @@ String extractFfmpegFailureReason(String stderr) {
       (String l) => l.toLowerCase().startsWith('stream mapping:'),
     );
     if (mapping >= 0) {
-      for (int i = mapping + 1; i < lines.length; i++) {
-        if (!isErrorLine(lines[i]) ||
-            lines[i].toLowerCase() == genericTrailer) {
+      for (final String line in lines.skip(mapping + 1)) {
+        if (!isErrorLine(line) || line.toLowerCase() == genericTrailer) {
           continue;
         }
-        return lines[i] == tail ? tail : '${lines[i]} | $tail';
+        return line == tail ? tail : '$line | $tail';
       }
     }
     return tail;
@@ -192,8 +196,8 @@ String extractFfmpegFailureReason(String stderr) {
         lower.startsWith('lib');
   }
 
-  for (int i = lines.length - 1; i >= 0; i--) {
-    if (!isNoise(lines[i])) return lines[i];
+  for (final String line in lines.reversed) {
+    if (!isNoise(line)) return line;
   }
   return lines.last;
 }
@@ -300,8 +304,7 @@ String resolveFfmpegExecutable() => resolveFfmpegExecutableFrom(
 /// 捆绑损坏回退、跑不起来如实抛。之所以不是「配置项写进子进程环境」：
 /// `Platform.environment` 只读，服务端启动后没法给自己设环境变量；此前配置项只做
 /// 展示 + 提示用户去设 `FUSHI_FFMPEG`，等于配置文件里放了个不生效的键。
-String? ffmpegPathOverride;
-String? ffprobePathOverride;
+// `ffmpegPathOverride` / `ffprobePathOverride` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
 
 /// 「显式覆盖」的单一入口：宿主装配值 > 环境变量（新名 > 旧名）> null。
 /// 所有拿 override 的地方（解析、CLI 后端、后端选择）都只问这里。
@@ -435,6 +438,10 @@ Map<String, String>? ffmpegChildEnvironment(List<String> args) =>
 /// `exitCode.timeout` 超时则 SIGKILL 并等进程退出后返回 `returnCode:null`。
 /// 可执行文件不存在时 `Process.start` 抛 [ProcessException]，**向上传播**。
 /// 收集的管道一律宽容 UTF-8 解码（`allowMalformed`），绝不因个别非法字节抛错。
+///
+/// 在后台写库工作里跑（[DatabaseWorkToken.current] 非空）时，库开始关（备份恢复、数据
+/// 根迁移……）就 SIGKILL 子进程、等它真正退出后返回 `returnCode:null`：关库不必等一次
+/// 抽帧 / 探测自然跑完，子进程打开的封面 / 临时文件也随之释放（BUG-5387 审查遗留）。
 Future<FfmpegRunResult> _runToolProcess(
   String executable,
   List<String> args,
@@ -446,6 +453,35 @@ Future<FfmpegRunResult> _runToolProcess(
     args,
     environment: ffmpegChildEnvironment(args),
   );
+  // 超时与关库取消共用这一处强杀：两条路径都要 SIGKILL 后等进程退出再返回。
+  void kill() => process.kill(ProcessSignal.sigkill);
+  bool cancelled = false;
+  final void Function() unlinkCancel = DatabaseWorkToken.abortOnCancel(() {
+    cancelled = true;
+    kill();
+  });
+  try {
+    return await _collectToolProcess(
+      process,
+      executable,
+      timeout,
+      streams,
+      kill: kill,
+      cancelled: () => cancelled,
+    );
+  } finally {
+    unlinkCancel();
+  }
+}
+
+Future<FfmpegRunResult> _collectToolProcess(
+  Process process,
+  String executable,
+  Duration timeout,
+  _ToolOutputStreams streams, {
+  required void Function() kill,
+  required bool Function() cancelled,
+}) async {
   Future<String> collect(Stream<List<int>> stream) =>
       stream.transform(const Utf8Decoder(allowMalformed: true)).join();
   Future<String> drain(Stream<List<int>> stream) =>
@@ -460,6 +496,14 @@ Future<FfmpegRunResult> _runToolProcess(
     final int code = await process.exitCode.timeout(timeout);
     final String out = await stdoutText;
     final String err = await stderrText;
+    if (cancelled()) {
+      return FfmpegRunResult(
+        returnCode: null,
+        output: '$kFfmpegCancelledMarker: database is closing',
+        executable: executable,
+        attemptedExecutables: <String>[executable],
+      );
+    }
     return FfmpegRunResult(
       returnCode: code,
       output: switch (streams) {
@@ -472,7 +516,7 @@ Future<FfmpegRunResult> _runToolProcess(
       attemptedExecutables: <String>[executable],
     );
   } on TimeoutException {
-    process.kill(ProcessSignal.sigkill);
+    kill();
     // Reap the killed process before its caller removes command-scoped inputs.
     // On Windows an open concat manifest cannot be deleted while FFmpeg lives.
     await process.exitCode;
@@ -951,7 +995,7 @@ void setFfmpegBackendForTesting(FfmpegBackend? backend) {
 /// 平台专属后端装配点：Flutter app 在 `main()` 里装 `KitFfmpegBackend`
 /// （Android / iOS 进程内 ffmpeg-kit，实现留在 app，引擎不依赖插件）；无头
 /// 服务端与桌面不装，走系统 CLI。`FUSHI_FFMPEG` 覆盖永远优先于它。
-FfmpegBackend Function()? ffmpegPlatformBackendProvider;
+// `ffmpegPlatformBackendProvider` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
 
 FfmpegBackend _selectBackend() {
   // 显式覆盖（宿主装配 / FUSHI_FFMPEG）→ 系统 CLI，永远优先于平台后端。

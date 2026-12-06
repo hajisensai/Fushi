@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// ad-hoc 签名的 macOS 包默认指定要求是 cdhash，每次构建都变，TCC（辅助功能）
 /// 授权因此每次更新都失效——全局查词要重新授权。发布工作流必须在所有 bundle 改动
 /// 之后、只在非 Developer ID 路径上给外层 app 钉按 bundle id 判定的指定要求。
@@ -18,7 +20,12 @@ void main() {
       workflow.indexOf(stepName),
       workflow.indexOf('- name: Import Developer ID certificate'),
     );
-    expect(step, contains("if: steps.signing.outputs.macos_signed != 'true'"));
+    expect(
+      ciConditionSelection(
+        RegExp(r'^\s+if: (.*)$', multiLine: true).firstMatch(step)?.group(1),
+      ),
+      contains("steps.signing.outputs.macos_signed != 'true'"),
+    );
     expect(
       step,
       contains(r'-r="designated => identifier \"$bundle_id\""'),

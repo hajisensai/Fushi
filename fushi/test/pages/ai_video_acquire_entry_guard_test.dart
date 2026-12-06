@@ -67,7 +67,7 @@ void main() {
     expect(noProvider, greaterThan(disabled));
     expect(
       assembly.substring(start, disabled),
-      contains('!isAiModuleEnabled(appModel.moduleVisibility)'),
+      contains('!isAiModuleEnabled(host.moduleVisibility)'),
       reason: '模块关闭必须先于「没配提供商」判出，否则对端被引向已隐藏的设置页。',
     );
   });

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -305,10 +306,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
     if (value && _tapHandler == null) return;
     // Apple 路径不挂 [_trackPress]；防御性地不让弹簧在 Apple 下跑。
     if (isGlassDesign(context)) return;
-    _press.animateTo(
-      value ? 1 : 0,
-      animate: fushiExpressiveMotionEnabled(context),
-    );
+    _press.animateTo(value ? 1 : 0, animate: fushiMotionEnabled(context));
   }
 
   /// 包一层指针监听，把按下 / 抬起喂给 [_press]。用 [Listener] 而不是手势
@@ -444,7 +442,9 @@ class _FushiIconButtonState extends State<FushiIconButton>
       );
     }
     if (widget.isWideTapArea && glass) {
-      final double extent = fushiAppleCompact(context) ? 36 : 44;
+      final double extent = fushiAppleCompact(context)
+          ? 36 * fushiAppleMacScale(context)
+          : 44;
       return _focusable(
         context,
         _withTooltip(_buildAppleIcon(context, tokens, minTapExtent: extent)),
@@ -512,9 +512,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
       shape: fixedShape == null
           ? null
           : WidgetStatePropertyAll<OutlinedBorder>(fixedShape),
-      animationDuration: fushiExpressiveMotionEnabled(context)
-          ? null
-          : Duration.zero,
+      animationDuration: fushiMotionEnabled(context) ? null : Duration.zero,
     );
     if (!eink && background == null) {
       // 选中态补浅色底（官方标准 toggle 不加容器，见
@@ -624,7 +622,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
   ) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool morph = fushiExpressiveMotionEnabled(context);
+    final bool morph = fushiMotionEnabled(context);
     final Color contentColor = enabled
         ? (widget.enabledColor ??
               (eink ? enabledColor : cs.onSecondaryContainer))
@@ -712,8 +710,9 @@ class _FushiIconButtonState extends State<FushiIconButton>
   Widget _buildAppleLabelPill(BuildContext context, String label) {
     final FushiAppleColors apple = appleColorsOf(context);
     final bool compact = fushiAppleCompact(context);
+    final double macScale = fushiAppleMacScale(context);
     final bool inGroup = FushiToolbarScope.inGlassGroupOf(context);
-    final double height = compact ? 32 : 36;
+    final double height = compact ? 32 * macScale : 36;
     final Color contentColor = enabled
         ? (widget.enabledColor ?? apple.label)
         : (widget.disabledColor ?? apple.tertiaryLabel);
@@ -727,15 +726,15 @@ class _FushiIconButtonState extends State<FushiIconButton>
         height: height,
         child: Padding(
           padding: EdgeInsetsDirectional.only(
-            start: compact ? 10 : 12,
-            end: compact ? 12 : 14,
+            start: compact ? 10 * macScale : 12,
+            end: compact ? 12 * macScale : 14,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               FushiIcon(
                 widget.icon,
-                size: widget.size ?? (compact ? 15 : 17),
+                size: widget.size ?? (compact ? 15 * macScale : 17),
                 color: contentColor,
               ),
               const SizedBox(width: 6),
@@ -746,7 +745,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
                             const TextStyle())
                         .copyWith(
                           color: contentColor,
-                          fontSize: compact ? 13 : 15,
+                          fontSize: compact ? 13 * macScale : 15,
                           fontWeight: FontWeight.w500,
                         ),
               ),
@@ -783,6 +782,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
   }) {
     final FushiAppleColors apple = appleColorsOf(context);
     final bool compact = fushiAppleCompact(context);
+    final double macScale = fushiAppleMacScale(context);
     final bool selected = widget.selected ?? false;
     final bool inGroup = FushiToolbarScope.inGlassGroupOf(context);
     final Color iconColor = !enabled
@@ -806,7 +806,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
           padding: widget.padding ?? EdgeInsets.all(tokens.spacing.gap),
           child: FushiIcon(
             widget.icon,
-            size: widget.size ?? (compact ? 18 : 20),
+            size: widget.size ?? (compact ? 18 * macScale : 20),
             color: iconColor,
           ),
         ),
@@ -938,10 +938,12 @@ class _AppleIconPressableState extends State<_AppleIconPressable> {
               ? widget.hoverFill
               : Color.alphaBlend(widget.hoverFill, fill));
     final Widget body = AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
+      duration: fushiMotionDuration(context, FushiMotion.micro),
       decoration: ShapeDecoration(color: color, shape: widget.shape),
       child: AnimatedOpacity(
-        duration: _pressed ? Duration.zero : const Duration(milliseconds: 180),
+        duration: _pressed
+            ? Duration.zero
+            : fushiMotionDuration(context, _kPressReleaseFade),
         opacity: _pressed ? 0.35 : 1,
         child: widget.child,
       ),
@@ -975,3 +977,15 @@ class _AppleIconPressableState extends State<_AppleIconPressable> {
     );
   }
 }
+
+/// 按压反馈松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
+const Duration _kPressReleaseFade = Duration(milliseconds: 180);
+
+/// 输入框旁的主操作钮（提交搜索、按字数跳转）的外形，两套设计系统：Apple 是强调色
+/// 实心圆；M3E 是 16 圆角方块（形状上与胶囊输入框拉开对比）。
+ShapeBorder fushiFieldActionShape(BuildContext context) =>
+    isGlassDesign(context)
+    ? const CircleBorder()
+    : const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(16)),
+      );

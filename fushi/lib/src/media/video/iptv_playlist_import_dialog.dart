@@ -6,6 +6,9 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/drag_drop/drop_classification.dart'
+    show kDragPlaylistExtensions;
+import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
 import 'package:fushi/src/media/import/import_dialog_blocks.dart';
 import 'package:fushi/src/media/import/import_dialog_frame.dart';
@@ -39,10 +42,12 @@ class IptvPlaylistImported extends IptvPlaylistImportOutcome {
 /// 填进来的其实是一条 HLS 流（media / master playlist）：不拆频道，交给调用方
 /// 按单个视频导入（远端 = 流链接导入，本地 = 视频文件导入）。
 class IptvPlaylistIsHlsStream extends IptvPlaylistImportOutcome {
-  const IptvPlaylistIsHlsStream({this.url, this.localPath});
+  const IptvPlaylistIsHlsStream({this.url, this.localFile});
 
   final String? url;
-  final String? localPath;
+
+  /// 本地清单文件连同出处（移动端选择器交来的是临时副本，导入视频时要收进持久目录）。
+  final PickedFilePath? localFile;
 }
 
 /// 「导入 IPTV / M3U 频道列表」对话框：填列表 URL 或选本地 `.m3u` / `.m3u8`。
@@ -62,7 +67,7 @@ class IptvPlaylistImportDialog extends StatefulWidget {
 class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
     with ImportFlowMixin<IptvPlaylistImportDialog> {
   final TextEditingController _urlController = TextEditingController();
-  String? _localPath;
+  PickedFilePath? _localFile;
 
   @override
   void dispose() {
@@ -72,21 +77,22 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
 
   bool get _urlValid => isPlayableStreamUrl(_urlController.text);
 
-  bool get _canImport => !importing && (_urlValid || _localPath != null);
+  bool get _canImport => !importing && (_urlValid || _localFile != null);
 
   Future<void> _pickFile() async {
-    final String? path = await pickSystemFilePath(
+    final PickedFilePath? picked = await pickSystemFilePathDetailed(
       context: context,
-      allowedExtensions: const <String>{'m3u', 'm3u8'},
+      // IPTV 频道清单与视频清单同是 M3U 格式：扩展名取同一份（引擎 kPlaylistManifestExtensions）。
+      allowedExtensions: kDragPlaylistExtensions,
     );
-    if (path == null || !mounted) return;
-    setState(() => _localPath = path);
+    if (picked == null || !mounted) return;
+    setState(() => _localFile = picked);
   }
 
   Future<void> _doImport() async {
     if (!_canImport) return;
     final String url = _urlController.text.trim();
-    final String? localPath = _urlValid ? null : _localPath;
+    final PickedFilePath? localFile = _urlValid ? null : _localFile;
     final AppModel appModel = ProviderScope.containerOf(
       context,
       listen: false,
@@ -94,8 +100,8 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
     await runImport(
       logTag: 'IptvPlaylistImportDialog.import',
       action: () async {
-        final IptvPlaylistSource source = localPath != null
-            ? await readLocalIptvPlaylist(localPath)
+        final IptvPlaylistSource source = localFile != null
+            ? await readLocalIptvPlaylist(localFile.path)
             : await fetchRemoteIptvPlaylist(url);
         // 与导入同一基址判：远端列表里被解析层拒收的本地条目不算频道。
         switch (classifyM3uPlaylist(source.content, baseDir: source.baseDir)) {
@@ -103,7 +109,7 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
             if (!mounted) return;
             closeOwnRoute(
               context,
-              IptvPlaylistIsHlsStream(url: source.url, localPath: localPath),
+              IptvPlaylistIsHlsStream(url: source.url, localFile: localFile),
             );
             return;
           case M3uPlaylistKind.empty:
@@ -175,19 +181,20 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
               FushiStaggeredEntrance(
                 index: 0,
                 child: ImportPickBlock(
+                  groupTitle: t.import_group_local_file,
                   tone: importMethodTone(
                     ImportMethodKind.iptv,
                     ImportTone.cyan,
                   ),
                   icon: FushiIcons.file,
-                  title: _localPath == null
+                  title: _localFile == null
                       ? t.video_iptv_pick_file
-                      : p.basename(_localPath!),
-                  subtitle: _localPath == null ? null : t.video_iptv_pick_file,
-                  selected: _localPath != null,
+                      : p.basename(_localFile!.path),
+                  subtitle: _localFile == null ? null : t.video_iptv_pick_file,
+                  selected: _localFile != null,
                   enabled: !importing,
                   onTap: _pickFile,
-                  onClear: () => setState(() => _localPath = null),
+                  onClear: () => setState(() => _localFile = null),
                 ),
               ),
               SizedBox(height: tokens.spacing.card),
@@ -195,6 +202,7 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
                 index: 1,
                 child: ImportSectionBlock(
                   tone: ImportTone.rose,
+                  groupTitle: t.import_group_web_address,
                   children: <Widget>[
                     FushiTextField(
                       controller: _urlController,
@@ -219,9 +227,11 @@ class _IptvPlaylistImportDialogState extends State<IptvPlaylistImportDialog>
           ),
         ),
         actions: <Widget>[
-          FushiTextButton(
-            onPressed: importing ? null : () => Navigator.pop(context),
-            child: Text(t.dialog_cancel),
+          FushiSheetAction.cancel(
+            child: FushiTextButton(
+              onPressed: importing ? null : () => Navigator.pop(context),
+              child: Text(t.dialog_cancel),
+            ),
           ),
           buildImportAction(
             context,

@@ -9,6 +9,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 
+import '../helpers/fake_seek_backend.dart';
+
 void main() {
   late FushiDatabase db;
   late FavoriteSentenceRepository favorites;
@@ -67,6 +69,37 @@ void main() {
     expect(player.playing, false);
     expect(player.commands, <String>['pause', 'play']);
   });
+
+  test(
+    'lookupEnd with resume: false lets go of the pause without resuming',
+    () async {
+      // 手机上制卡后选「关闭弹窗、不续播」：电脑放掉这次查词的按住，但不替用户播起来；
+      // 之后的查词照常按住、照常续播（按住没有残留）。
+      final Map<String, Object?> lookup = await call(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      expect(player.commands, <String>['pause']);
+      await call('lookupEnd', <String, dynamic>{
+        'contextId': lookup['contextId'],
+        'resume': false,
+      });
+      expect(player.playing, false);
+      expect(player.commands, <String>['pause']);
+
+      player.playing = true;
+      player.notify();
+      final Map<String, Object?> next = await call(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      await call('lookupEnd', <String, dynamic>{
+        'contextId': next['contextId'],
+      });
+      expect(player.playing, true);
+      expect(player.commands, <String>['pause', 'pause', 'play']);
+    },
+  );
 
   test(
     'switching rows with replaceContextId hands the pause over without resuming',
@@ -201,6 +234,31 @@ void main() {
       player.notify();
       state = await host.handle('snapshot', <String, dynamic>{}, 'phone');
       expect(state.containsKey('error'), isFalse);
+    },
+  );
+
+  test(
+    'reported error carries its reason on the snapshot, cleared with it',
+    () async {
+      host.reportError('favorite_source_unavailable', reason: 'peer_offline');
+      Map<String, Object?> state = await host.handle(
+        'snapshot',
+        <String, dynamic>{},
+        'phone',
+      );
+      expect(state['error'], 'favorite_source_unavailable');
+      expect(state['errorReason'], 'peer_offline');
+      await call('command', <String, dynamic>{'action': 'pause'});
+      state = await host.handle('snapshot', <String, dynamic>{}, 'phone');
+      expect(state.containsKey('error'), isFalse);
+      expect(state.containsKey('errorReason'), isFalse);
+
+      // A failure reported without a reason does not inherit an old one.
+      host.reportError('favorite_source_unavailable', reason: 'peer_offline');
+      host.reportError('favorite_subtitle_ambiguous');
+      state = await host.handle('snapshot', <String, dynamic>{}, 'phone');
+      expect(state['error'], 'favorite_subtitle_ambiguous');
+      expect(state.containsKey('errorReason'), isFalse);
     },
   );
 
@@ -532,10 +590,75 @@ void main() {
     expect(status['error'], 'video_extraction_unavailable');
   });
 
+  test('制卡任务 id 跨进程唯一：重启后的 host 查不到旧 id，不会撞上新任务', () async {
+    // 手机按 taskId 轮询 mineStatus。旧实现按 `mine_<序号>` 发号，重启后（新 host）
+    // 第一张卡拿到与旧进程第一张卡同一个 id，手机手里的旧 id 就读到了别的卡的结局。
+    Future<Map<String, Object?>> Function(String, Map<String, dynamic>) phone(
+      VideoRemoteHost target,
+      Map<String, Object?> state,
+    ) =>
+        (String op, Map<String, dynamic> data) =>
+            target.handle(op, <String, dynamic>{
+              'sessionId': state['sessionId'],
+              'subtitleVersion': state['subtitleVersion'],
+              'requestId': 'request_${++serial}',
+              ...data,
+            }, 'phone');
+
+    Future<String> acceptMine(
+      Future<Map<String, Object?>> Function(String, Map<String, dynamic>) on,
+    ) async {
+      final Map<String, Object?> lookup = await on(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      final Map<String, Object?> accepted = await on('mine', <String, dynamic>{
+        'contextId': lookup['contextId'],
+        'fields': <String, dynamic>{'term': '言葉'},
+      });
+      return accepted['taskId']! as String;
+    }
+
+    final String before = await acceptMine(phone(host, snapshot));
+    final _Player restartedPlayer = _Player();
+    final VideoRemoteHost restarted = VideoRemoteHost(
+      favorites: () => favorites,
+      now: () => now,
+    );
+    addTearDown(restarted.dispose);
+    restarted.register(restartedPlayer.binding);
+    final Future<Map<String, Object?>> Function(String, Map<String, dynamic>)
+    onRestarted = phone(
+      restarted,
+      await restarted.handle('snapshot', <String, dynamic>{}, 'phone'),
+    );
+    final String after = await acceptMine(onRestarted);
+    expect(after, isNot(before));
+    // 自己的新任务照常查得到（排除「什么都查不到」的假绿）。
+    expect(
+      (await onRestarted('mineStatus', <String, dynamic>{
+        'taskId': after,
+      }))['taskId'],
+      after,
+    );
+    await expectLater(
+      onRestarted('mineStatus', <String, dynamic>{'taskId': before}),
+      throwsA(
+        isA<VideoRemoteException>().having(
+          (VideoRemoteException e) => e.code,
+          'code',
+          'task_missing',
+        ),
+      ),
+    );
+  });
+
   test(
     'desktop toggle on the real player controller cancels lookup resume',
     () async {
-      final VideoPlayerController controller = VideoPlayerController();
+      // 接了会回报的 seek 后端：没有后端的控制器不登记在途 seek，相对 seek 也就
+      // 没有基准位置。
+      final VideoPlayerController controller = trackedVideoController();
       addTearDown(controller.dispose);
       player.revisionSource = () => controller.remoteControlRevision;
       player.onCommand = (String action) async {
@@ -857,6 +980,21 @@ void main() {
     ).getAll()).single;
     expect(stored.bookKey, 'book-one');
     expect(stored.originSourceId, 'plex:m1|a1');
+    expect(stored.originLocator, isNull);
+  });
+
+  test('在线视频源：手机收藏同时记下那一集的重开规格（v180）', () async {
+    player.originSourceId = 'anime-source:ext:42';
+    player.originLocator = (String bookUid) => '{"kind":"spec-of-$bookUid"}';
+    await call('favoriteSet', <String, dynamic>{
+      'cueId': 'primary',
+      'favorited': true,
+    });
+    final FavoriteSentence stored = (await FavoriteSentenceRepository(
+      db,
+    ).getAll()).single;
+    expect(stored.originSourceId, 'anime-source:ext:42');
+    expect(stored.originLocator, '{"kind":"spec-of-book-one"}');
   });
 
   test('原盘「全部播放」：手机收藏按句子所在那一集的时间轴落库与匹配（BUG-5356）', () async {
@@ -1016,6 +1154,9 @@ final class _Player {
 
   /// 播放器的远端来源身份（媒体服务器直接串流，BUG-5402）；null = 本机库条目。
   String? originSourceId;
+
+  /// 播放器给出的重开规格（在线视频源，v180）；null = 没有。
+  String? Function(String bookUid)? originLocator;
   int sectionIndex = 0;
   bool playing = true;
   int controlRevision = 0;
@@ -1095,6 +1236,7 @@ final class _Player {
     libraryAnchor: (int startMs) =>
         anchor?.call(startMs) ?? (bookUid: 'book-one', ms: startMs),
     originSourceId: () => originSourceId,
+    originLocator: (String bookUid) => originLocator?.call(bookUid),
     addListener: listeners.add,
     removeListener: listeners.remove,
   );
