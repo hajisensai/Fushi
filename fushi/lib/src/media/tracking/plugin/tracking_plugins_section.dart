@@ -20,8 +20,6 @@ import 'package:fushi/src/media/tracking/plugin/tracking_plugin_labels.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_login_dialog.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_models.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -397,17 +395,11 @@ class _TrackingPluginsSectionState extends State<TrackingPluginsSection> {
       // The switch sits on the title line; the footer takes the full width.
       titleTrailing: Semantics(
         label: _nameOf(plugin),
-        child: isGlassDesign(context) && !isCupertinoPlatform(context)
-            ? glassSettingsSwitch(
-                context: context,
-                value: plugin.enabled,
-                onChanged: onChanged,
-              )
-            : adaptiveSwitch(
-                context: context,
-                value: plugin.enabled,
-                onChanged: onChanged,
-              ),
+        child: adaptiveSettingsSwitch(
+          context: context,
+          value: plugin.enabled,
+          onChanged: onChanged,
+        ),
       ),
       controlBelow: true,
       trailing: _pluginFooter(plugin),
