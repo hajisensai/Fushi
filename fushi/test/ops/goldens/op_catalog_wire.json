@@ -359,6 +359,7 @@
     "GET /api/admin/game/lookup-profile",
     "POST /api/admin/game/lookup-calibrate",
     "POST /api/admin/game/screenshot",
+    "PUT /api/admin/game/ocr/paused",
     "GET /api/admin/game/hook-codes",
     "POST /api/admin/game/hook-codes/export",
     "POST /api/admin/game/hook-codes/import",

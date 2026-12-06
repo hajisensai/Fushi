@@ -214,6 +214,7 @@ void main() {
       required int expectedSlots,
       required String tooltipSource,
       required String keyPrefix,
+      String getter = '_slotTooltips',
     }) {
       final Match? table = RegExp(
         'constexpr const char\\* $tableName\\[$countName\\] = \\{([\\s\\S]*?)\\};',
@@ -229,9 +230,9 @@ void main() {
       );
 
       final Match? tooltips = RegExp(
-        r'List<String> get _slotTooltips => <String>\[([\s\S]*?)\];',
+        'List<String> get ${RegExp.escape(getter)} => <String>\[([\s\S]*?)\];',
       ).firstMatch(tooltipSource);
-      expect(tooltips, isNotNull, reason: '_slotTooltips 必须存在');
+      expect(tooltips, isNotNull, reason: '$getter 必须存在');
       final List<String> keys = RegExp('t\\.($keyPrefix[a-z_]+)')
           .allMatches(tooltips!.group(1)!)
           .map((RegExpMatch m) => m.group(1)!)
@@ -260,6 +261,15 @@ void main() {
       expectedSlots: 12,
       tooltipSource: controller,
       keyPrefix: 'game_hook_btn_',
+    );
+    checkTable(
+      countName: 'kGalOcrSlotCount',
+      tableName: 'kGalOcrSlotActions',
+      // OCR 游戏模式（拍板台 wkU3PmrlF0）：hook 12 槽 + 「暂停识别」「调整识别区域」。
+      expectedSlots: 14,
+      tooltipSource: controller,
+      keyPrefix: '(?:game_hook_btn_|game_ocr_)',
+      getter: '_ocrSlotTooltips',
     );
     checkTable(
       countName: 'kAudiobookSlotCount',

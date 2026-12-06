@@ -168,6 +168,8 @@ class FlutterWindow : public Win32Window,
   // client. This is an independent HWND, not the movable hook text strip.
   std::unique_ptr<AttachedTextSurfaceWindow> attached_text_surface_window_;
   void RegisterGalHookTextChannel();
+  // hook 台词浮窗的槽表（hook / OCR 游戏模式）、文案与 OCR 暂停态（show / setToolbarMode）。
+  void ApplyGalHookToolbarMode(const flutter::EncodableMap* args);
 
   // TODO-617: drives the global lookup overlay (bare WebView2 window). The main
   // Dart engine pushes popupJson over this channel; image:// + JS messages route

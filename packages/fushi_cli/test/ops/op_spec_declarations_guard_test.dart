@@ -39,6 +39,7 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'InterconnectDownloadOps.retry': InterconnectDownloadOps.retry,
   'InterconnectDownloadOps.delete': InterconnectDownloadOps.delete,
   'DownloadJobOps.relocate': DownloadJobOps.relocate,
+  'DownloadJobOps.importEarly': DownloadJobOps.importEarly,
   'GameOcrOps.pause': GameOcrOps.pause,
   'HostJobOps.input': HostJobOps.input,
   'HostJobOps.result': HostJobOps.result,

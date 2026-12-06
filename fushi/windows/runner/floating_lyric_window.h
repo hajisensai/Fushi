@@ -194,6 +194,8 @@ class FloatingLyricWindow {
   // window, so this is the only place the user can see either state.
   void SetVoiceState(bool replaying, bool recapturing, bool speaking,
                      bool auto_speak);
+  // OCR 游戏模式的识别是否被暂停（kGalOcr 槽表 toggleOcrPause 的高亮与字形）。
+  void SetOcrPaused(bool paused);
   void SetClickLookupEnabled(bool enabled);
   // 查词触发方式（Dart 偏好 `gal_hook_lookup_trigger`）：
   // 0 = 左键单击（默认，历史行为）/ 1 = 鼠标中键 / 2 = 鼠标侧键（XButton1/2）。
@@ -222,9 +224,11 @@ class FloatingLyricWindow {
   // 有声书悬浮字幕用 kAudiobook（上一句 / 播放暂停 / 下一句）。两者共用同一套富
   // 文本渲染面（换行、滚动、resize、穿透、点字锚定查词），只有按钮语义不同 ——
   // 这正是槽表按用途分表、而不是再复制一份窗口类的原因。
-  void SetToolbarProfile(hook_toolbar::Profile profile) {
-    toolbar_profile_ = profile;
-  }
+  //
+  // 运行中也能切（hook 浮窗在 kGalHook 与 kGalOcr 之间：OCR 游戏模式多两颗 OCR 键）：
+  // 槽数变了，窗口下限跟着变（[MinStripWidthDip]），比新下限窄的窗口就地加宽，再重排
+  // 正文、重摆工具条。
+  void SetToolbarProfile(hook_toolbar::Profile profile);
   hook_toolbar::Profile ToolbarProfile() const { return toolbar_profile_; }
 
   // Rich text-only mode used by the galgame Hook window: the strip draws the
@@ -495,6 +499,8 @@ class FloatingLyricWindow {
   bool speaking_ = false;
   bool auto_speak_ = false;
   bool recapturing_ = false;
+  // OCR 识别暂停态（见 SetOcrPaused）。
+  bool ocr_paused_ = false;
   bool click_lookup_enabled_ = true;
   // 查词触发方式镜像（见 SetLookupTrigger）。
   int lookup_trigger_ = 0;
