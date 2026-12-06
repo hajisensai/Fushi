@@ -16,6 +16,7 @@ import 'package:fushi/src/pages/implementations/home_page.dart'
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/src/sync/cloud_remote_book_client.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -109,12 +110,14 @@ void main() {
           home: Scaffold(
             body: ReaderFushiHistoryPage(
               mangaOnly: mangaOnly,
-              remoteBookClientLoader: () async => CloudRemoteBookClient(
-                backend: backend,
-                backendType: SyncBackendType.oneDrive,
-                rootFolderId: 'root',
-                database: db,
-              ),
+              remoteBookSourcesLoader: () async => <RemoteBookClient>[
+                CloudRemoteBookClient(
+                  backend: backend,
+                  backendType: SyncBackendType.oneDrive,
+                  rootFolderId: 'root',
+                  database: db,
+                ),
+              ],
               remoteBookDownloadDestination: (RemoteBookInfo book) async =>
                   File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
             ),

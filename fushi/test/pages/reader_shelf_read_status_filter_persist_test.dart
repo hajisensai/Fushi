@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -117,7 +118,7 @@ void main() {
         home: Scaffold(
           body: ReaderFushiHistoryPage(
             key: pageKey,
-            remoteBookClientLoader: () async => null,
+            remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
           ),
         ),
       ),
