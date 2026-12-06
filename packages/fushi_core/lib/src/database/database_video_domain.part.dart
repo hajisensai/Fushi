@@ -21,6 +21,52 @@ int _compareVideoDownloadJobs(VideoDownloadJobRow a, VideoDownloadJobRow b) {
   return a.jobId.compareTo(b.jobId);
 }
 
+/// 文件还没进受管来源的阶段：种子排队中或下载中（BUG-2755）。只是判据的一半，完整
+/// 判据见 [VideoDownloadJobPlacement.filesOutsideManagedSource]。
+const List<String> _videoDownloadPreOrganizeStages = <String>[
+  VideoDownloadJobStage.enqueue,
+  VideoDownloadJobStage.download,
+];
+
+/// 整理还没做完的阶段（BUG-2755）。只是判据的一半，完整判据见
+/// [VideoDownloadJobPlacement.targetSourceRebindable]。
+const List<String> _videoDownloadPreSourceStages = <String>[
+  VideoDownloadJobStage.enqueue,
+  VideoDownloadJobStage.download,
+  VideoDownloadJobStage.organize,
+];
+
+/// 下载任务的文件此刻落没落进受管来源——订阅改目标来源、来源失效改绑都只看这里
+/// （BUG-2755；边下边播 `design-b3-n1-play-while-dl`）。
+///
+/// 阶段本身不够：边下边播提前入库过的任务（`imported_early_at` 非空）仍停在
+/// `download` 阶段被跟踪进度，文件却已改名进了来源。行上的判据与 SQL 判据
+/// （[VideoDownloadJobPlacementColumns]）成对写在这里，消费端不再自己拼阶段表。
+extension VideoDownloadJobPlacement on VideoDownloadJobRow {
+  /// 文件还没进受管来源：入队 / 下载中，且没提前入库。改订阅目标来源只带走这些任务
+  /// ——已进整理（或已提前入库）的任务可能已把文件改名进旧来源，中途换根会拆散它。
+  bool get filesOutsideManagedSource =>
+      importedEarlyAt == null &&
+      _videoDownloadPreOrganizeStages.contains(stage);
+
+  /// 目标来源失效时还能重绑到别的来源：整理没做完、文件还没最终落进来源目录，且没
+  /// 提前入库。来源都没了，整理只能在新来源里重来；提前入库过的文件已在旧来源里，
+  /// 重绑只会让整理去新来源找不存在的文件。
+  bool get targetSourceRebindable =>
+      importedEarlyAt == null && _videoDownloadPreSourceStages.contains(stage);
+}
+
+/// [VideoDownloadJobPlacement] 的 SQL 版（同一判据，查询 / 批量改写用）。
+extension VideoDownloadJobPlacementColumns on $VideoDownloadJobsTable {
+  /// 见 [VideoDownloadJobPlacement.filesOutsideManagedSource]。
+  Expression<bool> get filesOutsideManagedSource =>
+      importedEarlyAt.isNull() & stage.isIn(_videoDownloadPreOrganizeStages);
+
+  /// 见 [VideoDownloadJobPlacement.targetSourceRebindable]。
+  Expression<bool> get targetSourceRebindable =>
+      importedEarlyAt.isNull() & stage.isIn(_videoDownloadPreSourceStages);
+}
+
 class VideoScrapeRecordsBusyException implements Exception {
   const VideoScrapeRecordsBusyException();
 
@@ -3168,7 +3214,7 @@ mixin _FushiDbVideoDomain
   /// 只改订阅行时，已经派出去的集还固化着旧 `targetSourceId`，下载完照样整理进
   /// 旧来源——用户看到的是「改了来源仍在旧位置下载」。这里在同一事务里经
   /// `subscription_items.job_id` 找到该订阅的任务，把未完成且仍在
-  /// [kVideoDownloadPreOrganizeStages] 的改写过去。已交给下载器的种子不强制搬：
+  /// [VideoDownloadJobPlacement.filesOutsideManagedSource] 的改写过去。已交给下载器的种子不强制搬：
   /// 整理阶段会把它移进新来源。[patch] 未带 `targetSourceId` 时等同
   /// [updateVideoDownloadSubscription]。返回被改写的任务数。
   Future<int> updateVideoDownloadSubscriptionRetargetingJobs(
@@ -3192,7 +3238,7 @@ mixin _FushiDbVideoDomain
           ($VideoDownloadJobsTable t) =>
               t.jobId.isIn(jobIds) &
               t.lifecycle.equals(VideoDownloadJobLifecycle.completed).not() &
-              t.stage.isIn(kVideoDownloadPreOrganizeStages),
+              t.filesOutsideManagedSource,
         ))
         .write(
           VideoDownloadJobsCompanion(
@@ -3250,7 +3296,7 @@ mixin _FushiDbVideoDomain
   /// 来源又被删了时，同一集重新入队会被它永远拦成「already managed」。这里在一个
   /// 事务里把认领旧任务的订阅条目改指 [byJobId]，再删掉旧任务行（文件行随 FK
   /// 级联删除，后端里的种子不动——新任务按同 hash 接着用）。只接管文件还没落进
-  /// 来源的旧任务（[kVideoDownloadSourceRebindableStages]）；条件不满足返回 false。
+  /// 来源的旧任务（[VideoDownloadJobPlacement.targetSourceRebindable]）；条件不满足返回 false。
   Future<bool> supersedeVideoDownloadJob({
     required String supersededJobId,
     required String byJobId,
@@ -3260,7 +3306,7 @@ mixin _FushiDbVideoDomain
     if (old == null ||
         (old.lifecycle != VideoDownloadJobLifecycle.failed &&
             old.lifecycle != VideoDownloadJobLifecycle.needsAttention) ||
-        !kVideoDownloadSourceRebindableStages.contains(old.stage)) {
+        !old.targetSourceRebindable) {
       return false;
     }
     await (update(videoDownloadSubscriptionItems)..where(

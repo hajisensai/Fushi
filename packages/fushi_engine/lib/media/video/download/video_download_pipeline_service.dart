@@ -140,11 +140,12 @@ class VideoDownloadEnqueueRequest {
 const String kManualVideoDownloadResourceProvider = 'manual';
 
 /// 目标来源失效时这条任务还能不能改绑到别的来源（BUG-2755）：受管任务、未完成、
-/// 文件还没最终落进来源（[kVideoDownloadSourceRebindableStages]）。
+/// 文件还没最终落进来源（[VideoDownloadJobPlacement.targetSourceRebindable]，
+/// 边下边播提前入库过的不算）。
 bool videoDownloadJobTargetSourceRebindable(VideoDownloadJobRow job) =>
     job.organization.usesManagedSource &&
     job.lifecycle != VideoDownloadJobLifecycle.completed &&
-    kVideoDownloadSourceRebindableStages.contains(job.stage);
+    job.targetSourceRebindable;
 
 /// 这条任务下好的内容能不能在 app 里改名 / 移动（TODO-1961-c+d，经下载引擎改，
 /// 做种不断；库路径同步迁移，见 [VideoDownloadPipelineService.relocateJob]）：
