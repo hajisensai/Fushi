@@ -695,11 +695,14 @@ void main() {
       );
       expect(fitted.contains('<img src='), isFalse);
       expect(fitted, contains('var FIT_IMAGES = true;'));
+      // BUG-5910：不降采样也不在 HTML 里写 src——按 0×0 解析的文档里 HTML 的 src 全在
+      // 「视口」里，lazy 拦不住；src 一律由脚本在视口可用后挂。
       final String plain = doc(fit: false);
       expect(
         plain,
-        contains('<img src="https://manga.local/img/p0.jpg?s=ab&amp;v=1"'),
+        contains('<img data-src="https://manga.local/img/p0.jpg?s=ab&amp;v=1"'),
       );
+      expect(plain.contains('<img src='), isFalse);
       expect(plain, contains('var FIT_IMAGES = false;'));
     });
 
@@ -844,43 +847,45 @@ void main() {
         ),
       );
 
-      test('pending page loads the original first and is flagged', () {
-        final String document = onlineDoc();
-        expect(
-          document,
-          contains('<img data-src="https://manga.local/img/p0.jpg?v=1"'),
-        );
-        expect(
-          document,
-          contains(
-            '<img src="https://manga.local/img/p1.jpg?v=1" '
-            'data-src="https://manga.local/img/p1.jpg?v=1"',
-          ),
-        );
-        expect('data-fit-pending="1"'.allMatches(document).length, 1);
-        final int page1 = document.indexOf('data-page="1"');
-        final int flag = document.indexOf('data-fit-pending="1"');
-        expect(flag, greaterThan(page1));
-        expect(
-          mangaWindowDocument(
-            const <MokuroImage>[
-              MokuroImage(
-                url: 'p0.jpg',
-                size: MokuroSize(1350, 1920),
-                blocks: <MokuroBlock>[],
-              ),
-            ],
-            const <String>['https://manga.local/img/p0.jpg?v=1'],
-            mode: MangaReadingMode.spread,
-            spreadDirection: 'rtl',
-            inlineSelectionJs: '',
-            fitImagesToDisplay: false,
-            geometryPendingPages: const <int>{0},
-          ).contains('data-fit-pending="1"'),
-          isFalse,
-          reason: '没开降采样时不打标记，照旧只写 src',
-        );
-      });
+      test(
+        'pending page is flagged and its original stays out of the HTML',
+        () {
+          final String document = onlineDoc();
+          expect(
+            document,
+            contains('<img data-src="https://manga.local/img/p0.jpg?v=1"'),
+          );
+          // BUG-5910：尺寸未知的页也只写 data-src，原图由脚本在视口可用后挂（_pendingHarness）。
+          expect(
+            document,
+            contains('<img data-src="https://manga.local/img/p1.jpg?v=1"'),
+          );
+          expect(document.contains('<img src='), isFalse);
+          expect('data-fit-pending="1"'.allMatches(document).length, 1);
+          final int page1 = document.indexOf('data-page="1"');
+          final int flag = document.indexOf('data-fit-pending="1"');
+          expect(flag, greaterThan(page1));
+          expect(
+            mangaWindowDocument(
+              const <MokuroImage>[
+                MokuroImage(
+                  url: 'p0.jpg',
+                  size: MokuroSize(1350, 1920),
+                  blocks: <MokuroBlock>[],
+                ),
+              ],
+              const <String>['https://manga.local/img/p0.jpg?v=1'],
+              mode: MangaReadingMode.spread,
+              spreadDirection: 'rtl',
+              inlineSelectionJs: '',
+              fitImagesToDisplay: false,
+              geometryPendingPages: const <int>{0},
+            ).contains('data-fit-pending="1"'),
+            isFalse,
+            reason: '没开降采样时不打标记',
+          );
+        },
+      );
 
       test('the load handler clears the flag before backfilling geometry', () {
         final String document = onlineDoc();
@@ -899,16 +904,15 @@ void main() {
       });
     });
 
-    test('dragging the window edge re-requests only the final tier', () async {
-      // manga-22：resize 一秒几十次，每次都直接换 `fit=` 档的话，已加载的页每跨过
-      // 一个 128 px 档就排一次整张转码；resize 路径只排版，换图走 200 ms 合并。
-      final String document = doc(fit: true);
+    /// 跑排版段（FIT 常量 … 首排版 + resize 监听），比 [runHarness] 多带 `_layoutSource`、
+    /// `_layoutSourceBox`、`_inspectSource` 与开卷首排版。
+    Future<void> runLayoutHarness(String document, String harness) async {
       final int from = document.indexOf('  var FIT_IMAGES = ');
       final int to = document.indexOf('  function _recenterPan(){');
       expect(from, greaterThan(0));
       expect(to, greaterThan(from));
       final String section = document.substring(from, to);
-      final String script = _resizeHarness.replaceFirst('/*SECTION*/', section);
+      final String script = harness.replaceFirst('/*SECTION*/', section);
       final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
       try {
         final File file = File('${dir.path}/verify.js')
@@ -924,9 +928,94 @@ void main() {
       } finally {
         dir.deleteSync(recursive: true);
       }
+    }
+
+    test('dragging the window edge re-requests only the final tier', () async {
+      // manga-22：resize 一秒几十次，每次都直接换 `fit=` 档的话，已加载的页每跨过
+      // 一个 128 px 档就排一次整张转码；resize 路径只排版，换图走 200 ms 合并。
+      await runLayoutHarness(doc(fit: true), _resizeHarness);
     });
+
+    // BUG-5910：新建的 WebView 在 Flutter 给它尺寸之前就解析了文档（0×0）。旧实现照常
+    // 排版、挂图：排版缩放 ≤ 0 → 每页都退回原图，跨页 0 宽叠在一处 → lazy 认为整卷都在
+    // 视口里，一百多张原图齐取；真实尺寸一到又按显示宽度把每页重取一遍，Java 堆被拦截
+    // 响应的字节撑爆（OutOfMemoryError），当前页排在队尾，屏幕一直黑着。
+    for (final bool enhanced in <bool>[false, true]) {
+      test('a document parsed at 0×0 requests nothing until the real size '
+          '(enhanced=$enhanced)', () async {
+        await runLayoutHarness(
+          doc(fit: true, enhanced: enhanced),
+          _zeroViewportHarness,
+        );
+      });
+    }
+    test(
+      'the zero-viewport gate also covers the no-downscale document',
+      () async {
+        await runLayoutHarness(doc(fit: false), _zeroViewportHarness);
+      },
+    );
   });
 }
+
+const String _zeroViewportHarness = r'''
+const assert=require('node:assert/strict');
+var ZOOM=1, CURRENT=0, IS_WEBTOON=false, IS_VERTICAL_PAGED=false, RESERVE_R=0, RESERVE_B=0;
+var ROTATE_WIDE=false, SPREAD_GUTTER=false;
+const listeners={};
+// 新建的 WebView：文档按 0×0 解析。
+const window={innerWidth:0,innerHeight:0,devicePixelRatio:3.75,
+  addEventListener(type,fn){ (listeners[type]=listeners[type]||[]).push(fn); }};
+function resize(w,h){ window.innerWidth=w; window.innerHeight=h; listeners.resize.forEach(function(fn){ fn(); }); }
+const timers=[];
+function setTimeout(fn){ timers.push(fn); return timers.length; }
+function clearTimeout(id){ if (id) timers[id-1]=null; }
+function flushTimers(){ timers.splice(0).forEach(function(fn){ if (fn) fn(); }); }
+function getComputedStyle(){ return {marginBottom:'0px'}; }
+function _applyWidePolicy(){}
+function _bridge(){ return null; }
+function mkPage(i){
+  const base='https://manga.local/img/p'+i+'.jpg?s=ab&v=1';
+  const img={a:{'data-src':base},sets:0,complete:false,naturalWidth:0,
+    getAttribute(k){ return k in this.a ? this.a[k] : null; },
+    setAttribute(k,v){ this.a[k]=String(v); this.sets++; }};
+  const source={style:{}};
+  return {img, base, dataset:{pw:'1300',ph:'1752',spreadPages:'1'},style:{},
+    previousElementSibling:null,
+    getAttribute(k){ return k==='data-spread' ? String(i) : null; },
+    querySelector(sel){ return sel==='img' ? img : source; },
+    getBoundingClientRect(){ return {top:0,bottom:10}; }};
+}
+const pages=[0,1,2,3,4,5,6,7].map(mkPage);
+const document={body:{style:{}},documentElement:{style:{}},
+  querySelectorAll(){ return pages; }, querySelector(){ return pages[0]; }};
+/*SECTION*/
+const srcs=()=>pages.map(function(p){ return p.img.a.src; });
+assert.deepEqual(srcs(), pages.map(function(){ return undefined; }),
+  '0×0 下不挂任何页图（旧实现：每页都挂上原图，整卷齐取）');
+flushTimers();
+assert.equal(pages.filter(function(p){ return p.img.sets; }).length, 0, '0×0 下也不排合并换图');
+// Flutter 给了尺寸（典型手机竖屏 384×823 CSS px，DPR 3.75）：立刻首排版、挂图，不等 200 ms 合并。
+resize(384,823);
+pages.forEach(function(p){
+  assert.equal(p.img.sets, 1, '可用视口下每页只挂一次 src');
+  if (FIT_IMAGES) {
+    assert.match(p.img.a.src, /[?&]fit=\d+/, '按显示宽度取图，不先取原图');
+  } else {
+    assert.equal(p.img.a.src, p.base, '不降采样的文档挂原图');
+  }
+});
+const fitted=srcs();
+flushTimers();
+assert.deepEqual(srcs(), fitted, '首排版后的合并换图不再改 src');
+// 切到别的应用：WebView 缩成 0×0 再回来。不按 0 宽换档，回来尺寸没变就一张不重取。
+resize(0,0);
+flushTimers();
+resize(384,823);
+flushTimers();
+assert.deepEqual(srcs(), fitted, '收起再回来同尺寸不重取');
+pages.forEach(function(p){ assert.equal(p.img.sets, 1); });
+''';
 
 const String _swapHarness = r'''
 const assert=require('node:assert/strict');
@@ -1068,9 +1157,23 @@ assert.equal(cur.img.a.src, base+'&fit=8064','超过 2 倍取 4 档');
 ZOOM=1; CURRENT=1;
 pages.forEach(_refitPage);
 assert.equal(cur.img.a.src, base+'&fit=2048','离开屏幕退回 1 档');
+// BUG-5910：缩放未知（还没排版）不是取原图的理由——0×0 视口下每页都是这个状态，旧实现
+// 因此整卷原图齐取。什么都不挂，等排版（_layoutSource → _refitPage）。
 const unknown=mkPage(0,3840,0,'https://manga.local/img/p3.jpg');
 _refitPage(unknown);
-assert.equal(unknown.img.a.src,'https://manga.local/img/p3.jpg','还没排版（缩放未知）先取原图，不卡空白');
+assert.equal(unknown.img.a.src,undefined,'还没排版（缩放未知）不挂原图');
+// manga.json 没给尺寸（pw 0）：没有可适配的宽度，原图是唯一的图。
+const sizeless=mkPage(0,0,0.2,'https://manga.local/img/p4.jpg');
+_refitPage(sizeless);
+assert.equal(sizeless.img.a.src,'https://manga.local/img/p4.jpg','没有尺寸的页取原图');
+// 视口不可用（0×0）：一张都不挂，连已排过版的页也不换档。
+window.innerWidth=0;
+const hidden=mkPage(0,3840,0.2,'https://manga.local/img/p5.jpg');
+_refitPage(hidden);
+_refitPage(sizeless);
+assert.equal(hidden.img.a.src,undefined,'0×0 视口不挂图');
+assert.equal(sizeless.img.sets,1,'0×0 视口不改已挂的图');
+window.innerWidth=800;
 ''';
 
 const String _pendingHarness = r'''
@@ -1078,7 +1181,8 @@ const assert=require('node:assert/strict');
 var ZOOM=1, CURRENT=0, IS_WEBTOON=false;
 const window={innerWidth:800,innerHeight:1200,devicePixelRatio:2};
 const orig='https://manga.local/img/p1.jpg?v=1';
-const img={a:{'src':orig,'data-src':orig}, sets:0,
+// HTML 里只有 data-src（BUG-5910），原图由 _refitPage 在视口可用时挂。
+const img={a:{'data-src':orig}, sets:0,
   getAttribute(k){ return k in this.a ? this.a[k] : null; },
   setAttribute(k,v){ this.a[k]=String(v); this.sets++; }};
 const attrs={'data-spread':'0','data-fit-pending':'1'};
@@ -1090,9 +1194,15 @@ const page={dataset:{pw:'1350'}, __fitScale:0.3,
   getBoundingClientRect(){ return {top:0,bottom:10}; }};
 const document={querySelectorAll(){ return [page]; }};
 /*SECTION*/
+window.innerWidth=0;
 _refitPage(page);
-assert.equal(img.a.src, orig, '尺寸未知：不按占位尺寸换档，原图照常加载');
-assert.equal(img.sets, 0);
+assert.equal(img.a.src, undefined, '0×0 视口：尺寸未知的页也不挂原图');
+window.innerWidth=800;
+_refitPage(page);
+assert.equal(img.a.src, orig, '尺寸未知：不按占位尺寸换档，挂原图');
+assert.equal(img.sets, 1);
+_refitPage(page);
+assert.equal(img.sets, 1, '原图在取，不重复挂');
 // 原图到了：加载回调摘掉标记、回填真实尺寸（真实宽 2000），排版缩放按新几何变成 0.2。
 page.removeAttribute('data-fit-pending');
 page.dataset.pw='2000';
