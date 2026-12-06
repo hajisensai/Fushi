@@ -5,6 +5,9 @@
 # these defects (teardown use-after-free + channel calls off the platform
 # thread + data races + a wild callback-token pointer), so the patches live in
 # windows/gamepad.{h,cpp} and windows/gamepads_windows_plugin.{h,cpp} below.
+# OnotMzNmJ-: Xbox-compatible controllers are read through XInput (driver-level,
+# no GameInput service involved); GameInput only serves the controllers XInput
+# cannot see, and stays out of the way of any it can (Gamepads::xinput_covers).
 name: gamepads_windows
 resolution: workspace
 publish_to: none
