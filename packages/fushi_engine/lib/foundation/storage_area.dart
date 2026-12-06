@@ -415,7 +415,8 @@ enum EngineStorageArea implements StorageArea {
   ),
 
   /// 视频封面 `<documents>/video_covers`（`video_books.cover_path` 指着，来源账本
-  /// `cover_meta.json` 记着手动封面，BUG-5613：不可逐条裸删）。
+  /// `cover_meta.json` 记着手动封面，BUG-5613：不可逐条裸删；来源是自动截帧的由 app 的
+  /// 封面岛 `VideoCoverStorageOwner` 按条目放开，删除走 `releaseAutoFrameVideoCover`）。
   videoCovers(
     id: 'video_covers',
     root: StorageRootId.documents,

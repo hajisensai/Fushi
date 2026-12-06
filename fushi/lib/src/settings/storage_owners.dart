@@ -21,6 +21,12 @@ import 'package:fushi_engine/epub/epub_image_index_cache.dart'
         EpubImageIndexClearResult,
         clearEpubImageIndexCache,
         measureEpubImageIndexCache;
+import 'package:fushi_engine/foundation/engine_platform_hooks.dart'
+    show evictImageCacheForFile, releaseImageCacheBeforeDelete;
+import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
+    show AutoFrameCoverReleaseResult;
+import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
+    show CoverMeta, CoverOrigin, CoverOriginDisplay;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show kVideoSubtitleJobTree;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
@@ -1144,6 +1150,317 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
     );
   }
 }
+
+// ── 封面 ────────────────────────────────────────────────────────────────────
+
+/// 一张封面是怎么来的——存储页按条目放开删除的**唯一**判据（BUG-5613 之后封面区域
+/// 整体只读；拍板台 design-arch-b1-cover-anime4k 起按来源放开）。
+enum StorageCoverOrigin {
+  /// app 自动生成的（自动截帧、刮削下载、远程目录图缓存）：可删；删的时候同一个库事务
+  /// 清掉指着它的引用，需要时由生产方重新生成。
+  generated,
+
+  /// 用户自己定的（手选图片 / 手动抽帧、目录 sidecar、亲手选定的刮削图）：只读。
+  userChosen,
+
+  /// 来源没有记录（存量数据、分不清是谁定的）：按用户资产只读（fail closed）。
+  unrecorded,
+}
+
+/// 一个封面岛列出的一条引用：库里某一行指着的封面文件与它的来源。
+class StorageCoverRef {
+  const StorageCoverRef({
+    required this.path,
+    required this.label,
+    required this.origin,
+  });
+
+  /// 封面文件的本机绝对路径。
+  final String path;
+
+  /// 指着它的那一行的显示名（视频标题 / 专辑名）。
+  final String label;
+
+  final StorageCoverOrigin origin;
+}
+
+/// 一个媒体岛（视频 / 音乐…）的封面区域的所有者：岛只回答两件事——库里哪些行指着
+/// 哪张封面、各自的来源是什么（[covers]），以及「删一张生成的封面」的原语（[release]，
+/// 同一个库事务里清掉指着它的引用）。可删性**只**由来源推出（[enumerate] 在这里写死，
+/// 岛不能自己给可删性）：一个文件被几行指着时，全部是 [StorageCoverOrigin.generated]
+/// 才可删，有一行是用户定的 / 来源没记录就整条只读。
+///
+/// 每个封面区域要么有一个岛认领，要么在 `kCoverAreasWithoutRecordedOrigin` 里写明
+/// 为什么还认不出来源（守卫 `storage_owner_model_guard_test.dart`）。
+abstract class CoverStorageOwner extends StorageAreaOwner
+    with StorageEntryOwner {
+  const CoverStorageOwner();
+
+  /// 这个岛的封面区域（登记表里的 [StorageCategoryId.covers] 区域）。
+  StorageArea get area;
+
+  /// 线上 `kind` 名（控制通道 ls，冻结）。
+  String get wireKind;
+
+  /// 区域根下**没有任何行指着**的直接子文件是不是也都是生成物（例如音乐封面区域只放
+  /// 刮削下载与远程目录图缓存）。是的话它们以 [StorageCoverOrigin.generated] 成明细；
+  /// 否则（视频封面区域还放着来源账本 `cover_meta.json`、合集封面子目录）留给扫描器
+  /// 按区域登记铺成只读子项。
+  bool get unreferencedFilesAreGenerated => false;
+
+  /// 库里指着本区域封面的行。
+  Future<List<StorageCoverRef>> covers();
+
+  /// 删 [path] 这张生成的封面：同一个库事务里清掉指着它的引用（文件随后由账本回收或
+  /// 由岛自己删）。返回 null = 成功，否则是给用户看的失败原因。
+  Future<String?> release(String path);
+
+  @override
+  StorageCategoryId get category => area.category;
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
+    final String root = area.pathUnder(_storageRootPath(context, area.root));
+    // 只认领区域根的直接子文件：用扫描器已经列好、量好的那份，不另做 IO；指针指到
+    // 盘上已经不在的文件（悬空引用）不成明细。
+    final Map<String, StorageChild> files = <String, StorageChild>{
+      for (final StorageChild child in await context.childrenOf(root))
+        if (child.isFile) p.normalize(child.path): child,
+    };
+    final Map<String, List<StorageCoverRef>> byPath =
+        <String, List<StorageCoverRef>>{};
+    for (final StorageCoverRef ref in await covers()) {
+      final String key = p.normalize(ref.path);
+      if (!files.containsKey(key)) continue;
+      (byPath[key] ??= <StorageCoverRef>[]).add(ref);
+    }
+    return <StorageClaim>[
+      for (final MapEntry<String, StorageChild> file in files.entries)
+        if (byPath[file.key] case final List<StorageCoverRef> refs)
+          _claim(
+            file.value,
+            label: <String>{
+              for (final StorageCoverRef r in refs) r.label,
+            }.join(' / '),
+            generated: refs.every(
+              (StorageCoverRef r) => r.origin == StorageCoverOrigin.generated,
+            ),
+          )
+        else if (unreferencedFilesAreGenerated)
+          _claim(
+            file.value,
+            label: '${p.basename(root)}/${p.basename(file.value.path)}',
+            generated: true,
+          ),
+    ];
+  }
+
+  StorageClaim _claim(
+    StorageChild file, {
+    required String label,
+    required bool generated,
+  }) => StorageClaim(
+    id: file.path,
+    label: label,
+    owner: this,
+    paths: <String>[file.path],
+    bytes: file.bytes,
+    deletability: generated
+        ? StorageEntryDeletability.confirm
+        : StorageEntryDeletability.no,
+  );
+
+  @override
+  String wireKindOf(StorageEntryUsage entry) => wireKind;
+
+  @override
+  StorageDeletePrompt promptOf(StorageEntryUsage entry) => StorageDeletePrompt(
+    body: t.storage_entry_delete_generated_cover_confirm_body,
+  );
+
+  @override
+  Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async =>
+      StorageEntryDeleteOutcome.of(await release(entry.id));
+}
+
+/// [root] 在这一轮扫描里的本机路径（封面区域只会挂在这三个持久根下）。
+String _storageRootPath(StorageScanContext context, StorageRootId root) =>
+    switch (root) {
+      StorageRootId.documents => context.documents.path,
+      StorageRootId.support => context.support.path,
+      StorageRootId.platformSupport => context.platformSupport.path,
+      _ => throw StateError('cover area under unsupported root $root'),
+    };
+
+/// 视频封面的来源 → 存储页判据：只有来源记录明确是自动截帧（[CoverOrigin.autoFrame]）
+/// 的可删；用户定的（[CoverOriginDisplay.isUserChosen]）只读；没有记录（存量数据）、
+/// 历史在线刮削（由刮削资料清理按内容摘要收）与清理中间态都按来源没记录只读。
+StorageCoverOrigin storageCoverOriginOfVideo(CoverMeta? meta) =>
+    switch (meta?.origin) {
+      CoverOrigin.autoFrame => StorageCoverOrigin.generated,
+      final CoverOrigin origin when origin.isUserChosen =>
+        StorageCoverOrigin.userChosen,
+      _ => StorageCoverOrigin.unrecorded,
+    };
+
+/// 一条视频封面引用（`video_books.cover_path`）。
+typedef StorageVideoCoverRow = ({
+  String bookUid,
+  String title,
+  String coverPath,
+});
+
+/// 视频封面区域（`<documents>/video_covers`）的岛：视频行指着的封面按来源记录
+/// （`cover_meta.json`）判定；删除走引擎的 [AutoFrameCoverReleaseResult] 那条原语
+/// （与手选封面、自动抽帧同一对门，门内重读来源、库事务里条件清指针，文件由受管文件
+/// 账本回收，入库后增强的封面作业按需重新抽帧）。
+class VideoCoverStorageOwner extends CoverStorageOwner {
+  const VideoCoverStorageOwner({
+    required this.rows,
+    required this.coverMeta,
+    required this.releaseCover,
+  });
+
+  /// 有封面指针的视频行（真实现 `FushiDatabase.allVideoBookCoverPaths`）。
+  final Future<List<StorageVideoCoverRow>> Function() rows;
+
+  /// 来源记录快照（真实现 `CoverMetaStore.all`）。
+  final Future<Map<String, CoverMeta>> Function() coverMeta;
+
+  /// 删一条视频行的自动截帧封面（真实现 `releaseAutoFrameVideoCover`）。
+  final Future<AutoFrameCoverReleaseResult> Function(
+    String bookUid,
+    String coverPath,
+  )
+  releaseCover;
+
+  static const String kWireKind = 'videoCover';
+
+  @override
+  StorageArea get area => EngineStorageArea.videoCovers;
+
+  @override
+  String get wireKind => kWireKind;
+
+  @override
+  Future<List<StorageCoverRef>> covers() async {
+    final Map<String, CoverMeta> meta = await coverMeta();
+    return <StorageCoverRef>[
+      for (final StorageVideoCoverRow row in await rows())
+        StorageCoverRef(
+          path: row.coverPath,
+          label: row.title,
+          origin: storageCoverOriginOfVideo(meta[row.bookUid]),
+        ),
+    ];
+  }
+
+  @override
+  Future<String?> release(String path) async {
+    final List<StorageVideoCoverRow> pointing = <StorageVideoCoverRow>[
+      for (final StorageVideoCoverRow row in await rows())
+        if (p.equals(row.coverPath, path)) row,
+    ];
+    // 列出之后指针全换走了：要删的那张封面已经没人指着，账本自己会回收。
+    for (final StorageVideoCoverRow row in pointing) {
+      final String? failure = switch (await releaseCover(row.bookUid, path)) {
+        AutoFrameCoverReleaseResult.released => null,
+        AutoFrameCoverReleaseResult.notAutoFrame =>
+          t.storage_entry_cover_not_generated,
+        AutoFrameCoverReleaseResult.pointerChanged =>
+          t.storage_entry_cover_changed,
+        AutoFrameCoverReleaseResult.referencedElsewhere =>
+          t.storage_entry_cover_referenced_elsewhere,
+        AutoFrameCoverReleaseResult.maintenanceActive =>
+          t.video_scrape_maintenance_active,
+      };
+      if (failure != null) return '${row.title}: $failure';
+    }
+    return null;
+  }
+}
+
+/// 一条音乐封面引用（`music_albums.cover_path`）。
+typedef StorageMusicCoverRow = ({
+  String albumUid,
+  String title,
+  String coverPath,
+});
+
+/// 音乐封面区域（`<documents>/music_covers`）的岛：这里只放 app 生成的图（MusicBrainz /
+/// DLsite 刮削下载、远程曲库的目录图缓存；用户自己放的目录图在曲库目录里、不在这），
+/// 所以每个文件都是 [StorageCoverOrigin.generated]，没有行指着的残留也一样。
+///
+/// 删除：先在一个库事务里清掉指着它的专辑封面与播放记录快照封面
+/// （[FushiDatabase.releaseGeneratedMusicCover]），提交后再删文件（`music_covers` 不归
+/// 受管文件账本）——库里不会留下指向已删文件的行；重新识别 / 重扫时再生成。
+class MusicCoverStorageOwner extends CoverStorageOwner {
+  const MusicCoverStorageOwner({
+    required this.rows,
+    required this.releaseCover,
+  });
+
+  /// 有封面指针的专辑（真实现 `FushiDatabase.allMusicAlbumCoverPaths`）。
+  final Future<List<StorageMusicCoverRow>> Function() rows;
+
+  /// 删一张生成的音乐封面（真实现 [releaseGeneratedMusicCoverFile]）。
+  final Future<String?> Function(String coverPath) releaseCover;
+
+  static const String kWireKind = 'musicCover';
+
+  @override
+  StorageArea get area => AppStorageArea.musicCovers;
+
+  @override
+  String get wireKind => kWireKind;
+
+  @override
+  bool get unreferencedFilesAreGenerated => true;
+
+  @override
+  Future<List<StorageCoverRef>> covers() async => <StorageCoverRef>[
+    for (final StorageMusicCoverRow row in await rows())
+      StorageCoverRef(
+        path: row.coverPath,
+        label: row.title,
+        origin: StorageCoverOrigin.generated,
+      ),
+  ];
+
+  @override
+  Future<String?> release(String path) => releaseCover(path);
+}
+
+/// [MusicCoverStorageOwner] 的真实删除原语：库事务清引用 → 释放图片缓存句柄 → 删文件 →
+/// 驱逐解码缓存。
+Future<String?> releaseGeneratedMusicCoverFile(
+  FushiDatabase db,
+  String coverPath,
+) async {
+  final CoverReleaseOutcome outcome = await db.releaseGeneratedMusicCover(
+    rootRegistry.toStored(coverPath),
+  );
+  if (outcome != CoverReleaseOutcome.released) {
+    return t.storage_entry_cover_referenced_elsewhere;
+  }
+  final File file = File(coverPath);
+  await releaseImageCacheBeforeDelete(file);
+  final String? failure = await deleteStorageDerivedFiles(<String>[coverPath]);
+  await evictImageCacheForFile(file);
+  return failure;
+}
+
+/// 封面区域里还认不出来源、因此整区只读的（区域 id → 原因）。补上来源记录、写好岛之后
+/// 从这里删掉、加进 `StorageUsageActions` 的封面岛（守卫核对两边加起来正好是全部封面
+/// 区域）。
+const Map<String, String> kCoverAreasWithoutRecordedOrigin = <String, String>{
+  'game_covers':
+      '游戏封面没有来源记录：手选与自动获取的封面同名混放（`<galgames.id>.<ext>`），'
+      '自动路径只以「文件在不在」为保护判据，分不清哪张是用户选的。',
+  'thumbnails':
+      '书籍 override 缩略图全是用户手设的；刮削层（scraped/、scraped_banners/）与撤销'
+      '备份是子目录，按书拆分要由 BookArtStore 给出逐书条目与删除原语。',
+};
 
 // ── Anime4K 预设（着色器）───────────────────────────────────────────────────
 

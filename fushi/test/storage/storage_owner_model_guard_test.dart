@@ -4,10 +4,13 @@
 
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
 import 'package:fushi/src/settings/storage_usage_actions.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
 import '../helpers/source_guard.dart';
@@ -192,6 +195,57 @@ void main() {
       for (final StorageArea area in owner.exhaustiveAreas) {
         expect(area.category, owner.category, reason: area.id);
       }
+    }
+  });
+
+  test('每个封面区域要么有封面岛按来源判可删，要么写明为什么还认不出来源', () async {
+    // 被守住的那类问题：BUG-5613 把封面整类改成只读，是因为没有「按来源」的判据可用；
+    // 现在判据由各媒体岛给。新加一个封面区域、或者某个岛没接进真实接线，就会退回
+    // 「要么误删用户封面、要么整类删不了」——两边加起来必须正好是全部封面区域。
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final Set<String> islands = <String>{
+      for (final CoverStorageOwner owner in StorageUsageActions.coverOwnersFor(
+        db,
+      ))
+        owner.area.id,
+    };
+    final Set<String> unrecorded = kCoverAreasWithoutRecordedOrigin.keys
+        .toSet();
+    final Set<String> coverAreas = <String>{
+      for (final StorageArea area in kAppStorageAreas.areas)
+        if (area.category == StorageCategoryId.covers) area.id,
+    };
+    expect(islands.intersection(unrecorded), isEmpty);
+    expect(islands.union(unrecorded), coverAreas);
+    for (final CoverStorageOwner owner in StorageUsageActions.coverOwnersFor(
+      db,
+    )) {
+      expect(owner.category, StorageCategoryId.covers, reason: owner.area.id);
+    }
+  });
+
+  test('封面岛只给来源与删除原语，不自己写可删性、不自己列条目', () {
+    // 可删性只由来源推出（CoverStorageOwner.enumerate 写死）：岛覆写 enumerate 或写
+    // 可删性字面量，就能绕过「用户定的 / 来源没记录的只读」。
+    final String code = codeOf('lib/src/settings/storage_owners.dart');
+    final Iterable<RegExpMatch> islands = RegExp(
+      r'class (\w+) extends CoverStorageOwner \{',
+    ).allMatches(code);
+    expect(islands, isNotEmpty);
+    for (final RegExpMatch island in islands) {
+      final int end = code.indexOf('\n}\n', island.end);
+      final String body = code.substring(island.end, end);
+      expect(
+        body.contains('enumerate('),
+        isFalse,
+        reason: '${island.group(1)} 不许覆写 enumerate',
+      );
+      expect(
+        body.contains('StorageEntryDeletability.'),
+        isFalse,
+        reason: '${island.group(1)} 不许自己给可删性',
+      );
     }
   });
 }

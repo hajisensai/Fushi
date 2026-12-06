@@ -10,8 +10,13 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult, deleteVideoBooksWithDecision;
+import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
+    show releaseAutoFrameVideoCover;
+import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart'
+    show CoverMetaStore;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
+import 'package:fushi_engine/media/video/video_storage.dart' show VideoStorage;
 import 'package:fushi_engine/sync/deletion_propagation.dart'
     show DeleteDecision, DeleteScope;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
@@ -58,6 +63,7 @@ class StorageUsageActions {
     this.measureInterconnectSyncData,
     this.interconnectHostRunning,
     this.subsystemOwners = const <StorageAreaOwner>[],
+    this.coverOwners = const <CoverStorageOwner>[],
   });
 
   /// 真实接线：设置页与控制通道的设置路由从 [SettingsContext] 取。
@@ -131,6 +137,7 @@ class StorageUsageActions {
     deleteDatabaseSnapshots: () async =>
         deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
     subsystemOwners: _subsystemOwnersFor(appModel),
+    coverOwners: coverOwnersFor(appModel.database),
     deleteFiles: deleteStorageDerivedFiles,
     deleteDictionary: (String name) async {
       // DictionaryMaintenanceService.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
@@ -197,6 +204,32 @@ class StorageUsageActions {
   /// 各子系统自己声明的所有者（朗读合成缓存、本地语音合成引擎…）：条目枚举、条目级
   /// 可删性、运行中的拦截与删除原语都在所有者里，这里只是把它们接上真实对象。
   final List<StorageAreaOwner> subsystemOwners;
+
+  /// 各媒体岛的封面所有者（按来源放开逐条删除，见 [CoverStorageOwner]）。还认不出来源的
+  /// 封面区域在 [kCoverAreasWithoutRecordedOrigin] 里写明原因，整区只读。
+  final List<CoverStorageOwner> coverOwners;
+
+  /// 真实接线的封面岛（守卫用同一个工厂核对「每个封面区域要么有岛、要么写明原因」）。
+  static List<CoverStorageOwner> coverOwnersFor(FushiDatabase db) {
+    return <CoverStorageOwner>[
+      VideoCoverStorageOwner(
+        rows: db.allVideoBookCoverPaths,
+        coverMeta: () async =>
+            CoverMetaStore(await VideoStorage.coversDir()).all(),
+        releaseCover: (String bookUid, String coverPath) =>
+            releaseAutoFrameVideoCover(
+              db,
+              bookUid: bookUid,
+              coverPath: coverPath,
+            ),
+      ),
+      MusicCoverStorageOwner(
+        rows: db.allMusicAlbumCoverPaths,
+        releaseCover: (String coverPath) =>
+            releaseGeneratedMusicCoverFile(db, coverPath),
+      ),
+    ];
+  }
 
   static List<StorageAreaOwner> _subsystemOwnersFor(AppModel appModel) {
     TtsServices tts() => TtsServices.of(appModel.prefsRepo);
@@ -291,6 +324,7 @@ class StorageUsageActions {
         // 同上：在用的进程会话必须只读，没有「没接所有者」这种形态。
         const ScratchSessionsOwner(),
         Anime4kPresetsStorageOwner(deletePresetFiles: deleteAnime4kPresets),
+        ...coverOwners,
         ...subsystemOwners,
       ],
     );
