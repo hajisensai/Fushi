@@ -19,7 +19,8 @@
 ///   缓存。这是有意的——系统语音的声音因设备而异（声音身份里带平台），同一个键在别的设备上
 ///   本来就对不上；也不为它改写笔记、制造编辑冲突。
 /// - **媒体回收**：回收只删「被删笔记引用、且没有存活引用」的文件，没有笔记引用的缓存文件
-///   不会进候选，不被回收；清理它们只能删掉媒体目录里 `_fushi_tts_` 开头的文件。
+///   不会进候选，不被回收；要清就在「复习选项 › 朗读 › 清除朗读缓存」里清（[srsTtsClearCache]），
+///   之后再念的时候重新合成。
 library;
 
 import 'dart:async';
@@ -217,6 +218,45 @@ Future<File> srsTtsStoreCached(
     if (!await target.exists()) rethrow;
   }
   return target;
+}
+
+/// 媒体库里的朗读缓存文件（[kSrsTtsCachePrefix] 开头，含改名前被打断留下的临时文件）。
+Future<List<File>> srsTtsCacheFiles(SrsMediaStore store) async {
+  final List<File> out = <File>[];
+  if (!await store.root.exists()) return out;
+  await for (final FileSystemEntity e in store.root.list(followLinks: false)) {
+    if (e is File && p.basename(e.path).startsWith(kSrsTtsCachePrefix)) {
+      out.add(e);
+    }
+  }
+  return out;
+}
+
+/// 朗读缓存一共占多少字节（「清除朗读缓存」的副标题）。
+Future<int> srsTtsCacheBytes(SrsMediaStore store) async {
+  int total = 0;
+  for (final File f in await srsTtsCacheFiles(store)) {
+    try {
+      total += await f.length();
+    } on FileSystemException {
+      // 统计途中被删（另一路清理）：不算。
+    }
+  }
+  return total;
+}
+
+/// 删掉全部朗读缓存；之后再念的时候重新合成。返回删掉的文件数。
+Future<int> srsTtsClearCache(SrsMediaStore store) async {
+  int n = 0;
+  for (final File f in await srsTtsCacheFiles(store)) {
+    try {
+      await f.delete();
+      n++;
+    } on FileSystemException {
+      // 已经不在了（另一路清理），或 Windows 上正被播放器占着：留着，下次再清。
+    }
+  }
+  return n;
 }
 
 /// 合成函数的形状（生产 = [synthesizeMiningTtsFallback] 接系统语音与朗读声音预设）。

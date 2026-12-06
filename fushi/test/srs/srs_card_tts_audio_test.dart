@@ -1,6 +1,7 @@
 // 复习朗读键的合成与落盘缓存（拍板台 YmWT1x57XV：「保持下来下次背还能用上」）。
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
@@ -243,6 +244,34 @@ void main() {
         manual: false,
       );
       expect(await ok.file!.readAsString(), 'RIFF y');
+    });
+
+    test('清除朗读缓存：只删 _fushi_tts_ 开头的文件，笔记媒体不动；之后再念重新合成', () async {
+      const SrsTtsSound sound = SrsTtsSound(text: '偶然');
+      final File cached = (await audio().fileFor(sound, store))!;
+      final String noteMedia = await store.store(
+        'word.mp3',
+        Uint8List.fromList(<int>[1, 2, 3]),
+      );
+      expect(await srsTtsCacheFiles(store), hasLength(1));
+      expect(await srsTtsCacheBytes(store), await cached.length());
+
+      expect(await srsTtsClearCache(store), 1);
+      expect(await cached.exists(), isFalse);
+      expect(
+        await store.resolve(noteMedia)!.exists(),
+        isTrue,
+        reason: '笔记引用的媒体不是缓存',
+      );
+      expect(await srsTtsCacheBytes(store), 0);
+
+      await audio().fileFor(sound, store);
+      expect(calls, 2, reason: '清掉之后再念重新合成');
+    });
+
+    test('媒体库目录还没建：缓存为空，清除什么也不做', () async {
+      expect(await srsTtsCacheBytes(store), 0);
+      expect(await srsTtsClearCache(store), 0);
     });
   });
 

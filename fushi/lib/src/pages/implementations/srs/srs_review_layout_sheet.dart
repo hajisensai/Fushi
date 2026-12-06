@@ -9,6 +9,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
@@ -18,6 +19,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_gestures_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_tts_sheet.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
+import 'package:fushi/src/srs/srs_card_tts_audio.dart'
+    show srsTtsCacheBytes, srsTtsClearCache;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
 import 'package:fushi/src/srs/srs_review_tts.dart';
@@ -159,6 +162,18 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
               voiceSummary: () => _ttsVoiceSummary(app.prefsRepo),
               pickVoice: (BuildContext context) =>
                   _pickTtsVoice(context, app.prefsRepo),
+              cacheBytes: () async {
+                final SrsMediaStore? media = await ref.read(
+                  srsMediaStoreProvider.future,
+                );
+                return media == null ? 0 : srsTtsCacheBytes(media);
+              },
+              clearCache: () async {
+                final SrsMediaStore? media = await ref.read(
+                  srsMediaStoreProvider.future,
+                );
+                if (media != null) await srsTtsClearCache(media);
+              },
             ),
           ),
           AdaptiveSettingsNavigationRow(

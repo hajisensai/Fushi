@@ -256,6 +256,8 @@ void main() {
     testWidgets('[$ds] read-aloud sheet: switches write back; fields '
         'without audio point to the deck options', (WidgetTester tester) async {
       final List<SrsReviewTts> written = <SrsReviewTts>[];
+      int cacheBytes = 3 * 1024 * 1024;
+      int clears = 0;
       await tester.pumpWidget(
         TranslationProvider(
           child: MaterialApp(
@@ -277,6 +279,11 @@ void main() {
                   onChanged: written.add,
                   voiceSummary: () => 'System voice',
                   pickVoice: (BuildContext context) async {},
+                  cacheBytes: () async => cacheBytes,
+                  clearCache: () async {
+                    clears++;
+                    cacheBytes = 0;
+                  },
                 ),
               ),
             ),
@@ -305,6 +312,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(written.last.speakSelection, isFalse);
       expect(written.last.templateTags, isFalse, reason: '前一项改动保留');
+
+      final Finder clear = find.byKey(
+        const ValueKey<String>('srs-review-tts-clear-cache'),
+      );
+      expect(
+        find.descendant(of: clear, matching: find.text('3.0 MB')),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(clear);
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(clears, 1);
+      expect(
+        find.descendant(of: clear, matching: find.text('0 B')),
+        findsOneWidget,
+      );
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(clears, 1, reason: '已经清空时不可点');
     });
   }
 }

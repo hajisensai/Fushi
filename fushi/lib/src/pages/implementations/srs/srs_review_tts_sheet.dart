@@ -14,6 +14,8 @@
 /// 选择器：本文件不进 AppModel 的 import 环，test/build/import_cycle_guard_test.dart）。
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -23,6 +25,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -34,6 +37,8 @@ Future<void> showSrsReviewTtsSheet(
   required ValueChanged<SrsReviewTts> onChanged,
   required String Function() voiceSummary,
   required Future<void> Function(BuildContext context) pickVoice,
+  required Future<int> Function() cacheBytes,
+  required Future<void> Function() clearCache,
 }) => adaptiveModalSheet<void>(
   context: context,
   builder: (BuildContext context) => SrsReviewTtsSheet(
@@ -41,6 +46,8 @@ Future<void> showSrsReviewTtsSheet(
     onChanged: onChanged,
     voiceSummary: voiceSummary,
     pickVoice: pickVoice,
+    cacheBytes: cacheBytes,
+    clearCache: clearCache,
   ),
 );
 
@@ -52,6 +59,8 @@ class SrsReviewTtsSheet extends StatefulWidget {
     required this.onChanged,
     required this.voiceSummary,
     required this.pickVoice,
+    required this.cacheBytes,
+    required this.clearCache,
   });
 
   final SrsReviewTts initial;
@@ -63,12 +72,47 @@ class SrsReviewTtsSheet extends StatefulWidget {
   /// 弹出声音选择器并写回（取消时什么也不做）。
   final Future<void> Function(BuildContext context) pickVoice;
 
+  /// 朗读缓存（srs_card_tts_audio.dart `srsTtsCacheBytes`）占多少字节。
+  final Future<int> Function() cacheBytes;
+
+  /// 删掉全部朗读缓存（`srsTtsClearCache`）。
+  final Future<void> Function() clearCache;
+
   @override
   State<SrsReviewTtsSheet> createState() => _SrsReviewTtsSheetState();
 }
 
 class _SrsReviewTtsSheetState extends State<SrsReviewTtsSheet> {
   late SrsReviewTts _tts = widget.initial;
+
+  /// 朗读缓存大小；还在算 / 正在清时为 null（副标题显示占位）。
+  int? _cacheBytes;
+  bool _clearing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadCacheBytes());
+  }
+
+  Future<void> _loadCacheBytes() async {
+    final int bytes = await widget.cacheBytes();
+    if (mounted) setState(() => _cacheBytes = bytes);
+  }
+
+  Future<void> _clearCache() async {
+    if (_clearing) return;
+    setState(() {
+      _clearing = true;
+      _cacheBytes = null;
+    });
+    try {
+      await widget.clearCache();
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+    await _loadCacheBytes();
+  }
 
   void _set(SrsReviewTts value) {
     setState(() => _tts = value);
@@ -135,6 +179,19 @@ class _SrsReviewTtsSheetState extends State<SrsReviewTtsSheet> {
                 icon: FushiIcons.voice,
                 showIcon: true,
                 onTap: () => _pickVoice(),
+              ),
+            ),
+            stagger(
+              AdaptiveSettingsRow(
+                key: const ValueKey<String>('srs-review-tts-clear-cache'),
+                title: t.srs_review_tts_clear_cache,
+                subtitle: _cacheBytes == null
+                    ? '…'
+                    : FushiByteFormat.bytes(_cacheBytes),
+                animateSubtitle: true,
+                icon: FushiIcons.deleteSweep,
+                showIcon: true,
+                onTap: _clearing || _cacheBytes == 0 ? null : _clearCache,
               ),
             ),
             stagger(

@@ -11867,6 +11867,7 @@
   "srs_review_tts_autoplay": "自动播放也念朗读键",
   "srs_review_tts_autoplay_hint": "牌组开着「自动播放音频」时，朗读键随其它音频按顺序念",
   "srs_review_tts_cache_note": "合成的音频存进复习媒体库，下次直接播。随备份走，不同步；别的设备自己合成一次。",
+  "srs_review_tts_clear_cache": "清除朗读缓存",
   "srs_review_tts_field_sentence": "例句",
   "srs_review_tts_field_term": "词头",
   "srs_review_tts_fill_deck_note": "没有音频的字段出朗读键按牌组设：牌组设置 › 音频。",
