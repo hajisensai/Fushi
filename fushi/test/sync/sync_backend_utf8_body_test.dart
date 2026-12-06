@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import '../support/app_host_test_assembly.dart';
 
 // live sync PUT body latin1 regression guard (TODO-1123 / BUG).
 // The PUT sites used req.headers.set('Content-Type','application/json') (no
@@ -234,7 +235,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -253,7 +254,7 @@ void main() {
 
   setUp(() async {
     lib = _CapturingLibraryService();
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp
           .createTempSync('hbk_utf8_body_srv')
           .path,

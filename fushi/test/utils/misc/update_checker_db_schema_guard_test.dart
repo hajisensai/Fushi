@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_core/fushi_core.dart' show kFushiDbSchemaVersion;
+
+import '../../helpers/dart_decl_ast.dart';
 
 // 更新器绝不能把用户推到「带的用户库 schema 比本机低」的包：装上后用户库比程序新，
 // app 拒绝打开（FushiDatabaseDowngradeException）。CI 在清单每个 asset 上写
@@ -178,24 +181,46 @@ void main() {
     final File source = File(
       '../packages/fushi_core/lib/src/database/db_schema_version.dart',
     );
-    final RegExp line = RegExp(
-      r'^const int kFushiDbSchemaVersion = ([0-9]+);',
-      multiLine: true,
+    // 这一行的**写法**是与 sed 的文本契约（行首起、单行），按行判形状、不取值；
+    // 取值走语法树（注释掉的诱饵声明不算）。
+    final String text = source.readAsStringSync().replaceAll('\r\n', '\n');
+    expect(
+      text
+          .split('\n')
+          .where(
+            (String l) => RegExp(
+              r'^const int kFushiDbSchemaVersion = [0-9]+;$',
+            ).hasMatch(l),
+          ),
+      hasLength(1),
     );
-    final List<RegExpMatch> matches = line
-        .allMatches(source.readAsStringSync())
-        .toList();
-    expect(matches, hasLength(1));
-    expect(int.parse(matches.single.group(1)!), kFushiDbSchemaVersion);
+    expect(
+      int.parse(
+        DartSource(text).initializer('kFushiDbSchemaVersion').toSource(),
+      ),
+      kFushiDbSchemaVersion,
+    );
 
     // 迁移 PR 若照老习惯把 getter 改回字面量（或合并冲突时取了对方的 `=> N`），清单里的
-    // schema 就和库真实版本脱钩；getter 必须只读这个常量。
+    // schema 就和库真实版本脱钩；getter 必须只读这个常量（唯一例外是测试上下文的
+    // `migrateToVersion`，生产构造器恒为 null，BUG-5790）。
     final String database = File(
       '../packages/fushi_core/lib/src/database/database.dart',
     ).readAsStringSync();
+    final int getterAt = database.indexOf('int get schemaVersion {');
+    expect(getterAt, isNonNegative, reason: 'schemaVersion getter 形状变了');
+    final String getter = database.substring(
+      getterAt,
+      database.indexOf(RegExp(r'\r?\n  \}\r?\n'), getterAt),
+    );
     expect(
-      database,
-      contains('int get schemaVersion => kFushiDbSchemaVersion;'),
+      getter,
+      contains('if (target == null) return kFushiDbSchemaVersion;'),
+    );
+    expect(
+      RegExp(r'(?:=>|return)\s*[0-9]+\s*;').hasMatch(getter),
+      isFalse,
+      reason: 'schemaVersion getter 里不许出现字面量版本号',
     );
 
     final String script = File(

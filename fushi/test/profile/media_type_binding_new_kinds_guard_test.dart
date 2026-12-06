@@ -133,9 +133,13 @@ void main() {
 
     final String main = read('lib/main.dart');
     expect(
-      main.contains(
-        'appModel.browserExtensionProfileApi = AppExtensionProfileApi(',
-      ),
+      // 按空白归一后比：断行随格式化变，不是注入变了。
+      main
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .contains(
+            'appModel.browserExtensionHost.browserExtensionProfileApi = '
+            'AppExtensionProfileApi(',
+          ),
       isTrue,
       reason:
           'main.dart must inject the extension profile adapter before '

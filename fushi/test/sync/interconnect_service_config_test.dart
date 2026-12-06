@@ -357,7 +357,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken('peer-token');
+    await repo.applyManualFushiClientToken('peer-token');
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );

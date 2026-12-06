@@ -21,7 +21,8 @@ import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
 import 'package:fushi/src/utils/window_caption_channel.dart'
     show WindowCaptionChannel;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
@@ -36,6 +37,7 @@ import 'support/fake_ankiconnect.dart';
 import 'support/fake_ankiconnect_setup.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 const String _sentence = '猫がいる';
 const String _peerToken = 'video-remote-integration-paired-token';
@@ -123,11 +125,11 @@ Future<String> _seedVideoWithSrt(
     '2\n00:00:04,000 --> 00:00:08,000\n猫が寝ている\n',
   );
   final String uid = singleVideoBookUid(video.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: const Value('remote-control'),
-      videoPath: Value(video.absolute.path),
+      videoPath: Value(rootRegistry.toStored(video.absolute.path)),
     ),
   );
   return uid;
@@ -158,7 +160,7 @@ void main() {
         // Record the phone-surrogate operations that actually reached the host so
         // the test proves the HTTP layer drove the real player, not just the UI.
         final _RecordedVideoRemoteService recording =
-            _RecordedVideoRemoteService(appModel.videoRemoteHost);
+            _RecordedVideoRemoteService(appModel.syncHost.videoRemoteHost);
         await enableFocusNavigation(tester);
         expect(
           await seedDictionary(tester),
@@ -253,15 +255,16 @@ void main() {
           );
         }
 
-        server = FushiSyncServer(
+        server = partialSyncServer(
           syncDataDir: temp.path,
           port: 0,
           token: 'legacy-not-used',
           allowLan: _phoneHoldSeconds > 0,
-          remoteLookupService: appModel.createRemoteLookupService(),
+          remoteLookupService: appModel.syncHost.createRemoteLookupService(),
           videoRemoteService: recording,
+
+          pairedPeerTokensProvider: () async => <String>{_peerToken},
         );
-        server.pairedPeerTokensProvider = () async => <String>{_peerToken};
         await server.start();
         int requestSerial = 0;
         Map<String, dynamic> state = <String, dynamic>{};

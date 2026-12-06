@@ -13,6 +13,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 
 /// 用户客制化区段起始标记。整段由 Fushi 生成管理；用户在 Anki 里直接改
@@ -619,48 +620,60 @@ List<String> buildLapisVisualLayoutCss(LapisVisualLayout layout) {
 /// * `.def-info` 是模板写死的计数标签（"First Definition 1/?"），**没有字段**。
 ///
 /// 守卫见 `lapis_styling_test.dart`『可视字段的来源字段都存在于 Lapis 卡型』。
-List<String> lapisVisualFieldSources(LapisVisualField field) => switch (field) {
-  LapisVisualField.expression => const <String>[
-    'ExpressionFurigana',
-    'Expression',
-  ],
-  LapisVisualField.reading => const <String>[
-    'ExpressionFurigana',
-    'ExpressionReading',
-  ],
-  LapisVisualField.sentence => const <String>[
-    'Sentence',
-    'SentenceFurigana',
-    'Hint',
-  ],
-  LapisVisualField.definitionInfo => const <String>[],
-  LapisVisualField.definitionBox => const <String>[
-    'SelectionText',
-    'MainDefinition',
-    'Glossary',
-    'DefinitionPicture',
-  ],
-  LapisVisualField.definitionContent => const <String>[
-    'SelectionText',
-    'MainDefinition',
-    'Glossary',
-  ],
-  LapisVisualField.selectedDefinition => const <String>['SelectionText'],
-  LapisVisualField.primaryDefinition => const <String>['MainDefinition'],
-  LapisVisualField.glossaries => const <String>['Glossary'],
-  LapisVisualField.dictionaryEntry => const <String>[
-    'MainDefinition',
-    'Glossary',
-  ],
-  LapisVisualField.dictionaryName => const <String>[
-    'MainDefinition',
-    'Glossary',
-  ],
-  LapisVisualField.definitionExample => const <String>[
-    'MainDefinition',
-    'Glossary',
-  ],
-};
+List<FushiFieldRole> lapisVisualFieldRoles(LapisVisualField field) =>
+    switch (field) {
+      LapisVisualField.expression => const <FushiFieldRole>[
+        FushiFieldRole.termFurigana,
+        FushiFieldRole.term,
+      ],
+      LapisVisualField.reading => const <FushiFieldRole>[
+        FushiFieldRole.termFurigana,
+        FushiFieldRole.termReading,
+      ],
+      LapisVisualField.sentence => const <FushiFieldRole>[
+        FushiFieldRole.sentence,
+        FushiFieldRole.sentenceFurigana,
+        FushiFieldRole.hint,
+      ],
+      LapisVisualField.definitionInfo => const <FushiFieldRole>[],
+      LapisVisualField.definitionBox => const <FushiFieldRole>[
+        FushiFieldRole.lookupSelection,
+        FushiFieldRole.mainDefinition,
+        FushiFieldRole.glossary,
+        FushiFieldRole.definitionMedia,
+      ],
+      LapisVisualField.definitionContent => const <FushiFieldRole>[
+        FushiFieldRole.lookupSelection,
+        FushiFieldRole.mainDefinition,
+        FushiFieldRole.glossary,
+      ],
+      LapisVisualField.selectedDefinition => const <FushiFieldRole>[
+        FushiFieldRole.lookupSelection,
+      ],
+      LapisVisualField.primaryDefinition => const <FushiFieldRole>[
+        FushiFieldRole.mainDefinition,
+      ],
+      LapisVisualField.glossaries => const <FushiFieldRole>[
+        FushiFieldRole.glossary,
+      ],
+      LapisVisualField.dictionaryEntry => const <FushiFieldRole>[
+        FushiFieldRole.mainDefinition,
+        FushiFieldRole.glossary,
+      ],
+      LapisVisualField.dictionaryName => const <FushiFieldRole>[
+        FushiFieldRole.mainDefinition,
+        FushiFieldRole.glossary,
+      ],
+      LapisVisualField.definitionExample => const <FushiFieldRole>[
+        FushiFieldRole.mainDefinition,
+        FushiFieldRole.glossary,
+      ],
+    };
+
+/// [lapisVisualFieldRoles] 在 Lapis 笔记类型里的字段名（[FushiFieldRole.lapisName]）。
+List<String> lapisVisualFieldSources(LapisVisualField field) => <String>[
+  for (final FushiFieldRole r in lapisVisualFieldRoles(field)) r.lapisName!,
+];
 
 /// 一条可视规则的 CSS 声明（不含 selector 与字号——字号要按目标换算不同基准变量）。
 ///

@@ -25,6 +25,7 @@ import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/video_remote_phone_app_model.dart';
 import 'helpers/observe_capture.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 /// Actual phone widgets and authenticated HTTP routes against an isolated host.
 /// The playback binding and Anki result are fixtures: this does not verify a
@@ -51,16 +52,15 @@ void main() {
     host.register(player.binding);
     final _RecordedService recording = _RecordedService(host);
     final _PhoneDictionary dictionary = _PhoneDictionary();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: temp.path,
       port: 0,
       token: 'legacy-unused',
       videoRemoteService: recording,
       remoteLookupService: dictionary,
+
+      pairedPeerTokensProvider: () async => <String>{'phone-fixture-token'},
     );
-    server.pairedPeerTokensProvider = () async => <String>{
-      'phone-fixture-token',
-    };
     await tester.runAsync(() async {
       await server.start();
       await repository.setFushiClientUrls(<FushiClientUrl>[
@@ -89,7 +89,11 @@ void main() {
         child: TranslationProvider(
           child: MaterialApp(
             theme: ThemeData.light(useMaterial3: true),
-            home: VideoRemotePage(repository: repository, peer: peer),
+            home: VideoRemotePage(
+              repository: repository,
+              peer: peer,
+              hostKey: peer.hostId ?? '',
+            ),
           ),
         ),
       ),
@@ -238,6 +242,15 @@ final class _RecordedService implements VideoRemoteService {
 final class _PhoneDictionary implements FushiRemoteLookupService {
   final List<String> terms = <String>[];
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,

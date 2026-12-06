@@ -6,11 +6,11 @@
 //
 //     const String kBuiltinOpenSubtitlesApiKey = "<key>";
 //
-// google_oauth_secret.dart / log_upload_secret.dart 这么写没事，**只因为**它们
-// 在 fushi/analysis_options.yaml 的 analyzer.exclude 里。opensubtitles_default_key.dart
+// google_oauth_secret.dart 这么写没事，**只因为**它在
+// fushi/analysis_options.yaml 的 analyzer.exclude 里。opensubtitles_secret.dart
 // 不在 exclude 里，于是双引号触发 prefer_single_quotes（info），而 CI 的
 // analyze 门把 info 也当失败 → 每个带该 secret 的 run 必红。本地
-// `flutter analyze` 看到的是**入库的单引号占位**，所以本地永远绿、只有 CI 红。
+// `flutter analyze` 看到的是**模板生成的单引号空值**，所以本地永远绿、只有 CI 红。
 //
 // 这条守卫钉死那个不变式：composite action 每个写 Dart 文件的步骤，其目标要么
 // 在 analyzer.exclude 名单里，要么不得产生双引号字面量。
@@ -18,6 +18,10 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, SimpleStringLiteral;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 仓库根（本测试从 `fushi/` 下跑）。
 Directory get _repoRoot => Directory.current.path.endsWith('fushi')
@@ -81,14 +85,13 @@ void main() {
     expect(_analysisOptions.existsSync(), isTrue);
   });
 
-  test('exclude 名单解析出了 google_oauth / log_upload（解析器自身没坏）', () {
+  test('exclude 名单解析出了 google_oauth（解析器自身没坏）', () {
     final Set<String> excluded = _excludedBasenames();
     expect(
       excluded,
       contains('google_oauth_secret.dart'),
       reason: '解析 analyzer.exclude 失败，后面的断言会变成恒真',
     );
-    expect(excluded, contains('log_upload_secret.dart'));
   });
 
   test('写入不在 analyzer.exclude 里的 Dart 文件时，不得产生双引号字面量', () {
@@ -198,14 +201,19 @@ void main() {
       expect(out.existsSync(), isTrue, reason: '给了 key 却没写出文件');
 
       final String dart = out.readAsStringSync();
-      final RegExpMatch? m = RegExp(
-        'const String ${writer.constName} = \'((?:[^\'\\\\]|\\\\.)*)\';',
-      ).firstMatch(dart);
-      expect(m, isNotNull, reason: '没产出单引号的 ${writer.constName} 字面量：\n$dart');
-      final String decoded = m!
-          .group(1)!
-          .replaceAllMapped(RegExp(r'\\(.)'), (Match e) => e.group(1)!);
-      expect(decoded, key, reason: '转义后解不回原 key：${m.group(1)}');
+      // 按语法树取常量初值：必须是单引号、非 raw 的普通字符串字面量，且解析器解出的
+      // 值（转义已还原）就是原 key。
+      final Expression init = DartSource(dart).initializer(writer.constName);
+      expect(
+        init is SimpleStringLiteral && init.isSingleQuoted && !init.isRaw,
+        isTrue,
+        reason: '没产出单引号的 ${writer.constName} 字面量：\n$dart',
+      );
+      expect(
+        (init as SimpleStringLiteral).value,
+        key,
+        reason: '转义后解不回原 key：${init.literal.lexeme}',
+      );
 
       // 没给 key：脚本照常退出 0、不动入库占位（不创建文件）。
       final File untouched = File('${tmp.path}/untouched.dart');

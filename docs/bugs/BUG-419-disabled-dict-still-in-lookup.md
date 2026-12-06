@@ -4,3 +4,5 @@
 - **[x] ① 已修复** —— 宿主在 `dictionary_popup_webview.dart` 注入 `window.hiddenDictionaryNames`（取 `d.isHidden(targetLanguage)`，即管理开关切换的同一谓词，紧挨 `collapsedDictionaryNames`）；popup.js 在唯一的词条义项分组点 `createGlossarySectionWrapper` 据此剔除隐藏词典义项（仅隐藏词典的词条不产生空卡）。覆盖 reader/video/首页查词/弹窗/悬浮全部走 WebView 的查词路径。提交：见 TODO-804 commit。
 - **[x] ② 已加自动化测试** —— `hibiki/test/pages/popup_hidden_dictionary_filter_test.dart`（Node 真执行 popup.js `createGlossarySectionWrapper` 断言隐藏词典被排除 + 静态守卫 popup.js 过滤点与宿主注入在位）；行为 harness `hibiki/test/pages/popup_hidden_dictionary_filter_test.js`。撤掉 popup.js 过滤行实测转红。
 - **备注**：未真机复测（无设备）；逻辑层 + Node 行为层已闭环，需用户真机在词典管理关一本 term 词典后查词确认其释义消失。
+
+- **2026-11-29 架构重构（PR #4679）**：词典可见性的过滤收到 Dart 一处（`LookupDocument.withoutDictionaries`，本机新查询在引擎排除集里就执行），popup.js 的 `hiddenDictionaryNames` 过滤与宿主注入整套删除，上面点名的 JS 过滤测试随之删除；现由 `fushi/test/lookup/dictionary_visibility_single_filter_test.dart`（投影行为 + 「popup.js 三份都不认识隐藏名单、宿主不注入」结构守卫）与 `fushi/test/models/lookup_hidden_dictionary_entries_test.dart` 守。

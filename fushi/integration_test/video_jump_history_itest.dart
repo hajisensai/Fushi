@@ -228,11 +228,11 @@ void main() {
           final VideoBookRepository repo = VideoBookRepository(
             appModel.database,
           );
-          await repo.saveVideoBook(
+          await repo.database.upsertVideoBook(
             VideoBooksCompanion(
               bookUid: const Value(_kBookUid),
               title: const Value('itest jump history'),
-              videoPath: Value(video.absolute.path),
+              videoPath: Value(rootRegistry.toStored(video.absolute.path)),
             ),
           );
 

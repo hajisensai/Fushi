@@ -15,7 +15,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/card_source_origin.dart';
 import 'package:fushi/src/anki/card_source_router.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_source_jump.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -31,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 16×9 的灰图（铺满栏宽的常见比例）。
 const String _png =
@@ -83,6 +84,7 @@ Future<List<CardSourceLink>> _pumpReview(
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices())
     ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+  await ensureMemoryDictionaries(app, tester: tester);
   final List<CardSourceLink> opened = <CardSourceLink>[];
   await tester.pumpWidget(
     ProviderScope(
@@ -94,6 +96,7 @@ Future<List<CardSourceLink>> _pumpReview(
         ),
         // 顶栏固定（不随滚动自动隐藏），顶栏那颗图标才稳定可点。
         srsReviewChromeFloatingProvider.overrideWithValue(false),
+        ...srsTestRatingGuideSeenOverrides,
         srsCardFaceBuilderProvider.overrideWithValue(
           (BuildContext context, SrsCardFace face) =>
               SrsPlainCardFace(face: face),
@@ -110,9 +113,6 @@ Future<List<CardSourceLink>> _pumpReview(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),

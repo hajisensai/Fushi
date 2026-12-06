@@ -1,0 +1,6 @@
+## BUG-5794 · fushi_seek_landing_guess 不把常量 Duration 的读数认作常量
+- **报告**：2026-12-02（PR #4733 第十一轮复审的连带发现：规则的值来源穿透 Duration 读数时实测暴露）
+- **真实性**：✅ 真 bug（lint 判据的写法依赖）。`packages/fushi_lints/lib/src/rules/seek_landing_guess.dart` 的 `_isConstant`（编译期常量判定）只认字面量、const 变量 / 字段、const 构造与取负，不认「常量 Duration 的读数」`kSettle.inMilliseconds`；`_ValueSources._comparedParts` 为不让 const 接收者被展开，也对它停住。于是 `fieldTickCounter`（跨帧 int 往上数又和非零常量比）这类「和常量比」的判据里，`_playedMs >= 30000` 报、`_playedMs >= kWebVideoHostingProbeSettle.inMilliseconds` 不报——同一个值，判定取决于写法。
+- **[x] ① 已修复** — PR #4733：`_isConstant` 认常量 `Duration` 的整数读数（`_durationReadingReceiver`，接收者按 `_isConstant` 判，`Duration.zero` 仍算平凡值），`kSettle.inMilliseconds` 与字面量同判。拍板（集成方代用户，2026-12-02）：「累计后端回报的实测位置差、到定值才下结论」不算按拍数猜寿命——`fieldTickCounter` 只认步长是常量（`++` / `+= k`）或经过的时间（读时钟、`now - last`、`Stopwatch.elapsed*`）的往上数（`_Collector._isTickStep`），`web_video_hosting_default.dart` 的 `_playedMs += pos - last` 不再算拍数，门保持绿。
+- **[x] ② 已加自动化测试** — `packages/fushi_lints/test/playback_kernels_rules_test.dart` 的 `tickCounter_constDurationReading_measuredProgress_elapsedTime`：`_ticks++` 对 `kSettle.inMilliseconds` 报、实测位置差累计不报、`+= DateTime.now()… - since` 累计经过时间报。
+- **备注**：本条是 develop 上就有的缺口。PR #4733 最终把在途 seek 目标做成类型（`SeekTargetMs`）后删掉了 `_comparedParts` 的 Duration 读数穿透，常量判定只在 `_isConstant` 一处。

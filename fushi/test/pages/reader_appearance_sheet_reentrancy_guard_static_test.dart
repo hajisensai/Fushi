@@ -11,9 +11,10 @@ void main() {
   // 快速第二次点击会再次进入 _showAppearanceSheet，越过入口的 null 守卫、也走到
   // showModalBottomSheet/showAppDialog → 两个面板叠加。
   //
-  // 修复：加重入标志 _appearanceSheetOpen——入口若已 true 直接 return；置 true 必须
-  // 在第一个 await 之前（否则窗口仍在），并用 try/finally 在面板关闭后复位（异常也
-  // 复位，避免标志卡死导致面板再也打不开）。本守卫锁定该结构。reader 页含真实
+  // 修复：加面板会话重入守卫（G6 起由 ReaderPanelController.tryBeginSession 持有）——
+  // 已有会话在途直接 return；置位必须在第一个 await 之前（否则窗口仍在），并用
+  // try/finally 在面板关闭后经 endSession 复位（异常也复位，避免标志卡死导致面板再也
+  // 打不开）。本守卫锁定该结构；controller 本身的语义见 reader_panel_controller_test。reader 页含真实
   // InAppWebView 平台视图无法 widget 挂载，源码扫描守卫为最强可落地层。
   final String source = readReaderPageSource();
   final String stripped = _stripLineComments(source);
@@ -21,21 +22,21 @@ void main() {
 
   test('_openReaderPanel bails on re-entry (no double sheet on fast taps)', () {
     expect(
-      sheet.contains('if (_appearanceSheetOpen) return;'),
+      sheet.contains('if (!_panel.tryBeginSession()) return;'),
       isTrue,
       reason: '入口必须在已打开时直接 return，挡住快速连点的二次进入',
     );
     expect(
-      // BUG-969：置位改经 _rebuild(() => ...)，让顶部进度 pill 在抽屉打开期间摘掉
-      // BackdropFilter blur（见 topProgressPillShowsBlur）；仍是同步置位，重入窗口不变。
-      sheet.contains('_rebuild(() => _appearanceSheetOpen = true)'),
-      isTrue,
-      reason: '必须置重入标志（经 _rebuild 同步置位以联动 pill blur，BUG-969）',
+      // BUG-969：置位后立刻重建，让顶部进度 pill 在抽屉打开期间摘掉 BackdropFilter
+      // blur（见 topProgressPillShowsBlur）；仍是同步置位，重入窗口不变。
+      sheet.indexOf('_rebuild(() {});'),
+      greaterThan(sheet.indexOf('if (!_panel.tryBeginSession()) return;')),
+      reason: '置位后必须重建以联动 pill blur（BUG-969）',
     );
   });
 
   test('the re-entry guard is set before the first await', () {
-    final int guardIndex = sheet.indexOf('_appearanceSheetOpen = true');
+    final int guardIndex = sheet.indexOf('_panel.tryBeginSession()');
     final int firstAwaitIndex = sheet.indexOf('await ');
     expect(guardIndex, isNonNegative);
     expect(firstAwaitIndex, isNonNegative);
@@ -48,7 +49,7 @@ void main() {
 
   test('the re-entry guard is reset in a finally block', () {
     final int finallyIndex = sheet.indexOf('finally');
-    final int resetIndex = sheet.indexOf('_appearanceSheetOpen = false;');
+    final int resetIndex = sheet.indexOf('_panel.endSession(notifier);');
     expect(
       finallyIndex,
       isNonNegative,

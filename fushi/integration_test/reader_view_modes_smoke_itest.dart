@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,10 +101,10 @@ const String _positionJs = r'''
   var se = document.scrollingElement || document.documentElement;
   return JSON.stringify({
     file: (document.baseURI || '').split('/').pop(),
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function')
+    firstChar: r
       ? r.getFirstVisibleCharOffset() : -1,
     vnIdx: (r && typeof r.currentScreenIndex === 'number') ? r.currentScreenIndex : -1,
-    progress: (r && typeof r.calculateProgress === 'function') ? r.calculateProgress() : -1,
+    progress: r ? r.calculateProgress() : -1,
     sx: se.scrollLeft, sy: se.scrollTop
   });
 })()
@@ -306,7 +307,7 @@ Future<void> _runCombo(
   _ComboResult r,
 ) async {
   await source.setReaderWritingMode(r.writingMode);
-  await source.setReaderViewMode(r.viewMode);
+  await source.setReaderViewMode(ReaderViewMode.fromStored(r.viewMode));
   await _pumpFor(tester, const Duration(milliseconds: 800));
 
   // 1 + 2. 冷开书 / 视口 / 书写方向。
@@ -595,11 +596,11 @@ void main() {
           // 第 9 项「Enter 进正文光标查词」属于焦点导航（实验开关），与
           // reader_vn_lookup_jump_itest 一样先打开、finally 里还原。
           final bool baseFocusNavigation =
-              appModel.experimentalFocusNavigationEnabled;
+              appModel.prefsRepo.experimentalFocusNavigationEnabled;
           await enableFocusNavigation(tester);
           expect(await seedDictionary(tester), isTrue);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final String baseWritingMode = source.readerWritingMode;
           final List<_ComboResult> results = <_ComboResult>[];
           try {
@@ -632,7 +633,7 @@ void main() {
             await _close(tester);
             await source.setReaderViewMode(baseViewMode);
             await source.setReaderWritingMode(baseWritingMode);
-            await appModel.setExperimentalFocusNavigationEnabled(
+            await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(
               baseFocusNavigation,
             );
           }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 import '../../pages/reader_fushi_page_source_corpus.dart';
 
@@ -24,6 +25,7 @@ AudioCue _cue(int i) => AudioCue()
   ..audioFileIndex = 0;
 
 String _doc() => LyricsModeHtml.generate(
+  documentId: 1,
   cues: <AudioCue>[for (int i = 0; i < 5; i++) _cue(i)],
   currentIndex: 2,
   hasCuesAfter: true,
@@ -54,6 +56,7 @@ document.body.classList.add('ly-themed');
 const browseCalls=[];
 const window={__fushiLyricsLoadGeneration:7, flutter_inappwebview:{callHandler(n,...a){
   if(n==='onLyricsBrowse') browseCalls.push(a[0]); }}};
+${webViewEventBridgeScript()}
 let timers=new Map(), nextId=1;
 function setTimeout(fn,ms){ const id=nextId++; timers.set(id,{fn,ms}); return id; }
 function clearTimeout(id){ timers.delete(id); }

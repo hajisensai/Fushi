@@ -4,6 +4,8 @@ import 'package:fushi/src/mining/gal_hook_session_controller.dart'
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_library_query.dart'
     show galgameHiddenByNsfwPref;
+import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi_engine/stats/stat_facts.dart' show StatFact;
 
 /// 游戏首页与侧栏游戏速览共用的「可见」与「继续」口径（纯函数）：速览展示的就是
 /// 点进去的游戏首页首块那一套，不另算一份。
@@ -67,4 +69,27 @@ List<GalgameEntry> galgamePlayedByRecency(Iterable<GalgameEntry> visible) =>
         if (g.id != hero?.id) g,
     ],
   );
+}
+
+/// 游戏首页「今日 / 近 7 天」指标：[now] 所在统计窗口的近 7 个统计日
+/// （[StatWindow.lastDayKeys]，升序，末位 = 今日）各日的游玩秒数。
+///
+/// 数据只来自统计事实面的游戏日面（`StatFacts.dailyGames`），不另读
+/// `galgame_sessions`；只计 [visibleIds] 里的游戏——与同一组指标卡里「总时长」
+/// 累加的是同一个可见集合（上锁未解锁、被「隐藏成人向」藏起的、已移出库的都不算）。
+List<int> galgameRecentDaySeconds(
+  Iterable<StatFact> dailyGames, {
+  required Set<String> visibleIds,
+  required DateTime now,
+}) {
+  final List<String> keys = StatWindow(now).lastDayKeys(7);
+  final Map<String, int> msByDay = <String, int>{
+    for (final String key in keys) key: 0,
+  };
+  for (final StatFact f in dailyGames) {
+    if (!f.isGame || !visibleIds.contains(f.mediaKey)) continue;
+    final int? sum = msByDay[f.dateKey];
+    if (sum != null) msByDay[f.dateKey] = sum + f.ms;
+  }
+  return <int>[for (final String key in keys) msByDay[key]! ~/ 1000];
 }

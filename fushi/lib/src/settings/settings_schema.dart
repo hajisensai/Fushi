@@ -155,8 +155,7 @@ void _forEachItemDeep(
     for (final SettingsItem item in section.items) {
       if (!seenIds.add(item.id)) continue;
       visit(item);
-      if (item is! SettingsNavigationItem) continue;
-      final SettingsDestination Function()? child = item.child;
+      final SettingsDestination Function()? child = item.subPage;
       if (child == null || depth >= _kPlacementSubPageMaxDepth) continue;
       _forEachItemDeep(child(), seenIds, visit, depth + 1);
     }

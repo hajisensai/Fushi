@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -14,7 +13,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.d
 import 'package:fushi/src/pages/implementations/music/music_cover.dart'
     show MusicEmbeddedCoverImage;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 // 歌词页流体背景（参照 QPlayer / Apple Music-like Lyrics 的三种背景思路，实现是
 // 本仓自写的 Canvas 版，不含上游代码）：
@@ -961,7 +960,10 @@ Future<(MusicBackdropPalette, ui.Image?)> _analyse(ui.Image image) async {
   final Uint8List rgba = Uint8List.fromList(
     bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
   );
-  final (MusicBackdropPalette palette, Uint8List texel) = await Isolate.run(
+  final (
+    MusicBackdropPalette palette,
+    Uint8List texel,
+  ) = await runIsolateWithRoots(
     () => (
       extractMusicBackdropPalette(rgba, side, side),
       musicMeshTextureFromCover(Uint8List.fromList(rgba), side),
@@ -1097,7 +1099,7 @@ class _BackdropSceneState extends State<_BackdropScene>
     final bool motion =
         widget.animate &&
         widget.style != MusicLyricsBackdropStyle.classic &&
-        fushiExpressiveMotionEnabled(context) &&
+        fushiMotionEnabled(context) &&
         TickerMode.valuesOf(context).enabled;
     if (motion && !_driver.isActive) {
       _lastFrameMicros = null;

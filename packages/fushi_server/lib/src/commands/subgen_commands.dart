@@ -58,10 +58,9 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_r
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/host_bindings.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
@@ -98,7 +97,6 @@ class SubgenOptions {
     this.outDir,
     this.mossCli,
     this.mossModel,
-    this.json = false,
   }) : _suffix = suffix;
 
   final List<String> inputs;
@@ -121,7 +119,6 @@ class SubgenOptions {
   final String? outDir;
   final String? mossCli;
   final String? mossModel;
-  final bool json;
 }
 
 /// 给 `subgen` 登记参数表。
@@ -282,7 +279,6 @@ SubgenOptions parseSubgenOptions(ArgResults command) {
     outDir: command['out-dir'] as String?,
     mossCli: command['moss-cli'] as String?,
     mossModel: command['moss-model'] as String?,
-    json: wantsJson(command),
   );
 }
 
@@ -421,15 +417,9 @@ Future<VideoSubtitleRecognizerChoice> _resolveRecognizer(
 
 /// `subgen` 模块。
 class SubgenModule extends CliModule {
-  const SubgenModule({
-    this.deps = const SubgenDeps(),
-    this.io = const CommandIo(),
-  });
+  const SubgenModule({this.deps = const SubgenDeps()});
 
   final SubgenDeps deps;
-
-  /// 输出端（测试注入缓冲区）。
-  final CommandIo io;
 
   @override
   List<String> get commands => const <String>['subgen'];
@@ -442,7 +432,8 @@ class SubgenModule extends CliModule {
       buildSubgenParser(parser.addCommand('subgen'));
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final SubgenOptions options;
     try {
       options = parseSubgenOptions(command);
@@ -456,7 +447,7 @@ class SubgenModule extends CliModule {
 }
 
 /// 跑 `subgen`（[SubgenModule.run] 去掉参数解析之后的部分）。
-Future<int> runSubgen(
+Future<ExitCode> runSubgen(
   SubgenOptions options, {
   required ServerRuntime rt,
   required CommandIo io,
@@ -466,12 +457,10 @@ Future<int> runSubgen(
   try {
     groups = collectSubgenGroups(options.inputs, season: options.season);
   } on FileSystemException catch (e) {
-    io.err.writeln('${e.message}: ${e.path}');
-    return kExitNoInput;
+    return io.fail(kExitNoInput, '${e.message}: ${e.path}');
   }
   if (groups.every((SubgenGroup g) => g.videos.isEmpty)) {
-    io.err.writeln(tr('没有找到视频文件', 'No video files found'));
-    return kExitNoInput;
+    return io.fail(kExitNoInput, tr('没有找到视频文件', 'No video files found'));
   }
 
   // --glossary 是「这一部作品」的专名表：先整份解析好（坏文件在做任何事之前就报
@@ -479,34 +468,34 @@ Future<int> runSubgen(
   List<SubtitleGlossaryEntry>? glossaryEntries;
   if (options.glossaryFile != null) {
     if (groups.where((SubgenGroup g) => g.videos.isNotEmpty).length > 1) {
-      io.err.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '--glossary 只能用于一部作品；多个目录请分开运行',
           '--glossary can only be used with one work; run multiple folders separately',
         ),
       );
-      return kExitUsage;
     }
     try {
       glossaryEntries = parseSubgenGlossaryFile(
         await File(options.glossaryFile!).readAsString(),
       );
     } on FileSystemException catch (e) {
-      io.err.writeln(
+      return io.fail(
+        kExitNoInput,
         tr(
           '读不了专名表 ${options.glossaryFile}: ${e.message}',
           'Cannot read glossary ${options.glossaryFile}: ${e.message}',
         ),
       );
-      return kExitNoInput;
     } on FormatException catch (e) {
-      io.err.writeln(
+      return io.fail(
+        kExitDataError,
         tr(
           '专名表 ${options.glossaryFile} 格式不对：${e.message}',
           'Glossary ${options.glossaryFile} has an invalid format: ${e.message}',
         ),
       );
-      return kExitDataError;
     }
   }
 
@@ -518,7 +507,8 @@ Future<int> runSubgen(
       settings.aiProviders,
     );
     if (provider == null) {
-      io.err.writeln(
+      return io.fail(
+        kExitUnavailable,
         tr(
           '没有可用的 AI 提供商（配置文件 ai: 段${rt.config.ai?.problem() == null ? '未配置' : '：${rt.config.ai!.problem()}'}）；'
               '配好后重试，或加 --no-ai 只识别不校对',
@@ -526,7 +516,6 @@ Future<int> runSubgen(
               'configure it and retry, or add --no-ai to only recognize without proofreading',
         ),
       );
-      return kExitUnavailable;
     }
   } else if (options.glossaryFile != null) {
     io.err.writeln(
@@ -547,8 +536,7 @@ Future<int> runSubgen(
       language: options.language,
     );
   } on VideoSubtitleRecognizeFailure catch (e) {
-    io.err.writeln(e.message);
-    return kExitUnavailable;
+    return io.fail(kExitUnavailable, e.message);
   }
   io.err.writeln(
     tr(
@@ -706,13 +694,13 @@ Future<int> runSubgen(
         ],
       });
     } on SubtitlePipelineCancelled {
-      io.err.writeln(
+      return io.fail(
+        kExitFailure,
         tr(
           '\n已取消（已落盘的阶段保留，重跑即续）',
           '\nCancelled (stages already saved are kept; rerun to resume)',
         ),
       );
-      return kExitFailure;
     } on SubtitleAiRequestFailure catch (e) {
       io.err.writeln(
         tr(
@@ -795,8 +783,8 @@ Future<int> runSubgen(
     }
   }
 
-  if (options.json) {
-    io.json(<String, Object?>{
+  if (io.json) {
+    io.writeJson(<String, Object?>{
       'recognizer': choice.recognizer.id,
       if (choice.mossBackend != null) 'mossBackend': choice.mossBackend!.name,
       if (choice.mossUnavailableReason != null)

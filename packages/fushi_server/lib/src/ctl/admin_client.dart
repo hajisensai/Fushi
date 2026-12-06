@@ -16,13 +16,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// admin API 返回了非 2xx。[status] 为 0 表示根本没连上（服务没起 / 端口不对）。
 class AdminApiException implements Exception {
@@ -367,8 +368,9 @@ Future<String> _localFingerprint(ServerConfig config) async {
   // 只读、不生成：证书不存在说明服务端从没以 tls 起过，生成一张新的只会钉错。
   final File cert = File(
     p.join(
-      ServerPaths(config.dataDir).syncData.path,
-      'sync-tls',
+      ServerPaths(
+        config.dataDir,
+      ).area(EngineStorageArea.interconnectTlsIdentity).path,
       'identity-cert.pem',
     ),
   );

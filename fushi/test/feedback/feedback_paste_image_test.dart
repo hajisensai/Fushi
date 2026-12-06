@@ -15,12 +15,13 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/feedback/feedback_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_page.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   late Directory root;
@@ -84,12 +85,14 @@ void main() {
 
   /// 剪贴板读取后的解码 / 压缩跑在后台 isolate，要让真实 zone 走完。
   Future<void> settle(WidgetTester tester, bool Function() done) async {
-    for (int i = 0; i < 300 && (i < 5 || !done()); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 10),
+      pumpStep: const Duration(milliseconds: 20),
+      minRounds: 5,
+    );
   }
 
   int shotCount() => <int>[0, 1, 2, 3]

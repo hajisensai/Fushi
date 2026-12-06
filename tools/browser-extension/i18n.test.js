@@ -88,6 +88,7 @@ function loadI18n(opts) {
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(EN_SRC, sandbox, { filename: 'locales/en.js' });
   vm.runInContext(I18N_SRC, sandbox, { filename: 'i18n.js' });
@@ -236,6 +237,7 @@ test('各模块的 tr() 没有 i18n 时退回键名而不崩；HTML 与 JS 不�
   // 没装 i18n 的壳：tr 退回键名
   const sandbox = { window: {}, self: {}, console };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'connection-diagnostics.js'), 'utf8'), sandbox);
   assert.strictEqual(sandbox.self.FUSHI_CONNECTION.copy('connected', 19633).title, 'conn_state_connected_title');

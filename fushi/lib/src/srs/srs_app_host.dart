@@ -49,9 +49,9 @@ class SrsAppHost implements SrsExtensionApi {
   /// 只有 [current] 那份带它；按配置给浏览器扩展建的实例不带（null）。
   final SrsRemoteStoreService? remoteStore;
 
-  /// Riverpod 图外的后台任务直接改了 [readStore] 那份库之后调用：与复习页内的写入一样，
-  /// 界面重读、经互联 / 云盘推给别的设备（`SrsAppRuntime` 的修订号 +1）。只有 [current]
-  /// 那份带它；null = 这个宿主没有运行时可通知。
+  /// 后台 isolate 里的任务（出处搬迁）不经 [readStore] 那个副本对象、直接改了同一份库之后调用：让那个副本自己
+  /// 去认这些变化（`SrsStoreChangeFeed.checkStore`，按本机写入报：界面重读、经互联 / 云盘推给别的设备）。经副本对象
+  /// 的写入不用调——库自己发事件。只有 [current] 那份带它；null = 这个宿主没有运行时可通知。
   final void Function()? notifyLocalWrite;
 
   /// 弹窗 / 扩展的词状态回包（见 srs_term_status_bridge.dart）。
@@ -135,7 +135,7 @@ Future<bool> srsPushNoteEditor(
 /// 让编辑页按 [miner] 那份配置的复习副本与媒体目录工作的覆盖（[srsPushNoteEditor] 的
 /// overrides）：编辑页读复习副本 / 媒体目录只经这两个 provider。
 List<Override> srsProfileScopeOverrides(SrsMiner miner) => <Override>[
-  srsStoreProvider.overrideWith((Ref ref) async => miner.store),
+  ...srsCollectionScopeOverrides(miner.store, local: miner.store),
   srsMediaStoreProvider.overrideWith((Ref ref) async => miner.media),
 ];
 

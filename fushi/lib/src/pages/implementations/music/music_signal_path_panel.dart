@@ -65,7 +65,8 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
   MusicSignalPathSnapshot? _snapshot;
   Timer? _refresh;
 
-  MusicPlayerEngine get _engine => widget.appModel.musicSession.engine;
+  MusicPlayerEngine get _engine =>
+      widget.appModel.musicHost.musicSession.engine;
 
   @override
   void initState() {
@@ -182,8 +183,8 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
           label: musicSignalStageLabel(MusicSignalStage.effects),
           active: true,
           detail: <String>[
-            musicEqPresetLabel(widget.appModel.musicEqPreset),
-            if (widget.appModel.musicAudioEffects.limiter)
+            musicEqPresetLabel(widget.appModel.musicHost.musicEqPreset),
+            if (widget.appModel.musicHost.musicAudioEffects.limiter)
               t.music_effects_limiter_short,
           ].join(' · '),
         ),
@@ -270,12 +271,12 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
       else
         adaptiveSlider(
           context: context,
-          value: app.musicVolume,
+          value: app.prefsRepo.musicVolume,
           max: 100,
           divisions: 20,
-          label: '${app.musicVolume.round()}%',
+          label: '${app.prefsRepo.musicVolume.round()}%',
           onChanged: (double v) {
-            unawaited(app.setMusicVolume(v));
+            unawaited(app.musicHost.setMusicVolume(v));
             setState(() {});
           },
         ),
@@ -286,9 +287,9 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
           for (final double speed in const <double>[0.75, 1, 1.25, 1.5])
             ButtonSegment<double>(value: speed, label: Text('×$speed')),
         ],
-        selected: <double>{app.musicSpeed},
+        selected: <double>{app.prefsRepo.musicSpeed},
         onSelectionChanged: (Set<double> v) {
-          unawaited(app.setMusicSpeed(v.first));
+          unawaited(app.musicHost.setMusicSpeed(v.first));
           setState(() {});
         },
       ),

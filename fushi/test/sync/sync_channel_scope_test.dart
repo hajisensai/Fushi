@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -252,14 +253,48 @@ void main() {
       expect(cloud.scope.id, isNot(lan.scope.id));
     });
 
+    test('旧全局冷却戳与废弃 SMB 键：登记后的生效策略与未登记时按名字形状得到的一致', () {
+      // 这几个键一直经包装函数 / 局部常量读写，偏好键守卫看不见，没登记过；登记只是让它们
+      // 有声明，任何通道（备份、设置同步、Profile、出境打码）的判定都不能因此改变。
+      final PrefKeyRegistry undeclared = PrefKeyRegistry(
+        const <PrefKeyDef>[],
+        shapeRules: kFushiPrefRegistry.shapeRules,
+        fallbackPolicy: kFushiPrefRegistry.fallbackPolicy,
+      );
+      for (final String key in <String>[
+        'sync_last_sync_ms',
+        'sync_smb_webdav_url',
+        'sync_smb_username',
+        'sync_smb_password',
+      ]) {
+        expect(kFushiPrefRegistry.keyNamed(key), isNotNull, reason: key);
+        expect(
+          kFushiPrefRegistry.policyOf(key),
+          undeclared.policyOf(key),
+          reason: key,
+        );
+      }
+      // 冷却戳随备份恢复是既有行为（拆键前就不在设备本地清单里）。
+      expect(
+        SyncRepository.deviceLocalPrefKeys.keys,
+        isNot(contains('sync_last_sync_ms')),
+      );
+      expect(kFushiPrefRegistry.policyOf('sync_last_sync_ms').backedUp, isTrue);
+      // 废弃 SMB 后端的密码仍按凭据不出境。
+      expect(
+        kFushiPrefRegistry.policyOf('sync_smb_password').credential,
+        isTrue,
+      );
+    });
+
     test('设备本地键目录展开到每个槽位（漏展开 = 基线随备份跨设备泄漏）', () {
       for (final SyncChannelScope s in SyncChannelScope.all) {
         expect(
-          SyncRepository.deviceLocalPrefKeys,
+          SyncRepository.deviceLocalPrefKeys.keys,
           contains(s.key('sync_collections_baseline_ms')),
         );
         expect(
-          SyncRepository.deviceLocalPrefKeys,
+          SyncRepository.deviceLocalPrefKeys.keys,
           contains(s.key('sync_deletion_tombstones_baseline_ms')),
         );
       }
@@ -294,12 +329,10 @@ void main() {
     final SyncChannel cloudChannel = SyncChannel(
       resolveSyncBackend(SyncBackendType.googleDrive),
       type: SyncBackendType.googleDrive,
-      isInterconnect: false,
     );
     final SyncChannel lanChannel = SyncChannel(
       resolveSyncBackend(SyncBackendType.fushiServer),
       type: SyncBackendType.fushiServer,
-      isInterconnect: true,
     );
 
     test('互联通道的凭据类失败**不**触发登出（signOut 会清空整份配对配置）', () {

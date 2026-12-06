@@ -34,7 +34,7 @@
 // 服务端只校验形状不校验取值表，新架构 / 新来源不必先升级 Worker。它们跟版本 / 平台一样按「当天第一次
 // 心跳」记，统计页按近 30 天活跃安装分组。
 //
-// 服务端不存 IP：限流靠 Workers Rate Limiting binding（worker.js 里按 IP 过 AUTH_LIMITER），不落 D1。
+// 服务端不存 IP：限流靠 Workers Rate Limiting binding（路由表声明 limiter: auth，worker.js 分发器按 IP 过 AUTH_LIMITER），不落 D1。
 // 心跳的处理顺序（recordPing）：先做证明的**无状态**检查（头齐全、id == fp(公钥)、时效、PoW，纯 CPU、
 // 一次哈希），再读一次 install_days 看当天是否已记过——当天已有已验证记录、或这次本就是未验证的
 // 重复心跳，就直接 204：不验签、不写 used_sigs、不写库、不扣预算。只有当天第一次（或把未验证升级成

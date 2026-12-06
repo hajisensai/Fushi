@@ -5,10 +5,10 @@
 @TestOn('vm')
 library;
 
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
 import 'package:fushi_engine/ocr/text_detector.dart';
@@ -50,7 +50,7 @@ void main() {
   test('subtitle compose result survives Isolate.run', () async {
     final String here = _sha(_compose().rgba);
     for (int i = 0; i < 8; i++) {
-      final BitmapSubtitleImage there = await Isolate.run(_compose);
+      final BitmapSubtitleImage there = await runIsolateWithRoots(_compose);
       // 让工作 isolate 的善后有机会先跑，再读结果。
       await Future<void>.delayed(const Duration(milliseconds: 5));
       expect(_sha(there.rgba), here, reason: 'run $i');
@@ -65,10 +65,10 @@ void main() {
     final Float32List chw = rtdetrPreprocess(src, computeLetterbox(300, 200));
     final String chwSha = _sha(chw.buffer.asUint8List());
     for (int i = 0; i < 4; i++) {
-      final Uint8List r = await Isolate.run(
+      final Uint8List r = await runIsolateWithRoots(
         () => resizeImageExact(src, width: 97, height: 61).toUint8List(),
       );
-      final Float32List c = await Isolate.run(
+      final Float32List c = await runIsolateWithRoots(
         () => rtdetrPreprocess(src, computeLetterbox(300, 200)),
       );
       await Future<void>.delayed(const Duration(milliseconds: 5));

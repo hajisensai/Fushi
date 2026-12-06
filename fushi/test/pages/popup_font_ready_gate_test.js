@@ -5,16 +5,7 @@
 // Run: node fushi/test/pages/popup_font_ready_gate_test.js
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const source = fs.readFileSync(popupPath, 'utf8');
-const start = source.indexOf('function _reportPopupHeight()');
-const end = source.indexOf('// ===== N 列 masonry', start);
-assert(start >= 0 && end > start, 'popup render-signal source block must exist');
-const renderSignalSource = source.slice(start, end);
+const { runRenderSignal } = require('./_popup_dom_host.js');
 
 function deferred() {
   let resolve;
@@ -22,7 +13,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function makeSandbox(fontReady, configured) {
+function signalSandbox(fontReady, configured) {
   const calls = { rendered: 0, relayout: 0, layoutReads: 0, renderedArgs: null };
   const body = {};
   Object.defineProperty(body, 'offsetWidth', {
@@ -50,9 +41,7 @@ function makeSandbox(fontReady, configured) {
     window: windowObj,
     __fushiScrollHeight() { return 100; },
   };
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(renderSignalSource, sandbox, { filename: 'popup-render-signal.js' });
+  runRenderSignal(sandbox);
   return { sandbox, calls };
 }
 
@@ -64,7 +53,7 @@ async function flushPromises() {
 (async function run() {
   {
     const ready = deferred();
-    const { sandbox, calls } = makeSandbox(ready.promise, true);
+    const { sandbox, calls } = signalSandbox(ready.promise, true);
     sandbox._firePopupRendered(false);
     assert.strictEqual(calls.layoutReads, 1,
       'layout must be forced so the browser discovers the injected font');
@@ -81,7 +70,7 @@ async function flushPromises() {
   }
 
   {
-    const { sandbox, calls } = makeSandbox(Promise.resolve(), false);
+    const { sandbox, calls } = signalSandbox(Promise.resolve(), false);
     sandbox._firePopupRendered(false);
     assert.strictEqual(calls.rendered, 1,
       'without a configured custom font, reveal remains synchronous');
@@ -89,7 +78,7 @@ async function flushPromises() {
 
   {
     const ready = deferred();
-    const { sandbox, calls } = makeSandbox(ready.promise, true);
+    const { sandbox, calls } = signalSandbox(ready.promise, true);
     sandbox._firePopupRendered(false);
     sandbox.window._renderGeneration = 2;
     ready.resolve();

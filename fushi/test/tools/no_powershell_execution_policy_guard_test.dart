@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/windows/**
 // 守卫：随 app 出货的代码里，不得再给 powershell 传执行策略绕过参数。
 //
 // 背景（真实事故）：卡巴斯基 Endpoint Security 的**行为检测**（PDM）把运行中的

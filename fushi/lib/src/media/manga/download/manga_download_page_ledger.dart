@@ -118,13 +118,14 @@ Future<MangaDownloadLedger> readMangaDownloadPageLedger(
   Directory chapterDir,
 ) async {
   final File file = mangaDownloadPageLedgerFile(chapterDir);
-  final String source;
+  final String? source;
   try {
-    if (!await file.exists()) return MangaDownloadLedger.empty;
-    source = await readAtomicallyWrittenTextFile(file);
+    // 不存在由锁里那次打开判，不在锁外先 exists（BUG-5651）。
+    source = await readAtomicallyWrittenTextFileIfExists(file);
   } on FileSystemException {
     return MangaDownloadLedger.empty;
   }
+  if (source == null) return MangaDownloadLedger.empty;
   final Object? decoded;
   try {
     decoded = jsonDecode(source);

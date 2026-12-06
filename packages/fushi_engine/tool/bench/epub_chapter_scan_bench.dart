@@ -2,7 +2,7 @@
 // 纯文本 / 学习字数 / 插图索引 / 锚点偏移，按项累计毫秒。`parse` 一列是仍留在
 // Dart 侧的 `EpubBook.parseChapterHtml`（package:html）建树耗时，作对照。
 //
-//   dart run tool/bench/epub_chapter_scan_bench.dart <dirs.txt>
+//   dart tool/bench/epub_chapter_scan_bench.dart <dirs.txt>
 //
 // <dirs.txt> 每行一个已解压 EPUB 目录。原生库按 `FUSHI_COMPUTE_LIB` 定位。
 import 'dart:io';

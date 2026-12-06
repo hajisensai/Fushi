@@ -259,17 +259,50 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync(),
     );
+    // 翻页 / 换章 / 记进度归 [MangaReaderNavigator]（第 5 批拆漫画页 State）。
+    final String navigator = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+      ).readAsStringSync(),
+    );
+    // 相邻章判据与预下载归 [MangaChapterPrefetcher]（第 4 批拆漫画页 State）。
+    final String prefetcher = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_chapter_prefetcher.dart',
+      ).readAsStringSync(),
+    );
 
     test('chapter edge resolves its target through the skip rules', () {
-      final String edge = methodBody(
-        source,
-        'Future<void> _onReachedChapterEdge(int delta) async {',
+      // 入口 `_onReachedChapterEdge` 只是导航边界包装（guardMangaChapterNavigation，
+      // BUG-5729），真实现在它一跳可达的 `_onReachedChapterEdgeUnguarded` 里：
+      // 先钉住入口确实委托给它，再在实现体里断言换章目标走跳章规则。
+      final String? entry = topLevelFunctionBody(
+        navigator,
+        '_onReachedChapterEdge',
       );
-      expect(edge, contains('_adjacentChapterIndex(forward: forward)'));
+      expect(entry, isNotNull, reason: '找不到 _onReachedChapterEdge 的声明');
+      expect(
+        containsIdentifierCall(entry!, 'guardMangaChapterNavigation'),
+        isTrue,
+      );
+      expect(
+        containsIdentifierCall(entry, '_onReachedChapterEdgeUnguarded'),
+        isTrue,
+        reason: '章边界入口必须委托给 _onReachedChapterEdgeUnguarded',
+      );
+      final String? edge = topLevelFunctionBody(
+        navigator,
+        '_onReachedChapterEdgeUnguarded',
+      );
+      expect(edge, isNotNull, reason: '找不到 _onReachedChapterEdgeUnguarded');
+      expect(
+        edge,
+        contains('_chapters.adjacentChapterIndex(forward: forward)'),
+      );
       expect(edge, isNot(contains('_shelfChapterIndex +')));
       final String adjacent = methodBody(
-        source,
-        'Future<int?> _adjacentChapterIndex({required bool forward}) async {',
+        prefetcher,
+        'Future<int?> adjacentChapterIndex({required bool forward}) async {',
       );
       expect(adjacent, contains('resolveAdjacentMangaChapter('));
       expect(adjacent, contains('skipRead: prefs.skipRead'));
@@ -277,18 +310,22 @@ void main() {
     });
 
     test('progress recording drives the next-chapter prefetch', () {
-      final String record = methodBody(source, 'void _recordProgress() {');
-      expect(record, contains('_maybePrefetchNextChapter()'));
+      final String record = methodBody(navigator, 'void recordProgress() {');
+      expect(record, contains('_chapters.maybePrefetchNext()'));
       final String prefetch = methodBody(
-        source,
-        'Future<void> _maybePrefetchNextChapter() async {',
+        prefetcher,
+        'Future<void> maybePrefetchNext() async {',
       );
-      expect(prefetch, contains('_readerPreferences.downloadAhead'));
+      expect(prefetch, contains('_host.prefetchPreferences.downloadAhead'));
       // 在线直读章不预下载：只有当前章本身已下载才往后下（所有者 2026-09-26）。
-      expect(prefetch, contains('_streamingChapter ||'));
+      expect(prefetch, contains('_host.prefetchBlocked ||'));
+      expect(
+        methodBody(source, 'bool get prefetchBlocked =>'),
+        contains('_streamingChapter ||'),
+      );
       expect(prefetch, contains('shouldPrefetchNextMangaChapter('));
-      expect(prefetch, contains('_adjacentChapterIndex(forward: true)'));
-      expect(prefetch, contains('_prefetchCheckedChapterKeys'));
+      expect(prefetch, contains('adjacentChapterIndex(forward: true)'));
+      expect(prefetch, contains('_checkedChapterKeys'));
       expect(prefetch, contains('enqueueChapter('));
     });
   });

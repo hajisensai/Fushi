@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomePage, HomeTab;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,7 +33,7 @@ import 'test_helpers.dart';
 ///     --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root-mlif \
 ///     [--dart-define=WIN_W=560]
 
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kField = ValueKey<String>('home_dictionary_search_field');
 const Key _kEvidence = ValueKey<String>('home_dictionary_result_evidence');
 const int _kWindowWidth = int.fromEnvironment('WIN_W');
