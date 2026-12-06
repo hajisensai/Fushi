@@ -17,7 +17,6 @@ import 'package:fushi/src/profile/combo/combo_repository.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/settings/settings_section_footer.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiConfirmDialog;
@@ -180,10 +179,9 @@ class _ComboEditorPageState extends State<ComboEditorPage> {
     final bool allSplit = editable.every(
       (SettingsNode l) => data.document.isSplit(l.id),
     );
-    final bool cupertino = isCupertinoPlatform(context);
     return AdaptiveSettingsRow(
       key: ValueKey<String>('combo_group_${group.id}'),
-      icon: cupertino ? CupertinoIcons.square_stack_3d_up : FushiIcons.widgets,
+      icon: FushiIcons.widgets,
       showIcon: true,
       title: allSplit
           ? t.profile_combo_action_restore_group

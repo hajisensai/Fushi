@@ -14,14 +14,11 @@ void main() {
 
   Widget host(Widget child, {required bool apple}) => TranslationProvider(
     child: MaterialApp(
-      theme: apple
-          ? ThemeData(
-              platform: TargetPlatform.iOS,
-              extensions: const <ThemeExtension<dynamic>>[
-                FushiDesignSystemTheme(FushiDesignSystem.cupertino),
-              ],
-            )
-          : ThemeData(),
+      theme: ThemeData(
+        extensions: <ThemeExtension<dynamic>>[
+          FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
+        ],
+      ),
       home: Scaffold(body: SingleChildScrollView(child: child)),
     ),
   );

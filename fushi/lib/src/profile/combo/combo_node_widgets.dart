@@ -1,12 +1,11 @@
 /// 组合编辑页与作品「作品配置」共用的设置树节点件（拍板台 design-combo-node-split 阶段 6）：
 /// 节点名、来源层名、「继承 / 单独设置」状态胶囊、可展开看生效值的叶子行。
 ///
-/// MD3 与 Apple 两套：颜色按 Cupertino / 玻璃 / Material 三种外观取（与配置管理页的行内按钮
-/// 同一口径），按压缩放 [FushiPressScale]，展开收起 [AnimatedSize]（时长取
+/// MD3 与 Apple 两套：颜色取随设计系统解析的语义角色色（[FushiRoleColors]，与配置管理页的行内
+/// 按钮同一口径），按压缩放 [FushiPressScale]，展开收起 [AnimatedSize]（时长取
 /// [fushiMotionDuration]，减弱动态效果时瞬间到位）。
 library;
 
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -14,11 +13,11 @@ import 'package:fushi/src/profile/combo/combo_migration_report_dialog.dart'
     show comboLeafLabel;
 import 'package:fushi/src/profile/combo/combo_repository.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiRoleColors;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
@@ -61,22 +60,11 @@ class ComboStateChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool cupertino = isCupertinoPlatform(context);
-    final bool glass = !cupertino && isGlassDesign(context);
-    final Color accent = cupertino
-        ? CupertinoTheme.of(context).primaryColor
-        : glass
-        ? appleColorsOf(context).accent
-        : Theme.of(context).colorScheme.primary;
-    final Color muted = cupertino
-        ? CupertinoColors.secondaryLabel.resolveFrom(context)
-        : glass
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
-    final Color fg = split ? accent : muted;
-    final TextStyle base = cupertino
-        ? CupertinoTheme.of(context).textTheme.textStyle
-        : Theme.of(context).textTheme.labelMedium ?? const TextStyle();
+    // 强调色 / 次要文字色随设计系统解析（Apple 系统色板 / MD3 色彩角色），不在这里分支。
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color fg = split ? roles.accent : roles.secondaryLabel;
+    final TextStyle base =
+        Theme.of(context).textTheme.labelMedium ?? const TextStyle();
     return AnimatedContainer(
       duration: fushiMotionDuration(context, FushiMotion.short),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -131,10 +119,7 @@ class _ComboLeafTileState extends State<ComboLeafTile> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool cupertino = isCupertinoPlatform(context);
-    final Color muted = cupertino
-        ? CupertinoColors.secondaryLabel.resolveFrom(context)
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final List<MapEntry<SettingKey, String>> entries =
         widget.values.entries.toList()..sort(
           (MapEntry<SettingKey, String> a, MapEntry<SettingKey, String> b) =>
