@@ -804,7 +804,8 @@ void main([List<String> args = const <String>[]]) {
         // 用户 2026-09-22：视频卡顿 / 查词卡的分析日志。默认关闭（开关在设置 › 诊断），
         // init 只读一次偏好 + 解析日志文件位置，关着时后续全链路零开销。
         VideoDiagLog.instance.init(),
-        // 原生证据通道（仅 Windows）：WGC 帧捕获生命周期（BUG-209）、present 楔死（BUG-772）、
+        // 原生证据通道（Windows；Linux 只有登记了缓存目录路径的看门狗，BUG-5625）：WGC 帧捕获
+        // 生命周期（BUG-209）、present 楔死（BUG-772）、
         // 主线程停泵看门狗（BUG-2588）、智能应用控制 / WDAC 拦截（BUG-5484）……上次运行
         // 留下的记录读后清、按登记表的严重度折进错误日志，随反馈上传。新增一种原生证据只在
         // `diag_channels.dart` 的 kNativeEvidenceChannels 加一项。

@@ -616,6 +616,7 @@ abstract final class FushiChannels {
         platforms: <FushiChannelPlatform>{
           FushiChannelPlatform.macos,
           FushiChannelPlatform.windows,
+          FushiChannelPlatform.linux,
         },
         methods: FushiWindowMethods.values,
       );
@@ -916,7 +917,10 @@ abstract final class FushiWindowMethods {
       );
   static const FushiWindowMethod dartHeartbeat = FushiWindowMethod._(
     'dartHeartbeat',
-    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+    platforms: <FushiChannelPlatform>{
+      FushiChannelPlatform.windows,
+      FushiChannelPlatform.linux,
+    },
   );
   static const FushiWindowMethod setWindowIcon = FushiWindowMethod._(
     'setWindowIcon',

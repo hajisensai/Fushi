@@ -208,7 +208,8 @@ class WindowCaptionChannel {
 
   /// Dart 存活心跳：runner 的看门狗（`hang_watchdog.h`）据此判断「Dart 失联」——
   /// 主线程还在泵消息、本心跳却连续静默 ≥10 s 时抓 hang dump。发送方是
-  /// `dart_heartbeat.dart`（每秒一次）。清单没登记它的平台不发。
+  /// `dart_heartbeat.dart`（每秒一次）。Windows 与 Linux runner 应答（Linux 的
+  /// `app.fushi/window` 只实现这一个方法，`my_application.cc`）；清单没登记它的平台不发。
   static Future<void> dartHeartbeat() async {
     if (!FushiWindowMethods.dartHeartbeat.isSupported) {
       return;

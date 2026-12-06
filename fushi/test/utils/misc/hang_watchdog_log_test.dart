@@ -45,6 +45,48 @@ void main() {
     });
   });
 
+  group('HangWatchdogLog.resolveLogFile（Linux，BUG-5625）', () {
+    test('XDG_CACHE_HOME 优先，与 native g_get_user_cache_dir() 一致', () {
+      expect(
+        HangWatchdogLog.resolveLogFile(
+          isLinux: true,
+          xdgCacheHome: '/c',
+          home: '/h',
+        )!.path,
+        '/c/fushi/crashdumps/hang_watchdog.log',
+      );
+    });
+
+    test('XDG_CACHE_HOME 缺失 / 空 → \$HOME/.cache', () {
+      expect(
+        HangWatchdogLog.resolveLogFile(isLinux: true, home: '/h')!.path,
+        '/h/.cache/fushi/crashdumps/hang_watchdog.log',
+      );
+      expect(
+        HangWatchdogLog.resolveLogFile(
+          isLinux: true,
+          xdgCacheHome: '',
+          home: '/h',
+        )!.path,
+        '/h/.cache/fushi/crashdumps/hang_watchdog.log',
+      );
+    });
+
+    test('两个都没有 → null', () {
+      expect(HangWatchdogLog.resolveLogFile(isLinux: true), isNull);
+    });
+  });
+
+  group('hangWatchdogChannel 折入说明头', () {
+    test('Windows 指向 hang dump，Linux 说明栈就在正文里', () {
+      expect(hangWatchdogChannel.message('x'), contains('hang-*.dmp'));
+      final String linux = hangWatchdogChannel.message('x', isLinux: true);
+      expect(linux, isNot(contains('hang-*.dmp')));
+      expect(linux, contains('原生栈'));
+      expect(linux, endsWith('\nx'));
+    });
+  });
+
   group('readAndClearTextFile（hang_watchdog.log）', () {
     late Directory tmp;
     setUp(() {

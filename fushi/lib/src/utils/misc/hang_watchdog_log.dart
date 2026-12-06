@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:fushi/src/diagnostics/diag_channels.dart';
 
-/// BUG-2588：把 native runner 主线程停泵看门狗（`fushi/windows/runner/hang_watchdog.cpp`）
-/// 上次运行留下的记录折进 `ErrorLogService`。
+/// BUG-2588：把 native runner 主线程停泵看门狗（Windows `fushi/windows/runner/hang_watchdog.cpp`，
+/// Linux `fushi/linux/runner/hang_watchdog.cc`，BUG-5625）上次运行留下的记录折进 `ErrorLogService`。
 ///
 /// 卡死 / 卡顿（主线程不再泵消息）不是崩溃：没有异常、`SetUnhandledExceptionFilter` 不会触发、
 /// WER 不留 dump，Dart 侧的查词面包屑下次启动只能报一条 `Lookup.crashRecovered`——分不清
@@ -16,14 +16,27 @@ import 'package:fushi/src/diagnostics/diag_channels.dart';
 class HangWatchdogLog {
   HangWatchdogLog._();
 
-  /// 解析日志文件（仅 Windows）。环境变量 `LOCALAPPDATA` 缺失或非 Windows 返回 null。
-  /// 路径登记在 [hangWatchdogChannel]（与 native `hang_watchdog.cpp` 硬钉同一确定路径）。
-  /// 生产调用方：启动期限（`startup_stall_deadline.dart`）；启动折入走 [foldNativeEvidence]。
-  static File? resolveLogFile({bool isWindows = false, String? localAppData}) =>
-      hangWatchdogChannel.resolve(
-        isWindows: isWindows,
-        localAppData: localAppData,
-      );
+  /// 解析日志文件（Windows / Linux）。所需环境变量缺失或其它平台返回 null。
+  /// 路径登记在 [hangWatchdogChannel]（与 native `hang_watchdog.cpp` / `hang_watchdog.cc`
+  /// 硬钉同一确定路径）。生产调用方：启动期限（`startup_stall_deadline.dart`，经
+  /// [resolveCurrentLogFile]）；启动折入走 [foldNativeEvidence]。
+  static File? resolveLogFile({
+    bool isWindows = false,
+    String? localAppData,
+    bool isLinux = false,
+    String? xdgCacheHome,
+    String? home,
+  }) => hangWatchdogChannel.resolve(
+    isWindows: isWindows,
+    localAppData: localAppData,
+    isLinux: isLinux,
+    xdgCacheHome: xdgCacheHome,
+    home: home,
+  );
+
+  /// 当前进程的日志文件（按真实平台与环境变量）。
+  static File? resolveCurrentLogFile() =>
+      hangWatchdogChannel.resolveForPlatform();
 
   /// Dart 侧往同一个日志追加一行（启动期限，`startup_stall_deadline.dart`）。格式与
   /// native `AppendHangLogLine` 一致：`[YYYY-MM-DD HH:MM:SS] pid=<pid> <text>`（本地时间）。
