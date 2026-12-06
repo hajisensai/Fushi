@@ -281,11 +281,18 @@ enum ShortcutScope {
       // DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS（BUG-5872 之前键盘只有视频页
       // 手接的制卡一个键可达）。app 外的裸 WebView2 表面没有 Dart 宿主，键盘绑定注入
       // 给 popup.js 自己判定（window.__fushiPopupKeyBindings）。
+      // 鼠标（中键 / 右键 / 侧键，只在 app 内）：弹窗可见时一次按下只有两个落点，两半都
+      // 经 `routeDictionaryPopupInputToken` 按宿主界面计划里的弹窗覆盖层解析——弹窗矩形
+      // 之外是 LookupDismissBarrier 的非主键回调（宿主 `onDismissBarrierNonPrimaryButton`），
+      // 之内是弹窗表面回传的 `Mouse<n>` token（Windows 宿主 Listener / 其余平台 JS 桥）；
+      // 两处都没认领的按下落到 app 根 `_handleGlobalPointerDown`，它先问弹窗覆盖层。
+      // 出厂表不给弹窗动作配鼠标键。app 外的裸弹窗表面没有鼠标通道（不注入）。
       case dictionaryPopup:
         return const <ShortcutChannel>{
           ShortcutChannel.wheel,
           ShortcutChannel.keyboard,
           ShortcutChannel.gamepad,
+          ShortcutChannel.mouse,
         };
     }
   }

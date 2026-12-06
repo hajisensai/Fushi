@@ -350,8 +350,10 @@ void main() {
   group('源码守卫', () {
     // 守的是「页面键盘 / 手柄解析绕开查词弹窗覆盖层」这一类：注册表的 resolve /
     // resolveAll 只走界面自己的层，带覆盖层的界面上拿它解析非鼠标输入，弹窗动作就解析
-    // 不到（BUG-5872 的结构根因）。只放行：鼠标输入（弹窗没有鼠标通道）、没有覆盖层的
-    // 界面、app 根（它的覆盖层由同文件里先调用的 tryDictionaryPopup* 派发）。
+    // 不到（BUG-5872 的结构根因）。只放行：鼠标输入（页面鼠标处理器只收得到弹窗不可见
+    // 时的按下：弹窗可见时 barrier 盖住页面、弹窗矩形归弹窗表面，这两处经
+    // routeDictionaryPopupInputToken 连同覆盖层解析，见 popup_mouse_binding_test）、
+    // 没有覆盖层的界面、app 根（它的覆盖层由同文件里先调用的 tryDictionaryPopup* 派发）。
     const Set<String> coreFiles = <String>{
       'lib/src/shortcuts/shortcut_registry.dart',
       'lib/src/shortcuts/surface_shortcut_dispatch.dart',

@@ -345,6 +345,10 @@ void main() {
     for (final ShortcutSurface surface in ShortcutSurface.values) {
       // app 外查词的 RawInput 侧键监听不在任何页面里，不存在「逐级退出」。
       if (surface == ShortcutSurface.globalExternal) continue;
+      // 查词弹窗界面不是页面：只用来执行弹窗动作（app 根兜底、没声明界面的宿主经
+      // tryDictionaryPopupShortcut 问它），没命中的按下照常落到宿主 / app 根自己的
+      // universal，这里没有可被绕过的逐级退出。
+      if (surface == ShortcutSurface.dictionaryPopup) continue;
       final bool resolvesMouse = surface.resolvedLayers.any(
         (ScopeLayer l) => l.actionsOn(ShortcutChannel.mouse).isNotEmpty,
       );

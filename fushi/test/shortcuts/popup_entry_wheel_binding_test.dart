@@ -143,7 +143,7 @@ void main() {
       );
     });
 
-    test('dictionaryPopup 自成一个界面，开滚轮 + 键盘 + 手柄三个通道', () {
+    test('dictionaryPopup 自成一个界面，开滚轮 + 键盘 + 手柄 + 鼠标四个通道', () {
       expect(ShortcutSurface.dictionaryPopup.resolvedScopes, <ShortcutScope>[
         ShortcutScope.dictionaryPopup,
       ]);
@@ -151,16 +151,15 @@ void main() {
       // 通道有了真实消费者（popup_settings_injection 注入 popup.js + 视频页 Dart 侧
       // 派发）；手柄重设计 P2 再开手柄——GamepadService 的弹窗兜底按
       // `ShortcutSurface.dictionaryPopup` 解析，经 DictionaryPopupGamepadRegistry
-      // 的钩子调进弹窗 JS。鼠标仍无解析入口，**不得**放开成四通道。
+      // 的钩子调进弹窗 JS。鼠标最后开：弹窗可见时 barrier 非主键与弹窗表面回传两个
+      // 落点都经 routeDictionaryPopupInputToken 按计划（含覆盖层）解析，app 根兜底先问
+      // 覆盖层（popup_mouse_binding_test）。
       expect(ShortcutScope.dictionaryPopup.channels, <ShortcutChannel>{
         ShortcutChannel.wheel,
         ShortcutChannel.keyboard,
         ShortcutChannel.gamepad,
+        ShortcutChannel.mouse,
       });
-      expect(
-        ShortcutScope.dictionaryPopup.channels,
-        isNot(contains(ShortcutChannel.mouse)),
-      );
       // 其它 scope 保持键盘/手柄/鼠标三通道（不因新通道枚举而改变既有行为）。
       expect(
         ShortcutScope.reader.channels.contains(ShortcutChannel.keyboard),
