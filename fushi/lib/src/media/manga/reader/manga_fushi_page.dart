@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/gestures.dart';
+import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/models/app_model.dart'
     show
         audioControllerProvider,
@@ -577,9 +578,16 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
   }
 
+  /// 帧耗时探针（CL9cgrzfJ1）：诊断开着时每秒一行 build / raster，与漫画 OCR 计时
+  /// 同一条时间轴，「翻页越来越慢」是不是 UI 线程被占住一眼可见；关着时 start 直接返回。
+  final VideoFrameTimingProbe _frameProbe = VideoFrameTimingProbe(
+    label: 'manga',
+  );
+
   @override
   void initState() {
     super.initState();
+    _frameProbe.start();
     // 装配点：各子对象共用同一份偏好仓库（经 Provider 取一次，不直取 AppModel）。
     final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     _ocr = MangaReaderOcrController(
@@ -788,6 +796,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   void dispose() {
+    _frameProbe.stop();
     _resources.dispose();
     _upscale.dispose();
     _webBridge.dispose();
