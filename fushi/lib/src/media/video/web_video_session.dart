@@ -44,6 +44,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
@@ -198,18 +199,24 @@ Future<void> warmWebVideoAdblock(
 
 // ── 注入脚本 / cookie ───────────────────────────────────────────────────────
 
-/// WebView2 持焦期间截获视频作用域全部键盘绑定（token 直接取注册表序列化形式，
-/// 用户改绑后重开页面即生效），交回 Dart 走同一份动作表。输入框里打字照常放行
-/// （登录页要能输密码，见 [webViewKeyBridgeScript]）。
+/// WebView2 持焦期间截获视频页键盘解析认领的全部绑定（token 直接取注册表序列化形式，
+/// 用户改绑后重开页面即生效），交回 Dart 按同一张分派计划（[ShortcutSurface.video]）解析。
+/// 输入框里打字照常放行（登录页要能输密码，见 [webViewKeyBridgeScript]）。
+///
+/// 键表由 [ShortcutSurface.video] 的自解析层在键盘通道上的动作**派生**，不手列：回传端
+/// （`_onWebKeyToken` → `resolveDictionaryPopupInputToken(surface: video)`）按同一份层表
+/// 解析，两端天然同范围。BUG-5613：旧版手列「video 全部 + 返回」，漏了视频页从 global
+/// 认领的全屏键（F11，BUG-2462）——网页一拿 OS 键盘焦点，F11 就只进 DOM、Flutter 收不到。
 String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
   final Set<String> tokens = <String>{};
-  for (final ShortcutAction action in <ShortcutAction>{
-    ...ShortcutAction.actionsForScope(ShortcutScope.video),
-    ShortcutAction.globalBack,
-  }) {
-    for (final InputBinding b
-        in registry.bindingsFor(action).keyboardBindings) {
-      tokens.add(b.serialize());
+  for (final ScopeLayer layer in ShortcutSurface.video.resolvedLayers) {
+    for (final ShortcutAction action in layer.actionsOn(
+      ShortcutChannel.keyboard,
+    )) {
+      for (final InputBinding b
+          in registry.bindingsFor(action).keyboardBindings) {
+        tokens.add(b.serialize());
+      }
     }
   }
   return webViewKeyBridgeScript(

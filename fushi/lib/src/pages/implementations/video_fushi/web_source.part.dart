@@ -1967,6 +1967,12 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     if (action == null) return;
     // 网页档里 Esc 归站点自己（关站内弹窗 / 菜单），不当成「退一级」。
     if (action == ShortcutAction.globalBack && !_webPlayerMode) return;
+    // 制卡属于 dictionaryPopup scope，执行体不在 videoActionCallbacks 里；与页面持焦时
+    // 键盘路径同一分流（`_handleVideoKeyEvent` 里的 popupMineEntry 分支）。
+    if (action == ShortcutAction.popupMineEntry) {
+      _state._mineFromTopPopup();
+      return;
+    }
     final VideoPlayerController? controller = _state._controller;
     if (controller == null) {
       if (action == ShortcutAction.globalBack) {
