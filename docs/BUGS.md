@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5157 条。点号进各自文件。
+> 共 5158 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -310,6 +310,7 @@
 | [BUG-5620](bugs/BUG-5620-atomic-write-lock-file-deleted-while-opening.md) | ✅ | ✅ | Windows 上原子写的锁文件正被别的进程删掉时，写入与读取以「拒绝访问」失败 |
 | [BUG-5619](bugs/BUG-5619-music-visualizer-raster-jank.md) | ✅ | ✅ | music-visualizer-raster-jank |
 | [BUG-5618](bugs/BUG-5618-credential-shape-drops-content-keys.md) | ✅ | ✅ | 标识里带 secret / token / password 的书，听书进度与改名不进备份 |
+| [BUG-5617](bugs/BUG-5617-srs-review-replay-row-hides-card.md) | ✅ | ✅ | SRS 复习页原生卡面在整条底栏上沿裁切，重播键那一行把释义挡成一大条空白 |
 | [BUG-5616](bugs/BUG-5616-op-invoker-required-spread-param.md) | ✅ | ✅ | AI / ops-call 调 video.subtitle.glossary.set 必定 400（必填的 spread 参数永远判缺失） |
 | [BUG-5615](bugs/BUG-5615-drift-dev-version-pin-mismatch.md) | ✅ | ✅ | drift_dev 没和钉住的 drift 成对钉版，普通 codegen 生成的 database.g.dart 编不过 |
 | [BUG-5614](bugs/BUG-5614-sync-dimension-swallows-cancel-and-auth.md) | ✅ | ✅ | 同步编排各维度把取消与凭据失效吞成维度错误，整轮照常跑完 |
