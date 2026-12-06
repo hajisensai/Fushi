@@ -2,7 +2,7 @@
 // 又有已配对的执行设备）时出现；一轮跑着时不可点；浮层紧凑顶栏与整页页头各一个。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';

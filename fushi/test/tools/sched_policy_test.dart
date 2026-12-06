@@ -9,8 +9,10 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
-import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
-import '../../tool/test_flow/heavy_budget.dart' show kLightSlotBase;
+import '../../tool/test_flow/dist_plan.dart'
+    show DistPlatform, distAnalyzeScopeParent;
+import '../../tool/test_flow/heavy_budget.dart'
+    show defaultHeavyBudgetMb, kLightSlotBase;
 
 const String _flutter = '3.50.0';
 const int _now = 1000000000000;
@@ -47,11 +49,16 @@ SchedNode _remote(
   Set<String> cannotPrepare = const <String>{},
   Map<int, String> warm = const <int, String>{},
   Set<int> busySlots = const <int>{},
+  int? memBudgetMb,
+  Map<String, int> measuredMb = const <String, int>{},
+  String? memShortWhy,
 }) => SchedNode(
   name: name,
   platform: platform,
   capabilities: capabilities,
   slots: slots,
+  memBudgetMb: memBudgetMb,
+  measuredMb: measuredMb,
   speed: speed,
   healthy: healthy,
   unhealthyWhy: healthy ? null : 'unreachable',
@@ -59,6 +66,7 @@ SchedNode _remote(
   cannotPrepare: cannotPrepare,
   warm: warm,
   busySlots: busySlots,
+  memShortWhy: memShortWhy,
 );
 
 SchedUnit _u(
@@ -89,7 +97,10 @@ SchedJob _job(
   bool remoteAllowed = false,
   Set<String>? nodes,
   Map<String, Set<int>> avoid = const <String, Set<int>>{},
-  int localMemMb = 2000,
+  int memMb = 2000,
+  int capMb = 12288,
+  bool memMeasured = false,
+  String? memScope,
   bool light = false,
   String? worktreeExclusive,
   String? prepareKey,
@@ -107,7 +118,10 @@ SchedJob _job(
   remoteAllowed: remoteAllowed,
   nodes: nodes,
   avoid: avoid,
-  localMemMb: localMemMb,
+  memMb: memMb,
+  capMb: capMb,
+  memMeasured: memMeasured,
+  memScope: memScope,
   light: light,
   worktreeExclusive: worktreeExclusive == null
       ? null
@@ -373,7 +387,7 @@ void main() {
       expect(
         schedPlace(
           _world(nodes, <SchedJob>[
-            _job('big', pending: <SchedUnit>[_u(1, 1000)], localMemMb: 4000),
+            _job('big', pending: <SchedUnit>[_u(1, 1000)], memMb: 4000),
           ], running: running),
         ),
         isEmpty,
@@ -381,37 +395,541 @@ void main() {
       expect(
         schedPlace(
           _world(nodes, <SchedJob>[
-            _job('small', pending: <SchedUnit>[_u(1, 1000)], localMemMb: 2000),
+            _job('small', pending: <SchedUnit>[_u(1, 1000)], memMb: 2000),
           ], running: running),
         ).single.memMb,
         2000,
       );
     });
 
-    test('an idle node always admits one task, even over budget', () {
-      final List<SchedPlacement> ps = schedPlace(
-        _world(
-          <SchedNode>[_local(memBudgetMb: 40000)],
-          <SchedJob>[
-            _job('a', pending: <SchedUnit>[_u(1, 1000)], localMemMb: 50000),
-            _job(
-              'b',
-              submittedUs: 1,
-              pending: <SchedUnit>[_u(1, 1000)],
-              localMemMb: 50000,
-            ),
-          ],
-        ),
+    test('another machine books what batches of the job\'s memory key '
+        'measured there, else the kind\'s ceiling held to the node\'s budget '
+        '-- never the client machine\'s number (2026-12-02: self-linux '
+        'OOM-killed 36 of 64 full analyzes booked at the Windows 8 GB)', () {
+      SchedNode linux({Map<String, int> measured = const <String, int>{}}) =>
+          _remote(
+            'L',
+            memBudgetMb: defaultHeavyBudgetMb(16384),
+            measuredMb: measured,
+          );
+      SchedJob analyze({bool localAllowed = false, String? scope}) => _job(
+        'A',
+        kind: SchedJobKind.analyze,
+        pending: <SchedUnit>[_u(1, 1000)],
+        localAllowed: localAllowed,
+        remoteAllowed: true,
+        memMb: 4096,
+        capMb: 16384,
+        memScope: scope,
       );
-      expect(ps.length, 1);
-      expect(ps.single.job, 'a');
+      expect(
+        analyze().memMbOn(linux()),
+        12288,
+        reason: 'not measured: the 16384 ceiling, held to the 12288 budget',
+      );
+      expect(
+        analyze().memMbOn(linux(measured: <String, int>{'analyze': 9984})),
+        9984,
+      );
+      expect(
+        analyze().memMbOn(linux(measured: <String, int>{'test': 3000})),
+        12288,
+        reason: 'per key',
+      );
+      expect(
+        analyze(
+          scope: 'fushi:0badc0de',
+        ).memMbOn(linux(measured: <String, int>{'analyze:fushi': 14080})),
+        12288,
+        reason:
+            'a part of an analyze is not the whole run: it does not take '
+            'the whole run\'s measurement',
+      );
+      expect(
+        analyze(scope: 'fushi').memKey,
+        schedMemKey(SchedJobKind.analyze, 'fushi'),
+      );
+      expect(
+        analyze().memMbOn(_local()),
+        4096,
+        reason: 'this machine: as sent',
+      );
+      final List<SchedRunning> small = <SchedRunning>[
+        _run('t', 'T', 'L', 0, memMb: 2048, estMs: 600000),
+      ];
+      final SchedWorld beside = _world(
+        <SchedNode>[_local(), linux()],
+        <SchedJob>[analyze()],
+        running: small,
+      );
+      expect(
+        schedPlace(beside),
+        isEmpty,
+        reason:
+            'the 4096 MB the client sent would fit; not measured there, it '
+            'books the node\'s whole budget and waits to run there alone',
+      );
+      expect(schedWaits(beside, 'A').last.kind, SchedWaitKind.memory);
+      final SchedPlacement alone = schedPlace(
+        _world(<SchedNode>[_local(), linux()], <SchedJob>[analyze()]),
+      ).single;
+      expect((alone.node, alone.memMb), ('L', 12288));
+      final SchedPlacement measured = schedPlace(
+        _world(
+          <SchedNode>[
+            _local(),
+            linux(measured: <String, int>{'analyze': 7936}),
+          ],
+          <SchedJob>[analyze()],
+          running: small,
+        ),
+      ).single;
+      expect((measured.node, measured.memMb), ('L', 7936));
+      final SchedPlacement here = schedPlace(
+        _world(
+          <SchedNode>[_local(speed: 5), linux()],
+          <SchedJob>[analyze(localAllowed: true)],
+          running: small,
+        ),
+      ).single;
+      expect((here.node, here.memMb), (kSchedLocalNode, 4096));
+      expect(
+        schedRemoteCapMb(16384, 16384),
+        12288,
+        reason: 'held to the node\'s limit, its budget',
+      );
+      expect(schedRemoteCapMb(12288, 65536), 12288);
+      expect(schedRemoteCapMb(12288, null), 12288);
     });
 
-    test('foreign bookings and slots count as taken (and end idleness)', () {
+    test('a remote node books against its own budget (2026-12-02: '
+        'self-linux, 16 GB without swap, ran a full analyze next to a test '
+        'batch and the OOM killer took the analysis server)', () {
+      final SchedNode linux = _remote(
+        'L',
+        memBudgetMb: defaultHeavyBudgetMb(16384),
+      );
+      final List<SchedRunning> analyze = <SchedRunning>[
+        _run('a', 'A', 'L', 0, memMb: 8192, estMs: 600000),
+      ];
+      SchedJob remoteTest(int memMb) => _job(
+        'T',
+        pending: <SchedUnit>[_u(1, 1000)],
+        localAllowed: false,
+        remoteAllowed: true,
+        memMb: memMb,
+        capMb: memMb,
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(), linux],
+            <SchedJob>[remoteTest(5120)],
+            running: analyze,
+          ),
+        ),
+        isEmpty,
+        reason: 'slot #1 is free but 8192 + 5120 MB exceeds the budget',
+      );
+      final SchedPlacement small = schedPlace(
+        _world(
+          <SchedNode>[_local(), linux],
+          <SchedJob>[remoteTest(1024)],
+          running: analyze,
+        ),
+      ).single;
+      expect((small.node, small.slot, small.memMb), ('L', 1, 1024));
+      expect(
+        schedPlace(
+          _world(<SchedNode>[_local(), linux], <SchedJob>[remoteTest(12288)]),
+        ).single.node,
+        'L',
+        reason: 'a booking of the whole budget fits an empty node',
+      );
+      expect(
+        schedPlace(
+          _world(<SchedNode>[_local(), linux], <SchedJob>[remoteTest(12800)]),
+        ).single.memMb,
+        12288,
+        reason:
+            'a ceiling past the limit, not measured: it books the whole '
+            'budget and tries the node alone (its worker holds it to the '
+            'budget and the peak is its measurement from then on)',
+      );
+      final SchedPlacement beside = schedPlace(
+        _world(
+          <SchedNode>[
+            _local(),
+            _remote(
+              'L',
+              memBudgetMb: defaultHeavyBudgetMb(16384),
+              busySlots: <int>{1},
+            ),
+          ],
+          <SchedJob>[remoteTest(12288)],
+        ),
+      ).single;
+      expect(
+        (beside.node, beside.slot),
+        ('L', 0),
+        reason:
+            'a slot someone else holds is the worker\'s to judge by the '
+            'machine\'s available memory, not a booking here',
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(), _remote('L')],
+            <SchedJob>[remoteTest(4096)],
+            running: analyze,
+          ),
+        ).single.node,
+        'L',
+        reason: 'RAM unknown (no budget): slots only',
+      );
+    });
+
+    test('a slot someone else holds is the worker\'s to judge: the node '
+        'still takes a batch, unless its worker found it short (2026-12-02: '
+        'self-mac / self-linux took nothing for 40 min beside another '
+        'coordinator\'s slot)', () {
+      final int budget = defaultHeavyBudgetMb(16384);
+      SchedNode linux({String? short}) => _remote(
+        'L',
+        memBudgetMb: budget,
+        busySlots: <int>{0},
+        memShortWhy: short,
+      );
+      final SchedJob unmeasured = _job(
+        'T',
+        pending: <SchedUnit>[_u(1, 1000), _u(2, 1000)],
+        localAllowed: false,
+        remoteAllowed: true,
+        memMb: 5632,
+        capMb: 12288,
+      );
+      final SchedPlacement p = schedPlace(
+        _world(<SchedNode>[_local(), linux()], <SchedJob>[unmeasured]),
+      ).single;
+      expect((p.node, p.slot, p.memMb), ('L', 1, 12288));
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(), linux(short: 'short')],
+            <SchedJob>[unmeasured],
+          ),
+        ),
+        isEmpty,
+        reason: 'its worker just found the machine short: it rests',
+      );
+      expect(
+        schedUnitOutlet(unmeasured, _u(1, 1000), <SchedNode>[
+          _local(),
+          linux(short: 'short'),
+        ]).stalled,
+        isNotNull,
+        reason: 'waits, does not give up',
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[
+              _local(),
+              _remote('L', memBudgetMb: budget, slots: 3, busySlots: <int>{0}),
+            ],
+            <SchedJob>[unmeasured],
+            running: <SchedRunning>[
+              _run('t', 'T', 'L', 1, memMb: 12288, estMs: 600000),
+            ],
+          ),
+        ),
+        isEmpty,
+        reason: 'one of its own running: its own booking counts as ever',
+      );
+      expect(
+        schedRemoteNeedMb(measuredMb: null, memMb: 5632, capMb: 12288),
+        5632,
+      );
+      expect(
+        schedRemoteNeedMb(measuredMb: 7936, memMb: 5632, capMb: 12288),
+        7936,
+      );
+      expect(
+        schedRemoteNeedMb(measuredMb: null, memMb: 16384, capMb: 12288),
+        12288,
+      );
+      expect(schedRemoteReserveMb(16384), 2048);
+      expect(schedRemoteReserveMb(4096), 1024);
+      expect(schedRemoteReserveMb(null), 1024);
+      // The limit: the share, held to the RAM less what is kept free (the
+      // most the worker could ever admit), and the ceiling held to it.
+      expect(schedRemoteLimitMb(16384), defaultHeavyBudgetMb(16384));
+      expect(schedRemoteLimitMb(16384, share: (num: 1, den: 1)), 14336);
+      expect(schedRemoteLimitMb(16384, share: (num: 15, den: 16)), 14336);
+      expect(schedRemoteLimitMb(4096, share: (num: 1, den: 1)), 3072);
+      expect(schedRemoteCapMb(16384, 16384, share: (num: 1, den: 1)), 14336);
+      expect(
+        schedRemoteCapMb(
+          12288,
+          16384,
+          share: (num: 1, den: 1),
+          pastCapMb: 12288,
+        ),
+        14336,
+      );
+    });
+
+    test('a job past a node\'s limit cannot run there, whatever its kind: '
+        'it is not queued for it, not counted in its ETA, and the wait says '
+        'so (2026-12-02: a 14 GB analyze queued 72 min for the 10 GB '
+        'workers as "remote slots busy")', () {
+      final int linuxBudget = defaultHeavyBudgetMb(16384);
+      for (final SchedJobKind kind in SchedJobKind.values) {
+        final SchedJob big = _job(
+          'B',
+          kind: kind,
+          pending: <SchedUnit>[_u(1, 1000)],
+          remoteAllowed: true,
+          memMb: 26000,
+          capMb: 16384,
+        );
+        final List<SchedNode> nodes = <SchedNode>[
+          _local(memBudgetMb: 49152),
+          _remote(
+            'M',
+            memBudgetMb: linuxBudget,
+            measuredMb: <String, int>{schedMemKey(kind, null): 14080},
+          ),
+          _remote('U', memBudgetMb: linuxBudget),
+        ];
+        expect(schedFeasibleNodes(big, nodes), <String>{
+          kSchedLocalNode,
+          'U',
+        }, reason: '$kind: measured past the limit only');
+        final SchedWorld busyHere = _world(
+          nodes.take(2).toList(),
+          <SchedJob>[big],
+          running: <SchedRunning>[
+            _run('x', 'X', kSchedLocalNode, 0, memMb: 30000, estMs: 60000),
+          ],
+        );
+        expect(schedPlace(busyHere), isEmpty, reason: '$kind');
+        final Map<String, SchedNodeWait> by = <String, SchedNodeWait>{
+          for (final SchedNodeWait w in schedWaits(busyHere, 'B')) w.node: w,
+        };
+        expect(by[kSchedLocalNode]!.kind, SchedWaitKind.memory);
+        expect(by['M']!.kind, SchedWaitKind.cannot);
+        expect(by['M']!.why, 'its limit 12288 MB < the 14080 MB this needs');
+        expect(
+          schedEta(busyHere, 'B'),
+          const Duration(seconds: 60),
+          reason: '$kind: only this machine counts, once its run ends',
+        );
+      }
+      final SchedJob nowhere = _job(
+        'N',
+        kind: SchedJobKind.analyze,
+        pending: <SchedUnit>[_u(1, 1000)],
+        remoteAllowed: true,
+        memMb: 60000,
+        capMb: 16384,
+        memMeasured: true,
+      );
+      final List<SchedNode> nodes = <SchedNode>[
+        _local(memBudgetMb: 49152),
+        _remote(
+          'L',
+          memBudgetMb: linuxBudget,
+          measuredMb: <String, int>{'analyze': 16000},
+        ),
+      ];
+      expect(schedPlace(_world(nodes, <SchedJob>[nowhere])), isEmpty);
+      final String? never = schedNeverPlaceable(nowhere, _u(1, 1000), nodes);
+      expect(never, contains('local: its limit 49152 MB < the 60000 MB'));
+      expect(never, contains('L: its limit 12288 MB < the 16000 MB'));
+      expect(
+        schedUnitOutlet(nowhere, _u(1, 1000), nodes).never,
+        isNotNull,
+        reason: 'handed back at once, not queued forever',
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(memBudgetMb: 49152), _remote('L')],
+            <SchedJob>[nowhere],
+          ),
+        ).single.node,
+        'L',
+        reason: 'RAM unknown: no limit known, slots only',
+      );
+    });
+
+    test('a memory key never measured on a node books its prior there: '
+        'the first enclosing key measured there, held to the budget, never '
+        'a bar (a part of a split analyze -> its package -> the kind)', () {
+      expect(schedMemKeyChain(SchedJobKind.analyze, 'fushi:0123abcd'), <String>[
+        'analyze:fushi:0123abcd',
+        'analyze:fushi',
+        'analyze',
+      ]);
+      expect(schedMemKeyChain(SchedJobKind.test, null), <String>['test']);
+      expect(
+        distAnalyzeScopeParent('D:/wt/fushi'),
+        isNull,
+        reason: 'a drive letter is not a hash',
+      );
+      SchedJob part() => _job(
+        'P',
+        kind: SchedJobKind.analyze,
+        pending: <SchedUnit>[_u(1, 1000)],
+        remoteAllowed: true,
+        memMb: 16384,
+        capMb: 16384,
+        memScope: 'fushi:0123abcd',
+      );
+      SchedNode node(Map<String, int> measured, {int budget = 15872}) =>
+          _remote('L', memBudgetMb: budget, measuredMb: measured);
+      expect(part().memMbOn(node(<String, int>{'analyze:fushi': 9000})), 9000);
+      expect(
+        part().memMbOn(node(<String, int>{'analyze': 8000})),
+        8000,
+        reason: 'the kind when the package is not measured either',
+      );
+      expect(
+        part().memMbOn(
+          node(<String, int>{
+            'analyze:fushi': 9000,
+            'analyze:fushi:0123abcd': 5000,
+          }),
+        ),
+        5000,
+        reason: 'its own measurement first',
+      );
+      expect(
+        part().memMbOn(node(<String, int>{'analyze:fushi': 17000})),
+        15872,
+        reason: 'a prior is held to the budget',
+      );
+      expect(
+        schedFeasibleNodes(part(), <SchedNode>[
+          node(<String, int>{'analyze:fushi': 17000}),
+        ]),
+        <String>{'L'},
+        reason:
+            'a prior past the budget does not bar the node: the part '
+            'itself may be far smaller',
+      );
+      expect(part().memMbOn(node(const <String, int>{})), 15872);
+    });
+
+    test('a key ended at the kind\'s ceiling on a node is held to the node\'s '
+        'whole limit next time, not to that ceiling again', () {
+      expect(schedRemoteCapMb(16384, 65536), 16384);
+      expect(schedRemoteCapMb(16384, 65536, pastCapMb: 16384), 49152);
+      expect(
+        schedRemoteCapMb(16384, 65536, pastCapMb: 9000),
+        16384,
+        reason:
+            'ended below the kind\'s ceiling: the node\'s own limit was '
+            'what ended it',
+      );
+      expect(schedRemoteCapMb(16384, 19925, pastCapMb: 16384), 14848);
+    });
+
+    test('a ceiling end holds a key only when its batches are of one shape: '
+        'an analyze scope, a build -- never a test, whose batches differ '
+        '(review of #4794)', () {
+      expect(schedMemKeyFixedShape('analyze'), isTrue);
+      expect(schedMemKeyFixedShape('analyze:fushi:0123abcd'), isTrue);
+      expect(schedMemKeyFixedShape('build'), isTrue);
+      expect(schedMemKeyFixedShape('test'), isFalse);
+      expect(schedMemKeyFixedShape('test:large:j4'), isFalse);
+      expect(schedMemKeyFixedShape('itest'), isFalse);
+    });
+
+    test('schedRemoteCandidates: the other machines that could run the job '
+        'at all -- healthy, Flutter known and equal, not measured past their '
+        'budget, in its nodes -- whatever runs there now', () {
+      SchedJob part({Set<String>? nodes}) => _job(
+        'P',
+        kind: SchedJobKind.analyze,
+        pending: <SchedUnit>[_u(1, 1000)],
+        remoteAllowed: true,
+        localAllowed: false,
+        memMb: 16384,
+        capMb: 16384,
+        memScope: 'fushi:0123abcd',
+        nodes: nodes,
+      );
+      final List<SchedNode> nodes = <SchedNode>[
+        _local(),
+        _remote('ok', memBudgetMb: 12288),
+        _remote('busy', memBudgetMb: 12288, busySlots: <int>{0, 1}),
+        _remote(
+          'past',
+          memBudgetMb: 12288,
+          measuredMb: <String, int>{'analyze:fushi:0123abcd': 13056},
+        ),
+        _remote('down', memBudgetMb: 12288, healthy: false),
+        _remote('unprobed', memBudgetMb: 12288, flutterVersion: null),
+        _remote('other', memBudgetMb: 12288, flutterVersion: '3.49.0'),
+      ];
+      expect(schedRemoteCandidates(part(), nodes), <String>{'ok', 'busy'});
+      expect(
+        schedRemoteCandidates(part(nodes: <String>{'busy'}), nodes),
+        <String>{'busy'},
+      );
+      expect(schedRemoteCandidates(part(), <SchedNode>[_local()]), isEmpty);
+    });
+
+    test('this machine: a booking that is an estimate past the budget runs '
+        'alone, a measured one past it cannot run here (a release build '
+        'books 16384 and a pre-push --parallel 28672: on a 32 GB machine, '
+        'budget 24576, the latter could never run)', () {
+      SchedJob prePush({bool measured = false}) => _job(
+        'P',
+        kind: SchedJobKind.other,
+        pending: <SchedUnit>[_u(1, 1000)],
+        memMb: 28672,
+        capMb: 28672,
+        memMeasured: measured,
+      );
+      final SchedNode local = _local(memBudgetMb: defaultHeavyBudgetMb(32768));
+      expect(prePush().memMbOn(local), 24576);
+      expect(
+        schedPlace(_world(<SchedNode>[local], <SchedJob>[prePush()])).single,
+        isA<SchedPlacement>().having(
+          (SchedPlacement p) => p.memMb,
+          'memMb',
+          24576,
+        ),
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[local],
+            <SchedJob>[prePush()],
+            running: <SchedRunning>[
+              _run('t', 'T', kSchedLocalNode, 0, memMb: 2048, estMs: 60000),
+            ],
+          ),
+        ),
+        isEmpty,
+        reason: 'it waits for the machine to empty',
+      );
+      expect(
+        schedNeverPlaceable(prePush(measured: true), _u(1, 1000), <SchedNode>[
+          local,
+        ]),
+        contains('its limit 24576 MB < the 28672 MB this needs'),
+      );
+    });
+
+    test('foreign bookings and slots count as taken', () {
       final SchedJob j = _job(
         'J',
         pending: <SchedUnit>[_u(1, 1000)],
-        localMemMb: 2000,
+        memMb: 2000,
       );
       expect(
         schedPlace(
@@ -431,7 +949,8 @@ void main() {
       final SchedJob huge = _job(
         'H',
         pending: <SchedUnit>[_u(1, 1000)],
-        localMemMb: 50000,
+        memMb: 50000,
+        memMeasured: true,
       );
       expect(
         schedPlace(
@@ -441,7 +960,7 @@ void main() {
           ),
         ),
         isEmpty,
-        reason: 'a foreign holder makes the node not idle',
+        reason: 'past the limit: cannot run here at all',
       );
       expect(
         schedPlace(
@@ -1013,14 +1532,14 @@ void main() {
           _job(
             'R',
             pending: _units(10, 10000),
-            localMemMb: 6000,
+            memMb: 6000,
             blockedSinceUs: _now - blockedForUs,
           ),
           _job(
             'S',
             submittedUs: 10,
             pending: <SchedUnit>[_u(1, 1000)],
-            localMemMb: 3000,
+            memMb: 3000,
           ),
         ],
         running: <SchedRunning>[
@@ -1069,36 +1588,31 @@ void main() {
       );
     });
 
-    test('a job booking more than the whole budget drains, then runs', () {
-      SchedWorld world(List<SchedRunning> running) => _world(
+    test('a job booking more than the whole budget reserves nothing: it '
+        'cannot run here, others go ahead', () {
+      final SchedWorld world = _world(
         <SchedNode>[_local(memBudgetMb: 10000)],
         <SchedJob>[
           _job(
             'R',
             pending: <SchedUnit>[_u(1, 10000)],
-            localMemMb: 12000,
+            memMb: 12000,
+            memMeasured: true,
             blockedSinceUs: _now - 10 * 60 * _sec,
           ),
           _job(
             'S',
             submittedUs: 10,
             pending: <SchedUnit>[_u(2, 1000)],
-            localMemMb: 1000,
+            memMb: 1000,
           ),
         ],
-        running: running,
+        running: <SchedRunning>[
+          _run('x', 'X', kSchedLocalNode, 0, memMb: 1000, estMs: 600000),
+        ],
       );
-      // Reserving: nothing else starts while anything still runs.
-      expect(
-        schedPlace(
-          world(<SchedRunning>[
-            _run('x', 'X', kSchedLocalNode, 0, memMb: 1000, estMs: 600000),
-          ]),
-        ),
-        isEmpty,
-      );
-      // Drained: it runs alone.
-      expect(schedPlace(world(<SchedRunning>[])).single.job, 'R');
+      expect(schedPlace(world).single.job, 'S');
+      expect(schedWaits(world, 'R').single.kind, SchedWaitKind.cannot);
     });
 
     test('the reserving job itself starts when its memory frees', () {
@@ -1109,7 +1623,7 @@ void main() {
             _job(
               'R',
               pending: <SchedUnit>[_u(1, 10000)],
-              localMemMb: 6000,
+              memMb: 6000,
               blockedSinceUs: _now - 10 * 60 * _sec,
             ),
           ],
@@ -1604,6 +2118,63 @@ void main() {
       );
     });
 
+    test('a node whose worker found the machine short of memory is only '
+        'unavailable for the job, never a "cannot", whatever the need: the '
+        'unit is stalled (bounded by kSchedStalledFor), not never placeable; '
+        'only a need past the node\'s limit is (review of #4821: a passing '
+        'shortage was taken for "cannot" and ended suites NOT RUN)', () {
+      final SchedUnit macOnly = _u(
+        1,
+        1000,
+        platforms: <DistPlatform>{DistPlatform.macos},
+      );
+      final int limit = schedRemoteLimitMb(16384, share: (num: 4, den: 5));
+      final SchedJob job = _job(
+        'J',
+        pending: <SchedUnit>[macOnly],
+        remoteAllowed: true,
+        memMb: 7680,
+      );
+      SchedNode mac({String? short, int? measured}) => _remote(
+        'mac',
+        platform: DistPlatform.macos,
+        memBudgetMb: limit,
+        memShortWhy: short,
+        measuredMb: measured == null
+            ? const <String, int>{}
+            : <String, int>{job.memKey: measured},
+      );
+      const String short =
+          '7680 MB needed, 8608 MB available, 0 MB held, 2048 MB kept free';
+      final List<SchedNode> resting = <SchedNode>[_local(), mac(short: short)];
+      expect(schedPlace(_world(resting, <SchedJob>[job])), isEmpty);
+      final SchedOutlet o = schedUnitOutlet(job, macOnly, resting);
+      expect(o.never, isNull, reason: 'it may run once the machine has it');
+      expect(o.stalled, contains('mac: short of memory: $short'));
+      expect(
+        schedWaits(
+          _world(resting, <SchedJob>[job]),
+          'J',
+        ).singleWhere((SchedNodeWait w) => w.node == 'mac').kind,
+        SchedWaitKind.unavailable,
+      );
+      expect(schedRemoteCandidates(job, resting), <String>{'mac'});
+      // The rest over, the same node takes it.
+      expect(
+        schedPlace(
+          _world(<SchedNode>[_local(), mac()], <SchedJob>[job]),
+        ).single.node,
+        'mac',
+      );
+      // Measured past the limit: the one structural "cannot", at once.
+      final SchedOutlet never = schedUnitOutlet(job, macOnly, <SchedNode>[
+        _local(),
+        mac(measured: limit + 256),
+      ]);
+      expect(never.never, contains('mac: its limit $limit MB'));
+      expect(never.noNode, isFalse);
+    });
+
     test('never once the only possible node failed it (the 2026-11-30 '
         'stuck unit), and noNode tells that apart from nothing configured', () {
       final SchedOutlet failed = schedUnitOutlet(
@@ -1735,12 +2306,7 @@ void main() {
 
     test('a remote-allowed test run fills the remote slots first', () {
       final SchedWorld w = _world(nodes(), <SchedJob>[
-        _job(
-          'T',
-          remoteAllowed: true,
-          pending: _units(200, 5000),
-          localMemMb: 4000,
-        ),
+        _job('T', remoteAllowed: true, pending: _units(200, 5000), memMb: 4000),
       ]);
       final List<SchedPlacement> ps = schedPlace(w, extras: extras);
       expectSane(w, ps);
@@ -1755,7 +2321,7 @@ void main() {
           kind: SchedJobKind.analyze,
           pending: <SchedUnit>[_u(1, 120000)],
           light: true,
-          localMemMb: 8000,
+          memMb: 8000,
         ),
         _job(
           'B',
@@ -1763,7 +2329,7 @@ void main() {
           submittedUs: 1,
           pending: <SchedUnit>[_u(1, 300000)],
           worktreeExclusive: 'wt1',
-          localMemMb: 6000,
+          memMb: 6000,
         ),
         _job(
           'I',
@@ -1773,14 +2339,14 @@ void main() {
             _u(1, 60000, capabilities: <String>{'itest'}),
             _u(2, 60000, capabilities: <String>{'itest'}),
           ],
-          localMemMb: 3000,
+          memMb: 3000,
         ),
         _job(
           'T',
           submittedUs: 3,
           remoteAllowed: true,
           pending: _units(60, 10000),
-          localMemMb: 4000,
+          memMb: 4000,
         ),
       ]);
       final List<SchedPlacement> ps = schedPlace(w, extras: extras);
@@ -1821,7 +2387,7 @@ void main() {
             'T2',
             remoteAllowed: true,
             pending: _units(40, 10000),
-            localMemMb: 4000,
+            memMb: 4000,
           ),
           _job('L', submittedUs: 1, pending: _units(5, 10000, from: 100)),
         ],

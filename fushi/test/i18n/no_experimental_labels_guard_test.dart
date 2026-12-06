@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/i18n/**
+
 import 'dart:convert';
 import 'dart:io';
 

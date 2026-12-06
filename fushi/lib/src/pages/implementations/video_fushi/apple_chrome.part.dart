@@ -1,7 +1,7 @@
 part of '../video_fushi_page.dart';
 
-/// 视频播放器 Apple（Cupertino，判据唯一是 `isGlassDesign(context)` →
-/// [_appleChrome]）外观：方案 C「分层」（Apple TV app / AVKit 式，用户 2026-11-24
+/// 视频播放器 Apple（Cupertino，经 [_VideoChromeSkin] 选中
+/// [_VideoAppleChromeSkin]）外观：方案 C「分层」（Apple TV app / AVKit 式，用户 2026-11-24
 /// 拍板，效果图 `fushi/build/video_player_cupertino_design/index.html`），按用户修改
 /// 去掉画面中央的大三键。M3E（含 iOS / macOS 上的 M3E 用户）完全不走这里。
 ///
@@ -35,9 +35,9 @@ extension _VideoAppleChrome on _VideoFushiPageState {
         renders: _shouldRenderControlItem,
       );
 
-  /// 桌面 Apple：进度条在底部条行内（fork 不再单独画进度条）。
+  /// 桌面 Apple：进度条在底部条行内（fork 不再单独画进度条）。只在 Apple 的
+  /// chrome 契约实现（[_VideoAppleChromeSkin]）与本扩展里读。
   bool get _appleInlineSeekLane =>
-      _appleChrome &&
       _isDesktopVideoControls &&
       _controlsDensity.showBottomButtonBar &&
       _controlsDensity.showSeekBar;
@@ -87,7 +87,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
                   padding: EdgeInsetsDirectional.only(
                     start: 10 * _videoUiScale,
                   ),
-                  child: _topBarTitleText(
+                  child: _appleTopBarTitleText(
                     alignment: AlignmentDirectional.centerStart,
                   ),
                 )
@@ -150,7 +150,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
       listenable: _videoJumpToolbarListenable,
       builder: (BuildContext jumpContext, Widget? _) {
         final VideoBarEntry? jumpMenu = _videoJumpHistoryMenuEntry(jumpContext);
-        final Widget? webHosting = _webHostingButton(desktop: desktop);
+        final Widget? webHosting = _driver.hostingButton(desktop: desktop);
         final List<VideoBarEntry> entries = <VideoBarEntry>[
           // 有条件出现的条目钉死（不参与收起）、带身份键：插在前面时后面的按钮
           // 不错位继承状态。
@@ -499,7 +499,9 @@ extension _VideoAppleChrome on _VideoFushiPageState {
       ),
     );
     if (!times) return capsules;
-    final double side = _videoSeekBarSideInset - _videoAppleButtonBarSideInset;
+    final double side =
+        _videoSeekBarSideInset -
+        _VideoFushiPageState._videoAppleButtonBarSideInset;
     return Stack(
       clipBehavior: Clip.none,
       children: <Widget>[

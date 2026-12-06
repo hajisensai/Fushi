@@ -34,7 +34,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -52,6 +51,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // ================================================================ 表格
 
@@ -600,12 +600,7 @@ class _SrsBrowseTableState extends State<SrsBrowseTable> {
     final String id = widget.idOf(r);
     final bool selected =
         widget.selected.contains(id) || id == widget.currentId;
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color highlight = apple
-        ? appleColorsOf(context).accent.withValues(alpha: 0.14)
-        : scheme.secondaryContainer;
-    final Widget line = AnimatedContainer(
+    Widget line(Color highlight) => AnimatedContainer(
       duration: fushiMotionDuration(context, FushiMotion.micro),
       curve: FushiMotion.standard,
       decoration: BoxDecoration(
@@ -645,7 +640,13 @@ class _SrsBrowseTableState extends State<SrsBrowseTable> {
           key: ValueKey<String>('srs-browse-row-$id'),
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onRowTap(id, index),
-          child: line,
+          // 选中底两套设计系统不成对：Apple 强调色 14% 着色 / MD3 次容器色。
+          child: FushiSkinSwitch(
+            material: (BuildContext context) =>
+                line(Theme.of(context).colorScheme.secondaryContainer),
+            apple: (BuildContext context) =>
+                line(appleColorsOf(context).accent.withValues(alpha: 0.14)),
+          ),
         ),
       ),
     );
@@ -701,10 +702,7 @@ class _SrsBrowseTableState extends State<SrsBrowseTable> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final int offset = widget.header == null ? 1 : 2;
     return FushiEntranceScope(
       replayKey: '${widget.columns.join(',')}|${widget.group.name}',
@@ -883,7 +881,7 @@ class _SrsBrowseSourcesViewState extends ConsumerState<SrsBrowseSourcesView> {
       });
     } on SrsBrowseResultGone {
       // 结果被换掉：浏览页会带新结果重建本视图。
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowse.sources', e, stack);
       if (mounted && seq == _seq) {
         setState(() => _groups = const <SrsBrowseSourceGroup>[]);
@@ -945,10 +943,7 @@ class _SrsBrowseSourcesViewState extends ConsumerState<SrsBrowseSourcesView> {
 
   Widget _group(BuildContext context, SrsBrowseSourceGroup g) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final String title = g.key == null
         ? t.srs_browse_source_none
         : srsBrowseSourceGroupTitle(g.source, g.kind);

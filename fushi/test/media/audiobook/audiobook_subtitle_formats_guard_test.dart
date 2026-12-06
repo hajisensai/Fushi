@@ -1,11 +1,14 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
 // 有声书字幕格式只有一份真相源（kAudiobookSubtitleExtensions）：各入口引用它而不是
 // 各写一份。此前同一组 srt/lrc/vtt/ass/ssa 手抄了七处，加一种格式就得记得改七处。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
-import 'package:fushi/src/media/import/sidecar_finder.dart';
+import 'package:fushi_engine/media/import/sidecar_finder.dart';
 import 'package:fushi/src/ops/ctl_audiobook_routes.dart';
+import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/audiobook/subtitle_rematch_policy.dart';
@@ -62,6 +65,11 @@ void main() {
     });
     expect(
       kAudiobookCtlSubtitleExtensions.containsAll(kAudiobookSubtitleExtensions),
+      isTrue,
+    );
+    // 反馈样本文件白名单由服务端契约生成（feedback_wire.g.dart），字幕格式必须都能当样本传。
+    expect(
+      FeedbackLimits.fileExtensions.containsAll(kAudiobookSubtitleExtensions),
       isTrue,
     );
     for (final String ext in kAudiobookSubtitleExtensions) {

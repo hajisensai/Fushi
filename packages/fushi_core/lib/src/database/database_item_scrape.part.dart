@@ -118,11 +118,11 @@ mixin _FushiDbItemScrape on _$FushiDatabase {
 
   /// 整体替换某条目某一种附加图（[paths] 按顺序成为 position 0..n；空 = 清空）。
   /// 返回被替换掉、且不在新组里的旧文件路径（调用方据此回收文件）。
-  Future<List<String>> replaceItemImagesOfKind({
+  Future<List<StoredPath>> replaceItemImagesOfKind({
     required MediaKind mediaType,
     required String entryKey,
     required MediaImageKind kind,
-    required List<({String path, String? sourceUrl})> images,
+    required List<({StoredPath path, String? sourceUrl})> images,
   }) {
     _checkItemScrapeKind(mediaType);
     if (kind != MediaImageKind.backdrop && images.length > 1) {
@@ -160,10 +160,11 @@ mixin _FushiDbItemScrape on _$FushiDatabase {
           ),
         );
       }
-      final Set<String> kept = <String>{
-        for (final ({String path, String? sourceUrl}) img in images) img.path,
+      final Set<StoredPath> kept = <StoredPath>{
+        for (final ({StoredPath path, String? sourceUrl}) img in images)
+          img.path,
       };
-      return <String>[
+      return <StoredPath>[
         for (final ItemImageRow row in old)
           if (!kept.contains(row.path)) row.path,
       ];
@@ -172,7 +173,7 @@ mixin _FushiDbItemScrape on _$FushiDatabase {
 
   /// 宿主删除时清它的刮削资料与附加图行（逻辑外键无 cascade；删书 / 删字幕书 /
   /// 删游戏路径在自己的事务里调用）。返回被删图行的文件路径，供调用方回收。
-  Future<List<String>> deleteItemScrapeDataFor(
+  Future<List<StoredPath>> deleteItemScrapeDataFor(
     MediaKind mediaType,
     Iterable<String> entryKeys,
   ) => transaction(() => _purgeItemScrapeRows(this, mediaType, entryKeys));
@@ -181,14 +182,14 @@ mixin _FushiDbItemScrape on _$FushiDatabase {
 /// [_FushiDbItemScrape.deleteItemScrapeDataFor] 的实体：顶层函数，好让删书 /
 /// 删字幕书 / 删游戏所在的其它 mixin 在**自己的事务里**直接调（mixin 之间没有
 /// `on` 依赖）。返回被删图行的文件路径。
-Future<List<String>> _purgeItemScrapeRows(
+Future<List<StoredPath>> _purgeItemScrapeRows(
   _$FushiDatabase db,
   MediaKind mediaType,
   Iterable<String> entryKeys,
 ) async {
   final List<String> keys = entryKeys.toSet().toList(growable: false);
-  if (keys.isEmpty) return const <String>[];
-  final List<String> paths = <String>[];
+  if (keys.isEmpty) return const <StoredPath>[];
+  final List<StoredPath> paths = <StoredPath>[];
   // 与合集成员批删同量级的块，避开 999 绑定变量上限。
   for (int start = 0; start < keys.length; start += 500) {
     final List<String> chunk = keys.sublist(

@@ -68,16 +68,40 @@ const window2={__mangaDocumentGeneration: 3, flutter_inappwebview:{}};
   test('宿主注册 onMangaDocumentReady 并经同一个认领闸门收尾', () {
     final String page = File(
       'lib/src/media/manga/reader/manga_fushi_page.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮），就绪收尾经宿主口回页面。
+    final String bridge = File(
+      'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
     ).readAsStringSync();
-    final int handler = page.indexOf('handlerName: kMangaDocumentReadyHandler');
+    final int handler = bridge.indexOf(
+      'handlerName: kMangaDocumentReadyHandler',
+    );
     expect(handler, greaterThan(0), reason: '宿主必须接住文档的就绪信号');
     expect(
-      page.substring(handler, handler + 400).contains('_markWindowReady('),
+      bridge
+          .substring(handler, handler + 400)
+          .contains('_host.webViewHostDocumentReady(controller)'),
       isTrue,
+    );
+    final int ready = page.indexOf('Future<void> webViewHostDocumentReady(');
+    expect(ready, greaterThan(0));
+    expect(
+      page.substring(ready, page.indexOf('\n  }', ready)),
+      contains('await _nav.window.markReady(controller);'),
       reason: '就绪信号与 onLoadStop 走同一个收尾入口',
     );
+    // 窗口文档装载与收尾归 MangaWindowDocumentLoader（L4 第三轮 2/2）。
+    final String window = File(
+      'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final int markReady = window.indexOf(
+      'Future<void> markReady(InAppWebViewController controller) async {',
+    );
+    expect(markReady, greaterThan(0));
     expect(
-      page.contains('_windowGate.claimReady('),
+      window
+          .substring(markReady, window.indexOf('\n  }', markReady))
+          .contains('_gate.claimReady('),
       isTrue,
       reason: '两路信号必须经认领去重，不能各跑一遍收尾',
     );

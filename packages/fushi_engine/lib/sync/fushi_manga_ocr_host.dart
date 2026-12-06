@@ -30,10 +30,10 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
-
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
@@ -459,16 +459,18 @@ class MangaOcrHostJobManager {
         // 见方法注释：这页保持落盘时间（不续传），不算上传失败。
       }
     }
-    // 内容哈希只为识别完写内容缓存：服务报不出签名就用不上，不算。算失败只是这一页
-    // 不进内容缓存，上传照常成功。
+    // 内容哈希只为识别完写内容缓存：服务报不出签名就用不上，不算。读暂存文件失败
+    // （`FileSystemException`：取消清理删掉了它、盘读错）只是这一页不进内容缓存，上传
+    // 照常成功。哈希库（fushi_compute）加载失败是硬依赖缺失，不在这里降级成「不进缓存」，
+    // 照抛给上传请求。
     String? sha256;
     if (_signsResults(_serviceFor(job))) {
       try {
         final String digest = (await _contentHasher(
           staging.path,
         )).toLowerCase();
-        if (isMangaOcrContentSha256(digest)) sha256 = digest;
-      } on Object catch (error, stack) {
+        if (isSha256Hex(digest)) sha256 = digest;
+      } on FileSystemException catch (error, stack) {
         engineLog.log('MangaOcrHostJobManager.uploadPage hash', error, stack);
       }
     }
@@ -528,7 +530,7 @@ class MangaOcrHostJobManager {
       }
       names.add(name);
       final Object? rawSha = entry['sha256'];
-      if (rawSha is String && isMangaOcrContentSha256(rawSha.toLowerCase())) {
+      if (rawSha is String && isSha256Hex(rawSha.toLowerCase())) {
         hashes[name] = rawSha.toLowerCase();
       }
     }

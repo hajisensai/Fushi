@@ -3,7 +3,8 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
+import 'package:fushi_core/fushi_core.dart'
+    show spawnOwnedIsolate, spawnJobScopedIsolate;
 import 'package:test/test.dart';
 
 /// 常驻的辅助 isolate：开一个常驻端口（模拟常驻池），把自己交回去。
@@ -28,7 +29,7 @@ Future<void> _owner(SendPort report) async {
 void main() {
   test('所有者被 kill：常驻的辅助 isolate 跟着退出', () async {
     final ReceivePort report = ReceivePort();
-    final Isolate owner = await Isolate.spawn<SendPort>(
+    final Isolate owner = await spawnJobScopedIsolate<SendPort>(
       _owner,
       report.sendPort,
     );

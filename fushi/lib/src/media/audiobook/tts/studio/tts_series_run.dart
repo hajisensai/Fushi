@@ -342,7 +342,7 @@ class TtsSeriesRun extends ChangeNotifier {
       return null;
     } on TtsCastAnnotateFailure catch (e) {
       return e.code;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsSeriesRun.annotate($bookKey)', e, stack);
       return 'internal';
     }

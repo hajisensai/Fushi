@@ -54,13 +54,15 @@ fushi/assets/licenses/native/** -whitespace conflict-marker-size=200
 # 文本(SVG)，但绝不能参与行尾/文本规范化——任何一字节变动都会让哈希证据链断掉。
 fushi/assets/attribution/tmdb/blue_square_1.svg binary
 
-# i18n json 按 key 三方合并（fushi/tool/i18n_merge_driver.dart；驱动命令由
-# tool/setup_worktree.ps1 写进 git config）。只对本地合并生效，GitHub 网页合并不认。
+# 自定义合并驱动的命令都由 tool/git_hooks/install.sh 写进 git config（setup_worktree.ps1 /
+# bootstrap.sh 调它）。只对本地合并生效，GitHub 网页合并不认；没注册时 git 退回按行合并。
+# i18n json 按 key 三方合并（fushi/tool/i18n_merge_driver.dart）。
 fushi/lib/i18n/*.i18n.json merge=fushi-i18n-json
 
-# docs/BUGS.md 是生成的索引表：两边各加一行时按行并集合并、永不冲突；
-# 行序 / 去重交给 `tool/bug.dart settle`（或 reindex）重建。
-docs/BUGS.md merge=union
+# docs/BUGS.md 是生成的索引表：按索引行（文件名）三方合并，行序与计数行重新生成
+# （`tool/bug.dart merge-index`）。不能按行合并：以前的 merge=union 两边各加一条就把两边的
+# 计数行都留下、两边都带进同一条就重复那一行（develop 上一度 16 行计数、BUG-5653 两行）。
+docs/BUGS.md merge=fushi-bugs-index
 # ci/patches/hosted 下是对 pub 包源文件的整文件覆盖，逐字保留上游（含行尾空白），升级时才能直接 diff 出本仓改动。
 ci/patches/hosted/** -whitespace
 

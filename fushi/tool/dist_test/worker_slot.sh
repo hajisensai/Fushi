@@ -1,19 +1,34 @@
 #!/usr/bin/env bash
 # dist_test worker: who has a checkout (the lock, its heartbeat, takeover).
 #
-# The scheduler daemon (tool/sched/sched_remote_ssh.dart) is the only
-# caller: it takes a checkout's lock once and keeps it across batches and
-# jobs until it lets it go, so there is no queue and no handing over between
-# batches here (the ticket queue and `yield` of 2026-11-15 are gone).
+# The scheduler daemons (tool/sched/sched_remote_ssh.dart) are the only
+# callers. The schedulers of one machine share a checkout's lock under one
+# tenure (the machine's record, sched_remote_claims.dart): it is taken once
+# and kept across batches, jobs and schedulers until one of them lets it
+# go, so there is no queue here (the ticket queue and `yield` of 2026-11-15
+# are gone). Another machine's scheduler is another owner: turned away busy
+# while the lock's owner works on the checkout, but given the lock once
+# nothing has worked on it for HOLDER_GRACE seconds -- when the owner
+# consented to that (`handover`, below).
 #
-#   take <checkout> <runId> [waitSeconds]
+#   take <checkout> <runId> [waitSeconds] [reclaim] [handover]
 #       Takes the checkout's lock at once, or exit 75 `busy: in use by
 #       dist_test run <id> (<who works on it>)`. Asked again by the run that
-#       has it: still its lock, and the heartbeat is refreshed. A stale lock
-#       is taken over (below). [waitSeconds] is accepted and ignored (older
-#       coordinators and shims pass it). Before the lock is judged, worker
-#       scripts on the checkout that no ssh session is behind any more are
-#       ended (sweep_orphans).
+#       has it: still its lock, and the heartbeat is refreshed -- and with
+#       `reclaim` (the scheduler no longer trusts what ran under it: a step
+#       stalled and only its local end was killed, a scheduler died using
+#       it), what still works on the checkout is ended first, as for a lock
+#       newly taken. Leftovers are ended with the installed worker_kill.sh;
+#       without one, or when it fails, the take is refused (exit 2) -- a
+#       reclaim keeping its lock, a new lock let go again. A stale lock is
+#       taken over (below). `handover`: the caller checks it still owns the
+#       lock at every step it sends (trusted: the owner check of each
+#       command; shim: `as <runId> <verb>`), so the lock may go to another
+#       run while nobody works on the checkout (lock/handover). Without it
+#       a refresh takes that consent back. [waitSeconds] is accepted and
+#       ignored (older coordinators and shims pass it). Before the lock is
+#       judged, worker scripts on the checkout that no ssh session is behind
+#       any more are ended (sweep_orphans).
 #   drop <checkout> <runId>
 #       The run is over here: its ref and its lock (if it has it) go.
 #   exes <capability>=<program>,... ...
@@ -21,6 +36,14 @@
 #       below, before any checkout is looked at).
 #
 # State, all under <checkout>/.git/fushi-dist/:
+#   lock/handover    present: the owner consented to hand the lock over
+#                    between steps (take ... handover). An owner that holds
+#                    a checkout between batches only to keep it warm holds
+#                    up no other machine for longer than HOLDER_GRACE
+#                    seconds of nobody working on it (BUG-5831, 2026-12-04:
+#                    another machine's scheduler waited out the owner's
+#                    10-minute idle release, then 15 minutes for a stale
+#                    lock, turned away busy all along).
 #   lock/owner       the run that has the checkout; the directory's mtime is
 #                    the heartbeat, given only by the script that works on
 #                    the checkout while it lives and makes progress
@@ -30,6 +53,13 @@
 #                    that is dead: a coordinator that is alive drops a
 #                    checkout whose prepare failed within seconds, so that
 #                    lock has nobody behind it.
+#   lock.aside.<pid> a lock another run moved aside for a moment to judge
+#                    whether it may be taken over (try_lock): put back, or
+#                    replaced by the taker's; put back by the next taker
+#                    when the one that moved it died.
+#   take.lock        flock(2)ed by the taker making or judging a lock right
+#                    now (mutex_take); another taker is turned away busy
+#                    meanwhile.
 #   holder           `<pid> <start> <what> [<child pid> <child start>]`: the
 #                    script at work, written by the worker scripts of the
 #                    checked-out snapshot. <start> is the process's start
@@ -38,12 +68,29 @@
 # Reached over stdin (`bash -s -- take ...`) on a trusted machine and as
 # ~/.fushi-worker/slot.sh behind the shim, so it reads nothing from the
 # checkout and its arguments are checked here.
+
+# The installed worker scripts: DIST_SCRIPTS when the caller names them,
+# else the directory this file is in (empty on stdin: none).
+if [ -n "${DIST_SCRIPTS:-}" ]; then
+  SCRIPTS=$DIST_SCRIPTS
+elif [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+else
+  SCRIPTS=/nonexistent
+fi
 set -uo pipefail
 
 EX_BUSY=75
 EX_REFUSED=2
 LOCK_STALE_MIN=15
 HOLDER_GRACE=${DIST_HOLDER_GRACE:-120}
+# worker_shim.sh `update` holds this directory while it replaces the
+# installed scripts (the shim passes its path; unset when slot.sh is reached
+# over stdin on a trusted machine, which has no update). An update lock
+# older than UPDATE_STALE_MIN is a killed update's (worker_shim.sh
+# UPDATE_STALE_MIN, the same).
+UPDATE_LOCK=${FUSHI_DIST_UPDATE_LOCK:-}
+UPDATE_STALE_MIN=30
 
 die() { echo "error: $*" >&2; exit "$EX_REFUSED"; }
 
@@ -76,7 +123,10 @@ headless_chrome() {
     ( sleep 20; kill -9 "$pid" 2>/dev/null ) > /dev/null 2>&1 &
     dog=$!
     local ok=1
-    wait "$pid" && grep -q '<html' "$dir/out" && ok=0
+    # A Chrome the watchdog killed is reported by bash 3.2 (macOS) from
+    # inside `wait`, on stderr; the builtin writes nothing else
+    # (worker_proc.sh wp_wait).
+    wait "$pid" 2>/dev/null && grep -q '<html' "$dir/out" && ok=0
     { kill "$dog"; wait "$dog"; } > /dev/null 2>&1
     rm -rf "$dir"
     [ "$ok" = 0 ] && return 0
@@ -426,36 +476,210 @@ occupant() {
   fi
 }
 
-try_lock() {
-  mkdir "$state/lock" 2>/dev/null && return 0
-  [ "$(owner)" = "$run" ] && return 0
-  if [ -n "$(find "$state/lock" -maxdepth 0 -mmin +$LOCK_STALE_MIN 2>/dev/null)" ]; then
-    rm -rf "$state/lock" && mkdir "$state/lock" 2>/dev/null && return 0
+# Why the lock in directory $1 (the checkout's, moved aside) may be taken
+# over, on stdout; false when it may not.
+#   * no heartbeat for LOCK_STALE_MIN minutes;
+#   * its prepare died HOLDER_GRACE seconds ago (a coordinator that is alive
+#     drops a checkout whose prepare failed within seconds);
+#   * consented to (lock/handover) and nobody works on it: no holder alive,
+#     no heartbeat for HOLDER_GRACE seconds (each step refreshes it, so a
+#     batch between two of its steps is not taken from).
+takeable() {
+  local idle
+  idle=$(( $(now) - $(mtime "$1") ))
+  if [ "$idle" -gt $((LOCK_STALE_MIN * 60)) ]; then
+    echo "no heartbeat for ${LOCK_STALE_MIN} minutes"
+    return 0
   fi
-  if holder && [ "$h_what" = prepare ] && [ -z "$h_alive" ] &&
-     [ $(( $(now) - $(mtime "$state/lock") )) -gt "$HOLDER_GRACE" ]; then
-    rm -rf "$state/lock" && mkdir "$state/lock" 2>/dev/null && return 0
+  [ "$idle" -gt "$HOLDER_GRACE" ] || return 1
+  if holder && [ "$h_what" = prepare ] && [ -z "$h_alive" ]; then
+    echo "its prepare died ${idle}s ago"
+    return 0
+  fi
+  if [ -f "$1/handover" ] && ! { holder && [ -n "$h_alive" ]; }; then
+    echo "nobody worked on it for ${idle}s"
+    return 0
   fi
   return 1
 }
 
+# The takers' lock: flock(2) on <state>/take.lock, held on fd 9 of this
+# script. Making a new lock and moving one aside, judging and putting it
+# back run under it, one taker at a time (2026-12-04, second review of
+# #4872: with the spot empty while a lock was judged, another taker's plain
+# mkdir got a lock of its own, the put back merged the moved one into it,
+# and that taker's end_leftovers killed the owner's live work). The owner's
+# steps never take it: they only read the lock. Held: busy (the critical
+# part takes milliseconds). A kernel lock, so whoever holds it holds it
+# until this script lets go or ends, however it ends -- nothing to judge
+# about a holder that died (third review of #4872: a mutex directory with a
+# pid file let two takers in when its holder died or was just letting go).
+# Taken through perl's flock: Git for Windows has no flock(1), and perl is
+# there as on macOS and Linux -- one way on every worker. Nothing that
+# outlives the critical part is started under it (fd 9 would keep it held).
+mutex_take() {
+  exec 9>> "$state/take.lock" || die "cannot open $state/take.lock"
+  perl -e 'use Fcntl qw(:flock); open(my $f, ">>&=", 9) or exit 2;
+           exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)'
+  case $? in
+    0) return 0 ;;
+    1) exec 9>&-; return 1 ;;
+    *) exec 9>&-; die "cannot lock $state/take.lock (perl flock)" ;;
+  esac
+}
+
+mutex_drop() { exec 9>&-; }
+
+# Puts the lock moved aside to $1 back: a plain rename onto the empty spot,
+# never into a lock that is there (under the mutex nobody makes one; one
+# there all the same is left alone, and so is this one -- a lock is never
+# merged into another or dropped).
+put_back() {
+  if [ -e "$state/lock" ]; then
+    echo "error: a lock appeared while the one moved to $1 was judged; both left as they are" >&2
+    return 1
+  fi
+  mv "$1" "$state/lock"
+}
+
+# A lock a taker moved aside and died with (between the move and the put
+# back): put back on the empty spot, its owner's as before. Under the mutex,
+# so no live taker has one aside.
+clear_asides() {
+  local a p
+  for a in "$state"/lock.aside.*; do
+    [ -d "$a" ] || continue
+    p=${a##*.}
+    [ "$p" != "$$" ] || continue
+    kill -0 "$p" 2>/dev/null && continue
+    put_back "$a" && echo "put back the lock a run that died had moved aside to judge it"
+  done
+}
+
+# 0: a lock made for this run (new, or taken over); 3: the lock is this
+# run's own after all (put back by clear_asides); 1: busy; 2: another taker
+# is at it right now.
+try_lock() {
+  local rc=1 why was aside need
+  mutex_take || return 2
+  clear_asides
+  if mkdir "$state/lock" 2>/dev/null; then
+    rc=0
+  elif [ "$(owner)" = "$run" ]; then
+    rc=3
+  else
+    # Every way to take a lock over wants HOLDER_GRACE seconds without a
+    # heartbeat (LOCK_STALE_MIN minutes when that is shorter): a lock in
+    # use is never moved, so its owner's steps never find it gone.
+    need=$HOLDER_GRACE
+    [ "$need" -lt $((LOCK_STALE_MIN * 60)) ] || need=$((LOCK_STALE_MIN * 60))
+    if [ $(( $(now) - $(mtime "$state/lock") )) -gt "$need" ]; then
+      # Judged on the lock moved aside, not in place (2026-12-04, review
+      # of #4872): between a look at the lock and a takeover its owner may
+      # start a step, which writes the holder first and checks the lock
+      # after (worker_proc.sh wp_claim). Moved, the lock is gone for any
+      # step starting now, and a step that started before is seen -- as
+      # its holder, or as the heartbeat its owner check gave. The move
+      # keeps the directory's mtime (rename(2) changes only its ctime).
+      aside="$state/lock.aside.$$"
+      if mv "$state/lock" "$aside" 2>/dev/null; then
+        if why=$(takeable "$aside"); then
+          was=$(cat "$aside/owner" 2>/dev/null)
+          rm -rf "$aside"
+          if mkdir "$state/lock" 2>/dev/null; then
+            echo "took the lock over from dist_test run ${was:-unknown}: $why"
+            rc=0
+          fi
+        else
+          put_back "$aside"
+        fi
+      fi
+    fi
+  fi
+  mutex_drop
+  return "$rc"
+}
+
+# Ends what still works on the checkout: the installed worker_kill.sh
+# (beside this file behind the shim; DIST_SCRIPTS, the scheduler's install,
+# on a trusted machine that gets this on stdin), never a snapshot's. Only
+# once the lock is the caller's: before that it may be another live run's.
+# Fails (status 1, why on stderr) when there is no worker_kill.sh to run
+# or it fails: a lock is never handed out over what may still run there.
+end_leftovers() {
+  if [ ! -f "$SCRIPTS/worker_kill.sh" ]; then
+    echo "no worker_kill.sh in $SCRIPTS to end what is left" >&2
+    return 1
+  fi
+  DIST_CHECKOUT="$(pwd)" bash "$SCRIPTS/worker_kill.sh" ||
+    { echo "worker_kill.sh failed (exit $?)" >&2; return 1; }
+}
+
+# Its own lock asked for again: a refresh (or a lost answer), or a reclaim,
+# whose leftovers go before the lock is handed back. Exits.
+own_lock() {
+  touch -c "$state/lock"
+  # Not ended: refused, the lock still its own, so the caller's next take
+  # reclaims again (never "locked" over what still runs there).
+  if [ -n "$reclaim" ] && ! end_leftovers; then
+    die "reclaim of $dir: what is left there was not ended"
+  fi
+  consent
+  echo "locked $dir"
+  exit 0
+}
+
+# Records whether the owner consents to hand the lock over ($handover).
+consent() {
+  if [ -n "$handover" ]; then
+    : > "$state/lock/handover"
+  else
+    rm -f "$state/lock/handover"
+  fi
+}
+
 cmd_take() {
-  local wait=${1:-0}
+  local wait=${1:-0} mode reclaim= handover=
   case "$wait" in ''|*[!0-9]*) die "bad wait '$wait'" ;; esac
+  shift
+  for mode in "$@"; do
+    case "$mode" in
+      reclaim) reclaim=1 ;;
+      handover) handover=1 ;;
+      *) die "bad take mode '$mode'" ;;
+    esac
+  done
   sweep_orphans
   if [ "$(owner)" = "$run" ] && [ -d "$state/lock" ]; then
-    # Its own lock asked for again (a refresh, or a lost answer).
-    touch -c "$state/lock"
-    echo "locked $dir"
-    exit 0
+    own_lock
   fi
-  if try_lock; then
-    echo "$run" > "$state/lock/owner"
-    # Leftover batch processes are only killed once the lock is ours:
-    # before that they may be another live run's.
-    if [ -f fushi/tool/dist_test/worker_kill.sh ]; then
-      bash fushi/tool/dist_test/worker_kill.sh
+  local rc=0
+  try_lock || rc=$?
+  [ "$rc" != 3 ] || own_lock
+  if [ "$rc" = 2 ]; then
+    echo "busy: another run is taking the checkout over right now; ask again" >&2
+    exit "$EX_BUSY"
+  fi
+  if [ "$rc" = 0 ]; then
+    # The shim turned the run down if an update was working, but one may
+    # have started since: looked at again now that the lock is held. The
+    # update checks the checkout locks right before it replaces anything,
+    # so one of the two always sees the other.
+    if [ -n "$UPDATE_LOCK" ] && [ -d "$UPDATE_LOCK" ] &&
+       [ -n "$(find "$UPDATE_LOCK" -maxdepth 0 -mmin -$UPDATE_STALE_MIN 2>/dev/null)" ]; then
+      rm -rf "$state/lock"
+      echo "busy: updating its worker scripts" >&2
+      exit "$EX_BUSY"
     fi
+    echo "$run" > "$state/lock/owner"
+    # Leftover batch processes are only killed once the lock is ours. Not
+    # ended: the lock goes again (this run has no record of it) and the
+    # take is refused.
+    if ! end_leftovers; then
+      rm -rf "$state/lock"
+      die "take of $dir: what is left there was not ended"
+    fi
+    consent
     echo "locked $dir"
     exit 0
   fi
@@ -476,7 +700,7 @@ cmd_drop() {
 }
 
 case "$verb" in
-  take) cmd_take "${4:-0}" ;;
+  take) cmd_take "${4:-0}" "${@:5}" ;;
   drop) cmd_drop ;;
-  *) die "usage: worker_slot.sh take|drop <checkout> <runId> [waitSeconds]" ;;
+  *) die "usage: worker_slot.sh take|drop <checkout> <runId> [waitSeconds] [reclaim] [handover]" ;;
 esac

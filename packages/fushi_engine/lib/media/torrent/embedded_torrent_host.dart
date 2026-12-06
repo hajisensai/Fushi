@@ -6,7 +6,11 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/anti_leech.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_memory.dart';
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
+    show kEmbeddedTorrentFastResumeExtension;
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_upload_policy.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
@@ -19,7 +23,7 @@ typedef _NetworkDiscoveryState = ({bool dht, bool lsd, bool upnp, bool natpmp});
 
 /// 内置 libtorrent 引擎的 app 侧宿主：拥有**常驻**引擎 + 单个 session
 /// （所有内置下载共享），按需派发短命 [EmbeddedTorrentBackend] 适配器给
-/// `AnimeDownloadService` 的每 tick 用（适配器 close 不连累会话）。
+/// 下载管线等调用方用（适配器 close 不连累会话）。
 ///
 /// 生命周期：**首次真的要用下载后端时**懒建（见 `AppModel._ensureEmbeddedTorrentHost`），
 /// AppModel 释放时 `dispose`。DLL 加载失败（未构建/缺依赖）返回 null，上层回退外接
@@ -72,6 +76,9 @@ class EmbeddedTorrentHost {
   /// 启动时的文件校验补回来（校验只读盘，不重下）。
   static const Duration resumeSaveInterval = Duration(minutes: 1);
 
+  /// 维护时钟的周期（反吸血 + 上传 / 做种策略扫描 + resume 周期落盘）。
+  static const Duration maintenanceInterval = Duration(seconds: 20);
+
   /// 周期保存时给 native 的等待预算（毫秒）。
   ///
   /// BUG-3577 起宿主整体跑在专用工作 isolate（`embedded_torrent_worker.dart`），
@@ -89,11 +96,15 @@ class EmbeddedTorrentHost {
   /// 回来进程就被 `exit(0)` 掉了，等于没存。
   static const int exitFlushSaveTimeoutMs = 1500;
 
-  /// 是否已经用**真实**计划集合恢复过一次（[restoreFromResume] 拿到非 null
-  /// keepIds 时置位）。启动竞态下 host 可能先于计划加载被建出来，那次 open
-  /// 会跳过恢复，真相源到位后由 AppModel 据此补做。
+  /// 是否已经按**完整**登记恢复过一次。宿主可能先于登记完整被建出来，那次
+  /// open 跳过恢复；登记第一次完整时 [updateRetention] 自己补做。
   bool _hasRestored = false;
   bool get hasRestored => _hasRestored;
+
+  /// 宿主持有的保留集合（由所有者的 [TorrentRetentionLedger] 派生后推来）。
+  /// 剪枝、恢复、保存、关闭都只读它，调用方不再逐次传集合。
+  TorrentRetention _retention = TorrentRetention.incomplete;
+  TorrentRetention get retention => _retention;
 
   /// 最近一次 resume 保存的引擎回执（诊断用；从未保存过为 null）。
   FtResumeSaveResult? _lastResumeSaveResult;
@@ -219,19 +230,16 @@ class EmbeddedTorrentHost {
     required String baseSavePath,
     Iterable<String> legacySavePaths = const <String>[],
     required String resumeDir,
-    Set<String>? restoreIds,
+    TorrentRetention retention = TorrentRetention.incomplete,
     String listenInterfaces = '0.0.0.0:6881,[::]:6881',
     bool enableDht = true,
     int Function()? clockMs,
   }) {
-    EmbeddedTorrentEngine engine;
-    try {
-      engine = EmbeddedTorrentEngine.open(libraryPath: libraryPath);
-    } on ArgumentError {
-      return null; // DLL 缺失/未构建
-    } on Object {
-      return null;
-    }
+    // 可选库（缺库回退外接 qBittorrent）：加载不了就没有内置引擎，原因由 [probeCapabilities] 留档。
+    final EmbeddedTorrentEngine? engine = EmbeddedTorrentEngine.tryOpen(
+      libraryPath: libraryPath,
+    );
+    if (engine == null) return null;
     final EmbeddedTorrentSession? session = EmbeddedTorrentSession.open(
       engine,
       listenInterfaces: listenInterfaces,
@@ -250,9 +258,9 @@ class EmbeddedTorrentHost {
       initialDhtEnabled: enableDht,
     );
     // TODO-1961-a：会话一建起来就把上次的种子加回来（续传 + 继续做种）。
-    // [restoreIds] = 当前仍存在的计划 id 集合：**计划是真相源**，用户删掉的
-    // 任务不能靠残留的 resume 文件复活成一个 UI 里看不见、却在偷偷做种的种子。
-    host.restoreFromResume(restoreIds);
+    // [retention] 是持有登记派生的保留集合：用户删掉的任务不能靠残留的 resume
+    // 文件复活成一个 UI 里看不见、却在偷偷做种的种子；登记不完整时不恢复。
+    host.updateRetention(retention);
     return host;
   }
 
@@ -342,25 +350,32 @@ class EmbeddedTorrentHost {
   }
 
   /// 见顶层 [pruneResumeFiles]（宿主内唯一的剪枝入口）。
-  int _pruneResumeFiles(Set<String>? keepIds) =>
-      pruneResumeFiles(resumeDir: _resumeDir, keepIds: keepIds);
+  int _pruneResumeFiles() =>
+      pruneResumeFiles(resumeDir: _resumeDir, retention: _retention);
+
+  /// 换上所有者最新的保留集合。登记**第一次完整**时顺带做那次被推迟的恢复
+  /// （[restoreFromResume]），返回加回来的种子数；其余情况返回 0。
+  int updateRetention(TorrentRetention retention) {
+    _retention = retention;
+    if (!retention.complete || _hasRestored) return 0;
+    return restoreFromResume();
+  }
 
   /// TODO-1961-a：把上次会话存下的种子加回来（续传 + 继续做种）。
-  /// 先按 [keepIds] 剪枝再加载，保证被删计划的种子不会复活。
+  /// 先按 [retention] 剪枝再加载，保证被删任务的种子不会复活。
   /// 返回真正加回来的种子数。
   ///
-  /// [keepIds] 为 null = 计划集合尚未加载：**既不剪枝也不加载**（见
-  /// [pruneResumeFiles] 的哨兵约定）。不加载是因为没有真相源就无法判断哪些
-  /// `.resume` 属于已被删掉的计划，加回来就是幽灵做种；真相源到位后由
-  /// `AppModel._restoreEmbeddedTorrentSession` 看着 [hasRestored] 补一次。
-  int restoreFromResume(Set<String>? keepIds) {
-    if (keepIds == null) {
+  /// 登记不完整（[TorrentRetention.incomplete]）时**既不剪枝也不加载**：没有完整
+  /// 登记就无法判断哪些 `.resume` 属于已被删掉的任务，加回来就是幽灵做种；登记
+  /// 完整时 [updateRetention] 补做。
+  int restoreFromResume() {
+    if (!_retention.complete) {
       fushiDebugPrint(
-        '[torrent] resume restore skipped: plan ids not loaded yet',
+        '[torrent] resume restore skipped: retention not complete yet',
       );
       return 0;
     }
-    _pruneResumeFiles(keepIds);
+    _pruneResumeFiles();
     _hasRestored = true;
     final bool wakeDuringRestore = _hasAppliedSessionSettings;
     if (wakeDuringRestore) {
@@ -422,18 +437,14 @@ class EmbeddedTorrentHost {
   }
 
   /// TODO-1961-a：把当前所有种子的 resume data 落盘（每 [resumeSaveInterval]
-  /// 至多一次；[force] 忽略节流，退出前用）。保存后按 [keepIds] 剪枝，
-  /// 把本轮写出的无主种子文件一并清掉；[keepIds] 为 null 时**只保存不剪枝**
+  /// 至多一次；[force] 忽略节流，退出前用）。保存后按 [retention] 剪枝，
+  /// 把本轮写出的无主种子文件一并清掉；登记不完整时**只保存不剪枝**
   /// （保存是非破坏性的，剪枝不是——见 [pruneResumeFiles]）。
   ///
   /// 返回本轮实际落盘的种子数（被节流跳过时返回 null，出错返回 0）。
   /// 失败/超时/异常一律 [debugPrint]：resume 长期写不进去是「重启后所有下载
   /// 蒸发」的前兆，静默吞掉等于让用户和开发者都看不见它坏了。
-  int? saveResumeSnapshot(
-    Set<String>? keepIds, {
-    bool force = false,
-    int? timeoutMs,
-  }) {
+  int? saveResumeSnapshot({bool force = false, int? timeoutMs}) {
     final int nowMs = _clockMs();
     if (!force &&
         _lastResumeSaveMs != 0 &&
@@ -470,7 +481,7 @@ class EmbeddedTorrentHost {
           '${sw.elapsedMilliseconds}ms (${result.saved} saved)',
         );
       }
-      _pruneResumeFiles(keepIds);
+      _pruneResumeFiles();
       return result.saved;
     } on Object catch (e) {
       fushiDebugPrint('[torrent] resume save threw: $e');
@@ -826,7 +837,7 @@ class EmbeddedTorrentHost {
   }
 
   /// 派发一个短命后端适配器（共享常驻 session；其 close 不销毁会话）。
-  /// 供 `AnimeDownloadService.backendFactory` 每 tick 调用。
+  /// 供下载管线 / 改名移动等调用方按需取用。
   ///
   /// TODO-2481：暂停状态的真相在本宿主（适配器每 tick 重建，自持状态活
   /// 不过一轮），暂停/恢复/显示查询经 [EmbeddedPauseControl] 回注宿主。
@@ -909,6 +920,20 @@ class EmbeddedTorrentHost {
   /// 下载页不会因为改目录而丢任务。
   void setActiveSaveRoot(String newActiveRoot) {
     _saveRoots = _saveRoots.withActive(newActiveRoot);
+  }
+
+  /// 维护时钟的一拍（工作 isolate 按 [maintenanceInterval] 自己打拍，见
+  /// `embedded_torrent_worker.dart`）：反吸血封禁、上传 / 做种策略各扫一轮（做种时长 /
+  /// 分享率上限只能靠周期扫描兑现），再按保留集合周期落一次 resume（自身按
+  /// [resumeSaveInterval] 节流，进程被强杀也不丢续传进度）。
+  ///
+  /// 时钟由宿主自己持有，不挂在 app 或服务端的任何服务上：以前 app 由旧下载服务的
+  /// tick 驱动、服务端另起一个定时器（BUG-5160 之前服务端根本没有），两份时钟各自
+  /// 漏一样就是一类分叉 bug。三步各自兜错，一步失败不连累另两步。
+  void runMaintenance() {
+    sweepAntiLeech();
+    sweepUploadPolicy();
+    saveResumeSnapshot();
   }
 
   /// 反吸血扫描：遍历所有种子的 peer，喂进 [AntiLeechEngine] 判定，
@@ -997,7 +1022,7 @@ class EmbeddedTorrentHost {
   ///   **绝不 pause 未完成的种子**（那才是真的掐死下载）。
   ///
   /// 老 DLL 没有新原语时整体降级为不动作（宁可上传也不掐下载），只记一次日志。
-  /// 每 tick 由 `AnimeDownloadService` 调用；仅状态变化时下发 FFI。异常静默吞。
+  /// 每个维护时钟节拍（[runMaintenance]）调用一次；仅状态变化时下发 FFI。异常静默吞。
   /// 返回本轮实际改变的对象数（会话开关算 1，每个种子算 1）。
   int sweepUploadPolicy() {
     try {
@@ -1138,26 +1163,22 @@ class EmbeddedTorrentHost {
   /// 进程退出前的最后一次 resume 保存（app 退出注册表调用）。**不关 session**：
   /// 进程马上 `exit(0)`，libtorrent 析构还会等 tracker 的 stopped announce，
   /// 白白吃掉退出预算；要的只是把最新 resume 写穿。
-  int? flushResumeForExit(Set<String>? keepIds) => saveResumeSnapshot(
-    keepIds,
-    force: true,
-    timeoutMs: exitFlushSaveTimeoutMs,
-  );
+  int? flushResumeForExit() =>
+      saveResumeSnapshot(force: true, timeoutMs: exitFlushSaveTimeoutMs);
 
   /// 释放常驻 session（数据根迁移 / AppModel 释放时）。
   ///
   /// TODO-1961-a：关 session **之前**强制存一次 resume —— 这是「下次启动能
   /// 续传/继续做种」的最后一道保存点，节流在这里必须让路（[force]）。
-  /// [keepIds] 同 [saveResumeSnapshot]：当前仍存在的计划 id 集合。
   ///
   /// 幂等。保存抛错也照样关 session：这是 session 的最后一个释放点（工作
   /// isolate 退出前的兜底也走这里），漏关 = 监听端口 / DHT / 文件句柄留在进程
   /// 里直到退出。
-  void dispose({Set<String>? keepIds}) {
+  void dispose() {
     if (_disposed) return;
     _disposed = true;
     try {
-      saveResumeSnapshot(keepIds, force: true);
+      saveResumeSnapshot(force: true);
     } finally {
       _session.close();
     }
@@ -1166,14 +1187,14 @@ class EmbeddedTorrentHost {
   bool _disposed = false;
 }
 
-/// TODO-1961-a：resume 目录里**无主**（不在 [keepIds] 里）的文件全删，返回删除数。
+/// TODO-1961-a：resume 目录里**无主**（不在 [retention] 里）的文件全删，返回删除数。
 ///
-/// 唯一的剪枝入口（load 与 save 之后都走它）—— 「计划集合」是真相源，resume
+/// 唯一的剪枝入口（load 与 save 之后都走它）—— 持有登记是真相源，resume
 /// 目录只是它的落盘镜像。不剪枝的后果很具体：用户删掉一个下载任务后，残留的
 /// `.resume` 会在下次启动把种子加回来，UI 里看不见它，却在后台占带宽做种。
 ///
-/// **[keepIds] 为 null = 计划集合尚未加载 → 拒绝剪枝，返回 -1。**
-/// 这个哨兵必须能与「真的一个计划都没有」（空集合 → 全删，合法）区分开：把两者
+/// **登记不完整（[TorrentRetention.incomplete]）→ 拒绝剪枝，返回 -1。**
+/// 必须能与「真的一个持有者都没有」（完整的空集合 → 全删，合法）区分开：把两者
 /// 混为一谈，启动竞态里一次「还没加载完」的剪枝就会用空集合删光用户所有
 /// `.resume`（= 全部下载/做种任务永久蒸发，且 UI 上无声无息）。
 ///
@@ -1182,19 +1203,16 @@ class EmbeddedTorrentHost {
 ///
 /// 单个文件删不掉不影响其它；目录不存在返回 0。
 ///
-/// [keepIds] 内部按小写比对（infohash 的大小写只是书写差异）——调用方大小写
-/// 不一致时的后果是「全都不匹配 → 全删」，太贵，不能靠约定。
+/// [TorrentRetention] 内部一律小写（infohash 的大小写只是书写差异）。
 int pruneResumeFiles({
   required String resumeDir,
-  required Set<String>? keepIds,
+  required TorrentRetention retention,
 }) {
-  if (keepIds == null) {
-    fushiDebugPrint('[torrent] resume prune refused: plan ids not loaded yet');
+  final Set<String>? keep = retention.keep;
+  if (keep == null) {
+    fushiDebugPrint('[torrent] resume prune refused: retention not complete');
     return -1;
   }
-  final Set<String> keep = <String>{
-    for (final String id in keepIds) id.toLowerCase(),
-  };
   int removed = 0;
   try {
     final Directory dir = Directory(resumeDir);
@@ -1393,7 +1411,34 @@ class EmbeddedTorrentHostCapabilities {
   final bool supportsLocalPeerRateLimit;
   final bool supportsPauseControl;
   final bool supportsDetailInfo;
+
+  /// 本组符号探测结果对应的后端能力（宿主代理、能力探测共用这一个换算）。
+  TorrentBackendCapabilities get backendCapabilities =>
+      TorrentBackendCapabilities.probed(
+        pauseControl: supportsPauseControl,
+        detail: supportsDetailInfo,
+      );
   final bool supportsProxy;
   final bool supportsProxyMode;
   final bool supportsAddDhtNodes;
+}
+
+/// 内置引擎的 fast-resume 目录 [resumeDir] 里可能有种子（同步、只看文件名，不建
+/// session、不加载引擎）：目录不存在 → false；有 `.resume` 文件 → true；读不了（权限 /
+/// IO 错误）→ true，说不清就当可能有（宿主的
+/// `EmbeddedTorrentBackendSource.holdsTorrents` 用它判「要不要把内置引擎算进已有内容」，
+/// 漏算会让整理文件名把在做种的文件当普通文件改名）。
+bool embeddedTorrentResumeDirMayHoldTorrents(String resumeDir) {
+  final Directory dir = Directory(resumeDir);
+  if (!dir.existsSync()) return false;
+  try {
+    return dir
+        .listSync(followLinks: false)
+        .any(
+          (FileSystemEntity e) =>
+              e is File && e.path.endsWith(kEmbeddedTorrentFastResumeExtension),
+        );
+  } on FileSystemException {
+    return true;
+  }
 }

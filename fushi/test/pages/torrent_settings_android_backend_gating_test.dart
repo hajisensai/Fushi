@@ -11,8 +11,11 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1207：无内置引擎的平台（Android 支持后只剩 iOS——它从不构建也从不
 /// 打包 `libfushi_torrent_ffi.so`）不得把「内置引擎」画出来让用户选中：
@@ -24,7 +27,9 @@ import '../helpers/test_platform_services.dart';
 /// 本守卫断言的是**真实渲染行为**（不是「某字符串存在」）：无内置引擎平台下
 /// 后端选择器与下载目录必须整块不出现，且必须真的落到外接 qb 分支。
 class _TestAppModel extends AppModel {
-  _TestAppModel(this._config) : super(testPlatformServices());
+  _TestAppModel(this._config) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final QbConnectionConfig _config;
 
@@ -40,7 +45,22 @@ class _TestAppModel extends AppModel {
   );
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _config;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TestAppModel _app;
+
+  @override
+  QbConnectionConfig? get qbConnectionConfig => _app._config;
 }
 
 /// 存量配置：用户在某个版本里**显式**选过内置引擎（不是 auto），
@@ -49,7 +69,10 @@ const QbConnectionConfig _explicitEmbedded = QbConnectionConfig(
   backend: QbConnectionConfig.backendEmbedded,
 );
 
-Widget _harness({required bool embeddedSupported}) {
+Future<Widget> _harness(
+  WidgetTester tester, {
+  required bool embeddedSupported,
+}) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -62,6 +85,8 @@ Widget _harness({required bool embeddedSupported}) {
     });
   final AppModel appModel = _TestAppModel(_explicitEmbedded)
     ..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -141,7 +166,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(embeddedSupported: false));
+    await tester.pumpWidget(await _harness(tester, embeddedSupported: false));
     await tester.pumpAndSettle();
 
     // ① 后端二选一整个控件不存在——用户点不到一个够不着的档位。
@@ -184,7 +209,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(embeddedSupported: true));
+    await tester.pumpWidget(await _harness(tester, embeddedSupported: true));
     await tester.pumpAndSettle();
 
     expect(find.byType(AdaptiveSettingsSegmentedRow<String>), findsOneWidget);

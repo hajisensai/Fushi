@@ -25,9 +25,11 @@ import '../test_flow/heavy_job.dart'
         holdHeavyWorktreeForRun,
         kHeavyCallerCheckEvery;
 import '../test_flow/heavy_budget.dart' show heavyLeaseSkipReason;
+import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
-import 'sched_launch.dart' show schedStateDir;
+import 'sched_launch.dart' show SchedScope, schedScope, schedToolDir;
+import 'sched_remote.dart' show schedNoStepsLine;
 
 /// The scheduler could not be reached, or went away twice for one request.
 class SchedUnavailable implements Exception {
@@ -129,6 +131,7 @@ class SchedEntry {
               cwd: request.cwd,
               worktreeRoot: request.worktreeRoot,
               bookMb: request.bookMb,
+              bookMeasured: request.bookMeasured,
               capMb: request.capMb,
               light: request.light,
               worktreeExclusive: request.worktreeExclusive,
@@ -239,6 +242,11 @@ Future<int> schedPrintStatus({
     out('heavy: scheduler off ($off): runs start at once');
     return 0;
   }
+  final SchedScope scope = schedScope(
+    environment: env,
+    toolDir: schedToolDir(),
+  );
+  if (!scope.shared) out('heavy: ${scope.why}');
   final SchedClient? c;
   try {
     c = await schedConnectExisting(purpose: 'status', environment: env);
@@ -248,9 +256,12 @@ Future<int> schedPrintStatus({
   }
   if (c == null) {
     out(
-      'heavy: no scheduler running (${schedStateDir(env).path}); the next '
-      'heavy run starts one',
+      'heavy: no scheduler running '
+      '(${scope.stateDir.path}); '
+      'the next heavy run starts one',
     );
+    final String? noSteps = schedNoStepsLine(stepProcessesUnavailable());
+    if (noSteps != null) out('heavy: $noSteps');
     return 0;
   }
   try {

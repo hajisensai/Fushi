@@ -61,13 +61,13 @@ void main() {
         200,
       );
     });
-    String persisted = '';
+    final _MemoryAiringStore persisted = _MemoryAiringStore();
 
     final List<AniListAiringEpisode> result = await fetchAiringScheduleEpisodes(
       request: AiringCalendarRequest(weekStart: weekStart, day: today),
       filterIds: null,
-      readPersisted: () => persisted,
-      writePersisted: (String raw) async => persisted = raw,
+      readPersisted: persisted.read,
+      writePersisted: persisted.write,
       createHttpClient: () async => mock,
       nowMs: nowMs,
       pageInterval: Duration.zero,
@@ -84,21 +84,19 @@ void main() {
       weekStartEpochSeconds: secondsAt(weekStart),
       mediaIds: null,
     );
-    expect(
-      decodeAiringScheduleCache(
-        persisted,
-        signature: weekSignature,
-        nowMs: nowMs,
-      ),
-      isNull,
+    expect(await persisted.read(weekSignature), isNull);
+    final String daySignature = airingDayCacheSignature(
+      dayStartEpochSeconds: todayStart,
+      mediaIds: null,
+    );
+    final ({int fetchedAtMs, String episodesJson})? day = await persisted.read(
+      daySignature,
     );
     expect(
       decodeAiringScheduleCache(
-        persisted,
-        signature: airingDayCacheSignature(
-          dayStartEpochSeconds: todayStart,
-          mediaIds: null,
-        ),
+        signature: daySignature,
+        fetchedAtMs: day!.fetchedAtMs,
+        episodesJson: day.episodesJson,
         nowMs: nowMs,
       )?.episodes,
       hasLength(2),
@@ -109,8 +107,8 @@ void main() {
     final List<AniListAiringEpisode> again = await fetchAiringScheduleEpisodes(
       request: AiringCalendarRequest(weekStart: weekStart, day: today),
       filterIds: null,
-      readPersisted: () => persisted,
-      writePersisted: (String raw) async => persisted = raw,
+      readPersisted: persisted.read,
+      writePersisted: persisted.write,
       createHttpClient: () async => throw StateError('不应发请求'),
       nowMs: nowMs,
     );
@@ -122,7 +120,8 @@ void main() {
       weekStartEpochSeconds: secondsAt(weekStart),
       mediaIds: null,
     );
-    final String persisted = encodeAiringScheduleCache(
+    final _MemoryAiringStore persisted = _MemoryAiringStore();
+    await persisted.write(
       AiringScheduleCache(
         fetchedAtMs: nowMs,
         signature: weekSignature,
@@ -138,8 +137,8 @@ void main() {
     final List<AniListAiringEpisode> result = await fetchAiringScheduleEpisodes(
       request: AiringCalendarRequest(weekStart: weekStart, day: today),
       filterIds: null,
-      readPersisted: () => persisted,
-      writePersisted: (String raw) async => fail('命中缓存不应改写'),
+      readPersisted: persisted.read,
+      writePersisted: (AiringScheduleCache _) async => fail('命中缓存不应改写'),
       createHttpClient: () async => throw StateError('不应发请求'),
       nowMs: nowMs,
     );
@@ -160,8 +159,8 @@ void main() {
     await fetchAiringScheduleEpisodes(
       request: AiringCalendarRequest(weekStart: weekStart),
       filterIds: null,
-      readPersisted: () => '',
-      writePersisted: (String raw) async {},
+      readPersisted: (String _) async => null,
+      writePersisted: (AiringScheduleCache _) async {},
       createHttpClient: () async => mock,
       nowMs: nowMs,
     );
@@ -169,4 +168,22 @@ void main() {
     expect(variables.single['from'], secondsAt(weekStart) - 1);
     expect(variables.single['to'], secondsAt(DateTime(2026, 11, 2)));
   });
+}
+
+/// `airing_calendar_cache` 表的内存替身：同表一样只留最新一个签名。
+class _MemoryAiringStore {
+  String? _signature;
+  ({int fetchedAtMs, String episodesJson})? _row;
+
+  Future<({int fetchedAtMs, String episodesJson})?> read(
+    String signature,
+  ) async => signature == _signature ? _row : null;
+
+  Future<void> write(AiringScheduleCache cache) async {
+    _signature = cache.signature;
+    _row = (
+      fetchedAtMs: cache.fetchedAtMs,
+      episodesJson: encodeAiringEpisodes(cache.episodes),
+    );
+  }
 }

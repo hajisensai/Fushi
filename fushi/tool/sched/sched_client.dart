@@ -7,6 +7,12 @@
 // leases are freed, remote batches are killed. There is no other liveness
 // signal: an entry whose own caller is gone (HeavyCallerWatch) just exits.
 //
+// Which daemon: the checkout's scope (sched_launch.dart schedScope) -- the
+// machine's shared daemon when this checkout's scheduler is the released
+// one, else a private daemon of this checkout. A private client never
+// talks to, retires or replaces the shared daemon; it replaces its own
+// private daemon whenever that runs other code (another source hash).
+//
 // Connect: <state>/sched/endpoint.json names the daemon's loopback port, pid,
 // protocol and generation, plus a random token the connection must present.
 // No daemon (or a dead one, or an older generation): the client starts one
@@ -42,6 +48,7 @@ class SchedLeaseRequest {
     required this.cwd,
     required this.worktreeRoot,
     required this.bookMb,
+    this.bookMeasured = false,
     required this.capMb,
     this.light = false,
     required this.worktreeExclusive,
@@ -55,6 +62,11 @@ class SchedLeaseRequest {
   final String cwd;
   final String? worktreeRoot;
   final int bookMb;
+
+  /// [bookMb] is what runs of it measured on this machine
+  /// (heavy_history.dart heavyMeasuredBookMb), not an estimate: past the
+  /// budget it cannot run here (sched_model.dart schedBookMbOn).
+  final bool bookMeasured;
   final int capMb;
   final bool light;
   final bool worktreeExclusive;
@@ -102,6 +114,7 @@ class SchedJobRequest {
     required this.units,
     required this.work,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     this.localAllowed = true,
     this.snapshot,
@@ -122,6 +135,9 @@ class SchedJobRequest {
   final List<SchedUnit> units;
   final SchedWork work;
   final int localBookMb;
+
+  /// As [SchedLeaseRequest.bookMeasured].
+  final bool localBookMeasured;
   final int localCapMb;
   final bool localAllowed;
 
@@ -239,13 +255,15 @@ class SchedRemoteLost extends SchedJobEvent {
   final String why;
 }
 
-/// No node can run these units (nothing with that platform / capability,
-/// or every candidate failed them); the client reports them.
+/// No node runs these units: none ever can (nothing with that platform /
+/// capability, every candidate barred for the job or failed them), or none
+/// was available for kSchedStalledFor ([stalled]); the client reports them.
 class SchedUnplaceable extends SchedJobEvent {
   const SchedUnplaceable({
     required this.units,
     required this.why,
     this.noNode = false,
+    this.stalled = false,
   });
   final List<int> units;
   final String why;
@@ -255,6 +273,13 @@ class SchedUnplaceable extends SchedJobEvent {
   /// suite with no Linux node is then left to CI instead of counted as not
   /// run (dist_plan DistNoWorker.leftToCi).
   final bool noNode;
+
+  /// True: some node could run these units, but none was available to
+  /// (unhealthy, every slot someone else's, its worker short of memory,
+  /// failed to prepare) for kSchedStalledFor in total -- they may run once
+  /// a node is back (kSchedHopelessExit). False: no node ever can as things
+  /// are (kSchedUnplaceableExit).
+  final bool stalled;
 }
 
 /// Every unit added so far has a result (or was unplaceable). The job stays
@@ -342,6 +367,31 @@ abstract class SchedJobHandle {
   void cancel();
 }
 
+/// A question to the daemon: which other machines could run each of
+/// [works] at all, as one-unit jobs of [kind] ([SchedClient.placeable]).
+class SchedPlaceableRequest {
+  const SchedPlaceableRequest({
+    required this.kind,
+    required this.works,
+    required this.capMb,
+    this.flutterVersion,
+    this.nodes,
+  });
+
+  final SchedJobKind kind;
+  final List<SchedWork> works;
+
+  /// The kind's ceiling (SchedJobRequest.localCapMb): what an unmeasured
+  /// work books on a node, held to its budget.
+  final int capMb;
+
+  /// The checkout's Flutter (SchedJobRequest.flutterVersion).
+  final String? flutterVersion;
+
+  /// `--workers`, as the job would carry it.
+  final Set<String>? nodes;
+}
+
 /// One line of `--status`.
 class SchedStatus {
   const SchedStatus(this.lines);
@@ -377,6 +427,11 @@ abstract class SchedClient {
 
   Future<SchedStatus> status();
 
+  /// For each of [request]'s works, the other machines that could run it
+  /// at all (sched_policy.dart schedRemoteCandidates); empty sets when the
+  /// scheduler is off.
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest request);
+
   /// Closes the session (cancels whatever is left).
   Future<void> close();
 }
@@ -390,7 +445,9 @@ Future<SchedClient?> schedConnectExisting({
   Map<String, String>? environment,
 }) async {
   final Map<String, String> env = environment ?? Platform.environment;
-  final SchedEndpoint? ep = SchedEndpoint.read(schedStateDir(env));
+  final SchedEndpoint? ep = SchedEndpoint.read(
+    schedScope(environment: env, toolDir: schedToolDir()).stateDir,
+  );
   if (ep == null) return null;
   final _Hello h = await _hello(ep, purpose, null);
   return h.client;
@@ -400,7 +457,9 @@ Future<SchedClient?> schedConnectExisting({
 /// retire (`sched stop`); returns its pid, or null when none answered.
 Future<int?> schedRetireExisting({Map<String, String>? environment}) async {
   final Map<String, String> env = environment ?? Platform.environment;
-  final SchedEndpoint? ep = SchedEndpoint.read(schedStateDir(env));
+  final SchedEndpoint? ep = SchedEndpoint.read(
+    schedScope(environment: env, toolDir: schedToolDir()).stateDir,
+  );
   if (ep == null) return null;
   return await _retire(ep) ? ep.pid : null;
 }
@@ -413,8 +472,19 @@ Future<SchedClient> _connect({
   final Map<String, String> env = environment ?? Platform.environment;
   final String? skip = heavyLeaseSkipReason(env);
   if (skip != null) return _OffClient(skip);
-  final Directory state = schedStateDir(env);
   final String? toolDir = schedToolDir();
+  final SchedScope scope = schedScope(environment: env, toolDir: toolDir);
+  final Directory state = scope.stateDir;
+  if (!scope.shared) log?.call('sched: ${scope.why}');
+  // A private daemon must run this checkout's code: another build of it
+  // (the branch moved on) is replaced, like an older generation.
+  final String? ownHash = scope.shared || toolDir == null
+      ? null
+      : schedSourceHash(toolDir);
+  bool current(SchedEndpoint e) =>
+      e.proto == kSchedProtocol &&
+      e.generation >= kSchedGeneration &&
+      (ownHash == null || e.hash == ownHash);
   final String? found = toolDir == null
       ? heavyOffloadConfig(env, '.')
       : heavyOffloadConfig(env, Directory(toolDir).parent.path);
@@ -424,15 +494,19 @@ Future<SchedClient> _connect({
   for (int attempt = 0; attempt < 4; attempt++) {
     final SchedEndpoint? ep = SchedEndpoint.read(state);
     if (ep != null) {
-      final _Hello h = await _hello(ep, purpose, distConfig);
+      final bool stale = ownHash != null && ep.hash != ownHash;
+      final _Hello h = stale
+          ? const _Hello(older: true)
+          : await _hello(ep, purpose, distConfig);
       final SchedClient? client = h.client;
       if (client != null) return client;
       final String? newer = h.newer;
       if (newer != null) throw StateError(newer);
       if (h.older) {
         log?.call(
-          'sched: the running scheduler (pid ${ep.pid}) is an older '
-          'generation; asking it to retire',
+          'sched: the running scheduler (pid ${ep.pid}) is '
+          '${stale ? 'another build of this checkout' : 'an older generation'}'
+          '; asking it to retire',
         );
         await _retire(ep);
       }
@@ -451,9 +525,10 @@ Future<SchedClient> _connect({
         stateDir: state,
         toolDir: toolDir,
         environment: env,
-        isCurrent: (SchedEndpoint e) =>
-            e.proto == kSchedProtocol && e.generation >= kSchedGeneration,
+        isCurrent: current,
         log: log,
+        heavyDir: scope.heavyDir,
+        idleExit: scope.shared ? null : kSchedPrivateIdleExit,
       );
     } on Object catch (e) {
       lastProblem = e;
@@ -614,6 +689,8 @@ class _DaemonClient implements SchedClient {
   final Map<String, _DaemonJob> _jobs = <String, _DaemonJob>{};
   final Map<String, Completer<SchedStatus>> _statuses =
       <String, Completer<SchedStatus>>{};
+  final Map<String, Completer<List<Set<String>>>> _placeables =
+      <String, Completer<List<Set<String>>>>{};
 
   @override
   String? get off => null;
@@ -644,6 +721,7 @@ class _DaemonClient implements SchedClient {
         cwd: request.cwd,
         worktreeRoot: request.worktreeRoot,
         bookMb: request.bookMb,
+        bookMeasured: request.bookMeasured,
         capMb: request.capMb,
         light: request.light,
         worktreeExclusive: request.worktreeExclusive,
@@ -674,6 +752,7 @@ class _DaemonClient implements SchedClient {
         units: r.units,
         work: r.work,
         localBookMb: r.localBookMb,
+        localBookMeasured: r.localBookMeasured,
         localCapMb: r.localCapMb,
         localAllowed: r.localAllowed,
         snapshot: r.snapshot,
@@ -703,6 +782,31 @@ class _DaemonClient implements SchedClient {
   }
 
   @override
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest r) {
+    if (_closed) {
+      return Future<List<Set<String>>>.error(
+        const SchedFailed('client closed'),
+      );
+    }
+    final String id = 'p${++_seq}';
+    final Completer<List<Set<String>>> c = Completer<List<Set<String>>>();
+    _placeables[id] = c;
+    _send(
+      schedMessage('placeable', <String, Object?>{
+        'id': id,
+        'kind': r.kind.name,
+        'works': <Map<String, Object?>>[
+          for (final SchedWork w in r.works) w.toJson(),
+        ],
+        'flutterVersion': r.flutterVersion,
+        'nodes': r.nodes?.toList(),
+        'capMb': r.capMb,
+      }),
+    );
+    return c.future;
+  }
+
+  @override
   Future<void> close() async {
     if (_closed) return;
     _closing = true;
@@ -711,7 +815,11 @@ class _DaemonClient implements SchedClient {
   }
 
   void _lost(Object? error) {
-    if (_closed && _leases.isEmpty && _jobs.isEmpty && _statuses.isEmpty) {
+    if (_closed &&
+        _leases.isEmpty &&
+        _jobs.isEmpty &&
+        _statuses.isEmpty &&
+        _placeables.isEmpty) {
       return;
     }
     _closed = true;
@@ -730,6 +838,10 @@ class _DaemonClient implements SchedClient {
       if (!c.isCompleted) c.completeError(why);
     }
     _statuses.clear();
+    for (final Completer<List<Set<String>>> c in _placeables.values) {
+      if (!c.isCompleted) c.completeError(why);
+    }
+    _placeables.clear();
   }
 
   void _onMessage(Map<String, Object?> m) {
@@ -744,6 +856,13 @@ class _DaemonClient implements SchedClient {
                   .cast<String>(),
             ),
           );
+      return;
+    }
+    if (type == 'placeableReply') {
+      _placeables.remove(id)?.complete(<Set<String>>[
+        for (final Object? n in m['nodes'] as List<Object?>? ?? <Object?>[])
+          (n! as List<Object?>).cast<String>().toSet(),
+      ]);
       return;
     }
     if (type == 'retiring') return;
@@ -951,6 +1070,7 @@ class _DaemonJob implements SchedJobHandle {
             units: schedIntList(m['units']),
             why: '${m['why']}',
             noNode: m['noNode'] == true,
+            stalled: m['stalled'] == true,
           ),
         );
       case 'jobDone':
@@ -1049,6 +1169,10 @@ class _OffClient implements SchedClient {
   @override
   Future<SchedStatus> status() async =>
       SchedStatus(<String>['scheduler off: $off']);
+
+  @override
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest r) async =>
+      <Set<String>>[for (final SchedWork _ in r.works) <String>{}];
 
   @override
   Future<void> close() async {}

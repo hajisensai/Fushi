@@ -4,7 +4,7 @@
 /// 引擎包不依赖 Flutter，它需要的日志、数据根、ffmpeg 平台后端、图片缓存失效、
 /// 调试打印全靠宿主在进程入口装配。与 `installAsrHostBindings()` 同一范式，两者经
 /// [installEntryPointHostBindings] 一起装，**每个** Dart entry point（`main`、
-/// `popupMain`、`secondScreenMain`、`floatingDictMain`）在 `runApp` 前各调一次——
+/// `popupMain`、`secondScreenMain`）在 `runApp` 前各调一次——
 /// Dart 全局按 isolate 隔离，副 FlutterEngine（Android `:popup` / `:second_screen`
 /// 进程）不跑 `main()`，只装在 `main()` 里那些入口就全是未装配的默认值（BUG-4940：
 /// `:popup` 的 `enginePaths` 未装，在线 TTS 兜底取缓存目录即抛，app 外查词永远
@@ -35,16 +35,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/audio/flac_encoder.dart';
-import 'package:fushi_engine/media/audiobook/book_text_sections.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider_display_name.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
 import 'package:fushi/src/utils/net/ffmpeg_relay_route.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
-import 'package:fushi/src/pdf/pdf_text_sections.dart';
+import 'package:fushi/src/pdf/pdf_engine.dart';
+import 'package:fushi_engine/pdf/pdfium_runtime.dart' show PdfiumInitializer;
 
 /// `AppPaths` 静态便捷层 → 引擎 [EnginePaths]。各根逐一委派，区域目录由引擎基类
 /// 的 `areaDirectory` 按同一份登记（`StorageArea`）派生，与 `AppPaths.areaDirectory`
@@ -65,22 +64,6 @@ class AppPathsEngineBridge extends EnginePaths {
   @override
   Future<Directory> hostRootDirectory(StorageRootId root) =>
       AppPaths.rootDirectory(root);
-
-  /// iOS：file_picker 把选中文件搬进 `NSTemporaryDirectory()`（容器 `tmp/`，iOS
-  /// 把 `TMPDIR` 设成它，即 `systemTempRootDirectory()`）。注意它**不是**
-  /// [tempRootDirectory]——path_provider 在 iOS 上给的是 `Library/Caches`。
-  /// 新导入的副本已在落库前挪进 [pickedVideoCopiesDirectory]（基类默认项），
-  /// `tmp/` 只为回收修复前落库的存量条目。
-  ///
-  /// iOS「文件」App 收件箱收进来的视频（`<documents>/inbox_imports`，拍板台
-  /// nLXhu0d7gV）同理：用户已经把它交给了 Fushi（收件箱随之清空），删库条目时一并回收，
-  /// 否则「删了视频还占储存」且用户在「文件」App 里也找不到它。
-  @override
-  Future<List<Directory>> pickerImportCopyDirectories() async => <Directory>[
-    if (Platform.isIOS) systemTempRootDirectory(),
-    if (Platform.isIOS) await AppPaths.inboxImportsDirectory(),
-    ...await super.pickerImportCopyDirectories(),
-  ];
 }
 
 /// 写后驱逐：与 `MediaCoverService` 历来的收口同一份双键 evict（裸 FileImage +
@@ -158,10 +141,9 @@ EngineHostBindings appEngineHostBindings() => EngineHostBindings(
   ),
   // 蓝光 AACS 解密的商店合规门：判据只在 StoreRestrictedCapability 写一次。
   aacsDecryptionAvailable: StoreRestrictedCapability.aacsDecryption.isAvailable,
-  // PDF 有声书对齐的正文 = PDFium 文本层逐页全文（引擎不依赖 pdfrx 插件）。
-  pdfTextSections: const HostProvided<PdfTextSectionsLoader>(
-    loadPdfTextSections,
-  ),
+  // PDF（栅格化 / 文本层 / 导入）都在引擎里；app 只交 PDFium 的 Flutter 初始化
+  // （Windows 钉 pdfium.dll 路径并在主 isolate 试载）。
+  pdfium: const HostProvided<PdfiumInitializer>(PdfEngine.ensureInitialized),
   // 漫画 OCR 整卷任务的后台 isolate：插件后端会话工厂 + MethodChannel 引导。
   ocrSessionFactory: const HostProvided<OcrSessionFactory Function()>(
     buildOrtOcrFactory,

@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show NativeLibraryUnavailableError, kFushiComputeSpec;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -33,6 +35,7 @@ import 'package:fushi_engine/sync/manga_ocr_content_cache.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 Future<String> _sha256File(String path) async =>
     crypto.sha256.convert(await File(path).readAsBytes()).toString();
@@ -153,9 +156,7 @@ class _PlainService implements MangaOcrService {
 }
 
 Future<void> _waitTerminal(MangaOcrHostJob job) async {
-  for (int i = 0; i < 300 && !job.state.isTerminal; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
+  await untilReal(() => job.state.isTerminal, what: 'job.state.isTerminal');
 }
 
 Future<Map<String, dynamic>> _result(
@@ -214,6 +215,47 @@ void main() {
     expect(job.state, MangaOcrHostJobState.done);
     return job;
   }
+
+  group('content hash failure', () {
+    test('a hash library load failure fails the upload instead of being '
+        'swallowed into "no content cache"', () async {
+      final NativeLibraryUnavailableError injected =
+          NativeLibraryUnavailableError(
+            kFushiComputeSpec.name,
+            'fushi_compute missing',
+          );
+      final MangaOcrHostJobManager manager = MangaOcrHostJobManager(
+        service: _SigningService(),
+        jobRoot: jobRoot(),
+        contentHasher: (String path) async => throw injected,
+      );
+      final MangaOcrHostJob job = manager.createJob(volumeTitle: 'H');
+      await expectLater(
+        manager.uploadPage(job, name: 'p1.jpg', bytes: <int>[1]),
+        throwsA(same(injected)),
+      );
+      expect(job.pageHashes, isEmpty);
+    });
+
+    test(
+      'a read failure of the staged page only skips the content cache',
+      () async {
+        final MangaOcrHostJobManager manager = MangaOcrHostJobManager(
+          service: _SigningService(),
+          jobRoot: jobRoot(),
+          contentHasher: (String path) async =>
+              throw FileSystemException('gone', path),
+        );
+        final MangaOcrHostJob job = manager.createJob(volumeTitle: 'H');
+        expect(
+          await manager.uploadPage(job, name: 'p1.jpg', bytes: <int>[1]),
+          isNull,
+        );
+        expect(job.uploadedNames, contains('p1.jpg'));
+        expect(job.pageHashes, isEmpty);
+      },
+    );
+  });
 
   test('legacy run fills the content cache; a renamed volume with the same '
       'content uploads nothing and runs no OCR', () async {
@@ -554,7 +596,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}'),
       ]);
-      await repo.setFushiClientToken('tok');
+      await repo.applyManualFushiClientToken('tok');
 
       final InterconnectMangaOcrClient client = InterconnectMangaOcrClient(
         repo: repo,

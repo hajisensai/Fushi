@@ -1,15 +1,15 @@
 // 覆盖边界（勿误读）：本文件只验 reader 侧 JS 载荷的**语义**——生成函数返回的那个字符串
 // 里有什么、行为契约对不对。它证明不了这个载荷真的被拼进最终注入 WebView 的 setup 脚本。
-// 「装配完整性」（每个子载荷都被拼进去、压缩后还在）由
-// test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
-// 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
+// 「装配完整性」（每个引擎文件都按 manifest.json 装进该 view mode 的注入脚本）由
+// test/reader/reader_engine_bundle_test.dart 集中守——清单与磁盘不一致、某个 mode
+// 少装 / 多装一个模块都会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-1289 守卫：图片防剧透遮罩「点击揭开后又恢复」。
 ///
@@ -20,12 +20,13 @@ import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
 ///   1. 分页/连续脚本在 C.blurImages 为真时消费 C.revealedKeys 并跳过已揭开图片；
 ///   2. 揭开 key 计算器 `window.__fushiImageRevealKey` 暴露给点击/焦点两条揭开路径；
 ///   3. 点击（webview.part.dart）与键盘/手柄（caret）揭开都回传 onImageRevealed。
-String _read(String relPath) => File(relPath).readAsStringSync();
+String _read(String relPath, {List<String> engine = const <String>[]}) =>
+    readReaderSources(dart: <String>[relPath], engine: engine);
 
 void main() {
   group('TODO-1289 分页脚本消费已揭开集（不再无条件重新遮罩）', () {
     test('blurImages=true 时嵌入 revealedKeys 并让 _fushiBlurImage 跳过命中项', () {
-      final String js = ReaderPaginationScripts.paginatedShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.paginated);
       // 已揭开集被嵌入并建成查找表。
       expect(js, contains('var _fushiRevealedKeys = Object.create(null);'));
       // BUG-1140 第二阶段①：已揭开集不再插进源码，改由运行时 C.revealedKeys 读。
@@ -40,16 +41,15 @@ void main() {
     });
 
     test('连续模式同样透传 revealedKeys（重排/重载不复原遮罩）', () {
-      final String js = ReaderPaginationScripts.continuousShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.continuous);
       expect(js, contains('var _fushiRevealedKeys = Object.create(null);'));
       expect(js, contains('var __fushiKeys = C.revealedKeys;'));
       expect(js, contains('if (key && _fushiRevealedKeys[key]) return;'));
     });
 
     test('VN 逐屏克隆复用同一图片身份语义并真实加遮罩', () {
-      final String shared =
-          ReaderPaginationScripts.imageRevealSemanticsScript();
-      final String vn = ReaderVisualNovelScripts.vnShellScript();
+      final String shared = readerEngineFile('core');
+      final String vn = readerEngineModeJs(ReaderViewMode.vn);
       expect(vn, contains(shared), reason: '三种阅读模式的稳定 reveal key 与会话集必须同源');
       expect(
         vn,
@@ -66,7 +66,7 @@ void main() {
     test('blurImages=false 时不装遮罩/揭开副作用（边界，零行为变化）', () {
       // 改动前是「blurImages 为假整段不注入」；引擎静态化后函数照常定义，
       // **副作用**（重新遮罩、两个 window 全局的暴露）仍受同一个开关门控。
-      final String js = ReaderPaginationScripts.paginatedShellSource();
+      final String js = readerEngineModeJs(ReaderViewMode.paginated);
       expect(js, contains('if (C.blurImages) _fushiBlurImage(svg);'));
       expect(js, contains('if (C.blurImages) _fushiBlurImage(img);'));
       expect(
@@ -98,19 +98,20 @@ void main() {
       final String js = ReaderCaretScripts.source();
       expect(js, contains("this.el.classList.remove('blurred');"));
       expect(js, contains('window.__fushiImageRevealKey(this.el)'));
-      expect(js, contains("callHandler('onImageRevealed', revealKey)"));
+      expect(js, contains("fushiBridge.emit('onImageRevealed', revealKey)"));
       expect(js, contains('window.__fushiMarkImageRevealed(revealKey)'));
     });
 
     test('点击揭开（webview.part.dart）回传 key + 分页脚本嵌入会话集', () {
       final String src = _read(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        engine: const <String>['install', 'wheel_paged'],
       );
       // 点击揭开回传。
-      expect(src, contains("callHandler('onImageRevealed', key)"));
+      expect(src, contains("fushiBridge.emit('onImageRevealed', key)"));
       expect(src, contains('window.__fushiMarkImageRevealed(key)'));
       // 注册处理器把 key 收进会话内存集。
-      expect(src, contains("handlerName: 'onImageRevealed'"));
+      expect(src, contains('case ReaderImageRevealed():'));
       expect(src, contains('_revealedImageKeys.add(key)'));
       // BUG-1140 第二阶段①：会话集不再嵌进脚本源码，改随每章 config 下发。
       expect(src, contains('revealedKeys: _revealedImageKeys.toList(),'));

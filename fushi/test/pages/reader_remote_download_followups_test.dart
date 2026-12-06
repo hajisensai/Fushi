@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -36,6 +37,7 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import '../helpers/test_platform_services.dart';
 import '../sync/fake_asset_store.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   group('去重与收养（数据层）', () {
@@ -84,7 +86,7 @@ void main() {
           bookKey: 'Vol1 (2)',
           title: 'Vol1',
           epubPath: 'x.epub',
-          extractDir: 'x',
+          extractDir: rootRegistry.toStored('x'),
           chapterCount: 1,
           chaptersJson: '["a"]',
           importedAt: 1,
@@ -165,7 +167,7 @@ void main() {
         bookKey: key,
         title: title,
         epubPath: file.path,
-        extractDir: extract.path,
+        extractDir: rootRegistry.toStored(extract.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -186,18 +188,20 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => client,
-            remoteBookDownloadDestination: (RemoteBookInfo book) async =>
-                File('${pathProviderDir.path}/${book.title}.epub'),
-            remoteBookImporter: importAs,
-            remoteAudiobookFetcher: audiobookFetcher,
-            remoteAudiobookImporter: audiobookFetcher == null
-                ? null
-                : (File package, String? bookKeyOverride) async {},
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookClientLoader: () async => client,
+              remoteBookDownloadDestination: (RemoteBookInfo book) async =>
+                  File('${pathProviderDir.path}/${book.title}.epub'),
+              remoteBookImporter: importAs,
+              remoteAudiobookFetcher: audiobookFetcher,
+              remoteAudiobookImporter: audiobookFetcher == null
+                  ? null
+                  : (File package, String? bookKeyOverride) async {},
+            ),
           ),
         ),
       ),
@@ -383,7 +387,7 @@ void main() {
         bookKey: 'Local',
         title: 'Local',
         epubPath: '${localExtract.path}/x.epub',
-        extractDir: localExtract.path,
+        extractDir: rootRegistry.toStored(localExtract.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 10,
@@ -568,12 +572,7 @@ void main() {
         dictionaryResourceRoot: tmp,
         audioDatabaseRoot: tmp,
         tempDir: tmp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       ).syncDeletionTombstones(report);
     });
 

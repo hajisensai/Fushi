@@ -12,9 +12,11 @@ import 'dart:ui' show FlutterView;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/focus/native_surface_focus_arbiter.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -43,6 +45,7 @@ import '../helpers/node_runtime.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 Future<SrsDbStore> _openStore(WidgetTester tester) async {
   final (FushiDatabase db, SrsDbStore store) = (await tester.runAsync(
@@ -74,12 +77,29 @@ Future<void> _settle(WidgetTester tester, {int rounds = 12}) async {
 
 /// 底栏重播键位置偏好钉在内存里（测试里偏好层没初始化）。
 class _ReplayApp extends AppModel {
-  _ReplayApp() : super(testPlatformServices());
+  _ReplayApp() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   SrsReviewReplayButton replay = SrsReviewReplayButton.start;
 
   @override
-  SrsReviewReplayButton get srsReviewReplayButton => replay;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ReplayAppPrefs
+            ? prefsRepo
+            : _ReplayAppPrefs(prefsRepo, this),
+      );
+}
+
+/// [_ReplayApp] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _ReplayAppPrefs extends PreferencesRepository {
+  _ReplayAppPrefs(super.base, this._app) : super.sharing();
+
+  final _ReplayApp _app;
+
+  @override
+  SrsReviewReplayButton get srsReviewReplayButton => _app.replay;
 }
 
 /// 记录播放的音频出口；[missing] 里的名字解析不到（媒体库里没有）。
@@ -118,6 +138,7 @@ Future<void> _pumpReview(
       app ??
       (AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows));
+  await ensureMemoryDictionaries(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -204,10 +225,10 @@ void main() {
     ) async {
       final List<int> nativeRequests = <int>[];
       final void Function(FlutterView) original =
-          SrsReviewPage.requestNativeViewFocus;
-      SrsReviewPage.requestNativeViewFocus = (FlutterView view) =>
+          NativeSurfaceFocusArbiter.requestViewFocus;
+      NativeSurfaceFocusArbiter.requestViewFocus = (FlutterView view) =>
           nativeRequests.add(view.viewId);
-      addTearDown(() => SrsReviewPage.requestNativeViewFocus = original);
+      addTearDown(() => NativeSurfaceFocusArbiter.requestViewFocus = original);
 
       final SrsDbStore store = await _openStore(tester);
       for (final String w in <String>['区別', '飲む']) {

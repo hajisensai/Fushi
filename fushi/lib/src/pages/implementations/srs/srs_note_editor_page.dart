@@ -26,6 +26,8 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_canonical_ids.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart'
+    show srsResolveNoteDeleteConflicts;
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/models/app_model.dart';
@@ -47,7 +49,6 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -137,8 +138,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   Future<void> _load() async {
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final List<SrsNoteTypeView> types = await store.noteTypes();
       // 只取牌组名：deckSummaries 会对 RWKV 牌组全量推理，编辑页打开会很慢。
       final List<SrsDeckChoice> decks = await srsDeckChoices(store);
@@ -147,7 +147,9 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
       String deckId = widget.initialDeckId ?? store.defaultDeckId;
       if (widget.noteId != null) {
         note = await store.note(widget.noteId!);
-        if (note == null) throw StateError('note ${widget.noteId} not found');
+        if (note == null) {
+          throw SrsUnavailableException.missing('note ${widget.noteId}');
+        }
         type = await store.noteType(note.noteTypeId);
         deckId = note.deckId ?? store.defaultDeckId;
       } else {
@@ -174,7 +176,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         _applyType(type, from: note);
         if (note != null) _tags.text = note.tags.join(' ');
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteEditorPage.load', e, stack);
       if (mounted) {
         setState(() {
@@ -417,8 +419,25 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
     await _reloadNote();
   }
 
+  /// 「删除与并发修改」待裁决项的「确认删除」：与冲突中心「全部以删除为准」同一份裁决（遗留的字段冲突一并落定，
+  /// 否则带字段冲突的已删笔记点了也消不掉，拍板 d6njR3G6zE）。
+  ///
+  /// 只管已删除、待裁决的笔记（[srsResolveNoteDeleteConflicts] 只动这类）；没删的笔记从顶栏删走 [_deleteNote]。
   Future<void> _confirmDelete() async {
-    await _store?.deleteNote(widget.noteId!);
+    final SrsCollection? store = _store;
+    if (store == null) return;
+    await srsResolveNoteDeleteConflicts(store, <String>[
+      widget.noteId!,
+    ], delete: true);
+    if (!mounted) return;
+    await Navigator.of(context).maybePop();
+  }
+
+  /// 顶栏「删除」：没删的笔记直接删除（[_canDelete]）。
+  Future<void> _deleteNote() async {
+    final SrsCollection? store = _store;
+    if (store == null) return;
+    await store.deleteNote(widget.noteId!);
     if (!mounted) return;
     await Navigator.of(context).maybePop();
   }
@@ -535,7 +554,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   Future<void> _deleteWithConfirm() async {
     if (!await confirmSrsNoteDelete(context)) return;
-    await _confirmDelete();
+    await _deleteNote();
   }
 
   FushiToolbarItem? get _deleteItem => !_canDelete
@@ -563,13 +582,12 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: _title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               for (final FushiToolbarItem item in <FushiToolbarItem>[
                 ?_previewItem,

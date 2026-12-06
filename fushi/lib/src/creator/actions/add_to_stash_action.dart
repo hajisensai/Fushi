@@ -30,10 +30,10 @@ class AddToStashAction extends QuickAction {
     required AppModel appModel,
     required DictionaryEntry entry,
   }) async {
-    if (appModel.isTermInStash(entry.word)) {
-      final cs = appModel.isDarkMode
-          ? appModel.darkTheme.colorScheme
-          : appModel.theme.colorScheme;
+    if (appModel.mediaHistoryRepo.isTermInStash(entry.word)) {
+      final cs = appModel.themeNotifier.isDarkMode
+          ? appModel.themeNotifier.darkTheme.colorScheme
+          : appModel.themeNotifier.theme.colorScheme;
       return cs.error;
     } else {
       return null;
@@ -49,7 +49,7 @@ class AddToStashAction extends QuickAction {
     required DictionaryEntry entry,
     required String? dictionaryName,
   }) async {
-    if (!appModel.isTermInStash(entry.word)) {
+    if (!appModel.mediaHistoryRepo.isTermInStash(entry.word)) {
       appModel.addToStash(terms: [entry.word]);
     } else {
       appModel.removeFromStash(term: entry.word);

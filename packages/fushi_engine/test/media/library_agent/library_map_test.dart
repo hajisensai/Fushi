@@ -18,7 +18,7 @@ void main() {
         title: title,
         author: const Value<String?>('作者'),
         epubPath: '/secret/path/$key.epub',
-        extractDir: '/x/$key',
+        extractDir: rootRegistry.toStored('/x/$key'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -119,7 +119,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: v,
           title: 'Episode $v',
-          videoPath: 'D:/Anime/Kimetsu S1/$v.mkv',
+          videoPath: rootRegistry.toStored('D:/Anime/Kimetsu S1/$v.mkv'),
         ),
       );
     }

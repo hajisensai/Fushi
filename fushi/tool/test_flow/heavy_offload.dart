@@ -8,7 +8,10 @@
 //   - `flutter test` of the app's test/ (run from fushi/) and `flutter test` /
 //     `dart test` of a workspace package's test/ (run from packages/<name>/),
 //     `--coverage` included (the merged lcov is written here);
-//   - `flutter analyze` of the app, run from fushi/;
+//   - `flutter analyze` / `dart analyze`, run from fushi/ or
+//     packages/<name>/, of that package or of any paths inside fushi/ and
+//     packages/*/ (`../packages/<name>/lib` included): the analyzer that was
+//     typed runs there over the same paths (dist_plan.dart DistAnalyze);
 //   - with heavy.dart's --check-only, a compile check: `flutter build
 //     apk|appbundle|windows|macos` from fushi/, `gradlew :app:assemble*` from
 //     fushi/android/. Only the build's log and exit code come back, never
@@ -74,20 +77,25 @@ class HeavyOffloadTest extends HeavyOffload {
   ];
 }
 
-/// `flutter analyze` of the app.
+/// A `flutter analyze` / `dart analyze` ([DistAnalyze]).
 class HeavyOffloadAnalyze extends HeavyOffload {
-  const HeavyOffloadAnalyze({required this.options, required this.paths});
+  const HeavyOffloadAnalyze(this.analyze);
 
-  final List<String> options;
-  final List<String> paths;
+  final DistAnalyze analyze;
 
-  SchedAnalyzeWork get work => SchedAnalyzeWork(options: options, paths: paths);
+  SchedAnalyzeWork get work => SchedAnalyzeWork.of(analyze);
 
   @override
   HeavyOffloadKind get kind => HeavyOffloadKind.analyze;
 
   @override
-  List<String> get distArgs => <String>['--analyze', ...paths, ...options];
+  List<String> get distArgs => <String>[
+    '--analyze',
+    if (analyze.dir != kDistAppPackage) '--package=${analyze.dir}',
+    if (analyze.tool != 'flutter') '--analyzer=${analyze.tool}',
+    ...analyze.dirPaths,
+    ...analyze.options,
+  ];
 }
 
 /// A compile check.
@@ -370,40 +378,101 @@ DistTestArgsParse parseDistTestArgs(List<String> args, {required bool dart}) {
   );
 }
 
+/// The memory scope of the analyze [command] (resolved: the executable
+/// first) run in [cwd] (absolute), [where] relative to the checkout root
+/// when it is in one: what it analyzes (dist_plan.dart distAnalyzeScope),
+/// so the booking of an analyze of a few directories is measured apart
+/// from the whole package's. An analyze no job could carry is scoped by
+/// where it runs and its arguments.
+String heavyAnalyzeScope(
+  List<String> command, {
+  required String? where,
+  required String cwd,
+  required bool Function(String path) exists,
+}) {
+  final List<String> rest = command.length < 2
+      ? const <String>[]
+      : command.sublist(2);
+  if (where != null && command.length >= 2) {
+    final DistAnalyzeParse p = parseDistAnalyze(
+      tool: _base(command.first),
+      dir: where,
+      args: rest,
+      exists: exists,
+    );
+    if (p is DistAnalyzeJob) return p.analyze.memScope;
+  }
+  return distAnalyzeScope(where ?? cwd.replaceAll(r'\', '/'), rest);
+}
+
 /// [command] (resolved: the executable first) as work other machines may
 /// run, or null when it runs here. [where]: the directory it runs in, relative to the checkout
 /// root ([heavyOffloadWhere]); [cwd]: the same, absolute (coverage lands
 /// under it). [checkOnly]: heavy.dart --check-only, so a build's output is
 /// not wanted here. [exists]: the path exists relative to [cwd].
+/// [whyHere] hears, for a test / analyze / compile check that stays here,
+/// why (heavy.dart says it on stderr); other commands are never work for
+/// another machine and say nothing.
 HeavyOffload? planHeavyOffload(
   List<String> command, {
   required String where,
   required String cwd,
   required bool checkOnly,
   required bool Function(String path) exists,
+  void Function(String reason)? whyHere,
 }) {
   if (command.length < 2) return null;
   final String exe = _base(command.first);
   final bool flutter = exe == 'flutter';
+  final bool dart = exe == 'dart';
+  HeavyOffload? here(String reason) {
+    whyHere?.call(reason);
+    return null;
+  }
+
   if (checkOnly &&
       ((where == kDistAppPackage && flutter && command[1] == 'build') ||
           (where == '$kDistAppPackage/android' && exe == 'gradlew'))) {
     final DistBuild? build = distBuildOf(command);
-    if (build == null) return null;
+    if (build == null) {
+      return here(
+        'these build arguments are not a compile check a worker runs',
+      );
+    }
     return HeavyOffloadBuild(build);
   }
-  if (!isDistPackageDir(where)) return null;
+  if (!flutter && !dart) return null;
   final List<String> rest = command.sublist(2);
-  if (where == kDistAppPackage) {
-    if (!flutter) return null;
-    return switch (command[1]) {
-      'test' => _planTest(rest, exists, package: where, cwd: cwd, dart: false),
-      'analyze' => _planAnalyze(rest, exists),
-      _ => null,
-    };
+  switch (command[1]) {
+    case 'analyze':
+      return switch (parseDistAnalyze(
+        tool: exe,
+        dir: where,
+        args: rest,
+        exists: exists,
+      )) {
+        DistAnalyzeJob(:final DistAnalyze analyze) => HeavyOffloadAnalyze(
+          analyze,
+        ),
+        DistAnalyzeRejected(:final String reason) => here(reason),
+      };
+    case 'test':
+      if (!isDistPackageDir(where)) {
+        return here('it runs in $where, not in fushi/ or packages/<name>/');
+      }
+      if (where == kDistAppPackage && dart) {
+        return here('the tests of fushi/ run under flutter test');
+      }
+      return _planTest(
+        rest,
+        exists,
+        package: where,
+        cwd: cwd,
+        dart: dart,
+        whyHere: here,
+      );
   }
-  if ((!flutter && exe != 'dart') || command[1] != 'test') return null;
-  return _planTest(rest, exists, package: where, cwd: cwd, dart: !flutter);
+  return null;
 }
 
 /// `flutter.bat` / `C:\...\dart.exe` → `flutter` / `dart`.
@@ -428,13 +497,23 @@ HeavyOffload? _planTest(
   required String package,
   required String cwd,
   required bool dart,
+  required HeavyOffload? Function(String reason) whyHere,
 }) {
-  final DistTestArgsParse parsed = parseDistTestArgs(args, dart: dart);
-  if (parsed is! DistTestArgs) return null;
+  final DistTestArgs parsed;
+  switch (parseDistTestArgs(args, dart: dart)) {
+    case DistTestArgsRejected(:final String reason):
+      return whyHere(reason);
+    case final DistTestArgs a:
+      parsed = a;
+  }
   final List<String> paths = <String>[];
   for (final String raw in parsed.paths) {
     final String? path = _testPath(raw, exists);
-    if (path == null) return null;
+    if (path == null) {
+      return whyHere(
+        'path $raw is not an existing test/ file or directory of $package',
+      );
+    }
     paths.add(path);
   }
   final List<String> options = parsed.options;
@@ -470,24 +549,4 @@ String? _testPath(String raw, bool Function(String) exists) {
   if (!RegExp(r'^[A-Za-z0-9_./-]+$').hasMatch(p)) return null;
   if (p.endsWith('.dart') && !isSafeDistTestPath(p)) return null;
   return exists(p) ? p : null;
-}
-
-HeavyOffload? _planAnalyze(List<String> args, bool Function(String) exists) {
-  final List<String> options = <String>[];
-  final List<String> paths = <String>[];
-  for (final String a in args) {
-    if (a == '--no-pub') continue;
-    if (kDistAnalyzeOptions.contains(a)) {
-      options.add(a);
-      continue;
-    }
-    if (a.startsWith('-')) return null;
-    String p = a.replaceAll(r'\', '/');
-    while (p.startsWith('./')) {
-      p = p.substring(2);
-    }
-    if (!isSafeDistAnalyzePath(p) || !exists(p)) return null;
-    paths.add(p);
-  }
-  return HeavyOffloadAnalyze(options: options, paths: paths);
 }

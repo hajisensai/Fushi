@@ -7,8 +7,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:material_color_utilities/material_color_utilities.dart'
     show Hct;
 
-import 'package:fushi/src/settings/settings_schema_widgets.dart'
-    show settingsFootnoteStyle;
+import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -18,6 +17,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -99,6 +99,23 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     final StorageUsageReport? latest = widget.service.latest;
     if (latest != null) _applyReport(latest);
     _rescan();
+    unawaited(_measureLedger());
+  }
+
+  /// 让回收器补量受管文件账本里待测的条目（BUG-5818）：账本字节沿用到属主行变动为止
+  /// （属主行一写，库触发器就把它引用的条目清成待测），平时只有刚变过的几条要量，不整
+  /// 账本走盘；待测的条目显示「测量中」。测量写回了账本就再读一次，页面不用手动刷新。
+  Future<void> _measureLedger() async {
+    final bool changed;
+    try {
+      changed = await widget.service.measureManagedLedger();
+    } catch (e) {
+      debugPrint('[storage] ledger measure failed: $e');
+      return;
+    }
+    if (changed && mounted) {
+      await _rescan(freshness: StorageUsageFreshness.reuse);
+    }
   }
 
   /// 重新取一份占用报告，量完一个类目显示一个（新数字到之前继续显示上一份的）。
@@ -458,7 +475,10 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
           icon: const FushiIcon(FushiIcons.refresh),
           onPressed: _scanning
               ? null
-              : () => _rescan(freshness: StorageUsageFreshness.rescan),
+              : () {
+                  _rescan(freshness: StorageUsageFreshness.rescan);
+                  unawaited(_measureLedger());
+                },
         ),
       ],
     );
@@ -637,8 +657,12 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       // 一致；Apple 下图标是强调色单色、按下是 systemFill 高亮），不再混用列表项。
       AdaptiveSettingsRow(
         title: _categoryTitle(id),
-        // 占比（与环形图同一口径）；0 字节 / 扫描中不显示。
-        subtitle: usage != null && usage.bytes > 0 && total > 0
+        // 受管文件账本还有没测过大小的条目（BUG-5818）：字节还不全，显示「测量中」
+        // （[_measureLedger] 等测量写回后自动重读一次）。否则显示占比（与
+        // 环形图同一口径）；0 字节 / 扫描中不显示。
+        subtitle: usage != null && usage.unmeasured > 0
+            ? t.storage_category_measuring
+            : usage != null && usage.bytes > 0 && total > 0
             ? _percentLabel(usage.bytes / total)
             : null,
         icon: _categoryIcons[id],
@@ -677,13 +701,10 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
               const SizedBox(width: 4),
               // 展开指示：Apple = iOS 披露 chevron（展开转到朝下），MD3 =
               // expand_more（展开翻转朝上）；与可折叠设置分组同一口径。
-              AnimatedRotation(
-                turns: expanded ? (isGlassDesign(context) ? 0.25 : 0.5) : 0.0,
+              FushiDisclosureChevron(
+                expanded: expanded,
                 duration: context.fushiMotion.spatialFast.duration,
                 curve: context.fushiMotion.spatialFast.curve,
-                child: isGlassDesign(context)
-                    ? const FushiAppleChevron()
-                    : const FushiIcon(FushiIcons.expandMore, size: 18),
               ),
             ],
           ],

@@ -23,6 +23,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/memory_prefs.dart';
+import '../../helpers/real_until.dart';
 
 /// BUG-5043（应用内反馈 vJJGPZtC3p）：书架里刮削过封面的漫画，书架卡显示刮削出的
 /// 卷封面，点进作品页却还是源原来的封面——作品页只读 `row.coverPath`，不查刮削层
@@ -93,6 +95,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
   BookArtStore.resetForTesting();
   addTearDown(BookArtStore.resetForTesting);
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  await db.prefsCore.load();
   addTearDown(db.close);
   final Directory root = Directory.systemTemp.createTempSync(
     'manga_series_scraped_cover_',
@@ -122,7 +125,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
         bookKey: _bookKey,
         title: 'FUTARI BUS 1',
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -167,10 +170,14 @@ MediaPosterDetailHero? _heroOrNull(WidgetTester tester) {
 /// 等作品页读到书行（hero 拿到封面）。
 Future<void> _settle(WidgetTester tester) async {
   await tester.runAsync(() async {
-    for (int i = 0; i < 60 && _heroOrNull(tester)?.posterImage == null; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-    }
+    await untilRealAsync(
+      () async {
+        await tester.pump();
+        return !(_heroOrNull(tester)?.posterImage == null);
+      },
+      what: '!(_heroOrNull(tester)?.posterImage == null)',
+      interval: const Duration(milliseconds: 50),
+    );
   });
   await tester.pump(const Duration(seconds: 1));
 }
@@ -196,6 +203,8 @@ String? _posterFilePath(WidgetTester tester) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
 
   testWidgets('没刮削：作品页封面 / hero 背景是书自带封面', (WidgetTester tester) async {

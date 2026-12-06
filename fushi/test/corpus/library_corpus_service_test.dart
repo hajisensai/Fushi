@@ -3,7 +3,6 @@
 // 词典形），这样调度 / 增量 / 清理能在没有词典原生库的环境里跑。原生 fushi_corpus / fushi_compute 是硬依赖：找不到库直接红。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
@@ -37,15 +36,17 @@ Uint8List fakeTerms(List<String> sentences) {
 }
 
 class FakeNormalizer implements CorpusNormalizer {
+  String? currentSignature = 'dict-v1';
+
   @override
-  String? signature = 'dict-v1';
+  Future<String?> signature() async => currentSignature;
 
   int backgroundRuns = 0;
 
   @override
   Future<T?> runInBackground<T>(T Function(CorpusTermsFn terms) job) {
     backgroundRuns++;
-    return Isolate.run(() => job(fakeTerms));
+    return runIsolateWithRoots(() => job(fakeTerms));
   }
 }
 
@@ -99,7 +100,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: '/m/$uid.flac',
+          path: rootRegistry.toStored('/m/$uid.flac'),
           title: 'Title $uid',
           fileMtimeAt: 1,
           fileSize: 1,
@@ -202,7 +203,7 @@ void main() {
       await service.debugPut(
         legacyDoc(CorpusSourceKind.book, 'b1', 'orphan sentence'),
       );
-      normalizer.signature = null;
+      normalizer.currentSignature = null;
       await restart(dir.path);
       expect(await service.debugDocs(CorpusSourceKind.book), isEmpty);
       expect(docFiles(dir.path), 0);
@@ -213,8 +214,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'Some Game',
-          exePath: '/g/g1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/g1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );

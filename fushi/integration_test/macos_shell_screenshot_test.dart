@@ -7,11 +7,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show fushiMaterialNavKey;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 
 /// macOS-only visual capture of the default-auto MD3 shell. Run via:

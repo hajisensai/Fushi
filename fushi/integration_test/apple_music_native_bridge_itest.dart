@@ -34,7 +34,7 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     final AppModel app = await readyAppModel(tester);
 
-    final AppleMusicBridge? bridge = app.appleMusicAccount.bridge;
+    final AppleMusicBridge? bridge = app.musicHost.appleMusicAccount.bridge;
     debugPrint('[apple-music-native-itest] bridge=${bridge.runtimeType}');
     expect(bridge, isA<AppleMusicNativeBridge>());
 

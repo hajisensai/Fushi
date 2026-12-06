@@ -20,10 +20,13 @@ export 'source_mask.dart';
 /// 两种漂移都不是「行为退化」，而是守卫自身塌掉——本仓已因此在 CI 上红过。
 /// [methodBody] 用花括号配对定边界：窗口由源码结构决定，与长度、嵌套无关。
 ///
-/// 三处词法保护：
+/// 四处词法保护：
 /// - 签名在**注释里**首现时不再锚错（先掩码注释再 indexOf）；
 /// - 命名参数 `foo({required int a})` 的左花括号在参数表里，先把参数表圆括号配对掉；
-/// - 方法体里字符串（含三引号 JS/CSS）与注释中的花括号不参与配对。
+/// - 方法体里字符串（含三引号 JS/CSS）与注释中的花括号不参与配对；
+/// - **返回的体里注释已换成等长空白**（字符串原样）：调用方几乎都拿体做 `contains`，
+///   带注释返回时把要求的那一行注释掉（`// _flag = true;`）`contains` 照样命中——
+///   要求型断言被注释喂绿（2026-12 复审 #4778 实测）。体只给代码，不给注释。
 ///
 /// 找不到签名、找不到方法体、括号不配对一律 `fail`，绝不返回空串也绝不返回**邻居的
 /// 实现**——两者都会让后续 `contains` 静默变假（要求型断言假红 / 禁止型断言假绿），
@@ -158,7 +161,8 @@ String methodBody(
       '这是个没有体的声明）：$signature',
     );
   }
-  return src.substring(start, bounds.close + 1);
+  // 体只给代码：注释掩成等长空白（见文件头第四条）。
+  return searchable.substring(start, bounds.close + 1);
 }
 
 /// 按**函数名**取 [src] 里那个函数 / 方法的**实现体**原文；`=> expr;` 与 `{ … }`
@@ -177,11 +181,13 @@ String methodBody(
 ///   是数据（来自另一处解析出的 callee），写不出固定签名文本。
 ///
 /// 返回的是**体本身**：花括号体含 `{}`，箭头体是 `=>` 与 `;` 之间的表达式原文（不含
-/// 两端）。调用方拿它做 [containsIdentifierCall] 之类的可达性判据。
+/// 两端），注释已换成等长空白（同 [methodBody]）。调用方拿它做
+/// [containsIdentifierCall] 之类的可达性判据。
 ///
 /// 收口逻辑与 [methodBody] 共用 [_arrowBodyEnd] / [_balancedBraceEnd]：箭头体的
 /// "深度 0 分号"规则只有一份，不会两处各写一遍再慢慢漂开。
 String? topLevelFunctionBody(String src, String name) {
+  final String code = maskComments(src);
   final String structural = maskCommentsAndStrings(src);
   final RegExp declaration = RegExp(
     r'(?<![A-Za-z0-9_$.])' + RegExp.escape(name) + r'\s*\(',
@@ -207,12 +213,12 @@ String? topLevelFunctionBody(String src, String name) {
         structural[i + 1] == '>') {
       final int semi = _arrowBodyEnd(structural, i + 2);
       if (semi < 0) return null;
-      return src.substring(i + 2, semi);
+      return code.substring(i + 2, semi);
     }
     if (i < structural.length && structural[i] == '{') {
       final int end = _balancedBraceEnd(structural, i);
       if (end < 0) return null;
-      return src.substring(i, end + 1);
+      return code.substring(i, end + 1);
     }
     // 既不是 `=>` 也不是 `{`：这一处是**调用**而不是声明，继续找下一处。
   }
@@ -283,7 +289,7 @@ int _balancedBraceEnd(String structural, int open) {
 ///
 /// **不做「取第 N 处匹配」**：序号是脆的 —— 语料拼接顺序、part 文件改名、再多一份同
 /// 签名监听都会把序号挤歪，而挤歪后守卫照样绿着守错了对象。所以起点必须由调用方用
-/// **语义判据**定（如 [bodyEngineWheelListenerStart] 按块内 `fushiContinuousMode`
+/// **语义判据**定（如 [bodyEngineWheelListenerStart] 按块内 `viewportScrollsNatively()`
 /// 认正文那份），右边界才由本函数用结构配对定。
 ///
 /// 右边界用配对而不是「下一个固定文本」（旧写法 `indexOf('}, {passive:')`）：监听器
@@ -299,8 +305,9 @@ String balancedBlockFrom(
   int? openSearchFrom,
   String what = '结构块',
 }) {
-  if (start < 0 || start > src.length) {
-    fail('$what 的起点下标越界：$start（语料长度 ${src.length}）');
+  _requireSearchStart(src, start, what: '$what 的起点');
+  if (openSearchFrom != null) {
+    _requireSearchStart(src, openSearchFrom, what: '$what 找左花括号的起点');
   }
   final String structural = lexicon == SourceLexicon.js
       ? maskJsCommentsAndStrings(src)
@@ -461,10 +468,8 @@ class EnclosingCall {
 /// 配对跑在掩码串上，注释与字符串里的括号不参与。方括号 / 花括号忽略不计——它们在
 /// 实参内部总是配平的，跳过后拿到的就是最近一层**调用**括号。
 EnclosingCall enclosingCall(String src, int index) {
+  _requireSearchStart(src, index, what: 'enclosingCall 的下标', allowEnd: false);
   final String structural = maskCommentsAndStrings(src);
-  if (index < 0 || index >= structural.length) {
-    fail('enclosingCall 的下标越界：$index');
-  }
   int depth = 0;
   int open = -1;
   for (int i = index - 1; i >= 0; i--) {
@@ -542,12 +547,55 @@ EnclosingCall enclosingCall(String src, int index) {
 ///
 /// [anchor] 找不到直接 `fail`，不会像 `indexOf` 返回 -1 那样把 `substring` 变成
 /// RangeError 或把窗口静默锚到文件头。
-EnclosingCall enclosingCallOf(String src, String anchor, {int searchFrom = 0}) {
-  final int index = maskComments(src).indexOf(anchor, searchFrom);
+EnclosingCall enclosingCallOf(
+  String src,
+  String anchor, {
+  int searchFrom = 0,
+}) => enclosingCall(src, anchorIndex(src, anchor, from: searchFrom));
+
+/// [anchor] 在 [src] **代码**里（注释内的同名文本不算）从 [from] 起的首个下标；找不到
+/// 直接 `fail` 并点名锚点。
+///
+/// 带起点下标的 helper（[switchCaseBody] 的 `searchFrom`、[balancedBlockFrom] 的
+/// `start`、[enclosingCall] 的 `index`……）的起点都该从这里取，而不是裸
+/// `src.indexOf(锚点)`：后者在锚点改名后返回 -1，交给 helper 只能报「下标越界」，
+/// 看不出丢的是哪个锚点。helper 自己也统一经 [_requireSearchStart] 兜底越界。
+int anchorIndex(
+  String src,
+  String anchor, {
+  int from = 0,
+  SourceLexicon lexicon = SourceLexicon.dart,
+}) {
+  _requireSearchStart(src, from, what: '找锚点 $anchor 的起点');
+  final String searchable = lexicon == SourceLexicon.js
+      ? maskJsComments(src)
+      : maskComments(src);
+  final int index = searchable.indexOf(anchor, from);
   if (index < 0) {
-    fail('源码中找不到锚点（注释内的同名文本不算）：$anchor');
+    fail('源码中找不到锚点（注释内的同名文本不算；多半已改名或删掉）：$anchor');
   }
-  return enclosingCall(src, index);
+  return index;
+}
+
+/// 带起点下标的 helper 的统一入口校验：[at] 越界（典型是调用方拿 `indexOf(锚点)` 当
+/// 起点、锚点改名后是 -1）直接 `fail`，说清是哪个起点、可能的原因。
+///
+/// 不让越界下标流进 `String.indexOf` / `substring`：那里只会抛 RangeError，看不出
+/// 是哪个锚点丢了。[allowEnd] = 下标可以等于语料长度（`String.indexOf` 的起点允许
+/// 落在末尾，只有 start > length 才抛）；按下标取字符的调用方传 false。
+void _requireSearchStart(
+  String src,
+  int at, {
+  required String what,
+  bool allowEnd = true,
+}) {
+  final int limit = allowEnd ? src.length : src.length - 1;
+  if (at < 0 || at > limit) {
+    fail(
+      '$what越界：$at（语料长度 ${src.length}）。调用方多半拿 indexOf(锚点) 当起点，'
+      '锚点已改名或删掉；改用 anchorIndex(源码, 锚点) 取起点，丢锚点时会点名',
+    );
+  }
 }
 
 /// 取 [src] 里所有以**实参身份**出现的命名参数 `label:` 的实参表达式原文。
@@ -605,7 +653,7 @@ List<String> namedArgumentValues(String src, String label) {
 /// 用于「某分支必须做某事」的守卫：右边界由下一个同级标签给出，而不是数字窗口。
 /// [searchFrom] 用来把搜索限制在目标 switch 之后（例如先定位到方法签名）。
 ///
-/// 找不到 [caseLabel] 直接 `fail`；找不到后继标签时退到 [src] 末尾（switch 是最后
+/// [searchFrom] 越界（典型是锚点 `indexOf` 返回 -1）、找不到 [caseLabel] 都直接 `fail`；找不到后继标签时退到 [src] 末尾（switch 是最后
 /// 一个分支的情形），不会像 `indexOf` 返回 -1 那样让 `substring` 抛 RangeError。
 ///
 /// 标签定位跑在掩码串上：注释里写着同样的 case 标签不会把窗口锚歪。
@@ -615,6 +663,7 @@ String switchCaseBody(
   int searchFrom = 0,
   List<String> nextLabels = const <String>[],
 }) {
+  _requireSearchStart(src, searchFrom, what: '找 case 标签 $caseLabel 的起点');
   final String searchable = maskComments(src);
   final int start = searchable.indexOf(caseLabel, searchFrom);
   if (start < 0) {
@@ -636,8 +685,8 @@ String switchCaseBody(
 /// 裸 `indexOf("addEventListener('wheel'")` 会锚到前者，让所有钉正文轴向门控的
 /// 守卫在「实现完全正确」时转红（本函数就是被这条实测打出来的）。
 ///
-/// 判据用**块内是否含 `fushiContinuousMode`**：连续/分页分流是正文那份独有的语义，
-/// 比「取第几个」稳——将来再多一份独立文档的 wheel 监听也不会把锚点挤歪。
+/// 判据用**块内是否问 mode 的策略方法 `viewportScrollsNatively()`**：按 mode 分流是正文
+/// 那份独有的语义，比「取第几个」稳——将来再多一份独立文档的 wheel 监听也不会把锚点挤歪。
 /// 找不到返回 -1，由调用方断言。
 int bodyEngineWheelListenerStart(String source) {
   const String needle = "addEventListener('wheel'";
@@ -645,7 +694,7 @@ int bodyEngineWheelListenerStart(String source) {
   while (idx >= 0) {
     final int end = source.indexOf('}, {passive:', idx);
     if (end > idx &&
-        source.substring(idx, end).contains('fushiContinuousMode')) {
+        source.substring(idx, end).contains('viewportScrollsNatively()')) {
       return idx;
     }
     idx = source.indexOf(needle, idx + needle.length);

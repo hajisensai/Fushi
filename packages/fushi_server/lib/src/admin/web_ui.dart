@@ -16,6 +16,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_core/fushi_core.dart' show LibraryHost, SourceLibraryKind;
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart'
     show kBtSiteParserRuleTemplate;
 import 'package:fushi_server/src/admin/web_kit.dart';
@@ -229,11 +230,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="card"><h2 class="kit-title-medium">添加</h2>
 <div class="form-grid">
 <label class="field is-wide">路径<div class="path-ctl"><input type="text" id="lib-path" placeholder="/srv/media/anime" spellcheck="false"><button class="icon-button" type="button" data-browse="lib-path" title="浏览…" aria-label="浏览…"><span class="msr-slot" data-fushi-icon="folder_open"></span></button></div></label>
-<div class="field is-wide">类型<div class="segmented" id="lib-kind" role="radiogroup">
-<label><input type="radio" name="lib-kind" value="video" checked><span><span class="msr-slot" data-fushi-icon="movie"></span>视频</span></label>
-<label><input type="radio" name="lib-kind" value="book"><span><span class="msr-slot" data-fushi-icon="book"></span>书</span></label>
-<label><input type="radio" name="lib-kind" value="manga"><span><span class="msr-slot" data-fushi-icon="auto_stories"></span>漫画</span></label>
-<label><input type="radio" name="lib-kind" value="audiobook"><span><span class="msr-slot" data-fushi-icon="headphones"></span>有声书</span></label></div><span class="field-hint" id="lib-kind-hint"></span></div>
+<div class="field is-wide">类型<div class="segmented" id="lib-kind" role="radiogroup"></div><span class="field-hint" id="lib-kind-hint"></span></div>
 <label class="field">id（可空）<input type="text" id="lib-id"></label></div>
 <div class="action-row"><button class="primary-button" id="btn-lib-add"><span class="msr-slot" data-fushi-icon="add"></span>添加</button><span class="field-hint">加完记得在「状态」页点扫描；服务端进程要能读到该目录。</span></div>
 </div>
@@ -718,11 +715,15 @@ async function loadProfiles(){
 $('#btn-prof-toggle').onclick = guard(async()=>{ const on = $('#btn-prof-toggle').dataset.enabled!=='1'; if(on && !await ask(T('允许已配对设备把配置推到本机寄存、并从本机拉走？'))) return; await put('settings',{profileTransfer:on}); settingsCache=null; toast(on?T('已允许'):T('已禁止')); loadProfiles(); });
 
 // ── 库 ──
-const KIND_ICON = {video:'video', book:'book', manga:'manga', audiobook:'audio'};
-const KIND_LABEL = {video:T('视频'), book:T('书'), manga:T('漫画'), audiobook:T('有声书')};
-const KIND_HINT = {video:'mkv / mp4 / avi / …', book:'EPUB', manga:'mokuro / cbz / cbr / cb7 / zip / rar / ' + T('页图目录'), audiobook:T('音频目录，可带 epub / 字幕')};
+// 库根种类表由服务端按种类登记出页时注入（renderAdminWebUi 的 webUiLibraryKinds），
+// 选择框、列表图标 / 名称、格式提示都从这一份派生，页面里不另写种类表。
+const LIB_KINDS = __FUSHI_LIB_KINDS__;
+const KIND_ICON = Object.fromEntries(LIB_KINDS.map(k=>[k.kind, k.icon]));
+const KIND_LABEL = Object.fromEntries(LIB_KINDS.map(k=>[k.kind, T(k.label)]));
+const KIND_HINT = Object.fromEntries(LIB_KINDS.map(k=>[k.kind, [k.formats, k.note?T(k.note):''].filter(Boolean).join(' / ')]));
+$('#lib-kind').innerHTML = LIB_KINDS.map((k,i)=>`<label><input type="radio" name="lib-kind" value="${esc(k.kind)}"${i?'':' checked'}><span>${icon(k.icon)}${esc(T(k.label))}</span></label>`).join('');
 const folderName = (p) => { const parts = String(p).split(/[\\/]+/).filter(Boolean); return parts.length ? parts[parts.length-1] : p; };
-const libKind = () => (document.querySelector('input[name="lib-kind"]:checked')||{}).value || 'video';
+const libKind = () => (document.querySelector('input[name="lib-kind"]:checked')||{}).value || LIB_KINDS[0].kind;
 const showKindHint = () => { $('#lib-kind-hint').textContent = KIND_HINT[libKind()]; };
 document.querySelectorAll('input[name="lib-kind"]').forEach(x=>x.onchange=showKindHint);
 showKindHint();
@@ -1197,7 +1198,7 @@ const FIELDS = [
   ['profileTransfer',T('允许已配对设备推送 / 拉取配置文件（Profile）'),'bool','access'],['remoteUpdate',T('允许已配对设备远程更新本服务端（仅发布包；装完退出码 10，由服务管理器重启）'),'bool','access'],['leaderboardLink',T('允许「我的设备」跟随本机 Fushi 排行榜账户自动登录'),'bool','access'],['lookupChineseScriptVariants',T('中文查词简繁互查（只管不自带开关的浏览器扩展 / 旧客户端；新版 app 用自己的开关）'),'bool','access'],
   ['ffmpeg',T('ffmpeg 路径（空=PATH）'),'file','tools'],['ffprobe',T('ffprobe 路径（空=PATH）'),'file','tools'],['onnxruntimeLibrary',T('onnxruntime 动态库'),'file','tools'],
   ['torrent.engine',T('torrent 引擎'),'select:auto,embedded,qbittorrent','downloads'],['torrent.library',T('内置引擎库路径（空=随包/系统）'),'file','downloads'],['torrent.listen',T('libtorrent 监听接口'),'text','downloads'],
-  ['torrent.uploadEnabled',T('允许上传 / 做种（关 = 不给任何 peer 上传，已完成的种子暂停做种）'),'bool','downloads'],['torrent.uploadLimitKbps',T('上传限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.downloadLimitKbps',T('下载限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.limitLocalPeers',T('限速也作用于局域网 peer'),'bool','downloads'],['torrent.maxActiveDownloads',T('同时下载的种子数（-1 = 不限，0 = libtorrent 默认 3）'),'number','downloads'],['torrent.maxActiveSeeds',T('同时做种的种子数（-1 = 不限，0 = libtorrent 默认 5）'),'number','downloads'],['torrent.maxConnections',T('最大连接数（0 = 按内存自动推导）'),'number','downloads'],['torrent.seedRatioLimit',T('分享率上限（0 = 不限；开上传时生效）'),'number','downloads'],['torrent.seedTimeLimitMinutes',T('做种时长上限 分钟（0 = 不限；开上传时生效）'),'number','downloads'],
+  ['torrent.uploadEnabled',T('允许上传 / 做种（关 = 不给任何 peer 上传，已完成的种子暂停做种）'),'bool','downloads'],['torrent.uploadLimitKbps',T('上传限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.downloadLimitKbps',T('下载限速 KB/s（0 = 不限）'),'number','downloads'],['torrent.limitLocalPeers',T('限速也作用于局域网 peer'),'bool','downloads'],['torrent.maxActiveDownloads',T('同时下载的种子数（-1 = 不限，0 = libtorrent 默认 3）'),'number','downloads'],['torrent.maxActiveSeeds',T('同时做种的种子数（-1 = 不限，0 = libtorrent 默认 5）'),'number','downloads'],['torrent.maxConnections',T('最大连接数（0 = 按内存自动推导）'),'number','downloads'],['torrent.seedRatioLimit',T('分享率上限（0 = 不限；开上传时生效）'),'number','downloads'],['torrent.seedTimeLimitMinutes',T('做种时长上限 分钟（0 = 不限；开上传时生效）'),'number','downloads'],['torrent.autoAddTrackerSubscription',T('新下载自动追加订阅的公共 Tracker（开着会联网拉取列表）'),'bool','downloads'],['torrent.trackerSubscriptionUrl',T('Tracker 订阅地址'),'text','downloads'],
   ['qbittorrent.url',T('qBittorrent WebUI 地址'),'text','downloads'],['qbittorrent.username',T('qBittorrent 用户名'),'text','downloads'],['qbittorrent.password',T('qBittorrent 密码'),'password','downloads'],
   ['ai.preset',T('AI 提供商（手机「AI 下视频」选本机执行时用；空 = 不用 AI、不发任何 AI 请求）'),'dyn:aiPresets','ai'],['ai.apiKey','AI API key','secret:ai.apiKeySet','ai'],
   ['ai.model',T('AI 模型（空 = 预设起点模型）'),'aimodel','ai'],['ai.baseUrl',T('AI 接口地址（空 = 预设地址）'),'text','ai'],['ai.protocol',T('AI 协议（空 = 跟随预设）'),'select:,openAiCompatible,anthropicMessages,geminiGenerateContent','ai'],
@@ -1591,6 +1592,93 @@ setInterval(async()=>{ if(current==='pairing') return; try{ const p=await api('p
 </script>
 </body></html>''';
 
+/// WebUI「扫描根」页的一个种类：图标、名称（中文原文，页面里经 `T()` 翻译）、格式提示。
+class WebUiLibraryKind {
+  const WebUiLibraryKind({
+    required this.kind,
+    required this.icon,
+    required this.label,
+    required this.formats,
+    this.note,
+  });
+
+  final SourceLibraryKind kind;
+
+  /// Material Symbols 名。
+  final String icon;
+
+  /// 中文原文（英文在 [kWebUiEnglish]）。
+  final String label;
+
+  /// 格式提示里不翻译的部分（扩展名列表）。
+  final String formats;
+
+  /// 格式提示里要翻译的说明（中文原文）；null = 没有。
+  final String? note;
+
+  /// 页面要查英文表的全部中文。
+  List<String> get texts => <String>[label, ?note];
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'kind': kind.dbValue,
+    'icon': icon,
+    'label': label,
+    'formats': formats,
+    'note': note,
+  };
+}
+
+/// 种类在 WebUI 上怎么显示：按种类穷举（加种类不写这里编译不过）。
+WebUiLibraryKind webUiLibraryKindOf(SourceLibraryKind kind) => switch (kind) {
+  SourceLibraryKind.video => WebUiLibraryKind(
+    kind: kind,
+    icon: 'movie',
+    label: '视频',
+    formats: 'mkv / mp4 / avi / …',
+  ),
+  SourceLibraryKind.book => WebUiLibraryKind(
+    kind: kind,
+    icon: 'book',
+    label: '书',
+    formats: 'EPUB',
+  ),
+  SourceLibraryKind.manga => WebUiLibraryKind(
+    kind: kind,
+    icon: 'auto_stories',
+    label: '漫画',
+    formats: 'mokuro / cbz / cbr / cb7 / zip / rar',
+    note: '页图目录',
+  ),
+  SourceLibraryKind.audiobook => WebUiLibraryKind(
+    kind: kind,
+    icon: 'headphones',
+    label: '有声书',
+    formats: '',
+    note: '音频目录，可带 epub / 字幕',
+  ),
+  SourceLibraryKind.music => WebUiLibraryKind(
+    kind: kind,
+    icon: 'library_music',
+    label: '音乐',
+    formats: 'mp3 / flac / m4a / …',
+  ),
+  SourceLibraryKind.game => WebUiLibraryKind(
+    kind: kind,
+    icon: 'sports_esports',
+    label: '游戏',
+    formats: '',
+  ),
+};
+
+/// 「扫描根」页可选的种类：恰好是服务端已接的种类（与 [kServerLibraryRootKinds] 同取自
+/// 种类登记），按登记顺序。
+List<WebUiLibraryKind> webUiLibraryKinds() => <WebUiLibraryKind>[
+  for (final SourceLibraryKind kind in SourceLibraryKind.hostedOn(
+    LibraryHost.server,
+  ))
+    webUiLibraryKindOf(kind),
+];
+
 /// 登录页里要翻的两段（`__T_<中文>__` 占位，见 [renderAdminLogin]）。
 final RegExp _loginTextSlot = RegExp(r'__T_(.+?)__', dotAll: true);
 
@@ -1606,6 +1694,12 @@ String renderAdminWebUi(String language) {
       .replaceFirst('__FUSHI_HTML_LANG__', _htmlLang(language))
       .replaceFirst("'__FUSHI_LANG__'", jsonEncode(language))
       .replaceFirst('__FUSHI_EN__', en ? jsonEncode(kWebUiEnglish) : '{}')
+      .replaceFirst(
+        '__FUSHI_LIB_KINDS__',
+        jsonEncode(<Map<String, Object?>>[
+          for (final WebUiLibraryKind k in webUiLibraryKinds()) k.toJson(),
+        ]),
+      )
       .replaceFirst(
         '__FUSHI_BT_PARSER_TEMPLATE__',
         const HtmlEscape().convert(kBtSiteParserRuleTemplate),

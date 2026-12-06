@@ -16,6 +16,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/starter/srs_starter_packs.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/real_until.dart';
 
 final SrsStarterPack _pack = SrsStarterPack(
   id: 'demo',
@@ -143,11 +144,12 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     importRuns.single.complete(SrsImportReport()..notesAdded = 3);
     await imports.tasks.single.result;
-    // 删包是真实文件 IO：等控制器回到空闲（最多 5 秒）。
-    for (int i = 0; i < 500; i++) {
-      if (c.stateOf(_pack.id).phase == SrsStarterPackPhase.idle) break;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    // 删包是真实文件 IO：等控制器回到空闲。
+    await untilReal(
+      () => c.stateOf(_pack.id).phase == SrsStarterPackPhase.idle,
+      what: 'starter pack controller back to idle',
+      interval: const Duration(milliseconds: 10),
+    );
     expect(c.stateOf(_pack.id).phase, SrsStarterPackPhase.idle);
     expect(await file.exists(), isFalse, reason: '导入成功后删掉下载的包');
   });

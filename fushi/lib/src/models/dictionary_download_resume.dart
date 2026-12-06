@@ -39,7 +39,7 @@ class DictionaryImportRecipe {
   /// 更新时被替换的那本（`Dictionary.name`）；初装为 null。
   final String? replaceTargetName;
 
-  /// 原样传给 `AppModel.importDictionary` 的同名参数。
+  /// 原样传给 `DictionaryMaintenanceService.importDictionary` 的同名参数。
   final bool forceReplaceExisting;
   final Map<String, String> sourceOverride;
 
@@ -81,7 +81,7 @@ class DictionaryImportRecipe {
   }
 }
 
-/// 真正执行导入（`AppModel.importDictionary` 的那一刀）。
+/// 真正执行导入（`DictionaryMaintenanceService.importDictionary` 的那一刀）。
 typedef DictionaryRecipeImporter =
     Future<void> Function({
       required File file,

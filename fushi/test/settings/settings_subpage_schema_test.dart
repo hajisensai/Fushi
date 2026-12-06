@@ -28,13 +28,15 @@ void main() {
     refreshes = 0;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith((Ref ref) => _TestAppModel()),
+        ],
         child: MaterialApp(
           home: Scaffold(
             body: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 sctx = SettingsContext(
                   context: context,
-                  appModel: _TestAppModel(),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () => refreshes++,
@@ -139,7 +141,7 @@ void main() {
         (SettingsSearchEntry e) => e.item.id == 'c.x',
       );
       expect(identical(cx.destination, parent), isTrue);
-      expect(cx.subPagePath, <SettingsNavigationItem>[nav]);
+      expect(cx.subPagePath, <SettingsItem>[nav]);
       expect(cx.sectionTitle, '子页 › 分区');
       expect(settingsSearchLocation(cx), '子页 › 分区');
       final SettingsSearchEntry status = entries.firstWhere(

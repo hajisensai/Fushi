@@ -97,7 +97,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(kToken);
+    await repo.applyManualFushiClientToken(kToken);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String url, String tok) async => true,
     );
@@ -187,7 +187,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(kToken);
+    await repo.applyManualFushiClientToken(kToken);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String url, String tok) async => true,
     );
@@ -307,7 +307,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(kToken);
+    await repo.applyManualFushiClientToken(kToken);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String url, String tok) async => true,
     );
@@ -407,7 +407,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(kToken);
+    await repo.applyManualFushiClientToken(kToken);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String url, String tok) async => true,
     );

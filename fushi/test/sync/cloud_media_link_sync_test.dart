@@ -4,6 +4,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
@@ -27,23 +29,26 @@ void main() {
         audioDatabaseRoot: work,
         tempDir: work,
         deviceId: id,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
   Future<SyncRunReport> syncA() async {
     final SyncRunReport r = SyncRunReport();
-    await orch(dbA, backendA, 'devA').syncMediaLinksCloudForTest(r);
+    await orch(
+      dbA,
+      backendA,
+      'devA',
+    ).runKinds(r, const <SyncKindId>{SyncKindId.mediaLinks});
     return r;
   }
 
   Future<SyncRunReport> syncB() async {
     final SyncRunReport r = SyncRunReport();
-    await orch(dbB, backendB, 'devB').syncMediaLinksCloudForTest(r);
+    await orch(
+      dbB,
+      backendB,
+      'devB',
+    ).runKinds(r, const <SyncKindId>{SyncKindId.mediaLinks});
     return r;
   }
 
@@ -104,10 +109,16 @@ void main() {
   });
 
   test('作品图谱文件名与合集清单文件名互斥', () {
-    expect(isMediaLinksManifestName('media-links-devA.json'), isTrue);
-    expect(isMediaLinksManifestName('media-links.json'), isTrue);
-    expect(isCollectionsManifestName('media-links-devA.json'), isFalse);
-    expect(isMediaLinksManifestName('collections-devA.json'), isFalse);
-    expect(mediaLinksManifestNameFor(''), 'media-links.json');
+    expect(kMediaLinksManifestKind.isFileName('media-links-devA.json'), isTrue);
+    expect(kMediaLinksManifestKind.isFileName('media-links.json'), isTrue);
+    expect(
+      kCollectionsManifestKind.isFileName('media-links-devA.json'),
+      isFalse,
+    );
+    expect(
+      kMediaLinksManifestKind.isFileName('collections-devA.json'),
+      isFalse,
+    );
+    expect(kMediaLinksManifestKind.fileNameFor(''), 'media-links.json');
   });
 }

@@ -10,8 +10,6 @@ import androidx.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 
-import app.fushi.reader.constants.ChannelNames;
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -85,38 +83,35 @@ public final class EinkRefreshChannel {
 
     private EinkRefreshChannel() {}
 
-    public static void registerWith(
-            @NonNull FlutterEngine flutterEngine, @NonNull Activity activity) {
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull Activity activity) {
         final WeakReference<Activity> activityRef = new WeakReference<>(activity);
-        new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.EINK_REFRESH)
-            .setMethodCallHandler((call, result) -> {
-                if (!METHOD_FULL_REFRESH.equals(call.method)) {
-                    result.notImplemented();
-                    return;
+        return (call, result) -> {
+            if (!METHOD_FULL_REFRESH.equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
+            final Activity host = activityRef.get();
+            if (host == null || host.isFinishing()) {
+                result.success(false);
+                return;
+            }
+            final String found = probe(host);
+            if (found.isEmpty()) {
+                result.success(false);
+                return;
+            }
+            final View decor = host.getWindow().getDecorView();
+            decor.postDelayed(() -> {
+                try {
+                    refresh(found, host, decor);
+                    result.success(true);
+                } catch (Throwable error) {
+                    Log.w(TAG, "full refresh via " + found + " failed", error);
+                    result.error("EINK_REFRESH_FAILED", found + ": " + error, null);
                 }
-                final Activity host = activityRef.get();
-                if (host == null || host.isFinishing()) {
-                    result.success(false);
-                    return;
-                }
-                final String found = probe(host);
-                if (found.isEmpty()) {
-                    result.success(false);
-                    return;
-                }
-                final View decor = host.getWindow().getDecorView();
-                decor.postDelayed(() -> {
-                    try {
-                        refresh(found, host, decor);
-                        result.success(true);
-                    } catch (Throwable error) {
-                        Log.w(TAG, "full refresh via " + found + " failed", error);
-                        result.error("EINK_REFRESH_FAILED", found + ": " + error, null);
-                    }
-                }, PRESENT_SETTLE_MS);
-            });
+            }, PRESENT_SETTLE_MS);
+        };
     }
 
     /** 探测本机的厂商通道（结果缓存）；没有时返回空串。 */

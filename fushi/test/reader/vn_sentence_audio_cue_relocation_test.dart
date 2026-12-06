@@ -3,12 +3,10 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ownership_script.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// VN 模式有声书句子定位按 cue 原文重定位（拍板台 `design-nmv-reader-vn-cue-projects`）。
 ///
@@ -26,11 +24,11 @@ void main() {
     () async {
       final String node = runtime.requireNode();
       final Map<String, String> payload = <String, String>{
-        'shell': ReaderVisualNovelScripts.vnShellScript(),
+        'shell': readerEngineModeJs(ReaderViewMode.vn),
         'selection': ReaderSelectionScripts.source(),
         'units':
-            '$kStudyUnitJs\n$kSentenceAudioOwnershipJs\n'
-            '$kSentenceAudioRelocationJs',
+            '${readerEngineFile('study_unit')}\n${readerEngineFile('sentence_audio_ownership')}\n'
+            '${readerEngineFile('sentence_audio_relocation')}',
       };
       final NodeHarnessResult result = await runNodeHarness(
         node,

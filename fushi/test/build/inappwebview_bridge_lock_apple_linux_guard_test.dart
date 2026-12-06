@@ -1,3 +1,5 @@
+// tests-for-changes: packages/flutter_inappwebview_linux/linux/plugin_scripts_js/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

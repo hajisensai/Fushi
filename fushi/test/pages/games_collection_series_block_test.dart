@@ -156,9 +156,9 @@ void main() {
       mediaType: MediaKind.game,
       entryKey: 'g1',
       kind: MediaImageKind.backdrop,
-      images: <({String path, String? sourceUrl})>[
-        (path: '${dir.path}/gone.png', sourceUrl: null),
-        (path: backdrop.path, sourceUrl: null),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (path: rootRegistry.toStored('${dir.path}/gone.png'), sourceUrl: null),
+        (path: rootRegistry.toStored(backdrop.path), sourceUrl: null),
       ],
     );
     final GameItemScrapeArt art = (await tester.runAsync(
