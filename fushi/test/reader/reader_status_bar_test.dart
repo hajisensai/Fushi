@@ -5,6 +5,7 @@ import 'package:fushi/src/reader/reader_status_bar.dart';
 import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_bar_layout_editor.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 常驻页眉 / 页脚（反馈 JONk4qmF8V）：布局模型、读数文案、页脚并入读数胶囊、
 /// 设置页编辑器。
@@ -90,20 +91,22 @@ void main() {
   });
 
   group('readerStatusBarItemText', () {
-    ReaderStatusBarData data({bool continuous = false, int? battery}) =>
-        ReaderStatusBarData(
-          now: DateTime(2026, 11, 26, 21, 7),
-          continuous: continuous,
-          batteryLevel: battery,
-          chapterTitle: '第一章　吾輩は猫である',
-          bookTitle: '吾輩は猫である',
-          chapterPage: 12,
-          chapterPageTotal: 38,
-          chapterChars: 420,
-          chapterCharsTotal: 1000,
-          bookChars: 37000,
-          bookCharsTotal: 100000,
-        );
+    ReaderStatusBarData data({
+      ReaderViewMode viewMode = ReaderViewMode.paginated,
+      int? battery,
+    }) => ReaderStatusBarData(
+      now: DateTime(2026, 11, 26, 21, 7),
+      viewMode: viewMode,
+      batteryLevel: battery,
+      chapterTitle: '第一章　吾輩は猫である',
+      bookTitle: '吾輩は猫である',
+      chapterPage: 12,
+      chapterPageTotal: 38,
+      chapterChars: 420,
+      chapterCharsTotal: 1000,
+      bookChars: 37000,
+      bookCharsTotal: 100000,
+    );
 
     test('formats every item', () {
       final ReaderStatusBarData d = data(battery: 78);
@@ -131,18 +134,47 @@ void main() {
       );
     });
 
-    test('continuous mode has no pages: page item shows chapter progress', () {
-      final ReaderStatusBarData d = data(continuous: true);
-      expect(
-        readerStatusBarItemText(ReaderStatusBarItem.chapterPage, d),
-        readerStatusBarItemText(ReaderStatusBarItem.chapterProgress, d),
-      );
+    // 三种 view mode 逐一覆盖（拍板台 JONk4qmF8V：paginated / continuous / vn 都要
+    // 有确定的页码语义）。只有分页有页；连续与 VN 与 JS 引擎同一口径（core.js
+    // `R.unpagedSemantics`），页码项改画本章进度而不是留空。
+    test('only paginated mode has pages', () {
+      expect(ReaderViewMode.paginated.hasPages, isTrue);
+      expect(ReaderViewMode.continuous.hasPages, isFalse);
+      expect(ReaderViewMode.vn.hasPages, isFalse);
     });
+
+    for (final ReaderViewMode mode in ReaderViewMode.values) {
+      test('${mode.storedName}: chapter page item has a definite reading', () {
+        final ReaderStatusBarData d = data(viewMode: mode);
+        final String? page = readerStatusBarItemText(
+          ReaderStatusBarItem.chapterPage,
+          d,
+        );
+        expect(page, isNotNull, reason: '${mode.storedName} 不能画成空白');
+        if (mode.hasPages) {
+          expect(page, '12 / 38');
+        } else {
+          expect(
+            page,
+            readerStatusBarItemText(ReaderStatusBarItem.chapterProgress, d),
+          );
+        }
+        // 其余读数与 view mode 无关：三种模式逐字相同。
+        for (final ReaderStatusBarItem item in ReaderStatusBarItem.values) {
+          if (item == ReaderStatusBarItem.chapterPage) continue;
+          expect(
+            readerStatusBarItemText(item, d),
+            readerStatusBarItemText(item, data()),
+            reason: '${mode.storedName} / $item',
+          );
+        }
+      });
+    }
 
     test('missing data draws nothing instead of a placeholder', () {
       final ReaderStatusBarData empty = ReaderStatusBarData(
         now: DateTime(2026),
-        continuous: false,
+        viewMode: ReaderViewMode.paginated,
       );
       for (final ReaderStatusBarItem item in ReaderStatusBarItem.values) {
         if (item == ReaderStatusBarItem.clock) continue;

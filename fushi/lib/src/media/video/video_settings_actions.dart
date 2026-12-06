@@ -14,6 +14,7 @@ import 'package:fushi/src/media/video/video_control_layout_editor.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show isDesktopPlatform;
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
+import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart';
 import 'package:fushi/src/media/video/video_lua_script_manager.dart';
@@ -1162,25 +1163,44 @@ Widget buildVideoControlLayoutEditor(SettingsContext context) {
   );
 }
 
-/// 设置页里（没有播放器宿主）的控制条编辑器：直接读写 appModel 偏好，下次打开
-/// 视频生效（「自定义布局」集中入口，反馈 JONk4qmF8V）。触屏门按平台判：桌面端
+/// 设置页里（没有播放器宿主）的控制条编辑器：直接读写偏好，下次打开视频生效
+/// （「外观 › 自定义布局」集中入口，反馈 JONk4qmF8V）。触屏门按平台判：桌面端
 /// 有右键菜单兜底，移动端禁止把「设置」按钮移出（TODO-554，与播放页同一判据）。
 Widget buildVideoControlLayoutSettingsEditor(SettingsContext context) {
+  final PreferencesRepository prefs = context.appModel.prefsRepo;
   return StatefulBuilder(
     builder: (BuildContext buildContext, StateSetter setState) {
       return VideoControlLayoutEditor(
-        layout: context.appModel.videoControlLayout,
+        layout: prefs.videoControlLayout,
         onLayoutChanged: (VideoControlLayout layout) async {
-          await context.appModel.setVideoControlLayout(layout);
+          await prefs.setVideoControlLayout(layout);
           setState(() {});
         },
         isTouchControls: !isDesktopPlatform,
-        customActionBindings: context.appModel.videoCustomActionBindings,
+        customActionBindings: prefs.videoCustomActionBindings,
         onCustomActionBindingsChanged:
             (VideoCustomActionBindings bindings) async {
-              await context.appModel.setVideoCustomActionBindings(bindings);
+              await prefs.setVideoCustomActionBindings(bindings);
               setState(() {});
             },
+      );
+    },
+  );
+}
+
+/// 设置页里（没有播放器宿主）的沉浸布局编辑器：直接读写偏好
+/// `video_immersive_control_layout`，下次打开视频生效（「外观 › 自定义布局」集中
+/// 入口）。播放中面板里仍是就地编辑器（video.player.immersive_controls_editor）。
+Widget buildVideoImmersiveControlLayoutSettingsEditor(SettingsContext context) {
+  final PreferencesRepository prefs = context.appModel.prefsRepo;
+  return StatefulBuilder(
+    builder: (BuildContext buildContext, StateSetter setState) {
+      return VideoImmersiveControlLayoutEditor(
+        layout: prefs.videoImmersiveControlLayout,
+        onLayoutChanged: (VideoImmersiveControlLayout layout) async {
+          await prefs.setVideoImmersiveControlLayout(layout);
+          setState(() {});
+        },
       );
     },
   );

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/reader/reader_status_bar_layout.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart'
     show kReaderStatusFooterFontSize, readerProgressLabel;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -27,7 +28,7 @@ const double kReaderStatusBarTextAlpha = 0.6;
 class ReaderStatusBarData {
   const ReaderStatusBarData({
     required this.now,
-    required this.continuous,
+    required this.viewMode,
     this.batteryLevel,
     this.chapterTitle,
     this.bookTitle,
@@ -41,8 +42,9 @@ class ReaderStatusBarData {
 
   final DateTime now;
 
-  /// 连续滚动模式没有「页」：页码项改画本章进度（设计图 ④）。
-  final bool continuous;
+  /// 当前 view mode。没有「页」的模式（连续、VN，见 [ReaderViewMode.hasPages]）
+  /// 页码项改画本章进度（设计图 ④），不留空。
+  final ReaderViewMode viewMode;
 
   /// 0–100；平台拿不到（桌面无电池、插件未注册）时 null。
   final int? batteryLevel;
@@ -98,7 +100,7 @@ String? readerStatusBarItemText(
       final String? title = data.bookTitle?.trim();
       return title == null || title.isEmpty ? null : title;
     case ReaderStatusBarItem.chapterPage:
-      if (data.continuous) return chapterPercent();
+      if (!data.viewMode.hasPages) return chapterPercent();
       final int? page = data.chapterPage;
       final int? total = data.chapterPageTotal;
       if (page == null || total == null || total <= 0) return null;

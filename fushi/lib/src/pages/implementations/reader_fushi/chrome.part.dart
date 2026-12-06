@@ -3846,7 +3846,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final bool pageFresh = pageInfo != null && pageInfo.section == section;
     return ReaderStatusBarData(
       now: now,
-      continuous: _settings?.isContinuousMode == true,
+      viewMode: _settings?.viewMode ?? ReaderViewMode.paginated,
       batteryLevel: battery,
       chapterTitle: layout.shows(ReaderStatusBarItem.chapterTitle)
           ? _currentChapterLabel()
@@ -3861,12 +3861,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
-  /// 进度刷新后补采一次分页页码：只在页眉 / 页脚放了「本章页码」且不是连续模式
-  /// 时才多跑这一次 `pageInfo()`（连续模式页码项改画本章进度，见
-  /// [readerStatusBarItemText]）。
+  /// 进度刷新后补采一次分页页码：只在页眉 / 页脚放了「本章页码」且当前模式有页
+  /// （[ReaderViewMode.hasPages]）时才多跑这一次 `pageInfo()`（连续 / VN 的页码项
+  /// 改画本章进度，见 [readerStatusBarItemText]）。
   Future<void> _refreshStatusBarPageInfo() async {
     if (!_statusBarLayout.shows(ReaderStatusBarItem.chapterPage)) return;
-    if (_settings?.isContinuousMode == true) return;
+    if (!(_settings?.viewMode ?? ReaderViewMode.paginated).hasPages) return;
     final int section = _currentChapter;
     final (int, int)? info = await _bookmarkPageInfo();
     if (!mounted || info == null || section != _currentChapter) return;
