@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -102,8 +103,8 @@ final class DanmakuNative {
   DanmakuNative._(this._compute, this._xml, this._json);
 
   final FushiCompute _compute;
-  final _XmlDart _xml;
-  final _JsonDart _json;
+  final NativeFn<_XmlDart> _xml;
+  final NativeFn<_JsonDart> _json;
 
   static DanmakuNative? _instance;
 
@@ -112,15 +113,17 @@ final class DanmakuNative {
 
   static DanmakuNative _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return DanmakuNative._(
         compute,
-        compute.library.lookupFunction<_XmlC, _XmlDart>(
+        NativeFn(
           'ffc_parse_danmaku_bilibili_xml',
+          (String s) => compute.library.lookupFunction<_XmlC, _XmlDart>(s),
         ),
-        compute.library.lookupFunction<_JsonC, _JsonDart>(
+        NativeFn(
           'ffc_parse_danmaku_dandanplay_json',
+          (String s) => compute.library.lookupFunction<_JsonC, _JsonDart>(s),
         ),
       );
     } on ArgumentError catch (e) {
@@ -137,12 +140,14 @@ final class DanmakuNative {
     return _run(
       xml,
       build,
+      _xml,
       (
+        f,
         Pointer<Uint16> units,
         int length,
         Pointer<Pointer<Uint8>> out,
         Pointer<Size> outLength,
-      ) => _xml(units, length, out, outLength),
+      ) => f(units, length, out, outLength),
     );
   }
 
@@ -173,19 +178,28 @@ final class DanmakuNative {
     return _run(
       json,
       build,
+      _json,
       (
+        f,
         Pointer<Uint16> units,
         int length,
         Pointer<Pointer<Uint8>> out,
         Pointer<Size> outLength,
-      ) => _json(units, length, shift, shiftNonFinite, out, outLength),
+      ) => f(units, length, shift, shiftNonFinite, out, outLength),
     );
   }
 
-  DanmakuParseResult<T> _run<T>(
+  DanmakuParseResult<T> _run<T, F extends Object>(
     String source,
     DanmakuItemBuilder<T> build,
-    int Function(Pointer<Uint16>, int, Pointer<Pointer<Uint8>>, Pointer<Size>)
+    NativeFn<F> fn,
+    int Function(
+      F f,
+      Pointer<Uint16>,
+      int,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    )
     call,
   ) {
     final int length = source.length;
@@ -201,8 +215,10 @@ final class DanmakuNative {
           units[i] = source.codeUnitAt(i);
         }
       }
-      final int status = call(input, length, outPtr, outLen);
-      FushiCompute.require().calls.check('ffc_parse_danmaku_*', status);
+      FushiCompute.require().calls.check(
+        fn,
+        (f) => call(f, input, length, outPtr, outLen),
+      );
       final Pointer<Uint8> out = outPtr.value;
       final int outLength = outLen.value;
       try {
@@ -225,7 +241,7 @@ final class DanmakuNative {
   ) {
     // 缓冲区来自 Rust 的 malloc（对齐 ≥ 8），按 u32 / u16 视图读。
     if (out.address % 4 != 0 || outLength < _headerWords * 4) {
-      throw StateError('ffc_parse_danmaku_* returned a malformed buffer');
+      throw InvariantError('ffc_parse_danmaku_* returned a malformed buffer');
     }
     final Uint32List header = out.cast<Uint32>().asTypedListOutOfLine(
       _headerWords,
@@ -236,7 +252,7 @@ final class DanmakuNative {
     final int recordEnd = _headerWords + _recordWords * count;
     if (outLength != recordEnd * 4 + poolLength * 2 ||
         outcome >= DanmakuParseOutcome.values.length) {
-      throw StateError('ffc_parse_danmaku_* returned a malformed buffer');
+      throw InvariantError('ffc_parse_danmaku_* returned a malformed buffer');
     }
     if (outcome != 0) {
       FormatException? formatException;

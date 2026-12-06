@@ -7,7 +7,6 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -127,7 +126,7 @@ void main() {
         'window.__fushiApplyReaderMargins = function() {};'
         'window.__cueIds = ${jsonEncode(<String>[for (final Map<String, Object> c in cues) c['id']! as String])};'
         '</script></head><body>$body'
-        '<script>${ReaderSelectionScripts.source()}</script>$engine'
+        '$engine'
         '<script>window.__harnessConfig = ${jsonEncode(config)}; window.__fushiInstallShell(window.__harnessConfig);</script>'
         '</body></html>';
   }

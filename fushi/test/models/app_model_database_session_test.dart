@@ -14,7 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase(QueryExecutor executor) : super.forTesting(executor);
 
   int closeCalls = 0;
@@ -227,7 +227,6 @@ void main() {
         model.databaseSessionForTesting!.debugOwnedLabels;
     expect(left.withSession, isEmpty);
     expect(left.withConnection, isEmpty);
-    expect(model.animeDownloadService, isNull);
   });
 
   test('重试开库后拿到的是新一代的资源，旧一代的连接只关一次', () async {

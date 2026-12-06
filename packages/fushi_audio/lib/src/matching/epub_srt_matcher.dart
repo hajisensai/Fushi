@@ -1,4 +1,3 @@
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
@@ -194,7 +193,7 @@ class EpubSrtMatcher {
       similarityThreshold: similarityThreshold,
       maxConsecutiveMisses: maxConsecutiveMisses,
     );
-    return Isolate.run(() => _matchEntrypoint(req));
+    return runIsolateWithRoots(() => _matchEntrypoint(req));
   }
 
   static Future<ProbeResult> probeInIsolate({
@@ -212,7 +211,7 @@ class EpubSrtMatcher {
       similarityThreshold: similarityThreshold,
       maxConsecutiveMisses: maxConsecutiveMisses,
     );
-    return Isolate.run(() => _probeEntrypoint(req));
+    return runIsolateWithRoots(() => _probeEntrypoint(req));
   }
 
   /// [probeInIsolate] 的同步版：在当前 isolate 里对多档 window 各跑一遍

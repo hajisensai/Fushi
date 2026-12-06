@@ -74,10 +74,16 @@ class StorageUsageSnapshot {
   Map<String, StorageChild> knownChildrenOf(String root) =>
       _roots[root]?.children ?? const <String, StorageChild>{};
 
-  void putChildren(String root, List<StorageChild> children) {
+  /// 记下 [root] 走盘量出来的子项。[complete] 为 false = 表里缺了这个根的某些子项（字节
+  /// 不由快照存的账本条目），下次扫描重新列这个根、只量缺的。
+  void putChildren(
+    String root,
+    List<StorageChild> children, {
+    bool complete = true,
+  }) {
     _roots[root] = StorageRootListing(<String, StorageChild>{
       for (final StorageChild child in children) child.path: child,
-    }, complete: true);
+    }, complete: complete);
   }
 
   /// [path] 的整树字节数：单独量过的，或者它正好是某个已列根的直接子项。

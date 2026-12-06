@@ -4,7 +4,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeConfirmation, VideoSourceScrapeTaskController;
 import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
-import 'package:fushi_cli/subtitle_track_ref.dart'
+import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleTrackOff, SubtitleTrackRef;
 import 'package:path/path.dart' as p;
 
@@ -462,7 +462,10 @@ List<OpDescription> _describeDiscoveryOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '$_video/discovery/acquire',
     summary:
         'Queue a resource for download into a managed video source. Returns the '
-        'download job id (track with the downloads ops). Undo cancels the job.',
+        'download job id (track with the downloads ops). Errors use the same '
+        'codes as the downloads ops: 409 action_required when the download '
+        'backend needs setup, 409 conflict when it is already queued. Undo '
+        'cancels the job.',
     risk: OpRisk.write,
     longRunning: true,
     taskStatus: (String id) => opDownloadJobTaskStatus(kit, id),

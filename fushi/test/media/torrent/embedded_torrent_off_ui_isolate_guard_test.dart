@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // BUG-3577 守卫：生产代码只能经工作 isolate 的客户端使用内置 libtorrent。
 //
 // libtorrent 的 session 查询（`get_torrents` / `status` / 逐种子 `find_torrent`）
@@ -23,6 +25,9 @@ const Set<String> _allowedHostStatics = <String>{
   'probeAvailable',
   'probeCapabilities',
   'lastProbeFailure',
+  // 编译期常量（维护时钟周期的单一来源），读它不碰 DLL / session；服务端的下载宿主拿它
+  // 当默认值，交给工作 isolate 打拍。
+  'maintenanceInterval',
 };
 
 final RegExp _forbiddenTypes = RegExp(
@@ -44,10 +49,10 @@ void main() {
     for (final String root in roots) {
       expect(_dartFiles(root), isNotEmpty, reason: root);
     }
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
+    final String downloadCenter = File(
+      'lib/src/models/download_center_host.dart',
     ).readAsStringSync();
-    expect(appModel.contains('EmbeddedTorrentHostClient'), isTrue);
+    expect(downloadCenter.contains('EmbeddedTorrentHostClient'), isTrue);
   });
 
   test('生产代码不直接持有内置引擎的宿主 / session / 同步后端', () {

@@ -77,7 +77,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: kMangaPackageMarker,
-        extractDir: dir.path,
+        extractDir: rootRegistry.toStored(dir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -173,7 +173,7 @@ void main() {
         bookKey: 'novel',
         title: 'novel',
         epubPath: 'original.epub',
-        extractDir: dir.path,
+        extractDir: rootRegistry.toStored(dir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -267,7 +267,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: kMangaPackageMarker,
-        extractDir: dir.path,
+        extractDir: rootRegistry.toStored(dir.path),
         chapterCount: chapterKeys.length,
         chaptersJson: jsonEncode(<Map<String, Object?>>[
           for (int i = 0; i < chapterKeys.length; i++)
@@ -1032,7 +1032,7 @@ class _FakeOnlineReader implements OnlineMangaHostReader {
 }
 
 /// 数全表读书库的次数（逐页请求不该走全表）。
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase() : super.forTesting(NativeDatabase.memory());
 
   int allBookReads = 0;

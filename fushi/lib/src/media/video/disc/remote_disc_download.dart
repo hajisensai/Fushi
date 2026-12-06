@@ -57,18 +57,21 @@ registerDownloadedRemoteDisc({
                 // 与本机原盘导入同一口径（`admitSplitPlaylist`）：盘内 PGS 由盘自己管。
                 embeddedSubtitleTrack: const Value<int?>(0),
                 importedAt: Value(info?.importedAt ?? importedAt),
-                completedAt: Value<DateTime?>(
-                  info?.completedAt == null
-                      ? null
-                      : DateTime.fromMillisecondsSinceEpoch(info!.completedAt!),
-                ),
               ),
             ),
           ),
         ),
       ],
     )).single.admittedOrThrow;
-    if (info != null) await adoption.adoptVideo(info);
+    if (info != null) {
+      // 看完标记在视频进度单一仓里（不在行上）：沿用 host 的完成时间与标记时间。
+      await repo.progress.adoptRemoteCompleted(
+        title.id,
+        completedAt: info.completedAt,
+        markedAt: info.completedMarkedAtMs,
+      );
+      await adoption.adoptVideo(info);
+    }
     registered.add(title.id);
   }
   return (registered: registered, missing: missing);

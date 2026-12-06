@@ -15,15 +15,15 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   bool get mounted => _state.mounted;
 
   @override
-  String? get bookTitle => _state.mounted ? _state._book?.title : null;
+  String? get bookTitle => _state.mounted ? _state._session.book?.title : null;
 
   @override
-  bool get audiobookView => _state._lyricsMode && _state._hasActiveAudiobook;
+  bool get audiobookView => _state._lyrics.mode && _state._hasActiveAudiobook;
 
   @override
   Map<String, Object?> readerState() {
     final _ReaderFushiPageState s = _state;
-    final EpubBook book = s._book!;
+    final EpubBook book = s._session.book!;
     final ReaderSessionSnapshot? snap = s._sessionRemote.snapshot();
     final List<TtuTocEntry> toc = s._buildTtuToc();
     // 章号 / 目录当前项与章名同源（[_readingChapter]：歌词模式 = 当前句所在章，
@@ -33,7 +33,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
       s._readingChapter,
       s._readingTocCharOffset,
     );
-    final AudiobookPlayerController? audio = s._audiobookController;
+    final AudiobookPlayerController? audio = s._audiobook.controller;
     return <String, Object?>{
       ReaderCompanionKeys.chapterTitle: s._currentChapterLabel(),
       ReaderCompanionKeys.chapterIndex: s._readingChapter,
@@ -55,7 +55,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   @override
   Map<String, Object?> audiobookState() {
     final _ReaderFushiPageState s = _state;
-    final AudiobookPlayerController? audio = s._audiobookController;
+    final AudiobookPlayerController? audio = s._audiobook.controller;
     final List<AudioCue> cues =
         audio?.chapterCuesSnapshot ?? const <AudioCue>[];
     final int current = audio?.currentCueIdx ?? -1;
@@ -66,11 +66,12 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
     return <String, Object?>{
       AudiobookCompanionKeys.chapterTitle: s._currentChapterLabel(),
       AudiobookCompanionKeys.chapterIndex: s._readingChapter,
-      AudiobookCompanionKeys.chapterCount: s._book?.chapters.length ?? 0,
+      AudiobookCompanionKeys.chapterCount:
+          s._session.book?.chapters.length ?? 0,
       AudiobookCompanionKeys.playing: audio?.isPlaying ?? false,
       AudiobookCompanionKeys.speed: audio?.speed ?? 1.0,
-      AudiobookCompanionKeys.positionMs:
-          audio?.globalPosition.inMilliseconds ?? 0,
+      // 汇点：伴屏快照（wire）。
+      AudiobookCompanionKeys.positionMs: audio?.globalPosition.sinkMs ?? 0,
       AudiobookCompanionKeys.durationMs:
           audio?.totalDuration.inMilliseconds ?? 0,
       AudiobookCompanionKeys.current: current,
@@ -86,7 +87,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
 
   @override
   Future<ReaderCompanionBookInfo> loadBookInfo() async {
-    final EpubBook? book = _state._book;
+    final EpubBook? book = _state._session.book;
     final String? author = book?.author?.trim();
     final String? series = book?.series?.name.trim();
     return ReaderCompanionBookInfo(
@@ -95,12 +96,12 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
       seriesIndex: series == null || series.isEmpty
           ? null
           : book?.series?.index,
-      cover: _state._bookCoverFilePath,
+      cover: _state._session.coverFilePath,
     );
   }
 
   @override
-  bool get bookmarksEnabled => _state._bookUid != null;
+  bool get bookmarksEnabled => _state._session.uid != null;
 
   @override
   Future<List<ReaderCompanionBookmark>> loadBookmarks() async {
@@ -140,7 +141,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
     Map<String, Object?> args,
   ) async {
     final _ReaderFushiPageState s = _state;
-    if (s._book == null) return;
+    if (s._session.book == null) return;
     switch (action) {
       case ReaderCompanionActions.turnPage:
         await s._sessionRemote.turnPage(
@@ -162,9 +163,9 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
           );
         }
       case ReaderCompanionActions.playPause:
-        await s._audiobookController?.togglePlayPause();
+        await s._audiobook.controller?.togglePlayPause();
       case ReaderCompanionActions.addBookmark:
-        if (s._bookUid == null) return;
+        if (s._session.uid == null) return;
         final Bookmark? added = await s._addBookmarkAtCurrentPosition();
         if (added != null) {
           FushiToast.show(msg: t.second_screen_reader_bookmark_added);
@@ -188,7 +189,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
     Map<String, Object?> args,
   ) async {
     final _ReaderFushiPageState s = _state;
-    final AudiobookPlayerController? audio = s._audiobookController;
+    final AudiobookPlayerController? audio = s._audiobook.controller;
     if (audio == null) return;
     await runAudiobookCompanionCommand(
       audio,
@@ -210,11 +211,22 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   @override
   void lookupOpened() {
     if (_state.mounted) {
-      _state._pauseForLookup(PlaybackHoldReason.companionLookup);
+      _state._audiobook.pauseForLookup(
+        PlaybackHoldReason.companionLookup,
+        pause: ReaderFushiSource.instance.pauseOnLookup,
+      );
     }
   }
 
+  /// The companion's lookup for this page closed ([resume]: the user closed
+  /// it) or went away with it ([resume] false). An in-page popup still open
+  /// keeps the pause: its close resumes.
   @override
-  void lookupClosed({required bool resume}) =>
-      _state._companionLookupClosed(resume: resume);
+  void lookupClosed({required bool resume}) {
+    if (!_state.mounted) return;
+    _state._audiobook.releaseLookupPause(
+      PlaybackHoldReason.companionLookup,
+      resume: resume,
+    );
+  }
 }

@@ -19,6 +19,15 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 ///  - 有键且指纹一致 ⇒ 只回指纹。
 class _StubLookup implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -153,9 +162,11 @@ void main() {
     test(
       'app 侧把 CSS 尾段供给器接到扩展 server 上（app_model → manager → server → handler）',
       () {
-        final String appModel = File(
-          'lib/src/models/app_model.dart',
-        ).readAsStringSync();
+        final String appModel =
+            (File('lib/src/models/app_model.dart').readAsStringSync() +
+            File(
+              'lib/src/models/browser_extension_host.dart',
+            ).readAsStringSync());
         expect(
           appModel,
           contains('popupDictionaryCssProvider:'),

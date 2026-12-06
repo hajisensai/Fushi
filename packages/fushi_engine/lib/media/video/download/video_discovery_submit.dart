@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
@@ -115,7 +116,9 @@ Future<void> createLocalVideoDownloadSubscription({
       fingerprint: target.fingerprint,
       category: Value<String?>(target.category),
       targetSourceId: Value<int?>(selection.download.source.id),
-      organizationPolicy: const Value<String>('library'),
+      organizationPolicy: Value<String>(
+        const LibraryVideoOrganization().stored,
+      ),
       subtitlePolicy: Value<String>(selection.download.subtitlePolicy.name),
       enabled: const Value<bool>(true),
       nextCheckAt: Value<int?>(now),

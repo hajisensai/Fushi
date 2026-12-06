@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // 守卫：生产代码不再在调用方 isolate 上同步开包定性（BUG-4909 遗留，#3722 c39）。
 //
 // `MangaArchiveImporter.looksLikeImageArchive` 对 `.epub` 要整本解析 spine 才分得清

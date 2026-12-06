@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'package:fushi/src/sync/sync_repository.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -134,7 +134,6 @@ void main() {
         );
     final SettingsContext c = SettingsContext(
       context: tester.element(find.byType(WebBrowserSettingsPage)),
-      appModel: appModel,
       ref: tester.element(find.byType(WebBrowserSettingsPage)) as WidgetRef,
       readerSource: ReaderFushiSource.instance,
       refresh: () {},
@@ -162,7 +161,6 @@ void main() {
         .singleWhere((SettingsSwitchItem i) => i.id == id);
     final SettingsContext c = SettingsContext(
       context: tester.element(find.byType(WebBrowserSettingsPage)),
-      appModel: appModel,
       ref: tester.element(find.byType(WebBrowserSettingsPage)) as WidgetRef,
       readerSource: ReaderFushiSource.instance,
       refresh: () {},

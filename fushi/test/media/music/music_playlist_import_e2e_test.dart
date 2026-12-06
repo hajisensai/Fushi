@@ -28,8 +28,9 @@ void main() {
   late Directory root;
   late String music;
   late String lists;
+  late int sourceId;
 
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     root = Directory.systemTemp.createTempSync('fushi_pl_e2e_');
     music = p.join(root.path, 'Music');
@@ -77,6 +78,15 @@ void main() {
     );
     // 4) 一条都对不上：不建歌单。
     File(p.join(lists, 'empty.m3u8')).writeAsStringSync('/nowhere/x.mp3\n');
+
+    sourceId = await db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        label: 'Music',
+        mediaKind: 'music',
+        rootPath: music,
+        createdAt: 1,
+      ),
+    );
   });
 
   tearDown(() async {
@@ -88,7 +98,7 @@ void main() {
     db,
     discRegistrar: (String root, {bool recursive = true}) async =>
         <String, String>{},
-  ).scanSource(sourceId: 1, rootPath: music);
+  ).scanSource(sourceId: sourceId, rootPath: music);
 
   Future<Map<String, List<String>>> playlistTitles() async {
     final Map<String, MusicTrackRow> byUid = <String, MusicTrackRow>{
@@ -99,7 +109,7 @@ void main() {
         pl.name: <String>[
           for (final MusicPlaylistEntryRow e
               in await db.listMusicPlaylistEntries(pl.playlistUid))
-            p.basename(byUid[e.trackUid]!.path) +
+            p.basename(rootRegistry.resolve(byUid[e.trackUid]!.path)) +
                 (byUid[e.trackUid]!.cueStartMs == null
                     ? ''
                     : '@${byUid[e.trackUid]!.cueStartMs}'),

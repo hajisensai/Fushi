@@ -141,8 +141,11 @@ class TtsCtlDeps {
           defaultVoice: voice,
           cancel: TtsRenderCancelToken(),
         ),
-    stopPlayback: (List<String> bookKeys) =>
-        context.appModel.audiobookSession.stopIfPlayingAny(bookKeys),
+    stopPlayback: (List<String> bookKeys) => context
+        .appModel
+        .audiobookHost
+        .audiobookSession
+        .stopIfPlayingAny(bookKeys),
     localAudioBackend: mangaLocalAudioBackend,
     appLabel: () => 'fushi ${context.appModel.packageInfo.version}',
   );

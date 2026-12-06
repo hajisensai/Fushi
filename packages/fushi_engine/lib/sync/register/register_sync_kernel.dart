@@ -22,7 +22,6 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:meta/meta.dart';
 
 /// 一次带前置条件的远端写入的结局（BUG-4431）。
@@ -499,8 +498,9 @@ base class RegisterSyncKernel<K, V, B> {
   /// 两端位置一致、只是时间戳（或同一位置上的精确锚）不同：把较新的一份对齐到另一端，
   /// 记基线。返回本端是否被改写。
   ///
-  /// 比较用远端的可信戳（[registerWithTrustedStamp]）：远端的超限毒戳按 0，本端胜出、
-  /// 把本端戳推给远端，本端不会被对齐成毒戳。同戳时本端胜；同戳而本端带着远端没有的
+  /// 比较按两端的可信戳（[compareRegisterLww]）：任一端的超限毒戳都按 0。远端的毒戳输给
+  /// 本端真实的戳、把本端戳推给远端；本端的毒戳输给远端真实的戳，本端被对齐到远端——
+  /// 落到本端的是远端的可信戳（[registerWithTrustedStamp]），本端不会被对齐成毒戳。同戳时本端胜；同戳而本端带着远端没有的
   /// 精确锚，也推给远端。远端判定后被改写（superseded）则这次判定作废，不记基线；
   /// 远端拒收（rejected）不影响「两端位置一致」这一事实，基线照记。[expected] 同
   /// [pushLocal]。
@@ -516,13 +516,14 @@ base class RegisterSyncKernel<K, V, B> {
       return false;
     }
     await bind();
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final V trustedRemote = registerWithTrustedStamp(
       semantics,
       remote,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
+      nowMs: nowMs,
     );
     final bool remoteWins =
-        compareRegisterLww(semantics, trustedRemote, local) > 0;
+        compareRegisterLww(semantics, trustedRemote, local, nowMs: nowMs) > 0;
     final V winner = remoteWins ? trustedRemote : local;
     if (!remoteWins &&
         (semantics.stampOf(local) > semantics.stampOf(trustedRemote) ||

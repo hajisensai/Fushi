@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -25,8 +26,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// 视频首页（[VideoLibrarySection.home]）三条横滚行的互联覆盖面。
 ///
@@ -34,6 +38,8 @@ import '../helpers/shell_layout.dart';
 /// 合集在同一屏上一半互联一半不互联，host 上新入库的一批在子设备首页完全看不见。
 /// 这两条断言就是那两个缺口的行为门。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -132,11 +138,15 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/local-ep1'),
         title: const Value('Local Ep1'),
-        videoPath: const Value('/abs/ep1.mp4'),
-        lastPositionMs: const Value(60000),
-        completedAt: Value(DateTime.now()),
-        lastPlayedAt: Value(DateTime.now().millisecondsSinceEpoch),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      'video/local-ep1',
+      positionMs: 60000,
+      playedAt: DateTime.now().millisecondsSinceEpoch,
+      completedAt: DateTime.now(),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/local-ep1');
 
@@ -294,7 +304,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/local-new'),
         title: const Value('Local New'),
-        videoPath: const Value('/abs/local-new.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-new.mp4')),
         importedAt: Value(nowMs - 1000),
       ),
     );
@@ -331,7 +341,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/local-new'),
         title: const Value('Local New'),
-        videoPath: const Value('/abs/local-new.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-new.mp4')),
         importedAt: Value(nowMs - 1000),
       ),
     );
@@ -361,7 +371,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/local-new'),
         title: const Value('Local New'),
-        videoPath: const Value('/abs/local-new.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-new.mp4')),
         importedAt: Value(nowMs - 1000),
       ),
     );

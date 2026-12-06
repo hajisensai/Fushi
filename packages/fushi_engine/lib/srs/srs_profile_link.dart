@@ -43,7 +43,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, scratchSessionDirectory;
+    show FushiDatabase, InvariantError, parseContract, scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
@@ -92,12 +92,15 @@ const int kSrsLocationJsonMaxBytes = 64 * 1024;
 /// 让协议 3 的旧版本读到「要升级」就停下；它不是任何设备，[srsListRemoteProfiles] 不把它算成写入者——否则每个新代集合都像
 /// 「已经有别的设备」，关联永远判成保持。派生规则只在内核（`ids` 的 `tombstone_device` → `gen4/location.rs`
 /// `tombstone_device`，与立围栏写的是同一个函数），Dart 不自己拿命名空间算（`srs_kernel_ids_guard_test`）；一批一次 FFI。
-List<String> srsTombstoneDevices(List<String> dirs) => <String>[
-  for (final Object? d in SrsKernelIds.askFor(null, <List<Object?>>[
+List<String> srsTombstoneDevices(List<String> dirs) => parseContract(
+  'tombstone_device',
+  SrsKernelIds.askFor(null, <List<Object?>>[
     for (final String dir in dirs) <Object?>['tombstone_device', dir],
-  ]))
-    d! as String,
-];
+  ]),
+  (Object? reply) => <String>[
+    for (final Object? d in reply! as List<Object?>) d! as String,
+  ],
+);
 
 /// 内核 `collection_info` 回包的 `joins`（`{op, from, dir, salts, trusted}` 的列表）里受信作者写的那些 `Join`：
 /// 被并入的集合标识 `from` 与它的位置目录名 `dir`（没有为 null）。内核 `AlreadyJoined`（`identity.rs` `ix.joined`）也只认
@@ -107,11 +110,15 @@ List<({String from, String? dir})> srsTrustedJoins(Object? joins) =>
     <({String from, String? dir})>[
       if (joins is List)
         for (final Object? j in joins)
-          if (j is Map && j['trusted'] == true && j['from'] is String)
-            (
-              from: j['from']! as String,
-              dir: j['dir'] is String ? j['dir']! as String : null,
-            ),
+          if (j is Map && j['trusted'] == true)
+            if (j['from'] case final String from)
+              (
+                from: from,
+                dir: switch (j['dir']) {
+                  final String dir => dir,
+                  _ => null,
+                },
+              ),
     ];
 
 /// 一个并入提示：别的设备的集合 [collection]（位置目录名 [dir]）已经把这个集合并了进去。
@@ -1007,7 +1014,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
           resumed,
           await srsListRemoteProfiles(backend),
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         onError?.call('SrsProfileLinker.cleanup', e, stack);
       }
       await _settle(resumed, directoryKey);
@@ -1156,14 +1163,24 @@ class SrsDbProfileLinker implements SrsProfileLinker {
     final List<({String from, String? dir})> joins = srsTrustedJoins(
       info['joins'],
     );
-    return (
-      collection: info['collection']! as String,
-      dir: info['dir']! as String,
-      joined: <String>{for (final j in joins) j.from},
-      joins: joins,
-      otherCollections: includeOtherCollections
-          ? (info['otherCollections']! as List<Object?>).cast<String>().toSet()
-          : const <String>{},
+    // 内核回包是契约数据：取值对不上是两侧代码不一致（编程错误），经 parseContract 定型成
+    // InvariantError，不当成运行期失败被上面的 `on Exception` 边界收进「下一轮再补」。
+    return parseContract(
+      'collection_info',
+      info,
+      (reply) => (
+        collection: reply['collection']! as String,
+        dir: reply['dir']! as String,
+        joined: <String>{for (final j in joins) j.from},
+        joins: joins,
+        otherCollections: includeOtherCollections
+            ? <String>{
+                for (final Object? c
+                    in reply['otherCollections']! as List<Object?>)
+                  c! as String,
+              }
+            : const <String>{},
+      ),
     );
   }
 
@@ -1288,7 +1305,7 @@ class SrsDbProfileLinker implements SrsProfileLinker {
         case 'same' || 'alreadyJoined' || 'saltsAdded':
           break;
         default:
-          throw StateError('collection_adopt: unexpected outcome $outcome');
+          throw InvariantError('collection_adopt: unexpected outcome $outcome');
       }
       if (outcome == 'joined') {
         // 两个方向都在被并入 / 离开的那个目录里放提示（[_ensureJoinHints]，按刚写下的 `Join` 派生）。目录在上面可能刚
@@ -1299,9 +1316,8 @@ class SrsDbProfileLinker implements SrsProfileLinker {
           where: 'adopt',
         );
       }
-    } on StateError {
-      rethrow;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 内核的 StateError（上面「意外结果」）与原生库加载失败都是 Error，不在这里接，照常抛出。
       // 认领已在内核提交；位置上的收拾下一轮补：旧目录照样按「本机的旧化身」不算别人的数据，提示由每轮发布
       // （[publish] → [_ensureJoinHints]）按日志补写。
       onError?.call('SrsProfileLinker.adoptCleanup', e, stack);

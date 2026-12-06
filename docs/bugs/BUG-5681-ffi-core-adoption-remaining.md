@@ -1,7 +1,7 @@
 ## BUG-5681 · ffi-core-adoption-remaining
 - **报告**：2026-12-01（架构审计 rust-ffi-core-crate / ffi-marshalling-boilerplate，arch/ffi-core 遗留）
 - **真实性**：✅ 真问题。arch/ffi-core 建了共用层（Rust `native/fushi_ffi_core`，Dart `package:fushi_ffi_view/native_call.dart` 的 `FfiStatus` / `NativeError` / `NativeCalls`），fushi_compute / fushi_corpus / fushi_music 已接上 `ffi_exports!`（三库的 spec 声明 `exportsPrefix`，加载期查齐三个公共导出；三库绑定的返回码成败一律经 `NativeCalls.check` / `failure` / `handle` 判断，失败都带 `<p>_last_error` 的原因，守卫逐行查、无豁免清单），fushi_rwkv 的返回码已并进同一套（`crate_status!`）；仍各写一份或没接上的地方：
-  - `native/fushi_web_core/src/ffi_util.rs`（自己的 `LAST_ERROR` / `fwc_bytes_free` / `fwc_string_free` / `catch_unwind` 包装）、`native/fushi_p2p/src/lib.rs:654`（`fp2p_last_error` 与信封）、`native/fushi_rwkv/src/lib.rs`（`LAST_ERROR` 纯文本、`guarded`）、`native/fushi_fsrs/src/store/ffi.rs:31-48`（`STORE_*` 返回码不在号段里，见 BUG-5680）；
+  - `native/fushi_web_core/src/ffi_util.rs`（自己的 `LAST_ERROR` / `fwc_bytes_free` / `fwc_string_free` / `catch_unwind` 包装）、`native/fushi_p2p/src/lib.rs:654`（`fp2p_last_error` 与信封）、`native/fushi_rwkv/src/lib.rs`（`LAST_ERROR` 纯文本、`guarded`；返回句柄的 `frwkv_runtime_new`、`frwkv_sched_new`、`frwkv_sched_step` 失败只回空指针——`frwkv_runtime_new` 里 `guarded` 算出的码直接丢掉——Dart 端 `packages/fushi_rwkv/lib/src/rwkv_native.dart`（runtime_new → `FfiStatus.rwkvData`）与 `rwkv_sched.dart`（sched_new → `badInput`、sched_step → `panic`）只能按最可能的原因填码，接上 `guard_ptr` 与带 `status` 的 last error 后改读信封里的码）、`native/fushi_fsrs/src/store/ffi.rs:31-48`（`STORE_*` 返回码不在号段里，见 BUG-5680）；
   - fushi_compute 内部仍是 `Result<_, i32>` 的模块（`image.rs`、`image/avif*.rs`、`image/composite.rs`、`ocrline.rs`
     等的 `map_err(|_| status::BAD_INPUT)`）失败时只有由码派生的 kind（`bad_input`），丢了解码器给的具体原因。
     已带原因的：archive（zip / 7z 的错误原文、分卷、口令、路径非 UTF-8 都带上底层错误文本）、hash / 云同步文件

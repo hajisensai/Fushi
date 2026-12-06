@@ -79,7 +79,7 @@ mixin _FushiDbMusic on _$FushiDatabase {
     }
     final Map<int, Set<String>> touchedDirs = <int, Set<String>>{};
     for (final MusicTracksCompanion raw in batch.tracks) {
-      final String pathKey = musicTrackPathKey(raw.path.value);
+      final String pathKey = musicTrackStoredPathKey(raw.path.value);
       // 落库值是按标签算的原始归属：生效专辑与原始归属同值落下，归组在本事务末尾按
       // 受影响目录重算。
       final MusicTracksCompanion track = raw.copyWith(
@@ -149,7 +149,9 @@ mixin _FushiDbMusic on _$FushiDatabase {
                 uid: r.read(musicTracks.trackUid)!,
                 pathKey:
                     r.read(musicTracks.pathKey) ??
-                    musicTrackPathKey(r.read(musicTracks.path)!),
+                    musicTrackStoredPathKey(
+                      r.readWithConverter(musicTracks.path)!,
+                    ),
               ),
             )
             .get();
@@ -266,7 +268,9 @@ mixin _FushiDbMusic on _$FushiDatabase {
       for (final TypedResult r in await q.get())
         if (musicTrackDirPrefix(
               r.read(musicTracks.pathKey) ??
-                  musicTrackPathKey(r.read(musicTracks.path)!),
+                  musicTrackStoredPathKey(
+                    r.readWithConverter(musicTracks.path)!,
+                  ),
             )
             case final String dir)
           (
@@ -342,12 +346,14 @@ mixin _FushiDbMusic on _$FushiDatabase {
             .get();
     return <({String path, int mtimeAt, int size, String trackUid})>[
       for (final MusicTrackRow r in rows)
-        (
-          path: r.path,
-          mtimeAt: r.fileMtimeAt,
-          size: r.fileSize,
-          trackUid: r.trackUid,
-        ),
+        // 解析不了（来源已删、宿主没有这个根）= 文件不在，不进比对清单。
+        if (rootRegistry.tryResolve(r.path) case final String path)
+          (
+            path: path,
+            mtimeAt: r.fileMtimeAt,
+            size: r.fileSize,
+            trackUid: r.trackUid,
+          ),
     ];
   }
 
@@ -875,7 +881,9 @@ mixin _FushiDbMusic on _$FushiDatabase {
     MusicPlayEventsCompanion.insert(
       trackUid: trackUid,
       startedAt: startedAt,
-      path: Value<String?>(scrubMusicPersistedUrl(snapshot?.path)),
+      path: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(scrubMusicPersistedUrl(snapshot?.path)),
+      ),
       cueStartMs: Value<int?>(snapshot?.cueStartMs),
       cueEndMs: Value<int?>(snapshot?.cueEndMs),
       title: Value<String?>(snapshot?.title),
@@ -883,18 +891,24 @@ mixin _FushiDbMusic on _$FushiDatabase {
       album: Value<String?>(snapshot?.album),
       albumUid: Value<String?>(snapshot?.albumUid),
       durationMs: Value<int?>(snapshot?.durationMs),
-      coverPath: Value<String?>(scrubMusicPersistedUrl(snapshot?.coverPath)),
+      coverPath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(
+          scrubMusicPersistedUrl(snapshot?.coverPath),
+        ),
+      ),
       sourceKind: Value<String?>(snapshot?.sourceKind),
       sourceId: Value<String?>(
         snapshot?.sourceKind == null ? null : snapshot?.sourceId,
       ),
       sourceTitle: Value<String?>(snapshot?.sourceTitle),
-      sourceCover: Value<String?>(
-        scrubMusicPersistedUrl(
-          snapshot?.sourceCover,
-          serverId: musicServerIdOfPlaySource(
-            snapshot?.sourceKind,
-            snapshot?.sourceId,
+      sourceCover: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(
+          scrubMusicPersistedUrl(
+            snapshot?.sourceCover,
+            serverId: musicServerIdOfPlaySource(
+              snapshot?.sourceKind,
+              snapshot?.sourceId,
+            ),
           ),
         ),
       ),
@@ -1157,7 +1171,10 @@ mixin _FushiDbMusic on _$FushiDatabase {
           kind: r.read<String>('source_kind'),
           id: r.read<String>('source_id'),
           title: r.readNullable<String>('source_title'),
-          cover: r.readNullable<String>('source_cover'),
+          // 裸 SQL 读出的是库内形态：经本列的转换器还原成 [StoredPath]（与表行读出同一口径）。
+          cover: $MusicPlayEventsTable.$convertersourceCovern.fromSql(
+            r.readNullable<String>('source_cover'),
+          ),
           lastPlayedAt: r.read<int>('last_at'),
         ),
     ];
@@ -1586,48 +1603,54 @@ mixin _FushiDbMusic on _$FushiDatabase {
   ///   专辑按落点文件名推（`<曲序> <标题> [哈希].<扩展名>`、专辑目录 `<专辑名> [哈希]`），
   ///   之后在服务器页上再入库 / 播放时刷新成服务器的元数据。覆盖恢复会先从恢复前的本机库把
   ///   这些行原样搬回来（[copyMusicRemoteTracksOfDownloadsFrom]），这里只是兜底。
-  Future<int> reconcileMusicServerDownloadsIntoLibrary({
-    required int at,
-  }) => transaction(() async {
-    final List<MusicServerDownloadRow> downloads = await select(
-      musicServerDownloads,
-    ).get();
-    if (downloads.isEmpty) return 0;
-    final Map<String, MusicRemoteTrackRow> remote = await listMusicRemoteTracks(
-      <String>[for (final MusicServerDownloadRow d in downloads) d.trackUid],
-    );
-    int n = 0;
-    for (final MusicServerDownloadRow d in downloads) {
-      final MusicRemoteTrackRow? r = remote[d.trackUid];
-      if (r != null && r.libraryAddedAt != null) continue;
-      if (r == null) {
-        await into(musicRemoteTracks).insert(
-          MusicRemoteTracksCompanion.insert(
-            trackUid: d.trackUid,
-            kind: 'server',
-            sourceKey: d.sourceKey,
-            itemId: d.itemId,
-            title: musicServerDownloadTitleFromPath(d.filePath),
-            album: Value<String?>(musicServerDownloadAlbumFromPath(d.filePath)),
-            libraryAddedAt: Value<int?>(d.downloadedAt),
-            createdAt: at,
-            updatedAt: at,
-          ),
-        );
-      } else {
-        await (update(musicRemoteTracks)..where(
-              ($MusicRemoteTracksTable t) => t.trackUid.equals(d.trackUid),
-            ))
-            .write(
-              MusicRemoteTracksCompanion(
+  Future<int> reconcileMusicServerDownloadsIntoLibrary({required int at}) =>
+      transaction(() async {
+        final List<MusicServerDownloadRow> downloads = await select(
+          musicServerDownloads,
+        ).get();
+        if (downloads.isEmpty) return 0;
+        final Map<String, MusicRemoteTrackRow> remote =
+            await listMusicRemoteTracks(<String>[
+              for (final MusicServerDownloadRow d in downloads) d.trackUid,
+            ]);
+        int n = 0;
+        for (final MusicServerDownloadRow d in downloads) {
+          final MusicRemoteTrackRow? r = remote[d.trackUid];
+          if (r != null && r.libraryAddedAt != null) continue;
+          if (r == null) {
+            await into(musicRemoteTracks).insert(
+              MusicRemoteTracksCompanion.insert(
+                trackUid: d.trackUid,
+                kind: 'server',
+                sourceKey: d.sourceKey,
+                itemId: d.itemId,
+                title: musicServerDownloadTitleFromPath(
+                  storedPathNamingText(d.filePath),
+                ),
+                album: Value<String?>(
+                  musicServerDownloadAlbumFromPath(
+                    storedPathNamingText(d.filePath),
+                  ),
+                ),
                 libraryAddedAt: Value<int?>(d.downloadedAt),
+                createdAt: at,
+                updatedAt: at,
               ),
             );
-      }
-      n++;
-    }
-    return n;
-  });
+          } else {
+            await (update(musicRemoteTracks)..where(
+                  ($MusicRemoteTracksTable t) => t.trackUid.equals(d.trackUid),
+                ))
+                .write(
+                  MusicRemoteTracksCompanion(
+                    libraryAddedAt: Value<int?>(d.downloadedAt),
+                  ),
+                );
+          }
+          n++;
+        }
+        return n;
+      });
 
   /// 覆盖恢复：恢复进来的库里缺了离线副本对应的 `music_remote_tracks` 行时，从 ATTACH 成
   /// [schema] 的恢复前本机库原样搬回来（元数据 / 封面引用 / 艺人引用都在），已有的行不动。
@@ -2064,7 +2087,9 @@ class MusicRecentSource {
   final String kind;
   final String id;
   final String? title;
-  final String? cover;
+
+  /// 来源封面（本机路径或 URL，库内形态见 `MusicPlayEvents.sourceCover`）。
+  final StoredPath? cover;
   final int lastPlayedAt;
 }
 
@@ -2088,4 +2113,31 @@ String? musicServerDownloadAlbumFromPath(String filePath) {
       .replaceFirst(_musicServerDownloadHashSuffix, '')
       .trim();
   return name.isEmpty || name == dir ? null : name;
+}
+
+/// 一条曲目逻辑路径的比较键（`music_tracks.path_key`）：**按逻辑路径算、与根表无关**
+/// （BUG-5806）。根下的路径（`fushi-root://` / `fushi-src://`）取「根 + rel」，rel 在
+/// Windows 宿主上转小写（文件系统大小写不敏感，同 [musicTrackPathKey]）；外部路径照旧按
+/// [musicTrackPathKey] 规范化；URI 原样。
+///
+/// 不按解析后的本机路径算：`path` 存的是随根表解析的逻辑路径，数据根迁移、iOS 换容器 UUID、
+/// 来源换挂载点之后同一行解析出的本机路径会变，按本机路径落库的键就过期了，重扫认不回旧行、
+/// 发新 `track_uid`（歌单 / 歌词 / 播放记录 / 绑定的 MV 全部脱钩）。逻辑路径在这些变化里
+/// 不变，键也就不变。同一个文件只要在库里是同一种逻辑形态就是同一个键：来源登记 / 删除时
+/// 库里的值跟着改判根（`adoptStoredPathsIntoSource` / `rehomeStoredPathsOfSource`），
+/// 同一事务里按新值重算键。[context] 只给测试锁定两种平台的口径用。
+String musicTrackStoredPathKey(StoredPath path, {p.Context? context}) {
+  final bool foldCase = (context ?? p.context).style == p.Style.windows;
+  String fold(String rel) => foldCase ? rel.toLowerCase() : rel;
+  return switch (path) {
+    RootedPath(:final StorageRootId root, :final String rel) =>
+      '${StoredPath.rootPrefix}${root.name}/${fold(rel)}',
+    SourcePath(:final int sourceId, :final String rel) =>
+      '${StoredPath.sourcePrefix}$sourceId/${fold(rel)}',
+    ExternalPath(:final String absolute) => musicTrackPathKey(
+      absolute,
+      context: context,
+    ),
+    UriPath(:final String uri) => uri,
+  };
 }

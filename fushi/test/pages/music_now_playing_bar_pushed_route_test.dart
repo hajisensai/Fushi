@@ -20,7 +20,7 @@ Future<FushiDatabase> _seed() async {
       tracks: <MusicTracksCompanion>[
         MusicTracksCompanion.insert(
           trackUid: 't1',
-          path: '/m/t1.flac',
+          path: rootRegistry.toStored('/m/t1.flac'),
           title: 'Song t1',
           albumUid: const Value<String?>('al'),
           artistCredit: const Value<String?>('Singer'),

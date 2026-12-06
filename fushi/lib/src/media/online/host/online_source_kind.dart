@@ -122,7 +122,7 @@ enum OnlineSourceKind {
         : OnlineSourceAvailability.noHost;
   }
 
-  /// 这一域的在线源宿主在本机可用（两道门都过）。读 `AppModel.mihonManager` /
+  /// 这一域的在线源宿主在本机可用（两道门都过）。读 `OnlineSourcesHost.mihonManager` /
   /// `animeMihonManager` / `lnReaderManager` 前必须先过它：没有宿主的平台上
   /// 这些 getter 直接抛。
   bool get isAvailable => availability == OnlineSourceAvailability.available;

@@ -11,10 +11,10 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -89,9 +89,9 @@ void main() {
     final VideoAdmitted created = (await intake.admitLocalFiles(
       <LocalVideoFileAdmission>[_local(oldPath)],
     )).single.admittedOrThrow;
-    await (db.update(db.videoBooks)
-          ..where(($VideoBooksTable t) => t.bookUid.equals(created.bookUid)))
-        .write(const VideoBooksCompanion(lastPositionMs: Value<int>(4200)));
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey(created.bookUid), positionMs: 4200, at: 1);
     // 指纹记成别的内容 → 判不出；删掉它，退回目录链判据。
     await db.customStatement('DELETE FROM video_content_fingerprints');
     final String newPath = p.join(
@@ -111,7 +111,7 @@ void main() {
     expect(moved.bookUid, created.bookUid);
     final List<VideoBookRow> rows = await db.allVideoBooks();
     expect(rows, hasLength(1));
-    expect(rows.single.videoPath, newPath);
+    expect(rootRegistry.resolveNullable(rows.single.videoPath), newPath);
     expect(rows.single.lastPositionMs, 4200);
   });
 
@@ -146,19 +146,26 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/ep01',
         title: 'ep01',
-        videoPath: oldPath,
-        lastPositionMs: const Value<int>(9000),
-        lastPlayedAt: const Value<int?>(200),
+        videoPath: rootRegistry.toStored(oldPath),
       ),
     );
     await db.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: 'video/ep01 (2)',
         title: 'ep01',
-        videoPath: newPath,
-        lastPositionMs: const Value<int>(10),
-        lastPlayedAt: const Value<int?>(100),
+        videoPath: rootRegistry.toStored(newPath),
       ),
+    );
+    final VideoProgressStore progress = VideoProgressStore.of(db);
+    await progress.putPosition(
+      const VideoProgressKey('video/ep01'),
+      positionMs: 9000,
+      at: 200,
+    );
+    await progress.putPosition(
+      const VideoProgressKey('video/ep01 (2)'),
+      positionMs: 10,
+      at: 100,
     );
     File(oldPath).deleteSync();
 
@@ -202,7 +209,7 @@ void main() {
     )).single.admittedOrThrow;
     expect(replaced.kind, VideoAdmissionKind.replaced);
     final VideoBookRow row = (await db.getVideoBookByBookUid('ms/1'))!;
-    expect(row.videoPath, local);
+    expect(rootRegistry.resolveNullable(row.videoPath), local);
     expect(row.title, 'Local');
     expect(await db.allVideoBooks(), hasLength(1));
   });
@@ -342,7 +349,7 @@ void main() {
       collectionName: 'S',
       entries: <PlaylistEntry>[
         PlaylistEntry(title: '', path: e1),
-        PlaylistEntry(title: 'Two', path: e2, positionMs: 500),
+        PlaylistEntry(title: 'Two', path: e2),
       ],
       reuseExistingPaths: true,
     );
@@ -350,7 +357,7 @@ void main() {
     expect(result.createdEpisodeUids, <String>['video/E02']);
     final VideoBookRow two = (await db.getVideoBookByBookUid('video/E02'))!;
     expect(two.title, 'Two');
-    expect(two.lastPositionMs, 500);
+    expect(two.lastPositionMs, 0, reason: '入库不带进度，进度只在 video_progress');
     expect(two.embeddedSubtitleTrack, 0);
 
     final ({int added, int removed}) diff = await intake.reconcileSplitPlaylist(

@@ -1117,9 +1117,10 @@ SettingsDestination buildReadingDestination() {
                 icon: FushiIcons.webAsset,
               ),
             ],
-            selected: (SettingsContext c) => c.appModel.readerToolbarStyle,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.readerToolbarStyle,
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setReaderToolbarStyle(value);
+              await c.appModel.prefsRepo.setReaderToolbarStyle(value);
               notifyReaderChromeReanchored(c);
             },
           ),
@@ -1227,15 +1228,16 @@ SettingsDestination buildReadingDestination() {
               // 空号，避免与 volume_page_turning_speed(6)/keep_screen_awake(7) 撞号。
               order: 13,
             ),
-            value: (SettingsContext c) => c.appModel.reverseReaderBottomBar,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.reverseReaderBottomBar,
             onChanged: (SettingsContext c, bool value) {
-              c.appModel.toggleReverseReaderBottomBar();
+              c.appModel.prefsRepo.toggleReverseReaderBottomBar();
               notifyReaderChromeChanged(c);
             },
           ),
           // 阅读器顶栏 / 底栏按钮拖拽编辑器（与视频页 video.player.controls_editor
           // 同一套泛型编辑器，用户 2026-09-13 要求「和视频一样支持可视化调整」）。
-          // 写 appModel.setReaderControlLayout → prefsRepo 通知 → 阅读器页重建，
+          // 写 appModel.prefsRepo.setReaderControlLayout → prefsRepo 通知 → 阅读器页重建，
           // 开着的书立即换布局。底栏「空 ↔ 非空」会翻转挤压态的底栏预留高
           // （_bottomChromeReserve），所以走重锚通道重下 chrome insets。
           SettingsCustomItem(
@@ -1480,10 +1482,10 @@ List<SettingsItem> buildStudyClockItems() {
       max: PreferencesRepository.readingIdleTimeoutMinutesMax.toDouble(),
       step: 1,
       value: (SettingsContext c) =>
-          c.appModel.readingIdleTimeoutMinutes.toDouble(),
+          c.appModel.prefsRepo.readingIdleTimeoutMinutes.toDouble(),
       format: (double value) => '${value.round()} min',
       onChanged: (SettingsContext c, double value) async {
-        await c.appModel.setReadingIdleTimeoutMinutes(value.round());
+        await c.appModel.prefsRepo.setReadingIdleTimeoutMinutes(value.round());
         c.refresh();
       },
     ),
@@ -1512,9 +1514,10 @@ List<SettingsItem> buildStudyClockItems() {
           tooltip: t.reading_stats_clock_start_on_page_turn,
         ),
       ],
-      selected: (SettingsContext c) => c.appModel.readerStudyClockStartMode,
+      selected: (SettingsContext c) =>
+          c.appModel.prefsRepo.readerStudyClockStartMode,
       onChanged: (SettingsContext c, ReaderStudyClockStartMode mode) async {
-        await c.appModel.setReaderStudyClockStartMode(mode);
+        await c.appModel.prefsRepo.setReaderStudyClockStartMode(mode);
         c.refresh();
       },
     ),
@@ -1526,8 +1529,10 @@ List<SettingsItem> buildStudyClockItems() {
 /// 阅读器顶栏 / 底栏布局恢复出厂（宽窗 + 窄窗两份），并重锚 chrome。设置页
 /// 重置按钮与控制通道共用。
 Future<void> resetReaderControlLayouts(SettingsContext c) async {
-  await c.appModel.setReaderControlLayout(ReaderControlLayout.defaults);
-  await c.appModel.setReaderCompactControlLayout(
+  await c.appModel.prefsRepo.setReaderControlLayout(
+    ReaderControlLayout.defaults,
+  );
+  await c.appModel.prefsRepo.setReaderCompactControlLayout(
     ReaderControlLayout.compactDefaults,
   );
   notifyReaderChromeReanchored(c);
@@ -1569,9 +1574,9 @@ final SettingsCliValue readerControlLayoutCli = SettingsCliValue(
 
     final ReaderControlLayout? wide = parse(decoded['wide'], 'wide');
     final ReaderControlLayout? compact = parse(decoded['compact'], 'compact');
-    if (wide != null) await c.appModel.setReaderControlLayout(wide);
+    if (wide != null) await c.appModel.prefsRepo.setReaderControlLayout(wide);
     if (compact != null) {
-      await c.appModel.setReaderCompactControlLayout(compact);
+      await c.appModel.prefsRepo.setReaderCompactControlLayout(compact);
     }
     notifyReaderChromeReanchored(c);
   },
@@ -1593,13 +1598,15 @@ Widget buildReaderControlLayoutEditor(SettingsContext context) {
             context.appModel.readerControlLayoutFor(compact: compact),
         write: (bool compact, ReaderControlLayout layout) async {
           if (compact) {
-            await context.appModel.setReaderCompactControlLayout(layout);
+            await context.appModel.prefsRepo.setReaderCompactControlLayout(
+              layout,
+            );
           } else {
-            await context.appModel.setReaderControlLayout(layout);
+            await context.appModel.prefsRepo.setReaderControlLayout(layout);
           }
           notifyReaderChromeReanchored(context);
         },
-        floating: context.appModel.readerToolbarStyle != 'docked',
+        floating: context.appModel.prefsRepo.readerToolbarStyle != 'docked',
         isTouchControls: !isDesktopPlatform,
       ),
     ],

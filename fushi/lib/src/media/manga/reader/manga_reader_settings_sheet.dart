@@ -24,7 +24,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -34,6 +33,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 enum MangaReaderPreferenceKind { choice, toggle, integer }
 
@@ -1544,23 +1544,23 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
 
   /// 底部悬浮的作用域胶囊：「当前作品 / 全局」连接式分段 + 恢复默认（tonal）。
   Widget _scopeBar(BuildContext context) {
-    final bool glass = isGlassDesign(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     // Apple：透明液态玻璃胶囊（[FushiFloatingPill] 的 Apple 形态，与阅读器
     // 悬浮工具栏同一材质 + 柔和投影）；MD3：实色浮起胶囊。
-    Widget pill(Widget child) => glass
-        ? FushiFloatingPill(
-            color: scheme.surfaceContainerHigh,
-            padding: const EdgeInsets.all(6),
-            child: child,
-          )
-        : DecoratedBox(
-            decoration: fushiFloatingPillDecoration(
-              context,
-              color: scheme.surfaceContainerHigh,
-            ),
-            child: Padding(padding: const EdgeInsets.all(6), child: child),
-          );
+    Widget pill(Widget child) => FushiSkinSwitch(
+      apple: (BuildContext context) => FushiFloatingPill(
+        color: scheme.surfaceContainerHigh,
+        padding: const EdgeInsets.all(6),
+        child: child,
+      ),
+      material: (BuildContext context) => DecoratedBox(
+        decoration: fushiFloatingPillDecoration(
+          context,
+          color: scheme.surfaceContainerHigh,
+        ),
+        child: Padding(padding: const EdgeInsets.all(6), child: child),
+      ),
+    );
     final Widget bar = pill(
       Row(
         mainAxisSize: MainAxisSize.min,
@@ -1613,8 +1613,7 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: fushiMotionDuration(context, FushiMotion.long),
-      // Apple 落位不过冲（iOS 无 Expressive 回弹）；MD3 走 spatial 弹簧形状。
-      curve: glass ? FushiMotion.enter : FushiMotion.release,
+      curve: fushiLandingCurve(context),
       builder: (BuildContext context, double v, Widget? child) =>
           Transform.translate(
             offset: Offset(0, (1 - v) * 56),

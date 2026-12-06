@@ -89,7 +89,11 @@ void main() {
         child: TranslationProvider(
           child: MaterialApp(
             theme: ThemeData.light(useMaterial3: true),
-            home: VideoRemotePage(repository: repository, peer: peer),
+            home: VideoRemotePage(
+              repository: repository,
+              peer: peer,
+              hostKey: peer.hostId ?? '',
+            ),
           ),
         ),
       ),
@@ -238,6 +242,15 @@ final class _RecordedService implements VideoRemoteService {
 final class _PhoneDictionary implements FushiRemoteLookupService {
   final List<String> terms = <String>[];
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,

@@ -10,7 +10,7 @@
 /// （`register_sync_kernel.dart`），不再另写一套 decide / push / align。
 library;
 
-import 'package:fushi_engine/sync/register/register_stamp.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// 进度类三方同步的结论（BUG-2506）。四个结论对所有寄存器种类含义相同。
 ///
@@ -74,7 +74,8 @@ abstract base class RegisterSemantics<V, B> extends RegisterOrder<V> {
   /// [v] 的位置基线。
   B baselineOf(V v);
 
-  /// [v] 是否仍停在基线 [base] 上。
+  /// [v] 是否仍停在基线 [base] 上。契约：两个值都停在同一基线上 ⇒ 它们 [samePosition]
+  /// （[decideRegisterThreeWay] 依赖这一点）。
   bool atBaseline(B base, V v);
 
   /// 基线落库形态（非负 int）。
@@ -88,10 +89,19 @@ abstract base class RegisterSemantics<V, B> extends RegisterOrder<V> {
       raw == null || raw < 0 ? null : decodeBaseline(raw);
 }
 
-/// 只按时间戳比较（不看可信度）：> 0 = [a] 较新；同戳按 [RegisterSemantics.compareContent]。
-int compareRegisterLww<V>(RegisterOrder<V> sem, V a, V b) {
-  final int sa = sem.stampOf(a);
-  final int sb = sem.stampOf(b);
+/// 寄存器的 LWW 次序：> 0 = [a] 较新。两侧的戳都按 [trustedStoredSyncStamp] 看（超出
+/// 未来余量的毒戳按 0，BUG-3367），可信戳相等按 [RegisterOrder.compareContent]。
+///
+/// 这是寄存器值之间比戳的唯一入口，且只给可信戳视图：调用方拿不到「按原始戳比」的口子，
+/// 毒戳永远胜出这类问题写不出来（[nowMs] 是判定毒戳的此刻）。
+int compareRegisterLww<V>(
+  RegisterOrder<V> sem,
+  V a,
+  V b, {
+  required int nowMs,
+}) {
+  final int sa = trustedStoredSyncStamp(sem.stampOf(a), nowMs: nowMs);
+  final int sb = trustedStoredSyncStamp(sem.stampOf(b), nowMs: nowMs);
   if (sa != sb) return sa > sb ? 1 : -1;
   return sem.compareContent(a, b);
 }
@@ -105,15 +115,7 @@ bool registerLwwReplaces<V>(
   required int nowMs,
 }) {
   if (current == null) return true;
-  final V a = sem.withStamp(
-    incoming,
-    trustedStoredSyncStamp(sem.stampOf(incoming), nowMs: nowMs),
-  );
-  final V b = sem.withStamp(
-    current,
-    trustedStoredSyncStamp(sem.stampOf(current), nowMs: nowMs),
-  );
-  return compareRegisterLww(sem, a, b) > 0;
+  return compareRegisterLww(sem, incoming, current, nowMs: nowMs) > 0;
 }
 
 /// [v] 的时间戳截到 [capFutureSyncStamp]；未超限时原样返回。
@@ -162,11 +164,13 @@ RegisterSyncAction decideRegisterThreeWay<V, B>(
   if (localMoved && remoteMoved) return RegisterSyncAction.conflict;
   if (localMoved) return RegisterSyncAction.pushLocal;
   if (remoteMoved) return RegisterSyncAction.applyRemote;
-  // 两端都「没动」却位置不同——基线与两端都相符就意味着两端同位，理论上不可达；退回
-  // 取较新者，不让一条坏基线把这一条永远卡住。
-  return compareRegisterLww(sem, remote, local) > 0
-      ? RegisterSyncAction.applyRemote
-      : RegisterSyncAction.pushLocal;
+  // 两端都停在同一基线上却位置不同：语义的 [RegisterSemantics.atBaseline] 与
+  // [RegisterOrder.samePosition] 不一致，是语义实现违约（各种类都按同一组字段判，构造上
+  // 不可达）。不拿两端的戳兜底猜一个方向。
+  throw InvariantError(
+    '${sem.runtimeType}: atBaseline holds for both sides but samePosition '
+    'does not (local: $local, remote: $remote, base: $base)',
+  );
 }
 
 /// 「已发出、尚未确认」的推送值 [pending] 是否其实已在远端提交（写入落地、确认丢失，

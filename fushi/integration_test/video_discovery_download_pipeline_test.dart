@@ -190,13 +190,14 @@ void registerVideoDiscoveryDownloadPipelineTests() {
       final List<VideoBookRow> books = await database.allVideoBooks();
       expect(books, hasLength(2));
       final VideoBookRow firstBook = books.firstWhere(
-        (VideoBookRow row) => row.videoPath == video.path,
+        (VideoBookRow row) =>
+            rootRegistry.localPathOrEmpty(row.videoPath) == video.path,
       );
       expect(
         books.every((VideoBookRow row) => row.sourceId == sourceId),
         isTrue,
       );
-      expect(firstBook.subtitleSource, subtitle.path);
+      expect(localSubtitleSourceText(firstBook.subtitleSource), subtitle.path);
       final List<VideoDownloadJobFileRow> jobFiles = await database
           .getVideoDownloadJobFiles(jobId);
       expect(jobFiles, hasLength(2));
@@ -208,7 +209,10 @@ void registerVideoDiscoveryDownloadPipelineTests() {
         isTrue,
       );
       expect(
-        jobFiles.map((VideoDownloadJobFileRow row) => row.finalAbsolutePath),
+        jobFiles.map(
+          (VideoDownloadJobFileRow row) =>
+              rootRegistry.resolveNullable(row.finalAbsolutePath),
+        ),
         contains(video.path),
       );
       final List<VideoDownloadJobSubtitleRow> subtitles = await database
@@ -222,7 +226,10 @@ void registerVideoDiscoveryDownloadPipelineTests() {
         isTrue,
       );
       expect(
-        subtitles.map((VideoDownloadJobSubtitleRow row) => row.finalPath),
+        subtitles.map(
+          (VideoDownloadJobSubtitleRow row) =>
+              rootRegistry.resolveNullable(row.finalPath),
+        ),
         contains(subtitle.path),
       );
 
@@ -285,7 +292,7 @@ Future<VideoDownloadJobRow> _waitForJob(
   );
 }
 
-class _TrackingDatabase extends FushiDatabase {
+final class _TrackingDatabase extends FushiDatabase {
   _TrackingDatabase(super.executor) : super.forTesting();
 
   int videoLibraryRefreshCalls = 0;

@@ -308,7 +308,7 @@ Future<({String path, Directory dir})?> writeScreenOcrCardImage(
     final File out = File(p.join(dir.path, 'card.${cropped.extension}'));
     await out.writeAsBytes(cropped.bytes, flush: true);
     return (path: out.path, dir: dir);
-  } on Object catch (error, stack) {
+  } on Exception catch (error, stack) {
     ErrorLogService.instance.log('ScreenOcrCardImage.write', error, stack);
     if (dir != null) await deleteScreenOcrCardDir(dir);
     return null;

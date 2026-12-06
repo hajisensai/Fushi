@@ -5,6 +5,8 @@ import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show resolveMiningCueForPosition;
 import 'package:fushi_audio/fushi_audio.dart';
+
+import '../../helpers/best_known_position.dart';
 import '../../helpers/fake_seek_backend.dart';
 
 /// BUG-3313：ASS 字幕跳转后位置 / 时间错乱。
@@ -105,9 +107,9 @@ void main() {
       c.debugUpdateCueForPosition(1500);
       final AudioCue line1 = c.activeCues.single;
       expect(line1.text, 'line1');
-      expect(c.subtitleClockMs, 5500);
-      expect(c.effectivePositionMsForCue(line1), 5500);
-      expect(c.effectiveSubtitleClockMs, 5500);
+      expect(bestKnownMs(c.subtitleClockMs), 5500);
+      expect(bestKnownMs(c.effectivePositionMsForCue(line1)), 5500);
+      expect(bestKnownMs(c.effectiveSubtitleClockMs), 5500);
     });
 
     test('落地后时钟回到真实位置（不把动画钉在跳转目标）', () async {
@@ -119,13 +121,13 @@ void main() {
       c.debugUpdateCueForPosition(1500);
 
       await c.seekMs(5500);
-      expect(c.subtitleClockMs, 5500, reason: '真实位置还是旧值');
+      expect(bestKnownMs(c.subtitleClockMs), 5500, reason: '真实位置还是旧值');
       landSeek(c, positionMs: 5520);
       c.debugSetPositionForTesting(5520);
-      expect(c.subtitleClockMs, 5520, reason: '已落地：跟真实位置逐帧走');
+      expect(bestKnownMs(c.subtitleClockMs), 5520, reason: '已落地：跟真实位置逐帧走');
       c.debugUpdateCueForPosition(5520);
       c.debugSetPositionForTesting(5800);
-      expect(c.subtitleClockMs, 5800);
+      expect(bestKnownMs(c.subtitleClockMs), 5800);
     });
 
     test('图形字幕遮蔽层用的 effectivePositionMs 仍是真实位置（位图由 libmpv 按真实帧画）', () async {
@@ -136,7 +138,7 @@ void main() {
       c.debugSetPositionForTesting(1500);
       await c.seekMs(5500);
       expect(c.effectivePositionMs, 1500);
-      expect(c.subtitleClockMs, 5500);
+      expect(bestKnownMs(c.subtitleClockMs), 5500);
     });
 
     test('skipToCue 在途 / 引导窗口内：时钟取目标句起点（与渲染集同一取样点），落进句内后跟真实位置', () async {
@@ -152,9 +154,13 @@ void main() {
       c.debugUpdateCueForPosition(1500);
 
       await c.skipToCue(c.cues[1]);
-      expect(c.subtitleClockMs, 5000, reason: '旧位置 1500：在途，按目标句起点');
       expect(
-        c.subtitleClockMs,
+        bestKnownMs(c.subtitleClockMs),
+        5000,
+        reason: '旧位置 1500：在途，按目标句起点',
+      );
+      expect(
+        bestKnownMs(c.subtitleClockMs),
         VideoPlayerController.cueRenderPositionMs(
           effectiveMs: 1500,
           primaryIdx: 1,
@@ -169,9 +175,9 @@ void main() {
       // 落点（句首 − preRoll）在引导窗口里：渲染集仍按句首取样，时钟也不能读负 elapsed。
       c.debugSetPositionForTesting(4900);
       c.debugUpdateCueForPosition(4900);
-      expect(c.subtitleClockMs, 5000, reason: '引导窗口内：按目标句起点');
+      expect(bestKnownMs(c.subtitleClockMs), 5000, reason: '引导窗口内：按目标句起点');
       c.debugSetPositionForTesting(5050);
-      expect(c.subtitleClockMs, 5050, reason: '已落进目标句：跟真实位置');
+      expect(bestKnownMs(c.subtitleClockMs), 5050, reason: '已落进目标句：跟真实位置');
     });
 
     test('skipToCue 在途时钟换回原始轴：目标句起点 + 调轴', () async {
@@ -184,9 +190,9 @@ void main() {
       c.debugUpdateCueForPosition(1500);
 
       await c.skipToCue(c.cues[1]);
-      expect(c.subtitleClockMs, 5300);
-      expect(c.effectiveSubtitleClockMs, 5000);
-      expect(c.effectivePositionMsForCue(c.cues[1]), 5000);
+      expect(bestKnownMs(c.subtitleClockMs), 5300);
+      expect(bestKnownMs(c.effectiveSubtitleClockMs), 5000);
+      expect(bestKnownMs(c.effectivePositionMsForCue(c.cues[1])), 5000);
     });
 
     test('skipToCue 已落地（宽限作废）又播过句尾：时钟回真实位置，不被拽回句首', () async {
@@ -203,7 +209,7 @@ void main() {
       c.debugUpdateCueForPosition(5500);
       // 自然播过句尾：seek 已收场，本拍之前时钟就该跟真实位置。
       c.debugSetPositionForTesting(6200);
-      expect(c.subtitleClockMs, 6200);
+      expect(bestKnownMs(c.subtitleClockMs), 6200);
     });
   });
 
@@ -267,9 +273,13 @@ void main() {
       c.debugSetPositionForTesting(1500);
 
       await c.seekMs(5500);
-      expect(c.subtitleClockMs, 5500, reason: '字幕时钟停在跳转目标');
+      expect(bestKnownMs(c.subtitleClockMs), 5500, reason: '字幕时钟停在跳转目标');
       expect(c.miningCues, same(c.graphicSubtitleTimingCues));
-      expect(c.miningPositionMs, 1500, reason: '图形位图由 libmpv 按真实帧画');
+      expect(
+        bestKnownMs(c.miningPositionMs),
+        1500,
+        reason: '图形位图由 libmpv 按真实帧画',
+      );
 
       // mpv 无 sub-start：控制器按位置锚句。
       final AudioCue anchor = c.debugAdoptGraphicSubtitleAnchorForTesting(
@@ -280,7 +290,7 @@ void main() {
       // 页面兜底（lookup_mining / lookup_favorite）同一组实参。
       final AudioCue byPosition = resolveMiningCueForPosition(
         cues: c.miningCues,
-        positionMs: c.miningPositionMs ?? 0,
+        positionMs: bestKnownMs(c.miningPositionMs) ?? 0,
         delayMs: c.miningDelayMs,
       )!;
       expect(anchor.startMs, byPosition.startMs);
@@ -294,8 +304,8 @@ void main() {
       c.debugSetIsPlayingForTesting(false);
       c.debugSetPositionForTesting(1500);
       await c.seekMs(5500);
-      expect(c.miningPositionMs, c.subtitleClockMs);
-      expect(c.miningPositionMs, 5500);
+      expect(bestKnownMs(c.miningPositionMs), bestKnownMs(c.subtitleClockMs));
+      expect(bestKnownMs(c.miningPositionMs), 5500);
     });
   });
 
@@ -311,12 +321,12 @@ void main() {
       await c.seekMs(5990);
       landSeek(c);
       c.debugSetPositionForTesting(5990);
-      expect(c.subtitleClockMs, 5990);
+      expect(bestKnownMs(c.subtitleClockMs), 5990);
 
       await c.frameStep(forward: true);
       // 逐帧跨过 line1 句尾。修复前暂停态无限期保持目标 → 恒 5990。
       c.debugSetPositionForTesting(6032);
-      expect(c.subtitleClockMs, 6032);
+      expect(bestKnownMs(c.subtitleClockMs), 6032);
       c.debugUpdateCueForPosition(6032);
       expect(c.activeCues, isEmpty, reason: '活动集同样跟真实位置走');
     });
@@ -334,7 +344,7 @@ void main() {
       await c.frameStep(forward: false);
       expect(c.debugSeekTargetCueIndex, isNull);
       c.debugSetPositionForTesting(1458);
-      expect(c.subtitleClockMs, 1458);
+      expect(bestKnownMs(c.subtitleClockMs), 1458);
     });
   });
 
@@ -392,7 +402,7 @@ void main() {
       c.debugSetPositionForTesting(9125);
       c.debugUpdateCueForPosition(9125);
       expect(c.currentCue!.text, 'line0');
-      expect(c.subtitleClockMs, 1500);
+      expect(bestKnownMs(c.subtitleClockMs), 1500);
 
       landSeek(c, positionMs: 1520);
       c.debugSetPositionForTesting(1520);

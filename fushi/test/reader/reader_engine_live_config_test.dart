@@ -120,7 +120,13 @@ void main() {
         reason: 'patch 与 CSS 换入拼在同一次 evaluateJavascript 里（不多一次往返）',
       );
       // 全局默认内容语言改了要重解析（字体族按语言选）。
-      expect(body, contains('explicit: _explicitContentLanguage,'));
+      expect(
+        body,
+        contains(
+          '_session.refreshContentLanguage(\n'
+          '      globalDefault: appModel.prefsRepo.defaultContentLanguage,',
+        ),
+      );
     });
 
     test('live patch derives thresholds exactly like the install config', () {
@@ -135,7 +141,7 @@ void main() {
       );
       expect(
         body,
-        contains('scanNonJapaneseText: appModel.scanNonJapaneseText'),
+        contains('scanNonJapaneseText: appModel.prefsRepo.scanNonJapaneseText'),
       );
       expect(body, contains('ReaderEngineConfig.liveUpdateInvocation('));
       // install 那份用同一套派生（两处一起改，别漂）。

@@ -20,9 +20,9 @@ Object rootAppViewOf(AppModel model) {
   // 备份导入的校验阶段根组件仍画正常界面，但遮罩读的进度是就地变化的，照旧每次重建。
   if (!rootShowsAppShell(model) || model.backupImportActive) return Object();
   return (
-    theme: model.theme,
-    darkTheme: model.darkTheme,
-    themeMode: model.themeMode,
+    theme: model.themeNotifier.theme,
+    darkTheme: model.themeNotifier.darkTheme,
+    themeMode: model.themeNotifier.themeMode,
     locale: model.appLocale,
     supportedLocales: model.locales.values
         .map((locale) => locale.toLanguageTag())
@@ -30,7 +30,7 @@ Object rootAppViewOf(AppModel model) {
     appFontFamily: model.appFontFamily,
     einkMode: model.themeNotifier.einkMode,
     appUiScale: model.themeNotifier.appUiScale,
-    focusNavigation: model.experimentalFocusNavigationEnabled,
+    focusNavigation: model.prefsRepo.experimentalFocusNavigationEnabled,
   );
 }
 
@@ -62,7 +62,7 @@ Object? rootShellInputsOf(AppModel model) {
   final ModuleVisibility visibility = model.moduleVisibility;
   return (
     locale: model.appLocale,
-    onboardingCompleted: model.onboardingCompleted,
+    onboardingCompleted: model.prefsRepo.onboardingCompleted,
     modules:
         '${(visibility.enabled.map((ModuleId id) => id.name).toList()..sort()).join(',')}'
         '|${visibility.order.map((ModuleId id) => id.name).join(',')}'

@@ -33,7 +33,7 @@ class _MetadataInsertGate extends QueryInterceptor {
   }
 }
 
-class _CloseRecordingDatabase extends FushiDatabase {
+final class _CloseRecordingDatabase extends FushiDatabase {
   _CloseRecordingDatabase(QueryExecutor executor) : super.forTesting(executor);
 
   int closeCalls = 0;
@@ -199,7 +199,7 @@ void main() {
           await db.getAllDictionaryMetadata();
           expect(_hasDictRepo(model), isTrue);
           expect(
-            () => model.dictionaries,
+            () => model.dictRepo.dictionaries,
             throwsA(isA<PrefsNotLoadedError>()),
             reason: 'an unloaded repository must not read as "no dictionaries"',
           );

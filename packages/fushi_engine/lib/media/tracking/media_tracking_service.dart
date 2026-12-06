@@ -964,9 +964,7 @@ class MediaTrackingService {
   void notifyStatusChanged() => _statusRevision.value++;
 
   String get accessToken =>
-      (_preferences.getPref(kBangumiAccessTokenPref, defaultValue: '')
-              as String)
-          .trim();
+      (_preferences.prefOf<String>(kBangumiAccessTokenPref, '')).trim();
 
   /// The provider serving `bangumi` has credentials (built-in: a token in
   /// preferences; bundled plugin: signed in). False while no provider serves
@@ -3279,6 +3277,8 @@ class MediaTrackingService {
         } else {
           _bookLinkMissAt[missKey] = DateTime.now().millisecondsSinceEpoch;
         }
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } catch (error, stackTrace) {
         _bookLinkMissAt[missKey] = DateTime.now().millisecondsSinceEpoch;
         engineLog.log('MediaTrackingService.linkBook', error, stackTrace);
@@ -4367,7 +4367,7 @@ class MediaTrackingService {
       );
       _requestSync();
       return true;
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       engineLog.log('MediaTrackingService.enqueue', error, stackTrace);
       return false;
     }

@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource, DeclKind;
 import '../support/app_host_test_assembly.dart';
 
 /// BUG-3425：iPad 串流 PC 游戏制卡——查词和写卡都在 PC，但弹窗在 iPad 本机渲染、
@@ -272,18 +273,17 @@ void main() {
     });
 
     test('AppModel remote-first lookups reuse one style-tracking client', () {
-      final String source = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-      String block(String head) {
-        final int start = source.indexOf(head);
-        expect(start, isNonNegative, reason: head);
-        return source.substring(start, source.indexOf('\n  }\n', start));
-      }
-
-      final String body = block(
-        'Future<DictionarySearchResult?> _searchRemoteDictionary(',
+      // 远端查词客户端在 DictionaryLookupService（F7 第二轮从 AppModel 拆出）。
+      final DartSource service = DartSource.library(
+        'lib/src/models/dictionary_lookup_service.dart',
       );
+      String block(String name, {DeclKind? kind}) => service.declarationCode(
+        name,
+        owner: 'DictionaryLookupService',
+        kind: kind,
+      );
+
+      final String body = block('_searchRemoteDictionary');
       // 每次查词新建客户端 = 指纹缓存随实例丢掉、结果不带样式（BUG-3612 的根因）。
       expect(body, isNot(contains('FushiRemoteLookupClient(')));
       // 允许 `_remoteDictionaryLookup` 与 `.searchDictionary(` 之间折行：#2472 合并后
@@ -293,7 +293,7 @@ void main() {
         matches(RegExp(r'_remoteDictionaryLookup\s*\.searchDictionary\(')),
       );
       expect(
-        block('FushiRemoteLookupClient get _remoteDictionaryLookup'),
+        block('_remoteDictionaryLookup', kind: DeclKind.getter),
         contains('trackDictionaryStyles: true'),
       );
     });
@@ -439,6 +439,15 @@ void main() {
 
 class _OneEntryLookup implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,

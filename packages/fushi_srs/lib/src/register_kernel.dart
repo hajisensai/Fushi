@@ -14,6 +14,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -103,7 +104,7 @@ class _Batch {
         o[i + 1] = at;
         s[i] = _servers[i] ?? _none;
       }
-      final Pointer<Uint8> out = lib.bindings.ffsrs_materialize(
+      final Pointer<Uint8> out = lib.bindings.ffsrs_materialize.fn(
         h,
         header.length,
         text,
@@ -117,10 +118,13 @@ class _Batch {
       if (out == nullptr) throw FormatException(_takeError(lib, error));
       final int len = outLen.value;
       try {
-        return jsonDecode(utf8.decode(out.asTypedListOutOfLine(len)))
-            as List<Object?>;
+        return parseContract(
+          'ffsrs field register batch',
+          jsonDecode(utf8.decode(out.asTypedListOutOfLine(len))),
+          (Object? r) => r! as List<Object?>,
+        );
       } finally {
-        lib.bindings.ffsrs_free_bytes(out, len);
+        lib.bindings.ffsrs_free_bytes.fn(out, len);
       }
     } finally {
       malloc
@@ -141,7 +145,7 @@ String _takeError(FushiFsrs lib, Pointer<Pointer<Char>> error) {
   try {
     return p.cast<Utf8>().toDartString();
   } finally {
-    lib.bindings.ffsrs_free_string(p);
+    lib.bindings.ffsrs_free_string.fn(p);
   }
 }
 
@@ -182,11 +186,12 @@ List<SrsEntityEdits> srsEntityEditsOf(
   for (final List<SrsEditItem> e in entities) {
     b.add('{"t":"edits","n":${e.length}}', e);
   }
-  final List<Object?> out = b.run(library);
-  return <SrsEntityEdits>[
-    for (int i = 0; i < entities.length; i++)
-      _edits((out[i]! as Map).cast<String, Object?>(), entities[i]),
-  ];
+  return parseContract('ffsrs edits', b.run(library), (List<Object?> out) {
+    return <SrsEntityEdits>[
+      for (int i = 0; i < entities.length; i++)
+        _edits((out[i]! as Map).cast<String, Object?>(), entities[i]),
+    ];
+  });
 }
 
 /// 内核读命令算好的一个实体视图（`read deck_tree` / `read note_type_views` / `read note_views`，
@@ -253,25 +258,29 @@ SrsNoteView srsNoteViewOfKernel(
   Map<String, Object?> r, {
   Map<String, String>? fields,
 }) {
-  final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
-  return SrsNoteView(
-    id: id,
-    noteTypeId: v['nt']! as String,
-    guid: v['g']! as String,
-    createdAt: v['ca']! as int,
-    fields:
-        fields ??
-        <String, String>{
-          for (final List<Object?> f in (v['f']! as List).cast<List<Object?>>())
-            f[0]! as String: f[1]! as String,
-        },
-    tags: <String>[for (final Object? t in v['t']! as List) t! as String],
-    source: SrsSourceRef.fromJson(v['s']),
-    deckId: v['dk'] as String?,
-    deletedAt: v['da'] as int?,
-    edits: _edits(r, edits),
-    hasPendingDecision: v['pd'] == true,
-  );
+  // 内核物化回包按契约解码：形状不符是两侧代码不一致（编程错误，parseContract → InvariantError）。
+  return parseContract('srs note view', r, (reply) {
+    final Map<String, Object?> v = (reply['v']! as Map).cast<String, Object?>();
+    return SrsNoteView(
+      id: id,
+      noteTypeId: v['nt']! as String,
+      guid: v['g']! as String,
+      createdAt: v['ca']! as int,
+      fields:
+          fields ??
+          <String, String>{
+            for (final List<Object?> f
+                in (v['f']! as List).cast<List<Object?>>())
+              f[0]! as String: f[1]! as String,
+          },
+      tags: <String>[for (final Object? t in v['t']! as List) t! as String],
+      source: SrsSourceRef.fromJson(v['s']),
+      deckId: v['dk'] as String?,
+      deletedAt: v['da'] as int?,
+      edits: _edits(reply, edits),
+      hasPendingDecision: v['pd'] == true,
+    );
+  });
 }
 
 /// 内置笔记类型的代码默认值交给内核的形状（registers.rs `note_type_view`）。
@@ -319,15 +328,18 @@ List<SrsNoteTypeView> srsMaterializeNoteTypes(
       s.edits,
     );
   }
-  final List<Object?> out = b.run(library);
-  return <SrsNoteTypeView>[
-    for (int i = 0; i < types.length; i++)
-      srsNoteTypeViewOfKernel(
-        types[i].$1.id,
-        types[i].$1.edits,
-        (out[i]! as Map).cast<String, Object?>(),
-      ),
-  ];
+  return parseContract('ffsrs materialize note types', b.run(library), (
+    List<Object?> out,
+  ) {
+    return <SrsNoteTypeView>[
+      for (int i = 0; i < types.length; i++)
+        srsNoteTypeViewOfKernel(
+          types[i].$1.id,
+          types[i].$1.edits,
+          (out[i]! as Map).cast<String, Object?>(),
+        ),
+    ];
+  });
 }
 
 SrsFieldDef _fieldDef(Object? j) {
@@ -363,40 +375,43 @@ SrsNoteTypeView srsNoteTypeViewOfKernel(
   List<SrsEditItem> edits,
   Map<String, Object?> r,
 ) {
-  final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
-  return SrsNoteTypeView(
-    id: id,
-    ankiNum: v['ak']! as int,
-    kind: v['nk']! as String,
-    name: v['nm']! as String,
-    fields: <SrsFieldDef>[
-      for (final Object? f in v['fs']! as List) _fieldDef(f),
-    ],
-    templates: <SrsTemplateDef>[
-      for (final Object? t in v['ts']! as List) _templateDef(t),
-    ],
-    definedFields: <SrsFieldDef>[
-      for (final Object? f in v['df']! as List) _fieldDef(f),
-    ],
-    definedTemplates: <SrsTemplateDef>[
-      for (final Object? t in v['dt']! as List) _templateDef(t),
-    ],
-    css: v['css']! as String,
-    termFieldId: v['tf'] as String?,
-    freqFieldId: v['qf'] as String?,
-    effectiveFreqFieldId: v['qe'] as String?,
-    sortFieldId: v['sf'] as String?,
-    effectiveSortFieldId: v['se'] as String?,
-    browseFieldIds: switch (v['bf']) {
-      final List<Object?> ids => <String>[
-        for (final Object? id in ids) id! as String,
+  // 内核物化回包按契约解码：形状不符是两侧代码不一致（编程错误，parseContract → InvariantError）。
+  return parseContract('srs note type view', r, (reply) {
+    final Map<String, Object?> v = (reply['v']! as Map).cast<String, Object?>();
+    return SrsNoteTypeView(
+      id: id,
+      ankiNum: v['ak']! as int,
+      kind: v['nk']! as String,
+      name: v['nm']! as String,
+      fields: <SrsFieldDef>[
+        for (final Object? f in v['fs']! as List) _fieldDef(f),
       ],
-      _ => null,
-    },
-    deletedAt: v['da'] as int?,
-    builtinKey: v['bk'] as String?,
-    edits: _edits(r, edits),
-  );
+      templates: <SrsTemplateDef>[
+        for (final Object? t in v['ts']! as List) _templateDef(t),
+      ],
+      definedFields: <SrsFieldDef>[
+        for (final Object? f in v['df']! as List) _fieldDef(f),
+      ],
+      definedTemplates: <SrsTemplateDef>[
+        for (final Object? t in v['dt']! as List) _templateDef(t),
+      ],
+      css: v['css']! as String,
+      termFieldId: v['tf'] as String?,
+      freqFieldId: v['qf'] as String?,
+      effectiveFreqFieldId: v['qe'] as String?,
+      sortFieldId: v['sf'] as String?,
+      effectiveSortFieldId: v['se'] as String?,
+      browseFieldIds: switch (v['bf']) {
+        final List<Object?> ids => <String>[
+          for (final Object? id in ids) id! as String,
+        ],
+        _ => null,
+      },
+      deletedAt: v['da'] as int?,
+      builtinKey: v['bk'] as String?,
+      edits: _edits(reply, edits),
+    );
+  });
 }
 
 /// 一批牌组的物化视图，与输入同序；整批一次 FFI 调用。参数组 / 步长 / RWKV 排队设置是值对象，
@@ -410,15 +425,18 @@ List<SrsDeckView> srsMaterializeDecks(
   for (final SrsEntitySource d in decks) {
     b.add(_entityGroup('deck', d), d.edits);
   }
-  final List<Object?> out = b.run(library);
-  return <SrsDeckView>[
-    for (int i = 0; i < decks.length; i++)
-      srsDeckViewOfKernel(
-        decks[i].id,
-        decks[i].edits,
-        (out[i]! as Map).cast<String, Object?>(),
-      ),
-  ];
+  return parseContract('ffsrs materialize decks', b.run(library), (
+    List<Object?> out,
+  ) {
+    return <SrsDeckView>[
+      for (int i = 0; i < decks.length; i++)
+        srsDeckViewOfKernel(
+          decks[i].id,
+          decks[i].edits,
+          (out[i]! as Map).cast<String, Object?>(),
+        ),
+    ];
+  });
 }
 
 List<double> _steps(Object? v, List<double> fallback) => v is List
@@ -435,44 +453,48 @@ SrsDeckView srsDeckViewOfKernel(
   List<SrsEditItem> edits,
   Map<String, Object?> r,
 ) {
-  final Map<String, Object?> v = (r['v']! as Map).cast<String, Object?>();
-  return SrsDeckView(
-    id: id,
-    name: v['nm']! as String,
-    parentId: v['pa'] as String?,
-    ownParams: v['own'] == true,
-    newPerDay: v['np']! as int,
-    reviewsPerDay: v['rp']! as int,
-    limitUnit: SrsLimitUnit.fromWire(v['lu'] as String?),
-    limitUnitSet: v['lu'] is String,
-    learnSteps: _steps(v['ls'], SrsDeckView.defaultLearnSteps),
-    relearnSteps: _steps(v['rs'], SrsDeckView.defaultRelearnSteps),
-    learnStepsSet: v['ls'] is List,
-    relearnStepsSet: v['rs'] is List,
-    desiredRetention: (v['ret']! as num).toDouble(),
-    algorithmWire: v['alg'] as String? ?? srsDefaultAlgorithm.wire,
-    algorithmAuto: v['aa'] == true,
-    fsrs6: SrsParamSet.fromValue(v['f6']),
-    fsrs7: SrsParamSet.fromValue(v['f7']),
-    autoOptimize: v['ao'] == true,
-    maxIntervalDays: v['mi']! as int,
-    collapsed: v['co'] == true,
-    position: (v['po'] as num?)?.toDouble(),
-    autoplayAudio: v['ap'] == true,
-    replayQuestionAudio: v['rq'] == true,
-    rwkvQueue: SrsRwkvQueueSettings.fromValue(v['rw']),
-    newCardOrder: SrsNewCardOrder.fromWire(v['no'] as String?),
-    reviewCardOrder: SrsReviewCardOrder.fromWire(v['ro'] as String?),
-    newCardMix: SrsNewCardMix.fromWire(v['mx'] as String?),
-    newCardPlan: SrsNewCardPlan.fromValue(v['npl']),
-    limitExtension: SrsDeckLimitExtension.fromValue(v['ext']),
-    optimizeBaselineAt: v['ba'] as int?,
-    optimizeBaselineCount: v['bn'] as int?,
-    deletedAt: v['da'] as int?,
-    builtinKey: v['bk'] as String?,
-    createdAt: v['ca']! as int,
-    edits: _edits(r, edits),
-  );
+  // 内核物化回包按契约解码：形状不符是两侧代码不一致（编程错误，parseContract → InvariantError）。
+  return parseContract('srs deck view', r, (reply) {
+    final Map<String, Object?> v = (reply['v']! as Map).cast<String, Object?>();
+    return SrsDeckView(
+      id: id,
+      name: v['nm']! as String,
+      parentId: v['pa'] as String?,
+      ownParams: v['own'] == true,
+      newPerDay: v['np']! as int,
+      reviewsPerDay: v['rp']! as int,
+      limitUnit: SrsLimitUnit.fromWire(v['lu'] as String?),
+      limitUnitSet: v['lu'] is String,
+      learnSteps: _steps(v['ls'], SrsDeckView.defaultLearnSteps),
+      relearnSteps: _steps(v['rs'], SrsDeckView.defaultRelearnSteps),
+      learnStepsSet: v['ls'] is List,
+      relearnStepsSet: v['rs'] is List,
+      desiredRetention: (v['ret']! as num).toDouble(),
+      algorithmWire: v['alg'] as String? ?? srsDefaultAlgorithm.wire,
+      algorithmAuto: v['aa'] == true,
+      // f6 / f7 是内核原样透传的库内寄存器（不是契约字段），fromValue 按库内数据容错读。
+      fsrs6: SrsParamSet.fromValue(v['f6']),
+      fsrs7: SrsParamSet.fromValue(v['f7']),
+      autoOptimize: v['ao'] == true,
+      maxIntervalDays: v['mi']! as int,
+      collapsed: v['co'] == true,
+      position: (v['po'] as num?)?.toDouble(),
+      autoplayAudio: v['ap'] == true,
+      replayQuestionAudio: v['rq'] == true,
+      rwkvQueue: SrsRwkvQueueSettings.fromValue(v['rw']),
+      newCardOrder: SrsNewCardOrder.fromWire(v['no'] as String?),
+      reviewCardOrder: SrsReviewCardOrder.fromWire(v['ro'] as String?),
+      newCardMix: SrsNewCardMix.fromWire(v['mx'] as String?),
+      newCardPlan: SrsNewCardPlan.fromValue(v['npl']),
+      limitExtension: SrsDeckLimitExtension.fromValue(v['ext']),
+      optimizeBaselineAt: v['ba'] as int?,
+      optimizeBaselineCount: v['bn'] as int?,
+      deletedAt: v['da'] as int?,
+      builtinKey: v['bk'] as String?,
+      createdAt: v['ca']! as int,
+      edits: _edits(reply, edits),
+    );
+  });
 }
 
 /// [srsLandEdits] 的结果。
@@ -501,12 +523,14 @@ SrsLanding srsLandEdits(
     '{"t":"land","n":${existing.length + incoming.length},"e":${existing.length}}',
     <SrsEditItem>[...existing, ...incoming],
   );
-  final Map<String, Object?> out = (b.run(library).single! as Map)
-      .cast<String, Object?>();
-  return SrsLanding(
-    <bool>[for (final Object? x in out['l']! as List) x == 1],
-    <List<int>>[for (final Object? d in out['d']! as List) _ints(d)],
-  );
+  return parseContract('ffsrs land', b.run(library), (List<Object?> reply) {
+    final Map<String, Object?> out = (reply.single! as Map)
+        .cast<String, Object?>();
+    return SrsLanding(
+      <bool>[for (final Object? x in out['l']! as List) x == 1],
+      <List<int>>[for (final Object? d in out['d']! as List) _ints(d)],
+    );
+  });
 }
 
 /// 一批值对是否「相同」（修改记录合并的唯一口径：字段文本按释义样式去重的规范形比较，其它值按规范

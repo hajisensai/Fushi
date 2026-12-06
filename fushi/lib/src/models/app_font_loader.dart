@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show FontLoader;
@@ -11,6 +10,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show NativeLibraryUnavailableError, FushiFont;
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Registers a user-imported custom font with the Flutter engine so it can be
 /// used for the app-wide UI [TextTheme], not just the reader WebView.
@@ -73,17 +73,23 @@ class AppFontLoader {
         .where((String path) => path.isNotEmpty)
         .map(p.canonicalize)
         .toSet();
+    // 字体清单来自偏好里存的 JSON（可能是旧版本写的）：按型取，形状不符的项跳过。
     for (final Map<String, dynamic> font in fonts) {
-      if (!(font['enabled'] as bool? ?? true)) continue;
-      final String? rawName = font['name'] as String?;
+      if (font['enabled'] == false) continue;
+      final String? rawName = switch (font['name']) {
+        final String name => name,
+        _ => null,
+      };
       if (rawName == null) continue;
       final String family = ReaderCustomFontCss.normalizedFontFamilyName(
         rawName,
       );
       if (family.isEmpty) continue;
 
-      final String? rawPath = font['path'] as String?;
-      if (rawPath == null) return (family: family, path: null);
+      final Object? pathValue = font['path'];
+      if (pathValue == null) return (family: family, path: null);
+      if (pathValue is! String) continue;
+      final String rawPath = pathValue;
       if (!nativeOverlayCanUse(rawPath)) continue;
       final String? safePath = ReaderCustomFontCss.safeFontPath(
         rawPath,
@@ -187,7 +193,7 @@ class AppFontLoader {
     // 装自己的 P2。改成并发 + 共享 future 之后，B 在 `_inFlight` 里拿到的是 A 的
     // future，得到 null 就直接返回——**P2 永不被尝试**，family F 整条不可用，
     // UI/字幕/游戏文本一起回落到主题字体。
-    // 触发条件不窄：`resolveAllHealth` 内部就是 Future.wait（同一条链的条目全部同时
+    // 触发条件不窄：`resolveAndLoadAll` 内部就是 Future.wait（同一条链的条目全部同时
     // 在飞），AppModel 又把 appUiFonts / videoSubtitleFonts / gameLookupFonts 三条链
     // 并发跑，而「跨链同名家族」正是 `_inFlight` 存在的理由。
     final Future<String?>? pending = _inFlight[family];
@@ -225,7 +231,7 @@ class AppFontLoader {
         // container (WOFF2 first, then WOFF 1.0). WOFF2 走原生 fushi_compute
         // （CJK 字体解码仍要几十毫秒），WOFF 是 zlib：都放后台 isolate，别占首帧前的
         // UI isolate。
-        final Uint8List? sfnt = await Isolate.run(
+        final Uint8List? sfnt = await runIsolateWithRoots(
           () => isWoff2
               ? FushiFont.instance.woff2ToSfnt(bytes)
               : FontDecoder.woffToSfnt(bytes),

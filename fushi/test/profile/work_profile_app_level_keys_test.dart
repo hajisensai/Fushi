@@ -15,6 +15,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/visual/gamepad_glyphs.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -62,12 +63,13 @@ void main() {
     },
   });
 
-  ShortcutAction? resolveG(FushiShortcutRegistry registry) =>
-      registry.resolveKeyboard(
-        LogicalKeyboardKey.keyG,
-        modifiers: const <ModifierKey>{},
-        scope: ShortcutScope.video,
-      );
+  ShortcutAction? resolveG(FushiShortcutRegistry registry) => registry.resolve(
+    ShortcutSurface.video,
+    KeyboardShortcutInput(
+      LogicalKeyboardKey.keyG,
+      modifiers: const <ModifierKey>{},
+    ),
+  );
 
   Future<String?> profilePref(int profileId, String key) async {
     for (final ProfileSettingRow r in await db.getProfileSettings(profileId)) {

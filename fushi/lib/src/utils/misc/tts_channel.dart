@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_music/fushi_music.dart'
     show MusicTagField, MusicTagFieldsIo, MusicTagWriteException;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
@@ -20,6 +18,8 @@ import 'package:fushi/src/utils/misc/local_audio_db.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart';
 import 'package:fushi/src/utils/misc/system_tts_voices.dart';
 import 'package:fushi_engine/tts/tts_types.dart' show TtsVoice;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 一个本地音频库推给查询层的配置：库路径 + 启用子来源的优先级序。
 ///
@@ -49,12 +49,8 @@ class TtsChannel {
   TtsChannel._();
   static final TtsChannel instance = TtsChannel._();
 
-  static final bool _isSupported = Platform.isAndroid;
-
-  /// Whether TTS is available on the current platform.
-  /// UI code can use this to show/hide TTS buttons.
-  static bool get isSupported => _isSupported;
-  static const _channel = FushiChannels.tts;
+  static const FushiContractChannel<FushiTtsMethod> _channel =
+      FushiChannels.tts;
 
   /// 原生 `TtsChannelHandler` 注册在主 Activity 的引擎上（`MainActivity.
   /// configureFlutterEngine`），也注册在 `:popup` 进程的 app 外查词引擎上
@@ -66,13 +62,14 @@ class TtsChannel {
 
   /// 本引擎是否能用原生 MediaPlayer 播单词音频（Android 主引擎）。
   static bool get hostPlaybackRegistered =>
-      _isSupported && _hostPlaybackRegistered;
+      FushiTtsMethods.playUrl.isSupported && _hostPlaybackRegistered;
 
   /// 主入口 `main()` 调一次；见 [_hostPlaybackRegistered]。
   static void markHostPlaybackRegistered() => _hostPlaybackRegistered = true;
 
   /// 原生 `TtsChannelHandler` 每挂到本引擎一次就发一次的通知名。
-  static const String nativeHandlerAttachedMethod = 'nativeHandlerAttached';
+  static String get nativeHandlerAttachedMethod =>
+      FushiTtsMethods.nativeHandlerAttached.name;
 
   /// 原生 `TtsChannelHandler` 挂在 Activity 上（`onCreate` 新建、`onDestroy` 关库），
   /// 而引擎由 audio_service 缓存、比 Activity 活得久（BUG-2280）：Activity 重建后
@@ -82,11 +79,11 @@ class TtsChannel {
   /// 主动发 [nativeHandlerAttachedMethod]，这里收到就调 [rebind] 把配置重新推过去。
   /// 主入口 `main()` 在 `initialise()` 之前装一次。
   static void onNativeHandlerAttached(Future<void> Function() rebind) {
-    _channel.setMethodCallHandler((MethodCall call) async {
-      if (call.method != nativeHandlerAttachedMethod) {
-        throw MissingPluginException('TtsChannel: ${call.method}');
-      }
-      await rebind();
+    _channel.setNativeCallHandler((
+      FushiTtsMethod method,
+      Object? arguments,
+    ) async {
+      if (method == FushiTtsMethods.nativeHandlerAttached) await rebind();
       return null;
     });
   }
@@ -100,9 +97,11 @@ class TtsChannel {
       _desktopDbConfigs.map((LocalAudioDbConfig c) => c.path).toList();
 
   Future<bool> playUrl(String url, {double volume = 1.0}) async {
-    if (!_isSupported) return DesktopAudioPlayback.playUrl(url, volume: volume);
+    if (!FushiTtsMethods.playUrl.isSupported) {
+      return DesktopAudioPlayback.playUrl(url, volume: volume);
+    }
     try {
-      final result = await _channel.invokeMethod('playUrl', {
+      final result = await _channel.invoke<Object?>(FushiTtsMethods.playUrl, {
         'url': url,
         'volume': volume.clamp(0.0, 1.0),
       });
@@ -114,7 +113,7 @@ class TtsChannel {
   }
 
   Future<bool> setLocalAudioDbs(List<LocalAudioDbConfig> dbs) async {
-    if (!_isSupported) {
+    if (!FushiTtsMethods.setLocalAudioDb.isSupported) {
       _desktopDbConfigs = List<LocalAudioDbConfig>.of(dbs);
       // 绑定期对每个库后台补一次查询索引（对齐 Android `TtsChannelHandler`
       // 在 `setLocalAudioDb` 时后台建索引的做法）。unawaited + Isolate.run：
@@ -125,18 +124,21 @@ class TtsChannel {
       return true;
     }
     try {
-      final result = await _channel.invokeMethod('setLocalAudioDb', {
-        // 'paths' 保留兼容旧逻辑；'dbConfigs' 携带每库启用源优先级。
-        'paths': dbs.map((LocalAudioDbConfig c) => c.path).toList(),
-        'dbConfigs': dbs
-            .map(
-              (LocalAudioDbConfig c) => <String, Object?>{
-                'path': c.path,
-                'order': c.sourceOrder,
-              },
-            )
-            .toList(),
-      });
+      final result = await _channel.invoke<Object?>(
+        FushiTtsMethods.setLocalAudioDb,
+        {
+          // 'paths' 保留兼容旧逻辑；'dbConfigs' 携带每库启用源优先级。
+          'paths': dbs.map((LocalAudioDbConfig c) => c.path).toList(),
+          'dbConfigs': dbs
+              .map(
+                (LocalAudioDbConfig c) => <String, Object?>{
+                  'path': c.path,
+                  'order': c.sourceOrder,
+                },
+              )
+              .toList(),
+        },
+      );
       return result == true;
     } catch (e, stack) {
       ErrorLogService.instance.log('TtsChannel.setLocalAudioDbs', e, stack);
@@ -153,10 +155,12 @@ class TtsChannel {
   /// 枚举一个本地音频库内的全部子来源名（`SELECT DISTINCT source`）。
   /// Android 走 native；桌面直接读 sqlite。返回空表示库为空 / 读失败。
   Future<List<String>> listLocalAudioSources(String dbPath) async {
-    if (!_isSupported) return LocalAudioDb.listSources(dbPath);
+    if (!FushiTtsMethods.listLocalAudioSources.isSupported) {
+      return LocalAudioDb.listSources(dbPath);
+    }
     try {
-      final Object? r = await _channel.invokeMethod(
-        'listLocalAudioSources',
+      final Object? r = await _channel.invoke<Object?>(
+        FushiTtsMethods.listLocalAudioSources,
         <String, Object?>{'path': dbPath},
       );
       return (r as List<Object?>?)?.cast<String>() ?? const <String>[];
@@ -175,7 +179,7 @@ class TtsChannel {
     String reading, {
     int? dbIndex,
   }) async {
-    if (!_isSupported) {
+    if (!FushiTtsMethods.queryLocalAudio.isSupported) {
       final int start = dbIndex ?? 0;
       final int end = dbIndex == null ? _desktopDbConfigs.length : start + 1;
       // 同步 SQLite 体挪进 Isolate.run：此前 async 函数体在首个 await 前跑完，
@@ -201,7 +205,7 @@ class TtsChannel {
           if (i >= 0) LocalAudioDb.waitForPendingIndexing(configs[i].path),
       ]);
       try {
-        return await Isolate.run(() {
+        return await runIsolateWithRoots(() {
           for (int i = start; i < end && i < configs.length; i++) {
             if (i < 0) continue;
             final ({String path, List<String> order}) cfg = configs[i];
@@ -232,11 +236,12 @@ class TtsChannel {
       }
     }
     try {
-      final result = await _channel.invokeMethod('queryLocalAudio', {
-        'expression': expression,
-        'reading': reading,
-        if (dbIndex != null) 'dbIndex': dbIndex,
-      });
+      final result = await _channel
+          .invoke<Object?>(FushiTtsMethods.queryLocalAudio, {
+            'expression': expression,
+            'reading': reading,
+            if (dbIndex != null) 'dbIndex': dbIndex,
+          });
       if (result == null) return null;
       return Map<String, dynamic>.from(result as Map);
     } catch (e, stack) {
@@ -254,7 +259,7 @@ class TtsChannel {
     String reading, {
     required int dbIndex,
   }) async {
-    if (!_isSupported) {
+    if (!FushiTtsMethods.queryLocalAudio.isSupported) {
       if (dbIndex < 0 || dbIndex >= _desktopDbConfigs.length) {
         return const <Map<String, dynamic>>[];
       }
@@ -264,7 +269,7 @@ class TtsChannel {
       // 同 [queryLocalAudio]：排在自家绑定期建索引之后（BUG-1365）。
       await LocalAudioDb.waitForPendingIndexing(path);
       try {
-        return await Isolate.run(
+        return await runIsolateWithRoots(
           () => <Map<String, dynamic>>[
             for (final ({String file, String source}) meta
                 in LocalAudioDb.queryMetaAll(
@@ -288,12 +293,13 @@ class TtsChannel {
       }
     }
     try {
-      final Object? result = await _channel.invokeMethod('queryLocalAudio', {
-        'expression': expression,
-        'reading': reading,
-        'dbIndex': dbIndex,
-        'all': true,
-      });
+      final Object? result = await _channel
+          .invoke<Object?>(FushiTtsMethods.queryLocalAudio, {
+            'expression': expression,
+            'reading': reading,
+            'dbIndex': dbIndex,
+            'all': true,
+          });
       if (result is! List) return const <Map<String, dynamic>>[];
       return <Map<String, dynamic>>[
         for (final Object? row in result)
@@ -310,7 +316,7 @@ class TtsChannel {
     String source, {
     int dbIndex = 0,
   }) async {
-    if (!_isSupported) {
+    if (!FushiTtsMethods.extractLocalAudio.isSupported) {
       if (dbIndex < 0 || dbIndex >= _desktopDbPaths.length) return null;
       final String dbPath = _desktopDbPaths[dbIndex];
       // getTemporaryDirectory 走平台插件，必须留在调用方 isolate；同步 SQLite
@@ -323,7 +329,7 @@ class TtsChannel {
       // ＝已查到词条却「音频提取失败」（BUG-1365）。
       await LocalAudioDb.waitForPendingIndexing(dbPath);
       try {
-        return await Isolate.run(
+        return await runIsolateWithRoots(
           () => LocalAudioDb.extractBlob(
             dbPath: dbPath,
             file: file,
@@ -339,11 +345,10 @@ class TtsChannel {
       }
     }
     try {
-      final result = await _channel.invokeMethod('extractLocalAudio', {
-        'file': file,
-        'source': source,
-        'dbIndex': dbIndex,
-      });
+      final result = await _channel.invoke<Object?>(
+        FushiTtsMethods.extractLocalAudio,
+        {'file': file, 'source': source, 'dbIndex': dbIndex},
+      );
       return result as String?;
     } catch (e, stack) {
       ErrorLogService.instance.log('TtsChannel.extractLocalAudio', e, stack);
@@ -352,11 +357,11 @@ class TtsChannel {
   }
 
   Future<bool> playFile(String filePath, {double volume = 1.0}) async {
-    if (!_isSupported) {
+    if (!FushiTtsMethods.playFile.isSupported) {
       return DesktopAudioPlayback.playFile(filePath, volume: volume);
     }
     try {
-      final result = await _channel.invokeMethod('playFile', {
+      final result = await _channel.invoke<Object?>(FushiTtsMethods.playFile, {
         'path': filePath,
         'volume': volume.clamp(0.0, 1.0),
       });
@@ -408,17 +413,17 @@ class TtsChannel {
     required String audioPath,
     required String outputPath,
   }) async {
-    if (!_isSupported) {
+    if (!FushiTtsMethods.extractEmbeddedCover.isSupported) {
       return extractEmbeddedCoverViaFfmpeg(
         audioPath: audioPath,
         outputPath: outputPath,
       );
     }
     try {
-      final result = await _channel.invokeMethod('extractEmbeddedCover', {
-        'audioPath': audioPath,
-        'outputPath': outputPath,
-      });
+      final result = await _channel.invoke<Object?>(
+        FushiTtsMethods.extractEmbeddedCover,
+        {'audioPath': audioPath, 'outputPath': outputPath},
+      );
       return result as String?;
     } catch (e, stack) {
       ErrorLogService.instance.log('TtsChannel.extractEmbeddedCover', e, stack);
@@ -499,8 +504,8 @@ class TtsChannel {
 
   /// 系统语音走原生通道的平台：Android（`TtsChannelHandler` → TextToSpeech）与 iOS
   /// （`FushiSystemTts.swift` → AVSpeechSynthesizer）。iOS 的同名通道只实现语音
-  /// 三个方法（`ttsToFile` / `getVoices`），播放等仍走 [_isSupported] 之外的实现。
-  static bool get _nativeSpeech => Platform.isAndroid || Platform.isIOS;
+  /// 三个方法（`ttsToFile` / `getVoices`），播放等方法各按自己的 isSupported 走桌面实现。
+  static bool get _nativeSpeech => FushiTtsMethods.ttsToFile.isSupported;
 
   /// 用系统语音把 [text] 合成到 [outputPath]，返回实际写出的文件路径。
   ///
@@ -538,15 +543,15 @@ class TtsChannel {
 
   /// 本机的系统语音引擎（只有 Android 能选引擎；别的平台返回空表）。
   Future<List<SystemTtsEngine>> listSystemTtsEngines() async {
-    if (!Platform.isAndroid) return const <SystemTtsEngine>[];
+    if (!FushiTtsMethods.getEngines.isSupported) {
+      return const <SystemTtsEngine>[];
+    }
     try {
       return parseAndroidTtsEngines(
-        await _channel.invokeMethod<Object?>('getEngines'),
+        await _channel.invoke<Object?>(FushiTtsMethods.getEngines),
       );
     } on PlatformException catch (e, stack) {
       ErrorLogService.instance.log('TtsChannel.listSystemTtsEngines', e, stack);
-      return const <SystemTtsEngine>[];
-    } on MissingPluginException {
       return const <SystemTtsEngine>[];
     }
   }
@@ -554,37 +559,44 @@ class TtsChannel {
   /// 系统语音可选的声音。[engine] 只在 Android 有意义（null / 空 = 默认引擎）。
   /// 列不出来返回空表（调用方提示「没有可用声音」）。
   Future<List<TtsVoice>> listSystemTtsVoices({String? engine}) async {
-    if (!_nativeSpeech) return listDesktopTtsVoices();
+    if (!FushiTtsMethods.getVoices.isSupported) return listDesktopTtsVoices();
     try {
-      final Object? raw = await _channel.invokeMethod<Object?>('getVoices', {
-        if (engine != null && engine.isNotEmpty) 'engine': engine,
-      });
-      return Platform.isAndroid
+      final Object? raw = await _channel.invoke<Object?>(
+        FushiTtsMethods.getVoices,
+        {if (engine != null && engine.isNotEmpty) 'engine': engine},
+      );
+      return currentFushiChannelPlatform == FushiChannelPlatform.android
           ? parseAndroidTtsVoices(raw)
           : parseAppleSpeechVoices(raw);
     } on PlatformException catch (e, stack) {
       ErrorLogService.instance.log('TtsChannel.listSystemTtsVoices', e, stack);
-      return const <TtsVoice>[];
-    } on MissingPluginException {
       return const <TtsVoice>[];
     }
   }
 
   /// [ttsToFile] 的原生半段（Android `TtsChannelHandler.handleTtsToFile` / iOS
   /// `FushiSystemTts`）：把语言、引擎、声音原样交给原生侧，把原生的错误码映射成
-  /// [SystemTtsFailure]。通道可注入，这样非原生机器上也能测「参数透传」与「失败不静默」。
+  /// [SystemTtsFailure]。通道可注入，这样非原生机器上也能测「参数透传」与「失败不静默」；
+  /// 清单里当前平台没有 `ttsToFile` 的原生实现时直接答 [SystemTtsFailureReason.engineUnavailable]。
   @visibleForTesting
   static Future<String> nativeTtsToFile(
-    MethodChannel channel, {
+    FushiContractChannel<FushiTtsMethod> channel, {
     required String text,
     required String outputPath,
     required String? languageTag,
     String? engine,
     String? voice,
   }) async {
+    if (!FushiTtsMethods.ttsToFile.isSupported) {
+      // 清单里这个平台没有系统语音的原生实现。
+      throw SystemTtsFailure(
+        SystemTtsFailureReason.engineUnavailable,
+        languageTag: languageTag,
+      );
+    }
     final Object? result;
     try {
-      result = await channel.invokeMethod<Object?>('ttsToFile', {
+      result = await channel.invoke<Object?>(FushiTtsMethods.ttsToFile, {
         'text': text,
         'languageTag': languageTag,
         'outputPath': outputPath,
@@ -593,12 +605,6 @@ class TtsChannel {
       });
     } on PlatformException catch (e) {
       throw SystemTtsFailure.fromPlatformCode(e.code, languageTag);
-    } on MissingPluginException {
-      // 原生 handler 没挂上（没有语音实现的引擎 / 平台）。
-      throw SystemTtsFailure(
-        SystemTtsFailureReason.engineUnavailable,
-        languageTag: languageTag,
-      );
     }
     if (result is String && result.isNotEmpty) return result;
     throw SystemTtsFailure(
@@ -608,12 +614,12 @@ class TtsChannel {
   }
 
   Future<void> stop() async {
-    if (!_isSupported) {
+    if (!FushiTtsMethods.stop.isSupported) {
       await DesktopAudioPlayback.stop();
       return;
     }
     try {
-      await _channel.invokeMethod('stop');
+      await _channel.invoke<Object?>(FushiTtsMethods.stop);
     } catch (e, stack) {
       ErrorLogService.instance.log('TtsChannel.stop', e, stack);
       debugPrint('[Fushi] TTS stop failed: $e');
@@ -627,7 +633,7 @@ Future<AudioMetadata?> readAudioMetadataViaMusicCore(String audioPath) async {
   if (!File(audioPath).existsSync()) return null;
   final Map<MusicTagField, String> fields;
   try {
-    fields = await Isolate.run(
+    fields = await runIsolateWithRoots(
       () => MusicTagFieldsIo.instance.read(audioPath),
       debugName: 'audio-tag-read',
     );

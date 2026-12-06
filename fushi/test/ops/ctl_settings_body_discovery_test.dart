@@ -62,12 +62,12 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -115,7 +115,10 @@ void main() {
     await cli.update!(sc, 'alist-erogame', <String, String>{
       'enabled': 'false',
     });
-    expect(appModel.discoveryDisabledSourceIds, contains('alist-erogame'));
+    expect(
+      appModel.discoveryHost.discoveryDisabledSourceIds,
+      contains('alist-erogame'),
+    );
     final Map<String, Object?> back =
         await cli.update!(sc, 'alist-erogame', <String, String>{
               'enabled': 'true',
@@ -123,7 +126,7 @@ void main() {
             as Map<String, Object?>;
     expect(back['enabled'], isTrue);
     expect(
-      appModel.discoveryDisabledSourceIds,
+      appModel.discoveryHost.discoveryDisabledSourceIds,
       isNot(contains('alist-erogame')),
     );
     await expectLater(
@@ -216,7 +219,7 @@ void main() {
     WidgetTester tester,
   ) async {
     await pumpContext(tester);
-    await appModel
+    await appModel.discoveryHost
         .setDiscoveryAudiobookshelfServers(<AudiobookshelfServerConfig>[
           AudiobookshelfServerConfig(
             id: 'server-1',
@@ -254,7 +257,7 @@ void main() {
       reason: '未登录不能测试',
     );
 
-    await appModel
+    await appModel.discoveryHost
         .setDiscoveryAudiobookshelfServers(<AudiobookshelfServerConfig>[
           prefs.discoveryAudiobookshelfServers.single.withTokens(
             const AudiobookshelfTokens(accessToken: 'A'),
@@ -303,7 +306,7 @@ void main() {
         request.response.close();
       });
       try {
-        await appModel.setDiscoveryOpdsServers(<OpdsServerConfig>[
+        await appModel.discoveryHost.setDiscoveryOpdsServers(<OpdsServerConfig>[
           OpdsServerConfig(
             id: 'opds-1',
             name: 'Local',

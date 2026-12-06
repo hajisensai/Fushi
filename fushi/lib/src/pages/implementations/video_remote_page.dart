@@ -32,6 +32,7 @@ import 'package:fushi/src/pages/implementations/video_remote/video_remote_volume
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
@@ -87,11 +88,15 @@ class VideoRemotePage extends ConsumerStatefulWidget {
   const VideoRemotePage({
     required this.repository,
     required this.peer,
+    required this.hostKey,
     this.httpClient,
     super.key,
   });
   final SyncRepository repository;
   final FushiClientUrl peer;
+
+  /// 这台电脑的身份键（`HostIdentity.key`，列主机时按完整配对列表判出）。
+  final String hostKey;
   final http.Client? httpClient;
   @override
   ConsumerState<VideoRemotePage> createState() => VideoRemotePageState();
@@ -117,6 +122,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   late final VideoRemoteClient _client = VideoRemoteClient(
     repository: widget.repository,
     peer: widget.peer,
+    hostKey: widget.hostKey,
     httpClient: widget.httpClient,
   );
   late FushiRemoteLookupClient _lookup = _createLookup();
@@ -311,6 +317,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     final VideoRemoteClient cleanup = VideoRemoteClient(
       repository: widget.repository,
       peer: widget.peer,
+      hostKey: widget.hostKey,
       httpClient: widget.httpClient,
     );
     try {
@@ -1209,12 +1216,31 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _lookupCueId = null;
     _lookupSessionId = null;
     _lookupSubtitleVersion = null;
+    _lookupKeepPaused = false;
   }
 
-  Future<void> _sendLookupEnd(String contextId) async {
+  /// 本次查词结束时电脑别续播（[dropLookupPauseMark]：制卡后「关闭弹窗、不续播」）。
+  /// 随上下文一起清（[_clearLookupContext]），只作用于眼前这次查词。
+  bool _lookupKeepPaused = false;
+
+  /// 遥控页控制的是电脑上的视频播放：停靠与「制卡后行为」都听视频那一行（默认关弹窗
+  /// 并续播），不落到查词那一行。
+  @override
+  ModuleId get lookupHostModule => ModuleId.video;
+
+  /// 手机查词会按住电脑上的视频（`lookupBegin` 让电脑以 remoteLookup 暂停）：制卡后
+  /// 「关闭弹窗、不续播」先记下，随后关栈发的 `lookupEnd` 带 `resume: false`，电脑放手
+  /// 但不续播。没有开着的上下文时无事可做。
+  @override
+  void dropLookupPauseMark() {
+    if (_lookupContextId != null) _lookupKeepPaused = true;
+  }
+
+  Future<void> _sendLookupEnd(String contextId, {bool resume = true}) async {
     await _client.call('lookupEnd', <String, dynamic>{
       'contextId': contextId,
       'requestId': _client.requestId(),
+      if (!resume) 'resume': false,
     });
   }
 
@@ -1235,9 +1261,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     if (!mounted || _popup.hasVisiblePopup || _popup.isSearchingUi) return;
     final String? contextId = _lookupContextId;
     if (contextId == null) return;
+    final bool resume = !_lookupKeepPaused;
     _lookupSerial++;
     _clearLookupContext();
-    unawaited(_guard(() => _sendLookupEnd(contextId)));
+    unawaited(_guard(() => _sendLookupEnd(contextId, resume: resume)));
   }
 
   /// 后台：收起弹框栈并交出要结束的上下文（由断开流程用一次性 client 发
@@ -1257,7 +1284,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   /// 常驻热槽（BUG-094）：第一次查词时才 seed——那时 AppModel 一定已初始化。
   void _ensureWarmPopup() {
-    _popup.lowMemory = mixinAppModel.lowMemoryMode;
+    _popup.lowMemory = mixinAppModel.prefsRepo.lowMemoryMode;
     _popup.seedWarmSlot();
   }
 
@@ -1300,7 +1327,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         // 语言登记查词来源语言）。遥控端本机的查词语言与这次查词无关。
         // 词典选择则归遥控端：用户在词典管理里对这台电脑关掉 / 排过的词典照样生效
         // （拍板台 pr3602）。老 host 忽略该字段。
-        dictionaryConfigFor: _appModel.remoteLookupDictionaryConfigFor,
+        dictionaryConfigFor: ref
+            .read(dictionaryLookupProvider)
+            .remoteLookupDictionaryConfigFor,
       );
     } catch (e) {
       // 电脑不可达 / 配对被拒：横幅报原因，弹框按「没查到」收尾（不留半截搜索态）。

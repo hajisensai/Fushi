@@ -33,6 +33,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/no_background_update_checks.dart';
 
 class _HostAppModel extends AppModel {
   _HostAppModel(this._dir) : super(testPlatformServices());
@@ -60,7 +61,10 @@ class _HostAppModel extends AppModel {
   Locale get appLocale => const Locale('en');
 
   @override
-  void startUpdateChecks() {}
+  AppUpdatesHost get appUpdates => _appUpdates;
+  late final AppUpdatesHost _appUpdates = NoBackgroundUpdateChecks(
+    super.appUpdates,
+  );
 
   @override
   bool get isDatabaseOpen => true;
@@ -209,11 +213,11 @@ void main() {
     test('偏好未装载的 AppModel 读模块开关就抛（不 fail-open 露出复习，也不读成默认值）', () {
       final AppModel app = AppModel(testPlatformServices());
       expect(
-        () => app.moduleEnabled(ModuleId.srs),
+        () => app.prefsRepo.moduleEnabled(ModuleId.srs),
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        () => app.moduleEnabled(ModuleId.books),
+        () => app.prefsRepo.moduleEnabled(ModuleId.books),
         throwsA(isA<PrefsNotLoadedError>()),
       );
     });
@@ -267,7 +271,7 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
       expect(h.prefs.getPref('onboarding_completed'), isTrue);
       expect(h.prefs.getPref('first_time_setup'), isFalse);
-      expect(h.app.srsMiningTarget, SrsMiningTarget.anki);
+      expect(h.app.prefsRepo.srsMiningTarget, SrsMiningTarget.anki);
 
       await tester.runAsync(() => h.app.setModuleEnabled(ModuleId.srs, true));
       await _settle(tester);
@@ -287,7 +291,7 @@ void main() {
         },
       );
       expect(_srsNavEntry(), findsWidgets, reason: '新装默认开');
-      expect(h.app.srsMiningTarget, SrsMiningTarget.srs);
+      expect(h.app.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 10));

@@ -23,11 +23,14 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 final Provider<ProfileDraftCoordinator> _testProfileDraftCoordinatorProvider =
     Provider<ProfileDraftCoordinator>((ref) => ProfileDraftCoordinator());
@@ -42,7 +45,9 @@ class _FakeCssAppModel extends AppModel {
           order: 1,
         ),
       ],
-      super(testPlatformServices());
+      super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final List<Dictionary> _dictionaries;
   final Map<String, String> savedCustomCss = <String, String>{};
@@ -65,15 +70,6 @@ class _FakeCssAppModel extends AppModel {
   String globalCssForProfile(int profileId) =>
       _savedGlobalCssByProfile[profileId] ?? '';
 
-  @override
-  List<Dictionary> get dictionaries => _dictionaries;
-
-  @override
-  String get globalDictCSS => savedGlobalCss;
-
-  @override
-  Map<String, String> get customDictCSS => savedCustomCss;
-
   List<DictStyleRule> savedStyleRules = <DictStyleRule>[];
 
   @override
@@ -86,17 +82,80 @@ class _FakeCssAppModel extends AppModel {
     notifyListeners();
   }
 
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
   @override
-  String getCustomCSSForDict(String dictName) => savedCustomCss[dictName] ?? '';
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _FakeCssAppModelDict _unwiredDict = _FakeCssAppModelDict(
+    unwiredTestDatabase(),
+    this,
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _FakeCssAppModelDict(
+          db,
+          this,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeCssAppModelPrefs
+            ? prefsRepo
+            : _FakeCssAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_FakeCssAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _FakeCssAppModelDict extends DictionaryRepository {
+  _FakeCssAppModelDict(
+    super.db,
+    this._app, {
+    super.onHistoryLoaded,
+    super.isLowMemory,
+  });
+
+  final _FakeCssAppModel _app;
+
+  @override
+  List<Dictionary> get dictionaries => _app._dictionaries;
+}
+
+/// [_FakeCssAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeCssAppModelPrefs extends PreferencesRepository {
+  _FakeCssAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _FakeCssAppModel _app;
+
+  @override
+  String get globalDictCSS => _app.savedGlobalCss;
+
+  @override
+  Map<String, String> get customDictCSS => _app.savedCustomCss;
+
+  @override
+  String getCustomCSSForDict(String dictName) =>
+      _app.savedCustomCss[dictName] ?? '';
 
   @override
   Future<void> setCustomCSSForDict(String dictName, String css) async {
-    savedCustomCss[dictName] = css;
+    _app.savedCustomCss[dictName] = css;
   }
 
   @override
   Future<void> setGlobalDictCSS(String css) async {
-    savedGlobalCss = css;
+    _app.savedGlobalCss = css;
   }
 }
 
@@ -801,14 +860,10 @@ void main() {
     final Object initialDraftScope = draftCoordinator.draftScope;
     container.read(profileViewModelProvider);
     await tester.runAsync(() async {
-      for (
-        int attempt = 0;
-        attempt < 100 &&
-            container.read(profileViewModelProvider).activeProfileId < 0;
-        attempt++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => !(container.read(profileViewModelProvider).activeProfileId < 0),
+        what: '!(container.read(profileViewModelProvider).activeProfileId < 0)',
+      );
     });
     await tester.pump();
     expect(

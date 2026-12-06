@@ -14,7 +14,7 @@ import 'package:path/path.dart' as p;
 /// 向后兼容：清单里 PDF 的 `hasContent` 仍恒 false（旧 client 不认 PDF，看不到就
 /// 不会拿 EpubImporter 去吃它），新 additive 字段 `hasPdfContent` 只有新 client 消费；
 /// client → host 推 PDF 只在 host 于 `/api/capabilities` 显式声明能收时才发
-/// （[kLiveLibraryPdfBooksCapability]）——无头服务端没有 PDF 渲染引擎、收不了。
+/// （[kLiveLibraryPdfBooksCapability]）——宿主装配里没有 PDF 导入能力（`pdfBooks` 模块不在）就不宣称、收不了。
 const String kLiveLibraryPdfBooksCapability = 'pdfBooks';
 
 /// PDF 文件头魔数。规范允许头部前有少量垃圾字节（在前 1024 字节内出现即可），
@@ -26,13 +26,14 @@ const int _kPdfMagicWindow = 1024;
 
 /// PDF 书主文件的绝对路径（`extractDir/epubPath`）——与 app 侧 `bookMainFilePath`
 /// 的 PDF 分支同一口径（那里直接调本函数）。
-String pdfBookFilePath(EpubBookRow row) => p.join(row.extractDir, row.epubPath);
+String pdfBookFilePath(EpubBookRow row) =>
+    p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath);
 
 /// 这本书能不能经互联通道导出为 PDF：格式是 PDF 且原件此刻在盘上（非空）。
 /// 清单的 `hasPdfContent`、导出端点、client 推送与书架下载复用判据共用这一条。
 bool hasExportablePdfContent(EpubBookRow row) => hasExportablePdfFile(
   format: row.format,
-  extractDir: row.extractDir,
+  extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
   epubPath: row.epubPath,
 );
 
@@ -57,7 +58,10 @@ bool hasExportablePdfFile({
 /// isolate 上（app 里即 UI isolate），不做同步 stat。
 Future<bool> hasExportablePdfContentAsync(EpubBookRow row) async {
   if (BookFormat.parseOrEpub(row.format) != BookFormat.pdf) return false;
-  if (row.extractDir.isEmpty || row.epubPath.isEmpty) return false;
+  if (rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
+      row.epubPath.isEmpty) {
+    return false;
+  }
   try {
     final File file = File(pdfBookFilePath(row));
     return await file.exists() && await file.length() > 0;

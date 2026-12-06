@@ -9,7 +9,6 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import 'package:test/test.dart';
 
@@ -196,25 +195,28 @@ void main() {
         localUpdatedAtMs: 5,
         remotePositionMs: 300,
         remoteUpdatedAtMs: 5,
+        nowMs: 1700000000000,
       ),
       (positionMs: 300, updatedAtMs: 5),
     );
     expect(
-      resolveBookProgressSync(
-        local: const RemoteBookProgress(
-          sectionIndex: 2,
-          normCharOffset: 0,
-          charOffset: -1,
-          updatedAtMs: 9,
-        ),
-        remote: const RemoteBookProgress(
+      compareRegisterLww(
+        kBookProgressRegister,
+        const RemoteBookProgress(
           sectionIndex: 1,
           normCharOffset: 0,
           charOffset: -1,
           updatedAtMs: 10,
         ),
-      ).sectionIndex,
-      1,
+        const RemoteBookProgress(
+          sectionIndex: 2,
+          normCharOffset: 0,
+          charOffset: -1,
+          updatedAtMs: 9,
+        ),
+        nowMs: 1700000000000,
+      ),
+      greaterThan(0),
     );
   });
 }

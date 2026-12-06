@@ -64,8 +64,9 @@ void main() {
     expect(init.exitCode, 0, reason: '${init.stderr}');
     state = '$checkout/.git/fushi-dist';
     Directory(state).createSync(recursive: true);
-    // 只列本文件直接执行或 source 的脚本；它们 source 的同伴由夹具按真实引入
-    // 关系补齐（worker_slot.sh 是直接执行的，不被谁 source，所以单列）。
+    // 只列本文件自己直接执行（watch / kill / slot）或 source（proc）的脚本；
+    // 它们 source 或 `bash x.sh` 执行的同伴由夹具按真实引入关系补齐（如 slot
+    // 执行 kill、kill 再 source proc）。
     tool = '$checkout/fushi/$distWorkerScriptsDir';
     for (final String f in <String>[
       'worker_watch.sh',
@@ -115,7 +116,11 @@ void main() {
   }) => Process.run(
     bash,
     <String>['$tool/worker_watch.sh', state, 'prepare', 'bash', '-c', command],
-    environment: <String, String>{'DIST_WATCH_TICK': '1', ...env},
+    environment: <String, String>{
+      'DIST_WATCH_TICK': '1',
+      'DIST_TENURE': _runA,
+      ...env,
+    },
   );
 
   /// A command that names its phase, leaves a grandchild and hangs.
@@ -124,6 +129,54 @@ void main() {
       'sleep 300 & echo \$! > "$state/grandchild"; sleep 300';
 
   group('worker_watch.sh', () {
+    // Review of #4872: the watch took whoever owned the lock as it started
+    // for its run, so a prepare whose lock was taken over went on as the
+    // new owner's. It works for the run the caller names (DIST_TENURE),
+    // registered as the holder before it looks.
+    test(
+      'works only for the run it is told: a lock that is another run\'s '
+      'refuses the step before the command starts, and no holder stays',
+      () async {
+        lock(_runB);
+        ProcessResult r = await watch('echo ran > "$state/ran"');
+        expect(r.exitCode, 2);
+        expect(
+          '${r.stderr}',
+          contains('slot is not locked by $_runA (it is $_runB\'s now)'),
+        );
+        expect(File('$state/ran').existsSync(), isFalse);
+        expect(File('$state/holder').existsSync(), isFalse);
+        expect(read('lock/owner'), _runB);
+      },
+    );
+
+    // Second review of #4872: the owner check comes after the holder entry
+    // (worker_proc.sh wp_claim), so a taker that moves the lock aside and
+    // then finds no holder can never meet a step that already passed its
+    // check. Here the owner file is a FIFO: reading it waits until this
+    // test writes, so the holder entry is looked at while the step is
+    // exactly at its check.
+    test('the holder is on record before the lock is checked', () async {
+      Directory('$state/lock').createSync(recursive: true);
+      final ProcessResult fifo = Process.runSync(bash, <String>[
+        '-c',
+        'mkfifo "$state/lock/owner"',
+      ]);
+      expect(fifo.exitCode, 0, reason: '${fifo.stderr}');
+      final Future<ProcessResult> step = watch('echo ran');
+      await until(() => File('$state/holder').existsSync());
+      final bool before = File('$state/holder').existsSync();
+      // Lets the check read run A and go on.
+      Process.runSync(bash, <String>[
+        '-c',
+        'echo $_runA > "$state/lock/owner"',
+      ]);
+      final ProcessResult r = await step;
+      expect(before, isTrue, reason: 'nobody on record during the check');
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('ran'));
+    });
+
     test(
       'passes a command through: output, exit code, the lock kept',
       () async {
@@ -139,6 +192,7 @@ void main() {
     test(
       'a failed command keeps its exit code and says why on stderr',
       () async {
+        lock(_runA);
         final ProcessResult r = await watch(
           'echo "3 60 flutter sdk" > "\$DIST_WATCH_PHASE"; sleep 2; '
           'echo "error: this worker runs Flutter 1, pinned 2" >&2; exit 3',
@@ -165,6 +219,7 @@ void main() {
         markTestSkipped('SIGPIPE is already ignored in this process tree');
         return;
       }
+      lock(_runA);
       final ProcessResult r = await watch(probe);
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect('${r.stdout}', contains('yes=141'));
@@ -264,6 +319,7 @@ void main() {
           environment: <String, String>{
             'DIST_WATCH_TICK': '1',
             'DIST_WATCH_REPORT': '1',
+            'DIST_TENURE': _runA,
           },
         );
         expect('${r.stdout}', contains('watch=77'), reason: '${r.stderr}');
@@ -276,11 +332,35 @@ void main() {
   });
 
   group('worker_proc.sh heartbeat of a batch', () {
+    // Every work here is a step of run A on its lock (worker_proc.sh
+    // wp_claim): the runners export DIST_TENURE=A.
+    setUp(() => lock(_runA));
+
+    test('a work for a run whose lock is another\'s is refused before it '
+        'starts (wp_claim), and leaves no holder', () async {
+      lock(_runB);
+      File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+echo started
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+      ]);
+      expect(r.exitCode, 2);
+      expect('${r.stdout}', isNot(contains('started')));
+      expect('${r.stderr}', contains('slot is not locked by $_runA'));
+      expect(File('$state/holder').existsSync(), isFalse);
+    });
+
     test(
       'the session gone: the script gets HUP and its trap ends the work',
       () async {
         lock(_runA);
         File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 state=\$1
 sleep 300 &
@@ -312,6 +392,7 @@ wait "\$pid"
         'sleep does not hold it open until its next beat', () async {
       lock(_runA);
       File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 wp_work_begin "\$1" run
 sleep 1
@@ -337,6 +418,7 @@ echo done
       'outlived its flutter tool on self-linux for a day and a half)',
       () async {
         File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 state=\$1
 wp_spawn bash -c 'sleep 300 > /dev/null 2>&1 & echo \$! > "\$0/grandchild"; exit 0' "\$state" < /dev/null
@@ -361,6 +443,7 @@ wp_reap "\$pid"
     test('the work ends by saying what it took: its peak, and that it was '
         'ended past its ceiling', () async {
       File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 wp_work_begin "\$1" run
 echo 4321 > "\$wp_peak_file"
@@ -380,12 +463,129 @@ ls "\$1" | grep -c '^peak' || true
       expect('${r.stdout}'.trim(), '0', reason: 'its files are gone');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
+    test('a work with no peak measured says so in its place: not sampled is '
+        'never a missing line or a 0', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+wp_work_end "\$1"
+''');
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final List<String> err = '${r.stderr}'.trim().split('\n');
+      expect(err, contains('$kDistPeakNoneMarker ended before a second look'));
+      expect('${r.stderr}', isNot(contains(kDistPeakMarker)));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    /// Runs `wp_spawn <work>` as a batch does and returns its stderr.
+    Future<String> sampled(String work) async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
+. "$tool/worker_proc.sh"
+state=\$1
+wp_work_begin "\$state" run
+wp_spawn $work < /dev/null
+pid=\$wp_child
+wp_wait "\$pid"
+wp_reap "\$pid"
+wp_work_end "\$state"
+''');
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        // Past the first two seconds' 0.2 s looks, none for 30 s.
+        environment: <String, String>{
+          'DIST_ALIVE_EVERY': '60',
+          'DIST_MEM_EVERY': '30',
+        },
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      return '${r.stderr}';
+    }
+
+    test(
+      'the sampler looks again within its first two seconds and never keeps '
+      'its first look: a work of a second reports what it took (macOS: its '
+      'footprint, compressed memory included), one gone before the second '
+      'look reports no peak (2026-12-02: "peak 1 MB" / "peak 6 MB" of short '
+      'batches went down as measurements)',
+      () async {
+        // 300 MB of one letter at once, held a second: perl allocates it in
+        // one go (a shell string grows at ~40 MB/s on self-mac), and memory
+        // that compressible is what macOS compresses first.
+        final String big = await sampled(
+          'perl -e \'\$x = "a" x (300 * 1024 * 1024); sleep 1\'',
+        );
+        final String peak = big
+            .split('\n')
+            .firstWhere(
+              (String l) => l.startsWith(kDistPeakMarker),
+              orElse: () => fail('no peak: $big'),
+            );
+        expect(
+          int.parse(peak.substring(kDistPeakMarker.length).trim()),
+          greaterThan(250),
+          reason: big,
+        );
+        final String quick = await sampled('sleep 0.05');
+        expect(quick, contains(kDistPeakNoneMarker), reason: quick);
+        expect(quick, isNot(contains(kDistPeakMarker)), reason: quick);
+      },
+      skip: Platform.isWindows ? 'no process group memory in Git Bash' : null,
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('macOS measures a group by top\'s MEM (its physical footprint, '
+        'compressed and swapped memory included), never by ps rss '
+        '(2026-12-02: self-mac had 14.5 GB in its compressor, and ps put '
+        'processes top saw at 926 MB and 1236 MB at 0 MB and 6 MB)', () async {
+      final ProcessResult r = await Process.run(bash, <String>[
+        '-c',
+        '. "$tool/worker_proc.sh"; '
+            "printf 'PGRP MEM\\n55671 926M\\n55671 3040K+\\n55671 1.5G-\\n"
+            "99 5G\\n55671 1048576\\n' | wp_top_group_mb 55671",
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      // 926 + 3040/1024 + 1.5 * 1024 + 1 (bytes), not group 99's.
+      expect('${r.stdout}'.trim(), '2465');
+      final String proc = File('$tool/worker_proc.sh').readAsStringSync();
+      final String darwin = RegExp(
+        r'wp_group_mem_mb\(\) \{.*?Darwin\)(.*?);;',
+        dotAll: true,
+      ).firstMatch(proc)![1]!;
+      expect(darwin, contains('top -l 1 -stats pgrp,mem'));
+      expect(darwin, contains('wp_top_group_mb'));
+      expect(darwin, isNot(contains('rss')));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test(
+      'where the process memory cannot be read (Git Bash) the work says so '
+      'instead of a peak',
+      () async {
+        final String err = await sampled('sleep 1');
+        expect(
+          err,
+          contains('$kDistPeakNoneMarker process memory unreadable here'),
+          reason: err,
+        );
+        expect(err, isNot(contains(kDistPeakMarker)), reason: err);
+      },
+      skip: Platform.isWindows ? null : 'Git Bash only',
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
     test(
       'the sampler keeps the peak of the work\'s process group and ends it '
       'past DIST_MEM_CAP_MB (2026-12-02: self-linux OOM-killed full analyzes '
       'instead)',
       () async {
         File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 state=\$1
 wp_work_begin "\$state" run
@@ -420,7 +620,7 @@ wp_work_end "\$state"
         expect('${r.stderr}', contains(kDistPeakMarker));
       },
       // Git Bash cannot see the resident memory of the Windows programs it
-      // starts (worker_proc.sh wp_group_rss_mb).
+      // starts (worker_proc.sh wp_group_mem_mb).
       skip: Platform.isWindows ? 'no process group memory in Git Bash' : null,
       timeout: const Timeout(Duration(minutes: 2)),
     );
@@ -432,6 +632,7 @@ wp_work_end "\$state"
       // the same on every OS, only the reading differs (wp_mem_avail_mb).
       String runner(String body) =>
           '''
+export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 wp_mem_avail_mb() { echo "\$FAKE_AVAIL"; }
 $body
@@ -524,6 +725,7 @@ ls "\$DIST_MEM_DIR" | grep '^res' || true
         'stderr, only its exit status (2026-12-02: bash 3.2 on self-mac '
         'wrote "Terminated: 15" lines into it)', () async {
       File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 wp_spawn sleep 60 < /dev/null
 pid=\$wp_child
@@ -608,7 +810,7 @@ wp_reap "\$pid"
       final String prepare = File(
         '$distWorkerScriptsDir/worker_prepare.sh',
       ).readAsStringSync();
-      expect(prepare, contains('worker_watch.sh "\$state" prepare'));
+      expect(prepare, contains('/worker_watch.sh" "\$state" prepare'));
       expect(prepare, isNot(contains('while sleep')));
       // Every `==>` step of the prepare names its limits.
       expect(
@@ -620,10 +822,95 @@ wp_reap "\$pid"
     });
   });
 
+  // Every scheduler generation installs develop's worker scripts on a
+  // trusted machine (sched_worker_scripts.dart), so develop's scripts take
+  // the calls of every generation still running (docs/agent/heavy-lease.md).
+  // Second review of #4872: the new ones refused the calls of generation
+  // 30 and before -- no DIST_TENURE, no commit for the prepare.
+  group('callers of generation 30 and before', () {
+    test('a watch with no DIST_TENURE works for the lock\'s owner, and for '
+        'nobody on an unlocked checkout, as before', () async {
+      lock(_runA);
+      ProcessResult r = await watch(
+        'echo ran',
+        env: <String, String>{'DIST_TENURE': ''},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('ran'));
+      expect(read('lock/owner'), _runA);
+      Directory('$state/lock').deleteSync(recursive: true);
+      r = await watch('echo ran', env: <String, String>{'DIST_TENURE': ''});
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    });
+
+    test('a batch with no DIST_TENURE works as before', () async {
+      lock(_runA);
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+echo "started for \$DIST_TENURE"
+wp_work_end "\$1"
+''');
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>['$checkout/runner.sh', state],
+        environment: <String, String>{'DIST_ALIVE_EVERY': '60'},
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect('${r.stdout}', contains('started for $_runA'));
+    });
+
+    test('worker_prepare.sh with no commit (the caller checked it out) skips '
+        'the checkout and prepares', () async {
+      installWorkerScript('worker_prepare.sh', Directory(checkout));
+      lock(_runA);
+      File(
+        '$checkout/fushi/.fvmrc',
+      ).writeAsStringSync('{"flutter": "9.9.9"}\n');
+      // Stand-ins: a flutter of another version (the prepare stops at its
+      // first check, exit 3) and a git that says when it is asked to check
+      // something out.
+      final Directory bin = Directory('${home.path}/bin')..createSync();
+      final String real =
+          '${Process.runSync(bash, <String>['-c', 'command -v git']).stdout}'
+              .trim();
+      File('${bin.path}/flutter').writeAsStringSync(
+        '#!/usr/bin/env bash\necho "Flutter 0.0.0 • channel x"\n',
+      );
+      File('${bin.path}/git').writeAsStringSync(
+        '#!/usr/bin/env bash\n'
+        '[ "\$1" = checkout ] && echo "git checkout ran" >&2\n'
+        'exec "$real" "\$@"\n',
+      );
+      Process.runSync(bash, <String>[
+        '-c',
+        'chmod +x "\$1"/flutter "\$1"/git',
+        '-',
+        bin.path,
+      ]);
+      final ProcessResult r = await Process.run(
+        bash,
+        <String>[
+          '-c',
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$0"',
+          '$tool/worker_prepare.sh',
+          bin.path.replaceAll(r'\', '/'),
+        ],
+        environment: <String, String>{'DIST_WATCH_TICK': '1'},
+      );
+      expect(r.exitCode, 3, reason: '${r.stdout}\n${r.stderr}');
+      expect('${r.stderr}', contains("this worker runs Flutter '0.0.0'"));
+      expect('${r.stdout}', isNot(contains('==> checkout')));
+      expect('${r.stderr}', isNot(contains('git checkout ran')));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  });
+
   group('worker_kill.sh', () {
     /// A watch whose output goes to a file (nothing tells it the session is
     /// gone), hanging in a phase with a long limit.
     Future<Process> leftBehind() async {
+      lock(_runA);
       final Process p = await Process.start(
         bash,
         <String>[
@@ -631,7 +918,10 @@ wp_reap "\$pid"
           'bash "$tool/worker_watch.sh" "$state" prepare bash -c '
               '\'${hang('900 900 pub get')}\' > "$state/out.log" 2>&1',
         ],
-        environment: <String, String>{'DIST_WATCH_TICK': '1'},
+        environment: <String, String>{
+          'DIST_WATCH_TICK': '1',
+          'DIST_TENURE': _runA,
+        },
       );
       await until(
         () =>
@@ -663,6 +953,7 @@ wp_reap "\$pid"
         'ended (the script was killed outright, the tool exited, a tester '
         'stayed)', () async {
       File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 state=\$1
 wp_spawn bash -c 'sleep 300 > /dev/null 2>&1 & echo \$! > "\$0/grandchild"; exit 0' "\$state" < /dev/null

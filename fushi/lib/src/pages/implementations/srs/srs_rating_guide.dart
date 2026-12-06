@@ -18,7 +18,6 @@ import 'package:fushi/src/srs/srs_providers.dart' show srsRunLogged;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -56,8 +55,6 @@ class SrsRatingGuide extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
     final List<(SrsRatingTone, String, String)> rows =
         <(SrsRatingTone, String, String)>[
           (SrsRatingTone.again, t.srs_rating_again, t.srs_rating_guide_again),
@@ -87,7 +84,7 @@ class SrsRatingGuide extends ConsumerWidget {
                 children: <Widget>[
                   _ToneChip(
                     label: rows[i].$2,
-                    colors: srsRatingColors(rows[i].$1, cs, apple: apple),
+                    colors: srsRatingColors(context, rows[i].$1),
                   ),
                   Expanded(child: Text(rows[i].$3, style: body)),
                 ],

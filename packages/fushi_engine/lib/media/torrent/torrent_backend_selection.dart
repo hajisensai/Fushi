@@ -38,6 +38,7 @@
 /// 与设计系统无关的纯 Dart 层（引擎包，不依赖 Flutter）。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
@@ -226,8 +227,7 @@ final class UnsupportedRemoteTorrentBackendSource
   TorrentBackend open(
     QbConnectionConfig config,
     TrackerSubscriptionService trackers,
-  ) =>
-      throw UnsupportedError('this host cannot borrow a remote torrent engine');
+  ) => throw InvariantError('this host cannot borrow a remote torrent engine');
 }
 
 /// 唯一的后端构造工厂：三种后端都挂同一份 tracker 订阅。
@@ -512,7 +512,8 @@ final class TorrentBackendPlacement {
 }
 
 /// 问到一个此刻不可用的后端（显式选的内置引擎缺运行库 / 下载服务还没备好路径）时给的
-/// 后端：探测如实报 [reason]，所有操作按 [TorrentBackend] 的容错契约返回失败值。它让
+/// 后端：探测如实报 [reason]，列种子抛 [TorrentBackendUnreachable]，其余操作按
+/// [TorrentBackend] 的容错契约返回失败值。它让
 /// 「显式选的后端不可用」不必悄悄换成另一台后端（BUG-5731）。
 final class UnavailableTorrentBackend
     with TorrentBackendWithoutOptionalOps
@@ -538,11 +539,13 @@ final class UnavailableTorrentBackend
     bool firstLastPiecePrio = false,
   }) async => false;
 
+  /// 列不出来：按 [TorrentBackend.listTorrents] 的契约抛 [TorrentBackendUnreachable]，
+  /// 不折叠成空列表（空列表 = 连上了确实没有，调用方会把它上面的任务判成丢失）。
   @override
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
-  }) async => const <TorrentSnapshot>[];
+  }) async => throw TorrentBackendUnreachable(reason);
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>

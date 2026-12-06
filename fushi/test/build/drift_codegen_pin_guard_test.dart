@@ -1,3 +1,4 @@
+// tests-for-changes: packages/*/*
 import 'dart:io';
 
 import 'package:test/test.dart';

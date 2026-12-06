@@ -43,7 +43,7 @@ import 'package:fushi_server/src/admin/admin_dictionary_import.dart';
 import 'package:fushi_server/src/admin/upload_store.dart';
 import 'package:fushi_server/src/commands/dict_commands.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart'
     show measureTreeBytes;
 import 'package:path/path.dart' as p;
@@ -342,10 +342,10 @@ class AdminDictionaries {
       return _err(409, 'dictionary engine unavailable');
     }
     if (query.trim().isEmpty) return _err(400, 'q is required');
-    final DictionarySearchResult? result = engine.search(
+    final DictionarySearchResult? result = (await engine.lookup(
       query,
       maximumTerms: _kLookupMaxTerms,
-    );
+    ))?.result;
     return _json(<String, Object?>{
       'query': query,
       'searchTerm': result?.searchTerm,

@@ -98,7 +98,7 @@ void main() {
     final String body = webPage.substring(at, webPage.indexOf('\n  }\n', at));
     expect(body.contains('_controller.skipToCue(cue)'), isTrue);
     expect(body.contains('_controller.notifyExternalSeek(ms)'), isTrue);
-    expect(body.contains('_seekLedger.begin(ms)'), isTrue);
+    expect(body.contains('_seekLedger.begin()'), isTrue);
     expect(body.contains('_seekLedger.notSent(id)'), isTrue);
     expect(
       webPage.contains('_controller.bindSeekBackend(_seekLedger)'),

@@ -16,10 +16,13 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
+
+import '../helpers/video_progress_seed.dart';
+import '../helpers/video_progress_fields.dart';
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 
@@ -62,6 +65,7 @@ class _FakePositionBackend extends InterconnectSyncBackend
       localUpdatedAtMs: storedAt,
       remotePositionMs: positionMs,
       remoteUpdatedAtMs: capFutureSyncStamp(updatedAtMs, nowMs: now),
+      nowMs: now,
     );
     if (winner.positionMs == current.positionMs &&
         winner.updatedAtMs == storedAt) {
@@ -114,12 +118,11 @@ Future<void> _seedLocalVideoRow(
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: uid,
-      videoPath: '/tmp/$uid.mp4',
-      lastPositionMs: Value(positionMs),
-      lastPlayedAt: Value(playedAt),
+      videoPath: rootRegistry.toStored('/tmp/$uid.mp4'),
     ),
   );
-  await db.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), atMs);
+  await seedVideoProgress(db, uid, positionMs: positionMs, playedAt: playedAt);
+  await setTestVideoPositionAt(db, uid, atMs);
 }
 
 void main() {
@@ -247,14 +250,14 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/v',
           title: 'V',
-          videoPath: f.path,
+          videoPath: rootRegistry.toStored(f.path),
         ),
       );
       await hostDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'AB',
           alignmentFormat: 'srt',
-          alignmentPath: '/tmp/AB.srt',
+          alignmentPath: rootRegistry.toStored('/tmp/AB.srt'),
         ),
       );
     });
@@ -267,10 +270,7 @@ void main() {
     test('视频：上报的未来戳被截到 now + 余量，不能永久锁死后续写入', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
       await host.putVideoPosition('video/v', 600000, now + 86400000);
-      final int storedAt = await hostDb.getPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/v'),
-        0,
-      );
+      final int storedAt = await testVideoPositionAt(hostDb, 'video/v');
       expect(
         storedAt,
         lessThanOrEqualTo(
@@ -282,46 +282,22 @@ void main() {
 
     test('视频：已存的超限毒戳被下一次正常上报覆盖', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/v'),
-        100,
-      );
-      await hostDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/v'),
-        now + 86400000,
-      );
+      await setTestVideoPositionMs(hostDb, 'video/v', 100);
+      await setTestVideoPositionAt(hostDb, 'video/v', now + 86400000);
       await host.putVideoPosition('video/v', 420000, now);
-      expect(
-        await hostDb.getPrefTyped<int>(
-          videoRemotePositionPrefKey('video/v'),
-          0,
-        ),
-        420000,
-      );
-      expect(
-        await hostDb.getPrefTyped<int>(
-          videoRemotePositionAtPrefKey('video/v'),
-          0,
-        ),
-        now,
-      );
+      expect(await testVideoPositionMs(hostDb, 'video/v'), 420000);
+      expect(await testVideoPositionAt(hostDb, 'video/v'), now);
     });
 
     test('有声书：同样截断未来戳、毒戳可自愈', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey('AB'), 100);
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('AB'),
-        now + 86400000,
-      );
+      await hostDb.seedAudiobookPosition('AB', 100);
+      await hostDb.seedAudiobookPositionStamp('AB', now + 86400000);
       await host.putAudiobookPosition('AB', 330000, now);
-      expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionPrefKey('AB'), 0),
-        330000,
-      );
+      expect(await hostDb.audiobookPositionOr('AB', 0), 330000);
       await host.putAudiobookPosition('AB', 340000, now + 86400000);
       expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionAtPrefKey('AB'), 0),
+        await hostDb.audiobookPositionStampOr('AB', 0),
         lessThanOrEqualTo(
           DateTime.now().millisecondsSinceEpoch + kSyncFutureStampToleranceMs,
         ),
@@ -330,7 +306,7 @@ void main() {
   });
 
   group('InterconnectPlaybackPositionSync', () {
-    test('视频 pushLocal：时间戳抬到 host+1，只改时间戳 pref、不碰 lastPlayedAt', () async {
+    test('视频 pushLocal：时间戳抬到 host+1，断点位置与播放时刻不动', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       await _seedLocalVideoRow(
@@ -364,11 +340,11 @@ void main() {
         _pos(800000, 5001),
         reason: 'host 端严格较新者胜，戳不抬就会被丢弃',
       );
-      expect(
-        await db.getPrefTyped<int>(videoRemotePositionAtPrefKey('v1'), 0),
-        5001,
-      );
+      expect(await testVideoPositionAt(db, 'v1'), 5001);
+      // 抬戳只改断点的 LWW 戳（`position_at`），播放时刻（`played_at`，视图的
+      // lastPlayedAt）不动：抬戳不是一次观看，不能污染续播锚点（BUG-1542）。
       final VideoBookRow row = (await db.getVideoBookByBookUid('v1'))!;
+      expect(row.lastPositionMs, 800000);
       expect(row.lastPlayedAt, 1000, reason: '抬戳不是一次观看，不能污染续播锚点（BUG-1542）');
       expect(await sync.baseline('v1'), 800000);
     });
@@ -380,8 +356,8 @@ void main() {
       // 用写死的过去时刻会让「毒戳」在它们眼里是个可信的旧戳。
       final int now = DateTime.now().millisecondsSinceEpoch;
       final int poison = now + 86400000;
-      await db.setPrefTyped<int>(videoRemotePositionPrefKey('vp'), 800000);
-      await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('vp'), now - 10);
+      await setTestVideoPositionMs(db, 'vp', 800000);
+      await setTestVideoPositionAt(db, 'vp', now - 10);
       final _FakePositionBackend backend = _FakePositionBackend()
         ..video['vp'] = _pos(100000, poison);
       final InterconnectPlaybackPositionSync sync =
@@ -402,10 +378,7 @@ void main() {
         lessThanOrEqualTo(now + kSyncFutureStampToleranceMs),
         reason: '毒戳 + 1 不能抬进本端 _at_ pref',
       );
-      expect(
-        await db.getPrefTyped<int>(videoRemotePositionAtPrefKey('vp'), 0),
-        agreed.updatedAtMs,
-      );
+      expect(await testVideoPositionAt(db, 'vp'), agreed.updatedAtMs);
 
       // 真 host 会截断上报戳、把毒戳当 0 比较——这里把 host 存值换成截断后的结果，
       // 模拟下一轮 sweep：两端位置与时间戳都一致 → alignSynced 不再 PUT。
@@ -440,15 +413,15 @@ void main() {
             kind: PlaybackPositionKind.video,
           );
       // 起点：A 与 host 在 100 达成一致（基线 100）。
-      await dbA.setPrefTyped<int>(videoRemotePositionPrefKey('relay'), 100);
-      await dbA.setPrefTyped<int>(videoRemotePositionAtPrefKey('relay'), 1000);
+      await setTestVideoPositionMs(dbA, 'relay', 100);
+      await setTestVideoPositionAt(dbA, 'relay', 1000);
       host.video['relay'] = _pos(100, 1000);
       await syncA.recordBaseline('relay', 100);
 
       // A 串流看到 600：播放页写本地 pref 后走 reportLive 上报（与
-      // video_fushi_page._persistRemotePosition 同一入口）。
-      await dbA.setPrefTyped<int>(videoRemotePositionPrefKey('relay'), 600);
-      await dbA.setPrefTyped<int>(videoRemotePositionAtPrefKey('relay'), 2000);
+      // video_fushi_page._recordAndReportRemoteProgress 同一入口）。
+      await setTestVideoPositionMs(dbA, 'relay', 600);
+      await setTestVideoPositionAt(dbA, 'relay', 2000);
       await syncA.reportLive('relay', _pos(600, 2000));
       expect(host.video['relay'], _pos(600, 2000));
       expect(await syncA.baseline('relay'), 600);
@@ -467,10 +440,7 @@ void main() {
       );
       expect(action, RegisterSyncAction.applyRemote, reason: '顺序接力不是分叉');
       await syncA.applyRemote('relay', remote, local: local);
-      expect(
-        await dbA.getPrefTyped<int>(videoRemotePositionPrefKey('relay'), 0),
-        900,
-      );
+      expect(await testVideoPositionMs(dbA, 'relay'), 900);
       expect(await syncA.baseline('relay'), 900);
     });
 
@@ -502,17 +472,14 @@ void main() {
         local: await sync.localValue('stream'),
       );
       expect(await db.getVideoBookByBookUid('stream'), isNull);
-      expect(
-        await db.getPrefTyped<int>(videoRemotePositionPrefKey('stream'), 0),
-        90000,
-      );
+      expect(await testVideoPositionMs(db, 'stream'), 90000);
     });
 
     test('有声书 alignSynced：同位置时把较新时间戳对齐到本端并记基线', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
-      await db.setPrefTyped<int>(audiobookPositionPrefKey('AB'), 5000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey('AB'), 10);
+      await db.seedAudiobookPosition('AB', 5000);
+      await db.seedAudiobookPositionStamp('AB', 10);
       final _FakePositionBackend backend = _FakePositionBackend();
       final InterconnectPlaybackPositionSync sync =
           InterconnectPlaybackPositionSync(
@@ -527,10 +494,7 @@ void main() {
         remote: _pos(5000, 20),
       );
       expect(changed, isTrue);
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionAtPrefKey('AB'), 0),
-        20,
-      );
+      expect(await db.audiobookPositionStampOr('AB', 0), 20);
       expect(await sync.baseline('AB'), 5000);
       expect(backend.puts, isEmpty);
     });

@@ -30,12 +30,12 @@ void main() {
       addTearDown(controller.dispose);
 
       controller.holdChapterTransition();
-      expect(controller.chapterTransitionHeldForTesting, isTrue);
+      expect(controller.coordinator.crossChapterPending, isTrue);
 
       controller.abortChapterTransition();
 
       expect(
-        controller.chapterTransitionHeldForTesting,
+        controller.coordinator.crossChapterPending,
         isFalse,
         reason:
             '导航中止意味着 notifySectionRestoreCompleted 永远不会来，'
@@ -53,7 +53,7 @@ void main() {
       controller.abortChapterTransition();
 
       expect(
-        controller.chapterTransitionHeldForTesting,
+        controller.coordinator.crossChapterPending,
         isTrue,
         reason:
             '序列用守卫挡住中间章回执的重入（TODO-1037），'
@@ -64,7 +64,7 @@ void main() {
       controller.setImageChapterPauseActive(false);
       controller.abortChapterTransition();
 
-      expect(controller.chapterTransitionHeldForTesting, isFalse);
+      expect(controller.coordinator.crossChapterPending, isFalse);
     });
   });
 
@@ -164,21 +164,27 @@ void main() {
       );
     });
 
-    test('解除用 abortChapterTransition 而非裸 cancelChapterTransition', () {
-      final String controllerSrc = File(
-        'lib/src/media/audiobook/audiobook_controller.dart',
+    test('解除守卫一律经 _releaseSectionGuard，尊重图片章停留序列', () {
+      final String coordinatorSrc = File(
+        '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
       ).readAsStringSync();
       final String body = methodBody(
-        controllerSrc,
-        'void abortChapterTransition() {',
+        coordinatorSrc,
+        'void _releaseSectionGuard() {',
       );
       expect(
-        containsCodeLine(body, 'if (_imageChapterPauseActive) return;'),
+        containsCodeLine(body, 'if (imageChapterSequenceActive) return;'),
         isTrue,
         reason:
-            'abort 与 cancel 的唯一差别就是尊重图片章停留序列，'
-            '这条早退丢了就会复现 TODO-1037 的一步跳过剩余图片章',
+            '序列自己的每一步导航都走取消，这条早退丢了就会复现 TODO-1037 '
+            '的一步跳过剩余图片章',
       );
+      for (final String release in <String>[
+        'void abortChapterTransition() => _releaseSectionGuard();',
+        'void cancelChapterTransition() => _releaseSectionGuard();',
+      ]) {
+        expect(coordinatorSrc, contains(release));
+      }
     });
   });
 }

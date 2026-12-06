@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dist_test worker: who is working on a checkout, and how its work ends.
-# Sourced by worker_watch.sh, worker_run.sh, worker_analyze.sh,
+# Sourced by worker_watch.sh, worker_run.sh, worker_analyze.sh, worker_prepare.sh,
 # worker_build.sh and worker_kill.sh (always the copies of one snapshot).
 #
 # One rule for everything that runs on a worker checkout (2026-11-29: stuck
@@ -21,15 +21,75 @@
 #     file to tell a run who has the checkout.
 
 WP_ALIVE='::fushi-dist alive::'
+
+# wp_python: the Python 3 this machine has, as a command line on stdout --
+# `python3`, `python` (when that is a Python 3), or Windows' launcher
+# `py -3` (BUG-5856: wight-win's Git Bash has only `py`, and every prepare
+# died at "vendored binaries" with `python: command not found`). Each is
+# run, not just looked up: Windows' `python3` / `python` may be the Store
+# alias that exits non-zero. Returns 1 with nothing printed when there is
+# none. Callers split the line into an array (`read -r -a`), one place for
+# worker_prepare.sh (its --missing probe and its phases) and worker_build.sh.
+wp_python() {
+  local c
+  for c in python3 python 'py -3'; do
+    # shellcheck disable=SC2086 # `py -3` is split on purpose
+    if $c -c 'import sys; sys.exit(sys.version_info[0] != 3)' > /dev/null 2>&1; then
+      echo "$c"
+      return 0
+    fi
+  done
+  return 1
+}
 # What the work took (sched_worker_config.dart kDistPeakMarker /
 # kDistOverCapMarker), written to stderr as the work ends.
 WP_PEAK='::fushi-dist peak-mb::'
 WP_OVER_CAP='::fushi-dist over-cap::'
+# No peak was measured (kDistPeakNoneMarker): `<marker> <why>` in its place,
+# so "not sampled" never reads as a peak of 0 or as a missing line.
+WP_PEAK_NONE='::fushi-dist peak-none::'
 # The machine cannot give the work what it needs now (kDistMemShortMarker):
 # `<marker> <need> <available> <held> <floor>`, and the script exits
 # WP_MEM_SHORT_EXIT before it starts anything (wp_mem_admit).
 WP_MEM_SHORT='::fushi-dist mem-short::'
 WP_MEM_SHORT_EXIT=77
+# The kernel's OOM killer ended processes on the machine while the work ran
+# (sched_worker_config.dart kDistOomKillMarker): `<marker> <kills>`, written
+# to stderr as the work ends; a red result then is no verdict.
+WP_OOM_KILL='::fushi-dist oom-kill::'
+# The work ended as a SIGKILL from outside ends it -- exit 137, or 247
+# (flutter analyze when its analysis server got -9) -- and wp_mem_watch did
+# not kill it (sched_worker_config.dart kDistKilledMarker): `<marker>
+# <exit>`. The OOM killer (Linux) and jetsam (macOS) end processes so.
+WP_KILLED='::fushi-dist killed::'
+
+# Loopback never goes through a proxy. Dart's HttpClient has no loopback
+# exemption of its own: it sends a request to 127.0.0.1 through http_proxy
+# unless no_proxy names the host. flutter_tester reaches `flutter test` over
+# a WebSocket on 127.0.0.1 (as do tests that talk to a local server), so on
+# a worker whose environment (the account's, prepareEnv, a shim's
+# prepare.env) has a proxy and no such entry, every test file failed to load
+# with errno 1225 (wight-win 2026-12-02, HTTP_PROXY=http://127.0.0.1:7890,
+# BUG-5809). Every step on a checkout sources this file (worker_watch.sh for
+# the prepare, worker_run / analyze / build.sh), after its environment is
+# set, so the loopback names are added here to both spellings, to whatever
+# list is there.
+wp_loopback_no_proxy() { # <list> -> the list with the loopback names added
+  local list="$1" h
+  for h in localhost 127.0.0.1 ::1 '[::1]'; do
+    case ",$list," in *",$h,"*) ;; *) list="${list:+$list,}$h" ;; esac
+  done
+  echo "$list"
+}
+no_proxy=$(wp_loopback_no_proxy "${no_proxy:-}${no_proxy:+${NO_PROXY:+,}}${NO_PROXY:-}")
+NO_PROXY=$no_proxy
+export no_proxy NO_PROXY
+
+# How many processes the kernel's OOM killer has ended since boot (Linux
+# /proc/vmstat oom_kill); empty where the machine does not say.
+wp_oom_kills() {
+  awk '$1 == "oom_kill" { print $2; exit }' /proc/vmstat 2>/dev/null
+}
 
 wp_now() { date +%s; }
 
@@ -117,10 +177,16 @@ wp_group_cpu() {
   esac
 }
 
-# Resident memory of the process group $1 now, in MB: every member's
-# resident set, summed. Empty where it cannot be read (Git Bash sees only
-# msys processes, not the dart / flutter_tester under them).
-wp_group_rss_mb() {
+# Memory the process group $1 takes now, in MB, summed over its members.
+# Linux: the resident set (/proc/<pid>/stat). macOS: the physical footprint
+# top reports (MEM: resident + compressed + swapped of the process), not
+# ps's rss -- macOS compresses a busy machine's memory, and a compressed page
+# leaves rss: 2026-12-02 self-mac held 14.5 GB in its compressor, and ps
+# gave 0.6 MB for each of ten flutter_tester processes top put at 590 MB to
+# 926 MB. A measurement that low books the next run far too small. Empty
+# where it cannot be read (Git Bash sees only msys processes, not the dart /
+# flutter_tester under them).
+wp_group_mem_mb() {
   case "$(uname -s)" in
     Linux)
       local page
@@ -130,9 +196,25 @@ wp_group_rss_mb() {
           { sub(/^.*\) /, ""); if ($3 == g) t += $22 }
           END { printf "%d\n", t * page / 1048576 }' ;;
     Darwin)
-      ps -A -o pgid=,rss= 2>/dev/null |
-        awk -v g="$1" '$1 == g { t += $2 } END { printf "%d\n", t / 1024 }' ;;
+      # `top -l 1` takes about 0.3 s.
+      top -l 1 -stats pgrp,mem 2>/dev/null | wp_top_group_mb "$1" ;;
   esac
+}
+
+# Sums the MEM column of `top -stats pgrp,mem` lines on stdin for process
+# group $1, in MB: a number with a unit (B, K, M, G, T; none: bytes) and
+# maybe a trailing +/- of change.
+wp_top_group_mb() {
+  awk -v g="$1" '
+    $1 == g {
+      v = $2; sub(/[+-]$/, "", v); u = substr(v, length(v)); n = v + 0
+      if (u == "K") n /= 1024
+      else if (u == "G") n *= 1024
+      else if (u == "T") n *= 1048576
+      else if (u != "M") n /= 1048576
+      t += n
+    }
+    END { printf "%d\n", t }'
 }
 
 # Memory the machine can give now, in MB: Linux MemAvailable; macOS the
@@ -248,25 +330,36 @@ wp_mem_admit() {
 }
 
 # The work's memory sampler (started by wp_spawn for a script that called
-# wp_work_begin): every DIST_MEM_EVERY seconds (2) while the process group $1
-# lives, keeps the most it took in $wp_peak_file and in the work's
-# reservation (wp_mem_admit). It ends the group, saying so in
-# $wp_peak_file.over, past DIST_MEM_CAP_MB (the ceiling the scheduler sets,
-# sched_model.dart schedRemoteCapMb), and past its estimate once the machine
+# wp_work_begin): while the process group $1 lives, every 0.2 s for its first
+# two seconds and every DIST_MEM_EVERY seconds (2) after, keeps the most it
+# took in $wp_peak_file and in the work's reservation (wp_mem_admit). The
+# first sample, taken as the group starts, is no peak (a process just
+# forked: a few MB) and is never kept: it once went down as "peak 1 MB" /
+# "peak 6 MB" of works that ended before a second look, measurements far
+# below what they took (2026-12-02). A group that cannot be read (Git Bash:
+# not its Windows programs) says so in $wp_peak_file.none. It ends the
+# group, saying so in $wp_peak_file.over, past DIST_MEM_CAP_MB (the ceiling
+# the scheduler sets, sched_model.dart schedRemoteCapMb), and past its estimate once the machine
 # has less than half of DIST_MEM_FLOOR_MB left: the work that took more than
 # it was admitted for goes, not the kernel's OOM killer's pick of whatever
 # runs there (2026-12-02: self-linux, 16 GB without swap, killed 36 of 64
 # full analyzes that way).
 wp_mem_watch() {
   local g=$1 rss peak avail cap=${DIST_MEM_CAP_MB:-0} floor=${DIST_MEM_FLOOR_MB:-1024}
-  local need=${wp_mem_need:-0}
+  local need=${wp_mem_need:-0} n=0
   case "$cap" in ''|*[!0-9]*) cap=0 ;; esac
   case "$floor" in ''|*[!0-9]*) floor=1024 ;; esac
   while wp_group_alive "$g"; do
-    rss=$(wp_group_rss_mb "$g")
-    [ -n "$rss" ] || return 0
+    rss=$(wp_group_mem_mb "$g")
+    if [ -z "$rss" ]; then
+      echo "process memory unreadable here" > "$wp_peak_file.none"
+      return 0
+    fi
+    n=$((n + 1))
     peak=$(cat "$wp_peak_file" 2>/dev/null || true)
-    [ "$rss" -gt "${peak:-0}" ] && echo "$rss" > "$wp_peak_file"
+    if [ "$n" -gt 1 ] && [ "$rss" -gt "${peak:-0}" ]; then
+      echo "$rss" > "$wp_peak_file"
+    fi
     wp_mem_renew "$rss"
     if [ "$cap" -gt 0 ] && [ "$rss" -gt "$cap" ]; then
       echo "$cap $rss" > "$wp_peak_file.over"
@@ -281,7 +374,7 @@ wp_mem_watch() {
         return 0
       fi
     fi
-    sleep "${DIST_MEM_EVERY:-2}"
+    if [ "$n" -le 10 ]; then sleep 0.2; else sleep "${DIST_MEM_EVERY:-2}"; fi
   done
 }
 
@@ -395,8 +488,40 @@ wp_holder_clear() {
   [ "$hp" != "$$" ] || rm -f "$1/holder"
 }
 
+# Registers this script ($$) as the checkout's holder $2, then checks that
+# the checkout is still locked by the run the step is for (DIST_TENURE, set
+# by the shim and the scheduler from the tenure they checked). In that
+# order: a run taking the lock over (worker_slot.sh try_lock) first moves the
+# lock aside and then looks at the holder, so of the two one always sees the
+# other -- never a step at work on a checkout another run has just taken.
+# Refused (exit 2, the scheduler's kSchedLockLostMarker): the entry goes
+# again and nothing has started.
+#
+# Without DIST_TENURE the caller is a scheduler of generation 30 or before
+# (every generation installs develop's worker scripts on a trusted machine,
+# docs/agent/heavy-lease.md): the step is its lock's owner's, as it always
+# was. That is safe: such a caller never takes a lock with handover, so its
+# lock goes to nobody while it is held. DIST_TENURE is set to that owner
+# (possibly none, as before), so the rest reads one way.
+wp_claim() {
+  local owner
+  wp_holder "$1" "$2"
+  owner=$(cat "$1/lock/owner" 2>/dev/null)
+  if [ -z "${DIST_TENURE:-}" ]; then
+    DIST_TENURE=$owner
+    export DIST_TENURE
+    return 0
+  fi
+  if [ "$owner" != "$DIST_TENURE" ]; then
+    wp_holder_clear "$1"
+    echo "error: slot is not locked by $DIST_TENURE (it is ${owner:-nobody}'s now); call lock first" >&2
+    exit 2
+  fi
+}
+
 # For a script whose own stdout is the result stream (a batch, an analyze, a
-# build): registers it as the checkout's holder $2 and starts its heartbeat.
+# build): registers it as the checkout's holder $2 (wp_claim) and starts its
+# heartbeat.
 # Every DIST_ALIVE_EVERY seconds (30), while this script lives, the heartbeat
 # touches the checkout lock and writes one WP_ALIVE line to stderr (the
 # coordinator drops those lines); a write that fails means the ssh session is
@@ -408,12 +533,13 @@ wp_holder_clear() {
 # pipes is gone -- every batch would come back up to DIST_ALIVE_EVERY late.
 wp_work_begin() {
   local state=$1 main=$$
-  # The machine's memory first: refused, nothing has started yet.
-  wp_mem_admit || exit "$WP_MEM_SHORT_EXIT"
+  wp_claim "$state" "$2"
+  # The machine's memory: refused, nothing has started yet.
+  wp_mem_admit || { wp_holder_clear "$state"; exit "$WP_MEM_SHORT_EXIT"; }
   wp_peak_file="$state/peak.$$"
+  wp_oom_from=$(wp_oom_kills)
   # One work per checkout at a time: any other peak file is a killed one's.
   rm -f "$state"/peak.*
-  wp_holder "$state" "$2"
   touch -c "$state/lock" 2>/dev/null
   (
     trap '' PIPE
@@ -449,19 +575,42 @@ wp_stop() {
   return 0
 }
 
-# The end of wp_work_begin, whichever way the work ended.
+# Writes the report line $1 to stderr for the coordinator. The session may
+# be gone (the trap of a HUP ends the work through wp_work_end): the write
+# then fails quietly instead of SIGPIPE ending the script before its own
+# exit -- every work now reports a line as it ends (a peak or
+# WP_PEAK_NONE), so that would turn every such end into a 141.
+wp_report() { ( trap '' PIPE; echo "$1" >&2 2> /dev/null ); }
+
+# The end of wp_work_begin, whichever way the work ended; $2: the work's
+# exit status when it ran to an end.
 wp_work_end() {
-  local peak over
+  local peak over none oom rc=${2:-}
   wp_stop "${wp_heartbeat:-}"
   wp_stop "${wp_mem_pid:-}"
   wp_mem_pid=
   if [ -n "${wp_peak_file:-}" ]; then
     over=$(cat "$wp_peak_file.over" 2>/dev/null || true)
     peak=$(cat "$wp_peak_file" 2>/dev/null || true)
-    [ -z "$over" ] || echo "$WP_OVER_CAP $over" >&2 2> /dev/null
-    [ -z "$peak" ] || echo "$WP_PEAK $peak" >&2 2> /dev/null
-    rm -f "$wp_peak_file" "$wp_peak_file.over"
+    none=$(cat "$wp_peak_file.none" 2>/dev/null || true)
+    [ -z "$over" ] || wp_report "$WP_OVER_CAP $over"
+    if [ -z "$over" ] && { [ "$rc" = 137 ] || [ "$rc" = 247 ]; }; then
+      wp_report "$WP_KILLED $rc"
+    fi
+    if [ -n "$peak" ]; then
+      wp_report "$WP_PEAK $peak"
+    else
+      wp_report "$WP_PEAK_NONE ${none:-ended before a second look}"
+    fi
+    rm -f "$wp_peak_file" "$wp_peak_file.over" "$wp_peak_file.none"
   fi
+  if [ -n "${wp_oom_from:-}" ]; then
+    oom=$(wp_oom_kills)
+    if [ -n "$oom" ] && [ "$oom" -gt "$wp_oom_from" ]; then
+      wp_report "$WP_OOM_KILL $((oom - wp_oom_from))"
+    fi
+  fi
+  wp_oom_from=
   [ -z "${wp_mem_res:-}" ] || rm -f "$wp_mem_res"
   wp_mem_res=
   wp_holder_clear "$1"

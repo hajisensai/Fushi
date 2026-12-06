@@ -4,10 +4,10 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart' show NativeFn, FfiStatus;
 
 import 'fushi_rwkv_library.dart';
 import 'rwkv_rows.dart';
-import 'package:fushi_ffi_view/native_call.dart' show FfiStatus;
 
 /// 哪个网络（`frwkv_model_kind`）。
 enum RwkvModelKind {
@@ -234,105 +234,140 @@ typedef _FreeBytesDart = void Function(Pointer<Uint8>, int);
 /// `frwkv_*` 符号表（加载库时一次 lookup）。
 class _Bindings {
   _Bindings(DynamicLibrary lib)
-    : modelLoad = lib.lookupFunction<_ModelLoadC, _ModelLoadDart>(
+    : modelLoad = NativeFn(
         'frwkv_model_load',
+        (String s) => lib.lookupFunction<_ModelLoadC, _ModelLoadDart>(s),
       ),
-      modelKind = lib.lookupFunction<_PtrToI32C, _PtrToI32Dart>(
+      modelKind = NativeFn(
         'frwkv_model_kind',
+        (String s) => lib.lookupFunction<_PtrToI32C, _PtrToI32Dart>(s),
       ),
-      modelFree = lib.lookup<NativeFunction<_FreeC>>('frwkv_model_free'),
-      runtimeNew = lib.lookupFunction<_RuntimeNewC, _RuntimeNewDart>(
+      modelFree = NativeFn(
+        'frwkv_model_free',
+        (String s) => lib.lookup<NativeFunction<_FreeC>>(s),
+      ),
+      runtimeNew = NativeFn(
         'frwkv_runtime_new',
+        (String s) => lib.lookupFunction<_RuntimeNewC, _RuntimeNewDart>(s),
       ),
-      runtimeFree = lib.lookup<NativeFunction<_FreeC>>('frwkv_runtime_free'),
-      replay = lib.lookupFunction<_RowsC, _RowsDart>('frwkv_runtime_replay'),
-      query = lib.lookupFunction<_RowsC, _RowsDart>('frwkv_runtime_query'),
-      nextIntervals = lib.lookupFunction<_IntervalsC, _IntervalsDart>(
+      runtimeFree = NativeFn(
+        'frwkv_runtime_free',
+        (String s) => lib.lookup<NativeFunction<_FreeC>>(s),
+      ),
+      replay = NativeFn(
+        'frwkv_runtime_replay',
+        (String s) => lib.lookupFunction<_RowsC, _RowsDart>(s),
+      ),
+      query = NativeFn(
+        'frwkv_runtime_query',
+        (String s) => lib.lookupFunction<_RowsC, _RowsDart>(s),
+      ),
+      nextIntervals = NativeFn(
         'frwkv_runtime_next_intervals',
+        (String s) => lib.lookupFunction<_IntervalsC, _IntervalsDart>(s),
       ),
-      snapshot = lib.lookupFunction<_SnapshotC, _SnapshotDart>(
+      snapshot = NativeFn(
         'frwkv_runtime_snapshot',
+        (String s) => lib.lookupFunction<_SnapshotC, _SnapshotDart>(s),
       ),
-      restore = lib.lookupFunction<_RestoreC, _RestoreDart>(
+      restore = NativeFn(
         'frwkv_runtime_restore',
+        (String s) => lib.lookupFunction<_RestoreC, _RestoreDart>(s),
       ),
-      snapshotToFile = lib.lookupFunction<_RestoreC, _RestoreDart>(
+      snapshotToFile = NativeFn(
         'frwkv_runtime_snapshot_to_file',
+        (String s) => lib.lookupFunction<_RestoreC, _RestoreDart>(s),
       ),
-      restoreFromFile = lib.lookupFunction<_RestoreC, _RestoreDart>(
+      restoreFromFile = NativeFn(
         'frwkv_runtime_restore_from_file',
+        (String s) => lib.lookupFunction<_RestoreC, _RestoreDart>(s),
       ),
-      reset = lib.lookupFunction<_PtrToI32C, _PtrToI32Dart>(
+      reset = NativeFn(
         'frwkv_runtime_reset',
+        (String s) => lib.lookupFunction<_PtrToI32C, _PtrToI32Dart>(s),
       ),
-      stats = lib.lookupFunction<_StatsC, _StatsDart>('frwkv_runtime_stats'),
-      append = lib.lookupFunction<_AppendC, _AppendDart>(
+      stats = NativeFn(
+        'frwkv_runtime_stats',
+        (String s) => lib.lookupFunction<_StatsC, _StatsDart>(s),
+      ),
+      append = NativeFn(
         'frwkv_runtime_append',
+        (String s) => lib.lookupFunction<_AppendC, _AppendDart>(s),
       ),
-      unappend = lib.lookupFunction<_UnappendC, _UnappendDart>(
+      unappend = NativeFn(
         'frwkv_runtime_unappend',
+        (String s) => lib.lookupFunction<_UnappendC, _UnappendDart>(s),
       ),
-      rewindFrom = lib.lookupFunction<_RewindFromC, _RewindFromDart>(
+      rewindFrom = NativeFn(
         'frwkv_runtime_rewind_from',
+        (String s) => lib.lookupFunction<_RewindFromC, _RewindFromDart>(s),
       ),
-      scoresClear = lib.lookupFunction<_PtrToI32C, _PtrToI32Dart>(
+      scoresClear = NativeFn(
         'frwkv_runtime_scores_clear',
+        (String s) => lib.lookupFunction<_PtrToI32C, _PtrToI32Dart>(s),
       ),
-      scoresLookup = lib.lookupFunction<_LookupC, _LookupDart>(
+      scoresLookup = NativeFn(
         'frwkv_runtime_scores_lookup',
+        (String s) => lib.lookupFunction<_LookupC, _LookupDart>(s),
       ),
-      scoresUpdate = lib.lookupFunction<_UpdateC, _UpdateDart>(
+      scoresUpdate = NativeFn(
         'frwkv_runtime_scores_update',
+        (String s) => lib.lookupFunction<_UpdateC, _UpdateDart>(s),
       ),
-      scoresRequery = lib.lookupFunction<_RequeryC, _RequeryDart>(
+      scoresRequery = NativeFn(
         'frwkv_runtime_scores_requery',
+        (String s) => lib.lookupFunction<_RequeryC, _RequeryDart>(s),
       ),
-      scoresRemove = lib.lookupFunction<_RemoveC, _RemoveDart>(
+      scoresRemove = NativeFn(
         'frwkv_runtime_scores_remove',
+        (String s) => lib.lookupFunction<_RemoveC, _RemoveDart>(s),
       ),
-      lastError = lib.lookupFunction<_LastErrorC, _LastErrorC>(
+      lastError = NativeFn(
         'frwkv_last_error',
+        (String s) => lib.lookupFunction<_LastErrorC, _LastErrorC>(s),
       ),
-      freeString = lib.lookupFunction<_FreeStringC, _FreeStringDart>(
+      freeString = NativeFn(
         'frwkv_free_string',
+        (String s) => lib.lookupFunction<_FreeStringC, _FreeStringDart>(s),
       ),
-      freeBytes = lib.lookupFunction<_FreeBytesC, _FreeBytesDart>(
+      freeBytes = NativeFn(
         'frwkv_free_bytes',
+        (String s) => lib.lookupFunction<_FreeBytesC, _FreeBytesDart>(s),
       );
 
-  final _ModelLoadDart modelLoad;
-  final _PtrToI32Dart modelKind;
-  final Pointer<NativeFunction<_FreeC>> modelFree;
-  final _RuntimeNewDart runtimeNew;
-  final Pointer<NativeFunction<_FreeC>> runtimeFree;
-  final _RowsDart replay;
-  final _RowsDart query;
-  final _IntervalsDart nextIntervals;
-  final _SnapshotDart snapshot;
-  final _RestoreDart restore;
-  final _RestoreDart snapshotToFile;
-  final _RestoreDart restoreFromFile;
-  final _PtrToI32Dart reset;
-  final _StatsDart stats;
-  final _AppendDart append;
-  final _UnappendDart unappend;
-  final _RewindFromDart rewindFrom;
-  final _PtrToI32Dart scoresClear;
-  final _LookupDart scoresLookup;
-  final _UpdateDart scoresUpdate;
-  final _RequeryDart scoresRequery;
-  final _RemoveDart scoresRemove;
-  final Pointer<Utf8> Function() lastError;
-  final _FreeStringDart freeString;
-  final _FreeBytesDart freeBytes;
+  final NativeFn<_ModelLoadDart> modelLoad;
+  final NativeFn<_PtrToI32Dart> modelKind;
+  final NativeFn<Pointer<NativeFunction<_FreeC>>> modelFree;
+  final NativeFn<_RuntimeNewDart> runtimeNew;
+  final NativeFn<Pointer<NativeFunction<_FreeC>>> runtimeFree;
+  final NativeFn<_RowsDart> replay;
+  final NativeFn<_RowsDart> query;
+  final NativeFn<_IntervalsDart> nextIntervals;
+  final NativeFn<_SnapshotDart> snapshot;
+  final NativeFn<_RestoreDart> restore;
+  final NativeFn<_RestoreDart> snapshotToFile;
+  final NativeFn<_RestoreDart> restoreFromFile;
+  final NativeFn<_PtrToI32Dart> reset;
+  final NativeFn<_StatsDart> stats;
+  final NativeFn<_AppendDart> append;
+  final NativeFn<_UnappendDart> unappend;
+  final NativeFn<_RewindFromDart> rewindFrom;
+  final NativeFn<_PtrToI32Dart> scoresClear;
+  final NativeFn<_LookupDart> scoresLookup;
+  final NativeFn<_UpdateDart> scoresUpdate;
+  final NativeFn<_RequeryDart> scoresRequery;
+  final NativeFn<_RemoveDart> scoresRemove;
+  final NativeFn<Pointer<Utf8> Function()> lastError;
+  final NativeFn<_FreeStringDart> freeString;
+  final NativeFn<_FreeBytesDart> freeBytes;
 
   /// 返回码 < 0 时**紧接着**（同一段同步代码、不经 await）取线程局部的错误文本。
   RwkvNativeException error(int code) {
-    final Pointer<Utf8> text = lastError();
+    final Pointer<Utf8> text = lastError.fn();
     String message = 'fushi_rwkv error $code';
     if (text != nullptr) {
       message = text.toDartString();
-      freeString(text);
+      freeString.fn(text);
     }
     return RwkvNativeException(code, message);
   }
@@ -358,9 +393,9 @@ class RwkvNativeModel implements Finalizable {
     final Pointer<Uint8> buffer = malloc<Uint8>(weights.length);
     try {
       buffer.asTypedListOutOfLine(weights.length).setAll(0, weights);
-      final Pointer<Void> handle = b.modelLoad(buffer, weights.length);
+      final Pointer<Void> handle = b.modelLoad.fn(buffer, weights.length);
       if (handle == nullptr) throw b.error(FfiStatus.rwkvData);
-      final int kindCode = b.modelKind(handle);
+      final int kindCode = b.modelKind.fn(handle);
       final RwkvNativeModel model = RwkvNativeModel._(
         b,
         handle,
@@ -368,7 +403,9 @@ class RwkvNativeModel implements Finalizable {
           (RwkvModelKind k) => k.code == kindCode,
         ),
       );
-      NativeFinalizer(b.modelFree.cast()).attach(model, handle, detach: model);
+      NativeFinalizer(
+        b.modelFree.fn.cast(),
+      ).attach(model, handle, detach: model);
       return model;
     } finally {
       malloc.free(buffer);
@@ -392,12 +429,14 @@ class RwkvNativeRuntime implements Finalizable {
     int threads = 0,
   }) {
     final _Bindings b = model._b;
-    final Pointer<Void> handle = b.runtimeNew(
+    final Pointer<Void> handle = b.runtimeNew.fn(
       model._handle,
       precision.code,
       threads,
     );
-    if (handle == nullptr) throw b.error(-1);
+    // 空句柄不带返回码（Rust 侧 guarded 算出的码被丢掉，BUG-5681）。Dart 传的模型句柄与精度都合法，
+    // 剩下能失败的只有建线程池（RwkvError::Data）与 panic，按 rwkvData 报。
+    if (handle == nullptr) throw b.error(FfiStatus.rwkvData);
     final RwkvPrecision resolved = precision != RwkvPrecision.recommended
         ? precision
         : RwkvPrecision.int8;
@@ -414,7 +453,7 @@ class RwkvNativeRuntime implements Finalizable {
   static final Expando<NativeFinalizer> _finalizers =
       Expando<NativeFinalizer>();
   static NativeFinalizer _finalizer(_Bindings b) =>
-      _finalizers[b] ??= NativeFinalizer(b.runtimeFree.cast());
+      _finalizers[b] ??= NativeFinalizer(b.runtimeFree.fn.cast());
 
   final _Bindings _b;
   final Pointer<Void> _handle;
@@ -429,10 +468,10 @@ class RwkvNativeRuntime implements Finalizable {
   /// 按时间顺序追加一批已答复习；[predictions] 为 true 时返回每行作答前的 R
   /// （无评分行为 NaN）。任一行不合法 → [RwkvNativeException]（整批未应用）。
   Float32List? replay(RwkvRows rows, {bool predictions = false}) =>
-      _rows(_b.replay, rows, predictions);
+      _rows(_b.replay.fn, rows, predictions);
 
   /// 批量查询当前 R；不合法的行为 NaN。
-  Float32List query(RwkvRows rows) => _rows(_b.query, rows, true)!;
+  Float32List query(RwkvRows rows) => _rows(_b.query.fn, rows, true)!;
 
   Float32List? _rows(_RowsDart call, RwkvRows rows, bool output) {
     _alive();
@@ -467,7 +506,7 @@ class RwkvNativeRuntime implements Finalizable {
       input.asTypedListOutOfLine(n * kFrwkvReviewSize).setAll(0, rows.bytes);
       tagBuffer.asTypedListOutOfLine(n).setAll(0, tags);
       atBuffer.asTypedListOutOfLine(n).setAll(0, ats);
-      _b.check(_b.append(_handle, input, tagBuffer, atBuffer, n));
+      _b.check(_b.append.fn(_handle, input, tagBuffer, atBuffer, n));
     } finally {
       malloc
         ..free(input)
@@ -484,7 +523,7 @@ class RwkvNativeRuntime implements Finalizable {
     _alive();
     final Pointer<Uint64> out = malloc<Uint64>();
     try {
-      final int code = _b.rewindFrom(_handle, atMs, floorMs, out);
+      final int code = _b.rewindFrom.fn(_handle, atMs, floorMs, out);
       if (code < 0) throw _b.error(code);
       return code == 1 ? out.value : null;
     } finally {
@@ -496,7 +535,7 @@ class RwkvNativeRuntime implements Finalizable {
   /// false = 不是它（或日志已清空），什么都没改。
   bool unappend(int tag) {
     _alive();
-    final int code = _b.unappend(_handle, tag);
+    final int code = _b.unappend.fn(_handle, tag);
     if (code < 0) throw _b.error(code);
     return code == 1;
   }
@@ -504,7 +543,7 @@ class RwkvNativeRuntime implements Finalizable {
   /// 清空常驻分数表（全量刷新前）。
   void clearScores() {
     _alive();
-    _b.check(_b.scoresClear(_handle));
+    _b.check(_b.scoresClear.fn(_handle));
   }
 
   /// 在分数表里查这些卡（id 与版本，见 lib.rs `frwkv_runtime_scores_lookup`）。不改状态。
@@ -519,7 +558,7 @@ class RwkvNativeRuntime implements Finalizable {
     try {
       ids.asTypedListOutOfLine(n).setAll(0, cardIds);
       vs.asTypedListOutOfLine(n).setAll(0, versions);
-      final int code = _b.scoresLookup(_handle, ids, vs, n, scores, found);
+      final int code = _b.scoresLookup.fn(_handle, ids, vs, n, scores, found);
       if (code < 0) throw _b.error(code);
       return RwkvScoreLookup(
         Float32List.fromList(scores.asTypedListOutOfLine(n)),
@@ -554,7 +593,7 @@ class RwkvNativeRuntime implements Finalizable {
       input.asTypedListOutOfLine(n * kFrwkvReviewSize).setAll(0, rows.bytes);
       vs.asTypedListOutOfLine(n).setAll(0, versions);
       anchors.asTypedListOutOfLine(n).setAll(0, anchorsMs);
-      _b.check(_b.scoresUpdate(_handle, input, vs, anchors, n, out));
+      _b.check(_b.scoresUpdate.fn(_handle, input, vs, anchors, n, out));
       return Float32List.fromList(out.asTypedListOutOfLine(n));
     } finally {
       malloc
@@ -569,7 +608,7 @@ class RwkvNativeRuntime implements Finalizable {
   /// `frwkv_runtime_scores_requery`）。返回重查的项数。
   int requeryScores(int today, int nowMs) {
     _alive();
-    final int code = _b.scoresRequery(_handle, today, nowMs);
+    final int code = _b.scoresRequery.fn(_handle, today, nowMs);
     if (code < 0) throw _b.error(code);
     return code;
   }
@@ -582,7 +621,7 @@ class RwkvNativeRuntime implements Finalizable {
     final Pointer<Int64> ids = malloc<Int64>(n + 1);
     try {
       ids.asTypedListOutOfLine(n).setAll(0, cardIds);
-      final int code = _b.scoresRemove(_handle, ids, n);
+      final int code = _b.scoresRemove.fn(_handle, ids, n);
       if (code < 0) throw _b.error(code);
       return code;
     } finally {
@@ -605,7 +644,7 @@ class RwkvNativeRuntime implements Finalizable {
       input
           .asTypedListOutOfLine(kFrwkvReviewSize)
           .setAll(0, answer.bytes.sublist(0, kFrwkvReviewSize));
-      final int code = _b.nextIntervals(
+      final int code = _b.nextIntervals.fn(
         _handle,
         input,
         targetRetention,
@@ -632,12 +671,12 @@ class RwkvNativeRuntime implements Finalizable {
     final Pointer<Pointer<Uint8>> bytes = malloc<Pointer<Uint8>>();
     final Pointer<Size> len = malloc<Size>();
     try {
-      final int code = _b.snapshot(_handle, bytes, len);
+      final int code = _b.snapshot.fn(_handle, bytes, len);
       if (code < 0) throw _b.error(code);
       final Uint8List copy = Uint8List.fromList(
         bytes.value.asTypedListOutOfLine(len.value),
       );
-      _b.freeBytes(bytes.value, len.value);
+      _b.freeBytes.fn(bytes.value, len.value);
       return copy;
     } finally {
       malloc
@@ -652,7 +691,7 @@ class RwkvNativeRuntime implements Finalizable {
     final Pointer<Uint8> input = malloc<Uint8>(snapshot.length + 1);
     try {
       input.asTypedListOutOfLine(snapshot.length).setAll(0, snapshot);
-      _b.check(_b.restore(_handle, input, snapshot.length));
+      _b.check(_b.restore.fn(_handle, input, snapshot.length));
     } finally {
       malloc.free(input);
     }
@@ -660,11 +699,13 @@ class RwkvNativeRuntime implements Finalizable {
 
   /// 原生流式写入无损快照并 flush；不把完整状态复制到 Dart。
   /// 同步文件 IO，只在后台 isolate 或无 UI 的工具里调用。
-  void snapshotToFile(String path) => _fileOperation(_b.snapshotToFile, path);
+  void snapshotToFile(String path) =>
+      _fileOperation(_b.snapshotToFile.fn, path);
 
   /// 原生流式读取快照；与 [restore] 格式相同，失败时状态不变。
   /// 同步文件 IO，只在后台 isolate 或无 UI 的工具里调用。
-  void restoreFromFile(String path) => _fileOperation(_b.restoreFromFile, path);
+  void restoreFromFile(String path) =>
+      _fileOperation(_b.restoreFromFile.fn, path);
 
   void _fileOperation(_RestoreDart operation, String path) {
     _alive();
@@ -680,14 +721,14 @@ class RwkvNativeRuntime implements Finalizable {
 
   void reset() {
     _alive();
-    _b.check(_b.reset(_handle));
+    _b.check(_b.reset.fn(_handle));
   }
 
   RwkvStats stats() {
     _alive();
     final Pointer<_Stats> out = malloc<_Stats>();
     try {
-      _b.check(_b.stats(_handle, out));
+      _b.check(_b.stats.fn(_handle, out));
       final _Stats s = out.ref;
       return RwkvStats(
         reviews: s.reviews,
@@ -710,6 +751,6 @@ class RwkvNativeRuntime implements Finalizable {
     if (_disposed) return;
     _disposed = true;
     _finalizer(_b).detach(this);
-    _b.runtimeFree.asFunction<void Function(Pointer<Void>)>()(_handle);
+    _b.runtimeFree.fn.asFunction<void Function(Pointer<Void>)>()(_handle);
   }
 }

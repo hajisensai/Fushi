@@ -106,7 +106,7 @@ Future<EpubBookRow> _insertBook(
       bookKey: title,
       title: title,
       epubPath: '/fake/$title.epub',
-      extractDir: '/fake/$title',
+      extractDir: rootRegistry.toStored('/fake/$title'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,

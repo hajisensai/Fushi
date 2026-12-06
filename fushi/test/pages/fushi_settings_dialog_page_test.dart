@@ -82,22 +82,37 @@ void main() {
 }
 
 class _SettingsDialogTestAppModel extends AppModel {
-  _SettingsDialogTestAppModel() : super(testPlatformServices());
+  _SettingsDialogTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _SettingsDialogTestAppModelTheme();
+  }
 
   double _popupMaxWidth = 400;
 
   @override
-  double get popupMaxWidth => _popupMaxWidth;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SettingsDialogTestAppModelPrefs
+            ? prefsRepo
+            : _SettingsDialogTestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_SettingsDialogTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SettingsDialogTestAppModelPrefs extends PreferencesRepository {
+  _SettingsDialogTestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _SettingsDialogTestAppModel _app;
+
+  @override
+  double get popupMaxWidth => _app._popupMaxWidth;
 
   @override
   double get dictionaryFontSize => 16;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   void setPopupMaxWidth(double width) {
-    _popupMaxWidth = width;
+    _app._popupMaxWidth = width;
   }
 
   // 阅读器底栏反转开关（reader 快捷面板里）读 appModel；本 double 未初始化
@@ -108,4 +123,10 @@ class _SettingsDialogTestAppModel extends AppModel {
   // 2026-09-13 阅读器 chrome 重做：快捷面板里多了按钮布局编辑器，同样读 prefsRepo。
   @override
   ReaderControlLayout get readerControlLayout => ReaderControlLayout.defaults;
+}
+
+/// [_SettingsDialogTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SettingsDialogTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }

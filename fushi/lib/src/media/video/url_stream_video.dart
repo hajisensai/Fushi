@@ -1,17 +1,14 @@
 import 'dart:convert';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_cli/fushi_cli.dart' show isHttpUrl;
-
 import 'package:fushi/src/media/source_library/stream_auth_scope.dart';
 import 'package:fushi/src/media/video/stream_url_resolver.dart';
 import 'package:fushi/src/media/video/youtube_range_relay.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
-export 'package:fushi_engine/media/video/stream_video_spec.dart'
-    show StreamVideoSpec, mergeStreamSpecStorageJson;
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show
@@ -26,6 +23,9 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
 import 'package:http/http.dart' as http;
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/deadline_get.dart';
+
+export 'package:fushi_engine/media/video/stream_video_spec.dart'
+    show StreamVideoSpec, mergeStreamSpecStorageJson;
 
 /// 纯函数：判断 [url] 是否是可直接交给播放器的网络流 URL（TODO-850 阶段①）。
 ///
@@ -101,9 +101,9 @@ bool isKnownWebPageVideoUrl(String url) {
 /// 用 `video/stream/yt:<videoId>` 作身份——TODO-1304 修去重：同一视频的
 /// `watch?v=<id>` / `youtu.be/<id>` / `shorts/<id>` / `m.youtube.com` 各种写法、以及
 /// `&t=` / `&list=` / `&si=` / `&feature=` 追踪参数，旧逻辑（对整条 URL 直接 sha1）会各
-/// 得不同 uid → 全部重复导入；规范化后任意写法收敛到同一 book_uid 前缀（入库单一入口
-/// 撞了加后缀；同一地址再导入由入口按地址复用已有条目）。videoId 解析失败（带 query 的
-/// shorts 等）回退 sha1，不阻断导入。
+/// 得不同 uid → 全部重复导入；规范化后任意写法收敛到同一 book_uid；入库单一入口按这个
+/// uid 复用已有条目（`VideoUidIdentity`）。videoId 解析失败（带 query 的 shorts 等）回退
+/// sha1，不阻断导入。
 ///
 /// **非 YouTube**（直链 / HLS / m3u8）：保持原行为——`sha1(url.trim())` 前 12 位。直链常
 /// 带签名 / 过期 token query，这些 query 往往正是身份的一部分，剥掉会误合并不同的流，故

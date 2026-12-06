@@ -29,6 +29,7 @@ import 'package:fushi_engine/leaderboard/leaderboard_device_link.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_signing.dart';
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 
 /// 服务端返回的非 2xx。[code] 取响应 JSON 的 `error`（如 `bad_signature` / `rate_limited`），
 /// 响应不是约定形状时为 `http_<status>`。
@@ -1313,9 +1314,13 @@ class LeaderboardClient {
       install: install,
     );
     try {
-      final Object? decoded = jsonDecode(utf8.decode(res.bodyBytes));
-      return (decoded as Map<Object?, Object?>).cast<String, dynamic>();
-    } on Object {
+      return parseUntrusted<Object?, Map<String, dynamic>>(
+        'leaderboard response',
+        jsonDecode(utf8.decode(res.bodyBytes)),
+        (Object? json) =>
+            (json! as Map<Object?, Object?>).cast<String, dynamic>(),
+      );
+    } on FormatException {
       throw LeaderboardApiException(res.statusCode, 'bad_response');
     }
   }

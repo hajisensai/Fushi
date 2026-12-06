@@ -304,50 +304,81 @@ class _InputIconChip extends StatelessWidget {
   final VoidCallback? onDeleted;
 
   @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // Apple：与 FushiTagChip 的纯展示标签同一枚 systemFill 灰胶囊（高约 22、
-    // 12 号 w500 secondaryLabel 字），和旁边的文字 chip 并排时形状一致。
-    final bool glass = isGlassDesign(context);
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  /// Apple：与 FushiTagChip 的纯展示标签同一枚胶囊（高约 22、12 号 w500
+  /// secondaryLabel 字），和旁边的文字 chip 并排时形状一致；纯展示的绑定标签不铺
+  /// systemFill 灰底，只留发丝分隔线描边（与 FushiTagChip 纯展示形态一致）。
+  Widget _buildApple(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
-    final Color fg = glass ? apple.secondaryLabel : theme.colorScheme.onSurface;
-    return Container(
-      constraints: glass ? const BoxConstraints(minHeight: 22) : null,
-      padding: glass
-          ? const EdgeInsets.symmetric(horizontal: 8, vertical: 3)
-          : EdgeInsets.symmetric(
-              horizontal: tokens.spacing.gap * 0.75,
-              vertical: tokens.spacing.gap * 0.375,
-            ),
-      // Apple：纯展示的绑定标签不铺 systemFill 灰底，只留发丝分隔线描边
-      // （与 FushiTagChip 纯展示形态一致）。
+    final Color fg = apple.secondaryLabel;
+    return _chip(
+      context,
+      fg: fg,
+      constraints: const BoxConstraints(minHeight: 22),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: glass ? null : tokens.surfaces.overlay,
-        border: glass ? Border.all(color: apple.separator, width: 0.8) : null,
-        borderRadius: glass
-            ? const BorderRadius.all(Radius.circular(999))
-            : tokens.radii.chipRadius,
+        border: Border.all(color: apple.separator, width: 0.8),
+        borderRadius: const BorderRadius.all(Radius.circular(999)),
       ),
+      iconSize: 12,
+      iconGap: 4,
+      labelStyle: (Theme.of(context).textTheme.labelMedium ?? const TextStyle())
+          .copyWith(fontSize: 12, fontWeight: FontWeight.w500, color: fg),
+    );
+  }
+
+  /// MD3：overlay 底的小标签（FushiTagChip 纯展示同款圆角）。
+  Widget _buildMaterial(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final Color fg = Theme.of(context).colorScheme.onSurface;
+    return _chip(
+      context,
+      fg: fg,
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.spacing.gap * 0.75,
+        vertical: tokens.spacing.gap * 0.375,
+      ),
+      decoration: BoxDecoration(
+        color: tokens.surfaces.overlay,
+        borderRadius: tokens.radii.chipRadius,
+      ),
+      iconSize: 14,
+      iconGap: tokens.spacing.gap * 0.375,
+      labelStyle: tokens.type.metadata.copyWith(
+        color: fg,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+  }
+
+  /// 两套设计系统共用的骨架：图标 + 名称（+ 删除钮）。
+  Widget _chip(
+    BuildContext context, {
+    required Color fg,
+    required EdgeInsetsGeometry padding,
+    required Decoration decoration,
+    required double iconSize,
+    required double iconGap,
+    required TextStyle labelStyle,
+    BoxConstraints? constraints,
+  }) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return Container(
+      constraints: constraints,
+      padding: padding,
+      decoration: decoration,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          FushiIcon(icon, size: glass ? 12 : 14, color: fg),
-          SizedBox(width: glass ? 4 : tokens.spacing.gap * 0.375),
+          FushiIcon(icon, size: iconSize, color: fg),
+          SizedBox(width: iconGap),
           Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: glass
-                ? (theme.textTheme.labelMedium ?? const TextStyle()).copyWith(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: fg,
-                  )
-                : tokens.type.metadata.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w600,
-                  ),
+            style: labelStyle,
           ),
           if (onDeleted != null) ...<Widget>[
             SizedBox(width: tokens.spacing.gap * 0.375),

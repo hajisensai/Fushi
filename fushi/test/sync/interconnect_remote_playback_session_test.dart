@@ -25,6 +25,8 @@ import 'package:path/path.dart' as p;
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -102,7 +104,11 @@ void main() {
       final File f = File(p.join(work.path, '$uid.mp4'))
         ..writeAsBytesSync(<int>[0, 1, 2, 3]);
       await hostDb.upsertVideoBook(
-        VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: f.path),
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: uid,
+          videoPath: rootRegistry.toStored(f.path),
+        ),
       );
     }
     server = partialSyncServer(
@@ -144,8 +150,8 @@ void main() {
       );
 
   Future<void> setLocal(String uid, int pos, int at) async {
-    await clientDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), pos);
-    await clientDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), at);
+    await setTestVideoPositionMs(clientDb, uid, pos);
+    await setTestVideoPositionAt(clientDb, uid, at);
   }
 
   Future<PlaybackPosition> local(String uid) => videoSync().localValue(uid);
@@ -170,6 +176,7 @@ void main() {
         localUpdatedAtMs: now - 1000,
         remotePositionMs: 25000,
         remoteUpdatedAtMs: now - 60000,
+        nowMs: now,
       ).positionMs,
       40000,
     );
@@ -221,6 +228,7 @@ void main() {
         localUpdatedAtMs: now - 5000,
         remotePositionMs: 30000,
         remoteUpdatedAtMs: (await host.getVideoPosition(_videoUid)).updatedAtMs,
+        nowMs: now,
       ).positionMs,
       10000,
     );
@@ -299,25 +307,13 @@ void main() {
         );
     await host.putVideoPosition(_videoUid, 10000, now - 120000);
     await hookSync.recordBaseline(_videoUid, 10000);
-    await hookDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_videoUid),
-      10000,
-    );
-    await hookDb.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey(_videoUid),
-      now - 5000,
-    );
+    await setTestVideoPositionMs(hookDb, _videoUid, 10000);
+    await setTestVideoPositionAt(hookDb, _videoUid, now - 5000);
     await host.putVideoPosition(_videoUid, 30000, now - 60000);
     // 本机播放器恰在落地前写进 50000（比较后写入的那一刻）。
     hookDb.beforeCas = () async {
-      await hookDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey(_videoUid),
-        50000,
-      );
-      await hookDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey(_videoUid),
-        now,
-      );
+      await setTestVideoPositionMs(hookDb, _videoUid, 50000);
+      await setTestVideoPositionAt(hookDb, _videoUid, now);
     };
     final InterconnectRemotePlaybackSession hookSession =
         InterconnectRemotePlaybackSession(db: hookDb, backend: backend);
@@ -451,26 +447,26 @@ void main() {
 }
 
 /// 在「比较后写入」之前插一段写入的数据库（模拟本机播放器恰在落地前写断点）。
-class _CasHookDb extends FushiDatabase {
+///
+/// 第 3 批 H1 起视频的比较后写入是 `VideoProgressStore.putPositionIfStampUnchanged`
+/// （一个事务里重读戳、比较、写入）。`FushiDatabase.transaction` 是 `@nonVirtual`，
+/// 不能覆写来截事务；钩子挂在判定读「待确认」基线（[getSyncBaseline] 读 `_pending`
+/// 维度）上：`RegisterSyncKernel.syncOne` 先读本端、再读基线与待确认基线、最后才比较后
+/// 写入，所以钩子恰落在「判定已读本端」与「比较后写入」之间。
+final class _CasHookDb extends FushiDatabase {
   _CasHookDb() : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
   Future<void> Function()? beforeCas;
   int casCalls = 0;
 
   @override
-  Future<bool> runIfIntPrefUnchanged({
-    required String stampKey,
-    required int expectedStamp,
-    required Future<void> Function() write,
-  }) async {
-    casCalls++;
+  Future<int?> getSyncBaseline(String assetKey, String dimension) async {
     final Future<void> Function()? hook = beforeCas;
-    beforeCas = null;
-    if (hook != null) await hook();
-    return super.runIfIntPrefUnchanged(
-      stampKey: stampKey,
-      expectedStamp: expectedStamp,
-      write: write,
-    );
+    if (hook != null && dimension.contains('_pending')) {
+      beforeCas = null;
+      casCalls++;
+      await hook();
+    }
+    return super.getSyncBaseline(assetKey, dimension);
   }
 }

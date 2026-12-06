@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -19,21 +19,29 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
-    : super(platformServices);
+    : super(platformServices) {
+    themeNotifier = _TestAppModelTheme();
+  }
 
   final FushiDatabase _db;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   FushiDatabase get database => _db;
+}
+
+/// [_TestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _TestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 读库行这一步就抛（磁盘 I/O 错误）：[VideoFushiPage] 的
@@ -134,12 +142,13 @@ void main() {
 
   /// 交替推真实异步与假时钟（与 video_missing_resource_test 同一手法），直到 [done]。
   Future<void> driveUntil(WidgetTester tester, bool Function() done) async {
-    for (int round = 0; round < 20 && !done(); round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     // 条件可能在最后一段真实异步里才成立（setState 已排上、帧还没出）：补一帧。
     await tester.pump(const Duration(milliseconds: 20));
   }
@@ -194,8 +203,17 @@ void main() {
     await driveUntil(tester, () => client.requested('ep-b'));
     expect(client.requested('ep-b'), isTrue);
 
+    // 等的是「作废那一程的失败已被页面处理」：页面接住失败时先记错误日志、再在同一个
+    // 同步段里判是否作废并决定置不置失败态。不能等 debugLoadFailed——正确实现恰恰不置。
+    final Set<ErrorLogEntry> logged = ErrorLogService.instance.entries.toSet();
     client.failStream('ep-a');
-    await driveUntil(tester, () => hooks.debugLoadFailed);
+    await driveUntil(
+      tester,
+      () => ErrorLogService.instance.entries.any(
+        (ErrorLogEntry e) =>
+            e.source == 'VideoFushi.remoteEpisode' && !logged.contains(e),
+      ),
+    );
     expect(
       hooks.debugLoadFailed,
       isFalse,

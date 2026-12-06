@@ -9,14 +9,11 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:flutter/services.dart' show EventChannel;
-import 'package:fushi/src/media/music/apple_music/apple_music_native_bridge.dart'
-    show kAppleMusicNativeEventChannel;
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart' show buildFushiThemeData;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_sources_layout.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart'
     show FushiReorderableDragHandle;
@@ -159,7 +156,7 @@ Future<_Env> _env(WidgetTester tester, {bool gatedPrefs = false}) async {
   final AppModel app = AppModel(testPlatformServices())
     ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
     ..wireDatabaseForTesting(db)
-    ..wireMusicPluginManagerForTesting(_noPlugins());
+    ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
   return (app: app, prefs: prefs);
 }
 
@@ -221,26 +218,6 @@ Future<void> _teardown(WidgetTester tester) async {
 }
 
 void main() {
-  setUp(() {
-    // 宿主是 macOS 14+ 时 createAppleMusicBridge 给的是原生桥，flutter test 里没有插件，
-    // 订阅事件通道会报 MissingPluginException（Windows / Linux 宿主走网页桥 / null，不受影响）。
-    // 给一个不发事件的桩：页面只读「本平台能不能整曲播」，不靠原生事件。
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          MockStreamHandler.inline(
-            onListen: (Object? _, MockStreamHandlerEventSink __) {},
-          ),
-        );
-  });
-  tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          null,
-        );
-  });
-
   testWidgets('来源页「添加 › 服务器」推的是 设置 › 在线服务 › 媒体服务器 里那一页（同一棵树）', (
     WidgetTester tester,
   ) async {

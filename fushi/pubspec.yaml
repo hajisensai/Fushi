@@ -88,6 +88,9 @@ dependencies:
     path: ../packages/fushi_cli
   fushi_engine:
     path: ../packages/fushi_engine
+  # 跨 isolate 请求 / 回信的错误信封（唯一实现：原错误对象回到宿主、worker 死亡让在等的请求失败）。
+  fushi_isolate_reply:
+    path: ../packages/fushi_isolate_reply
   fushi_anki:
     path: ../packages/fushi_anki
   fushi_srs:
@@ -234,6 +237,9 @@ dependencies:
   # Pointer.asTypedList 的唯一入口（绕开 Dart JIT 去优化物化视图的崩溃，见包内注释）。
   fushi_ffi_view:
     path: ../packages/fushi_ffi_view
+  # 失败分类的声明类型（原生库加载失败基类型、InvariantError / ContractError，BUG-5657）。
+  fushi_failures:
+    path: ../packages/fushi_failures
 
 dev_dependencies:
   # native_library_spec_registry_guard_test 逐项比对各绑定包的原生库 spec 与登记表；这两个包的 spec

@@ -4,7 +4,9 @@ import 'ledger.dart';
 /// `lib/src/rules/seek_landing_guess.dart`。
 ///
 /// 作用域是播放路径（视频控制器 / 页面 / 网页播放页、自适应画质、MV 背景、漫画有声、
-/// 有声书）与共用进度条（`fushi_m3e_player.dart` 的 FushiWavySeekBar）。
+/// 有声书）与共用进度条（`fushi_m3e_player.dart` 的 FushiWavySeekBar），外加有声书的
+/// 播放协调状态机（`packages/fushi_audio/.../playback_coordinator.dart`：它读控制器
+/// `SeekTracker` 的在途事实，曾经在 app 作用域外另写过一套「位置到目标 − 容差算落地」）。
 /// 豁免是 2026-11-29 迁入 lint 时盘点出的现存命中，每条写明它为什么不是「猜 seek
 /// 落地」（棘轮：只减不增）。
 abstract final class SeekLandingGuess {
@@ -35,7 +37,12 @@ abstract final class SeekLandingGuess {
   /// `await Future.delayed(常量)` 之后在同一块里改写跨帧存活的数。
   static const String timedLifetime = 'timedLifetime';
 
-  /// 拿 `SeekRequest.targetMs` 做算术 / 比较。
+  /// 拿在途 seek 的目标或最佳已知位置（fushi_core `SeekTargetMs` /
+  /// `BestKnownPositionMs`）做 `==` / `!=`。它们不是 `int`：算术、关系比较、
+  /// `compareTo`、包进 `Duration` 在编译期就写不出来；`==` 是 `Object` 的、类型挡不住
+  /// （它是对象身份，与位置恒不相等），写出来就是在猜落地。取 `int` 只经
+  /// `BestKnownPositionMs.sinkMs`，每一处读由不受本账作用域限制的
+  /// `fushi_seek_target_unwrap`（`seek_target_unwrap.dart`）登记。
   static const String trackerTargetArithmetic = 'trackerTargetArithmetic';
 
   /// 构造 `SeekBackendEvent`：只有播放后端能宣布 seek 收场。
@@ -58,6 +65,7 @@ abstract final class SeekLandingGuess {
       'fushi/lib/src/pages/implementations/web_video_fushi_page.dart',
       'fushi/lib/src/sync/interconnect_adaptive_quality.dart',
       'fushi/lib/src/utils/components/fushi_m3e_player.dart',
+      'packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
     ],
     kinds: <String>{
       fieldCountdown,

@@ -10,7 +10,9 @@ import '../helpers/source_guard.dart';
 /// 集导入即拆成独立 VideoBooks 行 + 一个 playlist 合集）。撤任一接线即转红，防日后回退到
 /// 旧 Series 系统或 playlistJson 整本模型。
 void main() {
-  final File mergeEngine = File('lib/src/sync/backup_merge_engine.dart');
+  final File mergeEngine = File(
+    'lib/src/sync/backup_merge/backup_merge_engine.dart',
+  );
   final File importDialog = File(
     'lib/src/media/video/video_import_dialog.dart',
   );
@@ -56,30 +58,36 @@ void main() {
     // merge() = 主库事务（_mergeMainDatabase）。复习数据（新代 srs4.db，另一个文件）不在这里并，由调用方在主库
     // 事务提交之后另走 mergeSrsIntoLocal（复习换代 G11-4）。
     expect(
-      mergeSrc.contains('Future<void> merge() => _mergeMainDatabase();'),
+      bodyOf('Future<void> merge() async {').contains('_mergeMainDatabase('),
       isTrue,
       reason: 'merge() 必须执行主库合并 _mergeMainDatabase()',
     );
     expect(
       bodyOf(
-        'Future<void> _mergeMainDatabase() async {',
-      ).contains('await _mergeMediaCollections();'),
+        'Future<void> _mergeMainDatabase(',
+      ).contains('await _applyKernelKinds('),
       isTrue,
-      reason: 'merge() 必须合并 media_collections，否则备份恢复后分组全丢',
+      reason: '主库合并必须落地清单类种类（合集在其中），否则备份恢复后分组全丢',
     );
-    // 自然键幂等 remap（不能按自增 id 直搬）。
-    expect(mergeSrc.contains('collection_type'), isTrue);
-    // v159：成员冲突时只把 pinned_by_user 取或（不覆盖本机其余列），仍按复合主键去重。
+    // 合集与在线同步走同一个内核（架构重构 B7）：按自然键（名 + 类型）对齐的清单「只并集」
+    // 合并，经同一个应用器落地——不按自增 id 直搬、不另写 SQL（结构保证：引擎只拿门面
+    // BackupMergeTarget，写不到合集表；fushi_lints 规则 fushi_backup_merge_database_handle
+    // 守引擎里没有数据库句柄、只 import 白名单点名的库）。成员按复合主键去重由
+    // test/sync/backup_merge_kernel_test.dart 的对拍用例钉住，pinned 取或（一侧 pinned、
+    // 另一侧没有的同一成员，两个方向）由同文件的「pinned 取或经应用器落地」钉住。
     expect(
-      mergeSrc.contains('INSERT INTO media_collection_items') &&
-          mergeSrc.contains(
-            'ON CONFLICT (collection_id, media_type, entry_key) DO UPDATE SET',
-          ) &&
-          mergeSrc.contains(
-            'pinned_by_user = MAX(pinned_by_user, excluded.pinned_by_user)',
-          ),
+      bodyOf(
+        'Future<void> _applyKernelKinds(',
+      ).contains('await _applyCollections('),
       isTrue,
-      reason: '成员按复合主键去重，冲突只把 pinned_by_user 取或',
+      reason: '清单类种类里必须落地合集',
+    );
+    final String collections = bodyOf('Future<void> _applyCollections(');
+    expect(
+      collections.contains('CollectionSyncEngine.mergeUnionOnly(') &&
+          collections.contains('await _target.applyCollectionChanges('),
+      isTrue,
+      reason: '合集必须经同步内核的只并集合并与应用器落地',
     );
   });
 
@@ -335,17 +343,18 @@ void main() {
   });
 
   test('每集独立视频各自有封面：后台补齐 + playlist 详情页渲染每集缩略图', () {
-    // 拆集/迁移拆出的非首集 cover_path 为空 → 书库后台维护逐集抽帧补齐。
-    final String maintenanceSrc = File(
-      '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart',
+    // 拆集/迁移拆出的非首集 cover_path 为空 → 入库后增强队列的封面 handler 逐集抽帧补齐
+    // （app 与服务端各自的 worker 都消费它，不挂页面）。
+    final String enrichmentSrc = File(
+      '../packages/fushi_engine/lib/media/library_enrichment/video_cover_enrichment.dart',
     ).readAsStringSync();
     expect(
-      maintenanceSrc.contains('Future<bool> _backfillCovers('),
+      enrichmentSrc.contains("v.cover_path IS NULL OR v.cover_path = ''"),
       isTrue,
-      reason: '视频库必须后台给缺封面的各集抽帧补封面（每集独立视频应各有封面）',
+      reason: '必须后台给缺封面的各集抽帧补封面（每集独立视频应各有封面）',
     );
     expect(
-      maintenanceSrc.contains('extractVideoCover('),
+      enrichmentSrc.contains('extractVideoCover('),
       isTrue,
       reason: '补封面走单视频抽帧 extractVideoCover（非整本 playlist 封面）',
     );
@@ -618,10 +627,32 @@ void main() {
       isTrue,
       reason: 'recency 必须有唯一真相源 provider',
     );
+    // 第 3 批起漫画章状态进了专用表，recency 合并（reader_positions.updated_at 与
+    // manga_chapter_states 的 viewed_at / read_at 取大，BUG-5332）下沉成库里一条聚合
+    // 查询 getBookLastReadAt，provider 只调它一次。
     expect(
-      sourceSrc.contains('getAllReaderPositions'),
+      sourceSrc.contains('db.getBookLastReadAt()'),
       isTrue,
       reason: 'recency 映射必须一次批量查询 reader_positions',
+    );
+    final String dbSrc = File(
+      '../packages/fushi_core/lib/src/database/database_content_misc.part.dart',
+    ).readAsStringSync();
+    final String recencyBody = methodBody(
+      dbSrc,
+      'Future<Map<String, int>> getBookLastReadAt()',
+    );
+    expect(
+      recencyBody.contains(
+        'SELECT book_uid, updated_at AS at FROM reader_positions',
+      ),
+      isTrue,
+      reason: 'recency 必须读 reader_positions.updated_at（BUG-777）',
+    );
+    expect(
+      recencyBody.contains('FROM manga_chapter_states'),
+      isTrue,
+      reason: '只标记已读的漫画章也算最近阅读（BUG-5332）',
     );
     // 关书与书列表同点失效，否则 hero/「最近阅读」陈旧到重启。方法体终点锚定
     // 下一个 override（`\n  }` 会先撞上参数表的 `}) async {`，不能用）。

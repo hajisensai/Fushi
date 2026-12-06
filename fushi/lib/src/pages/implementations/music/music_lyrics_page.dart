@@ -20,17 +20,22 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_core/fushi_core.dart'
-    show createScratchTemp, FushiDatabase, TagHostKind, kStatSourceMusic;
+    show
+        createScratchTemp,
+        FushiDatabase,
+        TagHostKind,
+        kStatSourceMusic,
+        runIsolateWithRoots;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
+import 'package:fushi_dictionary/fushi_dictionary.dart'
+    show FushiRubySpan, TokenizationService;
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show immersionMiningAudioExtension;
@@ -62,7 +67,8 @@ import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart
         MusicAudioAnalysisTarget;
 import 'package:fushi/src/media/music/music_remote_media.dart'
     show musicItemResolvesStream;
-import 'package:fushi/src/models/app_model.dart' show AppModel;
+import 'package:fushi/src/models/app_model.dart'
+    show AppModel, dictionaryLookupProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
@@ -95,8 +101,7 @@ import 'package:fushi/src/mining/immersion_mining_engine.dart'
 import 'package:fushi/src/mining/mining_playback_volume_gain.dart'
     show musicMiningClipGainDb;
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show rethemeFushiWithScheme;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/second_screen/companion/companion_context.dart'
@@ -117,6 +122,7 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_mv_backdrop.d
 import 'package:fushi/src/pages/implementations/music/music_lyrics_companion.dart';
 import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_shortcuts.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart';
@@ -146,7 +152,6 @@ import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_form_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -170,6 +175,7 @@ import 'package:fushi/src/media/shared/controller_lookup_steps.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_mode.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
 
@@ -215,7 +221,7 @@ Future<String?> musicCdgCompanionInBackground(MusicPlayItem item) async {
   if (item.startMs != null || !File(item.path).isAbsolute) return null;
   final String path = item.path;
   try {
-    return await Isolate.run(() => _cdgCompanionOfPath(path));
+    return await runIsolateWithRoots(() => _cdgCompanionOfPath(path));
   } on Object {
     return null;
   }
@@ -406,11 +412,24 @@ class MusicLyricsPage extends BaseSourcePage {
   BaseSourcePageState<MusicLyricsPage> createState() => _MusicLyricsPageState();
 }
 
+/// 歌词页顶栏在两套设计系统下不成对的差异（由 [FushiSkinSwitch] 各给一份）：
+/// - [filledWhenSelected]：开着的动作换实心字形（Apple 裸字形口径）；
+/// - [colors]：顶栏前景色（null = 顶栏默认）；
+/// - [mergedLayouts]：分栏 / 舞台合成一个布局，宽屏也只留分栏 + 唱片；
+/// - [sourceActionsInMenu]：来源动作进顶栏自己的下拉菜单，不另放「更多」再弹面板。
+typedef _LyricsTopBarStyle = ({
+  bool filledWhenSelected,
+  FushiFloatingToolbarColors? colors,
+  bool mergedLayouts,
+  bool sourceActionsInMenu,
+});
+
 class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   // 进程级单例，不随 provider 变：用缓存的 AppModel 取（initState 里就要挂监听，那时
   // 还不能经 ref.watch 读 inherited widget——之前这里在 debug 下开页即断言）。
-  MusicPlayerEngine get _engine => appModelNoUpdate.musicSession.engine;
-  MusicLyricsService get _service => appModelNoUpdate.musicLyrics;
+  MusicPlayerEngine get _engine =>
+      appModelNoUpdate.musicHost.musicSession.engine;
+  MusicLyricsService get _service => appModelNoUpdate.musicHost.musicLyrics;
 
   late final MusicLyricsClock _clock = MusicLyricsClock(_engine);
 
@@ -467,7 +486,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
 
   /// 「查词时暂停」的记账：音乐会话唯一的那份（页内弹窗、副屏查词页、对话框各是一个
   /// 持有者，与系统音频打断、桌面歌词查词同在一份里）。
-  PlaybackHoldSet get _lookupHolds => appModelNoUpdate.musicSession.holds;
+  PlaybackHoldSet get _lookupHolds =>
+      appModelNoUpdate.musicHost.musicSession.holds;
 
   /// 本页可能按着的来源：离页时只销账、不续播。
   static const List<PlaybackHoldReason> _pageHoldReasons = <PlaybackHoldReason>[
@@ -921,7 +941,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     unawaited(
       _service
           .setOffset(_loadedUid!, r.source, _offsetMs)
-          .then((_) => appModel.musicLyricsLive.reload()),
+          .then((_) => appModel.musicHost.musicLyricsLive.reload()),
     );
     // 循环区间跟着偏移走（循环点是曲目时间，偏移改的是歌词 ↔ 曲目的对应）。
     final (int, int)? loop = _loopLines;
@@ -943,7 +963,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _lookupCharIndex = lookupStart;
     // 换词查询：上下文从零开始，不带上一个词选的前后文（与阅读器 / 视频同语义）。
     _miningDraft.clear();
-    appModel.musicStudy.noteLearningAction();
+    appModel.musicHost.musicStudy.noteLearningAction();
     final String term = musicLyricsLookupTerm(hit, maxGraphemes: maxGraphemes);
     final LyricTimeline? timeline = _timeline;
     final LyricLine? line =
@@ -975,7 +995,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       )) {
         if (!measureMatch || !mounted) return 0;
         return measureLookupMatchGraphemes(
-          appModel,
+          ref.read(dictionaryLookupProvider),
           term,
           rubySpans: rubySpans,
         );
@@ -1001,7 +1021,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 且正在播才暂停并欠一次续播，查词全部关掉时据此续播。重复调用无副作用。
   void _pauseForLookup(PlaybackHoldReason reason) {
     if (!mounted) return;
-    _lookupHolds.acquire(reason, pause: appModel.musicLyricsLookupPause);
+    _lookupHolds.acquire(
+      reason,
+      pause: appModel.prefsRepo.musicLyricsLookupPause,
+    );
   }
 
   @override
@@ -1194,8 +1217,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         },
         preview: _previewMiningAudio,
         stopPreview: _rangePreview.stop,
-        nudgeStepMs: appModel.advancedMiningAudioNudgeStepMs,
-        onNudgeStepChanged: appModel.setAdvancedMiningAudioNudgeStepMs,
+        nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
+        onNudgeStepChanged: (int ms) =>
+            unawaited(appModel.prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms)),
       ),
       onClosed: _closeAdvancedMiningSession,
     );
@@ -1296,7 +1320,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         : (fields['sentence'] ?? '');
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     final String rawPayloadJson = jsonEncode(fields);
-    appModel.musicStudy.noteLearningAction();
+    appModel.musicHost.musicStudy.noteLearningAction();
     Directory? tempDir;
     try {
       String? audioPath;
@@ -1330,9 +1354,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         );
         final MiningMediaCompression compression =
             MiningMediaCompression.resolve(
-              imageTier: appModel.miningImageQuality,
-              audioTier: appModel.miningAudioQuality,
-              format: appModel.videoMiningAnimatedFormat,
+              imageTier: appModel.prefsRepo.miningImageQuality,
+              audioTier: appModel.prefsRepo.miningAudioQuality,
+              format: appModel.prefsRepo.videoMiningAnimatedFormat,
             );
         tempDir = await createScratchTemp('fushi_music_mine_audio_');
         // googlevideo 流先整段物化到本地再裁（远端 -ss 会被限速卡到超时）；下载失败带原因报失败。
@@ -1354,7 +1378,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         // 句子音频跟随播放音量（d7mXlstcv9）：与播放同一份 ReplayGain + 当前音量滑块；
         // 开关关 → null，参数与原始电平裁剪逐字节相同。
         final double? gainDb = musicMiningClipGainDb(
-          followPlayback: appModel.miningAudioFollowPlaybackVolume,
+          followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume,
           item: item,
           settings: _engine.currentSettings,
         );
@@ -1411,7 +1435,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         // 音乐卡单独打 `music` 分类标签（所有者 2026-10-24），与收藏夹批量制卡
         // 的 ankiMiningSourceOf 同口径。
         source: AnkiMiningSource.music,
-        bookTitleTag: appModel.autoAddBookNameToTags
+        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(item?.title)
             : null,
         clipStartMs: window?.startMs,
@@ -1567,7 +1591,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     }
     final int line = _anchorLine;
     if (line < 0) return;
-    appModel.musicStudy.noteLearningAction();
+    appModel.musicHost.musicStudy.noteLearningAction();
     await _applyLoop(line, line);
   }
 
@@ -1577,7 +1601,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     if (loop == null || t == null) return;
     final int next = musicLyricNextMainLine(t, loop.$2);
     if (next < 0) return;
-    appModel.musicStudy.noteLearningAction();
+    appModel.musicHost.musicStudy.noteLearningAction();
     await _applyLoop(loop.$1, next);
   }
 
@@ -1696,7 +1720,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   Future<void> _afterSourceChanged(MusicPlayItem item) async {
     // 换了歌词，原来的循环行号对不上了。
     if (_loopLines != null) await _engine.setAbLoop(null);
-    unawaited(appModel.musicLyricsLive.reload());
+    unawaited(appModel.musicHost.musicLyricsLive.reload());
     if (mounted) await _load(item);
   }
 
@@ -1900,7 +1924,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       startMs,
     );
     if (!changed || !mounted) return;
-    unawaited(appModel.musicLyricsLive.reload());
+    unawaited(appModel.musicHost.musicLyricsLive.reload());
     await _load(item);
   }
 
@@ -1931,14 +1955,15 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   Future<void> _toggleDesktopLyrics() async {
-    await appModel.setMusicDesktopLyrics(!appModel.musicDesktopLyrics);
+    await appModel.musicHost.setMusicDesktopLyrics(
+      !appModel.prefsRepo.musicDesktopLyrics,
+    );
     if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final MusicPlayItem? item = _engine.current;
-    final bool apple = isGlassDesign(context);
     // 背景不再画有声书几何的「歌词底板」：音乐页布局与那套几何对不上，底板落在
     // 歌词区中间、什么都不托（用户截图里那块空的大深色面板）。流体背景两套设计
     // 系统共用（样式 / 动效 / 饱和度见 设置 › 音乐 › 歌词页背景）。
@@ -1997,27 +2022,28 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                             context,
                             item,
                           ),
-                          // Apple：分栏 / 舞台合成 Apple Music 全屏歌词布局（宽窗两列、
-                          // 窄窗 iPhone 式封面 / 歌词两态）；唱片布局两套共用。
-                          (final MusicLyricsLayout l, final bool w)
-                              when apple && l != MusicLyricsLayout.disc =>
-                            w
-                                ? _buildAppleWide(context, item)
-                                : _buildAppleNarrow(context, item),
-                          (MusicLyricsLayout.split, true) => _buildSplit(
-                            context,
-                            item,
-                          ),
-                          (MusicLyricsLayout.stage, true) => _buildStage(
-                            context,
-                            item,
-                          ),
+                          // 唱片布局两套共用。
                           (MusicLyricsLayout.disc, _) => _buildDisc(
                             context,
                             item,
                             wide: wide,
                           ),
-                          (_, false) => _buildNarrow(context, item),
+                          (final MusicLyricsLayout l, final bool w) =>
+                            FushiSkinSwitch(
+                              // Apple：分栏 / 舞台合成 Apple Music 全屏歌词布局
+                              // （宽窗两列、窄窗 iPhone 式封面 / 歌词两态）。
+                              apple: (BuildContext context) => w
+                                  ? _buildAppleWide(context, item)
+                                  : _buildAppleNarrow(context, item),
+                              material: (BuildContext context) =>
+                                  switch ((l, w)) {
+                                    (MusicLyricsLayout.split, true) =>
+                                      _buildSplit(context, item),
+                                    (MusicLyricsLayout.stage, true) =>
+                                      _buildStage(context, item),
+                                    _ => _buildNarrow(context, item),
+                                  },
+                            ),
                         },
                       ),
                     );
@@ -2050,7 +2076,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       child: page,
     );
     // 播放控制键（空格 / K / N / P / Shift+←→ / 媒体键）与曲库页同一份执行体，另加播放页
-    // 独有的裸 ←/→ ±5 秒（MusicShortcutSurface.player）；autofocus 让打开歌词页即能收键
+    // 独有的裸 ←/→ ±5 秒（ShortcutSurface.musicPlayer）；autofocus 让打开歌词页即能收键
     // （页内没有别的控件持焦时主焦点落在这里）。
     page = Focus(
       autofocus: true,
@@ -2058,27 +2084,29 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         event,
         registry: appModel.shortcutRegistry,
         engine: _engine,
-        surface: MusicShortcutSurface.player,
+        surface: ShortcutSurface.musicPlayer,
       ),
       child: page,
     );
-    if (apple) {
-      page = FushiAppleDarkTier(child: page);
-    } else {
-      final ThemeData base = Theme.of(context);
-      _resolveCoverScheme(
-        item?.coverPath,
-        item?.embeddedCoverPath,
-        base.brightness,
-      );
-      final ColorScheme? scheme = _coverScheme;
-      // 结构恒定（没取到色时也挂一层原主题）：换色不重挂整页。
-      page = Theme(
-        data: scheme == null ? base : _themeFor(base, scheme),
-        child: page,
-      );
-    }
-    return page;
+    final Widget content = page;
+    return FushiSkinSwitch(
+      // Apple：Apple Music 全屏歌词恒为深色层级，不取封面配色。
+      apple: (BuildContext context) => FushiAppleDarkTier(child: content),
+      material: (BuildContext context) {
+        final ThemeData base = Theme.of(context);
+        _resolveCoverScheme(
+          item?.coverPath,
+          item?.embeddedCoverPath,
+          base.brightness,
+        );
+        final ColorScheme? scheme = _coverScheme;
+        // 结构恒定（没取到色时也挂一层原主题）：换色不重挂整页。
+        return Theme(
+          data: scheme == null ? base : _themeFor(base, scheme),
+          child: content,
+        );
+      },
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -2415,19 +2443,52 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     BuildContext context, {
     required bool showBack,
     bool showFaceToggle = false,
-  }) {
-    final bool apple = isGlassDesign(context);
+  }) => FushiSkinSwitch(
+    material: (BuildContext context) => _buildTopBar(
+      context,
+      showBack: showBack,
+      showFaceToggle: showFaceToggle,
+      style: const (
+        filledWhenSelected: false,
+        colors: null,
+        mergedLayouts: false,
+        sourceActionsInMenu: false,
+      ),
+    ),
     // Apple：Apple Music 播放页的工具图标——静止 secondaryLabel 裸字形，开着的
     // （当前布局 / 卡拉 OK 原样 / 桌面歌词）提到 label 色并换实心字形，不染强调色、
-    // 不铺底（用户 2026-11-24「cupertino 按钮就不要着色和背景了」）。
+    // 不铺底（用户 2026-11-24「cupertino 按钮就不要着色和背景了」）。分栏 / 舞台
+    // 本就是同一个 Apple Music 布局，只留分栏 + 唱片；来源动作进顶栏自己的下拉菜单。
+    apple: (BuildContext context) {
+      final FushiAppleColors palette = appleColorsOf(context);
+      return _buildTopBar(
+        context,
+        showBack: showBack,
+        showFaceToggle: showFaceToggle,
+        style: (
+          filledWhenSelected: true,
+          colors: FushiFloatingToolbarColors(
+            foreground: palette.secondaryLabel,
+            selectedForeground: palette.label,
+          ),
+          mergedLayouts: true,
+          sourceActionsInMenu: true,
+        ),
+      );
+    },
+  );
+
+  Widget _buildTopBar(
+    BuildContext context, {
+    required bool showBack,
+    required bool showFaceToggle,
+    required _LyricsTopBarStyle style,
+  }) {
     IconData glyph(IconData icon, bool selected) =>
-        apple && selected ? FushiIcons.filled(icon) : icon;
-    final FushiFloatingToolbarColors? colors = apple
-        ? FushiFloatingToolbarColors(
-            foreground: appleColorsOf(context).secondaryLabel,
-            selectedForeground: appleColorsOf(context).label,
-          )
-        : null;
+        style.filledWhenSelected && selected ? FushiIcons.filled(icon) : icon;
+    final FushiFloatingToolbarColors? colors = style.colors;
+    final bool merged = style.mergedLayouts;
+    final bool menuActions = style.sourceActionsInMenu;
     return FushiFloatingTopBar(
       key: const ValueKey<String>('music_lyrics_back'),
       // 右上动作与左上返回一样裸露图标，不套悬浮胶囊（用户 2026-10-29）。
@@ -2447,7 +2508,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           // 不然两个按钮看着重复（用户 2026-10-29）。
           // Apple 下分栏 / 舞台本就是同一个 Apple Music 布局，也只留分栏 + 唱片。
           for (final MusicLyricsLayout l
-              in lyricsPlayerIsWide(MediaQuery.sizeOf(context)) && !apple
+              in lyricsPlayerIsWide(MediaQuery.sizeOf(context)) && !merged
                   ? MusicLyricsLayout.values
                   : const <MusicLyricsLayout>[
                       MusicLyricsLayout.split,
@@ -2455,9 +2516,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                     ])
             FushiToolbarItem(
               key: ValueKey<String>('music_lyrics_layout_${l.name}'),
-              icon: glyph(l.icon, _layoutSelected(context, l)),
+              icon: glyph(l.icon, _layoutSelected(context, l, merged: merged)),
               label: l.label,
-              selected: _layoutSelected(context, l),
+              selected: _layoutSelected(context, l, merged: merged),
               onPressed: () => _setLayout(l),
             ),
         ],
@@ -2490,10 +2551,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               key: const ValueKey<String>('music_lyrics_desktop'),
               icon: glyph(
                 FushiIcons.pictureInPicture,
-                appModel.musicDesktopLyrics,
+                appModel.prefsRepo.musicDesktopLyrics,
               ),
               label: t.music_desktop_lyrics_title,
-              selected: appModel.musicDesktopLyrics,
+              selected: appModel.prefsRepo.musicDesktopLyrics,
               onPressed: () => unawaited(_toggleDesktopLyrics()),
             ),
           // 歌词显示：翻译（双语 / 单语）、罗马音、注音三个副行开关。
@@ -2518,7 +2579,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               label: t.music_lyrics_search_in_track,
               onPressed: () => unawaited(_searchInTrack()),
             ),
-          if (!apple)
+          if (!menuActions)
             FushiToolbarItem(
               key: const ValueKey<String>('music_lyrics_more'),
               icon: FushiIcons.moreHoriz,
@@ -2529,10 +2590,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       ],
       // Apple：右上「⋯」是顶栏自己的下拉菜单（锚在按钮下的 Apple pull-down），
       // 条目 = 原来对话框里的全部来源动作，不再弹面板。
-      overflowKey: apple
+      overflowKey: menuActions
           ? const ValueKey<String>('music_lyrics_more')
           : kFushiToolbarOverflowKey,
-      menu: apple
+      menu: menuActions
           ? <FushiToolbarItem>[
               for (final FushiChoiceOption<int> o in _sourceActionOptions())
                 FushiToolbarItem(
@@ -2549,11 +2610,14 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   /// 顶栏布局按钮的选中态：窄屏下「分栏」「舞台」落成同一个竖排版面，只留分栏
-  /// （选中时记为分栏）。
-  bool _layoutSelected(BuildContext context, MusicLyricsLayout l) =>
+  /// （选中时记为分栏）；[merged]（两者本就合成一个布局）时宽屏也一样。
+  bool _layoutSelected(
+    BuildContext context,
+    MusicLyricsLayout l, {
+    required bool merged,
+  }) =>
       l == MusicLyricsLayout.split &&
-          (!lyricsPlayerIsWide(MediaQuery.sizeOf(context)) ||
-              isGlassDesign(context))
+          (!lyricsPlayerIsWide(MediaQuery.sizeOf(context)) || merged)
       ? _layout != MusicLyricsLayout.disc
       : _layout == l;
 
@@ -2672,7 +2736,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   }
 
   Future<void> _openEffects() async {
-    await showMusicAudioEffectsPanel(_themedContext, appModelNoUpdate);
+    await showMusicAudioEffectsPanel(
+      _themedContext,
+      appModelNoUpdate.musicHost,
+    );
     // 关掉后功能图标的高亮 / 预设名跟着刷新。
     if (mounted) setState(() {});
   }
@@ -2701,49 +2768,61 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       final MusicPlayItem? item = _engine.current;
       final String? quality = item != null && musicItemQualitySelectable(item)
           ? musicPluginQualityLabel(
-              appModelNoUpdate.musicPluginQualityFor(item.path),
+              appModelNoUpdate.musicHost.musicPluginQualityFor(item.path),
             )
           : null;
-      final String effects = appModelNoUpdate.musicAudioEffects.enabled
+      final String effects =
+          appModelNoUpdate.musicHost.musicAudioEffects.enabled
           ? '${t.music_effects_title} · '
-                '${musicEqPresetLabel(appModelNoUpdate.musicEqPreset)}'
+                '${musicEqPresetLabel(appModelNoUpdate.musicHost.musicEqPreset)}'
           : '${t.music_effects_title} · ${t.music_eq_off}';
-      if (isGlassDesign(context)) {
-        return _buildAppleActionRow(
-          context,
-          quality: quality,
-          effects: effects,
-        );
-      }
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          // 音质（在线插件曲目才有）：点开换档、原位重取。
-          if (quality != null)
-            FushiIconButtonControl(
-              key: const ValueKey<String>('music_lyrics_quality'),
-              icon: const FushiIcon(FushiIcons.highQuality),
-              tooltip: t.music_quality_chip_semantics(quality: quality),
-              onPressed: () => unawaited(
-                showMusicQualitySheet(_themedContext, appModelNoUpdate),
+      return FushiSkinSwitch(
+        apple: (BuildContext context) {
+          return _buildAppleActionRow(
+            context,
+            quality: quality,
+            effects: effects,
+          );
+        },
+        material: (BuildContext context) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              // 音质（在线插件曲目才有）：点开换档、原位重取。
+              if (quality != null)
+                FushiIconButtonControl(
+                  key: const ValueKey<String>('music_lyrics_quality'),
+                  icon: const FushiIcon(FushiIcons.highQuality),
+                  tooltip: t.music_quality_chip_semantics(quality: quality),
+                  onPressed: () => unawaited(
+                    showMusicQualitySheet(
+                      _themedContext,
+                      appModelNoUpdate.musicHost,
+                    ),
+                  ),
+                ),
+              // 音效（能处理信号的后端才有）：处理中时高亮。
+              if (_engine.capabilities.signalPath)
+                FushiIconButtonControl(
+                  key: const ValueKey<String>('music_lyrics_effects'),
+                  icon: const FushiIcon(FushiIcons.barChart),
+                  isSelected:
+                      appModelNoUpdate.musicHost.musicAudioEffects.isActive,
+                  tooltip: effects,
+                  onPressed: () => unawaited(_openEffects()),
+                ),
+              FushiIconButtonControl(
+                key: const ValueKey<String>('music_lyrics_queue'),
+                icon: const FushiIcon(FushiIcons.playlist),
+                tooltip: t.music_queue_button_count(
+                  count: _engine.queue.length,
+                ),
+                onPressed: () =>
+                    unawaited(showMusicQueue(_themedContext, _engine)),
               ),
-            ),
-          // 音效（能处理信号的后端才有）：处理中时高亮。
-          if (_engine.capabilities.signalPath)
-            FushiIconButtonControl(
-              key: const ValueKey<String>('music_lyrics_effects'),
-              icon: const FushiIcon(FushiIcons.barChart),
-              isSelected: appModelNoUpdate.musicAudioEffects.isActive,
-              tooltip: effects,
-              onPressed: () => unawaited(_openEffects()),
-            ),
-          FushiIconButtonControl(
-            key: const ValueKey<String>('music_lyrics_queue'),
-            icon: const FushiIcon(FushiIcons.playlist),
-            tooltip: t.music_queue_button_count(count: _engine.queue.length),
-            onPressed: () => unawaited(showMusicQueue(_themedContext, _engine)),
-          ),
-        ],
+            ],
+          );
+        },
       );
     },
   );
@@ -2770,14 +2849,14 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             tooltip: t.music_quality_chip_semantics(quality: quality),
             extent: _kAppleToolExtent,
             onPressed: () => unawaited(
-              showMusicQualitySheet(_themedContext, appModelNoUpdate),
+              showMusicQualitySheet(_themedContext, appModelNoUpdate.musicHost),
             ),
           ),
         if (_engine.capabilities.signalPath)
           FushiAppleGlyphButton(
             key: const ValueKey<String>('music_lyrics_effects'),
             icon: FushiIcons.barChart,
-            selected: appModelNoUpdate.musicAudioEffects.isActive,
+            selected: appModelNoUpdate.musicHost.musicAudioEffects.isActive,
             tooltip: effects,
             extent: _kAppleToolExtent,
             onPressed: () => unawaited(_openEffects()),
@@ -2798,11 +2877,11 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 迷你条同一枚按钮，点开弹滑杆（用户 2026-10-30「做成和底栏一样点击打开的，
   /// 按钮都在同一行」）。
   Widget _buildTransport(BuildContext context) {
-    final MusicSession session = appModelNoUpdate.musicSession;
+    final MusicSession session = appModelNoUpdate.musicHost.musicSession;
     final MusicPlayerEngine engine = session.engine;
     final ColorScheme cs = Theme.of(context).colorScheme;
-    if (isGlassDesign(context)) {
-      return LayoutBuilder(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) =>
             _buildAppleTransportRow(
               context,
@@ -2810,25 +2889,29 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               session,
               constraints.maxWidth,
             ),
-      );
-    }
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        // 六格 64dp + 五道 12dp 间距 = 444dp；窄于此（手机竖屏的歌词栏常只有 320dp 上下）
-        // 时格子等比收窄，下限 48dp 命中区；格子到下限后再收间距（下限 4），不让按钮行
-        // 溢出、不换行。
-        const double maxSlot = 64;
-        const double maxGap = 12;
-        const int slots = 6;
-        final double width = constraints.maxWidth;
-        final double fit = width.isFinite
-            ? (width - (slots - 1) * maxGap) / slots
-            : maxSlot;
-        final double slot = fit.clamp(48, maxSlot).toDouble();
-        final double gap = width.isFinite
-            ? ((width - slots * slot) / (slots - 1)).clamp(4, maxGap).toDouble()
-            : maxGap;
-        return _buildTransportRow(context, engine, session, cs, slot, gap);
+      ),
+      material: (BuildContext context) {
+        return LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            // 六格 64dp + 五道 12dp 间距 = 444dp；窄于此（手机竖屏的歌词栏常只有 320dp 上下）
+            // 时格子等比收窄，下限 48dp 命中区；格子到下限后再收间距（下限 4），不让按钮行
+            // 溢出、不换行。
+            const double maxSlot = 64;
+            const double maxGap = 12;
+            const int slots = 6;
+            final double width = constraints.maxWidth;
+            final double fit = width.isFinite
+                ? (width - (slots - 1) * maxGap) / slots
+                : maxSlot;
+            final double slot = fit.clamp(48, maxSlot).toDouble();
+            final double gap = width.isFinite
+                ? ((width - slots * slot) / (slots - 1))
+                      .clamp(4, maxGap)
+                      .toDouble()
+                : maxGap;
+            return _buildTransportRow(context, engine, session, cs, slot, gap);
+          },
+        );
       },
     );
   }
@@ -3061,52 +3144,58 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           ? Center(child: _buildActionRow(context))
           : const SizedBox.shrink();
     }
-    if (isGlassDesign(context)) return _buildAppleTools(context, actions);
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        FushiIconButtonControl(
-          key: const ValueKey<String>('music_lyrics_offset_earlier'),
-          icon: const FushiIcon(FushiIcons.remove),
-          tooltip: t.music_lyrics_offset_later,
-          onPressed: () => _nudgeOffset(-kMusicLyricsOffsetStepMs),
-        ),
-        Text(
-          t.music_lyrics_offset_value(ms: _offsetMs),
-          style: context.fushiType.bodySmall,
-        ),
-        FushiIconButtonControl(
-          key: const ValueKey<String>('music_lyrics_offset_later'),
-          icon: const FushiIcon(FushiIcons.add),
-          tooltip: t.music_lyrics_offset_earlier,
-          onPressed: () => _nudgeOffset(kMusicLyricsOffsetStepMs),
-        ),
-        // 托管播放的后端（MusicKit 等）做不了音频时间轴上的循环：不给入口。
-        if (_engine.capabilities.abLoop)
-          FushiIconButtonControl(
-            key: const ValueKey<String>('music_lyrics_ab_loop'),
-            icon: const FushiIcon(FushiIcons.repeat),
-            isSelected: _loopLines != null,
-            tooltip: _loopLines == null
-                ? t.music_lyrics_ab_loop_line
-                : t.music_lyrics_ab_loop_off,
-            onPressed: () => unawaited(_toggleLoop()),
-          ),
-        // 循环开着时才出现「再加一行」（多行循环），带进出场动效。
-        AnimatedSwitcher(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          child: _loopLines == null
-              ? const SizedBox.shrink()
-              : FushiIconButtonControl(
-                  key: const ValueKey<String>('music_lyrics_ab_loop_extend'),
-                  icon: const FushiIcon(FushiIcons.addCircle),
-                  tooltip: t.music_lyrics_ab_loop_extend,
-                  onPressed: () => unawaited(_extendLoop()),
-                ),
-        ),
-        if (actions) _buildActionRow(context),
-      ],
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleTools(context, actions),
+      material: (BuildContext context) {
+        return Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            FushiIconButtonControl(
+              key: const ValueKey<String>('music_lyrics_offset_earlier'),
+              icon: const FushiIcon(FushiIcons.remove),
+              tooltip: t.music_lyrics_offset_later,
+              onPressed: () => _nudgeOffset(-kMusicLyricsOffsetStepMs),
+            ),
+            Text(
+              t.music_lyrics_offset_value(ms: _offsetMs),
+              style: context.fushiType.bodySmall,
+            ),
+            FushiIconButtonControl(
+              key: const ValueKey<String>('music_lyrics_offset_later'),
+              icon: const FushiIcon(FushiIcons.add),
+              tooltip: t.music_lyrics_offset_earlier,
+              onPressed: () => _nudgeOffset(kMusicLyricsOffsetStepMs),
+            ),
+            // 托管播放的后端（MusicKit 等）做不了音频时间轴上的循环：不给入口。
+            if (_engine.capabilities.abLoop)
+              FushiIconButtonControl(
+                key: const ValueKey<String>('music_lyrics_ab_loop'),
+                icon: const FushiIcon(FushiIcons.repeat),
+                isSelected: _loopLines != null,
+                tooltip: _loopLines == null
+                    ? t.music_lyrics_ab_loop_line
+                    : t.music_lyrics_ab_loop_off,
+                onPressed: () => unawaited(_toggleLoop()),
+              ),
+            // 循环开着时才出现「再加一行」（多行循环），带进出场动效。
+            AnimatedSwitcher(
+              duration: fushiMotionDuration(context, FushiMotion.short),
+              child: _loopLines == null
+                  ? const SizedBox.shrink()
+                  : FushiIconButtonControl(
+                      key: const ValueKey<String>(
+                        'music_lyrics_ab_loop_extend',
+                      ),
+                      icon: const FushiIcon(FushiIcons.addCircle),
+                      tooltip: t.music_lyrics_ab_loop_extend,
+                      onPressed: () => unawaited(_extendLoop()),
+                    ),
+            ),
+            if (actions) _buildActionRow(context),
+          ],
+        );
+      },
     );
   }
 
@@ -3281,7 +3370,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             hasRawAss: true,
             hasEffects: _lyrics?.timeline.hasEffects ?? false,
             hasTimeline: _lyrics?.timeline.isSynced ?? false,
-            preference: appModel.musicKaraokeAssRender,
+            preference: appModel.prefsRepo.musicKaraokeAssRender,
           ) ==
           MusicKaraokeOverlay.original;
 
@@ -3415,7 +3504,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       }
       return Center(child: _buildNoLyrics(context));
     }
-    final Widget view = KaraokeLyricsView(
+    Widget view(KaraokeLyricsAppearance appearance) => KaraokeLyricsView(
       key: ValueKey<String>('karaoke_${_loadedUid}_${r.source}'),
       timeline: r.timeline,
       clock: _clock,
@@ -3430,20 +3519,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       isSeekPointer: (int buttons) =>
           isMusicLyricsSeekPointer(appModel.shortcutRegistry, buttons),
       cursor: _lookupCursor,
-      appearance: isGlassDesign(context)
-          ? musicAppleLyricsAppearance(
-              appleColorsOf(context),
-              blur: appModel.musicLyricsBlurInactive,
-              showTranslation: appModel.musicLyricsShowTranslation,
-              showRomanization: appModel.musicLyricsShowRomanization,
-              showRuby: appModel.musicLyricsShowRuby,
-            )
-          : KaraokeLyricsAppearance(
-              blurInactive: appModel.musicLyricsBlurInactive,
-              showTranslation: appModel.musicLyricsShowTranslation,
-              showRomanization: appModel.musicLyricsShowRomanization,
-              showRuby: appModel.musicLyricsShowRuby,
-            ),
+      appearance: appearance,
     );
     // 字幕组特效 ASS：结构化会丢特效，提示去卡拉 OK 字幕页原样渲染（§6.3）。
     // 来源自带的注音轨对不上：整首不挂（宁缺不错位），但说一句，免得用户以为这首歌本来就
@@ -3490,7 +3566,29 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                   ],
                 ),
         ),
-        Expanded(child: view),
+        Expanded(
+          child: FushiSkinSwitch(
+            apple: (BuildContext context) => view(
+              musicAppleLyricsAppearance(
+                appleColorsOf(context),
+                blur: appModel.prefsRepo.musicLyricsBlurInactive,
+                showTranslation: appModel.prefsRepo.musicLyricsShowTranslation,
+                showRomanization:
+                    appModel.prefsRepo.musicLyricsShowRomanization,
+                showRuby: appModel.prefsRepo.musicLyricsShowRuby,
+              ),
+            ),
+            material: (BuildContext context) => view(
+              KaraokeLyricsAppearance(
+                blurInactive: appModel.prefsRepo.musicLyricsBlurInactive,
+                showTranslation: appModel.prefsRepo.musicLyricsShowTranslation,
+                showRomanization:
+                    appModel.prefsRepo.musicLyricsShowRomanization,
+                showRuby: appModel.prefsRepo.musicLyricsShowRuby,
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

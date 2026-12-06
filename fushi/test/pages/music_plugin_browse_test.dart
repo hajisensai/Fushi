@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/test_music_host.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 
@@ -253,17 +255,18 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: () => backend),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
     favorites: favorites,
   );
 
   @override
-  MusicSession get musicSession => _session;
-
-  @override
-  MusicPluginManager get musicPluginManager => manager;
+  MusicHost createMusicHost() => TestMusicHost(
+    this,
+    session: () => _session,
+    pluginManager: () => manager,
+  );
 }
 
 void main() {

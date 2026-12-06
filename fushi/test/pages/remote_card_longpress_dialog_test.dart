@@ -1,12 +1,13 @@
 import 'dart:convert';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -23,20 +24,23 @@ import 'package:fushi/src/sync/remote_library_source.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
-
-import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlock;
 
+import '../helpers/shell_tab.dart';
+import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 // TODO-768 / BUG-416: long-press on a remote book/video card must open the
 // options dialog (like local cards) instead of downloading (book card) or doing
 // nothing (video card). Short-press behaviour is unchanged.
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -153,10 +157,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('remote_book_card_Remote_Book')),
       );
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (client.downloadedTitles.isNotEmpty) break;
-      }
+      await untilReal(
+        () => client.downloadedTitles.isNotEmpty,
+        what: 'remote book downloaded',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 

@@ -28,8 +28,9 @@ const List<String> _wholeFiles = <String>[
   'lib/src/pages/implementations/video_work_detail_page.dart',
   'lib/src/media/video/metadata/video_credit_rail.dart',
   'lib/src/media/video/video_danmaku_source.dart',
-  '../packages/fushi_engine/lib/media/video/library/cover_backfill_ledger.dart',
-  // 书库后台维护（封面路径自愈 / 缺封面回填）从库页搬进引擎，仍跑在 app 的 UI isolate。
+  // 缺封面抽帧回填（入库后增强 worker 的封面 handler，app 的 UI isolate 上跑）。
+  '../packages/fushi_engine/lib/media/library_enrichment/video_cover_enrichment.dart',
+  // 书库后台维护（封面路径自愈）从库页搬进引擎，仍跑在 app 的 UI isolate。
   '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart',
   'lib/src/media/video/subtitle/video_subtitle_generate_sheet.dart',
   // 补字幕服务已搬进引擎（服务端同一份），仍跑在 app 的 UI isolate。

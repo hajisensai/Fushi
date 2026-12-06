@@ -9,7 +9,7 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show VideoBookRow, VideoContentFingerprintRow;
+    show VideoBookRow, VideoContentFingerprintRow, rootRegistry;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
@@ -132,7 +132,8 @@ Future<VideoMoveEvidence> videoRowMoveEvidence(
   Future<VideoContentFingerprint?> Function(String newPath) fullContentOf =
       computeVideoContentFullHash,
 }) async {
-  final String oldPath = row.videoPath;
+  // 本宿主解析不了的旧路径（根没登记）是空串：判不出存储在不在线，不认搬家。
+  final String oldPath = rootRegistry.localPathOrEmpty(row.videoPath);
   if (row.playlistJson != null || row.streamSpecJson != null) {
     return VideoMoveEvidence.none;
   }

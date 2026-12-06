@@ -19,103 +19,57 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   /// importAudiobook 音频文件落盘根目录。
   final Directory _audioDatabaseRoot;
 
-  /// host 当前可导出的有声书清单。
+  /// host 当前可导出的有声书清单：按有声书单一身份（`audiobook_identities`，v183 I1）
+  /// 逐个列出，wire 身份 = `progress_key`（有正文书是 bookKey、独立字幕书是 uid）。
   ///
-  /// 两类：
-  /// - **srt-backed**（既有 Audiobooks 又有 SrtBooks 行）：身份键 = bookKey（不变）。
-  /// - **纯 SRT（standalone）有声书**（SrtBooks 行 bookKey 为空、无 Audiobooks 行）：
-  ///   身份键 = uid。旧枚举只遍历 Audiobooks 表，完全遗漏这类书 → 无法跨设备下载。
+  /// - 有正文书（EPUB / 漫画）：要求 `audiobooks` 行与同一身份的配对 `srt_books` 行齐备
+  ///   （旧对端的 `hasAudiobook` 判据），发 `bookKey` + 配对行 uid。
+  /// - 独立字幕书（含 BUG-4197 那种 book_key 指向生成正文的）：发 `bookKey = ''` + uid。
+  ///
+  /// 以前按「audiobooks 行 → 按 bookKey 找 srt 行」与「srt 行里不是配对的」两趟枚举再
+  /// 去重，判据散在 `isStandaloneSubtitleBook`；现在是身份的绑定种类。
   @override
   Future<List<RemoteAudiobookInfo>> listAudiobooks() async {
-    final List<AudiobookRow> rows = await _db.getAllAudiobooks();
     final List<RemoteAudiobookInfo> result = <RemoteAudiobookInfo>[];
-    final Set<String> emittedUids = <String>{};
     // 清单内联断点 + 调轴（互联完整支持批次）：与视频清单同范式，sweep/下载回填
-    // 免逐本 GET（旧实现 N 本书 = N 次网络往返）。一趟 prefs 批读。
-    final Map<String, String> allPrefs = await _db.getAllPrefs();
+    // 免逐本 GET（旧实现 N 本书 = N 次网络往返）。两张状态表各一趟批读。
+    final AudiobookStateStore state = AudiobookStateStore(_db);
+    final Map<String, AudiobookPosition> positions = await state.allPositions();
+    final Map<String, AudiobookDelay> delays = await state.allDelays();
     // 上锁的字幕书 / 有声书（按 uid 或配对正文书的 bookKey）标 locked。
     final MediaLockSnapshot locks = await MediaLockSnapshot.load(_db);
-    RemoteAudiobookInfo build(
-      String bookKey,
-      String uid,
-      String? title, {
-      required int importedAt,
-      required AudiobookContentState content,
-    }) {
-      final String identity = bookKey.isNotEmpty ? bookKey : uid;
-      return RemoteAudiobookInfo(
-        bookKey: bookKey,
-        uid: uid,
-        title: title,
-        hasAudio: content.hasAudio,
-        contentRevision: content.revision,
-        positionMs: PrefCodec.decode<int>(
-          allPrefs[audiobookPositionPrefKey(identity)] ?? '',
-          0,
-        ),
-        positionUpdatedAtMs: PrefCodec.decode<int>(
-          allPrefs[audiobookPositionAtPrefKey(identity)] ?? '',
-          0,
-        ),
-        delayMs: PrefCodec.decode<int>(
-          allPrefs[audiobookDelayPrefKey(identity)] ?? '',
-          0,
-        ),
-        delayUpdatedAtMs: PrefCodec.decode<int>(
-          allPrefs[audiobookDelayAtPrefKey(identity)] ?? '',
-          0,
-        ),
-        // `SrtBooks.importedAt`：client 书架的远端占位卡据此排进「导入时间」序
-        // （与 [RemoteBookInfo.importedAt] 同范式）。
-        importedAt: importedAt,
-        locked:
-            locks.isSrtBookLocked(uid) ||
-            (bookKey.isNotEmpty && locks.isBookLocked(bookKey)),
-      );
-    }
-
     // `hasAudio` 与 `contentRevision` 是清单里问磁盘的两个字段（BUG-2551）：其余全是
     // DB 行的投影，而「有行」不等于「有音频」。hasAudio 判据与导出打包同源（音频解析
     // 同一份），否则 client 会收到「清单说有、包里是空」的自相矛盾清单；内容版本与包
     // 端点的导出缓存同源（[audiobookContentState]），一次遍历同时得出。
-    for (final AudiobookRow r in rows) {
-      final SrtBookRow? srt = await _db.getSrtBookByBookKey(r.bookKey);
-      if (srt == null) continue;
-      result.add(
-        build(
-          r.bookKey,
-          srt.uid,
-          srt.title,
-          importedAt: srt.importedAt,
-          content: await audiobookContentState(audiobook: r, srtBook: srt),
-        ),
+    for (final AudiobookIdentityRows rows in await loadAllAudiobookIdentityRows(
+      _db,
+    )) {
+      final SrtBookRow? srt = rows.srtBook;
+      if (srt == null || !rows.exists) continue;
+      final String identity = rows.identity.progressKey;
+      final String bookKey = rows.identity.bookKey ?? '';
+      final AudiobookContentState content = await audiobookContentState(
+        audiobook: rows.audiobooksRow,
+        srtBook: srt,
       );
-      emittedUids.add(srt.uid);
-    }
-    // 独立字幕书（standalone）：不落 Audiobooks 行，身份 = uid。BUG-4197：判据是
-    // 「没有 Audiobooks 行」，不是「bookKey 为空」——字幕书导入时由 cue 生成正文
-    // EPUB，bookKey 指向那本正文，旧判据把它们整条漏掉（对端只看到一本没有音频的
-    // 普通书）。EPUB 有声书的配对行（正文是用户的书）不算，见 isStandaloneSubtitleBook。
-    final Set<String> audiobookKeys = <String>{
-      for (final AudiobookRow r in rows) r.bookKey,
-    };
-    final List<SrtBookRow> srtRows = await _db.getAllSrtBooks();
-    for (final SrtBookRow srt in srtRows) {
-      if (!isStandaloneSubtitleBook(
-        uid: srt.uid,
-        bookKey: srt.bookKey,
-        audiobookKeys: audiobookKeys,
-      )) {
-        continue; // srt-backed 已在上面枚举
-      }
-      if (!emittedUids.add(srt.uid)) continue; // 去重（防重复 uid）
       result.add(
-        build(
-          '',
-          srt.uid,
-          srt.title,
+        RemoteAudiobookInfo(
+          bookKey: bookKey,
+          uid: srt.uid,
+          title: srt.title,
+          hasAudio: content.hasAudio,
+          contentRevision: content.revision,
+          positionMs: positions[identity]?.positionMs ?? 0,
+          positionUpdatedAtMs: positions[identity]?.updatedAtMs ?? 0,
+          delayMs: delays[identity]?.delayMs ?? 0,
+          delayUpdatedAtMs: delays[identity]?.updatedAtMs ?? 0,
+          // `SrtBooks.importedAt`：client 书架的远端占位卡据此排进「导入时间」序
+          // （与 [RemoteBookInfo.importedAt] 同范式）。
           importedAt: srt.importedAt,
-          content: await audiobookContentState(audiobook: null, srtBook: srt),
+          locked:
+              locks.isSrtBookLocked(srt.uid) ||
+              (bookKey.isNotEmpty && locks.isBookLocked(bookKey)),
         ),
       );
     }
@@ -123,39 +77,30 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   }
 
   /// 身份键为 [identity] 的有声书此刻的内容版本（[AudiobookContentRevisionHost]）：
-  /// 身份解析与 [exportAudiobook] 同一套（先 Audiobooks.bookKey，再 SrtBooks.uid），
+  /// 身份换算与 [exportAudiobook] 同一处（[loadAudiobookIdentityRowsByWireIdentity]），
   /// 值与 [listAudiobooks] 的 `contentRevision` 同源。查无此书返回 null。
   @override
   Future<String?> audiobookContentRevision(String identity) async {
     _assertSafeName(identity);
-    final AudiobookRow? ab = await _db.getAudiobookByBookKey(identity);
-    final SrtBookRow? srt = ab != null
-        ? await _db.getSrtBookByBookKey(identity)
-        : await _db.getSrtBookByUid(identity);
-    if (srt == null) return null;
-    return (await audiobookContentState(audiobook: ab, srtBook: srt)).revision;
+    final AudiobookIdentityRows? rows =
+        await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
+    final SrtBookRow? srt = rows?.srtBook;
+    if (rows == null || srt == null || !rows.exists) return null;
+    return (await audiobookContentState(
+      audiobook: rows.audiobooksRow,
+      srtBook: srt,
+    )).revision;
   }
 
-  /// 读 host 端有声书 [identity] 的调轴（[AudiobookDelayHost]）。值键是既有
-  /// `audiobook_delay_` pref（旧数据无戳记 0，被任何带戳对端值盖过）。
+  /// 读 host 端有声书 [identity] 的调轴（[AudiobookDelayHost]）：
+  /// `audiobook_playback_settings` 的值与戳（无记录 (0, 0)，被任何带戳对端值盖过）。
   @override
-  Future<({int delayMs, int updatedAtMs})> getAudiobookDelay(
-    String identity,
-  ) async {
-    final int delay = await _db.getPrefTyped<int>(
-      audiobookDelayPrefKey(identity),
-      0,
-    );
-    final int at = await _db.getPrefTyped<int>(
-      audiobookDelayAtPrefKey(identity),
-      0,
-    );
-    return (delayMs: delay, updatedAtMs: at);
-  }
+  Future<({int delayMs, int updatedAtMs})> getAudiobookDelay(String identity) =>
+      AudiobookStateStore(_db).delay(identity);
 
   /// 把 client 上报的有声书 [identity] 调轴写入 host（[AudiobookDelayHost]）。
   /// 存在性闸门 / clamp / 未来戳截断 / LWW 与视频 [putVideoDelay] 同纪律；
-  /// 有声书调轴本地读取就是这对 prefs，写入即对 host 本机播放生效（无行写穿）。
+  /// 有声书调轴本地读取就是这一行，写入即对 host 本机播放生效（无行写穿）。
   @override
   Future<void> putAudiobookDelay(
     String identity,
@@ -167,108 +112,81 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       -kVideoSubtitleDelayLimitMs,
       kVideoSubtitleDelayLimitMs,
     );
-    final int cappedAt = capFutureSyncStamp(
-      updatedAtMs,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
-    );
     // 「严格较新者胜」（[resolveDelayLww] 的 a=已存值 平局规则）的比较与写入同一
-    // 事务（BUG-5610）：旧实现先读后写，读与写之间 host 本机调轴写下的更新值会被
-    // 这次过期判定盖掉，值与戳也分两次提交。
-    await _db.applyStampedIntPrefIfNewer(
-      valueKey: audiobookDelayPrefKey(identity),
-      stampKey: audiobookDelayAtPrefKey(identity),
-      value: clamped,
-      stampMs: cappedAt,
-    );
+    // 事务（BUG-5610），值与戳同一行一次写下。未来戳截断与毒戳比较在原语里做
+    // （[AudiobookStateStore.applyDelayIfNewer]，BUG-3367 / BUG-5716），这里不另截。
+    await AudiobookStateStore(
+      _db,
+    ).applyDelayIfNewer(identity, delayMs: clamped, stampMs: updatedAtMs);
   }
 
   /// 即时把身份键为 [identity] 的有声书打包成临时文件，返回该文件。
   /// 调用方负责删除返回的临时文件（及其父临时目录）。
   ///
-  /// [identity] 解析：先按 bookKey 查 Audiobooks（srt-backed），命中即打含 audiobook
-  /// 段的包；否则按 uid 查 SrtBooks（纯 SRT standalone），命中即打无 audiobook 段的
-  /// 纯 SRT 包。两者都查不到抛 [StateError]。含路径穿越字符时抛 [ArgumentError]。
+  /// [identity] 是 wire 身份（= `progress_key`），换算成有声书单一身份后按绑定分派：
+  /// 有正文书打含 audiobook 段的包（要求配对 `srt_books` 行在），独立字幕书打无 audiobook
+  /// 段的纯 SRT 包。查不到抛 [StateError]；含路径穿越字符时抛 [ArgumentError]。
   @override
   Future<File> exportAudiobook(String identity) async {
     _assertSafeName(identity);
-
-    // srt-backed：identity = bookKey，Audiobooks 行 + SrtBooks 行齐备。
-    final AudiobookRow? ab = await _db.getAudiobookByBookKey(identity);
-    if (ab != null) {
-      final SrtBookRow? srt = await _db.getSrtBookByBookKey(identity);
-      if (srt == null) {
-        throw StateError('srtBook not found for bookKey: $identity');
-      }
-      return _packAudiobook(
-        identity: identity,
-        srtBookUid: srt.uid,
-        bookKey: identity,
-      );
-    }
-
-    // 纯 SRT（standalone）：identity = uid，无 Audiobooks 行，bookKey 空。
-    final SrtBookRow? srtStandalone = await _db.getSrtBookByUid(identity);
-    if (srtStandalone != null) {
-      return _packAudiobook(
-        identity: identity,
-        srtBookUid: identity,
-        bookKey: null, // 无 Audiobooks 行 → 打纯 SRT 包
-      );
-    }
-
-    throw StateError('audiobook not found for identity: $identity');
+    final _ExportSource source = await _exportSourceOf(identity);
+    final Directory tmpDir = await createScratchTemp('fushi_audiobook_export');
+    final File out = File(p.join(tmpDir.path, '$identity.fushiaudio'));
+    await _packages.exportAudioDatabasePackage(
+      srtBookUid: source.srtBookUid,
+      outputFile: out,
+      bookKey: source.bookKey,
+    );
+    return out;
   }
 
-  /// 只打身份键为 [identity] 的有声书**字幕侧**（[AudiobookSubtitleHost]）：身份解析
-  /// 与 [exportAudiobook] 同一套（先 Audiobooks.bookKey，再 SrtBooks.uid）。
+  /// 只打身份键为 [identity] 的有声书**字幕侧**（[AudiobookSubtitleHost]）：身份换算
+  /// 与 [exportAudiobook] 同一处。
   @override
   Future<File> exportAudiobookSubtitles(String identity) async {
     _assertSafeName(identity);
-    final AudiobookRow? ab = await _db.getAudiobookByBookKey(identity);
-    final SrtBookRow? srt = ab != null
-        ? await _db.getSrtBookByBookKey(identity)
-        : await _db.getSrtBookByUid(identity);
-    if (srt == null) {
-      throw StateError('audiobook not found for identity: $identity');
-    }
+    final _ExportSource source = await _exportSourceOf(identity);
     final Directory tmpDir = await createScratchTemp(
       'fushi_audiobook_subs_export',
     );
     final File out = File(p.join(tmpDir.path, '$identity.fushisubs'));
     await _packages.exportAudioSubtitlePackage(
-      srtBookUid: srt.uid,
+      srtBookUid: source.srtBookUid,
       outputFile: out,
-      bookKey: ab != null ? identity : null,
+      bookKey: source.bookKey,
     );
     return out;
   }
 
-  /// 打包成 `<identity>.fushiaudio` 临时文件（srt-backed 传 [bookKey]；纯 SRT 传
-  /// null，包管线据此省略 audiobook 段、cue 走 uid 命名空间）。
-  Future<File> _packAudiobook({
-    required String identity,
-    required String srtBookUid,
-    required String? bookKey,
-  }) async {
-    final Directory tmpDir = await createScratchTemp('fushi_audiobook_export');
-    final File out = File(p.join(tmpDir.path, '$identity.fushiaudio'));
-    await _packages.exportAudioDatabasePackage(
-      srtBookUid: srtBookUid,
-      outputFile: out,
-      bookKey: bookKey,
-    );
-    return out;
+  /// wire 身份 → 打包来源（srt 行 uid + 有正文书时的 bookKey；纯 SRT 包传 null，包管线
+  /// 据此省略 audiobook 段、cue 走 uid 命名空间）。
+  Future<_ExportSource> _exportSourceOf(String identity) async {
+    final AudiobookIdentityRows? rows =
+        await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
+    final SrtBookRow? srt = rows?.srtBook;
+    if (rows == null || srt == null || !rows.exists) {
+      throw StateError('audiobook not found for identity: $identity');
+    }
+    return (srtBookUid: srt.uid, bookKey: rows.identity.bookKey);
   }
 
-  /// 廉价判断 host 库是否存在 bookKey 为 [bookKey] 的有声书（BUG-471a）：仅一次
-  /// `Audiobooks` 行查询，不触发 [exportAudiobook] 的整包打包 zip I/O。与
-  /// [putAudiobookPosition] 自身用的存在性闸门同一查询。
+  /// 廉价判断 host 库是否存在 wire 身份为 [identity] 的有声书（BUG-471a）：只查身份
+  /// 与它名下的行，不触发 [exportAudiobook] 的整包打包 zip I/O。判据只在
+  /// [_existingAudiobookIdentity] 一处，进度读写的存在性闸门用同一个函数。
   @override
   Future<bool> audiobookExists(String identity) async {
     _assertSafeName(identity);
-    if (await _db.getAudiobookByBookKey(identity) != null) return true;
-    // 纯 SRT standalone：无 Audiobooks 行，按 uid 查 SrtBooks。
-    return await _db.getSrtBookByUid(identity) != null;
+    return await _existingAudiobookIdentity(identity) != null;
+  }
+
+  /// wire 身份 [identity] 换算成 host 库里**存在**的有声书身份（[AudiobookIdentityRows.exists]）；
+  /// 不存在时 null。[audiobookExists]、进度读写都经它：v182 的「先查 audiobooks 行、再按
+  /// uid 查 srt_books 行」会放行配对行 uid（`srtbook_epub_*`），往迁移已并掉的 uid 命名
+  /// 空间写孤儿进度（v183 I1 复审）。
+  Future<AudiobookIdentity?> _existingAudiobookIdentity(String identity) async {
+    final AudiobookIdentityRows? rows =
+        await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
+    return rows != null && rows.exists ? rows.identity : null;
   }
 
   /// 把有声书包文件导入 host（解包写 DB + 音频文件）。
@@ -287,86 +205,42 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     });
   }
 
-  /// 从 host 删除 bookKey 为 [bookKey] 的有声书（Audiobooks/SrtBooks/AudioCues 行
-  /// + 磁盘音频目录）。[bookKey] 含路径穿越字符时抛 [ArgumentError]；
-  /// 不存在则静默跳过（幂等）。
+  /// 从 host 删除 wire 身份为 [identity] 的有声书：换算成单一身份后交给
+  /// [AudiobookRepository.deleteAudiobookIdentity]（与 app 的删除弹窗、消费远端墓碑同一
+  /// 实现：身份名下全部行、cue、持久目录，墓碑按绑定写——BUG-2945，其它设备经
+  /// /api/tombstones 跟着删）。[identity] 含路径穿越字符时抛 [ArgumentError]；不存在则
+  /// 静默跳过（幂等）。
   @override
-  Future<void> deleteAudiobook(String bookKey) async {
-    _assertSafeName(bookKey);
+  Future<void> deleteAudiobook(String identity) async {
+    _assertSafeName(identity);
     await _runExclusive(() async {
-      final AudiobookRow? ab = await _db.getAudiobookByBookKey(bookKey);
-      if (ab != null) {
-        // 先取 audioRoot，再删 DB 行（磁盘清理在 DB 删除后，同 deleteBook 顺序）。
-        final String? audioRoot = ab.audioRoot;
-
-        // 删除 SrtBooks 行（按 bookKey），其关联的 SrtBook 级别 audioCues 由事务处理。
-        // getSrtBookByBookKey 先拿 uid，再用 deleteSrtBookByUid 级联删 audioCue 行。
-        final SrtBookRow? srt = await _db.getSrtBookByBookKey(bookKey);
-        if (srt != null) {
-          // 关联 SRT 书（bookKey 非空）的跨设备身份是 bookKey，由下面的 audiobook
-          // 墓碑覆盖；不另写 srtbook 墓碑，否则对端会弹两条重复确认（与
-          // SrtBookRepository.delete 的 standalone 判据同源）。
-          await _db.deleteSrtBookByUid(srt.uid);
-        }
-
-        // 删除 Audiobooks 行（及其 audioCues 级联，via deleteAudiobookByBookKey）。
-        await _db.deleteAudiobookByBookKey(bookKey);
-        // BUG-2945：同步删除墓碑，其它设备经 /api/tombstones 跟着删。
-        await _writeHostSyncTombstone(SyncTombstoneKind.audiobook, bookKey);
-
-        await _deleteAudioRootIfPersisted(audioRoot);
-        return;
-      }
-
-      // 纯 SRT standalone：identity = uid，无 Audiobooks 行。按 uid 删 SrtBooks 行
-      // （级联 uid 命名空间的 audioCues）+ 其持久音频目录。
-      final SrtBookRow? srt = await _db.getSrtBookByUid(bookKey);
-      if (srt == null) return; // 幂等：都不存在则静默跳过
-      final String? audioRoot = srt.audioRoot;
-      // srtbook 墓碑只对 standalone 行写（bookKey 为空，身份 = uid），与
-      // SrtBookRepository.delete / _collectPresentDeletionKeys 同一判据。
-      if (await _db.deleteSrtBookByUid(srt.uid) > 0 && srt.bookKey.isEmpty) {
-        await _writeHostSyncTombstone(SyncTombstoneKind.srtbook, srt.uid);
-      }
-      await _deleteAudioRootIfPersisted(audioRoot);
+      final AudiobookIdentityRows? rows =
+          await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
+      if (rows == null) return; // 幂等：不存在则静默跳过
+      await AudiobookRepository(_db).deleteAudiobookIdentity(
+        rows.identity.audiobookId,
+        propagateDeletion: true,
+      );
     });
   }
 
-  /// 删除 [audioRoot] 磁盘目录，但仅当它在 app 内部持久根（<appDoc>/audiobooks）下
-  /// —— 绝不递归删用户「引用导入」的原始外部目录（TODO-935 ①A）。
-  Future<void> _deleteAudioRootIfPersisted(String? audioRoot) async {
-    if (audioRoot == null || audioRoot.isEmpty) return;
-    final String persistRoot = await AudiobookStorage.audiobooksRootDir();
-    final bool referenced = AudiobookStorage.isReferencedPath(
-      filePath: audioRoot,
-      persistRoot: persistRoot,
-    );
-    if (!referenced) {
-      final Directory dir = Directory(audioRoot);
-      if (await dir.exists()) await dir.delete(recursive: true);
-    }
-  }
-
-  /// 读 host 端有声书 [bookKey] 的播放断点（BUG-471）。真相源是
-  /// `audiobook_pos_<bookKey>` + `audiobook_pos_at_<bookKey>` prefs（host 本机播放
-  /// 与远端 resume 路径统一写此键空间，见 [AudiobookRepository.updatePositionMs]）。
+  /// 读 host 端有声书 [identity] 的播放断点（BUG-471）。真相源是 `audiobook_progress`
+  /// 的位置与戳（host 本机播放与远端 resume 路径写同一行，见 [AudiobookStateStore]）。
   ///
-  /// 向后兼容：旧数据只写位置不写时间戳，缺时间戳时记 0，被任何带时间戳的对端进度
-  /// 在 [resolvePositionLww] 中盖过——既能读出旧本机播放位置，又不让无时间戳
-  /// 旧值盖过更新的对端进度。
+  /// 戳 0 = 时刻未知（v182 只写位置不写时间戳的旧数据），被任何带时间戳的对端进度在
+  /// [resolvePositionLww] 中盖过。
+  ///
+  /// [identity] 是 wire 身份（[AudiobookIdentity.progressKey]）；host 库没有这本有声书时
+  /// 恒为 `(0, 0)`（存在性判据同 [audiobookExists]），不读任意键的残留进度。
   @override
   Future<({int positionMs, int updatedAtMs})> getAudiobookPosition(
-    String bookKey,
+    String identity,
   ) async {
-    final int pos = await _db.getPrefTyped<int>(
-      audiobookPositionPrefKey(bookKey),
-      0,
+    final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
+      identity,
     );
-    final int at = await _db.getPrefTyped<int>(
-      audiobookPositionAtPrefKey(bookKey),
-      0,
-    );
-    return (positionMs: pos, updatedAtMs: at);
+    if (resolved == null) return (positionMs: 0, updatedAtMs: 0);
+    return AudiobookStateStore(_db).position(resolved.progressKey);
   }
 
   /// 把 client 上报的有声书 [bookKey] 断点写入 host（BUG-471）。旧口径（无前置
@@ -383,27 +257,28 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   /// 带回执与可选前置条件的有声书断点写入（BUG-4431，[LivePositionWriteHost]）。
   ///
   /// 存在性闸门：host 无该 bookKey 的 Audiobooks 行 → [LiveWriteResult.missing]，
-  /// 不写孤儿 `audiobook_pos_` pref（与视频「视频不存在不写脏」、书「书不存在不写
-  /// 孤儿行」同语义）。判定口径只在 [resolveRegisterWrite] 一处。
+  /// 不写孤儿进度行（与视频「视频不存在不写脏」、书「书不存在不写孤儿行」同语义）。
+  /// 判定口径只在 [resolveRegisterWrite] 一处。
   Future<LivePositionWriteOutcome> putAudiobookPositionChecked(
     String identity,
     int positionMs,
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
   }) async {
-    final String bookKey = identity;
-    // host 库不存在该有声书 → missing（防任意 client 上报任意 key 写脏 prefs）。
-    // srt-backed 按 bookKey 查 Audiobooks；纯 SRT standalone 按 uid 查 SrtBooks。
-    // 进度 pref key = audiobook_pos_<identity>：standalone 的 identity=uid 恰为
-    // SrtBook 进度键，故写穿即写到正确命名空间。
-    if (await _db.getAudiobookByBookKey(bookKey) == null &&
-        await _db.getSrtBookByUid(bookKey) == null) {
+    // host 库不存在该有声书 → missing（防任意 client 上报任意 key 写脏进度表）。判据与
+    // [audiobookExists] 是同一个函数；写进身份的 progress_key（正文书绑定是正文 bookKey、
+    // 独立字幕书是 uid），不写调用方传来的原串。
+    final AudiobookIdentity? resolved = await _existingAudiobookIdentity(
+      identity,
+    );
+    if (resolved == null) {
       return const LivePositionWriteOutcome(
         result: LiveWriteResult.missing,
         positionMs: 0,
         updatedAtMs: 0,
       );
     }
+    final String bookKey = resolved.progressKey;
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
@@ -413,7 +288,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
         final ({int positionMs, int updatedAtMs}) current =
-            await getAudiobookPosition(bookKey);
+            await AudiobookStateStore(_db).position(bookKey);
         // BUG-3367：上报戳截到 host 当前时刻 + 余量；已存的超限毒戳按 0 比较以便自愈。
         final ({
           LiveWriteResult result,
@@ -427,13 +302,10 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
         if (decision.result == LiveWriteResult.applied) {
-          await _db.setPrefTyped<int>(
-            audiobookPositionPrefKey(bookKey),
-            decision.next.positionMs,
-          );
-          await _db.setPrefTyped<int>(
-            audiobookPositionAtPrefKey(bookKey),
-            decision.next.updatedAtMs,
+          await AudiobookStateStore(_db).putPosition(
+            bookKey,
+            positionMs: decision.next.positionMs,
+            stampMs: decision.next.updatedAtMs,
           );
         }
         outcome = LivePositionWriteOutcome(
@@ -446,3 +318,6 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     return outcome;
   }
 }
+
+/// [LocalAudiobookLibraryHost._exportSourceOf] 的结果。
+typedef _ExportSource = ({String srtBookUid, String? bookKey});

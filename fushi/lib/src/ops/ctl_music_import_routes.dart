@@ -45,29 +45,34 @@ import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart'
 ///
 /// CLI 侧是 `fushi_cli music import / disc-* / plugin-* / lyrics-export / audio-cd*`
 /// （`packages/fushi_cli/lib/src/commands/music_import_commands.dart`）。
-List<CtlRoute> buildMusicImportCtlRoutes(
-  OpContext context,
-) => buildMusicImportCtlRoutesFor(
-  MusicImportCtlDeps(
-    database: () => context.appModel.database,
-    gates: context.gates,
-    intakeAudioFiles: (FushiDatabase db, List<String> paths) =>
-        MusicAudioIntake(db).importMusicFiles(paths),
-    discService: (FushiDatabase db) => MusicDiscImportService(db),
-    discCandidates: musicDiscCandidatesAt,
-    pluginRuntime: () => isMusicPluginSourcesAvailable,
-    plugins: () => context.appModel.musicPluginManager,
-    prefs: () => context.appModel.prefsRepo,
-    exportLyrics: (MusicLyricsTrackRef track, String format, bool overwrite) =>
-        _exportLyrics(context.appModel.musicLyrics, track, format, overwrite),
-    audioCd: const MusicCtlAudioCd(
-      layoutOf: audioCdLayoutOfDirectory,
-      canRip: canRipAudioCd,
-      rip: _ripToDocuments,
-      importRipped: _importRipped,
-    ),
-  ),
-);
+List<CtlRoute> buildMusicImportCtlRoutes(OpContext context) =>
+    buildMusicImportCtlRoutesFor(
+      MusicImportCtlDeps(
+        database: () => context.appModel.database,
+        gates: context.gates,
+        intakeAudioFiles: (FushiDatabase db, List<String> paths) =>
+            MusicAudioIntake(db).importMusicFiles(paths),
+        discService: (FushiDatabase db) => MusicDiscImportService(db),
+        discCandidates: musicDiscCandidatesAt,
+        pluginRuntime: () => isMusicPluginSourcesAvailable,
+        plugins: () => context.appModel.musicHost.musicPluginManager,
+        prefs: () => context.appModel.prefsRepo,
+        exportLyrics:
+            (MusicLyricsTrackRef track, String format, bool overwrite) =>
+                _exportLyrics(
+                  context.appModel.musicHost.musicLyrics,
+                  track,
+                  format,
+                  overwrite,
+                ),
+        audioCd: const MusicCtlAudioCd(
+          layoutOf: audioCdLayoutOfDirectory,
+          canRip: canRipAudioCd,
+          rip: _ripToDocuments,
+          importRipped: _importRipped,
+        ),
+      ),
+    );
 
 Future<String?> _exportLyrics(
   MusicLyricsService service,
@@ -302,9 +307,14 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
 
   Future<MusicDiscInfo> readDisc(MusicDiscSourceRow disc) async {
     try {
-      return await deps.discService(deps.database()).readDisc(disc.path);
+      return await deps
+          .discService(deps.database())
+          .readDisc(rootRegistry.localPathOrEmpty(disc.path));
     } on MusicDiscUnreadableException {
-      throw CtlFailure.rejected('读不出这张盘（不在原路径，或不是可读的 DVD / 蓝光）：${disc.path}');
+      throw CtlFailure.rejected(
+        '读不出这张盘（不在原路径，或不是可读的 DVD / 蓝光）：'
+        '${rootRegistry.localPathOrEmpty(disc.path)}',
+      );
     }
   }
 
@@ -434,7 +444,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         return <String, Object?>{
           'deleted': true,
           'uid': disc.discUid,
-          'path': disc.path,
+          'path': rootRegistry.localPathOrEmpty(disc.path),
         };
       },
       availability: music,
@@ -668,7 +678,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           : await db.getMusicAlbum(track.albumUid!);
       final MusicLyricsTrackRef ref = MusicLyricsTrackRef(
         trackUid: track.trackUid,
-        path: track.path,
+        path: rootRegistry.localPathOrEmpty(track.path),
         title: track.title,
         artist: track.artistCredit ?? album?.albumArtistCredit,
         album: album?.title,
@@ -798,7 +808,7 @@ Map<String, Object?> _discJson(
   MusicAlbumRow? album,
 ) => <String, Object?>{
   'uid': d.discUid,
-  'path': d.path,
+  'path': rootRegistry.localPathOrEmpty(d.path),
   'kind': d.kind,
   if (album != null) 'albumUid': album.albumUid,
   if (album != null) 'title': album.title,

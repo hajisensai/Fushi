@@ -15,7 +15,8 @@
 // 每个库连接一份（[VideoLibraryProjection.of]），app 与 fushi_server 都用同一个入口。
 import 'dart:async';
 
-import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery, Value;
+import 'package:drift/drift.dart'
+    show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:meta/meta.dart';
@@ -176,8 +177,17 @@ final class VideoLibraryProjection {
         StateError('VideoLibraryProjection used after release'),
       );
     }
+    // 行是视图 `video_book_entries`（`video_books` + 进度表 `(book_uid, 0)` 的投影）：
+    // 两张底表任一写入都可能改了行，逐行日志两张表都记（`readVideoBookRowChanges`）。
     _tableUpdates ??= _db
-        .tableUpdates(TableUpdateQuery.onTable(_db.videoBooks))
+        .tableUpdates(
+          TableUpdateQuery.onAllTables(
+            <ResultSetImplementation<dynamic, dynamic>>[
+              _db.videoBooks,
+              _db.videoProgressRecords,
+            ],
+          ),
+        )
         .listen((_) => _sync().ignore());
     _dirty = true;
     return _running ??= _drain();
@@ -308,8 +318,8 @@ final class VideoLibraryProjection {
 
 /// 视频卡 / 「继续观看」这类展示面关心的列有没有变（[VideoLibrarySnapshot.changedWhere]
 /// 的判据）。新增 / 删除一律算变。只排除**播放配置**列（字幕来源 / 格式 / 内嵌轨、
-/// 音轨、语言、字幕延迟）——它们只在播放页里用，改了不该让首页、小组件、伴屏重算；
-/// 以后新增的列默认算展示相关（宁可多算一次，不漏刷新）。
+/// 语言）——它们只在播放页里用，改了不该让首页、小组件、伴屏重算（音轨、调轴、副字幕
+/// 在逐条播放设置表里，不在行上）；以后新增的列默认算展示相关（宁可多算一次，不漏刷新）。
 bool videoBookDisplayDiffers(VideoBookRow? before, VideoBookRow? after) {
   if (before == null || after == null) return before != after;
   return _withoutPlaybackConfig(before) != _withoutPlaybackConfig(after);
@@ -317,11 +327,7 @@ bool videoBookDisplayDiffers(VideoBookRow? before, VideoBookRow? after) {
 
 VideoBookRow _withoutPlaybackConfig(VideoBookRow row) => row.copyWith(
   language: const Value<String?>(null),
-  subtitleSource: const Value<String?>(null),
-  secondarySubtitleSource: const Value<String?>(null),
+  subtitleSource: const Value<StoredSubtitleSource?>(null),
   subtitleFormat: const Value<String?>(null),
   embeddedSubtitleTrack: const Value<int?>(null),
-  audioTrackId: const Value<String?>(null),
-  delayMs: 0,
-  secondaryDelayMs: const Value<int?>(null),
 );

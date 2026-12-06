@@ -227,12 +227,14 @@ Future<_Fixture> _pump(WidgetTester tester) async {
   late SettingsContext ctx;
   await tester.pumpWidget(
     ProviderScope(
+      overrides: <Override>[
+        appProvider.overrideWith((Ref ref) => _TestAppModel()),
+      ],
       child: MaterialApp(
         home: Consumer(
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             ctx = SettingsContext(
               context: context,
-              appModel: _TestAppModel(),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

@@ -59,6 +59,7 @@ import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_projection.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart'
     show GalAttachedSurfaceTarget;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// game 域控制通道路由（Galgame Hook，**仅 Windows**；CLI 侧命令见
 /// `packages/fushi_cli/lib/src/commands/game_commands.dart`）。
@@ -1017,9 +1018,8 @@ class _AppGameCtlHost implements GameCtlHost {
     DictionarySearchResult? found;
     if (lookup && (reading == null || glossary == null)) {
       // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
-      found = await _app.searchDictionaryForUser(
-        searchTerm: word,
-        maximumTerms: 10,
+      found = await _app.dictionaryLookup.lookup(
+        LookupQuery(rawTerm: word, maxTerms: 10),
       );
     }
     return buildCtlMineFields(
@@ -1050,13 +1050,13 @@ class _AppGameCtlHost implements GameCtlHost {
       fields: fields,
       sentenceOverride: sentence,
       compression: MiningMediaCompression.resolve(
-        imageTier: model.miningImageQuality,
-        audioTier: model.miningAudioQuality,
+        imageTier: model.prefsRepo.miningImageQuality,
+        audioTier: model.prefsRepo.miningAudioQuality,
         format: mining.animatedFormat,
       ),
       repo: model.miningAnkiRepository,
       updateNoteId: updateNoteId,
-      addTitleTag: model.autoAddBookNameToTags,
+      addTitleTag: model.prefsRepo.autoAddBookNameToTags,
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
       stillFormat: mining.stillFormat,

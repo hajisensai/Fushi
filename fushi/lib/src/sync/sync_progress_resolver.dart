@@ -14,7 +14,11 @@ import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 ///   播放位置是同一份「无记录 / 同位 / 无基线 / 单边偏离 / 双边偏离」规则，只是「位置」
 ///   就是时间戳本身；
 /// - 基线槽的读与记 [RegisterBaselineStore]（[fileBoxProgressBaselines]，无待确认维度）；
-/// - 落地截戳 [registerWithCappedStamp]（[landedFileBoxProgressStamp]，BUG-3367）。
+/// - 落地截戳（BUG-3367）：远端文件名里的戳原样交给阅读进度仓（`ReaderProgressStore`），
+///   由进度仓按同一个 `capFutureSyncStamp` 截到未来余量内再落本端；基线照记远端原值
+///   （与 `RegisterSyncKernel.applyRemote` 记 `baselineOf(remote)` 同理：被截过的这一轮
+///   之后本端偏离基线、远端停在基线，下一轮判 pushLocal，把本端可信戳导出覆盖远端的
+///   毒戳，就此自愈）。
 final class FileBoxProgressStampRegister extends RegisterSemantics<int?, int> {
   const FileBoxProgressStampRegister();
 
@@ -90,18 +94,3 @@ RegisterBaselineStore<int?, int> fileBoxProgressBaselines(
   semantics: kFileBoxProgressStampRegister,
   baseDimension: storageDimension,
 );
-
-/// 远端进度文件名里的时间戳 [remoteStamp] 落到本端 `reader_positions.updatedAt` 时的值：
-/// 截到未来余量内（[registerWithCappedStamp]，与互联 live 的落地同一口径，BUG-3367）。
-/// 时钟走快的设备导出的毒戳不进本端——否则本端再经互联 live / host LWW 扩散出去。
-///
-/// 基线照记远端原值（与 `RegisterSyncKernel.applyRemote` 记 `baselineOf(remote)` 同理）：
-/// 被截过的这一轮之后本端偏离基线、远端停在基线，下一轮判 pushLocal，把本端可信戳导出
-/// 覆盖远端的毒戳，就此自愈。若基线记截后的值，下一轮本端停在基线、远端偏离，又判
-/// applyRemote，每轮重复导入。
-int landedFileBoxProgressStamp(int remoteStamp, {required int nowMs}) =>
-    registerWithCappedStamp(
-      kFileBoxProgressStampRegister,
-      remoteStamp,
-      nowMs: nowMs,
-    )!;

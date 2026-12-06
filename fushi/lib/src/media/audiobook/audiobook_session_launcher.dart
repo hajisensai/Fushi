@@ -30,79 +30,73 @@ class AudiobookSessionLauncher {
   final AudiobookRemotePlayback? Function(RemoteAudioBinding binding)?
   remoteResolver;
 
-  /// 解析一本书的会话启动材料。优先 Audiobook 记录，回退 SrtBook（与 reader
-  /// `_resolveAudioSlot` 同序）。
+  /// 解析一本书的会话启动材料。[bookKey] 是阅读器 / 书架拿到的正文书 key（独立字幕书是它
+  /// 生成的正文 key）。
+  ///
+  /// v183（I1）：先换算成有声书单一身份，再按身份的正文绑定分派。cue 与播放状态只挂在
+  /// 身份的命名空间（[AudiobookSessionRecord.stateKey]）上：EPUB / 漫画有声书是正文
+  /// bookKey，独立字幕书是 uid。以前这里「先查 audiobooks、没音频再退 srt_books」，配对行
+  /// 退过去就按 uid 身份起播：字幕不跟、进度归零（反馈 XDtB1kYT0C 那一类），现在没有
+  /// 第二个命名空间可退。
   Future<AudiobookSessionStartRequest?> resolve(String bookKey) async {
-    final _SessionSource? source = await _pickSource(bookKey);
-    if (source == null) return null;
-    final SrtBook? srtBook = source.srtBook;
-    if (srtBook != null) {
-      return _resolveSrtBook(
-        srtBook,
-        source.audiobook,
-        source.audioFiles,
-        bookKey,
-        remote: source.remote,
-      );
-    }
-    return _resolveAudiobook(source.audiobook, source.audioFiles, bookKey);
+    final AudiobookSessionRecord? record = await AudiobookRepository(
+      _db,
+    ).resolveReaderBook(bookKey);
+    if (record == null) return null;
+    return switch (record.identity.binding) {
+      StandaloneSrtTextBinding() => _resolveStandalone(
+        record,
+        statsMediaKey: bookKey,
+      ),
+      BookTextBinding() => _resolveBookBound(record, statsMediaKey: bookKey),
+    };
   }
 
-  /// 会话来源的唯一裁决点：Audiobook 行（有可播放音频）优先，否则 SrtBook 行（有可
-  /// 播放音频），都没有 = 无有声书。
-  Future<_SessionSource?> _pickSource(String bookKey) async {
-    // 行 → 模型只走仓库的那一份映射（gap-novelmisc-7：这里曾各抄一份、漏了
-    // importedAt / language / 健康度等列）。
-    final Audiobook? audiobook = await AudiobookRepository(
-      _db,
-    ).findByBookKey(bookKey);
-    if (audiobook != null) {
-      final List<File> audioFiles = await _resolveAudioFiles(
-        audioPaths: audiobook.audioPaths,
-        audioRoot: audiobook.audioRoot,
-      );
-      if (audioFiles.isNotEmpty) {
-        return _SessionSource(
-          audiobook: audiobook,
-          audioFiles: audioFiles,
-          positionKey: bookKey,
-        );
-      }
-    }
-    final SrtBook? srtBook = await SrtBookRepository(
-      _db,
-    ).findByBookKey(bookKey);
+  /// EPUB / 漫画有声书（身份 `bk:<bookKey>`）：控制器描述取 `audiobooks` 行（只剩配对行时
+  /// 取配对行登记的同一批音频，见 [AudiobookSessionRecord.playbackAudiobook]），cue 与
+  /// 进度一律在正文 bookKey。
+  Future<AudiobookSessionStartRequest?> _resolveBookBound(
+    AudiobookSessionRecord record, {
+    required String statsMediaKey,
+  }) async {
+    final Audiobook? playback = record.playbackAudiobook;
+    if (playback == null) return null;
+    final List<File> audioFiles = await _resolveAudioFiles(
+      audioPaths: playback.audioPaths,
+      audioRoot: playback.audioRoot,
+    );
+    if (audioFiles.isEmpty) return null;
+    return _resolveAudiobook(
+      playback,
+      audioFiles,
+      record.stateKey,
+      statsMediaKey: statsMediaKey,
+    );
+  }
+
+  /// 独立字幕书：cue 与进度挂在 uid 上。本机没有音频时看是不是绑在服务器上的流式书
+  /// （本机有音频的书永远走本机，远端绑定只在「没有本机音频」时才起作用）。
+  Future<AudiobookSessionStartRequest?> _resolveStandalone(
+    AudiobookSessionRecord record, {
+    required String statsMediaKey,
+  }) async {
+    final SrtBook? srtBook = record.srtBook;
     if (srtBook == null) return null;
     final List<File> audioFiles = await _resolveAudioFiles(
       audioPaths: srtBook.audioPaths,
       audioRoot: srtBook.audioRoot,
     );
-    if (audioFiles.isEmpty) {
-      // 本机没有音频：看是不是绑在服务器上的流式书（本机有音频的书永远走上面的老路，
-      // 远端绑定只在「没有本机音频」时才起作用）。
-      final AudiobookRemotePlayback? remote = await _resolveRemote(srtBook.uid);
-      if (remote == null) return null;
-      return _SessionSource(
-        audiobook: Audiobook()
-          ..bookKey = srtBook.uid
-          ..alignmentFormat = 'srt'
-          ..alignmentPath = srtBook.srtPath,
-        audioFiles: remote.placeholderFiles,
-        positionKey: srtBook.uid,
-        srtBook: srtBook,
-        remote: remote,
-      );
+    if (audioFiles.isNotEmpty) {
+      return _resolveSrtBook(record, srtBook, audioFiles, statsMediaKey);
     }
-    return _SessionSource(
-      audiobook: Audiobook()
-        ..bookKey = srtBook.uid
-        ..audioRoot = srtBook.audioRoot
-        ..audioPaths = srtBook.audioPaths
-        ..alignmentFormat = 'srt'
-        ..alignmentPath = srtBook.srtPath,
-      audioFiles: audioFiles,
-      positionKey: srtBook.uid,
-      srtBook: srtBook,
+    final AudiobookRemotePlayback? remote = await _resolveRemote(srtBook.uid);
+    if (remote == null) return null;
+    return _resolveSrtBook(
+      record,
+      srtBook,
+      remote.placeholderFiles,
+      statsMediaKey,
+      remote: remote,
     );
   }
 
@@ -119,8 +113,9 @@ class AudiobookSessionLauncher {
   Future<AudiobookSessionStartRequest?> _resolveAudiobook(
     Audiobook audiobook,
     List<File> audioFiles,
-    String bookKey,
-  ) async {
+    String bookKey, {
+    required String statsMediaKey,
+  }) async {
     // 漫画有声成品：播放列表要按清单时间表插入静音、进度口径要换算，与阅读器起播
     // 同一条路径（manga_audio_session.dart）。清单读不出来就当没有可播放的有声书。
     if (audiobook.alignmentFormat == kMangaAlignmentFormat) {
@@ -160,7 +155,7 @@ class AudiobookSessionLauncher {
         coverPath: meta.coverPath,
         format: meta.format,
         // BUG-2558：统计身份 = 调用方传进来的 key，与阅读器 `widget.bookKey` 同源。
-        statsMediaKey: bookKey,
+        statsMediaKey: statsMediaKey,
       ),
       audioFiles: audioFiles,
       prefs: prefs,
@@ -170,36 +165,33 @@ class AudiobookSessionLauncher {
   }
 
   Future<AudiobookSessionStartRequest?> _resolveSrtBook(
+    AudiobookSessionRecord record,
     SrtBook srtBook,
-    Audiobook synthetic,
     List<File> audioFiles,
     String statsMediaKey, {
     AudiobookRemotePlayback? remote,
   }) async {
     final AudiobookRepository repo = AudiobookRepository(_db);
-    final String key = srtBook.uid;
+    final String key = record.stateKey;
     final SessionPrefs prefs = await _readPrefs(repo, key);
     final SessionPersistCallbacks persist = _persistFor(repo, key);
-    // SRT 书的 cue 全挂在 SrtParser.defaultChapter 下（扁平），用 SrtBookRepository
-    // 按 uid 取（与 reader `_primeAudioCuesForCurrentBook` 的 `_srtBookUid` 分支同源）。
-    final SrtBookRepository srtRepo = SrtBookRepository(_db);
-    final List<AudioCue> cues = await srtRepo.cuesFor(key);
+    // 独立字幕书的 cue 全挂在 SrtParser.defaultChapter 下（扁平），按 uid 取（与 reader
+    // `_primeAudioCuesForCurrentBook` 的 `_srtBookUid` 分支同源）。
+    final List<AudioCue> cues = await SrtBookRepository(_db).cuesFor(key);
 
-    // BUG-1018 (A1)：override 书名按身份取——EPUB 配对行挂在 bookKey 身份上，
-    // standalone SRT 书挂在 `hoshi://srtbook/<uid>` 身份上（A3）。
+    // BUG-1018 (A1)：override 书名按身份取——配对行 / 有生成正文的挂在正文 bookKey 上，
+    // 没有正文的挂在 `hoshi://srtbook/<uid>` 身份上（A3）。
     final String? overrideTitle = srtBook.bookKey.isNotEmpty
         ? ReaderFushiSource.instance.overrideTitleForBookKey(srtBook.bookKey)
         : ReaderFushiSource.instance.overrideTitleForSrtUid(srtBook.uid);
-    // 配对书的 format（PDF 有声书的后台听书统计按 PDF 记）；standalone 字幕书的正文
-    // 是生成的 EPUB。
-    final EpubBookRow? pairedRow = srtBook.bookKey.isEmpty
+    final EpubBookRow? bodyRow = srtBook.bookKey.isEmpty
         ? null
         : await _db.getEpubBook(srtBook.bookKey);
 
     return AudiobookSessionStartRequest(
       info: SessionBookInfo(
         bookKey: key,
-        audiobook: synthetic,
+        audiobook: record.playbackAudiobook!,
         title: overrideTitle ?? srtBook.title,
         mediaIdentifier:
             'fushi://book/'
@@ -207,7 +199,7 @@ class AudiobookSessionLauncher {
         isSrtBookSource: true,
         author: srtBook.author,
         coverPath: srtBook.coverPath,
-        format: BookFormat.parseOrEpub(pairedRow?.format),
+        format: BookFormat.parseOrEpub(bodyRow?.format),
         // BUG-2558：此处 [SessionBookInfo.bookKey] 是 srt_books.uid，不是阅读器用的
         // 身份——统计一律用调用方传进来的 key。
         statsMediaKey: statsMediaKey,
@@ -273,26 +265,4 @@ class AudiobookSessionLauncher {
     audioPaths: audioPaths,
     audioRoot: audioRoot,
   );
-}
-
-/// 一本书的会话启动材料聚合。
-/// [AudiobookSessionLauncher._pickSource] 的裁决结果：要播的 [audiobook]（SrtBook 来源
-/// 时是 uid 身份的合成对象）、已确认存在的 [audioFiles]、持久化位置用的
-/// [positionKey]；[srtBook] 非空 = 来源是 SrtBook 行。
-class _SessionSource {
-  const _SessionSource({
-    required this.audiobook,
-    required this.audioFiles,
-    required this.positionKey,
-    this.srtBook,
-    this.remote,
-  });
-
-  final Audiobook audiobook;
-  final List<File> audioFiles;
-  final String positionKey;
-  final SrtBook? srtBook;
-
-  /// 非空 = 音频在服务器上流式播放，[audioFiles] 是占位文件。
-  final AudiobookRemotePlayback? remote;
 }

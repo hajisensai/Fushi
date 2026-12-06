@@ -14,19 +14,13 @@
 /// 改为直接复用。
 library;
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
-
-const int _exitOk = 0;
-const int _exitUsage = 64;
 
 /// 统计窗口：含今日在内的恰 [days] 个统计日；[days] 为 null = 全部历史。
 enum StatShowWindow {
@@ -298,11 +292,9 @@ void renderStatShowReport(Map<String, Object?> report, StringSink out) {
 }
 
 class StatsModule extends CliModule {
-  const StatsModule({this.out, this.err, this.clock});
+  const StatsModule({this.clock});
 
-  /// 测试注入点：缺省 stdout / stderr / 系统时钟。
-  final StringSink? out;
-  final StringSink? err;
+  /// 测试注入点：系统时钟。
   final DateTime Function()? clock;
 
   @override
@@ -310,7 +302,7 @@ class StatsModule extends CliModule {
 
   @override
   void register(ArgParser parser) {
-    parser.addCommand('stats').addCommand('show')
+    addJsonFlag(parser.addCommand('stats').addCommand('show'))
       ..addOption(
         'window',
         abbr: 'w',
@@ -337,8 +329,7 @@ class StatsModule extends CliModule {
         'media',
         help: tr('按媒体最多列出几条', 'Maximum number of media entries to list'),
         defaultsTo: '20',
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      );
   }
 
   @override
@@ -354,52 +345,51 @@ stats show [--window today|7d|30d|all] [--kind read|watch|play] [--json]
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final StringSink o = out ?? stdout;
-    final StringSink e = err ?? stderr;
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null || sub.name != 'show') {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '用法: stats show [--window 7d] [--kind read|watch|play] [--json]',
           'Usage: stats show [--window 7d] [--kind read|watch|play] [--json]',
         ),
       );
-      return _exitUsage;
     }
     final StatShowWindow? window = StatShowWindow.parse(
       sub['window'] as String,
     );
     if (window == null) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '--window 只接受 today / 7d / 30d / all',
           '--window only accepts today / 7d / 30d / all',
         ),
       );
-      return _exitUsage;
     }
     StatShowKind? kind;
     final String? rawKind = sub['kind'] as String?;
     if (rawKind != null) {
       if (rawKind == 'listen') {
-        e.writeln(
+        return io.fail(
+          kExitUsage,
           tr(
             '有声书收听在统计事实表里记为 book，与阅读不可区分；用 --kind read',
             'Audiobook listening is recorded as book in the stats fact table and cannot be told apart from reading; use --kind read',
           ),
         );
-        return _exitUsage;
       }
       kind = StatShowKind.parse(rawKind);
       if (kind == null) {
-        e.writeln(
+        return io.fail(
+          kExitUsage,
           tr(
             '--kind 只接受 read / watch / play',
             '--kind only accepts read / watch / play',
           ),
         );
-        return _exitUsage;
       }
     }
     final int? sessionLimit = int.tryParse(sub['sessions'] as String);
@@ -408,15 +398,14 @@ stats show [--window today|7d|30d|all] [--kind read|watch|play] [--json]
         sessionLimit < 0 ||
         mediaLimit == null ||
         mediaLimit < 0) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '--sessions / --media 需要非负整数',
           '--sessions / --media need a non-negative integer',
         ),
       );
-      return _exitUsage;
     }
-    final bool json = sub['json'] as bool;
     return ctx.withRuntime((ServerRuntime rt) async {
       final StatFacts facts = await loadStatFacts(rt.db, activityLimit: 0);
       final Map<String, Object?> report = buildStatShowReport(
@@ -427,12 +416,12 @@ stats show [--window today|7d|30d|all] [--kind read|watch|play] [--json]
         sessionLimit: sessionLimit,
         mediaLimit: mediaLimit,
       );
-      if (json) {
-        o.writeln(const JsonEncoder.withIndent('  ').convert(report));
+      if (io.json) {
+        io.writeJson(report);
       } else {
-        renderStatShowReport(report, o);
+        renderStatShowReport(report, io.out);
       }
-      return _exitOk;
+      return kExitOk;
     });
   }
 }

@@ -21,10 +21,10 @@ class _ReaderPageCurlHost implements PageCurlHost {
   Future<PageCurlPaper?> paperRect() async {
     final ReaderSettings? settings = _state._settings;
     if (settings == null) return null;
-    final ReaderSpreadLayout layout = _state._spreadLayout;
+    final ReaderSpreadLayout layout = _state._viewport.spreadLayout(settings);
     if (!layout.isDouble) return null;
     if (layout.verticalSpread && !await _verticalSpreadRendered()) return null;
-    final Size view = _state._pageCurlSize;
+    final Size view = _state._pageTurn.curlSize;
     final double marginLeftPx =
         view.width * math.max(0, settings.marginLeft) / 100;
     final double marginRightPx =
@@ -97,13 +97,13 @@ class _ReaderPageCurlHost implements PageCurlHost {
     // 与 [_paginate] 同一个在飞闸门：换章 / 恢复中到达的翻页存成意图，content-ready
     // 之后由 _replayPendingPageTurn 重放（BUG-2424）。
     if (_state._paginationInFlight) {
-      _state._pageTurnQueue.push(direction);
+      _state._pageTurn.enqueue(direction);
       return;
     }
     await _state._paginateStep(direction);
   }
 
-  /// 与 onSwipe 同一个入口 [_paginate]：在飞时进 [_pageTurnQueue] 排队重放
+  /// 与 onSwipe 同一个入口 [_paginate]：在飞时进翻页意图队列（[ReaderPageTurnController.enqueue]）排队重放
   /// （BUG-2424），卷页开着时排在当前卷页后面再播一页。
   @override
   Future<void> swipeTurn({required bool forward}) => _state._paginate(
@@ -126,31 +126,15 @@ extension _ReaderPageCurl on _ReaderFushiPageState {
   /// 当前是否用卷页翻页：翻页模式（不含滚动 / VN / 歌词）且实际效果为卷页（墨水屏 /
   /// 减弱动态效果已在 [_effectivePageTurnAnimation] 降级）。
   bool get _pageCurlEnabled =>
-      !_lyricsMode &&
+      !_lyrics.mode &&
       (_settings?.viewMode ?? ReaderViewMode.paginated) ==
           ReaderViewMode.paginated &&
       _effectivePageTurnAnimation == PageTurnAnimation.curl;
 
-  PageCurlController _ensurePageCurl() {
-    return _pageCurl ??= PageCurlController(
-      host: _ReaderPageCurlHost(this),
-      duration: () =>
-          (_settings?.pageTurnAnimationSpeed ?? PageTurnAnimationSpeed.normal)
-              .curlDuration,
-    );
-  }
-
-  Size get _pageCurlSize {
-    final RenderObject? box = _pageCurlOverlayKey.currentContext
-        ?.findRenderObject();
-    if (box is RenderBox && box.hasSize) return box.size;
-    return Size.zero;
-  }
-
   /// 点按 / 按键 / 滚轮 / 有声书自动翻页的卷页入口（[_paginate] 过完闸门后调用）。
   Future<void> _pageCurlTurn(ReaderNavigationDirection direction) {
-    return _ensurePageCurl().turn(
-      size: _pageCurlSize,
+    return _pageTurn.curl.turn(
+      size: _pageTurn.curlSize,
       forward: direction == ReaderNavigationDirection.forward,
       mirror: !_readerSwipeLeftIsForward,
     );
@@ -164,45 +148,43 @@ extension _ReaderPageCurl on _ReaderFushiPageState {
   /// 经 [_ReaderPageCurlHost.swipeTurn] 走 [_paginate]，在飞时排队重放），后续
   /// move / end / cancel 只交给这个句柄。
   void _onPageCurlDrag(ReaderPageCurlDrag event) {
-    final Size size = _pageCurlSize;
+    final Size size = _pageTurn.curlSize;
     final Offset position = Offset(event.x * size.width, event.y * size.height);
     switch (event.phase) {
       case ReaderPageCurlPhase.start:
         _focusOwnership.reclaim(FocusReclaimCause.gesture);
         // 上一次手势的 end / cancel 丢了：不让它继续占着会话。
-        _pageCurlDrag?.cancel();
+        _pageTurn.cancelCurlDrag();
         final Offset start = Offset(
           event.startX * size.width,
           event.startY * size.height,
         );
         final bool leftIsForward = _readerSwipeLeftIsForward;
         final bool movedLeft = position.dx < start.dx;
-        final PageCurlDrag drag = _ensurePageCurl().dragStart(
+        final PageCurlDrag drag = _pageTurn.curl.dragStart(
           position: start,
           size: size,
           forward: movedLeft == leftIsForward,
           mirror: !leftIsForward,
           allowCurl: _pageCurlEnabled,
         );
-        _pageCurlDrag = drag;
+        _pageTurn.adoptCurlDrag(drag);
         drag.update(position);
       case ReaderPageCurlPhase.move:
-        _pageCurlDrag?.update(position);
+        _pageTurn.curlDrag?.update(position);
       case ReaderPageCurlPhase.end:
-        final PageCurlDrag? drag = _pageCurlDrag;
-        _pageCurlDrag = null;
+        final PageCurlDrag? drag = _pageTurn.takeCurlDrag();
         drag?.end(position, event.velocity * size.width);
       case ReaderPageCurlPhase.cancel:
-        final PageCurlDrag? drag = _pageCurlDrag;
-        _pageCurlDrag = null;
+        final PageCurlDrag? drag = _pageTurn.takeCurlDrag();
         drag?.cancel();
     }
   }
 
   Widget _buildPageCurlOverlay(Color paperColor) {
     return PageCurlOverlay(
-      key: _pageCurlOverlayKey,
-      controller: _ensurePageCurl(),
+      key: _pageTurn.curlOverlayKey,
+      controller: _pageTurn.curl,
       paperColor: paperColor,
     );
   }

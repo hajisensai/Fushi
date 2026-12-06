@@ -6,7 +6,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/migration/migration_exporter.dart';
 import 'package:fushi/src/migration/migration_readonly.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -113,20 +112,7 @@ class _MigrationPageState extends State<MigrationPage> {
       final BackupService service = BackupService(
         db: appModel.database,
         dbDirectory: appModel.databaseDirectory.path,
-        dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
         appVersion: appModel.packageInfo.version,
-        booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
-          appModel.appDirectory.path,
-        ),
-        audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
-          appModel.appDirectory.path,
-        ),
-        fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-          appModel.appDirectory.path,
-        ),
-        gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
-          appModel.appDirectory.path,
-        ),
         srsStorage: appModel.srsStorageForBackup,
       );
       final MigrationExporter exporter = MigrationExporter(

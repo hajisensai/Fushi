@@ -70,7 +70,6 @@ import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
@@ -350,14 +349,14 @@ void main() {
             fields: <String, String>{'Sentence': entry.text},
             sentenceOverride: entry.text,
             compression: MiningMediaCompression.resolve(
-              imageTier: appModel.miningImageQuality,
-              audioTier: appModel.miningAudioQuality,
-              format: appModel.galMiningAnimatedFormat,
+              imageTier: appModel.prefsRepo.miningImageQuality,
+              audioTier: appModel.prefsRepo.miningAudioQuality,
+              format: appModel.prefsRepo.galMiningAnimatedFormat,
             ),
             repo: repo,
-            imageMode: appModel.galMiningImageMode,
-            animatedFormat: appModel.galMiningAnimatedFormat,
-            stillFormat: appModel.galMiningStillFormat,
+            imageMode: appModel.prefsRepo.galMiningImageMode,
+            animatedFormat: appModel.prefsRepo.galMiningAnimatedFormat,
+            stillFormat: appModel.prefsRepo.galMiningStillFormat,
           );
       return (entry, result);
     }
@@ -752,7 +751,7 @@ void main() {
               }
             case 'dlsources':
               final List<MediaDiscoverySource> sources =
-                  readAppModel().mediaDiscoveryService.sources;
+                  readAppModel().discoveryHost.mediaDiscoveryService.sources;
               out(
                 '#$seq dlsources n=${sources.length}\n    ${sources.map((MediaDiscoverySource s) => '${s.id} name=${s.displayName} '
                     'userConfigured=${s.isUserConfigured}').join('\n    ')}',
@@ -764,6 +763,7 @@ void main() {
                   ? cmd.substring(cmd.indexOf(parts[2], op.length + 1)).trim()
                   : '';
               final DiscoveryAggregateResult found = await readAppModel()
+                  .discoveryHost
                   .mediaDiscoveryService
                   .load(
                     DiscoveryRequest(
@@ -797,10 +797,10 @@ void main() {
               final int index = int.parse(parts[1]);
               final String dest = cmd.substring(cmd.indexOf(parts[2])).trim();
               Directory(dest).createSync(recursive: true);
-              final bool queued = readAppModel().discoveryDownloadQueue.enqueue(
-                lastFound[index],
-                destinationDir: dest,
-              );
+              final bool queued = readAppModel()
+                  .discoveryHost
+                  .discoveryDownloadQueue
+                  .enqueue(lastFound[index], destinationDir: dest);
               out(
                 '#$seq dl queued=$queued title=${lastFound[index].title} '
                 'dest=$dest',
@@ -811,7 +811,9 @@ void main() {
               final int tIndex = int.parse(parts[1]);
               final DiscoveryResourceItem tItem = lastFound[tIndex];
               final AppModel tModel = readAppModel();
-              final MediaDiscoverySource? tSource = tModel.mediaDiscoveryService
+              final MediaDiscoverySource? tSource = tModel
+                  .discoveryHost
+                  .mediaDiscoveryService
                   .sourceById(tItem.sourceId);
               if (tSource == null) {
                 out('#$seq dlt no source ${tItem.sourceId}');
@@ -823,22 +825,23 @@ void main() {
                 out('#$seq dlt unsupported payload ${tPayload.runtimeType}');
                 break;
               }
-              if (!tModel.torrentUploadIntroShown) {
-                await tModel.setTorrentUploadIntroShown();
+              if (!tModel.prefsRepo.torrentUploadIntroShown) {
+                await tModel.prefsRepo.setTorrentUploadIntroShown();
               }
               final GenericPushOutcome tOutcome = await pushGenericMagnet(
                 context: tester.element(find.byType(Navigator).first),
                 appModel: tModel,
                 magnet: tPayload.magnetUri,
-                contentKind: AnimeDownloadPlan.kindGame,
                 discoveryKind: DiscoveryMediaKind.game,
+                title: tItem.title,
               );
               out('#$seq dlt outcome=${tOutcome.name} title=${tItem.title}');
             case 'tstat':
               final AppModel sModel = readAppModel();
-              final TorrentBackend sBackend = sModel.createTorrentBackend(
-                effectiveTorrentConfig(sModel.qbConnectionConfig),
-              );
+              final TorrentBackend sBackend = sModel.downloadCenter
+                  .createTorrentBackend(
+                    effectiveTorrentConfig(sModel.prefsRepo.qbConnectionConfig),
+                  );
               try {
                 final List<TorrentSnapshot> list = await sBackend
                     .listTorrents();
@@ -852,7 +855,7 @@ void main() {
               }
             case 'dlstat':
               final List<DiscoveryDownloadTask> tasks =
-                  readAppModel().discoveryDownloadQueue.tasks;
+                  readAppModel().discoveryHost.discoveryDownloadQueue.tasks;
               out(
                 '#$seq dlstat n=${tasks.length}\n    ${tasks.map((DiscoveryDownloadTask t) => '${t.status.name} ${t.receivedBytes}/${t.totalBytes} '
                     'file=${t.filePath} error=${t.error} '

@@ -21,9 +21,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _SearchTestAppModel extends AppModel {
-  _SearchTestAppModel() : super(testPlatformServices());
+  _SearchTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -35,6 +38,19 @@ class _SearchTestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SearchTestAppModelPrefs
+            ? prefsRepo
+            : _SearchTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SearchTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SearchTestAppModelPrefs extends PreferencesRepository {
+  _SearchTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;

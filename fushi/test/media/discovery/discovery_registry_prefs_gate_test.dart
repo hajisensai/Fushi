@@ -26,7 +26,10 @@ void main() {
   test('偏好没装载就取注册表直接抛，不先给一份缺用户源的', () {
     final AppModel appModel = AppModel(testPlatformServices());
     expect(() => appModel.prefsRepo, throwsStateError);
-    expect(() => appModel.mediaDiscoveryService, throwsStateError);
+    expect(
+      () => appModel.discoveryHost.mediaDiscoveryService,
+      throwsStateError,
+    );
   });
 
   test('装载后第一次取用就带用户自配的 OPDS 源，之后命中缓存', () async {
@@ -48,14 +51,18 @@ void main() {
     ]);
     appModel.wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
 
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
     expect(
       service.sources.whereType<OpdsDiscoverySource>().map(
         (MediaDiscoverySource s) => s.id,
       ),
       <String>[opdsSourceIdFor('lib1')],
     );
-    expect(identical(appModel.mediaDiscoveryService, service), isTrue);
+    expect(
+      identical(appModel.discoveryHost.mediaDiscoveryService, service),
+      isTrue,
+    );
 
     prefs.dispose();
     await db.close();

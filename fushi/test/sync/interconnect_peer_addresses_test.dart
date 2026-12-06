@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart';
 import 'package:fushi/src/sync/interconnect_p2p_app.dart';
@@ -20,6 +21,9 @@ import '../support/app_host_test_assembly.dart';
 
 /// 互联「对端 = 同一 hostId 的一组地址」（docs/specs/2026-09-28-interconnect-remote-reach.md
 /// §1/§2）：分组、组内并发裁决、学习合并、身份核对。
+HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> rows) =>
+    HostIdentityBook<FushiClientUrl>(rows, fallbackToken: null);
+
 void main() {
   FushiClientUrl url(String u, {String? host, bool learned = false}) =>
       FushiClientUrl(url: u, hostId: host, learned: learned);
@@ -57,14 +61,20 @@ void main() {
         url('https://home.example', host: 'A'),
       ];
       expect(
-        interconnectPeerRepresentatives(list).single.url,
+        interconnectPeerRepresentatives(_book(list)).single.url,
         'https://home.example',
       );
       expect(
-        interconnectPeerRepresentativeOf(list, 'http://192.168.1.5:1')?.url,
+        interconnectPeerRepresentativeOf(
+          _book(list),
+          'http://192.168.1.5:1',
+        )?.url,
         'https://home.example',
       );
-      expect(interconnectPeerRepresentativeOf(list, 'http://x:1'), isNull);
+      expect(
+        interconnectPeerRepresentativeOf(_book(list), 'http://x:1'),
+        isNull,
+      );
     });
   });
 
@@ -414,7 +424,7 @@ void main() {
         hotspot,
       ]);
       expect(
-        interconnectPeerRepresentatives(merged).single.url,
+        interconnectPeerRepresentatives(_book(merged)).single.url,
         stale.first.url,
       );
     });
@@ -1036,7 +1046,7 @@ void main() {
         greaterThan(revisionBefore),
         reason: '设置页靠这个广播重载，否则下次编辑会覆盖学到的地址',
       );
-      expect(interconnectPeerRepresentatives(urls).single.url, anchor);
+      expect(interconnectPeerRepresentatives(_book(urls)).single.url, anchor);
 
       // 再学一次：无变化、不写盘。
       expect(

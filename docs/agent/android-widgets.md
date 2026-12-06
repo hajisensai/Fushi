@@ -35,15 +35,27 @@ Drift / srs.db / prefs ──► WidgetSnapshotSource.collect()   (fushi/lib/src
 
 ## SRS provider rule (no new setting)
 
-The provider follows the existing **card destination** setting
-(`AppModel.srsMiningTarget`, pref `srs_mining_target`, Settings → Card creation)
-plus the SRS module toggle (`ModuleId.srs`):
+The provider is a projection of the mining destination
+(`miningDestinationProvider` → `MiningDestination.reviewsInFushi`,
+`fushi/lib/src/platform/widget_snapshot_source.dart` `_collectSrs`), i.e. the
+card destination setting (`AppModel.srsMiningTarget`, pref `srs_mining_target`,
+Settings → Card creation) combined with the SRS module toggle (`ModuleId.srs`)
+and "Mine to paired device":
 
 | srs module | srsMiningTarget | widget provider |
 |---|---|---|
 | on  | `srs`  | `fushi`: counts from `srsDeckListProvider` + `loadSrsStats` |
 | any | `anki` | `anki`: counts read natively from AnkiDroid's provider |
-| off | `srs`  | `none`: setup state, tap opens Card creation settings |
+| off | `srs`  | `anki`: with the module off cards go to Anki, so the widget shows Anki's counts |
+
+With "Mine to paired device" on, the widget follows the local destination's
+`reviewsInFushi` (reviews sync back from the host), same as the home dashboard.
+
+Dart never emits `none` any more (the old "module off + target srs" setup state
+was removed together with `WidgetSrsProvider.none`, 2026-12 K2). The native
+`NoneSrs` / `else` branch stays only as the fallback for v1 snapshots that carry
+no `provider` key (`WidgetSnapshot.kt` derives `none` from the legacy
+`enabled` flag); the first Flutter republish replaces it.
 
 The two providers are never mixed; the widget always prints the provider label.
 Switching the setting republishes the snapshot and every widget re-renders.

@@ -358,11 +358,12 @@ final class _HostFeatures {
     () => _s._dictionaryStylesProvider,
   );
 
-  late final InterconnectFeature<Uint8List? Function(String, String)>
-  dictionaryMedia = InterconnectFeature<Uint8List? Function(String, String)>(
-    'dictionaryMedia',
-    () => _s._dictionaryMediaProvider,
-  );
+  late final InterconnectFeature<FutureOr<Uint8List?> Function(String, String)>
+  dictionaryMedia =
+      InterconnectFeature<FutureOr<Uint8List?> Function(String, String)>(
+        'dictionaryMedia',
+        () => _s._dictionaryMediaProvider,
+      );
 
   // 此刻可用的制卡 service（[activeRemoteMiningService]）：服务端没有任何可写的落点时当没接。
   late final InterconnectFeature<FushiRemoteMiningService> mining =
@@ -508,7 +509,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             f.dictionaryMedia,
             (
               InterconnectRequest r,
-              Uint8List? Function(String, String) provider,
+              FutureOr<Uint8List?> Function(String, String) provider,
             ) => _handleRemoteDictionaryMedia(r.raw, provider),
             methods: _kPost,
           ),
@@ -568,7 +569,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             (
               InterconnectRequest r,
               InterconnectCaller? _,
-              Uint8List? Function(String, String) provider,
+              FutureOr<Uint8List?> Function(String, String) provider,
             ) async => _handleDictionaryMedia(
               r.raw,
               provider,

@@ -473,11 +473,15 @@ void main() {
 
   test('BUG-1743: VN 搜索在整章 contentStream 上匹配并做坐标换算', () {
     final String shell = readerEngineFile('mode_vn');
+    // 只切 scrollToSearchMatch 这一个成员（到下一个同级成员为止）：其后的
+    // highlightSearchMatchOnScreen 是在**当前屏克隆**上建高亮，那里用 createWalker 是对的。
     final int start = shell.indexOf('  scrollToSearchMatch: ');
     expect(start, greaterThanOrEqualTo(0));
-    final int end = shell.indexOf('  clearSearchHighlight: ', start);
-    expect(end, greaterThan(start));
-    final String body = shell.substring(start, end);
+    final Match? next = RegExp(
+      r'\n  [A-Za-z_$][\w$]*: ',
+    ).firstMatch(shell.substring(start + 1));
+    expect(next, isNotNull);
+    final String body = shell.substring(start, start + 1 + next!.start);
     // 分页版用 createWalker()（只走当前屏）+ scrollToRange（VN 无此方法）——
     // 照搬过来在 VN 下只会在当前屏内找，跨屏命中永远找不到。
     expect(

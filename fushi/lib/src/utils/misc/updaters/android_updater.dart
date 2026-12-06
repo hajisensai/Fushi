@@ -1,15 +1,14 @@
 /// Android 自更新：按设备 ABI 选 APK，交给系统安装器（`installApk` 通道）。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:device_info_plus/device_info_plus.dart';
-
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 本平台的包 = `.apk`；轨道判据在 release 模型的 [assetMatchesChannel]。
 bool _androidAssetMatchesChannel(String name, UpdateChannel channel) =>

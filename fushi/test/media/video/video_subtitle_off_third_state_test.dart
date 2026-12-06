@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/source_guard.dart' show methodBody;
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// TODO-818：视频字幕「关闭」第三态。
@@ -133,19 +134,17 @@ void main() {
     });
 
     test('_loadSingle 见哨兵短路：不退 sidecar 探测', () {
-      final String body = region(
-        'Future<void> _loadSingle(',
-        'Future<({String persisted, List<AudioCue> cues, int? graphicStreamIndex})?>',
-      );
+      // 按花括号配对取方法体（注释已掩掉），不靠后继方法当终点锚。
+      final String body = methodBody(src, 'Future<void> _loadSingle(');
+      // 第 3 批起行上的字幕源是类型化的 [StoredSubtitleSource]，关闭哨兵是
+      // [StoredSubtitleSource.off]（库内文本仍是 `off:`，见上面的往返用例）。
       expect(
-        body.contains(
-          'SubtitleTrackRef.parse(row.subtitleSource) is SubtitleTrackOff',
-        ),
+        body.contains('row.subtitleSource == StoredSubtitleSource.off'),
         isTrue,
         reason: '单视频恢复必须先识别显式关闭哨兵',
       );
       // 哨兵分支必须先于 sidecar 探测，且 isOff 判据在 _detectSidecar 之前出现。
-      final int offIdx = body.indexOf('is SubtitleTrackOff');
+      final int offIdx = body.indexOf('== StoredSubtitleSource.off');
       final int sidecarIdx = body.indexOf('_detectSidecar');
       expect(offIdx, greaterThanOrEqualTo(0));
       expect(sidecarIdx, greaterThan(offIdx), reason: '关闭判据必须在 sidecar 探测之前短路');

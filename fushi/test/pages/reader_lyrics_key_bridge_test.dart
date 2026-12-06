@@ -6,7 +6,6 @@ import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show
-        kLyricsBridgedActions,
         kLyricsKeyBridgeSpaceToken,
         lyricsKeyBridgeTokens,
         parseLyricsKeyBridgeToken,
@@ -150,11 +149,7 @@ void main() {
       expect(esc?.space, isFalse);
       expect(esc?.binding?.key, LogicalKeyboardKey.escape);
       expect(
-        resolveSpreadKeyBridgeAction(
-          registry(),
-          esc!.binding!,
-          actions: kLyricsBridgedActions,
-        ),
+        resolveSpreadKeyBridgeAction(registry(), esc!.binding!),
         ShortcutAction.globalBack,
       );
     });
@@ -238,10 +233,10 @@ void main() {
       );
     });
 
-    test('onLyricsKey：Space 走正文同款解析，其余走动作集反解析，执行后收回焦点', () {
+    test('onLyricsKey：Space 走正文同款解析，其余走阅读器分派计划，执行后收回焦点', () {
       final String body = handler('LyricsKey');
       expect(body, contains('_resolveWebViewSpaceAction()'));
-      expect(body, contains('actions: kLyricsBridgedActions'));
+      expect(body, contains('resolveSpreadKeyBridgeAction('));
       expect(body, contains('_executeShortcutAction(action)'));
       expect(
         body,
@@ -281,7 +276,7 @@ void main() {
       // controller 门控只属于 seek 分支：无有声书控制器时也要能派发关词典等动作。
       expect(
         body.substring(0, seek),
-        isNot(contains('_audiobookController')),
+        isNot(contains('_audiobook.controller')),
         reason: '入口不得因 controller 为 null 早退',
       );
     });
@@ -293,8 +288,8 @@ void main() {
       expect(start, greaterThanOrEqualTo(0));
       final String body = src.substring(start, src.indexOf('\n  }', start));
       expect(body, contains('readerCanOwnFocus('));
-      expect(body, contains('lyricsMode: _lyricsMode'));
-      expect(src, isNot(contains('_lyricsMode ? false : isDictionaryShown')));
+      expect(body, contains('lyricsMode: _lyrics.mode'));
+      expect(src, isNot(contains('_lyrics.mode ? false : isDictionaryShown')));
     });
   });
 }

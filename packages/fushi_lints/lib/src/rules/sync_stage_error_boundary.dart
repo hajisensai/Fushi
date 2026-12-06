@@ -2,12 +2,12 @@ import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/syntactic_entity.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../code_visitor.dart';
+import '../syntactic_receiver.dart';
 import '../ledger/sync_stage_error_boundary.dart';
 import '../ratchet.dart';
 
@@ -611,15 +611,15 @@ class _ExitPaths {
   static bool _nullShorting(Expression node) {
     for (Expression? n = node; n != null;) {
       switch (n) {
-        case MethodInvocation(:final Expression? target):
+        case MethodInvocation():
           if (n.isNullAware) return true;
-          n = target;
-        case PropertyAccess(:final Expression? target):
+          n = syntacticReceiver(n);
+        case PropertyAccess():
           if (n.isNullAware) return true;
-          n = target;
-        case IndexExpression(:final Expression? target):
+          n = syntacticReceiver(n);
+        case IndexExpression():
           if (n.isNullAware) return true;
-          n = target;
+          n = syntacticReceiver(n);
         default:
           return false;
       }

@@ -84,12 +84,12 @@ void main() {
         page,
         'Future<void> _loadWatchRecency() async {',
       );
-      expect(recency.contains('buildVideoWatchRecency('), isTrue);
+      expect(recency.contains('loadVideoWatchRecency('), isTrue);
       final String full = methodBody(
         page,
         'Future<void> _loadLibraryMapsInner(int requestGeneration)',
       );
-      expect(full.contains('buildVideoWatchRecency('), isTrue);
+      expect(full.contains('loadVideoWatchRecency('), isTrue);
       // 两条路径各记各的代，互不取消。
       expect(recency.contains('_watchRecencyRequestGeneration'), isTrue);
       expect(full.contains('_libraryMapsRequestGeneration'), isTrue);
@@ -104,7 +104,6 @@ void main() {
       for (final String q in <String>[
         'db.getAllMediaCollections()',
         'db.getAllCollectionItems()',
-        'db.getAllVideoWatchStatistics()',
         'db.getAllMediaImages()',
       ]) {
         expect(
@@ -195,7 +194,7 @@ void main() {
       );
       expect(loader.contains('_inFlight'), isTrue, reason: '并发下同名家族只注册一次');
       expect(
-        loader.contains('await Isolate.run('),
+        loader.contains('await runIsolateWithRoots('),
         isTrue,
         reason: 'WOFF/WOFF2 解码不得留在 UI isolate',
       );
@@ -235,7 +234,7 @@ void main() {
         src,
         'static Future<String> sha256OfFile(File file)',
       );
-      expect(body.contains('Isolate.run('), isTrue);
+      expect(body.contains('runIsolateWithRoots('), isTrue);
     });
   });
 }

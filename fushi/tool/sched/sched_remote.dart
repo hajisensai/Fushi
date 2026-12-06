@@ -1,13 +1,17 @@
 // A remote node as the daemon drives it: one per worker in workers.local.json
 // (a worker with `slots: 2` is one node with two slots).
 //
-// The daemon is the only caller, so a slot's checkout lock is taken once and
-// KEPT across batches and jobs (no per-run lock, no worker-side queue, no
-// yield): ready() pushes the job's snapshot only when the slot does not have
-// it yet and re-prepares only when the slot is not warm with it. The lock is
-// let go by release() when the daemon has had nothing for the node for a
-// while (kSchedRemoteIdleRelease) or exits; which slots are locked is the
-// node's own record (heldSlots), never a guess of the daemon's.
+// This machine's schedulers are the only callers, so a slot's checkout lock
+// is taken once and KEPT across batches, jobs and schedulers (no per-run
+// lock, no worker-side queue): ready() pushes the job's snapshot only when
+// the slot does not have it yet and re-prepares only when the slot is not
+// warm with it. Which scheduler of this machine uses a slot right now is
+// the machine's record (sched_remote_claims.dart): ready() claims the slot
+// for the daemon's batch, yieldSlot() lets the claim go when the batch is
+// over, and any scheduler here then uses the slot under the same lock. The
+// lock is let go by release() once nobody here has used the slot for a
+// while (kSchedRemoteIdleRelease) or by close() at exit; which slots are
+// locked is that record (heldSlots), never a guess of the daemon's.
 //
 // Implementation: SshSchedRemote in sched_remote_ssh.dart, reusing the ssh
 // plumbing of sched_worker_config.dart (ssh options, shim requests,
@@ -15,7 +19,9 @@
 // / worker_build / worker_kill, exit-code decoding).
 
 import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_work.dart';
+import 'sched_worker_scripts.dart' show SchedWorkerScripts;
 import 'sched_worker_config.dart' show DistMemShort;
 
 /// Let a remote slot's checkout lock go after this long with nothing to run.
@@ -36,6 +42,9 @@ class SchedProbe {
     this.setupWhy,
     this.why,
     this.executables,
+    this.scripts,
+    this.prepareMissing,
+    this.localWhy,
   });
 
   /// ssh answered.
@@ -65,8 +74,26 @@ class SchedProbe {
   /// worker_setup).
   final Set<String>? executables;
 
+  /// What a shim worker said of its installed files (version, auto-update;
+  /// sched_worker_scripts.dart); null for a trusted worker.
+  final SchedWorkerScripts? scripts;
+
+  /// What the worker's worker_prepare.sh needs that the machine lacks
+  /// (`prepare_missing`: `python`), null when nothing or not reported. Every
+  /// job is prepared first, so such a node takes no work (2026-12-02:
+  /// wight-win, without python, failed every prepare at "vendored
+  /// binaries" and was handed one after another).
+  final String? prepareMissing;
+
+  /// Non-null: this machine could not start the node's local end (ssh, git
+  /// push) -- the probe never reached the node, which says nothing about
+  /// it: no perl here ([schedNoStepsLine]), no ssh here.
+  final String? localWhy;
+
   /// The reason this node takes no work, or null when it may.
   String? get unhealthyWhy {
+    final String? local = localWhy;
+    if (local != null) return 'not reached from here: $local';
     if (!reachable) return 'unreachable${why == null ? '' : ': $why'}';
     if (setupWhy != null) return 'needs worker_setup: $setupWhy';
     if (paused) return 'paused by its owner';
@@ -76,9 +103,22 @@ class SchedProbe {
       return 'only $free GB free disk (needs $min)';
     }
     if (flutterVersion == null) return 'Flutter version unknown';
+    final String? missing = prepareMissing;
+    if (missing != null) {
+      return 'missing $missing, which its worker_prepare.sh needs';
+    }
     return null;
   }
 }
+
+/// The line the scheduler's log and status give when this machine cannot
+/// start step processes at all ([why]: test_flow/step_processes.dart
+/// stepProcessesUnavailable()), null when it can: then no local batch runs
+/// and no remote node is reached, and it is this machine, not the nodes.
+String? schedNoStepsLine(String? why) => why == null
+    ? null
+    : 'this machine cannot start steps: $why -- no local batch runs and no '
+          'remote node is reached until it is fixed';
 
 /// ready() could not bring the slot to the snapshot.
 class SchedRemoteFailure implements Exception {
@@ -92,9 +132,16 @@ class SchedRemoteFailure implements Exception {
 }
 
 enum SchedRemoteFailureKind {
-  /// The slot's lock is held by someone else (an older checkout's
-  /// dist_test, a retiring daemon): try that slot again later.
+  /// The slot's lock is held by a run this machine's schedulers do not
+  /// know (another machine's scheduler, one here older than generation 31,
+  /// which keeps its record apart): try that slot again later.
   busy,
+
+  /// Another scheduler on this machine claimed the slot between the
+  /// placement and the take (SchedRemote.inUseElsewhere): nothing ran, no
+  /// fault of the node or the units; the slot is placed around while that
+  /// claim lasts, no backoff.
+  taken,
 
   /// The worker found the machine's available memory short of the batch's
   /// estimate (worker_proc.sh wp_mem_admit, kDistMemShortMarker): not a
@@ -114,6 +161,13 @@ enum SchedRemoteFailureKind {
   /// prepareKey avoid this node for a while.
   prepare,
 
+  /// What an earlier batch under this machine's tenure left on the slot
+  /// could not be ended before the lock was handed back (worker_slot.sh
+  /// refused the take: no worker_kill.sh, or it failed; a shim's `kill`
+  /// failed): the slot takes nothing for a backoff, like a busy one. No
+  /// failure of the units -- they never got there.
+  leftovers,
+
   /// Anything else (push failed, disk full ...): the batch goes elsewhere.
   other,
 }
@@ -125,8 +179,12 @@ class SchedRemoteResult {
     required this.ran,
     this.infra,
     this.peakMb,
+    this.peakNone,
     this.overCap,
     this.memShort,
+    this.oomKills,
+    this.killedExit,
+    this.infraKind,
   });
 
   /// The worker's exit code (distRemoteExitCode applied).
@@ -138,9 +196,21 @@ class SchedRemoteResult {
   /// the daemon gives the units another node.
   final String? infra;
 
+  /// With [infra]: set when the batch never started and that was no fault
+  /// of its units -- [SchedRemoteFailureKind.busy]: the slot's lock went to
+  /// another run while nobody worked on it (worker_slot.sh `handover`), or
+  /// the worker turned the batch down for now. Null: whatever ended it
+  /// counts against the units on that node.
+  final SchedRemoteFailureKind? infraKind;
+
   /// The most memory the batch's processes took, as its worker sampled it
   /// (worker_proc.sh); null when it did not say (Windows, an older script).
   final int? peakMb;
+
+  /// Why the worker measured no peak, when it said so
+  /// (kDistPeakNoneMarker): not sampled, which is no measurement -- never
+  /// a 0.
+  final String? peakNone;
 
   /// Non-null: the worker ended the batch for passing its ceiling.
   final ({int capMb, int seenMb})? overCap;
@@ -148,6 +218,15 @@ class SchedRemoteResult {
   /// Non-null: the machine could not admit the batch; nothing ran ([infra]
   /// says so too).
   final DistMemShort? memShort;
+
+  /// Non-null: processes on the machine were ended by the kernel's OOM
+  /// killer while the batch ran (how many, worker_proc.sh WP_OOM_KILL).
+  final int? oomKills;
+
+  /// Non-null: the work ended as a SIGKILL from outside its worker ends it
+  /// (that exit code; worker_proc.sh WP_KILLED, sched_worker_config.dart
+  /// kDistKilledMarker).
+  final int? killedExit;
 }
 
 /// What one remote batch may take on its node (worker_proc.sh).
@@ -174,23 +253,36 @@ class SchedRemoteMemory {
 
 abstract class SchedRemote {
   String get name;
+
+  /// Where the node is (its ssh host): with [name], the key of the
+  /// machine's record of it (sched_remote_nodes.dart), so two configs
+  /// naming one machine differently share it and one name reused for
+  /// another machine does not.
+  String get address;
+
+  /// Why this scheduler itself cannot use the node right now, whatever
+  /// the machine knows of it (null: it can): a trusted node it has no
+  /// develop worker files to give yet. Read live, never from a probe: the
+  /// probe of a node is shared by every scheduler of the machine
+  /// (sched_remote_nodes.dart) and this is no fact of the node. (Review of
+  /// #4869: kept from this daemon's own probes, it was never learnt while
+  /// another daemon probed, and never cleared once it had.)
+  String? get ownWhy;
   DistPlatform get platform;
   Set<String> get capabilities;
 
   /// Every `slot` argument below is 0-based (0 .. slots - 1).
   int get slots;
 
+  /// The share of the machine's RAM its work may book
+  /// (DistWorkerConfig.memBudgetShare).
+  HeavyBudgetShare get memBudgetShare;
+
   /// Owner cap on test processes per batch (workers.local.json concurrency).
   int? get concurrency;
 
   /// Whether the node can run itest batches (trusted macOS with `itest`).
   bool get runsItests;
-
-  /// Whether its worker admits each batch by the machine's available memory
-  /// ([SchedRemoteMemory], worker_proc.sh wp_mem_admit): a trusted Linux or
-  /// macOS node. A shim runs what its installed scripts do with no
-  /// environment from here, and Git Bash cannot read Windows memory.
-  bool get checksMemory;
 
   /// The commit slot [slot] holds checked out and prepared, if any.
   String? warmCommit(int slot);
@@ -209,11 +301,20 @@ abstract class SchedRemote {
   /// not go by this set.
   Set<int> get heldSlots;
 
+  /// The slots another scheduler on this machine uses right now (slot ->
+  /// who: `scheduler pid 1234 (sched-dev/abc)`), read from the machine's
+  /// record each time (sched_remote_claims.dart). A placement goes around
+  /// them like around this scheduler's own running tasks; they end when
+  /// that batch does.
+  Map<int, String> get inUseElsewhere;
+
   /// Health, and with [executables] also which host executables the node
   /// has ([SchedProbe.executables]; slower, a headless Chrome is started).
   Future<SchedProbe> probe({bool executables = false});
 
-  /// Brings [slot] to [snapshot]: takes the slot's lock if not held,
+  /// Claims [slot] for this scheduler (throws [SchedRemoteFailure] `taken`
+  /// while another scheduler here has it) and brings it to [snapshot]:
+  /// takes the slot's lock if not held,
   /// pushes the commit if the slot does not have it, checks it out and runs
   /// worker_prepare unless already warm with it. Throws [SchedRemoteFailure].
   Future<void> ready(
@@ -223,8 +324,9 @@ abstract class SchedRemote {
   });
 
   /// Pushes [snapshot] to every slot that lacks it, without preparing
-  /// (called on submission so a placement finds the commit there).
-  /// Failures are logged, not thrown.
+  /// (called on submission so a placement finds the commit there); a slot
+  /// another scheduler here uses is skipped, and each slot's claim is let
+  /// go again after its push. Failures are logged, not thrown.
   Future<void> prefetch(
     SchedSnapshot snapshot, {
     required void Function(String line) log,
@@ -251,16 +353,31 @@ abstract class SchedRemote {
   /// start it, or kills it as soon as it has.
   Future<void> kill(int slot);
 
-  /// Lets the slot's lock go (worker finish / drop). The daemon calls it
-  /// after kSchedRemoteIdleRelease idle.
-  Future<void> release(int slot);
+  /// Asks a shim worker to replace its installed files with the official
+  /// develop's (worker_shim.sh `update`, which takes no argument: the
+  /// source is fixed on the worker and only its owner's AUTO_UPDATE=1
+  /// allows it). Returns what came of it in one line; never throws.
+  Future<String> updateScripts();
+
+  /// The daemon's batch on [slot] is over (whatever came of ready() and
+  /// run()): lets this scheduler's claim go, the lock stays. Every task
+  /// that ready() was called for ends with it.
+  Future<void> yieldSlot(int slot);
+
+  /// Lets the slot's lock go (worker finish / drop) unless another
+  /// scheduler here uses the slot now or, with [idleFor], any scheduler
+  /// here used it within that long. The daemon calls it after
+  /// kSchedRemoteIdleRelease idle.
+  Future<void> release(int slot, {Duration? idleFor});
 
   /// Ends the node's life (daemon exit, a config reload dropping this
   /// object): from the call on, no [ready] or [prefetch] takes a lock
   /// (ready throws [SchedRemoteFailure] `other`, prefetch does nothing), and
-  /// every slot is released after whatever is already queued on it -- so a
-  /// take in flight right now is let go as soon as it lands. Completes when
-  /// every slot has been released. Idempotent.
+  /// every slot this scheduler used last is released after whatever is
+  /// already queued on it -- so a take in flight right now is let go as
+  /// soon as it lands; a slot another scheduler here uses, or used last
+  /// within kSchedRemoteIdleRelease, stays to its idle release. Completes
+  /// when every slot has been dealt with. Idempotent.
   ///
   /// (2026-11-30: the daemon released only [heldSlots] on reload / exit; a
   /// take in flight then locked the slot afterwards with nobody left to let

@@ -746,6 +746,19 @@ class WebBookmarkRecord {
   final int createdAt;
   final int updatedAt;
 
+  /// 换掉 [updatedAt] 的副本（合并落地截戳用）；戳没变时原样返回。
+  WebBookmarkRecord withUpdatedAt(int at) => at == updatedAt
+      ? this
+      : WebBookmarkRecord(
+          uid: uid,
+          title: title,
+          url: url,
+          parentUid: parentUid,
+          position: position,
+          createdAt: createdAt,
+          updatedAt: at,
+        );
+
   Map<String, Object?> toJson() => <String, Object?>{
     'uid': uid,
     'title': title,
@@ -842,6 +855,26 @@ class StudySegmentRecord {
   /// Profile 的碑只压 A 的段。
   String get mediaIdentity => '$profileName|$mediaKind|$mediaKey';
 
+  /// 同一段换一个 LWW 戳（毒戳截断用，见 [AggregateMergeService.mergeStudySegments]）。
+  StudySegmentRecord withUpdatedAt(int at) => StudySegmentRecord(
+    uid: uid,
+    deviceId: deviceId,
+    mediaKind: mediaKind,
+    mediaKey: mediaKey,
+    format: format,
+    title: title,
+    startAt: startAt,
+    endAt: endAt,
+    dateKey: dateKey,
+    hour: hour,
+    durationMs: durationMs,
+    chars: chars,
+    pages: pages,
+    updatedAt: at,
+    profileName: profileName,
+    lookups: lookups,
+  );
+
   Map<String, Object?> toJson() => <String, Object?>{
     'uid': uid,
     'deviceId': deviceId,
@@ -915,6 +948,14 @@ class StudyTombstoneRecord {
   final String profileName;
 
   String get key => '$profileName|$mediaKind|$mediaKey';
+
+  /// 同一块碑换一个删除戳（毒戳截断用，见 [AggregateMergeService.mergeStudyTombstones]）。
+  StudyTombstoneRecord withDeletedAt(int at) => StudyTombstoneRecord(
+    mediaKind: mediaKind,
+    mediaKey: mediaKey,
+    deletedAt: at,
+    profileName: profileName,
+  );
 
   Map<String, Object?> toJson() => <String, Object?>{
     'mediaKind': mediaKind,

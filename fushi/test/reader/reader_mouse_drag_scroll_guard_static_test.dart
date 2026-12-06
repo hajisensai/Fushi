@@ -47,9 +47,19 @@ void main() {
         reason: 'touch and mouse must share the same drag state machine',
       );
       expect(
-        containsCodeLine(guard, "closest('a[href], ruby, rt, rp')"),
+        containsCodeLine(guard, "target.closest('a[href]')"),
         isTrue,
-        reason: 'links and ruby text must keep native selection/click behavior',
+        reason: 'links must keep native selection/click behavior',
+      );
+      // ruby 判据只在 selection.js 写一次（rubyForNode 管基字与 ruby 本身，isFurigana 管
+      // rt / rp / rtc），这里不再自写 'ruby, rt, rp' 选择器。
+      expect(
+        containsCodeLine(
+          guard,
+          'sel && (sel.rubyForNode(target) || sel.isFurigana(target))',
+        ),
+        isTrue,
+        reason: 'ruby text must keep native selection/click behavior',
       );
       expect(
         containsCodeLine(guard, 'input, textarea, select, button'),

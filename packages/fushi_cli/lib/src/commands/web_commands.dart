@@ -1,7 +1,7 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import '../ops/specs/web_search_ops.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/specs/web_search_ops.dart';
 
 /// `fushi_cli web …`：内置浏览器与广告拦截规则（app 侧路由见 `fushi/lib/src/ops/ctl_web_routes.dart`）。
 ///

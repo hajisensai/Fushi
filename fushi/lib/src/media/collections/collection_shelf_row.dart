@@ -8,13 +8,12 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/media/collections/collection_drag.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 统一合集 UI v2 Phase C：合集独占一行（Jellyfin/Netflix 行式布局）。
 ///
@@ -351,9 +350,8 @@ class _CollectionShelfRowState extends State<CollectionShelfRow> {
     void Function(BookTagRow tag) onTagDropped,
   ) {
     final Color hoverColor = tokens.surfaces.primary;
-    // eink：半透明高亮罩在墨水屏合成抖动灰，且 primary 已塌缩——去掉填充色，
-    // 只留实心描边 + 图标作拖放悬停反馈。
-    final bool eink = isEinkTheme(context);
+    // eink：半透明高亮罩在墨水屏合成抖动灰，且 primary 已塌缩——去掉填充色
+    // （[fushiDropHoverFill]），只留实心描边 + 图标作拖放悬停反馈。
     return DragTarget<BookTagRow>(
       onWillAcceptWithDetails: (_) => true,
       onAcceptWithDetails: (DragTargetDetails<BookTagRow> details) {
@@ -382,11 +380,7 @@ class _CollectionShelfRowState extends State<CollectionShelfRow> {
                         decoration: BoxDecoration(
                           // 与 CollectionDropTarget 同一口径：MD3 primary 12%、
                           // Apple 中性 systemFill 灰罩 + 强调色描边。
-                          color: eink
-                              ? null
-                              : isGlassDesign(context)
-                              ? appleColorsOf(context).fill
-                              : hoverColor.withValues(alpha: 0.12),
+                          color: fushiDropHoverFill(context, hoverColor),
                           borderRadius: tokens.radii.controlRadius,
                           border: Border.all(
                             color: hoverColor,

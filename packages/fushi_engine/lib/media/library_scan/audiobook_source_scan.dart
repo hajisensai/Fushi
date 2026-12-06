@@ -8,7 +8,7 @@
 /// （`alignAndPersistAudiobook`），字幕 + 音频成独立字幕书（`importStandaloneSubtitleBook`），
 /// 只有音频的记进 [AudiobookSourceTally.needSubtitle]——扫描不自动转录。音频是**引用导入**
 /// （留在来源根、库里记原路径）。正文行带 `sourceId`、记进来源扫描索引（引擎
-/// [BookSourceIndex]），对账与书来源同一套（[pruneAudiobookSourceRows]）。
+/// [SourceEntryIndex]，`media_uid` = 正文书 `epub_books.uid`），对账与书来源同一套（[pruneAudiobookSourceRows]）。
 library;
 
 import 'dart:convert';
@@ -20,8 +20,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/epub/book_title_conflict.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
-import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
@@ -37,10 +37,11 @@ import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 
-/// 一个书 / 漫画 / 有声书来源本轮扫描的「认领」：来源扫描索引、磁盘上现存的源（索引键
-/// 形态）与导入前已被认领的书 uid（对账基线，本轮新导入的书不进分母）。
+/// 一个书 / 漫画 / 有声书来源本轮扫描的「认领」：来源成员工作集、本轮扫描计划见到的源
+/// （rel 形态，收尾时 [SourceEntryIndex.save] 据此标出缺失）与导入前已被认领的书 uid
+/// （对账基线，本轮新导入的书不进分母）。
 typedef SourceClaims = ({
-  BookSourceIndex index,
+  SourceEntryIndex index,
   Set<String> found,
   Set<String> baseline,
 });
@@ -69,7 +70,7 @@ class AudiobookSourceTally {
   }
 }
 
-/// 扫描一个有声书来源：按 [planAudiobookFolders] 逐本导入并记进来源索引（键 = 书目录 /
+/// 扫描一个有声书来源：按 [planAudiobookFolders] 逐本导入并记进来源成员表（rel = 书目录 /
 /// 散放音频文件的相对路径）。索引里已有、书还在库的不再导入，而是按目录签名
 /// （[_AudiobookFolderState]）判断音频 / 字幕变没变，变了就地更新
 /// （[_refreshAudiobookFolder]）；同名书已在库（别的来源 / 手动导入 / 代下载）一律
@@ -86,7 +87,11 @@ Future<AudiobookSourceTally> importAudiobookSource({
   void Function(int total)? onBegin,
   void Function(String path)? onItem,
 }) async {
-  final BookSourceIndex index = await BookSourceIndex.load(db, source.id);
+  final SourceEntryIndex index = await SourceEntryIndex.load(
+    db,
+    source.id,
+    SourceLibraryKind.audiobook,
+  );
   index.retainUids(<String>{
     for (final BookSourceRow r in await loadBookSourceRows(db))
       if (r.uid.isNotEmpty) r.uid,
@@ -102,12 +107,17 @@ Future<AudiobookSourceTally> importAudiobookSource({
     rootPath: rootPath,
     files: files,
   );
+  // 本轮见到的源一开始就全部记下：中途失败 / 被取消时收尾标缺失也只按计划算，不会把
+  // 还没轮到的书目录当成消失。
+  tally.claims.found.addAll(<String>[
+    for (final AudiobookFolder folder in folders)
+      bookSourceRelPath(rootPath, folder.path),
+  ]);
   onBegin?.call(folders.length);
   try {
     for (final AudiobookFolder folder in folders) {
       onItem?.call(folder.path);
       final String rel = bookSourceRelPath(rootPath, folder.path);
-      tally.claims.found.add(rel);
       tally.discovered.add(folder.path);
       final String? trackedUid = index.uidOf(rel);
       if (trackedUid != null) {
@@ -127,6 +137,8 @@ Future<AudiobookSourceTally> importAudiobookSource({
             tally.skipped++;
           }
         } on DatabaseWorkCancelledException {
+          rethrow;
+        } on NativeLibraryUnavailableError {
           rethrow;
         } catch (err, stack) {
           tally._fail(folder.path, err, stack);
@@ -161,12 +173,12 @@ Future<AudiobookSourceTally> importAudiobookSource({
         tally.added++;
       } on DatabaseWorkCancelledException {
         rethrow;
-      } catch (err, stack) {
+      } on Exception catch (err, stack) {
         tally._fail(folder.path, err, stack);
       }
     }
   } finally {
-    await index.save(db);
+    await index.save(db, seen: tally.claims.found);
   }
   if (untracked > 0) {
     engineLog.logDiagnostic(
@@ -250,7 +262,7 @@ Future<String?> _importAudiobookFolder(
           uid: book.uid,
           bookKey: '',
           savedBook: true,
-          persistDir: await AudiobookStorage.ensurePersistDir(book.uid),
+          persistDir: await AudiobookStorage.persistDirOf(book.uid),
         );
         throw FormatException(
           'subtitle has no cues, not imported: ${plan.subtitlePath}',
@@ -276,12 +288,13 @@ Future<String?> _importAudiobookFolder(
 /// 不做（只花目录枚举与字幕的一次 stat）；变了才去比库里的行、就地更新，返回是否
 /// 真的改了库。写入一律走 app 同一组引擎入口：
 ///
-/// - EPUB 有声书（有 `audiobooks` 行）：换字幕 = [alignAndPersistAudiobook]（app
-///   「换字幕」同一函数，连同当前音频清单重新对齐）；只换音频 =
-///   [replaceAudiobookAudio]（单时间轴字幕 + 多个文件时它按新音频重新对齐、把 cue
-///   按各文件实测时长重新分配，BUG-4279；其余情况 cue 不动）。
-/// - 独立字幕书：[reimportSrtBook]（字幕书「重新导入」同一函数，换字幕连带按新 cue
-///   重建正文）。
+/// - 正文书的配音（身份绑定 [BookTextBinding]，含只剩配对行、没有 `audiobooks` 行的，
+///   写入时补回那一行）：换字幕 = [alignAndPersistAudiobook]（app「换字幕」同一函数，
+///   连同当前音频清单重新对齐）；只换音频 = [replaceAudiobookAudio]（单时间轴字幕 +
+///   多个文件时它按新音频重新对齐、把 cue 按各文件实测时长重新分配，BUG-4279；其余
+///   情况 cue 不动）。
+/// - 独立字幕书（[StandaloneSrtTextBinding]）：[reimportSrtBook]（字幕书「重新导入」
+///   同一函数，换字幕连带按新 cue 重建正文）。
 ///
 /// 音频一律引用导入（`copyAudio: false`）。删掉的分段随新清单一起消失（整本的音频
 /// 都没了 = 目录不再算书，归对账回收）；进度键（bookKey / 字幕书 uid）不变，播放
@@ -295,7 +308,7 @@ Future<bool> _refreshAudiobookFolder(
   AudiobookFolder folder,
   String rel,
   String uid,
-  BookSourceIndex index,
+  SourceEntryIndex index,
   String subtitleLanguage,
 ) async {
   final _AudiobookFolderState state = _AudiobookFolderState.of(
@@ -311,18 +324,32 @@ Future<bool> _refreshAudiobookFolder(
   final String bookKey = body.bookKey;
   final AudiobookRepository audiobookRepo = AudiobookRepository(db);
   final SrtBookRepository srtRepo = SrtBookRepository(db);
-  final Audiobook? audiobook = await audiobookRepo.findByBookKey(bookKey);
-  final SrtBook? srt = audiobook == null
-      ? await srtRepo.findByBookKey(bookKey)
-      : null;
-  if (audiobook == null && srt == null) {
+  // 正文书名下的有声书按单一身份取（v183 I1）。「是哪一种」只看身份绑定，不看
+  // 「有没有 audiobooks 行」：只剩配对行的 EPUB 有声书没有那一行，照样是正文书的
+  // 配音——按行分派会把它当独立字幕书，`reimportSrtBook` 把扁平 cue 写进正文命名空间、
+  // 副本落进配对 uid 的持久目录（与 `registrationForBook` 判出的种类相反）。
+  final AudiobookSessionRecord? record = await audiobookRepo.resolveReaderBook(
+    bookKey,
+  );
+  if (record == null) {
     // 正文还在、有声书部分已被用户拆掉：不替用户再挂回去。
     index.putSignature(rel, state.signature);
     return false;
   }
-  final List<String> storedAudio =
-      (audiobook != null ? audiobook.audioPaths : srt!.audioPaths) ??
-      const <String>[];
+  // 现有登记（音频清单 + 库里那份字幕副本）：正文书绑定取 `playbackAudiobook`（与
+  // `registrationForBook` 同源，只剩配对行时按配对行登记），独立字幕书取它的 srt 行。
+  final ({List<String> audioPaths, String subtitlePath}) stored =
+      switch (record.identity.binding) {
+        BookTextBinding() => (
+          audioPaths: record.playbackAudiobook?.audioPaths ?? const <String>[],
+          subtitlePath: record.playbackAudiobook?.alignmentPath ?? '',
+        ),
+        StandaloneSrtTextBinding() => (
+          audioPaths: record.srtBook?.audioPaths ?? const <String>[],
+          subtitlePath: record.srtBook?.srtPath ?? '',
+        ),
+      };
+  final List<String> storedAudio = stored.audioPaths;
   bool audioChanged = storedAudio.length != state.audioPaths.length;
   for (int i = 0; !audioChanged && i < storedAudio.length; i++) {
     audioChanged = !p.equals(storedAudio[i], state.audioPaths[i]);
@@ -332,10 +359,7 @@ Future<bool> _refreshAudiobookFolder(
       subtitle != null &&
       (recorded != null
           ? !_AudiobookFolderState.sameSubtitle(recorded, state.signature)
-          : !await _sameFileBytes(
-              subtitle,
-              audiobook != null ? audiobook.alignmentPath : srt!.srtPath,
-            ));
+          : !await _sameFileBytes(subtitle, stored.subtitlePath));
   if (subtitle == null) {
     engineLog.logDiagnostic(
       'SourceLibraryScanner.audiobook',
@@ -344,35 +368,40 @@ Future<bool> _refreshAudiobookFolder(
     );
   }
 
-  if (audiobook != null) {
-    if (subtitleChanged) {
-      await alignAndPersistAudiobook(
-        db: db,
-        audiobookRepo: audiobookRepo,
-        bookKey: bookKey,
-        title: body.title,
-        author: body.author,
-        subtitlePath: subtitle,
-        audioPaths: state.audioPaths,
-        copyAudio: false,
-      );
-    } else if (audioChanged) {
-      await replaceAudiobookAudio(
-        db: db,
-        bookKey: bookKey,
-        audioPaths: state.audioPaths,
-        copyAudio: false,
-      );
-    }
-  } else if (audioChanged || subtitleChanged) {
-    await reimportSrtBook(
-      db: db,
-      repo: srtRepo,
-      uid: srt!.uid,
-      audioPaths: audioChanged ? state.audioPaths : null,
-      subtitlePath: subtitleChanged ? subtitle : null,
-      copyAudio: false,
-    );
+  switch (record.identity.binding) {
+    case BookTextBinding(bookKey: final String textBookKey):
+      // 写入口按正文 bookKey：只剩配对行时由 `ensureAudiobook` 接过配对行登记补回
+      // audiobooks 行，cue 走 EPUB 对齐，持久目录按 bookKey。
+      if (subtitleChanged) {
+        await alignAndPersistAudiobook(
+          db: db,
+          audiobookRepo: audiobookRepo,
+          bookKey: textBookKey,
+          title: body.title,
+          author: body.author,
+          subtitlePath: subtitle,
+          audioPaths: state.audioPaths,
+          copyAudio: false,
+        );
+      } else if (audioChanged) {
+        await replaceAudiobookAudio(
+          db: db,
+          bookKey: textBookKey,
+          audioPaths: state.audioPaths,
+          copyAudio: false,
+        );
+      }
+    case StandaloneSrtTextBinding(:final String srtUid):
+      if (audioChanged || subtitleChanged) {
+        await reimportSrtBook(
+          db: db,
+          repo: srtRepo,
+          uid: srtUid,
+          audioPaths: audioChanged ? state.audioPaths : null,
+          subtitlePath: subtitleChanged ? subtitle : null,
+          copyAudio: false,
+        );
+      }
   }
   index.putSignature(rel, state.signature);
   if (!audioChanged && !subtitleChanged) return false;
@@ -392,76 +421,43 @@ Future<bool> _sameFileBytes(String source, String copy) async {
   final File a = File(source);
   final File b = File(copy);
   if (!await a.exists() || !await b.exists()) return false;
-  if (await a.length() != await b.length()) return false;
-  final List<int> ba = await a.readAsBytes();
-  final List<int> bb = await b.readAsBytes();
-  for (int i = 0; i < ba.length; i++) {
-    if (ba[i] != bb[i]) return false;
-  }
-  return true;
+  return filesHaveSameContent(a, b);
 }
 
 Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   await db.deleteEpubBook(bookKey);
-  await AudiobookStorage.deletePersistDir(bookKey);
-  final String extractDir = row?.extractDir ?? '';
-  if (extractDir.isNotEmpty &&
-      p.isWithin(await EpubStorage.baseDirectory(), extractDir)) {
-    await EpubStorage.deleteBookDir(extractDir);
-  }
+  // 解压目录、有声书持久目录都由受管文件账本回收（删行触发器释放引用，回收器删；持久目录
+  // 按书键派生登记，BUG-5825）；这里只删派生缓存。
+  final String extractDir = rootRegistry.localPathOrEmpty(row?.extractDir);
+  if (extractDir.isNotEmpty) await deleteEpubImageIndexCache(extractDir);
 }
 
-/// 有声书来源的对账：书来源同一套 [pruneMissingBookRows]（源 = 书目录 / 散放音频文件），
-/// 之后回收被删书在 `<documents>/audiobooks/` 下的持久目录（只放字幕副本；音频是
-/// 引用导入，留在来源根原处，不碰）。扫描对账与「移除并清理」共用。
+/// 有声书来源的对账：书来源同一套 [pruneMissingBookRows]（源 = 书目录 / 散放音频文件）。
+/// 被删书在 `<documents>/audiobooks/` 下的持久目录（只放字幕副本；音频是引用导入，留在
+/// 来源根原处，不碰）是这些行的受管文件，删行后由回收器删（BUG-5825）。扫描对账与
+/// 「移除并清理」共用。
 ///
-/// [foundRelPaths] 由调用方按与扫描同一份列目录 + [planAudiobookFolders] 给出。
+/// [index] 必须已由本轮扫描收尾（按与扫描同一份列目录 + [planAudiobookFolders] 给出的
+/// 现存源，[SourceEntryIndex.save] 带 `seen`）。
 Future<LibraryPruneReport> pruneAudiobookSourceRows({
   required FushiDatabase db,
   required int sourceId,
   required Directory root,
-  required Set<String> foundRelPaths,
-  BookSourceIndex? index,
+  required SourceEntryIndex index,
   Set<String>? baselineBookUids,
   LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
   bool force = false,
-}) async {
-  // 对账前记下本来源的书各自的持久目录键（对齐书 = bookKey，独立字幕书 = SrtBook uid）。
-  final Map<String, List<String>> persistKeys = <String, List<String>>{};
-  for (final BookSourceRow row in await loadBookSourceRows(db)) {
-    if (row.sourceId != sourceId) continue;
-    final SrtBookRow? srt = await db.getSrtBookByBookKey(row.bookKey);
-    persistKeys[row.bookKey] = <String>[
-      row.bookKey,
-      if (srt != null && srt.uid.isNotEmpty) srt.uid,
-    ];
-  }
-  final LibraryPruneReport report = await pruneMissingBookRows(
-    db: db,
-    sourceId: sourceId,
-    root: root,
-    kind: SourceLibraryKind.audiobook,
-    index: index,
-    foundRelPaths: foundRelPaths,
-    baselineBookUids: baselineBookUids,
-    threshold: threshold,
-    force: force,
-  );
-  if (report.deleted > 0) {
-    for (final MapEntry<String, List<String>> e in persistKeys.entries) {
-      if (await db.getEpubBook(e.key) != null) continue;
-      for (final String key in e.value) {
-        try {
-          await AudiobookStorage.deletePersistDir(key);
-        } catch (err, stack) {
-          engineLog.log('SourceLibraryScanner.audiobookPrune', err, stack);
-        }
-      }
-    }
-  }
-  return report;
-}
+}) => pruneMissingBookRows(
+  db: db,
+  sourceId: sourceId,
+  root: root,
+  kind: SourceLibraryKind.audiobook,
+  index: index,
+  baselineBookUids: baselineBookUids,
+  threshold: threshold,
+  force: force,
+);
 
 /// 一个有声书目录此刻的「入库形态」：引擎判据（`classifyDiscoveryDirectory`，与首次
 /// 导入同一套）挑出的音频清单（自然序）与字幕，外加廉价的目录签名。
@@ -514,7 +510,7 @@ class _AudiobookFolderState {
   /// 引擎挑出的字幕；目录里没有可用字幕时为 null。
   final String? subtitlePath;
 
-  /// 存进来源索引的签名（[BookSourceIndex.putSignature]）。
+  /// 存进来源成员表的单元签名（[SourceEntryIndex.putSignature]）。
   final String signature;
 
   /// 两份签名里的字幕（路径 + stat）是否相同；读不懂的签名按「变了」处理。

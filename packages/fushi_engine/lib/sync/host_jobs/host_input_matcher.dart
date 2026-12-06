@@ -10,9 +10,9 @@
 /// 同步整份算哈希，慢盘上的大有声书超过客户端请求超时，整个转录直接失败。
 library;
 
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job.dart';

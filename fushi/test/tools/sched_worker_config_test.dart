@@ -8,9 +8,11 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_proc.dart';
 import '../../tool/sched/sched_worker_config.dart';
-import '../../tool/test_flow/dist_console.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/flutter_sdk_executables.dart';
+import '../../tool/test_flow/step_processes.dart';
+import '../../tool/test_flow/step_processes_windows.dart'
+    show processHasConsole;
 
 void main() {
   test('every ssh call turns off agent / X11 / port forwarding', () {
@@ -28,8 +30,8 @@ void main() {
 
   test('the console check sees the console flutter test runs in', () {
     // flutter_tester is started with a console of its own (or none needed
-    // off Windows); the check must not refuse a normal run.
-    expect(hasSharedConsole(), isTrue);
+    // off Windows): its inherited-stdio steps share it.
+    expect(processHasConsole(), isTrue);
   });
 
   test('test processes run without proxy variables, as on CI', () {
@@ -318,8 +320,15 @@ void main() {
 
   group('prepare step stall watchdog (kDistPushStall)', () {
     late Directory scratch;
-    setUp(() => scratch = Directory.systemTemp.createTempSync('dist_stall_'));
-    tearDown(() => scratch.deleteSync(recursive: true));
+    late StepProcesses steps;
+    setUp(() {
+      scratch = Directory.systemTemp.createTempSync('dist_stall_');
+      steps = StepProcesses();
+    });
+    tearDown(() async {
+      await steps.close();
+      scratch.deleteSync(recursive: true);
+    });
 
     /// A dart script printing `start`, then [body]; started the way a
     /// prepare step is (dart.bat on Windows needs the shell).
@@ -333,16 +342,16 @@ void main() {
           '}\n',
         );
       final String dart = FlutterSdkExecutables.current().dart();
-      return Process.start(
+      return steps.start(
         dart,
         <String>[f.path],
         // A .bat launcher (the SDK's dart on Windows) needs the shell.
-        runInShell: dart.toLowerCase().endsWith('.bat'),
+        shellOnWindows: dart.toLowerCase().endsWith('.bat'),
       );
     }
 
-    // The production kill: the whole tree, so a shell's dart child goes too.
-    Future<void> killTree(Process p) => distKillStepTree(p);
+    // The production end: the whole step, so a shell's dart child goes too.
+    Future<void> killTree(Process p) => steps.end(p);
 
     test(
       'a step silent for the whole limit is killed and says stalled',
@@ -443,9 +452,9 @@ void main() {
           '}\n',
         );
       final String dart = FlutterSdkExecutables.current().dart();
-      final Process p = await Process.start(dart, <String>[
+      final Process p = await steps.start(dart, <String>[
         f.path,
-      ], runInShell: dart.toLowerCase().endsWith('.bat'));
+      ], shellOnWindows: dart.toLowerCase().endsWith('.bat'));
       final ({ProcessResult result, bool stalled, bool overran}) r =
           await collectDistProcess(
             p,
@@ -538,18 +547,64 @@ void main() {
       'anything else is output', () {
     expect(distWorkerMemoryLine('$kDistPeakMarker 9876'), (
       peakMb: 9876,
+      peakNone: null,
       overCap: null,
       memShort: null,
+      oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistOverCapMarker 13928 14100'), (
       peakMb: null,
+      peakNone: null,
       overCap: (capMb: 13928, seenMb: 14100),
       memShort: null,
+      oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908 1000 1024'), (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: (needMb: 9040, availMb: 9908, heldMb: 1000, floorMb: 1024),
+      oomKills: null,
+      killedExit: null,
+    ));
+    expect(distWorkerMemoryLine('$kDistOomKillMarker 2'), (
+      peakMb: null,
+      peakNone: null,
+      overCap: null,
+      memShort: null,
+      oomKills: 2,
+      killedExit: null,
+    ));
+    expect(distWorkerMemoryLine('$kDistKilledMarker 247'), (
+      peakMb: null,
+      peakNone: null,
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: 247,
+    ));
+    // Not sampled is said as such, never as a peak: no measurement.
+    expect(
+      distWorkerMemoryLine('$kDistPeakNoneMarker ended before a second look'),
+      (
+        peakMb: null,
+        peakNone: 'ended before a second look',
+        overCap: null,
+        memShort: null,
+        oomKills: null,
+        killedExit: null,
+      ),
+    );
+    // A 0 (an older sampler, anything) measured nothing: not a sample.
+    expect(distWorkerMemoryLine('$kDistPeakMarker 0'), (
+      peakMb: null,
+      peakNone: 'reported 0 MB',
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908'), isNull);
     expect(distWorkerMemoryLine('$kDistPeakMarker lots'), isNull);
@@ -560,61 +615,37 @@ void main() {
     ).readAsStringSync();
     expect(proc, contains("WP_PEAK='$kDistPeakMarker'"));
     expect(proc, contains("WP_OVER_CAP='$kDistOverCapMarker'"));
+    expect(proc, contains("WP_PEAK_NONE='$kDistPeakNoneMarker'"));
     expect(proc, contains("WP_MEM_SHORT='$kDistMemShortMarker'"));
     expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
+    expect(proc, contains("WP_OOM_KILL='$kDistOomKillMarker'"));
+    expect(proc, contains("WP_KILLED='$kDistKilledMarker'"));
   });
 
-  test('a snapshot\'s worker scripts are known to admit by the machine\'s '
-      'memory by the copy in that snapshot, not by this tool', () async {
-    final String proc = File(
-      kDistWorkerProcPath.substring('fushi/'.length),
-    ).readAsStringSync();
-    expect(distWorkerProcAdmitsMemory(proc), isTrue);
-    expect(
-      distWorkerProcAdmitsMemory(
-        proc.replaceAll(RegExp(r'^WP_MEM_SHORT=.*$', multiLine: true), ''),
-      ),
-      isFalse,
-    );
-
-    final Directory repo = Directory.systemTemp.createTempSync('snap_adm_');
-    addTearDown(() => repo.deleteSync(recursive: true));
-    Future<String> git(List<String> args) async {
-      final ProcessResult r = await Process.run('git', <String>[
-        '-C',
-        repo.path,
-        '-c',
-        'user.name=t',
-        '-c',
-        'user.email=t@t',
-        ...args,
-      ]);
-      expect(r.exitCode, 0, reason: '${r.stderr}');
-      return '${r.stdout}'.trim();
+  test('memBudgetShare: a fraction of the RAM per worker, 3/4 when not '
+      'given, never on the local entry', () {
+    Map<String, Object?> w(Object? share, {String kind = 'ssh-trusted'}) =>
+        <String, Object?>{
+          'name': 'self-linux',
+          'kind': kind,
+          'os': 'linux',
+          if (kind != 'local') 'host': 'fushi@192.168.1.42',
+          if (share != null) 'memBudgetShare': share,
+        };
+    expect(DistWorkerConfig.fromJson(w(null)).memBudgetShare, (num: 3, den: 4));
+    final DistWorkerConfig two = DistWorkerConfig.fromJson(w('2/3'));
+    expect(two.memBudgetShare, (num: 2, den: 3));
+    expect(two.slot(2).memBudgetShare, (num: 2, den: 3));
+    for (final Object bad in <Object>['0/3', '4/3', 'two thirds', 0.66]) {
+      expect(
+        () => DistWorkerConfig.fromJson(w(bad)),
+        throwsA(isA<DistConfigError>()),
+        reason: '$bad',
+      );
     }
-
-    await git(<String>['init', '-q']);
-    final File f = File('${repo.path}/$kDistWorkerProcPath')
-      ..createSync(recursive: true)
-      ..writeAsStringSync("WP_ALIVE='$kDistAliveMarker'\n");
-    await git(<String>['add', '.']);
-    await git(<String>['commit', '-q', '-m', 'old']);
-    final String old = await git(<String>['rev-parse', 'HEAD']);
-    f.writeAsStringSync(proc);
-    await git(<String>['add', '.']);
-    await git(<String>['commit', '-q', '-m', 'new']);
-    final String fresh = await git(<String>['rev-parse', 'HEAD']);
     expect(
-      await distSnapshotAdmitsMemory(repoRoot: repo.path, commit: old),
-      isFalse,
-    );
-    expect(
-      await distSnapshotAdmitsMemory(repoRoot: repo.path, commit: fresh),
-      isTrue,
-    );
-    await expectLater(
-      distSnapshotAdmitsMemory(repoRoot: repo.path, commit: '0' * 40),
-      throwsA(isA<DistWorkerError>()),
+      () => DistWorkerConfig.fromJson(w('2/3', kind: 'local')),
+      throwsA(isA<DistConfigError>()),
     );
   });
 
@@ -626,7 +657,32 @@ void main() {
         "\\fushi_patched\\fushi-subtitles\\packages\\asr_subtitles' (OS Error: "
         '无法遍历该路径，因为它包含不受信任的装入点。, errno = 448)\n'
         'Failed to update packages.\n';
-    expect(distMachineFailureLine(wightWin), startsWith('Exists failed'));
+    // Under .dart_tool/fushi_patched: the snapshot's own (pre-BUG-5805)
+    // patched_pub.dart made those junctions; the current one copies there.
+    expect(
+      distMachineFailureLine(wightWin),
+      isNull,
+      reason: 'an old snapshot, not the machine',
+    );
+    expect(
+      distMachineFailureLine(
+        'FileSystemException: Windows refuses to traverse the junction this '
+        'process just made (ERROR_UNTRUSTED_MOUNT_POINT, errno = 448: the '
+        'path contains an untrusted mount point): patched packages cannot be '
+        "linked in this session., path = 'C:/Users/fushitest/.fushi-worker/"
+        "work/.dart_tool/fushi_patched/archive'",
+      ),
+      isNull,
+    );
+    // Anywhere else (the pub cache, the checkout itself): the machine.
+    expect(
+      distMachineFailureLine(
+        r"Exists failed, path = 'C:\Users\fushitest\AppData\Local\Pub\Cache"
+        r"\hosted\pub.dev\path-1.9.1' (OS Error: 无法遍历该路径，"
+        '因为它包含不受信任的装入点。, errno = 448)',
+      ),
+      startsWith('Exists failed'),
+    );
     expect(
       distMachineFailureLine(
         'The path cannot be traversed because it contains an untrusted '

@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart'
+    show DictionaryUpdateInterval;
 import '../helpers/reader_engine_sources.dart';
 
 FushiDatabase _testDb() =>
@@ -88,7 +90,7 @@ void main() {
     });
 
     test('interval 默认 weekly', () {
-      expect(repo.dictionaryUpdateIntervalName, 'weekly');
+      expect(repo.dictionaryUpdateInterval, DictionaryUpdateInterval.weekly);
     });
 
     test('lastDictionaryUpdateAt 默认 null（从未）、写穿读回', () async {
@@ -99,8 +101,8 @@ void main() {
     });
 
     test('interval 写穿读回', () async {
-      await repo.setDictionaryUpdateIntervalName('daily');
-      expect(repo.dictionaryUpdateIntervalName, 'daily');
+      await repo.setDictionaryUpdateInterval(DictionaryUpdateInterval.daily);
+      expect(repo.dictionaryUpdateInterval, DictionaryUpdateInterval.daily);
     });
   });
 

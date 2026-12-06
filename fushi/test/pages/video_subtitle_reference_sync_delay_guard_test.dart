@@ -71,8 +71,8 @@ void main() {
     expect(apply, greaterThan(refresh));
     // 按持久化值重设调轴前作废旧结论与在途检查。
     final String reset = region(
-      '_currentAudioTrackId = row.audioTrackId;',
-      '_delayMs = row.delayMs;',
+      '_currentAudioTrackId = playbackRow?.audioTrackId;',
+      '_delayMs = playbackRow?.delayMs ?? 0;',
     );
     expect(reset, contains('_primarySubtitleAligned = false;'));
     expect(
@@ -90,9 +90,11 @@ void main() {
     );
     final int guard = body.indexOf('if (_primarySubtitleAligned) {');
     expect(guard, greaterThan(0));
-    expect(body.indexOf('updateCollectionSubtitleDelayMs'), greaterThan(guard));
-    expect(body.indexOf('updateDelayMs(bookUid'), greaterThan(guard));
-    expect(body.indexOf('videoRemoteDelayPrefKey'), greaterThan(guard));
+    // 落盘（合集系列级 / 本集 / 远端 uid）按来源由 driver 写，全在对齐产物的早退之后。
+    expect(
+      body.indexOf('driver.savePrimaryDelay(clamped, key)'),
+      greaterThan(guard),
+    );
   });
 
   test('手动入口：登记对齐产物后导入并重算；抽轨 / 确认后换了集就不落结果', () {

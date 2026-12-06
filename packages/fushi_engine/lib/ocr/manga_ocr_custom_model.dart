@@ -30,16 +30,16 @@
 /// and no path to the user's download is kept.
 library;
 
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
+    show kLocalOnnxSignaturePrefix;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show kMangaOcrPipelineRevision;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
@@ -53,6 +53,7 @@ import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart'
         kPpRecHeight,
         kPpRecMinWidth,
         parseCharacterDict;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Metadata file name inside the slot folder.
 const String kCustomMangaOcrInfoFileName = 'custom_model.json';
@@ -301,7 +302,7 @@ MangaOcrModelGeneration customMangaOcrGeneration(MangaOcrCustomModelInfo info) {
       ),
     ],
     cacheSignature:
-        'local-onnx-ctc-custom-${info.modelSha256.substring(0, 12)}'
+        '${kLocalOnnxSignaturePrefix}ctc-custom-${info.modelSha256.substring(0, 12)}'
         '${info.dictSha256.substring(0, 12)}-$kMangaOcrPipelineRevision',
     recFileName: kCustomMangaOcrRecFileName,
     recDictFileName: info.storedDictFileName,
@@ -416,7 +417,7 @@ Future<List<int>> probeCustomMangaOcrRecognizer(String modelPath) async {
   }
   final OcrIsolateBootstrap? bootstrap = ocrIsolateBootstrap;
   final Object? bootstrapArg = ocrIsolateBootstrapArg;
-  final _ProbeOutcome outcome = await Isolate.run<_ProbeOutcome>(
+  final _ProbeOutcome outcome = await runIsolateWithRoots<_ProbeOutcome>(
     () => _probeInIsolate(modelPath, builder, bootstrap, bootstrapArg),
     debugName: 'manga_ocr_custom_model_probe',
   );

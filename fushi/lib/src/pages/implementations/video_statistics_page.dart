@@ -206,7 +206,8 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       ).rows();
       _coverPathByUid = <String, String>{
         for (final VideoBookRow b in books)
-          if (b.coverPath case final String path when path.isNotEmpty)
+          if (rootRegistry.tryResolveNullable(b.coverPath)
+              case final String path when path.isNotEmpty)
             b.bookUid: path,
       };
       final List<DateTime> completed = books

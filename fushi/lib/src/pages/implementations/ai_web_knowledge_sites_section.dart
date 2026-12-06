@@ -21,11 +21,9 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
@@ -99,20 +97,12 @@ List<Widget> buildAiWebKnowledgeCustomSiteRows(
                 key: ValueKey<String>(
                   'ai-web-knowledge-site-${site.id}-enabled',
                 ),
-                // 与 AdaptiveSettingsSwitchRow 同一枚开关：Apple 下是设置页
-                // 的小号系统开关，MD3 下是 adaptive 开关。
-                child: isGlassDesign(context)
-                    ? glassSettingsSwitch(
-                        context: context,
-                        value: enabled.contains(site.id),
-                        onChanged: (bool value) =>
-                            setEnabled(site, value: value),
-                      )
-                    : FushiSwitch(
-                        value: enabled.contains(site.id),
-                        onChanged: (bool value) =>
-                            setEnabled(site, value: value),
-                      ),
+                // 与 AdaptiveSettingsSwitchRow 同一枚开关。
+                child: adaptiveSettingsSwitch(
+                  context: context,
+                  value: enabled.contains(site.id),
+                  onChanged: (bool value) => setEnabled(site, value: value),
+                ),
               ),
             ),
             FushiIconButtonControl(

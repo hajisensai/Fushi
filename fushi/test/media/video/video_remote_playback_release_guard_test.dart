@@ -28,6 +28,9 @@ void main() {
   final String quality = read(
     'lib/src/pages/implementations/video_fushi/quality.part.dart',
   );
+  final String driver = read(
+    'lib/src/pages/implementations/video_fushi/playback_driver.part.dart',
+  );
 
   /// [source] 里 [signature] 起到函数体结束（下一个两格缩进的 `}`）的代码，注释抹掉。
   String body(String source, String signature) {
@@ -65,15 +68,27 @@ void main() {
   // 换集经 [VideoEpisodeSlot.open]（旧一程收尾：同步释放 → 落库 → 报停止），同一集
   // 重载经 [VideoEpisodeSlot.reload]（同步释放 → 报停止 → 复核仍是当前）——两者都排在
   // 新一程取流之前。
-  for (final (String name, String signature, String contract)
-      in <(String, String, String)>[
-        ('换集', 'Future<void> _openRemoteEpisode(', '_episodeSlot.open('),
-        ('同一集重载', 'Future<bool> _reloadRemoteEpisode(', '_episodeSlot.reload('),
+  // 同一集重载的重新取流经来源 driver（[_RemoteStreamPlayerDriver.reloadStream] 进
+  // `_loadRemoteStream`，见下一条）。
+  for (final (String name, String signature, String contract, String reload)
+      in <(String, String, String, String)>[
+        (
+          '换集',
+          'Future<void> _openRemoteEpisode(',
+          '_episodeSlot.open(',
+          '_loadRemoteStream(',
+        ),
+        (
+          '同一集重载',
+          'Future<bool> _reloadRemoteEpisode(',
+          '_episodeSlot.reload(',
+          '_driver.reloadStream(',
+        ),
       ]) {
     test('$name：经会话契约收尾旧一程，排在重新取流之前', () {
       final String b = body(page, signature);
       final int closed = b.indexOf(contract);
-      final int load = b.indexOf('_loadRemoteStream(');
+      final int load = b.indexOf(reload);
       expect(closed, isNot(-1), reason: '$name 必须经 $contract');
       expect(load, isNot(-1));
       expect(closed, lessThan(load));
@@ -82,9 +97,19 @@ void main() {
     });
   }
 
+  test('远端流 driver 的同一集重载进唯一的取流入口', () {
+    final int remote = driver.indexOf('final class _RemoteStreamPlayerDriver');
+    expect(remote, isNot(-1));
+    final String b = body(
+      driver.substring(remote),
+      'Future<bool> reloadStream(',
+    );
+    expect(b, contains('_state._loadRemoteStream('));
+  });
+
   test('换集入口不自己拼收尾：旧一程的身份与位置交给 _remoteEpisodeExit', () {
-    final String b = body(episode, 'Future<void> _switchEpisode(');
-    expect(b, contains('_remoteEpisodeExit()'));
+    final String b = body(episode, 'Future<void> _switchRemoteEpisodeInPage(');
+    expect(b, contains('_remoteEpisodeExit(remote)'));
     expect(b, isNot(contains('_releaseRemotePlayback(')));
     expect(b, isNot(contains('_reportRemotePlaybackStopped(')));
   });

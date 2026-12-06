@@ -24,7 +24,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/video/video_apple_chrome.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isGlassDesign;
 import 'package:fushi/src/media/video/video_control_bar.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -66,10 +67,14 @@ void main() {
       tester.element(find.byType(MaterialApp).first),
     );
     final AppModel appModel = container.read(appProvider);
-    final VideoControlLayout originalLayout = appModel.videoControlLayout;
-    final String originalDesign = appModel.themeNotifier.designSystem;
+    final VideoControlLayout originalLayout =
+        appModel.prefsRepo.videoControlLayout;
+    final String originalDesign =
+        appModel.themeNotifier.designSystemPreference.designSystem;
     if (_kDesign.isNotEmpty) {
-      await appModel.themeNotifier.setDesignSystem(_kDesign);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        _kDesign,
+      );
       await tester.pump(const Duration(seconds: 1));
     }
     final VideoBookRepository repo = VideoBookRepository(appModel.database);
@@ -78,7 +83,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value(_kVideoBookUid),
         title: const Value('long seek itest'),
-        videoPath: Value(File(_kVideoFixture).absolute.path),
+        videoPath: Value(
+          rootRegistry.toStored(File(_kVideoFixture).absolute.path),
+        ),
       ),
     );
 
@@ -180,7 +187,9 @@ void main() {
 
     try {
       // ── ① 出厂布局：四颗步进都在右下「⋯」───────────────────────────────
-      await appModel.setVideoControlLayout(VideoControlLayout.currentChrome);
+      await appModel.prefsRepo.setVideoControlLayout(
+        VideoControlLayout.currentChrome,
+      );
       await openPage();
       await wake();
       final List<String> foldedLabels = <String>[
@@ -258,7 +267,7 @@ void main() {
       ]) {
         placed = placed.moveItem(item, VideoControlSlot.bottomCenter);
       }
-      await appModel.setVideoControlLayout(placed);
+      await appModel.prefsRepo.setVideoControlLayout(placed);
       await openPage();
       await wake();
       final List<String> tips = <String>[
@@ -272,7 +281,7 @@ void main() {
       expect(tips, containsAll(<String>[back3, fwd3, back30, fwd30]));
       // M3E 按钮下有「−3s」这类可见文字；Apple 外壳把秒数画进图标
       // （VideoAppleSeekGlyph），没有 Text，只认 tooltip。
-      final bool apple = videoAppleChrome(
+      final bool apple = isGlassDesign(
         tester.element(find.byType(VideoFushiPage)),
       );
       debugPrint('[long-seek] apple chrome=$apple');
@@ -314,8 +323,10 @@ void main() {
       await pumpFor(const Duration(seconds: 1));
     } finally {
       if (!_kKeepLayout) {
-        await appModel.setVideoControlLayout(originalLayout);
-        await appModel.themeNotifier.setDesignSystem(originalDesign);
+        await appModel.prefsRepo.setVideoControlLayout(originalLayout);
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          originalDesign,
+        );
       }
     }
   });

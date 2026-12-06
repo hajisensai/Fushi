@@ -980,3 +980,12 @@ class _AppleIconPressableState extends State<_AppleIconPressable> {
 
 /// 按压反馈松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
 const Duration _kPressReleaseFade = Duration(milliseconds: 180);
+
+/// 输入框旁的主操作钮（提交搜索、按字数跳转）的外形，两套设计系统：Apple 是强调色
+/// 实心圆；M3E 是 16 圆角方块（形状上与胶囊输入框拉开对比）。
+ShapeBorder fushiFieldActionShape(BuildContext context) =>
+    isGlassDesign(context)
+    ? const CircleBorder()
+    : const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(16)),
+      );

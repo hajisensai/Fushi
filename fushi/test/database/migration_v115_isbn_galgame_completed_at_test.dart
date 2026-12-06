@@ -25,22 +25,19 @@ void main() {
       GalgamesCompanion.insert(
         id: id,
         name: id,
-        exePath: '/g/$id.exe',
-        workdir: '/g',
+        exePath: rootRegistry.toStored('/g/$id.exe'),
+        workdir: rootRegistry.toStored('/g'),
         addedAt: 0,
         playStatus: Value<int>(status),
       ),
     );
     Future<void> session(String gameId, int endMs, int profileId) =>
         original.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: gameId,
-            startMs: endMs - 1000,
-            endMs: endMs,
-            durationSeconds: 1,
-            dateKey: '2026-09-01',
-            profileId: Value<int>(profileId),
-          ),
+          gameId: gameId,
+          startMs: endMs - 1000,
+          endMs: endMs,
+          durationSeconds: 1,
+          profileId: profileId,
         );
     await game('played', 2);
     await game('played_no_sessions', 2);
@@ -54,7 +51,7 @@ void main() {
         bookKey: 'b1',
         title: 'b1',
         epubPath: 'b1.epub',
-        extractDir: '/books/b1',
+        extractDir: rootRegistry.toStored('/books/b1'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 0,

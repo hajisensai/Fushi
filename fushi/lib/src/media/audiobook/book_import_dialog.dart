@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
@@ -46,7 +45,7 @@ import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi/src/media/manga/manga_import_dialog.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -817,11 +816,11 @@ class _BookImportDialogState extends State<BookImportDialog>
       return null;
     }
     try {
-      final String? language = await Isolate.run(
+      final String? language = await runIsolateWithRoots(
         () => EpubParser.readLanguageSync(path),
       );
       return asrLanguageHintFromBookLanguage(language);
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       developer.log(
         'read EPUB language for ASR hint failed: $path',
         name: 'fushi.import',
@@ -842,7 +841,7 @@ class _BookImportDialogState extends State<BookImportDialog>
     final String? title;
     try {
       title = await readEpubTitleInBackground(path);
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       developer.log(
         'read EPUB title for import dialog failed: $path',
         name: 'fushi.import',
@@ -1205,7 +1204,7 @@ class _BookImportDialogState extends State<BookImportDialog>
     // folder name may still be a legacy int id; the column is the truth).
     final EpubBookRow? row = await widget.db.getEpubBook(bookKey);
     if (row == null) return;
-    final String extractDir = row.extractDir;
+    final String extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
     final String ext = p.extension(source);
     final String dest = p.join(extractDir, 'cover$ext');
     if (!await _writeCoverOrSkip(source: source, destPath: dest)) return;
@@ -1627,10 +1626,10 @@ enum ImportTitleSource {
 
 /// 后台 isolate 里读 EPUB 的 OPF `dc:title`（[EpubParser.readTitleSync]）。
 ///
-/// 必须是顶层函数：写在 State 方法里的 `Isolate.run` 闭包会和同一方法里引用 `this`
+/// 必须是顶层函数：写在 State 方法里的 `runIsolateWithRoots` 闭包会和同一方法里引用 `this`
 /// 的闭包（如 `setState`）共享捕获上下文，把整个 State 带过 isolate 边界、发送失败。
 Future<String?> readEpubTitleInBackground(String path) =>
-    Isolate.run(() => EpubParser.readTitleSync(path));
+    runIsolateWithRoots(() => EpubParser.readTitleSync(path));
 
 /// 选/重选导入文件后，标题框应显示的书名及其来源（纯函数，TODO-1362 可测核心）。
 ///

@@ -26,6 +26,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -219,12 +220,13 @@ void main() {
     // 收尾有真实文件 IO（写盘 + 导入）也有 fake zone 的计时器/帧回调，两种都要
     // 驱动：runAsync 放真时间、pump 推帧，交替直到第二本起跑。
     client.release();
-    for (int i = 0; i < 200 && client.fetched.length < 2; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => !(client.fetched.length < 2),
+      what: '!(client.fetched.length < 2)',
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     expect(client.fetched, <String>[
       'Cloud One',
       'Cloud Three',

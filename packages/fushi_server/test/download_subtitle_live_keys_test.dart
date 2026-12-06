@@ -151,7 +151,9 @@ void main() {
         originalRelativePath: p.basename(video.path),
         currentRelativePath: p.basename(video.path),
         targetRelativePath: Value<String?>(p.basename(video.path)),
-        finalAbsolutePath: Value<String?>(video.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(video.path),
+        ),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(2),
@@ -180,6 +182,8 @@ void main() {
         subtitlePolicy: const Value<String>('bestEffort'),
         lifecycle: const Value<String>(VideoDownloadJobLifecycle.active),
         stage: const Value<String>(VideoDownloadJobStage.subtitle),
+        // 整理阶段落库的发布载荷（v184）：散装。
+        releasePayload: const Value<String?>('loose'),
         createdAt: now,
         updatedAt: now,
       ),

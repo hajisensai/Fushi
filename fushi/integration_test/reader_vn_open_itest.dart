@@ -7,12 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/i18n/strings.g.dart' show t;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
-import 'package:fushi/src/models/app_model.dart' show appProvider;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -21,6 +18,7 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'
     show
         openBookViaProductionPath,
@@ -194,7 +192,6 @@ Future<void> _openReadingSettingsPage(WidgetTester tester) async {
           builder: (BuildContext ctx, WidgetRef ref, _) {
             final SettingsContext sctx = SettingsContext(
               context: ctx,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

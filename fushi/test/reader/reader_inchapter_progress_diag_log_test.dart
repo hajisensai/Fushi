@@ -85,7 +85,7 @@ void main() {
       // 四个门控条件各自真值都要落进诊断。
       expect(body.contains(r'readerContentReady=$_readerContentReady'), isTrue);
       expect(body.contains(r'restoreInFlight=$_restoreInFlight'), isTrue);
-      expect(body.contains(r'lyricsMode=$_lyricsMode'), isTrue);
+      expect(body.contains(r'lyricsMode=${_lyrics.mode}'), isTrue);
       expect(body.contains('controllerAvailable='), isTrue);
       // 位置机对这次回传的判决（采 / 合并 / 节流 / settle 窗丢弃 / 忽略）。
       expect(body.contains(r'effects=$effects'), isTrue);

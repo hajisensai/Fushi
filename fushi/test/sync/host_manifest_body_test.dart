@@ -337,8 +337,8 @@ void main() {
     await loadLocalCollectionManifest(db);
     recorder.recording = false;
     final Set<String> declared = <String>{
-      for (final t in collectionManifestSourceTables(db)) t.actualTableName,
-      for (final t in collectionManifestProjectedTables(db)) t.actualTableName,
+      for (final t in collectionManifestSourceTables(db)) t.entityName,
+      for (final t in collectionManifestProjectedTables(db)) t.entityName,
     };
     expect(declared, isNot(contains('galgames')));
     expect(recorder.tables, isNot(contains('galgames')));

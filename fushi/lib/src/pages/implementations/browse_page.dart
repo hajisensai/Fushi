@@ -22,6 +22,9 @@ import 'package:fushi/src/media/manga/discovery/manga_discovery_page.dart';
 import 'package:fushi/src/media/torrent/torrent_network_issue_banner.dart';
 import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
+import 'package:fushi/src/pages/implementations/download_relocate_dialog.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart'
+    show RelocateOutcome, RelocateStatus;
 import 'package:fushi/src/pages/implementations/download_task_sources.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/remote_download_tasks_section.dart';
@@ -31,7 +34,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
-import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/discovery_ai_acquire_action.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
@@ -60,7 +62,6 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
     show fushiNotificationDrivesPageChrome;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -78,7 +79,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show VideoDownloadJobFileRow, VideoDownloadJobRow;
+    show VideoDownloadJobFileRow, VideoDownloadJobRow, rootRegistry;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_layout.dart'
     show appleSidebarHostsLibrarySections;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_title_menu.dart';
@@ -88,6 +89,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleMacScale, fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'browse/apple/apple_browse_layout.part.dart';
 
 /// 「浏览」页签（Mihon 的 Browse 形态）：来源 / 扩展 / 发现 / 下载。
@@ -263,7 +265,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     String? label;
     if (url.isNotEmpty) {
       final FushiClientUrl? paired = interconnectPeerRepresentativeOf(
-        await SyncRepository(appModel.database).getFushiClientUrls(),
+        await SyncRepository(appModel.database).getHostIdentityBook(),
         url,
       );
       if (paired != null) {
@@ -539,6 +541,54 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     controller.animateTo(target);
   }
 
+  /// 下载任务「改名 / 移动」（TODO-1961-c+d）：从任务绑定的后端现取保存位置与
+  /// 文件列表 → 用户在对话框里选 → 交给管线 [VideoDownloadPipelineService.relocateJob]
+  /// （引擎先动、成了再迁库）。三种结局分开提示：引擎失败什么都没变；库失败是
+  /// 磁盘已动、库还指着旧路径，用户必须知道。
+  Future<void> _relocateDownloadJob(VideoDownloadJobRow job) async {
+    final VideoDownloadPipelineService? pipeline = ref
+        .read(appProvider)
+        .downloadCenter
+        .videoDownloadPipelineService;
+    if (pipeline == null) return;
+    final VideoDownloadJobDetails details = await pipeline.loadJobDetails(
+      job.jobId,
+    );
+    if (!mounted) return;
+    final String savePath = details.snapshot.savePath.trim();
+    if (details.backend == null || savePath.isEmpty) {
+      _showDownloadSnack(t.download_task_relocate_unavailable);
+      return;
+    }
+    final VideoDownloadJobRelocation? choice = await showDownloadRelocateDialog(
+      context: context,
+      savePath: savePath,
+      files: details.files,
+    );
+    if (choice == null || !mounted) return;
+    final RelocateOutcome outcome = await pipeline.relocateJob(
+      job.jobId,
+      choice,
+    );
+    if (!mounted) return;
+    switch (outcome.status) {
+      case RelocateStatus.success:
+        _showDownloadSnack(
+          t.download_task_relocate_ok(rows: '${outcome.rowsMigrated}'),
+        );
+      case RelocateStatus.unchanged:
+        break;
+      case RelocateStatus.engineFailed:
+        _showDownloadSnack(
+          t.download_task_relocate_engine_failed(reason: outcome.error ?? ''),
+        );
+      case RelocateStatus.libraryFailed:
+        _showDownloadSnack(
+          t.download_task_relocate_library_failed(reason: outcome.error ?? ''),
+        );
+    }
+  }
+
   /// 「补对齐文件」：把已下完的孤立音频直接喂进统一导入对话框。
   ///
   /// 本仓有声书是字幕对齐驱动的，`download-only-audiobook` 任务落地的只有音频
@@ -550,6 +600,12 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   ///
   /// 素材库里配得到字幕/正文时一并预填：身份键取任务记的 [externalId]（发现页
   /// 下载时写的作品主键），没有就退到音频文件名里的键。
+  void _showDownloadSnack(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(FushiSnackBar(content: Text(message)));
+  }
+
   Future<void> _pairDownloadedAudiobook(VideoDownloadJobRow job) async {
     final AppModel appModel = ref.read(appProvider);
     final List<VideoDownloadJobFileRow> rows = await appModel.database
@@ -557,11 +613,19 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     final List<String> audioPaths = <String>[
       for (final VideoDownloadJobFileRow row in rows)
         if (row.selected &&
-            (row.finalAbsolutePath?.trim().isNotEmpty ?? false) &&
+            (rootRegistry
+                    .tryResolveNullable(row.finalAbsolutePath)
+                    ?.trim()
+                    .isNotEmpty ??
+                false) &&
             AudiobookStorage.audioExtensions.contains(
-              p.extension(row.finalAbsolutePath!).toLowerCase(),
+              p
+                  .extension(
+                    rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+                  )
+                  .toLowerCase(),
             ))
-          row.finalAbsolutePath!,
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
     ]..sort();
     final AudiobookMaterialMatch match = await _matchAudiobookMaterials(
       appModel,
@@ -919,15 +983,16 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
               : EdgeInsets.fromLTRB(page, page / 2, page, 4),
           leading: !showBackButton
               ? null
-              : isGlassDesign(context)
-              ? FushiRouteBackButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                )
-              : fushiFloatingLeading(
-                  FushiIconButton(
-                    icon: Icons.arrow_back,
-                    tooltip: t.back,
-                    onTap: () => Navigator.of(context).maybePop(),
+              : FushiSkinSwitch(
+                  apple: (BuildContext context) => FushiRouteBackButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  material: (BuildContext context) => FushiPageChromeCircle(
+                    child: FushiIconButton(
+                      icon: Icons.arrow_back,
+                      tooltip: t.back,
+                      onTap: () => Navigator.of(context).maybePop(),
+                    ),
                   ),
                 ),
           // 在线源的「来源 / 扩展」切换放在顶栏右上角的胶囊里（2026-10-30
@@ -990,7 +1055,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     // 顶部说明原因；无问题时横幅零高度。横幅作为任务列表的顶部一块随列表滚动
     // （列表自己在最上方为浮动头部占位，横幅不会被头部盖住）。
     final Widget banner = ValueListenableBuilder<TorrentNetworkIssue>(
-      valueListenable: ref.read(appProvider).torrentNetworkIssue,
+      valueListenable: ref.read(appProvider).downloadCenter.torrentNetworkIssue,
       builder: (BuildContext context, TorrentNetworkIssue issue, _) =>
           TorrentNetworkIssueBanner(
             issue: issue,
@@ -1003,13 +1068,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       wrap: (DownloadTaskSource source, DownloadTasksBuilder tasks) =>
           switch (source) {
             DownloadTaskSource.transcribe => AudiobookTranscribeTasksSection(
-              tasksBuilder: tasks,
-            ),
-            DownloadTaskSource.legacy => AnimeDownloadDialog(
-              embedded: true,
-              tasksOnly: true,
-              showTasks: false,
-              onOpenSettings: _openDownloadSettings,
               tasksBuilder: tasks,
             ),
             DownloadTaskSource.direct => DiscoveryDownloadTasksSection(
@@ -1046,10 +1104,14 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onAddTask: _openManualTaskDialog,
       executionDeviceLabel: _executionDeviceLabel,
       onOpenExecutionSettings: _openDownloadSettings,
-      snapshotSource: ref.read(appProvider).videoDownloadPipelineService,
+      snapshotSource: ref
+          .read(appProvider)
+          .downloadCenter
+          .videoDownloadPipelineService,
       onRetry: (VideoDownloadJobRow job) async {
         await ref
             .read(appProvider)
+            .downloadCenter
             .videoDownloadPipelineService
             ?.retryJob(job.jobId);
       },
@@ -1058,12 +1120,14 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onResume: (List<VideoDownloadJobRow> jobs) async =>
           await ref
               .read(appProvider)
+              .downloadCenter
               .videoDownloadPipelineService
               ?.resumeJobs(_jobIds(jobs)) ??
           const <String, Object>{},
       onCancel: (VideoDownloadJobRow job) async {
         await ref
             .read(appProvider)
+            .downloadCenter
             .videoDownloadPipelineService
             ?.cancelJob(job.jobId);
       },
@@ -1072,21 +1136,24 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onPauseSeeding: (List<VideoDownloadJobRow> jobs) async =>
           await ref
               .read(appProvider)
+              .downloadCenter
               .videoDownloadPipelineService
               ?.pauseSeedingJobs(_jobIds(jobs)) ??
           const <String, Object>{},
       onResumeSeeding: (List<VideoDownloadJobRow> jobs) async =>
           await ref
               .read(appProvider)
+              .downloadCenter
               .videoDownloadPipelineService
               ?.resumeSeedingJobs(_jobIds(jobs)) ??
           const <String, Object>{},
       onPairAudiobook: (VideoDownloadJobRow job) async {
         await _pairDownloadedAudiobook(job);
       },
+      onRelocate: _relocateDownloadJob,
       onOpenDetails: (VideoDownloadJobRow job) async {
         final appModel = ref.read(appProvider);
-        final pipeline = appModel.videoDownloadPipelineService;
+        final pipeline = appModel.downloadCenter.videoDownloadPipelineService;
         final details = pipeline != null
             ? await pipeline.loadJobDetails(job.jobId)
             : buildPersistedVideoDownloadJobDetails(
@@ -1108,23 +1175,29 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             liveDataAbsence: details.liveDataAbsence,
             initialSnapshot: details.snapshot,
             initialFiles: details.files,
-            networkIssue: appModel.torrentNetworkIssue,
+            networkIssue: appModel.downloadCenter.torrentNetworkIssue,
           ),
         );
       },
       onSetPriority: (VideoDownloadJobRow job, int priority) async {
-        final pipeline = ref.read(appProvider).videoDownloadPipelineService;
+        final pipeline = ref
+            .read(appProvider)
+            .downloadCenter
+            .videoDownloadPipelineService;
         await pipeline?.setJobPriority(job.jobId, priority);
       },
       locationLoader: (VideoDownloadJobRow job) async {
-        final pipeline = ref.read(appProvider).videoDownloadPipelineService;
+        final pipeline = ref
+            .read(appProvider)
+            .downloadCenter
+            .videoDownloadPipelineService;
         return pipeline == null
             ? null
             : await pipeline.resolveJobLocation(job.jobId);
       },
       onDelete: (job, {required bool deleteFiles}) async {
         final appModel = ref.read(appProvider);
-        final pipeline = appModel.videoDownloadPipelineService;
+        final pipeline = appModel.downloadCenter.videoDownloadPipelineService;
         if (pipeline != null) {
           await pipeline.deleteJob(job.jobId, deleteFiles: deleteFiles);
         } else {
@@ -1132,9 +1205,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             database: appModel.database,
             job: job,
             deleteFiles: deleteFiles,
-            pathMappings: appModel.downloadPathMappingsForProfile(
-              job.backendProfileId,
-            ),
+            pathMappings: appModel.downloadCenter
+                .downloadPathMappingsForProfile(job.backendProfileId),
           );
         }
       },
@@ -1148,79 +1220,83 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     // 页签（见 [_syncTabController]）。
     final TabController controller = _syncTabController(tabs);
     // Cupertino：Apple 外壳（大标题菜单 / 侧栏一级 + scope bar），M3E 原样在下面。
-    if (isGlassDesign(context)) return _buildApple(tabs, controller);
-    // 整页是 .torrent 的落点（桌面拖放）；移动端 FushiFileDropTarget 直接透传。
-    return FushiFileDropTarget(
-      debugLabel: 'downloads',
-      onDrop: _handleDownloadsDrop,
-      // 2026-10 体验优化：BUG-1003 的 inset 关闭原先对整页生效，来源 / 扩展 /
-      // 发现页签里的搜索框在手机上会被软键盘直接盖住、列表也滚不到底。只在
-      // 「下载」页签（贴底任务区）关 inset，其它页签恢复默认让键盘顶起 body。
-      child: AnimatedBuilder(
-        animation: controller,
-        builder: (BuildContext context, Widget? body) {
-          final bool onDownloads =
-              tabs[controller.index.clamp(0, tabs.length - 1)] ==
-              BrowseTab.downloads;
-          return Scaffold(
-            // BUG-1003：下载页签把输入框放在上半部、任务折叠区贴底、中段列表是
-            // 唯一的 Expanded。默认 resizeToAvoidBottomInset:true 时，手机软键盘
-            // 弹出会压掉 body 高度、顶掉贴底任务区。在该页签关掉 inset 让键盘
-            // 只覆盖下半部（打字时本就不看），顶部输入框保持可见、布局不反流。
-            resizeToAvoidBottomInset: !onDownloads,
-            body: body,
-          );
-        },
-        // 作为 home tab 时外层已有 SafeArea，这里的 SafeArea 兜的是独立 push
-        // 进来（设置入口）时的状态栏避让，双层无副作用。
-        child: SafeArea(
-          bottom: false,
-          // 头部（一级页签行）叠在正文上、随滚动收放（与库页同一套，见
-          // [FushiFloatingChromeOverlay]）；各页签的二级页签行在 [_BrowseSwipeSections]
-          // 里同样叠放，排在这一行下面、一起收。
-          child: FushiFloatingChromeScope(
-            controller: _chrome,
-            child: FushiFloatingChromeOverlay(
-              // 重设计外壳下一级页签行画成页头大字（`fushi_page_masthead.dart`）：
-              // 页名 + 徽标 + 一级切换大字；各页签的内容域二级行仍由
-              // [_BrowseSwipeSections] 叠在下面。两套设计系统（MD3 / Apple 玻璃）
-              // 都画，与库页外壳（[MediaLibraryShell]）同一份顶栏。
-              masthead: true,
-              chrome: _buildHeader(controller, tabs),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: _onScroll,
-                // 只在选中页签变化时重建（controller 的 notifyListeners 只在下标
-                // 变化时触发），用来给隐藏页签关焦点。
-                child: AnimatedBuilder(
-                  animation: controller,
-                  builder: (BuildContext context, Widget? _) => TabBarView(
-                    // 页签序列一变就整个换新：旧 TabBarView 的 PageController 停在
-                    // 旧下标上，换绑新控制器的那一帧会先把旧下标处（多半是新插进来
-                    // 的「来源」）建出来再跳走——白建一个页签还被保活。
-                    key: ValueKey<String>(
-                      tabs.map((BrowseTab tab) => tab.name).join(','),
-                    ),
-                    controller: controller,
-                    children: <Widget>[
-                      for (final BrowseTab tab in tabs)
-                        _BrowseTabKeepAlive(
-                          key: ValueKey<BrowseTab>(tab),
-                          active: tabs[controller.index] == tab,
-                          child: switch (tab) {
-                            BrowseTab.sources ||
-                            BrowseTab.extensions => _buildOnlineTab(),
-                            BrowseTab.discover => _buildResourceHub(),
-                            BrowseTab.downloads => _buildDownloadsTab(),
-                          },
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(tabs, controller),
+      material: (BuildContext context) {
+        // 整页是 .torrent 的落点（桌面拖放）；移动端 FushiFileDropTarget 直接透传。
+        return FushiFileDropTarget(
+          debugLabel: 'downloads',
+          onDrop: _handleDownloadsDrop,
+          // 2026-10 体验优化：BUG-1003 的 inset 关闭原先对整页生效，来源 / 扩展 /
+          // 发现页签里的搜索框在手机上会被软键盘直接盖住、列表也滚不到底。只在
+          // 「下载」页签（贴底任务区）关 inset，其它页签恢复默认让键盘顶起 body。
+          child: AnimatedBuilder(
+            animation: controller,
+            builder: (BuildContext context, Widget? body) {
+              final bool onDownloads =
+                  tabs[controller.index.clamp(0, tabs.length - 1)] ==
+                  BrowseTab.downloads;
+              return Scaffold(
+                // BUG-1003：下载页签把输入框放在上半部、任务折叠区贴底、中段列表是
+                // 唯一的 Expanded。默认 resizeToAvoidBottomInset:true 时，手机软键盘
+                // 弹出会压掉 body 高度、顶掉贴底任务区。在该页签关掉 inset 让键盘
+                // 只覆盖下半部（打字时本就不看），顶部输入框保持可见、布局不反流。
+                resizeToAvoidBottomInset: !onDownloads,
+                body: body,
+              );
+            },
+            // 作为 home tab 时外层已有 SafeArea，这里的 SafeArea 兜的是独立 push
+            // 进来（设置入口）时的状态栏避让，双层无副作用。
+            child: SafeArea(
+              bottom: false,
+              // 头部（一级页签行）叠在正文上、随滚动收放（与库页同一套，见
+              // [FushiFloatingChromeOverlay]）；各页签的二级页签行在 [_BrowseSwipeSections]
+              // 里同样叠放，排在这一行下面、一起收。
+              child: FushiFloatingChromeScope(
+                controller: _chrome,
+                child: FushiFloatingChromeOverlay(
+                  // 重设计外壳下一级页签行画成页头大字（`fushi_page_masthead.dart`）：
+                  // 页名 + 徽标 + 一级切换大字；各页签的内容域二级行仍由
+                  // [_BrowseSwipeSections] 叠在下面。两套设计系统（MD3 / Apple 玻璃）
+                  // 都画，与库页外壳（[MediaLibraryShell]）同一份顶栏。
+                  masthead: true,
+                  chrome: _buildHeader(controller, tabs),
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onScroll,
+                    // 只在选中页签变化时重建（controller 的 notifyListeners 只在下标
+                    // 变化时触发），用来给隐藏页签关焦点。
+                    child: AnimatedBuilder(
+                      animation: controller,
+                      builder: (BuildContext context, Widget? _) => TabBarView(
+                        // 页签序列一变就整个换新：旧 TabBarView 的 PageController 停在
+                        // 旧下标上，换绑新控制器的那一帧会先把旧下标处（多半是新插进来
+                        // 的「来源」）建出来再跳走——白建一个页签还被保活。
+                        key: ValueKey<String>(
+                          tabs.map((BrowseTab tab) => tab.name).join(','),
                         ),
-                    ],
+                        controller: controller,
+                        children: <Widget>[
+                          for (final BrowseTab tab in tabs)
+                            _BrowseTabKeepAlive(
+                              key: ValueKey<BrowseTab>(tab),
+                              active: tabs[controller.index] == tab,
+                              child: switch (tab) {
+                                BrowseTab.sources ||
+                                BrowseTab.extensions => _buildOnlineTab(),
+                                BrowseTab.discover => _buildResourceHub(),
+                                BrowseTab.downloads => _buildDownloadsTab(),
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

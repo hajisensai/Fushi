@@ -1,7 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        Argument,
+        Expression,
+        MethodInvocation,
+        NamedArgument,
+        SimpleStringLiteral;
+import 'package:drift/drift.dart' hide Expression;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
@@ -9,6 +16,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_js_event_source.dart';
@@ -290,15 +298,39 @@ void main() {
       const String kSettingsFile = 'lib/src/reader/reader_settings.dart';
       const String kSourceFile =
           'lib/src/media/sources/reader_fushi_source.dart';
-      final String settingsSrc = File(kSettingsFile).readAsStringSync();
-      final String sourceSrc = File(kSourceFile).readAsStringSync();
-
-      final RegExpMatch? settingsHit = RegExp(
-        r"_get<String>\(\s*'spread_mode'\s*,\s*'([a-z]+)'\s*\)",
-      ).firstMatch(settingsSrc);
-      final RegExpMatch? sourceHit = RegExp(
-        r"key:\s*'spread_mode'\s*,\s*defaultValue:\s*'([a-z]+)'",
-      ).firstMatch(sourceSrc);
+      // 按语法树取两处兜底默认（注释掉的诱饵调用不算）：
+      // `_get<String>('spread_mode', '<默认>')` 的第二个位置实参、
+      // `getPreference(key: 'spread_mode', defaultValue: ...)` 的 `defaultValue:`。
+      String? settingsHit;
+      for (final Expression call in callsNamed(
+        DartSource.file(kSettingsFile).unit,
+        '_get',
+      )) {
+        final List<Expression> args = <Expression>[
+          for (final Argument a
+              in (call as MethodInvocation).argumentList.arguments)
+            if (a is! NamedArgument) a.argumentExpression,
+        ];
+        if (args.length == 2 &&
+            args.first is SimpleStringLiteral &&
+            (args.first as SimpleStringLiteral).value == 'spread_mode') {
+          settingsHit = stringValue(args[1]);
+        }
+      }
+      String? sourceHit;
+      for (final Expression call in callsNamed(
+        DartSource.file(kSourceFile).unit,
+        'getPreference',
+      )) {
+        final Map<String, Expression> named = namedArgumentsOf(call);
+        final Expression? key = named['key'];
+        final Expression? fallback = named['defaultValue'];
+        if (key is SimpleStringLiteral &&
+            key.value == 'spread_mode' &&
+            fallback != null) {
+          sourceHit = stringValue(fallback);
+        }
+      }
 
       // `isNotNull` 在本文件里与 drift 的同名符号撞车（两边都被 import），
       // 故用显式 `!= null`，语义相同。
@@ -313,8 +345,8 @@ void main() {
         reason: '$kSourceFile 里找不到 spread_mode 的兜底默认，守卫已失效',
       );
 
-      final String settingsDefault = settingsHit!.group(1)!;
-      final String sourceDefault = sourceHit!.group(1)!;
+      final String settingsDefault = settingsHit!;
+      final String sourceDefault = sourceHit!;
       expect(
         sourceDefault,
         settingsDefault,

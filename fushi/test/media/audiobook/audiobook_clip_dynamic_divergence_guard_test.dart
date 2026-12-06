@@ -16,8 +16,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 ///
 /// M2（分类文本同源）：动态侧 [classifyAudiobookClipMultiCue] 的 selectedText 必须与静态
 /// 路径 [_exportAudiobookClip] 的真实原生选区同源。BUG-1243 后跨句导出不能再用
-/// `_miningSpanRange` 的句级优先语义：有选区时必须直接读 selection.offset/length，
-/// 无选区的普通点词导出才回退 `_miningSpanRange()`。
+/// `_selection.matchableSpan` 的句级优先语义：有选区时必须直接读 selection.offset/length，
+/// 无选区的普通点词导出才回退 `_selection.matchableSpan`。
 void main() {
   String libFile(String relative) =>
       File(relative).readAsStringSync().replaceAll('\r\n', '\n');

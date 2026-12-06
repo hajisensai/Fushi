@@ -84,7 +84,7 @@ Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
   final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
 
   CompanionSrsDue? srsDue;
-  if (ref.read(srsMiningToReviewProvider)) {
+  if (ref.read(miningDestinationProvider).reviewsInFushi) {
     final SrsDeckListData? decks = await readCompanionProviderFuture(
       ref,
       srsDeckListProvider.future,
@@ -159,8 +159,8 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
   void attach() {
     if (_attached) return;
     _attached = true;
-    _appModel.musicSession.addListener(notifyListeners);
-    _appModel.audiobookSession.addListener(notifyListeners);
+    _appModel.musicHost.musicSession.addListener(notifyListeners);
+    _appModel.audiobookHost.audiobookSession.addListener(notifyListeners);
     _video.addListener(notifyListeners);
   }
 
@@ -179,11 +179,11 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
   @override
   CompanionNowPlaying? get current {
     if (!_attached) return null;
-    final MusicPlayerEngine engine = _appModel.musicSession.engine;
+    final MusicPlayerEngine engine = _appModel.musicHost.musicSession.engine;
     final MusicPlayItem? track = engine.current;
     final AudiobookPlayerController? book =
-        _appModel.audiobookSession.controller;
-    final SessionBookInfo? info = _appModel.audiobookSession.book;
+        _appModel.audiobookHost.audiobookSession.controller;
+    final SessionBookInfo? info = _appModel.audiobookHost.audiobookSession.book;
     return pickCompanionNowPlaying(<CompanionNowPlaying?>[
       _videoNowPlaying(),
       if (track != null)
@@ -208,9 +208,10 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
     final CompanionNowPlaying? now = current;
     switch (now?.kind) {
       case CompanionNowPlayingKind.music:
-        await _appModel.musicSession.engine.togglePlayPause();
+        await _appModel.musicHost.musicSession.engine.togglePlayPause();
       case CompanionNowPlayingKind.audiobook:
-        await _appModel.audiobookSession.controller?.togglePlayPause();
+        await _appModel.audiobookHost.audiobookSession.controller
+            ?.togglePlayPause();
       case CompanionNowPlayingKind.video:
         await _video.current?.toggle();
       case null:
@@ -221,8 +222,8 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
   @override
   void dispose() {
     if (_attached) {
-      _appModel.musicSession.removeListener(notifyListeners);
-      _appModel.audiobookSession.removeListener(notifyListeners);
+      _appModel.musicHost.musicSession.removeListener(notifyListeners);
+      _appModel.audiobookHost.audiobookSession.removeListener(notifyListeners);
       _video.removeListener(notifyListeners);
     }
     super.dispose();
@@ -262,7 +263,7 @@ companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
         if (op == null) {
           throw const CtlFailure.conflict('the main screen is not ready');
         }
-        return settingsIndexContext(appModel, op.ref);
+        return settingsIndexContext(op.ref);
       },
       currentContext: () => companionContexts.current,
     ),

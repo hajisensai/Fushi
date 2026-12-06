@@ -25,7 +25,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: uid,
-        videoPath: pathOf(uid),
+        videoPath: rootRegistry.toStored(pathOf(uid)),
       ),
     );
     return (await db.getVideoBookByBookUid(uid))!;
@@ -78,7 +78,9 @@ void main() {
           backendFileIndex: Value<int?>(i),
           originalRelativePath: '${files[i]}.mkv',
           currentRelativePath: '${files[i]}.mkv',
-          finalAbsolutePath: Value<String?>(pathOf(files[i])),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(pathOf(files[i])),
+          ),
           sizeBytes: Value<int?>(sizes[files[i]]),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
@@ -239,7 +241,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: '$file.mkv',
           currentRelativePath: '$file.mkv',
-          finalAbsolutePath: Value<String?>(pathOf(file)),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(pathOf(file)),
+          ),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
           createdAt: now,

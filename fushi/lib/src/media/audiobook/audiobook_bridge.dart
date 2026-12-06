@@ -1,13 +1,13 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_color.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 import 'package:fushi_engine/epub/epub_book.dart';
-import 'package:material_ui/material_ui.dart';
 
 /// WebView ↔ Flutter 双向通道，用于有声书句子高亮和点击跳转。
 ///
@@ -317,6 +317,11 @@ window.__fushiHighlightSentenceAudioCueById = function(key, reveal, pauseEnabled
 };
 ''';
 
+  /// [_annotateFn] 原文：test/js 的 jsdom 测试经 `test/js/fixtures/reader_engine_dart.json`
+  /// 在装好引擎的章节文档里执行它（不在 JS 侧另抄一份）。
+  @visibleForTesting
+  static String get annotateScript => _annotateFn;
+
   /// 自动句子标注函数：按日文句末标点分割文本节点，包裹 data-fushi-sid span。
   static const String _annotateFn = '''
 window.__fushiAnnotate = function(chapterHref) {
@@ -326,19 +331,11 @@ window.__fushiAnnotate = function(chapterHref) {
   var sidCounter = 0;
   var sentenceEnd = /[。！？」』）]/;
 
-  function isInsideRuby(node) {
-    var p = node.parentNode;
-    while (p) {
-      if (p.nodeName === 'RUBY' || p.nodeName === 'RT' || p.nodeName === 'RP') {
-        return true;
-      }
-      p = p.parentNode;
-    }
-    return false;
-  }
-
+  // 只包正文（fushiSelection.bodyTextWalker：ruby 注释与 style / script / title 等从不渲染的
+  // 元素不进）。包了 <style> 的文字，样式表只认它直接的 Text 子节点，整张表就失效了。
+  // ruby 里的基字照旧不包（ruby 语义经 fushiSelection.rubyForNode，不自己比 nodeName）。
   function wrapText(textNode) {
-    if (isInsideRuby(textNode)) return;
+    if (window.fushiSelection.rubyForNode(textNode)) return;
     var text = textNode.nodeValue;
     if (!text || text.trim().length === 0) return;
 
@@ -358,12 +355,7 @@ window.__fushiAnnotate = function(chapterHref) {
     textNode.parentNode.replaceChild(frag, textNode);
   }
 
-  var walker = document.createTreeWalker(
-    document.body,
-    NodeFilter.SHOW_TEXT,
-    null,
-    false
-  );
+  var walker = window.fushiSelection.bodyTextWalker(document.body);
   var nodes = [];
   while (walker.nextNode()) nodes.push(walker.currentNode);
   nodes.forEach(wrapText);
@@ -730,13 +722,16 @@ void 0;
     final int chapterCount = book.chapters.length;
     final List<_SearchTextJob> jobs = cache.staleJobs(book.chapters);
     if (jobs.isNotEmpty) {
-      final List<String> built = await compute(_buildSearchTexts, jobs);
+      final List<String> built = await computeWithRoots(
+        _buildSearchTexts,
+        jobs,
+      );
       // 按发任务时的版本快照入账：isolate 读盘期间章节被换掉
       // （discardCachedHtml）的，记的仍是旧版本号，下次搜索照样重算。
       cache.store(chapterCount, jobs, built);
     }
     final List<String> texts = cache.texts;
-    return compute(
+    return computeWithRoots(
       _searchIsolate,
       _SearchParams(chapterTexts: texts, query: query),
     );

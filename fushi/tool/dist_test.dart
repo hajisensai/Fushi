@@ -19,7 +19,7 @@ import 'test_flow/heavy_offload.dart'
         DistTestArgsRejected,
         heavyOffloadConfig,
         parseDistTestArgs;
-import 'test_flow/suite_load_stall.dart' show killProcessTree;
+import 'test_flow/step_processes.dart';
 import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 
 /// Runs the unit tests spread over several machines -- a thin command line
@@ -152,9 +152,10 @@ Future<void> main(List<String> args) async {
 
   // Everything this run starts here (a local batch's flutter_tester, a
   // build) ends with this process, however it ends: the Job's kill-on-close
-  // (Windows). Remote batches end when the scheduler sees the connection
-  // close.
-  joinHeavyJob(null, log: stderr.writeln);
+  // (Windows); the build's own process group, ended on the way out
+  // (POSIX, test_flow/step_processes.dart). Remote batches end when the
+  // scheduler sees the connection close.
+  joinHeavyJob(log: stderr.writeln);
   final HeavyCallerWatch caller = HeavyCallerWatch.forThisProcess();
   final SchedEntry entry;
   try {
@@ -163,11 +164,10 @@ Future<void> main(List<String> args) async {
     stderr.writeln('dist_test: $e');
     exit(kSchedUnavailableExit);
   }
-  Process? here;
   void leave(int code, String why) {
     stderr.writeln(why);
-    final Process? p = here;
-    if (p != null) killProcessTree(p.pid);
+    // The build / analyze started here, with all it started.
+    endEveryStepProcessNow();
     exit(code);
   }
 
@@ -225,26 +225,25 @@ Future<void> main(List<String> args) async {
           maxRun: maxRun,
           outputDir: o.outputDir,
         ),
-        runHere: (SchedRunLocal grant, SchedLocalTask task) async {
-          try {
-            final Process p = here = await Process.start(
-              argv.first,
-              argv.skip(1).toList(),
-              workingDirectory: cwd,
-              environment: grant.childEnvironment,
-              runInShell: Platform.isWindows,
-              mode: ProcessStartMode.inheritStdio,
-            );
-            // A stop that came while it was being started kills it now.
-            task.running(() async => killProcessTree(p.pid));
-            return await p.exitCode;
-          } on ProcessException catch (e) {
-            stderr.writeln('dist_test: cannot start ${argv.first}: $e');
-            return kHeavyCannotStartExit;
-          } finally {
-            here = null;
-          }
-        },
+        runHere: (SchedRunLocal grant, SchedLocalTask task) =>
+            inStepProcesses((StepProcesses steps) async {
+              try {
+                final Process p = await steps.start(
+                  argv.first,
+                  argv.skip(1).toList(),
+                  workingDirectory: cwd,
+                  environment: grant.childEnvironment,
+                  shellOnWindows: true,
+                  mode: ProcessStartMode.inheritStdio,
+                );
+                // A stop that came while it was being started ends it now.
+                task.running(() => steps.end(p));
+                return await p.exitCode;
+              } on ProcessException catch (e) {
+                stderr.writeln('dist_test: cannot start ${argv.first}: $e');
+                return kHeavyCannotStartExit;
+              }
+            }),
       ),
     );
   }

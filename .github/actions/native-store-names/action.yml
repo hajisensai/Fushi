@@ -47,6 +47,7 @@ runs:
       id: names
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         PLATFORM: ${{ inputs.platform }}
       # Workspace-relative on purpose (the default working directory): $GITHUB_ACTION_PATH
       # is a Windows path on windows runners, and this is a local action anyway.

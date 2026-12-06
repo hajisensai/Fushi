@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -19,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/shortcut_scope.dart';
@@ -36,6 +38,8 @@ import '../helpers/shortcut_scope.dart';
 /// * 控件只在「全部视频」露出，且别的分区不被它隐形过滤（三个分区共用同一个
 ///   State 实例，档位泄漏会在没有控件可复位的页面上吃掉条目）。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -126,7 +130,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title),
-      videoPath: Value<String>('/abs/$uid.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$uid.mp4')),
       importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
     ),
   );
@@ -259,7 +263,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('audio/track'),
         title: const Value<String>('悲愴'),
-        videoPath: const Value<String>('/abs/CDs/Album/24. 悲愴.flac'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/CDs/Album/24. 悲愴.flac'),
+        ),
         importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
       ),
     );
@@ -267,8 +273,8 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/ncop'),
         title: const Value<String>('NCOP'),
-        videoPath: const Value<String>(
-          '/abs/Show/[VCB-Studio] Show [NCOP].mkv',
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/Show/[VCB-Studio] Show [NCOP].mkv'),
         ),
         importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
       ),

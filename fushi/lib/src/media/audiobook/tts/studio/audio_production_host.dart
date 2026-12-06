@@ -10,7 +10,7 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
 abstract interface class AudioProductionHost {
@@ -24,6 +24,6 @@ abstract interface class AudioProductionHost {
   @throwsUntilLoaded
   PreferencesRepository get prefsRepo;
 
-  /// 全局有声书会话：重新生成 / 换掉一本书的音轨前要先停掉它。
-  AudiobookSession get audiobookSession;
+  /// 有声书会话域：重新生成 / 换掉一本书的音轨前要先停掉全局有声书会话。
+  AudiobookSessionHost get audiobookHost;
 }

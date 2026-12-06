@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
@@ -22,11 +21,12 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:meta/meta.dart';
 
-import 'package:fushi_cli/subtitle_track_ref.dart';
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 
-/// 字幕轨身份 [SubtitleTrackRef] 与唯一编解码 [SubtitleTrackRefCodec] 定义在 wire 契约包
-/// （CLI 也要解码同一套冻结编码）；引擎侧经本库再导出，并补上 [SubtitleTrackFileFormat]。
-export 'package:fushi_cli/subtitle_track_ref.dart';
+/// 字幕轨身份 [SubtitleTrackRef] 与唯一编解码 [SubtitleTrackRefCodec] 定义在最底层的
+/// `fushi_subtitle_ref` 包（库层、CLI 共用同一套冻结编码）；引擎侧经本库再导出，并补上
+/// [SubtitleTrackFileFormat]。
+export 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 
 /// 视频字幕源统一模型与枚举/加载逻辑。
 ///
@@ -401,7 +401,7 @@ Future<List<AudioCue>> parseSubtitleContentAsync(
     includeDrawings: includeDrawings,
   );
   if (SrtParser.shouldParseInIsolate(content)) {
-    return Isolate.run(parse, debugName: 'parseSubtitleContent');
+    return runIsolateWithRoots(parse, debugName: 'parseSubtitleContent');
   }
   return parse();
 }
@@ -1384,7 +1384,7 @@ Future<SubtitleCueLoadResult> _readAndParse(
       bookUid: bookUid,
       includeDrawings: true,
     );
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     fushiDebugPrint('[subtitle] parse failed: ${file.path}: $e\n$stack');
     return const SubtitleCueLoadResult.failed(
       SubtitleCueLoadFailure.parseFailed,

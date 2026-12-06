@@ -7,6 +7,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 
 import 'support/gated_just_audio_platform.dart';
+import '../../helpers/best_known_position.dart';
 
 /// BUG-061 / 3798 / 5630：有声书的 seek 落地只认平台回报（just_audio 的 seek
 /// Future 恰在落地时完成），不再从位置去猜「到没到」。
@@ -42,7 +43,7 @@ void main() {
 
     // 落地前：旧位置（cue0 末尾 / 0 / 比目标还高的 cue3）都只是 seek 之前的值。
     for (final int stale in <int>[800, 0, 3100]) {
-      c.positionTickForTesting(stale);
+      c.debugUpdateCueForPosition(stale);
       expect(
         c.currentCue?.startMs,
         0,
@@ -57,7 +58,7 @@ void main() {
     expect(c.currentCue?.startMs, 2000);
 
     // 落地后的 tick 是真实位置：照常跟随。
-    c.positionTickForTesting(3100);
+    c.debugUpdateCueForPosition(3100);
     expect(c.currentCue?.startMs, 3000);
   });
 
@@ -79,7 +80,7 @@ void main() {
       SeekKind.cue,
       reason: 'the superseded seek landing must not settle the newer one',
     );
-    c.positionTickForTesting(1100);
+    c.debugUpdateCueForPosition(1100);
     expect(c.currentCue?.startMs, isNot(1000));
 
     player.landNextSeek();
@@ -108,13 +109,13 @@ void main() {
     final Future<void> seek = c.seekMs(2500);
     await Future<void>.delayed(Duration.zero);
     expect(c.pendingSeekKindForTesting, SeekKind.plain);
-    expect(c.position.inMilliseconds, 2500);
-    expect(c.globalPosition.inMilliseconds, 2500);
+    expect(bestKnownMs(c.currentFilePosition)!, 2500);
+    expect(bestKnownMs(c.globalPosition)!, 2500);
 
     player.landNextSeek();
     await seek;
     expect(c.pendingSeekKindForTesting, isNull);
-    c.positionTickForTesting(2500);
+    c.debugUpdateCueForPosition(2500);
     expect(c.currentCue?.startMs, 2000);
   });
 

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // BUG-077: the popup mine button (`assets/popup/popup.js`) disables itself and
 // `await`s the `mineEntry` JS handler, which forwards to these repositories. If
@@ -38,7 +39,7 @@ void main() {
   // StateError——真正的判据被一个环境错误顶掉了。这里把权限前置答成「已授权」，让
   // loadSettings 重新成为第一个抛出点，用例回到它本来的判据上。
   TestWidgetsFlutterBinding.ensureInitialized();
-  const MethodChannel ankiChannel = MethodChannel('app.fushi.reader/anki');
+  const MethodChannel ankiChannel = FushiChannels.anki;
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(ankiChannel, (MethodCall call) async {

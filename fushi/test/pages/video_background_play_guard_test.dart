@@ -5,6 +5,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/pref_defaults.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// vendored media_kit_video 的三份 `VideoOutput.swift`（iOS 实际编译的是
@@ -143,7 +144,7 @@ void main() {
       // 只有「正在播」才谈得上后台继续放；用户自己暂停后切走的仍是暂停。
       expect(keep, greaterThan(takeover), reason: '先判是否接管，再判后台放声音');
       expect(suspend, greaterThan(keep));
-      expect(body.contains('appModel.videoBackgroundPlay'), isTrue);
+      expect(body.contains('appModel.prefsRepo.videoBackgroundPlay'), isTrue);
       // 挂起分支必须在按住播放之前 return，否则回前台会被当成「我们停的」再 play。
       expect(mark, greaterThan(suspend));
       final String keepBranch = body.substring(suspend, mark);
@@ -264,14 +265,7 @@ void main() {
       expect(item.contains('visible: (_) => isMobilePlatform'), isTrue);
       expect(item.contains('defaultValue: false'), isTrue);
       expect(item.contains('setVideoBackgroundPlay('), isTrue);
-
-      final String prefs = File(
-        'lib/src/models/preferences_repository.dart',
-      ).readAsStringSync();
-      expect(
-        prefs.contains("getPref('video_background_play', defaultValue: false)"),
-        isTrue,
-      );
+      expect(emptyPrefsView().videoBackgroundPlay, isFalse);
     });
   });
 

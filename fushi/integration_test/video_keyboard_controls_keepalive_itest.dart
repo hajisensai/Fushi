@@ -37,13 +37,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
 /// 本机测试视频（与 video_shader_focus_test 同一份 fixture）。
@@ -88,7 +87,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: const Value(_kVideoBookUid),
             title: const Value('keepalive itest'),
-            videoPath: Value(fixture.absolute.path),
+            videoPath: Value(rootRegistry.toStored(fixture.absolute.path)),
           ),
         );
 

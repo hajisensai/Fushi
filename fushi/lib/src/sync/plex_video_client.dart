@@ -21,17 +21,18 @@
 //   停止时位置过 90% 显式 `/:/scrobble`；续播读条目 `viewOffset`。
 // - 不参与「混排进视频库」（`jellyfin_show_in_library` 那条旧路径只认 Jellyfin）。
 
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeShortLabel;
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
-
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
@@ -385,9 +386,10 @@ class PlexVideoClient
     if (number == null || number <= 0) return null;
     final int? seasonNumber = item.parentIndex;
     final String name = (item.grandparentTitle ?? show?.title ?? '').trim();
-    final String where = seasonNumber == null
-        ? 'E$number'
-        : 'S${seasonNumber}E$number';
+    final String where = videoEpisodeShortLabel(
+      season: seasonNumber,
+      episode: number,
+    );
     final int? seasonCount = season?.leafCount;
     return RemoteAnimeEpisode(
       mediaKey: mediaKey,

@@ -130,7 +130,9 @@ class _CompanionPanelAppState extends ConsumerState<CompanionPanelApp> {
       do {
         _reloadAgain = false;
         try {
-          final bool changed = await appModel.refreshForWarmDictionaryPopup();
+          final bool changed = await ref
+              .read(popupDictionaryEntryProvider)
+              .refreshForWarmDictionaryPopup();
           if (!changed || !mounted) continue;
           final String tag = appModel.appLocale.toLanguageTag();
           if (tag != LocaleSettings.currentLocale.languageTag) {
@@ -176,9 +178,9 @@ class _CompanionPanelAppState extends ConsumerState<CompanionPanelApp> {
     }
     return _app(
       locale: appModel.appLocale,
-      theme: appModel.theme,
-      darkTheme: appModel.darkTheme,
-      themeMode: appModel.themeMode,
+      theme: appModel.themeNotifier.theme,
+      darkTheme: appModel.themeNotifier.darkTheme,
+      themeMode: appModel.themeNotifier.themeMode,
       supportedLocales: appModel.locales.values,
     );
   }

@@ -7,12 +7,11 @@ import 'package:fushi_core/fushi_core.dart'
         EpubBookRow,
         MangaDownloadJobRow,
         MangaDownloadJobStatus,
-        MangaExtensionRow,
-        MangaExtensionStoreRow,
         MangaOnlineSourceRow;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/utils/net/extension_store_url.dart';
 import 'package:fushi_engine/media/external_provider.dart'
     show ExternalProviderFailure;
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
@@ -30,14 +29,13 @@ import 'package:fushi/src/media/manga/download/manga_download_service.dart'
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
@@ -377,8 +375,8 @@ class _OnlineCtl {
   /// 扩展页对同一失败也只是在页头显示错误，不挡已装源。
   Future<MihonManager> _mihon(OnlineSourceKind kind) async {
     final MihonManager manager = kind == OnlineSourceKind.anime
-        ? appModel.animeMihonManager
-        : appModel.mihonManager;
+        ? appModel.onlineSourcesHost.animeMihonManager
+        : appModel.onlineSourcesHost.mihonManager;
     try {
       await manager.initialise();
     } on Object {
@@ -387,11 +385,9 @@ class _OnlineCtl {
     return manager;
   }
 
-  Future<LnReaderManager> _lnReader() async {
-    final LnReaderManager manager = appModel.lnReaderManager;
-    await manager.initialise();
-    return manager;
-  }
+  /// 取 LNReader 的就绪视图（见 [lnReaderReadyForCtl]）。
+  Future<LnReaderReady> _lnReader() =>
+      lnReaderReadyForCtl(appModel.onlineSourcesHost.lnReaderManager);
 
   bool _confirmed(CtlCall call) => call.optBool('confirm') == true;
 
@@ -403,28 +399,34 @@ class _OnlineCtl {
 
   // ── 扩展仓库 ────────────────────────────────────────────────────────────
 
+  /// [kind] 的扩展宿主（宿主契约，Mihon / LNReader 同一套仓库 / 更新 / 卸载）。
+  Future<OnlineSourceHost<Object?, Object?>> _host(
+    OnlineSourceKind kind,
+  ) async => switch (kind) {
+    OnlineSourceKind.novel => (await _lnReader()).manager,
+    OnlineSourceKind.manga || OnlineSourceKind.anime => await _mihon(kind),
+  };
+
+  /// 宿主的稳定错误（Mihon 运行时错误码、仓库地址不可用）转成 422 / 400。
+  Future<T> _hostErrors<T>(Future<T> Function() action) async {
+    try {
+      return await _mihonErrors(action);
+    } on ExtensionStoreUrlException catch (error) {
+      throw CtlFailure.badRequest('$error');
+    } on ExtensionBusyException catch (error) {
+      throw CtlFailure.conflict('${error.id} 正在安装或卸载');
+    }
+  }
+
   Future<Object?> listRepos(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      return <String, Object?>{
-        'kind': kind.name,
-        'repos': <Map<String, Object?>>[
-          for (final LnReaderStore store in manager.stores)
-            <String, Object?>{
-              'url': store.indexUrl,
-              'name': store.name,
-              'lastError': store.lastError,
-            },
-        ],
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    // 只经宿主契约（宿主错误、同步时间都是契约视图的字段，不认具体宿主类型）。
     return <String, Object?>{
       'kind': kind.name,
-      'error': manager.error,
+      'error': host.error,
       'repos': <Map<String, Object?>>[
-        for (final MangaExtensionStoreRow store in manager.stores)
+        for (final ExtensionStoreEntry store in host.extensionStores)
           <String, Object?>{
             'url': store.indexUrl,
             'name': store.name,
@@ -439,22 +441,18 @@ class _OnlineCtl {
   Future<Object?> addRepo(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     final String url = call.requireString('url');
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      if (LnReaderManager.normaliseStoreUrl(url) == null) {
-        throw CtlFailure.badRequest('仓库地址必须是 http(s)：$url');
-      }
-      await manager.addStore(url);
-      return <String, Object?>{'kind': kind.name, 'url': url};
+    // 地址判据与扩展页同一处（[checkExtensionStoreUrl]，Mihon / LNReader 共用）。
+    // 明文仓库：扩展页要用户在确认框里显式同意，这里对应 `allowInsecure: true`；
+    // 没给就拒，不替用户放行。
+    if (checkExtensionStoreUrl(url, allowInsecure: true).uri == null) {
+      throw CtlFailure.badRequest('仓库地址必须是 http(s)：$url');
     }
-    // 明文仓库：扩展页要用户在确认框里显式同意（_confirmInsecureUrl），这里对应
-    // `allowInsecure: true`；没给就拒，不替用户放行。
-    final bool insecure = Uri.tryParse(url)?.scheme == 'http';
+    final bool insecure = isInsecureExtensionStoreUrl(url);
     if (insecure && call.optBool('allowInsecure') != true) {
       throw CtlFailure.rejected('仓库是明文 http：确认信任后加 --insecure 重试（$url）');
     }
-    final MihonManager manager = await _mihon(kind);
-    await _mihonErrors(() => manager.addStore(url, allowInsecure: insecure));
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    await _hostErrors(() => host.addStore(url, allowInsecure: insecure));
     return <String, Object?>{'kind': kind.name, 'url': url};
   }
 
@@ -462,45 +460,26 @@ class _OnlineCtl {
     final OnlineSourceKind kind = _kind(call);
     final String url = call.requireString('url');
     _requireConfirm(call, '删除仓库');
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderStore? store = manager.stores
-          .where((LnReaderStore s) => s.indexUrl == url)
-          .firstOrNull;
-      if (store == null) throw CtlFailure.notFound('没有这个仓库：$url');
-      await manager.removeStore(store);
-      return null;
-    }
-    final MihonManager manager = await _mihon(kind);
-    if (!manager.stores.any((MangaExtensionStoreRow s) => s.indexUrl == url)) {
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    if (!host.extensionStores.any(
+      (ExtensionStoreEntry s) => s.indexUrl == url,
+    )) {
       throw CtlFailure.notFound('没有这个仓库：$url');
     }
-    await _mihonErrors(() => manager.removeStore(url));
+    await _hostErrors(() => host.removeStore(url));
     return null;
   }
 
   Future<Object?> syncRepos(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      await manager.refreshStores();
-      return <String, Object?>{
-        'kind': kind.name,
-        'available': manager.available.length,
-        'errors': <String, String>{
-          for (final LnReaderStore s in manager.stores)
-            if (s.lastError != null) s.indexUrl: s.lastError!,
-        },
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
-    await _mihonErrors(manager.refreshStores);
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    await _hostErrors(host.refreshStores);
     return <String, Object?>{
       'kind': kind.name,
-      'available': manager.available.length,
+      'available': host.extensionCatalog.length,
       'errors': <String, String>{
-        for (final MangaExtensionStoreRow s in manager.stores)
-          if (s.lastError != null) s.indexUrl: s.lastError!,
+        for (final ExtensionStoreEntry s in host.extensionStores)
+          if (s.lastError case final String error) s.indexUrl: error,
       },
     };
   }
@@ -512,92 +491,59 @@ class _OnlineCtl {
     final bool withAvailable = call.optBool('available') ?? false;
     final String? query = call.optString('query')?.toLowerCase();
     final String? lang = call.optString('lang')?.toLowerCase();
-    bool matches(String name, String id, String language) =>
+    bool matches(String name, String id, String languageKey) =>
         (query == null ||
             name.toLowerCase().contains(query) ||
             id.toLowerCase().contains(query)) &&
-        (lang == null || language.toLowerCase().split(',').contains(lang));
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final Set<String> updatable = <String>{
-        for (final LnReaderRepoPlugin p in manager.available)
-          if (manager.hasUpdate(p)) p.id,
-      };
-      return <String, Object?>{
-        'kind': kind.name,
-        'installed': <Map<String, Object?>>[
-          for (final LnReaderInstalledPlugin p in manager.installed)
-            if (matches(p.name, p.id, p.lang))
-              <String, Object?>{
-                'id': p.id,
-                'name': p.name,
-                'version': p.version,
-                'lang': p.lang,
-                'site': p.site,
-                'enabled': p.enabled,
-                'hasUpdate': updatable.contains(p.id),
-              },
-        ],
-        if (withAvailable)
-          'available': <Map<String, Object?>>[
-            for (final LnReaderRepoPlugin p in manager.available)
-              if (matches(p.name, p.id, p.lang))
-                <String, Object?>{
-                  'id': p.id,
-                  'name': p.name,
-                  'version': p.version,
-                  'lang': p.lang,
-                  'site': p.site,
-                  'repo': p.storeUrl,
-                  'installed': manager.installedById(p.id) != null,
-                  'downloads': p.downloadCount,
-                },
-          ],
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
-    final Map<String, MihonExtensionUpdate> updates =
-        <String, MihonExtensionUpdate>{
-          for (final MihonExtensionUpdate u in mihonExtensionUpdates(
-            available: manager.available,
-            installed: manager.installed,
-          ))
-            u.packageName: u,
+        (lang == null || languageKey.split(',').contains(lang));
+    // 只经宿主契约：installed / available / hasUpdate 一律由 installedExtensions、
+    // extensionCatalog、extensionUpdates 派生——「有更新」与扩展页角标、一键更新、
+    // 更新提醒同一判据，契约改了这里跟着变。宿主专属的字段（Mihon 的 lib 版本、
+    // 宿主错误）也是契约视图的可空字段，不认具体宿主 / 条目类型；wire 只增不改。
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final Map<String, ExtensionCatalogEntry<Object?>> updates =
+        <String, ExtensionCatalogEntry<Object?>>{
+          for (final ExtensionCatalogEntry<Object?> u in host.extensionUpdates)
+            u.id: u,
         };
-    final Set<String> installedPackages = <String>{
-      for (final MangaExtensionRow row in manager.installed) row.packageName,
+    final Set<String> installedIds = <String>{
+      for (final InstalledExtensionEntry<Object?> e in host.installedExtensions)
+        e.id,
     };
     return <String, Object?>{
       'kind': kind.name,
-      'error': manager.error,
+      'error': host.error,
       'installed': <Map<String, Object?>>[
-        for (final MangaExtensionRow row in manager.installed)
-          if (matches(row.name, row.packageName, row.language))
+        for (final InstalledExtensionEntry<Object?> e
+            in host.installedExtensions)
+          if (matches(e.name, e.id, e.languageKey))
             <String, Object?>{
-              'id': row.packageName,
-              'name': row.name,
-              'version': row.versionName,
-              'lang': row.language,
-              'lib': row.libVersion,
-              'enabled': row.enabled,
-              'hasUpdate': updates.containsKey(row.packageName),
-              if (updates[row.packageName] case final MihonExtensionUpdate u)
-                'updateVersion': u.available.versionName,
+              'id': e.id,
+              'name': e.name,
+              'version': e.version,
+              'lang': e.language,
+              'site': e.site,
+              if (e.libVersion case final String lib) 'lib': lib,
+              'enabled': e.enabled,
+              'hasUpdate': updates.containsKey(e.id),
+              if (updates[e.id] case final ExtensionCatalogEntry<Object?> u)
+                'updateVersion': u.version,
             },
       ],
       if (withAvailable)
         'available': <Map<String, Object?>>[
-          for (final MihonAvailableExtension e in manager.available)
-            if (matches(e.name, e.packageName, e.language))
+          for (final ExtensionCatalogEntry<Object?> e in host.extensionCatalog)
+            if (matches(e.name, e.id, e.languageKey))
               <String, Object?>{
-                'id': e.packageName,
+                'id': e.id,
                 'name': e.name,
-                'version': e.versionName,
+                'version': e.version,
                 'lang': e.language,
-                'lib': e.libVersion,
-                'nsfw': e.contentWarning > 0,
+                'site': e.site,
+                if (e.libVersion case final String lib) 'lib': lib,
+                'nsfw': e.nsfw,
                 'repo': e.storeUrl,
-                'installed': installedPackages.contains(e.packageName),
+                'installed': installedIds.contains(e.id),
                 'downloads': e.downloadCount,
               },
         ],
@@ -607,100 +553,74 @@ class _OnlineCtl {
   Future<Object?> installExtension(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     final String id = call.requireString('id');
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderRepoPlugin plugin = _lnReaderAvailable(manager, id);
-      if (manager.isBusy(id)) throw CtlFailure.conflict('$id 正在安装');
-      await manager.install(plugin);
-      return <String, Object?>{
-        'kind': kind.name,
-        'id': id,
-        'version': plugin.version,
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
-    final MihonAvailableExtension target = _mihonAvailable(manager, id);
-    if (!manager.tryBeginExtensionAction(id)) {
-      throw CtlFailure.conflict('$id 正在安装或卸载');
-    }
-    try {
-      // 与扩展页 `_install` 同一条：下载 + 校验 → 签名确认 → commit。签名确认在
-      // CLI 上是显式的 `trustSigner`：没信任过的签名不替用户点「信任」。
-      final MihonInstallProposal proposal = await _mihonErrors(
-        () => manager.prepareStoreInstall(target),
+    // 请求参数在拿提案之前全部解析完：解析失败（400）时还什么都没占。
+    final bool trustSigner = call.optBool('trustSigner') ?? false;
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final ExtensionCatalogEntry<Object?>? target = host.installCandidate(id);
+    if (target == null) {
+      throw CtlFailure.notFound(
+        '仓库目录里没有扩展 $id（先 `ext repo sync --kind ${kind.name}`）',
       );
-      final bool trust = call.optBool('trustSigner') ?? false;
-      if (!proposal.signerTrusted && !trust) {
-        await manager.discardProposal(proposal);
-        throw CtlFailure.rejected(
-          '签名者尚未受信任（${proposal.inspection.name}，SHA-256 '
-          '${proposal.inspection.signerSha256}）；核对后加 --trust-signer 重试',
+    }
+    // 按宿主的安装能力分派（契约的 sealed 子类型），不看 kind。占用由宿主入口
+    // 原子地拿，被占时抛 ExtensionBusyException → 409。
+    switch (host) {
+      case DirectInstallSourceHost<Object?, Object?>():
+        await _hostErrors(() => host.install(target.raw));
+        return <String, Object?>{
+          'kind': kind.name,
+          'id': id,
+          'version': target.version,
+        };
+      case VerifiedInstallSourceHost<
+        Object?,
+        Object?,
+        VerifiedInstallProposal
+      >():
+        // 与扩展页 `_install` 同一条：下载 + 校验 → 签名确认 → commit。签名确认在
+        // CLI 上是显式的 `trustSigner`：没信任过的签名不替用户点「信任」。提案经
+        // 作用域拿，作用域里抛什么（拒绝、commit 失败）提案都会被结清。
+        return _hostErrors(
+          () => host.withStoreInstallProposal(target.raw, (
+            VerifiedInstallProposal proposal,
+          ) async {
+            if (!proposal.signerTrusted && !trustSigner) {
+              throw CtlFailure.rejected(
+                '签名者尚未受信任（${proposal.extensionName}，SHA-256 '
+                '${proposal.signerSha256}）；核对后加 --trust-signer 重试',
+              );
+            }
+            await host.commitInstall(proposal, trustSigner: trustSigner);
+            return <String, Object?>{
+              'kind': kind.name,
+              'id': id,
+              'version': proposal.version,
+              'signer': proposal.signerSha256,
+            };
+          }),
         );
-      }
-      try {
-        await _mihonErrors(
-          () => manager.commitInstall(proposal, trustSigner: trust),
-        );
-      } on Object {
-        await manager.discardProposal(proposal);
-        rethrow;
-      }
-      return <String, Object?>{
-        'kind': kind.name,
-        'id': id,
-        'version': proposal.inspection.versionName,
-        'signer': proposal.inspection.signerSha256,
-      };
-    } finally {
-      manager.endExtensionAction(id);
     }
   }
 
   Future<Object?> updateExtensions(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     final String? id = call.optString('id');
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final List<LnReaderRepoPlugin> targets = <LnReaderRepoPlugin>[
-        for (final LnReaderRepoPlugin p in manager.available)
-          if (manager.hasUpdate(p) && (id == null || p.id == id)) p,
-      ];
-      final List<String> updated = <String>[];
-      final Map<String, String> failed = <String, String>{};
-      for (final LnReaderRepoPlugin plugin in targets) {
-        try {
-          await manager.install(plugin);
-          updated.add(plugin.id);
-        } on Object catch (error) {
-          failed[plugin.id] = '$error';
-        }
-      }
-      return <String, Object?>{
-        'kind': kind.name,
-        'installed': updated,
-        'skipped': const <String>[],
-        'failed': failed,
-      };
-    }
-    final MihonManager manager = await _mihon(kind);
-    final List<MihonAvailableExtension> targets = <MihonAvailableExtension>[
-      for (final MihonExtensionUpdate u in mihonExtensionUpdates(
-        available: manager.available,
-        installed: manager.installed,
-      ))
-        if (id == null || u.packageName == id) u.available,
-    ];
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    // 判据与扩展页「一键更新」、更新提醒同一处（[OnlineSourceHost.extensionUpdates]）。
     if (id != null &&
-        targets.isEmpty &&
-        !manager.installed.any((MangaExtensionRow r) => r.packageName == id)) {
+        !host.extensionUpdates.any(
+          (ExtensionCatalogEntry<Object?> u) => u.id == id,
+        ) &&
+        !host.installedExtensions.any(
+          (InstalledExtensionEntry<Object?> e) => e.id == id,
+        )) {
       throw CtlFailure.notFound('没有安装这个扩展：$id');
     }
-    // 与扩展页「一键更新」同一调用：签名换了的那条落进 failed（SIGNER_NOT_TRUSTED），
-    // 不顺手信任新签名——要升级它得走单条 `ext install --trust-signer`。
-    final MihonBulkInstallReport report = await manager.installMany(
-      targets,
-      trustSigner: false,
-      upgrade: true,
+    // 与扩展页「一键更新」同一调用：Mihon 签名换了的那条落进 failed
+    // （SIGNER_NOT_TRUSTED），不顺手信任新签名——要升级它得走单条
+    // `ext install --trust-signer`。
+    final ExtensionBulkReport report = await _hostErrors(
+      () => host.installUpdates(only: id == null ? null : <String>{id}),
     );
     return <String, Object?>{
       'kind': kind.name,
@@ -714,63 +634,18 @@ class _OnlineCtl {
     final OnlineSourceKind kind = _kind(call);
     final String id = call.params['id']!;
     _requireConfirm(call, '卸载扩展');
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin? plugin = manager.installedById(id);
-      if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
-      // 与 Mihon 同口径：默认保留插件存储（登录态），clearData=true 才删。
-      await manager.uninstall(
-        plugin,
-        clearData: call.optBool('clearData') ?? false,
-      );
-      return null;
-    }
-    final MihonManager manager = await _mihon(kind);
-    final MangaExtensionRow? row = manager.installed
-        .where((MangaExtensionRow r) => r.packageName == id)
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final InstalledExtensionEntry<Object?>? extension = host.installedExtensions
+        .where((InstalledExtensionEntry<Object?> e) => e.id == id)
         .firstOrNull;
-    if (row == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
-    if (!manager.tryBeginExtensionAction(id)) {
-      throw CtlFailure.conflict('$id 正在安装或卸载');
-    }
-    try {
-      await _mihonErrors(
-        () => manager.uninstallExtension(
-          row,
-          clearData: call.optBool('clearData') ?? false,
-        ),
-      );
-    } finally {
-      manager.endExtensionAction(id);
-    }
+    if (extension == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
+    // 两种宿主同一语义：默认保留登录态 / 偏好 / 插件存储，clearData=true 才删。
+    // 占用由宿主在卸载入口里原子地拿，被占时抛 ExtensionBusyException → 409。
+    final bool clearData = call.optBool('clearData') ?? false;
+    await _hostErrors(
+      () => host.uninstallExtension(extension.raw, clearData: clearData),
+    );
     return null;
-  }
-
-  LnReaderRepoPlugin _lnReaderAvailable(LnReaderManager manager, String id) {
-    final LnReaderRepoPlugin? plugin = manager.available
-        .where((LnReaderRepoPlugin p) => p.id == id)
-        .lastOrNull;
-    if (plugin == null) {
-      throw CtlFailure.notFound(
-        '仓库目录里没有插件 $id（先 `ext repo sync --kind novel`）',
-      );
-    }
-    return plugin;
-  }
-
-  /// 同包多仓库时取版本最高的那条（与「有更新」角标同一口径）。
-  MihonAvailableExtension _mihonAvailable(MihonManager manager, String id) {
-    MihonAvailableExtension? best;
-    for (final MihonAvailableExtension e in manager.available) {
-      if (e.packageName != id) continue;
-      if (best == null || e.extensionVersionCode > best.extensionVersionCode) {
-        best = e;
-      }
-    }
-    if (best == null) {
-      throw CtlFailure.notFound('仓库目录里没有扩展 $id（先 `ext repo sync`，或检查 --kind）');
-    }
-    return best;
   }
 
   /// Mihon 运行时错误（稳定错误码）转成 422，别让它们变成 500。
@@ -787,11 +662,11 @@ class _OnlineCtl {
   Future<Object?> listSources(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
+      final LnReaderReady ready = await _lnReader();
       return <String, Object?>{
         'kind': kind.name,
         'sources': <Map<String, Object?>>[
-          for (final LnReaderInstalledPlugin p in manager.installed)
+          for (final LnReaderInstalledPlugin p in ready.installed)
             <String, Object?>{
               'id': p.id,
               'name': p.name,
@@ -866,8 +741,8 @@ class _OnlineCtl {
         () => manager.contextForSource(_mihonSourceRow(manager, raw)),
       );
 
-  LnReaderInstalledPlugin _lnReaderPlugin(LnReaderManager manager, String id) {
-    final LnReaderInstalledPlugin? plugin = manager.installedById(id);
+  LnReaderInstalledPlugin _lnReaderPlugin(LnReaderReady ready, String id) {
+    final LnReaderInstalledPlugin? plugin = ready.installedById(id);
     if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
     if (!plugin.enabled) throw CtlFailure.rejected('插件 $id 已停用');
     return plugin;
@@ -918,10 +793,10 @@ class _OnlineCtl {
 
   /// 已启用插件的取数会话（已 prepare）。
   Future<LnReaderSourceSession> _lnReaderSession(String id) async {
-    final LnReaderManager manager = await _lnReader();
+    final LnReaderReady ready = await _lnReader();
     final LnReaderSourceSession session = LnReaderSourceSession(
-      manager: manager,
-      plugin: _lnReaderPlugin(manager, id),
+      manager: ready.manager,
+      plugin: _lnReaderPlugin(ready, id),
     );
     await session.prepare();
     return session;
@@ -1022,11 +897,9 @@ class _OnlineCtl {
     final String url = call.requireString('url');
     switch (kind) {
       case OnlineSourceKind.novel:
-        final LnReaderManager manager = await _lnReader();
-        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(
-          manager,
-          sourceId,
-        );
+        final LnReaderReady ready = await _lnReader();
+        final LnReaderManager manager = ready.manager;
+        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(ready, sourceId);
         await manager.load(plugin);
         final LnReaderNovel novel = await manager.runtime.novel(plugin.id, url);
         final EpubBookRow? shelf = await _lnReaderLibrary(
@@ -1061,7 +934,7 @@ class _OnlineCtl {
           ctx,
           url,
         );
-        final EpubBookRow? shelf = await appModel
+        final EpubBookRow? shelf = await appModel.onlineSourcesHost
             .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
             .find(entry);
         final List<OnlineMangaChapter> chapters = _mangaReadingOrder(entry);
@@ -1149,11 +1022,9 @@ class _OnlineCtl {
     switch (kind) {
       case OnlineSourceKind.novel:
         // 作品页「加入书架」：占位 EPUB 入库，章节阅读时按需抓取。
-        final LnReaderManager manager = await _lnReader();
-        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(
-          manager,
-          sourceId,
-        );
+        final LnReaderReady ready = await _lnReader();
+        final LnReaderManager manager = ready.manager;
+        final LnReaderInstalledPlugin plugin = _lnReaderPlugin(ready, sourceId);
         await manager.load(plugin);
         final LnReaderNovel novel = await manager.runtime.novel(plugin.id, url);
         if (novel.chapters.isEmpty) {
@@ -1180,7 +1051,7 @@ class _OnlineCtl {
           ctx,
           url,
         );
-        final EpubBookRow row = await appModel
+        final EpubBookRow row = await appModel.onlineSourcesHost
             .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
             .add(fetched);
         return <String, Object?>{
@@ -1232,7 +1103,7 @@ class _OnlineCtl {
         );
         // 与「AI 下载」/作品页「下载全部」同一服务：先进书架，再把选中的未锁章节入
         // 漫画下载队列（任务在「浏览 › 下载」可见可控）。
-        final EpubBookRow row = await appModel
+        final EpubBookRow row = await appModel.onlineSourcesHost
             .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
             .add(fetched);
         final OnlineMangaLibraryEntry entry =
@@ -1248,7 +1119,7 @@ class _OnlineCtl {
             .enqueueChapters(
               entry: entry,
               chapters: pending,
-              autoOcr: appModel.mangaDownloadAutoOcr,
+              autoOcr: appModel.prefsRepo.mangaDownloadAutoOcr,
             );
         return <String, Object?>{
           'kind': kind.name,
@@ -1286,11 +1157,7 @@ class _OnlineCtl {
         // template 可以随即释放（作品页退出时也是这样释放它的 client）。
         final Future<void> started = startAnimeEpisodeDownloads(
           manager: context.ref.read(interconnectDownloadManagerProvider),
-          library: AnimeSourceLibrary(
-            database: appModel.database,
-            onlinePositionReader: (String id) =>
-                readAnimeOnlinePosition(appModel.prefsRepo, id),
-          ),
+          library: AnimeSourceLibrary(database: appModel.database),
           template: client,
           episodeIds: ids,
         );
@@ -1315,8 +1182,9 @@ class _OnlineCtl {
     String url,
     String? range,
   ) async {
-    final LnReaderManager manager = await _lnReader();
-    final LnReaderInstalledPlugin plugin = _lnReaderPlugin(manager, sourceId);
+    final LnReaderReady ready = await _lnReader();
+    final LnReaderManager manager = ready.manager;
+    final LnReaderInstalledPlugin plugin = _lnReaderPlugin(ready, sourceId);
     await manager.load(plugin);
     final LnReaderNovel novel = await manager.runtime.novel(plugin.id, url);
     if (novel.chapters.isEmpty) {
@@ -1540,7 +1408,7 @@ class _OnlineCtl {
       VideoLibraryDeleteResult? outcome;
       final bool done = await deleteCompletedInterconnectDownloadFiles(
         database: appModel.database,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         manager: manager,
         task: task,
         report: (VideoLibraryDeleteResult result) => outcome = result,
@@ -1566,26 +1434,19 @@ class _OnlineCtl {
 
   // ── 扩展启停 / 源启停 · 置顶 · 偏好 · 筛选浏览 ───────────────────────────
 
-  /// 扩展页扩展行的启用开关：Mihon `setExtensionEnabled`；LNReader 一个插件就是
-  /// 一个源，开关落在插件上（`setEnabled`）。
+  /// 扩展页扩展行的启用开关（宿主契约 [OnlineSourceHost.setExtensionEnabled]；
+  /// LNReader 一个插件就是一个源，开关落在插件上）。
   Future<Object?> setExtensionEnabled(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     final String id = call.params['id']!;
     final bool? enabled = call.optBool('enabled');
     if (enabled == null) throw const CtlFailure.badRequest('enabled 缺失');
-    if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin? plugin = manager.installedById(id);
-      if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
-      await manager.setEnabled(plugin, enabled);
-      return <String, Object?>{'kind': kind.name, 'id': id, 'enabled': enabled};
-    }
-    final MihonManager manager = await _mihon(kind);
-    final MangaExtensionRow? row = manager.installed
-        .where((MangaExtensionRow r) => r.packageName == id)
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final InstalledExtensionEntry<Object?>? extension = host.installedExtensions
+        .where((InstalledExtensionEntry<Object?> e) => e.id == id)
         .firstOrNull;
-    if (row == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
-    await manager.setExtensionEnabled(row, enabled);
+    if (extension == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
+    await host.setExtensionEnabled(extension.raw, enabled);
     return <String, Object?>{'kind': kind.name, 'id': id, 'enabled': enabled};
   }
 
@@ -1600,18 +1461,19 @@ class _OnlineCtl {
       throw const CtlFailure.badRequest('enabled / pinned 至少给一项');
     }
     if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin? plugin = manager.installedById(sourceId);
+      final LnReaderReady ready = await _lnReader();
+      final LnReaderManager manager = ready.manager;
+      final LnReaderInstalledPlugin? plugin = ready.installedById(sourceId);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$sourceId');
-      if (enabled != null) await manager.setEnabled(plugin, enabled);
+      if (enabled != null) await manager.setExtensionEnabled(plugin, enabled);
       if (pinned != null) {
         await manager.setPinned(
-          manager.installedById(sourceId) ?? plugin,
+          ready.installedById(sourceId) ?? plugin,
           pinned,
         );
       }
       final LnReaderInstalledPlugin updated =
-          manager.installedById(sourceId) ?? plugin;
+          ready.installedById(sourceId) ?? plugin;
       return <String, Object?>{
         'kind': kind.name,
         'id': updated.id,
@@ -1699,8 +1561,9 @@ class _OnlineCtl {
     final String sourceId = call.params['sourceId']!;
     _requireConfirm(call, '清除源数据');
     if (kind == OnlineSourceKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin? plugin = manager.installedById(sourceId);
+      final LnReaderReady ready = await _lnReader();
+      final LnReaderManager manager = ready.manager;
+      final LnReaderInstalledPlugin? plugin = ready.installedById(sourceId);
       if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$sourceId');
       await manager.clearData(plugin);
       return null;
@@ -1841,8 +1704,10 @@ class _OnlineCtl {
 
   Future<Object?> listDiscoverySources(CtlCall call) async {
     final String? domain = call.optString('domain');
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
-    final Set<String> disabled = appModel.discoveryDisabledSourceIds;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
+    final Set<String> disabled =
+        appModel.discoveryHost.discoveryDisabledSourceIds;
     final List<MediaDiscoverySource> sources = domain == null
         ? service.sources
         : service.sourcesFor(_discoveryKind(domain));
@@ -1867,7 +1732,8 @@ class _OnlineCtl {
     final DiscoveryMediaKind kind = _discoveryKind(call.optString('domain'));
     final String query = call.requireString('q');
     final String? sourceId = call.optString('source');
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
     if (sourceId != null && service.sourceById(sourceId) == null) {
       throw CtlFailure.notFound('没有这个发现源：$sourceId');
     }
@@ -1875,7 +1741,7 @@ class _OnlineCtl {
     final DiscoveryAggregateResult result = await service.load(
       DiscoveryRequest(kind: kind, query: query),
       sourceId: sourceId,
-      disabledSourceIds: appModel.discoveryDisabledSourceIds,
+      disabledSourceIds: appModel.discoveryHost.discoveryDisabledSourceIds,
     );
     final List<Map<String, Object?>> items = <Map<String, Object?>>[];
     for (final DiscoverySourceSlice slice in result.slices) {
@@ -1942,17 +1808,17 @@ class _OnlineCtl {
 
   /// 可遥控的播放器有两种：视频播放页（页面在 initState 登记进
   /// [videoPlaybackRemotes]，叠加时最上层优先）与进程级有声书会话
-  /// （[AppModel.audiobookSession]，脱离阅读器存活）。`target` 缺省时视频页开着就
+  /// （[AudiobookSessionHost.audiobookSession]，脱离阅读器存活）。`target` 缺省时视频页开着就
   /// 控制视频（它盖在一切之上），否则有声书；见 [resolveCtlPlaybackTarget]。
   CtlPlaybackTarget? _playbackTarget(CtlCall call) => resolveCtlPlaybackTarget(
     requested: call.optString('target'),
     hasVideo: videoPlaybackRemotes.current.value != null,
-    hasAudiobook: appModel.audiobookSession.controller != null,
+    hasAudiobook: appModel.audiobookHost.audiobookSession.controller != null,
   );
 
   AudiobookPlayerController _requirePlayer() {
     final AudiobookPlayerController? controller =
-        appModel.audiobookSession.controller;
+        appModel.audiobookHost.audiobookSession.controller;
     if (controller == null) {
       throw const CtlFailure.conflict('没有正在播放的有声书');
     }
@@ -1986,7 +1852,8 @@ class _OnlineCtl {
         }
         return ctlVideoPlaybackJson(remote.snapshot());
       case CtlPlaybackTarget.audiobook:
-        final AudiobookSession session = appModel.audiobookSession;
+        final AudiobookSession session =
+            appModel.audiobookHost.audiobookSession;
         final AudiobookPlayerController? controller = session.controller;
         if (controller == null) {
           return <String, Object?>{'active': false, 'kind': 'audiobook'};
@@ -2004,7 +1871,8 @@ class _OnlineCtl {
     'bookKey': session.book?.bookKey,
     'title': session.book?.title,
     'playing': controller.isPlaying,
-    'positionMs': controller.globalPosition.inMilliseconds,
+    // 汇点：互联播放快照（wire）。
+    'positionMs': controller.globalPosition.sinkMs,
     'durationMs': controller.totalDuration.inMilliseconds,
     'speed': controller.speed,
     'cue': controller.currentCue?.text,
@@ -2054,7 +1922,7 @@ class _OnlineCtl {
       default:
         _unknownAction(action);
     }
-    return _playbackJson(appModel.audiobookSession, controller);
+    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
   }
 
   Future<Object?> playbackSeek(CtlCall call) async {
@@ -2081,7 +1949,8 @@ class _OnlineCtl {
     }
     final AudiobookPlayerController controller = _requirePlayer();
     final int targetMs = relative
-        ? controller.globalPosition.inMilliseconds + deltaMs
+        // 汇点：远程相对跳转的基准（发给播放器的 seek 命令）。
+        ? controller.globalPosition.sinkMs + deltaMs
         : deltaMs;
     final int total = controller.totalDuration.inMilliseconds;
     // 有声书面板整书进度条同一入口（跨文件拆分在控制器里做）。
@@ -2089,7 +1958,7 @@ class _OnlineCtl {
       total > 0 ? targetMs.clamp(0, total) : (targetMs < 0 ? 0 : targetMs),
       jumpSource: JumpSource.remote,
     );
-    return _playbackJson(appModel.audiobookSession, controller);
+    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
   }
 
   Future<Object?> playbackRate(CtlCall call) async {
@@ -2106,7 +1975,7 @@ class _OnlineCtl {
     }
     final AudiobookPlayerController controller = _requirePlayer();
     await controller.setSpeed(rate);
-    return _playbackJson(appModel.audiobookSession, controller);
+    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
   }
 
   // ── 页面导航 ────────────────────────────────────────────────────────────
@@ -2150,7 +2019,7 @@ class _OnlineCtl {
 /// （字幕工作台默认语言 > 默认内容语言）。
 String? resolveCtlSubtitleLanguage(AppModel appModel) =>
     resolveSubtitleDownloadLanguage(
-      explicitSubtitlePreference: appModel.jimakuDefaultLanguage,
+      explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
       globalDefaultContentLanguage: appModel.defaultContentLanguage,
     );
 
@@ -2200,6 +2069,21 @@ CtlOnlineTask startCtlNovelDownloadTask({
     }
   }());
   return task;
+}
+
+/// 控制通道取 LNReader 的就绪视图。旧状态导入（`m2/lnreader_import`）没完成时回
+/// 类型化的 503 `lnreader_state_unavailable`，而不是空列表——AI / CLI 不能把
+/// 「没读出来」当成「没有已装源」。
+Future<LnReaderReady> lnReaderReadyForCtl(LnReaderManager manager) async {
+  try {
+    return await manager.requireReady();
+  } on LnReaderStateUnavailable catch (error) {
+    throw CtlFailure(
+      503,
+      'lnreader_state_unavailable',
+      '小说源状态读取失败（旧状态导入未完成）：${error.cause}',
+    );
+  }
 }
 
 /// 这次调用点名的在线生态此刻有没有：与界面同一判据 [OnlineSourceKind.availability]

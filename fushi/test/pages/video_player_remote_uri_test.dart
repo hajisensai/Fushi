@@ -40,14 +40,33 @@ void main() {
       // 7eba730dbf 起互联远端改走 host 原料段 + 本机烧字幕，可以导出；门控收成
       // 「拿不到片段源键 = 没有可裁的源」：本地返回本机路径，互联远端返回
       // host 条目键，其它远端（媒体服务器 / 在线源 / 直链）返回 null 并提示先下载。
-      final String keyBody = _methodBody(
-        page,
-        'String? _clipExportSourceKey()',
+      // 源键按来源由 driver 给出（[_VideoPlaybackDriver.clipExportSourceKey]）。
+      final int noRemoteItem = page.indexOf(
+        'mixin _NoRemoteItemDriver on _VideoPlaybackDriver',
+      );
+      expect(noRemoteItem, greaterThanOrEqualTo(0));
+      expect(
+        page.indexOf(
+          'String? get clipExportSourceKey => _state._currentVideoPath;',
+          noRemoteItem,
+        ),
+        greaterThan(noRemoteItem),
+        reason: '本地视频的源键就是本机路径',
+      );
+      final int remoteDriver = page.indexOf(
+        'final class _RemoteStreamPlayerDriver',
       );
       expect(
-        keyBody.contains('if (!_isRemote) return _currentVideoPath;'),
-        isTrue,
-        reason: '本地视频的源键就是本机路径',
+        page.indexOf(
+          'String? get clipExportSourceKey => _state._remoteClipExportSourceKey();',
+          remoteDriver,
+        ),
+        greaterThan(remoteDriver),
+        reason: '远端流的源键由 host 条目定',
+      );
+      final String keyBody = _methodBody(
+        page,
+        'String? _remoteClipExportSourceKey()',
       );
       expect(
         keyBody.contains('if (target == null) return null;'),
@@ -56,7 +75,7 @@ void main() {
       );
 
       final int keyRead = body.indexOf(
-        'final String? sourceKey = _clipExportSourceKey();',
+        'final String? sourceKey = _driver.clipExportSourceKey;',
       );
       final int remoteCheck = body.indexOf('if (sourceKey == null)');
       final int remoteMessage = body.indexOf(
@@ -99,27 +118,25 @@ void main() {
       // 源比对用片段源键（本地 = 路径，互联远端 = host 条目键），见 7eba730dbf。
       final int preStartGuard = body.indexOf(
         '!generation.isCurrent || '
-        '_clipExportSourceKey() != startPath',
+        '_driver.clipExportSourceKey != startPath',
         outputPathAwait,
       );
       final int exportingWrite = body.indexOf(
         '_clipExporting = true',
         outputPathAwait,
       );
-      final int remoteExportCall = body.indexOf(
-        'await _exportRemoteClipFile(',
-        outputPathAwait,
-      );
-      final int localExportCall = body.indexOf(
-        'await _exportClipFile(',
+      // 本地 / 远端两条导出路线由 driver 分（[_VideoPlaybackDriver.exportClip]）。
+      final int exportCall = body.indexOf(
+        'await _driver.exportClip(',
         outputPathAwait,
       );
 
       expect(outputPathAwait, greaterThanOrEqualTo(0));
       expect(preStartGuard, greaterThan(outputPathAwait));
       expect(preStartGuard, lessThan(exportingWrite));
-      expect(remoteExportCall, greaterThan(preStartGuard));
-      expect(localExportCall, greaterThan(preStartGuard));
+      expect(exportCall, greaterThan(preStartGuard));
+      expect(page, contains('_state._exportRemoteClipFile('));
+      expect(page, contains('_state._exportClipFile('));
     });
 
     test('页面文案保持源片段导出语义', () {

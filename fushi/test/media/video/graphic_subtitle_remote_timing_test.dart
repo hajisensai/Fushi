@@ -1,14 +1,14 @@
 import 'dart:async';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Size;
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
 import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
-import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/bitmap_subtitle/graphic_subtitle_track_
     show readGraphicSubtitleTrackInBackground;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:media_kit/media_kit.dart' show SubtitleTrack;
+import '../../helpers/real_until.dart';
 
 /// 远端播放（互联 host / 媒体服务器 / 通用 http / 在线源）的图形字幕逐句时间表。
 ///
@@ -380,15 +381,12 @@ void main() {
           );
       c.debugLoadGraphicSubtitleTimingsWithInputForTesting(host);
       // 生产解码走后台 isolate：等位图时间表到手。
-      for (
-        int i = 0;
-        i < 500 && c.graphicSubtitleRegionTrack.value == null;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(downloads, 1);
+      await untilReal(
+        () => c.graphicSubtitleRegionTrack.value != null,
+        what: 'c.graphicSubtitleRegionTrack.value != null',
+      );
       expect(c.graphicSubtitleRegionTrack.value?.regions, hasLength(1));
+      expect(downloads, 1);
       // 整轨 OCR 拿控制器手里同一个输入（页面 [_remoteGraphicTrackOcrInput]）。
       expect(
         c.graphicSubtitleTimingInputForTrack(

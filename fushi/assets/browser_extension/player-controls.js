@@ -72,7 +72,6 @@
     return on;
   }
 
-  // 只有显式 false 才算关——与 subtitle-panel.js applySubtitlePreferences 同型（缺省 = 开）。
   // 菜单模型（纯数据，渲染与测试共用）。state:
   //   {overlayOn, replaceNative, allTracks, background, hidden, hasTrack, externalTrack}
   // 三个从属开关在总开关关掉时置灰：它们全部只在覆盖层出画时有意义，亮着会让人以为翻了有用。
@@ -1268,7 +1267,7 @@
   function flip(id) {
     if (id === 'overlay') {
       var write = overlayToggleWrite(overlayEffective());
-      if (write[PANEL_GATE_KEY] === true) st.gate = true;
+      if (PANEL_GATE_KEY in write) st.gate = SETTINGS.toggle(write, PANEL_GATE_KEY);
       return writePrefs(write);
     }
     if (id === 'hidden') {

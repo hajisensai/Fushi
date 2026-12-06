@@ -2,10 +2,10 @@
 // 接线：EOF 远在片尾之前时，播放页问一次线路故障转移器；换到新线路就收尾旧会话
 // （释放流 → 上报停止）并按 EOF 位置重新取流；换不了按「播完」处理；等待期间换了集
 // 就什么都不做。故障转移器本身的探测 / 写回见 test/sync/media_server_route_failover_test.dart。
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -23,21 +23,28 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
-    : super(platformServices);
+    : super(platformServices) {
+    themeNotifier = _TestAppModelTheme();
+  }
 
   final FushiDatabase _db;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   FushiDatabase get database => _db;
+}
+
+/// [_TestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _TestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 媒体服务器客户端替身：取流挂起（测试环境没有真实播放器，不需要真流），故障转移
@@ -161,12 +168,13 @@ void main() {
 
   /// 交替推真实异步与假时钟（与 video_page_load_failures_test 同一手法），直到 [done]。
   Future<void> driveUntil(WidgetTester tester, bool Function() done) async {
-    for (int round = 0; round < 20 && !done(); round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pump(const Duration(milliseconds: 20));
   }
 
@@ -279,7 +287,9 @@ void main() {
     final int eventsBefore = client.events.length;
 
     client.completeFailover(true);
-    await driveUntil(tester, () => client.events.length > eventsBefore);
+    // 屏障：等的是「这一问已处理完」（标记落下与取代判定同一个同步段），不是「出了新事件」：
+    // 正确实现恰恰不出新事件，等它只会挂到超时。
+    await driveUntil(tester, () => !hooks.debugStreamRouteFailoverInFlight);
     expect(client.events.sublist(eventsBefore), isEmpty);
     expect(client.streamRequests('ep-a'), 1);
     expect(client.events, isNot(contains('stop:ep-a@$interruptedAtMs')));
