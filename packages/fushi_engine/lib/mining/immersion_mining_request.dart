@@ -7,7 +7,8 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         AnkiMiningContext,
         CardSourceLink,
         MineOutcome,
-        MiningMosaicRegion;
+        MiningMosaicRegion,
+        SubtitleTrackTexts;
 
 /// 沉浸制卡片段音频的容器扩展名，按平台分（TODO-1217 / BUG-460）：
 /// - iOS：`m4a`——AnkiMobile 只自动下载它识别为媒体的 localhost URL，`.aac` 裸流会被当成
