@@ -1767,6 +1767,11 @@ void main() {
       find.byKey(const ValueKey<String>('feedback-center-inbox')),
       findsOneWidget,
     );
+    // 已登录账户：不出「登录后才能跨设备查看」提示。
+    expect(
+      find.byKey(const ValueKey<String>('feedback-center-login-hint')),
+      findsNothing,
+    );
   });
 
   testWidgets('处理台详情：风险标记、不可信提示、服务端记录与自报信息分开、伪装字符剥掉', (
