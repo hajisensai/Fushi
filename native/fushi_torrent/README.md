@@ -156,9 +156,10 @@ dart run ffigen --config ffigen.yaml
   magnet/.torrent 文件（http URL 拒绝）、firstLastPiecePrio 在 listTorrents
   轮询期补应用。`closesSession` 区分 standalone（自持会话）与 app 共享会话。
 - **`EmbeddedTorrentHost`**（app 侧宿主）：拥有常驻引擎 + 单 session，派发
-  短命 `backendView()` 给 `AnimeDownloadService` 每 tick 用（视图 close 不
-  连累会话）。桌面且 DLL 可用时 `AppModel.startAnimeDownloadService` 懒建，
-  DLL 缺失回退 qb。
+  短命 `backendView()` 给下载管线等调用方用（视图 close 不连累会话）。
+  第一次真要用后端时 `AppModel._ensureEmbeddedTorrentHost` 懒建，DLL 缺失回退 qb；
+  维护节拍（做种策略 / 反吸血 / resume 落盘）是 `EmbeddedTorrentMaintenanceTicker`，
+  app 与无头服务端共用。
 - **反吸血（阶段3）**：`ht_torrent_peers` 导出 peer_info、`ht_apply_ip_filter`
   执行封禁；`EmbeddedTorrentHost.sweepAntiLeech` 每 tick 把所有种子 peer 喂
   `AntiLeechEngine`，新增封段全量重建 libtorrent ip_filter。服务 tick 加
@@ -290,7 +291,7 @@ Android 同一决策——**vcpkg manifest 静态链**：
    发布用 `ubuntu-22.04` runner（glibc 2.35）。
 2. **随包**：CI（`build-multiplatform.yml` linux job、`release-server.yml`）把它放进
    服务端 bundle 的 `lib/`，服务端按 `<exe>/../lib/libfushi_torrent_ffi.so` 定位
-   （`packages/fushi_server/lib/src/native_libs.dart`），`torrent.engine: auto` 即
+   （唯一加载器 `NativeLibraryLoader.locateBundled`，`packages/fushi_ffi_view/lib/src/native_library.dart`），`torrent.engine: auto` 即
    内置。Linux **桌面版 Fushi**：`fushi/linux/CMakeLists.txt` copy-if-present 同一份
    `.so` 进 `bundle/lib/`，`EmbeddedTorrentEngine` 在 Linux 先按 `<exe>/lib/` 绝对路径
    加载；缺了回退外接 qBittorrent。只覆盖本机构建——CI / 发布不构建 Linux app

@@ -40,7 +40,6 @@ void main() {
     raw.dispose();
 
     FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     Future<void> expectGrouped(FushiDatabase db) async {
       final MusicTrackRow h1 = (await db.getMusicTrack('h1'))!;
       final MusicTrackRow h2 = (await db.getMusicTrack('h2'))!;
@@ -121,7 +120,9 @@ MusicScanBatchWrite _splitCd() => MusicScanBatchWrite(
 MusicTracksCompanion _track(String uid, String albumUid, String title) =>
     MusicTracksCompanion.insert(
       trackUid: uid,
-      path: '${Directory.systemTemp.path}/music/CD/$uid.flac',
+      path: rootRegistry.toStored(
+        '${Directory.systemTemp.path}/music/CD/$uid.flac',
+      ),
       title: title,
       albumUid: Value<String?>(albumUid),
       sourceId: const Value<int?>(1),

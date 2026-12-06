@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 守卫：语义是 URL / 主机 / 地址的输入框，必须显式声明 `keyboardType`。
 //
 // 背景（BUG-1804 / BUG-1807，真实用户事故）：`mihon_extensions_page.dart` 的

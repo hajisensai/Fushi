@@ -122,10 +122,6 @@
       "fushi_compute",
       "fushi_music"
     ],
-    ".github/workflows/native-web-core-gate.yml": [
-      "fushi_ios_umbrella",
-      "fushi_web_core"
-    ],
     ".github/workflows/release-desktop.yml": [
       "fushi_aacs",
       "fushi_anki_sync",
@@ -186,14 +182,6 @@
       "fushi_compute",
       "fushi_corpus",
       "fushi_fsrs",
-      "fushi_music",
-      "fushi_p2p",
-      "fushi_rwkv",
-      "fushi_web_core"
-    ],
-    "native/fushi_ios_umbrella/build_ios_staticlib.sh": [
-      "fushi_compute",
-      "fushi_corpus",
       "fushi_music",
       "fushi_p2p",
       "fushi_rwkv",

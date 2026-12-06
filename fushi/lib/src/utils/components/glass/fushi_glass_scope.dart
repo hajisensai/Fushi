@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/models/theme_notifier.dart' show buildFushiThemeData;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart' show FushiShellTheme;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -385,6 +385,28 @@ Color fushiGlassPlatformViewFallback(BuildContext context) {
   return dark ? const Color(0xFF1C1C1E) : const Color(0xFFF9F9F9);
 }
 
+/// 压在平台视图（歌词插图 WebView 等）上的实色悬浮控件配色（悬浮面实色、不半
+/// 透明，Apple 2026-10-13 拍板）：Apple 取系统材质实色
+/// [fushiGlassPlatformViewFallback] + 深色白字 / 浅色 black87；M3E 是不透明
+/// secondaryContainer + onSecondaryContainer。
+({Color background, Color foreground}) fushiPlatformViewControlColors(
+  BuildContext context,
+) {
+  final ColorScheme cs = Theme.of(context).colorScheme;
+  if (isGlassDesign(context)) {
+    return (
+      background: fushiGlassPlatformViewFallback(context),
+      foreground: cs.brightness == Brightness.dark
+          ? Colors.white
+          : Colors.black87,
+    );
+  }
+  return (
+    background: cs.secondaryContainer,
+    foreground: cs.onSecondaryContainer,
+  );
+}
+
 /// 恒深色的控件层作用域：漫画阅读器 chrome、视频控件、页图上的空状态这类
 /// 永远压在黑底 / 画面上的子树，Apple 设计系统下即使 app 是浅色也要用深色档
 /// （白字、深色玻璃、强调色按深色档重建，见 [appleDarkColorsOf]），否则浅色
@@ -499,5 +521,37 @@ GlassThemeVariant fushiGlassVariant(BuildContext context) {
       danger: apple.destructive,
       info: cs.primary,
     ),
+  );
+}
+
+/// 浮层面板内的 Apple 色板：分组卡底（secondaryGroupedBackground）换成半透明
+/// 系统灰，其余照旧。降低透明度时面板是实色 #1C1C1E / #F9F9F9，卡片随之用
+/// 实色的上一级（#2C2C2E / 白）。
+FushiAppleColors fushiFloatingPanelAppleColors(BuildContext context) {
+  final FushiAppleColors a = appleColorsOf(context);
+  final bool dark = Theme.of(context).colorScheme.brightness == Brightness.dark;
+  final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
+  final Color card = solid
+      ? (dark ? const Color(0xFF2C2C2E) : const Color(0xFFFFFFFF))
+      : (dark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.white.withValues(alpha: 0.72));
+  return FushiAppleColors(
+    accent: a.accent,
+    onAccent: a.onAccent,
+    groupedBackground: a.groupedBackground,
+    secondaryGroupedBackground: card,
+    tertiaryGroupedBackground: a.tertiaryGroupedBackground,
+    label: a.label,
+    secondaryLabel: a.secondaryLabel,
+    tertiaryLabel: a.tertiaryLabel,
+    separator: a.separator,
+    opaqueSeparator: a.opaqueSeparator,
+    fill: a.fill,
+    secondaryFill: a.secondaryFill,
+    tertiaryFill: a.tertiaryFill,
+    destructive: a.destructive,
+    success: a.success,
+    warning: a.warning,
   );
 }

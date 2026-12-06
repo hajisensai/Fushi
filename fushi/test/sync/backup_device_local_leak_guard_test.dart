@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
 
 /// BUG-816 regression guard (source scan): the LAN pairing `token` and sync
 /// baselines live in their OWN tables (`fushi_paired_peers` / `sync_baselines`),
@@ -213,7 +213,7 @@ void main() {
       expect(skipped, isNot(contains(table)));
     }
     final String engine = File(
-      'lib/src/sync/backup_merge_engine.dart',
+      'lib/src/sync/backup_merge/backup_merge_engine.dart',
     ).readAsStringSync();
     for (final String table in <String>[...srsLocal, ...srsData]) {
       expect(engine, isNot(contains(table)), reason: table);

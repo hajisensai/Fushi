@@ -1,0 +1,9 @@
+## BUG-5877 · heavy-tool-starved-in-own-job-ceiling
+- **报告**：2026-12-06（用户：BUG-5862 没修好，#4894 把 Job 上限抬到约 48 GB 后，本机全量 flutter analyze 的 lib / test 两片仍以 0xC0000409（git bash 显示 exit 127）崩）
+- **真实性**：✅ 真 bug。根因 `fushi/tool/heavy.dart:309`（基线 35c13cfdaf）`joinHeavyJob(run.jobCapMb, ...)`：heavy.dart 这个监管进程自己加入了**带内存上限**的 Job（`fushi/tool/test_flow/heavy_job.dart:763`、`:776` 按 `capMb` 置 `JOB_OBJECT_LIMIT_JOB_MEMORY`），和它要监管的 analyzer 同吃一个上限。analyzer 把 Job 吃满（单进程峰值实测 48347 MB，正好顶到 48640 MB 上限）时，heavy 自己的 Dart VM 再起工作线程要提交 1 MB 栈，`_beginthreadex` 拿到 ERROR_COMMITMENT_LIMIT，CRT 映射成 EINVAL=22，VM 打出 `Could not start thread DartWorker: 22`（FormatMessage(22) 显示成「设备不识别此命令」）后 FATAL → 0xC0000409；kill-on-close 再把 analyzer 一并带走，判决、峰值、history 行全丢——看上去是「analyzer 崩了」，其实死的是监管者。同一写法在 `flutter_test_failures.dart:31`、`pre_push_check.dart:650` 也有（同类：工具和自己的命令同在一个封顶 Job 里）。证据：崩溃进程 pid 与 heavy 进程逐一对上（不是 analyzer pid）；16 GB 上限时代同样的 heavy 死法；崩溃时系统提交量远未到上限（不是系统 commit 耗尽）；对照探针（工具加入 700 MB 封顶 Job、命令把它填满）旧排法工具必死（exit 127 / 255：`Exhausted heap space`、`页面文件太小`、`Could not allocate 65536 bytes`），新排法工具照常提交 64 MB、起 16 个并行命令。
+- **[x] ① 已修复** — 按类修：任何工具自己的 Job 一律不设内存上限（`kHeavyJobLimitFlags` = 低优先级 | kill-on-close，`joinHeavyJob()` 不再接上限参数），上限只放在每条命令自己的嵌套 `HeavyStepJob` 上（`StepProcesses(capMb:)`）。heavy.dart 用 `_Heavy.commandCapMb` 给自己跑的命令封顶；包着自带封顶的工具（`flutter_test_failures.dart`、`pre_push_check.dart`，`HeavyNeed.capsItsOwnCommands`）时 heavy 不再套第二层上限，由工具给自己的每一步封顶；峰值改读命令 Job 的 `peakMb()`。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/heavy_job_test.dart`「a command held at its ceiling does not starve the tool that runs it (BUG-5877)」：工具 Job 无内存位；命令在 700 MB 封顶 Job 里把上限填满并停住时，工具仍能提交 64 MB 并跑完 16 个并行命令，命令 Job 峰值命中上限。
+- **备注**：
+  - 未解释（E3）：一次「等远端结果」的 lib 片 heavy 只用约 262 MB 就静默以 255 退出，没有 DartWorker 行、也不在封顶 Job 的满载时刻，和本根因对不上；留待再现时抓 WER dump。
+  - 后续可选：给 analyzer 传 `DART_VM_OPTIONS=--old_gen_heap_size=<上限>`（已验证 analysis server 认这个参数），让它在上限内先 GC 而不是撞 Job 上限。
+  - 关联 BUG-5862（上一轮只抬了上限，没动「工具在封顶 Job 里」这个结构）。

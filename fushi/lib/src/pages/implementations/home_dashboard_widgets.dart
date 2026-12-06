@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 首载骨架块：中性底色圆角块（MD3 surfaceContainer 档 / Apple tertiaryFill /
 /// 墨水屏描边），尺寸即最终内容的大致轮廓，数据到达时整块换成真实内容——
@@ -244,13 +245,10 @@ class HomeGoalRing extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double? target = fraction;
-    // Apple：强调色环 + systemFill 底轨、环心 label（不取 M3E primary / 中性块色）。
-    final FushiAppleColors? apple =
-        isGlassDesign(context) && !isEinkTheme(context)
-        ? appleColorsOf(context)
-        : null;
-    final Color accent = apple?.accent ?? tokens.surfaces.primary;
-    final Color track = apple?.fill ?? fushiNeutralBlockColor(context);
+    final ({Color accent, Color track, Color center}) ring =
+        _HomeWidgetsSkin.of(context).goalRing(context, tokens);
+    final Color accent = ring.accent;
+    final Color track = ring.track;
     if (target == null) {
       return SizedBox.square(
         dimension: size,
@@ -303,7 +301,7 @@ class HomeGoalRing extends StatelessWidget {
                     '${(value * 100).round()}%',
                     style: context.fushiType.labelSmall.copyWith(
                       fontWeight: FontWeight.w600,
-                      color: apple?.label ?? tokens.surfaces.onSurface,
+                      color: ring.center,
                     ),
                   ),
               ],
@@ -353,12 +351,9 @@ class HomeStudyHeader extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
     final bool hasGoal = setGoalLabel == null;
-    // Apple：文字 label / secondaryLabel，整行点按走系统高亮（不画墨水）。
-    final FushiAppleColors? apple =
-        isGlassDesign(context) && !isEinkTheme(context)
-        ? appleColorsOf(context)
-        : null;
-    final Color strong = apple?.label ?? tokens.surfaces.onSurface;
+    final _HomeWidgetsSkin skin = _HomeWidgetsSkin.of(context);
+    final ({Color strong, Color time}) text = skin.headerText(context, tokens);
+    final Color strong = text.strong;
     final Duration swap = fushiMotionDuration(context, FushiMotion.short);
     final Widget valueText = AnimatedSwitcher(
       duration: swap,
@@ -375,10 +370,7 @@ class HomeStudyHeader extends StatelessWidget {
         ),
       ),
     );
-    final Color timeColor =
-        apple?.secondaryLabel ??
-        tokens.type.metadata.color ??
-        tokens.surfaces.onSurface;
+    final Color timeColor = text.time;
     final Widget time = Semantics(
       key: const ValueKey<String>('home-today-time'),
       container: true,
@@ -448,21 +440,10 @@ class HomeStudyHeader extends StatelessWidget {
         ],
       ),
     );
-    if (apple != null) {
-      return FushiPlainButton(
-        key: const ValueKey<String>('home-goal-row'),
-        onPressed: hasGoal ? onEditGoal : null,
-        borderRadius: BorderRadius.circular(
-          FushiAppleMetrics.of(context).groupRadius / 2,
-        ),
-        child: row,
-      );
-    }
-    return InkWell(
+    return skin.goalRowTapTarget(
+      context,
       key: const ValueKey<String>('home-goal-row'),
       onTap: hasGoal ? onEditGoal : null,
-      canRequestFocus: hasGoal,
-      borderRadius: FushiBorderRadius.card,
       child: row,
     );
   }
@@ -1102,23 +1083,20 @@ class HomeWeekBars extends StatelessWidget {
   final double height;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context) && !eink;
-    if (apple) return _buildApple(context);
     final Color? tint = eink ? null : color;
     final Color today = eink
         ? cs.onSurface
-        : (tint ?? (apple ? appleColorsOf(context).accent : cs.primary));
+        : (tint ?? (FushiRoleColors.of(context).accent));
     final Color past = eink
         ? cs.outline
-        : (tint != null
-              ? tint.withValues(alpha: 0.3)
-              : (apple
-                    ? appleColorsOf(context).accent.withValues(alpha: 0.4)
-                    : cs.primaryContainer));
+        : (tint != null ? tint.withValues(alpha: 0.3) : cs.primaryContainer);
     final double? line = reference != null && reference! > 0 ? reference : null;
     final double peak = math.max(
       values.fold<int>(0, math.max).toDouble(),
@@ -1573,4 +1551,112 @@ class _HomeTodayGoalPagerState extends State<HomeTodayGoalPager> {
       },
     );
   }
+}
+
+/// 首页学习头部在两套设计系统下的取值（页面级皮肤契约，[fushiStyleBySkin]）。
+sealed class _HomeWidgetsSkin implements FushiSkinStyle {
+  const _HomeWidgetsSkin();
+
+  static _HomeWidgetsSkin of(BuildContext context) =>
+      fushiStyleBySkin<_HomeWidgetsSkin>(
+        context,
+        material: () => const _HomeWidgetsMaterialSkin(),
+        apple: () => const _HomeWidgetsAppleSkin(),
+      );
+
+  /// 目标环：环色 / 底轨 / 环心文字色。
+  ({Color accent, Color track, Color center}) goalRing(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  );
+
+  /// 学习头部行：今日字数（强） / 今日时长（次要）的文字色。
+  ({Color strong, Color time}) headerText(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  );
+
+  /// 学习头部整行的点按目标（[onTap] 为 null = 未设目标时不可点）。
+  Widget goalRowTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback? onTap,
+    required Widget child,
+  });
+}
+
+final class _HomeWidgetsMaterialSkin extends _HomeWidgetsSkin {
+  const _HomeWidgetsMaterialSkin();
+
+  @override
+  ({Color accent, Color track, Color center}) goalRing(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => (
+    accent: tokens.surfaces.primary,
+    track: fushiNeutralBlockColor(context),
+    center: tokens.surfaces.onSurface,
+  );
+
+  @override
+  ({Color strong, Color time}) headerText(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => (
+    strong: tokens.surfaces.onSurface,
+    time: tokens.type.metadata.color ?? tokens.surfaces.onSurface,
+  );
+
+  @override
+  Widget goalRowTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback? onTap,
+    required Widget child,
+  }) => InkWell(
+    key: key,
+    onTap: onTap,
+    canRequestFocus: onTap != null,
+    borderRadius: FushiBorderRadius.card,
+    child: child,
+  );
+}
+
+/// Apple：强调色环 + systemFill 底轨、环心 label；文字 label / secondaryLabel，整行
+/// 点按走系统高亮（不画墨水）。
+final class _HomeWidgetsAppleSkin extends _HomeWidgetsSkin {
+  const _HomeWidgetsAppleSkin();
+
+  @override
+  ({Color accent, Color track, Color center}) goalRing(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return (accent: apple.accent, track: apple.fill, center: apple.label);
+  }
+
+  @override
+  ({Color strong, Color time}) headerText(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return (strong: apple.label, time: apple.secondaryLabel);
+  }
+
+  @override
+  Widget goalRowTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback? onTap,
+    required Widget child,
+  }) => FushiPlainButton(
+    key: key,
+    onPressed: onTap,
+    borderRadius: BorderRadius.circular(
+      FushiAppleMetrics.of(context).groupRadius / 2,
+    ),
+    child: child,
+  );
 }

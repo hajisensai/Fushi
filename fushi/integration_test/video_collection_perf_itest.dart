@@ -66,7 +66,7 @@ void main() {
     debugPrint(
       '[coll-perf] collection=$collectionId '
       'size=${tester.view.physicalSize.width.toStringAsFixed(0)}x${tester.view.physicalSize.height.toStringAsFixed(0)} dpr=${tester.view.devicePixelRatio} '
-      'design=${appModel.themeNotifier.designSystem}',
+      'design=${appModel.themeNotifier.designSystemPreference.designSystem}',
     );
     final TestPointer mouse = TestPointer(1, PointerDeviceKind.mouse);
 

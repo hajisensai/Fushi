@@ -1,19 +1,20 @@
 import 'package:drift/native.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 
-/// 滚动（连续）模式的鼠标滚轮是无极滚动（`kContinuousWheelScrollJs`），不翻页，
+/// 滚动（连续）模式的鼠标滚轮是无极滚动（`readerEngineFile('install')`），不翻页，
 /// 「滚轮翻页间隔」在那里没有可调的东西 → 隐藏；分页与 VN 的滚轮仍按它限速 → 显示。
 void main() {
   late FushiDatabase db;
@@ -39,12 +40,16 @@ void main() {
     late SettingsSliderItem item;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith(
+            (Ref ref) => AppModel(testPlatformServices()),
+          ),
+        ],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               settingsContext = SettingsContext(
                 context: context,
-                appModel: AppModel(testPlatformServices()),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -64,17 +69,17 @@ void main() {
       ),
     );
 
-    await readerSettings.setViewMode('paginated');
+    await readerSettings.setViewMode(ReaderViewMode.paginated);
     expect(item.isVisible(settingsContext), isTrue);
 
-    await readerSettings.setViewMode('continuous');
+    await readerSettings.setViewMode(ReaderViewMode.continuous);
     expect(
       item.isVisible(settingsContext),
       isFalse,
       reason: '滚动模式滚轮是无极滚动，没有「翻页间隔」',
     );
 
-    await readerSettings.setViewMode('vn');
+    await readerSettings.setViewMode(ReaderViewMode.vn);
     expect(item.isVisible(settingsContext), isTrue, reason: 'VN 的滚轮走分页同一条限速通道');
   });
 }

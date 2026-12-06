@@ -12,7 +12,7 @@
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/library_filter_panel.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
@@ -61,7 +61,7 @@ List<Widget> _sections(_State s, LibraryFilterPanelUpdate update) => <Widget>[
     allValue: _Sort.recent,
     allLabel: 'Recent',
     labelOf: (_Sort v) => v.name,
-    appleMenu: true,
+    alwaysMenu: true,
     onSelected: (_Sort v) => update(() {
       s.sort = v;
       s.persisted.add('sort:${v.name}');

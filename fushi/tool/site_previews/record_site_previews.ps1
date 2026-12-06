@@ -1,4 +1,4 @@
-# 重拍官网 fushi.moe 首页的「App 全貌」截图与四段「实机录屏」。
+﻿# 重拍官网 fushi.moe 首页的「App 全貌」截图与四段「实机录屏」。
 #
 # 每个版本 UI 变了就重跑一次（在 fushi/ 下）：
 #   pwsh -File tool/site_previews/record_site_previews.ps1 -Site D:\path\to\fushi.moe
@@ -63,10 +63,10 @@ function Invoke-Checked([string]$what, [scriptblock]$block) {
 
 $demoDir = Join-Path $Cache "demo"
 $libraryDir = Join-Path $Cache "library"
-Invoke-Checked "抽取官网 demo 夹具" { & $dart run tool/site_previews/extract_demo_fixtures.dart --site $Site --out $demoDir }
+Invoke-Checked "抽取官网 demo 夹具" { & $dart tool/site_previews/extract_demo_fixtures.dart --site $Site --out $demoDir }
 $wantOverview = [string]::IsNullOrWhiteSpace($Only) -or ($Only -split ',' | ForEach-Object { $_.Trim() }) -contains 'overview'
 if ($wantOverview) {
-  Invoke-Checked "下载公有领域库素材" { & $dart run tool/site_previews/fetch_library_fixtures.dart --out $libraryDir @proxyArgs }
+  Invoke-Checked "下载公有领域库素材" { & $dart tool/site_previews/fetch_library_fixtures.dart --out $libraryDir @proxyArgs }
 }
 
 # 录屏场景要桌面复制真像素，窗口得在屏上；只拍全貌时全程离屏。
@@ -126,5 +126,5 @@ if ($NoPublish) {
   Write-Host "原始产物：$rawDir"
   exit 0
 }
-Invoke-Checked "后期并写入官网仓" { & $dart run tool/site_previews/postprocess.dart --raw $rawDir --site $Site }
+Invoke-Checked "后期并写入官网仓" { & $dart tool/site_previews/postprocess.dart --raw $rawDir --site $Site }
 Write-Host "完成。去 $Site 看 git status / git diff，确认后提交。"

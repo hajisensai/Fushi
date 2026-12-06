@@ -39,7 +39,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '/x/$key.epub',
-        extractDir: '/x/$key',
+        extractDir: rootRegistry.toStored('/x/$key'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 0,
@@ -54,7 +54,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: '/v/$uid.mkv',
+          videoPath: rootRegistry.toStored('/v/$uid.mkv'),
           importedAt: const Value<int?>(0),
         ),
       );
@@ -476,7 +476,7 @@ void main() {
             for (final String n in <String>['01', '02'])
               MusicTracksCompanion.insert(
                 trackUid: '$uid-$n',
-                path: '/m/$uid/$n.mp3',
+                path: rootRegistry.toStored('/m/$uid/$n.mp3'),
                 title: n,
                 albumUid: Value<String?>(uid),
                 fileMtimeAt: 1,
@@ -488,7 +488,9 @@ void main() {
             MusicAlbumsCompanion.insert(
               albumUid: uid,
               title: uid,
-              coverPath: Value<String?>(cover),
+              coverPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(cover),
+              ),
               addedAt: 1,
               updatedAt: 1,
             ),
@@ -551,7 +553,7 @@ void main() {
       final Future<void> recovered = nextEmit();
       await db.setMusicAlbumScrapedCover(
         albumUid: 'a',
-        coverPath: '/c/a2.jpg',
+        coverPath: rootRegistry.toStored('/c/a2.jpg'),
         updatedAt: 2,
       );
       await recovered;

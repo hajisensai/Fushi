@@ -15,7 +15,6 @@ import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
-import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.runBlocking
@@ -75,16 +74,13 @@ class MihonChannelHandler(private val app: Application) {
         )
     }
 
-    fun register(engine: FlutterEngine) {
-        val registered = MethodChannel(
-            engine.dartExecutor.binaryMessenger,
-            "app.fushi.reader/mihon",
-        )
+    /** 拿到生成代码（FushiEngineChannels）按清单名建好的 mihon 通道，交回它的 handler。 */
+    fun attach(registered: MethodChannel): MethodChannel.MethodCallHandler {
         channel = registered
-        registered.setMethodCallHandler { call, result ->
+        return MethodChannel.MethodCallHandler { call, result ->
             if (disposed) {
                 result.error("DISPOSED", "Android Mihon runtime is disposed", null)
-                return@setMethodCallHandler
+                return@MethodCallHandler
             }
             if (call.method == "cancelImageRequests") {
                 val requestIds = call.argument<List<String>>("requestIds").orEmpty()
@@ -92,7 +88,7 @@ class MihonChannelHandler(private val app: Application) {
                     activeImageRequests.remove(requestId)?.cancel(true)
                 }
                 result.success(null)
-                return@setMethodCallHandler
+                return@MethodCallHandler
             }
             val requestId = if (call.method == "fetchImage") {
                 call.argument<String>("requestId")
@@ -530,8 +526,12 @@ class MihonChannelHandler(private val app: Application) {
     private fun clearSourceData(arguments: Map<String, Any?>) {
         val loaded = loader.load(arguments.requiredString("packageName"))
         val source = loaded.source(arguments.requiredString("sourceId"))
-        if (source is ConfigurableSource) source.getSourcePreferences().edit().clear().commit()
-        if (source is ConfigurableAnimeSource) source.getSourcePreferences().edit().clear().commit()
+        if (source is ConfigurableSource) {
+            MihonPreferenceBridge.clear(app, sourceId(source), source.getSourcePreferences())
+        }
+        if (source is ConfigurableAnimeSource) {
+            MihonPreferenceBridge.clear(app, sourceId(source), source.getSourcePreferences())
+        }
         if (source is HttpSource || source is AnimeHttpSource) {
             val network = Injekt.get<NetworkHelper>()
             val (_, _, baseUrl) = httpSurface(source)
@@ -555,12 +555,16 @@ class MihonChannelHandler(private val app: Application) {
         return loaded.source(sourceId)
     }
 
+    /**
+     * 让源读到库里的偏好快照。按台账写（[MihonPreferenceBridge.applySnapshot]）：同一份快照随每次请求
+     * （含逐张页图）重复到达时只做比较、不落盘。
+     */
     private fun applyPreferences(source: Any, arguments: Map<String, Any?>) {
         when (source) {
             is ConfigurableSource ->
-                MihonPreferenceBridge.apply(app, source, arguments.mapList("preferences"))
+                MihonPreferenceBridge.applySnapshot(app, source, arguments.mapList("preferences"))
             is ConfigurableAnimeSource ->
-                MihonPreferenceBridge.apply(app, source, arguments.mapList("preferences"))
+                MihonPreferenceBridge.applySnapshot(app, source, arguments.mapList("preferences"))
             else -> Unit
         }
     }

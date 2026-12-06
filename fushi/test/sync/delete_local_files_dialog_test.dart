@@ -332,7 +332,12 @@ void main() {
       await tester.tap(find.text(t.delete_local_files));
       await tester.pump();
       await tester.tap(find.text(t.dialog_delete));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      // 勾了「从所有设备删除」→ 先过二次确认（反馈 _I3CLNpGmv）。
+      await tester.tap(
+        find.byKey(const ValueKey<String>('delete_sync_everywhere_confirm_ok')),
+      );
+      await tester.pumpAndSettle();
 
       expect(got!.scope, DeleteScope.syncEverywhere);
       expect(got!.deleteLocalFiles, isFalse);
@@ -366,7 +371,12 @@ void main() {
       await tester.tap(find.text(t.delete_scope_sync_everywhere));
       await tester.pump();
       await tester.tap(find.text(t.dialog_delete));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      // 勾了「从所有设备删除」→ 先过二次确认（反馈 _I3CLNpGmv）。
+      await tester.tap(
+        find.byKey(const ValueKey<String>('delete_sync_everywhere_confirm_ok')),
+      );
+      await tester.pumpAndSettle();
 
       expect(persisted!.syncEverywhere, isTrue);
       expect(persisted!.deleteLocalFiles, isFalse);

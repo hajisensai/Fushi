@@ -1630,7 +1630,9 @@ void main() {
     // 按钮复用设置面板同一出口，不新增平行状态。
     expect(
       page,
-      contains('_setVideoDanmakuEnabled(!appModel.videoDanmakuEnabled)'),
+      contains(
+        '_setVideoDanmakuEnabled(!appModel.prefsRepo.videoDanmakuEnabled)',
+      ),
     );
   });
 }

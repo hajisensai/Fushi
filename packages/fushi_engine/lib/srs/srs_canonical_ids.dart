@@ -18,6 +18,7 @@
 /// [SrsResolvedMiningDestination.deckFellBack]），不清空用户设置。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 
@@ -52,7 +53,7 @@ Future<Map<String, String>> srsCanonicalIdMap(
     );
     final List<String> canon = await lookup(batch);
     if (canon.length != batch.length) {
-      throw StateError(
+      throw InvariantError(
         'canonical_ids answered ${canon.length} ids for ${batch.length}',
       );
     }

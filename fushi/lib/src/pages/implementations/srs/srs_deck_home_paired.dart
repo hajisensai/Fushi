@@ -272,8 +272,7 @@ class _SrsPairedHosts extends ChangeNotifier {
   /// 冷启动第一次对账时：落盘缓存里、配置里还有、内存里还没有的主机恢复成上次的样子（没有会话）。
   Map<String, _PairedHost> _restore(List<InterconnectHostTarget> configured) {
     if (_restored) return const <String, _PairedHost>{};
-    final String? raw = connector.readHomeCache();
-    if (raw == null) return const <String, _PairedHost>{};
+    final String raw = connector.readHomeCache();
     _restored = true;
     _persisted = raw;
     if (raw.isEmpty) return const <String, _PairedHost>{};
@@ -681,9 +680,7 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
             child: Text(
               t.srs_remote_review_hint,
               style: context.fushiType.bodySmall.copyWith(
-                color: isGlassDesign(context)
-                    ? appleColorsOf(context).secondaryLabel
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
+                color: FushiRoleColors.of(context).secondaryLabel,
               ),
             ),
           ),

@@ -39,12 +39,12 @@ Future<bool> decideMangaAiOcrDefaultHeadless(
   AppModel appModel, {
   required bool? consent,
 }) async {
-  if (appModel.mangaOcrAiMode.isNotEmpty) return true;
+  if (appModel.prefsRepo.mangaOcrAiMode.isNotEmpty) return true;
   final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
       .resolve(AiFeature.mangaOcr, appModel.prefsRepo.aiProviders);
   if (provider == null) return true;
   if (consent == null) return false;
-  await appModel.setMangaOcrAiMode(
+  await appModel.prefsRepo.setMangaOcrAiMode(
     (consent ? MangaAiOcrMode.lowConfidence : MangaAiOcrMode.off).storageKey,
   );
   return true;

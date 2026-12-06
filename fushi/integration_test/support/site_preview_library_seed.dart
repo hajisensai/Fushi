@@ -23,12 +23,15 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart' show srsSampleCardFields;
 import 'package:fushi_engine/srs/srs_builtin.dart' show srsFushiCardFieldId;
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
+
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 /// 播种结果：各域条目在库里的标识，供后续开页 / 断言。
 class SitePreviewLibrary {
@@ -112,7 +115,7 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
       ),
     );
   }
-  final ReaderPositionRepository positions = ReaderPositionRepository(db);
+  final ReaderProgressStore positions = ReaderProgressStore(db);
   // 进度：第一本读到约四成（首页「继续阅读」主卡），后两本少量。
   const List<(int, int)> bookProgress = <(int, int)>[
     (1, 4200),
@@ -122,10 +125,13 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
   for (int i = 0; i < bookKeys.length && i < bookProgress.length; i++) {
     final EpubBookRow? row = await db.getEpubBook(bookKeys[i]);
     if (row == null) continue;
-    await positions.save(
-      bookUid: row.uid,
-      sectionIndex: bookProgress[i].$1,
-      normCharOffset: bookProgress[i].$2,
+    await positions.commit(
+      LocalProgressWrite(
+        bookUid: row.uid,
+        sectionIndex: bookProgress[i].$1,
+        normCharOffset: bookProgress[i].$2,
+        charAnchor: ReaderCharAnchor.unmeasured,
+      ),
     );
   }
   for (int i = 0; i < bookKeys.length && i < 2; i++) {
@@ -157,12 +163,12 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
   for (final Map<String, Object?> v in videos.reversed) {
     final String path = abs(v['file']);
     final String uid = singleVideoBookUid(path);
-    await videoRepo.saveVideoBook(
+    await videoRepo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(v['title']! as String),
-        videoPath: Value(path),
-        coverPath: Value(abs(v['cover'])),
+        videoPath: Value(rootRegistry.toStored(path)),
+        coverPath: Value(rootRegistry.toStored(abs(v['cover']))),
       ),
     );
     videoUids.insert(0, uid);
@@ -171,10 +177,10 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
     // 进度落在产物片长以内（三到八成），不然一抽到真实时长就显示「已看完」。
     final double seconds =
         double.tryParse('${videos[i]['seconds'] ?? ''}') ?? 3;
-    await db.updateVideoBookPosition(
-      videoUids[i],
-      (seconds * 1000 * (0.3 + 0.1 * (i % 6))).round(),
-      playedAt: now.subtract(Duration(hours: i + 1)).millisecondsSinceEpoch,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(videoUids[i]),
+      positionMs: (seconds * 1000 * (0.3 + 0.1 * (i % 6))).round(),
+      at: now.subtract(Duration(hours: i + 1)).millisecondsSinceEpoch,
     );
     if (i >= 3) continue;
     await segment(
@@ -232,13 +238,10 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
       );
       final DateTime end = start.add(Duration(minutes: 70 - i * 12));
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: gameIds[i],
-          startMs: start.millisecondsSinceEpoch,
-          endMs: end.millisecondsSinceEpoch,
-          durationSeconds: end.difference(start).inSeconds,
-          dateKey: FushiDatabase.statDateKeyOf(end),
-        ),
+        gameId: gameIds[i],
+        startMs: start.millisecondsSinceEpoch,
+        endMs: end.millisecondsSinceEpoch,
+        durationSeconds: end.difference(start).inSeconds,
       );
     }
   }
@@ -250,7 +253,7 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
     await addLocalFolderAsSource(
       db: db,
       transcribeAudiobook: null,
-      mediaKind: 'music',
+      kind: SourceLibraryKind.music,
       path: p.join(fixtures.path, 'music'),
     );
     musicTracks = (await db.select(db.musicTracks).get()).length;

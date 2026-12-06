@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
 // 「这句话有没有送到」的守卫（拍板台 design-arch-b1-ai-ask-outcome-wire）。
 //
 // 起因：app 本机界面知道一句话被作废了（`AgentSendOutcome`，#4656 / #4660），命令行

@@ -246,12 +246,12 @@ void main() {
     ]);
   });
 
-  test('越界页号抛 RangeError，不打源', () async {
+  test('越界页号是调用方违约（ContractError），不打源', () async {
     final _FakeFetcher fetcher = _FakeFetcher();
     final OnlineMangaReaderSession session = await open(fetcher, pages: 2);
     addTearDown(session.close);
-    expect(() => session.page(2), throwsRangeError);
-    expect(() => session.cacheIdentity(-1), throwsRangeError);
+    expect(() => session.page(2), throwsArgumentError);
+    expect(() => session.cacheIdentity(-1), throwsArgumentError);
     expect(fetcher.calls, isEmpty);
   });
 }

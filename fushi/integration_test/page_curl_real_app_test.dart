@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -105,11 +106,11 @@ const String _positionJs = r'''
   var r = window.fushiReader;
   return JSON.stringify({
     file: (document.baseURI || '').split('/').pop(),
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function')
+    firstChar: r
       ? r.getFirstVisibleCharOffset() : -1,
     pagePos: (r && typeof r.getPagePosition === 'function' && typeof r.getScrollContext === 'function')
       ? r.getPagePosition(r.getScrollContext()) : null,
-    busy: !!(r && typeof r.pageTurnBusy === 'function' && r.pageTurnBusy()),
+    busy: !!(r && r.pageTurnBusy()),
     curl: !!(r && r._curl),
     pt: document.documentElement.getAttribute('data-fushi-pt'),
     bodyTransform: document.body.style.transform || '',
@@ -727,7 +728,7 @@ Future<void> _run(
   String wm,
 ) async {
   await source.setReaderWritingMode(wm);
-  await source.setReaderViewMode('paginated');
+  await source.setReaderViewMode(ReaderViewMode.paginated);
   await source.setPageTurnAnimation(PageTurnAnimation.curl);
   await source.setPageTurnAnimationSpeed(PageTurnAnimationSpeed.normal);
   await source.setPageTurnFollowDrag(true);
@@ -776,7 +777,7 @@ void main() {
           await _pumpFor(tester, const Duration(seconds: 2));
           await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final String baseWritingMode = source.readerWritingMode;
           final PageTurnAnimation baseEffect = source.pageTurnAnimation;
           final PageTurnAnimationSpeed baseSpeed =

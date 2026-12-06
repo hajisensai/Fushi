@@ -52,17 +52,27 @@ export 'package:fushi_engine/sync/interconnect_host_runtime.dart'
 
 /// app 当 host 时共用的一份图形字幕整轨抽取（`FushiSyncServer.graphicSubtitleTrackExporter`
 /// 在 app 上的生产实现，与无头服务端同一个引擎类）：导出缓存落登记的
-/// [HostSubsystemArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
+/// [EngineStorageArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
 final InterconnectGraphicSubtitleExporter _appGraphicSubtitleExporter =
     InterconnectGraphicSubtitleExporter(
-      locateExportDirectory: () => AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.graphicSubTracks],
-      ),
+      locateExportDirectory: () =>
+          AppPaths.areaDirectory(EngineStorageArea.graphicSubTracks),
     );
 
 /// Runs before a game stream session opens. [gameId] is the library id of a
 /// remotely launched game, or null when the host streams its running game.
 typedef GameStreamStartingCallback = Future<void> Function({String? gameId});
+
+/// 开游戏串流被拒：此刻没有在跑的 Windows 游戏会话、互联服务起不来、或起服务期间游戏会话变了。
+/// 都是运行期状态，不是编程错误——游戏首页的 `on Exception` 错误边界把 [message] 拼进失败 toast。
+final class GameStreamStartException implements Exception {
+  const GameStreamStartException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 /// Result of a [FushiSyncServerController.start] attempt, so the caller (the
 /// settings toggle) can surface the right message while a headless app-init
@@ -315,12 +325,12 @@ class FushiSyncServerController extends ChangeNotifier {
     if (!Platform.isWindows ||
         hook.boundWindow?.hwnd != hwnd ||
         !hook.isActive) {
-      throw StateError('需要当前运行中的 Windows 游戏会话');
+      throw const GameStreamStartException('需要当前运行中的 Windows 游戏会话');
     }
     if (!isRunning) {
       final FushiServerStartOutcome outcome = await start();
       if (outcome is! FushiServerStarted) {
-        throw StateError('无法启动 Fushi 互联服务');
+        throw const GameStreamStartException('无法启动 Fushi 互联服务');
       }
     }
     final GalHookSessionState currentHook =
@@ -329,7 +339,7 @@ class FushiSyncServerController extends ChangeNotifier {
         currentHook.boundWindow?.hwnd != hwnd ||
         currentHook.sessionStartedAt != hook.sessionStartedAt) {
       _detachGameStreamTexthooker();
-      throw StateError('游戏会话已变化，请重新开启串流');
+      throw const GameStreamStartException('游戏会话已变化，请重新开启串流');
     }
     await _onGameStreamStarting?.call(gameId: gameId);
     _gameStreamHwnd = hwnd;
@@ -464,6 +474,10 @@ class FushiSyncServerController extends ChangeNotifier {
   /// 修法是把「同一时刻只允许一次启动编排」变成状态机的一部分：并发调用返回同一个
   /// future，而不是各干各的。
   Future<FushiServerStartOutcome>? _starting;
+
+  /// 在飞那次启动**落地**的信号：不论成败都正常完成，只给 [stop] 排序用（它要等启动落地再拆，
+  /// 但启动的失败归 [start] 的调用方处理，不该在停机路径上被接住吞掉）。
+  Future<void>? _startSettled;
   // Active LAN discovery browsers registered for app-exit teardown. Discovery is
   // owned by the sync-settings page widget (it lives only while that page is
   // open), but its underlying Bonsoir browser posts mDNS events onto the
@@ -681,9 +695,15 @@ class FushiSyncServerController extends ChangeNotifier {
     final Future<FushiServerStartOutcome>? inFlight = _starting;
     if (inFlight != null) return inFlight;
     final Future<FushiServerStartOutcome> started = _start();
+    final Completer<void> settled = Completer<void>();
     _starting = started;
+    _startSettled = settled.future;
     return started.whenComplete(() {
-      if (identical(_starting, started)) _starting = null;
+      if (identical(_starting, started)) {
+        _starting = null;
+        _startSettled = null;
+      }
+      settled.complete();
     });
   }
 
@@ -707,7 +727,7 @@ class FushiSyncServerController extends ChangeNotifier {
       // retries automatically.
       notifyListeners();
       return FushiServerPortInUse(e.port);
-    } catch (e) {
+    } on Exception catch (e) {
       // BUG-1551：同上，只清自己。此外这个 catch 罩着 `_startBroadcast`——广播失败
       // 时 socket 已经绑上了，直接把句柄丢掉就是泄漏一个停不掉的监听端口，故先把它
       // 关干净再报错。
@@ -716,6 +736,12 @@ class FushiSyncServerController extends ChangeNotifier {
       // the user's hosting preference.
       notifyListeners();
       return FushiServerStartError(friendlySyncErrorDetail(e));
+    } catch (_) {
+      // 原生库加载失败等 Error（BUG-5633）：不是「这次没起来」的业务结果，照样回滚已持有的
+      // 资源，然后抛给调用方 / zone 总出口，不折成 [FushiServerStartError]。
+      await _rollbackFailedStart(server);
+      notifyListeners();
+      rethrow;
     }
   }
 
@@ -824,19 +850,16 @@ class FushiSyncServerController extends ChangeNotifier {
         gameStreamService,
       ),
       // TODO-1215: bridge dictionary media bytes (gaiji/accent SVG) to the
-      // FFI engine so the browser extension's rewritten <img> GET can fetch
-      // them. Null-safe: before the engine is initialised it yields null and
-      // the endpoint answers 404.
+      // dictionary engine isolate so the browser extension's rewritten <img>
+      // GET can fetch them. With no dictionaries loaded it yields null and the
+      // endpoint answers 404.
       dictionaryMediaProvider: HostProvided<HostDictionaryMediaProvider>(
-        (String dict, String mediaPath) => FushiDicts.isInitialized
-            ? FushiDicts.instance.getMediaFile(dict, mediaPath)
-            : null,
+        FushiDicts.mediaFile,
       ),
-      // 对端弹窗渲染本机查词结果时用本机的词典样式（`/api/lookup/dictionary/styles`）。
+      // 对端弹窗渲染本机查词结果时用本机的词典样式（`/api/lookup/dictionary/styles`）：
+      // 引擎快照里的，没装词典时是空表。
       dictionaryStylesProvider: HostProvided<HostDictionaryStylesProvider>(
-        () => FushiDicts.isInitialized
-            ? FushiDicts.dictionaryStyles
-            : const <String, String>{},
+        () => FushiDicts.dictionaryStyles,
       ),
       // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 随审批请求交给弹窗显示。
       onPairRequest: HostProvided<HostPairApproval>(_promptPairApproval),
@@ -966,7 +989,7 @@ class FushiSyncServerController extends ChangeNotifier {
           _services.mangaOcrModelServicesFactory.valueOrNull?.call() ??
           const <String, MangaOcrService>{},
       jobRoot: Directory(
-        kAppHostAreas[HostSubsystemArea.mangaOcrJobs].pathUnder(_syncDataDir()),
+        EngineStorageArea.mangaOcrJobs.pathUnder(_syncDataDir()),
       ),
       runAfter: _lastMangaOcrJobs?.whenExecutorsStopped,
     );
@@ -982,9 +1005,7 @@ class FushiSyncServerController extends ChangeNotifier {
   ScreenOcrHost _buildScreenOcrHost(MangaOcrService Function() factory) {
     return ScreenOcrHost(
       service: factory(),
-      workDir: Directory(
-        kAppHostAreas[HostSubsystemArea.screenOcr].pathUnder(_syncDataDir()),
-      ),
+      workDir: Directory(EngineStorageArea.screenOcr.pathUnder(_syncDataDir())),
       externalEngine: _selectScreenOcrEngine,
     );
   }
@@ -1032,14 +1053,10 @@ class FushiSyncServerController extends ChangeNotifier {
     // BUG-1551：先让在飞的那次启动落地，再拆。否则「拨开→立刻拨关」会是：stop 看到
     // `_server == null` 空转并写 serverEnabled=false，随后 start 落地绑上端口并把
     // 意图改写回 true —— 开关显示关闭、host 却在跑并对外广播，下次启动还自动开。
-    final Future<FushiServerStartOutcome>? inFlight = _starting;
-    if (inFlight != null) {
-      try {
-        await inFlight;
-      } catch (_) {
-        // 启动失败本身不该挡住停机路径；下面的拆卸对 null 句柄是幂等的。
-      }
-    }
+    // 等的是「落地」信号而不是启动 future 本身：启动失败归 [start] 的调用方处理，这里不接它
+    // 的异常；下面的拆卸对 null 句柄是幂等的。
+    final Future<void>? settling = _startSettled;
+    if (settling != null) await settling;
     // BUG-1573：**先摘句柄再 await**，让 stop 对并发调用幂等。dispose 自己会拆一次，
     // 而调用方（AppModel.dispose）还会 `unawaited(stop())` 一次；两次并发拆卸若各自
     // 先 await 再置空，就会各看到同一个非 null 实例、对它重复 stop。
@@ -1068,7 +1085,7 @@ class FushiSyncServerController extends ChangeNotifier {
   ///
   /// 失败不影响 host 本身，但必须让用户看得到：设置页把它显示在 P2P 开关下面，
   /// [setP2pEnabled] / [setP2pRelayUrls] 的调用方操作完也读它报一次。原生库 fushi_p2p 加载
-  /// 不了（`FushiP2pUnavailableError`，带库名与试过的每条路径）走的就是这里——那是部署缺陷，
+  /// 不了（`NativeLibraryUnavailableError`，带库名与试过的每条路径）走的就是这里——那是部署缺陷，
   /// 不能只进日志、界面上开关照常显示已开。
   String? get p2pLastError => _runtime.p2pLastError;
 

@@ -260,4 +260,33 @@ void main() {
       throwsA(anything),
     );
   });
+
+  test('本机密钥项字段类型不对：一律 FormatException（调用方逐项丢弃）', () {
+    final Map<String, Object?> kdf = SrsKdf.fresh().toJson();
+    for (final Map<String, Object?> bad in <Map<String, Object?>>[
+      <String, Object?>{'key': 42, 'kdf': kdf},
+      <String, Object?>{'key': 'aa', 'kdf': kdf, 'pending': 'yes'},
+      <String, Object?>{
+        'key': 'aa',
+        'kdf': <Object?>[kdf],
+      },
+      <String, Object?>{
+        'key': 'aa',
+        'kdf': <Object?, Object?>{1: 'x', ...kdf},
+      },
+    ]) {
+      expect(
+        () => SrsLocationKey.fromJson(bad),
+        throwsFormatException,
+        reason: '$bad',
+      );
+    }
+    final SrsLocationKey ok = SrsLocationKey.fromJson(<String, Object?>{
+      'key': 'aa',
+      'kdf': kdf,
+      'pending': true,
+    });
+    expect(ok.keyHex, 'aa');
+    expect(ok.pendingEnable, isTrue);
+  });
 }

@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -13,12 +11,13 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'test_helpers.dart';
 
 /// 跨章性能实测 itest —— 只产出分段计时，不做性能断言（避免机器差异假红）。
 ///
-/// 驱动路径是**生产通道**：`window.flutter_inappwebview.callHandler('onBoundarySwipe')`
+/// 驱动路径是**生产通道**：`window.fushiBridge.emit('onBoundarySwipe')`
 /// —— 与用户在章末继续滚轮/滑动时 JS 侧发出的完全同一个事件，因此测的是真实
 /// `onBoundarySwipe → _handlePageTurnLimit → _navigateToVirtualPage → loadUrl →
 /// onLoadStop → setup 脚本 → 桥接/高亮 → JS initialize+restore` 全链路。
@@ -158,7 +157,7 @@ void main() {
         final String from = visited.last;
         final int before = ReaderChapterPerfTrace.completed.length;
         await runInWebView!(
-          "window.flutter_inappwebview.callHandler('onBoundarySwipe', '$dir');",
+          "window.fushiBridge.emit('onBoundarySwipe', '$dir');",
         );
         bool landed = false;
         for (int p = 0; p < 1500; p++) {
@@ -228,7 +227,7 @@ void main() {
       Future<void> swipe(String dir) async {
         final int before = ReaderChapterPerfTrace.completed.length;
         await ReaderFushiPage.debugEvaluateJavascript!(
-          "window.flutter_inappwebview.callHandler('onBoundarySwipe', '$dir');",
+          "window.fushiBridge.emit('onBoundarySwipe', '$dir');",
         );
         for (int p = 0; p < 1500; p++) {
           await tester.pump(const Duration(milliseconds: 20));

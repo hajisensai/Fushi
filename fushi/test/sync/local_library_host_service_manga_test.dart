@@ -77,7 +77,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: kMangaPackageMarker,
-        extractDir: dir.path,
+        extractDir: rootRegistry.toStored(dir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -173,7 +173,7 @@ void main() {
         bookKey: 'novel',
         title: 'novel',
         epubPath: 'original.epub',
-        extractDir: dir.path,
+        extractDir: rootRegistry.toStored(dir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -267,7 +267,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: kMangaPackageMarker,
-        extractDir: dir.path,
+        extractDir: rootRegistry.toStored(dir.path),
         chapterCount: chapterKeys.length,
         chaptersJson: jsonEncode(<Map<String, Object?>>[
           for (int i = 0; i < chapterKeys.length; i++)
@@ -593,11 +593,10 @@ void main() {
     late LocalLibraryHostService online;
 
     setUp(() {
-      // 现取页的临时缓存按 bookKey 定位在系统临时目录；先清掉上次残留，免得命中旧页。
+      // 现取页的临时缓存按 bookKey 定位在登记区域里；先清掉上次残留，免得命中旧页。
       final Directory pageCache = Directory(
         p.join(
-          Directory.systemTemp.path,
-          'fushi_interconnect_manga',
+          onlineMangaPageCacheRoot().path,
           mangaChapterDigest('mihon-none'),
         ),
       );
@@ -1033,7 +1032,7 @@ class _FakeOnlineReader implements OnlineMangaHostReader {
 }
 
 /// 数全表读书库的次数（逐页请求不该走全表）。
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase() : super.forTesting(NativeDatabase.memory());
 
   int allBookReads = 0;

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show StringExpressionOperators, Value;
@@ -20,7 +19,7 @@ import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
 import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -372,7 +371,7 @@ class LnReaderOnlineLibrary {
       await refreshDetails(plugin.id, novel);
       return;
     }
-    final String extractDir = row.extractDir;
+    final String extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
     // 逐章读已取过的正文与插图、读封面、整本重新打 ZIP 都与章数 / 图量成正比
     // （几百章带图的连载是几十 MB 的同步读盘 + 压缩），整段放后台 isolate。
     final Uint8List bytes = await buildLnReaderOnlineEpubInBackground(
@@ -391,9 +390,7 @@ class LnReaderOnlineLibrary {
         ),
       ),
     );
-    final Directory temp = await Directory.systemTemp.createTemp(
-      'fushi-lnreader-',
-    );
+    final Directory temp = await createScratchTemp('fushi-lnreader-');
     try {
       final File epub = File(p.join(temp.path, 'book.epub'));
       await epub.writeAsBytes(bytes, flush: true);
@@ -537,7 +534,7 @@ Uint8List buildLnReaderOnlineEpub(LnReaderOnlineEpubRequest request) {
 /// [LnReaderOnlineLibrary]）带过 isolate 边界。
 Future<Uint8List> buildLnReaderOnlineEpubInBackground(
   LnReaderOnlineEpubRequest request,
-) => Isolate.run<Uint8List>(
+) => runIsolateWithRoots<Uint8List>(
   () => buildLnReaderOnlineEpub(request),
   debugName: 'LnReaderOnlineEpub.build',
 );
@@ -612,7 +609,9 @@ LnReaderOnlineChapterLoader? lnReaderOnlineChapterLoaderFor({
   required LnReaderManager Function() manager,
   bool? onlineSourcesAvailable,
 }) {
-  if (!(onlineSourcesAvailable ?? isNovelOnlineSourcesAvailable)) return null;
+  if (!(onlineSourcesAvailable ?? OnlineSourceKind.novel.isAvailable)) {
+    return null;
+  }
   final LnReaderOnlineBookDescriptor? descriptor =
       LnReaderOnlineBookDescriptor.tryParse(row?.sourceMetadata);
   if (row == null || descriptor == null) return null;
@@ -770,13 +769,9 @@ class LnReaderOnlineChapterLoader extends SerialOnlineNovelChapterLoader
 
   /// 描述符里的插件（已装列表里找）；没装抛 [LnReaderOnlinePluginMissing]。
   Future<LnReaderInstalledPlugin> _installedPlugin() async {
-    // ensureReady 而不是 initialise：state.json 读不出来时 initialise 不抛、已装
-    // 列表是空占位，下面就会误报「插件没装」，把读盘错误藏起来。
-    await manager.ensureReady();
-    for (final LnReaderInstalledPlugin candidate in manager.installed) {
-      if (candidate.id == descriptor.pluginId) return candidate;
-    }
-    throw LnReaderOnlinePluginMissing(descriptor.pluginId);
+    // 直接查表；旧状态没导入时抛导入错误，不误报成「插件没装」。
+    return await manager.findInstalled(descriptor.pluginId) ??
+        (throw LnReaderOnlinePluginMissing(descriptor.pluginId));
   }
 
   /// 补取串行：同一章的两轮（自动 + 手动）不并发读改写同一个章节文件。
@@ -887,7 +882,7 @@ class LnReaderOnlineChapterLoader extends SerialOnlineNovelChapterLoader
       extractDir,
       index,
     );
-    // 读改写放进事务：阅读器后台整本重算的写回（`persistRecomputedChapterCharCounts`）
+    // 读改写放进事务：阅读器后台整本重算的写回（`OpenedEpubBook.persistChapterCharCounts`）
     // 也是对同一行 chaptersJson 的读改写。不串行的话，一方读到旧行、另一方中途
     // 写入、前者再整列写回，就把后者的值盖掉（正文字数被写回成占位页字数，或口径
     // 标记被冲掉）。数字在事务外算好，事务里只有两条 SQL。
@@ -907,10 +902,10 @@ class LnReaderOnlineChapterLoader extends SerialOnlineNovelChapterLoader
 
 /// 后台 isolate 里数解压树第 [index] 章的字数（[EpubBook.chapterCharacterCount]）。
 ///
-/// 顶层函数：方法里的 `Isolate.run` 闭包会和同一方法里引用 `this` 的闭包（事务）
+/// 顶层函数：方法里的 `runIsolateWithRoots` 闭包会和同一方法里引用 `this` 的闭包（事务）
 /// 共享捕获上下文，把持有数据库句柄的加载器带过 isolate 边界、发送失败。
 Future<int> _chapterCharacterCountInBackground(String extractDir, int index) =>
-    Isolate.run(
+    runIsolateWithRoots(
       () => EpubParser.parseFromExtracted(
         extractDir,
       ).chapterCharacterCount(index),

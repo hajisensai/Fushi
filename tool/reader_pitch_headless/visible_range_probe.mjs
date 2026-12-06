@@ -21,10 +21,10 @@ const W = 1000, H = 800, PT = 24, PB = 32, PL = 20, PR = 28;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
 
-// fushiProgressDetails 不在引擎产物里（它是 webview.part.dart 的 setup 脚本一段），按
+// fushiProgressDetails 不在引擎产物里（它是 fushi/assets/reader_engine/install.js 的一段），按
 // reader_production_js_behavior_test 的切法从源码切出真实协议函数注入，探的就是生产协议。
 function progressDetailsSource() {
-  const src = fs.readFileSync(path.join(REPO, 'fushi/lib/src/pages/implementations/reader_fushi/webview.part.dart'), 'utf8').replace(/\r\n/g, '\n');
+  const src = fs.readFileSync(path.join(REPO, 'fushi/assets/reader_engine/install.js'), 'utf8').replace(/\r\n/g, '\n');
   const start = src.indexOf('window.fushiProgressDetails = function()');
   const end = src.indexOf('\n  };', start);
   if (start < 0 || end < 0) throw new Error('fushiProgressDetails source not found');
@@ -95,7 +95,7 @@ const GEOMETRIES = [
 async function openChapter(geom) {
   const engine = fs.readFileSync(path.join(os.tmpdir(), geom.engine), 'utf8');
   const CONFIG = {
-    vnMode: false, continuousMode: geom.continuous, perfTraceEnabled: false,
+    viewMode: geom.continuous ? 'continuous' : 'paginated', perfTraceEnabled: false,
     chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: W, dartPageHeight: H,
     initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
   };

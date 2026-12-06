@@ -492,7 +492,7 @@ Future<void> _importDemoDictionaries(AppModel appModel) async {
   for (final File zip in zips) {
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: zip,
         progressNotifier: progress,
         onImportSuccess: () {},
@@ -502,7 +502,7 @@ Future<void> _importDemoDictionaries(AppModel appModel) async {
     }
   }
   debugPrint(
-    '[site-preview] dictionaries=${appModel.dictionaries.length}'
+    '[site-preview] dictionaries=${appModel.dictRepo.dictionaries.length}'
     ' (zips=${zips.length})',
   );
 }
@@ -588,11 +588,11 @@ Future<void> _sceneVideo(_Ctx c) async {
   File(_demoPath('video/demo.srt')).copySync(p.join(dir.path, 'clip.srt'));
   final VideoBookRepository repo = VideoBookRepository(c.appModel.database);
   final String uid = singleVideoBookUid(video.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(title),
-      videoPath: Value(video.absolute.path),
+      videoPath: Value(rootRegistry.toStored(video.absolute.path)),
     ),
   );
 
@@ -749,7 +749,7 @@ Future<void> _sceneAudiobook(_Ctx c) async {
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: 'srt',
-    path: audio.path,
+    path: rootRegistry.toStored(audio.path),
   );
   await repo.replaceAudio(bookKey: bookKey, audioPaths: <String>[audio.path]);
   await repo.saveCues(bookKey: bookKey, cues: audioCues);
@@ -766,7 +766,8 @@ Future<void> _sceneAudiobook(_Ctx c) async {
     timeout: const Duration(seconds: 60),
     what: '阅读器正文就绪',
   );
-  AudiobookPlayerController? ctrl() => c.appModel.audiobookSession.controller;
+  AudiobookPlayerController? ctrl() =>
+      c.appModel.audiobookHost.audiobookSession.controller;
   await _waitFor(
     tester,
     () => (ctrl()?.chapterCueCount ?? 0) > 0,
@@ -905,7 +906,7 @@ Future<void> _sceneManga(_Ctx c) async {
       bookKey: bookKey,
       title: 'ドラえもん',
       epubPath: 'manga.json',
-      extractDir: dir.path,
+      extractDir: rootRegistry.toStored(dir.path),
       chapterCount: payloadPages.length,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1182,13 +1183,13 @@ Future<void> _sceneOverview(_Ctx c) async {
   // 复习模块出厂开，但隔离库的首启迁移可能把它记成关；官网要拍到它。
   await appModel.setModuleEnabled(ModuleId.srs, true);
   // 有用户笔记时首次进复习页会先问一次「复习同步已升级」，截图里不要这个框。
-  await appModel.setSrsSync2MergeConfirmed(true);
+  await appModel.prefsRepo.setSrsSync2MergeConfirmed(true);
   await _hold(tester, const Duration(seconds: 1));
   await seedSitePreviewLibrary(appModel, Directory(_kLibrary));
   await seedSitePreviewDownloads(appModel.database);
   await seedSitePreviewBrowserSites(appModel);
   // 查词页要有词典；视频 / 漫画等录屏场景之后也会用到，已导入时不重复导入。
-  if (_kDemo.isNotEmpty && appModel.dictionaries.isEmpty) {
+  if (_kDemo.isNotEmpty && appModel.dictRepo.dictionaries.isEmpty) {
     await _importDemoDictionaries(appModel);
   }
   final ProviderContainer container = ProviderScope.containerOf(
@@ -1213,10 +1214,13 @@ Future<void> _sceneOverview(_Ctx c) async {
   HomeVideoPage.debugRefreshVideos?.call();
   await _resizeClient(tester, _kOverviewSize);
 
-  final String designBefore = appModel.themeNotifier.designSystem;
+  final String designBefore =
+      appModel.themeNotifier.designSystemPreference.designSystem;
   try {
     for (final (String design, String prefix) in _kOverviewDesigns) {
-      await appModel.themeNotifier.setDesignSystem(design);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        design,
+      );
       HomePage.debugSelectTab!(HomeTab.home);
       await _hold(tester, const Duration(seconds: 3));
       for (final HomeTab tab in tabs) {
@@ -1228,7 +1232,9 @@ Future<void> _sceneOverview(_Ctx c) async {
       }
     }
   } finally {
-    await appModel.themeNotifier.setDesignSystem(designBefore);
+    await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+      designBefore,
+    );
   }
   HomePage.debugSelectTab!(HomeTab.home);
   await _hold(tester, const Duration(milliseconds: 800));
@@ -1304,10 +1310,10 @@ void main() {
       await launchFushiTestApp();
       expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setAppThemeKey('m3-baseline');
-      await appModel.setBrightnessMode('light');
-      await appModel.setOnboardingFinished(value: true);
-      await appModel.setOnboardingHomeCardDismissed(value: true);
+      await appModel.themeNotifier.setAppThemeKey('m3-baseline');
+      await appModel.themeNotifier.setBrightnessMode('light');
+      await appModel.prefsRepo.setOnboardingFinished(value: true);
+      await appModel.prefsRepo.setOnboardingHomeCardDismissed(value: true);
       // 视频库顶上「配置可选在线服务」横幅（缺 API key 的提示）不进官网截图。
       await appModel.prefsRepo.dismissVideoOnlineServicesSetup();
       await _hold(tester, const Duration(seconds: 2));
@@ -1345,7 +1351,7 @@ void main() {
       if (anyScene) {
         expect(_kDemo, isNotEmpty, reason: '录屏需要 SITE_PREVIEW_DEMO');
         // 全貌场景（查词页）可能已经导入过。
-        if (appModel.dictionaries.isEmpty) {
+        if (appModel.dictRepo.dictionaries.isEmpty) {
           await _importDemoDictionaries(appModel);
         }
         await configureFakeAnkiConnect(tester, anki);

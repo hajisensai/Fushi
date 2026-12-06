@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -35,29 +39,74 @@ void main() {
   };
 
   test('扫描器只依赖登记表、路径工具与所有者接口（够不着所有者的布局）', () {
-    expect(importsOf('lib/src/storage/storage_usage_service.dart'), <String>{
+    const String engine = '../packages/fushi_engine/lib/storage';
+    expect(importsOf('$engine/storage_usage_scanner.dart'), <String>{
+      // `unawaited(ledger.requestMeasure())`：让回收器后台补量待测的账本条目。
+      'dart:async',
       'dart:io',
-      'dart:isolate',
+      'package:path/path.dart',
+      'package:fushi_engine/foundation/storage_area.dart',
+      // 受管文件账本的读模型（第 3 批 D3）：账本登记区域的字节取账本，不整树走盘。它是
+      // 跨区域的通用账本，不带任何所有者的布局（见下一条）。
+      'package:fushi_engine/storage/storage_ledger_view.dart',
+      'package:fushi_engine/storage/storage_tree_walk.dart',
+      'package:fushi_engine/storage/storage_usage.dart',
+      'package:fushi_engine/storage/storage_usage_snapshot.dart',
+    }, reason: '扫描器要用某个子系统的落盘规则时，给那个子系统写所有者，不要把依赖加到这里');
+    expect(importsOf('$engine/storage_ledger_view.dart'), <String>{
+      // 账本表、属主枚举与路径换算（rootRegistry）都在 fushi_core。
+      'package:fushi_core/fushi_core.dart',
+      'package:path/path.dart',
+    }, reason: '账本读模型只读账本，不依赖任何具体所有者的落盘规则');
+    expect(importsOf('$engine/storage_usage.dart'), <String>{
+      'dart:io',
       'package:path/path.dart',
       // 视频明细按标题自然序（纯排序函数）。
       'package:fushi_engine/media/collections/shelf_sort.dart',
       'package:fushi_engine/foundation/storage_area.dart',
+      // 所有者经扫描上下文取受管文件账本的读模型（StorageLedgerView.byOwner，BUG-5818）；
+      // 它是通用账本，不带具体所有者（见上一条对它自身依赖的约束）。
+      'package:fushi_engine/storage/storage_ledger_view.dart',
+      'package:fushi_engine/storage/storage_tree_walk.dart',
+    }, reason: '所有者接口不带文案与任何具体所有者');
+    expect(importsOf('$engine/storage_tree_walk.dart'), <String>{
+      'dart:io',
+      // `measureTreeBytes` 等只要一个数的调用方的后台入口：经带根的
+      // `runIsolateWithRoots` 起 isolate（第 3 批起裸 `Isolate.run` 被 lint 禁用），
+      // 只 show 这一个名字（下一条钉住）。
+      'package:fushi_core/fushi_core.dart',
+      'package:path/path.dart',
+    });
+    expect(
+      RegExp(
+        r"import 'package:fushi_core/fushi_core\.dart'\s+show runIsolateWithRoots;",
+      ).hasMatch(source('$engine/storage_tree_walk.dart')),
+      isTrue,
+      reason: '目录遍历只从 fushi_core 取后台 isolate 入口，不碰别的子系统',
+    );
+    // app 的服务只做装配：登记表、根在哪、哪些缓存根整个属于 Fushi。
+    expect(importsOf('lib/src/storage/storage_usage_service.dart'), <String>{
+      'dart:io',
+      'package:path/path.dart',
+      // 库连接、会话临时根与带根的后台 isolate 入口（runIsolateWithRoots）。
+      'package:fushi_core/fushi_core.dart',
+      // 把受管文件账本的读模型接给扫描器（attachManagedLedger，BUG-5818）。
+      'package:fushi_engine/storage/storage_ledger_view.dart',
+      'package:fushi_engine/storage/storage_tree_walk.dart',
+      'package:fushi_engine/storage/storage_usage.dart',
+      'package:fushi_engine/storage/storage_usage_scanner.dart',
+      'package:fushi_engine/storage/storage_usage_snapshot_service.dart',
       'package:fushi/src/storage/app_paths.dart',
       'package:fushi/src/storage/app_storage_areas.dart',
-      'package:fushi/src/storage/storage_area_owner.dart',
-    }, reason: '扫描器要用某个子系统的落盘规则时，给那个子系统写所有者，不要把依赖加到这里');
-    expect(importsOf('lib/src/storage/storage_area_owner.dart'), <String>{
-      'dart:io',
-      'package:flutter/foundation.dart',
-      'package:fushi_engine/foundation/storage_area.dart',
-    }, reason: '所有者接口不带文案与任何具体所有者');
+    });
   });
 
   test('扫描器 / 页面 / 控制通道不写可删性、不裸删、不按明细种类分流', () {
     const List<String> files = <String>[
+      '../packages/fushi_engine/lib/storage/storage_usage_scanner.dart',
       'lib/src/storage/storage_usage_service.dart',
       'lib/src/pages/implementations/storage_usage_view.dart',
-      'lib/src/ops/ctl_settings_body_storage.dart',
+      'lib/src/ops/settings_flow_ops_storage.dart',
     ];
     final RegExp deletabilityLiteral = RegExp(
       r'StorageEntryDeletability\.(?:no|confirm|cacheBulk)\b',
@@ -73,7 +122,7 @@ void main() {
       expect(
         rawDelete.hasMatch(code),
         isFalse,
-        reason: '$path：删除一律经 deleteStorageEntry 交给明细的所有者',
+        reason: '$path：删除一律经快照服务的 deleteEntry 交给明细的所有者',
       );
       expect(
         code.contains('wireKindOf(') || code.contains('.wireKind =='),
@@ -106,7 +155,7 @@ void main() {
       '../packages/fushi_engine/lib/foundation/storage_area.dart',
       'lib/src/storage/app_storage_areas.dart',
       // 所有者接口（条目构造期校验、认领的默认值）与具体所有者。
-      'lib/src/storage/storage_area_owner.dart',
+      '../packages/fushi_engine/lib/storage/storage_usage.dart',
       'lib/src/settings/storage_owners.dart',
       // 一键清缓存的计划：只**读** cacheBulk 这一档。
       'lib/src/settings/storage_usage_actions.dart',
@@ -133,6 +182,7 @@ void main() {
         BackupArchivesOwner,
         SubtitleJobsStorageOwner,
         EpubImageIndexStorageOwner,
+        ScratchSessionsOwner,
       },
     );
     expect(owners.files.deletesPlainFiles, isTrue);

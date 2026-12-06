@@ -22,11 +22,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/srs/srs_card_appearance.dart'
-    show
-        kSrsCardDefaultFontJa,
-        kSrsCardDefaultFontUi,
-        kSrsCardDefaultFontZh,
-        srsCardCssColor;
+    show kSrsCardDefaultFontZh, srsCardCssColor;
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 
 /// 覆盖开着时挂在 body / 卡面根节点上的宿主类名。
@@ -34,12 +30,6 @@ const String kSrsDesignSkinClass = 'fushi-srs-ds';
 
 /// 判定期间挂在 `<html>` 上的类名：覆盖层整体失效，量到的是模板原样。
 const String kSrsDesignSkinMeasuringClass = 'fushi-ds-measuring';
-
-/// 覆盖层的字体链：Apple = 系统字体（SF）在前；MD3 = 界面字体链（与 Fushi 卡片模板默认的
-/// `--fc-font-ui` 同一份）。日文 / 中文按卡面 `lang` 换对应字形的回落链。
-String srsCardDesignSkinFont({required bool apple}) => apple
-    ? '-apple-system, "SF Pro Text", system-ui, "Segoe UI", $kSrsCardDefaultFontJa'
-    : kSrsCardDefaultFontUi;
 
 /// 覆盖层样式（追加在主题样式里）：变量 + 按 `data-fushi-ds` 语义取色的规则。
 ///
@@ -52,7 +42,7 @@ String srsCardDesignSkinCss({
   const String s =
       'html:not(.$kSrsDesignSkinMeasuringClass) body.card.$kSrsDesignSkinClass';
   const String r = '$s #fushi-card-root';
-  final String font = srsCardDesignSkinFont(apple: tokens.apple);
+  final String font = tokens.fontFamily;
   String px(double v) => '${v.toStringAsFixed(1).replaceFirst('.0', '')}px';
   return ':root{'
       '--fushi-ds-fg:${srsCardCssColor(scheme.onSurface)};'
