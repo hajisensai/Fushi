@@ -289,7 +289,7 @@ void main() {
     final FushiShortcutRegistry registry = buildRegistry();
     const InputBinding q = InputBinding(key: LogicalKeyboardKey.keyQ);
     const InputBinding w = InputBinding(key: LogicalKeyboardKey.keyW);
-    // 同一 co-active 组（video）里，Q 在「播放 / 暂停」上，截图当前是 W。
+    // 同一 界面（video）里，Q 在「播放 / 暂停」上，截图当前是 W。
     for (final ShortcutAction action in ShortcutAction.actionsForScope(
       ShortcutScope.video,
     )) {

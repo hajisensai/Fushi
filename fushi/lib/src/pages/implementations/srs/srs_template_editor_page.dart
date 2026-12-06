@@ -71,7 +71,6 @@ import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -365,8 +364,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
     final SrsVisualCompileContext? ctx = _visualCtx;
     if (type == null || ctx == null) return null;
     final AiProviderConfig? provider = ref
-        .read(appProvider)
-        .prefsRepo
+        .read(preferencesRepositoryProvider)
         .resolveAiFeatureProvider(AiFeature.srsTemplate);
     // 没有可用提供商就一个请求都不发（BUG-2694）。
     if (provider == null) return t.ai_assist_no_provider;
@@ -533,6 +531,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
     final Completer<void> done = Completer<void>();
     _saveDone = done;
     setState(() => _saving = true);
+    bool saved = false;
     try {
       final Map<String, String> nameToId = _nameToId;
       // 模板 / CSS / 字段说明一次写入（一个事务、一次缓存刷新），见 saveTemplateEdits。
@@ -554,11 +553,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
           _pendingDescriptions = const <String, String>{};
         }
       });
-      _refreshPreview();
-      FushiToast.show(
-        msg: t.srs_note_types_saved,
-        severity: ToastSeverity.success,
-      );
+      saved = true;
     } catch (e, stack) {
       ErrorLogService.instance.log('SrsTemplateEditor.save', e, stack);
       FushiToast.show(
@@ -570,6 +565,13 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
       if (mounted) setState(() => _saving = false);
       done.complete();
     }
+    // 预览刷新在 catch-all 之外：它读偏好（卡面外观），不让「偏好没装载」被当成保存失败吞掉。
+    if (!saved || !mounted) return;
+    _refreshPreview();
+    FushiToast.show(
+      msg: t.srs_note_types_saved,
+      severity: ToastSeverity.success,
+    );
   }
 
   /// 返回被 [PopScope] 拦下时：保存在途就先等它写完；之后没有未保存的修改直接退出，有（保存失败 / 途中又改）
@@ -741,7 +743,6 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final String title = _template?.name ?? t.srs_note_types_template_edit;
     return PopScope<Object?>(
@@ -752,8 +753,8 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
       child: FushiPageScaffold(
         title: title,
         masthead: true,
-        header: apple ? null : _buildTopBar(context, title),
-        actions: apple || masthead
+        header: _buildTopBar(context, title),
+        actions: masthead
             ? <Widget>[
                 for (final FushiToolbarItem item in <FushiToolbarItem>[
                   ?_aiItem,

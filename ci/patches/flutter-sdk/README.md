@@ -1,9 +1,13 @@
 # Flutter SDK 框架补丁
 
 `<frameworkVersion>/*.patch` 是相对 Flutter SDK 根目录的 unified diff（`-p1`），由
-`ci/apply-patches.sh` 在 `flutter pub get` 之后打进**当前使用的 SDK**（`FLUTTER_ROOT`，
-没设就取 PATH 上 `flutter` 的上两级）。框架 Dart 源码编进 app 快照，所以改
-`packages/flutter` 就能改变发出去的 app，不需要重编引擎。
+`ci/apply-flutter-sdk-patches.sh`（`ci/apply-patches.sh` 调它，bootstrap / setup_worktree / dist prepare /
+各 CI job 都经它）打进**当前使用的 SDK**（`FLUTTER_ROOT`，没设就取 PATH 上 `flutter` 的上两级）。两类：
+
+- 框架 Dart 源码（`packages/flutter/...`）：编进 app 快照，改它就能改变发出去的 app，不需要重编引擎；
+- SDK 启动脚本（`bin/flutter.bat`、`bin/internal/shared.{bat,sh}`）：本机每一次 `flutter` / `dart` 怎么管理这份 SDK（0004）。
+
+补丁只许修改 SDK 已跟踪的文件（新增 / 删除文件脚本直接报错）。
 
 与 pub-cache 补丁的区别：
 
@@ -13,17 +17,27 @@
   worktree、dist_test worker 的所有槽位共用，而不同分支的补丁集不同（比如某分支在 0001 之上
   又加 0002 / 0003）。以前脚本只会「已打就跳过、没打就打」，SDK 被别的分支多打了补丁后，
   0001 正反都打不上，其它分支的 bootstrap / worker prepare 全部失败（Mac worker 就这样停过）。
-  现在 SDK 是 git checkout 时，先把 `packages/` 下被改过的文件还原到 SDK 的 HEAD，再按顺序打本
-  目录的补丁（`-F 0`，不容 fuzz，打不上就失败，绝不半打）。`bin/cache/fushi-sdk-patches.stamp`
-  记下补丁集与打完后 `git diff` 的校验和，SDK 已经是目标状态时什么都不改（另一个 checkout
-  可能正在用这些文件编译）。同一 SDK 的打补丁过程用 `bin/cache/fushi-sdk-patches.lock` 串行化。
+  现在 SDK 是 git checkout 时，补丁点名的每个文件都从 SDK HEAD 的 blob + 本目录补丁集（按序、`-F 0`，
+  不容 fuzz，打不上就失败，绝不半打）在临时目录里重建，**内容不同才**以「同目录临时文件 + 改名」换上
+  （之后打开它的进程读到的要么是旧文件、要么是新文件；**正在执行的 `.bat` 不在此保证之内**：cmd.exe 按路径
+  重开批处理、从记下的偏移接着读，换掉正在跑的 `flutter.bat` / `shared.bat` 时，那个实例会从新文件的旧偏移处
+  往下读，只能靠「内容相同不改写」+ stamp 让它极少发生）；`packages/`、`bin/` 下其余被改过的文件
+  还原到 HEAD。补丁集为空（删掉最后一个补丁、升级 Flutter 时版本目录被清空或删掉）也走这一套：SDK 回到 HEAD。
+  脚本先按 `git rev-parse --local-env-vars` 清掉调用方的 git 仓库局部变量再访问 SDK 的 git（在钩子 /
+  `rebase --exec` / `!` 别名里跑 bootstrap 时，`git -C` 盖不过继承来的 `GIT_DIR` / `GIT_WORK_TREE`，
+  否则读写的是调用方仓库），取不到清单就报错退出。`bin/cache/fushi-sdk-patches.stamp` 记下补丁集与打完后 `git diff -- packages bin` 的校验和，
+  SDK 已经是目标状态时什么都不改（另一个 checkout 可能正在用这些文件编译）。同一 SDK 的打补丁过程用 `bin/cache/fushi-sdk-patches.lock` 串行化。
   SDK 不是 git checkout 时退回旧做法（逐个判断已打 / 打上）。
 - **仍然存在的限制**：同一台机器上两个 checkout 用不同补丁集**同时**跑测试时，后 prepare 的那个会
   改掉先跑的那个正在用的 SDK。只有碰 semantics 的测试受影响；补丁集分歧只在改 SDK 补丁的分支合入
   前短暂存在。
-- 打之前把补丁点名的文件的 CRLF 规范成 LF（Windows 的 SDK checkout 是 CRLF）。
+- 补丁按 LF 写、按 LF 打（临时副本先去掉 CR），写回 SDK 时**保持该文件原有的行尾**：Windows checkout 的
+  `.bat` 是 CR LF（SDK 的 `.gitattributes` 是 `*.bat eol=crlf`），LF 行尾的批处理会在标签 / `GOTO` 上错位，
+  所以绝不能把 `.bat` 留成 LF。
 - 打补丁会**改本机全局 SDK**，同机所有项目都会用上；这里只放框架根因修复，优先回移上游（上游未合入或没有对应 PR 的，在条目里写明来历与删除条件）。
-  对 SDK `packages/` 的手工改动会在下一次 apply-patches 时被还原。
+  对 SDK `packages/`、`bin/` 的手工改动会在下一次 apply-patches 时被还原。回退某个补丁：删掉补丁文件再跑一次
+  `bash ci/apply-patches.sh`（被它点名过的文件随即回到 HEAD；删的是最后一个补丁、目录空了也一样）。
+  SDK 不是 git checkout（压缩包安装）时没有 HEAD 可还原，要去掉补丁只能重装 SDK。
 
 ## 3.50.0
 
@@ -88,3 +102,25 @@ app 侧回归测试（0002 / 0003 共用）：`fushi/test/widgets/semantics_upda
 
 **删除条件**：Flutter 升到修了 #182444 且处理了「被合并的 traversal parent」的版本时删掉 0002 / 0003，
 并确认上面的回归测试仍绿。
+
+### `0004-launcher-drop-caller-git-env.patch`（BUG-5789 / BUG-5749）
+
+本仓自修（上游无对应 PR；上游自己在 `update_engine_version.{sh,ps1}` 里 `unset GIT_DIR` 等三个变量，
+`version.dart` 里也有「cache was poisoned by an app repo's git environment」的回退，但读 HEAD 的
+`shared.{bat,sh}` 与工具本身都没管）。git 在 linked worktree 里给钩子、合并驱动、`rebase --exec`、`!` 别名
+导出绝对路径的 `GIT_DIR` / `GIT_WORK_TREE`；带着它们起启动脚本，`shared.bat:75` 的
+`PUSHD "%FLUTTER_ROOT%" && git rev-parse HEAD`（`shared.sh:124` 的 `git -C`）读到调用方仓库的 HEAD，与
+`flutter_tools.stamp` 不符 → 删 `flutter.version.json`、重建工具，app-jit 训练运行按继承来的变量把调用方仓库的
+提交写成 SDK 版本（2026-12-03 本机共用 SDK 实测被写成 Fushi 提交）。
+
+修法：`shared.bat`（在自己的 `SETLOCAL` 之后）与 `shared.sh` 的 `upgrade_flutter` 先按 git 自己的清单
+（`git rev-parse --local-env-vars`）清掉仓库局部变量，读 HEAD、引擎版本、重建与训练运行都在干净环境里；
+`flutter.bat` 与 `shared.sh` 的 `flutter*` 分支在起 flutter 工具前同样清掉（工具只问 FLUTTER_ROOT 的 git，
+缓存缺失或可疑时会按 git 重算写回，`version.dart:85-130`）。`dart` 起的用户程序照旧拿到调用方的变量。
+清单取不到时报错退出，不带着变量继续。
+
+回归测试：`fushi/test/tools/flutter_sdk_launcher_git_env_test.dart`（临时目录里的假 SDK，用真 SDK HEAD 的启动脚本
+经本目录补丁实跑，不碰本机共用 SDK）。
+
+**删除条件**：上游启动脚本与 flutter 工具自己不再受调用方 `GIT_DIR` / `GIT_WORK_TREE` 影响（读 HEAD 前清变量或
+改用不受它们影响的方式）时删掉，并确认上面的回归测试对未打补丁的上游脚本仍绿。

@@ -17,7 +17,7 @@ import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_activity.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show BookProgressSyncAction;
+    show RemoteBookProgress;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart' show SyncToggle;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -36,6 +36,8 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 // 模块门与取消信号从这里转出：同步入口的消费方（UI 外壳、桌面控制通道、AppModel）
 // 不必另 import。
@@ -1473,7 +1475,7 @@ class HostDictionaryTransferNotPaired implements Exception {
 }
 
 /// 词典管理页「推送到 <服务器>」/「下载到本机」：把**一本**词典传给 / 取自**一台**
-/// 指定 host（[hostId] 按 [remoteDictionaryHostIdOf] 口径）。
+/// 指定 host（[hostId] 是 `HostIdentity.key`）。
 ///
 /// 与 [runManualAssetTransfer] 同一套锁与在飞登记：同一个 `__asset_transfer__`
 /// 忙闸（另一次资产传输在跑 → 返回 null，不排队）、整轮资源、互联通道资源（与
@@ -1482,7 +1484,7 @@ class HostDictionaryTransferNotPaired implements Exception {
 /// 只连这一台，连不上就失败，绝不改投别的 host。
 ///
 /// 包代码、导入、目录对账都在 [SyncOrchestrator.runSingleDictionaryTransfer]；
-/// 导入了词典时 [onPostRun] 收到报告（AppModel 的 `refreshAfterSyncRun`：从库重载
+/// 导入了词典时 [onPostRun] 收到报告（`SyncHostAssembly.refreshAfterSyncRun`：从库重载
 /// 词典 + 重建引擎）。传输失败原样抛出（[SyncAuthError] / [SyncPeerUnreachableError] /
 /// 文件系统错误 …），没配对抛 [HostDictionaryTransferNotPaired]。
 Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
@@ -1790,22 +1792,22 @@ Future<SyncConflict?> syncExitedBookOnChannel({
         await InterconnectMangaChapterSync(db: db, backend: host).syncOne(book);
         return null;
       }
-      if (!InterconnectBookProgressSync.syncsBookProgress(book)) return null;
+      if (!book.progressShape.hasBookLevel) return null;
       final InterconnectBookProgressSync sync = InterconnectBookProgressSync(
         db: db,
         backend: host,
       );
-      final BookProgressSyncStep step = await sync.syncOne(
+      final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
         book,
-        remote: await sync.remoteProgress(book),
+        remote: await sync.remoteValue(book),
       );
-      if (step.action != BookProgressSyncAction.conflict) return null;
+      if (step.action != RegisterSyncAction.conflict) return null;
       return SyncConflict(
         assetKey: book.bookKey,
         dimension: kInterconnectBookProgressDimension,
         title: book.title,
-        localVersion: step.localUpdatedAtMs,
-        remoteVersion: step.remoteUpdatedAtMs,
+        localVersion: step.local.updatedAtMs,
+        remoteVersion: step.remote.updatedAtMs,
       );
   }
   final ChannelSyncFlags flags = await resolveChannelSyncFlags(

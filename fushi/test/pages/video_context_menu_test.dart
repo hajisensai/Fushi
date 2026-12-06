@@ -40,9 +40,9 @@ void main() {
         reason: '按下处的 globalPosition 作 showMenu 锚点',
       );
       expect(
-        page.contains('ladder: _VideoFushiPageState.kVideoMouseLadder'),
+        page.contains('surface: ShortcutSurface.video'),
         isTrue,
-        reason: '必须用视频页那条阶梯，右键改绑本页动作时菜单才会让位',
+        reason: '必须用视频页的分派计划，右键改绑本页动作时菜单才会让位',
       );
     });
 

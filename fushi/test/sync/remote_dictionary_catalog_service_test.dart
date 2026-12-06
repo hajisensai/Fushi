@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
@@ -14,6 +15,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import '../helpers/real_until.dart';
 
 /// 服务器托管词典目录的对账状态机（新增 / 消失 / 回来 / 目录列更新 / 不可达不动），
 /// 以及刷新只问开着「用它查词典」的那台 host。
@@ -66,8 +68,7 @@ void main() {
       );
       final RemoteDictionaryCatalogDiff diff =
           await RemoteDictionaryCatalogService.reconcileHost(
-            db,
-            hostId: 'h1',
+            HostKeyedScope.forTesting(db, 'h1'),
             infos: <RemoteDictionaryInfo>[info('B'), info('A'), info('B')],
             now: 100,
           );
@@ -97,8 +98,7 @@ void main() {
         ),
       );
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('L'), info('N')],
         now: 100,
       );
@@ -162,8 +162,7 @@ void main() {
         ),
       );
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[
           info('L'),
           info('Off', defaultEnabled: false),
@@ -190,8 +189,7 @@ void main() {
 
     test('BUG-4693：快照只播种新行，已有行的配置列不被它改', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 1,
       );
@@ -203,8 +201,7 @@ void main() {
       );
       await activeProfileWith(<String, (int, bool)>{'h1/A': (0, true)});
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 2,
       );
@@ -215,8 +212,7 @@ void main() {
 
     test('刷新保留配置列；目录列（版本）照常更新', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A', revision: 'r1')],
         now: 1,
       );
@@ -228,8 +224,7 @@ void main() {
       );
       final RemoteDictionaryCatalogDiff diff =
           await RemoteDictionaryCatalogService.reconcileHost(
-            db,
-            hostId: 'h1',
+            HostKeyedScope.forTesting(db, 'h1'),
             infos: <RemoteDictionaryInfo>[info('A', revision: 'r2')],
             now: 2,
           );
@@ -243,8 +238,7 @@ void main() {
 
     test('新行按 host 默认开关初始化 hidden；已有行的开关从不被它改', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[
           info('Off', defaultEnabled: false),
           info('On', defaultEnabled: true),
@@ -265,8 +259,7 @@ void main() {
         hidden: false,
       );
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[
           info('Off', defaultEnabled: false),
           info('On', defaultEnabled: false),
@@ -282,14 +275,12 @@ void main() {
 
     test('消失记 missingSince（行与设置保留）；回来清掉；别的 host 不受影响', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A'), info('B')],
         now: 1,
       );
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h2',
+        HostKeyedScope.forTesting(db, 'h2'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 1,
       );
@@ -302,8 +293,7 @@ void main() {
 
       RemoteDictionaryCatalogDiff diff =
           await RemoteDictionaryCatalogService.reconcileHost(
-            db,
-            hostId: 'h1',
+            HostKeyedScope.forTesting(db, 'h1'),
             infos: <RemoteDictionaryInfo>[info('A')],
             now: 10,
           );
@@ -315,8 +305,7 @@ void main() {
 
       // 再刷新一次仍不在：时刻不刷新。
       diff = await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 20,
       );
@@ -324,8 +313,7 @@ void main() {
       expect((await rows())['h1/B']!.missingSince, 10);
 
       diff = await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A'), info('B')],
         now: 30,
       );
@@ -364,9 +352,8 @@ void main() {
     }) async {
       final SyncRepository repo = SyncRepository(db);
       await repo.setFushiClientUrls(urls);
-      await repo.setFushiClientToken('tok');
+      await repo.applyManualFushiClientToken('tok');
       return RemoteDictionaryCatalogService(
-        db: db,
         syncRepository: repo,
         transport: InterconnectHostFanout(
           repo: repo,
@@ -420,8 +407,7 @@ void main() {
 
     test('不可达 / 老 host（404）不改任何行', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'host-1',
+        HostKeyedScope.forTesting(db, 'host-1'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 1,
       );
@@ -455,7 +441,7 @@ void main() {
       // start 记下初始（空）集合。
       await catalog.refresh();
       await SyncRepository(db).setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://h3:8765', hostId: 'host-3'),
+        FushiClientUrl(url: 'http://h3:8765', hostId: 'host-3', token: 'tok'),
       ]);
       // 监听回调排在刷新串行链上：再排一次刷新即等到它跑完。
       await catalog.refreshHost('host-3');
@@ -504,10 +490,11 @@ void main() {
         ]),
         200,
       );
-      final Stopwatch sw = Stopwatch()..start();
-      while (reach.isUnreachable('host-1') && sw.elapsed.inSeconds < 5) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => !reach.isUnreachable('host-1'),
+        what: 'host-1 探通',
+        interval: const Duration(milliseconds: 10),
+      );
       expect(reach.hosts['host-1']!.reachable, isTrue);
       expect(requested.length, greaterThan(before));
       // 探通顺带对账了目录。
@@ -556,7 +543,7 @@ void main() {
       // 同一台 host 换了地址（单地址，避开组内选路的真网络探测）。
       responses['h1b'] = () => http.Response('[]', 200);
       await SyncRepository(db).setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://h1b:8765', hostId: 'host-1'),
+        FushiClientUrl(url: 'http://h1b:8765', hostId: 'host-1', token: 'tok'),
       ]);
       // 监听回调排在串行链上：再排一个空任务等它跑完。
       await catalog.refreshOnResume();

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io' show sleep;
 import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
@@ -127,7 +128,7 @@ void main() {
   test('起池的 isolate 退出：它的 worker 跟着退出', () async {
     final SrsStorage storage = await openTestSrsStorage();
     final ReceivePort report = ReceivePort();
-    final Isolate owner = await Isolate.spawn<(SendPort, int, String?)>(
+    final Isolate owner = await spawnJobScopedIsolate<(SendPort, int, String?)>(
       _poolOwner,
       (report.sendPort, storage.core.address, storage.core.libraryPath),
     );

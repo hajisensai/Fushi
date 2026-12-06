@@ -122,7 +122,7 @@ CtlRoute _route(List<CtlRoute> routes, String method, String pattern) => routes
 Future<Object?> _call(
   CtlRoute route, {
   Map<String, Object?> body = const <String, Object?>{},
-}) => route.handler(
+}) => route.invoke(
   CtlCall(method: route.method, path: route.pattern, body: body),
 );
 
@@ -915,7 +915,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: '/x/$bookKey.epub',
-          extractDir: '/x/$bookKey',
+          extractDir: rootRegistry.toStored('/x/$bookKey'),
           chapterCount: chapters,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -931,7 +931,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: uid,
-            videoPath: '/v/$uid.mkv',
+            videoPath: rootRegistry.toStored('/v/$uid.mkv'),
           ),
         );
 

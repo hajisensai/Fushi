@@ -3,11 +3,11 @@ import 'dart:io';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../helpers/source_guard.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/source_guard.dart';
 
 /// 用户在 galgame 浮窗上提的四条：
 ///   ①「鼠标穿透开/关时这功能栏样式还不一样，统一用这个短的舒服点」

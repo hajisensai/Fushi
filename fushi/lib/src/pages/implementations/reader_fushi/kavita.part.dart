@@ -8,11 +8,8 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
   Future<void> _attachKavitaSync(FushiDatabase db, EpubBookRow row) async {
     if (!isKavitaBookMetadata(row.sourceMetadata)) return;
     // 登记「这本书正开在阅读器里」：后台进度对账跳过它，系列页关书后等它的最后
-    // 一次推送（dispose 里 [_releaseKavitaSync] 配对释放）。
-    if (!_kavitaOpenMarked) {
-      _kavitaOpenMarked = true;
-      KavitaOpenBooks.opened(widget.bookKey);
-    }
+    // 一次推送（dispose 里 [ReaderBookSession.releaseKavita] 配对释放）。
+    _session.markKavitaOpen();
     try {
       final KavitaEpubSyncSession? session = await KavitaEpubSyncSession.attach(
         db: db,
@@ -43,22 +40,9 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
         unawaited(session?.close());
         return;
       }
-      _kavitaSync = session;
+      _session.adoptKavitaSync(session);
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi._attachKavitaSync', e, stack);
-    }
-  }
-
-  /// 关书：限时 flush 待推进度并释放登记（dispose 调；不阻塞、内部吞错）。flush 的
-  /// future 交给 [KavitaOpenBooks]，系列页据此等最后一次推送落地再重取进度。
-  void _releaseKavitaSync() {
-    final Future<void>? flush = _kavitaSync?.close();
-    _kavitaSync = null;
-    if (_kavitaOpenMarked) {
-      _kavitaOpenMarked = false;
-      KavitaOpenBooks.closed(widget.bookKey, flush: flush);
-    } else if (flush != null) {
-      unawaited(flush);
     }
   }
 }

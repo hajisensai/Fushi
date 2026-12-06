@@ -9,8 +9,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
@@ -53,7 +55,7 @@ class _Device {
           bookKey: title,
           title: title,
           epubPath: '/b/$title',
-          extractDir: '/b/$title',
+          extractDir: rootRegistry.toStored('/b/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -143,15 +145,17 @@ class _FakeLiveHost extends InterconnectSyncBackend
   int puts = 0;
 
   @override
-  Future<CollectionManifest?> getRemoteCollectionManifest() async => manifest;
+  Future<List<M>?> getLiveManifests<M extends CanonicalJsonManifest>(
+    ManifestKind<M> kind,
+  ) async => <M>[manifest as M];
 
   @override
-  Future<CollectionManifest> putRemoteCollectionManifest(
-    CollectionManifest m,
+  Future<void> pushLiveManifest<M extends CanonicalJsonManifest>(
+    ManifestKind<M> kind,
+    M m,
   ) async {
     puts++;
-    manifest = m;
-    return m;
+    manifest = m as CollectionManifest;
   }
 }
 
@@ -285,7 +289,7 @@ void main() {
   });
 
   group('三个同步入口都按卷序合并', () {
-    test('云通道 SyncOrchestrator.syncCollections', () async {
+    test('云通道清单内核（合集轻量同步）', () async {
       final Directory work = await Directory.systemTemp.createTemp('bss_');
       addTearDown(() => work.delete(recursive: true));
       final FakeAssetStore store = FakeAssetStore();
@@ -317,7 +321,7 @@ void main() {
       expect(again.collectionsUpdated, 0, reason: '收敛：再同步不写库');
     });
 
-    test('互联 live 通道 _syncCollectionsLive', () async {
+    test('互联 live 通道（清单内核的合集轮次）', () async {
       final (:device, :stale) = await healedDevice();
       final _FakeLiveHost host = _FakeLiveHost(stale);
       SyncOrchestrator orch() => SyncOrchestrator(

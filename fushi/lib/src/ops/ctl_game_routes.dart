@@ -32,7 +32,6 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -60,6 +59,7 @@ import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_projection.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart'
     show GalAttachedSurfaceTarget;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// game 域控制通道路由（Galgame Hook，**仅 Windows**；CLI 侧命令见
 /// `packages/fushi_cli/lib/src/commands/game_commands.dart`）。
@@ -76,71 +76,241 @@ import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart'
 /// resource/pcm_ready → paired`）由 [galHookCtlStages] 从会话状态逐级如实给出，
 /// 不合并成一个「成功」；`e2e_verified` 永远不是本接口能证明的（见 docs/agent/galgame-hooking.md）。
 List<CtlRoute> buildGameCtlRoutes(OpContext context) =>
-    buildGameCtlRoutesWith(_AppGameCtlHost(context));
+    buildGameCtlRoutesWith(_AppGameCtlHost(context), gates: context.gates);
 
 /// 测试入口：注入假的 [GameCtlHost]。
 @visibleForTesting
-List<CtlRoute> buildGameCtlRoutesWith(GameCtlHost host) {
+List<CtlRoute> buildGameCtlRoutesWith(
+  GameCtlHost host, {
+  required OpGates gates,
+}) {
   final _GameCtl ctl = _GameCtl(host);
+  final OpGate hook = gates.galgameHook;
   return <CtlRoute>[
-    CtlRoute.get('/api/admin/game/games', ctl.listGames),
-    CtlRoute.post('/api/admin/game/launch', ctl.launch),
-    CtlRoute.get('/api/admin/game/windows', ctl.listWindows),
-    CtlRoute.post('/api/admin/game/attach', ctl.attach),
-    CtlRoute.post('/api/admin/game/ocr/start', ctl.startOcr),
-    CtlRoute.put('/api/admin/game/ocr/region', ctl.setOcrRegion),
-    CtlRoute.post('/api/admin/game/stop', ctl.stop),
-    CtlRoute.get('/api/admin/game/status', ctl.status),
+    CtlRoute.get('/api/admin/game/games', ctl.listGames, availability: hook),
+    CtlRoute.post(
+      '/api/admin/game/launch',
+      ctl.launch,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.get(
+      '/api/admin/game/windows',
+      ctl.listWindows,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/attach',
+      ctl.attach,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/ocr/start',
+      ctl.startOcr,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.put(
+      '/api/admin/game/ocr/region',
+      ctl.setOcrRegion,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post('/api/admin/game/stop', ctl.stop, availability: hook),
+    CtlRoute.get('/api/admin/game/status', ctl.status, availability: hook),
     // 静态段 `/threads/select` 只有 POST，`/threads` 只有 GET，不会互相遮挡。
-    CtlRoute.get('/api/admin/game/threads', ctl.listThreads),
-    CtlRoute.post('/api/admin/game/threads/select', ctl.selectThread),
-    CtlRoute.get('/api/admin/game/text', ctl.text),
-    CtlRoute.post('/api/admin/game/mine', ctl.mine),
+    CtlRoute.get(
+      '/api/admin/game/threads',
+      ctl.listThreads,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/threads/select',
+      ctl.selectThread,
+      availability: hook,
+    ),
+    CtlRoute.get('/api/admin/game/text', ctl.text, availability: hook),
+    CtlRoute.post(
+      '/api/admin/game/mine',
+      ctl.mine,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
     // ── 工作台细项 ───────────────────────────────────────────────────────
-    CtlRoute.put('/api/admin/game/games/:id/config', ctl.configureGame),
+    CtlRoute.put(
+      '/api/admin/game/games/:id/config',
+      ctl.configureGame,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
     // ── 游戏条目管理 ─────────────────────────────────────────────────────
-    CtlRoute.put('/api/admin/game/games/:id/name', ctl.renameGame),
-    CtlRoute.put('/api/admin/game/games/:id/play-status', ctl.setPlayStatus),
-    CtlRoute.post('/api/admin/game/games/:id/cover', ctl.setCover),
-    CtlRoute.put('/api/admin/game/games/:id/details', ctl.editGame),
-    CtlRoute.delete('/api/admin/game/games/:id', ctl.removeGame),
-    CtlRoute.get('/api/admin/game/games/:id/sessions', ctl.listSessions),
+    CtlRoute.put(
+      '/api/admin/game/games/:id/name',
+      ctl.renameGame,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.put(
+      '/api/admin/game/games/:id/play-status',
+      ctl.setPlayStatus,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/games/:id/cover',
+      ctl.setCover,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.put(
+      '/api/admin/game/games/:id/details',
+      ctl.editGame,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.delete(
+      '/api/admin/game/games/:id',
+      ctl.removeGame,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.get(
+      '/api/admin/game/games/:id/sessions',
+      ctl.listSessions,
+      availability: hook,
+    ),
     CtlRoute.delete(
       '/api/admin/game/games/:id/sessions/:sessionId',
       ctl.deleteSession,
+      availability: hook,
+      availabilityFor: gates.writes,
     ),
-    CtlRoute.get('/api/admin/game/games/:id/scrape', ctl.scrapeSearch),
-    CtlRoute.post('/api/admin/game/games/:id/scrape', ctl.scrapeApply),
-    CtlRoute.get('/api/admin/game/games/:id/sources', ctl.listSources),
+    CtlRoute.get(
+      '/api/admin/game/games/:id/scrape',
+      ctl.scrapeSearch,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/games/:id/scrape',
+      ctl.scrapeApply,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.get(
+      '/api/admin/game/games/:id/sources',
+      ctl.listSources,
+      availability: hook,
+    ),
     CtlRoute.delete(
       '/api/admin/game/games/:id/sources/:source',
       ctl.removeSource,
+      availability: hook,
+      availabilityFor: gates.writes,
     ),
-    CtlRoute.post('/api/admin/game/bind', ctl.bind),
-    CtlRoute.put('/api/admin/game/window-mode', ctl.setWindowMode),
-    CtlRoute.get('/api/admin/game/tracks', ctl.listTracks),
-    CtlRoute.post('/api/admin/game/tracks/select', ctl.selectTrack),
-    CtlRoute.post('/api/admin/game/tracks/exclude', ctl.excludeTrack),
-    CtlRoute.post('/api/admin/game/tracks/preview', ctl.previewTrack),
-    CtlRoute.post('/api/admin/game/audio/stop', ctl.stopAudio),
-    CtlRoute.put('/api/admin/game/audio-policy', ctl.setAudioPolicy),
-    CtlRoute.get('/api/admin/game/lines/:id/tracks', ctl.lineTracks),
-    CtlRoute.post('/api/admin/game/lines/:id/track', ctl.setLineTrack),
-    CtlRoute.post('/api/admin/game/lines/:id/preview', ctl.previewLine),
-    CtlRoute.post('/api/admin/game/lines/:id/recapture', ctl.recaptureLine),
-    CtlRoute.post('/api/admin/game/lines/:id/favorite', ctl.favoriteLine),
-    CtlRoute.get('/api/admin/game/textproc', ctl.getTextProcess),
-    CtlRoute.put('/api/admin/game/textproc', ctl.setTextProcess),
-    CtlRoute.post('/api/admin/game/events/clear', ctl.clearEvents),
-    CtlRoute.get('/api/admin/game/lookup-mode', ctl.getLookupMode),
-    CtlRoute.put('/api/admin/game/lookup-mode', ctl.setLookupMode),
+    CtlRoute.post('/api/admin/game/bind', ctl.bind, availability: hook),
+    CtlRoute.put(
+      '/api/admin/game/window-mode',
+      ctl.setWindowMode,
+      availability: hook,
+    ),
+    CtlRoute.get('/api/admin/game/tracks', ctl.listTracks, availability: hook),
+    CtlRoute.post(
+      '/api/admin/game/tracks/select',
+      ctl.selectTrack,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/tracks/exclude',
+      ctl.excludeTrack,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/tracks/preview',
+      ctl.previewTrack,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/audio/stop',
+      ctl.stopAudio,
+      availability: hook,
+    ),
+    CtlRoute.put(
+      '/api/admin/game/audio-policy',
+      ctl.setAudioPolicy,
+      availability: hook,
+    ),
+    CtlRoute.get(
+      '/api/admin/game/lines/:id/tracks',
+      ctl.lineTracks,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/lines/:id/track',
+      ctl.setLineTrack,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/lines/:id/preview',
+      ctl.previewLine,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/lines/:id/recapture',
+      ctl.recaptureLine,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/lines/:id/favorite',
+      ctl.favoriteLine,
+      availability: hook,
+    ),
+    CtlRoute.get(
+      '/api/admin/game/textproc',
+      ctl.getTextProcess,
+      availability: hook,
+    ),
+    CtlRoute.put(
+      '/api/admin/game/textproc',
+      ctl.setTextProcess,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/events/clear',
+      ctl.clearEvents,
+      availability: hook,
+    ),
+    CtlRoute.get(
+      '/api/admin/game/lookup-mode',
+      ctl.getLookupMode,
+      availability: hook,
+    ),
+    CtlRoute.put(
+      '/api/admin/game/lookup-mode',
+      ctl.setLookupMode,
+      availability: hook,
+    ),
     CtlRoute.post(
       '/api/admin/game/lookup-profile/clear',
       ctl.clearLookupProfile,
+      availability: hook,
     ),
-    CtlRoute.get('/api/admin/game/lookup-profile', ctl.getLookupProfile),
-    CtlRoute.post('/api/admin/game/lookup-calibrate', ctl.calibrateLookup),
-    CtlRoute.post('/api/admin/game/screenshot', ctl.screenshot),
+    CtlRoute.get(
+      '/api/admin/game/lookup-profile',
+      ctl.getLookupProfile,
+      availability: hook,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/lookup-calibrate',
+      ctl.calibrateLookup,
+      availability: hook,
+      availabilityFor: gates.writes,
+    ),
+    CtlRoute.post(
+      '/api/admin/game/screenshot',
+      ctl.screenshot,
+      availability: hook,
+    ),
   ];
 }
 
@@ -235,10 +405,6 @@ class GameCtlLaunchReport {
 
 /// 制卡要的 app 服务。拆出来是为了让路由逻辑可单测。
 abstract interface class GameCtlHost {
-  bool get isWindows;
-  bool get gamesModuleEnabled;
-  bool get isMigrationReadonly;
-
   Future<List<GalgameEntry>> loadGames();
   GameCtlSessionSnapshot snapshot();
 
@@ -397,16 +563,6 @@ class _AppGameCtlHost implements GameCtlHost {
   AppModel get _app => context.appModel;
 
   GalHookSessionController get _session => GalHookSessionController.instance;
-
-  @override
-  bool get isWindows => Platform.isWindows;
-
-  @override
-  bool get gamesModuleEnabled =>
-      _app.moduleVisibility.isEnabled(ModuleId.games);
-
-  @override
-  bool get isMigrationReadonly => _app.isMigrationReadonly;
 
   @override
   Future<List<GalgameEntry>> loadGames() async {
@@ -862,9 +1018,8 @@ class _AppGameCtlHost implements GameCtlHost {
     DictionarySearchResult? found;
     if (lookup && (reading == null || glossary == null)) {
       // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
-      found = await _app.searchDictionaryForUser(
-        searchTerm: word,
-        maximumTerms: 10,
+      found = await _app.dictionaryLookup.lookup(
+        LookupQuery(rawTerm: word, maxTerms: 10),
       );
     }
     return buildCtlMineFields(
@@ -895,13 +1050,13 @@ class _AppGameCtlHost implements GameCtlHost {
       fields: fields,
       sentenceOverride: sentence,
       compression: MiningMediaCompression.resolve(
-        imageTier: model.miningImageQuality,
-        audioTier: model.miningAudioQuality,
+        imageTier: model.prefsRepo.miningImageQuality,
+        audioTier: model.prefsRepo.miningAudioQuality,
         format: mining.animatedFormat,
       ),
       repo: model.miningAnkiRepository,
       updateNoteId: updateNoteId,
-      addTitleTag: model.autoAddBookNameToTags,
+      addTitleTag: model.prefsRepo.autoAddBookNameToTags,
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
       stillFormat: mining.stillFormat,
@@ -917,21 +1072,6 @@ class _GameCtl {
   _GameCtl(this.host);
 
   final GameCtlHost host;
-
-  void _requireHook() {
-    if (!host.isWindows) {
-      throw const CtlFailure.unsupported('Galgame Hook 只支持 Windows');
-    }
-    if (!host.gamesModuleEnabled) {
-      throw const CtlFailure.rejected('「游戏」模块已关闭（设置 › 功能模块）');
-    }
-  }
-
-  void _requireWritable() {
-    if (host.isMigrationReadonly) {
-      throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-    }
-  }
 
   static bool _sameExe(String? a, String b) =>
       a != null &&
@@ -951,7 +1091,6 @@ class _GameCtl {
   // ── games ──────────────────────────────────────────────────────────────
 
   Future<Object?> listGames(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = host.snapshot();
     return <String, Object?>{
       'games': <Map<String, Object?>>[
@@ -976,8 +1115,6 @@ class _GameCtl {
   // ── launch ─────────────────────────────────────────────────────────────
 
   Future<Object?> launch(CtlCall call) async {
-    _requireHook();
-    _requireWritable();
     final GalgameEntry game = await _findGame(call.requireString('id'));
     final GalHookSessionState before = host.snapshot().state;
     final bool otherRunning =
@@ -1045,7 +1182,6 @@ class _GameCtl {
   // ── windows / attach / stop ────────────────────────────────────────────
 
   Future<Object?> listWindows(CtlCall call) async {
-    _requireHook();
     final GalHookSessionState state = host.snapshot().state;
     final List<ExternalWindowInfo> windows = await host.listWindows();
     return <String, Object?>{
@@ -1091,8 +1227,6 @@ class _GameCtl {
   }
 
   Future<Object?> attach(CtlCall call) async {
-    _requireHook();
-    _requireWritable();
     final ExternalWindowInfo window = await _resolveWindow(call);
     final GalHookSessionState before = host.snapshot().state;
     // 已在捕获这个窗口：重来一遍只会丢掉正在跑的 hook 与已收台词（与工作台同判据）。
@@ -1122,8 +1256,6 @@ class _GameCtl {
   /// 对窗口开 OCR 游戏模式（不注入）。框 / 二值化不给就用该游戏记住的（再退到全局上次的框 /
   /// 默认框）。已在对这个窗口跑 OCR：不重起会话（重起会丢掉已收台词），只套用给出的框 / 开关。
   Future<Object?> startOcr(CtlCall call) async {
-    _requireHook();
-    _requireWritable();
     final ExternalWindowInfo window = await _resolveWindow(call);
     final GalOcrRegion? askedRegion = _optOcrRegion(call);
     final bool? askedBinarize = call.optBool('binarize');
@@ -1167,8 +1299,6 @@ class _GameCtl {
 
   /// 会话中换识别区域 / 开关二值化（两者至少给一个）。
   Future<Object?> setOcrRegion(CtlCall call) async {
-    _requireHook();
-    _requireWritable();
     final GalHookSessionState state = host.snapshot().state;
     if (!state.isActive || !state.isOcrMode) {
       throw const CtlFailure.conflict('没有正在进行的 OCR 捕获会话（先 game ocr start）');
@@ -1213,7 +1343,6 @@ class _GameCtl {
   }
 
   Future<Object?> stop(CtlCall call) async {
-    _requireHook();
     final bool unbind = call.optBool('unbind') ?? false;
     final bool wasActive = host.snapshot().state.isActive;
     await host.stop(keepBinding: !unbind);
@@ -1228,7 +1357,6 @@ class _GameCtl {
   // ── status ─────────────────────────────────────────────────────────────
 
   Future<Object?> status(CtlCall call) async {
-    _requireHook();
     final int events = call.optInt('events') ?? 20;
     if (events < 0) throw const CtlFailure.badRequest('events 不能为负');
     final GameCtlSessionSnapshot snap = host.snapshot();
@@ -1259,7 +1387,6 @@ class _GameCtl {
   // ── threads ────────────────────────────────────────────────────────────
 
   Future<Object?> listThreads(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = host.snapshot();
     return <String, Object?>{
       'active': snap.state.isActive,
@@ -1272,7 +1399,6 @@ class _GameCtl {
   }
 
   Future<Object?> selectThread(CtlCall call) async {
-    _requireHook();
     final bool clear = call.optBool('clear') ?? false;
     final String? key = call.optString('key');
     if (clear == (key != null)) {
@@ -1311,7 +1437,6 @@ class _GameCtl {
   // ── text ───────────────────────────────────────────────────────────────
 
   Future<Object?> text(CtlCall call) async {
-    _requireHook();
     final int limit = call.optInt('limit') ?? 1;
     if (limit < 1) throw const CtlFailure.badRequest('limit 至少为 1');
     final GameCtlSessionSnapshot snap = host.snapshot();
@@ -1341,8 +1466,6 @@ class _GameCtl {
   // ── mine ───────────────────────────────────────────────────────────────
 
   Future<Object?> mine(CtlCall call) async {
-    _requireHook();
-    _requireWritable();
     final String word = call.requireString('word');
     final GameCtlSessionSnapshot snap = host.snapshot();
     if (!snap.state.isActive) {
@@ -1476,8 +1599,6 @@ class _GameCtl {
   }
 
   Future<Object?> configureGame(CtlCall call) async {
-    _requireHook();
-    _requireWritable();
     final GalgameEntry game = await _findGame(call.params['id']!);
     final String? locale = call.optString('locale')?.toLowerCase();
     final String? upscaling = call.optString('upscaling');
@@ -1548,7 +1669,6 @@ class _GameCtl {
   }
 
   Future<Object?> bind(CtlCall call) async {
-    _requireHook();
     final bool clear = call.optBool('clear') ?? false;
     ExternalWindowInfo? window;
     if (clear) {
@@ -1578,7 +1698,6 @@ class _GameCtl {
   }
 
   Future<Object?> setWindowMode(CtlCall call) async {
-    _requireHook();
     final bool? enabled = call.optBool('enabled');
     if (enabled == null) throw const CtlFailure.badRequest('enabled 缺失');
     await host.setExternalWindowMode(enabled);
@@ -1593,7 +1712,6 @@ class _GameCtl {
   }
 
   Future<Object?> listTracks(CtlCall call) async {
-    _requireHook();
     if (call.optBool('refresh') ?? true) await host.refreshAudioTracks();
     final GameCtlSessionSnapshot snap = host.snapshot();
     final GalHookSessionState s = snap.state;
@@ -1621,7 +1739,6 @@ class _GameCtl {
   }
 
   Future<Object?> selectTrack(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireEngine();
     final int ptr = _requirePtr(call);
     _requireKnownTrack(snap, ptr);
@@ -1640,7 +1757,6 @@ class _GameCtl {
   }
 
   Future<Object?> excludeTrack(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireEngine();
     final int ptr = _requirePtr(call);
     _requireKnownTrack(snap, ptr);
@@ -1655,7 +1771,6 @@ class _GameCtl {
   }
 
   Future<Object?> previewTrack(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireEngine();
     final int ptr = _requirePtr(call);
     final String? lineId = call.optString('lineId');
@@ -1678,13 +1793,11 @@ class _GameCtl {
   }
 
   Future<Object?> stopAudio(CtlCall call) async {
-    _requireHook();
     await host.stopAudio();
     return <String, Object?>{'ok': true};
   }
 
   Future<Object?> setAudioPolicy(CtlCall call) async {
-    _requireHook();
     final String raw = call.requireString('policy');
     final GalAudioFallbackPolicy? policy = GalAudioFallbackPolicy.values
         .cast<GalAudioFallbackPolicy?>()
@@ -1713,7 +1826,6 @@ class _GameCtl {
   }
 
   Future<Object?> lineTracks(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireSession();
     final TexthookerLineEntry line = _sessionLine(snap, call.params['id']!);
     final List<GalAudioTrack> tracks = await host.tracksForLine(line.id);
@@ -1748,7 +1860,6 @@ class _GameCtl {
   }
 
   Future<Object?> setLineTrack(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireEngine();
     final TexthookerLineEntry line = _sessionLine(snap, call.params['id']!);
     final int ptr = _requirePtr(call);
@@ -1765,7 +1876,6 @@ class _GameCtl {
   }
 
   Future<Object?> previewLine(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireSession();
     final TexthookerLineEntry line = _sessionLine(snap, call.params['id']!);
     return <String, Object?>{
@@ -1779,7 +1889,6 @@ class _GameCtl {
   }
 
   Future<Object?> recaptureLine(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireSession();
     final TexthookerLineEntry line = _sessionLine(snap, call.params['id']!);
     final String action = call.requireString('action').toLowerCase();
@@ -1826,7 +1935,6 @@ class _GameCtl {
   }
 
   Future<Object?> favoriteLine(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireSession();
     final TexthookerLineEntry line = _sessionLine(snap, call.params['id']!);
     final bool? favorited = host.toggleLineFavorite(line.id);
@@ -1839,7 +1947,6 @@ class _GameCtl {
   }
 
   Future<Object?> getTextProcess(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = host.snapshot();
     return <String, Object?>{
       'selectedThread': snap.selectedThreadKey,
@@ -1849,7 +1956,6 @@ class _GameCtl {
   }
 
   Future<Object?> setTextProcess(CtlCall call) async {
-    _requireHook();
     final GameCtlSessionSnapshot snap = _requireSession();
     // 工作台同一道门：管线按所选线程编排，没选线程时编辑器是禁用的。
     if (snap.selectedThreadKey == null) {
@@ -1891,7 +1997,6 @@ class _GameCtl {
   }
 
   Future<Object?> clearEvents(CtlCall call) async {
-    _requireHook();
     host.clearEvents();
     return <String, Object?>{'ok': host.snapshot().events.isEmpty};
   }
@@ -1904,12 +2009,10 @@ class _GameCtl {
       };
 
   Future<Object?> getLookupMode(CtlCall call) async {
-    _requireHook();
     return _lookupModeJson(host.snapshot());
   }
 
   Future<Object?> setLookupMode(CtlCall call) async {
-    _requireHook();
     final String raw = call.requireString('mode');
     final GalLookupSurfaceMode? mode = GalLookupSurfaceMode.fromWireName(raw);
     if (mode == null) {
@@ -1929,7 +2032,6 @@ class _GameCtl {
   }
 
   Future<Object?> clearLookupProfile(CtlCall call) async {
-    _requireHook();
     if (call.optBool('confirm') != true) {
       throw const CtlFailure.badRequest('清除内嵌查词校准需要 confirm=true');
     }
@@ -1972,12 +2074,10 @@ class _GameCtl {
       };
 
   Future<Object?> getLookupProfile(CtlCall call) async {
-    _requireHook();
     return _lookupStateJson(host.lookupState());
   }
 
   Future<Object?> screenshot(CtlCall call) async {
-    _requireHook();
     final GameCtlLookupState state = host.lookupState();
     if (!state.canCaptureCalibrationSample) {
       throw CtlFailure.conflict(
@@ -2102,8 +2202,6 @@ class _GameCtl {
   }
 
   Future<Object?> calibrateLookup(CtlCall call) async {
-    _requireHook();
-    _requireWritable();
     final GameCtlLookupState state = host.lookupState();
     if (!state.sampleCalibrationEnabled) {
       throw const CtlFailure.conflict(
@@ -2235,14 +2333,8 @@ class _GameCtl {
 
   /// 条目管理不依赖 Hook 会话：只要「游戏」模块开着（库页本身在任何平台都在），
   /// 但游戏库是 Windows 专属车道（exe 启动），与其余 game 路由同一道平台门。
-  Future<GalgameEntry> _manageTarget(CtlCall call) async {
-    _requireHook();
-    _requireWritable();
-    return _findGame(call.params['id']!);
-  }
-
   Future<Object?> renameGame(CtlCall call) async {
-    final GalgameEntry game = await _manageTarget(call);
+    final GalgameEntry game = await _findGame(call.params['id']!);
     final bool clear = call.optBool('clear') ?? false;
     final String? name = call.optString('name');
     if (clear == (name != null)) {
@@ -2269,7 +2361,7 @@ class _GameCtl {
   }
 
   Future<Object?> setPlayStatus(CtlCall call) async {
-    final GalgameEntry game = await _manageTarget(call);
+    final GalgameEntry game = await _findGame(call.params['id']!);
     final String raw = call.requireString('status');
     final GalgamePlayStatus? status = GalgamePlayStatus.values
         .cast<GalgamePlayStatus?>()
@@ -2291,7 +2383,7 @@ class _GameCtl {
   }
 
   Future<Object?> setCover(CtlCall call) async {
-    final GalgameEntry game = await _manageTarget(call);
+    final GalgameEntry game = await _findGame(call.params['id']!);
     final String? file = call.optString('file');
     final bool auto = call.optBool('auto') ?? false;
     if (auto == (file != null)) {
@@ -2331,7 +2423,7 @@ class _GameCtl {
 
   /// 详情页「编辑」页签 + exe / 工作目录 / 启动参数：给哪项改哪项，`clear` 列出要清空的项。
   Future<Object?> editGame(CtlCall call) async {
-    final GalgameEntry game = await _manageTarget(call);
+    final GalgameEntry game = await _findGame(call.params['id']!);
     final List<String> clear = call.stringList('clear');
     for (final String f in clear) {
       if (!_clearableFields.contains(f)) {
@@ -2446,7 +2538,7 @@ class _GameCtl {
   }
 
   Future<Object?> removeGame(CtlCall call) async {
-    final GalgameEntry game = await _manageTarget(call);
+    final GalgameEntry game = await _findGame(call.params['id']!);
     if (call.optBool('confirm') != true) {
       throw const CtlFailure.badRequest('从库移除游戏需要 confirm=true（不会删磁盘文件）');
     }
@@ -2469,7 +2561,6 @@ class _GameCtl {
   }
 
   Future<Object?> listSessions(CtlCall call) async {
-    _requireHook();
     final GalgameEntry game = await _findGame(call.params['id']!);
     final int limit = call.optInt('limit') ?? 50;
     final int offset = call.optInt('offset') ?? 0;
@@ -2486,7 +2577,7 @@ class _GameCtl {
   }
 
   Future<Object?> deleteSession(CtlCall call) async {
-    final GalgameEntry game = await _manageTarget(call);
+    final GalgameEntry game = await _findGame(call.params['id']!);
     final int? sessionId = int.tryParse(call.params['sessionId']!);
     if (sessionId == null) {
       throw const CtlFailure.badRequest('sessionId 必须是整数');
@@ -2525,7 +2616,6 @@ class _GameCtl {
   }
 
   Future<Object?> scrapeSearch(CtlCall call) async {
-    _requireHook();
     final GalgameEntry game = await _findGame(call.params['id']!);
     final String query = call.optString('q') ?? game.displayName;
     final String? source = call.optString('source');
@@ -2568,7 +2658,7 @@ class _GameCtl {
   }
 
   Future<Object?> scrapeApply(CtlCall call) async {
-    final GalgameEntry game = await _manageTarget(call);
+    final GalgameEntry game = await _findGame(call.params['id']!);
     final String raw = call.requireString('candidate');
     final int colon = raw.indexOf(':');
     if (colon <= 0 || colon == raw.length - 1) {
@@ -2606,7 +2696,6 @@ class _GameCtl {
   }
 
   Future<Object?> listSources(CtlCall call) async {
-    _requireHook();
     final GalgameEntry game = await _findGame(call.params['id']!);
     return <String, Object?>{
       'id': game.id,
@@ -2616,7 +2705,7 @@ class _GameCtl {
   }
 
   Future<Object?> removeSource(CtlCall call) async {
-    final GalgameEntry game = await _manageTarget(call);
+    final GalgameEntry game = await _findGame(call.params['id']!);
     final GalgameMetadataSource source = _metadataSource(
       call.params['source']!,
     );

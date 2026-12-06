@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/scratch_root_sweep.dart';
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scratch_root_reach.dart';
 import '../helpers/source_guard.dart';
 
@@ -22,14 +25,13 @@ void main() {
 
   /// 全部产品代码（app 与各个包的 lib）。
   List<File> productSources() => <File>[
-    for (final String root in <String>['lib', '../packages'])
+    for (final String root in productSourceRoots())
       for (final FileSystemEntity e in Directory(
         root,
       ).listSync(recursive: true))
         if (e is File &&
             e.path.endsWith('.dart') &&
             !e.path.endsWith('.g.dart') &&
-            (root == 'lib' || e.path.replaceAll(r'\', '/').contains('/lib/')) &&
             // analyzer 插件自己：规则实现与账本里写着这个名字。
             !e.path.replaceAll(r'\', '/').contains('/fushi_lints/'))
           e,
@@ -66,8 +68,6 @@ void main() {
     expect(
       callers,
       <String>{
-        // iOS 文件选择器把选中的文件拷进 `<沙盒>/tmp`：要认得那个目录才能清。
-        'lib/src/engine_bindings.dart',
         // 全局查词宿主（原生）按 GetTempPath 写的日志。
         'lib/src/lookup/global_lookup_log.dart',
         // 语音 hook DLL（原生）按 GetTempPath 落的 wav。

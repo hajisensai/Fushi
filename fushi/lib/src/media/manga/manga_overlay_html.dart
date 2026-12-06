@@ -9,7 +9,7 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_text_join.dart';
+import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
     show
         MangaFitQuality,
@@ -836,9 +836,9 @@ String mangaWindowDocument(
   // 减弱动态效果时为 0；墨水屏在脚本里另判归零）。
   int bubbleZoomOpenMs = 325,
   int bubbleZoomCloseMs = 165,
-  // 浮层按钮（「×」收起、「⤢」逐格读）走 Apple 设计系统的外观（Dart 侧 isGlassDesign）；
-  // false = MD3。
-  bool bubbleZoomAppleStyle = false,
+  // 浮层按钮（「×」收起、「⤢」逐格读）的外观：页面按设计系统从
+  // `MangaChromeSkin.bubbleZoomButtonCss` 拿；null = MD3。
+  MangaBubbleZoomButtonCss? bubbleZoomButtonCss,
   // 文字条 / 台词栏（方案 C）：移动端底部文字条、桌面右侧台词栏。
   MangaTextStripLayout textStripLayout = MangaTextStripLayout.strip,
   // 逐格读：浮层「⤢」按钮的无障碍名；跨窗翻页重建文档时接着聚焦的首 / 末气泡
@@ -1091,8 +1091,8 @@ String mangaWindowDocument(
       '.manga-zoom-page{overflow:hidden;}'
       '$reserveCss'
       // 浮层角上的按钮：左上「×」收起（manga_bubble_zoom_js.dart）、右上「⤢ 逐格读」
-      // （manga_bubble_focus_js.dart）。外观按设计系统分 MD3 / Apple，见 [mangaBubbleZoomButtonCss]。
-      '${mangaBubbleZoomButtonCss(einkMode: preferences.einkMode, appleStyle: bubbleZoomAppleStyle, motionMs: bubbleZoomCloseMs)}'
+      // （manga_bubble_focus_js.dart）。外观按设计系统分 MD3 / Apple，见 [mangaMaterialBubbleZoomButtonCss]。
+      '${(bubbleZoomButtonCss ?? mangaMaterialBubbleZoomButtonCss)(einkMode: preferences.einkMode, motionMs: bubbleZoomCloseMs)}'
       // 逐格读压暗：一个与当前气泡同大的透明洞，四周用超大 box-shadow 压暗。
       '.manga-focus-dim{position:fixed;pointer-events:none;z-index:5;border-radius:12px;'
       'outline:2px solid rgba(255,196,0,.9);}'

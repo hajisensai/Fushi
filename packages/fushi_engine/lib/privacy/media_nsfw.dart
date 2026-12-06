@@ -121,16 +121,22 @@ class MediaNsfwSnapshot {
                 ..addColumns(<Expression<Object>>[db.musicAlbums.coverPath])
                 ..where(db.musicAlbums.albumUid.isIn(albumUids)))
               .get())
-        if (r.read(db.musicAlbums.coverPath) case final String path
-            when path.isNotEmpty)
+        if (rootRegistry.tryResolveNullable(
+              r.readWithConverter<StoredPath?, String>(
+                db.musicAlbums.coverPath,
+              ),
+            )
+            case final String path when path.isNotEmpty)
           path,
       for (final TypedResult r
           in await (db.selectOnly(db.musicTracks)
                 ..addColumns(<Expression<Object>>[db.musicTracks.path])
                 ..where(db.musicTracks.albumUid.isIn(albumUids)))
               .get())
-        if (r.read(db.musicTracks.path) case final String path
-            when path.isNotEmpty)
+        if (rootRegistry.tryResolveNullable(
+              r.readWithConverter<StoredPath, String>(db.musicTracks.path),
+            )
+            case final String path when path.isNotEmpty)
           path,
     };
   }

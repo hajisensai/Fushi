@@ -14,6 +14,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/utils/misc/capped_log_file.dart';
+
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 
 /// 读文件末尾的字节上限（时间轴单文件上限 4 MB，只要最近的一段）。
@@ -77,24 +79,5 @@ List<String> readVideoDiagFeedbackLines({
 }) {
   final File? source = file ?? VideoDiagLog.instance.timelineFile;
   if (source == null) return const <String>[];
-  RandomAccessFile? handle;
-  try {
-    if (!source.existsSync()) return const <String>[];
-    handle = source.openSync();
-    final int length = handle.lengthSync();
-    final int start = length > tailBytes ? length - tailBytes : 0;
-    handle.setPositionSync(start);
-    final List<int> bytes = handle.readSync(length - start);
-    String text = utf8.decode(bytes, allowMalformed: true);
-    if (start > 0) {
-      // 从中间截开的首行不完整，丢掉。
-      final int firstBreak = text.indexOf('\n');
-      text = firstBreak < 0 ? '' : text.substring(firstBreak + 1);
-    }
-    return videoDiagFeedbackLines(text);
-  } on FileSystemException {
-    return const <String>[];
-  } finally {
-    handle?.closeSync();
-  }
+  return videoDiagFeedbackLines(readLogTailSync(source, tailBytes: tailBytes));
 }

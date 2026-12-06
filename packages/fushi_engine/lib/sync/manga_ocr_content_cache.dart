@@ -14,8 +14,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show readAtomicallyWrittenTextFileIfExists, writeTextFileAtomically;
@@ -25,11 +25,6 @@ const String kMangaOcrContentCacheDirName = '_content_cache';
 
 /// 条目格式版本：改了条目结构就加一，旧条目读到当 miss。
 const int _kEntryVersion = 1;
-
-final RegExp _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
-
-/// [value] 是不是 64 位小写十六进制 SHA-256。
-bool isMangaOcrContentSha256(String value) => _sha256Hex.hasMatch(value);
 
 /// 一页的缓存结果。
 class MangaOcrContentCacheEntry {
@@ -64,7 +59,7 @@ class MangaOcrContentCache {
       !signature.contains(':');
 
   File? _fileFor(String signature, String sha256) {
-    if (!usableSignature(signature) || !isMangaOcrContentSha256(sha256)) {
+    if (!usableSignature(signature) || !isSha256Hex(sha256)) {
       return null;
     }
     return File(p.join(root.path, signature, '$sha256.json'));

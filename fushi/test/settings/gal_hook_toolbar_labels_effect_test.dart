@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 // The hook engine and OS channel are boundaries. Schema callbacks, AppModel,
 // persisted preferences and overlay controller are production implementations.
@@ -61,10 +62,7 @@ class _TextOnlyEngine extends EngineHookGalAudioSource {
 }
 
 Future<void> _waitUntil(bool Function() done) async {
-  for (int i = 0; i < 200 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue, reason: 'Production overlay did not finish showing.');
+  await untilReal(done, what: 'Production overlay did not finish showing.');
 }
 
 void main() {
@@ -90,8 +88,11 @@ void main() {
     await prefs.loadFromDb();
     // Keep this test on the text overlay route; no injected game lookup surface.
     await prefs.setPref('gal_hook_ingame_lookup_enabled', false);
+    // 浮层启动时整表读每游戏捕获记忆与查词浮层方案（`galgame_capture_memories` /
+    // `galgame_lookup_surfaces`，第 3 批状态搬出偏好表）：接上库会话，同生产。
     model = AppModel(testPlatformServices())
-      ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: scratch);
+      ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: scratch)
+      ..wireDatabaseForTesting(db);
     calls = <MethodCall>[];
     liveWrites = <({bool requested, bool persisted})>[];
     showing = false;
@@ -136,7 +137,8 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, null);
     messenger.setMockMethodCallHandler(paths, null);
-    prefs.dispose();
+    // 偏好仓库由 AppModel 持有（wireLocalAudioForTesting 交给它），AppModel 又由 ProviderScope 的
+    // appProvider 覆写持有：卸载时一并销毁，这里不再重复 dispose。
     await db.close();
     scratch.deleteSync(recursive: true);
   });
@@ -148,12 +150,12 @@ void main() {
     int refreshes = 0;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => model)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, Widget? child) {
               settingsContext = SettingsContext(
                 context: context,
-                appModel: model,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () => refreshes++,

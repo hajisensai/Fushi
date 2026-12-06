@@ -6,7 +6,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart';
 import 'package:fushi_engine/media/metadata/image_download.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -20,13 +19,14 @@ import 'package:fushi_engine/media/video/video_storage.dart';
 /// - [setManualFields]：用户手填（写值并上锁；清空 = 解锁交还刮削，BUG-5111）；
 /// - [mergeMeta] / [restoreMeta]：脚本合并写 / 撤销快照原样写回；
 /// - [setImageFromFile] / [setImageFromUrl]：附加图（backdrop / logo）原子落盘到
-///   `video_covers/items/` 并登记；换图时旧文件随即回收；
+///   `video_covers/items/` 并登记；换下的旧文件由受管文件账本回收；
 /// - [applyScrape]：上面两步的组合（刮削源一次响应 = 资料 + 可选横版图）。
 ///
 /// 删除宿主时 DB 行在删书 / 删字幕书 / 删游戏的事务里清掉（fushi_core 的
-/// `deleteEpubBook` / `deleteSrtBookByUid` / `deleteGalgame`），文件由删除路径
-/// 之后调 [reclaimUnreferencedFiles] 回收——目录只归 item_images 所有，扫「不被
-/// 任何行引用」即可，任何删除入口（含同步删除传播）漏调也只是晚回收，不会误删。
+/// `deleteEpubBook` / `deleteSrtBookByUid` / `deleteGalgame`）。文件不由这里删：
+/// `item_images.path` 带受管文件账本声明（第 3 批 D3），行一删 / 一换，库触发器就释放
+/// 引用，引用数归零的文件由唯一回收器 `ManagedFileKeeper` 删；任何删除入口（含同步删除
+/// 传播）都不用再记得调回收。
 class ItemScrapeStore {
   ItemScrapeStore(
     this._db, {
@@ -165,15 +165,14 @@ class ItemScrapeStore {
     await dir.create(recursive: true);
     final String dest = p.join(dir.path, itemImageFileName(key, kind, source));
     await copyCoverFileAtomically(source: source, destPath: dest);
-    final List<String> dropped = await _db.replaceItemImagesOfKind(
+    await _db.replaceItemImagesOfKind(
       mediaType: key.mediaType,
       entryKey: key.entryKey,
       kind: kind,
-      images: <({String path, String? sourceUrl})>[
-        (path: dest, sourceUrl: sourceUrl),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (path: rootRegistry.toStored(dest), sourceUrl: sourceUrl),
       ],
     );
-    await _deleteOwned(dropped);
     return dest;
   }
 
@@ -195,49 +194,13 @@ class ItemScrapeStore {
     }
   }
 
-  /// 清掉 [key] 的 [kind] 图（行 + 文件）。
+  /// 清掉 [key] 的 [kind] 图（行；文件随之进受管文件账本的回收）。
   Future<void> clearImage(ItemScrapeKey key, MediaImageKind kind) async {
-    final List<String> dropped = await _db.replaceItemImagesOfKind(
+    await _db.replaceItemImagesOfKind(
       mediaType: key.mediaType,
       entryKey: key.entryKey,
       kind: kind,
-      images: const <({String path, String? sourceUrl})>[],
-    );
-    await _deleteOwned(dropped);
-  }
-
-  /// 回收附加图目录里不再被任何 item_images 行引用的文件（宿主删除后调用）。
-  /// 返回实删数；目录不存在为 0。失败只记日志，不抛断删除流程。
-  Future<int> reclaimUnreferencedFiles() async {
-    try {
-      final Directory dir = await _dir();
-      if (!await dir.exists()) return 0;
-      final List<String> candidates = <String>[
-        await for (final FileSystemEntity e in dir.list())
-          if (e is File && !p.basename(e.path).contains('.tmp.')) e.path,
-      ];
-      if (candidates.isEmpty) return 0;
-      return await VideoStorage.deleteOwnedImageFiles(
-        deletedPaths: candidates,
-        stillReferencedPaths: <String>[
-          for (final ItemImageRow row in await _db.getAllItemImages()) row.path,
-        ],
-        ownedDir: dir,
-      );
-    } catch (e, stack) {
-      engineLog.log('itemScrape.reclaim', e, stack);
-      return 0;
-    }
-  }
-
-  Future<void> _deleteOwned(List<String> paths) async {
-    if (paths.isEmpty) return;
-    await VideoStorage.deleteOwnedImageFiles(
-      deletedPaths: paths,
-      stillReferencedPaths: <String>[
-        for (final ItemImageRow row in await _db.getAllItemImages()) row.path,
-      ],
-      ownedDir: await _dir(),
+      images: const <({StoredPath path, String? sourceUrl})>[],
     );
   }
 }

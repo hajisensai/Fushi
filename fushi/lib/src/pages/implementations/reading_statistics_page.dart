@@ -51,6 +51,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -267,7 +268,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       // 只为 [_dailyFacts]；起点是环上那条字数目标**自己周期窗口**的起点（周 / 月目标
       // 要整窗分子，HBK-AUDIT-219），两份读互不依赖、一起发出去。
       final String goalFactsFrom = studyGoalStatsCharsFactsFrom(
-        studyGoalStatsCharsGoal(appModelNoUpdate.studyGoals),
+        studyGoalStatsCharsGoal(appModelNoUpdate.prefsRepo.studyGoals),
         _window.todayKey,
       );
       final Future<StatFacts> factsF = loadStatFacts(
@@ -287,7 +288,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       final StatFacts facts = mediaVisibility.visibleStatFacts(await factsF);
       _goalMediaLanguages = await loadStudyGoalMediaLanguagesFor(
         db,
-        appModelNoUpdate.studyGoals,
+        appModelNoUpdate.prefsRepo.studyGoals,
       );
       _bookFacts = facts.dailyBooks.toList();
       _dailyFacts = (await goalFactsF).daily;
@@ -421,7 +422,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     _todayChars = studyGoalCharsForDay(_bookFacts, w.todayKey);
     _todayStudyChars = studyGoalCharsForDay(_dailyFacts, w.todayKey);
     final StudyGoal? charGoal = studyGoalStatsCharsGoal(
-      appModelNoUpdate.studyGoals,
+      appModelNoUpdate.prefsRepo.studyGoals,
     );
     _charGoalProgress = charGoal == null
         ? null
@@ -948,9 +949,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     final double? todayCph = computeCph(_todayChars, _todayMs);
     final StatChartColors chartColors = statChartColorsOf(context);
     // Apple：环的底轨是 systemFill（「健康」活动环的空轨），不是更亮一档的面色。
-    final Color ringTrack = isGlassDesign(context)
-        ? appleColorsOf(context).fill
-        : scheme.surfaceContainerHighest;
+    final Color ringTrack = _ReadingStatsStyle.of(context).ringTrack;
 
     return _card(
       title: t.stat_today,
@@ -1000,8 +999,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
                                 ? t.stat_goal
                                 : studyGoalLabel(
                                     goalRecord,
-                                    unitChoice:
-                                        appModelNoUpdate.readingGoalTextUnit,
+                                    unitChoice: appModelNoUpdate
+                                        .prefsRepo
+                                        .readingGoalTextUnit,
                                   ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1510,18 +1510,10 @@ class StatMiniTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // M3E：饱和 tonal 色块（secondaryContainer + onSecondaryContainer）；墨水屏
-    // 回落中性最高层，Apple 保持 tertiaryGrouped 嵌套底。
-    final bool apple = isGlassDesign(context);
-    final bool tonal = !apple && !isEinkTheme(context);
-    final Color valueColor = tonal
-        ? scheme.onSecondaryContainer
-        : scheme.onSurface;
-    final Color labelColor = tonal
-        ? scheme.onSecondaryContainer
-        : scheme.onSurfaceVariant;
+    final _ReadingStatsStyle style = _ReadingStatsStyle.of(context);
+    final Color valueColor = style.tileValue;
+    final Color labelColor = style.tileLabel;
     return Container(
       margin: EdgeInsets.only(right: tokens.spacing.gap),
       padding: EdgeInsets.symmetric(
@@ -1529,13 +1521,7 @@ class StatMiniTile extends StatelessWidget {
         vertical: tokens.spacing.gap + tokens.spacing.gap / 2,
       ),
       decoration: BoxDecoration(
-        // Apple：卡里再嵌一层用 tertiarySystemGroupedBackground，比卡底高一档
-        // 而不是跳到最亮的面色。
-        color: apple
-            ? appleColorsOf(context).tertiaryGroupedBackground
-            : tonal
-            ? scheme.secondaryContainer
-            : scheme.surfaceContainerHighest,
+        color: style.tileFill,
         borderRadius: tokens.radii.cardRadius,
       ),
       child: Column(
@@ -1618,4 +1604,64 @@ class StatSummaryTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 阅读统计页的两套取值：今日环的底轨与指标小块的底 / 字色。
+@immutable
+final class _ReadingStatsStyle implements FushiSkinStyle {
+  const _ReadingStatsStyle({
+    required this.ringTrack,
+    required this.tileFill,
+    required this.tileValue,
+    required this.tileLabel,
+  });
+
+  static _ReadingStatsStyle of(BuildContext context) =>
+      fushiStyleBySkin<_ReadingStatsStyle>(
+        context,
+        material: () => _ReadingStatsStyle._m3e(
+          Theme.of(context).colorScheme,
+          eink: isEinkTheme(context),
+        ),
+        apple: () => _ReadingStatsStyle._apple(
+          Theme.of(context).colorScheme,
+          appleColorsOf(context),
+        ),
+      );
+
+  /// M3E：饱和 tonal 色块（secondaryContainer + onSecondaryContainer）；墨水屏
+  /// 回落中性最高层。
+  factory _ReadingStatsStyle._m3e(ColorScheme scheme, {required bool eink}) =>
+      _ReadingStatsStyle(
+        ringTrack: scheme.surfaceContainerHighest,
+        tileFill: eink
+            ? scheme.surfaceContainerHighest
+            : scheme.secondaryContainer,
+        tileValue: eink ? scheme.onSurface : scheme.onSecondaryContainer,
+        tileLabel: eink ? scheme.onSurfaceVariant : scheme.onSecondaryContainer,
+      );
+
+  /// Apple：环的底轨是 systemFill（「健康」活动环的空轨）；卡里再嵌一层用
+  /// tertiarySystemGroupedBackground，比卡底高一档而不是跳到最亮的面色。
+  factory _ReadingStatsStyle._apple(
+    ColorScheme scheme,
+    FushiAppleColors apple,
+  ) => _ReadingStatsStyle(
+    ringTrack: apple.fill,
+    tileFill: apple.tertiaryGroupedBackground,
+    tileValue: scheme.onSurface,
+    tileLabel: scheme.onSurfaceVariant,
+  );
+
+  /// 今日环的空轨。
+  final Color ringTrack;
+
+  /// 指标小块的底。
+  final Color tileFill;
+
+  /// 指标小块的数值字色。
+  final Color tileValue;
+
+  /// 指标小块的标签字色。
+  final Color tileLabel;
 }

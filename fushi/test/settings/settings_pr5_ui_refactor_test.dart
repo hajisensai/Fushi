@@ -67,6 +67,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            appProvider.overrideWith((Ref ref) => appModel),
             ankiViewModelProvider.overrideWith(
               (ref) => AnkiViewModel(_SearchAnkiRepository(configured)),
             ),
@@ -77,7 +78,6 @@ void main() {
                 ref.watch(ankiViewModelProvider);
                 sctx = SettingsContext(
                   context: context,
-                  appModel: appModel,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -216,12 +216,14 @@ void main() {
         ],
       );
       return ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith((Ref ref) => _TestAppModel()),
+        ],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               final SettingsContext sctx = SettingsContext(
                 context: context,
-                appModel: _TestAppModel(),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

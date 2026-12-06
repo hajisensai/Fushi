@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ai/ai_srs_field_assistant.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_sheet.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
@@ -321,6 +321,25 @@ void main() {
       await _unmount(tester);
     });
   }
+
+  // PR #4956 审查：「确认删除」改走只动「已删除 + 待裁决」笔记的裁决后，顶栏「删除」不能跟着变成空操作。
+  testWidgets('顶栏删除：没删的笔记确认后真的删掉', (WidgetTester tester) async {
+    final SrsDbStore store = await _open(tester);
+    final String note = await _note(tester, store, <String, String>{
+      'Term': '食べる',
+    });
+    await _pump(tester, store, note, size: const Size(1280, 1600));
+    if (_key('srs_note_delete').evaluate().isEmpty) {
+      await tester.tap(find.byKey(kFushiHeaderOverflowMenuKey));
+      await _settle(tester, rounds: 4);
+    }
+    await tester.tap(_key('srs_note_delete'));
+    await _settle(tester, rounds: 4);
+    await tester.tap(find.text(t.srs_note_delete).last);
+    await _settle(tester);
+    expect((await _db(tester, () => store.note(note)))!.deletedAt, isNotNull);
+    await _unmount(tester);
+  });
 
   testWidgets('字段名翻译 + ⓘ 展开说明与制卡来源', (WidgetTester tester) async {
     final SrsDbStore store = await _open(tester);

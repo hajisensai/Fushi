@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -364,7 +368,7 @@ void main() {
         SyncStageId.mediaLinksLive,
       ],
     );
-    // 文件箱：同步根按需拉入，标签在这条通道上不同步。
+    // 文件箱：同步根按需拉入；标签按设备分文件同步（拍板 cloud-tags）。
     final SyncPlan cloud = SyncPlan.build(
       channel: SyncChannelSemantics.fileStore,
       kinds: collectionsOnly,
@@ -372,9 +376,10 @@ void main() {
     expect(cloud.stageIds, <SyncStageId>[
       SyncStageId.remoteRoot,
       SyncStageId.collectionsCloud,
+      SyncStageId.tagsCloud,
       SyncStageId.mediaLinksCloud,
     ]);
-    expect(cloud.skipped[SyncKindId.tags], isA<SyncKindUnsupportedOnChannel>());
+    expect(cloud.skipped, isEmpty);
     // 显式的单类资产动作：互联的词典直打 live 端点，不为它解析同步根。
     expect(
       SyncPlan.build(

@@ -5,9 +5,11 @@
 /// client 生命周期、错误分型）全部走 [InterconnectHostChannel]。
 library;
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
-import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show HostSubscriptionCreateRequest;
 import 'package:http/http.dart' as http;
 
 class HostSubscriptionTarget {
@@ -26,7 +28,7 @@ class HostSubscriptionTarget {
 
   /// 请求按它选路 / 取凭据 / 钉扎，而不是按 [baseUrl] 那一条地址。
   InterconnectHostRef get hostRef =>
-      host ?? InterconnectHostRef.legacyUrl(interconnectPersistedUrl(baseUrl));
+      host ?? InterconnectHostRef.anchor(baseUrl);
 
   /// 这台 host 的持久代表地址（`p2p://` 而非本次的本地转发口）。
   final String baseUrl;
@@ -105,64 +107,6 @@ class HostSubscription {
   final int? lastMatchedAt;
   final String? lastError;
   final Map<String, int> itemCounts;
-}
-
-/// 创建请求（wire 字段与引擎 `HostSubscriptionCreateRequest.fromJson` 一一对应）。
-class HostSubscriptionCreate {
-  const HostSubscriptionCreate({
-    required this.title,
-    required this.searchQuery,
-    required this.mediaKind,
-    required this.resourceProvider,
-    this.subscriptionId,
-    this.mode,
-    this.identityJson,
-    this.metadataProvider,
-    this.externalId,
-    this.discoveryCategory,
-    this.year,
-    this.season,
-    this.coverUrl,
-    this.filterJson,
-    this.startAfterEpisode,
-    this.subtitlePolicy,
-  });
-
-  final String title;
-  final String searchQuery;
-  final String mediaKind;
-  final String resourceProvider;
-  final String? subscriptionId;
-  final String? mode;
-  final String? identityJson;
-  final String? metadataProvider;
-  final String? externalId;
-  final String? discoveryCategory;
-  final int? year;
-  final int? season;
-  final String? coverUrl;
-  final String? filterJson;
-  final int? startAfterEpisode;
-  final String? subtitlePolicy;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'title': title,
-    'searchQuery': searchQuery,
-    'mediaKind': mediaKind,
-    'resourceProvider': resourceProvider,
-    if (subscriptionId != null) 'subscriptionId': subscriptionId,
-    if (mode != null) 'mode': mode,
-    if (identityJson != null) 'identityJson': identityJson,
-    if (metadataProvider != null) 'metadataProvider': metadataProvider,
-    if (externalId != null) 'externalId': externalId,
-    if (discoveryCategory != null) 'discoveryCategory': discoveryCategory,
-    if (year != null) 'year': year,
-    if (season != null) 'season': season,
-    if (coverUrl != null) 'coverUrl': coverUrl,
-    if (filterJson != null) 'filterJson': filterJson,
-    if (startAfterEpisode != null) 'startAfterEpisode': startAfterEpisode,
-    if (subtitlePolicy != null) 'subtitlePolicy': subtitlePolicy,
-  };
 }
 
 class HostSubscriptionException implements Exception {
@@ -245,7 +189,7 @@ class InterconnectSubscriptionClient {
   Future<List<InterconnectCapabilityOutcome<HostSubscriptionTarget>>>
   probeAllOutcomes() async {
     final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
     );
     return Future.wait(
       <Future<InterconnectCapabilityOutcome<HostSubscriptionTarget>>>[
@@ -258,11 +202,13 @@ class InterconnectSubscriptionClient {
   Future<InterconnectCapabilityOutcome<HostSubscriptionTarget>> probeHost(
     InterconnectHostRef host,
   ) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<FushiClientUrl> rows = book.rows;
     String? pin;
     String? rawName;
     for (final FushiClientUrl u in rows) {
-      if (!host.matches(u)) continue;
+      if (!host.matches(u, book)) continue;
       final String? fp = u.fingerprintSha256;
       if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
       final String? name = u.deviceName;
@@ -272,7 +218,7 @@ class InterconnectSubscriptionClient {
     final String? groupName = rawName;
     return probeInterconnectCapability<HostSubscriptionTarget>(
       _channel(host),
-      label: interconnectHostLabel(rows, host),
+      label: interconnectHostLabel(book, host),
       timeout: _probeTimeout,
       parse: (Map<String, dynamic> caps, FushiClientUrl via) {
         final Object? subs = caps['subscriptions'];
@@ -296,7 +242,7 @@ class InterconnectSubscriptionClient {
 
   Future<HostSubscription> create(
     HostSubscriptionTarget target,
-    HostSubscriptionCreate request,
+    HostSubscriptionCreateRequest request,
   ) async {
     final Map<String, dynamic> body = await _call(
       target,
@@ -386,7 +332,7 @@ class InterconnectSubscriptionClient {
   Future<InterconnectHostRef> _hostOf(HostSubscriptionTarget target) async =>
       target.host ??
       interconnectHostRefForUrl(
-        await _repo.getFushiClientUrls(),
+        await _repo.getHostIdentityBook(),
         target.baseUrl,
       ) ??
       target.hostRef;

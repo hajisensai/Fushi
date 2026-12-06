@@ -1,3 +1,5 @@
+// tests-for-changes: third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/**
+// tests-for-changes: tool/ffmpeg-unified/patches/ffmpeg/**
 // 守卫：随包（vendored-binaries 清单钉住）的 Android / iOS / macOS 统一 FFmpeg 产物（tool/ffmpeg-unified，FFmpegKitNext
 // 构建）必须是「配方声明的那一份」，且具备播放器与制卡都依赖的能力。
 //

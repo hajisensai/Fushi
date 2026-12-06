@@ -124,8 +124,8 @@ void main() {
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
       ).readAsStringSync(),
       'reader_fushi': readReaderPageSource,
-      'manga_fushi_page': () => File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'manga_lookup_mining_controller': () => File(
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync(),
       'reader_pdf_page': () => File(
         'lib/src/pages/implementations/reader_pdf_page.dart',

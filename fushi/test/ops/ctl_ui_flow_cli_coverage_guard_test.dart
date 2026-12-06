@@ -1,3 +1,6 @@
+// tests-for-changes: docs/bugs/**
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -39,8 +42,8 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: fushi_cli dict import（/api/admin/dictionaries/import）',
   'importRecommendedPackFile':
       'covered: fushi_cli dict pack-import（/api/admin/dictionary-pack/import）',
-  'importLocalAudioDbFile':
-      'covered: 设置动作的 CLI 入口（settings/audio_sources_cli.dart，fushi_cli config run）',
+  'lib/src/models/local_audio_manager.dart#importFile':
+      'covered: 设置动作的 CLI 入口（settings/audio_sources_cli.dart，fushi_cli config run）；设置页与 CLI 都直接调它',
   'importShaderFile':
       'covered: 设置动作的 CLI 入口（media/video/video_settings_cli.dart）',
   'importLuaScriptFile':
@@ -69,24 +72,43 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: 自定义字体导入的底层，CustomFontLibrary.importFile 经 fushi_cli config fonts 路由调用',
   'lib/src/pages/implementations/video_fushi/playback_remote.part.dart#importSubtitle':
       'covered: VideoPlayerRemoteControl.importSubtitle 的实现，fushi_cli video 字幕导入经接口调到这里',
+  'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#importSubtitleFile':
+      'covered: 播放页拖放 / 面板导入外挂字幕按画面来源的分流（_importExternalSubtitle 调），fushi_cli video 字幕导入经 importSubtitleFromRemote',
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#importSubtitleFile':
+      'covered: 网页档的外挂字幕导入（_WebVideoPlaybackController 对 _VideoPlaybackDriver.importSubtitleFile 的实现）',
+  'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#importSubtitleFromRemote':
+      'covered: VideoPlayerRemoteControl.importSubtitle 按画面来源的分流，fushi_cli video 字幕导入经接口调到这里',
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#importSubtitleFromRemote':
+      'covered: 网页档对 _VideoPlaybackDriver.importSubtitleFromRemote 的实现，fushi_cli video 字幕导入',
+  'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#exportClip':
+      'covered: 播放页片段导出按画面来源的分流（_VideoPlaybackDriver.exportClip），fushi_cli video clip 经 VideoPlayerRemoteControl.startClipExport 调到这里',
+  'pickAndImportPrimary':
+      'covered: 字幕面板「导入字幕文件」行按字幕路线的分流（_VideoSubtitleRoute，界面版只多一步系统选文件），fushi_cli video 字幕导入经 VideoPlayerRemoteControl.importSubtitle',
   // ── 不是用户动作 ──────────────────────────────────────────────────────
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#exportPackage':
       'internal: 追踪插件经互联共享时打包（interconnect_source_share_*）',
   'lib/src/sync/interconnect_source_share_kinds.dart#exportPackage':
       'internal: 互联共享源 / 插件时的打包端口',
-  'lib/src/models/local_audio_manager.dart#importFile':
-      'internal: 本地音频库导入的底层（用户入口 importLocalAudioDbFile 另行登记）',
   'exportPresetIconToFile': 'internal: 应用图标换肤的平台管线（main.dart / app_icon_apply）',
   'importLogin': 'internal: Bangumi 旧 token 迁移到插件追踪器',
-  'importSyncedLocalAudioDb': 'internal: 同步拉下本地音频库后的落地',
+  'lib/src/models/app_model.dart#importSyncedLocalAudioDb':
+      'internal: 同步拉下本地音频库后的落地',
+  'lib/src/sync/sync_host_assembly.dart#importSyncedLocalAudioDb':
+      'internal: SyncHostContext 窄接口上的同一个落地钩子（实现是 AppModel 那一份）',
   'importMediaServerProgress':
       'internal: 媒体服务器作品入库（MediaServerVideoLibrary.addToLibrary）里把服务器观看状态补进新入库行的一步（BUG-5455），不是单独的用户动作',
   'lib/src/media/music/music_audio_intake_port.dart#importAudioFiles':
       'internal: 音乐导入端口给视频侧的纯音频入口（用户入口 importMusicFiles 另行登记）',
   'lib/src/media/music/music_audio_intake.dart#importAudioFiles':
       'internal: 音乐导入端口的底层实现（用户入口 importMusicFiles 另行登记）',
-  'importDiscoveryPdf':
-      'internal: 发现页下载队列自动入库 / 书架一包书解包后的 PDF 导入端口（用户直接导 PDF 走 fushi_cli library import <pdf>）',
+  'importBook':
+      'internal: 来源扫描引擎（fushi_engine）的 PdfImportPort 在 app 上的实现（source_library_scanner 的 _AppPdfImport），扫描 / 重扫时由引擎调用；用户入口是 fushi_cli library import <pdf> 与 library.source.add（登记来源即扫描）',
+  'importManga':
+      'internal: 来源扫描引擎（fushi_engine）的 PdfImportPort 在 app 上的实现（source_library_scanner 的 _AppPdfImport），扫描 / 重扫时由引擎调用；用户入口是 fushi_cli library import --kind manga <pdf> 与 library.source.add（登记来源即扫描）',
+  'importLegacy':
+      'internal: v183 宿主步骤 m2/lnreader_import 把旧 LNReader 状态文件一次性导入专用表（LnreaderStateStore），是迁移内部一步，不是用户动作',
+  'importLegacyMainDatabase':
+      'internal: 复习库换代迁移的前置一步（SrsGen4MigrationController 在换代迁移之前调，把主库里协议 1 的 srs_* 表导成协议 3 库），是迁移内部一步，不是单独的用户动作',
   'exportBatch': 'ui-only: 旧版只读后的一次性迁移向导（migration_page），不是日常操作',
   'importPastedTextBook':
       'ui-only: 输入是剪贴板粘贴的文本；CLI 等价做法是存成 .txt 后 fushi_cli library import',
@@ -100,7 +122,7 @@ const Map<String, String> _notRouted = <String, String>{
   'exportWindowRecording':
       'internal: 制卡管线内部取录制帧拼片段（gal_hook_mining_coordinator），用户入口是 fushi_cli game mine',
   'exportTtsAudiobookM4b': 'pending cli-ui-only-ops-gaps: TTS 有声书导出 M4B',
-  'exportClip':
+  'lib/src/media/manga/reader/page/manga_read_aloud_support.dart#exportClip':
       'pending cli-ui-only-ops-gaps: 漫画有声书播放条导出当前句片段视频（MangaReadAloud.exportClip）',
   'importSyncedBookFile': 'pending cli-ui-only-ops-gaps: 阅读历史云端列表里下载单本书',
 };

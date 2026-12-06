@@ -301,7 +301,7 @@ void main() {
     // TODO-700 T1：返回键不再裸判 `case GamepadButton.b:`，由注册表解析成
     // ShortcutAction.globalBack 时才返回（用户可改绑）。
     final int caseB = gamepad.indexOf(
-      'scope: ShortcutScope.universal) ==\n        ShortcutAction.globalBack',
+      'if (action == ShortcutAction.globalBack) {',
     );
     final int ask = gamepad.indexOf(
       'LookupOverlayNavigator.popActiveMenu()',

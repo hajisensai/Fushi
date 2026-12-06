@@ -1,4 +1,5 @@
-// 视频库刮削展示层的「变了哪些作品」日志（拍板 design-nmv-video16-scrape-refresh）。
+// 视频库的「变了哪些行 / 哪些作品」日志（拍板 design-nmv-video16-scrape-refresh；
+// 架构重构 H5 起也承载 `video_books` 的逐行变更，喂 `VideoLibraryProjection`）。
 //
 // [FushiDatabase.watchVideoScrapePresentationChanged] 只说「这几张表变了」，不说
 // 变了哪几行，消费方（视频库页）只能整表重读重算。大库刮削批次里每 2 s 一轮，
@@ -14,6 +15,9 @@
 // - 连接重开（备份恢复 / 换库）后 TEMP 对象消失：重新安装时换一个新 epoch，旧游标
 //   读到 null，消费方退回整表重读，不会漏。
 // - 只有第一次有消费方要游标时才安装，没人用就零开销。
+// - 两类消费方各读各的键种类、各持各的游标：刮削展示增量
+//   （[FushiDatabase.readVideoScrapePresentationDelta]）不含书库行种类；书库行增量
+//   （[FushiDatabase.readVideoBookRowChanges]）只含它。
 part of 'database.dart';
 
 /// 日志游标：[epoch] 标识这一份日志（连接重开 / 重装后换新），[seq] 是已消费到的
@@ -45,7 +49,6 @@ class VideoScrapePresentationDelta {
     required this.collectionIds,
     required this.workIds,
     required this.identitiesChanged,
-    required this.shelfBookUids,
   });
 
   /// 读完这批增量后的新游标。
@@ -65,22 +68,27 @@ class VideoScrapePresentationDelta {
   /// （订阅行）要重算。
   final bool identitiesChanged;
 
-  /// 书架行的标题 / 封面变了（刮削会写 `video_books.title` / `cover_path`）。
-  final Set<String> shelfBookUids;
-
   bool get isEmpty =>
       bookUids.isEmpty &&
       collectionIds.isEmpty &&
       workIds.isEmpty &&
-      !identitiesChanged &&
-      shelfBookUids.isEmpty;
+      !identitiesChanged;
 
   /// 碰到的键总数（消费方据此判断「增量比整表重读还贵」）。
-  int get keyCount =>
-      bookUids.length +
-      collectionIds.length +
-      workIds.length +
-      shelfBookUids.length;
+  int get keyCount => bookUids.length + collectionIds.length + workIds.length;
+}
+
+/// 自某个游标以来书库行（视图 `video_book_entries`）被写到的 uid：`video_books` 的插入 /
+/// 任一列更新 / 删除（含改 uid 时的新旧两个 uid），以及它投影的进度行（`video_progress`
+/// 的第 0 集）的写入。书库行的读缓存（`VideoLibraryProjection`）据此按 uid 重读。
+class VideoBookRowChanges {
+  const VideoBookRowChanges({required this.cursor, required this.bookUids});
+
+  /// 读完这批增量后的新游标。
+  final VideoScrapeJournalCursor cursor;
+
+  /// 被写到的视频 uid（已去重）。重读时不存在的就是被删了。
+  final Set<String> bookUids;
 }
 
 /// [VideoScrapePresentationDelta] 涉及的键按当前库状态重读回来的行。
@@ -181,7 +189,10 @@ abstract final class _ScrapeJournalKind {
   static const int episode = 4;
   static const int season = 5;
   static const int identity = 6;
-  static const int shelf = 7;
+
+  /// 书库行的插入 / 更新 / 删除（`video_books` 与它投影的 `video_progress` 第 0 集；
+  /// 只给书库行增量用）。
+  static const int bookRow = 7;
 }
 
 /// 日志最多保留的行数。超出时丢最旧的，并把下限抬上去：游标落在下限之前的
@@ -225,15 +236,16 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     final Set<int> workIds = <int>{};
     final Set<int> episodeIds = <int>{};
     final Set<int> seasonIds = <int>{};
-    final Set<String> shelfBookUids = <String>{};
     bool identitiesChanged = false;
     if (head > since.seq) {
       final List<QueryRow> rows = await customSelect(
         'SELECT DISTINCT kind, int_key, text_key '
-        'FROM temp.$_kScrapeJournalTable WHERE seq > ? AND seq <= ?',
+        'FROM temp.$_kScrapeJournalTable '
+        'WHERE seq > ? AND seq <= ? AND kind != ?',
         variables: <Variable<Object>>[
           Variable<int>(since.seq),
           Variable<int>(head),
+          Variable<int>(_ScrapeJournalKind.bookRow),
         ],
       ).get();
       for (final QueryRow row in rows) {
@@ -252,8 +264,6 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
             if (intKey != null) seasonIds.add(intKey);
           case _ScrapeJournalKind.identity:
             identitiesChanged = true;
-          case _ScrapeJournalKind.shelf:
-            if (textKey != null) shelfBookUids.add(textKey);
         }
       }
       // 分集图 / 季号变了 → 落到这些分集当前绑定的视频上。分集被删（或改绑）时
@@ -267,7 +277,42 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       collectionIds: collectionIds,
       workIds: workIds,
       identitiesChanged: identitiesChanged,
-      shelfBookUids: shelfBookUids,
+    );
+  });
+
+  /// 自 [since] 以来书库行被写到的 uid（见 [VideoBookRowChanges]）。与刮削展示增量同一份日志、同一套
+  /// 失效语义：日志重装过（epoch 不符）或 [since] 之后的行已被裁掉时返回 null，
+  /// 消费方必须整表重读。
+  Future<VideoBookRowChanges?> readVideoBookRowChanges(
+    VideoScrapeJournalCursor since,
+  ) => transaction(() async {
+    final int epoch = await _ensureVideoScrapeJournal();
+    if (epoch != since.epoch) return null;
+    final QueryRow meta = await customSelect(
+      'SELECT floor FROM temp.$_kScrapeJournalMetaTable',
+    ).getSingle();
+    if (since.seq < meta.read<int>('floor')) return null;
+    final int head = await _videoScrapeJournalHead();
+    final Set<String> bookUids = <String>{};
+    if (head > since.seq) {
+      for (final QueryRow row in await customSelect(
+        'SELECT DISTINCT text_key FROM temp.$_kScrapeJournalTable '
+        'WHERE seq > ? AND seq <= ? AND kind = ?',
+        variables: <Variable<Object>>[
+          Variable<int>(since.seq),
+          Variable<int>(head),
+          Variable<int>(_ScrapeJournalKind.bookRow),
+        ],
+      ).get()) {
+        if (row.readNullable<String>('text_key') case final String uid) {
+          bookUids.add(uid);
+        }
+      }
+    }
+    await _pruneVideoScrapeJournal(head);
+    return VideoBookRowChanges(
+      cursor: VideoScrapeJournalCursor(epoch: epoch, seq: head),
+      bookUids: bookUids,
     );
   });
 
@@ -504,33 +549,34 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
   /// 每张展示层表写入后记下的键。UPDATE 新旧两份都记（改归属时旧主人也要重算）。
   static List<String> _videoScrapeJournalTriggerSql() {
     final List<String> out = <String>[];
-    void table(
-      String name,
-      List<_ScrapeJournalKey> Function(String row) keys, {
-      List<String> ops = const <String>['INSERT', 'UPDATE', 'DELETE'],
-      String? updateOf,
-    }) {
-      for (final String op in ops) {
-        final List<String> rows = switch (op) {
-          'INSERT' => <String>['NEW'],
-          'DELETE' => <String>['OLD'],
-          _ => <String>['OLD', 'NEW'],
-        };
-        // 每个键一条 INSERT … SELECT … WHERE 非空（NULL 归属不记）。
-        final String body = <String>[
-          for (final String row in rows)
-            for (final _ScrapeJournalKey key in keys(row))
-              'INSERT INTO temp.$_kScrapeJournalTable (kind, int_key, text_key) '
-                  'SELECT ${key.$1}, ${key.$2}, ${key.$3} '
-                  'WHERE ${key.$2} IS NOT NULL OR ${key.$3} IS NOT NULL;',
-        ].join(' ');
-        final String event = op == 'UPDATE' && updateOf != null
-            ? 'UPDATE OF $updateOf'
-            : op;
+    void table(String name, List<_ScrapeJournalKey> Function(String row) keys) {
+      String insert(_ScrapeJournalKey key, {_ScrapeJournalKey? unlessSameAs}) {
+        // 非空才记（NULL 归属不记）；UPDATE 的旧值与新值相同时只记新值那一条。
+        final String changed = unlessSameAs == null
+            ? ''
+            : ' AND (${key.$2} IS NOT ${unlessSameAs.$2} '
+                  'OR ${key.$3} IS NOT ${unlessSameAs.$3})';
+        return 'INSERT INTO temp.$_kScrapeJournalTable (kind, int_key, text_key) '
+            'SELECT ${key.$1}, ${key.$2}, ${key.$3} '
+            'WHERE (${key.$2} IS NOT NULL OR ${key.$3} IS NOT NULL)$changed;';
+      }
+
+      final List<_ScrapeJournalKey> olds = keys('OLD');
+      final List<_ScrapeJournalKey> news = keys('NEW');
+      final Map<String, String> bodies = <String, String>{
+        'INSERT': news.map(insert).join(' '),
+        'DELETE': olds.map(insert).join(' '),
+        'UPDATE': <String>[
+          for (int i = 0; i < olds.length; i++)
+            insert(olds[i], unlessSameAs: news[i]),
+          ...news.map(insert),
+        ].join(' '),
+      };
+      for (final MapEntry<String, String> op in bodies.entries) {
         out.add(
           'CREATE TEMP TRIGGER IF NOT EXISTS '
-          'fushi_vsj_${name}_${op.toLowerCase()} '
-          'AFTER $event ON $name BEGIN $body END',
+          'fushi_vsj_${name}_${op.key.toLowerCase()} '
+          'AFTER ${op.key} ON $name BEGIN ${op.value} END',
         );
       }
     }
@@ -579,14 +625,26 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       ],
     );
     table('video_metadata_extras', (String r) => <_ScrapeJournalKey>[book(r)]);
-    // 书架行只关心标题 / 封面的改动（刮削会写）；插入删除归 uid 流管。
+    // 书库行：任一列的插入 / 更新 / 删除都记（书库读缓存按 uid 重读，任何写入路径
+    // ——DAO、customStatement、迁移器、外键级联——都逃不掉）。
     table(
       'video_books',
       (String r) => <_ScrapeJournalKey>[
-        (_ScrapeJournalKind.shelf, 'NULL', '$r.book_uid'),
+        (_ScrapeJournalKind.bookRow, 'NULL', '$r.book_uid'),
       ],
-      ops: const <String>['UPDATE'],
-      updateOf: 'title, cover_path',
+    );
+    // 书库行是视图 `video_book_entries`：断点 / 播放时刻 / 看完标记 / 片长投影自进度表的
+    // `(book_uid, 0)`，进度写入同样是书库行变更（不记的话库页最近观看 / 卡片进度停在
+    // 旧值）。只有第 0 集投影进行；远端视频的 uid 在本机没有行，重读时自然落空。
+    table(
+      'video_progress',
+      (String r) => <_ScrapeJournalKey>[
+        (
+          _ScrapeJournalKind.bookRow,
+          'NULL',
+          'CASE WHEN $r.episode_index = 0 THEN $r.video_uid END',
+        ),
+      ],
     );
     return out;
   }

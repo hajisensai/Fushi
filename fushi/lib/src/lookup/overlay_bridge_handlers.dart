@@ -270,12 +270,12 @@ bool maybeHandleOverlayZoomFontStep({
   if (steps == 0) {
     return true;
   }
-  final double current = model.dictionaryFontSize;
+  final double current = model.prefsRepo.dictionaryFontSize;
   final double next = zoomFontSizeAfterSteps(current, steps);
   if (next == current) {
     return true;
   }
-  model.setDictionaryFontSize(next);
+  model.prefsRepo.setDictionaryFontSize(next);
   onFontSizeChanged();
   return true;
 }
@@ -546,6 +546,8 @@ Future<void> _handleMineBridge(
         }
       }
     }
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, st) {
     glog('mine: EXCEPTION $e\n$st');
     // BUG-1908：异常此前只写进磁盘日志（glog），浮窗那边什么都不显示。
@@ -721,7 +723,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
         ? null
         : await writeScreenOcrCardImage(
             cardImage,
-            imageTier: model.miningImageQuality,
+            imageTier: model.prefsRepo.miningImageQuality,
             crop: plan.crop,
             mosaic: plan.mosaic,
           );
@@ -1092,6 +1094,8 @@ Future<void> _handleUpdateBridge(
         reply = await miningHandler(fields: fields, updateNoteId: noteId);
       }
     }
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, st) {
     glog('update: EXCEPTION $e\n$st');
     // BUG-1908：同 mine 那条——覆写失败也必须在浮窗里说出来。

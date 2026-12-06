@@ -168,7 +168,7 @@ class _Rig {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${proxy.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(_token);
+    await repo.applyManualFushiClientToken(_token);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );
@@ -189,7 +189,7 @@ Future<void> _seedBook(FushiDatabase db, String key) => db.insertEpubBook(
     bookKey: key,
     title: key,
     epubPath: '/tmp/$key.epub',
-    extractDir: '/tmp/$key',
+    extractDir: rootRegistry.toStored('/tmp/$key'),
     chapterCount: 1,
     chaptersJson: '["ch1"]',
     importedAt: 0,

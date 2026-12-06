@@ -21,7 +21,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 
 /// mokuro.moe 是否参与漫画浏览（偏好已装载：漫画浏览只在初始化完成后的界面里出现）。
 bool isMokuroMoeSourceEnabled(AppModel appModel) =>
-    appModel.mangaOnlineCatalogEnabled;
+    appModel.prefsRepo.mangaOnlineCatalogEnabled;
 
 /// 见文件头：与扩展源行同一形态（[InstalledOnlineSourceRow]，M3E 分段列表行），
 /// 放在「漫画源」一节最前，自成一组（内置源，没有排序 / 置顶 / 清数据）。
@@ -46,9 +46,9 @@ class MokuroMoeSourceRow extends ConsumerWidget {
         title: 'Mokuro.moe',
         enabled: enabled,
         onEnabledChanged: (bool value) =>
-            unawaited(appModel.setMangaOnlineCatalogEnabled(value)),
+            unawaited(appModel.prefsRepo.setMangaOnlineCatalogEnabled(value)),
         language: 'ja',
-        detail: _siteLabel(appModel.mangaOnlineCatalogBaseUrl),
+        detail: _siteLabel(appModel.prefsRepo.mangaOnlineCatalogBaseUrl),
         onOpen: onOpen,
       ),
     );

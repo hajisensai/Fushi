@@ -77,19 +77,19 @@ void main() {
 
   test('装载即对账：刚装载完的第一次检查不重载', () async {
     expect(appModel.refreshCount, 0);
-    expect(await appModel.refreshPrefCacheIfChanged(), isFalse);
+    expect(await appModel.prefsRepo.refreshFromDbIfChanged(), isFalse);
     // 水位在 loadFromDb 里就对齐了（以前是 -1 未对账，第一次必白重载一遍）。
     expect(appModel.refreshCount, 0);
   });
 
   test('no profile/pref change -> zero further refreshes', () async {
-    await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+    await appModel.prefsRepo.refreshFromDbIfChanged(); // 已对账 -> 0
     expect(appModel.refreshCount, 0);
 
     // Several lookups with NOTHING changed in the DB: no extra reloads.
-    await appModel.refreshPrefCacheIfChanged();
-    await appModel.refreshPrefCacheIfChanged();
-    await appModel.refreshPrefCacheIfChanged();
+    await appModel.prefsRepo.refreshFromDbIfChanged();
+    await appModel.prefsRepo.refreshFromDbIfChanged();
+    await appModel.prefsRepo.refreshFromDbIfChanged();
     expect(
       appModel.refreshCount,
       0,
@@ -98,13 +98,13 @@ void main() {
   });
 
   test('a prefs_version bump triggers exactly one refresh', () async {
-    await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+    await appModel.prefsRepo.refreshFromDbIfChanged(); // 已对账 -> 0
     expect(appModel.refreshCount, 0);
 
     // Simulate the MAIN app mutating a preference (bumps prefs_version in DB).
     await prefs.setPref('font_size', '24');
 
-    await appModel.refreshPrefCacheIfChanged();
+    await appModel.prefsRepo.refreshFromDbIfChanged();
     expect(
       appModel.refreshCount,
       1,
@@ -112,18 +112,18 @@ void main() {
     );
 
     // Still no further change -> no further reload.
-    await appModel.refreshPrefCacheIfChanged();
+    await appModel.prefsRepo.refreshFromDbIfChanged();
     expect(appModel.refreshCount, 1);
   });
 
   test('a profile-switch-style direct DB version bump is detected', () async {
-    await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+    await appModel.prefsRepo.refreshFromDbIfChanged(); // 已对账 -> 0
     expect(appModel.refreshCount, 0);
 
     // applyProfile writes the version straight to the DB row (not via prefs).
     await db.setPref(PreferencesRepository.prefsVersionKey, '5');
 
-    await appModel.refreshPrefCacheIfChanged();
+    await appModel.prefsRepo.refreshFromDbIfChanged();
     expect(
       appModel.refreshCount,
       1,
@@ -138,7 +138,7 @@ void main() {
   test(
     'a theme / app_ui_scale change (ThemeNotifier path) triggers one refresh',
     () async {
-      await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+      await appModel.prefsRepo.refreshFromDbIfChanged(); // 已对账 -> 0
       expect(appModel.refreshCount, 0);
 
       // ThemeNotifier._set / _seedAppUiScale write straight through _db.setPref;
@@ -146,14 +146,14 @@ void main() {
       // old theme / UI scale (the regression this fix closes).
       await db.setPref('app_ui_scale', PrefCodec.encode(1.25));
 
-      await appModel.refreshPrefCacheIfChanged();
+      await appModel.prefsRepo.refreshFromDbIfChanged();
       expect(
         appModel.refreshCount,
         1,
         reason: 'theme/app_ui_scale change must reload the warm-reuse cache',
       );
 
-      await appModel.refreshPrefCacheIfChanged();
+      await appModel.prefsRepo.refreshFromDbIfChanged();
       expect(
         appModel.refreshCount,
         1,
@@ -165,14 +165,14 @@ void main() {
   test(
     'a per-source font-size change (MediaSource path) triggers one refresh',
     () async {
-      await appModel.refreshPrefCacheIfChanged(); // 已对账 -> 0
+      await appModel.prefsRepo.refreshFromDbIfChanged(); // 已对账 -> 0
       expect(appModel.refreshCount, 0);
 
       // MediaSource.setPreference writes a namespaced key straight through
       // _db.setPref (e.g. reader/lyrics font size); it must bump too.
       await db.setPref('src:reader_fushi:font_size', PrefCodec.encode(22));
 
-      await appModel.refreshPrefCacheIfChanged();
+      await appModel.prefsRepo.refreshFromDbIfChanged();
       expect(
         appModel.refreshCount,
         1,

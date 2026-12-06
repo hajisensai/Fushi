@@ -22,6 +22,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
@@ -171,6 +172,11 @@ class _FeedbackCenterPageState extends ConsumerState<FeedbackCenterPage> {
     final LeaderboardSelf? self = ref.watch(
       leaderboardServiceProvider.select((LeaderboardService s) => s.self),
     );
+    final bool signedIn = ref.watch(
+      leaderboardServiceProvider.select(
+        (LeaderboardService s) => s.status == LeaderboardStatus.active,
+      ),
+    );
     final List<FeedbackTicket> all = service.tickets;
     final List<FeedbackTicket> tickets = <FeedbackTicket>[
       for (final FeedbackTicket x in filterFeedbackTickets(all, _query))
@@ -221,6 +227,14 @@ class _FeedbackCenterPageState extends ConsumerState<FeedbackCenterPage> {
                   subtitle: Text(t.feedback_dev_entry_hint),
                   trailing: const FushiIcon(FushiIcons.chevronRight),
                 ),
+              ),
+            ],
+            // 反馈按账户合并跨设备显示；没登录时只有本机回执，提示登录才能跨设备看。
+            if (!signedIn) ...<Widget>[
+              SizedBox(height: tokens.spacing.gap),
+              FushiInlineNotice(
+                key: const ValueKey<String>('feedback-center-login-hint'),
+                message: t.feedback_center_login_hint,
               ),
             ],
             if (_refreshError != null) ...<Widget>[

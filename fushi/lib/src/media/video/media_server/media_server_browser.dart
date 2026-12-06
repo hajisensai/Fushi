@@ -2,6 +2,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 /// 「可浏览的外部媒体服务器」契约（Jellyfin / Emby 是第一个实现；Plex 等之后照抄）。
 ///
@@ -444,8 +446,7 @@ class MediaServerItem {
         episodeNumber == null) {
       return '';
     }
-    return 'S${seasonNumber.toString().padLeft(2, '0')}'
-        'E${episodeNumber.toString().padLeft(2, '0')}';
+    return videoEpisodeToken(seasonNumber!, episodeNumber!);
   }
 }
 

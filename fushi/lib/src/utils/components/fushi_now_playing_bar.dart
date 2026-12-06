@@ -1049,3 +1049,48 @@ class _CollapsePeekState extends State<_CollapsePeek> {
     () => setState(() => _peeking = true),
   );
 }
+
+/// 迷你播放条 [FushiNowPlayingBar.actions] 里的一枚动作钮，两套设计系统：
+///
+/// - Apple：裸字形钮（[FushiAppleGlyphButton]，迷你条字形尺寸
+///   [kFushiNowPlayingAppleGlyphExtent]），开关开着时实心 + label 色、关着
+///   secondaryLabel；[secondary] 为 false 时恒用 label 色；
+/// - M3E：[FushiIconButtonControl]，开关开着时选中态 + 实心字形。
+///
+/// [selected] 为 null 表示不是开关。
+class FushiNowPlayingAction extends StatelessWidget {
+  const FushiNowPlayingAction({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.selected,
+    this.secondary = true,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool? selected;
+  final bool secondary;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isGlassDesign(context)) {
+      return FushiAppleGlyphButton(
+        icon: icon,
+        tooltip: tooltip,
+        selected: selected,
+        secondary: secondary,
+        extent: kFushiNowPlayingAppleGlyphExtent,
+        onPressed: onPressed,
+      );
+    }
+    return FushiIconButtonControl(
+      isSelected: selected,
+      icon: FushiIcon(selected ?? false ? FushiIcons.filled(icon) : icon),
+      tooltip: tooltip,
+      onPressed: onPressed,
+    );
+  }
+}

@@ -6,7 +6,7 @@
 ///   缓存刷新走这条，日志不在 Dart 侧解码。
 /// - [srsSelectHistories]：内存里的 [SrsReviewLog] → 排序与选取标记（[SrsCardHistory] 的构造）。
 ///
-/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，没有 Dart 回退。
+/// 原生库是硬依赖：加载失败抛 [NativeLibraryUnavailableError]，没有 Dart 回退。
 library;
 
 import 'dart:convert';
@@ -101,7 +101,7 @@ List<SrsHistoryState> srsHistoryStatesFromJson(
       }
       g[k + 1] = i;
     }
-    final Pointer<Uint8> out = lib.bindings.ffsrs_history_states(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_history_states.fn(
       text,
       total,
       offs,
@@ -117,7 +117,7 @@ List<SrsHistoryState> srsHistoryStatesFromJson(
     try {
       return _decodeStates(out.asTypedListOutOfLine(len), histories.length);
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc
@@ -137,7 +137,7 @@ String _takeError(FushiFsrs lib, Pointer<Pointer<Char>> error) {
   try {
     return p.cast<Utf8>().toDartString();
   } finally {
-    lib.bindings.ffsrs_free_string(p);
+    lib.bindings.ffsrs_free_string.fn(p);
   }
 }
 
@@ -230,7 +230,7 @@ List<bool> srsImportEquivalentAny(
     for (int k = 0; k < groups.length; k++) {
       g[k + 1] = g[k] + 1 + groups[k].$2.length;
     }
-    final Pointer<Uint8> out = lib.bindings.ffsrs_import_equivalent(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_import_equivalent.fn(
       text,
       total,
       offs,
@@ -245,7 +245,7 @@ List<bool> srsImportEquivalentAny(
     try {
       return <bool>[for (final int b in out.asTypedListOutOfLine(len)) b == 1];
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc
@@ -339,7 +339,7 @@ List<SrsHistorySelection> srsSelectHistories(
       g[k + 1] = i;
     }
     (text, offs) = strings.toNative();
-    final Pointer<Uint8> out = lib.bindings.ffsrs_history_select(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_history_select.fn(
       ints,
       nLogs,
       text,
@@ -355,7 +355,7 @@ List<SrsHistorySelection> srsSelectHistories(
     try {
       return _decodeSelections(out.asTypedListOutOfLine(len), histories);
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc

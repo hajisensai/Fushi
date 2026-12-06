@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -59,7 +60,7 @@ void main() {
     await prefs.setDownloadExecutionHostUrl(moved);
     await reconcileDownloadExecutionHostAfterReassign(
       prefs,
-      const <FushiClientUrl>[
+      HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
         FushiClientUrl(url: moved, hostId: 'B'),
         FushiClientUrl(
           url: 'https://10.0.0.9:38765',
@@ -67,7 +68,7 @@ void main() {
           learned: true,
         ),
         FushiClientUrl(url: 'https://a.example', hostId: 'A'),
-      ],
+      ]),
       url: moved,
       previousHostId: 'A',
     );
@@ -78,7 +79,9 @@ void main() {
     await prefs.setDownloadExecutionHostUrl(moved);
     await reconcileDownloadExecutionHostAfterReassign(
       prefs,
-      const <FushiClientUrl>[FushiClientUrl(url: moved, hostId: 'B')],
+      HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
+        FushiClientUrl(url: moved, hostId: 'B'),
+      ]),
       url: moved,
       previousHostId: 'A',
     );
@@ -89,7 +92,9 @@ void main() {
     await prefs.setDownloadExecutionHostUrl('https://a.example');
     await reconcileDownloadExecutionHostAfterReassign(
       prefs,
-      const <FushiClientUrl>[FushiClientUrl(url: moved, hostId: 'B')],
+      HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
+        FushiClientUrl(url: moved, hostId: 'B'),
+      ]),
       url: moved,
       previousHostId: 'A',
     );

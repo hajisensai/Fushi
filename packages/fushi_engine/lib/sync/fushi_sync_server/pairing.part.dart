@@ -264,11 +264,12 @@ extension _FushiSyncServerPairing on FushiSyncServer {
     );
     _pairSessions[sessionId] = stored;
 
-    // 响应只含 sessionId / pinRequired / hostNonce —— 绝不含 PIN 明文。
+    // 响应只含 sessionId / pinRequired / hostNonce / 能力位 —— 绝不含 PIN 明文。
     return jsonResponse(<String, dynamic>{
       'sessionId': sessionId,
       'pinRequired': pinRequired,
       'hostNonce': hostNonce,
+      FushiPairingProtocol.previousCredentialProofCapability: true,
     });
   }
 
@@ -330,6 +331,7 @@ extension _FushiSyncServerPairing on FushiSyncServer {
       'sessionId': sessionId,
       'pinRequired': true,
       'hostNonce': hostNonce,
+      FushiPairingProtocol.previousCredentialProofCapability: true,
     });
   }
 
@@ -470,6 +472,14 @@ extension _FushiSyncServerPairing on FushiSyncServer {
       _pairTicket = null;
     }
 
+    // 旧凭据挑战应答（拍板台 `design-b5-host-repair-evidence` b）：必须在派发新 token
+    // **之前**认——同一 deviceId 重配会让旧 token 当场作废，派发之后就认不出了。只在
+    // 本次配对已获授权（PIN / 票据 / 审批）之后才认，不给未授权的请求当凭据验证器。
+    final String? previousCredentialReceipt = await _previousCredentialReceipt(
+      session,
+      body?[FushiPairingProtocol.previousCredentialProofField]?.toString(),
+    );
+
     // TODO-961 M1b / BUG-4393：host 接线了落库回调（onPeerPaired）时一律派发可单独
     // 吊销的 per-peer token：带稳定 deviceId 的按 deviceId 落行，旧 client 不上报
     // deviceId 的落一行 legacy-（权限同共享 token）。没接线（纯协议单测）回共享 token。
@@ -484,7 +494,47 @@ extension _FushiSyncServerPairing on FushiSyncServer {
       'token': issuedToken,
       if (_securityContext != null && _hostFingerprint != null)
         'hostFingerprint': _hostFingerprint,
+      FushiPairingProtocol.previousCredentialReceiptField:
+          ?previousCredentialReceipt,
     });
+  }
+
+  /// client 在 confirm 里交来的旧凭据挑战应答 [proof]（[FushiPairingProtocol.computePreviousCredentialProof]）
+  /// 对得上本 host 此刻有效的某一份凭据（共享 token / 已配对设备 token / legacy- 行
+  /// token）时，返回用那份凭据算的回执；对不上 / 没交 → null。回执让 client 确认「这次
+  /// 签发替换的是同一把」：凭据是本 host 签发的随机值，算得出回执的只有它的签发者。
+  Future<String?> _previousCredentialReceipt(
+    FushiPairSession session,
+    String? proof,
+  ) async {
+    final String? submitted = proof?.trim();
+    if (submitted == null || submitted.isEmpty) return null;
+    final _CredentialSnapshot snapshot = await _credentialSnapshot();
+    for (final String credential in <String>{
+      _token,
+      ...snapshot.peerTokens,
+      ...snapshot.legacyPeerTokens,
+    }) {
+      if (credential.isEmpty) continue;
+      if (!FushiPairingProtocol.verifyPreviousCredentialProof(
+        credential: credential,
+        sessionId: session.sessionId,
+        clientNonce: session.clientNonce,
+        hostNonce: session.hostNonce,
+        fromHost: false,
+        submitted: submitted,
+      )) {
+        continue;
+      }
+      return FushiPairingProtocol.computePreviousCredentialProof(
+        credential: credential,
+        sessionId: session.sessionId,
+        clientNonce: session.clientNonce,
+        hostNonce: session.hostNonce,
+        fromHost: true,
+      );
+    }
+    return null;
   }
 
   /// 配对成功后派发访问 token。没接 [onPeerPaired]（纯协议单测）→ 共享 [_token]。
@@ -589,10 +639,18 @@ extension _FushiSyncServerPairing on FushiSyncServer {
   /// 304 空体，client 复用它缓存的那份；变了就回 200 新正文 + 新 ETag。client 因此不必
   /// 设有效期（host 改了设置，下一次探测就看到），又省掉每次切页面都整份传一遍、整份
   /// 解析。`Cache-Control: no-cache` 让中间层也只能「带条件重验后复用」。
-  Future<shelf.Response> _capabilitiesRoute(shelf.Request request) async {
-    final String body = jsonEncode(
-      await _modules.capabilities(tlsEnabled: _securityContext != null),
-    );
+  ///
+  /// 唯一随调用方变的键是 [kCapabilitiesCallerPairedPeerKey]（这枚凭据够不够「已配对
+  /// 设备」信任级）；ETag 按正文算，不同信任级的调用方各得各的。
+  Future<shelf.Response> _capabilitiesRoute(
+    shelf.Request request,
+    InterconnectCaller caller,
+  ) async {
+    final String body = jsonEncode(<String, Object?>{
+      ...await _modules.capabilities(tlsEnabled: _securityContext != null),
+      if (await caller.asPairedPeer() != null)
+        kCapabilitiesCallerPairedPeerKey: true,
+    });
     final String etag = weakContentEtag(utf8.encode(body));
     final Map<String, String> headers = <String, String>{
       'ETag': etag,

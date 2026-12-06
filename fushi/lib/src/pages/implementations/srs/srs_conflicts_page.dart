@@ -10,14 +10,15 @@
 /// 同类冲突（同一种实体的同一项 / 同一种删除冲突）可以一次都按这个选；顶栏「批量处理」再把被替换的设置、
 /// 扣住的删除、可能重复的笔记各自一次处理完，等你决定的笔记可以整批采用某一台设备的版本（反馈 mvf7Wfz8Q-：
 /// 同一份 Anki 数据两台设备各导入一次会一下子出来上万条；其中只差媒体引用断没断的伪冲突由运行时自动消解，
-/// BUG-5551、srs_note_conflict_resolve.dart）。待确认的设备仍逐条处理（信任是安全决定）。
+/// BUG-5551、srs_note_conflict_resolve.dart），其中「一台设备删除、另一台同时修改」的可以全部保留（恢复笔记）或
+/// 全部以删除为准（拍板 d6njR3G6zE）。待确认的设备仍逐条处理（信任是安全决定）。
 library;
 
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
+import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow, parseContract;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
@@ -37,7 +38,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -81,6 +81,19 @@ class _HeldDelete {
   final String label;
 }
 
+/// 一条等你决定的笔记：笔记缓存行 + 人读名（[_EntityLabels]：排序字段为空时退到笔记内容，不显示「—」）。
+class _PendingNote {
+  const _PendingNote(this.row, this.label);
+
+  final SrsNoteCacheRow row;
+  final String label;
+
+  String get id => row.id;
+
+  /// 「一台设备删除了这条笔记，另一台设备同时修改了它」（不是字段冲突）。
+  bool get deleteConflict => srsIsNoteDeleteConflict(row);
+}
+
 /// 「批量处理」的选项：每一节一次按同一个选择处理全部条目。
 enum _BulkAction {
   /// 被替换的设置：每条按它自己的推荐（修改时间更晚的一边）。
@@ -102,13 +115,23 @@ enum _BulkAction {
   duplicatesDismiss,
 
   /// 等你决定的笔记：每个冲突字段都采用某一台设备（[_BulkChoice] 的 `writer`）的值。
-  pendingAdopt;
+  pendingAdopt,
+
+  /// 等你决定的笔记里「一台删除、一台修改」的：全部保留（恢复笔记；推荐，不丢另一边的修改）。
+  pendingDeleteKeep,
+
+  /// 等你决定的笔记里「一台删除、一台修改」的：全部以删除为准。
+  pendingDeleteApply;
 
   /// 删除 / 合并 / 整批采用一台设备不好撤回：执行前再确认一次。
   bool get irreversible =>
-      this == _BulkAction.heldDelete ||
+      destructive ||
       this == _BulkAction.duplicatesMerge ||
       this == _BulkAction.pendingAdopt;
+
+  /// 以删除为准的两种：确认框按破坏性操作画。
+  bool get destructive =>
+      this == _BulkAction.heldDelete || this == _BulkAction.pendingDeleteApply;
 }
 
 /// 「批量处理」里选中的一项：`writer` 只有 [_BulkAction.pendingAdopt] 用（采用哪台设备的版本），`n` 是它涉及的条数。
@@ -157,7 +180,7 @@ class SrsConflictsPage extends ConsumerStatefulWidget {
 class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
   bool _loading = true;
   List<_Conflict> _conflicts = const <_Conflict>[];
-  List<SrsNoteCacheRow> _pending = const <SrsNoteCacheRow>[];
+  List<_PendingNote> _pending = const <_PendingNote>[];
   List<_HeldDelete> _held = const <_HeldDelete>[];
   List<SrsDuplicateGroup> _duplicates = const <SrsDuplicateGroup>[];
   SrsDeviceDirectory _devices = SrsDeviceDirectory.empty;
@@ -234,11 +257,18 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     final List<(SrsEntityKind?, String)> refs = <(SrsEntityKind?, String)>[
       for (final (SrsEntityKind kind, String id, SrsRegister _) in raw)
         (kind, id),
-      for (final Map<String, Object?> c in heldRaw)
-        (
-          SrsEntityKind.tryParse(c['entityKind'] as String?),
-          c['entity'] as String? ?? '',
-        ),
+      for (final SrsNoteCacheRow r in pending) (SrsEntityKind.note, r.id),
+      ...parseContract(
+        'sync2 held deletes',
+        heldRaw,
+        (reply) => <(SrsEntityKind?, String)>[
+          for (final Map<String, Object?> c in reply)
+            (
+              SrsEntityKind.tryParse(c['entityKind'] as String?),
+              c['entity'] as String? ?? '',
+            ),
+        ],
+      ),
     ];
     final _EntityLabels labels = await _EntityLabels.load(
       store,
@@ -261,20 +291,25 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
               : const <String, String>{},
         ),
     ];
-    final List<_HeldDelete> held = <_HeldDelete>[
-      for (final Map<String, Object?> c in heldRaw)
-        _HeldDelete(
-          id: c['id'] as String? ?? '',
-          kind: c['kind'] as String? ?? '',
-          by: c['by'] as String? ?? '',
-          others: (c['others'] as num?)?.toInt() ?? 0,
-          at: (c['at'] as num?)?.toInt() ?? 0,
-          label: labels.of(
-            SrsEntityKind.tryParse(c['entityKind'] as String?),
-            c['entity'] as String? ?? '',
+    // 内核 sync2 冲突回包（契约数据：形状不符是两侧代码不一致）。
+    final List<_HeldDelete> held = parseContract(
+      'sync2 held deletes',
+      heldRaw,
+      (reply) => <_HeldDelete>[
+        for (final Map<String, Object?> c in reply)
+          _HeldDelete(
+            id: c['id'] as String? ?? '',
+            kind: c['kind'] as String? ?? '',
+            by: c['by'] as String? ?? '',
+            others: (c['others'] as num?)?.toInt() ?? 0,
+            at: (c['at'] as num?)?.toInt() ?? 0,
+            label: labels.of(
+              SrsEntityKind.tryParse(c['entityKind'] as String?),
+              c['entity'] as String? ?? '',
+            ),
           ),
-        ),
-    ];
+      ],
+    );
     final List<SrsDuplicateGroup> duplicates = await store
         .duplicateNoteGroups();
     final SrsDeviceDirectory devices = await srsLoadDeviceDirectory(store);
@@ -288,7 +323,10 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
       _devices = devices;
       _untrusted = untrusted;
       _conflicts = conflicts;
-      _pending = pending;
+      _pending = <_PendingNote>[
+        for (final SrsNoteCacheRow r in pending)
+          _PendingNote(r, labels.of(SrsEntityKind.note, r.id)),
+      ];
       _held = held;
       _sameCounts = sameCounts;
       _duplicates = duplicates;
@@ -460,7 +498,8 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
   }
 
   /// 批量处理：每一节一次按同一个选择处理全部条目（#IBjxAjty39）。覆盖被替换的设置、扣住的删除、可能重复的笔记，
-  /// 以及等你决定的笔记（整批采用某一台设备的版本，反馈 mvf7Wfz8Q-）；待确认的设备（信任是安全决定）仍逐条处理。
+  /// 以及等你决定的笔记（整批采用某一台设备的版本，反馈 mvf7Wfz8Q-；其中一台删除、一台修改的全部保留 / 全部以删除
+  /// 为准，拍板 d6njR3G6zE）；待确认的设备（信任是安全决定）仍逐条处理。
   Future<bool> _bulkResolve(_BulkChoice choice) async {
     final _BulkAction action = choice.action;
     final SrsDbStore? store = await readSrsStore(ref);
@@ -514,8 +553,14 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
         _dropResolved(duplicates: duplicates.toSet());
       case _BulkAction.pendingAdopt:
         done = await srsAdoptNoteConflictSide(store, <String>[
-          for (final SrsNoteCacheRow r in _pending) r.id,
+          for (final _PendingNote p in _pending) p.id,
         ], choice.writer!);
+      case _BulkAction.pendingDeleteKeep:
+      case _BulkAction.pendingDeleteApply:
+        done = await srsResolveNoteDeleteConflicts(store, <String>[
+          for (final _PendingNote p in _pending)
+            if (p.deleteConflict) p.id,
+        ], delete: action == _BulkAction.pendingDeleteApply);
     }
     FushiToast.show(
       msg: t.srs_conflict_resolved_many(n: done),
@@ -534,9 +579,12 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     final Map<String, int> writers = store == null
         ? const <String, int>{}
         : await srsNoteConflictWriters(store, <String>[
-            for (final SrsNoteCacheRow r in _pending) r.id,
+            for (final _PendingNote p in _pending) p.id,
           ]);
     if (!mounted) return false;
+    final int deleteConflicts = _pending
+        .where((_PendingNote p) => p.deleteConflict)
+        .length;
     final List<FushiChoiceOption<_BulkChoice>>
     options = <FushiChoiceOption<_BulkChoice>>[
       if (_conflicts.isNotEmpty) ...<FushiChoiceOption<_BulkChoice>>[
@@ -577,6 +625,19 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
           icon: FushiIcons.close,
         ),
       ],
+      // 一台删除、一台修改：与「扣住的删除」同一套选项与文案（保留推荐在前，删除要再确认）。
+      if (deleteConflicts > 0) ...<FushiChoiceOption<_BulkChoice>>[
+        FushiChoiceOption<_BulkChoice>(
+          value: of(_BulkAction.pendingDeleteKeep, deleteConflicts),
+          label: t.srs_conflicts_bulk_pending_delete_keep(n: deleteConflicts),
+          icon: FushiIcons.restoreBackup,
+        ),
+        FushiChoiceOption<_BulkChoice>(
+          value: of(_BulkAction.pendingDeleteApply, deleteConflicts),
+          label: t.srs_conflicts_bulk_pending_delete_apply(n: deleteConflicts),
+          icon: FushiIcons.delete,
+        ),
+      ],
       for (final MapEntry<String, int> w in writers.entries)
         FushiChoiceOption<_BulkChoice>(
           value: of(_BulkAction.pendingAdopt, w.value, writer: w.key),
@@ -605,18 +666,16 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
         context: context,
         title: t.srs_conflicts_bulk_confirm_title(n: choice.n),
         message: label,
-        icon: action == _BulkAction.heldDelete
-            ? FushiIcons.delete
-            : FushiIcons.checklist,
-        destructive: action == _BulkAction.heldDelete,
+        icon: action.destructive ? FushiIcons.delete : FushiIcons.checklist,
+        destructive: action.destructive,
       );
       if (!ok || !mounted) return false;
     }
     return _bulkResolve(choice);
   }
 
-  Future<void> _openNote(SrsNoteCacheRow row) async {
-    await srsPushPage<void>(context, (_) => SrsNoteEditorPage(noteId: row.id));
+  Future<void> _openNote(_PendingNote note) async {
+    await srsPushPage<void>(context, (_) => SrsNoteEditorPage(noteId: note.id));
     if (mounted) await _reload();
   }
 
@@ -640,14 +699,13 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final FushiToolbarItem? bulk = _bulkItem;
     return FushiPageScaffold(
       title: t.srs_conflicts_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context, bulk),
-      actions: (apple || masthead) && bulk != null
+      header: _buildTopBar(context, bulk),
+      actions: masthead && bulk != null
           ? <Widget>[
               FushiIconButton(
                 key: bulk.key,
@@ -800,11 +858,9 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
                   FushiIcons.warning,
                   tone: FushiCardTone.error,
                 ),
-                title: Text(
-                  _pending[i].sortField.isEmpty ? '—' : _pending[i].sortField,
-                ),
+                title: Text(_pending[i].label),
                 subtitle: Text(
-                  _pending[i].deletedAt != null
+                  _pending[i].deleteConflict
                       ? t.srs_note_delete_conflict
                       : t.srs_note_field_conflict,
                 ),

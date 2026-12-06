@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:http/http.dart' as http;
 
 /// The lookup POST reached its paired peer, but the short-lived audio asset
@@ -92,7 +93,7 @@ class InterconnectHostFanout {
   InterconnectHostChannel _channelFor(
     FushiClientUrl representative, {
     InterconnectHostBinding? binding,
-    bool Function(FushiClientUrl row)? rowFilter,
+    InterconnectRowFilter? rowFilter,
   }) {
     final InterconnectHostChannel channel = InterconnectHostChannel(
       repo: _repo,
@@ -147,7 +148,51 @@ class InterconnectHostFanout {
     required bool idempotent,
     FushiClientUrl? onlyCandidate,
     Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    InterconnectRowFilter? candidateFilter,
+    void Function(int statusCode, Map<String, dynamic>? json)?
+    onRejectedResponse,
+  }) async {
+    final InterconnectDecodedOutcome<Map<String, dynamic>> outcome =
+        await postDecoded<Map<String, dynamic>>(
+          path: path,
+          body: body,
+          timeout: timeout,
+          authErrorMessage: authErrorMessage,
+          idempotent: idempotent,
+          onlyCandidate: onlyCandidate,
+          bodyFor: bodyFor,
+          candidateFilter: candidateFilter,
+          onRejectedResponse: onRejectedResponse,
+          decode: (Uint8List bytes) async {
+            final Object? decoded = _jsonOf(bytes);
+            return decoded is Map<String, dynamic> ? decoded : null;
+          },
+        );
+    return (
+      json: outcome.value,
+      allUnreachable: outcome.allUnreachable,
+      mayHaveDelivered: outcome.mayHaveDelivered,
+      candidate: outcome.candidate,
+    );
+  }
+
+  /// [post] 的通用版：2xx 响应的**整段字节**交给 [decode] 解码成形，返回 null =
+  /// 这台 host 的回包不可用（换下一台，与 [post] 里「响应体不是 JSON 对象」同一
+  /// 语义）。大回包的调用方在 [decode] 里把字节交给后台 isolate（远端查词，
+  /// `decodeRemoteDictionaryLookupReply`），UI isolate 不再对它 `jsonDecode`。
+  ///
+  /// [decode] 在通道的传输失败处理之外调用：它抛出的异常（坏数据以外的编程错误）
+  /// 原样交给调用方，不会被当成「这台 host 不可达」。
+  Future<InterconnectDecodedOutcome<T>> postDecoded<T extends Object>({
+    required String path,
+    required Map<String, dynamic> body,
+    required Duration timeout,
+    required String authErrorMessage,
+    required bool idempotent,
+    required Future<T?> Function(Uint8List body) decode,
+    FushiClientUrl? onlyCandidate,
+    Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
+    InterconnectRowFilter? candidateFilter,
     void Function(int statusCode, Map<String, dynamic>? json)?
     onRejectedResponse,
   }) async {
@@ -160,12 +205,12 @@ class InterconnectHostFanout {
       onlyCandidate: onlyCandidate,
       candidateFilter: candidateFilter,
       onRejectedResponse: onRejectedResponse,
-      acceptsJson: (Object? decoded) => decoded is Map<String, dynamic>,
+      decode: decode,
       bodyOf: (FushiClientUrl host) =>
           InterconnectRequestBody.json(bodyFor?.call(host) ?? body),
     );
     return (
-      json: exchange.json as Map<String, dynamic>?,
+      value: exchange.json as T?,
       allUnreachable: exchange.allUnreachable,
       mayHaveDelivered: exchange.mayHaveDelivered,
       candidate: exchange.candidate,
@@ -178,7 +223,7 @@ class InterconnectHostFanout {
     required String path,
     required Duration timeout,
     required String authErrorMessage,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    InterconnectRowFilter? candidateFilter,
   }) async {
     final _FanoutExchange exchange = await _exchange(
       method: 'GET',
@@ -187,7 +232,7 @@ class InterconnectHostFanout {
       timeout: timeout,
       authErrorMessage: authErrorMessage,
       candidateFilter: candidateFilter,
-      acceptsJson: (Object? decoded) => decoded != null,
+      decode: (Uint8List bytes) async => _jsonOf(bytes),
       bodyOf: (FushiClientUrl _) => null,
     );
     return (
@@ -203,24 +248,27 @@ class InterconnectHostFanout {
     required String path,
     required Duration timeout,
     required String authErrorMessage,
-    required bool Function(Object? decoded) acceptsJson,
+    required Future<Object?> Function(Uint8List body) decode,
     required InterconnectRequestBody? Function(FushiClientUrl host) bodyOf,
     FushiClientUrl? onlyCandidate,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    InterconnectRowFilter? candidateFilter,
     void Function(int statusCode, Map<String, dynamic>? json)?
     onRejectedResponse,
   }) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
-    final String? fallbackToken = await _repo.getFushiClientToken();
+    // 身份（哪几条地址是同一台 host）按配对列表现算（[HostIdentity.of] 唯一口径）。
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+
     final InterconnectHostRef? only = onlyCandidate == null
         ? null
         : InterconnectHostRef.ofRow(onlyCandidate);
     final List<FushiClientUrl> hosts = interconnectPeerRepresentatives(
-      rows.where(
+      book,
+      book.rows.where(
         (FushiClientUrl u) =>
             u.enabled &&
-            (candidateFilter == null || candidateFilter(u)) &&
-            (only == null || only.matches(u)),
+            (candidateFilter == null || candidateFilter(u, book)) &&
+            (only == null || only.matches(u, book)),
       ),
     );
 
@@ -285,15 +333,14 @@ class InterconnectHostFanout {
         onRejectedResponse?.call(response.statusCode, response.jsonObject);
         continue;
       }
-      final Object? decoded = _decodeJson(response);
-      if (acceptsJson(decoded)) {
+      // 2xx：解码放在通道的传输失败处理之外（见 [postDecoded]）。
+      final Object? decoded = await decode(response.bodyBytes);
+      if (decoded != null) {
         return (
           json: decoded,
           allUnreachable: false,
           mayHaveDelivered: true,
-          candidate: response.via.copyWith(
-            token: interconnectTokenFor(response.via, fallbackToken),
-          ),
+          candidate: response.via,
         );
       }
       mayHaveDelivered = true;
@@ -436,11 +483,11 @@ class InterconnectHostFanout {
   }
 }
 
-/// 响应体按 JSON 解码；空体 / 不是合法 JSON 返回 null。
-Object? _decodeJson(InterconnectChannelResponse response) {
-  if (response.bodyBytes.isEmpty) return null;
+/// 响应体（UTF-8 字节）按 JSON 解码；空体 / 不是合法 JSON 返回 null。
+Object? _jsonOf(Uint8List body) {
+  if (body.isEmpty) return null;
   try {
-    return jsonDecode(response.text);
+    return jsonDecode(utf8.decode(body, allowMalformed: true));
   } on FormatException {
     return null;
   }
@@ -454,6 +501,15 @@ Object? _decodeJson(InterconnectChannelResponse response) {
 /// 这个字段。[candidate] 是给出结果的那条地址（带当时的有效凭据）。
 typedef InterconnectPostOutcome = ({
   Map<String, dynamic>? json,
+  bool allUnreachable,
+  bool mayHaveDelivered,
+  FushiClientUrl? candidate,
+});
+
+/// [InterconnectHostFanout.postDecoded] 的结局：`value` 是该方法 `decode` 形参
+/// 成形的回包，其余字段同 [InterconnectPostOutcome]。
+typedef InterconnectDecodedOutcome<T> = ({
+  T? value,
   bool allUnreachable,
   bool mayHaveDelivered,
   FushiClientUrl? candidate,

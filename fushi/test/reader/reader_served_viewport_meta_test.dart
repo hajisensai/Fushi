@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -62,9 +64,11 @@ void main() {
       ReaderPaginationScripts.readerViewportContent,
       contains('width=device-width'),
     );
+    // 引擎的视口 meta 重写读同一个常量（K.viewportContent ← readerViewportContent）。
+    expect(readerEngineFile('core'), contains('= K.viewportContent;'));
     expect(
-      ReaderPaginationScripts.sharedInitViewportJs,
-      contains("'${ReaderPaginationScripts.readerViewportContent}'"),
+      ReaderEngineConstants.values['viewportContent'],
+      ReaderPaginationScripts.readerViewportContent,
     );
   });
 
@@ -72,11 +76,11 @@ void main() {
     final String src = maskCommentsAndScriptLines(readReaderPageSource());
     final String body = methodBody(
       src,
-      'Uint8List _buildSanitizedChapterHtmlBytes(',
+      'SanitizedChapterHtml _buildSanitizedChapterHtml(',
     );
     expect(
       body,
-      contains('ReaderResourceSanitizer.buildChapterHtmlBytes('),
+      contains('ReaderResourceSanitizer.buildChapterHtml('),
       reason: 'head injection must go through the unit-tested helper',
     );
     expect(

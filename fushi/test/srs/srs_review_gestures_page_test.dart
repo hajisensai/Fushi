@@ -10,7 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_gesture_diagram.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_gestures_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_layout_sheet.dart';
@@ -20,28 +20,49 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
 /// 手势映射与「只留重来 / 良好」放内存里（不碰数据库）。
 class _GesturesApp extends AppModel {
-  _GesturesApp({this.hideHardEasy = false}) : super(testPlatformServices());
+  _GesturesApp({this.hideHardEasy = false}) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   SrsReviewGestureMap map = SrsReviewGestureMap.defaults;
   final bool hideHardEasy;
 
   @override
-  SrsReviewGestureMap get srsReviewGestures => map;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _GesturesAppPrefs
+            ? prefsRepo
+            : _GesturesAppPrefs(prefsRepo, this),
+      );
+
+  /// 覆写版服务改了状态：像生产里的变更转发那样通知本模型的监听者。
+  void fakeChanged() => notifyListeners();
+}
+
+/// [_GesturesApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _GesturesAppPrefs extends PreferencesRepository {
+  _GesturesAppPrefs(super.base, this._app) : super.sharing();
+
+  final _GesturesApp _app;
+
+  @override
+  bool get srsReviewHideHardEasy => _app.hideHardEasy;
+
+  @override
+  SrsReviewGestureMap get srsReviewGestures => _app.map;
 
   @override
   Future<void> setSrsReviewGestures(SrsReviewGestureMap value) async {
-    map = value;
-    notifyListeners();
+    _app.map = value;
+    _app.fakeChanged();
   }
-
-  @override
-  bool get srsReviewHideHardEasy => hideHardEasy;
 }
 
 Future<void> _pump(
@@ -253,7 +274,7 @@ void main() {
         findsOneWidget,
       );
 
-      await app.setSrsReviewGestures(
+      await app.prefsRepo.setSrsReviewGestures(
         app.map.withBinding(
           SrsReviewSide.back,
           SrsReviewGesture.swipeRight,

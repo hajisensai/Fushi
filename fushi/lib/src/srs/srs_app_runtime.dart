@@ -20,6 +20,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show fushiAnkiConnectCompatInstanceId;
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart'
+    show SrsLocationKey;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -232,10 +234,11 @@ class SrsAppRuntime {
     directoryKeyOf: (SyncAssetStore backend) =>
         srsDirectoryKeyOf(backend, SyncRepository(app.database)),
     localDirectories: _localDirectories,
-    folderLocations: () async => app.srsFolderLocations,
+    folderLocations: () async => app.prefsRepo.srsFolderLocations,
     // 移除了的文件夹位置（同步与历史页）：配置里去掉时同一个事务记下，这里逐个让内核忘掉、划掉。
-    pendingForgets: () => app.srsPendingLocationForgets,
-    onForgotten: app.markSrsLocationForgotten,
+    pendingForgets: () => app.prefsRepo.srsPendingLocationForgets,
+    onForgotten: (String locationId) =>
+        app.prefsRepo.markSrsLocationForgotten(locationId),
     profileLinker: _profileLinker,
     onDataChanged: _noteSyncRoundChanged,
     onNotice: _showSyncNotice,
@@ -243,16 +246,20 @@ class SrsAppRuntime {
     // 库关着（备份恢复 / 数据根迁移 / 退出）时不开新一轮；重开后自动恢复。
     canRun: () => app.isInitialised,
     // 首次 v2 同步要用户确认一次（复习页弹窗，见 ensureSrsFirstSyncConfirmed）。
-    firstSyncConfirmed: () => app.srsSync2MergeConfirmed,
+    firstSyncConfirmed: () => app.prefsRepo.srsSync2MergeConfirmed,
     // 本机作为 host 发布了新数据：唤醒连着它的设备（长轮询 /api/srs/changes）。
-    onLocalDirectoryPublished: app.syncServerController.notifySrsChanged,
+    onLocalDirectoryPublished:
+        app.syncHost.syncServerController.notifySrsChanged,
     // 每个位置的端到端加密密钥（设备本地凭据；同步与历史页里开 / 输入口令）。
-    locationKey: (String id) => app.srsLocationKeys[id],
-    onEncryptionEnabled: app.setSrsLocationKey,
+    locationKey: (String id) => app.prefsRepo.srsLocationKeys[id],
+    // 回写隔了一次网络往返：按现读的配对账本规范化位置身份、只标库里现存的同一把密钥。
+    onEncryptionEnabled: (String id, SrsLocationKey key) =>
+        app.prefsRepo.markSrsLocationKeyEnabled(id, key),
     // 设置 › 同步「自动同步复习数据」（反馈 VNz9dsLeIy）：关掉后只剩手动同步与进复习页的节流同步。
     autoSyncEnabled: () => SyncRepository(app.database).isSrsAutoSyncEnabled(),
     // 同步与历史页「存储位置」上逐个关掉的通道位置（只停复习同步，通道本身照常）。
-    locationDisabled: (String id) => app.srsDisabledLocations.contains(id),
+    locationDisabled: (String id) =>
+        app.prefsRepo.srsDisabledLocations.contains(id),
     // 一轮跑完问通道那头的设备（互联 host）加入复习同步了没有（BUG-4320）：没加入时摘要 / 立即同步不说「已同步」。
     peerJoined: srsChannelPeerJoined,
     // 经互联 host 的那一路（进复习 tab 只为它的缺口补跑这一路，见 [SrsSyncScheduler.hasHostLaneGap]）。
@@ -321,7 +328,9 @@ class SrsAppRuntime {
 
   /// 此刻能不能为复习同步联网：库开着、首次同步已确认、app 在前台（或 [allowBackground]：进后台时的那一次推送）。
   bool _syncAllowedNow({bool allowBackground = false}) {
-    if (!app.isInitialised || !app.srsSync2MergeConfirmed) return false;
+    if (!app.isInitialised || !app.prefsRepo.srsSync2MergeConfirmed) {
+      return false;
+    }
     final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
     return allowBackground ||
         state == null ||
@@ -407,7 +416,7 @@ class SrsAppRuntime {
   /// 不在这里同步，它的复习数据就到不了连它的设备、也读不到它们的）。目录身份与客户端看到的
   /// hostId 相同（host 的 hostId 就是本机设备 id）。
   Future<List<SrsLocalDirectory>> _localDirectories() async {
-    final Directory? root = app.syncServerController.clientSyncRoot;
+    final Directory? root = app.syncHost.syncServerController.clientSyncRoot;
     if (root == null) return const <SrsLocalDirectory>[];
     final String hostId = await SyncRepository(
       app.database,
@@ -503,17 +512,17 @@ class SrsAppRuntime {
     fushiAnkiConnectCompatInstanceId = instanceId;
     final SrsAnkiConnectEndpoint endpoint = buildAnkiConnectEndpoint();
     _endpoint = endpoint;
-    app.srsAnkiConnectEndpoint = endpoint;
+    app.browserExtensionHost.srsAnkiConnectEndpoint = endpoint;
     syncChannelPostRunHook = _postRunHook;
     homeShellTabNotifier.addListener(_onHomeTabChanged);
     srsActiveReviewSessions.addListener(_onReviewSessionsChanged);
     _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
     optimizer.start();
     app.addDatabaseCloseQuiescer(_quiesceSync);
-    _hostWrites = app.syncServerController.clientSyncWrites.listen(
+    _hostWrites = app.syncHost.syncServerController.clientSyncWrites.listen(
       _onHostClientWrite,
     );
-    _hostUploads = app.syncServerController.clientUploads.listen(
+    _hostUploads = app.syncHost.syncServerController.clientUploads.listen(
       _onHostClientUpload,
     );
     interconnectWatch.start();
@@ -555,8 +564,8 @@ class SrsAppRuntime {
     if (identical(syncChannelPostRunHook, _postRunHook)) {
       syncChannelPostRunHook = null;
     }
-    if (identical(app.srsAnkiConnectEndpoint, _endpoint)) {
-      app.srsAnkiConnectEndpoint = null;
+    if (identical(app.browserExtensionHost.srsAnkiConnectEndpoint, _endpoint)) {
+      app.browserExtensionHost.srsAnkiConnectEndpoint = null;
     }
     if (_endpoint case final SrsAnkiConnectEndpoint endpoint) {
       unawaited(
@@ -579,12 +588,12 @@ class SrsAppRuntime {
       handler: SrsAnkiConnectHandler(
         store: () async {
           final SrsDbStore? store = await _readStore();
-          if (store == null) throw StateError('Fushi review is not available');
+          if (store == null) throw const SrsUnavailableException.noStore();
           return store;
         },
         instanceId: instanceId,
         apiKey: () {
-          final String key = app.fushiApiKey;
+          final String key = app.prefsRepo.fushiApiKey;
           return key.isEmpty ? null : key;
         },
         onSync: () => unawaited(
@@ -601,7 +610,9 @@ class SrsAppRuntime {
         },
         mediaSink: (String filename, Uint8List bytes) async {
           final SrsMediaStore? media = await _readMedia();
-          if (media == null) throw StateError('Fushi review is not available');
+          if (media == null) {
+            throw const SrsUnavailableException('srs media store unavailable');
+          }
           return media.store(filename, bytes);
         },
       ),
@@ -638,7 +649,8 @@ class SrsAppRuntime {
   /// 进复习 tab：经 host 那一路有已知缺口、且不在退避 / 节流期才补跑这一路，云盘 / 文件夹只节流拉（[srsSyncOnTabEntry]）。
   Future<SrsTabEntrySync> _syncOnTabEntry() => srsSyncOnTabEntry(
     throttledOnly: () async =>
-        !app.srsSync2MergeConfirmed || !await sync.isAutoSyncEnabled(),
+        !app.prefsRepo.srsSync2MergeConfirmed ||
+        !await sync.isAutoSyncEnabled(),
     throttledRound: () async {
       await sync.syncThrottled();
     },

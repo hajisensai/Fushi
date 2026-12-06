@@ -51,6 +51,8 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 class KavitaBookSeriesPage extends ConsumerStatefulWidget {
   const KavitaBookSeriesPage({
@@ -162,6 +164,8 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
         _loading = false;
       });
       return true;
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('KavitaBookSeries.load', error, stack);
       if (!mounted || silent) return false;
@@ -277,6 +281,8 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
         read: read,
         totalPages: chapter.pages,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('KavitaBookSeries.mark', error, stack);
       failure = error;
@@ -348,6 +354,8 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     try {
       final KavitaBookService service = await _ensureService();
       await service.trimCache(keep: keep);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('KavitaBookSeries.trimCache', error, stack);
     }

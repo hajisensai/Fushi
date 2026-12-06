@@ -69,7 +69,7 @@ void main() {
           ShortcutAction.videoSeekForward,
         ),
         // Esc 属 universal scope，主通道靠 video → universal 两段式兜底拿到它，
-        // 与手柄通道 resolveGamepad 的兜底逐字对应。
+        // 与手柄通道 resolve 的兜底逐字对应。
         const VideoKeyboardResolution(
           VideoKeyboardDispatch.run,
           ShortcutAction.globalBack,

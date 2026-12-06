@@ -44,12 +44,12 @@ library;
 
 import 'dart:async';
 import 'dart:collection';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 降采样输出的 JPEG 质量（4:4:4）。显示分辨率下与原图肉眼无差，放大时另取高档。
 const int kMangaFitJpegQuality = 90;
@@ -321,7 +321,7 @@ Future<Uint8List?> _transcodeInIsolate(
   int fitWidth, {
   required MangaFitQuality quality,
   Float32List? textBoxes,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => mangaFitPageBytes(
     bytes,
     fitWidth,

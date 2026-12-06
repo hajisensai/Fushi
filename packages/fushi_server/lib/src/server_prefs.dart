@@ -48,14 +48,15 @@ class ServerPrefs implements PrefStore {
   static const String _statDayBoundaryMirror = 'stats.dayBoundary';
 
   @override
-  dynamic getPref(String key, {dynamic defaultValue}) =>
+  Object? getPref(String key, {Object? defaultValue}) =>
       _core.getUntyped(key) ?? defaultValue;
 
   @override
-  Future<void> setPref(String key, dynamic value) =>
+  Future<void> setPref(String key, Object? value) =>
       _core.setRaw(key, PrefCodec.encode(value));
 
   /// 读原始字符串（不经 PrefCodec；给 token / id 这类裸字符串键）。
+  @rawPrefAccess
   Future<String?> getRaw(String key) => _db.getPref(key);
 
   Future<void> setRaw(String key, String value) => _db.setPref(key, value);

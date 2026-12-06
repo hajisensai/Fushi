@@ -33,7 +33,7 @@ Future<InterconnectSyncBackend> _offlineBackend(FushiDatabase db) async {
   await repo.setFushiClientUrls(<FushiClientUrl>[
     const FushiClientUrl(url: 'http://127.0.0.1:9', enabled: true),
   ]);
-  await repo.setFushiClientToken('peer-offline-token');
+  await repo.applyManualFushiClientToken('peer-offline-token');
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => false,
   );
@@ -58,7 +58,7 @@ void main() {
         dictionaryResourceRoot: work,
         audioDatabaseRoot: work,
         tempDir: work,
-        // 在线源条目同步没有 deviceId 时整段跳过（`_syncOnlineLibraryLive`），真实
+        // 在线源条目同步没有 deviceId 时整段跳过（清单内核 `_runManifest`），真实
         // 互联轮次总带本机 deviceId，这里给上才走得到对端探测。
         deviceId: 'device-a',
         enabled: const <SyncToggle>{

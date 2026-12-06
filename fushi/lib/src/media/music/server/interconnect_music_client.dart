@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/painting.dart' show ImageProvider;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
@@ -884,11 +885,12 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
 
   Future<List<InterconnectMusicBrowser>> _probe() async {
     final SyncRepository repo = _repository();
-    final List<FushiClientUrl> rows = await repo.getFushiClientUrls();
-    final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(rows);
+    final HostIdentityBook<FushiClientUrl> book = await repo
+        .getHostIdentityBook();
+    final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(book);
     final List<InterconnectMusicBrowser?> found = await Future.wait(
       <Future<InterconnectMusicBrowser?>>[
-        for (final InterconnectHostRef h in hosts) _probeHost(repo, rows, h),
+        for (final InterconnectHostRef h in hosts) _probeHost(repo, book, h),
       ],
     );
     final List<InterconnectMusicBrowser> available = <InterconnectMusicBrowser>[
@@ -908,10 +910,10 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
 
   Future<InterconnectMusicBrowser?> _probeHost(
     SyncRepository repo,
-    List<FushiClientUrl> rows,
+    HostIdentityBook<FushiClientUrl> book,
     InterconnectHostRef host,
   ) async {
-    final String label = interconnectHostLabel(rows, host);
+    final String label = interconnectHostLabel(book, host);
     final InterconnectMusicTransport Function(InterconnectHostRef)? factory =
         _transportFactory;
     final InterconnectMusicTransport transport = factory != null

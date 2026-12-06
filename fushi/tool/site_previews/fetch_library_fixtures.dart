@@ -35,6 +35,8 @@ import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import '../test_flow/step_processes.dart';
+
 /// 派生产物格式变了就加一，让旧缓存的产物全部重建。
 const int kGeneratorVersion = 4;
 
@@ -786,32 +788,38 @@ Future<String> decodeExternal(
   ];
   final List<String> errors = <String>[];
   for (final List<String> cmd in candidates) {
-    try {
-      final Process proc = await Process.start(cmd.first, cmd.sublist(1));
-      final Future<List<int>> outF = proc.stdout.fold<List<int>>(
-        <int>[],
-        (List<int> acc, List<int> chunk) => acc..addAll(chunk),
-      );
-      final Future<String> errF = proc.stderr.transform(utf8.decoder).join();
-      // 候选进程可能一启动就退出（例如 Windows 上 WindowsApps 里的 python3
-      // 占位程序），这时写 stdin 会报管道已关闭；以退出码为准换下一个候选。
-      String stdinError = '';
+    // 每个候选单独一组进程（test_flow/step_processes.dart），它留下的随它结束。
+    final String? decoded = await inStepProcesses((StepProcesses steps) async {
       try {
-        proc.stdin.add(bytes);
-        await proc.stdin.close();
-      } on Object catch (e) {
-        stdinError = ' (stdin: $e)';
+        final Process proc = await steps.start(cmd.first, cmd.sublist(1));
+        final Future<List<int>> outF = proc.stdout.fold<List<int>>(
+          <int>[],
+          (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+        );
+        final Future<String> errF = proc.stderr.transform(utf8.decoder).join();
+        // 候选进程可能一启动就退出（例如 Windows 上 WindowsApps 里的 python3
+        // 占位程序），这时写 stdin 会报管道已关闭；以退出码为准换下一个候选。
+        String stdinError = '';
+        try {
+          proc.stdin.add(bytes);
+          await proc.stdin.close();
+        } on Object catch (e) {
+          stdinError = ' (stdin: $e)';
+        }
+        final int code = await proc.exitCode;
+        await steps.end(proc);
+        final List<int> out = await outF;
+        final String err = await errF;
+        if (code == 0 && out.isNotEmpty && stdinError.isEmpty) {
+          return utf8.decode(out);
+        }
+        errors.add('${cmd.first}: exit $code ${err.trim()}$stdinError');
+      } on ProcessException catch (e) {
+        errors.add('${cmd.first}: ${e.message}');
       }
-      final int code = await proc.exitCode;
-      final List<int> out = await outF;
-      final String err = await errF;
-      if (code == 0 && out.isNotEmpty && stdinError.isEmpty) {
-        return utf8.decode(out);
-      }
-      errors.add('${cmd.first}: exit $code ${err.trim()}$stdinError');
-    } on ProcessException catch (e) {
-      errors.add('${cmd.first}: ${e.message}');
-    }
+      return null;
+    });
+    if (decoded != null) return decoded;
   }
   throw FixtureError(
     '没有可用的 $label 解码器（iconv / python / PowerShell）:\n  ${errors.join('\n  ')}',

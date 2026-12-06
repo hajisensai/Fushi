@@ -149,7 +149,6 @@ void main() {
             builder: (BuildContext ctx, WidgetRef ref, Widget? _) {
               final SettingsContext sctx = SettingsContext(
                 context: ctx,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -353,7 +352,7 @@ void main() {
     );
 
     // ④「自动添加书名」开关仍真生效（写穿 prefs）——必须保留的用户目标。
-    final bool before = appModel.autoAddBookNameToTags;
+    final bool before = appModel.prefsRepo.autoAddBookNameToTags;
     // 开关在 Anki 正文底部，初始在视口外——先滚动到它再点，否则 tap 落空。
     final Finder autoAddSwitch = find.descendant(
       of: autoAddRow,
@@ -369,7 +368,7 @@ void main() {
     await tester.tap(autoAddSwitch);
     await tester.pump();
     expect(
-      appModel.autoAddBookNameToTags,
+      appModel.prefsRepo.autoAddBookNameToTags,
       isNot(before),
       reason: '点开关应翻转 autoAddBookNameToTags 并写穿 prefs',
     );
@@ -500,7 +499,7 @@ void main() {
     addTearDown(srsDb.close);
     await tester.runAsync(() async {
       await appModel.setModuleEnabled(ModuleId.srs, true);
-      await appModel.setSrsMiningTarget(SrsMiningTarget.srs);
+      await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
       // 一个非 Lapis 类型：选中后字段映射行逐字段出现。
       await store.importEvents(<SrsEvent>[
         SrsEntityEvent(
@@ -526,7 +525,7 @@ void main() {
               ord: 1,
             ).toValue(),
           });
-      await appModel.setSrsMiningNoteTypeId('nt-vocab');
+      await appModel.prefsRepo.setSrsMiningNoteTypeId('nt-vocab');
       await appModel.setSrsMiningFieldMapping('nt-vocab', 'fw', '{expression}');
     });
 
@@ -622,7 +621,7 @@ void main() {
     ) async {
       await tester.runAsync(() async {
         await appModel.setModuleEnabled(ModuleId.srs, true);
-        await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
+        await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
       });
       await pumpDestination(
         tester,
@@ -660,7 +659,7 @@ void main() {
       addTearDown(srsDb.close);
       await tester.runAsync(() async {
         await appModel.setModuleEnabled(ModuleId.srs, true);
-        await appModel.setSrsMiningTarget(SrsMiningTarget.srs);
+        await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
       });
       await pumpDestination(
         tester,
@@ -693,7 +692,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pump();
-      expect(appModel.srsMiningTarget, SrsMiningTarget.anki);
+      expect(appModel.prefsRepo.srsMiningTarget, SrsMiningTarget.anki);
     });
 
     testWidgets('复习模块关着：点「Fushi 复习」确认一次即开模块并改目标', (WidgetTester tester) async {
@@ -719,7 +718,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 400));
       expect(appModel.moduleVisibility.isEnabled(ModuleId.srs), isTrue);
-      expect(appModel.srsMiningTarget, SrsMiningTarget.srs);
+      expect(appModel.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
     });
 
     for (final Size size in <Size>[
@@ -734,7 +733,7 @@ void main() {
         addTearDown(tester.view.reset);
         await tester.runAsync(() async {
           await appModel.setModuleEnabled(ModuleId.srs, true);
-          await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
+          await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
         });
         await pumpDestination(
           tester,

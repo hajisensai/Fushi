@@ -12,16 +12,15 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
+import 'package:fushi_platform/fushi_channels.dart';
+
+import 'package:fushi/src/srs/srs_write_relay.dart' show SrsWriteRelayException;
 
 /// 辅助进程一侧：把一条请求交给主进程，等回包。
-const MethodChannel _clientChannel = MethodChannel(
-  'app.fushi.reader/srs_write_relay',
-);
+const MethodChannel _clientChannel = FushiChannels.srsWriteRelay;
 
 /// 主进程执行引擎一侧。
-const MethodChannel _hostChannel = MethodChannel(
-  'app.fushi.reader/srs_write_relay_host',
-);
+const MethodChannel _hostChannel = FushiChannels.srsWriteRelayHost;
 
 /// [SrsWriteRelayTransport] 的 Android 实现。原生侧有超时，主进程起不来 / 中途死掉时以 [PlatformException] 结束。
 Future<Map<String, Object?>> srsWriteRelayForward(
@@ -32,9 +31,30 @@ Future<Map<String, Object?>> srsWriteRelayForward(
     jsonEncode(request),
   );
   if (reply == null) {
-    throw StateError('srs write relay: empty reply from the main process');
+    throw const SrsWriteRelayException('empty reply from the main process');
   }
-  return (jsonDecode(reply) as Map<Object?, Object?>).cast<String, Object?>();
+  return decodeSrsWriteRelayMessage(reply, what: 'reply');
+}
+
+/// 跨进程消息（JSON 对象串）的类型化解码：形状不对是运行期失败（对面的进程 / 原生层给了意外的东西），
+/// 抛 [SrsWriteRelayException] / [FormatException]，不以 `TypeError` 穿过调用方 `on Exception` 的错误边界
+/// （BUG-5657）。
+Map<String, Object?> decodeSrsWriteRelayMessage(
+  Object? raw, {
+  required String what,
+}) {
+  if (raw is! String) {
+    throw SrsWriteRelayException(
+      '$what: expected a JSON string, got ${raw.runtimeType}',
+    );
+  }
+  final Object? decoded = jsonDecode(raw);
+  if (decoded is! Map<String, Object?>) {
+    throw SrsWriteRelayException(
+      '$what: expected a JSON object, got ${decoded.runtimeType}',
+    );
+  }
+  return decoded;
 }
 
 /// 主进程执行引擎的通道（主界面的引擎、或服务拉起的无界面执行引擎各装一次）。
@@ -49,9 +69,10 @@ abstract final class SrsWriteRelayHostChannel {
     _hostChannel.setMethodCallHandler((MethodCall call) async {
       switch (call.method) {
         case 'execute':
-          final Map<String, Object?> request =
-              (jsonDecode(call.arguments as String) as Map<Object?, Object?>)
-                  .cast<String, Object?>();
+          final Map<String, Object?> request = decodeSrsWriteRelayMessage(
+            call.arguments,
+            what: 'execute request',
+          );
           return jsonEncode(await execute(request));
         case 'release':
           await release?.call();

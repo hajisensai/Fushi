@@ -1,14 +1,15 @@
 // Process plumbing of the scheduler's batches on this machine
 // (sched_local_runner.dart) and of the remote nodes' ssh steps
 // (sched_remote_ssh.dart): the test environment, bash on Windows, collecting
-// a child's output under a stall watchdog and a ceiling, killing a step's
-// tree. Unit-tested (test/tools/sched_worker_config_test.dart).
+// a child's output under a stall watchdog and a ceiling. Every one of those
+// processes is started and ended through test_flow/step_processes.dart
+// (StepProcesses), so ending one ends all it started, after a normal exit
+// too. Unit-tested (test/tools/sched_worker_config_test.dart).
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../test_flow/suite_load_stall.dart' show killProcessTree;
 import 'sched_worker_config.dart' show DistWorkerError;
 
 /// Path characters per local `flutter test` process (cmd.exe stops at 8191).
@@ -69,10 +70,6 @@ class DistWorkerStalled extends DistWorkerError {
 const Duration kDistLocalNativeStall = Duration(minutes: 20);
 const Duration kDistLocalNativeCeiling = Duration(minutes: 90);
 
-/// Kills a prepare step [p] with its children (git push's ssh; a shell's
-/// child on Windows), the local end only.
-Future<void> distKillStepTree(Process p) async => killProcessTree(p.pid);
-
 /// How long [collectDistProcess] waits for a process's stdout / stderr to
 /// close once it exited: a grandchild that outlived it (or the kill) may
 /// hold the pipes open, which must not turn into the silent hang the stall
@@ -86,14 +83,16 @@ const Duration kDistPipeDrain = Duration(seconds: 10);
 /// step that reports as it goes when the far end can, and all at once at its
 /// end when it cannot). With [ceiling], [kill] is called once [p] ran that
 /// long whatever it printed, and the result says `overran`.
-/// After [p] exits its pipes get [kDistPipeDrain] to close; what came by
-/// then is the output.
+/// Once [p] exited, [afterExit] (StepProcesses.end) ends what it left
+/// behind, so no survivor holds its pipes open; they then get
+/// [kDistPipeDrain] to close, and what came by then is the output.
 Future<({ProcessResult result, bool stalled, bool overran})> collectDistProcess(
   Process p, {
   Duration? stallAfter,
   bool onceStreaming = false,
   Duration? ceiling,
   required Future<void> Function() kill,
+  Future<void> Function()? afterExit,
 }) async {
   final Stopwatch quiet = Stopwatch()..start();
   bool stalled = false;
@@ -137,10 +136,12 @@ Future<({ProcessResult result, bool stalled, bool overran})> collectDistProcess(
   final int code = await p.exitCode;
   watchdog?.cancel();
   limit?.cancel();
+  if (afterExit != null) await afterExit();
   try {
     await Future.wait(<Future<void>>[outDone, errDone]).timeout(kDistPipeDrain);
   } on TimeoutException {
-    // Held open by a survivor: keep what arrived.
+    // Held open by a survivor (one outside [afterExit]'s reach): keep what
+    // arrived.
   }
   return (
     result: ProcessResult(p.pid, code, out.toString(), err.toString()),

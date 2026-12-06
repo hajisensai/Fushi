@@ -17,6 +17,8 @@ import 'package:fushi/src/sync/cloud_remote_book_client.dart';
 import 'package:fushi/src/sync/hidden_remote_books.dart';
 import 'package:fushi/src/sync/remote_book_source_host.dart';
 import 'package:fushi/src/sync/hidden_remote_book.dart';
+import 'package:fushi/src/sync/host_keyed_state.dart'
+    show kHiddenRemoteBooksPrefKey;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -63,6 +65,16 @@ void main() {
   late FushiDatabase db;
   late AppModel appModel;
   late PreferencesRepository prefs;
+
+  /// 预置隐藏清单：直接写库行（产品代码只经 hideRemoteBook 新增，那里 host 键要过
+  /// 配对账本核对，这里的条目是任意来源 host）。
+  Future<void> seedHidden(List<HiddenRemoteBook> books) async {
+    await db.setPrefTyped<String>(
+      kHiddenRemoteBooksPrefKey,
+      encodeHiddenRemoteBooks(books),
+    );
+    await prefs.loadFromDb();
+  }
 
   setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);
@@ -153,6 +165,9 @@ void main() {
   });
 
   testWidgets('互联来源：「仅从本机移除」不发删除请求', (WidgetTester tester) async {
+    // 互联来源按 host 记账（批 3 B5）：只对配对列表里的 host 记隐藏条目。
+    await SyncRepository(db).addFushiClientUrl(_FakeInterconnectClient.baseUrl);
+    await SyncRepository(db).applyManualFushiClientToken('tk');
     final _FakeInterconnectClient client = _FakeInterconnectClient();
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();
@@ -170,10 +185,12 @@ void main() {
   testWidgets('互联来源、对端在线：「同时从远端删除」二次确认点名 host 与书名，确认才删对端', (
     WidgetTester tester,
   ) async {
+    // 配对总带凭据：身份（HostIdentity.of）按凭据认这台老 host，没有凭据的行没有身份。
     await SyncRepository(db).addFushiClientUrl(
       _FakeInterconnectClient.baseUrl,
       deviceName: 'Study-PC',
     );
+    await SyncRepository(db).applyManualFushiClientToken('tk');
     final _FakeInterconnectClient client = _FakeInterconnectClient();
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();
@@ -431,6 +448,9 @@ void main() {
   }
 
   testWidgets('找回列表：按来源分组列出，「恢复」后书重新出现在书架上', (WidgetTester tester) async {
+    // 互联来源按 host 记账（批 3 B5）：只对配对列表里的 host 记隐藏条目。
+    await SyncRepository(db).addFushiClientUrl(_FakeInterconnectClient.baseUrl);
+    await SyncRepository(db).applyManualFushiClientToken('tk');
     final _FakeInterconnectClient client = _FakeInterconnectClient();
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();
@@ -477,7 +497,7 @@ void main() {
   // 两个分组时设置壳会画分组跳转条（同名标题出现不止一次），故用 findsWidgets。
   testWidgets('找回列表：远端已不存在的书只给「清除记录」，「全部恢复」清空清单', (WidgetTester tester) async {
     final _FakeInterconnectClient client = _FakeInterconnectClient();
-    await prefs.setHiddenRemoteBooks(const <HiddenRemoteBook>[
+    await seedHidden(const <HiddenRemoteBook>[
       HiddenRemoteBook(
         sourceId: 'interconnect',
         remoteId: 'Gone Book',
@@ -548,7 +568,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _FakeInterconnectClient client = _FakeInterconnectClient();
-    await prefs.setHiddenRemoteBooks(const <HiddenRemoteBook>[
+    await seedHidden(const <HiddenRemoteBook>[
       // 同一个 downloadId，但是在另一台 host 上隐藏的。
       HiddenRemoteBook(
         sourceId: 'interconnect',
@@ -704,6 +724,10 @@ class _FakeInterconnectClient extends InterconnectSyncBackend {
 
   @override
   String? get resolvedHostBaseUrl => baseUrl;
+
+  /// 老条目（没有 hostId）的会话身份是它的地址伪 id（`HostIdentity.addressKeyOf`）。
+  @override
+  String? get resolvedHostIdentity => baseUrl;
 
   @override
   Future<List<RemoteBookInfo>> listRemoteBooks() async => <RemoteBookInfo>[

@@ -18,6 +18,10 @@ void main() {
     'lib',
     'lib/src/x.dart',
     'tool',
+    '../packages/fushi_engine/lib/sync',
+    'lib/main.dart',
+    '../../fushi/lib',
+    '../../packages/fushi_core/lib',
   }.contains(p);
 
   HeavyOffload? planIn(
@@ -281,10 +285,6 @@ void main() {
         isNull,
       );
       expect(planIn('packages/Bad', <String>[_dart, 'test']), isNull);
-      expect(
-        planIn('packages/fushi_engine', <String>[_dart, 'analyze']),
-        isNull,
-      );
       expect(planIn('tools/x', <String>[_dart, 'test']), isNull);
     });
   });
@@ -362,7 +362,7 @@ void main() {
     expect(heavyOffloadWhere('/home/a/R/fushi', '/home/a/r'), isNull);
   });
 
-  group('flutter analyze', () {
+  group('flutter analyze / dart analyze', () {
     test('the app or paths, fatal-* switches kept, paths before them', () {
       expect(plan(<String>['analyze', '--no-pub'])!.distArgs, <String>[
         '--analyze',
@@ -382,16 +382,121 @@ void main() {
       ]);
     });
 
-    test('stays here for other options or paths', () {
-      for (final List<String> args in <List<String>>[
-        <String>['analyze', '--watch'],
-        <String>['analyze', '--write=out.txt'],
-        <String>['analyze', 'android'],
-        <String>['analyze', 'lib/missing.dart'],
-        <String>['analyze', '../packages/fushi_core'],
+    test('dart analyze from fushi/ with a path into another package', () {
+      final HeavyOffloadAnalyze a =
+          planIn('fushi', <String>[
+                _dart,
+                'analyze',
+                'lib/main.dart',
+                '../packages/fushi_engine/lib/sync',
+              ])!
+              as HeavyOffloadAnalyze;
+      expect(a.work.tool, 'dart', reason: 'the analyzer as typed');
+      expect(a.work.dir, 'fushi');
+      expect(a.work.paths, <String>[
+        'fushi/lib/main.dart',
+        'packages/fushi_engine/lib/sync',
+      ]);
+      expect(a.analyze.command, <String>[
+        'dart',
+        'analyze',
+        'lib/main.dart',
+        '../packages/fushi_engine/lib/sync',
+      ]);
+      expect(a.distArgs, <String>[
+        '--analyze',
+        '--analyzer=dart',
+        'lib/main.dart',
+        '../packages/fushi_engine/lib/sync',
+      ]);
+    });
+
+    test('from packages/<name>/, flutter or dart, into any package', () {
+      final HeavyOffloadAnalyze d =
+          planIn('packages/fushi_engine', <String>[
+                _dart,
+                'analyze',
+                '--fatal-infos',
+              ])!
+              as HeavyOffloadAnalyze;
+      expect(d.work.tool, 'dart');
+      expect(d.work.dir, 'packages/fushi_engine');
+      expect(d.work.paths, isEmpty);
+      expect(d.work.options, <String>['--fatal-infos']);
+      final HeavyOffloadAnalyze f =
+          planIn('packages/fushi_engine', <String>[
+                _flutter,
+                'analyze',
+                '--no-pub',
+                r'..\..\fushi\lib',
+                '../../packages/fushi_core/lib',
+              ])!
+              as HeavyOffloadAnalyze;
+      expect(f.work.tool, 'flutter');
+      expect(f.work.paths, <String>['fushi/lib', 'packages/fushi_core/lib']);
+      expect(f.analyze.dirPaths, <String>[
+        '../../fushi/lib',
+        '../../packages/fushi_core/lib',
+      ]);
+      expect(f.distArgs.take(2), <String>[
+        '--analyze',
+        '--package=packages/fushi_engine',
+      ]);
+    });
+
+    test('stays here, saying why, for other options or paths', () {
+      for (final (String, List<String>) c in <(String, List<String>)>[
+        ('fushi', <String>[_flutter, 'analyze', '--watch']),
+        ('fushi', <String>[_flutter, 'analyze', '--write=out.txt']),
+        ('fushi', <String>[_flutter, 'analyze', 'lib/missing.dart']),
+        ('fushi', <String>[_flutter, 'analyze', '../tool']),
+        ('fushi', <String>[_flutter, 'analyze', '../../outside']),
+        ('fushi', <String>[_flutter, 'analyze', r'D:\r\fushi\lib']),
+        ('fushi', <String>[_flutter, 'analyze', 'lib/a b.dart']),
+        ('fushi', <String>[_flutter, 'analyze', r'lib/$(x)']),
+        ('fushi', <String>[_flutter, 'analyze', 'lib/.hidden']),
+        ('fushi', <String>[_dart, 'analyze', '--no-pub']),
+        ('fushi', <String>[_dart, 'analyze', '--format=machine']),
+        ('fushi/android', <String>[_flutter, 'analyze']),
+        ('', <String>[_dart, 'analyze', 'fushi/lib']),
       ]) {
-        expect(plan(args), isNull, reason: args.join(' '));
+        final List<String> why = <String>[];
+        expect(
+          planHeavyOffload(
+            c.$2,
+            where: c.$1,
+            cwd: 'D:/r/${c.$1}',
+            checkOnly: false,
+            exists: exists,
+            whyHere: why.add,
+          ),
+          isNull,
+          reason: c.$2.join(' '),
+        );
+        expect(why, hasLength(1), reason: c.$2.join(' '));
       }
+    });
+
+    test('a test that stays here says why too; others say nothing', () {
+      final List<String> why = <String>[];
+      HeavyOffload? withWhy(String where, List<String> command) =>
+          planHeavyOffload(
+            command,
+            where: where,
+            cwd: 'D:/r/$where',
+            checkOnly: false,
+            exists: exists,
+            whyHere: why.add,
+          );
+      expect(
+        withWhy('fushi', <String>[_flutter, 'test', '--update-goldens']),
+        isNull,
+      );
+      expect(why.single, contains('--update-goldens'));
+      why.clear();
+      expect(withWhy('fushi', <String>[_flutter, 'pub', 'get']), isNull);
+      expect(withWhy('fushi', <String>['cargo', 'build']), isNull);
+      expect(why, isEmpty);
     });
   });
 
@@ -445,8 +550,9 @@ void main() {
     final HeavyOffloadAnalyze a =
         plan(<String>['analyze', '--no-fatal-infos', 'tool'])!
             as HeavyOffloadAnalyze;
-    expect(a.work.paths, <String>['tool']);
+    expect(a.work.paths, <String>['fushi/tool']);
     expect(a.work.options, <String>['--no-fatal-infos']);
+    expect((a.work.tool, a.work.dir), ('flutter', 'fushi'));
     final HeavyOffloadBuild b =
         planIn('fushi/android', <String>[
               'gradlew',

@@ -104,27 +104,34 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
         with:
           flutter-version: '3.50.0'
           cache: true
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
         with:
           purpose: test
       # fushi_asr_onnx_ffi 的 archive 兼容补丁（见 CLAUDE.md「archive override + ci/patches」），
       # 缺了服务端编不过。
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       # 服务端是 pub workspace 成员；解析依赖仍要 Flutter SDK（fushi_anki / fushi_dictionary /
       # fushi_platform 尚声明 flutter），与 build-multiplatform.yml linux-server job 同一个入口解析整个 workspace。
       - name: Flutter pub get (workspace)
+        if: ${{ success() }}
+        id: pubget
         working-directory: fushi
         run: flutter pub get
       - name: Analyze fushi_server
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
         working-directory: packages/fushi_server
         run: dart analyze
       # 上一步的绿包含 packages/fushi_lints 的插件规则（无头服务端闭包的 import
@@ -133,6 +140,7 @@ jobs:
       # analysis_options 关规则、放行面相对基线只减不增）是全仓的，一并跑。本 job 是
       # 浅克隆，ci_gate.sh 会单独取基线那一个提交（说明见 packages/fushi_lints/CLAUDE.md）。
       - name: fushi_lints gate (plugin-loaded sentinel)
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -142,13 +150,17 @@ jobs:
       # 清单由 action 读登记表，这里不列库名；测试 job 冷编、不挂 rust-cache（缓存配额，见
       # fushi/test/build/workflow_cache_quota_guard_test.dart）。
       - name: Build the server's host test libraries (native/crates.json)
+        id: hostlibs
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: ./.github/actions/host-test-libs
         with:
           server: 'true'
       - name: Test fushi_server
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
         working-directory: packages/fushi_server
         run: dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/fushi_server
       - name: Build headless fushi_server (Linux) and smoke --help
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail

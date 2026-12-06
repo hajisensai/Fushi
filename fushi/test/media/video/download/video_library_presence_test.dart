@@ -100,7 +100,9 @@ Future<({int workId, int collectionId})> _insertLibraryWork(
       VideoBooksCompanion(
         bookUid: Value<String>(bookUid),
         title: Value<String>(fileName),
-        videoPath: Value<String>('D:\\Videos\\$fileName'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:\\Videos\\$fileName'),
+        ),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -239,6 +241,89 @@ void main() {
     expect(presence.managedEpisodeKeys, isEmpty);
   });
 
+  test(
+    'identical non-ASCII / tab / NBSP identities on both sides still count (BUG-5873)',
+    () async {
+      // 身份查库与 Dart 判据同一规范化函数：两边原样相同的身份必须命中。
+      final FushiDatabase database = await _openDatabase();
+      await _insertJob(
+        database,
+        jobId: 'job-unicode',
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        provider: 'ÄniDB',
+        externalId: 'ÄBC	',
+      );
+      await _insertJobFile(
+        database,
+        jobId: 'job-unicode',
+        season: 1,
+        episode: 4,
+      );
+      await _insertJob(
+        database,
+        jobId: 'job-nbsp',
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        provider: 'ÄniDB',
+        externalId: ' ÄBC	',
+      );
+      await _insertJobFile(database, jobId: 'job-nbsp', season: 1, episode: 5);
+
+      expect(
+        (await _resolve(
+          database,
+          provider: 'ÄniDB',
+          externalId: 'ÄBC	',
+        )).managedEpisodeKeys,
+        <String>{'S01E04'},
+      );
+      expect(
+        (await _resolve(
+          database,
+          provider: ' ÄNIDB ',
+          externalId: ' ÄBC	',
+        )).managedEpisodeKeys,
+        <String>{'S01E05'},
+      );
+    },
+  );
+
+  test(
+    'identity padding / provider case still match; external id stays case-sensitive',
+    () async {
+      // BUG-5873：任务改按身份索引查（大小写不敏感候选），判据口径不变。
+      final FushiDatabase database = await _openDatabase();
+      await _insertJob(
+        database,
+        jobId: 'job-padded',
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        provider: ' ${_provider.toUpperCase()} ',
+        externalId: ' $_externalId ',
+      );
+      await _insertJobFile(
+        database,
+        jobId: 'job-padded',
+        season: 1,
+        episode: 2,
+      );
+      await _insertJob(
+        database,
+        jobId: 'job-upper-id',
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        externalId: _externalId.toUpperCase(),
+      );
+      await _insertJobFile(
+        database,
+        jobId: 'job-upper-id',
+        season: 1,
+        episode: 3,
+      );
+
+      final VideoLibraryPresence presence = await _resolve(database);
+
+      expect(presence.managedEpisodeKeys, <String>{'S01E02'});
+    },
+  );
+
   test('library collection episodes are parsed from file names', () async {
     final FushiDatabase database = await _openDatabase();
     final ({int workId, int collectionId}) ids = await _insertLibraryWork(
@@ -292,7 +377,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/example-single'),
           title: const Value<String>('Example Show'),
-          videoPath: const Value<String>(r'D:\Videos\Example.S01E01.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(r'D:\Videos\Example.S01E01.mkv'),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );

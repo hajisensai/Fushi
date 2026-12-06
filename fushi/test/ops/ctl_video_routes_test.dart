@@ -392,6 +392,7 @@ void main() {
       id: id,
       label: 'source-$id',
       mediaKind: 'video',
+      lastScanId: 0,
       transport: 'local',
       rootPath: 'D:/source-$id',
       recursive: true,

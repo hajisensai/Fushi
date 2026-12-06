@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -14,7 +15,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart';
 import 'package:fushi/src/reader/reader_navigation_widgets.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/settings/theme_preset_card.dart';
@@ -85,6 +86,11 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            platformServicesProvider.overrideWithValue(testPlatformServices()),
+            appProvider.overrideWith((Ref ref) => model),
+          ],
+
           child: MaterialApp(
             theme: ThemeData(useMaterial3: true),
             home: Scaffold(
@@ -99,7 +105,6 @@ void main() {
                       readerProgress: const (1, 3),
                       onJumpSection: (_, __) async {},
                       onExitReader: () {},
-                      appModel: model,
                       ref: ref,
                       isFushiReader: true,
                       lyricsMode: lyricsMode,
@@ -175,7 +180,10 @@ void main() {
               .selected,
           choice.$1,
         );
-        expect(ReaderFushiSource.instance.readerTheme, model.appThemeKey);
+        expect(
+          ReaderFushiSource.instance.readerTheme,
+          model.themeNotifier.appThemeKey,
+        );
         expect(liveChanges, greaterThan(liveBefore));
         expect(styleChanges, styleBefore + 1);
         expect(themeChanges, themeBefore + 1);
@@ -190,6 +198,11 @@ void main() {
     final AppModel model = _testAppModel();
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -205,7 +218,6 @@ void main() {
                     readerProgress: const (1, 3),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     presentation:
@@ -280,6 +292,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -290,7 +307,6 @@ void main() {
                 readerProgress: const (1, 3),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
               ),
@@ -358,6 +374,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -368,7 +389,6 @@ void main() {
                 readerProgress: const (1, 3),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
                 presentation:
@@ -413,6 +433,11 @@ void main() {
     final List<String> changes = <String>[];
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -423,7 +448,6 @@ void main() {
                 readerProgress: const (1, 3),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
                 initialSideSheetTab: 'lookup',
@@ -479,6 +503,11 @@ void main() {
     int exitCount = 0;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -491,7 +520,6 @@ void main() {
                 onExitReader: () {
                   exitCount += 1;
                 },
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
               ),
@@ -531,6 +559,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -541,7 +574,6 @@ void main() {
                 readerProgress: const (1, 3),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
                 presentation:
@@ -574,6 +606,11 @@ void main() {
   ) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -587,7 +624,6 @@ void main() {
                 readerProgress: const (1, 2),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 favoriteSentences: [
                   FavoriteSentence(

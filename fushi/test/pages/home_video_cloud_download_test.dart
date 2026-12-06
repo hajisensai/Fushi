@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -32,15 +33,21 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../sync/fake_asset_store.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// 多端库联合视图 §2.2/§2.6：云后端「上传视频文件」推上去的 `__videos__` 资产，经
 /// [CloudRemoteVideoClient] 适配成主网格云视频占位卡（云角标 ☁）+ 点击下载整文件入库。
 /// 断言：① 云视频清单条目混排进主网格散卡区带云角标；② 下载写穿 VideoBooks（真 DB 行）。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -156,10 +163,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -246,12 +253,12 @@ void main() {
     await tester.pumpAndSettle();
     await tapAndAwaitDownload(tester, find.text(t.remote_video_download));
 
-    // 撤掉 saveVideoBook 建行后此断言转红（行不存在）。
+    // 撤掉入库建行后此断言转红（行不存在）。
     final VideoBookRow? row = await repo.getByBookUid('cloud/vid1');
     expect(row, isNotNull, reason: '云视频下载后必须建 VideoBooks 行');
     expect(row!.title, 'Cloud Vid');
     expect(
-      row.videoPath,
+      rootRegistry.resolveNullable(row.videoPath),
       '${pathProviderDir.path}/${'cloud/vid1'.hashCode}.mp4',
     );
     // 下载委托 client.getRemoteVideo 拉整文件（勿双重导入：只建单行）。
@@ -362,16 +369,13 @@ void main() {
       // （video-20 起不再同步 IO）。真实文件 IO 只在 runAsync 里推进，`await` 的续体
       // 绑在 fake-async zone、只在 pump 时跑——两者交替把这段链排空到 load 打出日志
       // （同 video_quick_settings_sheet_test 的 _settleShaderListLoad）。
-      for (
-        int i = 0;
-        i < 100 && !logs.any((String l) => l.contains('[video-load]'));
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await pumpRealUntil(
+        tester,
+        () => logs.any((String l) => l.contains('[video-load]')),
+        what: "logs.any((String l) => l.contains('[video-load]'))",
+        realStep: const Duration(milliseconds: 10),
+        pumpStep: const Duration(milliseconds: 50),
+      );
     } finally {
       debugPrint = originalDebugPrint;
     }
@@ -489,13 +493,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     // 流播时播放页按云端条目 uid 落的断点（键与临期直链 / 本地端口无关）。
-    await prefs.setPref(
-      videoRemotePositionEpisodePrefKey('cloud/vid1', 0),
-      42000,
-    );
-    await prefs.setPref(
-      videoRemotePositionEpisodeAtPrefKey('cloud/vid1', 0),
-      1700000000000,
+    await seedVideoProgress(
+      db,
+      'cloud/vid1',
+      positionMs: 42000,
+      playedAt: 1700000000000,
     );
 
     await tester.pumpWidget(

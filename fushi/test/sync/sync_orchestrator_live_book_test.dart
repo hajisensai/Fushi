@@ -71,7 +71,7 @@ Future<void> _seedBook({
       bookKey: title,
       title: title,
       epubPath: p.join(extractDir, 'original.epub'),
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -89,7 +89,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -349,7 +349,7 @@ void main() {
                 bookKey: title,
                 title: title,
                 epubPath: 'manga.json',
-                extractDir: path,
+                extractDir: rootRegistry.toStored(path),
                 chapterCount: 1,
                 chaptersJson: '[]',
                 importedAt: 1,
@@ -404,7 +404,7 @@ void main() {
           bookKey: 'OnlineManga',
           title: 'OnlineManga',
           epubPath: 'manga.json',
-          extractDir: source.path,
+          extractDir: rootRegistry.toStored(source.path),
           chapterCount: 0,
           chaptersJson: '[]',
           importedAt: 1,
@@ -460,7 +460,7 @@ void main() {
           bookKey: 'MangaZ',
           title: 'MangaZ',
           epubPath: 'manga.json',
-          extractDir: manga.path,
+          extractDir: rootRegistry.toStored(manga.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,

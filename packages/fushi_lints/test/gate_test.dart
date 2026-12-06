@@ -4,6 +4,7 @@ import 'package:fushi_lints/src/gate/ledger_ratchet.dart';
 import 'package:fushi_lints/src/gate/repo_checks.dart';
 import 'package:fushi_lints/src/gate/sentinel_probe.dart';
 import 'package:fushi_lints/src/gate/suppressions.dart';
+import 'package:fushi_lints/src/ledger/import_section_order.dart';
 import 'package:fushi_lints/src/ledger/ledgers.dart';
 import 'package:fushi_lints/src/ledger/snapshot.dart';
 import 'package:fushi_lints/src/ratchet.dart';
@@ -413,6 +414,24 @@ void main() {
       );
     });
 
+    test('作用域：目录管下面全部、.dart 文件只管自己，裸前缀与不存在的文件 -> 红', () {
+      final RuleLedger file = ledger(
+        scope: <String>['fushi/lib/src/wrap.dart'],
+      );
+      expect(check(file), isEmpty);
+      expect(file.appliesTo('fushi/lib/src/wrap.dart'), isTrue);
+      expect(file.appliesTo('fushi/lib/src/wrap.dart_x/a.dart'), isFalse);
+      expect(file.appliesTo('fushi/lib/src/kit/a.dart'), isFalse);
+      expect(check(ledger(scope: <String>['fushi/lib/src/p'])), <String>[
+        'fushi_r: 作用域必须是以 / 结尾的目录，或一个 .dart 文件的完整路径：'
+            'fushi/lib/src/p',
+      ]);
+      expect(
+        check(ledger(scope: <String>['fushi/lib/src/gone.dart'])),
+        <String>['fushi_r: 作用域里的文件已不存在：fushi/lib/src/gone.dart'],
+      );
+    });
+
     test('作用域前缀不属于任何现存的包（包改名后账本没跟）-> 红', () {
       expect(
         check(
@@ -701,10 +720,27 @@ plugins:
       write('fushi/lib/a.dart', '');
       // 只管同步目录的规则（fushi_sync_stage_error_boundary）要有一个文件可管。
       write('fushi/lib/src/sync/s.dart', '');
+      // 作用域最窄的规则（控制通道目录）也要有文件可管。
+      write('fushi/lib/src/ops/c.dart', '');
       write('packages/fushi_core/pubspec.yaml', 'name: fushi_core\n');
       write('packages/fushi_core/analysis_options.yaml', mounted);
       write('packages/fushi_core/lib/b.dart', '');
       final List<RatchetedRule> rules = fushiRules();
+      // 作用域只盖一个子目录 / 一个文件的规则：在它的作用域里放一个文件；作用域在别的包里的
+      // 规则（只管命令行 / 服务端包的 fushi_exit_code_from_table 等），那个包也挂上插件。
+      for (final RatchetedRule rule in rules) {
+        final String place = rule.ledger.scope.first;
+        final RegExpMatch? package = RegExp(r'^packages/([^/]+)/')
+            .firstMatch(place);
+        if (package != null) {
+          final String root = 'packages/${package.group(1)}';
+          write('$root/pubspec.yaml', 'name: ${package.group(1)}\n');
+          write('$root/analysis_options.yaml', mounted);
+        } else if (!place.startsWith('fushi/')) {
+          continue;
+        }
+        write(place.endsWith('.dart') ? place : '${place}a.dart', '');
+      }
       final MountSurvey survey = check(rules);
       expect(survey.problems, isEmpty);
       for (final RatchetedRule rule in rules) {
@@ -812,6 +848,61 @@ plugins:
       expect(
         excludeProofFailure(ExcludeProof.generated, '\n// Generated file.\n'),
         isNull,
+      );
+    });
+    test('coversEveryMount：作用域与真实挂载点对账，漂移两个方向都红', () {
+      RuleLedger wide(List<String> scope, {bool every = true}) => RuleLedger(
+        name: 'fushi_wide',
+        scope: scope,
+        kinds: const <String>{'k'},
+        allowances: const <Allowance>[],
+        coversEveryMount: every,
+      );
+      const List<String> mounted = <String>['fushi', 'packages/fushi_core'];
+      expect(
+        everyMountScopeProblems(mounted, <RuleLedger>[
+          wide(<String>['packages/fushi_core/', 'fushi/']),
+        ]),
+        isEmpty,
+      );
+      final List<String> missing = everyMountScopeProblems(
+        mounted,
+        <RuleLedger>[
+          wide(<String>['fushi/']),
+        ],
+      );
+      expect(missing.single, contains('packages/fushi_core/'));
+      final List<String> stale = everyMountScopeProblems(mounted, <RuleLedger>[
+        wide(<String>['fushi/', 'packages/fushi_core/', 'packages/gone/']),
+      ]);
+      expect(stale.single, contains('packages/gone/'));
+      // 没声明的规则作用域随便写，不对账。
+      expect(
+        everyMountScopeProblems(mounted, <RuleLedger>[
+          wide(<String>['fushi/lib/'], every: false),
+        ]),
+        isEmpty,
+      );
+    });
+
+    test('surveyMounts 把新挂上插件、却不在 coversEveryMount 作用域里的包报出来', () {
+      write('fushi/pubspec.yaml', 'name: fushi\n');
+      write('packages/fushi_core/pubspec.yaml', 'name: fushi_core\n');
+      write('packages/fushi_core/analysis_options.yaml', mounted);
+      write('packages/fushi_core/lib/b.dart', '');
+      write('packages/fushi_new/pubspec.yaml', 'name: fushi_new\n');
+      write('packages/fushi_new/analysis_options.yaml', mounted);
+      write('packages/fushi_new/lib/c.dart', '');
+      final MountSurvey survey = check();
+      expect(survey.mounted, <String>[
+        'packages/fushi_core',
+        'packages/fushi_new',
+      ]);
+      expect(
+        everyMountScopeProblems(survey.mounted, <RuleLedger>[
+          ImportSectionOrder.ledger,
+        ]),
+        isNotEmpty,
       );
     });
   });

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
@@ -7,6 +8,7 @@ import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
@@ -26,18 +28,27 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show dictionaryPopupWebViewUsesHybridComposition;
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/platform/platform_services.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/misc/popup_channel.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 
 @pragma('vm:entry-point')
 void popupMain() {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.popup);
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
+      installTopLevelErrorHooks(
+        onFlutterError: FlutterError.presentError,
+        onPlatformError: (Object error, StackTrace stack) => false,
+      );
       // 本 engine 不跑 main()：引擎数据根 / 日志等装配点自己装，否则在线 TTS
       // 兜底取缓存目录即抛，app 外查词没有兜底发音（BUG-4940）。
       installEntryPointHostBindings();
+      // 查词弹窗的 WebView 同步读阅读器 JS 引擎源码（选区 / 光标脚本），runApp 前装好。
+      await ReaderEngineAssets.preload();
       // BUG-2790：本引擎缓存复用、关窗只 detach，查词 WebView 必须走 TLHC，见
       // [dictionaryPopupWebViewUsesHybridComposition]。
       dictionaryPopupWebViewUsesHybridComposition = false;
@@ -61,12 +72,12 @@ void popupMain() {
       final appModel = container.read(appProvider);
       // 弹窗进程的制卡结果 toast 同样听「制卡提示」开关（闭包每次现读；偏好装载前
       // 的判法在 AppModel.mineNoticeFilter 里）。
-      FushiToast.mineNoticeFilter = appModel.mineNoticeFilter;
+      FushiToast.mineNoticeFilter = appModel.prefsRepo.mineNoticeShown;
       unawaited(appModel.initialiseForDictionaryPopup());
     },
-    (exception, stack) {
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       debugPrint('[Fushi-popup] uncaught: $exception\n$stack');
-    },
+    }),
   );
 }
 
@@ -147,7 +158,9 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
                 // 偏好真变过（主 app 改了牌组 / Anki 后端 / 切了 Profile）时，本进程里由
                 // Anki 设置派生的 Riverpod 状态订阅着「偏好快照替换」，自己失效
                 // （fiwDIpFep7）。
-                await appModel.refreshForWarmDictionaryPopup();
+                await ref
+                    .read(popupDictionaryEntryProvider)
+                    .refreshForWarmDictionaryPopup();
               } on Exception catch (e, stack) {
                 ErrorLogService.instance.log(
                   'popupMain.refreshForWarmDictionaryPopup',
@@ -263,18 +276,21 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
       child: MaterialApp(
         navigatorKey: _toastNavigatorKey,
         debugShowCheckedModeBanner: false,
-        builder: (BuildContext context, Widget? child) =>
-            _buildWithSpacing(context, child, appModel.appUiScale),
+        builder: (BuildContext context, Widget? child) => _buildWithSpacing(
+          context,
+          child,
+          appModel.themeNotifier.appUiScale,
+        ),
         // 透明浮窗不垫页面背景层（底色 + 形状），见 [withoutFushiPageBackdrop]。
         theme: withoutFushiPageBackdrop(
-          appModel.overrideDictionaryTheme ?? appModel.theme,
+          appModel.overrideDictionaryTheme ?? appModel.themeNotifier.theme,
         ),
         darkTheme: appModel.overrideDictionaryTheme != null
             ? null
-            : withoutFushiPageBackdrop(appModel.darkTheme),
+            : withoutFushiPageBackdrop(appModel.themeNotifier.darkTheme),
         themeMode: appModel.overrideDictionaryTheme != null
             ? ThemeMode.light
-            : appModel.themeMode,
+            : appModel.themeNotifier.themeMode,
         // TODO-951 症状C：不再用 ValueKey 强制重建整页——那会每次新 ProcessText 都丢弃
         // 并重建 PopupDictionaryPage（含其 DictionaryPopupController + 弹窗 WebView），
         // 冷加载一次 popup.html/JS/CSS 露白屏一瞬（用户报「每次查词已有弹窗会闪」）。

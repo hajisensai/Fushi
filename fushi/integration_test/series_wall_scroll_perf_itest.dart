@@ -188,7 +188,9 @@ Future<int> _seedLibrary(AppModel appModel) async {
     final int id = await appModel.database.createMediaCollection(name);
     await appModel.database.updateMediaCollectionCoverPath(
       id,
-      File('${dir.path}${sep}poster_$c.jpg').absolute.path,
+      rootRegistry.toStored(
+        File('${dir.path}${sep}poster_$c.jpg').absolute.path,
+      ),
     );
     for (int e = 0; e < _kEpisodesPerCollection; e++) {
       final int n = c * _kEpisodesPerCollection + e;
@@ -196,12 +198,16 @@ Future<int> _seedLibrary(AppModel appModel) async {
       if (!video.existsSync()) video.writeAsBytesSync(clipBytes);
       final String path = video.absolute.path;
       final String uid = singleVideoBookUid(path);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value('$name - ${(e + 1).toString().padLeft(2, '0')}'),
-          videoPath: Value(path),
-          coverPath: Value(File('${dir.path}${sep}thumb_$n.jpg').absolute.path),
+          videoPath: Value(rootRegistry.toStored(path)),
+          coverPath: Value(
+            rootRegistry.toStored(
+              File('${dir.path}${sep}thumb_$n.jpg').absolute.path,
+            ),
+          ),
         ),
       );
       await appModel.database.addToCollection(id, MediaKind.video, uid);

@@ -211,7 +211,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   bool get _wantsDiscAutoFullscreen =>
       widget.openBlurayMenu &&
       !isMobilePlatform &&
-      appModel.videoDiscAutoFullscreen;
+      appModel.prefsRepo.videoDiscAutoFullscreen;
 
   /// 原盘会话里「返回」此刻落在哪一级（页面浮层、全屏已由调用方先处理）；不是原盘会话
   /// 或已在退出时为 null。层级：正片全屏 → 正片窗口 → 盘自己的菜单 → 详情页。
@@ -380,7 +380,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       _lastLookupSentence = '';
       _subtitleLookupHighlight = null;
       _clearClipExportState();
-      _pausedForLookup = false;
+      _playbackHolds.surrender();
       if (_hasVisiblePopup) _popNestedPopupAt(0);
       // Reveal the menu chrome once on entry so it can be found, then let it fade.
       // The previous chrome may have unmounted under the pointer / focus without
@@ -394,12 +394,14 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     if (selected != _discBindingPath ||
         _discNativeGeneration != controller.discTitleGeneration) {
       _discNativeGeneration = controller.discTitleGeneration;
-      _episodeLoadSeq++;
+      _episodeSlot.renew();
       // 换了光盘标题：旧标题的图形字幕整轨转文字作废，强杀在途抽轨（见 _applyLoad）。
       _cancelGraphicSubtitleOcr();
       _discBindingPath = selected;
       _discMenuEpisodes = null;
-      final int generation = ++_discBindingGeneration;
+      final VideoEpisodeTask generation = _episodeSlot.beginTask(
+        VideoEpisodeTaskKind.discBinding,
+      );
       if (selected != null) {
         unawaited(
           _bindDiscPlaylist(
@@ -418,13 +420,13 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   Future<void> _bindDiscPlaylist(
     VideoPlayerController controller,
     String path,
-    int generation,
+    VideoEpisodeTask generation,
     int nativeGeneration,
   ) async {
     bool current() =>
         mounted &&
         identical(_controller, controller) &&
-        generation == _discBindingGeneration &&
+        generation.isCurrent &&
         controller.selectedDiscPlaylistPath == path &&
         controller.discTitleGeneration == nativeGeneration;
     try {
@@ -439,7 +441,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         // 与本机原盘换 title 同样清掉。
         _rebuild(() {
           _currentSubtitleSource = null;
-          _importedSubtitleSources = const <SubtitleSource>[];
+          _episode.importedSubtitleSources = const <SubtitleSource>[];
           _subtitleMenuSources = const <SubtitleSource>[];
           _subtitleMenuSourcesPath = null;
           _subtitleMenuLoading = false;
@@ -484,7 +486,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         _delayMs = 0;
         _secondaryDelayMs = null;
         _subtitleMenuSources = const <SubtitleSource>[];
-        _importedSubtitleSources = const <SubtitleSource>[];
+        generation.session.state.importedSubtitleSources =
+            const <SubtitleSource>[];
         _favoritedVideoSentences.clear();
         _danmakuVisibleItems = const <VideoDanmakuItem>[];
         _subtitleMenuSourcesPath = null;
@@ -787,7 +790,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     final ImageProvider? cover = widget.discLaunchCover;
     if (!widget.openBlurayMenu ||
         cover == null ||
-        !appModel.videoDiscLaunchAnimation) {
+        !appModel.prefsRepo.videoDiscLaunchAnimation) {
       return child;
     }
     return Stack(
@@ -911,14 +914,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
           },
         ),
     ];
-    return BlurayDiscMenuChrome(
-      visible: _discMenuChromeVisible,
-      transitionDuration: _videoControlsTransitionDuration,
-      slideEnabled: !_appleChrome,
-      hiddenOffset: Offset(0, -24 * _videoUiScale),
-      margin: EdgeInsets.zero,
-      onHoverChanged: _setDiscMenuChromeHovered,
-      onFocusChanged: _setDiscMenuChromeFocused,
+    return _chromeSkin.discMenuChrome(
+      this,
       child: ValueListenableBuilder<String?>(
         valueListenable: _titleNotifier,
         builder: (BuildContext _, String? title, __) => FushiFloatingTopBar(
@@ -941,6 +938,20 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       ),
     );
   }
+
+  /// 原盘菜单独立顶栏的外壳（[_VideoChromeSkin.discMenuChrome]）：[slide] = 随显隐
+  /// 弹簧滑入（M3E）；Apple 只淡入淡出。
+  Widget _discMenuChromeShell({required bool slide, required Widget child}) =>
+      BlurayDiscMenuChrome(
+        visible: _discMenuChromeVisible,
+        transitionDuration: _videoControlsTransitionDuration,
+        slideEnabled: slide,
+        hiddenOffset: Offset(0, -24 * _videoUiScale),
+        margin: EdgeInsets.zero,
+        onHoverChanged: _setDiscMenuChromeHovered,
+        onFocusChanged: _setDiscMenuChromeFocused,
+        child: child,
+      );
 
   /// 原盘提供的可选音轨（去掉 auto / no 占位）。
   List<AudioTrack> _discAudioTracks(VideoPlayerController controller) =>

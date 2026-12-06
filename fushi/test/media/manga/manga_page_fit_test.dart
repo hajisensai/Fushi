@@ -9,6 +9,7 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcResampleFilter;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import '../../helpers/real_until.dart';
 
 /// BUG-4704：4K 页图卷打开后内存暴涨闪退。页图按显示尺寸降采样后再交给 WebView：
 /// 拦截器侧的尺寸规划 / 串行转码 / LRU（[MangaPageFitter]），文档侧按排版宽度挂
@@ -369,9 +370,10 @@ void main() {
       }
 
       Future<void> settle(int gateCount) async {
-        for (int i = 0; i < 50 && gates.length < gateCount; i++) {
-          await Future<void>.delayed(Duration.zero);
-        }
+        await untilReal(
+          () => !(gates.length < gateCount),
+          what: '!(gates.length < gateCount)',
+        );
       }
 
       final Future<Uint8List?> a1 = fitter.fit('a', 1280, load);
@@ -488,9 +490,7 @@ void main() {
           1280,
           () async => Uint8List.fromList(<int>[1]),
         );
-        for (int i = 0; i < 20 && gates.isEmpty; i++) {
-          await Future<void>.delayed(Duration.zero);
-        }
+        await untilReal(() => gates.isNotEmpty, what: 'gates.isNotEmpty');
         expect(gates, hasLength(1), reason: '大页正在转码，队列被占着');
         final Uint8List? small = await fitter
             .fit('small', 1280, () async {
@@ -598,9 +598,10 @@ void main() {
         );
 
         Future<void> settle(int gateCount) async {
-          for (int i = 0; i < 50 && gates.length < gateCount; i++) {
-            await Future<void>.delayed(Duration.zero);
-          }
+          await untilReal(
+            () => !(gates.length < gateCount),
+            what: '!(gates.length < gateCount)',
+          );
         }
 
         final Future<Uint8List?> a = request('a', 0);
@@ -650,9 +651,7 @@ void main() {
       Future<Uint8List> load() async => Uint8List(1);
       final Future<Uint8List?> running = fitter.fit('a', 1280, load);
       final Future<Uint8List?> queued = fitter.fit('b', 1280, load);
-      for (int i = 0; i < 20 && gates.isEmpty; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await untilReal(() => gates.isNotEmpty, what: 'gates.isNotEmpty');
       for (int i = 0; i < 10; i++) {
         await Future<void>.delayed(Duration.zero);
       }

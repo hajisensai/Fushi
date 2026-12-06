@@ -1,7 +1,7 @@
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show MusicTrackRow;
+import 'package:fushi_core/fushi_core.dart' show MusicTrackRow, rootRegistry;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/music/music_unified_search.dart';
@@ -9,10 +9,10 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart'
     show MusicPluginManifest, MusicPluginSearchType;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 import '../../helpers/shortcut_scope.dart';
 import '../../helpers/memory_prefs.dart';
-import 'package:fushi/src/platform/platform_providers.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// 统一搜索接入服务器来源（Jellyfin / OpenSubsonic / Apple Music catalog）：来源 chip 有
@@ -448,9 +448,9 @@ void main() {
   });
 
   group('歌曲行的菜单入口', () {
-    const MusicTrackRow localTrack = MusicTrackRow(
+    final MusicTrackRow localTrack = MusicTrackRow(
       trackUid: 'lt1',
-      path: '/m/local.flac',
+      path: rootRegistry.toStored('/m/local.flac'),
       title: 'Local Song',
       isLossless: true,
       fileMtimeAt: 1,
@@ -481,7 +481,7 @@ void main() {
     testWidgets('本地曲目：行尾「⋯」触屏可开菜单，整行右键给播放 / 曲目详情', (WidgetTester tester) async {
       await pumpSongs(
         tester,
-        local: const MusicSearchLocalItems(tracks: <MusicTrackRow>[localTrack]),
+        local: MusicSearchLocalItems(tracks: <MusicTrackRow>[localTrack]),
       );
       final Finder row = find.byKey(
         const ValueKey<String>('music-search-song-local-lt1'),

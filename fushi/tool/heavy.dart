@@ -21,8 +21,9 @@
 //   * A command other machines may run (test_flow/heavy_offload.dart: a
 //     `flutter test` of the app from fushi/ -- `--coverage` included --, a
 //     `flutter test` / `dart test` of a package from packages/<name>/, a
-//     `flutter analyze` from fushi/, with --check-only a compile check
-//     `flutter build apk|appbundle|windows|macos` from fushi/ or `gradlew
+//     `flutter analyze` / `dart analyze` from fushi/ or packages/<name>/
+//     over paths inside fushi/ and packages/*/, with --check-only a compile
+//     check `flutter build apk|appbundle|windows|macos` from fushi/ or `gradlew
 //     :app:assemble*` from fushi/android/) is submitted as a scheduler job
 //     when a dist worker config exists (FUSHI_DIST_CONFIG, else
 //     fushi/tool/dist_test/workers.local.json): a test run is split into
@@ -36,7 +37,7 @@
 //     cause).
 //   * Everything else -- and everything under --here or
 //     FUSHI_HEAVY_OFFLOAD=off -- runs here once the scheduler grants a local
-//     lease (a slot whose memory booking fits the 5/8-of-RAM budget next to
+//     lease (a slot whose memory booking fits the 3/4-of-RAM budget next to
 //     the others'; the same command from the same directory submitted again
 //     while it queues takes the queued one's place). It runs at below-normal
 //     priority under a memory ceiling (a Windows Job Object), with whatever
@@ -104,8 +105,11 @@ import 'sched/sched_launch.dart' show schedStateDir;
 import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
 import 'sched/sched_stats.dart';
+import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedWork;
 import 'test_flow/bounded_log.dart';
+import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
 import 'test_flow/heavy_analyze_path.dart';
+import 'test_flow/heavy_analyze_split.dart';
 import 'test_flow/heavy_android_key.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_exit_codes.dart';
@@ -119,6 +123,7 @@ import 'test_flow/heavy_result_cache.dart';
 import 'test_flow/heavy_sdk_check.dart';
 import 'test_flow/heavy_test_closure.dart';
 import 'test_flow/host_native_libs.dart';
+import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
 import 'test_flow/test_entry.dart';
 
@@ -190,29 +195,47 @@ Future<void> main(List<String> args) async {
   // when enough of them are on record (heavy_history.dart
   // heavyMeasuredBookMb). An explicit --cap-mb books what it asks for.
   final int staticMb = testPlan?.bookMb ?? classified.bookedMb;
+  // An analyze books by what it analyzes (heavy_offload.dart
+  // heavyAnalyzeScope): a part of a split whole-app analyze is not the
+  // whole run.
+  final String cwdHere = Directory.current.absolute.path.replaceAll(r'\', '/');
+  final String? memScope = testPlan != null
+      ? testPlan.memScope
+      : classified.kind == HeavyKind.analyze
+      ? heavyAnalyzeScope(
+          sdk.command,
+          where: checkout == null ? null : heavyOffloadWhere(cwdHere, checkout),
+          cwd: cwdHere,
+          exists: (String p) =>
+              FileSystemEntity.typeSync('$cwdHere/$p') !=
+              FileSystemEntityType.notFound,
+        )
+      : null;
   final List<HeavyHistoryEntry> recent = readHeavyHistory(
     heavyStateDir(),
     since: DateTime.now().subtract(kHeavyMeasuredWindow),
   );
-  final int? measuredMb = capOverride != null
-      ? null
-      : heavyMeasuredBookMb(
+  final HeavyLocalBook book = capOverride != null
+      ? (bookMb: capOverride, capMb: capOverride, measured: false, why: null)
+      : heavyLocalBook(
           recent,
           kind: classified.kind.name,
+          scope: memScope,
           staticMb: staticMb,
-          capMb: classified.capMb,
+          kindCapMb: classified.capMb,
+          limitMb: heavyBudgetMb(readMemorySnapshot()),
           now: DateTime.now(),
         );
-  if (measuredMb != null && measuredMb != staticMb) {
-    stderr.writeln(
-      'heavy: books $measuredMb MB instead of $staticMb MB: what runs of '
-      'this kind peaked at here (p95 + 10%, heavy.dart --stats)',
-    );
-  }
+  if (book.why case final String why) stderr.writeln('heavy: $why');
+  // The kind's ceiling goes to the scheduler (what a batch books and is
+  // held to on another machine); here the command's own job holds it to
+  // book.capMb, this machine's whole limit (heavy_budget.dart
+  // heavyLocalCeilingMb) -- this process stays outside that ceiling
+  // (BUG-5877).
   final HeavyNeed need = HeavyNeed(
     kind: classified.kind,
     capMb: capOverride ?? classified.capMb,
-    bookMb: capOverride ?? measuredMb ?? testPlan?.bookMb ?? classified.bookMb,
+    bookMb: book.bookMb,
     worktreeExclusive: classified.worktreeExclusive,
     light: classified.light,
   );
@@ -221,13 +244,19 @@ Future<void> main(List<String> args) async {
 
   // A test / analyze that already went green on this exact content answers
   // from that run: no queue, no slot (test_flow/heavy_result_cache.dart).
-  final String label = command.take(3).join(' ');
-  final String? cacheKey = await _resultCacheKey(
+  // A part of a split analyze says which (heavy_analyze_split.dart): in
+  // --status and the scheduler's lines they are otherwise all alike.
+  final String? part = Platform.environment[kHeavyAnalyzePartEnv];
+  final String label =
+      '${command.take(3).join(' ')}'
+      '${part == null || part.isEmpty ? '' : ' [$part]'}';
+  final ({String key, String tree})? cache = await _resultCacheKey(
     kind: classified.kind,
     argv: sdk.command,
     own: own,
     checkout: checkout,
   );
+  final String? cacheKey = cache?.key;
   if (cacheKey != null) {
     final HeavyCachedResult? hit = readHeavyResult(
       heavyStateDir(),
@@ -241,14 +270,6 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  // Joined before anything starts: the run here, and the scheduler job's
-  // local batches, live in this Job (below-normal priority, memory ceiling,
-  // whatever is left killed when this process ends).
-  final HeavyJob? job = joinHeavyJob(
-    need.capMb,
-    log: (String l) => stderr.writeln(l),
-  );
-
   final _Heavy run = _Heavy(
     total: total,
     caller: caller,
@@ -261,14 +282,36 @@ Future<void> main(List<String> args) async {
     staticMb: staticMb,
     capOverride: capOverride,
     need: need,
+    // A tool that caps its own commands is not capped as a whole: it is
+    // the one watching them (heavy_budget.dart capsItsOwnCommands).
+    commandCapMb: classified.capsItsOwnCommands ? null : book.capMb,
+    bookMeasured: book.measured,
+    memScope: memScope,
+    remoteTestMemScope: testPlan?.remoteMemScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
     maxMinutes: maxMinutes,
     label: label,
     cacheKey: cacheKey,
-    job: job,
+    startTree: cache?.tree,
     typical: heavyTypicalRuns(recent),
   );
-  exit(await run.run());
+  // Joined before anything runs: everything this process starts lives in
+  // this Job (below-normal priority, whatever is left killed when this
+  // process ends). It has no memory ceiling: the command is held to the
+  // run's ceiling in a job of its own (_LocalRun, the scheduler job's local
+  // batches), and this process -- which records the verdict, the peak and
+  // the history line -- stays outside it (test_flow/heavy_job.dart
+  // joinHeavyJob, BUG-5877). A whole-app analyze goes out as its parts,
+  // each a heavy run of its own (test_flow/heavy_analyze_split.dart): if
+  // this process is ended, closing the Job ends every part with it,
+  // instead of leaving them queued and booked as orphans.
+  final HeavyOffload? offload = run._offloadPlan();
+  final List<String>? parts = await run._analyzeParts(offload);
+  run.job = joinHeavyJob(log: (String l) => stderr.writeln(l));
+  if (parts != null) {
+    exit(await run.settle(await run._splitAnalyze(parts)));
+  }
+  exit(await run.settle(await run.run(offload)));
 }
 
 /// One heavy.dart run.
@@ -285,11 +328,15 @@ class _Heavy {
     required this.staticMb,
     required this.capOverride,
     required this.need,
+    required this.commandCapMb,
+    required this.bookMeasured,
+    required this.memScope,
+    required this.remoteTestMemScope,
     required this.waitMax,
     required this.maxMinutes,
     required this.label,
     required this.cacheKey,
-    required this.job,
+    required this.startTree,
     required this.typical,
   }) : runKey = heavyRunKey(
          cwd: Directory.current.absolute.path,
@@ -311,11 +358,43 @@ class _Heavy {
   final int staticMb;
   final int? capOverride;
   final HeavyNeed need;
+
+  /// The memory ceiling of the command's own job on this machine ([need]'s
+  /// kind ceiling is for the other machines): heavy_history.dart
+  /// heavyLocalBook. Null for a tool that caps its own commands
+  /// (heavy_budget.dart capsItsOwnCommands). This process is never under
+  /// it (test_flow/heavy_job.dart joinHeavyJob).
+  final int? commandCapMb;
+
+  /// [need]'s booking is what runs of this class measured here
+  /// (heavy_history.dart heavyMeasuredBookMb), not an estimate: the
+  /// scheduler then holds it to this machine's budget (sched_model.dart
+  /// schedBookMbOn).
+  final bool bookMeasured;
+
+  /// What part of its kind this run is, for memory (heavy_offload.dart
+  /// heavyAnalyzeScope); null: the kind as a whole.
+  final String? memScope;
+
+  /// A test's memory class on another node (heavy_budget.dart testMemScope
+  /// with its -j only, not this machine's concurrency); null: not a test.
+  final String? remoteTestMemScope;
   final Duration? waitMax;
   final int maxMinutes;
   final String label;
   final String? cacheKey;
-  final HeavyJob? job;
+
+  /// The working tree's object when the run started (the tree [cacheKey]
+  /// is of); checked again when it ends ([settle]).
+  final String? startTree;
+
+  /// The green this run would remember, held until [settle] has checked
+  /// the tree it ran on is still the one it started on.
+  HeavyCachedResult? _green;
+
+  /// This process's Job Object, joined once it is known the run is not
+  /// split into parts (main).
+  HeavyJob? job;
   final Map<String, Duration> typical;
 
   /// The same command from the same directory is one run: submitted again
@@ -324,8 +403,7 @@ class _Heavy {
 
   String get _cwd => Directory.current.absolute.path;
 
-  Future<int> run() async {
-    final HeavyOffload? offload = _offloadPlan();
+  Future<int> run(HeavyOffload? offload) async {
     final SchedEntry entry;
     try {
       entry = await SchedEntry.open(
@@ -372,6 +450,9 @@ class _Heavy {
       checkOnly: own.contains('--check-only'),
       exists: (String p) =>
           FileSystemEntity.typeSync('$cwd/$p') != FileSystemEntityType.notFound,
+      whyHere: (String reason) => stderr.writeln(
+        'heavy: no other machine can run this one ($reason); it runs here',
+      ),
     );
     if (plan == null) return null;
     final String appDir =
@@ -390,6 +471,165 @@ class _Heavy {
 
   String get _repoRoot =>
       Directory(checkout!).absolute.path.replaceAll(r'\', '/');
+
+  /// The parts a whole-app `flutter analyze` goes out as
+  /// (test_flow/heavy_analyze_split.dart), or null when this run is not
+  /// one: [offload] an analyze of fushi/ itself with no paths, by flutter,
+  /// FUSHI_HEAVY_ANALYZE_SPLIT not `off`, and the scheduler naming another
+  /// machine that could run at least one part (sched_client.dart
+  /// placeable: its feasibility, memory measured on each node included).
+  /// A run that stays here (no other machine could take any part, --here)
+  /// is not split: each part resolves nearly the whole app, so all of them
+  /// here take far more than the one whole run (review of #4794: the
+  /// config listing remote workers decided it before).
+  Future<List<String>?> _analyzeParts(HeavyOffload? offload) async {
+    if (offload is! HeavyOffloadAnalyze) return null;
+    final DistAnalyze a = offload.analyze;
+    if (a.tool != 'flutter' ||
+        a.dir != kDistAppPackage ||
+        a.paths.isNotEmpty ||
+        Platform.environment['FUSHI_HEAVY_ANALYZE_SPLIT'] == 'off') {
+      return null;
+    }
+    final String app = '$_repoRoot/$kDistAppPackage';
+    final List<String>? parts = heavyAnalyzeParts(app);
+    if (parts == null || parts.length < 2) return null;
+    final List<SchedWork> works = <SchedWork>[];
+    for (final String part in parts) {
+      final DistAnalyze? w = heavyAnalyzePartWork(
+        a,
+        part,
+        exists: (String p) =>
+            FileSystemEntity.typeSync('$app/$p') !=
+            FileSystemEntityType.notFound,
+      );
+      if (w == null) return null;
+      works.add(SchedAnalyzeWork.of(w));
+    }
+    final SchedEntry entry;
+    try {
+      entry = await SchedEntry.open(
+        'heavy $label (where its parts could run)',
+        log: (String l) => stderr.writeln(l),
+      );
+    } on SchedUnavailable {
+      return null;
+    }
+    final List<Set<String>> where;
+    try {
+      where = await entry.client.placeable(
+        SchedPlaceableRequest(
+          kind: SchedJobKind.analyze,
+          works: works,
+          capMb: need.capMb,
+          flutterVersion: readFvmrcFlutterVersion(_repoRoot),
+        ),
+      );
+    } on SchedFailed catch (e) {
+      stderr.writeln(
+        'heavy: cannot ask the scheduler where the parts could run ($e); '
+        'analyzing the app whole',
+      );
+      return null;
+    } finally {
+      await entry.close();
+    }
+    if (where.every((Set<String> n) => n.isEmpty)) {
+      stderr.writeln(
+        'heavy: no other machine could run any part of this whole-app '
+        'analyze; it runs whole (its ${parts.length} parts would each '
+        'resolve nearly the whole app here)',
+      );
+      return null;
+    }
+    stderr.writeln(
+      'heavy: other machines that could run its parts: '
+      '${<String>[for (int i = 0; i < parts.length; i++) '${parts[i]}: ${where[i].isEmpty ? 'none' : (where[i].toList()..sort()).join(',')}'].join('; ')}',
+    );
+    return parts;
+  }
+
+  /// Runs [parts] side by side, each as `heavy.dart <own options> --
+  /// <this command> <its directory>` from here (a heavy run of its own: queued,
+  /// placed on any machine it fits, cached, recorded), and prints the one
+  /// verdict flutter analyze would have printed (mergeHeavyAnalyze). What
+  /// the parts say meanwhile goes to stderr, each line led by its part.
+  Future<int> _splitAnalyze(List<String> parts) async {
+    stderr.writeln(
+      'heavy: this whole-app analyze goes out as ${parts.length} parts, side '
+      'by side (test_flow/heavy_analyze_split.dart; '
+      'FUSHI_HEAVY_ANALYZE_SPLIT=off runs it whole): '
+      '${parts.join(', ')}',
+    );
+    final Stopwatch sw = Stopwatch()..start();
+    final String script = Platform.script.toFilePath();
+    // Each part a heavy run of its own, tied to all it starts
+    // (test_flow/step_processes.dart).
+    final StepProcesses steps = StepProcesses();
+    Future<HeavyAnalyzePartResult> one(String part) async {
+      final Process p = await steps.start(
+        Platform.resolvedExecutable,
+        <String>[script, ...own, '--', ...sdkCommand, part],
+        environment: <String, String>{
+          'FUSHI_HEAVY_ANALYZE_SPLIT': 'off',
+          kHeavyAnalyzePartEnv: part,
+        },
+      );
+      final List<String> lines = <String>[];
+      void take(String l) {
+        lines.add(l);
+        if (HeavyAnalyzeIssue.parse(l) == null) stderr.writeln('[$part] $l');
+      }
+
+      final Future<void> o = p.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .forEach(take);
+      final Future<void> e = p.stderr
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .forEach(take);
+      final int code = await p.exitCode;
+      // What it left behind first: a leftover holding the pipes would keep
+      // them open.
+      await steps.end(p);
+      await Future.wait(<Future<void>>[o, e]);
+      stderr.writeln('[$part] exit $code');
+      return (part: part, exitCode: code, lines: lines);
+    }
+
+    final List<HeavyAnalyzePartResult> results;
+    try {
+      results = await Future.wait(<Future<HeavyAnalyzePartResult>>[
+        for (final String part in parts) one(part),
+      ]);
+    } finally {
+      await steps.close();
+    }
+    sw.stop();
+    final HeavyAnalyzeVerdict v = mergeHeavyAnalyze(results);
+    final List<String> out = v.render(
+      windows: Platform.isWindows,
+      seconds: (sw.elapsedMilliseconds / 1000).toStringAsFixed(1),
+      analyzing: kDistAppPackage,
+    );
+    out.forEach(stdout.writeln);
+    final ({String part, int exitCode})? missing = v.missing;
+    if (missing != null) {
+      stderr.writeln(
+        'heavy: part ${missing.part} came to no verdict (exit '
+        '${missing.exitCode}): the analyze is not complete',
+      );
+    }
+    _remember(
+      HeavyRanWhere.elsewhere,
+      v.exitCode,
+      ran: sw.elapsed,
+      // The verdict as printed, issue lines and all: a hit repeats it.
+      tail: heavyRememberedOutput(out, keep: heavyAnalyzeIssueLine),
+    );
+    return v.exitCode;
+  }
 
   Duration? get _maxRun =>
       maxMinutes > 0 ? Duration(minutes: maxMinutes) : null;
@@ -420,33 +660,80 @@ class _Heavy {
             ? staticMb
             : null,
         peakMb: peakMb,
+        capMb: commandCapMb,
         cwd: checkout,
+        scope: memScope,
       ),
     );
   }
 
-  /// Remembers a green run of a cacheable command.
+  /// Holds a green run of a cacheable command for [settle] to remember.
   void _remember(
     HeavyRanWhere where,
     int code, {
     required Duration ran,
     String tail = '',
   }) {
-    final String? key = cacheKey;
-    if (key == null || code != 0) return;
-    writeHeavyResult(
-      heavyStateDir(),
-      key,
-      HeavyCachedResult(
-        at: DateTime.now(),
-        label: command.join(' '),
-        ranS: ran.inSeconds,
-        where: where.name,
-        checkout: checkout ?? '',
-        tail: tail,
-      ),
-      now: DateTime.now(),
+    if (cacheKey == null || code != 0) return;
+    _green = HeavyCachedResult(
+      at: DateTime.now(),
+      label: command.join(' '),
+      ranS: ran.inSeconds,
+      where: where.name,
+      checkout: checkout ?? '',
+      tail: tail,
     );
+  }
+
+  /// The exit code of a run that ended with [code], once what became of
+  /// its tree is known (heavy_result_cache.dart heavyTreeAfterRun): the
+  /// checkout gone fails it, a green on a tree that changed under it is no
+  /// verdict, and only a green on the very tree it started on is
+  /// remembered. Every run that ran ends here (main).
+  Future<int> settle(int code) async {
+    final String? root = checkout;
+    if (root == null) return code;
+    final bool exists =
+        Directory(root).existsSync() &&
+        FileSystemEntity.typeSync('$root/.git') !=
+            FileSystemEntityType.notFound;
+    final String? before = startTree;
+    final String? after = !exists || before == null
+        ? null
+        : await heavyWorkingTree(
+            root,
+            scratch: Directory(
+              '${heavyStateDir().path}/$kHeavyResultDir/index',
+            ),
+          );
+    final HeavyTreeAfterRun t = heavyTreeAfterRun(
+      before: before,
+      after: after,
+      exists: exists,
+    );
+    final int settled = heavySettledExit(code, t);
+    switch (t) {
+      case HeavyTreeAfterRun.gone:
+        stderr.writeln(
+          'heavy: the checkout $root is gone (removed while $label ran): '
+          'whatever it said, this run failed -> exit $settled',
+        );
+      case HeavyTreeAfterRun.changed:
+        stderr.writeln(
+          'heavy: the working tree changed while $label ran '
+          '(${after == null ? 'it can no longer be fingerprinted' : 'tree $before at the start, $after at the end'}): '
+          '${code == kHeavyOkExit ? 'its green is no verdict and is not remembered -> exit $settled' : 'its red may come from the edits'}',
+        );
+      case HeavyTreeAfterRun.same:
+      case HeavyTreeAfterRun.unchecked:
+        break;
+    }
+    final HeavyCachedResult? green = _green;
+    final String? key = cacheKey;
+    if (green != null && key != null && heavyMayRemember(t)) {
+      writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
+    }
+    return settled;
   }
 
   // ------------------------------------------------------ scheduler jobs
@@ -459,6 +746,9 @@ class _Heavy {
     void leave(int code, String why) {
       stderr.writeln(why);
       _record(HeavyRanWhere.here, Duration.zero, code);
+      // This job's local batches: their process groups (POSIX) do not die
+      // with this process.
+      endEveryStepProcessNow();
       exit(code);
     }
 
@@ -509,12 +799,14 @@ class _Heavy {
           coverageOut: t.coverageOut,
           remoteAllowed: true,
           localBookMb: need.bookedMb,
+          localBookMeasured: bookMeasured,
           localCapMb: need.capMb,
           label: label,
           runKey: runKey,
           waitMax: waitMax,
           maxRun: _maxRun,
           outputDir: out.path,
+          memScope: remoteTestMemScope,
         ),
       ),
     );
@@ -555,6 +847,7 @@ class _Heavy {
           },
           remoteAllowed: true,
           localBookMb: need.bookedMb,
+          localBookMeasured: bookMeasured,
           localCapMb: need.capMb,
           light: need.light,
           runKey: runKey,
@@ -596,7 +889,15 @@ class _Heavy {
     await w.ctrlC.cancel();
     if (!ranHere) {
       _record(HeavyRanWhere.elsewhere, Duration.zero, code, ran: sw.elapsed);
-      _remember(HeavyRanWhere.elsewhere, code, ran: sw.elapsed);
+      _remember(
+        HeavyRanWhere.elsewhere,
+        code,
+        ran: sw.elapsed,
+        tail: _JobOutcome.rememberedOf(
+          out,
+          keep: o is HeavyOffloadAnalyze ? heavyAnalyzeIssueLine : null,
+        ),
+      );
     }
     return code;
   }
@@ -618,6 +919,7 @@ class _Heavy {
           cwd: _cwd,
           worktreeRoot: checkout,
           bookMb: need.bookedMb,
+          bookMeasured: bookMeasured,
           capMb: need.capMb,
           light: need.light,
           worktreeExclusive: need.worktreeExclusive,
@@ -846,6 +1148,12 @@ class _LocalRun {
   /// The process of the current attempt (a test run cut off on a stalled
   /// suite load gets a second one, below).
   Process? _p;
+
+  /// Every attempt's process, tied to all it starts
+  /// (test_flow/step_processes.dart): ended whole when it exits, is cut off
+  /// or killed, and held to the run's ceiling in a job of its own -- the
+  /// peak this run reports is that job's, this process not in it.
+  late final StepProcesses _steps = StepProcesses(capMb: h.commandCapMb);
   int? peakMb;
   Duration? ran;
 
@@ -857,7 +1165,7 @@ class _LocalRun {
   void kill() {
     _killed = true;
     final Process? p = _p;
-    if (p != null) killProcessTree(p.pid);
+    if (p != null) unawaited(_steps.end(p));
   }
 
   Future<int> run({
@@ -897,7 +1205,8 @@ class _LocalRun {
     final String label = h.label;
     final List<String> command = h.command;
     final String? checkout = h.checkout;
-    // This process's Job Object: the command's whole tree (CPU time, peak).
+    // This process's Job Object: everything it started (the guard's CPU
+    // time); the command's peak is its own job's (_steps).
     final HeavyJob? job = h.job;
     // The libraries were made to match before the queue, but another entry
     // point of this checkout may have swapped them while this run waited.
@@ -930,6 +1239,9 @@ class _LocalRun {
         cwd: Directory.current.absolute.path,
         stateDir: heavyStateDir().path,
         environment: Platform.environment,
+        pluginKey: h.classified.kind == HeavyKind.analyze && checkout != null
+            ? heavyAnalyzePluginKey(checkout)
+            : null,
       ),
       log: (String l) => stderr.writeln(l),
     );
@@ -938,9 +1250,13 @@ class _LocalRun {
     // A cacheable run whose output goes to a pipe (an agent's tool call) is
     // teed, so a later cache hit can repeat its last lines (test count,
     // "No issues found"). On a terminal it keeps the live reporter.
+    // An analyze is always kept, issue lines and all: a hit must list what
+    // the run listed (heavyRememberedOutput), and its output has no live
+    // reporter to lose.
+    final bool analyze = h.classified.kind == HeavyKind.analyze;
     final HeavyOutputTail? tail =
-        h.cacheKey != null && via == null && !stdout.hasTerminal
-        ? HeavyOutputTail()
+        h.cacheKey != null && (analyze || (via == null && !stdout.hasTerminal))
+        ? HeavyOutputTail(keep: analyze ? heavyAnalyzeIssueLine : null)
         : null;
     bool cut = false;
     final Timer? limit = h.maxMinutes <= 0
@@ -1000,7 +1316,7 @@ class _LocalRun {
         }
         final Process p;
         try {
-          p = _p = await Process.start(
+          p = _p = await _steps.start(
             h.executable,
             <String>[
               ...command.skip(1),
@@ -1010,7 +1326,7 @@ class _LocalRun {
               ],
             ],
             workingDirectory: via?.cwd,
-            runInShell: Platform.isWindows,
+            shellOnWindows: true,
             // Through a junction: piped, to write its paths back as this
             // checkout's.
             mode: via == null && tail == null
@@ -1023,7 +1339,7 @@ class _LocalRun {
           return kHeavyCannotStartExit;
         }
         // Stopped while it was being started.
-        if (_killed) killProcessTree(p.pid);
+        if (_killed) unawaited(_steps.end(p));
         final SuiteLoadGuard? loadGuard = report == null
             ? null
             : SuiteLoadGuard(
@@ -1032,7 +1348,7 @@ class _LocalRun {
                     'heavy: $label: '
                     '${loadStallMessage(suites, kSuiteLoadStallLimit, again: attempt > 1)}',
                   );
-                  killProcessTree(p.pid);
+                  unawaited(_steps.end(p));
                 },
                 cpuTime: job?.cpuTime,
               );
@@ -1040,7 +1356,7 @@ class _LocalRun {
             ? null
             : (JsonReportTail(report, loadGuard!)..start());
         final Future<void>? piped = via != null
-            ? forwardHeavyAnalyzeOutput(p, via)
+            ? forwardHeavyAnalyzeOutput(p, via, onLine: tail?.addLine)
             : tail != null
             ? Future.wait(<Future<void>>[
                 p.stdout.forEach((List<int> d) {
@@ -1055,6 +1371,9 @@ class _LocalRun {
             : null;
         if (tail != null) p.stdin.close();
         exited = await p.exitCode;
+        // What it left behind (a flutter_tester its flutter tool outlived)
+        // ends with it, and lets go of the pipes.
+        await _steps.end(p);
         await piped;
         follow?.close();
         if (loadGuard?.stalledSuites == null ||
@@ -1068,6 +1387,7 @@ class _LocalRun {
     } finally {
       guard.stop();
       limit?.cancel();
+      await _steps.close();
       closeHeavyAnalyzeVia(via, log: (String l) => stderr.writeln(l));
     }
     ranSw.stop();
@@ -1087,7 +1407,8 @@ class _LocalRun {
         : idleCut
         ? kHeavyIdleExit
         : exited;
-    final int? peak = peakMb = job?.peakMb();
+    final int? peak = peakMb = _steps.peakMb();
+    final int? cap = h.commandCapMb;
     h._record(
       HeavyRanWhere.here,
       queued,
@@ -1107,12 +1428,13 @@ class _LocalRun {
       'heavy: $label -> exit $code'
       '${skipReason != null ? ' (no lease: $skipReason)' : ', slot $slot'}'
       ', waited ${waited.inSeconds} s, ran ${ranSw.elapsed.inSeconds} s'
-      '${peak != null ? ', peak $peak MB of ${h.need.capMb} MB cap' : ''}',
+      '${peak == null ? '' : ', peak $peak MB'}'
+      '${peak != null && cap != null ? ' of $cap MB cap' : ''}',
     );
-    if (peak != null && heavyCapHit(peak, h.need.capMb)) {
+    if (peak != null && cap != null && heavyCapHit(peak, cap)) {
       stderr.writeln(
         'heavy: MEMORY CAP HIT -- failures in this run can come '
-        'from the ${h.need.capMb} MB ceiling, not from the code. Narrow the '
+        'from the $cap MB ceiling, not from the code. Narrow the '
         'run (fewer files, lower --concurrency) or raise --cap-mb.',
       );
     }
@@ -1150,13 +1472,7 @@ class _JobOutcome {
     } on Object {
       // No batch ran (not admitted, refused): nothing queued on record.
     }
-    String tail = '';
-    try {
-      final List<String> lines = File('${dir.path}/run.log').readAsLinesSync();
-      tail = lines.skip(lines.length > 6 ? lines.length - 6 : 0).join('\n');
-    } on Object {
-      // Bookkeeping only.
-    }
+    final String tail = rememberedOf(dir);
     Duration queued = first == null ? Duration.zero : first.difference(begun);
     if (queued.isNegative) queued = Duration.zero;
     if (queued > took) queued = took;
@@ -1165,6 +1481,23 @@ class _JobOutcome {
       queued,
       tail,
     );
+  }
+
+  /// What a cache hit of the job written to [dir] repeats: its run.log as
+  /// heavyRememberedOutput keeps it ([keep]: the lines kept whole).
+  static String rememberedOf(
+    Directory dir, {
+    bool Function(String line)? keep,
+  }) {
+    try {
+      return heavyRememberedOutput(
+        File('${dir.path}/run.log').readAsLinesSync(),
+        keep: keep,
+      );
+    } on Object {
+      // Bookkeeping only.
+      return '';
+    }
   }
 }
 
@@ -1178,22 +1511,55 @@ Future<int> _linkPatchedPub(List<String> command, String checkout) async {
     fallback: Platform.resolvedExecutable,
     isWindows: Platform.isWindows,
   );
+  return _toStderr(dart, <String>[
+    '$checkout/fushi/tool/patched_pub.dart',
+    'link',
+    '--repo=$checkout',
+  ]);
+}
+
+/// Runs [exe] with [args] as a step of its own
+/// (test_flow/step_processes.dart), its output to stderr; its exit code.
+Future<int> _toStderr(String exe, List<String> args) =>
+    inStepProcesses((StepProcesses steps) async {
+      try {
+        final Process p = await steps.start(exe, args);
+        final Future<void> out = p.stdout.forEach(stderr.add);
+        final Future<void> err = p.stderr.forEach(stderr.add);
+        final int code = await p.exitCode;
+        // What it left behind first: a leftover holding the pipes would
+        // keep them open.
+        await steps.end(p);
+        await Future.wait(<Future<void>>[out, err]);
+        return code;
+      } on ProcessException catch (e) {
+        stderr.writeln('heavy: cannot start $exe: ${e.message}');
+        return kHeavyCannotStartExit;
+      }
+    });
+
+/// Runs [exe] with [args] and inherited stdio as a step of its own
+/// (test_flow/step_processes.dart); its exit code.
+Future<int> _inherited(
+  String exe,
+  List<String> args, {
+  String? workingDirectory,
+  bool shellOnWindows = false,
+}) => inStepProcesses((StepProcesses steps) async {
   try {
-    final Process p = await Process.start(dart, <String>[
-      '$checkout/fushi/tool/patched_pub.dart',
-      'link',
-      '--repo=$checkout',
-    ]);
-    final Future<void> out = p.stdout.forEach(stderr.add);
-    final Future<void> err = p.stderr.forEach(stderr.add);
-    final int code = await p.exitCode;
-    await Future.wait(<Future<void>>[out, err]);
-    return code;
+    final Process p = await steps.start(
+      exe,
+      args,
+      workingDirectory: workingDirectory,
+      shellOnWindows: shellOnWindows,
+      mode: ProcessStartMode.inheritStdio,
+    );
+    return await p.exitCode;
   } on ProcessException catch (e) {
-    stderr.writeln('heavy: cannot start $dart: ${e.message}');
+    stderr.writeln('heavy: cannot start $exe: ${e.message}');
     return kHeavyCannotStartExit;
   }
-}
+});
 
 /// Runs fushi/tool/gen_i18n.dart (stamped: a no-op when nothing changed) with
 /// the SDK of [command]; its exit code.
@@ -1204,15 +1570,7 @@ Future<int> _genI18n(List<String> command, String checkout) async {
     fallback: Platform.resolvedExecutable,
     isWindows: Platform.isWindows,
   );
-  try {
-    final Process p = await Process.start(dart, <String>[
-      '$checkout/fushi/tool/gen_i18n.dart',
-    ], mode: ProcessStartMode.inheritStdio);
-    return await p.exitCode;
-  } on ProcessException catch (e) {
-    stderr.writeln('heavy: cannot start $dart: ${e.message}');
-    return kHeavyCannotStartExit;
-  }
+  return _inherited(dart, <String>['$checkout/fushi/tool/gen_i18n.dart']);
 }
 
 /// Runs fushi/tool/gen_shader_bundles.dart (the app's own build hook) with
@@ -1226,19 +1584,9 @@ Future<int> _genShaderBundles(List<String> command, String checkout) async {
     fallback: Platform.resolvedExecutable,
     isWindows: Platform.isWindows,
   );
-  try {
-    final Process p = await Process.start(dart, <String>[
-      '$checkout/fushi/tool/gen_shader_bundles.dart',
-    ]);
-    final Future<void> out = p.stdout.forEach(stderr.add);
-    final Future<void> err = p.stderr.forEach(stderr.add);
-    final int code = await p.exitCode;
-    await Future.wait(<Future<void>>[out, err]);
-    return code;
-  } on ProcessException catch (e) {
-    stderr.writeln('heavy: cannot start $dart: ${e.message}');
-    return kHeavyCannotStartExit;
-  }
+  return _toStderr(dart, <String>[
+    '$checkout/fushi/tool/gen_shader_bundles.dart',
+  ]);
 }
 
 /// Runs `flutter build apk --config-only` in `<checkout>/fushi` (the Flutter
@@ -1253,19 +1601,12 @@ Future<int> _gradleConfig(String checkout) async {
     checkout: checkout,
     isWindows: Platform.isWindows,
   );
-  try {
-    final Process p = await Process.start(
-      flutter,
-      <String>['build', 'apk', '--config-only'],
-      workingDirectory: '$checkout/fushi',
-      mode: ProcessStartMode.inheritStdio,
-      runInShell: Platform.isWindows,
-    );
-    return await p.exitCode;
-  } on ProcessException catch (e) {
-    stderr.writeln('heavy: cannot start $flutter: ${e.message}');
-    return kHeavyCannotStartExit;
-  }
+  return _inherited(
+    flutter,
+    <String>['build', 'apk', '--config-only'],
+    workingDirectory: '$checkout/fushi',
+    shellOnWindows: true,
+  );
 }
 
 /// `--stats[=days]`: how long the runs of the last [days] days queued and
@@ -1327,7 +1668,12 @@ void _replay(int days) {
 }
 
 /// How a test command runs here and what it books.
-typedef _TestPlan = ({int bookMb, List<String> local});
+typedef _TestPlan = ({
+  int bookMb,
+  List<String> local,
+  String memScope,
+  String remoteMemScope,
+});
 
 /// What a test [command] books (its import closure and tester count,
 /// heavy_budget.dart testBookMb) and the command that runs here: [command]
@@ -1372,6 +1718,19 @@ _TestPlan _testPlan(List<String> command) {
       flutter: flutter,
     ),
     local: local,
+    // Its memory class here: the same inputs as its booking.
+    memScope: testMemScope(
+      closureFiles: closureFiles,
+      testers: testers,
+      flutter: flutter,
+    ),
+    // On another node: its batches run that node's concurrency unless -j
+    // fixes it.
+    remoteMemScope: testMemScope(
+      closureFiles: closureFiles,
+      testers: testConcurrencyOf(command),
+      flutter: flutter,
+    ),
   );
 }
 
@@ -1382,9 +1741,9 @@ int? _intArg(List<String> args, String prefix) {
   return null;
 }
 
-/// The result-cache key of this run, or null when it is not cacheable or the
+/// The result-cache key of this run and the working tree it is of, or null when it is not cacheable or the
 /// content cannot be fingerprinted (test_flow/heavy_result_cache.dart).
-Future<String?> _resultCacheKey({
+Future<({String key, String tree})?> _resultCacheKey({
   required HeavyKind kind,
   required List<String> argv,
   required List<String> own,
@@ -1410,11 +1769,14 @@ Future<String?> _resultCacheKey({
     scratch: Directory('${heavyStateDir().path}/$kHeavyResultDir/index'),
   );
   if (tree == null) return null;
-  return heavyResultKey(
+  return (
+    key: heavyResultKey(
+      tree: tree,
+      argv: argv,
+      cwdInCheckout: rel,
+      environment: Platform.environment,
+    ),
     tree: tree,
-    argv: argv,
-    cwdInCheckout: rel,
-    environment: Platform.environment,
   );
 }
 

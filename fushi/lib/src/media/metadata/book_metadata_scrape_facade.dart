@@ -239,13 +239,16 @@ class BookMetadataScrapeFacade {
     );
     if (srtUid != null) {
       final SrtBookRow? row = await db.getSrtBookByUid(srtUid);
-      return row != null && isLyricsSyncPath(row.srtPath);
+      return row != null &&
+          isLyricsSyncPath(rootRegistry.localPathOrEmpty(row.srtPath));
     }
     final String? bookKey = ReaderFushiSource.parseBookKey(
       item.mediaIdentifier,
     );
     if (bookKey == null) return false;
-    final AudiobookRow? audiobook = await db.getAudiobookByBookKey(bookKey);
+    final Audiobook? audiobook = await AudiobookRepository(
+      db,
+    ).registrationForBook(bookKey);
     if (audiobook == null) return false;
     return audiobook.alignmentFormat.trim().toLowerCase() == 'lrc' ||
         isLyricsSyncPath(audiobook.alignmentPath);

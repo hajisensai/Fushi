@@ -86,12 +86,11 @@ final class SecondScreenDisplay
     private final Map<IBinder, IBinder.DeathRecipient> deathLinks = new HashMap<>();
     private boolean listening = false;
 
-    private SecondScreenDisplay(Activity activity, FlutterEngine engine) {
+    private SecondScreenDisplay(Activity activity, MethodChannel channel) {
         this.activity = activity;
         this.displayManager =
                 (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
-        this.channel = new MethodChannel(
-                engine.getDartExecutor().getBinaryMessenger(), ChannelNames.SECOND_SCREEN);
+        this.channel = channel;
         // configureFlutterEngine runs in onCreate, before onStart; a cached
         // engine re-attached later gets a fresh instance the same way.
         this.lifecycle = new SecondScreenLifecycle<>(
@@ -112,13 +111,15 @@ final class SecondScreenDisplay
                     }
                 },
                 false);
-        this.channel.setMethodCallHandler(this::onMethodCall);
         activity.getApplication().registerActivityLifecycleCallbacks(this);
     }
 
-    static void registerWith(@NonNull FlutterEngine engine, @NonNull Activity activity) {
+    /** 主引擎上 second_screen 通道（由生成代码 FushiEngineChannels 按清单名创建）的 handler。 */
+    @NonNull
+    static MethodChannel.MethodCallHandler handler(
+            @NonNull MethodChannel channel, @NonNull Activity activity) {
         detach();
-        final SecondScreenDisplay created = new SecondScreenDisplay(activity, engine);
+        final SecondScreenDisplay created = new SecondScreenDisplay(activity, channel);
         instance = created;
         // The engine can outlive the Activity: Dart clients that already
         // placed a panel are told their placement is void (detach above
@@ -126,6 +127,7 @@ final class SecondScreenDisplay
         // reports no attached edge) and get the current displays to place it
         // again on this instance.
         created.channel.invokeMethod("hostReset", created.describeDisplays());
+        return created::onMethodCall;
     }
 
     /**

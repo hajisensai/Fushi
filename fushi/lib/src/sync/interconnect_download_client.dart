@@ -2,6 +2,9 @@
 /// 由 host 下到它自己的库里；之后经既有远程库路径流播。
 library;
 
+import 'package:fushi_engine/sync/downloads/download_ops.dart'
+    show DownloadDeleteOutcome, downloadDeleteOutcomeFromWire;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -27,7 +30,7 @@ class HostDownloadTarget {
 
   /// 请求按它选路 / 取凭据 / 钉扎，而不是按 [baseUrl] 那一条地址。
   InterconnectHostRef get hostRef =>
-      host ?? InterconnectHostRef.legacyUrl(interconnectPersistedUrl(baseUrl));
+      host ?? InterconnectHostRef.anchor(baseUrl);
 
   /// host 的 `DELETE /api/downloads/<id>` 认不认 `deleteFiles` 参数（能力位
   /// `downloads.deleteFilesParam`，BUG-3437）。false = 老 host：删不删文件由它的
@@ -192,7 +195,7 @@ class InterconnectDownloadClient {
   /// 由通道在组内选路。
   Future<HostDownloadTarget?> probeUrl(String baseUrl) async {
     final InterconnectHostRef? host = interconnectHostRefForUrl(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
       baseUrl,
     );
     if (host == null) return null;
@@ -215,7 +218,7 @@ class InterconnectDownloadClient {
   Future<List<InterconnectCapabilityOutcome<HostDownloadTarget>>>
   probeAllOutcomes() async {
     final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
     );
     return Future.wait(
       <Future<InterconnectCapabilityOutcome<HostDownloadTarget>>>[
@@ -228,11 +231,13 @@ class InterconnectDownloadClient {
   Future<InterconnectCapabilityOutcome<HostDownloadTarget>> probeHost(
     InterconnectHostRef host,
   ) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<FushiClientUrl> rows = book.rows;
     String? pin;
     String? rawName;
     for (final FushiClientUrl u in rows) {
-      if (!host.matches(u)) continue;
+      if (!host.matches(u, book)) continue;
       final String? fp = u.fingerprintSha256;
       if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
       final String? name = u.deviceName;
@@ -242,7 +247,7 @@ class InterconnectDownloadClient {
     final String? groupName = rawName;
     return probeInterconnectCapability<HostDownloadTarget>(
       _channel(host),
-      label: interconnectHostLabel(rows, host),
+      label: interconnectHostLabel(book, host),
       timeout: _probeTimeout,
       parse: (Map<String, dynamic> caps, FushiClientUrl via) {
         final Object? downloads = caps['downloads'];
@@ -260,7 +265,7 @@ class InterconnectDownloadClient {
           deleteFilesParam: downloads['deleteFilesParam'] == true,
           peerUrls: <String>{
             for (final FushiClientUrl u in interconnectPeerAddressesOf(
-              rows,
+              book,
               host.anchorUrl,
             ))
               u.url,
@@ -307,6 +312,24 @@ class InterconnectDownloadClient {
         .toList(growable: false);
   }
 
+  /// 任务的字幕清单（`GET /api/downloads/<id>/subtitles`，与 host 任务详情同一份）。
+  Future<List<Map<String, Object?>>> subtitles(
+    HostDownloadTarget target,
+    String jobId,
+  ) async {
+    final Map<String, dynamic> body = await _call(
+      target,
+      'GET',
+      '/api/downloads/${Uri.encodeComponent(jobId)}/subtitles',
+    );
+    final List<dynamic> rows =
+        body['subtitles'] as List<dynamic>? ?? const <dynamic>[];
+    return <Map<String, Object?>>[
+      for (final Object? row in rows)
+        if (row is Map) Map<String, Object?>.from(row),
+    ];
+  }
+
   Future<void> cancel(HostDownloadTarget target, String jobId) => _call(
     target,
     'POST',
@@ -322,15 +345,18 @@ class InterconnectDownloadClient {
   /// [deleteFiles] 只在 host 宣告 [HostDownloadTarget.deleteFilesParam] 时才发出；
   /// 对老 host 传它会被静默忽略，所以调用方给了却 host 不认时直接报错，而不是
   /// 让用户以为自己的选择生效了。null = 不表态（host 按历史缺省）。
-  Future<void> delete(
+  ///
+  /// 回包按三个面同一份删除形状读回（[downloadDeleteOutcomeFromWire]）：任务已删但
+  /// 有文件被占用没删掉时 host 回 200 + `undeletedFiles`（BUG-5864），调用方据此提示。
+  Future<DownloadDeleteOutcome> delete(
     HostDownloadTarget target,
     String jobId, {
     bool? deleteFiles,
-  }) {
+  }) async {
     if (deleteFiles != null && !target.deleteFilesParam) {
       throw const HostDownloadException('delete_files_unsupported');
     }
-    return _call(
+    final Map<String, dynamic> reply = await _call(
       target,
       'DELETE',
       '/api/downloads/${Uri.encodeComponent(jobId)}',
@@ -338,6 +364,7 @@ class InterconnectDownloadClient {
           ? const <String, String>{}
           : <String, String>{'deleteFiles': '$deleteFiles'},
     );
+    return downloadDeleteOutcomeFromWire(reply);
   }
 
   Future<Map<String, dynamic>> _call(

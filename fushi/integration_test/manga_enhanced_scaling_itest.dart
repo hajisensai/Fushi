@@ -35,7 +35,8 @@ import 'package:fushi/src/onnx/onnx_inference_ort.dart'
     show OrtRuntimeSelection, selectOrtRuntime;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -168,7 +169,7 @@ void main() {
           bookKey: key,
           title: 'Enhanced scaling fixture',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: pages.length,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -186,16 +187,21 @@ void main() {
             'enhancedScaling': _enhanced,
             'aiUpscale': _aiUpscale,
           });
-      await ReaderPositionRepository(
-        appModel.database,
-      ).save(bookUid: book.uid, sectionIndex: _probePage, normCharOffset: 0);
+      await ReaderProgressStore(appModel.database).commit(
+        LocalProgressWrite(
+          bookUid: book.uid,
+          sectionIndex: _probePage,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.unmeasured,
+        ),
+      );
 
-      final String spreadBefore = appModel.mangaSpreadPreference;
-      final bool floatingBefore = appModel.mangaChromeFloating;
+      final String spreadBefore = appModel.prefsRepo.mangaSpreadPreference;
+      final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
       final NavigatorState navigator = appModel.navigatorKey.currentState!;
       try {
-        await appModel.setMangaSpreadPreference('single');
-        await appModel.setMangaChromeFloating(true);
+        await appModel.prefsRepo.setMangaSpreadPreference('single');
+        await appModel.prefsRepo.setMangaChromeFloating(true);
         final BuildContext context = navigator.context;
         if (!context.mounted) fail('navigator unmounted');
         unawaited(
@@ -383,8 +389,8 @@ void main() {
       } finally {
         navigator.popUntil((Route<dynamic> route) => route.isFirst);
         await tester.pump(const Duration(seconds: 1));
-        await appModel.setMangaSpreadPreference(spreadBefore);
-        await appModel.setMangaChromeFloating(floatingBefore);
+        await appModel.prefsRepo.setMangaSpreadPreference(spreadBefore);
+        await appModel.prefsRepo.setMangaChromeFloating(floatingBefore);
         if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
       }
     },

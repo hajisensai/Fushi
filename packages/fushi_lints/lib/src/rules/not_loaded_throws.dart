@@ -1,11 +1,16 @@
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/analysis/session.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/nullability_suffix.dart';
 import 'package:analyzer/dart/element/scope.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/dart/element/type_system.dart';
+
+import '../code_visitor.dart';
+import '../generated_source.dart';
+import '../syntactic_receiver.dart';
 
 /// 装载状态标记 `LoadState`、`ThrowsUntilLoaded` 与失败类型 `PrefsNotLoadedError` 的
 /// 声明库。
@@ -43,6 +48,27 @@ bool hasLoadState(Element? element) => markerOn(element, 'LoadState') != null;
 bool hasThrowsMarker(Element? element) =>
     markerOn(element, 'ThrowsUntilLoaded') != null;
 
+/// [element] 带不带 `@failureOutlet`（fushi_core 的 `FailureOutlet`）。
+bool hasFailureOutletMarker(Element? element) =>
+    markerOn(element, 'FailureOutlet') != null;
+
+/// catch 子句体 [handler] 是不是只把失败交给失败出口：整块只有一句表达式语句（可带
+/// `await`），是对带 `@failureOutlet` 成员的调用。只认已解析的 AST（出口的计数在声明处，
+/// 见 fushi_core 的 `FailureOutlet`）。
+bool handlerHandsToOutlet(Block handler) {
+  if (handler.statements.length != 1) return false;
+  final Statement statement = handler.statements.single;
+  if (statement is! ExpressionStatement) return false;
+  Expression e = statement.expression.unParenthesized;
+  if (e is AwaitExpression) e = e.expression.unParenthesized;
+  final Element? target = switch (e) {
+    MethodInvocation(:final SimpleIdentifier methodName) => methodName.element,
+    FunctionExpressionInvocation(:final Element? element) => element,
+    _ => null,
+  };
+  return hasFailureOutletMarker(target);
+}
+
 /// [type] 是不是 fushi_core 的 `PrefsNotLoadedError`（或它的子类型）。
 bool isPrefsNotLoaded(DartType? type) {
   if (type is! InterfaceType) return false;
@@ -74,10 +100,1244 @@ bool isContainerOf(Element? element) {
       isRiverpodLibrary(e.library.uri);
 }
 
-/// 两种「没就绪就抛」的失败：偏好没装载（`PrefsNotLoadedError`）与取不到 riverpod 宿主
-/// （`ProviderScope.containerOf` 的 `StateError`）。各自一套派生：`catch` 接不接得住只看
-/// 失败类型，与派生结果无关，所以派生图的边是确定的。
-enum NotLoadedFailure { prefs, container }
+/// 按调用图派生的失败种类。各自一套派生：`catch` 接不接得住只看失败类型，与派生结果无关，
+/// 所以派生图的边是确定的。
+///
+/// * [prefs] / [container]：两种「没就绪就抛」——偏好没装载（`PrefsNotLoadedError`）与取不到
+///   riverpod 宿主（`ProviderScope.containerOf` 的 `StateError`）。
+/// * [runtime]：运行期失败以 `Error` 抛出（BUG-5657）——显式 `throw` 一个不是编程错误的
+///   `Error`（[isRuntimeError]），或不可信数据上的强转（[isUntypedOperand]：`dynamic` /
+///   `Object` 上的 `as`、`dynamic` 上的 `!`）。只在本仓库的库里派生（[isRepoLibrary]）。
+///
+/// * [runtimeBeyondShape]：[runtime] 里**不全是**解析层（`parseUntrusted` / `parseContract`）
+///   接得住的那几种（[shapeErrorTypes]）的部分——显式抛出的 `Error`、`.first` 的 `StateError`
+///   这类。只在判「交给只接一部分 Error 的被调方的闭包里，一次派生调用是不是已被接住」时用
+///   （[_coveredDerivedCall]），不单独报告。
+enum DerivedFailure {
+  prefs,
+  container,
+  runtime,
+  runtimeBeyondShape;
+
+  /// 「没就绪就抛」的两种（ready-check 认的）。
+  static const List<DerivedFailure> notLoaded = <DerivedFailure>[
+    prefs,
+    container,
+  ];
+}
+
+/// [uri] 是不是本仓库自己的包（`package:fushi` / `package:fushi_*`）：运行期失败只往这里派生
+/// （SDK、Flutter 与第三方包的 `Error` 是它们的契约，不在这里改）。
+bool isRepoLibrary(Uri uri) =>
+    uri.isScheme('package') &&
+    uri.pathSegments.isNotEmpty &&
+    (uri.pathSegments.first == 'fushi' ||
+        uri.pathSegments.first.startsWith('fushi_'));
+
+/// [library] 是不是本仓库**签出里**的手写库：包名是本仓库的（[isRepoLibrary]），源码也不在 pub
+/// 缓存里。上游仓库发布、按名字也叫 `fushi_*` 的包（`fushi_asr_core` 等，经 pub / git 依赖进来，
+/// 源码在 pub 缓存；或经 patched pub 链进 `.dart_tool/fushi_patched/`，实体在
+/// `%LOCALAPPDATA%/fushi/patched-pub/`）是它们自己的契约，与第三方包一样不派生——要改去上游改。
+bool isRepoSource(LibraryElement library) {
+  if (!isRepoLibrary(library.uri)) return false;
+  final String path = library.firstFragment.source.fullName
+      .replaceAll('\\', '/')
+      .toLowerCase();
+  return !path.contains('/pub/cache/') &&
+      !path.contains('/.pub-cache/') &&
+      !path.contains('/.dart_tool/fushi_patched/') &&
+      !path.contains('/fushi/patched-pub/');
+}
+
+/// 原生库加载失败的公共基类型 `NativeLibraryUnavailableError` 的声明库。
+final Uri nativeLibraryUnavailableLibrary = Uri.parse(
+  'package:fushi_failures/src/native_library_unavailable.dart',
+);
+
+/// [t] 是不是 fushi_failures 的 `NativeLibraryUnavailableError`（按声明库 + 类名认，不按类名
+/// 后缀：运行期状态起名带 `Unavailable` 很自然，按名字认会让它们绕过守卫）。
+bool _isNativeLibraryUnavailable(InterfaceType t) =>
+    t.element.name == 'NativeLibraryUnavailableError' &&
+    t.element.library.uri == nativeLibraryUnavailableLibrary;
+
+/// fushi_failures 的编程错误声明类型（`InvariantError` / `ContractError`）的声明库。
+final Uri programmingErrorsLibrary = Uri.parse(
+  'package:fushi_failures/src/programming_errors.dart',
+);
+
+/// [t] 是不是 fushi_failures 声明的编程错误类型（按声明库 + 类名认）。
+bool _isDeclaredProgrammingError(InterfaceType t) =>
+    (t.element.name == 'InvariantError' || t.element.name == 'ContractError') &&
+    t.element.library.uri == programmingErrorsLibrary;
+
+/// [type] 是不是「运行期失败却以 `Error` 抛出」：`Error` 的子类型，且不是编程错误白名单里的
+/// 类型——装载状态（`PrefsNotLoadedError`）、fushi_failures 声明的编程错误（`InvariantError` /
+/// `ContractError`）、`UnimplementedError`、`AssertionError`、原生库加载失败
+/// （`NativeLibraryUnavailableError` 的子类型：原生库是硬依赖，加载失败落初始化失败屏，见
+/// 原生库无回退守卫）。白名单一律按类型（声明库 + 类名）认。其余 `StateError` /
+/// `ArgumentError` / `RangeError` / `UnsupportedError` 一律算：表达运行期状态（库不可用、对端
+/// 没回、数据不符合预期）的改抛领域 `Exception`，确属编程错误的改抛声明类型。
+bool isRuntimeError(DartType? type) {
+  if (type is! InterfaceType) return false;
+  final List<InterfaceType> chain = <InterfaceType>[
+    type,
+    ...type.allSupertypes,
+  ];
+  bool core(InterfaceType t, String name) =>
+      t.element.name == name && t.element.library.isDartCore;
+  if (!chain.any((InterfaceType t) => core(t, 'Error'))) return false;
+  if (isPrefsNotLoaded(type)) return false;
+  return !chain.any(
+    (InterfaceType t) =>
+        core(t, 'UnimplementedError') ||
+        core(t, 'AssertionError') ||
+        _isNativeLibraryUnavailable(t) ||
+        _isDeclaredProgrammingError(t),
+  );
+}
+
+/// [type] 是不是「没有静态类型担保」的值：`dynamic`，或 `Object` / `Object?`。在它上面
+/// `as` 成具体类型（`dynamic` 上还有 `!`），形状不符就是运行期 `TypeError`——不可信数据
+/// （`jsonDecode` 结果、`fromJson` 入参、平台通道回包）的典型形状。
+bool isUntypedOperand(DartType? type) =>
+    type is DynamicType || (type is InterfaceType && type.isDartCoreObject);
+
+/// `as` 的目标 [type] 是不是真的收窄（转成 `dynamic` / `Object?` 不会失败）。
+bool _narrows(DartType? type) =>
+    type != null &&
+    type is! DynamicType &&
+    !(type is InterfaceType &&
+        type.isDartCoreObject &&
+        type.nullabilitySuffix != NullabilitySuffix.none);
+
+/// 结果「在不在」由外部数据决定的 SDK 查找 / 解析：`!` 在它们的结果上，输入不合预期就是运行期
+/// `TypeError`（`int.tryParse(s)!`、`re.firstMatch(s)!`）。
+const Set<String> _dataLookups = <String>{
+  'tryParse',
+  'firstMatch',
+  'stringMatch',
+  'matchAsPrefix',
+};
+
+/// 内容由进程外决定的 SDK 映射（`uri.queryParameters`、`Platform.environment`）：键在不在是
+/// 外部数据决定的。
+const Set<String> _externalMaps = <String>{'queryParameters', 'environment'};
+
+/// [type] 是不是 JSON 形状的映射：值类型没有静态担保（`dynamic` / `Object` / `Object?`）——
+/// 解码结果、平台通道回包的典型类型。
+bool _jsonShapedMap(DartType? type) =>
+    type is InterfaceType &&
+    type.element.name == 'Map' &&
+    type.element.library.isDartCore &&
+    type.typeArguments.length == 2 &&
+    isUntypedOperand(type.typeArguments[1]);
+
+/// [type] 是不是 JSON 形状的列表：元素类型没有静态担保（`List<dynamic>` / `List<Object?>`）——
+/// 与 [_jsonShapedMap] 对称，元素个数由外部数据决定。
+bool _jsonShapedList(DartType? type) =>
+    type is InterfaceType &&
+    type.element.name == 'List' &&
+    type.element.library.isDartCore &&
+    type.typeArguments.length == 1 &&
+    isUntypedOperand(type.typeArguments.single);
+
+/// `split` 结果经这些 `Iterable` / `List` 变换后，元素个数仍由输入决定（定位访问照样可能越界）。
+const Set<String> _shapePreservingCalls = <String>{
+  'toList',
+  'where',
+  'map',
+  'skip',
+  'take',
+  'skipWhile',
+  'takeWhile',
+  'whereType',
+  'cast',
+};
+
+/// [node] 是不是**不可信形状上的 SDK 操作**：失败与否取决于外部数据的内容，不合预期时以
+/// `Error` 失败（BUG-5657 的隐式半边）。判据是数据的来处，不是操作本身：
+/// * `!` 在 `dynamic` 上；在 JSON 形状映射（[_jsonShapedMap]）或进程外映射（[_externalMaps]）
+///   的查表结果上；在外部输入的查找 / 解析结果上（[_dataLookups]）；
+/// * JSON 形状列表（[_jsonShapedList]，与映射对称）上的定位访问：`[i]`、`.first` / `.last` /
+///   `.single`、`elementAt(i)`——元素个数由外部数据决定；
+/// * `String.split` 结果上可能越界的定位访问：下标不是字面量 `0` 的 `[i]` / `elementAt(i)`，
+///   以及 `.single`（段数由输入决定；`.first` / `.last` / `[0]` 恒有，`split` 至少给一段）。
+///   经本函数里**只赋值一次**的局部变量（`final` 或 `var`，[localInit]）转手的、经
+///   `toList` / `where` / `map` 一类变换（[_shapePreservingCalls]）的都认。
+///
+/// **带校验的定位访问不算**（[_dominated] + 段数原子）：同一函数里先判过段数、段数够这次下标的
+/// ——`if (parts.length < 20) throw/return …;` 之后的 `parts[19]`、`if (parts.length >= 2)`
+/// 分支里的 `parts[1]`、`parts.length > 1 ? parts[1] : null`、`parts.length >= 2 && parts[1] …`；
+/// `parts[parts.length - k]` 要求段数 ≥ k。判据只认对**同一个局部变量**的 `length` 与整数
+/// 字面量的比较（`isEmpty` / `isNotEmpty` 当 0 / 1），以及条件的 `!` / `&&` / `||` 组合；查不出
+/// 段数下界的（变量下标、算出来的界）照算。这样本来就先校验再取的解析函数不用为了迎合规则改写。
+///
+/// 不认的（有意）：有类型的集合上的一般访问——`l[i]`、`l.first`、`m[k]!`（值有类型的映射）、
+/// 没给 `orElse` 的 `firstWhere`。这些集合是本进程按自己的不变式建的（或已经过类型化解析层），
+/// 访问失败说明不变式被破坏，是编程错误，收窄的边界就该放它过去（2026-11-30 收窄的本意）；
+/// 外部数据要先经类型化解析层收成有类型的值，解析层里的失败抛 `FormatException`。
+///
+/// [typeOf] 给表达式的静态类型（查不到 = null），[locals] 回答局部变量的指代、写与取值（见
+/// [LocalFacts]），[sdkMember] 判一次调用是不是落到 SDK 的成员上（仓库自己的同名方法按体派生，
+/// 不在这里认）。
+bool isUntrustedShapeOp(
+  AstNode node, {
+  required DartType? Function(Expression e) typeOf,
+  required LocalFacts locals,
+  required bool Function(MethodInvocation call) sdkMember,
+}) {
+  /// [receiver] 的值（任一可能的取值）是不是 `split` 链：局部变量按它的**全部**取值（初始化式
+  /// 与之后每一次赋值）追，任意一次是 `split` 链就算——重新赋值不让来源消失。
+  bool split(Expression? receiver, [int hops = 0]) {
+    final Expression? x = receiver?.unParenthesized;
+    if (x == null || hops >= 8) return false;
+    if (x is SimpleIdentifier) {
+      return locals.values(x).any((Expression v) => split(v, hops + 1));
+    }
+    if (x is MethodInvocation &&
+        _shapePreservingCalls.contains(x.methodName.name) &&
+        x.realTarget != null &&
+        sdkMember(x)) {
+      return split(x.realTarget, hops + 1);
+    }
+    return x is MethodInvocation &&
+        x.methodName.name == 'split' &&
+        x.realTarget != null &&
+        sdkMember(x);
+  }
+
+  bool jsonList(Expression? receiver) =>
+      receiver != null && _jsonShapedList(typeOf(receiver));
+
+  bool mayOverrun(Expression index) {
+    final Expression i = index.unParenthesized;
+    return !(i is IntegerLiteral && i.value == 0);
+  }
+
+  /// split 结果上的定位访问 [access]（下标 [index]，`.single` 时为 null）有没有被段数校验护住：
+  /// 判段数的必须是**同一个**局部变量（按指代认，不按名字：内层块里同名的新变量不算），且
+  /// 它在函数里没有被再写过（判过之后换了值，校验就作废）。
+  bool guarded(AstNode access, Expression? receiver, Expression? index) {
+    final Expression? r = receiver?.unParenthesized;
+    if (r is! SimpleIdentifier || locals.written(r)) return false;
+    final int? need = index == null
+        ? 1
+        : _requiredLength(index.unParenthesized, r, locals);
+    return need != null && _dominated(access, _lengthAtLeast(r, need, locals));
+  }
+
+  bool externalMap(Expression? target) {
+    final Expression? t = target?.unParenthesized;
+    final String? name = switch (t) {
+      PropertyAccess(:final SimpleIdentifier propertyName) => propertyName.name,
+      PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+      _ => null,
+    };
+    return name != null && _externalMaps.contains(name);
+  }
+
+  const Set<String> positional = <String>{'first', 'last', 'single'};
+
+  switch (node) {
+    case PostfixExpression(:final Expression operand)
+        when node.operator.lexeme == '!':
+      final Expression x = operand.unParenthesized;
+      if (x is IndexExpression) {
+        final Expression? target = x.realTarget;
+        return externalMap(target) ||
+            (target != null && _jsonShapedMap(typeOf(target)));
+      }
+      if (x is MethodInvocation &&
+          _dataLookups.contains(x.methodName.name) &&
+          sdkMember(x)) {
+        return true;
+      }
+      return typeOf(x) is DynamicType;
+    case IndexExpression(:final Expression index):
+      final Expression? target = node.realTarget;
+      if (jsonList(target)) return !guarded(node, target, index);
+      return mayOverrun(index) &&
+          split(target) &&
+          !guarded(node, target, index);
+    case PropertyAccess(:final SimpleIdentifier propertyName)
+        when positional.contains(propertyName.name):
+      if (jsonList(node.realTarget)) {
+        return !guarded(node, node.realTarget, null);
+      }
+      return propertyName.name == 'single' &&
+          split(node.realTarget) &&
+          !guarded(node, node.realTarget, null);
+    case PrefixedIdentifier(:final SimpleIdentifier identifier)
+        when positional.contains(identifier.name):
+      if (jsonList(node.prefix)) return !guarded(node, node.prefix, null);
+      return identifier.name == 'single' &&
+          split(node.prefix) &&
+          !guarded(node, node.prefix, null);
+    case MethodInvocation(:final SimpleIdentifier methodName)
+        when methodName.name == 'elementAt':
+      final NodeList<Argument> args = node.argumentList.arguments;
+      if (args.length != 1) return false;
+      if (jsonList(node.realTarget)) {
+        return !guarded(node, node.realTarget, args.single.argumentExpression);
+      }
+      return mayOverrun(args.single.argumentExpression) &&
+          split(node.realTarget) &&
+          !guarded(node, node.realTarget, args.single.argumentExpression);
+    default:
+      return false;
+  }
+}
+
+/// 下标 [index] 在局部变量 [name] 上要求的最小段数：字面量 `k` → `k + 1`；
+/// `name.length - m`（`m` 是正整数字面量）→ `m`；其余查不出 → null。
+int? _requiredLength(
+  Expression index,
+  SimpleIdentifier name,
+  LocalFacts locals,
+) {
+  if (index is IntegerLiteral) {
+    final int? v = index.value;
+    return v == null ? null : v + 1;
+  }
+  if (index is BinaryExpression &&
+      index.operator.type == TokenType.MINUS &&
+      _isLengthOf(index.leftOperand.unParenthesized, name, locals)) {
+    final Expression m = index.rightOperand.unParenthesized;
+    if (m is IntegerLiteral && (m.value ?? 0) > 0) return m.value;
+  }
+  return null;
+}
+
+/// [e] 是不是 `name.length`（按指代认同一个变量）。
+bool _isLengthOf(Expression e, SimpleIdentifier name, LocalFacts locals) =>
+    switch (e) {
+      PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier) =>
+        identifier.name == 'length' && locals.same(prefix, name),
+      PropertyAccess(:final Expression realTarget, :final propertyName) =>
+        realTarget is SimpleIdentifier &&
+            propertyName.name == 'length' &&
+            locals.same(realTarget, name),
+      _ => false,
+    };
+
+/// 条件里的一个原子（不是 `!` / `&&` / `||` / 括号）取值为 `holds` 时，能不能推出要的事实。
+typedef _Leaf = bool Function(Expression leaf, bool holds);
+
+/// 从 [access] 往外走到函数体，看有没有一处条件支配这次访问、且按 [leaf] 推得出要的事实：
+/// `if`（语句与集合字面量里的）的真 / 假分支、条件表达式的两支、`&&` / `||` 的右操作数，以及同一块里前面的
+/// `if (不成立) return / throw / continue / break;`。
+bool _dominated(AstNode access, _Leaf leaf) {
+  AstNode child = access;
+  for (AstNode? p = access.parent; p != null; p = p.parent) {
+    if (p is FunctionBody && !isInlineClosureBody(p)) return false;
+    switch (p) {
+      case IfStatement(:final Expression expression):
+        if (identical(child, p.thenStatement) &&
+            _implies(expression, leaf, holds: true)) {
+          return true;
+        }
+        if (identical(child, p.elseStatement) &&
+            _implies(expression, leaf, holds: false)) {
+          return true;
+        }
+      // 集合字面量里的 `if`（`[for (m in xs) if (m['k'] is String) m['k'] as String]`）同理。
+      case IfElement(:final Expression expression):
+        if (identical(child, p.thenElement) &&
+            _implies(expression, leaf, holds: true)) {
+          return true;
+        }
+        if (identical(child, p.elseElement) &&
+            _implies(expression, leaf, holds: false)) {
+          return true;
+        }
+      case ConditionalExpression(:final Expression condition):
+        if (identical(child, p.thenExpression) &&
+            _implies(condition, leaf, holds: true)) {
+          return true;
+        }
+        if (identical(child, p.elseExpression) &&
+            _implies(condition, leaf, holds: false)) {
+          return true;
+        }
+      case BinaryExpression(:final Expression leftOperand)
+          when identical(child, p.rightOperand):
+        final TokenType op = p.operator.type;
+        if (op == TokenType.AMPERSAND_AMPERSAND &&
+            _implies(leftOperand, leaf, holds: true)) {
+          return true;
+        }
+        if (op == TokenType.BAR_BAR &&
+            _implies(leftOperand, leaf, holds: false)) {
+          return true;
+        }
+      case Block(:final NodeList<Statement> statements):
+        for (final Statement s in statements) {
+          if (identical(s, child)) break;
+          // `if (不成立) return / throw / continue / break;`：走到后面就说明成立。
+          if (s is IfStatement &&
+              s.elseStatement == null &&
+              _exits(s.thenStatement) &&
+              _implies(s.expression, leaf, holds: false)) {
+            return true;
+          }
+        }
+      default:
+        break;
+    }
+    child = p;
+  }
+  return false;
+}
+
+/// [s] 是不是一定不会正常走完（`return` / `throw` / `continue` / `break`，或含这样一条顶层
+/// 语句的块）。
+bool _exits(Statement s) => switch (s) {
+  ReturnStatement() || ContinueStatement() || BreakStatement() => true,
+  ExpressionStatement(:final Expression expression) =>
+    expression is ThrowExpression || expression is RethrowExpression,
+  Block(:final NodeList<Statement> statements) => statements.any(_exits),
+  _ => false,
+};
+
+/// 条件 [cond] 取值为 [holds] 时，按 [leaf] 能不能推出要的事实（穿过 `!` / `&&` / `||` /
+/// 括号）。
+bool _implies(Expression cond, _Leaf leaf, {required bool holds}) {
+  final Expression c = cond.unParenthesized;
+  if (c is PrefixExpression && c.operator.type == TokenType.BANG) {
+    return _implies(c.operand, leaf, holds: !holds);
+  }
+  if (c is BinaryExpression) {
+    final TokenType op = c.operator.type;
+    if (op == TokenType.AMPERSAND_AMPERSAND) {
+      // A && B 为真 ⇒ A、B 都真；为假推不出哪一边。
+      return holds &&
+          (_implies(c.leftOperand, leaf, holds: true) ||
+              _implies(c.rightOperand, leaf, holds: true));
+    }
+    if (op == TokenType.BAR_BAR) {
+      // A || B 为假 ⇒ A、B 都假；为真推不出哪一边。
+      return !holds &&
+          (_implies(c.leftOperand, leaf, holds: false) ||
+              _implies(c.rightOperand, leaf, holds: false));
+    }
+  }
+  return leaf(c, holds);
+}
+
+/// 段数原子：`name.length OP N` / `N OP name.length`、`name.isEmpty` / `name.isNotEmpty` 取值
+/// 为 [holds] 时推得出 `name.length >= need`。
+_Leaf _lengthAtLeast(SimpleIdentifier name, int need, LocalFacts locals) =>
+    (Expression c, bool holds) {
+      if (c is BinaryExpression) {
+        final int? atLeast = _lengthLowerBound(c, name, locals, holds: holds);
+        return atLeast != null && atLeast >= need;
+      }
+      final String? flag = switch (c) {
+        PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier)
+            when locals.same(prefix, name) =>
+          identifier.name,
+        PropertyAccess(:final Expression realTarget, :final propertyName)
+            when realTarget is SimpleIdentifier &&
+                locals.same(realTarget, name) =>
+          propertyName.name,
+        _ => null,
+      };
+      // isNotEmpty 为真 / isEmpty 为假 ⇒ 至少 1 段。
+      return need <= 1 &&
+          ((flag == 'isNotEmpty' && holds) || (flag == 'isEmpty' && !holds));
+    };
+
+/// 判型原子：`E is T`（取真）/ `E is! T`（取假）推得出 [subject] 是 [type]——`E` 与 [subject]
+/// 是同一段只读取值（局部变量 / 形参上的字面量键下标、属性链：形状按源码比，根上的名字按
+/// 指代认同一个变量，且这个变量在函数里没被再写过），`T` 与 [type] 同名（忽略 `?`：
+/// `is String` 之后 `as String?` 也安全）。
+_Leaf _isA(Expression subject, TypeAnnotation type, LocalFacts locals) {
+  final String want = _bareType(type);
+  final String? what = _stableSource(subject);
+  final SimpleIdentifier? root = _rootName(subject);
+  if (what == null || (root != null && locals.written(root))) {
+    return (Expression c, bool holds) => false;
+  }
+  return (Expression c, bool holds) {
+    if (c is! IsExpression ||
+        holds != (c.notOperator == null) ||
+        _stableSource(c.expression) != what ||
+        _bareType(c.type) != want) {
+      return false;
+    }
+    final SimpleIdentifier? other = _rootName(c.expression);
+    return root == null || (other != null && locals.same(root, other));
+  };
+}
+
+/// 一段只读取值（[_stableSource]）根上的名字（`m['k'].x` 的 `m`；`this.x` 没有）。
+SimpleIdentifier? _rootName(Expression e) => switch (e.unParenthesized) {
+  final SimpleIdentifier x => x,
+  PrefixedIdentifier(:final SimpleIdentifier prefix) => prefix,
+  PropertyAccess(:final Expression realTarget) => _rootName(realTarget),
+  IndexExpression(:final Expression realTarget) => _rootName(realTarget),
+  PostfixExpression(:final Expression operand) => _rootName(operand),
+  _ => null,
+};
+
+String _bareType(TypeAnnotation t) {
+  final String s = t.toSource();
+  return s.endsWith('?') ? s.substring(0, s.length - 1) : s;
+}
+
+/// [e] 是不是一段只读取值（局部变量 / 形参、字面量键 / 下标的查表、属性链），是就给它的
+/// 源码（比对用）；有调用、赋值这类副作用或每次可能不同的，给 null。
+String? _stableSource(Expression e) {
+  bool stable(Expression x) => switch (x.unParenthesized) {
+    SimpleIdentifier() || ThisExpression() => true,
+    PrefixedIdentifier() => true,
+    PropertyAccess(:final Expression realTarget) => stable(realTarget),
+    IndexExpression(:final Expression realTarget, :final Expression index) =>
+      stable(realTarget) &&
+          (index is SimpleStringLiteral || index is IntegerLiteral),
+    PostfixExpression(:final Expression operand, :final operator)
+        when operator.lexeme == '!' =>
+      stable(operand),
+    _ => false,
+  };
+  return stable(e) ? e.unParenthesized.toSource() : null;
+}
+
+/// 带校验的强转：[node]（`E as T`）被同一函数里的 `E is T` 判型支配（见 [_isA]）——判过型再转的
+/// 解码写法（`m['t'] is String ? m['t'] as String : null`、`if (raw is! Map || raw['n'] is!
+/// String) return null;` 之后的 `raw['n'] as String`）不会失败，不算来源。
+bool _typeChecked(AsExpression node, LocalFacts locals) =>
+    _dominated(node, _isA(node.expression, node.type, locals));
+
+/// 比较 [c]（`name.length OP N` 或 `N OP name.length`）取值为 [holds] 时 `name.length` 的下界。
+int? _lengthLowerBound(
+  BinaryExpression c,
+  SimpleIdentifier name,
+  LocalFacts locals, {
+  required bool holds,
+}) {
+  TokenType op = c.operator.type;
+  final Expression l = c.leftOperand.unParenthesized;
+  final Expression r = c.rightOperand.unParenthesized;
+  final int? n;
+  if (_isLengthOf(l, name, locals) && r is IntegerLiteral) {
+    n = r.value;
+  } else if (_isLengthOf(r, name, locals) && l is IntegerLiteral) {
+    n = l.value;
+    // 翻成 `length OP' N`。
+    op = switch (op) {
+      TokenType.LT => TokenType.GT,
+      TokenType.LT_EQ => TokenType.GT_EQ,
+      TokenType.GT => TokenType.LT,
+      TokenType.GT_EQ => TokenType.LT_EQ,
+      _ => op,
+    };
+  } else {
+    return null;
+  }
+  if (n == null) return null;
+  if (!holds) {
+    // 条件为假：取反。
+    op = switch (op) {
+      TokenType.LT => TokenType.GT_EQ,
+      TokenType.LT_EQ => TokenType.GT,
+      TokenType.GT => TokenType.LT_EQ,
+      TokenType.GT_EQ => TokenType.LT,
+      TokenType.EQ_EQ => TokenType.BANG_EQ,
+      TokenType.BANG_EQ => TokenType.EQ_EQ,
+      _ => op,
+    };
+  }
+  return switch (op) {
+    TokenType.GT_EQ || TokenType.EQ_EQ => n,
+    TokenType.GT => n + 1,
+    _ => null,
+  };
+}
+
+/// 局部变量的事实：两处名字是不是同一个变量、变量在函数里有没有被再写过、它可能取到的全部值。
+/// 已解析的 AST 按元素认（[ResolvedLocalFacts]），只有语法树的世界按词法作用域解析到声明
+/// 节点认（[SyntacticLocalFacts]）。判据只认**指代**，不按名字字符串比：内层块里同名的新变量
+/// 不是同一个。
+abstract interface class LocalFacts {
+  /// [a] 与 [b] 指的是不是同一个变量（查不出指代的一律不是）。
+  bool same(SimpleIdentifier a, SimpleIdentifier b);
+
+  /// [x] 指的局部变量 / 形参在它所在的函数体里有没有被赋值（声明的初始化式除外）。字段、
+  /// getter、顶层变量不归这里管，给 false（它们的读是属性读取，判型守卫照旧按源码形状认）。
+  bool written(SimpleIdentifier x);
+
+  /// [x] 指的局部变量可能取到的全部值：初始化式与函数体里每一次 `=` 赋值的右边；不是局部
+  /// 变量给空。
+  Iterable<Expression> values(SimpleIdentifier x);
+}
+
+/// [LocalFacts] 的已解析实现：按 [Element] 认。
+final class ResolvedLocalFacts implements LocalFacts {
+  const ResolvedLocalFacts();
+
+  @override
+  bool same(SimpleIdentifier a, SimpleIdentifier b) {
+    final Element? e = a.element;
+    return e != null && e == b.element;
+  }
+
+  @override
+  bool written(SimpleIdentifier x) {
+    final Element? e = x.element;
+    if (e is! LocalVariableElement && e is! FormalParameterElement) {
+      return false;
+    }
+    bool hit = false;
+    _bodyAround(x)?.accept(
+      _LocalDeclarationFinder(
+        (VariableDeclaration _) {},
+        onWrite: (SimpleIdentifier target, Expression? _) {
+          if (target.element == e) hit = true;
+        },
+      ),
+    );
+    return hit;
+  }
+
+  @override
+  Iterable<Expression> values(SimpleIdentifier x) {
+    final Element? e = x.element;
+    if (e is! LocalVariableElement) return const <Expression>[];
+    final List<Expression> out = <Expression>[];
+    _bodyAround(x)?.accept(
+      _LocalDeclarationFinder(
+        (VariableDeclaration d) {
+          final Expression? init = d.initializer;
+          if (init != null && d.declaredFragment?.element == e) out.add(init);
+        },
+        onWrite: (SimpleIdentifier target, Expression? value) {
+          if (value != null && target.element == e) out.add(value);
+        },
+      ),
+    );
+    return out;
+  }
+}
+
+FunctionBody? _bodyAround(AstNode node) {
+  for (AstNode? p = node; p != null; p = p.parent) {
+    if (p is FunctionBody && !isInlineClosureBody(p)) return p;
+  }
+  return null;
+}
+
+/// 语法树世界的 [LocalFacts]：[declarationOf] 把名字按词法作用域解析到局部声明节点。按声明
+/// 节点认同一个变量；写与取值在声明所在函数体里找、再解析回同一个声明。
+final class SyntacticLocalFacts implements LocalFacts {
+  const SyntacticLocalFacts(this.declarationOf);
+
+  /// 名字 → 它的局部声明节点（不是局部 / 查不到 = null）。
+  final AstNode? Function(SimpleIdentifier name) declarationOf;
+
+  @override
+  bool same(SimpleIdentifier a, SimpleIdentifier b) {
+    final AstNode? d = declarationOf(a);
+    return d != null && identical(d, declarationOf(b));
+  }
+
+  @override
+  bool written(SimpleIdentifier x) {
+    final AstNode? d = declarationOf(x);
+    if (d == null) return false;
+    if (d is VariableDeclaration) {
+      final AstNode? list = d.parent;
+      if (list is VariableDeclarationList && list.isFinal) return false;
+    }
+    bool hit = false;
+    _bodyAround(d)?.accept(
+      _LocalDeclarationFinder(
+        (VariableDeclaration _) {},
+        onWrite: (SimpleIdentifier target, Expression? _) {
+          if (identical(declarationOf(target), d)) hit = true;
+        },
+      ),
+    );
+    return hit;
+  }
+
+  @override
+  Iterable<Expression> values(SimpleIdentifier x) {
+    final AstNode? d = declarationOf(x);
+    if (d is! VariableDeclaration) return const <Expression>[];
+    final List<Expression> out = <Expression>[?d.initializer];
+    _bodyAround(d)?.accept(
+      _LocalDeclarationFinder(
+        (VariableDeclaration _) {},
+        onWrite: (SimpleIdentifier target, Expression? value) {
+          if (value != null && identical(declarationOf(target), d)) {
+            out.add(value);
+          }
+        },
+      ),
+    );
+    return out;
+  }
+}
+
+class _LocalDeclarationFinder extends CodeVisitor {
+  _LocalDeclarationFinder(this.onDeclaration, {this.onWrite});
+
+  final void Function(VariableDeclaration d) onDeclaration;
+
+  /// 对一个简单名字的写（赋值的左边、`++` / `--` 的操作数）；[value] 是普通赋值 `=` 的
+  /// 右边（复合赋值、`??=`、自增自减给 null）。
+  final void Function(SimpleIdentifier target, Expression? value)? onWrite;
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    onDeclaration(node);
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Expression lhs = node.leftHandSide;
+    if (lhs is SimpleIdentifier) {
+      onWrite?.call(
+        lhs,
+        node.operator.type == TokenType.EQ ? node.rightHandSide : null,
+      );
+    }
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    final Expression x = node.operand;
+    if (x is SimpleIdentifier && node.operator.lexeme != '!') {
+      onWrite?.call(x, null);
+    }
+    super.visitPostfixExpression(node);
+  }
+
+  @override
+  void visitPrefixExpression(PrefixExpression node) {
+    final Expression x = node.operand;
+    final String op = node.operator.lexeme;
+    if (x is SimpleIdentifier && (op == '++' || op == '--')) {
+      onWrite?.call(x, null);
+    }
+    super.visitPrefixExpression(node);
+  }
+}
+
+/// 已解析的调用 [call] 是不是落到 SDK（`dart:*`）的成员上。
+bool resolvedSdkMember(MethodInvocation call) =>
+    call.methodName.element?.library?.uri.isScheme('dart') ?? false;
+
+/// SDK 里在调用处**同步**执行回调的成员名（声明库须是 `dart:core` / `dart:collection`，见
+/// [syncCallbackCallee]）：集合的遍历 / 归约 / 查找 / 排序 / 原地改写、`List.generate`、
+/// `Map.fromIterable`、`Map` 的 `putIfAbsent` / `update`、`String` 的按匹配替换。`Iterable.map` / `where` /
+/// `expand` 这类惰性的也算——回调在遍历它的地方执行，紧跟着的 `toList()` / `for` 就在同一处。
+const Set<String> syncCallbackMembers = <String>{
+  'any',
+  'every',
+  'expand',
+  'firstWhere',
+  'fold',
+  'forEach',
+  'fromIterable',
+  'generate',
+  'indexWhere',
+  'lastIndexWhere',
+  'lastWhere',
+  'map',
+  'putIfAbsent',
+  'reduce',
+  'removeWhere',
+  'replaceAllMapped',
+  'replaceFirstMapped',
+  'retainWhere',
+  'singleWhere',
+  'skipWhile',
+  'sort',
+  'splitMapJoin',
+  'takeWhile',
+  'update',
+  'updateAll',
+  'where',
+};
+
+/// 第三方包里**核实过**在调用处同步执行回调的成员（声明库前缀 → 成员名，按声明库 + 名字认，
+/// 见 [syncCallbackCallee]）。按体派生（[_invokesParameterSync]）认不出「把回调转交给别的成员」
+/// 的写法（`sortedBy` 转给 `sortBy`），这张表补上；整张表按包的源码逐个核过：
+///
+/// * `package:collection`（1.19.1，`IterableExtension` / `ListExtensions` /
+///   `IterableNullableExtension` 与 `functions.dart` 的顶层函数）：全是同步遍历 / 查找 /
+///   分组 / 排序 / 二分，没有一个把回调存起来或交给 Future。
+///
+/// 加新包前先读它的源码，确认每个成员都在调用处同步调用回调。
+const Map<String, Set<String>> thirdPartySyncCallbackMembers =
+    <String, Set<String>>{
+      'package:collection/': <String>{
+        'binarySearch',
+        'binarySearchBy',
+        'binarySearchByCompare',
+        'expandIndexed',
+        'firstWhereIndexedOrNull',
+        'firstWhereOrNull',
+        'foldIndexed',
+        'forEachIndexed',
+        'forEachIndexedWhile',
+        'forEachWhile',
+        'groupBy',
+        'groupFoldBy',
+        'groupListsBy',
+        'groupSetsBy',
+        'isSorted',
+        'isSortedBy',
+        'isSortedByCompare',
+        'lastBy',
+        'lastWhereIndexedOrNull',
+        'lastWhereOrNull',
+        'lowerBound',
+        'lowerBoundBy',
+        'lowerBoundByCompare',
+        'mapIndexed',
+        'mapMap',
+        'maxBy',
+        'mergeMaps',
+        'minBy',
+        'none',
+        'reduceIndexed',
+        'removeWhere',
+        'retainWhere',
+        'singleWhereIndexedOrNull',
+        'singleWhereOrNull',
+        'sort',
+        'sortBy',
+        'sortByCompare',
+        'sortRange',
+        'sorted',
+        'sortedBy',
+        'sortedByCompare',
+        'splitAfter',
+        'splitAfterIndexed',
+        'splitBefore',
+        'splitBeforeIndexed',
+        'splitBetween',
+        'splitBetweenIndexed',
+        'whereIndexed',
+        'whereNot',
+        'whereNotIndexed',
+      },
+    };
+
+/// [callee] 是不是登记过的同步执行回调的成员：SDK 的 [syncCallbackMembers]（声明库
+/// `dart:core` / `dart:collection`）或第三方的 [thirdPartySyncCallbackMembers]，都按声明库 +
+/// 名字认（别处声明的同名成员不算）。
+bool syncCallbackCallee(Element? callee) {
+  final Uri? uri = callee?.library?.uri;
+  if (uri == null) return false;
+  final String library = uri.toString();
+  final String? name = callee!.name;
+  if (library == 'dart:core' || library == 'dart:collection') {
+    return syncCallbackMembers.contains(name);
+  }
+  for (final MapEntry<String, Set<String>> e
+      in thirdPartySyncCallbackMembers.entries) {
+    if (library.startsWith(e.key) && e.value.contains(name)) return true;
+  }
+  return false;
+}
+
+/// [arg] 是不是直接（可经具名实参）交给一个在调用处同步执行它的成员的实参；[calleeOf] 给出
+/// 调用（`MethodInvocation` / `InstanceCreationExpression`）落到的元素。两种认法：
+///
+/// * 登记过的同步回调成员（[syncCallbackCallee]）；
+/// * 被调方的体在调用处同步调用接这个实参的形参（[_invokesParameterSync]，BUG-5748）：本仓库的
+///   `_withLock(() => …)`、`guard(() => …)` 这类高阶函数，以及任何取得到源码的第三方函数。
+bool syncCallbackArgument(
+  Expression arg,
+  Element? Function(AstNode call) calleeOf,
+) => _syncCallbackCoverage(arg, calleeOf) != null;
+
+/// [arg] 作为同步回调执行时，被调方在调用点外面接住了哪些失败类型（[_shapeFailureTypes] 里的
+/// 名字；空集 = 一个都没接住）；不是同步回调（或被调方把一切 Error 都接住了）为 null。
+Set<String>? _syncCallbackCoverage(
+  Expression arg,
+  Element? Function(AstNode call) calleeOf,
+) {
+  AstNode? p = arg.parent;
+  String? named;
+  if (p is NamedArgument) {
+    named = p.name.lexeme;
+    p = p.parent;
+  }
+  if (p is! ArgumentList) return null;
+  final AstNode? call = p.parent;
+  if (call is! MethodInvocation && call is! InstanceCreationExpression) {
+    return null;
+  }
+  final Element? callee = calleeOf(call!);
+  if (syncCallbackCallee(callee)) return const <String>{};
+  if (callee is! ExecutableElement) return null;
+  final ExecutableElement base = callee.baseElement;
+  final String? name = _parameterOf(base, p, arg, named)?.name;
+  return name == null ? null : _invokesParameterSync(base, name);
+}
+
+/// 实参 [arg]（在 [args] 里，具名时名为 [named]）落到 [callee] 的哪个形参。
+FormalParameterElement? _parameterOf(
+  ExecutableElement callee,
+  ArgumentList args,
+  Expression arg,
+  String? named,
+) {
+  final List<FormalParameterElement> params = callee.formalParameters;
+  if (named != null) {
+    for (final FormalParameterElement f in params) {
+      if (f.isNamed && f.name == named) return f;
+    }
+    return null;
+  }
+  int index = 0;
+  for (final Argument a in args.arguments) {
+    if (identical(a, arg)) break;
+    if (a is! NamedArgument) index++;
+  }
+  final List<FormalParameterElement> positional = <FormalParameterElement>[
+    for (final FormalParameterElement f in params)
+      if (f.isPositional) f,
+  ];
+  return index < positional.length ? positional[index] : null;
+}
+
+/// 被调方 → 形参名 → [_invokesParameterSync] 的结果（按元素缓存：同一个被调方只解析一次）。
+final Expando<Map<String, ({Set<String>? covered})>> _syncInvokedParameters =
+    Expando<Map<String, ({Set<String>? covered})>>('sync invoked parameters');
+
+/// [callee] 的体是不是在调用处同步调用形参 [name]（BUG-5748）：体是同步的（不是 async /
+/// 生成器），体里直接调用这个形参（`f(x)` / `f.call(x)`），调用点不在嵌套闭包 / 局部函数里，
+/// 形参也没被同名局部遮蔽。`dart:*` 只认登记表（SDK 的体是 external / patch，不按体派生）。
+///
+/// 调用点在被调方的 `try` 体里时，按 catch 子句判被调方接住了哪些失败（[_caughtByTry]）：
+/// * 接得住一切 Error（裸 `catch` / `on Object` / `on Error`，且不原样带出去）：失败不浮到调用处，
+///   不算同步回调（返回 null）；
+/// * 只接住一部分（`parseUntrusted` / `parseContract` 接 `TypeError` / `NoSuchMethodError` /
+///   `RangeError` 再翻成 `FormatException` / `InvariantError`）：照样并入调用处，返回接住的失败
+///   类型，形状来源里失败类型全被接住的那些不计（[coveredByCallee]），别的（显式 `throw
+///   StateError`、`.first` 的 `StateError`、派生出的失败）照计；
+/// * 只接 `Exception` 族、接住后 `rethrow` / `throw e` / `Error.throwWithStackTrace(e, …)`：
+///   一个都没接住（空集）。
+///
+/// 有几处调用点时取各处接住的交集（哪一处没接住，失败就从哪一处浮出来）。
+Set<String>? _invokesParameterSync(ExecutableElement callee, String name) {
+  final Map<String, ({Set<String>? covered})> known =
+      _syncInvokedParameters[callee] ??= <String, ({Set<String>? covered})>{};
+  return (known[name] ??= (
+    covered: _scanInvokesParameter(callee, name),
+  )).covered;
+}
+
+/// 被调方所在库的解析结果（每个库只解析一次）。
+final Expando<SomeParsedLibraryResult> _parsedLibraries =
+    Expando<SomeParsedLibraryResult>('parsed callee libraries');
+
+Set<String>? _scanInvokesParameter(ExecutableElement callee, String name) {
+  if (callee.isAbstract || callee.isExternal) return null;
+  final LibraryElement? library = callee.library;
+  if (library == null || library.uri.isScheme('dart')) return null;
+  final SomeParsedLibraryResult result = _parsedLibraries[library] ??= library
+      .session
+      .getParsedLibraryByElement(library);
+  if (result is! ParsedLibraryResult) return null;
+  final AstNode? node = result
+      .getFragmentDeclaration(callee.firstFragment)
+      ?.node;
+  final FunctionBody? body = switch (node) {
+    MethodDeclaration() => node.body,
+    FunctionDeclaration() => node.functionExpression.body,
+    ConstructorDeclaration() => node.body,
+    _ => null,
+  };
+  if (body == null || body.isAsynchronous || body.isGenerator) return null;
+  final _ParameterInvocations scan = _ParameterInvocations(name);
+  body.accept(scan);
+  if (scan.shadowed) return null;
+  Set<String>? covered;
+  for (final Set<String> at in scan.invocations) {
+    covered = covered == null ? at : covered.intersection(at);
+  }
+  if (covered == null || covered.contains(_allErrors)) return null;
+  return covered;
+}
+
+/// 「接得住一切 Error」的记号（[_caughtByTry]）。
+const String _allErrors = '*';
+
+/// 在一个同步体里找对形参 [name] 的直接调用（见 [_invokesParameterSync]），每处记下包住它的
+/// `try` 接得住的失败类型（[_caughtByTry] 的并集）。
+class _ParameterInvocations extends CodeVisitor {
+  _ParameterInvocations(this.name);
+
+  final String name;
+  final List<Set<String>> invocations = <Set<String>>[];
+  bool shadowed = false;
+  Set<String> _caught = const <String>{};
+
+  bool _isParam(Expression? e) => e is SimpleIdentifier && e.name == name;
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
+
+  @override
+  void visitTryStatement(TryStatement node) {
+    final Set<String> outer = _caught;
+    _caught = <String>{...outer, ..._caughtByTry(node)};
+    node.body.accept(this);
+    _caught = outer;
+    for (final CatchClause c in node.catchClauses) {
+      c.accept(this);
+    }
+    node.finallyBlock?.accept(this);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.realTarget == null && node.methodName.name == name ||
+        node.methodName.name == 'call' && _isParam(node.realTarget)) {
+      invocations.add(_caught);
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
+    if (_isParam(node.function.unParenthesized)) invocations.add(_caught);
+    super.visitFunctionExpressionInvocation(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (node.name.lexeme == name) shadowed = true;
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitDeclaredIdentifier(DeclaredIdentifier node) {
+    if (node.name.lexeme == name) shadowed = true;
+    super.visitDeclaredIdentifier(node);
+  }
+
+  @override
+  void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
+    if (node.name.lexeme == name) shadowed = true;
+    super.visitDeclaredVariablePattern(node);
+  }
+}
+
+/// 形状来源可能抛的 `Error` 类型 → 它们在 `dart:core` 里的超类型（catch 写成这些名字也接得住）。
+const Map<String, Set<String>> _errorSupertypes = <String, Set<String>>{
+  'TypeError': <String>{},
+  'NoSuchMethodError': <String>{},
+  'RangeError': <String>{'ArgumentError'},
+  'StateError': <String>{},
+};
+
+/// 被调方的 `try` [node] 接住了哪些失败类型：含 [_allErrors] = 接得住一切 Error；否则是
+/// [_errorSupertypes] 里被接住的名字。
+///
+/// 被调方的体只有解析结果（没有解析出的类型），catch 的类型按写出的名字判：裸 `catch`、
+/// `on Object` / `on dynamic` / `on Error` 接得住一切；`on TypeError` 这类接得住同名与子类型
+/// （`on ArgumentError` 接得住 `RangeError`）。Dart 按源码顺序取第一个类型覆盖失败的子句：
+/// 那个子句若把失败原样带出去（[_rethrowsCaught]），这种失败就浮到调用处，不算接住。
+Set<String> _caughtByTry(TryStatement node) {
+  bool covers(CatchClause c, String? error) {
+    final TypeAnnotation? type = c.exceptionType;
+    if (type == null) return true;
+    if (type is! NamedType || type.importPrefix != null) return false;
+    final String n = type.name.lexeme;
+    if (n == 'Object' || n == 'dynamic' || n == 'Error') return true;
+    return error != null &&
+        (n == error || _errorSupertypes[error]!.contains(n));
+  }
+
+  bool caught(String error) {
+    for (final CatchClause c in node.catchClauses) {
+      if (!covers(c, error)) continue;
+      return !_rethrowsCaught(c);
+    }
+    return false;
+  }
+
+  // 接得住一切：第一个接一切 Error 的子句不原样带出去，且它前面可能接住某种 Error 的子句（名字
+  // 不是 `…Exception` 的）也都不原样带出去。
+  bool caughtAll() {
+    for (final CatchClause c in node.catchClauses) {
+      if (covers(c, null)) return !_rethrowsCaught(c);
+      final TypeAnnotation? type = c.exceptionType;
+      final bool exceptionOnly =
+          type is NamedType &&
+          type.importPrefix == null &&
+          type.name.lexeme.endsWith('Exception');
+      if (!exceptionOnly && _rethrowsCaught(c)) return false;
+    }
+    return false;
+  }
+
+  if (caughtAll()) return const <String>{_allErrors};
+  return <String>{
+    for (final String error in _errorSupertypes.keys)
+      if (caught(error)) error,
+  };
+}
+
+/// catch 子句会不会把接住的失败原样带出去：体里（不跨闭包 / 局部函数）有 `rethrow`、
+/// `throw e`，或 `Error.throwWithStackTrace(e, …)`（`e` 是子句的异常形参）。按「有一处就算」
+/// 判（条件分支里的也算，偏向把回调并入调用处）。
+bool _rethrowsCaught(CatchClause clause) {
+  final _RethrowScan scan = _RethrowScan(
+    clause.exceptionParameter?.name.lexeme,
+  );
+  clause.body.accept(scan);
+  return scan.found;
+}
+
+class _RethrowScan extends CodeVisitor {
+  _RethrowScan(this.exception);
+
+  final String? exception;
+  bool found = false;
+
+  bool _isException(Expression e) {
+    final Expression x = e.unParenthesized;
+    return exception != null && x is SimpleIdentifier && x.name == exception;
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
+
+  @override
+  void visitRethrowExpression(RethrowExpression node) {
+    found = true;
+  }
+
+  @override
+  void visitThrowExpression(ThrowExpression node) {
+    if (_isException(node.expression)) found = true;
+    super.visitThrowExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final Expression? target = node.realTarget;
+    final NodeList<Argument> args = node.argumentList.arguments;
+    if (node.methodName.name == 'throwWithStackTrace' &&
+        target is SimpleIdentifier &&
+        target.name == 'Error' &&
+        args.isNotEmpty &&
+        _isException(args.first.argumentExpression)) {
+      found = true;
+    }
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// 在调用处同步执行的闭包体：访问 / 抛出点并入外层体（[NotLoadedThrows.sitesOf] 下探时
+/// 登记），往外走找 `try`、支配性校验、局部变量的写都穿过它。异步 / 生成器闭包不算（失败
+/// 进 Future / 流，不在调用处抛）。
+///
+/// 值是被调方在调用点外面接住的失败类型（[_syncCallbackCoverage]），[coveredByCallee] 按它
+/// 判形状来源是不是已被接住。
+final Expando<Set<String>> _inlineClosureBodies = Expando<Set<String>>(
+  'inline closure',
+);
+
+/// [node] 是不是一段并入外层体的同步回调闭包体（见 [_inlineClosureBodies]）。
+bool isInlineClosureBody(AstNode node) =>
+    node is FunctionBody && _inlineClosureBodies[node] != null;
+
+/// 形状来源 [node] 失败时抛的 `Error` 类型（[_errorSupertypes] 里的名字）：`as` 与 `!` 是
+/// `TypeError`；`.first` / `.last` / `.single` 是 `StateError`（接收方是 `dynamic` 时还可能
+/// `NoSuchMethodError`）；定位访问与别的调用按 `RangeError` / `TypeError` / `NoSuchMethodError`
+/// 都可能算（接收方可能是 `dynamic`）。
+Set<String> _shapeFailureTypes(AstNode node) => switch (node) {
+  AsExpression() => const <String>{'TypeError'},
+  PostfixExpression() => const <String>{'TypeError'},
+  PropertyAccess() ||
+  PrefixedIdentifier() => const <String>{'StateError', 'NoSuchMethodError'},
+  _ => const <String>{'RangeError', 'TypeError', 'NoSuchMethodError'},
+};
+
+/// 形状来源 [node] 在并入的同步回调闭包里、且它可能抛的失败类型全被被调方接住了（例如
+/// `parseUntrusted('…', doc, (j) => j! as Map)` 的强转：`parseUntrusted` 接 `TypeError` 翻成
+/// `FormatException`）。往外走经过的每一层并入闭包，各自被调方的 `try` 都包着它，接住的类型取并集。
+bool coveredByCallee(AstNode node) =>
+    _closureCaught(node).containsAll(_shapeFailureTypes(node));
+
+/// 解析层（`parseUntrusted` / `parseContract`）接住再翻译的失败类型：形状来源里 `as` / `!` /
+/// 定位访问 / `dynamic` 上的调用会抛的那几种。
+const Set<String> shapeErrorTypes = <String>{
+  'TypeError',
+  'NoSuchMethodError',
+  'RangeError',
+};
+
+/// 来源 [node] 失败时抛的类型：显式 `throw` 不细分（当作解析层接不住，[_allErrors]），别的是
+/// 形状来源（[_shapeFailureTypes]）。
+Set<String> _siteFailureTypes(AstNode node) => node is ThrowExpression
+    ? const <String>{_allErrors}
+    : _shapeFailureTypes(node);
+
+/// 包着 [node] 的各层并入闭包，被调方在调用点外面接住的失败类型（并集）。
+Set<String> _closureCaught(AstNode node) {
+  final Set<String> caught = <String>{};
+  for (AstNode? p = node.parent; p != null; p = p.parent) {
+    if (p is! FunctionBody) continue;
+    final Set<String>? covered = _inlineClosureBodies[p];
+    if (covered == null) break;
+    caught.addAll(covered);
+  }
+  return caught;
+}
+
+/// 运行期失败的派生调用 [site]（指向 [key]）已被被调方接住：它在交给只接一部分 Error 的被调方
+/// （接得住 [shapeErrorTypes] 全部，`parseUntrusted` / `parseContract` 那样）的闭包里，且 [key]
+/// 可达的来源全是那几种（[DerivedFailure.runtimeBeyondShape] 不成立）。解码回调里调本仓库的
+/// 取值 helper（`_ints(r['x'])`、`SrsRegister.fromKernel(…)`）就是这样：helper 自己的强转失败由
+/// 外面的解析层翻成 `FormatException` / `InvariantError`。
+bool _coveredDerivedCall(
+  ThrowSite site,
+  DerivedFailure failure,
+  _World world,
+  Object key,
+) =>
+    failure == DerivedFailure.runtime &&
+    _closureCaught(site.node).containsAll(shapeErrorTypes) &&
+    !world.derives(key, DerivedFailure.runtimeBeyondShape);
+
+/// [closure] 若是同步回调（[syncCallbackArgument]、体不是 async / 生成器）就登记并返回 true。
+bool _enterInlineClosure(
+  FunctionExpression closure,
+  Element? Function(AstNode call) calleeOf,
+) {
+  final FunctionBody body = closure.body;
+  if (body.isAsynchronous || body.isGenerator) return false;
+  final Set<String>? covered = _syncCallbackCoverage(closure, calleeOf);
+  if (covered == null) return false;
+  _inlineClosureBodies[body] = covered;
+  return true;
+}
+
+/// 已解析调用落到的元素（[syncCallbackArgument] 的 `calleeOf`）。
+Element? resolvedCallee(AstNode call) => switch (call) {
+  MethodInvocation() => call.methodName.element,
+  InstanceCreationExpression() => call.constructorName.element,
+  _ => null,
+};
 
 /// 函数体里的一处访问或抛出（见 [NotLoadedThrows]）。
 final class ThrowSite {
@@ -90,8 +1350,9 @@ final class ThrowSite {
   /// （只在未解析的 AST 里出现）；直接抛出时为 null。
   final Object? target;
 
-  /// 直接抛出的失败种类（`throw PrefsNotLoadedError(…)`）；访问时为 null。
-  final NotLoadedFailure? direct;
+  /// 直接抛出的失败种类（`throw PrefsNotLoadedError(…)`、运行期 `Error`、不可信数据上的强转）；
+  /// 访问时为 null。
+  final DerivedFailure? direct;
 }
 
 /// 「没就绪就抛」的派生，按调用图闭合、跨库（见规则文档 ready-check / unmarked-thrower）。
@@ -157,8 +1418,7 @@ final class NotLoadedThrows {
   late final _World _resolved;
 
   /// 失败种类对应的静态类型（`catch` 接不接得住按它判）。
-  DartType failureType(NotLoadedFailure failure) =>
-      _session.failureType(failure);
+  DartType failureType(DerivedFailure failure) => _session.failureType(failure);
 
   /// 已解析 AST 里 [root]（函数体或 `try` 体）下的访问 / 抛出点（闭包与局部函数声明的
   /// 体除外）。
@@ -167,19 +1427,45 @@ final class NotLoadedThrows {
 
   /// [site]（已解析 AST）这次访问会不会在它所在的位置抛 [failure]：被访问的是带标记的
   /// 元素 / 外部实例 / 派生出来的可执行体，且 `async` / 生成器体被 `await` 了。
-  bool throwsAt(ThrowSite site, NotLoadedFailure failure) =>
+  bool throwsAt(ThrowSite site, DerivedFailure failure) =>
       _resolved.throwsAt(site, failure, null);
 
   /// 从 [site] 往外走：碰到接得住 [failure] 的 `try`（[site] 在它的 `try` 体里）就返回
   /// 那个 `try`；先碰到函数体就返回函数体（失败带出了这个函数）。
-  AstNode escape(AstNode site, NotLoadedFailure failure) =>
+  AstNode escape(AstNode site, DerivedFailure failure) =>
       _resolved.escape(site, failure, null);
 
-  /// [library] 在不在派生范围里（见类文档）。
-  bool inDomain(LibraryElement library) => _session.inDomain(library);
+  /// [node] 里按 Dart 的 catch 语义接住 [failure] 的子句（源码顺序第一个类型覆盖它的）；
+  /// 没有 = null。
+  CatchClause? catchingClause(TryStatement node, DerivedFailure failure) =>
+      _resolved.catchingClause(node, failure, null);
+
+  /// [site] 会抛 [failure] 的一条证据链（经过的可执行体，末尾是来源的位置与源码），供诊断
+  /// 说明「去哪里改」；直接来源时就是它自己。求不到 = null。
+  /// [site] 可达的全部直接来源（盘点用，见 [_Solver.sourcesOf]）。
+  Set<String> allSources(ThrowSite site, DerivedFailure failure) {
+    if (site.direct != null) return <String>{describeSource(site.node)};
+    final Object? target = site.target;
+    final Set<String> out = <String>{};
+    if (target != null) {
+      _resolved.sourcesOfKey(_keyOf(target), failure, out, <Object>{});
+    }
+    return out;
+  }
+
+  String? explain(ThrowSite site, DerivedFailure failure) {
+    if (site.direct != null) return describeSource(site.node);
+    final Object? target = site.target;
+    if (target == null) return null;
+    return _resolved.explainKey(_keyOf(target), failure);
+  }
+
+  /// [library] 在不在 [failure] 的派生范围里（见类文档）。
+  bool inDomain(LibraryElement library, DerivedFailure failure) =>
+      _session.inDomainFor(library, failure);
 
   /// 已解析的 [body]（闭包体也行）自己有没有一处没被接住、会抛 [failure] 的访问 / 抛出。
-  bool bodyThrows(FunctionBody body, NotLoadedFailure failure) {
+  bool bodyThrows(FunctionBody body, DerivedFailure failure) {
     for (final ThrowSite site in sitesOf(body)) {
       if (throwsAt(site, failure) &&
           identical(escape(site.node, failure), body)) {
@@ -193,7 +1479,13 @@ final class NotLoadedThrows {
 /// 一个分析会话里共享的东西：跨库的解析树、跨库派生的结果、派生范围。会话在任何文件
 /// 变化后作废、换新，所以按会话缓存是可靠的。
 final class _SessionCache {
-  _SessionCache._(this.session, this.typeSystem, this._prefs, this._state);
+  _SessionCache._(
+    this.session,
+    this.typeSystem,
+    this._prefs,
+    this._state,
+    this._error,
+  );
 
   static final Expando<_SessionCache> _bySession = Expando<_SessionCache>();
 
@@ -205,11 +1497,14 @@ final class _SessionCache {
     // 找不到 StateError（精简的 SDK）时按 Object 算：只有 catch-all / on Object 接得住。
     final DartType state =
         object.element.library.getClass('StateError')?.thisType ?? object;
+    final DartType error =
+        object.element.library.getClass('Error')?.thisType ?? object;
     final _SessionCache cache = _SessionCache._(
       session,
       typeSystem,
       null,
       state,
+      error,
     );
     _bySession[session] = cache;
     return cache;
@@ -219,6 +1514,7 @@ final class _SessionCache {
   final TypeSystem typeSystem;
   DartType? _prefs;
   final DartType _state;
+  final DartType _error;
 
   late final _World parsedWorld = _World(_ParsedLanguage(this), this);
 
@@ -226,10 +1522,30 @@ final class _SessionCache {
       <LibraryElement, ParsedLibraryResult?>{};
   final Map<LibraryElement, bool> _domain = <LibraryElement, bool>{};
 
-  DartType failureType(NotLoadedFailure failure) => switch (failure) {
-    NotLoadedFailure.prefs => _prefs ?? _state,
-    NotLoadedFailure.container => _state,
+  DartType failureType(DerivedFailure failure) => switch (failure) {
+    DerivedFailure.prefs => _prefs ?? _state,
+    DerivedFailure.container => _state,
+    DerivedFailure.runtime || DerivedFailure.runtimeBeyondShape => _error,
   };
+
+  /// [failure] 的派生范围：运行期失败只在本仓库签出里手写的库里派生（[isRepoSource]，生成库除外：
+  /// [_generated]），「没就绪就抛」按导入闭包（[inDomain]）。
+  bool inDomainFor(LibraryElement library, DerivedFailure failure) =>
+      failure == DerivedFailure.runtime ||
+          failure == DerivedFailure.runtimeBeyondShape
+      ? isRepoSource(library) && !_generated(library)
+      : inDomain(library);
+
+  final Map<LibraryElement, bool> _generatedLibraries =
+      <LibraryElement, bool>{};
+
+  /// [library] 是不是机器生成的（`generated_source.dart` 的判据：文件名合生成模式且文件头带生成
+  /// 标记）。生成代码里的 `Error` 是生成器的契约，同第三方包，不往里派生。
+  bool _generated(LibraryElement library) =>
+      _generatedLibraries[library] ??= isGeneratedSource(
+        library.uri.path,
+        () => library.firstFragment.source.contents.data,
+      );
 
   /// 见到标记声明库里的 `PrefsNotLoadedError` 时记下它的类型。
   void notePrefsType(LibraryElement markerLibrary) {
@@ -315,12 +1631,38 @@ final class _World {
   /// 世界之间没有环）。
   final _World? _parsed;
 
-  final Map<NotLoadedFailure, _Solver> _solvers = <NotLoadedFailure, _Solver>{};
+  final Map<DerivedFailure, _Solver> _solvers = <DerivedFailure, _Solver>{};
 
-  _Solver _solver(NotLoadedFailure failure) =>
+  _Solver _solver(DerivedFailure failure) =>
       _solvers[failure] ??= _Solver(this, failure);
 
-  bool derives(Object key, NotLoadedFailure failure) {
+  /// [key] 派生成立的证据链（见 [_Solver.explain]）。
+  String? explainKey(Object key, DerivedFailure failure) {
+    final _World? parsed = _parsed;
+    if (parsed != null && !language.ownsKey(key)) {
+      return parsed.explainKey(key, failure);
+    }
+    if (!derives(key, failure)) return null;
+    return _solver(failure).explain(key);
+  }
+
+  /// [key] 可达的全部直接来源（见 [_Solver.sourcesOf]）。
+  void sourcesOfKey(
+    Object key,
+    DerivedFailure failure,
+    Set<String> into,
+    Set<Object> seen,
+  ) {
+    final _World? parsed = _parsed;
+    if (parsed != null && !language.ownsKey(key)) {
+      parsed.sourcesOfKey(key, failure, into, seen);
+      return;
+    }
+    if (!derives(key, failure)) return;
+    _solver(failure).sourcesOf(key, into, seen);
+  }
+
+  bool derives(Object key, DerivedFailure failure) {
     final _World? parsed = _parsed;
     if (parsed != null && !language.ownsKey(key)) {
       return parsed.derives(key, failure);
@@ -329,16 +1671,23 @@ final class _World {
   }
 
   /// [site] 处访问的东西（不看派生）本身就是 [failure] 的来源：带标记 / 外部实例 / 直接抛。
-  bool isSource(ThrowSite site, NotLoadedFailure failure) {
-    if (site.direct != null) return site.direct == failure;
+  bool isSource(ThrowSite site, DerivedFailure failure) {
+    if (site.direct != null) {
+      if (failure == DerivedFailure.runtimeBeyondShape) {
+        return site.direct == DerivedFailure.runtime &&
+            !shapeErrorTypes.containsAll(_siteFailureTypes(site.node));
+      }
+      return site.direct == failure;
+    }
     final Object? target = site.target;
     if (target is ProviderCreate) {
-      return failure == NotLoadedFailure.prefs && _marked(target.variable);
+      return failure == DerivedFailure.prefs && _marked(target.variable);
     }
     if (target is! Element) return false;
     return switch (failure) {
-      NotLoadedFailure.prefs => _marked(target),
-      NotLoadedFailure.container => isContainerOf(target),
+      DerivedFailure.prefs => _marked(target),
+      DerivedFailure.container => isContainerOf(target),
+      DerivedFailure.runtime || DerivedFailure.runtimeBeyondShape => false,
     };
   }
 
@@ -350,23 +1699,28 @@ final class _World {
   }
 
   /// [site] 的访问在它的位置会不会抛 [failure]（来源，或派生出来的可执行体）。
-  bool throwsAt(ThrowSite site, NotLoadedFailure failure, Object? ctx) {
+  bool throwsAt(ThrowSite site, DerivedFailure failure, Object? ctx) {
     if (!language.surfaces(site, ctx)) return false;
     if (isSource(site, failure)) return true;
     final Object? target = site.target;
-    if (target == null || !language.hasBody(target)) return false;
-    return derives(_keyOf(target), failure);
+    if (target == null || !language.hasBody(target, failure)) return false;
+    final Object key = _keyOf(target);
+    if (_coveredDerivedCall(site, failure, this, key)) return false;
+    return derives(key, failure);
   }
 
   /// 从 [site] 往外走到接得住 [failure] 的 `try`，或到它所在那段代码的起点
   /// （[_Body.roots] 的一种：函数体、构造函数初始化列表的一项、字段 / 顶层变量的
   /// 初始化式）。
-  AstNode escape(AstNode site, NotLoadedFailure failure, Object? ctx) {
+  AstNode escape(AstNode site, DerivedFailure failure, Object? ctx) {
     final DartType type = cache.failureType(failure);
     if (site is ConstructorInitializer) return site;
     AstNode child = site;
     for (AstNode? p = site.parent; p != null; p = p.parent) {
-      if (p is FunctionBody || p is ConstructorInitializer) return p;
+      if (p is FunctionBody && !isInlineClosureBody(p) ||
+          p is ConstructorInitializer) {
+        return p;
+      }
       if (p is VariableDeclaration &&
           identical(p.initializer, child) &&
           (p.parent?.parent is FieldDeclaration ||
@@ -386,6 +1740,19 @@ final class _World {
       child = p;
     }
     return child;
+  }
+
+  /// 见 [NotLoadedThrows.catchingClause]。
+  CatchClause? catchingClause(
+    TryStatement node,
+    DerivedFailure failure,
+    Object? ctx,
+  ) {
+    final DartType type = cache.failureType(failure);
+    for (final CatchClause c in node.catchClauses) {
+      if (_catches(c, type, ctx)) return c;
+    }
+    return null;
   }
 
   bool _catches(CatchClause clause, DartType failure, Object? ctx) {
@@ -450,7 +1817,7 @@ bool _hasExit(Statement s, Block boundary) {
   return exits.found;
 }
 
-class _Exits extends RecursiveAstVisitor<void> {
+class _Exits extends CodeVisitor {
   _Exits(this.boundary);
 
   final Block boundary;
@@ -514,9 +1881,18 @@ final class _Solver {
   _Solver(this.world, this.failure);
 
   final _World world;
-  final NotLoadedFailure failure;
+  final DerivedFailure failure;
 
   final Map<Object, bool> _done = <Object, bool>{};
+
+  /// 派生成立的证据：[_source] 是体里直接的来源（说明文字），[_via] 是体里一次会抛的访问
+  /// 指向的下一个节点（同世界或别的世界）。只为说明诊断用（[explain]），不参与求解。
+  final Map<Object, String> _source = <Object, String>{};
+
+  /// 体里全部直接来源与全部会抛的边（[sourcesOf] 用；同 [_source] / [_via]，只为说明）。
+  final Map<Object, List<String>> _sources = <Object, List<String>>{};
+  final Map<Object, List<Object>> _edges = <Object, List<Object>>{};
+  final Map<Object, Object> _via = <Object, Object>{};
   final Map<Object, int> _index = <Object, int>{};
   final Map<Object, int> _low = <Object, int>{};
   final Map<Object, bool> _partial = <Object, bool>{};
@@ -536,7 +1912,7 @@ final class _Solver {
     _stack.add(v);
     _onStack.add(v);
     bool r = false;
-    final _Body? body = world.language.bodyOf(v);
+    final _Body? body = world.language.bodyOf(v, failure);
     for (final AstNode root in body?.roots ?? const <AstNode>[]) {
       for (final ThrowSite site in world.language.sitesOf(root, body!.ctx)) {
         if (!world.language.surfaces(site, body.ctx)) continue;
@@ -545,24 +1921,44 @@ final class _Solver {
         }
         if (world.isSource(site, failure)) {
           r = true;
+          final String described = describeSource(site.node, v);
+          _source[v] ??= described;
+          (_sources[v] ??= <String>[]).add(described);
           continue;
         }
         final Object? target = site.target;
-        if (target == null || !world.language.hasBody(target)) continue;
+        if (target == null || !world.language.hasBody(target, failure)) {
+          continue;
+        }
         final Object w = _keyOf(target);
+        if (_coveredDerivedCall(site, failure, world, w)) continue;
         if (!world.language.ownsKey(w)) {
           // 别的世界（当前库 → 解析树）：那边自己求完，没有回边。
-          if (world.derives(w, failure)) r = true;
+          if (world.derives(w, failure)) {
+            r = true;
+            _via[v] ??= w;
+            (_edges[v] ??= <Object>[]).add(w);
+          }
           continue;
         }
         final bool? done = _done[w];
         if (done != null) {
+          if (done) {
+            _via[v] ??= w;
+            (_edges[v] ??= <Object>[]).add(w);
+          }
           r = r || done;
         } else if (!_index.containsKey(w)) {
-          r = _visit(w) || r;
+          if (_visit(w)) {
+            r = true;
+            _via[v] ??= w;
+            (_edges[v] ??= <Object>[]).add(w);
+          }
           _low[v] = _min(_low[v]!, _low[w]!);
         } else if (_onStack.contains(w)) {
           _low[v] = _min(_low[v]!, _index[w]!);
+          _via[v] ??= w;
+          (_edges[v] ??= <Object>[]).add(w);
         }
       }
     }
@@ -585,7 +1981,78 @@ final class _Solver {
     return r;
   }
 
+  /// [key] 派生成立的一条证据链：经过的可执行体，末尾是来源（见 [_source]）。没派生 / 求不到
+  /// 时为 null。只为诊断说明。
+  String? explain(Object key) {
+    final List<String> hops = <String>[];
+    final Set<Object> seen = <Object>{};
+    Object k = key;
+    while (seen.add(k) && hops.length < 12) {
+      if (!world.language.ownsKey(k)) {
+        final String? rest = world.explainKey(k, failure);
+        return rest == null ? null : <String>[...hops, rest].join(' -> ');
+      }
+      if (_done[k] != true) return null;
+      hops.add(_keyName(k));
+      final String? src = _source[k];
+      if (src != null) return <String>[...hops, src].join(' -> ');
+      final Object? next = _via[k];
+      if (next == null) return null;
+      k = next;
+    }
+    return null;
+  }
+
+  /// [key] 派生图里可达的全部直接来源（说明文字）；跨世界的交给那个世界。只为清理存量时的
+  /// 盘点（`FUSHI_LINTS_SOURCES_OUT`），不参与求解。
+  void sourcesOf(Object key, Set<String> into, Set<Object> seen) {
+    if (!seen.add(key)) return;
+    if (!world.language.ownsKey(key)) {
+      world.sourcesOfKey(key, failure, into, seen);
+      return;
+    }
+    if (_done[key] != true) return;
+    into.addAll(_sources[key] ?? const <String>[]);
+    for (final Object w in _edges[key] ?? const <Object>[]) {
+      sourcesOf(w, into, seen);
+    }
+  }
+
   static int _min(int a, int b) => a < b ? a : b;
+}
+
+/// 派生图节点 [key] 的可读名（`Class.member`，局部函数取名字）。
+String _keyName(Object key) {
+  String element(Element e) {
+    final Element? owner = e.enclosingElement;
+    final String name = e.displayName;
+    return owner is InterfaceElement ? '${owner.displayName}.$name' : name;
+  }
+
+  return switch (key) {
+    Element() => element(key),
+    ProviderCreate(:final PropertyInducingElement variable) =>
+      'create(${element(variable)})',
+    FunctionDeclaration(:final Token name) => name.lexeme,
+    _ => '<closure>',
+  };
+}
+
+/// 来源 [node] 的说明：所在文件与行，加上（截断的）源码。解析树（别的库）的编译单元不带
+/// 来源：用它所在可执行体 [owner] 的声明库标位置（`part` 里的行号按 part 文件算）。
+String describeSource(AstNode node, [Object? owner]) {
+  final AstNode root = node.root;
+  String where = '';
+  if (root is CompilationUnit) {
+    final String? path =
+        root.declaredFragment?.source.uri.toString() ??
+        (owner is Element ? owner.library?.uri.toString() : null);
+    final int line = root.lineInfo.getLocation(node.offset).lineNumber;
+    where = path == null ? 'line $line' : '$path:$line';
+  }
+  String code = node.toSource().replaceAll(RegExp(r'\s+'), ' ');
+  if (code.length > 60) code = '${code.substring(0, 57)}...';
+  return where.isEmpty ? '`$code`' : '`$code` ($where)';
 }
 
 /// 一个可执行体执行的代码与名字解析上下文（解析树世界里是 [_Scope]）。
@@ -655,7 +2122,7 @@ List<AstNode> _createRoots(Expression init) {
   return closures.bodies;
 }
 
-class _OuterClosures extends RecursiveAstVisitor<void> {
+class _OuterClosures extends CodeVisitor {
   final List<AstNode> bodies = <AstNode>[];
 
   @override
@@ -684,22 +2151,22 @@ void providerParts(
   const Set<String> wrappers = <String>{'notifier', 'future', 'stream'};
   final Expression x = e.unParenthesized;
   switch (x) {
-    case MethodInvocation(:final Expression target)
+    case MethodInvocation(:final Expression realTarget)
         when x.methodName.name == 'select':
       for (final Argument a in x.argumentList.arguments) {
         final Expression f = a.argumentExpression.unParenthesized;
         if (f is FunctionExpression) onClosure(f);
       }
-      providerParts(target, resolve, onVariable, onClosure);
+      providerParts(realTarget, resolve, onVariable, onClosure);
     case MethodInvocation():
       variable(x);
     case FunctionExpressionInvocation():
       providerParts(x.function, resolve, onVariable, onClosure);
     case PrefixedIdentifier() when wrappers.contains(x.identifier.name):
       providerParts(x.prefix, resolve, onVariable, onClosure);
-    case PropertyAccess(:final Expression target)
+    case PropertyAccess(:final Expression realTarget)
         when wrappers.contains(x.propertyName.name):
-      providerParts(target, resolve, onVariable, onClosure);
+      providerParts(realTarget, resolve, onVariable, onClosure);
     case SimpleIdentifier() || PrefixedIdentifier() || PropertyAccess():
       variable(x);
     default:
@@ -751,9 +2218,10 @@ abstract class _Language {
     _ => true,
   };
 
-  bool hasBody(Object target);
+  /// [target] 有没有在 [failure] 的派生范围里、可取的体。
+  bool hasBody(Object target, DerivedFailure failure);
 
-  _Body? bodyOf(Object key);
+  _Body? bodyOf(Object key, DerivedFailure failure);
 
   List<ThrowSite> sitesOf(AstNode root, Object? ctx);
 
@@ -804,7 +2272,7 @@ abstract class _Language {
 
 /// 当前库全部编译单元里的可执行体 → 执行的各段（[_Body.roots]）：具名函数 / 方法 /
 /// 构造函数（含没写出来的默认构造），以及懒初始化的变量。
-class _ResolvedBodies extends RecursiveAstVisitor<void> {
+class _ResolvedBodies extends CodeVisitor {
   final Map<Object, List<AstNode>> map = <Object, List<AstNode>>{};
 
   void _put(Element? element, List<AstNode> roots) {
@@ -872,19 +2340,22 @@ final class _ResolvedLanguage extends _Language {
   bool owns(Element element) => element.library == flow.library;
 
   @override
-  bool hasBody(Object target) {
+  bool hasBody(Object target, DerivedFailure failure) {
     if (target is FunctionExpression) return true;
     if (target is ProviderCreate) {
       final PropertyInducingElement v = target.variable;
-      return owns(v) ? bodies.containsKey(target) : flow.inDomain(v.library);
+      return owns(v)
+          ? bodies.containsKey(target)
+          : flow.inDomain(v.library, failure);
     }
     if (target is! Element) return false;
     if (owns(target)) return bodies.containsKey(_keyOf(target));
-    return _executableWithBody(target) && flow.inDomain(target.library!);
+    return _executableWithBody(target) &&
+        flow.inDomain(target.library!, failure);
   }
 
   @override
-  _Body? bodyOf(Object key) {
+  _Body? bodyOf(Object key, DerivedFailure failure) {
     if (key is FunctionExpression) return _Body(<AstNode>[key.body], null);
     final List<AstNode>? roots = bodies[key];
     return roots == null ? null : _Body(roots, null);
@@ -920,28 +2391,111 @@ bool _executableWithBody(Element element) {
 }
 
 /// 已解析的一个体里的访问 / 抛出点（闭包与嵌套局部函数声明的体除外：它们各自是
-/// 可执行体，调用它们才是访问）。
-class _ResolvedSites extends RecursiveAstVisitor<void> {
+/// 可执行体，调用它们才是访问；交给 SDK 同步回调成员的闭包在调用处执行，并入这个体，
+/// 交给它的函数 / 构造 tear-off 同样算一次访问）。
+class _ResolvedSites extends CodeVisitor {
   final List<ThrowSite> sites = <ThrowSite>[];
 
   @override
-  void visitFunctionExpression(FunctionExpression node) {}
+  void visitFunctionExpression(FunctionExpression node) {
+    if (node.parent is FunctionDeclaration) return;
+    if (_enterInlineClosure(node, resolvedCallee)) node.body.accept(this);
+  }
+
+  @override
+  void visitConstructorReference(ConstructorReference node) {
+    final ConstructorElement? c = node.constructorName.element;
+    if (c != null && syncCallbackArgument(node, resolvedCallee)) {
+      sites.add(ThrowSite(node, c));
+    }
+    super.visitConstructorReference(node);
+  }
 
   @override
   void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
 
   @override
   void visitThrowExpression(ThrowExpression node) {
-    if (isPrefsNotLoaded(node.expression.staticType)) {
-      sites.add(ThrowSite(node, null, direct: NotLoadedFailure.prefs));
+    final DartType? type = node.expression.staticType;
+    if (isPrefsNotLoaded(type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.prefs));
+    } else if (isRuntimeError(type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitThrowExpression(node);
   }
 
   @override
+  void visitAsExpression(AsExpression node) {
+    if (isUntypedOperand(node.expression.staticType) &&
+        _narrows(node.type.type) &&
+        !_typeChecked(node, const ResolvedLocalFacts()) &&
+        !coveredByCallee(node)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
+    }
+    super.visitAsExpression(node);
+  }
+
+  void _shape(AstNode node) {
+    if (isUntrustedShapeOp(
+          node,
+          typeOf: (Expression e) => e.staticType,
+          locals: const ResolvedLocalFacts(),
+          sdkMember: resolvedSdkMember,
+        ) &&
+        !coveredByCallee(node)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
+    }
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    _shape(node);
+    super.visitPostfixExpression(node);
+  }
+
+  @override
+  void visitIndexExpression(IndexExpression node) {
+    _shape(node);
+    super.visitIndexExpression(node);
+  }
+
+  @override
+  void visitPropertyAccess(PropertyAccess node) {
+    _shape(node);
+    super.visitPropertyAccess(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    _shape(node);
+    super.visitPrefixedIdentifier(node);
+  }
+
+  @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
-    final Element? target = resolvedAccessTarget(node);
+    final Element? target = resolvedAccessTarget(node) ?? _syncTearOff(node);
     if (target != null) sites.add(ThrowSite(node, target));
+  }
+
+  /// [node] 是交给 SDK 同步回调成员的方法 / 函数 tear-off（`xs.map(parse)`、
+  /// `xs.map(Foo.parse)`）：在调用处执行，算一次访问。
+  static Element? _syncTearOff(SimpleIdentifier node) {
+    final Element? element = node.element;
+    if (element is! MethodElement &&
+        element is! TopLevelFunctionElement &&
+        element is! LocalFunctionElement) {
+      return null;
+    }
+    final AstNode? parent = node.parent;
+    final AstNode expr =
+        parent is PrefixedIdentifier && identical(parent.identifier, node) ||
+            parent is PropertyAccess && identical(parent.propertyName, node)
+        ? parent!
+        : node;
+    return expr is Expression && syncCallbackArgument(expr, resolvedCallee)
+        ? element
+        : null;
   }
 
   @override
@@ -969,6 +2523,7 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
+    _shape(node);
     final NodeList<Argument> args = node.argumentList.arguments;
     if (args.isNotEmpty && isProviderRead(node.methodName.element)) {
       providerParts(
@@ -1062,22 +2617,22 @@ final class _ParsedLanguage extends _Language {
       <FunctionExpression, _Scope>{};
 
   @override
-  bool hasBody(Object target) {
+  bool hasBody(Object target, DerivedFailure failure) {
     if (target is FunctionDeclaration || target is FunctionExpression) {
       return true;
     }
     if (target is ProviderCreate) {
-      return cache.inDomain(target.variable.library);
+      return cache.inDomainFor(target.variable.library, failure);
     }
     if (target is! Element) return false;
     final LibraryElement? library = target.library;
     return _executableWithBody(target) &&
         library != null &&
-        cache.inDomain(library);
+        cache.inDomainFor(library, failure);
   }
 
   @override
-  _Body? bodyOf(Object key) {
+  _Body? bodyOf(Object key, DerivedFailure failure) {
     if (key is FunctionDeclaration) {
       final _Scope? scope = _localScopes[key];
       return scope == null
@@ -1089,13 +2644,13 @@ final class _ParsedLanguage extends _Language {
       return scope == null ? null : _Body(<AstNode>[key.body], scope);
     }
     if (key is ProviderCreate) {
-      final _Body? init = bodyOf(key.variable);
+      final _Body? init = bodyOf(key.variable, failure);
       final AstNode? root = init?.roots.firstOrNull;
       return root is Expression ? _Body(_createRoots(root), init!.ctx) : null;
     }
     if (key is! Element) return null;
     final LibraryElement? library = key.library;
-    if (library == null || !cache.inDomain(library)) return null;
+    if (library == null || !cache.inDomainFor(library, failure)) return null;
     final ParsedLibraryResult? parsed = cache.parsedLibrary(library);
     if (parsed == null) return null;
     // 没写出来的默认构造：跑类的字段初始化式（声明节点取类的）。
@@ -1488,7 +3043,7 @@ final class _ParsedLanguage extends _Language {
   }
 }
 
-class _PatternNames extends RecursiveAstVisitor<void> {
+class _PatternNames extends CodeVisitor {
   final Set<String> names = <String>{};
 
   @override
@@ -1498,13 +3053,20 @@ class _PatternNames extends RecursiveAstVisitor<void> {
   }
 }
 
-/// 解析树里一个体的访问 / 抛出点（闭包与嵌套局部函数声明的体除外）。
-class _ParsedSites extends RecursiveAstVisitor<void> {
+/// 解析树里一个体的访问 / 抛出点（闭包与嵌套局部函数声明的体除外；交给 SDK 同步回调
+/// 成员的闭包并入这个体，见 [_ResolvedSites]）。
+class _ParsedSites extends CodeVisitor {
   _ParsedSites(this.language, this.scope);
 
   final _ParsedLanguage language;
   final _Scope scope;
   final List<ThrowSite> sites = <ThrowSite>[];
+
+  /// 局部变量按词法作用域解析到的声明节点认。
+  late final LocalFacts _locals = SyntacticLocalFacts((SimpleIdentifier name) {
+    final Object? ref = language.resolveName(name, scope);
+    return ref is _Local ? ref.declaration : null;
+  });
 
   void _add(AstNode node, Object? ref) {
     final Object? target = switch (ref) {
@@ -1518,21 +3080,80 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
   }
 
   @override
-  void visitFunctionExpression(FunctionExpression node) {}
+  void visitFunctionExpression(FunctionExpression node) {
+    if (node.parent is FunctionDeclaration) return;
+    if (_enterInlineClosure(node, _callee)) node.body.accept(this);
+  }
+
+  /// 解析树里调用落到的元素（查不到 = null，不当同步回调）。
+  Element? _callee(AstNode call) => switch (call) {
+    MethodInvocation() => _element(language._invoked(call, scope, <AstNode>{})),
+    _ => null,
+  };
 
   @override
   void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
 
   @override
   void visitThrowExpression(ThrowExpression node) {
-    if (isPrefsNotLoaded(language.typeOf(node.expression, scope))) {
-      sites.add(ThrowSite(node, null, direct: NotLoadedFailure.prefs));
+    final DartType? type = language.typeOf(node.expression, scope);
+    if (isPrefsNotLoaded(type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.prefs));
+    } else if (isRuntimeError(type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitThrowExpression(node);
   }
 
+  /// 解析树没有静态类型：操作数的类型查得出来时按 [isUntypedOperand] 判；查不出来、操作数
+  /// 又是下标（`json['k'] as String`，解码结果的典型形状）时也算。
+  @override
+  void visitAsExpression(AsExpression node) {
+    final Expression operand = node.expression.unParenthesized;
+    final DartType? type = language.typeOf(operand, scope);
+    if ((isUntypedOperand(type) ||
+            (type == null && operand is IndexExpression)) &&
+        !_typeChecked(node, _locals) &&
+        !coveredByCallee(node)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
+    }
+    super.visitAsExpression(node);
+  }
+
+  void _shape(AstNode node) {
+    if (isUntrustedShapeOp(
+          node,
+          typeOf: (Expression e) => language.typeOf(e, scope),
+          locals: _locals,
+          // 解析树里查得到、落在本仓库的同名方法按体派生，不当 SDK 查找；查不到的按名字认。
+          sdkMember: (MethodInvocation call) {
+            final Object? invoked = language._invoked(call, scope, <AstNode>{});
+            return invoked is! _Local &&
+                !(invoked is Element &&
+                    invoked.library != null &&
+                    isRepoSource(invoked.library!));
+          },
+        ) &&
+        !coveredByCallee(node)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
+    }
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    _shape(node);
+    super.visitPostfixExpression(node);
+  }
+
+  @override
+  void visitIndexExpression(IndexExpression node) {
+    _shape(node);
+    super.visitIndexExpression(node);
+  }
+
   @override
   void visitMethodInvocation(MethodInvocation node) {
+    _shape(node);
     final Object? invoked = language._invoked(node, scope, <AstNode>{});
     final NodeList<Argument> args = node.argumentList.arguments;
     if (args.isNotEmpty && invoked is Element && isProviderRead(invoked)) {
@@ -1571,7 +3192,7 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
     }
     _add(node.methodName, invoked);
     // 方法名本身不再按裸名字认一次。
-    node.target?.accept(this);
+    syntacticReceiver(node)?.accept(this);
     node.typeArguments?.accept(this);
     node.argumentList.accept(this);
   }
@@ -1620,6 +3241,7 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    _shape(node);
     node.prefix.accept(this);
     if (node.identifier.inGetterContext()) {
       _add(
@@ -1638,7 +3260,8 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitPropertyAccess(PropertyAccess node) {
-    node.target?.accept(this);
+    _shape(node);
+    syntacticReceiver(node)?.accept(this);
     if (node.propertyName.inGetterContext()) {
       _add(
         node.propertyName,

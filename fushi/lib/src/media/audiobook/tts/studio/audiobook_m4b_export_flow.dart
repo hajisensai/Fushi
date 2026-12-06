@@ -72,6 +72,8 @@ Future<void> runAudiobookM4bExport({
     FushiToast.show(
       msg: ttsAudiobookExportFailureText(failure.code, failure.message),
     );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, stack) {
     ErrorLogService.instance.log('AudiobookExport', e, stack);
     FushiToast.show(

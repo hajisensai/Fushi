@@ -477,7 +477,8 @@ const List<MangaOcrModelFile> _tinyCtcManifest = <MangaOcrModelFile>[
 
 class _NoopPageSession implements MangaOcrPageSession {
   @override
-  Future<String> ocrPage(String relativeUrl) async => '';
+  Future<OcrPageResult> ocrPage(String relativeUrl) =>
+      Future<OcrPageResult>.error(StateError('not used'));
 
   @override
   Future<void> close() async {}

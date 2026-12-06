@@ -1,11 +1,11 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 
 /// 漫画互联包（互联完整支持批次：漫画此前在互联里完全不可下载/不可推送）。
 ///
@@ -53,7 +53,7 @@ MokuroPayload? readExportableMangaPayload(String extractDir) {
 /// 判据（整份 `manga.json` 解析 + 逐页核对）与整树打包都在一次性后台 isolate 里做，
 /// 理由同 `repackageExtractedEpub`。
 Future<bool> repackageMangaBook(String extractDir, String outputPath) =>
-    Isolate.run(
+    runIsolateWithRoots(
       () => _repackageMangaBookSync(extractDir, outputPath),
       debugName: 'repackage-manga',
     );
@@ -140,7 +140,7 @@ Future<Directory> extractMangaPackage(File zipFile) async {
     for (final ArchiveFile f in archive.files) {
       final String name = f.name.replaceAll('\\', '/');
       if (name.isEmpty) continue;
-      if (p.isAbsolute(name) || p.posix.split(name).contains('..')) {
+      if (p.isAbsolute(name) || hasParentSegment(name)) {
         throw FormatException('unsafe zip entry: $name');
       }
       final String destPath = p.join(out.path, name);
@@ -151,7 +151,11 @@ Future<Directory> extractMangaPackage(File zipFile) async {
       final File dest = File(destPath);
       await dest.parent.create(recursive: true);
       // 单条目 materialize（页图量级，MB 级峰值）；整包从不进内存。
-      await dest.writeAsBytes(f.content as List<int>, flush: true);
+      final Object? content = f.content;
+      if (content is! List<int>) {
+        throw FormatException('unreadable zip entry: $name');
+      }
+      await dest.writeAsBytes(content, flush: true);
     }
     return out;
   } catch (_) {

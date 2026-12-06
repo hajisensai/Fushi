@@ -36,7 +36,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/focus/focus_activation.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_card_tile.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_dialogs.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_inspector.dart';
@@ -57,10 +56,7 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -72,6 +68,9 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/models/app_model.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 「更改笔记类型」的入口（由别的模块提供）：传入要改的笔记 ID。
 typedef SrsChangeNoteTypeFlow =
@@ -218,7 +217,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     super.initState();
     _savedViews = decodeSrsBrowseSavedViews(_readSavedViewsPref());
     _columns = decodeSrsBrowseColumns(
-      ref.read(appProvider).srsBrowseTableColumns,
+      ref.read(preferencesRepositoryProvider).srsBrowseTableColumns,
     );
     // 组字结束时常常只有 composing 区间变、文本不变（日文输入法回车确认），TextField 的 onChanged 不报；
     // 草稿的提交值只能跟着控制器的整份 value 走。
@@ -757,7 +756,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
       () => _columns = decodeSrsBrowseColumns(encodeSrsBrowseColumns(picked)),
     );
     await ref
-        .read(appProvider)
+        .read(preferencesRepositoryProvider)
         .setSrsBrowseTableColumns(encodeSrsBrowseColumns(_columns));
   }
 
@@ -843,12 +842,13 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     ];
   }
 
-  String _readSavedViewsPref() => ref.read(appProvider).srsBrowseSavedViews;
+  String _readSavedViewsPref() =>
+      ref.read(preferencesRepositoryProvider).srsBrowseSavedViews;
 
   Future<void> _writeSavedViews(List<SrsBrowseSavedView> views) async {
     setState(() => _savedViews = views);
     await ref
-        .read(appProvider)
+        .read(preferencesRepositoryProvider)
         .setSrsBrowseSavedViews(encodeSrsBrowseSavedViews(views));
     if (_session != null) unawaited(_refreshMeta(_session!, first: false));
   }
@@ -1843,7 +1843,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final bool wide =
         MediaQuery.sizeOf(context).width >= kSrsBrowseSplitMinWidth;
@@ -1851,86 +1850,57 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
     final String title = _selecting
         ? t.srs_browse_selected_count(n: _selected.length)
         : t.srs_browse_title;
+    Widget scaffold({String? subtitle}) => FushiPageScaffold(
+      title: title,
+      subtitle: subtitle,
+      // 页头大字形态（重设计外壳）：视图切换与其余动作一起平铺成裸图标，放不下
+      // 从尾部收进「⋯」；搜索积木栏等控件留在正文顶部（同 MD3 浮动顶栏形态）。
+      masthead: true,
+      leading: masthead && _selecting
+          ? FushiIconButton(
+              key: const ValueKey<String>('srs_browse_clear_selection'),
+              icon: FushiIcons.close,
+              tooltip: t.srs_browse_select_none,
+              onTap: _clearSelection,
+            )
+          : null,
+      header: _buildTopBar(context, wide: wide),
+      actions: masthead
+          ? <Widget>[
+              for (final FushiToolbarItem item in <FushiToolbarItem>[
+                ..._toolbarItems(),
+                if (masthead) ..._layoutItems(wide),
+                ..._overflowItems(),
+              ])
+                FushiIconButton(
+                  key: item.key,
+                  icon: item.icon,
+                  tooltip: item.tooltip ?? item.label,
+                  enabled: item.onPressed != null,
+                  selected: item.selected,
+                  onTap: item.onPressed,
+                ),
+            ]
+          : const <Widget>[],
+      body: Builder(
+        builder: (BuildContext context) {
+          final Widget main = _buildMain(context, controls, wide: wide);
+          if (!wide) return main;
+          return _buildSplit(context, main);
+        },
+      ),
+    );
     return Focus(
       focusNode: _focusNode,
       autofocus: true,
       onKeyEvent: _onKey,
-      child: FushiPageScaffold(
-        title: title,
-        subtitle: apple ? _countText : null,
-        // 页头大字形态（重设计外壳）：视图切换与其余动作一起平铺成裸图标，放不下
-        // 从尾部收进「⋯」；搜索积木栏等控件留在正文顶部（同 MD3 浮动顶栏形态）。
-        masthead: true,
-        leading: masthead && _selecting
-            ? FushiIconButton(
-                key: const ValueKey<String>('srs_browse_clear_selection'),
-                icon: FushiIcons.close,
-                tooltip: t.srs_browse_select_none,
-                onTap: _clearSelection,
-              )
-            : null,
-        header: apple ? null : _buildTopBar(context, wide: wide),
-        actions: apple || masthead
-            ? <Widget>[
-                for (final FushiToolbarItem item in <FushiToolbarItem>[
-                  ..._toolbarItems(),
-                  if (masthead) ..._layoutItems(wide),
-                  ..._overflowItems(),
-                ])
-                  FushiIconButton(
-                    key: item.key,
-                    icon: item.icon,
-                    tooltip: item.tooltip ?? item.label,
-                    enabled: item.onPressed != null,
-                    selected: item.selected,
-                    onTap: item.onPressed,
-                  ),
-              ]
-            : const <Widget>[],
-        headerBottom: apple && !masthead
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: FushiDesignTokens.of(context).spacing.gap,
-                children: <Widget>[
-                  _buildLayoutSegments(context, wide: wide),
-                  controls,
-                ],
-              )
-            : null,
-        body: Builder(
-          builder: (BuildContext context) {
-            final Widget main = _buildMain(
-              context,
-              apple && !masthead ? null : controls,
-              wide: wide,
-            );
-            if (!wide) return main;
-            return _buildSplit(context, main);
-          },
-        ),
+      // 计数副行只在 Apple 页名下一行出现（MD3 由正文顶部的摘要行给出同一份计数）。
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => scaffold(),
+        apple: (BuildContext context) => scaffold(subtitle: _countText),
       ),
     );
   }
-
-  /// Apple 版顶栏下的视图切换（MD3 版在浮动顶栏里平铺）。
-  Widget _buildLayoutSegments(BuildContext context, {required bool wide}) =>
-      adaptiveSegmentedButton<_SrsBrowseLayout>(
-        context: context,
-        segments: <ButtonSegment<_SrsBrowseLayout>>[
-          for (final FushiToolbarItem i in _layoutItems(wide))
-            ButtonSegment<_SrsBrowseLayout>(
-              value: _SrsBrowseLayout.values.byName(
-                (i.key! as ValueKey<String>).value.substring(
-                  'srs-browse-layout-'.length,
-                ),
-              ),
-              label: Text(i.label),
-            ),
-        ],
-        selected: <_SrsBrowseLayout>{_layoutFor(wide)},
-        onSelectionChanged: (Set<_SrsBrowseLayout> v) => _setLayout(v.first),
-      );
 
   Widget _buildTopBar(BuildContext context, {required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1971,10 +1941,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage> {
   /// 搜索积木栏 + 快捷视图条 + （宽屏）健康条 + 「N 张 · 按 X」排序行。
   Widget _buildControls(BuildContext context, {required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final SrsBrowseHealthCounts? health = _health;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 
 import 'fake_asset_store.dart';
@@ -108,10 +109,16 @@ void main() {
   });
 
   test('作品图谱文件名与合集清单文件名互斥', () {
-    expect(isMediaLinksManifestName('media-links-devA.json'), isTrue);
-    expect(isMediaLinksManifestName('media-links.json'), isTrue);
-    expect(isCollectionsManifestName('media-links-devA.json'), isFalse);
-    expect(isMediaLinksManifestName('collections-devA.json'), isFalse);
-    expect(mediaLinksManifestNameFor(''), 'media-links.json');
+    expect(kMediaLinksManifestKind.isFileName('media-links-devA.json'), isTrue);
+    expect(kMediaLinksManifestKind.isFileName('media-links.json'), isTrue);
+    expect(
+      kCollectionsManifestKind.isFileName('media-links-devA.json'),
+      isFalse,
+    );
+    expect(
+      kMediaLinksManifestKind.isFileName('collections-devA.json'),
+      isFalse,
+    );
+    expect(kMediaLinksManifestKind.fileNameFor(''), 'media-links.json');
   });
 }

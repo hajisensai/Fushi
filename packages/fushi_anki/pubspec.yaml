@@ -20,6 +20,10 @@ dependencies:
   # SHA-256 / 逐字节复核、媒体引用扫描（MediaNameMatcher）走它，本包不再自带 Dart 实现。
   fushi_compute:
     path: ../fushi_compute
+  # App 通道的 Dart 契约（清单生成的 FushiChannels）：AnkiDroid 后端用 FushiChannels.anki，
+  # 不手写通道名。
+  fushi_platform:
+    path: ../fushi_platform
   meta: ^1.9.0
   # Windows 前台激活（AnkiDesktopForeground）要用 calloc/Utf16 做 Win32 FFI。
   ffi: ^2.1.3

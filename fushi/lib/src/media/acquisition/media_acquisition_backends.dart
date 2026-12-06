@@ -34,6 +34,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart'
     show
         LnReaderDownloadAborted,
@@ -118,14 +119,15 @@ class DiscoveryAcquisitionBackend implements MediaAcquisitionBackend {
 
   @override
   Future<List<MediaAcquisitionCandidate>> search(String query) async {
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
     final List<MediaAcquisitionCandidate> out = <MediaAcquisitionCandidate>[];
     for (final DiscoveryMediaKind kind in kinds) {
       final DiscoveryAggregateResult result;
       try {
         result = await service.load(
           DiscoveryRequest(kind: kind, query: query),
-          disabledSourceIds: appModel.discoveryDisabledSourceIds,
+          disabledSourceIds: appModel.discoveryHost.discoveryDisabledSourceIds,
         );
       } on Exception catch (error, stack) {
         ErrorLogService.instance.log(
@@ -198,7 +200,7 @@ class MihonMangaAcquisitionBackend implements MediaAcquisitionBackend {
 
   final AppModel appModel;
 
-  MihonManager get _manager => appModel.mihonManager;
+  MihonManager get _manager => appModel.onlineSourcesHost.mihonManager;
 
   @override
   Future<List<MediaAcquisitionCandidate>> search(String query) async {
@@ -260,7 +262,7 @@ class MihonMangaAcquisitionBackend implements MediaAcquisitionBackend {
         series: refreshed.series,
         chapters: refreshed.chapters,
       );
-      final OnlineMangaLibraryService service = appModel
+      final OnlineMangaLibraryService service = appModel.onlineSourcesHost
           .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon);
       final EpubBookRow row = await service.add(fetched);
       final OnlineMangaLibraryEntry entry =
@@ -290,7 +292,7 @@ class MihonMangaAcquisitionBackend implements MediaAcquisitionBackend {
       await appModel.mangaDownloadService.enqueueChapters(
         entry: entry,
         chapters: pending,
-        autoOcr: appModel.mangaDownloadAutoOcr,
+        autoOcr: appModel.prefsRepo.mangaDownloadAutoOcr,
       );
       return DownloadStartResult.started(<DownloadStartNotice>[
         ...notices,
@@ -327,13 +329,22 @@ class LnReaderNovelAcquisitionBackend implements MediaAcquisitionBackend {
 
   final AppModel appModel;
 
-  LnReaderManager get _manager => appModel.lnReaderManager;
+  LnReaderManager get _manager => appModel.onlineSourcesHost.lnReaderManager;
 
   @override
   Future<List<MediaAcquisitionCandidate>> search(String query) async {
-    await _manager.initialise();
+    // 已装列表只在就绪视图上：旧状态导入没完成时 requireReady 抛
+    // LnReaderStateUnavailable。按本接口「单源失败自己吞掉（记日志）」的契约记下
+    // 这次失败，而不是把空占位当成「没有已装源」去搜。
+    final LnReaderReady ready;
+    try {
+      ready = await _manager.requireReady();
+    } on LnReaderStateUnavailable catch (error, stack) {
+      ErrorLogService.instance.log('MediaAcquisition.lnreader', error, stack);
+      return const <MediaAcquisitionCandidate>[];
+    }
     final List<LnReaderInstalledPlugin> plugins = <LnReaderInstalledPlugin>[
-      for (final LnReaderInstalledPlugin plugin in _manager.installed)
+      for (final LnReaderInstalledPlugin plugin in ready.installed)
         if (plugin.enabled) plugin,
     ];
     final List<List<MediaAcquisitionCandidate>> perPlugin =
@@ -347,12 +358,16 @@ class LnReaderNovelAcquisitionBackend implements MediaAcquisitionBackend {
       task: (int i) async {
         final LnReaderInstalledPlugin plugin = plugins[i];
         try {
-          await _manager.load(plugin);
-          final List<LnReaderNovelItem> items = await _manager.runtime.search(
-            plugin.id,
-            query: query,
-            page: 1,
+          // 与源浏览页、AI 操作目录同一个取数会话（装载插件 → 搜索）。
+          final LnReaderSourceSession session = LnReaderSourceSession(
+            manager: _manager,
+            plugin: plugin,
           );
+          await session.prepare();
+          final List<LnReaderNovelItem> items = (await session.fetch(
+            OnlineBrowseQuery.search(query),
+            1,
+          )).items;
           perPlugin[i] = <MediaAcquisitionCandidate>[
             for (final LnReaderNovelItem item in items.take(
               kMediaAcquisitionPerSourceLimit,
