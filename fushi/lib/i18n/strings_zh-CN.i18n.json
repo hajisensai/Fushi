@@ -2550,6 +2550,8 @@
   "delete_prompt_title": "其他设备已删除",
   "delete_scope_no_channel": "未配置同步，本次删除只影响这台设备",
   "delete_scope_sync_everywhere": "从所有设备删除",
+  "delete_scope_sync_everywhere_confirm": "这会同时在你其他已同步的设备上删除，且无法撤销。确定要从所有设备删除吗？",
+  "delete_scope_sync_everywhere_confirm_action": "从所有设备删除",
   "delete_scope_sync_everywhere_desc": "勾选后，其他设备下次同步时会确认删除；不勾选则其他设备保留",
   "delete_statistics": "同时删除统计数据",
   "delete_statistics_book_desc": "该书的阅读时长、阅读字数与查词/制卡计数将从统计中移除，并同步到其他设备",
