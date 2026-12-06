@@ -18,6 +18,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -171,10 +172,8 @@ Future<SrsPickedMedia?> _pasteClipboardImage() async {
 }
 
 Future<SrsPickedMedia?> _recordAudio(BuildContext context) async {
-  final Directory scratch = await AppPaths.scratchDirectory();
   final String path = p.join(
-    scratch.path,
-    'srs_record',
+    appScratchPath(AppStorageArea.srsRecordTemp),
     '${DateTime.now().millisecondsSinceEpoch}',
     'recording.m4a',
   );
@@ -479,7 +478,9 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
 
   Future<SrsMediaStore> _mediaStore() async {
     final SrsMediaStore? store = await ref.read(srsMediaStoreProvider.future);
-    if (store == null) throw StateError('srs media store unavailable');
+    if (store == null) {
+      throw const SrsUnavailableException('srs media store unavailable');
+    }
     return store;
   }
 
@@ -503,7 +504,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
         media.bytes,
       );
       _model.edit(apply(_model.value, name));
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldEditor.$what', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -525,7 +526,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
         return;
       }
       await ref.read(srsSoundPlayerProvider)(file.path);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldEditor.play', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import '../storage/stored_path.dart';
+
 // ── music_video_prints / music_video_match_checks（schema v173）────────────────
 //
 // 本地 MV 自动匹配（曲目 ↔ 附近视频 / 蓝光流的声纹对齐）的两张缓存：让「一个视频一辈子
@@ -16,7 +18,7 @@ import 'package:drift/drift.dart';
 @DataClassName('MusicVideoPrintRow')
 class MusicVideoPrints extends Table {
   /// 视频文件的本机绝对路径。
-  TextColumn get path => text()();
+  TextColumn get path => text().map(const StoredPathConverter())();
 
   /// 算声纹当时的文件大小（字节），失效判据。
   IntColumn get fileSizeBytes => integer()();
@@ -40,7 +42,7 @@ class MusicVideoMatchChecks extends Table {
   TextColumn get trackUid => text()();
 
   /// 对过的视频文件本机路径。
-  TextColumn get videoPath => text()();
+  TextColumn get videoPath => text().map(const StoredPathConverter())();
 
   /// 对齐当时视频文件的大小（字节）：文件换了就要重对。
   IntColumn get fileSizeBytes => integer()();

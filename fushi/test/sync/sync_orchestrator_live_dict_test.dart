@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -61,16 +62,20 @@ Future<void> _seedDictionary(
 }
 
 /// 构造并认证一个 [InterconnectSyncBackend]，fake probe 总返回 true。
+///
+/// 配对列表写在本机库 [db] 里（与 orchestrator 同一个库，同生产）：按 host 记账的状态
+/// （词典目录行等）经配对账本核对 host 键（`SyncRepository.updateHostKeyedState`），配对
+/// 不在这个库里就对不上任何一台 host。
 Future<InterconnectSyncBackend> _buildClientBackend({
+  required FushiDatabase db,
   required String base,
   required String token,
 }) async {
-  final FushiDatabase db = _memDb();
   final SyncRepository repo = SyncRepository(db);
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -82,7 +87,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 /// 用 [backend] 构造只开 syncDictionary 的 orchestrator。
 SyncOrchestrator _orchestrator(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   Directory dictRoot,
   Directory tmp,
 ) => SyncOrchestrator(
@@ -91,12 +96,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: dictRoot,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: true,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.dictionaries},
 );
 
 // ── Fake staged backend（同 sync_orchestrator_test.dart 里的 FakeSyncBackend）──
@@ -299,6 +299,7 @@ void main() {
       final Directory tmp = Directory(p.join(work.path, 'tmp_pull'))
         ..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
+        db: localDb,
         base: serverBase,
         token: token,
       );
@@ -337,6 +338,7 @@ void main() {
       final Directory tmp = Directory(p.join(work.path, 'tmp_place'))
         ..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
+        db: localDb,
         base: serverBase,
         token: token,
       );
@@ -396,6 +398,7 @@ void main() {
       final Directory tmp = Directory(p.join(work.path, 'tmp_restore'))
         ..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
+        db: localDb,
         base: serverBase,
         token: token,
       );
@@ -441,6 +444,7 @@ void main() {
       final Directory tmp = Directory(p.join(work.path, 'tmp_push'))
         ..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
+        db: localDb,
         base: serverBase,
         token: token,
       );
@@ -475,6 +479,7 @@ void main() {
 
       final Directory tmp = Directory(p.join(work.path, 'tmp'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
+        db: localDb,
         base: serverBase,
         token: token,
       );
@@ -514,6 +519,7 @@ void main() {
       final Directory tmp = Directory(p.join(work.path, 'tmp_rt'))
         ..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
+        db: localDb,
         base: serverBase,
         token: token,
       );

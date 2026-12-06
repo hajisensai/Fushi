@@ -9,7 +9,7 @@
 分组好的 top-N 例句。倒排索引与查询状态全在 Rust（`src/corpus.rs`），Dart 只送原文、取结果。
 Dart 绑定在 `packages/fushi_corpus/`（纯 Dart，无 Flutter / 插件依赖）。无外部 crate 依赖。
 
-**硬依赖，没有 Dart 回退**：Dart 侧加载失败抛 `FushiCorpusUnavailableError`，测试找不到库判红、
+**硬依赖，没有 Dart 回退**：Dart 侧加载失败抛 `NativeLibraryUnavailableError`，测试找不到库判红、
 不 skip。`tool/native_libs.ps1` 负责本机备库（兄弟 worktree 同源码产物直接拷，否则 cargo 编）；
 测试可用 `FUSHI_CORPUS_LIB=<库绝对路径>` 指定。无头服务端（`fushi_server`）不依赖它。
 

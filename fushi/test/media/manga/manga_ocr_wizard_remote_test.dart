@@ -97,24 +97,11 @@ class _NoopLensRunner implements GoogleLensMangaOcrRunner {
   }) => throw UnimplementedError();
 
   @override
-  Stream<MangaOcrVolumeEvent> ocrFolder({
-    required String imageDirPath,
-    String? volumeTitle,
-    int startPage = 0,
-    bool onlyMissing = false,
-    String language = 'ja',
-    MangaOcrPageFocus? focus,
-  }) => const Stream<MangaOcrVolumeEvent>.empty();
-
-  @override
   Future<MokuroImage> recognizePageBytes(
     Uint8List bytes, {
     required String relativeUrl,
     required String language,
   }) => throw UnimplementedError();
-
-  @override
-  Future<void> clearCache(String imageDirPath) async {}
 }
 
 const MangaOcrRemoteTarget _capableTarget = MangaOcrRemoteTarget(

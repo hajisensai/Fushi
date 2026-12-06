@@ -85,6 +85,16 @@ Commands (cwd anywhere inside the repo):
       native_libs.ps1, which writes it with its own atomic rename (Win32 POSIX-semantics rename).
   stamp-write <library> [<tree>]
       writes the stamp (temp file + os.replace), or deletes it without <tree>. For native_libs.sh.
+  route-paths <windows|macos|ios|server> [<path>...]
+  route-regex <windows|macos|ios|server> [<path>...]
+      the committed native inputs a build-multiplatform.yml platform job reads (its PR path gate,
+      fushi/test/build/multiplatform_pr_gating_guard_test.dart): `paths <crate>` plus `abi-inputs <crate>`
+      for every crate the target builds -- windows / macos / ios: the platform has an
+      entry or a build script (the iOS umbrella's paths carry every member's); server: `server` crates
+      -- plus the extra <path>s (the caller passes `names.sh --inputs <platform>`, the persisted
+      artifacts' inputs). route-regex prints them as one ERE / Dart RegExp, `^(<path>|...)(/|$)`.
+      A new crate, path dependency (fushi_ffi_core) or external source reaches the gate by itself;
+      nobody copies native directory names into the workflow.
   tree-key <path>...
       sha256 over `git ls-tree -r --full-tree HEAD -- <path>...` minus Markdown blobs. Fails when a
       path matches nothing (a renamed directory must not turn a key into a constant).
@@ -92,6 +102,26 @@ Commands (cwd anywhere inside the repo):
       `<name>\\t<artifact>\\t<required>\\t<build script>` for every crate the app wiring bundles on <platform>.
   ios-checks
       `<name>\\t<abi_symbol>` for every iOS umbrella member that has an ABI handshake symbol.
+  abi-inputs <crate>
+      the committed files `abi-expected <crate>` derives the set from, besides the registry itself
+      (native/crates.json, tool/native_crates.py): the binding package's lib/, the NativeCalls file the common
+      export names come from, the `linked_symbols` file. Every CI job that runs the crate's verify_abi.sh /
+      the umbrella's abi-verify must be triggered by them (route-paths carries them; the native-<crate>-gate
+      guard asks for them). Nothing for a crate without a binding package or ABI handshake.
+  abi-expected <crate> [--without <dir>]...
+      the C symbols a built artifact of <crate> must export, one per line (abi_expected: the binding
+      package's `NativeFn('<symbol>', ...)` declarations and its spec's `abiSymbol`, the NativeCalls common
+      exports of an `exportsPrefix` spec, registered `linked_symbols`). Each
+      `abi-verify` compares it with an artifact; `check` compares the same set with the source. --without:
+      a directory under <dart_package>/lib the artifact is built without (fushi_music `src/plugin` on iOS).
+      Exits 1 when the set does not hold the crate's abi_symbol.
+  abi-verify <crate> --artifact <label> [--without <dir>]...
+      reads the names an artifact exports from stdin (one per line, as nm printed them, Mach-O `_` already
+      stripped) and diffs abi-expected's set against them here, as sets: exits 1 with a `::error` line naming
+      every missing symbol, otherwise prints the size of the expected set. Every native/<crate>/verify_abi.sh
+      and the iOS umbrella build only extract the names; none sorts or `comm`s them itself (a shell
+      `sort -u` collates by locale, Python's `sorted` by code point: on macOS en_US.UTF-8 `comm` then
+      reported ffc_crypto_aes_cbc_* missing from an artifact that exported them).
   check
       validate the registry against the tree (exit 1 with one line per problem), including the
       hand-written wiring ratchet (native/crates_wiring_baseline.json).
@@ -163,14 +193,15 @@ ID_AUDIT_FEATURE = "id_audit"
 CRATE_KEYS = frozenset(
     {
         "name", "language", "dart_package", "abi_symbol", "host_test_lib", "test_features", "id_audit",
-        "aggregate", "server", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
-        "env_prefix",
+        "aggregate", "server", "server_helper", "external_sources", "key_extra_inputs", "toolchain_file", "build", "platforms",
+        "env_prefix", "linked_symbols",
     }
 )
 PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "via", "abis"})
-# Rust crates with a Dart binding package but no ABI handshake symbol yet. Only shrinks: a new crate
-# gets a `<prefix>_abi_version` export (the iOS pre-compile check and a stale-library mismatch need it).
-NO_ABI_HANDSHAKE = ("fushi_web_core", "fushi_p2p")
+# Rust crates with a Dart binding package but no ABI handshake symbol yet. Empty and stays empty: every
+# crate exports `<prefix>_abi_version` through native/fushi_ffi_core's `ffi_exports!` (the iOS pre-compile
+# check and a stale-library mismatch need it).
+NO_ABI_HANDSHAKE: tuple = ()
 WIRING_BASELINE = "native/crates_wiring_baseline.json"
 
 
@@ -204,9 +235,16 @@ class Crate:
     toolchain_file: Optional[str]
     build: Dict[str, str]
     platforms: Dict[str, PlatformEntry] = field(default_factory=dict)
+    # Registry `server_helper`: a helper executable (not a library) the headless fushi_server bundle
+    # ships next to its executable (bundle/bin), built by its own build.linux script.
+    server_helper: bool = False
     # Registry `env_prefix`: only for a library whose variables predate the registry and are read
     # outside the repo (fushidicts: the documented FUSHI_DICTS_LIB of the headless server).
     env_prefix_override: Optional[str] = None
+    # Registry `linked_symbols`: a Dart file under the binding package listing the C symbols an upstream
+    # dependency crate links into this library (their source is not in this repo). abi_expected adds them
+    # and their prefixes; `check` holds every such literal in the binding to the list.
+    linked_symbols: Optional[str] = None
 
     @property
     def dir(self) -> str:
@@ -258,8 +296,8 @@ def _platform_entry(crate: str, platform: str, raw: dict) -> PlatformEntry:
     )
 
 
-def load(root: Optional[Path] = None) -> List[Crate]:
-    path = (root or repo_root()) / "native" / "crates.json"
+def load(root: Path) -> List[Crate]:
+    path = root / "native" / "crates.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != 1:
         raise RegistryError(f"{path}: unsupported schema {data.get('schema')!r}")
@@ -303,12 +341,14 @@ def load(root: Optional[Path] = None) -> List[Crate]:
                 id_audit=bool(raw.get("id_audit", False)),
                 aggregate=raw.get("aggregate"),
                 server=bool(raw.get("server", False)),
+                server_helper=bool(raw.get("server_helper", False)),
                 external_sources=tuple(raw.get("external_sources", [])),
                 key_extra_inputs=tuple(raw.get("key_extra_inputs", [])),
                 toolchain_file=raw.get("toolchain_file"),
                 build=dict(raw.get("build", {})),
                 platforms=platforms,
                 env_prefix_override=env_prefix,
+                linked_symbols=raw.get("linked_symbols"),
             )
         )
     return crates
@@ -330,16 +370,74 @@ def aggregate_members(crates: Sequence[Crate], aggregate: Crate) -> List[Crate]:
     ]
 
 
-def source_paths(crates: Sequence[Crate], crate: Crate) -> List[str]:
+_PATH_DEP = re.compile(r'path\s*=\s*"\.\./([A-Za-z0-9_]+)"')
+
+
+def native_path_deps(root: Path, crate: Crate) -> List[str]:
+    """`native/<x>` dirs this Rust crate links as Cargo path dependencies (e.g. fushi_ffi_core).
+
+    They are not libraries of their own (no artifact, not registered) -- their source is part of
+    every dependent crate's source key, so editing them rebuilds those libraries. Derived from
+    <root>'s Cargo.toml files, never listed by hand. Transitive path deps are followed.
+    """
+    base = root
+    seen: List[str] = []
+    todo: List[str] = [crate.dir]
+    while todo:
+        manifest = base / todo.pop() / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        for name in _PATH_DEP.findall(manifest.read_text(encoding="utf-8")):
+            dep = f"native/{name}"
+            if dep != crate.dir and dep not in seen and (base / dep / "Cargo.toml").is_file():
+                seen.append(dep)
+                todo.append(dep)
+    return seen
+
+
+def source_paths(root: Path, crates: Sequence[Crate], crate: Crate) -> List[str]:
     paths: List[str] = [crate.dir, *crate.external_sources, *crate.key_extra_inputs]
+    if crate.language == "rust":
+        paths.extend(native_path_deps(root, crate))
     if crate.aggregate:
         for member in aggregate_members(crates, crate):
-            paths.extend(source_paths(crates, member))
+            paths.extend(source_paths(root, crates, member))
     unique: List[str] = []
     for p in paths:
         if p not in unique:
             unique.append(p)
     return unique
+
+
+ROUTE_TARGETS = ("windows", "macos", "ios", "server")
+
+
+def route_paths(root: Path, crates: Sequence[Crate], target: str, extra: Sequence[str] = ()) -> List[str]:
+    """Committed native inputs the build-multiplatform.yml job of <target> reads (see `route-paths`)."""
+    if target not in ROUTE_TARGETS:
+        raise RegistryError(f"route target must be one of {ROUTE_TARGETS}, got {target!r}")
+    out: List[str] = []
+    for c in crates:
+        builds = c.server if target == "server" else (target in c.platforms or target in c.build)
+        if not builds:
+            continue
+        for path in (*source_paths(root, crates, c), *([c.dart_package] if c.dart_package else []), *abi_inputs(root, c)):
+            if path not in out:
+                out.append(path)
+    for path in extra:
+        path = path.strip().rstrip("/")
+        if path and path not in out:
+            out.append(path)
+    # A path under another listed path adds nothing (fushi_music's native/fushi_compute/src/legacy_text.rs).
+    return sorted(p for p in out if not any(p.startswith(f"{q}/") for q in out))
+
+
+def route_regex(paths: Sequence[str]) -> str:
+    """One ERE (also a Dart RegExp) matching every repo path at or under one of <paths>."""
+    if not paths:
+        raise RegistryError("route-regex: no paths (a gate that matches nothing is a silent hole)")
+    escaped = [re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", p) for p in paths]
+    return "^(" + "|".join(escaped) + ")(/|$)"
 
 
 def _git(root: Path, *args: str) -> bytes:
@@ -399,7 +497,7 @@ def is_dirty(root: Path, paths: Sequence[str]) -> bool:
 
 
 def crate_key(root: Path, crates: Sequence[Crate], crate: Crate, with_features: bool) -> str:
-    key = tree_key(root, source_paths(crates, crate), strict=True)
+    key = tree_key(root, source_paths(root, crates, crate), strict=True)
     if with_features and crate.test_features:
         key = f"{key}+{crate.test_features}"
     return key
@@ -612,7 +710,7 @@ def host_stale(
                 todo = [rel for rel in libs if rel != loaded]
         if not todo:
             continue
-        dirty = is_dirty(root, source_paths(crates, c))
+        dirty = is_dirty(root, source_paths(root, crates, c))
         tree = "" if dirty else crate_key(root, crates, c, with_features=True)
         for rel in todo:
             lib = str(root / rel)
@@ -701,6 +799,39 @@ def select(
     return out
 
 
+SERVER_BUNDLE_WORKFLOW = ".github/workflows/build-multiplatform.yml"
+SERVER_BUNDLE_BIN = "build/fushi_server_linux/bundle/bin"
+_SERVER_HELPER_INSTALL = re.compile(
+    r"native/([A-Za-z0-9_]+)/\S+[^\n]*--install-dir\s+[\"']?" + re.escape(SERVER_BUNDLE_BIN) + r"\b"
+)
+
+
+def _check_server_helpers(root: Path, crates: Sequence[Crate]) -> List[str]:
+    """The crates the server bundle job installs into bundle/bin must be exactly the server_helper ones.
+
+    `server_helper` feeds the server PR path filter; the bundle step that actually builds the helpers is a
+    hand-written workflow line. Reconcile the two so a new helper cannot ship without its path filter (or
+    be flagged without being built).
+    """
+    path = root / SERVER_BUNDLE_WORKFLOW
+    if not path.is_file():
+        return [f"{SERVER_BUNDLE_WORKFLOW} does not exist (server_helper reconciliation reads it)"]
+    installed = set(_SERVER_HELPER_INSTALL.findall(_read(path)))
+    flagged = {c.dir.split("/", 1)[-1] for c in crates if c.server_helper}
+    problems: List[str] = []
+    for name in sorted(installed - flagged):
+        problems.append(
+            f"native/{name} is installed into {SERVER_BUNDLE_BIN} by {SERVER_BUNDLE_WORKFLOW} "
+            "but is not server_helper=true in native/crates.json (the server path filter would miss it)"
+        )
+    for name in sorted(flagged - installed):
+        problems.append(
+            f"native/{name} is server_helper=true but {SERVER_BUNDLE_WORKFLOW} never installs it into "
+            f"{SERVER_BUNDLE_BIN}"
+        )
+    return problems
+
+
 def check(root: Path, crates: Sequence[Crate]) -> List[str]:
     problems: List[str] = []
     names = {c.name for c in crates}
@@ -709,7 +840,13 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
         for p in (root / "native").iterdir()
         if p.is_dir() and p.name != "third_party_licenses" and not p.name.startswith(".")
     )
-    for missing in sorted(set(on_disk) - names):
+    linked = {
+        dep.split("/", 1)[1]
+        for c in crates
+        if c.language == "rust" and (root / c.dir).is_dir()
+        for dep in native_path_deps(root, c)
+    }
+    for missing in sorted(set(on_disk) - names - linked):
         problems.append(f"native/{missing} is not registered in native/crates.json")
     for c in crates:
         if not (root / c.dir).is_dir():
@@ -725,6 +862,9 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
         for rel in (*c.external_sources, *c.key_extra_inputs):
             if not (root / rel).exists():
                 problems.append(f"{c.name}: listed input {rel} does not exist")
+        for rel in abi_inputs(root, c):
+            if not (root / rel).exists():
+                problems.append(f"{c.name}: ABI input {rel} (abi_inputs) does not exist")
         if c.dart_package and not (root / c.dart_package / "pubspec.yaml").is_file():
             problems.append(f"{c.name}.dart_package: {c.dart_package}/pubspec.yaml does not exist")
         if c.host_test_lib:
@@ -757,6 +897,12 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
                     f"references {c.dir} (it compiles the library from source inside the gradle build)"
                 )
         problems.extend(_check_build_contract(root, c))
+        if c.server and c.server_helper:
+            problems.append(f"{c.name}: server (bundled library) and server_helper (bundled executable) are exclusive")
+        if c.server_helper and "linux" not in c.build:
+            problems.append(f"{c.name}: server_helper=true needs build.linux (the server bundle ships it)")
+    problems.extend(_check_server_helpers(root, crates))
+    for c in crates:
         if c.server:
             linux = c.platforms.get("linux")
             if linux is None or not linux.artifact or "linux" not in c.build:
@@ -776,20 +922,93 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
             )
         if c.abi_symbol and c.name in NO_ABI_HANDSHAKE:
             problems.append(f"{c.name}: has an abi_symbol now; remove it from NO_ABI_HANDSHAKE in tool/native_crates.py")
-        if c.abi_symbol and c.dart_package:
-            pkg = root / c.dart_package / "lib"
-            needle = f"'{c.abi_symbol}'"
-            if pkg.is_dir() and not any(needle in f.read_text(encoding="utf-8", errors="replace") for f in pkg.rglob("*.dart")):
-                problems.append(f"{c.name}: abi_symbol {c.abi_symbol} is not looked up anywhere under {c.dart_package}/lib")
+        if c.abi_symbol and c.dart_package and (root / c.dart_package / "lib").is_dir():
+            if c.abi_symbol not in native_fn_scan(root, c)[0]:
+                problems.append(
+                    f"{c.name}: abi_symbol {c.abi_symbol} is neither the `abiSymbol:` of a library spec nor a "
+                    f"NativeFn declaration under {c.dart_package}/lib"
+                )
     for stale in sorted(set(NO_ABI_HANDSHAKE) - names):
         problems.append(f"NO_ABI_HANDSHAKE names {stale}, which is not registered")
+    problems.extend(_check_umbrella_abi_script(root))
     problems.extend(check_wiring(root, crates))
     return problems
 
 
 def _dart_code(path: Path) -> str:
-    """A Dart file without its comment-only lines (a name that survives only in a comment is not loaded)."""
-    return "\n".join(line for line in _read(path).splitlines() if not line.lstrip().startswith("//"))
+    """A Dart file without its comments (a name that survives only in a comment is not loaded)."""
+    return strip_dart_comments(_read(path))
+
+
+def strip_dart_comments(src: str) -> str:
+    """`src` with every `//` and (nested) `/* */` comment blanked; strings and newlines are kept.
+
+    A small lexer, not a line filter: `/* 'ffc_x' */` and `f(); // 'ffc_x'` must not count, while
+    `'https://...'` and `'/*'` inside a string must stay. Handles raw strings (`r'..'`), triple quotes and
+    `${...}` interpolation (whose code may hold quotes and comments of its own).
+    """
+    out: List[str] = []
+    i, n = 0, len(src)
+    # Each frame: ("str", quote, raw) inside a string literal, or ("interp", depth) inside `${...}`.
+    stack: List[Tuple] = []
+    while i < n:
+        top = stack[-1] if stack else None
+        ch = src[i]
+        if top is not None and top[0] == "str":
+            quote, raw = top[1], top[2]
+            if not raw and ch == "\\" and i + 1 < n:
+                out.append(src[i : i + 2])
+                i += 2
+                continue
+            if not raw and src.startswith("${", i):
+                stack.append(("interp", 0))
+                out.append("${")
+                i += 2
+                continue
+            if src.startswith(quote, i):
+                stack.pop()
+                out.append(quote)
+                i += len(quote)
+                continue
+            if ch == "\n" and len(quote) == 1:  # unterminated single-line string: recover
+                stack.pop()
+            out.append(ch)
+            i += 1
+            continue
+        if src.startswith("//", i):
+            end = src.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        if src.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if src.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif src.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            out.append("".join(c if c == "\n" else " " for c in src[i:j]))
+            i = j
+            continue
+        if ch in "'\"":
+            quote = ch * 3 if src.startswith(ch * 3, i) else ch
+            raw = i > 0 and src[i - 1] == "r" and not (i > 1 and (src[i - 2].isalnum() or src[i - 2] in "_$"))
+            stack.append(("str", quote, raw))
+            out.append(quote)
+            i += len(quote)
+            continue
+        if top is not None and top[0] == "interp":
+            if ch == "{":
+                stack[-1] = ("interp", top[1] + 1)
+            elif ch == "}":
+                if top[1] == 0:
+                    stack.pop()
+                else:
+                    stack[-1] = ("interp", top[1] - 1)
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _read(path: Path) -> str:
@@ -803,6 +1022,535 @@ def _cargo_features(root: Path, crate: Crate) -> List[str]:
         return []
     match = re.search(r"^\[features\]\s*$(.*?)(?=^\[|\Z)", _read(manifest), re.M | re.S)
     return re.findall(r"^([A-Za-z0-9_-]+)\s*=", match.group(1), re.M) if match else []
+
+
+# A C export in Rust source: `#[no_mangle]` / `#[unsafe(no_mangle)]` (other attributes may follow) on an
+# `extern "C" fn`. A plain `extern "C" fn` without it is a callback, not a symbol the library exports.
+_RUST_NO_MANGLE_FN = re.compile(
+    r'#\[\s*(?:unsafe\s*\(\s*)?no_mangle\s*\)?\s*\](?:\s*#\[[^\]]*\])*\s*'
+    r'(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?extern\s+"C"\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)'
+)
+# `fushi_ffi_core::ffi_exports! { abi_version: ffc_abi_version = ...; free_bytes: ffc_free_bytes; ... }`:
+# every entry whose value is a bare identifier is an exported function the macro defines (`kinds:` names a
+# Rust path, `a::b`, and is not an export).
+_FFI_EXPORTS_BLOCK = re.compile(r"ffi_exports!\s*\{(.*?)\}", re.S)
+_FFI_EXPORTS_ENTRY = re.compile(r"\b[a-z_]+\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*[=;]")
+
+
+def rust_exports(root: Path, c: Crate) -> Dict[str, str]:
+    """C symbols the crate's own source exports -> the file (repo-relative) that declares it.
+
+    Covers the crate's `src/` and its `external_sources` (`.rs` only). Symbols a dependency crate links in
+    (fushi_compute's `fcp_*` from the upstream fushi_asr_cue_post) are not here: they are not in this repo
+    and do not use the crate's own prefix.
+    """
+    files = sorted((root / c.dir / "src").rglob("*.rs")) if (root / c.dir / "src").is_dir() else []
+    files += [root / rel for rel in c.external_sources if rel.endswith(".rs") and (root / rel).is_file()]
+    found: Dict[str, str] = {}
+    for f in files:
+        code = _read(f)
+        names = _RUST_NO_MANGLE_FN.findall(code)
+        for block in _FFI_EXPORTS_BLOCK.findall(code):
+            names += _FFI_EXPORTS_ENTRY.findall(block)
+        for name in names:
+            found.setdefault(name, f.relative_to(root).as_posix())
+    return found
+
+
+# `NativeCalls.commonSymbolsOf` in the shared FFI view: the `<p>_free_bytes` / `_free_string` / `_last_error`
+# names the loader looks up for a spec that sets `exportsPrefix: '<p>'`. They are built by interpolation
+# (`'${prefix}_free_bytes'`), so no binding package spells them out; abi_expected reads the templates here.
+FFI_COMMON_EXPORTS = "packages/fushi_ffi_view/lib/src/native_call.dart"
+_COMMON_SYMBOLS_OF = re.compile(r"commonSymbolsOf\s*\(\s*String\s+prefix\s*\)\s*=>\s*<String>\s*\[(.*?)\]", re.S)
+_COMMON_SYMBOL_TEMPLATE = re.compile(r"""['"]\$\{prefix\}(_[a-z0-9_]+)['"]""")
+_EXPORTS_PREFIX = re.compile(r"""\bexportsPrefix\s*:\s*['"]([a-z][a-z0-9]*)['"]""")
+# `abiSymbol: '<p>_abi_version'` of a library spec: the loader (fushi_ffi_view) looks it up by that name.
+_ABI_SYMBOL_SPEC = re.compile(r"""\babiSymbol\s*:\s*'([a-z][a-z0-9]*_[a-z0-9_]+)'""")
+# The pieces of a NativeFn declaration (BUG-5776): `NativeFn` / `NativeFn.optional`, optionally with type
+# arguments, then `(`; its first argument the symbol as a plain single-quoted literal; the lookup closure's
+# parameter; a `DynamicLibrary` lookup member (`.lookup` / `.lookupFunction`, called with or without type
+# arguments, or torn off) and the receiver before it.
+_NATIVE_FN = re.compile(r"\bNativeFn\b")
+_NATIVE_FN_SYMBOL = re.compile(r"""\s*'([a-z][a-z0-9]*_[a-z0-9_]+)'\s*,""")
+_LOOKUP_CLOSURE = re.compile(r"\(\s*(?:String\s+)?([A-Za-z_]\w*)\s*\)\s*=>")
+_RAW_LOOKUP = re.compile(r"\.(?:lookupFunction|lookup)\b")
+_RECEIVER = re.compile(r"([A-Za-z_$][\w$]*)\s*$")
+_RECEIVER_CHAIN = re.compile(r"([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*$")
+_OPTIONAL_LIBRARY = re.compile(r"\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*,")
+_LOOKUP_ARG = re.compile(r"\s*([A-Za-z_]\w*)\s*[,)]")
+_C_SYMBOL_LITERAL = re.compile(r"""['"]([a-z][a-z0-9]*_[a-z0-9_]+)['"]""")
+
+
+def abi_prefix(symbol: str) -> str:
+    """`ffc_abi_version` -> `ffc`: the part of a C symbol before its first underscore."""
+    return symbol.split("_", 1)[0]
+
+
+def common_export_suffixes(root: Path) -> List[str]:
+    """`_free_bytes`, `_free_string`, `_last_error`: the templates of `NativeCalls.commonSymbolsOf`."""
+    path = root / FFI_COMMON_EXPORTS
+    match = _COMMON_SYMBOLS_OF.search(_dart_code(path)) if path.is_file() else None
+    suffixes = _COMMON_SYMBOL_TEMPLATE.findall(match.group(1)) if match else []
+    if not suffixes:
+        raise RegistryError(
+            f"{FFI_COMMON_EXPORTS}: no `'${{prefix}}_...'` entries in NativeCalls.commonSymbolsOf "
+            "(moved or reformatted; tool/native_crates.py reads the common export names from it)"
+        )
+    return suffixes
+
+
+def linked_symbols(root: Path, c: Crate) -> List[str]:
+    """The C symbols registry `linked_symbols` lists: linked into the library from an upstream crate.
+
+    Their Rust source is not in this repo (fushi_compute links fushi_asr_cue_post's `fcp_*`), so the
+    registered list is what a binding literal with one of their prefixes is checked against.
+    """
+    if not c.linked_symbols:
+        return []
+    path = root / c.linked_symbols
+    return sorted(set(_C_SYMBOL_LITERAL.findall(_dart_code(path)))) if path.is_file() else []
+
+
+def _skip_ws(code: str, i: int) -> int:
+    while i < len(code) and code[i].isspace():
+        i += 1
+    return i
+
+
+def _skip_type_args(code: str, i: int) -> int:
+    """The index after a balanced `<...>` at `i` (or `i` when there is none)."""
+    if i >= len(code) or code[i] != "<":
+        return i
+    depth = 0
+    while i < len(code):
+        if code[i] == "<":
+            depth += 1
+        elif code[i] == ">":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return i
+
+
+def _close_paren(code: str, i: int) -> int:
+    """The index of the `)` matching the `(` at `i`, skipping string literals."""
+    depth = 0
+    while i < len(code):
+        ch = code[i]
+        if ch in "'\"":
+            j = i + 1
+            while j < len(code) and code[j] != ch:
+                j += 2 if code[j] == "\\" else 1
+            i = j
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(code)
+
+
+def _is_static_type_member(code: str, dot: int) -> bool:
+    """`InternetAddress.lookup` / `io.InternetAddress.lookup`: the member at `dot` is reached from a type.
+
+    A type name is upper case (`Foo`, `_Foo`; `non_constant_identifier_names` keeps variables lower case)
+    and is reached directly or through an import prefix, never through another member (`a.B.lookup`).
+    """
+    def ident_before(end: int) -> Optional[Tuple[str, int]]:
+        """The identifier ending (before blanks) at `end`, and where it starts."""
+        start = max(0, end - 200)
+        m = _RECEIVER.search(code[start:end])
+        return (m.group(1), start + m.start()) if m else None
+
+    def after_dot(at: int) -> bool:
+        return code[:at].rstrip().endswith(".")
+
+    rec = ident_before(dot)
+    name = rec[0].lstrip("_$") if rec else ""
+    if not rec or not name or not name[0].isupper():
+        return False
+    if not after_dot(rec[1]):
+        return True
+    prefix = ident_before(code[: rec[1]].rstrip().rfind("."))
+    return prefix is not None and prefix[0][0].islower() and not after_dot(prefix[1])
+
+
+def native_fn_declarations(code: str) -> Tuple[List[Tuple[str, int]], List[Tuple[int, str]]]:
+    """The symbols a (comment-stripped) Dart file declares through `NativeFn`, and its binding problems.
+
+    BUG-5776: a `NativeCalls` error label used to be any string, so a label naming no function
+    ('ffc_hash_update') passed every source check and turned every artifact check red. Now a binding
+    package reaches a C function only as `NativeFn('<symbol>', (String s) => lib.lookupFunction<C, D>(s))`
+    (or `NativeFn.optional('<symbol>', lib, ...)`), the label is that `symbol`, and the symbol a lookup
+    resolves is the same string. This reads those declarations, so the set the artifact must export is
+    exactly what the code binds. Returns `([(symbol, line)], [(line, problem)])`; a problem is
+      * a `NativeFn(` whose first argument is not a plain `'<p>_...'` literal (the set could not see it);
+      * a `NativeFn(` whose lookup closure takes no single parameter, or a lookup inside it that does not
+        resolve that parameter (it would bind another name than the declared symbol);
+      * a `NativeFn.optional('<p>_...', lib, ...)` whose lookup is not on `lib`: the presence probe and the
+        lookup would ask two different libraries;
+      * a `.lookupFunction(` / `.lookup(` call outside any `NativeFn(...)`, with or without type arguments
+        (`lib.lookup('x')` infers them from the context): a raw lookup is a function the set never sees;
+      * a `.lookup` / `.lookupFunction` that is not called (`final f = lib.lookup;`): a torn-off lookup
+        resolves names the scan cannot follow.
+    A static member of a type (`InternetAddress.lookup`: an upper-case receiver, see _is_static_type_member)
+    is not a `DynamicLibrary` lookup, which has no static one; any other `.lookup` in a binding package is
+    read as one (the binding packages name no other instance `lookup`).
+    """
+    symbols: List[Tuple[str, int]] = []
+    problems: List[Tuple[int, str]] = []
+    # (open paren, close paren, closure parameter, NativeFn.optional's library argument)
+    spans: List[Tuple[int, int, Optional[str], Optional[str]]] = []
+
+    def line(at: int) -> int:
+        return code.count("\n", 0, at) + 1
+
+    for m in _NATIVE_FN.finditer(code):
+        i = _skip_type_args(code, _skip_ws(code, m.end()))
+        j = _skip_ws(code, i)
+        optional = code.startswith(".optional", j)
+        if optional:
+            i = _skip_type_args(code, _skip_ws(code, j + len(".optional")))
+            j = _skip_ws(code, i)
+        if j >= len(code) or code[j] != "(":
+            continue  # a type (`NativeFn<F> fn`, `NativeFn<F>? get x`), not a declaration
+        end = _close_paren(code, j)
+        body = code[j + 1 : end]
+        sym = _NATIVE_FN_SYMBOL.match(body)
+        if not sym:
+            problems.append((line(m.start()), "NativeFn's symbol must be a plain '<prefix>_...' string literal"))
+            spans.append((j, end, None, None))
+            continue
+        symbols.append((sym.group(1), line(m.start())))
+        library = _OPTIONAL_LIBRARY.match(body, sym.end()) if optional else None
+        if optional and not library:
+            problems.append(
+                (line(m.start()), f"NativeFn.optional('{sym.group(1)}', ...)'s library must be a plain name "
+                 "(the receiver its lookup closure must use)")
+            )
+        param = _LOOKUP_CLOSURE.search(body, sym.end())
+        if not param:
+            problems.append((line(m.start()), f"NativeFn('{sym.group(1)}', ...) has no `(String s) => ...` lookup closure"))
+        spans.append((j, end, param.group(1) if param else None, library.group(1) if library else None))
+    for m in _RAW_LOOKUP.finditer(code):
+        if _is_static_type_member(code, m.start()):
+            continue
+        open_paren = _skip_ws(code, _skip_type_args(code, _skip_ws(code, m.end())))
+        if not code.startswith("(", open_paren):
+            problems.append(
+                (line(m.start()), "torn-off DynamicLibrary lookup: call it inside "
+                 "NativeFn('<symbol>', (String s) => lib.lookupFunction<C, D>(s))")
+            )
+            continue
+        owner = next((sp for sp in spans if sp[0] < m.start() < sp[1]), None)
+        if owner is None:
+            problems.append(
+                (line(m.start()), "raw DynamicLibrary lookup outside NativeFn: declare it as "
+                 "NativeFn('<symbol>', (String s) => lib.lookupFunction<C, D>(s))")
+            )
+            continue
+        arg = _LOOKUP_ARG.match(code, open_paren + 1)
+        if owner[2] is not None and (arg is None or arg.group(1) != owner[2]):
+            problems.append(
+                (line(m.start()), f"a lookup inside NativeFn must resolve the closure parameter `{owner[2]}` "
+                 "(the declared symbol), not another name")
+            )
+        receiver = _RECEIVER_CHAIN.search(code[max(0, m.start() - 200) : m.start()])
+        if owner[3] is not None and (receiver is None or re.sub(r"\s", "", receiver.group(1)) != owner[3]):
+            problems.append(
+                (line(m.start()), f"NativeFn.optional probes `{owner[3]}`, so its lookup must be "
+                 f"`{owner[3]}.lookup...(s)`, not on another library")
+            )
+    return symbols, problems
+
+
+# `NativeCalls.check / failure / handle / callBytes / callJson(fn, (f, ...) => ...)`: the call the label covers.
+_NATIVE_CALL = re.compile(r"\.(?:check|failure|handle|callBytes|callJson)\b")
+_CLOSURE_HEAD = re.compile(r"\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*(=>|\{)")
+
+
+def _top_level_args(code: str, open_paren: int, close_paren: int) -> List[Tuple[int, int]]:
+    """The `(start, end)` spans of the comma-separated arguments between a `(` and its `)`."""
+    spans: List[Tuple[int, int]] = []
+    depth, start, i = 0, open_paren + 1, open_paren + 1
+    while i < close_paren:
+        ch = code[i]
+        if ch in "'\"":
+            j = i + 1
+            while j < close_paren and code[j] != ch:
+                j += 2 if code[j] == "\\" else 1
+            i = j
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            spans.append((start, i))
+            start = i + 1
+        i += 1
+    if code[start:close_paren].strip():
+        spans.append((start, close_paren))
+    return spans
+
+
+def native_call_closure_problems(code: str) -> List[Tuple[int, str]]:
+    """`calls.check(_a, (_) => _b.fn(x))`: a NativeCalls closure that does not use the function it is handed.
+
+    NativeCalls labels a failure with the NativeFn it was given and hands that NativeFn's function to the
+    closure (BUG-5776); a closure that ignores it (`_`, or a parameter its body never names) calls something
+    else under that label. Its first parameter must be named and used. A non-literal second argument is a
+    forwarding helper's `invoke` (`calls.callBytes(fn, invoke)`), whose callers write the closure.
+    """
+    problems: List[Tuple[int, str]] = []
+    for m in _NATIVE_CALL.finditer(code):
+        open_paren = _skip_ws(code, _skip_type_args(code, _skip_ws(code, m.end())))
+        if not code.startswith("(", open_paren):
+            continue
+        args = _top_level_args(code, open_paren, _close_paren(code, open_paren))
+        if len(args) < 2:
+            continue
+        head = _CLOSURE_HEAD.match(code, args[1][0], args[1][1])
+        if not head:
+            continue
+        first = head.group(1).split(",")[0].strip()
+        name = first.split()[-1] if first else ""
+        body = code[head.end() : args[1][1]]
+        if not name.strip("_") or not re.search(rf"(?<![\w$.]){re.escape(name)}(?![\w$])", body):
+            problems.append(
+                (code.count("\n", 0, m.start()) + 1,
+                 f"the NativeCalls closure must call the function it is handed (first parameter `{name or '?'}` "
+                 "is unnamed or unused), or the failure is labelled with another NativeFn's symbol")
+            )
+    return problems
+
+
+def native_fn_scan(
+    root: Path, c: Crate, without: Sequence[str] = ()
+) -> Tuple[Dict[str, List[str]], List[str]]:
+    """abi_expected's set (symbol -> where it comes from) and the binding problems that make it incomplete.
+
+    The one derivation: `check` compares the set with the Rust source (_check_bound_symbols) and reports the
+    problems, `abi-expected` / `abi-verify` (every verify_abi.sh, the iOS umbrella) refuse to run on a set with
+    problems and compare it with a built artifact.
+    """
+    found: Dict[str, List[str]] = {}
+    problems: List[str] = []
+    if not c.dart_package or not c.abi_symbol:
+        return found, problems
+    lib = root / c.dart_package / "lib"
+    skipped = [(lib / w).resolve() for w in without]
+
+    def add(name: str, source: str) -> None:
+        if source not in found.setdefault(name, []):
+            found[name].append(source)
+
+    for f in sorted(lib.rglob("*.dart")) if lib.is_dir() else []:
+        if any(s == f.resolve() or s in f.resolve().parents for s in skipped):
+            continue
+        rel = f.relative_to(root).as_posix()
+        code = _dart_code(f)
+        declared, bad = native_fn_declarations(code)
+        for name, _ in declared:
+            add(name, rel)
+        for at, problem in bad:
+            problems.append(f"{c.name}: {rel}:{at}: {problem}")
+        for name in _ABI_SYMBOL_SPEC.findall(code):
+            add(name, f"{rel} (abiSymbol)")
+        for prefix in _EXPORTS_PREFIX.findall(code):
+            for suffix in common_export_suffixes(root):
+                add(prefix + suffix, f"{rel} (exportsPrefix '{prefix}', NativeCalls.commonSymbolsOf)")
+    for name in linked_symbols(root, c):
+        add(name, c.linked_symbols or "")
+    return found, problems
+
+
+def abi_inputs(root: Path, c: Crate) -> List[str]:
+    """The committed files native_fn_scan (abi_expected) reads for <c>, besides the registry itself.
+
+    The one list of them: a CI job that runs the crate's verify_abi.sh (or the umbrella's abi-verify) checks
+    the artifact against a set derived from these, so an edit to any of them changes that job's verdict
+    (route_paths carries them into build-multiplatform's PR gate, the native-<crate>-gate guard asks its paths
+    filter for them). Keep it in step with native_fn_scan / common_export_suffixes / linked_symbols.
+    """
+    if not c.dart_package or not c.abi_symbol:
+        return []
+    lib = root / c.dart_package / "lib"
+    out = [f"{c.dart_package}/lib"]
+    # common_export_suffixes is read only for a binding package with an `exportsPrefix` spec (native_fn_scan).
+    if lib.is_dir() and any(_EXPORTS_PREFIX.search(_dart_code(f)) for f in lib.rglob("*.dart")):
+        out.append(FFI_COMMON_EXPORTS)
+    # A registered linked_symbols file sits under the binding lib/ (check enforces it), which already covers it;
+    # it is listed on its own only when an entry points elsewhere (and check reports that entry).
+    if c.linked_symbols and not _under_any(c.linked_symbols, out):
+        out.append(c.linked_symbols)
+    return out
+
+
+def _under_any(rel: str, paths: Sequence[str]) -> bool:
+    """<rel> is one of <paths> or inside one of them (repo-relative, `/`-separated)."""
+    return any(rel == q or rel.startswith(f"{q}/") for q in paths)
+
+
+def abi_expected(root: Path, c: Crate, without: Sequence[str] = ()) -> Dict[str, List[str]]:
+    """The symbols a built artifact of the crate must export -> where each comes from. Derived only here.
+
+    Each crate's verify_abi.sh hands the artifact's export table to `abi-verify <crate>`, which diffs this
+    set against it (abi_missing); `check` compares the same set with the source (_check_bound_symbols). It is
+    the union of
+      * every `NativeFn('<symbol>', ...)` / `NativeFn.optional('<symbol>', ...)` declaration in
+        `<dart_package>/lib` outside comments (native_fn_declarations): the functions the bindings look up,
+        whose symbol is also every NativeCalls error label (BUG-5776; any other string is not a symbol);
+      * the library spec's `abiSymbol: '<p>_abi_version'` (the loader looks it up by that name);
+      * for a spec with `exportsPrefix: '<p>'`, the `NativeCalls.commonSymbolsOf` names the loader requires
+        (`<p>_free_bytes` / `_free_string` / `_last_error`, built by interpolation, never a literal);
+      * the registered `linked_symbols`.
+    `without`: directories under `<dart_package>/lib` whose bindings the artifact is built without (the
+    iOS fushi_music build has no `plugin` feature: `src/plugin`).
+    """
+    return native_fn_scan(root, c, without)[0]
+
+
+def abi_expected_set(root: Path, c: Crate, without: Sequence[str] = (), command: str = "abi-expected") -> List[str]:
+    """abi_expected's names, sorted; raises when the scan collapsed.
+
+    A binding package that no longer yields its own handshake symbol is read wrong (moved, reformatted), and
+    an empty / partial set would make "everything is exported" vacuous.
+    """
+    expected, problems = native_fn_scan(root, c, without)
+    if problems:
+        raise RegistryError(
+            f"{command} {c.name}: the bindings do not declare every symbol through NativeFn, so the set would be "
+            "incomplete:\n  " + "\n  ".join(problems)
+        )
+    if c.abi_symbol not in expected:
+        raise RegistryError(
+            f"{command} {c.name}: '{c.abi_symbol}' not found under {c.dart_package}/lib "
+            "(no binding package / abi_symbol, or the scan no longer reads it)"
+        )
+    return sorted(expected)
+
+
+def abi_missing(expected: Sequence[str], exported: Sequence[str]) -> List[str]:
+    """The expected symbols an artifact's export table lacks: a set difference, independent of any order.
+
+    The one place the artifact side is compared. The shell scripts used to `sort -u` the nm output and
+    `comm -23` it against this tool's code-point-sorted list; `sort` collates by locale, so on macOS
+    (en_US.UTF-8, where `_` sorts differently) comm saw two orders and reported present symbols missing.
+    """
+    have = {line.strip() for line in exported if line.strip()}
+    return [name for name in expected if name not in have]
+
+
+def _check_bound_symbols(root: Path, c: Crate) -> List[str]:
+    """Every symbol of abi_expected is exported by the crate's source or registered as linked in.
+
+    verify_abi.sh checks the same set (abi_expected, the one derivation) against a built artifact, but only
+    in the jobs that build one (native gates, platform builds); this is the source-level half, in every PR's
+    guards: a NativeFn that names a function the Rust side never exported (renamed, dropped, or made up)
+    fails here first, and so does a binding the derivation cannot see (native_fn_declarations).
+    """
+    if not c.dart_package or not c.abi_symbol:
+        return []
+    problems: List[str] = []
+    if c.linked_symbols:
+        lib = f"{c.dart_package}/lib/"
+        if not c.linked_symbols.startswith(lib) or not (root / c.linked_symbols).is_file():
+            problems.append(f"{c.name}.linked_symbols: {c.linked_symbols} is not a file under {lib}")
+        elif not linked_symbols(root, c):
+            problems.append(f"{c.name}.linked_symbols: {c.linked_symbols} lists no C symbol")
+    exported = rust_exports(root, c)
+    own = abi_prefix(c.abi_symbol)
+    linked = set(linked_symbols(root, c))
+    expected, binding_problems = native_fn_scan(root, c)
+    problems.extend(binding_problems)
+    lib_dir = root / c.dart_package / "lib"
+    for f in sorted(lib_dir.rglob("*.dart")) if lib_dir.is_dir() else []:
+        for at, problem in native_call_closure_problems(_dart_code(f)):
+            problems.append(f"{c.name}: {f.relative_to(root).as_posix()}:{at}: {problem}")
+    for name, sources in sorted(expected.items()):
+        if abi_prefix(name) == own and name not in exported:
+            problems.append(
+                f"{c.name}: {', '.join(sources)} names '{name}', which {c.dir} never exports "
+                f"(no #[no_mangle] extern \"C\" fn / ffi_exports! entry); verify_abi.sh would fail every artifact. "
+                "A NativeFn symbol must be the real exported name."
+            )
+        elif abi_prefix(name) != own and name not in linked:
+            where = c.linked_symbols or f"a registry `linked_symbols` list for {c.name}"
+            problems.append(
+                f"{c.name}: {', '.join(sources)} names '{name}', which {c.dir} does not export and {where} "
+                "does not register as linked in from an upstream crate; verify_abi.sh would fail every artifact."
+            )
+    return problems
+
+
+def _shell_code(path: Path) -> str:
+    """A shell script without its comment-only lines."""
+    return "\n".join(line for line in _read(path).splitlines() if not line.lstrip().startswith("#"))
+
+
+# A shell-side comparison of symbol lists. `comm` / `join` need both inputs in the collation of the locale they
+# run in, and the expected list comes from Python (code point order): on macOS en_US.UTF-8 that is another
+# order, and comm reported ffc_crypto_aes_cbc_* missing from an artifact that exported them (#4792).
+_SHELL_LIST_COMPARE = re.compile(r"(?<![\w-])(comm|join)\s+-|\bdiff\s+<\(")
+
+
+def _check_abi_compare_script(rel: str, code: str) -> List[str]:
+    """A script that checks an artifact's exports hands the names to `abi-verify`; it compares nothing itself."""
+    problems: List[str] = []
+    if _SHELL_LIST_COMPARE.search(code):
+        problems.append(
+            f"{rel} compares symbol lists in the shell (comm / join / diff); pipe the exported names to "
+            "`tool/native_crates.py abi-verify` instead (a shell sort collates by locale, the expected set is in "
+            "code point order: macOS reported present symbols missing)"
+        )
+    if re.search(r"native_crates\.py\"?\s+abi-expected\b", code):
+        problems.append(
+            f"{rel} reads `abi-expected` to compare it itself; use `abi-verify` (the comparison lives in "
+            "tool/native_crates.py, once)"
+        )
+    return problems
+
+
+def _check_verify_abi_script(c: Crate, verify: Path) -> List[str]:
+    """verify_abi.sh hands the artifact's export table to `abi-verify <crate>` and keeps no set of its own.
+
+    Seven scripts each grepping the bindings with their own regex drifted apart (scan scope, quote style,
+    comment lines, linked prefixes) and lost the interpolated `<p>_free_bytes` / `_last_error` entirely;
+    the comparison then stayed in each script (`sort -u` + `comm`) and collated differently on macOS.
+    """
+    code = _shell_code(verify)
+    rel = f"{c.dir}/verify_abi.sh"
+    problems: List[str] = []
+    if not re.search(r"native_crates\.py\"?\s+abi-verify\s+" + re.escape(c.name) + r"\b", code):
+        problems.append(
+            f"{c.name}: {rel} must check the artifact with `tool/native_crates.py abi-verify {c.name}` "
+            "(the one expected set `check` also uses, compared there)"
+        )
+    if ".dart" in code or (c.dart_package and c.dart_package in code):
+        problems.append(
+            f"{c.name}: {rel} reads the Dart bindings itself; the expected set comes only from "
+            f"`tool/native_crates.py abi-verify {c.name}`"
+        )
+    problems.extend(f"{c.name}: {p}" for p in _check_abi_compare_script(rel, code))
+    return problems
+
+
+IOS_UMBRELLA_BUILD = "native/fushi_ios_umbrella/build_ios_staticlib.sh"
+
+
+def _check_umbrella_abi_script(root: Path) -> List[str]:
+    """The iOS umbrella archive is checked against every member's set through `abi-verify` too."""
+    path = root / IOS_UMBRELLA_BUILD
+    if not path.is_file():
+        return []
+    code = _shell_code(path)
+    problems = _check_abi_compare_script(IOS_UMBRELLA_BUILD, code)
+    if not re.search(r"native_crates\.py\"?\s+abi-verify\b", code):
+        problems.append(f"{IOS_UMBRELLA_BUILD} must check each member's exports with `tool/native_crates.py abi-verify`")
+    return problems
 
 
 def _check_build_contract(root: Path, c: Crate) -> List[str]:
@@ -860,8 +1608,18 @@ def _check_build_contract(root: Path, c: Crate) -> List[str]:
         pkg = root / c.dart_package / "lib"
         if pkg.is_dir():
             code = "\n".join(_dart_code(f) for f in sorted(pkg.rglob("*.dart")))
+            # A Rust crate's spec (`NativeLibrarySpec.rust(name: '<crate>', ...)`) derives the cargo cdylib
+            # names (`<crate>.dll` / `lib<crate>.dylib` / `lib<crate>.so`) instead of repeating them;
+            # fushi/test/build/native_library_spec_registry_guard_test.dart compares the derived names
+            # with the registry entry for entry.
+            rust_spec = c.language == "rust" and re.search(
+                r"NativeLibrarySpec\.rust\(\s*name:\s*'" + re.escape(c.name) + "'", code
+            )
+            derived = {f"{c.name}.dll", f"lib{c.name}.dylib", f"lib{c.name}.so"} if rust_spec else set()
             for platform in sorted(c.platforms):
                 artifact = c.platforms[platform].artifact
+                if artifact in derived:
+                    continue
                 if artifact and f"'{artifact}'" not in code and f'"{artifact}"' not in code:
                     problems.append(
                         f"{c.name}.platforms.{platform}.artifact: {c.dart_package}/lib never names '{artifact}' "
@@ -871,10 +1629,9 @@ def _check_build_contract(root: Path, c: Crate) -> List[str]:
         verify = root / c.dir / "verify_abi.sh"
         if not verify.is_file():
             problems.append(f"{c.name}: {c.dir}/verify_abi.sh does not exist (exported-symbol check of a shipped library)")
-        elif f"{c.dart_package}/lib" not in _read(verify):
-            problems.append(
-                f"{c.name}: {c.dir}/verify_abi.sh must derive its expected symbols from {c.dart_package}/lib, not a hand-kept list"
-            )
+        else:
+            problems.extend(_check_verify_abi_script(c, verify))
+        problems.extend(_check_bound_symbols(root, c))
     android = c.build.get("android")
     if android and android.endswith(".sh") and not (root / c.dir / (android[:-3] + ".ps1")).is_file():
         problems.append(f"{c.name}.build.android: {c.dir}/{android[:-3]}.ps1 (the Windows-host twin) does not exist")
@@ -1205,7 +1962,7 @@ def main(argv: Sequence[str]) -> int:
         _print_value(value)
         return 0
     if cmd == "paths":
-        for p in source_paths(crates, by_name(crates, args[0])):
+        for p in source_paths(root, crates, by_name(crates, args[0])):
             print(p)
         return 0
     if cmd == "key":
@@ -1216,7 +1973,7 @@ def main(argv: Sequence[str]) -> int:
         unknown = flags - {"--require-clean", "--features"}
         if unknown:
             raise RegistryError(f"key: unknown option(s) {sorted(unknown)}")
-        if "--require-clean" in flags and is_dirty(root, source_paths(crates, crate)):
+        if "--require-clean" in flags and is_dirty(root, source_paths(root, crates, crate)):
             return 3
         print(crate_key(root, crates, crate, "--features" in flags))
         return 0
@@ -1231,10 +1988,58 @@ def main(argv: Sequence[str]) -> int:
             entry = c.platforms[args[0]]
             print(f"{c.name}\t{entry.artifact}\t{entry.required}\t{c.build[args[0]]}")
         return 0
+    if cmd in ("route-paths", "route-regex"):
+        if not args:
+            raise RegistryError(f"usage: {cmd} <{'|'.join(ROUTE_TARGETS)}> [<path>...]")
+        paths = route_paths(root, crates, args[0], args[1:])
+        if cmd == "route-regex":
+            print(route_regex(paths))
+        else:
+            for path in paths:
+                print(path)
+        return 0
     if cmd == "ios-checks":
         for c in select(crates, ios_umbrella=True):
             if c.abi_symbol:
                 print(f"{c.name}\t{c.abi_symbol}")
+        return 0
+    if cmd == "abi-inputs":
+        if len(args) != 1:
+            raise RegistryError("usage: abi-inputs <crate>")
+        for path in abi_inputs(root, by_name(crates, args[0])):
+            print(path)
+        return 0
+    if cmd in ("abi-expected", "abi-verify"):
+        artifact_opt = " --artifact <label>" if cmd == "abi-verify" else ""
+        usage = f"usage: {cmd} <crate>{artifact_opt} [--without <dir under the binding lib>]..."
+        if not args:
+            raise RegistryError(usage)
+        crate = by_name(crates, args.pop(0))
+        without: List[str] = []
+        artifact: Optional[str] = None
+        while args:
+            a = args.pop(0)
+            if a == "--without" and args:
+                without.append(args.pop(0))
+            elif a == "--artifact" and args and cmd == "abi-verify":
+                artifact = args.pop(0)
+            else:
+                raise RegistryError(f"{cmd}: unknown option {a!r} (or an option without its value); {usage}")
+        expected = abi_expected_set(root, crate, without, cmd)
+        if cmd == "abi-expected":
+            for name in expected:
+                print(name)
+            return 0
+        if artifact is None:
+            raise RegistryError(usage)
+        missing = abi_missing(expected, sys.stdin.read().splitlines())
+        if missing:
+            print(
+                f"::error title={crate.name} C ABI symbols missing::{artifact} does not export: {' '.join(missing)}",
+                file=sys.stderr,
+            )
+            return 1
+        print(len(expected))
         return 0
     if cmd == "check":
         problems = check(root, crates)

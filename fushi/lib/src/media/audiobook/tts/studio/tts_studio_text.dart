@@ -28,6 +28,8 @@ String ttsRenderFailureText(String? code) {
       return t.audiobook_studio_failure_voice_unavailable;
     case 'book_missing':
       return t.audiobook_studio_failure_book_missing;
+    case 'generated_body':
+      return t.audiobook_studio_failure_generated_body;
     case 'encode_failed':
       return t.audiobook_studio_failure_encode_failed;
     case 'voice_incomplete':

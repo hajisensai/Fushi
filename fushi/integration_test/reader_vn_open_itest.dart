@@ -1,17 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/i18n/strings.g.dart' show t;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
-import 'package:fushi/src/models/app_model.dart' show appProvider;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -20,6 +18,7 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'
     show
         openBookViaProductionPath,
@@ -93,13 +92,13 @@ const String _probeJs = r'''
     stageRect: stage ? (function(b){return [b.x,b.y,b.width,b.height];})(stage.getBoundingClientRect()) : null,
     screens: r && r.screens ? r.screens.length : null,
     idx: r ? r.currentScreenIndex : null,
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function') ? r.getFirstVisibleCharOffset() : null,
+    firstChar: r ? r.getFirstVisibleCharOffset() : null,
     cues: r && r.sentenceAudioCues ? r.sentenceAudioCues.length : null,
     cueWrappers: r && r.cueWrappers ? r.cueWrappers.size : null,
     cloak: !!cloak,
     bodyVisibility: bodyCs.visibility,
     bodyText: (document.body.innerText || '').slice(0, 60),
-    progress: (r && typeof r.calculateProgress === 'function') ? r.calculateProgress() : null
+    progress: r ? r.calculateProgress() : null
   };
   return JSON.stringify(out);
 })()
@@ -193,7 +192,6 @@ Future<void> _openReadingSettingsPage(WidgetTester tester) async {
           builder: (BuildContext ctx, WidgetRef ref, _) {
             final SettingsContext sctx = SettingsContext(
               context: ctx,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -258,13 +256,13 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
           await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final String baseWritingMode = source.readerWritingMode;
           final List<String> failures = <String>[];
           try {
             // ── A. 竖排 + VN 冷开书，键盘翻 5 屏 ─────────────────────────
             await source.setReaderWritingMode('vertical-rl');
-            await source.setReaderViewMode('vn');
+            await source.setReaderViewMode(ReaderViewMode.vn);
             await _pumpForPref(tester);
             debugPrint(
               '[vn-open] prefs view_mode=${source.readerViewMode} '
@@ -314,7 +312,7 @@ void main() {
 
             // ── C. 分页模式开着书 → 切到 VN（设置页同一条链）────────────
             await _closeReader(tester);
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await _pumpForPref(tester);
             final bool cReady0 = await _openAndWait(
               tester,
@@ -324,7 +322,7 @@ void main() {
             final Map<String, dynamic>? c0 = await _probeAndLog('C probe#0');
             if (!cReady0) failures.add('C: paginated open never ready');
             final int nav0 = (c0?['nav'] as num?)?.toInt() ?? -1;
-            await source.setReaderViewMode('vn');
+            await source.setReaderViewMode(ReaderViewMode.vn);
             ReaderFushiSource.onLayoutReloadLive?.call();
             await _pumpForPref(tester);
             bool switched = false;
@@ -381,7 +379,7 @@ void main() {
               failures.add('E: VN settings section absent while view_mode=vn');
             }
             await _closeSettingsPage(tester);
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await _pumpForPref(tester);
             await _openReadingSettingsPage(tester);
             final int shownPaged = _countVisibleTexts(vnLabels);

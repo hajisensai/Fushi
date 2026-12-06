@@ -11,21 +11,6 @@ import 'package:fushi_music/fushi_music.dart' show LyricSyllable;
 
 /// 歌词页里不依赖 AppModel 的判据：查词暂停、查词起点、播放项 → 歌词曲目、插值时钟。
 void main() {
-  test('查词暂停：设置开着且在播才暂停', () {
-    expect(
-      musicLyricsShouldPauseForLookup(settingEnabled: true, playing: true),
-      isTrue,
-    );
-    expect(
-      musicLyricsShouldPauseForLookup(settingEnabled: false, playing: true),
-      isFalse,
-    );
-    expect(
-      musicLyricsShouldPauseForLookup(settingEnabled: true, playing: false),
-      isFalse,
-    );
-  });
-
   test('查词起点：从命中字符到行尾，越界夹住', () {
     const KaraokeLookupHit hit = KaraokeLookupHit(
       lineIndex: 0,

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/srs/donation/srs_donation_banner.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';

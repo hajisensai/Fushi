@@ -87,6 +87,10 @@ const Set<String> videoRemoteOperations = <String>{
   // over instead of resuming and pausing again. Hosts that predate the field
   // ignore it and end the open lookup first, which is the old behaviour.
   'lookupBegin',
+  // `{contextId, requestId, resume?}`. `resume: false` (the phone mined and the
+  // user's "after mining" choice is "close, keep paused") lets go of the
+  // lookup's pause without resuming. Hosts that predate the field ignore it and
+  // resume as before.
   'lookupEnd',
   // Sentence context of the open lookup (the desktop video page's "adjust
   // context" draft): body `{contextId, requestId, action, ...}`, see

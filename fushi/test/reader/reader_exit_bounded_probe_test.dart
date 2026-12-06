@@ -94,7 +94,7 @@ void main() {
         isTrue,
         reason:
             '探针抛错时落库必须照常跑完。旧形态里这个异常会沿 _syncAndFlushPosition → '
-            'onSourcePagePop 逃逸，把 _flushPosition() 和其后的 _flushReadingStats() '
+            'onSourcePagePop 逃逸，把 _flushPosition() 和其后的 _studyClock.flush() '
             '一起跳过——进度与统计同时丢',
       );
       expect(probed, isFalse);

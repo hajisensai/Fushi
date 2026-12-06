@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/storage_test_owners.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 // settings-storage-page-open-jank：打开 设置 › 存储 时 UI isolate 卡顿。
 //
@@ -171,7 +172,7 @@ void main() {
             bookKey: 'book-a',
             title: 'Book A',
             epubPath: 'a.epub',
-            extractDir: '/docs/fushi_books/book-a',
+            extractDir: rootRegistry.toStored('/docs/fushi_books/book-a'),
             chapterCount: 200,
             chaptersJson: fatJson,
             tocJson: Value(fatJson),
@@ -182,9 +183,11 @@ void main() {
           db.audiobooks,
           AudiobooksCompanion.insert(
             bookKey: 'book-a',
-            audioRoot: const Value('/docs/audiobooks/book-a'),
+            audioRoot: Value(rootRegistry.toStored('/docs/audiobooks/book-a')),
             alignmentFormat: 'srt',
-            alignmentPath: '/docs/audiobooks/book-a/align.srt',
+            alignmentPath: rootRegistry.toStored(
+              '/docs/audiobooks/book-a/align.srt',
+            ),
           ),
         );
         b.insert(
@@ -192,8 +195,12 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video-1',
             title: 'Video 1',
-            videoPath: '/docs/videos/v1.mkv',
-            playlistJson: Value(fatJson),
+            videoPath: rootRegistry.toStored('/docs/videos/v1.mkv'),
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              storedPlaylistOfPaths(
+                List<String>.filled(200, '/docs/videos/v1-episode.mkv'),
+              ),
+            ),
           ),
         );
       });
@@ -228,7 +235,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'video-2',
               title: 'Video 2',
-              videoPath: '/docs/videos/v2.mkv',
+              videoPath: rootRegistry.toStored('/docs/videos/v2.mkv'),
             ),
           );
       final int older = await db.createMediaCollection('作品 A');

@@ -11,10 +11,12 @@ import 'package:fushi_core/fushi_core.dart';
 void main() {
   Future<(int workId, int seasonId)> seed(FushiDatabase db) async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('f'),
         title: Value<String>('Show 03'),
-        videoPath: Value<String>('D:/Show/Show 03.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/Show/Show 03.mkv'),
+        ),
       ),
     );
     final int collectionId = await db.createMediaCollection(
@@ -132,10 +134,12 @@ void main() {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('f'),
         title: Value<String>('Show 03'),
-        videoPath: Value<String>('D:/Show/Show 03.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/Show/Show 03.mkv'),
+        ),
       ),
     );
     final int workId = await db.upsertVideoMetadataWork(

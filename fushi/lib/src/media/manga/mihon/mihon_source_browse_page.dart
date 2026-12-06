@@ -100,18 +100,29 @@ class _MihonSourceBrowsePageState extends State<MihonSourceBrowsePage> {
 /// Mihon（漫画 + 视频扩展）在共用源浏览页里的差异：热门 / 最新两个列表、筛选只作用在
 /// 搜索上、封面经扩展 imageProxy 取（共享 4 并发闸门）、按条目类型进漫画 / 视频作品页。
 class _MihonCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
-  _MihonCatalog({required this.manager, required this.target});
-
-  static const String _popular = 'popular';
-  static const String _latest = 'latest';
+  _MihonCatalog({required this.manager, required this.target})
+    : session = MihonSourceSession(
+        manager: manager,
+        resolveContext: () async => switch (target) {
+          MihonInstalledTarget(:final MangaOnlineSourceRow row) =>
+            await manager.contextForSource(row),
+          MihonPreviewTarget(
+            :final MihonPreviewSession session,
+            :final MihonSource source,
+          ) =>
+            session.contextFor(source),
+        },
+      );
 
   final MihonManager manager;
   final MihonBrowseTarget target;
+
+  @override
+  final MihonSourceSession session;
+
   final MihonSourceImageLoadQueue _imageLoadQueue = MihonSourceImageLoadQueue(
     maxConcurrent: 4,
   );
-  MihonSourceContext? _sourceContext;
-  List<MihonFilter> _filters = const <MihonFilter>[];
 
   @override
   String get title => switch (target) {
@@ -132,121 +143,17 @@ class _MihonCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
   String get keyPrefix => 'mihon_browse';
 
   @override
-  Future<void> prepare() async {
-    final MihonSourceContext context = switch (target) {
-      MihonInstalledTarget(:final MangaOnlineSourceRow row) =>
-        await manager.contextForSource(row),
-      MihonPreviewTarget(
-        :final MihonPreviewSession session,
-        :final MihonSource source,
-      ) =>
-        session.contextFor(source),
-    };
-    _filters = switch (manager.kind) {
-      MihonMediaKind.manga => await manager.runtime.getFilters(
-        context.extension,
-        context.source,
-        preferences: context.preferences,
-      ),
-      MihonMediaKind.anime => await manager.animeRuntime.getAnimeFilters(
-        context.extension,
-        context.source,
-        preferences: context.preferences,
-      ),
-    };
-    _sourceContext = context;
-  }
-
-  @override
-  List<OnlineBrowseListing> get listings => <OnlineBrowseListing>[
-    OnlineBrowseListing(id: _popular, label: t.mihon_source_popular),
-    OnlineBrowseListing(id: _latest, label: t.mihon_source_latest),
-  ];
-
-  @override
-  bool get hasFilters => _filters.isNotEmpty;
-
-  @override
   Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context) async {
-    if (_filters.isEmpty) return null;
+    if (session.filters.isEmpty) return null;
     final List<MihonFilter>? updated = await showAppDialog<List<MihonFilter>>(
       context: context,
       builder: (BuildContext dialogContext) =>
-          _MihonFilterDialog(initial: _filters),
+          _MihonFilterDialog(initial: session.filters),
     );
     if (updated == null) return null;
-    _filters = updated;
-    return OnlineBrowseFilterTarget.search;
+    session.filters = updated;
+    return session.filterTarget;
   }
-
-  /// 一页结果：按 manager 的生态分派到漫画 / 视频调用面，网格只吃
-  /// [MihonCatalogueEntry]。
-  @override
-  Future<OnlineBrowsePageResult<MihonCatalogueEntry>> fetch(
-    OnlineBrowseQuery query,
-    int page,
-  ) async {
-    final MihonSourceContext context = _sourceContext!;
-    final List<MihonFilter> filters = List<MihonFilter>.of(_filters);
-    switch (manager.kind) {
-      case MihonMediaKind.manga:
-        final MihonRuntime runtime = manager.runtime;
-        final MihonMangaPage response = switch (query.listingId) {
-          null => await runtime.search(
-            context.extension,
-            context.source,
-            page: page,
-            query: query.text,
-            filters: filters,
-            preferences: context.preferences,
-          ),
-          _latest => await runtime.getLatest(
-            context.extension,
-            context.source,
-            page: page,
-            preferences: context.preferences,
-          ),
-          _ => await runtime.getPopular(
-            context.extension,
-            context.source,
-            page: page,
-            preferences: context.preferences,
-          ),
-        };
-        return (items: response.items, hasNextPage: response.hasNextPage);
-      case MihonMediaKind.anime:
-        final AnimeMihonRuntime runtime = manager.animeRuntime;
-        final MihonAnimePage response = switch (query.listingId) {
-          null => await runtime.searchAnime(
-            context.extension,
-            context.source,
-            page: page,
-            query: query.text,
-            filters: filters,
-            preferences: context.preferences,
-          ),
-          _latest => await runtime.getLatestAnime(
-            context.extension,
-            context.source,
-            page: page,
-            preferences: context.preferences,
-          ),
-          _ => await runtime.getPopularAnime(
-            context.extension,
-            context.source,
-            page: page,
-            preferences: context.preferences,
-          ),
-        };
-        return (items: response.items, hasNextPage: response.hasNextPage);
-    }
-  }
-
-  @override
-  String keyOf(MihonCatalogueEntry item) => item.url;
-
-  @override
-  String titleOf(MihonCatalogueEntry item) => item.title;
 
   /// 漫画源 = 光面书皮（与漫画书架同材质）；Aniyomi 视频源 = 光面海报（与视频库
   /// 同材质）。
@@ -261,7 +168,7 @@ class _MihonCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
       MihonSourceImage(
         runtime: manager.runtime,
         cache: manager.coverCache,
-        context: _sourceContext!,
+        context: session.context,
         url: item.coverUrl,
         loadQueue: _imageLoadQueue,
       );
@@ -272,7 +179,7 @@ class _MihonCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
       target is MihonPreviewTarget ? null : _openDetails;
 
   void _openDetails(BuildContext context, MihonCatalogueEntry entry) {
-    final MihonSourceContext sourceContext = _sourceContext!;
+    final MihonSourceContext sourceContext = session.context;
     Navigator.of(context).push(
       adaptivePageRoute<void>(
         context: context,
@@ -386,7 +293,7 @@ class MihonSourceImage extends StatefulWidget {
     this.loadQueue,
   });
 
-  final MihonRuntime runtime;
+  final MihonHostRuntime runtime;
   final MihonCoverCache cache;
   final MihonSourceContext context;
   final String? url;

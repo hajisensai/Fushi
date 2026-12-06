@@ -18,6 +18,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -58,7 +59,7 @@ class _Host implements AudioProductionHost {
   final Directory databaseDirectory;
 
   @override
-  final AudiobookSession audiobookSession = _Session();
+  final AudiobookSessionHost audiobookHost = _SessionHost(_Session());
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -118,7 +119,7 @@ Future<void> _seedSource(_Host host, Directory root) async {
       bookKey: _bookKey,
       title: _title,
       epubPath: 'manga.json',
-      extractDir: volDir.path,
+      extractDir: rootRegistry.toStored(volDir.path),
       // 漫画卷的 chapterCount 是页数（MangaImporter 落库约定）。
       chapterCount: 3,
       chaptersJson: '[]',
@@ -287,7 +288,7 @@ void main() {
     expect(row.format, 'manga');
     final List<String> pages = <String>[
       for (final FileSystemEntity e in Directory(
-        row.extractDir,
+        rootRegistry.localPathOrEmpty(row.extractDir),
       ).listSync(recursive: true))
         if (e.path.endsWith('.jpg')) p.basename(e.path),
     ]..sort();
@@ -303,13 +304,18 @@ void main() {
     expect(audiobook, isNotNull);
     expect(await targetDb.getCuesForBook(newKey), hasLength(3));
     final MangaRenderManifest? rendered = await MangaRenderManifest.load(
-      File(audiobook!.alignmentPath),
+      File(rootRegistry.localPathOrEmpty(audiobook!.alignmentPath)),
     );
     expect(rendered!.lines, hasLength(3));
     for (final MangaRenderedLine line in rendered.lines) {
       expect(
         await File(
-          p.join(File(audiobook.alignmentPath).parent.path, line.file),
+          p.join(
+            File(
+              rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
+            ).parent.path,
+            line.file,
+          ),
         ).readAsString(),
         'audio-${line.lineId}',
       );
@@ -401,7 +407,11 @@ void main() {
     // 导入之后登记又被改过（重新生成 / 补句之类）。
     await targetDb.patchAudiobook(
       newKey,
-      const AudiobooksCompanion(audioRoot: Value<String?>('changed-later')),
+      AudiobooksCompanion(
+        audioRoot: Value<StoredPath?>(
+          rootRegistry.toStoredNullable('changed-later'),
+        ),
+      ),
     );
 
     final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
@@ -747,4 +757,12 @@ void main() {
       ),
     );
   });
+}
+
+/// 有声书会话域替身：只给出被测服务要停的那个会话。
+class _SessionHost extends Fake implements AudiobookSessionHost {
+  _SessionHost(this.audiobookSession);
+
+  @override
+  final AudiobookSession audiobookSession;
 }

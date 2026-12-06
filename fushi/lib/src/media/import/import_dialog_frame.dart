@@ -1,14 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_block_color_scope.dart'
-    show FushiBlockColorScope, FushiNeutralColorScope;
+    show FushiBlockColorScope, FushiNeutralColorScope, fushiModuleToneTheme;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleUsesMacMetrics;
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 所有导入类对话框的共享外框（2026-11 导入对话框统一：书 / 有声书 / 漫画 /
 /// OCR / 视频 / IPTV / 粘贴文本 / 网络来源 / 字幕书重导入 / mokuro / 二选一 /
@@ -95,25 +96,29 @@ class ImportDialogFrame extends StatelessWidget {
         ),
       );
     }
-    if (isGlassDesign(context)) return _buildApple(context, footer);
-    final Widget frame = FushiDialogFrame(
-      maxWidth: maxWidth,
-      maxHeightFactor: 0.86,
-      scrollable: false,
-      child: FushiModalSheetFrame(
-        title: title,
-        subtitle: subtitle,
-        // 左右 24 与对话框头部同一条边（块、网格、表单、按钮区都对齐标题）；
-        // 正文到按钮区 16，与头部到正文的 16 对称。
-        bodyPadding: const EdgeInsets.symmetric(horizontal: 24),
-        footerPadding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-        scrollable: true,
-        body: body,
-        footer: footer,
-      ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, footer),
+      material: (BuildContext context) {
+        final Widget frame = FushiDialogFrame(
+          maxWidth: maxWidth,
+          maxHeightFactor: 0.86,
+          scrollable: false,
+          child: FushiModalSheetFrame(
+            title: title,
+            subtitle: subtitle,
+            // 左右 24 与对话框头部同一条边（块、网格、表单、按钮区都对齐标题）；
+            // 正文到按钮区 16，与头部到正文的 16 对称。
+            bodyPadding: const EdgeInsets.symmetric(horizontal: 24),
+            footerPadding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            scrollable: true,
+            body: body,
+            footer: footer,
+          ),
+        );
+        final ThemeData? toned = importToneThemeOrNull(context, tone);
+        return toned == null ? frame : Theme(data: toned, child: frame);
+      },
     );
-    final ThemeData? toned = importToneThemeOrNull(context, tone);
-    return toned == null ? frame : Theme(data: toned, child: frame);
   }
 
   /// Apple（Cupertino）设计系统：iOS 27 / macOS 27 的 sheet 表单。
@@ -217,13 +222,11 @@ class ImportDialogFrame extends StatelessWidget {
 /// [importDialogTheme] 的设计系统门：null 模块色、Apple 液态玻璃、墨水屏都
 /// 返回 null（保持主题原样）。导入流程里另开的弹层（设备端转录…）同样用它。
 ThemeData? importToneThemeOrNull(BuildContext context, ImportTone? tone) {
-  if (tone == null || isGlassDesign(context) || isEinkTheme(context)) {
-    return null;
-  }
+  if (tone == null) return null;
   // 从带色组件弹出（子树已是那块的局部配色，见 FushiBlockColorScope）：承接
   // 来源组件的配色，不再按模块色另换一套。
   if (FushiBlockColorScope.maybeColorsOf(context)?.hue != null) return null;
-  return importDialogTheme(context, tone);
+  return fushiModuleToneTheme(context, () => importDialogTheme(context, tone));
 }
 
 final Map<(double, Brightness), ColorScheme> _importDialogSchemes =

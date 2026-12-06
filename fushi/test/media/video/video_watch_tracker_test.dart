@@ -7,6 +7,7 @@ import 'package:fushi/src/media/video/video_playback_source.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../../helpers/real_until.dart';
 
 // v92 统计域重构：观看时长不再由 VideoWatchTracker 自己计时 / 自己写活动行，而是
 // 交给注入的 [StudyClock]（2026-11-07 起墙钟计时；起停归宿主计时门，tracker 只
@@ -560,10 +561,8 @@ void main() {
 
       bool closed = false;
       final Future<void> closing = tracker.close().then((_) => closed = true);
-      for (int i = 0; i < 20 && !lookupStarted; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
-      expect(lookupStarted, isTrue);
+      // 屏障：完结查询已开始且还没答复，此刻 close 不得先收尾。
+      await untilReal(() => lookupStarted, what: 'lookupStarted');
       await Future<void>.delayed(Duration.zero);
       expect(
         closed,

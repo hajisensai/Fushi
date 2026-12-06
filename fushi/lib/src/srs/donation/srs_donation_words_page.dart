@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -89,11 +88,10 @@ class _SrsDonationWordsPageState extends State<SrsDonationWordsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     return FushiPageScaffold(
       title: t.srs_donation_words_preview,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
+      header: _buildTopBar(context),
       body: Builder(builder: _buildBody),
     );
   }

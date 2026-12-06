@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/pdf_book_layout.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
 import '../sync/temp_dir_cleanup.dart';
 
 /// BUG-4701：覆盖导入后书目录成孤儿，按目录名（= bookKey）重新登记，卡片来源
@@ -94,7 +95,7 @@ void main() {
         bookKey: '活着的书',
         title: '活着的书',
         epubPath: 'x.epub',
-        extractDir: p.join(booksRoot, '活着的书'),
+        extractDir: rootRegistry.toStored(p.join(booksRoot, '活着的书')),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -160,7 +161,13 @@ void main() {
     expect(epub.format, 'epub');
     expect(epub.author, '作者');
     expect(epub.chapterCount, 1);
-    expect(p.equals(epub.extractDir, p.join(booksRoot, '猫%3F 物語')), isTrue);
+    expect(
+      p.equals(
+        rootRegistry.localPathOrEmpty(epub.extractDir),
+        p.join(booksRoot, '猫%3F 物語'),
+      ),
+      isTrue,
+    );
     final EpubBookRow manga = (await db.getEpubBook('漫画卷一'))!;
     expect(manga.format, 'manga');
     expect(manga.chapterCount, 1);
@@ -212,6 +219,33 @@ void main() {
         booksRoot,
       ).listSync().map((FileSystemEntity e) => p.basename(e.path)).toSet(),
       <String>{'被打断的书', '换好的书'},
+    );
+  });
+
+  test('删书后等受管文件账本回收的解压目录不算孤儿（第 3 批 D3）', () async {
+    registerTestStorageRoots(
+      documents: tmp.path,
+      support: p.join(tmp.path, 'support'),
+    );
+    addTearDown(restoreEmptyTestStorageRoots);
+    writeEpub('刚删的书', '刚删的书');
+    writeEpub('真孤儿', '真孤儿');
+    await db.customStatement(
+      'INSERT INTO managed_files (root_id, rel_path, area_id, is_dir, state, '
+      "state_since, created_at) VALUES ('documents', 'fushi_books/刚删的书', "
+      "'epub_books', 1, 'pending_delete', 1, 1)",
+    );
+
+    final OrphanBookScan scan = await OrphanBookRecovery(
+      database: db,
+      booksRoot: booksRoot,
+      registrars: libraryRecoveryRegistrars(),
+    ).scan();
+
+    expect(
+      scan.recoverable.map((RecoverableOrphanBook b) => b.bookKey),
+      <String>['真孤儿'],
+      reason: '回收器删掉之前它有主，不能当成可找回的孤儿',
     );
   });
 

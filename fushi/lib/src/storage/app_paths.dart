@@ -1,9 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show legacyHibikiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        legacyHibikiDatabaseFileName,
+        scratchRootDirectory,
+        scratchSessionDirectory,
+        systemTempRootDirectory,
+        runIsolateWithRoots,
+        ContractError,
+        InvariantError;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -102,8 +109,8 @@ class AppPaths {
     // Android：书库根内部 / 外部的判定（新装外部、老安装内部），外部时解析外部目录。
     await _ensureAndroidDocumentsLocationDecided();
     // 拍板台 nLXhu0d7gV：iOS 的 Documents 改作「文件」App 可见的导入收件箱，书库搬出去。
-    // 必须在解析根之前跑完：搬完之后 [_resolveDocumentsRoot] 解析出的新根才有数据，
-    // 紧随其后的 `SandboxRelocation.reconcile` 按台账把库里的绝对路径重基过去。
+    // 必须在解析根之前跑完：搬完之后 [_resolveDocumentsRoot] 解析出的新根才有数据；库里
+    // 存逻辑路径，按新根登记即可，不改写。
     await _ensureIosSharedDocumentsVacated();
     final Directory documents = await _resolveDocumentsRoot();
     final Directory support = await _resolveSupportRoot();
@@ -807,7 +814,7 @@ class AppPaths {
   androidMigrationTargetBlockerInBackground({
     required String target,
     required String source,
-  }) => Isolate.run<AndroidMigrationTargetBlocker?>(
+  }) => runIsolateWithRoots<AndroidMigrationTargetBlocker?>(
     () => androidMigrationTargetBlocker(
       target: Directory(target),
       source: Directory(source),
@@ -1122,8 +1129,8 @@ class AppPaths {
   ///
   /// 测试分支（[fushiTestDirectory]）与非 iOS 直接跳过。没搬动的条目记进台账
   /// （[vacateIosDocumentsWithLedger]），下次启动只重试它们——已搬的条目本次就从新根读，
-  /// 没搬动的留在原处，库里的路径由 `SandboxRelocation`
-  /// 统一重基到新根，重试搬完后两边自然对上（同一个白名单作用域）。失败条目记进
+  /// 没搬动的留在原处；库里的逻辑路径一律按新根解析，重试搬完后两边自然对上（同一个白名单
+  /// 作用域）。失败条目记进
   /// [iosDocumentsVacateFailures]，由错误日志服务就绪后写入，不吞。
   static Future<void> _ensureIosSharedDocumentsVacated() async {
     if (!Platform.isIOS) return;
@@ -1304,6 +1311,23 @@ class AppPaths {
     return prefs?.getString(documentsLayoutPrefKey) != documentsLayoutNested;
   }
 
+  /// documents 根是不是**老安装扁平布局的共享平台目录**（桌面的用户 Documents、Android
+  /// 内部存储的 `app_flutter`）——那里除了 Fushi 自有顶层项
+  /// （[fushiOwnedDocumentsEntries]）还有别人的东西，数据根迁移只搬自有项。
+  ///
+  /// 与 [_resolveDefaultDocumentsRoot] 逐分支对应、**不探测文件系统**：测试根、iOS（书库在
+  /// `Library` 下的专属目录）、自定义数据根、Android 外部书库、nested 默认布局都是专属根。
+  /// 消费者：开库根表给 documents 根登记作用域（`AppDatabaseHostContexts.liveRoots`，作用域
+  /// 外的文件存 `fushi-ext:`，不随根搬）、数据根迁移按白名单搬（设置页规划）——两边必须
+  /// 同一个判据，否则「哪些文件随根走」在库与磁盘上对不上。
+  static Future<bool> documentsRootIsSharedPlatformDocuments() async {
+    if (fushiTestDirectory('app-documents') != null) return false;
+    if (Platform.isIOS) return false;
+    if (await _resolveDataRoot() != null) return false;
+    if (Platform.isAndroid && await androidDocumentsAreExternal()) return false;
+    return _useLegacyFlatDocumentsRoot();
+  }
+
   /// BUG-1905：documents 根是不是 **Fushi 专属容器**（而不是与用户共享的平台
   /// `Documents` 文件夹）。
   ///
@@ -1454,9 +1478,20 @@ class AppPaths {
       fushiTestDirectory('app-support') ??
       await getApplicationSupportDirectory();
 
-  // tempRoot 永远走系统临时目录（可丢弃、与数据根解耦）：迁移不搬 temp，dataRoot 也不接管它。
-  static Future<Directory> _resolveTempRoot() async =>
-      fushiTestDirectory('temp') ?? await getTemporaryDirectory();
+  // tempRoot 可丢弃、与数据根解耦：迁移不搬 temp，dataRoot 也不接管它。
+  //
+  // 桌面（D5）：`path_provider` 给的是全系统共享的临时目录（`%TEMP%` / `/tmp`，macOS 是
+  // 全用户共享的 `~/Library/Caches`），里面是别的程序的东西——Fushi 只用自己的独占子目录
+  // （专属临时根，fushi_core `scratchRootDirectory()`；测试根下就是 `<测试根>/temp`）。
+  // 移动端：`getTemporaryDirectory()` 已经在 app 沙盒里、由系统托管，原样用。
+  static Future<Directory> _resolveTempRoot() async => isDesktopPlatform
+      ? scratchRootDirectory()
+      : fushiTestDirectory('temp') ?? await _pathProviderTemporaryDirectory();
+
+  /// `path_provider` 的临时目录本身（全文件唯一一处直连）。移动端它就是临时根；桌面端
+  /// 它是共享目录，只用来认旧版本留下的残留（[legacySharedTempRoots]）。
+  static Future<Directory> _pathProviderTemporaryDirectory() =>
+      getTemporaryDirectory();
 
   static Future<Directory> _resolveAppCacheRoot() async =>
       fushiTestDirectory('app-cache') ?? await getApplicationCacheDirectory();
@@ -1735,8 +1770,29 @@ class AppPaths {
   /// 数据库根目录。等价于过去的 `getApplicationSupportDirectory()`。
   static Future<Directory> supportRootDirectory() => _resolveSupportRoot();
 
-  /// 临时目录。等价于过去的 `getTemporaryDirectory()`。
+  /// 临时根：移动端是 `getTemporaryDirectory()`，桌面端是专属临时根（独占子目录，见
+  /// [_resolveTempRoot]）。两端都只属于 Fushi。
   static Future<Directory> tempRootDirectory() => _resolveTempRoot();
+
+  /// 在途文件（进行中的导出 / 转码 / 分享暂存、交给外部程序读的中间文件）落在哪。
+  ///
+  /// 桌面端是本进程的会话目录（fushi_core `scratchSessionDirectory()`）：同一台机器上
+  /// 别的 Fushi 进程、存储页的「清除缓存」都不会动一个活着的会话，进程死后整个目录被
+  /// 回收。移动端只有一个进程、临时根由系统托管，就是 [tempRootDirectory] 本身
+  /// （Android 的分享要求文件在 FileProvider 声明过的 `cache` 根里）。
+  ///
+  /// 要跨次启动留着的缓存不是在途文件：登记成区域，用 [areaDirectory] 取。
+  static Future<Directory> sessionTempDirectory() async =>
+      isDesktopPlatform ? scratchSessionDirectory() : await _resolveTempRoot();
+
+  /// 专属临时根落地（D5）之前，桌面版把固定名临时目录直接建在哪些**共享**目录里：
+  /// 操作系统的临时目录，以及 `path_provider` 的临时目录（macOS 上是全用户共享的
+  /// `~/Library/Caches`，与前者不是同一个）。只给启动时清旧残留用
+  /// （`scratch_root_sweep.dart`）；这两个目录不属于 Fushi，别往里写。
+  static Future<List<Directory>> legacySharedTempRoots() async => <Directory>[
+    systemTempRootDirectory(),
+    await _pathProviderTemporaryDirectory(),
+  ];
 
   /// 本 app 专属的缓存目录（`getApplicationCacheDirectory()`）。
   ///
@@ -1745,27 +1801,34 @@ class AppPaths {
   /// 需要「这个目录里的东西全是我们的」时（存储页统计 / 清理）用它。
   static Future<Directory> appCacheRootDirectory() => _resolveAppCacheRoot();
 
-  /// [root] 的绝对路径。
+  /// [root] 的绝对路径。本进程没有的根（`hostData`；没判出落选书库根时的
+  /// `androidAltDocuments`；由库定义、只经 `rootRegistry` 解析的 `downloads`）是调用方违约，
+  /// 抛 [ContractError] / [InvariantError]。
   static Future<Directory> rootDirectory(StorageRootId root) => switch (root) {
     StorageRootId.documents => _resolveDocumentsRoot(),
     StorageRootId.support => _resolveSupportRoot(),
     // 平台目录本身：不经数据根解析（区域登记见 `AppStorageArea.diagnosticsLogs` 等）。
     StorageRootId.platformSupport => platformSupportRootDirectory(),
     StorageRootId.temp => _resolveTempRoot(),
+    StorageRootId.scratch => Future<Directory>.value(scratchRootDirectory()),
     StorageRootId.appCache => _resolveAppCacheRoot(),
     StorageRootId.userExports => userExportsBaseDirectory(),
-    StorageRootId.hostData => throw StateError(
+    StorageRootId.hostData => throw InvariantError(
       'the app has no ${root.name} root (headless server only)',
     ),
+    StorageRootId.androidAltDocuments => Future<Directory>.value(
+      androidStrayLibraryRoot ??
+          (throw ContractError(
+            'no ${root.name} root: this process has no stray Android library '
+            'root',
+          )),
+    ),
+    // 由库里的下载根偏好定义（fushi_core `buildStoredPathMapper`），只经根注册表解析。
+    StorageRootId.downloads => throw ContractError(
+      'the ${root.name} root is defined by the database; resolve it through '
+      'rootRegistry',
+    ),
   };
-
-  /// 各功能一次性临时文件的落点（`EngineStorageArea.scratch`），保证存在。固定名字的
-  /// 临时目录各有自己的区域，不放这里。
-  static Future<Directory> scratchDirectory() async {
-    final Directory dir = await areaDirectory(EngineStorageArea.scratch);
-    await dir.create(recursive: true);
-    return dir;
-  }
 
   /// 受管区域 [area] 的绝对路径目录（不创建）。目录名只登记在区域上
   /// （`app_storage_areas.dart` / fushi_engine `storage_area.dart`），各模块经这里拿到

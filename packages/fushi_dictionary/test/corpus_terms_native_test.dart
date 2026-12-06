@@ -1,14 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
-/// 「我库里的例句」的词元来源（[FushiDicts.corpusTermsBorrowed]）在真原生库上的端到端：
-/// 主 isolate 借句柄（[FushiDicts.borrowForBackground]）、后台 isolate 带库路径重建绑定、
+/// 「我库里的例句」的词元来源（[FushiDicts.runWithCorpusTerms]）在真原生库上的端到端：
+/// 引擎 isolate 借出句柄、专门的语料 isolate 带库路径重建绑定、作业闭包只拿到词元函数、
 /// 一次 FFI 处理一整批句子，返回原生线格式。原生语义（词典形 / UTF-16 / 拉丁词跳过）由
 /// ctest `corpus_terms_ffi_test` 钉；这一组补上 Dart 封送与借用这段。
 ///
@@ -103,35 +103,45 @@ void main() {
         '${root.path}/out',
       );
       expect(imported.success, isTrue, reason: imported.error);
-      FushiDicts.initializeTyped(
-        termPaths: <String>['${root.path}/out/${imported.title}'],
+      unawaited(
+        FushiDicts.schedule(
+          EngineLoadSpec(
+            termPaths: <String>['${root.path}/out/${imported.title}'],
+          ),
+        ),
       );
     });
 
     tearDownAll(() async {
-      FushiDicts.releaseAllMappings();
-      await FushiDicts.whenBackgroundBorrowsSettled();
+      await FushiDicts.shutdown();
       root.deleteSync(recursive: true);
     });
 
     test('后台批量：词典形 + UTF-16 区间，日英同一条路径', () async {
-      expect(FushiDicts.instance.termDictionaryPaths, hasLength(1));
-      final Uint8List? bytes = await FushiDicts.instance
-          .borrowForBackground<Uint8List>(
-            (int address, String? libraryPath) => Isolate.run(
-              () => FushiDicts.corpusTermsBorrowed(
-                address,
-                libraryPath,
-                FushiDicts.defaultScanLength,
-                <String>['猫が食べた', 'We went home', ''],
-              ),
-            ),
-          );
+      final Uint8List? bytes = await FushiDicts.runWithCorpusTerms<Uint8List>(
+        (FushiCorpusTermsFn terms) =>
+            terms(<String>['猫が食べた', 'We went home', '']),
+      );
+      expect(FushiDicts.snapshot.termDictionaryPaths, hasLength(1));
       expect(bytes, isNotNull);
       final List<List<(int, int, String)>> tokens = decode(bytes!, 3);
       expect(tokens[0], <(int, int, String)>[(0, 1, '猫'), (2, 3, '食べる')]);
       expect(tokens[1], <(int, int, String)>[(3, 4, 'go')]);
       expect(tokens[2], isEmpty);
+    });
+
+    test('引擎里没装任何集合：不跑作业，返回 null', () async {
+      await FushiDicts.withMappingsReleased(() async {
+        bool ran = false;
+        final int? out = await FushiDicts.runWithCorpusTerms<int>((
+          FushiCorpusTermsFn terms,
+        ) {
+          ran = true;
+          return 1;
+        });
+        expect(out, isNull);
+        expect(ran, isFalse);
+      });
     });
   });
 }

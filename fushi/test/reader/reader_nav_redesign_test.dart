@@ -2,12 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/reader/reader_navigation_widgets.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 
 /// 2026-10 导航侧板 M3E 重做：目录层级（parent 链 / 旧 depth 口径）、当前章
-/// 高亮、搜索命中高亮、分段页签与 TabController 同步。
+/// 高亮、搜索命中高亮、按值页签与 TabController 同步（调用方模式）。
 Widget _host(Widget child, {bool apple = false}) => MaterialApp(
   theme: ThemeData(
     useMaterial3: true,
@@ -159,7 +159,9 @@ void main() {
               );
               return ReaderQuoteCard(
                 overline: '第四話「友達」',
-                quote: Text.rich(span),
+                text: 'シルフィは友達だった。',
+                highlight: const TextRange(start: 5, end: 7),
+                textKey: const ValueKey<String>('quote_text'),
                 onTap: () {},
               );
             },
@@ -175,6 +177,17 @@ void main() {
       expect(hit.style?.fontWeight, FontWeight.w700);
       expect((parts[2] as TextSpan).text, 'だった。');
       expect(find.text('第四話「友達」'), findsOneWidget);
+      final RichText rich = tester.widget<RichText>(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('quote_text')),
+          matching: find.byType(RichText),
+        ),
+      );
+      final TextSpan cardHit =
+          ((rich.text as TextSpan).children!.single as TextSpan).children![1]
+              as TextSpan;
+      expect(cardHit.text, '友達', reason: '引文卡正文按 highlight 区间高亮');
+      expect(cardHit.style?.backgroundColor, cs.tertiaryContainer);
     });
 
     testWidgets('Apple：命中段用强调色淡底', (WidgetTester tester) async {
@@ -204,7 +217,7 @@ void main() {
     testWidgets('引文卡整卡可点', (WidgetTester tester) async {
       int taps = 0;
       await tester.pumpWidget(
-        _host(ReaderQuoteCard(quote: const Text('引用'), onTap: () => taps++)),
+        _host(ReaderQuoteCard(text: '引用', onTap: () => taps++)),
       );
       await tester.tap(find.text('引用'));
       await tester.pumpAndSettle();
@@ -212,7 +225,9 @@ void main() {
     });
   });
 
-  testWidgets('分段页签与 TabController 双向同步', (WidgetTester tester) async {
+  testWidgets('按值页签经 ListenableBuilder 与 TabController 双向同步', (
+    WidgetTester tester,
+  ) async {
     final TabController controller = TabController(
       length: 3,
       vsync: const TestVSync(),
@@ -220,13 +235,29 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       _host(
-        ReaderPanelTabs(
-          controller: controller,
-          tabs: const <ReaderPanelTab>[
-            ReaderPanelTab(label: '目录', icon: Icons.toc_rounded),
-            ReaderPanelTab(label: '收藏', icon: Icons.star_rounded),
-            ReaderPanelTab(label: '搜索', icon: Icons.search_rounded),
-          ],
+        ListenableBuilder(
+          listenable: controller,
+          builder: (BuildContext context, _) => ReaderPanelTabs<int>(
+            selected: controller.index,
+            onChanged: controller.animateTo,
+            tabs: const <ReaderPanelTab<int>>[
+              ReaderPanelTab<int>(
+                value: 0,
+                label: '目录',
+                icon: Icons.toc_rounded,
+              ),
+              ReaderPanelTab<int>(
+                value: 1,
+                label: '收藏',
+                icon: Icons.star_rounded,
+              ),
+              ReaderPanelTab<int>(
+                value: 2,
+                label: '搜索',
+                icon: Icons.search_rounded,
+              ),
+            ],
+          ),
         ),
       ),
     );

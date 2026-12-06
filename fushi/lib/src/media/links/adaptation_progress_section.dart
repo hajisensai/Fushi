@@ -91,7 +91,9 @@ Future<int?> loadWatchedEpisode(
   if (adaptationKind == MediaLinkKind.videoEpisode.dbValue) {
     final VideoBookRow? row = await db.getVideoBookByBookUid(adaptationKey);
     if (row == null || !_started(row)) return null;
-    return parsedEpisodeNumbersOf(<String>[row.videoPath]).first ??
+    return parsedEpisodeNumbersOf(<String>[
+          rootRegistry.localPathOrEmpty(row.videoPath),
+        ]).first ??
         row.currentEpisode + 1;
   }
   final int? id = collectionIdOfTagEntryKey(adaptationKey);
@@ -103,7 +105,8 @@ Future<int?> loadWatchedEpisode(
     if (row != null) rows.add(row);
   }
   final List<int?> numbers = parsedEpisodeNumbersOf(<String>[
-    for (final VideoBookRow r in rows) r.videoPath,
+    for (final VideoBookRow r in rows)
+      rootRegistry.localPathOrEmpty(r.videoPath),
   ]);
   return watchedEpisodeFrom(<WatchedEpisodeFact>[
     for (int i = 0; i < rows.length; i++)

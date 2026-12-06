@@ -22,7 +22,7 @@
 - （`AudiobookPlayerController` 播放控制器已搬到 app，见上。）
 - `AudiobookRepository` / `AudiobookStorage` -- 有声书持久化。
 - `SrtBook` / `SrtBookRepository` -- 字幕书管理。
-- `ReaderPositionModel` / `ReaderPositionRepository` -- 阅读位置。
+- `ReaderPositionModel` / `ReaderProgressStore` -- 阅读位置。`ReaderProgressStore` 是 `reader_positions` 的唯一写者（单一进度仓，BUG-5655）：所有写入是一份 `ReaderProgressWrite` 交给 `commit`，裁决（本机动作 / 比较后写入 / 来源更新 / 阅读器会话基线）只在那个文件里判；阅读器经 `ReaderProgressSession` 写。lint `fushi_reader_position_single_writer` 在全 app 守着。
 - `StudyClock` -- v92 唯一学习时钟（阅读 / 视频共用：60s tick、120s 间隙、空闲门、整点切段），取代已删除的 `ReadingTimeTracker`；`kArrivalDwellMs` 只剩视频 cue 停留门在用。`ReadingStatistic`（`reading_statistic_model.dart`）是冻结的 legacy 日聚合模型，新代码不再写它。
 - `BookmarkRepository` / `FavoriteSentenceRepository` -- 书签与收藏句子。
 - `AudiobookHealth` -- 有声书健康度检测。

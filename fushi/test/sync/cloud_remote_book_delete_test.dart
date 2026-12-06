@@ -34,6 +34,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
@@ -338,12 +339,7 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
 
     Future<void> insertLocalBook(
@@ -356,7 +352,7 @@ void main() {
           bookKey: sanitizeTtuFilename(title),
           title: title,
           epubPath: '${tmp.path}/$title.epub',
-          extractDir: '${tmp.path}/$title',
+          extractDir: rootRegistry.toStored('${tmp.path}/$title'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: localAddedAt,
@@ -433,12 +429,7 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
 
     /// 本机导入一本书。[localAddedAt] 省略 = 生产导入路径的默认值（导入时刻，
@@ -453,7 +444,7 @@ void main() {
           bookKey: sanitizeTtuFilename(title),
           title: title,
           epubPath: '${tmp.path}/$title.epub',
-          extractDir: '${tmp.path}/$title',
+          extractDir: rootRegistry.toStored('${tmp.path}/$title'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 1,

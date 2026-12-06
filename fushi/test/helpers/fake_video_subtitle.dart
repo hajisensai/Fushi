@@ -5,11 +5,11 @@ import 'dart:io';
 
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_model_ports.dart';
-import 'package:fushi_asr_core/asr_core.dart'
-    show AsrAudioProfile, ModelDownloadEvent;
+import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
@@ -98,13 +98,13 @@ class ReadyModels implements VideoSubtitleAsrModelPort, VideoSubtitleMossPort {
   }) async => true;
 
   @override
-  Stream<ModelDownloadEvent> download({
+  Stream<ModelAssetProgress> download({
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
     AsrAudioProfile audioProfile = AsrAudioProfile.mixedAudio,
-  }) => const Stream<ModelDownloadEvent>.empty();
+  }) => const Stream<ModelAssetProgress>.empty();
 
   @override
-  Stream<ModelDownloadEvent>? resumeDownload({
+  Stream<ModelAssetProgress>? resumeDownload({
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
     AsrAudioProfile audioProfile = AsrAudioProfile.mixedAudio,
   }) => null;
@@ -114,11 +114,11 @@ class ReadyModels implements VideoSubtitleAsrModelPort, VideoSubtitleMossPort {
       const VideoSubtitleMossState(ready: true);
 
   @override
-  Stream<ModelDownloadEvent> ensure(MossBackendPreference backend) =>
-      const Stream<ModelDownloadEvent>.empty();
+  Stream<ModelAssetProgress> ensure(MossBackendPreference backend) =>
+      const Stream<ModelAssetProgress>.empty();
 
   @override
-  Stream<ModelDownloadEvent>? resumeEnsure() => null;
+  Stream<ModelAssetProgress>? resumeEnsure() => null;
 
   @override
   Future<int> diskBytes() async => 0;

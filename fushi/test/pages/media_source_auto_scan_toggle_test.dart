@@ -45,7 +45,7 @@ void main() {
             data: const MediaQueryData(size: Size(420, 800)),
             child: Scaffold(
               body: SingleChildScrollView(
-                child: MediaSourcesView(mediaKind: 'book'),
+                child: MediaSourcesView(kind: SourceLibraryKind.book),
               ),
             ),
           ),

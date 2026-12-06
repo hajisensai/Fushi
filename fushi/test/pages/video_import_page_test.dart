@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/import/import_surface_spec.dart';
@@ -46,7 +47,10 @@ void main() {
       final ImportMethod network = _spec().methods.last;
       expect(network.description, contains('SFTP · WebDAV · AList'));
       expect(network.description, isNot(contains('· FTP')));
-      expect(importNetworkTransportsSummary('video'), 'SFTP · WebDAV · AList');
+      expect(
+        importNetworkTransportsSummary(SourceLibraryKind.video),
+        'SFTP · WebDAV · AList',
+      );
     });
 
     test('BUG-4857：spec 带落点（整页收拖放）', () {

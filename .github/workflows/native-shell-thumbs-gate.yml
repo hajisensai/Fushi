@@ -42,11 +42,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链与 release-desktop.yml 的 p2p_rust 同一版本（.github/actions/native-store-names/names.sh）。
       - name: Set up Rust (fushi_shell_thumbs)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
           targets: x86_64-pc-windows-msvc
       - name: Fetch pinned 7-Zip (same as the installer bundle)
+        if: ${{ success() }}
         shell: pwsh
         run: |
           $bundle = Join-Path $env:RUNNER_TEMP 'thumbs-deps'
@@ -56,6 +58,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "bundle_7za.ps1 failed ($LASTEXITCODE)" }
           "FUSHI_TEST_7Z_DIR=$(Join-Path $bundle '7za')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Fetch pinned pdfium (same package as pdfium_dart's hook)
+        if: ${{ success() }}
         shell: pwsh
         run: |
           $url = 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7811/pdfium-win-x64.tgz'
@@ -70,6 +73,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE)" }
           "FUSHI_TEST_PDFIUM_DLL=$(Join-Path $dir 'bin\pdfium.dll')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: cargo test --release (fushi_shell_thumbs, real 7z.dll + pdfium.dll)
+        if: ${{ success() }}
         shell: pwsh
         working-directory: native/fushi_shell_thumbs
         env:
@@ -78,6 +82,7 @@ jobs:
           cargo test --release --locked
           if ($LASTEXITCODE -ne 0) { throw "cargo test failed ($LASTEXITCODE)" }
       - name: Build release artifacts (same script as release-desktop.yml)
+        if: ${{ success() }}
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_shell_thumbs/build_windows_dll.ps1

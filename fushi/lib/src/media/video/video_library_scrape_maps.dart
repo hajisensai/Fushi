@@ -210,24 +210,6 @@ class VideoLibraryScrapeMaps {
   }
 }
 
-/// 书架行按 uid 换成重读回来的新行（不再存在的删掉），其余行与顺序不动。
-List<VideoBookRow> mergeVideoShelfRows(
-  List<VideoBookRow> base,
-  List<VideoBookRow> fresh,
-  Set<String> bookUids,
-) {
-  final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
-    for (final VideoBookRow row in fresh) row.bookUid: row,
-  };
-  return <VideoBookRow>[
-    for (final VideoBookRow row in base)
-      if (!bookUids.contains(row.bookUid))
-        row
-      else if (byUid[row.bookUid] case final VideoBookRow replaced)
-        replaced,
-  ];
-}
-
 /// [keys] 为空 → 原对象；否则复制一份，删掉 [keys] 再放回 [fresh] 里属于 [keys] 的项。
 Map<K, V> _replaceKeys<K, V>(
   Map<K, V> base,

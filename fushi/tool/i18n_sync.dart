@@ -1,5 +1,7 @@
 #!/usr/bin/env dart
 
+// tests-for-changes: fushi/lib/i18n/**
+
 /// Syncs i18n keys across all language files.
 ///
 /// Usage:

@@ -28,6 +28,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import '../helpers/fake_platform_services.dart';
 import '../srs/srs_test_support.dart';
@@ -216,6 +217,7 @@ void main() {
     // 主机默认那条链（main.dart 里读 hostMiningAnkiRepositoryProvider）：目标是复习时套激活配置的复习。
     app.hostMiningRepositoryReader = () => app.target == SrsMiningTarget.srs
         ? SrsMiningAnkiRepository(
+            license: MiningChainLicense.forTesting,
             inner: anki,
             miner: () => stores.minerFor(
               profileUid: _uidA,
@@ -237,7 +239,8 @@ void main() {
     ])).isNotEmpty;
   }
 
-  FushiRemoteMiningService service() => app.createRemoteMiningService();
+  FushiRemoteMiningService service() =>
+      app.syncHost.createRemoteMiningService();
 
   group('POST /api/mine/targets', () {
     test('互联服务实现了「保存到」（路由据此挂 /api/mine/targets）', () {

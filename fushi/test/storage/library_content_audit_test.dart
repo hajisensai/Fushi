@@ -48,13 +48,18 @@ void main() {
 
   String bookDir(int i) => p.join(library.path, 'fushi_books', 'book_$i');
 
+  /// 库里存的逻辑路径（v183 起书库根下的文件存 `fushi-root://documents/<rel>`）。
+  String stored(String abs) =>
+      'fushi-root://documents/'
+      '${p.relative(abs, from: library.path).replaceAll(r'\', '/')}';
+
   /// [n] 本解包书：数据库一行 + 磁盘一个目录（里面一个章节文件）。
   void addBooks(int n, {String format = 'epub'}) {
     for (int i = 0; i < n; i++) {
       final Directory dir = Directory(bookDir(i))..createSync(recursive: true);
       File(p.join(dir.path, 'ch1.xhtml')).writeAsStringSync('x');
       db.execute('INSERT INTO epub_books VALUES (?, ?)', <Object?>[
-        dir.path,
+        stored(dir.path),
         format,
       ]);
     }
@@ -74,8 +79,8 @@ void main() {
     File(srt).writeAsStringSync('1');
     db.execute('INSERT INTO audiobooks VALUES (?, ?, ?)', <Object?>[
       null,
-      jsonEncode(audio),
-      srt,
+      jsonEncode(audio.map(stored).toList()),
+      stored(srt),
     ]);
     return <String>[...audio, srt];
   }
@@ -217,11 +222,11 @@ void main() {
     expect(audit.loss!.missingRows, 10);
   });
 
-  test('库里记的是旧根前缀、文件在本次书库根下：不算缺失', () async {
+  test('库里存逻辑路径：按本次书库根解析，根换过位置也不算缺失', () async {
     for (int i = 0; i < 5; i++) {
       Directory(bookDir(i)).createSync(recursive: true);
       db.execute('INSERT INTO epub_books VALUES (?, ?)', <Object?>[
-        p.join(tmp.path, 'old_root', 'fushi_books', 'book_$i'),
+        'fushi-root://documents/fushi_books/book_$i',
         'epub',
       ]);
     }
@@ -233,7 +238,12 @@ void main() {
   test('书库外的路径（外部来源、原地播放视频）不参与对账', () async {
     for (int i = 0; i < 5; i++) {
       db.execute('INSERT INTO video_books VALUES (?)', <Object?>[
-        p.join(tmp.path, 'Movies', 'v$i.mkv'),
+        'fushi-ext:${p.join(tmp.path, 'Movies', 'v$i.mkv')}',
+      ]);
+      // 书库外的绝对路径哪怕带同名顶层段也不认（不按路径段倒推归属）。
+      db.execute('INSERT INTO epub_books VALUES (?, ?)', <Object?>[
+        'fushi-ext:${p.join(tmp.path, 'old_root', 'fushi_books', 'b$i')}',
+        'epub',
       ]);
       db.execute('INSERT INTO epub_books VALUES (?, ?)', <Object?>[
         'relative/dir_$i',
@@ -273,11 +283,11 @@ void main() {
         for (int i = 0; i < 5; i++)
           (
             kind: LibraryContentKind.books,
-            paths: <String>['/R/lib/fushi_books/b$i'],
+            paths: <String>['fushi-root://documents/fushi_books/b$i'],
           ),
         (
           kind: LibraryContentKind.audiobooks,
-          paths: <String>['/R/lib/audiobooks/a/1.mp3'],
+          paths: <String>['fushi-root://documents/audiobooks/a/1.mp3'],
         ),
       ],
       libraryRoot: root,

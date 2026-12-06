@@ -5,7 +5,7 @@
 /// 令牌后立即丢弃，持久化的只有令牌（见 `AudiobookshelfServerConfig`）。
 ///
 /// 令牌有两个写入方：本设置区（登录 / 退出 / 改地址）与正在跑的发现源（refresh
-/// token 轮换后经 `AppModel.persistAudiobookshelfTokens` 写回）。落盘时只有本区
+/// token 轮换后经 `PreferencesRepository.setDiscoveryAudiobookshelfTokens` 写回）。落盘时只有本区
 /// **自己动过**令牌的草稿（[_AbsDraft.tokensDirty]）才用草稿里的令牌，其余一律取
 /// 偏好里的当前值——否则设置页开着期间发生的一次轮换，会被草稿里打开页面时读到的
 /// 旧令牌覆盖回去，下次刷新必然 401。
@@ -68,7 +68,6 @@ class _AudiobookshelfServerSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     if (!_loaded) {
       _loaded = true;
       _drafts = <_AbsDraft>[
@@ -329,7 +328,7 @@ class _AudiobookshelfServerSettingsSectionState
     _drafts = <_AbsDraft>[
       for (final _AbsDraft draft in _drafts) draft.copyWith(tokensDirty: false),
     ];
-    await appModel.setDiscoveryAudiobookshelfServers(configs);
+    await appModel.discoveryHost.setDiscoveryAudiobookshelfServers(configs);
   }
 
   /// 偏好里当前的服务器配置（按 id）。令牌以它为准，除非本区刚改过令牌。

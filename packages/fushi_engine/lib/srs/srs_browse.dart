@@ -8,6 +8,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show parseContract;
 import 'package:fushi_anki/fushi_anki_core.dart' show FushiCardFields;
 import 'package:fushi_srs/fushi_srs.dart';
 
@@ -530,7 +531,12 @@ Map<String, Object?> srsBrowseCheckResult(
   String query,
 ) {
   if (r['error'] case final Object error) {
-    final String at = (r['at'] as String?) ?? '';
+    // 内核回包（契约数据）：`at` 不是字符串是两侧代码不一致。
+    final String at = parseContract(
+      'browse_query error position',
+      r['at'],
+      (Object? v) => (v as String?) ?? '',
+    );
     throw SrsSearchUnsupported(
       at.isEmpty ? query : at,
       '$error',
@@ -637,8 +643,8 @@ class SrsBrowseSession {
       await store.browseCommand(SrsKernelOp.browseClose, <String, Object?>{
         'owner': _owner,
       });
-    } on SrsCoreException catch (e) {
-      if (!e.message.contains('store is closed')) rethrow;
+    } on SrsCoreClosedException {
+      // 检查之后、命令到达之前关的库：同上，会话已随内核释放。
     }
   }
 
