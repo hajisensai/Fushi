@@ -2017,8 +2017,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 查词弹窗词条头按钮的排布与额外制卡按钮（拍板台 b1JDe8McbS）。按原始串 memo 解析
   /// 结果：每次查词注入都要读它，不能每次都 jsonDecode。
   PopupHeaderButtonsConfig get popupHeaderButtons {
-    final Object? raw = getPref(kPopupHeaderButtonsPrefKey, defaultValue: '');
-    final String text = raw is String ? raw : '';
+    final String text = get(kPopupHeaderButtonsPref);
     final ({String raw, PopupHeaderButtonsConfig config})? memo =
         _popupHeaderButtonsMemo;
     if (memo != null && memo.raw == text) return memo.config;
@@ -2033,8 +2032,8 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setPopupHeaderButtons(PopupHeaderButtonsConfig config) async {
     final PopupHeaderButtonsConfig normalized = config.normalized();
-    await setPref(
-      kPopupHeaderButtonsPrefKey,
+    await set(
+      kPopupHeaderButtonsPref,
       normalized.isDefault ? '' : normalized.encode(),
     );
     notifyListeners();

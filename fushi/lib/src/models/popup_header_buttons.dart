@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:fushi_anki/fushi_anki.dart' show MiningRequestOverrides;
+import 'package:fushi_core/fushi_core.dart' show PrefKey, PrefKind, PrefPolicy;
 
 /// 查词弹窗词条头上的按钮（拍板台 b1JDe8McbS：「按钮可自定义与排序，含高级制卡、音频」）。
 ///
@@ -406,5 +407,15 @@ bool _listEquals<T>(List<T> a, List<T> b) {
   return true;
 }
 
-/// 偏好键（JSON，见 [PopupHeaderButtonsConfig.encode]）。
+/// 偏好键名（JSON，见 [PopupHeaderButtonsConfig.encode]），持久化名冻结。
 const String kPopupHeaderButtonsPrefKey = 'popup_header_buttons';
+
+/// 偏好键登记（`kAppPrefKeyDefs`）：随 Profile / 组合走的设置，空串 = 出厂排布。
+/// 组合设置树里归「制卡 › 制卡按钮」叶子（`FushiComboNode.miningButtons`），可以只在
+/// 视频等媒体类型 / 作品上单独拆这一个节点。
+const PrefKey<String> kPopupHeaderButtonsPref = PrefKey<String>(
+  kPopupHeaderButtonsPrefKey,
+  defaultValue: '',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);

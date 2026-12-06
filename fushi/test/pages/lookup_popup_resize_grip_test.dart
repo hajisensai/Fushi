@@ -288,7 +288,8 @@ class _ResizeTestHostState extends State<_ResizeTestHost> {
           onLinkClick: (String query, Rect localRect) {},
           onMineEntry: (Map<String, String> fields) async =>
               const MinePopupResult(),
-          onDuplicateCheck: (String expression, String reading) async => false,
+          onDuplicateCheck: (String expression, String reading, _) async =>
+              false,
           enableSwipeToClose: false,
           showResizeGrip: true,
           onResizeStart: _start,

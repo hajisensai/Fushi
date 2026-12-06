@@ -512,7 +512,12 @@ class _GameStreamCompanionPageState extends State<GameStreamCompanionPage> {
       onLinkClick: (String text, Rect rect) =>
           _send(GameStreamCompanionLookupText(text)),
       onMineEntry: _mine,
-      onDuplicateCheck: _controller.link.isDuplicate,
+      // 串流副屏的查重走主机链路，只认一键「+」的口径；制卡方案按钮（改了卡身份）问不到，
+      // 画可点的 +（与 BaseAnkiRepository.isDuplicateFor 的默认同口径）。
+      onDuplicateCheck: (String expression, String reading, overrides) async =>
+          overrides != null && overrides.changesNoteIdentity
+          ? false
+          : _controller.link.isDuplicate(expression, reading),
     );
   }
 }

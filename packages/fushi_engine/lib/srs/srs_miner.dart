@@ -179,6 +179,7 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
   SrsDbStore store,
   SrsMiningDestination stored, {
   String? requestedDeckName,
+  String? requestedNoteTypeName,
 }) async {
   final SrsMiningDestination destination =
       await srsCanonicalizeMiningDestination(
@@ -200,11 +201,26 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
 
   SrsNoteTypeView? noteType;
   bool noteTypeFellBack = false;
+  // 这一次的制卡方案点名的笔记类型（拍板台 b1JDe8McbS，按名字，与卡组覆盖同一纪律：
+  // 找不到 / 已删就照偏好走，不新建）。
+  final String requestedType = requestedNoteTypeName?.trim() ?? '';
+  String? requestedTypeId;
+  if (requestedType.isNotEmpty) {
+    for (final SrsNoteTypeView v in await store.noteTypes()) {
+      if (v.name == requestedType && v.deletedAt == null) {
+        requestedTypeId = v.id;
+        break;
+      }
+    }
+  }
   // 从没选过（空串）= 内置 Fushi 卡片（2026-10-16 起的默认）；用户明确选过的（含 Lapis）原样。
-  final bool chosen = destination.noteTypeId.isNotEmpty;
-  final String typeId = chosen
-      ? destination.noteTypeId
-      : store.fushiCardNoteTypeId;
+  final bool chosen =
+      requestedTypeId != null || destination.noteTypeId.isNotEmpty;
+  final String typeId =
+      requestedTypeId ??
+      (destination.noteTypeId.isNotEmpty
+          ? destination.noteTypeId
+          : store.fushiCardNoteTypeId);
   if (typeId != store.lapisNoteTypeId) {
     final SrsNoteTypeView? view = await store.noteType(typeId);
     if (view != null && view.deletedAt == null && view.fields.isNotEmpty) {
@@ -498,7 +514,13 @@ class SrsMiner with AnkiNoteComposer {
     bool keepEmpty = false,
   }) => _render(
     settings: settings.copyWith(
-      fieldMappings: _mappingFor(noteType, canonical),
+      // 这一次的制卡方案按**字段名**换模板（拍板台 b1JDe8McbS）；本库映射键是 fieldId。
+      fieldMappings:
+          payload.overrides?.applyFieldTemplates(
+            _mappingFor(noteType, canonical),
+            fieldNameOf: _fieldNamesFor(noteType),
+          ) ??
+          _mappingFor(noteType, canonical),
       selectedNoteTypeName: _isLapis(noteType)
           ? LapisNoteType.modelName
           : noteType!.name,
@@ -595,6 +617,7 @@ class SrsMiner with AnkiNoteComposer {
           store,
           destination,
           requestedDeckName: payload.overrides?.deckName,
+          requestedNoteTypeName: payload.overrides?.noteTypeName,
         );
     final SrsMiningDestination canonical =
         target.destination ?? await _canonicalDestination();

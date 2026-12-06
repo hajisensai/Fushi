@@ -540,7 +540,14 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   /// 失败回包回来时据此决定原因由弹窗就地说，还是弹窗已不在、改由宿主 toast（见
   /// [MineFailureNotice]）。null = 本 WebView 挂载期间一直在屏上（整页嵌入的查词结果区）。
   final bool Function()? isSessionOnScreen;
-  final Future<bool> Function(String expression, String reading)?
+
+  /// 查重。[overrides] 非 null = 制卡方案按钮（拍板台 b1JDe8McbS）问「这种卡」制过没有
+  /// （卡组 / 笔记类型 / 第一字段按方案算，`BaseAnkiRepository.isDuplicateFor`）。
+  final Future<bool> Function(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  )?
   onDuplicateCheck;
 
   /// TODO-614：覆写范围=「全部」时，按与查重同一条件反查一张可覆写的已存在 note id
@@ -3740,7 +3747,14 @@ JSON.stringify((function(){
                   final expression = data['expression']?.toString() ?? '';
                   final reading = data['reading']?.toString() ?? '';
                   if (expression.isEmpty) return false;
-                  return widget.onDuplicateCheck!(expression, reading);
+                  final Object? overrides = data['overrides'];
+                  return widget.onDuplicateCheck!(
+                    expression,
+                    reading,
+                    overrides is Map
+                        ? MiningRequestOverrides.fromJson(overrides)
+                        : null,
+                  );
                 }
                 return false;
               },

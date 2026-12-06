@@ -794,6 +794,13 @@ Future<void> recordOverlayMinedStats(
 /// TODO-1188 follow-up — resolves a DEFERRED duplicateCheck bridge call via
 /// [BaseAnkiRepository.isDuplicate] (the same repo path in-app checkDuplicate
 /// uses) so popup.js paints ✓ (already mined) / ➕ (mineable). Always resolves.
+/// popup.js 随查重 / 反查同词卡一起发来的制卡方案覆盖项（`overrides`，与
+/// [MiningRequestOverrides.toJson] 同形）；一键「+」不带 → null。
+MiningRequestOverrides? _overridesArg(Map<Object?, Object?> data) {
+  final Object? raw = data['overrides'];
+  return raw is Map ? MiningRequestOverrides.fromJson(raw) : null;
+}
+
 Future<void> _handleDuplicateBridge(
   AppModel? model,
   Map<String, Object?> message,
@@ -807,7 +814,12 @@ Future<void> _handleDuplicateBridge(
     final String reading = data['reading']?.toString() ?? '';
     if (model != null && expression.isNotEmpty) {
       final BaseAnkiRepository repo = model.miningAnkiRepository;
-      reply = await repo.isDuplicate(expression, reading);
+      // 制卡方案按钮（拍板台 b1JDe8McbS）带着它的覆盖项来问「这种卡」制过没有。
+      reply = await repo.isDuplicateFor(
+        expression,
+        reading,
+        _overridesArg(data),
+      );
     }
   } catch (e, st) {
     glog('duplicate: EXCEPTION $e\n$st');
@@ -919,9 +931,10 @@ Future<void> _handleFindMinedMatchesBridge(
         }
         return;
       }
-      final List<MinedNoteRef> matches = await repo.findMatchingNotes(
+      final List<MinedNoteRef> matches = await repo.findMatchingNotesFor(
         expression,
         reading,
+        _overridesArg(data),
       );
       reply = <Map<String, Object?>>[
         for (final MinedNoteRef note in matches)
