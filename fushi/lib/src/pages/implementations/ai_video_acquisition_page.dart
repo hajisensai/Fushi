@@ -54,6 +54,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show subtitleLanguageNativeName;
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoSeasonToken;
 
 class AiVideoAcquisitionPage extends StatefulWidget {
   const AiVideoAcquisitionPage({
@@ -453,7 +455,10 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
           _ => o.id,
         },
       VideoAcquisitionSlot.subtitleLanguage => _languageLabel(o.id),
-      VideoAcquisitionSlot.season => 'S${o.id}',
+      VideoAcquisitionSlot.season => switch (int.tryParse(o.id)) {
+        final int season => videoSeasonToken(season),
+        null => o.id,
+      },
       _ => o.id,
     };
   }

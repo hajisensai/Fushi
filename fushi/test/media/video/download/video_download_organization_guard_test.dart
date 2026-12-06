@@ -10,8 +10,11 @@
 // 2. 视频库磁盘布局（`Season XX`、`SxxEyy`）只在 `video_library_naming.dart` 里拼。
 //    下载整理器、库内整理、在场判定各写一份时，靠注释「与下载整理器同一形态」
 //    人工对齐，一处改了另一处就把同一作品拆进两个目录。
-// 3. 媒体服务器 / 在线源条目标题里不补零的 `S1E2` / `E2` 只经 `videoEpisodeShortLabel`。
-//    Jellyfin、Plex、Netflix 元数据各拼一份时，改一处展示形态另外两处就分叉（batch6 N5）。
+// 3. 集记号全应用只有一种写法（补零 `S01E02`，无季号 `E02`），磁盘命名与展示共用
+//    `videoEpisodeToken`；只有季用 `videoSeasonToken`。以前展示另有不补零的
+//    `videoEpisodeShortLabel`，同一 Jellyfin 客户端里一处补零一处不补；Jellyfin、Plex、
+//    Netflix、副屏、CLI 各拼一份时改一处就分叉（batch6 N5；2026-12-06 拍板
+//    design-video-episode-token-padding 统一补零、删掉不补零那种）。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -40,17 +43,21 @@ final List<RegExp> _namingPatterns = <RegExp>[
   RegExp(r'''['"]S\$\{[^}]*padLeft\(2'''),
 ];
 
-/// 展示用简短集记号的手拼：`'S${season}E$episode'`（不补零）。
-final List<RegExp> _shortLabelPatterns = <RegExp>[
-  RegExp(r'''['"]S\$\{?\w+\}?E\$'''),
+/// 集记号的手拼：字符串插值里紧跟在 `S` / `E` 后的 `$`（`'S${season}E$episode'`、
+/// `'E$n'`、`' S${spec.season}'`、`'$series S$season'`）。前面是标识符字符的
+/// （`NOTES$count`）不算。
+final List<RegExp> _episodeTokenPatterns = <RegExp>[
+  RegExp(r'(?<![\w\\$])[SE]\$\{?[A-Za-z_(]'),
 ];
 
-/// 简短集记号守卫的扫描范围：媒体服务器客户端、视频域、视频页。
-const List<String> _shortLabelRoots = <String>[
-  'lib/src/sync',
-  'lib/src/media/video',
-  'lib/src/pages/implementations/video_fushi',
-];
+/// 集记号守卫的豁免：唯一实现本身；冻结的持久键 `videoEpisodeKey`（与集记号同形
+/// 但是持久化格式，不能跟着变）；AniDB 自己的特典集号写法 `S1`（AniDB 数据里的
+/// 原样编号，不是本应用的集记号）。
+const Set<String> _episodeTokenAllowed = <String>{
+  _namingFile,
+  '../packages/fushi_engine/lib/media/video/download/video_library_presence.dart',
+  '../packages/fushi_engine/lib/media/video/metadata/anidb_video_metadata_provider.dart',
+};
 
 /// 视频库命名守卫的扫描范围：磁盘布局相关的目录（元数据提供方用 `Season N` 当
 /// 季标题兜底，那是展示文本，不在此列）。
@@ -90,6 +97,8 @@ Map<String, List<String>> _scan(
     expect(dir.existsSync(), isTrue, reason: '扫描根 $root 不存在（路径变了要同步本守卫）');
     for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      // 生成文件（strings.g.dart 的 i18n 文案等）不是手写代码，不在守卫范围。
+      if (entity.path.endsWith('.g.dart')) continue;
       scanned++;
       final String rel = p.posix.joinAll(p.split(entity.path));
       if (allowed.contains(rel)) continue;
@@ -114,6 +123,11 @@ void main() {
   final String title = 'Season of love';
   final String where = 'S${seasonNumber}E$number';
   final String key = 'S${videoNumberToken(season)}E${videoNumberToken(ep)}';
+  final String chip = 'E$episode';
+  final String cli = ' S${spec.season}';
+  final String seasonTitle = '$series S$season';
+  final String notes = 'NOTES$count';
+  final String ok = videoEpisodeToken(season, episode);
 ''';
     expect(_hits(sample, _organizationPatterns), <String>[
       "1: if (job.organizationPolicy == 'legacy') return;",
@@ -124,8 +138,13 @@ void main() {
       r"6: final String dir = 'Season $season';",
       r"7: final String token = 'S${season.toString().padLeft(2, '0')}E01';",
     ]);
-    expect(_hits(sample, _shortLabelPatterns), <String>[
+    expect(_hits(sample, _episodeTokenPatterns), <String>[
+      r"7: final String token = 'S${season.toString().padLeft(2, '0')}E01';",
       r"9: final String where = 'S${seasonNumber}E$number';",
+      r"10: final String key = 'S${videoNumberToken(season)}E${videoNumberToken(ep)}';",
+      r"11: final String chip = 'E$episode';",
+      r"12: final String cli = ' S${spec.season}';",
+      r"13: final String seasonTitle = '$series S$season';",
     ]);
   });
 
@@ -151,13 +170,14 @@ void main() {
     );
   });
 
-  test('展示用简短集记号只经 videoEpisodeShortLabel', () {
+  test('集记号只经 video_library_naming.dart', () {
     expect(
-      _scan(_shortLabelRoots, _shortLabelPatterns, <String>{_namingFile}),
+      _scan(_roots, _episodeTokenPatterns, _episodeTokenAllowed),
       isEmpty,
       reason:
-          '媒体服务器 / 在线源标题里手拼 S1E2 会与别的客户端分叉：改用 '
-          'video_library_naming.dart 的 videoEpisodeShortLabel',
+          '手拼 S1E2 / E2 / S1 会和磁盘命名、别的客户端分叉（同一 Jellyfin 里一处补零'
+          '一处不补）：集记号一律用 videoEpisodeToken（无季号传 null），只有季用 '
+          'videoSeasonToken，集号带小数用 videoFractionalEpisodeToken',
     );
   });
 }

@@ -201,7 +201,7 @@ void main() {
     );
     expect(season?.type, TrackingMediaType.remoteSeries);
     expect(season?.key, _season);
-    expect(season?.title, 'Frieren S1');
+    expect(season?.title, 'Frieren S01');
     expect(
       index.seriesOf(
         TrackingMediaType.remoteVideo.value,

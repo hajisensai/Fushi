@@ -28,7 +28,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
-    show videoEpisodeShortLabel;
+    show videoEpisodeToken;
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
@@ -386,10 +386,7 @@ class PlexVideoClient
     if (number == null || number <= 0) return null;
     final int? seasonNumber = item.parentIndex;
     final String name = (item.grandparentTitle ?? show?.title ?? '').trim();
-    final String where = videoEpisodeShortLabel(
-      season: seasonNumber,
-      episode: number,
-    );
+    final String where = videoEpisodeToken(seasonNumber, number);
     final int? seasonCount = season?.leafCount;
     return RemoteAnimeEpisode(
       mediaKey: mediaKey,
