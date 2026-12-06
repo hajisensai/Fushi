@@ -11076,6 +11076,8 @@
   "srs_conflicts_bulk_held_delete": "Excluídos de um lado, alterados do outro (${n}): excluir todos",
   "srs_conflicts_bulk_held_keep": "Excluídos de um lado, alterados do outro (${n}): manter todos (recomendado)",
   "srs_conflicts_bulk_pending_adopt": "Notas aguardando você (${n}): usar a versão de ${device} em todos os campos em conflito",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "Aplica-se a todos os itens daquela seção. Dispositivos aguardando confiança continuam sendo confirmados um a um.",
   "srs_conflicts_bulk_settings_current": "Configurações substituídas (${n}): manter os valores atuais",
   "srs_conflicts_bulk_settings_recommended": "Configurações substituídas (${n}): seguir cada recomendação",

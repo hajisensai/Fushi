@@ -11076,6 +11076,8 @@
   "srs_conflicts_bulk_held_delete": "Dihapus di satu sisi, diubah di sisi lain (${n}): hapus semua",
   "srs_conflicts_bulk_held_keep": "Dihapus di satu sisi, diubah di sisi lain (${n}): pertahankan semua (disarankan)",
   "srs_conflicts_bulk_pending_adopt": "Catatan yang menunggu Anda (${n}): gunakan versi dari ${device} untuk setiap bidang yang berkonflik",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "Berlaku untuk setiap item di bagian tersebut. Perangkat yang menunggu kepercayaan tetap dikonfirmasi satu per satu.",
   "srs_conflicts_bulk_settings_current": "Pengaturan yang diganti (${n}): pertahankan nilai saat ini",
   "srs_conflicts_bulk_settings_recommended": "Pengaturan yang diganti (${n}): ikuti setiap saran",

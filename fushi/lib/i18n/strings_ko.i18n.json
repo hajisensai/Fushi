@@ -11076,6 +11076,8 @@
   "srs_conflicts_bulk_held_delete": "한쪽에서 삭제되고 다른 쪽에서 변경됨 (${n}): 모두 삭제",
   "srs_conflicts_bulk_held_keep": "한쪽에서 삭제되고 다른 쪽에서 변경됨 (${n}): 모두 유지 (권장)",
   "srs_conflicts_bulk_pending_adopt": "결정을 기다리는 노트 (${n}): 충돌하는 모든 필드에 ${device}의 버전 사용",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "해당 섹션의 모든 항목에 적용됩니다. 신뢰를 기다리는 기기는 여전히 하나씩 확인합니다.",
   "srs_conflicts_bulk_settings_current": "대체된 설정 (${n}): 현재 값 유지",
   "srs_conflicts_bulk_settings_recommended": "대체된 설정 (${n}): 각 권장 사항 따르기",

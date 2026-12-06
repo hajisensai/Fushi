@@ -11076,6 +11076,8 @@
   "srs_conflicts_bulk_held_delete": "一邊刪除、一邊修改（${n} 條）：全部刪除",
   "srs_conflicts_bulk_held_keep": "一邊刪除、一邊修改（${n} 條）：全部保留（推薦）",
   "srs_conflicts_bulk_pending_adopt": "等你決定的筆記（${n} 條）：衝突欄位都用 ${device} 的版本",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "對該部分的全部項目生效。待確認的裝置仍需逐部確認。",
   "srs_conflicts_bulk_settings_current": "被取代的設定（${n} 條）：都保留目前生效的值",
   "srs_conflicts_bulk_settings_recommended": "被取代的設定（${n} 條）：都按推薦",

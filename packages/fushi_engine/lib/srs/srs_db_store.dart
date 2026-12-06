@@ -6283,12 +6283,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       noteRows(const <String, Object?>{'pending': true});
 
   /// 一批卡 / 笔记的人读名：笔记缓存的 `sort_field`（笔记类型的排序字段——缺省第一个字段——去标签、去首尾空白，与浏览页的排序字段同口径；
-  /// 卡片按所属笔记）。固定至多两条批量读（卡 → 笔记 ID、笔记 → 排序字段），不随条数增长。
+  /// 卡片按所属笔记）。排序字段都非空时固定至多两条批量读（卡 → 笔记 ID、笔记 → 排序字段），不随条数增长。
   ///
   /// 冲突中心以前逐条 `cardDetail` / `note`（每条三次读 + 一次字段寄存器物化）：6950 条冲突的库上一次整页
   /// 重读要 2 万次读、63 s，常驻内存翻倍到 3.3 GB（BUG-4948）。
   ///
-  /// 没有缓存行、或排序字段为空的 ID 不在结果里（调用方自己兜底，例如显示 ID）。
+  /// 排序字段为空的笔记（拍板 d6njR3G6zE：冲突中心「一台删除、一台修改」的待裁决笔记整列标题都是「—」，看不出是
+  /// 哪条）退到笔记内容：按笔记类型的字段顺序取第一个去标签后非空的字段（[_contentLabelsOf]，只读这些笔记的视图，
+  /// 一块一条命令）。内容也全空、或根本不存在的 ID 不在结果里（调用方自己兜底，例如显示 ID）。
   Future<({Map<String, String> cards, Map<String, String> notes})>
   sortLabelsOf({
     Iterable<String> cardIds = const <String>[],
@@ -6320,6 +6322,12 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         final String text = sort[i].trim();
         if (text.isNotEmpty) sortOf[id[i]] = text;
       }
+      sortOf.addAll(
+        await _contentLabelsOf(<String>[
+          for (final String id in wanted)
+            if (!sortOf.containsKey(id)) id,
+        ]),
+      );
     }
     return (
       cards: <String, String>{
@@ -6331,6 +6339,37 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
           if (sortOf[id] case final String text) id: text,
       },
     );
+  }
+
+  /// [sortLabelsOf] 的兜底：排序字段为空的笔记按笔记类型的字段顺序取第一个非空字段（与 `sort_field` 同口径：
+  /// [ankiStripHtml] 后去首尾空白、至多 200 个 UTF-16 码元），类型里没有的字段排在后面。读的是物化视图（含已删除的），
+  /// 不按条读。
+  Future<Map<String, String>> _contentLabelsOf(List<String> noteIds) async {
+    if (noteIds.isEmpty) return const <String, String>{};
+    final Map<String, String> out = <String, String>{};
+    for (final SrsNoteView? n in (await notes(noteIds)).values) {
+      if (n == null) continue;
+      final SrsNoteTypeView? type = await noteType(n.noteTypeId);
+      final List<String> order = <String>[
+        ...?type?.fields.map((SrsFieldDef f) => f.id),
+        for (final String id in n.fields.keys)
+          if (type == null || !type.fields.any((SrsFieldDef f) => f.id == id))
+            id,
+      ];
+      for (final String fieldId in order) {
+        final String text = ankiStripHtml(n.field(fieldId)).trim();
+        if (text.isEmpty) continue;
+        // 截断不劈开代理对。
+        final int cut = text.length <= 200
+            ? text.length
+            : (text.codeUnitAt(199) & 0xFC00) == 0xD800
+            ? 199
+            : 200;
+        out[n.id] = text.substring(0, cut);
+        break;
+      }
+    }
+    return out;
   }
 
   /// 标志类 / 设置类的同步冲突（被覆盖的候选），不含机器产出（第六轮审查第 10 条）与界面状态（折叠）。
