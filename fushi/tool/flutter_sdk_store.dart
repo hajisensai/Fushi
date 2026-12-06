@@ -1343,8 +1343,12 @@ Future<void> _installOverlay(
   );
 }
 
+/// `flutter precache --windows` in the entry under construction (the base
+/// had no Windows engine to seed it with). Process.run: a bounded command
+/// whose output is read, not a step that outlives this tool
+/// (step_processes_guard_test.dart).
 Future<void> _precacheWindows(FlutterSdkStoreEnv env, String entry) async {
-  final Process p = await Process.start(
+  final ProcessResult r = await Process.run(
     '$entry/bin/flutter.bat'.replaceAll('/', r'\'),
     <String>['precache', '--windows'],
     environment: <String, String>{
@@ -1354,14 +1358,10 @@ Future<void> _precacheWindows(FlutterSdkStoreEnv env, String entry) async {
     includeParentEnvironment: false,
     runInShell: true,
   );
-  await Future.wait(<Future<void>>[
-    p.stdout.forEach(stderr.add),
-    p.stderr.forEach(stderr.add),
-  ]);
-  final int code = await p.exitCode;
-  if (code != 0) {
+  if (r.exitCode != 0) {
     throw FlutterSdkStoreException(
-      'flutter precache --windows failed in $entry (exit $code)',
+      'flutter precache --windows failed in $entry (exit ${r.exitCode}): '
+      '${'${r.stdout}${r.stderr}'.trim()}',
     );
   }
 }
