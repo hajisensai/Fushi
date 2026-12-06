@@ -2947,15 +2947,15 @@ class GalHookTextOverlayController extends ChangeNotifier {
   Future<void> _flashMineFailureOnCaption(QueuedMineSettlement failure) {
     final String term = failure.expression.trim();
     final String reason = failure.message ?? t.card_export_failed;
-    final int? token = failure.token;
-    final bool retryable = failure.retryable && token != null;
+    // 只有还能重写的失败才给重试入口（token 是那张一次性入口的凭据）。
+    final int? token = failure.retryable ? failure.token : null;
     return _flashCaptionNotice(
-      text: retryable
+      text: token != null
           ? t.game_hook_overlay_mine_failed_retry(term: term, reason: reason)
           : t.game_hook_overlay_mine_failed(term: term, reason: reason),
       tone: GalHookNoticeTone.error,
       hold: FushiNoticeDwell.mineFailed,
-      onTap: retryable
+      onTap: token != null
           ? () {
               _captionRetryTokens.add(token);
               // 入口已被卡上的 + / toast 的「重试」取走：那边的结局自会回报。
