@@ -58,7 +58,7 @@ fi
 sdk_version=""
 version_json="$sdk_root/bin/cache/flutter.version.json"
 if [[ -f "$version_json" ]]; then
-  sdk_version="$(sed -n 's/.*"frameworkVersion": *"\([^"]*\)".*/\1/p' "$version_json" | head -n 1)"
+  sdk_version="$(sed -n 's/.*"frameworkVersion": *"\([^"]*\)".*/\1/p' "$version_json" | sed -n 1p)"
 fi
 if [[ -z "$sdk_version" ]] && [[ -f "$sdk_root/version" ]]; then
   sdk_version="$(tr -d '[:space:]' < "$sdk_root/version")"

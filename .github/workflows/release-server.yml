@@ -482,7 +482,7 @@ jobs:
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-14 g++-14 libstdc++-14-dev
-          g++-14 --version | head -n 1
+          g++-14 --version | sed -n 1p
       - name: Build and bundle fushidicts (Linux x64)
         if: ${{ success() }}
         id: bundle_fushidicts
