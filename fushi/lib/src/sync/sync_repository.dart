@@ -2251,8 +2251,9 @@ class SyncRepository implements InterconnectPairingSource {
     // 描述**本库**那一次迁移（组合名、绑定冲突、复习库结论），与 active_profile_id 同族。
     // 进快照的话切到别的组合会把它剪掉（报告丢失）或把旧报告写回来；跟去别的设备则是
     // 一份与那边配置对不上的报告。
-    PrefKey.untyped(
+    PrefKey<String>(
       kComboMigrationReportPrefKey,
+      defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.state,
     ),
