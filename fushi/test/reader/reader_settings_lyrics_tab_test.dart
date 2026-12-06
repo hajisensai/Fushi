@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -17,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/glass_unwrap.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 2026-10 阅读设置侧板：「歌词模式」专属分页——歌词模式下置首、按任务分三组、
 /// 版式与边距默认折叠，「当前行高亮色」开关真写穿偏好并触发实时样式更新。
@@ -60,6 +62,11 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           // 与生产三个入口同一装配：歌词高亮色的 flutter_colorpicker 仍是旧 SDK
@@ -75,7 +82,6 @@ void main() {
                     readerProgress: const (1, 3),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     lyricsMode: true,
@@ -181,6 +187,11 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           builder: (BuildContext context, Widget? child) =>
@@ -194,7 +205,6 @@ void main() {
                     readerProgress: const (1, 3),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     // 2026-10-09（#2024）起有声书面板不再有「设置」子页签，高亮组在
@@ -255,6 +265,11 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           // 与生产三个入口同一装配：歌词高亮色的 flutter_colorpicker 仍是旧 SDK
@@ -270,7 +285,6 @@ void main() {
                     readerProgress: const (1, 3),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     onToggleLyricsMode: () {},

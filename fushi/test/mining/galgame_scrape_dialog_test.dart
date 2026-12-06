@@ -16,6 +16,7 @@ import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 游戏统一刮削弹窗守卫：
 /// 1. 打开即按预填词自动首搜，候选带「源 · ID · 发行日」副行与每行「使用」按钮；
@@ -96,6 +97,24 @@ void main() {
       ),
     );
     return () => result ?? Future<bool?>.value();
+  }
+
+  /// 点「使用」后等弹窗以结果关闭：应用链含真实下载 / 写盘，用 runAsync 放行真实事件
+  /// 循环（[pumpRealUntil]），等的是「弹窗已 pop 出结果」这个状态；路由退场动画走 fake
+  /// 时钟，pop 之后交给 pumpAndSettle 收完。
+  ///
+  /// 不能拿「树里已没有弹窗」当等待条件：[pumpRealUntil] 默认 pump(Duration.zero)
+  /// 不推进 fake 时钟，退场动画永远播不完，弹窗 pop 了也一直在树里——旧版按轮数封顶
+  /// 的循环到顶后静默放行、再由 pumpAndSettle 收尾，把这个错位盖住了（b906b2a46b
+  /// 改成只看状态的等待后才露出来）。
+  Future<void> pumpUntilPopped(
+    WidgetTester tester,
+    Future<bool?> Function() result,
+  ) async {
+    bool popped = false;
+    unawaited(result().then((bool? _) => popped = true));
+    await pumpRealUntil(tester, () => popped, what: '刮削弹窗应用完成并 pop');
+    await tester.pumpAndSettle();
   }
 
   testWidgets('打开即自动首搜；点「使用」落库 primarySource 并以 true 关闭', (
@@ -205,21 +224,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(t.game_scrape_use));
     // 应用链含真实文件 IO（saveGameCoverBytes 异步写盘）——FakeAsync 区里
-    // 真实 IO 事件永不到达，pumpAndSettle 会挂死。用 runAsync 放行真实事件
-    // 循环让下载/写盘完成，再回 pump 收 UI 帧，直到弹窗关闭。上限给足 250
-    // 次（约 5s 真实时间）：批量套件并行抢磁盘时单次写盘可能明显变慢，上限
-    // 太紧会偶发超时（本测试首版 50 次在混跑下真踩过）。
-    for (
-      int i = 0;
-      i < 250 && find.byType(GalgameScrapeDialog).evaluate().isNotEmpty;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-    await tester.pumpAndSettle();
+    // 真实 IO 事件永不到达，pumpAndSettle 会挂死。见 [pumpUntilPopped]。
+    await pumpUntilPopped(tester, applied);
 
     expect(
       find.byType(GalgameScrapeDialog),
@@ -294,17 +300,7 @@ void main() {
     expect(bgm.searchedNames, <String>['alpha']);
 
     await tester.tap(find.text(t.game_scrape_use));
-    for (
-      int i = 0;
-      i < 250 && find.byType(GalgameScrapeDialog).evaluate().isNotEmpty;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-    await tester.pumpAndSettle();
+    await pumpUntilPopped(tester, applied);
 
     expect(find.byType(GalgameScrapeDialog), findsNothing);
     expect(await applied(), isTrue);

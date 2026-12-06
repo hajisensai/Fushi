@@ -55,21 +55,24 @@ void main() {
       expect(guard, contains('window.__lyricsSetCue'));
       expect(guard, contains("document.getElementById('lc')"));
       expect(guard, contains('window.__fushiLyricsLoadGeneration'));
-      expect(source, contains('int _lyricsLoadGeneration = 0;'));
-      expect(source, contains('++_lyricsLoadGeneration'));
+      // 装载代次归 [ReaderLyricsController]：推进只经 beginDocumentLoad /
+      // retireDocument，页面只比对（isCurrentLoad）。
+      expect(source, contains('int _loadGeneration = 0;'));
+      expect(source, contains('final int loadGeneration = ++_loadGeneration;'));
+      expect(source, contains('_lyrics.beginDocumentLoad()'));
       expect(source, contains('loadGeneration: loadGeneration'));
-      expect(source, contains('generation != _lyricsLoadGeneration'));
+      expect(source, contains('!_lyrics.isCurrentLoad(generation)'));
       expect(
         source,
         contains('_onLyricsDocumentReady(controller, generation: generation)'),
       );
-      expect(source, contains('int? _lyricsDocumentLoadGeneration;'));
+      expect(source, contains('int? _documentLoadGeneration;'));
+      expect(source, contains('_lyrics.beginDocumentRequest(loadGeneration);'));
       expect(source, contains(r"'generation': '$loadGeneration'"));
-      expect(source, contains('_isCurrentLyricsDocumentUrl(url)'));
-      // 实参在 tall style 下独占一行，钉去空白后的文本。
+      expect(source, contains('_lyrics.isCurrentDocumentUrl(url)'));
       expect(
-        source.replaceAll(RegExp(r'\s+'), ''),
-        contains('_lyricsDocumentGenerationFromUrl(request.url.toString()'),
+        source,
+        contains('_lyrics.noteDocumentLoadFailed(request.url.toString());'),
       );
       expect(source, isNot(contains('bool _lyricsDocumentLoadInFlight')));
     },

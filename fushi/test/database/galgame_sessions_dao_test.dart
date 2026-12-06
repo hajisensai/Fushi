@@ -15,12 +15,17 @@ void main() {
     return db;
   }
 
+  /// [day]（本地 `yyyy-MM-dd`）正午起 [offsetMs] 毫秒的时刻。会话行的日键由 DB 按
+  /// endMs 派生（统计日），要落在哪天就把时刻放在那天。
+  int at(String day, [int offsetMs = 0]) =>
+      DateTime.parse('${day}T12:00:00').millisecondsSinceEpoch + offsetMs;
+
   Future<void> addGame(FushiDatabase db, String id) => db.upsertGalgame(
     GalgamesCompanion.insert(
       id: id,
       name: id,
-      exePath: '/games/$id/$id.exe',
-      workdir: '/games/$id',
+      exePath: rootRegistry.toStored('/games/$id/$id.exe'),
+      workdir: rootRegistry.toStored('/games/$id'),
       addedAt: 0,
     ),
   );
@@ -31,15 +36,11 @@ void main() {
     required int startMs,
     required int endMs,
     required int durationSeconds,
-    required String dateKey,
   }) => db.insertGalgameSession(
-    GalgameSessionsCompanion.insert(
-      gameId: gameId,
-      startMs: startMs,
-      endMs: endMs,
-      durationSeconds: durationSeconds,
-      dateKey: dateKey,
-    ),
+    gameId: gameId,
+    startMs: startMs,
+    endMs: endMs,
+    durationSeconds: durationSeconds,
   );
 
   test('getGalgamePlayTotals：按游戏聚合总时长/次数/最后游玩', () async {
@@ -54,7 +55,6 @@ void main() {
       startMs: 1000,
       endMs: 601000,
       durationSeconds: 600,
-      dateKey: '2026-07-20',
     );
     await addSession(
       db,
@@ -62,16 +62,8 @@ void main() {
       startMs: 700000,
       endMs: 1000000,
       durationSeconds: 300,
-      dateKey: '2026-07-21',
     );
-    await addSession(
-      db,
-      'b',
-      startMs: 5000,
-      endMs: 65000,
-      durationSeconds: 60,
-      dateKey: '2026-07-21',
-    );
+    await addSession(db, 'b', startMs: 5000, endMs: 65000, durationSeconds: 60);
 
     final Map<String, (int, int, int)> totals = await db.getGalgamePlayTotals();
 
@@ -101,44 +93,39 @@ void main() {
     await addSession(
       db,
       'a',
-      startMs: 1,
-      endMs: 2,
+      startMs: at('2026-07-20', 1),
+      endMs: at('2026-07-20', 2),
       durationSeconds: 100,
-      dateKey: '2026-07-20',
     );
     await addSession(
       db,
       'a',
-      startMs: 3,
-      endMs: 4,
+      startMs: at('2026-07-20', 3),
+      endMs: at('2026-07-20', 4),
       durationSeconds: 200,
-      dateKey: '2026-07-20',
     );
     await addSession(
       db,
       'a',
-      startMs: 5,
-      endMs: 6,
+      startMs: at('2026-07-22', 5),
+      endMs: at('2026-07-22', 6),
       durationSeconds: 50,
-      dateKey: '2026-07-22',
     );
     // 区间外。
     await addSession(
       db,
       'a',
-      startMs: 7,
-      endMs: 8,
+      startMs: at('2026-07-25', 7),
+      endMs: at('2026-07-25', 8),
       durationSeconds: 999,
-      dateKey: '2026-07-25',
     );
     // 别的游戏，不该混进来。
     await addSession(
       db,
       'b',
-      startMs: 9,
-      endMs: 10,
+      startMs: at('2026-07-20', 9),
+      endMs: at('2026-07-20', 10),
       durationSeconds: 777,
-      dateKey: '2026-07-20',
     );
 
     final Map<String, int> daily = await db.getGalgameDailySeconds(
@@ -158,18 +145,16 @@ void main() {
     await addSession(
       db,
       'a',
-      startMs: 1,
-      endMs: 2,
+      startMs: at('2026-07-01', 1),
+      endMs: at('2026-07-01', 2),
       durationSeconds: 10,
-      dateKey: '2026-07-01',
     );
     await addSession(
       db,
       'a',
-      startMs: 3,
-      endMs: 4,
+      startMs: at('2026-07-31', 3),
+      endMs: at('2026-07-31', 4),
       durationSeconds: 20,
-      dateKey: '2026-07-31',
     );
 
     final Map<String, int> daily = await db.getGalgameDailySeconds(
@@ -180,75 +165,77 @@ void main() {
     expect(daily, <String, int>{'2026-07-01': 10, '2026-07-31': 20});
   });
 
-  test('getGalgameSecondsForDay：跨全部游戏聚合某一天', () async {
-    final FushiDatabase db = await openDb();
-    await addGame(db, 'a');
-    await addGame(db, 'b');
+  // BUG-5700：游玩会话 / 活动行的日键由 DB 层按时刻派生成统计日（跟随重置整点），
+  // 与学习段同一语义；此前调用方按日历日自算，重置整点不为 0 时凌晨的游玩落到
+  // 日历「今天」，而同一次游玩的 hook 字数段在统计「昨天」。
+  group('日键 = 时刻所属的统计日（BUG-5700）', () {
+    late int savedResetHour;
+    setUp(() {
+      savedResetHour = FushiDatabase.statDayResetHour;
+      FushiDatabase.statDayResetHour = 4;
+    });
+    tearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
 
-    await addSession(
-      db,
-      'a',
-      startMs: 1,
-      endMs: 2,
-      durationSeconds: 100,
-      dateKey: '2026-07-24',
-    );
-    await addSession(
-      db,
-      'b',
-      startMs: 3,
-      endMs: 4,
-      durationSeconds: 250,
-      dateKey: '2026-07-24',
-    );
-    await addSession(
-      db,
-      'a',
-      startMs: 5,
-      endMs: 6,
-      durationSeconds: 999,
-      dateKey: '2026-07-23',
-    );
+    test('insertGalgameSession：凌晨 02:30 结束的会话记到前一个统计日', () async {
+      final FushiDatabase db = await openDb();
+      await addGame(db, 'a');
+      final int endMs = DateTime(2026, 9, 15, 2, 30).millisecondsSinceEpoch;
+      await addSession(
+        db,
+        'a',
+        startMs: endMs - 600000,
+        endMs: endMs,
+        durationSeconds: 600,
+      );
+      expect((await db.getGalgameSessions('a')).single.dateKey, '2026-09-14');
+      expect(await db.getGalgameDailySecondsByGame(), <(String, String, int)>[
+        ('a', '2026-09-14', 600),
+      ]);
+    });
 
-    expect(await db.getGalgameSecondsForDay('2026-07-24'), 350);
-    expect(await db.getGalgameSecondsForDay('2026-07-23'), 999);
-    // 没有任何会话的一天返回 0（COALESCE），不是 null、不抛。
-    expect(await db.getGalgameSecondsForDay('2026-07-25'), 0);
-  });
+    test('updateStudySession：改起止后骨架行日键按新结束时刻重派生', () async {
+      final FushiDatabase db = await openDb();
+      await addGame(db, 'a');
+      final int endMs = DateTime(2026, 9, 15, 12).millisecondsSinceEpoch;
+      await addSession(
+        db,
+        'a',
+        startMs: endMs - 600000,
+        endMs: endMs,
+        durationSeconds: 600,
+      );
+      final GalgameSessionRow row = (await db.getGalgameSessions('a')).single;
+      expect(row.dateKey, '2026-09-15');
+      final int movedEnd = DateTime(2026, 9, 20, 3).millisecondsSinceEpoch;
+      await db.updateStudySession(
+        segments: const <StudySegmentsCompanion>[],
+        gameSessionId: row.id,
+        gameStartMs: movedEnd - 600000,
+        gameEndMs: movedEnd,
+      );
+      expect((await db.getGalgameSessions('a')).single.dateKey, '2026-09-19');
+    });
 
-  test('getAllGalgameDailyTotals：跨游戏按天聚合时长与会话数', () async {
-    final FushiDatabase db = await openDb();
-    await addGame(db, 'a');
-    await addGame(db, 'b');
-
-    await addSession(
-      db,
-      'a',
-      startMs: 1,
-      endMs: 2,
-      durationSeconds: 100,
-      dateKey: '2026-07-24',
-    );
-    await addSession(
-      db,
-      'b',
-      startMs: 3,
-      endMs: 4,
-      durationSeconds: 250,
-      dateKey: '2026-07-24',
-    );
-    await addSession(
-      db,
-      'a',
-      startMs: 5,
-      endMs: 6,
-      durationSeconds: 999,
-      dateKey: '2026-07-23',
-    );
-
-    final Map<String, (int, int)> totals = await db.getAllGalgameDailyTotals();
-    expect(totals['2026-07-24'], (350, 2));
-    expect(totals['2026-07-23'], (999, 1));
+    test('addActivityEvent：日键按 timestampMs 所属统计日派生', () async {
+      final FushiDatabase db = await openDb();
+      await db.addActivityEvent(
+        eventType: kActivityAdded,
+        mediaType: kActivityMediaBook,
+        title: 'b',
+        timestampMs: DateTime(2026, 9, 15, 3, 59).millisecondsSinceEpoch,
+      );
+      await db.addActivityEvent(
+        eventType: kActivityAdded,
+        mediaType: kActivityMediaBook,
+        title: 'c',
+        timestampMs: DateTime(2026, 9, 15, 4).millisecondsSinceEpoch,
+      );
+      final Map<String, String> byTitle = <String, String>{
+        for (final ActivityEventRow r in await db.getRecentActivityEvents())
+          r.title: r.dateKey,
+      };
+      expect(byTitle, <String, String>{'b': '2026-09-14', 'c': '2026-09-15'});
+    });
   });
 
   test('getGalgameSessions：按起始时间倒序并支持分页', () async {
@@ -261,7 +248,6 @@ void main() {
         startMs: i * 1000,
         endMs: i * 1000 + 500,
         durationSeconds: 60 + i,
-        dateKey: '2026-07-2$i',
       );
     }
 
@@ -287,22 +273,8 @@ void main() {
   test('deleteGalgameSession：删单条后聚合值同步变化（无投影表可失配）', () async {
     final FushiDatabase db = await openDb();
     await addGame(db, 'a');
-    await addSession(
-      db,
-      'a',
-      startMs: 1000,
-      endMs: 2000,
-      durationSeconds: 600,
-      dateKey: '2026-07-20',
-    );
-    await addSession(
-      db,
-      'a',
-      startMs: 3000,
-      endMs: 4000,
-      durationSeconds: 300,
-      dateKey: '2026-07-20',
-    );
+    await addSession(db, 'a', startMs: 1000, endMs: 2000, durationSeconds: 600);
+    await addSession(db, 'a', startMs: 3000, endMs: 4000, durationSeconds: 300);
 
     expect((await db.getGalgamePlayTotals())['a']?.$1, 900);
 
@@ -321,20 +293,12 @@ void main() {
   test('clearAllGalgameStatistics：只清会话，保留游戏库与活动时间线', () async {
     final FushiDatabase db = await openDb();
     await addGame(db, 'a');
-    await addSession(
-      db,
-      'a',
-      startMs: 1000,
-      endMs: 2000,
-      durationSeconds: 600,
-      dateKey: '2026-07-20',
-    );
+    await addSession(db, 'a', startMs: 1000, endMs: 2000, durationSeconds: 600);
     await db.addActivityEvent(
       eventType: kActivityGame,
       mediaType: kActivityMediaGame,
       title: 'a',
       mediaKey: 'a',
-      dateKey: '2026-07-20',
       timestampMs: 2000,
       durationMs: 600000,
       charsDelta: 100,
@@ -343,7 +307,7 @@ void main() {
     expect(await db.clearAllGalgameStatistics(), 1);
 
     expect(await db.getGalgameSessions('a'), isEmpty);
-    expect(await db.getAllGalgameDailyTotals(), isEmpty);
+    expect(await db.getGalgameDailySecondsByGame(), isEmpty);
     expect(await db.getGalgame('a'), isNotNull);
     final List<ActivityEventRow> activities = await db
         .getRecentActivityEvents();
@@ -434,7 +398,7 @@ void main() {
 
     await db.setGalgamePlayStatus('a', 3); // 在玩
     await db.setGalgameCustomData('a', '{"userRating":8.5}');
-    await db.setGalgameCoverPath('a', '/covers/a.png');
+    await db.setGalgameCoverPath('a', rootRegistry.toStored('/covers/a.png'));
     await db.setGalgameScrapeResult(
       'a',
       primarySource: 'bgm',
@@ -445,12 +409,12 @@ void main() {
     expect(row, isNotNull);
     expect(row!.playStatus, 3);
     expect(row.customDataJson, '{"userRating":8.5}');
-    expect(row.coverPath, '/covers/a.png');
+    expect(rootRegistry.resolveNullable(row.coverPath), '/covers/a.png');
     expect(row.primarySource, 'bgm');
     expect(row.releaseDate, '2020-01-31');
     // 本地字段没被这些定点更新踩坏。
     expect(row.name, 'a');
-    expect(row.exePath, '/games/a/a.exe');
+    expect(rootRegistry.resolveNullable(row.exePath), '/games/a/a.exe');
 
     // 清空自定义数据回落 null（展示回落到刮削值/本地默认名）。
     await db.setGalgameCustomData('a', null);

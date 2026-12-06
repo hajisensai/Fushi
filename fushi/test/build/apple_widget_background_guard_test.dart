@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/apple/HomeWidgets/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

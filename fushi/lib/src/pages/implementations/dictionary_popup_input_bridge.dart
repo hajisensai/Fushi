@@ -5,6 +5,7 @@ import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 查词弹窗（纯原生 WebView）要交回宿主页面的输入集合。
 ///
@@ -61,10 +62,6 @@ class DictionaryPopupInputSpec {
 /// 靠 spec 相等性决定要不要重新注入，顺序抖动会造成无谓的重复注入）。同一 token
 /// 在多个 action 上重复绑定时只保留一次。
 ///
-/// 注册表尚未装载（[FushiShortcutRegistry.isLoaded] 为 false）时返回空 spec：那时
-/// `bindingsFor` 对每个动作都返回空集，与「用户主动清空了绑定」在数据上不可区分，
-/// 按空表下发即可（弹窗侧不拦任何键），等装载完成宿主会再注入一次真表。
-///
 /// **恒减去 [ShortcutScope.dictionaryPopup] 已占用的绑定**：切词条 / 制卡是**弹窗内**
 /// 的动作，必须在弹窗里生效，宿主不能把它们抢走。这条是不变式而不是各宿主的选项——
 /// 视频页尤其需要：它的 dismiss 语义是「浮层可见时**任一**已映射的视频快捷键先关浮层」
@@ -74,8 +71,6 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecFor({
   required FushiShortcutRegistry registry,
   required Iterable<ShortcutAction> actions,
 }) {
-  if (!registry.isLoaded) return const DictionaryPopupInputSpec();
-
   final Set<String> reservedKeys = <String>{};
   final Set<int> reservedButtons = <int>{};
   for (final ShortcutAction action in ShortcutAction.actionsForScope(
@@ -111,17 +106,16 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecFor({
 ///
 /// 为什么不直接把翻页动作放进宿主的 `dictionaryPopupForwardedActions`：那会把翻页
 /// 动作的**全部**键位（PageDown / ↓ / 空格 …）都从弹窗里截走，弹窗就没法用这些键
-/// 滚动释义。本统一只针对左右键，所以只追加 ← / →，且只在该键此刻在宿主 [scope]
-/// 里仍解析成 [pageTurnActions] 之一时追加——用户把左右键改绑到别处，弹窗里的左右键
+/// 滚动释义。本统一只针对左右键，所以只追加 ← / →，且只在该键此刻在宿主 [surface]
+/// 上仍解析成 [pageTurnActions] 之一时追加——用户把左右键改绑到别处，弹窗里的左右键
 /// 原样留给弹窗。[ShortcutScope.dictionaryPopup] 自己占用的键恒不追加（与
 /// [dictionaryPopupInputSpecFor] 同一条不变式）。
 DictionaryPopupInputSpec withPopupArrowPageTurnKeys(
   DictionaryPopupInputSpec base, {
   required FushiShortcutRegistry registry,
-  required ShortcutScope scope,
+  required ShortcutSurface surface,
   required Set<ShortcutAction> pageTurnActions,
 }) {
-  if (!registry.isLoaded) return base;
   final Set<String> reserved = <String>{
     for (final ShortcutAction action in ShortcutAction.actionsForScope(
       ShortcutScope.dictionaryPopup,
@@ -135,10 +129,9 @@ DictionaryPopupInputSpec withPopupArrowPageTurnKeys(
     LogicalKeyboardKey.arrowLeft,
     LogicalKeyboardKey.arrowRight,
   ]) {
-    final ShortcutAction? bound = registry.resolveKeyboard(
-      arrow,
-      modifiers: const <ModifierKey>{},
-      scope: scope,
+    final ShortcutAction? bound = registry.resolve(
+      surface,
+      KeyboardShortcutInput(arrow, modifiers: const <ModifierKey>{}),
     );
     if (!pageTurnActions.contains(bound)) continue;
     final String token = InputBinding(key: arrow).serialize();
@@ -158,7 +151,7 @@ DictionaryPopupInputSpec withPopupArrowPageTurnKeys(
 /// （PageDown / ↓ / ↑ / 空格）留给弹窗滚动释义，与小说同一条规则。
 DictionaryPopupInputSpec dictionaryPopupInputSpecArrowPageTurn({
   required FushiShortcutRegistry registry,
-  required ShortcutScope scope,
+  required ShortcutSurface surface,
   required Set<ShortcutAction> forwardedActions,
   required Set<ShortcutAction> pageTurnActions,
 }) {
@@ -176,7 +169,7 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecArrowPageTurn({
       mouseButtons: full.mouseButtons,
     ),
     registry: registry,
-    scope: scope,
+    surface: surface,
     pageTurnActions: pageTurnActions,
   );
 }
@@ -188,32 +181,21 @@ DictionaryPopupInputSpec dictionaryPopupInputSpecArrowPageTurn({
 /// 解析走的是与键盘路径**同一个** `resolve*`，所以改键对两条路径同时生效——旧桥
 /// 把键名硬编码在 JS 里，改键后 WebView 持焦时仍按老键位响应。
 ///
-/// 宿主 [scope] 未命中时**回落 [ShortcutScope.universal]**，与页面派发路径的兜底
-/// 顺序完全一致（页面专属键优先，其后才是「返回上一级」）。少了这一跳，默认的
-/// Esc 关词典会在**弹窗持焦时**整条失效：Esc 现在绑在 universal 的 globalBack 上，
-/// 而宿主 scope 里根本没有它——BUG-1071 修好的正是这条弹窗持焦路径，不能重开。
+/// 按宿主 [surface] 的分派计划解析，与页面派发路径同一张表（页面专属键优先，其后
+/// 才是「返回上一级」）。每个宿主界面都含 universal 层：默认的 Esc 关词典在**弹窗
+/// 持焦时**也走得到 globalBack——BUG-1071 修好的正是这条弹窗持焦路径，不能重开。
 ShortcutAction? resolveDictionaryPopupInputToken({
   required FushiShortcutRegistry registry,
   required String token,
-  required ShortcutScope scope,
+  required ShortcutSurface surface,
 }) {
   final MouseBinding? mouse = MouseBinding.deserialize(token);
   if (mouse != null) {
-    return registry.resolveMouse(mouse.button, scope: scope) ??
-        registry.resolveMouse(mouse.button, scope: ShortcutScope.universal);
+    return registry.resolve(surface, MouseShortcutInput(mouse.button));
   }
   final InputBinding? keyboard = InputBinding.deserialize(token);
   if (keyboard != null) {
-    return registry.resolveKeyboard(
-          keyboard.key,
-          modifiers: keyboard.modifiers,
-          scope: scope,
-        ) ??
-        registry.resolveKeyboard(
-          keyboard.key,
-          modifiers: keyboard.modifiers,
-          scope: ShortcutScope.universal,
-        );
+    return registry.resolve(surface, KeyboardShortcutInput.binding(keyboard));
   }
   return null;
 }

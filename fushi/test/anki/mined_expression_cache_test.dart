@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi/src/anki/mined_expression_cache.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 反馈 JAEwvc6Lmr：Anki 连不上时查词也要对已在 Anki 里的词画 ✓。
 ///
@@ -29,7 +30,11 @@ void main() {
   });
 
   MinedExpressionCacheAnkiRepository wrap(_FakeBackend backend) =>
-      MinedExpressionCacheAnkiRepository(inner: backend, cache: cache);
+      MinedExpressionCacheAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        inner: backend,
+        cache: cache,
+      );
 
   test('问到 ✓ 记进缓存；之后 Anki 连不上照样画 ✓', () async {
     final _FakeBackend backend = _FakeBackend()..answers['食べる'] = true;

@@ -7,7 +7,6 @@ import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_read_along.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_read_along_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
-import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
@@ -42,19 +41,6 @@ Uint8List _wav() {
   ascii(36, 'data');
   b.setUint32(40, dataBytes, Endian.little);
   return b.buffer.asUint8List();
-}
-
-class _MemoryPrefs implements PrefStore {
-  final Map<String, dynamic> values = <String, dynamic>{};
-
-  @override
-  dynamic getPref(String key, {dynamic defaultValue}) =>
-      values[key] ?? defaultValue;
-
-  @override
-  Future<void> setPref(String key, dynamic value) async {
-    values[key] = value;
-  }
 }
 
 /// 一次合成请求的记录。
@@ -198,13 +184,11 @@ List<int> _indices(List<_Call> calls) => <int>[
 void main() {
   late Directory root;
   late TtsAudioCache cache;
-  late TtsPresetStore store;
   final List<TtsReadAlong> live = <TtsReadAlong>[];
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('tts_voice_switch_test');
     cache = TtsAudioCache(root: root);
-    store = TtsPresetStore(_MemoryPrefs());
   });
 
   tearDown(() async {
@@ -226,7 +210,6 @@ void main() {
         descriptor: descriptor,
         cache: cache,
         host: const TtsHost(),
-        store: store,
       );
       live.add(readAlong);
 
@@ -289,7 +272,6 @@ void main() {
         descriptor: descriptor,
         cache: cache,
         host: const TtsHost(),
-        store: store,
       );
       live.add(readAlong);
       await readAlong.debugScheduler.ensure(0);
@@ -314,7 +296,6 @@ void main() {
         descriptor: descriptor,
         cache: cache,
         host: const TtsHost(),
-        store: store,
       );
       live.add(readAlong);
       final Object scheduler = readAlong.debugScheduler;
@@ -335,7 +316,6 @@ void main() {
         descriptor: descriptor,
         cache: cache,
         host: const TtsHost(),
-        store: store,
       );
       live.add(readAlong);
       final Object scheduler = readAlong.debugScheduler;
@@ -359,7 +339,6 @@ void main() {
         descriptor: descriptor,
         cache: cache,
         host: const TtsHost(),
-        store: store,
       );
       live.add(readAlong);
       await expectLater(
@@ -477,7 +456,6 @@ void main() {
         descriptor: descriptor,
         cache: cache,
         host: const TtsHost(),
-        store: store,
         cast: cast,
         slotVoices: <String, TtsResolvedVoice>{
           'c': (preset: _preset('c', 'C'), descriptor: descriptor),

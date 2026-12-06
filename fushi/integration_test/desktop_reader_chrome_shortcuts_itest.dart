@@ -4,11 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:window_manager/window_manager.dart';
-import 'helpers/observe_capture.dart';
-import 'helpers/focus_driver.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
+import 'helpers/observe_capture.dart';
+import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
@@ -165,7 +165,7 @@ void main() {
           expect(narrowScreen.width, lessThan(400));
           expect(tester.getRect(sheet).right, narrowScreen.width);
           final model = await enableFocusNavigation(tester);
-          final String previousBrightness = model.brightnessMode;
+          final String previousBrightness = model.themeNotifier.brightnessMode;
           final Finder brightnessRow = find.byWidgetPredicate(
             (Widget widget) =>
                 widget is AdaptiveSettingsSegmentedRow<String> &&
@@ -175,14 +175,14 @@ void main() {
           expect(await focus.focusWidget(brightnessRow), isTrue);
           try {
             await focus.adjust(steps: -2);
-            expect(model.brightnessMode, 'light');
+            expect(model.themeNotifier.brightnessMode, 'light');
             await focus.adjust(steps: 2);
-            expect(model.brightnessMode, 'dark');
+            expect(model.themeNotifier.brightnessMode, 'dark');
             await captureFlutterFrame(tester, 'observe-reader-night-selector');
             await focus.adjust(steps: -1);
-            expect(model.brightnessMode, 'system');
+            expect(model.themeNotifier.brightnessMode, 'system');
           } finally {
-            await model.setBrightnessMode(previousBrightness);
+            await model.themeNotifier.setBrightnessMode(previousBrightness);
           }
           final ObserveShot settingsShot = await captureFlutterFrame(
             tester,

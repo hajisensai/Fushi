@@ -11,11 +11,10 @@ library;
 import 'package:flutter/services.dart';
 
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 平台通道。原生侧实现同名方法（`apple/FushiSpeechTranscriber.swift`）。
-const MethodChannel kAppleSpeechChannel = MethodChannel(
-  'app.fushi.reader/apple_speech',
-);
+const MethodChannel kAppleSpeechChannel = FushiChannels.appleSpeech;
 
 /// 原生给回的一条结果：一句话 + 它在音频里的区间 + 逐词起点。
 class AppleSpeechSegment {

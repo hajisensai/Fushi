@@ -4,13 +4,11 @@ library;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ownership_script.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   test('lookup retains rendered cue identity in real Chrome DOM', () async {
@@ -21,14 +19,14 @@ void main() {
     }
     final Map<String, Object> payload = <String, Object>{
       'shells': <String>[
-        ReaderPaginationScripts.paginatedShellSource(),
-        ReaderPaginationScripts.continuousShellSource(),
+        readerEngineModeJs(ReaderViewMode.paginated),
+        readerEngineModeJs(ReaderViewMode.continuous),
       ],
       'selection': ReaderSelectionScripts.source(),
       // 与生产 engineShell 同序：study units 之后注入句子音频标点归属
       // 模块（collectSentenceAudioCueRanges 依赖它）。
       'units':
-          '$kStudyUnitJs\n$kSentenceAudioOwnershipJs\n$kSentenceAudioRelocationJs',
+          '${readerEngineFile('study_unit')}\n${readerEngineFile('sentence_audio_ownership')}\n${readerEngineFile('sentence_audio_relocation')}',
     };
     final NodeHarnessResult result = await runNodeHarness(
       nodeExe,

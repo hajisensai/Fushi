@@ -39,6 +39,9 @@ melos_*.iml
 # 「主 app 与包各锁各的版本」能长期不被发现的条件——包侧的 lock 从来没进过
 # 版本库，CI 每次全新解析，于是生产与包测试可以跑在不同版本上。
 packages/*/pubspec.lock
+# 例外：不参加 workspace 统一求解的包（清单与原因在 tool/pub_get_standalone.sh）
+# 各有自己的 lock，必须入库——否则 CI 每次全新解析，门与包测试跑的版本没人钉。
+!packages/fushi_lints/pubspec.lock
 packages/*/build/
 # Flutter 为插件生成的符号链接目录（纯构建产物）。workspace 下 pub get 会连
 # example 工程一起解析，于是它也会出现在 packages/*/example 里。
@@ -127,14 +130,19 @@ CLAUDE.local.md
 # 代理地址是本机私有信息且换机器即失效，绝不写进入库脚本。根级锚定。
 /tool/bootstrap.local.env
 
-# 注：google_oauth_secret.dart / log_upload_secret.dart 现已入库（带占位/空默认值，
-# 保证任何 clone/worktree 直接可编译）；本机真值用 `git update-index --skip-worktree`
-# 隐藏，不再 gitignore（否则 worktree 缺文件编译失败）。详见各文件头说明。
+# 烘进包里的密钥（docs/bugs/BUG-5786-secret-files-tracked.md）：真值文件一律是
+# fushi/lib 下的 `*_secret.dart`，**从不入库**；入库的只有同目录的
+# `*_secret.example.dart`（全空默认值）。缺文件时 fushi/tool/gen_i18n.dart（经
+# fushi/tool/baked_secrets.dart）从模板生成——bootstrap、heavy.dart、git 钩子、CI 的
+# gen-i18n 都会跑它，所以 fresh clone / worktree 照常可编译；CI 的
+# .github/actions/provide-baked-secrets 把真值写进同一路径。
+# 不再用 `git update-index --skip-worktree` 藏真值：那个标志会被并发的 index 写入
+# 冲掉，冲掉后 `git add -u` 就把真值提交了（2026-12-01 合并 #4668 时真的发生了）。
+# 守卫：tool/git_hooks/secret_guard.sh（pre-commit / pre-merge-commit 钩子查 staged，
+# pre-push 门与 history-guard.yml 查全树 + 本次推送 / PR 的每个提交）。
+/fushi/lib/**/*_secret.dart
 hibiki-windows-x64.zip
-server/cf-worker/node_modules/
 
-# CF Worker 部署密钥（本地，绝不入库）
-server/cf-worker/DEPLOYMENT_SECRETS.local.md
 *.local.md
 .dev.vars
 192.168.1.50

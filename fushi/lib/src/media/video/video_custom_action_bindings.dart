@@ -90,10 +90,11 @@ class VideoCustomActionBindings {
   /// 丢弃超出部分，保证任何历史 payload 都能解出一张合法的定长表。
   factory VideoCustomActionBindings.decode(String raw) {
     if (raw.isEmpty) return empty;
-    final List<String> parts = raw.split(',');
+    // 逐槽位并排走：槽位多于 payload 的补 null，少于的丢弃超出部分（不按下标取）。
+    final Iterator<String> parts = raw.split(',').iterator;
     final List<ShortcutAction?> actions = <ShortcutAction?>[
       for (int i = 0; i < slotCount; i++)
-        i < parts.length ? _actionFrom(parts[i]) : null,
+        parts.moveNext() ? _actionFrom(parts.current) : null,
     ];
     return VideoCustomActionBindings._(
       List<ShortcutAction?>.unmodifiable(actions),

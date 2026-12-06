@@ -60,7 +60,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: 'manga.json',
-        extractDir: dir.path,
+        extractDir: rootRegistry.toStored(dir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 0,
@@ -94,8 +94,14 @@ void main() {
     final List<MangaOcrTarget> targets = await pendingMangaOcrTargets(row);
     expect(targets, hasLength(1));
     expect(targets.single.bookKey, 'vol1');
-    expect(targets.single.directory, row.extractDir);
-    expect(targets.single.mangaJsonPath, p.join(row.extractDir, 'manga.json'));
+    expect(
+      targets.single.directory,
+      rootRegistry.resolveNullable(row.extractDir),
+    );
+    expect(
+      targets.single.mangaJsonPath,
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+    );
     expect(targets.single.onlyMissing, isTrue);
   });
 

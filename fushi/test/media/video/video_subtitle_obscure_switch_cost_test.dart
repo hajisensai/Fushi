@@ -167,8 +167,8 @@ void main() {
           v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
       final String flatSrc = flat(src);
       for (final String setter in <String>[
-        'appModel.setVideoSubtitleObscureMode(mode)',
-        'appModel.setVideoSecondarySubtitleObscureMode(mode)',
+        'appModel.prefsRepo.setVideoSubtitleObscureMode(mode)',
+        'appModel.prefsRepo.setVideoSecondarySubtitleObscureMode(mode)',
       ]) {
         expect(
           flatSrc.contains(flat('final Future<void> persisted = $setter;')),
@@ -179,13 +179,19 @@ void main() {
       // 回潮判据：`await appModel.setVideoS...ObscureMode(` 直接跟在 await 后即为旧写法。
       expect(
         flatSrc,
-        isNot(contains(flat('await appModel.setVideoSubtitleObscureMode('))),
+        isNot(
+          contains(
+            flat('await appModel.prefsRepo.setVideoSubtitleObscureMode('),
+          ),
+        ),
       );
       expect(
         flatSrc,
         isNot(
           contains(
-            flat('await appModel.setVideoSecondarySubtitleObscureMode('),
+            flat(
+              'await appModel.prefsRepo.setVideoSecondarySubtitleObscureMode(',
+            ),
           ),
         ),
       );

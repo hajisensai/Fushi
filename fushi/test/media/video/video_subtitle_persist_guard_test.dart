@@ -5,8 +5,11 @@ import '../../pages/video_fushi_page_source_corpus.dart';
 /// single video at runtime, the parsed cues must be persisted (repo.saveCues)
 /// so re-opening the video restores them via `_loadSingle`'s `loadCues`. The
 /// initial-import dialog already does this; the runtime path used to skip it.
-/// Persisting is gated to single videos (`_episodes.isEmpty`) — playlists
-/// intentionally re-parse each episode from disk.
+/// Persisting is gated to single videos — playlists intentionally re-parse each
+/// episode from disk. Since H7 step 2 the gate lives in the backend's subtitle
+/// store (`LibraryVideoSubtitleStore`, `VideoSubtitleStoreDeps.singleVideo`,
+/// behaviour pinned by `test/media/video/backend/video_subtitle_store_test.dart`);
+/// the page only hands the parsed cues to `_savePrimarySubtitle`.
 ///
 /// media_kit cannot run headless, so this locks the call-site invariant rather
 /// than driving a real player (the saveCues/loadCues DB round-trip itself is
@@ -30,12 +33,12 @@ void main() {
         'Future<void> _selectSubtitleOff(',
       );
       expect(
-        body.contains('_episodes.isEmpty'),
+        body.contains('_savePrimarySubtitle('),
         isTrue,
-        reason: 'cue persistence must be gated to single videos',
+        reason: 'the selection goes through the backend subtitle store',
       );
       expect(
-        body.contains('saveSubtitleSelection('),
+        body.contains('cues: cues,'),
         isTrue,
         reason:
             'parsed cues + source must be saved atomically (W1) so re-open '
@@ -49,11 +52,13 @@ void main() {
       'Future<void> _selectSubtitleOff(',
       'Widget _subtitleJumpSidePanel(',
     );
-    expect(body.contains('_episodes.isEmpty'), isTrue);
     expect(
-      body.contains('saveSubtitleSelection('),
+      body.contains('_savePrimarySubtitle('),
       isTrue,
-      reason: 'turning subtitles off must clear DB cues, else they return',
+      reason:
+          'turning subtitles off must clear DB cues (the store writes an empty '
+          'cue list with the off: pointer), else they return',
     );
+    expect(body.contains('const SubtitleTrackOff()'), isTrue);
   });
 }

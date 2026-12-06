@@ -12,7 +12,7 @@ import 'package:test/test.dart';
 /// （AudiobookSession.start → showFloatingLyricOverlay → floatingLyricStyle）。
 ///
 /// 修复：accent 统一走 context-free 的 `_readerLyricAccentColor()`
-/// （`appModel.buildColorScheme(...).primary`，与 ThemeData 的 ColorScheme 同源）。
+/// （`appModel.themeNotifier.buildColorScheme(...).primary`，与 ThemeData 的 ColorScheme 同源）。
 /// 本守卫锁死整支 lyrics.part.dart 不再依赖 `Theme.of(context)`，防回归。
 void main() {
   const String path =
@@ -47,10 +47,12 @@ void main() {
     // 容忍 formatter 在 `appModel` 与 `.buildColorScheme(` 之间折行（BUG-2187
     // 主题重设计后这段被重排），但仍钉死「取自 appModel 的那一条」。
     expect(
-      RegExp(r'appModel\s*\.\s*buildColorScheme\(').hasMatch(body),
+      RegExp(
+        r'appModel\s*\.\s*themeNotifier\s*\.\s*buildColorScheme\(',
+      ).hasMatch(body),
       isTrue,
       reason:
-          'accent 浅色支必须取自 appModel.buildColorScheme（与 ThemeData 同源、context-free）',
+          'accent 浅色支必须取自 appModel.themeNotifier.buildColorScheme（与 ThemeData 同源、context-free）',
     );
     expect(
       body.contains('context'),
@@ -67,18 +69,22 @@ void main() {
     final int end = src.indexOf('\n  }', idx);
     final String body = src.substring(idx, end);
     // M3E 改版后悬浮窗整套配色（含强调色 = primary）取自 context-free 的 app
-    // ThemeData：按阅读器明暗传 appModel.darkTheme / appModel.theme（经单一主题工厂
+    // ThemeData：按阅读器明暗传 appModel.themeNotifier.darkTheme / appModel.themeNotifier.theme（经单一主题工厂
     // 成型，墨水屏 / Apple 配色都在里面；其 colorScheme 与 buildColorScheme 同源），
     // 不碰 State.context。
     expect(
-      RegExp(r'appModel\s*\.\s*darkTheme\b').hasMatch(body),
+      RegExp(
+        r'appModel\s*\.\s*themeNotifier\s*\.\s*darkTheme\b',
+      ).hasMatch(body),
       isTrue,
-      reason: '悬浮窗配色必须取自 context-free 的 appModel.darkTheme / theme',
+      reason:
+          '悬浮窗配色必须取自 context-free 的 appModel.themeNotifier.darkTheme / theme',
     );
     expect(
-      RegExp(r'appModel\s*\.\s*theme\b').hasMatch(body),
+      RegExp(r'appModel\s*\.\s*themeNotifier\s*\.\s*theme\b').hasMatch(body),
       isTrue,
-      reason: '悬浮窗配色必须取自 context-free 的 appModel.darkTheme / theme',
+      reason:
+          '悬浮窗配色必须取自 context-free 的 appModel.themeNotifier.darkTheme / theme',
     );
     expect(body.contains('Theme.of('), isFalse);
     expect(

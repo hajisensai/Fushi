@@ -54,7 +54,7 @@ void main() {
     core: core,
     profileUid: kProfile,
     deviceId: 'A',
-    engine: FfiFsrsEngine.tryCreate(),
+    engine: FfiFsrsEngine.create(),
   );
 
   Future<_Opened> open() async {

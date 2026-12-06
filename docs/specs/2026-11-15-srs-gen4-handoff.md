@@ -1820,7 +1820,7 @@ Dart：`srs_format_break_test`（保留并转绿）、`srs_sync4_round_test`（�
   变异实测：把 `autoRetry` 改成恒真，5 条变红。
 - `test/server_srs_migration_e2e_test.dart`（真原生库）：用协议 3 夹具 `fixtures/srs_protocol3_two_profiles.db.gz`（schema 29，
   两个 profile，其中一个只在投影表里；生成器 `srs_protocol3_two_profiles_generator.rs.txt`，生成时临时贴进 `prepare_tests.rs`，
-  贴进去的那份已撤回）。场景：目录里先放上被杀进程留下的坏临时库与补完副本；启动后自动迁移，提交，副本被清掉，旧库原位封存；
+  贴进去的那份已撤回；2026-11-30 起生成器的迁移自检只交一份缓存配置，见 §50）。场景：目录里先放上被杀进程留下的坏临时库与补完副本；启动后自动迁移，提交，副本被清掉，旧库原位封存；
   另开句柄读主 profile，笔记 3 条都在；重启直接开新代库，不再迁移。日志里能看到真的走了 `precondition` → `commit` →
   `committed`。
 - `ctl_commands_test`（`srs migration` 三个动作，用法错误回 64）、`admin_srs_ops_test`（三个新操作的风险分级）、
@@ -4777,3 +4777,17 @@ WIP 原样编不过（schema 守卫表数没改）、三条停放测试装置有
 - **本节新增**：
   - 测试装配 `wire()` 没接偏好 → AppModel 的通知转发，凡读 provider 解析过的偏好的页面，测试里都要手动让 provider 重算。没把转发加进 `wireLocalAudioForTesting`，因为影响面太大（所有用它的测试都会多出通知），以后可单独评估。
   - 在 FakeAsync zone 里建 `AnkiSyncSession`、再在 runAsync 里 close 的测试都有同样的挂起风险。已扫过 `fushi/test`：另一处 `anki/anki_sync_client_section_test.dart` 在 `setUp`（真实 zone）里建会话，不受影响，dist 上是绿的。
+
+## 50. 迁移缓存配置改为全库一份（2026-11-30，分支 `fix/srs-migration-caches-payload`，PR #4690）
+
+- **契约变更**：`gen4_migrate_run {dir, caches, now, ...}` 的 `caches` 从「profile uid → 缓存配置」改为**一份**配置（对象或 JSON 文本，
+  与 `cache_config_set` 同形），旧库里每个 profile（含孤儿 uid）共用。旧的 `{uid: 配置}` 形状被内核拒绝（`caches: missing defaultDeck`）。
+  内核侧 `migrate::Options::cache_config: &str`、`dryrun::Options::cache_config: Option<&str>`，`prepare::plan` 不再收配置。
+- **起因**：G9-7 之后根上 ID 不带盐，`srsCacheConfigFor(uid)` 对每个 uid 给出完全相同的内容（约 258 KB）。按 profile 拼请求让体积随
+  profile 数线性膨胀：`packages/fushi_engine` 的 `srs_p6_vectors_test`（1200 个 profile）请求约 300 MB，`jsonEncode` 堆耗尽、进程 0xC0000409。
+- **删除**：`BlockCode::MissingCacheConfig` / 线上码 `missingCacheConfig`（Dart `SrsGen4BlockedReason.kernelCodes`、服务端处置说明一并删）；
+  `SrsGen4MigrationBackend.legacyProfiles`（app 迁移控制器的 `profileUids`、服务端 `_migrationCaches` 一并删）。内核命令
+  `gen4_migrate_profiles` 与静态 `SrsGen4Migration.legacyProfiles` 保留（旧备份恢复 `srs_restore.part.dart` 用）。
+- **Dart**：`srsCacheConfigFor(uid)` → `srsCacheConfig()`（全进程一份不可变 Map）；`SrsDbStore` 不再给每条写命令附 `caches`
+  （`_kSync2CacheOps` 删除，新代内核只有 `cache_config_set` / `legacy_backup_import` 读它），`cache_config_set` 显式带。
+- **遗留**：新代库每个集合的 `derive_cfg` 仍各存一份同样的配置文本（磁盘随 profile 数线性增长），改成全库一份要动本机持久化格式，待拍板。

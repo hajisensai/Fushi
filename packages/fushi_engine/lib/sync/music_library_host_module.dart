@@ -45,12 +45,17 @@ class MusicLibraryHostModule extends InterconnectHostModule {
   final EngineMusicLibraryHost? host;
 
   @override
-  String get capabilityKey => kRemoteMusicCapability;
+  String get name => kRemoteMusicCapability;
 
   @override
+  List<InterconnectCapability> get capabilities => <InterconnectCapability>[
+    InterconnectCapability(kRemoteMusicCapability, capability),
+  ];
+
+  /// 能力值；null = 本 host 此刻不提供（键不出现）。
   Future<Object?> capability() async {
-    final EngineMusicLibraryHost? h = host;
-    if (h == null || !h.available) return null;
+    final EngineMusicLibraryHost? h = feature.resolve();
+    if (h == null) return null;
     return <String, Object?>{
       'v': kRemoteMusicWireVersion,
       'lyrics': true,
@@ -61,12 +66,63 @@ class MusicLibraryHostModule extends InterconnectHostModule {
       'relay': true,
       'discs': true,
       // 能不能请这台 host 重新匹配 / 手动绑定 MV（design-imusic-q9；无头服务端没有匹配器）。
-      'videoMatch': h.videoMatcher != null,
+      'videoMatch': videoMatch.isAvailable,
     };
   }
 
   @override
-  List<String> get routePrefixes => const <String>[kRemoteMusicRoutePrefix];
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    // 远程 MV 匹配 / 绑定（q9）：host 装了匹配器才有，没装由端点表回 404（能力位 `videoMatch` 读同一份
+    // 声明）。重新匹配与候选各只有一个方法；手动绑定与「列出绑定」同路径，GET 落到下面的子树路由。
+    InterconnectRoute.on<InterconnectCaller, MusicHostVideoMatching>(
+      const InterconnectPath.where(kRemoteMusicRoutePrefix, _isVideoRematch),
+      methods: const <String>{'POST'},
+      feature: videoMatch,
+      gate: InterconnectGate.credential(),
+      handler: _rematchVideos,
+    ),
+    InterconnectRoute.otherMethods(
+      const InterconnectPath.where(kRemoteMusicRoutePrefix, _isVideoRematch),
+    ),
+    InterconnectRoute.on<InterconnectCaller, MusicHostVideoMatching>(
+      const InterconnectPath.where(kRemoteMusicRoutePrefix, _isVideoCandidates),
+      methods: const <String>{'GET'},
+      feature: videoMatch,
+      gate: InterconnectGate.credential(),
+      handler: _videoCandidates,
+    ),
+    InterconnectRoute.otherMethods(
+      const InterconnectPath.where(kRemoteMusicRoutePrefix, _isVideoCandidates),
+    ),
+    InterconnectRoute.on<InterconnectCaller, MusicHostVideoMatching>(
+      const InterconnectPath.where(kRemoteMusicRoutePrefix, _isTrackVideos),
+      methods: const <String>{'POST'},
+      feature: videoMatch,
+      gate: InterconnectGate.credential(),
+      handler: _bindVideo,
+    ),
+    InterconnectRoute.on<InterconnectCaller, EngineMusicLibraryHost>(
+      const InterconnectPath.subtree(kRemoteMusicRoutePrefix),
+      feature: feature,
+      gate: InterconnectGate.credential(),
+      handler: handle,
+    ),
+  ];
+
+  /// 「此刻提不提供音乐库」只在这里声明一遍（没给 host，或 host 说自己此刻不可用）：能力位与路由都读它，
+  /// 不提供时由端点表回 404，[handle] 收到的 host 恒可用。
+  late final InterconnectFeature<EngineMusicLibraryHost> feature =
+      InterconnectFeature<EngineMusicLibraryHost>(kRemoteMusicCapability, () {
+        final EngineMusicLibraryHost? h = host;
+        return h != null && h.available ? h : null;
+      });
+
+  /// 远程 MV 匹配 / 绑定「装没装」只在这里声明一遍：音乐库此刻提供，且 host 装了匹配器。
+  late final InterconnectFeature<MusicHostVideoMatching> videoMatch =
+      InterconnectFeature<MusicHostVideoMatching>(
+        '$kRemoteMusicCapability.videoMatch',
+        () => feature.resolve()?.videoMatching,
+      );
 
   @override
   Map<LibraryMediaStreamKind, LibraryMediaResolver> get streamResolvers {
@@ -83,27 +139,78 @@ class MusicLibraryHostModule extends InterconnectHostModule {
     };
   }
 
-  @override
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final EngineMusicLibraryHost? h = host;
-    if (h == null || !h.available) {
-      return shelf.Response.notFound('Music library off');
-    }
-    final List<String> seg = request.path
-        .substring(kRemoteMusicRoutePrefix.length)
-        .split('/')
-        .where((String s) => s.isNotEmpty)
-        .toList();
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    EngineMusicLibraryHost h,
+  ) async {
+    final List<String> seg = _segments(request.path);
     final String method = request.method.toUpperCase();
     final Map<String, String> q = request.raw.url.queryParameters;
+    return _translating(() => _route(h, request, method, seg, q));
+  }
+
+  /// host 抛的写入错误 / 坏请求体翻成回包（各条路由共用）。
+  static Future<shelf.Response> _translating(
+    Future<shelf.Response> Function() run,
+  ) async {
     try {
-      return await _route(h, request, method, seg, q);
+      return await run();
     } on MusicHostWriteError catch (e) {
       return shelf.Response(e.status, body: e.message);
     } on FormatException catch (e) {
       return shelf.Response(400, body: e.message);
     }
   }
+
+  /// `POST tracks/<uid>/videos/rematch`。
+  Future<shelf.Response> _rematchVideos(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    MusicHostVideoMatching matching,
+  ) => _translating(
+    () async => _json(<String, Object?>{
+      'bound': await matching.rematch(_segments(request.path)[1]),
+    }),
+  );
+
+  /// `GET tracks/<uid>/videos/candidates?source=anime|online`。
+  Future<shelf.Response> _videoCandidates(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    MusicHostVideoMatching matching,
+  ) => _translating(
+    () async => _json(<String, Object?>{
+      'items': <Object?>[
+        for (final RemoteMusicVideoCandidate c in await matching.candidates(
+          _segments(request.path)[1],
+          request.raw.url.queryParameters['source'] ?? '',
+        ))
+          c.toJson(),
+      ],
+    }),
+  );
+
+  /// `POST tracks/<uid>/videos {kind, ref, …}`：手动绑定。
+  Future<shelf.Response> _bindVideo(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    MusicHostVideoMatching matching,
+  ) => _translating(() async {
+    final RemoteMusicVideoCandidate? c = RemoteMusicVideoCandidate.fromJson(
+      await _body(request),
+    );
+    if (c == null) return shelf.Response(400, body: 'Bad candidate');
+    return _json(<String, Object?>{
+      'items': <Object?>[
+        for (final RemoteMusicVideo v in await matching.bind(
+          _segments(request.path)[1],
+          c,
+        ))
+          v.toJson(),
+      ],
+    });
+  });
 
   Future<shelf.Response> _route(
     EngineMusicLibraryHost h,
@@ -243,36 +350,13 @@ class MusicLibraryHostModule extends InterconnectHostModule {
         return applied == null
             ? shelf.Response.notFound('Lyrics not found')
             : _json(<String, Object?>{'offsetMs': applied});
+      // 同路径的 POST（手动绑定）与 `…/videos/rematch`、`…/videos/candidates` 是端点表上单独的路由
+      // （[videoMatch] 功能），到不了这里。
       case <String>['tracks', final String uid, 'videos']:
-        if (method == 'POST') {
-          final RemoteMusicVideoCandidate? c =
-              RemoteMusicVideoCandidate.fromJson(await _body(request));
-          if (c == null) return shelf.Response(400, body: 'Bad candidate');
-          return _json(<String, Object?>{
-            'items': <Object?>[
-              for (final RemoteMusicVideo v in await h.bindVideo(uid, c))
-                v.toJson(),
-            ],
-          });
-        }
         if (method != 'GET') return shelf.Response(405);
         return _json(<String, Object?>{
           'items': <Object?>[
             for (final RemoteMusicVideo v in await h.videos(uid)) v.toJson(),
-          ],
-        });
-      case <String>['tracks', final String uid, 'videos', 'rematch']:
-        if (method != 'POST') return shelf.Response(405);
-        return _json(<String, Object?>{'bound': await h.rematchVideos(uid)});
-      case <String>['tracks', final String uid, 'videos', 'candidates']:
-        if (method != 'GET') return shelf.Response(405);
-        return _json(<String, Object?>{
-          'items': <Object?>[
-            for (final RemoteMusicVideoCandidate c in await h.videoCandidates(
-              uid,
-              q['source'] ?? '',
-            ))
-              c.toJson(),
           ],
         });
       case <String>['tracks', final String uid, 'videos', final String id]:
@@ -362,3 +446,28 @@ class MusicLibraryHostModule extends InterconnectHostModule {
     return 'image/jpeg';
   }
 }
+
+/// [kRemoteMusicRoutePrefix] 之下的路径段（已解码的规范化路径）。
+List<String> _segments(String path) => path
+    .substring(kRemoteMusicRoutePrefix.length)
+    .split('/')
+    .where((String s) => s.isNotEmpty)
+    .toList();
+
+/// `tracks/<uid>/videos`（端点表登记手动绑定路由用的路径谓词）。
+bool _isTrackVideos(String path) => switch (_segments(path)) {
+  <String>['tracks', _, 'videos'] => true,
+  _ => false,
+};
+
+/// `tracks/<uid>/videos/rematch`。
+bool _isVideoRematch(String path) => switch (_segments(path)) {
+  <String>['tracks', _, 'videos', 'rematch'] => true,
+  _ => false,
+};
+
+/// `tracks/<uid>/videos/candidates`。
+bool _isVideoCandidates(String path) => switch (_segments(path)) {
+  <String>['tracks', _, 'videos', 'candidates'] => true,
+  _ => false,
+};

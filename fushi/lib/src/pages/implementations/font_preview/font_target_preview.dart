@@ -7,11 +7,11 @@ import 'package:fushi/src/models/cjk_font_families.dart' show CjkFontStyle;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_specimen.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiSelectableChip;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 /// 字体库里某个用途下已启用的一个条目，族名已解析。
@@ -266,10 +266,8 @@ class _AppUiPreview extends StatelessWidget {
               ),
               decoration: BoxDecoration(
                 color: scheme.primary,
-                // 样张按钮跟随设计系统的按钮形状：Apple 是胶囊。
-                borderRadius: isGlassDesign(context)
-                    ? const BorderRadius.all(Radius.circular(999))
-                    : tokens.radii.chipRadius,
+                // 样张按钮跟随设计系统的按钮形状（Apple 胶囊）。
+                borderRadius: fushiButtonRadius(context),
               ),
               child: Text(
                 t.font_preview_ui_sample_action,

@@ -12,6 +12,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
@@ -30,10 +31,11 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 
 import '../../../helpers/test_platform_services.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 import '../../../helpers/shell_layout.dart';
+import '../../../helpers/memory_prefs.dart';
 
 const JellyfinServerConfig _config = JellyfinServerConfig(
   serverUrl: 'http://nas:8096',
@@ -141,6 +143,8 @@ class _FakeBrowser implements MusicServerBrowser {
 
 Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
   LocaleSettings.setLocale(AppLocale.en);
+  // 页面只在初始化完成后可达：偏好由测试显式注入（没接的接一份装载好的内存偏好）。
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [appProvider.overrideWith((Ref ref) => app)],
@@ -161,6 +165,7 @@ Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
 
 /// 没装任何插件的插件管理器：根目录不存在，列表恒空，不碰磁盘。
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-server-test-no-plugins',
   ),
@@ -389,7 +394,7 @@ void main() {
     addTearDown(db.close);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     final _FakeBrowser browser = _FakeBrowser();
     await _pump(
       tester,
@@ -411,7 +416,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  test('混排开关与码率偏好：读写往返；偏好没装好时不抛', () async {
+  test('混排开关与码率偏好：读写往返；偏好没装载就读抛（不按「没配服务器」算）', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final PreferencesRepository prefs = PreferencesRepository(db);
@@ -425,10 +430,10 @@ void main() {
 
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
-    expect(app.isPreferencesReady, isFalse);
-    expect(await loadMusicServerBrowsers(app), isEmpty);
-    expect(await loadMixedServerAlbums(app), isEmpty);
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
+    expect(() => app.prefsRepo, throwsStateError);
+    await expectLater(loadMusicServerBrowsers(app), throwsStateError);
+    await expectLater(loadMixedServerAlbums(app), throwsStateError);
   });
 
   test('Apple Music：默认关、storefront 归一化往返；不参与混排', () async {
@@ -483,7 +488,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
 
     expect(
       (await loadMusicServerBrowsers(app)).whereType<YoutubeMusicClient>(),
@@ -531,8 +536,8 @@ void main() {
       final AppModel app = AppModel(testPlatformServices())
         ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
         ..wireDatabaseForTesting(db)
-        ..wireMusicPluginManagerForTesting(_noPlugins());
-      expect(app.isPreferencesReady, isTrue);
+        ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
+      expect(identical(app.prefsRepo, prefs), isTrue);
 
       expect(
         (await loadMusicServerBrowsers(

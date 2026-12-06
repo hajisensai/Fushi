@@ -375,7 +375,10 @@ void main() {
       expect(bookKey, title);
       final List<EpubBookRow> books = await db.getAllEpubBooks();
       expect(books, hasLength(1));
-      expect(p.canonicalize(books.single.extractDir), p.canonicalize(realDir));
+      expect(
+        p.canonicalize(rootRegistry.localPathOrEmpty(books.single.extractDir)),
+        p.canonicalize(realDir),
+      );
       expect(
         File(p.join(realDir, 'stale.txt')).existsSync(),
         isFalse,
@@ -406,7 +409,7 @@ void main() {
           bookKey: 'SomeOtherKey',
           title: 'SomeOtherTitle',
           epubPath: 'other.epub',
-          extractDir: realDir,
+          extractDir: rootRegistry.toStored(realDir),
           chapterCount: 1,
           chaptersJson: '[]',
           tocJson: const Value.absent(),
@@ -434,10 +437,17 @@ void main() {
       final EpubBookRow imported = books.singleWhere(
         (EpubBookRow b) => b.bookKey == title,
       );
-      expect(p.canonicalize(imported.extractDir), p.canonicalize('$realDir~2'));
+      expect(
+        p.canonicalize(rootRegistry.localPathOrEmpty(imported.extractDir)),
+        p.canonicalize('$realDir~2'),
+      );
       expect(
         File(
-          p.join(imported.extractDir, 'OEBPS', 'chapter.xhtml'),
+          p.join(
+            rootRegistry.localPathOrEmpty(imported.extractDir),
+            'OEBPS',
+            'chapter.xhtml',
+          ),
         ).existsSync(),
         isTrue,
       );

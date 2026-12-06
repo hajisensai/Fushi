@@ -13,10 +13,11 @@ import 'package:image/image.dart' as img;
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/ocr/reading_order.dart';
 
-/// 逐页断点缓存接口。key = (bookId, pageIndex)。
+/// 逐页断点缓存接口（一卷一个实例，key = 本卷页号）。磁盘实现是
+/// `MangaOcrFilePageCache`（`manga_ocr_page_cache_store.dart`）。
 abstract interface class OcrPageCache {
-  Future<OcrPageResult?> read(String bookId, int pageIndex);
-  Future<void> write(String bookId, OcrPageResult result);
+  Future<OcrPageResult?> read(int pageIndex);
+  Future<void> write(int pageIndex, OcrPageResult result);
 }
 
 /// 取消令牌：置位后流水线在下一个安全点（页间/块间/批次间）抛
@@ -94,6 +95,48 @@ class MangaOcrPageScheduler {
     }
     return null;
   }
+}
+
+/// 整卷逐页循环——所有逐页引擎（本地 ONNX 流水线、Lens、系统 OCR）共用这一份：
+/// 按 [MangaOcrPageScheduler] 取页（[takeFocus] 跟读者改道）→ 页边界查取消 →
+/// 先读本页缓存（命中即算完成）→ 否则 [compute] 并**先写缓存再报进度**（进度事件是
+/// UI 热替换该页文字层的信号，UI 读的正是这份缓存）。
+///
+/// 返回按页序排列的结果。取消抛 [OcrCancelledException]，已写的页缓存保留，续跑
+/// 只补缺页；整卷产物由调用方在本函数正常返回后才写（取消绝不落半卷产物，BUG-4815）。
+Future<List<R>> runMangaOcrPageLoop<R extends Object>({
+  required int pageCount,
+  required Future<R?> Function(int pageIndex) readCached,
+  required Future<void> Function(int pageIndex, R result) writeCached,
+  required Future<R> Function(int pageIndex) compute,
+  int startPage = 0,
+  OcrCancelToken? cancelToken,
+  OcrProgressCallback? onProgress,
+  int? Function()? takeFocus,
+}) async {
+  final List<R?> results = List<R?>.filled(pageCount, null);
+  final MangaOcrPageScheduler scheduler = MangaOcrPageScheduler(
+    pageCount,
+    startPage,
+  );
+  int completed = 0;
+  while (true) {
+    final int? focused = takeFocus?.call();
+    if (focused != null) scheduler.focus(focused);
+    final int? page = scheduler.next();
+    if (page == null) break;
+    cancelToken?.throwIfCancelled();
+    R? result = await readCached(page);
+    if (result == null) {
+      result = await compute(page);
+      await writeCached(page, result);
+    }
+    results[page] = result;
+    completed++;
+    onProgress?.call(completed, pageCount, page);
+  }
+  cancelToken?.throwIfCancelled();
+  return <R>[for (final R? result in results) result!];
 }
 
 /// 按页索引懒加载解码好的页面图像（由调用方实现，通常从压缩包/目录读）。
@@ -338,7 +381,6 @@ class MangaOcrPipeline {
   /// [takeFocus]：每页开始前取一次读者当前页（没有新请求返回 null），有就把
   /// 处理游标挪过去（[MangaOcrPageScheduler]）——读者翻到哪页，下一页就先跑哪页。
   Future<List<OcrPageResult>> processBook({
-    required String bookId,
     required int pageCount,
     required OcrPageLoader loadPage,
     int startPage = 0,
@@ -347,56 +389,35 @@ class MangaOcrPipeline {
     List<OcrPageCache> legacyCaches = const <OcrPageCache>[],
     int? Function()? takeFocus,
   }) async {
-    final List<OcrPageResult?> results = List<OcrPageResult?>.filled(
-      pageCount,
-      null,
+    return runMangaOcrPageLoop<OcrPageResult>(
+      pageCount: pageCount,
+      startPage: startPage,
+      cancelToken: cancelToken,
+      onProgress: onProgress,
+      takeFocus: takeFocus,
+      readCached: (int page) async => cache?.read(page),
+      writeCached: (int page, OcrPageResult result) async =>
+          cache?.write(page, result),
+      compute: (int page) async {
+        final img.Image image = await loadPage(page);
+        return await _relayoutLegacyPage(
+              pageIndex: page,
+              image: image,
+              legacyCaches: legacyCaches,
+              cancelToken: cancelToken,
+            ) ??
+            await processPage(
+              pageIndex: page,
+              image: image,
+              cancelToken: cancelToken,
+            );
+      },
     );
-    final MangaOcrPageScheduler scheduler = MangaOcrPageScheduler(
-      pageCount,
-      startPage,
-    );
-    int completed = 0;
-    while (true) {
-      final int? focused = takeFocus?.call();
-      if (focused != null) scheduler.focus(focused);
-      final int? page = scheduler.next();
-      if (page == null) break;
-      cancelToken?.throwIfCancelled();
-      final OcrPageResult? cached = await cache?.read(bookId, page);
-      if (cached != null) {
-        results[page] = cached;
-        completed++;
-        onProgress?.call(completed, pageCount, page);
-        continue;
-      }
-      final img.Image image = await loadPage(page);
-      final OcrPageResult result =
-          await _relayoutLegacyPage(
-            bookId: bookId,
-            pageIndex: page,
-            image: image,
-            legacyCaches: legacyCaches,
-            cancelToken: cancelToken,
-          ) ??
-          await processPage(
-            pageIndex: page,
-            image: image,
-            cancelToken: cancelToken,
-          );
-      await cache?.write(bookId, result);
-      results[page] = result;
-      completed++;
-      onProgress?.call(completed, pageCount, page);
-    }
-    return <OcrPageResult>[
-      for (final OcrPageResult? result in results) result!,
-    ];
   }
 
   /// 旧版缓存有这一页就只补行几何返回；没有 / 识别器不会补 / 页尺寸对不上时
   /// 返回 null，由调用方完整识别。
   Future<OcrPageResult?> _relayoutLegacyPage({
-    required String bookId,
     required int pageIndex,
     required img.Image image,
     required List<OcrPageCache> legacyCaches,
@@ -405,7 +426,7 @@ class MangaOcrPipeline {
     final OcrRecognizer recognizer = _recognizer;
     if (recognizer is! LineLayoutOcrRecognizer) return null;
     for (final OcrPageCache legacyCache in legacyCaches) {
-      final OcrPageResult? legacy = await legacyCache.read(bookId, pageIndex);
+      final OcrPageResult? legacy = await legacyCache.read(pageIndex);
       if (legacy == null) continue;
       // 旧结果的坐标系必须就是这张图（v2 起统一按 EXIF 摆正后的像素）。
       if (legacy.imageWidth != image.width ||
