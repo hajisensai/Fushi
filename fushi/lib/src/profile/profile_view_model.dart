@@ -574,6 +574,8 @@ final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
     // 组合迁移（ensureDefaultProfile 里归一，旧备份恢复后也在这里收敛）。
     srsUserData: ref.read(appProvider).comboSrsUserData,
     comboMigrationBackupDirectory: AppModel.comboMigrationBackupDirectory,
+    // 辅助进程（`:popup` 等）只读：组合格式的一次性改写只由主进程做。
+    normalizesCombos: !ref.read(appProvider).isAuxiliaryProcess,
   );
 });
 

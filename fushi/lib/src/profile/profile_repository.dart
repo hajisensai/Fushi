@@ -61,9 +61,11 @@ class ProfileRepository {
     bool Function(String name)? isDictionaryInstalled,
     ComboSrsUserDataProbe? srsUserData,
     Future<Directory> Function()? comboMigrationBackupDirectory,
+    bool normalizesCombos = true,
   }) : _isDictionaryInstalled = isDictionaryInstalled,
        _srsUserData = srsUserData,
-       _comboMigrationBackupDirectory = comboMigrationBackupDirectory;
+       _comboMigrationBackupDirectory = comboMigrationBackupDirectory,
+       _normalizesCombos = normalizesCombos;
   final FushiDatabase _db;
   final BaseAnkiRepository _ankiRepo;
 
@@ -72,6 +74,11 @@ class ProfileRepository {
 
   /// 组合迁移前把原快照整份写进这里（撤销途径）；null = 不写备份文件（测试 / 只读用途的实例）。
   final Future<Directory> Function()? _comboMigrationBackupDirectory;
+
+  /// 这个实例能不能做组合格式的一次性改写（[normalizeCombos]）。进程角色是开库宿主的事实
+  /// （库本身不再记「谁开的」）：辅助进程（Android `:popup` 查词进程、无界面复习写入宿主）
+  /// 的宿主传 false，只读不改；主进程与测试按默认 true。
+  final bool _normalizesCombos;
 
   /// 组合仓库（拍板台 design-combo-node-split 阶段 2）：默认组合 = 激活配置，live 值由
   /// [currentSettings] 现读。
@@ -1451,11 +1458,12 @@ class ProfileRepository {
   /// 先把激活配置快照成最新、写迁移备份、事务内落库、记迁移报告。
   ///
   /// 幂等：已经是唯一默认 + 组合格式、复习库也定过时只读两行就返回。旧备份恢复 / 合并导入
-  /// 带进来的存量快照、两份默认组合，下一次调用都会收敛。只在主进程做（辅助进程只读）。
+  /// 带进来的存量快照、两份默认组合，下一次调用都会收敛。只在主进程做（辅助进程只读，见
+  /// [_normalizesCombos]）。
   ///
   /// 失败（备份写不了 / 落库出错）整体不改，异常抛给调用方；下次启动再试。
   Future<void> normalizeCombos() async {
-    if (!_db.isMainProcess) return;
+    if (!_normalizesCombos) return;
     final List<ProfileRow> profiles = await _db.getAllProfiles();
     if (profiles.isEmpty) return;
     final Map<int, String> roles = await _db.profileSettingValuesOf(
