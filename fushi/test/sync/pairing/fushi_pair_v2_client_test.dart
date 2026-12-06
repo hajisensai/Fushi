@@ -6,6 +6,10 @@ import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+/// 重配时交给 host 取证的旧凭据。不用单字符：明文检查按子串找，单字符会撞上
+/// base64url 随机 nonce（32 字符里含某个字母的概率约 39%），用例随机变红。
+const String _kOldCredential = 'old-credential-7f3c';
+
 /// TODO-961 M1: v2 client 驱动测试。用 MockClient 模拟 host，验证 client 正确地
 /// 算 pinProof 并在 confirm 拿到 token；错误 PIN / host 拒绝 / 免 PIN 分支。
 void main() {
@@ -251,12 +255,12 @@ void main() {
     );
 
     test('新 host：挑战应答 + 回执 → 证实，旧凭据不出本机', () async {
-      final h = evidenceHost(verifies: true, known: 'S');
+      final h = evidenceHost(verifies: true, known: _kOldCredential);
       final FushiPairV2Outcome r = await client(
         h.mock,
-      ).pair(deviceName: 'p', previousCredential: 'S');
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
       expect(proven(r), isTrue);
-      expect(sentPlaintext(h.seen, 'S'), isFalse);
+      expect(sentPlaintext(h.seen, _kOldCredential), isFalse);
       expect(
         h.seen.any((http.Request r) => r.url.path == '/api/capabilities'),
         isFalse,
@@ -267,7 +271,7 @@ void main() {
       final h = evidenceHost(verifies: true, known: 'other');
       final FushiPairV2Outcome r = await client(
         h.mock,
-      ).pair(deviceName: 'p', previousCredential: 'S');
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
       expect(proven(r), isFalse);
     });
 
@@ -275,15 +279,15 @@ void main() {
       final h = evidenceHost(verifies: true, known: 'other', lie: true);
       final FushiPairV2Outcome r = await client(
         h.mock,
-      ).pair(deviceName: 'p', previousCredential: 'S');
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
       expect(proven(r), isFalse);
     });
 
     test('老 host：签发前用旧凭据问一次，被接受 → 证实', () async {
-      final h = evidenceHost(verifies: false, known: 'S');
+      final h = evidenceHost(verifies: false, known: _kOldCredential);
       final FushiPairV2Outcome r = await client(
         h.mock,
-      ).pair(deviceName: 'p', previousCredential: 'S');
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
       expect(proven(r), isTrue);
       final int probe = h.seen.indexWhere(
         (http.Request r) => r.url.path == '/api/capabilities',
@@ -299,12 +303,12 @@ void main() {
       final h = evidenceHost(verifies: false, known: 'other');
       final FushiPairV2Outcome r = await client(
         h.mock,
-      ).pair(deviceName: 'p', previousCredential: 'S');
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
       expect(proven(r), isFalse);
     });
 
     test('没有旧凭据：不取证、不带应答', () async {
-      final h = evidenceHost(verifies: false, known: 'S');
+      final h = evidenceHost(verifies: false, known: _kOldCredential);
       final FushiPairV2Outcome r = await client(h.mock).pair(deviceName: 'p');
       expect(proven(r), isFalse);
       expect(
