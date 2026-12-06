@@ -46,12 +46,13 @@ import 'package:fushi/src/utils/misc/update_check_cache.dart'
     show updateCheckCachePrefKey;
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
-/// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
-/// 不跨设备同步（`desktop_` 形状：别的平台没有托盘）——与登记成类型化键之前的生效策略一致。
+/// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。进备份、不跨设备同步、
+/// 不随 Profile（`desktop_` 设备通道形状：别的平台没有托盘，关窗行为是这台电脑的事，
+/// BUG-5908）。
 const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
   'desktop_close_to_tray',
   defaultValue: false,
-  policy: PrefPolicy.profileUnsynced,
+  policy: PrefPolicy.unscoped,
   kind: PrefKind.setting,
 );
 
@@ -121,7 +122,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
   // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前
   // 按名字兜底的生效策略，行为不变：样式规则不命中任何形状规则 → [PrefPolicy.profile]；
-  // 更新缓存命中 `update_` 前缀（不跨设备同步）→ [PrefPolicy.profileUnsynced]。
+  // 更新缓存命中 `update_` 设备通道前缀（不跨设备同步、不随 Profile）→ [PrefPolicy.unscoped]。
   PrefKey<String>(
     dictStyleRulesPrefKey,
     defaultValue: '',
@@ -131,7 +132,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   PrefKey<String>(
     updateCheckCachePrefKey,
     defaultValue: '',
-    policy: PrefPolicy.profileUnsynced,
+    policy: PrefPolicy.unscoped,
     kind: PrefKind.state,
   ),
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────

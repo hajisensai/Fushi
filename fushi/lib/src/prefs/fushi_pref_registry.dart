@@ -43,6 +43,7 @@ final PrefKeyRegistry kFushiPrefRegistry = PrefKeyRegistry(
   ],
   shapeRules: const <PrefShapeRule>[
     PrefKeyRegistry.credentialShapeRule,
+    kDeviceChannelShapeRule,
     kNonPortableSettingShapeRule,
   ],
 );
