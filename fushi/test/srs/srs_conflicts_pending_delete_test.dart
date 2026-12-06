@@ -19,6 +19,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 
@@ -34,18 +35,17 @@ Future<void> _settle(WidgetTester tester, {int rounds = 20}) async {
   }
 }
 
+/// 等 [finder] 出现：只看界面状态（数据库读写在真实 IO 上，经 [pumpRealUntil] 让出），
+/// 不按轮数封顶；出现后再冲几轮尾活。
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 200; i++) {
-    if (finder.evaluate().isNotEmpty) {
-      await _settle(tester, rounds: 4);
-      return;
-    }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-  fail('timed out waiting: $finder');
+  await pumpRealUntil(
+    tester,
+    () => finder.evaluate().isNotEmpty,
+    what: 'waiting for $finder',
+    realStep: const Duration(milliseconds: 20),
+    pumpStep: const Duration(milliseconds: 50),
+  );
+  await _settle(tester, rounds: 4);
 }
 
 final String _expression = srsLapisFieldId(kSrsTestProfile, 'Expression');

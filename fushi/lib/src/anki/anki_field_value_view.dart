@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +10,7 @@ import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/webview/webview_death_guard.dart';
 
 /// Anki 字段值的两种看法：渲染后的预览（默认）/ 原始 HTML 源码。
 enum AnkiFieldViewMode { preview, source }
@@ -60,6 +63,15 @@ class AnkiFieldValueView extends StatefulWidget {
 class _AnkiFieldValueViewState extends State<AnkiFieldValueView> {
   bool _expanded = false;
 
+  /// renderer 死亡的统一处置：预览只是一份静态文档，没有易失状态要抢救，重建后
+  /// `initialData` 原样重载、`onLoadStop` 重新量高即可。
+  late final WebViewDeathGuard _deathGuard = WebViewDeathGuard(
+    surface: 'anki-field-value-preview',
+    afterRebuild: () {
+      if (mounted) setState(() {});
+    },
+  );
+
   /// WebView 报回的内容高度；null = 还没量到。
   double? _contentHeight;
 
@@ -92,37 +104,50 @@ class _AnkiFieldValueViewState extends State<AnkiFieldValueView> {
                 : kAnkiFieldCollapsedHeight);
       return SizedBox(
         height: height,
-        child: InAppWebView(
-          key: ValueKey<String>('anki-field-web-${widget.label}'),
-          initialData: InAppWebViewInitialData(
-            data: buildAnkiFieldPreviewHtml(
-              widget.value,
-              foreground: theme.colorScheme.onSurface,
+        child: KeyedSubtree(
+          key: _deathGuard.rebuildKey,
+          child: InAppWebView(
+            key: ValueKey<String>('anki-field-web-${widget.label}'),
+            initialData: InAppWebViewInitialData(
+              data: buildAnkiFieldPreviewHtml(
+                widget.value,
+                foreground: theme.colorScheme.onSurface,
+              ),
+              mimeType: 'text/html',
+              encoding: 'utf-8',
             ),
-            mimeType: 'text/html',
-            encoding: 'utf-8',
+            initialSettings: InAppWebViewSettings(
+              javaScriptEnabled: true,
+              supportZoom: false,
+              disableContextMenu: true,
+              transparentBackground: true,
+              horizontalScrollBarEnabled: false,
+            ),
+            shouldOverrideUrlLoading: (_, NavigationAction action) async {
+              // 预览只显示，不跳转（about:blank / data 初始加载放行）。
+              final String scheme = action.request.url?.scheme ?? '';
+              return scheme == 'about' || scheme == 'data'
+                  ? NavigationActionPolicy.ALLOW
+                  : NavigationActionPolicy.CANCEL;
+            },
+            onLoadStop: (InAppWebViewController controller, _) async {
+              final Object? h = await controller.evaluateJavascript(
+                source: 'document.documentElement.scrollHeight',
+              );
+              if (!mounted || h is! num) return;
+              setState(() => _contentHeight = h.toDouble());
+            },
+            onWebContentProcessDidTerminate: (InAppWebViewController _) =>
+                unawaited(_deathGuard.handleWebContentTerminated()),
+            onRenderProcessGone:
+                (InAppWebViewController _, RenderProcessGoneDetail detail) =>
+                    unawaited(
+                      _deathGuard.handleDeath(
+                        didCrash: detail.didCrash,
+                        rendererPriorityAtExit: detail.rendererPriorityAtExit,
+                      ),
+                    ),
           ),
-          initialSettings: InAppWebViewSettings(
-            javaScriptEnabled: true,
-            supportZoom: false,
-            disableContextMenu: true,
-            transparentBackground: true,
-            horizontalScrollBarEnabled: false,
-          ),
-          shouldOverrideUrlLoading: (_, NavigationAction action) async {
-            // 预览只显示，不跳转（about:blank / data 初始加载放行）。
-            final String scheme = action.request.url?.scheme ?? '';
-            return scheme == 'about' || scheme == 'data'
-                ? NavigationActionPolicy.ALLOW
-                : NavigationActionPolicy.CANCEL;
-          },
-          onLoadStop: (InAppWebViewController controller, _) async {
-            final Object? h = await controller.evaluateJavascript(
-              source: 'document.documentElement.scrollHeight',
-            );
-            if (!mounted || h is! num) return;
-            setState(() => _contentHeight = h.toDouble());
-          },
         ),
       );
     }
