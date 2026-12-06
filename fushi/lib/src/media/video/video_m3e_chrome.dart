@@ -53,9 +53,6 @@ import 'package:media_kit_video/media_kit_video.dart';
 // 日间模式变黑会在暗画面上看不见。墨水屏：实色 + 描边、不模糊、不形变，胶囊恒是
 // 纯黑、前景恒白；系统「减弱动态效果」：不形变、不流动，状态瞬间到位。
 
-/// MD3 设计系统下的播放器 chrome 是否生效（Apple 分支走 video_apple_chrome.dart）。
-bool videoM3eChrome(BuildContext context) => !isGlassDesign(context);
-
 bool _videoM3eLight(ColorScheme cs) => cs.brightness == Brightness.light;
 
 final Map<(int, Brightness), ColorScheme> _chromeSchemeCache =

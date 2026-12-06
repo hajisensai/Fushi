@@ -1,5 +1,3 @@
-import 'dart:ui' show lerpDouble;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -52,7 +50,6 @@ class FushiThemePresetCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final SettingsKitStyle style = SettingsKitStyle.of(context);
-    final bool apple = style == SettingsKitStyle.apple;
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Color onSeed = seed.computeLuminance() > 0.5
         ? const Color(0xFF000000)
@@ -62,12 +59,7 @@ class FushiThemePresetCard extends StatelessWidget {
       spring: fushiExpressiveFastSpatial,
       builder: (BuildContext context, double v, Widget? _) {
         final double settled = v.clamp(0.0, 1.0);
-        final double radius = apple
-            ? _blockSize / 2
-            : (lerpDouble(_blockSize / 2, 12, v) ?? _blockSize / 2).clamp(
-                4.0,
-                _blockSize / 2,
-              );
+        final double radius = style.presetSwatchRadius(_blockSize, v);
         return Container(
           width: _blockSize,
           height: _blockSize,
@@ -95,7 +87,7 @@ class FushiThemePresetCard extends StatelessWidget {
       },
     );
     final Widget stripes = ClipRRect(
-      borderRadius: BorderRadius.circular(apple ? 4 : 6),
+      borderRadius: BorderRadius.circular(style.presetStripeRadius),
       child: SizedBox(
         height: 10,
         child: Row(
@@ -120,7 +112,7 @@ class FushiThemePresetCard extends StatelessWidget {
         // 紧凑色板：未选中不铺底，只有选中底色与悬停 / 按下状态层，十几个主题
         // 不再一格一张卡占满整屏（2026-10-30 用户「太多太占位」）。
         color: selected ? null : const Color(0x00000000),
-        borderRadius: BorderRadius.circular(SettingsKitRadii.card(style)),
+        borderRadius: BorderRadius.circular(style.cardRadius),
         padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
         onTap: onTap,
         onLongPress: onLongPress,

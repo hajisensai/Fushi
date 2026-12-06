@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 typedef ShareSelectedText = Future<void> Function(String text);
 

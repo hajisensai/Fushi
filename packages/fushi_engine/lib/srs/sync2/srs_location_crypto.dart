@@ -142,13 +142,38 @@ class SrsLocationKey {
     this.pendingEnable = false,
   });
 
-  factory SrsLocationKey.fromJson(Map<String, Object?> j) => SrsLocationKey(
-    keyHex: j['key'] as String? ?? '',
-    kdf: SrsKdf.fromJson(
-      (j['kdf'] as Map?)?.cast<String, Object?>() ?? const <String, Object?>{},
-    ),
-    pendingEnable: j['pending'] as bool? ?? false,
-  );
+  /// 解析并检查（存的是本机偏好，但可能被旧版本 / 手改 / 坏盘写坏）：字段类型不对一律
+  /// 抛 [FormatException]（[SrsKdf.fromJson] 同一约定），调用方只接这一种异常就能逐项丢弃
+  /// 坏项，不让一个坏项连累整张表。
+  factory SrsLocationKey.fromJson(Map<String, Object?> j) {
+    final Object? key = j['key'];
+    if (key != null && key is! String) {
+      throw FormatException('srs location key: key is not a string', key);
+    }
+    final Object? kdf = j['kdf'];
+    if (kdf != null && kdf is! Map) {
+      throw FormatException('srs location key: kdf is not an object', kdf);
+    }
+    final Object? pending = j['pending'];
+    if (pending != null && pending is! bool) {
+      throw FormatException('srs location key: pending is not a bool', pending);
+    }
+    final Map<String, Object?> kdfJson = <String, Object?>{};
+    if (kdf is Map) {
+      for (final MapEntry<Object?, Object?> e in kdf.entries) {
+        final Object? k = e.key;
+        if (k is! String) {
+          throw FormatException('srs location key: kdf key is not a string', k);
+        }
+        kdfJson[k] = e.value;
+      }
+    }
+    return SrsLocationKey(
+      keyHex: key as String? ?? '',
+      kdf: SrsKdf.fromJson(kdfJson),
+      pendingEnable: pending as bool? ?? false,
+    );
+  }
 
   final String keyHex;
   final SrsKdf kdf;

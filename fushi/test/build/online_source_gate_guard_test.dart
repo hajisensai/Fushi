@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -42,7 +44,10 @@ void main() {
       3,
       '宿主内部：桌面 sidecar 的退出关停 / 安装与卸载走 sidecar 重启的分支',
     ),
-    'models/app_model.dart': (2, '工厂装配：没有宿主时不造共享运行时；桌面 sidecar 登记启动预热'),
+    'models/online_sources_host.dart': (
+      2,
+      '工厂装配：没有宿主时不造共享运行时；桌面 sidecar 登记退出关停（F7 第二轮从 AppModel 拆出）',
+    ),
   };
 
   test('消费端不直接引用在线源宿主平台门', () {

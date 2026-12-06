@@ -571,10 +571,14 @@ class QBittorrentClient {
 
   /// 列种子：`GET /api/v2/torrents/info`，[category] 非空时只列该分类，
   /// [hashes] 非 null 时走 qB 的 `hashes=a|b` 过滤（空集合直接回空，不发请求）。
+  ///
+  /// 列不出来（连不上 / 认证失败 / 非 200）抛 [TorrentBackendUnreachable]，原因取
+  /// [lastFailure]（见 [TorrentBackend.listTorrents] 的契约）。
   Future<List<TorrentSnapshot>> fetchTorrents({
     String? category,
     Set<String>? hashes,
   }) async {
+    const String path = '/api/v2/torrents/info';
     if (hashes != null && hashes.isEmpty) return const <TorrentSnapshot>[];
     final Map<String, String> query = <String, String>{
       if (category != null) 'category': category,
@@ -582,10 +586,18 @@ class QBittorrentClient {
     };
     final http.Response? res = await _request(
       'GET',
-      '/api/v2/torrents/info',
+      path,
       query: query.isEmpty ? null : query,
     );
-    if (res == null || res.statusCode != 200) return const <TorrentSnapshot>[];
+    if (res == null) {
+      throw TorrentBackendUnreachable(
+        _lastFailure ?? 'qBittorrent request failed: GET $path',
+      );
+    }
+    if (res.statusCode != 200) {
+      _lastFailure = 'HTTP ${res.statusCode} from $path';
+      throw TorrentBackendUnreachable(_lastFailure!);
+    }
     return parseQbTorrentInfos(res.body);
   }
 

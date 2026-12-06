@@ -30,13 +30,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 替某一代跑的启动 / 重建流程（签名到参数表左括号为止）。
 const List<String> _startupFlows = <String>[
-  'Future<void> startAnimeDownloadService()',
+  'Future<void> startDownloadCenter()',
   'Future<void> _launchVideoDownloadPipeline(',
-  'Future<void> _importLegacyVideoDownloads(',
   'Future<TorrentRetention> _refreshTorrentRetention(',
   'Future<void> _restoreEmbeddedTorrentSession(',
   'Future<void> _startVideoDownloadPipelineRuntime(',
@@ -50,15 +50,12 @@ const Map<String, String> _resourceCallbacks = <String, String>{
   'Future<void> _checkpointEmbeddedVideoDownload(':
       'Future<void>_checkpointEmbeddedVideoDownload('
       'VideoDownloadJobRowjob,SessionCallbackcallback,)async{',
-  'Future<void> _refreshLegacyPlanRetentionTick(':
-      'Future<void>_refreshLegacyPlanRetentionTick('
-      'SessionCallbackcallback)async{',
   'Future<void> _reportDownloadJobRetention(':
       'Future<void>_reportDownloadJobRetention('
       'Set<String>hashes,SessionCallbackcallback,)async{',
   'Future<TorrentRetention> _refreshTorrentRetentionInCallback(':
       'Future<TorrentRetention>_refreshTorrentRetentionInCallback('
-      'AnimeDownloadPlanStore?store,SessionCallbackcallback,)async{',
+      'SessionCallbackcallback,)async{',
 };
 
 /// 两类调用方共用的只读一层：连接由调用方按自己握的那一代给。
@@ -69,19 +66,22 @@ const List<String> _sharedReads = <String>[
 
 /// 流程开头「取这一代」的那两行：只有流程的入口可以读当前的一代与它的偏好仓库。
 const Map<String, List<String>> _entryCaptures = <String, List<String>>{
-  'Future<void> startAnimeDownloadService()': <String>[
-    'final DatabaseSession session = _requireSession();',
-    'final PreferencesRepository prefs = prefsRepo;',
+  'Future<void> startDownloadCenter()': <String>[
+    'final DatabaseSession session = _context.requireDatabaseSession();',
+    'final PreferencesRepository prefs = _prefs;',
   ],
 };
 
 /// 读「当前是哪一代 / 当前的库 / 当前的偏好仓库」：裸的 `database`（不是 `x.database`、
-/// 不是命名实参 `database:`）、`prefsRepo`、`_prefsRepo`、`_database`、`_session`、
-/// `_requireSession(`、`_ownerScope`。
+/// 不是命名实参 `database:`）、`prefsRepo`、`_prefsRepo`、`_prefs`、`_database`、`_session`、
+/// `_requireSession(`、`_ownerScope`，以及经宿主接口现取的 `_context.database` /
+/// `_context.prefsRepo` / `_context.currentDatabaseSession` / `requireDatabaseSession(`
+/// （下载中心在 [DownloadCenterHost] 里，经 `DownloadCenterContext` 读当前的一代）。
 final RegExp _readsCurrentGeneration = RegExp(
   r'(?<![\w.])database\b(?!\s*:)'
-  r'|(?<![\w.])(?:prefsRepo|_prefsRepo|_database|_session|_ownerScope)\b'
-  r'|\b_requireSession\(',
+  r'|(?<![\w.])(?:prefsRepo|_prefsRepo|_prefs|_database|_session|_ownerScope)\b'
+  r'|\b_context\.(?:database|prefsRepo|currentDatabaseSession)\b'
+  r'|\b_requireSession\(|\brequireDatabaseSession\(',
 );
 
 /// 没经 `session.whileOpen(` 的 await。
@@ -125,7 +125,7 @@ List<String> _offendingLines(String body, RegExp pattern) => <String>[
 
 void main() {
   final String source = File(
-    'lib/src/models/app_model.dart',
+    'lib/src/models/download_center_host.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
   for (final String signature in _startupFlows) {
@@ -241,7 +241,7 @@ void main() {
         ),
       ),
       contains(
-        '_loadTorrentRetentionReports(store,session.database);'
+        '_loadTorrentRetentionReports(session.database);'
         'return_recordTorrentRetention(awaitsession.whileOpen(load));',
       ),
     );
@@ -252,7 +252,7 @@ void main() {
           'Future<TorrentRetention> _refreshTorrentRetentionInCallback(',
         ),
       ),
-      contains('await_loadTorrentRetentionReports(store,callback.database);'),
+      contains('await_loadTorrentRetentionReports(callback.database);'),
     );
   });
 
@@ -277,15 +277,17 @@ void main() {
       isEmpty,
       reason: '租约表是进程级的：变更处理不读库、不归任何一代',
     );
+    final String startCenter = compactCode(
+      methodBody(source, 'Future<void> startDownloadCenter()'),
+    );
     expect(
-      compactCode(
-        methodBody(source, 'Future<void> startAnimeDownloadService()'),
-      ),
-      contains(
-        "session.postResourceCallback('torrent.legacyPlanRetentionTick',"
-        '_refreshLegacyPlanRetentionTick,)',
-      ),
-      reason: '旧计划的周期保留登记刷新是番剧下载服务（这一代的资源）发出的回调',
+      startCenter.contains('RetentionTick') ||
+          startCenter.contains('postMaintenanceSweep'),
+      isFalse,
+      reason:
+          '下载中心不再挂周期节拍：维护扫描与 resume 周期落盘是内置引擎宿主自己的时钟'
+          '（EmbeddedTorrentHost.runMaintenance）；旧 JSON 计划在开库后的宿主步骤里一次'
+          '导入，运行期没有变更、不需要周期重报',
     );
     expect(
       compactCode(
@@ -319,19 +321,14 @@ void main() {
     );
 
     // SessionCallback 只有私有构造、身上没有 whileOpen：类型把两类调用方分开。
+    const String sessionPath = 'lib/src/startup/database_session.dart';
     final String sessionSource = File(
-      'lib/src/startup/database_session.dart',
+      sessionPath,
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int classStart = sessionSource.indexOf(
-      'final class SessionCallback {',
-    );
-    expect(classStart, greaterThanOrEqualTo(0));
     final String callbackClass = maskCommentsAndStrings(
-      sessionSource.substring(
-        classStart,
-        sessionSource.indexOf('\n}\n', classStart),
-      ),
+      DartSource.library(sessionPath).typeCode('SessionCallback'),
     );
+    expect(callbackClass, startsWith('final class SessionCallback {'));
     expect(callbackClass, contains('SessionCallback._(this._session);'));
     expect(
       RegExp(r'\bSessionCallback\(').hasMatch(callbackClass),

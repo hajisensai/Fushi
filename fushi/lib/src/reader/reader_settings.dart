@@ -17,6 +17,7 @@ import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/reader_resource_host.dart' as engine_host;
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -161,8 +162,13 @@ class ReaderSettings {
   }
 
   Future<void> _migrateMargins() async {
-    final double? first = _cache['first_dimension_margin'] as double?;
-    final double? second = _cache['second_dimension_margin'] as double?;
+    // 旧版本写下的偏好值：按型取，形状不符当没有。
+    double? margin(String key) => switch (_cache[key]) {
+      final num v => v.toDouble(),
+      _ => null,
+    };
+    final double? first = margin('first_dimension_margin');
+    final double? second = margin('second_dimension_margin');
     if (first == null && second == null) return;
     if (!_cache.containsKey('margin_top')) {
       final double topBottom = first ?? 0;
@@ -1366,7 +1372,10 @@ class ReaderSettings {
       fontsForTarget(target),
     );
     if (index < 0 || index >= list.length) return;
-    list[index]['enabled'] = !(list[index]['enabled'] as bool? ?? true);
+    list[index]['enabled'] = !(switch (list[index]['enabled']) {
+      final bool v => v,
+      _ => true,
+    });
     await setFontsForTarget(target, list);
   }
 
@@ -1404,6 +1413,22 @@ class ReaderSettings {
       reorderFontsForTarget(FontTarget.body, oldIndex, newIndex);
 }
 
+/// TODO-575 批1: 自定义字体文件头魔数校验（原在 `reader_fushi_page.dart`；放在这里，查词弹窗
+/// 字体端点 / 扩展字体目录 / 复习卡面不必 import 阅读器页面就能用）。读前 4 字节大端拼成签名，命中字体容器魔数表才放行。
+///
+/// 命中表（与旧内联实现逐项一致）：TrueType `0x00010000` / OpenType-CFF `OTTO`
+/// (`0x4F54544F`) / WOFF `wOFF` (`0x774F4646`) / WOFF2 `wOF2` (`0x774F4632`) /
+/// TTC `ttcf` (`0x74746366`)。少于 4 字节直接拒。
+bool isValidFontData(Uint8List data) {
+  if (data.length < 4) return false;
+  final int sig = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3];
+  return sig == 0x00010000 || // TrueType
+      sig == 0x4F54544F || // OpenType CFF ("OTTO")
+      sig == 0x774F4646 || // WOFF ("wOFF")
+      sig == 0x774F4632 || // WOFF2 ("wOF2")
+      sig == 0x74746366; // TTC ("ttcf")
+}
+
 class ReaderCustomFontCss {
   /// 值住在引擎（`EpubBook.resolveInternalLink` 也按它识别内链），这里只是别名。
   static const String kReaderResourceHost = engine_host.kReaderResourceHost;
@@ -1419,15 +1444,24 @@ class ReaderCustomFontCss {
         .map(p.canonicalize)
         .toSet();
     final Iterable<Map<String, dynamic>> enabled = fonts.where(
-      (e) => e['enabled'] as bool? ?? true,
+      (e) => switch (e['enabled']) {
+        final bool v => v,
+        _ => true,
+      },
     );
     final List<String> families = <String>[];
     final List<String> faces = <String>[];
     for (final Map<String, dynamic> e in enabled) {
-      final String? rawName = e['name'] as String?;
+      final String? rawName = switch (e['name']) {
+        final String v => v,
+        _ => null,
+      };
       if (rawName == null || rawName.isEmpty) continue;
       final String normalizedName = normalizedFontFamilyName(rawName);
-      final String? fontPath = e['path'] as String?;
+      final String? fontPath = switch (e['path']) {
+        final String v => v,
+        _ => null,
+      };
       if (fontPath == null) {
         families.add(cssFontFamilyName(normalizedName));
         continue;
@@ -1535,15 +1569,12 @@ class ReaderCustomFontCss {
     Iterable<String> allowedRoots = const <String>[],
   }) {
     final String canonicalPath = p.canonicalize(fontPath);
-    final List<String> roots = allowedRoots
+    final List<PathContainment> roots = allowedRoots
         .where((String root) => root.isNotEmpty)
-        .map(p.canonicalize)
+        .map(PathContainment.local)
         .toList();
     if (roots.isNotEmpty &&
-        !roots.any(
-          (String root) =>
-              canonicalPath == root || p.isWithin(root, canonicalPath),
-        )) {
+        !roots.any((PathContainment root) => root.containsOrIs(fontPath))) {
       return null;
     }
     return canonicalPath;

@@ -21,8 +21,10 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:flutter_test/flutter_test.dart' show WidgetTester, addTearDown;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
 ///
@@ -60,8 +62,23 @@ Future<void> srsSettle(
 
 class SrsTestAppModel extends AppModel {
   SrsTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     shortcutRegistry.loadDefaults(TargetPlatform.windows);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is SrsTestAppModelPrefs
+            ? prefsRepo
+            : SrsTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [SrsTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。子类替身要再覆写
+/// 偏好时继承它（覆写版不叠套：`sharing` 只共用底下那份偏好，不转调外层对象）。
+class SrsTestAppModelPrefs extends PreferencesRepository {
+  SrsTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get srsSync2MergeConfirmed => true;

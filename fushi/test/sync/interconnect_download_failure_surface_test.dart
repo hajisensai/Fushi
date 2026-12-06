@@ -11,6 +11,8 @@ import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/downloads/download_ops.dart'
+    show DownloadDeleteOutcome;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -381,6 +383,47 @@ void main() {
         ),
       ).timeout(const Duration(seconds: 3));
     });
+
+    test(
+      '删除部分成功（host 回 200 + undeletedFiles）：delete() 如实读回，不当完整删除（BUG-5864）',
+      () async {
+        await repo.setFushiClientUrls(const <FushiClientUrl>[
+          FushiClientUrl(url: 'http://10.0.0.1:8080', deviceName: 'PC'),
+        ]);
+        final InterconnectDownloadClient client = InterconnectDownloadClient(
+          repo: repo,
+          httpClient: MockClient((http.Request req) async {
+            expect(req.method, 'DELETE');
+            expect(req.url.queryParameters['deleteFiles'], 'true');
+            return http.Response(
+              jsonEncode(<String, Object?>{
+                'ok': true,
+                'jobId': 'j1',
+                'deletedFiles': false,
+                'undeletedFiles': <String>['/dl/E01.mkv'],
+                'message': 'still in use: /dl/E01.mkv',
+              }),
+              200,
+            );
+          }),
+        );
+        addTearDown(client.close);
+        const HostDownloadTarget target = HostDownloadTarget(
+          baseUrl: 'http://10.0.0.1:8080',
+          deviceName: 'PC',
+          backend: 'embedded',
+          deleteFilesParam: true,
+        );
+        final DownloadDeleteOutcome outcome = await client.delete(
+          target,
+          'j1',
+          deleteFiles: true,
+        );
+        expect(outcome.deletedFiles, isFalse);
+        expect(outcome.undeletedFiles, <String>['/dl/E01.mkv']);
+        expect(outcome.message, contains('E01.mkv'));
+      },
+    );
 
     test('同一 hostId 的死 LAN + 活 https：probe() 直接选中活地址', () async {
       const String fp =

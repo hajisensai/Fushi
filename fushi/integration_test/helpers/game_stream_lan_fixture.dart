@@ -169,7 +169,7 @@ Future<void> importGameStreamTestDictionary(
   final ValueNotifier<String> progress = ValueNotifier<String>('');
   bool imported = false;
   try {
-    await app.importDictionary(
+    await app.dictionaryMaintenance.importDictionary(
       file: file,
       progressNotifier: progress,
       onImportSuccess: () => imported = true,
@@ -178,7 +178,7 @@ Future<void> importGameStreamTestDictionary(
     progress.dispose();
   }
   if (!imported ||
-      !app.dictionaries.any(
+      !app.dictRepo.dictionaries.any(
         (dictionary) => dictionary.name == gameStreamTestDictionary,
       )) {
     throw StateError('The isolated dictionary was not imported');

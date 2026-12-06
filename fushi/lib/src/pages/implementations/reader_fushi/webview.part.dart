@@ -14,9 +14,9 @@ part of '../reader_fushi_page.dart';
 ///   (e) `_notFound` / `_forbidden` / `_isValidFontData` /
 ///       `_stripScriptTags` 五个 static 连同其唯一调用者一起搬来，作扩展 static 保留
 ///       （裸名可解析）。
-/// 样式/主题域（`_buildStyleTag` / `_computeStyleTag` / `_applyStylesLive` 等）被
-/// chrome / lyrics / navigation part 广泛引用，属另一域，留在主壳；本 part 通过共享
-/// 私有作用域调用它们（如 `_buildSanitizedChapterHtmlBytes` 调 `_buildStyleTag`）。
+/// 样式/主题域（`_computeStyleTag` / `_applyStylesLive` 等）被 chrome / lyrics /
+/// navigation part 广泛引用，属另一域，留在主壳；本 part 通过共享私有作用域调用它们
+/// （如 `_buildSanitizedChapterHtml` 经 `_chapterContent.styleTag(_computeStyleTag)`）。
 class _ReaderResourceResponse {
   const _ReaderResourceResponse({
     required this.contentType,
@@ -39,10 +39,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // ── URL & Resource Serving (mirrors Hoshi Android's fushi.local scheme) ──
 
   String _chapterUrl(int index) {
-    if (_book == null || index < 0 || index >= _book!.chapters.length) {
+    if (_session.book == null ||
+        index < 0 ||
+        index >= _session.book!.chapters.length) {
       return 'about:blank';
     }
-    return ReaderFushiSource.epubUrl(_book!.chapters[index].href);
+    return ReaderFushiSource.epubUrl(_session.book!.chapters[index].href);
   }
 
   Future<void> _loadChapterDirectly(int index) async {
@@ -147,7 +149,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       }
       final Set<String> allowedPaths =
           (_settings?.customFonts ?? <Map<String, dynamic>>[])
-              .map((e) => e['path'] as String?)
+              .map((e) => e['path'])
               .whereType<String>()
               .map(p.canonicalize)
               .toSet();
@@ -191,32 +193,30 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
 
     if (!path.startsWith('/epub/')) return _notFound('unknown path: $path');
-    if (_extractDir == null) return _notFound('extractDir not ready: $path');
+    final EpubExtractRoot? root = _session.root;
+    if (root == null) return _notFound('extractDir not ready: $path');
 
     final String epubPath = Uri.decodeComponent(
       path.substring('/epub/'.length),
     );
-    // BUG-1218：边界校验用 canonicalize（大小写折叠，`../` 逃逸不被大小写绕过），
-    // 真实读取路径用 normalize（**保留大小写**）。拿 canonicalize 的结果去 File()
-    // 会把 `OEBPS/Dick_x.htm` 折成 `oebps/dick_x.htm` —— Windows 侥幸能读，
-    // Android/Linux 上 existsSync 为 false，每个章节请求都 404。
-    // 与 EpubParser._resolveWithinExtract / _safeArchivePath 同款。
-    final String joinedPath = p.join(_extractDir!, epubPath);
-    final String normExtractDir = p.normalize(_extractDir!);
-    final String filePath = p.normalize(joinedPath);
-    if (!p.isWithin(p.canonicalize(_extractDir!), p.canonicalize(joinedPath))) {
+    // BUG-1218：越界判据与大小写规则只在 [EpubExtractRoot.resolve] 里（校验
+    // canonicalize、真实路径保留大小写）；章节 LRU / 样式表缓存的键也是同一个
+    // [EpubResolvedPath]，与预取（[_chapterFilePath]）算出的键必然一致。
+    final EpubResolvedPath? resolved = root.resolve(epubPath);
+    if (resolved == null) {
       return _forbidden('path traversal blocked: $epubPath');
     }
+    final String filePath = resolved.path;
     // 没有取章加载器的网文书（LNReader 下载成的 EPUB）：正文本来就在盘上，
     // 直接交给缺图接线（见 [prepareReaderChapterFile]）。
     await prepareReaderChapterFile(
       filePath: filePath,
-      chapterLoader: _onlineChapterLoader,
-      missingImages: _onlineMissingImages,
+      chapterLoader: _session.onlineChapterLoader,
+      missingImages: _session.missingImages,
       ensureOnlineChapter: (OnlineNovelChapterLoader loader) =>
-          _ensureOnlineChapter(loader, filePath),
+          _ensureOnlineChapter(loader, resolved),
     );
-    final File file = File(filePath);
+    final File file = resolved.file;
     if (!file.existsSync()) {
       return _notFound('resource not found: $epubPath (resolved: $filePath)');
     }
@@ -234,13 +234,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // （都被折成小写）也能互相匹配，但那让 filePath 在大小写敏感平台上根本读不到文件；
     // 现在 parser 的 resources 键与这里的 declaredHref 都是真实大小写，既能读到文件，
     // 也仍然对得上。
-    final String declaredHref = p
-        .relative(filePath, from: normExtractDir)
-        .replaceAll('\\', '/');
+    final String declaredHref = root.relativeHref(resolved);
     final String extMime = fallbackMimeType(filePath);
     // [EpubBook.mediaType] 自带「manifest 未声明就按扩展名兜底」，故 book 未就绪 /
     // 资源不在 manifest / OPF 缺 media-type 三种情况都自然退回 extMime。
-    final String declaredMime = _book?.mediaType(declaredHref) ?? extMime;
+    final String declaredMime =
+        _session.book?.mediaType(declaredHref) ?? extMime;
     // 两个真相源任一认它是 HTML 就当 HTML：只放宽不收紧，OPF 声明畸形（例如把 xhtml
     // 标成 text/plain）时仍由扩展名兜住，不会比改动前更差。
     final bool isHtmlDocument =
@@ -258,8 +257,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // 不会把占位页的缓存当正文发出去。字体分支没有缓存，照常读字节。
     final bool servesStyledHtml = isHtmlDocument && _settings != null;
     final Uint8List? cachedBytes = servesStyledHtml
-        ? _cachedChapterHtml(filePath)
-        : (mime == 'text/css' ? _sanitizedCssCache[filePath] : null);
+        ? _chapterContent.takeHtml(resolved)?.bytes
+        : (mime == 'text/css' ? _chapterContent.css(resolved) : null);
     if (cachedBytes != null) {
       return _ReaderResourceResponse(
         contentType: mime,
@@ -288,25 +287,20 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
 
     if (mime == 'text/css') {
-      // 插入后按插入序逐出最老条目（[_kSanitizedCssCacheLimit] 封顶，见字段注释）。
-      while (_sanitizedCssCache.length >=
-              _ReaderFushiPageState._kSanitizedCssCacheLimit &&
-          !_sanitizedCssCache.containsKey(filePath)) {
-        _sanitizedCssCache.remove(_sanitizedCssCache.keys.first);
-      }
       // HBK-AUDIT-118: tolerate non-UTF-8 CSS bytes instead of throwing
       // (decode + rewrite + encode run natively in one FFI call).
       data = ReaderResourceSanitizer.sanitizeCssBytes(data);
-      _sanitizedCssCache[filePath] = data;
+      // 按插入序逐出最老条目（[ReaderChapterContentCache.cssLimit] 封顶）。
+      _chapterContent.putCss(resolved, data);
     }
 
     if (servesStyledHtml) {
       // BUG-270 (TODO-296 B): repeat chapter visits (forward/back paging,
       // prefetched chapters) are served from the LRU cache above, before the
       // disk read. Here is the cold miss: sanitize + inject once and cache. The
-      // cache is dropped on every style change (_invalidateStyleCache), so a
+      // cache is dropped on every style change (invalidateStyle), so a
       // cached entry always carries the current styleTag.
-      data = _buildAndCacheChapterHtml(filePath, data);
+      data = _buildAndCacheChapterHtml(resolved, data).bytes;
     }
 
     // TODO-1074 (root cause B): images are immutable on disk and carry no live
@@ -342,8 +336,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// 已空（[_beginNavigation] 结算过了）。
   Future<void> _ensureOnlineChapter(
     OnlineNovelChapterLoader loader,
-    String filePath,
+    EpubResolvedPath chapterFile,
   ) async {
+    final String filePath = chapterFile.path;
     if (_restoreInFlight && _readLedger.current == null) {
       _applyDeferredOnlineChapterCharCounts();
     }
@@ -352,10 +347,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
       final OnlineNovelChapterLoaded? loaded = await loader.ensureLoaded(
         filePath,
       );
-      _onlineMissingImages?.chapterServed(chapterIndex);
+      _session.missingImages?.chapterServed(chapterIndex);
       if (loaded == null) return;
-      _sanitizedHtmlCache.remove(filePath);
-      final EpubBook? book = _book;
+      _chapterContent.dropHtml(chapterFile);
+      final EpubBook? book = _session.book;
       if (book == null || loaded.index >= book.chapters.length) return;
       book.chapters[loaded.index].discardCachedHtml();
       if (!mounted) return;
@@ -421,10 +416,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
     int index,
     bool Function(String filePath) inChapter,
   ) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null || index >= book.chapters.length) return false;
-    _sanitizedHtmlCache.removeWhere(
-      (String path, Uint8List _) => inChapter(path),
+    _chapterContent.dropHtmlWhere(
+      (EpubResolvedPath path) => inChapter(path.path),
     );
     book.chapters[index].discardCachedHtml();
     return true;
@@ -472,26 +467,18 @@ extension _ReaderWebView on _ReaderFushiPageState {
     );
   }
 
-  // BUG-270 (TODO-296 B): the LRU hit path for the sanitized + style-injected
-  // chapter bytes of [filePath]. Looked up *before* any disk read (novel-17d);
-  // a hit is moved to most-recently-used.
-  Uint8List? _cachedChapterHtml(String filePath) {
-    final Uint8List? cached = _sanitizedHtmlCache.remove(filePath);
-    if (cached != null) {
-      _sanitizedHtmlCache[filePath] = cached; // bump to MRU
-    }
-    return cached;
-  }
-
   // BUG-270: the cold-miss path — [rawData] is the on-disk bytes the resource
-  // branch read after [_cachedChapterHtml] missed; sanitize + inject once and
+  // branch read after [ReaderChapterContentCache.takeHtml] missed; sanitize + inject once and
   // cache the result.
-  Uint8List _buildAndCacheChapterHtml(String filePath, Uint8List rawData) {
-    final Uint8List built = _buildSanitizedChapterHtmlBytes(
+  SanitizedChapterHtml _buildAndCacheChapterHtml(
+    EpubResolvedPath filePath,
+    Uint8List rawData,
+  ) {
+    final SanitizedChapterHtml built = _buildSanitizedChapterHtml(
       rawData,
       chapterIndex: _chapterIndexForFilePath(filePath),
     );
-    _putChapterHtml(filePath, built);
+    _chapterContent.putHtml(filePath, built);
     return built;
   }
 
@@ -501,35 +488,18 @@ extension _ReaderWebView on _ReaderFushiPageState {
   //
   // 路线图 m1 / novel-17e：查表而不是逐章重算路径（每章两次 canonicalize）。表按书建一次，
   // 章节列表换了（网文追加章节）或解包目录变了才重建，见 [ReaderChapterPathIndex]。
-  int _chapterIndexForFilePath(String filePath) {
-    final EpubBook? book = _book;
-    final String? dir = _extractDir;
+  int _chapterIndexForFilePath(EpubResolvedPath filePath) {
+    final EpubBook? book = _session.book;
+    final String? dir = _session.extractDir;
     if (book == null || dir == null) return -1;
     final List<EpubChapter> chapters = book.chapters;
-    ReaderChapterPathIndex? index = _chapterPathIndex;
-    if (index == null ||
-        !index.describes(source: chapters, count: chapters.length, dir: dir)) {
-      index = ReaderChapterPathIndex.build(
-        source: chapters,
-        count: chapters.length,
-        dir: dir,
-        pathOf: _chapterFilePath,
-      );
-      _chapterPathIndex = index;
-    }
-    return index.indexOf(filePath);
-  }
-
-  // BUG-270: insert into the LRU, evicting the least-recently-used entry when
-  // over the size limit. LinkedHashMap preserves insertion order; the oldest key
-  // is removed first.
-  void _putChapterHtml(String filePath, Uint8List bytes) {
-    _sanitizedHtmlCache.remove(filePath);
-    _sanitizedHtmlCache[filePath] = bytes;
-    while (_sanitizedHtmlCache.length >
-        _ReaderFushiPageState._kChapterHtmlCacheLimit) {
-      _sanitizedHtmlCache.remove(_sanitizedHtmlCache.keys.first);
-    }
+    return _chapterContent.chapterIndexOf(
+      filePath,
+      chapters: chapters,
+      count: chapters.length,
+      dir: dir,
+      pathOf: _chapterFilePath,
+    );
   }
 
   // BUG-270: the sanitize + style-inject pipeline, extracted from
@@ -539,14 +509,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // (UTF-8/BOM tolerant, HBK-AUDIT-118) -> normalize self-closing non-void
   // elements (BUG-079 / BUG-737) -> strip body <img> loading attrs (BUG-3533)
   // -> prepend merged leading illustrations -> inject the FOUC cloak + reader styleTag -> the
-  // final UTF-8 bytes served to the WebView.
-  Uint8List _buildSanitizedChapterHtmlBytes(
+  // final UTF-8 bytes served to the WebView, plus the chapter's coordinate map
+  // ([ChapterTextMap]) built from those very bytes in the same call.
+  SanitizedChapterHtml _buildSanitizedChapterHtml(
     Uint8List rawData, {
     int chapterIndex = -1,
   }) {
     const String hideUntilReady =
         '<style id="fushi-cloak">body{visibility:hidden!important}</style>';
-    return ReaderResourceSanitizer.buildChapterHtmlBytes(
+    return ReaderResourceSanitizer.buildChapterHtml(
       rawData,
       // 正文插图一律按浏览器默认（eager）加载（连原书自带的 loading="lazy" 也去掉，
       // BUG-3533）：分页 / 连续 / VN 的章节几何都要靠每张图的真实尺寸撑开，未加载的懒图
@@ -573,7 +544,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // only 4/10 of the screen tall).
       headEnd:
           '${ReaderPaginationScripts.readerViewportMetaTag}\n'
-          '${_buildStyleTag()}',
+          '${_chapterContent.styleTag(_computeStyleTag)}',
     );
   }
 
@@ -589,12 +560,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // directory still points at the right files (the served text chapter's baseURI
   // would otherwise mis-resolve them); already-absolute (data:/scheme) refs pass
   // through untouched. The insertion itself happens in the native chain
-  // (ReaderResourceSanitizer.buildChapterHtmlBytes, unit-tested). Empty unless
+  // (ReaderResourceSanitizer.buildChapterHtml, unit-tested). Empty unless
   // merge is on and the chapter absorbs images.
   String _mergedChapterImagesHtml(int chapterIndex) {
     if (chapterIndex < 0) return '';
-    final EpubBook? book = _book;
-    final EpubSpreadMap? map = _spreadMap;
+    final EpubBook? book = _session.book;
+    final EpubSpreadMap? map = _session.spreadMap;
     if (book == null || map == null) return '';
     final List<int> merged = map.mergedImagesForChapter(chapterIndex);
     if (merged.isEmpty) return '';
@@ -623,20 +594,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
   }
 
   // BUG-270: resolve the absolute on-disk path of chapter [index]'s XHTML, or
-  // null when out of range / book not ready. Mirrors the path resolution in
-  // _interceptRequest (extractDir + chapter href) so cache keys line up.
-  String? _chapterFilePath(int index) {
-    final EpubBook? book = _book;
-    final String? dir = _extractDir;
-    if (book == null || dir == null) return null;
+  // null when out of range / book not ready. BUG-1218：与资源服务
+  // （[_readerResourcePayload]）是同一个 [EpubExtractRoot.resolve]，LRU 缓存键
+  // 不可能一边折小写一边原样。
+  EpubResolvedPath? _chapterFilePath(int index) {
+    final EpubBook? book = _session.book;
+    final EpubExtractRoot? root = _session.root;
+    if (book == null || root == null) return null;
     if (index < 0 || index >= book.chapters.length) return null;
-    final String href = normalizeHref(book.chapters[index].href);
-    // BUG-1218：必须与 [_readerResourcePayload] 用**同一种**路径形式（normalize，
-    // 保留大小写），否则两边算出的 LRU cache key 一个折成小写一个原样，BUG-270 的
-    // 章节缓存/预热永远不命中；在大小写敏感平台上更是直接指向不存在的文件。
-    final String joined = p.join(dir, href);
-    if (!p.isWithin(p.canonicalize(dir), p.canonicalize(joined))) return null;
-    return p.normalize(joined);
+    return root.resolve(normalizeHref(book.chapters[index].href));
   }
 
   // BUG-270: warm the LRU with the next chapter (in reading direction) so a
@@ -647,21 +613,21 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // 调度纪律（渐进重建 phase2）：旧实现用 scheduleMicrotask + 同步读盘——microtask
   // 在当前任务展开后**立刻**执行，读盘+净化全落在同一帧内（还恰好在等
   // onRestoreComplete 的窗口里），「Runs off the UI frame」是错觉；同步执行也让
-  // _prefetchingHtmlPath 在飞守卫形同虚设（同步不可能重入）。现改事件队列任务 +
+  // 在飞预取守卫（ReaderChapterContentCache.beginPrefetch）形同虚设（同步不可能重入）。现改事件队列任务 +
   // 异步 IO：当前帧先收尾，IO 让出主 isolate，净化（单章 ms 级 sync CPU）保留；
-  // 真异步后按 _styleEpoch 丢弃跨样式失效的过期结果（styleTag 烤进缓存条目），
+  // 真异步后按样式代际（styleEpoch）丢弃跨样式失效的过期结果（styleTag 烤进缓存条目），
   // 在飞守卫此时才真正有防重入意义。
-  /// novel-17f：从 [fromChapter] 沿阅读方向（[_chapterAdvanceDirection]，导航 /
+  /// novel-17f：从 [fromChapter] 沿阅读方向（[ReaderPageTurnController.advanceDirection]，导航 /
   /// 无缝换章时采样）翻过章界后真正会加载的章。原先固定取 `+1`：倒着读时预取的是刚
   /// 离开的下一章，翻上一章照样冷读盘；「插图并入正文」时 `+1` 可能是被吸收的单图章
   /// ——它从不单独加载（导航经 [_resolveNavChapter] 重定向到宿主），预取白做。这里与
   /// 翻页走同一张虚拟页表（[EpubSpreadMap.pageTurnTargetChapter]）；表未就绪时退回
   /// 裸章号 ± 1（与翻页兜底分支一致）。
   int? _htmlPrefetchTarget(int fromChapter) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null) return null;
-    final int direction = _chapterAdvanceDirection;
-    final EpubSpreadMap? map = _spreadMap;
+    final int direction = _pageTurn.advanceDirection;
+    final EpubSpreadMap? map = _session.spreadMap;
     if (map != null) return map.pageTurnTargetChapter(fromChapter, direction);
     final int target = fromChapter + direction;
     if (target < 0 || target >= book.chapters.length) return null;
@@ -670,35 +636,34 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
   void _prefetchAdjacentChapter(int index) {
     if (_settings == null) return;
-    final String? filePath = _chapterFilePath(index);
+    final EpubResolvedPath? filePath = _chapterFilePath(index);
     if (filePath == null) return;
-    if (_sanitizedHtmlCache.containsKey(filePath)) return;
-    if (_prefetchingHtmlPath == filePath) return;
-    _prefetchingHtmlPath = filePath;
-    final int styleEpochAtStart = _styleEpoch;
+    final ReaderChapterContentCache content = _chapterContent;
+    if (!content.beginPrefetch(filePath)) return;
+    final int styleEpochAtStart = content.styleEpoch;
     unawaited(
       Future<void>(() async {
         try {
           if (!mounted || _settings == null) return;
-          if (_sanitizedHtmlCache.containsKey(filePath)) return;
-          final File file = File(filePath);
+          if (content.hasHtml(filePath)) return;
+          final File file = filePath.file;
           if (!await file.exists()) return;
           final Uint8List raw = await file.readAsBytes();
           if (!mounted || _settings == null) return;
           // 在线小说书还没取正文的章：占位页不进缓存。正文随后由拦截层 /
           // 后台预取写盘，占位页若进了缓存，翻到这一章时会被原样下发。
-          if (_onlineChapterLoader != null &&
+          if (_session.onlineChapterLoader != null &&
               utf8
                   .decode(raw, allowMalformed: true)
                   .contains(kLnReaderPendingChapterAttribute)) {
             return;
           }
-          final Uint8List built = _buildSanitizedChapterHtmlBytes(
+          final SanitizedChapterHtml built = _buildSanitizedChapterHtml(
             raw,
             chapterIndex: index,
           );
-          if (!mounted || _styleEpoch != styleEpochAtStart) return;
-          _putChapterHtml(filePath, built);
+          if (!mounted || content.styleEpoch != styleEpochAtStart) return;
+          content.putHtml(filePath, built);
         } on Exception catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushi._prefetchAdjacentChapter',
@@ -706,9 +671,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
             stack,
           );
         } finally {
-          if (_prefetchingHtmlPath == filePath) {
-            _prefetchingHtmlPath = null;
-          }
+          content.endPrefetch(filePath);
         }
       }),
     );
@@ -730,18 +693,18 @@ extension _ReaderWebView on _ReaderFushiPageState {
   ///
   /// **配额**（PR#469 审查）：预热是把整解码后的位图塞进 WebView 图片缓存，整页插图书
   /// （1600×2400 PNG × N）在移动端是实打实的内存压力，而 HTML 预取那边早有
-  /// `_kChapterHtmlCacheLimit` LRU 上限。这里同样封顶：最多
+  /// [ReaderChapterContentCache.htmlLimit] LRU 上限。这里同样封顶：最多
   /// [_ReaderFushiPageState._kImagePrefetchMaxCount] 张、累计原始字节不超过
   /// [_ReaderFushiPageState._kImagePrefetchMaxBytes]（按磁盘文件大小计，读 stat 不读内容），
   /// 超出即停——预热本就是尽力而为，少热几张只是少省一点，不影响正确性。
   void _prefetchAdjacentChapterImages(int index) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final InAppWebViewController? controller = _controller;
     if (book == null || controller == null) return;
     if (index < 0 || index >= book.chapters.length) return;
     final List<String> srcs = book.chapterImageSrcs(index);
     if (srcs.isEmpty) return;
-    final String? extractDir = _extractDir;
+    final EpubExtractRoot? root = _session.root;
     final String chapterDir = p.posix.dirname(
       normalizeHref(book.chapters[index].href),
     );
@@ -755,7 +718,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // data: / 绝对 URL 不经我们的拦截器，预热无意义。
       if (trimmed.startsWith('data:') || trimmed.contains('://')) continue;
       final String rel = p.posix.normalize(p.posix.join(chapterDir, trimmed));
-      budget -= _imageFileSizeBytes(extractDir, rel);
+      budget -= _imageFileSizeBytes(root, rel);
       urls.add(ReaderFushiSource.epubUrl(rel));
     }
     if (urls.isEmpty) return;
@@ -772,19 +735,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
     );
   }
 
-  /// 预热配额用的磁盘体量（只 stat 不读内容）。解出的路径必须仍在 extractDir 内
-  /// （与 [_chapterFilePath] 同一条越界判据）；解析不到就按 0 计——配额是保护，不是
-  /// 正确性依赖，宁可少扣也不因为一次 stat 失败把整章预热掐掉。
-  int _imageFileSizeBytes(String? extractDir, String relativeHref) {
-    if (extractDir == null) return 0;
+  /// 预热配额用的磁盘体量（只 stat 不读内容）。解出的路径必须仍在解压根内
+  /// （[EpubExtractRoot.resolve]）；解析不到就按 0 计——配额是保护，不是正确性依赖，
+  /// 宁可少扣也不因为一次 stat 失败把整章预热掐掉。
+  int _imageFileSizeBytes(EpubExtractRoot? root, String relativeHref) {
+    final File? file = root?.resolve(relativeHref)?.file;
+    if (file == null) return 0;
     try {
-      // BUG-1218：真实 stat 路径保留大小写（越界判据仍走 canonicalize）。
-      final String joined = p.join(extractDir, relativeHref);
-      if (!p.isWithin(p.canonicalize(extractDir), p.canonicalize(joined))) {
-        return 0;
-      }
-      final String filePath = p.normalize(joined);
-      final File file = File(filePath);
       if (!file.existsSync()) return 0;
       return file.lengthSync();
     } catch (_) {
@@ -834,8 +791,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final Size screenSize = MediaQuery.of(context).size;
     // BUG-111: 这就是 JS 分页用的权威宽高（dartPageWidth/Height）。记下来作为
     // content-ready 后的「已分页基线」，供 _syncPageSize 与 settle 后的真实视口比对。
-    _paginatedWidth = screenSize.width;
-    _paginatedHeight = screenSize.height;
+    _viewport.notePaginatedSize(screenSize);
     // 反馈 R7k887yaJI ③：章节无缝衔接只在连续模式 + 开关开 + 非双页文档时下发。
     final ({bool active, int index, List<ReaderSeamlessChapterEntry> order})
     seamless = _seamlessEngineConfig(continuousMode: continuousMode);
@@ -843,7 +799,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       navigationGeneration: navigationGeneration,
       viewMode: viewMode,
       vnClickAdvance: vnMode && s.visualNovelClickAdvance,
-      scanNonJapaneseText: appModel.scanNonJapaneseText,
+      scanNonJapaneseText: appModel.prefsRepo.scanNonJapaneseText,
       // TODO-756b：是否“鼠标悬停即自动查词”。live 变更经 _applyHoverAutoLookupLive
       // 改同一个 JS 全局，无需整章重注入。
       hoverAutoLookup: ReaderFushiSource.instance.hoverAutoLookup,
@@ -903,6 +859,22 @@ extension _ReaderWebView on _ReaderFushiPageState {
       seamlessChapters: seamless.active,
       seamlessChapterIndex: seamless.index,
       seamlessChapterOrder: seamless.order,
+      textMapTotals: _servedTextMapTotals(),
+    );
+  }
+
+  /// 当前文档（[_currentChapter] 的章节文件，经资源分支下发时已连同映射表进
+  /// [_chapterContent]）的映射表总数，交引擎 install 时对账。只认**实际下发**的那份
+  /// 条目：不在缓存里就不对账，不拿原始章节 HTML 现算（对账要比的是下发给 WebView 的 DOM）。
+  ({int studyUnits, int matchableLength})? _servedTextMapTotals() {
+    final EpubResolvedPath? path = _chapterFilePath(_currentChapter);
+    final ChapterTextMap? map = path == null
+        ? null
+        : _chapterContent.servedHtml(path)?.textMap;
+    if (map == null) return null;
+    return (
+      studyUnits: map.studyUnitCount,
+      matchableLength: map.matchableLength,
     );
   }
 
@@ -924,7 +896,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       swipeFastVelocity: swipeThresholds.fastVelocity,
       wheelGestureQuietMs: ReaderFushiSource.instance.wheelPageTurnInterval
           .clamp(150, 800),
-      scanNonJapaneseText: appModel.scanNonJapaneseText,
+      scanNonJapaneseText: appModel.prefsRepo.scanNonJapaneseText,
       pageTurnAnimation: _effectivePageTurnAnimation.key,
       pageTurnDurationMs: s.pageTurnAnimationSpeed.durationMs,
       pageTurnFollowDrag: s.pageTurnFollowDrag,
@@ -952,7 +924,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// 翻页动效是否可播：阅读器墨水屏开关 + [fushiMotionEnabled]（墨水屏主题 / 系统
   /// 「减弱动态效果」）。[didChangeDependencies] 跟踪它的变化并热下发。
   bool get _pageTurnMotionEnabled =>
-      pageTurnMotionEnabledOf(context, eink: appModel.einkMode);
+      pageTurnMotionEnabledOf(context, eink: appModel.themeNotifier.einkMode);
 
   /// 系统「减弱动态效果」（或墨水屏主题）切换时把降级后的翻页配置热下发给已加载的
   /// 正文（与设置热更新同一份 [_liveEngineConfigJs]），不重建文档。
@@ -1180,7 +1152,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       onWebViewCreated: (controller) {
         _controller = controller;
         notifyPopupBodyWebViewChanged();
-        _bodyMenuDismiss.attach(controller);
+        _selection.menuDismiss.attach(controller);
         _openTrace.mark('webViewCreated');
         assert(() {
           // TODO-2603：调试钩子的生命周期属于**本页 State**，不属于单个 WebView
@@ -1371,7 +1343,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     return ContextMenuTrigger(
       // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
       onInvoke: (Offset position) => _showReaderTextContextMenu(position),
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
       child: keyed,
     );
   }
@@ -1400,53 +1372,29 @@ extension _ReaderWebView on _ReaderFushiPageState {
     InAppWebViewController controller, {
     required int generation,
   }) async {
-    if (!mounted || !_lyricsMode || generation != _lyricsLoadGeneration) {
+    if (!mounted || !_lyrics.mode || !_lyrics.isCurrentLoad(generation)) {
       return false;
     }
-    if (_lyricsPageReady) return true;
-    if (_lyricsReadyFinalizingGeneration == generation) return false;
-    _lyricsReadyFinalizingGeneration = generation;
+    if (_lyrics.pageReady) return true;
+    if (!_lyrics.beginFinalizing(generation)) return false;
     try {
       if (!await _isLoadedLyricsDocument(controller, generation: generation)) {
         return false;
       }
-      if (!mounted || !_lyricsMode || generation != _lyricsLoadGeneration) {
+      if (!mounted || !_lyrics.mode || !_lyrics.isCurrentLoad(generation)) {
         return false;
       }
-      if (!_lyricsPageReady) {
+      if (!_lyrics.pageReady) {
         await _onLyricsDocumentReady(controller, generation: generation);
       }
-      if (!mounted || !_lyricsMode || generation != _lyricsLoadGeneration) {
+      if (!mounted || !_lyrics.mode || !_lyrics.isCurrentLoad(generation)) {
         return false;
       }
-      if (_lyricsDocumentLoadGeneration == generation) {
-        _lyricsDocumentLoadGeneration = null;
-      }
-      return _lyricsPageReady;
+      _lyrics.endDocumentRequest(generation);
+      return _lyrics.pageReady;
     } finally {
-      if (_lyricsReadyFinalizingGeneration == generation) {
-        _lyricsReadyFinalizingGeneration = null;
-      }
+      _lyrics.endFinalizing(generation);
     }
-  }
-
-  int? _lyricsDocumentGenerationFromUrl(String? raw) {
-    final Uri? uri = raw == null ? null : Uri.tryParse(raw);
-    if (uri == null ||
-        !uri.isScheme('https') ||
-        uri.host != 'fushi.local' ||
-        uri.path != '/lyrics') {
-      return null;
-    }
-    return int.tryParse(uri.queryParameters['generation'] ?? '');
-  }
-
-  bool _isCurrentLyricsDocumentUrl(String raw) {
-    final int? generation = _lyricsDocumentGenerationFromUrl(raw);
-    return _lyricsMode &&
-        generation != null &&
-        generation == _lyricsDocumentLoadGeneration &&
-        generation == _lyricsLoadGeneration;
   }
 
   /// [url] 是否就是当前导航目标章的那份文档（只比路径，与 `onLoadStop` 的陈旧判据
@@ -1492,7 +1440,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       isCurrent: () => mounted && _navigateGeneration == gen,
       installEngine: () async {
         String? sentenceAudioCuesJson;
-        if (_audiobookController != null) {
+        if (_audiobook.controller != null) {
           sentenceAudioCuesJson = await _prepareSentenceAudioCuesJson();
         }
         ReaderChapterPerfTrace.mark('sentenceAudioCues');
@@ -1507,14 +1455,14 @@ extension _ReaderWebView on _ReaderFushiPageState {
         final ({String script, void Function() commit})? audiobookBridge =
             await _prepareInjectionSideData(
               'audiobookBridge',
-              () async => _audiobookController != null
+              () async => _audiobook.controller != null
                   ? await _prepareAudiobookBridge()
                   : null,
             );
         final List<FavoriteSentence>? chapterFavs =
             await _prepareInjectionSideData(
               'chapterHighlights',
-              () => _favoriteSentencesForSection(chapterSnapshot),
+              () => _mining.favoritesForSection(chapterSnapshot),
             );
         ReaderChapterPerfTrace.mark('chapterData');
         if (_currentChapter != chapterSnapshot || _navigateGeneration != gen) {
@@ -1582,10 +1530,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
           () => _dispatchPosition(const RestoreFragmentConsumed()),
         ),
         ReaderChapterSideStep('prefetch', () {
-          // BUG-111: 基线取「JS 实际分页用的尺寸」(_paginatedWidth/Height)，不是当前
-          // MediaQuery——这样后续 resize 才与真正生效的版面宽度比对。
-          _lastSyncedWidth = _paginatedWidth;
-          _lastSyncedHeight = _paginatedHeight;
+          // BUG-111: 基线取「JS 实际分页用的尺寸」(notePaginatedSize 记下的)，不是
+          // 当前 MediaQuery——这样后续 resize 才与真正生效的版面宽度比对。
+          _viewport.adoptPaginatedBaseline();
           // BUG-270 (TODO-296 B): warm the chapter the next boundary page-turn in
           // the reading direction lands on, so it hits the LRU cache instead of disk
           // read + decode + sanitize + inject. Background, single chapter, dropped
@@ -1599,9 +1546,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
         // 加载歌词 HTML 跳过 EPUB 的 iOS 白屏。一次性（下面立即清零）防每章重触发；
         // 无有声书（controller==null）则不恢复（歌词模式依赖音频），意图也一并清掉。
         ReaderChapterSideStep('lyricsRestore', () {
-          if (!_pendingLyricsRestore) return;
-          _pendingLyricsRestore = false;
-          if (_audiobookController != null && !_lyricsMode) {
+          if (!_lyrics.takePendingRestore()) return;
+          if (_audiobook.controller != null && !_lyrics.mode) {
             unawaited(_toggleLyricsMode());
           }
         }),
@@ -1651,16 +1597,27 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // drag no longer forces an immediate lookup (BUG-609 regression).
       // While a grip is moving, the old action bar must not cover its path.
       case ReaderSelectionDragStarted():
-        if (mounted) _removeSelectionActionBar();
+        if (mounted) _selection.removeActionBar();
         return null;
 
       // Mirror JS selection teardown without calling JS again (no clear loop).
       case ReaderSelectionCleared():
-        if (mounted) _removeSelectionActionBar();
+        if (mounted) _selection.removeActionBar();
         return null;
 
       case ReaderSelectionMenu():
         return _handleSelectionMenu(event.selection);
+
+      case ReaderTextMapMismatch():
+        // 映射表与运行时 DOM 失步：有声书 / 收藏 / 统计的坐标换算会一起错。
+        ErrorLogService.instance.log(
+          'ReaderFushi.textMap',
+          'chapter $_currentChapter (${event.traversal}): study '
+              '${event.expectedStudyUnits} vs ${event.actualStudyUnits}, '
+              'matchable ${event.expectedMatchableLength} vs '
+              '${event.actualMatchableLength}',
+        );
+        return null;
 
       // 装章 / 无缝换章那一次注入里某段脚本抛错（[ReaderInjectionBatch]）。其余段照常
       // 执行，这里只负责不吞。
@@ -1726,7 +1683,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // 恢复 / 换章在飞时的程序化滚动不是用户翻页，丢弃——翻页跨章由
       // _onRestoreComplete 自己计。
       case ReaderEinkScrollPage():
-        if (!_readerContentReady || _restoreInFlight || _lyricsMode) {
+        if (!_readerContentReady || _restoreInFlight || _lyrics.mode) {
           return null;
         }
         _noteEinkPageTurn();
@@ -1796,12 +1753,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // BUG-1426：spread 独立文档的键桥落地点。JS 侧的表由 [spreadKeyBridgeTokens] 按
       // 注册表当前绑定导出（裸 Space 除外，那条归 onSpaceKey 桥），所以这里只做
       // 「token → 动作」的反解析，解析走的是与 Flutter 焦点路径**同一个**
-      // resolveKeyboard——改键对两条路一起生效。收尾 reclaim（BUG-136 同款）。
+      // resolve——改键对两条路一起生效。收尾 reclaim（BUG-136 同款）。
       //
       // BUG-1442：反解析的 scope **不在这里硬编码**，而是由
-      // [resolveSpreadKeyBridgeAction] 从 [kSpreadBridgedActions] 自身导出并逐个试。
+      // [resolveSpreadKeyBridgeAction] 走阅读器分派计划（[ShortcutSurface.reader]）。
       case ReaderSpreadKey():
-        if (_lyricsMode) return null;
+        if (_lyrics.mode) return null;
         final InputBinding? binding = InputBinding.deserialize(event.token);
         if (binding == null) return null;
         final ShortcutAction? bound = resolveSpreadKeyBridgeAction(
@@ -1824,7 +1781,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
       // 卷页跟手（JS 手势转发手指位置，page_curl.part.dart）。
       case ReaderPageCurlDrag():
-        if (_lyricsMode) return null;
+        if (_lyrics.mode) return null;
         _onPageCurlDrag(event);
         return null;
 
@@ -1843,7 +1800,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // onSwipe/onTap 的 BUG-136 修复）。带修饰键 / 文本框 / composing 的空格 JS 侧已
       // 放行，不会到这里。
       case ReaderSpaceKey():
-        if (_lyricsMode) return null;
+        if (_lyrics.mode) return null;
         final ShortcutAction? action = _resolveWebViewSpaceAction();
         if (action == null) return null;
         _executeShortcutAction(action);
@@ -1857,8 +1814,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // 一次、红点模式不停，见 lyrics.part.dart `_observeLyricsIllustrations`），正文
       // WebView 的跨图信号不再重复触发。
       case ReaderImageDetected():
-        if (_lyricsMode) return null;
-        _audiobookController?.triggerImagePause();
+        if (_lyrics.mode) return null;
+        _audiobook.controller?.triggerImagePause();
         return null;
 
       // 文字领读：VN 引擎每次换屏回传当前屏的有声书句子首尾。
@@ -1873,10 +1830,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
         final String? key = ImageRevealKey.normalize(event.key);
         if (key == null) return null;
         // 仅新揭开才写库（省重复写）；DB 失败不阻塞 UI（内存集已生效）。
-        // v82：revealed_images 键 = 书 uid（[_bookUid]）；uid 缺失只留内存集（本次会话
+        // v82：revealed_images 键 = 书 uid（[_session.uid]）；uid 缺失只留内存集（本次会话
         // 有效），不拿 bookKey 兜底写孤儿行。
         if (_revealedImageKeys.add(key)) {
-          final String? bookUid = _bookUid;
+          final String? bookUid = _session.uid;
           if (bookUid == null) return null;
           unawaited(
             appModel.database.markImageRevealed(
@@ -1977,7 +1934,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   }
 
   void _onBodySwipe(String dir) {
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     // The swipe/wheel gesture handed OS focus to the WebView; reclaim it so ESC
     // still exits the book after a page turn (BUG-136).
     _focusOwnership.reclaim(FocusReclaimCause.gesture);
@@ -2011,7 +1968,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // 该开关折算，横向另看书写方向（BUG-3358）。横向触控板惯性先经跨 document 持久的
   // ReaderWheelGestureGate 聚合为一次手势；纵向鼠标滚轮只走既有固定窗口节流。
   void _onBodyWheelPaginate(ReaderWheelPaginate event) {
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     final int throttleMs = ReaderFushiSource.instance.wheelPageTurnInterval;
     // BUG-1380：闸门的 token 消费必须晚于「这一 tick 能不能翻页」的确认。换章加载 /
     // restore 在飞时 _paginate 会直接丢弃这一 tick，若此刻仍认领 token，整段惯性的后续
@@ -2023,7 +1980,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // 纵向，一次滑动的惯性流持续 1~1.5 秒；真正要区分的是「离散 tick（鼠标，一格一页）」
     // 与「连续惯性流（触摸板，一次滑动一页）」。
     if (event.pointerKind == 'trackpad' &&
-        !_pagedWheelGestureGate.shouldStartNewGesture(
+        !_pageTurn.wheelGate.shouldStartNewGesture(
           now: DateTime.now(),
           settleInterval: Duration(milliseconds: throttleMs),
           canTurnPage: !_paginationInFlight,
@@ -2047,7 +2004,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   }
 
   Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event) async {
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     // TODO-737 节流分流：连续滚轮跨章直接调 _handlePageTurnLimit、**绕过 _paginate
     // 入口闸门**，所以用户配的「滚轮翻页间隔」必须在这里就地补一道，否则连续模式的
     // 跨章不受任何限速。
@@ -2055,23 +2012,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // BUG-2424：闸门顺序与 _paginate 入口保持**完全一致**——先节流、再 stamp、最后才是
     // 在飞排队。跨章和章内翻页受同一个用户设置管，两种模式一视同仁。
     final int throttleMs = ReaderFushiSource.instance.wheelPageTurnInterval;
-    if (throttleMs > 0 && _lastPaginateTime != null) {
-      final int elapsedMs = DateTime.now()
-          .difference(_lastPaginateTime!)
-          .inMilliseconds;
-      if (elapsedMs < throttleMs) return;
-    }
     // 过了节流 = 这一次输入被**接受**，占掉一个翻页配额，此刻就 stamp（哪怕它接着要进
     // 队列等重放），否则加载期内每个 tick 都会被接受入队。
-    if (throttleMs > 0) {
-      _lastPaginateTime = DateTime.now();
-    }
+    if (!_pageTurn.acceptPageTurnInput(throttleMs)) return;
     final String dir = event.direction;
     // BUG-2424：导航/恢复在飞时**排队**而不是丢弃。此刻不能就地执行（前一次章加载未
     // 落定时再次跨章 = 跳两章），但意图必须留下：由 [_replayPendingPageTurn] 在新章
     // content-ready 之后重放，走完整 _paginate（章内还有页就翻页，真到边界才跨章）。
     if (_paginationInFlight) {
-      _pageTurnQueue.push(
+      _pageTurn.enqueue(
         dir == 'backward'
             ? ReaderNavigationDirection.backward
             : ReaderNavigationDirection.forward,
@@ -2090,7 +2039,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // （BUG-1342 同一实例）来兜。鼠标滚轮不经这道 gate：一格就是一次明确的翻页意图，
     // 速率由上面那道用户可配的节流管。
     if (pointerKind == 'trackpad' &&
-        !_pagedWheelGestureGate.shouldStartNewGesture(
+        !_pageTurn.wheelGate.shouldStartNewGesture(
           now: DateTime.now(),
           settleInterval: Duration(milliseconds: throttleMs),
           canTurnPage: true,
@@ -2138,7 +2087,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // [isSeekToClickedSentenceButton] 两侧共用）。仅有声书表面有意义，故仍需
     // controller。
     if (isSeekToClickedSentenceButton(registry, button)) {
-      if (_audiobookController == null) return;
+      if (_audiobook.controller == null) return;
       await _seekToClickedSentence(event.x, event.y);
       return;
     }
@@ -2156,7 +2105,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final ShortcutAction? action = resolveMouseBindingActionForButton(
       registry: registry,
       button: button,
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
     );
     if (action == null) return;
     _executeShortcutAction(action);

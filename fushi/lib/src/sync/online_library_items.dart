@@ -95,7 +95,7 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
   for (final VideoBookRow row in await _networkVideoRows(db)) {
     if (!isSyncableOnlineVideo(
       bookUid: row.bookUid,
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
     )) {
       continue;
     }
@@ -106,7 +106,7 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
         title: row.title,
         addedAt: row.importedAt ?? 0,
         payloadJson: jsonEncode(<String, Object?>{
-          'videoPath': row.videoPath.trim(),
+          'videoPath': rootRegistry.localPathOrEmpty(row.videoPath).trim(),
           if (row.streamSpecJson != null) 'spec': row.streamSpecJson,
         }),
       ),
@@ -174,6 +174,8 @@ class OnlineLibraryApplier {
     Iterable<OnlineLibraryManifest> manifests, {
     required String ownDeviceId,
   }) async {
+    // 跨设备时间戳纪律（BUG-3367）的「现在」，整次应用同一口径。
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final Map<String, int> ledger = await _loadLedger();
     final _LocalPresence local = await _LocalPresence.load(_db);
     // 本机现有的条目都算见过（含本机自己加的、已下载成本地视频的在线集）。
@@ -185,16 +187,28 @@ class OnlineLibraryApplier {
       _remember(ledger, item.ledgerKey, item.addedAt);
     }
 
-    // 同一条出现在多份清单里：书 / 视频取 addedAt 最大的，音乐取 updatedAt 最大的。
+    // 同一条出现在多份清单里：书 / 视频取 addedAt 最新的，音乐取 updatedAt 最新的。「新」
+    // 按 [compareSyncStamps]（毒戳按 0，BUG-3367）：时钟走快的设备那份不永远胜出。
     final Map<String, OnlineLibraryItem> incoming =
         <String, OnlineLibraryItem>{};
     for (final OnlineLibraryManifest m in manifests) {
       if (ownDeviceId.isNotEmpty && m.deviceId == ownDeviceId) continue;
       for (final OnlineLibraryItem item in m.items) {
         final OnlineLibraryItem? prev = incoming[item.ledgerKey];
-        final bool newer = item.kind == OnlineLibraryItemKind.music
-            ? prev == null || item.updatedAt > prev.updatedAt
-            : prev == null || item.addedAt > prev.addedAt;
+        final bool newer =
+            prev == null ||
+            (item.kind == OnlineLibraryItemKind.music
+                    ? compareSyncStamps(
+                        item.updatedAt,
+                        prev.updatedAt,
+                        nowMs: nowMs,
+                      )
+                    : compareSyncStamps(
+                        item.addedAt,
+                        prev.addedAt,
+                        nowMs: nowMs,
+                      )) >
+                0;
         if (newer) incoming[item.ledgerKey] = item;
       }
     }
@@ -216,7 +230,7 @@ class OnlineLibraryApplier {
     for (final OnlineLibraryItem item in ordered) {
       try {
         if (item.kind == OnlineLibraryItemKind.music) {
-          if (await _applyMusic(item)) {
+          if (await _applyMusic(item, nowMs)) {
             changed++;
             musicChanged = true;
           }
@@ -240,12 +254,12 @@ class OnlineLibraryApplier {
           OnlineLibraryItemKind.manga => await _createManga(item),
           OnlineLibraryItemKind.novel => await _createNovel(item),
           OnlineLibraryItemKind.video => await _createVideo(item, followUps),
-          OnlineLibraryItemKind.music => throw StateError('handled above'),
+          OnlineLibraryItemKind.music => throw InvariantError('handled above'),
         };
         local.add(item);
         _remember(ledger, item.ledgerKey, item.addedAt);
         if (created) changed++;
-      } catch (e) {
+      } on Exception catch (e) {
         errors.add('"${item.title}" (${item.kind.wire}): $e');
       }
     }
@@ -422,6 +436,7 @@ class OnlineLibraryApplier {
             (spec is! String || spec.length > kStreamVideoSpecMaxChars * 4))) {
       throw const FormatException('bad online video entry');
     }
+    final String? streamSpec = spec is String ? spec : null;
     final VideoAdmitted admitted =
         (await VideoLibraryIntake(_db).admitRemoteReferences(
           <RemoteVideoReferenceAdmission>[
@@ -432,7 +447,7 @@ class OnlineLibraryApplier {
                 VideoRowDraft(
                   title: item.title.isEmpty ? item.key : item.title,
                   fields: VideoBooksCompanion(
-                    streamSpecJson: Value<String?>(spec as String?),
+                    streamSpecJson: Value<String?>(streamSpec),
                     importedAt: Value<int?>(item.addedAt),
                   ),
                 ),
@@ -442,7 +457,7 @@ class OnlineLibraryApplier {
         )).single.admittedOrThrow;
     if (!admitted.isNew) return false;
     final String uid = admitted.bookUid;
-    followUps.add(() => _backfillVideoCover(uid, path, spec));
+    followUps.add(() => _backfillVideoCover(uid, path, streamSpec));
     return true;
   }
 
@@ -459,12 +474,18 @@ class OnlineLibraryApplier {
         final String? url = AnimeSourceBookSpec.tryParse(spec)?.anime.coverUrl;
         if (url == null || url.isEmpty) return;
         final VideoBookRow? row = await _db.getVideoBookByBookUid(bookUid);
-        if (row == null || (row.coverPath?.isNotEmpty ?? false)) return;
+        if (row == null ||
+            (rootRegistry.tryResolveNullable(row.coverPath)?.isNotEmpty ??
+                false)) {
+          return;
+        }
         final String? cover = await downloadVideoCoverToPath(
           coverUrl: url,
           outputPath: p.join(coversDir.path, videoCoverFileName(bookUid)),
         );
-        if (cover != null) await _db.updateVideoBookCover(bookUid, cover);
+        if (cover != null) {
+          await _db.updateVideoBookCover(bookUid, rootRegistry.toStored(cover));
+        }
         return;
       }
       if (isSyncableStreamVideo(bookUid: bookUid, videoPath: path)) {
@@ -481,7 +502,7 @@ class OnlineLibraryApplier {
   }
 
   /// 音乐曲目整行 LWW。本机没有、对端也不在曲库里的行（只被对端歌单引用过）不建。
-  Future<bool> _applyMusic(OnlineLibraryItem item) async {
+  Future<bool> _applyMusic(OnlineLibraryItem item, int nowMs) async {
     final MusicRemoteTrackRow remote = MusicRemoteTrackRow.fromJson(
       _payloadOf(item),
     );
@@ -491,16 +512,30 @@ class OnlineLibraryApplier {
     final MusicRemoteTrackRow? local = await _db.getMusicRemoteTrack(item.key);
     if (local == null) {
       if (remote.libraryAddedAt == null) return false;
-      await _db.into(_db.musicRemoteTracks).insert(remote);
+      await _db
+          .into(_db.musicRemoteTracks)
+          .insert(
+            remote.copyWith(
+              updatedAt: capFutureSyncStamp(remote.updatedAt, nowMs: nowMs),
+            ),
+          );
       return true;
     }
-    if (remote.updatedAt <= local.updatedAt) return false;
+    // 对端严格新于本机才落地，两侧毒戳按 0、落地戳截到未来余量内（BUG-3367）。
+    if (!syncStampNewer(remote.updatedAt, local.updatedAt, nowMs: nowMs)) {
+      return false;
+    }
     await _db
         .into(_db.musicRemoteTracks)
         // toCompanion(false)：显式写 null（移出音乐库 = libraryAddedAt 置空），
         // 数据类直插会把 null 当「不改」。
         .insertOnConflictUpdate(
-          remote.copyWith(createdAt: local.createdAt).toCompanion(false),
+          remote
+              .copyWith(
+                createdAt: local.createdAt,
+                updatedAt: capFutureSyncStamp(remote.updatedAt, nowMs: nowMs),
+              )
+              .toCompanion(false),
         );
     return true;
   }
@@ -569,9 +604,16 @@ Future<List<EpubBookRow>> _onlineBookRows(FushiDatabase db) =>
         ))
         .get();
 
-Future<List<VideoBookRow>> _networkVideoRows(FushiDatabase db) => (db.select(
-  db.videoBooks,
-)..where(($VideoBooksTable t) => t.videoPath.like('%://%'))).get();
+/// 视频路径是 URL 的行（在线源 / 网络来源）。库内形态里受管根 `fushi-root://` 也带
+/// `://`，先排除；来源形态 `fushi-src://` 留着（网络来源的行就是它），由调用方按解析后的
+/// 本机值再判。
+Future<List<VideoBookRow>> _networkVideoRows(FushiDatabase db) =>
+    (db.select(db.videoBookEntries)..where(
+          (VideoBookEntries t) =>
+              t.videoPath.like('%://%') &
+              t.videoPath.like('${StoredPath.rootPrefix}%').not(),
+        ))
+        .get();
 
 OnlineLibraryItem? _mangaItemOf(EpubBookRow row) {
   final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(

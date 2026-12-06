@@ -19,7 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_import_tasks_bar.dart';
@@ -38,6 +38,7 @@ import 'package:material_ui/material_ui.dart';
 import 'srs_test_support.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 可手动推进的假导入：每次调用登记一个待完成的导入。
 class _FakeRunner {
@@ -586,10 +587,13 @@ void main() {
       );
 
       // 推进后台库直到删完（库在后台 isolate，往返由 runAsync 送达）。
-      for (int i = 0; i < 400 && row.evaluate().isNotEmpty; i++) {
-        await _settle(tester, rounds: 1);
-      }
-      expect(row, findsNothing, reason: '删完列表立即重读，牌组消失');
+      await pumpRealUntil(
+        tester,
+        () => row.evaluate().isEmpty,
+        what: '删完列表立即重读，牌组消失',
+        realStep: const Duration(milliseconds: 5),
+        pumpStep: const Duration(milliseconds: 60),
+      );
       expect(find.byKey(ValueKey<String>('srs-deck-$child')), findsNothing);
       expect(find.textContaining(t.srs_deck_deleting), findsNothing);
       final List<SrsCardCacheRow> cards = (await tester.runAsync(
@@ -891,13 +895,13 @@ void main() {
       // 推进后台库直到删完：进度写入、重读都发生在页面销毁之后。循环里不碰 store——删除的
       // 独占区在 fake zone 里，runAsync 里读库会排在它后面等不到释放（挂死）；控制器在
       // deleteDeck 返回后才让列表重读，重读信号一到就说明独占区已释放。
-      for (
-        int i = 0;
-        i < 400 && container.read(srsRevisionProvider) == revisionBefore;
-        i++
-      ) {
-        await _settle(tester, rounds: 1);
-      }
+      await pumpRealUntil(
+        tester,
+        () => container.read(srsRevisionProvider) != revisionBefore,
+        what: 'srsRevisionProvider 前进',
+        realStep: const Duration(milliseconds: 5),
+        pumpStep: const Duration(milliseconds: 60),
+      );
       expect(tester.takeException(), isNull);
       expect(
         container.read(srsRevisionProvider),

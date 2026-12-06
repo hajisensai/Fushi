@@ -2,7 +2,7 @@
 /// 静音条目）、对应的内存 cue、换算过口径的进度读写，以及随会话同生共死的
 /// [MangaAudioPlaybackDriver]。
 ///
-/// 阅读器（`manga_fushi/read_aloud.part.dart`）与后台入口（`AudiobookSessionLauncher`
+/// 阅读器（`reader/page/manga_read_aloud_support.dart`）与后台入口（`AudiobookSessionLauncher`
 /// 遇到 [kMangaAlignmentFormat] 的书时）都走 [resolveMangaAudioSessionRequest]，所以
 /// 无论从哪里起播，播放列表、进度口径与纯听跳过规则都是同一份。
 library;
@@ -36,7 +36,10 @@ class _ControllerPort implements MangaAudioPlayerPort {
   void removeListener(VoidCallback listener) => _c.removeListener(listener);
 
   @override
-  int get positionMs => _c.globalPosition.inMilliseconds;
+  BestKnownPositionMs get positionMs => _c.globalPosition;
+
+  @override
+  bool get seekInFlight => _c.seekInFlight;
 
   @override
   bool get isPlaying => _c.isPlaying;

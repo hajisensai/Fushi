@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 云盘同步「防扫盘」轻量字节混淆器（TODO-623 A1）。
 ///
@@ -144,7 +144,7 @@ class SyncObfuscator {
   static Future<void> obfuscateFile(File source, File destination) {
     final String src = source.path;
     final String dst = destination.path;
-    return Isolate.run(
+    return runIsolateWithRoots(
       () => FushiComputeCrypto.instance.syncObfuscateFile(src, dst),
     );
   }
@@ -154,7 +154,7 @@ class SyncObfuscator {
   static Future<void> deobfuscateFile(File source, File destination) {
     final String src = source.path;
     final String dst = destination.path;
-    return Isolate.run(
+    return runIsolateWithRoots(
       () => FushiComputeCrypto.instance.syncDeobfuscateFile(src, dst),
     );
   }

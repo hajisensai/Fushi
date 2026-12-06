@@ -180,7 +180,7 @@ class AdminBackups {
         includeDocuments: includeDocuments,
         snapshotSrs: ctx.host.srs?.snapshotFn,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       _lastError = '$e';
       engineLog.log('AdminBackups.create', e, stack);
     } finally {

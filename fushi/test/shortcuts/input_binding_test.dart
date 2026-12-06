@@ -389,7 +389,7 @@ void main() {
       // D-Pad shares LogicalKeyboardKey with arrow keys. fromLogicalKey returns
       // the D-Pad button so a standalone D-Pad gamepad binding can resolve via
       // the gamepad fallback path. Keyboard arrow bindings still take priority
-      // because resolveKeyboard runs first.
+      // because resolve runs first.
       expect(
         GamepadButton.fromLogicalKey(LogicalKeyboardKey.arrowUp),
         GamepadButton.dpadUp,

@@ -1494,13 +1494,15 @@ class FushiIconButtonControl extends StatelessWidget {
     this.enableFeedback,
     this.constraints,
     this.style,
+    this.paddedTapTarget = false,
     this.isSelected,
     this.selectedIcon,
     this.size,
     this.width = IconButtonWidthVariant.standard,
     this.shape = ButtonShapeVariant.round,
     required this.icon,
-  }) : _variant = _IconButtonVariant.standard;
+  }) : _variant = _IconButtonVariant.standard,
+       toggleKeepsTonalFill = false;
 
   const FushiIconButtonControl.filled({
     super.key,
@@ -1525,13 +1527,15 @@ class FushiIconButtonControl extends StatelessWidget {
     this.enableFeedback,
     this.constraints,
     this.style,
+    this.paddedTapTarget = false,
     this.isSelected,
     this.selectedIcon,
     this.size,
     this.width = IconButtonWidthVariant.standard,
     this.shape = ButtonShapeVariant.round,
     required this.icon,
-  }) : _variant = _IconButtonVariant.filled;
+  }) : _variant = _IconButtonVariant.filled,
+       toggleKeepsTonalFill = false;
 
   const FushiIconButtonControl.filledTonal({
     super.key,
@@ -1556,11 +1560,13 @@ class FushiIconButtonControl extends StatelessWidget {
     this.enableFeedback,
     this.constraints,
     this.style,
+    this.paddedTapTarget = false,
     this.isSelected,
     this.selectedIcon,
     this.size,
     this.width = IconButtonWidthVariant.standard,
     this.shape = ButtonShapeVariant.round,
+    this.toggleKeepsTonalFill = false,
     required this.icon,
   }) : _variant = _IconButtonVariant.filledTonal;
 
@@ -1587,13 +1593,15 @@ class FushiIconButtonControl extends StatelessWidget {
     this.enableFeedback,
     this.constraints,
     this.style,
+    this.paddedTapTarget = false,
     this.isSelected,
     this.selectedIcon,
     this.size,
     this.width = IconButtonWidthVariant.standard,
     this.shape = ButtonShapeVariant.round,
     required this.icon,
-  }) : _variant = _IconButtonVariant.outlined;
+  }) : _variant = _IconButtonVariant.outlined,
+       toggleKeepsTonalFill = false;
 
   final double? iconSize;
   final VisualDensity? visualDensity;
@@ -1621,6 +1629,21 @@ class FushiIconButtonControl extends StatelessWidget {
   final Widget icon;
   final _IconButtonVariant _variant;
 
+  /// tonal 开关钮（[isSelected] 非 null）无论开关都铺 secondaryContainer：M3E tonal
+  /// 图标按钮的 toggle 未选态默认退成 surfaceContainer，放在同为 surfaceContainer
+  /// 的容器里（遥控卡主控制行）就只剩一个裸图标、和旁边的 tonal 钮不成组
+  /// （BUG-3495）；开 / 关改由图标与 M3E 选中形状区分。只对 M3E 生效：Apple 的
+  /// tonal 是中性灰底圆钮，未选与已选本就同色；墨水屏不套 Expressive 配色。
+  final bool toggleKeepsTonalFill;
+
+  /// 小按钮也给满 48 的命中区（列表行内、卡片角上的紧凑图标钮）：
+  /// - MD3：`tapTargetSize: padded` 只扩命中区、不改视觉（不经 [constraints]——那会
+  ///   让尺寸档退回主题 density、并被折成 minimumSize 把视觉也撑到 48）；
+  /// - Apple 玻璃：按钮边长取 48（玻璃钮只读 `constraints.minWidth` 定边长，不认
+  ///   `tapTargetSize`）。
+  /// 调用方显式给了 [style] / [constraints] 时以调用方为准。
+  final bool paddedTapTarget;
+
   /// M3 Expressive 尺寸档（只影响 MD3）。null = 按 [visualDensity] 推：
   /// compact → xSmall 32，其余 → small 40。
   final ButtonSizeVariant? size;
@@ -1641,6 +1664,11 @@ class FushiIconButtonControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) return _buildGlass(context);
+    final ButtonStyle? style =
+        this.style ??
+        (paddedTapTarget
+            ? const ButtonStyle(tapTargetSize: MaterialTapTargetSize.padded)
+            : null);
     // MD3 = 官方 M3 Expressive 图标按钮：主题工厂把
     // IconButtonThemeData.variant 设成 material3Expressive，尺寸档 / 宽度 /
     // 形状经 ButtonStyle 的变体字段交给官方默认样式，配色与各状态目标形状由
@@ -1664,6 +1692,11 @@ class FushiIconButtonControl extends StatelessWidget {
             Theme.of(context).colorScheme,
             foreground: color == null,
           ),
+        );
+      }
+      if (toggleKeepsTonalFill && isSelected != null) {
+        variants = variants.merge(
+          _tonalToggleFillStyle(Theme.of(context).colorScheme),
         );
       }
       effective = style?.merge(variants) ?? variants;
@@ -1827,6 +1860,14 @@ class FushiIconButtonControl extends StatelessWidget {
   ///   底 + 强调色图标，内容层控件，不是玻璃）；toggle 选中时换
   ///   `.borderedProminent` 强调色底 + onAccent 图标。
   Widget _buildGlass(BuildContext context) {
+    final BoxConstraints? glassConstraints =
+        constraints ??
+        (paddedTapTarget
+            ? const BoxConstraints.tightFor(
+                width: kMinInteractiveDimension,
+                height: kMinInteractiveDimension,
+              )
+            : null);
     final FushiAppleColors apple = appleColorsOf(context);
     final bool compact = fushiAppleCompact(context);
     final double macScale = fushiAppleMacScale(context);
@@ -1872,8 +1913,8 @@ class FushiIconButtonControl extends StatelessWidget {
         (compact ? 18 * macScale : 20);
     final double defaultExtent = compact ? 36 * macScale : 44;
     final double extent =
-        constraints?.minWidth != null && constraints!.minWidth > 0
-        ? constraints!.minWidth
+        glassConstraints?.minWidth != null && glassConstraints!.minWidth > 0
+        ? glassConstraints.minWidth
         : (visualDensity == VisualDensity.compact
               ? defaultExtent - 8
               : defaultExtent);
@@ -1955,4 +1996,34 @@ class FushiIconButtonControl extends StatelessWidget {
     }
     return button;
   }
+}
+
+/// [FushiIconButtonControl.toggleKeepsTonalFill] 的 M3E 配色：secondaryContainer 底 +
+/// onSecondaryContainer 前景，按压 / 聚焦 / 悬停叠同色状态层。
+ButtonStyle _tonalToggleFillStyle(ColorScheme cs) {
+  Color foreground(Set<WidgetState> states) =>
+      states.contains(WidgetState.disabled)
+      ? cs.onSurface.withValues(alpha: 0.38)
+      : cs.onSecondaryContainer;
+  return ButtonStyle(
+    backgroundColor: WidgetStateProperty.resolveWith<Color?>(
+      (Set<WidgetState> states) => states.contains(WidgetState.disabled)
+          ? cs.onSurface.withValues(alpha: 0.12)
+          : cs.secondaryContainer,
+    ),
+    foregroundColor: WidgetStateProperty.resolveWith<Color?>(foreground),
+    overlayColor: WidgetStateProperty.resolveWith<Color?>((
+      Set<WidgetState> states,
+    ) {
+      final Color fg = foreground(states);
+      if (states.contains(WidgetState.pressed) ||
+          states.contains(WidgetState.focused)) {
+        return fg.withValues(alpha: 0.1);
+      }
+      if (states.contains(WidgetState.hovered)) {
+        return fg.withValues(alpha: 0.08);
+      }
+      return null;
+    }),
+  );
 }

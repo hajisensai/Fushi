@@ -1,3 +1,5 @@
+// tests-for-changes: .github/workflows/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

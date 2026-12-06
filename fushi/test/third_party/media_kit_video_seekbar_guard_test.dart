@@ -563,8 +563,8 @@ void main() {
       ).readAsStringSync();
       expect(
         RegExp(
-          r'relativeSeekBasePosition: \(\) =>\s*'
-          r'Duration\(milliseconds: controller\.captureRelativeSeekBaseMs\(\) \?\? 0\)',
+          r'relativeSeekBasePosition: \(\) => Duration\(\s*'
+          r'milliseconds: controller\.captureRelativeSeekBaseMs\(\)\?\.sinkMs \?\? 0,',
         ).hasMatch(theme),
         isTrue,
       );
@@ -595,7 +595,10 @@ void main() {
         rel,
         controller.indexOf('static int clampSeekTargetMs(', rel),
       );
-      expect(relBody.contains('final int? pos = resumePositionMs;'), isTrue);
+      expect(
+        relBody.contains('final int? pos = resumePositionMs?.sinkMs;'),
+        isTrue,
+      );
 
       // Whether a seek has settled is the backend's call (SeekTracker), never
       // inferred from polled positions.

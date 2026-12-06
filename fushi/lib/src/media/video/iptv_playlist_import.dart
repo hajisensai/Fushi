@@ -677,8 +677,7 @@ Future<int> _applyIptvChannelLogosInWork(
       if (cancelToken?.isCancelled ?? false) break;
       final List<VideoBookRow> needing = <VideoBookRow>[
         for (final String uid in e.value)
-          if (byUid[uid] case final VideoBookRow row
-              when (row.coverPath ?? '').isEmpty)
+          if (byUid[uid] case final VideoBookRow row when row.coverPath == null)
             row,
       ];
       if (needing.isEmpty) continue;
@@ -700,7 +699,7 @@ Future<int> _applyIptvChannelLogosInWork(
                 videoCoverFileName(row.bookUid),
               );
               await writeCoverBytesAtomically(bytes: bytes, destPath: out);
-              await repo.updateCover(row.bookUid, out);
+              await repo.updateCover(row.bookUid, rootRegistry.toStored(out));
               await store.markAutoFrameAfterWrite(row.bookUid);
               return true;
             },

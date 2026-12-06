@@ -116,6 +116,9 @@ final class _DirectRemote implements SourceShareRemote {
   /// 非 null 时替换下发的包（模拟传输损坏 / host 中途换包）。
   Uint8List? Function(String kind, String id)? tamper;
 
+  /// 非 null 时在下发每个包之前跑（模拟下载期间本机别处的写入，如配对写口学到 hostId）。
+  Future<void> Function()? beforePackage;
+
   @override
   Future<InterconnectSourceShareCatalog?> getRemoteSourceShareCatalog() async {
     catalogCalls++;
@@ -129,6 +132,7 @@ final class _DirectRemote implements SourceShareRemote {
 
   @override
   Future<Uint8List> getRemoteSourceSharePackage(String kind, String id) async {
+    await beforePackage?.call();
     final Uint8List? tampered = tamper?.call(kind, id);
     if (tampered != null) return tampered;
     final Uint8List? zip = await host.sourceSharePackage(kind, id);
@@ -311,6 +315,14 @@ void main() {
       await SyncRepository(
         phoneDb,
       ).setInterconnectSourceSharePluginsEnabled(true);
+      // 来源共享按 host 记账，只对配对列表里的 host 读写账本（批 3 B5）。
+      await SyncRepository(phoneDb).setFushiClientUrls(const <FushiClientUrl>[
+        FushiClientUrl(
+          url: 'https://host-1.test:8766',
+          hostId: _hostId,
+          token: 'tk',
+        ),
+      ]);
     });
 
     tearDown(() async {
@@ -322,6 +334,83 @@ void main() {
       phoneDb,
       pluginStores: <SharedPluginStore>[phonePlugins],
     ).run(remote, _hostId);
+
+    // 批 3 B5 复审：账本读入之后、写回之前，配对写口（后台地址学习第一次学到 hostId）在
+    // 自己的事务里把旧键 K_old 名下的账并进 K_new。写回不能整份覆盖抹掉并进来的条目，
+    // 也不能把 K_old 写回来成为孤儿。
+    test('读写账本之间配对写口补上 hostId：K_new 名下的 declined 还在，K_old 不回来', () async {
+      const String oldUrl = 'https://pc.test:8766';
+      final SyncRepository repo = SyncRepository(phoneDb);
+      await repo.setFushiClientUrls(const <FushiClientUrl>[
+        FushiClientUrl(url: oldUrl, token: 'tk'),
+      ]);
+      final String kOld = (await repo.getHostIdentityBook()).hosts.single.key;
+      expect(kOld, oldUrl);
+      Future<SourceShareResult> syncAs(String key) =>
+          InterconnectSourceShareSync(
+            phoneDb,
+            pluginStores: <SharedPluginStore>[phonePlugins],
+          ).run(remote, key);
+
+      // 收下 a，本机删掉 → 账本里 a 记成 declined（在 K_old 名下）。
+      await _setOpds(hostDb, <OpdsServerConfig>[_opds('a')]);
+      expect((await syncAs(kOld)).added, 1);
+      await _setOpds(phoneDb, <OpdsServerConfig>[]);
+      await syncAs(kOld);
+      expect(
+        (await SourceShareLedger.load(
+          phoneDb,
+        )).hosts[kOld]!['opds/a']!.declined,
+        isTrue,
+      );
+
+      // 这一轮要下载插件 p；下载期间配对写口学到 hostId H。
+      hostPlugins.plugins['p'] = const SharedPluginPackage(
+        id: 'p',
+        label: 'P',
+        digest: 'v1',
+        signer: 'alice',
+      );
+      bool learned = false;
+      remote.beforePackage = () async {
+        if (learned) return;
+        learned = true;
+        await repo.updateFushiClientUrls(
+          (List<FushiClientUrl> current) => const <FushiClientUrl>[
+            FushiClientUrl(url: oldUrl, hostId: 'H', token: 'tk'),
+          ],
+        );
+      };
+      final SourceShareResult r = await syncAs(kOld);
+      expect(learned, isTrue);
+      expect(r.added, 1);
+
+      final SourceShareLedger ledger = await SourceShareLedger.load(phoneDb);
+      expect(ledger.hosts.keys, <String>['H'], reason: 'K_old 不回来');
+      expect(ledger.hosts['H']!['opds/a']!.declined, isTrue);
+      expect(
+        ledger.hosts['H']!['musicPlugin/p'],
+        const SourceShareLedgerEntry('v1'),
+      );
+
+      // 下一轮会话身份已是 H：本机删过的 a 不会被装回来。
+      expect((await syncAs('H')).changed, 0);
+      expect(await _opdsOf(phoneDb), isEmpty);
+    });
+
+    test('这一轮期间 host 被忘记：账本不写（不在不存在的键名下造孤儿）', () async {
+      final SyncRepository repo = SyncRepository(phoneDb);
+      hostPlugins.plugins['p'] = const SharedPluginPackage(
+        id: 'p',
+        label: 'P',
+        digest: 'v1',
+        signer: 'alice',
+      );
+      remote.beforePackage = () =>
+          repo.setFushiClientUrls(const <FushiClientUrl>[]);
+      await sync();
+      expect((await SourceShareLedger.load(phoneDb)).hosts, isEmpty);
+    });
 
     test('服务器来源：新增、跟随更新、本机改过不覆盖、本机删了不再加回、host 删了跟着删', () async {
       await _setOpds(phoneDb, <OpdsServerConfig>[_opds('phone-own')]);

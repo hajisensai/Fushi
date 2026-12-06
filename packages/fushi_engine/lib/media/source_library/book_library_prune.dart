@@ -4,14 +4,14 @@
 /// EPUB / 漫画导入会把正文拷进 `<documents>/fushi_books/<bookKey>/`，`epubPath` 只存
 /// 文件名（漫画恒为 `manga.json`），所以光看 `epub_books` 判不出源文件是否被删。
 ///
-/// 这里补一张**来源扫描索引**：每个书 / 漫画来源（`media_sources` 一行）一份
-/// 「源相对路径 → 书的本机稳定身份 `uid`」映射，落 `preferences` 表的
-/// `media_source_scan_index_<sourceId>` 键（与 `media_source_secret_<id>` 同一命名族，
-/// 按来源 id 隐式引用）。不升 schema；键 `uid`（v81 起导入生成一次、改名不变）而不是
+/// 「源相对路径 → 书的本机稳定身份 `uid`」记在来源成员表 `source_entries`（引擎
+/// [SourceEntryStore] / 工作集 [SourceEntryIndex]，v183 E3；此前是偏好键
+/// `media_source_scan_index_<id>`）。键 `uid`（v81 起导入生成一次、改名不变）而不是
 /// 标题派生的 `bookKey`，用户在客户端改书名不会让映射失效。
 ///
-/// 边界（与视频对账同口径）：
-/// - 只动**该来源**的书：行的 `sourceId` 必须等于该来源、且被索引认领过；手动导入 /
+/// 对账只查成员行的 `state = missing`（扫描收尾时 [SourceEntryIndex.save] 按本轮计划
+/// 标出），不自己列目录。边界（与视频对账同口径）：
+/// - 只动**该来源**的书：行的 `sourceId` 必须等于该来源、且被成员表认领过；手动导入 /
 ///   客户端上传 / 别的库根里的书一概不碰。
 /// - **不删任何用户源文件**；只回收库里的行（`deleteEpubBook` 全量级联）与导入时拷进
 ///   `fushi_books/` 的正文副本。
@@ -20,28 +20,19 @@
 /// - 护栏与视频根共用（`library_prune_guard.dart`）。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
-/// 来源扫描索引的偏好键前缀（后缀 = `MediaSources.id`）。
-const String kBookSourceScanIndexPrefKeyPrefix = 'media_source_scan_index_';
-
-/// 来源 [sourceId] 的扫描索引偏好键。
-String bookSourceScanIndexPrefKey(int sourceId) =>
-    '$kBookSourceScanIndexPrefKeyPrefix$sourceId';
-
-/// 来源 [sourceId] 的扫描索引**逐条日志**键前缀（见 [BookSourceIndex.journal]）。以
-/// `~` 收尾：`..._1~` 不会前缀匹配到来源 12 的 `..._12` / `..._12~`。
-String bookSourceScanJournalPrefKeyPrefix(int sourceId) =>
-    '${bookSourceScanIndexPrefKey(sourceId)}~';
+export 'package:fushi_engine/media/source_library/source_entry_store.dart'
+    show SourceEntryIndex;
 
 /// [entryPath] 相对库根 [rootPath] 的索引键：正斜杠分隔、已归一。库根本身（漫画根目录
 /// 直接放页图时整根是一卷）为 `.`。
@@ -52,223 +43,6 @@ String bookSourceRelPath(String rootPath, String entryPath) => p
 /// 索引键 [rel] 在库根 [rootPath] 下的绝对路径。
 String bookSourceAbsPath(String rootPath, String rel) =>
     p.normalize(p.join(rootPath, rel));
-
-/// 一个书 / 漫画来源的扫描索引：源相对路径 → 书 `uid`。
-///
-/// 多个源可以指向同一本书（源文件挪了位置、旧路径的条目还没被对账清掉时，新路径
-/// 认领到同一行）：只要还有一个源在，这本书就不算失效。同一来源下**仍然在场**的
-/// 两个不同文件不会共用一本书——第二个是另一卷，换名另导（见 [isDuplicateSourceBook]）。
-///
-/// 另记一张**负向结果表**（[isRejected] / [reject]）：扩展名对得上、开包后判定
-/// 「不是这一类媒体」的源（漫画来源里的词典 `.zip`、文字 `.epub`）→ 当时的内容指纹。
-/// 指纹没变就不再开包 / 下载重判，变了（文件被换掉）才重判。同一个偏好键、同一份
-/// JSON，不升 schema。
-///
-/// 第三张**内容签名表**（[signatureOf] / [putSignature]）：已认领的源 → 入库时那组
-/// 文件的廉价签名（调用方定义，如有声书目录的音频清单 + 字幕「字节数 + 修改时刻」）。
-/// 重扫时签名没变就什么都不做，变了才去比库里的行、就地更新（有声书目录补章节 /
-/// 换字幕）。旧版索引没有这张表，读出来为空；只给有这种需求的来源用。
-///
-/// **两级落盘**：整份快照（[save]）在一个偏好键里；扫描途中逐条丢不起的改动走
-/// [journal]——每条源一行（`<快照键>~<相对路径>`），写一条是 O(1)。[load] 先读快照
-/// 再按日志覆盖，[save] 在同一个事务里写快照并清空日志。此前逐卷落盘就是整份重写，
-/// 首扫 N 卷要写 N 次逐渐变大的 JSON（实测 2000 卷 ≈ 111 MiB / 22 s，5000 卷 ≈
-/// 700 MiB / 75 s），随卷数平方增长。
-class BookSourceIndex {
-  BookSourceIndex._(
-    this.sourceId,
-    this._uidByRel,
-    this._rejectedByRel,
-    this._signatureByRel,
-  );
-
-  /// 空索引（测试 / 来源还没扫过）。
-  factory BookSourceIndex.empty(int sourceId) => BookSourceIndex._(
-    sourceId,
-    <String, String>{},
-    <String, String>{},
-    <String, String>{},
-  );
-
-  final int sourceId;
-  final Map<String, String> _uidByRel;
-
-  /// 源相对路径 → 判定「不是本类媒体」时的内容指纹（见 [sourceContentFingerprint]）。
-  final Map<String, String> _rejectedByRel;
-
-  /// 源相对路径 → 上次入库 / 就地更新时的内容签名（见类注释）。
-  final Map<String, String> _signatureByRel;
-
-  /// 读来源 [sourceId] 的索引；没有或损坏时返回空索引（损坏 = 当作没认领过，
-  /// 只会少删、不会误删）。
-  static Future<BookSourceIndex> load(FushiDatabase db, int sourceId) async {
-    final String? raw = await db.getPref(bookSourceScanIndexPrefKey(sourceId));
-    final Map<String, String> entries = <String, String>{};
-    final Map<String, String> rejected = <String, String>{};
-    final Map<String, String> signatures = <String, String>{};
-    void readMap(Object? map, Map<String, String> into) {
-      if (map is! Map<String, dynamic>) return;
-      map.forEach((String rel, Object? value) {
-        if (value is String && value.isNotEmpty) into[rel] = value;
-      });
-    }
-
-    if (raw != null) {
-      try {
-        final Object? decoded = jsonDecode(PrefCodec.decode<String>(raw, ''));
-        if (decoded is Map<String, dynamic>) {
-          readMap(decoded['entries'], entries);
-          // 旧版（只有 entries）读出来就是空负向表：最多多判一次，不会误跳。
-          readMap(decoded['rejected'], rejected);
-          readMap(decoded['signatures'], signatures);
-        }
-      } on FormatException {
-        // 损坏的索引按空处理。
-      }
-    }
-    // 上次整份保存之后逐条记下的改动（扫描中途被杀时留下的）：比快照新，覆盖它。
-    final String journalPrefix = bookSourceScanJournalPrefKeyPrefix(sourceId);
-    final Map<String, String> journal = await db.getPrefsByPrefix(
-      journalPrefix,
-    );
-    for (final MapEntry<String, String> row in journal.entries) {
-      final String rel = row.key.substring(journalPrefix.length);
-      try {
-        final Object? decoded = jsonDecode(
-          PrefCodec.decode<String>(row.value, ''),
-        );
-        if (decoded is! Map<String, dynamic>) continue;
-        void apply(String field, Map<String, String> into) {
-          final Object? value = decoded[field];
-          if (value is String && value.isNotEmpty) into[rel] = value;
-        }
-
-        apply('u', entries);
-        apply('r', rejected);
-        apply('s', signatures);
-      } on FormatException {
-        // 损坏的日志行按没有处理（只会少认领 / 多判一次）。
-      }
-    }
-    return BookSourceIndex._(sourceId, entries, rejected, signatures);
-  }
-
-  /// 整份落库（认领与负向表都空时直接删键），并清空逐条日志（同一个事务）。
-  Future<void> save(FushiDatabase db) => db.transaction(() async {
-    final String key = bookSourceScanIndexPrefKey(sourceId);
-    if (_uidByRel.isEmpty && _rejectedByRel.isEmpty) {
-      await db.deletePref(key);
-    } else {
-      await db.setPref(
-        key,
-        PrefCodec.encode(
-          jsonEncode(<String, Object?>{
-            'v': 1,
-            'entries': _uidByRel,
-            if (_rejectedByRel.isNotEmpty) 'rejected': _rejectedByRel,
-            if (_signatureByRel.isNotEmpty) 'signatures': _signatureByRel,
-          }),
-        ),
-      );
-    }
-    await _clearJournal(db, sourceId);
-  });
-
-  /// 把 [rel] 当前的认领 / 负向结果 / 签名**逐条**落盘（一行，O(1)），不重写整份
-  /// 快照。给扫描途中「丢了就找不回来」的改动用（新导入的卷、「不是本类媒体」的
-  /// 结论）；整轮收尾仍 [save] 一次，把日志并进快照。
-  ///
-  /// 只记「有」不记「删」：[remove] / [retainUids] 这类收缩只在整份 [save] 里生效。
-  Future<void> journal(FushiDatabase db, String rel) async {
-    await db.setPref(
-      '${bookSourceScanJournalPrefKeyPrefix(sourceId)}$rel',
-      PrefCodec.encode(
-        jsonEncode(<String, Object?>{
-          if (_uidByRel[rel] case final String uid) 'u': uid,
-          if (_rejectedByRel[rel] case final String fp) 'r': fp,
-          if (_signatureByRel[rel] case final String sig) 's': sig,
-        }),
-      ),
-    );
-  }
-
-  static Future<void> _clearJournal(FushiDatabase db, int sourceId) async {
-    final Map<String, String> rows = await db.getPrefsByPrefix(
-      bookSourceScanJournalPrefKeyPrefix(sourceId),
-    );
-    for (final String key in rows.keys) {
-      await db.deletePref(key);
-    }
-  }
-
-  /// 删掉来源 [sourceId] 的索引与逐条日志（库根移除时用）。
-  static Future<void> clear(FushiDatabase db, int sourceId) =>
-      db.transaction(() async {
-        await db.deletePref(bookSourceScanIndexPrefKey(sourceId));
-        await _clearJournal(db, sourceId);
-      });
-
-  Map<String, String> get entries =>
-      Map<String, String>.unmodifiable(_uidByRel);
-
-  /// 被认领过的书 uid 集合。
-  Set<String> get uids => _uidByRel.values.toSet();
-
-  bool get isEmpty => _uidByRel.isEmpty;
-
-  String? uidOf(String rel) => _uidByRel[rel];
-
-  void put(String rel, String uid) => _uidByRel[rel] = uid;
-
-  void remove(String rel) {
-    _uidByRel.remove(rel);
-    _signatureByRel.remove(rel);
-  }
-
-  /// [rel] 上次记下的内容签名；没记过（旧索引 / 不用签名的来源）为 null。
-  String? signatureOf(String rel) => _signatureByRel[rel];
-
-  /// 记下 [rel] 当前的内容签名。
-  void putSignature(String rel, String signature) =>
-      _signatureByRel[rel] = signature;
-
-  /// 源 [uid] 被哪些相对路径认领。
-  List<String> relsOf(String uid) => <String>[
-    for (final MapEntry<String, String> e in _uidByRel.entries)
-      if (e.value == uid) e.key,
-  ];
-
-  /// 丢掉指向已不在库的书的条目（用户在客户端删了书等），返回丢掉的条数。
-  int retainUids(Set<String> liveUids) {
-    final int before = _uidByRel.length;
-    _uidByRel.removeWhere((String _, String uid) => !liveUids.contains(uid));
-    // 签名只对还认领着的源有意义：书没了，签名随条目一起作废（重新导入后重记）。
-    _signatureByRel.removeWhere(
-      (String rel, String _) => !_uidByRel.containsKey(rel),
-    );
-    return before - _uidByRel.length;
-  }
-
-  /// [rel] 上次被判「不是本类媒体」、且内容指纹仍是 [fingerprint]。指纹为 null
-  /// （传输给不出大小 / 时间 / ETag）时一律不算命中——宁可重判，不凭空跳过。
-  bool isRejected(String rel, String? fingerprint) =>
-      fingerprint != null && _rejectedByRel[rel] == fingerprint;
-
-  /// 记下 [rel] 在内容指纹 [fingerprint] 下不是本类媒体；指纹为 null 不记。
-  void reject(String rel, String? fingerprint) {
-    if (fingerprint == null) return;
-    _rejectedByRel[rel] = fingerprint;
-  }
-
-  /// 负向表快照（测试 / 诊断用）。
-  Map<String, String> get rejected =>
-      Map<String, String>.unmodifiable(_rejectedByRel);
-
-  /// 只留下本轮仍在场的源的负向结果（文件删了 / 改名了，旧判定随之作废）。
-  void retainRejected(Set<String> presentRels) => _rejectedByRel.removeWhere(
-    (String rel, String _) => !presentRels.contains(rel),
-  );
-}
 
 /// 一个源文件的内容指纹：ETag 优先，否则「字节数 + 修改时刻」能拿到几样拼几样；
 /// 一样都没有返回 null（调用方因此不缓存负向结果）。
@@ -348,7 +122,7 @@ class SourceDuplicateVerdict {
 /// 写 `sourceId`，无来源的行是**手动导入**的书，不该被某个来源抢走，传 false。
 Future<SourceDuplicateVerdict> isDuplicateSourceBook({
   required FushiDatabase db,
-  required BookSourceIndex index,
+  required SourceEntryIndex index,
   required int sourceId,
   required String rel,
   required String proposedTitle,
@@ -433,7 +207,9 @@ Future<List<BookSourceRow>> loadBookSourceRows(FushiDatabase db) async {
         title: r.read(t.title)!,
         format: r.read(t.format) ?? BookFormat.epub.dbValue,
         epubPath: r.read(t.epubPath) ?? '',
-        extractDir: r.read(t.extractDir) ?? '',
+        extractDir: rootRegistry.localPathOrEmpty(
+          r.readWithConverter<StoredPath?, String>(t.extractDir),
+        ),
         sourceId: r.read(t.sourceId),
       ),
   ];
@@ -516,7 +292,7 @@ typedef FlattenedMangaSeries = ({
 Future<({List<String> retiredUids, List<String> errors})>
 retireFlattenedMangaSeries({
   required FushiDatabase db,
-  required BookSourceIndex index,
+  required SourceEntryIndex index,
   required int sourceId,
   required Iterable<FlattenedMangaSeries> series,
 }) async {
@@ -569,16 +345,15 @@ retireFlattenedMangaSeries({
   return (retiredUids: retired, errors: errors);
 }
 
-/// 回收一本**已删行**的书导入时拷进 `fushi_books/` 的正文副本；不碰源文件。
+/// 一本**已删行**的书的尾活：只删按解压路径命名的派生插图表缓存；不碰源文件。
 ///
-/// 书目录只在确实位于书库根（[EpubStorage.baseDirectory]）之内时才删——PDF 等把
-/// `extractDir` 写成占位 / 外部路径的行绝不会因此删到库外的东西。
+/// 导入时拷进 `fushi_books/` 的正文副本不在这里删：`epub_books.extract_dir` 带受管
+/// 文件账本声明（第 3 批 D3），删行的触发器已释放引用，由唯一回收器
+/// `ManagedFileKeeper` 删；PDF 等把 `extractDir` 写成占位 / 外部路径的行不在任何受管
+/// 区之内，账本从不登记，自然不会删到库外的东西。
 Future<void> reclaimBookAssets(BookSourceRow row) async {
   if (row.extractDir.isEmpty) return;
-  final String base = await EpubStorage.baseDirectory();
-  if (p.isWithin(base, row.extractDir)) {
-    await EpubStorage.deleteBookDir(row.extractDir);
-  }
+  await deleteEpubImageIndexCache(row.extractDir);
 }
 
 bool _entryExists(String path) =>
@@ -587,12 +362,11 @@ bool _entryExists(String path) =>
 
 /// 对一个书 / 漫画来源做一次对账：挑出「认领它的源全都不在了」的书并回收。
 ///
-/// [index] 不给就从库里读；对账后（非 dryRun、未被拦下）写回：删掉已回收的书的条目、
-/// 以及「源已不在但书还被别的源认领着」的死条目。[foundRelPaths] 是磁盘上现存的源
-/// （索引键形态），**必须**由调用方按与扫描同一份列目录 + 归类判据给出（引擎
-/// `scanPlanBookFoundRelPaths` / `scanPlanMangaFoundRelPaths`）：对账自己不列目录，
-/// 「什么算一个源」只有扫描器一份判据（BUG-5658）。[baselineBookUids] 与视频对账同义：只在本轮
-/// 扫描导入前就被认领的书上判失效与算护栏比例。
+/// [index] 必须已由本轮扫描收尾（[SourceEntryIndex.save] 带 `seen`，扫描计划给出的现存源
+/// ——「什么算一个源」只有扫描器一份判据，BUG-5658）：某个源「不在了」= 成员行
+/// `state = missing` 且磁盘上确实不存在。对账后（非 dryRun、未被拦下）写回：删掉已回收的
+/// 书的条目、以及「源已不在但书还被别的源认领着」的死条目。[baselineBookUids] 与视频对账
+/// 同义：只在本轮扫描导入前就被认领的书上判失效与算护栏比例。
 ///
 /// 护栏（[force] 全部越过，只留「源确实不存在」）：库根不存在 / 一个源都枚举不到 →
 /// 拒绝；失效源所在子树疑似脱挂 → 该书不判失效；失效占比越过 [threshold] → 拒绝。
@@ -601,8 +375,7 @@ Future<LibraryPruneReport> pruneMissingBookRows({
   required int sourceId,
   required Directory root,
   required SourceLibraryKind kind,
-  BookSourceIndex? index,
-  required Set<String> foundRelPaths,
+  required SourceEntryIndex index,
   Set<String>? baselineBookUids,
   LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
   bool force = false,
@@ -610,7 +383,7 @@ Future<LibraryPruneReport> pruneMissingBookRows({
   bool Function(String path)? exists,
 }) async {
   final bool Function(String path) sourceExists = exists ?? _entryExists;
-  final BookSourceIndex idx = index ?? await BookSourceIndex.load(db, sourceId);
+  final SourceEntryIndex idx = index;
   final List<BookSourceRow> rows = await loadBookSourceRows(db);
   final int droppedDead = idx.retainUids(<String>{
     for (final BookSourceRow r in rows)
@@ -634,13 +407,12 @@ Future<LibraryPruneReport> pruneMissingBookRows({
     return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
   }
   final bool rootExists = await root.exists();
-  final Set<String> found = foundRelPaths;
   final String? rootSkip = force
       ? null
       : libraryRootSkipReason(
           rootPath: root.path,
           rootExists: rootExists,
-          foundAny: found.isNotEmpty,
+          foundAny: idx.roundFoundAny ?? false,
           mediaNoun: kind == SourceLibraryKind.manga
               ? 'manga volumes'
               : 'book files',
@@ -657,7 +429,7 @@ Future<LibraryPruneReport> pruneMissingBookRows({
   }
 
   bool relGone(String rel) =>
-      !found.contains(rel) && !sourceExists(bookSourceAbsPath(root.path, rel));
+      idx.isMissing(rel) && !sourceExists(bookSourceAbsPath(root.path, rel));
   final List<BookSourceRow> stale = <BookSourceRow>[];
   final List<String> deadRels = <String>[];
   int unreachable = 0;

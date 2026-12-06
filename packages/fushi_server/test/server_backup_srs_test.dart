@@ -129,7 +129,10 @@ void main() {
     final Set<String> entries = names(zip);
     expect(entries, contains('data/support/srs4.db'));
     expect(entries.where((String n) => n.contains('srs4.db-')), isEmpty);
-    expect(readServerBackupManifest(zip).formatVersion, 2);
+    expect(
+      readServerBackupManifest(zip).formatVersion,
+      kServerBackupFormatVersion,
+    );
     expect(await restoredHasDeck(zip, 'Backed up'), isTrue);
   });
 
@@ -183,7 +186,7 @@ void main() {
       dataDir: target.path,
       configFile: null,
     );
-    expect(r.manifest.formatVersion, 2);
+    expect(r.manifest.formatVersion, kServerBackupFormatVersion);
     final Directory restored = Directory(p.join(target.path, 'support'));
     expect(
       File(p.join(restored.path, 'srs.db')).readAsBytesSync(),

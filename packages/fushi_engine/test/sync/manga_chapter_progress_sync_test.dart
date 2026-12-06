@@ -9,7 +9,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 
@@ -21,12 +20,14 @@ RemoteMangaChapterState _s({
   int? pages,
   int? readAt,
   required int at,
+  int? viewedAt,
 }) => RemoteMangaChapterState(
   lastPage: page,
   lastFraction: fraction,
   pageCount: pages,
   readAt: readAt,
   updatedAtMs: at,
+  viewedAt: viewedAt,
 );
 
 void main() {
@@ -143,6 +144,14 @@ void main() {
         ).updatedAtMs,
         _now + kSyncFutureStampToleranceMs,
       );
+      // 阅读时刻同样截：毒戳不能把书永远钉在最近阅读最前面。
+      final RemoteMangaChapterState capped = cappedMangaChapterState(
+        _s(at: _now, viewedAt: _now + kSyncFutureStampToleranceMs + 86400000),
+        nowMs: _now,
+      );
+      expect(capped.updatedAtMs, _now);
+      expect(capped.viewedAt, _now + kSyncFutureStampToleranceMs);
+      expect(cappedMangaChapterState(_s(at: 5), nowMs: _now).viewedAt, isNull);
     });
   });
 
@@ -171,9 +180,18 @@ void main() {
     final Map<String, RemoteMangaChapterState> states =
         <String, RemoteMangaChapterState>{
           'https://src/ch/1': _s(page: 3, fraction: 250, pages: 20, at: 9),
-          '第2話': _s(page: 19, pages: 20, readAt: 8, at: 10),
+          '第2話': _s(page: 19, pages: 20, readAt: 8, at: 10, viewedAt: 10),
         };
     expect(decodeMangaChapterStates(encodeMangaChapterStates(states)), states);
+    // 旧版对端不带 viewedAt：照收，阅读时刻为 null（落地时不抹掉本机的）。
+    expect(
+      decodeMangaChapterStates(<String, Object?>{
+        'states': <String, Object?>{
+          'c': <String, Object?>{'lastPage': 1, 'updatedAt': 3},
+        },
+      })['c']!.viewedAt,
+      isNull,
+    );
     expect(
       () => decodeMangaChapterStates(<String, Object?>{
         'states': <String, Object?>{
@@ -203,7 +221,7 @@ void main() {
           bookKey: 'mihon-series',
           title: 'Series',
           epubPath: '',
-          extractDir: '/tmp/mihon-series',
+          extractDir: rootRegistry.toStored('/tmp/mihon-series'),
           chapterCount: 0,
           chaptersJson: '[]',
           importedAt: 1,
@@ -215,7 +233,7 @@ void main() {
           bookKey: 'novel',
           title: 'Novel',
           epubPath: '/tmp/novel.epub',
-          extractDir: '/tmp/novel',
+          extractDir: rootRegistry.toStored('/tmp/novel'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 1,
@@ -270,6 +288,40 @@ void main() {
       ))!;
       expect(row.readAt, isNull);
       expect(row.updatedAt, now - 100);
+    });
+
+    test('对端阅读时刻与本端取大落地，不参与 LWW', () async {
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final String uid = (await db.getEpubBook('mihon-series'))!.uid;
+      await svc.manga.mergeMangaChapterProgress(
+        'mihon-series',
+        <String, RemoteMangaChapterState>{
+          'c1': _s(page: 4, at: now - 3000, viewedAt: now - 3000),
+        },
+      );
+      // 对端在 Kavita 对账里刷新了这一章（更新，但没有更晚的阅读）：阅读时刻留本端的。
+      await svc.manga.mergeMangaChapterProgress(
+        'mihon-series',
+        <String, RemoteMangaChapterState>{
+          'c1': _s(page: 6, at: now - 1000, viewedAt: now - 5000),
+        },
+      );
+      MangaChapterStateRow row = (await db.getMangaChapterState(
+        bookUid: uid,
+        chapterKey: 'c1',
+      ))!;
+      expect(row.lastPage, 6);
+      expect(row.viewedAt, now - 3000);
+      // 对端看过这一章：阅读时刻跟上。
+      await svc.manga.mergeMangaChapterProgress(
+        'mihon-series',
+        <String, RemoteMangaChapterState>{
+          'c1': _s(page: 7, at: now - 500, viewedAt: now - 500),
+        },
+      );
+      row = (await db.getMangaChapterState(bookUid: uid, chapterKey: 'c1'))!;
+      expect(row.viewedAt, now - 500);
+      expect((await db.getBookLastReadAt())[uid], now - 500);
     });
   });
 }

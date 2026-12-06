@@ -282,14 +282,15 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
             await controller.stopPlayRange();
           }
         },
-        nudgeStepMs: appModel.advancedMiningAudioNudgeStepMs,
-        onNudgeStepChanged: appModel.setAdvancedMiningAudioNudgeStepMs,
+        nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
+        onNudgeStepChanged: (int ms) =>
+            unawaited(appModel.prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms)),
         sources: _advancedMiningAudioSources(controller),
       ),
       videoImage: AdvancedMiningVideoImageSection(
         modes: modes,
         defaultMode: advancedMiningDefaultVideoImageMode(
-          appModel.videoMiningImageMode,
+          appModel.prefsRepo.videoMiningImageMode,
           modes,
         ),
         frameAt: frameAt,

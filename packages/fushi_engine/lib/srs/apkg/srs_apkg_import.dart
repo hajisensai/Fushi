@@ -11,7 +11,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -111,7 +110,7 @@ Future<SrsImportReport> importAnkiPackageFile({
   final SrsAnkiPackage pkg;
   try {
     // 解 zip 目录、流式解压集合、zstd 是纯 CPU / IO 活：放后台 isolate，不卡 UI 帧（BUG-3549）。
-    pkg = await Isolate.run(
+    pkg = await runIsolateWithRoots(
       () => SrsAnkiPackage.openFile(
         path,
         zstd: zstd,

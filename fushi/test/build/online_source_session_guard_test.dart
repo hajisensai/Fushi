@@ -1,5 +1,9 @@
+// tests-for-changes: fushi/lib/src/**
+
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
@@ -44,7 +48,8 @@ void main() {
     'media/novel/online/lnreader_runtime.dart': '类型定义与 WebView 实现',
     'media/novel/online/lnreader_manager.dart': '持有完整运行时，对外只给窄类型',
     'media/novel/online/lnreader_source_session.dart': 'manager 的 part，唯一取目录处',
-    'models/app_model.dart': '装配：造共享运行时交给 manager（_sharedMihonRuntime）',
+    'models/online_sources_host.dart':
+        '装配：造共享运行时交给 manager（_sharedMihonRuntime；F7 第二轮从 AppModel 拆出）',
   };
 
   test('完整类型集合自动含（间接）实现类', () {
@@ -60,12 +65,14 @@ void main() {
     );
     final Set<String> probe = fullRuntimeTypeClosureOf(
       <String>[
-        'abstract class A implements Foo, Bar {}',
-        'class B extends A with M {}',
-        'final class C<T extends Foo> extends B {}',
-        'typedef D = C<int>;',
-        'class E<T extends Foo> implements Other {}',
-      ].join('\n'),
+        <String>[
+          'abstract class A implements Foo, Bar {}',
+          'class B extends A with M {}',
+          'final class C<T extends Foo> extends B {}',
+          '// class Z implements Foo {}',
+        ].join('\n'),
+        'typedef D = C<int>;\nclass E<T extends Foo> implements Other {}',
+      ],
       const <String>{'Foo'},
     );
     expect(probe, <String>{'Foo', 'A', 'B', 'C', 'D'});
@@ -160,32 +167,58 @@ void main() {
   });
 }
 
-/// 类声明头：`[修饰符] class|mixin Name[<...>] <超类型子句> {`，以及
-/// `typedef Name[<...>] = Target...;`。只取名字与子句里的标识符，够判「够不够到根接口」。
-final RegExp _classDecl = RegExp(
-  r'\b(?:class|mixin)\s+([A-Za-z_]\w*)\b([^{;]*)\{',
-);
-final RegExp _typedefDecl = RegExp(
-  r'\btypedef\s+([A-Za-z_]\w*)\b[^=;]*=\s*([A-Za-z_]\w*)',
-);
-final RegExp _identifier = RegExp(r'\b[A-Za-z_]\w*\b');
-
-/// 从 [roots] 出发，求 [source] 里经 `extends` / `implements` / `with` / typedef
-/// 别名（含间接）够到它们的全部类型名（含 [roots] 自身）。
-Set<String> fullRuntimeTypeClosureOf(String source, Set<String> roots) {
+/// [source] 里每个类型声明的直接超类型名：`extends` / `with` / `implements` / mixin 的
+/// `on`，以及 `class X = A with B;`、`typedef D = C<int>;` 的目标。按语法树取：注释不是
+/// AST 节点，泛型参数表（`<T extends X>`）也不会被当成超类型子句。
+Map<String, Set<String>> _directSupertypesIn(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
   final Map<String, Set<String>> supers = <String, Set<String>>{};
-  for (final RegExpMatch m in _classDecl.allMatches(source)) {
-    final String header = m.group(2)!;
-    // 名字后的泛型参数表（`<T extends X>`）不是超类型，跳过首个尖括号段。
-    final String clause = header.trimLeft().startsWith('<')
-        ? header.substring(_angleEnd(header))
-        : header;
-    supers
-        .putIfAbsent(m.group(1)!, () => <String>{})
-        .addAll(_identifier.allMatches(clause).map((RegExpMatch i) => i[0]!));
+  void add(String name, Iterable<NamedType> types) => supers
+      .putIfAbsent(name, () => <String>{})
+      .addAll(types.map((NamedType t) => t.name.lexeme));
+  for (final CompilationUnitMember d in unit.declarations) {
+    switch (d) {
+      case ClassDeclaration():
+        add(d.namePart.typeName.lexeme, <NamedType>[
+          ?d.extendsClause?.superclass,
+          ...?d.withClause?.mixinTypes,
+          ...?d.implementsClause?.interfaces,
+        ]);
+      case MixinDeclaration():
+        add(d.name.lexeme, <NamedType>[
+          ...?d.onClause?.superclassConstraints,
+          ...?d.implementsClause?.interfaces,
+        ]);
+      case ClassTypeAlias():
+        add(d.name.lexeme, <NamedType>[
+          d.superclass,
+          ...d.withClause.mixinTypes,
+          ...?d.implementsClause?.interfaces,
+        ]);
+      case GenericTypeAlias(type: final NamedType target):
+        add(d.name.lexeme, <NamedType>[target]);
+      default:
+        break;
+    }
   }
-  for (final RegExpMatch m in _typedefDecl.allMatches(source)) {
-    supers.putIfAbsent(m.group(1)!, () => <String>{}).add(m.group(2)!);
+  return supers;
+}
+
+/// 从 [roots] 出发，求 [sources]（每项一个文件）里经 `extends` / `implements` / `with`
+/// / typedef 别名（含间接）够到它们的全部类型名（含 [roots] 自身）。
+Set<String> fullRuntimeTypeClosureOf(
+  Iterable<String> sources,
+  Set<String> roots,
+) {
+  final Map<String, Set<String>> supers = <String, Set<String>>{};
+  for (final String source in sources) {
+    _directSupertypesIn(source).forEach(
+      (String name, Set<String> ups) =>
+          supers.putIfAbsent(name, () => <String>{}).addAll(ups),
+    );
   }
   final Set<String> closure = <String>{...roots};
   bool grew = true;
@@ -201,22 +234,9 @@ Set<String> fullRuntimeTypeClosureOf(String source, Set<String> roots) {
   return closure;
 }
 
-int _angleEnd(String header) {
-  int depth = 0;
-  for (int i = 0; i < header.length; i++) {
-    if (header[i] == '<') depth++;
-    if (header[i] == '>' && --depth == 0) return i + 1;
-  }
-  return header.length;
-}
-
-/// [fullRuntimeTypeClosureOf] 作用于 [dir] 下全部 `.dart`（去注释后拼起来）。
-Set<String> fullRuntimeTypeClosure(Directory dir, Set<String> roots) {
-  final StringBuffer all = StringBuffer();
-  for (final File file in dir.listSync(recursive: true).whereType<File>()) {
-    if (file.path.endsWith('.dart')) {
-      all.writeln(maskComments(file.readAsStringSync()));
-    }
-  }
-  return fullRuntimeTypeClosureOf(all.toString(), roots);
-}
+/// [fullRuntimeTypeClosureOf] 作用于 [dir] 下全部 `.dart`（每个文件各自解析）。
+Set<String> fullRuntimeTypeClosure(Directory dir, Set<String> roots) =>
+    fullRuntimeTypeClosureOf(<String>[
+      for (final File file in dir.listSync(recursive: true).whereType<File>())
+        if (file.path.endsWith('.dart')) file.readAsStringSync(),
+    ], roots);

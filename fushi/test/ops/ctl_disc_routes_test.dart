@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/video/disc/disc_session_entry.dart';
 import 'package:fushi/src/media/video/disc/disc_session_remote.dart';
 import 'package:fushi/src/media/video/video_disc_menu.dart';
@@ -18,8 +17,11 @@ import 'package:fushi/src/ops/ctl_disc_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_disc.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/video_progress_seed.dart';
+import '../helpers/memory_prefs.dart';
 
 Matcher _status(int status) => throwsA(
   isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', status),
@@ -59,7 +61,22 @@ class _FakeDiscSession implements VideoDiscRemoteControl {
 }
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool moduleEnabled(ModuleId module) => true;
@@ -103,15 +120,16 @@ void main() {
     return root;
   }
 
-  Future<void> addVideo(String uid, String path, {int? lastPlayedAt}) =>
-      db.upsertVideoBook(
-        VideoBooksCompanion(
-          bookUid: Value<String>(uid),
-          title: Value<String>(uid),
-          videoPath: Value<String>(path),
-          lastPlayedAt: Value<int?>(lastPlayedAt),
-        ),
-      );
+  Future<void> addVideo(String uid, String path, {int? lastPlayedAt}) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(uid),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
+      ),
+    );
+    await seedVideoProgress(db, uid, playedAt: lastPlayedAt);
+  }
 
   setUp(() async {
     enabled = true;

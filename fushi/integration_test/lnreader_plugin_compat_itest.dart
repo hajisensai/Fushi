@@ -71,7 +71,7 @@ void main() {
       (LnReaderRepoPlugin p) => p.id == id,
     );
     await settle(tester, manager.install(plugin));
-    return manager.installedById(id)!;
+    return (await manager.requireReady()).installedById(id)!;
   }
 
   /// 热门 → 首部详情 → 首个正文章节，全部经真 WebView 运行时。
@@ -114,7 +114,7 @@ void main() {
     expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
     await tester.pump(const Duration(seconds: 2));
     final AppModel appModel = await readyAppModel(tester);
-    final LnReaderManager manager = appModel.lnReaderManager;
+    final LnReaderManager manager = appModel.onlineSourcesHost.lnReaderManager;
     await settle(tester, manager.initialise());
     await settle(tester, manager.refreshStores());
 

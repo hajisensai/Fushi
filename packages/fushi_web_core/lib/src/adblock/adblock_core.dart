@@ -108,11 +108,8 @@ class AdblockCore implements ffi.Finalizable {
     );
     try {
       buf.asTypedListOutOfLine(dir.length).setAll(0, dir);
-      final ffi.Pointer<FwcAdblockCore> handle = lib.bindings.fwc_adblock_open(
-        buf,
-        dir.length,
-        wantContentBlocking ? 1 : 0,
-      );
+      final ffi.Pointer<FwcAdblockCore> handle = lib.bindings.fwc_adblock_open
+          .fn(buf, dir.length, wantContentBlocking ? 1 : 0);
       if (handle == ffi.nullptr) {
         throw StateError(lib.lastError() ?? 'fwc adblock open failed');
       }
@@ -125,7 +122,7 @@ class AdblockCore implements ffi.Finalizable {
   /// 内置列表目录（不需要句柄；设置页用来排行）。
   static List<AdblockCatalogEntry> catalog({FushiWebCoreLibrary? library}) {
     final FushiWebCoreLibrary lib = library ?? FushiWebCoreLibrary.instance;
-    final Object? json = lib.takeJson(lib.bindings.fwc_adblock_catalog);
+    final Object? json = lib.takeJson(lib.bindings.fwc_adblock_catalog.fn);
     return json is List
         ? json
               .whereType<Map<String, Object?>>()
@@ -140,7 +137,7 @@ class AdblockCore implements ffi.Finalizable {
   static ffi.NativeFinalizer _finalizerFor(FushiWebCoreLibrary lib) =>
       _finalizers.putIfAbsent(
         lib,
-        () => ffi.NativeFinalizer(lib.bindings.fwc_adblock_close_ptr.cast()),
+        () => ffi.NativeFinalizer(lib.bindings.fwc_adblock_close_ptr.fn.cast()),
       );
 
   final FushiWebCoreLibrary _library;
@@ -169,7 +166,7 @@ class AdblockCore implements ffi.Finalizable {
     final ffi.Pointer<FwcAdblockCore> h = _live();
     return _snapshotFrom(
       (ffi.Pointer<ffi.Size> out) =>
-          _library.bindings.fwc_adblock_snapshot(h, out),
+          _library.bindings.fwc_adblock_snapshot.fn(h, out),
     );
   }
 
@@ -178,7 +175,7 @@ class AdblockCore implements ffi.Finalizable {
     final ffi.Pointer<FwcAdblockCore> h = _live();
     return _snapshotFrom(
       (ffi.Pointer<ffi.Size> out) =>
-          _library.bindings.fwc_adblock_set_enabled(h, enabled ? 1 : 0, out),
+          _library.bindings.fwc_adblock_set_enabled.fn(h, enabled ? 1 : 0, out),
     );
   }
 
@@ -188,8 +185,10 @@ class AdblockCore implements ffi.Finalizable {
     return using((Arena arena) {
       final (ffi.Pointer<ffi.Uint8> p, int n) = _utf8In(arena, id);
       return _snapshotFrom(
-        (ffi.Pointer<ffi.Size> out) => _library.bindings
-            .fwc_adblock_set_list_enabled(h, p, n, enabled ? 1 : 0, out),
+        (ffi.Pointer<ffi.Size> out) => _library
+            .bindings
+            .fwc_adblock_set_list_enabled
+            .fn(h, p, n, enabled ? 1 : 0, out),
       );
     });
   }
@@ -201,7 +200,7 @@ class AdblockCore implements ffi.Finalizable {
       final (ffi.Pointer<ffi.Uint8> p, int n) = _utf8In(arena, raw);
       return _snapshotFrom(
         (ffi.Pointer<ffi.Size> out) =>
-            _library.bindings.fwc_adblock_set_allowlist(h, p, n, out),
+            _library.bindings.fwc_adblock_set_allowlist.fn(h, p, n, out),
       );
     });
   }
@@ -211,7 +210,7 @@ class AdblockCore implements ffi.Finalizable {
     final ffi.Pointer<FwcAdblockCore> h = _live();
     final Object? json = _library.takeJson(
       (ffi.Pointer<ffi.Size> out) =>
-          _library.bindings.fwc_adblock_begin_sync(h, force ? 1 : 0, out),
+          _library.bindings.fwc_adblock_begin_sync.fn(h, force ? 1 : 0, out),
     );
     if (json is! Map<String, Object?> || json['run'] != true) {
       return const AdblockSyncPlan(run: false, fetch: <AdblockFetchItem>[]);
@@ -253,7 +252,7 @@ class AdblockCore implements ffi.Finalizable {
         lastModified ?? '',
       );
       final (ffi.Pointer<ffi.Uint8> erP, int erN) = _utf8In(arena, error ?? '');
-      final int rc = _library.bindings.fwc_adblock_ingest(
+      final int rc = _library.bindings.fwc_adblock_ingest.fn(
         h,
         idP,
         idN,
@@ -279,7 +278,7 @@ class AdblockCore implements ffi.Finalizable {
     final ffi.Pointer<FwcAdblockCore> h = _live();
     return _snapshotFrom(
       (ffi.Pointer<ffi.Size> out) =>
-          _library.bindings.fwc_adblock_finish_sync(h, out),
+          _library.bindings.fwc_adblock_finish_sync.fn(h, out),
     );
   }
 
@@ -298,13 +297,13 @@ class AdblockCore implements ffi.Finalizable {
     FushiWebCoreBindings b,
     ffi.Pointer<FwcAdblockCore> h,
     ffi.Pointer<ffi.Size> out,
-  ) => b.fwc_adblock_finish_sync(h, out);
+  ) => b.fwc_adblock_finish_sync.fn(h, out);
 
   static ffi.Pointer<ffi.Uint8> _loadCachedCommand(
     FushiWebCoreBindings b,
     ffi.Pointer<FwcAdblockCore> h,
     ffi.Pointer<ffi.Size> out,
-  ) => b.fwc_adblock_load_cached(h, out);
+  ) => b.fwc_adblock_load_cached.fn(h, out);
 
   /// 在后台 isolate 跑一条慢命令：只把句柄地址与库路径带过去（零拷贝），快照 JSON 字节带回来。
   Future<AdblockSnapshot> _slowCommandInBackground(
@@ -357,7 +356,7 @@ class AdblockCore implements ffi.Finalizable {
     final int c = _scratchWrite(a + b, p);
     final ffi.Pointer<ffi.Uint8> base = _scratch;
     return AdblockDecision.fromCode(
-      _library.bindings.fwc_adblock_check(
+      _library.bindings.fwc_adblock_check.fn(
         h,
         base,
         a,
@@ -419,7 +418,7 @@ class AdblockCore implements ffi.Finalizable {
       final (ffi.Pointer<ffi.Uint8> pp, int pn) = _utf8In(arena, pageUrl ?? '');
       final Uint8List? bytes = _library.takeBytes(
         (ffi.Pointer<ffi.Size> out) =>
-            _library.bindings.fwc_adblock_cosmetic(h, hp, hn, pp, pn, out),
+            _library.bindings.fwc_adblock_cosmetic.fn(h, hp, hn, pp, pn, out),
       );
       return bytes == null ? null : utf8.decode(bytes);
     });
@@ -440,7 +439,7 @@ class AdblockCore implements ffi.Finalizable {
       final (ffi.Pointer<ffi.Uint8> cp, int cn) = _utf8In(arena, classes);
       final (ffi.Pointer<ffi.Uint8> ip, int iN) = _utf8In(arena, ids);
       final Uint8List? bytes = _library.takeBytes(
-        (ffi.Pointer<ffi.Size> out) => _library.bindings.fwc_adblock_generic(
+        (ffi.Pointer<ffi.Size> out) => _library.bindings.fwc_adblock_generic.fn(
           h,
           hp,
           hn,
@@ -462,7 +461,7 @@ class AdblockCore implements ffi.Finalizable {
     final ffi.Pointer<FwcAdblockCore> h = _live();
     return _library.takeBytes(
       (ffi.Pointer<ffi.Size> out) =>
-          _library.bindings.fwc_adblock_content_blockers(h, out),
+          _library.bindings.fwc_adblock_content_blockers.fn(h, out),
     );
   }
 
@@ -470,7 +469,7 @@ class AdblockCore implements ffi.Finalizable {
   void close() {
     if (_handle == ffi.nullptr) return;
     _finalizerFor(_library).detach(this);
-    _library.bindings.fwc_adblock_close(_handle);
+    _library.bindings.fwc_adblock_close.fn(_handle);
     _handle = ffi.nullptr;
     if (_scratch != ffi.nullptr) {
       malloc.free(_scratch);

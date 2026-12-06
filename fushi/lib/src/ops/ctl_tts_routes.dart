@@ -470,7 +470,7 @@ class _TtsHandlers {
     // 已登记成品的对齐路径（漫画有声即清单路径）；null = 这一卷还没有有声成品。
     final String? previous =
         existing != null && audiobookRowHasRegistration(existing)
-        ? existing.alignmentPath
+        ? rootRegistry.tryResolveNullable(existing.alignmentPath)
         : null;
     final bool replaces = previous != null;
     if (replaces && call.optBool('confirm') != true) {

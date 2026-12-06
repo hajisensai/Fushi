@@ -2,10 +2,12 @@
 /// 由电脑的 AI 与下载管线去办；手机只收快照、发动作。
 library;
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
+import 'package:fushi_core/fushi_core.dart'
+    show AiAgentSessionSummary, parseUntrusted;
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart'
     show kAiAgentRemoteScene;
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart'
@@ -37,7 +39,7 @@ class HostAssistantTarget {
   /// 请求按它选路 / 取凭据 / 钉扎，而不是按 [baseUrl] 那一条地址：会话期间同一台
   /// host 换了可达地址（LAN 断了、改走 IPv6 / 组网 / P2P）照样续得上。
   InterconnectHostRef get hostRef =>
-      host ?? InterconnectHostRef.legacyUrl(interconnectPersistedUrl(baseUrl));
+      host ?? InterconnectHostRef.anchor(baseUrl);
 
   /// 这台 host 的持久代表地址（`p2p://` 而非本次的本地转发口）。
   final String baseUrl;
@@ -88,19 +90,22 @@ class HostAssistantEnvelope {
     required this.view,
   });
 
-  factory HostAssistantEnvelope.fromJson(Map<String, dynamic> json) {
-    final Object? view = json['view'];
-    return HostAssistantEnvelope(
-      id: '${json['id'] ?? ''}',
-      revision: (json['revision'] as num?)?.toInt() ?? 0,
-      view: view is Map
-          ? view.map(
-              (Object? key, Object? value) =>
-                  MapEntry<String, Object?>('$key', value),
-            )
-          : const <String, Object?>{},
-    );
-  }
+  /// host 的会话信封（`HostAssistant._envelope`：`id` / `revision` / `view` 三个字段恒在）。
+  /// 过网络的回包是不可信数据：整份经 [parseUntrusted] 解，缺字段或形状不符抛
+  /// [FormatException]，不拿 0 / 空视图冒充。
+  factory HostAssistantEnvelope.fromJson(Map<String, dynamic> json) =>
+      parseUntrusted(
+        'assistant envelope',
+        json,
+        (json) => HostAssistantEnvelope(
+          id: json['id']! as String,
+          revision: (json['revision']! as num).toInt(),
+          view: (json['view']! as Map<Object?, Object?>).map(
+            (Object? key, Object? value) =>
+                MapEntry<String, Object?>(key! as String, value),
+          ),
+        ),
+      );
 
   final String id;
   final int revision;
@@ -210,12 +215,12 @@ class InterconnectAssistantClient {
     String url,
   ) async {
     final InterconnectHostRef? host = interconnectHostRefForUrl(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
       url,
     );
     if (host == null) {
       return InterconnectCapabilityUnavailable<HostAssistantTarget>(
-        host: InterconnectHostRef.legacyUrl(interconnectPersistedUrl(url)),
+        host: InterconnectHostRef.anchor(url),
         label: url,
         failure: InterconnectHostFailure.notPaired,
       );
@@ -228,11 +233,13 @@ class InterconnectAssistantClient {
   Future<InterconnectCapabilityOutcome<HostAssistantTarget>> probeHost(
     InterconnectHostRef host,
   ) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<FushiClientUrl> rows = book.rows;
     String? pin;
     String? rawName;
     for (final FushiClientUrl u in rows) {
-      if (!host.matches(u)) continue;
+      if (!host.matches(u, book)) continue;
       final String? fp = u.fingerprintSha256;
       if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
       final String? name = u.deviceName;
@@ -242,11 +249,11 @@ class InterconnectAssistantClient {
     final String? groupName = rawName;
     // per-peer 口令按组内代表行判定（配对时同步给全组），不看这次碰巧走的那条。
     final bool pairedToken =
-        (interconnectPeerRepresentativeOf(rows, host.anchorUrl)?.token ?? '')
+        (interconnectPeerRepresentativeOf(book, host.anchorUrl)?.token ?? '')
             .isNotEmpty;
     return probeInterconnectCapability<HostAssistantTarget>(
       _channel(host),
-      label: interconnectHostLabel(rows, host),
+      label: interconnectHostLabel(book, host),
       timeout: _probeTimeout,
       parse: (Map<String, dynamic> caps, FushiClientUrl via) {
         final String? deviceName = via.deviceName ?? groupName;

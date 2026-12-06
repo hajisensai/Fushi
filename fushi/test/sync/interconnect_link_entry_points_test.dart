@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
@@ -26,7 +27,9 @@ void main() {
       FushiClientUrl(url: 'http://[2408::5]:38765', hostId: 'A', learned: true),
       FushiClientUrl(url: 'http://other:1', hostId: 'B'),
     ];
-    final FushiPairLink link = interconnectStickerLinkFor(urls, urls.first)!;
+    final HostIdentityBook<FushiClientUrl> book =
+        HostIdentityBook<FushiClientUrl>(urls, fallbackToken: null);
+    final FushiPairLink link = interconnectStickerLinkFor(book, urls.first)!;
     expect(link.hasTicket, isFalse);
     expect(link.hostId, 'A');
     expect(link.fingerprint, 'aa:bb');
@@ -44,7 +47,7 @@ void main() {
       },
     );
     expect(
-      interconnectStickerLinkFor(urls, const FushiClientUrl(url: 'x')),
+      interconnectStickerLinkFor(book, const FushiClientUrl(url: 'x')),
       isNull,
       reason: '没有 hostId 的老条目组不出贴纸',
     );

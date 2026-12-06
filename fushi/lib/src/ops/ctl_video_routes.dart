@@ -28,7 +28,7 @@ import 'package:fushi_engine/media/video/download/video_discovery_selection.dart
 import 'package:fushi_engine/media/video/download/video_discovery_submit.dart'
     show enqueueLocalVideoDownload;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
-    show VideoDownloadBackendTarget, VideoDownloadBackendUnavailable;
+    show VideoDownloadBackendTarget;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
@@ -48,6 +48,7 @@ import 'package:fushi_engine/media/video/metadata/video_series_relation_refresh.
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
@@ -149,11 +150,12 @@ List<CtlRoute> buildVideoCtlRoutes(OpContext context) {
       ctl.searchResources,
       availability: downloads,
     ),
+    // 下载域异常按全仓唯一一张表换码（与下载任务操作同一份，[downloadCtlFailure]）。
     CtlRoute.post(
       '/api/admin/video/discovery/acquire',
       ctl.acquire,
       availability: downloads,
-    ),
+    )..bindFailureTranslator(downloadCtlFailure),
     // ── 播放页（音量 / 音轨 / 字幕 / 字幕生成 / 制卡 / 片段 / 暂存队列） ──────
     ...buildVideoPlayerCtlRoutes(context),
     // ── 生成日语字幕（ASR + AI 校对管线，不依赖视频页） ──────────────────
@@ -788,7 +790,7 @@ class _VideoCtl {
       throw CtlFailure.notFound('没有作品 $id（结果只在本次 app 运行内有效，先 video discover）');
     }
     final VideoResourceRegistry registry =
-        appModel.videoResourceRegistry ??
+        appModel.downloadCenter.videoResourceRegistry ??
         (throw const CtlFailure.rejected('资源索引还没就绪（浏览 › 下载 里配置下载后端）'));
     VideoDiscoveryItem item = found;
     // 详情同时给出作品原语言（判硬字幕 / 配音用，与资源搜索页同一个
@@ -857,7 +859,8 @@ class _VideoCtl {
 
   /// `video get <resourceId>`：资源搜索页「下载」提交同一个
   /// [enqueueLocalVideoDownload]（后端目标在提交那一刻取，PR #1021），返回任务 id，
-  /// 之后用 `dl get <jobId>` 查进度。
+  /// 之后用 `dl get <jobId>` 查进度。后端没配好 / 要用户先处理、已在队列、参数不合格由
+  /// 路由上接的下载域映射表换码（[downloadCtlFailure]，与 `dl add` 同一套错误码）。
   Future<Object?> acquire(CtlCall call) async {
     final String id = call.requireString('id');
     final _ResourceEntry? entry = _discoveredResources[id];
@@ -865,12 +868,16 @@ class _VideoCtl {
       throw CtlFailure.notFound('没有资源 $id（结果只在本次 app 运行内有效，先 video resources）');
     }
     final VideoDownloadPipelineService pipeline =
-        appModel.videoDownloadPipelineService ??
-        (throw const CtlFailure.rejected('本机下载后端没有配好（浏览 › 下载 里配置）'));
-    final List<MediaSourceRow> sources = await appModel
+        appModel.downloadCenter.videoDownloadPipelineService ??
+        (throw const VideoDownloadPipelineActionRequired(
+          '本机下载后端没有配好（浏览 › 下载 里配置）',
+        ));
+    final List<MediaSourceRow> sources = await appModel.downloadCenter
         .getManagedVideoDownloadSources();
     if (sources.isEmpty) {
-      throw const CtlFailure.rejected('没有可用的受管视频来源（先在视频库添加一个本机来源）');
+      throw const VideoDownloadPipelineActionRequired(
+        '没有可用的受管视频来源（先在视频库添加一个本机来源）',
+      );
     }
     // 落地来源缺省与资源搜索页初值同一规则：偏好里的默认来源，否则第一个。
     final int? requested =
@@ -885,30 +892,19 @@ class _VideoCtl {
             : sources.first);
     final VideoDownloadSubtitlePolicy subtitlePolicy =
         parseCtlVideoSubtitlePolicy(call.optString('subtitles'));
-    final String jobId;
-    try {
-      final VideoDownloadBackendTarget backend = await appModel
-          .currentVideoDownloadBackendTarget();
-      jobId = await enqueueLocalVideoDownload(
-        pipeline: pipeline,
-        coverUrl: entry.coverUrl,
-        selection: VideoDiscoveryDownloadSelection(
-          media: entry.media,
-          resource: entry.resource,
-          source: source,
-          subtitlePolicy: subtitlePolicy,
-        ),
-        target: backend,
-      );
-    } on VideoDownloadBackendUnavailable catch (e) {
-      throw CtlFailure.rejected(e.message);
-    } on VideoDownloadAlreadyQueued catch (e) {
-      throw CtlFailure.conflict(e.message);
-    } on VideoDownloadPipelineActionRequired catch (e) {
-      throw CtlFailure.rejected(e.message);
-    } on ArgumentError {
-      throw const CtlFailure.rejected('下载后端没有配好（浏览 › 下载 里配置）');
-    }
+    final VideoDownloadBackendTarget backend = await appModel.downloadCenter
+        .currentVideoDownloadBackendTarget();
+    final String jobId = await enqueueLocalVideoDownload(
+      pipeline: pipeline,
+      coverUrl: entry.coverUrl,
+      selection: VideoDiscoveryDownloadSelection(
+        media: entry.media,
+        resource: entry.resource,
+        source: source,
+        subtitlePolicy: subtitlePolicy,
+      ),
+      target: backend,
+    );
     return <String, Object?>{
       'jobId': jobId,
       'title': entry.resource.title,

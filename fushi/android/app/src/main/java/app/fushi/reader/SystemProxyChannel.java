@@ -10,8 +10,6 @@ import androidx.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 
-import app.fushi.reader.constants.ChannelNames;
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -32,19 +30,16 @@ public final class SystemProxyChannel {
     private SystemProxyChannel() {
     }
 
-    public static void registerWith(@NonNull FlutterEngine flutterEngine,
-                                    @NonNull Context context) {
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull Context context) {
         final Context appContext = context.getApplicationContext();
-        new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.SYSTEM_PROXY)
-            .setMethodCallHandler((call, result) -> {
-                if (!METHOD_GET_HTTP_PROXY.equals(call.method)) {
-                    result.notImplemented();
-                    return;
-                }
-                result.success(readHttpProxy(appContext));
-            });
+        return (call, result) -> {
+            if (!METHOD_GET_HTTP_PROXY.equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
+            result.success(readHttpProxy(appContext));
+        };
     }
 
     /** 无代理返回 null；有则 {host, port, exclusionList}。 */

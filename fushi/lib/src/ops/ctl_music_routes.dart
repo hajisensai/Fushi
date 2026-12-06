@@ -44,9 +44,10 @@ import 'package:fushi/src/pages/implementations/music/music_track_scrape_section
 List<CtlRoute> buildMusicCtlRoutes(OpContext context) => buildMusicCtlRoutesFor(
   database: () => context.appModel.database,
   gates: context.gates,
-  player: () => EngineMusicCtlPlayer(context.appModel.musicSession.engine),
+  player: () =>
+      EngineMusicCtlPlayer(context.appModel.musicHost.musicSession.engine),
   scraper: () {
-    final MusicScrapeService service = context.appModel.musicScrape;
+    final MusicScrapeService service = context.appModel.musicHost.musicScrape;
     return MusicCtlScraper(
       scrapeTrack: service.scrapeTrack,
       scrapeLibrary: service.scrapeLibrary,
@@ -396,7 +397,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       );
       return <String, Object?>{
         ..._trackJson(track, album: album),
-        'path': track.path,
+        'path': rootRegistry.localPathOrEmpty(track.path),
         'identification': meta == null
             ? <String, Object?>{'status': 'none'}
             : _identificationJson(meta),

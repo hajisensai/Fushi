@@ -189,6 +189,19 @@ class VideoFilenameItemPlan {
   );
 }
 
+/// 一个成员在某目录合集口径下的目录键：搬前 [from]、搬后 [to]（键文本）与 [to] 入库的形态。
+final class _FolderKeyMove {
+  const _FolderKeyMove({
+    required this.from,
+    required this.to,
+    required this.toStored,
+  });
+
+  final String from;
+  final String to;
+  final StoredPath toStored;
+}
+
 /// 目录合集跟着成员换目录身份（`source_folder_path`）。
 class VideoFolderCollectionMove {
   const VideoFolderCollectionMove({
@@ -592,11 +605,15 @@ class VideoFilenameOrganizeService {
         await (_db.update(_db.mediaCollections)..where(
               (tbl) =>
                   tbl.id.equals(move.collectionId) &
-                  tbl.sourceFolderPath.equals(move.fromKey),
+                  tbl.sourceFolderPath.equalsValue(
+                    rootRegistry.toStored(move.fromKey),
+                  ),
             ))
             .write(
               MediaCollectionsCompanion(
-                sourceFolderPath: Value<String?>(move.toKey),
+                sourceFolderPath: Value<StoredPath?>(
+                  rootRegistry.toStoredNullable(move.toKey),
+                ),
               ),
             );
         applied.add(move);
@@ -844,7 +861,7 @@ class VideoFilenameOrganizeService {
   }
 
   static bool _isDiscEntry(VideoBookRow row) => <String>[
-    row.videoPath,
+    rootRegistry.localPathOrEmpty(row.videoPath),
     ...playlistEntryPaths(row.playlistJson),
   ].any((String path) => isBlurayPlaylistPath(path) || isDvdTitlePath(path));
 
@@ -852,7 +869,7 @@ class VideoFilenameOrganizeService {
   /// 路径。流媒体 / 远端条目、播放列表里混着非本机集的返回空表。
   static List<String> _localFiles(VideoBookRow row) {
     final List<String> candidates = localVideoFileCandidates(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
     );
     if (playlistEpisodeCount(row.playlistJson) >= 2) {
@@ -864,10 +881,13 @@ class VideoFilenameOrganizeService {
       ];
     }
     if (candidates.length != 1) return const <String>[];
-    if (platformPathKey(candidates.single) != platformPathKey(row.videoPath)) {
+    if (platformPathKey(candidates.single) !=
+        platformPathKey(rootRegistry.localPathOrEmpty(row.videoPath))) {
       return const <String>[];
     }
-    return <String>[p.normalize(row.videoPath.trim())];
+    return <String>[
+      p.normalize(rootRegistry.localPathOrEmpty(row.videoPath).trim()),
+    ];
   }
 
   /// 条目所属的来源库根：优先它自己的来源（`sourceId`），否则取包含它的最深
@@ -966,7 +986,7 @@ class VideoFilenameOrganizeService {
             ? workBooks
             : seasonBooks[seasonId] ?? const <String>{};
         if (owners.isEmpty) continue;
-        final String name = p.basename(artifact.path);
+        final String name = p.basename(storedPathNamingText(artifact.path));
         final String targetDir =
             seasonId == null || seasonSidecarBelongsInWorkDirectory(name)
             ? workDir
@@ -974,7 +994,9 @@ class VideoFilenameOrganizeService {
                 workDir,
                 videoSeasonDirectoryName(seasonNumbers[seasonId]!),
               );
-        final String from = p.normalize(artifact.path);
+        final String from = p.normalize(
+          rootRegistry.localPathOrEmpty(artifact.path),
+        );
         final String to = p.join(targetDir, name);
         if (platformPathKey(from) == platformPathKey(to)) continue;
         if (!await File(from).exists()) continue;
@@ -1014,7 +1036,10 @@ class VideoFilenameOrganizeService {
       if (!libraryUids.contains(item.entryKey)) continue;
       (membersOf[item.collectionId] ??= <String>{}).add(item.entryKey);
     }
-    final Set<String> heldKeys = <String>{
+    // 目录键是规整过的键文本（Windows 转小写、`/` 分隔），列里存的是它的 [StoredPath]；
+    // 解析回本机路径不还原键文本（盘符大小写、分隔符随宿主），所以认身份一律在 StoredPath
+    // 上比（与 `_groupIntoFolderCollections` 按 `equalsValue(toStored(key))` 查合集同口径）。
+    final Set<StoredPath> heldKeys = <StoredPath>{
       for (final MediaCollectionRow c in folderCollections) c.sourceFolderPath!,
     };
     while (true) {
@@ -1025,35 +1050,40 @@ class VideoFilenameOrganizeService {
       final List<VideoFolderCollectionMove> moves =
           <VideoFolderCollectionMove>[];
       final Set<String> blocked = <String>{};
-      final Map<String, int> claimedKeys = <String, int>{};
+      final Map<StoredPath, int> claimedKeys = <StoredPath, int>{};
       for (final MediaCollectionRow collection in folderCollections) {
-        final String key = collection.sourceFolderPath!;
+        final StoredPath key = collection.sourceFolderPath!;
         final Set<String> members = membersOf[collection.id] ?? <String>{};
         final List<_Draft> moving = <_Draft>[
           for (final String uid in members)
             if (ready[uid] case final _Draft d) d,
         ];
         if (moving.isEmpty) continue;
-        final Set<String?> newKeys = <String?>{
+        final List<_FolderKeyMove?> keyMoves = <_FolderKeyMove?>[
           for (final _Draft d in moving) _newFolderKey(d, key),
-        };
+        ];
         // 成员按这个键没归到这个合集（合集键早已与目录脱钩）：不跟。
-        if (newKeys.contains(null)) continue;
+        if (keyMoves.contains(null)) continue;
+        final Set<StoredPath> newKeys = <StoredPath>{
+          for (final _FolderKeyMove? m in keyMoves) m!.toStored,
+        };
         if (newKeys.length == 1 && newKeys.single == key) continue;
         final bool whole = moving.length == members.length;
-        final String? target = newKeys.length == 1 ? newKeys.single : null;
+        final _FolderKeyMove? target = newKeys.length == 1
+            ? keyMoves.first
+            : null;
         final bool targetFree =
             target != null &&
-            !heldKeys.contains(target) &&
-            !claimedKeys.containsKey(target);
+            !heldKeys.contains(target.toStored) &&
+            !claimedKeys.containsKey(target.toStored);
         if (whole && targetFree) {
-          claimedKeys[target] = collection.id;
+          claimedKeys[target.toStored] = collection.id;
           moves.add(
             VideoFolderCollectionMove(
               collectionId: collection.id,
               collectionName: collection.name,
-              fromKey: key,
-              toKey: target,
+              fromKey: target.from,
+              toKey: target.to,
               memberUids: members,
             ),
           );
@@ -1072,12 +1102,14 @@ class VideoFilenameOrganizeService {
     }
   }
 
-  /// 条目搬完后在 [oldKey] 那种口径下的新目录键；按这个口径它本不属于
-  /// [oldKey] 时返回 null。
-  static String? _newFolderKey(_Draft d, String oldKey) {
+  /// 条目搬完后在 [oldKey] 那种口径下的目录键（搬前 / 搬后）；按这个口径它本不属于
+  /// [oldKey] 时返回 null。属不属于按 [StoredPath] 比（见 [_folderCollectionMoves]）。
+  static _FolderKeyMove? _newFolderKey(_Draft d, StoredPath oldKey) {
     // 目录键按 `videoPath` 算（与目录分组同一口径）；多集播放列表的第一集可能
     // 本来就在规范目录里、不在搬动清单上。
-    final String from = p.normalize(d.row.videoPath.trim());
+    final String from = p.normalize(
+      rootRegistry.localPathOrEmpty(d.row.videoPath).trim(),
+    );
     final String to =
         d.moves
             .lastWhereOrNull(
@@ -1086,20 +1118,27 @@ class VideoFilenameOrganizeService {
             )
             ?.to ??
         from;
+    final String fromKey;
+    final String toKey;
     if (isAudioOnlyMediaPath(from)) {
-      return videoAudioAlbumFolderPath(from) == oldKey
-          ? videoAudioAlbumFolderPath(to)
-          : null;
+      fromKey = videoAudioAlbumFolderPath(from);
+      toKey = videoAudioAlbumFolderPath(to);
+    } else {
+      final String? root = d.libraryRoot;
+      if (root == null) return null;
+      try {
+        fromKey = videoSourceFolderPath(from, root);
+        toKey = videoSourceFolderPath(to, root);
+      } on ArgumentError {
+        return null;
+      }
     }
-    final String? root = d.libraryRoot;
-    if (root == null) return null;
-    try {
-      return videoSourceFolderPath(from, root) == oldKey
-          ? videoSourceFolderPath(to, root)
-          : null;
-    } on ArgumentError {
-      return null;
-    }
+    if (rootRegistry.toStored(fromKey) != oldKey) return null;
+    return _FolderKeyMove(
+      from: fromKey,
+      to: toKey,
+      toStored: rootRegistry.toStored(toKey),
+    );
   }
 
   /// 向配置容得下的全部持有者核对 [sources] 里哪些文件属于种子。
@@ -1123,19 +1162,15 @@ class VideoFilenameOrganizeService {
         return const _TorrentScan(VideoFilenameTorrentCheck.verified);
       }
       unreachable.addAll(backend.unreachable);
-      // 列表按容错契约在连不上时是空的：先逐台探测，连不上的那台不能替自己作证。
-      for (final RoutedTorrentProbe probe in await backend.probeHolders()) {
-        if (!probe.outcome.ok) {
-          unreachable.add(
-            '${probe.backend}'
-            '${probe.outcome.failure == null ? '' : ' (${probe.outcome.failure})'}',
-          );
-        }
+      final RoutedTorrentListing listing = await backend
+          .listTorrentsByBackend();
+      // 连不上的那台不能替自己作证：它上面有没有做种的文件是未知的。
+      for (final RoutedTorrentUnreachable miss in listing.unreachable) {
+        unreachable.add('${miss.backend} (${miss.reason})');
       }
       final Map<String, List<VideoDownloadPathMapping>> configuredFor =
           <String, List<VideoDownloadPathMapping>>{};
-      for (final RoutedTorrentSnapshot entry
-          in await backend.listTorrentsByBackend()) {
+      for (final RoutedTorrentSnapshot entry in listing.torrents) {
         final TorrentSnapshot torrent = entry.torrent;
         final String remote = torrent.savePath.trim();
         if (remote.isEmpty) continue;

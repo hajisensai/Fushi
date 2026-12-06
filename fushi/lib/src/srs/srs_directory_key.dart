@@ -98,7 +98,7 @@ Future<String?> srsDirectoryKeyOf(
           _ => 'store:${inner.runtimeType}',
         };
   if (base == null) return null;
-  return obfuscated ? 'obfuscated:$base' : base;
+  return obfuscated ? '$kSrsObfuscatedDirectoryPrefix$base' : base;
 }
 
 /// `host:port`；host 为空时 null。

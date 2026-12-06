@@ -28,8 +28,8 @@ final class FushiFont {
   FushiFont._(this._compute, this._woff2ToSfnt, this._tableChecksum);
 
   final FushiCompute _compute;
-  final _Woff2ToSfntDart _woff2ToSfnt;
-  final _TableChecksumDart _tableChecksum;
+  final NativeFn<_Woff2ToSfntDart> _woff2ToSfnt;
+  final NativeFn<_TableChecksumDart> _tableChecksum;
 
   static final Expando<FushiFont> _cache = Expando<FushiFont>();
 
@@ -38,19 +38,25 @@ final class FushiFont {
 
   /// 绑定到指定的已加载库。缺字体域符号（库比绑定旧）抛 [NativeLibraryUnavailableError]。
   ///
-  /// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
+  /// 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
   factory FushiFont.of(FushiCompute compute) {
     final FushiFont? cached = _cache[compute];
     if (cached != null) return cached;
     try {
       return _cache[compute] = FushiFont._(
         compute,
-        compute.library.lookupFunction<_Woff2ToSfntC, _Woff2ToSfntDart>(
+        NativeFn(
           'ffc_font_woff2_to_sfnt',
+          (String s) => compute.library
+              .lookupFunction<_Woff2ToSfntC, _Woff2ToSfntDart>(s),
         ),
-        compute.library.lookupFunction<_TableChecksumC, _TableChecksumDart>(
+        NativeFn(
           'ffc_font_table_checksum',
-          isLeaf: true,
+          (String s) => compute.library
+              .lookupFunction<_TableChecksumC, _TableChecksumDart>(
+                s,
+                isLeaf: true,
+              ),
         ),
       );
     } on ArgumentError catch (e) {
@@ -61,7 +67,8 @@ final class FushiFont {
   /// WOFF2 → 裸 sfnt（Flutter `FontLoader` / 阅读器下发用）。
   ///
   /// [woff2] 不是可解码的 WOFF2（签名不对、截断、Brotli 流坏、字体集合）时返回 null，
-  /// 调用方跳过这个字体而不是注册坏字体。原生侧 panic 等意外状态抛 [StateError]。
+  /// 调用方跳过这个字体而不是注册坏字体。原生侧 panic 等其余失败码经
+  /// `NativeCalls.check` 抛 [NativeCallException]。
   Uint8List? woff2ToSfnt(Uint8List woff2) {
     final int len = woff2.length;
     final Pointer<Uint8> input = malloc<Uint8>(len == 0 ? 1 : len);
@@ -69,9 +76,14 @@ final class FushiFont {
     final Pointer<Size> outLen = malloc<Size>();
     try {
       input.asTypedListOutOfLine(len).setAll(0, woff2);
-      final int status = _woff2ToSfnt(input, len, outPtr, outLen);
-      if (status == FfiStatus.badInput) return null;
-      FushiCompute.require().calls.check('ffc_font_woff2_to_sfnt', status);
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        _woff2ToSfnt,
+        (f) => f(input, len, outPtr, outLen),
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       final int n = outLen.value;
       final Pointer<Uint8> out = outPtr.value;
       try {
@@ -103,8 +115,11 @@ final class FushiFont {
     final Pointer<Uint32> out = malloc<Uint32>();
     try {
       buf.asTypedListOutOfLine(len).setRange(0, len, data, offset);
-      final int status = _tableChecksum(buf, len, headTable ? 1 : 0, out);
-      FushiCompute.require().calls.check('ffc_font_table_checksum', status);
+
+      FushiCompute.require().calls.check(
+        _tableChecksum,
+        (f) => f(buf, len, headTable ? 1 : 0, out),
+      );
       return out.value;
     } finally {
       malloc.free(buf);

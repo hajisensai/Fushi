@@ -1,16 +1,14 @@
 import 'dart:async';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
-import 'package:fushi/src/anki/ankimobile_repository.dart';
 import 'package:fushi/src/anki/card_source_open_feedback.dart';
-import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/anki/source_review_draft_store.dart';
@@ -369,7 +367,7 @@ Future<void> _openCardSource({
   if (link.kind == CardSourceKind.video) {
     final VideoBookRow? localRow = await videos.getByBookUid(link.uid);
     final CardSourceLocalVideoCheck local = await checkLocalCardSourceVideo(
-      videoPath: localRow?.videoPath,
+      videoPath: rootRegistry.tryResolveNullable(localRow?.videoPath),
       linkFingerprint: link.fingerprint,
       fingerprints: VideoSourceFingerprint.instance,
     );
@@ -440,20 +438,13 @@ Future<void> _openCardSource({
   }
   // A background audiobook must finish its normal final write before the
   // review installs temporary persistence callbacks on a new controller.
-  await app.audiobookSession.stop();
+  await app.audiobookHost.audiobookSession.stop();
   if (!navigator.mounted) return;
 
-  final BaseAnkiRepository configured = ref.read(ankiRepositoryProvider);
-  // provider 恒返回装饰器链（待发队列 / 自动重排），`configured is
-  // AnkiMobileRepository` 永远不成立——必须拆装饰器判「卡落在哪」。
-  final BaseAnkiRepository repository =
-      Platform.isIOS && minesOnLocalAnkiMobile(configured)
-      ? RemoteMiningAnkiRepository(
-          local: configured,
-          client: app.createRemoteMiningClient(),
-          targetResetNotice: () => t.anki_mine_to_server_target_reset,
-        )
-      : configured;
+  // 出处笔记住在哪（本机复习 / 本机 Anki / 已配对设备）由制卡目标决定（`miningChainBase`）。
+  final BaseAnkiRepository repository = ref.read(
+    sourceReviewAnkiRepositoryProvider,
+  );
   final SourceReviewSession session = SourceReviewSession(
     link: link,
     repository: repository,
@@ -468,7 +459,7 @@ Future<void> _openCardSource({
         previousReturn ??
         () => ExternalMediaNavigation.instance.navigate(() async {
           if (!await ExternalMediaNavigation.instance.closeActive()) return;
-          await app.audiobookSession.stop();
+          await app.audiobookHost.audiobookSession.stop();
           if (!navigator.mounted) return;
           if (previousVideoUid != null) {
             final VideoBookRow? previous = await videos.getByBookUid(

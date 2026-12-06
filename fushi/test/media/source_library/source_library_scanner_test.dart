@@ -29,11 +29,8 @@ import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
     show BookAudiobookTranscribeResult;
 import 'package:fushi/src/media/source_library/source_folder_access.dart'
     show sourceConfigValueForBookmark;
-import 'package:fushi_engine/media/source_library/book_library_prune.dart'
-    show
-        BookSourceIndex,
-        bookSourceScanIndexPrefKey,
-        bookSourceScanJournalPrefKeyPrefix;
+import 'package:fushi_engine/media/source_library/source_entry_store.dart'
+    show SourceEntryIndex, SourceEntryStore;
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart';
@@ -598,7 +595,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/manual'),
           title: const Value('Manual'),
-          videoPath: const Value('/m/manual.mp4'),
+          videoPath: Value(rootRegistry.toStored('/m/manual.mp4')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -626,7 +623,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/scanned'),
           title: const Value('Scanned'),
-          videoPath: const Value('/srv/vids/scanned.mp4'),
+          videoPath: Value(rootRegistry.toStored('/srv/vids/scanned.mp4')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ).copyWith(sourceId: Value<int?>(sid)),
       );
@@ -772,9 +769,13 @@ void main() {
 
       expect(summary.error, isNull);
       final List<VideoBookRow> videos = await VideoBookRepository(db).listAll();
-      expect(videos.map((VideoBookRow v) => v.videoPath), <String>[
-        p.join(tmp.path, 'Show', 'ep01.mp4'),
-      ], reason: 'no audio file becomes a video row');
+      expect(
+        videos.map(
+          (VideoBookRow v) => rootRegistry.resolveNullable(v.videoPath),
+        ),
+        <String>[p.join(tmp.path, 'Show', 'ep01.mp4')],
+        reason: 'no audio file becomes a video row',
+      );
       // 广播剧目录整棵登记成一个递归音乐来源；与视频同目录的 ep01.flac（外挂音轨）不收。
       expect(registered, <({String rootPath, bool recursive})>[
         (rootPath: p.join(tmp.path, 'Drama CD'), recursive: true),
@@ -814,8 +815,14 @@ void main() {
           sid,
           reason: 'scanned video must be backfilled with its source id',
         );
-        expect(videos.single.videoPath, p.join(tmp.path, 'movie.mp4'));
-        expect(videos.single.subtitleSource, p.join(tmp.path, 'movie.srt'));
+        expect(
+          rootRegistry.resolveNullable(videos.single.videoPath),
+          p.join(tmp.path, 'movie.mp4'),
+        );
+        expect(
+          localSubtitleSourceText(videos.single.subtitleSource),
+          p.join(tmp.path, 'movie.srt'),
+        );
         // Sidecar srt was parsed into cues.
         final List<AudioCueRow> cues = await db.getCuesForBook(
           videos.single.bookUid,
@@ -1248,7 +1255,11 @@ void main() {
       });
       final List<EpubBookRow> first = await db.getAllEpubBooks();
       expect(first, hasLength(1));
-      final BookSourceIndex index = await BookSourceIndex.load(db, sid);
+      final SourceEntryIndex index = await SourceEntryIndex.load(
+        db,
+        sid,
+        SourceLibraryKind.book,
+      );
       expect(index.uidOf('known.epub'), first.single.uid);
       expect(index.signatureOf('known.epub'), isNotNull);
 
@@ -1299,7 +1310,11 @@ void main() {
           .where((EpubBookRow b) => b.title == 'SecondNovelWithALongerTitle')
           .toList();
       expect(
-        (await BookSourceIndex.load(db, sid)).uidOf('slot.epub'),
+        (await SourceEntryIndex.load(
+          db,
+          sid,
+          SourceLibraryKind.book,
+        )).uidOf('slot.epub'),
         second.single.uid,
         reason: '索引改指向换上来的那本',
       );
@@ -1348,7 +1363,7 @@ void main() {
         reason: '手动导入的同名书不被来源认领',
       );
       expect(
-        (await BookSourceIndex.load(db, sid)).isEmpty,
+        (await SourceEntryIndex.load(db, sid, SourceLibraryKind.book)).isEmpty,
         isTrue,
         reason: '别处来的同名书不进本来源的索引',
       );
@@ -1412,7 +1427,7 @@ ep2.mp4
         expect(r.playlistJson, isNull, reason: '拆集后不再写 playlistJson');
       }
       expect(
-        byUid['video/ep1']!.videoPath,
+        rootRegistry.resolveNullable(byUid['video/ep1']!.videoPath),
         p.normalize(p.join(tmp.path, 'ep1.mp4')),
       );
 
@@ -1705,7 +1720,8 @@ sub_a/ep2.mp4
         final List<VideoBookRow> first = await repo.listAll();
         expect(first, hasLength(2)); // 2 集拆成 2 行
         final Map<String, String> firstPathByUid = <String, String>{
-          for (final VideoBookRow r in first) r.bookUid: r.videoPath,
+          for (final VideoBookRow r in first)
+            r.bookUid: rootRegistry.localPathOrEmpty(r.videoPath),
         };
 
         // The user edits the manifest so every episode path differs (here a
@@ -1737,7 +1753,8 @@ sub_b/ep2.mp4
         // still point at sub_a, not the edited sub_b.
         expect(
           <String, String>{
-            for (final VideoBookRow r in after) r.bookUid: r.videoPath,
+            for (final VideoBookRow r in after)
+              r.bookUid: rootRegistry.localPathOrEmpty(r.videoPath),
           },
           firstPathByUid,
           reason: 're-scan skips (does not rewrite) the already-imported rows',
@@ -2820,7 +2837,11 @@ Attributes = A
         );
         final EpubBookRow oldBook = (await db.getEpubBook(oldKey))!;
         expect(oldBook.chapterCount, 6);
-        final BookSourceIndex index = await BookSourceIndex.load(db, source.id);
+        final SourceEntryIndex index = await SourceEntryIndex.load(
+          db,
+          source.id,
+          SourceLibraryKind.manga,
+        );
         index.put('ONE PIECE', oldBook.uid);
         await index.save(db);
 
@@ -2841,7 +2862,11 @@ Attributes = A
             ..sort(),
           <String>['ONE PIECE Vol01', 'ONE PIECE Vol02', 'ONE PIECE Vol03'],
         );
-        final BookSourceIndex after = await BookSourceIndex.load(db, source.id);
+        final SourceEntryIndex after = await SourceEntryIndex.load(
+          db,
+          source.id,
+          SourceLibraryKind.manga,
+        );
         expect(after.uidOf('ONE PIECE'), isNull);
         expect(after.entries.keys.toSet(), <String>{
           'ONE PIECE/Vol01',
@@ -3037,17 +3062,17 @@ Attributes = A
         ..parent.createSync(recursive: true)
         ..writeAsBytesSync(<int>[0x52, 0x61, 0x72, 0x21]);
       final SourceLibraryRow source = await mangaSource(db);
-      final String indexKey = bookSourceScanIndexPrefKey(source.id);
+      final SourceEntryStore store = SourceEntryStore(db);
       bool killed = false;
-      // 「被杀那一刻」库里已落盘的索引：快照键 + 逐条日志（同一前缀）。
-      Map<String, String>? indexAtKill;
+      // 「被杀那一刻」库里已落盘的成员行。
+      List<SourceEntryRow>? indexAtKill;
       final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
         sevenZipOverride: 'fake-7z',
         runProcess:
             (String executable, List<String> arguments, {String? stdin}) async {
               if (!killed) {
                 killed = true;
-                indexAtKill = await db.getPrefsByPrefix(indexKey);
+                indexAtKill = await store.entriesOf(source.id);
               }
               return ProcessResult(1, 2, '', 'killed');
             },
@@ -3060,34 +3085,27 @@ Attributes = A
       ).scan(source);
 
       expect(killed, isTrue);
-      expect(
-        indexAtKill,
-        isNotEmpty,
-        reason: '前两卷导完时索引必须已经在库里，不能等整轮扫描的 finally',
-      );
-      // 逐卷落盘是逐条日志，不是整份重写快照：首扫 N 卷此前要写 N 次逐渐变大的
-      // 整份 JSON（2000 卷实测 ≈ 111 MiB），随卷数平方增长。
-      expect(
-        indexAtKill!.containsKey(indexKey),
-        isFalse,
-        reason: '扫描途中不该整份重写索引快照',
-      );
-      expect(
-        indexAtKill!.keys.where(
-          (String k) =>
-              k.startsWith(bookSourceScanJournalPrefKeyPrefix(source.id)),
-        ),
-        hasLength(2),
-        reason: '两卷各一行日志',
-      );
+      // 逐卷落盘只写这一卷的成员行（与来源大小无关），不等整轮扫描的 finally。
+      expect(indexAtKill, hasLength(2), reason: '前两卷导完时成员行必须已经在库里，各一行');
       expect(
         (await db.getAllEpubBooks()).map((EpubBookRow b) => b.title).toSet(),
         <String>{'Vol 1', 'Vol 1 (2)'},
       );
 
       // 还原成「被杀那一刻」的落盘状态，再扫一遍。
-      await BookSourceIndex.clear(db, source.id);
-      await db.setPrefs(indexAtKill!);
+      await store.write(
+        source.id,
+        deletes: <String>[
+          for (final SourceEntryRow e in await store.entriesOf(source.id))
+            e.relPath,
+        ],
+      );
+      await store.write(
+        source.id,
+        upserts: <SourceEntriesCompanion>[
+          for (final SourceEntryRow e in indexAtKill!) e.toCompanion(true),
+        ],
+      );
       File(p.join(tmp.path, 'SeriesC', 'Vol 9.rar')).deleteSync();
       final SourceScanSummary again = await SourceLibraryScanner(
         db,
@@ -3103,9 +3121,8 @@ Attributes = A
       );
     });
 
-    // 索引是整份重写的一条 preferences。认领（已在库的卷记回索引）丢了能原样重做，
-    // 不逐卷落盘——否则索引丢失后重扫一个几千卷、全部已在库的来源就是几千次整份重写。
-    test('索引丢失后重扫：认领不逐卷落盘，整轮结束时一次写回', () async {
+    // 认领（已在库的卷记回成员表）丢了能原样重做，不逐卷落盘——收尾时一次写回。
+    test('成员行丢失后重扫：认领不逐卷落盘，整轮结束时一次写回', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       for (final String rel in <String>[
@@ -3119,23 +3136,27 @@ Attributes = A
       final SourceLibraryRow source = await mangaSource(db);
       await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);
       expect(await db.getAllEpubBooks(), hasLength(2));
-      final String indexKey = bookSourceScanIndexPrefKey(source.id);
-      expect(await db.getPref(indexKey), isNotNull);
+      final SourceEntryStore store = SourceEntryStore(db);
+      final List<SourceEntryRow> before = await store.entriesOf(source.id);
+      expect(before, hasLength(2));
 
-      // 索引丢了；第三卷走 7z（测试替身），轮到它时前两卷已经认领完。
-      await BookSourceIndex.clear(db, source.id);
+      // 成员行丢了；第三卷走 7z（测试替身），轮到它时前两卷已经认领完。
+      await store.write(
+        source.id,
+        deletes: <String>[for (final SourceEntryRow e in before) e.relPath],
+      );
       File(p.join(tmp.path, 'SeriesC', 'Vol 9.rar'))
         ..parent.createSync(recursive: true)
         ..writeAsBytesSync(<int>[0x52, 0x61, 0x72, 0x21]);
       bool reached = false;
-      String? indexAfterClaims;
+      List<SourceEntryRow>? indexAfterClaims;
       final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
         sevenZipOverride: 'fake-7z',
         runProcess:
             (String executable, List<String> arguments, {String? stdin}) async {
               if (!reached) {
                 reached = true;
-                indexAfterClaims = await db.getPref(indexKey);
+                indexAfterClaims = await store.entriesOf(source.id);
               }
               return ProcessResult(1, 2, '', 'broken archive');
             },
@@ -3148,11 +3169,15 @@ Attributes = A
       ).scan((await db.getMediaSourceById(source.id))!);
 
       expect(reached, isTrue);
-      expect(indexAfterClaims, isNull, reason: '两卷认领期间不该有任何一次索引写入');
+      expect(indexAfterClaims, isEmpty, reason: '两卷认领期间不该有任何一次成员行写入');
       expect(again.importedMediaCount, 0);
       expect(await db.getAllEpubBooks(), hasLength(2), reason: '认领，不重导');
       expect(
-        (await BookSourceIndex.load(db, source.id)).uids,
+        (await SourceEntryIndex.load(
+          db,
+          source.id,
+          SourceLibraryKind.manga,
+        )).uids,
         hasLength(2),
         reason: '认领的两卷随整轮收尾的保存写回',
       );

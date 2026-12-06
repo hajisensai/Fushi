@@ -103,8 +103,8 @@ final class EpubChapterScan {
 final class EpubChapterScanner implements Finalizable {
   EpubChapterScanner._(this._scan, this._freeUnits);
 
-  final _ScanDart _scan;
-  final _FreeUnitsDart _freeUnits;
+  final NativeFn<_ScanDart> _scan;
+  final NativeFn<_FreeUnitsDart> _freeUnits;
 
   /// 固定输出槽：outPtr（指针）+ outLen（size_t），由 [NativeScratch] 持有、isolate 退出时释放。
   final NativeScratch _slots = NativeScratch.fixed(16);
@@ -121,12 +121,14 @@ final class EpubChapterScanner implements Finalizable {
     final FushiCompute compute = FushiCompute.require();
     try {
       return EpubChapterScanner._(
-        compute.library.lookupFunction<_ScanC, _ScanDart>(
+        NativeFn(
           'ffc_parse_epub_chapter',
+          (String s) => compute.library.lookupFunction<_ScanC, _ScanDart>(s),
         ),
-        compute.library.lookupFunction<_FreeUnitsC, _FreeUnitsDart>(
+        NativeFn(
           'ffc_parse_free_units',
-          isLeaf: true,
+          (String s) => compute.library
+              .lookupFunction<_FreeUnitsC, _FreeUnitsDart>(s, isLeaf: true),
         ),
       );
     } on ArgumentError catch (e) {
@@ -163,18 +165,18 @@ final class EpubChapterScanner implements Finalizable {
           }
         }
       }
-      final int status = _scan(
-        htmlPtr,
-        bytes.length,
-        request,
-        wantedPtr,
-        wantedLen,
-        _outPtr,
-        _outLen,
-      );
+
       final NativeCallException? failed = FushiCompute.require().calls.failure(
-        'ffc_parse_epub_chapter',
-        status,
+        _scan,
+        (f) => f(
+          htmlPtr,
+          bytes.length,
+          request,
+          wantedPtr,
+          wantedLen,
+          _outPtr,
+          _outLen,
+        ),
       );
       if (failed != null) {
         if (failed.status == FfiStatus.badInput) {
@@ -193,7 +195,7 @@ final class EpubChapterScanner implements Finalizable {
       try {
         return _decode(out.asTypedListOutOfLine(len), request);
       } finally {
-        _freeUnits(out, len);
+        _freeUnits.fn(out, len);
       }
     } finally {
       calloc.free(htmlPtr);

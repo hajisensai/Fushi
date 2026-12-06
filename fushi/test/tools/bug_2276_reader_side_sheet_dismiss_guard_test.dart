@@ -59,32 +59,51 @@ void main() {
   });
 
   group('BUG-2276 源码守卫：正文 tap 桥接入点', () {
-    test('_sideSheetOpen 只在 showReaderSideSheet 两侧翻，且 finally 复位', () {
+    test('sideSheetOpen 只在 showReaderSideSheet 两侧翻，且 finally 复位', () {
       final File f = File(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
       );
+      final File c = File(
+        'lib/src/pages/implementations/reader_fushi/controllers/'
+        'reader_panel_controller.dart',
+      );
       expect(f.existsSync(), isTrue, reason: 'chrome part 被移动了，守卫需同步更新');
-      final String src = maskCommentsAndStrings(
+      expect(c.existsSync(), isTrue, reason: '面板 controller 被移动了，守卫需同步更新');
+      // 两个呈现调用都在 whileSideSheet 的闭包里（置旗 / 复位只在 controller）。
+      final String present = maskCommentsAndStrings(
         methodBody(f.readAsStringSync(), 'Future<void> _presentSideSheet('),
+      );
+      final int wrapped = present.indexOf(
+        'await _panel.whileSideSheet(() async {',
+      );
+      expect(wrapped, greaterThanOrEqualTo(0));
+      for (final String call in <String>[
+        'await showReaderSettingsSideDialog<void>(',
+        'await showReaderSideSheet<void>(',
+      ]) {
+        expect(present.indexOf(call), greaterThan(wrapped), reason: call);
+      }
+      expect(
+        RegExp(r'_sideSheetOpen\s*=').allMatches(f.readAsStringSync()),
+        isEmpty,
+        reason: '旗只许 controller 写，页面不得再有第二个写者',
+      );
+      final String src = maskCommentsAndStrings(
+        methodBody(c.readAsStringSync(), 'Future<void> whileSideSheet('),
       );
       final int opened = src.indexOf('_sideSheetOpen = true');
       final int guarded = src.indexOf('try {');
       final int finallyAt = src.indexOf('} finally {');
       final int reset = src.indexOf('_sideSheetOpen = false');
+      final int call = src.indexOf('await present();');
       expect(
         opened,
         greaterThanOrEqualTo(0),
         reason: '旗没在抽屉打开前置位 ⇒ macOS 上点正文仍然关不掉抽屉（BUG-2276 回归）',
       );
       expect(guarded, greaterThan(opened));
-      for (final String call in <String>[
-        'await showReaderSettingsSideDialog<void>(',
-        'await showReaderSideSheet<void>(',
-      ]) {
-        final int at = src.indexOf(call);
-        expect(at, greaterThan(guarded), reason: '$call 必须在置旗后的 try 内');
-        expect(at, lessThan(finallyAt), reason: '$call 必须受 finally 复位保护');
-      }
+      expect(call, greaterThan(guarded), reason: '呈现必须在置旗后的 try 内');
+      expect(call, lessThan(finallyAt), reason: '呈现必须受 finally 复位保护');
       expect(
         reset,
         greaterThan(finallyAt),

@@ -7,11 +7,10 @@ import 'package:path/path.dart' as p;
 VideoBookRow _book(String uid, String path, {int? playedAt}) => VideoBookRow(
   bookUid: uid,
   title: uid,
-  videoPath: path,
+  videoPath: rootRegistry.toStored(path),
   lastPositionMs: 0,
   lastPlayedAt: playedAt,
   currentEpisode: 0,
-  delayMs: 0,
 );
 
 String _mpls(String disc, String name) =>

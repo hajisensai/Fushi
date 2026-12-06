@@ -129,9 +129,9 @@ final class MediaNameNative implements Finalizable {
   );
 
   final FushiCompute _compute;
-  final _BatchDart _parse;
-  final _BatchDart _candidates;
-  final _TrailingSeasonDart _trailing;
+  final NativeFn<_BatchDart> _parse;
+  final NativeFn<_BatchDart> _candidates;
+  final NativeFn<_TrailingSeasonDart> _trailing;
   final Utf16BatchBuffer _input = Utf16BatchBuffer();
   final Utf16BatchBuffer _extensions = Utf16BatchBuffer();
 
@@ -149,19 +149,25 @@ final class MediaNameNative implements Finalizable {
 
   static MediaNameNative _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return MediaNameNative._(
         compute,
-        compute.library.lookupFunction<_BatchC, _BatchDart>(
+        NativeFn(
           'ffc_parse_filename_parse_batch',
+          (String s) => compute.library.lookupFunction<_BatchC, _BatchDart>(s),
         ),
-        compute.library.lookupFunction<_BatchC, _BatchDart>(
+        NativeFn(
           'ffc_parse_filename_candidates_batch',
+          (String s) => compute.library.lookupFunction<_BatchC, _BatchDart>(s),
         ),
-        compute.library.lookupFunction<_TrailingSeasonC, _TrailingSeasonDart>(
+        NativeFn(
           'ffc_parse_filename_trailing_season_batch',
-          isLeaf: true,
+          (String s) => compute.library
+              .lookupFunction<_TrailingSeasonC, _TrailingSeasonDart>(
+                s,
+                isLeaf: true,
+              ),
         ),
       );
     } on ArgumentError catch (e) {
@@ -175,26 +181,14 @@ final class MediaNameNative implements Finalizable {
     List<String> names, {
     required Iterable<String> extensions,
     required int currentYear,
-  }) => _run(
-    _parse,
-    'ffc_parse_filename_parse_batch',
-    names,
-    extensions,
-    currentYear,
-  );
+  }) => _run(_parse, names, extensions, currentYear);
 
   /// 逐个路径给出有序候选（目录名候选在前、文件名候选在后），`inputIndex` 是路径下标。
   List<FfcParsedName> candidatesForPaths(
     List<String> paths, {
     required Iterable<String> extensions,
     required int currentYear,
-  }) => _run(
-    _candidates,
-    'ffc_parse_filename_candidates_batch',
-    paths,
-    extensions,
-    currentYear,
-  );
+  }) => _run(_candidates, paths, extensions, currentYear);
 
   /// 「标题尾部裸数字季号」：逐个输入给出季号与去掉季号后标题的区间，不是季号为 null。
   List<FfcTrailingSeason?> trailingSeasons(List<String> texts) {
@@ -202,16 +196,16 @@ final class MediaNameNative implements Finalizable {
     _input.fill(texts);
     final int needed = texts.length * 3;
     final Pointer<Int32> seasonOut = _seasonOut.reserve(needed * 4).cast();
-    final int status = _trailing(
-      _input.units,
-      _input.unitCount,
-      _input.lens,
-      _input.count,
-      seasonOut,
-    );
+
     FushiCompute.require().calls.check(
-      'ffc_parse_filename_trailing_season_batch',
-      status,
+      _trailing,
+      (f) => f(
+        _input.units,
+        _input.unitCount,
+        _input.lens,
+        _input.count,
+        seasonOut,
+      ),
     );
     final Int32List out = seasonOut.asTypedListOutOfLine(needed);
     return <FfcTrailingSeason?>[
@@ -227,8 +221,7 @@ final class MediaNameNative implements Finalizable {
   }
 
   List<FfcParsedName> _run(
-    _BatchDart call,
-    String symbol,
+    NativeFn<_BatchDart> call,
     List<String> inputs,
     Iterable<String> extensions,
     int currentYear,
@@ -239,20 +232,22 @@ final class MediaNameNative implements Finalizable {
       _extensionsKey = extensions;
     }
     _input.fill(inputs);
-    final int status = call(
-      _input.units,
-      _input.unitCount,
-      _input.lens,
-      _input.count,
-      _extensions.units,
-      _extensions.unitCount,
-      _extensions.lens,
-      _extensions.count,
-      currentYear,
-      _outPtr,
-      _outLen,
+    FushiCompute.require().calls.check(
+      call,
+      (f) => f(
+        _input.units,
+        _input.unitCount,
+        _input.lens,
+        _input.count,
+        _extensions.units,
+        _extensions.unitCount,
+        _extensions.lens,
+        _extensions.count,
+        currentYear,
+        _outPtr,
+        _outLen,
+      ),
     );
-    FushiCompute.require().calls.check(symbol, status);
     final Pointer<Uint8> ptr = _outPtr.value;
     final int len = _outLen.value;
     try {

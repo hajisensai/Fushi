@@ -570,7 +570,11 @@ class VideoLibraryScrapeSweep {
   /// 碰一次文件系统，只有整部都不在的作品才会把成员判完。
   Future<bool> _hasPresentMember(VideoSourceScrapeWork work) async {
     for (final VideoBookRow member in work.members) {
-      if (await _memberExists(member.videoPath)) return true;
+      if (await _memberExists(
+        rootRegistry.localPathOrEmpty(member.videoPath),
+      )) {
+        return true;
+      }
     }
     return false;
   }
@@ -668,16 +672,18 @@ class VideoLibraryScrapeSweep {
     List<VideoPendingScrapeWork> identified,
   ) async {
     if (identified.isEmpty) return const <VideoPendingScrapeWork>[];
-    final Set<String> known = await _database.anidbFileIdentityPaths(
+    final Set<StoredPath> known = await _database.anidbFileIdentityPaths(
       identified.expand(
-        (VideoPendingScrapeWork entry) =>
-            entry.work.members.map((VideoBookRow m) => m.videoPath),
+        (VideoPendingScrapeWork entry) => <StoredPath>[
+          for (final VideoBookRow m in entry.work.members) ?m.videoPath,
+        ],
       ),
     );
     return <VideoPendingScrapeWork>[
       for (final VideoPendingScrapeWork entry in identified)
         if (entry.work.members.any(
-          (VideoBookRow m) => !known.contains(m.videoPath),
+          (VideoBookRow m) =>
+              m.videoPath != null && !known.contains(m.videoPath),
         ))
           entry,
     ];

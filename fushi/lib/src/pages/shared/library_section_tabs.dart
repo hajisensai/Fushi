@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// MD3 tab 的左右内边距（逻辑像素，单侧）。
 ///
@@ -257,23 +258,24 @@ class LibrarySectionTabs<T extends Object> extends StatelessWidget {
       onSelect: onSelect,
       child:
           masthead ??
-          (isGlassDesign(context)
-              ? FushiAppleSectionSegments<T>(
-                  tabs: shownTabs,
-                  selected: selectedValue,
-                  onChanged: onSelect,
-                  fill: fill && !floating,
-                  selectedIsCurrent: selectedIsCurrent,
-                )
-              : FushiSectionTabBar<T>(
-                  tabs: shownTabs,
-                  selected: selectedValue,
-                  onChanged: onSelect,
-                  secondary: secondary,
-                  fill: fill,
-                  overflowMenu: overflowMenu,
-                  floating: floating,
-                )),
+          FushiSkinSwitch(
+            apple: (_) => FushiAppleSectionSegments<T>(
+              tabs: shownTabs,
+              selected: selectedValue,
+              onChanged: onSelect,
+              fill: fill && !floating,
+              selectedIsCurrent: selectedIsCurrent,
+            ),
+            material: (_) => FushiSectionTabBar<T>(
+              tabs: shownTabs,
+              selected: selectedValue,
+              onChanged: onSelect,
+              secondary: secondary,
+              fill: fill,
+              overflowMenu: overflowMenu,
+              floating: floating,
+            ),
+          ),
     );
   }
 
@@ -287,10 +289,11 @@ class LibrarySectionTabs<T extends Object> extends StatelessWidget {
     ValueChanged<T> onSelect,
   ) {
     final FushiMastheadRole? role = fushiMastheadRoleOf(context);
-    if (role != null && isGlassDesign(context)) {
+    if (role == null) return null;
+    return FushiSkinSwitch(
       // Apple（Cupertino）导航栏：一级「媒体库 | 在线」与二级视图都是分段控件
       // （设计稿 video_topbar_cupertino_design/v5.html）；窄窗二级铺满整行。
-      return FushiAppleSectionSegments<T>(
+      apple: (BuildContext context) => FushiAppleSectionSegments<T>(
         tabs: shownTabs,
         selected: selectedValue,
         onChanged: onSelect,
@@ -298,23 +301,22 @@ class LibrarySectionTabs<T extends Object> extends StatelessWidget {
             role == FushiMastheadRole.secondary &&
             fushiMastheadCompact(context),
         selectedIsCurrent: selectedIsCurrent,
-      );
-    }
-    return switch (role) {
-      FushiMastheadRole.primary => FushiMastheadSwitch<T>(
-        tabs: shownTabs,
-        selected: selectedValue,
-        onChanged: onSelect,
-        selectedIsCurrent: selectedIsCurrent,
       ),
-      FushiMastheadRole.secondary => FushiMastheadSegmentedTabs<T>(
-        tabs: shownTabs,
-        selected: selectedValue,
-        onChanged: onSelect,
-        selectedIsCurrent: selectedIsCurrent,
-      ),
-      null => null,
-    };
+      material: (_) => switch (role) {
+        FushiMastheadRole.primary => FushiMastheadSwitch<T>(
+          tabs: shownTabs,
+          selected: selectedValue,
+          onChanged: onSelect,
+          selectedIsCurrent: selectedIsCurrent,
+        ),
+        FushiMastheadRole.secondary => FushiMastheadSegmentedTabs<T>(
+          tabs: shownTabs,
+          selected: selectedValue,
+          onChanged: onSelect,
+          selectedIsCurrent: selectedIsCurrent,
+        ),
+      },
+    );
   }
 
   @override
@@ -348,22 +350,23 @@ class LibrarySectionTabs<T extends Object> extends StatelessWidget {
           onSelect: select,
           child:
               _mastheadBody(context, tabs, tabs[index].value, select) ??
-              (isGlassDesign(context)
-                  ? FushiAppleSectionSegments<T>(
-                      tabs: tabs,
-                      selected: tabs[index].value,
-                      onChanged: select,
-                      fill: fill && !floating,
-                      selectedIsCurrent: selectedIsCurrent,
-                    )
-                  : FushiSectionTabBar<T>.controlled(
-                      tabs: tabs,
-                      controller: host,
-                      secondary: secondary,
-                      fill: fill,
-                      overflowMenu: overflowMenu,
-                      floating: floating,
-                    )),
+              FushiSkinSwitch(
+                apple: (_) => FushiAppleSectionSegments<T>(
+                  tabs: tabs,
+                  selected: tabs[index].value,
+                  onChanged: select,
+                  fill: fill && !floating,
+                  selectedIsCurrent: selectedIsCurrent,
+                ),
+                material: (_) => FushiSectionTabBar<T>.controlled(
+                  tabs: tabs,
+                  controller: host,
+                  secondary: secondary,
+                  fill: fill,
+                  overflowMenu: overflowMenu,
+                  floating: floating,
+                ),
+              ),
         );
       },
     );
@@ -915,7 +918,6 @@ class _FushiSectionTabBarState<T extends Object>
     if (widget.secondary) {
       return _CompactSecondaryTabsFrame(
         naturalWidth: _floatingNaturalWidth(context),
-        stretch: _stretchSecondary(context),
         child: bar,
       );
     }
@@ -925,29 +927,18 @@ class _FushiSectionTabBarState<T extends Object>
     );
   }
 
-  /// 二级内容域的紧凑分段胶囊（`floating` + `secondary`，Material 设计系统）。
-  /// Apple 设计系统沿用二级文字页签（下划线跟字走），只换成贴合内容宽。
-  bool get _compactSecondary =>
-      widget.floating && widget.secondary && !isGlassDesign(context);
-
-  /// 二级紧凑分段胶囊撑满整行、等分各段，与下方内容左右边缘对齐（2026-10-20
-  /// 用户：「这个做成全宽的」「横屏那个二级页也全宽吧」）。
-  bool _stretchSecondary(BuildContext context) => _compactSecondary;
-
   /// 浮动胶囊里整排页签的自然宽：与 [_resolveLayout] 同一把量尺（真实字体
   /// 量文字进距），加上各段内边距（Apple 还有文字内衬与页签条两端外边距）。
   double _floatingNaturalWidth(BuildContext context) {
-    final bool apple = isGlassDesign(context);
+    final _SectionTabSkin skin = _SectionTabSkin.of(context);
     final List<double> widths = _measureLabels(
       context,
       _labelStyleBase(
         context,
-      ).copyWith(fontSize: _baseFontSize(context, apple)),
+      ).copyWith(fontSize: skin.baseFontSize(_titleSmallSize(context))),
     );
-    final double perTab = apple
-        ? _kSectionTabAppleLabelPadding * 2 + kFushiAppleTabContentInset * 2
-        : _kSectionTabHorizontalPadding * 2;
-    double total = apple ? 16.0 : 0.0;
+    final double perTab = skin.labelPadding * 2 + skin.contentInset;
+    double total = skin.floatingStripInset;
     for (final double width in widths) {
       total += width + perTab;
     }
@@ -998,38 +989,38 @@ class _FushiSectionTabBarState<T extends Object>
     if (!widget.fill || !maxWidth.isFinite || n == 0) {
       return const _SectionTabLayout(fit: _SectionTabFit.scroll);
     }
+    final _SectionTabSkin skin = _SectionTabSkin.of(context);
     if (widget.floating) {
-      // 二级紧凑胶囊撑满整行：最宽段 + 默认内边距在等分格里放得下就
+      // 二级紧凑胶囊（M3E）撑满整行：最宽段 + 默认内边距在等分格里放得下就
       // 等分铺满，放不下仍退回胶囊里横滑。
-      if (_stretchSecondary(context)) {
-        final double widest = _measureLabels(
-          context,
-          _labelStyleBase(
+      return skin.floatingLayout(
+        secondary: widget.secondary,
+        stretched: () {
+          final double widest = _measureLabels(
             context,
-          ).copyWith(fontSize: _baseFontSize(context, false)),
-        ).reduce(math.max);
-        if ((widest + _kSectionTabHorizontalPadding * 2) * n <= maxWidth) {
-          return const _SectionTabLayout(fit: _SectionTabFit.fill);
-        }
-      }
-      return const _SectionTabLayout(fit: _SectionTabFit.scroll);
+            _labelStyleBase(
+              context,
+            ).copyWith(fontSize: skin.baseFontSize(_titleSmallSize(context))),
+          ).reduce(math.max);
+          if ((widest + skin.labelPadding * 2) * n <= maxWidth) {
+            return const _SectionTabLayout(fit: _SectionTabFit.fill);
+          }
+          return const _SectionTabLayout(fit: _SectionTabFit.scroll);
+        },
+      );
     }
-    final bool apple = isGlassDesign(context);
     // Apple 页签条自带左右各 8 的外边距（_FushiGlassTabBar 的 padding 默认值）；
     // M3E 分段胶囊轨道贴齐页边（trackInset: 0，见 [_buildTabBar]），两侧只吃
     // 轨道内边距 [kFushiM3eFlushTabTrackInset]。
-    final double available =
-        maxWidth - (apple ? 16.0 : kFushiM3eFlushTabTrackInset * 2);
-    final double basePadding = apple
-        ? _kSectionTabAppleLabelPadding
-        : _kSectionTabHorizontalPadding;
+    final double available = maxWidth - skin.stripInset;
+    final double basePadding = skin.labelPadding;
     // Apple 文字页签在 label 内边距里还给文字两侧各留一圈内衬（悬停 / 焦点底的
     // 呼吸位），每段实际多占这一截。漏算它时窄屏 4 段（浏览页「发现 / 在线源 /
     // 扩展 / 下载」）被判成「等分放得下」，实际「在线源」被 Tab 的渐隐截断
     // （2026-10-05 用户截图）。
-    final double inset = apple ? kFushiAppleTabContentInset * 2 : 0.0;
+    final double inset = skin.contentInset;
     final TextStyle style = _labelStyleBase(context);
-    final double baseFont = _baseFontSize(context, apple);
+    final double baseFont = skin.baseFontSize(_titleSmallSize(context));
     final List<double> fonts = <double>[
       baseFont,
       for (final double size in const <double>[13.0, 12.0])
@@ -1119,13 +1110,9 @@ class _FushiSectionTabBarState<T extends Object>
         fontWeight: FontWeight.w600,
       );
 
-  /// 默认档字号：MD3 是 titleSmall；Apple 页签把它钳在 12–15（与
-  /// `_FushiGlassTabBar` 同口径）。
-  double _baseFontSize(BuildContext context, bool apple) {
-    final double size =
-        Theme.of(context).textTheme.titleSmall?.fontSize ?? 14.0;
-    return apple ? size.clamp(12.0, 15.0) : size;
-  }
+  /// 主题 titleSmall 字号（默认档字号的来源，见 [_SectionTabSkin.baseFontSize]）。
+  double _titleSmallSize(BuildContext context) =>
+      Theme.of(context).textTheme.titleSmall?.fontSize ?? 14.0;
 
   /// 溢出档的显示用 controller：长度 = 可见段数，下标 = 选中段在可见段里的位置。
   ///
@@ -1230,7 +1217,7 @@ class _FushiSectionTabBarState<T extends Object>
             // 也不 rebuild），得靠这次校正把它拉回来。
             _scheduleProjection();
           };
-    // 二级页签都矮一档（36）：浮动形态（[_compactSecondary]）装进 44 高的扁平
+    // 二级页签都矮一档（36）：浮动 M3E 形态（[_CompactSecondaryTabsFrame]）装进 44 高的扁平
     // 分段胶囊；库页二级下划线页签（非浮动 secondary）直接 36 高，不占 TabBar
     // 默认的 46，与上面 56 高的悬浮一级页签胶囊层级分明。
     final double? tabHeight = widget.secondary
@@ -1260,33 +1247,6 @@ class _FushiSectionTabBarState<T extends Object>
     final TabAlignment alignment = scrollable
         ? TabAlignment.start
         : TabAlignment.fill;
-    if (_compactSecondary) {
-      final ColorScheme cs = Theme.of(context).colorScheme;
-      // 二级内容域：外框 [_CompactSecondaryTabsFrame] 是一条扁平的 tonal 分段
-      // 胶囊（无投影），TabBar 不带轨道；选中段是一枚 secondaryContainer 小胶囊。
-      return FushiTabBar(
-        controller: controller,
-        track: false,
-        padding: EdgeInsets.zero,
-        isScrollable: scrollable,
-        tabAlignment: alignment,
-        dividerHeight: 0,
-        labelStyle: labelStyle,
-        unselectedLabelStyle: unselectedLabelStyle,
-        labelPadding: labelPadding,
-        onTap: onTap,
-        indicator: ShapeDecoration(
-          shape: const StadiumBorder(),
-          color: cs.secondaryContainer,
-        ),
-        indicatorSize: TabBarIndicatorSize.tab,
-        indicatorAnimation: TabIndicatorAnimation.elastic,
-        labelColor: cs.onSecondaryContainer,
-        unselectedLabelColor: cs.onSurfaceVariant,
-        splashBorderRadius: const BorderRadius.all(Radius.circular(999)),
-        tabs: tabs,
-      );
-    }
     if (widget.floating && !widget.secondary) {
       final ColorScheme cs = Theme.of(context).colorScheme;
       // 只要一层胶囊：外框 [_FloatingSectionTabsFrame] 就是 M3E floating
@@ -1332,7 +1292,7 @@ class _FushiSectionTabBarState<T extends Object>
       // 细下划线 + 整排淡分隔线，与一级的按钮组胶囊拉开层级；不再是分段胶囊。
       // 视觉只有 36 高，但命中区不能跟着降到 48dp 以下（M3 触控目标）：上下补
       // 透明命中带，点在带里等同点在同一列的页签上（[_SectionTabTapTarget]）。
-      return _SectionTabTapTarget(
+      Widget underlined() => _SectionTabTapTarget(
         minHeight: _kSectionTabMinTapHeight,
         child: FushiTabBar.secondary(
           controller: controller,
@@ -1345,6 +1305,39 @@ class _FushiSectionTabBarState<T extends Object>
           onTap: onTap,
           tabs: tabs,
         ),
+      );
+      if (!widget.floating) return underlined();
+      // 浮动二级：M3E 是紧凑分段胶囊（[_CompactSecondaryTabsFrame]）；Apple 沿用
+      // 二级文字页签（下划线跟字走），只换成贴合内容宽。
+      return FushiSkinSwitch(
+        apple: (_) => underlined(),
+        material: (BuildContext context) {
+          final ColorScheme cs = Theme.of(context).colorScheme;
+          // 二级内容域：外框 [_CompactSecondaryTabsFrame] 是一条扁平的 tonal 分段
+          // 胶囊（无投影），TabBar 不带轨道；选中段是一枚 secondaryContainer 小胶囊。
+          return FushiTabBar(
+            controller: controller,
+            track: false,
+            padding: EdgeInsets.zero,
+            isScrollable: scrollable,
+            tabAlignment: alignment,
+            dividerHeight: 0,
+            labelStyle: labelStyle,
+            unselectedLabelStyle: unselectedLabelStyle,
+            labelPadding: labelPadding,
+            onTap: onTap,
+            indicator: ShapeDecoration(
+              shape: const StadiumBorder(),
+              color: cs.secondaryContainer,
+            ),
+            indicatorSize: TabBarIndicatorSize.tab,
+            indicatorAnimation: TabIndicatorAnimation.elastic,
+            labelColor: cs.onSecondaryContainer,
+            unselectedLabelColor: cs.onSurfaceVariant,
+            splashBorderRadius: const BorderRadius.all(Radius.circular(999)),
+            tabs: tabs,
+          );
+        },
       );
     }
     return FushiTabBar(
@@ -1492,10 +1485,18 @@ class _SectionTabMoreButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final Color color = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final _MoreButtonStyle style = fushiStyleBySkin<_MoreButtonStyle>(
+      context,
+      material: () =>
+          const _MoreButtonStyle(icon: Icons.expand_more, iconSize: 24),
+      apple: () => const _MoreButtonStyle(
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        icon: CupertinoIcons.chevron_down,
+        iconSize: 17,
+      ),
+    );
+    final Color color = FushiRoleColors.of(context).secondaryLabel;
     return FushiTooltip(
       message: t.common_more_actions,
       child: Semantics(
@@ -1504,16 +1505,12 @@ class _SectionTabMoreButton extends StatelessWidget {
         child: InkResponse(
           onTap: onTap,
           radius: _kSectionTabMoreWidth / 2,
-          splashFactory: apple ? NoSplash.splashFactory : null,
-          highlightColor: apple ? Colors.transparent : null,
+          splashFactory: style.splashFactory,
+          highlightColor: style.highlightColor,
           child: SizedBox(
             width: _kSectionTabMoreWidth,
             height: _kSectionTabMoreWidth,
-            child: Icon(
-              apple ? CupertinoIcons.chevron_down : Icons.expand_more,
-              size: apple ? 17 : 24,
-              color: color,
-            ),
+            child: Icon(style.icon, size: style.iconSize, color: color),
           ),
         ),
       ),
@@ -1543,12 +1540,9 @@ class _SectionTabOverflowFade extends StatelessWidget {
   Widget build(BuildContext context) {
     // eink：渐隐是一条灰阶过渡带 = 抖动噪点；去掉，尾端 tab 直接截断（横向拖滚照常）。
     if (isEinkTheme(context)) return const SizedBox.shrink();
-    final bool apple = isGlassDesign(context);
-    final Color background = floating && secondary && !apple
-        ? _CompactSecondaryTabsFrame.colorOf(context)
-        : floating && !apple
-        ? FushiFloatingToolbarSurface.colorOf(context)
-        : Theme.of(context).scaffoldBackgroundColor;
+    final Color background = _SectionTabSkin.of(
+      context,
+    ).fadeBackground(context, floating: floating, secondary: secondary);
     return IgnorePointer(
       child: SizedBox(
         width: _kSectionTabOverflowFadeWidth,
@@ -1590,27 +1584,23 @@ class _FloatingSectionTabsFrame extends StatelessWidget {
         final double width = constraints.maxWidth.isFinite
             ? math.min(wanted, constraints.maxWidth)
             : wanted;
-        // Apple：顶部文字页签（用户 2026-10-04 定的 iOS 文字页签 + 下划线）直接
-        // 排在页面上，不装进 M3E 的悬浮工具栏胶囊——iOS 没有「页签条套一枚浮起
-        // 的实色胶囊」这种形态，玻璃只给控件。
-        if (isGlassDesign(context)) {
-          return Align(
-            alignment: AlignmentDirectional.centerStart,
-            widthFactor: constraints.maxWidth.isFinite ? null : 1,
-            child: SizedBox(width: width, child: child),
-          );
-        }
         return Align(
           alignment: AlignmentDirectional.centerStart,
           widthFactor: constraints.maxWidth.isFinite ? null : 1,
           child: SizedBox(
             width: width,
-            child: FushiFloatingToolbarSurface(
-              padding: const EdgeInsets.symmetric(
-                horizontal: _horizontalPadding,
-                vertical: 4,
+            child: FushiSkinSwitch(
+              // Apple：顶部文字页签（用户 2026-10-04 定的 iOS 文字页签 + 下划线）
+              // 直接排在页面上，不装进 M3E 的悬浮工具栏胶囊——iOS 没有「页签条套
+              // 一枚浮起的实色胶囊」这种形态，玻璃只给控件。
+              apple: (_) => child,
+              material: (_) => FushiFloatingToolbarSurface(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: _horizontalPadding,
+                  vertical: 4,
+                ),
+                child: child,
               ),
-              child: child,
             ),
           ),
         );
@@ -1627,14 +1617,10 @@ class _CompactSecondaryTabsFrame extends StatelessWidget {
   const _CompactSecondaryTabsFrame({
     required this.naturalWidth,
     required this.child,
-    this.stretch = false,
   });
 
   /// 整排页签的自然宽（不含胶囊内边距）。
   final double naturalWidth;
-
-  /// 撑满可用宽，不再按自然宽贴左。
-  final bool stretch;
   final Widget child;
 
   static const double _padding = 4;
@@ -1644,40 +1630,55 @@ class _CompactSecondaryTabsFrame extends StatelessWidget {
       Theme.of(context).colorScheme.surfaceContainerHigh;
 
   @override
-  Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Apple 不画底，二级文字页签按内容宽贴左（超出时吃满可用宽）。
+    apple: (_) => LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double wanted = naturalWidth + 2;
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          widthFactor: constraints.maxWidth.isFinite ? null : 1,
+          child: SizedBox(
+            width: constraints.maxWidth.isFinite
+                ? math.min(wanted, constraints.maxWidth)
+                : wanted,
+            child: child,
+          ),
+        );
+      },
+    ),
+    material: _buildCapsule,
+  );
+
+  /// M3E：扁平 tonal 全胶囊撑满整行、等分各段，与下方内容左右边缘对齐
+  /// （2026-10-20 用户：「这个做成全宽的」「横屏那个二级页也全宽吧」）。
+  Widget _buildCapsule(BuildContext context) {
     final bool eink = isEinkTheme(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final double wanted = naturalWidth + (apple ? 0 : _padding * 2) + 2;
-        final double width = !constraints.maxWidth.isFinite
-            ? wanted
-            : stretch
+        final double wanted = naturalWidth + _padding * 2 + 2;
+        final double width = constraints.maxWidth.isFinite
             ? constraints.maxWidth
-            : math.min(wanted, constraints.maxWidth);
-        final Widget content = apple
-            ? child
-            : DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: colorOf(context),
-                  shape: StadiumBorder(
-                    side: eink
-                        ? BorderSide(color: cs.outline)
-                        : BorderSide.none,
-                  ),
-                ),
-                child: ClipPath(
-                  clipper: const ShapeBorderClipper(shape: StadiumBorder()),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: Padding(
-                      padding: const EdgeInsets.all(_padding),
-                      child: child,
-                    ),
-                  ),
-                ),
-              );
+            : wanted;
+        final Widget content = DecoratedBox(
+          decoration: ShapeDecoration(
+            color: colorOf(context),
+            shape: StadiumBorder(
+              side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+            ),
+          ),
+          child: ClipPath(
+            clipper: const ShapeBorderClipper(shape: StadiumBorder()),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Padding(
+                padding: const EdgeInsets.all(_padding),
+                child: child,
+              ),
+            ),
+          ),
+        );
         return Align(
           alignment: AlignmentDirectional.centerStart,
           widthFactor: constraints.maxWidth.isFinite ? null : 1,
@@ -1695,4 +1696,136 @@ SectionTabOrderStore? resolveSectionTabOrderStore(BuildContext context) {
   final SectionTabOrderStore? scoped = SectionTabOrderScope.maybeOf(context);
   if (scoped != null) return scoped;
   return sectionTabOrderAppFallback?.call(context);
+}
+
+/// 页签条按设计系统的度量与形态：默认字号、段内边距、文字内衬、条两端外边距，
+/// 浮动形态的布局档与外框，边缘渐隐的底色。
+sealed class _SectionTabSkin implements FushiSkinStyle {
+  const _SectionTabSkin();
+
+  static _SectionTabSkin of(BuildContext context) =>
+      fushiStyleBySkin<_SectionTabSkin>(
+        context,
+        material: () => const _MaterialSectionTabSkin(),
+        apple: () => const _AppleSectionTabSkin(),
+      );
+
+  /// 默认档字号（由主题 titleSmall 字号 [titleSmall] 派生）。
+  double baseFontSize(double titleSmall);
+
+  /// 默认单侧段内边距。
+  double get labelPadding;
+
+  /// 每段文字两侧内衬合计（Apple 悬停 / 焦点底的呼吸位）。
+  double get contentInset;
+
+  /// 非浮动页签条两端外边距合计。
+  double get stripInset;
+
+  /// 浮动胶囊里整排页签两端的额外外边距合计。
+  double get floatingStripInset;
+
+  /// 浮动形态的布局档：[stretched] 是「二级紧凑胶囊撑满整行」的判定。
+  _SectionTabLayout floatingLayout({
+    required bool secondary,
+    required _SectionTabLayout Function() stretched,
+  });
+
+  /// 边缘渐隐的底色（要与页签条所在的面同色才盖得住）。
+  Color fadeBackground(
+    BuildContext context, {
+    required bool floating,
+    required bool secondary,
+  });
+}
+
+/// M3E：titleSmall 原字号、16 段内边距；轨道贴齐页边只吃轨道内边距；浮动二级是
+/// 撑满整行的紧凑分段胶囊。
+final class _MaterialSectionTabSkin extends _SectionTabSkin {
+  const _MaterialSectionTabSkin();
+
+  @override
+  double baseFontSize(double titleSmall) => titleSmall;
+
+  @override
+  double get labelPadding => _kSectionTabHorizontalPadding;
+
+  @override
+  double get contentInset => 0;
+
+  @override
+  double get stripInset => kFushiM3eFlushTabTrackInset * 2;
+
+  @override
+  double get floatingStripInset => 0;
+
+  @override
+  _SectionTabLayout floatingLayout({
+    required bool secondary,
+    required _SectionTabLayout Function() stretched,
+  }) => secondary
+      ? stretched()
+      : const _SectionTabLayout(fit: _SectionTabFit.scroll);
+
+  @override
+  Color fadeBackground(
+    BuildContext context, {
+    required bool floating,
+    required bool secondary,
+  }) => floating && secondary
+      ? _CompactSecondaryTabsFrame.colorOf(context)
+      : floating
+      ? FushiFloatingToolbarSurface.colorOf(context)
+      : Theme.of(context).scaffoldBackgroundColor;
+}
+
+/// Apple：字号钳在 12–15、12 段内边距加文字内衬（与 `_FushiGlassTabBar` 同口径），
+/// 条两端各 8 外边距；浮动形态不装胶囊，按内容宽横滑。
+final class _AppleSectionTabSkin extends _SectionTabSkin {
+  const _AppleSectionTabSkin();
+
+  @override
+  double baseFontSize(double titleSmall) => titleSmall.clamp(12.0, 15.0);
+
+  @override
+  double get labelPadding => _kSectionTabAppleLabelPadding;
+
+  @override
+  double get contentInset => kFushiAppleTabContentInset * 2;
+
+  @override
+  double get stripInset => 16;
+
+  @override
+  double get floatingStripInset => 16;
+
+  @override
+  _SectionTabLayout floatingLayout({
+    required bool secondary,
+    required _SectionTabLayout Function() stretched,
+  }) => const _SectionTabLayout(fit: _SectionTabFit.scroll);
+
+  @override
+  Color fadeBackground(
+    BuildContext context, {
+    required bool floating,
+    required bool secondary,
+  }) => Theme.of(context).scaffoldBackgroundColor;
+}
+
+/// 溢出档「更多」按钮：Apple 去水波 / 高亮 + SF chevron 17；MD3 圆形水波 +
+/// expand_more 24。
+@immutable
+final class _MoreButtonStyle implements FushiSkinStyle {
+  const _MoreButtonStyle({
+    this.splashFactory,
+    this.highlightColor,
+    required this.icon,
+    required this.iconSize,
+  });
+
+  final InteractiveInkFeatureFactory? splashFactory;
+  final Color? highlightColor;
+  final IconData icon;
+  final double iconSize;
 }

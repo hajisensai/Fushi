@@ -729,7 +729,6 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
               canMoveUp: false,
               canMoveDown: false,
               remote: true,
-              apple: true,
             ),
           ),
         );

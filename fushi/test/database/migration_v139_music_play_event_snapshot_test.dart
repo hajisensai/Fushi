@@ -184,10 +184,16 @@ void main() {
 
       final MusicRecentPlay plugin = plays[1];
       expect(plugin.track, isNull);
-      expect(plugin.event.path, 'fushi-music-plugin://demo/123');
+      expect(
+        rootRegistry.resolveNullable(plugin.event.path),
+        'fushi-music-plugin://demo/123',
+      );
       expect(plugin.event.title, '夜に駆ける');
       expect(plugin.event.durationMs, 261000);
-      expect(plugin.event.coverPath, 'https://img.example/cover.jpg');
+      expect(
+        rootRegistry.resolveNullable(plugin.event.coverPath),
+        'https://img.example/cover.jpg',
+      );
 
       expect(plays[2].track?.trackUid, 'local2');
       expect(plays[3].track, isNull);
@@ -244,7 +250,7 @@ void main() {
         ],
       );
       expect(sources.first.title, '新名');
-      expect(sources.first.cover, 'cover-新名');
+      expect(rootRegistry.resolveNullable(sources.first.cover), 'cover-新名');
       expect(sources.first.lastPlayedAt, 30);
 
       final List<MusicRecentSource> onlyPlaylists = await db
@@ -276,7 +282,7 @@ void main() {
 MusicTracksCompanion _track(String uid, {required String album}) =>
     MusicTracksCompanion.insert(
       trackUid: uid,
-      path: '/music/$uid.flac',
+      path: rootRegistry.toStored('/music/$uid.flac'),
       title: 'title-$uid',
       albumUid: Value<String?>(album),
       fileMtimeAt: 1,

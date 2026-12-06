@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/real_until.dart';
 
 /// 发现源直链下载的行内状态（Audiobookshelf 条目页的下载入口用它）。
 ///
@@ -225,9 +226,10 @@ void main() {
     // 入队放进 runAsync：队列的执行体要做真文件 IO，留在假时钟 zone 里不会推进。
     await tester.runAsync(() async {
       queue.enqueue(_item('book'), destinationDir: dir.path);
-      for (int i = 0; i < 200 && !queue.tasks.single.isFinished; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => queue.tasks.single.isFinished,
+        what: 'queue.tasks.single.isFinished',
+      );
     });
     await tester.pump();
     expect(queue.tasks.single.status, DiscoveryDownloadStatus.done);

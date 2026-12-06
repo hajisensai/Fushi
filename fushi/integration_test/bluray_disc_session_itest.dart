@@ -51,7 +51,7 @@ void main() {
       expect(await waitForHome(tester), isTrue);
       FlutterError.onError = errorHandler;
       final AppModel appModel = await enableFocusNavigation(tester);
-      expect(appModel.videoDiscAutoFullscreen, isTrue);
+      expect(appModel.prefsRepo.videoDiscAutoFullscreen, isTrue);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final String uid =
           'video/itest-disc-session-${DateTime.now().microsecondsSinceEpoch}';
@@ -59,7 +59,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('BD session integration fixture'),
-          videoPath: Value(entryPath),
+          videoPath: Value(rootRegistry.toStored(entryPath)),
         ),
       );
 

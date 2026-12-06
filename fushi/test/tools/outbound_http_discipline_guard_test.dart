@@ -1,3 +1,13 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_torrent/lib/**
+
 /// 守卫（BUG-1498）：**出站 HTTP 客户端的统一装配纪律**。
 ///
 /// ## 为什么要守

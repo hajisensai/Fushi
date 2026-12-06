@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart'
@@ -26,6 +27,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/test_music_host.dart';
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
 
@@ -98,18 +100,18 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: _Backend.new),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
   );
 
   @override
-  MusicSession get musicSession => _session;
+  MusicHost createMusicHost() => TestMusicHost(this, session: () => _session);
 }
 
 MusicTracksCompanion _track(String uid) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'Song $uid',
   artistCredit: const Value<String?>('Singer'),
   fileMtimeAt: 1,
@@ -229,7 +231,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('music-track-c')));
     await tester.pumpAndSettle();
     expect(find.text(t.music_selection_count(n: 2)), findsOneWidget);
-    expect(app.musicSession.engine.current, isNull, reason: '多选态点行不起播');
+    expect(
+      app.musicHost.musicSession.engine.current,
+      isNull,
+      reason: '多选态点行不起播',
+    );
 
     // 歌曲视图（不在歌单页）没有「从歌单移除」。
     expect(
@@ -274,7 +280,7 @@ void main() {
       find.byKey(const ValueKey<String>('music-selection-add-to-queue')),
     );
     await tester.pumpAndSettle();
-    final MusicPlayerEngine engine = app.musicSession.engine;
+    final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
     expect(engine.queue.map((MusicPlayItem i) => i.trackUid), <String>[
       'a',
       'b',
@@ -482,7 +488,11 @@ void main() {
     await tester.longPress(row('e1'));
     await tester.pumpAndSettle();
     expect(find.text(t.music_selection_count(n: 2)), findsOneWidget);
-    expect(app.musicSession.engine.current, isNull, reason: '多选态点行不起播');
+    expect(
+      app.musicHost.musicSession.engine.current,
+      isNull,
+      reason: '多选态点行不起播',
+    );
 
     await tester.tap(
       find.byKey(const ValueKey<String>('music-selection-remove-from-library')),

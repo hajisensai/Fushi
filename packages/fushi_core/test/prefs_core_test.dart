@@ -321,8 +321,14 @@ void main() {
       await cold.load();
       cold.requireLoaded();
       expect(cold.get(_size), 18);
-      PrefsCore.fixed(const <String, String>{}).requireLoaded();
-      expect(PrefsCore.fixed(const <String, String>{}).get(_size), 16);
+      PrefsCore.fixed(
+        const <String, String>{},
+        liveValue: null,
+      ).requireLoaded();
+      expect(
+        PrefsCore.fixed(const <String, String>{}, liveValue: null).get(_size),
+        16,
+      );
     });
   });
 
@@ -639,11 +645,22 @@ void main() {
   test('只读快照：读照常，写一律抛', () {
     final PrefsCore fixed = PrefsCore.fixed(<String, String>{
       'font_size': _enc(12),
-    });
+    }, liveValue: null);
     expect(fixed.get(_size), 12);
     expect(fixed.isReadOnly, isTrue);
-    expect(() => fixed.set(_size, 1), throwsUnsupportedError);
-    expect(() => fixed.load(), throwsUnsupportedError);
+    expect(() => fixed.set(_size, 1), throwsA(isA<InvariantError>()));
+    expect(() => fixed.load(), throwsA(isA<InvariantError>()));
+  });
+
+  test('只读快照与活动实例同一读出换算（liveValue）', () {
+    final PrefsCore fixed = PrefsCore.fixed(
+      <String, String>{'p': 's:fushi-root://documents/a.ttf', 'q': 's:x'},
+      liveValue: (String key, String raw) =>
+          key == 'p' ? raw.replaceFirst('fushi-root://documents/', '/d/') : raw,
+    );
+    expect(fixed.rawOf('p'), 's:/d/a.ttf');
+    expect(fixed.baseRawOf('p'), 's:/d/a.ttf');
+    expect(fixed.rawOf('q'), 's:x');
   });
 
   group('连接上的唯一实例', () {

@@ -28,7 +28,8 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show openLocalVideoBook;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -92,7 +93,7 @@ Future<String> _seedVideo(VideoBookRepository repo, Directory dir) async {
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('covered-home'),
-      videoPath: Value(File(videoPath).absolute.path),
+      videoPath: Value(rootRegistry.toStored(File(videoPath).absolute.path)),
     ),
   );
   return bookUid;

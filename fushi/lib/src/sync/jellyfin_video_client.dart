@@ -27,17 +27,16 @@
 //   「较新时间戳者胜」合并，语义是 last-write-wins；[putRemoteVideoPosition]
 //   的 updatedAtMs 只在本端语境有意义，不上传。
 
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
-
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
@@ -64,7 +63,7 @@ import 'package:fushi/src/media/video/media_server/media_server_route_failover.d
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
-    show videoEpisodeToken;
+    show videoEpisodeShortLabel, videoEpisodeToken;
 
 /// 1 毫秒 = 10000 个 Jellyfin tick（100ns）。
 const int kTicksPerMs = 10000;
@@ -3989,9 +3988,10 @@ class JellyfinVideoClient
     if (number == null || number <= 0) return null;
     final int? seasonNumber = item.seasonNumber;
     final String show = (item.seriesName ?? series?.name ?? '').trim();
-    final String where = seasonNumber == null
-        ? 'E$number'
-        : 'S${seasonNumber}E$number';
+    final String where = videoEpisodeShortLabel(
+      season: seasonNumber,
+      episode: number,
+    );
     final int? seasonCount = season?.childCount;
     return RemoteAnimeEpisode(
       mediaKey: mediaKey,
@@ -4293,7 +4293,7 @@ class JellyfinVideoClient
 
   /// 进度心跳的最小间隔。Jellyfin web 客户端就是 10s 一档。
   ///
-  /// 调用方（video_fushi_page 的 _persistRemotePosition）是**每秒**级的位置回调；
+  /// 调用方（video_fushi_page 的 _recordAndReportRemoteProgress）是**每秒**级的位置回调；
   /// 不节流就是一集 24 分钟番打约 1400 次上报。
   static const int kPositionReportIntervalMs = 10000;
 

@@ -34,14 +34,14 @@
 /// 主 isolate 只发内核命令（导出时内核直接把 `ops.bin` 写进临时文件，导入时内核直接读临时文件——操作字节不经 Dart 内存）。
 library;
 
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, runIsolateWithRoots;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsOpTooLargeException;
@@ -195,7 +195,7 @@ Future<SrsFushiSrsExport> _runWriteFushiSrs({
   required String outPath,
   required String? mediaRootPath,
   required List<String> mediaNames,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () =>
       _writeFushiSrs(opsPath, manifestJson, outPath, mediaRootPath, mediaNames),
   debugName: 'srs-fushisrs-export',
@@ -443,7 +443,7 @@ Future<Map<String, Object?>> _kernelLegacyImport(
 Future<_FushiSrsRead> _runReadFushiSrs({
   required String path,
   required String opsPath,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => _readFushiSrs(path, opsPath),
   debugName: 'srs-fushisrs-import',
 );
@@ -453,7 +453,7 @@ Future<List<String>> _runCopyFushiSrsMedia({
   required String path,
   required String mediaRootPath,
   bool legacy = false,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => legacy
       ? _copyLegacyMedia(path, mediaRootPath)
       : _copyFushiSrsMedia(path, mediaRootPath),

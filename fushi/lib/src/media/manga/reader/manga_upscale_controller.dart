@@ -20,12 +20,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
     show mangaTextBoxSignature;
+import 'package:fushi/src/model_assets/app_model_assets.dart';
 import 'package:fushi/src/onnx/onnx_inference_ort.dart' show ortRuntimeInfo;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_asr_core/asr_core.dart'
-    show DownloadableModelFile, ModelFileDownloader;
+    show DownloadableModelFile, ModelDownloadEvent, ModelFileDownloader;
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
@@ -201,26 +203,29 @@ class MangaUpscaleActivation {
   final bool downgraded;
 }
 
-/// 进程级：运行时、模型、引擎配置。
+/// 进程级：运行时、模型、引擎配置。模型下载经全应用 `modelAssets`
+/// （[MangaUpscaleModelAsset]，一个文件一个单飞键）：本类不另记单飞表。
 class MangaUpscaleService {
-  MangaUpscaleService._() : _downloadModels = downloadMangaUpscaleModels;
+  MangaUpscaleService._() : _downloadModels = null, _assets = modelAssets;
 
-  /// 测试用：注入下载实现。
+  /// 测试用：注入下载实现与管理器。
   @visibleForTesting
   MangaUpscaleService.forTesting({
-    required Future<void> Function(Directory, List<MangaUpscaleModelFile>)
-    download,
-  }) : _downloadModels = download;
+    required MangaUpscaleModelDownload download,
+    ModelAssetManager? assets,
+  }) : _downloadModels = download,
+       _assets = assets ?? modelAssets;
 
-  final Future<void> Function(Directory, List<MangaUpscaleModelFile>)
-  _downloadModels;
+  /// null = 用 provider 自带的下载（[MangaUpscaleModelAsset.install]）。
+  final MangaUpscaleModelDownload? _downloadModels;
+  final ModelAssetManager _assets;
 
   static final MangaUpscaleService instance = MangaUpscaleService._();
 
   Future<bool>? _started;
-  Future<MangaUpscaleActivation?> _tail =
-      Future<MangaUpscaleActivation?>.value();
-  final Map<String, Future<void>> _downloads = <String, Future<void>>{};
+
+  /// 上一次 [activate] 结束的信号（只正常结束，见 [activate]）。
+  Future<void> _tail = Future<void>.value();
 
   Stream<FfcUpscaleEvent> get events => FushiComputeUpscale.instance.events;
 
@@ -263,16 +268,22 @@ class MangaUpscaleService {
 
   /// 启用 [requested] 档（串行：同一时刻只有一次配置在进行）。不可用返回 null。要下载模型时先调
   /// [onDownload]。
+  ///
+  /// 串行靠一条只表示「上一次配置结束了」的链（[_tail] 由 Completer 正常结束，从不带错误）：上一次
+  /// 的失败已经交给了它自己的调用方，这里不必、也不该再把它接住换成「接着跑」。
   Future<MangaUpscaleActivation?> activate(
     FfcUpscaleTier requested, {
     void Function()? onDownload,
-  }) {
-    final Future<MangaUpscaleActivation?> next = _tail.then(
-      (_) => _activate(requested, onDownload),
-      onError: (Object _) => _activate(requested, onDownload),
-    );
-    _tail = next;
-    return next;
+  }) async {
+    final Future<void> previous = _tail;
+    final Completer<void> settled = Completer<void>();
+    _tail = settled.future;
+    try {
+      await previous;
+      return await _activate(requested, onDownload);
+    } finally {
+      settled.complete();
+    }
   }
 
   Future<MangaUpscaleActivation?> _activate(
@@ -330,9 +341,6 @@ class MangaUpscaleService {
     }
   }
 
-  static bool _sized(File file, MangaUpscaleModelFile model) =>
-      file.existsSync() && file.lengthSync() == model.expectedBytes;
-
   /// 测试入口：同 [_ensureModels]。
   @visibleForTesting
   Future<void> ensureModels(
@@ -349,49 +357,109 @@ class MangaUpscaleService {
     final List<MangaUpscaleModelFile> missing = files
         .where(
           (MangaUpscaleModelFile f) =>
-              !_sized(File(p.join(dir.path, f.fileName)), f),
+              !_mangaUpscaleModelSized(File(p.join(dir.path, f.fileName)), f),
         )
         .toList();
     if (missing.isEmpty) return;
     onDownload?.call();
-    final String slot = missing
-        .map((MangaUpscaleModelFile f) => f.fileName)
-        .join('|');
-    // whenComplete 的回调不能返回 `_downloads.remove(slot)`：那是被 await 的这个 Future 本身，
-    // whenComplete 会等回调返回的 Future 完成——自己等自己，永远不完成（真机实测卡死在这里）。
-    await (_downloads[slot] ??= _download(dir, missing).whenComplete(() {
-      _downloads.remove(slot);
-    }));
+    // 一个文件一个单飞键：轻量档与高质量档共用的那个文件只会有一个写者（旧的
+    // 「按缺失集合拼槽位」在两档缺的集合不同时会各起一个写者写同一个文件）。
+    await Future.wait(<Future<void>>[
+      for (final MangaUpscaleModelFile file in missing)
+        _assets
+            .ensure(
+              MangaUpscaleModelAsset(
+                dir: dir,
+                file: file,
+                download: _downloadModels,
+              ),
+            )
+            .drain<void>(),
+    ]);
   }
+}
 
-  Future<void> _download(Directory dir, List<MangaUpscaleModelFile> files) =>
-      _downloadModels(dir, files);
+/// 超分模型下载实现的替身类型（测试注入；生产走 [MangaUpscaleModelAsset] 自带的下载）。
+typedef MangaUpscaleModelDownload =
+    Stream<ModelDownloadEvent> Function(
+      Directory dir,
+      List<MangaUpscaleModelFile> files,
+    );
+
+bool _mangaUpscaleModelSized(File file, MangaUpscaleModelFile model) =>
+    file.existsSync() && file.lengthSync() == model.expectedBytes;
+
+/// 一个超分模型文件在 `ModelAssetManager` 上的 provider：就绪判据是文件在且字节数对
+/// （sha256 在下载完成时校验过一次），安装是只下这一个文件并校验。下载实现只从这里
+/// 拿得到（不另开公开入口绕过管理器的单飞）。
+class MangaUpscaleModelAsset extends ModelAsset {
+  /// [download] 整个替换下载实现（测试替身）；[urlCandidates] / [createClient] 只给
+  /// 测试把真下载指到本地服务器。
+  MangaUpscaleModelAsset({
+    required this.dir,
+    required this.file,
+    MangaUpscaleModelDownload? download,
+    List<String> Function(DownloadableModelFile file)? urlCandidates,
+    HttpClient Function()? createClient,
+  }) : _download =
+           download ??
+           ((Directory dir, List<MangaUpscaleModelFile> files) =>
+               _downloadMangaUpscaleModels(
+                 dir,
+                 files,
+                 urlCandidates: urlCandidates,
+                 createClient: createClient,
+               ));
+
+  final Directory dir;
+  final MangaUpscaleModelFile file;
+  final MangaUpscaleModelDownload _download;
+
+  @override
+  String get id => 'manga-upscale:$kMangaUpscaleModelsVersion/${file.fileName}';
+
+  @override
+  Future<ModelAssetReadiness> readiness() async => ModelAssetReadiness(
+    ready: _mangaUpscaleModelSized(File(p.join(dir.path, file.fileName)), file),
+    totalBytes: file.expectedBytes,
+  );
+
+  /// 取消订阅即取消：下载器是 `async*`，取消在下一块数据处生效并在 `finally` 里
+  /// 关连接，订阅的 `cancel()` 等它跑完才返回。
+  @override
+  @visibleForOverriding
+  Stream<ModelAssetItemProgress> install() =>
+      _download(dir, <MangaUpscaleModelFile>[file])
+          .where((ModelDownloadEvent e) => !e.done)
+          .map(
+            (ModelDownloadEvent e) => ModelAssetItemProgress(
+              item: e.fileName,
+              receivedBytes: e.receivedBytes,
+            ),
+          );
 }
 
 /// 下载 [files] 到 [dir] 并逐个校验字节数与 SHA-256；不符的文件删掉并抛 [StateError]（下次重下）。
-/// [urlCandidates] / [createClient] 只给测试注入本地服务器。
-Future<void> downloadMangaUpscaleModels(
+/// 流里是下载器的进度事件；[urlCandidates] / [createClient] 只给测试注入本地服务器。
+Stream<ModelDownloadEvent> _downloadMangaUpscaleModels(
   Directory dir,
   List<MangaUpscaleModelFile> files, {
   List<String> Function(DownloadableModelFile file)? urlCandidates,
   HttpClient Function()? createClient,
-}) async {
+}) async* {
   final ModelFileDownloader downloader = ModelFileDownloader(
     urlCandidates:
         urlCandidates ?? (DownloadableModelFile f) => <String>[f.url],
     createClient: createClient,
   );
-  await downloader
-      .downloadAll(
-        files: files,
-        targetDir: dir,
-        isReady: (File f) => files.any(
-          (MangaUpscaleModelFile m) =>
-              p.basename(f.path) == m.fileName &&
-              MangaUpscaleService._sized(f, m),
-        ),
-      )
-      .drain<void>();
+  yield* downloader.downloadAll(
+    files: files,
+    targetDir: dir,
+    isReady: (File f) => files.any(
+      (MangaUpscaleModelFile m) =>
+          p.basename(f.path) == m.fileName && _mangaUpscaleModelSized(f, m),
+    ),
+  );
   for (final MangaUpscaleModelFile file in files) {
     final String path = p.join(dir.path, file.fileName);
     // 原生 SHA-256，1 MiB 一块异步读（UI isolate 上不长时间阻塞）。

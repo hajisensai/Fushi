@@ -28,6 +28,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/real_until.dart';
 
 const MethodChannel _pathProvider = MethodChannel(
   'plugins.flutter.io/path_provider',
@@ -137,12 +138,11 @@ void main() {
             as ImportFlowMixin<VideoImportDialog>;
     await tester.runAsync(() async {
       await tester.tap(confirmButton());
-      final Stopwatch waited = Stopwatch()..start();
-      while (!dialog.popped.routes.contains(dialog.route) &&
-          flow.importing &&
-          waited.elapsed < const Duration(seconds: 20)) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () => dialog.popped.routes.contains(dialog.route) || !flow.importing,
+        what: '导入结束（对话框关掉或导入流程收尾）',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pumpAndSettle();
   }
@@ -197,7 +197,7 @@ void main() {
     expect(uid, existing);
     final List<VideoBookRow> rows = (await tester.runAsync(db.allVideoBooks))!;
     expect(rows.map((VideoBookRow r) => r.bookUid), <String>[existing]);
-    expect(rows.single.videoPath, videoPath);
+    expect(rootRegistry.resolveNullable(rows.single.videoPath), videoPath);
     expect(File(copy.path).existsSync(), isFalse, reason: '多余的临时副本要删掉');
     expect(File(videoPath).existsSync(), isTrue);
   });
@@ -213,7 +213,7 @@ void main() {
     ))!;
     List<VideoBookRow> rows = (await tester.runAsync(db.allVideoBooks))!;
     expect(rows, hasLength(1));
-    final String stored = rows.single.videoPath;
+    final String stored = rootRegistry.localPathOrEmpty(rows.single.videoPath);
     expect(p.isWithin(copiesRoot, stored), isTrue, reason: '临时副本不能原样落库');
     expect(File(stored).existsSync(), isTrue);
     expect(File(first.path).existsSync(), isFalse);
@@ -223,7 +223,10 @@ void main() {
 
     expect(again, created);
     rows = (await tester.runAsync(db.allVideoBooks))!;
-    expect(rows.map((VideoBookRow r) => r.videoPath), <String>[stored]);
+    expect(
+      rows.map((VideoBookRow r) => rootRegistry.localPathOrEmpty(r.videoPath)),
+      <String>[stored],
+    );
     expect(File(second.path).existsSync(), isFalse);
     expect(File(stored).existsSync(), isTrue);
   });
@@ -268,8 +271,14 @@ void main() {
     final List<VideoBookRow> rows = (await tester.runAsync(db.allVideoBooks))!;
     expect(rows, hasLength(1));
     // 挂上的是持久目录里的副本（与主页拖字幕到视频卡同一条链路）。
-    expect(rows.single.subtitleSource, isNotNull);
-    expect(p.basename(rows.single.subtitleSource!), 'ep01.srt');
+    final StoredSubtitleSource? source = rows.single.subtitleSource;
+    expect(source, isA<StoredSubtitleFile>());
+    expect(
+      p.basename(
+        rootRegistry.localPathOrEmpty((source! as StoredSubtitleFile).path),
+      ),
+      'ep01.srt',
+    );
     final int cues = (await tester.runAsync(
       () => repo.loadCues(existing).then((List<Object?> c) => c.length),
     ))!;

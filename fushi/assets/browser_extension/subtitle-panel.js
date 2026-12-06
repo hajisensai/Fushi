@@ -86,15 +86,23 @@
 
   // 键名保留旧名以兼容既有用户设置，语义已是启用原生 Side Panel 字幕能力。
   var SETTING_KEY = 'netflixSubtitlePanel';
+  // 开关缺省值只在 settings-manifest.js（manifest.json 先于本文件装入）。
+  var SETTINGS = globalThis.FUSHI_SETTINGS_MANIFEST;
   function readEnabled(cb) {
+    function fromStored(c) { cb(SETTINGS.toggle(c, SETTING_KEY)); }
+    function fallback() { cb(SETTINGS.toggleDefault(SETTING_KEY)); }
     try {
       var p = chrome.storage.local.get(SETTING_KEY);
       if (p && typeof p.then === 'function') {
-        p.then(function (c) { cb(!!(c && c[SETTING_KEY] === true)); }, function () { cb(false); });
+        p.then(fromStored, fallback);
       } else {
-        chrome.storage.local.get(SETTING_KEY, function (c) { cb(!!(c && c[SETTING_KEY] === true)); });
+        chrome.storage.local.get(SETTING_KEY, fromStored);
       }
-    } catch (_) { cb(false); }
+    } catch (_) {
+      // 扩展被重载 / 更新后旧内容脚本的上下文失效，chrome.storage 同步抛
+      // 「Extension context invalidated」；此时读不到存储，按 manifest 缺省值走。
+      fallback();
+    }
   }
   function teardownAll() {
     endOverlayDrag(false);
@@ -280,16 +288,14 @@
 
   function applySubtitlePreferences(c) {
     c = c || {};
-    // 缺省值只在 settings-manifest.js（manifest.json 先于本文件装入）。
-    var S = globalThis.FUSHI_SETTINGS_MANIFEST;
-    st.overlayEnabled = S.toggle(c, 'subtitleOverlayEnabled');
-    st.dragDropEnabled = S.toggle(c, 'subtitleDragDropEnabled');
-    st.autoScroll = S.toggle(c, 'subtitleAutoScroll');
-    st.overlayAutoLookup = S.toggle(c, 'subtitleOverlayAutoLookup');
-    st.overlayBlur = S.toggle(c, 'subtitleOverlayBlur');
-    st.overlayAllTracks = S.toggle(c, 'subtitleOverlayAllTracks');
-    st.overlayBackground = S.toggle(c, 'subtitleOverlayBackground');
-    st.replaceNative = S.toggle(c, 'subtitleReplaceNative');
+    st.overlayEnabled = SETTINGS.toggle(c, 'subtitleOverlayEnabled');
+    st.dragDropEnabled = SETTINGS.toggle(c, 'subtitleDragDropEnabled');
+    st.autoScroll = SETTINGS.toggle(c, 'subtitleAutoScroll');
+    st.overlayAutoLookup = SETTINGS.toggle(c, 'subtitleOverlayAutoLookup');
+    st.overlayBlur = SETTINGS.toggle(c, 'subtitleOverlayBlur');
+    st.overlayAllTracks = SETTINGS.toggle(c, 'subtitleOverlayAllTracks');
+    st.overlayBackground = SETTINGS.toggle(c, 'subtitleOverlayBackground');
+    st.replaceNative = SETTINGS.toggle(c, 'subtitleReplaceNative');
     st.overlayPos = normalizeOverlayPos(c[OVERLAY_POS_KEY]);
     st.overlayStyle = (c[OVERLAY_STYLE_KEY] && typeof c[OVERLAY_STYLE_KEY] === 'object') ? c[OVERLAY_STYLE_KEY] : null;
     // 外观变了（字号/行高/底板尺寸/自适应开关…）：下一次重摆必须重算自适应倍率，否则
@@ -2106,7 +2112,11 @@
   try {
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local' || !changes) return;
-      if (changes[SETTING_KEY]) applyEnabled(changes[SETTING_KEY].newValue === true);
+      if (changes[SETTING_KEY]) {
+        var gate = {};
+        gate[SETTING_KEY] = changes[SETTING_KEY].newValue;
+        applyEnabled(SETTINGS.toggle(gate, SETTING_KEY));
+      }
       // 以当前值快照为底、只覆盖真正变化的键——单键变更绝不把其它偏好刷回默认。
       var prefs = prefsSnapshot();
       var changed = false;

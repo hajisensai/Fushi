@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// BUG-5392（反馈 AXlWkmbUmY / hfLuOcL7n0）：合并导入把 `epub_books` /
@@ -44,7 +46,7 @@ void main() {
           bookUid: uid,
           title: uid,
           // 网络流地址：不需要随包文件就算「本机可达」，合并一定插入。
-          videoPath: 'https://media.example/$uid.mp4',
+          videoPath: rootRegistry.toStored('https://media.example/$uid.mp4'),
           sourceId: Value(sourceId),
           videoGroupingMode: Value(grouping),
         ),
@@ -56,7 +58,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '$key.epub',
-          extractDir: '/books/$key',
+          extractDir: rootRegistry.toStored('/books/$key'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: now(),
@@ -101,7 +103,10 @@ void main() {
   Future<void> attachAndMerge(FushiDatabase target, String srcDbPath) async {
     final String safe = srcDbPath.replaceAll(r'\', '/').replaceAll("'", "''");
     await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 
@@ -110,7 +115,7 @@ void main() {
     String uid,
   ) async {
     final VideoBookRow row = await (db.select(
-      db.videoBooks,
+      db.videoBookEntries,
     )..where((t) => t.bookUid.equals(uid))).getSingle();
     return (sourceId: row.sourceId, grouping: row.videoGroupingMode);
   }

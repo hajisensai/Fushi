@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 目录里残留的临时文件（任何以 `.tmp` 结尾的）。
 List<String> _leftoverTemporaries(Directory dir) => <String>[
@@ -84,7 +84,7 @@ void main() {
       final String second = temporaryFileForAtomicWrite(target).path;
       // 序号是顶层变量，每个 isolate 各从 0 数起：跨 isolate 不重名靠的是标签。
       final String targetPath = target.path;
-      final List<String> other = await Isolate.run<List<String>>(
+      final List<String> other = await runIsolateWithRoots<List<String>>(
         () => <String>[
           temporaryFileForAtomicWrite(File(targetPath)).path,
           temporaryFileForAtomicWrite(File(targetPath)).path,
@@ -177,7 +177,7 @@ void main() {
     const String callee = 'renameReplacingWithPosixSemantics(';
     expect(callee.allMatches(source), hasLength(1));
     final int call = source.indexOf(callee);
-    final int run = source.lastIndexOf('Isolate.run<bool>(', call);
+    final int run = source.lastIndexOf('runIsolateWithRoots<bool>(', call);
     expect(run, isNonNegative);
     expect(source.substring(run, call), isNot(contains(';')));
   });
@@ -189,7 +189,9 @@ void main() {
     final int here = replaceLockOffsetForTarget(File(path));
     expect(replaceLockOffsetForTarget(File(path)), here);
     expect(
-      await Isolate.run<int>(() => replaceLockOffsetForTarget(File(path))),
+      await runIsolateWithRoots<int>(
+        () => replaceLockOffsetForTarget(File(path)),
+      ),
       here,
     );
     expect(

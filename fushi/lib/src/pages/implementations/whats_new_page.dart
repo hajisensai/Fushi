@@ -9,18 +9,15 @@
 ///   更新日志」页同一个版本卡片）。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async' show unawaited;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/src/pages/implementations/changelog_page.dart';
 import 'package:fushi/src/pages/implementations/debug_pulse_panel.dart';
 import 'package:fushi/src/updates/debug_pulse_service.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -29,12 +26,13 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart'
     show fetchAllGitHubReleases;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/fushi_color_roles.dart' show FushiTone;
 import 'package:fushi_engine/updates/debug_pulse.dart';
 
 /// 版本落在 `(fromVersion, toVersion]` 的应用版本 release（保持输入顺序）。
@@ -274,14 +272,12 @@ class _RangeHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color fill = apple
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : theme.colorScheme.tertiaryContainer;
-    final Color onFill = apple
-        ? tokens.surfaces.onSurface
-        : theme.colorScheme.onTertiaryContainer;
+    final FushiBannerStyle banner = FushiBannerStyle.of(
+      context,
+      FushiTone.tertiary,
+    );
+    final Color fill = banner.fill;
+    final Color onFill = banner.onFill;
     final Map<DebugPulsePrKind, int> counts = <DebugPulsePrKind, int>{};
     if (content case _PulseContent(:final report, :final range)) {
       for (final int n in range.prNumbers) {
@@ -291,10 +287,7 @@ class _RangeHeader extends StatelessWidget {
     }
     return DecoratedBox(
       key: const ValueKey<String>('whats-new-header'),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(apple ? 12 : 28),
-      ),
+      decoration: BoxDecoration(color: fill, borderRadius: banner.radius),
       child: Padding(
         padding: EdgeInsets.all(tokens.spacing.card),
         child: Row(

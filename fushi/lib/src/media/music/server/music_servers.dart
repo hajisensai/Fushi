@@ -16,7 +16,6 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart';
 import 'package:fushi_engine/media/music/apple_music/apple_music_library_client.dart';
 import 'package:fushi_engine/media/music/apple_music/apple_music_personal_client.dart';
-import 'package:fushi_engine/media/music/apple_music/apple_music_token_source.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/subsonic_music_client.dart';
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
@@ -28,6 +27,7 @@ import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show MusicServerBinding;
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -36,9 +36,6 @@ import 'package:fushi/src/models/store_compliance.dart'
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinServerConfig;
 import 'package:fushi/src/sync/sync_repository.dart';
-
-/// app 内共享的 developer token 来源：浏览器实例每次新建，token 缓存要跨实例复用。
-final AppleMusicTokenSource appleMusicTokenSource = AppleMusicTokenSource();
 
 /// 本机配置的全部音乐服务器（每次调用新建浏览器，不缓存实例：设置页登入 / 登出立即反映）。
 Future<List<MusicServerBrowser>> loadMusicServerBrowsers(AppModel app) async {
@@ -54,7 +51,7 @@ Future<List<MusicServerBrowser>> loadMusicServerBrowsers(AppModel app) async {
     if (c.enabled) out.add(SubsonicMusicClient(c));
   }
   if (app.prefsRepo.musicAppleMusicEnabled) {
-    final AppleMusicAccount account = app.appleMusicAccount;
+    final AppleMusicAccount account = app.musicHost.appleMusicAccount;
     // 没连接时不碰桥（网页桥读状态要起隐藏 WebView）；连接了读一次（有缓存）。
     if (account.connected) await account.refresh();
     final bool full = account.canPlayFullTracks;
@@ -166,7 +163,7 @@ AppleMusicLinkedSources? appleMusicLinkedSourcesFor(
   MusicServerBrowser browser,
 ) {
   if (browser.kind != MusicServerKind.appleMusic) return null;
-  final AppleMusicAccount account = app.appleMusicAccount;
+  final AppleMusicAccount account = app.musicHost.appleMusicAccount;
   final bool full = account.canPlayFullTracks;
   final AppleMusicCatalogClient catalog = switch (browser) {
     AppleMusicCatalogClient() => browser,
@@ -229,13 +226,6 @@ String musicServerSubtitle(MusicServerBrowser server) => switch (server) {
     MusicServerKind.fushiHost => t.music_server_fushi_host_subtitle,
   },
 };
-
-/// 设置里可选的转码码率上限（kbps）；0（原样直出）另列。
-const List<int> kMusicServerBitrateChoices = <int>[320, 192, 128];
-
-/// 服务器码率上限（设置）→ [MusicServerBrowser.streamFor] 的参数：0 = 原样直出。
-int? musicServerBitrateLimit(int settingKbps) =>
-    settingKbps <= 0 ? null : settingKbps;
 
 /// 混排进曲库的一张服务器专辑（专辑网格里与本地专辑并列）。
 class MusicServerAlbumRef {

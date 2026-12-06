@@ -6,7 +6,8 @@
 /// （`test/build/import_cycle_guard_test.dart`）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
+import 'package:fushi_core/fushi_core.dart'
+    show SourceConfig, SourceLibraryKind;
 
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 
@@ -33,20 +34,20 @@ SourceFileSystem buildSourceFileSystem({
   if (transport == 'local') {
     return LocalSourceFileSystem(onDirectoryListed: onDirectoryListed);
   }
-  final int port =
-      (config['port'] as num?)?.toInt() ?? (transport == 'sftp' ? 22 : 21);
+  final SourceConfig cfg = SourceConfig(config);
+  final int port = cfg.integer('port') ?? (transport == 'sftp' ? 22 : 21);
   return NetworkSourceFileSystem(
     NetworkSourceConfig(
       transport: transport,
-      host: (config['host'] as String?) ?? '',
+      host: cfg.string('host') ?? '',
       port: port,
-      username: (config['username'] as String?) ?? '',
+      username: cfg.string('username') ?? '',
       password: (password != null && password.isNotEmpty) ? password : null,
       privateKey: (privateKey != null && privateKey.isNotEmpty)
           ? privateKey
           : null,
-      useTls: (config['useTls'] as bool?) ?? false,
-      baseUrl: (config['baseUrl'] as String?),
+      useTls: cfg.flag('useTls') ?? false,
+      baseUrl: cfg.string('baseUrl'),
     ),
     onDirectoryListed: onDirectoryListed,
   );

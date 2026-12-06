@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 
+import 'best_known_position.dart';
+
 /// 测试里扮演播放后端的 [SeekEventSource]：单测不起 Player（宿主没有 libmpv），控制器
 /// 的 seek 收场只听后端事件，所以由测试自己回报「落地 / 没发生」。
 ///
@@ -47,10 +49,13 @@ VideoPlayerController trackedVideoController() {
 /// [trackedVideoController] 造出来的控制器所接的假后端。
 FakeSeekBackend seekBackendOf(VideoPlayerController c) => _backends[c]!;
 
-/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标）。
+/// 扮演播放后端：在途的那次 seek 落地了（落点默认就是目标：在途期间的最佳已知位置
+/// [VideoPlayerController.resumePositionMs] 就是它）。
 void landSeek(VideoPlayerController c, {int? positionMs}) {
   final SeekRequest request = c.seekRequestInFlight!;
-  seekBackendOf(c).land(request, positionMs: positionMs ?? request.targetMs);
+  seekBackendOf(
+    c,
+  ).land(request, positionMs: positionMs ?? bestKnownMs(c.resumePositionMs));
 }
 
 /// 扮演播放后端：在途的那次 seek 没发生（命令被拒 / 媒体被换掉）。

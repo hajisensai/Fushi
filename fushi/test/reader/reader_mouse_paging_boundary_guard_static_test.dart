@@ -370,10 +370,7 @@ void main() {
           reason: '按轴开闸门会把纵向触摸板惯性放走（BUG-1745 根因）',
         );
         expect(
-          containsCodeLine(
-            body,
-            '_pagedWheelGestureGate.shouldStartNewGesture',
-          ),
+          containsCodeLine(body, '_pageTurn.wheelGate.shouldStartNewGesture'),
           isTrue,
           reason: '手势 session 必须属于 reader State，切章后仍在',
         );
@@ -405,9 +402,12 @@ void main() {
           reason: '_paginate 增加 throttleMs 入口闸门参数',
         );
         expect(
-          containsCodeLine(paginate, '_lastPaginateTime'),
+          containsCodeLine(
+            paginate,
+            '_pageTurn.acceptPageTurnInput(throttleMs)',
+          ),
           isTrue,
-          reason: '节流时间戳真相源 _lastPaginateTime 必须落在 _paginate 入口',
+          reason: '节流闸门（唯一时间戳真相源在 ReaderPageTurnController）必须落在 _paginate 入口',
         );
         // 闸门不放 _handlePageTurnLimit 本体（否则分页跨章经 _paginate 盖戳后自吞）。
         // 体的右边界由花括号配对给出，不再靠「下一个方法叫 _refreshProgress」这个假设。
@@ -416,7 +416,7 @@ void main() {
           'void _handlePageTurnLimit(String direction',
         );
         expect(
-          containsCodeLine(hpBody, '_lastPaginateTime'),
+          containsCodeLine(hpBody, 'acceptPageTurnInput'),
           isFalse,
           reason: '4 必补点 #1：节流闸门不得放 _handlePageTurnLimit 本体（会自吞分页章末跨章）',
         );

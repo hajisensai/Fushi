@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -25,8 +26,8 @@ void main() {
     return GalgameRow(
       id: id,
       name: name,
-      exePath: r'Z:\g\game.exe',
-      workdir: r'Z:\g',
+      exePath: rootRegistry.toStored(r'Z:\g\game.exe'),
+      workdir: rootRegistry.toStored(r'Z:\g'),
       launchArgs: launchArgs,
       upscalingMode: upscalingMode,
       japaneseLocaleMode: japaneseLocaleMode,
@@ -180,6 +181,52 @@ void main() {
       addedAt: DateTime(2026, 1, int.parse(id.substring(1))),
     );
 
+    test('BUG-5812：本机解析不了的路径列，经模型改别的列整行写回后原样', () async {
+      // 来源 999 本机没有登记：三个路径列读出来都是「没有」。
+      final StoredPath exe = StoredPath.inSource(999, 'Game/game.exe');
+      final StoredPath workdir = StoredPath.inSource(999, 'Game');
+      final StoredPath cover = StoredPath.inSource(999, 'Game/cover.png');
+      await db.upsertGalgame(
+        GalgamesCompanion.insert(
+          id: 'g1',
+          name: 'game',
+          exePath: exe,
+          workdir: workdir,
+          coverPath: Value<StoredPath?>(cover),
+          addedAt: 0,
+        ),
+      );
+      await repo.load();
+      expect(repo.byId('g1')!.exePath, isEmpty);
+      expect(repo.byId('g1')!.coverPath, isNull);
+
+      Future<void> expectPathsKept() async {
+        final GalgameRow row = (await db.getGalgame('g1'))!;
+        expect(row.exePath, exe);
+        expect(row.workdir, workdir);
+        expect(row.coverPath, cover);
+      }
+
+      await repo.updateEntry(repo.byId('g1')!.copyWith(name: '改名'));
+      expect(repo.byId('g1')!.name, '改名');
+      await expectPathsKept();
+
+      await repo.setGames(<GalgameEntry>[
+        repo.byId('g1')!.copyWith(launchArgs: '-w'),
+      ]);
+      await expectPathsKept();
+
+      await repo.addAll(<GalgameEntry>[repo.byId('g1')!]);
+      await expectPathsKept();
+
+      // 真改了的列照新值写。
+      await repo.updateEntry(repo.byId('g1')!.copyWith(workdir: r'Z:\other'));
+      final GalgameRow changed = (await db.getGalgame('g1'))!;
+      expect(rootRegistry.tryResolveNullable(changed.workdir), r'Z:\other');
+      expect(changed.exePath, exe);
+      expect(changed.coverPath, cover);
+    });
+
     test('setGames 整表覆写：缺失 id 视为删除', () async {
       await repo.setGames(<GalgameEntry>[newEntry('g1'), newEntry('g2')]);
       expect(repo.games.map((GalgameEntry g) => g.id), <String>['g1', 'g2']);
@@ -272,28 +319,25 @@ void main() {
 
     test('会话聚合：总时长 / 次数 / 最后游玩 + 删单条', () async {
       await repo.addAll(<GalgameEntry>[newEntry('g1')]);
+      // 日键由 DB 按 endMs 派生（统计日）：两局分别结束在 7/1 与 7/2。
+      final int firstEnd = DateTime(2026, 7, 1, 21).millisecondsSinceEpoch;
+      final int secondEnd = DateTime(2026, 7, 2, 21).millisecondsSinceEpoch;
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 1000,
-          endMs: 61000,
-          durationSeconds: 60,
-          dateKey: '2026-07-01',
-        ),
+        gameId: 'g1',
+        startMs: firstEnd - 60000,
+        endMs: firstEnd,
+        durationSeconds: 60,
       );
       final int second = await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 100000,
-          endMs: 400000,
-          durationSeconds: 300,
-          dateKey: '2026-07-02',
-        ),
+        gameId: 'g1',
+        startMs: secondEnd - 300000,
+        endMs: secondEnd,
+        durationSeconds: 300,
       );
       await repo.load();
       expect(repo.byId('g1')!.totalPlaySeconds, 360);
       expect(repo.byId('g1')!.sessionCount, 2);
-      expect(repo.byId('g1')!.lastPlayedMs, 400000);
+      expect(repo.byId('g1')!.lastPlayedMs, secondEnd);
 
       final Map<String, int> daily = await repo.dailySeconds(
         'g1',
@@ -363,13 +407,10 @@ void main() {
         primarySource: GalgameMetadataSource.vndb.key,
       );
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 1,
-          endMs: 2,
-          durationSeconds: 1,
-          dateKey: '2026-07-01',
-        ),
+        gameId: 'g1',
+        startMs: 1,
+        endMs: 2,
+        durationSeconds: 1,
       );
       final String displayName = repo.byId('g1')!.displayName;
       await repo.remove('g1');

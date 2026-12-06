@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
 // 封面落盘收口守卫（审计 §1-A / BUG-1118 根因固化）。
 //
 // 「同路径覆盖写封面后必须双键驱逐解码缓存」这条不变量此前靠每个落盘点自觉补
@@ -19,7 +21,7 @@
 //
 // ③（BUG-1394 补的覆盖洞）**豁免是逐函数的，不是整文件的**。②/① 都是「同一个
 //    文件里同时出现派生 + 裸写」才报，于是「派生点与写盘点跨文件」两边都逃：
-//    anime_download_importer.dart 派生了 videoCoverFileName 目的地但自己不写盘
+//    当时的番剧下载导入器（已随旧 JSON 计划系统删除）派生了 videoCoverFileName 目的地但自己不写盘
 //    （→ ② 的 rawWrite 不命中直接放行），真正的裸 writeAsBytes 在被整文件豁免的
 //    video_cover_extractor.dart 里（→ ② 的白名单直接 continue）。结果是给「导入
 //    期首写」开的豁免被三个**覆盖写**调用点（番剧下载重放、流媒体换封面、导入
@@ -103,17 +105,6 @@ const Map<String, Set<String>> kNonCoverRawWriters = <String, Set<String>>{
         '_restoreSidecars',
         '_displaceSidecarsFor',
       },
-  // 下载管线（#1427 起派生 coversDir 做新集提醒配图的来源准入）：三处裸写分别是
-  // torrent metainfo 与两条字幕 sidecar 的落地，都不是封面。
-  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart':
-      <String>{
-        // 手动入队时把 .torrent 的 metainfo 字节落到任务目录。
-        'enqueueManual',
-        // 旧版暂存字幕搬到片子旁边（copy + rename）。
-        '_installLegacyStagedSubtitles',
-        // 新字幕 sidecar 的原子安装（临时文件 writeAsBytes + rename）。
-        '_installSidecarAtTargetAtomically',
-      },
   // 路径派生的定义处（videoCoversDirectory / gameCoversDirectory 在这里）。4w_veZGiQ7
   // 起多了一处裸写：启动期把旧版落在平台 Documents 根的诊断文件（error_log.txt、
   // 崩溃面包屑、activity_*.breadcrumb，按确切文件名白名单筛）rename / copy 进
@@ -158,12 +149,6 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'VideoStorage.coversDir），落盘一律经 MediaCoverService.applyCoverBytes，'
         '本文件不裸写。',
   ),
-  'lib/src/media/torrent/anime_download_importer.dart': (
-    CoverDeriverRole.derivesPathOnly,
-    'BUG-1394 那条跨文件洞的派生半边：它算出目的地后交给 video_cover_extractor '
-        '落盘，自己一个字节都不写。当年正因为「派生在这、裸写在那」，逐文件判据两边'
-        '都不命中；现在这半边由本注册表钉住，写盘那半边由 writesViaService 钉住。',
-  ),
   'lib/src/media/video/scraper/cover_scraper_service.dart': (
     CoverDeriverRole.writesViaService,
     '本地 sidecar 封面复制走 applyCoverFile。',
@@ -179,6 +164,13 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'VideoStorage.coversDir 只为读 CoverMetaStore 判「手动封面排在剧照前」，'
         '不落盘、不把路径交给任何写手。',
   ),
+  '../packages/fushi_engine/lib/media/video/library/auto_frame_cover_write.dart':
+      (
+        CoverDeriverRole.derivesPathOnly,
+        '自动封面（抽帧 / 互联 host 下发）写入前后的来源准入：派生 VideoStorage.coversDir 只为'
+            '构造 CoverMetaStore 读 / 提交来源标记，不落盘；封面字节由调用方（VideoCoverEnrichment、'
+            '库页重新抽封面、互联下载落库）经收口写。',
+      ),
   'lib/src/media/video/cover_ui/video_scrape_actions.dart': (
     CoverDeriverRole.derivesPathOnly,
     '运行时依赖组装层只派生 coversDir，并把封面目录注入 CoverMetaStore 与 '
@@ -290,13 +282,14 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
             '由 extractVideoCover 写。文件里的裸写是 _moveFileInto 搬上传的视频本体与'
             '字幕，与封面无关（逐函数名单见 kNonCoverRawWriters）。',
       ),
-  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart':
+  // 下载管线的入库处理器（batch4 N5 从管线本体拆出）。管线本体与各形态处理器里的
+  // 裸写（torrent metainfo、字幕 sidecar）不派生封面目的地，不在本表。
+  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline/organized_video_import.part.dart':
       (
-        CoverDeriverRole.rawWritesNonCoverAssets,
+        CoverDeriverRole.derivesPathOnly,
         '订阅新集提醒的配图：派生 coversDir 只为 CoverMetaStore 判「这本书的封面是不是'
             '自动抽帧来的、能不能覆盖」，真正的封面字节由 extractVideoCover 写（它自己'
-            '按 writesViaService 登记）。文件里的裸写是 torrent metainfo 与字幕 sidecar，'
-            '与封面无关（逐函数名单见 kNonCoverRawWriters）。',
+            '按 writesViaService 登记），本文件自己不写字节。',
       ),
 };
 

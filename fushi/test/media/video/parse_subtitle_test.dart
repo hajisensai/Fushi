@@ -17,9 +17,11 @@ void main() {
   });
 
   test('throws on unsupported format', () async {
+    // 格式来自文件扩展名（运行期数据）：不认识是可遇的失败（FormatException），
+    // 不是调用方违约（ArgumentError）。
     await expectLater(
       parseSubtitleCues(content: 'x', format: 'mp3', bookUid: 'video/1'),
-      throwsArgumentError,
+      throwsFormatException,
     );
   });
 }

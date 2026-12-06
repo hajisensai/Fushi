@@ -170,7 +170,7 @@ void main() {
           '_page._onRestoreFailed(failure);',
       'void onSampleDeferredPastSettle() => '
           '_page._scheduleReanchorSettleProgressRefresh();',
-      'void onScrollThrottleElapsed() => _page._studyClock?.touch();',
+      'void onScrollThrottleElapsed() => _page._studyClock.touch();',
       'void sampleViewportNow() => _page._runScrollSample();',
       'bool get acceptsPositionWrites => _page._acceptsPositionWrites;',
       'Future<void> writePosition(ReadingAnchor anchor) => '
@@ -217,7 +217,14 @@ void main() {
       code,
       'Future<void> _persistPosition(ReadingAnchor anchor) async',
     );
-    expect(containsCodeLine(persist, 'await repo.save('), isTrue);
+    // 写库只经进度会话（单一进度仓，BUG-5655）。
+    expect(
+      containsCodeLine(
+        persist,
+        'final ReaderProgressOutcome outcome = await session.commit(',
+      ),
+      isTrue,
+    );
     expect(
       RegExp(r'_persistPosition\(').allMatches(code),
       hasLength(2),
@@ -225,7 +232,9 @@ void main() {
     );
     expect(
       compactCode(methodBody(code, 'bool get _acceptsPositionWrites =>')),
-      contains(compactCode('!_suppressPositionPersist && _bookUid != null;')),
+      contains(
+        compactCode('!_suppressPositionPersist && _session.uid != null;'),
+      ),
       reason: 'BUG-459 临时浏览不落盘、缺 uid 不写：驱动器在发 PersistIssued 前问它',
     );
     expect(

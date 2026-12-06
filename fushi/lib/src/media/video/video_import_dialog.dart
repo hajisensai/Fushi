@@ -144,7 +144,7 @@ Future<String> setVideoCoverFromPickedFile({
     source: File(pickedPath),
     destPath: dest,
   );
-  await repo.updateCover(bookUid, dest);
+  await repo.updateCover(bookUid, rootRegistry.toStored(dest));
   return dest;
 }
 
@@ -259,7 +259,9 @@ class StreamVideoUrlImporter {
                     title: title,
                     fields: VideoBooksCompanion(
                       streamSpecJson: Value<String?>(spec.toStorageJson()),
-                      coverPath: Value<String?>(coverPath),
+                      coverPath: Value<StoredPath?>(
+                        rootRegistry.toStoredNullable(coverPath),
+                      ),
                     ),
                   );
                 },
@@ -634,7 +636,10 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                       bookUid: firstUid,
                     );
               if (coverPath != null) {
-                await widget.repo.updateCover(firstUid, coverPath);
+                await widget.repo.updateCover(
+                  firstUid,
+                  rootRegistry.toStored(coverPath),
+                );
               }
               await _commitAutoFrameCoverWrite(
                 store: coverMetaStore,
@@ -755,12 +760,20 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                         // libmpv 画面渲染，cue 级功能（高亮/句导航）无数据（Phase 0 已知
                         // 降级）。
                         fields: VideoBooksCompanion(
-                          subtitleSource: Value<String?>(subtitlePath),
+                          subtitleSource: Value<StoredSubtitleSource?>(
+                            subtitlePath == null
+                                ? null
+                                : StoredSubtitleSource.file(
+                                    rootRegistry.toStored(subtitlePath),
+                                  ),
+                          ),
                           subtitleFormat: Value<String?>(format),
                           embeddedSubtitleTrack: subtitlePath == null
                               ? const Value<int?>(0)
                               : const Value<int?>.absent(),
-                          coverPath: Value<String?>(coverPath),
+                          coverPath: Value<StoredPath?>(
+                            rootRegistry.toStoredNullable(coverPath),
+                          ),
                         ),
                       );
                     },

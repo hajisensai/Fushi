@@ -10,6 +10,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// BUG-2950：会话级网络问题对应的用户文案；[TorrentNetworkIssue.none] 返回 null。
 String? torrentNetworkIssueMessage(TorrentNetworkIssue issue) {
   return switch (issue) {
@@ -38,35 +40,39 @@ class TorrentNetworkIssueBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final String? message = torrentNetworkIssueMessage(issue);
     if (message == null) return const SizedBox.shrink();
-    if (isGlassDesign(context)) return _buildApple(context, message);
-    final ThemeData theme = Theme.of(context);
-    final bool eink = isEinkTheme(context);
-    // 卡片底色 / 圆角 / eink 描边走共享 FushiCard（MD3 令牌），本组件不再自定。
-    return FushiCard(
-      key: ValueKey<String>('torrent-network-issue-${issue.name}'),
-      margin: margin,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Icon(
-            Icons.warning_amber_rounded,
-            size: 18,
-            color: eink
-                ? theme.colorScheme.onSurfaceVariant
-                : theme.colorScheme.error,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, message),
+      material: (BuildContext context) {
+        final ThemeData theme = Theme.of(context);
+        final bool eink = isEinkTheme(context);
+        // 卡片底色 / 圆角 / eink 描边走共享 FushiCard（MD3 令牌），本组件不再自定。
+        return FushiCard(
+          key: ValueKey<String>('torrent-network-issue-${issue.name}'),
+          margin: margin,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                Icons.warning_amber_rounded,
+                size: 18,
+                color: eink
+                    ? theme.colorScheme.onSurfaceVariant
+                    : theme.colorScheme.error,
               ),
-            ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  message,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 

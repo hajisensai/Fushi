@@ -284,7 +284,7 @@ class _OpdsServerSettingsSectionState
       for (final _OpdsDraft draft in _drafts)
         if (draft.toConfig() case final OpdsServerConfig config) config,
     ];
-    await appModel.setDiscoveryOpdsServers(configs);
+    await appModel.discoveryHost.setDiscoveryOpdsServers(configs);
   }
 
   /// 连接自检：真发一次根目录请求，报回条目数或稳定的失败原因。

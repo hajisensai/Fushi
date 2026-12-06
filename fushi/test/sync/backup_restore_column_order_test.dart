@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/sync/backup_service/**
+
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Value;

@@ -13,7 +13,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentPhase;
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Android 桌面小组件快照：纯构建函数的 JSON 形状 / 夹取 / 模块门控 / 空态 / 目标 /
 /// provider 隔离 / 词汇，以及发布器的签名去重（与原生侧 `WidgetSnapshot.kt` 的解析
@@ -55,7 +55,7 @@ void main() {
     WidgetModulesInput modules = const WidgetModulesInput(),
     WidgetImmersionInput immersion = const WidgetImmersionInput(),
     WidgetGoalsInput goals = const WidgetGoalsInput(),
-    WidgetSrsInput srs = const WidgetSrsInput(),
+    WidgetSrsInput srs = const WidgetSrsInput(provider: WidgetSrsProvider.anki),
     List<WidgetVocabInput> vocab = const <WidgetVocabInput>[],
     WidgetNowPlayingInput? nowPlaying,
     String day = today,
@@ -1212,18 +1212,16 @@ void main() {
         ),
       );
       expect(listOf(fushi['goals']).single, containsPair('value', '#40'));
-      for (final WidgetSrsProvider p in <WidgetSrsProvider>[
-        WidgetSrsProvider.anki,
-        WidgetSrsProvider.none,
-      ]) {
-        expect(
-          build(
-            goals: goals,
-            srs: WidgetSrsInput(provider: p, reviewedToday: 40),
-          )['goals'],
-          isEmpty,
-        );
-      }
+      expect(
+        build(
+          goals: goals,
+          srs: const WidgetSrsInput(
+            provider: WidgetSrsProvider.anki,
+            reviewedToday: 40,
+          ),
+        )['goals'],
+        isEmpty,
+      );
     });
   });
 
@@ -1263,10 +1261,9 @@ void main() {
       expect(mapOf(s['week'])['reviews'], 6);
     });
 
-    test('anki and none never carry Fushi counts, even if given', () {
+    test('anki never carries Fushi counts, even if given', () {
       for (final WidgetSrsProvider p in <WidgetSrsProvider>[
         WidgetSrsProvider.anki,
-        WidgetSrsProvider.none,
       ]) {
         final Map<String, Object?> s = build(
           srs: WidgetSrsInput(

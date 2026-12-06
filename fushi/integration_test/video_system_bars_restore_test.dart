@@ -64,7 +64,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value(bookUid),
         title: const Value('system bars probe'),
-        videoPath: Value(video.path),
+        videoPath: Value(rootRegistry.toStored(video.path)),
       ),
     );
     unawaited(
@@ -93,7 +93,7 @@ void main() {
     // 通知栏 / 前后台交互产生的 resumed 不得让旧视频页再把状态栏隐藏。
     for (final String state in <String>['inactive', 'resumed']) {
       tester.binding.channelBuffers.push(
-        'flutter/lifecycle',
+        SystemChannels.lifecycle.name,
         const StringCodec().encodeMessage('AppLifecycleState.$state'),
         (ByteData? _) {},
       );

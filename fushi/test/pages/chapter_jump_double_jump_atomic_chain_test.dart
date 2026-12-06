@@ -214,7 +214,9 @@ void main() {
     );
     expect(
       body,
-      contains('if (!mounted || _book == null || _controller == null) return;'),
+      contains(
+        'if (!mounted || _session.book == null || _controller == null) return;',
+      ),
       reason: '搜索弹层回调晚到 dispose 后不得继续排队或求值旧 WebView',
     );
     expect(
@@ -278,7 +280,7 @@ void main() {
 
     final String charJump = slice(
       'Future<void> _jumpToGlobalCharOffset(',
-      'Future<void> _flushReadingStats()',
+      'final class _ReaderPositionHost',
     );
     expect(
       charJump,

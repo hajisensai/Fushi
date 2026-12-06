@@ -205,7 +205,17 @@ void main() {
       expect(client.lastFailure, contains('connection refused'));
       expect(await client.fetchVersion(), isNull);
       expect(await client.addTorrents(<String>['magnet:?xt=x']), isFalse);
-      expect(await client.fetchTorrents(), isEmpty);
+      // 列种子不把连不上折叠成「没有种子」：抛类型化失败，原因带上。
+      await expectLater(
+        client.fetchTorrents(),
+        throwsA(
+          isA<TorrentBackendUnreachable>().having(
+            (TorrentBackendUnreachable e) => e.reason,
+            'reason',
+            contains('connection refused'),
+          ),
+        ),
+      );
       client.close();
     });
 

@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -15,8 +17,8 @@ import '../helpers/source_guard.dart';
 /// 1. OS 视图焦点只在 `native_surface_focus_arbiter.dart` 一处请求，由
 ///    `PageFocusOwnership.reclaim` 在判据放行后与 Flutter 焦点一起恢复；
 /// 2. 持有 `PageFocusOwnership` 的页面模块——页面库连同它的 part，以及 part
-///    所在目录（页面的私有模块目录，如 `video_fushi/`、`reader_fushi/`、
-///    `manga_fushi/`，以及登记在 [_ownerOwnDirModules] 的 `manga/reader/`）
+///    所在目录（页面的私有模块目录，如 `video_fushi/`、`reader_fushi/`，
+///    以及登记在 [_ownerOwnDirModules] 的 `manga/reader/`——漫画页已无 part，整目录含 `page/`）
 ///    下的全部库——不得绕过它裸调 `requestFocus`；页面内两个 Flutter 节点之间
 ///    的搬运按**接收者节点 + 处数**逐个登记
 ///    （[_intraPageFocusTransfer]），不整份文件豁免；
@@ -129,7 +131,6 @@ void main() {
       containsAll(<String>[
         'lib/src/pages/implementations/video_fushi',
         'lib/src/pages/implementations/reader_fushi',
-        'lib/src/media/manga/reader/manga_fushi',
       ]),
       reason: '持焦页面的模块目录（part 所在目录）必须纳入扫描',
     );

@@ -208,7 +208,7 @@ void main() {
         );
 
         final int gate = handlerBody.indexOf(
-          '_pagedWheelGestureGate.shouldStartNewGesture',
+          '_pageTurn.wheelGate.shouldStartNewGesture',
         );
         final int reclaim = handlerBody.indexOf(
           '_focusOwnership.reclaim(FocusReclaimCause',
@@ -229,7 +229,7 @@ void main() {
       'the gate branch really early-returns before reaching the reclaim',
       () {
         final int gate = handlerBody.indexOf(
-          '_pagedWheelGestureGate.shouldStartNewGesture',
+          '_pageTurn.wheelGate.shouldStartNewGesture',
         );
         expect(gate, isNonNegative);
         // 闸门所在 `if (...)` 的块本体：从条件表达式之后的第一个 `{` 起做花括号配对。

@@ -16,12 +16,11 @@ import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.d
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 流水线的五个阶段（按先后）。
 enum AsrPipelineStage {
@@ -159,23 +158,13 @@ String formatAsrPercent(double value) {
 /// 阶段轨用到的几种颜色（按设计系统取）。
 ({Color accent, Color muted, Color error, Color strong, Color soft})
 _railColors(BuildContext context, Color? foreground) {
-  if (isGlassDesign(context)) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    return (
-      accent: apple.accent,
-      muted: apple.tertiaryLabel,
-      error: apple.destructive,
-      strong: foreground ?? apple.label,
-      soft: foreground?.withValues(alpha: 0.7) ?? apple.secondaryLabel,
-    );
-  }
-  final ColorScheme cs = Theme.of(context).colorScheme;
+  final FushiRoleColors roles = FushiRoleColors.of(context);
   return (
-    accent: cs.primary,
-    muted: cs.outline,
-    error: cs.error,
-    strong: foreground ?? cs.onSurface,
-    soft: foreground?.withValues(alpha: 0.7) ?? cs.onSurfaceVariant,
+    accent: roles.accent,
+    muted: roles.outline,
+    error: roles.destructive,
+    strong: foreground ?? roles.label,
+    soft: foreground?.withValues(alpha: 0.7) ?? roles.secondaryLabel,
   );
 }
 

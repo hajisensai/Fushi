@@ -31,8 +31,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'Game One',
-          exePath: '/g/one.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/one.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
@@ -40,28 +40,22 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g2',
           name: 'Game Two',
-          exePath: '/g/two.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/two.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
       final int keptId = await original.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g1',
-          startMs: 1000,
-          endMs: 61000,
-          durationSeconds: 60,
-          dateKey: '2026-09-01',
-        ),
+        gameId: 'g1',
+        startMs: 1000,
+        endMs: 61000,
+        durationSeconds: 60,
       );
       await original.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: 'g2',
-          startMs: 2000,
-          endMs: 122000,
-          durationSeconds: 120,
-          dateKey: '2026-09-02',
-        ),
+        gameId: 'g2',
+        startMs: 2000,
+        endMs: 122000,
+        durationSeconds: 120,
       );
       await original.close();
 

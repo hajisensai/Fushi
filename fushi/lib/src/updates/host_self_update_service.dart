@@ -17,14 +17,14 @@
 ///     停在 awaitingHostConfirmation（error = install_permission）。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
-
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:flutter/widgets.dart' show GlobalKey, NavigatorState;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
@@ -220,23 +220,33 @@ class AppHostSelfUpdater implements HostSelfUpdater {
   }
 }
 
+/// 互联 host 自更新从宿主读的东西（AppModel 实现）：更新检查那一组（版本元数据、偏好），
+/// 加上「允许远程更新」所在的库与挂下载浮层的根 Navigator。
+abstract interface class AppHostSelfUpdaterContext
+    implements AppUpdateCheckHost {
+  /// 当前这一代的连接（「允许已配对设备远程更新」开关存在同步表里）。
+  FushiDatabase get database;
+
+  /// 根 Navigator（下载浮层挂在它的 Overlay 上；还没有界面时 currentState 为 null）。
+  GlobalKey<NavigatorState> get navigatorKey;
+}
+
 /// 生产装配：版本 / 通道 / 代理都按**每次调用时**的 app 设置现读（用户改了更新通道
 /// 不必重启互联服务）。
-AppHostSelfUpdater createAppHostSelfUpdater(AppModel appModel) {
+AppHostSelfUpdater createAppHostSelfUpdater(AppHostSelfUpdaterContext host) {
   final PlatformUpdater updater = updaterForCurrentPlatform();
-  String currentVersion() =>
-      resolveCurrentAppVersion(appModel.packageInfo.version);
+  String currentVersion() => resolveCurrentAppVersion(host.packageInfo.version);
   return AppHostSelfUpdater(
     updater: updater,
     currentVersion: currentVersion,
     platform: () => Platform.operatingSystem,
     isAllowed: () =>
-        SyncRepository(appModel.database).isInterconnectRemoteUpdateEnabled(),
+        SyncRepository(host.database).isInterconnectRemoteUpdateEnabled(),
     resolve: () => HeadlessUpdateFlow.resolveAvailableUpdate(
       currentVersion: currentVersion(),
-      currentBuildNumber: appModel.packageInfo.buildNumber,
-      channel: appUpdateChannelOf(appModel),
-      customProxy: appModel.updateCustomProxy,
+      currentBuildNumber: host.packageInfo.buildNumber,
+      channel: appUpdateChannelOf(host),
+      customProxy: host.prefsRepo.updateCustomProxy,
       updater: updater,
     ),
     install:
@@ -249,11 +259,11 @@ AppHostSelfUpdater createAppHostSelfUpdater(AppModel appModel) {
           asset: asset,
           version: version,
           updater: updater,
-          customProxy: appModel.updateCustomProxy,
+          customProxy: host.prefsRepo.updateCustomProxy,
           // 与本机「检查更新」同一个下载浮层（进度 / 取消 / 隐藏），挂在根 Navigator 的
           // Overlay 上：任意界面都看得见。app 还没有界面（无根 Navigator）时为 null，
           // 照常下载。
-          overlay: appModel.navigatorKey.currentState?.overlay,
+          overlay: host.navigatorKey.currentState?.overlay,
           onProgress: onProgress,
           onInstalling: onInstalling,
         ),

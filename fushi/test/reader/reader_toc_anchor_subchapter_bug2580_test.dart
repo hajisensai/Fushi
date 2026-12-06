@@ -3,18 +3,19 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show computeTocAnchorCharOffsets, tocAnchorKey;
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 import 'package:fushi/src/reader/reader_navigation_widgets.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart'
+    show OpenedEpubBook, tocAnchorKey;
 import 'package:fushi_engine/stats/study_char_count.dart';
 
 import '../helpers/test_platform_services.dart';
@@ -48,7 +49,7 @@ AppModel _testAppModel(FushiDatabase db) {
 }
 
 /// 用户那本书的形状，数值全部取自真书（`EpubParser.parseFromExtracted` +
-/// [computeTocAnchorCharOffsets] 实跑）：spine 里 9 = `p-002.xhtml`（55020 字，
+/// [OpenedEpubBook.tocAnchorCharOffsetsSync] 实跑）：spine 里 9 = `p-002.xhtml`（55020 字，
 /// 第一～六话）、10 = `p-003.xhtml`（49298 字，第七～十话）、11 = `p-004.xhtml`。
 const List<TtuTocEntry> _anchoredToc = <TtuTocEntry>[
   TtuTocEntry(index: 0, label: '表紙'),
@@ -221,7 +222,7 @@ void main() {
       );
     });
 
-    test('computeTocAnchorCharOffsets 只算带 fragment 的目录项、按章分组一次遍历', () {
+    test('tocAnchorCharOffsetsSync 只算带 fragment 的目录项、按章分组一次遍历', () {
       const String html =
           '<html><body><p>甲乙丙</p>'
           '<h3 id="a">A</h3><p>丁戊</p><h3 id="b">B</h3></body></html>';
@@ -239,7 +240,9 @@ void main() {
           ),
         ],
       );
-      final Map<String, int> offsets = computeTocAnchorCharOffsets(book);
+      final Map<String, int> offsets = OpenedEpubBook.tocAnchorCharOffsetsSync(
+        book,
+      );
       expect(offsets, <String, int>{
         tocAnchorKey(0, 'a'): 3,
         tocAnchorKey(0, 'b'): 6,
@@ -279,6 +282,11 @@ void main() {
     // 用户 DB 里的落库位置：p-003（spine 10）章内 7923 字 = 第七話。
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -291,7 +299,6 @@ void main() {
                     readerCharOffset: 7923,
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     presentation:

@@ -44,7 +44,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(uid),
-          videoPath: Value<String>('D:/$uid.mkv'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored('D:/$uid.mkv')),
         ),
       );
     }
@@ -90,7 +90,7 @@ void main() {
     expect(bound.targetCollectionId, b);
     expect(bound.title, '2 期');
     expect(bound.coverUrl, 'https://x/c.jpg');
-    expect(bound.coverPath, 'D:/covers/c.jpg');
+    expect(rootRegistry.resolveNullable(bound.coverPath), 'D:/covers/c.jpg');
     expect(bound.bookUid, isNull);
     expect(bound.targetBookUid, isNull);
     expect(before.last.targetCollectionId, isNull);

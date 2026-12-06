@@ -182,7 +182,10 @@ class MediaCoverService {
           videoCoverFileName('$collectionId'),
         );
         await applyCoverFile(source: File(pickedPath), destPath: destPath);
-        await database.updateMediaCollectionCoverPath(collectionId, destPath);
+        await database.updateMediaCollectionCoverPath(
+          collectionId,
+          rootRegistry.toStored(destPath),
+        );
         return destPath;
       });
     } finally {

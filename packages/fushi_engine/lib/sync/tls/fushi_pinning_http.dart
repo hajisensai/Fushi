@@ -1,6 +1,6 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/io_client.dart';
 

@@ -14,10 +14,10 @@ void main() {
   test('AppDelegate exposes AnkiMobile pasteboard and URL callbacks', () {
     final src = File('ios/Runner/AppDelegate.swift').readAsStringSync();
 
-    expect(src, contains('app.fushi.reader/ankimobile'));
+    expect(src, contains('FushiChannelName.ankiMobile'));
     expect(src, contains('consumeInfoForAddingPasteboard'));
     expect(src, contains('net.ankimobile.json'));
-    expect(src, contains('app.fushi.reader/url_events'));
+    expect(src, contains('FushiChannelName.urlEvents'));
     expect(src, contains('override func application('));
     expect(src, contains('open url: URL'));
   });

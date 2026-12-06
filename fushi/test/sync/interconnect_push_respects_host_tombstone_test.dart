@@ -64,7 +64,7 @@ Future<void> _seedBook({
       bookKey: title,
       title: title,
       epubPath: p.join(extractDir, 'original.epub'),
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: 1,

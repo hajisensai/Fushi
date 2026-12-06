@@ -7,7 +7,6 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_progress_resolver.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart'
     show RegisterSyncAction;
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -228,7 +227,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db, String title) async {
       bookKey: title,
       title: title,
       epubPath: '/fake/book.epub',
-      extractDir: '/fake/extract',
+      extractDir: rootRegistry.toStored('/fake/extract'),
       chapterCount: 1,
       chaptersJson: _chaptersJson,
       importedAt: DateTime.now().millisecondsSinceEpoch,

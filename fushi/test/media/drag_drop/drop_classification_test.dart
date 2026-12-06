@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -5,8 +7,10 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:path/path.dart' as p;
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/dart_decl_ast.dart' show nodesOf;
 
 void main() {
   group('classifyDroppedFiles', () {
@@ -215,25 +219,31 @@ void main() {
         AudiobookStorage.audioExtensions,
       ),
     };
-    final RegExp literalSet = RegExp(r'<String>\{([^{}]*)\}');
-    final RegExp item = RegExp(r"'([^']*)'");
     final List<String> hits = <String>[];
     for (final FileSystemEntity f in Directory(
       'lib',
     ).listSync(recursive: true, followLinks: false)) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
-      // 注释掩成空白（字符串里的 `//` 不当注释、块注释也掩）。
-      final String code = maskComments(f.readAsStringSync());
-      for (final Match m in literalSet.allMatches(code)) {
-        final String body = m.group(1)!;
+      // 集合字面量按语法树取：注释不是 AST 节点，注释里的旧表不算；字符串里的花括号、
+      // 不写类型实参的 `{'a', 'b'}`、双引号元素也都按真实结构认。
+      final CompilationUnit unit = parseString(
+        content: f.readAsStringSync(),
+        throwIfDiagnostics: false,
+      ).unit;
+      for (final SetOrMapLiteral literal in nodesOf<SetOrMapLiteral>(unit)) {
+        final List<TypeAnnotation>? types = literal.typeArguments?.arguments;
+        if (types != null &&
+            (types.length != 1 || types.single.toSource() != 'String')) {
+          continue;
+        }
+        // 只看纯字面量集合（没有展开 / 变量 / 插值）。
         final List<String> items = <String>[
-          for (final Match i in item.allMatches(body)) i.group(1)!,
+          for (final CollectionElement e in literal.elements)
+            if (e is SimpleStringLiteral) e.value,
         ];
-        // 只看纯字面量集合（没有展开 / 变量）。
-        final String rest = body
-            .replaceAll(item, '')
-            .replaceAll(RegExp(r'[\s,]'), '');
-        if (items.length < 2 || rest.isNotEmpty) continue;
+        if (items.length < 2 || items.length != literal.elements.length) {
+          continue;
+        }
         final Set<String> values = bare(items);
         engineTables.forEach((String name, Set<String> table) {
           if (values.length == table.length && values.containsAll(table)) {

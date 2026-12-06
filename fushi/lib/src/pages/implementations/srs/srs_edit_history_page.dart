@@ -19,7 +19,6 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -158,11 +157,10 @@ class _SrsEditHistoryPageState extends ConsumerState<SrsEditHistoryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     return FushiPageScaffold(
       title: t.srs_note_history,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
+      header: _buildTopBar(context),
       body: Builder(builder: _buildBody),
     );
   }

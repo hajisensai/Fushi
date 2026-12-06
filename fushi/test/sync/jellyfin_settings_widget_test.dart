@@ -27,7 +27,6 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
-import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi/src/sync/jellyfin_settings_widget.dart';
 import 'package:fushi/src/sync/jellyfin_video_client.dart';
@@ -173,7 +172,6 @@ Widget _harness({
             builder: (BuildContext context, WidgetRef ref, _) {
               final SettingsContext sctx = SettingsContext(
                 context: context,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -189,9 +187,8 @@ Widget _harness({
               // bodyBeforeSections）一律取生产对象，不手抄。
               return MaterialSettingsRenderer().buildDetailContent(
                 settingsContext: sctx,
-                destination: buildJellyfinSettingsDestination().copyWith(
-                  body: body,
-                ),
+                destination: buildJellyfinSettingsDestination()
+                    .withReplacedBody(body),
                 shrinkWrap: true,
               );
             },

@@ -45,14 +45,16 @@ Future<InterconnectPostOutcome> _post(InterconnectHostFanout transport) =>
     );
 
 void main() {
+  // 两台 host（各自签发的凭据）。同一份凭据的两条老地址是同一台 host（凭据作用域，
+  // [HostIdentity.of]），组内换路另有用例。
   test('按序 fallback：前一个候选非 2xx 时试下一个', () async {
     final FushiDatabase db = _testDb();
     addTearDown(db.close);
     final SyncRepository repo = await _repo(
       db: db,
       urls: const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://lan:8765'),
-        FushiClientUrl(url: 'http://wan:8765'),
+        FushiClientUrl(url: 'http://lan:8765', token: 'tok-lan'),
+        FushiClientUrl(url: 'http://wan:8765', token: 'tok-wan'),
       ],
     );
     final List<String> hosts = <String>[];
@@ -248,14 +250,15 @@ void main() {
     expect(auth, 'Basic ${base64Encode(utf8.encode('hibiki:global-token'))}');
   });
 
+  // 两台 host（各自签发的凭据）：老版本那台没有这个端点，换下一台。
   test('404/405 视为老 host 无此端点，继续下一个候选', () async {
     final FushiDatabase db = _testDb();
     addTearDown(db.close);
     final SyncRepository repo = await _repo(
       db: db,
       urls: const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://old:8765'),
-        FushiClientUrl(url: 'http://new:8765'),
+        FushiClientUrl(url: 'http://old:8765', token: 'tok-old'),
+        FushiClientUrl(url: 'http://new:8765', token: 'tok-new'),
       ],
     );
     final InterconnectHostFanout transport = InterconnectHostFanout(

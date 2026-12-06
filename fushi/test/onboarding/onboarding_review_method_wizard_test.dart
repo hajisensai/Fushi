@@ -29,8 +29,11 @@ import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
+import '../helpers/memory_prefs.dart' show unwiredTestDatabase;
 import '../helpers/test_platform_services.dart';
+import '../helpers/no_background_update_checks.dart';
 
 class _HostAppModel extends AppModel {
   _HostAppModel(this._dir) : super(testPlatformServices());
@@ -58,10 +61,42 @@ class _HostAppModel extends AppModel {
   Locale get appLocale => const Locale('en');
 
   @override
-  void startUpdateChecks() {}
+  AppUpdatesHost get appUpdates => _appUpdates;
+  late final AppUpdatesHost _appUpdates = NoBackgroundUpdateChecks(
+    super.appUpdates,
+  );
 
   @override
   bool get isDatabaseOpen => true;
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _HostAppModelDict _unwiredDict = _HostAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _HostAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_HostAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _HostAppModelDict extends DictionaryRepository {
+  _HostAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
 
   // 查词教程挑练习句子时读已装词典：本用例没有词典仓库。
   @override
@@ -166,8 +201,8 @@ void main() {
       tester,
       t.onboarding_finish_title,
     );
-    expect(app.moduleEnabled(ModuleId.srs), isTrue);
-    expect(app.srsMiningTarget, SrsMiningTarget.srs);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.srs), isTrue);
+    expect(app.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
     expect(rest, isNot(contains(t.onboarding_step_anki_title)));
     expect(rest, isNot(contains(t.onboarding_step_first_anki_card_title)));
     expect(rest, contains(t.onboarding_srs_title));
@@ -192,8 +227,8 @@ void main() {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
-    expect(app.srsMiningTarget, SrsMiningTarget.anki);
-    expect(app.moduleEnabled(ModuleId.srs), isFalse);
+    expect(app.prefsRepo.srsMiningTarget, SrsMiningTarget.anki);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.srs), isFalse);
 
     await tester.tap(find.text(t.onboarding_action_next));
     await _settle(tester);
@@ -229,10 +264,10 @@ void main() {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
-    expect(app.moduleEnabled(ModuleId.lookup), isFalse);
-    expect(app.moduleEnabled(ModuleId.cardCreation), isFalse);
-    expect(app.moduleEnabled(ModuleId.srs), isFalse);
-    expect(app.moduleEnabled(ModuleId.books), isTrue);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.lookup), isFalse);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.cardCreation), isFalse);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.srs), isFalse);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.books), isTrue);
     expect(rest, isNot(contains(t.onboarding_step_pack_title)));
     expect(rest, isNot(contains(t.onboarding_review_method_title)));
     expect(rest, isNot(contains(t.onboarding_srs_title)));
@@ -245,7 +280,7 @@ void main() {
   // 走完向导，`module_music_enabled` 落为关；其余库页不受牵连。
   testWidgets('功能步取消音乐：音乐模块关，其余库页保持开', (WidgetTester tester) async {
     final _HostAppModel app = await _pumpWizard(tester);
-    expect(app.moduleEnabled(ModuleId.music), isTrue);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.music), isTrue);
     await _nextUntil(tester, t.onboarding_features_title);
     OnboardingFeatureTile musicTile() => tester
         .widgetList<OnboardingFeatureTile>(find.byType(OnboardingFeatureTile))
@@ -260,9 +295,9 @@ void main() {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
-    expect(app.moduleEnabled(ModuleId.music), isFalse);
-    expect(app.moduleEnabled(ModuleId.books), isTrue);
-    expect(app.moduleEnabled(ModuleId.video), isTrue);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.music), isFalse);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.books), isTrue);
+    expect(app.prefsRepo.moduleEnabled(ModuleId.video), isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 10));

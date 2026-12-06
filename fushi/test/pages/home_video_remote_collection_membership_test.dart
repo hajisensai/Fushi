@@ -1,13 +1,14 @@
 import 'dart:async';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -27,12 +28,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/series_scrape_seed.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 
 /// 远端视频目录在本地建立合集与占位成员；系列墙按持久关系折叠，
 /// 全部视频维持散卡布局。DTO 不能覆盖本地成员墓碑或用户顺序。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -159,10 +163,10 @@ void main() {
       collectionType: 'collection',
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-ep1'),
         title: Value('Local Ep1'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/local-ep1');
@@ -235,10 +239,10 @@ void main() {
       collectionType: 'collection',
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-ep1'),
         title: Value('Local Ep1'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/local-ep1');
@@ -327,10 +331,10 @@ void main() {
     await prefs.setVideoAllSeriesFilterName('all');
     // 本地无 'Ghost' 合集，只有一本散视频占位判定基线。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -388,10 +392,10 @@ void main() {
 
     // 本地视频验证合集表变化被监听到后自动折进合集卡。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/late-ep1'),
         title: Value('Late Ep1'),
-        videoPath: Value('/abs/late1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/late1.mp4')),
       ),
     );
     await seedAniDbLooseIdentity(db, 'video/late-ep1', title: 'Late Ep1');

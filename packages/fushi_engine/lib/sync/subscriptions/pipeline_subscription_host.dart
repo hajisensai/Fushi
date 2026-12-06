@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
@@ -223,7 +224,9 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
         fingerprint: target.identity.fingerprint,
         category: Value<String?>(target.category),
         targetSourceId: Value<int?>(sourceId),
-        organizationPolicy: const Value<String>('library'),
+        organizationPolicy: Value<String>(
+          const LibraryVideoOrganization().stored,
+        ),
         subtitlePolicy: Value<String>(request.subtitlePolicy),
         enabled: const Value<bool>(true),
         nextCheckAt: Value<int?>(now),

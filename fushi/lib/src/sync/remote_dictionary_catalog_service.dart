@@ -5,12 +5,14 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_reachability.dart';
 import 'package:fushi/src/sync/sync_backend.dart' show SyncAuthError;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 
@@ -66,7 +68,6 @@ class RemoteDictionaryCatalogDiff {
 /// 之后按再探测间隔轻量拉一次清单，拉通了查词立刻恢复。
 class RemoteDictionaryCatalogService {
   RemoteDictionaryCatalogService({
-    required FushiDatabase db,
     required SyncRepository syncRepository,
     required InterconnectHostFanout transport,
     DictionaryRepository? dictionaries,
@@ -75,8 +76,7 @@ class RemoteDictionaryCatalogService {
     Duration timeout = const Duration(seconds: 10),
     Duration probeTimeout = const Duration(seconds: 3),
     Duration resumeRefreshInterval = const Duration(minutes: 10),
-  }) : _db = db,
-       _syncRepository = syncRepository,
+  }) : _syncRepository = syncRepository,
        _transport = transport,
        _dictionaries = dictionaries,
        _reachability = reachability ?? RemoteDictionaryReachability(now: now),
@@ -89,7 +89,7 @@ class RemoteDictionaryCatalogService {
   /// 没注入追踪器时自建的那份由本服务退订（它订阅着互联全局上报点）。
   final bool _ownsReachability;
 
-  final FushiDatabase _db;
+  /// 目录行按 host 记账：对账一律经 [SyncRepository.updateHostKeyedState]，不另持库句柄。
   final SyncRepository _syncRepository;
   final InterconnectHostFanout _transport;
   final DictionaryRepository? _dictionaries;
@@ -114,7 +114,7 @@ class RemoteDictionaryCatalogService {
   static ValueNotifier<int> get reachabilityRevision =>
       RemoteDictionaryReachability.revision;
 
-  /// 每台 host（[remoteDictionaryHostIdOf] 口径）本次运行里最近一次互联往返的结局
+  /// 每台 host（`HostIdentity.key`）本次运行里最近一次互联往返的结局
   /// （拉目录、查词、后台探测都算）。
   Map<String, RemoteDictionaryHostReachability> get hostReachability =>
       _reachability.hosts;
@@ -137,6 +137,7 @@ class RemoteDictionaryCatalogService {
     SyncRepository.fushiClientUrlsRevision.addListener(_onClientUrlsChanged);
     catalogRevision.addListener(_onCatalogChanged);
     _reachability.probe = probeHost;
+    _detached(_reachability.watchPairings(_syncRepository));
     _detached(_serial(_syncLookupHosts));
   }
 
@@ -203,7 +204,7 @@ class RemoteDictionaryCatalogService {
     return diffs;
   }
 
-  /// 只刷新一台 host（[hostId] 按 [remoteDictionaryHostIdOf] 口径）。
+  /// 只刷新一台 host（[hostId] 是 `HostIdentity.key`）。
   Future<RemoteDictionaryCatalogDiff?> refreshHost(String hostId) =>
       _serial(() => _refreshHostNow(hostId));
 
@@ -229,7 +230,7 @@ class RemoteDictionaryCatalogService {
   }
 
   Future<Set<String>> _lookupHostIds() async => remoteDictionaryLookupHostIdsOf(
-    await _syncRepository.getFushiClientUrls(),
+    await _syncRepository.getHostIdentityBook(),
   );
 
   /// 拉 [hostId] 的清单并对账；拉不到（不可达 / 老 host / 凭据被拒 / 回包畸形）返回
@@ -244,11 +245,13 @@ class RemoteDictionaryCatalogService {
     );
     if (infos == null) return null;
     _lastFetched[hostId] = _now();
-    return reconcileHost(
-      _db,
-      hostId: hostId,
-      infos: infos,
-      now: _now().millisecondsSinceEpoch,
+    return _syncRepository.updateHostKeyedState(
+      hostId,
+      (HostKeyedScope scope) => reconcileHost(
+        scope,
+        infos: infos,
+        now: _now().millisecondsSinceEpoch,
+      ),
     );
   }
 
@@ -266,9 +269,10 @@ class RemoteDictionaryCatalogService {
         path: kRemoteDictionaryCatalogPath,
         timeout: timeout,
         authErrorMessage: 'Fushi server rejected dictionary catalog token',
-        candidateFilter: (FushiClientUrl candidate) =>
-            candidate.isDictionaryLookupCandidate &&
-            remoteDictionaryHostIdOf(candidate) == hostId,
+        candidateFilter:
+            (FushiClientUrl candidate, HostIdentityBook<FushiClientUrl> book) =>
+                candidate.isDictionaryLookupCandidate &&
+                book.identityOf(candidate)?.key == hostId,
       );
     } on SyncAuthError catch (e, stack) {
       ErrorLogService.instance.log('remoteDictionaryCatalog.auth', e, stack);
@@ -294,7 +298,7 @@ class RemoteDictionaryCatalogService {
   }
 
   /// 本机 `dictionary_metadata.hiddenLanguagesJson` 是否含 `ja`（= 本机这本词典已关掉，
-  /// 与 `Dictionary.isHidden(JapaneseLanguage.instance)` 同一判据）。坏 JSON 当没关。
+  /// 与 `Dictionary.isTermHidden` 同一判据）。坏 JSON 当没关。
   static bool _hiddenLanguagesContainJa(String raw) {
     try {
       final Object? decoded = jsonDecode(raw);
@@ -304,7 +308,10 @@ class RemoteDictionaryCatalogService {
     }
   }
 
-  /// 把 [hostId] 的一份完整清单 [infos] 对账进目录表（一个事务），返回差异。
+  /// 把 [scope] 那台 host 的一份完整清单 [infos] 对账进目录表（一个事务），返回差异。
+  /// 按 host 记账：键是 [scope] 在库事务里按现读的配对账本规范化过的（调用方经
+  /// `SyncRepository.updateHostKeyedState` 拿到），拉清单期间配对写口把键并走也不会在
+  /// 旧键名下重建一套目录行。
   ///
   /// 静态、只碰库：同步编排的词典阶段已经拉了连接中那台 host 的清单，直接交给这里，
   /// 不用再持有服务实例。真正改了行就 bump [catalogRevision]。
@@ -316,11 +323,12 @@ class RemoteDictionaryCatalogService {
   /// 2. 本机同名词典（刚推送上去的那本，落在本机行的位置、沿用本机开关）；
   /// 3. host 的默认开关，顺序接在全部已有词典之后。
   static Future<RemoteDictionaryCatalogDiff> reconcileHost(
-    FushiDatabase db, {
-    required String hostId,
+    HostKeyedScope scope, {
     required List<RemoteDictionaryInfo> infos,
     required int now,
   }) async {
+    final FushiDatabase db = scope.db;
+    final String hostId = scope.key;
     final RemoteDictionaryCatalogDiff diff = await db.transaction(() async {
       final Map<String, RemoteDictionaryMetaRow> existing =
           <String, RemoteDictionaryMetaRow>{

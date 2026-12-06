@@ -242,7 +242,10 @@ void main() {
       final int guardAt = load.lastIndexOf('persistedSub == null', pickAt);
       expect(guardAt, greaterThan(-1), reason: '持久化选择（含显式关闭）压过自动挑轨');
       expect(
-        load.indexOf('appModel.videoSubtitlePreferredLanguages', pickAt),
+        load.indexOf(
+          'appModel.prefsRepo.videoSubtitlePreferredLanguages',
+          pickAt,
+        ),
         greaterThan(pickAt),
       );
     });

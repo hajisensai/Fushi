@@ -12,7 +12,7 @@ class _ReaderPageSessionRemote implements ReaderSessionRemote {
 
   final _ReaderFushiPageState _state;
 
-  EpubBook? get _book => _state.mounted ? _state._book : null;
+  EpubBook? get _book => _state.mounted ? _state._session.book : null;
 
   @override
   ReaderSessionSnapshot? snapshot() {

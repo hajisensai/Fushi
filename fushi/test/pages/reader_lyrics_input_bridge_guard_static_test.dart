@@ -92,7 +92,7 @@ void main() {
       final int end = src.indexOf('Widget _buildLyricsWebView() {', m);
       expect(end, greaterThan(m));
       final String ready = src.substring(m, end);
-      expect(ready, contains('_lyricsPageReady = true'));
+      expect(ready, contains('_rebuild(_lyrics.markPageReady)'));
       expect(
         ready,
         isNot(contains('_focusOwnership.reclaim(FocusReclaimCause.gesture)')),
@@ -145,8 +145,8 @@ void main() {
       expect(
         src,
         contains(
-          '_pendingLyricsRestore =\n'
-          '        _sourceReviewSession == null &&\n'
+          '_lyrics.pendingRestore =\n'
+          '        _mining.review == null &&\n'
           '        ReaderFushiSource.instance'
           '.lyricsModeForBook(widget.bookKey);',
         ),
@@ -156,9 +156,8 @@ void main() {
       final int t = src.indexOf("ReaderChapterSideStep('lyricsRestore', () {");
       expect(t, greaterThanOrEqualTo(0));
       final String block = src.substring(t, t + 320);
-      expect(block, contains('if (!_pendingLyricsRestore) return;'));
-      expect(block, contains('_pendingLyricsRestore = false;'));
-      expect(block, contains('_audiobookController != null'));
+      expect(block, contains('if (!_lyrics.takePendingRestore()) return;'));
+      expect(block, contains('_audiobook.controller != null'));
       expect(block, contains('_toggleLyricsMode()'));
     },
   );

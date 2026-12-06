@@ -38,6 +38,7 @@ import 'package:fushi_engine/leaderboard/install_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// 用户在提交页填写 / 勾选的内容。
 class FeedbackDraft {
@@ -726,7 +727,7 @@ class FeedbackService extends ChangeNotifier {
       onStage?.call(FeedbackSubmitStage.logs);
       Uint8List? gz;
       try {
-        final Uint8List encoded = await compute(
+        final Uint8List encoded = await computeWithRoots(
           _logEncoder,
           _logText(includeDebugLog: draft.includeDebugLog),
         );

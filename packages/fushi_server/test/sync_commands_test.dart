@@ -8,18 +8,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:args/args.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/sync_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 const String _fp = 'aa:bb:cc:dd';
 
@@ -110,17 +110,15 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final SyncModule module = SyncModule(
-      out: out,
-      err: err,
       env: env,
       remoteFactory: (SyncTarget _) => remote,
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    return module.run(
-      'sync',
-      parser.parse(<String>['sync', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+    return runCliModule(
+      module,
+      <String>['sync', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 

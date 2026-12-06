@@ -32,6 +32,8 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     double? progress,
     bool prominent = false,
     ToastSeverity severity = ToastSeverity.neutral,
+    Color? backgroundColor,
+    Color? textColor,
   }) {
     if (!mounted) return;
     _osdNotifier.value = _VideoOsdMessage(
@@ -40,6 +42,8 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
       progress: progress?.clamp(0.0, 1.0).toDouble(),
       prominent: prominent,
       severity: severity,
+      backgroundColor: backgroundColor,
+      textColor: textColor,
     );
     _osdTimer?.cancel();
     // TODO-971：突出 OSD（制卡成功）停留更久，普通通知仍 2.6s；带「撤销」按钮的
@@ -200,7 +204,12 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     _volumePersistDebounce?.cancel();
     _volumePersistDebounce = null;
     _pendingVolumePersist = null;
-    await appModel.prefsRepo.setPref(_volumePrefKey, pending);
+    // 作为播放列表合集某一集打开时写**系列**（全系列共享），单视频写本条目。
+    await _playbackSettings.setVolume(
+      videoUid: _activeBookUid,
+      collectionId: widget.playlistCollectionId,
+      value: pending,
+    );
   }
 
   /// 键盘音量键 / 滚轮调音量：交给 controller 的 [VideoPlayerController.adjustVolume]
@@ -480,36 +489,54 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
   // 亮度被动小角标。TODO-1254：任何变体都不居中（居中会遮挡画面、干扰观看）。
   // 制卡结果不走这里，走 [_mineNotices]。
   Widget _buildOsdCard(_VideoOsdMessage osd) {
+    // 自带配色在玻璃 HUD 上表达不了（玻璃本身不着色），两套设计系统都用通知胶囊照色画。
+    if (osd.hasCustomColors) return _osdCapsuleCard(osd);
+    return _chromeSkin.osdCard(this, osd);
+  }
+
+  // 语义（severity）只落在前置图标上：OSD 压在画面上，整块饱和色既挡视线又和
+  // 全应用的 M3E 通知长得不一样。
+  // 调用点自带配色时照它的颜色画、不配语义图标（与底部 toast 同一约定）。
+  ({Color background, Color foreground, IconData icon})? _osdPalette(
+    _VideoOsdMessage osd,
+  ) => osd.hasCustomColors ? null : toastSeverityPalette(osd.severity);
+
+  // 图标：调用点给的 > 语义图标（e-ink / 灰阶下形状是唯一区分手段）> 突出变体
+  // 的勾。
+  IconData? _osdLeadingIcon(_VideoOsdMessage osd) =>
+      osd.icon ??
+      _osdPalette(osd)?.icon ??
+      (osd.prominent ? Icons.check_circle : null);
+
+  double get _osdCardMaxWidth =>
+      math.min(440, MediaQuery.sizeOf(context).width - 32);
+
+  /// Material：与底部 [FushiToast] 同一副 M3E 通知胶囊（全胶囊 + 语义图标色块），
+  /// 表面换成播放器浮层色，和顶栏 / 底栏胶囊同一族。M3E 进场：淡入 + 从 0.86
+  /// 弹到 1（见 [_buildOsdOverlay] 的 transitionBuilder）。
+  Widget _osdCapsuleCard(_VideoOsdMessage osd) {
     final ColorScheme cs = _videoChromeColorScheme(context);
-    final bool prominent = osd.prominent;
-    // 语义（severity）只落在前置图标上：OSD 压在画面上，整块饱和色既挡视线又和
-    // 全应用的 M3E 通知长得不一样。
-    final ({Color background, Color foreground, IconData icon})? palette =
-        toastSeverityPalette(osd.severity);
-    final bool apple = _appleChrome;
-    // 图标：调用点给的 > 语义图标（e-ink / 灰阶下形状是唯一区分手段）> 突出变体
-    // 的勾。
-    final IconData? leadingIcon =
-        osd.icon ?? palette?.icon ?? (prominent ? Icons.check_circle : null);
-    final double maxWidth = math.min(
-      440,
-      MediaQuery.sizeOf(context).width - 32,
+    final IconData? leadingIcon = _osdLeadingIcon(osd);
+    final double maxWidth = _osdCardMaxWidth;
+    return FushiToastCapsule(
+      key: ValueKey<String>(osd.message),
+      message: osd.message,
+      icon: leadingIcon,
+      severity: osd.hasCustomColors ? ToastSeverity.neutral : osd.severity,
+      surfaceColor: osd.backgroundColor ?? _osdSurfaceColor(cs),
+      foregroundColor: osd.textColor ?? _osdTextColor(cs),
+      progress: osd.progress,
+      maxWidth: maxWidth,
     );
-    if (!apple) {
-      // Material：与底部 [FushiToast] 同一副 M3E 通知胶囊（全胶囊 + 语义图标色块），
-      // 表面换成播放器浮层色，和顶栏 / 底栏胶囊同一族。M3E 进场：淡入 + 从 0.86
-      // 弹到 1（见 [_buildOsdOverlay] 的 transitionBuilder）。
-      return FushiToastCapsule(
-        key: ValueKey<String>(osd.message),
-        message: osd.message,
-        icon: leadingIcon,
-        severity: osd.severity,
-        surfaceColor: _osdSurfaceColor(cs),
-        foregroundColor: _osdTextColor(cs),
-        progress: osd.progress,
-        maxWidth: maxWidth,
-      );
-    }
+  }
+
+  /// Apple：一枚深色液态玻璃胶囊（iOS 26 系统 HUD），白字。
+  Widget _osdGlassHudCard(_VideoOsdMessage osd) {
+    final bool prominent = osd.prominent;
+    final ({Color background, Color foreground, IconData icon})? palette =
+        _osdPalette(osd);
+    final IconData? leadingIcon = _osdLeadingIcon(osd);
+    final double maxWidth = _osdCardMaxWidth;
     const Color textColor = videoChromeNeutralForeground;
     final Color iconColor = palette != null ? palette.background : textColor;
     final double fontSize = prominent ? 18 : 14;

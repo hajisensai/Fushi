@@ -324,25 +324,61 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
     return (client, viewId);
   }
 
-  /// 在视图上执行一条命令；宿主不可用 / 已关 / 命令抛错时返回 [fallback]
-  /// （抛错会记日志，不静默）。
+  /// 在视图上执行一条命令；宿主不可用 / 已关（含工作 isolate 死亡）/ 命令以业务
+  /// 失败（`Exception`）结束时返回 [fallback]（业务失败记日志，不静默）。命令以
+  /// `Error` 结束（原生库加载失败、程序错误）原样抛给调用方，不当成「这次不可用」。
   Future<R> _onView<R>(
     String operation,
     R fallback,
     EmbeddedTorrentCommand<R> Function(int viewId) build,
   ) async {
-    if (_closed) return fallback;
     try {
-      final (EmbeddedTorrentHostClient, int)? view = await _ensureView();
-      if (view == null) return fallback;
-      return await view.$1._run(build(view.$2));
-    } on EmbeddedTorrentWorkerClosed {
-      return fallback;
-    } on EmbeddedTorrentWorkerError catch (e, s) {
-      engineLog.log('EmbeddedTorrentBackendProxy.$operation', e, s);
+      return await _onViewOrThrow<R>(operation, build);
+    } on TorrentBackendUnreachable {
       return fallback;
     }
   }
+
+  /// 在视图上执行一条命令；宿主不可用 / 已关（含工作 isolate 死亡）/ 命令以业务
+  /// 失败（`Exception`）结束时抛 [TorrentBackendUnreachable]（业务失败先记日志）。
+  /// 命令以 `Error` 结束（原生库加载失败、程序错误）原样抛给调用方。[listTorrents] 用它：列不出来
+  /// 不能折叠成空列表（[TorrentBackend.listTorrents] 的契约）。
+  Future<R> _onViewOrThrow<R>(
+    String operation,
+    EmbeddedTorrentCommand<R> Function(int viewId) build,
+  ) async {
+    if (_closed) {
+      throw const TorrentBackendUnreachable(
+        'the embedded torrent backend view is closed',
+      );
+    }
+    try {
+      final (EmbeddedTorrentHostClient, int)? view = await _ensureView();
+      if (view == null) {
+        throw const TorrentBackendUnreachable(
+          'the embedded torrent engine is unavailable',
+        );
+      }
+      return await view.$1._run(build(view.$2));
+    } on EmbeddedTorrentWorkerClosed {
+      throw const TorrentBackendUnreachable(
+        'the embedded torrent worker is closed',
+      );
+    } on TorrentBackendUnreachable {
+      rethrow;
+    } on Exception catch (e, s) {
+      engineLog.log('EmbeddedTorrentBackendProxy.$operation', e, s);
+      throw TorrentBackendUnreachable('embedded torrent worker failed: $e');
+    }
+  }
+
+  /// 行为测试用：经同一个 [_onView] 分流口径跑一条任意视图命令。
+  @visibleForTesting
+  Future<R> onViewForTesting<R>(
+    String operation,
+    R fallback,
+    EmbeddedTorrentCommand<R> Function(int viewId) build,
+  ) => _onView<R>(operation, fallback, build);
 
   @override
   Future<TorrentProbeOutcome> probeConnection() => _onView<TorrentProbeOutcome>(
@@ -455,9 +491,8 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
-  }) => _onView<List<TorrentSnapshot>>(
+  }) => _onViewOrThrow<List<TorrentSnapshot>>(
     'listTorrents',
-    const <TorrentSnapshot>[],
     (int v) => _listTorrents(v, category, hashes),
   );
 

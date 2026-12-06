@@ -128,8 +128,7 @@ void main() {
           'local_audio_dbs',
           'audio_source_configs',
           'font_catalog',
-          // 进度 / 普通显示设置。
-          'audiobook_pos_somebook',
+          // 普通显示设置。
           'app_ui_scale',
           'eink_mode',
           'reader_font_size',

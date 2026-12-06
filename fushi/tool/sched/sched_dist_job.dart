@@ -22,12 +22,15 @@ import '../test_flow/dist_coverage.dart';
 import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
 import '../test_flow/dist_snapshot.dart';
-import '../test_flow/heavy_budget.dart' show HeavyKind, heavyNeedFor;
+import '../test_flow/heavy_budget.dart'
+    show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
-import '../test_flow/heavy_job.dart' show withHeavyWorktreeForRun;
+import '../test_flow/heavy_job.dart'
+    show heavyLocalJobCapMb, withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/suite_timings.dart';
+import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
 import 'sched_local_runner.dart';
 import 'sched_local_task.dart';
@@ -48,7 +51,9 @@ const int kSchedTimedOutExit = kHeavyTimedOutExit;
 const int kSchedUsageExit = kHeavyUsageExit;
 
 /// Exit code of a job no node may run at all (heavy_exit_codes.dart
-/// kHeavyUnplaceableExit): not a wait that ran out.
+/// kHeavyUnplaceableExit): not a wait that ran out. A job some node could
+/// run but none was available to for kSchedStalledFor ends with
+/// [kSchedHopelessExit] instead (SchedUnplaceable.stalled).
 const int kSchedUnplaceableExit = kHeavyUnplaceableExit;
 
 /// Exit code of a job the scheduler could not take or finish: the daemon
@@ -88,12 +93,14 @@ class SchedTestJobSpec {
     this.noLocal = false,
     this.remoteAllowed = false,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     required this.label,
     this.runKey,
     this.waitMax,
     this.maxRun,
     this.outputDir,
+    this.memScope,
   });
 
   /// The checkout root (forward slashes).
@@ -128,6 +135,10 @@ class SchedTestJobSpec {
   /// Other machines may run it (a snapshot is made and shipped).
   final bool remoteAllowed;
   final int localBookMb;
+
+  /// [localBookMb] is a measurement of runs on this machine
+  /// (SchedJobRequest.localBookMeasured).
+  final bool localBookMeasured;
   final int localCapMb;
   final String label;
   final String? runKey;
@@ -136,6 +147,11 @@ class SchedTestJobSpec {
 
   /// Default `<repoRoot>/.codex-test/dist/<runId>`.
   final String? outputDir;
+
+  /// The shape its batches' memory is classed by (heavy_budget.dart
+  /// testMemScope; heavy.dart knows the import closure); null: a whole
+  /// directory run of [concurrency] processes.
+  final String? memScope;
 }
 
 /// An analyze, a compile check or any other single-unit heavy command.
@@ -149,6 +165,7 @@ class SchedSingleJobSpec {
     this.remoteAllowed = false,
     this.localAllowed = true,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     this.light = false,
     this.nodes,
@@ -171,6 +188,10 @@ class SchedSingleJobSpec {
   final bool remoteAllowed;
   final bool localAllowed;
   final int localBookMb;
+
+  /// [localBookMb] is a measurement of runs on this machine
+  /// (SchedJobRequest.localBookMeasured).
+  final bool localBookMeasured;
   final int localCapMb;
   final bool light;
   final Set<String>? nodes;
@@ -214,7 +235,10 @@ Future<SchedJobSource?> schedJobSource(
   final Directory scratch = Directory.systemTemp.createTempSync('sched_job_');
   final DistSnapshot snapshot;
   try {
-    snapshot = await createDistSnapshot(gitIn(repoRoot), scratchDir: scratch);
+    snapshot = await createDistSnapshot(
+      GitCheckout(repoRoot),
+      scratchDir: scratch,
+    );
   } on DistSnapshotError catch (e) {
     log('no snapshot of the working tree (${e.message}): this machine only');
     return null;
@@ -626,6 +650,52 @@ String _queuedLine(SchedQueued q) =>
   _ => (code: kHeavyRedExit, text: '$reason'),
 };
 
+/// The exit code of a test job by its [verdict]: green 0; red 1 when a
+/// batch failed or a suite went missing for any other reason; otherwise,
+/// when every suite that did not run is one the scheduler handed back
+/// ([DistRunVerdict.noWorker], not left to CI, with why per node) and none
+/// that ran failed -- never a red verdict on any test:
+///  - [kSchedUnplaceableExit] when one of them no node can ever run as
+///    things are (none has its platform / capabilities, or each one that
+///    does is barred for the job, past its memory limit, or failed it):
+///    running it again changes nothing until the nodes or the options do;
+///  - [kSchedHopelessExit] when every one of them is in [stalled]: some
+///    node could run it, but none was available to (unhealthy, every slot
+///    someone else's, its worker short of memory, failed to prepare) for
+///    kSchedStalledFor in total -- a wait that ran out; it may run once a
+///    node is back.
+int schedTestExitCode(
+  DistRunVerdict verdict, {
+  Iterable<DistNoWorker> stalled = const <DistNoWorker>[],
+}) {
+  if (verdict.failure == null) return kHeavyOkExit;
+  if (verdict.failedBatches.isNotEmpty || verdict.notRun.isEmpty) {
+    return kHeavyRedExit;
+  }
+  if (verdict.filtered &&
+      verdict.results.isNotEmpty &&
+      verdict.testsCompleted == 0) {
+    return kHeavyRedExit;
+  }
+  final Map<String, int> stranded = <String, int>{};
+  for (final DistNoWorker n in verdict.noWorker) {
+    if (!n.leftToCi) stranded[n.unit.path] = (stranded[n.unit.path] ?? 0) + 1;
+  }
+  if (stranded.isEmpty) return kHeavyRedExit;
+  for (final String path in verdict.notRun) {
+    final int left = stranded[path] ?? 0;
+    if (left == 0) return kHeavyRedExit;
+    stranded[path] = left - 1;
+  }
+  final Set<DistNoWorker> waited = Set<DistNoWorker>.identity()
+    ..addAll(stalled);
+  return verdict.noWorker.every(
+        (DistNoWorker n) => n.leftToCi || waited.contains(n),
+      )
+      ? kSchedHopelessExit
+      : kSchedUnplaceableExit;
+}
+
 /// What a job's event stream closing without a [SchedJobEnded] means: the
 /// scheduler stopped talking about the job, the same failure as a lost
 /// connection -- kSchedUnavailableExit, which the entries answer with one
@@ -691,6 +761,15 @@ Future<int> runSchedTestJob(
       concurrency: spec.concurrency,
       coverage: spec.coverage,
       itest: spec.itest,
+      memScope:
+          spec.memScope ??
+          testMemScope(
+            closureFiles: null,
+            testers: spec.concurrency,
+            flutter:
+                testRunnerOfDir('${spec.repoRoot}/${spec.package}') !=
+                TestRunner.dart,
+          ),
     );
     return await _TestJob(
       client: client,
@@ -703,7 +782,9 @@ Future<int> runSchedTestJob(
           SchedLocalRunner(
             repoRoot: spec.repoRoot,
             work: work,
-            capMb: spec.localCapMb,
+            // This machine's Job ceiling, not the kind's: the kind's goes
+            // to the scheduler for the other machines (BUG-5862).
+            capMb: heavyLocalJobCapMb(spec.localCapMb),
           ),
       log: log,
     ).run();
@@ -800,6 +881,14 @@ class _TestJob {
   final List<String> _coverage = <String>[];
   final Map<int, int> _weightByBatch = <int, int>{};
   final List<DistNoWorker> _noWorker = <DistNoWorker>[];
+
+  /// Why the scheduler found no node for each of [_noWorker] (its
+  /// `unplaceable` why: per node, what keeps the suite off it).
+  final List<String> _noWorkerWhy = <String>[];
+
+  /// The ones of [_noWorker] some node could have run but none was
+  /// available to for kSchedStalledFor (SchedUnplaceable.stalled).
+  final List<DistNoWorker> _stalled = <DistNoWorker>[];
   final List<DistRerun> _reruns = <DistRerun>[];
   final List<DistNotRerun> _notRerun = <DistNotRerun>[];
 
@@ -837,6 +926,7 @@ class _TestJob {
         units: first,
         work: work,
         localBookMb: spec.localBookMb,
+        localBookMeasured: spec.localBookMeasured,
         localCapMb: spec.localCapMb,
         localAllowed: !spec.noLocal,
         worktreeExclusive: schedJobWritesWorktree(_kind),
@@ -909,7 +999,7 @@ class _TestJob {
         );
         _remote[e.task] = t;
         log.say(
-          '[${e.node}#${e.slot}] batch ${t.batch}: ${e.units.length} suite(s)',
+          '[${schedSlotLabel(e.node, e.slot)}] batch ${t.batch}: ${e.units.length} suite(s)',
         );
       case SchedRemoteLine():
         _remote[e.task]?.lines.add(e.line);
@@ -1284,7 +1374,16 @@ class _TestJob {
             noConfiguredNode: e.noNode,
           );
           _noWorker.add(n);
-          log.say('  NO WORKER CAN RUN: ${n.line} (${e.why})');
+          if (!n.leftToCi) _noWorkerWhy.add(e.why);
+          if (e.stalled) {
+            _stalled.add(n);
+            log.say(
+              '  NO WORKER AVAILABLE: ${u.unit.path} needs ${u.unit.label}: '
+              'no worker was free to run it (${e.why})',
+            );
+          } else {
+            log.say('  NO WORKER CAN RUN: ${n.line} (${e.why})');
+          }
         case _Purpose.retry:
           final _Held? held = _heldByRetry.remove(id);
           if (held != null && !_results.contains(held.result)) {
@@ -1483,8 +1582,17 @@ class _TestJob {
       );
     }
     final String? failure = verdict.failure;
+    final int code = schedTestExitCode(verdict, stalled: _stalled);
     log.say(
-      failure == null
+      code == kSchedUnplaceableExit || code == kSchedHopelessExit
+          ? 'DIST TEST VERDICT: NOT RUN - '
+                '${code == kSchedHopelessExit ? 'no node was available for' : 'no node can run'} '
+                '${verdict.notRun.length} of ${verdict.requested.length} '
+                'suite(s)'
+                '${verdict.suitesRan == 0 ? '' : ' (the other ${verdict.suitesRan} passed)'}: '
+                '${_noWorkerWhy.toSet().take(3).join('; ')}'
+                '${_noWorkerWhy.toSet().length > 3 ? '; ...' : ''}'
+          : failure == null
           ? 'DIST TEST VERDICT: PASSED - ${verdict.suitesRan} of '
                 '${verdict.requested.length} suites, '
                 '${verdict.testsCompleted} tests ran on '
@@ -1495,7 +1603,7 @@ class _TestJob {
           : 'DIST TEST VERDICT: FAILED - $failure '
                 '(tests completed: ${verdict.testsCompleted})',
     );
-    _end.complete(failure == null ? kHeavyOkExit : kHeavyRedExit);
+    _end.complete(code);
   }
 
   /// Merges the batches' lcov into [to] (only `lib/` records of [package]).
@@ -1722,6 +1830,7 @@ Future<_SingleOutcome> _singleRound(
       ],
       work: work,
       localBookMb: spec.localBookMb,
+      localBookMeasured: spec.localBookMeasured,
       localCapMb: spec.localCapMb,
       localAllowed: localAllowed,
       snapshot: source?.snapshot,
@@ -1905,6 +2014,9 @@ Future<_SingleOutcome> _singleRound(
           log.say('[${e.node}] no result (${e.why})');
           final _SingleOutcome? mine = localNoVerdict;
           if (mine != null && remote.isEmpty) finish(mine);
+        case SchedUnplaceable(stalled: true):
+          log.say('DIST $tag: NOT RUN - no node was available: ${e.why}');
+          finish(const _SingleOutcome(kSchedHopelessExit));
         case SchedUnplaceable():
           log.say('DIST $tag: NOT RUN - no node can run it: ${e.why}');
           finish(const _SingleOutcome(kSchedUnplaceableExit));

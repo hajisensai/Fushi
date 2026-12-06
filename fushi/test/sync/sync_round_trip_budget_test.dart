@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -31,7 +30,7 @@ import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 // 计数即基准：断言写的是修后的预算，注释里给出修前的值。
 
 /// 计数的内存数据库：数清同步基线写入与「整表读统计」的次数。
-class _CountingDb extends FushiDatabase {
+final class _CountingDb extends FushiDatabase {
   _CountingDb() : super.forTesting(NativeDatabase.memory());
 
   int baselineWrites = 0;
@@ -222,7 +221,7 @@ Future<void> _seedSettledBook(
       bookKey: title,
       title: title,
       epubPath: '$title.epub',
-      extractDir: extract.path,
+      extractDir: rootRegistry.toStored(extract.path),
       chapterCount: 1,
       chaptersJson: _chapters,
       importedAt: 1,
@@ -373,7 +372,7 @@ void main() {
           bookKey: 'Twin copy',
           title: 'Twin',
           epubPath: 'Twin copy.epub',
-          extractDir: '${work.path}/Twin',
+          extractDir: rootRegistry.toStored('${work.path}/Twin'),
           chapterCount: 1,
           chaptersJson: _chapters,
           importedAt: 2,
@@ -488,7 +487,7 @@ void main() {
           bookKey: 'Audio Book',
           title: 'Audio Book',
           epubPath: '/fake/a.epub',
-          extractDir: '/fake/a',
+          extractDir: rootRegistry.toStored('/fake/a'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -497,19 +496,27 @@ void main() {
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: key,
-          audioRoot: Value<String?>(audioRoot.path),
-          audioPathsJson: Value<String>(jsonEncode(<String>[track.path])),
+          audioRoot: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(audioRoot.path),
+          ),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
-          alignmentPath: align.path,
+          alignmentPath: rootRegistry.toStored(align.path),
         ),
       );
       await db.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'srt-$key',
+          uid: 'srtbook_epub_$key',
           title: 'Audio Book',
-          audioRoot: Value<String?>(audioRoot.path),
-          audioPathsJson: Value<String>(jsonEncode(<String>[track.path])),
-          srtPath: align.path,
+          audioRoot: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(audioRoot.path),
+          ),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
+          srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value<String>(key),
         ),

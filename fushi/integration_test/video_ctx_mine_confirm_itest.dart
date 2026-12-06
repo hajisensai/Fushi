@@ -40,7 +40,8 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart'
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:media_kit_video/media_kit_video.dart' show Video;
@@ -86,7 +87,7 @@ Future<String> _seedVideoWithSrt(VideoBookRepository repo) async {
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value(title),
-      videoPath: Value(videoFile.absolute.path),
+      videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
     ),
   );
   return bookUid;

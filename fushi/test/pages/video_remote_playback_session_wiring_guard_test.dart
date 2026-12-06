@@ -61,7 +61,7 @@ void main() {
 
   test('互联分支的实时上报经同一个远端播放会话', () {
     final String persist = _flat(
-      region('Future<void> _persistRemotePosition(', '\n  }\n'),
+      region('Future<void> _recordAndReportRemoteProgress(', '\n  }\n'),
     );
     expect(persist, contains('?interconnectHostOf(client):null;'));
     expect(persist, contains('_remoteSessionFor(reportHost).report('));

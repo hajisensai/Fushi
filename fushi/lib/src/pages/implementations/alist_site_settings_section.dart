@@ -290,7 +290,7 @@ class _AListSiteSettingsSectionState
       for (final _AListDraft draft in _drafts)
         if (draft.toConfig() case final AListSiteConfig config) config,
     ];
-    await appModel.setDiscoveryAListSites(configs);
+    await appModel.discoveryHost.setDiscoveryAListSites(configs);
   }
 
   /// 连接自检：真列一次根目录（游客/账号都走同一条 `fs/list`），报回条目数或

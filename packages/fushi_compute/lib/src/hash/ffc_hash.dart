@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -82,91 +83,115 @@ typedef _FreeDart = void Function(Pointer<Void>);
 
 /// native/fushi_compute/src/hash.rs 的 `ffc_hash_*` 绑定（每个库实例 lookup 一次）。
 ///
-/// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
+/// 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
 final class _HashBindings {
   _HashBindings._(FushiCompute compute, DynamicLibrary lib)
     : calls = compute.calls,
-      ed2kNew = lib.lookupFunction<_NewC, _NewDart>('ffc_hash_ed2k_new'),
-      ed2kUpdate = lib.lookupFunction<_UpdateC, _UpdateDart>(
+      ed2kNew = NativeFn(
+        'ffc_hash_ed2k_new',
+        (String s) => lib.lookupFunction<_NewC, _NewDart>(s),
+      ),
+      ed2kUpdate = NativeFn(
         'ffc_hash_ed2k_update',
+        (String s) => lib.lookupFunction<_UpdateC, _UpdateDart>(s),
       ),
-      ed2kFinish = lib.lookupFunction<_Ed2kFinishC, _Ed2kFinishDart>(
+      ed2kFinish = NativeFn(
         'ffc_hash_ed2k_finish',
+        (String s) => lib.lookupFunction<_Ed2kFinishC, _Ed2kFinishDart>(s),
       ),
-      ed2kFree = lib.lookupFunction<_FreeC, _FreeDart>('ffc_hash_ed2k_free'),
-      sha256New = lib.lookupFunction<_NewC, _NewDart>('ffc_hash_sha256_new'),
-      sha256Update = lib.lookupFunction<_UpdateC, _UpdateDart>(
+      ed2kFree = NativeFn(
+        'ffc_hash_ed2k_free',
+        (String s) => lib.lookupFunction<_FreeC, _FreeDart>(s),
+      ),
+      sha256New = NativeFn(
+        'ffc_hash_sha256_new',
+        (String s) => lib.lookupFunction<_NewC, _NewDart>(s),
+      ),
+      sha256Update = NativeFn(
         'ffc_hash_sha256_update',
+        (String s) => lib.lookupFunction<_UpdateC, _UpdateDart>(s),
       ),
-      sha256Finish = lib.lookupFunction<_Sha256FinishC, _Sha256FinishDart>(
+      sha256Finish = NativeFn(
         'ffc_hash_sha256_finish',
+        (String s) => lib.lookupFunction<_Sha256FinishC, _Sha256FinishDart>(s),
       ),
-      sha256Free = lib.lookupFunction<_FreeC, _FreeDart>(
+      sha256Free = NativeFn(
         'ffc_hash_sha256_free',
+        (String s) => lib.lookupFunction<_FreeC, _FreeDart>(s),
       ),
       // 读盘 + 哈希整个文件，几 GB 的片子要几十秒：**必须是非叶调用**——线程在原生代码里
       // 处于 native 态、算 GC 安全点，同 isolate group 的 UI isolate 照常 GC（BUG-5088）。
-      sha256File = lib.lookupFunction<_Sha256FileC, _Sha256FileDart>(
+      sha256File = NativeFn(
         'ffc_hash_sha256_file',
+        (String s) => lib.lookupFunction<_Sha256FileC, _Sha256FileDart>(s),
       ),
-      sha256FileCancellable = lib
-          .lookupFunction<_Sha256FileCancellableC, _Sha256FileCancellableDart>(
-            'ffc_hash_sha256_file_cancellable',
-          ),
+      sha256FileCancellable = NativeFn(
+        'ffc_hash_sha256_file_cancellable',
+        (String s) =>
+            lib.lookupFunction<
+              _Sha256FileCancellableC,
+              _Sha256FileCancellableDart
+            >(s),
+      ),
       // 只做一次原子存储，可以是叶调用。
-      cancel = lib.lookupFunction<_CancelC, _CancelDart>(
+      cancel = NativeFn(
         'ffc_hash_cancel',
-        isLeaf: true,
+        (String s) =>
+            lib.lookupFunction<_CancelC, _CancelDart>(s, isLeaf: true),
       ),
-      crc32File = lib.lookupFunction<_Crc32FileC, _Crc32FileDart>(
+      crc32File = NativeFn(
         'ffc_hash_crc32_file',
+        (String s) => lib.lookupFunction<_Crc32FileC, _Crc32FileDart>(s),
       ),
-      crc32 = lib.lookupFunction<_Crc32C, _Crc32Dart>(
+      crc32 = NativeFn(
         'ffc_hash_crc32',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_Crc32C, _Crc32Dart>(s, isLeaf: true),
       ),
-      uuidV5Batch = lib.lookupFunction<_UuidBatchC, _UuidBatchDart>(
+      uuidV5Batch = NativeFn(
         'ffc_hash_uuid_v5_batch',
-        isLeaf: true,
+        (String s) =>
+            lib.lookupFunction<_UuidBatchC, _UuidBatchDart>(s, isLeaf: true),
       ),
-      hash53Batch = lib.lookupFunction<_BatchC, _BatchDart>(
+      hash53Batch = NativeFn(
         'ffc_hash_hash53_batch',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_BatchC, _BatchDart>(s, isLeaf: true),
       ),
       // 求解要跑约 2^bits 次 SHA-256，不设叶子调用以免长时间挡住 GC。
-      powSolve = lib.lookupFunction<_PowSolveC, _PowSolveDart>(
+      powSolve = NativeFn(
         'ffc_hash_pow_solve',
+        (String s) => lib.lookupFunction<_PowSolveC, _PowSolveDart>(s),
       ),
-      powCheck = lib.lookupFunction<_PowCheckC, _PowCheckDart>(
+      powCheck = NativeFn(
         'ffc_hash_pow_check',
-        isLeaf: true,
+        (String s) =>
+            lib.lookupFunction<_PowCheckC, _PowCheckDart>(s, isLeaf: true),
       ),
-      bytesEqual = lib.lookupFunction<_EqualC, _EqualDart>(
+      bytesEqual = NativeFn(
         'ffc_hash_bytes_equal',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_EqualC, _EqualDart>(s, isLeaf: true),
       );
 
   /// `ffc_last_error` 与状态码检查（失败抛带原因的 [NativeCallException]）。
   final NativeCalls calls;
 
-  final _NewDart ed2kNew;
-  final _UpdateDart ed2kUpdate;
-  final _Ed2kFinishDart ed2kFinish;
-  final _FreeDart ed2kFree;
-  final _NewDart sha256New;
-  final _UpdateDart sha256Update;
-  final _Sha256FinishDart sha256Finish;
-  final _FreeDart sha256Free;
-  final _Sha256FileDart sha256File;
-  final _Sha256FileCancellableDart sha256FileCancellable;
-  final _CancelDart cancel;
-  final _Crc32FileDart crc32File;
-  final _Crc32Dart crc32;
-  final _UuidBatchDart uuidV5Batch;
-  final _BatchDart hash53Batch;
-  final _PowSolveDart powSolve;
-  final _PowCheckDart powCheck;
-  final _EqualDart bytesEqual;
+  final NativeFn<_NewDart> ed2kNew;
+  final NativeFn<_UpdateDart> ed2kUpdate;
+  final NativeFn<_Ed2kFinishDart> ed2kFinish;
+  final NativeFn<_FreeDart> ed2kFree;
+  final NativeFn<_NewDart> sha256New;
+  final NativeFn<_UpdateDart> sha256Update;
+  final NativeFn<_Sha256FinishDart> sha256Finish;
+  final NativeFn<_FreeDart> sha256Free;
+  final NativeFn<_Sha256FileDart> sha256File;
+  final NativeFn<_Sha256FileCancellableDart> sha256FileCancellable;
+  final NativeFn<_CancelDart> cancel;
+  final NativeFn<_Crc32FileDart> crc32File;
+  final NativeFn<_Crc32Dart> crc32;
+  final NativeFn<_UuidBatchDart> uuidV5Batch;
+  final NativeFn<_BatchDart> hash53Batch;
+  final NativeFn<_PowSolveDart> powSolve;
+  final NativeFn<_PowCheckDart> powCheck;
+  final NativeFn<_EqualDart> bytesEqual;
 
   static final Expando<_HashBindings> _cache = Expando<_HashBindings>();
 
@@ -207,7 +232,8 @@ sealed class FfcStreamingHash implements Finalizable {
   bool _finished = false;
   bool get _closed => _ctx == nullptr;
 
-  int _update(Pointer<Void> ctx, Pointer<Uint8> data, int length);
+  /// 追加数据的那个导出（失败报告里的调用名就是它的符号名）。
+  NativeFn<_UpdateDart> get _updateFn;
   NativeCalls get _calls;
   void _free(Pointer<Void> ctx);
 
@@ -215,10 +241,7 @@ sealed class FfcStreamingHash implements Finalizable {
   void update(int length) {
     RangeError.checkValueInInterval(length, 0, bufferSize, 'length');
     _checkUsable();
-    _calls.check(
-      'ffc_hash_update',
-      _update(_ctx, _bufferOwner.pointer, length),
-    );
+    _calls.check(_updateFn, (f) => f(_ctx, _bufferOwner.pointer, length));
   }
 
   /// 追加任意 Dart 字节（经 [buffer] 分段拷贝）；读文件时优先直接 readInto [buffer]。
@@ -233,8 +256,8 @@ sealed class FfcStreamingHash implements Finalizable {
   }
 
   void _checkUsable() {
-    if (_closed) throw StateError('native hasher already closed');
-    if (_finished) throw StateError('native hasher already finalized');
+    if (_closed) throw InvariantError('native hasher already closed');
+    if (_finished) throw InvariantError('native hasher already finalized');
   }
 
   /// 释放上下文与缓冲区；幂等。
@@ -264,16 +287,15 @@ final class FfcEd2kHasher extends FfcStreamingHash {
   }) {
     final FushiCompute compute = library ?? FushiCompute.require();
     final _HashBindings b = _HashBindings.of(compute);
-    final Pointer<Void> ctx = b.calls.handle('ffc_hash_ed2k_new', b.ed2kNew());
+    final Pointer<Void> ctx = b.calls.handle(b.ed2kNew, (f) => f());
     return FfcEd2kHasher._(b, ctx, bufferSize);
   }
 
   @override
-  int _update(Pointer<Void> ctx, Pointer<Uint8> data, int length) =>
-      _b.ed2kUpdate(ctx, data, length);
+  NativeFn<_UpdateDart> get _updateFn => _b.ed2kUpdate;
 
   @override
-  void _free(Pointer<Void> ctx) => _b.ed2kFree(ctx);
+  void _free(Pointer<Void> ctx) => _b.ed2kFree.fn(ctx);
 
   /// 结束：返回（红，蓝）十六进制小写；蓝只在长度恰为块大小的非零整数倍时非 null。
   (String, String?) finish() {
@@ -281,10 +303,7 @@ final class FfcEd2kHasher extends FfcStreamingHash {
     final Pointer<Uint8> out = malloc<Uint8>(32);
     final Pointer<Int32> hasAlternative = malloc<Int32>();
     try {
-      _b.calls.check(
-        'ffc_hash_ed2k_finish',
-        _b.ed2kFinish(_ctx, out, hasAlternative),
-      );
+      _b.calls.check(_b.ed2kFinish, (f) => f(_ctx, out, hasAlternative));
       _finished = true;
       final Uint8List bytes = out.asTypedListOutOfLine(32);
       return (
@@ -316,26 +335,22 @@ final class FfcSha256Hasher extends FfcStreamingHash {
   }) {
     final FushiCompute compute = library ?? FushiCompute.require();
     final _HashBindings b = _HashBindings.of(compute);
-    final Pointer<Void> ctx = b.calls.handle(
-      'ffc_hash_sha256_new',
-      b.sha256New(),
-    );
+    final Pointer<Void> ctx = b.calls.handle(b.sha256New, (f) => f());
     return FfcSha256Hasher._(b, ctx, bufferSize);
   }
 
   @override
-  int _update(Pointer<Void> ctx, Pointer<Uint8> data, int length) =>
-      _b.sha256Update(ctx, data, length);
+  NativeFn<_UpdateDart> get _updateFn => _b.sha256Update;
 
   @override
-  void _free(Pointer<Void> ctx) => _b.sha256Free(ctx);
+  void _free(Pointer<Void> ctx) => _b.sha256Free.fn(ctx);
 
   /// 结束：返回 64 位十六进制小写摘要（与 `crypto` 的 `Digest.toString()` 同形）。
   String finishHex() {
     _checkUsable();
     final Pointer<Uint8> out = malloc<Uint8>(32);
     try {
-      _b.calls.check('ffc_hash_sha256_finish', _b.sha256Finish(_ctx, out));
+      _b.calls.check(_b.sha256Finish, (f) => f(_ctx, out));
       _finished = true;
       return _hex(out.asTypedListOutOfLine(32), 0, 32);
     } finally {
@@ -361,7 +376,7 @@ int ffcCrc32(List<int> bytes, [int crc = 0, FushiCompute? library]) {
   for (int offset = 0; offset < bytes.length; offset += _crcSlice) {
     final int n = min(bytes.length - offset, _crcSlice);
     scratch.setRange(0, n, bytes, offset);
-    value = b.crc32(value, ptr, n);
+    value = b.crc32.fn(value, ptr, n);
   }
   return value;
 }
@@ -411,9 +426,10 @@ Future<String> ffcSha256File(String path, {FushiCompute? library}) async {
 ///
 /// 给了 [cancel] 就走可取消的 `ffc_hash_sha256_file_cancellable`：别的 isolate 对同一面
 /// 标志 [FfcCancelFlag.cancel] 后，原生侧在读下一块（1 MiB）之前停下、关文件，这里抛
-/// [FfcCancelledException]（调用前已取消则不开文件直接抛）。
+/// [NativeCallCancelled]。
 ///
-/// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [NativeLibraryUnavailableError]。
+/// 打不开 / 读失败抛 [NativeIoFailure]（`FileSystemException`）；库不可用抛
+/// [NativeLibraryUnavailableError]。
 String ffcSha256FileSync(
   String path, {
   FushiCompute? library,
@@ -422,26 +438,27 @@ String ffcSha256FileSync(
   final _HashBindings b = _HashBindings.of(library ?? FushiCompute.require());
   return using((Arena arena) {
     final Pointer<Uint8> out = arena<Uint8>(32);
-    _fileHashCall(
-      b.calls,
-      arena,
-      path,
-      (Pointer<Uint8> p, int n, Pointer<Uint64> read) => cancel == null
-          ? b.sha256File(p, n, out, read)
-          : b.sha256FileCancellable(p, n, cancel._flag, out, read),
-    );
+    if (cancel == null) {
+      _fileHashCall(
+        b.calls,
+        b.sha256File,
+        arena,
+        path,
+        (f, Pointer<Uint8> p, int n, Pointer<Uint64> read) =>
+            f(p, n, out, read),
+      );
+    } else {
+      _fileHashCall(
+        b.calls,
+        b.sha256FileCancellable,
+        arena,
+        path,
+        (f, Pointer<Uint8> p, int n, Pointer<Uint64> read) =>
+            f(p, n, cancel._flag, out, read),
+      );
+    }
     return _hex(out.asTypedListOutOfLine(32), 0, 32);
   });
-}
-
-/// 整文件哈希被 [FfcCancelFlag] 取消（原生侧已停下、已关文件）。
-final class FfcCancelledException implements Exception {
-  const FfcCancelledException(this.path);
-
-  final String path;
-
-  @override
-  String toString() => 'FfcCancelledException: hashing cancelled ($path)';
 }
 
 /// 跨 isolate 的取消标志：原生内存里一个 4 字节对齐的 `u32`（初值 0），交给
@@ -468,7 +485,7 @@ final class FfcCancelFlag {
   /// 在另一个 isolate 里包住 [create] 出来的那面标志（同一进程，按 [address]）。不持有
   /// 内存，不能 [dispose]。
   factory FfcCancelFlag.attach(int address, {FushiCompute? library}) {
-    if (address == 0) throw ArgumentError.value(address, 'address');
+    if (address == 0) throw ContractError('FfcCancelFlag.attach: address is 0');
     return FfcCancelFlag._(
       Pointer<Uint32>.fromAddress(address),
       _HashBindings.of(library ?? FushiCompute.require()),
@@ -490,67 +507,63 @@ final class FfcCancelFlag {
   /// 置位（幂等）。已 [dispose] 时什么也不做。
   void cancel() {
     if (_disposed) return;
-    _bindings.cancel(_flag);
+    _bindings.cancel.fn(_flag);
   }
 
   /// 释放标志内存（幂等）。只有 [create] 出来的那一方能调，且须在用到它的调用都返回之后。
   void dispose() {
-    if (!_owned) throw StateError('attached cancel flag does not own memory');
+    if (!_owned)
+      throw InvariantError('attached cancel flag does not own memory');
     if (_disposed) return;
     _disposed = true;
     calloc.free(_flag);
   }
 
   void _checkAlive() {
-    if (_disposed) throw StateError('cancel flag already disposed');
+    if (_disposed) throw InvariantError('cancel flag already disposed');
   }
 }
 
 /// 整个文件的 CRC-32（IEEE，zip 用的那个），同步：读盘与计算都在原生库里一次做完
 /// （`ffc_hash_crc32_file`），不挡 GC，理由同 [ffcSha256FileSync]。只该在后台 isolate 里调。
 ///
-/// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [NativeLibraryUnavailableError]。
+/// 打不开 / 读失败抛 [NativeIoFailure]（`FileSystemException`）；库不可用抛
+/// [NativeLibraryUnavailableError]。
 int ffcCrc32FileSync(String path, {FushiCompute? library}) {
   final _HashBindings b = _HashBindings.of(library ?? FushiCompute.require());
   return using((Arena arena) {
     final Pointer<Uint32> out = arena<Uint32>();
     _fileHashCall(
       b.calls,
+      b.crc32File,
       arena,
       path,
-      (Pointer<Uint8> p, int n, Pointer<Uint64> read) =>
-          b.crc32File(p, n, out, read),
+      (f, Pointer<Uint8> p, int n, Pointer<Uint64> read) => f(p, n, out, read),
     );
     return out.value;
   });
 }
 
-/// 把 [path] 按 UTF-8 放进 [arena]，跑一次整文件哈希调用 [call]，按状态码抛错。
-void _fileHashCall(
+/// 把 [path] 按 UTF-8 放进 [arena]，跑一次整文件哈希调用 [call]：打不开 / 读失败抛
+/// [NativeIoFailure]（`FileSystemException`，带 [path] 与原生原因），经取消标志取消抛
+/// [NativeCallCancelled]（[NativeCalls.classify] 的通用定性）。[fn] 是 [call] 调的那个导出（失败报告
+/// 里的调用名取它的符号名）。
+void _fileHashCall<F extends Object>(
   NativeCalls calls,
+  NativeFn<F> fn,
   Arena arena,
   String path,
-  int Function(Pointer<Uint8> path, int pathLength, Pointer<Uint64> read) call,
+  int Function(F f, Pointer<Uint8> path, int pathLength, Pointer<Uint64> read)
+  call,
 ) {
   final Uint8List bytes = utf8.encode(path);
   final Pointer<Uint8> pathPtr = arena<Uint8>(max(bytes.length, 1));
   pathPtr.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
-  final NativeCallException? failed = calls.failure(
-    'ffc_hash_file',
-    call(pathPtr, bytes.length, arena<Uint64>()),
+  calls.check(
+    fn,
+    (f) => call(f, pathPtr, bytes.length, arena<Uint64>()),
+    path: path,
   );
-  if (failed == null) return;
-  if (failed.status == FfiStatus.ioError) {
-    final NativeError? error = failed.error;
-    throw FileSystemException(
-      error == null
-          ? 'Cannot read file for hashing'
-          : 'Cannot read file for hashing: ${error.message}',
-      path,
-    );
-  }
-  if (failed.status == FfiStatus.cancelled) throw FfcCancelledException(path);
-  throw failed;
 }
 
 String _hex(Uint8List bytes, int start, int end) {
@@ -617,8 +630,8 @@ Uint8List ffcUuidV5Batch(
     ns.asTypedListOutOfLine(namespaces.length).setAll(0, namespaces);
     _withPacked<void>(names, (Pointer<Uint8> data, Pointer<Uint64> offsets) {
       b.calls.check(
-        'ffc_hash_uuid_v5_batch',
-        b.uuidV5Batch(ns, data, offsets, names.length, out),
+        b.uuidV5Batch,
+        (f) => f(ns, data, offsets, names.length, out),
       );
     });
     return Uint8List.fromList(out.asTypedListOutOfLine(namespaces.length));
@@ -636,10 +649,7 @@ int ffcPowSolve(List<int> prefix, int bits, {FushiCompute? library}) {
   final Pointer<Uint64> nonce = malloc<Uint64>();
   try {
     p.asTypedListOutOfLine(max(prefix.length, 1)).setAll(0, prefix);
-    b.calls.check(
-      'ffc_hash_pow_solve',
-      b.powSolve(p, prefix.length, bits, nonce),
-    );
+    b.calls.check(b.powSolve, (f) => f(p, prefix.length, bits, nonce));
     return nonce.value;
   } finally {
     malloc.free(p);
@@ -659,14 +669,10 @@ bool ffcPowCheck(
     Pointer<Uint8> data,
     Pointer<Uint64> offsets,
   ) {
-    final int status = b.powCheck(
-      data,
-      prefix.length,
-      data + prefix.length,
-      nonce.length,
-      bits,
+    final int status = b.calls.check(
+      b.powCheck,
+      (f) => f(data, prefix.length, data + prefix.length, nonce.length, bits),
     );
-    b.calls.check('ffc_hash_pow_check', status);
     return status == 1;
   });
 }
@@ -689,8 +695,8 @@ bool ffcBytesEqual(List<int> a, List<int> b, {FushiCompute? library}) {
     leftView.setRange(0, n, a, offset);
     rightView.setRange(0, n, b, offset);
     final int equal = bind.calls.check(
-      'ffc_hash_bytes_equal',
-      bind.bytesEqual(left, n, right, n),
+      bind.bytesEqual,
+      (f) => f(left, n, right, n),
     );
     if (equal == 0) return false;
   }
@@ -724,7 +730,7 @@ Uint8List ffcUuidV5(
   FushiCompute? library,
 }) {
   if (namespace.length != 16) {
-    throw ArgumentError.value(
+    throw ContractError.value(
       namespace.length,
       'namespace',
       'must be 16 bytes',
@@ -735,14 +741,8 @@ Uint8List ffcUuidV5(
   final Uint8List ns = _singleNamespace.asTypedListOutOfLine(32);
   ns.setRange(0, 16, namespace);
   b.calls.check(
-    'ffc_hash_uuid_v5_batch',
-    b.uuidV5Batch(
-      _singleNamespace,
-      data,
-      _singleOffsets,
-      1,
-      _singleNamespace + 16,
-    ),
+    b.uuidV5Batch,
+    (f) => f(_singleNamespace, data, _singleOffsets, 1, _singleNamespace + 16),
   );
   return Uint8List.fromList(Uint8List.sublistView(ns, 16, 32));
 }
@@ -752,10 +752,7 @@ Uint8List ffcUuidV5(
 int ffcHash53(List<int> bytes, {FushiCompute? library}) {
   final _HashBindings b = _HashBindings.of(library ?? FushiCompute.require());
   final Pointer<Uint8> data = _singleInput(bytes);
-  b.calls.check(
-    'ffc_hash_hash53_batch',
-    b.hash53Batch(data, _singleOffsets, 1, _singleOut),
-  );
+  b.calls.check(b.hash53Batch, (f) => f(data, _singleOffsets, 1, _singleOut));
   return _singleOut.value;
 }
 
@@ -775,7 +772,7 @@ Uint64List ffcHash53Batch(
 }) {
   for (int i = 0; i < prefix.length; i++) {
     if (prefix.codeUnitAt(i) >= 0x80) {
-      throw ArgumentError.value(prefix, 'prefix', 'must be ASCII');
+      throw ContractError.value(prefix, 'prefix', 'must be ASCII');
     }
   }
   final int n = inputs.length;
@@ -825,10 +822,7 @@ Uint64List ffcHash53Batch(
       }
     }
     offsetView[n] = at;
-    b.calls.check(
-      'ffc_hash_hash53_batch',
-      b.hash53Batch(data, offsets, n, out),
-    );
+    b.calls.check(b.hash53Batch, (f) => f(data, offsets, n, out));
     return Uint64List.fromList(out.asTypedListOutOfLine(n));
   } finally {
     malloc.free(data);

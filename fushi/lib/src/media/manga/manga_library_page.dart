@@ -56,7 +56,7 @@ class MangaLibraryPage extends ConsumerWidget {
         ref.watch(
           appProvider.select(
             (AppModel appModel) => userServerDiscoverViewAvailable(
-              appModel.mediaDiscoveryService,
+              appModel.discoveryHost.mediaDiscoveryService,
               _userServerKinds,
             ),
           ),

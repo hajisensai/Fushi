@@ -24,6 +24,8 @@ import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -37,7 +39,7 @@ Future<void> _seedHostVideo(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: _videoUid,
       title: 'live push',
-      videoPath: videoFile.path,
+      videoPath: rootRegistry.toStored(videoFile.path),
     ),
   );
 }
@@ -47,7 +49,7 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
     bookKey: _bookKey,
     title: _bookKey,
     epubPath: '/tmp/$_bookKey.epub',
-    extractDir: '/tmp/$_bookKey',
+    extractDir: rootRegistry.toStored('/tmp/$_bookKey'),
     chapterCount: 3,
     chaptersJson: '["a","b","c"]',
     importedAt: 1,
@@ -55,8 +57,8 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
 );
 
 Future<void> _setLocalVideo(FushiDatabase db, int pos, int at) async {
-  await db.setPrefTyped<int>(videoRemotePositionPrefKey(_videoUid), pos);
-  await db.setPrefTyped<int>(videoRemotePositionAtPrefKey(_videoUid), at);
+  await setTestVideoPositionMs(db, _videoUid, pos);
+  await setTestVideoPositionAt(db, _videoUid, at);
 }
 
 void main() {

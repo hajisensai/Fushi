@@ -38,6 +38,7 @@ void main() {
       expect(videoSeasonDirectoryName(0), 'Season 00');
       expect(videoSeasonDirectoryName(12), 'Season 12');
       expect(videoEpisodeFileStem('Show (2024)', 2, 7), 'Show (2024) - S02E07');
+      expect(kVideoLibraryExtrasDirectoryName, 'Extras');
     });
 
     test('rejects malformed tokens', () {

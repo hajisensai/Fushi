@@ -53,7 +53,6 @@ import 'package:fushi/src/platform/widget_progress.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
 import 'package:fushi/src/platform/widget_snapshot_labels.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_language_scope.dart'
@@ -79,6 +78,8 @@ import 'package:fushi/src/media/video/media_server/media_server_config.dart'
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 快照里每个封面最多探测的候选数 = 书架上限，封面文件探测只对入选的几条做。
 const int _kCoverProbeLimit = kWidgetShelfLimit;
@@ -172,8 +173,8 @@ class WidgetSnapshotSource {
       srsRevisionProvider,
       (int? _, int __) => requestRefresh(),
     );
-    appModel.musicSession.addListener(_onPlaybackChanged);
-    appModel.audiobookSession.addListener(_onPlaybackChanged);
+    appModel.musicHost.musicSession.addListener(_onPlaybackChanged);
+    appModel.audiobookHost.audiobookSession.addListener(_onPlaybackChanged);
     _playbackModel = appModel;
     _playbackKeyLast = _playbackKey(appModel);
     _startProgressFeeds(appModel);
@@ -189,7 +190,7 @@ class WidgetSnapshotSource {
       (_) => _onDownloadsSignal(),
     );
     if (StoreRestrictedCapability.downloads.isAvailable) {
-      _downloadQueue = appModel.discoveryDownloadQueue
+      _downloadQueue = appModel.discoveryHost.discoveryDownloadQueue
         ..addListener(_onDownloadsSignal);
     }
     _serverFeedSubscription = ServerContinueFeed.of(
@@ -206,8 +207,8 @@ class WidgetSnapshotSource {
   void dispose() {
     final AppModel? model = _playbackModel;
     if (model != null) {
-      model.musicSession.removeListener(_onPlaybackChanged);
-      model.audiobookSession.removeListener(_onPlaybackChanged);
+      model.musicHost.musicSession.removeListener(_onPlaybackChanged);
+      model.audiobookHost.audiobookSession.removeListener(_onPlaybackChanged);
     }
     _playbackModel = null;
     _debounceTimer?.cancel();
@@ -241,16 +242,16 @@ class WidgetSnapshotSource {
     final String signature = <Object?>[
       LocaleSettings.currentLocale.languageTag,
       for (final ModuleId id in ModuleId.values) modules.isEnabled(id) ? 1 : 0,
-      appModel.srsMiningTarget.wire,
+      '${appModel.miningDestination}',
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
-      encodeStudyGoals(appModel.studyGoals),
+      encodeStudyGoals(appModel.prefsRepo.studyGoals),
       // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
-      appModel.statWeekStart,
-      appModel.readingGoalTextUnit.wire,
+      appModel.prefsRepo.statWeekStart,
+      appModel.prefsRepo.readingGoalTextUnit.wire,
       appModel.defaultContentLanguage,
-      appModel.widgetPrivacyHideTitles ? 1 : 0,
-      appModel.widgetPrivacyHideDefinitions ? 1 : 0,
-      appModel.widgetPrivacyHideProfile ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideTitles ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideDefinitions ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideProfile ? 1 : 0,
       profile.activeProfile?.id,
       profile.activeProfile?.name,
       profile.profiles.length > 1 ? 1 : 0,
@@ -312,7 +313,7 @@ class WidgetSnapshotSource {
     final StatWindow window = StatWindow(now);
 
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
-    final List<StudyGoal> goals = appModel.studyGoals;
+    final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
     final Map<String, String> goalMediaLanguages =
         await loadStudyGoalMediaLanguagesFor(db, goals);
     final WidgetOnDeckInput onDeck = await _collectOnDeck(appModel);
@@ -366,9 +367,9 @@ class WidgetSnapshotSource {
       vocab: await _collectVocab(db),
       profileName: profile.activeProfile?.name ?? '',
       multiProfile: profile.profiles.length > 1,
-      hideTitles: appModel.widgetPrivacyHideTitles,
-      hideDefinitions: appModel.widgetPrivacyHideDefinitions,
-      hideProfile: appModel.widgetPrivacyHideProfile,
+      hideTitles: appModel.prefsRepo.widgetPrivacyHideTitles,
+      hideDefinitions: appModel.prefsRepo.widgetPrivacyHideDefinitions,
+      hideProfile: appModel.prefsRepo.widgetPrivacyHideProfile,
       formatTime: formatStatTime,
       formatChars: formatStatChars,
       formatCount: _formatCount,
@@ -402,9 +403,9 @@ class WidgetSnapshotSource {
   /// 当前「谁在出声」。优先级：正在播的音乐 > 正在播的有声书 > 暂停着的音乐 / 有声书
   /// （音乐在前：它与有声书互斥，同时有会话时音乐是后认领的）> 无（退回最近播放）。
   _LivePlayback? _livePlayback(AppModel appModel) {
-    final MusicPlayerEngine engine = appModel.musicSession.engine;
+    final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
     final AudiobookPlayerController? book =
-        appModel.audiobookSession.controller;
+        appModel.audiobookHost.audiobookSession.controller;
     final MusicPlayItem? track = engine.current;
     if (track != null && engine.isPlaying) {
       return _LivePlayback.music(track, true);
@@ -413,7 +414,7 @@ class WidgetSnapshotSource {
       return _LivePlayback.audiobook(book, true);
     }
     if (track != null) return _LivePlayback.music(track, false);
-    if (book != null && appModel.audiobookSession.book != null) {
+    if (book != null && appModel.audiobookHost.audiobookSession.book != null) {
       return _LivePlayback.audiobook(book, false);
     }
     return null;
@@ -424,10 +425,10 @@ class WidgetSnapshotSource {
     final _LivePlayback? live = _livePlayback(appModel);
     if (live == null) return 'idle';
     if (live.track != null) {
-      final MusicPlayerEngine engine = appModel.musicSession.engine;
+      final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
       return 'music|${live.track!.trackUid}|${live.playing}|${engine.queue.length > 1}';
     }
-    return 'audiobook|${appModel.audiobookSession.book?.bookKey}|${live.playing}';
+    return 'audiobook|${appModel.audiobookHost.audiobookSession.book?.bookKey}|${live.playing}';
   }
 
   void _onPlaybackChanged() {
@@ -499,7 +500,7 @@ class WidgetSnapshotSource {
     final _LivePlayback? live = _livePlayback(appModel);
     try {
       if (live != null && live.track != null) {
-        final MusicPlayerEngine engine = appModel.musicSession.engine;
+        final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
         final MusicPlayItem item = live.track!;
         return WidgetNowPlayingInput(
           kind: WidgetNowPlayingKind.music,
@@ -515,7 +516,8 @@ class WidgetSnapshotSource {
         );
       }
       if (live != null && live.book != null) {
-        final SessionBookInfo? info = appModel.audiobookSession.book;
+        final SessionBookInfo? info =
+            appModel.audiobookHost.audiobookSession.book;
         if (info != null) {
           final AudiobookPlayerController controller = live.book!;
           return WidgetNowPlayingInput(
@@ -523,7 +525,8 @@ class WidgetSnapshotSource {
             title: info.title,
             subtitle: info.author ?? '',
             coverPath: await _widgetCoverFile(info.coverPath),
-            positionMs: controller.globalPosition.inMilliseconds,
+            // 汇点：桌面小组件的播放快照（显示）。
+            positionMs: controller.globalPosition.sinkMs,
             durationMs: controller.totalDuration.inMilliseconds,
             playing: live.playing,
             updatedAt: now,
@@ -532,12 +535,15 @@ class WidgetSnapshotSource {
               id: info.mediaIdentifier,
             ).toUri(),
             canSkipTrack: true,
-            skipSeconds: appModel.audiobookSession.skipActionSeconds(),
+            skipSeconds: appModel.audiobookHost.audiobookSession
+                .skipActionSeconds(),
           );
         }
       }
       // 没有活动会话：显示最近播放的一首歌（暂停态，按钮点按会拉起 app）。
-      final List<MusicRecentTrack> recent = await appModel.musicSession
+      final List<MusicRecentTrack> recent = await appModel
+          .musicHost
+          .musicSession
           .recentTracks(limit: 1);
       if (recent.isEmpty) return null;
       final MusicPlayItem item = recent.first.item;
@@ -620,17 +626,16 @@ class WidgetSnapshotSource {
     }
   }
 
-  /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：制卡去向是 Anki
-  /// → `anki`；去向是 Fushi 复习且复习模块开着 → `fushi`；其余 → `none`。
+  /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：只读制卡目标
+  /// （[miningDestinationProvider]）的 [MiningDestination.reviewsInFushi]——复习在 Fushi
+  /// 复习里 → `fushi`，否则 → `anki`（复习模块关着时制卡恒发 Anki）。
   Future<WidgetSrsInput> _collectSrs(AppModel appModel, DateTime now) async {
-    if (appModel.srsMiningTarget == SrsMiningTarget.anki) {
+    if (widgetSrsProviderFor(_ref.read(miningDestinationProvider)) ==
+        WidgetSrsProvider.anki) {
       return WidgetSrsInput(
         provider: WidgetSrsProvider.anki,
         label: t.widget_label_provider_anki,
       );
-    }
-    if (!_ref.read(srsMiningToReviewProvider)) {
-      return const WidgetSrsInput();
     }
     final SrsDeckListData? decks = await _ref.read(srsDeckListProvider.future);
     final _SrsStatsDigest? digest = await _srsStatsDigest();
@@ -757,7 +762,10 @@ class WidgetSnapshotSource {
   void _afterPublish(Map<String, Object?> snapshot) {
     final Object? block = snapshot['downloads'];
     if (block is Map<String, Object?> &&
-        ((block['running'] as int?) ?? 0) > 0) {
+        switch (block['running']) {
+          final int running => running > 0,
+          _ => false,
+        }) {
       _scheduleDownloadsTick();
     }
   }
@@ -833,7 +841,7 @@ class WidgetSnapshotSource {
     if (active.isNotEmpty) {
       try {
         snapshots =
-            await appModel.videoDownloadPipelineService
+            await appModel.downloadCenter.videoDownloadPipelineService
                 ?.loadTaskSnapshots(active)
                 .timeout(const Duration(seconds: 4)) ??
             snapshots;
@@ -866,7 +874,7 @@ class WidgetSnapshotSource {
     }
 
     for (final DiscoveryDownloadTask task
-        in appModel.discoveryDownloadQueue.tasks) {
+        in appModel.discoveryHost.discoveryDownloadQueue.tasks) {
       final WidgetDownloadState? state = switch (task.status) {
         DiscoveryDownloadStatus.running => WidgetDownloadState.active,
         DiscoveryDownloadStatus.queued ||
@@ -1173,9 +1181,11 @@ class WidgetSnapshotSource {
       if (uid.isEmpty) continue;
       if (w.lastActiveMs > (watchAt[uid] ?? 0)) watchAt[uid] = w.lastActiveMs;
     }
-    final Map<String, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
-      <String>[for (final VideoBookRow v in watching) v.videoPath],
-    );
+    final Map<String, VideoFileSpecRow> specs =
+        await videoFileSpecsByLocalPath(db, <String>[
+          for (final VideoBookRow v in watching)
+            rootRegistry.localPathOrEmpty(v.videoPath),
+        ]);
     return <WidgetMediaInput>[
       for (final VideoBookRow v in watching)
         WidgetMediaInput(
@@ -1186,20 +1196,22 @@ class WidgetSnapshotSource {
               dashboardVideoContinueProgress(
                 completed: false,
                 positionMs: v.lastPositionMs,
-                durationMs: specs[v.videoPath]?.durationMs,
+                durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
+                    ?.durationMs,
                 currentEpisode: v.currentEpisode,
                 playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
               ).fraction ??
               0,
           recentAt: watchAt[v.bookUid] ?? v.importedAt ?? 0,
           // 视频封面候选先放在 coverPath，真正是否存在在 [_withCovers] 里探测。
-          coverPath: v.coverPath ?? '',
+          coverPath: rootRegistry.localPathOrEmpty(v.coverPath),
           // Real playback time: duration - position of the single file. Playlists
           // (several episodes in one row) have no whole-playlist duration: omitted.
           remainingMs: playlistEpisodeCount(v.playlistJson) >= 2
               ? null
               : widgetRemainingPlaybackMs(
-                  durationMs: specs[v.videoPath]?.durationMs,
+                  durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
+                      ?.durationMs,
                   positionMs: v.lastPositionMs,
                 ),
         ),

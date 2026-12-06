@@ -69,8 +69,7 @@ ValueChanged<String>? mediaLinkSearchAction({
       return (String title) => unawaited(
         showAppDialog<void>(
           context: context,
-          builder: (_) =>
-              AnimeDownloadDialog(showTasks: false, initialSearchQuery: title),
+          builder: (_) => AnimeDownloadDialog(initialSearchQuery: title),
         ),
       );
     case MediaLinkKind.book:

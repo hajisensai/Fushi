@@ -66,27 +66,22 @@ void main() {
   test('两个插图表面共用 EpubBook.images 这一份枚举与同一份 ReaderGalleryPage', () {
     // BUG-3370（#2206）把插图表挪到后台 isolate 建（UI isolate 不再同步读
     // book.images），但清单仍是 EpubBook.images 这一份：阅读器经
-    // _loadBookImagesOffUiIsolate 在后台算好后 adoptImages 回填、返回的就是
+    // OpenedEpubBook.images() 在后台算好后 adoptImages 回填、返回的就是
     // book.images（盘上缓存存的也是它的结果），不是第二份枚举。
     // 空白无关、且限定在 _openGallery 体内：钉「插图册清单 = 后台装载 book 的结果」，
     // 不钉 dart format 是否把实参拆行。
     expect(
-      compactCode(methodBody(src, 'Future<void> _openGallery()')).contains(
-        'finalList<EpubImageRef>images=await_loadBookImagesOffUiIsolate(book,',
-      ),
+      compactCode(
+        methodBody(src, 'Future<void> _openGallery()'),
+      ).contains('finalList<EpubImageRef>images=awaitopened.images();'),
       isTrue,
-      reason: '插图册的清单必须来自 _loadBookImagesOffUiIsolate(book, …)',
+      reason: '插图册的清单必须来自 OpenedEpubBook.images()',
     );
-    final String page = File(
-      'lib/src/pages/implementations/reader_fushi_page.dart',
-    ).readAsStringSync();
-    final int loader = page.indexOf(
-      'Future<List<EpubImageRef>> _buildBookImagesOffUiIsolate(',
-    );
-    expect(loader, greaterThan(-1));
-    final String loaderBody = page.substring(
-      loader,
-      page.indexOf('\n}\n', loader),
+    final String loaderBody = methodBody(
+      File(
+        '../packages/fushi_engine/lib/epub/opened_epub_book.dart',
+      ).readAsStringSync(),
+      'Future<List<EpubImageRef>> _buildImages()',
     );
     expect(
       loaderBody.contains('book.adoptImages(result.images);'),
@@ -238,7 +233,7 @@ void main() {
       isFalse,
     );
     expect(
-      gallery.contains('compute(') &&
+      gallery.contains('computeWithRoots(') &&
           gallery.contains('probeIllustrationSizes'),
       isTrue,
       reason: '尺寸在 isolate 里批量读文件头，不在 UI 线程解码',

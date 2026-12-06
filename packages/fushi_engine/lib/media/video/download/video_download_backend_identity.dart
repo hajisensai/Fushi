@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 
 /// 一个下载后端**实例**的身份。
@@ -79,7 +80,7 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
   if (resolvedBackend == QbConnectionConfig.backendEmbedded) {
     final String installationId = embeddedInstallationId.trim();
     if (installationId.isEmpty) {
-      throw ArgumentError('embedded installation id must not be empty');
+      throw ContractError('embedded installation id must not be empty');
     }
     return VideoDownloadBackendIdentity(
       kind: QbConnectionConfig.backendEmbedded,
@@ -94,7 +95,10 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
         : 'url:${config.remoteHostUrl.trim()}';
     if (config.remoteHostUrl.trim().isEmpty &&
         config.remoteHostId.trim().isEmpty) {
-      throw ArgumentError('download device must be chosen');
+      // 设置里还没选下载设备：用户配置的运行期状态，不是调用方违约。
+      throw const VideoDownloadBackendUnavailable(
+        'download device must be chosen',
+      );
     }
     final String identity = _sha256('fushi_host|$hostKey');
     return VideoDownloadBackendIdentity(
@@ -105,7 +109,10 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
   }
   final String address = normalizeQbBackendAddress(config.baseUrl);
   if (address.isEmpty) {
-    throw ArgumentError('qBittorrent address must not be empty');
+    // 设置里还没填 qBittorrent 地址：用户配置的运行期状态，不是调用方违约。
+    throw const VideoDownloadBackendUnavailable(
+      'Set the qBittorrent address in download settings.',
+    );
   }
   final String identity = _sha256(
     'qbittorrent|$address|${config.username.trim()}',
@@ -130,10 +137,16 @@ Never throwNoVideoDownloadPlacement(
       throw const VideoDownloadBackendUnavailable(
         videoDownloadEmbeddedBackendUnavailableMessage,
       );
+    // 没选下载设备 / qB 地址不合法：用户配置的运行期状态（与 [buildVideoDownloadBackendIdentity]
+    // 同一口径），不是调用方违约。
     case QbConnectionConfig.backendFushiHost:
-      throw ArgumentError('download device must be chosen');
+      throw const VideoDownloadBackendUnavailable(
+        'download device must be chosen',
+      );
     default:
-      throw ArgumentError('qBittorrent address must be a valid http(s) URL');
+      throw const VideoDownloadBackendUnavailable(
+        'Set the qBittorrent address in download settings.',
+      );
   }
 }
 
@@ -168,6 +181,11 @@ String normalizeQbBackendAddress(String raw) {
   if (path == '/') path = '';
   return '$scheme://$authority$path';
 }
+
+/// 内置下载器本机安装身份的偏好键（[generateVideoDownloadInstallationId] 生成的值；
+/// 第一次需要时生成并持久化，之后只读复用）。键名冻结。
+const String kVideoDownloadEmbeddedInstallationIdPrefKey =
+    'video_download_embedded_installation_id';
 
 String generateVideoDownloadInstallationId({Random? random}) {
   final Random source = random ?? Random.secure();

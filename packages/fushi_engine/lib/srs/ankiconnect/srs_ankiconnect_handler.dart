@@ -29,8 +29,8 @@ import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_media.dart';
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_note_card_gate.dart';
 import 'package:fushi_engine/srs/srs_unavailable.dart';
+import 'package:fushi_engine/srs/srs_note_card_gate.dart';
 
 /// 兼容的 AnkiConnect API 版本。
 const int kSrsAnkiConnectVersion = 6;
@@ -137,6 +137,9 @@ class _NoteCandidate {
 }
 
 class SrsAnkiConnectHandler {
+  /// [store] 交回宿主当前的复习库；[mediaSink] 把媒体落进它的媒体目录。复习库此刻不可用（模块关着、
+  /// 库没打开 / 已关、profile 不在了）时两者**一律抛 [SrsUnavailableException]**——这是本类认「库不可用」
+  /// 的唯一形状：[close] 见到它静默返回，请求回包的 `error` 给它的 `message`。别的失败照常上抛 / 回包。
   SrsAnkiConnectHandler({
     required Future<SrsDbStore> Function() store,
     required this.instanceId,
@@ -310,7 +313,9 @@ class SrsAnkiConnectHandler {
       return <String, Object?>{'result': null, 'error': e.message};
     } on SrsAnkiMediaException catch (e) {
       return <String, Object?>{'result': null, 'error': e.message};
-    } on Object catch (e) {
+    } on SrsUnavailableException catch (e) {
+      return <String, Object?>{'result': null, 'error': e.message};
+    } on Exception catch (e) {
       return <String, Object?>{'result': null, 'error': '$e'};
     }
   }
@@ -448,15 +453,19 @@ class SrsAnkiConnectHandler {
         await _editTags(p, add: false);
         return null;
       case 'getTags':
-        return <String>[
-          for (final Object? t
-              in (await (await _store()).browseCommand(
-                    SrsKernelOp.ankiTags,
-                    <String, Object?>{'owner': browseOwner},
-                  )).map['tags']!
-                  as List<Object?>)
-            t! as String,
-        ];
+        final Map<String, Object?> tags = (await (await _store()).browseCommand(
+          SrsKernelOp.ankiTags,
+          <String, Object?>{'owner': browseOwner},
+        )).map;
+        // 内核回包是契约数据：形状不符是编程错误（InvariantError），不折成 AnkiConnect 的错误回包。
+        return parseContract(
+          'anki_tags',
+          tags,
+          (reply) => <String>[
+            for (final Object? t in reply['tags']! as List<Object?>)
+              t! as String,
+          ],
+        );
       case 'suspend':
         return _setSuspended(_requireIntList(p, 'cards'), true);
       case 'unsuspend':
@@ -479,11 +488,13 @@ class SrsAnkiConnectHandler {
         final Future<void> Function(String?, List<String>)? browse =
             _onGuiBrowse;
         if (browse == null) throw const _AcError('guiBrowse is not available');
-        final Object? q = p['query'];
-        final ({List<int> ids, List<String> cards}) found = q == null
+        // 请求参数是不可信数据：只校验一次（不是串就回 AnkiConnect 错误），之后只用校验过的值。
+        final Object? raw = p['query'];
+        final String? query = raw == null ? null : _asString(raw, 'query');
+        final ({List<int> ids, List<String> cards}) found = query == null
             ? (ids: const <int>[], cards: const <String>[])
-            : await _find(_asString(q, 'query'), notes: false, uuids: true);
-        await browse(q as String?, found.cards);
+            : await _find(query, notes: false, uuids: true);
+        await browse(query, found.cards);
         return found.ids;
       case 'guiEditNote':
         final Future<void> Function(String)? edit = _onGuiEditNote;
@@ -735,11 +746,17 @@ class SrsAnkiConnectHandler {
           for (int i = 0; i < bytes.length ~/ 8; i++)
             d.getInt64(i * 8, Endian.little),
         ],
-        cards: <String>[
-          if (uuids)
-            for (final Object? id in r.map['cards']! as List<Object?>)
-              id! as String,
-        ],
+        // 内核回包是契约数据：形状不符是编程错误（InvariantError）。
+        cards: uuids
+            ? parseContract(
+                'anki_find cards',
+                r.map,
+                (reply) => <String>[
+                  for (final Object? id in reply['cards']! as List<Object?>)
+                    id! as String,
+                ],
+              )
+            : <String>[],
       );
     } on SrsSearchUnsupported catch (e) {
       throw _searchError(e);
@@ -848,18 +865,26 @@ class SrsAnkiConnectHandler {
       });
     }
     if (lookups.isNotEmpty) {
-      final List<Object?> dup =
-          (await s.store.browseCommand(SrsKernelOp.ankiDupes, <String, Object?>{
-                'owner': browseOwner,
-                'first': <String, Object?>{
-                  for (final SrsNoteTypeView t in s.types)
-                    if (t.fields.isNotEmpty) t.id: t.fields.first.id,
-                },
-                'cands': lookups,
-              })).map['dup']!
-              as List<Object?>;
+      final SrsSync2Result dupes = await s.store.browseCommand(
+        SrsKernelOp.ankiDupes,
+        <String, Object?>{
+          'owner': browseOwner,
+          'first': <String, Object?>{
+            for (final SrsNoteTypeView t in s.types)
+              if (t.fields.isNotEmpty) t.id: t.fields.first.id,
+          },
+          'cands': lookups,
+        },
+      );
+      // 内核回包是契约数据：每个候选一个标记，形状 / 条数不符是编程错误（InvariantError）。
+      final List<bool> dup = parseContract('anki_dupes', dupes.map, (reply) {
+        final List<Object?> flags = reply['dup']! as List<Object?>;
+        return <bool>[
+          for (int k = 0; k < lookupAt.length; k++) flags[k]! as bool,
+        ];
+      });
       for (int k = 0; k < lookupAt.length; k++) {
-        dupAt[lookupAt[k]] = dup[k]! as bool;
+        dupAt[lookupAt[k]] = dup[k];
       }
     }
     for (int i = 0; i < out.length; i++) {
@@ -880,9 +905,8 @@ class SrsAnkiConnectHandler {
         : null;
     if (type == null) throw _AcError('model was not found: $modelName');
     final Object? deckName = note['deckName'];
-    final String? deckId = deckName is String
-        ? _deckByName(s.tree, deckName)
-        : null;
+    if (deckName is! String) throw _AcError('deck was not found: $deckName');
+    final String? deckId = _deckByName(s.tree, deckName);
     if (deckId == null) throw _AcError('deck was not found: $deckName');
     final Object? rawFields = note['fields'];
     if (rawFields is! Map) {
@@ -948,7 +972,7 @@ class SrsAnkiConnectHandler {
     // Yomitan 的 deck-root：查重范围 = 根牌组及其全部子牌组（它自己在发送前也这样展开）。
     if (scope == 'deck-root') {
       scope = 'deck';
-      scopeDeck = (deckName as String).split('::').first;
+      scopeDeck = deckName.split('::').first;
       checkChildren = true;
     }
 
@@ -1604,11 +1628,12 @@ class SrsAnkiConnectHandler {
 
   Map<String, Object?> _apiReflect(Map<String, Object?> p) {
     final Object? scopes = p['scopes'];
-    final Object? actions = p['actions'];
     if (scopes is! List) throw const _AcError('scopes has invalid value');
-    if (actions != null && actions is! List) {
-      throw const _AcError('actions has invalid value');
-    }
+    final List<Object?>? actions = switch (p['actions']) {
+      null => null,
+      final List<Object?> list => list,
+      _ => throw const _AcError('actions has invalid value'),
+    };
     final List<String> scopes2 = <String>[];
     final Map<String, Object?> out = <String, Object?>{'scopes': scopes2};
     if (scopes.contains('actions')) {
@@ -1616,7 +1641,7 @@ class SrsAnkiConnectHandler {
       out['actions'] = actions == null
           ? List<String>.of(supportedActions)
           : <String>[
-              for (final Object? a in actions as List)
+              for (final Object? a in actions)
                 if (a is String && supportedActions.contains(a)) a,
             ];
     }

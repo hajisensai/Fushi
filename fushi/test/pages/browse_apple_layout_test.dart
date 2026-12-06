@@ -8,7 +8,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart'
     show mangaAddSourceHint;
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_source_block.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
@@ -69,9 +69,9 @@ void main() {
       'lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart',
     ).readAsStringSync();
 
-    test('build 先按 isGlassDesign 分派到 Apple 外壳，M3E 一级页签照旧', () {
+    test('build 先经 FushiSkinSwitch 分派到 Apple 外壳，M3E 一级页签照旧', () {
       final int dispatch = page.indexOf(
-        'if (isGlassDesign(context)) return _buildApple(tabs, controller);',
+        'apple: (BuildContext context) => _buildApple(tabs, controller),',
       );
       expect(dispatch, greaterThan(0));
       expect(

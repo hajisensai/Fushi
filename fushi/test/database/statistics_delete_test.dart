@@ -655,19 +655,17 @@ void main() {
         GalgamesCompanion.insert(
           id: id,
           name: id,
-          exePath: '/g/$id.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/$id.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
       await db.insertGalgameSession(
-        GalgameSessionsCompanion.insert(
-          gameId: id,
-          startMs: 0,
-          endMs: 60000,
-          durationSeconds: 60,
-          dateKey: '2026-07-05',
-        ),
+        gameId: id,
+        // 日键由 DB 按 endMs 派生：会话放在 2026-07-05 当天。
+        startMs: DateTime(2026, 7, 5, 12).millisecondsSinceEpoch,
+        endMs: DateTime(2026, 7, 5, 12, 1).millisecondsSinceEpoch,
+        durationSeconds: 60,
       );
       await _seedSegment(
         db,
@@ -751,21 +749,19 @@ void main() {
         GalgamesCompanion.insert(
           id: id,
           name: 'exe-$id',
-          exePath: '/g/$id.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/$id.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
       for (final int profileId in <int>[0, 7]) {
         await db.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: id,
-            startMs: 0,
-            endMs: 60000,
-            durationSeconds: 60,
-            dateKey: '2026-07-05',
-            profileId: Value(profileId),
-          ),
+          gameId: id,
+          // 日键由 DB 按 endMs 派生：会话放在 2026-07-05 当天。
+          startMs: DateTime(2026, 7, 5, 12).millisecondsSinceEpoch,
+          endMs: DateTime(2026, 7, 5, 12, 1).millisecondsSinceEpoch,
+          durationSeconds: 60,
+          profileId: profileId,
         );
       }
       await _seedSegment(
@@ -803,9 +799,9 @@ void main() {
         hasLength(1),
         reason: 'hook 字数段同样是统计，不勾就不动',
       );
-      expect(await db.getAllGalgameDailyTotals(), <String, (int, int)>{
-        '2026-07-05': (60, 1),
-      }, reason: '孤儿会话仍计入统计页的游戏时长');
+      expect(await db.getGalgameDailySecondsByGame(), <(String, String, int)>[
+        ('g1', '2026-07-05', 60),
+      ], reason: '孤儿会话仍计入统计页的游戏时长');
     });
 
     test('调用方没给显示名时快照回落 galgames.name', () async {
@@ -876,19 +872,10 @@ void main() {
   });
 
   group('BUG-2587: 远端 host-playlist 按集覆盖并集键', () {
-    test('videoWatchCoverageEpisodePrefKey: 第 0 集回退整书键，其后带 #ep 后缀', () {
-      expect(
-        videoWatchCoverageEpisodePrefKey('u', 0),
-        videoWatchCoveragePrefKey('u'),
-      );
-      expect(
-        videoWatchCoverageEpisodePrefKey('u', -1),
-        videoWatchCoveragePrefKey('u'),
-      );
-      expect(
-        videoWatchCoverageEpisodePrefKey('u', 3),
-        '${videoWatchCoveragePrefKey('u')}#ep3',
-      );
+    test('videoCoverageUid: 第 0 集回退整书键，其后带 #ep 后缀', () {
+      expect(videoCoverageUid('u', 0), 'u');
+      expect(videoCoverageUid('u', -1), 'u');
+      expect(videoCoverageUid('u', 3), 'u#ep3');
     });
 
     test('deleteVideoStatisticsForIdentity(bookUid:) 连带删该 uid 的按集并集，'
@@ -897,35 +884,60 @@ void main() {
       // uid 含 `_`：LIKE 里 `_` 是单字符通配，`video/a_b` 的粗筛会命中 `video/aXb`。
       const String uid = 'video/a_b';
       const String neighbour = 'video/aXb';
-      await db.setPref(videoWatchCoveragePrefKey(uid), '[[0,10]]');
-      await db.setPref(videoWatchCoverageEpisodePrefKey(uid, 1), '[[0,20]]');
-      await db.setPref(videoWatchCoverageEpisodePrefKey(uid, 2), '[[0,30]]');
-      await db.setPref(videoWatchCoveragePrefKey(neighbour), '[[0,40]]');
-      await db.setPref(
-        videoWatchCoverageEpisodePrefKey(neighbour, 1),
+      await db.setMediaPlayCoverage(kMediaPlayCoverageVideo, uid, '[[0,10]]');
+      await db.setMediaPlayCoverage(
+        kMediaPlayCoverageVideo,
+        videoCoverageUid(uid, 1),
+        '[[0,20]]',
+      );
+      await db.setMediaPlayCoverage(
+        kMediaPlayCoverageVideo,
+        videoCoverageUid(uid, 2),
+        '[[0,30]]',
+      );
+      await db.setMediaPlayCoverage(
+        kMediaPlayCoverageVideo,
+        neighbour,
+        '[[0,40]]',
+      );
+      await db.setMediaPlayCoverage(
+        kMediaPlayCoverageVideo,
+        videoCoverageUid(neighbour, 1),
         '[[0,50]]',
       );
 
       await db.deleteVideoStatisticsForIdentity(title: 'A', bookUid: uid);
 
-      expect(await db.getPref(videoWatchCoveragePrefKey(uid)), isNull);
       expect(
-        await db.getPref(videoWatchCoverageEpisodePrefKey(uid, 1)),
+        await db.getMediaPlayCoverage(kMediaPlayCoverageVideo, uid),
         isNull,
       );
       expect(
-        await db.getPref(videoWatchCoverageEpisodePrefKey(uid, 2)),
+        await db.getMediaPlayCoverage(
+          kMediaPlayCoverageVideo,
+          videoCoverageUid(uid, 1),
+        ),
         isNull,
       );
       expect(
-        await db.getPref(videoWatchCoveragePrefKey(neighbour)),
+        await db.getMediaPlayCoverage(
+          kMediaPlayCoverageVideo,
+          videoCoverageUid(uid, 2),
+        ),
+        isNull,
+      );
+      expect(
+        await db.getMediaPlayCoverage(kMediaPlayCoverageVideo, neighbour),
         '[[0,40]]',
         reason: '邻名 uid 的整书并集不连坐',
       );
       expect(
-        await db.getPref(videoWatchCoverageEpisodePrefKey(neighbour, 1)),
+        await db.getMediaPlayCoverage(
+          kMediaPlayCoverageVideo,
+          videoCoverageUid(neighbour, 1),
+        ),
         '[[0,50]]',
-        reason: 'LIKE 粗筛命中的邻名按集键必须被精确前缀复核挡下',
+        reason: '邻名 uid 的按集并集不连坐',
       );
     });
   });

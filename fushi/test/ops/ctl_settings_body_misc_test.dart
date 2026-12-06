@@ -20,11 +20,42 @@ import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
+import '../helpers/memory_prefs.dart' show unwiredTestDatabase;
 import '../helpers/test_platform_services.dart';
 
 class _DictAppModel extends AppModel {
   _DictAppModel() : super(testPlatformServices());
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _DictAppModelDict _unwiredDict = _DictAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _DictAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_DictAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _DictAppModelDict extends DictionaryRepository {
+  _DictAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
 
   @override
   List<Dictionary> get dictionaries => <Dictionary>[
@@ -63,12 +94,12 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -158,8 +189,8 @@ void main() {
     ) async {
       await pumpContext(tester);
       await tester.runAsync(() async {
-        await appModel.setFushiApiKey('SECRET-KEY-123');
-        await appModel.setFushiApiServerEnabled(true);
+        await appModel.prefsRepo.setFushiApiKey('SECRET-KEY-123');
+        await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
         final Map<String, Object?> status =
             (await browserExtensionStatusForCli(sc, const <String, String>{}))!
@@ -167,7 +198,7 @@ void main() {
         expect(status['serverEnabled'], isTrue);
         expect(status['hasToken'], isTrue);
         expect(status['connected'], isFalse);
-        expect(status['port'], appModel.fushiApiPort);
+        expect(status['port'], appModel.prefsRepo.fushiApiPort);
         expect(jsonEncode(status), isNot(contains('SECRET-KEY-123')));
 
         BrowserExtensionServerConfig? injected;
@@ -184,7 +215,7 @@ void main() {
         expect(result.serverEnabled, isTrue);
         expect(result.portConflict, isFalse);
         expect(injected!.token, 'SECRET-KEY-123', reason: '已有 token 不覆盖');
-        expect(injected!.port, appModel.fushiApiPort);
+        expect(injected!.port, appModel.prefsRepo.fushiApiPort);
 
         final SettingsActionItem verify = itemOf<SettingsActionItem>(
           browserExtensionFlowOps(),

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
@@ -27,14 +28,18 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 /// BUG-4201 / PR #2984 审查：视频首页同一行里的合集卡、远端卡，长按 / 右键菜单
 /// 头部必须与卡片同源（取图链、标题），且封面存在性还在异步探测时打开菜单，落定
 /// 后菜单要自己重取——菜单是独立路由，page 的重建到不了它。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -130,12 +135,11 @@ void main() {
     WidgetTester tester,
     bool Function() stillPending,
   ) async {
-    for (int i = 0; i < 200 && stillPending(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => !(stillPending()),
+      what: '!(stillPending())',
+    );
   }
 
   String? remoteUrlOf(ImageProvider<Object>? provider) {
@@ -226,8 +230,10 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>(uid),
         title: const Value<String>('Local Ep1'),
-        videoPath: const Value<String>('/abs/local-ep1.mp4'),
-        coverPath: Value<String>(missingCover),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/local-ep1.mp4'),
+        ),
+        coverPath: Value<StoredPath?>(rootRegistry.toStored(missingCover)),
         importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
       ),
     );

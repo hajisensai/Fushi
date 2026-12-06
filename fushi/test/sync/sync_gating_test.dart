@@ -13,6 +13,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
@@ -198,7 +199,7 @@ Future<EpubBookRow> _seedBookWithPosition(FushiDatabase db) async {
       bookKey: 'Book',
       title: 'Book',
       epubPath: '/fake/book.epub',
-      extractDir: '/fake/extract',
+      extractDir: rootRegistry.toStored('/fake/extract'),
       chapterCount: 1,
       chaptersJson: '[{"characters":100}]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -411,9 +412,19 @@ void main() {
       final Directory dbDir = await Directory.systemTemp.createTemp(
         't4_dict_db_',
       );
-      final Directory dictDir = await Directory.systemTemp.createTemp(
+      // 词典资源目录由备份从存储区域派生（<documents>/dictionaryResources）。
+      final Directory dictDocs = await Directory.systemTemp.createTemp(
         't4_dict_res_',
       );
+      addTearDown(() async {
+        restoreEmptyTestStorageRoots();
+        if (dictDocs.existsSync()) await cleanupTempDir(dictDocs);
+      });
+      registerTestStorageRoots(documents: dictDocs.path, support: dbDir.path);
+      final Directory dictDir = Directory(
+        '${dictDocs.path}/dictionaryResources',
+      )..createSync();
+
       final Directory outDir = await Directory.systemTemp.createTemp(
         't4_dict_out_',
       );
@@ -434,7 +445,6 @@ void main() {
         final service = BackupService(
           db: onDiskDb,
           dbDirectory: dbDir.path,
-          dictionaryResourceDirectory: dictDir.path,
           appVersion: '1.0.0',
         );
 
