@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_preview.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
@@ -145,7 +146,7 @@ class GalLookupCalibrationDraft {
   };
 
   bool validFor(String hash) =>
-      RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(hash) &&
+      isSha256Hex(hash.toLowerCase()) &&
       rect.isValid &&
       searchRect.isValid &&
       layout.isValid &&
@@ -263,7 +264,7 @@ class GalLookupCalibrationStore {
   final Directory? directory;
 
   Future<File> _file(String hash, {GalLookupCalibrationSlotV1? slot}) async {
-    if (!RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(hash)) {
+    if (!isSha256Hex(hash.toLowerCase())) {
       throw const FormatException('invalid_executable_hash');
     }
     final Directory root =

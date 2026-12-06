@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
@@ -11,7 +10,6 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -54,7 +52,7 @@ class EpubImporter {
       EpubStorage.ensureImportResidueSwept(
         () async => <String>[
           for (final EpubBookMeta b in await db.getEpubBookMetas())
-            b.extractDir,
+            rootRegistry.localPathOrEmpty(b.extractDir),
         ],
       );
 
@@ -75,11 +73,11 @@ class EpubImporter {
     // 它的清理也就轮不到：暂存目录必须在这里自己收（BUG-4841）。
     final _ParseResult result;
     try {
-      result = await Isolate.run(
+      result = await runIsolateWithRoots(
         () => _parseInIsolate(_ParseArgs(bytes: bytes, extractDir: tempDir)),
       );
     } catch (_) {
-      _tryDeleteDir(tempDir);
+      _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
     return _persistParsed(
@@ -122,13 +120,13 @@ class EpubImporter {
     // 同 [import]：解析失败时暂存目录在这里收（BUG-4841）。
     final _ParseResult result;
     try {
-      result = await Isolate.run(
+      result = await runIsolateWithRoots(
         () => _parseFromPathInIsolate(
           _ParseArgsFromPath(filePath: filePath, extractDir: tempDir),
         ),
       );
     } catch (_) {
-      _tryDeleteDir(tempDir);
+      _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
     return _persistParsed(
@@ -183,14 +181,16 @@ class EpubImporter {
         policy: policy,
         format: BookFormat.epub.dbValue,
         // 同名书受管内容已丢（UXtYShn4Yj）：新解出的树原子换进它的书目录，回写原行
-        // 的章节元数据。暂存目录被搬走，回滚时的 `_tryDeleteDir(tempDir)` 是空操作；
+        // 的章节元数据。暂存目录被搬走，回滚时删暂存目录是空操作；
         // 原书目录不记进 [extractDir]，后续失败也不会删到它。
         restore: (EpubBookRow existing) async {
           // 插图索引缓存按解压目录路径记，跟着旧树一起作废（恢复后路径不变）。
-          await deleteEpubImageIndexCache(existing.extractDir);
+          await deleteEpubImageIndexCache(
+            rootRegistry.localPathOrEmpty(existing.extractDir),
+          );
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(tempDir),
-            targetDir: existing.extractDir,
+            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -236,7 +236,8 @@ class EpubImporter {
                     srcDir: srcDir,
                     targetDir: realDir,
                     liveExtractDirs: liveBooks.map(
-                      (EpubBookMeta b) => b.extractDir,
+                      (EpubBookMeta b) =>
+                          rootRegistry.localPathOrEmpty(b.extractDir),
                     ),
                   );
                 } catch (e) {
@@ -283,9 +284,6 @@ class EpubImporter {
           mediaType: kActivityMediaBook,
           title: storedTitle,
           mediaKey: bookKey,
-          dateKey: FushiTimeFormat.dayKey(
-            DateTime.fromMillisecondsSinceEpoch(importedAtMs),
-          ),
           timestampMs: importedAtMs,
         );
       } catch (e) {
@@ -302,8 +300,15 @@ class EpubImporter {
           engineLog.log('EpubImporter.rollbackDelete', e, stack);
         }
       }
-      _tryDeleteDir(extractDir);
-      _tryDeleteDir(tempDir);
+      if (inserted == null) {
+        // 还没写进库：落位的目录是本次自己的未提交写入，当场删。
+        _tryDeleteResidue(extractDir, WriteResidueKind.uncommitted);
+      }
+      // 已经写进库的：上面删掉那一行，账本把它的解压目录交给回收器——受管区域只有回收器
+      // 删（BUG-5825），这里不再删第二遍；暂存目录正好就是它（已在原位）时也不能删。
+      if (inserted == null || tempDir != extractDir) {
+        _tryDeleteResidue(tempDir, WriteResidueKind.staging);
+      }
       rethrow;
     }
   }
@@ -412,7 +417,7 @@ class EpubImporter {
           ? Value(book.coverHref)
           : const Value.absent(),
       epubPath: epubPath,
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: book.chapters.length,
       chaptersJson: buildChaptersJson(book, characterCounts),
       tocJson: switch (buildTocJson(book)) {
@@ -474,15 +479,17 @@ class EpubImporter {
 
   /// 在 isolate 里重新解析已解压的书目录。单独成一个只收 [extractDir] 的函数，是
   /// 为了让送进 isolate 的闭包只捕获这一个字符串：调用方函数里只要还有别的闭包捕获
-  /// 了库句柄（[registerExtractedBook] 持锁插行的那个），同一函数里的 `Isolate.run`
+  /// 了库句柄（[registerExtractedBook] 持锁插行的那个），同一函数里的 `runIsolateWithRoots`
   /// 闭包就会连带把它带进消息，直接报 unsendable。
   static Future<_ParseResult> _reparseExtracted(String extractDir) =>
-      Isolate.run(() => _reparseExtractedInIsolate(extractDir));
+      runIsolateWithRoots(() => _reparseExtractedInIsolate(extractDir));
 
   /// 只读解析已解压 EPUB 目录的标题（OPF `dc:title`），在 isolate 里跑。孤儿目录
   /// 扫描用它判断「纯数字 / `~n` 后缀」这类可疑目录名是不是真的 bookKey。
   static Future<String> readExtractedTitle(String extractDir) =>
-      Isolate.run(() => EpubParser.parseFromExtracted(extractDir).title);
+      runIsolateWithRoots(
+        () => EpubParser.parseFromExtracted(extractDir).title,
+      );
 
   /// `EpubBooks.tocJson` 的**唯一**序列化口径（每项 `title` / `href`）：导入建行
   /// （[bookRowFor]）与换树回写（就地恢复 / [rebuildExtractedInPlace]）共用。包里
@@ -514,7 +521,7 @@ class EpubImporter {
               'characters': characterCounts[entry.key],
               // TODO-1192: 标记该 characters 计数的口径版本，供开书判定是否需
               // 要按新口径（`countStudyChars`）后台重算并回写（见
-              // [kChapterCharCountCaliber] / charCountsFromChaptersJson）。
+              // [kChapterCharCountCaliber] / storedChapterCharCounts）。
               'charCaliber': kChapterCharCountCaliber,
             },
           )
@@ -541,7 +548,7 @@ class EpubImporter {
     // 这里没有库句柄，不触发残留清扫；本进程建的暂存目录清扫认得出、不会碰。
     final String tempDir = await EpubStorage.createStagingDirectory();
     try {
-      final _ParseResult result = await Isolate.run(
+      final _ParseResult result = await runIsolateWithRoots(
         () => _parseFromPathInIsolate(
           _ParseArgsFromPath(filePath: epubFilePath, extractDir: tempDir),
         ),
@@ -569,7 +576,7 @@ class EpubImporter {
       );
     } catch (e, stack) {
       engineLog.log('EpubImporter.rebuildInPlace', e, stack);
-      _tryDeleteDir(tempDir);
+      _tryDeleteResidue(tempDir, WriteResidueKind.staging);
       rethrow;
     }
   }
@@ -612,7 +619,7 @@ class EpubImporter {
           normalizeHref(href.replaceAll('\\', '/')),
       },
     );
-    final _ParseResult result = await Isolate.run(
+    final _ParseResult result = await runIsolateWithRoots(
       () => _reindexExtractedInIsolate(args),
     );
     return (
@@ -638,14 +645,13 @@ class EpubImporter {
     forceCopyFallback: forceCopyFallback,
   );
 
-  static void _tryDeleteDir(String path) {
-    final Directory dir = Directory(path);
-    if (dir.existsSync()) {
-      try {
-        dir.deleteSync(recursive: true);
-      } catch (e, stack) {
-        engineLog.log('EpubImporter.cleanupDir', e, stack);
-      }
+  /// 删本次导入自己的残留 [path]（[deleteWriteResidueSync]）；删不掉只记日志，不掩盖原始
+  /// 异常。
+  static void _tryDeleteResidue(String path, WriteResidueKind kind) {
+    try {
+      deleteWriteResidueSync(Directory(path), kind);
+    } catch (e, stack) {
+      engineLog.log('EpubImporter.cleanupDir', e, stack);
     }
   }
 }

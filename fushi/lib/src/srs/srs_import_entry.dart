@@ -39,9 +39,9 @@ import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart'
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -234,7 +234,7 @@ Future<SrsAnkiExport> buildSrsAnkiExport({
 Future<SrsMediaStore?> _readMedia(WidgetRef ref) async {
   try {
     return await ref.read(srsMediaStoreProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsImportEntry.media', e, stack);
     return null;
   }
@@ -262,7 +262,7 @@ Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
     await _openSrsTextImport(context, ref, store, path);
     return;
   }
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiImportOptions? options = await showSrsImportOptionsDialog(
     context: context,
     fileName: File(path).uri.pathSegments.last,
@@ -301,7 +301,7 @@ Future<void> _openSrsTextImport(
     preview = await parseSrsTextFile(path, limit: kSrsTextImportPreviewRows);
     noteTypes = await store.noteTypes();
     decks = await store.deckTree();
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsTextImport.parse', e, stack);
     FushiToast.show(
       msg: srsImportFailureMessage(e),
@@ -503,7 +503,7 @@ Future<void> openSrsExport(
   final SrsMediaStore? media = await _readMedia(ref);
   final bool usesFsrs7 = await srsExportScopeUsesFsrs7(store, deckId: deckId);
   if (!context.mounted) return;
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiExportOptions? options = await showSrsExportOptionsDialog(
     context: context,
     initial: readSrsExportOptions(prefs),
@@ -514,9 +514,8 @@ Future<void> openSrsExport(
   await writeSrsExportOptions(prefs, options);
   try {
     final String fileName = srsExportFileName(deckName);
-    final Directory staging = await (await getTemporaryDirectory()).createTemp(
-      'fushi_srs_export_',
-    );
+    final Directory staging = await (await AppPaths.sessionTempDirectory())
+        .createTemp('fushi_srs_export_');
     final SrsAnkiExport export = await buildSrsAnkiExport(
       store: store,
       media: media,

@@ -1,3 +1,4 @@
+import 'package:fushi_core/fushi_core.dart' show kDownloadsRootTopLevelEntries;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -27,15 +28,15 @@ const String kDownloadMusicDirName = 'music';
 /// 发现页下载的域目录名（既有布局）。
 const String kDownloadDiscoveryDirName = 'discovery';
 
-/// 改下载根时可以把旧根内容一起搬走的域。
+/// 改下载根时可以把旧根内容一起搬走的域 = 下载根覆盖的域（fushi_core
+/// [kDownloadsRootTopLevelEntries]：库里只有它们存成 `fushi-root://downloads/…`）。
 ///
 /// torrent 不在内：做种中的任务由引擎持有句柄，搬文件会掐断做种（TODO-1961 的
 /// 既有语义是「旧根降级为历史根、旧任务留在原地」）。发现页下载只是导入前的暂存，
 /// 在飞任务的落点在内存里，同样不搬。
-const List<String> kMigratableDownloadDomains = <String>[
-  kDownloadMangaDirName,
-  kDownloadMusicDirName,
-];
+final List<String> kMigratableDownloadDomains = List<String>.unmodifiable(
+  kDownloadsRootTopLevelEntries,
+);
 
 /// 一个下载根的派生路径（纯路径，零 IO）。
 ///
@@ -130,9 +131,7 @@ abstract final class DownloadRoot {
   /// 也就随之落在同一个临时根下，不会去碰 path_provider。
   static Future<String> defaultRoot() async {
     final String booksBase = await EpubStorage.baseDirectory();
-    return kAppHostAreas[HostSubsystemArea.downloadSaveRoot].pathUnder(
-      p.dirname(booksBase),
-    );
+    return EngineStorageArea.downloadSaveRoot.pathUnder(p.dirname(booksBase));
   }
 
   /// 当前生效的下载布局。

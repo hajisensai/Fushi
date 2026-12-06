@@ -6,8 +6,8 @@
 /// 用户本人经 CLI 标准输入给的恢复码——模型调用由实现直接拒绝。
 library;
 
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 abstract final class LeaderboardOps {
   /// 路由根。

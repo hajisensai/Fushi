@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_dictionary/engine_testing.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
 /// [FushiDicts.upgradeDictionaryFormats]（原生 `fushidicts_upgrade_dictionary`）在真原生
@@ -148,10 +149,11 @@ void main() {
     const List<String> queries = <String>['猫', '食べた', '犬', 'いぬ', 'ない'];
 
     List<String> lookupAll() => <String>[
-      for (final String q in queries) describe(FushiDicts.instance.lookup(q)),
+      for (final String q in queries)
+        describe(EngineUnderTest.instance.lookup(q)),
     ];
 
-    void loadLegacySet() => FushiDicts.initializeTyped(
+    void loadLegacySet() => EngineUnderTest.load(
       termPaths: <String>[legacyTerm],
       freqPaths: <String>[legacyFreq],
       pitchPaths: <String>[legacyPitch, legacyIpa],
@@ -172,8 +174,7 @@ void main() {
     });
 
     tearDownAll(() async {
-      FushiDicts.releaseAllMappings();
-      await FushiDicts.whenBackgroundBorrowsSettled();
+      EngineUnderTest.dispose();
       try {
         root.deleteSync(recursive: true);
       } on FileSystemException {
@@ -263,8 +264,7 @@ void main() {
       expect(lookupAll(), before, reason: '升级前后查词结果必须逐字段相同');
 
       // 释放旧引擎后再调：幂等（顺带清理遗留旧文件）。
-      FushiDicts.releaseAllMappings();
-      await FushiDicts.whenBackgroundBorrowsSettled();
+      EngineUnderTest.dispose();
       final FushiDictUpgradeReport again =
           await FushiDicts.upgradeDictionaryFormats(dirs);
       expect(again.results, <String, FushiDictUpgradeOutcome>{
@@ -289,10 +289,9 @@ void main() {
           '${t.frequencies.map((f) => '${f.dictName}:${f.frequencies.map((x) => '${x.value}/${x.displayValue}').join('+')}').join(',')}';
       int withFrequency = 0;
       for (final String word in <String>['猫', '犬', '食べる', 'いぬ', '無い']) {
-        final List<FushiTermResult> full = FushiDicts.instance.query(word);
-        final List<FushiTermResult> freq = FushiDicts.instance.queryFrequencies(
-          word,
-        );
+        final List<FushiTermResult> full = EngineUnderTest.instance.query(word);
+        final List<FushiTermResult> freq = EngineUnderTest.instance
+            .queryFrequencies(word);
         expect(
           freq.map(freqOf).toList(),
           full.map(freqOf).toList(),
@@ -305,12 +304,12 @@ void main() {
         }
       }
       // 素材要真的查得出词条、释义与词频，否则上面的比较没有判别力。
-      final List<FushiTermResult> neko = FushiDicts.instance.query('猫');
+      final List<FushiTermResult> neko = EngineUnderTest.instance.query('猫');
       expect(neko, isNotEmpty);
       expect(neko.first.glossaries, isNotEmpty);
       expect(neko.first.pitches, isNotEmpty);
       expect(withFrequency, greaterThanOrEqualTo(2));
-      expect(FushiDicts.instance.queryFrequencies('存在しない語'), isEmpty);
+      expect(EngineUnderTest.instance.queryFrequencies('存在しない語'), isEmpty);
     });
 
     test('与删 / 覆盖词典串行：作用域等在跑的那一本结束；作用域内全部 deferred', () async {
@@ -322,16 +321,13 @@ void main() {
             done = true;
             return r;
           });
-      // 等升级真正登记进账本（前面有一次异步 exists 检查）。
-      while (FushiDicts.debugBackgroundBorrowsInFlight == 0 && !done) {
-        await Future<void>.delayed(Duration.zero);
-      }
-      expect(done, isFalse, reason: '后台 isolate 跑一本不可能在一次事件循环内完成');
+      // 升级命令先发、释放映射后发：引擎按顺序处理，进作用域前等在跑的那一本归还。
+      expect(done, isFalse);
       await FushiDicts.withMappingsReleased(() async {
         expect(
-          FushiDicts.debugBackgroundBorrowsInFlight,
-          0,
-          reason: '作用域开始前在跑的那一本必须已经结束（账本等到了它）',
+          File('$legacyForScope/.fushidicts_3').existsSync(),
+          isTrue,
+          reason: '作用域开始前在跑的那一本必须已经结束（引擎等到了它）',
         );
         int callbacks = 0;
         final FushiDictUpgradeReport inside =

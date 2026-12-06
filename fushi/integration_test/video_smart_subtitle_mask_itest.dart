@@ -90,9 +90,9 @@ void main() {
       if (!target.existsSync()) entity.copySync(target.path);
     }
 
-    final VideoSubtitleMaskConfig before = appModel.videoSubtitleMask;
+    final VideoSubtitleMaskConfig before = appModel.prefsRepo.videoSubtitleMask;
     try {
-      await appModel.setVideoSubtitleMask(
+      await appModel.prefsRepo.setVideoSubtitleMask(
         const VideoSubtitleMaskConfig(
           enabled: true,
           mode: VideoSubtitleMaskMode.smart,
@@ -101,11 +101,11 @@ void main() {
         ),
       );
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('itest smart subtitle mask'),
-          videoPath: Value(File(_fixture).absolute.path),
+          videoPath: Value(rootRegistry.toStored(File(_fixture).absolute.path)),
         ),
       );
       final NavigatorState navigator = tester.state<NavigatorState>(
@@ -164,7 +164,7 @@ void main() {
         expect(r.top, greaterThan(view.height * 0.5), reason: 'rect=$r');
       }
     } finally {
-      await appModel.setVideoSubtitleMask(before);
+      await appModel.prefsRepo.setVideoSubtitleMask(before);
     }
   });
 }

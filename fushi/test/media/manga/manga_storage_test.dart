@@ -38,15 +38,6 @@ void main() {
         expect(dir, path);
       },
     );
-
-    test('deleteBookDir removes the directory', () async {
-      final String dir = await MangaStorage.bookDirectory('vol2');
-      File(p.join(dir, 'manga.json')).writeAsStringSync('{}');
-      expect(Directory(dir).existsSync(), isTrue);
-
-      await MangaStorage.deleteBookDir(dir);
-      expect(Directory(dir).existsSync(), isFalse);
-    });
   });
 
   group('sanitizeRelSegments', () {

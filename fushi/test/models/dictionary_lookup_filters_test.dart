@@ -63,11 +63,11 @@ void main() {
         _dict('B', order: 2, hiddenLanguages: <String>[ja]),
         _dict('C', order: 3),
       ]);
-      final DictionaryLookupFilters filters = repo.lookupFilters;
+      final DictionarySelection filters = repo.lookupFilters;
       expect(
         filters.hiddenDictionaryNames,
         repo.dictionaries
-            .where((Dictionary d) => d.isHidden(JapaneseLanguage.instance))
+            .where((Dictionary d) => d.isTermHidden)
             .map((Dictionary d) => d.name)
             .toSet(),
       );

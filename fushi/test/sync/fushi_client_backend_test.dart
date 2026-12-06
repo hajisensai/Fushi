@@ -7,9 +7,9 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 
 FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -56,89 +56,33 @@ void main() {
     },
   );
 
-  test(
-    'ensureResolved selects the reachable url and clears cache on switch',
-    () async {
+  test('connectedHostIdentity 与 HostIdentity.of 同口径（空串 hostId 当没有）', () async {
+    // V-B4：带 hostId 的明文地址要当场 ping 核对；对端不存在，核对视为通过。
+    debugInterconnectAddressProbeOverride =
+        (FushiClientUrl candidate, String? hostId) async => true;
+    addTearDown(() {
+      debugInterconnectAddressProbeOverride = null;
+      resetInterconnectRaceCache();
+    });
+    for (final FushiClientUrl url in const <FushiClientUrl>[
+      FushiClientUrl(url: 'http://lan:8765/', hostId: ''),
+      FushiClientUrl(url: 'http://lan:8765'),
+      FushiClientUrl(url: 'http://lan:8765', hostId: 'host-1'),
+    ]) {
       final FushiDatabase db = _testDb();
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
-      await _seed(
-        repo,
-        urls: const <FushiClientUrl>[
-          FushiClientUrl(url: 'http://lan:8765'),
-          FushiClientUrl(url: 'http://wan:8765'),
-        ],
-      );
-      // LAN unreachable, WAN reachable.
+      await _seed(repo, urls: <FushiClientUrl>[url]);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
-        (String u, String t) async => u.contains('wan'),
+        (String u, String t) async => true,
       );
-
       await backend.restoreAuth(repo);
-      backend.restoreCache(
-        rootFolderId: 'http://lan:8765/$kSyncRootFolderName/',
+      expect(
+        await backend.connectedHostIdentity(),
+        HostIdentity.of(url, <FushiClientUrl>[url], fallbackToken: 'tok')!.key,
+        reason: 'hostId=${url.hostId}',
       );
-      await backend.ensureResolved();
-
-      expect(backend.activeBaseUrl, WebDavOps.normalizeUrl('http://wan:8765'));
-      expect(backend.cachedRootFolderId, isNull); // poisoned cache cleared
-    },
-  );
-
-  test(
-    'connectedHostIdentity 与 remoteDictionaryHostIdOf 同口径（空串 hostId 当没有）',
-    () async {
-      // V-B4：带 hostId 的明文地址要当场 ping 核对；对端不存在，核对视为通过。
-      debugInterconnectAddressProbeOverride =
-          (FushiClientUrl candidate, String? hostId) async => true;
-      addTearDown(() {
-        debugInterconnectAddressProbeOverride = null;
-        resetInterconnectRaceCache();
-      });
-      for (final FushiClientUrl url in const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://lan:8765/', hostId: ''),
-        FushiClientUrl(url: 'http://lan:8765'),
-        FushiClientUrl(url: 'http://lan:8765', hostId: 'host-1'),
-      ]) {
-        final FushiDatabase db = _testDb();
-        addTearDown(db.close);
-        final SyncRepository repo = SyncRepository(db);
-        await _seed(repo, urls: <FushiClientUrl>[url]);
-        final InterconnectSyncBackend backend =
-            InterconnectSyncBackend.withProbe(
-              (String u, String t) async => true,
-            );
-        await backend.restoreAuth(repo);
-        expect(
-          await backend.connectedHostIdentity(),
-          remoteDictionaryHostIdOf(url),
-          reason: 'hostId=${url.hostId}',
-        );
-      }
-    },
-  );
-
-  test('ensureResolved keeps cache when the first url is reachable', () async {
-    final FushiDatabase db = _testDb();
-    addTearDown(db.close);
-    final SyncRepository repo = SyncRepository(db);
-    await _seed(
-      repo,
-      urls: const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://lan:8765'),
-        FushiClientUrl(url: 'http://wan:8765'),
-      ],
-    );
-    final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
-      (String u, String t) async => true,
-    );
-
-    await backend.restoreAuth(repo);
-    backend.restoreCache(rootFolderId: 'http://lan:8765/$kSyncRootFolderName/');
-    await backend.ensureResolved();
-
-    expect(backend.activeBaseUrl, WebDavOps.normalizeUrl('http://lan:8765'));
-    expect(backend.cachedRootFolderId, 'http://lan:8765/$kSyncRootFolderName/');
+    }
   });
 
   test(

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 视频片段封面：mp4 的封面引用必须渲染成 `[sound:]`（Anki 桌面用 mpv 播、AnkiDroid
 /// 用内置 VideoView 播；webm 走卡片内 `<video>`，见 inline_video_cover_test），图片仍是
@@ -159,7 +160,7 @@ void main() {
 
   test('AnkiDroid：mp4 封面落卡为 [sound:fushi_cover_<sha>.mp4]', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+    const MethodChannel channel = FushiChannels.anki;
     final List<List<String>> addedFieldArrays = <List<String>>[];
     final List<String> mimeTypes = <String>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

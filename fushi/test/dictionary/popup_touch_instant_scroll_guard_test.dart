@@ -269,7 +269,7 @@ void main() {
       expect(
         injection,
         contains(
-          r'window.__fushiPopupInstantScroll = ${appModel.popupInstantScroll};',
+          r'window.__fushiPopupInstantScroll = ${appModel.prefsRepo.popupInstantScroll};',
         ),
       );
       for (final String path in popupCopies) {

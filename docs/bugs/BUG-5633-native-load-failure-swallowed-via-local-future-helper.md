@@ -1,0 +1,20 @@
+## BUG-5633 · 原生库加载失败经本文件 Future 转手函数（AppModel.lookup 等）流进兜底 catch 被吞
+- **报告**：2026-11-30（审查 wave1e / PR #4679 规则 4 Future 数据流守卫扩面时盘出）
+- **真实性**：✅ 真 bug（同一类，按类登记）。入口的 Future 先经**本文件里一个普通函数 / 方法的返回值**转手，再在兜底 `catch` / `on Object` / `.catchError` 之下被 `await`，原生库加载失败（`Fushi*UnavailableError`）在那里被记日志 / 塞进错误列表后照常往下走，违反「原生库是硬依赖、加载失败不降级」。代表根因：
+  - `fushi/lib/src/models/app_model.dart:4568`：`_warmUpSearchAfterFirstFrame` 的 `catch` 罩住 `lookup(...)` → `runLocalLookup`（词典引擎加载失败只记一条「非致命」日志）；`app_model.dart:12114` 同一入口另一处。
+  - `fushi/lib/src/models/app_model.dart:13065`：`.catchError` 经本文件函数罩住 `FushiDicts.loadPendingAsync`。
+  - `fushi/lib/src/models/dictionary_import_manager.dart:234` / `:590`：逐个导入的 `catch` 罩住 `importFromFile` → `importDictionaryViaFushidicts`，加载失败变成「这本导入失败」。
+  - `fushi/lib/src/sync/font_sync.dart:121` / `:197` / `:227`：`fontAssetNameFor` → `ffcSha256File`，加载失败变成 `report.errors` 里的一行；`fushi/lib/src/utils/misc/update_checker_download.dart:1434`、`packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart:468` 同一入口。
+  - `fushi/lib/src/sync/fushi_server_controller.dart:796` / `:1059`：起服务的总 `catch` 经本文件函数罩住 `FushiDicts.mediaFile`。
+  - `fushi/lib/src/corpus/library_corpus_service.dart:259` / `:336` / `:366` / `:533`（`FushiCorpusIndex.open/attach`、`FushiLyrics.parse` 经 `Isolate.run` 包装函数）。
+  - `fushi/lib/src/media/manga/reader/manga_upscale_controller.dart:270`（`.then(onError:)` 罩住 `FushiComputeUpscale.instance`）。
+  - `packages/fushi_engine/lib/media/video/metadata/anidb_title_catalog.dart:247` / `:293`（`AniDbCatalogBuilderNative.new`）。
+  - `packages/fushi_engine/lib/srs/srs_miner.dart:684`（`SrsIds.ankiNumericId`）。
+  - 机制层根因：`packages/fushi_dictionary/lib/src/engine/engine_isolate.dart:286` / `:305` 把引擎 isolate 里的失败发成 `error.toString()`，宿主侧再构造成 `FushiBackgroundLookupException`——加载失败的**类型**过了 isolate 边界就没了，调用方即使想「只放过业务失败、加载失败照抛」也分不出来。
+- **守卫现状（修前）**：`fushi/test/build/native_always_no_fallback_guard_test.dart` 规则 4 只追本文件的局部变量 / 字段 / 集合 / 闭包 / Completer（Future 数据流），**不追本文件普通函数的返回值**；合成用例 `viaLocalHelper` 钉住「现在不红」。
+- **[x] ① 已修复** — PR #4679 返修五轮（integrator 拍板三件一次做完）：
+  - **跨 isolate 错误信封（机制层）**：新共享包 `packages/fushi_isolate_reply`（`IsolateReply.sendValue` / `sendError` + `PendingIsolateReplies` + `isolateDeath`）：同一 isolate group 直接发原错误对象与栈、显式成败位、对象发不过去退 `RemoteError`（保留类型名与文本）、spawn 挂 `onError` / `onExit` 且 isolate 死亡让在等的请求全部失败、宿主 `completeError(原对象)`。词典引擎 isolate（`engine_isolate.dart`）与音乐插件 step worker（`plugin_ffi.dart`）共用；`FushiBackgroundLookupException` 只留给引擎 isolate 死亡，改为 `Error`。`app_model.dart` 的词典类型探测只接 `FileSystemException`；`fushi_server` 的 `ensureServerDictionaryEngine` 不再换类型：引擎 isolate 里唯一加载器抛的 `NativeLibraryUnavailableError`（逐候选原因与修法，#4727 统一）原样带回，`dict add` 不再接，CLI 总出口（`cli.dart`）接它报 69。
+  - **兜底收窄**：守卫盘出的全部兜底（上面清单 + `app_model` 启动自动开 API 服务 / 作品配置重载 / 弹窗初始化 / 迟到词典重装 / 词典格式升级、`fushi_server_controller` 起停、`global_lookup_controller` 查词、`gal_hook_text_overlay`、`audio_energy_probe`、`anime_episode_downloader`、`video_danmaku_source`、`image_mosaic`、`manga_archive_importer`、`panel_detection`、`anidb_video_metadata_provider`、`srs_ankiconnect_handler`、`srs_profile_link`）改为只接业务异常（`on Exception` / `.onError<Exception>`）；要收尾的（弹窗错误屏、起服务回滚、查词收卡）在 Error 路径上收尾后 `rethrow`。逐本导入 / 逐个字体等批量循环：业务失败照旧逐项记录继续，原生库加载失败（Error）整批中止抛到总出口。`manga_upscale_controller` 的串行链改成只正常完成的 `Completer` 尾巴，不再用 `onError` 吞上一环；`srs_core_workers` 的 `_Job` 直接持 `Completer`。
+  - **守卫**：规则 4 纳入本文件函数 / 方法 / getter 的返回值数据流（转手函数，按作用域解析，只认调用与 getter 读取，撕下来当回调的不算），`.ignore()` 判红，跨文件的公开类静态转发函数（`IsolateReply.sendError`）认作转交，引擎客户端用业务异常结束在等请求时 `on Exception` / `onError<Exception>` 罩住命令判红（信封丢类型前提）。
+- **[x] ② 已加自动化测试** — 守卫合成红用例 `viaLocalHelper` 等 9 条（转手函数 / 方法 / this / 存起来 / 静态 / getter / 同步 / `.ignore()`）与不红用例（别的对象同名成员、只接业务异常、ignore 后再 await、撕下来当回调）；真实源码变异 (w) `.ignore()`、(x) 信封改回业务异常、(y) 查词预热 / 逐本导入 / 字体同步改回接全部；`packages/fushi_isolate_reply/test/isolate_reply_test.dart`（原类型过边界、抛 Map 仍是失败、不可发送退 `RemoteError` 且 worker 存活、worker 死亡让在等的请求失败、解码错误）；`fushi/test/sync/server_start_lifecycle_test.dart`（起服务中抛 Error 不折成 `FushiServerStartError`、stop 照样等到落地）。
+- **备注**：批量循环的取舍由 integrator 拍板（加载失败整批中止，业务失败逐项记录）。其余 worker 手写信封登记为 BUG-5640。

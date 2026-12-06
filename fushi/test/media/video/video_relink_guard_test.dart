@@ -53,11 +53,14 @@ void main() {
       greaterThan(adoptAt),
       reason: '拾取到新路径后必须经 applyMediaFileMoves 迁全部路径关联列（BUG-5530）',
     );
+    // 第 3 批起 videoPath 是 StoredPath：搬迁表的键是它在本机的路径文本。按去空白
+    // 比，dart format 怎么折行都不影响。
     expect(
-      body.contains(
-        'MovedMediaFiles(<String, String>{row.videoPath: newPath})',
+      body.replaceAll(RegExp(r'\s+'), ''),
+      contains(
+        'MovedMediaFiles(<String,String>{'
+        'rootRegistry.localPathOrEmpty(row.videoPath):newPath,})',
       ),
-      isTrue,
       reason: '重链只搬这一个视频文件：旧 videoPath → 新路径',
     );
     // 重链后原地重新载入播放（复用单视频加载路径）。

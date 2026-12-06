@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 源码守卫：视频页两类「无法纯单测（需真实 libmpv player / 真实手势时序）」的不变式
 /// 钉在源码层。
@@ -180,12 +181,9 @@ void main() {
 
   group('音轨恢复等待（退出重进保留音轨）', () {
     test('_restoreAudioTrack 走控制器的事件驱动等待，不轮询、不固定延时', () {
-      final RegExpMatch? body = RegExp(
-        r'Future<void> _restoreAudioTrack\([^)]*\) async \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(src);
-      expect(body, isNotNull, reason: '找不到 _restoreAudioTrack 方法体');
-      final String b = body!.group(1)!;
+      final String b = DartSource.files(
+        videoFushiPageFiles(),
+      ).bodyCode('_restoreAudioTrack');
       expect(
         b.contains('controller.waitForAudioTrack('),
         isTrue,

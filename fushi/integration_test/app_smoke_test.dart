@@ -3,12 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'test_helpers.dart';
 
@@ -62,7 +61,7 @@ void main() {
         tester.element(find.byType(MaterialApp).first),
       );
       final AppModel appModel = container.read(appProvider);
-      await appModel.setExperimentalFocusNavigationEnabled(true);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
       for (int i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 250));
       }

@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -20,6 +21,10 @@ import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
+
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
+import '../../../helpers/managed_file_reclaim.dart';
 
 /// 浏览阶段 2b：在线作品「加入媒体库 / 移出 / 下载后入库 / 从库重开」。
 void main() {
@@ -151,8 +156,14 @@ void main() {
     for (int i = 0; i < ids.length; i++) {
       final VideoBookRow row = (await repository.getByBookUid(ids[i]))!;
       expect(row.title, 'Episode ${i + 1}');
-      expect(isAnimeSourceVideoPath(row.videoPath), isTrue);
-      expect(row.videoPath, 'anime-source://$pkg/42/Fixture Show - E0${i + 1}');
+      expect(
+        isAnimeSourceVideoPath(rootRegistry.resolveNullable(row.videoPath)),
+        isTrue,
+      );
+      expect(
+        rootRegistry.resolveNullable(row.videoPath),
+        'anime-source://$pkg/42/Fixture Show - E0${i + 1}',
+      );
       final AnimeSourceBookSpec spec = AnimeSourceBookSpec.tryParse(
         row.streamSpecJson,
       )!;
@@ -241,9 +252,12 @@ void main() {
 
     final VideoBookRow row = (await repository.getByBookUid(first.id))!;
     expect(row.bookUid, first.id);
-    expect(row.videoPath, file.path);
+    expect(rootRegistry.resolveNullable(row.videoPath), file.path);
     expect(row.streamSpecJson, isNull);
-    expect(isNetworkOnlyVideoPath(row.videoPath), isFalse);
+    expect(
+      isNetworkOnlyVideoPath(rootRegistry.resolveNullable(row.videoPath)),
+      isFalse,
+    );
     expect((await library.episodeStatus(c)).downloaded, <String>{first.id});
     expect((await database.allVideoBooks()).length, 3);
     // 仍在作品合集里、顺序不变。
@@ -255,7 +269,7 @@ void main() {
     expect(await library.removeFromLibrary(c), 2);
     final List<VideoBookRow> left = await database.allVideoBooks();
     expect(left.map((VideoBookRow r) => r.bookUid), <String>[first.id]);
-    expect(left.single.videoPath, file.path);
+    expect(rootRegistry.resolveNullable(left.single.videoPath), file.path);
     expect(await file.exists(), isTrue);
     final AnimeSourceEpisodeStatus left2 = await library.episodeStatus(c);
     expect(left2.online, isEmpty);
@@ -285,7 +299,12 @@ void main() {
       expect(status.canRemove, isFalse);
 
       expect(await library.addToLibrary(c), 2);
-      expect((await repository.getByBookUid(first.id))!.videoPath, file.path);
+      expect(
+        rootRegistry.resolveNullable(
+          (await repository.getByBookUid(first.id))!.videoPath,
+        ),
+        file.path,
+      );
       final AnimeSourceEpisodeStatus added = await library.episodeStatus(c);
       expect(added.online, <String>{
         for (final RemoteVideoInfo info in c.remoteVideos.skip(1)) info.id,
@@ -307,7 +326,9 @@ void main() {
       database.videoBooks,
     )..where(($VideoBooksTable t) => t.bookUid.equals(first.id))).write(
       VideoBooksCompanion(
-        subtitleSource: Value<String?>(subtitle),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(subtitle),
+        ),
         subtitleFormat: const Value<String?>('srt'),
       ),
     );
@@ -317,22 +338,15 @@ void main() {
       File(p.join(root.path, 'ep1.mp4'))..writeAsBytesSync(<int>[1]),
     );
     final VideoBookRow row = (await repository.getByBookUid(first.id))!;
-    expect(row.subtitleSource, subtitle);
+    expect(localSubtitleSourceText(row.subtitleSource), subtitle);
     expect(row.subtitleFormat, 'srt');
   });
 
   group('online watch position carries over to the downloaded row', () {
-    Future<VideoBookRow> register(
-      AnimeSourceVideoClient c,
-      AnimeOnlinePosition? position,
-    ) async {
-      final AnimeSourceLibrary withPosition = AnimeSourceLibrary(
-        database: database,
-        repository: repository,
-        onlinePositionReader: (String id) =>
-            id == c.remoteVideos.first.id ? position : null,
-      );
-      await withPosition.registerDownloaded(
+    // 在线看与下载后本地看是同一个 bookUid、同一条进度行（`video_progress`），
+    // 登记成本地行不搬进度，原样接着看。
+    Future<VideoBookRow> register(AnimeSourceVideoClient c) async {
+      await library.registerDownloaded(
         c,
         c.remoteVideos.first,
         File(p.join(root.path, 'ep1.mp4'))..writeAsBytesSync(<int>[1]),
@@ -340,49 +354,33 @@ void main() {
       return (await repository.getByBookUid(c.remoteVideos.first.id))!;
     }
 
-    test('a never-played row takes the online position and time', () async {
-      final VideoBookRow row = await register(await client(), (
+    test('a never-registered episode keeps its online position', () async {
+      final AnimeSourceVideoClient c = await client();
+      await repository.progress.putPosition(
+        VideoProgressKey(c.remoteVideos.first.id),
         positionMs: 90000,
-        playedAt: 1700000000000,
-      ));
+        at: 1700000000000,
+      );
+      final VideoBookRow row = await register(c);
       expect(row.lastPositionMs, 90000);
       expect(row.lastPlayedAt, 1700000000000);
     });
 
-    test('a row with a newer position of its own keeps it', () async {
+    test('an online row keeps its position through the download', () async {
       final AnimeSourceVideoClient c = await client();
       await library.addToLibrary(c);
-      await repository.updatePosition(
-        c.remoteVideos.first.id,
-        30000,
-        playedAt: 1800000000000,
+      await repository.progress.putPosition(
+        VideoProgressKey(c.remoteVideos.first.id),
+        positionMs: 30000,
+        at: 1800000000000,
       );
-      final VideoBookRow row = await register(c, (
-        positionMs: 90000,
-        playedAt: 1700000000000,
-      ));
+      final VideoBookRow row = await register(c);
       expect(row.lastPositionMs, 30000);
       expect(row.lastPlayedAt, 1800000000000);
     });
 
-    test('a newer online position replaces an older row position', () async {
-      final AnimeSourceVideoClient c = await client();
-      await library.addToLibrary(c);
-      await repository.updatePosition(
-        c.remoteVideos.first.id,
-        30000,
-        playedAt: 1600000000000,
-      );
-      final VideoBookRow row = await register(c, (
-        positionMs: 90000,
-        playedAt: 1700000000000,
-      ));
-      expect(row.lastPositionMs, 90000);
-      expect(row.lastPlayedAt, 1700000000000);
-    });
-
-    test('no online position leaves the row alone', () async {
-      final VideoBookRow row = await register(await client(), null);
+    test('no online position leaves the row at zero', () async {
+      final VideoBookRow row = await register(await client());
       expect(row.lastPositionMs, 0);
       expect(row.lastPlayedAt, isNull);
     });
@@ -391,6 +389,13 @@ void main() {
   test('covers: one shared file per work (short name), fetched once, kept '
       'while any episode row references it and reclaimed with the last '
       'one', () async {
+    // 第 3 批 D3：删行只经库触发器释放账本引用，文件由唯一回收器删。登记 documents 根
+    // （路径列落成根内逻辑路径、能被账本分类），删完显式跑一轮回收再断言文件去留。
+    final ManagedFileKeeper keeper = installManagedFileReclaim(
+      database,
+      documents: p.join(root.path, 'documents'),
+      support: p.join(root.path, 'support'),
+    );
     runtime.cover = _jpeg();
     final AnimeSourceVideoClient twoEpisodes = await client(
       list: episodes.sublist(0, 2),
@@ -403,7 +408,9 @@ void main() {
     ];
     final Set<String?> covers = <String?>{
       for (final String id in ids)
-        (await repository.getByBookUid(id))!.coverPath,
+        rootRegistry.resolveNullable(
+          (await repository.getByBookUid(id))!.coverPath,
+        ),
     };
     expect(covers.length, 1, reason: 'every episode points at one file');
     final String cover = covers.single!;
@@ -417,13 +424,18 @@ void main() {
     expect(runtime.coverFetches, 1);
     final MediaCollectionRow collection = await playlist();
     expect(collection.coverPath, isNotNull);
-    expect(await File(collection.coverPath!).exists(), isTrue);
+    expect(
+      await File(rootRegistry.resolve(collection.coverPath!)).exists(),
+      isTrue,
+    );
 
     // 删一集：别的集还引用着，共用封面留着。
     await repository.deleteVideoBooksAndReclaimAssets(<String>[ids.first]);
+    await keeper.runPass();
     expect(await File(cover).exists(), isTrue);
     // 移出剩下的在线行：最后一个引用没了，文件随之回收。
     expect(await library.removeFromLibrary(c), 2);
+    await keeper.runPass();
     expect(await File(cover).exists(), isFalse);
   });
 
@@ -459,7 +471,12 @@ void main() {
     // 没起任务（起了就会向扩展取流：本夹具的运行时一取就抛）。
     expect(downloads.taskFor(first.id), isNull);
     expect(runtime.videoRequests, 0);
-    expect((await repository.getByBookUid(first.id))!.videoPath, dest.path);
+    expect(
+      rootRegistry.resolveNullable(
+        (await repository.getByBookUid(first.id))!.videoPath,
+      ),
+      dest.path,
+    );
     expect(await dest.readAsBytes(), <int>[1, 2, 3]);
     c.dispose();
   });
@@ -472,7 +489,7 @@ void main() {
       ..writeAsBytesSync(<int>[9]);
     await library.registerDownloaded(c, second, file);
     final VideoBookRow row = (await repository.getByBookUid(second.id))!;
-    expect(row.videoPath, file.path);
+    expect(rootRegistry.resolveNullable(row.videoPath), file.path);
     expect(row.importedAt, isNotNull);
     expect(await playlistOrder(), <String>[second.id]);
   });

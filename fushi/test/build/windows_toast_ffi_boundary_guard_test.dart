@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/pubspec_lock.dart';
 
 /// BUG-2838：Windows 版长时间运行（3.5~7 小时）后被
 /// `flutter_local_notifications_windows.dll` 里未捕获的 C++ 异常整进程打死
@@ -122,12 +123,10 @@ void main() {
   final File pluginHpp = repoFile('$patchDir/plugin.hpp');
 
   test('补丁目录的版本就是 lock 里解析到的版本（否则 apply-patches 静默跳过）', () {
-    final String lock = repoFile('pubspec.lock').readAsStringSync();
-    final RegExpMatch? entry = RegExp(
-      r'\n  flutter_local_notifications_windows:\n(?:    .*\n)*?    version: "([^"]+)"',
-    ).firstMatch(lock);
-    expect(entry, isNotNull, reason: 'pubspec.lock 里找不到该包');
-    expect(entry!.group(1), '2.0.1');
+    expect(
+      PubspecLock.ofRepo().versionOf('flutter_local_notifications_windows'),
+      '2.0.1',
+    );
     expect(ffiApi.existsSync(), isTrue);
     expect(pluginHpp.existsSync(), isTrue);
   });

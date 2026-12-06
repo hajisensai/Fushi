@@ -97,7 +97,7 @@ Future<void> _seedMovie(FushiDatabase db, Directory work) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/movie',
       title: 'Movie',
-      videoPath: vid.path,
+      videoPath: rootRegistry.toStored(vid.path),
     ),
   );
 }

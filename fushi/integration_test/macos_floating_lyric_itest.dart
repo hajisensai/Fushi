@@ -29,11 +29,12 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show FloatingLyricStyle;
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 const Duration _hold = Duration(seconds: 20);
-const MethodChannel _test = MethodChannel('app.fushi.test/floating_lyric');
+const MethodChannel _test = FushiChannels.testFloatingLyric;
 
 const String _current = '目を覚ますと、見知らぬ天井があった。';
 const String _next = 'ここは、どこだ？';

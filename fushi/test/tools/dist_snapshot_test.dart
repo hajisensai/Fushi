@@ -7,7 +7,9 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dist_snapshot.dart';
-import '../../tool/test_flow/dist_workers.dart';
+import '../../tool/sched/sched_remote_ssh.dart' show schedPushRefspecs;
+import '../../tool/sched/sched_work.dart' show SchedSnapshot;
+import '../../tool/sched/sched_worker_config.dart' show kDistBaseRef;
 
 Future<String> _git(
   Directory repo,
@@ -32,12 +34,12 @@ Future<String> _blob(Directory repo, String rev) =>
 void main() {
   late Directory repo;
   late Directory scratch;
-  late GitRunner git;
+  late GitCheckout checkout;
 
   setUp(() async {
     repo = Directory.systemTemp.createTempSync('dist_snapshot_repo_');
     scratch = Directory.systemTemp.createTempSync('dist_snapshot_scratch_');
-    git = gitIn(repo.path);
+    checkout = GitCheckout(repo.path);
     await _git(repo, <String>['init', '-q']);
     await _git(repo, <String>['config', 'user.email', 't@example.com']);
     await _git(repo, <String>['config', 'user.name', 't']);
@@ -57,7 +59,10 @@ void main() {
   });
 
   test('clean tree: the snapshot is HEAD itself', () async {
-    final DistSnapshot s = await createDistSnapshot(git, scratchDir: scratch);
+    final DistSnapshot s = await createDistSnapshot(
+      checkout,
+      scratchDir: scratch,
+    );
     expect(s.isHead, isTrue);
     expect(s.commit, await _blob(repo, 'HEAD'));
     expect(s.base, s.commit);
@@ -84,12 +89,23 @@ void main() {
     // the worker's own object count cannot tell, since a small pack is
     // unpacked there and the objects it already had are dropped silently.
     Future<int> push(String runId) async {
-      final DistSnapshot s = await createDistSnapshot(git, scratchDir: scratch);
+      final DistSnapshot s = await createDistSnapshot(
+        checkout,
+        scratchDir: scratch,
+      );
       final ProcessResult r = await Process.run('git', <String>[
         'push',
         '--progress',
         worker.path,
-        ...distPushRefspecs(s, runId),
+        ...schedPushRefspecs(
+          SchedSnapshot(
+            repoRoot: repo.path,
+            commit: s.commit,
+            base: s.base,
+            tree: s.tree,
+          ),
+          runId,
+        ),
       ], workingDirectory: repo.path);
       expect(r.exitCode, 0, reason: '${r.stderr}');
       // What the run's `finish` does.
@@ -121,7 +137,10 @@ void main() {
       File('${repo.path}/lib/code.dart').writeAsStringSync('int a = 2;\n');
       File('${repo.path}/lib/new_file.dart').writeAsStringSync('int b = 3;\n');
 
-      final DistSnapshot s = await createDistSnapshot(git, scratchDir: scratch);
+      final DistSnapshot s = await createDistSnapshot(
+        checkout,
+        scratchDir: scratch,
+      );
 
       expect(s.isHead, isFalse);
       expect(s.protectedPaths, <String>['lib/secret.dart']);
@@ -162,7 +181,10 @@ void main() {
         'lib/secret.dart',
       ]);
       File('${repo.path}/lib/secret.dart').deleteSync();
-      final DistSnapshot s = await createDistSnapshot(git, scratchDir: scratch);
+      final DistSnapshot s = await createDistSnapshot(
+        checkout,
+        scratchDir: scratch,
+      );
       expect(
         await _blob(repo, '${s.tree}:lib/secret.dart'),
         await _blob(repo, 'HEAD:lib/secret.dart'),
@@ -199,7 +221,7 @@ void main() {
 
       await expectLater(
         verifySnapshotKeepsHeadSecrets(
-          git,
+          checkout,
           tree: naiveTree,
           protectedPaths: <String>['lib/secret.dart'],
         ),

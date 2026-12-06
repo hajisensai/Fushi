@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/interconnect_graphic_subtitle_export.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -314,13 +315,13 @@ void main() {
         _FakeLibraryService.videoId,
         payload,
         embeddedStreamIndex: 2,
-        episodeIndex: 1,
+        episodeIndex: HostEpisodeIndex(1),
       );
       await backend.getRemoteVideoGraphicSubtitleTrackHeader(
         _FakeLibraryService.videoId,
         header,
         embeddedStreamIndex: 2,
-        episodeIndex: 1,
+        episodeIndex: HostEpisodeIndex(1),
       );
       expect(payload.readAsBytesSync(), <int>[0x50, 0x47, 9, 9]);
       expect(header.readAsStringSync(), '{"codec":"dvd_subtitle"}');
@@ -515,8 +516,8 @@ void main() {
         flat,
         contains(
           '_appGraphicSubtitleExporter = InterconnectGraphicSubtitleExporter( '
-          'locateExportDirectory: () => AppPaths.areaDirectory( '
-          'kAppHostAreas[HostSubsystemArea.graphicSubTracks], ), )',
+          'locateExportDirectory: () => '
+          'AppPaths.areaDirectory(EngineStorageArea.graphicSubTracks), )',
         ),
       );
       expect(

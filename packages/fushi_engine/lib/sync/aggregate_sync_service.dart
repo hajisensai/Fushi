@@ -63,6 +63,15 @@ String? aggregateSnapshotDeviceOf(String name) {
 /// 快照出境（换一台设备恢复备份不得替那台设备打开历史外流）。
 const String kSyncWebHistoryPrefKey = 'sync_web_history_enabled';
 
+/// 本端上次成功上传的聚合快照内容哈希的键基名（设备本地，纯缓存：丢了最多多传一次）。
+/// 按通道分槽（BUG-1580，完整键 `SyncChannelScope.key`）；解耦前的全局键不做迁移——
+/// 纯缓存，代价上限是升级后每条通道多传一次快照，而快照写入本身是幂等的。
+///
+/// 公开只为让 app 的偏好登记表（`SyncRepository.perChannelPrefBases`）登记它：每轮
+/// 聚合上传都写一次，是不抬 `prefs_version` 的状态键。
+const String kAggregateLastPushedHashPrefBase =
+    'sync_aggregate_last_pushed_hash';
+
 /// 读 [kSyncWebHistoryPrefKey]（缺行为 false）。
 Future<bool> readWebHistorySyncEnabled(FushiDatabase db) =>
     db.getPrefTyped<bool>(kSyncWebHistoryPrefKey, false);
@@ -84,6 +93,41 @@ class AggregateFoldPlan {
   /// 互联通道：host 快照（按共享许可裁剪后）的 [AggregateSyncService.
   /// unorderedSnapshotFingerprint]，供 PUT 跳过判据用；云通道为 null。
   final String? peerFingerprint;
+}
+
+/// host 聚合端点（`/api/library/aggregate`）一次 GET 的结局。
+///
+/// 「端点不存在」与「端点在、快照为空」是两回事：host 上 GET 与 PUT 是**同一个**
+/// 处理器（`fushi_sync_server/sync_state.part.dart`），老 host / 没接书库服务的 host
+/// 两个方法一起 404——GET 回 [AggregateRemoteEndpointMissing] 之后再 PUT 只会再得到
+/// 一个 404。所以这里用类型把两者分开，[AggregateSyncService.syncOverClient] 在前者
+/// 上直接收手（不推），交回 [AggregateLiveSyncOutcome.endpointMissing]。
+sealed class AggregateRemoteRead {
+  const AggregateRemoteRead();
+}
+
+/// host 有聚合端点：[body] 是它的快照报文体（UTF-8 JSON 原始字节，可能是空快照）。
+final class AggregateRemoteSnapshot extends AggregateRemoteRead {
+  const AggregateRemoteSnapshot(this.body);
+
+  final Uint8List body;
+}
+
+/// host 没有聚合端点（GET 404）：版本过旧，或那台 host 没接书库服务。
+final class AggregateRemoteEndpointMissing extends AggregateRemoteRead {
+  const AggregateRemoteEndpointMissing();
+}
+
+/// [AggregateSyncService.syncOverClient] 一轮的结局（失败一律抛）。
+enum AggregateLiveSyncOutcome {
+  /// 拉、折叠、写回、（需要时）推回都做完了。
+  synced,
+
+  /// host 没有聚合端点：什么都没推、没折（调用方按「对端版本过旧」提示）。
+  endpointMissing,
+
+  /// 三项共享许可都关着：整轮 no-op，连请求都没发。
+  notShared,
 }
 
 /// Drives the `aggregate` sync dimension over any cloud [SyncAssetStore]
@@ -307,12 +351,7 @@ class AggregateSyncService {
     return body;
   }
 
-  /// 本端上次成功上传的聚合快照内容哈希（设备本地，纯缓存：丢了最多多传一次）。
-  /// 按通道分槽（BUG-1580）；解耦前的全局键不做迁移——纯缓存，代价上限是升级后
-  /// 每条通道多传一次快照，而快照写入本身是幂等的。
-  static const String _kLastPushedHashBase = 'sync_aggregate_last_pushed_hash';
-
-  String get _lastPushedHashKey => scope.key(_kLastPushedHashBase);
+  String get _lastPushedHashKey => scope.key(kAggregateLastPushedHashPrefBase);
 
   /// FNV-1a（64 位）。不是安全哈希，只用来判「内容变没变」，需要的只有确定性和零
   /// 依赖；碰撞的后果是漏传一次快照，概率 2^-64 量级。
@@ -344,10 +383,12 @@ class AggregateSyncService {
   /// server instead of per-device snapshot files in a `__aggregate__` namespace.
   ///
   /// [fetchRemote] GETs the host's aggregate snapshot as the **raw** UTF-8 JSON
-  /// response body (the client backend returns null when the host is old / lacks
-  /// the endpoint — an old-server degradation: the client then only PUSHES its
-  /// own materialised snapshot so a newer host would still receive it, and skips
-  /// the local fold with no crash).
+  /// response body ([AggregateRemoteSnapshot]), or reports that the host has no
+  /// aggregate endpoint at all ([AggregateRemoteEndpointMissing]: old host / no
+  /// library service). GET and PUT are the same host handler, so a missing
+  /// endpoint ends the round right there — nothing is materialised, folded or
+  /// pushed — and the outcome is [AggregateLiveSyncOutcome.endpointMissing] for
+  /// the caller to surface as "peer too old" (never a PUT into a 404).
   /// [pushMerged] PUTs the merged snapshot as a ready-encoded UTF-8 JSON body
   /// back to the host, where the host folds it into its own DB (MAX / union,
   /// idempotent).
@@ -357,7 +398,7 @@ class AggregateSyncService {
   /// （[AggregateSyncOwner]）里做，整份快照只活在那边。调用方只发命令、收轻量结果
   /// （要不要写回、要推的报文体字节）。
   ///
-  /// Flow: materialise local -> GET host snapshot -> fold via [mergeSnapshots]
+  /// Flow: GET host snapshot -> materialise local -> fold via [mergeSnapshots]
   /// (single source of truth) -> apply locally (MAX / union writes only) -> PUT
   /// merged back. First sync (host empty) still converges: an empty peer folds to
   /// the local snapshot, applied as a no-op, then pushed so the host converges.
@@ -368,25 +409,37 @@ class AggregateSyncService {
   ///
   /// [shareStats] / [shareFavorites] 是用户在互联设置里的「共享统计 / 共享收藏夹」
   /// 许可（两者默认 true = 既有行为）。裁剪在**本方法内**做，而不是交给调用方：
-  /// 上行有两条路径（老 host 退化推送 + 正常合并后推送）、下行有一条，任何一条漏
-  /// 裁都等于开关没关。与 [filterTombstoned] 同一条理由——让不变式在每条路径上都
-  /// 成立，而不是靠推理。下行同样裁剪：只停上传会让对端数据继续折进本地，用户看到
-  /// 的仍是「关了还在同步」。两者皆 false 时整轮 no-op（连请求都不发）。
+  /// 上行、下行各一条路径，任何一条漏裁都等于开关没关。与 [filterTombstoned] 同一条
+  /// 理由——让不变式在每条路径上都成立，而不是靠推理。下行同样裁剪：只停上传会让
+  /// 对端数据继续折进本地，用户看到的仍是「关了还在同步」。三者皆 false 时整轮 no-op
+  /// （连请求都不发，[AggregateLiveSyncOutcome.notShared]）。
   ///
   /// [shareWebHistory] 是设备级「同步浏览历史」（默认关，见
   /// [kSyncWebHistoryPrefKey]），与上面两个许可同律上下行一起裁。
-  Future<void> syncOverClient({
-    required Future<Uint8List?> Function() fetchRemote,
+  Future<AggregateLiveSyncOutcome> syncOverClient({
+    required Future<AggregateRemoteRead> Function() fetchRemote,
     required Future<void> Function(Uint8List body) pushMerged,
     bool shareStats = true,
     bool shareFavorites = true,
     bool shareWebHistory = false,
   }) async {
-    if (!shareStats && !shareFavorites && !shareWebHistory) return;
+    if (!shareStats && !shareFavorites && !shareWebHistory) {
+      return AggregateLiveSyncOutcome.notShared;
+    }
+
+    // 1) Fetch the host's snapshot first: a host without the endpoint answers the
+    //    PUT with the same 404, so there is nothing to materialise or push.
+    final Uint8List remoteBody;
+    switch (await fetchRemote()) {
+      case AggregateRemoteEndpointMissing():
+        return AggregateLiveSyncOutcome.endpointMissing;
+      case AggregateRemoteSnapshot(:final Uint8List body):
+        remoteBody = body;
+    }
 
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
     try {
-      // 1) Materialise local state（在所有者里，结果留在那边）。
+      // 2) Materialise local state（在所有者里，结果留在那边）。
       await owner.run(
         _materializeCommand(
           stats: shareStats,
@@ -394,22 +447,6 @@ class AggregateSyncService {
           webHistory: shareWebHistory,
         ),
       );
-
-      // 2) Fetch the host's snapshot. null => old host without the endpoint:
-      //    degrade to push-only (still share our state; skip the local fold).
-      final Uint8List? remoteBody = await fetchRemote();
-      if (remoteBody == null) {
-        // BUG-1572：即便这条退化路径推的是纯本地快照，也走同一道裁剪——本地
-        // materialise 与墓碑之间没有强制不变量（例如收藏句 pref 与墓碑表分居两处），
-        // 让「推出去的东西必过墓碑」在**每条**上行路径上都成立，而不是靠推理。
-        // 全空回 null：Nothing to share, nothing to fold.
-        final TransferableTypedData? localOutgoing = await owner.run(
-          _localOutgoingBodyCommand(),
-        );
-        if (localOutgoing == null) return;
-        await pushMerged(localOutgoing.materialize().asUint8List());
-        return;
-      }
 
       // 3) Fold the host snapshot into the local one through the same pure merge
       //    the cloud channel uses (single source of truth; commutative/idempotent).
@@ -436,8 +473,10 @@ class AggregateSyncService {
       final TransferableTypedData? outgoing = await owner.run(
         _liveOutgoingBodyCommand(),
       );
-      if (outgoing == null) return;
-      await pushMerged(outgoing.materialize().asUint8List());
+      if (outgoing != null) {
+        await pushMerged(outgoing.materialize().asUint8List());
+      }
+      return AggregateLiveSyncOutcome.synced;
     } finally {
       await owner.close();
     }
@@ -503,7 +542,7 @@ class AggregateSyncService {
   /// client 对比弹窗：host 报文体里每本书（按标题）的阅读统计条数。解码在后台
   /// isolate，只回小表。顶层不是 object 当空快照；非法 JSON 抛 [FormatException]。
   static Future<Map<String, int>> readingStatCountsByTitle(Uint8List body) =>
-      Isolate.run<Map<String, int>>(() {
+      runIsolateWithRoots<Map<String, int>>(() {
         final AggregateSnapshot? snapshot = decodeAggregateWireSnapshot(body);
         final Map<String, int> counts = <String, int>{};
         for (final ReadingStatRecord r
@@ -543,16 +582,6 @@ class AggregateSyncService {
       (AggregateOwnerContext context) => _transferable(
         encodeAggregateWireJson(_round(context).local.toJson()),
       );
-
-  static AggregateOwnerCommand<TransferableTypedData?>
-  _localOutgoingBodyCommand() => (AggregateOwnerContext context) async {
-    final _OwnerRound round = _round(context);
-    final AggregateSnapshot outgoing = await round.service.filterTombstoned(
-      round.local,
-    );
-    if (outgoing.isEmpty) return null;
-    return _transferable(encodeAggregateWireJson(outgoing.toJson()));
-  };
 
   static AggregateOwnerCommand<bool> _planLiveCommand(
     Uint8List remoteBody, {
@@ -1061,11 +1090,16 @@ class AggregateSyncService {
   /// each list is projected to the keyed map the fold expects, MAX-/union-ed,
   /// then flattened back to a row list. Commutative and idempotent because the
   /// underlying folds are.
+  ///
+  /// [nowMs] 是跨设备时间戳纪律（[syncStampNewer] / [capFutureSyncStamp]）的「现在」，
+  /// 缺省取墙钟；同一次折叠内所有家族同一口径。
   @visibleForTesting
   static AggregateSnapshot mergeSnapshots(
     AggregateSnapshot local,
-    AggregateSnapshot remote,
-  ) {
+    AggregateSnapshot remote, {
+    int? nowMs,
+  }) {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     // 收藏 + 删除墓碑的并集与仲裁（互联完整支持批次：取消收藏跨端传播）。
     final ({
       List<FavoriteWordRecord> favorites,
@@ -1115,10 +1149,12 @@ class AggregateSyncService {
       union: AggregateMergeService.mergeStudySegments(
         local.studySegments,
         remote.studySegments,
+        nowMs: now,
       ).values,
       tombstones: AggregateMergeService.mergeStudyTombstones(
         local.studySegmentTombstones,
         remote.studySegmentTombstones,
+        nowMs: now,
       ),
     );
     // v128 浏览器历史（url 并集）/ 书签（uid LWW）+ 各自墓碑仲裁。
@@ -1131,18 +1167,23 @@ class AggregateSyncService {
       tombstones: webTombstoneMap(<AggregateTombstoneRecord>[
         ...local.webHistoryTombstones,
         ...remote.webHistoryTombstones,
-      ]),
+      ], nowMs: now),
     );
     final ({
       List<WebBookmarkRecord> bookmarks,
       List<AggregateTombstoneRecord> tombstones,
     })
     bookmarksArb = arbitrateWebBookmarks(
-      union: mergeWebBookmarks(local.webBookmarks, remote.webBookmarks),
+      union: mergeWebBookmarks(
+        local.webBookmarks,
+        remote.webBookmarks,
+        nowMs: now,
+      ),
       tombstones: webTombstoneMap(<AggregateTombstoneRecord>[
         ...local.webBookmarkTombstones,
         ...remote.webBookmarkTombstones,
-      ]),
+      ], nowMs: now),
+      nowMs: now,
     );
     return AggregateSnapshot(
       webHistory: historyArb.entries,

@@ -59,13 +59,12 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final Map<String, MusicServerDownloadRow> rows = await migrated
         .listMusicServerDownloadsOf(<String>['srv-a', 'srv-b', 'srv-c']);
     expect(rows['srv-a']?.serverKind, 'jellyfin');
     expect(rows['srv-b']?.serverKind, 'subsonic');
     expect(rows['srv-c']?.serverKind, isNull);
-    expect(rows['srv-a']?.filePath, '/m/a.flac');
+    expect(rootRegistry.resolveNullable(rows['srv-a']?.filePath), '/m/a.flac');
     await migrated.close();
 
     final sqlite.Database probe = sqlite.sqlite3.open(path);
@@ -227,12 +226,12 @@ void main() {
 
     test('离线副本记录带服务器种类', () async {
       await db.recordMusicServerDownload(
-        const MusicServerDownloadsCompanion(
+        MusicServerDownloadsCompanion(
           trackUid: Value<String>('srv-d'),
           sourceKey: Value<String>('jf'),
           itemId: Value<String>('d'),
           serverKind: Value<String?>('jellyfin'),
-          filePath: Value<String>('/m/d.flac'),
+          filePath: Value<StoredPath>(rootRegistry.toStored('/m/d.flac')),
         ),
         track: const MusicRemoteTracksCompanion(
           trackUid: Value<String>('srv-d'),

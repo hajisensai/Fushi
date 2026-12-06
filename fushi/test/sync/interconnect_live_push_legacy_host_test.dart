@@ -1,6 +1,6 @@
 /// BUG-4431：client live 写入对「旧 host」的兼容层。测试里起一个 dart:io 替身 host：
-/// 位置 `GET` / `PUT` 用 [resolvePositionLww] 维护内存值，旧模式下 `PUT` 回 200 空体、
-/// 不带 [kLiveWriteHeader]；新模式下带头并按 [resolveLivePositionWrite] 回执。记录
+/// 位置 `GET` / `PUT` 按旧版的原始戳 LWW（[compareRegisterLww]）维护内存值，旧模式下 `PUT` 回 200 空体、
+/// 不带 [kLiveWriteHeader]；新模式下带头并按 [resolveRegisterWrite] 回执。记录
 /// 请求序列，驱动真 [InterconnectSyncBackend]。
 library;
 
@@ -15,6 +15,8 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 /// 只认 `/api/library/videos/<id>/position` 的替身 host。
 class _StubHost {
@@ -63,25 +65,33 @@ class _StubHost {
     final int inPos = (body['positionMs']! as num).toInt();
     final int inTs = (body['positionUpdatedAtMs']! as num).toInt();
     if (!advertise) {
-      final ({int positionMs, int updatedAtMs}) winner = resolvePositionLww(
-        localPositionMs: positionMs,
-        localUpdatedAtMs: updatedAtMs,
-        remotePositionMs: inPos,
-        remoteUpdatedAtMs: inTs,
+      // 旧 host 的 LWW 直接比原始戳（毒戳纪律之前的版本）。寄存器比较器只给可信戳视图，
+      // 这里照旧版手写：戳大者胜，同戳位置远者胜。
+      final ({int positionMs, int updatedAtMs}) current = (
+        positionMs: positionMs,
+        updatedAtMs: updatedAtMs,
       );
+      final ({int positionMs, int updatedAtMs}) incoming = (
+        positionMs: inPos,
+        updatedAtMs: inTs,
+      );
+      final bool incomingWins = incoming.updatedAtMs != current.updatedAtMs
+          ? incoming.updatedAtMs > current.updatedAtMs
+          : incoming.positionMs > current.positionMs;
+      final ({int positionMs, int updatedAtMs}) winner = incomingWins
+          ? incoming
+          : current;
       positionMs = winner.positionMs;
       updatedAtMs = winner.updatedAtMs;
       await res.close();
       return;
     }
     final ({LiveWriteResult result, ({int positionMs, int updatedAtMs}) next})
-    r = resolveLivePositionWrite(
+    r = resolveRegisterWrite(
+      kPlaybackPositionRegister,
       current: (positionMs: positionMs, updatedAtMs: updatedAtMs),
-      positionMs: inPos,
-      updatedAtMs: inTs,
-      expectedPositionsMs: parseLiveExpectedPositionsMs(
-        body[kLiveExpectedPositionsKey],
-      ),
+      incoming: (positionMs: inPos, updatedAtMs: inTs),
+      expected: parseLiveExpectedPositionsMs(body[kLiveExpectedPositionsKey]),
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
     positionMs = r.next.positionMs;
@@ -178,7 +188,10 @@ void main() {
     await sync.recordBaseline('v1', 600);
 
     expect(
-      await sync.reportLive('v1', (positionMs: 610, updatedAtMs: now + 1000)),
+      (await sync.reportLive('v1', (
+        positionMs: 610,
+        updatedAtMs: now + 1000,
+      ))).result,
       LiveReportResult.confirmed,
     );
     expect(host.positionMs, 610);
@@ -186,7 +199,10 @@ void main() {
 
     host.requests.clear();
     expect(
-      await sync.reportLive('v1', (positionMs: 620, updatedAtMs: now + 2000)),
+      (await sync.reportLive('v1', (
+        positionMs: 620,
+        updatedAtMs: now + 2000,
+      ))).result,
       LiveReportResult.confirmed,
     );
     expect(host.requests, <String>['GET', 'PUT', 'GET']);

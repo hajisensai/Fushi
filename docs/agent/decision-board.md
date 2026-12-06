@@ -57,6 +57,7 @@ node scripts/decisions.mjs add --json items.json
 
 - `id`：PR 用 `pr<号>`（同一 PR 多个取舍用 `pr3162a` / `pr3162b`），反馈用反馈 id，issue 用 `issue<号>`，其余用 `<kind>-<短 slug>`；只允许字母数字 `_` `-`，最长 40。**同 id 已存在的跳过、不覆盖**，可以放心重复跑。
 - `original`：页面在卡片里默认展开显示（可收起），让维护者直接对照原话。反馈类事项不用填，页面按 id / source 联表取用户的标题与正文；PR / issue / 评论类尽量贴原话（外文照贴，不必翻译）。图片：反馈截图自动显示；`original` 里的 `![](url)` / `<img src>` 若是 GitHub 附件（`github.com/user-attachments/assets/…`、`*.githubusercontent.com`）会直接显示在原文下方，所以贴 PR / issue 原文时保留图片标记；其他图床不显示。
+- `list --raw` / `show` 导出的行可以原样回灌 `add`：多出来的只读字段（`state` / `stage` / `files` 等）忽略，迁移字段 `verdict` / `choice` 为 `null`、`notes` 为空数组都等于没给（HTTP 模式也不算迁移字段）；`choices` 是 JSON 文本、决定时间叫 `verdict_at`、留言时间叫 `created_at` 也照常认。只有真带决定或留言时才走迁移语义（wrangler 模式、只作用于新插入的行）。
 - `choices` 只在有两个以上互斥方案时给；给了就没有「做」按钮，改成每个方案一个按钮。
 - `ask` 要自洽：说清现状、诉求、建议。维护者点「没看懂」最常见的原因是缺上下文（例如「咱们不是自己有了吗」），写之前先查清现有实现，把「已有什么、差什么」写进去。
 - **降低决策负担**：凡是涉及交互 / 界面 / 布局的取舍（新按钮放哪、手势怎么触发、几种布局选哪个），写入时就先画好设计图 `attach` 上去，别让维护者对着文字想象；不确定画不画就画。纯后端 / 策略类的不用画。

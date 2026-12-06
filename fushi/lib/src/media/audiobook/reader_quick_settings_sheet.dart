@@ -20,6 +20,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -49,7 +50,6 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_renderer.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -57,7 +57,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -71,6 +70,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 面板的呈现形态。
 enum ReaderQuickSettingsPresentation {
@@ -115,7 +116,6 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     required this.onJumpSection,
     required this.onExitReader,
     this.readerCharOffset,
-    required this.appModel,
     required this.ref,
     this.pageProgress,
     this.onThemeChanged,
@@ -198,10 +198,11 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// 同一 spine 章下的多个目录项只有它能区分，为 null 时就是跳到章首。
   final Future<void> Function(int sectionIndex, String? fragment) onJumpSection;
   final VoidCallback onExitReader;
-  final AppModel appModel;
 
   /// Riverpod ref from the reader page, forwarded to the schema-projected
-  /// settings so [SettingsContext] always has a real [WidgetRef].
+  /// settings so [SettingsContext] always has a real [WidgetRef]. 面板的
+  /// [AppModel] 也只从它派生（[appProvider]），与 [SettingsContext.appModel]
+  /// 同源，不另传第二个入参。
   final WidgetRef ref;
   final Future<void> Function()? onThemeChanged;
   final List<FavoriteSentence> favoriteSentences;
@@ -296,8 +297,8 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// TTS 朗读中快速切换声音（[ReaderAudiobookPanel.onSwitchTtsVoice]）。
   final VoidCallback? onSwitchTtsVoice;
 
-  /// cue 音频坐标 → 章内学习单位偏移（[ReaderAudiobookPanel.cueStudyOffset]）。
-  final int? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
+  /// cue 可匹配坐标 → 章内学习单位偏移（[ReaderAudiobookPanel.cueStudyOffset]）。
+  final StudyOffset? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
 
   /// 导航抽屉打开即把焦点放进书内搜索框（Ctrl+F 的语义就是要搜）。
   final bool autofocusSearch;
@@ -377,6 +378,9 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         TickerProviderStateMixin {
   ReaderFushiSource get _src => ReaderFushiSource.instance;
 
+  /// 与 [SettingsContext.appModel] 同源：读宿主 ref 所在 ProviderScope 的 [appProvider]。
+  AppModel get _appModel => widget.ref.read(appProvider);
+
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _charJumpController = TextEditingController();
   List<BookSearchResult> _searchResults = const [];
@@ -398,7 +402,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 「听书」模块是否可见。关掉时本面板不再渲染「有声书」分类（设置抽屉标签栏 +
   /// 窄窗导航行两处），即便宿主还持有一个控制器也一样——模块关掉 = 入口消失。
   bool get _listeningEnabled =>
-      widget.appModel.moduleVisibility.isEnabled(ModuleId.listening);
+      _appModel.moduleVisibility.isEnabled(ModuleId.listening);
 
   /// 桌面端右侧「设置」抽屉当前展开的分组 id（初值来自页面记忆）。
   late String _sideSheetTab = widget.initialSideSheetTab;
@@ -618,7 +622,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
         await src.setReaderWritingMode(value as String);
         widget.onPageMarginChanged?.call();
       case 'viewMode':
-        await src.setReaderViewMode(value as String);
+        await src.setReaderViewMode(value as ReaderViewMode);
       case 'theme':
         await src.setReaderTheme(value as String);
       case 'hideFurigana':
@@ -1634,7 +1638,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 投影项实时从 `ReaderFushiSource.instance` 读写，本 refresh 回调只需
   /// setState 重读 live 值即可。
   SettingsContext _settingsContext() {
-    return createSettingsContext(appModel: widget.appModel, ref: widget.ref);
+    return createSettingsContext(ref: widget.ref);
   }
 
   Widget _buildReaderGroupContent(ReaderGroup group, String title) {
@@ -1668,14 +1672,13 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   /// 与 appearance 其它行的普通 `_settingsContext()` 区分，故单列一个工厂。
   SettingsContext _themeSettingsContext() {
     return createSettingsContext(
-      appModel: widget.appModel,
       ref: widget.ref,
       beforeRefresh: () => unawaited(_syncThemeSelection()),
     );
   }
 
   Future<void> _syncThemeSelection() async {
-    await _updateSetting('theme', widget.appModel.readerThemeKey);
+    await _updateSetting('theme', _appModel.themeNotifier.readerThemeKey);
     await widget.onThemeChanged?.call();
   }
 
@@ -1854,7 +1857,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     return ListenableBuilder(
       listenable: ctrl,
       builder: (BuildContext context, _) {
-        final Duration pos = ctrl.globalPosition;
+        // 汇点：快捷设置里的播放进度行显示。
+        final Duration pos = Duration(milliseconds: ctrl.globalPosition.sinkMs);
         final Duration dur = ctrl.totalDuration;
         final double fraction = dur.inMilliseconds > 0
             ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
@@ -1935,7 +1939,6 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final bool navPanel =
         widget.presentation ==
         ReaderQuickSettingsPresentation.sideSheetNavigation;
-    final bool glass = isGlassDesign(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1985,19 +1988,9 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         size: 22,
                         // M3E：主操作用强调色实心圆角方块（形状对比于胶囊输入框）；
                         // Apple：强调色实心圆。
-                        backgroundColor: glass
-                            ? appleColorsOf(context).accent
-                            : theme.colorScheme.primary,
-                        enabledColor: glass
-                            ? appleColorsOf(context).onAccent
-                            : theme.colorScheme.onPrimary,
-                        shapeBorder: glass
-                            ? const CircleBorder()
-                            : const RoundedRectangleBorder(
-                                borderRadius: BorderRadius.all(
-                                  Radius.circular(16),
-                                ),
-                              ),
+                        backgroundColor: FushiRoleColors.of(context).accent,
+                        enabledColor: FushiRoleColors.of(context).onAccent,
+                        shapeBorder: fushiFieldActionShape(context),
                         padding: EdgeInsets.all(tokens.spacing.gap + 4),
                         tooltip: t.search,
                         onTap: _doSearch,
@@ -2212,11 +2205,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                   size: 22,
                   backgroundColor: theme.colorScheme.secondaryContainer,
                   enabledColor: theme.colorScheme.onSecondaryContainer,
-                  shapeBorder: isGlassDesign(context)
-                      ? const CircleBorder()
-                      : const RoundedRectangleBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(16)),
-                        ),
+                  shapeBorder: fushiFieldActionShape(context),
                   padding: EdgeInsets.all(tokens.spacing.gap + 4),
                   tooltip: t.jump_to_char,
                   onTap: () => _doCharJump(context),
@@ -3063,7 +3052,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     final int stored = _src.audioHighlightTextColor;
     final bool custom = stored != 0;
     final Color seedFallback =
-        widget.appModel.audioHighlightColor ??
+        _appModel.themeNotifier.audioHighlightColor ??
         Theme.of(context).colorScheme.primary;
     final Color current = custom ? Color(stored) : seedFallback;
     return AdaptiveSettingsSwitchActionRow(

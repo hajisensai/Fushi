@@ -315,7 +315,7 @@ void main() {
           MusicTracksCompanion.insert(
             trackUid: uid,
             sourceId: Value<int?>(sourceId),
-            path: '/music/$uid.flac',
+            path: rootRegistry.toStored('/music/$uid.flac'),
             title: uid,
             fileMtimeAt: 1,
             fileSize: 1,
@@ -358,7 +358,7 @@ void main() {
           MusicTracksCompanion.insert(
             trackUid: uid,
             sourceId: Value<int?>(sourceId),
-            path: at(rel),
+            path: rootRegistry.toStored(at(rel)),
             title: uid,
             fileMtimeAt: 1,
             fileSize: 1,
@@ -440,7 +440,7 @@ void main() {
         final AddLocalFolderResult r = await addLocalFolderAsSource(
           db: db,
           transcribeAudiobook: null,
-          mediaKind: 'music',
+          kind: SourceLibraryKind.music,
           path: at('Anime/Drama'),
         );
         expect(r.outcome, AddLocalFolderOutcome.duplicate);
@@ -450,7 +450,7 @@ void main() {
         await addLocalFolderAsSource(
           db: db,
           transcribeAudiobook: null,
-          mediaKind: 'music',
+          kind: SourceLibraryKind.music,
           path: at('Anime/Other'),
         ).catchError(
           // 新行会立刻扫描；测试环境没有原生音乐库也无妨，这里只看「不再登记」被解除。

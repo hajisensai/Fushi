@@ -10,7 +10,7 @@ import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 
 // 悬浮字幕「同时显示句数」偏好 + 端到端接线守卫（取代 TODO-708 P4 的对称上下文 N）。
 //   1) 两键都没写过默认 3 句；新键没写过、旧 N 写过（含 0）时按 2N+1 换算
@@ -188,19 +188,22 @@ void main() {
   });
 
   group('source guards: 句数各层接线', () {
-    test('app_model 委托 getter/setter + session 注入闭包', () {
+    test('session 注入闭包现读偏好仓库（AppModel 不再转发）', () {
       final String appModel = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
       expect(
-        appModel.contains(
-          'int get floatingLyricVisibleLines => prefsRepo.floatingLyricVisibleLines',
-        ),
-        isTrue,
+        appModel.contains('get floatingLyricVisibleLines'),
+        isFalse,
+        reason: '句数只在偏好仓库上读写（F7：AppModel 不留转发）',
       );
+      // 会话的装配随 F7 第二轮拆进 AudiobookSessionHost（#4918）。
+      final String sessionHost = File(
+        'lib/src/models/audiobook_session_host.dart',
+      ).readAsStringSync();
       expect(
-        appModel.contains(
-          'floatingLyricVisibleLines: () => floatingLyricVisibleLines',
+        sessionHost.contains(
+          'floatingLyricVisibleLines: () => _prefsRepo.floatingLyricVisibleLines',
         ),
         isTrue,
         reason: 'AudiobookSession 构造必须注入句数闭包',

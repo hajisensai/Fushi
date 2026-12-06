@@ -15,7 +15,7 @@
 // 两种候选各跑一遍：两台都带 hostId（按 hostId 分槽）；两台都是认不出 hostId 的老
 // 条目（按配对凭据分槽，取舍 T6）。
 //
-// 样片要 ≥ 80 秒（低于 5 秒的断点不落库，见 `_persistRemotePosition`）：
+// 样片要 ≥ 80 秒（低于 5 秒的断点不落库，见 `_recordAndReportRemoteProgress`）：
 //   .\fushi\tool\run_windows_itest.ps1 integration_test\interconnect_host_switch_baseline_itest.dart `
 //     -DartDefine @('FUSHI_ITEST_VIDEO_FILE=D:/path/clip90.mp4')
 import 'dart:async';

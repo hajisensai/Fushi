@@ -12,8 +12,10 @@ void main() {
   test('插件根目录仍是 <数据库目录>/music_plugins', () {
     // 目录从登记表取：support 根（Android 上即 `files/`）下的 music_plugins 区域。
     expect(
-      read('lib/src/models/app_model.dart'),
-      contains('AppStorageArea.musicPlugins.pathUnder(databaseDirectory.path)'),
+      read('lib/src/models/music_host.dart'),
+      contains(
+        'AppStorageArea.musicPlugins.pathUnder(_context.databaseDirectory.path)',
+      ),
     );
     expect(AppStorageArea.musicPlugins.root, StorageRootId.support);
     expect(AppStorageArea.musicPlugins.relativePath, 'music_plugins');

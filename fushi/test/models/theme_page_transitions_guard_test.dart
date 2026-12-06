@@ -15,6 +15,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_transitions.dart';
 import 'package:fushi/src/utils/adaptive/predictive_back_page_transitions.dart';
@@ -29,8 +30,9 @@ void main() {
   late FushiDatabase db;
   late ThemeNotifier notifier;
 
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
+    await db.prefsCore.load();
     notifier = ThemeNotifier(db, () => const TextTheme());
   });
 

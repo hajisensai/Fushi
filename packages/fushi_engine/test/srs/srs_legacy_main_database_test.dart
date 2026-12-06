@@ -31,11 +31,23 @@ void main() {
           .single
           .read<int>('n');
 
-  test('主库还有协议 1 的 SRS 表、库目录是空的：明确拒绝打开，不建空库，旧表一行不动', () async {
-    await db.customStatement(
-      'INSERT INTO srs_entities (id, profile_uid, kind, payload_json, created_at) '
-      "VALUES ('e', 'p', 'deck', '{}', 0)",
-    );
+  Future<bool> tableExists(String name) async =>
+      (await db
+              .customSelect(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                variables: <Variable<Object>>[Variable<String>(name)],
+              )
+              .get())
+          .isNotEmpty;
+
+  Future<void> insertEntity(String id, String kind) => db.customStatement(
+    'INSERT INTO srs_entities (id, profile_uid, kind, payload_json, created_at) '
+    "VALUES ('$id', 'p', '$kind', '{}', 0)",
+  );
+
+  test('主库协议 1 的 SRS 表里有用户笔记、库目录是空的：明确拒绝打开，不建空库，旧表一行不动', () async {
+    await insertEntity('d', 'deck');
+    await insertEntity('n', 'note');
     final Directory dir = newTestSrsDir('srs_legacy_main_');
     expect(
       await srsLegacyMainDatabasePending(db: db, directory: dir.path),
@@ -51,7 +63,57 @@ void main() {
       reason: '建了空的新代库，下次打开就再也认不出这份没搬的数据',
     );
     expect(dir.listSync(), isEmpty);
-    expect(await legacyEntities(), 1);
+    expect(await legacyEntities(), 2);
+  });
+
+  test('只有复习记录（没有笔记行）也算用户数据：照样拒绝', () async {
+    final String cols =
+        (await db.customSelect('PRAGMA table_info(srs_review_logs)').get())
+            .map((QueryRow r) => r.read<String>('name'))
+            .join(', ');
+    final int n = cols.split(', ').length;
+    await db.customStatement(
+      'INSERT INTO srs_review_logs ($cols) VALUES '
+      '(${List<String>.generate(n, (int i) => "'x$i'").join(', ')})',
+    );
+    final Directory dir = newTestSrsDir('srs_legacy_main_');
+    expect(
+      await srsLegacyMainDatabasePending(db: db, directory: dir.path),
+      isTrue,
+    );
+    expect(await tableExists('srs_review_logs'), isTrue);
+  });
+
+  // BUG-5834（反馈 6Hgyqg-wwm）：迁移阶梯在 from < 117 时给每个老库建出空的协议 1 表，从没用过复习的用户
+  // 被这条守卫永远挡在复习外面（「从 Anki 迁移」「导入 .apkg」全失败）。
+  test('协议 1 的表是空的（迁移阶梯建的）：删掉旧表、照常打开', () async {
+    final Directory dir = newTestSrsDir('srs_legacy_main_');
+    final SrsStorage st = await SrsStorage.open(
+      directory: dir.path,
+      legacy: db,
+    );
+    addTearDown(st.close);
+    expect(File(SrsStorage.gen4PathIn(dir.path)).existsSync(), isTrue);
+    for (final String table in kLegacySrsTableDdl.keys) {
+      expect(await tableExists(table), isFalse, reason: table);
+    }
+  });
+
+  test('协议 1 的表里只有引擎派生的内置行（profile / 牌组 / 笔记类型）：不算用户数据，照常打开', () async {
+    await insertEntity('p0', 'profile');
+    await insertEntity('d0', 'deck');
+    await insertEntity('t0', 'notetype');
+    final Directory dir = newTestSrsDir('srs_legacy_main_');
+    expect(
+      await srsLegacyMainDatabasePending(db: db, directory: dir.path),
+      isFalse,
+    );
+    expect(await tableExists('srs_entities'), isFalse);
+    final SrsStorage st = await SrsStorage.open(
+      directory: dir.path,
+      legacy: db,
+    );
+    addTearDown(st.close);
   });
 
   test('主库里没有协议 1 的表：照常打开（全新安装 / 旧版早已搬完删表）', () async {

@@ -12,7 +12,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -24,7 +23,11 @@ import 'package:fushi/src/models/local_audio_manager.dart'
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart'
     show LocalAudioSourcePref;
+import 'package:fushi_engine/sync/kinds/host_capability.dart'
+    show HostCapabilities;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart' show HostKeyedScope;
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
@@ -103,7 +106,7 @@ Future<void> _seedHostBookWithContent({
       bookKey: bookKey,
       title: title,
       epubPath: p.join(extractDir, 'original.epub'),
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -111,13 +114,15 @@ Future<void> _seedHostBookWithContent({
   );
 }
 
-/// 构造并认证一个 [InterconnectSyncBackend]，fake probe 总返回 true。
+/// 构造并认证一个 [InterconnectSyncBackend]，fake probe 总返回 true。配对写进 [db]
+/// （省略时另开一个库）：要按 host 记账（有声书版本记录等）的用例传本机库——产品里
+/// 会话与同步编排读写的是同一个库，host 键在那里按配对账本规范化（批 3 B5）。
 Future<InterconnectSyncBackend> _buildClientBackend({
   required String base,
   required String token,
+  FushiDatabase? db,
 }) async {
-  final FushiDatabase db = _memDb();
-  final SyncRepository repo = SyncRepository(db);
+  final SyncRepository repo = SyncRepository(db ?? _memDb());
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
@@ -136,7 +141,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 SyncOrchestrator _audioOrchestrator({
   required FushiDatabase db,
   required Directory tmp,
-  required SyncBackend backend,
+  required SyncRemote backend,
   bool syncAudioBookFiles = false,
   List<LocalAudioDbEntry> localAudioEntries = const <LocalAudioDbEntry>[],
   Future<void> Function(LocalAudioPackageContents)? onLocalAudioImported,
@@ -148,12 +153,10 @@ SyncOrchestrator _audioOrchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: syncAudioBookFiles,
-  syncDictionary: false,
+  enabled: <SyncToggle>{
+    SyncToggle.favorites,
+    if (syncAudioBookFiles) SyncToggle.audiobookFiles,
+  },
   localAudioEntries: localAudioEntries,
   onLocalAudioImported: onLocalAudioImported,
 );
@@ -407,7 +410,7 @@ void main() {
         },
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
 
       expect(
         report.errors,
@@ -451,7 +454,7 @@ void main() {
         },
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
 
       expect(
         report.errors,
@@ -518,7 +521,7 @@ void main() {
         onLocalAudioImported: (LocalAudioPackageContents c) async {},
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
 
       expect(
         report.errors,
@@ -547,7 +550,7 @@ void main() {
         onLocalAudioImported: (LocalAudioPackageContents c) async {},
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
 
       // live 路径绕过暂存：server sync-data 目录下不应出现 __local_audio__ 目录。
       final String syncDataDir = p.join(work.path, 'server_data', 'sync-data');
@@ -598,7 +601,7 @@ void main() {
           bookKey: 'HostAudioBook',
           title: 'Host Audio Book',
           epubPath: p.join(work.path, 'host_audio.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -612,12 +615,12 @@ void main() {
       // 插入 SrtBook
       await hostDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-host-srt-1',
+          uid: 'srtbook_epub_uid-host-srt-1',
           title: 'Host Audio Book',
-          srtPath: hostSrtFile.path,
+          srtPath: rootRegistry.toStored(hostSrtFile.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HostAudioBook'),
-          audioRoot: Value(hostAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
         ),
       );
 
@@ -625,9 +628,9 @@ void main() {
       await hostDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HostAudioBook',
-          audioRoot: Value(hostAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
           alignmentFormat: 'srt',
-          alignmentPath: hostSrtFile.path,
+          alignmentPath: rootRegistry.toStored(hostSrtFile.path),
         ),
       );
 
@@ -671,7 +674,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(
         report.errors,
@@ -698,7 +703,7 @@ void main() {
           bookKey: 'HostAudioBook',
           title: 'Host Audio Book',
           epubPath: p.join(work.path, 'local_host_audio.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -715,6 +720,7 @@ void main() {
       final InterconnectSyncBackend backend = await _buildClientBackend(
         base: serverBase,
         token: token,
+        db: localDb,
       );
 
       final SyncOrchestrator orch = _audioOrchestrator(
@@ -724,7 +730,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(
         report.errors,
@@ -750,7 +758,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: pulled!.audioPathsJson,
-          audioRoot: pulled.audioRoot,
+          audioRoot: rootRegistry.resolveNullable(pulled.audioRoot),
         ),
         isTrue,
         reason: '拉回来的必须是一本能播的书，不是一本只有字幕的壳',
@@ -779,7 +787,7 @@ void main() {
           bookKey: 'HostAudioBook',
           title: 'Host Audio Book',
           epubPath: p.join(work.path, '$name.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -816,7 +824,9 @@ void main() {
         audiobookPullTasks: manager,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(report.audiobooksImported, 1);
@@ -871,7 +881,9 @@ void main() {
         audiobookPullTasks: manager,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '${report.errors}');
       expect(report.audiobooksImported, 0, reason: '手动任务在拉，sweep 必须让开');
@@ -920,7 +932,7 @@ void main() {
           bookKey: 'LocalAudioBook',
           title: 'Local Audio Book',
           epubPath: p.join(work.path, 'local_audio.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -932,32 +944,31 @@ void main() {
 
       await localDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-local-srt-1',
+          uid: 'srtbook_epub_uid-local-srt-1',
           title: 'Local Audio Book',
-          srtPath: localSrtFile.path,
+          srtPath: rootRegistry.toStored(localSrtFile.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('LocalAudioBook'),
-          audioRoot: Value(localAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(localAudioRoot.path)),
         ),
       );
       await localDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'LocalAudioBook',
-          audioRoot: Value(localAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(localAudioRoot.path)),
           alignmentFormat: 'srt',
-          alignmentPath: localSrtFile.path,
+          alignmentPath: rootRegistry.toStored(localSrtFile.path),
         ),
       );
 
       // 这台设备以前从 host 下载过这本（记过 host 当时的内容版本），之后 host 那份
       // 没了、本机把自己的推回去：推完 host 的版本就是本机这份，旧记录必须作废，
       // 否则书架会把本机自己的推送报成「对端有更新」。
-      await RemoteAudiobookRevisionStore(localDb).put(
-        remoteAudiobookRevisionKeyForBook('LocalAudioBook'),
-        const RemoteAudiobookRevisionRecord(
-          sourceId: 'interconnect|stale-host',
-          revision: 'r1-stale',
-        ),
+      await RemoteAudiobookRevisionStore(localDb).recordHostedRevision(
+        HostKeyedScope.forTesting(localDb, 'stale-host'),
+        key: remoteAudiobookRevisionKeyForBook('LocalAudioBook'),
+        librarySourceId: 'interconnect',
+        revision: 'r1-stale',
       );
 
       final Directory tmp = Directory(p.join(work.path, 'tmp_ab_push'))
@@ -974,7 +985,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(
         report.errors,
@@ -1006,7 +1019,7 @@ void main() {
           bookKey: 'HostAudioBook',
           title: 'Host Audio Book',
           epubPath: p.join(work.path, 'local_broken_audio.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1019,9 +1032,9 @@ void main() {
         ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\ntest\n');
       await localDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-local-broken',
+          uid: 'srtbook_epub_uid-local-broken',
           title: 'Host Audio Book',
-          srtPath: localSrt.path,
+          srtPath: rootRegistry.toStored(localSrt.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HostAudioBook'),
         ),
@@ -1029,9 +1042,9 @@ void main() {
       await localDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HostAudioBook',
-          audioPathsJson: const Value('[]'),
+          audioPathsJson: const Value<List<StoredPath>?>(<StoredPath>[]),
           alignmentFormat: 'srt',
-          alignmentPath: localSrt.path,
+          alignmentPath: rootRegistry.toStored(localSrt.path),
         ),
       );
 
@@ -1048,7 +1061,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '自愈 pull 无错误: ${report.errors}');
       expect(
@@ -1062,7 +1077,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: healed!.audioPathsJson,
-          audioRoot: healed.audioRoot,
+          audioRoot: rootRegistry.resolveNullable(healed.audioRoot),
         ),
         isTrue,
         reason: '拉回后这本书应该真的能播',
@@ -1081,7 +1096,7 @@ void main() {
           bookKey: 'HealPushBook',
           title: 'Heal Push Book',
           epubPath: p.join(work.path, 'host_heal.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1089,9 +1104,9 @@ void main() {
       );
       await hostDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-host-broken',
+          uid: 'srtbook_epub_uid-host-broken',
           title: 'Heal Push Book',
-          srtPath: hostBrokenSrt.path,
+          srtPath: rootRegistry.toStored(hostBrokenSrt.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HealPushBook'),
         ),
@@ -1099,9 +1114,9 @@ void main() {
       await hostDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HealPushBook',
-          audioPathsJson: const Value('[]'),
+          audioPathsJson: const Value<List<StoredPath>?>(<StoredPath>[]),
           alignmentFormat: 'srt',
-          alignmentPath: hostBrokenSrt.path,
+          alignmentPath: rootRegistry.toStored(hostBrokenSrt.path),
         ),
       );
 
@@ -1118,7 +1133,7 @@ void main() {
           bookKey: 'HealPushBook',
           title: 'Heal Push Book',
           epubPath: p.join(work.path, 'local_heal.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1126,22 +1141,26 @@ void main() {
       );
       await localDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-local-heal',
+          uid: 'srtbook_epub_uid-local-heal',
           title: 'Heal Push Book',
-          srtPath: localSrt.path,
+          srtPath: rootRegistry.toStored(localSrt.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value('HealPushBook'),
-          audioRoot: Value(localRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
+          audioRoot: Value(rootRegistry.toStored(localRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[localTrack.path]),
+          ),
         ),
       );
       await localDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'HealPushBook',
-          audioRoot: Value(localRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
+          audioRoot: Value(rootRegistry.toStored(localRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[localTrack.path]),
+          ),
           alignmentFormat: 'srt',
-          alignmentPath: localSrt.path,
+          alignmentPath: rootRegistry.toStored(localSrt.path),
         ),
       );
 
@@ -1158,7 +1177,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '自愈 push 无错误: ${report.errors}');
       expect(
@@ -1172,7 +1193,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: onHost!.audioPathsJson,
-          audioRoot: onHost.audioRoot,
+          audioRoot: rootRegistry.resolveNullable(onHost.audioRoot),
         ),
         isTrue,
         reason: 'host 上那本坏书应被一本能播的书覆盖',
@@ -1214,20 +1235,20 @@ void main() {
         ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\ntest\n');
       await hostDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-b2-srt-1',
+          uid: 'srtbook_epub_uid-b2-srt-1',
           title: remoteOnlyTitle,
-          srtPath: hostSrt.path,
+          srtPath: rootRegistry.toStored(hostSrt.path),
           importedAt: DateTime.now().millisecondsSinceEpoch,
           bookKey: const Value(remoteOnlyKey),
-          audioRoot: Value(hostAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
         ),
       );
       await hostDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: remoteOnlyKey,
-          audioRoot: Value(hostAudioRoot.path),
+          audioRoot: Value(rootRegistry.toStored(hostAudioRoot.path)),
           alignmentFormat: 'srt',
-          alignmentPath: hostSrt.path,
+          alignmentPath: rootRegistry.toStored(hostSrt.path),
         ),
       );
 
@@ -1283,7 +1304,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(
         report.errors,
@@ -1334,7 +1357,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: '无错误: ${report.errors}');
       // TODO-1291 决策 A：带有声书的远端-only 书也不再自动灌，纯文本书更不该进本地。
@@ -1547,7 +1572,7 @@ void main() {
           bookKey: bookKey,
           title: 'Todo894 Book',
           epubPath: p.join(work.path, '$bookKey.epub'),
-          extractDir: '',
+          extractDir: null,
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1556,9 +1581,11 @@ void main() {
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: bookKey,
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
-          alignmentPath: srt.path,
+          alignmentPath: rootRegistry.toStored(srt.path),
         ),
       );
       if (withSrtBook) {
@@ -1567,7 +1594,7 @@ void main() {
           SrtBooksCompanion.insert(
             uid: 'srtbook_epub_$bookKey',
             title: 'Todo894 Book',
-            srtPath: srt.path,
+            srtPath: rootRegistry.toStored(srt.path),
             importedAt: DateTime.now().millisecondsSinceEpoch,
             bookKey: const Value(bookKey),
           ),
@@ -1594,7 +1621,9 @@ void main() {
         syncAudioBookFiles: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncAudiobooksLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookFiles,
+      });
 
       expect(report.errors, isEmpty, reason: 'live push 无错误: ${report.errors}');
       expect(report.audiobooksExported, 1, reason: '有配对 SrtBook → 本端独有有声书应上传');
@@ -1620,7 +1649,9 @@ void main() {
           syncAudioBookFiles: true,
         );
         final SyncRunReport report = SyncRunReport();
-        await orch.syncAudiobooksLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{
+          SyncKindId.audiobookFiles,
+        });
 
         expect(
           report.audiobooksExported,
@@ -1774,7 +1805,7 @@ void main() {
             imported.add(c),
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncLocalAudioLiveForTest(report, b);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.localAudio});
       return report;
     }
 
@@ -1970,9 +2001,10 @@ void main() {
 class _OldPeerBackend extends InterconnectSyncBackend {
   _OldPeerBackend() : super.withProbe((String u, String t) async => true);
 
-  /// 老 host 没有 `/api/capabilities`（404 → null）。
+  /// 老 host 没有 `/api/capabilities`（404 → 每一位都未声明）。
   @override
-  Future<Object?> readHostCapabilities() async => null;
+  Future<HostCapabilities> hostCapabilities() async =>
+      HostCapabilities.legacyHost;
 }
 
 /// 写一个 Yomitan 本地音频库（entries + android），每个 [words] 一行。

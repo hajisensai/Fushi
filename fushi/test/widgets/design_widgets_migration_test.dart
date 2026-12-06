@@ -6,12 +6,13 @@ import 'package:flutter/cupertino.dart' as legacy_cupertino;
 import 'package:flutter/material.dart' as legacy;
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/models/app_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/media/video/video_side_panel.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/changelog_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -287,6 +288,9 @@ void main() {
     final TestVideoHostState hostState = TestVideoHostState();
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith((Ref ref) => harness.appModel),
+        ],
         child: _app(
           Scaffold(
             body: VideoFloatingPanelSurface(
@@ -295,7 +299,6 @@ void main() {
                   return buildVideoSubtitleTextColorRow(
                     SettingsContext(
                       context: context,
-                      appModel: harness.appModel,
                       ref: ref,
                       readerSource: ReaderFushiSource.instance,
                       refresh: () {},

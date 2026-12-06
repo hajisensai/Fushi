@@ -62,7 +62,7 @@ Future<bool> openMusicPluginLogin(
           MusicPluginLoginPage(appModel: appModel, manifest: manifest),
     ),
   );
-  if (ok ?? false) appModel.onMusicPluginAccountChanged(manifest.id);
+  if (ok ?? false) appModel.musicHost.onMusicPluginAccountChanged(manifest.id);
   return ok ?? false;
 }
 
@@ -81,7 +81,10 @@ class MusicPluginLoginPage extends StatefulWidget {
 }
 
 class _MusicPluginLoginPageState extends State<MusicPluginLoginPage> {
-  late final MusicPluginSource _source = widget.appModel.musicPluginManager
+  late final MusicPluginSource _source = widget
+      .appModel
+      .musicHost
+      .musicPluginManager
       .source(widget.manifest.id);
   final String _platform = musicPluginHostPlatform();
   late Future<List<MusicPluginLoginMethod>> _methods = _loadMethods();

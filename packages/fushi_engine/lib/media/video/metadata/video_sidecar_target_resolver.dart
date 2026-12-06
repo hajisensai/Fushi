@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 
 /// sidecar 所描述的媒体层级。
 enum VideoSidecarTargetKind { movie, tvShow, season, episode }
@@ -334,7 +335,7 @@ class VideoSidecarTargetResolver {
         .map((String path) => p.split(_absolute(path)))
         .toList(growable: false);
     if (parts.isEmpty) {
-      throw ArgumentError.value(directories, 'directories', '不能为空');
+      throw ContractError.value(directories, 'directories', '不能为空');
     }
     int length = parts.first.length;
     for (final List<String> candidate in parts.skip(1)) {

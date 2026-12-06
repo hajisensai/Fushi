@@ -11,7 +11,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/manga/manga_import_dialog.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -200,7 +200,7 @@ void main() {
           final List<EpubBookRow> books = await db.getAllEpubBooks();
           if (books.length != 1) return false;
           return AudiobookRepository(db)
-              .findByBookKey(books.single.bookKey)
+              .registrationForBook(books.single.bookKey)
               .then((Audiobook? value) => value != null);
         },
       );
@@ -212,15 +212,15 @@ void main() {
       expect(books, hasLength(1), reason: '必须由真 EpubImporter 完成导入');
       final Audiobook? audiobook = await AudiobookRepository(
         db,
-      ).findByBookKey(books.single.bookKey);
+      ).registrationForBook(books.single.bookKey);
       expect(
         audiobook,
         isNotNull,
         reason: 'EPUB+SRT 必须走 _importEpubWithAlignment 并落有声书对齐记录',
       );
-      final SrtBook? paired = await SrtBookRepository(
+      final SrtBook? paired = (await AudiobookRepository(
         db,
-      ).findByBookKey(books.single.bookKey);
+      ).resolveReaderBook(books.single.bookKey))?.srtBook;
       expect(paired, isNotNull, reason: '匹配字幕必须落配对 SRT 书记录');
     },
   );

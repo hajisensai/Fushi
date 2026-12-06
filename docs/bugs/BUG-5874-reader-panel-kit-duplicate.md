@@ -1,0 +1,11 @@
+## BUG-5874 · reader-panel-kit-duplicate
+- **报告**：2026-12-06（架构重构第 6 批 o2-tail 流，PR #4922，任务第 ④ 条）
+- **真实性**：✅ 真（结构重复，非用户可见错误）。阅读器面板有两份同名组件 kit：`fushi/lib/src/reader/reader_panel_kit.dart`（757 行，9 个 lib 文件引用：有声书快捷设置、漫画设置、视频章节面板 / M3E 面板主题、音乐字幕动作 / 统一搜索、PDF 搜索、阅读器导航、`reader_panel_skin.dart`）与 `fushi/lib/src/reader/reader_panel_chrome_kit.dart`（879 行，10 个 lib 文件引用）。同名类 `ReaderPanelCard`、`ReaderPanelTab(s)`、`ReaderPanelProgress`、`ReaderPanelHeader`、`ReaderPanelSectionLabel`、`ReaderQuoteCard`、`ReaderPanelEmpty` 两边各一份，API 与外观都不同：
+  - `ReaderPanelTabs`：旧 kit 吃 `TabController`；chrome kit 是按值的泛型 `ReaderPanelTabs<T>`（`value` / `onChanged`）。
+  - `ReaderPanelHeader`：旧 kit 版在 lib 里无调用方（疑似死代码）；chrome kit 版带图标徽章（`ReaderPanelIconBadge` + `ReaderCookieBorder`）。
+  - `ReaderPanelCard` / `ReaderQuoteCard` / `ReaderPanelEmpty` / `ReaderPanelSectionLabel`：两边底色、圆角、留白、引用条（旧 kit `_QuoteRailPainter` 波浪条）、空状态排法不同。
+  - `ReaderPanelProgress`：旧 kit 带静态波浪 `ReaderStaticWavyPainter`；chrome kit 是细线 + 两套设计系统分支。
+  - 只在一边有的：旧 kit `ReaderShapeBadge` / `ReaderBadgeShape` / `readerHighlightSpans` / `readerPanelCardColor`；chrome kit `readerPanelStagger` / `ReaderPanelListItem` / `ReaderStatNumber`。
+- **[ ] ① 未修复** — 根本方案：合成一份 kit（每个组件一份实现、两套设计系统分支齐），删另一份文件。因为同名组件两边外观不同，合一必然让其中一组调用方的视觉变化（标签页交互模型也要统一成按值或按 `TabController` 之一），属用户可见行为改变，需拍板「以哪一份的外观为准」后按页逐个迁移；拍板前不做半套合并。
+- **[ ] ② 未加自动化测试** — 合并时加源码守卫：`lib/src/reader/` 下同名公开组件只许一份声明（按类名去重）。
+- **备注**：o2-tail 流任务第 ④ 条登记，交拍板。

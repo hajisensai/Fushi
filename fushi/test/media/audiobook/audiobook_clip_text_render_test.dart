@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_text_render.dart';
+import '../../helpers/real_until.dart';
 
 /// TODO-1071 / BUG-490：`renderAudiobookClipTextToPng` 离屏栅格化返 null 根因修复守卫。
 ///
@@ -174,10 +175,14 @@ void main() {
               done = true;
             });
         // 两帧串行渲染，各需多帧推进离屏 pipeline；持续泵帧直到整体完成（上限保护）。
-        for (int i = 0; i < 200 && !done; i++) {
-          await tester.pump(const Duration(milliseconds: 16));
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-        }
+        await untilRealAsync(
+          () async {
+            await tester.pump(const Duration(milliseconds: 16));
+            return done;
+          },
+          what: 'done',
+          interval: const Duration(milliseconds: 1),
+        );
         await future;
       });
 

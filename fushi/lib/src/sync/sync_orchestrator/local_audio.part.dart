@@ -26,8 +26,8 @@ extension _SyncOrchestratorLocalAudio on SyncOrchestrator {
   ) async {
     final List<RemoteLocalAudioInfo> remoteEntries = await backend
         .listRemoteLocalAudio();
-    // 「本端有」只认库文件真在本机的条目（[localAudioEntries] 的 path 已归一到本机
-    // 落点，见 AppModel.localAudioDbsOnThisDevice）。从另一台设备导入的配置方案会
+    // 「本端有」只认库文件真在本机的条目（[localAudioEntries] 的 path 是本机落点：库里存
+    // 逻辑路径，偏好读边界按本机的根解析）。从另一台设备导入的配置方案会
     // 带来同名但文件不在本机的引用（BUG-3702）：把它算作「本端有」，远端那份就永远
     // 不会被拉下来，这条源也就永远修不好。拉下来后由 onLocalAudioImported 原位改指。
     final List<({LocalAudioDbEntry entry, String? contentId})> locals =
@@ -50,9 +50,10 @@ extension _SyncOrchestratorLocalAudio on SyncOrchestrator {
     // 改过名就会再传一次。两边都有库时才记——这时匹配结果才受影响。
     if (remoteEntries.isNotEmpty &&
         locals.isNotEmpty &&
-        !interconnectHostReportsLocalAudioContentId(
-          await _roundHostCapabilities(report, backend),
-        )) {
+        !(await _roundHostCapabilities(
+          report,
+          backend,
+        )).has(HostCapability.localAudioContentId)) {
       report.notePeerGap(
         SyncPeerGapDimension.localAudioIdentity,
         outdated: true,

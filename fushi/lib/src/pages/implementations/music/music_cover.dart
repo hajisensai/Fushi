@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -25,6 +24,7 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 内嵌封面字节的进程内缓存（按音频路径）。取封面要读整个文件头里的图片块，放后台
 /// isolate；同一张专辑的封面在网格 / 专辑页 / 播放条里会被要很多次，缓存最近 64 张。
@@ -42,7 +42,7 @@ class MusicEmbeddedCoverCache {
       _cache[audioPath] = hit; // 移到最近
       return hit;
     }
-    final Future<Uint8List?> loading = Isolate.run(
+    final Future<Uint8List?> loading = runIsolateWithRoots(
       () => readMusicEmbeddedCover(audioPath),
     );
     _cache[audioPath] = loading;

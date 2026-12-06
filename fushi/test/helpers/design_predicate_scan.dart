@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 import 'dart:io';
 
 import 'source_guard.dart';

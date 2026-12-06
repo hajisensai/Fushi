@@ -194,9 +194,23 @@ void main() {
       await openLeaderboardDeepLink(
         const LeaderboardWorkLink('w1'),
         navigator: navigatorKey.currentState,
-        isLeaderboardActive: () async => throw StateError('no data root'),
+        isLeaderboardActive: () async =>
+            throw const FileSystemException('no data root'),
       );
       expect(pushedPage(), isA<LeaderboardPage>());
+
+      // 读账户时恢复签名身份要原生库：加载失败（Error）原样上抛，不当成「没开启」（BUG-5813 复审）。
+      observer.pushed.clear();
+      final UnsupportedError gone = UnsupportedError('native crypto gone');
+      await expectLater(
+        openLeaderboardDeepLink(
+          const LeaderboardWorkLink('w1'),
+          navigator: navigatorKey.currentState,
+          isLeaderboardActive: () async => throw gone,
+        ),
+        throwsA(same(gone)),
+      );
+      expect(observer.pushed, isEmpty);
     });
 
     testWidgets('no navigator yet: nothing happens', (
