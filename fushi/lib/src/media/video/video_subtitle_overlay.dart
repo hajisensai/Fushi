@@ -24,6 +24,7 @@ import 'package:fushi/src/models/content_font_chain.dart';
 
 import 'package:fushi/src/media/video/ass_font_metrics.dart';
 import 'package:fushi/src/media/video/subtitle_pos_mapping.dart';
+import 'package:fushi/src/media/video/subtitle_system_font_fallback.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
@@ -894,9 +895,12 @@ class VideoSubtitleOverlay extends StatefulWidget {
 ///
 /// 这里给出覆盖五个出包平台主流系统日文字体的有序列表。Flutter 引擎按顺序解析、
 /// 自动跳过当前平台不存在的字体名：
-/// - Windows：先跟随 mpv/libass DirectWrite 的缺字回退 `Microsoft YaHei UI`，再走
-///   `Yu Gothic` / `Yu Gothic UI` / `Meiryo` / `MS Gothic`。同一列表还用于 ASS
-///   cell/em 字号换算，避免渲染字形与字号度量选到两套字体（BUG-929）。
+/// - Windows：`Microsoft YaHei UI` 打头（历史链，语言未知的非 ASS 字幕沿用它，渲染
+///   逐像素不变），再走 `Yu Gothic` / `Yu Gothic UI` / `Meiryo` / `MS Gothic`。
+///   **ASS 作者字体缺失**不再读这条链：那条路径的字形、字重与字号换算一律取系统
+///   给的回退面（[SubtitleSystemFontFallback]，照 libass `get_fallback` 向
+///   DirectWrite 查，拍板台 design-ass-missing-font-fallback）；这里只在系统答案
+///   未到货 / 系统也画不了该字时兜底。
 /// - macOS / iOS：`Hiragino Sans` / `Hiragino Kaku Gothic ProN`
 /// - Android / Linux：`Noto Sans CJK JP` / `Noto Sans JP`
 const List<String> _kWindowsSubtitleCjkFallback = <String>[
@@ -953,33 +957,6 @@ StrutStyle subtitleGlyphStrut(TextStyle style) => StrutStyle(
   forceStrutHeight: true,
 );
 
-/// Windows 上作者字体缺失时，Flutter/Skia 以同一 YaHei UI face 渲染仍比
-/// mpv/libass FreeType REAL_DIM 的实像素偏窄、偏矮。BUG-929 用用户原片黑底帧校准：
-/// 字号补 1.09、仅纵轴再补 1.055，可把 `きれえ` 从 146×50 对齐到 158×56
-///（mpv 157×56）。仅缺失作者字体的 Windows ASS 路径使用；已安装字体和其他平台不变。
-
-const double _kWindowsMissingAssFontRasterScale = 1.09;
-const double _kWindowsMissingAssFontRasterYScale = 1.055;
-
-@visibleForTesting
-({double fontScale, double yScale}) assMissingFontRasterCompensation(
-  TargetPlatform platform, {
-  required bool hasRequestedFamily,
-  required bool requestedFamilyResolved,
-  required bool fallbackFamilyAvailable,
-}) {
-  if (platform == TargetPlatform.windows &&
-      hasRequestedFamily &&
-      !requestedFamilyResolved &&
-      fallbackFamilyAvailable) {
-    return (
-      fontScale: _kWindowsMissingAssFontRasterScale,
-      yScale: _kWindowsMissingAssFontRasterYScale,
-    );
-  }
-  return (fontScale: 1.0, yScale: 1.0);
-}
-
 class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     with SingleTickerProviderStateMixin {
   /// 主 / 副字幕层里认领查词高亮的 cue（BUG-3691，按身份比较）。每帧在
@@ -993,13 +970,13 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   /// 字幕缺字回退链，**按字幕的内容语言解析**。
   ///
   /// 为什么必须按语言：历史链是一条写死的常量，而 Windows 那条的第一项是
-  /// `Microsoft YaHei UI`——一个**中文**字体。它排第一是因为 BUG-929 拿它做过
-  /// 字号度量校准（度量基准），但副作用是 Windows 上日文字幕的汉字一律以中文
+  /// `Microsoft YaHei UI`——一个**中文**字体，Windows 上日文字幕的汉字会以中文
   /// 字形渲染（`練` 的糸旁三点变三横那类），而这正是用户报的问题。
   ///
-  /// 与 BUG-929 的耦合仍然成立：ASS cell/em 字号换算（[_cellPerEmFor]）与实际
-  /// 渲染（[_styleForGrapheme] 的 fontFamilyFallback）**读的是同一个 getter**，
-  /// 所以两者永远选到同一套字体，不会出现「按 A 度量、用 B 渲染」。
+  /// ASS cell/em 字号换算（[_cellPerEmFor]）与实际渲染（[_styleForGrapheme] 的
+  /// fontFamilyFallback）**读的是同一个 getter**，两者永远选到同一套字体，不会
+  /// 出现「按 A 度量、用 B 渲染」。ASS 作者字体缺失且系统回退已解析时两者都改读
+  /// [SubtitleSystemFontFallback] 的同一个面（[_withSystemFallback]）。
   ///
   /// 语言未知时原样返回历史链：这条路径上的渲染与本改动前逐像素一致（外挂 SRT
   /// 基本不带语言标记，量很大，不能让它们跟着变）。
@@ -1140,15 +1117,16 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   /// 字间距。字幕字符集有限，进程内缓存足够小。
   final Map<String, Size> _charSizeCache = <String, Size>{};
 
-  /// 测量 [char] 在 [style] 下的布局尺寸（advance 宽 × 行盒高），带缓存。
-  Size _charSize(String char, TextStyle style) {
+  /// 测量 [char] 在 [style] + 行盒 [strut] 下的布局尺寸（advance 宽 × 行盒高），带缓存。
+  Size _charSize(String char, TextStyle style, StrutStyle strut) {
     final String key =
         '$char|${style.fontSize}|${style.fontFamily}|'
-        '${style.fontWeight?.index}|${style.letterSpacing}';
+        '${style.fontWeight?.index}|${style.letterSpacing}|'
+        '${strut.fontFamily}|${strut.fontSize}|${strut.fontWeight?.index}';
     return _charSizeCache.putIfAbsent(key, () {
       final TextPainter tp = TextPainter(
         text: TextSpan(text: char, style: style),
-        strutStyle: subtitleGlyphStrut(style),
+        strutStyle: strut,
         textDirection: TextDirection.ltr,
       )..layout();
       final Size size = tp.size;
@@ -1294,12 +1272,55 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // BUG-897：字体表索引（内嵌字体注册 / 系统扫描完成）更新时，k=cell/em 缓存里可能
     // 还存着索引就绪前的 TextPainter 近似值——清缓存重算并重绘，使字号自动校正到真表值。
     AssFontCellIndex.instance.revision.addListener(_onFontMetricsRevision);
+    // 系统回退面到货（拍板台 design-ass-missing-font-fallback）：缺字体 ASS 的字形
+    // 改用系统答案重绘。实例在 initState 取定，dispose 摘同一个。
+    _systemFallback = SubtitleSystemFontFallback.instance;
+    _systemFallback.revision.addListener(_onSystemFallbackRevision);
     _fadeTicker = createTicker((_) {
       // 时钟变了才重建：build 里按最新播放位置重算各 cue 的动画值（值来自 controller，
       // 不在此保存，故空 setState 足矣）。签名在 build 里记下，任何来源的重建都算数。
       if (!mounted || _animationClockKey() == _lastAnimationClockKey) return;
       setState(() {});
     });
+  }
+
+  late final SubtitleSystemFontFallback _systemFallback;
+
+  /// 已交给 [_systemFallback] 预取过的 cue（按身份）：轨道列表每次合并都会换新
+  /// 列表对象，只为新出现的 cue 取一次文本。
+  final Expando<bool> _fallbackPrefetched = Expando<bool>(
+    'subtitleFallbackPrefetched',
+  );
+  List<AudioCue>? _prefetchedMainTrack;
+  List<AudioCue>? _prefetchedSecondaryTrack;
+
+  /// 系统回退面到货：缺字体 ASS 的字形 / 字号 / 行盒都要按新答案重算。
+  void _onSystemFallbackRevision() {
+    _charSizeCache.clear();
+    if (mounted) setState(() {});
+  }
+
+  /// 「加载字幕时预取」：把主 / 副轨里带 ASS 样式的 cue 文本按出现顺序交给
+  /// [_systemFallback]（原生侧按这个顺序重放 libass 的 face 追加）。只在尊重 ASS
+  /// 样式、且本平台能问到系统回退时做；已预取过的 cue 跳过。
+  void _prefetchSystemFallback() {
+    if (!widget.respectAssStyle || !_systemFallback.isActive) return;
+    final List<AudioCue> main = widget.controller.cues;
+    final List<AudioCue> secondary = widget.controller.secondaryCues;
+    // 每帧都会进 build：轨道列表对象没换就什么都不做。
+    if (identical(main, _prefetchedMainTrack) &&
+        identical(secondary, _prefetchedSecondaryTrack)) {
+      return;
+    }
+    _prefetchedMainTrack = main;
+    _prefetchedSecondaryTrack = secondary;
+    for (final List<AudioCue> track in <List<AudioCue>>[main, secondary]) {
+      for (final AudioCue cue in track) {
+        if (cue.markup == null || _fallbackPrefetched[cue] == true) continue;
+        _fallbackPrefetched[cue] = true;
+        _systemFallback.prefetchText(cue.text);
+      }
+    }
   }
 
   /// 字体表索引代次变化（BUG-897）：清依赖字号的缓存并重绘（见 [initState] 注释）。
@@ -1312,6 +1333,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   @override
   void dispose() {
     AssFontCellIndex.instance.revision.removeListener(_onFontMetricsRevision);
+    _systemFallback.revision.removeListener(_onSystemFallbackRevision);
     // 停并释放 ticker：SingleTickerProviderStateMixin.dispose 会断言 ticker 不再 active，
     // 故必须在 super.dispose 之前 dispose 掉它（dispose 内部会取消在途 tick）。
     _fadeTicker?.dispose();
@@ -1444,6 +1466,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
         // 每帧重置字符登记表并（重新）绑定命中句柄——空句也要绑定，使浮层打开但当前无字幕
         // 时 hitTest 返回 null（barrier 走 dismiss）。TODO-1312：登记表二维（主 + 副字幕）。
         _charEntries.clear();
+        _prefetchSystemFallback();
         widget.hitTester?.bindHitTest(_charHitTest);
         widget.revealHandle?.bindToggle(_toggleMainTapReveal);
         // 选词光标视图与命中句柄同帧绑定（同一登记表真相源）。
@@ -2764,17 +2787,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // 样式表 ScaleX/ScaleY（百分比）作为基线缩放；行内 \fscx\fscy（sc）按 ASS 语义
     // **覆盖**样式值而非叠乘。
     final double styleSx = (markup.cueStyle?.scaleXPct ?? 100) / 100.0;
-    final String? cueFontName = markup.cueStyle?.fontName;
-    final bool cueFontResolved =
-        cueFontName == null ||
-        cueFontName.isEmpty ||
-        _resolveAssFontFamily(cueFontName) != null;
-    final ({double fontScale, double yScale}) fallbackRasterCompensation =
-        _missingAssFontRasterCompensation(cueFontName, cueFontResolved);
-    final double styleSy =
-        (markup.cueStyle?.scaleYPct ?? 100) /
-        100.0 *
-        fallbackRasterCompensation.yScale;
+    final double styleSy = (markup.cueStyle?.scaleYPct ?? 100) / 100.0;
     final double? frx = markup.rotationXDeg;
     final double? fry = markup.rotationYDeg;
     final double? fax = markup.shearX;
@@ -2953,9 +2966,11 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     return fade.opacityAt(pos - cue.startMs, cue.endMs - cue.startMs);
   }
 
-  /// 单个字幕字形的 [Text]：一律挂 [subtitleGlyphStrut]（强制行盒），见该函数注释。
-  Text _glyphText(String char, TextStyle style) =>
-      Text(char, style: style, strutStyle: subtitleGlyphStrut(style));
+  /// 单个字幕字形的 [Text]：一律挂强制行盒 [strut]（[subtitleGlyphStrut] 或缺字体
+  /// ASS 的整行共用行盒，见 [_withSystemFallback]）。同一字的各层（描边 / 填充）
+  /// 共用同一个 strut。
+  Text _glyphText(String char, TextStyle style, StrutStyle strut) =>
+      Text(char, style: style, strutStyle: strut);
 
   /// 渲染单个字幕字符。两条外观路径：
   ///
@@ -2988,12 +3003,16 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     final int? posMs = widget.controller.effectivePositionMsForCue(cue)?.sinkMs;
     final int elapsedMs = (posMs ?? cue.startMs) - cue.startMs;
     final int durMs = cue.endMs - cue.startMs;
-    TextStyle fillStyle = _styleForGrapheme(
+    final ({TextStyle style, StrutStyle? strut}) styled = _styleForGrapheme(
+      char,
       i,
       markup,
+      lineText: cue.text,
       elapsedMs: elapsedMs,
       durMs: durMs,
     );
+    TextStyle fillStyle = styled.style;
+    final StrutStyle strut = styled.strut ?? subtitleGlyphStrut(fillStyle);
     final bool respect = widget.respectAssStyle && markup != null;
     final double sigma = _blurSigmaFor(
       i,
@@ -3012,6 +3031,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       glyph = _glyphText(
         char,
         soft.isEmpty ? fillStyle : fillStyle.copyWith(shadows: soft),
+        strut,
       );
     } else {
       // 尊重 .ass：\bord/\3c 真描边 + \shad ASS 硬投影（TODO-1105/1246），保持原样。
@@ -3050,14 +3070,16 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
                 shadows: const <Shadow>[],
                 decoration: TextDecoration.none,
               ),
+              strut,
             ),
             char,
             i,
             markup,
             fillStyle,
+            strut,
           );
         }
-        glyph = _glyphText(char, fillStyle);
+        glyph = _glyphText(char, fillStyle, strut);
       } else {
         // 描边层：复制 fill 的所有几何属性，但用 foreground 画笔取代 color（Flutter 断言
         // foreground 与 color 不可共存，故显式重建而非 copyWith——copyWith 无法把 color 清空）。
@@ -3075,7 +3097,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
             : fillStyle;
         // \bord>0 + \blur：只糊描边层（阴影挂在描边层上，随之同糊——libass 的阴影本就是
         // 模糊后描边位图的平移拷贝）；fill 层留在 ImageFiltered 外保持锐利。
-        Widget strokeLayer = _glyphText(char, strokeStyle);
+        Widget strokeLayer = _glyphText(char, strokeStyle, strut);
         if (sigma > 0) {
           strokeLayer = ImageFiltered(
             imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
@@ -3084,26 +3106,38 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
         }
         // 整行两遍（[_buildCueBox]）：本字只出自己那一遍的层。
         if (pass == _GlyphPass.strokeOnly) {
-          return _applySpanScale(strokeLayer, char, i, markup, fillStyle);
-        }
-        if (pass == _GlyphPass.fillOnly) {
           return _applySpanScale(
-            _glyphText(char, fillTopStyle),
+            strokeLayer,
             char,
             i,
             markup,
             fillStyle,
+            strut,
+          );
+        }
+        if (pass == _GlyphPass.fillOnly) {
+          return _applySpanScale(
+            _glyphText(char, fillTopStyle, strut),
+            char,
+            i,
+            markup,
+            fillStyle,
+            strut,
           );
         }
         // 底层 stroke 先画（在下），上层 fill 后画（在上）盖住描边内缘，露出外缘成轮廓。
         return _applySpanScale(
           Stack(
-            children: <Widget>[strokeLayer, _glyphText(char, fillTopStyle)],
+            children: <Widget>[
+              strokeLayer,
+              _glyphText(char, fillTopStyle, strut),
+            ],
           ),
           char,
           i,
           markup,
           fillStyle,
+          strut,
         );
       }
     }
@@ -3115,7 +3149,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
         child: glyph,
       );
     }
-    return _applySpanScale(glyph, char, i, markup, fillStyle);
+    return _applySpanScale(glyph, char, i, markup, fillStyle, strut);
   }
 
   /// GDI/ASS「`@` 前缀 = 竖排字体」约定的字形预旋转（BUG-1331）。
@@ -3182,11 +3216,12 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     int i,
     SubtitleMarkup? markup,
     TextStyle style,
+    StrutStyle strut,
   ) {
     if (!widget.respectAssStyle || markup == null) return glyph;
     final (double sx, double sy) = _spanStaticScale(i, markup);
     if (sx == 1.0 && sy == 1.0) return glyph;
-    final Size cs = _charSize(char, style);
+    final Size cs = _charSize(char, style, strut);
     // 布局盒：宽压成 advance×sx（行内排版真实变窄），高保持行盒高（行高不随 \fscy
     // 改变，接受近似）。OverflowBox 固定尺寸让内层字形以原尺寸布局再被 Transform
     // 缩放，底部中心锚≈基线缩放。
@@ -3319,9 +3354,15 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   /// respectAssStyle 开：字体名 / 主色 / 字号 / 粗斜下删线优先取 .ass 值（行内 span >
   /// [SubtitleCueStyle] cue 默认 > 用户统一样式，TODO-1105）。字体缺字时仍挂
   /// [_subtitleCjkFallback] 兜底。
-  TextStyle _styleForGrapheme(
+  ///
+  /// ASS 点名的字体本机没有时，字形 / 字重 / 字号换算 / 行盒改取系统回退面
+  /// （[_withSystemFallback]，libass 同款）；返回的 `strut` 非 null 即该字要用的
+  /// 整行共用行盒，null 时调用方用 [subtitleGlyphStrut]。
+  ({TextStyle style, StrutStyle? strut}) _styleForGrapheme(
+    String char,
     int i,
     SubtitleMarkup? markup, {
+    required String lineText,
     int? elapsedMs,
     int? durMs,
   }) {
@@ -3336,11 +3377,9 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     final ({String family, FontWeight? weight})? resolvedBase = respect
         ? _resolveAssFontFamily(cue?.fontName)
         : null;
-    final ({double fontScale, double yScale})
-    baseMissingFontRasterCompensation = _missingAssFontRasterCompensation(
-      respect ? cue?.fontName : null,
-      resolvedBase != null,
-    );
+    final String? cueFontName = respect ? cue?.fontName : null;
+    final bool baseFontMissing =
+        cueFontName != null && cueFontName.isNotEmpty && resolvedBase == null;
 
     final String? baseFontFamily =
         resolvedBase?.family ??
@@ -3369,18 +3408,14 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
             : _fontWeight(widget.fontWeight));
     final bool baseItalic = respect && (cue?.italic ?? false);
     // ASS 字号 → em：先按 PlayRes 占比缩放，再按字体 cell/em 系数校准
-    // （libass REAL_DIM 语义，见 [_assFontSizeToEm]），再乘缺字体栅格补偿，最后夹
-    // 上限。尊重模式完全按作者字号（mpv 平价）：曾有 assUserFontScale 用户倍率通道
+    // （libass REAL_DIM 语义，见 [_assFontSizeToEm]），最后夹上限。尊重模式完全按作者字号（mpv 平价）：曾有 assUserFontScale 用户倍率通道
     // （mpv sub-scale），BUG-915 后按用户决策取消——尊重即尊重字号，滑块不参与。
-    final double baseFontSize = cueFontPx != null
+    final double? baseAssPx = cueFontPx != null
+        ? cueFontPx * assFontScale
+        : null;
+    final double baseFontSize = baseAssPx != null
         ? _scaleAssFontSize(
-            _assFontSizeToEm(
-                  cueFontPx * assFontScale,
-                  baseFontFamily,
-                  baseWeight,
-                  baseItalic,
-                ) *
-                baseMissingFontRasterCompensation.fontScale,
+            _assFontSizeToEm(baseAssPx, baseFontFamily, baseWeight, baseItalic),
           )
         : widget.fontSize;
 
@@ -3409,15 +3444,26 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
     if (span == null) {
       // 无行内 span：仍要施加行级 \t 颜色/透明度动画（若有）。
-      return _applyDynamicFill(
-        base,
-        baseColor,
-        markup,
-        respect,
-        span: null,
-        cueStyle: cue,
-        elapsedMs: elapsedMs,
-        durMs: durMs,
+      final ({TextStyle style, StrutStyle? strut}) resolved =
+          _withSystemFallback(
+            base,
+            char: char,
+            lineText: lineText,
+            fontMissing: baseFontMissing,
+            assPx: baseAssPx,
+          );
+      return (
+        style: _applyDynamicFill(
+          resolved.style,
+          baseColor,
+          markup,
+          respect,
+          span: null,
+          cueStyle: cue,
+          elapsedMs: elapsedMs,
+          durMs: durMs,
+        ),
+        strut: resolved.strut,
       );
     }
 
@@ -3429,11 +3475,14 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     final ({String family, FontWeight? weight})? resolvedSpan = respect
         ? _resolveAssFontFamily(span.fontName)
         : null;
-    final ({double fontScale, double yScale})
-    spanMissingFontRasterCompensation =
-        span.fontName != null && span.fontName!.isNotEmpty
-        ? _missingAssFontRasterCompensation(span.fontName, resolvedSpan != null)
-        : baseMissingFontRasterCompensation;
+    // 行内 \fn 点名了字体就以它为准判缺失，否则沿用 cue 样式字体的判定。
+    final bool spanFontMissing =
+        respect && span.fontName != null && span.fontName!.isNotEmpty
+        ? resolvedSpan == null
+        : baseFontMissing;
+    final double? spanAssPx = (respect && span.fontSizePx != null)
+        ? span.fontSizePx! * assFontScale
+        : baseAssPx;
 
     final String? spanFontFamily =
         resolvedSpan?.family ?? (respect ? span.fontName : null);
@@ -3474,25 +3523,96 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       fontSize: (respect && span.fontSizePx != null)
           ? _scaleAssFontSize(
               _assFontSizeToEm(
-                    span.fontSizePx! * assFontScale,
-                    spanFontFamily ?? baseFontFamily,
-                    span.bold ? FontWeight.bold : baseWeight,
-                    span.italic || baseItalic,
-                  ) *
-                  spanMissingFontRasterCompensation.fontScale,
+                span.fontSizePx! * assFontScale,
+                spanFontFamily ?? baseFontFamily,
+                span.bold ? FontWeight.bold : baseWeight,
+                span.italic || baseItalic,
+              ),
             )
           : base.fontSize,
       decoration: decos.isEmpty ? null : TextDecoration.combine(decos),
     );
-    return _applyDynamicFill(
+    final ({TextStyle style, StrutStyle? strut}) resolved = _withSystemFallback(
       merged,
-      spanColor ?? baseColor,
-      markup,
-      respect,
-      span: span,
-      cueStyle: cue,
-      elapsedMs: elapsedMs,
-      durMs: durMs,
+      char: char,
+      lineText: lineText,
+      fontMissing: spanFontMissing,
+      assPx: spanAssPx,
+    );
+    return (
+      style: _applyDynamicFill(
+        resolved.style,
+        spanColor ?? baseColor,
+        markup,
+        respect,
+        span: span,
+        cueStyle: cue,
+        elapsedMs: elapsedMs,
+        durMs: durMs,
+      ),
+      strut: resolved.strut,
+    );
+  }
+
+  /// ASS 作者字体缺失时把 [style] 换成系统回退面（拍板台
+  /// design-ass-missing-font-fallback，对照 libass `get_fallback`）。
+  ///
+  /// - 字形：本字（首码位）落到的面 [SubtitleSystemFontFallback.faceFor]——拉丁
+  ///   字母是 libass 的基底面 Arial，假名 / 汉字是 DirectWrite 给的回退面；字重取
+  ///   libass 在该面 Win32 族里对 ASS 粗细选中的面（如 `Yu Gothic UI Semibold`）。
+  /// - 字号：ASS 像素按**该面自己的** cell/em 换算（libass 每个 face 各自
+  ///   REAL_DIM），与渲染同一个面，不再乘任何手调补偿系数。
+  /// - 行盒：整行共用 [SubtitleSystemFontFallback.lineFaceFor] 的面定 strut，
+  ///   不同面的字（Arial 字母与日文字）落在同一条基线上（libass 整行共基线）。
+  ///
+  /// 作者字体在 / 本平台问不到系统回退 / 本字还没解析或系统也画不了时原样返回
+  /// （走 [_subtitleCjkFallback] 兜底）；没解析的码位顺手补查，到货后重绘。
+  ({TextStyle style, StrutStyle? strut}) _withSystemFallback(
+    TextStyle style, {
+    required String char,
+    required String lineText,
+    required bool fontMissing,
+    required double? assPx,
+  }) {
+    if (!fontMissing || !_systemFallback.isActive || char.isEmpty) {
+      return (style: style, strut: null);
+    }
+    final int codepoint = char.runes.first;
+    if (!_systemFallback.isResolved(codepoint)) {
+      _systemFallback.request(codepoint);
+    }
+    final SubtitleFallbackFace? face = _systemFallback.faceFor(codepoint);
+    if (face == null) return (style: style, strut: null);
+    final FontWeight requested = style.fontWeight ?? FontWeight.normal;
+    final bool italic = style.fontStyle == FontStyle.italic;
+    final FontWeight weight = face.weightFor(requested);
+    final double? fontSize = assPx != null
+        ? _scaleAssFontSize(
+            _assFontSizeToEm(assPx, face.family, weight, italic),
+          )
+        : style.fontSize;
+    final TextStyle glyphStyle = style.copyWith(
+      fontFamily: face.family,
+      fontWeight: weight,
+      fontSize: fontSize,
+    );
+    final SubtitleFallbackFace lineFace =
+        _systemFallback.lineFaceFor(lineText) ?? face;
+    final FontWeight lineWeight = lineFace.weightFor(requested);
+    final double? lineSize = assPx != null
+        ? _scaleAssFontSize(
+            _assFontSizeToEm(assPx, lineFace.family, lineWeight, italic),
+          )
+        : fontSize;
+    return (
+      style: glyphStyle,
+      strut: subtitleGlyphStrut(
+        glyphStyle.copyWith(
+          fontFamily: lineFace.family,
+          fontWeight: lineWeight,
+          fontSize: lineSize,
+        ),
+      ),
     );
   }
 
@@ -3588,21 +3708,6 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
 
   /// 字体存在性探测缓存：key=family，value=是否解析到真实字体（而非引擎默认回退）。
   final Map<String, bool> _fontExistsCache = <String, bool>{};
-
-  ({double fontScale, double yScale}) _missingAssFontRasterCompensation(
-    String? requestedFamily,
-    bool requestedFamilyResolved,
-  ) {
-    final bool fallbackFamilyAvailable =
-        defaultTargetPlatform == TargetPlatform.windows &&
-        _subtitleCjkFallback.any(_fontFamilyExists);
-    return assMissingFontRasterCompensation(
-      defaultTargetPlatform,
-      hasRequestedFamily: requestedFamily != null && requestedFamily.isNotEmpty,
-      requestedFamilyResolved: requestedFamilyResolved,
-      fallbackFamilyAvailable: fallbackFamilyAvailable,
-    );
-  }
 
   /// [family] 是否真实存在（Skia 能解析出该家族，而非落到引擎默认字体）。
   ///

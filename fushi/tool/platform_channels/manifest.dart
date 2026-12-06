@@ -275,6 +275,16 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     androidEngines: _mainEngine,
   ),
   ChannelSpec(
+    'subtitleFontFallback',
+    'app.fushi.reader/subtitle_font_fallback',
+    doc:
+        '字幕缺字体回退：按 libass `get_fallback`（DirectWrite、Arial 基底、MEDIUM 字重、\n'
+        '空 locale）向系统查每个字符落到的回退字体与字重（拍板台\n'
+        'design-ass-missing-font-fallback）。实现：`windows/runner/subtitle_font_fallback*.cpp`。',
+    platforms: _windows,
+    methods: <ChannelMethod>[ChannelMethod('resolveFallbackFaces')],
+  ),
+  ChannelSpec(
     'saf',
     'app.fushi.reader/saf',
     doc: 'Android SAF 目录 / 文件选择；iOS 目录导入（`FushiDirectoryImport.swift`）。',
