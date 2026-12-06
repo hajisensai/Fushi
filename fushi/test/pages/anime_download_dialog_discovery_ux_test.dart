@@ -847,11 +847,9 @@ void main() {
     expect(request.subtitlePolicy, VideoDownloadSubtitlePolicy.bestEffort);
     expect(request.targetSourceId, _kVideoSource.id);
     expect(request.backendTarget, same(_kTarget));
-    expect(
-      request.subtitlePin,
-      isNull,
-      reason: '没动过字幕区就不钉条目：管线照全局字幕语言自动匹配（可回退别的来源）',
-    );
+    // 用户手动重搜过字幕（自动搜不到 / 选错时的入口）：搜到的条目就是他要的，随任务
+    // 钉进管线，否则管线按作品身份照样搜不到（design-b3-n1-jimaku-pin）。
+    expect(request.subtitlePin?.entryId, '7');
     // ③ 用户得知道字幕还在后头，不能以为字幕功能没了。
     expect(
       find.descendant(

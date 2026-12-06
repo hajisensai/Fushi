@@ -1284,6 +1284,58 @@ void main() {
     },
   );
 
+  // 拍板台 design-b3-n1-jimaku-pin：任务上点名的字幕不在钉选条目里时，钉选让位，
+  // 否则字幕阶段只在钉选条目里重搜、永远找不回用户点名的那一条。
+  test('a manual selection outside the pinned entry clears the pin; one inside '
+      'keeps it', () async {
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: _FakeTorrentBackend(),
+    );
+    addTearDown(environment.close);
+    final VideoDownloadSubtitlePin pin = VideoDownloadSubtitlePin(
+      provider: VideoSubtitlePinProvider.jimaku,
+      entryId: '4242',
+      language: 'ja',
+    );
+    for (final (String jobId, String hash) in <(String, String)>[
+      ('outside', 'a' * 40),
+      ('inside', 'b' * 40),
+    ]) {
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.download,
+        torrentHash: hash,
+      );
+      await environment.database.setVideoDownloadJobSubtitlePin(
+        jobId: jobId,
+        pin: pin,
+        nowAt: 1,
+      );
+    }
+
+    await environment.service.attachSubtitleSelection(
+      jobId: 'outside',
+      candidate: _FakeSubtitleCandidate(),
+      season: 1,
+      episode: 2,
+    );
+    await environment.service.attachSubtitleSelection(
+      jobId: 'inside',
+      candidate: _PinnedEntrySubtitleCandidate(),
+      season: 1,
+      episode: 2,
+    );
+
+    expect(
+      (await environment.database.getVideoDownloadJob('outside'))!.subtitlePin,
+      isNull,
+    );
+    expect(
+      (await environment.database.getVideoDownloadJob('inside'))!.subtitlePin,
+      pin,
+    );
+  });
+
   group('per-work subtitle language', () {
     // 与「restart adopts…」用例同一套种子：任务停在 subtitle 阶段、磁盘上有一集
     // 已 organize 好的视频。不预置 resolving 行，让字幕阶段真的去搜。
@@ -6888,6 +6940,21 @@ class _FakeSubtitleCandidate extends VideoSubtitleCandidate {
         providerPriority: 0,
         season: 1,
         episode: 2,
+      );
+}
+
+/// 出自 Jimaku 条目 4242 的候选（钉选条目内的手动选片）。
+class _PinnedEntrySubtitleCandidate extends VideoSubtitleCandidate {
+  _PinnedEntrySubtitleCandidate()
+    : super(
+        providerId: 'jimaku',
+        remoteId: '4242:Show - 02.ja.srt',
+        fileName: 'Show - 02.ja.srt',
+        language: 'ja',
+        providerPriority: 0,
+        season: 1,
+        episode: 2,
+        collectionId: '4242',
       );
 }
 

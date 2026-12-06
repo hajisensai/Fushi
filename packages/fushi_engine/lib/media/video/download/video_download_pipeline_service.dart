@@ -1823,6 +1823,18 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       ...'${season ?? ''}:${episode ?? ''}'.codeUnits,
     ]).toString();
     final String subtitleId = '$jobId:manual:$selectionKey';
+    // 用户点名的字幕不在任务钉选的条目里（别的来源 / 别的条目）：这次点名比当初的条目
+    // 钉选更具体，钉选让位、清掉——否则字幕阶段只在钉选条目里重搜，永远找不回这一条。
+    final VideoDownloadSubtitlePin? pin = job.subtitlePin;
+    if (pin != null &&
+        (candidate.providerId != pin.provider.stored ||
+            candidate.collectionId != pin.entryId)) {
+      await database.setVideoDownloadJobSubtitlePin(
+        jobId: jobId,
+        pin: null,
+        nowAt: now,
+      );
+    }
     await database.upsertVideoDownloadJobSubtitle(
       VideoDownloadJobSubtitlesCompanion(
         subtitleId: Value<String>(subtitleId),

@@ -801,13 +801,14 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     }
     // 用户在选种对话框里手选的条目钉选（v185，拍板台 design-b3-n1-jimaku-pin）：只在
     // 这个条目里按包内真实文件名对位（请求带 `pinnedEntry`，registry 只问被钉的来源、
-    // 来源按条目 id 直取）。钉了语言就只要这个语言——那是用户在对话框里明说的下载
-    // 意图，不是工作台的筛选记忆；没钉语言照下面的全局 / 按作品语言走。
+    // 来源按条目 id 直取）。钉选与任务上的手动选片不冲突：`attachSubtitleSelection`
+    // 选了条目之外的字幕会清掉钉选，所以钉选还在时，持久化的选择都出自这个条目。
     final VideoDownloadSubtitlePin? pin = job.subtitlePin;
-    final String? pinnedLanguage = pin?.language;
+    final VideoSubtitlePinnedEntry? pinnedEntry = pin == null
+        ? null
+        : VideoSubtitlePinnedEntry.of(pin);
     // 按作品的字幕语言一次性解析：整条任务的所有分集共用同一个答案。
-    final String? perWorkLanguage =
-        pinnedLanguage ?? await _resolvePerWorkSubtitleLanguage(job);
+    final String? perWorkLanguage = await _resolvePerWorkSubtitleLanguage(job);
     _pipeline._ensureLeaseHeld();
     // 按作品的语言只提名次、不收窄搜索面：它来自字幕工作台的筛选记忆
     // （`jimaku_pref_langs`，选择即写），那是「列出来给我看」的 UI 筛选器，不是
@@ -816,9 +817,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     // needsAttention，而用户从没表达过这个意思，也没有任何入口能撤销（选「全部」
     // 刻意不写、偏好层没有 remove）。排序首选由下面的 `explicitLanguage` 负责。
     final List<String> searchLanguages;
-    if (pinnedLanguage != null) {
-      searchLanguages = <String>[pinnedLanguage];
-    } else if (preferredSubtitleLanguages.isEmpty) {
+    if (preferredSubtitleLanguages.isEmpty) {
       // 全局「不限」：保持不限。
       searchLanguages = const <String>[];
     } else if (perWorkLanguage == null) {
@@ -831,6 +830,15 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         ),
       ];
     }
+    // 自动选片时钉了语言就只要这个语言，并作排序首选——那是用户在对话框里明说的下载
+    // 意图，不是工作台的筛选记忆。没钉语言照全局 / 按作品语言走。续跑 / 手动选中的
+    // 那一条（persistedSelection）按原来的语言面重搜：用户点名的条目不该被钉选语言
+    // 滤掉。
+    final String? pinnedLanguage = pin?.language;
+    final List<String> autoSearchLanguages = pinnedLanguage == null
+        ? searchLanguages
+        : <String>[pinnedLanguage];
+    final String? autoExplicitLanguage = pinnedLanguage ?? perWorkLanguage;
     final List<VideoDownloadJobFileRow> files =
         (await _pipeline.database.getVideoDownloadJobFiles(job.jobId))
             .where(
@@ -905,8 +913,10 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
               .copyWithEpisode(season: file.season, episode: file.episode),
           season: file.season,
           episode: file.episode,
-          languages: searchLanguages,
-          pinnedEntry: pin == null ? null : VideoSubtitlePinnedEntry.of(pin),
+          languages: persistedSelection == null
+              ? autoSearchLanguages
+              : searchLanguages,
+          pinnedEntry: pinnedEntry,
           fingerprint: LocalVideoFingerprint(
             fileSize: await video.length(),
             fileName: p.basename(video.path),
@@ -965,7 +975,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
                 languages: languages,
                 candidates: result.items,
                 videoPath: video.path,
-                explicitLanguage: perWorkLanguage,
+                explicitLanguage: autoExplicitLanguage,
               );
           verified = selection.picked;
           if (verified == null) {
