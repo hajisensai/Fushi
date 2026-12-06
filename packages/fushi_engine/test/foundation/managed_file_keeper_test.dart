@@ -1,6 +1,7 @@
 // 受管文件账本的引擎侧（设计 §3.2「回收」）：跟随者排空待分类队列、单一回收器删文件（含
 // 锁内权威核对、同名覆盖作废待删、目录墓碑（删到一半失败后接着删）、失败行不饿死后面的待删）、对账（磁盘核对 / 孤儿与
 // 墓碑扫描）。真实临时目录 + 内存库。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
@@ -191,10 +192,10 @@ void main() {
     await row(
       'video/playlist/p',
       '',
-      list:
-          '[{"path":"${rootRegistry.toStored(ep1.path).encode()}"},'
-          '{"path":"${rootRegistry.toStored(ep2.path).encode()}"},'
-          '{"path":"${rootRegistry.toStored(own.path).encode()}"}]',
+      list: jsonEncode(<Map<String, String>>[
+        for (final File f in <File>[ep1, ep2, own])
+          <String, String>{'path': rootRegistry.toStored(f.path).encode()},
+      ]),
     );
     await keeper.runPass();
     expect(await state('imported_videos/v1/0/a.mp4'), 'live');
