@@ -145,6 +145,7 @@ class SrsMiningChoices {
     required this.noteTypes,
     required this.resolved,
     required this.lapisNoteTypeId,
+    this.schemeFieldsByType = const <String, List<SrsSchemeField>>{},
   });
 
   /// (牌组 id, 「父::子」全名)，按全名排。
@@ -152,7 +153,14 @@ class SrsMiningChoices {
   final List<SrsNoteTypeView> noteTypes;
   final SrsResolvedMiningDestination resolved;
   final String lapisNoteTypeId;
+
+  /// 笔记类型 id → 制卡方案编辑器（拍板台 b1JDe8McbS）给这个类型列的字段：方案里记模板用的
+  /// 名字 + 不覆盖时继承的模板（[srsMiningSchemeFieldsFor]，与制卡同一口径）。
+  final Map<String, List<SrsSchemeField>> schemeFieldsByType;
 }
+
+/// 制卡方案编辑器里的一个复习字段：方案按 [name] 记模板，[template] 是继承来的模板。
+typedef SrsSchemeField = ({String name, String template});
 
 /// 复习卡面外观（按 profile 的偏好；改动即时生效，卡面经 `__fushiSrsSetTheme` 原地换）。
 final Provider<SrsCardAppearance> srsCardAppearanceProvider =
@@ -289,11 +297,28 @@ final FutureProvider<SrsMiningChoices?> srsMiningChoicesProvider =
       final List<(String, String)> decks = <(String, String)>[
         for (final SrsDeckView d in tree.decks) (d.id, tree.fullName(d.id)),
       ]..sort(((String, String) a, (String, String) b) => a.$2.compareTo(b.$2));
+      final List<SrsNoteTypeView> noteTypes = await store.noteTypes();
+      final SrsResolvedMiningDestination resolved =
+          await resolveSrsMiningDestination(store, destination);
+      final SrsMiningDestination canonical =
+          resolved.destination ?? destination;
+      final Map<String, List<SrsSchemeField>> schemeFields =
+          <String, List<SrsSchemeField>>{
+            for (final SrsNoteTypeView type in noteTypes)
+              if (type.deletedAt == null)
+                type.id: srsMiningSchemeFieldsFor(store, type, canonical),
+          };
+      // 内置 Lapis 不一定有类型记录（落点解析里 null = Lapis），字段照样要列得出来。
+      schemeFields.putIfAbsent(
+        store.lapisNoteTypeId,
+        () => srsMiningSchemeFieldsFor(store, null, canonical),
+      );
       return SrsMiningChoices(
         decks: decks,
-        noteTypes: await store.noteTypes(),
-        resolved: await resolveSrsMiningDestination(store, destination),
+        noteTypes: noteTypes,
+        resolved: resolved,
         lapisNoteTypeId: store.lapisNoteTypeId,
+        schemeFieldsByType: schemeFields,
       );
     });
 

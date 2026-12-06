@@ -946,6 +946,7 @@ class _PopupStaticSettingsMemo {
     required this.miningEnabled,
     required this.srsEnabled,
     required this.srsMiningToReview,
+    required this.headerButtonsJson,
     required this.deduplicatePitchAccents,
     required this.harmonicFrequency,
     required this.showExpressionTags,
@@ -982,6 +983,7 @@ class _PopupStaticSettingsMemo {
   final bool miningEnabled;
   final bool srsEnabled;
   final bool srsMiningToReview;
+  final String headerButtonsJson;
   final bool deduplicatePitchAccents;
   final bool harmonicFrequency;
   final bool showExpressionTags;
@@ -1140,6 +1142,12 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     appModel.miningDestination,
   );
 
+  // 词条头按钮的顺序 / 隐藏 / 额外制卡按钮（拍板台 b1JDe8McbS）。偏好层按原始串
+  // memo 了解析结果，这里的 jsonEncode 只有十来个槽位。
+  final String headerButtonsJson = jsonEncode(
+    appModel.prefsRepo.popupHeaderButtons.toPopupJson(),
+  );
+
   final String slotKey =
       '${options.globalLookup}|${options.mobileExternal}'
       '|${options.sentenceDraftEnabled}'
@@ -1166,6 +1174,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.miningEnabled == miningEnabled &&
       cached.srsEnabled == srsEnabled &&
       cached.srsMiningToReview == srsMiningToReview &&
+      cached.headerButtonsJson == headerButtonsJson &&
       cached.deduplicatePitchAccents ==
           appModel.prefsRepo.deduplicatePitchAccents &&
       cached.harmonicFrequency == appModel.prefsRepo.harmonicFrequency &&
@@ -1278,6 +1287,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.i18nMineFailed = ${jsonEncode(t.card_export_failed)};
     // BUG-3492：后台制卡（在线视频）还没落地时再点 ✓ 的就地提示。
     window.i18nMineStillQueued = ${jsonEncode(t.popup_mine_still_queued)};
+    window.i18nMineMoreButtons = ${jsonEncode(t.popup_mine_more_buttons)};
     // review-gal-overlay-mine-fail：app 外查词卡上后台写卡失败、宿主还能原样重写时，
     // 原因后面接的「点 + 重试」；入口已失效时的就地说明。
     window.i18nMineRetryHint = ${jsonEncode(t.popup_mine_retry_hint)};
@@ -1326,6 +1336,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // createEntryHeader 不 append「+」制卡按钮 / ↗ 在 Anki 中打开按钮，也不发查重探测。
     // 浏览器扩展没有本注入通道 → undefined ⇒ popup.js 按 `!== false` 照旧渲染。
     window.__fushiMiningEnabled = $miningEnabled;
+    window.__fushiHeaderButtons = $headerButtonsJson;
     // 复习模块开关：false ⇒ popup.js 不渲染复习词状态标记、不发 srsTermStatus 桥。
     // 浏览器扩展没有本注入通道 → undefined ⇒ 照问桥，由扩展 shim 按服务端 404 退避。
     window.__fushiSrsEnabled = $srsEnabled;
@@ -1393,6 +1404,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     miningEnabled: miningEnabled,
     srsEnabled: srsEnabled,
     srsMiningToReview: srsMiningToReview,
+    headerButtonsJson: headerButtonsJson,
     deduplicatePitchAccents: appModel.prefsRepo.deduplicatePitchAccents,
     harmonicFrequency: appModel.prefsRepo.harmonicFrequency,
     showExpressionTags: appModel.prefsRepo.showExpressionTags,

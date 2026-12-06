@@ -81,15 +81,28 @@ class AnkiSyncClientRepository extends BaseAnkiRepository {
   }
 
   @override
-  Future<bool> isDuplicate(String expression, String reading) async {
+  Future<bool> isDuplicate(String expression, String reading) =>
+      isDuplicateFor(expression, reading, null);
+
+  /// 制卡方案按钮的 ✓（拍板台 b1JDe8McbS）：笔记类型与第一字段值按这一次的方案算
+  /// （[AnkiSettings.forRequest] / `duplicateKeyFor`），[overrides] 为 null 即一键「+」。
+  @override
+  Future<bool> isDuplicateFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async {
     final AnkiSyncMiner? miner = _miner;
     if (miner == null || expression.isEmpty) return false;
-    final AnkiNoteType? noteType = miner.selectedNoteType(await loadSettings());
+    final AnkiSettings loaded = await loadSettings();
+    final AnkiNoteType? noteType = miner.selectedNoteType(
+      loaded.forRequest(overrides),
+    );
     if (noteType == null) return false;
     try {
       return await miner.session.isDuplicate(
         notetype: noteType.name,
-        firstField: expression,
+        firstField: loaded.duplicateKeyFor(expression, reading, overrides),
       );
     } catch (_) {
       // 查重是每次查词都跑的高频路径：没登录 / helper 起不来时回「不重复」，
@@ -102,16 +115,26 @@ class AnkiSyncClientRepository extends BaseAnkiRepository {
   Future<List<MinedNoteRef>> findMatchingNotes(
     String expression,
     String reading,
+  ) => findMatchingNotesFor(expression, reading, null);
+
+  @override
+  Future<List<MinedNoteRef>> findMatchingNotesFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
   ) async {
     final AnkiSyncMiner? miner = _miner;
     if (miner == null || expression.isEmpty) return const <MinedNoteRef>[];
-    final AnkiNoteType? noteType = miner.selectedNoteType(await loadSettings());
+    final AnkiSettings loaded = await loadSettings();
+    final AnkiNoteType? noteType = miner.selectedNoteType(
+      loaded.forRequest(overrides),
+    );
     if (noteType == null) return const <MinedNoteRef>[];
     try {
       return <MinedNoteRef>[
         for (final AnkiSyncNoteHit h in await miner.session.findNotes(
           notetype: noteType.name,
-          firstField: expression,
+          firstField: loaded.duplicateKeyFor(expression, reading, overrides),
         ))
           MinedNoteRef(noteId: h.noteId, preview: h.preview),
       ];

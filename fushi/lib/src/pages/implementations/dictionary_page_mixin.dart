@@ -987,10 +987,15 @@ mixin DictionaryPageMixin {
     );
   }
 
-  /// Checks whether a card for [expression] / [reading] already exists in Anki.
-  Future<bool> checkDuplicate(String expression, String reading) async {
+  /// Checks whether a card for [expression] / [reading] already exists in Anki
+  /// （[overrides] 非 null = 按制卡方案问「这种卡」，拍板台 b1JDe8McbS）。
+  Future<bool> checkDuplicate(
+    String expression,
+    String reading, [
+    MiningRequestOverrides? overrides,
+  ]) async {
     final repo = ref.read(ankiRepositoryProvider);
-    return repo.isDuplicate(expression, reading);
+    return repo.isDuplicateFor(expression, reading, overrides);
   }
 
   /// TODO-614：当用户把覆写范围设为「全部」（[AnkiOverwriteScope.all]）时，按与查重
@@ -1043,6 +1048,7 @@ mixin DictionaryPageMixin {
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
       openChooser: openChooser,
+      overrides: MiningRequestOverrides.readFrom(fields),
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;

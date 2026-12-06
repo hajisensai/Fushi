@@ -16,6 +16,7 @@ import '../fushi_card_fields.dart';
 import '../anki_note_type_definition.dart';
 import '../anki_remote_media_http.dart';
 import '../base_anki_repository.dart';
+import '../mining_request_overrides.dart';
 import '../ankiconnect/ankiconnect_repository.dart';
 import '../lapis_note_type.dart';
 
@@ -242,7 +243,7 @@ class AnkiRepository extends BaseAnkiRepository {
     // 在 requestAnkidroidPermissions 上，所以每个碰 provider 的用户主动入口都得
     // 先过这道门 —— 漏掉就等于该入口再也弹不出权限框，只剩 PERMISSION_DENIED。
     await _ensurePermission();
-    final settings = await loadSettings();
+    final AnkiSettings loaded = await loadSettings();
 
     // 「高级制卡」的卡组覆盖在 payload 里，目标卡组必须在 payload 解析**之后**才能定
     // （见 resolveTargetDeck）。解析失败时沿用旧判定次序：设置里根本没有卡组 → 仍报
@@ -252,7 +253,7 @@ class AnkiRepository extends BaseAnkiRepository {
       final json = Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map);
       payload = AnkiMiningPayload.fromJson(json);
     } catch (e, stack) {
-      if (resolveSelectedDeck(settings) == null) {
+      if (resolveSelectedDeck(loaded) == null) {
         return const MineOutcome.notConfigured();
       }
       return MineOutcome.failure(
@@ -261,6 +262,8 @@ class AnkiRepository extends BaseAnkiRepository {
         stackTrace: stack,
       );
     }
+    // 这一次的制卡方案（笔记类型 / 字段模板）叠到设置上，下面一律用这一份。
+    final AnkiSettings settings = loaded.forRequest(payload.overrides);
 
     // 覆盖卡组命中时即便设置里没选卡组也能落卡（它取自 availableDecks，是用户这一次
     // 明确挑的）；没有覆盖 / 没命中 → 退回设置卡组，为空仍是 notConfigured。
@@ -510,7 +513,22 @@ class AnkiRepository extends BaseAnkiRepository {
       // 在 requestAnkidroidPermissions 上，所以每个碰 provider 的用户主动入口都得
       // 先过这道门 —— 漏掉就等于该入口再也弹不出权限框，只剩 PERMISSION_DENIED。
       await _ensurePermission();
-      final settings = await loadSettings();
+      final AnkiMiningPayload payload;
+      try {
+        final json = Map<String, dynamic>.from(
+          jsonDecode(rawPayloadJson) as Map,
+        );
+        payload = AnkiMiningPayload.fromJson(json);
+      } catch (e, stack) {
+        return MineOutcome.failure(
+          'Invalid card data (payload parse failed): $e',
+          error: e,
+          stackTrace: stack,
+        );
+      }
+      final AnkiSettings settings = (await loadSettings()).forRequest(
+        payload.overrides,
+      );
       final AnkiNoteType? noteType = settings.selectedNoteType;
       final Set<String>? onlyFields = settings.overwriteFieldsFor(
         noteType?.name ?? settings.selectedNoteTypeName,
@@ -525,20 +543,6 @@ class AnkiRepository extends BaseAnkiRepository {
             (String mapping) => mapping.contains('{source-link}'),
           )) {
         context = await contextForExistingSourceNote(noteId, context);
-      }
-
-      final AnkiMiningPayload payload;
-      try {
-        final json = Map<String, dynamic>.from(
-          jsonDecode(rawPayloadJson) as Map,
-        );
-        payload = AnkiMiningPayload.fromJson(json);
-      } catch (e, stack) {
-        return MineOutcome.failure(
-          'Invalid card data (payload parse failed): $e',
-          error: e,
-          stackTrace: stack,
-        );
       }
 
       final rendered = await _renderMinedFields(
@@ -702,9 +706,25 @@ class AnkiRepository extends BaseAnkiRepository {
   Future<List<MinedNoteRef>> findMatchingNotes(
     String expression,
     String reading,
+  ) => _findMatchingNotes(expression, reading, null);
+
+  /// 制卡方案按钮的「已制卡」操作单（拍板台 b1JDe8McbS）：按方案的笔记类型与第一字段值
+  /// 反查（与 [isDuplicateFor] 同一判据；本后端没有卡组维度，见 [isDuplicate]）。
+  @override
+  Future<List<MinedNoteRef>> findMatchingNotesFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) => _findMatchingNotes(expression, reading, overrides);
+
+  Future<List<MinedNoteRef>> _findMatchingNotes(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
   ) async {
     if (expression.isEmpty) return const <MinedNoteRef>[];
-    final settings = await loadSettings();
+    final AnkiSettings loaded = await loadSettings();
+    final AnkiSettings settings = loaded.forRequest(overrides);
     final noteType = settings.selectedNoteType;
     if (noteType == null) return const <MinedNoteRef>[];
     final readingIdx = _findReadingFieldIndex(noteType, settings.fieldMappings);
@@ -713,7 +733,7 @@ class AnkiRepository extends BaseAnkiRepository {
         'findNotesByContent',
         <String, dynamic>{
           'models': [noteType.name],
-          'key': expression,
+          'key': loaded.duplicateKeyFor(expression, reading, overrides),
           'reading': reading,
           'readingFieldIndices': [readingIdx],
         },
@@ -804,15 +824,32 @@ class AnkiRepository extends BaseAnkiRepository {
   /// 已制卡词表，而不是把 ✓ 全部擦掉。native 的 `checkForDuplicates` 在未授权时同样
   /// 报错（`PERMISSION_DENIED`），不再回 `false` 冒充「查过了、没有」。
   @override
-  Future<bool?> probeDuplicate(String expression, String reading) async {
-    final settings = await loadSettings();
+  Future<bool?> probeDuplicate(String expression, String reading) =>
+      _probeDuplicate(expression, reading, null);
+
+  /// 制卡方案按钮的 ✓（拍板台 b1JDe8McbS）：与一键「+」同一条判据，笔记类型与第一字段值
+  /// 按这一次的方案算。
+  @override
+  Future<bool> isDuplicateFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async => (await _probeDuplicate(expression, reading, overrides)) ?? false;
+
+  Future<bool?> _probeDuplicate(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final AnkiSettings loaded = await loadSettings();
+    final AnkiSettings settings = loaded.forRequest(overrides);
     final noteType = settings.selectedNoteType;
     if (noteType == null) return false;
     final readingIdx = _findReadingFieldIndex(noteType, settings.fieldMappings);
     try {
       final result = await _channel.invokeMethod('checkForDuplicates', {
         'models': [noteType.name],
-        'key': expression,
+        'key': loaded.duplicateKeyFor(expression, reading, overrides),
         'reading': reading,
         'readingFieldIndices': [readingIdx],
       });

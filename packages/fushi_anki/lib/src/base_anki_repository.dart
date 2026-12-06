@@ -10,6 +10,7 @@ import 'card_source_link.dart';
 import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
+import 'mining_request_overrides.dart';
 
 export 'anki_settings_store.dart';
 export 'anki_note_composer.dart'
@@ -206,6 +207,17 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     String expression,
     String reading,
   ) async => const <MinedNoteRef>[];
+
+  /// [findMatchingNotes] 的制卡方案版（与 [isDuplicateFor] 同一判据）：制卡方案按钮已制卡
+  /// 时的操作单（覆写 / 新增 / 查看）要列的是**这种卡**的同词卡。默认实现同
+  /// [isDuplicateFor]：不改身份就是 [findMatchingNotes]，问不了就空列表。
+  Future<List<MinedNoteRef>> findMatchingNotesFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async => overrides == null || !overrides.changesNoteIdentity
+      ? findMatchingNotes(expression, reading)
+      : const <MinedNoteRef>[];
 
   /// 这个后端能不能回读 Anki、核对「某张卡现在到底还在不在」。
   ///
@@ -488,6 +500,23 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   Future<Set<int>> findDeletedNotes(Set<int> noteIds) async => const <int>{};
 
   Future<bool> isDuplicate(String expression, String reading);
+
+  /// 按**这一次请求的制卡方案**查重（查词弹窗每颗制卡方案按钮各画各的 ✓，拍板台
+  /// b1JDe8McbS）：方案换了卡组 / 笔记类型 / 第一字段模板时，「这张卡是否已存在」要按
+  /// 它算（[AnkiSettings.forRequest]、[AnkiSettings.duplicateKeyFor]）。
+  ///
+  /// [overrides] 不改卡的身份（null / 只调音频画面）→ 就是 [isDuplicate]。
+  ///
+  /// **默认实现**：本后端没法按方案问（互联 / 串流对端、AnkiMobile 账本只记词形）→
+  /// `false`，与 [isDuplicate] 的 fail-soft 同口径（画可点的 +，不谎报 ✓）。能问的后端
+  /// （AnkiConnect / AnkiDroid）覆写；委派层原样转给里层。
+  Future<bool> isDuplicateFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async => overrides == null || !overrides.changesNoteIdentity
+      ? isDuplicate(expression, reading)
+      : false;
 
   /// 反馈 JAEwvc6Lmr：[isDuplicate] 的**三态**版本——`true` / `false` 是后端明确
   /// 应答的结论，`null` = 这次**没问到**（后端不可达、未授权、collection 打不开、

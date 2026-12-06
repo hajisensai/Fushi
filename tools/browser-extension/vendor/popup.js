@@ -236,8 +236,11 @@ let lastMinedEntryKey = null;
 
 // Stable identity for a popup entry (expression + reading): the same key the
 // Dart side and the lookup-time duplicateCheck use.
-function mineEntryKey(expression, reading) {
-    return `${expression || ''}\u0000${reading || ''}`;
+// [slot]（可选）：词条头的制卡按钮槽位（拍板台 b1JDe8McbS）。一键「+」（省略 / 'mine'）与
+// 以前同一个键；制卡方案按钮各自一个键——「最新可改」、查重探测去重都按「哪颗按钮的卡」分。
+function mineEntryKey(expression, reading, slot) {
+    const key = `${expression || ''}\u0000${reading || ''}`;
+    return slot && slot !== 'mine' ? `${key}\u0000${slot}` : key;
 }
 
 // 宿主回头刷新**已经画好**的「已制卡 ✓ / 可制卡 +」。
@@ -257,6 +260,11 @@ function mineEntryKey(expression, reading) {
 // 会把 BUG-1833 好不容易改成懒探测的整屏词条重新变成几十次桥调用。
 //
 // 返回真的重问了几个按钮（诊断与测试用）。
+// 词条头上全部制卡按钮：一键「+」与制卡方案按钮（拍板台 b1JDe8McbS）。宿主推来的刷新 /
+// 后台写卡结局要发给每一颗（各按自己的方案重问）；只认一键「+」的入口（快捷键、高级制卡
+// 回点、payload 预填）仍用 '.mine-button'。
+const FUSHI_MINE_CONTROL_SELECTOR = '.mine-button, .mine-scheme-button';
+
 async function refreshRenderedMineStates(target) {
     const wantedExpression = target && typeof target.expression === 'string'
         ? target.expression.trim()
@@ -267,7 +275,7 @@ async function refreshRenderedMineStates(target) {
     const pending = [];
     // 走 __fushiRootNode()（BUG-688）：扩展车道里弹窗活在 shadow root 里，裸 document
     // 一个按钮都找不到。与同族的 fushiPopupMineFirstEntry / 上下文选择器刷新同一口径。
-    for (const button of __fushiRootNode().querySelectorAll('.mine-button')) {
+    for (const button of __fushiRootNode().querySelectorAll(FUSHI_MINE_CONTROL_SELECTOR)) {
         const refresh = button.__fushiRefreshMineState;
         if (typeof refresh !== 'function') continue;
         if (wantedExpression) {
@@ -326,7 +334,7 @@ async function settleQueuedMine(settlement) {
         ? settlement.reading.trim()
         : '';
     const pending = [];
-    for (const button of __fushiRootNode().querySelectorAll('.mine-button')) {
+    for (const button of __fushiRootNode().querySelectorAll(FUSHI_MINE_CONTROL_SELECTOR)) {
         const settle = button.__fushiSettleQueuedMine;
         if (typeof settle !== 'function') continue;
         if ((button.__fushiMineExpression || '').trim() !== wantedExpression) continue;
@@ -716,10 +724,10 @@ function reportMineFailure(button, result) {
 // Records the just-mined word as the editable "latest" card when the backend
 // returned a note id; clears it otherwise (AnkiDroid / failure) so the button
 // never shows a green ✓⤺ it cannot honour.
-function rememberLatestMined(expression, reading, noteId) {
+function rememberLatestMined(expression, reading, noteId, slot) {
     if (typeof noteId === 'number' && Number.isFinite(noteId)) {
         lastMinedNoteId = noteId;
-        lastMinedEntryKey = mineEntryKey(expression, reading);
+        lastMinedEntryKey = mineEntryKey(expression, reading, slot);
     } else {
         lastMinedNoteId = null;
         lastMinedEntryKey = null;
@@ -728,9 +736,9 @@ function rememberLatestMined(expression, reading, noteId) {
 
 // True when [expression]/[reading] is the single most-recently-mined word whose
 // card can still be overwritten in place (a real note id is held for it).
-function isLatestEditable(expression, reading) {
+function isLatestEditable(expression, reading, slot) {
     return lastMinedNoteId !== null &&
-        lastMinedEntryKey === mineEntryKey(expression, reading);
+        lastMinedEntryKey === mineEntryKey(expression, reading, slot);
 }
 
 // TODO-393/405「查词窗口句子上下文制卡」(取代 TODO-382 单按钮逐句追加)：弹窗里用「➕➖
@@ -1123,6 +1131,15 @@ function __fushiPaintMineGlyph(button) {
     }
     delete button.dataset.icon;
     button.textContent = glyph === 'latest' ? '✓↩︎' : (glyph === 'mined' ? '✓' : '+');
+}
+
+// 制卡方案按钮（拍板台 b1JDe8McbS）的字形：与「+」同一套三态（+ / ✓ / ✓↩），后面跟方案名。
+// 文字按钮（两套设计系统都是），不换 SVG：方案名本身就是按钮的主体。
+function __fushiPaintSchemeGlyph(button, label) {
+    const glyph = button.dataset.mineGlyph || 'add';
+    const mark = glyph === 'latest' ? '✓↩︎' : (glyph === 'mined' ? '✓' : '+');
+    button.textContent = mark + (label || '');
+    button.setAttribute('aria-label', label || '');
 }
 
 function toHiragana(text) {
@@ -3287,10 +3304,12 @@ function hasNativeMinedCardAction() {
 // 扩展经 /api/duplicate 的 allowDuplicates 位），返回 MINED_TAP_MINE_NEW，调用方不弹面板、
 // 直接再制一张。
 const MINED_TAP_MINE_NEW = 'mineNew';
-async function findMinedMatches(expression, reading, openChooser) {
+async function findMinedMatches(expression, reading, openChooser, overrides) {
     try {
-        const reply = await window.flutter_inappwebview.callHandler(
-            'findMinedMatches', { expression, reading, openChooser: openChooser === true });
+        const args = { expression, reading, openChooser: openChooser === true };
+        // 制卡方案按钮（拍板台 b1JDe8McbS）：按方案的卡组 / 笔记类型 / 第一字段反查。
+        if (overrides && typeof overrides === 'object') args.overrides = overrides;
+        const reply = await window.flutter_inappwebview.callHandler('findMinedMatches', args);
         if (reply && !Array.isArray(reply) && reply.mineNew === true) return MINED_TAP_MINE_NEW;
         if (!Array.isArray(reply)) return null;
         return reply
@@ -4136,7 +4155,7 @@ async function openWordInAnki(button, expression, reading) {
 async function runInPageMinedCardAction(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText,
         openChooser, miningOverrides) {
-    let matches = await findMinedMatches(expression, reading, openChooser);
+    let matches = await findMinedMatches(expression, reading, openChooser, miningOverrides);
     if (matches === MINED_TAP_MINE_NEW) {
         return { outcome: 'mineNew', result: { ankiConnect: false, noteId: null } };
     }
@@ -4148,7 +4167,9 @@ async function runInPageMinedCardAction(
         let stillMined = false;
         try {
             stillMined = await window.flutter_inappwebview.callHandler(
-                'duplicateCheck', { expression, reading }) === true;
+                'duplicateCheck', miningOverrides && typeof miningOverrides === 'object'
+                    ? { expression, reading, overrides: miningOverrides }
+                    : { expression, reading }) === true;
         } catch (_) {
             stillMined = false;
         }
@@ -6552,6 +6573,73 @@ function favoriteGlossaryText(entryIndex) {
 // 都获得此按钮；落库/计入统计的来源由 Dart 侧 dictionarySourceType 决定。
 // 带上释义快照：此前只传 {expression, reading}，收藏夹里的词只剩词形。原句与
 // 定位锚点由宿主（阅读器 / 视频页）在 Dart 侧补，JS 不知道当前句。
+// 拍板台 b1JDe8McbS：把词条头按钮按用户排布挂进按钮组。
+// [slots]：createEntryHeader 按出厂顺序登记的 {slot, nodes}；[config]：宿主注入的
+// window.__fushiHeaderButtons（{order, hidden}）。order 里有的槽位按 order 排，没提到的
+// （宿主没注入 / 新加的按钮）按登记顺序跟在后面——什么都不配就是改动前的排布。
+// 隐藏的槽位照样进 DOM、只挂 .fushi-user-hidden：快捷键与「高级制卡」确认回点找的是
+// .mine-button，隐藏「+」不能让它们失效。
+function fushiArrangeHeaderButtons(container, slots, config) {
+    const order = config && Array.isArray(config.order) ? config.order : [];
+    const hidden = new Set(config && Array.isArray(config.hidden) ? config.hidden : []);
+    const bySlot = new Map();
+    for (const entry of slots) {
+        if (!bySlot.has(entry.slot)) bySlot.set(entry.slot, entry);
+    }
+    const placed = new Set();
+    const place = (entry) => {
+        placed.add(entry.slot);
+        for (const node of entry.nodes) {
+            if (!node) continue;
+            if (hidden.has(entry.slot)) node.classList.add('fushi-user-hidden');
+            container.appendChild(node);
+        }
+    };
+    for (const slot of order) {
+        const entry = bySlot.get(slot);
+        if (entry && !placed.has(slot)) place(entry);
+    }
+    for (const entry of slots) {
+        if (!placed.has(entry.slot)) place(entry);
+    }
+    fushiFoldMineOverflow(container, slots, hidden);
+}
+
+// 拍板台 b1JDe8McbS 设计图 A：制卡按钮（「+」与制卡方案按钮）一行最多露
+// FUSHI_MINE_BUTTONS_INLINE 颗，按排布顺序第 4 颗起收进「⋯」——点「⋯」就地展开（不开浮层：
+// 窄弹窗里浮层会被卡片裁掉）。只算用户没隐藏的；收起的只挂 .mine-overflow-item，仍在 DOM 里。
+const FUSHI_MINE_BUTTONS_INLINE = 3;
+function fushiIsMineSlot(slot) {
+    return slot === 'mine' || (typeof slot === 'string' && slot.startsWith('scheme:'));
+}
+function fushiFoldMineOverflow(container, slots, hidden) {
+    const visibleMine = [];
+    for (const node of container.children) {
+        const entry = slots.find((e) => e.nodes.includes(node));
+        if (!entry || !fushiIsMineSlot(entry.slot) || hidden.has(entry.slot)) continue;
+        visibleMine.push(node);
+    }
+    if (visibleMine.length <= FUSHI_MINE_BUTTONS_INLINE) return;
+    const overflow = visibleMine.slice(FUSHI_MINE_BUTTONS_INLINE);
+    const toggle = el('button', {
+        className: 'inline-action-button mine-overflow-toggle',
+        onclick: (e) => {
+            if (e) e.stopPropagation();
+            container.classList.add('mine-overflow-open');
+            toggle.setAttribute('aria-expanded', 'true');
+            try { overflow[0].focus({ preventScroll: true }); } catch (_) { /* no-op */ }
+        },
+    });
+    toggle.textContent = '⋯';
+    uiText(toggle);
+    toggle.setAttribute('aria-expanded', 'false');
+    const moreLabel = window.i18nMineMoreButtons || '更多制卡按钮';
+    toggle.setAttribute('aria-label', moreLabel);
+    setInlineButtonTip(toggle, moreLabel);
+    for (const node of overflow) node.classList.add('mine-overflow-item');
+    container.insertBefore(toggle, overflow[0]);
+}
+
 function createFavoriteButton(expression, reading, entryIndex) {
     const button = el('button', {
         className: 'inline-action-button favorite-button',
@@ -6729,6 +6817,10 @@ function createEntryHeader(entry, idx) {
     header.appendChild(headerMain);
     
     const buttonsContainer = el('div', { className: 'header-buttons' });
+    // 拍板台 b1JDe8McbS：按钮先按槽位登记，末尾由 fushiArrangeHeaderButtons 按用户排布
+    // （设置 → 制卡 → 查词弹窗按钮）挂进按钮组。槽位名与 Dart PopupHeaderButton.wire 一致。
+    const headerSlots = [];
+    const addHeaderSlot = (slot, ...nodes) => { headerSlots.push({ slot, nodes }); };
 
     // 「制卡」功能模块（Dart 侧 ModuleId.cardCreation）关掉时，词条头上的「+」制卡
     // 按钮与跟它同源的「在 Anki 中打开」↗ 按钮**整颗不渲染**：模块关掉的语义是「该
@@ -6742,15 +6834,15 @@ function createEntryHeader(entry, idx) {
     const miningEnabled = window.__fushiMiningEnabled !== false;
     
     if (window.audioSources?.length) {
-        buttonsContainer.appendChild(createAudioButton(expression, reading, idx, matched));
+        addHeaderSlot('audio', createAudioButton(expression, reading, idx, matched));
     }
 
-    buttonsContainer.appendChild(createFavoriteButton(expression, reading, idx));
+    addHeaderSlot('favorite', createFavoriteButton(expression, reading, idx));
 
     // Fushi 复习词状态（复习模块关着时为 null，既不渲染也不发桥调用）。
     const srsBadge = createSrsStatusBadge(expression, reading);
     if (srsBadge) {
-        buttonsContainer.appendChild(srsBadge);
+        addHeaderSlot('srs', srsBadge);
     }
 
     // BUG-185 (TODO-084/087): the mine button's "已制卡 ✓ / 可制卡 +" state is
@@ -6782,387 +6874,6 @@ function createEntryHeader(entry, idx) {
     //   the last card is fixed in place — no delete-then-recreate. Mining another
     //   word, or re-querying, supersedes it back to an ordinary ✓ (only the most
     //   recent card stays editable). AnkiDroid returns no id → never green ✓⤺.
-    let queuedLocally = false;
-    // 本按钮那次后台写卡的凭据（宿主 queued 回包的 queuedToken），结局推来时凭它认领。
-    let queuedToken = null;
-    // 后台写卡失败、宿主还留着那张卡做好的画面与句音（结局带 retryable）时记着它的
-    // token：下一次点 + 不重新制卡（那会重抓已经换掉的游戏画面），而是请宿主原样重写。
-    let retryToken = null;
-    const hostOwnsQueue = () => typeof window.fushiIsEntryQueued === 'function';
-    const isEntryQueued = () => hostOwnsQueue()
-        ? window.fushiIsEntryQueued({ expression, reading }) === true
-        : queuedLocally;
-    const setMineState = (isMined) => {
-        // BUG-3492：Anki 里已经有这张卡 = 后台那次制卡已经落地，本弹窗记的「已加入」
-        // 标记就此作废（宿主落地后推来的刷新、点击时的回问都经这里）。
-        if (isMined) {
-            queuedLocally = false;
-            retryToken = null;
-        }
-        // 本按钮的制卡态至少有过一次真值（lookup-time 探测，或点按钮后的回问）。
-        // 「范围未知」的宿主刷新只重问这类按钮，见 refreshRenderedMineStates。
-        mineButton.__fushiMineStateKnown = true;
-        const queued = isEntryQueued();
-        mineButton.dataset.queued = queued ? '1' : '';
-        // 已制卡的 ✓ 提示「管理」手势（右键 / 长按）在哪——单击在「允许重复」开着时会直接新增。
-        // BUG-842 / 反馈 3UHYaFPP8g：走 DOM 自绘提示，不用原生 title——离屏 WebView2 上
-        // 原生提示按未拉伸坐标定位，会飘到上一个词条上方。
-        setInlineButtonTip(mineButton, queued
-            ? (window.i18nMineQueued || '已加入制卡队列')
-            : (isMined
-                ? (window.i18nMinedManageHint || '右键或长按：覆写 / 查看已有卡片')
-                : fushiMineShortcutHint()));
-        mineButton.classList.toggle('queued', queued);
-        // Single source of truth for the button's lookup-time-detected state.
-        // The optional second flag is the "latest editable" sub-state; it is only
-        // meaningful when the word is the current latest-mined card.
-        const latest = isMined && isLatestEditable(expression, reading);
-        mineButton.dataset.mined = isMined ? '1' : '';
-        mineButton.dataset.latest = latest ? '1' : '';
-        // TODO-1325 还原：应用户要求，制卡按钮回到 ✓✓↩ 文本标记（+ 可制卡 /
-        // ✓ 已制卡 / ✓↩ 最新可改），不再走 SVG 图标（audio/favorite 等其余按钮保留 SVG）。
-        // TODO-1338：给 ↩ 追加 VS15(U+FE0E) 强制「文本呈现」，杜绝系统把 U+21A9 走彩色
-        // emoji 回退变乱码（字体隔离在 popup.css .mine-button 单色符号栈里，此处是双保险）。
-        mineButton.dataset.mineGlyph = isMined ? (latest ? 'latest' : 'mined') : (queued ? 'mined' : 'add');
-        __fushiPaintMineGlyph(mineButton);
-        if (isMined || queued) {
-            mineButton.classList.add('duplicate');
-        } else {
-            mineButton.classList.remove('duplicate');
-        }
-        if (latest) {
-            mineButton.classList.add('latest');
-        } else {
-            mineButton.classList.remove('latest');
-        }
-        // TODO-1360：「在 Anki 中打开卡片」按钮的可见性跟随真实制卡态——已制卡（✓）时
-        // 显示、可制卡（+）时隐藏。与 mineButton 同源于 data-mined，绝不装饰。
-        if (openAnkiButton) {
-            openAnkiButton.classList.toggle('open-anki-hidden', !isMined);
-        }
-    };
-    // BUG-932/1895：挂 `inline-action-button` 基类是**有意的**，与上面 TODO-1325
-    // 「不再走 SVG 图标」不矛盾：基类只给**布局**（inline-flex 居中 + pointer
-    // 光标 + hover/active/disabled 三态），它自己既没有 padding 也没有 font-size，
-    // 而它的 SVG 尺寸规则是 `.inline-action-button > svg`（本按钮只有文本子节点，
-    // 永远不命中）。字形尺寸/内边距/单色符号字体栈全由 `.mine-button` 自己定
-    // （字体栈还带 !important）。去掉基类反而会丢掉同排居中与手形光标——
-    // 见 popup.css 那段 BUG-932/1895 注释与守卫 popup_cards_nav_icon_guard #8。
-    const mineButton = el('button', {
-        className: 'inline-action-button mine-button',
-        textContent: '+',
-        // Pointer-down runs before the button takes focus / the bubbling document
-        // click handler clears the native selection. Keep this unified mouse,
-        // pen, and touch path so selecting definition text can populate the
-        // card's popupSelectionText on desktop as well as mobile.
-        onpointerdown: () => {
-            snapshotSelection();
-        },
-        // Older embedded WebViews without Pointer Events keep the existing
-        // touch fallback. Duplicate snapshots are harmless and preserve the
-        // exact selected text until onclick builds the mining payload.
-        ontouchstart: () => {
-            snapshotSelection();
-        },
-        onclick: async () => {
-            // 本次请求的覆盖项（「调整句子音频」面板确认的起止偏移）：只有
-            // fushiPopupMineEntryByIndex(idx, overrides) 在调本处理器前一刻置一次性的
-            // __fushiMiningOverridesOnce；与 openChooser 同一纪律，第一个 await 之前先读后清，
-            // 之后只沿下面每一条组包路径显式传下去，不再经任何页面全局（HBK-AUDIT-211）。
-            const miningOverrides = mineButton.__fushiMiningOverridesOnce || null;
-            mineButton.__fushiMiningOverridesOnce = null;
-            // openChooser：false = 单击；true = 「管理」手势（右键 / 长按 / 菜单键，只对已制卡的
-            // ✓ 生效，见 bindMinedCardManageTriggers，它置一次性的 __fushiOpenChooserOnce 再调
-            // 本处理器）——永远弹覆写 / 新增 / 查看的选择单，不走「最新可改」原地覆写，也不因
-            // 「允许重复」直接新增（PR #2980 审查：开了允许重复，覆写指定旧卡 / 查看这两个入口
-            // 不能跟着消失）。先读后清：无论下面哪条早退，这个意图都只作用于这一次。
-            const openChooser = mineButton.__fushiOpenChooserOnce === true;
-            mineButton.__fushiOpenChooserOnce = false;
-            // 长按刚打开过「管理」选择单：内核随后补发的这次 click 不能再当单击制一张。
-            if (!openChooser && mineButton.dataset.fushiSuppressClick === '1') {
-                delete mineButton.dataset.fushiSuppressClick;
-                return;
-            }
-            // Single-flight guard against double-firing one click. Always cleared
-            // in finally — it is the ONLY thing that disables the button, never a
-            // permanent lock (BUG-077).
-            if (mineButton.dataset.mining === '1') return;
-            // 宿主自己持有制卡队列（浏览器扩展）：排队中就是排队中，它的队列会如实回答。
-            if (hostOwnsQueue() && isEntryQueued()) {
-                setMineState(mineButton.dataset.mined === '1');
-                return;
-            }
-            mineButton.dataset.mining = '1';
-            mineButton.disabled = true;
-            try {
-                // BUG-3492：app 内（在线视频后台制卡）的「已加入」只是本弹窗记下的一个
-                // 标记，卡落地后没有任何东西会把它撤掉——以前这里一律 return，于是同一个
-                // 弹窗里再点 ✓、或从「高级制卡」回点，都永远没反应，只有关掉弹窗重新查词
-                // （新弹窗没有这个标记）才能走覆盖。现在先问一次 Anki：卡已经在了 →
-                // setMineState(true) 撤掉标记，落到下面已制卡的正常路径（操作单 / 覆盖）；
-                // 还没落地 → 把这次覆盖交给宿主排队（所有者拍板的方案 B：写入落地后自动
-                // 覆盖、同词只留最后一次）；宿主不收（没有后台写入这条路）就就地说明。
-                // review-gal-overlay-mine-fail：后台写卡失败、宿主说还能重写 → 这一下就是
-                // 重试（与主窗 toast 的「重试」共用宿主同一个一次性入口）。先画回「已加入」，
-                // 结局照常推来；宿主说入口已失效（toast 上已点过 / 被挤出）就撤回并就地说明。
-                if (retryToken !== null && !openChooser) {
-                    const token = retryToken;
-                    retryToken = null;
-                    queuedLocally = true;
-                    queuedToken = token;
-                    setMineState(false);
-                    const reply = await window.flutter_inappwebview.callHandler(
-                        'retryQueuedMine', token);
-                    // 结局可能已先于这份回包推到并认领过（queuedToken 已变）：那就不动。
-                    if (!(reply && reply.accepted === true) &&
-                        queuedLocally && queuedToken === token) {
-                        queuedLocally = false;
-                        queuedToken = null;
-                        setMineState(false);
-                        showInlineHint(mineButton, window.i18nMineRetryUnavailable ||
-                            '这张卡已无法重试，请重新查词制卡。');
-                    }
-                    return;
-                }
-                if (queuedLocally && !hostOwnsQueue()) {
-                    const landed = await window.flutter_inappwebview.callHandler(
-                        'duplicateCheck', { expression, reading });
-                    if (landed !== true) {
-                        const reply = await queueOverwrite(
-                            expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                            miningOverrides);
-                        const accepted = !!(reply && reply.accepted === true);
-                        const message = reply && typeof reply.message === 'string' ? reply.message : '';
-                        // 宿主说这次后台写入在上面那次回问之后才结束（赛跑窗口）：落地了 →
-                        // 落到下面已制卡的正常路径；失败了 → 撤掉「已加入」，卡不在 Anki 里，
-                        // 不能再说「还在写入」。
-                        const settled = !accepted && reply ? reply.settled : null;
-                        if (settled !== 'landed') {
-                            if (settled === 'failed') queuedLocally = false;
-                            setMineState(false);
-                            const hint = message || (accepted
-                                ? ''
-                                : (window.i18nMineStillQueued || '还在写入 Anki，稍后再试'));
-                            if (hint) showInlineHint(mineButton, hint);
-                            return;
-                        }
-                    }
-                    setMineState(true);
-                }
-                // IntersectionObserver may not have delivered its first callback
-                // yet. Join/start the scheduled duplicateCheck before consulting
-                // data-mined, then invalidate late decoration work for this click.
-                await runEntryStateCheckNow(mineButton);
-                invalidateEntryStateCheck(mineButton);
-                // 「管理」手势只对已制卡有意义：探测后发现其实是 +（别处删了）就什么都不做。
-                if (openChooser && mineButton.dataset.mined !== '1') return;
-                // 单击「允许重复」直接新增时，这次 mineEntry 要带上重复标记（同 BUG-2605）。
-                let allowDuplicateThisClick = false;
-                if (!openChooser && mineButton.dataset.latest === '1' && isLatestEditable(expression, reading)) {
-                    // TODO-270 D green ✓⤺: this is the latest mined card and it
-                    // carries a real note id → OVERWRITE that note in place with
-                    // the freshly-built fields (does NOT create a second card).
-                    const reply = await updateEntry(
-                        lastMinedNoteId, expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                        miningOverrides);
-                    const result = parseMineResult(reply);
-                    // A successful update keeps the same note id (handler echoes it)
-                    // → stays the editable latest. A failed update drops the latest
-                    //   flag back to a plain ✓ (the card is still mined).
-                    rememberLatestMined(expression, reading, result.noteId);
-                    // BUG-1908：覆写失败以前把 result.message 直接丢掉。宿主
-                    // （gal_hook_text_overlay_controller）**专门为覆写失败算好了**本地化
-                    // 文案 —— toPopupReply(message: failureMessage)，updateNoteId != null
-                    // 就是这条路 —— 扔掉后那段 Dart 在覆写路上成了没有消费者的死代码，
-                    // 用户看到的是一个「成功」的绿勾外加零解释。
-                    //
-                    // 按钮态本身不用改：这条路进来时卡**已经**在 Anki 里，覆写成不成功它
-                    // 都还在，所以 ✓ 是真的；失败时 result.noteId 为 null，上一行的
-                    // rememberLatestMined 已经把「最新可改」降级回普通 ✓。要补的只是原因。
-                    if (!result.ankiConnect) {
-                        reportMineFailure(mineButton, result);
-                    }
-                    setMineState(true);
-                    return;
-                }
-
-                if (mineButton.dataset.mined === '1') {
-                    // TODO-1007/1008: the card already exists (detected at lookup
-                    // time, but NOT this session's editable latest). Instead of the
-                    // old silent re-verify-then-return (which made ✓ feel dead),
-                    // ALWAYS hand off to the host action sheet so the user can
-                    // explicitly choose: overwrite a specific matching card, add a
-                    // new duplicate, or view / open the card in Anki. Works for
-                    // cards created elsewhere / in a previous session.
-                    if (typeof window.flutter_inappwebview.callHandler === 'function') {
-                        // BUG-1064 两条车道，同一套选择：
-                        //   * 宿主有原生对话框（app 内）→ minedCardAction，Flutter 居中
-                        //     对话框（BUG-1040），行为逐字不变。
-                        //   * 宿主没有（app 外裸窗 / 扩展）→ 在本 WebView 里画页内面板。
-                        //     以前这里也调 minedCardAction，但那些宿主只会回 null，
-                        //     于是点 ✓ 完全没反应。
-                        // 两条车道回同一个 {outcome, result}，收尾只有一份。
-                        const action = hasNativeMinedCardAction()
-                            ? {
-                                outcome: 'handled',
-                                result: parseMineResult(await minedCardAction(
-                                    expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                    openChooser, miningOverrides)),
-                            }
-                            : await runInPageMinedCardAction(
-                                expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                openChooser, miningOverrides);
-                        if (action.outcome === 'handled') {
-                            // The host applied the chosen action (or the user cancelled,
-                            // in which case it echoes the unchanged mined state). Refresh
-                            // from Anki and update the editable-latest flag.
-                            if (window.sentenceDraftEnabled) {
-                                sentenceCtxPrev = 0;
-                                sentenceCtxNext = 0;
-                                sentenceDraftCount = 0;
-                                refreshAllSentenceContextPickers();
-                            }
-                            window.resetSelectedDictionariesForEntry(idx);
-                            if (action.result.ankiConnect) {
-                                rememberLatestMined(expression, reading, action.result.noteId);
-                            }
-                            // BUG-1908：宿主给了原因就说出来。这条分支也覆盖「用户取消」
-                            // ——取消不带 message，所以判据是 message 非空，而不是
-                            // !ankiConnect（否则取消会被误报成失败）。
-                            if (action.result.message) {
-                                reportMineFailure(mineButton, action.result);
-                            }
-                            const stillMined = await window.flutter_inappwebview.callHandler('duplicateCheck', { expression, reading });
-                            setMineState(stillMined);
-                            return;
-                        }
-                        // outcome === 'fallthrough'：反查发现 Anki 里其实已经没有这张卡
-                        // （别处删了）→ 不弹面板，落到下面的新卡制卡路径重制，与 app 内
-                        // runAnkiMinedCardAction 的 matches.isEmpty → mineNew 同语义。
-                        // outcome === 'mineNew'：单击且「允许重复」开着（宿主判）→ 同样落到
-                        // 下面，带重复标记再制一张，与 app 内 mineNew 的 withAllowDuplicate 同口径。
-                        allowDuplicateThisClick = action.outcome === 'mineNew';
-                        mineButton.dataset.mined = '';
-                    }
-                    // 旧的「无桥退化宿主」分支（读从未注入的 window.allowDupes）已删：它在
-                    // callHandler 不是函数时还去调 callHandler，本身就跑不通；「允许重复」的
-                    // 判据只在宿主（见 findMinedMatches / minedCardAction）。
-                }
-
-                const reply = await mineEntry(
-                    expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                    allowDuplicateThisClick, miningOverrides);
-                const result = parseMineResult(reply);
-                // TODO-393：制卡后宿主清空草稿（合并卡已落地），同步把 JS 两个镜像标量
-                // 归零并刷新上下文选择器，使两端状态在同一事件归零、不漂移。仅在启用草稿
-                // 的表面才动 DOM（纯查词页未接入时不渲染上下文选择器）。
-                if (window.sentenceDraftEnabled) {
-                    sentenceCtxPrev = 0;
-                    sentenceCtxNext = 0;
-                    sentenceDraftCount = 0;
-                    refreshAllSentenceContextPickers();
-                }
-                // TODO-645 / BUG-358: the dictionary pick is one-shot too — drop
-                // THIS entry selection so the next card mined from the same
-                // (reused warm-slot) entryIdx does not inherit it. Per-entry only:
-                // sibling entries keep their own picks.
-                window.resetSelectedDictionariesForEntry(idx);
-                const refreshFromAnki = async () => {
-                    // Re-detect from Anki so the post-mine state is the real one.
-                    const wasAdded = await window.flutter_inappwebview.callHandler('duplicateCheck', { expression, reading });
-                    setMineState(wasAdded);
-                };
-
-                if (result.queued) {
-                    queuedLocally = true;
-                    queuedToken = result.queuedToken;
-                    // 结局可能先于这份回包到了（见 settleQueuedMine）：当场兑现，不挂「已加入」。
-                    const early = takeEarlyQueuedSettlement(queuedToken);
-                    if (early && typeof mineButton.__fushiSettleQueuedMine === 'function') {
-                        await mineButton.__fushiSettleQueuedMine(early);
-                    } else {
-                        setMineState(false);
-                    }
-                } else if (result.cancelled) {
-                    // 拍板 EuOLprw_dV：用户自己在框选页放弃了这次制卡——不是失败，不说
-                    // 「制卡失败」，也不回查 Anki（TODO-448），按钮放回可点的 '+'。
-                    setMineState(false);
-                } else if (result.ankiConnect) {
-                    // TODO-270 D: a freshly mined card with a real note id becomes
-                    // the new "latest editable"; this also supersedes any prior
-                    // latest word (only one editable card at a time).
-                    rememberLatestMined(expression, reading, result.noteId);
-                    await refreshFromAnki();
-                    // BUG-4287：成功结果带回的提示（如「保存到」被主机退回默认）。只有 app 外
-                    // 浮窗的宿主会在成功回包里放 message（它那边没有结果 toast）；应用内表面
-                    // 成功不带 message，由宿主 toast 说，这里不会重复。
-                    if (result.message) showInlineHint(mineButton, result.message);
-                } else {
-                    // BUG-1908：制卡失败必须**就地**说出来。
-                    //
-                    // 此前这里整段没有 else：`ankiConnect:false` 是正常 resolve、不抛，
-                    // 既不进 catch 也不进 if —— 浮窗里零反馈。而 galgame 浮窗是独立的
-                    // native WebView2 窗口，宿主那边的 Flutter toast 画在主 app 窗口的
-                    // Overlay 上，游戏全屏时主窗在后台，用户一个也看不见（用户报
-                    // 「gal 制卡报错没有明显提示」）。
-                    //
-                    // showInlineHint 正是 BUG-1064 为「app 外没有 Flutter toast 可用」
-                    // 建的页内车道，锚在按钮屏幕坐标上，窗口被裁到卡片 bbox 也可见。
-                    // BUG-3652 续：按钮已被换掉 / 宿主已 toast 时不在这里画，见 reportMineFailure。
-                    reportMineFailure(mineButton, result);
-                    // TODO-448 原样保住：失败/不确定**绝不**回查 Anki 再把按钮翻成 ✓
-                    // （addNote 到了 Anki 但响应连接断了那次，延迟 duplicateCheck 会让用户
-                    // 先看到「失败」再看到 ✓）。所以这里不发任何 duplicateCheck。
-                    //
-                    // BUG-1908：但也不能再无条件写死 '+'。`MineResult.duplicate` 走的正是
-                    // success:false（error_log_service 的 duplicate 分支），此时 Anki 里
-                    // **确定**有这张卡 —— 画 '+' 是谎，↗「在 Anki 中打开」还会跟着藏起来，
-                    // 用户被告知「已存在」却没有任何入口。宿主把这个确定事实放进同一条
-                    // reply 的 `duplicate` 位，浮窗照它画，既不猜也不回查。
-                    setMineState(result.duplicate === true);
-                }
-            } catch (e) {
-                // BUG-077: a rejected mineEntry/duplicateCheck (Dart handler threw,
-                // or a JS payload-builder error) must never leave the button stuck
-                // disabled showing '+' with no feedback. Restore it to a clickable
-                // 可制卡 + so the user sees it failed and can retry.
-                console.error('mine button: mineEntry failed', e);
-                // BUG-1908：桥自身 reject（Dart handler 抛 / JS 组包出错）时以前只有
-                // console.error —— 对用户完全静默，与「点了没反应」无法区分。走同一条
-                // 页内提示车道说出来（app 外没有 Flutter toast 可用）。
-                showInlineHint(mineButton, window.i18nMineFailed || '制卡失败');
-                // 状态不可知（抛出的很可能就是桥本身，再发 duplicateCheck 只会再抛），
-                // 退回可点的 '+' 让用户重试 —— BUG-077 契约，也是 TODO-448 要的方向。
-                setMineState(false);
-            } finally {
-                // The single-flight guard is ALWAYS released; the button's
-                // long-term enabled/disabled is driven only by data-mined, never
-                // stuck disabled.
-                mineButton.dataset.mining = '';
-                mineButton.disabled = false;
-                // 制卡目标含 Fushi 复习时，这一下可能刚把卡写进复习库：重问一次词状态。
-                if (srsBadge) {
-                    srsBadge.__fushiRefreshSrsStatus();
-                }
-            }
-        }
-    });
-    bindMinedCardManageTriggers(mineButton, () => {
-        mineButton.__fushiOpenChooserOnce = true;
-        return mineButton.onclick();
-    });
-    // 反馈 -K86qlwBg6：「高级制卡」字段预填要的是**这颗按钮点下去会发出的那份** payload
-    // ——同一组闭包参数、同一个 buildMinePayload、同一份选区快照（lastSelection），
-    // 只是不走 mineEntry 桥、不改按钮状态。见 fushiPopupBuildMinePayloadByIndex。
-    mineButton.__fushiBuildMinePayload = () => buildMinePayload(
-        expression, reading, frequencies, pitches, rules, matched, idx, lastSelection);
-    // 初始字形（未制卡）：Apple 下立即画 SF plus，查重回来后 setMineState 再改。
-    mineButton.dataset.mineGlyph = 'add';
-    __fushiPaintMineGlyph(mineButton);
-    if (miningEnabled) {
-        buttonsContainer.appendChild(mineButton);
-    }
-
     // TODO-1360：「在 Anki 中打开卡片」按钮——仅当该词已制卡（data-mined）时显示。点击
     // 让宿主据 expression/reading 反查 Anki 全部命中卡并直接跳转打开（单卡直开 / 多卡弹
     // 选择 / 无卡提示）。与制卡 ✓ 解耦：✓ 仍走覆写·新增·查看的操作单，本按钮只做「查找并
@@ -7195,28 +6906,434 @@ function createEntryHeader(entry, idx) {
     // 可徽标要 srsTermStatus 回非空才显示——回 null（状态还没取回 / 读音对不上 / 卡在别处）
     // 时已制卡条目就一个跳转入口都没有。现在两颗都在 DOM 里，徽标可见时由 CSS 兄弟选择器
     // 藏掉 ↗（见 popup.css `.open-anki-srs-owned`），徽标不可见时 ↗ 兜底。
-    if (miningEnabled) {
-        if (srsBadge !== null && srsBadgeOwnsOpenWord()) {
-            openAnkiButton.classList.add('open-anki-srs-owned');
+    // 一颗制卡按钮（拍板台 b1JDe8McbS）：[scheme] 为 null = 一键「+」（当前制卡设置）；否则是
+    // 「+假名」这类制卡方案按钮 {slot, label, overrides}。每颗按钮各有自己的制卡态（✓ / 最新可改 /
+    // 已加入队列 / 重试凭据）、各按自己的方案查重与反查同词卡（duplicateCheck / findMinedMatches 带
+    // overrides，宿主走 isDuplicateFor / findMatchingNotesFor），所以「+」已制卡不会让「+假名」也画 ✓，
+    // 「+」那张还在后台写入也不挡「+假名」另起一张。快捷键 / 高级制卡回点 / 宿主刷新入口找的
+    // `.mine-button` 只有一键「+」带，方案按钮挂 `.mine-scheme-button`。
+    const buildMineButton = (scheme) => {
+        const slot = scheme ? scheme.slot : 'mine';
+        const schemeOverrides = scheme && scheme.overrides && typeof scheme.overrides === 'object'
+            ? scheme.overrides
+            : null;
+        const dupArgs = schemeOverrides
+            ? { expression, reading, overrides: schemeOverrides }
+            : { expression, reading };
+        const idleTip = () => (scheme ? scheme.label : fushiMineShortcutHint());
+        const paintGlyph = scheme
+            ? (button) => __fushiPaintSchemeGlyph(button, scheme.label)
+            : __fushiPaintMineGlyph;
+        let queuedLocally = false;
+        // 本按钮那次后台写卡的凭据（宿主 queued 回包的 queuedToken），结局推来时凭它认领。
+        let queuedToken = null;
+        // 后台写卡失败、宿主还留着那张卡做好的画面与句音（结局带 retryable）时记着它的
+        // token：下一次点 + 不重新制卡（那会重抓已经换掉的游戏画面），而是请宿主原样重写。
+        let retryToken = null;
+        const hostOwnsQueue = () => typeof window.fushiIsEntryQueued === 'function';
+        const isEntryQueued = () => hostOwnsQueue()
+            ? window.fushiIsEntryQueued({ expression, reading }) === true
+            : queuedLocally;
+        const setMineState = (isMined) => {
+            // BUG-3492：Anki 里已经有这张卡 = 后台那次制卡已经落地，本弹窗记的「已加入」
+            // 标记就此作废（宿主落地后推来的刷新、点击时的回问都经这里）。
+            if (isMined) {
+                queuedLocally = false;
+                retryToken = null;
+            }
+            // 本按钮的制卡态至少有过一次真值（lookup-time 探测，或点按钮后的回问）。
+            // 「范围未知」的宿主刷新只重问这类按钮，见 refreshRenderedMineStates。
+            mineButton.__fushiMineStateKnown = true;
+            const queued = isEntryQueued();
+            mineButton.dataset.queued = queued ? '1' : '';
+            // 已制卡的 ✓ 提示「管理」手势（右键 / 长按）在哪——单击在「允许重复」开着时会直接新增。
+            // BUG-842 / 反馈 3UHYaFPP8g：走 DOM 自绘提示，不用原生 title——离屏 WebView2 上
+            // 原生提示按未拉伸坐标定位，会飘到上一个词条上方。
+            setInlineButtonTip(mineButton, queued
+                ? (window.i18nMineQueued || '已加入制卡队列')
+                : (isMined
+                    ? (window.i18nMinedManageHint || '右键或长按：覆写 / 查看已有卡片')
+                    : idleTip()));
+            mineButton.classList.toggle('queued', queued);
+            // Single source of truth for the button's lookup-time-detected state.
+            // The optional second flag is the "latest editable" sub-state; it is only
+            // meaningful when the word is the current latest-mined card.
+            const latest = isMined && isLatestEditable(expression, reading, slot);
+            mineButton.dataset.mined = isMined ? '1' : '';
+            mineButton.dataset.latest = latest ? '1' : '';
+            // TODO-1325 还原：应用户要求，制卡按钮回到 ✓✓↩ 文本标记（+ 可制卡 /
+            // ✓ 已制卡 / ✓↩ 最新可改），不再走 SVG 图标（audio/favorite 等其余按钮保留 SVG）。
+            // TODO-1338：给 ↩ 追加 VS15(U+FE0E) 强制「文本呈现」，杜绝系统把 U+21A9 走彩色
+            // emoji 回退变乱码（字体隔离在 popup.css .mine-button 单色符号栈里，此处是双保险）。
+            mineButton.dataset.mineGlyph = isMined ? (latest ? 'latest' : 'mined') : (queued ? 'mined' : 'add');
+            paintGlyph(mineButton);
+            if (isMined || queued) {
+                mineButton.classList.add('duplicate');
+            } else {
+                mineButton.classList.remove('duplicate');
+            }
+            if (latest) {
+                mineButton.classList.add('latest');
+            } else {
+                mineButton.classList.remove('latest');
+            }
+            // TODO-1360：「在 Anki 中打开卡片」按钮的可见性跟随真实制卡态——已制卡（✓）时
+            // 显示、可制卡（+）时隐藏。与 mineButton 同源于 data-mined，绝不装饰。
+            if (!scheme && openAnkiButton) {
+                openAnkiButton.classList.toggle('open-anki-hidden', !isMined);
+            }
+        };
+        // BUG-932/1895：挂 `inline-action-button` 基类是**有意的**，与上面 TODO-1325
+        // 「不再走 SVG 图标」不矛盾：基类只给**布局**（inline-flex 居中 + pointer
+        // 光标 + hover/active/disabled 三态），它自己既没有 padding 也没有 font-size，
+        // 而它的 SVG 尺寸规则是 `.inline-action-button > svg`（本按钮只有文本子节点，
+        // 永远不命中）。字形尺寸/内边距/单色符号字体栈全由 `.mine-button` 自己定
+        // （字体栈还带 !important）。去掉基类反而会丢掉同排居中与手形光标——
+        // 见 popup.css 那段 BUG-932/1895 注释与守卫 popup_cards_nav_icon_guard #8。
+        const mineButton = el('button', {
+            className: 'inline-action-button mine-button',
+            textContent: '+',
+            // Pointer-down runs before the button takes focus / the bubbling document
+            // click handler clears the native selection. Keep this unified mouse,
+            // pen, and touch path so selecting definition text can populate the
+            // card's popupSelectionText on desktop as well as mobile.
+            onpointerdown: () => {
+                snapshotSelection();
+            },
+            // Older embedded WebViews without Pointer Events keep the existing
+            // touch fallback. Duplicate snapshots are harmless and preserve the
+            // exact selected text until onclick builds the mining payload.
+            ontouchstart: () => {
+                snapshotSelection();
+            },
+            onclick: async () => {
+                // 本次请求的覆盖项（「调整句子音频」面板确认的起止偏移）：只有
+                // fushiPopupMineEntryByIndex(idx, overrides) 在调本处理器前一刻置一次性的
+                // __fushiMiningOverridesOnce；与 openChooser 同一纪律，第一个 await 之前先读后清，
+                // 之后只沿下面每一条组包路径显式传下去，不再经任何页面全局（HBK-AUDIT-211）。
+                // 制卡方案按钮（拍板台 b1JDe8McbS）的覆盖项与一次性覆盖项合并：方案定「这是
+                // 哪种卡」，一次性覆盖项只调这一笔的音频 / 画面。
+                const onceOverrides = mineButton.__fushiMiningOverridesOnce || null;
+                mineButton.__fushiMiningOverridesOnce = null;
+                const miningOverrides = schemeOverrides
+                    ? Object.assign({}, schemeOverrides, onceOverrides || {})
+                    : onceOverrides;
+                // openChooser：false = 单击；true = 「管理」手势（右键 / 长按 / 菜单键，只对已制卡的
+                // ✓ 生效，见 bindMinedCardManageTriggers，它置一次性的 __fushiOpenChooserOnce 再调
+                // 本处理器）——永远弹覆写 / 新增 / 查看的选择单，不走「最新可改」原地覆写，也不因
+                // 「允许重复」直接新增（PR #2980 审查：开了允许重复，覆写指定旧卡 / 查看这两个入口
+                // 不能跟着消失）。先读后清：无论下面哪条早退，这个意图都只作用于这一次。
+                const openChooser = mineButton.__fushiOpenChooserOnce === true;
+                mineButton.__fushiOpenChooserOnce = false;
+                // 长按刚打开过「管理」选择单：内核随后补发的这次 click 不能再当单击制一张。
+                if (!openChooser && mineButton.dataset.fushiSuppressClick === '1') {
+                    delete mineButton.dataset.fushiSuppressClick;
+                    return;
+                }
+                // Single-flight guard against double-firing one click. Always cleared
+                // in finally — it is the ONLY thing that disables the button, never a
+                // permanent lock (BUG-077).
+                if (mineButton.dataset.mining === '1') return;
+                // 宿主自己持有制卡队列（浏览器扩展）：排队中就是排队中，它的队列会如实回答。
+                if (hostOwnsQueue() && isEntryQueued()) {
+                    setMineState(mineButton.dataset.mined === '1');
+                    return;
+                }
+                mineButton.dataset.mining = '1';
+                mineButton.disabled = true;
+                try {
+                    // BUG-3492：app 内（在线视频后台制卡）的「已加入」只是本弹窗记下的一个
+                    // 标记，卡落地后没有任何东西会把它撤掉——以前这里一律 return，于是同一个
+                    // 弹窗里再点 ✓、或从「高级制卡」回点，都永远没反应，只有关掉弹窗重新查词
+                    // （新弹窗没有这个标记）才能走覆盖。现在先问一次 Anki：卡已经在了 →
+                    // setMineState(true) 撤掉标记，落到下面已制卡的正常路径（操作单 / 覆盖）；
+                    // 还没落地 → 把这次覆盖交给宿主排队（所有者拍板的方案 B：写入落地后自动
+                    // 覆盖、同词只留最后一次）；宿主不收（没有后台写入这条路）就就地说明。
+                    // review-gal-overlay-mine-fail：后台写卡失败、宿主说还能重写 → 这一下就是
+                    // 重试（与主窗 toast 的「重试」共用宿主同一个一次性入口）。先画回「已加入」，
+                    // 结局照常推来；宿主说入口已失效（toast 上已点过 / 被挤出）就撤回并就地说明。
+                    if (retryToken !== null && !openChooser) {
+                        const token = retryToken;
+                        retryToken = null;
+                        queuedLocally = true;
+                        queuedToken = token;
+                        setMineState(false);
+                        const reply = await window.flutter_inappwebview.callHandler(
+                            'retryQueuedMine', token);
+                        // 结局可能已先于这份回包推到并认领过（queuedToken 已变）：那就不动。
+                        if (!(reply && reply.accepted === true) &&
+                            queuedLocally && queuedToken === token) {
+                            queuedLocally = false;
+                            queuedToken = null;
+                            setMineState(false);
+                            showInlineHint(mineButton, window.i18nMineRetryUnavailable ||
+                                '这张卡已无法重试，请重新查词制卡。');
+                        }
+                        return;
+                    }
+                    if (queuedLocally && !hostOwnsQueue()) {
+                        if (scheme) {
+                            // 这颗方案按钮自己的上一张还在后台写入：宿主的「落地后自动覆盖」按词
+                            // 排队，会和一键「+」那张混在一起，所以方案卡不排覆盖，就地说明。
+                            // （别的按钮——包括一键「+」——排着队不挡这一颗，它们各管各的卡。）
+                            showInlineHint(mineButton, window.i18nMineStillQueued || '还在写入 Anki，稍后再试');
+                            return;
+                        }
+                        const landed = await window.flutter_inappwebview.callHandler(
+                            'duplicateCheck', dupArgs);
+                        if (landed !== true) {
+                            const reply = await queueOverwrite(
+                                expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                                miningOverrides);
+                            const accepted = !!(reply && reply.accepted === true);
+                            const message = reply && typeof reply.message === 'string' ? reply.message : '';
+                            // 宿主说这次后台写入在上面那次回问之后才结束（赛跑窗口）：落地了 →
+                            // 落到下面已制卡的正常路径；失败了 → 撤掉「已加入」，卡不在 Anki 里，
+                            // 不能再说「还在写入」。
+                            const settled = !accepted && reply ? reply.settled : null;
+                            if (settled !== 'landed') {
+                                if (settled === 'failed') queuedLocally = false;
+                                setMineState(false);
+                                const hint = message || (accepted
+                                    ? ''
+                                    : (window.i18nMineStillQueued || '还在写入 Anki，稍后再试'));
+                                if (hint) showInlineHint(mineButton, hint);
+                                return;
+                            }
+                        }
+                        setMineState(true);
+                    }
+                    // IntersectionObserver may not have delivered its first callback
+                    // yet. Join/start the scheduled duplicateCheck before consulting
+                    // data-mined, then invalidate late decoration work for this click.
+                    await runEntryStateCheckNow(mineButton);
+                    invalidateEntryStateCheck(mineButton);
+                    // 「管理」手势只对已制卡有意义：探测后发现其实是 +（别处删了）就什么都不做。
+                    if (openChooser && mineButton.dataset.mined !== '1') return;
+                    // 单击「允许重复」直接新增时，这次 mineEntry 要带上重复标记（同 BUG-2605）。
+                    let allowDuplicateThisClick = false;
+                    if (!openChooser && mineButton.dataset.latest === '1' && isLatestEditable(expression, reading, slot)) {
+                        // TODO-270 D green ✓⤺: this is the latest mined card and it
+                        // carries a real note id → OVERWRITE that note in place with
+                        // the freshly-built fields (does NOT create a second card).
+                        const reply = await updateEntry(
+                            lastMinedNoteId, expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                            miningOverrides);
+                        const result = parseMineResult(reply);
+                        // A successful update keeps the same note id (handler echoes it)
+                        // → stays the editable latest. A failed update drops the latest
+                        //   flag back to a plain ✓ (the card is still mined).
+                        rememberLatestMined(expression, reading, result.noteId, slot);
+                        // BUG-1908：覆写失败以前把 result.message 直接丢掉。宿主
+                        // （gal_hook_text_overlay_controller）**专门为覆写失败算好了**本地化
+                        // 文案 —— toPopupReply(message: failureMessage)，updateNoteId != null
+                        // 就是这条路 —— 扔掉后那段 Dart 在覆写路上成了没有消费者的死代码，
+                        // 用户看到的是一个「成功」的绿勾外加零解释。
+                        //
+                        // 按钮态本身不用改：这条路进来时卡**已经**在 Anki 里，覆写成不成功它
+                        // 都还在，所以 ✓ 是真的；失败时 result.noteId 为 null，上一行的
+                        // rememberLatestMined 已经把「最新可改」降级回普通 ✓。要补的只是原因。
+                        if (!result.ankiConnect) {
+                            reportMineFailure(mineButton, result);
+                        }
+                        setMineState(true);
+                        return;
+                    }
+
+                    if (mineButton.dataset.mined === '1') {
+                        // TODO-1007/1008: the card already exists (detected at lookup
+                        // time, but NOT this session's editable latest). Instead of the
+                        // old silent re-verify-then-return (which made ✓ feel dead),
+                        // ALWAYS hand off to the host action sheet so the user can
+                        // explicitly choose: overwrite a specific matching card, add a
+                        // new duplicate, or view / open the card in Anki. Works for
+                        // cards created elsewhere / in a previous session.
+                        if (typeof window.flutter_inappwebview.callHandler === 'function') {
+                            // BUG-1064 两条车道，同一套选择：
+                            //   * 宿主有原生对话框（app 内）→ minedCardAction，Flutter 居中
+                            //     对话框（BUG-1040），行为逐字不变。
+                            //   * 宿主没有（app 外裸窗 / 扩展）→ 在本 WebView 里画页内面板。
+                            //     以前这里也调 minedCardAction，但那些宿主只会回 null，
+                            //     于是点 ✓ 完全没反应。
+                            // 两条车道回同一个 {outcome, result}，收尾只有一份。
+                            const action = hasNativeMinedCardAction()
+                                ? {
+                                    outcome: 'handled',
+                                    result: parseMineResult(await minedCardAction(
+                                        expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                                        openChooser, miningOverrides)),
+                                }
+                                : await runInPageMinedCardAction(
+                                    expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                                    openChooser, miningOverrides);
+                            if (action.outcome === 'handled') {
+                                // The host applied the chosen action (or the user cancelled,
+                                // in which case it echoes the unchanged mined state). Refresh
+                                // from Anki and update the editable-latest flag.
+                                if (window.sentenceDraftEnabled) {
+                                    sentenceCtxPrev = 0;
+                                    sentenceCtxNext = 0;
+                                    sentenceDraftCount = 0;
+                                    refreshAllSentenceContextPickers();
+                                }
+                                window.resetSelectedDictionariesForEntry(idx);
+                                if (action.result.ankiConnect) {
+                                    rememberLatestMined(expression, reading, action.result.noteId, slot);
+                                }
+                                // BUG-1908：宿主给了原因就说出来。这条分支也覆盖「用户取消」
+                                // ——取消不带 message，所以判据是 message 非空，而不是
+                                // !ankiConnect（否则取消会被误报成失败）。
+                                if (action.result.message) {
+                                    reportMineFailure(mineButton, action.result);
+                                }
+                                const stillMined = await window.flutter_inappwebview.callHandler('duplicateCheck', dupArgs);
+                                setMineState(stillMined);
+                                return;
+                            }
+                            // outcome === 'fallthrough'：反查发现 Anki 里其实已经没有这张卡
+                            // （别处删了）→ 不弹面板，落到下面的新卡制卡路径重制，与 app 内
+                            // runAnkiMinedCardAction 的 matches.isEmpty → mineNew 同语义。
+                            // outcome === 'mineNew'：单击且「允许重复」开着（宿主判）→ 同样落到
+                            // 下面，带重复标记再制一张，与 app 内 mineNew 的 withAllowDuplicate 同口径。
+                            allowDuplicateThisClick = action.outcome === 'mineNew';
+                            mineButton.dataset.mined = '';
+                        }
+                        // 旧的「无桥退化宿主」分支（读从未注入的 window.allowDupes）已删：它在
+                        // callHandler 不是函数时还去调 callHandler，本身就跑不通；「允许重复」的
+                        // 判据只在宿主（见 findMinedMatches / minedCardAction）。
+                    }
+
+                    const reply = await mineEntry(
+                        expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                        allowDuplicateThisClick, miningOverrides);
+                    const result = parseMineResult(reply);
+                    // TODO-393：制卡后宿主清空草稿（合并卡已落地），同步把 JS 两个镜像标量
+                    // 归零并刷新上下文选择器，使两端状态在同一事件归零、不漂移。仅在启用草稿
+                    // 的表面才动 DOM（纯查词页未接入时不渲染上下文选择器）。
+                    if (window.sentenceDraftEnabled) {
+                        sentenceCtxPrev = 0;
+                        sentenceCtxNext = 0;
+                        sentenceDraftCount = 0;
+                        refreshAllSentenceContextPickers();
+                    }
+                    // TODO-645 / BUG-358: the dictionary pick is one-shot too — drop
+                    // THIS entry selection so the next card mined from the same
+                    // (reused warm-slot) entryIdx does not inherit it. Per-entry only:
+                    // sibling entries keep their own picks.
+                    window.resetSelectedDictionariesForEntry(idx);
+                    const refreshFromAnki = async () => {
+                        // Re-detect from Anki so the post-mine state is the real one.
+                        const wasAdded = await window.flutter_inappwebview.callHandler('duplicateCheck', dupArgs);
+                        setMineState(wasAdded);
+                    };
+
+                    if (result.queued) {
+                        queuedLocally = true;
+                        queuedToken = result.queuedToken;
+                        // 结局可能先于这份回包到了（见 settleQueuedMine）：当场兑现，不挂「已加入」。
+                        const early = takeEarlyQueuedSettlement(queuedToken);
+                        if (early && typeof mineButton.__fushiSettleQueuedMine === 'function') {
+                            await mineButton.__fushiSettleQueuedMine(early);
+                        } else {
+                            setMineState(false);
+                        }
+                    } else if (result.cancelled) {
+                        // 拍板 EuOLprw_dV：用户自己在框选页放弃了这次制卡——不是失败，不说
+                        // 「制卡失败」，也不回查 Anki（TODO-448），按钮放回可点的 '+'。
+                        setMineState(false);
+                    } else if (result.ankiConnect) {
+                        // TODO-270 D: a freshly mined card with a real note id becomes
+                        // the new "latest editable"; this also supersedes any prior
+                        // latest word (only one editable card at a time).
+                        rememberLatestMined(expression, reading, result.noteId, slot);
+                        await refreshFromAnki();
+                        // BUG-4287：成功结果带回的提示（如「保存到」被主机退回默认）。只有 app 外
+                        // 浮窗的宿主会在成功回包里放 message（它那边没有结果 toast）；应用内表面
+                        // 成功不带 message，由宿主 toast 说，这里不会重复。
+                        if (result.message) showInlineHint(mineButton, result.message);
+                    } else {
+                        // BUG-1908：制卡失败必须**就地**说出来。
+                        //
+                        // 此前这里整段没有 else：`ankiConnect:false` 是正常 resolve、不抛，
+                        // 既不进 catch 也不进 if —— 浮窗里零反馈。而 galgame 浮窗是独立的
+                        // native WebView2 窗口，宿主那边的 Flutter toast 画在主 app 窗口的
+                        // Overlay 上，游戏全屏时主窗在后台，用户一个也看不见（用户报
+                        // 「gal 制卡报错没有明显提示」）。
+                        //
+                        // showInlineHint 正是 BUG-1064 为「app 外没有 Flutter toast 可用」
+                        // 建的页内车道，锚在按钮屏幕坐标上，窗口被裁到卡片 bbox 也可见。
+                        // BUG-3652 续：按钮已被换掉 / 宿主已 toast 时不在这里画，见 reportMineFailure。
+                        reportMineFailure(mineButton, result);
+                        // TODO-448 原样保住：失败/不确定**绝不**回查 Anki 再把按钮翻成 ✓
+                        // （addNote 到了 Anki 但响应连接断了那次，延迟 duplicateCheck 会让用户
+                        // 先看到「失败」再看到 ✓）。所以这里不发任何 duplicateCheck。
+                        //
+                        // BUG-1908：但也不能再无条件写死 '+'。`MineResult.duplicate` 走的正是
+                        // success:false（error_log_service 的 duplicate 分支），此时 Anki 里
+                        // **确定**有这张卡 —— 画 '+' 是谎，↗「在 Anki 中打开」还会跟着藏起来，
+                        // 用户被告知「已存在」却没有任何入口。宿主把这个确定事实放进同一条
+                        // reply 的 `duplicate` 位，浮窗照它画，既不猜也不回查。
+                        setMineState(result.duplicate === true);
+                    }
+                } catch (e) {
+                    // BUG-077: a rejected mineEntry/duplicateCheck (Dart handler threw,
+                    // or a JS payload-builder error) must never leave the button stuck
+                    // disabled showing '+' with no feedback. Restore it to a clickable
+                    // 可制卡 + so the user sees it failed and can retry.
+                    console.error('mine button: mineEntry failed', e);
+                    // BUG-1908：桥自身 reject（Dart handler 抛 / JS 组包出错）时以前只有
+                    // console.error —— 对用户完全静默，与「点了没反应」无法区分。走同一条
+                    // 页内提示车道说出来（app 外没有 Flutter toast 可用）。
+                    showInlineHint(mineButton, window.i18nMineFailed || '制卡失败');
+                    // 状态不可知（抛出的很可能就是桥本身，再发 duplicateCheck 只会再抛），
+                    // 退回可点的 '+' 让用户重试 —— BUG-077 契约，也是 TODO-448 要的方向。
+                    setMineState(false);
+                } finally {
+                    // The single-flight guard is ALWAYS released; the button's
+                    // long-term enabled/disabled is driven only by data-mined, never
+                    // stuck disabled.
+                    mineButton.dataset.mining = '';
+                    mineButton.disabled = false;
+                    // 制卡目标含 Fushi 复习时，这一下可能刚把卡写进复习库：重问一次词状态。
+                    if (srsBadge) {
+                        srsBadge.__fushiRefreshSrsStatus();
+                    }
+                }
+            }
+        });
+        bindMinedCardManageTriggers(mineButton, () => {
+            mineButton.__fushiOpenChooserOnce = true;
+            return mineButton.onclick();
+        });
+        // 反馈 -K86qlwBg6：「高级制卡」字段预填要的是**这颗按钮点下去会发出的那份** payload
+        // ——同一组闭包参数、同一个 buildMinePayload、同一份选区快照（lastSelection），
+        // 只是不走 mineEntry 桥、不改按钮状态。见 fushiPopupBuildMinePayloadByIndex。
+        mineButton.__fushiBuildMinePayload = () => buildMinePayload(
+            expression, reading, frequencies, pitches, rules, matched, idx, lastSelection);
+        // 初始字形（未制卡）：Apple 下立即画 SF plus，查重回来后 setMineState 再改。
+        mineButton.dataset.mineGlyph = 'add';
+        paintGlyph(mineButton);
+        if (scheme) {
+            // 方案按钮换掉 `.mine-button`：快捷键 / 高级制卡回点 / 宿主刷新只认一键「+」那颗。
+            mineButton.className = 'inline-action-button mine-scheme-button';
+            uiText(mineButton);
+            if (__fushiPopupReducedMotion()) mineButton.classList.add('no-motion');
         }
-        buttonsContainer.appendChild(openAnkiButton);
-    }
-    // Lookup-time detection: query Anki's real card existence for THIS word as
-    // the popup renders it, and set the accurate 已制卡 ✓ / 可制卡 + state.
-    //
-    // TODO-614 (overwrite scope = all): when the card already exists but is NOT
-    // this session's most-recently-mined word, ask the host for an overwrite
-    // target note id. The host only returns a real id when the user set the
-    // overwrite range to "all" (AnkiConnect can resolve the id); it returns null
-    // for the default "latest" range or AnkiDroid. A real id promotes this
-    // earlier card to the editable ✓↩ latest state so a single click overwrites
-    // it in place — no need to have mined it in this popup session. A null reply
-    // keeps the ordinary two-state behaviour (Never break userspace).
-    // 制卡模块关掉时上面一颗制卡按钮都没渲染，这里的查重探测也一并停掉——模块
-    // 关掉 = 它的后台流量（每次查词一次 Anki 查重 + 可能的覆写目标反查）也一起停。
-    if (miningEnabled) {
+        // Lookup-time detection: query Anki's real card existence for THIS word as
+        // the popup renders it, and set the accurate 已制卡 ✓ / 可制卡 + state.
+        //
+        // TODO-614 (overwrite scope = all): when the card already exists but is NOT
+        // this session's most-recently-mined word, ask the host for an overwrite
+        // target note id. The host only returns a real id when the user set the
+        // overwrite range to "all" (AnkiConnect can resolve the id); it returns null
+        // for the default "latest" range or AnkiDroid. A real id promotes this
+        // earlier card to the editable ✓↩ latest state so a single click overwrites
+        // it in place — no need to have mined it in this popup session. A null reply
+        // keeps the ordinary two-state behaviour (Never break userspace).
+        // 制卡模块关掉时上面一颗制卡按钮都没渲染，这里的查重探测也一并停掉——模块
+        // 关掉 = 它的后台流量（每次查词一次 Anki 查重 + 可能的覆写目标反查）也一起停。
         // 查重探测是懒加载（滚进视口才问），回来之前「＋」就得带上快捷键提示。
-        setInlineButtonTip(mineButton, fushiMineShortcutHint());
+        setInlineButtonTip(mineButton, idleTip());
         // 宿主推来的刷新入口（window.fushiRefreshMineStates → 本闭包）。setMineState
         // 是 createEntryHeader 的闭包局部，外面拿不到，所以把重问+重画整条挂到按钮上。
         mineButton.__fushiMineExpression = expression || '';
@@ -7227,7 +7344,7 @@ function createEntryHeader(entry, idx) {
                 // 覆盖我们刚拿到的真值（applyIfCurrent 靠的就是这个 version）。
                 invalidateEntryStateCheck(mineButton);
                 const isMined = await window.flutter_inappwebview.callHandler(
-                    'duplicateCheck', { expression, reading });
+                    'duplicateCheck', dupArgs);
                 setMineState(isMined === true);
             } catch (e) {
                 // 刷新只是纠正装饰态：失败一律保持现状，绝不把 ✓ 抹回 +（那会诱导
@@ -7267,7 +7384,7 @@ function createEntryHeader(entry, idx) {
             if (outcome === 'landed') {
                 // 与陪等路径的成功分支同口径：带回真 note id 的这张卡成为「最新可改」✓↩。
                 rememberLatestMined(expression, reading,
-                    typeof settlement.noteId === 'number' ? settlement.noteId : null);
+                    typeof settlement.noteId === 'number' ? settlement.noteId : null, slot);
                 await mineButton.__fushiRefreshMineState();
                 return true;
             }
@@ -7290,9 +7407,9 @@ function createEntryHeader(entry, idx) {
         };
         scheduleEntryStateCheck(
             mineButton,
-            `duplicate\u0000${mineEntryKey(expression, reading)}`,
+            `duplicate\u0000${mineEntryKey(expression, reading, slot)}`,
             () => window.flutter_inappwebview.callHandler(
-                'duplicateCheck', { expression, reading }),
+                'duplicateCheck', dupArgs),
             async (isDuplicate) => {
                 const stateEpoch = entryStateCheckEpoch;
                 const stateVersion = mineButton.__fushiEntryStateVersion || 0;
@@ -7300,7 +7417,9 @@ function createEntryHeader(entry, idx) {
                 // overwrite-target probe is a second Anki round trip and must not
                 // hold the basic lookup-time state hostage.
                 setMineState(isDuplicate);
-                if (isDuplicate && !isLatestEditable(expression, reading)) {
+                // 「覆写范围 = 全部」的覆写目标反查只按一键「+」的口径问（宿主
+                // findOverwriteTargetNoteId 没有方案维度）：方案按钮不把别处的卡提成「最新可改」。
+                if (!scheme && isDuplicate && !isLatestEditable(expression, reading)) {
                     try {
                         const noteId = await window.flutter_inappwebview.callHandler(
                             'overwriteTargetNoteId', { expression, reading });
@@ -7308,7 +7427,7 @@ function createEntryHeader(entry, idx) {
                             stateVersion !== (mineButton.__fushiEntryStateVersion || 0) ||
                             mineButton.isConnected === false) return;
                         if (typeof noteId === 'number' && Number.isFinite(noteId)) {
-                            rememberLatestMined(expression, reading, noteId);
+                            rememberLatestMined(expression, reading, noteId, slot);
                             setMineState(true);
                         }
                     } catch (e) {
@@ -7319,6 +7438,31 @@ function createEntryHeader(entry, idx) {
                 }
             },
         );
+        return mineButton;
+    };
+
+    if (miningEnabled) {
+        addHeaderSlot('mine', buildMineButton(null));
+        // 额外的制卡按钮，每颗绑一套制卡方案（只记和当前设置不一样的项）。
+        const schemes = window.__fushiHeaderButtons && window.__fushiHeaderButtons.schemes;
+        if (schemes && typeof schemes === 'object') {
+            for (const [schemeSlot, scheme] of Object.entries(schemes)) {
+                if (!scheme || typeof scheme !== 'object') continue;
+                const label = typeof scheme.label === 'string' ? scheme.label : '';
+                addHeaderSlot(schemeSlot, buildMineButton({
+                    slot: schemeSlot,
+                    label,
+                    overrides: scheme.overrides,
+                }));
+            }
+        }
+    }
+
+    if (miningEnabled) {
+        if (srsBadge !== null && srsBadgeOwnsOpenWord()) {
+            openAnkiButton.classList.add('open-anki-srs-owned');
+        }
+        addHeaderSlot('openAnki', openAnkiButton);
     }
 
     // TODO-393「查词窗口句子上下文制卡」：仅支持草稿的表面（书籍/有声书/视频；宿主接受
@@ -7328,7 +7472,7 @@ function createEntryHeader(entry, idx) {
     if (window.sentenceDraftEnabled) {
         const picker = buildSentenceContextPicker();
         refreshSentenceContextPicker(picker);
-        buttonsContainer.appendChild(picker);
+        const contextNodes = [picker];
 
         // TODO-382/393 可撤销：「清空已加句子」按钮（仅已选上下文时显示）。点一次把上下文
         // 句数归零（回到只制当前句），所有选择器同步——明确、可见的撤销入口。
@@ -7351,7 +7495,8 @@ function createEntryHeader(entry, idx) {
         });
         setButtonIcon(clearButton, 'close');
         refreshClearDraftButton(clearButton);
-        buttonsContainer.appendChild(clearButton);
+        contextNodes.push(clearButton);
+        addHeaderSlot('context', ...contextNodes);
     }
 
     // 「高级制卡」入口（原「调整上下文」按钮）：点开宿主的**原生**对话框，为这一张卡选
@@ -7370,7 +7515,7 @@ function createEntryHeader(entry, idx) {
     // __fushiCrossAppAudioHost（app 内表面 / 浏览器扩展）时不建、不发探测；建了也要等探测
     // 确认这次查词录到了声音才露出。确认制卡回点的是同一颗「+」，所以「+」不渲染时它也不渲染。
     if (miningEnabled && window.__fushiCrossAppAudioHost === true) {
-        buttonsContainer.appendChild(buildCrossAppAudioButton());
+        addHeaderSlot('crossAppAudio', buildCrossAppAudioButton());
     }
     // 反馈 uEnwXmBIR0：应用外查词卡（宿主注入 __fushiPreMineSentenceEdit）给「编辑例句后
     // 制卡」。回点的是同一颗「+」，所以「+」不渲染时它也不渲染。
@@ -7423,9 +7568,10 @@ function createEntryHeader(entry, idx) {
         const ctxI18n = window.i18nCtx || {};
         setInlineButtonTip(adjustBtn,
             (advancedMining ? ctxI18n.advancedMining : ctxI18n.adjust) || '');
-        buttonsContainer.appendChild(adjustBtn);
+        addHeaderSlot('advanced', adjustBtn);
     }
 
+    fushiArrangeHeaderButtons(buttonsContainer, headerSlots, window.__fushiHeaderButtons);
     header.appendChild(buttonsContainer);
     
     return header;
@@ -11429,7 +11575,8 @@ function __fushiPopupClick(e) {
     // branch below: with __hasChildPopup true it posted tapOutside ->
     // dismissDescendantsOf(parent), wrongly closing the child sub-popup (app-in).
     // It also hardens the app-OUT global overlay path (host frameIdAtPoint).
-    if (target?.closest('.mine-button') || target?.closest('.audio-button') ||
+    if (target?.closest(FUSHI_MINE_CONTROL_SELECTOR) || target?.closest('.mine-overflow-toggle') ||
+        target?.closest('.audio-button') ||
         target?.closest('.favorite-button') || target?.closest('.fushi-audio-menu')) return;
     // BUG-2041：语法说明浮层的钉住态是可交互的（选中复制 / 关闭按钮），且它挂在
     // __fushiOverlayParent() 顶层、**不在 .entry 内**——不豁免就会一路落到本函数末尾
