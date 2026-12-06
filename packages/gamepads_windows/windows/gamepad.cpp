@@ -170,8 +170,8 @@ void Gamepads::init() {
   // module handle is intentionally kept for the process lifetime so the
   // delay-load helper's own LoadLibrary always succeeds after this probe.
   if (::LoadLibraryW(L"GameInput.dll") == nullptr) {
-    std::cerr << "GameInput.dll not available; GameInput gamepad support disabled "
-                 "(XInput controllers still work)"
+    std::cerr << "GameInput.dll not available; GameInput gamepad support "
+                 "disabled (XInput controllers still work)"
               << std::endl;
     // game_input_available stays false: the plugin reports this over the
     // gameInputAvailable channel method so Dart can hint the user (TODO-1223).
@@ -278,11 +278,6 @@ void Gamepads::drain_retired() {
 }
 
 void Gamepads::stop() {
-  // XInput thread first: it releases whatever its slots hold, and once it is
-  // gone no GameInput entry is covered any more — irrelevant here, since every
-  // GameInput thread is retired below anyway.
-  xinput_shutdown();
-
   // Unregister FIRST so no new connect/disconnect callbacks (and thus no new
   // polling threads) can race with teardown. UnregisterCallback waits for any
   // in-flight callback to finish (5s timeout).
@@ -316,6 +311,11 @@ void Gamepads::stop() {
   // Fallback for the case where the reaper never started (init() found no
   // GameInput): nothing may outlive stop() unjoined.
   drain_retired();
+
+  // XInput last among the threads: it releases whatever its slots hold. Doing
+  // it before the GameInput threads were joined would un-cover their entries
+  // and let them read GameInput again for the few ms until they are retired.
+  xinput_shutdown();
 
   // Only now, with every polling thread joined, is it safe to release the COM
   // object — and we null it so nothing can ever touch a released pointer.
