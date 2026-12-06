@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/app_font_sync_local.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
@@ -285,28 +286,34 @@ Future<ManualSyncOutcome> runManualSyncWithFeedback({
   bool announceCompleted = true,
   Set<SyncAssetChannelScope>? onlyChannels,
   SyncConflictDecider? conflictDecider,
-}) => _runWithSyncFeedback(
-  context: context,
-  appModel: appModel,
-  announceNotConfigured: announceNotConfigured,
-  announceBusy: announceBusy,
-  announceCompleted: announceCompleted,
-  conflictDecider: conflictDecider,
-  run: () => runManualFullSync(
-    onlyChannels: onlyChannels,
-    db: appModel.database,
-    dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
-    audioDatabaseRoot: Directory(
-      EngineStorageArea.audiobooks.slashJoinedPathUnder(
-        appModel.appDirectory.path,
+}) {
+  return _runWithSyncFeedback(
+    context: context,
+    appModel: appModel,
+    announceNotConfigured: announceNotConfigured,
+    announceBusy: announceBusy,
+    announceCompleted: announceCompleted,
+    conflictDecider: conflictDecider,
+    run: () => runManualFullSync(
+      onlyChannels: onlyChannels,
+      db: appModel.database,
+      dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
+      audioDatabaseRoot: Directory(
+        EngineStorageArea.audiobooks.slashJoinedPathUnder(
+          appModel.appDirectory.path,
+        ),
       ),
+      tempDir: appModel.temporaryDirectory,
+      // [run] 在外壳的模块门 / 在飞 guard 之后、第一个 await 之前同步调用，这时 context 还有效。
+      localAudioEntries: ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(localAudioProvider).entries,
+      onLocalAudioImported: appModel.importSyncedLocalAudioDb,
+      onPostRun: appModel.syncHost.refreshAfterSyncRun,
     ),
-    tempDir: appModel.temporaryDirectory,
-    localAudioEntries: appModel.localAudioManager.entries,
-    onLocalAudioImported: appModel.importSyncedLocalAudioDb,
-    onPostRun: appModel.refreshAfterSyncRun,
-  ),
-);
+  );
+}
 
 /// 媒体页「下拉刷新 = 手动同步」的**唯一入口**（书架、视频、词典三页共用）。
 ///
@@ -340,30 +347,36 @@ Future<ManualSyncOutcome> runAssetTransferWithFeedback({
   required SyncAssetKind kind,
   required SyncAssetDirection direction,
   SyncAssetChannelScope scope = SyncAssetChannelScope.cloud,
-}) => _runWithSyncFeedback(
-  context: context,
-  appModel: appModel,
-  announceNotConfigured: true,
-  announceBusy: true,
-  announceCompleted: true,
-  run: () => runManualAssetTransfer(
-    db: appModel.database,
-    kind: kind,
-    direction: direction,
-    scope: scope,
-    dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
-    audioDatabaseRoot: Directory(
-      EngineStorageArea.audiobooks.slashJoinedPathUnder(
-        appModel.appDirectory.path,
+}) {
+  return _runWithSyncFeedback(
+    context: context,
+    appModel: appModel,
+    announceNotConfigured: true,
+    announceBusy: true,
+    announceCompleted: true,
+    run: () => runManualAssetTransfer(
+      db: appModel.database,
+      kind: kind,
+      direction: direction,
+      scope: scope,
+      dictionaryResourceRoot: appModel.dictionaryResourceDirectory,
+      audioDatabaseRoot: Directory(
+        EngineStorageArea.audiobooks.slashJoinedPathUnder(
+          appModel.appDirectory.path,
+        ),
       ),
+      tempDir: appModel.temporaryDirectory,
+      // [run] 在外壳的模块门 / 在飞 guard 之后、第一个 await 之前同步调用，这时 context 还有效。
+      localAudioEntries: ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(localAudioProvider).entries,
+      onLocalAudioImported: appModel.importSyncedLocalAudioDb,
+      fontSync: AppFontSyncLocal(appModel),
+      onPostRun: appModel.syncHost.refreshAfterSyncRun,
     ),
-    tempDir: appModel.temporaryDirectory,
-    localAudioEntries: appModel.localAudioManager.entries,
-    onLocalAudioImported: appModel.importSyncedLocalAudioDb,
-    fontSync: AppFontSyncLocal(appModel),
-    onPostRun: appModel.refreshAfterSyncRun,
-  ),
-);
+  );
+}
 
 /// 逐通道呈现冲突：用**各自通道的后端**（合并报告的冲突可能来自互联通道，用云后端
 /// 去 apply 会写错端），两条通道共用一本裁决簿。[decider] 非 null 时不弹窗、交给它落地。
@@ -378,7 +391,7 @@ Future<void> _presentChannelConflicts(
   for (final ManualSyncChannelReport channel in result.channelReports) {
     if (channel.report.conflicts.isEmpty) continue;
     if (decider == null && !(mounted?.call() ?? true)) return;
-    await appModel.syncConflictPrompter.present(
+    await appModel.syncHost.syncConflictPrompter.present(
       navigatorKey: appModel.navigatorKey,
       db: appModel.database,
       backend: channel.backend,

@@ -430,8 +430,9 @@ void main() {
     });
 
     test('漫画页 WebView 那一路也过归属判据（JS 侧仍硬判 e.button === 2）', () {
+      // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮拆漫画页 State）。
       final File file = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
       );
       expect(file.existsSync(), isTrue, reason: '路径过期请更新守卫');
       final String source = maskComments(file.readAsStringSync());

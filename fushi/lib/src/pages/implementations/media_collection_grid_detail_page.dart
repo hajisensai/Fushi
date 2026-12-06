@@ -2349,7 +2349,7 @@ class _MemberGridTile extends StatelessWidget {
   Widget _buildTile(BuildContext context, BorderRadius? blockRadius) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool material =
+    final bool coverMaterial =
         blockRadius != null || _hasCoverMaterial(context, child);
     final BorderRadius radius = blockRadius ?? tokens.radii.cardRadius;
     return ContextMenuTrigger(
@@ -2359,10 +2359,10 @@ class _MemberGridTile extends StatelessWidget {
         child: InkWell(
           borderRadius: radius,
           // 材质卡的悬停 / 按压反馈是卡片自己的抬升 + 扫光，不再垫灰底板。
-          overlayColor: material
+          overlayColor: coverMaterial
               ? const WidgetStatePropertyAll<Color>(Colors.transparent)
               : null,
-          splashFactory: material ? NoSplash.splashFactory : null,
+          splashFactory: coverMaterial ? NoSplash.splashFactory : null,
           onTap: onTap,
           onLongPress: _memberLongPressHandler(
             context,
@@ -2690,14 +2690,14 @@ class _HoverableMemberCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool eink = isEinkTheme(context);
-    final bool material = _hasCoverMaterial(context, child);
+    final bool coverMaterial = _hasCoverMaterial(context, child);
     return FushiHoverLiftRelay(
       cursor: SystemMouseCursors.click,
       builder: (BuildContext context, bool hovering) => Stack(
         fit: StackFit.expand,
         children: <Widget>[
           IgnorePointer(child: child),
-          if (hovering && hoverOverlay && !material)
+          if (hovering && hoverOverlay && !coverMaterial)
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(

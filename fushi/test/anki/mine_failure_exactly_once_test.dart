@@ -18,9 +18,11 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/mining_app_model.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 // BUG-3652 续（PR #2438 审查遗留）：#2438 让弹窗发起的制卡失败只在弹窗里说一次、宿主
 // 不再弹 toast。可回包回来时弹窗若已经不在（阅读器制卡排队 / AnkiConnect 慢，用户先关
@@ -62,9 +64,8 @@ class _AppModel extends AppModel {
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

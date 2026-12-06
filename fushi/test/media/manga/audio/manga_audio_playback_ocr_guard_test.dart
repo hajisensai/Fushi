@@ -71,8 +71,8 @@ String _readAloudSource() => File(
     'media',
     'manga',
     'reader',
-    'manga_fushi',
-    'read_aloud.part.dart',
+    'page',
+    'manga_read_aloud_support.dart',
   ),
 ).readAsStringSync();
 
@@ -169,12 +169,12 @@ void main() {
 
     test('播放中 OCR 落定 / 整卷完成 / 缓存补回都重新核对', () {
       expect(
-        _methodBody(src, 'void _pageTextArrived('),
-        contains('_recheckAudioAgainstOcr()'),
+        _methodBody(src, 'void pageTextArrived('),
+        contains('recheckAudioAgainstOcr()'),
       );
       expect(
-        _methodBody(src, 'void _volumeSettled('),
-        contains('_recheckAudioAgainstOcr()'),
+        _methodBody(src, 'void volumeSettled('),
+        contains('recheckAudioAgainstOcr()'),
       );
       // 缓存补回在 OCR controller：换 payload 后紧跟「补回」出口；页面把这个出口
       // 接到朗读的重新核对上。
@@ -213,7 +213,7 @@ void main() {
       expect(
         page,
         contains(
-          'void ocrVolumeTextRecovered() => _readAloud._recheckAudioAgainstOcr();',
+          'void ocrVolumeTextRecovered() => _readAloud.recheckAudioAgainstOcr();',
         ),
       );
     });

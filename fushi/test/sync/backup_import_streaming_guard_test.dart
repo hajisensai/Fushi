@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'backup_service_source_corpus.dart';
 
 void main() {
@@ -115,17 +116,18 @@ void main() {
     });
 
     test('backup.part：导入失败走 failBackupImport（不再 completeBackupImport 显成功）', () {
-      final String src = read(
-        'lib/src/sync/sync_settings_schema/backup.part.dart',
+      // 设置页「导入备份」的 _import 只做选文件 + 防重入，编排主体在库级
+      // runBackupImportFlowForFile（与新手引导共用）。按语法树取（BUG-5876）。
+      final DartSource schema = DartSource.library(
+        'lib/src/sync/sync_settings_schema.dart',
       );
-      final int importIdx = src.indexOf('Future<void> _import()');
-      final int nextTop = src.indexOf(
-        'Future<_BackupImportChoice?>',
-        importIdx,
+      expect(
+        schema.bodyCode('_import', owner: '_BackupImportWidgetState'),
+        contains('runBackupImportFlowForFile('),
       );
-      expect(importIdx, greaterThan(0));
-      expect(nextTop, greaterThan(importIdx));
-      final String importBody = src.substring(importIdx, nextTop);
+      final String importBody = schema.declarationCode(
+        'runBackupImportFlowForFile',
+      );
       final int catchIdx = importBody.indexOf('} catch (e) {');
       expect(catchIdx, greaterThan(0));
       // catch 分支（失败）必须切失败态。

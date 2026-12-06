@@ -7,8 +7,10 @@
 /// 短码——这里只装配。
 library;
 
+import 'dart:ui' show Locale;
+
 import 'package:fushi/src/media/video/scraper/tmdb_default_key.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -34,7 +36,27 @@ export 'package:fushi_engine/media/video/acquisition/host_video_acquisition_asse
     show
         matchingVideoDiscoverySubscriptions,
         resolveAiAcquisitionPresence,
+        videoDiscoveryIdentityKeys,
         videoDiscoveryIdentityMatches;
+
+/// 「AI 下视频」组合根从宿主读的东西（AppModel 实现）：本机偏好与库、模块开关、下载中心、
+/// 界面语言。窄接口让组合根不经 import 链连到 AppModel（互联 host 装配体也只依赖它）。
+abstract interface class VideoAcquisitionHostContext {
+  /// 当前这一代的偏好仓库。
+  PreferencesRepository get prefsRepo;
+
+  /// 当前这一代的连接。
+  FushiDatabase get database;
+
+  /// 模块开关（浏览模块 / AI 模块门）。
+  ModuleVisibility get moduleVisibility;
+
+  /// 下载中心（资源 registry、下载管线、受管来源、订阅检查）。
+  DownloadCenterHost get downloadCenter;
+
+  /// 本机界面语言（对端没给 locale 时 AI 解析提示词按它写）。
+  Locale get appLocale;
+}
 
 /// 发现 / 刮削的全局配置（TMDB key 解析 + 资料语言）。首页缓存的发现控制器与 host
 /// 会话自建的发现服务共用这一份判据。
@@ -57,7 +79,7 @@ VideoSourceScrapeGlobalConfig videoDiscoveryScrapeConfig(
 /// 语言（本机 = 本机语言；互联代办 = 手机的语言），AI 解析提示词按它写。端口装配
 /// 与无头服务端共用引擎的 [createHostVideoAcquisitionService]，这里只接本机偏好。
 VideoAcquisitionService createAppVideoAcquisitionService({
-  required AppModel appModel,
+  required VideoAcquisitionHostContext host,
   required Future<ProviderBatchResult<VideoDiscoveryPage>> Function(
     VideoDiscoveryRequest request,
   )
@@ -68,9 +90,9 @@ VideoAcquisitionService createAppVideoAcquisitionService({
   required List<MediaSourceRow> sources,
   required String locale,
 }) {
-  final PreferencesRepository prefs = appModel.prefsRepo;
+  final PreferencesRepository prefs = host.prefsRepo;
   return createHostVideoAcquisitionService(
-    database: appModel.database,
+    database: host.database,
     aiSettings: prefs,
     defaults: readVideoAcquisitionDefaults(
       prefs,
@@ -83,7 +105,7 @@ VideoAcquisitionService createAppVideoAcquisitionService({
     registry: registry,
     pipeline: pipeline,
     sources: sources,
-    backendTarget: appModel.downloadCenter.currentVideoDownloadBackendTarget,
+    backendTarget: host.downloadCenter.currentVideoDownloadBackendTarget,
     persistPreference: (VideoAcquisitionPreference preference, String value) =>
         switch (preference) {
           VideoAcquisitionPreference.quality => prefs.setAiVideoDownloadQuality(
@@ -92,59 +114,58 @@ VideoAcquisitionService createAppVideoAcquisitionService({
           VideoAcquisitionPreference.subtitleLanguage =>
             prefs.setAiVideoDownloadSubtitleLanguage(value),
         },
-    setSeriesSubtitleLanguage: appModel.prefsRepo.setJimakuPreferredLanguage,
+    setSeriesSubtitleLanguage: prefs.setJimakuPreferredLanguage,
     checkSubscriptionsNow: () async =>
-        appModel.downloadCenter.videoDownloadSubscriptionService?.checkNow(),
+        host.downloadCenter.videoDownloadSubscriptionService?.checkNow(),
   );
 }
 
 /// 互联 host 的 AI 助手：能力判断与首页入口同一组门（iOS 合规 / 浏览模块 / AI 指派 /
 /// 下载就绪 / 受管来源），缺什么回稳定短码；每场会话自建一份发现服务，会话结束即关。
 VideoAcquisitionAssistantHost createVideoAcquisitionAssistantHost(
-  AppModel appModel,
+  VideoAcquisitionHostContext host,
 ) => VideoAcquisitionAssistantHost(
   videoAcquireBlocker: () async {
     if (!StoreRestrictedCapability.downloads.isAvailable ||
         !StoreRestrictedCapability.externalDiscovery.isAvailable ||
-        !appModel.moduleVisibility.isEnabled(ModuleId.browse) ||
+        !host.moduleVisibility.isEnabled(ModuleId.browse) ||
         // 与首页入口门同一判据：本机关了 AI 模块是「已关闭」，不是「没配 AI」——
         // 此时设置 › AI 已隐藏，回 no-provider 会把对端引向一条走不通的路。
-        !isAiModuleEnabled(appModel.moduleVisibility)) {
+        !isAiModuleEnabled(host.moduleVisibility)) {
       return kHostAssistantReasonDisabled;
     }
-    if (resolveVideoAcquireAiProvider(appModel.prefsRepo) == null) {
+    if (resolveVideoAcquireAiProvider(host.prefsRepo) == null) {
       return kHostAssistantReasonNoProvider;
     }
-    if (appModel.downloadCenter.videoResourceRegistry == null ||
-        appModel.downloadCenter.videoDownloadPipelineService == null ||
-        (await appModel.downloadCenter.getManagedVideoDownloadSources())
-            .isEmpty) {
+    if (host.downloadCenter.videoResourceRegistry == null ||
+        host.downloadCenter.videoDownloadPipelineService == null ||
+        (await host.downloadCenter.getManagedVideoDownloadSources()).isEmpty) {
       return kHostAssistantReasonNotReady;
     }
     return null;
   },
   openVideoAcquisition: (String locale) async {
     final VideoResourceRegistry? registry =
-        appModel.downloadCenter.videoResourceRegistry;
+        host.downloadCenter.videoResourceRegistry;
     final VideoDownloadPipelineService? pipeline =
-        appModel.downloadCenter.videoDownloadPipelineService;
-    final List<MediaSourceRow> sources = await appModel.downloadCenter
+        host.downloadCenter.videoDownloadPipelineService;
+    final List<MediaSourceRow> sources = await host.downloadCenter
         .getManagedVideoDownloadSources();
     // 门在 open 之前刚查过；这里再落空只可能是恰好在两步之间被关掉。
     if (registry == null || pipeline == null || sources.isEmpty) {
       throw const HostAssistantUnavailable(kHostAssistantReasonNotReady);
     }
     final String uiLocale = locale.isEmpty
-        ? appModel.appLocale.toLanguageTag()
+        ? host.appLocale.toLanguageTag()
         : locale;
     final VideoDiscoveryService discovery = VideoDiscoveryService.production(
-      videoDiscoveryScrapeConfig(appModel.prefsRepo, uiLocaleTag: uiLocale),
+      videoDiscoveryScrapeConfig(host.prefsRepo, uiLocaleTag: uiLocale),
       discoveryAvailable:
           StoreRestrictedCapability.externalDiscovery.isAvailable,
     );
     return (
       service: createAppVideoAcquisitionService(
-        appModel: appModel,
+        host: host,
         searchWorks: discovery.load,
         discoveryService: discovery,
         registry: registry,

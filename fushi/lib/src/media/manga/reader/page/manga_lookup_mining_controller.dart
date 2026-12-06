@@ -25,6 +25,7 @@ import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart'
     show MangaLookupSentence;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart'
     show resolveMangaPageImage;
+import 'package:fushi/src/media/manga/reader/page/manga_page_scratch_io.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_panel_navigator.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart';
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
@@ -877,33 +878,5 @@ final class MangaLookupMiningController {
     } catch (e, stack) {
       ErrorLogService.instance.log('MangaFushiPage.recordMined', e, stack);
     }
-  }
-}
-
-/// 取漫画页 [pageIndex] 的原图字节（「高级制卡」预览 / 裁切预选、朗读的页图）。在线
-/// 章节可能要走网络 / 会话缓存；失败记日志返回 null。
-Future<Uint8List?> loadMangaMiningPageBytes(
-  MangaReaderSession session,
-  int pageIndex,
-) async {
-  try {
-    return (await session.page(pageIndex)).bytes;
-  } on Object catch (error, stack) {
-    ErrorLogService.instance.log(
-      'MangaFushiPage.advancedMiningPage',
-      error,
-      stack,
-    );
-    return null;
-  }
-}
-
-/// 删掉阅读页自己 [createScratchTemp] 建的临时目录（裁封面 / 句子音频 / 朗读工作目录）。
-/// 只收这类临时目录，不是任何受管根上的东西。
-Future<void> deleteMangaScratchDir(Directory dir) async {
-  try {
-    if (await dir.exists()) await dir.delete(recursive: true);
-  } on Object catch (error, stack) {
-    ErrorLogService.instance.log('MangaFushiPage.cropCleanup', error, stack);
   }
 }

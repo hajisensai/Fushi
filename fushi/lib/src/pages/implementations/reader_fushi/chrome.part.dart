@@ -3134,7 +3134,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         db: appModel.database,
         mediaIdentifier: closingItem.mediaIdentifier,
         messenger: messenger,
-        onReport: appModel.presentSyncPrompts,
+        onReport: appModel.syncHost.presentSyncPrompts,
       );
     }
     if (!mounted) return;

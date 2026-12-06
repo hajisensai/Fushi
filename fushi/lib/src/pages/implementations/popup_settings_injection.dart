@@ -125,7 +125,7 @@ String _themeVariablesJs({
       override: appModel.overrideDictionaryColor,
     ),
     surfaceContainerHigh: scheme.surfaceContainerHigh,
-    dictionaryColumns: appModel.popupDictionaryColumns,
+    dictionaryColumns: appModel.popupDictionary.popupDictionaryColumns,
   );
   // TODO-1065: mobileExternal tags the doc so popup.css `html.mobile-external`
   // turns the documentElement transparent (external popup washout fix), the
@@ -336,7 +336,7 @@ ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) =>
 
 /// 反馈 biLEesNqWb：[browserExtensionDictionaryFont] 按浏览器扩展所选的**非激活**配置
 /// 算——词典字体列表取 [view] 合成的阅读器设置，语言分流取 [view] 的词典与默认内容
-/// 语言。该配置用到的字体路径登记进 [AppModel.extensionProfileViewDictionaryFontPaths]，
+/// 语言。该配置用到的字体路径登记进 `SyncHostAssembly.extensionProfileViewDictionaryFontPaths`，
 /// 扩展随后按路径取字体字节时（`/api/extension/fonts/dictionary`）白名单认得它们。
 ExtensionDictionaryFont browserExtensionDictionaryFontForView(
   AppModel appModel,
@@ -344,7 +344,7 @@ ExtensionDictionaryFont browserExtensionDictionaryFontForView(
 ) {
   final ReaderSettings settings = ReaderSettings.onCore(appModel.prefsRepo.core)
     ..applyPrefsSnapshot(view.prefsMap);
-  appModel.extensionProfileViewDictionaryFontPaths.addAll(
+  appModel.syncHost.extensionProfileViewDictionaryFontPaths.addAll(
     enabledDictionaryFontPaths(settings.dictionaryFonts),
   );
   return _extensionDictionaryFontFrom(
@@ -1149,7 +1149,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.themeVarsJs == themeVarsJs &&
       cached.fontCacheKey == fontStyle.cacheKey &&
       identical(cached.fontArtifactToken, fontStyle.cacheToken) &&
-      cached.popupUiScale == appModel.popupUiScale &&
+      cached.popupUiScale == appModel.popupDictionary.popupUiScale &&
       cached.dictionaryFontSize == appModel.prefsRepo.dictionaryFontSize &&
       cached.popupWheelSpeed == appModel.prefsRepo.popupWheelSpeed &&
       cached.popupInstantScroll == appModel.prefsRepo.popupInstantScroll &&
@@ -1174,7 +1174,8 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.compactGlossaries == appModel.prefsRepo.compactGlossaries &&
       cached.dictionaryUnifiedStyle ==
           appModel.prefsRepo.dictionaryUnifiedStyle &&
-      cached.autoExpandRows == appModel.popupAutoExpandDictionaries &&
+      cached.autoExpandRows ==
+          appModel.popupDictionary.popupAutoExpandDictionaries &&
       cached.collapsedNames == collapsedNames &&
       // BUG-2158 补修：命中判据必须是产物**全部输入**的廉价投影（本类文档写死的
       // 契约）。漏掉它时「继承 → 显式展开」这一档转移不改 collapsedNames，命中判据
@@ -1193,9 +1194,9 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
 
   final String fontStyleJs = fontStyle.js;
   // 反馈 2jGkpD-iD6：内容 zoom 走弹窗生效缩放（界面大小 × 弹窗缩放系数），单一取值点
-  // AppModel.popupUiScale；盒子尺寸仍按界面大小。
+  // PopupDictionaryEntry.popupUiScale；盒子尺寸仍按界面大小。
   final double zoom = DictionaryPopupWebViewState.popupContentZoom(
-    appUiScale: appModel.popupUiScale,
+    appUiScale: appModel.popupDictionary.popupUiScale,
     dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
   );
 
@@ -1237,7 +1238,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // 当前「界面大小」系数与「词典字号」暴露给弹窗（与上面 zoom 同源，每次注入刷新为
     // 最新真值）。滚轮监听器（dictionary_popup_webview 的 _zoomWheelJs，onLoadStop 装一次）
     // 读这两个全局算新字号 → 立即 documentElement.style.zoom，再回调 Dart 持久化。
-    window.__fushiPopupUiScale = ${appModel.popupUiScale};
+    window.__fushiPopupUiScale = ${appModel.popupDictionary.popupUiScale};
     window.__fushiPopupFontSize = ${appModel.prefsRepo.dictionaryFontSize};
     // BUG-1026: 查词弹窗滚轮速度倍率。popup.js 的 wheel 监听器把 factor 乘以它
     // （缺省 1.0）。三种 in-app 弹窗都经此 head 注入；浏览器扩展走 theme 通道另发。
@@ -1354,7 +1355,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       window.__fushiDictUnifiedStyle = ${appModel.prefsRepo.dictionaryUnifiedStyle};
       window.__fushiApplyDictUnifiedStyle?.();
     }
-    window.autoExpandRows = ${appModel.popupAutoExpandDictionaries};
+    window.autoExpandRows = ${appModel.popupDictionary.popupAutoExpandDictionaries};
     window.collapsedDictionaryNames = $collapsedNames;
     window.expandedDictionaryNames = $expandedNames;
     window.kanjiCollapsedDictionaryNames = $kanjiCollapsedNames;
@@ -1377,7 +1378,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     themeVarsJs: themeVarsJs,
     fontCacheKey: fontStyle.cacheKey,
     fontArtifactToken: fontStyle.cacheToken,
-    popupUiScale: appModel.popupUiScale,
+    popupUiScale: appModel.popupDictionary.popupUiScale,
     dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
     popupWheelSpeed: appModel.prefsRepo.popupWheelSpeed,
     popupInstantScroll: appModel.prefsRepo.popupInstantScroll,
@@ -1398,7 +1399,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     collapseDictionaries: appModel.prefsRepo.collapseDictionaries,
     compactGlossaries: appModel.prefsRepo.compactGlossaries,
     dictionaryUnifiedStyle: appModel.prefsRepo.dictionaryUnifiedStyle,
-    autoExpandRows: appModel.popupAutoExpandDictionaries,
+    autoExpandRows: appModel.popupDictionary.popupAutoExpandDictionaries,
     collapsedNames: collapsedNames,
     expandedNames: expandedNames,
     kanjiCollapsedNames: kanjiCollapsedNames,

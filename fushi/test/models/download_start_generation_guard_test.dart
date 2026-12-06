@@ -30,6 +30,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 替某一代跑的启动 / 重建流程（签名到参数表左括号为止）。
@@ -320,19 +321,14 @@ void main() {
     );
 
     // SessionCallback 只有私有构造、身上没有 whileOpen：类型把两类调用方分开。
+    const String sessionPath = 'lib/src/startup/database_session.dart';
     final String sessionSource = File(
-      'lib/src/startup/database_session.dart',
+      sessionPath,
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int classStart = sessionSource.indexOf(
-      'final class SessionCallback {',
-    );
-    expect(classStart, greaterThanOrEqualTo(0));
     final String callbackClass = maskCommentsAndStrings(
-      sessionSource.substring(
-        classStart,
-        sessionSource.indexOf('\n}\n', classStart),
-      ),
+      DartSource.library(sessionPath).typeCode('SessionCallback'),
     );
+    expect(callbackClass, startsWith('final class SessionCallback {'));
     expect(callbackClass, contains('SessionCallback._(this._session);'));
     expect(
       RegExp(r'\bSessionCallback\(').hasMatch(callbackClass),

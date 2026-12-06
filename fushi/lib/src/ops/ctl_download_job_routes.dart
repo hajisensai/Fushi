@@ -212,7 +212,7 @@ class _LocalDownloadFacade implements DownloadOpFacade {
       _isDirect(id) ? _direct.reopen(id) : _pipeline.reopen(id);
 
   @override
-  Future<void> discard(String id) =>
+  Future<List<String>> discard(String id) =>
       _isDirect(id) ? _direct.discard(id) : _pipeline.discard(id);
 
   @override
@@ -360,7 +360,11 @@ class _DirectDownloadFacade implements DownloadOpFacade {
       throw const CtlFailure.badRequest('直链任务只移除队列行，不支持 --delete-files');
     }
     _queue.remove(_task(id));
-    return (deletedFiles: false, message: null);
+    return (
+      deletedFiles: false,
+      undeletedFiles: const <String>[],
+      message: null,
+    );
   }
 
   /// 撤销「取消」：直链没有暂停态，重试即续传。
@@ -369,7 +373,10 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 
   /// 撤销「新建」：摘掉队列行（执行中的先掐断连接，[DiscoveryDownloadQueue.remove]）。
   @override
-  Future<void> discard(String id) async => _queue.remove(_task(id));
+  Future<List<String>> discard(String id) async {
+    _queue.remove(_task(id));
+    return const <String>[];
+  }
 
   @override
   void release() {}

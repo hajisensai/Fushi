@@ -22,6 +22,7 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
@@ -201,7 +202,7 @@ Future<int> enqueueMangaOcrTargets({
   if (targets.isEmpty) return 0;
   final MangaOcrWizardEngines engines =
       enginesOverride ??
-      MangaOcrWizardEngines.resolve(context: context, db: appModel.database);
+      resolveMangaOcrWizardEngines(context: context, db: appModel.database);
   final MangaOcrEnginePreference preference =
       MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,

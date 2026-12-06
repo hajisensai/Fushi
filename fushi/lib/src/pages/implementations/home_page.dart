@@ -8,7 +8,11 @@ import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/models/app_model.dart'
-    show appUpdatesProvider, dictionaryLookupProvider;
+    show
+        appUpdatesProvider,
+        dictionaryLookupProvider,
+        localAudioProvider,
+        syncHostProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -1013,10 +1017,10 @@ class _HomePageState extends BasePageState<HomePage>
         ),
       ),
       tempDir: appModel.temporaryDirectory,
-      localAudioEntries: appModel.localAudioManager.entries,
+      localAudioEntries: ref.read(localAudioProvider).entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
-      onPostRun: appModel.refreshAfterSyncRun,
-      onReport: appModel.presentSyncPrompts,
+      onPostRun: ref.read(syncHostProvider).refreshAfterSyncRun,
+      onReport: ref.read(syncHostProvider).presentSyncPrompts,
     );
   }
 
@@ -3123,7 +3127,7 @@ class _HomePageState extends BasePageState<HomePage>
         await _managedVideoDownloadSourcesOrPrompt(context);
     if (!context.mounted || sources.isEmpty) return;
     final VideoAcquisitionService service = createAppVideoAcquisitionService(
-      appModel: appModelNoUpdate,
+      host: appModelNoUpdate,
       searchWorks: _productionVideoDiscoveryController.load,
       discoveryService: _videoDiscoveryService,
       registry: registry,
@@ -3296,7 +3300,10 @@ class _HomePageState extends BasePageState<HomePage>
     final VideoDownloadPipelineService? pipeline =
         appModelNoUpdate.downloadCenter.videoDownloadPipelineService;
     final List<VideoDownloadJobRow> attachableJobs =
-        (await appModelNoUpdate.database.getVideoDownloadJobs())
+        (await appModelNoUpdate.database
+                .getVideoDownloadJobsByMetadataIdentities(
+                  videoDiscoveryIdentityKeys(item.reference),
+                ))
             .where(
               (VideoDownloadJobRow job) =>
                   isAttachableVideoDownloadJob(job, item.reference),
@@ -3484,7 +3491,10 @@ class _HomePageState extends BasePageState<HomePage>
     VideoMediaReference reference,
   ) async {
     final List<VideoDownloadJobRow> jobs =
-        (await appModelNoUpdate.database.getVideoDownloadJobs())
+        (await appModelNoUpdate.database
+                .getVideoDownloadJobsByMetadataIdentities(
+                  videoDiscoveryIdentityKeys(reference),
+                ))
             .where(
               (VideoDownloadJobRow row) => _discoveryIdentityMatches(
                 reference,

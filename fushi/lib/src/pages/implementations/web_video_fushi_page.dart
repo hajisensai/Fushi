@@ -1311,8 +1311,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final RemoteMineResult? res;
     try {
       res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () =>
-            _appModel.createRemoteMiningService().mineImmersion(payload),
+        mineDirect: () => _appModel.syncHost
+            .createRemoteMiningService()
+            .mineImmersion(payload),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',
@@ -2732,13 +2733,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     final VideoRemotePlaybackBinding? previous = _remoteBinding;
     _remoteBinding = binding;
-    _appModel.videoRemoteHost.register(binding);
-    if (previous != null) _appModel.videoRemoteHost.unregister(previous);
+    _appModel.syncHost.videoRemoteHost.register(binding);
+    if (previous != null) {
+      _appModel.syncHost.videoRemoteHost.unregister(previous);
+    }
   }
 
   void _unregisterRemote() {
     final VideoRemotePlaybackBinding? binding = _remoteBinding;
-    if (binding != null) _appModel.videoRemoteHost.unregister(binding);
+    if (binding != null) _appModel.syncHost.videoRemoteHost.unregister(binding);
     _remoteBinding = null;
   }
 
@@ -2963,17 +2966,18 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         selection.endMs,
       );
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () => _appModel.createRemoteMiningService().mineImmersion(
-          ImmersionMinePayload(
-            fields: parsed.fields,
-            sentence: sentence,
-            cueSentence: selection.cueSentence,
-            documentTitle: _barTitle(row),
-            youtubeVideoId: youtubeId,
-            clipStartMs: window.clipStartMs,
-            clipEndMs: window.clipEndMs,
-          ),
-        ),
+        mineDirect: () =>
+            _appModel.syncHost.createRemoteMiningService().mineImmersion(
+              ImmersionMinePayload(
+                fields: parsed.fields,
+                sentence: sentence,
+                cueSentence: selection.cueSentence,
+                documentTitle: _barTitle(row),
+                youtubeVideoId: youtubeId,
+                clipStartMs: window.clipStartMs,
+                clipEndMs: window.clipEndMs,
+              ),
+            ),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',
@@ -3288,7 +3292,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     final List<FushiAdaptiveAction> actions = row == null
         ? const <FushiAdaptiveAction>[]
-        : _webBarActions(m3e: true);
+        : _webBarActions(_WebBarForm.capsule);
     return SafeArea(
       bottom: false,
       child: SizedBox(
@@ -3343,17 +3347,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   /// 顶栏动作（M3E 与 Apple 同一组、同一顺序）。列表**末尾优先级最高**
   /// （[FushiAdaptiveActionStrip.foldFromStart]）：窗口窄到放不下时先收进
-  /// 「⋯」的是最左的宿主 / 超分档，全屏与字幕列表最后收。[m3e] 决定平铺形态：
-  /// true = M3E 浮动胶囊里的 [VideoM3eIconButton]，false = Apple 顶栏的
-  /// [FushiIconButtonControl] / [FushiPopupMenuButton]。
-  List<FushiAdaptiveAction> _webBarActions({required bool m3e}) {
+  /// 「⋯」的是最左的宿主 / 超分档，全屏与字幕列表最后收。[form] 决定平铺形态
+  /// （[_WebBarForm]）。
+  List<FushiAdaptiveAction> _webBarActions(_WebBarForm form) {
+    final bool capsule = form == _WebBarForm.capsule;
     Widget iconButton({
       required String tooltip,
       required Widget icon,
       required VoidCallback? onPressed,
       bool selected = false,
       VideoM3eButtonTone tone = VideoM3eButtonTone.neutral,
-    }) => m3e
+    }) => capsule
         ? _m3eIconAction(
             tooltip: tooltip,
             icon: icon,
@@ -3401,7 +3405,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       required PopupMenuItemBuilder<T> itemBuilder,
       required PopupMenuItemSelected<T> onSelected,
       bool selected = false,
-    }) => m3e
+    }) => capsule
         ? _m3eMenuButton<T>(
             menuKey: menuKey,
             tooltip: tooltip,
@@ -3644,7 +3648,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           moreKey: const ValueKey<String>('web-video-top-actions-more'),
           foldFromStart: true,
           reservedWidth: FushiAdaptiveActionStrip.titleBarReservedWidth,
-          actions: _webBarActions(m3e: false),
+          actions: _webBarActions(_WebBarForm.titleBar),
         ),
       ],
     );
@@ -3710,3 +3714,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
   }
 }
+
+/// 网页视频顶栏动作的平铺形态：[capsule] = M3E 浮动胶囊里的
+/// [VideoM3eIconButton]；[titleBar] = Apple 顶栏的 [FushiIconButtonControl] /
+/// [FushiPopupMenuButton]。
+enum _WebBarForm { capsule, titleBar }

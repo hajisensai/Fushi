@@ -1,7 +1,7 @@
 // tests-for-changes: fushi/lib/src/**
 // M3E 设计体系静态守卫（原 md3_design_system_static_test；用户 2026-10-06：
 // 「md3 静态检查其实现在是 m3e」）。本仓 Material 一律按 Material 3 Expressive
-// 做：形状走 FushiM3eShape / SettingsKitRadii / FushiDesignTokens.radii，字号走
+// 做：形状走 FushiM3eShape / SettingsKitStyle 圆角档 / FushiDesignTokens.radii，字号走
 // context.fushiType 字阶，色调容器走 FushiDesignTokens.surfaces（或文件自己处理
 // Apple 分支），组件走共享 Fushi* 原语。判据细节见文件末 [_m3eChromeHits]。
 import 'dart:io';
@@ -271,9 +271,10 @@ void main() {
     ],
     'lib/src/utils/misc/fushi_toast.dart': <String>['FushiDesignTokens'],
     // Merged from app_model_popup_dictionary_md3_static_test.dart: the desktop
-    // popup dictionary lookup (AppModel.openPopupDictionaryLookup) uses the shared
-    // MD3 dialog frame + PopupDictionaryPage instead of a bespoke Dialog shell.
-    'lib/src/models/app_model.dart': <String>[
+    // popup dictionary lookup (PopupDictionaryEntry.openPopupDictionaryLookup) uses
+    // the shared MD3 dialog frame + PopupDictionaryPage instead of a bespoke Dialog
+    // shell.
+    'lib/src/lookup/popup_dictionary_entry.dart': <String>[
       'FushiDialogFrame(',
       'PopupDictionaryPage(',
     ],
@@ -548,7 +549,7 @@ void main() {
       ],
       'lib/src/pages/implementations/custom_theme_page.dart': <String>[
         'TextField(',
-        // M3E：形状 token（SettingsKitRadii / FushiM3eShape）喂给
+        // M3E：形状 token（SettingsKitStyle 圆角档 / FushiM3eShape）喂给
         // BorderRadius.circular 是规范用法，禁的是页面手写数字圆角。
         r're:BorderRadius\.circular\(\s*[0-9.]',
         'fontSize:',
@@ -596,7 +597,7 @@ void main() {
       // Merged from app_model_popup_dictionary_md3_static_test.dart: the popup
       // dictionary lookup must not fall back to a bespoke Dialog + ConstrainedBox
       // shell (it flows through FushiDialogFrame instead).
-      'lib/src/models/app_model.dart': <String>[
+      'lib/src/lookup/popup_dictionary_entry.dart': <String>[
         '=> Dialog(',
         'child: ConstrainedBox(',
       ],
@@ -3672,12 +3673,12 @@ class AnotherPopupPart {
     final String normalized = _withoutSharedComponentNames(previewCard);
     // 标识符左边界：函数签名 `_buildPreviewCard({` 自己就含 `Card(`，不是裸 Card。
     expect(_containsForbiddenChrome(normalized, 'Card('), isFalse);
-    expect(previewCard, contains('SettingsKitRadii.container('));
+    expect(previewCard, contains('.containerRadius'));
     expect(previewCard, contains('tokens.spacing'));
     expect(
       RegExp(r'BorderRadius\.circular\(\d').hasMatch(previewCard),
       isFalse,
-      reason: 'preview shell radius must come from SettingsKitRadii',
+      reason: 'preview shell radius must come from SettingsKitStyle radii',
     );
   });
 
@@ -4493,14 +4494,14 @@ String _withoutTransparentInkHosts(String source) {
 ///
 /// 在 [_forbiddenChromeHits] 的基础上按 M3E 设计体系收窄两类 token：
 /// - **形状**：M3E 的形状档本身就是共享 token（[FushiM3eShape] / `tokens.radii` /
-///   `SettingsKitRadii`），`BorderRadius.circular(<token>)` 是在用形状系统；只有
+///   `SettingsKitStyle` 圆角档），`BorderRadius.circular(<token>)` 是在用形状系统；只有
 ///   数字字面量 `BorderRadius.circular(12)` 才是页面本地重开的形状决策。
 /// - **色调容器**：`surfaceContainerLow … Highest` 是 M3E tonal 色彩角色本身，
 ///   M3E 组件直接读它们是规范用法。但 Apple 设计系统不认这套色调——读它们的文件
 ///   必须同时处理 Apple 分支（`isGlassDesign(` / `appleColorsOf(` /
 ///   `FushiAppleColors`，或经组件层的结构性分派：`FushiSkinSwitch(` /
-///   `fushiPresentBySkin(` / 样式契约 `fushiStyleBySkin<` / 页面契约
-///   `fushiContractBySkin<`——后两者的 Apple 实现与 M3E 实现分写在各自的类里），
+///   `fushiPresentBySkin(` / 样式契约 `fushiStyleBySkin<`——
+///   后者的 Apple 实现与 M3E 实现分写在各自的类里），
 ///   否则 Apple 下会漏出 Material 色调，这类仍判违规。
 ///   语义色入口 `FushiRoleColors` / `fushiTintedColors(` 不算证据：文件里取一次
 ///   次要文字色，说明不了同文件别处的 `surfaceContainer*` 直读也分了 Apple 外观。
@@ -4510,7 +4511,7 @@ String _withoutTransparentInkHosts(String source) {
 List<String> _m3eChromeHits(String source, List<String> forbidden) {
   final bool appleAware = RegExp(
     r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors|FushiSkinSwitch\('
-    r'|fushiPresentBySkin\(|fushiStyleBySkin<|fushiContractBySkin<',
+    r'|fushiPresentBySkin\(|fushiStyleBySkin<',
   ).hasMatch(source);
   return _forbiddenChromeHits(source, forbidden)
       .where((String token) {

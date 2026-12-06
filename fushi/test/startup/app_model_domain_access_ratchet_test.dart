@@ -3,7 +3,7 @@
 /// F7 棘轮：`AppModel` 之外不再新写经 `AppModel` 直取域服务的路径。
 ///
 /// 域服务（第一轮：偏好 / 主题 / 词典仓库 / 媒体历史 / 音频控制；第二轮起每抽出一个就加进
-/// 计数：更新提醒 / 查词 / 词典维护 / 下载中心 / 发现 / 浏览器扩展……）有各自的 Provider
+/// 计数：更新提醒 / 查词 / 词典维护 / 下载中心 / 发现 / 浏览器扩展 / 互联 / 弹窗词典……）有各自的 Provider
 /// （`app_model.dart` 里 `appProvider` 旁的 `preferencesRepositoryProvider` 等）。`appModel.prefsRepo.x` 这类写法让调用方
 /// 继续依赖 `AppModel` 类型、经 `appProvider` 才拿得到服务——是把耦合往下挪了一层。
 /// 存量按文件记在 `app_model_domain_access_baseline.tsv`：某个文件的次数**多了**就红（新写了
@@ -28,7 +28,7 @@ final RegExp _kAccess = RegExp(
   r'\.(?:prefsRepo|themeNotifier|dictRepo|mediaHistoryRepo|audioCtrl'
   r'|appUpdates|dictionaryLookup|dictionaryMaintenance|downloadCenter'
   r'|discoveryHost|browserExtensionHost|onlineSourcesHost|musicHost'
-  r'|audiobookHost|localAudioManager)\b',
+  r'|audiobookHost|localAudioManager|syncHost|popupDictionary)\b',
 );
 
 /// 一个文件里直取的次数（注释不算：行尾 / 块 / 文档注释一律掩成空白）。
@@ -81,7 +81,7 @@ void main() {
           '.mediaHistoryRepo / .audioCtrl / .appUpdates / .dictionaryLookup / '
           '.dictionaryMaintenance / .downloadCenter / .discoveryHost / '
           '.browserExtensionHost / .onlineSourcesHost / .musicHost / '
-          '.audiobookHost / .localAudioManager：'
+          '.audiobookHost / .localAudioManager / .syncHost / .popupDictionary：'
           '改用 app_model.dart 里对应的 '
           'Provider（ref.watch / ref.read），或由调用方把服务本身传进来。',
     );
@@ -123,5 +123,11 @@ void main() {
     expect(countDomainAccess('ref.read(audiobookHostProvider).x'), 0);
     expect(countDomainAccess('appModel.localAudioManager.entries'), 1);
     expect(countDomainAccess('ref.read(localAudioProvider).entries'), 0);
+    expect(countDomainAccess('appModel.syncHost.syncServerController'), 1);
+    expect(countDomainAccess('ref.read(syncHostProvider).x'), 0);
+    expect(countDomainAccess('final SyncHostAssembly syncHost = a;'), 0);
+    expect(countDomainAccess('appModel.popupDictionary.isPopupProcess'), 1);
+    expect(countDomainAccess('ref.read(popupDictionaryEntryProvider).x'), 0);
+    expect(countDomainAccess('app.popupDictionaryEntry'), 0);
   });
 }

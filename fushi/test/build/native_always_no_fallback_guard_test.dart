@@ -913,7 +913,7 @@ void main() {
       ]);
       // C：漫画，在 try 外创建 Future、在 try 里 await。
       final List<_Finding> c = mutate(
-        'fushi/lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart',
+        'fushi/lib/src/media/manga/reader/page/manga_controller_lookup_target.dart',
         'final List<String> words = await TokenizationService.words(text);',
         (Match m) =>
             'final pending = TokenizationService.words(text);\n'

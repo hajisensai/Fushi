@@ -134,7 +134,7 @@ void main() {
 
     // 前置：互联/同步 server（FushiSyncServerController）未启动。
     expect(
-      appModel.syncServerController.isRunning,
+      appModel.syncHost.syncServerController.isRunning,
       isFalse,
       reason: '前置：Fushi 互联/同步 server 应处于未启动',
     );
@@ -151,7 +151,7 @@ void main() {
     );
     // 互联/同步 server 全程未被触碰——装扩展与设备互联无关。
     expect(
-      appModel.syncServerController.isRunning,
+      appModel.syncHost.syncServerController.isRunning,
       isFalse,
       reason: '装扩展绝不能连带启动 Fushi 互联/同步 server（两者是独立子系统）',
     );

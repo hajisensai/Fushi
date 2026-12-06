@@ -63,7 +63,7 @@ void main() {
 
     test('AppModel wires LocalLibraryHostService into the controller', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly.dart',
       ).readAsStringSync();
       expect(
         src.contains('LocalLibraryHostService'),
@@ -81,7 +81,7 @@ void main() {
     test('AppModel passes live subtitle languages into the host, not a fixed '
         'Japanese code', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly.dart',
       ).readAsStringSync();
       final int factory = src.indexOf(
         '(LibraryHostDependencies hostDependencies) => LocalLibraryHostService(',
@@ -94,8 +94,8 @@ void main() {
       expect(removeLocalAudio, greaterThan(factory));
       // 实参与闭包体之间容忍 dart format 折行。
       for (final String arg in <String>[
-        r'videoSubtitleExplicitLanguage:\s*\(\)\s*=>\s*prefsRepo\.jimakuDefaultLanguage\b',
-        r'videoDefaultContentLanguage:\s*\(\)\s*=>\s*defaultContentLanguage\b',
+        r'videoSubtitleExplicitLanguage:\s*\(\)\s*=>\s*_prefs\.jimakuDefaultLanguage\b',
+        r'videoDefaultContentLanguage:\s*\(\)\s*=>\s*_context\.defaultContentLanguage\b',
       ]) {
         final int at = src.indexOf(RegExp(arg), factory);
         expect(at, greaterThan(factory), reason: '生产 host service 要接 $arg');
@@ -112,12 +112,11 @@ void main() {
     () {
       test('AppModel 传现读的 localAudioEntries: 到 LocalLibraryHostService', () {
         final String src = File(
-          'lib/src/models/app_model.dart',
+          'lib/src/sync/sync_host_assembly.dart',
         ).readAsStringSync();
         // BUG-2815：必须是现读的 provider，不是互联启动时的快照。
         expect(
-          // F7 第二轮（#4919）删了 AppModel.localAudioDbs 转发，现读 manager 的清单。
-          src.contains('localAudioEntries: () => localAudioManager.entries'),
+          src.contains('localAudioEntries: () => _localAudio.entries'),
           isTrue,
           reason: 'AppModel 必须把现读的本地音频清单传给 LocalLibraryHostService',
         );
@@ -125,7 +124,7 @@ void main() {
 
       test('AppModel 传 audioDatabaseRoot: 到 LocalLibraryHostService', () {
         final String src = File(
-          'lib/src/models/app_model.dart',
+          'lib/src/sync/sync_host_assembly.dart',
         ).readAsStringSync();
         expect(
           src.contains('audioDatabaseRoot:'),
@@ -136,7 +135,7 @@ void main() {
 
       test('AppModel 传 onLocalAudioImported: 到 LocalLibraryHostService', () {
         final String src = File(
-          'lib/src/models/app_model.dart',
+          'lib/src/sync/sync_host_assembly.dart',
         ).readAsStringSync();
         expect(
           src.contains('onLocalAudioImported:'),
@@ -148,7 +147,7 @@ void main() {
 
       test('AppModel 传 removeLocalAudioEntry: 到 LocalLibraryHostService', () {
         final String src = File(
-          'lib/src/models/app_model.dart',
+          'lib/src/sync/sync_host_assembly.dart',
         ).readAsStringSync();
         expect(
           src.contains('removeLocalAudioEntry:'),
@@ -238,26 +237,37 @@ void main() {
       // It now drives the app-level controller instead.
       expect(
         schema,
-        contains('appModel.syncServerController'),
+        contains('appModel.syncHost.syncServerController'),
         reason: 'the widget must delegate to the app-level controller',
       );
     });
 
     test('AppModel owns the controller and starts it on launch', () {
+      // F7：控制器由互联域装配（AppModel 整会话持有的 syncHost）懒建一份，AppModel 启动时开。
+      final String assembly = File(
+        'lib/src/sync/sync_host_assembly.dart',
+      ).readAsStringSync();
+      expect(
+        assembly,
+        matches(
+          RegExp(
+            r'FushiSyncServerController get syncServerController =>\s*'
+            r'_syncServerController \?\?= _buildSyncServerController\(\);',
+          ),
+        ),
+        reason: 'the sync host assembly must own one server controller',
+      );
       final String appModel = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
-      // Whitespace-tolerant: since the #2472 merge the declaration is wrapped as
-      // `late final FushiSyncServerController\n  syncServerController = ...`.
-      // Still pins an AppModel-owned field of the controller type.
       expect(
         appModel,
         matches(
           RegExp(
-            r'late final FushiSyncServerController\s+syncServerController\s*=',
+            r'late final SyncHostAssembly syncHost\s*=\s*createSyncHost\(\)',
           ),
         ),
-        reason: 'AppModel must own the server controller for the session',
+        reason: 'AppModel must own the sync host for the session',
       );
       // Same #2472 re-wrap: `syncServerController\n    .startIfEnabled()`.
       expect(

@@ -409,7 +409,15 @@ void main() {
       expect(body.contains('audio:'), isFalse);
       expect(body.contains('videoImage:'), isFalse);
       expect(body.contains('session.page(pageIndex)'), isFalse);
-      expect(flat.contains('(awaitsession.page(pageIndex)).bytes'), isTrue);
+      // 取页图字节的小工具在叶子 manga_page_scratch_io（制卡与朗读共用）。
+      expect(
+        compactCode(
+          File(
+            'lib/src/media/manga/reader/page/manga_page_scratch_io.dart',
+          ).readAsStringSync(),
+        ).contains('(awaitsession.page(pageIndex)).bytes'),
+        isTrue,
+      );
     });
   });
 }

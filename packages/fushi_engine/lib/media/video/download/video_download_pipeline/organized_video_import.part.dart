@@ -71,24 +71,26 @@ final class _OrganizedVideoImport {
             )
             .toList()
           ..sort(VideoDownloadPipelineService._compareJobFiles);
+    // 发布载荷形态由整理阶段认定（[ReleasePayload]），这里只按它分流。
+    final ReleasePayload payload = _pipeline._releasePayloadOf(job);
     // 整盘落位的原盘（BUG-4245）：按盘入库，不当散装视频逐文件建条目。
     final List<VideoDownloadJobDisc> discs = scope.importsDiscs
         ? videoDownloadJobDiscs(allRows)
         : const <VideoDownloadJobDisc>[];
-    if (files.isEmpty && discs.isEmpty) {
+    if (payload.hasLooseVideos ? files.isEmpty : discs.isEmpty) {
       throw const VideoDownloadPipelineActionRequired(
         'No organized video files are available for import',
       );
     }
     final Map<int, String> bookUidByFileId = <int, String>{};
     int? collectionId;
-    if (files.isEmpty) {
+    if (!payload.hasLooseVideos) {
       // 只有原盘：没有散装视频要建条目、也没有任务合集。
     } else if (job.mediaKind == VideoMetadataMediaKind.tv.name) {
       // 同包并列作品（kg41f2PGdC）不进任务合集，见 [_importSiblingWorks]。
       final List<VideoDownloadJobFileRow> episodes = <VideoDownloadJobFileRow>[
         for (final VideoDownloadJobFileRow file in files)
-          if (!isVideoDownloadSiblingWorkRow(job, file)) file,
+          if (!payload.isSiblingWork(file)) file,
       ];
       final List<PlaylistEntry> entries = episodes
           .map(
@@ -132,7 +134,7 @@ final class _OrganizedVideoImport {
       }
       await _importSiblingWorks(<VideoDownloadJobFileRow>[
         for (final VideoDownloadJobFileRow file in files)
-          if (isVideoDownloadSiblingWorkRow(job, file)) file,
+          if (payload.isSiblingWork(file)) file,
       ], source);
     } else {
       // 多部电影一个种子（BUG-2007）：organize 已把够体量的并列正片保成
@@ -242,21 +244,15 @@ final class _OrganizedVideoImport {
     // BUG-4245）时也没有可刮的作品，任务按「已落位、未入库」完成。
     if (!scope.continuesToScrape ||
         videoDownloadJobConfirmedLookup(job) == null ||
-        (files.isEmpty && !discOutcome.anyImported)) {
-      if (files.isEmpty && !discOutcome.anyImported) {
+        (!payload.hasLooseVideos && !discOutcome.anyImported)) {
+      if (!payload.hasLooseVideos && !discOutcome.anyImported) {
         engineLog.log(
           'VideoDownloadPipeline',
           'Job ${job.jobId}: disc payload placed but not imported '
               '(${discOutcome.unreadable.join(', ')})',
         );
       }
-      await _pipeline._releaseLeaseWith(
-        () => _pipeline.database.completeVideoDownloadJob(
-          jobId: job.jobId,
-          workerId: _pipeline.workerId,
-          completedAt: now,
-        ),
-      );
+      await _pipeline._cleanup.complete(job, completedAt: now);
       return;
     }
     await _pipeline._advance(job, VideoDownloadJobStage.scrape, nowAt: now);
@@ -300,7 +296,7 @@ final class _OrganizedVideoImport {
     );
   }
 
-  /// 合集包里的并列作品（[isVideoDownloadSiblingWorkRow]，kg41f2PGdC）入库：
+  /// 合集包里的并列作品（[ReleasePayload.isSiblingWork]，kg41f2PGdC）入库：
   /// 每个源目录单独建一个合集（合集名 = 目录名，与 BUG-2007 并列正片「不做有损
   /// 重命名」同口径），**不进**任务作品的合集，也不挂任务身份——它们的规范身份
   /// 留给媒体库的自动识别 / 人工确认，任务的刮削只认任务合集。行状态由调用方

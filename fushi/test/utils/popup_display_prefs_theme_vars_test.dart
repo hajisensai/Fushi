@@ -94,10 +94,10 @@ void main() {
   });
 
   test('app_model sends the display prefs on both theme input paths', () {
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
-    ).readAsStringSync();
-    // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915），输入两路仍在 app_model 填。
+    // 主题输入两路（App 当前 / 扩展所选配置）在弹窗入口域，组装在浏览器扩展域。
+    final String appModel =
+        File('lib/src/lookup/popup_dictionary_entry.dart').readAsStringSync() +
+        File('lib/src/models/browser_extension_host.dart').readAsStringSync();
     expect(
       File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
       contains('...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),'),
@@ -108,10 +108,7 @@ void main() {
       appModel,
       contains('autoExpandRows: p.popupAutoExpandDictionaries,'),
     );
-    expect(
-      appModel,
-      contains('harmonicFrequency: prefsRepo.harmonicFrequency,'),
-    );
+    expect(appModel, contains('harmonicFrequency: _prefs.harmonicFrequency,'));
     expect(appModel, contains('harmonicFrequency: p.harmonicFrequency,'));
   });
 }

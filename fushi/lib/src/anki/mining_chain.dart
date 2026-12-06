@@ -1,7 +1,7 @@
 /// 制卡装饰链的层序声明与唯一拼装处（架构重构 K2 修正方案 (b)）。
 ///
 /// 此前 `ankiRepositoryProvider` / `hostMiningAnkiRepositoryProvider` / `_withSrsMining` /
-/// `AppModel.hostMiningRepositoryForView` / `_hostReviewMiningRepository` / 视频页遥控制卡的
+/// `SyncHostAssembly.hostMiningRepositoryForView` / `_hostReviewMiningRepository` / 视频页遥控制卡的
 /// `_localAutoRepositionAnkiRepository` / 来源回看的「iOS AnkiMobile 外包一层互联转发」各自手拼
 /// 一条链，层序（复习层在待发队列外面、自动重排不套在复习层外面、离线已制卡缓存最里层）只写在
 /// 注释里，「卡落在哪」还要靠剥装饰器去猜。现在：

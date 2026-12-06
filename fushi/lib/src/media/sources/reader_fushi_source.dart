@@ -1063,7 +1063,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   Future<DeleteBookResult> deleteBook({
     required FushiDatabase db,
     required String bookKey,
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool deleteLocalFiles = false,
     bool deleteStatistics = false,
@@ -1266,7 +1266,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       // BUG-4979：独立于上面的磁盘尾活——解压目录被占用（Windows errno 32，见
       // TODO-1359）等失败不能连带跳过这一步，否则同名重导照样带出旧封面。
       await _clearBookOverridesLogged(
-        appModel: appModel,
+        thumbnailsDirectory: thumbnailsDirectory,
         bookKey: bookKey,
         logSource: 'ReaderFushiSource.deleteBook.overrides',
       );
@@ -1318,7 +1318,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// 派生，同名重导拿到同一个 bookKey，不清旧封面就「复活」，BUG-4979）。失败只记
   /// 日志：DB 行是唯一真相源，删书结果不因这一步翻转。
   Future<void> _clearBookOverridesLogged({
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     required String bookKey,
     required String logSource,
   }) async {
@@ -1333,7 +1333,10 @@ class ReaderFushiSource extends ReaderMediaSource {
         canDelete: false,
         canEdit: true,
       );
-      await clearOverrideValues(appModel: appModel, item: item);
+      await clearOverrideValues(
+        thumbnailsDirectory: thumbnailsDirectory,
+        item: item,
+      );
     } catch (e, stack) {
       ErrorLogService.instance.log(logSource, e, stack);
     }
@@ -1350,12 +1353,15 @@ class ReaderFushiSource extends ReaderMediaSource {
   ///
   /// host 服务在删行**成功之后**才调（与 [deleteBook] 同序：DB 行是唯一真相源，删行
   /// 失败时书还在，它的封面不能先没了）。与 [deleteBook] 的尾活同一纪律：失败只记日志。
+  ///
+  /// 只收 override 封面所在的缩略图目录（宿主的 `thumbnailsDirectory`）：互联 host 装配
+  /// 不必为这一步持有整个宿主。
   Future<void> cleanupBookFilesForHostDelete({
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     required EpubBookRow row,
   }) async {
     await _clearBookOverridesLogged(
-      appModel: appModel,
+      thumbnailsDirectory: thumbnailsDirectory,
       bookKey: row.bookKey,
       logSource: 'ReaderFushiSource.hostDeleteBook.overrides',
     );
@@ -1400,7 +1406,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   Future<DeleteBookResult> deleteSrtShelfBook({
     required FushiDatabase db,
     required SrtBook book,
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool deleteLocalFiles = false,
     bool deleteStatistics = false,
@@ -1410,7 +1416,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       return deleteBook(
         db: db,
         bookKey: book.bookKey,
-        appModel: appModel,
+        thumbnailsDirectory: thumbnailsDirectory,
         scope: scope,
         deleteLocalFiles: deleteLocalFiles,
         deleteStatistics: deleteStatistics,

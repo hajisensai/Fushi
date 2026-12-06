@@ -15,21 +15,21 @@ import '../helpers/source_guard.dart';
 void main() {
   String read(String path) => maskComments(File(path).readAsStringSync());
 
-  test('AppModel 把三面工厂交给 FushiSyncServerController', () {
-    final String src = read('lib/src/models/app_model.dart');
+  test('互联域装配把三面工厂交给 FushiSyncServerController', () {
+    final String src = read('lib/src/sync/sync_host_assembly.dart');
     final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
     expect(
       flat,
       contains(
         'downloadsFactory: HostProvided<HostDownloadHost Function()>( '
-        '() => downloadCenter.appDownloadHost, )',
+        '() => _downloadCenter.appDownloadHost, )',
       ),
     );
     expect(
       flat,
       contains(
         'subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>( '
-        '() => downloadCenter.appDownloadHost.subscriptions, )',
+        '() => _downloadCenter.appDownloadHost.subscriptions, )',
       ),
     );
     expect(
@@ -73,20 +73,20 @@ void main() {
   });
 
   test('AI 助手会话面（手机把一句话交给电脑办）接到 server，且首页与 host 共用同一份装配', () {
-    final String model = read('lib/src/models/app_model.dart');
+    final String model = read('lib/src/sync/sync_host_assembly.dart');
     expect(
       model,
       contains(
         'assistantFactory: HostProvided<HostAssistantProvider Function()>(',
       ),
     );
-    expect(model, contains('() => createAppAssistantHost(this)'));
+    expect(model, contains('() => createAppAssistantHost(_context)'));
     // 组合 provider：AI 下视频与 AI 助手并存，AI 下视频仍是首页同一份装配。
     final String assembly = read(
       'lib/src/ai/agent/ai_agent_assistant_host.dart',
     );
     expect(assembly, contains('createVideoAcquisitionAssistantHost('));
-    expect(assembly, contains('createAppAgentAssistantHost(appModel)'));
+    expect(assembly, contains('createAppAgentAssistantHost(host)'));
     final String controller = read('lib/src/sync/fushi_server_controller.dart');
     expect(controller, contains('assistant: services.assistantFactory.map('));
     final String home = read('lib/src/pages/implementations/home_page.dart');

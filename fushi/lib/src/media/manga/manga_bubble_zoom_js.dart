@@ -587,44 +587,113 @@ String mangaBubbleZoomJs({
 }
 
 /// 放大浮层角上按钮的样式表：左上「×」收起（`.manga-bz-close`）、右上「⤢ 逐格读」
-/// （`.manga-bz-focus`，manga_bubble_focus_js.dart）。两颗按钮同一套外观：
-/// - MD3（[appleStyle] = false）：40px 圆形深色容器 + 白色图标，悬停 / 按下叠 8% / 12%
-///   的 state layer（`::after`），按下缩到 0.92（同 `FushiPressScale`）、悬停放大 1.06
-///   （同 `FushiHoverLift`）；
-/// - Apple：30px 圆形半透明毛玻璃（`backdrop-filter`）+ 粗笔画 xmark，按下缩到 0.9 并
-///   变暗（iOS 按压惯例），悬停只加深底色。
-/// 视觉尺寸不足 48px 的部分由透明 `::before` 补足命中区（`_bzOnCloseButton` 同口径）。
-/// [motionMs] 来自 Dart 的 `fushiMotionDuration(FushiMotion.short)`：减弱动态效果时为 0，
-/// 此时不写过渡、不做缩放；墨水屏一律不做动效与半透明。
-/// 浮层按钮样式的出处：按墨水屏与收起时长给出整段 CSS。由设计系统契约
-/// （`MangaChromeSkin.bubbleZoomButtonCss`）提供，文档生成器只拼进去。
+/// （`.manga-bz-focus`，manga_bubble_focus_js.dart）。两颗按钮同一套外观，外观分两套
+/// （[_BubbleZoomButtonLook]），由设计系统契约（`MangaChromeSkin.bubbleZoomButtonCss`）
+/// 选 [mangaMaterialBubbleZoomButtonCss] 或 [mangaAppleBubbleZoomButtonCss]，文档生成器只
+/// 拼进去。视觉尺寸不足 48px 的部分由透明 `::before` 补足命中区（`_bzOnCloseButton` 同
+/// 口径）。`motionMs` 来自 Dart 的 `fushiMotionDuration(FushiMotion.short)`：减弱动态
+/// 效果时为 0，此时不写过渡、不做缩放；墨水屏一律不做动效与半透明。
 typedef MangaBubbleZoomButtonCss =
     String Function({required bool einkMode, required int motionMs});
 
-String mangaBubbleZoomButtonCss({
+/// MD3 外观的浮层按钮样式（[_BubbleZoomButtonLook.material]）。
+String mangaMaterialBubbleZoomButtonCss({
   required bool einkMode,
-  required bool appleStyle,
+  required int motionMs,
+}) => _bubbleZoomButtonCss(
+  _BubbleZoomButtonLook.material,
+  einkMode: einkMode,
+  motionMs: motionMs,
+);
+
+/// Apple 外观的浮层按钮样式（[_BubbleZoomButtonLook.apple]）。
+String mangaAppleBubbleZoomButtonCss({
+  required bool einkMode,
+  required int motionMs,
+}) => _bubbleZoomButtonCss(
+  _BubbleZoomButtonLook.apple,
+  einkMode: einkMode,
+  motionMs: motionMs,
+);
+
+/// 浮层按钮的两套外观。
+enum _BubbleZoomButtonLook {
+  /// MD3：40px 圆形深色容器 + 白色图标，悬停 / 按下叠 8% / 12% 的 state layer
+  /// （`::after`），按下缩到 0.92（同 `FushiPressScale`）、悬停放大 1.06（同
+  /// `FushiHoverLift`）。
+  material(size: 40, icon: 20, stroke: 2.2, font: 20),
+
+  /// Apple：30px 圆形半透明毛玻璃（`backdrop-filter`）+ 粗笔画 xmark，按下缩到 0.9
+  /// 并变暗（iOS 按压惯例），悬停只加深底色。
+  apple(size: 30, icon: 13, stroke: 3.2, font: 16);
+
+  const _BubbleZoomButtonLook({
+    required this.size,
+    required this.icon,
+    required this.stroke,
+    required this.font,
+  });
+
+  /// 按钮边长（px）。
+  final int size;
+
+  /// 「×」图标边长（px）。
+  final int icon;
+
+  /// 「×」笔画宽。
+  final double stroke;
+
+  /// 按钮字号（px，「⤢」字形）。
+  final int font;
+
+  /// 非墨水屏的按钮表面。
+  String get surface => switch (this) {
+    _BubbleZoomButtonLook.material =>
+      'border:0;background:rgba(20,20,20,.62);color:#fff;'
+          'box-shadow:0 1px 2px rgba(0,0,0,.3),0 1px 3px 1px rgba(0,0,0,.15);',
+    _BubbleZoomButtonLook.apple =>
+      'border:0;background:rgba(44,44,46,.58);color:rgba(255,255,255,.94);'
+          '-webkit-backdrop-filter:blur(18px) saturate(180%);'
+          'backdrop-filter:blur(18px) saturate(180%);',
+  };
+
+  /// 悬停 / 按下反馈（墨水屏不写）。
+  String interaction({
+    required bool animate,
+    required int motionMs,
+  }) => switch (this) {
+    _BubbleZoomButtonLook.material =>
+      '.manga-bz-close::after,.manga-bz-focus::after{content:"";'
+          'position:absolute;left:0;top:0;right:0;bottom:0;'
+          'border-radius:inherit;background:currentColor;opacity:0;'
+          'pointer-events:none;'
+          '${animate ? 'transition:opacity ${motionMs}ms linear;' : ''}}'
+          '@media (hover:hover){.manga-bz-close:hover::after,'
+          '.manga-bz-focus:hover::after{opacity:.08;}'
+          '${animate ? '.manga-bz-close:hover,.manga-bz-focus:hover{transform:scale(1.06);}' : ''}}'
+          '.manga-bz-close:active::after,.manga-bz-focus:active::after'
+          '{opacity:.12;}'
+          '${animate ? '.manga-bz-close:active,.manga-bz-focus:active{transform:scale(.92);}' : ''}',
+    _BubbleZoomButtonLook.apple =>
+      '@media (hover:hover){.manga-bz-close:hover,.manga-bz-focus:hover'
+          '{background:rgba(44,44,46,.74);}}'
+          '.manga-bz-close:active,.manga-bz-focus:active{opacity:.7;'
+          '${animate ? 'transform:scale(.9);' : ''}}',
+  };
+}
+
+String _bubbleZoomButtonCss(
+  _BubbleZoomButtonLook look, {
+  required bool einkMode,
   required int motionMs,
 }) {
-  final int size = appleStyle ? 30 : 40;
-  final int icon = appleStyle ? 13 : 20;
-  final double stroke = appleStyle ? 3.2 : 2.2;
+  final int size = look.size;
   final int pad = (48 - size) ~/ 2;
   final bool animate = motionMs > 0 && !einkMode;
   const String both = '.manga-bz-close,.manga-bz-focus';
-  final String surface;
-  if (einkMode) {
-    surface = 'background:#fff;color:#000;border:1px solid #000;';
-  } else if (appleStyle) {
-    surface =
-        'border:0;background:rgba(44,44,46,.58);color:rgba(255,255,255,.94);'
-        '-webkit-backdrop-filter:blur(18px) saturate(180%);'
-        'backdrop-filter:blur(18px) saturate(180%);';
-  } else {
-    surface =
-        'border:0;background:rgba(20,20,20,.62);color:#fff;'
-        'box-shadow:0 1px 2px rgba(0,0,0,.3),0 1px 3px 1px rgba(0,0,0,.15);';
-  }
+  final String surface = einkMode
+      ? 'background:#fff;color:#000;border:1px solid #000;'
+      : look.surface;
   final String transition = animate
       ? 'transition:transform ${motionMs}ms cubic-bezier(.2,0,0,1),'
             'background-color ${motionMs}ms linear,opacity ${motionMs}ms linear;'
@@ -634,7 +703,7 @@ String mangaBubbleZoomButtonCss({
       '$both{position:absolute;top:6px;z-index:2;box-sizing:border-box;'
       'width:${size}px;height:${size}px;border-radius:${size ~/ 2}px;'
       'padding:0;margin:0;cursor:pointer;display:flex;align-items:center;'
-      'justify-content:center;font:${appleStyle ? 16 : 20}px/1 sans-serif;'
+      'justify-content:center;font:${look.font}px/1 sans-serif;'
       '-webkit-tap-highlight-color:transparent;user-select:none;'
       '$surface$transition}',
     )
@@ -645,41 +714,12 @@ String mangaBubbleZoomButtonCss({
       'bottom:-${pad}px;}',
     )
     ..write(
-      '.manga-bz-close svg{width:${icon}px;height:${icon}px;'
+      '.manga-bz-close svg{width:${look.icon}px;height:${look.icon}px;'
       'pointer-events:none;}'
       '.manga-bz-close path{fill:none;stroke:currentColor;'
-      'stroke-width:$stroke;stroke-linecap:round;}',
+      'stroke-width:${look.stroke};stroke-linecap:round;}',
     );
   if (einkMode) return css.toString();
-  if (appleStyle) {
-    css
-      ..write(
-        '@media (hover:hover){.manga-bz-close:hover,.manga-bz-focus:hover'
-        '{background:rgba(44,44,46,.74);}}',
-      )
-      ..write(
-        '.manga-bz-close:active,.manga-bz-focus:active{opacity:.7;'
-        '${animate ? 'transform:scale(.9);' : ''}}',
-      );
-  } else {
-    css
-      ..write(
-        '.manga-bz-close::after,.manga-bz-focus::after{content:"";'
-        'position:absolute;left:0;top:0;right:0;bottom:0;'
-        'border-radius:inherit;background:currentColor;opacity:0;'
-        'pointer-events:none;'
-        '${animate ? 'transition:opacity ${motionMs}ms linear;' : ''}}',
-      )
-      ..write(
-        '@media (hover:hover){.manga-bz-close:hover::after,'
-        '.manga-bz-focus:hover::after{opacity:.08;}'
-        '${animate ? '.manga-bz-close:hover,.manga-bz-focus:hover{transform:scale(1.06);}' : ''}}',
-      )
-      ..write(
-        '.manga-bz-close:active::after,.manga-bz-focus:active::after'
-        '{opacity:.12;}'
-        '${animate ? '.manga-bz-close:active,.manga-bz-focus:active{transform:scale(.92);}' : ''}',
-      );
-  }
+  css.write(look.interaction(animate: animate, motionMs: motionMs));
   return css.toString();
 }

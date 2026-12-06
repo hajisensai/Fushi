@@ -259,7 +259,9 @@ void main() {
     test('browserExtensionThemeColors 下发 max-width/height 两变量', () {
       // 变量表在 BrowserExtensionHost，输入（有效尺寸）由 AppModel 现取：两份一起看。
       final String src =
-          appModel.readAsStringSync() + browserExtensionHost.readAsStringSync();
+          appModel.readAsStringSync() +
+          browserExtensionHost.readAsStringSync() +
+          File('lib/src/lookup/popup_dictionary_entry.dart').readAsStringSync();
       // 服务端在查词响应 theme 字段里把用户配置的 popupMaxWidth/Height 作为这两个
       // CSS 变量下发；content.js fushiRender 逐项 setProperty 到 #entries-container，
       // content.css 用同名 var(...) 消费 → 扩展弹窗跟随 app 内弹窗尺寸设置。

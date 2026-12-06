@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:fushi/src/sync/sync_host_assembly.dart';
+
 import 'package:fushi_engine/updates/release_model.dart';
 // archive/archive_io moved to DictionaryImportManager
 // audio_service moved to AudioController
@@ -11,10 +13,8 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/corpus/library_corpus_service.dart';
-import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
@@ -24,7 +24,6 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
     show resolveSubtitleLanguageTarget;
 import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
-import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart';
 import 'package:fushi/src/updates/whats_new.dart';
@@ -54,15 +53,10 @@ import 'package:fushi_engine/media/video/media_server_video_path.dart'
 import 'package:fushi_engine/media/video/media_server/media_server_client_identity.dart'
     show mediaServerClientIdentity, resolveMediaServerClientIdentity;
 import 'package:fushi_engine/media/video/disc/legacy_disc_stream_rows.dart';
-import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
 import 'package:fushi/src/media/video/airing_calendar_loader.dart'
     show AiringCalendarHost;
-import 'package:fushi_engine/media/video/video_local_files.dart'
-    show videoBookDiscTitlePath, videoBookEpisodePath;
 import 'package:fushi_engine/media/video/video_storage.dart' show VideoStorage;
-import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
-    show YoutubeManifestException;
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/video_library_update_probe.dart';
 import 'package:fushi/src/pages/implementations/updates_center_open.dart';
@@ -75,7 +69,6 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:path/path.dart' as path;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/utils/misc/app_icon_apply.dart'
     show reloadAppIconAfterLayoutMove;
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
@@ -142,7 +135,6 @@ import 'package:fushi/src/pages/implementations/text_segmentation_dialog_page.da
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/section_tab_order.dart'
     show
         PrefsSectionTabOrderStore,
@@ -155,7 +147,6 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
-import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/media/collections/library_organize_runner.dart'
     show LibraryOrganizeAutoHost, installLibraryOrganizeAutomatic;
@@ -172,11 +163,9 @@ import 'package:fushi/src/ops/op_gates.dart' show OpGatesHost;
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
-import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
-import 'package:fushi/src/anki/mining_chain.dart';
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_storage_host.dart';
 import 'package:fushi/src/srs/srs_write_relay.dart';
@@ -200,25 +189,14 @@ import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
-import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart'
-    show writeDictionaryMediaCache;
-import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
-import 'package:fushi/src/pages/implementations/popup_settings_injection.dart'
-    show
-        ExtensionDictionaryFont,
-        browserExtensionDictionaryFont,
-        browserExtensionDictionaryFontForView,
-        popupKanjiCardNamesIn;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_settings_drift_store.dart';
-import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
 import 'package:fushi/src/media/floating_dict_channel.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
-import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/dictionary/transform_description_locale.dart';
@@ -235,7 +213,7 @@ import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/lookup/lookup_ime_language.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart'
     show TrackingSeriesCardHost;
-import 'package:fushi/src/lookup/popup_ui_scale.dart';
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/media_history_repository.dart';
@@ -248,11 +226,6 @@ import 'package:fushi/src/media/tracking/plugin/tracking_plugin_engine.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_gate.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
-import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
-import 'package:fushi_engine/sync/online_library_sync.dart'
-    show OnlineLibraryParticipant;
-import 'package:fushi_engine/sync/online_manga_host_reader.dart'
-    show OnlineMangaHostReader;
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi/src/media/manga/download/manga_download_auto_ocr.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
@@ -260,6 +233,7 @@ import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
     show deleteRemovedMangaOcrModelDirs;
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
     show GoogleLensDisclosureScene, hasGoogleLensDisclosure;
@@ -277,14 +251,10 @@ import 'package:fushi/src/media/audiobook/remote/audiobookshelf_remote_playback.
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
-    show DownloadConfirmedIdentityResolver;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
-import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart'
     show TrackingProvider;
@@ -293,53 +263,26 @@ import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeTaskController;
-import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/asr_host/asr_host.dart'
-    show
-        MossBackendPreference,
-        VideoSubtitleLanguage,
-        VideoSubtitleSegmenterMode,
-        appMossProvisionStatus,
-        createAsrTranscriptionService,
-        isAsrSupported,
-        resolveAppVideoSubtitleRecognizer;
-import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart';
-import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
-    show videoSubtitleJobsRootUnder;
+    show createAsrTranscriptionService, isAsrSupported;
 import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
     show BookAudiobookTranscribePort, folderImportTranscribeEnabled;
 import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart'
     show importTranscribedAudiobook;
-import 'package:fushi/src/sync/online_library_items.dart'
-    show AppOnlineLibraryParticipant;
-import 'package:fushi/src/sync/interconnect_host_channel.dart'
-    show kInterconnectConnectTimeout;
 import 'package:fushi/src/ai/agent/ai_agent_assistant_host.dart'
-    show createAppAssistantHost;
+    show AppAssistantHostContext;
 import 'package:fushi/src/sync/backup_service.dart';
-import 'package:fushi/src/sync/deletion_prompt.dart';
-import 'package:fushi_engine/asr/asr_host_job_runner.dart';
-import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
-import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
-import 'package:fushi_engine/sync/host_jobs/host_input_matcher.dart';
-import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/host_identity.dart'
     show HostIdentity, HostIdentityBook;
 import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
-import 'package:fushi/src/sync/interconnect_source_share_sync.dart'
-    show AppInterconnectSourceShareHost;
-import 'package:fushi/src/sync/game_stream_library_host.dart';
-import 'package:fushi/src/sync/game_stream_mining.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
-import 'package:fushi/src/sync/sync_backend.dart';
-import 'package:fushi/src/sync/sync_conflict_prompter.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
@@ -347,9 +290,6 @@ import 'package:fushi/src/sync/plex_settings_widget.dart'
     show mediaServerRouteFailoverForRepository;
 import 'package:fushi/src/media/video/media_server/media_server_library.dart'
     show mediaServerTrackingEpisodeOf;
-import 'package:fushi/src/sync/sync_state_apply_lock.dart';
-import 'package:fushi/src/sync/video_remote_host.dart';
-import 'package:fushi/src/sync/video_remote_library_port.dart';
 import 'package:fushi/src/models/theme_notifier.dart' as theme_notifier;
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, CustomThemeEntry;
@@ -367,7 +307,6 @@ import 'package:fushi/src/media/music/server/music_server_offline_queue.dart'
     show MusicServerOfflineQueue, musicServerUnreachable;
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinTransportException;
-import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_library_scanner.dart'
     show onMusicSourceScanned;
 import 'package:fushi/src/media/source_library/game_source_scanner.dart'
@@ -378,15 +317,9 @@ import 'package:fushi/src/media/music/video_audio_to_music_migration.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
     show defaultVideoSubtitleJobsRoot;
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
-import 'package:fushi/src/media/music/music_remote_media.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show MusicServerBinding;
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
-import 'package:fushi/src/media/music/metadata/music_video_service.dart'
-    show AppMusicHostVideoMatcher, MusicVideoService;
-import 'package:fushi/src/media/music/server/youtube_music_gate.dart'
-    show isYoutubeMusicSourceAvailable;
 import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
@@ -401,42 +334,20 @@ import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
 import 'package:fushi/src/models/anki_integration.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
-import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart'
     show InterconnectHostFanout;
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/dictionary_transfer_service.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart'
     show applyInterconnectHostLookupIntent;
-import 'package:fushi/src/sync/remote_audio_lookup_bytes.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
-import 'package:fushi_engine/media/video/video_cover_extractor.dart'
-    show extractVideoCover;
-import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
-import 'package:fushi_engine/sync/remote_mining_target.dart'
-    show
-        FushiRemoteMiningTargetService,
-        RemoteMineLanding,
-        RemoteMiningTarget,
-        kRemoteMiningKindAnki,
-        kRemoteMiningKindReview;
-import 'package:fushi/src/sync/host_remote_mining_targets.dart';
-import 'package:fushi/src/anki/forwarded_mine_codec.dart';
-import 'package:fushi_engine/sync/immersion_mine_payload.dart';
-import 'package:fushi/src/mining/bilibili_clip_miner.dart';
 import 'package:fushi/src/mining/galgame_add_flow.dart'
     show adoptSourceScannedGames;
-import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
-import 'package:fushi/src/mining/mining_image_mode_target.dart';
-import 'package:fushi_engine/mining/immersion_mining_request.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart';
-import 'package:fushi/src/mining/youtube_clip_miner.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
@@ -445,12 +356,8 @@ import 'package:fushi/src/settings/settings_schema.dart'
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
-import 'package:fushi/src/sync/extension_profile_api.dart'
-    show ExtensionRequestServices;
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
-import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
-    show isRemoteFetchNetworkFailure, kMiningAnimatedPlayOnceZoneKey;
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -665,6 +572,24 @@ final Provider<LocalAudioManager> localAudioProvider =
       (Ref<LocalAudioManager> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.localAudioManager)),
     );
+
+/// 弹窗 / 悬浮词典入口（`:popup` 进程热复用对账、弹窗写回偏好重读、「在弹窗里查」、弹窗外观
+/// 与词典 CSS 输入）。进程级。
+final Provider<PopupDictionaryEntry> popupDictionaryEntryProvider =
+    Provider<PopupDictionaryEntry>(
+      (Ref<PopupDictionaryEntry> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.popupDictionary)),
+    );
+
+/// 进程级的互联域（[SyncHostAssembly]）：LAN 互联服务端装配、远程查词 / 挖词 / 历史、互联「保存到」、
+/// 游戏串流制卡、同步冲突 / 删除确认弹窗与同步后刷新、浏览器扩展按配置视图处理请求。依赖方跟着它的
+/// 通知重建（同步落库后的刷新、删除传播应用完、对端删了本地音频库）。
+final Provider<SyncHostAssembly> syncHostProvider = Provider<SyncHostAssembly>(
+  (Ref<SyncHostAssembly> ref) => _followService(
+    ref,
+    ref.watch(appProvider.select((AppModel m) => m.syncHost)),
+  ),
+);
 
 /// 进程级的音频控制（播放流、音频 handler）。
 final Provider<AudioController> audioControllerProvider =
@@ -892,7 +817,11 @@ class AppModel
         StudyGoalHost,
         TrackingSeriesCardHost,
         AiringCalendarHost,
-        OpGatesHost {
+        OpGatesHost,
+        AppAssistantHostContext,
+        AppHostSelfUpdaterContext,
+        LookupAudioHost,
+        SyncHostContext {
   /// Platform-specific service implementations, injected at construction.
   @override
   final PlatformServices platformServices;
@@ -919,9 +848,12 @@ class AppModel
     // getOverrideThumbnailFilename 读它，未初始化会抛 LateInitializationError。测试里
     // 复用 databaseDirectory（存在且可写）即可，不读它的既有调用点不受影响。
     _thumbnailsDirectory = databaseDirectory;
-    _localAudioOrNull = LocalAudioManager(
-      prefsRepo: prefsRepo,
-      databaseDirectory: databaseDirectory,
+    _localAudioSlot.replace(
+      _ownerScope,
+      () => LocalAudioManager(
+        prefsRepo: prefsRepo,
+        databaseDirectory: databaseDirectory,
+      ),
     );
   }
 
@@ -992,18 +924,11 @@ class AppModel
     _mediaTrackingServiceSlot.replace(_ownerScope, () => service);
   }
 
-  /// 全应用共享的冲突弹窗调度器：三处同步入口（手动 / 关书后 / app 启动）
-  /// 共用同一份会话级 snooze + 单飞状态，避免冲突弹窗互相重入或反复打扰。
-  final SyncConflictPrompter syncConflictPrompter = SyncConflictPrompter();
-
-  /// 删除传播的「其他设备已删除，本地也删？」确认弹窗调度器（同冲突弹窗纪律：会话级
-  /// snooze + 单飞）。同步消费到远端删除标记后经 [presentDeletionCandidates] 弹出。
-  final DeletionPromptPrompter syncDeletionPrompter = DeletionPromptPrompter();
-
   /// 7a 远程刮削：host 端需要一个刮削控制器代客户端搜候选 / 重刮。控制器归
   /// HomePage 持有并按偏好重建（它是唯一持 `VideoScrapeOperationGate` 的实例，
   /// host 不自造第二个协调器），HomePage 在 initState 登记、dispose 清除；未登记
   /// （弹窗词典 / 悬浮词典入口没有 HomePage）→ host 报「不支持远程刮削」。
+  @override
   Future<VideoSourceScrapeTaskController?> Function()?
   videoScrapeControllerResolver;
 
@@ -1020,697 +945,24 @@ class AppModel
   /// 纯派生缓存（按绝对路径记，换设备 / 换数据位置后全部失效），落平台缓存根
   /// （[EngineStorageArea.contentHashCache]）：不进数据根，就不会被「更改数据位置」
   /// 整树搬走，也不在备份的打包范围里；系统 / 用户清缓存只意味着下次重算。
+  @override
   late final FileContentHashCache contentHashCache = FileContentHashCache(
     locateStore: () async => File(
       (await AppPaths.areaDirectory(EngineStorageArea.contentHashCache)).path,
     ),
   );
 
-  /// 手机字幕遥控器的播放器适配宿主：当前视频页登记 / 注销播放绑定，互联服务端
-  /// 经 [syncServerController] 把它注入为 `videoRemoteControlV1` 能力。
-  late final VideoRemoteHost videoRemoteHost = VideoRemoteHost(
-    favorites: () => FavoriteSentenceRepository(database),
-    favoriteChanges: () => FavoriteSentenceRepository(database).watchChanges(),
-    // 点播：手机遥控从电脑视频库里选片、让电脑播放（不必先在电脑上开视频）。
-    library: createVideoRemoteLibrary(
-      database: () => database,
-      navigatorKey: navigatorKey,
-      stopAudiobook: () => audiobookHost.audiobookSession.stop(),
-    ),
-  );
+  /// 互联域（F7 方案表第 10 项 [SyncHostAssembly]）：LAN 互联服务端装配、远程查词 / 挖词 / 历史、
+  /// 互联「保存到」、游戏串流制卡与游戏库、同步冲突 / 删除确认弹窗与同步后刷新、浏览器扩展按配置
+  /// 视图处理请求。进程级；依赖经 [SyncHostContext]（本类实现）现取。它的通知接到本类的全局广播
+  /// （与拆分前同步落库后的重建时机一致）。Riverpod 侧经 [syncHostProvider] 取。
+  @override
+  late final SyncHostAssembly syncHost = createSyncHost()
+    ..addListener(notifyListeners);
 
-  /// 互联 host 的远程自更新实现（见 [createAppHostSelfUpdater]）。
-  late final AppHostSelfUpdater hostSelfUpdater = createAppHostSelfUpdater(
-    this,
-  );
-
-  /// App 级 Fushi LAN 同步服务端宿主：生命周期归 AppModel（整个会话），
-  /// 不再绑在设置页 widget 上——否则切出「同步与备份」页就把服务端关了（BUG-085）。
-  /// 启动时若用户启用了 host 则自动开，仅在用户关闭开关或退出 app 时停。配对批准
-  /// 弹窗经全局 [navigatorKey]，故在任意界面都能弹。
-  late final FushiSyncServerController
-  syncServerController = FushiSyncServerController(
-    navigatorKey: navigatorKey,
-    database: () => database,
-    syncDataDir: () => databaseDirectory.path,
-    // TODO-1356: advertise this device's real per-platform name (hardware model
-    // on mobile, hostname on desktop) so peers never see "localhost".
-    deviceInfo: platformServices.deviceInfo,
-    services: AppHostServices(
-      remoteLookupServiceFactory: createRemoteLookupService,
-      miningServiceFactory: HostProvided<FushiRemoteMiningService Function()>(
-        createRemoteMiningService,
-      ),
-      videoRemoteServiceFactory: HostProvided<VideoRemoteService Function()>(
-        () => videoRemoteHost,
-      ),
-      videoRemoteStopped: HostProvided<Future<void> Function()>(
-        () => videoRemoteHost.releaseController(),
-      ),
-      historyServiceFactory: HostProvided<FushiRemoteHistoryService Function()>(
-        createRemoteHistoryService,
-      ),
-      // 漫画 P3：互联 host 代跑 OCR（/api/ocr/* + capabilities.mangaOcr）。工厂来自
-      // manga_ocr_provider（唯一引用 MangaOcrServiceImpl 的文件）；不支持内置 OCR 的
-      // 平台（移动端）也接线——capability 会如实报 supported=false，client 据此隐藏。
-      mangaOcrServiceFactory: HostProvided<MangaOcrService Function()>(
-        () => createSelectedMangaOcrService(() => prefsRepo.mangaOcrLocalModel),
-      ),
-      // 对端（手机）可在引擎下拉里点名本机的某个模型跑，不必跟着本机当前选择走。
-      mangaOcrModelServicesFactory:
-          HostProvided<Map<String, MangaOcrService> Function()>(
-            createMangaOcrHostModelServices,
-          ),
-      // 通用任务（ASR 转录）/ 代下载 / 内容订阅：此前只有无头 fushi_server 接线，
-      // app 当 host 时这三条端点 404，对端「下载到 <电脑>」的选项因此不出现。
-      // 全部挂在本机既有的服务上（ASR 服务工厂与转录弹层同一份；下载管线 / 订阅
-      // 服务 / registry 经 [appDownloadHost] 每次现取）。
-      hostJobsFactory: HostProvided<Future<HostJobManager> Function()>(
-        () async {
-          final HostJobManager jobs = HostJobManager(
-            jobRoot: Directory(
-              EngineStorageArea.hostJobs.pathUnder(databaseDirectory.path),
-            ),
-            // 对端交来的有声书转录：本机有声书库里已有内容相同的音频就不必上传。
-            inputMatcher: HostInputMatcher(
-              candidates: () => hostAudiobookInputCandidates(database),
-              cache: contentHashCache,
-            ),
-            runners: <HostJobRunner>[
-              AsrHostJobRunner(
-                serviceFactory: (AsrAudioProfile profile) =>
-                    createAsrTranscriptionService(audioProfile: profile),
-                resolveVideoPath: _resolveHostVideoPath,
-              ),
-              // 视频日语字幕管线（识别 + AI 校对 + 导出）：识别器挑选、AI 指派、作品
-              // 上下文与专名表都与视频页面板同一份装配；管线缓存与面板共用同一个根，
-              // 同一集从哪条入口跑都续同一份进度。
-              VideoSubtitleHostJobRunner(
-                resolveRecognizer:
-                    (
-                      VideoSubtitleSegmenterMode mode,
-                      MossBackendPreference mossBackend,
-                      VideoSubtitleLanguage language,
-                    ) => resolveAppVideoSubtitleRecognizer(
-                      mode: mode,
-                      mossBackend: mossBackend,
-                      language: language,
-                    ),
-                pipelineJobsRoot: videoSubtitleJobsRootUnder(
-                  await AppPaths.supportRootDirectory(),
-                ),
-                database: () => database,
-                resolveVideoPath: _resolveHostVideoPath,
-                resolveDiscTitlePath: _resolveHostDiscTitlePath,
-                aiSettings: () => prefsRepo,
-                mossStatus: appMossProvisionStatus,
-              ),
-            ],
-          );
-          await jobs.load();
-          return jobs;
-        },
-      ),
-      downloadsFactory: HostProvided<HostDownloadHost Function()>(
-        () => downloadCenter.appDownloadHost,
-      ),
-      subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>(
-        () => downloadCenter.appDownloadHost.subscriptions,
-      ),
-      // 把本机 BT 引擎借给已配对设备（对端「下载后端 = 互联设备」）。
-      torrentEngineFactory: HostProvided<HostTorrentEngine Function()>(
-        () => downloadCenter.appPeerTorrentEngine,
-      ),
-      // AI 助手会话：手机经互联把「下载 xxx」交给本机，用本机的 AI 指派 / 资源
-      // 搜索 / 下载管线办（装配与首页对话页入口同一份）；另有整场 AI 助手会话
-      // （feature `agent`，工具集是本机的操作目录，记账与撤销落本机）。
-      assistantFactory: HostProvided<HostAssistantProvider Function()>(
-        () => createAppAssistantHost(this),
-      ),
-      // 互联共享音乐库（设计 2026-11-23，拍板 design-imusic-q2：与视频库 / 书库同级，跟着互联总开关走，
-      // 不另设开关）：与无头服务端同一个引擎实现。
-      musicLibraryFactory: HostProvided<EngineMusicLibraryHost Function()>(
-        () => EngineMusicLibraryHost(
-          database: () => isDatabaseReady ? database : null,
-          // 网络来源（SFTP / WebDAV / AList）曲目由 host 用自己的来源解析器代读（design-imusic-q4），
-          // 与本机播放同一个解析器（按来源缓存连接）。
-          networkSource: (MusicTrackRow row) async {
-            final MusicRemoteMediaResolver? resolver = musicRemoteMediaResolver;
-            if (resolver == null) return null;
-            final MusicRemoteStream? s = await resolver.resolve(
-              MusicPlayItem(
-                trackUid: row.trackUid,
-                path: rootRegistry.localPathOrEmpty(row.path),
-                title: row.title,
-                sourceId: row.sourceId,
-              ),
-            );
-            return s == null
-                ? null
-                : (url: Uri.parse(s.url), headers: s.headers);
-          },
-          // 客户端请这台 host 重新匹配 / 绑定 MV（design-imusic-q9）：host 用自己的 MV 服务对自己的
-          // 文件跑；在线搜索受这台 host 自己的 YouTube 合规门约束。
-          videoMatcher: AppMusicHostVideoMatcher(
-            () => MusicVideoService(database: database),
-            online: () => isYoutubeMusicSourceAvailable,
-          ),
-        ),
-      ),
-      // 对端点名「给这个视频补字幕」：与刮削后自动补同一个服务（运行时随下载管线
-      // 起停，每次现取）。
-      videoSubtitleBackfill: HostProvided<VideoSubtitleBackfillRunner>(
-        (String videoId, {String? language}) => backfillLibraryVideoSubtitle(
-          database: database,
-          service: downloadCenter.videoSubtitleBackfillService,
-          videoId: videoId,
-          confirmedIdentities: DownloadConfirmedIdentityResolver(database),
-          language: language,
-          seriesLanguage: downloadCenter.seriesSubtitleLanguage,
-        ),
-      ),
-      // 引擎按请求实时读的 host 偏好（「允许为对端转码视频」）：给仓库本体而不是
-      // 启动时的快照，用户改完设置不必重启互联服务。
-      prefsStore: HostProvided<PrefStore Function()>(() => prefsRepo),
-      // 「互联主机」AI 提供商：已配对设备把补全交给本机，用本机配的提供商执行。
-      aiRelaySettings: HostProvided<AiSettingsSource Function()>(
-        () => prefsRepo,
-      ),
-      // 已配对设备远程更新本机（反馈 Pp8XPyve0N）。同一个实例跨互联服务重启存活：
-      // 在途下载的进度不因用户开关一次互联而丢。
-      hostSelfUpdater: HostProvided<HostSelfUpdater Function()>(
-        () => hostSelfUpdater,
-      ),
-      // 标记为「我的设备」的已配对设备跟随本机 Fushi 账户自动登录：对端只交来它自己的
-      // 公钥，由本机账户代绑。
-      // 排行榜服务是 Riverpod 单例（随 Profile 重建），经全局 navigatorKey 的容器现取。
-      // 复习远程刷卡：已配对设备在本机复习上出卡 / 作答（复习模块关着时 SrsAppHost.current 为 null）。
-      srsRemoteStore: HostProvided<SrsRemoteStoreService? Function()>(
-        () => SrsAppHost.current?.remoteStore,
-      ),
-      // 已配对设备一轮复习同步跑完问本机加入了没有（BUG-4320）：与本机目录那一轮的闸门同一个判据
-      // （srs_app_runtime.dart `firstSyncConfirmed`）。
-      srsSync2Joined: HostProvided<bool Function()>(
-        () => prefsRepo.srsSync2MergeConfirmed,
-      ),
-      leaderboardLinkHost:
-          HostProvided<InterconnectLeaderboardLinkHost Function()>(
-            () => AppLeaderboardLinkHost(
-              enabled: () => SyncRepository(
-                database,
-              ).isInterconnectLeaderboardLinkHostEnabled(),
-              // 只认配对审批时选了「这是我的设备」/ 之后手动标记的 peer。
-              isOwnerDevicePeer: (String token) =>
-                  SyncRepository(database).isOwnerDevicePeerToken(token),
-              service: () {
-                final BuildContext? context = navigatorKey.currentContext;
-                if (context == null) return null;
-                return ProviderScope.containerOf(
-                  context,
-                  listen: false,
-                ).read(leaderboardServiceProvider);
-              },
-            ),
-          ),
-      // 互联「来源共享」：服务器来源与插件包只发给本机主人标过「我的设备」的 peer。
-      sourceShareHost: HostProvided<InterconnectSourceShareHost Function()>(
-        () => AppInterconnectSourceShareHost(
-          database: () => database,
-          enabled: () =>
-              SyncRepository(database).isInterconnectSourceShareHostEnabled(),
-          isOwnerDevicePeer: (String token) =>
-              SyncRepository(database).isOwnerDevicePeerToken(token),
-          pluginStores: sourceSharePluginStoresOf,
-        ),
-      ),
-      // 互联「插件中继」：替没有插件运行时的「我的设备」代跑本机插件。本机自己跑不了插件
-      // （合规门 / 原生库）时不接线；开关与「我的设备」判据同来源共享，按请求现读。
-      pluginRelayHost: HostProvided<InterconnectPluginRelayHost? Function()>(
-        () => isMusicPluginSourcesAvailable
-            ? AppMusicPluginRelayHost(
-                manager: () => musicHost.musicPluginManager,
-                enabled: () => SyncRepository(
-                  database,
-                ).isInterconnectSourceShareHostEnabled(),
-                isOwnerDevicePeer: (String token) =>
-                    SyncRepository(database).isOwnerDevicePeerToken(token),
-                httpClientFactory: createAppHttpClient,
-                sharedItems: () => SyncRepository(
-                  database,
-                ).getInterconnectSourceShareHostItems(),
-              )
-            : null,
-      ),
-      libraryFactory: HostProvided<AppLibraryHost>(
-        AppLibraryHost(
-          // 宿主可以不给的那几样：全是请求到了才读库的闭包，不开库也能构造。钩子表
-          // （`syncServerController.hostSlots` → docs/agent/server-parity-gaps.md）读的就是这一份，
-          // 控制器 start 时原样交给下面的 build，库服务装的与表里列的不会两样。
-          dependencies: LibraryHostDependencies(
-            // 反馈 Jq1_ujHa4t：对端推来的 PDF 原件（服务器按内容嗅探后交给 `pdfBooks` 模块）。
-            // 接了它本 host 才有这个模块、才在 capabilities 宣称 `liveLibrary.pdfBooks`，client 据此推 PDF。
-            pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
-              (File pdfFile, String title) =>
-                  PdfImporter.importPushed(database, pdfFile, title),
-            ),
-            // 对端删书时 host 上 DB 行以外、只有 app 知道放在哪的东西：override 书名与封面
-            // （#3722 c37 审查遗留，同 BUG-4973）。解压目录与有声书持久目录归回收器（BUG-5825）。
-            bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>(
-              (EpubBookRow row) => ReaderFushiSource.instance
-                  .cleanupBookFilesForHostDelete(appModel: this, row: row),
-            ),
-            // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
-            // 宿主，只能经互联读）。
-            onlineMangaReader: HostProvided<OnlineMangaHostReader>(
-              InterconnectOnlineMangaHostReader(
-                onlineSourcesHost.onlineMangaLibraryService,
-              ),
-            ),
-            // 在线源条目跨设备同步（拍板台 mY5VWg1nD-）：对端交来的清单并进本机库，
-            // GET 时附上本机自己的清单。
-            onlineLibraryParticipant: HostProvided<OnlineLibraryParticipant>(
-              AppOnlineLibraryParticipant(() => database),
-            ),
-          ),
-          build: (LibraryHostDependencies hostDependencies) => LocalLibraryHostService(
-            database: () => database,
-            dictionaryResourceRoot: dictionaryResourceDirectory,
-            hostDependencies: hostDependencies,
-            scrapeController: () async => videoScrapeControllerResolver?.call(),
-            refreshDictionaryCache: () async {
-              // host 侧（互联对端上传/删除词典）直接改 DB，Dart 侧内存 cache 不会自己
-              // 跟上：不先 loadFromDb，引擎重装读的还是旧列表，刚被
-              // 删掉的那本会被重新映射回引擎——幽灵词典，且它的目录再也删不掉
-              // （BUG-1756）。
-              await dictRepo.loadFromDb();
-              await dictionaryLookup.reloadEngine();
-              dictRepo.clearDictionaryResultsCache();
-            },
-            runExclusive: runExclusiveWithSync,
-            // BUG-2717：对端推来的聚合快照 / 合集清单只和「本地落库步骤」互斥，不排在
-            // 本机整轮自动同步后面（整轮可能是几分钟的云备份，对端 15s 就超时）。本机
-            // 出站同步的聚合 / 合集落库持的是同一把窄锁，见 sync_state_apply_lock.dart。
-            runSyncStateExclusive: runExclusiveWithSyncStateApply,
-            // BUG-714: 必须接线 importBookFromFile，否则 host 收到对端 client 的
-            // PUT /api/library/books/<title> 时 importBook 抛 UnsupportedError，被
-            // 服务端 catch 成 HTTP 500，互联/live 书籍推送（client→host）整体失效。
-            // 生产实现即文档约定的 EpubImporter.importFromPath（tmp 文件名 = <title>.epub，
-            // fileName 用作 epubPath 与标题回退）。
-            //
-            // 互联完整支持批次：先做漫画包内容嗅探（zip 根含 manga.json = 漫画书目录整
-            // 树包），命中走 MangaImporter 的既有两遍式校验落库（防穿越/缺图/同名策略/
-            // 回滚全部复用）；否则按 EPUB。端点与 tmp 命名不变，内容即真相。
-            importBookFromFile: (File bookFile) async {
-              if (await isMangaPackage(bookFile)) {
-                // tmp 文件名 = <URL raw title>.epub（_serveAssetPackage 按端点 id 命名），
-                // 去扩展名即身份标题。
-                return importMangaPackageFile(
-                  db: database,
-                  file: bookFile,
-                  title: path.basenameWithoutExtension(bookFile.path),
-                );
-              }
-              return EpubImporter.importFromPath(
-                db: database,
-                filePath: bookFile.path,
-                fileName: path.basename(bookFile.path),
-              );
-            },
-            // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
-            // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
-            // BUG-3702：path 是本机落点（偏好读边界按本机的根解析逻辑路径）。
-            localAudioEntries: () => localAudioManager.entries,
-            localAudioStagingDir: temporaryDirectory,
-            onLocalAudioImported: importSyncedLocalAudioDb,
-            audioDatabaseRoot: Directory(
-              EngineStorageArea.audiobooks.slashJoinedPathUnder(
-                appDirectory.path,
-              ),
-            ),
-            // 互联「配置文件」（Profile）双向搬运（用户诉求：把一台设备调好的配置搬到另一台）。
-            // 三条依赖都注入回调而不是把 ProfileRepository 拖进 host service：它的构造还要
-            // anki repo 与「词典装没装」的磁盘判据，那两样只有 AppModel 这里凑得齐。
-            isProfileTransferEnabled: () =>
-                SyncRepository(database).isInterconnectProfileTransferEnabled(),
-            exportActiveProfileJson: () async {
-              final ProfileRepository repo = interconnectProfileRepository();
-              final int activeId = await repo.getActiveProfileId();
-              if (activeId < 0) {
-                // 没有激活 Profile（理论上 ensureDefaultProfile 之后不该出现）：如实报错，
-                // 别回一份空 JSON 让对端导入出一个空配置。
-                throw StateError('no active profile to export');
-              }
-              return repo.exportProfileToJson(
-                activeId,
-                // 与「配置管理」页导出同参：把指向本机 custom_fonts/ 的绝对路径剥成相对，
-                // 免得对端拿到一堆指向不存在目录的字体路径。
-                fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-                  appDirectory.path,
-                ),
-              );
-            },
-            // 推送方随书带来的显示名：走 ReaderFushiSource（写穿 MediaSource 内存缓存，
-            // 只写 DB 的话 host 书架会一直显示旧名直到重启）。
-            adoptOverrideTitle:
-                ({
-                  required String bookKey,
-                  required String title,
-                  required int updatedAt,
-                }) {
-                  final ReaderFushiSource source = ReaderFushiSource.instance;
-                  return source.adoptOverrideTitleIfNewer(
-                    item: source.overrideTitleMediaItemForBookKey(bookKey),
-                    title: title,
-                    updatedAt: updatedAt,
-                  );
-                },
-            importProfileJson: (String json) async {
-              final ProfileRepository repo = interconnectProfileRepository();
-              try {
-                // 永远 createNew：入站配置不得覆盖本机任何既有 Profile，也不动当前激活的。
-                final int id = await repo.importProfileFromJson(json);
-                final ProfileRow? row = await repo.getProfileById(id);
-                return row?.name ?? 'profile';
-              } on ProfileImportException catch (e) {
-                // wire 层只认 FormatException → 400（见 InterconnectProfileHost 的契约），
-                // 不让 profile 层的异常类型漏进 sync 层。
-                throw FormatException(e.toString());
-              }
-            },
-            // 每个视频挑 sidecar 的目标语言由 host 按视频逐个解析（合集系列字幕语言 >
-            // 字幕工作台默认语言 > 视频语言 > 刮削原语言 > 默认内容语言），不再全库固定日语。
-            videoSubtitleExplicitLanguage: () =>
-                prefsRepo.jimakuDefaultLanguage,
-            videoDefaultContentLanguage: () => defaultContentLanguage,
-            // client→host 视频上传（syncVideoFiles 开关驱动）：落 <documents>/remote_videos
-            // （与 client 下载远端视频落点一致，AppPaths.remoteVideosDirectory 同目录）。
-            videoCoversDirectory: VideoStorage.coversDir,
-            uploadedVideoRoot: Directory(
-              EngineStorageArea.remoteVideos.slashJoinedPathUnder(
-                appDirectory.path,
-              ),
-            ),
-            // 上传视频封面 best-effort 抽帧（桌面 ffmpeg；移动端无则留空占位）。
-            videoCoverExtractor:
-                ({required String videoPath, required String bookUid}) =>
-                    extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-            // 对端「从所有设备删除」：只按内容身份删（HBK-AUDIT-022），不存在则幂等跳过。
-            removeLocalAudioEntry: (String contentId) async {
-              if (await localAudioManager.removeByContentId(contentId) > 0) {
-                notifyListeners();
-              }
-            },
-          ).modules,
-        ),
-      ),
-    ),
-  );
-
-  /// 自动同步（关书后 / app 启动）拿到报告后，若有冲突则弹解决对话框。
-  /// fire-and-forget：present 是 barrier 对话框，不阻塞调用方；异常兜住并记日志，
-  /// 不让它逃成未捕获 async error。签名与 [SyncReportCallback] typedef 完全一致，
-  /// 故两处自动同步入口可直接传方法引用，无需再包 lambda。
-  void presentAutoConflicts(SyncRunReport report, SyncRemote backend) {
-    if (report.conflicts.isEmpty) return;
-    syncConflictPrompter
-        .present(
-          navigatorKey: navigatorKey,
-          db: database,
-          backend: backend,
-          conflicts: report.conflicts,
-          source: ConflictSource.auto,
-          inBook: isMediaOpen,
-        )
-        .catchError((Object e, StackTrace s) {
-          debugPrint('[sync] auto conflict prompt failed: $e');
-        });
-  }
-
-  /// 同步报告产出后的统一 UI 回调（onReport）：并列触发**冲突弹窗**与**删除传播确认
-  /// 弹窗**。两者独立（无冲突时仍可能有删除候选，反之亦然），故不能嵌套在
-  /// [presentAutoConflicts] 的 early-return 之内。签名与 [SyncReportCallback] 一致。
-  void presentSyncPrompts(SyncRunReport report, SyncRemote backend) {
-    presentAutoConflicts(report, backend);
-    presentDeletionCandidates(report, backend);
-  }
-
-  /// 同步消费到「远端已删 ∧ 本地在库」候选后，弹逐条确认框让用户选是否本地也删。
-  /// fire-and-forget（present 是 barrier 对话框，不阻塞）；解析 itemKey→展示标题后交
-  /// [DeletionPromptPrompter]。删除应用与基线推进在 prompter 内完成。
-  void presentDeletionCandidates(SyncRunReport report, SyncRemote backend) {
-    if (report.deletionCandidates.isEmpty) return;
-    _presentDeletionCandidatesAsync(report).catchError((
-      Object e,
-      StackTrace s,
-    ) {
-      debugPrint('[sync] deletion prompt failed: $e');
-    });
-  }
-
-  Future<void> _presentDeletionCandidatesAsync(SyncRunReport report) async {
-    final List<DeletionCandidateView> views = await _resolveDeletionViews(
-      report.deletionCandidates,
-    );
-    if (views.isEmpty) return;
-    await syncDeletionPrompter.present(
-      navigatorKey: navigatorKey,
-      db: database,
-      views: views,
-      highWaterMsByScope: report.deletionTombstonesHighWaterMsByScope,
-      applyDeletions: _applyConfirmedDeletions,
-      source: ConflictSource.auto,
-      inBook: isMediaOpen,
-    );
-  }
-
-  /// itemKey（bookKey/bookUid/displayName，用户看不懂）→ 展示标题（书名/视频名）。
-  /// 查不到标题时退回 itemKey（绝不因缺标题吞掉候选）。
-  Future<List<DeletionCandidateView>> _resolveDeletionViews(
-    List<DeletionPropagationCandidate> candidates,
-  ) async {
-    final Map<String, String> bookTitles = <String, String>{
-      for (final EpubBookMeta r in await database.getEpubBookMetas())
-        r.bookKey: r.title,
-    };
-    final Map<String, String> videoTitles = <String, String>{
-      for (final VideoBookRow r in await database.allVideoBooks())
-        r.bookUid: r.title,
-    };
-    // 纯字幕书（standalone SRT）：itemKey 是 uid，展示其 title（TODO-2470 死角①）。
-    final Map<String, String> srtTitles = <String, String>{
-      for (final SrtBookRow r in await database.getAllSrtBooks())
-        r.uid: r.title,
-    };
-    // 音乐曲目：itemKey 是内容派生的 track_uid，展示曲名。
-    final Map<String, String> musicTitles = <String, String>{
-      for (final MusicTrackRow r in await database.listMusicTracks())
-        r.trackUid: r.title,
-    };
-    // 本地音频库：itemKey 是内容身份（HBK-AUDIT-022），展示本机这份库的显示名。
-    final Map<String, String> localAudioTitles = <String, String>{};
-    for (final LocalAudioDbEntry e in localAudioManager.entries) {
-      final String? id = await resolveLocalAudioContentId(e);
-      if (id != null) localAudioTitles.putIfAbsent(id, () => e.displayName);
-    }
-    // 收藏句：itemKey 是内容键（用户看不懂），从本地在库收藏句解析回句子文本展示。
-    // deleteLocal 候选必是本地仍在库者，映射通常命中；查不到退回 itemKey。
-    final Map<String, String> favSentenceTexts = <String, String>{
-      for (final FavoriteSentence s in await FavoriteSentenceRepository(
-        database,
-      ).getAll())
-        FavoriteSentenceRepository.itemKeyOf(s): s.text,
-    };
-    return <DeletionCandidateView>[
-      for (final DeletionPropagationCandidate c in candidates)
-        DeletionCandidateView(
-          candidate: c,
-          // 命名统一 Phase 3.4：墓碑 mediaType 经 [SyncTombstoneKind.tryParse]
-          // 显式解析（未知种类 → null → 原样展示 itemKey，透传语义不变）。
-          title: switch (SyncTombstoneKind.tryParse(c.mediaType)) {
-            // 有声书与其 epub 共享 bookKey，借书名；查不到退回 itemKey。
-            SyncTombstoneKind.book ||
-            SyncTombstoneKind.audiobook => bookTitles[c.itemKey] ?? c.itemKey,
-            SyncTombstoneKind.video => videoTitles[c.itemKey] ?? c.itemKey,
-            SyncTombstoneKind.srtbook => srtTitles[c.itemKey] ?? c.itemKey,
-            // 收藏词：itemKey 是 NUL 连接键，展示其中的 expression（词本身）。
-            SyncTombstoneKind.favoriteword =>
-              parseFavoriteWordItemKey(c.itemKey)?.expression ?? c.itemKey,
-            SyncTombstoneKind.favoritesentence =>
-              favSentenceTexts[c.itemKey] ?? c.itemKey,
-            SyncTombstoneKind.music => musicTitles[c.itemKey] ?? c.itemKey,
-            // localaudio：itemKey 是内容身份，展示本机这份库的显示名。
-            SyncTombstoneKind.localaudio =>
-              localAudioTitles[c.itemKey] ?? c.itemKey,
-            // null = 未知种类原样展示。浏览器历史 / 书签只经聚合快照传播、不进
-            // 确认清单，到不了这里，兜底原样展示。
-            SyncTombstoneKind.webhistory ||
-            SyncTombstoneKind.webbookmark ||
-            null => c.itemKey,
-          },
-        ),
-    ];
-  }
-
-  /// 应用用户确认的删除：逐条按 mediaType 删本地（[DeleteScope.keepLocalOnly] /
-  /// propagateDeletion:false——绝不回写墓碑造成传播循环）。删完刷新书架/视频列表。
-  Future<void> _applyConfirmedDeletions(
-    List<DeletionPropagationCandidate> confirmed,
-  ) async {
-    bool deletedVideoBook = false;
-    // 书逐本不回收数据库空间，整批结束后回收一次（与视频同一纪律）。
-    bool deletedBook = false;
-    for (final DeletionPropagationCandidate c in confirmed) {
-      try {
-        // 命名统一 Phase 3.4：墓碑 mediaType 经 [SyncTombstoneKind.tryParse]
-        // 显式解析后穷尽 switch（加种类时编译器强制补分支）；未知种类 → null
-        // 分支，跳过但留痕（语义与旧 default 一致）。
-        switch (SyncTombstoneKind.tryParse(c.mediaType)) {
-          case SyncTombstoneKind.book:
-            final DeleteBookResult result = await ReaderFushiSource.instance
-                .deleteBook(
-                  db: database,
-                  bookKey: c.itemKey,
-                  appModel: this,
-                  scope: DeleteScope.keepLocalOnly,
-                  compactDatabase: false,
-                );
-            deletedBook = deletedBook || result.deleted;
-          case SyncTombstoneKind.video:
-            final bool deleted = await VideoBookRepository(database)
-                .deleteVideoBookAndReclaimAssets(
-                  c.itemKey,
-                  scope: DeleteScope.keepLocalOnly,
-                  compactDatabase: false,
-                );
-            deletedVideoBook = deletedVideoBook || deleted;
-          case SyncTombstoneKind.audiobook:
-            // itemKey 是 wire 身份（= progress_key）：换算成单一身份后按身份删，与互联
-            // host 消费同一条墓碑落成同一个终态。
-            final AudiobookIdentityRows? rows =
-                await loadAudiobookIdentityRowsByWireIdentity(
-                  database,
-                  c.itemKey,
-                );
-            if (rows != null) {
-              await AudiobookRepository(database).deleteAudiobookIdentity(
-                rows.identity.audiobookId,
-                propagateDeletion: false,
-              );
-            }
-          case SyncTombstoneKind.srtbook:
-            // 纯字幕书：itemKey = srt_books.uid。propagateDeletion 默认 false——
-            // 消费远端删除标记时绝不回写墓碑，否则形成传播循环。
-            await SrtBookRepository(database).delete(c.itemKey);
-          case SyncTombstoneKind.localaudio:
-            // 按内容身份找到本地音频源并移除（HBK-AUDIT-022；不回写墓碑：
-            // keepLocalOnly 语义）。旧版本按显示名写的墓碑不是身份，不删。
-            await localAudioManager.removeByContentId(c.itemKey);
-          case SyncTombstoneKind.favoriteword:
-            // 解析 itemKey → 取消收藏。removeFavoriteWord 默认 propagateDeletion=true：
-            // 本设备也需 favoriteword 墓碑抑制第三设备快照的并集复活（幂等，与源墓碑同键）。
-            final parsed = parseFavoriteWordItemKey(c.itemKey);
-            if (parsed != null) {
-              await database.removeFavoriteWord(
-                expression: parsed.expression,
-                reading: parsed.reading,
-                sourceType: parsed.sourceType,
-              );
-            }
-          case SyncTombstoneKind.favoritesentence:
-            // 按内容键取消收藏。默认写墓碑（本设备也需抑制第三设备并集复活，与源墓碑同键）。
-            await FavoriteSentenceRepository(
-              database,
-            ).removeByItemKey(c.itemKey);
-          case SyncTombstoneKind.webhistory:
-          case SyncTombstoneKind.webbookmark:
-            // v128 浏览器历史 / 书签的删除只经聚合快照仲裁落地，从不产生删除确认候选
-            // （[SyncTombstoneKind.propagatesViaAggregateSnapshotOnly]）；万一出现也不在此删。
-            debugPrint(
-              '[sync] skip snapshot-only deletion ${c.mediaType}/${c.itemKey}',
-            );
-          case SyncTombstoneKind.music:
-            // 音乐曲目：软删（与重扫发现文件消失同一语义），不回写墓碑。
-            await database.softDeleteMusicTrack(
-              c.itemKey,
-              deletedAt: DateTime.now().millisecondsSinceEpoch,
-            );
-          case null:
-            // 未知类型：跳过，但留痕——用户确认了删除、这里静默吞掉会造成
-            // 「以为删了实际没删」且无从排查（mediaType 审计 2026-07-25）。
-            debugPrint(
-              '[sync] skip deletion of unknown mediaType ${c.mediaType}/${c.itemKey}',
-            );
-        }
-      } on Exception catch (e) {
-        debugPrint('[sync] apply deletion ${c.mediaType}/${c.itemKey}: $e');
-      }
-    }
-    if (deletedBook) {
-      await ReaderFushiSource.compactAfterBookDeleteBestEffort(database);
-    }
-    if (deletedVideoBook) {
-      await VideoBookRepository(database).compactAfterVideoDeleteBestEffort();
-    }
-    // 删完刷新受影响的本地库缓存/书架（书 + 视频 + 有声书都可能变）。
-    ReaderMediaType.instance.refreshTab();
-    notifyListeners();
-  }
-
-  /// Refresh app-owned caches and visible home tabs after a sync run imports
-  /// content into this device. Without this, pulled books/dictionaries/audio can
-  /// be in Drift/on disk but stay invisible until a later rebuild or restart.
-  Future<void> refreshAfterSyncRun(SyncRunReport report) async {
-    if (!report.needsLocalLibraryRefresh) return;
-
-    if (report.serviceConfigsImported > 0) {
-      await prefsRepo.refreshFromDb(PrefsSnapshotCause.settingsImport);
-      // 导入的服务配置不是「静态设置」，它们是 provider runtime 的构造入参：
-      // Jimaku / OpenSubtitles / Torznab / TMDB 的 client 在
-      // [prepareVideoDownloadProviders] 里按当时的 key 一次性建好，key 为空的
-      // provider 干脆不进 registry。不重建 runtime，互联搬过来的字幕/索引器
-      // 凭据要等到下次冷启动才生效（用户视角＝「同步了但还是搜不到字幕」）。
-      await downloadCenter.reloadVideoDownloadPipelineRuntime();
-      // 追番令牌可能换人：设置页与首页的状态行监听 statusRevision，不 bump 就
-      // 一直显示导入前的账号/未连接。
-      _mediaTrackingService?.notifyStatusChanged();
-    }
-
-    // 来源共享收下的服务器来源同样落在偏好里（OPDS / AList / Kavita / OpenSubsonic 清单），
-    // 读的是偏好缓存；插件管理器自己发变更事件，不需要这里管。
-    if ((report.settingsImported > 0 || report.sourcesShared > 0) &&
-        report.serviceConfigsImported == 0) {
-      // 「同步设置」（AWp-0BtDDv）写进了别的设备的设置：偏好缓存、各媒体源设置、
-      // 主题、快捷键都要从 DB 重读，否则要等下次冷启动才生效。
-      await prefsRepo.refreshFromDb(PrefsSnapshotCause.settingsImport);
-      notifyListeners();
-    }
-
-    if (report.dictionariesImported > 0) {
-      // BUG-2752：同步导入直接写 dictionary_metadata，内存缓存不知道新词典；
-      // 必须从 DB 整表重载再重建引擎。此前先 clearDictionariesCache() 再按
-      // （已空的）缓存重建，引擎被装成空集合——本地词典全部「消失」直到重启。
-      await reloadDictionariesFromDb();
-      dictionaryMenuNotifier.notifyListeners();
-    }
-
-    if (report.booksImported > 0 ||
-        report.booksRecovered > 0 ||
-        report.audiobooksImported > 0 ||
-        report.localBookProgressPulled > 0 ||
-        report.collectionsUpdated > 0) {
-      // 合集专属同步（仅 collectionsUpdated>0、无书内容导入）也必须刷新书架 tab：
-      // 否则后台把合集成员落库后，书架非响应式的 _shelfMapsFuture 永不重载，合集
-      // 不成组（书架合集不渲染，直到重启 app）。refreshTab 触发本 tab 的
-      // tabRefreshNotifier，ReaderFushiHistoryPage 监听后重载合集折叠映射。
-      ReaderMediaType.instance.refreshTab();
-    }
-
-    if (report.localAudioImported > 0) {
-      DictionaryMediaType.instance.refreshTab();
-    }
-
-    notifyListeners();
-  }
+  /// 测试替身覆写点（同 [createPopupDictionaryEntry]）。
+  @protected
+  SyncHostAssembly createSyncHost() => SyncHostAssembly(this);
 
   /// Used for showing dialogs without needing to pass around a [BuildContext].
   @override
@@ -1835,7 +1087,7 @@ class AppModel
     // 导出包、流票……）按连接身份自己失效（engine 的 library_generation.dart），不靠这一声；这一声
     // 只让已配对设备列表按新库重拉。第一代没有可重拉的东西。
     if (previous != null) {
-      syncServerController.databaseGenerationChanged();
+      syncHost.syncServerController.databaseGenerationChanged();
       // 内置引擎 resume 的保留登记里，任务行 / 旧计划两类是上一代数据报的：作废它们，
       // 新一代重新报过之前登记不完整，宿主拒绝按旧集合剪枝 / 恢复。
       downloadCenter.startDataGeneration();
@@ -2172,6 +1424,7 @@ class AppModel
 
   /// 本进程复习笔记写入的执行方（BUG-5542，见 [SrsNoteWriter]）：只读打开复习库的 Android 辅助进程（`:popup` 查词窗 /
   /// 第二块屏面板）转交主进程执行，其余进程本地写。每次写入现选：装饰链可能先于本进程的初始化建好。
+  @override
   late final SrsNoteWriter srsNoteWriter = SelectingSrsNoteWriter(
     _selectSrsNoteWriter,
   );
@@ -2321,8 +1574,10 @@ class AppModel
   /// 查词域（[DictionaryLookupService]）：本机 / 远端查词、词典引擎装载排期、远端词典
   /// 服务器可达性。进程级；依赖经 [DictionaryServicesHost]（本类实现）现取。Riverpod 侧经
   /// [dictionaryLookupProvider] 取。
+  @override
   late final DictionaryLookupService dictionaryLookup = DictionaryLookupService(
     this,
+    isDictionaryPopupProcess: () => popupDictionary.isDictionaryPopupProcess,
   );
 
   /// 词典维护域（[DictionaryMaintenanceService]）：导入、自动更新、重下、删除、格式升级，
@@ -2377,6 +1632,7 @@ class AppModel
   /// 在线源域（[OnlineSourcesHost]）：Mihon / LNReader 扩展宿主槽位与「在用」登记、共用的
   /// Mihon 运行时、按运行时分派的在线漫画书架服务、扩展后台更新检查。依赖经
   /// [OnlineSourcesContext]（本类实现）现取。Riverpod 侧经 [onlineSourcesHostProvider] 取。
+  @override
   late final OnlineSourcesHost onlineSourcesHost = createOnlineSources();
 
   /// 建 [onlineSourcesHost] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
@@ -2386,6 +1642,7 @@ class AppModel
   /// 浏览器扩展域（[BrowserExtensionHost]）：Fushi API server 生命周期、扩展端点核心、抓图
   /// 取词 OCR、网页视频沉浸桥、扩展弹窗主题变量与词典 CSS、扩展副本刷新与探活。依赖经
   /// [BrowserExtensionContext]（本类实现）现取。Riverpod 侧经 [browserExtensionHostProvider] 取。
+  @override
   late final BrowserExtensionHost browserExtensionHost =
       createBrowserExtensionHost();
 
@@ -2393,6 +1650,18 @@ class AppModel
   @protected
   BrowserExtensionHost createBrowserExtensionHost() =>
       BrowserExtensionHost(this);
+
+  /// 弹窗 / 悬浮词典入口域（[PopupDictionaryEntry]）：`:popup` 进程身份与热复用对账、弹窗写回
+  /// 偏好的重读、「在弹窗里查这个词」路由、查词弹窗外观 / 词典 CSS 输入。进程级；它的通知
+  /// 接到本模型的全局广播。Riverpod 侧经 [popupDictionaryEntryProvider] 取。
+  @override
+  late final PopupDictionaryEntry popupDictionary = createPopupDictionaryEntry()
+    ..addListener(notifyListeners);
+
+  /// 建 [popupDictionary] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
+  @protected
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      PopupDictionaryEntry(this);
 
   @override
   bool get autoReadOnLookup => ReaderFushiSource.instance.autoReadOnLookup;
@@ -2434,6 +1703,7 @@ class AppModel
       );
 
   /// Media history and search history, extracted for testability.
+  @override
   late MediaHistoryRepository mediaHistoryRepo;
 
   /// 番剧/小说/漫画进度的可靠 Bangumi 同步入口。BUG-1647：它的仓库与重试定时器绑这一代
@@ -2447,6 +1717,10 @@ class AppModel
       _mediaTrackingServiceSlot.valueOrNull;
   MediaTrackingService get mediaTrackingService =>
       _mediaTrackingServiceSlot.obtain(_ownerScope, _buildMediaTrackingService);
+
+  @override
+  void notifyMediaTrackingStatusChanged() =>
+      _mediaTrackingService?.notifyStatusChanged();
 
   /// Installed tracking plugins (docs/specs/2026-11-10-tracking-plugins.md):
   /// packages, storage and credentials under
@@ -2728,6 +2002,7 @@ class AppModel
   /// 声明可读，所以查词语言只能由本机按游戏条目决定——本机启动（库页 / 游戏首页）与
   /// host 开串流共用这一处；串流不接受接收端声明，也不沿用上一个媒体页留下的
   /// [currentLookupLanguage]。
+  @override
   void enterGameLookupLanguage(String? gameLanguage) {
     currentLookupLanguage = resolveContentLanguage(
       explicit: gameLanguage,
@@ -2802,6 +2077,7 @@ class AppModel
   /// 音乐域（[MusicHost]）：音乐会话与伴随者、Apple Music 账号、在线音源插件、歌词、服务器曲目、
   /// 刮削 / MV / 响度扫描、音效与输出偏好。依赖经 [MusicContext]（本类实现）现取，它的通知接到
   /// 本模型的全局广播。Riverpod 侧经 [musicHostProvider] 取。
+  @override
   late final MusicHost musicHost = createMusicHost()
     ..addListener(notifyListeners);
 
@@ -2830,6 +2106,7 @@ class AppModel
 
   /// 本机此刻能装 / 能共享插件包的插件体系（互联「来源共享」用）：音乐插件看合规门与
   /// 原生库（iOS 没有，经互联中继用对端的插件）；追踪插件看管理器建没建（门同理）。
+  @override
   List<SharedPluginStore> sourceSharePluginStoresOf() => <SharedPluginStore>[
     if (isMusicPluginSourcesAvailable)
       MusicSharedPluginStore(musicHost.musicPluginManager),
@@ -2850,16 +2127,21 @@ class AppModel
   late FileExportManager _fileExportManager;
 
   /// 本地发音库域（方案表第 12 项 [LocalAudioManager]）：登记、库副本导入 / 回收、子来源偏好、
-  /// 原生绑定。每次初始化（主进程 / `:popup`）按刚装载的偏好仓库新建；调用方直接用它的成员，
-  /// 本类不再转发。Riverpod 侧经 [localAudioProvider] 取。
-  LocalAudioManager get localAudioManager => _localAudioOrNull!;
-  LocalAudioManager? _localAudioOrNull;
+  /// 原生绑定。每次初始化（主进程 / `:popup`）按刚装载的偏好仓库在这一代上新建；调用方直接用
+  /// 它的成员，本类不再转发。Riverpod 侧经 [localAudioProvider] 取。
+  @override
+  LocalAudioManager get localAudioManager => _localAudioSlot.valueOrNull!;
+
+  /// 本地发音库管理器槽位：它握着这一代的偏好仓库，写入即登记到这一代、随这一代清空
+  /// （[OwnedSlot]）；管理器本身没有要收尾的资源（BUG-5872）。
+  final OwnedSlot<LocalAudioManager> _localAudioSlot =
+      OwnedSlot<LocalAudioManager>('localAudio', (LocalAudioManager _) {});
 
   /// Android 原生 `TtsChannelHandler` 新挂上本引擎时重推本地音频库配置（BUG-3439，
   /// 见 [TtsChannel.onNativeHandlerAttached]）。管理器还没建好时什么也不做：
   /// `initialise()` 随后自己会绑定，那时原生 handler 已经在了。
   Future<void> rebindLocalAudioForNativeHandler() async {
-    final LocalAudioManager? manager = _localAudioOrNull;
+    final LocalAudioManager? manager = _localAudioSlot.valueOrNull;
     if (manager == null) return;
     await manager.bindForNativeHandler();
   }
@@ -2923,10 +2205,12 @@ class AppModel
   }
 
   /// Used to get the versioning metadata of the app. See [initialise].
+  @override
   PackageInfo get packageInfo => _packageInfo;
   late PackageInfo _packageInfo;
 
   /// Whether [initialise] has completed successfully.
+  @override
   @loadState
   bool get isInitialised => _isInitialised;
   @loadState
@@ -3124,6 +2408,7 @@ class AppModel
       dictionarySearchAgainNotifier.notifyListeners();
 
   /// Used to notify dictionary widgets to dictionary menu changes.
+  @override
   final ChangeNotifier dictionaryMenuNotifier = ChangeNotifier();
 
   /// For refreshing on dictionary result additions.
@@ -3417,6 +2702,7 @@ class AppModel
   /// These directories are prepared at startup in order to reduce redundancy
   /// in actual runtime.
   /// Directory where data that may be dumped is stored.
+  @override
   Directory get temporaryDirectory => _temporaryDirectory;
   late Directory _temporaryDirectory;
 
@@ -3456,6 +2742,7 @@ class AppModel
   /// 与 `profileRepositoryProvider` 同构造参数（同一个 db + anki repo + 「词典装没装」
   /// 的磁盘判据）。host 侧回调是无 ref 的后台路径，拿不到 Riverpod 容器，故就地建一个
   /// —— [ProfileRepository] 本身不持状态、不持缓存，重复构造无副作用。
+  @override
   ProfileRepository interconnectProfileRepository() => ProfileRepository(
     database,
     platformServices.createAnkiRepository(),
@@ -3471,6 +2758,7 @@ class AppModel
   late Directory _browserDirectory;
 
   /// Directory where media source thumbnails may be persisted.
+  @override
   Directory get thumbnailsDirectory => _thumbnailsDirectory;
   late Directory _thumbnailsDirectory;
 
@@ -3542,6 +2830,7 @@ class AppModel
   /// 已装词典声明的词头语言（[Dictionary.effectiveSourceLanguage]，未声明为
   /// null）。系统语音兜底定语言用（`resolveSystemTtsLanguageTag` 第 3 级，
   /// BUG-3669）；词典仓库没装载就抛（不当成「没装词典」）。
+  @override
   List<String?> get installedDictionarySourceLanguages => <String?>[
     for (final Dictionary d in dictRepo.dictionaries) d.effectiveSourceLanguage,
   ];
@@ -3647,6 +2936,7 @@ class AppModel
   // ── audio & media streams (delegated to AudioController) ────────────
 
   /// Used to check whether or not the app is currently using a media source.
+  @override
   bool get isMediaOpen => _currentMediaSource != null;
 
   /// Current active media source.
@@ -3919,6 +3209,7 @@ class AppModel
   /// caches so the next lookup re-merges. Mirrors what `_onCacheRebuild` +
   /// `clearDictionaryResultsCache` do for the incremental per-mutation paths,
   /// but for the bulk "the whole table just changed underneath us" case.
+  @override
   Future<void> reloadDictionariesFromDb() async {
     await dictRepo.loadFromDb();
     await dictionaryLookup.reloadEngine();
@@ -4060,7 +3351,7 @@ class AppModel
       );
 
   /// 按 host 推送 / 下载单本词典的服务（与目录服务同在主进程；弹窗进程没有 = null，
-  /// 管理页不给这两个动作）。导入后走与同步一样的 [refreshAfterSyncRun]。
+  /// 管理页不给这两个动作）。导入后走与同步一样的 [SyncHostAssembly.refreshAfterSyncRun]。
   ///
   /// 服务握着这一代的连接：随这一代丢弃（关库途中同样返回 null，不再新建）。
   DictionaryTransferService? get dictionaryTransferService =>
@@ -4072,7 +3363,7 @@ class AppModel
             db: database,
             dictionaryResourceRoot: dictionaryResourceDirectory,
             tempDir: temporaryDirectory,
-            onPostRun: refreshAfterSyncRun,
+            onPostRun: syncHost.refreshAfterSyncRun,
           ),
         );
   late final OwnedSlot<DictionaryTransferService>
@@ -4965,9 +4256,12 @@ class AppModel
     await FushiDicts.loadPendingAsync();
 
     StartupTimeline.mark('dict-paths');
-    _localAudioOrNull = LocalAudioManager(
-      prefsRepo: loadedPrefs,
-      databaseDirectory: _databaseDirectory,
+    _localAudioSlot.replace(
+      session,
+      () => LocalAudioManager(
+        prefsRepo: loadedPrefs,
+        databaseDirectory: _databaseDirectory,
+      ),
     );
     _fileExportManager = FileExportManager(
       exportDirectory: _exportDirectory,
@@ -5182,9 +4476,11 @@ class AppModel
     // 起发现广播，监听器要挂 DB 订阅并按写入推同步。关掉 sync 模块后不再自启，
     // 代价是本机不再作为互联 host 被别的设备发现/连接，合集增删也不再自动推送。
     if (modules.isEnabled(ModuleId.sync)) {
-      if (modules.isEnabled(ModuleId.games)) _configureGameStreamLibrary();
+      if (modules.isEnabled(ModuleId.games)) {
+        syncHost.configureGameStreamLibrary();
+      }
       unawaited(
-        syncServerController
+        syncHost.syncServerController
             .startIfEnabled()
             .then((FushiServerStartOutcome outcome) {
               if (outcome is FushiServerPortInUse) {
@@ -5414,12 +4710,12 @@ class AppModel
       // TODO-855: only do the expensive full reload when the main app actually
       // mutated a preference / switched profile since the last lookup; a cheap
       // single-row DB version read gates it.
-      await refreshForWarmDictionaryPopup();
+      await popupDictionary.refreshForWarmDictionaryPopup();
       return;
     }
     // 一进来就标记：下面的词典装载（BUG-5489 文件状态判定）要知道自己在 `:popup` 进程里，
     // 不去写主进程那份数据位置取证环。
-    _isDictionaryPopupProcess = true;
+    popupDictionary.markDictionaryPopupProcess();
     await _runInitialisation(_InitOutlet.dictionaryPopup);
   }
 
@@ -5529,9 +4825,12 @@ class AppModel
     await purgePendingDictionaryDeletes(dictionaryResourceDirectory);
     await dictionaryLookup.reloadEngine();
 
-    _localAudioOrNull = LocalAudioManager(
-      prefsRepo: loadedPrefs,
-      databaseDirectory: _databaseDirectory,
+    _localAudioSlot.replace(
+      session,
+      () => LocalAudioManager(
+        prefsRepo: loadedPrefs,
+        databaseDirectory: _databaseDirectory,
+      ),
     );
     _fileExportManager = FileExportManager(
       exportDirectory: _exportDirectory,
@@ -5622,27 +4921,6 @@ class AppModel
     },
   };
 
-  /// Android app 外查词（`:popup` 进程）热复用前的跨进程对账：常驻进程只在冷启动
-  /// 装载一次状态，主进程之后的改动它都看不见。三件事：
-  ///
-  /// 1. 偏好：[refreshPrefCacheIfChanged]（`prefs_version` 一行读门控）；变过时登记的镜像
-  ///    一并重放——按主进程发布的作品会话重新镜像、把本地音频库句柄重新推给原生侧。
-  /// 2. 词典元数据（顺序 / 启用 / 折叠 / 改名 / 增删）：住在 `dictionary_metadata`
-  ///    表、不抬 `prefs_version`，以前只在冷启动读一次——主进程「词典管理」改完，
-  ///    app 外查词要杀进程才生效（BUG-3662）。变了就照 [reloadDictionariesFromDb]
-  ///    重载引擎、清查词缓存。
-  ///
-  /// 返回偏好是否变过。
-  Future<bool> refreshForWarmDictionaryPopup() async {
-    final bool prefsChanged = await prefsRepo.refreshFromDbIfChanged();
-    if (await dictRepo.reloadMetadataIfChangedInDb()) {
-      await dictionaryLookup.reloadEngine();
-      dictRepo.clearDictionaryResultsCache();
-      dictionarySearchAgainNotifier.notifyListeners();
-    }
-    return prefsChanged;
-  }
-
   // ── sync pref helpers (delegated to PreferencesRepository) ──────────
 
   // _bindLocalAudioDbForNativeHandler moved to LocalAudioManager.bindForNativeHandler
@@ -5677,169 +4955,6 @@ class AppModel
         ),
         device: AndroidEinkRefresh.instance,
       );
-
-  /// BUG-1718：浏览器扩展查词弹窗「CSS 尾段」的输入
-  /// （[BrowserExtensionHost.browserExtensionPopupDictionaryCss] 按它组装、按输入复用实例）：
-  /// 词典包自带 CSS（`FushiDicts.dictionaryStyles`）+ 可视化规则的编译产物与用户全局 / 单典
-  /// 自定义 CSS + 词典改名（v95）+ 词典字体，与 in-app 弹窗注入的 `window.dictionaryStyles` /
-  /// `globalDictCSS` / `customDictCSS` 同源（popup_settings_injection 的 tail 段）。
-  @override
-  PopupDictionaryCssInputs activePopupDictionaryCssInputs() {
-    // 与 in-app 注入同源：扩展也必须吃到可视化规则的编译产物，否则同一份
-    // popup.js 在两个宿主里呈现不一致。
-    final Map<String, String> styles = FushiDicts.dictionaryStyles;
-    final String globalCss = effectiveGlobalDictCSS;
-    final Map<String, String> customCss = effectiveCustomDictCSS;
-    // 词典改名（v95）：必须一并进缓存判定——否则改完名命中旧实例、
-    // revision 不变，扩展永远拉不到新名。
-    final Map<String, String> displayNames = dictRepo.displayNameOverrides;
-    // 词典字体：与 in-app 弹窗同一份「词典字体」设置（按指纹 memo，未变时返回同一实例）。
-    final ExtensionDictionaryFont font = browserExtensionDictionaryFont(this);
-    return (
-      styles: styles,
-      globalCss: globalCss,
-      customCss: customCss,
-      displayNames: displayNames,
-      fontFaces: font.faces,
-      fontCss: font.css,
-      fontLanguages: font.languages,
-    );
-  }
-
-  /// 反馈 biLEesNqWb：[activePopupDictionaryCssInputs] 按浏览器扩展所选的**非激活**配置算：
-  /// 可视化样式规则 / 全局与单典自定义 CSS / 词典改名 / 词典字体都取 [view]；词典包自带的
-  /// styles.css 是已装词典的文件（全局事实），与 App 共用。
-  @override
-  PopupDictionaryCssInputs popupDictionaryCssInputsForView(
-    ProfileSettingsView view,
-  ) {
-    final List<DictStyleRule> rules = decodeDictStyleRules(
-      view.prefs.dictStyleRulesRaw,
-    );
-    final ExtensionDictionaryFont font = browserExtensionDictionaryFontForView(
-      this,
-      view,
-    );
-    return (
-      styles: FushiDicts.dictionaryStyles,
-      globalCss: mergeGeneratedAndAuthoredCss(
-        buildGlobalDictStyleCss(rules),
-        view.prefs.globalDictCSS,
-      ),
-      customCss: _compileCustomDictCss(rules, view.prefs.customDictCSS),
-      displayNames: dictionaryDisplayNameOverridesOf(view.dictionaries),
-      fontFaces: font.faces,
-      fontCss: font.css,
-      fontLanguages: font.languages,
-    );
-  }
-
-  /// 浏览器扩展查词弹窗外观的输入（[BrowserExtensionHost.browserExtensionThemeColors] 按它
-  /// 组装 CSS 变量）：App 当前生效的主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 显示
-  /// 偏好与用户覆盖色——与 in-app 弹窗注入同源。
-  @override
-  PopupAppearanceInputs activePopupAppearance() => (
-    theme: themeNotifier,
-    dictionaryColumns: popupDictionaryColumns,
-    dictionaryFontSize: prefsRepo.dictionaryFontSize,
-    popupSize: extensionPopupEffectiveSize,
-    swipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
-    wheelSpeed: prefsRepo.popupWheelSpeed,
-    instantScroll: prefsRepo.popupInstantScroll,
-    instantScrollWheelStep: prefsRepo.popupInstantScrollWheelStep,
-    displayPrefs: _activePopupDisplayPrefs,
-    einkMode: themeNotifier.einkMode,
-    overrideDictionaryColor: _overrideDictionaryColor,
-  );
-
-  /// App 当前生效的查词弹窗显示偏好（与 popup_settings_injection 注入 in-app 弹窗的同一批
-  /// 值同源），随 theme 下发给浏览器扩展（BUG-4935）。
-  PopupDisplayPrefs get _activePopupDisplayPrefs => (
-    dedupPitch: prefsRepo.deduplicatePitchAccents,
-    harmonicFrequency: prefsRepo.harmonicFrequency,
-    showExpressionTags: prefsRepo.showExpressionTags,
-    collapseDictionaries: prefsRepo.collapseDictionaries,
-    compactGlossaries: prefsRepo.compactGlossaries,
-    autoExpandRows: popupAutoExpandDictionaries,
-    collapsedDictionaryNames: _popupCollapsedNamesOf(lookupViewDictionaries),
-    expandedDictionaryNames: _popupExpandedNamesOf(lookupViewDictionaries),
-    kanjiCollapsedDictionaryNames: popupKanjiCardNamesIn(
-      lookupViewDictionaries,
-      DictionaryCollapseState.collapsed,
-    ),
-    kanjiExpandedDictionaryNames: popupKanjiCardNamesIn(
-      lookupViewDictionaries,
-      DictionaryCollapseState.expanded,
-    ),
-  );
-
-  /// 词典管理里逐本「折叠」/「展开」的词典名（BUG-2158 三态），与 in-app 弹窗注入的
-  /// `collapsedDictionaryNames` / `expandedDictionaryNames` 同一判据（BUG-4935 扩展下发）。
-  static List<String> _popupCollapsedNamesOf(List<Dictionary> dictionaries) =>
-      dictionaries
-          .where((Dictionary d) => d.isCollapsed(JapaneseLanguage.instance))
-          .map((Dictionary d) => d.name)
-          .toList(growable: false);
-
-  static List<String> _popupExpandedNamesOf(List<Dictionary> dictionaries) =>
-      dictionaries
-          .where(
-            (Dictionary d) => d.isExplicitlyExpanded(JapaneseLanguage.instance),
-          )
-          .map((Dictionary d) => d.name)
-          .toList(growable: false);
-
-  /// 反馈 biLEesNqWb：[activePopupAppearance] 按浏览器扩展所选的**非激活**配置算
-  /// ——主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 音调去重都取 [view]；墨水屏是设备
-  /// 设置（不随配置走），视图里就是 live 值。
-  @override
-  PopupAppearanceInputs popupAppearanceForView(ProfileSettingsView view) {
-    final PreferencesRepository p = view.prefs;
-    final ThemeNotifier theme = ThemeNotifier.profileView(
-      themeNotifier,
-      view.prefsMap,
-    );
-    return (
-      theme: theme,
-      dictionaryColumns: popupDictionaryColumnsIn(p),
-      dictionaryFontSize: p.dictionaryFontSize,
-      popupSize: extensionPopupEffectiveSizeIn(p),
-      swipeToClose: ReaderFushiSource.instance.enableSwipeToCloseIn(
-        view.prefsMap,
-      ),
-      wheelSpeed: p.popupWheelSpeed,
-      instantScroll: p.popupInstantScroll,
-      instantScrollWheelStep: p.popupInstantScrollWheelStep,
-      displayPrefs: (
-        dedupPitch: p.deduplicatePitchAccents,
-        harmonicFrequency: p.harmonicFrequency,
-        showExpressionTags: p.showExpressionTags,
-        collapseDictionaries: p.collapseDictionaries,
-        compactGlossaries: p.compactGlossaries,
-        autoExpandRows: p.popupAutoExpandDictionaries,
-        collapsedDictionaryNames: _popupCollapsedNamesOf(view.dictionaries),
-        expandedDictionaryNames: _popupExpandedNamesOf(view.dictionaries),
-        kanjiCollapsedDictionaryNames: popupKanjiCardNamesIn(
-          view.dictionaries,
-          DictionaryCollapseState.collapsed,
-        ),
-        kanjiExpandedDictionaryNames: popupKanjiCardNamesIn(
-          view.dictionaries,
-          DictionaryCollapseState.expanded,
-        ),
-      ),
-      einkMode: theme.einkMode,
-      overrideDictionaryColor: _overrideDictionaryColor,
-    );
-  }
-
-  /// 查词弹窗**内容与弹窗 Dart 侧元素**的生效缩放 = 界面大小 × 弹窗缩放系数。所有弹窗
-  /// 宿主（内容 zoom 注入、顶栏按钮、`:popup` 进程）只从这里取，不各自乘一份。弹窗盒子
-  /// 尺寸仍按 [appUiScale] 算（见 `lookup/popup_ui_scale.dart`）。
-  double get popupUiScale => resolvePopupUiScale(
-    appUiScale: themeNotifier.appUiScale,
-    popupScaleFactor: prefsRepo.popupUiScale,
-  );
 
   // targetLanguage getter 已删（2026-07-26，用户指令）：它恒返回
   // JapaneseLanguage.instance，是个假装可配置的间接层（语言选择从未有 UI，
@@ -6108,7 +5223,7 @@ class AppModel
 
   /// `auto_ocr` 的完成钩子：解析引擎并经注册表排整卷 OCR。
   ///
-  /// 引擎装配（`MangaOcrWizardEngines.resolve`）要一个能拿到 `ProviderContainer`
+  /// 引擎装配（`resolveMangaOcrWizardEngines`）要一个能拿到 `ProviderContainer`
   /// 的 context——注册表和 OCR 服务都是 Riverpod 单例。这里用全局 [navigatorKey]
   /// 的 context；拿不到（app 还没起完 / 正在拆栈）就跳过并记日志，下载本身不受
   /// 影响。**刻意不 await 排队**：同书上一章还在识别时 `enqueue` 要等它结束，
@@ -6129,7 +5244,7 @@ class AppModel
       context,
       listen: false,
     );
-    final MangaOcrWizardEngines engines = MangaOcrWizardEngines.resolve(
+    final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: database,
     );
@@ -6210,45 +5325,6 @@ class AppModel
 
   @override
   Future<void> runHostStep(V183HostStepId id) => _runHostStep(id);
-
-  /// `/api/jobs` ASR / 字幕任务的 `videoId`（+ 播放列表集下标 [episodeIndex]）→ 本机
-  /// 视频文件（host 库）。按集取文件与播放端点同一判据（[videoBookEpisodePath]）。
-  Future<String?> _resolveHostVideoPath(
-    String videoId, {
-    int episodeIndex = 0,
-  }) async {
-    final VideoBookRow? row = await VideoBookRepository(
-      database,
-    ).getByBookUid(videoId);
-    if (row == null) return null;
-    final String? path = videoBookEpisodePath(
-      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
-      playlistJson: row.playlistJson,
-      episodeIndex: episodeIndex,
-    );
-    if (path == null) return null;
-    // ASR 要本机读得到媒体（网络流 / .strm 没有）；DVD title 经 dvdvideo demuxer 读。
-    return await hasLocalMediaFile(path) ? path : null;
-  }
-
-  /// `/api/jobs` 字幕任务的 (`videoId`, `discTitle`) → 那一行所在蓝光盘上那条 title 的
-  /// 成员路径（远端原盘会话里库中没有行的 title）。判据是 [videoBookDiscTitlePath]，
-  /// 与 fushi_server 同一份。
-  Future<String?> _resolveHostDiscTitlePath(
-    String videoId,
-    String discTitle,
-  ) async {
-    final VideoBookRow? row = await VideoBookRepository(
-      database,
-    ).getByBookUid(videoId);
-    if (row == null) return null;
-    final String? path = videoBookDiscTitlePath(
-      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
-      discTitle: discTitle,
-    );
-    if (path == null) return null;
-    return await hasLocalMediaFile(path) ? path : null;
-  }
 
   /// 有声书「转录后入库」队列（懒建，app 生命周期常驻；落盘在数据库目录旁，
   /// 重启后未完成的任务从断点续跑）。
@@ -6716,38 +5792,6 @@ class AppModel
     );
   }
 
-  Future<void> openPopupDictionaryLookup({required String searchTerm}) async {
-    final String trimmed = searchTerm.trim();
-    if (trimmed.isEmpty) return;
-    if (!isAndroidPlatform) {
-      final ctx = _ctx;
-      if (ctx == null || !ctx.mounted) return;
-      await showAppDialog(
-        context: ctx,
-        builder: (dialogContext) => FushiDialogFrame(
-          maxWidth: 520,
-          maxHeightFactor: 0.80,
-          insetPadding: const EdgeInsets.all(24),
-          scrollable: false,
-          child: PopupDictionaryPage(
-            searchTerm: trimmed,
-            closeInApp: () => Navigator.of(dialogContext).pop(),
-          ),
-        ),
-      );
-      return;
-    }
-    final Uri uri = Uri(
-      scheme: 'fushi',
-      host: 'lookup',
-      queryParameters: {'word': trimmed},
-    );
-    final bool launched = await launchUrl(uri);
-    if (!launched) {
-      debugPrint('[fushi] Failed to launch popup dictionary for: $trimmed');
-    }
-  }
-
   /// A helper function for opening a text segmentation dialog.
   Future<void> openTextSegmentationDialog({
     required String sourceText,
@@ -6853,7 +5897,10 @@ class AppModel
 
   Future<void> deleteMediaItem(MediaItem item) async {
     MediaSource mediaSource = item.getMediaSource(appModel: this);
-    await mediaSource.clearOverrideValues(appModel: this, item: item);
+    await mediaSource.clearOverrideValues(
+      thumbnailsDirectory: thumbnailsDirectory,
+      item: item,
+    );
     await mediaSource.onMediaItemClear(item);
     await mediaHistoryRepo.deleteMediaItemById(item);
   }
@@ -6913,12 +5960,6 @@ class AppModel
   // ── player streams & audio handler (delegated to AudioController) ───
 
   // ── 作品级配置会话（反馈 kEFPY4cuKZ） ─────────────────────────────────
-
-  /// 本实例跑在 Android `:popup` 进程 / 悬浮词典 engine（[initialiseForDictionaryPopup]）里。
-  bool _isDictionaryPopupProcess = false;
-
-  @override
-  bool get isDictionaryPopupProcess => _isDictionaryPopupProcess;
 
   /// 主进程：最近一次发布的作品会话（[kWorkProfileSessionPrefKey] 的值）。
   String? _publishedWorkSession;
@@ -6988,27 +6029,6 @@ class AppModel
     sceneHeight: prefsRepo.overlayLookupMaxHeight,
     sharedWidth: prefsRepo.popupMaxWidth,
     sharedHeight: prefsRepo.popupMaxHeight,
-  );
-
-  /// 浏览器扩展弹窗的「有效最大宽高」（跟随 app 内 / 解锁后独立）。
-  /// [browserExtensionThemeColors] 下发的 `--fushi-popup-max-*` 读它。
-  LookupSize get extensionPopupEffectiveSize => effectiveLookupSize(
-    independent: prefsRepo.extensionPopupIndependentSize,
-    sceneWidth: prefsRepo.extensionPopupMaxWidth,
-    sceneHeight: prefsRepo.extensionPopupMaxHeight,
-    sharedWidth: prefsRepo.popupMaxWidth,
-    sharedHeight: prefsRepo.popupMaxHeight,
-  );
-
-  /// [extensionPopupEffectiveSize] 按给定偏好算（同 [popupDictionaryColumnsIn]）。
-  static LookupSize extensionPopupEffectiveSizeIn(
-    PreferencesRepository prefs,
-  ) => effectiveLookupSize(
-    independent: prefs.extensionPopupIndependentSize,
-    sceneWidth: prefs.extensionPopupMaxWidth,
-    sceneHeight: prefs.extensionPopupMaxHeight,
-    sharedWidth: prefs.popupMaxWidth,
-    sharedHeight: prefs.popupMaxHeight,
   );
 
   /// 查词弹窗宿主实际是否走底部停靠：宿主所属模块自己的开关。[module] 为 `null`
@@ -7190,19 +6210,8 @@ class AppModel
     // BUG-913：对称释放 initialise() 起的 4 个 app-wide 常驻子系统。dispose 是同步的、
     // 这些 stop 多为 Future → fire-and-forget（unawaited）；先停常驻服务，再走现有
     // notifier/repo dispose，最后 super.dispose()。
-    if (_isInitialised) {
-      // syncServerController 是 late final 带初始化器（读即构造）：仅在已 init（即已被
-      // startIfEnabled 构造）时读它，避免「从未 init 却只为销毁而构造」。它既是常驻
-      // 服务又是 ChangeNotifier，故 stop() 后还需 dispose()。
-      // BUG-1573：dispose() 现在**自己**拆掉广播 / server / LAN 发现浏览器，并在
-      // `_disposed` 后把 notifyListeners 变成 no-op —— 原来这两行的顺序（同步的
-      // dispose 之后 stop 才恢复执行）必然让 stop 尾部的 notify 撞
-      // 「dispose 后不得 notify」断言。stop 现在对并发调用幂等，这一行保留只是让
-      // 关停在 dispose 之前就开始。
-      unawaited(syncServerController.stop());
-      syncServerController.dispose();
-      unawaited(videoRemoteHost.dispose());
-    }
+    // 互联域：只收建过的服务端控制器 / 手机遥控宿主（没建过的不为销毁而构造）。
+    syncHost.dispose();
     // 其余三个 stop 都 null 安全 / 单例安全，未启动也可调，无需 _isInitialised 守卫。
     unawaited(TexthookerWsClientManager.instance.stop());
     unawaited(browserExtensionHost.stopFushiApiServer());
@@ -7258,14 +6267,6 @@ class AppModel
 
   // ── tags, card export, CSS (delegated) ──────────────────────────────
 
-  /// 主进程回到前台时重读查词弹窗（`:popup` 进程）会写的偏好行（BUG-4289，见
-  /// [PreferencesRepository.popupWrittenKeys]）。只在初始化完成后调（main.dart 回到前台
-  /// 的那一处先过 [isInitialised] 门）；没装载就读抛。
-  Future<void> reloadPopupWrittenPrefs() async {
-    if (_isDictionaryPopupProcess) return;
-    if (await prefsRepo.reloadPopupWrittenPrefs()) notifyListeners();
-  }
-
   /// 不叠本机作品会话的挖词目标（激活配置的值）：替别的设备 / 浏览器扩展 / 游戏串流接收端
   /// 制卡（`hostMiningAnkiRepositoryProvider`）用——主机此刻打开着哪本书与对端无关。
   SrsMiningTarget get hostSrsMiningTarget {
@@ -7286,6 +6287,7 @@ class AppModel
 
   /// 替别的设备 / 浏览器扩展 / 游戏串流接收端制卡时的落点：挖词目标读激活配置的值（不叠本机
   /// 作品会话），主机自己就是落卡端、不再转发。
+  @override
   MiningDestination get hostMiningDestination => resolveMiningDestination(
     MiningInputs(
       srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
@@ -7295,6 +6297,7 @@ class AppModel
   );
 
   /// 按 [view] 那份配置替浏览器扩展制卡时的落点（挖词目标读 [view]，模块开关是整台设备的）。
+  @override
   MiningDestination hostMiningDestinationForView(ProfileSettingsView view) =>
       resolveMiningDestination(
         MiningInputs(
@@ -7309,6 +6312,7 @@ class AppModel
       srsMiningDestinationIn(prefsRepo);
 
   /// 不叠本机作品会话的复习制卡落点（激活配置的值），与 [hostSrsMiningTarget] 同一用途。
+  @override
   SrsMiningDestination get hostSrsMiningDestination {
     final PreferencesRepository prefs = prefsRepo;
     return prefs.withoutWorkScope(() => srsMiningDestinationIn(prefs));
@@ -7347,6 +6351,7 @@ class AppModel
   /// 所有 gal 制卡入口都必须从这里取，传当前会话的
   /// `GalHookSessionController.activityGameKey`——各自读全局偏好会让「本游戏设置」
   /// 在漏改的入口上静默失效。
+  @override
   GalMiningSettings galMiningSettingsForGame(String? gameId) {
     final GalMiningSettings global = galMiningGlobalSettings;
     if (gameId == null || gameId.isEmpty) return global;
@@ -7355,54 +6360,6 @@ class AppModel
       overrides: prefsRepo.galMiningOverrides(gameId),
     );
   }
-
-  /// TODO-1357: 查词弹窗「列数 / 自动展开词典数」的平台三态默认解析（纯函数，供守卫）。
-  /// - 用户显式设过（[hasExplicit]）→ 一律遵从其存储值 [stored]（尊重用户）。
-  /// - 从未设过：桌面（pointer:fine，[isDesktop]）→ [desktopDefault]；
-  ///   移动端窄屏 → [mobileDefault]（不硬塞多列 / 多词典，避免窄屏挤爆）。
-  /// [desktopDefault] / [mobileDefault] 让列数与自动展开数各定各的平台默认（列数封顶更
-  /// 宽松、由 popup.js 视口收敛兜底；自动展开数保守）。
-  static int resolvePopupDesktopDefault({
-    required bool hasExplicit,
-    required int stored,
-    required bool isDesktop,
-    int desktopDefault = 2,
-    int mobileDefault = 1,
-  }) => hasExplicit ? stored : (isDesktop ? desktopDefault : mobileDefault);
-
-  /// TODO-1357: 查词弹窗默认「最多列数」（桌面 / 移动均未设 3 / 显式遵从）。列数是
-  /// 「自动填充、封顶用户值」——真实生效列数由 popup.js 的视口收敛（每列 ≥170px）算出，
-  /// 故默认统一放宽到 3（宽屏 / 宽屏手机铺满、窄屏自动收回，不再硬塞挤爆）。所有
-  /// `--dict-columns` 注入点（app_model / dictionary_popup_webview /
-  /// popup_settings_injection）都读本 getter，平台默认在此单点收口。
-  int get popupDictionaryColumns => popupDictionaryColumnsIn(prefsRepo);
-
-  /// [popupDictionaryColumns] 按给定偏好算（浏览器扩展所选配置的只读视图用）。
-  int popupDictionaryColumnsIn(PreferencesRepository prefs) =>
-      resolvePopupDesktopDefault(
-        hasExplicit: prefs.hasExplicitPopupDictionaryColumns,
-        stored: prefs.popupDictionaryColumns,
-        isDesktop: isDesktopPlatform,
-        desktopDefault: 3,
-        mobileDefault: 3,
-      );
-
-  /// 自动展开默认「第一行铺满即展开」（用户拍板 2026-07-14）：未显式设过时默认 1 **行**，
-  /// popup.js 再乘当前有效列数（`autoExpandCount` = rows × cols），所以展开本数天然
-  /// 跟随列数——列数 3 就是第一行那 3 本，列数改了默认也跟着改，正是拍板的语义。
-  ///
-  /// BUG-1271：本默认值原本返回 [popupDictionaryColumns]。拍板当时这个偏好的单位是
-  /// 「本数」，返回列数 = 「第一行铺满」是对的；TODO-845 之后把单位改成了「行数」，
-  /// 却没换算这个默认值，于是它变成 cols **行** × cols 列 = cols² 本 —— 出厂默认
-  /// （列数 3）从意图的 3 本膨胀成 9 本，列数调到 4 就是 16 本。单位是行，「第一行
-  /// 铺满」就只能写 1。
-  ///
-  /// 用户显式设过一律遵从其存储值（存量显式值仍按旧「本数」语义写入，会被当成行数
-  /// 读，见 BUG-1271 备注；滑块可见可自调，故不做静默数据迁移）。
-  int get popupAutoExpandDictionaries =>
-      prefsRepo.hasExplicitPopupAutoExpandDictionaries
-      ? prefsRepo.popupAutoExpandDictionaries
-      : 1;
 
   /// 复习目标为什么在首页上不出现（判据是 [miningDestination] 的
   /// [MiningDestination.reviewsInFushi]：复习模块开着、复习在 Fushi 复习里时才有复习数）。
@@ -7667,7 +6624,7 @@ class AppModel
         mapEquals(cached.authored, authored)) {
       return cached.css;
     }
-    final Map<String, String> css = _compileCustomDictCss(rules, authored);
+    final Map<String, String> css = compileCustomDictCss(rules, authored);
     _effectiveCustomDictCssMemo = (
       rules: rules,
       authored: Map<String, String>.unmodifiable(authored),
@@ -7683,40 +6640,20 @@ class AppModel
   })?
   _effectiveCustomDictCssMemo;
 
-  /// 单典 CSS 的编译本身（可视化产物 + 手写，逐本合并）：[effectiveCustomDictCSS] 与
-  /// 浏览器扩展所选配置的视图（[browserExtensionPopupDictionaryCssForView]）共用。
-  static Map<String, String> _compileCustomDictCss(
-    List<DictStyleRule> rules,
-    Map<String, String> authored,
-  ) {
-    final Set<String> names = <String>{
-      ...authored.keys,
-      ...dictionariesWithStyleRules(rules),
-    };
-    final Map<String, String> out = <String, String>{};
-    for (final String name in names) {
-      final String merged = mergeGeneratedAndAuthoredCss(
-        buildPerDictionaryStyleCss(rules, name),
-        authored[name] ?? '',
-      );
-      if (merged.trim().isEmpty) continue;
-      out[name] = merged;
-    }
-    return Map<String, String>.unmodifiable(out);
-  }
-
   // ── audio sources (delegated) ────────────────────────────────────────
 
   /// Anki 本地音频服务器（5050）内置预设 URL 的镜像，供 UI（重置默认）引用。
   static const String ankiLocalAudioUrl =
       PreferencesRepository.ankiLocalAudioUrl;
 
+  @override
   List<AudioSourceConfig> get audioSourceConfigs =>
       audioSourceConfigsFrom(prefsRepo.audioSourceConfigs);
 
   /// [audioSourceConfigs] 的合成本身：[saved] 是某份偏好里存的音频源配置（App 当前的，
   /// 或浏览器扩展所选配置的只读视图里的），本地音频库条目（本机已装的库，全局事实）按
   /// 路径合进去。
+  @override
   List<AudioSourceConfig> audioSourceConfigsFrom(
     List<AudioSourceConfig> saved,
   ) {
@@ -7766,6 +6703,7 @@ class AppModel
 
   /// [enabledAudioSources] 的推导：[configs] 是已启用的音频源配置，[legacySources] 是
   /// 旧版纯 URL 列表（typed 配置为空时的回退）。
+  @override
   List<String> enabledAudioSourcesFrom(
     List<AudioSourceConfig> configs,
     List<String> legacySources,
@@ -7881,20 +6819,7 @@ class AppModel
     );
   }
 
-  // 下载远程发音源字节（Forvo / jpod / 远端查词解析出的 http(s) URL）用的 keep-alive
-  // client：app 的普通出站 client（代理裁决与其余流量同一份）。互联请求不经它——
-  // 查词 / 制卡 / 词典目录走互联通道，明文连接由通道层的共享 client 复用（TODO-744）。
-  // 进程级常驻：随 [_processLifetime] 收尾（dispose 里不再手写 close）。
-  late final OwnedSlot<http.Client> _remoteAudioHttpClientSlot =
-      OwnedSlot<http.Client>(
-        'remoteAudioHttpClient',
-        (http.Client client) => client.close(),
-      );
-  http.Client get _remoteAudioClient => _remoteAudioHttpClientSlot.obtain(
-    _processLifetime,
-    () => createAppHttpIoClient(connectionTimeout: kInterconnectConnectTimeout),
-  );
-
+  @override
   Future<String?> lookupRemoteAudio(String expression, String reading) async {
     // 远端音频是否查询由「管理音频来源」对话框里的 fushiRemote 源 enabled 决定
     // （resolveConfigured 只在该源 enabled 时才调用这里）；与词典远端开关 remoteLookupEnabled 无关。
@@ -7914,89 +6839,6 @@ class AppModel
       ErrorLogService.instance.log('remoteAudioLookup', e, stack);
       return null;
     }
-  }
-
-  @override
-  FushiRemoteLookupService createRemoteLookupService() {
-    return _AppModelRemoteLookupService(this);
-  }
-
-  @override
-  FushiRemoteMiningService createRemoteMiningService() {
-    return _AppModelRemoteLookupService(this);
-  }
-
-  /// 游戏串流主机侧制卡适配器：游戏工作台「开始串流」与接收端远程启动共用这一份，
-  /// 两个入口读同一组 gal 制卡偏好。
-  ///
-  /// 串流卡是替接收端制的，与互联转发 / 浏览器扩展同走 [hostMiningAnkiRepository]：
-  /// 遵守本机挖词目标（目标是 Fushi 复习时落复习）。曾直接用裸 Anki 后端，挖词目标
-  /// 是复习、又没配 Anki 牌组的主机上每张串流卡都失败。
-  FushiGameStreamMiningAdapter createGameStreamMiningAdapter() {
-    return FushiGameStreamMiningAdapter(
-      repository: () => hostMiningAnkiRepository,
-      compression: () => MiningMediaCompression.resolve(
-        imageTier: prefsRepo.miningImageQuality,
-        audioTier: prefsRepo.miningAudioQuality,
-        format: prefsRepo.galMiningAnimatedFormat,
-      ),
-      imageMode: prefsRepo.galMiningImageMode,
-      animatedFormat: prefsRepo.galMiningAnimatedFormat,
-      stillFormat: prefsRepo.galMiningStillFormat,
-      // 每张卡现读：全局改了 / 换了游戏，下一张串流卡就跟着走（含本游戏覆盖）。
-      miningSettings: () => galMiningSettingsForGame(
-        GalHookSessionController.instance.activityGameKey,
-      ),
-      addTitleTag: () => prefsRepo.autoAddBookNameToTags,
-    );
-  }
-
-  /// Windows 主机：把游戏库挂到互联串流服务上，已配对的接收端才能「从库里启动并串流」。
-  /// 是否真的允许远程启动由 [PreferencesRepository.gameStreamRemoteLaunchEnabled]
-  /// 每次请求实时判定（默认关）。
-  void _configureGameStreamLibrary() {
-    if (!Platform.isWindows) return;
-    final FushiGameStreamLibraryHost library = FushiGameStreamLibraryHost(
-      loadGames: () => galgameRepo.load(),
-      isLaunchEnabled: () => prefsRepo.gameStreamRemoteLaunchEnabled,
-      service: () => syncServerController.gameStreamService,
-      startStream: syncServerController.startLaunchedGameStream,
-    );
-    syncServerController.configureGameStreamLibrary(
-      library,
-      miningFactory: createGameStreamMiningAdapter,
-      // 串流查词的语言归 host：每次开串流按这场会话的游戏条目登记。
-      onStreamStarting: ({String? gameId}) async => enterGameLookupLanguage(
-        await library.streamGameLanguage(gameId: gameId),
-      ),
-    );
-  }
-
-  @override
-  FushiRemoteHistoryService createRemoteHistoryService() {
-    return _AppModelRemoteLookupService(this);
-  }
-
-  /// 构造互联「制卡到服务端」的客户端发送器（供 [ankiRepositoryProvider] 在开关开启时包装
-  /// [RemoteMiningAnkiRepository]）。复用与远程查词同一 keep-alive http client + 同一配对目标
-  /// （enabled 的 FushiClientUrls），明文 http 候选走复用连接、https 带指纹候选走钉扎 client。
-  ///
-  /// 卡落到主机的哪里（§4.8）：每台主机按用户的「保存到」，没选过 = 主机默认（带上本机当前 profile
-  /// 的 uid）。主机说所选的它没有时，这台主机的「保存到」退回主机默认，再交给 [onTargetUnavailable] 提示。
-  FushiRemoteMiningClient createRemoteMiningClient({
-    void Function(RemoteMiningTarget? landed)? onTargetUnavailable,
-  }) {
-    return FushiRemoteMiningClient(
-      repo: SyncRepository(_database),
-      activeProfileUid: () async =>
-          _database.profileUidOf(await _database.resolveActiveProfileId()),
-      chosenTarget: (String hostId) => prefsRepo.mineToServerTargets[hostId],
-      onTargetUnavailable: (String hostId, RemoteMiningTarget? landed) {
-        if (prefsRepo.mineToServerTargets[hostId] == null) return;
-        unawaited(prefsRepo.setMineToServerTarget(hostId, null));
-        onTargetUnavailable?.call(landed);
-      },
-    );
   }
 
   // 扩展字体端点的真源（带下载去重 / 串行提交状态）：核心与 server 的字节 / 下载两路
@@ -8019,7 +6861,7 @@ class AppModel
     }
     return prepareMangaStreamOcr(
       imageDirPath: workDirPath,
-      engines: MangaOcrWizardEngines.resolve(
+      engines: resolveMangaOcrWizardEngines(
         context: context,
         db: database,
       ).withoutAiRefinement(),
@@ -8032,239 +6874,15 @@ class AppModel
     );
   }
 
-  /// 反馈 biLEesNqWb：按 [view]（某个**非激活**配置的只读设置视图）处理一次浏览器扩展
-  /// 请求的服务组。查词 / 制卡 / 查重 / 单词音频 / 在 Anki 中打开，以及随查词响应下发的
-  /// 弹窗设置（主题 / 列数 / 字号 / 尺寸 / 自动朗读 / 统一样式 / 词典 CSS 与字体 / 音频源）
-  /// 全部从 [view] 读；App 的激活配置、全局偏好与缓存里 App 自己的条目一概不动。
-  ExtensionRequestServices extensionRequestServicesForView(
-    ProfileSettingsView view,
-  ) {
-    final _AppModelRemoteLookupService service = _AppModelRemoteLookupService(
-      this,
-      view,
-    );
-    return ExtensionRequestServices(
-      lookup: service,
-      mining: service,
-      themeColorsProvider: (String? colorScheme) => browserExtensionHost
-          .browserExtensionThemeColorsForView(view, colorScheme),
-      audioSourcesProvider: () => enabledAudioSourcesFrom(
-        audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
-            .where((AudioSourceConfig source) => source.enabled)
-            .toList(growable: false),
-        view.prefs.audioSources,
-      ),
-      autoReadOnLookupProvider: () =>
-          ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),
-      dictionaryUnifiedStyleProvider: () => view.prefs.dictionaryUnifiedStyle,
-      popupDictionaryCssProvider: () =>
-          browserExtensionHost.browserExtensionPopupDictionaryCssForView(view),
-      srsApiProvider: () => extensionSrsApiForView(view),
-    );
-  }
-
-  /// 浏览器扩展所选的非激活配置启用过的词典字体路径（规范化）。扩展按路径取字体字节
-  /// （`/api/extension/fonts/dictionary`）时，白名单在 App 当前配置的字体之外也认它们。
-  final Set<String> extensionProfileViewDictionaryFontPaths = <String>{};
-
-  /// 按 [view] 替浏览器扩展制卡 / 查重 / 在 Anki 中打开用的仓库：同一个本机 Anki 后端，
-  /// 设置（牌组 / 笔记类型 / 字段映射 / 标签 / 查重范围）读 [view] 的只读存储。
-  ///
-  /// 与 [hostMiningAnkiRepository] 一样不套待发队列（扩展自己有队列）。[view] 的挖词目标是
-  /// Fushi 复习（且复习模块开着，模块开关是整台设备的）时，与 `hostMiningAnkiRepositoryProvider`
-  /// 同形地包一层 [SrsMiningAnkiRepository]：制卡 / 查重 / 同词反查 / 在复习里打开都走**那份
-  /// 配置**的复习副本（[extensionSrsMinerForView]），不碰 App 激活配置的复习、也不改发 Anki。
-  BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) =>
-      _hostMiningChainForView(view, hostMiningDestinationForView(view));
-
-  /// 不论 [view] 自己的挖词目标，落进它那份配置复习副本的仓库（Anki 设置同样读 [view]）。
-  BaseAnkiRepository _reviewMiningRepositoryForView(ProfileSettingsView view) =>
-      _hostMiningChainForView(view, const ReviewDestination());
-
-  /// 按 [view] 替对端制卡的链（[MiningChainRole.host]，与 `hostMiningAnkiRepositoryProvider`
-  /// 同一个 [buildMiningChain]）：Anki 设置读 [view]，复习层落 [view] 那份配置的复习副本。
-  BaseAnkiRepository _hostMiningChainForView(
-    ProfileSettingsView view,
-    MiningDestination destination,
-  ) => buildMiningChain(
-    destination: destination,
-    role: MiningChainRole.host,
-    localBackend: platformServices.createAnkiRepository(
-      settingsStore: view.ankiSettingsStore,
-    ),
-    deps: MiningLayerDeps(
-      review: ReviewLayerDeps(
-        miner: () => extensionSrsMinerForView(view),
-        openNote: (String noteId) => extensionSrsOpenNote(view, noteId),
-        writer: srsNoteWriter,
-      ),
-    ),
-  );
-
-  /// 互联主机的「保存到」（§4.8）：手机挑本机的 Anki 牌组 / 各配置的复习与牌组。见
-  /// [HostRemoteMiningTargets]。
-  late final HostRemoteMiningTargets hostRemoteMiningTargets =
-      HostRemoteMiningTargets(
-        defaultKind: () => hostMiningDestination.landsInLocalReview
-            ? kRemoteMiningKindReview
-            : kRemoteMiningKindAnki,
-        defaultRepository: () => hostMiningAnkiRepository,
-        ankiRepository: () => platformServices.createAnkiRepository(),
-        reviewCatalog: _hostReviewMiningCatalog,
-        reviewRepository: _hostReviewMiningRepository,
-        reviewMiner: _hostReviewMiningMiner,
-        toResult: remoteMineResultFromOutcome,
-      );
-
-  /// 本机复习此刻能落到的配置：激活配置 + srs.db 里已有复习数据的其它配置。复习模块关着 / 未装配时 null。
-  Future<HostReviewMiningCatalog?> _hostReviewMiningCatalog() async {
-    final SrsProfileStores Function()? reader = srsProfileStoresReader;
-    if (reader == null || !moduleVisibility.isEnabled(ModuleId.srs)) {
-      return null;
-    }
-    final SrsProfileStores stores = reader();
-    final String active = await database.resolveActiveProfileUid();
-    if (active.isEmpty) return null;
-    final List<HostReviewMiningProfile> profiles = <HostReviewMiningProfile>[];
-    for (final ProfileRow row in await database.getAllProfiles()) {
-      final String uid = await database.profileUidOf(row.id);
-      if (uid == active || await stores.hasReviewData(uid)) {
-        profiles.add(HostReviewMiningProfile(uid: uid, name: row.name));
-      }
-    }
-    return HostReviewMiningCatalog(activeProfile: active, profiles: profiles);
-  }
-
-  /// uid 为 [profileUid] 的非激活配置的设置视图；是激活配置 / 不存在时 null。
-  Future<ProfileSettingsView?> _hostProfileViewForUid(String profileUid) async {
-    final int activeId = await database.resolveActiveProfileId();
-    for (final ProfileRow row in await database.getAllProfiles()) {
-      if (row.id == activeId) continue;
-      if (await database.profileUidOf(row.id) != profileUid) continue;
-      return interconnectProfileRepository().loadSettingsView(row.id);
-    }
-    return null;
-  }
-
-  /// 落进 [profileUid] 那份复习的仓库：激活配置用激活副本 + 激活配置的复习落点（不叠本机作品会话，与
-  /// `hostMiningAnkiRepositoryProvider` 同口径）；别的配置读它的设置视图。
-  Future<BaseAnkiRepository?> _hostReviewMiningRepository(
-    String profileUid,
-  ) async {
-    if (srsProfileStoresReader == null) return null;
-    if (profileUid == await database.resolveActiveProfileUid()) {
-      return buildMiningChain(
-        destination: const ReviewDestination(),
-        role: MiningChainRole.host,
-        localBackend: platformServices.createAnkiRepository(),
-        deps: MiningLayerDeps(
-          review: ReviewLayerDeps(
-            miner: () => _hostReviewMiningMiner(profileUid),
-            openNote: (String noteId) async =>
-                await SrsAppHost.current?.openNote(noteId) ?? false,
-            writer: srsNoteWriter,
-          ),
-        ),
-      );
-    }
-    final ProfileSettingsView? view = await _hostProfileViewForUid(profileUid);
-    return view == null ? null : _reviewMiningRepositoryForView(view);
-  }
-
-  /// [profileUid] 那份复习的制卡器（落点读那份配置的设置）。打不开时 null；库在换代途中原样抛出代际异常
-  /// （[SrsMinerResolver] 的契约，BUG-5085：替对端制卡回带分类码的失败，而不是「复习不可用」）。
-  Future<SrsMiner?> _hostReviewMiningMiner(String profileUid) async {
-    final SrsProfileStores Function()? reader = srsProfileStoresReader;
-    if (reader == null) return null;
-    try {
-      if (profileUid == await database.resolveActiveProfileUid()) {
-        return await reader().minerFor(
-          profileUid: profileUid,
-          destination: hostSrsMiningDestination,
-          fallbackRolloverHour: () => prefsRepo.statDayResetHour,
-        );
-      }
-      final ProfileSettingsView? view = await _hostProfileViewForUid(
-        profileUid,
-      );
-      return view == null ? null : await extensionSrsMinerForView(view);
-    } on Exception catch (e, stack) {
-      if (isSrsGenerationBlocked(e)) rethrow;
-      ErrorLogService.instance.log('hostReviewMiningMiner', e, stack);
-      return null;
-    }
-  }
-
   /// 读 `srsProfileStoresProvider` 的委托（各配置的复习副本登记处）。AppModel 不在 Riverpod
   /// 图里，由 main.dart 在根容器建好后注入；未注入（测试 / 弹窗进程）时按「复习不可用」处理。
+  @override
   SrsProfileStores Function()? srsProfileStoresReader;
 
   /// 在复习里打开某份配置的一条笔记（编辑页套那份配置的副本，见 `srsPushNoteEditor`）。
   /// 由 main.dart 注入；未注入时打不开（回 false）。
+  @override
   Future<bool> Function(SrsMiner miner, String noteId)? srsProfileNoteOpener;
-
-  /// [prefs] 里的复习制卡落点（牌组 / 笔记类型 / 字段映射）。
-  static SrsMiningDestination srsMiningDestinationIn(
-    PreferencesRepository prefs,
-  ) => SrsMiningDestination(
-    deckId: prefs.srsMiningDeckId,
-    noteTypeId: prefs.srsMiningNoteTypeId,
-    fieldMappingsByType: prefs.srsMiningFieldMappings,
-  );
-
-  /// [view] 那份配置的复习制卡器：同一个 srs.db 句柄上那个配置 uid 的副本 + 它的媒体目录，
-  /// 落点 / 日界读 [view]。复习不可用（模块关着 / 未注入）时为 null；打开失败留痕后同样为 null
-  /// （制卡回「复习不可用」失败、查重回不重复——与激活配置的 `_readSrsMiner` 同一契约）。库在换代途中
-  /// 原样抛出代际异常（[SrsMinerResolver] 的契约，BUG-5085）：制卡据它回「去复习页完成升级」。
-  Future<SrsMiner?> extensionSrsMinerForView(ProfileSettingsView view) async {
-    final SrsProfileStores Function()? reader = srsProfileStoresReader;
-    if (reader == null) return null;
-    try {
-      return await reader().minerFor(
-        profileUid: await database.profileUidOf(view.profileId),
-        destination: srsMiningDestinationIn(view.prefs),
-        fallbackRolloverHour: () => view.prefs.statDayResetHour,
-      );
-    } on Exception catch (e, stack) {
-      if (isSrsGenerationBlocked(e)) rethrow;
-      ErrorLogService.instance.log('extensionSrsMinerForView', e, stack);
-      return null;
-    }
-  }
-
-  /// 打开笔记 / 词状态这类探测用的 [extensionSrsMinerForView]：库在换代途中与复习不可用同一个答案（null → 打不开 /
-  /// 没有状态），与激活配置那条链的探测同口径（`SrsMiningAnkiRepository._probeMiner`）。
-  Future<SrsMiner?> _extensionSrsMinerProbe(ProfileSettingsView view) async {
-    try {
-      return await extensionSrsMinerForView(view);
-    } on Exception catch (e) {
-      if (isSrsGenerationBlocked(e)) return null;
-      rethrow;
-    }
-  }
-
-  /// 在复习里打开 [view] 那份配置的笔记 [noteId]。
-  Future<bool> extensionSrsOpenNote(
-    ProfileSettingsView view,
-    String noteId,
-  ) async {
-    final Future<bool> Function(SrsMiner, String)? open = srsProfileNoteOpener;
-    if (open == null) return false;
-    final SrsMiner? miner = await _extensionSrsMinerProbe(view);
-    return miner != null && await open(miner, noteId);
-  }
-
-  /// 浏览器扩展复习标记（`/api/srs/*`）按 [view] 那份配置的复习处理：词状态读它的副本，点标记
-  /// 打开它的笔记。复习模块关着时为 null（端点 404，与激活配置同一判据：[SrsAppHost.current]）。
-  SrsExtensionApi? extensionSrsApiForView(ProfileSettingsView view) {
-    if (SrsAppHost.current == null) return null;
-    return SrsAppHost(
-      readStore: () async => (await _extensionSrsMinerProbe(view))?.store,
-      openNote: (String noteId) => extensionSrsOpenNote(view, noteId),
-      // 扩展不经这个入口打开浏览页。
-      openBrowse: () async => false,
-    );
-  }
 
   /// 读 `ankiRepositoryProvider` 的委托（待发队列 / 自动重排 / 转发互联主机都在那条
   /// 装饰器链里）。AppModel 不在 Riverpod 图里，由 main.dart 在根容器建好后注入；没注入就访问
@@ -8284,6 +6902,7 @@ class AppModel
 
   /// 替**别的设备**制卡的入口（互联主机收转发、浏览器扩展）用的仓库：裸本机后端，
   /// 但遵守本机挖词目标（目标是 Fushi 复习时落复习）。
+  @override
   BaseAnkiRepository get hostMiningAnkiRepository =>
       hostMiningRepositoryReader();
 
@@ -8324,6 +6943,7 @@ class AppModel
   ///
   /// 由 [SyncOrchestrator.onLocalAudioImported] 调用，故注册逻辑集中在此（拥有
   /// LocalAudioManager 的 AppModel），保持双真相源一致。
+  @override
   Future<void> importSyncedLocalAudioDb(LocalAudioPackageContents c) async {
     final List<AudioSourceConfig> configs = audioSourceConfigs;
     final String? incomingId = isLocalAudioContentId(c.contentId)
@@ -8599,1051 +7219,5 @@ class AppModel
       '${imageCache.maximumSizeBytes >> 20}MB '
       'warm-slot=$slots parked-realms=$slots',
     );
-  }
-}
-
-/// 批量 YouTube 制卡的流解析器（进程级：TTL 缓存跨 mineImmersion 调用共享，一场「生成全部」
-/// 同一视频只解析一次流）。放 top-level 而非实例字段，是因 [_AppModelRemoteLookupService]
-/// 是 const 构造，无法挂非 const 的可变缓存字段。
-final YoutubeClipMiner _youtubeClipMiner = YoutubeClipMiner();
-
-/// 同上，bilibili 那条的流解析器（同样是进程级 TTL 缓存）。
-final BilibiliClipMiner _bilibiliClipMiner = BilibiliClipMiner();
-
-/// TODO-1303：把一次 [MineOutcome] 映射成 [RemoteMineResult]，并**把失败写进错误日志**。
-/// 远端挖词（浏览器扩展）此前只回结果名、失败既不回传原因也不记日志 → 「制卡失败报成功 +
-/// 诊断黑洞」。这里复用 app 内同一 [logMineFailure]（写 error+stack 进 [ErrorLogService]、
-/// 返回简短本地化文案）与 [MineOutcome.audioWarning]（部分成功：卡建了但单词音频落空）语义，
-/// 让远端与应用内的失败处理走同一条真相路径。
-RemoteMineResult remoteMineResultFromOutcome(MineOutcome outcome) {
-  switch (outcome.result) {
-    case MineResult.error:
-      // logMineFailure：把完整诊断写进错误日志（用户可查/可导出），返回简短本地化文案。
-      final String reason = logMineFailure(outcome);
-      // 落卡阶段的失败（AnkiConnect 不可达 / 牌组·笔记类型缺失等）是环境问题，与这一项本身无关：
-      // 显式标 transient，扩展据此不计该项尝试次数——否则 AnkiConnect 没开时连点几次生成，
-      // 整条待生成队列都会被移进失败分组。
-      return RemoteMineResult(
-        result: outcome.result.name,
-        message: reason,
-        detail: outcome.errorDetail,
-        errorKind: RemoteMineErrorKind.transient,
-        errorCode: outcome.errorCode,
-      );
-    case MineResult.success:
-      final String? warn = outcome.audioWarning;
-      // 部分成功：卡建好了但单词远程音频落空 → 回传警告让扩展区分「真成功 / 没音频」。
-      // BUG-1549：实际落卡的牌组名一并回传，供互联客户端的成功 toast 显示。
-      return RemoteMineResult(
-        result: outcome.result.name,
-        message: warn != null && warn.isNotEmpty ? warn : null,
-        deckName: outcome.deckName,
-      );
-    case MineResult.duplicate:
-    case MineResult.notConfigured:
-    // 主机端落卡用本机原始仓库（不套待发队列），不会产生 queued；列出只为穷尽。
-    case MineResult.queued:
-      return RemoteMineResult(result: outcome.result.name);
-  }
-}
-
-/// TODO-1303：远端制卡在**未产出 [MineOutcome]** 就失败（引擎中止：缺音频/空壳卡；
-/// YouTube 流解析超时；零长度窗）时的错误结果。把原因写进 [ErrorLogService]（不再只
-/// `debugPrint` 进黑洞）并回带诊断。[reason]=给用户的简短文案，[detail]=技术细节。
-RemoteMineResult remoteMineError(
-  String source,
-  String reason, {
-  String? detail,
-  Object? error,
-  StackTrace? stackTrace,
-  RemoteMineErrorKind errorKind = RemoteMineErrorKind.transient,
-  bool mediaUnavailable = false,
-}) {
-  ErrorLogService.instance.log(source, error ?? detail ?? reason, stackTrace);
-  return RemoteMineResult(
-    result: MineResult.error.name,
-    message: reason,
-    detail: detail,
-    errorKind: errorKind,
-    mediaUnavailable: mediaUnavailable,
-  );
-}
-
-/// EMI05fe8RJ：YouTube 制卡解析失败的分型。全部 client 都明确回答「视频放不了」（需购买 /
-/// 已删除 / 不可用）是永久失败——扩展据此把该项移出待生成队列，不再每次生成都重跑 5 个
-/// client 的网络请求；其余（网络、超时、判 bot、限流）按可重试。
-RemoteMineErrorKind youtubeMineResolveErrorKind(Object error) =>
-    error is YoutubeManifestException && error.isPermanentlyUnavailable
-    ? RemoteMineErrorKind.permanent
-    : RemoteMineErrorKind.transient;
-
-/// 浏览器扩展 YouTube 制卡中止时回给扩展 toast 的那句话。
-///
-/// 反馈 vhW6OpRy2H：原样回的是 `YouTube 制卡失败：required audio missing
-/// (HandshakeException: Connection terminated during handshake)`——扩展照样弹出来了，
-/// 但普通用户读不出这是「app 连不上 YouTube 的视频服务器」，更不知道该去查代理。
-/// 中止根因是网络类失败（[isRemoteFetchNetworkFailure]）时先说人话、指出能做什么，
-/// 技术原因仍附在后面供排查；其它中止原因（缺 ffmpeg 等）保持原样。
-String youtubeMineAbortMessage(String? abortReason) {
-  final String reason = abortReason ?? '媒体抽取失败';
-  if (abortReason != null && isRemoteFetchNetworkFailure(abortReason)) {
-    return 'YouTube 制卡失败：Fushi 连不上 YouTube 的视频服务器，取不到句子音频'
-        '（网络或代理问题）。请在 Fushi 设置的网络代理里配置能访问 YouTube 的代理后重试。'
-        '\n原因：$reason';
-  }
-  return 'YouTube 制卡失败：$reason';
-}
-
-class _AppModelRemoteLookupService
-    implements
-        FushiRemoteLookupService,
-        FushiRemoteAudioListService,
-        FushiRemoteMiningService,
-        FushiRemoteMiningTargetService,
-        FushiRemoteDuplicatePolicyService,
-        FushiRemoteSourceNoteService,
-        FushiRemoteHistoryService {
-  const _AppModelRemoteLookupService(this._appModel, [this._view]);
-
-  final AppModel _appModel;
-
-  /// 反馈 biLEesNqWb：浏览器扩展所选的非激活配置的只读设置视图；null = 按 App 当前
-  /// 生效的设置（互联对端 / 未选配置的扩展请求，行为与引入前一致）。
-  final ProfileSettingsView? _view;
-
-  /// 替对端 / 扩展制卡、查重、读写出处笔记、在 Anki 中打开用的仓库。
-  BaseAnkiRepository get _miningRepository {
-    final ProfileSettingsView? view = _view;
-    return view == null
-        ? _appModel.hostMiningAnkiRepository
-        : _appModel.hostMiningRepositoryForView(view);
-  }
-
-  // 制卡媒体偏好：有视图读视图，否则走 AppModel 的公开 getter（测试替身覆写的面）。
-  MiningAnimatedFormat get _videoMiningAnimatedFormat =>
-      _view?.prefs.videoMiningAnimatedFormat ??
-      _appModel.prefsRepo.videoMiningAnimatedFormat;
-  int get _miningImageQuality =>
-      _view?.prefs.miningImageQuality ?? _appModel.prefsRepo.miningImageQuality;
-  int get _miningAudioQuality =>
-      _view?.prefs.miningAudioQuality ?? _appModel.prefsRepo.miningAudioQuality;
-  VideoMiningImageMode get _videoMiningImageMode =>
-      _view?.prefs.videoMiningImageMode ??
-      _appModel.prefsRepo.videoMiningImageMode;
-  MiningStillFormat get _videoMiningStillFormat =>
-      _view?.prefs.videoMiningStillFormat ??
-      _appModel.prefsRepo.videoMiningStillFormat;
-  MiningClipFormat get _videoMiningClipFormat =>
-      _view?.prefs.videoMiningClipFormat ??
-      _appModel.prefsRepo.videoMiningClipFormat;
-
-  @override
-  Future<RemoteMineResult> mineEntry({
-    required Map<String, String> fields,
-    required String sentence,
-  }) async {
-    // BUG-2190：扩展弹窗与 app 内同一份 popup.js、同样把外字登记进 fields.dictionaryMedia
-    // 并渲染成 <img src="fushi_dict_N.ext">；app 内制卡入口（dictionary_popup_webview /
-    // overlay_bridge_handlers）制卡前都先把字节落进 Anki 媒体缓存，远程这条路此前漏了
-    // 这一步 → repo 读不到缓存 → 外字永远退化成 alt 文本。与本地入口同一步骤。
-    await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-    // 替对端制卡：遵守本机挖词目标（目标 = Fushi 复习时落复习，不写 Anki）。
-    final BaseAnkiRepository repo = _miningRepository;
-    final MineOutcome outcome = await repo.mineEntry(
-      rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(sentence: sentence),
-    );
-    // TODO-1303：回带诊断 + 失败写错误日志（单一真相：remoteMineResultFromOutcome）。
-    return remoteMineResultFromOutcome(outcome);
-  }
-
-  @override
-  Future<RemoteMineResult> mineForwarded(ForwardedMinePayload payload) async {
-    try {
-      return await _withForwardedMiningContext<RemoteMineResult>(
-        payload,
-        (
-          BaseAnkiRepository repo,
-          String raw,
-          AnkiMiningContext context,
-        ) async => remoteMineResultFromOutcome(
-          await repo.mineEntry(rawPayloadJson: raw, context: context),
-        ),
-      );
-    } on Exception catch (e, st) {
-      return remoteMineError(
-        'Anki.mineForwarded',
-        '服务端制卡失败',
-        detail: '$e',
-        error: e,
-        stackTrace: st,
-      );
-    }
-  }
-
-  // ── §4.8「保存到」：手机挑本机的落点（[HostRemoteMiningTargets]）。只对互联对端生效：按浏览器扩展所选
-  // 配置处理的请求（[_view] 非 null）不认 `target`，照旧落那份配置的挖词目标。
-
-  @override
-  Future<Map<String, Object?>> miningTargets() =>
-      _appModel.hostRemoteMiningTargets.targets();
-
-  @override
-  Future<RemoteMineLanding> mineEntryTo({
-    required Map<String, String> fields,
-    required String sentence,
-    RemoteMiningTarget? target,
-  }) async {
-    if (_view != null) {
-      return RemoteMineLanding(
-        await mineEntry(fields: fields, sentence: sentence),
-      );
-    }
-    // BUG-2190：外字字节先落缓存（同 [mineEntry]）。
-    await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-    return _appModel.hostRemoteMiningTargets.mine(
-      target,
-      rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(sentence: sentence),
-    );
-  }
-
-  @override
-  Future<RemoteMineLanding> mineForwardedTo(
-    ForwardedMinePayload payload, {
-    RemoteMiningTarget? target,
-  }) async {
-    if (_view != null) return RemoteMineLanding(await mineForwarded(payload));
-    try {
-      return await withMaterializedMiningContext<RemoteMineLanding>(
-        payload,
-        (String raw, AnkiMiningContext context) => _appModel
-            .hostRemoteMiningTargets
-            .mine(target, rawPayloadJson: raw, context: context),
-        // 同 [_withForwardedMiningContext]：客户端搬不来字节的插图由本机词典补齐。
-        writeHostDictionaryMedia: writeDictionaryMediaCache,
-      );
-    } catch (e, st) {
-      return RemoteMineLanding(
-        remoteMineError(
-          'Anki.mineForwarded',
-          '服务端制卡失败',
-          detail: '$e',
-          error: e,
-          stackTrace: st,
-        ),
-      );
-    }
-  }
-
-  @override
-  Future<bool> isDuplicateIn({
-    required String expression,
-    required String reading,
-    RemoteMiningTarget? target,
-  }) {
-    if (_view != null) {
-      return isDuplicate(expression: expression, reading: reading);
-    }
-    return _appModel.hostRemoteMiningTargets.isDuplicate(
-      target,
-      expression: expression,
-      reading: reading,
-    );
-  }
-
-  @override
-  Future<AnkiSourceNote?> readSourceNote(String sourceId) =>
-      _miningRepository.readSourceNote(sourceId);
-
-  @override
-  Future<void> patchSourceNote({
-    required AnkiSourceNote original,
-    required Map<String, String> fields,
-  }) => _miningRepository.patchSourceNote(original: original, fields: fields);
-
-  @override
-  Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload, {
-    required AnkiSourceNote original,
-  }) => _withForwardedMiningContext<Map<String, String>>(
-    payload,
-    (BaseAnkiRepository repo, String raw, AnkiMiningContext context) =>
-        repo.prepareSourceNoteFields(
-          original: original,
-          rawPayloadJson: raw,
-          context: context,
-        ),
-  );
-
-  /// 互联「制卡到服务端」：客户端已把未渲染的 rawPayloadJson + context 文本 + 全部本地
-  /// 媒体字节发来。还原成本机文件后走与 app 内本地制卡**完全同一**的 repo.mineEntry
-  /// 渲染链路（服务端用自己的字段映射/牌组）。
-  Future<T> _withForwardedMiningContext<T>(
-    ForwardedMinePayload payload,
-    Future<T> Function(
-      BaseAnkiRepository repo,
-      String raw,
-      AnkiMiningContext context,
-    )
-    action,
-  ) {
-    final BaseAnkiRepository repo = _miningRepository;
-    return withMaterializedMiningContext<T>(
-      payload,
-      (String raw, AnkiMiningContext context) => action(repo, raw, context),
-      // 瘦客户端经本机查词时词典只在本机：客户端搬不来字节的插图由本机词典补齐，
-      // 与 /api/mine（[mineEntry]）同一步骤（反馈 PDgaHL5qmj）。
-      writeHostDictionaryMedia: writeDictionaryMediaCache,
-    );
-  }
-
-  // ── 互联 Lapis 客制化：客户端（手机等）经互联读写本机 Anki 的 note type。
-  // 有意用**裸**本机平台仓库（主机自己的 AnkiConnect），不跟挖词目标走：这是对端在
-  // 配置主机的 Anki 本身，挖词目标是 Fushi 复习时 SRS 层会把它们一律降级成不支持。
-  // 后端不支持时按 BaseAnkiRepository 的降级契约回 null/false（不抛）。
-
-  @override
-  Future<AnkiNoteTypeDefinition?> readNoteTypeDefinition(
-    String modelName,
-  ) async {
-    final BaseAnkiRepository repo = _appModel.platformServices
-        .createAnkiRepository();
-    if (!repo.supportsNoteTypeEditing) return null;
-    return repo.readNoteTypeDefinition(modelName);
-  }
-
-  @override
-  Future<bool> updateNoteTypeStyling(String modelName, String css) async {
-    final BaseAnkiRepository repo = _appModel.platformServices
-        .createAnkiRepository();
-    if (!repo.supportsNoteTypeEditing) return false;
-    return repo.updateNoteTypeStyling(modelName, css);
-  }
-
-  @override
-  Future<bool> updateNoteTypeTemplates(
-    String modelName,
-    List<AnkiCardTemplate> templates,
-  ) async {
-    final BaseAnkiRepository repo = _appModel.platformServices
-        .createAnkiRepository();
-    if (!repo.supportsNoteTypeEditing) return false;
-    return repo.updateNoteTypeTemplates(modelName, templates);
-  }
-
-  // ── 互联媒体存储优化：客户端（手机）经互联对本机 collection.media 去重。
-  // 与上面同语义地用**本机**平台仓库；后端不支持时按 BaseAnkiRepository 的
-  // 降级契约回 false/null（不抛）。
-
-  @override
-  Future<bool> probeMediaMaintenance() async {
-    final BaseAnkiRepository repo = _appModel.platformServices
-        .createAnkiRepository();
-    return repo.probeMediaMaintenance();
-  }
-
-  @override
-  Future<AnkiMediaDedupReport?> runMediaDedup({bool dryRun = true}) async {
-    final BaseAnkiRepository repo = _appModel.platformServices
-        .createAnkiRepository();
-    if (!repo.supportsMediaMaintenance) return null;
-    // 走本机 runner 而不是裸 repo：改写与删除真实发生在**这台机器**上，
-    // 审计 journal 与「上次去重时刻」就该落在这里。客户端只发起、只看结果。
-    return AnkiMediaDedupRunner(repo).runNow(dryRun: dryRun);
-  }
-
-  @override
-  Future<bool> isDuplicate({
-    required String expression,
-    required String reading,
-  }) async {
-    // TODO-1176：与 app 内 dictionary_page_mixin.checkDuplicate 走同一 repo.isDuplicate
-    // 路径（AnkiConnect findNotes / AnkiDroid findDuplicateNotes），repo 内部已 fail-soft。
-    // 按视图处理、挖词目标 = Fushi 复习时查的是那份配置的复习（[AppModel.hostMiningRepositoryForView]）。
-    final BaseAnkiRepository repo = _miningRepository;
-    return repo.isDuplicate(expression, reading);
-  }
-
-  /// 反馈 E0sdqm4h-F：与 app 内点 ✓ 同一判据（[ankiMinedTapMinesNewDirectly]），按视图读
-  /// 那份配置的设置。读不到时回 false（扩展照旧弹「新增为重复卡 / 取消」）。
-  @override
-  Future<bool> allowsDuplicates() async {
-    try {
-      return await ankiMinedTapMinesNewDirectly(_miningRepository);
-    } on Exception catch (e, st) {
-      ErrorLogService.instance.log('RemoteMining.allowsDuplicates', e, st);
-      return false;
-    }
-  }
-
-  @override
-  Future<AnkiOpenWordOutcome> openWordInAnki({
-    required String expression,
-    required String reading,
-  }) async {
-    // Issue #1409：与 app 内 openInAnki 桥（_handleOpenInAnkiBridge）同一
-    // repo.openWordInAnki；抛出一律按 failed（弹窗提示打不开，绝不静默）。
-    try {
-      final BaseAnkiRepository repo = _miningRepository;
-      return await repo.openWordInAnki(expression, reading);
-    } on Exception catch (e, st) {
-      ErrorLogService.instance.log('Anki.openWordInAnki.extension', e, st);
-      return AnkiOpenWordOutcome.failed;
-    }
-  }
-
-  @override
-  Future<RemoteMineResult> mineImmersion(ImmersionMinePayload payload) async {
-    final ProfileSettingsView? view = _view;
-    if (view == null) return _mineImmersion(payload);
-    // 动图「只播一次」由引擎 IO 层经进程级读取器取偏好；按视图制卡时用 zone 值把视图里的
-    // 那一项带下去（[kMiningAnimatedPlayOnceZoneKey]），不改进程级读取器。
-    return runZoned(
-      () => _mineImmersion(payload),
-      zoneValues: <Object, Object>{
-        kMiningAnimatedPlayOnceZoneKey: view.prefs.miningAnimatedPlayOnce,
-      },
-    );
-  }
-
-  Future<RemoteMineResult> _mineImmersion(ImmersionMinePayload payload) async {
-    // BUG-2190：同 [mineEntry]——外字字节先落缓存，三条沉浸分支最终都走 repo 渲染。
-    await writeDictionaryMediaCache(payload.fields['dictionaryMedia'] ?? '');
-    final BaseAnkiRepository repo = _miningRepository;
-    // 远端制卡（浏览器扩展的 YouTube / Netflix）语义上就是视频制卡，读同一条动图格式
-    // 偏好。BUG-1330：这里过去既不传 format 给 resolve、也不传 animatedFormat 给引擎，
-    // 用户拍板的 AVIF 默认在扩展这条链路上完全没落地（恒出 GIF）。
-    final MiningAnimatedFormat animatedFormat = _videoMiningAnimatedFormat;
-    final MiningMediaCompression compression = MiningMediaCompression.resolve(
-      imageTier: _miningImageQuality,
-      audioTier: _miningAudioQuality,
-      // 顶格档的动图参数随格式变（AVIF 24fps/1440px、GIF/WebP 12fps/960px）。format 与
-      // 下面透传给编码侧的格式**必须是同一个值**：只传其一就是「格式与参数不成对」——
-      // 把 AVIF 的顶格档参数喂给 GIF 编码器正是 BUG-1039。
-      format: animatedFormat,
-    );
-    // 优先级 0（YouTube，非 DRM）：有 videoId + 视频时间窗 → 从真实视频流精确裁，不录屏/不回放。
-    // 复用应用内播放器已验证的引擎（mediaSource=挖矿流，audioSource=分离音频流或 null）。
-    if (payload.youtubeVideoId != null &&
-        payload.clipStartMs != null &&
-        payload.clipEndMs != null) {
-      // 零/负长度窗（字幕时间异常）→ 直接失败，不出无声/无 GIF 的静帧卡：服务端 YouTube 路径无
-      // stillFallback，且 requireAudio 在 hasRange=false 时不会中止 → 否则静默降级成坏卡。
-      if (payload.clipEndMs! <= payload.clipStartMs!) {
-        return remoteMineError(
-          'Anki.mineImmersion.youtube',
-          'YouTube 字幕时间窗无效（零/负长度），未制卡',
-          detail:
-              'clip window <= 0 '
-              '(${payload.clipStartMs}..${payload.clipEndMs})',
-          // 同一请求重发仍是同一个无效时间窗。
-          errorKind: RemoteMineErrorKind.permanent,
-        );
-      }
-      final YoutubeClipRequest yt;
-      try {
-        yt = await _youtubeClipMiner.buildRequest(
-          videoId: payload.youtubeVideoId!,
-          startMs: payload.clipStartMs!,
-          endMs: payload.clipEndMs!,
-          fields: payload.fields,
-          sentence: payload.sentence,
-          cueSentence: payload.cueSentence,
-          documentTitle: payload.documentTitle,
-        );
-      } catch (e, st) {
-        // resolveYoutubeSource 会抛 TimeoutException / 视频不可用等；两个 server 的 /api/mine
-        // 只 catch FormatException，这里不兜住会 500 整张卡。收敛成干净的 MineResult.error。
-        // TODO-1303：不再只 debugPrint 进黑洞——写进错误日志并回带诊断。
-        return remoteMineError(
-          'Anki.mineImmersion.youtube',
-          'YouTube 视频流解析失败，未制卡',
-          detail: 'resolve failed: $e',
-          error: e,
-          stackTrace: st,
-          errorKind: youtubeMineResolveErrorKind(e),
-          mediaUnavailable: true,
-        );
-      }
-      final ImmersionMiningResult ytRes = await ImmersionMiningEngine().mine(
-        ImmersionMiningRequest(
-          fields: yt.fields,
-          mediaSource: yt.mediaSource,
-          audioSource: yt.audioSource,
-          clipStartMs: yt.clipStartMs,
-          clipEndMs: yt.clipEndMs,
-          sentence: yt.sentence,
-          cueSentence: yt.cueSentence,
-          documentTitle: yt.documentTitle ?? 'YouTube',
-          source: AnkiMiningSource.video,
-          // YouTube 有音频源 → 缺音频即失败（与应用内一致），不出无声卡。
-          requireAudio: true,
-          // 与上面 resolve 的 format 同值：引擎按它选编码器 + 输出扩展名 + 降级链。
-          animatedFormat: animatedFormat,
-          // TODO-2519(2a)：动图 vs 静态帧偏好与格式偏好同源同链路，过去只透传了格式，
-          // 用户选「字幕开头截图 / 制卡时截图」在 YouTube 这条路上恒被吞成动图。
-          // 服务端路径无 stillFallback（拿不到当前解码帧），两种静态模式都落到引擎的
-          // tryStartFrame（immersion_mining_engine.dart:311-318 的排列本就互为兜底）
-          // → 静态模式根本不进 extractAnimatedClipWithFallback，不存在 BUG-1039 那种
-          // 「格式与编码参数不成对」的风险：静态帧压根不吃 gifFps/gifWidth。
-          imageMode: _videoMiningImageMode,
-          // 静图编码格式（默认 JPG）：服务端路径的两种静态档都落到引擎
-          // tryStartFrame，抽帧按它选编码器与扩展名，失败退回 JPG。
-          stillFormat: _videoMiningStillFormat,
-          // 音画同步片段格式：远端画面流 + 本地裁好的句子音频合成一个片段。
-          clipFormat: _videoMiningClipFormat,
-        ),
-        compression: compression,
-        tempDir: scratchSessionDirectory().path,
-        repo: repo,
-        // GIF/音频抽取失败摘要写日志，便于排查「没 gif / 只有图片」。
-        // TODO-1303：GIF/音频抽取摘要进诊断日志（可导出、不计入用户错误计数）。
-        onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
-          'Anki.mineImmersion.youtube.extract',
-          s,
-        ),
-      );
-      if (ytRes.aborted) {
-        return remoteMineError(
-          'Anki.mineImmersion.youtube',
-          youtubeMineAbortMessage(ytRes.abortReason),
-          detail: ytRes.abortReason,
-          mediaUnavailable: true,
-        );
-      }
-      return remoteMineResultFromOutcome(ytRes.outcome! as MineOutcome);
-    }
-    // 优先级 0'（通用可裁流，目前 bilibili）：非 DRM 站点，句子音频从**原始音轨**按时间窗裁，
-    // 不录屏、不录音、不回放。与上面 YouTube 那条同一范式，两点不同都已实测：
-    //   · 封面不从流里抽——扩展已经在页面里取到了**当前解码帧**（原始分辨率、无弹幕/UI/字幕层，
-    //     见 `frame-capture.js`），比服务端再解析一路视频轨更准（那还会撞上「未登录只拿得到
-    //     480P 视频轨」），所以这里 mediaSource 留空，只解析音轨。
-    //   · 不需要 range 物化（那是 googlevideo 限速的专属绕行），见
-    //     `audioSourceNeedsRangeMaterialization`。
-    //
-    // 番剧（PGC，`/bangumi/play/ep<id>`）与稿件同一范式，只是**音轨直链由扩展在页面主世界里
-    // 解析**后随请求回传：番剧的 `pgc/player/web/playurl` 大会员内容必须带 SESSDATA，服务端是
-    // 匿名请求拿不到（扩展侧 `fushiResolveBilibiliPgcPlayurl` 有 CORS 实测）。解析不到时扩展连
-    // kind 都不发 → 根本进不到这个分支，行为与改动前逐字一致（照常出卡，无句子音频）。
-    final bool isBilibiliPgc =
-        payload.clipSourceKind == 'bilibili-pgc' &&
-        payload.clipSourcePlayurlBody != null;
-    // 反馈 Atbl_kOuZK：稿件的 playurl 也由扩展在页面主世界里取回（带用户自己的会话，
-    // 服务端匿名请求会被 B 站风控 HTTP 412）。带了响应体就只挑流、不发网络请求；没带
-    // （旧扩展 / 页面里没取到）才由服务端自己解析。
-    final bool usePagePlayurl =
-        isBilibiliPgc ||
-        (payload.clipSourceKind == 'bilibili' &&
-            payload.clipSourcePlayurlBody != null);
-    if ((payload.clipSourceKind == 'bilibili' || isBilibiliPgc) &&
-        payload.clipSourceId != null &&
-        payload.clipStartMs != null &&
-        payload.clipEndMs != null) {
-      // 片段模式（videoClip，默认）在这里拿不到视频轨：浏览器解析器只给音轨、画面是扩展
-      // 截的帧。照常出「截图 + 句子音频」卡，不声称同步——videoClip 成了默认值之后，
-      // 这里若还像过去那样直接报错，bilibili 网页制卡会对所有没改过设置的人全挂。
-      // 零/负长度窗（字幕时间异常）→ 直接失败，不出无声卡：这条路 requireAudio=true，
-      // 而 requireAudio 在 hasRange=false 时不会中止 → 否则静默降级成一张只有图的卡。
-      if (payload.clipEndMs! <= payload.clipStartMs!) {
-        return remoteMineError(
-          'Anki.mineImmersion.bilibili',
-          'bilibili 字幕时间窗无效（零/负长度），未制卡',
-          detail:
-              'clip window <= 0 '
-              '(${payload.clipStartMs}..${payload.clipEndMs})',
-          // 同一请求重发仍是同一个无效时间窗（与 YouTube 那条同一分型）。
-          errorKind: RemoteMineErrorKind.permanent,
-        );
-      }
-      final BilibiliClipRequest bi;
-      try {
-        // 番剧：音轨是扩展在页面里解析好回传的，这里不发任何网络请求（见 buildPgcRequest）。
-        // 稿件：服务端自己用 bvid 查 cid 再取 playurl（未登录也拿得到最高档音轨）。
-        bi = usePagePlayurl
-            ? _bilibiliClipMiner.buildPgcRequest(
-                playurlBody: payload.clipSourcePlayurlBody!,
-                startMs: payload.clipStartMs!,
-                endMs: payload.clipEndMs!,
-                fields: payload.fields,
-                sentence: payload.sentence,
-                cueSentence: payload.cueSentence,
-                documentTitle: payload.documentTitle,
-              )
-            : await _bilibiliClipMiner.buildRequest(
-                bvid: payload.clipSourceId!,
-                page: payload.clipSourcePart ?? 1,
-                startMs: payload.clipStartMs!,
-                endMs: payload.clipEndMs!,
-                fields: payload.fields,
-                sentence: payload.sentence,
-                cueSentence: payload.cueSentence,
-                documentTitle: payload.documentTitle,
-              );
-      } catch (e, st) {
-        // 视频不可用 / 无 DASH 音轨 / 网络失败都抛 StateError 或 IO 异常；两个 server 的
-        // /api/mine 只 catch FormatException，这里不兜住会 500 整张卡。
-        return remoteMineError(
-          'Anki.mineImmersion.bilibili',
-          // 反馈 Atbl_kOuZK：412 = B 站风控拦了服务端的匿名请求。走到这里说明扩展没在页面
-          // 里取到 playurl（旧扩展 / 页面注入失败），单独说清楚，别和「视频不可用」混在一起。
-          e is BilibiliApiHttpException && e.statusCode == 412
-              ? 'bilibili 拒绝了匿名请求（HTTP 412 风控），未制卡。请把浏览器扩展更新到最新版本后重试'
-              : 'bilibili 视频流解析失败，未制卡',
-          detail: 'resolve failed: $e',
-          error: e,
-          stackTrace: st,
-          mediaUnavailable: true,
-        );
-      }
-      final ImmersionMiningResult biRes = await ImmersionMiningEngine().mine(
-        ImmersionMiningRequest(
-          fields: bi.fields,
-          // 只解析音轨：封面走 providedCoverBytes（扩展的解码帧）。
-          mediaSource: null,
-          audioSource: bi.audioSource,
-          // B 站 CDN 防盗链：流解析层声明的 Referer 随请求下发给 ffmpeg，不靠按 host 猜
-          // （PCDN 域名会轮换，白名单漏一个就 403 → required audio missing）。
-          mediaSourceHttpHeaders: bi.httpHeaders,
-          clipStartMs: bi.clipStartMs,
-          clipEndMs: bi.clipEndMs,
-          sentence: bi.sentence,
-          cueSentence: bi.cueSentence,
-          documentTitle: bi.documentTitle,
-          source: AnkiMiningSource.video,
-          providedCoverBytes: payload.screenshotBytes,
-          // 与 buildImmersionRequest 的非 Netflix 来源同名：媒体库里一眼看得出这张图
-          // 是网页解码帧那条路来的。字节由扩展直接给、不经我们编码，恒 JPEG。
-          providedCoverName: payload.screenshotBytes == null
-              ? null
-              : 'web_shot.jpg',
-          // 有真实音频源 → 缺音频即失败（与 YouTube、app 内一致），不出无声卡。
-          requireAudio: true,
-          // 这里**不**下发动图格式与「动图 vs 静态帧」偏好，不是漏了：这条路
-          // mediaSource 恒为 null（封面走扩展的解码帧字节），于是引擎里那三个封面来源
-          // 闭包全部前置守卫失败——抽动图与抽起点帧都要求有 src，抽当前帧要求
-          // stillFallback（服务端路径没有前台播放器）。加上 providedCoverBytes 非空时
-          // 引擎在 `if (coverPath == null)` 之前就已把封面写好，那段阶梯整段不被求值。
-          // 两个参数无论传什么都到不了任何求值点，传了只会稀释按段切片的源码守卫
-          // （守卫用「YouTube 段 → Netflix 锚点」切窗，本段夹在中间，多一份同名字面量
-          // 会让「删掉 YouTube 那份真正生效的」照样绿）。
-          //
-          // stillFormat 相反，**必须**留着：providedCoverBytes 那条短路会按它
-          // 归一化编码（immersion_mining_engine.dart 的 cardScreenshotEncodingFor），
-          // 用户选的静图格式在这条路上是真生效的。
-          stillFormat: _videoMiningStillFormat,
-        ),
-        compression: compression,
-        tempDir: scratchSessionDirectory().path,
-        repo: repo,
-        onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
-          'Anki.mineImmersion.bilibili.extract',
-          s,
-        ),
-      );
-      if (biRes.aborted) {
-        return remoteMineError(
-          'Anki.mineImmersion.bilibili',
-          'bilibili 制卡失败：${biRes.abortReason ?? '媒体抽取失败'}',
-          detail: biRes.abortReason,
-          mediaUnavailable: true,
-        );
-      }
-      return remoteMineResultFromOutcome(biRes.outcome! as MineOutcome);
-    }
-    // 捕获来源优先级（Netflix GIF）：① 扩展在播放中录到的字幕片段 webm → ffmpeg 转 GIF+音频
-    // （唯一不回放的 Netflix GIF 路径，需用户关硬件加速才非黑）；② 后台软解 native 实例（未建
-    // 时返 error）；③ 都没有 → 用 2A 截图字节组卡（buildImmersionRequest 内降级）。
-    // 录片段还是录动图由**目标模板**决定（[resolveTargetMiningImageMode]）：模板不原样
-    // 渲染图片字段时同步片段卡什么都显示不出来。必须在下面的转码之前求值；没录到
-    // 片段的来源出不了同步片段，不必问模板。
-    final VideoMiningImageMode imageMode = payload.clipBytes == null
-        ? _videoMiningImageMode
-        : await resolveTargetMiningImageMode(_videoMiningImageMode, repo: repo);
-    ImmersionCaptureResult cap = const ImmersionCaptureResult(error: 'skip');
-    if (payload.clipBytes != null) {
-      // Netflix 批量录制的片段边界即句子边界（seek 到句首 → 录到字幕变化停），整段转码 [0,时长]。
-      // 扩展 mineClip 不发段内窗/gifEnd（批量回放全自动、无查词交互、无鼠标/弹窗）→ 无从也无须裁段内窗（V16#4）。
-      final int clipDurationMs = payload.clipDurationMs ?? 6000;
-      // BUG-1416：动图 vs 静态帧偏好在 Netflix 这条路上过去被结构性吞掉——buildImmersionRequest
-      // 恒给 providedCoverBytes，引擎的 imageMode 阶梯（immersion_mining_engine.dart 的
-      // `if (coverPath == null)`）根本不会被求值。故必须在**产字节这一层**就按偏好分流。
-      final ClipStillTarget? stillTarget = resolveClipStillTarget(
-        imageMode: imageMode,
-        clipAnchorMs: payload.clipAnchorMs,
-        cueStartMs: payload.cueStartMs,
-        mineAtMs: payload.mineAtMs,
-        durationMs: clipDurationMs,
-      );
-      if (stillTarget != null) {
-        // 偏移误差在真机上可观测，而不是靠猜：锚点不确定度由扩展在 beginClip 前后实测下发。
-        ErrorLogService.instance.logDiagnostic(
-          'Anki.mineImmersion.netflix.still',
-          'imageMode=${imageMode.wireName} '
-              'offsetMs=${stillTarget.offsetMs} exact=${stillTarget.exact} '
-              'anchorMs=${payload.clipAnchorMs} '
-              'anchorUncertaintyMs=${payload.clipAnchorUncertaintyMs} '
-              'mineAtMs=${payload.mineAtMs} cueStartMs=${payload.cueStartMs}',
-        );
-      }
-      cap = await transcodeClipToCapture(
-        payload.clipBytes!,
-        imageMode: imageMode,
-        durationMs: clipDurationMs,
-        compression: compression,
-        tempDir: scratchSessionDirectory().path,
-        // 与上面 resolve 的 format 同值：转码按它选编码器 + 输出扩展名 + 降级链，
-        // 实际产出格式经 ImmersionCaptureResult.animatedFormat 回传给封面文件名。
-        format: animatedFormat,
-        // 静帧档的编码格式（默认 JPG）：同样选编码器 + 输出扩展名 + 降级链，
-        // 实际产出格式经 ImmersionCaptureResult.stillFormat 回传给封面文件名。
-        stillFormat: _videoMiningStillFormat,
-        // 音画同步片段格式（片段模式时）：实际产出格式经 ImmersionCaptureResult.clipFormat
-        // 回传给封面文件名，扩展名决定卡片上内嵌还是原生播放。
-        clipFormat: _videoMiningClipFormat,
-        stillTarget: stillTarget,
-        // BUG-2192：裁掉录屏片段四周的播放器黑底（扩展按 <video> 几何给的比例矩形）。
-        crop: payload.clipCrop,
-      );
-    } else if (payload.netflixVideoId != null &&
-        payload.clipStartMs != null &&
-        payload.clipEndMs != null) {
-      cap = await ImmersionCaptureChannel.capture(
-        netflixVideoId: payload.netflixVideoId!,
-        clipStartMs: payload.clipStartMs!,
-        clipEndMs: payload.clipEndMs!,
-      );
-    }
-    // 片段模式下**录到了**片段却没导出同步视频，才是真失败（录制有声、导出坏了），
-    // 报错而不是悄悄降级成动图。没录到片段的来源（后台软解动图 / 2A 截图）没有视频可
-    // 同步，由 buildImmersionRequest 照常用手上的封面出卡——片段模式是默认值，不能让
-    // 这些来源整体报错。
-    if (imageMode == VideoMiningImageMode.videoClip &&
-        payload.clipBytes != null &&
-        (!cap.ok || !cap.coverIsVideo || cap.gifBytes == null)) {
-      return remoteMineError(
-        'Anki.mineImmersion.video',
-        '同步视频制卡失败：录制片段未能导出为音画同步视频；请重新录制，或在应用内打开视频后制卡',
-        detail: cap.error ?? 'capture did not provide synchronized video',
-      );
-    }
-    // TODO-1303：录制片段（clipBytes）来源本应带音频（Netflix 播放必有音轨）→ audioExpected，
-    // 引擎在最终无音频（转码丢音轨）时中止而非静默出无声卡；2A 截图 / 后台软解不可用 → 不强求
-    // （截图卡本就无音频不算失败）。
-    final bool audioExpected = payload.clipBytes != null;
-    final ImmersionMiningResult res = await ImmersionMiningEngine().mine(
-      buildImmersionRequest(
-        payload,
-        cap,
-        audioExpected: audioExpected,
-        imageMode: imageMode,
-      ),
-      compression: compression,
-      tempDir: scratchSessionDirectory().path,
-      repo: repo,
-    );
-    if (res.aborted) {
-      // 来源标签取与封面命名同一个判据（[immersionPayloadFromNetflix]），不再硬编码
-      // Netflix：这条兜底路同时服务 primevideo / hulu.jp / tver.jp / bilibili.tv 等
-      // （manifest 已纳入、无 clipSource → 立即出卡），它们失败时看到「Netflix 制卡失败」
-      // 是错的事实。
-      final bool fromNetflix = immersionPayloadFromNetflix(payload);
-      return remoteMineError(
-        fromNetflix ? 'Anki.mineImmersion.netflix' : 'Anki.mineImmersion.web',
-        '${fromNetflix ? 'Netflix' : '网页视频'} 制卡失败：'
-        '${res.abortReason ?? '媒体抽取失败'}',
-        detail: res.abortReason,
-      );
-    }
-    return remoteMineResultFromOutcome(res.outcome! as MineOutcome);
-  }
-
-  @override
-  void recordHistory(DictionarySearchResult result) {
-    _appModel.mediaHistoryRepo.addToSearchHistory(
-      historyKey: DictionaryMediaType.instance.uniqueKey,
-      searchTerm: result.searchTerm,
-    );
-    _appModel.dictRepo.addHistoryResult(
-      result,
-      _appModel.prefsRepo.maximumDictionaryHistoryItems,
-    );
-  }
-
-  @override
-  Future<LookupOutcome> lookup(LookupQuery query) async {
-    // App 当 host 时请求方的词典选择一定生效（[_requesterFilters]），回执据此报告。
-    final bool configApplied = query.dictionaryConfig != null;
-    if (query.popupOnly) {
-      return LookupOutcome(
-        popup: await _searchDictionaryPopup(query),
-        dictionaryConfigApplied: configApplied,
-      );
-    }
-    return LookupOutcome(
-      result: await _searchDictionary(query),
-      dictionaryConfigApplied: configApplied,
-    );
-  }
-
-  /// 请求方的词典选择 [config] 套在本机（或请求方所选配置视图）的过滤上；null = 请求
-  /// 没带选择，按原过滤。
-  DictionarySelection? _requesterFilters(
-    RemoteLookupDictionaryConfig? config,
-  ) => config == null
-      ? null
-      : (_view?.lookupFilters ?? _appModel.dictRepo.lookupFilters).forRequester(
-          excluded: config.excluded,
-          order: config.order,
-        );
-
-  /// 完整结果。[LookupQuery.language] / `chineseScriptVariants` / `rubySpans` /
-  /// `dictionaryConfig` 为缺省值时按本机当前设置；清洗、对齐与缓存键由
-  /// [DictionaryLookupService.lookupForRequester] 负责。
-  Future<DictionarySearchResult?> _searchDictionary(LookupQuery query) async {
-    // 浏览器 Shift 与 Side Panel 都会在同一词上反复落点。禁用结果缓存会在 FFI
-    // 原始结果已命中时仍重复构造 DictionaryEntry 和 popupJson（冷后每次仍需数十
-    // 毫秒）；词典/排序/隐藏项设置的所有写路径都会统一清该缓存，因此这里安全复用。
-    // 一律走 [DictionaryLookupService.lookupForRequester]，不走 [DictionaryLookupService.lookup]：后者
-    // 是本机查词入口，会叠上本机打开作品的作品级配置（[WorkProfileScope.lookupView]，
-    // 反馈 kEFPY4cuKZ）。替对端查词只按请求方所选配置的视图（反馈 biLEesNqWb）查，
-    // 没选配置（[_view] 为 null）就按 App 的 live 设置——带不带 language 都是同一套词典。
-    final DictionarySearchResult source = await _appModel.dictionaryLookup
-        .lookupForRequester(
-          query,
-          profileView: _view,
-          filtersOverride: _requesterFilters(query.dictionaryConfig),
-        );
-    if (source.entries.isEmpty) return null;
-    // scrollPosition 是 DictionarySearchResult 唯一的可变字段。远端传输复用缓存内容，
-    // 但不能把本地历史/页面滚动位置的对象别名暴露给远端 record/full-result 调用方。
-    return DictionarySearchResult.ofDocument(
-      searchTerm: source.searchTerm,
-      document: source.document,
-      scrollPosition: 0,
-    );
-  }
-
-  /// 只要弹窗投影的窄结果（浏览器扩展 `popupOnly`，BUG-1525）：与 [_searchDictionary]
-  /// 同一套清洗、缓存键与词典选择，后台只投影弹窗 JSON、不物化词条。
-  Future<RemoteDictionaryPopupLookup?> _searchDictionaryPopup(
-    LookupQuery query,
-  ) async {
-    final RemoteDictionaryPopupTiming? timing = query.timing;
-    final int maximumTerms = query.maxTerms;
-    timing?.reset();
-    final Stopwatch? serviceWatch = timing == null
-        ? null
-        : (Stopwatch()..start());
-    Stopwatch? startPhase() => timing == null ? null : (Stopwatch()..start());
-    int finishPhase(Stopwatch? watch) {
-      watch?.stop();
-      return watch?.elapsedMicroseconds ?? 0;
-    }
-
-    try {
-      // 与 DictionaryLookupService.lookup 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
-      // 路径没有不同语义，未来若实现本地通配符，须将它纳入两种缓存键。
-      final Stopwatch? normalizeWatch = startPhase();
-      final PreparedLookupText text = prepareLookupText(
-        query.rawTerm,
-        rubySpans: query.rubySpans,
-      );
-      final String searchTerm = text.term;
-      if (timing != null) {
-        timing.normalizeMicros = finishPhase(normalizeWatch);
-      }
-      if (text.isBlank) return null;
-
-      final ProfileSettingsView? view = _view;
-      final DictionarySelection? requesterFilters = _requesterFilters(
-        query.dictionaryConfig,
-      );
-      final bool simpToTrad = _appModel.lookupChineseSimpToTradFor(
-        query.language,
-        prefs: view?.prefs,
-        filters: requesterFilters ?? view?.lookupFilters,
-        requestedScriptVariants: query.chineseScriptVariants,
-      );
-      // 与 _searchLocalDictionary 同键：带 ruby 的查询单独成键（无 ruby 后缀为空）；
-      // 按配置视图查时带它的命名空间（App 自己的键不变），按请求方词典选择查时再加
-      // 它的指纹命名空间。扫描窗口只取一次，键与交给引擎的是同一个值。
-      final int scanLength = FushiDicts.scanLength;
-      final String searchCacheKey =
-          (view?.lookupCacheNamespace ?? '') +
-          DictionaryLookupService.requesterFiltersNamespace(requesterFilters) +
-          buildSearchCacheKey(
-            term: searchTerm,
-            maxTerms: maximumTerms,
-            maxResults: maximumTerms,
-            scanLength: scanLength,
-            chineseSimpToTrad: simpToTrad,
-          ) +
-          rubySpansCacheSuffix(text.rubySpans);
-      final Stopwatch? popupCacheWatch = startPhase();
-      final DictionaryPopupCacheEntry? cachedPopup = _appModel.dictRepo
-          .getCachedPopupSearch(searchCacheKey);
-      if (timing != null) {
-        timing.popupCacheMicros = finishPhase(popupCacheWatch);
-      }
-      if (cachedPopup != null) {
-        if (timing != null) timing.cache = 'popup';
-        return RemoteDictionaryPopupLookup(
-          popupJson: cachedPopup.popupJson,
-          bestLength: cachedPopup.bestLength,
-        );
-      }
-
-      // App 内刚查过同一个词时直接复用完整结果；这里不复制 entries，也不触碰唯一可变的
-      // scrollPosition。把紧凑快照写入专用 LRU，后续扩展请求不再依赖完整结果常驻。
-      final Stopwatch? fullCacheWatch = startPhase();
-      final DictionarySearchResult? cachedFull = _appModel.dictRepo
-          .getCachedSearch(searchCacheKey);
-      if (timing != null) {
-        timing.fullCacheMicros = finishPhase(fullCacheWatch);
-      }
-      if (cachedFull != null && cachedFull.entries.isNotEmpty) {
-        if (timing != null) timing.cache = 'full';
-        final DictionaryPopupCacheEntry entry = (
-          popupJson: cachedFull.document.toPopupJson(),
-          bestLength: cachedFull.bestLength,
-        );
-        _appModel.dictRepo.cachePopupSearch(searchCacheKey, entry);
-        return RemoteDictionaryPopupLookup(
-          popupJson: entry.popupJson,
-          bestLength: entry.bestLength,
-        );
-      }
-
-      // 词典引擎 isolate 只做 popupOnly：原始结果（后台缓存键带上限 maximumTerms，
-      // BUG-1307）→ 结果文档的弹窗投影，不物化 DictionaryEntry（BUG-1525）。
-      final DictionarySelection filters =
-          requesterFilters ??
-          view?.lookupFilters ??
-          _appModel.dictRepo.lookupFilters;
-      final int cacheEpoch = _appModel.dictRepo.resultsCacheEpoch;
-      final FushiLookupOutcome? outcome = await runLocalLookup(
-        text: text,
-        maxTerms: maximumTerms,
-        selection: filters,
-        chineseSimpToTrad: simpToTrad,
-        popupOnly: true,
-        scanLength: scanLength,
-        ffiCacheMaxBytes: _appModel.dictRepo.ffiLookupCacheBudgetBytes,
-      );
-      if (timing != null && outcome != null) {
-        if (outcome.ffiCacheHit) timing.cache = 'ffi';
-        timing.ffiCacheMicros = outcome.ffiCacheMicros;
-        timing.ffiLookupMicros = outcome.ffiLookupMicros;
-        timing.popupJsonMicros = outcome.buildMicros;
-      }
-      final String? popupJson = outcome?.popupJson;
-      if (popupJson == null) return null;
-      final int bestLength = outcome!.bestLength;
-      final DictionaryPopupCacheEntry entry = (
-        popupJson: popupJson,
-        bestLength: bestLength,
-      );
-      if (_appModel.dictRepo.resultsCacheEpoch == cacheEpoch) {
-        _appModel.dictRepo.cachePopupSearch(searchCacheKey, entry);
-      }
-      return RemoteDictionaryPopupLookup(
-        popupJson: entry.popupJson,
-        bestLength: entry.bestLength,
-      );
-    } finally {
-      if (timing != null) {
-        timing.serviceTotalMicros = finishPhase(serviceWatch);
-      }
-    }
-  }
-
-  @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async {
-    // TODO-1335 ②：与 app 内查词弹窗同一条 resolveLookupAudioUrl 全源解析（本地库 +
-    // fushiRemote + 远程 URL 模板），而非只查本地库——否则仅配了远程发音源（jpod/forvo）
-    // 的用户在扩展/远端查词弹窗里恒无单词音频。解析结果可能是本地文件路径或远程 http(s)
-    // URL，remoteAudioLookupFromResolvedUrl 统一归一成字节（远程下载、本地读文件），仍经
-    // 本地短命 token 播放。
-    final String? resolved = await resolveLookupAudioUrl(
-      _appModel,
-      expression,
-      reading,
-      profileView: _view,
-    );
-    return remoteAudioLookupFromResolvedUrl(
-      resolved,
-      downloadRemote: _downloadRemoteAudioBytes,
-      loadLocalFile: (String filePath) async {
-        final File audioFile = File(filePath);
-        if (!audioFile.existsSync()) return null;
-        return audioFile.readAsBytes();
-      },
-    );
-  }
-
-  /// 「选择音频源」菜单（浏览器扩展 / 远端弹窗经 `/api/lookup/audio/list`）：与
-  /// app 内弹窗同一份 [listLookupAudioCandidates]，每项再按 [lookupAudio] 的同一
-  /// 归一化取回字节（本机短命 token 播放）。并发下载、上限 12 项——远端列表型源
-  /// 一个词可能给出几十条录音，菜单只需要够挑。取不回字节的候选直接略过。
-  @override
-  Future<List<RemoteAudioChoice>> listAudio({
-    required String expression,
-    required String reading,
-  }) async {
-    final List<WordAudioCandidate> candidates =
-        (await listLookupAudioCandidates(
-          _appModel,
-          expression,
-          reading,
-          profileView: _view,
-        )).take(12).toList(growable: false);
-    final List<RemoteAudioLookup?> audios =
-        await Future.wait(<Future<RemoteAudioLookup?>>[
-          for (final WordAudioCandidate c in candidates)
-            remoteAudioLookupFromResolvedUrl(
-              c.ref,
-              downloadRemote: _downloadRemoteAudioBytes,
-              loadLocalFile: (String filePath) async {
-                final File audioFile = File(filePath);
-                if (!audioFile.existsSync()) return null;
-                return audioFile.readAsBytes();
-              },
-            ),
-        ]);
-    return <RemoteAudioChoice>[
-      for (int i = 0; i < candidates.length; i++)
-        if (audios[i] != null)
-          RemoteAudioChoice(
-            name: lookupAudioSourceDisplayName(candidates[i].source),
-            variant: candidates[i].variant,
-            audio: audios[i]!,
-          ),
-    ];
-  }
-
-  /// TODO-1335 ②：服务端下载远程发音源字节（Forvo/jpod/fushiRemote 解析出的 http(s)
-  /// URL）。复用 AppModel 的 keep-alive http client；失败写错误日志并回 null（弹窗降级为
-  /// 无音频，绝不抛断查词）。
-  Future<RemoteAudioLookup?> _downloadRemoteAudioBytes(Uri uri) async {
-    try {
-      final http.Response resp = await _appModel._remoteAudioClient
-          .get(uri)
-          .timeout(kRemoteAudioReceiveTimeout);
-      if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
-      return RemoteAudioLookup(
-        bytes: resp.bodyBytes,
-        contentType: remoteAudioContentTypeFromResponse(
-          uri,
-          resp.headers['content-type'],
-        ),
-      );
-    } catch (e, st) {
-      ErrorLogService.instance.log('lookupAudio.downloadRemote', e, st);
-      return null;
-    }
   }
 }

@@ -125,6 +125,20 @@ final class _LegacyVideoStages extends _VideoDownloadFormStages {
         'The legacy torrent has no supported video files',
       );
     }
+    // 发布载荷形态（materialize）：旧计划原地核对，没有整理计划，按视频个数认。
+    await _pipeline.database.updateVideoDownloadJob(
+      job.jobId,
+      VideoDownloadJobsCompanion(
+        releasePayload: Value<String?>(
+          ReleasePayload.ofLegacyVideoCount(
+            movie: job.mediaKind == VideoMetadataMediaKind.movie.name,
+            videoCount: videoCount,
+          ).stored,
+        ),
+        updatedAt: Value<int>(now),
+      ),
+    );
+    _pipeline._ensureLeaseHeld();
     await _pipeline._advance(job, VideoDownloadJobStage.subtitle);
   }
 

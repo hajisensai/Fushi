@@ -46,7 +46,7 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/media/manga/manga_bubble_zoom_js.dart'
-    show mangaBubbleZoomButtonCss;
+    show mangaAppleBubbleZoomButtonCss, mangaMaterialBubbleZoomButtonCss;
 
 /// 胶囊离屏幕左 / 右边的距离（M3E floating toolbar 规格离窗口边 16，手机上收到
 /// 12 给标题胶囊多留一点字宽）。
@@ -186,7 +186,7 @@ MangaScrollHideEffect mangaScrollHideEffect({
 ///  * Apple：chrome 恒压在页图上，取**深色档**系统色（[appleDarkColorsOf]），
 ///    不跟随 app 亮暗——浅色主题下的单色强调色是黑，画在深色玻璃上等于隐形。
 @immutable
-sealed class MangaChromeSkin implements FushiSkinContract {
+sealed class MangaChromeSkin implements FushiSkinStyle {
   const MangaChromeSkin({
     required this.foreground,
     required this.secondaryForeground,
@@ -212,7 +212,7 @@ sealed class MangaChromeSkin implements FushiSkinContract {
 
   /// 当前设计系统下的契约实现。
   static MangaChromeSkin of(BuildContext context) =>
-      fushiContractBySkin<MangaChromeSkin>(
+      fushiStyleBySkin<MangaChromeSkin>(
         context,
         material: () => _MaterialMangaChromeSkin.resolve(context),
         apple: () => _AppleMangaChromeSkin.resolve(context),
@@ -481,11 +481,7 @@ final class _MaterialMangaChromeSkin extends MangaChromeSkin {
 
   @override
   String bubbleZoomButtonCss({required bool einkMode, required int motionMs}) =>
-      mangaBubbleZoomButtonCss(
-        einkMode: einkMode,
-        appleStyle: false,
-        motionMs: motionMs,
-      );
+      mangaMaterialBubbleZoomButtonCss(einkMode: einkMode, motionMs: motionMs);
 }
 
 /// Apple（深色档液态玻璃）实现。
@@ -617,11 +613,7 @@ final class _AppleMangaChromeSkin extends MangaChromeSkin {
 
   @override
   String bubbleZoomButtonCss({required bool einkMode, required int motionMs}) =>
-      mangaBubbleZoomButtonCss(
-        einkMode: einkMode,
-        appleStyle: true,
-        motionMs: motionMs,
-      );
+      mangaAppleBubbleZoomButtonCss(einkMode: einkMode, motionMs: motionMs);
 }
 
 /// 浮在页图上的一块胶囊表面：MD3 = surfaceContainer + elevation 3（墨水屏实色 +

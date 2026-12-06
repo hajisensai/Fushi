@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart';
 
@@ -107,38 +108,66 @@ GalHookToolbarPalette galHookToolbarPalette(
   // 槽位悬停提示气泡 = M3 plain tooltip：inverseSurface 底 + onInverseSurface 字。
   final int tooltipBg = _argbWithAlpha(scheme.inverseSurface, 0xFF);
   final int tooltipText = _argbWithAlpha(scheme.onInverseSurface, 0xFF);
-  final FushiAppleColors? apple = theme.extension<FushiAppleColors>();
-  if (apple != null) {
-    return (
-      buttonTextColor: kGalHookToolbarLegacyButtonTextColor,
-      buttonBgColor: bodyButtonBg,
-      activeColor: bodyActive,
-      toolbarBgColor: _argbWithAlpha(apple.secondaryGroupedBackground, 0xF2),
-      toolbarIconColor: 0xFF000000 | (argb(apple.label) & 0x00FFFFFF),
-      toolbarHoverColor: argb(apple.fill),
-      toolbarActiveBgColor: _argbWithAlpha(apple.accent, 0x2E),
-      toolbarActiveIconColor: 0xFF000000 | (argb(apple.accent) & 0x00FFFFFF),
-      toolbarTooltipBgColor: tooltipBg,
-      toolbarTooltipTextColor: tooltipText,
-      highlightColor: highlight,
-    );
-  }
+  final _GalHookToolbarChrome chrome =
+      fushiStyleBySkinTheme<_GalHookToolbarChrome>(
+        theme,
+        material: () => _GalHookToolbarChrome.material(scheme),
+        apple: () => _GalHookToolbarChrome.apple(appleColorsOfTheme(theme)),
+      );
   return (
     buttonTextColor: kGalHookToolbarLegacyButtonTextColor,
     buttonBgColor: bodyButtonBg,
     activeColor: bodyActive,
-    toolbarBgColor: _argbWithAlpha(scheme.surfaceContainer, 0xFF),
-    toolbarIconColor: _argbWithAlpha(scheme.onSurfaceVariant, 0xFF),
-    toolbarHoverColor: _argbWithAlpha(
-      scheme.onSurfaceVariant,
-      (FushiStateLayer.hover * 255).round(),
-    ),
-    toolbarActiveBgColor: _argbWithAlpha(scheme.secondaryContainer, 0xFF),
-    toolbarActiveIconColor: _argbWithAlpha(scheme.onSecondaryContainer, 0xFF),
+    toolbarBgColor: chrome.background,
+    toolbarIconColor: chrome.icon,
+    toolbarHoverColor: chrome.hover,
+    toolbarActiveBgColor: chrome.activeBackground,
+    toolbarActiveIconColor: chrome.activeIcon,
     toolbarTooltipBgColor: tooltipBg,
     toolbarTooltipTextColor: tooltipText,
     highlightColor: highlight,
   );
+}
+
+/// 独立工具条窗在两套设计系统下的五个颜色（ARGB）：M3E 浮动工具栏
+/// （tonal `surfaceContainer` 胶囊、`onSurfaceVariant` 图标、`secondaryContainer`
+/// 激活圆底、8% 悬停层）；Apple 系统二级分组底 + label 图标、强调色淡底 + 强调色
+/// 图标。由 [fushiStyleBySkinTheme] 只建其中一套（墨水屏在此之前已单独处理）。
+final class _GalHookToolbarChrome implements FushiSkinStyle {
+  const _GalHookToolbarChrome({
+    required this.background,
+    required this.icon,
+    required this.hover,
+    required this.activeBackground,
+    required this.activeIcon,
+  });
+
+  _GalHookToolbarChrome.material(ColorScheme scheme)
+    : this(
+        background: _argbWithAlpha(scheme.surfaceContainer, 0xFF),
+        icon: _argbWithAlpha(scheme.onSurfaceVariant, 0xFF),
+        hover: _argbWithAlpha(
+          scheme.onSurfaceVariant,
+          (FushiStateLayer.hover * 255).round(),
+        ),
+        activeBackground: _argbWithAlpha(scheme.secondaryContainer, 0xFF),
+        activeIcon: _argbWithAlpha(scheme.onSecondaryContainer, 0xFF),
+      );
+
+  _GalHookToolbarChrome.apple(FushiAppleColors apple)
+    : this(
+        background: _argbWithAlpha(apple.secondaryGroupedBackground, 0xF2),
+        icon: _argbWithAlpha(apple.label, 0xFF),
+        hover: apple.fill.toARGB32(),
+        activeBackground: _argbWithAlpha(apple.accent, 0x2E),
+        activeIcon: _argbWithAlpha(apple.accent, 0xFF),
+      );
+
+  final int background;
+  final int icon;
+  final int hover;
+  final int activeBackground;
+  final int activeIcon;
 }
 
 /// 台词窗三色（字 / 底 / 描边）的取值。

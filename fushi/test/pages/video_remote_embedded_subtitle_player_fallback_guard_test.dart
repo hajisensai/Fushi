@@ -148,10 +148,19 @@ void main() {
         isTrue,
         reason: '恢复路径解析为空同样交本地文件',
       );
+      // 落地名由字幕来源端点（VideoSubtitleSourceProvider.extractEmbeddedTrack）按轨自带
+      // 的文件名取，没有时才落 `embedded_<n>.srt`。
       expect(
-        restore.contains("track?.fileName ?? 'embedded_\$streamIndex.srt'"),
+        restore.contains('fileName: track?.fileName,'),
         isTrue,
         reason: '恢复路径落地名要随轨的原格式扩展名',
+      );
+      expect(
+        File('lib/src/media/video/backend/video_subtitle_source_provider.dart')
+            .readAsStringSync()
+            .contains("fileName ?? 'embedded_\$streamIndex.srt'"),
+        isTrue,
+        reason: '没有轨文件名时才按 embedded_<n>.srt 落地',
       );
     });
 

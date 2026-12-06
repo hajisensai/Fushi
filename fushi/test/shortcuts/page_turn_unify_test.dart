@@ -279,8 +279,21 @@ void main() {
         greaterThanOrEqualTo(3),
         reason: '定义 + Flutter 持焦路径 + WebView 键桥回传路径',
       );
-      expect(src, contains('repeat: args.length > 1 && args[1] == true'));
-      expect(src, contains('_input.noteTurnStarted();'));
+      // WebView 键桥回传归 MangaWebViewBridge（L4 第三轮），翻页起点归
+      // MangaReaderNavigator（L4 第三轮 2/2）。
+      final String bridge = maskComments(
+        File(
+          'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+        ).readAsStringSync(),
+      );
+      final String navigator = maskComments(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+        ).readAsStringSync(),
+      );
+      expect(bridge, contains('repeat: args.length > 1 && args[1] == true'));
+      expect(navigator, contains('_input.noteTurnStarted();'));
+      expect(src, isNot(contains('_input.noteTurnStarted();')));
     });
   });
 

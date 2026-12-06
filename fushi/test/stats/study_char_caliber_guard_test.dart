@@ -215,7 +215,8 @@ void main() {
         // 由 UTF-16 码元折成字素、光标到句尾的字素数、扫描出的查询串字素数，都是查词
         // 选区右端的上界与步长，是导航不是记账。
         'lib/src/lookup/lookup_match_measure.dart': 1,
-        'lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart': 1,
+        'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart':
+            1,
         'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart':
             1,
         'lib/src/pages/implementations/video_fushi/controller_lookup.part.dart':

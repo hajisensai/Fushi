@@ -38,12 +38,12 @@ void main() {
   test('默认字幕下载包在局部 try/catch 里，失败只 debugPrint', () {
     expect(branch.contains('try {'), isTrue, reason: '默认字幕分支应有局部 try');
     expect(
-      branch.contains('_downloadRemoteBackendDefaultSubtitle('),
+      branch.contains('.downloadDefaultSubtitle('),
       isTrue,
       reason: '下载调用应在该分支内',
     );
     expect(
-      branch.indexOf('_downloadRemoteBackendDefaultSubtitle('),
+      branch.indexOf('.downloadDefaultSubtitle('),
       greaterThan(branch.indexOf('try {')),
       reason: '下载调用必须落在 try 块内',
     );

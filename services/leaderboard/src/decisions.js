@@ -67,12 +67,21 @@ export function normalizeDecision(input) {
   const rec = input.rec ?? 'weigh';
   if (!(rec in DECISION_RECS)) throw new Error(`${id}: rec 不合法：${rec}`);
   let choices = null;
-  if (input.choices !== undefined && input.choices !== null) {
-    if (!Array.isArray(input.choices) || input.choices.length < 2 || input.choices.length > DECISION_LIMITS.choicesMax) {
+  // 导出的行（list --raw / show）里 choices 是库里存的 JSON 文本，回灌时按同一份文本解析。
+  let rawChoices = input.choices;
+  if (typeof rawChoices === 'string') {
+    try {
+      rawChoices = JSON.parse(rawChoices);
+    } catch {
+      throw new Error(`${id}: choices 不是合法 JSON`);
+    }
+  }
+  if (rawChoices !== undefined && rawChoices !== null) {
+    if (!Array.isArray(rawChoices) || rawChoices.length < 2 || rawChoices.length > DECISION_LIMITS.choicesMax) {
       throw new Error(`${id}: choices 要 2–${DECISION_LIMITS.choicesMax} 项`);
     }
     const seen = new Set();
-    const list = input.choices.map((c) => {
+    const list = rawChoices.map((c) => {
       const key = c && typeof c.key === 'string' ? c.key.trim() : '';
       if (!CHOICE_KEY_RE.test(key) || seen.has(key)) throw new Error(`${id}: choice key 不合法或重复：${c && c.key}`);
       seen.add(key);
@@ -92,6 +101,30 @@ export function normalizeDecision(input) {
     original: clean(input.original, DECISION_LIMITS.originalMax, `${id}: original`),
     rec,
   };
+}
+
+/**
+ * 写入方给的一条事项里的迁移字段（verdict / choice / verdictAt / notes）。`list --raw` / `show` 导出的行
+ * 自带 `verdict: null`、`notes: []`，原样回灌 `add` 是常见用法：null / 空数组一律等于「没给」，
+ * 不能当成非法决定把整批卡死；导出行的列名 `verdict_at` / 留言的 `created_at` 与手写的 `verdictAt` / `at` 等价。
+ * @param {Record<string, unknown>} input
+ * @returns {{verdict: string|null, choice: string|null, verdictAt: number|null,
+ *   notes: Array<{author: unknown, body: unknown, at: number|null}>}}
+ */
+export function decisionMigrationFields(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const safeInt = (v) => (Number.isSafeInteger(v) ? v : null);
+  const verdict = raw.verdict === undefined || raw.verdict === null ? null : String(raw.verdict);
+  const choice = raw.choice === undefined || raw.choice === null ? null : String(raw.choice);
+  const verdictAt = safeInt(raw.verdictAt) ?? safeInt(raw.verdict_at);
+  if (raw.notes !== undefined && raw.notes !== null && !Array.isArray(raw.notes)) {
+    throw new Error(`${raw.id}: notes 必须是数组`);
+  }
+  const notes = (Array.isArray(raw.notes) ? raw.notes : []).map((n) => {
+    const note = n && typeof n === 'object' ? n : {};
+    return { author: note.author, body: note.body, at: safeInt(note.at) ?? safeInt(note.created_at) };
+  });
+  return { verdict, choice, verdictAt, notes };
 }
 
 // ---- 附件（迁移 0023） ----

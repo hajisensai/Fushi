@@ -13,7 +13,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
 
   void _unregisterVideoRemote() {
     final VideoRemotePlaybackBinding? binding = _videoRemoteBinding;
-    if (binding != null) appModel.videoRemoteHost.unregister(binding);
+    if (binding != null) appModel.syncHost.videoRemoteHost.unregister(binding);
     _videoRemoteBinding = null;
   }
 
@@ -133,8 +133,10 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     // 先登记新的再撤旧的：先撤会让宿主回落到压在下面的播放器（浏览页等），手机闪一下。
     final VideoRemotePlaybackBinding? previous = _videoRemoteBinding;
     _videoRemoteBinding = binding;
-    appModel.videoRemoteHost.register(binding);
-    if (previous != null) appModel.videoRemoteHost.unregister(previous);
+    appModel.syncHost.videoRemoteHost.register(binding);
+    if (previous != null) {
+      appModel.syncHost.videoRemoteHost.unregister(previous);
+    }
   }
 
   /// 手机选集列表：与剧集轨道同一份 [_episodes]（单视频为空）。
@@ -309,7 +311,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         seed: seed,
         episode: _jimakuEpisodeNumber(),
         season: _jimakuSeasonNumber(),
-        videoPath: _backend.remote != null ? null : _currentVideoPath,
+        videoPath: _driver.onlineSubtitleVideoPath,
       ),
       query: query,
       episode: episode,
@@ -332,7 +334,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     final String identity = _videoRemoteIdentity(controller);
     final String path = await _remoteOnlineSubtitles.download(
       id,
-      videoPath: _backend.remote != null ? null : _currentVideoPath,
+      videoPath: _driver.onlineSubtitleVideoPath,
     );
     return () async {
       if (!mounted) throw const VideoRemoteException(409, 'no_video');
@@ -455,6 +457,36 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     };
   }
 
+  /// 远端流在本页开收藏所在的那一集（[_VideoPlaybackDriver.openFavoriteEpisodeInPage]），
+  /// 起播后再按收藏跳到锚点。
+  Future<void> _openRemoteFavoriteEpisode(
+    RemoteVideoPlaybackBackend remote,
+    FavoriteSentence favorite,
+  ) async {
+    final int episode = favorite.sectionIndex ?? 0;
+    if (episode < 0 || episode >= _episodes.length) {
+      // 收藏落在本视频已经没有的那一集上（剧集列表变短了）。
+      throw favoriteSourceUnavailableException(
+        FavoriteVideoOriginFailure.episodeMissing,
+      );
+    }
+    await _controller?.pause();
+    if (!mounted) throw const VideoRemoteException(409, 'no_video');
+    await _openRemoteEpisode(
+      remote,
+      episode,
+      startIntent: EpisodeStartIntent.explicitCue,
+      exit: _remoteEpisodeExit(remote),
+      initialPositionMsOverride: favorite.normCharOffset,
+    );
+    if (_controller == null || _failed) {
+      throw favoriteSourceUnavailableException(
+        FavoriteVideoOriginFailure.playbackFailed,
+      );
+    }
+    await _openRemoteVideoFavorite(favorite);
+  }
+
   Future<void> _openRemoteVideoFavorite(FavoriteSentence favorite) async {
     final String? uid = favorite.bookKey;
     if (uid == null || uid.isEmpty) {
@@ -462,32 +494,11 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         FavoriteVideoOriginFailure.noLink,
       );
     }
-    final RemoteVideoPlaybackBackend? remote = _backend.remote;
+    // 收藏落在本条目的另一集上：远端单条目多集在本页开那一集再跳
+    // （[_openRemoteFavoriteEpisode]）。
     if (uid == _activeBookUid &&
-        remote != null &&
-        (favorite.sectionIndex ?? 0) != (_favoriteSectionIndex ?? 0)) {
-      final int episode = favorite.sectionIndex ?? 0;
-      if (episode < 0 || episode >= _episodes.length) {
-        // 收藏落在本视频已经没有的那一集上（剧集列表变短了）。
-        throw favoriteSourceUnavailableException(
-          FavoriteVideoOriginFailure.episodeMissing,
-        );
-      }
-      await _controller?.pause();
-      if (!mounted) throw const VideoRemoteException(409, 'no_video');
-      await _openRemoteEpisode(
-        remote,
-        episode,
-        startIntent: EpisodeStartIntent.explicitCue,
-        exit: _remoteEpisodeExit(remote),
-        initialPositionMsOverride: favorite.normCharOffset,
-      );
-      if (_controller == null || _failed) {
-        throw favoriteSourceUnavailableException(
-          FavoriteVideoOriginFailure.playbackFailed,
-        );
-      }
-      await _openRemoteVideoFavorite(favorite);
+        (favorite.sectionIndex ?? 0) != (_favoriteSectionIndex ?? 0) &&
+        await _driver.openFavoriteEpisodeInPage(favorite)) {
       return;
     }
     // 原盘「全部播放」：收藏落在这条播放列表的某一集上（锚点是那一集的时间轴），平移

@@ -235,7 +235,7 @@ class KavitaBookService {
       (String bookKey) async => (await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: bookKey,
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
         compactDatabase: false,
       )).deleted;
 

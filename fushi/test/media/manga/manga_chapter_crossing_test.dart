@@ -17,16 +17,20 @@ void main() {
   final String source = File(
     'lib/src/media/manga/reader/manga_fushi_page.dart',
   ).readAsStringSync();
+  // 翻页队列 / 换章归 MangaReaderNavigator（L4 第三轮 2/2）。
+  final String navSource = File(
+    'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+  ).readAsStringSync();
   final String loaderSource = File(
     'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
   ).readAsStringSync();
 
   String body(String signature, String nextSignature) {
-    final int start = source.indexOf(signature);
+    final int start = navSource.indexOf(signature);
     expect(start, greaterThanOrEqualTo(0), reason: signature);
-    final int end = source.indexOf(nextSignature, start);
+    final int end = navSource.indexOf(nextSignature, start);
     expect(end, greaterThan(start), reason: nextSignature);
-    return source.substring(start, end);
+    return navSource.substring(start, end);
   }
 
   group('BUG-3221 换章期间的翻页输入', () {
@@ -108,18 +112,18 @@ void main() {
       expect(applied, <int>[1], reason: '攒下的步数属于旧章，换章时丢弃');
     });
 
-    test('接线：_onMangaTurn 换章中早退；_switchToChapter 置位后立刻清队列', () {
+    test('接线：turn 换章中早退；switchToChapter 置位后立刻清队列', () {
       final String turn = body(
-        'Future<void> _onMangaTurn(String dir) async {',
-        'Future<void> _applyMangaTurnStep(int delta) async {',
+        'Future<void> turn(String dir) async {',
+        'Future<void> _applyTurnStep(int delta) async {',
       );
       final int guard = turn.indexOf('if (_switchingChapter) return;');
       expect(guard, greaterThanOrEqualTo(0));
       expect(turn.indexOf('_turnQueue.enqueue('), greaterThan(guard));
 
       final String switchBody = body(
-        'Future<void> _switchToChapter(',
-        'Future<void> _replaceSpreadOcr(',
+        'Future<void> switchToChapter(',
+        'Future<void> goToAdjacentChapter(',
       );
       final int flag = switchBody.indexOf('_switchingChapter = true;');
       final int clear = switchBody.indexOf('_turnQueue.clear();');
@@ -143,7 +147,9 @@ void main() {
       expect(layer, contains('visible: host.chromeHostSwitchingChapter,'));
       expect(
         source,
-        contains('bool get chromeHostSwitchingChapter => _switchingChapter;'),
+        contains(
+          'bool get chromeHostSwitchingChapter => _nav.switchingChapter;',
+        ),
       );
     });
 
@@ -156,12 +162,12 @@ void main() {
   group('BUG-3222 翻回上一章直接落在末页', () {
     test('换章往回翻：末页作为装载起始页传下去，装好后不再二次跳页', () {
       final String switchBody = body(
-        'Future<void> _switchToChapter(',
-        'Future<void> _replaceSpreadOcr(',
+        'Future<void> switchToChapter(',
+        'Future<void> goToAdjacentChapter(',
       );
       expect(
         switchBody,
-        isNot(contains('_jumpToPage(')),
+        isNot(contains('jumpToPage(')),
         reason: '「先按第 0 页装好再跳末页」就是那一下闪回',
       );
       // 书签跳章（PR #2485）加了显式起始页：点名了页码时以它为准，没点名时
@@ -300,7 +306,15 @@ void main() {
     });
 
     test('生产接线：onMangaTurn 处理器答复前等 whenIdle', () {
-      expect(source, contains('.then((void _) => _turnQueue.whenIdle)'));
+      // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮），whenIdle 经宿主口取。
+      final String bridge = File(
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+      ).readAsStringSync();
+      expect(bridge, contains('.then((void _) => _host.webViewHostTurnsIdle)'));
+      expect(
+        source,
+        contains('Future<void> get webViewHostTurnsIdle => _nav.turnsIdle;'),
+      );
     });
   });
 }

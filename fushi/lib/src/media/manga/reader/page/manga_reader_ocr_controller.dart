@@ -100,7 +100,7 @@ abstract interface class MangaReaderOcrHost {
   /// 一页的识别结果被热替换（伴屏等快照订阅方要立刻刷新）。
   void ocrHostPageRecognized();
 
-  // ── 页文字出口（漫画朗读的等待者，见 `read_aloud.part.dart`）──────────────
+  // ── 页文字出口（漫画朗读的等待者，见 `manga_read_aloud_support.dart`）──────────────
 
   /// 正在等文字的页（直读识别器起来后逐一 request）。
   Iterable<int> get ocrPendingTextPages;

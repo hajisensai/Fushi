@@ -91,6 +91,12 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n'),
     );
+    // 手动暂停与统计侧栏归 MangaStatisticsController（第 6 批）。
+    final String stats = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_statistics_controller.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n'),
+    );
     // 计时门 / 开始方式门 / 时钟归 MangaStudySession（第 4 批拆漫画页 State）。
     final String study = maskComments(
       File(
@@ -112,10 +118,7 @@ void main() {
     });
 
     test('手动暂停只经 StudyClockRunGate（控制条计时键 + 统计侧栏暂停键同一入口）', () {
-      final String toggle = methodBody(
-        src,
-        '  void _toggleStudyClockManualPause() {',
-      );
+      final String toggle = methodBody(stats, '  void toggleManualPause() {');
       // 暂停旗唯一持有者是开始方式门：先翻它（同时结束「等首次翻页」），再推进运行门。
       expect(toggle, contains('_study.toggleManualPause'));
       expect(
@@ -123,15 +126,15 @@ void main() {
         contains('_runGate.setManualPause(_startGate.toggleManualPause())'),
       );
       expect(
-        src,
-        contains('onTogglePause: _toggleStudyClockManualPause'),
+        stats,
+        contains('onTogglePause: toggleManualPause'),
         reason: '统计侧栏 hero 的暂停键与控制条计时键必须是同一执行体',
       );
-      // 控制条随 L4 第二轮拆进 MangaReaderChromeLayer（#4912），经宿主回调回到同一执行体。
+      // 控制条归 MangaReaderChromeLayer（第 3 批）：计时键经宿主回调落到同一执行体。
       expect(
         src,
         contains(
-          'void chromeHostToggleStudyClock() => _toggleStudyClockManualPause();',
+          'void chromeHostToggleStudyClock() => _stats.toggleManualPause();',
         ),
         reason: '控制条 studyTimer 键',
       );
@@ -139,11 +142,11 @@ void main() {
         File(
           'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
         ).readAsStringSync(),
-        contains('onPressed: host.chromeHostToggleStudyClock,'),
+        contains('onPressed: host.chromeHostToggleStudyClock'),
         reason: '控制条 studyTimer 键',
       );
       // 页面不许绕过门直接起停表（关书 onSourcePagePop 的 stop 除外：那是退出）。
-      for (final String source in <String>[src, study]) {
+      for (final String source in <String>[src, study, stats]) {
         expect(
           RegExp(r'_c\w*lock\?\.start\(\)').allMatches(source),
           isEmpty,
@@ -153,27 +156,40 @@ void main() {
     });
 
     test('统计侧栏：漫画口径 + 路由构造时声明豁免（侧栏不遮正文，开着照常计时）', () {
-      final String open = methodBody(
-        src,
-        '  Future<void> _openMangaStatistics() async {',
-      );
+      final String open = methodBody(stats, '  Future<void> open() async {');
       expect(open, contains('showReaderSideSheet<void>('));
       expect(open, contains('studyClockTransparentWhen: transparent'));
       expect(open, contains('media: ReaderStatsMedia.manga'));
       expect(open, contains('sessionPages: () => _study.sessionPages'));
       // 「打开完整记录」先关侧栏再 push 统计中心（被路由盖住自动停表）。
-      expect(open, contains('_openStatisticsCenter()'));
+      expect(open, contains('_host.statsHostOpenStatisticsCenter()'));
       expect(
-        methodBody(src, '  Future<void> _openStatisticsCenter() async {'),
+        methodBody(src, '  Future<void> statsHostOpenStatisticsCenter() =>'),
         contains('StatsCenterTab.reading'),
       );
+      final String totals = methodBody(
+        stats,
+        '  Future<ReaderBookStatTotals> loadBookTotals() async {',
+      );
+      expect(totals, contains('mediaKey: _bookKey'));
       expect(
-        methodBody(
-          src,
-          '  Future<ReaderBookStatTotals> _loadMangaBookStatTotals() async {',
-        ),
-        contains('bookKey: widget.bookKey'),
+        totals,
+        contains('bookKey: _bookKey'),
         reason: '本书统计身份必须与时钟 mediaKey 同为 widget.bookKey（永不按 title 认）',
+      );
+      expect(
+        src,
+        contains(
+          'MangaStatisticsController(\n'
+          '      host: this,\n'
+          '      study: _study,\n'
+          '      loader: _loader,\n'
+          '      navigator: _nav,\n'
+          '      review: _review,\n'
+          '      database: appModelNoUpdate.database,\n'
+          '      bookKey: widget.bookKey,',
+        ),
+        reason: '统计对象的书身份就是 widget.bookKey',
       );
     });
   });

@@ -328,11 +328,11 @@ void main() {
   // 防串框契约——漫画页与 EPUB 阅读器各自恰好一个 onTextSelected 注册点。
   group('选词路径收敛不变式（ERRATA H2/C1）', () {
     test('漫画页恰好注册一个 onTextSelected JS handler', () {
-      final File page = File(
+      // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮）；页面库与它合起来恰好一处。
+      final String src = <String>[
         'lib/src/media/manga/reader/manga_fushi_page.dart',
-      );
-      expect(page.existsSync(), isTrue);
-      final String src = page.readAsStringSync();
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+      ].map((String path) => File(path).readAsStringSync()).join('\n');
       final int handlerCount = "handlerName: 'onTextSelected'"
           .allMatches(src)
           .length;
@@ -346,10 +346,10 @@ void main() {
     });
 
     test('漫画页绝不再挂第二个 pointerup JS 监听', () {
-      final File page = File(
+      final String src = <String>[
         'lib/src/media/manga/reader/manga_fushi_page.dart',
-      );
-      final String src = page.readAsStringSync();
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+      ].map((String path) => File(path).readAsStringSync()).join('\n');
       // 全工程唯一的 pointerup 选词监听内嵌在 manga_overlay_html（mangaWindowDocument）。
       expect(src.contains("addEventListener('pointerup'"), isFalse);
       expect(src.contains('addEventListener("pointerup"'), isFalse);

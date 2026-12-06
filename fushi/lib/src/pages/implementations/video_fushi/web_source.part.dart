@@ -294,8 +294,13 @@ class VideoWebSubtitleTrackRows extends StatelessWidget {
 /// [_VideoFushiPageState._pendingDriver] 上（会话还没接上前页面退出也能收尾）；会话接上
 /// 的同一刻与 [WebVideoPlaybackBackend] 一起换成页面的 [_VideoFushiPageState._driver]。
 /// 页面不再按「是不是网页档」分支，按后端不同的呈现 / 路由都问 driver。
-final class _WebVideoPlaybackController extends _VideoPlaybackDriver {
+final class _WebVideoPlaybackController extends _VideoPlaybackDriver
+    with _NoRemoteItemDriver {
   _WebVideoPlaybackController(super._state);
+
+  /// 站点会话接上时（[open]）与 [_session] 同一刻建，随即装成页面 driver。
+  @override
+  late WebVideoPlaybackBackend backend;
 
   /// 接上的站点会话；会话准备好、与 [WebVideoPlaybackBackend] 一起装上页面之前为 null
   /// （那之前到来的会话回调一律不处理，与旧实现「后端还不是网页档」同义）。
@@ -648,7 +653,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver {
     _state._rebuild(() {
       // 会话、后端与 driver 同一刻接上：此后页面按网页档呈现 / 路由。
       _session = session;
-      _state._installBackend(WebVideoPlaybackBackend(session));
+      backend = WebVideoPlaybackBackend(session);
       _state._installDriver(this);
       _webPlatform = platform;
       _state._controller = controller;
@@ -2232,8 +2237,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver {
     final ({String bookKey, String title}) statIdentity =
         _state._studyStatsIdentity;
     final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-      mineDirect: () =>
-          _state.appModel.createRemoteMiningService().mineImmersion(payload),
+      mineDirect: () => _state.appModel.syncHost
+          .createRemoteMiningService()
+          .mineImmersion(payload),
       enqueue: enqueue,
       onFallback: (String reason) => ErrorLogService.instance.log(
         'VideoFushi.web',
@@ -2631,7 +2637,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver {
       // 裁不出来退回队列（[mineWebVideoCueDirectOrQueue]，与本页制卡同一条分流）。
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
         mineDirect: () =>
-            _state.appModel.createRemoteMiningService().mineImmersion(
+            _state.appModel.syncHost.createRemoteMiningService().mineImmersion(
               ImmersionMinePayload(
                 fields: parsed.fields,
                 sentence: sentence,
@@ -2760,7 +2766,10 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver {
   /// 接上。列表里那一集不是网页站地址（合集里混着直链 / 本地文件）就照本地换集换页，新页
   /// 按它自己的地址分流。
   @override
-  bool switchEpisodeInPage(int index) {
+  Future<bool> switchEpisodeInPage(
+    int index, {
+    required EpisodeStartIntent intent,
+  }) async {
     if (_state._streamBookEpisodes &&
         !shouldOpenInWebVideoPlayer(_state._episodes[index].path)) {
       return false;
@@ -2768,6 +2777,48 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver {
     _switchWebEpisode(index);
     return true;
   }
+
+  /// 右键菜单不给音轨 / 截图 / 片段导出（硬件 DRM 画面、没有本地媒体）。
+  @override
+  bool get offersPlayerContextItems => false;
+
+  /// 站点视频每次 seek 都是一次站点跳转：只在松手时 seek。
+  @override
+  bool get seeksWhileDragging => false;
+
+  /// 要 libmpv 的动作（逐帧 / 小窗 / 着色器对比）诚实 no-op，判据只在
+  /// [videoWebBackendSupportsShortcutAction] 写一次；截图与上 / 下一章站点能服务（BUG-5417）。
+  @override
+  bool supportsShortcutAction(ShortcutAction action) =>
+      videoWebBackendSupportsShortcutAction(action);
+
+  /// 站点音量是 0..100 的线性刻度。
+  @override
+  double? miningClipGainDb({
+    required bool followPlayback,
+    required double? volume,
+  }) => videoMiningClipGainDb(
+    followPlayback: followPlayback,
+    volume: volume,
+    webBackend: true,
+  );
+
+  /// 网页档的「路径」是观看页 URL（`watch?v=…` 当文件名没有意义），有标题取标题（BUG-5417）。
+  @override
+  String screenshotSourcePathOrTitle() =>
+      _state._screenshotSourceOf(title: _state._title, preferTitle: true);
+
+  @override
+  bool get namesSubtitleFilesByTitle => true;
+
+  @override
+  RemoteDiscMenuSource? get discSource => null;
+
+  @override
+  void attachPlaybackListeners(VideoPlayerController controller) {}
+
+  @override
+  Widget bufferingNoticeOverlay() => const SizedBox.shrink();
 
   /// 音轨 id 是站点的（每部作品各自一套），不落库 / 不进互联；站点自己会把选择带到下一集。
   /// 用户亲手选过之后不再按语言偏好替他改（P1-5）。
@@ -2856,9 +2907,6 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver {
     required VideoEpisodeSession session,
     required VideoSubtitleInAppTranscribe? inApp,
   }) => _openWebSubtitlePipeline(controller);
-
-  @override
-  bool get namesSubtitleFilesByTitle => true;
 
   /// 与手机下载的字幕同一条路，作为一条本机轨并进站点轨并选中。
   @override

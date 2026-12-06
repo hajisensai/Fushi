@@ -28,6 +28,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   late String src;
 
@@ -79,17 +81,9 @@ void main() {
   // `_engineLoadStates` → `DictionaryRepository.engineLoadStatesOf` 判，
   // isHidden 落在后者里（下面单独钉）。
   test('engineLoadStatesOf derives hidden from isHidden of every view', () {
-    final String repo = File(
+    final String body = DartSource.library(
       'lib/src/models/dictionary_repository.dart',
-    ).readAsStringSync();
-    final int start = repo.indexOf('_engineLoadStateOf(\n    Dictionary live,');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '_engineLoadStateOf not found',
-    );
-    final int end = repo.indexOf('\n  }\n', start);
-    final String body = repo.substring(start, end);
+    ).declarationCode('_engineLoadStateOf', owner: 'DictionaryRepository');
     expect(body, contains('live.isTermHidden'));
     expect(body, contains('overlay.isTermHidden'));
     expect(

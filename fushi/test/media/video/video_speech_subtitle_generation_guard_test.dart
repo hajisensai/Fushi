@@ -111,7 +111,7 @@ void main() {
       remote,
       matches(
         RegExp(
-          r'_remoteHostSubtitleTarget\(\s*videoId,\s*episode,\s*'
+          r'_remoteHostSubtitleTarget\(\s*remote,\s*videoId,\s*episode,\s*'
           r'audioTrack: controller\.currentAudioStreamIndex',
         ),
       ),
@@ -119,8 +119,8 @@ void main() {
     expect(remote, contains('episodeIndex: episode'));
     expect(remote, isNot(contains('episode > 0')));
     final String studioPanel = source
-        .split('Future<WidgetBuilder?> _subtitleStudioGeneratePanel(')[1]
-        .split('final String? videoPath = _localPipelineMediaPath;')[0];
+        .split('Future<WidgetBuilder?> _remoteSubtitleStudioPanel(')[1]
+        .split('Future<void> _openSubtitleStudio(')[0];
     expect(studioPanel, contains('_remoteHostSubtitleTarget('));
     expect(
       studioPanel,
@@ -301,12 +301,7 @@ void main() {
     expect(router, contains('_openRemoteDiscSubtitlePipeline('));
     expect(
       router.indexOf('discTitle != null'),
-      lessThan(
-        router.indexOf(
-          '_backend.remote != null &&\n'
-          '        _remoteHostVideoTargetOf(session) == null',
-        ),
-      ),
+      lessThan(router.indexOf('_remoteHostVideoTargetOf(session) == null')),
     );
 
     final String studioPanel = source
@@ -334,9 +329,20 @@ void main() {
         '_applyRemoteDiscPipelineSubtitleWhenDone(controller, job, discTitle)',
       ),
     );
+    // 远端原盘走本机库路线（_LibrarySubtitleRoute）：先认原盘 title，再落本机管线。
+    final String libraryPanel = source
+        .split('Future<WidgetBuilder?> _librarySubtitleStudioPanel(')[1]
+        .split('Future<WidgetBuilder?> _remoteSubtitleStudioPanel(')[0];
     expect(
-      studioPanel.indexOf('_remoteDiscHostTitle()'),
-      lessThan(studioPanel.indexOf('if (_backend.remote != null)')),
+      libraryPanel.indexOf('_remoteDiscHostTitle()'),
+      allOf(
+        isNonNegative,
+        lessThan(
+          libraryPanel.indexOf(
+            'final String? videoPath = _localPipelineMediaPath;',
+          ),
+        ),
+      ),
     );
 
     final String target = source
@@ -359,7 +365,7 @@ void main() {
     final String timing = source
         .split('Future<_SubtitleTimingAudio?> _resolveSubtitleTimingAudio()')[1]
         .split('Future<_SubtitleTimingAudio?> _cachedRemoteTimingAudio(')[0];
-    expect(timing, contains('_backend.remoteDisc?.fetchTitleAudio'));
+    expect(timing, contains('_driver.discSource?.fetchTitleAudio'));
     expect(timing, contains("'disc|\${discTitle.key}|"));
     expect(
       source
@@ -380,7 +386,7 @@ void main() {
     final String select = source
         .split('Future<bool> _selectSubtitleSource(')[1]
         .split('final String bookUid = _activeBookUid;')[0];
-    expect(select, contains('_backend.remoteDisc != null'));
+    expect(select, contains('_backend.subtitleAppliesInMemory'));
     expect(select, contains('_applyRemoteSubtitle('));
   });
 
@@ -397,27 +403,25 @@ void main() {
     final String router = source
         .split('Future<void> _openSubtitleGeneration(')[1]
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
+    String flat(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
     expect(
       router,
-      contains(
-        '_backend.remote != null &&\n'
-        '        _remoteHostVideoTargetOf(session) == null',
-      ),
+      contains('if (_remoteHostVideoTargetOf(session) == null) {'),
     );
     expect(
-      router,
+      flat(router),
       contains(
-        '_openStreamSubtitlePipeline(controller, onTranscribeInApp: inApp)',
+        '_openStreamSubtitlePipeline( remote, controller, onTranscribeInApp: inApp, )',
       ),
     );
 
     final String studioPanel = source
-        .split('Future<WidgetBuilder?> _subtitleStudioGeneratePanel(')[1]
-        .split('final String? videoPath = _localPipelineMediaPath;')[0];
+        .split('Future<WidgetBuilder?> _remoteSubtitleStudioPanel(')[1]
+        .split('Future<void> _openSubtitleStudio(')[0];
     expect(
-      studioPanel,
+      flat(studioPanel),
       contains(
-        'if (host == null) return _streamSubtitleStudioPanel(controller, inApp);',
+        'if (host == null) { return _streamSubtitleStudioPanel(remote, controller, inApp); }',
       ),
     );
 
@@ -434,7 +438,7 @@ void main() {
         .split(
           'Future<VideoStreamSubtitleAudioInput> _prepareStreamWholeAudio(',
         )[1]
-        .split('VideoStreamSubtitleAudioStaging? _startStreamWholeAudio()')[0];
+        .split('VideoStreamSubtitleAudioStaging? _startStreamWholeAudio(')[0];
     // 拉前现取地址（短 TTL 签名链接），再按制卡同一判据走本机中继。
     expect(prepare, contains('is RemoteVideoSubtitleAudioRefresh'));
     expect(prepare, contains('.freshSubtitleAudio('));
@@ -442,10 +446,10 @@ void main() {
     expect(prepare, contains('relayFfmpegRemoteInput('));
 
     final String dialog = source
-        .split('Future<File?> _stageStreamWholeAudioWithDialog()')[1]
+        .split('Future<File?> _stageStreamWholeAudioWithDialog(')[1]
         .split('Future<AppVideoSubtitleTarget?> _streamSubtitleTarget(')[0];
     expect(dialog, contains('_stageWholeAudioWithDialog('));
-    expect(dialog, contains('start: _startStreamWholeAudio'));
+    expect(dialog, contains('start: () => _startStreamWholeAudio(remote)'));
     expect(dialog, contains("'video.streamSubtitleAudio'"));
     // 进度对话框本体（可取消）抽成在线流与网页档共用的一份（BUG-5419）。
     final String sharedDialog = File(
@@ -478,7 +482,10 @@ void main() {
         .split('/// ASR 只接单音轨文件')[0];
     expect(done, contains('!loadSeq.isCurrent'));
     expect(done, contains('identical(_controller, controller)'));
-    expect(done, contains('_streamWholeAudioIdentity()?.key != streamKey'));
+    expect(
+      done,
+      contains('_streamWholeAudioIdentity(remote)?.key != streamKey'),
+    );
     expect(done, contains('_registerImportedSubtitleSource(output)'));
     expect(done, contains('_applyRemoteSubtitle(controller, output)'));
     expect(done, contains('await _setDelayMs(0)'));
@@ -487,7 +494,7 @@ void main() {
     final String timing = source
         .split('Future<_SubtitleTimingAudio?> _resolveSubtitleTimingAudio()')[1]
         .split('String? get _streamAlignAudioSource')[0];
-    expect(timing, contains('_stageStreamWholeAudioWithDialog()'));
+    expect(timing, contains('_stageStreamWholeAudioWithDialog(remote)'));
     expect(
       source,
       contains(

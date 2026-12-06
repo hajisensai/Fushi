@@ -46,12 +46,9 @@ import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
 import 'package:fushi/src/pages/implementations/galgame_mining_overrides_section.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
+import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
-    show
-        StatChartEntrance,
-        formatStatSessionRange,
-        formatStatTime,
-        statDayDataSignature;
+    show formatStatSessionRange, formatStatTime, statDayDataSignature;
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';

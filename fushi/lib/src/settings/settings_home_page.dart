@@ -374,7 +374,7 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
             ),
             child: _wideNavPanel(
               FushiDesignTokens.of(context),
-              glass: true,
+              card: _appleNavCard,
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -543,10 +543,12 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
   /// MD3 用分组卡同款 [FushiCard]（`surfaces.card`、`groupRadius`），玻璃用
   /// Apple 分组面 [FushiAppleGroupSurface]（secondaryGroupedBackground、连续曲率
   /// 圆角），与各自右侧详情的分组卡同一材质。
+  ///
+  /// [card] 是该设计系统的分组卡（调用方各自所在的设计系统分支给出）。
   Widget _wideNavPanel(
     FushiDesignTokens tokens,
     Widget child, {
-    required bool glass,
+    required Widget Function(Widget child) card,
   }) {
     if (!FushiPageBackdrop.imageOf(context)) return child;
     return Padding(
@@ -557,16 +559,22 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
         0,
         tokens.spacing.page,
       ),
-      child: glass
-          ? FushiAppleGroupSurface(child: child)
-          : FushiCard(
-              padding: EdgeInsets.zero,
-              borderRadius: tokens.radii.groupRadius,
-              color: tokens.surfaces.card.withValues(alpha: 0.9),
-              child: child,
-            ),
+      child: card(child),
     );
   }
+
+  /// MD3 宽屏侧栏的分组卡（[_wideNavPanel]）：分组卡同款 [FushiCard]。
+  static Widget _materialNavCard(FushiDesignTokens tokens, Widget child) =>
+      FushiCard(
+        padding: EdgeInsets.zero,
+        borderRadius: tokens.radii.groupRadius,
+        color: tokens.surfaces.card.withValues(alpha: 0.9),
+        child: child,
+      );
+
+  /// 玻璃宽屏侧栏的分组卡（[_wideNavPanel]）：Apple 分组面。
+  static Widget _appleNavCard(Widget child) =>
+      FushiAppleGroupSurface(child: child);
 
   /// 玻璃宽屏二级侧栏的侧栏底（[AppleEdgeSidebarSurface]，与主侧栏同一块）；
   /// 背景图在画时原样返回 [child]（侧栏是浮在图上的分组卡）。
@@ -626,7 +634,7 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
             padding: EdgeInsets.only(bottom: mediaPadding.bottom),
             child: _wideNavPanel(
               tokens,
-              glass: false,
+              card: (Widget child) => _materialNavCard(tokens, child),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[

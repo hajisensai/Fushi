@@ -29,7 +29,7 @@ import 'package:test/test.dart';
 import '../helpers/ast_receiver.dart';
 
 /// 域服务在 `AppModel` 里的取用名（实例）与类名（静态成员）。第一轮五个（偏好 / 主题 / 词典
-/// 仓库 / 媒体历史 / 音频控制）；第二轮每抽出一个域服务就加进来（更新提醒 / 查词 / 词典维护）。
+/// 仓库 / 媒体历史 / 音频控制）；第二轮每抽出一个域服务就加进来（更新提醒 / 查词 / 词典维护）；第三轮加弹窗入口与互联域。
 const Set<String> _kDomainServices = <String>{
   'prefsRepo',
   'themeNotifier',
@@ -46,6 +46,8 @@ const Set<String> _kDomainServices = <String>{
   'musicHost',
   'audiobookHost',
   'localAudioManager',
+  'popupDictionary',
+  'syncHost',
   'PreferencesRepository',
   'ThemeNotifier',
   'DictionaryRepository',
@@ -61,6 +63,8 @@ const Set<String> _kDomainServices = <String>{
   'MusicHost',
   'AudiobookSessionHost',
   'LocalAudioManager',
+  'PopupDictionaryEntry',
+  'SyncHostAssembly',
 };
 
 /// 放行名单（只减不增）：成员名 → 为什么它不是域服务的第二个入口。

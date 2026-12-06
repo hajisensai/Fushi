@@ -30,6 +30,18 @@ void main() {
     ).readAsStringSync().replaceAll('\r\n', '\n'),
   );
 
+  // 书签归 MangaBookmarksController，页内 JS 消息归 MangaWebViewBridge（L4 第三轮）。
+  final String bookmarks = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_bookmarks_controller.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
+  final String bridge = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
+
   group('默认绑定：键盘 B，手柄留空', () {
     test('manga scope，五平台键盘默认 B、无手柄默认', () {
       expect(ShortcutAction.mangaToggleBookmark.scope, ShortcutScope.manga);
@@ -185,8 +197,13 @@ void main() {
       expect(block!.group(0), contains('_host.inputHostToggleBookmark();'));
       expect(
         methodBody(src, '  void inputHostToggleBookmark()'),
-        contains('_toggleBookmarkHere(_bookmarkOnScreen())'),
+        contains('_bookmarks.toggleHere()'),
       );
+      expect(
+        bookmarks,
+        contains('Future<void> toggleHere() => toggle(onScreen());'),
+      );
+      expect(bookmarks, contains('toggleCurrent: toggle,'));
     });
 
     test('命令键桥注册了 handler、换窗时按注册表注入，回调汇进同一解析入口', () {
@@ -194,16 +211,23 @@ void main() {
         RegExp(
           r"handlerName: 'onMangaCommandKey',\s*callback: \(List<dynamic> args\) \{"
           r'[\s\S]*?_input\.handleBridgeToken\(args\[0\] as String\);',
-        ).hasMatch(src),
+        ).hasMatch(bridge),
         isTrue,
+      );
+      // 换窗注入归 MangaWindowDocumentLoader（L4 第三轮 2/2），注册表由页面装配时传入。
+      final String window = maskComments(
+        File(
+          'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
+        ).readAsStringSync().replaceAll('\r\n', '\n'),
       );
       expect(
         RegExp(
           r'mangaCommandKeyBridgeScript\(\s*'
-          r'mangaCommandKeyBridgeTokens\(appModel\.shortcutRegistry\),',
-        ).hasMatch(src),
+          r'mangaCommandKeyBridgeTokens\(_registry\),',
+        ).hasMatch(window),
         isTrue,
       );
+      expect(src, contains('registry: appModelNoUpdate.shortcutRegistry,'));
     });
 
     test('桥 token 用 fromBridgeToken 反解析（认小键盘 DOM code）', () {

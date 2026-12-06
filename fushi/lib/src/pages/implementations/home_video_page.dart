@@ -1978,9 +1978,34 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         collectionIdByProviderIdentity[key] = cid;
       }
     }
-    final List<VideoDownloadJobRow> jobs = subscriptions.isEmpty
-        ? const <VideoDownloadJobRow>[]
-        : await db.getVideoDownloadJobs();
+    // 只取解析用得到的任务：订阅条目指向的（主键）+ 与订阅同一元数据身份的（v184
+    // 身份索引），不拿全表（BUG-5873）。身份查询按 videoIdentityFold 筛（原样相等必然命中），精确比对在
+    // [subscribedVideoCollectionIds] 里照旧做。
+    final Map<String, VideoDownloadJobRow> jobsById =
+        <String, VideoDownloadJobRow>{
+          for (final VideoDownloadJobRow job in <VideoDownloadJobRow>[
+            ...await db.getVideoDownloadJobsByIds(<String>[
+              for (final List<VideoDownloadSubscriptionItemRow> items
+                  in itemsBySubscription.values)
+                for (final VideoDownloadSubscriptionItemRow item in items)
+                  ?item.jobId,
+            ]),
+            ...await db.getVideoDownloadJobsByMetadataIdentities(
+              <({String provider, String externalId})>[
+                for (final VideoDownloadSubscriptionRow sub in subscriptions)
+                  if ((sub.metadataProvider, sub.externalId) case (
+                    final String provider,
+                    final String externalId,
+                  ))
+                    (provider: provider, externalId: externalId),
+              ],
+            ),
+          ])
+            job.jobId: job,
+        };
+    final List<VideoDownloadJobRow> jobs = jobsById.values.toList(
+      growable: false,
+    );
     return subscribedVideoCollectionIds(
       subscriptions: subscriptions,
       itemsBySubscription: itemsBySubscription,
@@ -10040,7 +10065,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             allLabel: _sortModeLabel(ShelfSortMode.values.first),
             labelOf: _sortModeLabel,
             // Apple：Finder / 照片「排序方式」同款弹出菜单（当前项打勾）。
-            appleMenu: true,
+            alwaysMenu: true,
             onSelected: (ShelfSortMode mode) =>
                 update(() => _setSortMode(mode)),
           ),
@@ -10176,8 +10201,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   List<Widget> _selectionHeaderActions() {
     final ThemeData theme = Theme.of(context);
     return <Widget>[
-      if (_VideoLibrarySkin.of(context).selectionCountInHeader)
-        Padding(
+      ?_VideoLibrarySkin.of(context).selectionCount(
+        () => Padding(
           key: const ValueKey<String>('video-selection-count'),
           padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
           child: Text(
@@ -10189,6 +10214,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             ),
           ),
         ),
+      ),
       FushiIconButton(
         key: const ValueKey<String>('video-selection-exit'),
         tooltip: t.action_exit,
@@ -10642,9 +10668,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       icon: FushiIcons.video,
       message: t.video_library_empty_source_hint,
       // Apple ContentUnavailable 式说明行：也可以直接拖放（M3E 不变）。
-      detail: _VideoLibrarySkin.of(context).emptyStateDropHint
-          ? t.book_import_drop_hint
-          : null,
+      detail: _VideoLibrarySkin.of(
+        context,
+      ).emptyStateDetail(dropHint: t.book_import_drop_hint),
       action: widget.onOpenSources == null
           ? null
           : FushiFilledButton.icon(
@@ -13385,9 +13411,17 @@ enum _VideoLibrarySkin implements FushiSkinStyle {
         apple: () => _VideoLibrarySkin.apple,
       );
 
-  /// 多选态顶栏显示选中计数（M3E）；Apple 计数只在底部批量栏中央出现一次。
-  bool get selectionCountInHeader => this == _VideoLibrarySkin.material;
+  /// 多选态顶栏的选中计数：M3E 放顶栏（[count] 建）；Apple 计数只在底部批量栏
+  /// 中央出现一次，顶栏不放（null）。
+  Widget? selectionCount(Widget Function() count) => switch (this) {
+    _VideoLibrarySkin.material => count(),
+    _VideoLibrarySkin.apple => null,
+  };
 
-  /// 空库占位多一行「也可以直接拖放」（Apple ContentUnavailable 式说明行）。
-  bool get emptyStateDropHint => this == _VideoLibrarySkin.apple;
+  /// 空库占位的说明行：Apple 多一行 [dropHint]（「也可以直接拖放」，
+  /// ContentUnavailable 式说明行）；M3E 没有（null）。
+  String? emptyStateDetail({required String dropHint}) => switch (this) {
+    _VideoLibrarySkin.material => null,
+    _VideoLibrarySkin.apple => dropHint,
+  };
 }

@@ -60,6 +60,7 @@ import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
@@ -211,7 +212,7 @@ class MangaSeriesPage extends ConsumerStatefulWidget {
   final Future<void> Function(Uri url)? openExternal;
 
   /// 测试缝：「识别本章 / 识别全部已下载」的引擎集合（null = 生产装配
-  /// `MangaOcrWizardEngines.resolve`）。
+  /// `resolveMangaOcrWizardEngines`）。
   final MangaOcrWizardEngines? ocrEnginesOverride;
 
   /// 测试缝：Google Lens 上传同意闸门（null = [ensureGoogleLensDisclosure]）。
@@ -1528,7 +1529,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           .deleteBook(
             db: appModel.database,
             bookKey: row.bookKey,
-            appModel: appModel,
+            thumbnailsDirectory: appModel.thumbnailsDirectory,
             scope: decision.scope,
             deleteStatistics: decision.deleteStatistics,
             keepDownloadedFiles: decision.keepDownloadedFiles,
@@ -3314,10 +3315,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       startPage: _localPosition?.sectionIndex ?? 0,
       engines:
           widget.ocrEnginesOverride ??
-          MangaOcrWizardEngines.resolve(
-            context: context,
-            db: appModel.database,
-          ),
+          resolveMangaOcrWizardEngines(context: context, db: appModel.database),
       registry: ref.read(mangaOcrJobRegistryProvider),
       preference: MangaOcrEnginePreferenceKey.fromKey(
         appModel.prefsRepo.mangaOcrEnginePreference,

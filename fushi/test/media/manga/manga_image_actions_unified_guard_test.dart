@@ -23,26 +23,39 @@ void main() {
     return source.substring(s, e);
   }
 
+  // 落点动作（右键菜单 / 长按页图 / 图片动作 / 设为封面）归
+  // MangaPageActionsController，页内 JS 消息归 MangaWebViewBridge（L4 第三轮）。
+  const String actionsPath =
+      'lib/src/media/manga/reader/page/manga_page_actions_controller.dart';
+  const String bridgePath =
+      'lib/src/media/manga/reader/page/manga_webview_bridge.dart';
+
+  String tail(String source, String start) {
+    final int s = source.indexOf(start);
+    expect(s, isNonNegative, reason: '找不到起始标记：$start');
+    return source.substring(s);
+  }
+
   test('漫画右键菜单的图片动作走全局图片动作实现', () {
-    final String source = read(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
-    );
+    final String source = read(actionsPath);
 
     final String runner = slice(
       source,
-      'Future<void> _runMangaPageImageAction(',
-      'Future<void> _setMangaPageAsCover(int pageIndex)',
+      'Future<void> _runPageImageAction(',
+      'Future<void> _setPageAsCover(int pageIndex)',
     );
     expect(runner, contains('await runImageAction(action, file);'));
     expect(runner, isNot(contains('.copy(')), reason: '不得自己复制文件落盘');
     // BUG-4717（反馈 NfaXdQeLyD）：取右键落点那一页，不是当前跨页主页。
-    expect(runner, contains('await _mangaPageFileAt(pageIndex);'));
-    expect(runner, isNot(contains('_currentMangaPageFile')));
+    expect(
+      runner,
+      contains('await _host.pageActionsHostPageFileAt(pageIndex);'),
+    );
+    expect(runner, isNot(contains('CurrentPageFile')));
 
-    final String menu = slice(
+    final String menu = tail(
       source,
-      'Future<void> _showReaderContextMenu(String payloadJson)',
-      'Widget build(BuildContext context)',
+      'Future<void> showContextMenu(String payloadJson)',
     );
     // 只认调用形态，不认缩进：外层嵌套一变 `dart format` 就换缩进。
     expect(
@@ -57,41 +70,45 @@ void main() {
     // 绑 payload 的落点页号，没落在页上就不列，不回落当前页。
     expect(menu, contains('mangaHitPageIndex('));
     expect(menu, contains('if (hitPage != null) ...<PopupMenuEntry'));
-    expect(
-      menu,
-      contains('_runMangaPageImageAction(action.imageAction!, hitPage)'),
-    );
-    expect(menu, contains('_setMangaPageAsCover(hitPage)'));
-    expect(menu, isNot(contains('_currentMangaPageFile')));
+    expect(menu, contains('_runPageImageAction(action.imageAction!, hitPage)'));
+    expect(menu, contains('_setPageAsCover(hitPage)'));
+    expect(menu, isNot(contains('CurrentPageFile')));
     final String cover = slice(
       source,
-      'Future<void> _setMangaPageAsCover(int pageIndex)',
-      'Future<void> _showReaderContextMenu(',
+      'Future<void> _setPageAsCover(int pageIndex)',
+      'Future<void> showContextMenu(',
     );
-    expect(cover, contains('await _mangaPageFileAt(pageIndex);'));
-    expect(cover, isNot(contains('_currentMangaPageFile')));
+    expect(
+      cover,
+      contains('await _host.pageActionsHostPageFileAt(pageIndex);'),
+    );
+    expect(cover, isNot(contains('CurrentPageFile')));
     expect(menu, isNot(contains('shareImageFile(')));
     expect(menu, isNot(contains('copyImageFileToClipboard(')));
 
     // 旧保存实现与它读的「保存目录」设置都已删除。
-    expect(source, isNot(contains('_saveCurrentMangaPage')));
-    expect(source, isNot(contains('_saveDirectory')));
-    expect(source, isNot(contains("'saved'")));
+    for (final String path in <String>[
+      actionsPath,
+      'lib/src/media/manga/reader/manga_fushi_page.dart',
+    ]) {
+      final String file = read(path);
+      expect(file, isNot(contains('_saveCurrentMangaPage')), reason: path);
+      expect(file, isNot(contains('_saveDirectory')), reason: path);
+      expect(file, isNot(contains("'saved'")), reason: path);
+    }
   });
 
   test('触屏长按页图弹全局图片动作面板，作用于被按住的那一页', () {
-    final String source = read(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
-    );
-    expect(source, contains("handlerName: 'onMangaPageLongPress'"));
+    final String bridge = read(bridgePath);
+    expect(bridge, contains("handlerName: 'onMangaPageLongPress'"));
     expect(
-      source,
-      contains('unawaited(_onMangaPageLongPress(args[0] as String));'),
+      bridge,
+      contains('unawaited(_actions.onPageLongPress(args[0] as String));'),
     );
     final String handler = slice(
-      source,
-      'Future<void> _onMangaPageLongPress(String payloadJson)',
-      'Future<void> _runMangaPageImageAction(',
+      read(actionsPath),
+      'Future<void> onPageLongPress(String payloadJson)',
+      'MangaLookupSentence? _hitSentenceAt(',
     );
     expect(
       handler,
@@ -100,10 +117,10 @@ void main() {
     );
     expect(
       handler,
-      contains('await _mangaPageFileAt(pageIndex);'),
+      contains('await _host.pageActionsHostPageFileAt(pageIndex);'),
       reason: '取被按住那页，不是当前页',
     );
-    expect(handler, isNot(contains('_currentMangaPageFile')));
+    expect(handler, isNot(contains('CurrentPageFile')));
     expect(handler, contains('fushiLiftHaptic(context);'));
     expect(
       handler,
@@ -114,13 +131,11 @@ void main() {
   });
 
   test('OCR 文本复制（反馈 hjUlprxxKI）：长按面板与右键菜单都按落点给复制项', () {
-    final String source = read(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
-    );
+    final String source = read(actionsPath);
     final String longPress = slice(
       source,
-      'Future<void> _onMangaPageLongPress(String payloadJson)',
-      '_MangaOcrCopyTexts _ocrCopyTextsAt(',
+      'Future<void> onPageLongPress(String payloadJson)',
+      'MangaLookupSentence? _hitSentenceAt(',
     );
     expect(longPress, contains('_ocrCopyTextsAt(decoded)'));
     expect(longPress, contains('ImageSheetExtraAction('));
@@ -130,17 +145,16 @@ void main() {
     final String resolver = slice(
       source,
       '_MangaOcrCopyTexts _ocrCopyTextsAt(',
-      'Future<void> _runMangaPageImageAction(',
+      'Future<void> _runPageImageAction(',
     );
     // 文本真值在 Dart 侧按页 OCR 块算，与查词 / 朗读同一次分组，不读 DOM 文字。
     expect(resolver, contains('mangaSentenceGroupCopyText(image,'));
     expect(resolver, contains('mangaPageCopyText(image,'));
     expect(resolver, contains('Clipboard.setData(ClipboardData(text: text))'));
 
-    final String menu = slice(
+    final String menu = tail(
       source,
-      'Future<void> _showReaderContextMenu(String payloadJson)',
-      'Widget build(BuildContext context)',
+      'Future<void> showContextMenu(String payloadJson)',
     );
     expect(menu, contains('_ocrCopyTextsAt(decoded)'));
     expect(menu, contains('value: _MangaContextAction.copyText'));

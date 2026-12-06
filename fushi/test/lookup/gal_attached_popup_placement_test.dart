@@ -12,9 +12,11 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 class _LookupAppModel extends AppModel {
   _LookupAppModel()
@@ -24,10 +26,8 @@ class _LookupAppModel extends AppModel {
   }
 
   @override
-  int get popupDictionaryColumns => 1;
-
-  @override
-  int get popupAutoExpandDictionaries => 0;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
 
   @override
   LookupSize get overlayLookupEffectiveSize => const LookupSize(420.0, 600.0);

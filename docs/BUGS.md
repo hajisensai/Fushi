@@ -37,18 +37,24 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5131 条。点号进各自文件。
+> 共 5137 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5871](bugs/BUG-5871-skin-ratchet-misses-ctor-param-and-trait-set.md) | 🚧 | 🚧 | skin-ratchet-misses-ctor-param-and-trait-set |
+| [BUG-5877](bugs/BUG-5877-heavy-tool-starved-in-own-job-ceiling.md) | ✅ | ✅ | heavy-tool-starved-in-own-job-ceiling |
+| [BUG-5876](bugs/BUG-5876-source-guard-literal-slice-anchors.md) | 🚧 | ✅ | 源码守卫按字面量 indexOf / 相邻成员切片钉旧文件位置，拆一次红一片 |
+| [BUG-5875](bugs/BUG-5875-surface-scope-form-probe-skin-branch.md) | ✅ | ✅ | surface-scope-form-probe-skin-branch |
+| [BUG-5874](bugs/BUG-5874-reader-panel-kit-duplicate.md) | 🚧 | 🚧 | reader-panel-kit-duplicate |
+| [BUG-5873](bugs/BUG-5873-download-jobs-identity-full-scan.md) | ✅ | ✅ | download-jobs-identity-full-scan |
+| [BUG-5872](bugs/BUG-5872-app-model-local-audio-owned-slot.md) | ✅ | ✅ | app-model-local-audio-owned-slot |
+| [BUG-5871](bugs/BUG-5871-skin-ratchet-misses-ctor-param-and-trait-set.md) | ✅ | ✅ | skin-ratchet-misses-ctor-param-and-trait-set |
 | [BUG-5870](bugs/BUG-5870-app-icon-probe-sync-notify-in-build.md) | ✅ | ✅ | 应用图标网格 initState 在 Windows 上同步改全局 appIconCustomSupported，构建期触发 ListenableBuilder 重建（settings_schema_coverage 本机红） |
 | [BUG-5869](bugs/BUG-5869-app-icon-probe-notifies-during-build.md) | ✅ | ✅ | app-icon-probe-notifies-during-build |
 | [BUG-5868](bugs/BUG-5868-o2-video-page-skin-branches.md) | ✅ | ✅ | o2-video-page-skin-branches |
-| [BUG-5867](bugs/BUG-5867-skin-contract-bool-escape.md) | 🚧 | ✅ | skin-contract-bool-escape |
-| [BUG-5866](bugs/BUG-5866-skin-ratchet-misses-contract-enum-compare.md) | 🚧 | 🚧 | skin-ratchet-misses-contract-enum-compare |
+| [BUG-5867](bugs/BUG-5867-skin-contract-bool-escape.md) | ✅ | ✅ | skin-contract-bool-escape |
+| [BUG-5866](bugs/BUG-5866-skin-ratchet-misses-contract-enum-compare.md) | ✅ | ✅ | skin-ratchet-misses-contract-enum-compare |
 | [BUG-5865](bugs/BUG-5865-db-close-yields-before-seal.md) | ✅ | ✅ | db-close-yields-before-seal |
-| [BUG-5864](bugs/BUG-5864-download-op-delete-files-not-deleted.md) | 🚧 | 🚧 | download-op-delete-files-not-deleted |
+| [BUG-5864](bugs/BUG-5864-download-op-delete-files-not-deleted.md) | ✅ | ✅ | download-op-delete-files-not-deleted |
 | [BUG-5863](bugs/BUG-5863-step-processes-posix-grace-test-red-on-mac-worker.md) | 🚧 | 🚧 | step-processes-posix-grace-test-red-on-mac-worker |
 | [BUG-5862](bugs/BUG-5862-local-analyze-job-ceiling-crash.md) | ✅ | ✅ | local-analyze-job-ceiling-crash |
 | [BUG-5861](bugs/BUG-5861-subtitle-source-shape-own-codec.md) | ✅ | ✅ | subtitle-source-shape-own-codec |
@@ -59,19 +65,19 @@
 | [BUG-5854](bugs/BUG-5854-download-ops-guard-backend-unavailable.md) | ✅ | ✅ | download-ops-guard-backend-unavailable |
 | [BUG-5853](bugs/BUG-5853-widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync.md) | ✅ | ✅ | widget-test-db-close-hangs-on-drift-opening-lock-in-dead-fakeasync |
 | [BUG-5852](bugs/BUG-5852-reader-test-harness-hand-listed-engine-modules.md) | 🚧 | ✅ | 阅读器 JS 测试夹具各自手写引擎模块装配表，与 install.js 脱节（selection.js 委托判据后整批红） |
-| [BUG-5851](bugs/BUG-5851-overlay-mine-sentence-bridge-never-reaches-repo.md) | 🚧 | 🚧 | overlay-mine-sentence-bridge-never-reaches-repo |
-| [BUG-5850](bugs/BUG-5850-galgame-scrape-dialog-use-does-not-close.md) | 🚧 | 🚧 | galgame-scrape-dialog-use-does-not-close |
+| [BUG-5851](bugs/BUG-5851-overlay-mine-sentence-bridge-never-reaches-repo.md) | ✅ | ✅ | overlay-mine-sentence-bridge-never-reaches-repo |
+| [BUG-5850](bugs/BUG-5850-galgame-scrape-dialog-use-does-not-close.md) | ✅ | ✅ | galgame-scrape-dialog-use-does-not-close |
 | [BUG-5849](bugs/BUG-5849-beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone.md) | ✅ | ✅ | beforeopen-long-lived-subscriptions-trapped-in-drift-open-zone |
 | [BUG-5848](bugs/BUG-5848-root-registry-snapshot-read-after-close.md) | ✅ | ✅ | 偏好快照替换后 RootRegistry 的 unawaited 重读与关库竞争 |
 | [BUG-5847](bugs/BUG-5847-stored-path-join-mixed-separators-windows-forward-slash-root.md) | ✅ | ✅ | stored-path-join-mixed-separators-windows-forward-slash-root |
-| [BUG-5846](bugs/BUG-5846-develop-tip-ci-test-reds-outside-batch3.md) | 🚧 | 🚧 | develop-tip-ci-test-reds-outside-batch3 |
-| [BUG-5845](bugs/BUG-5845-home-dashboard-continue-logo-tile-test-timeout.md) | 🚧 | 🚧 | home-dashboard-continue-logo-tile-test-timeout |
-| [BUG-5844](bugs/BUG-5844-develop-source-guards-drifted-stale-anchors.md) | 🚧 | 🚧 | develop-source-guards-drifted-stale-anchors |
-| [BUG-5843](bugs/BUG-5843-video-remote-default-subtitle-catch-narrowed-to-exception.md) | 🚧 | 🚧 | video-remote-default-subtitle-catch-narrowed-to-exception |
-| [BUG-5842](bugs/BUG-5842-video-page-stale-remote-episode-failure-test-hangs.md) | 🚧 | 🚧 | video-page-stale-remote-episode-failure-test-hangs |
+| [BUG-5846](bugs/BUG-5846-develop-tip-ci-test-reds-outside-batch3.md) | ✅ | ✅ | develop-tip-ci-test-reds-outside-batch3 |
+| [BUG-5845](bugs/BUG-5845-home-dashboard-continue-logo-tile-test-timeout.md) | ✅ | ✅ | home-dashboard-continue-logo-tile-test-timeout |
+| [BUG-5844](bugs/BUG-5844-develop-source-guards-drifted-stale-anchors.md) | ✅ | ✅ | develop-source-guards-drifted-stale-anchors |
+| [BUG-5843](bugs/BUG-5843-video-remote-default-subtitle-catch-narrowed-to-exception.md) | ✅ | ✅ | video-remote-default-subtitle-catch-narrowed-to-exception |
+| [BUG-5842](bugs/BUG-5842-video-page-stale-remote-episode-failure-test-hangs.md) | ✅ | ✅ | video-page-stale-remote-episode-failure-test-hangs |
 | [BUG-5841](bugs/BUG-5841-backup-merge-manga-chapter-states-no-landing-broadcast.md) | ✅ | ✅ | backup-merge-manga-chapter-states-no-landing-broadcast |
 | [BUG-5840](bugs/BUG-5840-subtitle-selection-two-typed-codecs.md) | ✅ | ✅ | subtitle-selection-two-typed-codecs |
-| [BUG-5839](bugs/BUG-5839-h7-video-page-backend-branching-step2.md) | 🚧 | ✅ | h7-video-page-backend-branching-step2 |
+| [BUG-5839](bugs/BUG-5839-h7-video-page-backend-branching-step2.md) | ✅ | ✅ | h7-video-page-backend-branching-step2 |
 | [BUG-5838](bugs/BUG-5838-develop-reader-guard-reds.md) | ✅ | ✅ | develop-reader-guard-reds |
 | [BUG-5837](bugs/BUG-5837-server-audiobook-prune-test-persist-dir.md) | ✅ | ✅ | 服务端有声书对账用例仍按「对账直接删持久目录」断言（managed-ledger 合入后红） |
 | [BUG-5836](bugs/BUG-5836-sched-old-slot-no-take-lock.md) | 🚧 | 🚧 | 过渡期：代数 ≤30 的调度器发旧版 worker_slot.sh，不认接管者锁 take.lock |

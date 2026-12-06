@@ -18,6 +18,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 import '../helpers/pref_defaults.dart';
@@ -112,11 +114,11 @@ void main() {
     });
 
     test('偏好经 theme 通道下发到浏览器扩展弹窗', () {
-      final String appModel = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
-      // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915），输入两路仍在
-      // app_model.dart 填。
+      // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915）；输入两路随 F7 第三轮
+      // （#4924）拆进 PopupDictionaryEntry，按语法树取两条方法体。
+      final DartSource entry = DartSource.file(
+        'lib/src/lookup/popup_dictionary_entry.dart',
+      );
       expect(
         File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
         contains("'--fushi-instant-scroll': inputs.instantScroll ? '1' : '0',"),
@@ -124,10 +126,13 @@ void main() {
       );
       // 反馈 biLEesNqWb：theme 表的输入由 App 当前设置与扩展所选配置的只读视图两路填。
       expect(
-        appModel,
-        contains('instantScroll: prefsRepo.popupInstantScroll,'),
+        entry.bodyCode('activePopupAppearance', owner: 'PopupDictionaryEntry'),
+        contains('instantScroll: _prefs.popupInstantScroll,'),
       );
-      expect(appModel, contains('instantScroll: p.popupInstantScroll,'));
+      expect(
+        entry.bodyCode('popupAppearanceForView', owner: 'PopupDictionaryEntry'),
+        contains('instantScroll: p.popupInstantScroll,'),
+      );
       for (final String path in <String>[
         'assets/browser_extension/content.js',
         '../tools/browser-extension/content.js',

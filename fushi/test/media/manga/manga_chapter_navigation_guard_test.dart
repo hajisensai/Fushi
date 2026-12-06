@@ -62,7 +62,7 @@ void main() {
   test('页面的章边界入口把清空翻页队列接在失败上', () {
     final String body = methodBody(
       File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
       ).readAsStringSync(),
       'Future<void> _onReachedChapterEdge(int delta)',
     );

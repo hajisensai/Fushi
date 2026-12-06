@@ -694,7 +694,11 @@ void main() {
         await db.insertEpubBook(epubBook('Kokoro'));
 
         final DeleteBookResult result = await ReaderFushiSource.instance
-            .deleteBook(db: db, appModel: _app, bookKey: 'Kokoro');
+            .deleteBook(
+              db: db,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
+              bookKey: 'Kokoro',
+            );
 
         expect(result.deleted, isTrue);
         expect(result.failureReason, isNull);
@@ -738,7 +742,7 @@ void main() {
         final DeleteBookResult result = await ReaderFushiSource.instance
             .deleteBook(
               db: db,
-              appModel: _app,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
               bookKey: key,
               scope: DeleteScope.syncEverywhere,
             );
@@ -795,13 +799,13 @@ void main() {
 
       await ReaderFushiSource.instance.deleteBook(
         db: db,
-        appModel: _app,
+        thumbnailsDirectory: _app.thumbnailsDirectory,
         bookKey: 'Kept',
       );
       final DeleteBookResult wiped = await ReaderFushiSource.instance
           .deleteBook(
             db: db,
-            appModel: _app,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
             bookKey: 'Wiped',
             deleteStatistics: true,
           );
@@ -843,11 +847,19 @@ void main() {
       // TODO-1359：失败结果必须携带原因（供 toast 展示 + 已写入 ErrorLogService），
       // 不能只回一个信息全无的 bool。
       final DeleteBookResult emptyKeyResult = await ReaderFushiSource.instance
-          .deleteBook(db: db, appModel: _app, bookKey: '');
+          .deleteBook(
+            db: db,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
+            bookKey: '',
+          );
       expect(emptyKeyResult.deleted, isFalse);
       expect(emptyKeyResult.failureReason, isNotNull);
       final DeleteBookResult missingKeyResult = await ReaderFushiSource.instance
-          .deleteBook(db: db, appModel: _app, bookKey: 'no-such-book');
+          .deleteBook(
+            db: db,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
+            bookKey: 'no-such-book',
+          );
       expect(missingKeyResult.deleted, isFalse);
       expect(missingKeyResult.failureReason, contains('no-such-book'));
     });
@@ -877,7 +889,7 @@ void main() {
         final DeleteBookResult result = await ReaderFushiSource.instance
             .deleteSrtShelfBook(
               db: db,
-              appModel: _app,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
               book: book,
               scope: scope,
             );
@@ -914,7 +926,7 @@ void main() {
       final DeleteBookResult first = await ReaderFushiSource.instance
           .deleteSrtShelfBook(
             db: db,
-            appModel: _app,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
             book: book,
             scope: DeleteScope.syncEverywhere,
           );
@@ -928,7 +940,11 @@ void main() {
       );
 
       final DeleteBookResult again = await ReaderFushiSource.instance
-          .deleteSrtShelfBook(db: db, appModel: _app, book: book);
+          .deleteSrtShelfBook(
+            db: db,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
+            book: book,
+          );
       expect(again.deleted, isFalse);
       expect(again.failureReason, contains('srt/lonely'));
     });
@@ -993,7 +1009,11 @@ void main() {
         );
 
         final DeleteBookResult result = await ReaderFushiSource.instance
-            .deleteBook(db: db, appModel: _app, bookKey: 'LockedBook');
+            .deleteBook(
+              db: db,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
+              bookKey: 'LockedBook',
+            );
 
         // The DB row (source of truth) is gone → this book is deleted for the
         // user; a leaked on-disk dir must not be reported as a delete failure.
@@ -1068,7 +1088,11 @@ void main() {
         MediaSource.setDatabase(db);
 
         final DeleteBookResult result = await ReaderFushiSource.instance
-            .deleteBook(db: db, appModel: _app, bookKey: 'ghost-shelf-entry');
+            .deleteBook(
+              db: db,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
+              bookKey: 'ghost-shelf-entry',
+            );
         expect(result.deleted, isFalse);
         expect(result.failureReason, isNotNull);
         expect(result.failureReason!, isNotEmpty);
@@ -1205,7 +1229,11 @@ void main() {
       // Delete path: deleteBook(parsedKey) must actually remove it and report
       // success (not the false / "删不掉" dead-end).
       final DeleteBookResult delResult = await ReaderFushiSource.instance
-          .deleteBook(db: db, appModel: _app, bookKey: parsed);
+          .deleteBook(
+            db: db,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
+            bookKey: parsed,
+          );
       expect(delResult.deleted, isTrue);
       expect(await db.getEpubBook(key), isNull);
     });

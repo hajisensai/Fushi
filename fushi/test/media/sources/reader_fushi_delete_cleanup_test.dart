@@ -26,6 +26,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart' show DeleteScope;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 
+import '../../helpers/dart_decl_ast.dart' show DartSource;
 import '../../helpers/test_platform_services.dart';
 import '../../support/app_host_test_assembly.dart';
 
@@ -148,8 +149,11 @@ void main() {
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       // 与 AppModel 里的接线同一个调用。
-      cleanupBookOnDisk: (EpubBookRow row) => ReaderFushiSource.instance
-          .cleanupBookFilesForHostDelete(appModel: app, row: row),
+      cleanupBookOnDisk: (EpubBookRow row) =>
+          ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
+            thumbnailsDirectory: app.thumbnailsDirectory,
+            row: row,
+          ),
     );
 
     test('对端删书：override 封面清掉、同名重导不复活；持久目录不由删书路径删（归回收器，BUG-5825）', () async {
@@ -218,16 +222,13 @@ void main() {
     });
 
     test('AppModel 的 host 服务接了这条清理', () {
-      final String src = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
       // 宿主依赖在 AppLibraryHost 的 `LibraryHostDependencies(...)` 里给（库服务由 build 拿这一份装），
-      // 钩子表与库服务读的是同一份。
-      final int start = src.indexOf('dependencies: LibraryHostDependencies(');
-      expect(start, isNonNegative);
-      final int end = src.indexOf('build: (LibraryHostDependencies', start);
-      expect(end, greaterThan(start));
-      final String ctor = src.substring(start, end);
+      // 钩子表与库服务读的是同一份。按语法树取那个命名实参（BUG-5876）。
+      final DartSource assembly = DartSource.library(
+        'lib/src/sync/sync_host_assembly.dart',
+      );
+      final String ctor = assembly.code(assembly.namedArgument('dependencies'));
+      expect(ctor, startsWith('LibraryHostDependencies('));
       expect(
         ctor,
         contains('bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>('),
@@ -244,7 +245,7 @@ void main() {
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'Kokoro',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
       expect(r.deleted, isTrue);
       expect(cover.existsSync(), isFalse);
@@ -281,7 +282,7 @@ void main() {
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'Owned',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
       expect(r.deleted, isTrue);
       expect(bookAudio.existsSync(), isTrue, reason: '删书路径不是删除者');
@@ -324,7 +325,11 @@ void main() {
       final File cover = writeOverrideCover('Paired');
 
       final DeleteBookResult r = await ReaderFushiSource.instance
-          .deleteSrtShelfBook(db: db, book: paired, appModel: app);
+          .deleteSrtShelfBook(
+            db: db,
+            book: paired,
+            thumbnailsDirectory: app.thumbnailsDirectory,
+          );
       expect(r.deleted, isTrue);
       expect(cover.existsSync(), isFalse);
     });
@@ -446,7 +451,7 @@ void main() {
       await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'One',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
       expect(recorder.vacuumCount, 1);
     });
@@ -459,7 +464,7 @@ void main() {
         final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
           db: db,
           bookKey: k,
-          appModel: app,
+          thumbnailsDirectory: app.thumbnailsDirectory,
           compactDatabase: false,
         );
         expect(r.deleted, isTrue);
@@ -484,7 +489,7 @@ void main() {
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'Synced',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
         scope: DeleteScope.syncEverywhere,
       );
 

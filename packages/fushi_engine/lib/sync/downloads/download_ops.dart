@@ -17,7 +17,11 @@
 ///   （空、`..`、`/` 都 400）；
 /// - 回包取三家的并集，只增不减：列表 = 能力位 + 任务表；新建 = 任务行 + `jobId` /
 ///   `title` / `subtitlePolicy` / `priority`；暂停 / 重试 `{ok}`；恢复 / 优先级 = 任务行；
-///   删除 `{ok, jobId, deletedFiles}`；由互联 host 代办的另带 `device` / `remote`；
+///   删除 `{ok, jobId, deletedFiles, undeletedFiles}`；由互联 host 代办的另带 `device` /
+///   `remote`。删除是「部分成功」时（任务已删、部分已下载文件被占用没删掉，
+///   [VideoDownloadJobFilesNotDeleted]）三个面都回 200：`deletedFiles: false`、
+///   `undeletedFiles` 列出没删掉的文件、`message` 说明（BUG-5864）——任务已经不在了，
+///   回 500 会让调用方以为没删、重试又 404；
 /// - 错误统一成 [CtlFailure]，各宿主按自己的错误体编码：任务不存在 404 `not_found`，
 ///   状态不对 409 `conflict`，这台机器没有下载能力 400 `unsupported`（列表回
 ///   `supported: false`）；门面与下载管线抛的下载域异常（已入队、下载后端要用户先处理 /
@@ -31,7 +35,7 @@ import 'dart:convert';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadSubtitlePolicy;
+    show VideoDownloadJobFilesNotDeleted, VideoDownloadSubtitlePolicy;
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 
@@ -80,15 +84,51 @@ abstract interface class DownloadOpFacade {
   Future<void> reopen(String id);
 
   /// 撤销一次「新建」：任务连同还没下完的数据一起移除（已完成的任务调用方先挡掉）。
-  Future<void> discard(String id);
+  /// 返回任务已删、但被占用没删掉的已下载文件（与 [delete] 的
+  /// [DownloadDeleteOutcome.undeletedFiles] 同义；撤销据此报部分完成）。
+  Future<List<String>> discard(String id);
 
   /// 用完即调（互联 host 的门面要关连接）；其余门面什么也不做。
   void release();
 }
 
 /// [DownloadOpFacade.delete] 的结果：实际删没删文件（null = 由对端决定、这里分不出），
-/// 外加给人看的说明。
-typedef DownloadDeleteOutcome = ({bool? deletedFiles, String? message});
+/// 任务已删但没删掉的已下载文件（被占用，[VideoDownloadJobFilesNotDeleted]；非空时
+/// [deletedFiles] 为 false），外加给人看的说明。
+typedef DownloadDeleteOutcome = ({
+  bool? deletedFiles,
+  List<String> undeletedFiles,
+  String? message,
+});
+
+/// 部分成功的删除（任务行已删、[error] 里的文件被占用没删掉）在门面层的唯一结果形状：
+/// 不是错误（任务已经不在了），是 `deletedFiles: false` 加没删掉的文件清单（BUG-5864）。
+DownloadDeleteOutcome downloadDeleteOutcomeOfUndeleted(
+  VideoDownloadJobFilesNotDeleted error,
+) => (
+  deletedFiles: false,
+  undeletedFiles: error.paths,
+  message:
+      'the download job was deleted, but ${error.paths.length} downloaded '
+      'file(s) are still in use and were not deleted: '
+      '${error.paths.join(', ')}',
+);
+
+/// 从删除回包（[DownloadOpKind.delete] 的线上形状）读回 [DownloadDeleteOutcome]：互联
+/// 客户端代办删除时用它，与三个面的回包同一份字段。老 host 不回 `undeletedFiles`，
+/// 按空清单读。
+DownloadDeleteOutcome downloadDeleteOutcomeFromWire(Map<String, Object?> json) {
+  final Object? deleted = json['deletedFiles'];
+  final Object? undeleted = json['undeletedFiles'];
+  final Object? message = json['message'];
+  return (
+    deletedFiles: deleted is bool ? deleted : null,
+    undeletedFiles: undeleted is List
+        ? List<String>.unmodifiable(undeleted.whereType<String>())
+        : const <String>[],
+    message: message is String ? message : null,
+  );
+}
 
 /// 宿主注入的依赖。
 class DownloadOpHost {
@@ -348,6 +388,7 @@ class _DownloadOps {
         'ok': true,
         'jobId': id,
         'deletedFiles': outcome.deletedFiles,
+        'undeletedFiles': outcome.undeletedFiles,
         'message': ?outcome.message,
       });
     } finally {
@@ -454,8 +495,14 @@ class _DownloadOps {
           'download already finished; files are kept',
         );
       }
-      await f.discard(id);
-      return const OpUndoOutcome.done();
+      final List<String> undeleted = await f.discard(id);
+      return undeleted.isEmpty
+          ? const OpUndoOutcome.done()
+          // 任务已移除，部分已下载文件被占用没删掉（BUG-5864）：如实报部分完成。
+          : OpUndoOutcome.partial(
+              'download job removed; ${undeleted.length} downloaded file(s) '
+              'are still in use and were not deleted: ${undeleted.join(', ')}',
+            );
     }),
   );
 
@@ -705,22 +752,32 @@ class HostDownloadOpFacade implements DownloadOpFacade {
   @override
   Future<DownloadDeleteOutcome> delete(String id, {bool? deleteFiles}) async {
     await _job(id);
-    return (
-      deletedFiles: await host.deleteJob(id, deleteFiles: deleteFiles),
-      message: null,
-    );
+    try {
+      return (
+        deletedFiles: await host.deleteJob(id, deleteFiles: deleteFiles),
+        undeletedFiles: const <String>[],
+        message: null,
+      );
+    } on VideoDownloadJobFilesNotDeleted catch (error) {
+      return downloadDeleteOutcomeOfUndeleted(error);
+    }
   }
 
   @override
   Future<void> reopen(String id) => host.resumeJob(id);
 
   @override
-  Future<void> discard(String id) async {
+  Future<List<String>> discard(String id) async {
     final VideoDownloadJobRow job = await _job(id);
     if (job.lifecycle == VideoDownloadJobLifecycle.active) {
       await host.cancelJob(id);
     }
-    await host.deleteJob(id, deleteFiles: true);
+    try {
+      await host.deleteJob(id, deleteFiles: true);
+      return const <String>[];
+    } on VideoDownloadJobFilesNotDeleted catch (error) {
+      return downloadDeleteOutcomeOfUndeleted(error).undeletedFiles;
+    }
   }
 
   @override

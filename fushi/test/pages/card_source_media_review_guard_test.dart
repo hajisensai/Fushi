@@ -251,11 +251,8 @@ void main() {
     'manga review gates positions, chapter state and the reading ledger',
     () {
       // 回看判据只经宿主一处给出，两个对象在各自入口拦。
-      expect(
-        manga,
-        contains('bool get progressSuspended => _sourceReviewActive;'),
-      );
-      expect(manga, contains('suspended: () => _sourceReviewActive,'));
+      expect(manga, contains('bool get progressSuspended => _review.active;'));
+      expect(manga, contains('suspended: () => _review.active,'));
       for (final String signature in <String>[
         'Future<void> persist(int page, double fraction) async {',
         'Future<void> saveCurrentChapter() async {',
@@ -274,7 +271,16 @@ void main() {
           contains('$signature\n    if (_suspended()) return'),
         );
       }
-      expect(manga, contains('entry.copyWith(currentChapterIndex: index)'));
+      // 换章归 MangaReaderNavigator（L4 第三轮 2/2）：回看态只在内存里换章，不写书架。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+        ).readAsStringSync(),
+        contains(
+          '_host.navHostSourceReviewActive\n'
+          '          ? entry.copyWith(currentChapterIndex: index)',
+        ),
+      );
       // 卡片来源定位只在装载链里套用一次（MangaChapterLoader，第 5 批拆漫画页 State）。
       expect(
         File(
@@ -282,7 +288,13 @@ void main() {
         ).readAsStringSync(),
         contains('chapter.key == sourceReview!.chapterId'),
       );
-      expect(manga, contains('_study.resetLedger();'));
+      // 回看转正常阅读归 MangaSourceReviewController（第 6 批）：先清回看账本再起表。
+      expect(
+        File(
+          'lib/src/media/manga/reader/page/manga_source_review_controller.dart',
+        ).readAsStringSync(),
+        contains('_study.resetLedger();'),
+      );
     },
   );
 

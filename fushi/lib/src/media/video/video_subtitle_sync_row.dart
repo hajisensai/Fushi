@@ -820,11 +820,11 @@ typedef _SyncReadoutStyle = ({
 /// 延迟读数框的外观契约：M3E 是 surfaceContainer 卡档圆角框，非零 / 编辑中换
 /// secondaryContainer；Apple 是 tertiaryFill 中性圆角框（输入框圆角），非零 / 编辑中
 /// 换强调色淡底 + 强调色数字、编辑描边强调色，不用 M3E 的 tonal 色块。
-sealed class _SyncReadoutSkin implements FushiSkinContract {
+sealed class _SyncReadoutSkin implements FushiSkinStyle {
   const _SyncReadoutSkin();
 
   static _SyncReadoutSkin of(BuildContext context) =>
-      fushiContractBySkin<_SyncReadoutSkin>(
+      fushiStyleBySkin<_SyncReadoutSkin>(
         context,
         material: () => const _MaterialSyncReadoutSkin(),
         apple: () => const _AppleSyncReadoutSkin(),

@@ -1140,52 +1140,57 @@ class _GalAttachedCalibrationDialogState
 
   /// 状态卡：校准状态是这张对话框的「现在在哪一步」。M3E 铺饱和色块（失败 /
   /// 文本已变 = error，其余 secondary），色块随状态切换；Apple 是系统提示横幅。
-  Widget _statusCard(BuildContext context, {required bool apple}) {
+  Widget _statusCard() {
     final bool statusFailed =
         !_previewCurrent ||
         widget.controller.calibrationStatus ==
             GalAttachedCalibrationStatus.failed;
-    // 状态卡前景：主题字阶自带 onSurface，色块上要显式换成 on 色。
-    final Color? statusForeground = apple
-        ? null
-        : fushiCardToneColors(
-            context,
-            statusFailed ? FushiCardTone.error : FushiCardTone.secondary,
-          )?.onContainer;
-    final Widget statusText = Semantics(
+    Widget statusText(TextStyle? style) => Semantics(
       liveRegion: true,
       child: Text(
         _calibrationStatusText(),
         key: const ValueKey<String>('game-attached-calibration-status'),
-        style: apple
-            ? null
-            : context.fushiType.bodyMediumEmphasized.copyWith(
-                color: statusForeground,
-              ),
+        style: style,
       ),
     );
-    if (apple) {
-      return FushiInlineNotice(
+    return FushiSkinSwitch(
+      material: (BuildContext context) {
+        final FushiCardTone tone = statusFailed
+            ? FushiCardTone.error
+            : FushiCardTone.secondary;
+        // 状态卡前景：主题字阶自带 onSurface，色块上要显式换成 on 色。
+        final Color? foreground = fushiCardToneColors(
+          context,
+          tone,
+        )?.onContainer;
+        return FushiCard(
+          tone: tone,
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Row(
+            children: <Widget>[
+              FushiIcon(
+                statusFailed ? FushiIcons.warning : FushiIcons.settings,
+                size: 20,
+                color: foreground,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: statusText(
+                  context.fushiType.bodyMediumEmphasized.copyWith(
+                    color: foreground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+      apple: (BuildContext context) => FushiInlineNotice(
         severity: statusFailed
             ? FushiNoticeSeverity.error
             : FushiNoticeSeverity.info,
         icon: statusFailed ? FushiIcons.warning : FushiIcons.settings,
-        message: statusText,
-      );
-    }
-    return FushiCard(
-      tone: statusFailed ? FushiCardTone.error : FushiCardTone.secondary,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Row(
-        children: <Widget>[
-          FushiIcon(
-            statusFailed ? FushiIcons.warning : FushiIcons.settings,
-            size: 20,
-            color: statusForeground,
-          ),
-          const SizedBox(width: 10),
-          Expanded(child: statusText),
-        ],
+        message: statusText(null),
       ),
     );
   }
@@ -1193,26 +1198,14 @@ class _GalAttachedCalibrationDialogState
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来时
-    // 才有这个 scope）；M3E 仍是对话框。内容体与状态只有这一份。
-    final FushiAppleSurfaceForm? appleForm = FushiAppleSurfaceScope.maybeFormOf(
-      context,
-    );
-    final bool apple = appleForm != null;
-    final TextStyle sectionStyle = apple
-        ? appleTextStyle(
-            context,
-            size: FushiAppleMetrics.of(context).titleSize,
-            weight: FontWeight.w600,
-          )
-        : context.fushiType.labelLargeEmphasized;
+    final _CalibrationTypeStyle type = _CalibrationTypeStyle.of(context);
     final Widget body = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _statusCard(context, apple: apple),
+        _statusCard(),
         const SizedBox(height: 16),
-        Text(t.game_lookup_attached_preview, style: sectionStyle),
+        Text(t.game_lookup_attached_preview, style: type.section),
         const SizedBox(height: 6),
         FushiCard(
           padding: EdgeInsets.all(tokens.spacing.rowVertical),
@@ -1223,12 +1216,7 @@ class _GalAttachedCalibrationDialogState
           Text(t.game_lookup_samples_auto_grid),
           Text(t.game_lookup_samples_auto_success),
         ] else ...[
-          Text(
-            t.game_lookup_attached_body_rect,
-            style: apple
-                ? sectionStyle
-                : context.fushiType.titleSmallEmphasized,
-          ),
+          Text(t.game_lookup_attached_body_rect, style: type.subsection),
           Text(t.game_lookup_attached_calibration_region_help),
           _RatioSlider(
             label: t.game_lookup_attached_left,
@@ -1489,17 +1477,13 @@ class _GalAttachedCalibrationDialogState
             : Text(t.game_lookup_attached_calibration_commit),
       ),
     ];
-    if (apple) {
-      return FushiAppleSurfaceFrame(
-        title: t.game_lookup_attached_calibration_title,
-        actions: actions,
-        body: body,
-      );
-    }
-    return FushiAlertDialog(
-      title: Text(t.game_lookup_attached_calibration_title),
-      content: SizedBox(width: 620, child: body),
+    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来）；
+    // M3E 仍是对话框。内容体与状态只有这一份，外壳由组件按呈现给。
+    return FushiDialogSurfaceFrame(
+      title: t.game_lookup_attached_calibration_title,
+      dialogWidth: 620,
       actions: actions,
+      body: body,
     );
   }
 
@@ -1618,11 +1602,17 @@ class _AlignSegments extends StatelessWidget {
   }
 }
 
-/// 校准对话框的字样（样式契约）：数值读数与选项标题。M3E 取 labelLarge /
-/// labelLargeEmphasized；Apple 取副标题字号（标题 semibold）。
+/// 校准对话框的字样（样式契约）：数值读数、选项标题与分节标题。M3E 取 labelLarge /
+/// labelLargeEmphasized / titleSmallEmphasized；Apple 取副标题字号（标题
+/// semibold），分节标题取标题字号 semibold。
 @immutable
 class _CalibrationTypeStyle implements FushiSkinStyle {
-  const _CalibrationTypeStyle({required this.value, required this.label});
+  const _CalibrationTypeStyle({
+    required this.value,
+    required this.label,
+    required this.section,
+    required this.subsection,
+  });
 
   factory _CalibrationTypeStyle.of(BuildContext context) =>
       fushiStyleBySkin<_CalibrationTypeStyle>(
@@ -1630,9 +1620,16 @@ class _CalibrationTypeStyle implements FushiSkinStyle {
         material: () => _CalibrationTypeStyle(
           value: context.fushiType.labelLarge,
           label: context.fushiType.labelLargeEmphasized,
+          section: context.fushiType.labelLargeEmphasized,
+          subsection: context.fushiType.titleSmallEmphasized,
         ),
         apple: () {
           final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+          final TextStyle section = appleTextStyle(
+            context,
+            size: metrics.titleSize,
+            weight: FontWeight.w600,
+          );
           return _CalibrationTypeStyle(
             value: metrics.subtitleStyle(context),
             label: appleTextStyle(
@@ -1640,10 +1637,18 @@ class _CalibrationTypeStyle implements FushiSkinStyle {
               size: metrics.subtitleSize,
               weight: FontWeight.w600,
             ),
+            section: section,
+            subsection: section,
           );
         },
       );
 
   final TextStyle value;
   final TextStyle label;
+
+  /// 「预览」这类分节标题。
+  final TextStyle section;
+
+  /// 「正文区域」这类小节标题（Apple 下与 [section] 同级）。
+  final TextStyle subsection;
 }

@@ -860,11 +860,11 @@ String subtitleTranscriptLookupTerm(String sentence, int graphemeIndex) =>
 /// 字幕句行「当前行」的配色契约：MD3 当前行是 primaryContainer 色块、正文与次要
 /// 前景同为 onPrimaryContainer；Apple 当前行是中性灰填充（systemFill），正文 label、
 /// 次要前景（时间戳 / 行尾动作）用强调色标出「正在播」。
-sealed class _TranscriptRowSkin implements FushiSkinContract {
+sealed class _TranscriptRowSkin implements FushiSkinStyle {
   const _TranscriptRowSkin();
 
   static _TranscriptRowSkin of(BuildContext context) =>
-      fushiContractBySkin<_TranscriptRowSkin>(
+      fushiStyleBySkin<_TranscriptRowSkin>(
         context,
         material: () => const _MaterialTranscriptRowSkin(),
         apple: () => const _AppleTranscriptRowSkin(),

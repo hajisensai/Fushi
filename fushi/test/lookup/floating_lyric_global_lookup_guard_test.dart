@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody, Statement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 
@@ -60,11 +61,27 @@ void main() {
         isTrue,
         reason: 'sentence 可选参数（悬浮字幕带整句）不得丢',
       );
-      final int at = controller.indexOf('Future<bool> lookupText(');
-      final String fn = controller.substring(
-        at,
-        controller.indexOf('return true;', at),
+      // 公开入口只定路由、转调 _lookupTextRouted；门控在后者「弹出成功」之前。按语法树取
+      // （BUG-5876），不再从 lookupText 往后找第一个 `return true;`。
+      final DartSource ctl = DartSource.library(
+        'lib/src/lookup/global_lookup_controller.dart',
       );
+      expect(
+        ctl.bodyCode('lookupText', owner: 'GlobalLookupController'),
+        contains('_lookupTextRouted('),
+      );
+      final FunctionBody routed = ctl.body(
+        '_lookupTextRouted',
+        owner: 'GlobalLookupController',
+      );
+      final List<Statement> shownReturns = statementsMatching(
+        routed,
+        'return true;',
+      );
+      final String routedCode = ctl.code(routed);
+      final String fn = shownReturns.isEmpty
+          ? routedCode
+          : routedCode.substring(0, shownReturns.first.offset - routed.offset);
       expect(
         fn.contains('_started'),
         isTrue,
@@ -119,14 +136,19 @@ void main() {
       );
     });
 
-    test('app 级路由（AppModel.routeFloatingLyricLookup）：覆盖窗优先，in-app 宿主回落保留', () {
-      // F7 第二轮（#4918）：会话装配拆进 AudiobookSessionHost，点词闭包转给宿主上下文的
-      // routeFloatingLyricLookup（AppModel 实现，有声书 / 音乐共用）。
-      expect(
-        read('lib/src/models/audiobook_session_host.dart'),
-        contains('_context.routeFloatingLyricLookup(text, index, wordRect)'),
+    test('app 级路由（AudiobookSessionHost → AppModel）：覆盖窗优先，in-app 宿主回落保留', () {
+      // 有声书会话域随 F7 拆进 AudiobookSessionHost：会话的 app 级点词处理器只转给宿主口
+      // routeFloatingLyricLookup，路由本体由 AppModel 实现（有声书 / 音乐桌面歌词共用）。
+      // 两跳都按语法树取（BUG-5876）。
+      final DartSource sessionHost = DartSource.library(
+        'lib/src/models/audiobook_session_host.dart',
       );
-      final String handler = DartSource.file(
+      expect(
+        sessionHost.code(sessionHost.namedArgument('onFloatingLyricLookup')),
+        contains('_context.routeFloatingLyricLookup(text, index, wordRect)'),
+        reason: '无 reader attach 时的点词必须走宿主口的统一路由',
+      );
+      final String handler = DartSource.library(
         'lib/src/models/app_model.dart',
       ).bodyCode('routeFloatingLyricLookup', owner: 'AppModel');
       final int overlayAt = handler.indexOf('tryFloatingLyricGlobalLookup(');

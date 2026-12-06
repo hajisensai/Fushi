@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_mask.dart';
 
 /// 在线源宿主（Mihon / LNReader / 以后的宿主）的扩展管理只有一套：仓库 / 目录 /
@@ -118,15 +119,13 @@ void main() {
   });
 
   test('每个扩展更新域都登记了宿主（更新提醒 / 自动更新从登记表派生）', () {
-    final String appModel = File(
-      'lib/src/models/online_sources_host.dart',
-    ).readAsStringSync();
-    final int start = appModel.indexOf('get _extensionHostsForUpdateCheck');
-    expect(start, isNot(-1), reason: '宿主登记表不见了');
-    final String registry = appModel.substring(
-      start,
-      appModel.indexOf('};', start),
-    );
+    final String registry =
+        DartSource.library(
+          'lib/src/models/online_sources_host.dart',
+        ).declarationCode(
+          '_extensionHostsForUpdateCheck',
+          owner: 'OnlineSourcesHost',
+        );
     final List<String> missing = <String>[
       for (final UpdateFeedKind kind in UpdateFeedKind.values)
         if (kind.name.endsWith('Extension') &&

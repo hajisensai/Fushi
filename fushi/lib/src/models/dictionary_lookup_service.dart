@@ -47,9 +47,6 @@ abstract interface class DictionaryServicesHost {
   /// 广播「词典集合变了，已打开的查词页 / 弹窗重查一次」（`dictionarySearchAgainNotifier`）。
   void requestDictionarySearchAgain();
 
-  /// 本进程是不是 Android app 外查词的 `:popup` 进程。
-  bool get isDictionaryPopupProcess;
-
   /// 本机查词的默认词头预算。
   int get maximumTerms;
 
@@ -96,9 +93,15 @@ class _LocalDictionaryLookup {
 /// 现取。Riverpod 侧经 `dictionaryLookupProvider` 取；词典仓库的
 /// `onCacheRebuild` 接 [requestEngineReschedule]。
 class DictionaryLookupService implements LookupMatchSearchHost {
-  DictionaryLookupService(this._host);
+  DictionaryLookupService(
+    this._host, {
+    required bool Function() isDictionaryPopupProcess,
+  }) : _isDictionaryPopupProcess = isDictionaryPopupProcess;
 
   final DictionaryServicesHost _host;
+
+  /// 本进程是不是 Android app 外查词的 `:popup` 进程（弹窗入口域持有这个身份，现读）。
+  final bool Function() _isDictionaryPopupProcess;
 
   DictionaryRepository get _dictRepo => _host.dictRepo;
   PreferencesRepository get _prefs => _host.prefsRepo;
@@ -649,7 +652,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
     // 不占条目）；一直正常的设备一条都不写。`:popup` 进程不记：同一份环文件只由主进程
     // 写，免得两个进程整份重写互相覆盖。
     const String source = 'AppModel.dictionaryFiles';
-    if (!_host.isDictionaryPopupProcess &&
+    if (!_isDictionaryPopupProcess() &&
         (!health.isHealthy ||
             ErrorLogService.instance.lastDataLocation(source) != null)) {
       ErrorLogService.instance.logDataLocationIfChanged(
@@ -675,7 +678,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
   /// * [LookupQuery.dictionaryConfig] / [LookupQuery.popupOnly] / [LookupQuery.timing]
   ///   是「替别人查」才有的维度，这里不读：本机用户的词典选择就是本机的设置。
   ///
-  /// 替**对端 / 浏览器扩展 / Yomitan API** 查词不走这里，走 [createRemoteLookupService]
+  /// 替**对端 / 浏览器扩展 / Yomitan API** 查词不走这里，走 `SyncHostAssembly.createRemoteLookupService`
   /// （只查本机词典、不再转问已配对的电脑——否则两台互为 host 的设备会互相转发；也不
   /// 叠本机打开作品的作品级配置）。反过来控制通道也不能用那个服务：瘦客户端（本机
   /// 没有词典、开着「远端查词」）经它查词永远是空的。

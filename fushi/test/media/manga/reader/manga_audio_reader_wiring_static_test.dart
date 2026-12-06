@@ -1,7 +1,7 @@
 // 有声漫画在阅读器里的四处接线（反馈 WrLFAXNkSw / Yh8ukM6J_i）：查词暂停的时点、退出
 // 即停、键盘接管、滚动收起界面的落点。
 //
-// 这几处都在 `_MangaFushiPageState` / `_MangaReadAloudSupport` 的私有方法里，依赖正文
+// 这几处都在 `_MangaFushiPageState` / `MangaReadAloudSupport` 的私有方法里，依赖正文
 // WebView 与有声书会话，host 测试环境起不来整页，故落在源码守卫层（与
 // `audiobook_exit_stop_policy_static_test.dart`、`manga_audio_playback_ocr_guard_test.dart`
 // 同范式）。各自的判据（[MangaLookupPause]、[resolveMangaAudioKeyTakeover]、
@@ -28,8 +28,8 @@ void main() {
   final String page = _read(<String>['reader', 'manga_fushi_page.dart']);
   final String readAloud = _read(<String>[
     'reader',
-    'manga_fushi',
-    'read_aloud.part.dart',
+    'page',
+    'manga_read_aloud_support.dart',
   ]);
 
   test('查词暂停在发起查词时同步按住，不等弹窗渲染信号（与小说 _pauseForLookup 同一时点）', () {
@@ -140,7 +140,11 @@ void main() {
   });
 
   test('滚动收起界面经 mangaScrollHideEffect 分流，悬浮态不碰持久隐藏', () {
-    expect(page, contains('_chrome.onReaderScrollHide(args.first as bool)'));
+    // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮）。
+    expect(
+      _read(<String>['reader', 'page', 'manga_webview_bridge.dart']),
+      contains('_chrome.onReaderScrollHide(args.first as bool)'),
+    );
     final String chrome = _read(<String>[
       'reader',
       'page',
