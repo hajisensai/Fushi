@@ -69,7 +69,25 @@ enum MangaReaderInputAction {
   readAloudPlayPause,
   readAloudPrevious,
   readAloudNext,
+
+  /// 查词弹窗自己的四个动作（[ShortcutScope.dictionaryPopup]：下 / 上一个词条、制卡、
+  /// 发音）。漫画计划里弹窗覆盖层排在页面层之后，只有本页没占的键才落到这里；由输入
+  /// controller 在可见弹窗上执行（BUG-5872，与手柄同一个执行体）。
+  popupNextEntry,
+  popupPrevEntry,
+  popupMineEntry,
+  popupPlayAudio,
 }
+
+/// [MangaReaderInputAction] 里查词弹窗动作 ↔ [ShortcutAction] 的一一对应（两个方向都从
+/// 这一张表派生，新增弹窗动作只改这里）。
+const Map<ShortcutAction, MangaReaderInputAction> kMangaPopupInputActions =
+    <ShortcutAction, MangaReaderInputAction>{
+      ShortcutAction.popupNextEntry: MangaReaderInputAction.popupNextEntry,
+      ShortcutAction.popupPrevEntry: MangaReaderInputAction.popupPrevEntry,
+      ShortcutAction.popupMineEntry: MangaReaderInputAction.popupMineEntry,
+      ShortcutAction.popupPlayAudio: MangaReaderInputAction.popupPlayAudio,
+    };
 
 /// 一次键盘平移移动的视口比例。按比例而非像素，1080p 与 4K 手感一致。
 const double kMangaPanStepFraction = 0.15;
@@ -135,6 +153,9 @@ MangaReaderInputAction? mangaInputActionForShortcut({
   required MangaReadingMode mode,
 }) {
   if (action == null) return null;
+  // 查词弹窗动作只在弹窗可见时由覆盖层解析出来，不受下面任何翻页 / 视野门控。
+  final MangaReaderInputAction? popupAction = kMangaPopupInputActions[action];
+  if (popupAction != null) return popupAction;
   if (action == ShortcutAction.globalToggleFullscreen) {
     return MangaReaderInputAction.toggleFullscreen;
   }
@@ -306,6 +327,11 @@ const List<ShortcutAction> kMangaCommandKeyActions = <ShortcutAction>[
   ShortcutAction.mangaAudioPlayPause,
   ShortcutAction.mangaAudioPreviousLine,
   ShortcutAction.mangaAudioNextLine,
+  // 查词弹窗自己的四个动作（BUG-5872）：正文 WebView 持焦时弹窗的键也要回到 Dart。
+  ShortcutAction.popupNextEntry,
+  ShortcutAction.popupPrevEntry,
+  ShortcutAction.popupMineEntry,
+  ShortcutAction.popupPlayAudio,
 ];
 
 /// [kMangaCommandKeyActions] 当前键盘绑定的桥 token（[InputBinding.bridgeToken]）。

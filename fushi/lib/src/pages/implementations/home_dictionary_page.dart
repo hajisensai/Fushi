@@ -696,12 +696,14 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   @override
   bool onDictionaryPopupInputToken(String token) {
     // 首页分派计划含 universal 层（「返回上一级」就在那里）。
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.home,
     );
-    if (action != ShortcutAction.globalBack) return false;
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    if (hit.action != ShortcutAction.globalBack) return false;
     if (!_escapeMinimizesWindow) return false;
     unawaited(_minimizeWindowFromLookupPage());
     return true;

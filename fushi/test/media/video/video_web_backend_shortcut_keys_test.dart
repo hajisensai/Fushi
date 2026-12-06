@@ -118,7 +118,7 @@ void main() {
           token: token,
           surface: ShortcutSurface.video,
         ),
-        action,
+        (action: action, ranOnPopup: false),
         reason: token,
       );
     }

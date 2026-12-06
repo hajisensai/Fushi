@@ -1,0 +1,9 @@
+## BUG-5872 · popup-keyboard-shortcuts-dead-in-app
+- **报告**：2026-12-05（用户：社区反馈，视频里想用键盘切词条 / 重放发音，只有制卡键有效）
+- **真实性**：✅ 真 bug。查词弹窗 scope 的四个动作（上 / 下一个词条、制卡、发音）在设置里每个都能绑键盘键，但 app 内的派发只接了制卡：
+  - 弹窗覆盖层在分派计划里只开手柄通道（`fushi/lib/src/shortcuts/shortcut_surface.dart` 的 `_dictionaryPopupOverlay` 与阅读器 / 视频页覆盖层 `channels: {gamepad}`），各页键盘处理器 `registry.resolve(界面, KeyboardShortcutInput)` 解析不到弹窗动作；视频页另手写了一层 `only: {popupMineEntry}` 的键盘层，所以只有制卡可达；
+  - app 内宿主给 popup.js 注入的键盘绑定是 `null`（`fushi/lib/src/pages/implementations/popup_settings_injection.dart:1068`，防同一按键 JS 与 Flutter 各制一张卡），弹窗持焦时它的键只能经回传 token 交回宿主，但 `dictionaryPopupInputSpecFor`（`fushi/lib/src/pages/implementations/dictionary_popup_input_bridge.dart:70`）恰恰把弹窗 scope 的键从转发表里**减掉**——弹窗一持焦，连制卡也失效；
+  - 没声明宿主界面的弹窗宿主（首页各 tab、texthooker……）`onHostInputToken` 为 null，弹窗持焦时什么都不转发；texthooker 自己挂的硬件键处理器只认制卡；复习页查词开着时按裸键名吞 Enter，Ctrl+Enter 制卡也被吞。
+- **[x] ① 已修复** — 弹窗覆盖层改为键盘 + 手柄两条通道（视频页那层手写的制卡键盘层删掉）；新增 `fushi/lib/src/shortcuts/surface_shortcut_dispatch.dart` 作为页面键盘 / 手柄解析的唯一入口（`resolveSurfaceShortcut` / `resolveSurfaceShortcutAction` + `runDictionaryPopupShortcut` / `tryDictionaryPopupShortcut`），视频 / 阅读器 / 漫画 / 首页 / 浏览器 / 音乐 / 复习页 / texthooker / app 根兜底全部经它解析；弹窗回传表恒带上弹窗自己的键、按宿主界面计划解析（`resolveDictionaryPopupInputToken` 命中弹窗动作就地执行），每个弹窗宿主都接这座桥（`routeDictionaryPopupInputToken`）；阅读器正文 / 歌词、漫画命令键、复习页卡面、网页视频、内置浏览器的键桥动作表加上弹窗动作。视频页判决新增 `VideoKeyboardDispatch.popup`，消费方 switch 由编译器强制处理。
+- **[x] ② 已加自动化测试** — `fushi/test/shortcuts/popup_keyboard_dispatch_test.dart`：每个带覆盖层的界面上四个动作的键盘绑定都落到弹窗、无弹窗不参与、重复沿不连发、覆盖层位置按计划、视频判决、弹窗持焦回传（有 / 无宿主界面）、各键桥动作表、app 根兜底（widget），外加三条源码守卫（带覆盖层的界面不许拿 `resolve` / `resolveAll` 解析键盘 / 手柄输入；页面里 `resolveInLayers` 只配显式层序；用纯解析入口的库必须接弹窗执行体）。
+- **备注**：滚轮（默认 Alt+滚轮切词条）仍只在指针位于弹窗上时生效（滚轮由弹窗 WebView 的 JS 消费）；「指针在字幕上也能 Alt+滚轮切词条」与「弹窗动作可绑鼠标键」是行为变更，另走维护者决策。收藏批量制卡与两个串流页面的弹窗不进弹窗登记处（`DictionaryPopupGamepadRegistry`），手柄 / 键盘都够不到它们的弹窗动作，另列。网页视频与内置浏览器的页面键桥现在也截获弹窗动作的键（默认 Ctrl+Enter），弹窗没开时网站收不到这个组合（输入框内照常放行）。

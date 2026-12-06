@@ -66,7 +66,10 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
         dictionaryPopupTopActionConstraints,
         kDictionaryPopupTopActionIconSize;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
-    show DictionaryPopupInputSpec, withPopupArrowPageTurnKeys;
+    show
+        DictionaryPopupInputSpec,
+        resolveDictionaryPopupInputToken,
+        withPopupArrowPageTurnKeys;
 import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_dialog.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -293,6 +296,8 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show resolveSurfaceShortcutAction, runDictionaryPopupShortcut;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
@@ -1047,6 +1052,12 @@ const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
   // 「返回上一级」统一成 universal scope 的一个动作后，退书走的就是它；解析走阅读器
   // 分派计划，reader 排在 universal 之前 → 页面专属键优先。
   ShortcutAction.globalBack,
+  // 查词弹窗自己的四个动作（BUG-5872）：正文 / 歌词文档持焦时弹窗的键也要回到 Dart，
+  // 解析走阅读器计划，弹窗可见时覆盖层先命中（[_executeShortcutAction] 在弹窗上执行）。
+  ShortcutAction.popupNextEntry,
+  ShortcutAction.popupPrevEntry,
+  ShortcutAction.popupMineEntry,
+  ShortcutAction.popupPlayAudio,
 ];
 
 /// 把 `onSpreadKey` / `onLyricsKey` 回传的 [binding] 解析成动作：与 Flutter 焦点路径
@@ -1059,7 +1070,8 @@ const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
 ShortcutAction? resolveSpreadKeyBridgeAction(
   FushiShortcutRegistry registry,
   InputBinding binding,
-) => registry.resolve(
+) => resolveSurfaceShortcutAction(
+  registry,
   ShortcutSurface.reader,
   KeyboardShortcutInput.binding(binding),
 );
@@ -4773,11 +4785,20 @@ $liveConfigJs
         },
       );
 
-  /// 弹窗回传的裸 ← / → 走与键盘焦点路径同一个 [_resolveReaderArrowKey]（阅读方向 /
-  /// 反转开关校正），再经 [_executeShortcutAction] 关弹窗并翻页；其余 token 交回基类
-  /// （「返回上一级」/「只关词典」= 关整条弹窗栈）。
+  /// 弹窗自己的键（词条导航 / 制卡 / 发音）先在弹窗上执行——阅读器计划里弹窗覆盖层排在
+  /// 页面层之前（BUG-5872）。弹窗回传的裸 ← / → 走与键盘焦点路径同一个
+  /// [_resolveReaderArrowKey]（阅读方向 / 反转开关校正），再经 [_executeShortcutAction]
+  /// 关弹窗并翻页；其余 token 交回基类（「返回上一级」/「只关词典」= 关整条弹窗栈）。
   @override
   bool onDictionaryPopupInputToken(String token) {
+    if (resolveDictionaryPopupInputToken(
+          registry: appModel.shortcutRegistry,
+          token: token,
+          surface: ShortcutSurface.reader,
+        )?.ranOnPopup ??
+        false) {
+      return true;
+    }
     final InputBinding? binding = InputBinding.deserialize(token);
     if (binding != null &&
         binding.modifiers.isEmpty &&

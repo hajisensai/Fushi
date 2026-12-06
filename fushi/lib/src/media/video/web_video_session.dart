@@ -206,6 +206,9 @@ String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
   for (final ShortcutAction action in <ShortcutAction>{
     ...ShortcutAction.actionsForScope(ShortcutScope.video),
     ShortcutAction.globalBack,
+    // 查词弹窗自己的四个动作（BUG-5872）：页面 WebView 持焦时弹窗的键也要回到 Dart，
+    // 由页面的 token 落地点按视频计划解析（弹窗可见时覆盖层先命中）。
+    ...ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
   }) {
     for (final InputBinding b
         in registry.bindingsFor(action).keyboardBindings) {

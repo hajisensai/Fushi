@@ -463,6 +463,8 @@ import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
 import 'package:fushi/src/shortcuts/shortcut_action.dart'
     show ShortcutAction, ShortcutScope;
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show runDictionaryPopupShortcut;
 import 'package:fushi/src/shortcuts/shortcut_labels.dart'
     show ShortcutActionLabel;
 import 'package:fushi/src/media/video/video_foreground_layers.dart'
@@ -9920,19 +9922,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return true;
   }
 
-  /// 「点弹窗里的加号」的键盘入口（视频页）。阅读器有等价的
-  /// [ShortcutAction.readerCreateCardFromPopup]（caret.part.dart），视频页此前完全没有，
-  /// 是 app 内制卡快捷键最大的缺口。执行体与鼠标点击完全同源——回 WebView 点那颗
-  /// `.mine-button`，复用它的三态（＋/✓/✓↩︎）、单飞门与查重逻辑，Dart 侧不另造制卡路径。
-  void _mineFromTopPopup() {
-    final int idx = _topVisiblePopupIndex;
-    if (idx < 0) return; // 没有可见浮层：不消费，也没什么可制卡的
-    final DictionaryPopupWebViewState? popup =
-        _popup.entries[idx].webViewKey.webViewState;
-    if (popup == null) return;
-    unawaited(popup.mineFirstVisibleEntry());
-  }
-
   /// BUG-924：关掉当前顶层可见词典浮层（复用 [_handleBackOrExit] / [_onDismissBarrierTap]
   /// 同款逐层关调用，index 0 保留隐藏热槽 BUG-092）。键盘 / 手柄 / 裸空格三条输入通道在
   /// 浮层可见时统一调它先关浮层。
@@ -9987,12 +9976,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   bool onDictionaryPopupInputToken(String token) {
     // 按视频页分派计划解析（含「返回上一级」），与页面派发同一张表。
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.video,
     );
-    if (action == null) return false;
+    if (hit == null) return false;
+    // 弹窗自己的键（词条导航 / 制卡 / 发音）已在弹窗上执行，不再当「任一键关浮层」。
+    if (hit.ranOnPopup) return true;
+    final ShortcutAction action = hit.action;
     // videoEnterCaret：选词光标激活期不再「任一键先关浮层」（那会把正在手柄导航
     // 的弹窗关掉）；Enter=对光标查词/激活、Esc=光标语义退层，其余吞掉。
     if (_handleCaretPopupInputToken(action)) return true;
@@ -10561,6 +10553,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoKeyboardDispatch.swallowRepeat:
         // 吃掉，什么都不做——见 VideoKeyboardDispatch.swallowRepeat 的文档。
         return true;
+      case VideoKeyboardDispatch.popup:
+        // 查词弹窗的四个动作（词条导航 / 制卡 / 发音）：执行体不在 videoActionCallbacks
+        // 里，与手柄同一个弹窗执行体（BUG-5872）。
+        runDictionaryPopupShortcut(resolution.action!);
+        return true;
       case VideoKeyboardDispatch.dismissPopup:
         _dismissTopVisiblePopup();
         return true;
@@ -10570,11 +10567,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             action != ShortcutAction.globalBack &&
             action != ShortcutAction.globalToggleFullscreen &&
             action != ShortcutAction.videoToggleFullscreen) {
-          return true;
-        }
-        // 制卡属于 dictionaryPopup scope，执行体不在 videoActionCallbacks 里。
-        if (action == ShortcutAction.popupMineEntry) {
-          _mineFromTopPopup();
           return true;
         }
         // 「返回上一级」的执行体是本页的逐级退出阶梯，整条不碰播放器

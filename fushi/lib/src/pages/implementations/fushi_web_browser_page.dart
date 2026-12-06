@@ -29,6 +29,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show SurfaceShortcutHit, resolveSurfaceShortcut;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -841,9 +843,12 @@ class _ShortcutKeyBridge extends WebBrowserFeature {
   String get id => 'shell-shortcut-key-bridge';
 
   List<String> _tokens() => <String>[
-    for (final ShortcutAction action in ShortcutAction.actionsForScope(
-      ShortcutScope.webBrowser,
-    ))
+    for (final ShortcutAction action in <ShortcutAction>[
+      ...ShortcutAction.actionsForScope(ShortcutScope.webBrowser),
+      // 查词弹窗自己的四个动作（BUG-5872）：网页持焦时弹窗的键也要回到 Dart，按浏览器
+      // 计划解析（弹窗可见时覆盖层参与）。输入框里打字照常放行（见桥脚本）。
+      ...ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
+    ])
       for (final InputBinding binding
           in registry.bindingsFor(action).keyboardBindings)
         // bridgeToken 而非 serialize()：小键盘键（Ctrl+小键盘 + / - / 0）的持久化
@@ -1583,15 +1588,20 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+    // 查词弹窗可见时覆盖层（排在页面层之后）参与，命中即已在弹窗上执行（BUG-5872）。
+    final SurfaceShortcutHit? hit = resolveSurfaceShortcut(
+      _appModel.shortcutRegistry,
       ShortcutSurface.webBrowser,
       KeyboardShortcutInput(
         event.logicalKey,
         modifiers: _pressedModifiers(),
         physicalKey: focusedEditableText() == null ? event.physicalKey : null,
       ),
+      isRepeat: event is KeyRepeatEvent,
     );
-    if (action == null) return KeyEventResult.ignored;
+    if (hit == null) return KeyEventResult.ignored;
+    if (hit.ranOnPopup) return KeyEventResult.handled;
+    final ShortcutAction action = hit.action;
     return runShortcut(action)
         ? KeyEventResult.handled
         : KeyEventResult.ignored;
@@ -1624,11 +1634,12 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (!mounted || !isActive(tab)) return;
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
     if (binding == null) return;
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+    final SurfaceShortcutHit? hit = resolveSurfaceShortcut(
+      _appModel.shortcutRegistry,
       ShortcutSurface.webBrowser,
       KeyboardShortcutInput.binding(binding),
     );
-    if (action != null) runShortcut(action);
+    if (hit != null && !hit.ranOnPopup) runShortcut(hit.action);
   }
 
   /// 执行一个浏览器快捷键动作；返回是否消费。

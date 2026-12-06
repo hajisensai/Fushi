@@ -28,6 +28,12 @@ const List<ShortcutAction> kLyricsBridgedActions = <ShortcutAction>[
   ShortcutAction.audiobookToggleLyricsMode,
   ShortcutAction.audiobookToggleLyricsMask,
   ShortcutAction.globalBack,
+  // 查词弹窗自己的四个动作（BUG-5872）：正文 / 歌词文档持焦时弹窗的键也要回到 Dart，
+  // 解析走阅读器计划，弹窗可见时覆盖层先命中（[_executeShortcutAction] 在弹窗上执行）。
+  ShortcutAction.popupNextEntry,
+  ShortcutAction.popupPrevEntry,
+  ShortcutAction.popupMineEntry,
+  ShortcutAction.popupPlayAudio,
 ];
 
 /// 歌词文档键桥的 token 表：裸 Space 恒在（[kLyricsKeyBridgeSpaceToken]），其余按注册表

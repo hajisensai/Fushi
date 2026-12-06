@@ -144,7 +144,9 @@ mixin DictionaryPageMixin {
       lookupHostForcesBottomDock ||
       mixinAppModel.popupBottomDockedFor(lookupHostModule);
 
-  /// BUG-1269：本页的快捷键作用域。非空即启用「弹窗内输入交回宿主」的桥。
+  /// BUG-1269：本页的快捷键作用域。非空时「弹窗内输入交回宿主」的桥除了弹窗自己的
+  /// 四个动作，还交回本页的 [dictionaryPopupForwardedActions]；为空时桥只交回弹窗自己
+  /// 的键（BUG-5872）。
   ///
   /// 词典弹窗是纯原生 WebView：指针落在它上面时，键盘与鼠标事件只存在于弹窗 DOM
   /// 里，宿主的 Flutter `Focus` / `Listener` 一个都收不到。点词后弹窗恰好贴在光标旁，
@@ -162,15 +164,15 @@ mixin DictionaryPageMixin {
   Set<ShortcutAction> get dictionaryPopupForwardedActions =>
       const <ShortcutAction>{};
 
-  /// 当前要下发给弹窗的输入表。作用域缺席时为空表——空表**仍会**注入，用来清掉热槽
-  /// WebView 上残留的旧表。
+  /// 当前要下发给弹窗的输入表：恒含弹窗自己四个动作的键；作用域缺席时只有它们。
+  /// 每次都注入，顺带清掉热槽 WebView 上残留的旧表。
   DictionaryPopupInputSpec get dictionaryPopupInputSpec =>
-      dictionaryPopupInputSurface == null
-      ? const DictionaryPopupInputSpec()
-      : dictionaryPopupInputSpecFor(
-          registry: mixinAppModel.shortcutRegistry,
-          actions: dictionaryPopupForwardedActions,
-        );
+      dictionaryPopupInputSpecFor(
+        registry: mixinAppModel.shortcutRegistry,
+        actions: dictionaryPopupInputSurface == null
+            ? const <ShortcutAction>{}
+            : dictionaryPopupForwardedActions,
+      );
 
   /// 弹窗回传 token 的落地点。
   ///
@@ -1428,12 +1430,15 @@ mixin DictionaryPageMixin {
           // 可见性（[parkedPopupLayer] 的 `visible`）共用同一道门：对话框期间这条
           // 通道也不许落地。
           mineShortcutAction: dictionaryPopupMineShortcutAction,
-          onHostInputToken: dictionaryPopupInputSurface == null
-              ? null
-              : (String token) {
-                  if (lookupPopupHiddenByDialog) return;
-                  onDictionaryPopupInputToken(token);
-                },
+          onHostInputToken: (String token) {
+            if (lookupPopupHiddenByDialog) return;
+            routeDictionaryPopupInputToken(
+              registry: mixinAppModel.shortcutRegistry,
+              token: token,
+              hostSurface: dictionaryPopupInputSurface,
+              onHostToken: onDictionaryPopupInputToken,
+            );
+          },
           // TODO-407②：平台/偏好级"滑动关闭"开关（Windows/Linux 默认 false）。
           enableSwipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
           // BUG-2770：触摸 / 触控笔滑关未设置时所有平台默认开（鼠标仍按上一行）。
