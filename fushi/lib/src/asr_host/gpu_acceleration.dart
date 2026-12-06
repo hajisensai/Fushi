@@ -19,7 +19,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
@@ -35,6 +34,7 @@ import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
         OrtRuntime,
         OrtRuntimeInfo,
         queryGpuDeviceMemory;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
 
@@ -193,7 +193,7 @@ Future<GpuDetection> detectGpu() async {
   if (cached != null) return cached;
   CudaProbe cuda;
   try {
-    cuda = await Isolate.run<CudaProbe>(CudaDriver.probe);
+    cuda = await runIsolateWithRoots<CudaProbe>(CudaDriver.probe);
   } on Object catch (error) {
     cuda = CudaProbe(
       driverVersion: null,
@@ -203,7 +203,7 @@ Future<GpuDetection> detectGpu() async {
   }
   bool hardware = false;
   try {
-    hardware = await Isolate.run<bool>(() {
+    hardware = await runIsolateWithRoots<bool>(() {
       final GpuDeviceMemory? info = queryGpuDeviceMemory();
       return info != null && !info.isSoftware;
     });

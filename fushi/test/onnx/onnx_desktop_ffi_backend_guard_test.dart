@@ -13,7 +13,7 @@
 // - 插件不得重新声明桌面平台、桌面插件注册表里不得出现它；
 // - 运行时由 app 随包：Windows / Linux 的 CMake 引入 onnxruntime.cmake 并把库装进
 //   bundle（FFI 的候选路径正是 exe 同级 / `lib/libonnxruntime.so.1`），macOS 由
-//   Podfile 直接拉 onnxruntime-c pod；
+//   Podfile 直接拉 onnxruntime-c pod，Runner 链接参数强制保住 OrtGetApiBase；
 // - 服务端 OCR 与 app 用同一个 resolveInputs 挂点，不再另包会话装饰器。
 import 'dart:io';
 
@@ -206,6 +206,25 @@ void main() {
       _read(root, 'fushi/macos/Podfile'),
       contains("pod 'onnxruntime-c'"),
       reason: 'FFI 后端在 macOS 经本进程符号绑定这份静态链进来的 ORT',
+    );
+    // 没有原生代码引用 ORT：不强制拉入 OrtGetApiBase 就会被链接器丢掉 / 被 Release
+    // 剥掉，DynamicLibrary.process() 找不到入口，macOS 整个 ONNX 不可用。
+    final String appInfo = _read(
+      root,
+      'fushi/macos/Runner/Configs/AppInfo.xcconfig',
+    );
+    expect(
+      appInfo,
+      matches(
+        RegExp(
+          r'^OTHER_LDFLAGS = \$\(inherited\).*-Wl,-u,_OrtGetApiBase',
+          multiLine: true,
+        ),
+      ),
+    );
+    expect(
+      appInfo,
+      matches(RegExp(r'^STRIP_STYLE = non-global\s*$', multiLine: true)),
     );
   });
 
