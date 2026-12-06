@@ -546,9 +546,37 @@ List<bool> srsSameEditValues(
   return <bool>[for (final Object? x in b.run(library)) x == true];
 }
 
-/// 值没变且没有冲突的编辑不产生记录（no-op 不递增 seq，避免云盘文件被无意义刷新）。
+/// 值没变且没有冲突的编辑不产生记录（no-op 不递增 seq，避免云盘文件被无意义刷新）。只看这一个寄存器：删除键要连同
+/// 实体判（[srsEntityEditIsNoop]）。
 bool srsEditIsNoop(SrsRegister current, Object? newValue) =>
     srsEditsAreNoop(<(SrsRegister?, Object?)>[(current, newValue)]).single;
+
+/// 往实体 [current] 的字段键 [key] 写 [newValue] 是不是什么都不改：与内核 `write_is_noop`（registers.rs）同一规则——
+/// 这个键上有待裁决的一律要写，新写的记录见过全部候选，写下它就是裁决：寄存器有冲突；或者是删除键、而有与删除并发
+/// 的修改（[SrsEntityEdits.concurrentWithDelete]，BUG-5881：「以删除为准」再写一次同值的删除也要落库）。
+bool srsEntityEditIsNoop(
+  SrsEntityEdits current,
+  String key,
+  Object? newValue,
+) => srsEntityEditsAreNoop(<(SrsEntityEdits?, String, Object?)>[
+  (current, key, newValue),
+]).single;
+
+/// 批量 [srsEntityEditIsNoop]（没有实体 / 没有寄存器 = 不是 no-op）；需要比较值的项整批一次 FFI 调用。
+List<bool> srsEntityEditsAreNoop(
+  List<(SrsEntityEdits?, String, Object?)> edits, {
+  FushiFsrs? library,
+}) => srsEditsAreNoop(<(SrsRegister?, Object?)>[
+  for (final (SrsEntityEdits? cur, String key, Object? value) in edits)
+    (_decidesDelete(cur, key) ? null : cur?[key], value),
+], library: library);
+
+/// 往 [key] 写是在裁决「删除与并发修改」：删除键、实体已删、有与删除并发的修改（内核 `pending_decision` 的删除那一半）。
+bool _decidesDelete(SrsEntityEdits? e, String key) =>
+    key == SrsFieldKeys.deleted &&
+    e != null &&
+    e.deletedAt != null &&
+    e.concurrentWithDelete.isNotEmpty;
 
 /// 批量 [srsEditIsNoop]（没有寄存器 = 不是 no-op）；需要比较值的项整批一次 FFI 调用。
 List<bool> srsEditsAreNoop(
