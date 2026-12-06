@@ -2439,6 +2439,7 @@ class ThemeNotifier extends ChangeNotifier {
     contentLayout: shellContentLayout,
     blockArrangement: _shellBlockArrangementPref,
     smoothCorners: shellSmoothCorners,
+    pageTitle: pageTitleStyle,
   );
 
   ShellRailStyle get shellRailStyle =>
@@ -2533,6 +2534,59 @@ class ThemeNotifier extends ChangeNotifier {
 
   Future<void> setShellSmoothCorners(bool value) async {
     await _set('shell_smooth_corners', value);
+    notifyListeners();
+  }
+
+  // ── 页面大标题样式（拍板台 DN2p82rNPg）──────────────────────────────
+
+  /// 页面大标题三项的偏好键（登记在 [kPageTitlePrefKeyDefs]，随 Profile 走）。
+  static const String pageTitleFontScalePrefKey = kPageTitleFontScalePrefKey;
+  static const String pageTitleWeightPrefKey = kPageTitleWeightPrefKey;
+  static const String pageTitleColorPrefKey = kPageTitleColorPrefKey;
+
+  /// 三项合成的页面大标题样式，经 [FushiShellTheme.pageTitle] 随主题下发。
+  FushiPageTitleStyle get pageTitleStyle => FushiPageTitleStyle(
+    fontScale: pageTitleFontScale,
+    weight: pageTitleWeight,
+    color: pageTitleColor,
+  );
+
+  double get pageTitleFontScale => FushiPageTitleStyle.normalizeFontScale(
+    _prefOf<double>(
+      pageTitleFontScalePrefKey,
+      FushiPageTitleStyle.defaultFontScale,
+    ),
+  );
+
+  Future<void> setPageTitleFontScale(double value) async {
+    await _set(
+      pageTitleFontScalePrefKey,
+      FushiPageTitleStyle.normalizeFontScale(value),
+    );
+    notifyListeners();
+  }
+
+  /// 选过的粗细；null = 没选过（各处用自己的出厂字重）。
+  PageTitleWeight? get pageTitleWeight =>
+      PageTitleWeight.fromPref(_prefOf<String>(pageTitleWeightPrefKey, ''));
+
+  /// 偏好里是否存了显式粗细（设置页「恢复默认」据此删值回到跟出厂走）。
+  bool get hasStoredPageTitleWeight => pageTitleWeight != null;
+
+  Future<void> setPageTitleWeight(PageTitleWeight? value) async {
+    await _set(pageTitleWeightPrefKey, value?.prefValue ?? '');
+    notifyListeners();
+  }
+
+  PageTitleColor get pageTitleColor => PageTitleColor.fromPref(
+    _prefOf<String>(
+      pageTitleColorPrefKey,
+      PageTitleColor.defaultColor.prefValue,
+    ),
+  );
+
+  Future<void> setPageTitleColor(PageTitleColor value) async {
+    await _set(pageTitleColorPrefKey, value.prefValue);
     notifyListeners();
   }
 

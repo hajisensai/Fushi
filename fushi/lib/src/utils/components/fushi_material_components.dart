@@ -65,6 +65,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadRole,
         fushiMastheadCompact,
         fushiMastheadRoleOf,
+        fushiPageTitleTextStyle,
         kFushiMastheadActionExtent,
         kFushiMastheadActionGap;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -4060,12 +4061,16 @@ class FushiPageHeader extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 // 玻璃设计系统：GlassLargeTitle 的大标题观感（更重、略收字距）。
-                style: isGlassDesign(context)
-                    ? tokens.type.pageTitle.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.4,
-                      )
-                    : tokens.type.pageTitle,
+                // 根页大标题叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
+                style: fushiPageTitleTextStyle(
+                  context,
+                  isGlassDesign(context)
+                      ? tokens.type.pageTitle.copyWith(
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                        )
+                      : tokens.type.pageTitle,
+                ),
               ),
             if (resolvedSubtitle != null)
               Padding(
@@ -5064,8 +5069,10 @@ Widget? fushiAppleNavLeading(Widget? leading) {
 ///
 /// iOS 27 / macOS 27：移动 17 / 桌面 15 semibold（[fushiAppleInlineTitleStyle]，
 /// macOS 工具栏标题不再用 20 bold 的窗口大字）。
+///
+/// 它是推出页的页名，叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
 TextStyle fushiAppleNavTitleStyle(BuildContext context) =>
-    fushiAppleInlineTitleStyle(context);
+    fushiPageTitleTextStyle(context, fushiAppleInlineTitleStyle(context));
 
 /// Apple 导航栏的标题块：单行标题（+ 可选单行副标题，13pt secondaryLabel），
 /// 移动端居中、桌面靠前。

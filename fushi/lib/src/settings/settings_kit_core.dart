@@ -43,6 +43,7 @@ import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
     show FushiMastheadHeader;
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
     show
+        fushiPageTitleTextStyle,
         FushiMastheadActionGroup,
         FushiMastheadPanel,
         FushiMastheadTitle,
@@ -287,20 +288,25 @@ enum SettingsKitStyle implements FushiSkinStyle {
   };
 
   /// 页头字样：（展开大标题, 收起标题, 副标题）。M3E headlineSmall / titleMedium
-  /// 粗体 onSurface + primary 副标题；Apple headlineLarge 粗体 / titleLarge semibold
-  /// label 色 + 次级文字色副标题。
+  /// 粗体 + primary 副标题；Apple headlineLarge 粗体 / titleLarge semibold +
+  /// 次级文字色副标题。两档标题叠上用户的页面标题样式（拍板台 DN2p82rNPg，
+  /// [fushiPageTitleTextStyle]：字号比例 / 粗细 / 颜色，出厂正文色）。
   (TextStyle, TextStyle, TextStyle) headerTextStyles(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return switch (this) {
       SettingsKitStyle.expressive => (
-        (text.headlineSmall ?? const TextStyle()).copyWith(
-          fontWeight: FontWeight.w700,
-          color: scheme.onSurface,
+        fushiPageTitleTextStyle(
+          context,
+          (text.headlineSmall ?? const TextStyle()).copyWith(
+            fontWeight: FontWeight.w700,
+          ),
         ),
-        (text.titleMedium ?? const TextStyle()).copyWith(
-          fontWeight: FontWeight.w700,
-          color: scheme.onSurface,
+        fushiPageTitleTextStyle(
+          context,
+          (text.titleMedium ?? const TextStyle()).copyWith(
+            fontWeight: FontWeight.w700,
+          ),
         ),
         (text.labelMedium ?? const TextStyle()).copyWith(
           color: scheme.primary,
@@ -308,13 +314,17 @@ enum SettingsKitStyle implements FushiSkinStyle {
         ),
       ),
       SettingsKitStyle.apple => (
-        (text.headlineLarge ?? const TextStyle()).copyWith(
-          fontWeight: FontWeight.w700,
-          color: appleColorsOf(context).label,
+        fushiPageTitleTextStyle(
+          context,
+          (text.headlineLarge ?? const TextStyle()).copyWith(
+            fontWeight: FontWeight.w700,
+          ),
         ),
-        (text.titleLarge ?? const TextStyle()).copyWith(
-          fontWeight: FontWeight.w600,
-          color: appleColorsOf(context).label,
+        fushiPageTitleTextStyle(
+          context,
+          (text.titleLarge ?? const TextStyle()).copyWith(
+            fontWeight: FontWeight.w600,
+          ),
         ),
         (text.labelMedium ?? const TextStyle()).copyWith(
           color: appleColorsOf(context).secondaryLabel,
