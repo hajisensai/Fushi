@@ -50,7 +50,7 @@
 | [BUG-5877](bugs/BUG-5877-heavy-tool-starved-in-own-job-ceiling.md) | ✅ | ✅ | heavy-tool-starved-in-own-job-ceiling |
 | [BUG-5876](bugs/BUG-5876-source-guard-literal-slice-anchors.md) | 🚧 | ✅ | 源码守卫按字面量 indexOf / 相邻成员切片钉旧文件位置，拆一次红一片 |
 | [BUG-5875](bugs/BUG-5875-surface-scope-form-probe-skin-branch.md) | ✅ | ✅ | surface-scope-form-probe-skin-branch |
-| [BUG-5874](bugs/BUG-5874-reader-panel-kit-duplicate.md) | 🚧 | 🚧 | reader-panel-kit-duplicate |
+| [BUG-5874](bugs/BUG-5874-reader-panel-kit-duplicate.md) | ✅ | ✅ | reader-panel-kit-duplicate |
 | [BUG-5873](bugs/BUG-5873-download-jobs-identity-full-scan.md) | ✅ | ✅ | download-jobs-identity-full-scan |
 | [BUG-5872](bugs/BUG-5872-app-model-local-audio-owned-slot.md) | ✅ | ✅ | app-model-local-audio-owned-slot |
 | [BUG-5871](bugs/BUG-5871-skin-ratchet-misses-ctor-param-and-trait-set.md) | ✅ | ✅ | skin-ratchet-misses-ctor-param-and-trait-set |
