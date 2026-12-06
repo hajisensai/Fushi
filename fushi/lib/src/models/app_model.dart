@@ -40,6 +40,8 @@ import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_maintenance_service.dart';
+import 'package:fushi_engine/media/collections/remote_series_overlay.dart'
+    show VirtualCollectionRegistry;
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
 import 'package:fushi_engine/foundation/host_steps.dart';
@@ -1083,6 +1085,9 @@ class AppModel
       onError: ErrorLogService.instance.log,
     );
     _session = session;
+    // 虚拟合集（BUG-5601）的写入口物化经现取的本代库落地；换代时登记里「虚拟 id → 上一代
+    // 真合集 id」的物化记录随之作废（[VirtualCollectionRegistry.attachDatabase]）。
+    VirtualCollectionRegistry.instance.attachDatabase(() => _database);
     // 互联服务不随库换代重启。它从库派生、跨请求存活的状态（已配对凭据快照、设备名、合集清单缓存、
     // 导出包、流票……）按连接身份自己失效（engine 的 library_generation.dart），不靠这一声；这一声
     // 只让已配对设备列表按新库重拉。第一代没有可重拉的东西。
