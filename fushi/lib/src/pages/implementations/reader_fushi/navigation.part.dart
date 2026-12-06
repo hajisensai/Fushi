@@ -963,6 +963,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       _session.adoptEdgeMatchResults(results);
       _rebuildSpreadMap();
       if (mounted) _rebuild(() {});
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi._runEdgeAnalysis', e, stack);
     }

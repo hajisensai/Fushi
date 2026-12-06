@@ -5456,6 +5456,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         row: row,
         target: target,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderHistory.convertBookFormat', e, stack);
       if (mounted) {

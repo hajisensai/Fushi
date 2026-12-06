@@ -61,6 +61,8 @@ import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;
@@ -3490,6 +3492,8 @@ JSON.stringify((function(){
                   afterHostEntered: _markConfirmMinePayloadConsumed,
                 );
               }
+            } on NativeLibraryUnavailableError {
+              rethrow;
             } catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.mineEntry',
@@ -3566,6 +3570,8 @@ JSON.stringify((function(){
                   ),
                 );
               }
+            } on NativeLibraryUnavailableError {
+              rethrow;
             } catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.minedCardAction',
@@ -3608,6 +3614,8 @@ JSON.stringify((function(){
                 if (reply.accepted) _markConfirmMinePayloadConsumed();
                 return reply.toJson();
               }
+            } on NativeLibraryUnavailableError {
+              rethrow;
             } catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.queueOverwrite',
@@ -3706,6 +3714,8 @@ JSON.stringify((function(){
                   afterHostEntered: _markConfirmMinePayloadConsumed,
                 );
               }
+            } on NativeLibraryUnavailableError {
+              rethrow;
             } catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.updateEntry',

@@ -3264,6 +3264,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         appModelNoUpdate.database,
       ).current();
       _applyPendingLibrary();
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (_) {
       // 读缓存失败由订阅的错误回调呈现；删除收尾是 best-effort，照常继续。
     }
@@ -5248,6 +5250,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         book: book,
         tempDir: tempDir,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('HomeVideo.refetchRemoteSubtitle', e, stack);
       if (!mounted) return;

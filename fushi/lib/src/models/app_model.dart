@@ -2924,6 +2924,8 @@ class AppModel
           StackTrace.current,
         );
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'AppModel.migrateAudioOnlyVideosToMusic',

@@ -224,6 +224,8 @@ class OnlineMangaLibraryService {
         'OnlineMangaLibraryService.cover',
         e,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object {
       // 封面失败不能挡住「追这部作品」。作品页仍会经源的运行时按需取图。
     }

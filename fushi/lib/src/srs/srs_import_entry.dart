@@ -65,6 +65,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 // ---------------------------------------------------------------- 导入（逻辑）
 
@@ -607,6 +609,8 @@ Future<void> openSrsMinedHistoryImport(
       ),
       severity: ToastSeverity.success,
     );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, stack) {
     ErrorLogService.instance.log('openSrsMinedHistoryImport', e, stack);
     FushiToast.show(msg: srsActionFailedText(e), severity: ToastSeverity.error);

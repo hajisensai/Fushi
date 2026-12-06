@@ -910,6 +910,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         FushiSnackBar(content: Text(t.remote_book_audiobook_download_failed)),
       );
       return;
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.downloadRemoteBook',
