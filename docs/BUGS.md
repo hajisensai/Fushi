@@ -37,12 +37,10 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4869 条。点号进各自文件。
-> 共 5143 条。点号进各自文件。
+> 共 5144 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5596](bugs/BUG-5596-video-volume-popover-thumb-offset.md) | ✅ | ✅ | video-volume-popover-thumb-offset |
 | [BUG-5883](bugs/BUG-5883-early-import-lost-torrent-readd.md) | 🚧 | 🚧 | early-import-lost-torrent-readd |
 | [BUG-5882](bugs/BUG-5882-inbox-batch-sidecar-orphans.md) | 🚧 | 🚧 | inbox-batch-sidecar-orphans |
 | [BUG-5881](bugs/BUG-5881-srs-deleted-note-field-conflict-stuck.md) | ✅ | ✅ | 带字段冲突的已删笔记点「确认删除」消不掉 |
@@ -315,6 +313,7 @@
 | [BUG-5599](bugs/BUG-5599-srs-donation-set-before-mounted.md) | 🚧 | 🚧 | srs-donation-set-before-mounted |
 | [BUG-5598](bugs/BUG-5598-apple-popup-native-material-default-tint.md) | 🚧 | 🚧 | apple-popup-native-material-default-tint |
 | [BUG-5597](bugs/BUG-5597-tts-srs-modules-in-max-import-cycle.md) | 🚧 | 🚧 | tts-srs-modules-in-max-import-cycle |
+| [BUG-5596](bugs/BUG-5596-video-volume-popover-thumb-offset.md) | ✅ | ✅ | video-volume-popover-thumb-offset |
 | [BUG-5595](bugs/BUG-5595-startup-collection-items-full-scan.md) | ✅ | ✅ | 启动后切模块掉帧：合集成员表被反复整表读进 UI isolate |
 | [BUG-5594](bugs/BUG-5594-rwkv-int4-long-card-divergence.md) | ✅ | ✅ | RWKV 小模型 int4 卡片 / 笔记状态在超长复习历史上指数发散，之后该卡预测卡死 |
 | [BUG-5593](bugs/BUG-5593-tts-studio-voice-picker-no-add.md) | ✅ | ✅ | tts-studio-voice-picker-no-add |
