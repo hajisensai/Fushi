@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../prefs/raw_pref_access.dart';
 import '../storage/stored_path.dart';
 import '../storage/stored_path_values.dart';
+import 'galgame_cover_origin.dart';
 import 'video_download_subtitle_pin.dart';
 
 // ── media_open_history（v80：取代 jidoujisho 血统的 media_items） ────
@@ -3507,6 +3508,15 @@ class Galgames extends Table {
   /// 本地封面绝对路径；null = 用默认手柄图标。
   TextColumn get coverPath =>
       text().nullable().map(const StoredPathConverter())();
+
+  /// v187（第 8 批）：[coverPath] 这张封面的来源（[GalgameCoverOrigin]）。手选与自动获取的
+  /// 封面同名混放在 `game_covers/<id>.<ext>`，盘上分不出来，来源只能跟着指针记在行上；
+  /// 存储页据此放开删除 app 生成的那些。只经 `FushiDatabase.setGalgameCover` 与指针成对写，
+  /// NULL = 没有封面，或 v187 之前写下的存量封面（来源没记录，按用户资产只读）。
+  TextColumn get coverOrigin => text()
+      .named('cover_origin')
+      .nullable()
+      .map(const GalgameCoverOriginConverter())();
 
   /// 添加毫秒戳。
   IntColumn get addedAt => integer()();

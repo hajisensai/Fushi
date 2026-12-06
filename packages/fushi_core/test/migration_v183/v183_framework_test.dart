@@ -223,6 +223,10 @@ void main() {
       await fresh.customStatement('ALTER TABLE $column');
     }
     await fresh.customStatement('DROP TABLE music_playlist_file_imports');
+    // v187（第 8 批）的游戏封面来源列同理。
+    await fresh.customStatement(
+      'ALTER TABLE galgames DROP COLUMN cover_origin',
+    );
     await fresh.customStatement('PRAGMA user_version = 182');
     await fresh.close();
   }

@@ -957,11 +957,83 @@ mixin _FushiDbStatistics
         GalgamesCompanion(customDataJson: Value<String?>(json)),
       );
 
-  /// 只改本地封面路径（null = 回落默认手柄图标）。
-  Future<int> setGalgameCoverPath(String id, StoredPath? path) =>
-      (update(galgames)..where((t) => t.id.equals(id))).write(
-        GalgamesCompanion(coverPath: Value<StoredPath?>(path)),
-      );
+  /// 换游戏封面：指针与来源**成对**写（`galgames.cover_path` / `cover_origin`，v187）。
+  /// 这是改这两列的唯一写口——来源只能跟着指针一起变，指针换了而来源还是旧的，存储页就会
+  /// 把用户挑的图当成生成物删掉。[path] 为 null = 回落默认手柄图标，此时 [origin] 必须也是
+  /// null；[origin] 为 null 而 [path] 非空只给撤销写回存量（来源没记录的）封面用。
+  Future<int> setGalgameCover(
+    String id, {
+    required StoredPath? path,
+    required GalgameCoverOrigin? origin,
+  }) {
+    if (path == null && origin != null) {
+      throw ArgumentError.value(origin, 'origin', '没有封面时不能有来源');
+    }
+    return (update(galgames)..where((t) => t.id.equals(id))).write(
+      GalgamesCompanion(
+        coverPath: Value<StoredPath?>(path),
+        coverOrigin: Value<GalgameCoverOrigin?>(origin),
+      ),
+    );
+  }
+
+  /// 有封面指针的游戏的瘦投影（存储页「封面」类目按条目列游戏封面）：`id` / 显示名用的
+  /// 本地名与覆盖层 JSON / 封面的本机绝对路径 / 来源。指针解析不出本机路径的行不在结果里。
+  Future<
+    List<
+      ({
+        String id,
+        String name,
+        String? customDataJson,
+        String coverPath,
+        GalgameCoverOrigin? origin,
+      })
+    >
+  >
+  allGalgameCoverRows() async {
+    final List<GalgameRow> rows = await (select(
+      galgames,
+    )..where((t) => t.coverPath.isNotNull())).get();
+    return <
+      ({
+        String id,
+        String name,
+        String? customDataJson,
+        String coverPath,
+        GalgameCoverOrigin? origin,
+      })
+    >[
+      for (final GalgameRow row in rows)
+        if (rootRegistry.localPathOrEmpty(row.coverPath) case final String path
+            when path.isNotEmpty)
+          (
+            id: row.id,
+            name: row.name,
+            customDataJson: row.customDataJson,
+            coverPath: path,
+            origin: row.coverOrigin,
+          ),
+    ];
+  }
+
+  /// 释放一张 app 生成的游戏封面（存储页按条目删的数据库一步）：同一个事务里重读这一行，
+  /// 指针仍等于 [coverPath]、来源仍是生成物（[GalgameCoverOrigin.isGenerated]）才把指针与
+  /// 来源一起清空。文件不在这里删：`cover_path` 声明了受管文件账本，清指针的那次写由库
+  /// 触发器释放引用，回收器在无人引用后删掉它。
+  Future<CoverReleaseOutcome> releaseGeneratedGalgameCover({
+    required String gameId,
+    required StoredPath coverPath,
+  }) => transaction(() async {
+    final GalgameRow? row = await getGalgame(gameId);
+    if (row == null || row.coverPath != coverPath) {
+      return CoverReleaseOutcome.pointerChanged;
+    }
+    if (!(row.coverOrigin?.isGenerated ?? false)) {
+      return CoverReleaseOutcome.notGenerated;
+    }
+    await setGalgameCover(gameId, path: null, origin: null);
+    return CoverReleaseOutcome.released;
+  });
 
   /// 只改该游戏的窗口超分档位（'auto' / 'installed_only' / 'off'；空串 = 未设置，
   /// 解析层回落到关闭）。列非空，所以清空是写空串而不是写 null。

@@ -8,6 +8,23 @@ part of 'database.dart';
 /// （`kF5bStateFamilies`），此后不再有读写方。键名冻结，不追改。
 const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
 
+/// 存储页按条目删一张**自动生成**的封面时，数据库那一步（同一事务里清掉指着它的
+/// 引用）的结果。
+enum CoverReleaseOutcome {
+  /// 引用已清掉。
+  released,
+
+  /// 指针在列出之后变了（用户换了封面 / 重新生成过）：什么都没动。
+  pointerChanged,
+
+  /// 指针没变，但记着的来源此刻不是生成物（列出之后用户在同一路径上换了自己挑的图）：
+  /// 什么都没动。
+  notGenerated,
+
+  /// 还有别的行（合集 / 关联条目等）指着同一个文件：清掉这一条也回收不了，什么都没动。
+  referencedElsewhere,
+}
+
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
@@ -1161,6 +1178,80 @@ mixin _FushiDbPrefsMedia
         ),
     ];
   }
+
+  /// 有封面指针的视频行的瘦投影（存储页「封面」类目按条目列视频封面）：`book_uid` /
+  /// `title` / 封面的本机绝对路径。指针解析不出本机路径的行不在结果里。
+  Future<List<({String bookUid, String title, String coverPath})>>
+  allVideoBookCoverPaths() async {
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        selectOnly(videoBooks)
+          ..addColumns(<Expression<Object>>[
+            videoBooks.bookUid,
+            videoBooks.title,
+            videoBooks.coverPath,
+          ])
+          ..where(videoBooks.coverPath.isNotNull());
+    return <({String bookUid, String title, String coverPath})>[
+      for (final TypedResult r in await query.get())
+        if (rootRegistry.localPathOrEmpty(
+              r.readWithConverter<StoredPath?, String>(videoBooks.coverPath),
+            )
+            case final String path when path.isNotEmpty)
+          (
+            bookUid: r.read(videoBooks.bookUid)!,
+            title: r.read(videoBooks.title)!,
+            coverPath: path,
+          ),
+    ];
+  }
+
+  /// [coverPath] 是否还被视频行之外的封面列（合集自有封面、关联条目封面、合集背景图）
+  /// 指着：是的话清掉视频行的指针也回收不了这个文件。
+  Future<bool> isVideoCoverReferencedBeyondVideoBooks(
+    StoredPath coverPath,
+  ) async {
+    Future<bool> any(
+      TableInfo<Table, Object?> table,
+      GeneratedColumnWithTypeConverter<StoredPath?, String> column,
+    ) async {
+      final Expression<int> n = countAll();
+      final TypedResult row =
+          await (selectOnly(table)
+                ..addColumns(<Expression<Object>>[n])
+                ..where(column.equalsValue(coverPath)))
+              .getSingle();
+      return row.read(n)! > 0;
+    }
+
+    return await any(mediaCollections, mediaCollections.coverPath) ||
+        await any(collectionRelations, collectionRelations.coverPath) ||
+        await any(collectionScrapeMeta, collectionScrapeMeta.backdropPath);
+  }
+
+  /// 释放一条视频行的封面指针（存储页删「自动截帧封面」的数据库一步）：同一个事务里
+  /// 先确认 [coverPath] 没有被视频行之外的封面列指着，再只在指针仍等于 [coverPath]
+  /// 时清空。文件本身由受管文件账本回收：清指针的那次写由库触发器在同一事务里释放
+  /// 账本引用，无人引用后回收器删文件。
+  Future<CoverReleaseOutcome> releaseVideoBookCover({
+    required String bookUid,
+    required StoredPath coverPath,
+  }) => transaction(() async {
+    if (await isVideoCoverReferencedBeyondVideoBooks(coverPath)) {
+      return CoverReleaseOutcome.referencedElsewhere;
+    }
+    final int n =
+        await (update(videoBooks)..where(
+              ($VideoBooksTable t) =>
+                  t.bookUid.equals(bookUid) &
+                  t.coverPath.equalsValue(coverPath),
+            ))
+            .write(
+              const VideoBooksCompanion(coverPath: Value<StoredPath?>(null)),
+            );
+    return n > 0
+        ? CoverReleaseOutcome.released
+        : CoverReleaseOutcome.pointerChanged;
+  });
 
   /// 按一批 bookUid 取行（`IN` 分块；不存在的 uid 不在结果里，顺序不保证）。
   /// 批量操作取删前快照用，代替逐条 [getVideoBookByBookUid]（BUG-4748）。

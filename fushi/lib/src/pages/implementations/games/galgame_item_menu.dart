@@ -647,9 +647,17 @@ class GalgameItemActions {
   Future<void> _setCover() async {
     final File? picked = await MediaCoverService.pickCoverImage();
     if (picked == null) return;
-    final String? saved = await MediaCoverService.applyGameCover(
-      gameId: game.id,
-      sourcePath: picked.path,
+    final GalgameCoverWrite? saved = await _repo.replaceCover(
+      game.id,
+      () async {
+        final String? path = await MediaCoverService.applyGameCover(
+          gameId: game.id,
+          sourcePath: picked.path,
+        );
+        return path == null
+            ? null
+            : (path: path, origin: GalgameCoverOrigin.userFile);
+      },
     );
     if (saved == null) {
       FushiToast.show(
@@ -658,18 +666,23 @@ class GalgameItemActions {
       );
       return;
     }
-    await _applyCover(saved);
     FushiToast.show(msg: t.game_cover_updated, severity: ToastSeverity.success);
   }
 
   /// 自动封面：游戏目录里的封面图 → exe 内嵌图标。用户主动触发，两种结局都播报。
   Future<void> _autoCover() async {
     FushiToast.show(msg: t.game_cover_searching, severity: ToastSeverity.info);
-    final ResolvedGameCover? resolved = await autoResolveGameCover(
-      gameId: game.id,
-      gameName: game.displayName,
-      exePath: game.exePath,
-      workdir: game.workdir,
+    final GalgameCoverWrite? resolved = await _repo.replaceCover(
+      game.id,
+      () async {
+        final ResolvedGameCover? cover = await autoResolveGameCover(
+          gameId: game.id,
+          gameName: game.displayName,
+          exePath: game.exePath,
+          workdir: game.workdir,
+        );
+        return cover == null ? null : (path: cover.path, origin: cover.origin);
+      },
     );
     if (resolved == null) {
       FushiToast.show(
@@ -678,14 +691,7 @@ class GalgameItemActions {
       );
       return;
     }
-    await _applyCover(resolved.path);
     FushiToast.show(msg: t.game_cover_updated, severity: ToastSeverity.success);
-  }
-
-  Future<void> _applyCover(String coverPath) async {
-    // 期间用户可能已删掉这条：行不在就是空操作。
-    if (_repo.byId(game.id) == null) return;
-    await _repo.setCoverPath(game.id, coverPath);
   }
 
   Future<void> _addToCollection() async {
