@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 class _GroupedEntry {
   _GroupedEntry({
@@ -298,7 +299,7 @@ class _DictionaryPopupNativeState extends ConsumerState<DictionaryPopupNative> {
               ),
             ),
             SizedBox(height: tokens.spacing.gap),
-            SelectableText(tag.description),
+            FushiSelectableText(tag.description),
             SizedBox(height: tokens.spacing.gap),
             Align(
               alignment: Alignment.centerRight,

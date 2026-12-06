@@ -39,6 +39,7 @@ import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
@@ -816,7 +817,7 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
                           ],
                           if (d.body.isNotEmpty) ...<Widget>[
                             SizedBox(height: tokens.spacing.gap),
-                            SelectableText(d.body),
+                            FushiSelectableText(d.body),
                           ],
                           if (d.status.isClosed) ...<Widget>[
                             SizedBox(height: tokens.spacing.gap),

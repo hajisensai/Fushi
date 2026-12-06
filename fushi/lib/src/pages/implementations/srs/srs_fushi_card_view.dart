@@ -81,6 +81,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
@@ -501,12 +502,13 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView> {
   /// 选中了上方的例句；平台视图要等这些识别器放弃（越过触摸阈值）才拿到拖动，释义滚动一顿
   /// 一跳。现在选区只包原生文字列（mainAxisSize.min，不含留白），释义 WebView 是它的兄弟、
   /// 不在它的子树里；WebView 自己声明手势（[srsCardFaceGestureRecognizers]）。
-  Widget _selectable(Widget child, {FocusNode? focusNode}) => SelectionArea(
-    focusNode: focusNode ?? _selectionFocus,
-    // 复习时编辑：原生区选中的文字交给复习页。
-    onSelectionChanged: srsCardSelectionReporter(widget.face),
-    child: child,
-  );
+  Widget _selectable(Widget child, {FocusNode? focusNode}) =>
+      FushiSelectionArea(
+        focusNode: focusNode ?? _selectionFocus,
+        // 复习时编辑：原生区选中的文字交给复习页。
+        onSelectionChanged: srsCardSelectionReporter(widget.face),
+        child: child,
+      );
 
   // ---------------------------------------------------------------- 正面
 

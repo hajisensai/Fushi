@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 与后台任务面板、来源摘要行共用的 run 状态文案。
 String videoSourceScrapeRunStatusLabel(String status) => switch (status) {
@@ -189,7 +190,7 @@ class _VideoSourceScrapeRunDetailDialogState
                         children: <Widget>[
                           const FushiIcon(FushiIcons.error, size: 20),
                           const SizedBox(width: 10),
-                          Expanded(child: SelectableText(error)),
+                          Expanded(child: FushiSelectableText(error)),
                         ],
                       ),
                     ),
@@ -279,7 +280,7 @@ class _VideoSourceScrapeRunDetailDialogState
           ),
           if (lastError != null && lastError.isNotEmpty) ...<Widget>[
             const SizedBox(height: 6),
-            SelectableText(
+            FushiSelectableText(
               lastError,
               style: type.bodySmall.copyWith(color: onCard),
             ),
@@ -335,7 +336,7 @@ class _VideoSourceScrapeRunDetailDialogState
                   ],
                 ),
                 const SizedBox(height: 4),
-                SelectableText(
+                FushiSelectableText(
                   issue.path == null
                       ? describeVideoScrapeIssueMessage(issue.message)
                       : '${describeVideoScrapeIssueMessage(issue.message)}\n${issue.path}',
@@ -838,7 +839,7 @@ class _ManualBindingDialogState extends State<_ManualBindingDialog> {
                       children: <Widget>[
                         const FushiIcon(FushiIcons.error, size: 20),
                         const SizedBox(width: 10),
-                        Expanded(child: SelectableText(error)),
+                        Expanded(child: FushiSelectableText(error)),
                       ],
                     ),
                   ),

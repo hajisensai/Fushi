@@ -33,6 +33,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // ─────────────────────────────────────────────────────────────────────────
 // 提醒条
@@ -584,7 +585,7 @@ class _NoticeCard extends StatelessWidget {
       children: <Widget>[
         const FushiIcon(FushiIcons.ai, size: 20),
         const SizedBox(width: 10),
-        Expanded(child: SelectableText(notice)),
+        Expanded(child: FushiSelectableText(notice)),
       ],
     ),
   );

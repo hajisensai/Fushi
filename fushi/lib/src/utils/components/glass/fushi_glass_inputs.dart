@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -37,31 +38,6 @@ import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 // `onAppPrivateCommand`、`onTapUpOutside` 只有 Material [TextField] 能转发给
 // EditableText，CupertinoTextField 没有（或类型不对）——带了它们时内层改用无装饰的 TextField
 // （decoration: null，没有任何 MD3 视觉，只剩光标和文字），保住输入法行为。
-
-/// 与 Material [TextField] 默认值同一实现（Material 的是私有静态方法，无法直接
-/// 引用）。玻璃形态遇到这个默认值时换成 Cupertino 自适应工具条。
-Widget _fushiDefaultContextMenuBuilder(
-  BuildContext context,
-  EditableTextState editableTextState,
-) {
-  return AdaptiveTextSelectionToolbar.editableText(
-    editableTextState: editableTextState,
-  );
-}
-
-/// 设计系统默认的文本框长按 / 右键菜单（Apple 设计系统下自动换成 Cupertino 菜单）。
-/// 包装组件「没给自定义菜单」时传它，而不是传 null（null = 不要菜单）。
-const EditableTextContextMenuBuilder fushiDefaultTextContextMenuBuilder =
-    _fushiDefaultContextMenuBuilder;
-
-Widget _cupertinoContextMenuBuilder(
-  BuildContext context,
-  EditableTextState editableTextState,
-) {
-  return CupertinoAdaptiveTextSelectionToolbar.editableText(
-    editableTextState: editableTextState,
-  );
-}
 
 /// 输入框正文 / 占位符的样式收口：行距**上下均分**（[TextLeadingDistribution.even]）。
 ///
@@ -903,7 +879,7 @@ class FushiTextFieldControl extends StatelessWidget
         EditableText.defaultStylusHandwritingEnabled,
     this.enableIMEPersonalizedLearning = true,
     this.enableInlinePrediction,
-    this.contextMenuBuilder = _fushiDefaultContextMenuBuilder,
+    this.contextMenuBuilder = fushiEditableTextContextMenuBuilder,
     this.canRequestFocus = true,
     this.spellCheckConfiguration,
     this.magnifierConfiguration,
@@ -1049,7 +1025,8 @@ class FushiTextFieldControl extends StatelessWidget
         dragStartBehavior: dragStartBehavior,
         enableInteractiveSelection: enableInteractiveSelection,
         selectAllOnFocus: selectAllOnFocus,
-        selectionControls: selectionControls,
+        selectionControls:
+            selectionControls ?? fushiTextSelectionHandleControls(context),
         onTap: onTap,
         onTapAlwaysCalled: onTapAlwaysCalled,
         onTapOutside: onTapOutside,
@@ -1069,7 +1046,8 @@ class FushiTextFieldControl extends StatelessWidget
         contextMenuBuilder: contextMenuBuilder,
         canRequestFocus: canRequestFocus,
         spellCheckConfiguration: spellCheckConfiguration,
-        magnifierConfiguration: magnifierConfiguration,
+        magnifierConfiguration:
+            magnifierConfiguration ?? fushiTextMagnifierConfiguration(context),
         hintLocales: hintLocales,
       ),
     );
@@ -1241,7 +1219,8 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
         dragStartBehavior: _c.dragStartBehavior,
         enableInteractiveSelection: _c.enableInteractiveSelection,
         selectAllOnFocus: _c.selectAllOnFocus,
-        selectionControls: _c.selectionControls,
+        selectionControls:
+            _c.selectionControls ?? fushiTextSelectionHandleControls(context),
         onTap: _c.onTap,
         onTapAlwaysCalled: _c.onTapAlwaysCalled,
         onTapOutside: _c.onTapOutside,
@@ -1258,13 +1237,12 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
         stylusHandwritingEnabled: _c.stylusHandwritingEnabled,
         enableIMEPersonalizedLearning: _c.enableIMEPersonalizedLearning,
         enableInlinePrediction: _c.enableInlinePrediction,
-        contextMenuBuilder:
-            identical(_c.contextMenuBuilder, _fushiDefaultContextMenuBuilder)
-            ? _cupertinoContextMenuBuilder
-            : _c.contextMenuBuilder,
+        contextMenuBuilder: _c.contextMenuBuilder,
         canRequestFocus: _c.canRequestFocus,
         spellCheckConfiguration: _c.spellCheckConfiguration,
-        magnifierConfiguration: _c.magnifierConfiguration,
+        magnifierConfiguration:
+            _c.magnifierConfiguration ??
+            fushiTextMagnifierConfiguration(context),
         hintLocales: _c.hintLocales,
       );
     }
@@ -1329,7 +1307,8 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
       dragStartBehavior: _c.dragStartBehavior,
       enableInteractiveSelection: _c.enableInteractiveSelection,
       selectAllOnFocus: _c.selectAllOnFocus,
-      selectionControls: _c.selectionControls,
+      selectionControls:
+          _c.selectionControls ?? fushiTextSelectionHandleControls(context),
       onTap: _c.onTap,
       scrollController: _c.scrollController,
       scrollPhysics: _c.scrollPhysics,
@@ -1340,12 +1319,10 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView> {
       stylusHandwritingEnabled: _c.stylusHandwritingEnabled,
       enableIMEPersonalizedLearning: _c.enableIMEPersonalizedLearning,
       enableInlinePrediction: _c.enableInlinePrediction,
-      contextMenuBuilder:
-          identical(_c.contextMenuBuilder, _fushiDefaultContextMenuBuilder)
-          ? _cupertinoContextMenuBuilder
-          : _c.contextMenuBuilder,
+      contextMenuBuilder: _c.contextMenuBuilder,
       spellCheckConfiguration: _c.spellCheckConfiguration,
-      magnifierConfiguration: _c.magnifierConfiguration,
+      magnifierConfiguration:
+          _c.magnifierConfiguration ?? fushiTextMagnifierConfiguration(context),
     );
     if (_c.mouseCursor != null) {
       field = MouseRegion(cursor: _c.mouseCursor!, child: field);
@@ -1957,7 +1934,7 @@ class FushiTextFormFieldControl extends StatelessWidget
     this.restorationId,
     this.enableIMEPersonalizedLearning = true,
     this.mouseCursor,
-    this.contextMenuBuilder = _fushiDefaultContextMenuBuilder,
+    this.contextMenuBuilder = fushiEditableTextContextMenuBuilder,
     this.spellCheckConfiguration,
     this.magnifierConfiguration,
     this.undoController,
@@ -2125,7 +2102,8 @@ class FushiTextFormFieldControl extends StatelessWidget
         scrollPadding: scrollPadding,
         enableInteractiveSelection: enableInteractiveSelection,
         selectAllOnFocus: selectAllOnFocus,
-        selectionControls: selectionControls,
+        selectionControls:
+            selectionControls ?? fushiTextSelectionHandleControls(context),
         buildCounter: buildCounter,
         scrollPhysics: scrollPhysics,
         autofillHints: autofillHints,
@@ -2136,7 +2114,8 @@ class FushiTextFormFieldControl extends StatelessWidget
         mouseCursor: mouseCursor,
         contextMenuBuilder: contextMenuBuilder,
         spellCheckConfiguration: spellCheckConfiguration,
-        magnifierConfiguration: magnifierConfiguration,
+        magnifierConfiguration:
+            magnifierConfiguration ?? fushiTextMagnifierConfiguration(context),
         undoController: undoController,
         onAppPrivateCommand: onAppPrivateCommand,
         cursorOpacityAnimates: cursorOpacityAnimates,

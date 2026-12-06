@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 弹出系统 OCR 模型配置。弹窗打开时自己查一次状态。
 Future<void> showSystemOcrSetupDialog(
@@ -287,7 +288,7 @@ class _SystemOcrSetupDialogState extends State<SystemOcrSetupDialog> {
           ],
           if (diagnostics != null) ...<Widget>[
             const SizedBox(height: 12),
-            SelectableText(
+            FushiSelectableText(
               systemOcrPlayServicesDiagnosticsText(diagnostics),
               key: const ValueKey<String>('system_ocr_setup_diagnostics'),
               style: Theme.of(context).textTheme.bodySmall,
