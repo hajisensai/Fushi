@@ -891,11 +891,7 @@ class _HostRemoteLookupService
     return remoteAudioLookupFromResolvedUrl(
       resolved,
       downloadRemote: _downloadRemoteAudioBytes,
-      loadLocalFile: (String filePath) async {
-        final File audioFile = File(filePath);
-        if (!audioFile.existsSync()) return null;
-        return audioFile.readAsBytes();
-      },
+      loadLocalFile: _readLocalAudioBytes,
     );
   }
 
@@ -921,14 +917,10 @@ class _HostRemoteLookupService
             remoteAudioLookupFromResolvedUrl(
               c.ref,
               downloadRemote: _downloadRemoteAudioBytes,
-              loadLocalFile: (String filePath) async {
-                final File audioFile = File(filePath);
-                if (!audioFile.existsSync()) return null;
-                return audioFile.readAsBytes();
-              },
+              loadLocalFile: _readLocalAudioBytes,
             ),
         ]);
-    return <RemoteAudioChoice>[
+    final List<RemoteAudioChoice> choices = <RemoteAudioChoice>[
       for (int i = 0; i < candidates.length; i++)
         if (audios[i] != null)
           RemoteAudioChoice(
@@ -937,6 +929,35 @@ class _HostRemoteLookupService
             audio: audios[i]!,
           ),
     ];
+    if (choices.isNotEmpty) return choices;
+    // 与单击 ♪（[lookupAudio] → resolveLookupAudioUrl）同一兜底：已配置源一条都没
+    // 给出时补上 TTS 兜底声音，与 app 内弹窗菜单（listWordAudioWebViewChoices）一致
+    // （BUG-5747）。
+    final RemoteAudioLookup? tts = await remoteAudioLookupFromResolvedUrl(
+      await synthesizeLookupTtsFallback(
+        _host,
+        expression,
+        reading,
+        profileView: _view,
+      ),
+      downloadRemote: _downloadRemoteAudioBytes,
+      loadLocalFile: _readLocalAudioBytes,
+    );
+    return <RemoteAudioChoice>[
+      if (tts != null)
+        RemoteAudioChoice(
+          name: t.models_tts_fallback_voice,
+          variant: '',
+          audio: tts,
+        ),
+    ];
+  }
+
+  /// 解析结果是本机文件路径时读出字节（文件已不在 → null，候选略过）。
+  static Future<Uint8List?> _readLocalAudioBytes(String filePath) async {
+    final File audioFile = File(filePath);
+    if (!audioFile.existsSync()) return null;
+    return audioFile.readAsBytes();
   }
 
   /// TODO-1335 ②：服务端下载远程发音源字节（Forvo/jpod/fushiRemote 解析出的 http(s)

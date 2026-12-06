@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
@@ -119,6 +120,7 @@ import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/remote_audio_lookup_bytes.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show extractVideoCover;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
@@ -1203,12 +1205,15 @@ class SyncHostAssembly extends ChangeNotifier
       mining: service,
       themeColorsProvider: (String? colorScheme) => _browserExtension
           .browserExtensionThemeColorsForView(view, colorScheme),
-      audioSourcesProvider: () => _context.enabledAudioSourcesFrom(
-        _context
-            .audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
-            .where((AudioSourceConfig source) => source.enabled)
-            .toList(growable: false),
-        view.prefs.audioSources,
+      audioSourcesProvider: () => lookupWordAudioEntries(
+        enabledSources: _context.enabledAudioSourcesFrom(
+          _context
+              .audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
+              .where((AudioSourceConfig source) => source.enabled)
+              .toList(growable: false),
+          view.prefs.audioSources,
+        ),
+        prefs: view.prefs,
       ),
       autoReadOnLookupProvider: () =>
           ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),

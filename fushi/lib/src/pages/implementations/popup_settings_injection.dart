@@ -32,7 +32,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/popup_document_skin.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupWordAudioPlaysNatively;
+    show lookupWordAudioEntries, lookupWordAudioPlaysNatively;
 import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/dictionary_language_css.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -1073,7 +1073,13 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     theme.platform,
     options.mineShortcutAction,
   );
-  final String audioSourcesJson = jsonEncode(appModel.enabledAudioSources);
+  // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5747）。
+  final String audioSourcesJson = jsonEncode(
+    lookupWordAudioEntries(
+      enabledSources: appModel.enabledAudioSources,
+      prefs: appModel.prefsRepo,
+    ),
+  );
   final String lookupAudioVolume = ReaderFushiSource
       .instance
       .lookupAudioVolumeGain
