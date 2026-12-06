@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show FushiPageTitleStyle, pageTitleStyleOf;
+    show pageTitleStyleOf;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiTopFadeScrim, kFushiTopFadeExtent, kFushiTopScrimOverlayOpacity;
@@ -24,7 +24,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadScope,
         fushiMastheadCompact,
         fushiMastheadTitleStyle,
-        fushiPageTitleColorOf,
+        fushiPageTitleTextStyle,
         kFushiMastheadActionExtent;
 import 'package:fushi/src/utils/components/fushi_segment_widths.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart'
@@ -183,10 +183,19 @@ double _appleActionsBudget(
 /// iPhone 的 34 号大标题小一大截（用户 2026-11-24「标题栏是不是可以做大」）。
 bool _isDesktopBar(BuildContext context) => fushiAppleUsesMacMetrics(context);
 
-/// 玻璃顶栏的默认标题字阶：iOS 导航栏 17 / macOS 工具栏 15 semibold（label
-/// 色），与 [fushiAppleInlineTitleStyle] 同一字阶。
+/// 玻璃顶栏的默认标题字阶：iOS 导航栏 17 / macOS 工具栏 15 semibold，与
+/// [fushiAppleInlineTitleStyle] 同一出厂字阶；它是页面的顶部标题，叠上用户的
+/// 页面标题样式（拍板台 DN2p82rNPg，[fushiPageTitleTextStyle]）。
 TextStyle _glassTitleStyle(BuildContext context) =>
-    fushiAppleInlineTitleStyle(context);
+    fushiPageTitleTextStyle(context, fushiAppleInlineTitleStyle(context));
+
+/// MD3 顶栏（[AppBar] / 小号 [SliverAppBar]）的默认标题字阶：M3 出厂的
+/// titleLarge，叠上用户的页面标题样式（拍板台 DN2p82rNPg）。不进主题的
+/// `appBarTheme.titleTextStyle`：那会盖掉 medium / large 展开态大标题（BUG-3039）。
+TextStyle _md3BarTitleStyle(BuildContext context) => fushiPageTitleTextStyle(
+  context,
+  Theme.of(context).textTheme.titleLarge ?? const TextStyle(),
+);
 
 /// Apple 悬浮栏的内联标题（iOS 26 / macOS 26 导航栏不把标题装进玻璃）：
 /// 移动 17 / 桌面 15 semibold、label 色。悬浮顶栏与库页浮动行共用。
@@ -862,6 +871,10 @@ class FushiAppBar extends StatelessWidget implements PreferredSizeWidget {
       return _buildFloating(context, scrolledUnder);
     }
     if (glass) return _buildApple(context);
+    // 调用方给了前景色（压在封面 / 图片上的栏）时标题跟前景色走，不套页面标题色。
+    final TextStyle? resolvedTitleStyle =
+        titleTextStyle ??
+        (foregroundColor == null ? _md3BarTitleStyle(context) : null);
     return AppBar(
       leading: leading,
       automaticallyImplyLeading: automaticallyImplyLeading,
@@ -889,7 +902,7 @@ class FushiAppBar extends StatelessWidget implements PreferredSizeWidget {
       toolbarHeight: toolbarHeight,
       leadingWidth: leadingWidth,
       toolbarTextStyle: toolbarTextStyle,
-      titleTextStyle: titleTextStyle,
+      titleTextStyle: resolvedTitleStyle,
       systemOverlayStyle: systemOverlayStyle,
       forceMaterialTransparency: forceMaterialTransparency,
       useDefaultSemanticsOrder: useDefaultSemanticsOrder,
@@ -1450,11 +1463,13 @@ class FushiSliverAppBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) return _BackIconTheme(child: _material());
+    if (!isGlassDesign(context)) {
+      return _BackIconTheme(child: _material(context));
+    }
     return _BackIconTheme(child: _glass(context));
   }
 
-  SliverAppBar _material() {
+  SliverAppBar _material(BuildContext context) {
     switch (_variant) {
       case _FushiSliverAppBarVariant.small:
         return SliverAppBar(
@@ -1490,7 +1505,9 @@ class FushiSliverAppBar extends StatelessWidget {
           toolbarHeight: toolbarHeight,
           leadingWidth: leadingWidth,
           toolbarTextStyle: toolbarTextStyle,
-          titleTextStyle: titleTextStyle,
+          titleTextStyle:
+              titleTextStyle ??
+              (foregroundColor == null ? _md3BarTitleStyle(context) : null),
           systemOverlayStyle: systemOverlayStyle,
           forceMaterialTransparency: forceMaterialTransparency,
           useDefaultSemanticsOrder: useDefaultSemanticsOrder,
@@ -1696,38 +1713,37 @@ const double _kAppleLargeTitleBandDesktop = 44;
 /// （字号比例 / 粗细 / 颜色，拍板台 DN2p82rNPg）。
 TextStyle _glassLargeTitleStyle(BuildContext context) {
   final bool desktop = _isDesktopBar(context);
-  final FushiPageTitleStyle user = pageTitleStyleOf(context);
-  return (Theme.of(context).textTheme.headlineMedium ?? const TextStyle())
-      .copyWith(
-        fontSize: user.scaleFont(
-          desktop ? 26 * fushiAppleMacScale(context) : 34,
-        ),
-        fontWeight: user.weightOr(FontWeight.w700),
-        height: 1.2,
-        letterSpacing: desktop ? 0 : user.scaleFont(0.37),
-        color: fushiPageTitleColorOf(context),
-      );
+  return fushiPageTitleTextStyle(
+    context,
+    (Theme.of(context).textTheme.headlineMedium ?? const TextStyle()).copyWith(
+      fontSize: desktop ? 26 * fushiAppleMacScale(context) : 34,
+      fontWeight: FontWeight.w700,
+      height: 1.2,
+      letterSpacing: desktop ? 0 : 0.37,
+    ),
+  );
 }
 
 /// MD3 外壳大标题行的展开态字阶：headlineMedium 加粗，叠上用户的页面标题样式。
 TextStyle _md3ShellLargeTitleStyle(BuildContext context, ThemeData theme) {
-  final FushiPageTitleStyle user = pageTitleStyleOf(context);
-  final TextStyle base = theme.textTheme.headlineMedium ?? const TextStyle();
-  return base.copyWith(
-    fontSize: base.fontSize == null ? null : user.scaleFont(base.fontSize!),
-    color: fushiPageTitleColorOf(context),
-    fontWeight: user.weightOr(FontWeight.w700),
+  return fushiPageTitleTextStyle(
+    context,
+    (theme.textTheme.headlineMedium ?? const TextStyle()).copyWith(
+      fontWeight: FontWeight.w700,
+    ),
   );
 }
 
-/// 大标题收起后的内联小标题：17 semibold、居中（两端一致）。
+/// 大标题收起后的内联小标题：出厂 17 semibold、居中（两端一致），与大标题同一
+/// 份用户页面标题样式（拍板台 DN2p82rNPg）：展开 / 收起一起缩，比例不变。
 TextStyle _glassInlineTitleStyle(BuildContext context) {
-  return (Theme.of(context).textTheme.titleMedium ?? const TextStyle())
-      .copyWith(
-        fontSize: 17,
-        fontWeight: FontWeight.w600,
-        color: appleColorsOf(context).label,
-      );
+  return fushiPageTitleTextStyle(
+    context,
+    (Theme.of(context).textTheme.titleMedium ?? const TextStyle()).copyWith(
+      fontSize: 17,
+      fontWeight: FontWeight.w600,
+    ),
+  );
 }
 
 /// 大标题行还露在外面的高度（0 = 完全收进工具栏）。读 SliverAppBar 提供的

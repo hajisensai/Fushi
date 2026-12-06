@@ -93,6 +93,25 @@ class FushiPageTitleStyle {
   /// 按比例缩放一个出厂字号。
   double scaleFont(double size) => size * fontScale;
 
+  /// 把一份出厂页面标题字样（[factory]：各处自己的字号 / 字重 / 字距 / 行高）
+  /// 叠上用户样式：字号与（绝对值）字距一起乘比例，选过粗细换字重，颜色换成
+  /// [color]（由 [PageTitleColor] 在调用方的设计系统里解析出的颜色）。行高是
+  /// 倍数，随字号自然缩放，不动。
+  ///
+  /// 页面标题（大标题与收起后的内联小标题）的字样一律经这里（或
+  /// `fushiPageTitleTextStyle`）出，守卫 `page_title_style_routing_guard_test`
+  /// 盯着，不许再有绕开用户样式的页面标题字样。
+  TextStyle applyTo(TextStyle factory, {required Color color}) {
+    final double? size = factory.fontSize;
+    final double? spacing = factory.letterSpacing;
+    return factory.copyWith(
+      fontSize: size == null ? null : scaleFont(size),
+      letterSpacing: spacing == null ? null : scaleFont(spacing),
+      fontWeight: weightOr(factory.fontWeight ?? FontWeight.w400),
+      color: color,
+    );
+  }
+
   /// 主题插值（[ThemeData.lerp] 换主题时逐帧调用）：字号比例连续插值，页头
   /// 字号随之平滑过渡；粗细 / 颜色是档位，过半切换。
   FushiPageTitleStyle lerp(FushiPageTitleStyle other, double t) =>

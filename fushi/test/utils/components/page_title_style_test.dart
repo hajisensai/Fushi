@@ -10,7 +10,14 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart'
+    show SettingsKitStyle;
+import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
+    show FushiPageChromeTitle;
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show FushiAppBar, FushiAppleNavBar;
+import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -233,8 +240,8 @@ void main() {
       expect(r.style.color, r.strong);
     });
 
-    test('收起态小标题恒为 17pt：缩放终点按调过的大标题字号算', () {
-      FushiMastheadGeometry geometry(double font) => FushiMastheadGeometry(
+    test('收起态小标题与大标题同比例缩放：缩放终点恒为 17 / 34', () {
+      final FushiMastheadGeometry geometry = FushiMastheadGeometry(
         compact: true,
         width: 390,
         leading: Size.zero,
@@ -247,15 +254,172 @@ void main() {
         primary: Size.zero,
         secondary: Size.zero,
         apple: true,
-        appleTitleFontSize: font,
       );
-      expect(geometry(34).titleScaleAt(1), closeTo(17 / 34, 1e-9));
+      expect(geometry.titleScaleAt(1), closeTo(17 / 34, 1e-9));
+    });
+  });
+
+  group('其余页面标题出口（大标题之外：内联小标题 / 顶栏 / 页头胶囊 / 设置页头）', () {
+    const FushiPageTitleStyle tuned = FushiPageTitleStyle(
+      fontScale: 0.6,
+      weight: PageTitleWeight.regular,
+      color: PageTitleColor.accent,
+    );
+
+    testWidgets('出厂不变：MD3 页头胶囊 titleLarge w700 正文色', (
+      WidgetTester tester,
+    ) async {
+      final ({TextStyle style, TextStyle base, Color ink}) r = await _read(
+        tester,
+        _theme(apple: false),
+        (BuildContext context) => (
+          style: FushiPageChromeTitle.titleStyleOf(context),
+          base: Theme.of(context).textTheme.titleLarge!,
+          ink: fushiMastheadPaletteOf(context).ink,
+        ),
+      );
+      expect(r.style.fontSize, r.base.fontSize);
+      expect(r.style.fontWeight, FontWeight.w700);
+      expect(r.style.color, r.ink);
+    });
+
+    for (final bool apple in <bool>[false, true]) {
+      testWidgets('${apple ? 'Apple' : 'MD3'}：页头胶囊 / 设置页头两档跟着比例、粗细、颜色走', (
+        WidgetTester tester,
+      ) async {
+        final SettingsKitStyle kit = apple
+            ? SettingsKitStyle.apple
+            : SettingsKitStyle.expressive;
+        final ({List<TextStyle> stock, List<TextStyle> styled, Color strong})
+        r = await _read(tester, _theme(apple: apple, pageTitle: tuned), (
+          BuildContext context,
+        ) {
+          final (TextStyle expanded, TextStyle collapsed, TextStyle _) = kit
+              .headerTextStyles(context);
+          // 出厂字号 = 各出口的出厂字阶（主题 textTheme 对应档）。
+          final TextTheme text = Theme.of(context).textTheme;
+          final List<TextStyle> stock = <TextStyle>[
+            (apple ? text.headlineLarge : text.headlineSmall)!,
+            (apple ? text.titleLarge : text.titleMedium)!,
+            text.titleLarge!,
+          ];
+          return (
+            stock: stock,
+            styled: <TextStyle>[
+              expanded,
+              collapsed,
+              FushiPageChromeTitle.titleStyleOf(context),
+            ],
+            strong: fushiMastheadPaletteOf(context).strong,
+          );
+        });
+        for (int i = 0; i < r.styled.length; i++) {
+          expect(
+            r.styled[i].fontSize,
+            closeTo(r.stock[i].fontSize! * 0.6, 1e-9),
+            reason: 'slot $i',
+          );
+          expect(r.styled[i].fontWeight, FontWeight.w400, reason: 'slot $i');
+          expect(r.styled[i].color, r.strong, reason: 'slot $i');
+        }
+      });
+    }
+
+    Future<TextStyle> renderedTitle(
+      WidgetTester tester,
+      ThemeData theme,
+      Widget bar,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            appBar: PreferredSize(
+              preferredSize: const Size.fromHeight(56),
+              child: bar,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return DefaultTextStyle.of(
+        tester.element(find.text('Page')),
+      ).style.merge(tester.widget<Text>(find.text('Page')).style);
+    }
+
+    testWidgets('MD3 FushiAppBar 默认标题跟着走；给了前景色的栏不套', (
+      WidgetTester tester,
+    ) async {
+      final ThemeData theme = _theme(apple: false, pageTitle: tuned);
+      final TextStyle style = await renderedTitle(
+        tester,
+        theme,
+        FushiAppBar(title: const Text('Page')),
+      );
+      final double base = theme.textTheme.titleLarge!.fontSize!;
+      expect(style.fontSize, closeTo(base * 0.6, 1e-9));
+      expect(style.fontWeight, FontWeight.w400);
+
+      final TextStyle onImage = await renderedTitle(
+        tester,
+        theme,
+        FushiAppBar(title: const Text('Page'), foregroundColor: Colors.white),
+      );
+      expect(onImage.color, Colors.white);
+      expect(onImage.fontSize, base);
+    });
+
+    testWidgets('Apple 导航栏默认标题（收起后的内联小标题）跟着走', (WidgetTester tester) async {
+      final TextStyle style = await renderedTitle(
+        tester,
+        _theme(apple: true, pageTitle: tuned),
+        const FushiAppleNavBar(title: Text('Page')),
+      );
+      expect(style.fontSize, closeTo(17 * 0.6, 1e-9));
+      expect(style.fontWeight, FontWeight.w400);
+    });
+
+    testWidgets('一级切换：标题形态的选中项用页面标题颜色，切换器形态用强调色', (WidgetTester tester) async {
+      Future<Color> selectedColor({required bool headline}) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: _theme(apple: false),
+            home: Scaffold(
+              body: FushiMastheadSwitchHeadline(
+                headline: headline,
+                child: FushiMastheadSwitch<int>(
+                  tabs: const <LibrarySectionTab<int>>[
+                    LibrarySectionTab<int>(value: 0, label: 'Mine'),
+                    LibrarySectionTab<int>(value: 1, label: 'Online'),
+                  ],
+                  selected: 0,
+                  onChanged: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final BuildContext context = tester.element(find.text('Mine'));
+        return DefaultTextStyle.of(
+          context,
+        ).style.merge(tester.widget<Text>(find.text('Mine')).style).color!;
+      }
+
+      final Color headlineColor = await selectedColor(headline: true);
+      final BuildContext ctx = tester.element(find.text('Mine'));
+      expect(headlineColor, fushiMastheadPaletteOf(ctx).ink);
+      final Color switcherColor = await selectedColor(headline: false);
       expect(
-        geometry(34 * 0.6).titleScaleAt(1),
-        closeTo(17 / (34 * 0.6), 1e-9),
+        switcherColor,
+        fushiMastheadPaletteOf(tester.element(find.text('Mine'))).strong,
       );
-      // 大标题调到比 17 还小也不放大回去。
-      expect(geometry(15).titleScaleAt(1), 1);
     });
   });
 

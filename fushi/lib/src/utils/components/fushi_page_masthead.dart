@@ -143,6 +143,15 @@ Color fushiPageTitleColorOf(BuildContext context) {
   };
 }
 
+/// 页面标题字样的唯一出口（拍板台 DN2p82rNPg）：出厂字样 [factory] 叠上用户的
+/// 页面标题样式（字号比例 / 粗细 / 颜色，见 [FushiPageTitleStyle.applyTo]）。
+/// 两套设计系统的大标题、收起后的内联小标题、顶栏 / 页头胶囊标题都经这里，
+/// 同一比例对展开态与收起态等比生效，收缩动效比例不变。
+TextStyle fushiPageTitleTextStyle(BuildContext context, TextStyle factory) =>
+    pageTitleStyleOf(
+      context,
+    ).applyTo(factory, color: fushiPageTitleColorOf(context));
+
 /// 窄窗下页名让位给一级切换时（见 `FushiFloatingChromeBar`），一级切换顶替
 /// 页名当这一行的标题：改用宽窗字号。
 class FushiMastheadSwitchHeadline extends InheritedWidget {
@@ -238,21 +247,10 @@ class FushiMastheadGeometry {
     required this.primary,
     required this.secondary,
     this.apple = false,
-    this.appleTitleFontSize = appleLargeTitleFont,
   });
 
   final bool compact;
   final double width;
-
-  /// Apple 窄窗大标题此刻的展开态字号（出厂 [appleLargeTitleFont]，乘用户的页面
-  /// 标题字号比例）。收起态小标题恒为 iOS 导航栏的 [appleInlineTitleFont]，缩放
-  /// 比例按它算（[appleCollapsedTitleScale]）。
-  final double appleTitleFontSize;
-
-  /// Apple 窄窗大标题收成导航栏小标题时的缩放终点。
-  double get appleCollapsedTitleScale => appleTitleFontSize > 0
-      ? math.min(1.0, appleInlineTitleFont / appleTitleFontSize)
-      : 1;
 
   /// Apple（Cupertino）设计系统的导航栏形态（2026-11 用户拍板，设计稿
   /// `video_topbar_cupertino_design/v5.html`）：
@@ -299,7 +297,11 @@ class FushiMastheadGeometry {
 
   double titleScaleAt(double p) {
     if (apple) {
-      return compact ? _lerp(1, appleCollapsedTitleScale, p) : 1;
+      // 用户的页面标题字号比例对大标题与收起后的小标题等比生效（拍板台
+      // DN2p82rNPg），缩放终点恒为出厂两档之比。
+      return compact
+          ? _lerp(1, appleInlineTitleFont / appleLargeTitleFont, p)
+          : 1;
     }
     return _titleFontAt(compact: compact, p: p) /
         _titleFontAt(compact: compact, p: 0);
@@ -851,23 +853,22 @@ Widget _mastheadEnter(
 /// Apple（Cupertino）库页导航栏标题字阶：窄窗 iOS 大标题 34pt / w700，宽窗
 /// macOS 工具栏标题 15pt / w700（设计稿 `video_topbar_cupertino_design/v5.html`）。
 ///
-/// 叠上用户的页面标题样式（拍板台 DN2p82rNPg）：粗细 / 颜色两档都生效；字号比例
-/// 只作用于 iOS 大标题（宽窗是 15pt 的工具栏行内标题，不是大标题）。
+/// 叠上用户的页面标题样式（拍板台 DN2p82rNPg，[fushiPageTitleTextStyle]）：
+/// 字号比例 / 粗细 / 颜色对窄窗大标题与宽窗工具栏标题都生效。
 TextStyle fushiAppleNavTitleStyle(
   BuildContext context, {
   required bool compact,
 }) {
   final TextStyle base =
       Theme.of(context).textTheme.displayLarge ?? const TextStyle();
-  final FushiPageTitleStyle user = pageTitleStyleOf(context);
-  return base.copyWith(
-    fontSize: compact
-        ? user.scaleFont(FushiMastheadGeometry.appleLargeTitleFont)
-        : 15,
-    fontWeight: user.weightOr(FontWeight.w700),
-    letterSpacing: compact ? user.scaleFont(0.37) : 0,
-    height: compact ? 41 / 34 : 1.25,
-    color: fushiPageTitleColorOf(context),
+  return fushiPageTitleTextStyle(
+    context,
+    base.copyWith(
+      fontSize: compact ? FushiMastheadGeometry.appleLargeTitleFont : 15,
+      fontWeight: FontWeight.w700,
+      letterSpacing: compact ? 0.37 : 0,
+      height: compact ? 41 / 34 : 1.25,
+    ),
   );
 }
 
@@ -969,7 +970,8 @@ class FushiMastheadTitle extends StatelessWidget {
   );
 }
 
-/// 一级切换写成大字：当前项 [FushiMastheadPalette.strong]、其余 onSurface 26%
+/// 一级切换写成大字：当前项 [FushiMastheadPalette.strong]（标题形态下是页面
+/// 标题颜色 [fushiPageTitleColorOf]）、其余 onSurface 26%
 /// （悬停 60%），项间「/」分隔。只接指针；键盘 / 手柄由外层
 /// `FushiAdjustableSegmented` 的单个停靠点左右切换。
 ///
@@ -1044,6 +1046,12 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
       }
     }
     FushiHeaderCrampScope.maybeOf(context)?.reportTitleNaturalWidth(natural);
+    // 标题形态（窄窗页名让位给一级切换）下选中项就是这一页的页名，颜色跟用户的
+    // 页面标题颜色走（拍板台 DN2p82rNPg）；其余形态它是页名旁的切换器，选中项
+    // 用外壳强调色标出「现在在哪」。
+    final Color selectedColor = headline
+        ? fushiPageTitleColorOf(context)
+        : fushiMastheadPaletteOf(context).strong;
     Widget item(int i, double scale, {bool wrap = false}) {
       final bool isSelected = tabs[i].value == selected;
       final TextStyle itemStyle = isSelected ? selectedStyle : idleStyle;
@@ -1051,6 +1059,7 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
         label: tabs[i].label,
         labelKey: tabs[i].labelKey,
         selected: isSelected,
+        selectedColor: selectedColor,
         wrap: wrap,
         fitScale: scale,
         style: itemStyle,
@@ -1137,6 +1146,7 @@ class _MastheadSwitchItem extends StatefulWidget {
     required this.label,
     required this.labelKey,
     required this.selected,
+    required this.selectedColor,
     required this.style,
     required this.onTap,
     this.wrap = false,
@@ -1146,6 +1156,9 @@ class _MastheadSwitchItem extends StatefulWidget {
   final String label;
   final Key? labelKey;
   final bool selected;
+
+  /// 选中项文字色（标题形态 = 页面标题颜色，其余 = 外壳强调色）。
+  final Color selectedColor;
   final TextStyle style;
   final VoidCallback onTap;
 
@@ -1169,7 +1182,7 @@ class _MastheadSwitchItemState extends State<_MastheadSwitchItem> {
     final FushiMotionScheme motion = context.fushiMotion;
     final Color onSurface = fushiMastheadPaletteOf(context).ink;
     final Color color = widget.selected
-        ? fushiMastheadPaletteOf(context).strong
+        ? widget.selectedColor
         : onSurface.withValues(alpha: _hovered ? 0.6 : 0.26);
     // 一个按钮一个语义节点：名称、选中、点按都挂在这一层，子树（文字、手势）
     // 不再各出节点，不靠 MergeSemantics 合并。
