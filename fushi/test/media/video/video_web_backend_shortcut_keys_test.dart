@@ -15,6 +15,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.da
     show resolveDictionaryPopupInputToken;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show videoWebBackendSupportsShortcutAction;
+import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -123,4 +124,86 @@ void main() {
       );
     }
   });
+
+  // 网页档 F11：WebView2 持 OS 键盘焦点（点过站点页面）时 F11 只进 DOM。全屏键不在桥的
+  // token 表里、回传后也不解析 global 作用域时，F11 按了没反应（Flutter 持焦时同一个键是
+  // 视频全屏，BUG-2462）。离屏集成测试里往页面派发 F11 keydown 实测过修前无反应。
+  test('WebView 持焦时的键盘桥：F11 在 token 表里，回传后解析到全屏，与页面持焦时同一个动作', () {
+    final FushiShortcutRegistry registry = FushiShortcutRegistry()
+      ..loadDefaults(TargetPlatform.windows);
+    final String script = webVideoKeyBridgeScript(registry);
+    expect(script, contains("'F11'"));
+    expect(
+      _resolveWebToken(registry, 'F11'),
+      ShortcutAction.globalToggleFullscreen,
+    );
+    expect(
+      kVideoAssignableActions,
+      contains(ShortcutAction.globalToggleFullscreen),
+      reason: '回传的全屏键要有执行体（与 videoActionCallbacks 逐个对齐的那张表）',
+    );
+    // 视频作用域照旧优先；global 里别的动作不截胡（留给 app 根）。
+    expect(
+      _resolveWebToken(registry, 'KeyF'),
+      ShortcutAction.videoToggleFullscreen,
+    );
+    expect(_resolveWebToken(registry, 'Escape'), ShortcutAction.globalBack);
+  });
+
+  // 按类：桥的键表与回传端解析同源（[ShortcutSurface.video] 的自解析层）。页面持焦时视频页
+  // 认领的任何键盘绑定，在网页持焦时都必须进桥——漏一个就是网页持焦时的死键（BUG-5895
+  // 的 F11 是其中一个；制卡键 Ctrl+Enter 同理）。
+  test('视频页分派计划在键盘通道上认领的每个绑定都在桥的 token 表里', () {
+    final FushiShortcutRegistry registry = FushiShortcutRegistry()
+      ..loadDefaults(TargetPlatform.windows);
+    final String script = webVideoKeyBridgeScript(registry);
+    int checked = 0;
+    for (final ScopeLayer layer in ShortcutSurface.video.resolvedLayers) {
+      for (final ShortcutAction action in layer.actionsOn(
+        ShortcutChannel.keyboard,
+      )) {
+        for (final InputBinding b
+            in registry.bindingsFor(action).keyboardBindings) {
+          final String token = b.serialize();
+          expect(script, contains("'$token'"), reason: '$action $token');
+          expect(_resolveWebToken(registry, token), isNotNull, reason: token);
+          checked++;
+        }
+      }
+    }
+    expect(checked, greaterThan(0));
+    expect(
+      _resolveWebToken(registry, 'Ctrl+Enter'),
+      ShortcutAction.popupMineEntry,
+    );
+  });
+
+  test('改绑全屏键后桥跟着换 token，旧键不再回传', () {
+    final FushiShortcutRegistry registry = FushiShortcutRegistry()
+      ..loadDefaults(TargetPlatform.windows);
+    registry.updateBinding(
+      ShortcutAction.globalToggleFullscreen,
+      ShortcutBindingSet(
+        keyboardBindings: <InputBinding>[InputBinding.deserialize('F10')!],
+      ),
+    );
+    final String script = webVideoKeyBridgeScript(registry);
+    expect(script, contains("'F10'"));
+    expect(script, isNot(contains("'F11'")));
+    expect(
+      _resolveWebToken(registry, 'F10'),
+      ShortcutAction.globalToggleFullscreen,
+    );
+    expect(_resolveWebToken(registry, 'F11'), isNull);
+  });
 }
+
+/// 网页档键盘桥回传端的解析：与 `_onWebKeyToken` 同一个调用（视频页分派计划）。
+ShortcutAction? _resolveWebToken(
+  FushiShortcutRegistry registry,
+  String token,
+) => resolveDictionaryPopupInputToken(
+  registry: registry,
+  token: token,
+  surface: ShortcutSurface.video,
+);

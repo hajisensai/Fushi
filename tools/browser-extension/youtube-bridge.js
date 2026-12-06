@@ -74,6 +74,7 @@
   var EAGER_TRACKS = 1;
   var pendingTracks = new Map(); // videoKey → Map(label → track)，供按需取
   var lazyInFlight = new Set();
+  var acquiring = null; // 正在跑的 acquire()：{ id, done }，done 在三路来源都试完（或成功）后兑现
 
   function langBase(code) {
     return String(code || '').toLowerCase().split(/[-_]/)[0];
@@ -378,16 +379,24 @@
   // {__fushiStream:'fetchTrack', videoKey, lang}。已取过的直接重放缓存；在途的不重复取。
   // 取不到（清单里没有这条 / 请求失败 / 轨是空的）发 {__fushiStream:'cuesFailed'} 确定回执：
   // 请求方（app 的「加载中」、扩展面板）据此落成失败，而不是永远等一条不会来的 cue。
+  //
+  // BUG-5902：acquire() 逐路回退（运行态 → Android Innertube → player response）时，每一路
+  // 一拿到清单就先发 'tracks'，面板立刻把活动轨当占位轨来要。此时 pendingTracks 里还是**当前
+  // 这一路**的轨——运行态 URL 在缺 PO token 的环境里回空正文，取空就发 cuesFailed、面板弹
+  // 「字幕轨 X 加载失败」，而几秒后下一路（Android）取到整轨、覆盖层照常出字：失败是在来源
+  // 仲裁还没结束时下的结论。所以同一视频的 acquire 还在跑时先等它落定，再按落定后的缓存 /
+  // 清单决定：急取已发过这条轨就重放缓存，否则用最终那一路的轨去取；那时还取不到才是真失败。
   async function fetchLazyTrack(videoKey, lang) {
-    var byLabel = pendingTracks.get(videoKey);
-    var track = byLabel && byLabel.get(lang);
-    if (!track) { publishFailed(videoKey, lang, 'unknown track'); return; }
     var key = videoKey + '|' + lang;
-    var cached = cache.get(key);
-    if (cached) { try { window.postMessage(cached, '/'); } catch (_) {} return; }
     if (lazyInFlight.has(key)) return;
     lazyInFlight.add(key);
     try {
+      while (acquiring && 'yt-' + acquiring.id === videoKey) await acquiring.done;
+      var cached = cache.get(key);
+      if (cached) { try { window.postMessage(cached, '/'); } catch (_) {} return; }
+      var byLabel = pendingTracks.get(videoKey);
+      var track = byLabel && byLabel.get(lang);
+      if (!track) { publishFailed(videoKey, lang, 'unknown track'); return; }
       var cues = await fetchTrack(track);
       if (cues.length) publish(videoKey.slice(3), track, cues);
       else publishFailed(videoKey, lang, 'no cues');
@@ -432,6 +441,10 @@
       else if (backoff.attempts >= MAX_ATTEMPTS || Date.now() < backoff.nextAt) return;
     }
     fetchingFor = id;
+    // 本轮取轨的落定信号：按需取轨（fetchLazyTrack）在来源仲裁结束前不下失败结论。
+    var settle;
+    var run = { id: id, done: new Promise(function (resolve) { settle = resolve; }) };
+    acquiring = run;
     try {
       var source = runtimeTracks(id);
       var applied = source.tracks.length ? await fetchAndPublish(id, source) : 0;
@@ -446,6 +459,10 @@
       if (applied) { if (backoff.id === id) resetBackoff(); }
       else noteAcquireFailure(id);
     } catch (_) { noteAcquireFailure(id); }
+    finally {
+      if (acquiring === run) acquiring = null;
+      settle();
+    }
   }
 
   window.addEventListener('message', function (event) {

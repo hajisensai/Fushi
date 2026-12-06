@@ -24,7 +24,7 @@ import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -34,6 +34,8 @@ import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi/src/media/favorites/web_video_favorite.dart'
     show ExtensionVideoFavoriteRequest, handleExtensionVideoFavorite;
+import 'package:fushi_engine/sync/extension_popup_appearance.dart'
+    show extensionPopupZoom;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
@@ -274,10 +276,8 @@ class BrowserExtensionHost {
     // 叠加 appUiScale 会把弹窗放大到 1.5×+ → 浮在网页上盖住大半屏、需滚动条，且大 zoom 作用于
     // 嵌套容器时触发 Blink「CSS zoom + 振假名(rt)绝对定位错位」→ 假名与正文重叠（app 内缩放的
     // 是页面根 documentElement，无此问题；扩展只能缩放浮层嵌套容器）。要更大在词典字号设置里调。
-    final double rawZoom = inputs.dictionaryFontSize / 16.0;
-    final double zoom = (rawZoom.isFinite && rawZoom > 0)
-        ? rawZoom.clamp(0.3, 8.0)
-        : 1.0;
+    // 与无头服务端同一函数（fushi_engine extension_popup_appearance.dart）。
+    final double zoom = extensionPopupZoom(inputs.dictionaryFontSize);
     return <String, String>{
       // BUG-688：content.css/popup.css 的正文色/底色直接读 --text-color / --background-color
       // （见 content.css `color: var(--text-color)` / `background-color: var(--background-color)`）。

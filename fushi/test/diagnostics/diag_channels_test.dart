@@ -243,5 +243,41 @@ void main() {
       );
       expect(ErrorLogService.instance.entries, isEmpty);
     });
+
+    test('Linux：只折登记了缓存目录路径的证据，用 Linux 说明头（BUG-5625）', () {
+      final String cache = '${tmp.path}/cache';
+      final File hang = hangWatchdogChannel.resolve(
+        isWindows: false,
+        localAppData: null,
+        isLinux: true,
+        xdgCacheHome: cache,
+      )!;
+      hang.parent.createSync(recursive: true);
+      hang.writeAsStringSync('main loop stalled 3200 ms');
+      for (final NativeEvidenceChannel c in kNativeEvidenceChannels) {
+        foldNativeEvidenceChannel(
+          c,
+          isWindows: false,
+          localAppData: null,
+          isLinux: true,
+          xdgCacheHome: cache,
+          sink: ErrorLogService.instance,
+        );
+      }
+      final ErrorLogEntry entry = ErrorLogService.instance.entries.single;
+      expect(entry.source, 'MainThread.hangRecovered');
+      expect(entry.error, startsWith(hangWatchdogChannel.linuxHeader!));
+      expect(entry.error, isNot(contains('hang-*.dmp')));
+      expect(entry.error, endsWith('\nmain loop stalled 3200 ms'));
+      expect(hang.readAsStringSync(), isEmpty);
+      expect(
+        <NativeEvidenceChannel>[
+          for (final NativeEvidenceChannel c in kNativeEvidenceChannels)
+            if (c.linuxCacheRelativePath != null) c,
+        ],
+        <NativeEvidenceChannel>[hangWatchdogChannel],
+        reason: '其余证据只有 Windows native 端写，Linux 上不该去找',
+      );
+    });
   });
 }

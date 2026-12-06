@@ -51,6 +51,7 @@ final class FushiHostAssembly {
     required this.prefs,
     required this.dictionaryMediaProvider,
     required this.dictionaryStylesProvider,
+    required this.extensionPopupAppearance,
     required this.onPairRequest,
     required this.onPairPinGenerated,
     required this.lanRequiresPinProvider,
@@ -130,6 +131,11 @@ final class FushiHostAssembly {
 
   /// 本机词典样式（对端弹窗渲染本机查词结果用）。
   final HostSlot<HostDictionaryStylesProvider> dictionaryStylesProvider;
+
+  /// 浏览器扩展直连本 host 时的弹窗外观：查词响应的 `theme` / `appLocale`、
+  /// `/api/extension/status` 的 `locale`、`POST /api/extension/popup-size`。没接时这些字段
+  /// 省略、端点 404（扩展退回 CSS 兜底）。
+  final HostSlot<ExtensionPopupAppearance> extensionPopupAppearance;
 
   /// 交互式配对审批；没接时每个配对请求都被拒。
   final HostSlot<HostPairApproval> onPairRequest;
@@ -235,6 +241,7 @@ final class FushiHostAssembly {
     HostSlotEntry('prefs', prefs),
     HostSlotEntry('dictionaryMediaProvider', dictionaryMediaProvider),
     HostSlotEntry('dictionaryStylesProvider', dictionaryStylesProvider),
+    HostSlotEntry('extensionPopupAppearance', extensionPopupAppearance),
     HostSlotEntry('onPairRequest', onPairRequest),
     HostSlotEntry('onPairPinGenerated', onPairPinGenerated),
     HostSlotEntry('lanRequiresPinProvider', lanRequiresPinProvider),

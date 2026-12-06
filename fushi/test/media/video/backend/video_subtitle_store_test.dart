@@ -11,6 +11,8 @@ import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
+import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
+    show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo, VideoPlaybackSyncState;
@@ -40,6 +42,16 @@ class _Library implements VideoBookRepository {
 
 class _Prefs implements PreferencesRepository {
   final Map<String, List<String>> files = <String, List<String>>{};
+
+  final Map<String, RemoteSubtitleChoiceDescriptor?> descriptors =
+      <String, RemoteSubtitleChoiceDescriptor?>{};
+
+  @override
+  Future<void> setRemoteSubtitleDescriptor(
+    String bookUid,
+    int episodeIndex,
+    RemoteSubtitleChoiceDescriptor? descriptor,
+  ) async => descriptors['$bookUid#$episodeIndex'] = descriptor;
 
   @override
   Future<void> setRemoteSubtitleSource(

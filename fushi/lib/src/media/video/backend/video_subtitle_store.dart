@@ -24,6 +24,8 @@ import 'package:fushi_core/fushi_core.dart'
     show StoredSubtitleSource, storedSubtitleSourceOfTrack;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
+import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
+    show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleSource, SubtitleTrackRef;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -78,6 +80,7 @@ sealed class VideoSubtitleStore {
     SubtitleTrackRef? ref, {
     List<AudioCue> cues = const <AudioCue>[],
     bool replaceStoredCues = false,
+    RemoteSubtitleChoiceDescriptor? descriptor,
   });
 
   /// 记下 [key] 那一集的副字幕选择 [ref]（`null` = 显式清除，带戳传播）。
@@ -111,6 +114,7 @@ final class LibraryVideoSubtitleStore extends VideoSubtitleStore {
     SubtitleTrackRef? ref, {
     List<AudioCue> cues = const <AudioCue>[],
     bool replaceStoredCues = false,
+    RemoteSubtitleChoiceDescriptor? descriptor,
   }) async {
     final StoredSubtitleSource? source = _stored(ref);
     if (replaceStoredCues || _deps.singleVideo) {
@@ -160,11 +164,19 @@ final class RemoteVideoSubtitleStore extends VideoSubtitleStore {
     SubtitleTrackRef? ref, {
     List<AudioCue> cues = const <AudioCue>[],
     bool replaceStoredCues = false,
-  }) => _deps.prefs.setRemoteSubtitleSource(
-    key.uid,
-    key.episodeIndex,
-    ref?.persisted,
-  );
+    RemoteSubtitleChoiceDescriptor? descriptor,
+  }) async {
+    await _deps.prefs.setRemoteSubtitleDescriptor(
+      key.uid,
+      key.episodeIndex,
+      descriptor,
+    );
+    await _deps.prefs.setRemoteSubtitleSource(
+      key.uid,
+      key.episodeIndex,
+      ref?.persisted,
+    );
+  }
 
   @override
   Future<void> saveSecondary(
@@ -240,6 +252,7 @@ final class InMemoryVideoSubtitleStore extends VideoSubtitleStore {
     SubtitleTrackRef? ref, {
     List<AudioCue> cues = const <AudioCue>[],
     bool replaceStoredCues = false,
+    RemoteSubtitleChoiceDescriptor? descriptor,
   }) async {}
 
   @override

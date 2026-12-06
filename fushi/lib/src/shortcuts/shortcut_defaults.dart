@@ -222,6 +222,11 @@ class ShortcutDefaults {
     // 打开待发卡片（应用内反馈 OElRvCndxk）：用户拍板默认不绑键，用户自己在快捷键
     // 设置里绑（键盘 / 手柄 / 鼠标侧键都行）。
     ShortcutAction.globalOpenPendingCards: const ShortcutBindingSet(),
+    // 标记刚才卡了（卡顿黑匣子）：Ctrl+Shift+J（macOS ⌘⇧J）。在所有 scope 的默认表里都
+    // 没被占用（页面 scope 先解析，同键会被吃掉，守卫 `global_mark_jank_shortcut_test`）。
+    ShortcutAction.globalMarkJank: _kb([
+      _key(LogicalKeyboardKey.keyJ, {ModifierKey.ctrl, ModifierKey.shift}),
+    ]),
     // 右键菜单的默认绑定 = 鼠标右键（DOM button 2），与改造前各处硬绑
     // `onSecondaryTap*` 的行为逐字一致。键盘/手柄留空：菜单是**位置型**动作
     // （要一个 globalPosition 作锚点），键盘触发没有锚点可用。

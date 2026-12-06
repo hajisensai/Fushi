@@ -113,6 +113,7 @@ now, so it isn't an assembly-time gap and isn't listed:
 | `trustedProxiesProvider` | 不适用 | app 当 host 没有「可信反代」配置项 |
 | `pairedPeerTokensProvider` | 不适用 | 走带 peerId 的 pairedPeerCredentialsProvider |
 | `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+| `extensionPopupAppearance` | 不适用 | 浏览器扩展连 app 自己的扩展端口（FushiApiServer），主题 / 语言 / 弹窗尺寸在那里下发 |
 <!-- END GENERATED: app-interconnect-host-slots -->
 
 Engine bindings (`appEngineHostBindings` in `fushi/lib/src/engine_bindings.dart`):
@@ -237,6 +238,19 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   the user downloads the full package.
 
 ## Other known gaps
+
+- **Browser extension popup appearance** (BUG-5905): the server fills the
+  `extensionPopupAppearance` slot with `PrefExtensionPopupAppearance`
+  (`packages/fushi_engine/lib/sync/extension_popup_appearance.dart`): lookup responses carry
+  `theme` (popup box size, zoom, columns, card radius, theme identity) and `appLocale`,
+  `/api/extension/status` carries `locale`, and `POST /api/extension/popup-size` persists into the
+  app's pref keys. The server has no Flutter `ColorScheme`, so `theme` carries only the theme
+  identity (seed / variant / pure black) and the extension derives the Material colors with the
+  same algorithm as the app (`tools/browser-extension/theme.js` `hostSpecPopupVars`). Still
+  different from the app: the theme is always the app's out-of-box one (the server has no theme
+  setting), and the popup display prefs (`--fushi-dedup-pitch`, auto-expand rows, per-dictionary
+  collapse, swipe-to-close, wheel speed, instant scroll) are not sent, so the extension uses its
+  own defaults for them.
 
 - **Storage usage**: the server answers `GET /api/admin/storage/usage` (op
   `server.storage.usage`) with the same scanner, usage snapshot service and wire shape as the

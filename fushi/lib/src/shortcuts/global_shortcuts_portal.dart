@@ -441,13 +441,25 @@ class DBusGlobalShortcutsPortal implements GlobalShortcutsPortal {
     final List<StreamSubscription<DBusSignal>> watches =
         <StreamSubscription<DBusSignal>>[watch(expected)];
     try {
-      // The match rule is added asynchronously when the stream is listened
-      // to. A ping to the bus is answered only after every earlier message on
-      // this connection was processed, so the rule is in place before the
-      // portal can answer the call below.
-      await client.ping();
       final DBusMethodSuccessResponse reply;
+      // Every D-Bus error in the round trip — the barrier included — leaves
+      // as a [GlobalShortcutsPortalException], the only error this interface
+      // promises its callers (BUG-5624: a raw AccessDenied escaped the
+      // backend's classification and left its status stale).
       try {
+        // The match rule is added asynchronously when the stream is listened
+        // to. A bus-driver call is answered only after every earlier message
+        // on this connection was processed, so the rule is in place before
+        // the portal can answer the call below.
+        //
+        // The barrier must be a call the Flatpak bus filter (xdg-dbus-proxy)
+        // lets through: it denies `org.freedesktop.DBus.Peer` on the bus
+        // driver (`DBusClient.ping()`) with AccessDenied, so inside the
+        // sandbox every CreateSession / BindShortcuts failed (BUG-5624).
+        // `GetId` is on the proxy's allowlist and answered by the bus driver
+        // itself, in order — guarded by
+        // `test/shortcuts/dbus_sandbox_bus_driver_calls_guard_test.dart`.
+        await client.getId();
         reply = await _portal!.callMethod(
           kGlobalShortcutsInterface,
           method,

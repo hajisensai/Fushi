@@ -21,6 +21,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/override_title_db.dart';
 import 'package:path/path.dart' as p;
@@ -136,6 +137,7 @@ FushiHostAssembly partialHostAssembly({
   PrefStore? prefs,
   HostDictionaryMediaProvider? dictionaryMediaProvider,
   HostDictionaryStylesProvider? dictionaryStylesProvider,
+  ExtensionPopupAppearance? extensionPopupAppearance,
   HostPairApproval? onPairRequest,
   HostPairPinSupplier? onPairPinGenerated,
   HostLanRequiresPin? lanRequiresPinProvider,
@@ -187,6 +189,9 @@ FushiHostAssembly partialHostAssembly({
   ),
   dictionaryStylesProvider: testSlot<HostDictionaryStylesProvider>(
     dictionaryStylesProvider,
+  ),
+  extensionPopupAppearance: testSlot<ExtensionPopupAppearance>(
+    extensionPopupAppearance,
   ),
   onPairRequest: testSlot<HostPairApproval>(onPairRequest),
   onPairPinGenerated: testSlot<HostPairPinSupplier>(onPairPinGenerated),
@@ -254,6 +259,7 @@ FushiSyncServer partialSyncServer({
   PrefStore? prefs,
   HostDictionaryMediaProvider? dictionaryMediaProvider,
   HostDictionaryStylesProvider? dictionaryStylesProvider,
+  ExtensionPopupAppearance? extensionPopupAppearance,
   FushiRemoteGameStreamService? gameStreamService,
   VideoRemoteService? videoRemoteService,
   HostPairApproval? onPairRequest,
@@ -317,6 +323,7 @@ FushiSyncServer partialSyncServer({
     prefs: prefs,
     dictionaryMediaProvider: dictionaryMediaProvider,
     dictionaryStylesProvider: dictionaryStylesProvider,
+    extensionPopupAppearance: extensionPopupAppearance,
     gameStreamService: gameStreamService,
     videoRemoteService: videoRemoteService,
     onPairRequest: onPairRequest,

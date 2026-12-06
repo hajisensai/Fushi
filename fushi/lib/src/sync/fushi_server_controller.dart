@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:bonsoir/bonsoir.dart' show BonsoirBroadcast, BonsoirService;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/platform/desktop/desktop_device_info_service.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart'
+    show ExtensionPopupAppearance;
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
@@ -188,6 +190,12 @@ class FushiSyncServerController extends ChangeNotifier {
       );
   static const HostSlot<HostAiRelayClientFactory> _kAiRelayClientFactorySlot =
       HostNotApplicable<HostAiRelayClientFactory>('用引擎默认的 AiChatClient');
+  // 浏览器扩展连的是 app 自己的扩展端口（FushiApiServer，AppModel.browserExtensionThemeColors
+  // 带成品色），不经互联 host（BUG-5905 那条路只给无头服务端）。
+  static const HostSlot<ExtensionPopupAppearance>
+  _kExtensionPopupAppearanceSlot = HostNotApplicable<ExtensionPopupAppearance>(
+    '浏览器扩展连 app 自己的扩展端口（FushiApiServer），主题 / 语言 / 弹窗尺寸在那里下发',
+  );
 
   /// app 这一侧的互联钩子表：[AppHostServices] 的每个槽位，加上控制器自己明说不适用的那几个。
   /// `docs/agent/server-parity-gaps.md` 里 app 那张表从它生成（`app_host_assembly_parity_doc_test.dart`）。
@@ -198,6 +206,10 @@ class FushiSyncServerController extends ChangeNotifier {
     const HostSlotEntry('trustedProxiesProvider', _kTrustedProxiesSlot),
     const HostSlotEntry('pairedPeerTokensProvider', _kPairedPeerTokensSlot),
     const HostSlotEntry('aiRelayClientFactory', _kAiRelayClientFactorySlot),
+    const HostSlotEntry(
+      'extensionPopupAppearance',
+      _kExtensionPopupAppearanceSlot,
+    ),
   ];
 
   /// 库换代了（切档案 / 恢复备份 / 重试开库）：互联服务不随之重启；从库派生的状态按连接身份自己失效，
@@ -864,6 +876,7 @@ class FushiSyncServerController extends ChangeNotifier {
       dictionaryStylesProvider: HostProvided<HostDictionaryStylesProvider>(
         () => FushiDicts.dictionaryStyles,
       ),
+      extensionPopupAppearance: _kExtensionPopupAppearanceSlot,
       // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 随审批请求交给弹窗显示。
       onPairRequest: HostProvided<HostPairApproval>(_promptPairApproval),
       onPairPinGenerated: _kPinSupplierSlot,

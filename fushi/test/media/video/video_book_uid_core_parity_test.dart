@@ -17,6 +17,9 @@ void main() {
     r'\\server\share\name*star.mkv',
     'trailing ',
     'ending.',
+    r'D:\v\Show\Disc 1\BDMV\PLAYLIST\00001.mpls',
+    r'W:\Box\vol.6\BD\BDMV\PLAYLIST\00001.p01.mpls',
+    'D:/dvd/My Show.iso/VIDEO_TS/TITLE_02.dvdtitle',
   ];
 
   test('coreSingleVideoBookUid ≡ app.singleVideoBookUid', () {

@@ -62,6 +62,8 @@ class FlutterWindow : public Win32Window,
   void WindowClearTaskbarFlash(const Call& call, Result result) override;
   void WindowSetFullscreen(const Call& call, Result result) override;
   void WindowIsFullscreen(const Call& call, Result result) override;
+  void WindowSetContentOpaque(const Call& call, Result result) override;
+  void WindowFullscreenTrace(const Call& call, Result result) override;
   void WindowDartHeartbeat(const Call& call, Result result) override;
   void WindowReportRasterizedFrameSize(const Call& call, Result result) override;
   void WindowSetWindowIcon(const Call& call, Result result) override;

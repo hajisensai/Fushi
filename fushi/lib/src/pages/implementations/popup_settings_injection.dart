@@ -90,7 +90,7 @@ class PopupSettingsOptions {
 ///
 /// 给不走 [buildPopupStaticSettingsJs] 整套设置、却要与真弹窗**同一外观**的表面用
 /// ——词典样式编辑器的实时预览（`DictStylePreview`）。只注 `data-theme` 的话预览
-/// 拿不到 `html.fushi-m3e` / `html.fushi-glass-host.fushi-apple` 与 `--md-*` 令牌，
+/// 拿不到 `html.fushi-m3e` / `html.fushi-apple:not(.eink)` 与 `--md-*` 令牌，
 /// 画的是早已不用的基础层样式，用户照着它调完、真弹窗是另一个样子。
 String buildInAppPopupThemeVariablesJs({
   required AppModel appModel,

@@ -4,6 +4,7 @@ import 'dart:ui' show AppLifecycleState;
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
@@ -99,6 +100,9 @@ class AudiobookPlayerController extends ChangeNotifier {
   // ── 内部状态 ──────────────────────────────────────────────────────────────
 
   final AudioPlayer _player = AudioPlayer();
+
+  /// 主播放器的媒体播放会话：在播时持有，暂停后留一个活动窗口（[MediaPlaybackHold]）。
+  final MediaPlaybackHold _playbackHold = MediaPlaybackHold();
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<bool>? _playingSub;
 
@@ -1823,7 +1827,9 @@ class AudiobookPlayerController extends ChangeNotifier {
         });
     // 订阅播放状态流：just_audio 内部状态翻转（包括焦点丢失、播完自动暂停）
     // 都会在这里得到通知，UI 即时刷新播放/暂停图标。
-    _playingSub = _player.playingStream.listen((_) {
+    _playingSub = _player.playingStream.listen((bool playing) {
+      // 媒体播放会话（BUG-5890）：网络卷上的整文件哈希据此让路。
+      _playbackHold.setPlaying(playing);
       notifyListeners();
     });
     ProcessingState lastProcessingState = _player.processingState;
@@ -2253,6 +2259,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     // 计时器撤掉、按住账作废；在途 seek 作废。
     _coord.onDisposed();
     _seekTracker.dispose();
+    // 媒体播放会话（BUG-5890）：dispose 与 disposeAndRelease 两条路径都在这里结束。
+    _playbackHold.dispose();
     _positionSub?.cancel();
     _playingSub?.cancel();
     _playbackErrorSub?.cancel();
