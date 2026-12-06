@@ -46,7 +46,9 @@ pub mod wire;
 ///
 /// 4：状态码并进全库同一套（fushi_ffi_core）：本库专属码挪进 `-200..=-299` 号段，设备读失败改用公共的
 /// `IO_ERROR`（-5）；歌词解析 / 内嵌读取失败不再把错误文字交进出参，原因改走 `ffm_last_error`。
-pub const ABI_VERSION: i32 = 4;
+///
+/// 5：批次格式 4（播放列表记录带列表文件字节数）。
+pub const ABI_VERSION: i32 = 5;
 
 /// 各导出函数共用的返回码：公共段全库同一套（fushi_ffi_core），本库专属码在 `-200..=-299` 号段
 /// （`fushi_ffi_core::ranges::MUSIC`）。设备读失败（光驱打不开 / 没有盘 / 不是音频 CD）= 公共的 `IO_ERROR`。

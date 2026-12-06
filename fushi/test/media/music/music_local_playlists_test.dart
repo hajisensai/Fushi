@@ -302,78 +302,261 @@ void main() {
       );
     });
 
-    test('导入：对上的曲目建歌单；同一文件不再导入（删掉之后也不）；手动导入可再建一份', () async {
-      await db.batch((b) {
-        b.insertAll(db.musicTracks, <MusicTracksCompanion>[
-          _insert('a', '/music/a.flac'),
-          _insert('b', '/music/b.flac'),
-        ]);
-      });
-      const MusicPlaylistFile file = MusicPlaylistFile(
-        name: 'List',
-        entries: <String>['/music/b.flac', '/missing.flac', '/music/a.flac'],
+    Future<void> insertTracks(List<String> uids) => db.batch((b) {
+      b.insertAll(db.musicTracks, <MusicTracksCompanion>[
+        for (final String u in uids) _insert(u, '/music/$u.flac'),
+      ]);
+    });
+
+    const String listPath = '/music/list.m3u8';
+    final String listUid = importedMusicPlaylistUid(listPath, context: _posix);
+    const MusicPlaylistFile fileV1 = MusicPlaylistFile(
+      name: 'List',
+      entries: <String>['/music/b.flac', '/missing.flac', '/music/a.flac'],
+    );
+    const MusicPlaylistFile fileV2 = MusicPlaylistFile(
+      name: 'List v2',
+      entries: <String>['/music/c.flac', '/music/a.flac'],
+    );
+
+    Future<MusicPlaylistAutoImportOutcome> auto(
+      MusicPlaylistFile file, {
+      required int mtimeMs,
+      required int sizeBytes,
+      required int now,
+      String path = listPath,
+    }) async => (await autoImportMusicPlaylistFile(
+      db,
+      path: path,
+      file: file,
+      stamp: (mtimeMs: mtimeMs, sizeBytes: sizeBytes),
+      now: now,
+      context: _posix,
+    )).outcome;
+
+    Future<MusicPlaylistFileAutoImportAction> actionFor({
+      required int mtimeMs,
+      required int sizeBytes,
+    }) => musicPlaylistFileAutoImportAction(
+      db,
+      listPath,
+      stamp: (mtimeMs: mtimeMs, sizeBytes: sizeBytes),
+      context: _posix,
+    );
+
+    test('自动导入：对上的曲目建歌单并记指纹；指纹没变不再动', () async {
+      await insertTracks(<String>['a', 'b']);
+      expect(
+        await actionFor(mtimeMs: 1, sizeBytes: 10),
+        MusicPlaylistFileAutoImportAction.create,
       );
-      final r1 = await importMusicPlaylistFile(
+      expect(
+        await auto(fileV1, mtimeMs: 1, sizeBytes: 10, now: 1),
+        MusicPlaylistAutoImportOutcome.created,
+      );
+      expect(await trackUidsOf(listUid), <String>['b', 'a']);
+      expect((await db.getMusicPlaylist(listUid))!.name, 'List');
+      final MusicPlaylistFileImportRow record = (await db
+          .getMusicPlaylistFileImport(listUid))!;
+      expect((record.fileMtimeMs, record.fileSize), (1, 10));
+
+      expect(
+        await actionFor(mtimeMs: 1, sizeBytes: 10),
+        MusicPlaylistFileAutoImportAction.skip,
+      );
+      expect(
+        await auto(fileV1, mtimeMs: 1, sizeBytes: 10, now: 2),
+        MusicPlaylistAutoImportOutcome.skipped,
+      );
+      expect(await db.listMusicPlaylists(), hasLength(1));
+    });
+
+    test('自动导入：列表文件变了、歌单没被改过 → 按文件原地更新同一歌单', () async {
+      await insertTracks(<String>['a', 'b', 'c']);
+      await auto(fileV1, mtimeMs: 1, sizeBytes: 10, now: 1);
+
+      expect(
+        await actionFor(mtimeMs: 2, sizeBytes: 12),
+        MusicPlaylistFileAutoImportAction.update,
+      );
+      expect(
+        await auto(fileV2, mtimeMs: 2, sizeBytes: 12, now: 5),
+        MusicPlaylistAutoImportOutcome.updated,
+      );
+      final List<MusicPlaylistRow> lists = await db.listMusicPlaylists();
+      expect(lists.single.playlistUid, listUid);
+      expect(lists.single.name, 'List v2');
+      expect(lists.single.updatedAt, 5);
+      expect(await trackUidsOf(listUid), <String>['c', 'a']);
+      final MusicPlaylistFileImportRow record = (await db
+          .getMusicPlaylistFileImport(listUid))!;
+      expect((record.fileMtimeMs, record.fileSize), (2, 12));
+
+      // 更新后的版本就是新基线：文件再变、用户仍没动 → 继续跟随。
+      expect(
+        await auto(fileV1, mtimeMs: 3, sizeBytes: 10, now: 6),
+        MusicPlaylistAutoImportOutcome.updated,
+      );
+      expect(await trackUidsOf(listUid), <String>['b', 'a']);
+    });
+
+    test('自动导入：用户在 App 里改过歌单（删条目 / 改名）→ 文件变了也不覆盖', () async {
+      await insertTracks(<String>['a', 'b', 'c']);
+      await auto(fileV1, mtimeMs: 1, sizeBytes: 10, now: 1);
+      final List<MusicPlaylistEntryRow> entries = await db
+          .listMusicPlaylistEntries(listUid);
+      await db.removeMusicPlaylistEntry(listUid, entries.first.id, at: 2);
+
+      expect(
+        await actionFor(mtimeMs: 2, sizeBytes: 12),
+        MusicPlaylistFileAutoImportAction.skip,
+      );
+      expect(
+        await auto(fileV2, mtimeMs: 2, sizeBytes: 12, now: 3),
+        MusicPlaylistAutoImportOutcome.skipped,
+      );
+      expect(await trackUidsOf(listUid), <String>['a']);
+      expect((await db.getMusicPlaylist(listUid))!.name, 'List');
+
+      // 只改名也算用户改过。
+      const String other = '/music/other.m3u8';
+      final String otherUid = importedMusicPlaylistUid(other, context: _posix);
+      await auto(fileV1, mtimeMs: 1, sizeBytes: 10, now: 4, path: other);
+      await db.renameMusicPlaylist(otherUid, 'Mine', at: 5);
+      expect(
+        await auto(fileV2, mtimeMs: 2, sizeBytes: 12, now: 6, path: other),
+        MusicPlaylistAutoImportOutcome.skipped,
+      );
+      expect((await db.getMusicPlaylist(otherUid))!.name, 'Mine');
+      expect(await trackUidsOf(otherUid), <String>['b', 'a']);
+    });
+
+    test('自动导入：用户删掉的歌单不复活（文件变了也不）；手动导入可另建一份', () async {
+      await insertTracks(<String>['a', 'b', 'c']);
+      await auto(fileV1, mtimeMs: 1, sizeBytes: 10, now: 1);
+      await db.deleteMusicPlaylist(listUid, at: 2);
+
+      expect(
+        await actionFor(mtimeMs: 2, sizeBytes: 12),
+        MusicPlaylistFileAutoImportAction.skip,
+      );
+      expect(
+        await auto(fileV2, mtimeMs: 2, sizeBytes: 12, now: 3),
+        MusicPlaylistAutoImportOutcome.skipped,
+      );
+      expect(await db.listMusicPlaylists(), isEmpty);
+
+      final r = await importMusicPlaylistFileManually(
         db,
-        path: '/music/list.m3u8',
-        file: file,
+        path: listPath,
+        file: fileV2,
+        now: 4,
+        context: _posix,
+      );
+      expect(r.outcome, MusicPlaylistImportOutcome.imported);
+      expect(r.playlistUid, isNot(listUid));
+      expect(await trackUidsOf(r.playlistUid), <String>['c', 'a']);
+    });
+
+    test('自动导入：只 touch（内容没变）只刷新指纹，不动歌单', () async {
+      await insertTracks(<String>['a', 'b']);
+      await auto(fileV1, mtimeMs: 1, sizeBytes: 10, now: 1);
+      expect(
+        await auto(fileV1, mtimeMs: 9, sizeBytes: 10, now: 7),
+        MusicPlaylistAutoImportOutcome.unchanged,
+      );
+      expect((await db.getMusicPlaylist(listUid))!.updatedAt, 1);
+      expect((await db.getMusicPlaylistFileImport(listUid))!.fileMtimeMs, 9);
+      expect(
+        await actionFor(mtimeMs: 9, sizeBytes: 10),
+        MusicPlaylistFileAutoImportAction.skip,
+      );
+    });
+
+    test('自动导入：没有导入指纹的歌单（v185 前导入 / 手动导入）当用户的，不覆盖', () async {
+      await insertTracks(<String>['a', 'b', 'c']);
+      final r = await importMusicPlaylistFileManually(
+        db,
+        path: listPath,
+        file: fileV1,
         now: 1,
         context: _posix,
       );
-      expect(r1.outcome, MusicPlaylistImportOutcome.imported);
-      expect(r1.matched, 2);
-      expect(await trackUidsOf(r1.playlistUid), <String>['b', 'a']);
-      expect((await db.getMusicPlaylist(r1.playlistUid))!.name, 'List');
+      expect(r.playlistUid, listUid);
+      expect(await db.getMusicPlaylistFileImport(listUid), isNull);
+      expect(
+        await auto(fileV2, mtimeMs: 2, sizeBytes: 12, now: 2),
+        MusicPlaylistAutoImportOutcome.skipped,
+      );
+      expect(await trackUidsOf(listUid), <String>['b', 'a']);
 
-      await db.deleteMusicPlaylist(r1.playlistUid, at: 2);
-      final r2 = await importMusicPlaylistFile(
+      final r2 = await importMusicPlaylistFileManually(
         db,
-        path: '/music/list.m3u8',
-        file: file,
+        path: listPath,
+        file: fileV2,
         now: 3,
         context: _posix,
       );
       expect(r2.outcome, MusicPlaylistImportOutcome.alreadyImported);
-      expect(await db.listMusicPlaylists(), isEmpty);
-
-      final r3 = await importMusicPlaylistFile(
-        db,
-        path: '/music/list.m3u8',
-        file: file,
-        now: 4,
-        forceNewCopy: true,
-        context: _posix,
-      );
-      expect(r3.outcome, MusicPlaylistImportOutcome.imported);
-      expect(r3.playlistUid, isNot(r1.playlistUid));
-      expect(await db.listMusicPlaylists(), hasLength(1));
     });
 
-    test('导入：一条都没对上不建歌单，之后对得上时还能导入', () async {
+    test('自动导入：来源报不出指纹（-1）时按内容判，不当没变', () async {
+      await insertTracks(<String>['a', 'b', 'c']);
+      await auto(fileV1, mtimeMs: -1, sizeBytes: -1, now: 1);
+      // 不全的指纹整份记成未知（file_size 列要求非负）。
+      final MusicPlaylistFileImportRow record = (await db
+          .getMusicPlaylistFileImport(listUid))!;
+      expect((record.fileMtimeMs, record.fileSize), (-1, 0));
+      expect(
+        await auto(fileV1, mtimeMs: -1, sizeBytes: -1, now: 2),
+        MusicPlaylistAutoImportOutcome.unchanged,
+      );
+      // 只报了修改时刻、没报大小：同样按内容判。
+      expect(
+        await auto(fileV1, mtimeMs: 4, sizeBytes: -1, now: 3),
+        MusicPlaylistAutoImportOutcome.unchanged,
+      );
+      expect(
+        await auto(fileV2, mtimeMs: -1, sizeBytes: -1, now: 4),
+        MusicPlaylistAutoImportOutcome.updated,
+      );
+      expect(await trackUidsOf(listUid), <String>['c', 'a']);
+    });
+
+    test('自动导入：一条都没对上不建歌单，之后对得上时还能导入', () async {
       const MusicPlaylistFile file = MusicPlaylistFile(
         name: null,
         entries: <String>['/music/a.flac'],
       );
-      final r1 = await importMusicPlaylistFile(
-        db,
-        path: '/music/l.m3u',
-        file: file,
-        now: 1,
+      expect(
+        await auto(
+          file,
+          mtimeMs: 1,
+          sizeBytes: 1,
+          now: 1,
+          path: '/music/l.m3u',
+        ),
+        MusicPlaylistAutoImportOutcome.noMatches,
+      );
+      final String uid = importedMusicPlaylistUid(
+        '/music/l.m3u',
         context: _posix,
       );
-      expect(r1.outcome, MusicPlaylistImportOutcome.noMatches);
-      expect(await db.getMusicPlaylist(r1.playlistUid), isNull);
+      expect(await db.getMusicPlaylist(uid), isNull);
+      expect(await db.getMusicPlaylistFileImport(uid), isNull);
 
       await db.into(db.musicTracks).insert(_insert('a', '/music/a.flac'));
-      final r2 = await importMusicPlaylistFile(
-        db,
-        path: '/music/l.m3u',
-        file: file,
-        now: 2,
-        context: _posix,
+      expect(
+        await auto(
+          file,
+          mtimeMs: 1,
+          sizeBytes: 1,
+          now: 2,
+          path: '/music/l.m3u',
+        ),
+        MusicPlaylistAutoImportOutcome.created,
       );
-      expect(r2.outcome, MusicPlaylistImportOutcome.imported);
-      expect((await db.getMusicPlaylist(r2.playlistUid))!.name, 'l');
+      expect((await db.getMusicPlaylist(uid))!.name, 'l');
     });
 
     test('扫描：本次见到的播放列表文件在曲目落库后导入，重扫不重复', () async {
@@ -422,6 +605,7 @@ void main() {
         const MusicScanPlaylist(
           '/m/mix.m3u8',
           mtimeMs: 1,
+          sizeBytes: 10,
           playlist: MusicPlaylistFile(
             name: 'Mix',
             entries: <String>['/m/a.flac', '/m/a.flac'],
@@ -457,7 +641,34 @@ void main() {
             <String, String>{},
       ).scanSource(sourceId: 1, rootPath: '/m');
       expect(s2.importedPlaylistCount, 0);
+      expect(s2.updatedPlaylistCount, 0);
       expect(await db.listMusicPlaylists(), hasLength(1));
+
+      // 列表文件改了（指纹变了）、歌单没被用户动过：重扫按文件原地更新同一歌单。
+      final List<MusicScanRecord> changed = <MusicScanRecord>[
+        records.first,
+        const MusicScanPlaylist(
+          '/m/mix.m3u8',
+          mtimeMs: 2,
+          sizeBytes: 11,
+          playlist: MusicPlaylistFile(
+            name: 'Mix 2',
+            entries: <String>['/m/a.flac'],
+          ),
+        ),
+      ];
+      final MusicScanSummary s3 = await MusicLibraryScanner(
+        db,
+        scanner: _scripted(changed),
+        discRegistrar: (String root, {bool recursive = true}) async =>
+            <String, String>{},
+      ).scanSource(sourceId: 1, rootPath: '/m');
+      expect(s3.importedPlaylistCount, 0);
+      expect(s3.updatedPlaylistCount, 1);
+      final List<MusicPlaylistRow> after = await db.listMusicPlaylists();
+      expect(after.single.playlistUid, lists.single.playlistUid);
+      expect(after.single.name, 'Mix 2');
+      expect(await trackUidsOf(after.single.playlistUid), <String>['ta']);
     });
   });
 }
