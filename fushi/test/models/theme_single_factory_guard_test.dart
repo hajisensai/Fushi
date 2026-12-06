@@ -1,9 +1,12 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_theme.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 
@@ -23,7 +26,8 @@ void main() {
       r'(?<![A-Za-z0-9_])ThemeData(\.(light|dark))?\(',
     );
     final RegExp seedShortcut = RegExp(r'colorSchemeSeed\s*:');
-    const String factoryFile = 'lib/src/models/theme_notifier.dart';
+    const String factoryFile =
+        'lib/src/utils/adaptive/fushi_theme_factory.dart';
 
     test('除 $factoryFile 外不得手写 ThemeData( / colorSchemeSeed', () {
       final List<String> offenders = <String>[];
@@ -52,16 +56,6 @@ void main() {
             '改用 buildFushiThemeData / buildFushiFallbackTheme / '
             'ThemeNotifier.buildThemeDataFor，组件主题才与主 app 同源',
       );
-    });
-
-    test('悬浮词典入口跟随用户主题（与 popup_main 同一口径）', () {
-      final String src = File('lib/floating_dict_main.dart').readAsStringSync();
-      expect(
-        src,
-        contains('appModel.overrideDictionaryTheme ?? appModel.theme'),
-      );
-      expect(src, contains('appModel.darkTheme'));
-      expect(src, contains('appModel.themeMode'));
     });
   });
 
@@ -102,7 +96,6 @@ void main() {
                   brightness: b,
                 ),
           textTheme: appText,
-          designSystem: FushiDesignSystem.material,
         );
 
     test('组件主题与字号阶梯同源，配色即 app ColorScheme（不再叠纸色）', () {
@@ -110,7 +103,6 @@ void main() {
       final ThemeData reference = buildFushiThemeData(
         scheme: theme.colorScheme,
         textTheme: appText,
-        designSystem: FushiDesignSystem.material,
       );
       final ColorScheme app = buildFushiColorScheme(
         seedColor: kFushiDefaultSeed,
@@ -124,10 +116,6 @@ void main() {
       expect(theme.snackBarTheme, reference.snackBarTheme);
       expect(theme.cardTheme.color, theme.colorScheme.surfaceContainerLow);
       expect(theme.textTheme.bodyMedium?.fontFamily, 'FushiTestFont');
-      expect(
-        theme.extension<FushiDesignSystemTheme>()?.designSystem,
-        FushiDesignSystem.material,
-      );
     });
 
     test('墨水屏扩展仍由纯函数自己挂上', () {

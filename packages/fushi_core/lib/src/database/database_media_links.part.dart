@@ -110,9 +110,16 @@ MediaLinkVersion mediaLinkVersionOf(MediaLinkRow r) => (
   ),
 );
 
-/// [MediaLinkVersion] 的全序比较（正 = [a] 新）。
-int compareMediaLinkVersions(MediaLinkVersion a, MediaLinkVersion b) {
-  if (a.updatedAt != b.updatedAt) return a.updatedAt.compareTo(b.updatedAt);
+/// [MediaLinkVersion] 的全序比较（正 = [a] 新）。时钟按 [compareSyncStamps] 比：超出未来
+/// 余量的毒戳按 0（BUG-3367），时钟走快的设备写下的连接不会永远压住别的设备之后的
+/// 确认 / 否决。
+int compareMediaLinkVersions(
+  MediaLinkVersion a,
+  MediaLinkVersion b, {
+  required int nowMs,
+}) {
+  final int byClock = compareSyncStamps(a.updatedAt, b.updatedAt, nowMs: nowMs);
+  if (byClock != 0) return byClock;
   if (a.rank != b.rank) return a.rank.compareTo(b.rank);
   return a.content.compareTo(b.content);
 }
@@ -126,10 +133,15 @@ int compareMediaLinkVersions(MediaLinkVersion a, MediaLinkVersion b) {
 /// 的「基线」：对端的否决 / 用户确认只要晚于这个基线（AI 写入时没见过它），按时钟
 /// 就压过 AI 生效；同一时刻按名次用户压过 AI。用户动作（手动连接、确认、否决、撤销）
 /// 照常盖当前时刻。
-bool mediaLinkRemoteWins(MediaLinkRow local, MediaLinkRow remote) =>
+bool mediaLinkRemoteWins(
+  MediaLinkRow local,
+  MediaLinkRow remote, {
+  required int nowMs,
+}) =>
     compareMediaLinkVersions(
       mediaLinkVersionOf(remote),
       mediaLinkVersionOf(local),
+      nowMs: nowMs,
     ) >
     0;
 
@@ -844,10 +856,15 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// 不认识 AI 生效，会把它当建议显示、原样回传。所以对端未删、未确认的行即便按时钟
   /// 胜出，本机已是 AI 生效的那一行仍保持 AI 生效（只接收其余列），不被冲掉
   /// （AI 库管家设计稿 §13）。对端说了用户确认 / 否决照常按 LWW 生效。
+  ///
+  /// 毒戳纪律（BUG-3367）：时钟按 [compareMediaLinkVersions] 比（毒戳按 0），落地的
+  /// `updatedAt` 截到 [capFutureSyncStamp]。[nowMs] 缺省取当前时刻。
   Future<bool> mergeRemoteMediaLink(
     MediaLinkRow remote, {
     bool confirmerKnown = true,
+    int? nowMs,
   }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final MediaLinkRow? local = await mediaLinkById(mediaLinkIdOf(remote));
     MediaLinkRow incoming = _normalizedConfirmer(remote);
     if (!confirmerKnown &&
@@ -861,7 +878,12 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
         isUserConfirmed: false,
       );
     }
-    if (local != null && !mediaLinkRemoteWins(local, incoming)) return false;
+    if (local != null && !mediaLinkRemoteWins(local, incoming, nowMs: now)) {
+      return false;
+    }
+    incoming = incoming.copyWith(
+      updatedAt: capFutureSyncStamp(incoming.updatedAt, nowMs: now),
+    );
     // toCompanion(false)：null 列（deletedAt / role / reason …）必须显式写成
     // NULL。直接传数据类时 drift 按 nullToAbsent 省略 null 列，冲突更新就保留
     // 本机旧值——对端复活一条连接时墓碑会原地不动。

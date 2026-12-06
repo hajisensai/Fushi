@@ -21,6 +21,7 @@ AudioCue _cue(int i) => AudioCue()
   ..audioFileIndex = 0;
 
 String _doc({required bool vertical}) => LyricsModeHtml.generate(
+  documentId: 1,
   cues: <AudioCue>[_cue(0), _cue(1)],
   currentIndex: 0,
   backgroundColor: 'transparent',

@@ -25,6 +25,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/srs/srs_card_video_channel.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -46,6 +47,7 @@ abstract class SrsCardVideoPlayer {
   /// 打开本地文件 [path]，停在开头（不出声）。
   Future<void> open(String path);
 
+  @startsPlayback
   Future<void> play();
 
   Future<void> pause();
@@ -520,7 +522,7 @@ class _SrsCardVideoClipState extends ConsumerState<SrsCardVideoClip>
     try {
       await player.setVolume(ref.read(srsReviewVolumeProvider));
       await player.open(file.path);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       if (!_isCurrent(token)) return null;
       ErrorLogService.instance.logDiagnostic(
         'SrsCardVideoClip.open',
@@ -609,7 +611,7 @@ class _SrsCardVideoClipState extends ConsumerState<SrsCardVideoClip>
       if (generation != _runGeneration) return;
       _runArmed = true;
       await player.play();
-    } on Object catch (e) {
+    } on Exception catch (e) {
       ErrorLogService.instance.logDiagnostic(
         'SrsCardVideoClip.play',
         'play failed: ${widget.name}: $e',

@@ -94,7 +94,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -190,8 +190,8 @@ void main() {
       mediaType: MediaKind.epub,
       entryKey: alphaUid,
       kind: MediaImageKind.backdrop,
-      images: <({String path, String? sourceUrl})>[
-        (path: backdrop.path, sourceUrl: null),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (path: rootRegistry.toStored(backdrop.path), sourceUrl: null),
       ],
     );
     await pumpPage(tester);
@@ -219,8 +219,11 @@ void main() {
       mediaType: MediaKind.epub,
       entryKey: alphaUid,
       kind: MediaImageKind.backdrop,
-      images: <({String path, String? sourceUrl})>[
-        (path: '${storeDir.path}/gone.png', sourceUrl: null),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (
+          path: rootRegistry.toStored('${storeDir.path}/gone.png'),
+          sourceUrl: null,
+        ),
       ],
     );
     await pumpPage(tester);

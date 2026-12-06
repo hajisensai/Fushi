@@ -7,12 +7,9 @@
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:flutter/services.dart' show EventChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/music/apple_music/apple_music_native_bridge.dart'
-    show kAppleMusicNativeEventChannel;
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart'
@@ -61,21 +58,7 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
-  setUp(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          MockStreamHandler.inline(
-            onListen: (Object? _, MockStreamHandlerEventSink __) {},
-          ),
-        );
-  });
   tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          null,
-        );
     musicServerLocalCopyLookup = null;
   });
 
@@ -238,7 +221,7 @@ void main() {
           trackUid: uid,
           sourceKey: server.serverId,
           itemId: first.id,
-          filePath: file,
+          filePath: rootRegistry.toStored(file),
           downloadedAt: 1,
         ),
         track: musicServerRemoteTrackCompanion(server, first)!,

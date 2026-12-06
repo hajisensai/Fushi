@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_cli/cli_output.dart'
+    show CommandIo, kExitOk, kExitSelfUpdated;
 import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
@@ -434,12 +436,16 @@ void main() {
           );
       bool opened = false;
 
-      final int code = await withServerRuntime(config, false, (
-        ServerRuntime rt,
-      ) async {
-        opened = true;
-        return 0;
-      }, recoverSelfUpdate: recover);
+      final int code = await withServerRuntime(
+        config,
+        false,
+        (ServerRuntime rt) async {
+          opened = true;
+          return kExitOk;
+        },
+        io: const CommandIo(),
+        recoverSelfUpdate: recover,
+      );
       expect(code, kExitSelfUpdated);
       expect(opened, isFalse);
       expect(
@@ -458,12 +464,16 @@ void main() {
       expect(logText, contains('running executable was rolled back'));
 
       // 服务管理器拉起的（已还原的）旧版：无事可做，照常开库；锁已放掉。
-      final int next = await withServerRuntime(config, false, (
-        ServerRuntime rt,
-      ) async {
-        opened = true;
-        return 0;
-      }, recoverSelfUpdate: recover);
+      final int next = await withServerRuntime(
+        config,
+        false,
+        (ServerRuntime rt) async {
+          opened = true;
+          return kExitOk;
+        },
+        io: const CommandIo(),
+        recoverSelfUpdate: recover,
+      );
       expect(next, 0);
       expect(opened, isTrue);
     });

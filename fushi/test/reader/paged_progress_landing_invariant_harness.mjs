@@ -32,7 +32,7 @@ if (!resolveChrome()) {
 
 const PT = 24, PB = 32, PL = 20, PR = 28;
 const CONFIG = {
-  vnMode: false, continuousMode: false, perfTraceEnabled: false,
+  viewMode: 'paginated', perfTraceEnabled: false,
   chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: 0, dartPageHeight: 0,
   initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
 };
@@ -59,7 +59,7 @@ function page({ vertical, spread, paragraphs, continuous }) {
     const css = 'html,body{margin:0;padding:0}body{padding:24px 28px 32px 20px;font-size:21px;line-height:1.8}';
     return `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head>`
       + `<body>${chapter(paragraphs)}\n${payload.continuousEngine}\n`
-      + `<script>window.__fushiInstallShell(${JSON.stringify({ ...CONFIG, continuousMode: true })});</script>`
+      + `<script>window.__fushiInstallShell(${JSON.stringify({ ...CONFIG, viewMode: 'continuous' })});</script>`
       + '</body></html>';
   }
   // A body a fraction of a pixel short of the viewport: the page step (content

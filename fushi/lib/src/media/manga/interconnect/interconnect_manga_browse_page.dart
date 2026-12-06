@@ -123,7 +123,8 @@ class _InterconnectMangaBrowsePageState
             adapter: InterconnectLibraryAdapter(backend: _backend),
             service: OnlineMangaLibraryService(
               database: appModel.database,
-              rootDirectory: appModel.interconnectMangaLibraryRoot,
+              rootDirectory:
+                  appModel.onlineSourcesHost.interconnectMangaLibraryRoot,
               adapter: InterconnectLibraryAdapter(backend: _backend),
             ),
             seed: InterconnectMangaCatalog.entryFor(book),

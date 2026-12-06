@@ -67,9 +67,9 @@ Future<CollectionMemberTombstoneRow?> _sentinel(
         .getSingleOrNull();
 
 void main() {
-  test('v182 → v183：墓碑表加 auto_pruned，存量哨兵是 false；重跑幂等', () async {
+  test('v185 → v186：墓碑表加 auto_pruned，存量哨兵是 false；重跑幂等', () async {
     final Directory dir = Directory.systemTemp.createTempSync(
-      'auto_pruned_v183',
+      'auto_pruned_v186',
     );
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
@@ -82,12 +82,12 @@ void main() {
       deletedAt: 1,
     );
     await db.close();
-    // 退回 v182 的表形：去掉新列，user_version 回拨。
+    // 退回 v185 的表形：去掉新列，user_version 回拨。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute(
       'ALTER TABLE collection_member_tombstones DROP COLUMN auto_pruned',
     );
-    raw.execute('PRAGMA user_version = 182');
+    raw.execute('PRAGMA user_version = 185');
     raw.close();
 
     db = FushiDatabase.atFile(path, isMainProcess: false);
@@ -97,7 +97,7 @@ void main() {
     expect(row.autoPruned, isFalse);
     await db.close();
     final sqlite.Database check = sqlite.sqlite3.open(path);
-    expect(check.select('PRAGMA user_version').single.values.single, 183);
+    expect(check.select('PRAGMA user_version').single.values.single, 186);
     check.close();
   });
 
@@ -161,7 +161,7 @@ void main() {
       'cover_path': (db, id) => _sql(
         db,
         'UPDATE media_collections SET cover_path = ? WHERE id = ?',
-        <Object?>['/c.jpg', id],
+        <Object?>[StoredPath.external('/c.jpg').encode(), id],
       ),
       'anilist_id': (db, id) => _sql(
         db,
@@ -197,9 +197,8 @@ void main() {
       ),
       'source_folder_path': (db, id) => _sql(
         db,
-        "UPDATE media_collections SET source_folder_path = '/v' "
-        'WHERE id = ?',
-        <Object?>[id],
+        'UPDATE media_collections SET source_folder_path = ? WHERE id = ?',
+        <Object?>[StoredPath.external('/v').encode(), id],
       ),
       'organize_key': (db, id) => _sql(
         db,
@@ -337,6 +336,12 @@ void main() {
         '1, ?)',
         <Object?>[id],
       ),
+      '系列音量 / 倍速': (db, id) => _sql(
+        db,
+        'INSERT INTO video_collection_playback_settings (collection_id, '
+        'speed, speed_at, updated_at) VALUES (?, 1.5, 1, 1)',
+        <Object?>[id],
+      ),
       '私密标记（已取消也算）': (db, id) => _sql(
         db,
         'INSERT INTO media_privacy_flags (media_kind, entry_key, '
@@ -386,6 +391,41 @@ void main() {
         expect(await db.getMediaCollectionById(ids['Ghost']!), isNull);
       });
     }
+
+    test('守卫：每张外键指向 media_collections 的表都在清理判据里', () async {
+      // 成员表是判据的主体（B），不算「关联表」。
+      const Set<String> structural = <String>{'media_collection_items'};
+      final List<String> tables = <String>[
+        for (final QueryRow r
+            in await db
+                .customSelect(
+                  "SELECT name FROM sqlite_master WHERE type = 'table' "
+                  "AND name NOT LIKE 'sqlite_%'",
+                )
+                .get())
+          r.read<String>('name'),
+      ];
+      final List<String> missing = <String>[];
+      for (final String table in tables) {
+        final List<QueryRow> fks = await db
+            .customSelect("PRAGMA foreign_key_list('$table')")
+            .get();
+        final bool refsCollections = fks.any(
+          (QueryRow fk) => fk.read<String>('table') == 'media_collections',
+        );
+        if (!refsCollections || structural.contains(table)) continue;
+        if (!debugRemoteSeriesPruneCandidatesSql.contains('FROM $table ')) {
+          missing.add(table);
+        }
+      }
+      expect(
+        missing,
+        isEmpty,
+        reason:
+            '这些表挂在合集上却不在 _kRemoteSeriesPruneCandidatesSql 的判据里：'
+            '用户在合集上留下的东西会被存量清理连带删掉',
+      );
+    });
 
     test('AI 推断的作品图谱连接不算动过，随合集一起删', () async {
       final Map<String, int> ids = await _adoptGhosts(db, <String>['S']);

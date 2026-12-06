@@ -10,9 +10,9 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_asr_core/asr_core.dart'
-    show AsrAudioProfile, ModelDownloadEvent;
+import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart'
     show SubtitleAiUsageTally, kSubtitleAiReplyIncomplete;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
@@ -409,12 +409,12 @@ class _VideoSubtitleGenerateSheetState
   /// 识别模型是否已下载；null = 还在查。
   bool? _modelReady;
   String? _planError;
-  ModelDownloadEvent? _asrDownload;
+  ModelAssetProgress? _asrDownload;
   String? _asrDownloadError;
 
   VideoSubtitleMossProblem? _mossProblem;
   VideoSubtitleMossState? _mossState;
-  ModelDownloadEvent? _mossDownload;
+  ModelAssetProgress? _mossDownload;
   String? _mossDownloadError;
 
   AppVideoSubtitleCostEstimate? _estimate;
@@ -487,7 +487,7 @@ class _VideoSubtitleGenerateSheetState
   /// 换了模型选择（语言 / 分离开关）后接回那一套模型包进行中的下载（下载归全应用
   /// 登记表），没有就清掉上一套的进度。
   void _resumeAsrDownload() {
-    final Stream<ModelDownloadEvent>? asr = _service.asrModelPort
+    final Stream<ModelAssetProgress>? asr = _service.asrModelPort
         .resumeDownload(language: _language, audioProfile: _profileGuess);
     if (asr != null) {
       setState(() => _asrDownload = _starting);
@@ -531,13 +531,13 @@ class _VideoSubtitleGenerateSheetState
     if (_proofread) unawaited(_refreshEstimate());
     // 下载归全应用登记表、不归弹层（kZZmXQBv7E）：关掉再打开弹层时接回进行中的
     // 那条，进度照常显示、按钮不再亮——以前这里看不到它，再点一次就起第二条写者。
-    final Stream<ModelDownloadEvent>? asr = _service.asrModelPort
+    final Stream<ModelAssetProgress>? asr = _service.asrModelPort
         .resumeDownload(language: _language, audioProfile: _profileGuess);
     if (asr != null) {
       _asrDownload = _starting;
       unawaited(_followAsr(asr, _planKey));
     }
-    final Stream<ModelDownloadEvent>? moss = _service.mossPort.resumeEnsure();
+    final Stream<ModelAssetProgress>? moss = _service.mossPort.resumeEnsure();
     if (moss != null) {
       _mossDownload = _starting;
       unawaited(_followMoss(moss));
@@ -650,10 +650,11 @@ class _VideoSubtitleGenerateSheetState
     if (language != _language && _proofread) unawaited(_refreshEstimate());
   }
 
-  static const ModelDownloadEvent _starting = ModelDownloadEvent(
-    fileName: '',
+  static const ModelAssetProgress _starting = ModelAssetProgress(
     receivedBytes: 0,
-    totalBytes: 0,
+    totalBytes: null,
+    currentItem: null,
+    cancelling: false,
   );
 
   void _downloadAsr() {
@@ -677,16 +678,18 @@ class _VideoSubtitleGenerateSheetState
   ///
   /// 监听绑定发起时的选择：面板换了语言 / 分离开关后这条下载属于别的模型包，它的
   /// 进度 / 失败 / 完成都不能写进当前的模型状态（换回来时 [_resumeAsrDownload] 会
-  /// 重新接回）。退出 `await for` 只取消本监听，下载归 `sharedModelDownloads`，照常跑完。
+  /// 重新接回）。退出 `await for` 只取消本监听，下载归全应用 `modelAssets`，照常跑完。
   Future<void> _followAsr(
-    Stream<ModelDownloadEvent> download,
+    Stream<ModelAssetProgress> download,
     _AsrPlanKey key,
   ) async {
     try {
-      await for (final ModelDownloadEvent e in download) {
+      await for (final ModelAssetProgress e in download) {
         if (!mounted || key != _planKey) return;
         setState(() => _asrDownload = e);
       }
+    } on ModelAssetCancelled {
+      // 别处（设置页按包）取消了：不算失败，下面重查一遍状态。
     } catch (error) {
       if (mounted && key == _planKey) {
         setState(() => _asrDownloadError = '$error');
@@ -706,12 +709,14 @@ class _VideoSubtitleGenerateSheetState
   }
 
   /// 跟一条 MOSS 下载的进度（同 [_followAsr]）。
-  Future<void> _followMoss(Stream<ModelDownloadEvent> download) async {
+  Future<void> _followMoss(Stream<ModelAssetProgress> download) async {
     try {
-      await for (final ModelDownloadEvent e in download) {
+      await for (final ModelAssetProgress e in download) {
         if (!mounted) return;
         setState(() => _mossDownload = e);
       }
+    } on ModelAssetCancelled {
+      // 别处取消了：不算失败，下面重查一遍状态。
     } catch (error) {
       if (mounted) setState(() => _mossDownloadError = '$error');
     }
@@ -1041,11 +1046,9 @@ class _VideoSubtitleGenerateSheetState
     );
   }
 
-  Widget _downloadProgress(ModelDownloadEvent e) => Padding(
+  Widget _downloadProgress(ModelAssetProgress e) => Padding(
     padding: const EdgeInsets.only(top: 8),
-    child: FushiLinearProgressIndicator(
-      value: e.totalBytes > 0 ? e.receivedBytes / e.totalBytes : null,
-    ),
+    child: FushiLinearProgressIndicator(value: e.fraction),
   );
 
   Widget _languageControl() => Column(
@@ -1168,7 +1171,7 @@ class _VideoSubtitleGenerateSheetState
         key: const ValueKey<String>('video-subtitle-ai-model-ready'),
       );
     }
-    final ModelDownloadEvent? progress = _asrDownload;
+    final ModelAssetProgress? progress = _asrDownload;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -1192,7 +1195,7 @@ class _VideoSubtitleGenerateSheetState
 
   Widget _segmenterControl() {
     final VideoSubtitleMossState? moss = _mossState;
-    final ModelDownloadEvent? progress = _mossDownload;
+    final ModelAssetProgress? progress = _mossDownload;
     final bool canDownload =
         moss != null && !moss.ready && moss.unavailableReason == null;
     return Column(

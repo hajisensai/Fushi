@@ -411,9 +411,14 @@ void main() {
             '其余必须交回注册表（否则 LT/RT、播放键在查词模式里被静默吞掉）',
       );
       expect(gp, contains('ReaderCaretRouter.decideGamepad(button)'));
+      // 弹窗面上的模态选词经分派计划共享入口按查词弹窗界面解析（命中就在弹窗上
+      // 执行，行为钉子在 popup_gamepad_mapping_test）。
       expect(
         gp,
-        contains('tryDictionaryPopupGamepadButton('),
+        allOf(
+          contains('resolveSurfaceGamepadButton('),
+          contains('ShortcutSurface.dictionaryPopup'),
+        ),
         reason: '弹窗面上 X 制卡 / Y 发音与手柄查词模式同键，不能被模态路由吞掉',
       );
       expect(gp, isNot(contains('videoEnterCaret')));

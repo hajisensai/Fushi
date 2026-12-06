@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import '../ops/op_routes.dart';
+import 'package:fushi_cli/src/cli_output.dart' show jsonLine;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/op_routes.dart';
 
 /// `fushi_cli srs …`：复习：牌组 / 笔记 / 统计 / 冲突 / 重复笔记合并（路由在 engine `packages/fushi_engine/lib/srs/srs_ctl_routes.dart`，app 侧装配见 `fushi/lib/src/ops/ctl_srs_routes.dart`）。
 ///
@@ -515,8 +514,9 @@ CtlRequestSpec _buildDismiss(CtlCommandContext c) {
     for (final String id in c.rest)
       if (id.trim().isNotEmpty) id.trim(),
   }.toList();
-  if (notes.length < 2)
+  if (notes.length < 2) {
     throw const CtlUsageError('至少给两条笔记 <noteId> <noteId...>');
+  }
   return CtlRequestSpec.post(
     '$_root/duplicates/dismiss',
     body: <String, Object?>{'notes': notes},
@@ -646,7 +646,7 @@ String _renderNoteBatch(Object? data) {
       if (row is! Map) continue;
       out.write(
         '\n  ${row['note']}  ${row['field']}: '
-        '${jsonEncode(row['before'])} → ${jsonEncode(row['after'])}',
+        '${jsonLine(row['before'])} → ${jsonLine(row['after'])}',
       );
     }
   }

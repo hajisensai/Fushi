@@ -254,6 +254,41 @@ void main() {
       expect(await db.getAllMediaCollections(), hasLength(1));
     });
 
+    test('库换代（切资料 / 恢复备份）：上一代的物化记录作废，写入按新库重新物化', () async {
+      final VideoLibraryMembership m = await overlay(<RemoteVideoInfo>[
+        _ep('video/a1', 'Alpha', 0),
+        _ep('video/a2', 'Alpha', 1),
+      ]);
+      final int virtualId = m.primary['video|video/a1']!;
+      await db.updateMediaCollectionSubtitleLanguage(virtualId, 'ja');
+      final int oldRealId = (await db.getAllMediaCollections()).single.id;
+      expect(
+        VirtualCollectionRegistry.instance.materializedIdOf(virtualId),
+        oldRealId,
+      );
+
+      final FushiDatabase next = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(next.close);
+      VirtualCollectionRegistry.instance.attachDatabase(() => next);
+      expect(
+        VirtualCollectionRegistry.instance.materializedIdOf(virtualId),
+        isNull,
+      );
+      expect(VirtualCollectionRegistry.instance.materializedSeries, isEmpty);
+
+      await next.updateMediaCollectionSubtitleLanguage(virtualId, 'en');
+      final MediaCollectionRow fresh =
+          (await next.getAllMediaCollections()).single;
+      expect(fresh.name, 'Alpha');
+      expect(fresh.subtitleLanguage, 'en');
+      expect(
+        (await next.getCollectionItems(fresh.id)).map((i) => i.entryKey),
+        <String>['video/a1', 'video/a2'],
+      );
+    });
+
     test('标签 / 隐私写入虚拟合集：键换成真合集 id', () async {
       final VideoLibraryMembership m = await overlay(<RemoteVideoInfo>[
         _ep('video/a1', 'Alpha', 0),

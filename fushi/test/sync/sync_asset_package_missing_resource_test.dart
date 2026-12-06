@@ -65,20 +65,24 @@ Future<(File, File, File)> _seedSrtBackedBook(
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: 'ttu-77',
-      audioRoot: Value(sourceAudio.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       alignmentFormat: 'srt',
-      alignmentPath: alignment.path,
+      alignmentPath: rootRegistry.toStored(alignment.path),
     ),
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
-      uid: 'srt-77',
+      uid: 'srtbook_epub_ttu-77',
       title: 'Paired',
-      audioRoot: Value(sourceAudio.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: alignment.path,
-      coverPath: Value(cover.path),
+      audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
+      srtPath: rootRegistry.toStored(alignment.path),
+      coverPath: Value(rootRegistry.toStored(cover.path)),
       importedAt: 7,
       bookKey: const Value('ttu-77'),
     ),
@@ -121,7 +125,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-77',
-            srtBookUid: 'srt-77',
+            srtBookUid: 'srtbook_epub_ttu-77',
             outputFile: File(p.join(temp.path, 'incomplete.fushiaudio')),
           );
 
@@ -162,7 +166,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-77',
-            srtBookUid: 'srt-77',
+            srtBookUid: 'srtbook_epub_ttu-77',
             outputFile: File(p.join(temp.path, 'incomplete.fushiaudio')),
           );
 
@@ -178,7 +182,7 @@ void main() {
 
       // 关键：绝不能留下指向不存在文件的 DB 行。
       expect(await targetDb.getAllAudiobooks(), isEmpty);
-      expect(await targetDb.getSrtBookByUid('srt-77'), isNull);
+      expect(await targetDb.getSrtBookByUid('srtbook_epub_ttu-77'), isNull);
       expect(
         File(p.join(targetAudio.path, 'ttu-77', 'track01.m4b')).existsSync(),
         isFalse,
@@ -206,9 +210,11 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-standalone-77',
           title: 'Standalone',
-          audioRoot: Value(sourceAudio.path),
-          audioPathsJson: Value(jsonEncode(<String>[voice.path])),
-          srtPath: subs.path,
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[voice.path]),
+          ),
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 9,
           bookKey: const Value(''),
         ),
@@ -252,7 +258,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-77',
-            srtBookUid: 'srt-77',
+            srtBookUid: 'srtbook_epub_ttu-77',
             outputFile: File(p.join(temp.path, 'nocover.fushiaudio')),
           );
 
@@ -262,9 +268,14 @@ void main() {
         audioDatabaseRoot: targetAudio,
       );
 
-      final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-77'))!;
+      final SrtBookRow srt = (await targetDb.getSrtBookByUid(
+        'srtbook_epub_ttu-77',
+      ))!;
       expect(srt.coverPath, isNull, reason: '封面是装饰性资源：缺了置空，不编路径');
-      expect(File(srt.srtPath).existsSync(), isTrue);
+      expect(
+        File(rootRegistry.localPathOrEmpty(srt.srtPath)).existsSync(),
+        isTrue,
+      );
     });
 
     test('向后兼容：旧格式 manifest（无 missingResources 键）导入仍成功', () async {
@@ -283,7 +294,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-77',
-            srtBookUid: 'srt-77',
+            srtBookUid: 'srtbook_epub_ttu-77',
             outputFile: File(p.join(temp.path, 'healthy.fushiaudio')),
           );
 
@@ -313,15 +324,21 @@ void main() {
       final AudiobookRow audiobook = (await targetDb.getAudiobookByBookKey(
         'ttu-77',
       ))!;
-      final List<dynamic> audioPaths =
-          jsonDecode(audiobook.audioPathsJson!) as List<dynamic>;
+      final List<dynamic> audioPaths = rootRegistry.localPathsOrEmpty(
+        audiobook.audioPathsJson!,
+      );
       expect(audioPaths, hasLength(1));
       expect(
         File(audioPaths.single as String).existsSync(),
         isTrue,
         reason: '旧格式包必须照常导入，且落地路径真实存在',
       );
-      expect(File(audiobook.alignmentPath).existsSync(), isTrue);
+      expect(
+        File(
+          rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
+        ).existsSync(),
+        isTrue,
+      );
     });
 
     test('向后兼容：旧格式坏包（resources 不全、无新键）也必须被拒绝', () async {
@@ -344,7 +361,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-77',
-            srtBookUid: 'srt-77',
+            srtBookUid: 'srtbook_epub_ttu-77',
             outputFile: File(p.join(temp.path, 'incomplete.fushiaudio')),
           );
       // 抹掉新键，还原成「旧版本产出的坏包」：判据只能是 resources 映射本身。
@@ -392,8 +409,8 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-folder-1',
           title: 'Folder mode',
-          audioRoot: Value(sourceAudio.path),
-          srtPath: subs.path,
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 3,
           bookKey: const Value(''),
         ),
@@ -420,8 +437,9 @@ void main() {
       );
 
       final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-folder-1'))!;
-      final List<dynamic> audioPaths =
-          jsonDecode(srt.audioPathsJson!) as List<dynamic>;
+      final List<dynamic> audioPaths = rootRegistry.localPathsOrEmpty(
+        srt.audioPathsJson!,
+      );
       expect(audioPaths, hasLength(2), reason: 'folder 模式的书导入后必须真的有音频');
       for (final dynamic path in audioPaths) {
         expect(File(path as String).existsSync(), isTrue);
@@ -451,8 +469,8 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-folder-empty',
           title: 'Folder empty',
-          audioRoot: Value(sourceAudio.path),
-          srtPath: subs.path,
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 4,
           bookKey: const Value(''),
         ),

@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_diag_stats.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/video/video_black_flicker_detector.dart';
@@ -21,6 +21,9 @@ import 'package:fushi/src/media/video/video_episode_start_policy.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
 import 'package:fushi/src/media/video/video_external_audio_tracks.dart';
 import 'package:fushi/src/media/video/video_local_sidecar_audio.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoExternalAudioTrack;
 import 'package:fushi/src/startup/media_handle_registry.dart';
@@ -29,7 +32,9 @@ import 'package:fushi/src/media/video/video_hdr_output.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_playable_end.dart';
 import 'package:fushi/src/media/video/mpv_cache_snapshot.dart';
+import 'package:fushi/src/media/video/native_seek_event_source.dart';
 import 'package:fushi/src/media/video/raw_video_frame.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi_engine/media/image_kernels.dart'
     show decodeOcrRgbaImageNative;
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
@@ -46,6 +51,9 @@ import 'package:fushi/src/media/video/subtitle_text_override.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_playback_source.dart';
 import 'package:fushi/src/media/video/video_shader_manager.dart';
+import 'package:fushi/src/media/video/video_subtitle_track_texts.dart'
+    as subtitle_track_texts;
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi/src/media/video/web_video_platform_player.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
@@ -69,6 +77,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 // VideoChapter 搬到了叶子文件 video_chapter.dart；这里再导出，原有 import 不用改。
 export 'package:fushi/src/media/video/video_chapter.dart';
@@ -207,6 +216,17 @@ int chapterIndexForPositionIn(List<VideoChapter> chapters, int posMs) {
 ///   不 `new Player()`，因为测试宿主无 libmpv，构造即抛。真正实例化放在 [load]。
 /// - cue 选择逻辑抽成可测的 [updateCueForPosition]，并经 [debugUpdateCueForPosition]
 ///   暴露给单测——单测只调 [setCues] + [debugUpdateCueForPosition]，不触发 Player。
+/// 「发出过一次 seek」这个事实（[VideoPlayerController.latestSeekIssue]）。只能由控制器发，
+/// 没有可以拿去比较的整数：要知道「这之后有没有再 seek 过」就问
+/// [isLatestOf]。
+final class SeekIssue {
+  SeekIssue._();
+
+  /// 这仍是 [controller] 最近一次发出的 seek（之后没有再发过）。
+  bool isLatestOf(VideoPlayerController controller) =>
+      identical(controller._latestSeekIssue, this);
+}
+
 class VideoPlayerController extends ChangeNotifier
     implements VideoPlaybackSource {
   VideoPlayerController() {
@@ -281,116 +301,47 @@ class VideoPlayerController extends ChangeNotifier
   /// 之后恢复纯位置推导。只影响「点列表/上下句跳转后那一瞬」，不碰连续播放的自动跟随。
   int? _seekTargetCueIndex;
 
-  /// 「在途 seek 宽限」剩余 tick 配额（仅 [_seekTargetCueIndex] 非空时有意义）。
+  /// 在途 seek 的唯一记账处（见 [SeekTracker]）。
   ///
-  /// **修 TODO-565 复核退回的真机时序漏洞。** [skipToCue] 置 [_seekTargetCueIndex] 后
-  /// `await seekMs(startMs-preRoll)` 是异步的，但 media_kit 的 `player.state.position`
-  /// 不随 seek 同步更新（见本类 1481-1484 行注释，与 [_restoreTargetMs] 守护同一个 lag）。
-  /// 125ms tick 在 seek 真落地前会先读到 **seek 之前的旧 position**：点靠后行时旧位置
-  /// 远早于引导窗口 → [cueSnapIndex] 情形 2「远离窗口」清快照；点靠前行时旧位置已过目标
-  /// 句首 → 情形 1 清快照。等真落点 `startMs-preRoll` 的 tick 到来，快照已被清 →
-  /// [JsonAlignmentParser.findCueIndex] 反推 N-1 → off-by-one 真机复发。
+  /// media_kit 的 `player.state.position` 不随 seek 同步更新，暂停态更是长时间停在
+  /// 跳转前的旧位置。需要「seek 落地了没有」的地方都读这一条在途记录：
   ///
-  /// 根因：[cueSnapIndex] 的「远离窗口 → 清快照」无法区分「用户手动 seek 拉走（该清）」
-  /// 与「[skipToCue] 自己的 seek 还在途、position 暂停在旧远处（不该清）」。
+  /// - 字幕活动集 / 字幕时钟：普通 seek 在途时按目标位置算（[SeekTracker.reconcile]），
+  ///   旧字幕不会被滞后的旧位置反复确认（BUG-796 / BUG-3313）；
+  /// - 跳句高亮：[skipToCue] 的 seek 在途时 [_seekTargetCueIndex] 快照一直保留，落地后才按
+  ///   几何清（TODO-565 / BUG-378 / BUG-3488）；
+  /// - [resumePositionMs]：按当前位置重开流（换画质 / 换音轨）取在途目标（BUG-2731）；
+  /// - 进度写入：恢复上次进度的 seek 在途时不写（BUG-179 / BUG-1288）。
   ///
-  /// 修法（沿用 [_restoreGuardTicksLeft] 有界宽限范式，**不碰** [cueSnapIndex] 几何）：
-  /// 仅 [skipToCue] 路径在置目标时把配额充满；position **首次进入引导窗口之前**，若
-  /// [cueSnapIndex] 判「远早于窗口」（情形 2）要清快照，先消耗一格宽限、改为保留快照并
-  /// snap 回目标句（让快照撑到 seek 落地）。position 一旦首次进入引导窗口（情形 3）或
-  /// 自然越过目标句首（情形 1）即作废宽限、恢复正常清除语义。配额耗尽（seek 永不落地，
-  /// 慢设备 / libmpv 丢弃，对齐 BUG-179）也放弃保护，绝不永久把高亮钉在旧目标上。
-  ///
-  /// 用户**主动** seek（[seekRelative] / 收藏句直接 [seekMs]）走的是别的入口、不置本
-  /// **cue-snap** 宽限，且 [seekRelative] 显式清宽限+快照——手动 seek 仍能立刻清快照，不被
-  /// 本保护误连坐。（普通 seek 的在途 lag 由另一套 [_plainSeekTargetMs] 处理，见其注释。）
-  int _seekSnapGraceTicksLeft = 0;
+  /// 落地与否由后端自己的事件说了算（[_bindSeekEvents]）：libmpv 是事件队列里的
+  /// `MPV_EVENT_PLAYBACK_RESTART`，网页后端是站点 `<video>` 的 seek 回执。没有拍数配额，
+  /// 也不从轮询到的位置去猜：卡在缓冲、暂停着等，都一直算在途；被拒 / 换片则立刻放手。
+  late final SeekTracker _seekTracker = SeekTracker(
+    livePositionMs: () => _livePosition,
+  );
 
-  /// 普通 seek（[seekRelative] / [seekToChapter] / 页面收藏句直接 [seekMs]，**非**
-  /// [skipToCue]）的「在途目标位置」（ms，effective 前的原始播放位置）；null = 无在途普通 seek。
-  ///
-  /// **修「±秒等普通跳转到 gap 后旧字幕不消失（尤其暂停重听时）」。** media_kit 的
-  /// `player.state.position` 不随 seek 同步更新（与 [_seekTargetCueIndex] 注释同一 lag），
-  /// **暂停态更是长时间停在旧位置**（有声书 `AudiobookPlayerController._explicitSeekInFlight`
-  /// 同结论：暂停态 positionStream 不推进、`seek` 仍吐旧位置）。125ms tick
-  /// （[updateCueForPosition]）在 seek 落地前逐拍读到旧 position → [JsonAlignmentParser.findCueIndex]
-  /// 反推旧句 → 旧字幕被反复确认、一直挂着。[skipToCue] 用 [_seekTargetCueIndex] 快照抑制了
-  /// 这个 lag，但普通 seek 历史上**有意未置**保护（见 [_seekSnapGraceTicksLeft] 注释末段），
-  /// 于是暴露本 bug。
-  ///
-  /// 修法对齐有声书 `_explicitSeekInFlight` 抑制范式：[seekMs] 一发 seek 就记下目标位置、
-  /// 并立刻按目标位置**权威同步一次字幕**（直接调 [_syncCueForPosition]，不经 tick 的位置
-  /// 调和），字幕即时反映跳转目的地（gap 则消失）；随后 tick 经 [_reconcileSeekInFlightPosition]
-  /// 在 seek 落地前把「读到的旧 position」替换成目标位置——**暂停态无限期保持**（等按播放），
-  /// **播放态给有界宽限**（[_plainSeekGraceTicksLeft]）等真实位置落定后放行。与 [skipToCue]
-  /// 的 [_seekTargetCueIndex] 快照互斥（后者非空时本调和让路、不双重抑制；[skipToCue] 走
-  /// [_rawSeekMs] 也不置本状态）。
-  int? _plainSeekTargetMs;
+  /// 播放器适配边界：实时位置 [positionMs] 以 [LivePositionMs] 交给 [_seekTracker]，
+  /// 对外的最佳已知位置（[resumePositionMs] / [subtitleClockMs] …）都是
+  /// [BestKnownPositionMs]，两者之间写不出比较。
+  LivePositionMs? get _livePosition {
+    final int? pos = positionMs;
+    return pos == null ? null : LivePositionMs(pos);
+  }
 
-  /// 普通 seek 在途宽限剩余 tick（仅**播放态**消耗；暂停态无限期保持目标、不计此配额）。
-  /// 复用 [_seekSnapGraceTicks] 同一 2 秒量级：播放态真实位置通常一两拍即落定，配额耗尽
-  /// （慢设备 / 永不落定）也放行真实位置，绝不永久把字幕钉在旧目标上。
-  int _plainSeekGraceTicksLeft = 0;
+  StreamSubscription<SeekSettlement>? _seekSettledSub;
+  StreamSubscription<SeekBackendEvent>? _seekEventsSub;
+  Player? _seekEventsPlayer;
 
-  /// 最近一次 seek 的目标位置，**直到真实位置落到它附近才清**（BUG-2731）。
-  ///
-  /// 与 [_plainSeekTargetMs] 不同：那一个只管字幕、播放态最多保 2 秒；这一个服务
-  /// 「按当前位置重开流」的调用方（换画质 / 换音轨 / 自适应降档），不设拍数上限。
-  /// 远端流一次 seek 要重新发 Range 请求，缓冲几秒很常见，这期间 mpv 吐的 position
-  /// 还是 seek 之前的旧值——拿它重开，用户刚滑到的位置就被抹掉，看着像「没滑」。
-  int? _pendingSeekLandingMs;
+  /// 会回报 seek 收场的后端（[_bindSeekEvents] / [bindSeekBackend] 挂上）。没有它就
+  /// 不登记在途记录——没人能让它收场（未 [load] 的控制器、不回报的后端都一样）。
+  SeekEventSource? _seekBackend;
 
-  /// 落地判据：真实位置进入目标 ±这个窗口即算 seek 已落定。
-  ///
-  /// 用双向窗口而不是「≥ 目标」：往回 seek 时滞后的旧位置本来就大于目标，单向判据
-  /// 会在 seek 刚发出就误判落地。窗口外的旧位置都是「还没落地」。
-  static const int _kSeekLandingWindowMs = 1500;
+  final StreamController<void> _framePresented =
+      StreamController<void>.broadcast(sync: true);
 
-  /// 「seek 已经结束（哪怕没落在目标附近）」的判据：seek 命令**确认已下发**之后，
-  /// 「在播、不缓冲、位置正常推进」累计推进满这么多毫秒（BUG-2731 后续）。
-  ///
-  /// 只看 ±窗口会让**从未落地**的 seek 目标永久残留：seek 被忽略（直播 / 不可 seek 的
-  /// 流）、失败（Range 出错）或被关键帧吸附到窗口之外，播放照常继续，几分钟后手动
-  /// 换档仍跳回那个过期目标，停止上报也报旧位置。seek 真在途时 mpv 不会一边缓冲一边
-  /// 往前播旧内容，所以「下发之后持续正常推进」本身就是「这次 seek 已经收场」的证据。
-  ///
-  /// 按**累计推进量**而不是连续拍数：低帧率 / VFR 片源（帧间隔 > 125ms）和定时器抖动
-  /// 都会让相邻两拍读到同一位置，那一拍既不加也不归零；只有缓冲、暂停、倒退或跳变才
-  /// 归零。这不是超时：卡在缓冲、暂停或位置不动时累计量一毫秒都不涨。
-  ///
-  /// 为什么必须等「确认已下发」：`Player.seek` 要先拿到播放器内部锁、等视频控制器初始化，
-  /// 才真正发 `mpv_command_async`；在那之前旧内容照常「在播、不缓冲、推进」。若从登记
-  /// 就开始累计，锁被占 ≥1 秒时目标会在 seek 还没发出去时就被误清。
-  ///
-  /// 为什么不用 mpv 的 `seeking` 属性（media_kit 1.2.6 可以用事件式 `observeProperty`
-  /// 观测它）：属性观测会合并快速的 yes→no 翻转——短 seek 可能一次 `yes` 都观测不到；
-  /// 而且 seek 失败时它同样回落到 `no`。两条都让「`seeking` 回落」无法区分「落地了」与
-  /// 「根本没发生 / 已失败」，携带的信息不比「下发后播放已恢复且在推进」更多。
-  static const int _kSeekSettledAdvanceMs = 1000;
-
-  /// 一拍内「正常推进」的位移上限（毫秒）：125ms 一拍，1000ms 覆盖到 8 倍速；更大的
-  /// 跳变是 seek 落地 / 换位本身，不算推进（累计量归零后重新积）。
-  static const int _kSeekSettledMaxStepMs = 1000;
-
-  /// 确认下发后累计的「正常推进」毫秒数（见 [_kSeekSettledAdvanceMs]）。
-  int _seekSettledAdvanceMs = 0;
-
-  /// 上一拍的原始位置，用来判「推进」；每次登记新目标都复位。
-  int? _seekSettlePrevPosMs;
-
-  /// 当前在途目标对应的 seek 命令是否已确认下发（`player.seek` 的 Future 已完成）。
-  /// 未确认时不累计推进（见 [_kSeekSettledAdvanceMs]）；落地窗口判据不受影响。
-  bool _pendingSeekDispatched = false;
-
-  /// 每登记一次在途目标 +1，给异步的「下发确认」认领：确认回来时目标已被更新的 seek
-  /// 覆盖，就不能替新目标背书。
-  int _pendingSeekToken = 0;
-
-  /// 每发出一次 seek 就 +1（[seekMs] / [notifyExternalSeek] / [skipToCue] 等全部入口）。
-  ///
-  /// 给「按采样判断网况」的消费者（互联自适应画质）区分「这段缓冲是用户 seek 引起的」
-  /// 与「网络真的跟不上」（BUG-2731）。
-  int _seekGeneration = 0;
+  /// 最近一次发出的 seek（[seekMs] / [notifyExternalSeek] / [skipToCue] 等全部入口各发
+  /// 一个新的 [SeekIssue]）。
+  SeekIssue _latestSeekIssue = SeekIssue._();
 
   /// 音画延迟（毫秒）：正值表示"视频比文字先播"，查 cue 时把位置往回拨。
   int _delayMs = 0;
@@ -826,7 +777,7 @@ class VideoPlayerController extends ChangeNotifier
   StreamSubscription<Duration>? _durationReadySub;
 
   /// 最近一次显式 seek 的目标（毫秒，只进 EOF 诊断日志，见 [_logEndOfFile]）。
-  int? _lastSeekTargetForDiag;
+  SeekTargetMs? _lastSeekTargetForDiag;
 
   /// 本次 load 的「可达末尾」时长修正（容器时长比音视频轨长时生效，见
   /// [VideoPlayableEndCorrection]）。换集 / 销毁时 dispose，不能盖到下一集的时长上。
@@ -988,57 +939,6 @@ class VideoPlayerController extends ChangeNotifier
   /// 下一片没有 header 时要显式清掉，否则上一站的 Referer 串到下一站。
   bool _httpHeaderFieldsApplied = false;
 
-  /// 恢复 seek 的目标位置（毫秒）；非 null 表示「正在恢复上次进度，seek 尚未落地」。
-  ///
-  /// media_kit 在 `open(play:false)` 刚返回时 player 常未就绪（position/duration 仍
-  /// 为 0），此刻 [load] 发出的 seek 会被丢弃；随后 125ms tick 读到 0 会经
-  /// [_maybeSavePosition] 把 **0 持久化、覆盖掉真实进度**，导致「每次进去都回到 0」。
-  /// 设此守护后，三个写入点（tick / [flushPosition] / [_forceSavePositionSync]）在
-  /// position 追上目标（容差 1.5s）之前一律不写，position 追上后由 [_isRestoringPast]
-  /// 清除守护、恢复正常持久化。
-  int? _restoreTargetMs;
-
-  /// 恢复守护剩余的宽限观测次数（仅 [_restoreTargetMs] 非空时有意义）。
-  ///
-  /// 旧实现的守护**只**靠「position 追上目标」清除（[_isRestoringPast]）。但 seek 在
-  /// 慢设备 / 大文件 / 软解（Android 尤甚）上可能被 libmpv 丢弃或迟迟不落地：position
-  /// 停在 0 附近从头播 → `posMs >= target-1500` 永不成立 → 守护**永久**不清 → 这一程
-  /// 用户从头看的每一秒进度全被三个写入点跳过，退出时 [flushPosition] 也被跳过 →
-  /// 表现为「安卓视频退出重进既没回到上次位置、这次的进度也没记住」（BUG-179）。
-  ///
-  /// 修法：给守护加一个**有界宽限**。每次写入点观测到「仍未追上目标」就消耗一格；
-  /// 配额耗尽（[_restoreGuardGraceTicks] 格）说明 seek 实际未落地（恢复失败），
-  /// 主动**放弃守护**让后续写入恢复正常——宁可这一程从 0 起记，也不再永久吞掉进度。
-  /// 追上目标（正常恢复）仍立即清守护，配额不消耗到底。每次 [load] 设守护时重置。
-  int _restoreGuardTicksLeft = 0;
-
-  /// 恢复守护的宽限观测次数上限。守护检查 [_isRestoringPast] 由 125ms 周期 tick
-  /// （[updateCueForPosition]→[_maybeSavePosition]）驱动，故配额按 tick 计：
-  /// 80 次 × 125ms ≈ **10 秒** 仍未追上目标，即判定 seek 落地失败、放弃恢复守护。
-  /// 取值需 > [_waitUntilSeekable] 的 5 秒上限，给慢设备留出 open→可 seek→seek 真正
-  /// 反映到 position 的余量；退出路径的 [flushPosition]/[_forceSavePositionSync] 也各
-  /// 消耗一格，配额宽裕到不会因正常退出误判。
-  static const int _restoreGuardGraceTicks = 80;
-
-  /// 「在途 seek 宽限」的 tick 配额上限（[_seekSnapGraceTicksLeft] 充值量）。
-  ///
-  /// 由 125ms tick（[updateCueForPosition]）消耗。配额需 ≥ media_kit `seek` 从请求到
-  /// position 真反映出来的滞后窗口：常见容器关键帧吸附几十~几百 ms，慢设备 / 软解更久。
-  /// 取 16 次 × 125ms = **2 秒**——足够覆盖绝大多数 seek 落地延迟，又远小于
-  /// [_restoreGuardGraceTicks]（10 秒）：保护只覆盖「这一次跳转的 seek 在途」短瞬，
-  /// 真落地后由「首次进入引导窗口」立即作废，不会拖到 2 秒。永不落地时 2 秒后放弃保护。
-  /// 只在**播放态**消耗：暂停态 position 不推进，等多久都不代表 seek 失败（BUG-3488）。
-  static const int _seekSnapGraceTicks = 16;
-
-  /// 普通 seek「落地判据」容差（ms）：播放态下真实 position 进入 `[目标 − 本容差,
-  /// 目标 + [_kSeekLandingWindowMs]]` 即判 seek 落定、放行真实位置（普通 seek 无 preRoll、
-  /// 落点≈目标，取 250ms 足够吸收关键帧吸附尾差与一拍 tick 推进）。见 [plainSeekLanded]。
-  static const int _kPlainSeekLandToleranceMs = 250;
-
-  /// 普通 seek 发出时的原始位置（判「往回跳时读到的是不是跳转前的旧位置」用）；
-  /// 与 [_plainSeekTargetMs] 同置同清。
-  int? _plainSeekFromMs;
-
   /// 位置持久化回调：整秒变化时调用，由上层（repository）落库。
   Future<void> Function(String bookUid, int positionMs)? onPositionWrite;
 
@@ -1137,8 +1037,11 @@ class VideoPlayerController extends ChangeNotifier
   ///   帧**画（遮蔽层同理读 [effectivePositionMs]），seek 在途时画面上还是跳转前那句，取句读
   ///   真实 [positionMs]——与 [currentGraphicSubtitleCue] 无 `sub-start` 时的按位置取句同一个
   ///   时钟，同一次操作不会出现两个「当前句」。
-  int? get miningPositionMs =>
-      _miningStreamIsGraphicTimings ? positionMs : subtitleClockMs;
+  BestKnownPositionMs? get miningPositionMs {
+    if (!_miningStreamIsGraphicTimings) return subtitleClockMs;
+    final LivePositionMs? live = _livePosition;
+    return live == null ? null : BestKnownPositionMs.live(live);
+  }
 
   /// [miningCues] 此刻是否落在图形字幕逐句时间表上（与 [miningCues] 同一判据）。
   bool get _miningStreamIsGraphicTimings =>
@@ -1282,15 +1185,19 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 「按当前位置重开流」该用的位置：有未落地的 seek 时取它的目标，否则取 [positionMs]。
   ///
-  /// 见 [_pendingSeekLandingMs]（BUG-2731）。
-  int? get resumePositionMs => _pendingSeekLandingMs ?? positionMs;
+  /// 远端流一次 seek 要重新发 Range 请求，缓冲几秒很常见，这期间 mpv 吐的 position
+  /// 还是 seek 之前的旧值——拿它重开，用户刚滑到的位置就被抹掉（BUG-2731）。
+  ///
+  /// 目标与实时位置二选一的最佳已知位置（[SeekTracker.bestKnownPosition]；A-B 端点、
+  /// 相对 seek 的基准按它算），是位置不是目标。
+  BestKnownPositionMs? get resumePositionMs => _seekTracker.bestKnownPosition();
 
   /// 取一次相对 seek 基准（= [resumePositionMs]）并记下（BUG-2731 后续）。
   ///
   /// 播放页把它接给 fork 的 `relativeSeekBasePosition`：fork 在一次横滑开始时只取
   /// 一次基准（整段拖动用同一个快照，拖动中途在途目标落地 / 清掉也不跳），拖动 HUD
   /// 读 [lastRelativeSeekBaseMs] 与它对齐，而不是每帧重读会变的 [resumePositionMs]。
-  int? captureRelativeSeekBaseMs() {
+  BestKnownPositionMs? captureRelativeSeekBaseMs() {
     _relativeSeekBaseCaptureCount++;
     return _lastRelativeSeekBaseMs = resumePositionMs;
   }
@@ -1302,16 +1209,19 @@ class VideoPlayerController extends ChangeNotifier
   int _relativeSeekBaseCaptureCount = 0;
 
   /// 最近一次 [captureRelativeSeekBaseMs] 取到的基准；从未取过为 null。
-  int? get lastRelativeSeekBaseMs => _lastRelativeSeekBaseMs;
-  int? _lastRelativeSeekBaseMs;
+  BestKnownPositionMs? get lastRelativeSeekBaseMs => _lastRelativeSeekBaseMs;
+  BestKnownPositionMs? _lastRelativeSeekBaseMs;
 
-  /// 见 [_seekGeneration]。
-  int get seekGeneration => _seekGeneration;
+  /// 最近一次发出的 seek。消费者记下它，之后问 [SeekIssue.isLatestOf] 就知道这期间有没有
+  /// 再发过 seek（截帧 / 识别途中 seek 了，结果属于旧画面），不拿整数计数去比。
+  SeekIssue get latestSeekIssue => _latestSeekIssue;
 
-  /// 登记一次已发出的 seek：计数 +1，并记下目标等它落地（见 [_pendingSeekLandingMs]）。
-  int _noteSeekIssued(int targetMs) {
-    _seekGeneration++;
-    _lastSeekTargetForDiag = targetMs;
+  /// 登记一次即将发出的 seek：计数 +1，并在 [_seekTracker] 里记成在途（[kind] 决定在途
+  /// 期间位置怎么调和）。必须在把命令交给播放器**之前**调。Player 的后端不会回报收场
+  /// 时不登记，返回 null。
+  SeekRequest? _noteSeekIssued(int targetMs, SeekKind kind) {
+    _latestSeekIssue = SeekIssue._();
+    _lastSeekTargetForDiag = SeekTargetMs(targetMs);
     // 显式 seek 撤掉「循环当前句」与 A-B 循环的武装（见 [_loopArmedCueIndex] /
     // [_abLoopArmed]）。
     _loopArmedCueIndex = null;
@@ -1320,7 +1230,25 @@ class VideoPlayerController extends ChangeNotifier
     // 落点 seek 不是（见 [_automaticSubtitleEndHold]）。
     if (!_automaticSubtitleEndHold) _remoteControlRevision++;
     _voidSubtitleEndHoldOfDepartedCue();
-    return _setPendingSeekLanding(targetMs);
+    return _beginTrackedSeek(kind, targetMs);
+  }
+
+  /// 在 [_seekTracker] 里登记一条**紧接着就交给后端**的 seek，并把这条记录绑到那条命令
+  /// 上（[SeekEventSource.tagNextSeek]）：收场事件按请求身份对回来。没有会回报的后端
+  /// 时不登记（并清掉在途记录），返回 null。
+  SeekRequest? _beginTrackedSeek(SeekKind kind, int targetMs) {
+    final SeekEventSource? backend = _seekBackend;
+    if (backend == null) {
+      _seekTracker.clear();
+      return null;
+    }
+    final SeekRequest request = _seekTracker.begin(
+      kind: kind,
+      targetMs: targetMs,
+      fromMs: positionMs,
+    );
+    backend.tagNextSeek(request);
+    return request;
   }
 
   /// 显式 seek 作废「当前句」的句尾暂停（mKqIAxIvZA）：把它记成已停过
@@ -1340,87 +1268,100 @@ class VideoPlayerController extends ChangeNotifier
     _lastSubtitleEndPauseCueIndex = current;
   }
 
-  /// 换在途目标（或清掉）的唯一入口：连同「已结束」判据的累积状态与下发确认一起复位，
-  /// 免得上一个目标攒下的推进量替新目标背书。返回本次登记的认领号，交给
-  /// [_confirmSeekDispatched]。
-  int _setPendingSeekLanding(int? targetMs) {
-    _pendingSeekLandingMs = targetMs;
-    _seekSettledAdvanceMs = 0;
-    _seekSettlePrevPosMs = null;
-    _pendingSeekDispatched = false;
-    return ++_pendingSeekToken;
-  }
-
-  /// [token] 对应的 seek 命令已确认下发：从现在起「正常推进」才开始作数。目标已被
-  /// 更新的登记覆盖（认领号对不上）时忽略。
-  void _confirmSeekDispatched(int token) {
-    if (token != _pendingSeekToken || _pendingSeekLandingMs == null) return;
-    _pendingSeekDispatched = true;
-    _seekSettledAdvanceMs = 0;
-    _seekSettlePrevPosMs = null;
-  }
-
-  /// seek 命令下发失败（`player.seek` 抛错）：这次 seek 没发生，在途目标作废。
-  void _abandonPendingSeek(int token) {
-    if (token != _pendingSeekToken) return;
-    _setPendingSeekLanding(null);
-  }
-
-  /// 等 [seek]（一次已登记目标的 `player.seek`）完成后确认下发；抛错则作废目标。
-  Future<void> _awaitSeekDispatch(int token, Future<void>? seek) async {
+  /// 等 [seek]（[request] 那次 `player.seek`）交到播放器手里；抛错（播放器已销毁）说明
+  /// 这次 seek 没发生，在途记录作废。命令被 libmpv 拒绝不抛错，走 [_onNativeSeekEvent]
+  /// 的失败事件。
+  Future<void> _awaitSeekDispatch(
+    SeekRequest? request,
+    Future<void>? seek,
+  ) async {
     try {
       await seek;
     } catch (_) {
-      _abandonPendingSeek(token);
+      if (request != null) _seekTracker.abandon(request);
       rethrow;
     }
-    _confirmSeekDispatched(token);
   }
 
-  /// 按 tick 读到的真实位置判定未落地的 seek 是否已收场：落到目标 ±窗口内（落地），
-  /// 或 seek 命令确认下发后累计 [_kSeekSettledAdvanceMs] 的「在播、不缓冲、位置正常
-  /// 推进」（seek 已结束但没落在目标附近——被忽略 / 失败 / 被吸附到别处）。
-  void _checkSeekLanded(int rawPosMs) {
-    final int? target = _pendingSeekLandingMs;
-    if (target == null) return;
-    if ((rawPosMs - target).abs() <= _kSeekLandingWindowMs) {
-      _setPendingSeekLanding(null);
-      return;
-    }
-    // 下发前旧内容照常推进，那不是 seek 收场的证据（见 [_kSeekSettledAdvanceMs]）。
-    if (!_pendingSeekDispatched) return;
-    final int? prev = _seekSettlePrevPosMs;
-    _seekSettlePrevPosMs = rawPosMs;
-    if (prev == null) return;
-    if (!isPlaying || isBuffering) {
-      _seekSettledAdvanceMs = 0;
-      return;
-    }
-    final int step = rawPosMs - prev;
-    // 同一位置（低帧率 / VFR / 定时器抖动）：既不加也不归零。
-    if (step == 0) return;
-    if (step < 0 || step > _kSeekSettledMaxStepMs) {
-      // 倒退或跳变：是位置被改了，不是正常播放。
-      _seekSettledAdvanceMs = 0;
-      return;
-    }
-    _seekSettledAdvanceMs += step;
-    if (_seekSettledAdvanceMs >= _kSeekSettledAdvanceMs) {
-      _setPendingSeekLanding(null);
-    }
+  /// 把 [player] 后端的 seek 回报接到 [_seekTracker]（[load] / [loadWeb] 各调一次；
+  /// 换集复用同一 Player 时重复调用幂等，Player 换了就改挂到新的上）。
+  ///
+  /// - libmpv（[NativePlayer]）：media_kit 补丁的 `seekEvents`，由事件队列里的命令回执、
+  ///   `MPV_EVENT_SEEK`、`MPV_EVENT_PLAYBACK_RESTART` 归到各条 seek 上；
+  /// - 网页后端（[WebVideoPlatformPlayer]）：站点 `<video>` 的 seek 回执。
+  ///
+  /// 其它后端不回报，[_seekBackend] 保持 null，seek 不登记在途记录。
+  void _bindSeekEvents(Player player) {
+    if (identical(_seekEventsPlayer, player)) return;
+    final Object? platform = player.platform;
+    final SeekEventSource? backend = switch (platform) {
+      NativePlayer() => NativeSeekEventSource(platform),
+      SeekEventSource() => platform,
+      _ => null,
+    };
+    _attachSeekBackend(backend);
+    _seekEventsPlayer = player;
   }
 
-  /// 测试可见：当前未收场的 seek 目标（null = 没有在途 seek）。
-  @visibleForTesting
-  int? get debugPendingSeekLandingMs => _pendingSeekLandingMs;
+  /// 给**没有 [Player]** 的控制器（内置网页播放页：播放器是站点自己的 `<video>`，位置经
+  /// [applyExternalPlaybackState] 注入）接上会回报 seek 收场的后端。页面自己把命令发给
+  /// 站点，发之前经 [skipToCue] / [notifyExternalSeek] 在这里登记；收场事件由 [backend]
+  /// 送回。不接 = 这只控制器的 seek 不登记在途记录。
+  void bindSeekBackend(SeekEventSource backend) {
+    assert(_player == null, 'a loaded controller binds its own player backend');
+    _attachSeekBackend(backend);
+  }
 
-  /// 测试可见：「seek 已结束」判据要求的累计推进毫秒数（断言用，避免硬编码漂移）。
-  @visibleForTesting
-  static int get debugSeekSettledAdvanceMs => _kSeekSettledAdvanceMs;
+  void _attachSeekBackend(SeekEventSource? backend) {
+    // 不清在途记录：[load] 在挂后端之前已经登记了这一片的起播点。
+    unawaited(_seekEventsSub?.cancel());
+    _seekEventsPlayer = null;
+    _seekSettledSub ??= _seekTracker.settled.listen(_onSeekSettled);
+    _seekBackend = backend;
+    _seekEventsSub = backend?.seekEvents.listen(_onBackendSeekEvent);
+  }
 
-  /// 测试可见：当前在途目标的 seek 命令是否已确认下发。
-  @visibleForTesting
-  bool get debugPendingSeekDispatched => _pendingSeekDispatched;
+  /// 后端没了（Player 销毁 / 释放句柄）：不会再有回报，在途记录作废。
+  void _unbindSeekEvents() {
+    unawaited(_seekEventsSub?.cancel());
+    _seekEventsSub = null;
+    _seekEventsPlayer = null;
+    _seekBackend = null;
+    _seekTracker.clear();
+  }
+
+  void _onBackendSeekEvent(SeekBackendEvent event) {
+    // 与 tick / [_onSeekSettled] 读的是同一个位置来源：落地这一刻它可能还是跳转前
+    // 的旧值，[SeekTracker.reconcile] 据此在它更新之前用落点顶着。
+    _seekTracker.onBackendEvent(event);
+    if (event.landed && !_framePresented.isClosed) _framePresented.add(null);
+  }
+
+  /// 后端每次在新位置把帧重新显示出来发一项（libmpv 的 `MPV_EVENT_PLAYBACK_RESTART`：
+  /// 绝对 / 相对 / 逐帧 seek、载入、循环都算；网页后端是 seek 落地）。要「新帧已经在
+  /// 屏上」这个时机的消费者（暂停态截帧 OCR）订阅它，不要按时间退避去试。
+  Stream<void> get framePresented => _framePresented.stream;
+
+  /// 一次 seek 收场了：落地 / 失败都立刻按可信位置重算一次字幕（不等下一拍 tick），并
+  /// 通知监听者（暂停态截帧 OCR 等「seek 之后」的消费者据此重取）。被顶替的不管——
+  /// 顶替它的那次 seek 自己会收场。
+  void _onSeekSettled(SeekSettlement settlement) {
+    if (settlement.outcome == SeekOutcome.superseded) return;
+    final int? raw = positionMs;
+    if (raw != null) updateCueForPosition(raw);
+    notifyListeners();
+  }
+
+  /// 每次 seek 收场（落地 / 失败 / 被顶替）发一项。需要「seek 之后」时机的功能订阅它，
+  /// 不要从轮询到的位置去猜。
+  Stream<SeekSettlement> get seekSettled => _seekTracker.settled;
+
+  /// 有 seek 在途（已发出、后端还没说落地或失败）。
+  bool get seekInFlight => _seekTracker.inFlight != null;
+
+  /// 在途的那次 seek（已发出、后端还没说落地 / 失败 / 被顶替；没有为 null）。按身份
+  /// 区分不同的 seek（互联自适应画质据此只为每次 seek 记一次代价）。
+  SeekRequest? get seekRequestInFlight => _seekTracker.inFlight;
 
   /// 测试可注入的播放位置（毫秒）：widget 测试无真实 [Player]（[positionMs] 恒 null），
   /// 无法驱动 `\fad`/`\fade` 按位置逐帧求不透明度。置非 null 时覆盖 [positionMs]（并经
@@ -1478,32 +1419,41 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// 「哪几条字幕在屏」（活动集）与「它们画在哪、淡到哪」（overlay 的 `\move` 定位、
   /// `\fad` / `\t` / `\k` 时间）**必须读同一个位置**。seek 刚发出时 player 吐的仍是跳转
-  /// 前的旧位置，活动集已经按跳转目标算好（[_reconcileSeekInFlightPosition] /
+  /// 前的旧位置，活动集已经按跳转目标算好（[SeekTracker.reconcile] /
   /// [_applySeekTargetSnap]）；动画若还读旧位置，新句子就按旧时间插值——位置落错、
   /// 淡入淡出 / 变换停在错的阶段，几条本该先后出现的事件叠在一起。
   ///
-  /// 无副作用（overlay 每帧读），只镜像那两条在途判据、不消耗宽限：宽限耗尽由 tick 清掉
-  /// 在途状态，下一帧本 getter 自然退回真实位置。
-  int? get subtitleClockMs {
-    final int? raw = positionMs;
-    if (raw == null) return null;
-    return _inFlightSeekClockMs(raw) ?? raw;
+  /// 无副作用（overlay 每帧读），只镜像那两条在途判据（[SeekTracker.peek]）：seek 收场后
+  /// 下一帧本 getter 自然退回真实位置。
+  BestKnownPositionMs? get subtitleClockMs {
+    // 与 tick 同一份调和（[SeekTracker.peek] 是 [SeekTracker.reconcile] 的无副作用版本，
+    // 读的是同一个 [positionMs]）。还没有位置（未载入）时不报时钟，哪怕有预登记的在途
+    // 目标。
+    if (positionMs == null) return null;
+    final BestKnownPositionMs? pos = _seekTracker.peek();
+    if (pos == null) return null;
+    // 汇点：跳句快照按字幕几何（目标句起点 / preRoll）取样，算出的时钟仍报成最佳已知
+    // 位置。
+    final int? snapped = _snapClockMs(pos.sinkMs);
+    return snapped == null ? pos : BestKnownPositionMs(snapped);
   }
 
   /// [subtitleClockMs] 的主轨调轴版本（与 controller 求主字幕活动集同一根时间轴）。
-  int? get effectiveSubtitleClockMs {
-    final int? clock = subtitleClockMs;
-    return clock == null ? null : effectiveSubtitlePositionMs(clock, _delayMs);
+  BestKnownPositionMs? get effectiveSubtitleClockMs {
+    final BestKnownPositionMs? clock = subtitleClockMs;
+    if (clock == null) return null;
+    // 汇点：扣调轴后仍报成最佳已知位置。
+    return BestKnownPositionMs(
+      effectiveSubtitlePositionMs(clock.sinkMs, _delayMs),
+    );
   }
 
-  /// seek 在途时字幕该停在的位置；没有在途 seek（或真实位置已落地）返回 null。
-  int? _inFlightSeekClockMs(int rawPosMs) {
+  /// 跳句快照期间字幕该停在的位置（[_snapInFlightClockMs]）；没有快照返回 null，字幕
+  /// 时钟就是 [posMs]（经 [SeekTracker.peek] 调和后的位置：在途时已是目标、刚落地时是
+  /// 落点）。不拿它和实时位置比——那在途时就是「位置 vs 目标」。
+  int? _snapClockMs(int posMs) {
     final int? snapIndex = _seekTargetCueIndex;
-    if (snapIndex != null) return _snapInFlightClockMs(rawPosMs, snapIndex);
-    final int? target = _plainSeekTargetMs;
-    if (target == null) return null;
-    if (!isPlaying) return target;
-    return _plainSeekLandedAt(rawPosMs) ? null : target;
+    return snapIndex == null ? null : _snapInFlightClockMs(posMs, snapIndex);
   }
 
   /// [skipToCue] 快照期间的字幕时钟：与主字幕渲染集**同一个取样点**（[cueRenderPositionMs]）。
@@ -1515,12 +1465,12 @@ class VideoPlayerController extends ChangeNotifier
   /// 落进目标句区间后两者都跟真实位置。
   ///
   /// 目标句是否仍是代表 cue 与 [_applySeekTargetSnap] 同一判据：几何上在
-  /// `[startMs − preRoll, endMs]` 内，或仍有在途宽限。两者皆否 = 下一拍就清快照，返回 null
-  /// 跟真实位置，不把动画拽回句首。
-  int? _snapInFlightClockMs(int rawPosMs, int snapIndex) {
+  /// `[startMs − preRoll, endMs]` 内，或跳句的 seek 还在途。两者皆否 = 下一拍就清快照，
+  /// 返回 null 跟真实位置，不把动画拽回句首。
+  int? _snapInFlightClockMs(int posMs, int snapIndex) {
     if (snapIndex < 0 || snapIndex >= _cues.length) return null;
     final AudioCue target = _cues[snapIndex];
-    final int effectiveMs = effectiveSubtitlePositionMs(rawPosMs, _delayMs);
+    final int effectiveMs = effectiveSubtitlePositionMs(posMs, _delayMs);
     final (_, bool keepSnapshot) = cueSnapIndex(
       findCueIndex: snapIndex,
       effectiveMs: effectiveMs,
@@ -1529,7 +1479,7 @@ class VideoPlayerController extends ChangeNotifier
       targetEndMs: target.endMs,
       preRollMs: kCueSeekPreRollMs,
     );
-    if (!keepSnapshot && _seekSnapGraceTicksLeft <= 0) return null;
+    if (!keepSnapshot && !_seekTracker.isInFlight(SeekKind.cue)) return null;
     final int renderMs = cueRenderPositionMs(
       effectiveMs: effectiveMs,
       primaryIdx: snapIndex,
@@ -1900,7 +1850,7 @@ class VideoPlayerController extends ChangeNotifier
         includeLibassSubtitles: true,
       );
       if (png == null) return null;
-      return Isolate.run(() => decodeOcrRgbaImageNative(png));
+      return runIsolateWithRoots(() => decodeOcrRgbaImageNative(png));
     }
     // 不占 Player 的串行锁（BUG-3645）：持锁期间 play() / pause() 都得排队。补丁里
     // 持锁截帧本来也只锁取原始帧、编码在锁外（BUG-5027），这里连取帧也不排队，暂停
@@ -1970,26 +1920,22 @@ class VideoPlayerController extends ChangeNotifier
       final MpvCacheDumpPlan? plan = decision.plan;
       if (plan != null) {
         try {
-          final File out = File(outputPath);
-          if (out.existsSync()) out.deleteSync();
+          await _deleteSnapshotFile(outputPath);
           await (player.platform as dynamic).command(
             mpvDumpCacheCommand(plan, outputPath),
           );
         } catch (_) {
           // dump 中途失败可能留下半截文件：调用方拿到 null 不会再管这个路径。
-          _deleteSnapshotFile(outputPath);
+          await _deleteSnapshotFile(outputPath);
           return null;
         }
         // 落盘成功但等待期间换了集 / 空文件：这份副本不会交给任何人，就地删掉，
-        // 不在临时目录里越攒越多。
-        if (!_isCurrentLoad(player, loadToken)) {
-          _deleteSnapshotFile(outputPath);
-          return null;
-        }
+        // 不在临时目录里越攒越多。判存在 / 长度是异步的（BUG-5605），换集检查放在
+        // 它们**之后**：否则检查完、await 期间换了集，照样把上一集的副本交出去。
         final File out = File(outputPath);
-        if (!out.existsSync()) return null;
-        if (out.lengthSync() == 0) {
-          _deleteSnapshotFile(outputPath);
+        final bool written = await out.exists() && await out.length() > 0;
+        if (!written || !_isCurrentLoad(player, loadToken)) {
+          await _deleteSnapshotFile(outputPath);
           return null;
         }
         return CachedMediaSnapshot(path: outputPath, zeroMs: plan.zeroMs);
@@ -2002,10 +1948,10 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 删掉一份不再交出去的缓冲副本。删不掉（被占用 / 已不在）不影响制卡：调用方
   /// 已经拿到 null、会回到远端抽取；这里只是不留垃圾。
-  static void _deleteSnapshotFile(String path) {
+  static Future<void> _deleteSnapshotFile(String path) async {
     try {
       final File file = File(path);
-      if (file.existsSync()) file.deleteSync();
+      if (await file.exists()) await file.delete();
     } on FileSystemException catch (e) {
       debugPrint('[video] cached snapshot cleanup failed: $path: $e');
     }
@@ -2934,7 +2880,7 @@ class VideoPlayerController extends ChangeNotifier
     _currentCueIndex = -1;
     // TODO-1312：换主 cue 列表复位活动集（旧下标对新 [_cues] 已失效、会越界）。
     _activeCueIndices = const <int>[];
-    // 换字幕/换片（[load] 经此）复位主动跳转目标快照 + 在途 seek 宽限：旧目标下标对新
+    // 换字幕/换片（[load] 经此）复位主动跳转目标快照：旧目标下标对新
     // _cues 已失效，留着会让首个 tick 误 snap（TODO-565）。
     _clearSeekTargetSnap();
     // 同理复位一次性「只播这一句就停」请求与句尾防重复停记号：两者都是**旧 _cues 的
@@ -3034,6 +2980,22 @@ class VideoPlayerController extends ChangeNotifier
   /// 副字幕活动集求解 / 制卡逆变换 / 片段字幕导出的共享真相源。
   int get effectiveSecondaryDelayMs => _secondaryDelayMs ?? _delayMs;
 
+  /// 制卡句时间窗（**播放器轴**、未加首尾留白）内主 / 副字幕流各自的原文
+  /// （`{primary-subtitle}` / `{secondary-subtitle}`，反馈 di6Ket2Np7）。两条流各按自己的
+  /// 生效调轴换到播放器轴再比，取法见 [subtitleTrackTextsInWindow]。图形字幕没有正文，
+  /// 主字幕槽是图形轨时主字幕原文为空。
+  SubtitleTrackTexts? subtitleTrackTextsInWindow({
+    required int windowStartMs,
+    required int windowEndMs,
+  }) => subtitle_track_texts.subtitleTrackTextsInWindow(
+    primaryCues: _cues,
+    primaryDelayMs: _delayMs,
+    secondaryCues: _secondaryCues,
+    secondaryDelayMs: effectiveSecondaryDelayMs,
+    windowStartMs: windowStartMs,
+    windowEndMs: windowEndMs,
+  );
+
   /// [miningCues]（BUG-1592 有效 cue 流）对应的生效调轴：主流非空用主轨
   /// [_delayMs]，主流为空落副字幕流时用 [effectiveSecondaryDelayMs]。制卡按位置
   /// 解析锚点 / 裁剪逆变换必须与该流的 cue 命中同一根时间轴（TODO-2837）。
@@ -3066,10 +3028,13 @@ class VideoPlayerController extends ChangeNotifier
   /// 副字幕独立调轴后主副两条流的等效时间轴可以不同，按 cue 分流取轴
   /// （TODO-2837）。读字幕时钟 [subtitleClockMs] 而不是真实位置：seek 在途时动画必须与
   /// 活动集同一个时间点（BUG-3313）。
-  int? effectivePositionMsForCue(AudioCue cue) {
-    final int? pos = subtitleClockMs;
+  BestKnownPositionMs? effectivePositionMsForCue(AudioCue cue) {
+    final BestKnownPositionMs? pos = subtitleClockMs;
     if (pos == null) return null;
-    return effectiveSubtitlePositionMs(pos, delayMsForCue(cue));
+    // 汇点：按 cue 所属流扣调轴后仍报成最佳已知位置。
+    return BestKnownPositionMs(
+      effectiveSubtitlePositionMs(pos.sinkMs, delayMsForCue(cue)),
+    );
   }
 
   /// 设置音画延迟（毫秒），clamp 到 ±600000（±10 分钟）。
@@ -3094,7 +3059,8 @@ class VideoPlayerController extends ChangeNotifier
         buildSubtitleDelayProperty(_subtitleDelayMpvMs),
       ),
     );
-    _resyncTextSubtitleAfterDelayChange(subtitleClockMs);
+    // 汇点：按新调轴重算字幕活动集。
+    _resyncTextSubtitleAfterDelayChange(subtitleClockMs?.sinkMs);
     // 镜像 SRT 里烘着调轴，偏移变了就重挂（连拖滑条由同步合并，见调度处）。
     _scheduleLuaSubtitleMirrorSync();
   }
@@ -3428,17 +3394,17 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// 写盘期间可能已 dispose / 换 Player / 换片（[_isCurrentLoad] 失效）：dispose 与
   /// [_releaseMediaHandles] 已经把那时的镜像文件收走删掉，这份新文件若再挂上去就再也
-  /// 没人删，留在 `systemTemp/fushi_lua_subtitle_mirror`。所以失效时当场删掉、返回
+  /// 没人删，留在 `<专属临时根>/fushi_lua_subtitle_mirror`。所以失效时当场删掉、返回
   /// null；写盘本身失败也删掉半成品再抛出。
   Future<File?> _writeLuaSubtitleMirrorFile(
     String srt,
     Player player,
     int loadToken,
   ) async {
-    final Directory dir = Directory(
-      p.join(Directory.systemTemp.path, 'fushi_lua_subtitle_mirror'),
+    final Directory dir = appScratchDirectory(
+      AppStorageArea.luaSubtitleMirrorTemp,
     );
-    if (!dir.existsSync()) await dir.create(recursive: true);
+    if (!await dir.exists()) await dir.create(recursive: true);
     final File file = File(
       p.join(
         dir.path,
@@ -3559,6 +3525,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 可选挂载外挂字幕、设置初速、seek 到初始位置、订阅播放态、启动 125ms tick。
   ///
   /// 测试宿主无 libmpv，**不要在单测里调用**（会因 `new Player()` 抛）。
+  @startsPlayback
   Future<void> load({
     required String bookUid,
     File? videoFile,
@@ -3673,7 +3640,11 @@ class VideoPlayerController extends ChangeNotifier
       durationMs: null,
       mode: resumeMode,
     );
-    _setPendingSeekLanding(preloadStartMs);
+    SeekRequest? restoreSeek = _seekTracker.begin(
+      kind: SeekKind.restore,
+      targetMs: preloadStartMs,
+      fromMs: null,
+    );
     _bookUid = openBlurayMenu ? null : bookUid;
     // 蓝光播放列表：`videoPath` 指向 `BDMV/PLAYLIST/*.mpls` 时，先把它解析成内核吃
     // 得下的东西——单段完整覆盖给 `STREAM/*.m2ts` 真实路径，多段/需截取给 `edl://`
@@ -3848,6 +3819,12 @@ class VideoPlayerController extends ChangeNotifier
       if (loadToken != _loadToken) return; // 等待期间换片/销毁。
     }
     final Player player = _player ?? Player();
+    _bindSeekEvents(player);
+    if (_seekBackend == null) {
+      // 后端不回报 seek 收场：没人能让起播点那条记录落地，不留着它挡进度写入。
+      _seekTracker.clear();
+      restoreSeek = null;
+    }
     if (_player == null) {
       _player = player;
       // BUG-1545：**必须**把本次 load 的 hwdec 策略随 configuration 传进
@@ -4047,8 +4024,8 @@ class VideoPlayerController extends ChangeNotifier
     final dynamic nativePlayer = player.platform;
     try {
       await nativePlayer.setProperty('http-proxy', nativeProxy.toString());
-    } on Object {
-      throw StateError('Unable to configure native network proxy');
+    } on Exception catch (e) {
+      throw NativeProxySetupException(e);
     }
     if (!_isCurrentLoad(player, loadToken)) return;
 
@@ -4262,8 +4239,9 @@ class VideoPlayerController extends ChangeNotifier
     // 收尾：① 用真实 duration 复核 near-end（open 前不可知），命中则把 mpv 拉回 0；
     // ② 非 libmpv 后端（[startArmed] 为 false）回退到既有的 open 后 seek 路径。
     //
-    // [_restoreTargetMs] 守护保留：它挡的是「seek 未落地期间用过渡期小值覆盖真实进度」，
-    // 与本次修复正交，回退路径与慢设备仍需要它（BUG-179 的有界宽限一并保留）。
+    // 恢复期间的写入守护保留：它挡的是「seek 未落地期间用过渡期小值覆盖真实进度」，
+    // 与本次修复正交。守护就是 [_seekTracker] 里那条 [SeekKind.restore] 在途记录：
+    // 下面的对齐 seek 落地（或被拒）即解除（BUG-179）。
     int resolvedStartMs = preloadStartMs;
     if (resolvedStartMs > 0) {
       await _waitUntilSeekable(player);
@@ -4282,27 +4260,24 @@ class VideoPlayerController extends ChangeNotifier
       if (!_isCurrentLoad(player, loadToken)) return; // 复位后换片/销毁。
     }
     // 恢复 seek 同样是一次在途 seek（BUG-2731 后续）：目标换成按真实 duration 复核后的
-    // 起点（near-end 翻转时就是 0），由 tick 的落地判据照常清掉。不计 [seekGeneration]
-    // ——那是给自适应画质区分「用户 seek」的，重开本身已让它 reset。
-    final int restoreSeekToken = _setPendingSeekLanding(resolvedStartMs);
-    if (resolvedStartMs > 0) {
-      _restoreTargetMs = resolvedStartMs;
-      _restoreGuardTicksLeft = _restoreGuardGraceTicks;
-      // startArmed 时 mpv 已停在断点，这次 seek 是幂等对齐（position 已到位，守护会在
-      // 首个 tick 立即解除）；非 libmpv 回退路径则靠它完成恢复。
-      await player.seek(Duration(milliseconds: resolvedStartMs));
+    // 起点（near-end 翻转时就是 0），顶替 open 之前预登记的那条（那条没有对应命令，
+    // 任何后端事件都收不了它），由后端的落地事件收场。不发新的 [latestSeekIssue]
+    // ——那是「用户 / 页面发出的 seek」，重开本身已让自适应画质 reset。
+    if (resolvedStartMs > 0 || startArmed) {
+      // - resolvedStartMs > 0：startArmed 时 mpv 已停在断点，这次 seek 是幂等对齐；非
+      //   libmpv 回退路径则靠它完成恢复。
+      // - 0 且 startArmed：near-end 复核翻转（open 前按断点设了 start，真实 duration 显示
+      //   已快看完），mpv 此刻停在断点，必须显式拉回 0，否则用户看到的是「从结尾几秒开始」。
+      restoreSeek = _beginTrackedSeek(SeekKind.restore, resolvedStartMs);
+      await _awaitSeekDispatch(
+        restoreSeek,
+        player.seek(Duration(milliseconds: resolvedStartMs)),
+      );
+      if (!_isCurrentLoad(player, loadToken)) return; // seek 后换片/销毁。
     } else {
-      // near-end 复核翻转（open 前按断点设了 start，真实 duration 显示已快看完）：
-      // mpv 此刻停在断点，必须显式拉回 0，否则用户看到的是「从结尾几秒开始」。
-      if (startArmed) {
-        await player.seek(Duration.zero);
-        if (!_isCurrentLoad(player, loadToken)) return; // 拉回 0 后换片/销毁。
-      }
-      _restoreTargetMs = null;
-      _restoreGuardTicksLeft = 0;
+      // 从头起播、也没设过 start：没有要等的 seek。
+      if (restoreSeek != null) _seekTracker.abandon(restoreSeek);
     }
-    // 起点定位已下发（`start` 加载参数 + 上面的对齐 seek 都已返回）。
-    _confirmSeekDispatched(restoreSeekToken);
     _syncCueForPosition(resolvedStartMs, persistPosition: false);
 
     _attachPlaybackStreams(player, loadToken);
@@ -4835,6 +4810,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 用网页站点当播放后端开一集：原生播放器页与控制条照常工作，画面由垫在 Flutter
   /// 下面的 WebView2 自己画（[platform] 是外部渲染的，VideoController 不建纹理）。
   /// 不做任何 mpv 设置；[cues] 来自站点字幕 bridge（之后可经 [setCues] 更新）。
+  @startsPlayback
   Future<void> loadWeb({
     required WebVideoPlatformPlayer platform,
     required String bookUid,
@@ -4854,6 +4830,7 @@ class VideoPlayerController extends ChangeNotifier
     _lastVolume = initialVolume;
     final Player player = Player(platformPlayer: platform);
     _player = player;
+    _bindSeekEvents(player);
     // 没有 libmpv：hwdec 无意义，但照常显式传 configuration（BUG-1545 守卫的口径）。
     _videoController = VideoController(
       player,
@@ -4911,10 +4888,12 @@ class VideoPlayerController extends ChangeNotifier
   /// 5. 命中下标与 [_currentCueIndex] 相同时不重复 [notifyListeners]。
   /// 6. 否则更新当前 cue 并通知。
   void updateCueForPosition(int posMs) {
-    _checkSeekLanded(posMs);
     // 普通 seek 在途：把 tick 读到的滞后旧 position 调和成跳转目标位置（见
-    // [_plainSeekTargetMs] / [_reconcileSeekInFlightPosition]），避免旧字幕被反复确认。
-    final int reconciledMs = _reconcileSeekInFlightPosition(posMs);
+    // [_seekTracker] / [SeekTracker.reconcile]），避免旧字幕被反复确认。
+    // 汇点：调和出的最佳已知位置交给播放区间终点、A-B 回绕、字幕活动集与进度落库。
+    final int reconciledMs = _seekTracker
+        .reconcile(LivePositionMs(posMs))
+        .sinkMs;
     _maybeStopAtPlayRangeEnd(reconciledMs);
     if (_maybeWrapAbLoop(reconciledMs)) return;
     _syncCueForPosition(reconciledMs, persistPosition: true);
@@ -5001,7 +4980,8 @@ class VideoPlayerController extends ChangeNotifier
   /// （它们按拍计数，不能被位置事件加速）。
   void _syncRenderActivityToClock() {
     if (isBlurayNavigationSession) return;
-    final int? clock = subtitleClockMs;
+    // 汇点：按字幕时钟重算渲染活动集。
+    final int? clock = subtitleClockMs?.sinkMs;
     if (clock == null) return;
     final int effectiveMs = effectiveSubtitlePositionMs(clock, _delayMs);
     bool changed = _syncAuxRenderActivity(clock, effectiveMs);
@@ -5185,9 +5165,9 @@ class VideoPlayerController extends ChangeNotifier
   /// [findCueIdx] 是按实时位置反推的命中下标，[effectiveMs] 是 effective 字幕轴位置。
   /// 委托纯函数 [cueSnapIndex] 决策几何：落在 preRoll 引导窗口或目标句区间 `[startMs-preRoll,
   /// endMs]` 内 → 返回目标下标且保留快照（`keep=true`）；越过句尾 / 远早于窗口 → `keep=false`。
-  /// 本方法再叠加**在途 seek 宽限**（[_seekSnapGraceTicksLeft]）这一时间维度：position 首次
-  /// 真正落入目标句前，无论瞬态在目标句之前还是之后，都消耗宽限、保留快照、snap 回目标句
-  /// （撑到 seek 真落地），落定后才按几何清快照。无副作用几何全在纯函数里。
+  /// 本方法再叠加**seek 是否在途**（[_seekTracker]）这一维度：[skipToCue] 的 seek 落地前，
+  /// 无论读到的瞬态位置在目标句之前还是之后，都保留快照、snap 回目标句；后端说落地（或
+  /// 失败）之后才按几何清快照。无副作用几何全在纯函数里。
   int _applySeekTargetSnap(int findCueIdx, int effectiveMs) {
     final int? target = _seekTargetCueIndex;
     if (target == null) return findCueIdx;
@@ -5205,122 +5185,31 @@ class VideoPlayerController extends ChangeNotifier
       targetEndMs: targetEndMs,
       preRollMs: kCueSeekPreRollMs,
     );
-    if (keepSnapshot) {
-      // 情形 3：position 落在 preRoll 引导窗口 [startMs-preRoll, startMs) 或目标句区间
-      // [startMs, endMs] 内，seek 已落到目标句（含因关键帧吸附越句首落在句内）。作废在途
-      // seek 宽限——之后再「远离窗口」就是真离开（越过句尾 / 手动 seek），该清。
-      _seekSnapGraceTicksLeft = 0;
-      return snappedIdx;
-    }
-    // keepSnapshot==false：cueSnapIndex 判 position 已离开目标句区间（情形 1 越句尾 / 情形 2
-    // 远早于窗口）。但 **position 是否真正进入过目标句一次**（[_seekSnapGraceTicksLeft] 已被
-    // 情形 3 清 0 = 进过；仍 > 0 = 在途、从未进过）决定该不该清快照：
-    // - **在途（宽限 > 0，position 从未首次落入目标句）**：seek 尚未真落地，本 tick 读到的
-    //   是 seek 在途的瞬态位置——可能在目标句**之前**（情形 2，旧 position）也可能在目标句
-    //   **之后**（情形 1 越句尾：短句关键帧吸附越过整句 / media_kit seek 吐的中间高位置 /
-    //   播放态点靠前句时旧 position 本就在更后的句）。两个方向都是「seek 还没落到目标句」，
-    //   一律消耗一格宽限、保留快照、snap 回目标句（撑到 seek 真落地），不被瞬态顶到别的句 →
-    //   消除「点第 N 句因 seek 在途瞬态高亮 N±k」的多跳/错位（BUG-378，对齐有声书
-    //   [AudiobookPlayerController] 的 _explicitSeekInFlight 抑制范式）。
-    // - **已落定（宽限 == 0，position 进过目标句后又越过句尾，情形 1）**：这是正常自然播放
-    //   越过目标句，按 findCueIndex 命中下一句、清快照退回纯推导。
-    // - **宽限耗尽**（连续在途 tick 用满配额仍没落定，慢设备 / libmpv 丢弃，对齐 BUG-179）：
-    //   判定 seek 落地失败，放弃保护、清快照，绝不永久把高亮钉在旧目标上。
-    // 注：情形 2 在途经 seekMs 的统一清除点（[_clearSeekTargetSnap]，宽限同时清 0）已先把
-    // 「用户手动 seek 拉走」与「skipToCue 在途」分开——手动 seek 清快照后 target==null 提前
-    // 返回，走不到这里，故这里的宽限保护只作用于 skipToCue 自己的在途 seek。
-    //
-    // **暂停态不消耗宽限（BUG-3488）**：暂停时 media_kit 的 position 不推进，seek 回报
-    // 可能要等很久（在线流要先拉到目标分片、长 GOP 要解到目标帧）——这期间 tick 读到的
-    // 一直是跳转前的旧位置，与「seek 落地失败」毫无关系。旧实现照样每拍扣一格，2 秒后
-    // 清快照、字幕弹回原句；用户再按「下一句」时锚点已丢、按旧位置又算出同一个目标，
-    // 表现为「暂停时这句跳不动、狂点才过去，但按播放其实从下一句开始」。与普通 seek
-    // 的在途调和同一语义（[_reconcileSeekInFlightPosition]：暂停态无限期保持目标），
-    // 只有播放态才把「位置一直没落进目标句」当作 seek 失败、有界放弃。
-    if (_seekSnapGraceTicksLeft > 0) {
-      if (isPlaying) _seekSnapGraceTicksLeft--;
-      return target;
-    }
+    // 情形 3：position 落在 preRoll 引导窗口 [startMs-preRoll, startMs) 或目标句区间
+    // [startMs, endMs] 内（含因关键帧吸附越句首落在句内）。
+    if (keepSnapshot) return snappedIdx;
+    // keepSnapshot==false：cueSnapIndex 判 position 不在目标句区间（情形 1 越句尾 / 情形 2
+    // 远早于窗口）。该不该清快照只看 [skipToCue] 的那次 seek 落地了没有：
+    // - **在途**：本 tick 读到的是跳转前的旧位置或 seek 中途的瞬态——可能在目标句之前，
+    //   也可能在之后（短句关键帧吸附越过整句 / 播放态点靠前句时旧 position 本就在更后的
+    //   句）。两个方向都是「seek 还没落到目标句」，一律保留快照、snap 回目标句，不被瞬态
+    //   顶到别的句（BUG-378）。暂停态也一样：暂停时位置不推进，seek 回报可能要等很久
+    //   （在线流要先拉到目标分片、长 GOP 要解到目标帧），等多久都不代表 seek 失败
+    //   （BUG-3488）——在途与否只听后端的落地事件，不数拍。
+    // - **已收场**（落地后自然播放越过目标句 / 落点被吸附到窗口之外 / seek 被拒）：按
+    //   findCueIndex 命中的句子走、清快照退回纯推导，绝不把高亮钉在旧目标上（BUG-179）。
+    // 用户手动 seek 经 [seekMs] 的统一清除点先清了快照（target==null 提前返回），走不到
+    // 这里。
+    if (_seekTracker.isInFlight(SeekKind.cue)) return target;
     _clearSeekTargetSnap();
     return snappedIdx;
   }
 
-  /// 清「主动跳转目标」快照（[_seekTargetCueIndex]）及其在途 seek 宽限配额，并一并清普通
-  /// seek 在途状态（[_plainSeekTargetMs]）——退回纯位置推导。换字幕 / 换片 / 用户主动 seek /
-  /// 自然越过目标句都汇到这里，作「seek 追踪状态」的统一复位点。
+  /// 清「主动跳转目标」快照（[_seekTargetCueIndex]）——退回纯位置推导。换字幕 / 换片 /
+  /// 用户主动 seek / 自然越过目标句都汇到这里。在途 seek 的记账不归它管（[_seekTracker]：
+  /// 新的 seek 顶替旧的，换片整体清空）。
   void _clearSeekTargetSnap() {
     _seekTargetCueIndex = null;
-    _seekSnapGraceTicksLeft = 0;
-    _clearPlainSeekInFlight();
-  }
-
-  /// 记下普通 seek 的在途目标位置并充满播放态宽限（见 [_plainSeekTargetMs]）。
-  /// 必须在 seek 下发**之前**调：[positionMs] 此刻还是跳转前的位置（[plainSeekLanded]
-  /// 拿它识别往回跳时读到的旧值）。
-  void _beginPlainSeekInFlight(int targetMs) {
-    _plainSeekFromMs = positionMs;
-    _plainSeekTargetMs = targetMs;
-    _plainSeekGraceTicksLeft = _seekSnapGraceTicks;
-  }
-
-  /// 清普通 seek 在途状态（目标位置 + 宽限），退回读真实 position。
-  void _clearPlainSeekInFlight() {
-    _plainSeekTargetMs = null;
-    _plainSeekFromMs = null;
-    _plainSeekGraceTicksLeft = 0;
-  }
-
-  bool _plainSeekLandedAt(int rawPosMs) {
-    final int? target = _plainSeekTargetMs;
-    return target != null &&
-        plainSeekLanded(
-          rawPosMs: rawPosMs,
-          targetMs: target,
-          fromMs: _plainSeekFromMs,
-        );
-  }
-
-  /// 普通 seek 是否已落地（BUG-3313）：真实位置进了 `[目标 − 容差, 目标 + 落地窗口]`，
-  /// 且不是「往回跳时读到的跳转前旧位置」。
-  ///
-  /// 旧判据是单向的 `≥ 目标 − 容差`：往回 seek 时滞后的旧位置本来就大于目标，seek 刚发出
-  /// 第一拍就被误判落地，活动集退回旧位置、上一句闪回来（[_checkSeekLanded] 早因同一
-  /// 原因改成双向窗口）。上界：hr-seek 精确落点，落地后 tick 每拍只推进一点。往回跳超过
-  /// 容差时，旧位置会从 [fromMs] 继续往前走（≥ [fromMs]），而真落点在它之前——据此再
-  /// 排除窗口内的旧值（短距离往回跳时旧位置也落在上界内）。
-  @visibleForTesting
-  static bool plainSeekLanded({
-    required int rawPosMs,
-    required int targetMs,
-    required int? fromMs,
-  }) {
-    if (rawPosMs < targetMs - _kPlainSeekLandToleranceMs) return false;
-    if (rawPosMs > targetMs + _kSeekLandingWindowMs) return false;
-    final bool backward =
-        fromMs != null && fromMs - targetMs > _kPlainSeekLandToleranceMs;
-    return !(backward && rawPosMs >= fromMs);
-  }
-
-  /// 普通 seek 在途位置调和（见 [_plainSeekTargetMs]）：tick 读到的 [rawPosMs] 在 seek
-  /// 落地前是滞后的旧 position；据「已知目标位置」把它替换成目标位置，直到真实位置落定。
-  /// - 与 [skipToCue] 快照（[_seekTargetCueIndex]）互斥：后者非空时让路，返回 [rawPosMs]；
-  /// - 暂停态（positionStream 不推进）：无限期返回目标位置，让字幕停在目的地（gap 则消失）；
-  /// - 播放态：真实位置落地（[plainSeekLanded]）即放行真实位置；否则消耗一格宽限继续
-  ///   返回目标，宽限耗尽（慢设备 / 永不落定）也放行真实位置。
-  int _reconcileSeekInFlightPosition(int rawPosMs) {
-    final int? target = _plainSeekTargetMs;
-    if (target == null || _seekTargetCueIndex != null) return rawPosMs;
-    if (!isPlaying) return target;
-    if (_plainSeekLandedAt(rawPosMs)) {
-      _clearPlainSeekInFlight();
-      return rawPosMs;
-    }
-    if (_plainSeekGraceTicksLeft > 0) {
-      _plainSeekGraceTicksLeft--;
-      return target;
-    }
-    _clearPlainSeekInFlight();
-    return rawPosMs;
   }
 
   /// 公开清除入口（TODO-565 复核退回的必修项）：供**绕过 [seekMs]** 的 seek 路径手动
@@ -5349,8 +5238,7 @@ class VideoPlayerController extends ChangeNotifier
   void notifyExternalSeek(int targetMs) {
     final int clampedMs = targetMs.clamp(0, 1 << 30);
     _clearSeekTargetSnap();
-    _beginPlainSeekInFlight(clampedMs);
-    _noteSeekIssued(clampedMs);
+    _noteSeekIssued(clampedMs, SeekKind.plain);
     _syncCueForPosition(clampedMs, persistPosition: false);
     // fork 在 onSeekEnd 之后才 `player.seek`，此刻下发的前移量正好赶在这次 seek 前。
     _applyHrSeekDemuxerOffsetFor(clampedMs);
@@ -5412,12 +5300,11 @@ class VideoPlayerController extends ChangeNotifier
   }
 
   /// 外部 seek（[notifyExternalSeek] 登记过目标的那次 `player.seek`）的下发 Future：
-  /// fork 在 `player.seek` 之后经主题 `onSeekDispatched` 交过来（BUG-2731 后续）。等它
-  /// 完成才确认下发、开始按「正常推进」判 seek 收场；抛错则作废在途目标。未交 Future
-  /// 的外部 seek 只能等落地窗口判据清目标。
+  /// fork 在 `player.seek` 之后经主题 `onSeekDispatched` 交过来（BUG-2731 后续）。抛错
+  /// （播放器已销毁）则作废在途记录；落地 / 被拒由后端事件收场。
   void noteExternalSeekDispatched(Future<void> seek) {
-    final int token = _pendingSeekToken;
-    unawaited(_awaitSeekDispatch(token, seek).catchError((Object _) {}));
+    final SeekRequest? request = _seekTracker.inFlight;
+    unawaited(_awaitSeekDispatch(request, seek).catchError((Object _) {}));
   }
 
   /// 主字幕**渲染集**取样位置（BUG-3285：上/下一句跳转时旧字幕残留、新句被顶高）。
@@ -5504,31 +5391,32 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 测试钩子：在**不实例化 [Player]**（宿主无 libmpv）的前提下，把
   /// [VideoPlayerController] 摆成「load 后正处于恢复 seek 守护中」的状态，以驱动
-  /// [_maybeSavePosition]→[_isRestoringPast] 的位置写入门控逻辑（BUG-179 恢复守护
-  /// 有界宽限）。
+  /// [_maybeSavePosition]→[_restoreInFlight] 的位置写入门控逻辑（BUG-179 恢复守护）。
   ///
   /// [bookUid] 模拟 [load] 设过的书 id（[_maybeSavePosition] 需非空才会写）；
-  /// [restoreTargetMs] 模拟恢复目标（对齐 [load] 里 `_restoreTargetMs = initialPositionMs`），
-  /// 同时按真实 [load] 路径重置宽限配额。设后用 [debugUpdateCueForPosition] 喂位置序列、
-  /// 观测 [onPositionWrite] 的调用即可断言守护的「未追上跳过 / 追上恢复 / 宽限耗尽放弃」。
+  /// [restoreTargetMs] 模拟恢复目标（[load] 里那条 [SeekKind.restore] 在途记录）。设后用
+  /// [debugUpdateCueForPosition] 喂位置、由 [backend]（测试里的假后端）回报落地 / 失败，
+  /// 观测 [onPositionWrite] 即可断言守护的「在途跳过 / 落地恢复 / 失败放手」。
   @visibleForTesting
   void debugPrimeRestoreGuardForTesting({
     required String bookUid,
     required int restoreTargetMs,
+    required SeekEventSource backend,
   }) {
     _bookUid = bookUid;
     // 本钩子摆的是「[load] 已成功、正处于恢复 seek 守护中」的状态——媒体在那个时点
     // 必然已经打开，故一并置真 [mediaOpened]，否则位置写入会被「媒体没打开」这道门
-    // 挡在 [_isRestoringPast] 之前，本钩子就测不到它本来要测的守护逻辑了。
+    // 挡在 [_restoreInFlight] 之前，本钩子就测不到它本来要测的守护逻辑了。
     _mediaOpened = true;
-    _restoreTargetMs = restoreTargetMs;
-    _restoreGuardTicksLeft = _restoreGuardGraceTicks;
+    _attachSeekBackend(backend);
+    // 与 [load] 的对齐 seek 同一条登记口。
+    _beginTrackedSeek(SeekKind.restore, restoreTargetMs);
     _lastSavedSec = -1;
   }
 
-  /// 测试可见：当前恢复守护是否仍生效（[_restoreTargetMs] 非空）。
+  /// 测试可见：当前恢复守护是否仍生效（恢复进度的 seek 还在途）。
   @visibleForTesting
-  bool get debugRestoreGuardActive => _restoreTargetMs != null;
+  bool get debugRestoreGuardActive => _restoreInFlight;
 
   /// BUG-2441 测试钩子：把控制器摆成「[load] 已跑过（有 bookUid），但媒体**始终没被
   /// 打开**」——即 libmpv `open` 失败 / VO 建不出来时的真实状态。
@@ -5540,24 +5428,14 @@ class VideoPlayerController extends ChangeNotifier
   void debugPrimeUnopenedMediaForTesting({required String bookUid}) {
     _bookUid = bookUid;
     _mediaOpened = false;
-    _restoreTargetMs = null;
-    _restoreGuardTicksLeft = 0;
+    _seekTracker.clear();
     _lastSavedSec = -1;
   }
 
-  /// 测试可见：恢复守护的宽限上限（断言用，避免测试硬编码数字与实现漂移）。
-  @visibleForTesting
-  static int get debugRestoreGuardGraceTicks => _restoreGuardGraceTicks;
-
   /// 测试可见：当前「主动跳转目标」快照下标（[_seekTargetCueIndex]）；null 表示无快照。
-  /// 断言「在途 seek 的 stale tick 不清快照 / 宽限耗尽后清快照」用（TODO-565 时序）。
+  /// 断言「在途 seek 的 stale tick 不清快照 / seek 收场后按几何清快照」用（TODO-565 时序）。
   @visibleForTesting
   int? get debugSeekTargetCueIndex => _seekTargetCueIndex;
-
-  /// 测试可见：在途 seek 宽限的 tick 配额上限（[_seekSnapGraceTicks]，断言用，
-  /// 避免测试硬编码数字与实现漂移）。
-  @visibleForTesting
-  static int get debugSeekSnapGraceTicks => _seekSnapGraceTicks;
 
   /// 测试可见：当前是否处于图形内封字幕（PGS 等）渲染模式（BUG-301）。
   @visibleForTesting
@@ -5635,7 +5513,8 @@ class VideoPlayerController extends ChangeNotifier
       }
       return null;
     }
-    final int? pos = miningPositionMs;
+    // 汇点：按位置取图形字幕时间表里的句。
+    final int? pos = miningPositionMs?.sinkMs;
     if (pos == null) return null;
     final int at = effectiveSubtitlePositionMs(pos, _delayMs);
     AudioCue? floor;
@@ -5812,7 +5691,7 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// media_kit 在 `open(play:false)` 刚返回时常 duration/position 仍为 0，此刻 seek
   /// 会被丢弃；等首个非零 duration 再 seek 才可靠。最多等 5 秒，超时则尽力 seek
-  /// （[_restoreTargetMs] 守护兜底，不会因没落地而把真实进度覆盖成 0）。
+  /// （恢复期间的写入守护兜底，不会因没落地而把真实进度覆盖成 0）。
   Future<void> _waitUntilSeekable(Player player) async {
     if (player.state.duration > Duration.zero) return;
     try {
@@ -5824,52 +5703,43 @@ class VideoPlayerController extends ChangeNotifier
     }
   }
 
-  /// 恢复 seek 是否尚未落地：[_restoreTargetMs] 非 null 且当前 [posMs] 还在目标之前
-  /// （过渡期小值/0）时返回 true，调用方应跳过持久化以免覆盖真实进度。
+  /// 恢复上次进度的 seek 是否还在途：是则三个写入点（tick / [flushPosition] /
+  /// [_forceSavePositionSync]）都跳过持久化——此刻播放器吐的是过渡期小值 / 0，写下去就是
+  /// 「每次进去都回到 0」。
   ///
-  /// 两条清除路径（任一满足都清守护、恢复正常持久化）：
-  /// 1. **正常恢复**：position 追上目标（容差 1.5s）→ seek 已落地，立即清。
-  /// 2. **恢复失败兜底**（BUG-179）：连续 [_restoreGuardGraceTicks] 次观测仍未追上
-  ///    目标 → 判定 seek 实际未落地（被 libmpv 丢弃 / 慢设备迟迟不就绪，Android 尤甚），
-  ///    主动放弃守护。否则守护会**永久**挡住整程位置写入，导致「这次进度也没记住」。
-  ///    宽限只在「真处于守护中且这次仍没追上」时消耗，正常恢复路径不会触发。
-  bool _isRestoringPast(int posMs) {
-    final int? target = _restoreTargetMs;
-    if (target == null) return false;
-    if (posMs >= target - 1500) {
-      _clearRestoreGuard();
-      return false;
-    }
-    // 仍未追上目标：消耗一格宽限；耗尽则放弃守护（seek 落地失败兜底，BUG-179）。
-    if (_restoreGuardTicksLeft > 0) {
-      _restoreGuardTicksLeft--;
-    }
-    if (_restoreGuardTicksLeft <= 0) {
-      _clearRestoreGuard();
-      return false;
-    }
-    return true;
-  }
+  /// 后端说落地即解除；seek 没发生（被 libmpv 拒绝 / 媒体换掉）也立刻解除，不会永久
+  /// 吞掉这一程的进度（BUG-179）。
+  bool get _restoreInFlight => _seekTracker.isInFlight(SeekKind.restore);
 
-  /// 清除恢复守护（target + 宽限计数一起归零），让位置写入恢复正常。
-  void _clearRestoreGuard() {
-    _restoreTargetMs = null;
-    _restoreGuardTicksLeft = 0;
-  }
-
-  /// 整秒变化且 [_bookUid] 非空时，异步触发位置持久化（每秒至多一次）。
-  void _maybeSavePosition(int posMs) {
+  /// 此刻播放器吐出的位置能不能记成续播点——三个写入点（tick [_maybeSavePosition] /
+  /// [flushPosition] / [_forceSavePositionSync]）共用的唯一判据。能写返回位置所属的
+  /// 书 id，不能写返回 null：
+  /// - 没 [load] 过（无书 id）；
+  /// - 媒体没打开（open 失败 / VO 建不出来）：此刻的 position 不是「用户在片头」，是
+  ///   「没东西可播」，写它会把真实进度抹成 0（见 [mediaOpened]）；
+  /// - 恢复 seek 未落地（[_restoreInFlight]）：position 是过渡期小值，写它会覆盖真实
+  ///   进度。
+  ///
+  /// 「这类后端的断点记不记 / 近起点算不算」不在这里判，是进度表的写入策略
+  /// （`ProgressPolicy`）。
+  String? get _positionWriteTarget {
     final String? bookUid = _bookUid;
+    if (bookUid == null || !mediaOpened || _restoreInFlight) return null;
+    return bookUid;
+  }
+
+  /// 经 [onPositionWrite] 写一次 [posMs]，并把整秒节流的基准挪到它。
+  Future<void> _writePosition(String bookUid, int posMs) async {
+    _lastSavedSec = posMs ~/ 1000;
+    await onPositionWrite?.call(bookUid, posMs);
+  }
+
+  /// 整秒变化且可写（[_positionWriteTarget]）时，异步触发位置持久化（每秒至多一次）。
+  void _maybeSavePosition(int posMs) {
+    final String? bookUid = _positionWriteTarget;
     if (bookUid == null) return;
-    // 媒体没打开：此刻的 position 不是「用户在片头」，是「没东西可播」。写它会把
-    // 真实进度抹成 0。见 [mediaOpened]。
-    if (!mediaOpened) return;
-    // 恢复 seek 未落地：当前 position 是过渡期小值，写它会覆盖真实进度。跳过。
-    if (_isRestoringPast(posMs)) return;
-    final int sec = posMs ~/ 1000;
-    if (sec == _lastSavedSec) return;
-    _lastSavedSec = sec;
-    unawaited(onPositionWrite?.call(bookUid, posMs));
+    if (posMs ~/ 1000 == _lastSavedSec) return;
+    unawaited(_writePosition(bookUid, posMs));
   }
 
   /// 强制把**当前**播放位置经 [onPositionWrite] 写一次并 **await 到落库**，
@@ -5898,16 +5768,10 @@ class VideoPlayerController extends ChangeNotifier
       await onPositionWrite?.call(uid, position);
       return;
     }
-    final String? bookUid = _bookUid;
+    final String? bookUid = _positionWriteTarget;
     final int? posMs = positionMs;
     if (bookUid == null || posMs == null) return;
-    // 媒体没打开（open 失败 / VO 建不出来）：退出时这里的 posMs 恒 0，写下去就是把
-    // 用户上一程的真实进度抹掉。见 [mediaOpened]。
-    if (!mediaOpened) return;
-    // 恢复 seek 未落地：退出瞬间的 position 仍是过渡期小值，写它会覆盖真实进度。跳过。
-    if (_isRestoringPast(posMs)) return;
-    _lastSavedSec = posMs ~/ 1000;
-    await onPositionWrite?.call(bookUid, posMs);
+    await _writePosition(bookUid, posMs);
   }
 
   /// 播放控制修订号：每一次显式播放 / 暂停 / 跳转意图都 +1（含「重复暂停」这种不改
@@ -5967,6 +5831,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 这是**用户显式播放**（播放键 / 空格 / 遥控「播放」/「从这里继续观看」）：媒体已
   /// 自然播完时照常执行——media_kit 的 `play()` 在 `completed` 态会先 seek 回 0 再播，
   /// 那正是「播完再按播放 = 重看」的预期。本页替临时暂停续播走 [resumePlayback]。
+  @startsPlayback
   Future<void> play() async {
     _notePlaybackIntent(true);
     await _player?.play();
@@ -5989,6 +5854,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 查词会出现「暂停还没落地 EOF 先到」，回头的续播就撞上这个状态。
   ///
   /// 返回是否真的下发了播放。未 load 时 no-op 安全（返回 false）。
+  @startsPlayback
   Future<bool> resumePlayback() async {
     if (_player == null || isAtNaturalEnd) return false;
     await play();
@@ -6001,6 +5867,7 @@ class VideoPlayerController extends ChangeNotifier
     await _player?.pause();
   }
 
+  @startsPlayback
   Future<void> playOrPause() async {
     final Player? player = _player;
     _notePlaybackIntent(player == null ? null : !player.state.playing);
@@ -6088,7 +5955,7 @@ class VideoPlayerController extends ChangeNotifier
   void _refreshDolbyVisionColorsUnsupported() {
     dolbyVisionColorsUnsupportedNotifier.value = dolbyVisionColorsUnsupported(
       isWindows: Platform.isWindows,
-      isApple: Platform.isMacOS || Platform.isIOS,
+      isApplePlatform: Platform.isMacOS || Platform.isIOS,
       isAndroid: Platform.isAndroid,
       sourceDolbyVision: _hdrSourceIsDolbyVision,
     );
@@ -6609,12 +6476,14 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 重播当前句并在句尾暂停（[replayCue] 的一次性 hold）。句间空隙里没有当前句时取
   /// 位置之前最近的一句；早于首句取首句。无字幕时 no-op。
+  @startsPlayback
   Future<void> replayCurrentCueThenPause() async {
     if (_cues.isEmpty) return;
     int index = _currentCueIndex;
     if (index < 0 || index >= _cues.length) {
+      // 汇点：按位置取句。
       final int effectiveMs = effectiveSubtitlePositionMs(
-        resumePositionMs ?? 0,
+        resumePositionMs?.sinkMs ?? 0,
         _delayMs,
       );
       index = 0;
@@ -6651,7 +6520,8 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 在当前位置标 A（清掉旧 B，重新等 B）。无位置时返回 false。
   bool setAbLoopA() {
-    final int? now = resumePositionMs;
+    // 汇点：A-B 端点（播放器轴上的记下的位置）。
+    final int? now = resumePositionMs?.sinkMs;
     if (now == null) return false;
     _abLoopAMs = now;
     _abLoopBMs = null;
@@ -6663,7 +6533,8 @@ class VideoPlayerController extends ChangeNotifier
   /// 在当前位置标 B 并开始循环。没有 A、无位置或 B 不晚于 A 时返回 false。
   bool setAbLoopB() {
     final int? a = _abLoopAMs;
-    final int? now = resumePositionMs;
+    // 汇点：A-B 端点。
+    final int? now = resumePositionMs?.sinkMs;
     if (a == null || now == null || now <= a) return false;
     _abLoopBMs = now;
     // 此刻就在 [A, B) 的尾部：直接武装，下一拍越过 B 即回绕。
@@ -6809,6 +6680,7 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 切换播放/暂停（未 load 时 no-op 安全）。与 [playOrPause] 同一条路径，
   /// 让播放控制修订号只在一处递增。
+  @startsPlayback
   Future<void> togglePlayPause() => playOrPause();
 
   /// seek 到指定毫秒位置（未 load 时 no-op 安全）。
@@ -6822,9 +6694,9 @@ class VideoPlayerController extends ChangeNotifier
   /// （见 [skipToCue] 注释）。进度条拖动经 media_kit 内部 `player.seek`
   /// 绕过本方法，由页面层 [clearSeekTargetSnap] 单独清（media_kit seek bar 不暴露回调）。
   ///
-  /// 除清快照外，本方法还给普通 seek 挂「在途保护」（[_plainSeekTargetMs]）：一发 seek 就按
-  /// 目标位置**权威同步一次字幕**（不等滞后的 player position），字幕即时反映跳转目的地（gap
-  /// 则立即消失），随后 tick 经 [_reconcileSeekInFlightPosition] 抑制旧 position 的瞬态回跳，
+  /// 除清快照外，本方法还给普通 seek 挂「在途保护」（[_seekTracker] 的 [SeekKind.plain]）：
+  /// 一发 seek 就按目标位置**权威同步一次字幕**（不等滞后的 player position），字幕即时反映
+  /// 跳转目的地（gap 则立即消失），随后 tick 经 [SeekTracker.reconcile] 抑制旧 position 的瞬态回跳，
   /// 修「±秒跳转到 gap 后旧字幕不消失」（尤其暂停重听时）。[skipToCue] 自带 cue-snap，走
   /// [_rawSeekMs] 不吃本保护，避免权威同步先把目标清成 preRoll gap、下一拍才 snap 回而闪烁。
   Future<void> seekMs(int positionMs) async {
@@ -6833,13 +6705,12 @@ class VideoPlayerController extends ChangeNotifier
     // 用户主动改变播放位置 = 放弃「只播这一句就停」的意图（[_oneShotHoldCueIndex]）。
     _oneShotHoldCueIndex = null;
     _endPlayRange(RangePlaybackEnd.interrupted);
-    _beginPlainSeekInFlight(clampedMs);
-    final int token = _noteSeekIssued(clampedMs);
+    final SeekRequest? request = _noteSeekIssued(clampedMs, SeekKind.plain);
     // 权威同步：直接按目标位置算一次字幕（不经 tick 的位置调和），gap 则立即清空。
     _syncCueForPosition(clampedMs, persistPosition: false);
     _applyHrSeekDemuxerOffsetFor(clampedMs);
     await _awaitSeekDispatch(
-      token,
+      request,
       _player?.seek(Duration(milliseconds: clampedMs)),
     );
   }
@@ -6857,10 +6728,10 @@ class VideoPlayerController extends ChangeNotifier
     _oneShotHoldCueIndex = null;
     _endPlayRange(RangePlaybackEnd.interrupted);
     final int clampedMs = positionMs.clamp(0, 1 << 30);
-    final int token = _noteSeekIssued(clampedMs);
+    final SeekRequest? request = _noteSeekIssued(clampedMs, SeekKind.cue);
     _applyHrSeekDemuxerOffsetFor(clampedMs);
     await _awaitSeekDispatch(
-      token,
+      request,
       _player?.seek(Duration(milliseconds: clampedMs)),
     );
   }
@@ -6878,7 +6749,8 @@ class VideoPlayerController extends ChangeNotifier
     // 基准取 [resumePositionMs]（有未落地的 seek 取其目标）而不是 [positionMs]（BUG-2731
     // 后续）：远端流上一次 seek 还在缓冲时 player 位置仍是 seek 前的旧值，按它算会让
     // 连按两次 ±10 秒只剩一次位移——第二次把第一次抹掉。
-    final int? pos = resumePositionMs;
+    // 汇点：相对 seek 的目标（发给播放器的命令）。
+    final int? pos = resumePositionMs?.sinkMs;
     if (pos == null) return;
     await seekMs(clampSeekTargetMs(pos, deltaMs, durationMs));
   }
@@ -6983,14 +6855,13 @@ class VideoPlayerController extends ChangeNotifier
       preRollMs: kCueSeekPreRollMs,
       prevCueStartMs: _prevCueStartMsBefore(cue.startMs),
     ).clamp(0, 1 << 30);
-    await _rawSeekMs(landingMs);
+    // [_rawSeekMs] 的同步前缀已清掉上一个快照并登记了在途记录；本句快照紧跟着同步置上，
+    // 不等命令下发返回——落地事件可能先于 `player.seek` 的 Future 回来，那时快照必须已经
+    // 在（否则落地那一刻按 preRoll 落点反推成上一句）。seek 在途期间快照一直保留
+    // （[_applySeekTargetSnap]），后端说落地后才按几何清，stale tick 清不掉它。
+    final Future<void> seek = _rawSeekMs(landingMs);
     _seekTargetCueIndex = targetIndex;
-    // 充满在途 seek 宽限（TODO-565 复核退回的真机时序）：异步 seek 落地前 tick 会先读到
-    // 旧 position，宽限让快照撑到落点，避免在途 stale tick 把快照提前清掉 → off-by-one。
-    // 目标解析不到（cue 不在 _cues，_seekTargetCueIndex==null）时无需宽限，留 0。
-    _seekSnapGraceTicksLeft = _seekTargetCueIndex == null
-        ? 0
-        : _seekSnapGraceTicks;
+    await seek;
   }
 
   /// 重播 [cue]：跳回句首并播放，**播到该句结尾自动暂停**（一次性）。
@@ -7009,6 +6880,7 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// [until] 非空时从 [cue] 句首一直播到 [until] 句尾才停（制卡「调整上下文」试听
   /// 多句合并区间用）：一次性 hold 挂在 [until] 上，中间各句照常走过。
+  @startsPlayback
   Future<void> replayCue(AudioCue cue, {AudioCue? until}) async {
     // 先 seek（内部 [_rawSeekMs] 会清掉上一次的一次性 hold），再置本次目标——顺序与
     // [skipToCue] 置 [_seekTargetCueIndex] 同构，故绝不会被自清。
@@ -7042,6 +6914,7 @@ class VideoPlayerController extends ChangeNotifier
   /// [RangePlaybackEnd.reachedEnd] 完成，被 seek / 换片 / [stopPlayRange] / 下一次
   /// [playRangeMs] / [dispose] 作废时以 [RangePlaybackEnd.interrupted] 完成。调用方
   /// 的「正在试听」状态必须跟它走（FDN66-xurt）。空区间返回已结束的句柄、不起播。
+  @startsPlayback
   Future<RangePlayback> playRangeMs(int startMs, int endMs) async {
     if (endMs <= startMs) {
       return RangePlayback.ended(RangePlaybackEnd.reachedEnd);
@@ -7163,7 +7036,7 @@ class VideoPlayerController extends ChangeNotifier
     if (_cues.isEmpty) return;
     final int? next = nextCueIndexFor(
       cues: _cues,
-      positionMs: effectiveSubtitleClockMs,
+      positionMs: effectiveSubtitleClockMs?.sinkMs,
       anchorIndex: _seekTargetCueIndex,
     );
     if (next == null) return;
@@ -7182,7 +7055,7 @@ class VideoPlayerController extends ChangeNotifier
     if (_cues.isEmpty) return;
     final int? prev = prevCueIndexFor(
       cues: _cues,
-      positionMs: effectiveSubtitleClockMs,
+      positionMs: effectiveSubtitleClockMs?.sinkMs,
       anchorIndex: _seekTargetCueIndex,
     );
     if (prev == null) return;
@@ -7193,6 +7066,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 重播类动作一律起播；单纯「跳到上 / 下一句」[skipToCue] / [skipToPrevCue] /
   /// [skipToNextCue] 保持当前播放 / 暂停态不变）。与查词浮层的 [replayCue] 不同：
   /// 不挂「播到句尾就停」的一次性 hold，播完照常往下走。
+  @startsPlayback
   Future<void> playFromCue(AudioCue cue) async {
     await skipToCue(cue);
     await (_replayPlayOverride ?? play).call();
@@ -7200,11 +7074,12 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 「重播上一句」：按 [skipToPrevCue] 的判据定位上一句，跳到其起点并起播
   /// （Dbd86l4kA-，见 [playFromCue]）。已是第一句时 no-op，不起播。
+  @startsPlayback
   Future<void> playFromPreviousCue() async {
     if (_cues.isEmpty) return;
     final int? prev = prevCueIndexFor(
       cues: _cues,
-      positionMs: effectiveSubtitleClockMs,
+      positionMs: effectiveSubtitleClockMs?.sinkMs,
       anchorIndex: _seekTargetCueIndex,
     );
     if (prev == null) return;
@@ -7248,7 +7123,7 @@ class VideoPlayerController extends ChangeNotifier
     }
     final int? next = nextCueIndexFor(
       cues: _cues,
-      positionMs: effectiveSubtitleClockMs,
+      positionMs: effectiveSubtitleClockMs?.sinkMs,
       anchorIndex: _seekTargetCueIndex,
     );
     // next == null：已在末句之后，无下一句 → 保持 no-op（不前进越过片尾，避免误跳到结尾）。
@@ -7509,6 +7384,11 @@ class VideoPlayerController extends ChangeNotifier
       _pendingNativeDisposal = nativeDisposal;
     }
     _player = null;
+    _unbindSeekEvents();
+    unawaited(_seekSettledSub?.cancel());
+    _seekSettledSub = null;
+    _seekTracker.dispose();
+    unawaited(_framePresented.close());
     _videoController = null;
     // Player 没了，「媒体已打开」这条证据随之作废（本控制器已不可能再有位置写入，
     // 复位是为了不让任何迟到的回调借着旧证据放行）。
@@ -7572,6 +7452,7 @@ class VideoPlayerController extends ChangeNotifier
       return;
     }
     _player = null;
+    _unbindSeekEvents();
     _videoController = null;
     _mediaOpened = false; // 与 [dispose] 一致：Player 没了，旧证据作废。
     unawaited(_errorSub?.cancel()); // 错误订阅与 Player 同作用域。
@@ -7606,15 +7487,20 @@ class VideoPlayerController extends ChangeNotifier
     // Disc transitions are atomic native snapshots; never save a stale cached
     // identity from synchronous dispose. The page awaits flushPosition first.
     if (isBlurayNavigationSession) return;
-    final String? bookUid = _bookUid;
+    final String? bookUid = _positionWriteTarget;
     final int? posMs = positionMs;
     if (bookUid == null || posMs == null) return;
-    // 媒体没打开：dispose 瞬间的 position 恒 0，写它等于用一次失败的打开清空进度。
-    // 见 [mediaOpened]。
-    if (!mediaOpened) return;
-    // 恢复 seek 未落地：dispose 瞬间的 position 仍是过渡期小值，勿覆盖真实进度。
-    if (_isRestoringPast(posMs)) return;
-    _lastSavedSec = posMs ~/ 1000;
-    unawaited(onPositionWrite?.call(bookUid, posMs));
+    unawaited(_writePosition(bookUid, posMs));
   }
+}
+
+/// 播放器原生层拒绝设置 Dart 侧网络代理（`http-proxy`）：运行期失败，加载流程的错误边界
+/// 接住它进加载失败态。不退回直连——HLS 分段、重定向和外挂音轨必须走同一套 Dart 代理策略。
+final class NativeProxySetupException implements Exception {
+  const NativeProxySetupException(this.cause);
+
+  final Exception cause;
+
+  @override
+  String toString() => 'Unable to configure native network proxy: $cause';
 }

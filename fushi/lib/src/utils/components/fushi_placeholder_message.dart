@@ -36,6 +36,7 @@ class FushiPlaceholderMessage extends StatelessWidget {
     this.detail,
     this.details = const <String>[],
     this.detailMaxLines = 3,
+    this.appleDetail,
     this.action,
     this.tone = FushiPlaceholderTone.neutral,
     super.key,
@@ -72,6 +73,10 @@ class FushiPlaceholderMessage extends StatelessWidget {
 
   /// 每条说明行的最大行数（默认 3，超出省略）；null = 不限。
   final int? detailMaxLines;
+
+  /// 只在 Apple（ContentUnavailableView 式）形态下追加的说明行，排在 [details]
+  /// 之后；M3E 不画（如「也可以直接拖放」这类 iOS / macOS 空态惯用的补充句）。
+  final String? appleDetail;
 
   /// [detail] + [details] 中非空的行，按顺序。
   List<String> get _detailLines => <String>[
@@ -134,10 +139,7 @@ class FushiPlaceholderMessage extends StatelessWidget {
         if (action != null) ...<Widget>[const SizedBox(height: 20), action!],
       ],
     );
-    final Duration duration = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 500),
-    );
+    final Duration duration = fushiMotionDuration(context, Durations.long2);
     return Center(
       child: SingleChildScrollView(
         padding: EdgeInsets.all(tokens.spacing.page),
@@ -217,7 +219,11 @@ class FushiPlaceholderMessage extends StatelessWidget {
                         color: color ?? apple.label,
                       ),
                 ),
-                for (final String line in _detailLines) ...[
+                for (final String line in <String>[
+                  ..._detailLines,
+                  if (appleDetail != null && appleDetail!.isNotEmpty)
+                    appleDetail!,
+                ]) ...[
                   const SizedBox(height: 6),
                   Text(
                     line,

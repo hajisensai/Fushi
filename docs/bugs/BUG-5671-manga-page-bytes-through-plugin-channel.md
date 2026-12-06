@@ -1,0 +1,6 @@
+## BUG-5671 · manga-page-bytes-through-plugin-channel
+- **报告**：2026-12-01（架构审计 2026-11-28 manga-ocr「manga-page-bytes-through-plugin-channel」，arch/manga-io 遗留）
+- **真实性**：✅ 部分成立：漫画阅读器的每张页图都由 Dart 读整文件 / 降采样后，经 inappwebview 拦截回调整块过平台通道（`fushi/lib/src/media/manga/reader/manga_fushi_page.dart:3473` `_interceptRequest`，Apple 端 `:3648` 再包一层 CustomSchemeResponse）；页图 URL 不是内容寻址，靠查询串上的页会话代次 version / 卷身份 scope 防 WebView 复用旧章缓存（`manga_fushi_page.dart:1170` `mangaImageUrl`，BUG-2884 的补丁）。Android 上这些字节进 Java 堆，BUG-5495 / BUG-5508 的崩溃日志里 `StandardMessageCodec.readBytes` 与 2.4 MB 回包解码是大户。
+- **[ ] ① 未修复** — 审计修正方案要求**先实测**（Android 真机翻页高峰的 Java 堆与通道字节量）再定方案；本轮无真机，没测。可选的根本方案只有两种且都不得让页图跨源（页面脚本在 `fushi/lib/src/media/manga/manga_overlay_html.dart:1578` 对页图 `getImageData`，窗口文档 baseUrl 是 `https://manga.local/`）：(a) 窗口文档本身也从同一个回环源加载以保证同源，并补 Android cleartext / iOS ATS 配置；(b) 留在拦截器里，只回降采样后的小 JPEG，按 `pageSessionId` 做内容寻址 URL——`pageSessionId` 由 god-state 拆分里的 `MangaChapterSession` 生成，须与那一项一起做，届时删掉 version / scope 补丁。
+- **[ ] ② 未加自动化测试** — 方案定下后补：URL 内容寻址（同名页跨章 / 卷不撞）的单测，以及「页图字节不经 MethodChannel」的源码守卫（方案 a）或「拦截器只回降采样 JPEG」的行为测试（方案 b）。
+- **备注**：依赖 `MangaChapterSession`（漫画页 State 拆分，第 4 批）与真机实测，arch/manga-io 范围内不可完成。

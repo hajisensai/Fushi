@@ -15,15 +15,16 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -54,7 +55,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -65,7 +66,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 
 SyncOrchestrator _orchestrator({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required Directory tmp,
 }) => SyncOrchestrator(
   db: db,
@@ -73,12 +74,7 @@ SyncOrchestrator _orchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: true,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.statistics, SyncToggle.favorites},
 );
 
 void main() {
@@ -93,15 +89,14 @@ void main() {
     hostDb = _memDb();
     LocalLibraryHostService? libSvc;
     if (withLibraryService) {
-      libSvc = LocalLibraryHostService(
-        db: hostDb,
+      libSvc = partialLibraryHost(
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );
     }
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
@@ -181,7 +176,7 @@ void main() {
     );
 
     final SyncRunReport report = SyncRunReport();
-    await orch.syncAggregateLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.aggregate});
     expect(report.errors, isEmpty, reason: '${report.errors}');
 
     // client 端 Book A = MAX(100, 40)=100 chars, MAX(1000,5000)=5000 time；
@@ -242,8 +237,12 @@ void main() {
       tmp: tmp,
     );
 
-    await orch.syncAggregateLiveForTest(SyncRunReport(), backend);
-    await orch.syncAggregateLiveForTest(SyncRunReport(), backend);
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.aggregate,
+    });
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.aggregate,
+    });
 
     // MAX(3,5)=5，跑两次仍是 5（非 SUM，never-shrinks）。
     expect((await localDb.getMiningStatisticsBySource('book')).single.count, 5);
@@ -305,7 +304,7 @@ void main() {
     );
   });
 
-  test('老 server（无 libraryService）→ aggregate 404 → client 只推不崩', () async {
+  test('老 server（无 libraryService）→ aggregate 404 → 记对端版本过旧，不推不崩', () async {
     await startServer(withLibraryService: false);
 
     final FushiDatabase localDb = _memDb();
@@ -328,8 +327,14 @@ void main() {
     );
 
     final SyncRunReport report = SyncRunReport();
-    // 老 host GET 返 404 → getRemoteAggregateBody 返 null → push-only；不崩、不产生 error。
-    await orch.syncAggregateLiveForTest(report, backend);
+    // 老 host GET 返 404 → getRemoteAggregateBody 回「端点不存在」：syncOverClient 不往
+    // 同一处理器上 PUT，记一条「对端版本过旧」，不崩、不产生 error。
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.aggregate});
+    expect(
+      report.errors.where((String e) => !e.contains('aggregate')),
+      isEmpty,
+    );
+    expect(report.hasPeerGap(SyncPeerGapDimension.aggregate), isTrue);
 
     // client 本地统计不受影响（无回灌，无崩溃）。
     expect((await localDb.getMiningStatisticsBySource('book')).single.count, 7);

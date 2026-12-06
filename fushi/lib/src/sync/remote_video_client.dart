@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
@@ -131,14 +132,14 @@ abstract class RemoteVideoClient extends RemoteVideoSource {
   /// 播放列表的某一集。
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 
   Future<void> getRemoteVideoSubtitle(
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   });
 
@@ -147,7 +148,7 @@ abstract class RemoteVideoClient extends RemoteVideoSource {
   /// [episodeIndex]>0（TODO-885）按集读断点。
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 
   /// 向 host 上报视频 [id] 的本端播放断点（TODO-653）。host 端「取较新时间戳」决定
@@ -156,7 +157,7 @@ abstract class RemoteVideoClient extends RemoteVideoSource {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 }
 
@@ -225,7 +226,7 @@ abstract interface class RemoteVideoGraphicSubtitleTrackFetch {
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 
   /// 同一条轨的轨头（JSON：编码 + 载荷里没有的 extradata，如 VobSub 调色板 / DVB
@@ -235,7 +236,7 @@ abstract interface class RemoteVideoGraphicSubtitleTrackFetch {
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 }
 
@@ -252,7 +253,7 @@ abstract interface class RemoteVideoSidecarSubtitleFetch {
     String id,
     File dest, {
     required String fileName,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   });
 }
@@ -507,7 +508,7 @@ abstract interface class RemoteVideoFingerprintSource {
   /// 下次回跳就能核验。制卡要把真指纹写进卡片，用默认的 `wait: true`。
   Future<String?> fetchRemoteVideoFingerprint(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     bool wait = true,
   });
 }
@@ -584,7 +585,7 @@ abstract interface class RemoteVideoDanmakuKeyFetch {
   /// 本地文件返回 null（调用方当作没有弹幕来源，与改动前相同）。
   Future<DandanplayFileKey?> remoteVideoDanmakuKey(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 }
 

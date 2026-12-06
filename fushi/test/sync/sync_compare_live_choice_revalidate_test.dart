@@ -17,10 +17,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -32,7 +33,7 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
     bookKey: _bookKey,
     title: _bookKey,
     epubPath: '/tmp/$_bookKey.epub',
-    extractDir: '/tmp/$_bookKey',
+    extractDir: rootRegistry.toStored('/tmp/$_bookKey'),
     chapterCount: 1,
     chaptersJson: '[{"characters":1000}]',
     importedAt: 1,
@@ -58,14 +59,13 @@ void main() {
   setUp(() async {
     work = await Directory.systemTemp.createTemp('cmp_revalidate_');
     hostDb = _memDb();
-    host = LocalLibraryHostService(
-      db: hostDb,
+    host = partialLibraryHost(
+      database: () => hostDb,
       dictionaryResourceRoot: Directory(work.path),
-      packages: SyncAssetPackageService(db: hostDb),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: token,
@@ -78,7 +78,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );
@@ -125,7 +125,7 @@ void main() {
     final SyncCompareEntry row = entries.singleWhere(
       (SyncCompareEntry e) => e.bookKey == _bookKey,
     );
-    expect(row.liveAction, BookProgressSyncAction.conflict);
+    expect(row.liveAction, RegisterSyncAction.conflict);
     expect(row.liveRemoteProgress?.normCharOffset, 5000);
 
     await host.putBookProgress(_bookKey, _progress(8000, now + 60000));

@@ -4,9 +4,10 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/mining/galgame_helper_installer.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 注入运行时的**暂存副本**：把会被外部进程长期持有的 hook 组件从安装目录搬出去。
 ///
@@ -43,10 +44,6 @@ class GalgameHookRuntimeStage {
 
   final Directory Function(String arch)? _sourceDirectoryOverride;
   final Future<Directory> Function()? _stageRootOverride;
-
-  /// 暂存根目录名（app 数据目录下）。与安装目录的 `voice_hook/` 区分开：那是安装器写入
-  /// 落点、必须可被安装器整体替换；这里是运行期副本、允许被宿主锁住。
-  static const String stageRootName = 'voice_hook_runtime';
 
   /// 每架构要搬的文件清单（相对源目录）。顺序无关；缺文件即判定该架构不可用。
   static List<String> stagedFilesForArch(String arch) {
@@ -216,8 +213,10 @@ class GalgameHookRuntimeStage {
   Future<Directory> _stageRoot() async {
     final Future<Directory> Function()? override = _stageRootOverride;
     if (override != null) return override();
-    final Directory base = await getApplicationSupportDirectory();
-    return Directory(p.join(base.path, stageRootName));
+    final Directory base = await AppPaths.platformSupportRootDirectory();
+    return Directory(
+      AppStorageArea.galgameHookRuntimeStage.pathUnder(base.path),
+    );
   }
 
   /// 安装目录里 `unity_audio_runtime/` 的绝对路径（140 MB，不进副本）。

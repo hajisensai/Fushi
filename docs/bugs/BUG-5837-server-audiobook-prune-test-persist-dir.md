@@ -1,0 +1,6 @@
+## BUG-5837 · 服务端有声书对账用例仍按「对账直接删持久目录」断言（managed-ledger 合入后红）
+- **报告**：2026-12-04（第 3 批收口：managed-ledger PR #4866 合入后定向测试发现，非用户报告）
+- **真实性**：✅ 真红（测试与新契约不符，实现无缺陷），本机 Windows 与 self-mac 都红。`packages/fushi_server/test/library_scanner_audiobook_test.dart:249`（旧行号）「书目录删掉后重扫回收那本……持久目录一并回收」断言对账后 `audiobooks/` 下少一个持久目录，实际两个都在。根因：BUG-5825 把有声书持久目录收进受管文件账本，删行只释放引用、由唯一回收器 `ManagedFileKeeper` 删目录；而这份用例的 setUp（旧 `:51-63`）既没按服务端生产装配登记受管根（`packages/fushi_server/lib/src/server_runtime.dart:253` `rootRegistry.registerRoots(serverStorageRoots(paths))`），也没起回收器（`ServerRuntime.managedFiles`，同文件 `:49`），所以持久目录永远不会被删。补上登记受管根之后，同文件另外三条「换字幕后持久目录只留新副本」（旧 `:359` / `:414` / `:490`）也按同一原因红（旧字幕副本由回收器删）——同一类问题。
+- **[x] ① 已修复** — 用例改按生产装配：setUp 开库前 `registerRoots(serverStorageRoots(paths))`、起 `ManagedFileKeeper(areas: kServerStorageAreas.managedAreas)`（时钟比测试写的文件晚 60 s），tearDown 停回收器并 `rootRegistry.reset()`；扫描助手 `scanWith` 在每轮扫描后跑一遍 `keeper.runPass()`（对应生产里表更新唤醒账本跟随者：登记新写的副本 / 持久目录、释放换掉或删掉的），四条断言保持不变。盘点：服务端用例里 `library_scanner_book_prune_test.dart` 已在 BUG-5829 按同一方式改好；其余服务端用例没有断言受管区域文件被对账 / 重扫直接删除的。
+- **[x] ② 已加自动化测试** — 即 `packages/fushi_server/test/library_scanner_audiobook_test.dart` 中这四条用例（整文件 18/18 绿）。
+- **备注**：

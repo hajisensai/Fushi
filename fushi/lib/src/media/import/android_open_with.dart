@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 // Android「用其他应用打开」/「分享到 Fushi」收进来的书 / 漫画（拍板台 oeJzVRQ9p1）。

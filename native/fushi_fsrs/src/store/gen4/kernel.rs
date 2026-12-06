@@ -865,13 +865,18 @@ fn dir_of(req: &Value) -> Result<PathBuf, String> {
 ///   `migrationFailed` 有，其余 = null）；`running` = 本进程里这个目录正在跑的迁移的进度 `{step, done, total}`（没有 =
 ///   null）。只看文件与锁、读旧库的一行 schema 与身份、目录里那份小报告，Dart 在 UI isolate 上轮询它。
 /// - `gen4_migrate_profiles {dir}` → `{profiles}`：旧库里全部有数据的 profile uid（`legacy::all_profiles`，含主库
-///   profile 表里没有的孤儿 uid；`gen4_migrate_run` 的 `caches` 要每个都有）。要读旧库的几张大表（按 profile 跳着取），
-///   调用方在后台 isolate 调（G7-2b）。没有旧库 = 报错。
-/// - `gen4_migrate_run {dir, caches: {profile: 缓存配置}, now, batch?, runId?}` → `migrate::Outcome::json`
-///   （`{verdict, ...}`）。几十秒到几分钟，调用方在后台 isolate 调。同一目录在本进程里已经在跑 = `blocked`。
+///   profile 表里没有的孤儿 uid；旧备份恢复按它挑要落的 profile）。要读旧库的几张大表（按 profile 跳着取），调用方在
+///   后台 isolate 调（G7-2b）。没有旧库 = 报错。
+/// - `gen4_migrate_run {dir, caches: 缓存配置, now, batch?, runId?}` → `migrate::Outcome::json`（`{verdict, ...}`）。
+///   `caches` 是**一份**配置（对象或 JSON 文本，与 `cache_config_set` 的同形），旧库里每个 profile 共用
+///   （`migrate::Options::cache_config`：不依赖 profile，按 profile 各给一份只会让请求随 profile 数膨胀）。几十秒到几分钟，
+///   调用方在后台 isolate 调。同一目录在本进程里已经在跑 = `blocked`。
 /// - `gen4_migrate_cancel {dir, runId?}` → `{cancelled}`：叫停（提交点之前有效）；带 `runId` 时早于开跑到达也不丢。
 /// - `gen4_retained_state {dir, now}` / `gen4_retained_delete {dir}`：保留副本（封存的 `srs.db`）的到期状态与立即删除
 ///   （`retained.rs`，D32）。删除不可逆，调用方先取得用户确认。
+/// - `gen4_proto1_import {dir, source}` → `{imported: {表: 行数}}`：把 Dart 从主库导出的协议 1 表（`source`）导成
+///   目录里的一份协议 3 `srs.db`、逐表对拍后提交（`proto1.rs`），之后照常走 `gen4_migrate_run`。目录里已有 SRS 库 /
+///   换代锁被别人拿着 / 对拍不过一律报错、什么都不留。调用方在后台 isolate 调。
 pub fn global(op: &str, req: &Value) -> Result<Value, String> {
     match op {
         "gen4_migrate_status" => {
@@ -914,6 +919,14 @@ pub fn global(op: &str, req: &Value) -> Result<Value, String> {
             super::retained::state(&dir, now)
         }
         "gen4_retained_delete" => super::retained::delete(&dir_of(req)?),
+        "gen4_proto1_import" => {
+            let dir = dir_of(req)?;
+            let source = req
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or("gen4 proto1 import: missing source")?;
+            super::proto1::import(&dir, Path::new(source))
+        }
         other => Err(format!("gen4: unknown global op {other}")),
     }
 }
@@ -929,21 +942,15 @@ fn run_migration(req: &Value) -> Result<Value, String> {
         .and_then(Value::as_u64)
         .unwrap_or(migrate::DEFAULT_BATCH)
         .max(1);
-    // 每个 profile 的缓存配置：对象（或已经是 JSON 文本）。先按旧内核同一份解析核对，坏了在这里报，不进迁移。
-    let mut caches: BTreeMap<String, String> = BTreeMap::new();
-    for (profile, v) in req
-        .get("caches")
-        .and_then(Value::as_object)
-        .ok_or("gen4 migrate: missing caches")?
-    {
-        let v = match v {
-            Value::String(text) => serde_json::from_str::<Value>(text)
-                .map_err(|e| format!("gen4 migrate: bad caches for {profile}: {e}"))?,
-            other => other.clone(),
-        };
-        crate::store::caches::CacheConfig::parse(&v)?;
-        caches.insert(profile.clone(), crate::store::sync2::canonical(&v));
-    }
+    // 全库一份的缓存配置：对象（或已经是 JSON 文本）。先按缓存层同一份解析核对，坏了在这里报，不进迁移。
+    let cache_config = match req.get("caches").ok_or("gen4 migrate: missing caches")? {
+        Value::String(text) => serde_json::from_str::<Value>(text)
+            .map_err(|e| format!("gen4 migrate: bad caches: {e}"))?,
+        v @ Value::Object(_) => v.clone(),
+        _ => return Err("gen4 migrate: caches must be one cache configuration object".to_owned()),
+    };
+    crate::store::caches::CacheConfig::parse(&cache_config)?;
+    let cache_config = crate::store::sync2::canonical(&cache_config);
     let run = Arc::new(Run {
         stop: Stop::new(),
         progress: Mutex::new((migrate::Step::Space, 0, 1)),
@@ -964,7 +971,7 @@ fn run_migration(req: &Value) -> Result<Value, String> {
     let out = migrate::run(
         &dir,
         migrate::Options {
-            caches: &caches,
+            cache_config: &cache_config,
             batch,
             now_ms: now,
             stop: &run.stop,

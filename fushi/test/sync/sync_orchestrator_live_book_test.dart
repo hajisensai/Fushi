@@ -19,10 +19,10 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
@@ -34,6 +34,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
+import '../support/app_host_test_assembly.dart';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -70,7 +71,7 @@ Future<void> _seedBook({
       bookKey: title,
       title: title,
       epubPath: p.join(extractDir, 'original.epub'),
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -88,7 +89,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -100,7 +101,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 /// 构造只开 syncContent 的 orchestrator（用于书籍内容 live 测试）。
 SyncOrchestrator _bookOrchestrator({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required Directory tmp,
   required bool syncContent,
   bool? syncMangaContent,
@@ -110,12 +111,11 @@ SyncOrchestrator _bookOrchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: syncContent,
-  syncMangaContent: syncMangaContent ?? syncContent,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: <SyncToggle>{
+    SyncToggle.favorites,
+    if (syncContent) SyncToggle.bookFiles,
+    if (syncMangaContent ?? syncContent) SyncToggle.mangaFiles,
+  },
 );
 
 // ── Fake staged backend（云路径用，同 sync_orchestrator_live_dict_test.dart）──
@@ -293,10 +293,9 @@ void main() {
       final String hostExtract = p.join(work.path, 'host_extract_Y');
       await _seedBook(db: hostDb, title: 'BookY', extractDir: hostExtract);
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+      final LocalLibraryHostService libSvc = partialLibraryHost(
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // host 侧 fake 导入：把 epub 写入 host DB 而不用真实 EpubImporter
@@ -311,7 +310,7 @@ void main() {
         },
       );
 
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data'),
         port: 0,
         token: token,
@@ -350,7 +349,7 @@ void main() {
                 bookKey: title,
                 title: title,
                 epubPath: 'manga.json',
-                extractDir: path,
+                extractDir: rootRegistry.toStored(path),
                 chapterCount: 1,
                 chaptersJson: '[]',
                 importedAt: 1,
@@ -405,7 +404,7 @@ void main() {
           bookKey: 'OnlineManga',
           title: 'OnlineManga',
           epubPath: 'manga.json',
-          extractDir: source.path,
+          extractDir: rootRegistry.toStored(source.path),
           chapterCount: 0,
           chaptersJson: '[]',
           importedAt: 1,
@@ -425,7 +424,7 @@ void main() {
         syncContent: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBooksContentLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
       expect(report.errors, isEmpty);
       expect(await hostDb.getEpubBook('OnlineManga'), isNull);
       expect(tmp.listSync(), isEmpty);
@@ -461,7 +460,7 @@ void main() {
           bookKey: 'MangaZ',
           title: 'MangaZ',
           epubPath: 'manga.json',
-          extractDir: manga.path,
+          extractDir: rootRegistry.toStored(manga.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -486,7 +485,7 @@ void main() {
         report = await orch.run();
       } else {
         report = SyncRunReport();
-        await orch.syncBooksContentLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
       }
       expect(report.errors, isEmpty, reason: '${report.errors}');
       return <String>[
@@ -550,7 +549,7 @@ void main() {
         syncContent: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBooksContentLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
 
       expect(
         report.errors,
@@ -592,7 +591,7 @@ void main() {
           syncContent: true,
         );
         final SyncRunReport report = SyncRunReport();
-        await orch.syncBooksContentLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
 
         expect(
           report.errors,
@@ -629,7 +628,7 @@ void main() {
         syncContent: true,
       );
       final SyncRunReport report = SyncRunReport();
-      await orch.syncBooksContentLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
 
       expect(
         report.errors,
@@ -665,7 +664,9 @@ void main() {
         tmp: tmp,
         syncContent: true,
       );
-      await orch.syncBooksContentLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.bookContent,
+      });
 
       // server sync-data 下不应出现以书名命名的书文件夹（epub 内容不经暂存）。
       final String syncDataDir = p.join(work.path, 'server_data', 'sync-data');
@@ -699,10 +700,9 @@ void main() {
       final String hostExtract = p.join(work.path, 'host_extract_Y_b');
       await _seedBook(db: hostDb, title: 'BookY', extractDir: hostExtract);
 
-      final LocalLibraryHostService libSvc = LocalLibraryHostService(
-        db: hostDb,
+      final LocalLibraryHostService libSvc = partialLibraryHost(
+        database: () => hostDb,
         dictionaryResourceRoot: Directory(work.path),
-        packages: SyncAssetPackageService(db: hostDb),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // syncContent=false 时 host 不应收到导入请求
@@ -711,7 +711,7 @@ void main() {
         },
       );
 
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: p.join(work.path, 'server_data_b'),
         port: 0,
         token: token,

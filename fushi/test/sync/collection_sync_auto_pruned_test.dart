@@ -1,4 +1,4 @@
-// 合集同步的「自动清理」删除（BUG-5601 PR2，schema v183 / wire 可选字段 autoPruned）：
+// 合集同步的「自动清理」删除（BUG-5601 PR2，schema v186 / wire 可选字段 autoPruned）：
 // 往返与旧清单兼容、双死合并、带 pinned 的活合集否决、多份对端折叠、落库镜像。
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';

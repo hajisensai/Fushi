@@ -13,17 +13,19 @@ import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 每本书的未配音账本：`<db>/tts_cast/<sha1>.voicing.json`。
 CastVoicingStore ttsVoicingStoreFor(AudioProductionHost appModel) =>
     CastVoicingStore(
-      Directory(p.join(appModel.databaseDirectory.path, 'tts_cast')),
+      Directory(
+        AppStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
+      ),
     );
 
 /// 制作用的计划：按系列用词替换表改写每句的显示文字（进 cue / SRT / 制卡）与送去合成

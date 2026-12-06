@@ -12,13 +12,13 @@
 #   的差来自上游的 libm / SIMD 求和顺序，靠 tests/common/mod.rs 的容差吸收。
 #   android：与 native-compute-gate.yml 同一形态——随包的 Android .so（build_android_so.sh，
 #            cargo-ndk 三个 ABI）是唯一没有别的 pull_request workflow 编的产物，这里真编一遍，
-#            核对 ELF 架构与 frwkv_* 符号（verify_abi.sh：src/ 声明 ∪ Dart 绑定 lookup）；
+#            核对 ELF 架构与 frwkv_* 符号（verify_abi.sh：tool/native_crates.py abi-verify）；
 #            iOS 目标只 cargo check（真正的 iOS 伞形库由 build-multiplatform.yml 的 ios job 编，
 #            路径门把 native/fushi_rwkv/** 路由给它）。
 #
 # ── 不负责什么 ────────────────────────────────────────────────────────────────────
 #   * Windows / Linux / macOS / iOS 的随包产物由 build-multiplatform.yml 的四个平台 job 编和核对
-#     （fushi_rwkv 是 app 的硬依赖，见 fushi/test/build/fushi_rwkv_hard_dependency_guard_test.dart），
+#     （fushi_rwkv 是 app 的硬依赖，见 fushi/test/build/native_crate_registry_guard_test.dart），
 #     这里不重复；不碰发布路径（全程只读，不上传产物）；不跑 tools/oracle。
 #   * 权重不入库：fetch_model.sh 按钉死 URL 下载大模型权重（~11 MB）与小模型 sm113 / sm130io（Instant-Only）的文件
 #     （int8 / f32 权重、architecture.json、黄金向量）并校验 SHA-256，actions/cache 的 key 带它们的哈希。
@@ -34,9 +34,15 @@ on:
     branches: ['main', 'develop']
     paths:
       - 'native/fushi_rwkv/**'
-      # verify_abi.sh 的期望符号集也取自 Dart 绑定的 lookup 名：绑定新增符号要重新核对 .so。
+      # Cargo path 依赖（native_crates.py paths fushi_rwkv）。
+      - 'native/fushi_ffi_core/**'
+      # verify_abi.sh 的期望符号集（tool/native_crates.py abi-expected）也取自 Dart 绑定的 lookup 名：绑定新增符号要重新核对 .so。
       - 'packages/fushi_rwkv/**'
       # 门自己改了也要跑一遍。
+      # verify_abi.sh 交 tool/native_crates.py abi-verify 核对：登记表与它的读取实现也是判定输入
+      # （nativeVerifyAbiInputs，native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
       - '.github/workflows/native-rwkv-gate.yml'
 
 permissions:
@@ -75,25 +81,30 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链钉法与 native-fsrs-gate.yml 一致（Rust 1.95.0）。
       - name: Set up Rust (fushi_rwkv)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
       - name: Cache Rust build (fushi_rwkv)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-tests-${{ matrix.name }}
       - name: Cache RWKV weights
+        if: ${{ success() }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: native/fushi_rwkv/model
           key: fushi-rwkv-model-${{ env.RWKV_MODEL_SHA256 }}-${{ env.RWKV_SMALL_INT8_SHA256 }}-${{ env.RWKV_SMALL_VECTORS_SHA256 }}-${{ env.RWKV_TINY_INT8_SHA256 }}-${{ env.RWKV_TINY_VECTORS_SHA256 }}
       - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_rwkv/fetch_model.sh
       - name: cargo test --release (fushi_rwkv)
+        if: ${{ success() }}
         shell: bash
         working-directory: native/fushi_rwkv
         run: |
@@ -107,25 +118,32 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链钉法与 native-compute-gate.yml 一致（Rust 1.95.0、cargo-ndk 4.1.2）。
       - name: Set up Rust (fushi_rwkv, Android + iOS targets)
+        if: ${{ success() }}
+        id: rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,aarch64-apple-ios
       - name: Cache Rust build (fushi_rwkv Android)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-android
       - name: Install cargo-ndk
+        if: ${{ success() }}
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-ndk@4.1.2
       - name: Build fushi_rwkv Android .so (arm64-v8a, armeabi-v7a, x86_64)
+        if: ${{ success() }}
+        id: so_build
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_rwkv/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
       - name: Verify .so architecture and exported C ABI surface
+        if: ${{ !cancelled() && steps.so_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -143,6 +161,7 @@ jobs:
             bash native/fushi_rwkv/verify_abi.sh "$so" "$nm_bin"
           done
       - name: cargo check aarch64-apple-ios (no linking)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         shell: bash
         working-directory: native/fushi_rwkv
         run: |

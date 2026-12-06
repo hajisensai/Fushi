@@ -132,7 +132,12 @@ void main() {
       );
       expect(selectionStateHelper, isNot(contains('_handleTextSelected(')));
       expect(selectionStateHelper, contains('ReaderSelectionData.fromJson'));
-      expect(selectionStateHelper, contains('_cachedSentenceRange'));
+      expect(
+        selectionStateHelper,
+        contains(
+          '_fillLookupStateFromSelectionData(data, extractNativeImages: true)',
+        ),
+      );
       expect(resolver, contains('_fillLookupStateFromNativeSelection()'));
       expect(resolver, contains('_exportAudiobookClip()'));
     },
