@@ -317,7 +317,6 @@ Future<String?> saveGameCoverFromFile({
     final Directory dir =
         coverDirectory ?? await AppPaths.gameCoversDirectory();
     await dir.create(recursive: true);
-    await _deleteExistingCovers(dir, gameId);
     final String dest = p.join(dir.path, '$gameId$extension');
     await MediaCoverService.applyCoverFile(
       source: File(sourcePath),
@@ -342,7 +341,6 @@ Future<String?> saveGameCoverBytes({
     final Directory dir =
         coverDirectory ?? await AppPaths.gameCoversDirectory();
     await dir.create(recursive: true);
-    await _deleteExistingCovers(dir, gameId);
     final String dest = p.join(dir.path, '$gameId$extension');
     await MediaCoverService.applyCoverBytes(bytes: bytes, destPath: dest);
     return dest;
@@ -351,23 +349,11 @@ Future<String?> saveGameCoverBytes({
   }
 }
 
-/// 删除该游戏此前的封面文件（任意扩展名）。换封面时扩展名可能从 `.png` 变成
-/// `.jpg`，不清理就会在目录里堆一堆孤儿文件。
-Future<void> _deleteExistingCovers(Directory dir, String gameId) async {
-  try {
-    await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
-      if (entity is! File) continue;
-      if (p.basenameWithoutExtension(entity.path) != gameId) continue;
-      try {
-        await entity.delete();
-      } catch (_) {
-        // 文件被占用：让后面的写覆盖同名文件即可，不因清理失败中断换封面。
-      }
-    }
-  } catch (_) {
-    // 目录还不存在等：交给调用方后续的 create/write。
-  }
-}
+// 旧封面不在这里删（BUG 见 docs/bugs，受管文件只由账本回收器删）：`game_covers` 是
+// `galgames.cover_path` 的账本区域。换扩展名时 [GalgameRepository.replaceCover] 改写指针，
+// 库触发器释放旧文件、回收器删；指针没写成（落盘后失败）留下的新文件没人引用，由对账的孤儿
+// 扫描（`kEngineManagedSweeps` 的 `game_covers`）收走。写口先删旧图再写新图，新图写失败时
+// 库里的指针就指着一个已被删掉的文件。
 
 /// 归一化落盘扩展名：`.jpeg` 统一成 `.jpg`，未知/非图片回退 `.png`
 /// （字节内容不变，只是文件名后缀；解码按内容嗅探，不看后缀）。
