@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 
 import 'fake_media_server_browser.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 库网格：首页 60 条、滚到底追加第二页且**只认 nextStartIndex**、排序切换重置
 /// 分页、搜索改走 `search`、电影点卡进详情（BUG-3329）。
@@ -25,16 +26,18 @@ void main() {
 
   Widget harness({String? parentId = 'lib-movies'}) {
     return TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: MediaServerGridView(
-            session: MediaServerSession(
-              browser: browser,
-              play: (BuildContext _, MediaServerPlayRequest request) =>
-                  played.add(request),
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaServerGridView(
+              session: MediaServerSession(
+                browser: browser,
+                play: (BuildContext _, MediaServerPlayRequest request) =>
+                    played.add(request),
+              ),
+              parentId: parentId,
+              title: 'Movies',
             ),
-            parentId: parentId,
-            title: 'Movies',
           ),
         ),
       ),

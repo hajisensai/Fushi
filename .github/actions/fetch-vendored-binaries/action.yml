@@ -22,10 +22,20 @@
 # a release build. With durable on, the bytes are also kept in the native artifact
 # store (workflow artifacts, a separate GitHub backend with its own retention) under
 # the content address `vendored-<groups>-<digest of the selected entries>`: a restore
-# hit fills the download cache and the fetch below downloads nothing; a miss on a
-# trusted ref (develop / main) saves what it downloaded for every later run. The fetch
+# hit fills the download cache and the fetch below downloads nothing. The fetch
 # still verifies each file against the manifest, so a restored entry can never feed
 # bytes the manifest does not pin.
+#
+# This action only restores and fetches; it never writes the store. Saving a miss
+# (outputs store-hit / store-name / store-path) is the caller's own step, declared
+# `FUSHI_CI_EFFECT: cache` (fushi/tool/test_flow/ci_step_independence.dart rule 4):
+# it names this step's outcome and every check of its job that names this step, and
+# runs after failures elsewhere in the job (`!cancelled()`), so a red unrelated to
+# these files does not throw the download away. Why not in here: a step inside a
+# composite only sees the action's own earlier steps (actions/runner SuccessFunction:
+# `action_status` for composite main steps), so it cannot name the caller's checks;
+# and an effect in here would be the fetch step's own, while the caller's checks need
+# the fetch to run after failures.
 # Guard: fushi/test/build/vendored_binaries_manifest_guard_test.dart.
 name: Fetch vendored binaries
 description: Download the gitignored prebuilt third-party binaries listed in tool/vendored_binaries.json and verify their sha256.
@@ -37,6 +47,16 @@ inputs:
     description: "'true' = also keep / take the bytes from the native artifact store (needs `actions: read`)."
     required: false
     default: 'false'
+outputs:
+  store-hit:
+    description: "durable only: 'true' when the native artifact store had the bytes, 'false' on a miss (the caller saves store-path under store-name)."
+    value: ${{ steps.restore.outputs.hit }}
+  store-name:
+    description: durable only, the native artifact store name of the selected entries.
+    value: ${{ steps.store.outputs.name }}
+  store-path:
+    description: durable only, the download cache to save on a miss.
+    value: ${{ steps.store.outputs.cache }}
 runs:
   using: composite
   steps:
@@ -46,6 +66,7 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
+        FUSHI_CI_EFFECT: none
         VENDORED_GROUPS: ${{ inputs.groups }}
       run: |
         set -euo pipefail
@@ -59,16 +80,20 @@ runs:
         echo "cache=$RUNNER_TEMP/fushi-vendored-cache" >> "$GITHUB_OUTPUT"
     - name: Restore vendored binaries from native artifact store
       id: restore
-      if: inputs.durable == 'true'
+      if: ${{ success() && inputs.durable == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/native-artifact-store
       with:
         mode: restore
         name: ${{ steps.store.outputs.name }}
         path: ${{ steps.store.outputs.cache }}
     - name: Fetch vendored binaries (${{ inputs.groups }})
+      if: ${{ success() }}
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
+        FUSHI_CI_EFFECT: none
         VENDORED_GROUPS: ${{ inputs.groups }}
         STORE_CACHE: ${{ steps.store.outputs.cache }}
       run: |
@@ -91,10 +116,3 @@ runs:
           # Only the content-addressed entries go to the store, never lock files.
           find "$STORE_CACHE" -maxdepth 1 -type f \( -name '*.lock' -o -name '*.part*' \) -delete
         fi
-    - name: Save vendored binaries to native artifact store
-      if: inputs.durable == 'true' && steps.restore.outputs.hit != 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
-      uses: ./.github/actions/native-artifact-store
-      with:
-        mode: save
-        name: ${{ steps.store.outputs.name }}
-        path: ${{ steps.store.outputs.cache }}

@@ -60,6 +60,12 @@ FushiTermResult _term(
 AnkiFrequencyLookup _lookup(Map<String, List<FushiTermResult>> table) =>
     (String e) => table[e] ?? const <FushiTermResult>[];
 
+/// runner 用的批量版（生产是引擎 isolate 里的一条命令）。
+AnkiFrequencyBatchLookup _batch(AnkiFrequencyLookup one) =>
+    (List<String> expressions) async => <List<FushiTermResult>>[
+      for (final String e in expressions) one(e),
+    ];
+
 AnkiRepositionCard _rc(
   int id,
   int? rank, {
@@ -412,7 +418,7 @@ void main() {
       AnkiFrequencyLookup? lookup,
     }) => AnkiDeckRepositionRunner(
       repo,
-      lookup: lookup ?? _lookup(<String, List<FushiTermResult>>{}),
+      lookup: _batch(lookup ?? _lookup(<String, List<FushiTermResult>>{})),
       snapshotDirectory: () async => tmp,
     );
 
@@ -472,8 +478,8 @@ void main() {
       );
       final AnkiDeckRepositionRunner r = AnkiDeckRepositionRunner(
         repo,
-        lookup: lookup,
-        frequencySignature: () => signature,
+        lookup: _batch(lookup),
+        frequencySignature: () async => signature,
         snapshotDirectory: () async => tmp,
       );
       Future<void> plan() => r.plan(

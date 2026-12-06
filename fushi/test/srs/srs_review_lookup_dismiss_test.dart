@@ -10,9 +10,11 @@
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -32,37 +34,56 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 复习页 + 查词弹窗要读的 app 设置（与 srs_card_lookup_test 的 `_LookupApp` 同口径），快捷键按
 /// Windows 默认表装载（[SrsTestAppModel]）。
 class _App extends SrsTestAppModel {
+  _App() {
+    themeNotifier = _AppTheme();
+  }
+
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
   List<String> get enabledAudioSources => const <String>[];
-  @override
-  bool get lowMemoryMode => false;
-  @override
-  SrsCardAppearance get srsCardAppearance => const SrsCardAppearance();
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppPrefs ? prefsRepo : _AppPrefs(prefsRepo),
+      );
+}
+
+/// [_App] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _AppPrefs extends SrsTestAppModelPrefs {
+  _AppPrefs(super.base);
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => const SrsCardAppearance();
 }
 
 Future<DictionarySearchResult> _fakeSearch(String term, int max) async =>
@@ -101,6 +122,7 @@ Future<_Review> _pumpReview(WidgetTester tester) async {
     ),
   );
   final _App app = _App();
+  await ensureMemoryPrefs(app, tester: tester);
   SrsCardLookupController? lookup;
   SrsCardFace? lastFace;
   final GlobalKey<NavigatorState> nav = GlobalKey<NavigatorState>();
@@ -133,7 +155,6 @@ Future<_Review> _pumpReview(WidgetTester tester) async {
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: false,
           ),
@@ -247,4 +268,10 @@ void main() {
     expect(r.lookup().isOpen, isFalse, reason: '「关闭词典」键应关一层');
     expect(_reviewPage, findsOneWidget);
   });
+}
+
+/// [_App] 覆写的 [ThemeNotifier] 成员。
+class _AppTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }

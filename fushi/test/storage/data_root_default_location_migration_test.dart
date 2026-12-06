@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
+import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// BUG-1188：「选目录」迁移到不了新装形态 —— 目标解析归一化 + 端到端布局守卫。
 ///
@@ -43,6 +45,7 @@ void main() {
 
   tearDown(() {
     AppPaths.debugSetDocumentsContainer(null);
+    restoreEmptyTestStorageRoots();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -78,14 +81,25 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsBytesSync(<int>[9]);
 
-    final FushiDatabase db = FushiDatabase(supportRoot.path);
+    // 按生产宿主的样子登记迁移前的两半数据根，偏好按 app 登记表落库内形态：数据根内的值
+    // 落 `fushi-root://`，迁移不改写、随根表解析。
+    registerTestStorageRoots(
+      documents: documentsRoot.path,
+      support: supportRoot.path,
+    );
+    final FushiDatabase db = FushiDatabase(
+      supportRoot.path,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       await db.insertEpubBook(
         EpubBooksCompanion.insert(
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: p.join(documentsRoot.path, 'fushi_books', 'Bk', 'o.epub'),
-          extractDir: p.join(documentsRoot.path, 'fushi_books', 'Bk'),
+          extractDir: rootRegistry.toStored(
+            p.join(documentsRoot.path, 'fushi_books', 'Bk'),
+          ),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -98,8 +112,12 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/Bk',
           title: 'Video Bk',
-          videoPath: p.join('E:', 'anime', 'Bk.mkv'),
-          coverPath: Value(p.join(documentsRoot.path, 'video_covers', 'v.jpg')),
+          videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Bk.mkv')),
+          coverPath: Value(
+            rootRegistry.toStored(
+              p.join(documentsRoot.path, 'video_covers', 'v.jpg'),
+            ),
+          ),
         ),
       );
       await db.setPref(
@@ -118,18 +136,22 @@ void main() {
   }
 
   Future<Map<String, String?>> dbSnapshot(String supportDir) async {
-    final FushiDatabase db = FushiDatabase(supportDir);
+    final FushiDatabase db = FushiDatabase(
+      supportDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       final EpubBookRow b = (await db.getAllEpubBooks()).single;
       final VideoBookRow v = (await db.allVideoBooks()).single;
-      final Map<String, String> prefs = await db.getAllPrefs();
+      // 低层读口交库内形态（路径类键是逻辑路径文本）；按本机路径断言经同一个读出换算。
+      final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
       return <String, String?>{
         'epubPath': b.epubPath,
-        'extractDir': b.extractDir,
+        'extractDir': rootRegistry.resolveNullable(b.extractDir),
         'coverPath': b.coverPath,
-        'videoPath': v.videoPath,
-        'videoCover': v.coverPath,
-        'localAudioDbs': prefs['local_audio_dbs'],
+        'videoPath': rootRegistry.resolveNullable(v.videoPath),
+        'videoCover': rootRegistry.resolveNullable(v.coverPath),
+        'localAudioDbs': prefs.rawOf('local_audio_dbs'),
       };
     } finally {
       await db.close();
@@ -268,11 +290,23 @@ void main() {
       expect(committed?.isDefaultLocation, isTrue);
       expect(committed?.dataRootPrefValue, isNull);
 
-      // DB 内 documents 路径已 rebase；support 路径与外部视频路径原样不动。
+      // 模拟重启后宿主按新位置登记根：documents 路径随根表解析到新根；support 路径与
+      // 外部视频路径原样不动。epub_path / epub cover_path 不是路径列（清单
+      // NotStoredPathText：多语义 / 相对 extract_dir 的 href），迁移不碰。
+      registerTestStorageRoots(
+        documents: newDocs.path,
+        support: newSupport.path,
+      );
       final Map<String, String?> snap = await dbSnapshot(newSupport.path);
-      expect(snap['epubPath'], startsWith(newDocs.path));
+      expect(
+        snap['epubPath'],
+        equals(p.join(platformDocuments.path, 'fushi_books', 'Bk', 'o.epub')),
+      );
       expect(snap['extractDir'], startsWith(newDocs.path));
-      expect(snap['coverPath'], startsWith(newDocs.path));
+      expect(
+        snap['coverPath'],
+        equals(p.join(platformDocuments.path, 'fushi_books', 'Bk', 'c.jpg')),
+      );
       expect(snap['videoCover'], startsWith(newDocs.path));
       expect(snap['videoPath'], equals(p.join('E:', 'anime', 'Bk.mkv')));
       expect(
@@ -280,40 +314,6 @@ void main() {
             as Map<dynamic, dynamic>,
         containsPair('path', p.join(platformSupport.path, 'local_audio_1.db')),
       );
-    });
-
-    test('路径改写幂等：同一次默认位置改写连跑两次逐字节 no-op、不产出 Hibiki/data/Hibiki/data', () async {
-      await seed(
-        documentsRoot: platformDocuments,
-        supportRoot: platformSupport,
-      );
-      Future<void> runOnce() =>
-          const DataRootMigrator().rebaseDatabasePathsForTesting(
-            dbDirectory: platformSupport.path,
-            oldDocumentsRoot: platformDocuments.path,
-            newDocumentsRoot: defaultDocsRoot,
-            // 默认位置：support 根不变。
-            newSupportRoot: platformSupport.path,
-            documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
-          );
-
-      await runOnce();
-      final Map<String, String?> first = await dbSnapshot(platformSupport.path);
-      expect(first['epubPath'], startsWith(defaultDocsRoot));
-
-      await runOnce();
-      final Map<String, String?> second = await dbSnapshot(
-        platformSupport.path,
-      );
-      expect(second, equals(first), reason: '第二遍必须是逐字节 no-op');
-
-      final String doubled = p.joinAll(<String>[
-        defaultDocsRoot,
-        ...AppPaths.defaultDocumentsChildSegments,
-      ]);
-      for (final MapEntry<String, String?> e in second.entries) {
-        expect(e.value ?? '', isNot(contains(doubled)), reason: e.key);
-      }
     });
   });
 
@@ -390,8 +390,12 @@ void main() {
         equals('{"flutter.data_root":"keep-me"}'),
       );
 
+      registerTestStorageRoots(
+        documents: newDocs.path,
+        support: newSupport.path,
+      );
       final Map<String, String?> snap = await dbSnapshot(newSupport.path);
-      expect(snap['epubPath'], startsWith(newDocs.path));
+      expect(snap['extractDir'], startsWith(newDocs.path));
       expect(
         (jsonDecode(snap['localAudioDbs']!) as List<dynamic>).single
             as Map<dynamic, dynamic>,
@@ -470,7 +474,7 @@ void main() {
         );
         expect(src.contains('resolveDataRootMigrationTarget('), isTrue);
         expect(src.contains('AppPaths.defaultLocationDocumentsRoot()'), isTrue);
-        expect(src.contains('getApplicationSupportDirectory()'), isTrue);
+        expect(src.contains('AppPaths.platformSupportRootDirectory()'), isTrue);
         expect(
           src.contains('AppPaths.rootsForDataRoot('),
           isFalse,

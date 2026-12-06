@@ -126,12 +126,15 @@ jobs:
       CXX: g++-14
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
       - name: Resolve native artifact store names
+        if: ${{ success() }}
         id: native_store
         uses: ./.github/actions/native-store-names
         with:
           platform: linux
       - name: Restore torrent bridge .so from native artifact store
+        if: ${{ success() }}
         id: torrent_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -139,6 +142,7 @@ jobs:
           name: ${{ steps.native_store.outputs.torrent }}
           path: native/fushi_torrent/prebuilt/linux-x64
       - name: Restore fushi_p2p .so from native artifact store
+        if: ${{ success() }}
         id: p2p_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -146,6 +150,7 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native/fushi_p2p/prebuilt/linux-x64
       - name: Restore fushi-anki-sync from native artifact store
+        if: ${{ success() }}
         id: anki_sync_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -153,7 +158,8 @@ jobs:
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: ${{ runner.temp }}/fushi-anki-sync-prebuilt
       - name: Install Linux build deps
-        if: steps.torrent_store.outputs.hit != 'true' || steps.p2p_store.outputs.hit != 'true' || steps.anki_sync_store.outputs.hit != 'true'
+        id: deps
+        if: ${{ success() && (steps.torrent_store.outputs.hit != 'true' || steps.p2p_store.outputs.hit != 'true' || steps.anki_sync_store.outputs.hit != 'true') }}
         run: |
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update
@@ -162,7 +168,8 @@ jobs:
             gcc-14 g++-14 libstdc++-14-dev
       # FFI 真调用测试（与 PR 门同一套）要 Dart；只在真要构建 torrent / p2p 时装。
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        if: steps.torrent_store.outputs.hit != 'true' || steps.p2p_store.outputs.hit != 'true'
+        id: flutter
+        if: ${{ success() && (steps.torrent_store.outputs.hit != 'true' || steps.p2p_store.outputs.hit != 'true') }}
         with:
           flutter-version: '3.50.0'
           cache: true
@@ -171,7 +178,7 @@ jobs:
       # linux-server job 逐字一致（那边持久库 miss 时——即 PR 改了 native/fushi_torrent——还靠它们）。
       - name: Resolve vcpkg cache identity
         id: vcpkg_cache_id
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -180,7 +187,7 @@ jobs:
           echo "vcpkg cache identity (runner ImageVersion): $image"
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Cache vcpkg source distfiles (libtorrent linux)
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -190,7 +197,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-downloads-libtorrent-linux-v1-
       - name: Cache vcpkg binary archives (libtorrent linux)
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/vcpkg/archives
@@ -198,7 +205,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-libtorrent-x64-linux-fpic-v1-${{ steps.vcpkg_cache_id.outputs.image }}
       - name: Build and verify embedded torrent bridge (Linux, static)
-        if: steps.torrent_store.outputs.hit != 'true'
+        id: torrent_build
+        if: ${{ !cancelled() && steps.torrent_store.outputs.hit != 'true' && steps.deps.outcome == 'success' && steps.vcpkg_cache_id.outcome == 'success' }}
         shell: bash
         env:
           VCPKG_DOWNLOADS: ${{ runner.temp }}/vcpkg-downloads
@@ -207,8 +215,17 @@ jobs:
           chmod +x native/fushi_torrent/build_linux_so.sh
           bash native/fushi_torrent/build_linux_so.sh "$VCPKG_INSTALLATION_ROOT"
           bash .github/scripts/verify_torrent_abi.sh native/fushi_torrent/prebuilt/linux-x64/libfushi_torrent_ffi.so nm
+      # Before any pub get in the workspace: the root pubspec overrides the patched
+      # packages with links under .dart_tool/fushi_patched/ that this creates.
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        id: patches
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: bash ci/apply-patches.sh
       - name: Run fushi_torrent FFI tests against the freshly built .so
-        if: steps.torrent_store.outputs.hit != 'true'
+        id: torrent_ffi
+        if: ${{ !cancelled() && steps.torrent_store.outputs.hit != 'true' && steps.torrent_build.outcome == 'success' && steps.patches.outcome == 'success' && steps.flutter.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_torrent
         env:
@@ -219,28 +236,34 @@ jobs:
           dart pub get
           dart test
       - name: Save torrent bridge .so to native artifact store
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:
           mode: save
           name: ${{ steps.native_store.outputs.torrent }}
           path: native/fushi_torrent/prebuilt/linux-x64
-
       # ---- fushi_p2p .so
       - name: Set up Rust (fushi_p2p)
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_rust
+        if: ${{ !cancelled() && steps.p2p_store.outputs.hit != 'true' && steps.p2p_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
       - name: Build and verify fushi_p2p (Linux x64)
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_build
+        if: ${{ !cancelled() && steps.p2p_store.outputs.hit != 'true' && steps.p2p_rust.outcome == 'success' && steps.deps.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_p2p/build_linux_so.sh
           bash native/fushi_p2p/verify_abi.sh native/fushi_p2p/prebuilt/linux-x64/libfushi_p2p.so nm
       - name: Run fushi_p2p FFI tests against the freshly built .so
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_ffi
+        if: ${{ !cancelled() && steps.p2p_store.outputs.hit != 'true' && steps.p2p_build.outcome == 'success' && steps.patches.outcome == 'success' && steps.flutter.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_p2p
         env:
@@ -248,32 +271,37 @@ jobs:
         run: |
           set -euo pipefail
           dart pub get
-          # 库加载失败时整组 skip、退出码 0；断言 skip 原因没出现（同 PR 门）。
-          dart test --reporter expanded 2>&1 | tee "$RUNNER_TEMP/fushi_p2p_test.log"
-          if grep -q 'native library not found' "$RUNNER_TEMP/fushi_p2p_test.log"; then
-            echo "::error::fushi_p2p tests were skipped: $FUSHI_P2P_LIB did not load"
-            exit 1
-          fi
+          # 原生库是硬依赖：加载不了测试直接红，退出码就是判据（同 PR 门）。
+          dart test --reporter expanded
       - name: Save fushi_p2p .so to native artifact store
-        if: steps.p2p_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_ffi.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:
           mode: save
           name: ${{ steps.native_store.outputs.p2p }}
           path: native/fushi_p2p/prebuilt/linux-x64
-
       # ---- fushi-anki-sync debug（build.sh 装到临时目录并跑 version 冒烟，同 PR 门）
       - name: Set up fushi-anki-sync toolchain
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        id: anki_toolchain
+        if: ${{ !cancelled() && steps.anki_sync_store.outputs.hit != 'true' && steps.anki_sync_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/setup-fushi-anki-sync
       - name: Build and smoke fushi-anki-sync (Linux, debug)
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        id: anki_build
+        if: ${{ !cancelled() && steps.anki_sync_store.outputs.hit != 'true' && steps.anki_toolchain.outcome == 'success' && steps.deps.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_anki_sync/build.sh --debug --install-dir "$RUNNER_TEMP/fushi-anki-sync-smoke"
       - name: Save fushi-anki-sync to native artifact store
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.anki_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          # anki_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_build
+          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:
           mode: save
@@ -290,11 +318,13 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Resolve native artifact store names
+        if: ${{ success() }}
         id: native_store
         uses: ./.github/actions/native-store-names
         with:
           platform: macos
       - name: Restore fushi-anki-sync from native artifact store
+        if: ${{ success() }}
         id: anki_sync_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -302,16 +332,21 @@ jobs:
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: ${{ runner.temp }}/fushi-anki-sync-prebuilt
       - name: Set up fushi-anki-sync toolchain
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        if: ${{ success() && steps.anki_sync_store.outputs.hit != 'true' }}
         uses: ./.github/actions/setup-fushi-anki-sync
       - name: Build and smoke fushi-anki-sync (macOS, debug)
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        id: anki_build
+        if: ${{ success() && steps.anki_sync_store.outputs.hit != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_anki_sync/build.sh --debug --install-dir "$RUNNER_TEMP/fushi-anki-sync-smoke"
       - name: Save fushi-anki-sync to native artifact store
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.anki_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          # anki_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_build
+          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:
           mode: save
@@ -327,11 +362,13 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Resolve native artifact store names
+        if: ${{ success() }}
         id: native_store
         uses: ./.github/actions/native-store-names
         with:
           platform: windows
       - name: Restore fushi-anki-sync from native artifact store
+        if: ${{ success() }}
         id: anki_sync_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -339,16 +376,21 @@ jobs:
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: ${{ runner.temp }}\fushi-anki-sync-prebuilt
       - name: Set up fushi-anki-sync toolchain
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        if: ${{ success() && steps.anki_sync_store.outputs.hit != 'true' }}
         uses: ./.github/actions/setup-fushi-anki-sync
       - name: Build and smoke fushi-anki-sync (Windows, debug)
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        id: anki_build
+        if: ${{ success() && steps.anki_sync_store.outputs.hit != 'true' }}
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File native/fushi_anki_sync/build.ps1 -DebugBuild -InstallDirectory "$env:RUNNER_TEMP\fushi-anki-sync-smoke"
           if ($LASTEXITCODE -ne 0) { throw "fushi_anki_sync build.ps1 failed ($LASTEXITCODE)" }
       - name: Save fushi-anki-sync to native artifact store
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.anki_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          # anki_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_build
+          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:
           mode: save

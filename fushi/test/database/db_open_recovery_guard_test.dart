@@ -21,31 +21,63 @@ void main() {
   });
 
   test('open path runs WAL/sidecar recovery, not a bare WAL pragma', () {
-    expect(
-      src.contains('_openWithRecovery'),
-      isTrue,
-      reason: 'both _openDb and _openDbFile must route through recovery',
-    );
-    // _openDb / _openDbFile must NOT call createInBackground directly anymore.
-    // 按函数体判（注释掩掉）：旧写法是「`_openDb` 之后 400 字内出现
-    // createInBackground」，`_openDb` 下方 doc 注释里提到 `createInBackground`
-    // 就误红，而真把直开写进函数体、只要离名字超过 400 字又会漏。
+    final String code = maskComments(src);
+    // F8：开库只有一条路——后台 isolate 里的单次打开（_openFushiDatabase →
+    // _openSqliteWithRecovery），_openDb / _openDbFile 都经它。
     for (final String signature in <String>[
       'LazyDatabase _openDb(',
       'LazyDatabase _openDbFile(',
     ]) {
-      final String body = methodBody(maskComments(src), signature);
       expect(
-        body,
-        contains('_openWithRecovery('),
-        reason: '$signature must route through recovery',
-      );
-      expect(
-        body.contains('createInBackground'),
-        isFalse,
-        reason: '_openDb must not bypass recovery with a direct open',
+        methodBody(code, signature),
+        contains('_openFushiDatabase('),
+        reason: '$signature must route through the single background open',
       );
     }
+    expect(
+      methodBody(code, 'Future<void> _fushiDbIsolateMain('),
+      contains('_openSqliteWithRecovery('),
+      reason: 'the open isolate must run the recovery ladder',
+    );
+    // 第二条开库生命周期（drift 自己的 createInBackground 再开一次）是 BUG-4954 那一类
+    // 失败（「探测过了、后台连接撞上侧车错误」）出现的位置，整份文件不许再有。
+    expect(
+      code.contains('createInBackground'),
+      isFalse,
+      reason:
+          'drift must serve the connection the recovery ladder opened, '
+          'never re-open the file itself',
+    );
+  });
+
+  test('the caller isolate never opens sqlite itself (single open, F8)', () {
+    final String code = maskComments(src);
+    // 所有真正打开文件的调用只能出现在开库 isolate 里跑的两个函数中：恢复阶梯
+    // （Layer 1 的裸连接）与配置好的连接。调用方 isolate 上不再有同步探测连接。
+    final int total = RegExp(
+      r'sqlite3\.sqlite3\.open\(',
+    ).allMatches(code).length;
+    final int inIsolate =
+        RegExp(r'sqlite3\.sqlite3\.open\(')
+            .allMatches(
+              methodBody(
+                code,
+                'Future<sqlite3.Database> _openSqliteWithRecovery(',
+              ),
+            )
+            .length +
+        RegExp(r'sqlite3\.sqlite3\.open\(')
+            .allMatches(
+              methodBody(code, 'sqlite3.Database _openConfiguredSqlite('),
+            )
+            .length;
+    expect(inIsolate, greaterThan(0));
+    expect(
+      total,
+      inIsolate,
+      reason:
+          'every sqlite open of fushi.db must happen inside the open isolate',
+    );
   });
 
   test('Layer 1 checkpoint runs BEFORE any sidecar deletion (red line #1)', () {

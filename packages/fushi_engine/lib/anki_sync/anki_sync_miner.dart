@@ -7,6 +7,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_journal.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_client.dart';
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 
 /// 「Anki 同步客户端」的一次制卡：按 [AnkiSettings] 渲染字段（与 AnkiConnect /
 /// AnkiDroid 同一套 [AnkiNoteComposer]），查重，写进 [AnkiSyncSession]。
@@ -32,6 +33,8 @@ class AnkiSyncMiner with AnkiNoteComposer {
         error: e,
         stackTrace: stack,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       return MineOutcome.failure('Anki sync: $e', error: e, stackTrace: stack);
     }
@@ -222,19 +225,26 @@ class AnkiSyncMiner with AnkiNoteComposer {
       return ankiInlineMediaReference(name);
     }
 
-    final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
-      context.coverPath != null
-          ? addFile(context.coverPath!, 'fushi_cover_')
-          : Future<String?>.value(),
-      context.sentenceAudioPath != null && !context.synchronizedVideo
-          ? addFile(context.sentenceAudioPath!, 'fushi_audio_')
-          : Future<String?>.value(),
-      wordAudio(),
-      buildDictionaryMediaTags(payload.dictionaryMedia, dictionaryMedia),
+    final Future<String?> coverFuture = context.coverPath != null
+        ? addFile(context.coverPath!, 'fushi_cover_')
+        : Future<String?>.value();
+    final Future<String?> sentenceAudioFuture =
+        context.sentenceAudioPath != null && !context.synchronizedVideo
+        ? addFile(context.sentenceAudioPath!, 'fushi_audio_')
+        : Future<String?>.value();
+    final Future<AudioFetchOutcome> audioFuture = wordAudio();
+    final Future<Map<String, String>> dictionaryMediaFuture =
+        buildDictionaryMediaTags(payload.dictionaryMedia, dictionaryMedia);
+    // 四路并发：Future.wait 接住每一路（不留没人接的失败），有失败就抛第一路的；都成了再逐路取值。
+    await Future.wait<Object?>(<Future<Object?>>[
+      coverFuture,
+      sentenceAudioFuture,
+      audioFuture,
+      dictionaryMediaFuture,
     ]);
-    final String? cover = results[0] as String?;
-    final String? sentenceAudio = results[1] as String?;
-    final AudioFetchOutcome audio = results[2]! as AudioFetchOutcome;
+    final String? cover = await coverFuture;
+    final String? sentenceAudio = await sentenceAudioFuture;
+    final AudioFetchOutcome audio = await audioFuture;
     return renderMediaPayload(
       settings: settings,
       payload: payload,
@@ -242,7 +252,7 @@ class AnkiSyncMiner with AnkiNoteComposer {
       coverRef: cover != null ? coverMediaRef(cover) : null,
       sentenceAudioRef: sentenceAudio != null ? '[sound:$sentenceAudio]' : null,
       processedAudio: audio.ref != null ? '[sound:${audio.ref}]' : '',
-      dictionaryMediaTags: results[3]! as Map<String, String>,
+      dictionaryMediaTags: await dictionaryMediaFuture,
       audioWarning: audio.failureReason,
     );
   }

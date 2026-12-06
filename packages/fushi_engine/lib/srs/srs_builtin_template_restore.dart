@@ -36,7 +36,8 @@ class SrsBuiltinTemplateRestore {
   final String? previousCss;
 }
 
-extension SrsBuiltinTemplateRestoreOps on SrsDbStore {
+/// 只用 [SrsCollection] 的成员（读类型、可撤销地写字段、按凭据撤销）：本机库与远程库同一份实现。
+extension SrsBuiltinTemplateRestoreOps on SrsCollection {
   /// [t] 的模板正文 / CSS 是否偏离了内置定义（不是内置类型时为 false）。
   ///
   /// 只看内置模板（按 ID）与 CSS：用户另加的模板不算偏离，恢复也不动它们。
@@ -51,10 +52,10 @@ extension SrsBuiltinTemplateRestoreOps on SrsDbStore {
     final SrsNoteTypeView t = await _requireBuiltinType(noteTypeId);
     final List<_RestoreSpec> specs = _restoreSpecs(t);
     if (specs.isEmpty) return null;
-    final (void _, SrsEditUndo written) = await undoable(
-      () =>
-          writeEdits(<SrsEditSpec>[for (final _RestoreSpec s in specs) s.edit]),
-    );
+    final SrsEditUndo written = await editFieldsUndoable(<SrsFieldChange>[
+      for (final _RestoreSpec s in specs)
+        SrsFieldChange(s.edit.kind, s.edit.entityId, s.edit.key, s.edit.value),
+    ]);
     // 恢复前没有的内置模板：撤销 = 把恢复出来的那份标回删除（不是写回「没有值」）。
     final Map<String, Object?> deletedBefore = <String, Object?>{
       for (final _RestoreSpec s in specs)

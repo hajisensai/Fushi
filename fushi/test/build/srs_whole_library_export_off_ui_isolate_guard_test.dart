@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
 // 整库读的导出 / 捐赠预览不许在 UI isolate 上跑（反馈 wo-JxHl6hI：3.4.0 安卓牌组页 ANR）。
 //
 // 这几个函数要把全库笔记的修改记录、全部卡的血统与日志读回调用方 isolate 逐行解码（实测 9.4 万条修改记录 /

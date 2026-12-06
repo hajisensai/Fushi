@@ -103,7 +103,7 @@ Future<bool> playMusicOriginClip({
   final MusicAlbumRow? album = albumUid == null
       ? null
       : await db.getMusicAlbum(albumUid);
-  final MusicPlayerEngine engine = app.musicSession.engine;
+  final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
   final String? coverTrackPath = await musicAlbumEmbeddedCoverPath(db, album);
   final MusicPlayItem item = musicPlayItemOf(
     track,

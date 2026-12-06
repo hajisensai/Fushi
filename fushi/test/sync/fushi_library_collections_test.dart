@@ -4,6 +4,9 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
@@ -11,19 +14,26 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart' show syncChannelScopeOf;
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'local_library_host_service_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 合集能力测试（多端库联合视图 §2.3 任务5）：
 /// - 目录响应含合集归属（[RemoteBookInfo.collection] / [RemoteVideoInfo.collection]）；
 /// - 合集清单 endpoint GET/POST roundtrip；
 /// - 双端各建合集→经真实 server + client backend + orchestrator 互推→收敛
 ///   （把 collection_sync_engine_test 的收敛场景搬到 endpoint 全链路层）。
+
+/// host 上 [kind] 那一份并集清单（老 host 无端点 = null）。
+Future<M?> _hostManifest<M extends CanonicalJsonManifest>(
+  InterconnectSyncBackend backend,
+  ManifestKind<M> kind,
+) async => (await backend.getLiveManifests(kind))?.single;
+
 void main() {
   FushiDatabase memDb() {
     final FushiDatabase db = FushiDatabase.forTesting(
@@ -33,10 +43,9 @@ void main() {
     return db;
   }
 
-  LocalLibraryHostService buildSvc(FushiDatabase db) => LocalLibraryHostService(
-    db: db,
+  LocalLibraryHostService buildSvc(FushiDatabase db) => partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
   );
@@ -51,7 +60,7 @@ void main() {
           bookKey: 'BookA',
           title: 'BookA',
           epubPath: '/tmp/BookA.epub',
-          extractDir: '/tmp/BookA',
+          extractDir: rootRegistry.toStored('/tmp/BookA'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -89,7 +98,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: '/tmp/$title.cbz',
-          extractDir: '/tmp/$title',
+          extractDir: rootRegistry.toStored('/tmp/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -115,10 +124,9 @@ void main() {
 
       int wideLockCalls = 0;
       int narrowLockCalls = 0;
-      final LocalLibraryHostService svc = LocalLibraryHostService(
-        db: db,
+      final LocalLibraryHostService svc = partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) {
           wideLockCalls++;
@@ -160,7 +168,7 @@ void main() {
           bookKey: 'Bare',
           title: 'Bare',
           epubPath: '/tmp/Bare.epub',
-          extractDir: '/tmp/Bare',
+          extractDir: rootRegistry.toStored('/tmp/Bare'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -177,7 +185,7 @@ void main() {
           bookKey: 'Multi',
           title: 'Multi',
           epubPath: '/tmp/Multi.epub',
-          extractDir: '/tmp/Multi',
+          extractDir: rootRegistry.toStored('/tmp/Multi'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -209,7 +217,7 @@ void main() {
           bookKey: 'WindowBook',
           title: 'WindowBook',
           epubPath: '/tmp/WindowBook.epub',
-          extractDir: '/tmp/WindowBook',
+          extractDir: rootRegistry.toStored('/tmp/WindowBook'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -241,7 +249,7 @@ void main() {
           bookKey: 'AudioVol1',
           title: 'AudioVol1',
           epubPath: '/tmp/AudioVol1.epub',
-          extractDir: '/tmp/AudioVol1',
+          extractDir: rootRegistry.toStored('/tmp/AudioVol1'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -251,7 +259,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_AudioVol1',
           title: 'AudioVol1',
-          srtPath: '/tmp/AudioVol1.srt',
+          srtPath: rootRegistry.toStored('/tmp/AudioVol1.srt'),
           importedAt: 0,
           bookKey: const Value('AudioVol1'),
         ),
@@ -284,7 +292,7 @@ void main() {
           bookKey: 'LoneAudio',
           title: 'LoneAudio',
           epubPath: '/tmp/LoneAudio.epub',
-          extractDir: '/tmp/LoneAudio',
+          extractDir: rootRegistry.toStored('/tmp/LoneAudio'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -294,7 +302,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_LoneAudio',
           title: 'LoneAudio',
-          srtPath: '/tmp/LoneAudio.srt',
+          srtPath: rootRegistry.toStored('/tmp/LoneAudio.srt'),
           importedAt: 0,
           bookKey: const Value('LoneAudio'),
         ),
@@ -310,7 +318,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep1',
           title: 'Ep1',
-          videoPath: '/tmp/ep1.mp4',
+          videoPath: rootRegistry.toStored('/tmp/ep1.mp4'),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -343,7 +351,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/probe',
           title: 'Probe',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -433,7 +441,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_coll_srv').path,
         port: 0,
         token: token,
@@ -451,7 +459,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: base, enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );
@@ -469,12 +477,7 @@ void main() {
       dictionaryResourceRoot: Directory.systemTemp,
       audioDatabaseRoot: Directory.systemTemp,
       tempDir: Directory.systemTemp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
 
     Future<void> tick() =>
@@ -506,8 +509,10 @@ void main() {
       final InterconnectSyncBackend backend = await buildBackend(clientDb);
 
       // GET：host 清单含 S{v1}。
-      final CollectionManifest? remote = await backend
-          .getRemoteCollectionManifest();
+      final CollectionManifest? remote = await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      );
       expect(remote, isNotNull);
       final CollectionManifestEntry sEntry = remote!.collections.firstWhere(
         (CollectionManifestEntry e) => e.name == 'S',
@@ -533,7 +538,7 @@ void main() {
           ),
         ],
       );
-      await backend.putRemoteCollectionManifest(pushed);
+      await backend.pushLiveManifest(kCollectionsManifestKind, pushed);
       expect(await orderOf(hostDb, 'T', 'collection'), <String>[
         't1',
       ], reason: 'host POST 端点经 mergeCollectionManifest 并入新合集');
@@ -561,7 +566,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.collections});
 
       expect(report.collectionsUpdated, greaterThan(0));
       expect(await orderOf(clientDb, 'S'), <String>['v1', 'v2', 'v9']);
@@ -588,7 +593,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       expect(await orderOf(clientDb, 'S'), <String>['v1', 'v2', 'v3']);
       await tick();
 
@@ -602,7 +607,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       expect(await orderOf(hostDb, 'S'), <String>[
         'v1',
         'v3',
@@ -613,7 +618,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       expect(await orderOf(clientDb, 'S'), <String>['v1', 'v3']);
       expect(await orderOf(hostDb, 'S'), <String>['v1', 'v3']);
     });
@@ -633,7 +638,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       await tick();
 
       final int cc = (await clientDb.getMediaCollectionByNaturalKey(
@@ -650,7 +655,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
 
       expect(await orderOf(hostDb, 'S'), <String>[
         'v3',
@@ -663,7 +668,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(again, backend);
+      ).runKinds(again, const <SyncKindId>{SyncKindId.collections});
       expect(again.collectionsUpdated, 0);
       expect(await orderOf(hostDb, 'S'), <String>['v3', 'v1', 'v2']);
     });
@@ -675,7 +680,7 @@ void main() {
             bookKey: title,
             title: title,
             epubPath: '/tmp/$title.epub',
-            extractDir: '/tmp/$title',
+            extractDir: rootRegistry.toStored('/tmp/$title'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1000,
@@ -700,7 +705,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
       expect(await orderOf(hostDb, '川端康成', 'collection'), <String>[
         '雪国',
         '伊豆の踊子',
@@ -738,7 +743,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(steady, backend);
+      ).runKinds(steady, const <SyncKindId>{SyncKindId.collections});
       expect(steady.errors, isEmpty);
       expect(steady.collectionsUpdated, 0);
       expect(await orderOf(hostDb, '川端康成', 'collection'), <String>[
@@ -753,7 +758,7 @@ void main() {
           bookKey: '吾輩は猫である',
           title: '吾輩は猫である',
           epubPath: '/tmp/neko.epub',
-          extractDir: '/tmp/neko',
+          extractDir: rootRegistry.toStored('/tmp/neko'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -774,7 +779,7 @@ void main() {
       await orchestrator(
         clientDb,
         backend,
-      ).syncCollectionsLiveForTest(SyncRunReport(), backend);
+      ).runKinds(SyncRunReport(), const <SyncKindId>{SyncKindId.collections});
 
       expect(await orderOf(hostDb, '夏目漱石', 'collection'), <String>[hostUid]);
     });
@@ -791,20 +796,21 @@ void main() {
     setUp(() async {
       hostDb = memDb();
       hostSvc = _CountingCollectionsHostService(
-        db: hostDb,
-        dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: hostDb),
-        refreshDictionaryCache: () async {},
-        runExclusive: (Future<void> Function() body) => body(),
+        partialLibraryHost(
+          database: () => hostDb,
+          dictionaryResourceRoot: Directory.systemTemp,
+          refreshDictionaryCache: () async {},
+          runExclusive: (Future<void> Function() body) => body(),
+        ),
       );
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_steady')
             .path,
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: hostSvc,
+        libraryModules: hostSvc.modules,
       );
       await server.start();
       base = 'http://127.0.0.1:${server.port}';
@@ -839,7 +845,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: base, enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );
@@ -866,17 +872,12 @@ void main() {
         dictionaryResourceRoot: Directory.systemTemp,
         audioDatabaseRoot: Directory.systemTemp,
         tempDir: Directory.systemTemp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       // 第一轮：client 独有的删除 / 墓碑要发布 → 回写一次。
       final SyncRunReport first = SyncRunReport();
-      await orch.syncCollectionsLiveForTest(first, backend);
+      await orch.runKinds(first, const <SyncKindId>{SyncKindId.collections});
       expect(first.errors, isEmpty);
       expect(hostSvc.mergePosts, 1, reason: '首轮有 client 独有知识，应回写一次');
       expect(
@@ -893,8 +894,10 @@ void main() {
       // 第二轮：两端知识已一致。host 用户亲手造的删除 / 墓碑 GET 回 null 发布戳；client
       // 若给远端已有的删除 / 墓碑再盖 now，合并结果永远与 host 清单字节不等 → 每轮整份
       // POST。client 本地 DB 存的「进库时刻」也不得掺进合并结果（v125）。
-      final CollectionManifest hostBefore = (await backend
-          .getRemoteCollectionManifest())!;
+      final CollectionManifest hostBefore = (await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      ))!;
       final CollectionSyncOutcome replay = CollectionSyncEngine.merge(
         local: await loadLocalCollectionManifest(clientDb),
         remote: hostBefore,
@@ -910,14 +913,16 @@ void main() {
       );
 
       final SyncRunReport second = SyncRunReport();
-      await orch.syncCollectionsLiveForTest(second, backend);
+      await orch.runKinds(second, const <SyncKindId>{SyncKindId.collections});
       expect(second.errors, isEmpty);
       expect(second.collectionsUpdated, 0);
       expect(hostSvc.mergePosts, 1, reason: '稳态第二轮不得 POST');
 
       // 第三轮依旧零 POST。
       await tick();
-      await orch.syncCollectionsLiveForTest(SyncRunReport(), backend);
+      await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+        SyncKindId.collections,
+      });
       expect(hostSvc.mergePosts, 1);
     });
   });
@@ -931,7 +936,7 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_published')
             .path,
@@ -956,7 +961,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: base, enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );
@@ -968,16 +973,11 @@ void main() {
         dictionaryResourceRoot: Directory.systemTemp,
         audioDatabaseRoot: Directory.systemTemp,
         tempDir: Directory.systemTemp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
       return () async {
         final SyncRunReport report = SyncRunReport();
-        await orch.syncCollectionsLiveForTest(report, backend);
+        await orch.runKinds(report, const <SyncKindId>{SyncKindId.collections});
         expect(report.errors, isEmpty);
       };
     }
@@ -1116,17 +1116,24 @@ void main() {
   });
 }
 
-/// 记录 host 收到几次合集清单 POST（[mergeCollectionManifest]）。
-class _CountingCollectionsHostService extends LocalLibraryHostService {
-  _CountingCollectionsHostService({
-    required super.db,
-    required super.dictionaryResourceRoot,
-    required super.packages,
-    required super.refreshDictionaryCache,
-    required super.runExclusive,
-  });
+/// 记录 host 收到几次合集清单 POST：包在真实库服务外面，主契约的 [mergeCollectionManifest] 与
+/// 后台报文体模块的 [mergeManifestBody]（BUG-5606，POST 端点走这条）各套一层计数。
+class _CountingCollectionsHostService extends DelegatingLibraryHostService {
+  _CountingCollectionsHostService(LocalLibraryHostService super.inner)
+    : _local = inner;
+
+  final LocalLibraryHostService _local;
 
   int mergePosts = 0;
+
+  /// 交给 server 的模块表：库服务与报文体模块换成带计数的这两层，其余模块原样。
+  late final LibraryHostModules modules = replaceLibraryModules(
+    _local.modules,
+    library: this,
+    manifestBodies: HostProvided<HostManifestBodyHost>(
+      _CountingManifestBodies(this, _local.syncState),
+    ),
+  );
 
   @override
   Future<CollectionManifest> mergeCollectionManifest(
@@ -1135,15 +1142,26 @@ class _CountingCollectionsHostService extends LocalLibraryHostService {
     mergePosts++;
     return super.mergeCollectionManifest(incoming);
   }
+}
 
-  /// POST 端点走后台报文体路径（BUG-5606）：合集 POST 在这里计数。
+class _CountingManifestBodies implements HostManifestBodyHost {
+  _CountingManifestBodies(this._owner, this._inner);
+
+  final _CountingCollectionsHostService _owner;
+  final HostManifestBodyHost _inner;
+
+  @override
+  Future<HostManifestBody> getManifestBody(
+    HostedManifestKind<CanonicalJsonManifest> kind,
+  ) => _inner.getManifestBody(kind);
+
   @override
   Future<HostManifestMergeResult> mergeManifestBody(
-    HostManifestKind kind,
+    HostedManifestKind<CanonicalJsonManifest> kind,
     Uint8List body, {
     String? encodingName,
   }) {
-    if (kind == HostManifestKind.collections) mergePosts++;
-    return super.mergeManifestBody(kind, body, encodingName: encodingName);
+    if (kind is CollectionsManifestKind) _owner.mergePosts++;
+    return _inner.mergeManifestBody(kind, body, encodingName: encodingName);
   }
 }

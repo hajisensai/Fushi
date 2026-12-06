@@ -30,10 +30,10 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
-
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
@@ -45,7 +45,10 @@ import 'package:fushi_engine/sync/manga_ocr_content_cache.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart'
     show readBoundedBodyString;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
-    show readAtomicallyWrittenTextFile, writeTextFileAtomically;
+    show
+        readAtomicallyWrittenTextFile,
+        readAtomicallyWrittenTextFileIfExists,
+        writeTextFileAtomically;
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/net/bounded_read.dart';
 import 'package:fushi_core/fushi_core.dart' show fnv1a64Hex;
@@ -456,16 +459,18 @@ class MangaOcrHostJobManager {
         // 见方法注释：这页保持落盘时间（不续传），不算上传失败。
       }
     }
-    // 内容哈希只为识别完写内容缓存：服务报不出签名就用不上，不算。算失败只是这一页
-    // 不进内容缓存，上传照常成功。
+    // 内容哈希只为识别完写内容缓存：服务报不出签名就用不上，不算。读暂存文件失败
+    // （`FileSystemException`：取消清理删掉了它、盘读错）只是这一页不进内容缓存，上传
+    // 照常成功。哈希库（fushi_compute）加载失败是硬依赖缺失，不在这里降级成「不进缓存」，
+    // 照抛给上传请求。
     String? sha256;
     if (_signsResults(_serviceFor(job))) {
       try {
         final String digest = (await _contentHasher(
           staging.path,
         )).toLowerCase();
-        if (isMangaOcrContentSha256(digest)) sha256 = digest;
-      } on Object catch (error, stack) {
+        if (isSha256Hex(digest)) sha256 = digest;
+      } on FileSystemException catch (error, stack) {
         engineLog.log('MangaOcrHostJobManager.uploadPage hash', error, stack);
       }
     }
@@ -525,7 +530,7 @@ class MangaOcrHostJobManager {
       }
       names.add(name);
       final Object? rawSha = entry['sha256'];
-      if (rawSha is String && isMangaOcrContentSha256(rawSha.toLowerCase())) {
+      if (rawSha is String && isSha256Hex(rawSha.toLowerCase())) {
         hashes[name] = rawSha.toLowerCase();
       }
     }
@@ -867,11 +872,10 @@ class MangaOcrHostJobManager {
   Future<String?> resultJson(MangaOcrHostJob job) async {
     final String? path = job.resultPath;
     if (job.state != MangaOcrHostJobState.done || path == null) return null;
-    final File file = File(path);
-    if (!file.existsSync()) return null;
     // 产物由 writeTextFileAtomically 写：同卷新任务落回同一目录、正往这个文件上
-    // rename 时，Windows 上开着读会让那次替换以「拒绝访问」失败（BUG-4801）。
-    return readAtomicallyWrittenTextFile(file);
+    // rename 时，Windows 上开着读会让那次替换以「拒绝访问」失败（BUG-4801）；
+    // 不存在也由锁里那次打开判，不在锁外先 existsSync（BUG-5651）。
+    return readAtomicallyWrittenTextFileIfExists(File(path));
   }
 
   // ── TTL / 孤儿清理 ─────────────────────────────────────────────
@@ -1176,17 +1180,24 @@ class MangaOcrInterconnectModule extends InterconnectHostModule {
   Future<Object?> capability() async => manager?.capability();
 
   @override
-  List<InterconnectRoute> get routes => <InterconnectRoute>[
-    InterconnectRoute(
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute.on<InterconnectCaller, MangaOcrHostJobManager>(
       const InterconnectPath.subtree('/api/ocr/job'),
-      trust: InterconnectTrust.credential,
+      feature: feature,
+      gate: InterconnectGate.credential(),
       handler: handle,
     ),
   ];
 
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final MangaOcrHostJobManager? m = manager;
-    if (m == null) return shelf.Response.notFound('Manga OCR off');
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的功能对象恒非空。
+  late final InterconnectFeature<MangaOcrHostJobManager> feature =
+      InterconnectFeature<MangaOcrHostJobManager>('mangaOcr', () => manager);
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectCaller caller,
+    MangaOcrHostJobManager m,
+  ) async {
     return handleMangaOcrRequest(
       m,
       request.raw,

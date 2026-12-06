@@ -22,7 +22,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 通知进度条的「不确定」取值（原生侧画转圈而不是进度条）。
 const int kDownloadKeepAliveIndeterminate = -1;

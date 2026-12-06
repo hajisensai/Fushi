@@ -59,18 +59,20 @@ class SrsStatsLoad {
     Map<String, SrsStatsWindow> windows = const <String, SrsStatsWindow>{},
   }) => SrsOpLedger.track('dart:stats_report', () async {
     final int? future = futureDays ?? srsStatsFutureDays(range);
-    final Map<String, Object?> r = await store.statsCommand(<String, Object?>{
-      'op': 'stats_report',
-      ..._context,
-      'range': range.name,
-      'decks': ?decks?.toList(),
-      'future': ?future,
-      'windows': <String, Object?>{
-        kSrsStatsRangeWindow: <Object?>[srsStatsRangeBack(range), 0],
-        for (final MapEntry<String, SrsStatsWindow> w in windows.entries)
-          w.key: w.value.toJson(),
+    final Map<String, Object?> r = await store.statsCommand(
+      SrsKernelOp.statsReport,
+      <String, Object?>{
+        ..._context,
+        'range': range.name,
+        'decks': ?decks?.toList(),
+        'future': ?future,
+        'windows': <String, Object?>{
+          kSrsStatsRangeWindow: <Object?>[srsStatsRangeBack(range), 0],
+          for (final MapEntry<String, SrsStatsWindow> w in windows.entries)
+            w.key: w.value.toJson(),
+        },
       },
-    });
+    );
     return SrsStatsReport.fromJson(r, range: range, nowMs: nowMs);
   });
 
@@ -78,7 +80,7 @@ class SrsStatsLoad {
   /// 归一化本身；界面一律读 [report]。
   @visibleForTesting
   Future<Map<String, Object?>> rows() =>
-      store.statsCommand(<String, Object?>{'op': 'stats_rows', ..._context});
+      store.statsCommand(SrsKernelOp.statsRows, <String, Object?>{..._context});
 }
 
 /// 备好当前 profile 的一次统计装载。[day] / [nowMs] 只给测试覆写（默认取 store 的口径与可信时钟）。
@@ -120,7 +122,7 @@ Future<SrsStatsLoad> _loadSrsStats(
 
   // 每个牌组的排程配置（算法 / 参数 / 目标保留率）：可提取度与期望保留率用。不在牌组树里的牌组归默认牌组
   // （`effectiveDeckOf`），内核按 `fallback*` 取。
-  final FsrsEngine? engine = store.engine;
+  final FsrsEngine engine = store.engine;
   const String missing = '\u0000';
   SrsSchedulingConfig configOf(String deckId) {
     final String id = tree.effectiveDeckOf(
@@ -128,7 +130,7 @@ Future<SrsStatsLoad> _loadSrsStats(
       fallback: store.defaultDeckId,
     );
     if (tree[id] == null) return const SrsSchedulingConfig();
-    return tree.schedulingConfig(id, defaultsOf: engine?.defaultParams);
+    return tree.schedulingConfig(id, defaultsOf: engine.defaultParams);
   }
 
   final List<Object?> models = <Object?>[];
@@ -160,11 +162,9 @@ Future<SrsStatsLoad> _loadSrsStats(
     'now': now,
     'utcOff': dayCtx.utcOffsetMin,
     'rollover': dayCtx.rolloverHour,
-    if (engine != null) ...<String, Object?>{
-      'models': models,
-      'deckModels': deckModels,
-      'fallbackModel': modelOf(fallback),
-    },
+    'models': models,
+    'deckModels': deckModels,
+    'fallbackModel': modelOf(fallback),
     'desired': desired,
     'fallbackDesired': fallback.desiredRetention,
     'recallDecks': recallDecks,
@@ -175,8 +175,7 @@ Future<SrsStatsLoad> _loadSrsStats(
   // RWKV 用不了时这些牌组照旧按存下的到期日排队，统计也照旧（FSRS 的可提取度、按到期日计）。
   if (recallDecks.isNotEmpty || recallFallback) {
     final List<Object?> rows =
-        (await store.statsCommand(<String, Object?>{
-              'op': 'stats_recall',
+        (await store.statsCommand(SrsKernelOp.statsRecall, <String, Object?>{
               ...context,
             }))['cards']!
             as List<Object?>;

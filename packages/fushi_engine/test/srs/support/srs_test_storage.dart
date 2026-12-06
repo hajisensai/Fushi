@@ -14,6 +14,7 @@ import 'package:fushi_srs/fushi_srs.dart'
         SrsGen4Migration,
         SrsGen4MigrationOutcome,
         SrsGen4MigrationVerdict,
+        SrsKernelOp,
         SrsNoteView,
         SrsOpenMode;
 import 'package:test/test.dart';
@@ -75,28 +76,29 @@ TestSrs openTestSrsIn(String dir, {SrsOpenMode mode = SrsOpenMode.primary}) {
 
 /// 新代开库的前两步，给只用 [SrsCore] 的测试：`identity`（主进程上没有就建集合、绑定与本机身份——新代里每条按
 /// profile 的命令都要绑定，没绑定报 [SrsProfileUnboundException]）+ `cache_config_set`（派生层要的默认牌组 / 内置
-/// 笔记类型默认值，[srsCacheConfigFor]）。与 [SrsDbStore.open] 同一顺序。返回 identity 回包（`device` / `collection` / `dir`）。
+/// 笔记类型默认值，[srsCacheConfig]）。与 [SrsDbStore.open] 同一顺序。返回 identity 回包（`device` / `collection` / `dir`）。
 Map<String, Object?> bindTestProfile(
   SrsCore core,
   String profileUid, {
   int? nowMs,
 }) {
-  final Map<String, Object?> id = core.sync2(<String, Object?>{
-    'op': 'identity',
+  final Map<String, Object?> id = core.sync2(
+    SrsKernelOp.identity,
+    <String, Object?>{
+      'profile': profileUid,
+      'now': nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    },
+  ).map;
+  core.sync2(SrsKernelOp.cacheConfigSet, <String, Object?>{
     'profile': profileUid,
-    'now': nowMs ?? DateTime.now().millisecondsSinceEpoch,
-  }).map;
-  core.sync2(<String, Object?>{
-    'op': 'cache_config_set',
-    'profile': profileUid,
-    'caches': srsCacheConfigFor(profileUid),
+    'caches': srsCacheConfig(),
     'now': nowMs ?? DateTime.now().millisecondsSinceEpoch,
   });
   return id;
 }
 
 /// 把一份协议 3 的旧库文件（冻结夹具，[legacyBytes]）放进新库目录当封存旧库 `srs.db`，跑一次换代迁移
-/// （[SrsGen4Migration.run]，缓存配置按旧库里每个 profile 给 [srsCacheConfigFor]），断言提交，再打开新代库。
+/// （[SrsGen4Migration.run]，缓存配置全库一份 [srsCacheConfig]，旧库里每个 profile 共用），断言提交，再打开新代库。
 /// 这是用户升级时走的同一条路：协议 3 时代冻结下来的向量库，迁移之后用新代的读命令再对一遍。
 Future<TestSrs> openMigratedTestSrs(
   List<int> legacyBytes, {
@@ -138,12 +140,9 @@ void copyTestSrsLibrary(String from, String to) {
 }
 
 Future<TestSrs> _migrateAndOpen(Directory dir, int? nowMs) async {
-  final List<String> uids = await SrsGen4Migration.legacyProfiles(dir.path);
   final SrsGen4MigrationOutcome out = await SrsGen4Migration.run(
     dir.path,
-    caches: <String, Map<String, Object?>>{
-      for (final String u in uids) u: srsCacheConfigFor(u),
-    },
+    cacheConfig: srsCacheConfig(),
     nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
   );
   expect(

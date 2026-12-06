@@ -1,0 +1,107 @@
+--- a/bin/flutter.bat
++++ b/bin/flutter.bat
+@@ -29,6 +29,24 @@
+   EXIT /B 1
+ )
+ 
++REM Fushi SDK patch (ci/patches/flutter-sdk, BUG-5789): the flutter tool asks
++REM git only about FLUTTER_ROOT (its version, `flutter upgrade`), and `git -C`
++REM does not override an inherited GIT_DIR / GIT_WORK_TREE. Started from a git
++REM hook, merge driver or `rebase --exec` of another repository, the tool would
++REM take that repository's HEAD and tags for the SDK's and write them into
++REM bin\cache\flutter.version.json. So the tool, and everything it starts, runs
++REM without git's repository-local variables (git's own list).
++SET fushi_git_env=
++FOR /f %%v IN ('git rev-parse --local-env-vars') DO (
++  SET "%%v="
++  SET fushi_git_env=1
++)
++IF NOT DEFINED fushi_git_env (
++  ECHO Error: 'git rev-parse --local-env-vars' failed; not starting the flutter tool with another repository's git variables. 1>&2
++  EXIT /B 1
++)
++SET fushi_git_env=
++
+ REM Detect which PowerShell executable is available on the host
+ REM PowerShell version <= 5: PowerShell.exe
+ REM PowerShell version >= 6: pwsh.exe
+--- a/bin/internal/shared.bat
++++ b/bin/internal/shared.bat
+@@ -13,6 +13,26 @@
+ 
+ SETLOCAL
+ 
++REM Fushi SDK patch (ci/patches/flutter-sdk, BUG-5789): every step below
++REM manages this SDK -- `git rev-parse HEAD` keys the tool snapshot stamp, then
++REM the engine version, the tool rebuild and its app-jit training run (which
++REM writes bin\cache\flutter.version.json). PUSHD / `git -C` do not override an
++REM inherited GIT_DIR: from a git hook, merge driver or `rebase --exec` of
++REM another repository these steps read *that* repository and rewrite the
++REM stamp and the version cache with its commit. Drop git's repository-local
++REM variables (git's own list) here; the SETLOCAL above scopes that to this
++REM script, so what bin\dart.bat starts afterwards keeps the caller's values.
++SET fushi_git_env=
++FOR /f %%v IN ('git rev-parse --local-env-vars') DO (
++  SET "%%v="
++  SET fushi_git_env=1
++)
++IF NOT DEFINED fushi_git_env (
++  ECHO Error: 'git rev-parse --local-env-vars' failed; not updating the Flutter SDK with another repository's git variables. 1>&2
++  EXIT 1
++)
++SET fushi_git_env=
++
+ REM Ensure we are running on 64-bit Windows (32-bit is not supported).
+ REM If this is a 32-bit process emulated by WOW64,
+ REM PROCESSOR_ARCHITECTURE is the process architecture and
+--- a/bin/internal/shared.sh
++++ b/bin/internal/shared.sh
+@@ -38,6 +38,27 @@
+   return 0
+ }
+ 
++# Fushi SDK patch (ci/patches/flutter-sdk, BUG-5789). Unsets git's
++# repository-local variables (git's own list, `git rev-parse
++# --local-env-vars`). `git -C "$FLUTTER_ROOT"` does not override an inherited
++# GIT_DIR / GIT_WORK_TREE: run from a git hook, merge driver or
++# `rebase --exec` of another repository, the SDK steps below would read *that*
++# repository's HEAD, decide the tool snapshot is stale, delete
++# bin/cache/flutter.version.json and rebuild -- and the rebuild's app-jit
++# training run writes the other repository's commit and tags back as the SDK
++# version. Called for the SDK steps (upgrade_flutter) and before the flutter
++# tool starts (it asks git only about FLUTTER_ROOT); `dart` keeps the caller's
++# variables for the program it runs.
++function _fushi_drop_git_env () {
++  local vars
++  if ! vars="$(git rev-parse --local-env-vars)" || [[ -z "$vars" ]]; then
++    >&2 echo "Error: 'git rev-parse --local-env-vars' failed; not running the Flutter SDK with another repository's git variables."
++    exit 1
++  fi
++  # One variable name per word.
++  unset $vars
++}
++
+ # Trap function for removing any remaining lock file at exit.
+ function _rmlock () {
+   [ -n "$FLUTTER_UPGRADE_LOCK" ] && rm -rf -- "$FLUTTER_UPGRADE_LOCK"
+@@ -116,6 +137,7 @@
+ # is required to make sure any lock directory is cleaned up by the exit trap in
+ # _wait_for_lock.
+ function upgrade_flutter () (
++  _fushi_drop_git_env
+   mkdir -p "$FLUTTER_ROOT/bin/cache"
+ 
+   # Ensure the engine.version is populated
+@@ -262,6 +284,12 @@
+   upgrade_flutter 7< "$SHARED_NAME"
+ 
+   case "$BIN_NAME" in
++    flutter*)
++      _fushi_drop_git_env
++      ;;
++  esac
++
++  case "$BIN_NAME" in
+     flutter-dev)
+       # FLUTTER_TOOL_ARGS aren't quoted below, because it is meant to be
+       # considered as separate space-separated args.

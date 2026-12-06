@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show BlockFunctionBody, Expression, FunctionBody, FunctionExpression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_foreground_layers.dart';
 import 'package:fushi/src/media/video/video_fullscreen_back_scope.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-3449（反馈 _oQPV1HPqX / 2XRS7o4YJ8）：全屏 + 底部剧集轨开着按 Esc，先退了全屏、
 /// 剧集轨还留着。
@@ -201,15 +205,21 @@ void main() {
   });
 
   test('vendored media_kit 的全屏 PopScope 只在 didPop 为真时退原生全屏', () {
-    final String src = File(
+    // 回调按语法树取：注释不是语句，回调体的第一条**语句**必须是 didPop 门控。
+    final Expression callback = DartSource.file(
       '../third_party/media_kit_video/lib/media_kit_video_controls/src/'
       'controls/widgets/fullscreen_inherited_widget.dart',
-    ).readAsStringSync();
+    ).namedArgument('onPopInvokedWithResult');
+    final FunctionBody? body = callback is FunctionExpression
+        ? callback.body
+        : null;
     expect(
-      RegExp(
-        r'onPopInvokedWithResult:\s*\(bool didPop, Object\? _\)\s*\{\s*'
-        r'(//[^\n]*\n\s*)*if \(!didPop\) return;',
-      ).hasMatch(src),
+      body is BlockFunctionBody &&
+          body.block.statements.isNotEmpty &&
+          sameCode(
+            body.block.statements.first.toSource(),
+            'if (!didPop) return;',
+          ),
       isTrue,
       reason: 'canPop=false 的拦截也会通知 media_kit（didPop=false），它不能借机退原生全屏',
     );

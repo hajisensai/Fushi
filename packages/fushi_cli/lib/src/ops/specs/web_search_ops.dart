@@ -9,8 +9,8 @@
 /// 后端决定，模型选不了主机，所以没有地址类参数。
 library;
 
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 abstract final class WebSearchOps {
   /// 一次搜索默认 / 最多回几条。
@@ -39,6 +39,7 @@ abstract final class WebSearchOps {
     description:
         'Max results (default $defaultLimit, '
         'at most $maxLimit).',
+    min: 1,
   );
 
   static const OpSpec search = OpSpec(
@@ -62,6 +63,7 @@ abstract final class WebSearchOps {
   static const OpParam readOffset = OpParam.integer(
     'offset',
     description: 'Character offset (nextOffset of the previous call).',
+    min: 0,
   );
 
   static const OpSpec read = OpSpec(

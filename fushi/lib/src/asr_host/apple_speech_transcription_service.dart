@@ -16,16 +16,14 @@
 /// ONNX 转到一半的进度不会被顶掉，切回去还在——与「换模型 = 换任务」同一条规则。
 library;
 
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_asr_core/asr_core.dart';
-
 import 'package:fushi/src/asr_host/apple_speech_channel.dart';
 
 /// 系统语音引擎在「模型选择」里的保留 id。

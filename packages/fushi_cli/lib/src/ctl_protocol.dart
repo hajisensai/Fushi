@@ -11,6 +11,10 @@ const String kCtlLookupPath = '/api/admin/app/lookup';
 const String kCtlQuitPath = '/api/admin/app/quit';
 
 /// 409：app 进程已起、控制通道已开，但还没初始化完（LoadingPage）。CLI 应继续等。
+/// 回包头：这次 HTTP 调用里被忽略的未声明参数（逗号分隔），见 `CtlCall.ignoredParams`。
+/// 只在有被忽略的参数时出现；客户端据此告警（`CtlClient.onIgnoredParams`）。
+const String kCtlIgnoredParamsHeader = 'x-fushi-ignored-params';
+
 const String kCtlErrorNotReady = 'not_ready';
 const String kCtlErrorUnauthorized = 'unauthorized';
 const String kCtlErrorBadRequest = 'bad_request';

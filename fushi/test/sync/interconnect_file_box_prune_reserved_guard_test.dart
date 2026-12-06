@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +23,14 @@ import 'package:fushi_engine/sync/deletion_propagation.dart'
     show kSyncTombstonesNamespace;
 import 'package:fushi_engine/sync/sync_reserved_namespaces.dart';
 import 'package:path/path.dart' as p;
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        SimpleStringLiteral,
+        VariableDeclaration,
+        VariableDeclarationList;
+
+import '../helpers/dart_decl_ast.dart';
 
 // BUG-4991 / BUG-5007 守卫：互联 host 启动时收走已死的文件箱书文件夹，但同步根下的**保留命名空间**
 // 是别的设备 / host 自己还在读的共享数据，一个都不能被当成书文件夹删掉。
@@ -27,9 +38,6 @@ import 'package:path/path.dart' as p;
 /// 源码里声明的全部同步命名空间名（`const String k…Namespace = '…'` 与
 /// `static const String namespace = '…'`）。
 Set<String> _declaredNamespaces() {
-  final RegExp decl = RegExp(
-    r"const\s+String\s+(?:k\w*Namespace|namespace)\s*=\s*'([^']+)'",
-  );
   final Set<String> names = <String>{};
   for (final String dir in <String>['lib', '../packages']) {
     for (final FileSystemEntity e in Directory(
@@ -43,8 +51,21 @@ Set<String> _declaredNamespaces() {
           norm.endsWith('.g.dart')) {
         continue;
       }
-      for (final RegExpMatch m in decl.allMatches(e.readAsStringSync())) {
-        names.add(m.group(1)!);
+      // 按语法树认 `const String k…Namespace = '…'` / `static const String
+      // namespace = '…'`（注释掉的不算）。
+      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+        DartSource(e.readAsStringSync()).unit,
+      )) {
+        final String n = v.name.lexeme;
+        final AstNode? list = v.parent;
+        if ((n == 'namespace' ||
+                n.startsWith('k') && n.endsWith('Namespace')) &&
+            list is VariableDeclarationList &&
+            list.isConst &&
+            list.type?.toSource() == 'String' &&
+            v.initializer is SimpleStringLiteral) {
+          names.add((v.initializer! as SimpleStringLiteral).value);
+        }
       }
     }
   }
@@ -91,18 +112,31 @@ void main() {
     }
   });
 
-  test('两个 host 装配点都在绑端口前清理文件箱', () {
+  test('绑端口前清理文件箱：只在互联运行时里做一次，两个宿主都经它起 server', () {
+    // 清理与起 server 的先后顺序在引擎的 InterconnectHostRuntime.start 里写一次。
+    final String runtime = File(
+      p.normalize(
+        '../packages/fushi_engine/lib/sync/interconnect_host_runtime.dart',
+      ),
+    ).readAsStringSync();
+    final int prune = runtime.indexOf(
+      'await pruneDeadInterconnectFileBox(server.syncDataDir);',
+    );
+    final int start = runtime.indexOf('await server.start();');
+    expect(prune, isNonNegative);
+    expect(start, greaterThan(prune));
+    // 宿主不自己调 server.start()（那样就绕过了清理）：只经运行时。
     for (final String path in <String>[
       'lib/src/sync/fushi_server_controller.dart',
       '../packages/fushi_server/lib/src/headless_host.dart',
     ]) {
       final String src = File(p.normalize(path)).readAsStringSync();
-      final int prune = src.indexOf(
-        'await pruneDeadInterconnectFileBox(server.syncDataDir);',
+      expect(
+        src.contains('await _runtime.start(server);'),
+        isTrue,
+        reason: path,
       );
-      final int start = src.indexOf('await server.start();');
-      expect(prune, isNonNegative, reason: path);
-      expect(start, greaterThan(prune), reason: path);
+      expect(src.contains('await server.start();'), isFalse, reason: path);
     }
   });
 }

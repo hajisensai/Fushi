@@ -7,10 +7,11 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/sandbox_relocation.dart';
+
+import '../helpers/test_storage_roots.dart';
 
 /// 拍板台 nLXhu0d7gV：iOS Documents 改作「文件」App 可见的导入收件箱前，存量书库要先搬出去，
-/// 库里的绝对路径随后由 `SandboxRelocation` 重基——两步合起来就是用户升级那一刻的真实路径。
+/// 库里存逻辑路径，按新根登记即可（库不改写）——两步合起来就是用户升级那一刻的真实路径。
 void main() {
   late Directory sandbox;
   late Directory documents;
@@ -332,7 +333,7 @@ void main() {
     expect(owned, contains('inbox_imports'));
   });
 
-  group('升级端到端：搬出 Documents + 按台账重基库路径', () {
+  group('升级端到端：搬出 Documents，库里的逻辑路径按新根解析', () {
     late FushiDatabase db;
 
     setUp(() {
@@ -340,78 +341,64 @@ void main() {
     });
 
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       await db.close();
     });
 
-    Future<String> seedBook(String extractDir) async {
+    Future<void> runCase({
+      required String oldRoot,
+      required bool legacyFlat,
+    }) async {
+      final String staleDir = p.join(oldRoot, 'fushi_books', 'book1');
+      touch(p.join(staleDir, 'manga.json'), '{}');
+      final String support = p.join(sandbox.path, 'C', 'Support');
+      // 上次启动：受管根在 Documents 里，书写库时存 `fushi-root://documents/…`。
+      registerTestStorageRoots(documents: oldRoot, support: support);
       await db.insertEpubBook(
         EpubBooksCompanion.insert(
           bookKey: 'book1',
           title: '言の葉の庭',
           epubPath: 'manga.json',
-          extractDir: extractDir,
+          extractDir: rootRegistry.toStored(staleDir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
-      return extractDir;
+
+      expect(
+        await AppPaths.vacateLegacyIosDocuments(
+          platformDocuments: documents,
+          target: target,
+          legacyFlat: legacyFlat,
+          containerName: 'Fushi',
+        ),
+        isEmpty,
+      );
+      // 本次启动：宿主按新位置登记受管根，库一行不改。
+      registerTestStorageRoots(documents: target.path, support: support);
+      final EpubBookRow row = (await db.getAllEpubBooks()).single;
+      expect(
+        row.extractDir!.encode(),
+        'fushi-root://documents/fushi_books/book1',
+      );
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
+        isTrue,
+      );
     }
 
-    test('nested 安装：上次启动的台账指向 Documents/Fushi/data → 书回到新根', () async {
-      final String oldRoot = p.join(documents.path, 'Fushi', 'data');
-      final String staleDir = p.join(oldRoot, 'fushi_books', 'book1');
-      touch(p.join(staleDir, 'manga.json'), '{}');
-      await seedBook(staleDir);
-      await db.setPref(SandboxRelocation.lastDocumentsRootPrefKey, oldRoot);
-
-      expect(
-        await AppPaths.vacateLegacyIosDocuments(
-          platformDocuments: documents,
-          target: target,
-          legacyFlat: false,
-          containerName: 'Fushi',
-        ),
-        isEmpty,
+    test('nested 安装：Documents/Fushi/data 搬出后书在新根', () async {
+      await runCase(
+        oldRoot: p.join(documents.path, 'Fushi', 'data'),
+        legacyFlat: false,
       );
-      final SandboxRelocationOutcome outcome =
-          await SandboxRelocation.reconcile(
-            db: db,
-            documentsRoot: target.path,
-            supportRoot: p.join(sandbox.path, 'C', 'Support'),
-          );
-
-      expect(outcome.rebased, isTrue);
-      expect(outcome.source, SandboxRelocationSource.ledger);
-      final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(p.isWithin(target.path, row.extractDir), isTrue);
-      expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
     });
 
-    test('flat 老安装、台账为空：靠磁盘证据反推旧根，照样重基', () async {
-      final String staleDir = p.join(documents.path, 'fushi_books', 'book1');
-      touch(p.join(staleDir, 'manga.json'), '{}');
-      await seedBook(staleDir);
-
-      expect(
-        await AppPaths.vacateLegacyIosDocuments(
-          platformDocuments: documents,
-          target: target,
-          legacyFlat: true,
-          containerName: 'Fushi',
-        ),
-        isEmpty,
-      );
-      final SandboxRelocationOutcome outcome =
-          await SandboxRelocation.reconcile(
-            db: db,
-            documentsRoot: target.path,
-            supportRoot: p.join(sandbox.path, 'C', 'Support'),
-          );
-
-      expect(outcome.rebased, isTrue);
-      final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
+    test('flat 老安装：Documents 下的自有顶层项搬出后书在新根', () async {
+      await runCase(oldRoot: documents.path, legacyFlat: true);
     });
   });
 }

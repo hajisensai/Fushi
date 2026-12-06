@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -22,19 +24,23 @@ import 'package:fushi/src/sync/remote_library_source.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
-
-import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlock;
 
+import '../helpers/shell_tab.dart';
+import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 // TODO-768 / BUG-416: long-press on a remote book/video card must open the
 // options dialog (like local cards) instead of downloading (book card) or doing
 // nothing (video card). Short-press behaviour is unchanged.
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -99,16 +105,18 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: shellLayoutTheme(layout),
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => client,
-            remoteBookDownloadDestination: (RemoteBookInfo book) async =>
-                File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
-            remoteBookImporter: (File file) async => 'local-book-key',
+      child: withShortcutScope(
+        MaterialApp(
+          theme: shellLayoutTheme(layout),
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookClientLoader: () async => client,
+              remoteBookDownloadDestination: (RemoteBookInfo book) async =>
+                  File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
+              remoteBookImporter: (File file) async => 'local-book-key',
+            ),
           ),
         ),
       ),
@@ -149,10 +157,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('remote_book_card_Remote_Book')),
       );
-      for (int i = 0; i < 30; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (client.downloadedTitles.isNotEmpty) break;
-      }
+      await untilReal(
+        () => client.downloadedTitles.isNotEmpty,
+        what: 'remote book downloaded',
+        interval: const Duration(milliseconds: 50),
+      );
     });
     await tester.pump();
 
@@ -167,16 +176,18 @@ void main() {
   }) => ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: shellLayoutTheme(layout),
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: VideoBookRepository(db),
-            // #792 起远端卡所在的混排墙在 series 分区。
-            section: VideoLibrarySection.allVideos,
-            remoteVideoClientLoader: () async => client,
-            remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+      child: withShortcutScope(
+        MaterialApp(
+          theme: shellLayoutTheme(layout),
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: VideoBookRepository(db),
+              // #792 起远端卡所在的混排墙在 series 分区。
+              section: VideoLibrarySection.allVideos,
+              remoteVideoClientLoader: () async => client,
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
+                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+            ),
           ),
         ),
       ),
@@ -386,7 +397,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     streamUrlRequests.add(id);
     return const RemoteVideoStreamUrls(
@@ -400,7 +411,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -415,7 +426,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -423,7 +434,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }
 

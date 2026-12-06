@@ -9,7 +9,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -22,6 +21,8 @@ import 'package:fushi/src/mining/galgame_line_voice_window.dart'
 import 'package:fushi/src/mining/galgame_waveform_select.dart'
     show GalWaveformRange;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, scratchSessionDirectory, runIsolateWithRoots;
 import 'package:path/path.dart' as p;
 
 /// 查词时往回取多长（毫秒）。截屏识字要先等识别、再点字，语音往往在十几秒前就播完了；
@@ -262,9 +263,7 @@ Future<({String path, Directory dir})?> prepareCrossAppSentenceAudio(
   int endDeltaMs = 0,
   String extension = 'm4a',
 }) async {
-  final Directory dir = await Directory.systemTemp.createTemp(
-    kCrossAppAudioTempPrefix,
-  );
+  final Directory dir = await createScratchTemp(kCrossAppAudioTempPrefix);
   bool ok = false;
   try {
     final CrossAppAudioFileSnapshot? file = await snapshot.materialize(dir);
@@ -305,7 +304,7 @@ Future<({Uint8List? clip, String? readError})> _cutInBackground(
   GalWaveformRange? range,
   int startDeltaMs,
   int endDeltaMs,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => _readAndCut(pcmPath, format, range, startDeltaMs, endDeltaMs),
 );
 
@@ -356,7 +355,7 @@ Future<int> sweepStaleCrossAppAudioDirs({
   Duration minAge = const Duration(minutes: 10),
   DateTime? now,
 }) async {
-  final Directory base = root ?? Directory.systemTemp;
+  final Directory base = root ?? scratchSessionDirectory();
   final DateTime cutoff = (now ?? DateTime.now()).subtract(minAge);
   int removed = 0;
   try {

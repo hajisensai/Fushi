@@ -31,92 +31,13 @@
 // (also driven from popup_glossary_export_parity_test.dart inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { loadPopup: loadHost } = require('./_popup_dom_host.js');
 
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-// popup.html loads dict-media.js before popup.js; the export path calls into it
-// (normalizeDictMediaPath / rewriteDictionaryMediaPath), so load the real thing
-// rather than stubbing the media path rules.
-const dictMediaPath = path.resolve(__dirname, '../../assets/popup/dict-media.js');
-const source = fs.readFileSync(dictMediaPath, 'utf8') + '\n' +
-  fs.readFileSync(popupPath, 'utf8');
-
-function makeElement(tag) {
-  return {
-    tagName: (tag || 'div').toUpperCase(),
-    className: '',
-    id: '',
-    textContent: '',
-    innerHTML: '',
-    // Real CSSStyleDeclaration semantics that popup.js relies on: individual
-    // property writes plus `cssText +=` accumulation.
-    style: {
-      cssText: '',
-      // gaiji export branch writes width/margin via setProperty(..., 'important').
-      setProperty(name, value, priority) {
-        this.cssText += name + ':' + value + (priority ? ' !' + priority : '') + ';';
-      },
-    },
-    dataset: {},
-    children: [],
-    attributes: [],
-    classList: {
-      _set: new Set(),
-      add(name) { this._set.add(name); },
-      remove(name) { this._set.delete(name); },
-      contains(name) { return this._set.has(name); },
-    },
-    appendChild(child) { this.children.push(child); return child; },
-    append(...nodes) { this.children.push(...nodes); },
-    setAttribute() {},
-    getAttribute() { return null; },
-    hasAttribute() { return false; },
-    removeAttribute() {},
-    addEventListener() {},
-    querySelectorAll() { return []; },
-    querySelector() { return null; },
-    closest() { return null; },
-    get firstChild() { return this.children.length ? this.children[0] : null; },
-  };
-}
-
-function makeSandbox() {
-  const documentObj = {
-    documentElement: { style: {}, classList: makeElement().classList },
-    head: { appendChild() {} },
-    body: makeElement('body'),
-    getElementById() { return null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    createElement(tag) { return makeElement(tag); },
-    createTextNode(text) { const n = makeElement('#text'); n.textContent = text; return n; },
-    addEventListener() {},
-  };
-
-  const windowObj = {
-    audioSources: [],
-    needsAudio: false,
-    lookupEntries: [],
-    dictionaryStyles: {},
-    hiddenDictionaryNames: [],
-    collapsedDictionaryNames: [],
-    // Mining payload path: dictionary media is embedded, so exported images are
-    // <img src="fushi_dict_N.ext"> and go through applyImageStyles.
-    embedMedia: true,
-    devicePixelRatio: 2,
-    innerWidth: 400,
-    flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-    getSelection() { return { toString() { return ''; } }; },
-  };
-  documentObj.defaultView = windowObj;
-
-  // Stands in for the popup's media loads: buildMinePayload measures real image
-  // sizes through `new Image()` on the same image:// URL the popup displays.
-  // Paths listed in `naturalSizes` load with that size; any other path errors.
-  const naturalSizes = {};
-  class FakeImage {
+// Stands in for the popup's media loads: buildMinePayload measures real image
+// sizes through `new Image()` on the same image:// URL the popup displays.
+// Paths listed in `naturalSizes` load with that size; any other path errors.
+function makeFakeImage(naturalSizes) {
+  return class FakeImage {
     constructor() {
       this.naturalWidth = 0;
       this.naturalHeight = 0;
@@ -138,32 +59,26 @@ function makeSandbox() {
       }, 0);
     }
     get src() { return this._src; }
-  }
-
-  const sandbox = {
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, console,
-    performance: { now() { return 0; } },
-    setTimeout, clearTimeout,
-    DOMParser: class { parseFromString() { return { body: makeElement('body'), querySelectorAll() { return []; } }; } },
-    document: documentObj,
-    window: windowObj,
-    getComputedStyle() { return {}; },
-    Image: FakeImage,
-    __naturalSizes: naturalSizes,
   };
-  sandbox.globalThis = sandbox;
-  return sandbox;
 }
 
 function loadPopup(entry) {
-  const sandbox = makeSandbox();
-  vm.createContext(sandbox);
-  const exported = source + `
-    ;window.lookupEntries = [${JSON.stringify(entry)}];
-    // buildMinePayload normally opens this registry before rendering fields.
-    ;currentDictionaryMedia = new Map();
-    ;window.__test = {
+  const naturalSizes = {};
+  return loadHost({
+    window: {
+      // Mining payload path: dictionary media is embedded, so exported images are
+      // <img src="fushi_dict_N.ext"> and go through applyImageStyles.
+      embedMedia: true,
+      devicePixelRatio: 2,
+      innerWidth: 400,
+    },
+    globals: { Image: makeFakeImage(naturalSizes), __naturalSizes: naturalSizes },
+    prelude: `
+      window.lookupEntries = [${JSON.stringify(entry)}];
+      // buildMinePayload normally opens this registry before rendering fields.
+      currentDictionaryMedia = new Map();
+    `,
+    exports: `
       multi: function() { return constructGlossaryHtml(0); },
       single: function() { return constructSingleGlossaryHtml(0); },
       image: function(data, exporting) { return createDefinitionImage(data, 'Dict', exporting); },
@@ -187,10 +102,8 @@ function loadPopup(entry) {
         }
         return { exported: exported, sizesClosed: currentExportImageSizes === null };
       },
-    };
-  `;
-  vm.runInContext(exported, sandbox, { filename: 'popup.js' });
-  return sandbox;
+    `,
+  });
 }
 
 function gloss(dictionary, text) {

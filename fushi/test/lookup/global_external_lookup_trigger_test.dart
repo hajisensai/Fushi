@@ -84,14 +84,6 @@ void main() {
         isFalse,
       );
     });
-
-    test('registry 为 null 时安全返回 false', () {
-      GlobalExternalLookupRoute.set(() async {});
-      expect(
-        tryGlobalExternalLookupGamepadButton(null, GamepadButton.y),
-        isFalse,
-      );
-    });
   });
 
   group('默认绑定', () {

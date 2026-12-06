@@ -9,11 +9,11 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
 import 'aggregate_host_wire_test_ext.dart';
 import 'fake_asset_store.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 浏览历史不跟「共享收藏夹」走（批量合并审查 B）：v128 把浏览历史挂在收藏族下，
 /// 已开共享收藏的存量用户升级后第一轮同步就把整份浏览轨迹推到云端 / 互联 host。
@@ -81,10 +81,12 @@ void main() {
     Future<Map<String, Object?>?> runRound({required bool history}) async {
       Map<String, Object?>? pushed;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => encodeAggregateWireJson(
-          const AggregateSnapshot(
-            webHistory: <WebHistoryRecord>[_remoteVisit],
-          ).toJson(),
+        fetchRemote: () async => AggregateRemoteSnapshot(
+          encodeAggregateWireJson(
+            const AggregateSnapshot(
+              webHistory: <WebHistoryRecord>[_remoteVisit],
+            ).toJson(),
+          ),
         ),
         pushMerged: (Uint8List body) async =>
             pushed = (decodeAggregateWireJson(body)! as Map<Object?, Object?>)
@@ -122,7 +124,9 @@ void main() {
     test('统计 / 收藏都关、只开历史：仍只同步历史族', () async {
       Map<String, Object?>? pushed;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => null,
+        fetchRemote: () async => AggregateRemoteSnapshot(
+          encodeAggregateWireJson(const AggregateSnapshot().toJson()),
+        ),
         pushMerged: (Uint8List body) async =>
             pushed = (decodeAggregateWireJson(body)! as Map<Object?, Object?>)
                 .cast<String, Object?>(),
@@ -175,10 +179,9 @@ void main() {
   });
 
   group('互联 host（getAggregateBody / applyAggregateBody）', () {
-    LocalLibraryHostService host() => LocalLibraryHostService(
-      db: db,
+    LocalLibraryHostService host() => partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
     );

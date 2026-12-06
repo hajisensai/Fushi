@@ -274,9 +274,12 @@ void main() {
             'src:reader_fushi:override_title://reader_fushi/'
             'reader_fushi/fushi://book/我的书';
 
+        // v183 起有声书位置 / 倍速在 audiobook_progress / audiobook_playback_settings
+        // 里，Profile 快照只碰偏好表，结构上就带不走它们。
+        final AudiobookStateStore state = AudiobookStateStore(db);
         final pid = await repo.createProfile('A');
-        await db.setPref('audiobook_pos_bookA', '111');
-        await db.setPref('audiobook_speed_bookA', '2.0');
+        await state.putPosition('bookA', positionMs: 111, stampMs: 1);
+        await state.setSpeed('bookA', 2.0);
         await db.setPref(overrideTitleKey, '"新书名"');
         await db.setPref('font_size', '16');
         await repo.snapshotCurrentSettings(pid);
@@ -284,35 +287,27 @@ void main() {
         // 1) snapshot never contains progress/override keys.
         final keys = await _prefKeys(db, pid);
         expect(keys, contains('font_size'));
-        expect(keys, isNot(contains('audiobook_pos_bookA')));
-        expect(keys, isNot(contains('audiobook_speed_bookA')));
         expect(keys, isNot(contains(overrideTitleKey)));
 
         // 2) live progress written AFTER the snapshot survives the apply —
         //    neither pruned (the old "progress reset to 0") nor overwritten.
-        await db.setPref('audiobook_pos_bookA', '999');
-        await db.setPref('audiobook_speed_bookA', '1.25');
+        await state.putPosition('bookA', positionMs: 999, stampMs: 2);
+        await state.setSpeed('bookA', 1.25);
         await repo.applyProfile(pid);
-        expect(await db.getPref('audiobook_pos_bookA'), '999');
-        expect(await db.getPref('audiobook_speed_bookA'), '1.25');
+        expect((await state.position('bookA')).positionMs, 999);
+        expect((await state.playbackPrefs('bookA')).speed, 1.25);
         expect(await db.getPref(overrideTitleKey), '"新书名"');
       },
     );
 
-    test('BUG-1019: stale excluded keys inside an OLD snapshot are neither '
-        'restored nor allowed to delete live values', () async {
+    test('BUG-1019: applying a profile neither prunes nor overwrites live '
+        'audiobook state', () async {
+      // v182 旧快照里抓到的 `audiobook_speed_*` 行由 v183 `i2/state` 段删掉；
+      // 应用 Profile 只碰偏好表，有声书状态在自己的表里。
       final db = await _openDb();
       final repo = _repo(db);
       final pid = await repo.createProfile('Old');
-
-      // Simulate a pre-fix snapshot that captured progress/speed rows.
       await db.replaceProfileSettings(pid, <ProfileSettingsCompanion>[
-        ProfileSettingsCompanion.insert(
-          profileId: pid,
-          category: 'pref',
-          key: 'audiobook_speed_bookA',
-          value: '3.0', // months-old stale speed
-        ),
         ProfileSettingsCompanion.insert(
           profileId: pid,
           category: 'pref',
@@ -321,14 +316,14 @@ void main() {
         ),
       ]);
 
-      await db.setPref('audiobook_speed_bookA', '1.5'); // live truth
-      await db.setPref('audiobook_pos_bookA', '4242'); // live progress
+      final AudiobookStateStore state = AudiobookStateStore(db);
+      await state.setSpeed('bookA', 1.5); // live truth
+      await state.putPosition('bookA', positionMs: 4242, stampMs: 1);
       await repo.applyProfile(pid);
 
-      // Stale snapshot speed must NOT clobber the live one ("速度飞快" symptom)
-      // and the live position must NOT be pruned ("进度 0" symptom).
-      expect(await db.getPref('audiobook_speed_bookA'), '1.5');
-      expect(await db.getPref('audiobook_pos_bookA'), '4242');
+      // 「速度飞快」「进度 0」两个症状都不会出现。
+      expect((await state.playbackPrefs('bookA')).speed, 1.5);
+      expect((await state.position('bookA')).positionMs, 4242);
       expect(await db.getPref('font_size'), '20'); // normal restore still works
     });
 

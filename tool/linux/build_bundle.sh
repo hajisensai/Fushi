@@ -2,9 +2,9 @@
 # Builds the full Fushi Linux x64 release bundle inside the tool/linux/Dockerfile
 # image (run by tool/linux/build_in_docker.sh; source tree at /src).
 #
-# Every native library is built and REQUIRED here, including the ones the app's
-# CMake treats as copy-if-present (fushi_p2p, fushi_fsrs, fushi_torrent): a
-# shipped bundle must never be "light" by accident. Output:
+# Every native library is built and REQUIRED here, including the one the app's
+# CMake treats as copy-if-present (the C++ torrent engine): a shipped bundle
+# must never be "light" by accident. Output:
 #   /src/fushi/build/linux/x64/release/bundle/
 #   /out/fushi-<version>-linux-x64.tar.gz
 #
@@ -27,21 +27,24 @@ done
 cd /src
 step() { echo; echo "==> $*"; }
 
-# bootstrap.sh builds the required Rust libs (compute, fsrs, web_core, rwkv,
-# music, corpus); p2p and torrent are copy-if-present for the app CMake, so they
-# are built here to make them required for a shipped bundle.
+# bootstrap.sh in release mode (FUSHI_RELEASE_NATIVE=1, below) builds the prebuilt
+# libraries the app's CMake packages and fails without (tool/native_crates.py
+# list --host-build linux: the Rust crates). It does not build the host test
+# libraries that are not packaged from prebuilt/: fushidicts goes into the bundle
+# through the app's own CMake (add_subdirectory) during `flutter build linux`.
+# The torrent engine is copy-if-present for the app CMake, so it is built here to
+# make it required for a shipped bundle.
 if [[ "$SKIP_NATIVE" == 0 ]]; then
-  step "native: fushi_p2p"
-  bash native/fushi_p2p/build_linux_so.sh
   step "native: fushi_torrent (vcpkg static)"
   bash native/fushi_torrent/build_linux_so.sh "$VCPKG_ROOT"
 else
   export FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1
 fi
 
-step "bootstrap (pub get, pub-cache patches, vendored binaries, required Rust libs)"
-# FUSHI_RELEASE_NATIVE=1: build fushi_fsrs without its test-only raw SQL channel
-# (cargo feature raw_sql, which bootstrap.sh adds for dev / test libraries).
+step "bootstrap (pub get, pub-cache patches, vendored binaries, packaged prebuilt libs)"
+# FUSHI_RELEASE_NATIVE=1: only the libraries the bundle packages from prebuilt/ (no
+# test-only prebuilt), and fushi_fsrs without its test-only raw SQL channel (cargo
+# feature raw_sql, which bootstrap.sh adds for dev / test libraries).
 # FUSHI_VENDORED_GROUPS=mihon: the bundle reads no other vendored binary (the jogamp jars
 # feed the Mihon build below). Without it bootstrap fetched every group, ~150 MB of iOS /
 # Android / Windows binaries this build never opens, and on 2026-11-27 an HTTP 500 on one

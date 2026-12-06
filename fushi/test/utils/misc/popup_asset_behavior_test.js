@@ -4940,7 +4940,7 @@ function favoriteBatchEntries() {
     {
       expression: '生', reading: 'せい', matched: '生',
       frequencies: [], pitches: [], rules: [],
-      glossaries: [gloss('hiddenDict', 'life (hidden)')],
+      glossaries: [],
     },
     {
       expression: '生', reading: 'なま', matched: '生',
@@ -4962,7 +4962,6 @@ async function testFavoriteBatchPayloadPicksExactHeadword() {
     if (name === 'mineEntry') mined.push(payload);
     return Promise.resolve(null);
   };
-  context.window.hiddenDictionaryNames = ['hiddenDict'];
   context.window.lookupEntries = favoriteBatchEntries();
 
   const exact = await context.window.fushiPopupBuildMinePayloadFor('生きる', 'いきる');
@@ -4977,10 +4976,11 @@ async function testFavoriteBatchPayloadPicksExactHeadword() {
   const byReading = await context.window.fushiPopupBuildMinePayloadFor('生', 'なま');
   assert.equal(byReading.entryIndex, 1);
 
-  // 读音对不上 → 退到「仅表记相同」，且跳过被隐藏词典过滤空的第 0 条。
+  // 读音对不上 → 退到「仅表记相同」，且跳过没有释义的第 0 条（宿主按词典选择
+  // 过滤后可能留下的空词条；过滤本身在 Dart 侧，popup.js 不做）。
   const expressionOnly = await context.window.fushiPopupBuildMinePayloadFor('生', 'しょう');
   assert.equal(expressionOnly.entryIndex, 1,
-    'an entry emptied by hidden dictionaries must not be picked');
+    'an entry without any glossary must not be picked');
 
   // 完全不相干 → 第一条**有可见释义**的词条。
   const fallback = await context.window.fushiPopupBuildMinePayloadFor('無関係', '');

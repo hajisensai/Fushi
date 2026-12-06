@@ -2,7 +2,7 @@ name: fushi_corpus
 resolution: workspace
 description: >-
   native/fushi_corpus（Rust 语料胖核心：「我库里的例句」倒排索引 / 查询 / 切句）的 FFI 绑定与库定位。
-  纯 Dart，不依赖 Flutter / 插件。硬依赖：库加载失败抛带原因的 FushiCorpusUnavailableError，
+  纯 Dart，不依赖 Flutter / 插件。硬依赖：库加载失败抛带原因的 NativeLibraryUnavailableError，
   没有 Dart 回退实现。
 publish_to: none
 
