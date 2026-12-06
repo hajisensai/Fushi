@@ -3250,6 +3250,7 @@
   "download_task_no_match": "일치하는 작업 없음",
   "download_task_open_location": "폴더에서 보기",
   "download_task_pause": "일시정지",
+  "download_task_placed_in_source": "Placed in the video source",
   "download_task_priority": "대기열 우선순위",
   "download_task_priority_high": "높음",
   "download_task_priority_low": "낮음",

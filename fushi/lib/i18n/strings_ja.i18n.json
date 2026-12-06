@@ -3250,6 +3250,7 @@
   "download_task_no_match": "一致するタスクなし",
   "download_task_open_location": "フォルダで表示",
   "download_task_pause": "一時停止",
+  "download_task_placed_in_source": "Placed in the video source",
   "download_task_priority": "キュー優先度",
   "download_task_priority_high": "高",
   "download_task_priority_low": "低",
