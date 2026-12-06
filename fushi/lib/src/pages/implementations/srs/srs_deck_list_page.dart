@@ -99,7 +99,6 @@ import 'package:fushi/src/utils/components/fushi_tree.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -134,6 +133,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show kFushiCoverBlockSpacing;
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'srs_deck_home.dart';
 part 'srs_deck_home_paired.dart';
 part 'srs_deck_home_rwkv.dart';
@@ -270,7 +270,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   /// 页面卸载得比确认框弹出还早（框根本没弹）时撤回「本次启动已问过」，下次进复习页再问。
   Future<bool> _confirmFirstSync({required bool sync}) async {
     final AppModel app = ref.read(appProvider);
-    if (app.srsSync2MergeConfirmed) return true;
+    if (app.prefsRepo.srsSync2MergeConfirmed) return true;
     final SrsAppRuntime? runtime = sync
         ? ref.read(srsAppRuntimeProvider)
         : null;
@@ -282,7 +282,9 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     final bool ok = await ensureSrsFirstSyncConfirmed(context, app, store);
     if (ok) {
       if (runtime != null) await runtime.syncNow();
-    } else if (sync && !app.srsSync2MergeConfirmed && !context.mounted) {
+    } else if (sync &&
+        !app.prefsRepo.srsSync2MergeConfirmed &&
+        !context.mounted) {
       _askedFirstSync = false;
     }
     return ok;
@@ -312,7 +314,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
   Future<T?> _push<T>(Widget Function(BuildContext context) builder) async {
     final T? result = await srsPushPage<T>(context, builder);
     // 子页里写过数据（复习 / 编辑 / 设置）：回来时重读计数。
-    if (mounted) bumpSrsRevision(ref);
     return result;
   }
 
@@ -364,7 +365,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null) return;
     await store.createDeck(name, parentId: parentId);
-    if (mounted) bumpSrsRevision(ref);
   }
 
   /// 回应「每日上限单位改缺省」的提醒：给存量牌组明写 [unit]，再发修订号让列表与提醒重读（[settleSrsLegacyLimitUnit]）。
@@ -373,7 +373,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     SrsLimitUnit unit,
   ) async {
     await settleSrsLegacyLimitUnit(store, unit);
-    if (mounted) bumpSrsRevision(ref);
   }
 
   /// 「::」是层级分隔符（导入 / AnkiConnect 按它拆路径），名字里不能出现。
@@ -398,7 +397,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
       SrsFieldKeys.name,
       name,
     );
-    if (mounted) bumpSrsRevision(ref);
   }
 
   /// 删牌组时卡片的去向二选一（Anki 的删除牌组是连卡片一起删；以前这里只能移走卡片）。
@@ -481,13 +479,19 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
 
   /// 收起 / 展开子牌组：写进牌组本身（Anki deck collapsed），随同步到其它设备。
   ///
-  /// 不发 [bumpSrsRevision]：收起 / 展开只是界面状态，列表这一行已经按本地覆盖画好了（见
-  /// [_DeckListState._pending]），为它把全部牌组的计数重数一遍不值。返回写完时 store 的修订号，
-  /// 列表据此判断之后重读回来的数据是否已包含这次写入；store 不可用时返回 null。
+  /// 经 [SrsStoreChangeFeed.quietly]（`push: false`）写：收起 / 展开只是界面状态，列表这一行已经按本地覆盖画好了（见
+  /// [_DeckListState._pending]），为它把全部牌组的计数重数一遍、或单为它推一轮同步都不值（下一次别的写入 / 定时
+  /// 同步会带上它）。返回写完时 store 的修订号，列表据此判断之后重读回来的数据是否已包含这次写入；store 不可用时
+  /// 返回 null。
   Future<int?> _setCollapsed(SrsDeckSummary deck, bool collapsed) async {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null) return null;
-    await store.setDeckCollapsed(deck.deck.id, collapsed);
+    await ref
+        .read(srsStoreChangeFeedProvider.notifier)
+        .quietly(
+          () => store.setDeckCollapsed(deck.deck.id, collapsed),
+          push: false,
+        );
     return store.revision;
   }
 
@@ -616,7 +620,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     );
     switch (result) {
       case SrsDeckMoveResult.moved:
-        if (mounted) bumpSrsRevision(ref);
       case SrsDeckMoveResult.unchanged || SrsDeckMoveResult.missing:
         break;
       case SrsDeckMoveResult.intoOwnSubtree:
@@ -779,10 +782,21 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
     );
     final AsyncValue<SrsDeckListData?> data = ref.watch(srsDeckListProvider);
     final int conflicts = ref.watch(srsConflictCountProvider).valueOrNull ?? 0;
-    final bool apple = isGlassDesign(context);
     // 设计系统先分派（2026-11-24 用户拍板 Cupertino 方案 A）：Apple 走 srs/apple/ 的独立
-    // 布局，业务动作仍是本 State 这一份（[_AppleSrsHome] 直接调）；M3E 往下原样不动。
-    if (apple) return _buildAppleHome(context, data, conflicts);
+    // 布局，业务动作仍是本 State 这一份（[_AppleSrsHome] 直接调）。
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildAppleHome(context, data, conflicts),
+      material: (BuildContext context) =>
+          _buildMaterialHome(context, data, conflicts),
+    );
+  }
+
+  Widget _buildMaterialHome(
+    BuildContext context,
+    AsyncValue<SrsDeckListData?> data,
+    int conflicts,
+  ) {
     final SrsDeckListData? list = data.valueOrNull;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -799,16 +813,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
           onIntercept: () => _back(list),
           child: FushiPageScaffold(
             title: title,
-            leading: apple && nested
-                ? FushiIconButton(
-                    key: const ValueKey<String>('srs_home_back'),
-                    icon: FushiIcons.back,
-                    tooltip: MaterialLocalizations.of(
-                      context,
-                    ).backButtonTooltip,
-                    onTap: () => _back(list),
-                  )
-                : null,
             header: masthead
                 ? _buildMasthead(
                     context,
@@ -818,8 +822,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
                     nested: nested,
                     onBack: () => _back(list),
                   )
-                : apple
-                ? null
                 : _buildTopBar(
                     context,
                     conflicts,
@@ -827,9 +829,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage> {
                     nested: nested,
                     onBack: () => _back(list),
                   ),
-            actions: apple && !masthead
-                ? _buildAppleActions(conflicts)
-                : const <Widget>[],
             body: Builder(
               builder: (BuildContext context) => AnimatedSwitcher(
                 duration: fushiMotionDuration(context, FushiMotion.short),
@@ -1166,14 +1165,9 @@ class _DeckList extends StatefulWidget {
     required this.onPlace,
     this.rootId,
     this.selectedId,
-    this.apple = false,
   });
 
   final SrsDeckListData data;
-
-  /// Cupertino 外壳（srs/apple/）：行画成 inset grouped 分组行（[_DeckRow.apple]），
-  /// 块间距取 Apple 分组间距；树的状态、拖放、折叠与 M3E 是同一份。
-  final bool apple;
 
   /// 只画这个牌组的子孙；null = 整棵树。
   final String? rootId;
@@ -1287,7 +1281,6 @@ class _DeckListState extends State<_DeckList> {
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<SrsDeckSummary> all = widget.data.decks;
     final Map<String, SrsDeckSummary> byId = <String, SrsDeckSummary>{
       for (final SrsDeckSummary d in all) d.deck.id: d,
@@ -1362,7 +1355,8 @@ class _DeckListState extends State<_DeckList> {
     }
     // 拼贴版式：每个顶层牌组连同子孙是一块按牌组取色的色块（见 srs_deck_tree_band.dart）；
     // 墨水屏仍是一组分段卡。
-    final bool bands = !widget.apple && shellRedesignActive(context);
+    final _DeckTreeSkin skin = _DeckTreeSkin.of(context);
+    final bool bands = skin.arrangement(context) == _DeckTreeArrangement.bands;
     Widget rowAt(int i, {required int index, _DeckBand? band}) {
       final SrsDeckSummary d = decks[i];
       final int? rootAt = rootIndex[d.deck.id];
@@ -1398,7 +1392,6 @@ class _DeckListState extends State<_DeckList> {
             canMoveUp: hasPrev.contains(d.deck.id),
             canMoveDown: next.containsKey(d.deck.id),
             band: band,
-            apple: widget.apple,
           ),
         ),
       );
@@ -1441,11 +1434,11 @@ class _DeckListState extends State<_DeckList> {
               height:
                   joined.contains(index) || items[index] is SrsScrubErrorNotice
                   ? 0
-                  : widget.apple
-                  ? _appleSrsBlockGap(context)
-                  : index >= firstDeckItem && index < lastDeckItem - 1
-                  ? kFushiCoverBlockSpacing
-                  : tokens.spacing.gap * 1.5,
+                  : skin.blockGap(
+                      context,
+                      inDeckRun:
+                          index >= firstDeckItem && index < lastDeckItem - 1,
+                    ),
             ),
             itemBuilder: fushiStaggeredItemBuilder(
               (BuildContext context, int index) => items[index],
@@ -1463,15 +1456,7 @@ class _DeckListState extends State<_DeckList> {
             switchOutCurve: FushiMotion.exit,
             child: _dragging?.parentId == null
                 ? const SizedBox.shrink()
-                : widget.apple
-                ? _AppleTopLevelDropZone(
-                    key: const ValueKey<String>('srs-drop-top-level'),
-                    onPlace: widget.onPlace,
-                  )
-                : _TopLevelDropZone(
-                    key: const ValueKey<String>('srs-drop-top-level'),
-                    onPlace: widget.onPlace,
-                  ),
+                : skin.topLevelDropZone(widget.onPlace),
           ),
         ),
       ],
@@ -1512,14 +1497,9 @@ class _DeckRow extends StatelessWidget {
     required this.canMoveDown,
     this.remote = false,
     this.band,
-    this.apple = false,
   });
 
   final SrsDeckSummary deck;
-
-  /// Cupertino 外壳的分组行（srs/apple/apple_srs_deck_tree.part.dart 的 [_AppleDeckRowTile]）：
-  /// 按键 / 手柄 / 点按命中区 / 菜单与 M3E 同一份，只换外观。
-  final bool apple;
 
   /// 所在的牌组色块（拼贴版式）；null = 分段卡行。
   final _DeckBand? band;
@@ -1923,106 +1903,108 @@ class _DeckRow extends StatelessWidget {
           builder: (BuildContext rowContext) => Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: (PointerDownEvent e) => probe.down = e.position,
-            child: apple
-                ? _appleTile(
-                    context,
-                    compact: compact,
-                    bar: bar,
-                    note: note,
-                    work: work,
-                    probe: probe,
-                    onTap: onRowTap,
-                    onMenu: () => unawaited(_showMenuFor(rowContext)),
-                  )
-                : band != null
-                ? _bandTile(
-                    context,
-                    band: band,
-                    compact: compact,
-                    name: name,
-                    bar: bar,
-                    note: note,
-                    work: work,
-                    probe: probe,
-                    onTap: onRowTap,
-                    onMenu: () => unawaited(_showMenuFor(rowContext)),
-                  )
-                : FushiPressScale(
-                    child: FushiGroupedListItem(
-                      index: index,
-                      count: count,
-                      selected: selected,
+            child: FushiSkinSwitch(
+              apple: (BuildContext _) => _appleTile(
+                context,
+                compact: compact,
+                bar: bar,
+                note: note,
+                work: work,
+                probe: probe,
+                onTap: onRowTap,
+                onMenu: () => unawaited(_showMenuFor(rowContext)),
+              ),
+              material: (BuildContext _) => band != null
+                  ? _bandTile(
+                      context,
+                      band: band,
+                      compact: compact,
+                      name: name,
+                      bar: bar,
+                      note: note,
+                      work: work,
+                      probe: probe,
                       onTap: onRowTap,
-                      onLongPress: compact
-                          ? () => unawaited(_showMenuFor(rowContext))
-                          : null,
-                      onSecondaryTap: () => unawaited(_showMenuFor(rowContext)),
-                      child: FushiListItem(
-                        // 窄屏紧凑；手机横屏（又宽又矮）也紧凑，一屏多放一两行。
-                        density: compact
-                            ? FushiListDensity.compact
-                            : srsListDensityOf(context),
-                        // 窄屏：上下不再额外留白，行高由 48 见方的折叠箭头 / 单行名撑起。
-                        padding: compact
-                            ? EdgeInsets.symmetric(
-                                horizontal: tokens.spacing.rowHorizontal - 4,
-                                vertical: tokens.spacing.gap / 4,
-                              )
+                      onMenu: () => unawaited(_showMenuFor(rowContext)),
+                    )
+                  : FushiPressScale(
+                      child: FushiGroupedListItem(
+                        index: index,
+                        count: count,
+                        selected: selected,
+                        onTap: onRowTap,
+                        onLongPress: compact
+                            ? () => unawaited(_showMenuFor(rowContext))
                             : null,
-                        minHeight: compact ? kMinInteractiveDimension : null,
-                        leading: _leading(probe: probe, compact: compact),
-                        // 窄屏放宽到两行：列表高度自由，长牌组名换行而不是只剩省略号。
-                        titleMaxLines: compact ? 2 : 1,
-                        title: bar == null
-                            ? name
-                            : Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                spacing: tokens.spacing.gap / 2,
-                                children: <Widget>[
-                                  name,
-                                  FractionallySizedBox(
-                                    widthFactor: 0.8,
-                                    child: bar,
-                                  ),
-                                ],
-                              ),
-                        subtitle: _subtitle(context, note),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: compact
-                              ? tokens.spacing.gap / 4
-                              : tokens.spacing.gap / 2,
-                          children: <Widget>[
-                            _countsTarget(
-                              SrsCountTriple(
-                                dense: compact,
-                                tight: compact,
-                                newCount: deck.newCount,
-                                learnCount: deck.learnCount,
-                                reviewCount: deck.reviewCount,
-                                reviewPending: deck.rwkvPending,
-                                reviewMinutesLeft: deck.reviewMinutesLeft,
-                              ),
-                            ),
-                            // 没活时留位不画：各行的三色计数列照样对齐。
-                            Visibility(
-                              visible: work,
-                              maintainSize: true,
-                              maintainAnimation: true,
-                              maintainState: true,
-                              child: _SrsDeckPlayButton(
-                                key: ValueKey<String>(
-                                  'srs-deck-review-${deck.deck.id}',
+                        onSecondaryTap: () =>
+                            unawaited(_showMenuFor(rowContext)),
+                        child: FushiListItem(
+                          // 窄屏紧凑；手机横屏（又宽又矮）也紧凑，一屏多放一两行。
+                          density: compact
+                              ? FushiListDensity.compact
+                              : srsListDensityOf(context),
+                          // 窄屏：上下不再额外留白，行高由 48 见方的折叠箭头 / 单行名撑起。
+                          padding: compact
+                              ? EdgeInsets.symmetric(
+                                  horizontal: tokens.spacing.rowHorizontal - 4,
+                                  vertical: tokens.spacing.gap / 4,
+                                )
+                              : null,
+                          minHeight: compact ? kMinInteractiveDimension : null,
+                          leading: _leading(probe: probe, compact: compact),
+                          // 窄屏放宽到两行：列表高度自由，长牌组名换行而不是只剩省略号。
+                          titleMaxLines: compact ? 2 : 1,
+                          title: bar == null
+                              ? name
+                              : Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: tokens.spacing.gap / 2,
+                                  children: <Widget>[
+                                    name,
+                                    FractionallySizedBox(
+                                      widthFactor: 0.8,
+                                      child: bar,
+                                    ),
+                                  ],
                                 ),
-                                onTap: () => onReview(deck),
+                          subtitle: _subtitle(context, note),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: compact
+                                ? tokens.spacing.gap / 4
+                                : tokens.spacing.gap / 2,
+                            children: <Widget>[
+                              _countsTarget(
+                                SrsCountTriple(
+                                  dense: compact,
+                                  tight: compact,
+                                  newCount: deck.newCount,
+                                  learnCount: deck.learnCount,
+                                  reviewCount: deck.reviewCount,
+                                  reviewPending: deck.rwkvPending,
+                                  reviewMinutesLeft: deck.reviewMinutesLeft,
+                                ),
                               ),
-                            ),
-                          ],
+                              // 没活时留位不画：各行的三色计数列照样对齐。
+                              Visibility(
+                                visible: work,
+                                maintainSize: true,
+                                maintainAnimation: true,
+                                maintainState: true,
+                                child: _SrsDeckPlayButton(
+                                  key: ValueKey<String>(
+                                    'srs-deck-review-${deck.deck.id}',
+                                  ),
+                                  onTap: () => onReview(deck),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+            ),
           ),
         ),
       ),
@@ -2546,4 +2528,61 @@ class SrsDeckIndentGuides extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 牌组树在两套设计系统下的取舍（页面级皮肤契约，[fushiStyleBySkin]）：M3E 树可按
+/// 拼贴版式排成按牌组取色的色块，块间距是拼贴 / 卡片间距；Apple（srs/apple/ 的
+/// Cupertino 外壳）行是 inset grouped 分组行，块间距取 Apple 分组间距。树的状态、
+/// 拖放、折叠两套是同一份。
+enum _DeckTreeSkin implements FushiSkinStyle {
+  material,
+  apple;
+
+  static _DeckTreeSkin of(BuildContext context) =>
+      fushiStyleBySkin<_DeckTreeSkin>(
+        context,
+        material: () => _DeckTreeSkin.material,
+        apple: () => _DeckTreeSkin.apple,
+      );
+
+  /// 树的排法：M3E 重设计外壳下是牌组色块（见 srs_deck_tree_band.dart），墨水屏 /
+  /// 旧外壳是一组分段卡；Apple 恒为分组行。
+  _DeckTreeArrangement arrangement(BuildContext context) => switch (this) {
+    _DeckTreeSkin.material when shellRedesignActive(context) =>
+      _DeckTreeArrangement.bands,
+    _DeckTreeSkin.material ||
+    _DeckTreeSkin.apple => _DeckTreeArrangement.segments,
+  };
+
+  /// 列表里两块之间的间距：M3E 牌组块之间（[inDeckRun]）是拼贴块间距、其余块之间
+  /// 留卡片间距；Apple 一律取分组间距。
+  double blockGap(BuildContext context, {required bool inDeckRun}) =>
+      switch (this) {
+        _DeckTreeSkin.material =>
+          inDeckRun
+              ? kFushiCoverBlockSpacing
+              : FushiDesignTokens.of(context).spacing.gap * 1.5,
+        _DeckTreeSkin.apple => _appleSrsBlockGap(context),
+      };
+
+  /// 拖着子牌组时浮在列表顶上的「移到顶层」落点。
+  Widget topLevelDropZone(_DeckPlace onPlace) => switch (this) {
+    _DeckTreeSkin.material => _TopLevelDropZone(
+      key: const ValueKey<String>('srs-drop-top-level'),
+      onPlace: onPlace,
+    ),
+    _DeckTreeSkin.apple => _AppleTopLevelDropZone(
+      key: const ValueKey<String>('srs-drop-top-level'),
+      onPlace: onPlace,
+    ),
+  };
+}
+
+/// 牌组树的排法（[_DeckTreeSkin.arrangement]）。
+enum _DeckTreeArrangement {
+  /// 拼贴版式：每个顶层牌组连同子孙是一块按牌组取色的色块。
+  bands,
+
+  /// 一组分段卡 / 分组行。
+  segments,
 }

@@ -121,7 +121,7 @@ void main() {
         freshOnboardingPackImport: freshOnboardingPackImport,
       );
       return (
-        target: SrsMiningTarget.fromWire(repo.srsMiningTarget),
+        target: repo.srsMiningTarget,
         srsModule: repo.moduleEnabled(ModuleId.srs),
         marker: repo.getPref(_marker),
       );

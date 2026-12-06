@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_viewport_controller.dart';
 
 /// BUG-210 / TODO-146：阅读器「翻页有时跳回章节开头」。
 ///

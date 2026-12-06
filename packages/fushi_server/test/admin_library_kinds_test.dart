@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -55,12 +56,13 @@ void main() {
     await config.save(configFile);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
+    resetEngineBindings();
     installServerHostBindings(
       config: config,
       paths: paths,
       log: ServerLog(file: File(p.join(tmp.path, 'server.log'))),
     );
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final HeadlessHost host = HeadlessHost(
       srsRwkvHttpClient: noNetworkHttpClient,
@@ -120,13 +122,13 @@ void main() {
       expect(status, 200, reason: kind);
     }
     expect(
-      ctx.config.libraries.map((LibraryRootConfig l) => l.kind),
+      ctx.config.libraries.map((LibraryRootConfig l) => l.kind.dbValue),
       kServerLibraryRootKinds,
     );
     // 写回的 yaml 能原样读回（加载校验与新增校验同一份清单）。
     final ServerConfig reloaded = await ServerConfig.load(configFile);
     expect(
-      reloaded.libraries.map((LibraryRootConfig l) => l.kind),
+      reloaded.libraries.map((LibraryRootConfig l) => l.kind.dbValue),
       kServerLibraryRootKinds,
     );
   });
@@ -180,7 +182,11 @@ void main() {
     ).writeAsStringSync('1\n00:00:00,000 --> 00:00:02,000\n吾輩は猫である。\n');
     final (:AdminApi api, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'ab', path: root.path, kind: 'audiobook'),
+        LibraryRootConfig(
+          id: 'ab',
+          path: root.path,
+          kind: SourceLibraryKind.audiobook,
+        ),
       ],
     );
     expect((await ctx.scanLibraries()).audiobooksAdded, 1);

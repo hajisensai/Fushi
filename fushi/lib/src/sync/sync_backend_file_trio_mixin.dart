@@ -1,3 +1,4 @@
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 
 /// 共享 [SyncBackend] 家族 7 个后端（ftp/sftp/webdav/dropbox/onedrive/
@@ -16,25 +17,32 @@ import 'package:fushi_engine/sync/ttu_models.dart';
 /// 无 `on` 约束，因此非 [SyncBackend] 子类的 [GoogleDriveHandler] 也能 mix in。
 mixin SyncBackendFileTrioMixin {
   /// 取回 [fileId] 指向的已解码 JSON（`Map` 或 `List`）。各后端用自己的下载原语实现
-  /// （webdav/interconnect=`_ops!.downloadJson`、ftp/sftp/gdrive=`_downloadJson`、
+  /// （webdav=`_ops!.downloadJson`、ftp/sftp/gdrive=`_downloadJson`、
   /// dropbox=`_downloadFileJson`、onedrive=`_downloadItemJson`）。
+  ///
+  /// 远端 JSON 原语：结果只直接交给 [parseRemoteJson]（形状不符 → `FormatException`，
+  /// 不以 `TypeError` 冲出），fushi_lints `fushi_remote_json_parse` 钉住。
   Future<Object?> readJsonById(String fileId);
 
-  Future<TtuProgress> getProgressFile(String fileId) async {
-    final json = await readJsonById(fileId);
-    return TtuProgress.fromJson(json as Map<String, dynamic>);
-  }
+  Future<TtuProgress> getProgressFile(String fileId) async => parseRemoteJson(
+    'progress $fileId',
+    await readJsonById(fileId),
+    (Object? json) => TtuProgress.fromJson(json as Map<String, dynamic>),
+  );
 
-  Future<List<TtuStatistics>> getStatsFile(String fileId) async {
-    final json = await readJsonById(fileId);
-    return (json as List)
-        .cast<Map<String, dynamic>>()
-        .map(TtuStatistics.fromJson)
-        .toList();
-  }
+  Future<List<TtuStatistics>> getStatsFile(String fileId) async =>
+      parseRemoteJson(
+        'statistics $fileId',
+        await readJsonById(fileId),
+        (Object? json) => (json as List)
+            .cast<Map<String, dynamic>>()
+            .map(TtuStatistics.fromJson)
+            .toList(),
+      );
 
-  Future<TtuAudioBook> getAudioBookFile(String fileId) async {
-    final json = await readJsonById(fileId);
-    return TtuAudioBook.fromJson(json as Map<String, dynamic>);
-  }
+  Future<TtuAudioBook> getAudioBookFile(String fileId) async => parseRemoteJson(
+    'audiobook $fileId',
+    await readJsonById(fileId),
+    (Object? json) => TtuAudioBook.fromJson(json as Map<String, dynamic>),
+  );
 }

@@ -22,14 +22,15 @@ import 'package:fushi/src/profile/language_binding.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart'
+    show kFushiPrefRegistry;
+import 'package:fushi/src/storage/v182_local_audio_copies.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart'
     show rebaseFontCatalogJson, rebaseFontListJson;
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
-    show
-        SyncRepository,
-        isRemoteDictionaryPseudoHostId,
-        remoteDictionaryLookupHostIdsOf;
+    show SyncRepository, remoteDictionaryLookupHostIdsOf;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
     show kPageBackdropProfileParkedPrefKeyPrefixes;
 
@@ -144,15 +145,27 @@ class ProfileRepository {
     await _parkPerProfileDeviceLocalPrefs(profileId);
 
     final Map<SettingKey, String> current = await currentSettings();
-    await _db.replaceProfileSettings(profileId, <ProfileSettingsCompanion>[
-      for (final MapEntry<SettingKey, String> e in current.entries)
-        ProfileSettingsCompanion.insert(
-          profileId: profileId,
-          category: e.key.category,
-          key: e.key.key,
-          value: e.value,
-        ),
-    ]);
+    // 服务器词典的快照键带 host 键（`<HostIdentity.key>/<真名>`，按 host 记账，批 3 B5）：
+    // 读快照与整份替换之间配对写口若把 host 键并走（学到 hostId 等），整份替换会把刚
+    // 并好的键换回旧键、旧键成为孤儿。这一类在写入的库事务里按目录行重读（同一个库上
+    // 的事务互斥，读到的就是写入时的规范键）。
+    await _db.transaction<void>(() async {
+      current
+        ..removeWhere(
+          (SettingKey k, String _) =>
+              k.category == ProfileKeys.categoryRemoteDictionaryMeta,
+        )
+        ..addAll(await _remoteDictionaryMetaSettings());
+      await _db.replaceProfileSettings(profileId, <ProfileSettingsCompanion>[
+        for (final MapEntry<SettingKey, String> e in current.entries)
+          ProfileSettingsCompanion.insert(
+            profileId: profileId,
+            category: e.key.category,
+            key: e.key.key,
+            value: e.value,
+          ),
+      ]);
+    });
   }
 
   /// 激活配置（默认组合）此刻的全量设置，即 [snapshotCurrentSettings] 写进快照的那一份；
@@ -197,19 +210,24 @@ class ProfileRepository {
     // 全局事实，只快照配置拥有的两列；暂时没参与查词的 host（关掉 / 未连上）的行也
     // 快照，否则切回来时它们的设置就丢了。
     if (wants(ProfileKeys.categoryRemoteDictionaryMeta)) {
-      for (final RemoteDictionaryMetaRow row
-          in await _db.getAllRemoteDictionaryMetadata()) {
-        out[SettingKey(
-          ProfileKeys.categoryRemoteDictionaryMeta,
-          remoteDictionaryProfileKey(row.hostId, row.name),
-        )] = jsonEncode(<String, Object>{
-          'order': row.order,
-          'hidden': row.hidden,
-        });
-      }
+      out.addAll(await _remoteDictionaryMetaSettings());
     }
     return out;
   }
+
+  /// 服务器词典目录行里属于配置的两列（顺序 / 开关），键 `<host 键>/<真名>`。
+  Future<Map<SettingKey, String>> _remoteDictionaryMetaSettings() async =>
+      <SettingKey, String>{
+        for (final RemoteDictionaryMetaRow row
+            in await _db.getAllRemoteDictionaryMetadata())
+          SettingKey(
+            ProfileKeys.categoryRemoteDictionaryMeta,
+            remoteDictionaryProfileKey(row.hostId, row.name),
+          ): jsonEncode(<String, Object>{
+            'order': row.order,
+            'hidden': row.hidden,
+          }),
+      };
 
   Future<void> applyProfile(int profileId) async {
     // A non-positive (sentinel) id has no snapshot rows, so the prune step
@@ -307,31 +325,12 @@ class ProfileRepository {
       }
       await _restorePerProfileDeviceLocalPrefs(profileId);
       for (final entry in prefMap.entries) {
-        // [FushiDatabase.setPref] auto-bumps the persisted prefs-version
-        // (TODO-855) for every non-version key written here, so the common
-        // profile switch (which always writes at least one pref) is already
-        // signalled to the :popup process.
         await _db.setPref(entry.key, entry.value);
       }
-      // TODO-855: guarantee a bump even for the edge cases the per-key
-      // auto-bump above does NOT cover — a switch into a profile with an empty
-      // snapshot, or one whose only effect is deleting prefs (deletePref does
-      // not bump). Read the CURRENT (post-loop, already-bumped) version and add
-      // one more so the counter is always present and strictly monotonic; an
-      // extra increment on top of the per-key bumps is harmless (the popup just
-      // reloads once on its next lookup). Written through _db.setPref against
-      // the version key itself, whose recursion guard skips re-bumping, so this
-      // does NOT double-count. prefs_version is excluded from profile snapshots,
-      // so it is neither pruned above nor present in prefMap.
-      final String? rawVersion = await _db.getPref(
-        PreferencesRepository.prefsVersionKey,
-      );
-      final int nextVersion =
-          (rawVersion == null ? 0 : PrefCodec.decode<int>(rawVersion, 0)) + 1;
-      await _db.setPref(
-        PreferencesRepository.prefsVersionKey,
-        PrefCodec.encode(nextVersion),
-      );
+      // TODO-855：换快照本身就要让 :popup 等别的进程整表重新对账。逐键写入口只按键类别
+      // 抬 prefs_version（F5 第一步），换进来的快照可能一个设置键都没写（空快照、只删不写、
+      // 与当前值全同），所以这里显式发一次「快照已替换」，与逐键的抬法无关。
+      await _db.signalPrefsSnapshotReplaced();
     });
 
     // Anki settings (Drift `anki_settings` row via the repository store)
@@ -684,11 +683,14 @@ class ProfileRepository {
           _isCredentialOrDeviceLocalPref(row.key)) {
         continue;
       }
-      // 服务器词典的配置行 key 是 `<hostId>/<真名>`；老配对没有 hostId 时 hostId 是
-      // 服务器地址（伪 id），导出会把地址带出本机——剔掉。真 hostId 不透明，照常导出。
+      // 服务器词典的配置行 key 是 `<host 身份键>/<真名>`；学不到 hostId 的老 host 的身份键
+      // 是服务器地址（[HostIdentity.isAddressDerivedKey]），导出会把地址带出本机——剔掉。
+      // 真 hostId 不透明，照常导出。
       if (row.category == ProfileKeys.categoryRemoteDictionaryMeta) {
         final String? hostId = remoteDictionaryHostIdOfProfileKey(row.key);
-        if (hostId == null || isRemoteDictionaryPseudoHostId(hostId)) continue;
+        if (hostId == null || HostIdentity.isAddressDerivedKey(hostId)) {
+          continue;
+        }
       }
       settings.add(
         ProfileSettingEntry(
@@ -751,6 +753,60 @@ class ProfileRepository {
   /// 一律抛 [ProfileImportException]（**在写 DB 之前**）。
   ProfileExport parseProfileExport(String json) => parseProfileDocument(json);
 
+  /// 旧版（`schemaVersion` < 183，缺字段的更老文件同样）导出的 Profile 文档里，本地发音库偏好
+  /// （[kLocalAudioPathPrefKeys]）记的是源设备上 v182 形态的绝对路径，复制模式的副本还在
+  /// support 顶层。入站时按 v182 → v183 的同一份规则换成库内形态（[V182LocalAudioCopies]：
+  /// 判根后 support 顶层的副本指库目录，别处记的同名副本按本机磁盘认）——v183 库段与宿主
+  /// 步骤 `d2/layout_app` 只改了本机库，步骤完成之后进来的旧文档（Profile JSON 导入、旧版
+  /// 对端经互联传来的配置）不经这里就会指到已被搬走的旧落点。
+  ///
+  /// 只换这几个键：别的路径类偏好照旧在套用 Profile 时经偏好写入边界判根（字体路径导出时
+  /// 被剥成相对，有自己的还原，不能先当绝对路径判根）。值解不开时整份拒绝
+  /// （[ProfileImportException]，写库之前）。
+  ProfileExport _withV183LocalAudioPaths(ProfileExport export) {
+    if (export.schemaVersion >= kBatch3SchemaVersion) return export;
+    final Map<String, PathValueShape> shapes = pathPrefShapesOf(
+      kFushiPrefRegistry,
+    );
+    if (!export.settings.any(
+      (ProfileSettingEntry e) =>
+          e.category == ProfileKeys.categoryPref &&
+          kLocalAudioPathPrefKeys.contains(e.key) &&
+          shapes.containsKey(e.key),
+    )) {
+      return export;
+    }
+    final V182LocalAudioCopies copies =
+        V182LocalAudioCopies.scanRegisteredSupport();
+    final List<ProfileSettingEntry> settings = <ProfileSettingEntry>[];
+    for (final ProfileSettingEntry e in export.settings) {
+      final PathValueShape? shape = shapes[e.key];
+      if (e.category != ProfileKeys.categoryPref ||
+          shape == null ||
+          !kLocalAudioPathPrefKeys.contains(e.key)) {
+        settings.add(e);
+        continue;
+      }
+      try {
+        settings.add(
+          ProfileSettingEntry(
+            category: e.category,
+            key: e.key,
+            value: copies.storeV182PrefValue(shape, e.value),
+          ),
+        );
+      } on UnstorablePathValueException catch (error) {
+        throw ProfileImportException('undecodable ${e.key}: $error');
+      }
+    }
+    return ProfileExport(
+      profileName: export.profileName,
+      formatVersion: export.formatVersion,
+      schemaVersion: export.schemaVersion,
+      settings: settings,
+    );
+  }
+
   /// 从导出 JSON 导回一个 Profile。
   ///
   /// 解析 + 校验阶段任何问题都在写 DB 前抛 [ProfileImportException]（事务零
@@ -767,7 +823,9 @@ class ProfileRepository {
     ProfileImportMode mode = ProfileImportMode.createNew,
     int? targetProfileId,
   }) async {
-    final ProfileExport export = parseProfileExport(json);
+    final ProfileExport export = _withV183LocalAudioPaths(
+      parseProfileExport(json),
+    );
 
     switch (mode) {
       case ProfileImportMode.createNew:
@@ -861,12 +919,12 @@ class ProfileRepository {
     }
 
     // BUG-1019: old snapshots (taken before a key entered the exclusion list,
-    // e.g. audiobook_pos_* / audiobook_speed_* / override_title://*) may still
-    // carry excluded keys. Apply must neither restore those stale values (a
-    // months-old speed/position overwriting the live one) nor delete the live
-    // rows (the prune loop below already skips excluded keys) — so drop them
-    // from the restore map here. Same single source of truth as snapshot/prune:
-    // [ProfileKeys.isExcludedPref].
+    // e.g. override_title://*; the v182 audiobook_* rows were deleted by the v183
+    // `i2/state` segment) may still carry excluded keys. Apply must neither
+    // restore those stale values (a months-old value overwriting the live one)
+    // nor delete the live rows (the prune loop below already skips excluded
+    // keys) — so drop them from the restore map here. Same single source of
+    // truth as snapshot/prune: [ProfileKeys.isExcludedPref].
     prefMap.removeWhere(
       (String key, String _) => ProfileKeys.isExcludedPref(key),
     );
@@ -999,7 +1057,7 @@ class ProfileRepository {
         ),
     ];
     final Set<String> lookupHosts = remoteDictionaryLookupHostIdsOf(
-      await SyncRepository(_db).getFushiClientUrls(),
+      await SyncRepository(_db).getHostIdentityBook(),
     );
 
     final AnkiSettings liveAnki = await _ankiRepo.loadSettings();

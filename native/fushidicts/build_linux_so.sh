@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Linux x64 版词典引擎 libfushidicts_ffi.so：无头服务端 fushi_server 随包（bundle/lib/），
-# 服务端按 `<exe>/../lib/libfushidicts_ffi.so` 定位（packages/fushi_server/lib/src/
-# dictionary_host.dart 的 resolveFushiDictsLibraryPath → native_libs.dart）。
+# 服务端按 `<exe>/../lib/libfushidicts_ffi.so` 定位（唯一加载器 NativeLibraryLoader，
+# packages/fushi_ffi_view/lib/src/native_library.dart，spec 是 fushidicts_ffi_bindings.dart 的 kFushiDictsSpec）。
 # 同一份产物也是 Linux 上的主机测试库（native/crates.json：host_test_lib；tool/bootstrap.sh、
 # dist worker 的 worker_prepare.sh、.github/actions/host-test-libs 按登记表调用本脚本），
 # `flutter test` / `dart test` 的测试宿主从 prebuilt/linux-x64/ 加载它。
@@ -55,14 +55,16 @@ so="$build_dir/libfushidicts_ffi.so"
 out_dir="$SCRIPT_DIR/prebuilt/linux-x64"
 mkdir -p "$out_dir"
 out="$out_dir/libfushidicts_ffi.so"
-cp -f "$so" "$out"
-strip --strip-unneeded "$out"
+tmp="$out.$$.tmp"
+trap 'rm -f "${tmp:-}" "${ldd_out:-}" "${syms_out:-}"' EXIT
+# 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名落位：测试进程可能正映射着旧库，原地覆盖会让它崩。
+cp -f "$so" "$tmp"
+strip --strip-unneeded "$tmp"
 
 # 自检 1：静态链真生效——ldd 里不得出现 libstdc++ / libgcc_s。先落文件再 grep，
 # 不走管道（pipefail 下 grep -q 提前退出会让写端吃 SIGPIPE，BUG-2804 同族）。
 ldd_out="$(mktemp)"
-trap 'rm -f "$ldd_out" "${syms_out:-}"' EXIT
-ldd "$out" > "$ldd_out"
+ldd "$tmp" > "$ldd_out"
 if grep -Eq 'libstdc\+\+|libgcc_s' "$ldd_out"; then
   echo "libfushidicts_ffi.so 仍动态依赖 libstdc++/libgcc_s（静态链未生效）：" >&2
   cat "$ldd_out" >&2
@@ -72,7 +74,7 @@ fi
 # 自检 2：Dart 绑定（packages/fushi_dictionary/lib/src/ffi/fushidicts_ffi_bindings.dart）
 # 第一批就要的入口必须导出；--exclude-libs 误伤 FFI 自己的符号时在这里红。
 syms_out="$(mktemp)"
-nm -D --defined-only "$out" > "$syms_out"
+nm -D --defined-only "$tmp" > "$syms_out"
 for sym in fushidicts_create fushidicts_destroy; do
   if ! grep -Eq "[[:space:]]T[[:space:]]+${sym}\$" "$syms_out"; then
     echo "libfushidicts_ffi.so 未导出 $sym" >&2
@@ -87,6 +89,7 @@ if grep -Eq '[[:space:]]T[[:space:]]+(ZSTD_|_ZNSt)' "$syms_out"; then
   exit 1
 fi
 
+mv -f "$tmp" "$out"
 ls -lh "$out"
 cat "$ldd_out"
 # glibc 下限：产物要求的最高 GLIBC_x.y 符号版本（= 目标机 glibc 的最低要求）。

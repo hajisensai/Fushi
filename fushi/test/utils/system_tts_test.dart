@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/misc/desktop_tts.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-3669：系统语音不再写死日语、失败不再静默。
 void main() {
@@ -80,21 +81,36 @@ void main() {
   });
 
   group('原生通道：locale 透传与失败映射', () {
-    const MethodChannel channel = MethodChannel('fushi.test/system_tts');
+    const FushiContractChannel<FushiTtsMethod> channel =
+        FushiContractChannel<FushiTtsMethod>(
+          'fushi.test/system_tts',
+          platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+          methods: FushiTtsMethods.values,
+        );
     late List<MethodCall> calls;
+
+    // 系统语音的原生半段只在清单登记了 ttsToFile 的平台走：钉成 Android。
+    setUp(() {
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.android;
+      declareFushiAndroidEngine(FushiAndroidEngine.main);
+    });
 
     void answer(Object? Function(MethodCall call) handler) {
       calls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (MethodCall call) async {
+          .setMockMethodCallHandler(channel.debugMethodChannel, (
+            MethodCall call,
+          ) async {
             calls.add(call);
             return handler(call);
           });
     }
 
     tearDown(() {
+      debugFushiChannelPlatformOverride = null;
+      debugResetFushiAndroidEngine();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
+          .setMockMethodCallHandler(channel.debugMethodChannel, null);
     });
 
     test('languageTag 原样交给原生（不再是写死的 ja-JP），成功返回路径', () async {
@@ -200,8 +216,9 @@ void main() {
       );
     });
 
-    test('通道没挂原生 handler → 没有引擎', () async {
-      // 不装 mock handler：invokeMethod 抛 MissingPluginException。
+    test('清单里当前平台没有 ttsToFile 的原生实现 → 没有引擎，不发调用', () async {
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
+      answer((MethodCall call) => '/out/a.wav');
       await expectLater(
         TtsChannel.nativeTtsToFile(
           channel,
@@ -217,6 +234,7 @@ void main() {
           ),
         ),
       );
+      expect(calls, isEmpty);
     });
   });
 

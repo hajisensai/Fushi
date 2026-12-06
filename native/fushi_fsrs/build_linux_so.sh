@@ -12,8 +12,10 @@
 # 环境变量 FUSHI_FSRS_ID_AUDIT_VARIANT=1（可选）：另编一份带 `id_audit`（外加 FUSHI_FSRS_FEATURES）的库到
 # prebuilt/linux-x64/id_audit/libfushi_fsrs.so。只给本机的调试构建与测试宿主用（Dart 侧 packages/fushi_srs 的
 # kFushiFsrsIdAuditDir：断言开着才去找它），不随包——fushi/linux/CMakeLists.txt 与服务端 bundle 只拷上一级目录里
-# 的普通库。tool/bootstrap.sh 设它；发布流水线不设，产物与以前相同。不设它重编时会删掉已有的 id_audit 目录：那份
-# 库对应的是上一次的源码，留着会被调试构建优先加载。
+# 的普通库。tool/bootstrap.sh 设它；发布流水线不设，产物与以前相同。不设它重编时，普通库落位后只删
+# id_audit/libfushi_fsrs.so 这一个过期文件（存在才删，不删目录）：那份库对应的是上一次的源码，留着会被调试构建优先加载。
+# 两份产物都先拷到同目录的唯一临时名（$out.$$.tmp）、在临时文件上核对，最后 mv 一次原子改名落位：测试进程可能正映射着
+# 旧库，cp 原地截断它会让进程崩。
 set -euo pipefail
 
 TARGET="${1:-x86_64-unknown-linux-gnu}"
@@ -40,18 +42,31 @@ cd "$SCRIPT_DIR"
 echo "==> cargo build --release --target $TARGET ${FEATURES[*]:-}"
 cargo build --release --target "$TARGET" "${FEATURES[@]}"
 mkdir -p "$OUT_DIR"
-rm -rf "$OUT_DIR/id_audit"
-cp "target/$TARGET/release/libfushi_fsrs.so" "$OUT_DIR/libfushi_fsrs.so"
-verify_built "$OUT_DIR/libfushi_fsrs.so" "$want_audit"
+out="$OUT_DIR/libfushi_fsrs.so"
+tmp="$out.$$.tmp"
+audit_tmp=""
+trap 'rm -f "${tmp:-}" "${audit_tmp:-}"' EXIT
+cp -f "target/$TARGET/release/libfushi_fsrs.so" "$tmp"
+verify_built "$tmp" "$want_audit"
+mv -f "$tmp" "$out"
 echo "==> Done: $OUT_DIR/libfushi_fsrs.so ($(wc -c < "$OUT_DIR/libfushi_fsrs.so") bytes)"
 
-if [ "${FUSHI_FSRS_ID_AUDIT_VARIANT:-}" = 1 ]; then
-  # 两份共用一个 target 目录、同名产物轮流覆盖：上面那份已经拷走；这一份编完核对它确实带审计（与原始通道）。
+if [ "${FUSHI_FSRS_ID_AUDIT_VARIANT:-}" != 1 ]; then
+  # 不设变量：只删这一个过期文件，不动目录（别的进程可能正映射着目录里的库）。
+  rm -f "$OUT_DIR/id_audit/libfushi_fsrs.so"
+else
+  # 两份各用各的 target 目录（见下）；这一份编完核对它确实带审计（与原始通道）。
   audit_features="id_audit${FUSHI_FSRS_FEATURES:+,$FUSHI_FSRS_FEATURES}"
   echo "==> cargo build --release --target $TARGET --features $audit_features (id_audit variant: debug builds / test hosts only, never bundled)"
-  cargo build --release --target "$TARGET" --features "$audit_features"
+  # Its own target directory: sharing one with the plain library relinks both every time (the cdylib
+  # name carries no feature hash; measured 2026-11-30 on Windows: an unchanged rebuild after the other
+  # variant still took 201 s).
+  cargo build --release --target "$TARGET" --target-dir target/id_audit --features "$audit_features"
   mkdir -p "$OUT_DIR/id_audit"
-  cp "target/$TARGET/release/libfushi_fsrs.so" "$OUT_DIR/id_audit/libfushi_fsrs.so"
-  verify_built "$OUT_DIR/id_audit/libfushi_fsrs.so" present
+  audit_out="$OUT_DIR/id_audit/libfushi_fsrs.so"
+  audit_tmp="$audit_out.$$.tmp"
+  cp -f "target/id_audit/$TARGET/release/libfushi_fsrs.so" "$audit_tmp"
+  verify_built "$audit_tmp" present
+  mv -f "$audit_tmp" "$audit_out"
   echo "==> Done: $OUT_DIR/id_audit/libfushi_fsrs.so ($(wc -c < "$OUT_DIR/id_audit/libfushi_fsrs.so") bytes)"
 fi

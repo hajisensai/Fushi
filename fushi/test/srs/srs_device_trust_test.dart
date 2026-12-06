@@ -6,13 +6,14 @@
 // MD3 与 Apple 两套设计系统各跑一遍；数据库读写一律放 tester.runAsync。
 import 'dart:io';
 
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_conflicts_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_history_page.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart';
@@ -107,8 +108,7 @@ Future<_Env> _open(WidgetTester tester) => _io(tester, () async {
   await _round(c, location);
   await _round(b, location);
   final String cId =
-      (await c.sync2Command(<String, Object?>{
-            'op': 'identity',
+      (await c.sync2Command(SrsKernelOp.identity, <String, Object?>{
             'now': c.now().$1,
           })).map['device']!
           as String;

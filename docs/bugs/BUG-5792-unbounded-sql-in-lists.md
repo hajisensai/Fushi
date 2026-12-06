@@ -1,0 +1,6 @@
+## BUG-5792 · unbounded-sql-in-lists
+- **报告**：2026-12-02（用户：PR #4802 第二轮复审，e3 回填删数万扫描日志键时 `deletePrefs` 报 `too many SQL variables`，事务回滚、user_version 停在 182）
+- **真实性**：✅ 真 bug（同类待盘点）。已修实例：`packages/fushi_core/lib/src/database/database_prefs_media.part.dart` `deletePrefs` 把整份键列表塞进一个 `key IN (...)`（PR #4802 已改成在同一事务里按 `_chunkForSqlVariables` 分块，`trimSearchHistory` 同改）。同一机制——公开入口收无上限的 `Iterable` / `List`，直接 `isIn(...)` 不分块——在 `packages/fushi_core/lib/src/database/*.part.dart` 还有约 70 处（如 `database_statistics.part.dart:684` `uid.isIn(uids)`、`:2015` `id.isIn(ids)`、`database_people.part.dart:186-283`、`database_music.part.dart:761/766/1080/1574`、`database_library.part.dart:1669/2261/2394/2463`、`database_content_misc.part.dart:156/174/783/802/840/927-956`），多数调用方的集合在现实里很小，但没有类型或守卫保证。
+- **[ ] ① 未修复** — 根本解：把「`IN` 按绑定变量上限分块」收进单一实现（例如 FushiDatabase 上的 `whereInChunks` / `selectInChunks` 帮手，或在 `_chunkForSqlVariables` 之上包一层），逐处换掉裸 `isIn(<无上限集合>)`，再加守卫测试：`packages/fushi_core/lib/src/database/` 里出现以参数集合为实参的 `isIn(` 而不经分块帮手就红（字面量小集合白名单）。
+- **[ ] ② 未加自动化测试** — 已有 `packages/fushi_core/test/migration_v183/e3_backfill_test.dart`「日志键 / 孤儿键超过 SQLite 绑定变量上限」覆盖 `deletePrefs`；其余入口待守卫测试。
+- **备注**：PR #4802 只修了 `deletePrefs` 这个对外单一删除入口及其调用方的手动分块；全仓盘点超出该 PR（E3 来源成员表）范围，留给后续按类收口。

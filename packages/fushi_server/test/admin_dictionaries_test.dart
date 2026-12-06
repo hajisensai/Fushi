@@ -6,7 +6,9 @@ import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
@@ -18,7 +20,7 @@ import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/server_identity.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
@@ -26,6 +28,7 @@ import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 /// WebUI「词典」页的 admin 端点：导入（zip 正文）/ 列出 / 排序 / 隐藏 / 删除 / 试查。
 /// 引擎没加载（测试里不起 host）时导入删除照样落 DB 与资源目录，试查报 409。
@@ -34,6 +37,12 @@ import 'support/fake_rwkv.dart';
 /// 资源目录在不在）、改服务端默认开关（`hiddenLanguagesJson` 里增删 `ja`）、删除、
 /// 重载。这里不起原生引擎（host 未 start），只验 DB / 目录 / 响应形状。
 void main() {
+  // 这些用例不走 withServerRuntime（没有引擎装配）：词典引擎这一个钩子照服务端装配接上，
+  // 管理接口删 / 覆盖词典目录前才会释放文件映射（BUG-1756）。
+  setUpAll(() {
+    withDictionaryMappingsReleased = FushiDicts.withMappingsReleased;
+  });
+
   group('核心契约（#3102）', () {
     late Directory tmp;
     late FushiDatabase db;
@@ -87,7 +96,7 @@ void main() {
         dataDir: p.join(tmp.path, 'data'),
       ).copyWith(adminToken: 'tok');
       await config.save(configFile);
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
       paths = ServerPaths(config.dataDir);
       await paths.ensureLayout();
@@ -132,11 +141,7 @@ void main() {
         Uri.parse('http://localhost/api/admin/$path'),
         body: body is String ? body : (body == null ? null : jsonEncode(body)),
       );
-      final shelf.Response? r = await dicts.route(
-        method,
-        '/${req.url.path}',
-        req,
-      );
+      final shelf.Response? r = await routeAdminGroup(dicts.register, req);
       expect(r, isNotNull, reason: '$method $path not routed');
       return (
         status: r!.statusCode,
@@ -303,11 +308,7 @@ void main() {
         Uri.parse('http://localhost/api/admin/dictionaries'),
         body: 'zip',
       );
-      final shelf.Response? r = await real.route(
-        'PUT',
-        '/api/admin/dictionaries',
-        req,
-      );
+      final shelf.Response? r = await routeAdminGroup(real.register, req);
       expect(r!.statusCode, 409);
       expect(await r.readAsString(), contains('dictionary engine unavailable'));
     });
@@ -380,7 +381,7 @@ void main() {
         config = config.copyWith(port: 0, bind: '127.0.0.1', tls: false);
       }
       await config.save(configFile);
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
       final ServerPaths paths = ServerPaths(config.dataDir);
       final HeadlessHost host = HeadlessHost(

@@ -1,9 +1,11 @@
+// tests-for-changes: .github/actions/**
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: native/*/src/**
+
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/bluray_aacs_module.dart'
-    show kFushiAacsLibraryNames;
 import 'package:path/path.dart' as p;
 
 import '../helpers/native_registry.dart';
@@ -167,7 +169,7 @@ void main() {
     });
     for (final String rel in <String>[
       'tool/native_libs.ps1',
-      'tool/bootstrap.sh',
+      'tool/native_libs.sh',
       'fushi/tool/dist_test/worker_prepare.sh',
       'fushi/tool/dist_test/worker_build.sh',
       'fushi/macos/bundle_native_libs.sh',
@@ -320,17 +322,23 @@ void main() {
       members,
       reason: 'native/fushi_ios_umbrella/src/lib.rs 的 extern crate',
     );
-    // 伞形库构建后的导出符号核对（脚本里手写的阈值清单）覆盖每个带 Dart 绑定包的成员。
+    // 伞形库构建后的导出符号核对覆盖每个带 Dart 绑定包的成员：成员取自登记表（`ios-checks` = 有
+    // abi_symbol 的伞形库成员），每个成员交给 `abi-verify` 核对（期望集与各 verify_abi.sh、`check` 同一个
+    // 派生，求差也在那里按集合做），脚本里不再手写成员 / 绑定路径 / 阈值，也不自己 sort / comm
+    // （shell 的 sort 按 locale 排，macOS 上 comm 曾把导出了的符号报成缺失）。
     final String build = maskHashComments(
       read('native/fushi_ios_umbrella/build_ios_staticlib.sh'),
     );
+    expect(build, contains('native_crates.py" ios-checks'));
+    expect(build, contains('native_crates.py" abi-verify "\$crate"'));
+    expect(build, isNot(contains('.dart')));
+    expect(build, isNot(matches(RegExp(r'\bcomm\s+-'))));
     for (final _Crate c in memberCrates) {
-      final String? pkg = c.dartPackage;
-      if (pkg == null) continue;
+      if (c.dartPackage == null) continue;
       expect(
-        build,
-        contains('\$SCRIPT_DIR/../../$pkg/lib'),
-        reason: 'build_ios_staticlib.sh 没核对 ${c.name} 的导出符号（$pkg/lib）',
+        c.abiSymbol,
+        isNotNull,
+        reason: '${c.name} 有 Dart 绑定却没 abi_symbol：ios-checks 不列它，伞形库不核对它的导出符号',
       );
     }
   });
@@ -568,23 +576,6 @@ void main() {
     });
   });
 
-  test('fushi_aacs：Dart 加载点的平台表与登记表逐项相等（没列的平台不加载、列了的加载失败即抛）', () {
-    final _Crate aacs = crates.singleWhere(
-      (_Crate c) => c.name == 'fushi_aacs',
-    );
-    expect(kFushiAacsLibraryNames, <String, String>{
-      for (final String platform in aacs.platformNames)
-        platform: aacs.platform(platform)!.artifact!,
-    });
-    for (final String platform in aacs.platformNames) {
-      expect(
-        aacs.platform(platform)!.required,
-        'always',
-        reason: '加载点对列了的平台一律「加载失败即抛」，登记表不能写成可降级',
-      );
-    }
-  });
-
   test('crate 外的 #[path] 源码都列进登记表 external_sources（BUG-4988）', () {
     final RegExp pathAttr = RegExp(r'#\[path\s*=\s*"([^"]+)"\s*\]');
     final List<String> missing = <String>[];
@@ -658,36 +649,51 @@ void main() {
       );
       expect(libs, contains("'build-env'"));
     });
-    test('tool/bootstrap.sh', () {
-      final String sh = maskHashComments(read('tool/bootstrap.sh'));
-      expect(sh, contains(r'native_crates.py list --host-local "$platform"'));
+    test('tool/bootstrap.sh → tool/native_libs.sh', () {
+      final String boot = maskHashComments(read('tool/bootstrap.sh'));
       // 出发布包只编进包的 prebuilt（--host-build），不编只当测试库用的那份（fushidicts 进包的
-      // 由 app 的 CMake / Xcode 阶段从源码编）：两份清单各在 FUSHI_RELEASE_NATIVE 的一支里。
-      final int release = sh.indexOf(
-        r'if [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then'
-        '\n'
-        r'''  native_crates="$("$py" tool/native_crates.py list --host-build "$platform"''',
+      // 由 app 的 CMake / Xcode 阶段从源码编）：bootstrap.sh 只分支，两份清单都在 native_libs.sh 里。
+      final int release = boot.indexOf(
+        r'elif [ "${FUSHI_RELEASE_NATIVE:-}" = 1 ]; then',
       );
-      expect(release, greaterThanOrEqualTo(0), reason: '发布模式必须取 --host-build');
-      final int devBranch = sh.indexOf('\nelse\n', release);
+      expect(release, greaterThanOrEqualTo(0), reason: '发布模式要单独一支');
+      final int devBranch = boot.indexOf('\nelse\n', release);
       expect(devBranch, greaterThan(release));
       expect(
-        sh.substring(devBranch, sh.indexOf('\nfi\n', devBranch)),
-        contains(r'native_crates.py list --host-local "$platform"'),
-        reason: '开发 / 测试主机取 --host-local（随包库 + 主机测试库）',
+        boot.substring(release, devBranch),
+        contains('bash tool/native_libs.sh --release'),
       );
-      final int cargo = sh.indexOf(
-        'if ! command -v cargo >/dev/null 2>&1; then',
+      expect(
+        boot.substring(devBranch, boot.indexOf('\nfi\n', devBranch)),
+        contains('bash tool/native_libs.sh'),
       );
+      expect(boot, isNot(contains('build-env')), reason: '编库只在 native_libs.sh');
+
+      final String sh = maskHashComments(read('tool/native_libs.sh'));
+      expect(sh, contains(r'nc() { "$py" tool/native_crates.py "$@"; }'));
+      expect(sh, contains(r'nc list --host-build "$platform"'));
+      expect(sh, contains(r'nc list --host-local "$platform"'));
+      expect(
+        sh,
+        contains(r'exec "$py" tool/native_crates.py host-stale "$platform"'),
+        reason: '--check 只调 host-stale（戳记判定的唯一实现）',
+      );
+      final int cargo = sh.indexOf('! command -v cargo >/dev/null 2>&1; then');
       expect(cargo, greaterThanOrEqualTo(0));
       expect(
         sh.substring(cargo, sh.indexOf('\n  fi', cargo)),
-        contains('exit 1'),
+        contains('return 1'),
         reason: '缺 cargo 必须失败',
       );
-      expect(sh, contains(r'native_crates.py get "$crate" "build.$platform"'));
-      expect(sh, contains(r'native_crates.py build-env "$crate"'));
+      expect(sh, contains(r'nc get "$crate" "build.$platform"'));
+      expect(sh, contains(r'nc build-env "$crate" --with-id-audit-variant'));
       expect(sh, contains(r'bash "native/$crate/$script"'));
+      expect(sh, contains(r'nc stamp-write "$rel" "$tree"'));
+      expect(
+        sh,
+        isNot(contains('mtimeUtcTicks')),
+        reason: '戳记格式只在 native_crates.py',
+      );
     });
     test('dist worker：prepare 备主机平台必需的库，Android 构建前备 Android 必需的库', () {
       final String prepare = maskHashComments(
@@ -1270,10 +1276,20 @@ void main() {
       expect(fetch, greaterThan(build));
       expect(verify, greaterThan(fetch));
       expect(export, greaterThan(verify));
+      // 条件只写先后依赖（备库那一步成功），不按 job 种类（inputs.*）挑：两种 job 都跑。
+      final RegExpMatch? verifyIf = RegExp(
+        r'^\s+if:\s*(.+)$',
+        multiLine: true,
+      ).firstMatch(maskHashComments(steps[verify]));
+      expect(verifyIf, isNotNull, reason: '核对步骤要点名它核对的库从哪来');
+      expect(verifyIf!.group(1), isNot(contains('inputs.')));
       expect(
-        maskHashComments(steps[verify]),
-        isNot(contains(RegExp(r'^\s+if:', multiLine: true))),
-        reason: '核对步骤不带条件：两种 job 都跑',
+        verifyIf.group(1),
+        allOf(
+          contains("steps.build.outcome == 'success'"),
+          contains("steps.fetch.outcome == 'success'"),
+        ),
+        reason: '核对步骤不按 job 种类挑：两种 job 都跑',
       );
     });
     test('host-test-checks 对每个声明测试 feature 的主机测试库逐份核对', () {
@@ -1473,6 +1489,66 @@ void main() {
       '至少覆盖 build-multiplatform / main / release-desktop',
       () => expect(filtered, greaterThanOrEqualTo(3)),
     );
+  });
+
+  group('CI：native-<crate>-gate 的 paths 放行它编 / 测 / 核对的全部输入', () {
+    // 门的 paths 是手写的，输入却来自两处派生（nativeCrateInputs，build-multiplatform 的平台 job 守卫
+    // 用同一个实现）：源码键（`native_crates.py paths <crate>`：crate 目录、#[path] 外部源码、Cargo
+    // path 依赖如 fushi_ffi_core）与 verify_abi.sh 判定读的 crate 目录外文件（它交 tool/native_crates.py
+    // abi-verify 核对：登记表本身，加 `abi-inputs <crate>` 列出的绑定包 lib/、fushi_ffi_view 的
+    // native_call.dart 等）。任何一个不在 paths 里，只改它的 PR
+    // 不触发这条门，缺口要等到下一次碰该 crate 的构建才暴露。
+    // 门编 / 测 / 核对哪些 crate 按门的 job 正文认（nativeCratesUsedBy，与 build-multiplatform 平台 job
+    // 守卫同一判据），不只认门自己那一个：门里对别的登记 crate 跑的任何一步，它的输入同样要放行。
+    final Set<String> registered = <String>{
+      for (final _Crate c in crates) c.name,
+    };
+    int gates = 0;
+    int verifyGates = 0;
+    for (final _Crate c in crates) {
+      final String gateRel = '.github/workflows/native-${c.short}-gate.yml';
+      final String? gate = workflows['native-${c.short}-gate.yml'];
+      if (gate == null) continue;
+      gates++;
+      final int jobsAt = gate.indexOf('\njobs:\n');
+      final Map<String, bool> used = nativeCratesUsedBy(
+        jobsAt < 0 ? '' : gate.substring(jobsAt),
+        registered,
+      );
+      if (used[c.name] ?? false) verifyGates++;
+      test(gateRel, () {
+        expect(
+          used.keys,
+          contains(c.name),
+          reason: '$gateRel 的 job 正文里认不出它自己的 crate（native/${c.name}）；提取失效了？',
+        );
+        final List<String> inputs = <String>[
+          for (final MapEntry<String, bool> u in used.entries)
+            for (final String rel in nativeCrateInputs(
+              repo,
+              u.key,
+              verifyAbi: u.value,
+            ))
+              pathFilterProbe(repo, rel),
+        ];
+        final List<List<String>> filters = workflowPathFilters(gate);
+        expect(filters, isNotEmpty, reason: '$gateRel 没有 paths 过滤');
+        final List<String> missing = <String>[
+          for (final List<String> filter in filters)
+            for (final String input in inputs)
+              if (!githubPathFilterMatches(filter, input)) input,
+        ];
+        expect(
+          missing,
+          isEmpty,
+          reason: '$gateRel 的 paths 不放行这些输入：${missing.toSet().join(', ')}',
+        );
+      });
+    }
+    test('扫描器覆盖到门', () {
+      expect(gates, greaterThanOrEqualTo(6));
+      expect(verifyGates, greaterThanOrEqualTo(5));
+    });
   });
 }
 

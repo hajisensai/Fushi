@@ -132,6 +132,7 @@ function loadContent(opts) {
     flutter_inappwebview: { callHandler() { return Promise.resolve(null); } },
   };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(AUTO_READ, sandbox, { filename: 'auto-read.js' });

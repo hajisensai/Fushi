@@ -457,7 +457,7 @@ RwkvRows srsRwkvNowRows(
         nowMs,
       ]);
     }
-    final Pointer<Uint8> out = lib.bindings.ffsrs_rwkv_now_rows(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_rwkv_now_rows.fn(
       ints,
       n,
       day.utcOffsetMin,
@@ -470,7 +470,7 @@ RwkvRows srsRwkvNowRows(
       final String message = e == nullptr
           ? 'rwkv now rows failed'
           : e.cast<Utf8>().toDartString();
-      if (e != nullptr) lib.bindings.ffsrs_free_string(e);
+      if (e != nullptr) lib.bindings.ffsrs_free_string.fn(e);
       throw FormatException(message);
     }
     final int len = outLen.value;
@@ -479,7 +479,7 @@ RwkvRows srsRwkvNowRows(
         Uint8List.fromList(out.asTypedListOutOfLine(len)),
       );
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc.free(ints);

@@ -44,7 +44,9 @@ void main() {
     );
     final String body = src.substring(start, bodyEnd);
     expect(
-      body.contains('if (remote) _remoteFuture = _loadRemoteVideos();'),
+      body.contains(
+        'if (remote) setState(() => _remoteFuture = _loadRemoteVideos());',
+      ),
       isTrue,
       reason: '_refresh 里远端重拉必须门控在 remote 之后（默认路径不重拉）',
     );
@@ -74,9 +76,10 @@ void main() {
       reason: '播放器返回不得重拉远端清单',
     );
     // 窄刷新自身也不得碰远端 future——远端清单不因本地播放而变。
-    final int narrow = src.indexOf('void _refreshAfterPlayback() {');
+    final int narrow = src.indexOf('void _refreshAfterPlayback()');
     expect(narrow, isNonNegative, reason: '找不到 _refreshAfterPlayback');
-    final int narrowEnd = src.indexOf('\n  }\n', narrow);
+    // 窄刷新是表达式体（书库行由读缓存跟上），截到语句结束即可。
+    final int narrowEnd = src.indexOf(';\n', narrow);
     final String narrowBody = src.substring(narrow, narrowEnd);
     expect(
       narrowBody.contains('_remoteFuture'),

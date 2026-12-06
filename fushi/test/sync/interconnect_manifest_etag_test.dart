@@ -11,14 +11,22 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/http_etag.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-5606 审查第 8 条：client 的三条清单 GET（合集 / 标签 / 作品图谱）带
 /// `If-None-Match`，host 回 304 时复用上一次解析出的清单（不下载、不解析）；老 host
 /// 不带 ETag 时每次全量；配对身份变了不带旧 ETag；失败清缓存；并发请求合并。
+
+/// host 上 [kind] 那一份并集清单（老 host 无端点 = null）。
+Future<M?> _hostManifest<M extends CanonicalJsonManifest>(
+  InterconnectSyncBackend backend,
+  ManifestKind<M> kind,
+) async => (await backend.getLiveManifests(kind))?.single;
+
 void main() {
   FushiDatabase memDb() {
     final FushiDatabase db = FushiDatabase.forTesting(
@@ -36,7 +44,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String url, String tok) async => true,
     );
@@ -52,15 +60,14 @@ void main() {
 
     setUp(() async {
       hostDb = memDb();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_etag_srv').path,
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: LocalLibraryHostService(
-          db: hostDb,
+        libraryService: partialLibraryHost(
+          database: () => hostDb,
           dictionaryResourceRoot: Directory.systemTemp,
-          packages: SyncAssetPackageService(db: hostDb),
           refreshDictionaryCache: () async {},
           runExclusive: (Future<void> Function() body) => body(),
         ),
@@ -82,10 +89,14 @@ void main() {
         token,
       );
 
-      final CollectionManifest first = (await backend
-          .getRemoteCollectionManifest())!;
-      final CollectionManifest second = (await backend
-          .getRemoteCollectionManifest())!;
+      final CollectionManifest first = (await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      ))!;
+      final CollectionManifest second = (await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      ))!;
       expect(identical(second, first), isTrue, reason: '304 复用已解析结果');
       // 调用方改不动缓存的那份：下一次 304 拿到的仍是原样。
       expect(
@@ -100,8 +111,10 @@ void main() {
       );
 
       await hostDb.addToCollection(cid, MediaKind.video, 'v2');
-      final CollectionManifest third = (await backend
-          .getRemoteCollectionManifest())!;
+      final CollectionManifest third = (await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      ))!;
       expect(identical(third, first), isFalse);
       expect(
         third.collections
@@ -110,8 +123,10 @@ void main() {
             .map((CollectionManifestMember m) => m.entryKey),
         <String>['v1', 'v2'],
       );
-      final CollectionManifest fourth = (await backend
-          .getRemoteCollectionManifest())!;
+      final CollectionManifest fourth = (await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      ))!;
       expect(identical(fourth, third), isTrue, reason: '200 已更新缓存');
     });
 
@@ -121,12 +136,20 @@ void main() {
         'http://127.0.0.1:${server.port}',
         token,
       );
-      final TagManifest tags = (await backend.getRemoteTagManifest())!;
-      expect(identical(await backend.getRemoteTagManifest(), tags), isTrue);
-      final MediaLinkManifest links = (await backend
-          .getRemoteMediaLinkManifest())!;
+      final TagManifest tags = (await _hostManifest(
+        backend,
+        kTagsManifestKind,
+      ))!;
       expect(
-        identical(await backend.getRemoteMediaLinkManifest(), links),
+        identical(await _hostManifest(backend, kTagsManifestKind), tags),
+        isTrue,
+      );
+      final MediaLinkManifest links = (await _hostManifest(
+        backend,
+        kMediaLinksManifestKind,
+      ))!;
+      expect(
+        identical(await _hostManifest(backend, kMediaLinksManifestKind), links),
         isTrue,
       );
     });
@@ -189,8 +212,14 @@ void main() {
         base,
         't',
       );
-      final CollectionManifest? a = await backend.getRemoteCollectionManifest();
-      final CollectionManifest? b = await backend.getRemoteCollectionManifest();
+      final CollectionManifest? a = await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      );
+      final CollectionManifest? b = await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      );
       expect(seen, <String?>[null, etag]);
       expect(identical(a, b), isTrue);
     });
@@ -208,8 +237,14 @@ void main() {
         base,
         't',
       );
-      final CollectionManifest? a = await backend.getRemoteCollectionManifest();
-      final CollectionManifest? b = await backend.getRemoteCollectionManifest();
+      final CollectionManifest? a = await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      );
+      final CollectionManifest? b = await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      );
       expect(seen, <String?>[null, null]);
       expect(identical(a, b), isFalse);
     });
@@ -219,16 +254,16 @@ void main() {
       final (String baseB, List<String?> seenB) = await fakeHost(etagHost);
       final SyncRepository repo = SyncRepository(memDb());
       final InterconnectSyncBackend backend = await connect(repo, baseA, 't');
-      await backend.getRemoteCollectionManifest();
-      await backend.getRemoteCollectionManifest();
+      await _hostManifest(backend, kCollectionsManifestKind);
+      await _hostManifest(backend, kCollectionsManifestKind);
       expect(seenA, <String?>[null, etag]);
 
       await repo.setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(url: baseB, enabled: true),
+        FushiClientUrl(url: baseB, enabled: true, token: 't2'),
       ]);
       await backend.restoreAuth(repo);
-      await backend.getRemoteCollectionManifest();
-      await backend.getRemoteCollectionManifest();
+      await _hostManifest(backend, kCollectionsManifestKind);
+      await _hostManifest(backend, kCollectionsManifestKind);
       expect(seenB, <String?>[null, etag]);
     });
 
@@ -248,12 +283,12 @@ void main() {
         base,
         't',
       );
-      await backend.getRemoteCollectionManifest();
+      await _hostManifest(backend, kCollectionsManifestKind);
       await expectLater(
-        backend.getRemoteCollectionManifest(),
+        _hostManifest(backend, kCollectionsManifestKind),
         throwsA(isA<Object>()),
       );
-      await backend.getRemoteCollectionManifest();
+      await _hostManifest(backend, kCollectionsManifestKind);
       expect(seen, <String?>[null, etag, null]);
     });
 
@@ -271,10 +306,14 @@ void main() {
         base,
         't',
       );
-      final Future<CollectionManifest?> a = backend
-          .getRemoteCollectionManifest();
-      final Future<CollectionManifest?> b = backend
-          .getRemoteCollectionManifest();
+      final Future<CollectionManifest?> a = _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      );
+      final Future<CollectionManifest?> b = _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      );
       await Future<void>.delayed(const Duration(milliseconds: 50));
       gate.complete();
       final List<CollectionManifest?> both = await Future.wait(

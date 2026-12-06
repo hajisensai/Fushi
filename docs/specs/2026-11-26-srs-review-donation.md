@@ -36,7 +36,8 @@
 
 1. **revlog**：只导 `SrsLogKind.review`（手动改期 / 重排丢弃）；`time` 列写真实 `durationMs`，**不做 60 s 截断**；`id` 仍是原始 `occurredAt`（撞号 +1 ms 规则不变），从 Anki 导入的日志保留原 Anki 时间戳，作者那边靠 revlog id 去重。
 2. **来源标记**：集合里多一张表 `fushi_revlog_origin(id INTEGER PRIMARY KEY, origin TEXT NOT NULL)`，每条 revlog 一行，`origin` 取 `SrsReviewLog.origin`（`fushi` / `anki` / 其他原值）。
-3. **元信息表** `fushi_donation_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)`：`format`=`fushi-srs-donation`、`version`=`1`、`donor_id`、`exported_at`（ms）、`app_version`、`scheduler`=`fushi-fsrs`、`utc_offset_min`、`rollover_hour`。时区与「次日开始」小时同时照常写在 `col.conf`（`rollover` / `creationOffset` / `localOffset`，现有导出已写）。
+   - **翻面前用时**（2026-12 起，`version`=`2`）：另一张表 `fushi_revlog_timing(id INTEGER PRIMARY KEY, question_ms INTEGER NOT NULL)`，只有记了 `SrsReviewLog.questionMs`（日志键 `qdur`）的复习有一行；`revlog.time` 仍是正反面合计。起因：anki-rwkv 作者想同时按「总用时」与「翻面前用时」两种口径训练。同时复习页作答计时在切后台 / 失焦 / 被别的页面盖住时停表（`StudyClockRunGate`）。
+3. **元信息表** `fushi_donation_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)`：`format`=`fushi-srs-donation`、`version`=`2`（v1 无翻面前用时表）、`donor_id`、`exported_at`（ms）、`app_version`、`scheduler`=`fushi-fsrs`、`utc_offset_min`、`rollover_hour`。时区与「次日开始」小时同时照常写在 `col.conf`（`rollover` / `creationOffset` / `localOffset`，现有导出已写）。
 4. **脱敏**：
    - 牌组名 → `Deck <n>`、牌组预设名 → `Preset <n>`、笔记类型名 → `NoteType <n>`、字段名 → `Headword` / `Reading` / `Field <n>`；层级关系与 id 不变（`cards.nid` / `cards.did`、牌组的预设 id 照常）。
    - 标签全部清空；note `guid` 换成 `sha256(guid)` 前 10 个字符（保留「同一笔记」关系，不暴露共享牌组来源）。

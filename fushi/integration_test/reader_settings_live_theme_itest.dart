@@ -10,7 +10,7 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/settings/theme_preset_card.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
-import 'package:fushi_core/fushi_core.dart' show PrefCodec;
+import 'package:fushi_core/fushi_core.dart' show PrefCodec, fushiTestRootPath;
 import 'package:integration_test/integration_test.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -53,21 +53,24 @@ void main() {
       expect(await waitForHome(tester), isTrue);
       final Size originalSize = await windowManager.getSize();
       final AppModel model = await readyAppModel(tester);
-      final String previousTheme = model.appThemeKey;
-      final String previousBrightness = model.brightnessMode;
-      final String previousDesign = model.themeNotifier.designSystem;
-      final bool previousEink = model.einkMode;
+      final String previousTheme = model.themeNotifier.appThemeKey;
+      final String previousBrightness = model.themeNotifier.brightnessMode;
+      final String previousDesign =
+          model.themeNotifier.designSystemPreference.designSystem;
+      final bool previousEink = model.themeNotifier.einkMode;
       final bool previousFocusNavigation =
-          model.experimentalFocusNavigationEnabled;
+          model.prefsRepo.experimentalFocusNavigationEnabled;
       try {
         await windowManager.setSize(const Size(1280, 900));
         await pump(tester);
         await enableFocusNavigation(tester);
         await model.themeNotifier.setEinkMode(false);
-        await model.themeNotifier.setDesignSystem('material');
-        await model.setBrightnessMode('dark');
+        await model.themeNotifier.designSystemPreference.setDesignSystem(
+          'material',
+        );
+        await model.themeNotifier.setBrightnessMode('dark');
         // The dark orange scheme produces the warm brown panel in the report.
-        await model.setAppThemeKey('m3-orange');
+        await model.themeNotifier.setAppThemeKey('m3-orange');
         await pump(tester);
         final String book = await seedReaderBook(
           tester,
@@ -123,7 +126,7 @@ void main() {
           );
           expect(pill.color, pageScheme.surfaceContainer);
           debugPrint(
-            '[bug3008] theme=${model.appThemeKey} '
+            '[bug3008] theme=${model.themeNotifier.appThemeKey} '
             'panel=${panelColor().toARGB32().toRadixString(16)} '
             'rail=${pill.color.toARGB32().toRadixString(16)} '
             'bounds=${tester.getRect(shell)}',
@@ -147,7 +150,7 @@ void main() {
         );
         await focus.activate();
         await pump(tester, ticks: 16);
-        expect(model.appThemeKey, 'm3-blue');
+        expect(model.themeNotifier.appThemeKey, 'm3-blue');
         expect(
           PrefCodec.decode(
             (await model.database.getPref('app_theme_key'))!,
@@ -194,11 +197,13 @@ void main() {
         );
       } finally {
         try {
-          await model.setAppThemeKey(previousTheme);
-          await model.setBrightnessMode(previousBrightness);
-          await model.themeNotifier.setDesignSystem(previousDesign);
+          await model.themeNotifier.setAppThemeKey(previousTheme);
+          await model.themeNotifier.setBrightnessMode(previousBrightness);
+          await model.themeNotifier.designSystemPreference.setDesignSystem(
+            previousDesign,
+          );
           await model.themeNotifier.setEinkMode(previousEink);
-          await model.setExperimentalFocusNavigationEnabled(
+          await model.prefsRepo.setExperimentalFocusNavigationEnabled(
             previousFocusNavigation,
           );
         } finally {

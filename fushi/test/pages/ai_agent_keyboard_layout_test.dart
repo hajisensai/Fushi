@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -67,6 +68,7 @@ class _FakeController extends ChangeNotifier
     String text, {
     required AgentUiContext? context,
     required List<AiChatImage> images,
+    required String? askId,
   }) async {
     sentContexts.add(context);
     return const AiAgentSendResult(AiAgentSendFate.entered);

@@ -42,12 +42,9 @@ final class _HeldMigration implements SrsGen4MigrationBackend {
       SrsGen4MigrationStatus(state: state);
 
   @override
-  Future<List<String>> legacyProfiles(String dir) async => <String>[kJa];
-
-  @override
   Future<SrsGen4MigrationOutcome> run(
     String dir, {
-    required Map<String, Map<String, Object?>> caches,
+    required Map<String, Object?> cacheConfig,
     required int nowMs,
     required String runId,
   }) {
@@ -108,7 +105,7 @@ void main() {
       srs: const ServerSrsConfig(profiles: <String>[kJa]),
     );
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();

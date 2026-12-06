@@ -5,9 +5,18 @@
 # the lock). Only processes this checkout's own state names are touched, and
 # only when they are provably the ones it named.
 set -uo pipefail
-cd "$(dirname "$0")/../../.."
+# The worker scripts' directory (installed: ~/.fushi-worker, the official
+# develop's copies, worker_files.txt; in a checkout: fushi/tool/dist_test) and
+# the checkout to work on: DIST_CHECKOUT (the shim / scheduler sets it), else
+# the checkout this copy sits in. Never a snapshot's own scripts: the
+# scheduler's protocol (heartbeat, holder, peaks, process groups) must not
+# depend on which commit a run pushed.
+WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOUT:-}" >&2; exit 2; }
+DIST_CHECKOUT=$(pwd)
+export DIST_CHECKOUT
 # shellcheck source=worker_proc.sh
-. fushi/tool/dist_test/worker_proc.sh
+. "$WD/worker_proc.sh"
 state=.git/fushi-dist
 
 pids=
@@ -17,7 +26,16 @@ pids=
 # that was killed outright leaves it running.
 if [ -f "$state/holder" ] && read -r hp hs _ hc hcs 2>/dev/null < "$state/holder"; then
   wp_alive_as "$hp" "$hs" && pids="$pids $hp"
-  wp_alive_as "${hc:-}" "${hcs:-}" && pids="$pids $hc"
+  # The child leads a process group of its own (wp_spawn): when it is gone
+  # but its group is not (a tester its tool left), the group is still the
+  # work's -- the kernel hands out no pid that is in use as a group's id.
+  if [ -n "${hc:-}" ]; then
+    if kill -0 "$hc" 2>/dev/null; then
+      wp_alive_as "$hc" "${hcs:-}" && pids="$pids $hc"
+    elif wp_group_alive "$hc"; then
+      pids="$pids $hc"
+    fi
+  fi
 fi
 # Pid files of scripts from a snapshot older than <state>/holder (the
 # checkout may have run any commit): a bare pid, so the command line has to
@@ -30,7 +48,7 @@ for f in runner.pid run.pid prepare.pid; do
     ''|*[!0-9]*) continue ;;
   esac
   kill -0 "$p" 2>/dev/null || continue
-  if wp_cmdline "$p" | grep -Eq 'worker_(run|analyze|build|prepare)\.sh|flutter|dart'; then
+  if grep -Eq 'worker_(run|analyze|build|prepare)\.sh|flutter|dart' < <(wp_cmdline "$p"); then
     pids="$pids $p"
   fi
 done

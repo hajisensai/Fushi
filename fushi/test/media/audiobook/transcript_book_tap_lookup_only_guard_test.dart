@@ -1,8 +1,7 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/reader_engine_sources.dart';
 
 /// 反馈 C9wcnKaPq_：纯转录（合成）有声书里点一下句子既弹词典又跳到这句播放。
 ///
@@ -14,7 +13,8 @@ import '../../helpers/source_guard.dart';
 ///
 /// 这些守卫钉住三件事：左键跳句桥不得回来；合成书仍能被中键反查命中；触屏入口在。
 void main() {
-  String read(String path) => File(path).readAsStringSync();
+  String read(String path, {List<String> engine = const <String>[]}) =>
+      readReaderSources(dart: <String>[path], engine: engine);
 
   /// [src] 中从 [startMarker] 起、到其后第一个 [endMarker] 为止的片段。
   String slice(String src, String startMarker, String endMarker) {
@@ -43,6 +43,7 @@ void main() {
     test('阅读器不再注册 onCueTap 桥', () {
       final String webview = read(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        engine: const <String>['install', 'wheel_paged'],
       );
       expect(webview.contains("handlerName: 'onCueTap'"), isFalse);
     });
@@ -50,7 +51,10 @@ void main() {
 
   group('中键跳句对合成书仍然有效', () {
     test('cueIdAtPoint 首支就认合成书的 [data-cue-id]', () {
-      final String js = read('lib/src/reader/reader_pagination_scripts.dart');
+      final String js = read(
+        'lib/src/reader/reader_pagination_scripts.dart',
+        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+      );
       final String body = slice(js, 'cueIdAtPoint: function(x, y) {', '\n  },');
       final int sid = body.indexOf("closest('[data-cue-id]')");
       final int caret = body.indexOf('getCaretRange');
@@ -61,17 +65,18 @@ void main() {
     test('onPointerSeek 的位置型分支走 _seekToClickedSentence', () {
       final String webview = read(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        engine: const <String>['install', 'wheel_paged'],
       );
       final String handler = slice(
         webview,
-        "handlerName: 'onPointerSeek'",
+        'Future<void> _onBodyPointerSeek(ReaderPointerSeek event)',
         'hostOwnsWebViewPointerInput',
       );
       expect(
         handler,
         contains('isSeekToClickedSentenceButton(registry, button)'),
       );
-      expect(handler, contains('_seekToClickedSentence(x, y)'));
+      expect(handler, contains('_seekToClickedSentence(event.x, event.y)'));
     });
   });
 
@@ -127,9 +132,12 @@ void main() {
       final String apply = slice(
         chrome,
         'void _applyLookupStateFromSelectionData(ReaderSelectionData data) {',
-        '_cachedSelectionRange =',
+        '_selection.adoptSelectionData(',
       );
-      expect(apply, contains('_lookupCue = _cueForSelectionData(data);'));
+      expect(
+        apply,
+        contains('_audiobook.lookupCue = _cueForSelectionData(data);'),
+      );
       final String fill = slice(
         chrome,
         'Future<void> _fillLookupStateFromSelectionData(',
@@ -157,8 +165,8 @@ void main() {
         '\n  }\n',
       );
       final int payload = resolve.indexOf('cueForPointerPayload(');
-      final int offset = resolve.indexOf('_findCueForOffset(');
-      final int sentence = resolve.indexOf('_findCueForSentence(');
+      final int offset = resolve.indexOf('_audioCues.cueForOffset(');
+      final int sentence = resolve.indexOf('_audioCues.srtCueForSentence(');
       expect(payload, greaterThanOrEqualTo(0));
       expect(offset, greaterThan(payload), reason: 'cue 身份优先于坐标反查');
       expect(sentence, greaterThan(offset), reason: '文本匹配是最后一级回退');

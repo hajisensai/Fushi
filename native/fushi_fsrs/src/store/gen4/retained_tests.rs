@@ -2,7 +2,6 @@
 //! Primary 开库时到期自动换墓碑（旧版本随后照样拒绝）、立即删除（不看到期）、核对不过不删、自动删没做成不挡开库且
 //! 原因可读。
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -15,7 +14,7 @@ use crate::store::gen4::dryrun::tests::{T0, cfg, library};
 use crate::store::gen4::files::{OpenMode, open_gen4};
 use crate::store::gen4::kernel::global;
 use crate::store::gen4::migrate::{self, Outcome};
-use crate::store::sync2::tests::{Device, P, tempdir};
+use crate::store::sync2::tests::{Device, tempdir};
 use crate::sync2::id::Id;
 
 const NOW: i64 = T0 + 30 * 86_400_000;
@@ -25,11 +24,11 @@ fn migrated(tag: &str) -> tempdir::Dir {
     let Device { core, _dir } = library(tag);
     core.close();
     drop(core);
-    let caches = BTreeMap::from([(P.to_owned(), cfg())]);
+    let caches = cfg();
     let out = migrate::run(
         &_dir.0,
         migrate::Options {
-            caches: &caches,
+            cache_config: &caches,
             batch: 2,
             now_ms: NOW,
             stop: &Stop::new(),

@@ -15,7 +15,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -25,6 +24,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_projections.dart';
 import 'package:fushi_engine/srs/srs_rwkv_service.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 进行到哪一步（进度条文案用）。
 enum SrsCalibrationPhase {
@@ -204,7 +204,7 @@ Future<Float32List> _predictInIsolate(
     onProgress?.call(done, total);
   });
   try {
-    return await Isolate.run<Float32List>(
+    return await runIsolateWithRoots<Float32List>(
       _predictBody(
         items,
         algorithm,
@@ -306,7 +306,7 @@ Future<SrsCalibrationReport> srsCalibrationReportInBackground(
   List<String>? scopeCardIds,
   int? fromMs,
   int? toMs,
-}) => Isolate.run<SrsCalibrationReport>(
+}) => runIsolateWithRoots<SrsCalibrationReport>(
   _reportBody(data, fsrsLibraryPath, scopeCardIds, fromMs, toMs),
 );
 

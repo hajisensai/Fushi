@@ -78,8 +78,8 @@ void main() {
 
       await appModel.setLowMemoryMode(true);
 
-      expect(appModel.lowMemoryMode, isTrue);
-      expect(appModel.maximumDictionaryHistoryItems, 5);
+      expect(appModel.prefsRepo.lowMemoryMode, isTrue);
+      expect(appModel.prefsRepo.maximumDictionaryHistoryItems, 5);
       expect(cache.maximumSize, 50);
       expect(cache.maximumSizeBytes, 20 << 20);
     },
@@ -93,8 +93,8 @@ void main() {
       await appModel.setLowMemoryMode(true);
       await appModel.setLowMemoryMode(false);
 
-      expect(appModel.lowMemoryMode, isFalse);
-      expect(appModel.maximumDictionaryHistoryItems, 10);
+      expect(appModel.prefsRepo.lowMemoryMode, isFalse);
+      expect(appModel.prefsRepo.maximumDictionaryHistoryItems, 10);
       expect(cache.maximumSize, 1000);
       expect(cache.maximumSizeBytes, 100 << 20);
     },

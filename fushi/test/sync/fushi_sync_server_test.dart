@@ -7,12 +7,16 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   group('FushiSyncServer', () {
     late FushiSyncServer server;
     late Directory tempDir;
     late String token;
+    // 客户端写回调收到的相对路径（钩子在构造时给）。
+    late List<String> clientWrites;
 
     setUp(() async {
       tempDir = await Directory.systemTemp.createTemp('fushi_server_test_');
@@ -32,11 +36,13 @@ void main() {
       );
 
       token = FushiSyncServer.generateToken();
-      server = FushiSyncServer(
+      clientWrites = <String>[];
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
         allowLan: true,
+        onClientWrite: clientWrites.add,
       );
     });
 
@@ -53,8 +59,7 @@ void main() {
     });
 
     test('onClientWrite：鉴权通过的 PUT / DELETE 成功后回调相对路径；未鉴权或失败不回调', () async {
-      final List<String> writes = <String>[];
-      server.onClientWrite = writes.add;
+      final List<String> writes = clientWrites;
       await server.start();
       final HttpClient client = HttpClient();
       Future<int> send(String method, String path, {bool auth = true}) async {
@@ -213,16 +218,13 @@ void main() {
       put.contentLength = 6;
       put.add(utf8.encode('new'));
       await put.flush();
-      bool tempSeen = false;
-      for (int i = 0; i < 250 && !tempSeen; i++) {
-        tempSeen = book.listSync().any(
+      await untilReal(
+        () => book.listSync().any(
           (FileSystemEntity e) => e.path.contains('.fushi-put-'),
-        );
-        if (!tempSeen) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
-      }
-      expect(tempSeen, isTrue, reason: '请求体在写同目录的临时文件');
+        ),
+        what: '请求体在写同目录的临时文件',
+        interval: const Duration(milliseconds: 20),
+      );
       expect(target.readAsStringSync(), 'old');
       final HttpClientRequest find = await client.openUrl(
         'PROPFIND',
@@ -350,7 +352,7 @@ void main() {
     test(
       'remote dictionary lookup requires auth and returns popup payload',
       () async {
-        final FushiSyncServer lookupServer = FushiSyncServer(
+        final FushiSyncServer lookupServer = partialSyncServer(
           syncDataDir: tempDir.path,
           port: 0,
           token: token,
@@ -404,7 +406,7 @@ void main() {
         expect(response.statusCode, 200);
         expect(json['type'], 'dictionaryResult');
         expect(json['result'], isA<Map<String, dynamic>>());
-        expect(json['popupJson'], contains('remote-popup'));
+        expect(json['popupJson'], contains('remote meaning'));
         client.close();
       },
     );
@@ -412,7 +414,7 @@ void main() {
     test(
       'remote audio lookup returns a naked-player URL guarded by opaque id',
       () async {
-        final FushiSyncServer lookupServer = FushiSyncServer(
+        final FushiSyncServer lookupServer = partialSyncServer(
           syncDataDir: tempDir.path,
           port: 0,
           token: token,
@@ -491,7 +493,7 @@ void main() {
 
     test('remote audio file id expires before naked playback', () async {
       DateTime now = DateTime(2026, 1, 1, 12);
-      final FushiSyncServer lookupServer = FushiSyncServer(
+      final FushiSyncServer lookupServer = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
@@ -545,6 +547,15 @@ void main() {
 
 class _FakeRemoteLookupService implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -561,7 +572,6 @@ class _FakeRemoteLookupService implements FushiRemoteLookupService {
         ),
       ],
     );
-    result.popupJson = '{"source":"remote-popup"}';
     return result;
   }
 

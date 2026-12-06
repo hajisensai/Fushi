@@ -23,8 +23,9 @@ void main() {
   const String popupCssPath = 'assets/popup/popup.css';
   const String popupJsPath = 'assets/popup/popup.js';
   const String contentCssPath = 'assets/browser_extension/vendor/content.css';
+  // 设计系统 class 由设计系统层生成（O2：功能层的注入模板只拼接结果）。
   const String injectionPath =
-      'lib/src/pages/implementations/popup_settings_injection.dart';
+      'lib/src/utils/adaptive/popup_document_skin.dart';
 
   /// 取出选择器恰为 [selector] 的那条规则体（不含花括号）。
   String ruleBody(String css, String selector) {

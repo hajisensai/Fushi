@@ -15,7 +15,6 @@
 /// 不支持 Anki 的「笔记类型列」（每行各自的笔记类型）：一次导入一个笔记类型，文件头的 `#notetype:` 只用来预选。
 library;
 
-import 'dart:isolate';
 import 'dart:math' show min;
 
 import 'package:fushi_srs/fushi_srs.dart';
@@ -23,6 +22,8 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_card_gate.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show parseUntrusted, runIsolateWithRoots;
 
 /// 文本导入能选的文件扩展名（文件选择器用）。
 const Set<String> kSrsTextImportExtensions = <String>{'csv', 'tsv', 'txt'};
@@ -98,7 +99,11 @@ class SrsTextFile {
     this.matchScope,
   });
 
-  factory SrsTextFile.fromJson(Map<String, Object?> j) {
+  /// 形状不符（字段类型不对）抛 [FormatException]：回包来自后台 isolate / 原生解析，按不可信数据取值。
+  factory SrsTextFile.fromJson(Map<String, Object?> document) =>
+      parseUntrusted('srs text file', document, _srsTextFileOf);
+
+  static SrsTextFile _srsTextFileOf(Map<String, Object?> j) {
     List<String> strings(Object? v) => v is List
         ? <String>[for (final Object? s in v) '${s ?? ''}']
         : const <String>[];
@@ -174,7 +179,7 @@ Future<SrsTextFile> parseSrsTextFile(
   int? limit,
 }) async {
   final String? libraryPath = FushiFsrs.instance.libraryPath;
-  final Map<String, Object?> raw = await Isolate.run(() {
+  final Map<String, Object?> raw = await runIsolateWithRoots(() {
     final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
     return engine.textImportParse(
       path,
@@ -382,23 +387,25 @@ Future<SrsImportReport> runSrsTextImport({
         if (norms[i].isNotEmpty && rows[i].guid.isEmpty) i,
     ];
     if (at.isNotEmpty) {
-      final Object? ids = (await store.browseCommand(<String, Object?>{
-        'op': 'anki_dupes',
-        'owner': 'text_import',
-        'first': <String, Object?>{type.id: fieldIds.first},
-        'cands': <Map<String, Object?>>[
-          for (final int i in at)
-            <String, Object?>{
-              'norm': norms[i],
-              'type': type.id,
-              'all': false,
-              // 还没建的牌组里不会有已有笔记：范围是空集。
-              'decks': byDeck
-                  ? <String>[if (rows[i].deckId case final String d) d]
-                  : null,
-            },
-        ],
-      })).map['ids'];
+      final Object? ids = (await store.browseCommand(
+        SrsKernelOp.ankiDupes,
+        <String, Object?>{
+          'owner': 'text_import',
+          'first': <String, Object?>{type.id: fieldIds.first},
+          'cands': <Map<String, Object?>>[
+            for (final int i in at)
+              <String, Object?>{
+                'norm': norms[i],
+                'type': type.id,
+                'all': false,
+                // 还没建的牌组里不会有已有笔记：范围是空集。
+                'decks': byDeck
+                    ? <String>[if (rows[i].deckId case final String d) d]
+                    : null,
+              },
+          ],
+        },
+      )).map['ids'];
       if (ids is List) {
         for (int k = 0; k < at.length && k < ids.length; k++) {
           final Object? hit = ids[k];

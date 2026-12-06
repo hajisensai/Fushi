@@ -241,7 +241,7 @@ void main() {
           progress: 0.25,
           backendTaskId: 'task-1',
           torrentHash: 'hash-1',
-          observedSavePath: r'D:\downloads\Show',
+          observedSavePath: rootRegistry.toStored(r'D:\downloads\Show'),
           targetRelativeRoot: 'Show (2026)',
           nowAt: 22,
         ),

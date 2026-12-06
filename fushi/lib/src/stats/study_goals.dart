@@ -9,7 +9,6 @@ library;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
 import 'package:fushi/src/pages/implementations/stat_charts.dart'
     show formatStatCharsAxis, statMyriadUnit;
 import 'package:fushi/src/stats/stat_format.dart'
@@ -24,7 +23,6 @@ import 'package:fushi/src/stats/study_goal_record.dart'
 import 'package:fushi/src/utils/components/content_language_picker.dart'
     show contentLanguageLabelOf;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
 
@@ -73,14 +71,6 @@ Future<Map<String, int>> loadStudyMinedByDay(
   }
   return out;
 }
-
-/// 复习是否走内置 SRS（只有这时才有复习数；Anki 的 API 没有）。
-bool studyGoalsUseBuiltInSrs(
-  PreferencesRepository prefs, {
-  required bool miningToReview,
-}) =>
-    SrsMiningTarget.fromWire(prefs.srsMiningTarget) != SrsMiningTarget.anki &&
-    miningToReview;
 
 /// 内置 SRS 首页统计的「日序号 → 复习数」换成统计日 key 的日表（[today] 是 SRS 的
 /// 今日序号，对到 [window] 的今日；SRS 有自己的日界，这里按天对齐）。

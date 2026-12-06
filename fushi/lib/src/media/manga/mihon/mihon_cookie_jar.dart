@@ -85,7 +85,7 @@ class MihonCookieJar extends MangaCookieJar {
 
   /// 进程级共享实例，落在 Mihon sidecar 数据目录旁的 `cookies.json`。
   ///
-  /// 路径与 `AppModel.mihonManager` 传给 sidecar 的 root 一致：那里用的是
+  /// 路径与 `OnlineSourcesHost.mihonManager` 传给 sidecar 的 root 一致：那里用的是
   /// `databaseDirectory/mihon`，而 `databaseDirectory` 就是 `AppPaths.supportRoot`
   /// （`app_model.dart` 的 `_databaseDirectory = _appPaths.supportRoot`）。
   static MihonCookieJar get shared =>

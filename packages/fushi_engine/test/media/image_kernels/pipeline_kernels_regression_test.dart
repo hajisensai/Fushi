@@ -87,7 +87,7 @@ void main() {
         file.writeAsBytesSync(Uint8List.sublistView(ts, 0, 188));
         await expectLater(
           session.readMore(file.path, complete: false),
-          throwsA(isA<StateError>()),
+          throwsA(isA<TsPayloadShrankException>()),
         );
       } finally {
         session.close();

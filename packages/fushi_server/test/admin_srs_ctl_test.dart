@@ -25,7 +25,7 @@ import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/server_identity.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
@@ -34,6 +34,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 const String kZh = '01928c3e-0000-7000-8000-00000000b0b0';
@@ -78,7 +79,7 @@ void main() {
           adminToken: kToken,
         );
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -109,7 +110,7 @@ void main() {
   });
 
   tearDown(() async {
-    serverLanguage = ServerConfig.defaultLanguage;
+    outputLanguage = ServerConfig.defaultLanguage;
     http.close(force: true);
     await server.stop();
     await host.stop();
@@ -365,7 +366,7 @@ void main() {
       await addNote(kJa, '雪');
       await addNote(kJa, '雪');
 
-      serverLanguage = 'zh';
+      outputLanguage = 'zh';
       expect(await ctl(<String>['srs', 'decks', '--srs-profile', kJa]), 0);
       expect('$out', contains('牌组'));
       expect(await ctl(<String>['srs', 'notes', '魚', '--srs-profile', kJa]), 0);
@@ -396,7 +397,7 @@ void main() {
       expect(await ctl(<String>['srs', 'conflicts', '--srs-profile', kZh]), 0);
       expect('$out'.trim(), '没有冲突');
 
-      serverLanguage = 'en';
+      outputLanguage = 'en';
       expect(await ctl(<String>['srs', 'decks', '--srs-profile', kJa]), 0);
       expect('$out', contains('Deck'));
       expect('$out', isNot(contains('牌组')));
@@ -425,14 +426,14 @@ void main() {
       expect(await ctl(<String>['srs', 'note']), 64);
       expect(await ctl(<String>['srs', 'help']), 64);
       expect('$err', contains('find-replace <find> <replace>'));
-      serverLanguage = 'zh';
+      outputLanguage = 'zh';
       expect(await ctl(<String>['srs', 'help']), 64);
       expect('$err', contains('find-replace <查找> <替换为>'));
     });
 
     test('写：批量改笔记预演 / 真改、合并重复、标记不是重复、保留要 --yes', () async {
       await serve(<String>[kJa]);
-      serverLanguage = 'en';
+      outputLanguage = 'en';
       final String fish = await addNote(kJa, '魚', sentence: 'old');
 
       expect(
@@ -551,11 +552,19 @@ void main() {
       'server.srs.notes.find-replace',
     ];
 
-    OpCatalog catalog() =>
-        buildServerAdminOpCatalog(() => api.handle, srs: () => host.srs);
+    OpCatalog catalog() => buildServerAdminOpCatalog(
+      () => api.invoke,
+      downloads: () => null,
+      jobs: () => null,
+      srs: () => host.srs,
+    );
 
     test('接了复习库才有这组操作；没有可用的 profile 时不可用；风险分级与撤销齐全、都不常驻', () async {
-      final OpCatalog without = buildServerAdminOpCatalog(() => api.handle);
+      final OpCatalog without = buildServerAdminOpCatalog(
+        () => api.invoke,
+        downloads: () => null,
+        jobs: () => null,
+      );
       final OpCatalog with_ = catalog();
       for (final String id in kDataOps) {
         expect(without[id], isNull, reason: id);
@@ -694,10 +703,12 @@ void main() {
       final List<String> forwarded = <String>[];
       final OpInvoker invoker = OpInvoker(
         buildServerAdminOpCatalog(
-          () => (shelf.Request r) async {
+          () => shelfAdminInvoke((shelf.Request r) async {
             forwarded.add('${r.method} /${r.url.path}');
             return api.handle(r);
-          },
+          }),
+          downloads: () => null,
+          jobs: () => null,
           srs: () => host.srs,
         ),
       );

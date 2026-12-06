@@ -27,43 +27,23 @@ final class _HostModule extends InterconnectHostModule {
   final List<InterconnectCapability> capabilities;
 }
 
-/// `liveLibrary` 能力分组：成员即线上键序，每个成员由下面恰好一个库模块提供。
-const InterconnectCapabilityGroup _kLiveLibraryGroup =
-    InterconnectCapabilityGroup('liveLibrary', <String>[
-      'dictionaries',
-      'books',
-      'audio',
-      kLiveLibraryLocalAudioContentIdCapability,
-      'videos',
-      'manga',
-      'videoMetadata',
-      'tags',
-      kLiveLibraryPdfBooksCapability,
-      'mediaLinks',
-      kLiveLibraryOnlineItemsCapability,
-      kLiveLibraryStreamVideosCapability,
-      kLiveLibraryDeletionTombstonesCapability,
-      kLiveLibraryVideoDeletionCapability,
-      'videoTranscode',
-      'videoSubtitleDefault',
-      'videoSubtitleDefaultEpisode',
-      'videoSubtitleClear',
-      kVideoSidecarSubtitlesCapability,
-      kVideoSidecarAudioCapability,
-      kDiscShareCapability,
-      kVideoClipExportCapability,
-      kVideoClipAudioDiscTitleCapability,
-      kVideoClipAudioDiscTitleAngleCapability,
-      kVideoClipAudioDiscTitleDvdCapability,
-      kVideoClipAudioDiscTitleDvdAngleCapability,
-      'videoSubtitleBackfill',
-      'videoGraphicSubtitleTrack',
-      'videoMetadataOrdering',
-      'serviceConfig',
-      kInterconnectSourceShareFeature,
-      kInterconnectPluginRelayFeature,
-      'profileTransfer',
-    ]);
+/// `liveLibrary` 能力分组：成员即线上键序，取自唯一登记处 [HostCapability]（`kinds/host_capability.dart`），
+/// 每个成员由下面恰好一个库模块提供。
+final InterconnectCapabilityGroup _kLiveLibraryGroup =
+    InterconnectCapabilityGroup(kHostCapabilityGroup, HostCapability.wireKeys);
+
+/// 同步种类在 host 上的专属端点：路径与能力位都取自种类登记表（`kinds/sync_kind.dart`，client 的同步
+/// 编排读的是同一张表）。
+SyncLiveEndpoint _syncEndpoint(SyncKindId kind) =>
+    syncKindOf(kind).liveEndpoint!;
+
+InterconnectPath _syncPath(SyncKindId kind) =>
+    InterconnectPath.exact(_syncEndpoint(kind).path);
+
+/// 这个种类的能力位（登记表里声明了能力位的种类才能调）。
+List<String> _syncCapability(SyncKindId kind) => <String>[
+  _syncEndpoint(kind).capability!.wireKey,
+];
 
 /// 只回 `true` 或「缺键」的能力位（老 client 以缺键判不支持）。
 Object? _trueOrAbsent(bool on) => on ? true : null;
@@ -149,11 +129,8 @@ final class _HostFeatures {
 
   final FushiSyncServer _s;
 
-  /// 库服务实现了可选能力 [H] 时回它。
-  H? _libraryAs<H extends Object>() => switch (_s._libraryService) {
-    final H host => host,
-    _ => null,
-  };
+  /// 库服务的模块表（[LibraryHostModules]）：可选模块装没装只读它的槽位，服务器不对库服务做类型探测。
+  LibraryHostModules? get _m => _s._libraryModules;
 
   late final InterconnectFeature<FushiLibraryHostService> library =
       InterconnectFeature<FushiLibraryHostService>(
@@ -164,53 +141,53 @@ final class _HostFeatures {
   late final InterconnectFeature<BookProgressBatchHost> bookProgressBatch =
       InterconnectFeature<BookProgressBatchHost>(
         'bookProgressBatch',
-        _libraryAs<BookProgressBatchHost>,
+        () => _m?.bookProgressBatch.valueOrNull,
       );
 
   late final InterconnectFeature<MangaLibraryHost> manga =
       InterconnectFeature<MangaLibraryHost>(
         'manga',
-        _libraryAs<MangaLibraryHost>,
+        () => _m?.manga.valueOrNull,
       );
 
   late final InterconnectFeature<VideoMetadataHost> videoMetadata =
       InterconnectFeature<VideoMetadataHost>(
         'videoMetadata',
-        _libraryAs<VideoMetadataHost>,
+        () => _m?.videoMetadata.valueOrNull,
       );
 
   late final InterconnectFeature<VideoMetadataOrderingHost>
   videoMetadataOrdering = InterconnectFeature<VideoMetadataOrderingHost>(
     'videoMetadataOrdering',
-    _libraryAs<VideoMetadataOrderingHost>,
+    () => _m?.videoMetadataOrdering.valueOrNull,
   );
 
   late final InterconnectFeature<TagSyncHost> tags =
-      InterconnectFeature<TagSyncHost>('tags', _libraryAs<TagSyncHost>);
+      InterconnectFeature<TagSyncHost>('tags', () => _m?.tags.valueOrNull);
 
   late final InterconnectFeature<MediaLinkSyncHost> mediaLinks =
       InterconnectFeature<MediaLinkSyncHost>(
         'mediaLinks',
-        _libraryAs<MediaLinkSyncHost>,
+        () => _m?.mediaLinks.valueOrNull,
       );
 
   late final InterconnectFeature<OnlineLibrarySyncHost> onlineItems =
       InterconnectFeature<OnlineLibrarySyncHost>(
         'onlineItems',
-        _libraryAs<OnlineLibrarySyncHost>,
+        () => _m?.onlineItems.valueOrNull,
       );
 
   late final InterconnectFeature<DeletionTombstoneHost> tombstones =
       InterconnectFeature<DeletionTombstoneHost>(
         'tombstones',
-        _libraryAs<DeletionTombstoneHost>,
+        () => _m?.tombstones.valueOrNull,
       );
 
   // 远端原盘：能力位、签发会话的子路径、免 Basic 的会话 token 路由读同一份声明。
   late final InterconnectFeature<VideoDiscShareHost> discShare =
       InterconnectFeature<VideoDiscShareHost>(
         'discShare',
-        _libraryAs<VideoDiscShareHost>,
+        () => _m?.discShare.valueOrNull,
       );
 
   // 「立即补字幕」：要有库服务，也要装配方注入了补字幕实现，两样齐了才算装了。
@@ -239,80 +216,80 @@ final class _HostFeatures {
   late final InterconnectFeature<StreamVideoSyncHost> streamVideos =
       InterconnectFeature<StreamVideoSyncHost>(
         'streamVideos',
-        _libraryAs<StreamVideoSyncHost>,
+        () => _m?.streamVideos.valueOrNull,
       );
 
   late final InterconnectFeature<VideoDeletionHost> videoDeletion =
       InterconnectFeature<VideoDeletionHost>(
         'videoDeletion',
-        _libraryAs<VideoDeletionHost>,
+        () => _m?.videoDeletion.valueOrNull,
       );
 
   late final InterconnectFeature<VideoSubtitleDefaultHost>
   videoSubtitleDefault = InterconnectFeature<VideoSubtitleDefaultHost>(
     'videoSubtitleDefault',
-    _libraryAs<VideoSubtitleDefaultHost>,
+    () => _m?.videoSubtitleDefault.valueOrNull,
   );
 
   late final InterconnectFeature<VideoSubtitleClearHost> videoSubtitleClear =
       InterconnectFeature<VideoSubtitleClearHost>(
         'videoSubtitleClear',
-        _libraryAs<VideoSubtitleClearHost>,
+        () => _m?.videoSubtitleClear.valueOrNull,
       );
 
   late final InterconnectFeature<VideoSidecarSubtitleListHost>
   videoSidecarSubtitles = InterconnectFeature<VideoSidecarSubtitleListHost>(
     'videoSidecarSubtitles',
-    _libraryAs<VideoSidecarSubtitleListHost>,
+    () => _m?.videoSidecarSubtitles.valueOrNull,
   );
 
   late final InterconnectFeature<VideoSidecarAudioListHost> videoSidecarAudio =
       InterconnectFeature<VideoSidecarAudioListHost>(
         'videoSidecarAudio',
-        _libraryAs<VideoSidecarAudioListHost>,
+        () => _m?.videoSidecarAudio.valueOrNull,
       );
 
   late final InterconnectFeature<VideoClipExportHost> videoClipExport =
       InterconnectFeature<VideoClipExportHost>(
         'videoClipExport',
-        _libraryAs<VideoClipExportHost>,
+        () => _m?.videoClipExport.valueOrNull,
       );
 
   late final InterconnectFeature<VideoDiscTitleAudioHost> videoDiscTitleAudio =
       InterconnectFeature<VideoDiscTitleAudioHost>(
         'videoDiscTitleAudio',
-        _libraryAs<VideoDiscTitleAudioHost>,
+        () => _m?.videoDiscTitleAudio.valueOrNull,
       );
 
   late final InterconnectFeature<VideoDanmakuKeyHost> videoDanmakuKey =
       InterconnectFeature<VideoDanmakuKeyHost>(
         'videoDanmakuKey',
-        _libraryAs<VideoDanmakuKeyHost>,
+        () => _m?.videoDanmakuKey.valueOrNull,
       );
 
   late final InterconnectFeature<VideoPlaybackSyncHost> videoPlaybackSync =
       InterconnectFeature<VideoPlaybackSyncHost>(
         'videoPlaybackSync',
-        _libraryAs<VideoPlaybackSyncHost>,
+        () => _m?.videoPlaybackSync.valueOrNull,
       );
 
   late final InterconnectFeature<AudiobookDelayHost> audiobookDelay =
       InterconnectFeature<AudiobookDelayHost>(
         'audiobookDelay',
-        _libraryAs<AudiobookDelayHost>,
+        () => _m?.audiobookDelay.valueOrNull,
       );
 
   late final InterconnectFeature<AudiobookSubtitleHost> audiobookSubtitles =
       InterconnectFeature<AudiobookSubtitleHost>(
         'audiobookSubtitles',
-        _libraryAs<AudiobookSubtitleHost>,
+        () => _m?.audiobookSubtitles.valueOrNull,
       );
 
   // 载荷带 API key 与连接凭据：必须 HTTPS + 已配对设备自己的 token，没有写方法。
   late final InterconnectFeature<InterconnectServiceConfigHost> serviceConfig =
       InterconnectFeature<InterconnectServiceConfigHost>(
         'serviceConfig',
-        _libraryAs<InterconnectServiceConfigHost>,
+        () => _m?.serviceConfig.valueOrNull,
         tlsRequired: true,
       );
 
@@ -320,7 +297,7 @@ final class _HostFeatures {
   late final InterconnectFeature<InterconnectProfileHost> profile =
       InterconnectFeature<InterconnectProfileHost>(
         'profileTransfer',
-        _libraryAs<InterconnectProfileHost>,
+        () => _m?.profile.valueOrNull,
         tlsRequired: true,
       );
 
@@ -381,11 +358,12 @@ final class _HostFeatures {
     () => _s._dictionaryStylesProvider,
   );
 
-  late final InterconnectFeature<Uint8List? Function(String, String)>
-  dictionaryMedia = InterconnectFeature<Uint8List? Function(String, String)>(
-    'dictionaryMedia',
-    () => _s._dictionaryMediaProvider,
-  );
+  late final InterconnectFeature<FutureOr<Uint8List?> Function(String, String)>
+  dictionaryMedia =
+      InterconnectFeature<FutureOr<Uint8List?> Function(String, String)>(
+        'dictionaryMedia',
+        () => _s._dictionaryMediaProvider,
+      );
 
   // 此刻可用的制卡 service（[activeRemoteMiningService]）：服务端没有任何可写的落点时当没接。
   late final InterconnectFeature<FushiRemoteMiningService> mining =
@@ -531,7 +509,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             f.dictionaryMedia,
             (
               InterconnectRequest r,
-              Uint8List? Function(String, String) provider,
+              FutureOr<Uint8List?> Function(String, String) provider,
             ) => _handleRemoteDictionaryMedia(r.raw, provider),
             methods: _kPost,
           ),
@@ -591,7 +569,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             (
               InterconnectRequest r,
               InterconnectCaller? _,
-              Uint8List? Function(String, String) provider,
+              FutureOr<Uint8List?> Function(String, String) provider,
             ) async => _handleDictionaryMedia(
               r.raw,
               provider,
@@ -719,8 +697,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           ),
         ],
       ),
-      // 互联文件箱的同步根树列举（BUG-3743）：PROPFIND `Depth: infinity` 完整列出的层数。WebDAV 树本身是
-      // 表外的兜底（`_handleRequest` 末尾），这里只声明它的能力位。
+      // 同步根树列举（BUG-3743）：PROPFIND `Depth: infinity` 完整列出的层数。WebDAV 树本身是表外的
+      // 兜底（`_handleRequest` 末尾），这里只声明它的能力位。当前 client 已不走互联文件箱、不读
+      // 这一位；老版本 client 仍会读，能力位照常广播（wire 只增不改）。
       _HostModule(
         'webdav',
         capabilities: <InterconnectCapability>[
@@ -751,17 +730,15 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         capabilities: <InterconnectCapability>[
           _liveFeature(const <String>['books'], f.library),
           // 能否收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。老 host 无此字段 → client 不推 PDF。
-          _live(kLiveLibraryPdfBooksCapability, () {
-            return switch (_libraryService) {
-              final PdfBookImportHost host => host.acceptsPdfBooks,
-              _ => false,
-            };
-          }),
+          _live(
+            kLiveLibraryPdfBooksCapability,
+            () => _libraryModules?.pdfBooks.isProvided ?? false,
+          ),
         ],
         routes: <InterconnectRoute<Object?>>[
           // host 不实现 [BookProgressBatchHost] → 没装，client 回落逐本 GET。
           _of(
-            const InterconnectPath.exact(kBookProgressBatchPath),
+            _syncPath(SyncKindId.bookProgress),
             f.bookProgressBatch,
             (InterconnectRequest r, BookProgressBatchHost host) =>
                 _handleLibraryBookProgressBatch(r.upperMethod, host),
@@ -949,7 +926,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             InterconnectGate.ticket<DiscShareAccess>(
               '原盘会话 token',
               (InterconnectRequest r) => admitDiscShareRequest(
-                _discShares,
+                _discShares.value,
                 r.path,
                 issuerValid: _issuerStillValid,
               ),
@@ -982,7 +959,10 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'libraryVideoMetadata',
         capabilities: <InterconnectCapability>[
-          _liveFeature(const <String>['videoMetadata'], f.videoMetadata),
+          _liveFeature(
+            _syncCapability(SyncKindId.videoMetadata),
+            f.videoMetadata,
+          ),
           _liveFeature(const <String>[
             'videoMetadataOrdering',
           ], f.videoMetadataOrdering),
@@ -1004,7 +984,9 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             _otherMethods(InterconnectPath.exact(path)),
           ],
           _of(
-            const InterconnectPath.subtree('/api/library/metadata'),
+            InterconnectPath.subtree(
+              _syncEndpoint(SyncKindId.videoMetadata).path,
+            ),
             f.videoMetadata,
             (InterconnectRequest r, VideoMetadataHost host) =>
                 _handleLibraryVideoMetadata(r.raw, r.upperMethod, r.path, host),
@@ -1014,28 +996,39 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'libraryTags',
         capabilities: <InterconnectCapability>[
-          _liveFeature(const <String>['tags'], f.tags),
+          _liveFeature(_syncCapability(SyncKindId.tags), f.tags),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(
-            const InterconnectPath.exact('/api/library/tags'),
+            _syncPath(SyncKindId.tags),
             f.tags,
-            (InterconnectRequest r, TagSyncHost host) =>
-                _handleLibraryTags(r.raw, r.upperMethod, host),
+            (InterconnectRequest r, TagSyncHost host) => _handleLibraryManifest(
+              r.raw,
+              r.upperMethod,
+              kTagsManifestKind,
+              read: host.getTagManifest,
+              merge: host.mergeTagManifest,
+            ),
           ),
         ],
       ),
       _HostModule(
         'libraryMediaLinks',
         capabilities: <InterconnectCapability>[
-          _liveFeature(const <String>['mediaLinks'], f.mediaLinks),
+          _liveFeature(_syncCapability(SyncKindId.mediaLinks), f.mediaLinks),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(
-            const InterconnectPath.exact('/api/library/media-links'),
+            _syncPath(SyncKindId.mediaLinks),
             f.mediaLinks,
             (InterconnectRequest r, MediaLinkSyncHost host) =>
-                _handleLibraryMediaLinks(r.raw, r.upperMethod, host),
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kMediaLinksManifestKind,
+                  read: host.getMediaLinkManifest,
+                  merge: host.mergeMediaLinkManifest,
+                ),
           ),
         ],
       ),
@@ -1043,13 +1036,14 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'libraryOnlineItems',
         capabilities: <InterconnectCapability>[
-          _liveFeature(const <String>[
-            kLiveLibraryOnlineItemsCapability,
-          ], f.onlineItems),
+          _liveFeature(
+            _syncCapability(SyncKindId.onlineLibrary),
+            f.onlineItems,
+          ),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(
-            const InterconnectPath.exact(kOnlineLibraryItemsPath),
+            _syncPath(SyncKindId.onlineLibrary),
             f.onlineItems,
             (InterconnectRequest r, OnlineLibrarySyncHost host) =>
                 _handleLibraryOnlineItems(r.raw, r.upperMethod, host),
@@ -1060,13 +1054,14 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'tombstones',
         capabilities: <InterconnectCapability>[
-          _liveFeature(const <String>[
-            kLiveLibraryDeletionTombstonesCapability,
-          ], f.tombstones),
+          _liveFeature(
+            _syncCapability(SyncKindId.deletionTombstones),
+            f.tombstones,
+          ),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(
-            const InterconnectPath.exact('/api/tombstones'),
+            _syncPath(SyncKindId.deletionTombstones),
             f.tombstones,
             (InterconnectRequest r, DeletionTombstoneHost host) =>
                 _handleTombstones(r.upperMethod, host),
@@ -1078,7 +1073,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         'libraryState',
         routes: <InterconnectRoute<Object?>>[
           _of(
-            const InterconnectPath.exact('/api/library/aggregate'),
+            _syncPath(SyncKindId.aggregate),
             f.library,
             (InterconnectRequest r, FushiLibraryHostService svc) =>
                 _handleLibraryAggregate(r.raw, r.upperMethod, r.path, svc),
@@ -1090,10 +1085,16 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                 _handleLibraryActivity(r.raw, r.upperMethod, svc),
           ),
           _of(
-            const InterconnectPath.exact('/api/library/collections'),
+            _syncPath(SyncKindId.collections),
             f.library,
             (InterconnectRequest r, FushiLibraryHostService svc) =>
-                _handleLibraryCollections(r.raw, r.upperMethod, r.path, svc),
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kCollectionsManifestKind,
+                  read: svc.getCollectionManifest,
+                  merge: svc.mergeCollectionManifest,
+                ),
           ),
         ],
       ),
@@ -1131,11 +1132,14 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'serviceConfig',
         capabilities: <InterconnectCapability>[
-          _liveFeature(const <String>['serviceConfig'], f.serviceConfig),
+          _liveFeature(
+            _syncCapability(SyncKindId.serviceConfig),
+            f.serviceConfig,
+          ),
         ],
         routes: <InterconnectRoute<Object?>>[
           _on(
-            const InterconnectPath.exact('/api/interconnect/service-config'),
+            _syncPath(SyncKindId.serviceConfig),
             f.serviceConfig,
             InterconnectGate.pairedPeer(),
             (
@@ -1151,13 +1155,11 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
       _HostModule(
         'sourceShare',
         capabilities: <InterconnectCapability>[
-          _liveFeature(const <String>[
-            kInterconnectSourceShareFeature,
-          ], f.sourceShare),
+          _liveFeature(_syncCapability(SyncKindId.sourceShare), f.sourceShare),
         ],
         routes: <InterconnectRoute<Object?>>[
           _on(
-            const InterconnectPath.exact(kInterconnectSourceSharePath),
+            _syncPath(SyncKindId.sourceShare),
             f.sourceShare,
             sourceShareOwner,
             (
@@ -1340,9 +1342,11 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                 _handlePing(),
             methods: _kGet,
           ),
-          _route(
+          _gated(
             const InterconnectPath.exact('/api/capabilities'),
-            (InterconnectRequest r) => _capabilitiesRoute(r.raw),
+            InterconnectGate.credential(),
+            (InterconnectRequest r, InterconnectCaller caller) =>
+                _capabilitiesRoute(r.raw, caller),
             methods: _kGet,
           ),
           _of(
@@ -1413,6 +1417,12 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             ],
             f.srsRemoteStore,
             encode: _trueOrAbsent,
+          ),
+          // 线格式的代号：客户端据此在连之前就知道该升级哪一边（没有这个键的是第 4 代主机）。
+          InterconnectCapability.feature(
+            const <String>[kSrsRemoteWireGenerationCapability],
+            f.srsRemoteStore,
+            encode: (bool on) => on ? kSrsRemoteWireGeneration : null,
           ),
         ],
         routes: <InterconnectRoute<Object?>>[

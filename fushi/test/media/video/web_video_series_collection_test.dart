@@ -7,8 +7,6 @@
 //    续播系列上下文（[resolveVideoPlaylistCollectionId]）都落到这个合集；
 // 3. 源码守卫：播放页在 metadata 到达与新一集落书两处都调收编（播放页依赖 media_kit /
 //    WebView，宿主测试无法实例化）。
-import 'dart:io';
-
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/netflix_metadata.dart';
@@ -20,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 FushiDatabase _memoryDb() {
   final FushiDatabase db = FushiDatabase.forTesting(
@@ -52,7 +51,9 @@ Future<void> _insertEpisode(FushiDatabase db, String watchId) => db
       VideoBooksCompanion.insert(
         bookUid: _uid(watchId),
         title: 'Netflix · $watchId',
-        videoPath: 'https://www.netflix.com/watch/$watchId',
+        videoPath: rootRegistry.toStored(
+          'https://www.netflix.com/watch/$watchId',
+        ),
       ),
     );
 
@@ -189,7 +190,9 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: _uid('70000001'),
               title: 'Movie',
-              videoPath: 'https://www.netflix.com/watch/70000001',
+              videoPath: rootRegistry.toStored(
+                'https://www.netflix.com/watch/70000001',
+              ),
             ),
           );
       expect(
@@ -235,11 +238,7 @@ void main() {
   });
 
   group('播放页接线（源码守卫）', () {
-    final String source = maskComments(
-      File(
-        'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-      ).readAsStringSync(),
-    );
+    final String source = maskComments(readWebVideoControllerSource());
 
     String body(String signature) {
       final int start = source.indexOf(signature);

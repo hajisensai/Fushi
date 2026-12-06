@@ -8,6 +8,9 @@
 /// `_validateBackendBinding` 把每条任务打进 needsAttention。
 library;
 
+import 'dart:convert';
+
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 
 /// 创建请求（POST body）。必填四项；其余可空，`identityJson` 是发现页身份快照
@@ -64,11 +67,7 @@ class HostSubscriptionCreateRequest {
       throw const FormatException('mode must be oneShot or ongoing');
     }
     final String subtitlePolicy = opt('subtitlePolicy') ?? 'bestEffort';
-    if (!const <String>{
-      'none',
-      'bestEffort',
-      'required',
-    }.contains(subtitlePolicy)) {
+    if (!kVideoDownloadSubscriptionSubtitlePolicies.contains(subtitlePolicy)) {
       throw const FormatException(
         'subtitlePolicy must be none / bestEffort / required',
       );
@@ -81,13 +80,15 @@ class HostSubscriptionCreateRequest {
         'metadataProvider and externalId must be given together',
       );
     }
+    final String? subscriptionId = opt('subscriptionId');
+    if (subscriptionId != null) validateHostSubscriptionId(subscriptionId);
     final Object? filter = json['filterJson'];
     return HostSubscriptionCreateRequest(
       title: title,
       searchQuery: searchQuery,
       mediaKind: mediaKind,
       resourceProvider: resourceProvider,
-      subscriptionId: opt('subscriptionId'),
+      subscriptionId: subscriptionId,
       mode: mode,
       identityJson: opt('identityJson'),
       metadataProvider: metadataProvider,
@@ -129,9 +130,82 @@ class HostSubscriptionCreateRequest {
 
   String get effectiveMode =>
       mode ?? (mediaKind == 'movie' ? 'oneShot' : 'ongoing');
+
+  /// 线上形状（互联客户端 `InterconnectSubscriptionClient.create` 发的就是它）：与
+  /// [HostSubscriptionCreateRequest.fromJson] 互逆，客户端的序列化与 host 的解析 / 操作
+  /// 声明是同一个类型，不会各写一份再分叉（`subscription_ops_contract_test.dart` 把它的
+  /// 输出喂给三个宿主）。
+  Map<String, Object?> toJson() => <String, Object?>{
+    'title': title,
+    'searchQuery': searchQuery,
+    'mediaKind': mediaKind,
+    'resourceProvider': resourceProvider,
+    'subscriptionId': ?subscriptionId,
+    'mode': ?mode,
+    'identityJson': ?identityJson,
+    'metadataProvider': ?metadataProvider,
+    'externalId': ?externalId,
+    'discoveryCategory': ?discoveryCategory,
+    'year': ?year,
+    'season': ?season,
+    'coverUrl': ?coverUrl,
+    'filterJson': filterJson,
+    'startAfterEpisode': ?startAfterEpisode,
+    'subtitlePolicy': subtitlePolicy,
+  };
 }
 
-/// host 侧实现（服务端 `ServerSubscriptionHost`）。
+/// 订阅 id 的唯一判据（三个宿主的路径参数与新建请求里客户端给的 `subscriptionId` 都过它）：
+/// 不能为空、不能带 `/` 或 `..`——id 会进日志、拼进路径，宿主之间对它的口径必须一致。
+/// 不合格抛 [FormatException]（各宿主回 400）。
+String validateHostSubscriptionId(String id) {
+  if (id.trim().isEmpty) {
+    throw const FormatException('subscriptionId must not be empty');
+  }
+  if (id.contains('/') || id.contains('..')) {
+    throw const FormatException('subscriptionId must not contain "/" or ".."');
+  }
+  return id;
+}
+
+/// host 拒绝请求的结构化原因（客户端按 `reason` 分流：`provider_unavailable` 给
+/// 「host 上没有这个索引器」文案并附 `available`）。
+class HostSubscriptionRejected implements Exception {
+  const HostSubscriptionRejected(this.status, this.reason, this.message);
+  final int status;
+  final String reason;
+  final String message;
+
+  @override
+  String toString() => '$reason: $message';
+}
+
+/// 订阅来源的显示面：新建表单的来源下拉（显示名，不暴露 BT 站接口格式）与列表里每条
+/// 订阅的来源显示名。下拉值经 [resolve] 换回持久化 provider id。
+class SubscriptionProviderCatalog {
+  const SubscriptionProviderCatalog({
+    required this.options,
+    required String? Function(String persisted) labelOf,
+    required String Function(String value) resolve,
+  }) : _labelOf = labelOf,
+       _resolve = resolve;
+
+  /// 下拉项（`{value, label}`）。
+  final List<Map<String, String>> options;
+
+  final String? Function(String persisted) _labelOf;
+  final String Function(String value) _resolve;
+
+  /// 持久化 provider id 的显示名；null = 这台 host 上已没有可用的对应来源。
+  String? labelOf(String persisted) => _labelOf(persisted);
+
+  /// 下拉值（或直接给的持久化 provider id）→ 持久化 provider id。认不出的下拉值抛
+  /// [FormatException]。
+  String resolve(String value) => _resolve(value);
+}
+
+/// host 侧实现（无头服务端与 app 当 host 都是 `PipelineSubscriptionHost`）。三个挂载面
+/// （互联、服务端 admin、app 控制通道）经 `buildSubscriptionOps` 调同一个对象。
 abstract interface class HostSubscriptionHost {
   /// 能力位：`{supported, providers: [ids], backend}`；未接线/无下载后端 → supported=false。
   Future<Map<String, Object?>> capability();
@@ -151,7 +225,75 @@ abstract interface class HostSubscriptionHost {
   Future<void> checkNow(String? subscriptionId);
 
   Future<void> delete(String subscriptionId);
+
+  /// 一条订阅的逐集历史（季 / 集 / 发现时刻序）。未知 id → [HostSubscriptionRejected] 404。
+  Future<List<VideoDownloadSubscriptionItemRow>> items(String subscriptionId);
+
+  /// 编辑订阅规则（窄合并，只写 [edit] 里给出的白名单列）。未知 id → 404。
+  Future<VideoDownloadSubscriptionRow> update(
+    String subscriptionId,
+    VideoDownloadSubscriptionRuleEdit edit,
+  );
+
+  /// 来源的显示面（现算：索引器改了跟着变）。
+  SubscriptionProviderCatalog providerCatalog();
+
+  /// [sourceId] 能不能当订阅的目标库（编辑时改目标库用）。
+  Future<bool> acceptsTargetSource(int sourceId);
 }
+
+/// 编辑订阅的白名单列（[HostSubscriptionHost.update]）。每列 `absent` = 不动；
+/// 构造时校验取值，非法直接抛 [FormatException]。
+class VideoDownloadSubscriptionRuleEdit {
+  VideoDownloadSubscriptionRuleEdit({
+    this.searchQuery = const Value<String>.absent(),
+    this.startAfterEpisode = const Value<int?>.absent(),
+    this.subtitlePolicy = const Value<String>.absent(),
+    this.targetSourceId = const Value<int?>.absent(),
+    this.filterJson = const Value<String>.absent(),
+  }) {
+    if (searchQuery.present && searchQuery.value.trim().isEmpty) {
+      throw const FormatException('searchQuery must not be empty');
+    }
+    final int? start = startAfterEpisode.present
+        ? startAfterEpisode.value
+        : null;
+    if (start != null && start < 0) {
+      throw const FormatException('startAfterEpisode must be >= 0');
+    }
+    if (subtitlePolicy.present &&
+        !kVideoDownloadSubscriptionSubtitlePolicies.contains(
+          subtitlePolicy.value,
+        )) {
+      throw const FormatException(
+        'subtitlePolicy must be none / bestEffort / required',
+      );
+    }
+    if (filterJson.present && jsonDecode(filterJson.value) is! Map) {
+      throw const FormatException('filterJson must be a JSON object');
+    }
+  }
+
+  final Value<String> searchQuery;
+  final Value<int?> startAfterEpisode;
+  final Value<String> subtitlePolicy;
+  final Value<int?> targetSourceId;
+  final Value<String> filterJson;
+
+  bool get isEmpty =>
+      !searchQuery.present &&
+      !startAfterEpisode.present &&
+      !subtitlePolicy.present &&
+      !targetSourceId.present &&
+      !filterJson.present;
+}
+
+/// 订阅字幕策略的合法取值（与表列 / 创建请求同一组）。
+const Set<String> kVideoDownloadSubscriptionSubtitlePolicies = <String>{
+  'none',
+  'bestEffort',
+  'required',
+};
 
 /// wire 编码（客户端 `HostSubscription.fromJson` 的镜像；只挑 UI 要的列，
 /// 后端四元组不出 wire——它是 host 内部事）。

@@ -1,0 +1,6 @@
+## BUG-5778 · fushi-database-subclass-overrides
+- **报告**：2026-12-02（PR #4796 复审：BUG-5768 的余项与已修项共用一个 ①，被 `[x] ①` 一起标成已修复，从待办里消失；拆出本号单独跟踪）
+- **真实性**：✅ 真缺口。`FushiDatabase`（`packages/fushi_core/lib/src/database/database.dart` 的类声明）是 `base class` 而不是 `final class`：库外仍可继承。继承者压掉 `@nonVirtual`（`// ignore: invalid_override_of_non_virtual_member`，测试 `fushi/test/media/audiobook/reader_progress_store_test.dart` 的 `_HoldingDatabase` 就是这样造的）后能在事务外**只跑一次**进度仓的落库 action——写入照常裁决、照常广播，丢的是这次写入的原子性；也能覆写 drift 的其它基础成员（`executor`、`into`、`customStatement`…）改变任何表的写入。`reader_position_single_writer` 规则按静态 callee 信任 `FushiDatabase.transaction`，这条信任在运行期只靠 `@nonVirtual` 分析诊断 + 一次性票据兜着（BUG-5768 已修的三层），不是编译期保证。
+- **[ ] ① 未修复** — 根本方案：`FushiDatabase` 改 `final class`。阻塞点：`fushi/test`、`fushi/integration_test` 下 23 个测试替身（计数、注入故障、在读写之间插闸门）靠继承覆写**领域方法**，改 `final` 必须把它们全部迁到「真库 + drift `QueryInterceptor` / 执行器包装」——按 SQL 而不是按领域方法注入；有的替身（`runIfIntPrefUnchanged` 的 CAS 闸门、`syncDictionaryHistory` 的整段替换）要重写用例本身。属于测试基建的整体迁移，单独一轮做；做完后 `@nonVirtual` 与票据保留为纵深，`_HoldingDatabase` 那组用例改成断言「库外继承编译不过」的守卫（或删掉）。
+- **[ ] ② 未加自动化测试** — 改 `final` 后加守卫：`packages/fushi_core` 外不得出现 `extends FushiDatabase` / `implements FushiDatabase`（`final` 本身让编译器报错，守卫防有人退回 `base`）。
+- **备注**：拆自 BUG-5768（已修的三层：`base class`、`transaction` 标 `@nonVirtual`、进度仓 action 一次性票据）。分支 fix/wave4-nits3。

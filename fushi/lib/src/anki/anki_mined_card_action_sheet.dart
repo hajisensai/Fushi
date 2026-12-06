@@ -2,7 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
+import 'package:fushi/src/anki/anki_field_value_view.dart';
 import 'package:fushi/src/anki/anki_overwrite_fields_selector.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
+    show adaptiveSegmentedButton;
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -639,14 +642,9 @@ String _viewLabel(BaseAnkiRepository repo) {
 /// Values remain selectable in view mode and retain their complete HTML in
 /// diff mode; no hidden truncation is permitted when approving a patch.
 class _AnkiNoteField extends StatelessWidget {
-  const _AnkiNoteField({
-    required this.label,
-    required this.value,
-    this.raw = false,
-  });
+  const _AnkiNoteField({required this.label, required this.value});
   final String label;
   final String value;
-  final bool raw;
 
   @override
   Widget build(BuildContext context) {
@@ -666,7 +664,7 @@ class _AnkiNoteField extends StatelessWidget {
         ),
         const SizedBox(height: 2),
         SelectableText(
-          raw || preview.isEmpty ? value : preview,
+          preview.isEmpty ? value : preview,
           style: theme.textTheme.bodyMedium,
         ),
       ],
@@ -703,6 +701,7 @@ class _AnkiSourceNoteChangesDialog extends StatefulWidget {
 class _AnkiSourceNoteChangesDialogState
     extends State<_AnkiSourceNoteChangesDialog> {
   final Set<String> _selected = <String>{};
+  AnkiFieldViewMode _mode = AnkiFieldViewMode.preview;
   @override
   Widget build(BuildContext context) {
     final List<String> changed = widget.candidate.keys
@@ -726,6 +725,25 @@ class _AnkiSourceNoteChangesDialogState
             children: <Widget>[
               Text(t.card_source_review_conflict_warning),
               const SizedBox(height: 12),
+              if (changed.isNotEmpty) ...<Widget>[
+                adaptiveSegmentedButton<AnkiFieldViewMode>(
+                  context: context,
+                  segments: <ButtonSegment<AnkiFieldViewMode>>[
+                    ButtonSegment<AnkiFieldViewMode>(
+                      value: AnkiFieldViewMode.preview,
+                      label: Text(t.card_source_review_view_preview),
+                    ),
+                    ButtonSegment<AnkiFieldViewMode>(
+                      value: AnkiFieldViewMode.source,
+                      label: Text(t.card_source_review_view_source),
+                    ),
+                  ],
+                  selected: <AnkiFieldViewMode>{_mode},
+                  onSelectionChanged: (Set<AnkiFieldViewMode> s) =>
+                      setState(() => _mode = s.first),
+                ),
+                const SizedBox(height: 12),
+              ],
               if (changed.isEmpty) Text(t.card_source_review_no_changes),
               for (final String field in changed)
                 FushiExpansionTile(
@@ -744,16 +762,16 @@ class _AnkiSourceNoteChangesDialogState
                   ),
                   childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   children: <Widget>[
-                    _AnkiNoteField(
+                    AnkiFieldValueView(
                       label: t.card_source_review_before,
                       value: widget.original[field]!,
-                      raw: true,
+                      mode: _mode,
                     ),
                     const SizedBox(height: 12),
-                    _AnkiNoteField(
+                    AnkiFieldValueView(
                       label: t.card_source_review_after,
                       value: widget.candidate[field]!,
-                      raw: true,
+                      mode: _mode,
                     ),
                   ],
                 ),
