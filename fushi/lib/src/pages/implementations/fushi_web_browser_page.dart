@@ -831,43 +831,37 @@ class _WebBrowserSiteTile extends StatelessWidget {
 const String _kKeyBridgeHandler = 'onWebBrowserShortcutKey';
 
 /// 浏览器快捷键的键盘桥：作为一个内部功能挂到每个标签页（WebView 持焦时键只在
-/// DOM 里，见 docs/agent/focus-ownership.md「键盘桥」）。键表取自当前注册表里
-/// [ShortcutScope.webBrowser] 的全部键盘绑定（token 即 `InputBinding.serialize()`）。
+/// DOM 里，见 docs/agent/focus-ownership.md「键盘桥」）。键表见 [webBrowserKeyBridgeTokens]。
 class _ShortcutKeyBridge extends WebBrowserFeature {
   _ShortcutKeyBridge({required this.registry, required this.onToken});
 
   final FushiShortcutRegistry registry;
   final void Function(WebBrowserTab tab, String token) onToken;
 
+  /// 每个活 WebView 一份弹窗键开关的推送（[DictionaryPopupKeyBridgeSync]）。
+  final Map<WebBrowserTab, DictionaryPopupKeyBridgeSync> _popupKeySyncs =
+      <WebBrowserTab, DictionaryPopupKeyBridgeSync>{};
+
   @override
   String get id => 'shell-shortcut-key-bridge';
 
-  List<String> _tokens() => <String>[
-    for (final ShortcutAction action in <ShortcutAction>[
-      ...ShortcutAction.actionsForScope(ShortcutScope.webBrowser),
-      // 查词弹窗自己的四个动作（BUG-5872）：网页持焦时弹窗的键也要回到 Dart，按浏览器
-      // 计划解析（弹窗可见时覆盖层参与）。输入框里打字照常放行（见桥脚本）。
-      ...ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
-    ])
-      for (final InputBinding binding
-          in registry.bindingsFor(action).keyboardBindings)
-        // bridgeToken 而非 serialize()：小键盘键（Ctrl+小键盘 + / - / 0）的持久化
-        // token 是 `#<keyId>`，页内按 DOM code 拼出的 token 永远对不上它。
-        binding.bridgeToken,
-  ];
-
   @override
-  List<UserScript> userScripts() => <UserScript>[
-    UserScript(
-      groupName: 'fushi-web-browser-shortcuts',
-      source: webViewKeyBridgeScript(
-        handlerName: _kKeyBridgeHandler,
-        keys: _tokens(),
-        stopPropagation: true,
+  List<UserScript> userScripts() {
+    final ({List<String> keys, List<String> popupKeys}) tokens =
+        webBrowserKeyBridgeTokens(registry);
+    return <UserScript>[
+      UserScript(
+        groupName: 'fushi-web-browser-shortcuts',
+        source: webViewKeyBridgeScript(
+          handlerName: _kKeyBridgeHandler,
+          keys: tokens.keys,
+          popupKeys: tokens.popupKeys,
+          stopPropagation: true,
+        ),
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
       ),
-      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-    ),
-  ];
+    ];
+  }
 
   @override
   void onWebViewCreated(WebBrowserTab tab, InAppWebViewController controller) {
@@ -880,7 +874,64 @@ class _ShortcutKeyBridge extends WebBrowserFeature {
         return null;
       },
     );
+    _popupKeySyncs.remove(tab)?.dispose();
+    _popupKeySyncs[tab] = DictionaryPopupKeyBridgeSync(
+      evaluate: (String source) =>
+          controller.evaluateJavascript(source: source),
+    );
   }
+
+  @override
+  Future<void> onLoadStop(
+    WebBrowserTab tab,
+    InAppWebViewController controller,
+    Uri? url,
+  ) async {
+    // document-start 的键桥随每次导航重装，开关要按当前可见性补推。
+    _popupKeySyncs[tab]?.documentReady();
+  }
+
+  @override
+  void onWebViewDisposed(WebBrowserTab tab) =>
+      _popupKeySyncs.remove(tab)?.dispose();
+
+  @override
+  void onTabClosed(WebBrowserTab tab) => _popupKeySyncs.remove(tab)?.dispose();
+
+  @override
+  void dispose() {
+    for (final DictionaryPopupKeyBridgeSync sync in _popupKeySyncs.values) {
+      sync.dispose();
+    }
+    _popupKeySyncs.clear();
+  }
+}
+
+/// 浏览器键桥的两张键表（token 用 [InputBinding.bridgeToken] 而非 `serialize()`：小键盘键
+/// （Ctrl+小键盘 + / - / 0）的持久化 token 是 `#<keyId>`，页内按 DOM code 拼出的 token
+/// 永远对不上它）：
+/// * [keys]：[ShortcutScope.webBrowser] 的全部键盘绑定，恒截获；
+/// * [popupKeys]：查词弹窗自己四个动作的键（BUG-5872：网页持焦时弹窗的键也要回到 Dart，
+///   按浏览器计划解析），**只在有可见弹窗时**截获——网页是第三方内容，弹窗没开时网站
+///   照常收到这些组合键（默认 Ctrl+Enter）。已在 [keys] 里的不重复。
+({List<String> keys, List<String> popupKeys}) webBrowserKeyBridgeTokens(
+  FushiShortcutRegistry registry,
+) {
+  List<String> tokensOf(Iterable<ShortcutAction> actions) => <String>{
+    for (final ShortcutAction action in actions)
+      for (final InputBinding binding
+          in registry.bindingsFor(action).keyboardBindings)
+        binding.bridgeToken,
+  }.toList(growable: false);
+  final List<String> keys = tokensOf(
+    ShortcutAction.actionsForScope(ShortcutScope.webBrowser),
+  );
+  return (
+    keys: keys,
+    popupKeys: tokensOf(
+      ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
+    ).where((String t) => !keys.contains(t)).toList(growable: false),
+  );
 }
 
 /// app 内通用浏览器的全屏浏览页（五端），由入口页 [FushiWebBrowserHomePage] 经

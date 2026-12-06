@@ -28,12 +28,6 @@ const List<ShortcutAction> kLyricsBridgedActions = <ShortcutAction>[
   ShortcutAction.audiobookToggleLyricsMode,
   ShortcutAction.audiobookToggleLyricsMask,
   ShortcutAction.globalBack,
-  // 查词弹窗自己的四个动作（BUG-5872）：正文 / 歌词文档持焦时弹窗的键也要回到 Dart，
-  // 解析走阅读器计划，弹窗可见时覆盖层先命中（[_executeShortcutAction] 在弹窗上执行）。
-  ShortcutAction.popupNextEntry,
-  ShortcutAction.popupPrevEntry,
-  ShortcutAction.popupMineEntry,
-  ShortcutAction.popupPlayAudio,
 ];
 
 /// 歌词文档键桥的 token 表：裸 Space 恒在（[kLyricsKeyBridgeSpaceToken]），其余按注册表
@@ -297,6 +291,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       keyBridgeScript: webViewKeyBridgeScript(
         handlerName: 'onLyricsKey',
         keys: lyricsKeyBridgeTokens(appModel.shortcutRegistry),
+        popupKeys: readerPopupKeyBridgeTokens(
+          appModel.shortcutRegistry,
+          alwaysTokens: lyricsKeyBridgeTokens(appModel.shortcutRegistry),
+        ),
         viaEventBridge: true,
       ),
     );
@@ -1533,6 +1531,8 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         identical(controller, _lyrics.controller);
     if (!currentLyricsLoad()) return;
     _rebuild(_lyrics.markPageReady);
+    // 新文档的弹窗键开关按当前可见性补推（[readerPopupKeyBridgeTokens]）。
+    _popupKeySync.documentReady();
     // 首次进入歌词模式的提示对话框：挂在歌词文档真正就绪的这一刻消费一次性旗。
     if (_lyrics.takeHintOnReady()) _showLyricsModeHintIfNeeded();
     // 动画开关（系统「减弱动态效果」/ 墨水屏，判据唯一来源 fushiMotionEnabled）：

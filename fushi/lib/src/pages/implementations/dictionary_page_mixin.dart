@@ -187,6 +187,24 @@ mixin DictionaryPageMixin {
   /// 按下）。默认 no-op 故恒 false。
   bool onDictionaryPopupInputToken(String token) => false;
 
+  /// 弹窗回传 token 在本 mixin 宿主上的统一入口：本 mixin 建的嵌套层与自己建弹窗层的
+  /// 宿主（安卓独立查词窗 `PopupDictionaryPage`）都接这一个，弹窗自己四个动作的键在
+  /// 弹窗持焦时也回得到 Dart（BUG-5872）。
+  ///
+  /// BUG-2627：对话框期间（选择句子上下文 / 已制卡动作 / 打开卡片）弹窗虽被停靠屏外却
+  /// 仍然挂载，DOM 还可能拿着系统键盘焦点——一个被绑的键就能把对话框**背后**的整条
+  /// 浮层栈关掉（连带清空制卡草稿）。与 barrier 和浮层可见性共用同一道门
+  /// （[lookupPopupHiddenByDialog]）：对话框期间这条通道不落地。
+  void routeDictionaryPopupHostInputToken(String token) {
+    if (lookupPopupHiddenByDialog) return;
+    routeDictionaryPopupInputToken(
+      registry: mixinAppModel.shortcutRegistry,
+      token: token,
+      hostSurface: dictionaryPopupInputSurface,
+      onHostToken: onDictionaryPopupInputToken,
+    );
+  }
+
   /// 指针落在**弹窗矩形之外**、按下鼠标非主键（挂在 [LookupDismissBarrier] 上）。
   ///
   /// 与 `BaseSourcePageState` 的同名钩子同一套契约：弹窗可见期间 barrier 的命中行为是
@@ -1405,6 +1423,8 @@ mixin DictionaryPageMixin {
       child: _wrapPopupContent(
         wrapContent,
         DictionaryPopupLayer(
+          // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
+          shortcutRouting: DictionaryPopupShortcutRouting.stack,
           result: entry.result,
           restoreScrollTop: entry.restoreScrollTop,
           lookupSession: entry.lookupSession,
@@ -1423,22 +1443,9 @@ mixin DictionaryPageMixin {
           // BUG-1269：弹窗是原生 WebView，指针落上去后宿主收不到键盘/鼠标——把宿主
           // 声明的那些输入交回来（表由注册表当前绑定实时导出，改键立即跟随）。
           inputSpec: dictionaryPopupInputSpec,
-          // BUG-2627：对话框期间（选择句子上下文 / 已制卡动作 / 打开卡片）弹窗
-          // 虽被停靠屏外却仍然挂载，DOM 还可能拿着系统键盘焦点——一个被绑的键就
-          // 能把对话框**背后**的整条浮层栈关掉（连带清空制卡草稿），而用户在对话
-          // 框里什么都看不见。与 barrier（[shouldShowLookupDismissBarrier]）和浮层
-          // 可见性（[parkedPopupLayer] 的 `visible`）共用同一道门：对话框期间这条
-          // 通道也不许落地。
           mineShortcutAction: dictionaryPopupMineShortcutAction,
-          onHostInputToken: (String token) {
-            if (lookupPopupHiddenByDialog) return;
-            routeDictionaryPopupInputToken(
-              registry: mixinAppModel.shortcutRegistry,
-              token: token,
-              hostSurface: dictionaryPopupInputSurface,
-              onHostToken: onDictionaryPopupInputToken,
-            );
-          },
+          // 对话框期间不落地（BUG-2627），门在 [routeDictionaryPopupHostInputToken] 里。
+          onHostInputToken: routeDictionaryPopupHostInputToken,
           // TODO-407②：平台/偏好级"滑动关闭"开关（Windows/Linux 默认 false）。
           enableSwipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
           // BUG-2770：触摸 / 触控笔滑关未设置时所有平台默认开（鼠标仍按上一行）。

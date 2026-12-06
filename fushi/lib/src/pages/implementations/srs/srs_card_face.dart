@@ -82,6 +82,7 @@ class SrsCardFace {
     required this.languageCode,
     required this.onBridgeKey,
     this.bridgeKeys = kSrsReviewBridgeKeys,
+    this.popupBridgeKeys = const <String>[],
     this.layout = SrsCardLayout.auto,
     this.pageZoom,
     this.fushiCard = false,
@@ -122,6 +123,11 @@ class SrsCardFace {
   /// （`srsReviewBridgeTokens`，可改键），浏览页的预览用 [kSrsBrowseBridgeKeys]；
   /// 不传时是复习页出厂默认键的固定表 [kSrsReviewBridgeKeys]。
   final List<String> bridgeKeys;
+
+  /// 查词弹窗自己四个动作的键（复习页的 `srsReviewPopupBridgeTokens`），走键桥的
+  /// `popupKeys`：**只在有可见弹窗时**截获（BUG-5872），平时留给卡面——卡片模板脚本
+  /// 可能自己用这些键。开关由卡面 WebView 的 [DictionaryPopupKeyBridgeSync] 推。
+  final List<String> popupBridgeKeys;
 
   /// 卡面版式：默认按卡面宽度自动（模板的断点）；外观页预览强制成手机 / 桌面版式。
   final SrsCardLayout layout;
@@ -238,6 +244,7 @@ class SrsCardFace {
     languageCode: languageCode,
     onBridgeKey: onBridgeKey,
     bridgeKeys: bridgeKeys,
+    popupBridgeKeys: popupBridgeKeys,
     layout: layout,
     pageZoom: pageZoom,
     fushiCard: fushiCard,
@@ -269,6 +276,7 @@ class SrsCardFace {
     languageCode: languageCode,
     onBridgeKey: onBridgeKey,
     bridgeKeys: bridgeKeys,
+    popupBridgeKeys: popupBridgeKeys,
     layout: layout,
     pageZoom: pageZoom,
     fushiCard: fushiCard,
@@ -879,9 +887,13 @@ NavigationActionPolicy srsCardNavigationPolicy(
 /// 挂在 `window` 捕获阶段，并由外壳 `<head>` 先于卡片内容装好（[srsCardShellHtml]）：
 /// 卡片模板（导入的 Lapis 等）自己的 keydown 监听在它之后，截不走翻面 / 评分键
 /// （OO3O-3ljda：macOS 上点过卡面后 WKWebView 持有 first responder，按键只剩这条桥）。
-String srsCardFaceBridgeScript(List<String> keys) => webViewKeyBridgeScript(
+String srsCardFaceBridgeScript(
+  List<String> keys, {
+  List<String> popupKeys = const <String>[],
+}) => webViewKeyBridgeScript(
   handlerName: _kSrsBridgeHandler,
   keys: keys,
+  popupKeys: popupKeys,
   forwardRepeats: false,
   stopPropagation: true,
   listenOnWindow: true,
@@ -941,10 +953,12 @@ final String srsReviewKeyBridgeScript = srsCardFaceBridgeScript(
 );
 
 /// [keys] 对应的卡面键盘桥脚本（复习页那份只生成一次）。
-String srsCardFaceBridgeScriptFor(List<String> keys) =>
-    identical(keys, kSrsReviewBridgeKeys)
+String srsCardFaceBridgeScriptFor(
+  List<String> keys, {
+  List<String> popupKeys = const <String>[],
+}) => identical(keys, kSrsReviewBridgeKeys) && popupKeys.isEmpty
     ? srsReviewKeyBridgeScript
-    : srsCardFaceBridgeScript(keys);
+    : srsCardFaceBridgeScript(keys, popupKeys: popupKeys);
 
 String _cssColor(Color c) =>
     '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
@@ -1558,7 +1572,10 @@ class SrsCardFaceDocument {
     );
     return SrsCardFaceDocument(
       hostScript: hostScript,
-      bridgeScript: srsCardFaceBridgeScriptFor(face.bridgeKeys),
+      bridgeScript: srsCardFaceBridgeScriptFor(
+        face.bridgeKeys,
+        popupKeys: face.popupBridgeKeys,
+      ),
       themeCss: srsCardThemeCss(
         dark: dark,
         background: background,
@@ -2126,6 +2143,14 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     implements SrsCardLookupSurface, PopupBodyWebViewProvider {
   InAppWebViewController? _controller;
 
+  /// 键桥里弹窗动作的键（[SrsCardFace.popupBridgeKeys]）只在有可见查词弹窗时截获：
+  /// 开关跟随登记处推进当前卡面文档，每次注入键桥后补推（[_injectBridge]）。
+  late final DictionaryPopupKeyBridgeSync _popupKeySync =
+      DictionaryPopupKeyBridgeSync(
+        evaluate: (String source) async =>
+            _controller?.evaluateJavascript(source: source),
+      );
+
   @override
   Object? get popupBodyWebViewId => _controller?.getViewId();
 
@@ -2374,6 +2399,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
 
   @override
   void dispose() {
+    _popupKeySync.dispose();
     _detachPageWindow(widget.face.pageWindow);
     _liveFaces--;
     _lookup?.unregister(this);
@@ -2671,8 +2697,13 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     try {
       // 外壳 `<head>` 已装好桥；这里重放只刷新键表（脚本幂等，listener 只装一次）。
       await controller.evaluateJavascript(
-        source: srsCardFaceBridgeScriptFor(widget.face.bridgeKeys),
+        source: srsCardFaceBridgeScriptFor(
+          widget.face.bridgeKeys,
+          popupKeys: widget.face.popupBridgeKeys,
+        ),
       );
+      // 新文档的弹窗键开关按当前可见性补推。
+      _popupKeySync.documentReady();
       await controller.evaluateJavascript(source: kSrsCardLinkScript);
       if (widget.face.onImageTap != null) {
         await controller.evaluateJavascript(source: kSrsCardImageTapScript);

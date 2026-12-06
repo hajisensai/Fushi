@@ -205,8 +205,6 @@ List<String> srsReviewBridgeTokens(FushiShortcutRegistry registry) {
   for (final ShortcutAction action in <ShortcutAction>[
     ...ShortcutAction.actionsForScope(ShortcutScope.srsReview),
     ShortcutAction.globalBack,
-    // 查词弹窗自己的四个动作（BUG-5872）：卡面持焦时弹窗的键也要回到 Dart。
-    ...ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
   ]) {
     for (final InputBinding binding
         in registry.bindingsFor(action).keyboardBindings) {
@@ -214,6 +212,24 @@ List<String> srsReviewBridgeTokens(FushiShortcutRegistry registry) {
     }
   }
   add('Escape');
+  return tokens;
+}
+
+/// 卡面键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5872：卡面持焦时弹窗的键也要
+/// 回到 Dart），**只在有可见弹窗时**截获——卡片模板脚本平时照常收到这些键。已在
+/// [srsReviewBridgeTokens] 里的不重复。
+List<String> srsReviewPopupBridgeTokens(FushiShortcutRegistry registry) {
+  final List<String> always = srsReviewBridgeTokens(registry);
+  final List<String> tokens = <String>[];
+  for (final ShortcutAction action in ShortcutAction.actionsForScope(
+    ShortcutScope.dictionaryPopup,
+  )) {
+    for (final InputBinding binding
+        in registry.bindingsFor(action).keyboardBindings) {
+      final String token = binding.bridgeToken;
+      if (!always.contains(token) && !tokens.contains(token)) tokens.add(token);
+    }
+  }
   return tokens;
 }
 
@@ -1940,6 +1956,15 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     return _bridgeKeys;
   }
 
+  /// 卡面键桥的弹窗键表（[srsReviewPopupBridgeTokens]），同样按内容复用实例。
+  List<String> _popupBridgeKeys = const <String>[];
+
+  List<String> _currentPopupBridgeKeys() {
+    final List<String> fresh = srsReviewPopupBridgeTokens(_shortcuts);
+    if (!listEquals(fresh, _popupBridgeKeys)) _popupBridgeKeys = fresh;
+    return _popupBridgeKeys;
+  }
+
   /// WebView 持焦时经键盘桥回传的 token：反解析成绑定后走与 Flutter 焦点路径同一个
   /// `resolve`；本页没中的再按 universal 解析「返回上一级」（桥已
   /// preventDefault 掐掉了这次按键，不自己兜底它就被吞了）。
@@ -2723,10 +2748,12 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     required SrsCardGestureArming gestureArming,
   }) {
     final List<String> bridgeKeys = _currentBridgeKeys();
+    final List<String> popupBridgeKeys = _currentPopupBridgeKeys();
     final bool inlineEdit = ref.watch(srsReviewInlineEditProvider);
     final Object inputs = (
       inlineEdit,
       bridgeKeys,
+      popupBridgeKeys,
       gestureArming,
       detail?.card.id,
       detail?.noteType.builtinKey,
@@ -2753,6 +2780,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       languageCode: language.isEmpty ? null : language,
       onBridgeKey: _onBridgeKey,
       bridgeKeys: bridgeKeys,
+      popupBridgeKeys: popupBridgeKeys,
       fushiCard: detail?.noteType.builtinKey == kSrsBuiltinFushiCardKey,
       pageZoom: zoom == 1 ? null : zoom,
       onZoomWheel: _zoomWheel,
