@@ -3,7 +3,7 @@
 /// host 的路由处理代码（`fushi_sync_server*`、`local_library_host_service*`）禁止同步
 /// 文件 IO（守卫 `host_route_sync_io_guard_test.dart`）：app 当 host 时它们跑在 UI
 /// isolate 上。确实只能同步做的探测（复用的判据函数本身是同步的）集中在本文件，
-/// 每个入口都经 `Isolate.run` 进后台；入口必须是顶层函数，闭包只捕获显式参数。
+/// 每个入口都经 `runIsolateWithRoots` 进后台；入口必须是顶层函数，闭包只捕获显式参数。
 ///
 /// ## 书单探测
 ///
@@ -19,7 +19,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
@@ -43,7 +42,7 @@ import 'package:fushi_engine/sync/pdf_sync_package.dart'
 final class HostBookProbeInput {
   HostBookProbeInput.fromRow(EpubBookRow row)
     : format = row.format,
-      extractDir = row.extractDir,
+      extractDir = rootRegistry.localPathOrEmpty(row.extractDir),
       coverPath = row.coverPath,
       epubPath = row.epubPath,
       sourceMetadata = row.sourceMetadata;
@@ -76,7 +75,7 @@ typedef HostBookProbe = ({
 /// 在一次性后台 isolate 里探测 [inputs] 的每一本书，按输入顺序交回结果。
 Future<List<HostBookProbe>> probeHostBooks(List<HostBookProbeInput> inputs) {
   if (inputs.isEmpty) return Future<List<HostBookProbe>>.value(const []);
-  return Isolate.run(
+  return runIsolateWithRoots(
     () => <HostBookProbe>[for (final HostBookProbeInput i in inputs) _probe(i)],
     debugName: 'host-book-probes',
   );
@@ -117,7 +116,7 @@ Future<MokuroPayload?> readExportableVolumeInIsolate({
   required String extractDir,
   required String jsonPath,
   required bool rootMarker,
-}) => Isolate.run(() {
+}) => runIsolateWithRoots(() {
   if (rootMarker) return readExportableMangaPayload(extractDir);
   if (!hasExportableMangaContent(extractDir)) return null;
   return parseMangaJson(File(jsonPath).readAsStringSync());
@@ -127,7 +126,7 @@ Future<MokuroPayload?> readExportableVolumeInIsolate({
 Future<void> pruneOnlineMangaPageCacheInIsolate(
   String rootPath,
   String keepPath,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () =>
       pruneOnlineMangaPageCache(Directory(rootPath), keep: Directory(keepPath)),
   debugName: 'prune-online-manga-pages',

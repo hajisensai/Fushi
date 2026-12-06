@@ -17,7 +17,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
+import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow, parseContract;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
@@ -37,7 +37,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -191,7 +190,7 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     final int gen = ++_loadGen;
     try {
       await _load(gen);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsConflictsPage.reload', e, stack);
       if (mounted && gen == _loadGen) {
         setState(() {
@@ -234,11 +233,17 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     final List<(SrsEntityKind?, String)> refs = <(SrsEntityKind?, String)>[
       for (final (SrsEntityKind kind, String id, SrsRegister _) in raw)
         (kind, id),
-      for (final Map<String, Object?> c in heldRaw)
-        (
-          SrsEntityKind.tryParse(c['entityKind'] as String?),
-          c['entity'] as String? ?? '',
-        ),
+      ...parseContract(
+        'sync2 held deletes',
+        heldRaw,
+        (reply) => <(SrsEntityKind?, String)>[
+          for (final Map<String, Object?> c in reply)
+            (
+              SrsEntityKind.tryParse(c['entityKind'] as String?),
+              c['entity'] as String? ?? '',
+            ),
+        ],
+      ),
     ];
     final _EntityLabels labels = await _EntityLabels.load(
       store,
@@ -261,20 +266,25 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
               : const <String, String>{},
         ),
     ];
-    final List<_HeldDelete> held = <_HeldDelete>[
-      for (final Map<String, Object?> c in heldRaw)
-        _HeldDelete(
-          id: c['id'] as String? ?? '',
-          kind: c['kind'] as String? ?? '',
-          by: c['by'] as String? ?? '',
-          others: (c['others'] as num?)?.toInt() ?? 0,
-          at: (c['at'] as num?)?.toInt() ?? 0,
-          label: labels.of(
-            SrsEntityKind.tryParse(c['entityKind'] as String?),
-            c['entity'] as String? ?? '',
+    // 内核 sync2 冲突回包（契约数据：形状不符是两侧代码不一致）。
+    final List<_HeldDelete> held = parseContract(
+      'sync2 held deletes',
+      heldRaw,
+      (reply) => <_HeldDelete>[
+        for (final Map<String, Object?> c in reply)
+          _HeldDelete(
+            id: c['id'] as String? ?? '',
+            kind: c['kind'] as String? ?? '',
+            by: c['by'] as String? ?? '',
+            others: (c['others'] as num?)?.toInt() ?? 0,
+            at: (c['at'] as num?)?.toInt() ?? 0,
+            label: labels.of(
+              SrsEntityKind.tryParse(c['entityKind'] as String?),
+              c['entity'] as String? ?? '',
+            ),
           ),
-        ),
-    ];
+      ],
+    );
     final List<SrsDuplicateGroup> duplicates = await store
         .duplicateNoteGroups();
     final SrsDeviceDirectory devices = await srsLoadDeviceDirectory(store);
@@ -640,14 +650,13 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final FushiToolbarItem? bulk = _bulkItem;
     return FushiPageScaffold(
       title: t.srs_conflicts_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context, bulk),
-      actions: (apple || masthead) && bulk != null
+      header: _buildTopBar(context, bulk),
+      actions: masthead && bulk != null
           ? <Widget>[
               FushiIconButton(
                 key: bulk.key,

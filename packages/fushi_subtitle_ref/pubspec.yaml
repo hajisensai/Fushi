@@ -1,0 +1,16 @@
+name: fushi_subtitle_ref
+resolution: workspace
+description: >-
+  字幕选择的类型化身份 SubtitleTrackRef 与冻结字符串编码（`off:` / `embedded:<n>` /
+  `hostsidecar:<名>` / 路径）互转的唯一实现（H3，BUG-5840 / BUG-5861）。库列、偏好值、
+  播放器控制 wire、CLI 共用：fushi_core（库列类型 StoredSubtitleSource、换根改写的
+  SubtitleSourceShape）与 fushi_cli（wire / 人读标签）都依赖本包。不放 fushi_core 是因为
+  fushi_cli 用 `dart compile exe` 直出、不能背上 sqlite3 的 build hook；不放 fushi_cli 是因为
+  fushi_core 不该依赖命令行包。纯 Dart，零依赖。
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+
+dev_dependencies:
+  test: ^1.24.0

@@ -47,7 +47,6 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -137,8 +136,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   Future<void> _load() async {
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final List<SrsNoteTypeView> types = await store.noteTypes();
       // 只取牌组名：deckSummaries 会对 RWKV 牌组全量推理，编辑页打开会很慢。
       final List<SrsDeckChoice> decks = await srsDeckChoices(store);
@@ -147,7 +145,9 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
       String deckId = widget.initialDeckId ?? store.defaultDeckId;
       if (widget.noteId != null) {
         note = await store.note(widget.noteId!);
-        if (note == null) throw StateError('note ${widget.noteId} not found');
+        if (note == null) {
+          throw SrsUnavailableException.missing('note ${widget.noteId}');
+        }
         type = await store.noteType(note.noteTypeId);
         deckId = note.deckId ?? store.defaultDeckId;
       } else {
@@ -174,7 +174,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         _applyType(type, from: note);
         if (note != null) _tags.text = note.tags.join(' ');
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteEditorPage.load', e, stack);
       if (mounted) {
         setState(() {
@@ -563,13 +563,12 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: _title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               for (final FushiToolbarItem item in <FushiToolbarItem>[
                 ?_previewItem,

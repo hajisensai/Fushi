@@ -22,6 +22,9 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
+import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart'
+    show VideoDownloadPathMapping;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -32,6 +35,7 @@ import 'package:fushi/src/sync/app_download_host.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 const VideoDownloadBackendIdentity _identity = VideoDownloadBackendIdentity(
   kind: 'embedded',
@@ -56,6 +60,7 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = SyncRepository(db);
     pipeline = VideoDownloadPipelineService(
+      hooks: testPipelineHooks(),
       database: db,
       resourceRegistry: VideoResourceRegistry(const <VideoResourceProvider>[]),
       backendResolver: (_) async => throw StateError('pipeline not started'),
@@ -87,6 +92,8 @@ void main() {
     targetSourceId: () async => sourceId,
     resourceRegistry: () => null,
     subscriptionService: () => null,
+    isManagedVideoSource: (int id) async => id == sourceId,
+    pathMappings: (String? profileId) => const <VideoDownloadPathMapping>[],
   );
 
   Future<FushiSyncServer> startHost(AppDownloadHost downloads) async {
@@ -159,8 +166,8 @@ void main() {
     expect(job, isNotNull);
     expect(job!.title, 'A Novel');
     expect(
-      job.organizationPolicy,
-      manualDiscoveryOrganizationPolicy(DiscoveryMediaKind.novel),
+      job.organization,
+      const DiscoveryImportOrganization(DiscoveryMediaKind.novel),
     );
     expect(job.targetSourceId, isNull, reason: '非视频域不需要受管视频来源');
     expect(
@@ -289,7 +296,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: p.basename(downloaded.path),
         currentRelativePath: p.basename(downloaded.path),
-        finalAbsolutePath: Value<String?>(downloaded.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(downloaded.path),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -337,7 +346,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: p.basename(downloaded.path),
           currentRelativePath: p.basename(downloaded.path),
-          finalAbsolutePath: Value<String?>(downloaded.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(downloaded.path),
+          ),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
           createdAt: now,
@@ -420,6 +431,7 @@ void main() {
     );
     final VideoDownloadPipelineService
     withTorrents = VideoDownloadPipelineService(
+      hooks: testPipelineHooks(),
       database: db,
       resourceRegistry: VideoResourceRegistry(const <VideoResourceProvider>[]),
       backendResolver: (_) async => throw StateError('pipeline not started'),
@@ -440,6 +452,8 @@ void main() {
         targetSourceId: () async => sourceId,
         resourceRegistry: () => null,
         subscriptionService: () => null,
+        isManagedVideoSource: (int id) async => id == sourceId,
+        pathMappings: (String? profileId) => const <VideoDownloadPathMapping>[],
       ),
     );
     final HttpClient http = HttpClient();

@@ -4,6 +4,7 @@ import 'package:fushi/src/creator/enhancement.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 
 /// An enhancement used to view and manage the Stash.
 ///
@@ -35,12 +36,15 @@ class OpenStashEnhancement extends Enhancement {
     required CreatorModel creatorModel,
     required EnhancementTriggerCause cause,
   }) async {
+    final PopupDictionaryEntry popupDictionary = ref.read(
+      popupDictionaryEntryProvider,
+    );
     appModel.openStash(
       onSelect: (selection) {
         creatorModel.getFieldController(field).text = selection;
       },
       onSearch: (selection) {
-        appModel.openPopupDictionaryLookup(searchTerm: selection);
+        popupDictionary.openPopupDictionaryLookup(searchTerm: selection);
       },
     );
   }

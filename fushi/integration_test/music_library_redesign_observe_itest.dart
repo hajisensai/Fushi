@@ -63,7 +63,7 @@ void main() {
           title: title,
           albumArtistCredit: Value<String?>(artist),
           releaseDate: const Value<String?>('2025'),
-          coverPath: Value<String?>(cover),
+          coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
           addedAt: 1,
           updatedAt: 1,
         ),
@@ -74,7 +74,7 @@ void main() {
         tracks.add(
           MusicTracksCompanion.insert(
             trackUid: 'obs-$i-$n',
-            path: path,
+            path: rootRegistry.toStored(path),
             title: '$title #$n',
             albumUid: Value<String?>(uid),
             artistCredit: Value<String?>(artist),

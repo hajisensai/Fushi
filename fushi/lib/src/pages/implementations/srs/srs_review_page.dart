@@ -8,7 +8,7 @@
 ///   `_neutralizeBareSpace`）挂在根上，本页的 [Focus.onKeyEvent] 更近、先消费，所以空格
 ///   只在复习页有「翻面 / 良好」的含义。
 /// - WebView 卡面持有键盘焦点时，按键经键盘桥交回本页（键表按注册表当前绑定导出，
-///   [srsReviewBridgeTokens]），与 Flutter 焦点路径同一个 `resolveKeyboard`；焦点回收走
+///   [srsReviewBridgeTokens]），与 Flutter 焦点路径同一个 `resolve`；焦点回收走
 ///   [PageFocusOwnership]（不裸调 requestFocus）。
 /// - 卡面音频：当前卡所在牌组（取参数继承的 own 祖先，[SrsDeckTree.paramsOwner]）开着
 ///   「自动播放音频」时，出题 / 翻面自动按顺序播卡上的音频；「重播音频」随时手动再播（规则见
@@ -20,8 +20,7 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui'
-    show FlutterView, ViewFocusDirection, ViewFocusEvent, ViewFocusState;
+import 'dart:ui' show ViewFocusEvent;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/gestures.dart'
@@ -74,10 +73,11 @@ import 'package:fushi/src/pages/implementations/srs/srs_review_layout_sheet.dart
 import 'package:fushi/src/pages/implementations/srs/srs_template_editor_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
-    show GamepadButtonIntent;
+    show GamepadButtonIntent, resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
 import 'package:fushi/src/srs/srs_fushi_card_media.dart';
 import 'package:fushi/src/srs/srs_card_face_route.dart';
@@ -91,7 +91,6 @@ import 'package:fushi/src/srs/srs_review_edit.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
 import 'package:fushi/src/srs/srs_review_undo.dart';
-import 'package:fushi/src/sync/desktop_foreground_guard.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show FushiBackdropPage;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
@@ -103,7 +102,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -123,6 +121,8 @@ import 'package:fushi/src/srs/srs_review_freshness.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 评分按钮上的间隔文案：按界面语言给单位（文案照 Anki 答题按钮：英文 m / h / d /
 /// mo / y，中文 分钟 / 小时 / 天 / 个月 / 年），不再让「1m」与「11.1mo」混着读。
@@ -186,20 +186,6 @@ class SrsReviewPage extends ConsumerStatefulWidget {
   @visibleForTesting
   static void Function(String phase)? debugPhase;
 
-  /// 把 OS 键盘焦点交回 Flutter 视图（测试覆写以观察调用）。
-  ///
-  /// 生产实现 = `PlatformDispatcher.requestViewFocusChange`，引擎据此 `SetFocus(FlutterView)`。
-  @visibleForTesting
-  static void Function(FlutterView view) requestNativeViewFocus =
-      _requestNativeViewFocus;
-
-  static void _requestNativeViewFocus(FlutterView view) =>
-      WidgetsBinding.instance.platformDispatcher.requestViewFocusChange(
-        viewId: view.viewId,
-        state: ViewFocusState.focused,
-        direction: ViewFocusDirection.undefined,
-      );
-
   @override
   ConsumerState<SrsReviewPage> createState() => _SrsReviewPageState();
 }
@@ -240,7 +226,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final double z =
         (value.clamp(_kZoomMin, _kZoomMax) * 20).roundToDouble() / 20;
     if ((z - ref.read(srsReviewZoomProvider)).abs() < 0.001) return;
-    unawaited(ref.read(appProvider).setSrsReviewZoom(z));
+    unawaited(ref.read(preferencesRepositoryProvider).setSrsReviewZoom(z));
   }
 
   void _zoomBy(double delta) =>
@@ -367,33 +353,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 当前卡的音频设置来自哪个牌组（卡所在牌组的 own 祖先）；随换卡 / 改设置重读。
   SrsDeckView? _audioOwner;
 
-  /// 按 [cause] 收回键盘焦点，并把 **OS** 焦点一并拉回 Flutter 视图（#8）。
-  ///
-  /// 卡面 / 释义 / 查词弹窗都是原生 WebView2：指针点进去后 OS 焦点留在 WebView2，而
-  /// Flutter 这边的焦点仍认为在本页（WebView 平台视图自带的 Flutter 焦点节点就在本页
-  /// 子树里，`custom_platform_view.dart` 按下即 requestFocus）。这时 [PageFocusOwnership.reclaim]
-  /// 的 `requestFocus` 只在 Flutter 内部挪节点，视图焦点状态没变、引擎不会 `SetFocus`，
-  /// 按键继续发给那个 WebView2。卡面可见时页内键盘桥还能把空格交回来；可一旦那个
-  /// WebView2 已经不在屏上——评分换卡后原生卡面的释义 WebView 进了正面的 Offstage
-  /// 预热位、查词弹窗关掉后停进热槽——它的文档收不到可见交互，空格就此失灵，直到用户点
-  /// 一下窗口（激活窗口时宿主把焦点交回 FlutterView）。所以换卡 / 弹窗关掉这两个点，
-  /// 在判据放行后显式请求视图焦点；主窗不在前台时不请求（[DesktopForegroundGuard]，
-  /// 免得把主窗抬到别的程序之上，BUG-1619）。
-  ///
-  /// 2026-10-23 Windows 实测（`integration_test/srs_review_os_focus_itest.dart`，读
-  /// `GetGUIThreadInfo.hwndFocus`）：卡面 / 释义 WebView 走 composition 宿主，指针经插件
-  /// `SendMouseInput` 转发，点进去后 OS 焦点**仍在 FLUTTERVIEW**，上面那条「OS 焦点留在
-  /// WebView2」的链在当前宿主下不成立；评分换卡后 Flutter 焦点由 [PageFocusOwnership]
-  /// 收回本页，真投递的空格照常翻面（去掉下面的视图焦点请求同样通过）。请求保留为窗口
-  /// 宿主模式（`--fushi-windowed-hosting`，WebView2 是真子窗口）下的防护，代价是一次
-  /// 空操作的 SetFocus。
-  void _reclaim(FocusReclaimCause cause) {
-    if (!_focusOwnership.reclaim(cause)) return;
-    if (!DesktopForegroundGuard.isMainWindowForeground()) return;
-    final FlutterView? view = View.maybeOf(context);
-    if (view != null) SrsReviewPage.requestNativeViewFocus(view);
-  }
-
   /// 本页焦点取证（OO3O-3ljda：macOS 上点过卡面后空格失灵）：Flutter 焦点离开 / 回到本页、
   /// 窗口视图焦点变化各记一条，封顶 [_kMaxFocusReports] 条免得刷满诊断日志。与卡面的
   /// `SrsWebCardFace.keyNotBridged`（页面收到了键却没交回）合起来能分清键落在了哪一层。
@@ -422,15 +381,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   @override
   void didChangeViewFocus(ViewFocusEvent event) {
     _reportFocus('view ${event.viewId} ${event.state.name}');
-  }
-
-  /// 下一帧结束后 [_reclaim]（换卡后卡面先 build 完）。`addPostFrameCallback` 本身不排帧，
-  /// 树静止时要 [WidgetsBinding.ensureVisualUpdate] 把帧要出来（BUG-1168）。
-  void _reclaimAfterFrame(FocusReclaimCause cause) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _reclaim(cause);
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// 当前卡上引用了、但媒体库里没有的文件（换卡后异步探一次）：不给它们出重播键，自动
@@ -527,7 +477,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final SrsCollection? store;
     try {
       store = await readSrsCollection(ref);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 打开失败：原样交给错误态（[SrsLoadErrorView] 出可读说明 + 重试），不再报成「内核不可用」。
       ErrorLogService.instance.log('SrsReviewPage.openStore', e, stack);
       if (mounted) {
@@ -554,7 +504,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     try {
       // 本机复习：就是 RWKV 服务（[srsRwkvServiceProvider]，读它即完成装配）；远程复习：主机状态的影子。
       rwkv = await ref.read(srsRwkvStatusProvider.future);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsReviewPage.rwkv', e, stack);
     }
     if (!mounted) return;
@@ -659,7 +609,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           audioOwner: ctx.audioOwner,
           stamp: ctx.stamp,
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsReviewPage.prefetch', e, stack);
         return null;
       }
@@ -781,7 +731,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       if (detail == null) {
         // 排程选中的卡读不到（例如刚被同步删掉）：报错，不把 null 当「还在读」——
         // 加载指示只认 detail == null，静默转圈且「显示答案」永远禁用。
-        throw StateError('SrsReviewPage: scheduled card $id has no detail');
+        throw SrsUnavailableException.missing('scheduled card $id');
       }
       final _CardContext ctx = await _cardContextOf(store, detail, mark);
       if (!mounted) return;
@@ -798,7 +748,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         after: plan?.after,
       );
       unawaited(_completeShown(id, _shownGeneration, counted: true));
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsReviewPage.loadNext', e, stack);
       if (mounted) {
         setState(() {
@@ -851,7 +801,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       ..reset()
       ..start();
     _autoplayAudio();
-    _reclaimAfterFrame(FocusReclaimCause.contentReady);
+    // 换卡后卡面先 build 完再收回（reclaimAfterFrame 自己把帧要出来，BUG-1168）。
+    _focusOwnership.reclaimAfterFrame(FocusReclaimCause.contentReady);
     if (detail != null) {
       _startPrefetch(detail.card.id, afterKnown: afterKnown, after: after);
     }
@@ -1804,13 +1755,14 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     );
     if (lookup != null) return lookup;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final ShortcutAction? action = _shortcuts.resolveKeyboard(
-      event.logicalKey,
-      modifiers: modifiers,
-      scope: ShortcutScope.srsReview,
-      physicalKey: event.physicalKey,
+    final ShortcutAction? action = _resolvePageAction(
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: modifiers,
+        physicalKey: event.physicalKey,
+      ),
     );
-    // 没命中的键（Esc / Alt+← 等）原样冒泡：根上的 universal「返回上一级」兜底。
+    // 没命中本页动作的键（Esc / Alt+← 等）原样冒泡：根上的 universal「返回上一级」兜底。
     // 手柄 gameButton* 键事件同样冒泡，由全局 wrapper 转成 GamepadButtonIntent 交回
     // [_handleGamepadButton]（键盘绑定里没有它们）。
     return action != null && _executeShortcut(action)
@@ -1821,12 +1773,20 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 手柄按钮（桌面轮询的 [GamepadButtonIntent]，Android 的 gameButton* 键事件经全局
   /// wrapper 汇合到同一 Intent）。返回 false 交回 GamepadService 的兜底（弹窗词条导航、
   /// B = 返回上一级…）。
+  ///
+  /// 解析经 [resolveSurfaceGamepadButton] 按分派计划走（覆盖层位置由计划决定，命中
+  /// 弹窗动作已在弹窗上执行完）；页面层只取本页动作，「返回上一级」冒泡给根。
   bool _handleGamepadButton(GamepadButton button) {
-    final ShortcutAction? action = _shortcuts.resolveGamepad(
-      button,
-      scope: ShortcutScope.srsReview,
-    );
-    if (action == null) return false;
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          _shortcuts,
+          ShortcutSurface.srsReview,
+          button,
+        );
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    final ShortcutAction action = hit.action;
+    if (action.scope != ShortcutScope.srsReview) return false;
     if (action == ShortcutAction.srsReviewDismissDict) {
       // 只关词典：弹窗没开时不消费（交回兜底，绝不做别的）。
       return _lookup.isOpen && _lookup.closeTop();
@@ -1844,21 +1804,24 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     LogicalKeyboardKey key,
     Set<ModifierKey> modifiers, {
     PhysicalKeyboardKey? physicalKey,
-  }) =>
-      _shortcuts.resolveKeyboard(
-            key,
-            modifiers: modifiers,
-            scope: ShortcutScope.srsReview,
-            physicalKey: physicalKey,
-          ) ==
-          ShortcutAction.srsReviewDismissDict ||
-      _shortcuts.resolveKeyboard(
-            key,
-            modifiers: modifiers,
-            scope: ShortcutScope.universal,
-            physicalKey: physicalKey,
-          ) ==
-          ShortcutAction.globalBack;
+  }) => switch (_shortcuts.resolve(
+    ShortcutSurface.srsReview,
+    KeyboardShortcutInput(key, modifiers: modifiers, physicalKey: physicalKey),
+  )) {
+    ShortcutAction.srsReviewDismissDict || ShortcutAction.globalBack => true,
+    _ => false,
+  };
+
+  /// 复习页分派计划（[ShortcutSurface.srsReview]：srsReview → universal）上的命中，
+  /// 只取本页动作；「返回上一级」不在页内执行，冒泡给根上的兜底（键桥那一路除外，
+  /// 见 [_onBridgeKey]）。
+  ShortcutAction? _resolvePageAction(ShortcutInput input) {
+    final ShortcutAction? hit = _shortcuts.resolve(
+      ShortcutSurface.srsReview,
+      input,
+    );
+    return hit?.scope == ShortcutScope.srsReview ? hit : null;
+  }
 
   /// 页面级返回（[PopScope]）：查词弹窗开着时先关一层、不退出复习页。根上「返回上一级」的
   /// 键盘 / 手柄 / 鼠标兜底与 Android 系统返回都经 [Navigator.maybePop] 到这里，与其他模块的
@@ -1955,7 +1918,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   }
 
   /// WebView 持焦时经键盘桥回传的 token：反解析成绑定后走与 Flutter 焦点路径同一个
-  /// `resolveKeyboard`；本页没中的再按 universal 解析「返回上一级」（桥已
+  /// `resolve`；本页没中的再按 universal 解析「返回上一级」（桥已
   /// preventDefault 掐掉了这次按键，不自己兜底它就被吞了）。
   void _onBridgeKey(String token) {
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
@@ -1969,20 +1932,17 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       return;
     }
     if (binding == null) return;
-    final ShortcutAction? action = _shortcuts.resolveKeyboard(
-      binding.key,
-      modifiers: binding.modifiers,
-      scope: ShortcutScope.srsReview,
+    final ShortcutAction? action = _shortcuts.resolve(
+      ShortcutSurface.srsReview,
+      KeyboardShortcutInput.binding(binding),
     );
-    if (action != null && _executeShortcut(action)) return;
-    if (_shortcuts.resolveKeyboard(
-          binding.key,
-          modifiers: binding.modifiers,
-          scope: ShortcutScope.universal,
-        ) ==
-        ShortcutAction.globalBack) {
+    if (action == null) return;
+    // 桥已 preventDefault 掐掉了这次按键，「返回上一级」不自己兜底就被吞了。
+    if (action == ShortcutAction.globalBack) {
       unawaited(Navigator.of(context).maybePop());
+      return;
     }
+    _executeShortcut(action);
   }
 
   /// 当前卡笔记里的出处链接（制卡时写进来源字段的 `fushi://source`）。顶栏「回到
@@ -2427,7 +2387,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     // 悬浮顶栏：页头不占布局（空页头），两套设计系统都改由正文上层的悬浮胶囊栏
     // （[_buildTopBar]）承载，默认收起、点空白 / 右键唤出。
     final bool floating = ref.watch(srsReviewChromeFloatingProvider);
@@ -2460,15 +2419,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
             child: FushiPageScaffold(
               title: _title,
               masthead: false,
-              header: floating
-                  ? const SizedBox.shrink()
-                  : (apple ? null : _buildTopBar(context)),
-              actions: apple && !floating
-                  ? _buildAppleActions()
-                  : const <Widget>[],
+              header: floating ? const SizedBox.shrink() : null,
+              materialHeader: floating ? null : _buildTopBar(context),
+              actions: floating ? const <Widget>[] : _buildAppleActions(),
               headerBottom:
-                  apple &&
-                      !floating &&
+                  !floating &&
                       !_finished &&
                       ref.watch(srsReviewShowCountsProvider)
                   ? SrsCountTriple(
@@ -2862,7 +2817,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     return SrsCardLookupHost(
       controller: _lookup,
       // 弹窗整栈关掉：焦点回复习页（WebView / 弹窗拿走过 OS 焦点）。
-      onClosed: () => _reclaim(FocusReclaimCause.overlayClosed),
+      onClosed: () => _focusOwnership.reclaim(FocusReclaimCause.overlayClosed),
       // 结构恒定（卡面与底栏都是 Stack 里的 Positioned，只换 bottom 值）：换卡在原生 /
       // WebView 卡面间切换时不重挂卡面平台视图。卡面不画自己的底板、不留左右页边距，
       // 透出路由层的形状背景并铺满正文；底栏浮在卡面上面。
@@ -2992,9 +2947,16 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 「显示答案」：设计系统主按钮（MD3 = M3E 中号胶囊 + 按压变形，Apple = 强调色胶囊），
   /// 不再通栏铺满——居中、宽度封顶，与评分按钮同高，翻面时两者原地交替。
   Widget _buildShowAnswer(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     // 首张卡还在读时（卡面已先建着）不可按。
     final bool enabled = !_busy && _detail != null;
+    Widget button({ButtonStyle? style}) => FushiFilledButton.icon(
+      key: const ValueKey<String>('srs-show-answer'),
+      onPressed: enabled ? _showAnswer : null,
+      size: FushiButtonSize.m,
+      style: style,
+      icon: const FushiIcon(FushiIcons.visibility),
+      label: Text(t.srs_review_show_answer),
+    );
     return Center(
       key: const ValueKey<String>('srs-show-answer-row'),
       child: ConstrainedBox(
@@ -3007,19 +2969,16 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           // 按钮自带文字，悬停不再弹重复的文字 + 快捷键提示（用户 11-20）。
           child: SizedBox(
             width: double.infinity,
-            child: FushiFilledButton.icon(
-              key: const ValueKey<String>('srs-show-answer'),
-              onPressed: enabled ? _showAnswer : null,
-              size: FushiButtonSize.m,
-              style: apple
-                  ? const ButtonStyle(
-                      minimumSize: WidgetStatePropertyAll<Size>(
-                        Size(_kBarButtonHeightApple, _kBarButtonHeightApple),
-                      ),
-                    )
-                  : null,
-              icon: const FushiIcon(FushiIcons.visibility),
-              label: Text(t.srs_review_show_answer),
+            // Apple 版与评分按钮同高（[_kBarButtonHeightApple]）；M3E 取中号胶囊本身的高度。
+            child: FushiSkinSwitch(
+              material: (BuildContext context) => button(),
+              apple: (BuildContext context) => button(
+                style: const ButtonStyle(
+                  minimumSize: WidgetStatePropertyAll<Size>(
+                    Size(_kBarButtonHeightApple, _kBarButtonHeightApple),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -3260,12 +3219,10 @@ class SrsRatingButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final ({Color background, Color foreground}) c = srsRatingColors(
+      context,
       tone,
-      scheme,
-      apple: apple,
     );
     // MD3 禁用态（M3 规范：容器 onSurface 12%、内容 onSurface 38%）：评分色只给可点的按钮，
     // 否则禁用的按钮看起来和可点的一模一样。内容文字自带颜色，不读按钮的 foregroundColor，
@@ -3293,50 +3250,49 @@ class SrsRatingButton extends StatelessWidget {
         ),
       ],
     );
-    final Widget button = apple
-        ? FushiPlainButton(
-            onPressed: onPressed,
-            semanticLabel: label,
-            borderRadius: BorderRadius.circular(
-              _SrsReviewPageState._kBarButtonHeightApple / 2,
-            ),
-            fill: c.background,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: _SrsReviewPageState._kBarButtonHeightApple,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Center(child: content(c.foreground)),
-              ),
-            ),
-          )
-        : FushiFilledButton(
-            onPressed: onPressed,
-            size: FushiButtonSize.m,
-            style: ButtonStyle(
-              backgroundColor: WidgetStateProperty.resolveWith<Color>(
-                (Set<WidgetState> states) =>
-                    states.contains(WidgetState.disabled)
-                    ? disabledBackground
-                    : c.background,
-              ),
-              foregroundColor: WidgetStateProperty.resolveWith<Color>(
-                (Set<WidgetState> states) =>
-                    states.contains(WidgetState.disabled)
-                    ? disabledForeground
-                    : c.foreground,
-              ),
-              // 两行内容：高度至少 56，系统字号放大时随内容长高（不截断）。
-              maximumSize: const WidgetStatePropertyAll<Size>(
-                Size(double.infinity, double.infinity),
-              ),
-              padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
-                EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              ),
-            ),
-            child: content(enabled ? c.foreground : disabledForeground),
-          );
+    final Widget button = FushiSkinSwitch(
+      apple: (_) => FushiPlainButton(
+        onPressed: onPressed,
+        semanticLabel: label,
+        borderRadius: BorderRadius.circular(
+          _SrsReviewPageState._kBarButtonHeightApple / 2,
+        ),
+        fill: c.background,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: _SrsReviewPageState._kBarButtonHeightApple,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Center(child: content(c.foreground)),
+          ),
+        ),
+      ),
+      material: (_) => FushiFilledButton(
+        onPressed: onPressed,
+        size: FushiButtonSize.m,
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith<Color>(
+            (Set<WidgetState> states) => states.contains(WidgetState.disabled)
+                ? disabledBackground
+                : c.background,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith<Color>(
+            (Set<WidgetState> states) => states.contains(WidgetState.disabled)
+                ? disabledForeground
+                : c.foreground,
+          ),
+          // 两行内容：高度至少 56，系统字号放大时随内容长高（不截断）。
+          maximumSize: const WidgetStatePropertyAll<Size>(
+            Size(double.infinity, double.infinity),
+          ),
+          padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
+            EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          ),
+        ),
+        child: content(enabled ? c.foreground : disabledForeground),
+      ),
+    );
     // 按钮自带评价词，悬停不再弹重复的文字 + 快捷键提示（用户 11-20）。
     return FushiPressScale(enabled: onPressed != null, child: button);
   }
@@ -3603,9 +3559,8 @@ class _SrsRatedFeedbackChipState extends State<SrsRatedFeedbackChip> {
 
   Widget _chip(BuildContext context, SrsRatedFeedback f) {
     final ({Color background, Color foreground}) c = srsRatingColors(
+      context,
       SrsRatingTone.values[(f.rating - 1).clamp(0, 3)],
-      Theme.of(context).colorScheme,
-      apple: isGlassDesign(context),
     );
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String rating = srsRatingLabel(f.rating);
@@ -3695,11 +3650,7 @@ class _SrsSwipeHintBadgeState extends State<SrsSwipeHintBadge> {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final int? rating = h.action.rating;
     final ({Color background, Color foreground}) colors = rating != null
-        ? srsRatingColors(
-            SrsRatingTone.values[rating - 1],
-            cs,
-            apple: isGlassDesign(context),
-          )
+        ? srsRatingColors(context, SrsRatingTone.values[rating - 1])
         : (
             background: cs.secondaryContainer,
             foreground: cs.onSecondaryContainer,

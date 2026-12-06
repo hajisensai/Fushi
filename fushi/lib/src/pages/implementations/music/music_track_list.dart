@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 
@@ -39,7 +41,6 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show ShelfSelectionCheck;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -107,7 +108,7 @@ MusicItemMenu musicLocalTrackMenu(
           ProviderScope.containerOf(
             context,
             listen: false,
-          ).read(appProvider).musicSession.engine,
+          ).read(musicHostProvider).musicSession.engine,
           () => musicPlayItemOf(track, album: album, trackPathOf: trackPathOf),
         ),
         // MV（拍板台 jeNKF9u0WJ；网络来源的串流看，left3568）：在视频播放页看画面
@@ -398,8 +399,9 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
   @override
   void initState() {
     super.initState();
-    _resume = ref.read(appProvider).musicSession.watchResumePoints(_uids(_list))
-      ..addListener(_onResumeChanged);
+    _resume =
+        ref.read(musicHostProvider).musicSession.watchResumePoints(_uids(_list))
+          ..addListener(_onResumeChanged);
     _syncSelectionOrder();
   }
 
@@ -485,7 +487,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
 
   Widget _selectionBar() {
     final AppModel app = _app;
-    final MusicPlayerEngine engine = app.musicSession.engine;
+    final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
     final bool db = app.isDatabaseReady;
     final MusicTrackListPlaylist? playlist = widget.playlist;
     final bool queue = musicQueueEditable(engine);
@@ -613,7 +615,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
     if (start == null) return;
     unawaited(
       ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicSession
           .engine
           .playQueue(
@@ -1107,7 +1109,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
               coverPath: entries[i]
                   .playItem(widget.albums, trackPathOf: _trackPathOf)
                   ?.coverPath,
-              embeddedFromPath: track.path,
+              embeddedFromPath: rootRegistry.localPathOrEmpty(track.path),
               durationText: musicTrackTimeLabel(track.durationMs, resume),
               playing: playing,
               onTap: tap,
@@ -1178,7 +1180,10 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList> {
         .playItem(widget.albums, trackPathOf: _trackPathOf)
         ?.trackUid;
     if (uid == null) return row(false);
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     return MusicNowPlayingMatch(
       listenable: engine,
       isCurrent: () => engine.current?.trackUid == uid,
@@ -1199,7 +1204,7 @@ Map<String, String> musicLocalTrackPathsOf(List<MusicLibraryEntry> entries) =>
     <String, String>{
       for (final MusicLibraryEntry e in entries)
         if (e case MusicLocalEntry(:final MusicTrackRow track))
-          track.trackUid: track.path,
+          track.trackUid: rootRegistry.localPathOrEmpty(track.path),
     };
 
 /// 本地曲目行用哪张封面：与专辑网格 / 「继续收听」同一来源——专辑的目录封面
@@ -1217,12 +1222,8 @@ MusicTrackCoverSource musicLocalTrackCoverOf(
 );
 
 /// 当前的断点续播模式（设置 `music_resume_mode`）；设置里切档时调用方跟着重建。
-MusicResumeMode watchMusicResumeMode(WidgetRef ref) => ref.watch(
-  appProvider.select(
-    (AppModel a) =>
-        a.isPreferencesReady ? a.musicResumeMode : MusicResumeMode.longTracks,
-  ),
-);
+MusicResumeMode watchMusicResumeMode(WidgetRef ref) =>
+    ref.watch(appProvider.select((AppModel a) => a.prefsRepo.musicResumeMode));
 
 /// [track] 点开会从哪接着放（与打开时同一判据）；null = 从头（不显示进度）。
 Duration? musicTrackResumeOf(
@@ -1361,7 +1362,10 @@ class MusicNowPlayingTrack extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final String? uid = trackUid;
     if (uid == null) return builder(context, false);
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     return MusicNowPlayingMatch(
       listenable: engine,
       isCurrent: () => engine.current?.trackUid == uid,

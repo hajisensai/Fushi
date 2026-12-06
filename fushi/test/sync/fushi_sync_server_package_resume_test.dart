@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
@@ -20,7 +21,7 @@ import '../support/app_host_test_assembly.dart';
 /// 2. 验证器不匹配 / 缺 If-Range 的盲 Range 一律 200 全量——`export*` 重打包
 ///    字节不稳定，绝不允许两代字节拼接成损坏包。
 /// 3. [ExportPackageCache] TTL 过期后重导出，ETag 必换代。
-/// 4. 老 host 缺合集端点：`_syncCollectionsLive` 不再静默跳过，进
+/// 4. 老 host 缺合集端点：清单内核（`manifest_sync.part.dart`）不再静默跳过，进
 ///    `report.errors`（错误日志 + 手动同步失败计数可见，BUG-938 次因）。
 class _PkgService implements FushiLibraryHostService {
   int exportCalls = 0;
@@ -183,7 +184,7 @@ void main() {
   });
 
   group('老 host 缺合集端点可见性（BUG-938 次因）', () {
-    test('_syncCollectionsLive 不再静默跳过，错误可见', () async {
+    test('清单内核的合集轮次不再静默跳过，错误可见', () async {
       // 老 host 模拟：不挂 libraryService → /api/library/collections 404。
       final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('old_host').path,
@@ -215,13 +216,8 @@ void main() {
         dictionaryResourceRoot: Directory.systemTemp,
         audioDatabaseRoot: Directory.systemTemp,
         tempDir: Directory.systemTemp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
-      ).syncCollectionsLiveForTest(report, backend);
+        enabled: const <SyncToggle>{SyncToggle.favorites},
+      ).runKinds(report, const <SyncKindId>{SyncKindId.collections});
 
       expect(
         report.peerGaps.any(

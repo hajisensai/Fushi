@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ai/ai_srs_field_assistant.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_sheet.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
@@ -31,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 const String _kGlossary =
     '<div class="yomitan-glossary"><ol><li data-dictionary="大辞林">'
@@ -83,6 +84,7 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices());
+  await ensureMemoryDictionaries(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -189,12 +191,12 @@ void main() {
       bool fushiCard = false,
       bool answer = false,
     }) async {
+      final AppModel hostApp = AppModel(testPlatformServices());
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
-            appProvider.overrideWith(
-              (Ref ref) => AppModel(testPlatformServices()),
-            ),
+            appProvider.overrideWith((Ref ref) => hostApp),
             srsCardFaceBuilderProvider.overrideWithValue((
               BuildContext context,
               SrsCardFace face,

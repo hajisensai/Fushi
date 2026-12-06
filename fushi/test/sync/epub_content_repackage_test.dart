@@ -74,7 +74,7 @@ void main() {
       ..writeAsBytesSync(buildEpubBytes());
     final Directory extractDir = Directory('${tmp.path}/extracted')
       ..createSync();
-    // Goes through _extractArchive -> _safeArchivePath (the fixed write path).
+    // Goes through _extractArchive -> EpubExtractRoot.resolve (the fixed write path).
     EpubParser.parseSyncFromPath(epub.path, extractDir.path);
     return extractDir;
   }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,15 +96,15 @@ const String _positionJs = r'''
   var r = window.fushiReader;
   return JSON.stringify({
     file: (document.baseURI || '').split('/').pop(),
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function')
+    firstChar: r
       ? r.getFirstVisibleCharOffset() : -1,
     vnIdx: (r && typeof r.currentScreenIndex === 'number') ? r.currentScreenIndex : -1,
-    progress: (r && typeof r.calculateProgress === 'function') ? r.calculateProgress() : -1,
+    progress: r ? r.calculateProgress() : -1,
     pagePos: (r && typeof r.getPagePosition === 'function' && typeof r.getScrollContext === 'function')
       ? r.getPagePosition(r.getScrollContext()) : null,
-    busy: !!(r && typeof r.pageTurnBusy === 'function' && r.pageTurnBusy()),
+    busy: !!(r && r.pageTurnBusy()),
     stableProgress: (r && !r._reanchorPending &&
-      !(r.pageTurnBusy && r.pageTurnBusy()) && window.fushiProgressDetails)
+      !r.pageTurnBusy() && window.fushiProgressDetails)
       ? !!window.fushiProgressDetails() : false,
     pt: document.documentElement.getAttribute('data-fushi-pt'),
     anims: document.getAnimations ? document.getAnimations().length : -1,
@@ -132,7 +133,7 @@ const String _midJs = r'''
       return (a.animationName || '') + '|' + (eff.pseudoElement || '') + '|' +
         a.playState + '@' + Math.round(Number(a.currentTime) || 0);
     }),
-    busy: !!(window.fushiReader && window.fushiReader.pageTurnBusy &&
+    busy: !!(window.fushiReader &&
       window.fushiReader.pageTurnBusy())
   });
 })()
@@ -147,7 +148,7 @@ const String _configJs = r'''
     followCfg: C.pageTurnFollowDrag, swipeLeftIsForward: C.swipeLeftIsForward,
     effect: r && r.pageTurnEffect ? r.pageTurnEffect() : null,
     supported: !!(r && r.pageTurnAnimationSupported && r.pageTurnAnimationSupported()),
-    followEnabled: !!(r && r.followDragEnabled && r.followDragEnabled()),
+    followEnabled: !!(r && r.followDragEnabled()),
     rtl: !!(r && r.pageTurnRtlProgression && r.pageTurnRtlProgression()),
     writingMode: getComputedStyle(document.body).writingMode,
     w: window.innerWidth, h: window.innerHeight
@@ -480,7 +481,7 @@ Future<void> _paginatedRun(
   String wm,
 ) async {
   await source.setReaderWritingMode(wm);
-  await source.setReaderViewMode('paginated');
+  await source.setReaderViewMode(ReaderViewMode.paginated);
   await source.setPageTurnAnimation(PageTurnAnimation.slide);
   await source.setPageTurnAnimationSpeed(PageTurnAnimationSpeed.slow);
   await source.setPageTurnFollowDrag(true);
@@ -533,7 +534,7 @@ Future<void> _otherModeRun(
   String viewMode,
 ) async {
   await source.setReaderWritingMode('vertical-rl');
-  await source.setReaderViewMode(viewMode);
+  await source.setReaderViewMode(ReaderViewMode.fromStored(viewMode));
   await source.setPageTurnAnimation(PageTurnAnimation.slide);
   await _pumpFor(tester, const Duration(milliseconds: 800));
   final bool ready = await _open(tester, bookKey);
@@ -599,7 +600,7 @@ void main() {
           await _pumpFor(tester, const Duration(seconds: 2));
           await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final String baseWritingMode = source.readerWritingMode;
           final PageTurnAnimation baseEffect = source.pageTurnAnimation;
           final PageTurnAnimationSpeed baseSpeed =

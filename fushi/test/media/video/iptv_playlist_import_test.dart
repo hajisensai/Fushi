@@ -9,12 +9,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/iptv_playlist_import.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/utils/net/bounded_read.dart';
 import 'package:http/http.dart' as http;
@@ -72,7 +74,7 @@ Future<List<String>> _memberPaths(FushiDatabase db, int collectionId) async {
     collectionId,
   )) {
     final VideoBookRow? row = await db.getVideoBookByBookUid(item.entryKey);
-    if (row != null) out.add(row.videoPath);
+    if (row != null) out.add(rootRegistry.localPathOrEmpty(row.videoPath));
   }
   return out;
 }
@@ -228,11 +230,16 @@ void main() {
     expect(first.firstBookUid, isNotNull);
 
     final List<VideoBookRow> rows = await repo.listAll();
-    expect(rows.map((VideoBookRow r) => r.videoPath).toSet(), <String>{
-      'http://iptv.example/a.m3u8',
-      'rtsp://iptv.example/b',
-      'http://iptv.example/c.ts',
-    });
+    expect(
+      rows
+          .map((VideoBookRow r) => rootRegistry.resolveNullable(r.videoPath))
+          .toSet(),
+      <String>{
+        'http://iptv.example/a.m3u8',
+        'rtsp://iptv.example/b',
+        'http://iptv.example/c.ts',
+      },
+    );
     expect(rows.map((VideoBookRow r) => r.title).toSet(), <String>{
       'Ch A',
       'Ch B',
@@ -291,7 +298,9 @@ void main() {
         );
         expect(result.channelCount, 1);
         expect(
-          (await repo.listAll()).map((VideoBookRow r) => r.videoPath),
+          (await repo.listAll()).map(
+            (VideoBookRow r) => rootRegistry.resolveNullable(r.videoPath),
+          ),
           <String>['http://ok.example/live.m3u8'],
         );
       },
@@ -323,7 +332,9 @@ void main() {
       );
       expect(result.channelCount, 1);
       expect(
-        (await repo.listAll()).map((VideoBookRow r) => r.videoPath),
+        (await repo.listAll()).map(
+          (VideoBookRow r) => rootRegistry.resolveNullable(r.videoPath),
+        ),
         <String>['rtsp://ok.example/1'],
       );
     });
@@ -352,7 +363,10 @@ void main() {
         source: source,
         channels: channels,
       );
-      expect((await repo.listAll()).single.videoPath, channels.single.url);
+      expect(
+        rootRegistry.resolveNullable((await repo.listAll()).single.videoPath),
+        channels.single.url,
+      );
     });
   });
 
@@ -389,7 +403,11 @@ void main() {
         source.sourceKey,
         'http://c.example/ch3/index.m3u8',
       );
-      await repo.updatePosition(cUid, 42000);
+      await repo.progress.putPosition(
+        VideoProgressKey(cUid),
+        positionMs: 42000,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
 
       final IptvPlaylistImportResult second = await importIptvChannels(
         db: db,
@@ -409,7 +427,7 @@ void main() {
       final List<VideoBookRow> rows = await repo.listAll();
       expect(rows, hasLength(4));
       expect(
-        rows.map((VideoBookRow r) => r.videoPath),
+        rows.map((VideoBookRow r) => rootRegistry.resolveNullable(r.videoPath)),
         isNot(contains('http://a.example/ch1/index.m3u8?token=1')),
       );
       expect((await repo.getByBookUid(cUid))!.lastPositionMs, 42000);
@@ -526,13 +544,14 @@ void main() {
       );
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
-      final SplitPlaylistImportResult local = await repo.importSplitPlaylist(
-        collectionName: 'TV',
-        entries: const <PlaylistEntry>[
-          PlaylistEntry(title: 'ep1', path: '/videos/ep1.mkv'),
-          PlaylistEntry(title: 'ep2', path: '/videos/ep2.mkv'),
-        ],
-      );
+      final SplitPlaylistImportResult local =
+          await VideoLibraryIntake(repo.database).admitSplitPlaylist(
+            collectionName: 'TV',
+            entries: const <PlaylistEntry>[
+              PlaylistEntry(title: 'ep1', path: '/videos/ep1.mkv'),
+              PlaylistEntry(title: 'ep2', path: '/videos/ep2.mkv'),
+            ],
+          );
       final IptvPlaylistSource source = _remote(
         'https://iptv.example/lists/tv.m3u',
         listName: 'TV',

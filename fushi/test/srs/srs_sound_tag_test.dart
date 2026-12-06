@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/srs/**
+// tests-for-changes: fushi/lib/src/srs/**
 // `[sound:x]` 的词法与文件名解码只有一份（srs_sound_tag.dart）：卡面的三套渲染、宿主的
 // 自动播放 / 重播清单、远程刷卡的媒体预取、字段编辑器对同一个标记解出同一个文件名。
 import 'dart:io';

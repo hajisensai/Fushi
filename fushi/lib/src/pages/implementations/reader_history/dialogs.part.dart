@@ -428,26 +428,10 @@ class _BookProfileOptionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Apple 设计系统：iOS 单选列表只在选中行尾画强调色对勾，未选中行留空
-    // （透明对勾占位，行高与对齐不跳），不画 Material 的空心圆。
-    final bool glass = isGlassDesign(context);
-    final Color selectedColor = glass
-        ? appleColorsOf(context).accent
-        : Theme.of(context).colorScheme.primary;
-    final Color idleColor = glass
-        ? Colors.transparent
-        : Theme.of(context).colorScheme.onSurfaceVariant;
-
     return AdaptiveSettingsRow(
       title: title,
       onTap: onTap,
-      trailing: FushiIcon(
-        selected
-            ? (glass ? CupertinoIcons.check_mark : Icons.radio_button_checked)
-            : (glass ? CupertinoIcons.check_mark : Icons.radio_button_off),
-        size: 22,
-        color: selected ? selectedColor : idleColor,
-      ),
+      trailing: FushiRadioMark(selected: selected),
     );
   }
 }

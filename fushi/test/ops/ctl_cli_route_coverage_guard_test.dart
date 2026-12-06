@@ -1,3 +1,4 @@
+// tests-for-changes: packages/fushi_cli/lib/src/commands/**
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show SimpleStringLiteral, VariableDeclaration, VariableDeclarationList;
+
+import '../helpers/dart_decl_ast.dart';
 
 class _UnusedRef implements WidgetRef {
   @override
@@ -158,9 +163,6 @@ const String _apiPrefix = '/api/admin/';
 _CliPaths _collectCliPaths(Directory dir) {
   final List<_Template> validated = <_Template>[];
   final List<_Template> constants = <_Template>[];
-  final RegExp constDecl = RegExp(
-    r"""const\s+String\s+(_\w+)\s*=\s*'([^'$]*)'\s*;""",
-  );
   final List<File> files =
       dir
           .listSync(recursive: true)
@@ -171,11 +173,20 @@ _CliPaths _collectCliPaths(Directory dir) {
   for (final File file in files) {
     final String name = file.uri.pathSegments.last;
     final String source = file.readAsStringSync();
-    final Map<String, String> consts = <String, String>{};
-    for (final RegExpMatch m in constDecl.allMatches(source)) {
-      consts[m.group(1)!] = m.group(2)!;
-      if (m.group(2)!.startsWith('/api/admin')) {
-        constants.add(_Template(name, m.group(2)!));
+    // 私有字符串常量 `const String _x = '…';`（按语法树取，注释掉的不算）。
+    final Map<String, String> consts = <String, String>{
+      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+        DartSource(source).unit,
+      ))
+        if (v.name.lexeme.startsWith('_') &&
+            v.parent is VariableDeclarationList &&
+            (v.parent! as VariableDeclarationList).isConst &&
+            v.initializer is SimpleStringLiteral)
+          v.name.lexeme: (v.initializer! as SimpleStringLiteral).value,
+    };
+    for (final String value in consts.values) {
+      if (value.startsWith('/api/admin')) {
+        constants.add(_Template(name, value));
       }
     }
     final Set<String> constValues = consts.values.toSet();

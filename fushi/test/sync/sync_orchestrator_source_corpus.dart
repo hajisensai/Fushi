@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/sync/sync_orchestrator/**
+
 import '../helpers/part_corpus.dart';
 
 /// B2（2026-09 同步/互联重构）：`sync_orchestrator.dart` 被拆成主库 +

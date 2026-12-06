@@ -17,7 +17,7 @@ Future<void> _insertEpub(FushiDatabase db, String title) => db.insertEpubBook(
     bookKey: title,
     title: title,
     epubPath: '/x.epub',
-    extractDir: '/x',
+    extractDir: StoredPath.external('/x'),
     chapterCount: 0,
     chaptersJson: '[]',
     importedAt: 0,
@@ -35,7 +35,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'v1',
         title: _dirtyVideo,
-        videoPath: '/v1.mkv',
+        videoPath: StoredPath.external('/v1.mkv'),
       ),
     );
     expect(await _title(db, 'v1'), _cleanVideo);
@@ -44,7 +44,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'v1',
         title: 'Movie (2019) (DEADBEEF)',
-        videoPath: '/v1.mkv',
+        videoPath: StoredPath.external('/v1.mkv'),
       ),
     );
     expect(await _title(db, 'v1'), 'Movie (2019)');
@@ -54,7 +54,11 @@ void main() {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     await db.upsertVideoBook(
-      VideoBooksCompanion.insert(bookUid: 'v1', title: 'A', videoPath: '/a'),
+      VideoBooksCompanion.insert(
+        bookUid: 'v1',
+        title: 'A',
+        videoPath: StoredPath.external('/a'),
+      ),
     );
     await db.updateVideoBookTitle('v1', 'My name [12345678]');
     expect(await _title(db, 'v1'), 'My name [12345678]');
@@ -67,13 +71,25 @@ void main() {
 
     final FushiDatabase seeded = FushiDatabase.forTesting(NativeDatabase(file));
     await seeded.upsertVideoBook(
-      VideoBooksCompanion.insert(bookUid: 'v1', title: 'x', videoPath: '/1'),
+      VideoBooksCompanion.insert(
+        bookUid: 'v1',
+        title: 'x',
+        videoPath: StoredPath.external('/1'),
+      ),
     );
     await seeded.upsertVideoBook(
-      VideoBooksCompanion.insert(bookUid: 'v2', title: 'x', videoPath: '/2'),
+      VideoBooksCompanion.insert(
+        bookUid: 'v2',
+        title: 'x',
+        videoPath: StoredPath.external('/2'),
+      ),
     );
     await seeded.upsertVideoBook(
-      VideoBooksCompanion.insert(bookUid: 'v3', title: 'x', videoPath: '/3'),
+      VideoBooksCompanion.insert(
+        bookUid: 'v3',
+        title: 'x',
+        videoPath: StoredPath.external('/3'),
+      ),
     );
     // 模拟 v172 之前入库的原始文件名标题（绕过写入单点）。
     Future<void> raw(String uid, String title) => seeded.customStatement(

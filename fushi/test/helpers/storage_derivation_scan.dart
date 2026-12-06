@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'declaration_name.dart';
 import 'source_mask.dart';
 
 /// 「从数据根手拼目录」派生点的源码扫描（`storage_area_derivation_guard_test.dart` 与
@@ -59,8 +60,9 @@ final List<RegExp> kDocumentsLiteralDerivations = <RegExp>[
 //  - 否则（没有绑定：形参、没初始化的字段；或有绑定 / 分支看不透：别的函数的返回值）
 //    → 看名字像不像根。
 //
-// 「不是根」的证据：右侧是一次性目录工厂（`createTemp(…)`、`createSourceScanTempDir(…)`
-// 这类 `create…Temp…(`）或区域接口（`areaDirectory(` / `pathUnder(` / `.area(`）——它是
+// 「不是根」的证据：右侧是一次性目录工厂（`createTemp(…)`、`createScratchTempSync(…)`
+// 这类 `create…Temp…(`）、本进程的会话目录（`scratchSessionDirectory()` /
+// `AppPaths.sessionTempDirectory()`：里面全是在途文件，进程一死整个回收）或区域接口（`areaDirectory(` / `pathUnder(` / `.area(`）——它是
 // 一次性目录或某个区域的目录，后面拼的是区域内部子路径；或者右侧是就地拼出来的路径
 // （`join(` / `Directory(` / 字符串）——它是根下面的某个目录，拼它的那一处自己会按
 // 「根 + 段」被查。
@@ -95,12 +97,14 @@ const String _rootName =
 final RegExp _rootAccessorName = RegExp(
   r'^(?:get(?:ApplicationSupport|ApplicationDocuments|Temporary|'
   r'ApplicationCache)Directory|_?(?:resolve|default|platform|app|ios|android|'
-  r'internal|external|location|unassigned)*'
-  r'(?:support|documents|temp|cache|data)root(?:directory)?)$',
+  r'internal|external|location|unassigned|system)*'
+  r'(?:support|documents|temp|cache|data|scratch)root(?:directory)?)$',
   caseSensitive: false,
 );
 final RegExp _nonRootEvidence = RegExp(
-  r'(?:\bcreate\w*Temp\w*\(|areaDirectory\(|pathUnder\(|\.area\()',
+  r'(?:\bcreate\w*Temp\w*\(|areaDirectory\(|pathUnder\(|\.area\(|'
+  r'appScratch(?:Directory|Path)\(|scratchSessionDirectory\(|'
+  r'sessionTempDirectory\()',
 );
 const String _separatorExpression =
     r'(?:Platform\.pathSeparator|(?:p|path)\.separator|\w*[sS]ep(?:arator)?)';
@@ -135,6 +139,11 @@ const Set<String> _notACallee = <String>{
   'on',
 };
 final RegExp _bareCall = RegExp(r'^(\w+)\(\)$');
+
+/// 类型体的声明头：`class X`、`mixin X`、`enum X`、`extension type X`、`extension X`。
+final RegExp _typeHeader = RegExp(
+  r'\b(?:class|mixin|enum|extension\s+type|extension)\s+([A-Za-z_$][\w$]*)',
+);
 final RegExp _pathImportAlias = RegExp(
   r'''import\s+['"]package:path/path\.dart['"]\s+as\s+(\w+)''',
 );
@@ -176,10 +185,85 @@ final RegExp _identifierChar = RegExp(r'[A-Za-z0-9_$]');
 const String _notATypeName =
     r'(?!(?:return|await|in|is|as|case|else|yield|throw|new|when|do)\b)';
 
-/// 一处派生点：段文本与它所在的行号（从 1 起）。
-typedef RootDerivationSite = ({int line, String segment});
+/// 一处派生点：段文本、它所在的行号（从 1 起）、所在的声明（[derivationSiteKey]
+/// 的两半之一）与段的形态。
+typedef RootDerivationSite = ({
+  int line,
+  String segment,
+  String declaration,
+  DerivationSegmentShape shape,
+});
 
-/// 每个文件（或每张清单）里各段文本出现的次数：文件 → 段 → 处数。
+/// 段的形态：登记清单按它（连同所在声明与固定的落点名，见 [derivationSiteKey]）认
+/// 派生点，不按段的原文。
+///
+/// 只分「名字在代码里是不是定死的」这一层：固定名是一个新的磁盘落点（要登记成区域），
+/// 拼名 / 表达式是运行时才定的名字。段里的变量改名、插值换写法、`p.join` 换成字符串
+/// 插值都不改变形态，清单不会因此过期；把运行时名字改成定死的名字会（那是新落点）。
+enum DerivationSegmentShape {
+  /// 纯字面量，不带插值：`'immersion_clip'`。
+  fixedName('固定名'),
+
+  /// 带插值 / 拼接的字面量：`'local_audio_$stamp.db'`。
+  composedName('拼名'),
+
+  /// 标识符、成员、调用等表达式：`name`、`ocrPageCacheFileName(x)`。
+  expression('表达式');
+
+  const DerivationSegmentShape(this.label);
+
+  final String label;
+}
+
+/// 登记清单认派生点用的键：`<所在声明>（<段形态>[ <落点名>]）`，如
+/// `AppPaths._resolve（固定名 marker.json）`、`Store.open（拼名 cache_…）`、
+/// `Store.open（表达式）`。
+///
+/// 所在声明是派生点外层的**成员**（类名.成员名；顶层函数 / 变量只有名字），不细到
+/// 成员里的局部函数 / 闭包：成员内部怎么拆写法都不让条目过期。同一个声明里再多一处
+/// 同形态的派生点照样算新增（按处数比）。
+///
+/// 固定名的字面值就是落点的身份，不是写法：键里带上它（[_landingName]：去掉引号、
+/// 相邻字面量接起来、只取根下第一级），`p.join(x, 'a')` 与 `'${x}/a'` 键相同，把
+/// `'marker.json'` 换成 `'other.json'`（凭空多出一个没登记的落点）键就变。拼名带上
+/// 第一个插值前的固定前缀（[_composedPrefix]）；表达式只记形态（变量 / 调用改名、
+/// join 换插值都不过期）。
+String derivationSiteKey(RootDerivationSite site) {
+  final String detail = switch (site.shape) {
+    DerivationSegmentShape.fixedName => ' ${_landingName(site.segment)}',
+    DerivationSegmentShape.composedName => switch (_composedPrefix(
+      site.segment,
+    )) {
+      '' => '',
+      final String prefix => ' $prefix…',
+    },
+    DerivationSegmentShape.expression => '',
+  };
+  return '${site.declaration}（${site.shape.label}$detail）';
+}
+
+/// 字面量的引号：开头的 `'` / `r'`、结尾的 `'`、相邻两截之间的 `' '` / `' r'`。
+final RegExp _quotePiece = RegExp(r'''['"]\s*r?['"]|^r?['"]|['"]$''');
+final RegExp _pathSeparators = RegExp(r'[/\\]+');
+final RegExp _leadingQuote = RegExp(r'''^r?['"]''');
+final RegExp _composedStop = RegExp(r'''[$'"]''');
+
+/// 固定名段的规范落点名：去掉引号（相邻几截字面量接起来），只取根下第一级。
+String _landingName(String segment) {
+  final String joined = segment.replaceAll(_quotePiece, '');
+  return joined
+      .split(_pathSeparators)
+      .firstWhere((String part) => part.isNotEmpty, orElse: () => joined);
+}
+
+/// 拼名段里第一个插值 / 拼接之前的固定前缀（去掉开头的引号，分隔符统一成 `/`）。
+String _composedPrefix(String segment) {
+  final String body = segment.replaceFirst(_leadingQuote, '');
+  final int end = body.indexOf(_composedStop);
+  return (end < 0 ? body : body.substring(0, end)).replaceAll(r'\', '/');
+}
+
+/// 每个文件（或每张清单）里各键出现的次数：文件 → 键（[derivationSiteKey]）→ 处数。
 typedef DerivationCounts = Map<String, Map<String, int>>;
 
 /// [code] 里的全部「根 + 分隔 + 段」派生点（判据见上），返回每处的段（原样的表达式
@@ -296,10 +380,13 @@ class _Scan {
 
   List<RootDerivationSite> derivations() {
     final List<RootDerivationSite> out = <RootDerivationSite>[];
-    void add(int offset, String segment) => out.add((
-      line: '\n'.allMatches(code.substring(0, offset)).length + 1,
-      segment: segment,
-    ));
+    void add(int offset, String segment, DerivationSegmentShape shape) =>
+        out.add((
+          line: '\n'.allMatches(code.substring(0, offset)).length + 1,
+          segment: segment,
+          declaration: _declarationAt(offset),
+          shape: shape,
+        ));
     for (final RegExpMatch m in _joinCall.allMatches(code)) {
       int start = m.end;
       if (m.group(1) != null && start < code.length && code[start] == '[') {
@@ -309,13 +396,13 @@ class _Scan {
       if (arguments.length < 2 || !isRootPath(arguments.first, m.start)) {
         continue;
       }
-      add(m.start, _segmentText(arguments[1]));
+      add(m.start, _segmentText(arguments[1]), _shapeOf(arguments[1]));
     }
     for (final RegExpMatch m in _interpolatedRoot.allMatches(code)) {
       if (!isRootPath(m.group(1) ?? m.group(2)!, m.start)) continue;
       // `'${root.path}/'` 自己不是派生点（前缀比较用）；后面有段才是。
       final String? segment = _literalSegment(m.end);
-      if (segment != null) add(m.start, segment);
+      if (segment != null) add(m.start, segment, _literalShape(segment));
     }
     for (final RegExpMatch m in _concatenationAnchor.allMatches(code)) {
       final ({int start, String text})? operand = _operandBefore(
@@ -324,12 +411,13 @@ class _Scan {
       );
       if (operand == null || !isRootPath(operand.text, operand.start)) continue;
       if (m.group(1) == null) {
-        add(
-          operand.start,
-          _concatenatedLiteral.matchAsPrefix(code, m.end)!.group(1)!,
-        );
+        final String literal = _concatenatedLiteral
+            .matchAsPrefix(code, m.end)!
+            .group(1)!;
+        add(operand.start, literal, _literalShape(literal));
       } else {
-        add(operand.start, _segmentText(_argumentsFrom(m.end).first));
+        final String raw = _argumentsFrom(m.end).first;
+        add(operand.start, _segmentText(raw), _shapeOf(raw));
       }
     }
     for (final RegExpMatch m in _uriResolveAnchor.allMatches(code)) {
@@ -342,13 +430,88 @@ class _Scan {
       }
       final List<String> arguments = _argumentsFrom(m.end);
       if (arguments.isNotEmpty) {
-        add(operand.start, _segmentText(arguments.first));
+        add(
+          operand.start,
+          _segmentText(arguments.first),
+          _shapeOf(arguments.first),
+        );
       }
     }
     out.sort(
       (RootDerivationSite a, RootDerivationSite b) => a.line.compareTo(b.line),
     );
     return out;
+  }
+
+  /// 字面量里取出来的段（[_literalSegment] / 相加的字面量）的形态：带插值或后面接了
+  /// `+ 表达式` 是拼名，否则是固定名。
+  static DerivationSegmentShape _literalShape(String segment) =>
+      segment.contains(r'$') || segment.contains("' + ")
+      ? DerivationSegmentShape.composedName
+      : DerivationSegmentShape.fixedName;
+
+  /// 实参原文 [raw] 的形态：字面量（可能断成相邻几截）看有没有插值，其余是表达式。
+  static DerivationSegmentShape _shapeOf(String raw) {
+    final String e = raw.trim();
+    final bool literal =
+        e.startsWith("'") ||
+        e.startsWith('"') ||
+        e.startsWith("r'") ||
+        e.startsWith('r"');
+    if (!literal) return DerivationSegmentShape.expression;
+    return e.contains(r'$')
+        ? DerivationSegmentShape.composedName
+        : DerivationSegmentShape.fixedName;
+  }
+
+  /// [offset] 所在的**成员**声明：`类名.成员名`，顶层的只有名字（见 [derivationSiteKey]）。
+  ///
+  /// 成员 = 作用域链上最外层的非成员级作用域（函数 / getter 的体、字段初始化里的
+  /// 字面量块……），名字取它前面那段声明头里的声明名；派生点直接落在成员级（箭头
+  /// getter、字段初始化）时声明头取到派生点为止。外层的类 / mixin / 扩展体给出前缀。
+  String _declarationAt(int offset) {
+    _Scope? member;
+    final List<_Scope> owners = <_Scope>[];
+    for (
+      _Scope? scope = _scopeAt(offset);
+      scope != null;
+      scope = scope.parent
+    ) {
+      if (!scope.memberLevel) {
+        if (owners.isEmpty) member = scope;
+      } else if (scope.parent != null) {
+        owners.add(scope);
+      }
+    }
+    // 成员从形参表的 `(` 或体的 `{` 起算：把这个字符接在声明头后面，名字后面才有收口。
+    final String header = member == null
+        ? _headerBefore(offset)
+        : _headerBefore(member.start) + _structure[member.start];
+    final String name = declaredNameIn(header) ?? '(匿名)';
+    final List<String> parts = <String>[
+      for (final _Scope owner in owners.reversed) _typeName(owner),
+      name,
+    ];
+    return parts.join('.');
+  }
+
+  /// [end] 之前、上一个 `;` / `{` / `}` 之后的那段声明头（掩码后的结构文本）。
+  String _headerBefore(int end) {
+    int start = end - 1;
+    while (start >= 0 &&
+        _structure[start] != ';' &&
+        _structure[start] != '{' &&
+        _structure[start] != '}') {
+      start--;
+    }
+    return _structure.substring(start + 1, end);
+  }
+
+  /// 类 / mixin / enum / 扩展体 [owner] 的类型名；无名扩展记作 `extension`。
+  String _typeName(_Scope owner) {
+    final RegExpMatch? m = _typeHeader.firstMatch(_headerBefore(owner.start));
+    final String? name = m?.group(1);
+    return name == null || name == 'on' ? 'extension' : name;
   }
 
   /// 紧贴在 [end] 之前、形状是 [shape]（以 `$` 收尾的正则，第 1 组是操作数）的左操作数。
@@ -1133,24 +1296,25 @@ String codeOf(File file) => maskComments(file.readAsStringSync());
 
 String posixPath(File file) => file.path.replaceAll(r'\', '/');
 
-void _count(DerivationCounts counts, String file, String segment) {
+void _count(DerivationCounts counts, String file, String key) {
   final Map<String, int> ofFile = counts[file] ??= <String, int>{};
-  ofFile[segment] = (ofFile[segment] ?? 0) + 1;
+  ofFile[key] = (ofFile[key] ?? 0) + 1;
 }
 
-/// 每个文件里的「根 + 路径段」派生点（[rootDerivationSitesIn]），按段文本计处数。
+/// 每个文件里的「根 + 路径段」派生点（[rootDerivationSitesIn]），按
+/// [derivationSiteKey]（所在声明 + 段形态）计处数。
 DerivationCounts rootDerivations(Iterable<File> sources) {
   final DerivationCounts out = <String, Map<String, int>>{};
   for (final File f in sources) {
     for (final RootDerivationSite site in rootDerivationSitesIn(codeOf(f))) {
-      _count(out, posixPath(f), site.segment);
+      _count(out, posixPath(f), derivationSiteKey(site));
     }
   }
   return out;
 }
 
-/// [hits]（文件 → 段 → 多出来的处数）里每个段的全部出现位置 `文件:行号  段`。同一段
-/// 文本在清单里已有几处时，多出来的是其中哪一处词法上分不出来，全部列出。
+/// [hits]（文件 → 键 → 多出来的处数）里每个键的全部出现位置 `文件:行号  键  段`。同一
+/// 个键在清单里已有几处时，多出来的是其中哪一处分不出来，全部列出。
 String describeRootDerivations(Iterable<File> sources, DerivationCounts hits) =>
     <String>[
       for (final File f in sources)
@@ -1158,9 +1322,9 @@ String describeRootDerivations(Iterable<File> sources, DerivationCounts hits) =>
           for (final RootDerivationSite site in rootDerivationSitesIn(
             codeOf(f),
           ))
-            if (ofFile[site.segment] case final int extra)
-              '${posixPath(f)}:${site.line}  ${site.segment}'
-                  '（这段文本比清单多 $extra 处）',
+            if (ofFile[derivationSiteKey(site)] case final int extra)
+              '${posixPath(f)}:${site.line}  ${derivationSiteKey(site)}  '
+                  '${site.segment}（这个键比清单多 $extra 处）',
     ].join('\n');
 
 /// 直接调平台接口取 Application Support 目录的文件（应当只有 `AppPaths` 自己）。
@@ -1193,8 +1357,8 @@ DerivationCounts registeredNameLiterals(
   return out;
 }
 
-/// 清单的两个方向，按（文件，段文本，处数）比：[actual] 比清单多出来的处数 = 新增
-/// （要拦——同一个文件里再写一处段文本相同的派生点也算）；清单比 [actual] 多出来的处数
+/// 清单的两个方向，按（文件，键，处数）比：[actual] 比清单多出来的处数 = 新增
+/// （要拦——同一个声明里再写一处同形态的派生点也算）；清单比 [actual] 多出来的处数
 /// = 迁走了却没收紧清单（也要红，否则腾出来的额度会被新的派生点悄悄用掉）。
 ({DerivationCounts added, DerivationCounts stale}) ratchetDiff({
   required DerivationCounts actual,
@@ -1214,7 +1378,7 @@ DerivationCounts registeredNameLiterals(
   return (added: minus(actual, baseline), stale: minus(baseline, actual));
 }
 
-/// 几张按原因分开的清单合成一张（同一个文件的同一段文本，处数相加）。
+/// 几张按原因分开的清单合成一张（同一个文件的同一个键，处数相加）。
 DerivationCounts mergeDerivationCounts(Iterable<DerivationCounts> lists) {
   final DerivationCounts out = <String, Map<String, int>>{};
   for (final DerivationCounts list in lists) {

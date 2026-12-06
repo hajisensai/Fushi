@@ -32,9 +32,11 @@ void main() {
     });
 
     test('AppModel 接线 onExtensionSeen 刷新 last-seen 时间戳', () {
-      final String src = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
+      final String src =
+          (File('lib/src/models/app_model.dart').readAsStringSync() +
+          File(
+            'lib/src/models/browser_extension_host.dart',
+          ).readAsStringSync());
       expect(
         RegExp(
           r'onExtensionSeen:\s*\(\)\s*=>\s*\n?\s*'

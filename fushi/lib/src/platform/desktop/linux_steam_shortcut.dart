@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show getCrc32;
@@ -8,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/platform/desktop/binary_vdf.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// "Add to Steam" for the Linux build: adds Fushi to the Steam library as a
 /// non-Steam game, with library artwork, so it can be started in Steam Deck
@@ -117,7 +117,7 @@ class LinuxSteamShortcut {
     }
     final int id = appId;
     await _writeLauncher(id);
-    final SteamArtwork art = await Isolate.run(
+    final SteamArtwork art = await runIsolateWithRoots(
       () => SteamArtwork.render(iconPng, appName),
     );
     await File(_iconPath).writeAsBytes(art.icon, flush: true);

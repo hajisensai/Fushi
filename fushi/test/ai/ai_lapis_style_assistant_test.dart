@@ -128,7 +128,7 @@ void main() {
   });
 
   test('kAiLapisKnownCssTokens 里每个 token 都真实存在于 vendored Lapis 模板', () {
-    const AnkiNoteTypeTemplate template = LapisNoteType.template;
+    final AnkiNoteTypeTemplate template = LapisNoteType.template;
     final String haystack =
         '${template.css}\n${template.front}\n${template.back}';
     final RegExp ident = RegExp(r'[\w-]');

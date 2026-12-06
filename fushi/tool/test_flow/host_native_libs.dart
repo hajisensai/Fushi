@@ -10,7 +10,8 @@
 //   * tool/pre_push_check.dart, before the gates that run Flutter / Dart
 //     tests (pre_push_gate_plan.dart loadsHostNativeLibs);
 //   * tool/flutter_test_failures.dart and tool/comprehensive_test_runner.dart;
-//   * dist_test's local worker (dist_workers.dart), before it takes tests;
+//   * the scheduler's local batches (sched/sched_local_runner.dart), before
+//     a job's first batch here;
 //   * scripts that start `flutter test|drive|run` themselves, through
 //     `dart fushi/tool/ensure_native_libs.dart -- <command>`
 //     ([runWithHostNativeLibs]: the check and the command under one worktree
@@ -39,7 +40,7 @@
 // `tool/native_libs.sh --check`; preparing is the same script without the
 // flag (stamp matches -> skip, a sibling worktree has matching libraries ->
 // copy, else build). This file only sequences them: check; when something
-// does not match, take this checkout's worktree lock (heavy_lease.dart
+// does not match, take this checkout's worktree lock (heavy_job.dart
 // withHeavyWorktreeLock: no test of this checkout runs meanwhile, so no
 // library is swapped under a process that has it loaded, and two
 // preparations do not race), check again, prepare, check a third time; and
@@ -48,12 +49,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'heavy_budget.dart' show HeavyKind;
-import 'heavy_lease.dart'
+import 'heavy_job.dart'
     show
-        HeavyLease,
         heavyWorktreeLockSkipReason,
         kHeavyWorktreeLockEnv,
         withHeavyWorktreeLock;
+import 'step_processes.dart';
 
 /// What `host-stale` (tool/native_crates.py) says, from its `status\t<word>`
 /// line -- the only part of its output this file reads.
@@ -170,7 +171,7 @@ class HostNativeLibsResult {
 /// [prepare] the preparation (separate so a caller can stream / watch the
 /// long one), [lock] holds the worktree lock around re-check + prepare +
 /// re-check (by default [withHeavyWorktreeLock], waiting at most [waitMax]:
-/// past it [HeavyLeaseTimeout] propagates; [hostNativeLockHeld] for a
+/// past it [HeavyWaitTimeout] propagates; [hostNativeLockHeld] for a
 /// caller that holds it already). Every `<CRATE>_LIB` override is written to
 /// [log] (default stderr), fresh or not.
 Future<HostNativeLibsResult> ensureHostNativeLibs({
@@ -303,23 +304,23 @@ Future<HostNativeLibsResult> ensureHostNativeLibs({
   return r._waited(lockWaited);
 }
 
-/// The check every holder of a heavy lease runs once admitted (tool/heavy.dart
+/// The check every admitted run makes before it starts (tool/heavy.dart
 /// before its command, tool/pre_push_check.dart before each test batch): the
 /// libraries were made to match before the queue, but another entry point of
-/// the checkout may have swapped them while this one waited. A [lease] that
-/// holds the worktree lock ([HeavyLease.holdsWorktreeLock]) keeps everyone
+/// the checkout may have swapped them while this one waited. A run that
+/// [holdsWorktreeLock] (heavy_job.dart takeHeavyWorktreeLock) keeps everyone
 /// else out from now on, so check again under it -- read-only when they
-/// match, preparing again (under the same hold) when not. Null for a lease
+/// match, preparing again (under the same hold) when not. Null for a run
 /// without the worktree lock (an analyze, CI, FUSHI_HEAVY=off, nested):
 /// nothing here would be protected by a check now.
 Future<HostNativeLibsResult?> recheckHostNativeLibsAdmitted({
-  required HeavyLease lease,
+  required bool holdsWorktreeLock,
   required String repoRoot,
   HostNativeRunner check = runHostNativeCaptured,
   HostNativeRunner prepare = runHostNativeStreamed,
   void Function(String line)? log,
 }) async {
-  if (!lease.holdsWorktreeLock) return null;
+  if (!holdsWorktreeLock) return null;
   return ensureHostNativeLibs(
     repoRoot: repoRoot,
     check: check,
@@ -341,7 +342,7 @@ typedef HostNativeCommandRunner =
 /// check and the start. What `dart fushi/tool/ensure_native_libs.dart --
 /// <command>` does for scripts that start Flutter themselves. Returns the
 /// command's exit code, or 69 when the libraries cannot be made to match
-/// (the reason on [log]); [HeavyLeaseTimeout] propagates past [waitMax].
+/// (the reason on [log]); [HeavyWaitTimeout] propagates past [waitMax].
 ///
 /// The command runs with [kHeavyWorktreeLockEnv] naming this checkout when
 /// this process took the lock: a heavy.dart it starts must not wait for the
@@ -415,19 +416,23 @@ Future<int> runHostNativeCommand(
   // name (`flutter`, `melos`) needs the shell to find its .bat on PATH.
   final bool resolved =
       File(command.first).isAbsolute && File(command.first).existsSync();
-  try {
-    final Process p = await Process.start(
-      command.first,
-      command.sublist(1),
-      environment: environment,
-      runInShell: Platform.isWindows && !resolved,
-      mode: ProcessStartMode.inheritStdio,
-    );
-    return await p.exitCode;
-  } on ProcessException catch (e) {
-    stderr.writeln('cannot start ${command.first}: ${e.message}');
-    return 127;
-  }
+  // Tied to all it starts (step_processes.dart): what it leaves behind ends
+  // with it.
+  return inStepProcesses((StepProcesses steps) async {
+    try {
+      final Process p = await steps.start(
+        command.first,
+        command.sublist(1),
+        environment: environment,
+        shellOnWindows: !resolved,
+        mode: ProcessStartMode.inheritStdio,
+      );
+      return await p.exitCode;
+    } on ProcessException catch (e) {
+      stderr.writeln('cannot start ${command.first}: ${e.message}');
+      return 127;
+    }
+  });
 }
 
 String _tail(String output, {int lines = 30}) {
@@ -455,30 +460,41 @@ Future<HostNativeStep> runHostNativeCaptured(List<String> argv) async {
 
 /// Runs [argv] with its output going straight to this process's stderr as it
 /// comes (a build can take minutes), keeping the tail for the message.
-Future<HostNativeStep> runHostNativeStreamed(List<String> argv) async {
-  final Process p;
-  try {
-    p = await Process.start(argv.first, argv.sublist(1));
-  } on ProcessException catch (e) {
-    return (exitCode: 127, output: 'cannot start ${argv.first}: ${e.message}');
-  }
-  final StringBuffer out = StringBuffer();
-  void forward(String chunk) {
-    stderr.write(chunk);
-    out.write(chunk);
-  }
+Future<HostNativeStep> runHostNativeStreamed(List<String> argv) =>
+    // Tied to all it starts (step_processes.dart): a build's compiler
+    // processes end with it.
+    inStepProcesses((StepProcesses steps) async {
+      final Process p;
+      try {
+        p = await steps.start(argv.first, argv.sublist(1));
+      } on ProcessException catch (e) {
+        return (
+          exitCode: 127,
+          output: 'cannot start ${argv.first}: ${e.message}',
+        );
+      }
+      final StringBuffer out = StringBuffer();
+      void forward(String chunk) {
+        stderr.write(chunk);
+        out.write(chunk);
+      }
 
-  await p.stdin.close();
-  await Future.wait(<Future<void>>[
-    p.stdout
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .forEach(forward),
-    p.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .forEach(forward),
-  ]);
-  return (exitCode: await p.exitCode, output: out.toString());
-}
+      final Future<void> piped = Future.wait(<Future<void>>[
+        p.stdout
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .forEach(forward),
+        p.stderr
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .forEach(forward),
+      ]);
+      await p.stdin.close();
+      final int code = await p.exitCode;
+      // What it left behind first: a leftover holding the pipes would keep
+      // them open.
+      await steps.end(p);
+      await piped;
+      return (exitCode: code, output: out.toString());
+    });
 
 String _launcherName(String exe) {
   final String last = exe.replaceAll(r'\', '/').split('/').last.toLowerCase();

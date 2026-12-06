@@ -1,13 +1,13 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
@@ -18,49 +18,12 @@ import 'package:http/testing.dart';
 FushiDatabase _testDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
+/// 只看这一行时的身份（单测里没有别的配对行可认领）。
+HostIdentity? _own(FushiClientUrl row) =>
+    HostIdentity.of(row, <FushiClientUrl>[row], fallbackToken: null);
+
 void main() {
   setUp(resetInterconnectRaceCache);
-
-  group('同步目录缓存（folderId 是绝对 URL）', () {
-    Future<InterconnectSyncBackend> backendAt(String base) async {
-      final FushiDatabase db = _testDb();
-      addTearDown(db.close);
-      final SyncRepository repo = SyncRepository(db);
-      await repo.setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(url: base),
-      ]);
-      await repo.setFushiClientToken('tok');
-      final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
-        (String u, String t) async => true,
-      );
-      await backend.restoreAuth(repo);
-      return backend;
-    }
-
-    test('只恢复与当前基址同源的条目（别的地址 / 上次的 P2P 转发口一律丢弃）', () async {
-      final InterconnectSyncBackend backend = await backendAt(
-        'http://127.0.0.1:9',
-      );
-      backend.restoreCache(
-        rootFolderId: 'http://127.0.0.1:9/fushi-data/',
-        titleToFolderId: <String, String>{
-          'same': 'http://127.0.0.1:9/fushi-data/same/',
-          'stale-port': 'http://127.0.0.1:5555/fushi-data/x/',
-          'other-host': 'http://192.168.1.5:9/fushi-data/y/',
-        },
-      );
-      expect(backend.cachedRootFolderId, 'http://127.0.0.1:9/fushi-data/');
-      expect(backend.cachedFolderIds.keys, <String>['same']);
-    });
-
-    test('根目录不同源 → 不恢复根（下一轮按名重建）', () async {
-      final InterconnectSyncBackend backend = await backendAt(
-        'http://127.0.0.1:9',
-      );
-      backend.restoreCache(rootFolderId: 'http://127.0.0.1:5555/fushi-data/');
-      expect(backend.cachedRootFolderId, isNull);
-    });
-  });
 
   group('制卡源编辑草稿的 host 身份', () {
     test('带 hostId：身份与经哪条地址到达无关', () {
@@ -74,10 +37,15 @@ void main() {
         token: 'T',
         hostId: 'A',
       );
-      expect(sourcePeerPairingIdentity(lan), sourcePeerPairingIdentity(v6));
       expect(
-        sourcePeerPairingIdentity(lan),
-        isNot(sourcePeerPairingIdentity(lan.copyWith(token: 'OTHER'))),
+        sourcePeerPairingIdentity(lan, _own(lan)),
+        sourcePeerPairingIdentity(v6, _own(v6)),
+      );
+      expect(
+        sourcePeerPairingIdentity(lan, _own(lan)),
+        isNot(
+          sourcePeerPairingIdentity(lan.copyWith(token: 'OTHER'), _own(lan)),
+        ),
       );
     });
 
@@ -87,11 +55,11 @@ void main() {
         token: 'T',
       );
       expect(
-        sourcePeerPairingIdentity(legacy),
+        sourcePeerPairingIdentity(legacy, _own(legacy)),
         legacySourcePeerPairingIdentity(legacy),
       );
       expect(
-        sourcePeerPairingIdentity(legacy.copyWith(hostId: 'A')),
+        sourcePeerPairingIdentity(legacy, const HostIdentity.hostId('A')),
         isNot(legacySourcePeerPairingIdentity(legacy)),
         reason: '学到 hostId 后 v2 不同——续草稿时两种都要认',
       );
@@ -113,8 +81,9 @@ void main() {
       FushiClientUrl(url: 'http://127.0.0.3:1', token: 'tok', hostId: 'B'),
     ]);
     final List<String> hosts = <String>[];
-    final InterconnectPostTransport transport = InterconnectPostTransport(
+    final InterconnectHostFanout transport = InterconnectHostFanout(
       repo: repo,
+      // 第一条地址回 503（反代后面的进程挂了）：同一台 host 的另一条地址顶上。
       httpClient: MockClient((http.Request request) async {
         hosts.add(request.url.host);
         if (request.url.host == '127.0.0.1') return http.Response('down', 503);
@@ -128,6 +97,9 @@ void main() {
       body: const <String, dynamic>{},
       timeout: const Duration(seconds: 3),
       authErrorMessage: 'rejected',
+      // 幂等请求：同一台 host 的一条地址回 5xx 才会换这台的下一条地址（不幂等的
+      // 原样收场，见 interconnect_host_fanout_test）。
+      idempotent: true,
       onlyCandidate: const FushiClientUrl(
         url: 'http://127.0.0.1:1',
         token: 'tok',

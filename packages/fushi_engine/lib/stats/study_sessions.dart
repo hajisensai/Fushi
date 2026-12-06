@@ -177,15 +177,8 @@ Future<void> applyStudySessionEdit(
     insertSegments: inserts,
     gameSessionId: s.gameSessionId,
     gameStartMs: gameStartAt,
+    // 骨架行的 dateKey 由 DB 层按新的结束时刻重派生（统计日，与落库同一实现）。
     gameEndMs: s.endAt + shiftMs,
-    // 游戏骨架行的 dateKey 用**纯日历日**（`FushiTimeFormat.dayKey`），与它唯一的
-    // 生产写入点（`GalHookSessionController` 落 galgame_sessions 时）逐字节同口径。
-    // 段那边用 `statDateKeyOf`（会减 statDayResetHour）是另一张表的另一套约定；
-    // 两处混用会让「统计日重置时刻 != 0」的用户一编辑就把某条游玩会话挪到隔壁天，
-    // 按日聚合跟着跳。这里不做统一，只做对齐——统一口径是另一件事。
-    gameDateKey: FushiDatabase.statCalendarDayKeyOf(
-      DateTime.fromMillisecondsSinceEpoch(s.endAt + shiftMs),
-    ),
   );
 }
 

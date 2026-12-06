@@ -519,6 +519,7 @@ void main() {
       });
       expect(text, contains('1:02:05'));
       expect(text, contains('音量 70'));
+      expect(text, contains('主字幕：内嵌轨 1'));
       expect(text, contains('副字幕：关闭'));
       expect(text, contains('当前句：台詞'));
       expect(

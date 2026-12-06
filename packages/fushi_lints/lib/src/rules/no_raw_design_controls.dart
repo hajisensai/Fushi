@@ -1,9 +1,9 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/no_raw_design_controls.dart';
 import '../ratchet.dart';
 
@@ -106,7 +106,7 @@ class NoRawDesignControls extends RatchetedRule {
       : null;
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector(this.path, this.ownPackage);
 
   final String path;
@@ -199,11 +199,6 @@ class _Collector extends RecursiveAstVisitor<void> {
   void visitSuperConstructorInvocation(SuperConstructorInvocation node) {
     node.argumentList.accept(this);
   }
-
-  /// 文档注释里的 `[Switch.new]` 是引用，不是使用；`show` / `hide` 组合子里的
-  /// 名字同理。
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitShowCombinator(ShowCombinator node) {}

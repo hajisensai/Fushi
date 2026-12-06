@@ -206,14 +206,15 @@ class SmartSubtitleMaskSampler {
     _lastSampledPositionMs = _controller.positionMs;
     final Rect region = _region;
     final int generation = _generation;
-    // 结果身份还要带上 controller 的 seek 计数：seek 一发出就 +1，而播放位置要等 mpv
-    // 落地后才变（[_generation] 靠观察位置跳变才 +1，且跳变不到阈值的小 seek 根本看不出）。
-    // 只看 [_generation]，识别恰好在「已发 seek、位置还没更新」之间回来时旧帧照样发布。
-    final int seekGeneration = _controller.seekGeneration;
+    // 结果身份还要带上 controller 最近一次发出的 seek：seek 一发出就换一个，而播放位置
+    // 要等 mpv 落地后才变（[_generation] 靠观察位置跳变才 +1，且跳变不到阈值的小 seek
+    // 根本看不出）。只看 [_generation]，识别恰好在「已发 seek、位置还没更新」之间回来时
+    // 旧帧照样发布。
+    final SeekIssue seekIssue = _controller.latestSeekIssue;
     bool stale() =>
         _disposed ||
         generation != _generation ||
-        seekGeneration != _controller.seekGeneration;
+        !seekIssue.isLatestOf(_controller);
     try {
       final RawVideoFrameCrop? crop = await _capture(region);
       if (crop == null || stale()) return;

@@ -14,7 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
-import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -30,7 +30,6 @@ import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/download_root_migrator.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
-import 'package:fushi/src/sync/interconnect_torrent_engine_backend.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -48,37 +47,29 @@ enum TorrentSettingsScope { all, common, connection, trackers, advanced }
 
 /// 当前生效的下载配置（未配置 = 默认值）。设置页与控制通道共用。
 QbConnectionConfig currentTorrentConfig(AppModel appModel) =>
-    effectiveTorrentConfig(appModel.qbConnectionConfig);
+    effectiveTorrentConfig(appModel.prefsRepo.qbConnectionConfig);
 
 /// 改一处下载配置并写穿（即时生效到内置引擎）。设置页与控制通道共用。
 Future<void> updateTorrentConfig(
   AppModel appModel,
   QbConnectionConfig Function(QbConnectionConfig c) mutate,
-) => appModel.setQbConnectionConfig(mutate(currentTorrentConfig(appModel)));
-
-/// 「测试连接」的结果：成功带 WebUI 版本，失败带后端给的具体原因（可能为空）。
-typedef TorrentConnectionProbe = ({String? version, String? failure});
+) => appModel.downloadCenter.setQbConnectionConfig(
+  mutate(currentTorrentConfig(appModel)),
+);
 
 /// 按 [config] 解析后端并探测连通性（qb = WebUI 版本号）。设置页与控制通道共用。
-Future<TorrentConnectionProbe> probeTorrentConnection(
+Future<TorrentProbeOutcome> probeTorrentConnection(
   AppModel appModel,
   QbConnectionConfig config,
 ) async {
-  final TorrentBackend backend = appModel.createTorrentBackend(config);
-  String? version;
-  String? failure;
+  final TorrentBackend backend = appModel.downloadCenter.createTorrentBackend(
+    config,
+  );
   try {
-    version = await backend.probeConnection();
+    return await backend.probeConnection();
   } finally {
-    if (version == null && backend is QbTorrentBackend) {
-      failure = backend.lastProbeFailure;
-    }
-    if (version == null && backend is RemoteFushiTorrentBackend) {
-      failure = backend.lastProbeFailure;
-    }
     backend.close();
   }
-  return (version: version, failure: failure);
 }
 
 /// 把 tracker 订阅地址写进配置，再立即拉取一次（强制刷新）。设置页与控制通道共用。
@@ -91,19 +82,59 @@ Future<List<String>> refreshTorrentTrackerSubscription(
     appModel,
     (QbConnectionConfig c) => c.copyWith(trackerSubscriptionUrl: url),
   );
-  return appModel.refreshTrackerSubscription(sourceUrl: url);
+  return appModel.downloadCenter.refreshTrackerSubscription(sourceUrl: url);
 }
 
 /// 「下载执行设备」的候选：已配对且启用的互联地址（含同一台 host 的多条）。
 /// 库没开（测试 seam / 极早期）就是没有 host。设置页与控制通道共用。
-Future<List<FushiClientUrl>> loadDownloadExecutionHostUrls(
+Future<DownloadExecutionHosts> loadDownloadExecutionHosts(
   AppModel appModel,
 ) async {
-  if (!appModel.isDatabaseReady) return const <FushiClientUrl>[];
-  return (await SyncRepository(appModel.database).getFushiClientUrls())
-      .where((FushiClientUrl u) => u.enabled)
-      .toList(growable: false);
+  if (!appModel.isDatabaseReady) {
+    return (
+      book: HostIdentityBook<FushiClientUrl>(
+        const <FushiClientUrl>[],
+        fallbackToken: null,
+      ),
+      enabled: const <FushiClientUrl>[],
+    );
+  }
+  final HostIdentityBook<FushiClientUrl> book = await SyncRepository(
+    appModel.database,
+  ).getHostIdentityBook();
+  return (
+    book: book,
+    enabled: book.rows
+        .where((FushiClientUrl u) => u.enabled)
+        .toList(growable: false),
+  );
 }
+
+/// 能当下载执行设备的配对地址：完整的身份账（身份按全部配对行判）+ 其中启用的行。
+typedef DownloadExecutionHosts = ({
+  HostIdentityBook<FushiClientUrl> book,
+  List<FushiClientUrl> enabled,
+});
+
+/// [hosts] 里每台启用的 host 一个代表（[interconnectPeerRepresentatives]）。
+List<FushiClientUrl> downloadExecutionHostChoices(
+  DownloadExecutionHosts hosts,
+) => interconnectPeerRepresentatives(hosts.book, hosts.enabled);
+
+/// [url] 所属的那台启用的 host 的代表；不在启用的配对里 → null。
+FushiClientUrl? downloadExecutionHostOf(
+  DownloadExecutionHosts hosts,
+  String url,
+) => interconnectPeerRepresentativeOf(hosts.book, url, hosts.enabled);
+
+/// [host] 在 [hosts] 里判出的 hostId（[HostIdentity.of]）；认不出 hostId → 空串。
+String downloadExecutionHostIdOf(
+  DownloadExecutionHosts hosts,
+  FushiClientUrl host,
+) => switch (hosts.book.identityOf(host)) {
+  HostIdIdentity(:final String hostId) => hostId,
+  _ => '',
+};
 
 /// 「下载执行设备」那一行的设置项 id（搜索落点 / 跨页跳转的定位挂点）。
 ///
@@ -146,12 +177,12 @@ class _TorrentSettingsSectionState
     extends ConsumerState<TorrentSettingsSection> {
   /// 本平台是否具备内置引擎（桌面 + Android）。
   ///
-  /// 走 [AppModel.supportsEmbeddedTorrent] 这**一个**真相源，不再手抄
+  /// 走 [DownloadCenterHost.supportsEmbeddedTorrent] 这**一个**真相源，不再手抄
   /// `Platform.isXxx` 串——判据抄成两份，某次加平台时 UI 和运行时后端解析就会
   /// 悄悄分叉（一边显示得出选择器、另一边解析不出后端）。
   bool get _supportsEmbedded =>
       widget.embeddedSupportedOverride ??
-      ref.read(appProvider).supportsEmbeddedTorrent;
+      ref.read(appProvider).downloadCenter.supportsEmbeddedTorrent;
 
   QbConnectionConfig get _config => currentTorrentConfig(ref.read(appProvider));
 
@@ -167,8 +198,14 @@ class _TorrentSettingsSectionState
   /// 已配对且启用的互联 host（「下载执行设备」下拉的候选）。
   List<FushiClientUrl> _pairedHosts = const <FushiClientUrl>[];
 
-  /// 全部已启用地址（含同一台 host 的多条），用于把偏好里的地址归到它的 host。
-  List<FushiClientUrl> _pairedUrls = const <FushiClientUrl>[];
+  /// 配对身份账 + 全部已启用地址（含同一台 host 的多条），用于把偏好里的地址归到它的 host。
+  DownloadExecutionHosts _paired = (
+    book: HostIdentityBook<FushiClientUrl>(
+      const <FushiClientUrl>[],
+      fallbackToken: null,
+    ),
+    enabled: const <FushiClientUrl>[],
+  );
 
   /// 分类输入框：持 controller 是为了失焦回填——清空时存储侧兜底 'fushi'，
   /// 失焦把实际生效值写回输入框，所见即所得（不再「显示空、实际 fushi」）。
@@ -192,14 +229,14 @@ class _TorrentSettingsSectionState
 
   Future<void> _loadPairedHosts() async {
     // 配对清单在 DB 的 preferences 表里；库没开（测试 seam / 极早期）就是没有 host。
-    final List<FushiClientUrl> enabled = await loadDownloadExecutionHostUrls(
+    final DownloadExecutionHosts hosts = await loadDownloadExecutionHosts(
       ref.read(appProvider),
     );
     if (mounted) {
       setState(() {
-        _pairedUrls = enabled;
+        _paired = hosts;
         // 同一台 host 的多条地址只列一次（身份代表稳定，存进偏好不会变孤儿）。
-        _pairedHosts = interconnectPeerRepresentatives(enabled);
+        _pairedHosts = downloadExecutionHostChoices(hosts);
       });
     }
   }
@@ -214,10 +251,7 @@ class _TorrentSettingsSectionState
     if (url.isEmpty) return '';
     // 按所属 host 匹配：偏好里存的那条地址可能是该 host 的另一条（旧版本存的、
     // 或 host 换过 IP），只要那台 host 还在清单里就显示它。
-    final FushiClientUrl? host = interconnectPeerRepresentativeOf(
-      _pairedUrls,
-      url,
-    );
+    final FushiClientUrl? host = downloadExecutionHostOf(_paired, url);
     if (host != null) return host.url;
     unawaited(appModel.prefsRepo.setDownloadExecutionHostUrl(''));
     return '';
@@ -253,7 +287,7 @@ class _TorrentSettingsSectionState
   Future<void> _probeConnection() async {
     if (_probing) return;
     setState(() => _probing = true);
-    final TorrentConnectionProbe probe = await probeTorrentConnection(
+    final TorrentProbeOutcome probe = await probeTorrentConnection(
       ref.read(appProvider),
       _config,
     );
@@ -288,7 +322,7 @@ class _TorrentSettingsSectionState
       );
       if (!mounted) return;
       setState(() => _trackerPreview = trackers);
-    } on Object catch (error) {
+    } on Exception catch (error) {
       if (!mounted) return;
       setState(() {
         _trackerPreview = const <String>[];
@@ -495,13 +529,11 @@ class _TorrentSettingsSectionState
   }
 
   /// 互联模块在当前平台 / 模块开关下可见时才给「去配对」入口（关掉时只留说明，不推
-  /// 一个空页面）。prefs 没就绪（测试 seam / 极早期）按不可见处理。
-  bool _interconnectVisible(AppModel appModel) =>
-      appModel.isPreferencesReady &&
-      isSettingsDestinationVisible(
-        SettingsDestinationId.interconnect,
-        appModel.moduleVisibility,
-      );
+  /// 一个空页面）。
+  bool _interconnectVisible(AppModel appModel) => isSettingsDestinationVisible(
+    SettingsDestinationId.interconnect,
+    appModel.moduleVisibility,
+  );
 
   Future<void> _openInterconnectSettings() async {
     await Navigator.of(context).push<void>(
@@ -592,7 +624,7 @@ class _TorrentSettingsSectionState
           unawaited(
             _commit(
               (QbConnectionConfig c) => c.copyWith(
-                remoteHostId: host.hostId ?? '',
+                remoteHostId: downloadExecutionHostIdOf(_paired, host),
                 remoteHostUrl: host.url,
               ),
             ),

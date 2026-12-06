@@ -67,12 +67,12 @@ void main() {
   Future<void> pumpFooter(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               settingsContext = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -94,7 +94,7 @@ void main() {
                       textColor: Colors.white,
                       backgroundColor: Colors.black,
                       floating: readerToolbarsFloating(
-                        appModel.readerToolbarStyle,
+                        appModel.prefsRepo.readerToolbarStyle,
                       ),
                     ),
                   ),
@@ -152,7 +152,7 @@ void main() {
 
     // 选贴边：设置行写偏好 → 状态行变成整宽实体条（无胶囊、铺底色、无外边距）。
     await tester.runAsync(() async => row.onChanged(settingsContext, 'docked'));
-    expect(appModel.readerToolbarStyle, 'docked');
+    expect(appModel.prefsRepo.readerToolbarStyle, 'docked');
     await pumpFooter(tester);
     expect(row.selected(settingsContext), 'docked');
     expect(pill, findsNothing);
@@ -186,7 +186,7 @@ void main() {
       compactCode(methodBody(page, 'bool get _floatingToolbars')),
       contains(
         'boolget_floatingToolbars=>'
-        'readerToolbarsFloating(appModel.readerToolbarStyle);',
+        'readerToolbarsFloating(appModel.prefsRepo.readerToolbarStyle);',
       ),
     );
     // 结论真的被用在状态行、顶栏与底栏三处形态分叉上。

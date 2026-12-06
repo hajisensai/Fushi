@@ -2,7 +2,7 @@
 //
 // 样本 sequence.avif：ffmpeg libsvtav1 编的 64×36 四帧纯色动图（红 / 绿 / 蓝 / 白，
 // 80 / 160 / 240 / 40 ms，-loop 0），生成见 fushi_engine 测试样本目录的 gen_avif_fixtures.py。
-// 原生库是硬依赖：缺库时 FfcAvifAnimation.open 抛 FushiComputeUnavailableError，测试红而不是跳过。
+// 原生库是硬依赖：缺库时 FfcAvifAnimation.open 抛 NativeLibraryUnavailableError，测试红而不是跳过。
 @TestOn('vm')
 library;
 

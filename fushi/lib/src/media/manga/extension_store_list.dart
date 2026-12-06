@@ -6,13 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -21,6 +19,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
 import 'package:fushi/src/utils/components/fushi_sliver_width_builder.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 扩展仓库管理页（漫画 Mihon / 视频 Aniyomi / 小说 LNReader 三域共用）的
 /// 视觉零件：限宽居中、顶部动作、信任提示、仓库行、添加 / 改地址对话框。
@@ -175,11 +174,12 @@ class ExtensionStoreTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool glass = isGlassDesign(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ExtensionStoreStatus? status = this.status;
     final FushiStatusTone? tone = status?.tone;
+    Widget row(BuildContext context, {required bool menu}) =>
+        _row(context, menu: menu, status: status, tone: tone);
     return FushiGroupedListItem(
       index: index,
       count: count,
@@ -189,54 +189,66 @@ class ExtensionStoreTile extends StatelessWidget {
       // Apple 分隔线从名称起点开始（跳过行首图标列）。
       separatorIndent:
           metrics.rowHorizontal + metrics.leadingIconSize + metrics.leadingGap,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final bool menu =
-              glass || constraints.maxWidth < _kInlineActionsMinWidth;
-          return FushiListItem(
-            key: rowKey,
-            // M3E 行首形状底（12 圆角方块，secondaryContainer）；Apple 是 iOS
-            // 设置式彩色圆角方块。
-            leading: FushiListLeadingIcon(
-              FushiIcons.hub,
-              shape: FushiLeadingShape.square,
+      // 行尾动作：Apple 恒收进「⋯」菜单；M3E 放得下就平铺、窄了才收。
+      child: FushiSkinSwitch(
+        apple: (BuildContext context) => row(context, menu: true),
+        material: (BuildContext context) => LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) => row(
+            context,
+            menu: constraints.maxWidth < _kInlineActionsMinWidth,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(
+    BuildContext context, {
+    required bool menu,
+    required ExtensionStoreStatus? status,
+    required FushiStatusTone? tone,
+  }) {
+    return FushiListItem(
+      key: rowKey,
+      // M3E 行首形状底（12 圆角方块，secondaryContainer）；Apple 是 iOS
+      // 设置式彩色圆角方块。
+      leading: FushiListLeadingIcon(
+        FushiIcons.hub,
+        shape: FushiLeadingShape.square,
+      ),
+      title: Text(name),
+      subtitleMaxLines: 3,
+      subtitle: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(url, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (status != null)
+            Text(
+              status.text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: tone == null
+                  ? null
+                  : TextStyle(color: fushiStatusColor(context, tone)),
             ),
-            title: Text(name),
-            subtitleMaxLines: 3,
-            subtitle: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(url, maxLines: 1, overflow: TextOverflow.ellipsis),
-                if (status != null)
-                  Text(
-                    status.text,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: tone == null
-                        ? null
-                        : TextStyle(color: fushiStatusColor(context, tone)),
-                  ),
-              ],
-            ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (actions.isNotEmpty)
-                  if (menu)
-                    _ExtensionStoreRowMenu(menuKey: menuKey, actions: actions)
-                  else
-                    for (final ExtensionStoreRowAction action in actions)
-                      FushiIconButtonControl(
-                        key: action.key,
-                        tooltip: action.label,
-                        onPressed: action.onTap,
-                        icon: FushiIcon(action.icon),
-                      ),
-              ],
-            ),
-          );
-        },
+        ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (actions.isNotEmpty)
+            if (menu)
+              _ExtensionStoreRowMenu(menuKey: menuKey, actions: actions)
+            else
+              for (final ExtensionStoreRowAction action in actions)
+                FushiIconButtonControl(
+                  key: action.key,
+                  tooltip: action.label,
+                  onPressed: action.onTap,
+                  icon: FushiIcon(action.icon),
+                ),
+        ],
       ),
     );
   }
@@ -250,14 +262,11 @@ class _ExtensionStoreRowMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool glass = isGlassDesign(context);
-    final Color destructive = glass
-        ? appleColorsOf(context).destructive
-        : Theme.of(context).colorScheme.error;
+    final Color destructive = FushiRoleColors.of(context).destructive;
     return FushiPopupMenuButton<ExtensionStoreRowAction>(
       key: menuKey,
       tooltip: t.common_more_actions,
-      icon: FushiIcon(glass ? FushiIcons.moreHoriz : FushiIcons.more),
+      icon: FushiIcon(FushiRoleIcons.of(context).more),
       onSelected: (ExtensionStoreRowAction action) => action.onTap(),
       itemBuilder: (BuildContext context) =>
           <PopupMenuEntry<ExtensionStoreRowAction>>[

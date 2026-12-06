@@ -1470,7 +1470,7 @@ class ImmersionMiningEngine {
         'immersion_mosaic.${out.extension}',
         out.bytes,
       );
-    } catch (e) {
+    } on Exception catch (e) {
       reportCover('cover mosaic failed: $e');
       return null;
     }

@@ -120,12 +120,37 @@ class LnReaderInstalledPlugin {
     installedAt: installedAt,
   );
 
-  static LnReaderInstalledPlugin? tryFromJson(Object? raw) {
+  /// 读 v182 `state.json` 的 `installed` 项，只给旧状态导入
+  /// （`lnreader_legacy_state.dart`）用；下一个正式版随导入一起删除。
+  ///
+  /// 旧文件是不可信输入，**全程不抛**：不是对象或没有字符串 `id` 返回 null；
+  /// 某个字段在但类型不对就按缺省值读，并把字段名报给 [malformed]（导入记进
+  /// 快照的 `unreadable`）。缺字段不算坏（老版本没有 `mergeLineBreaks`）。
+  static LnReaderInstalledPlugin? tryFromJson(
+    Object? raw, {
+    void Function(String field)? malformed,
+  }) {
     if (raw is! Map) return null;
-    final String id = (raw['id'] ?? '').toString();
-    if (id.isEmpty) return null;
-    String field(String key) => (raw[key] ?? '').toString();
-    int number(String key) => (raw[key] as num?)?.toInt() ?? 0;
+    final Object? id = raw['id'];
+    if (id is! String || id.isEmpty) return null;
+    T read<T extends Object>(String key, T fallback) {
+      final Object? value = raw[key];
+      if (value is T) return value;
+      if (value != null) malformed?.call(key);
+      return fallback;
+    }
+
+    String field(String key) => read<String>(key, '');
+    // 只收有限数：`jsonDecode` 把溢出的字面量（`1e400`）解成无穷大，
+    // 照 `read<num>` 收下再 `toInt()` 会抛 [UnsupportedError]。
+    int number(String key) {
+      final Object? value = raw[key];
+      final int? parsed = lnReaderJsonInt(value);
+      if (parsed != null) return parsed;
+      if (value != null) malformed?.call(key);
+      return 0;
+    }
+
     return LnReaderInstalledPlugin(
       id: id,
       name: field('name'),
@@ -135,11 +160,11 @@ class LnReaderInstalledPlugin {
       url: field('url'),
       iconUrl: field('iconUrl'),
       storeUrl: field('storeUrl'),
-      enabled: raw['enabled'] != false,
-      pinned: raw['pinned'] == true,
+      enabled: read<bool>('enabled', true),
+      pinned: read<bool>('pinned', false),
       sortOrder: number('sortOrder'),
       installedAt: number('installedAt'),
-      mergeLineBreaks: raw['mergeLineBreaks'] == true,
+      mergeLineBreaks: read<bool>('mergeLineBreaks', false),
     );
   }
 
@@ -159,44 +184,6 @@ class LnReaderInstalledPlugin {
   /// 源级开关「合并段内换行」（拍板台 zCkIxtnwcV，默认关）：取章节正文时把
   /// 句中折行接回去，见 `mergeLnReaderSoftLineBreaks`。只影响开启后取的章节。
   final bool mergeLineBreaks;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'id': id,
-    'name': name,
-    'site': site,
-    'lang': lang,
-    'version': version,
-    'url': url,
-    'iconUrl': iconUrl,
-    'storeUrl': storeUrl,
-    'enabled': enabled,
-    'pinned': pinned,
-    'sortOrder': sortOrder,
-    'installedAt': installedAt,
-    'mergeLineBreaks': mergeLineBreaks,
-  };
-
-  LnReaderInstalledPlugin copyWith({
-    LnReaderRepoPlugin? metadata,
-    bool? enabled,
-    bool? pinned,
-    int? sortOrder,
-    bool? mergeLineBreaks,
-  }) => LnReaderInstalledPlugin(
-    id: id,
-    name: metadata?.name ?? name,
-    site: metadata?.site ?? site,
-    lang: metadata?.lang ?? lang,
-    version: metadata?.version ?? version,
-    url: metadata?.url ?? url,
-    iconUrl: metadata?.iconUrl ?? iconUrl,
-    storeUrl: metadata?.storeUrl ?? storeUrl,
-    enabled: enabled ?? this.enabled,
-    pinned: pinned ?? this.pinned,
-    sortOrder: sortOrder ?? this.sortOrder,
-    installedAt: installedAt,
-    mergeLineBreaks: mergeLineBreaks ?? this.mergeLineBreaks,
-  );
 }
 
 /// 一个插件仓库（索引地址）。
@@ -208,11 +195,22 @@ class LnReaderStore {
     this.lastError,
   });
 
-  static LnReaderStore? tryFromJson(Object? raw) {
+  /// 读 v182 `state.json` 的 `stores` 项，只给旧状态导入
+  /// （`lnreader_legacy_state.dart`）用；下一个正式版随导入一起删除。
+  ///
+  /// 与 [LnReaderInstalledPlugin.tryFromJson] 同一口径：全程不抛，不是对象或
+  /// 没有字符串 `indexUrl` 返回 null，`name` 在但不是字符串就按空串读并报给
+  /// [malformed]。
+  static LnReaderStore? tryFromJson(
+    Object? raw, {
+    void Function(String field)? malformed,
+  }) {
     if (raw is! Map) return null;
-    final String url = (raw['indexUrl'] ?? '').toString();
-    if (url.isEmpty) return null;
-    return LnReaderStore(indexUrl: url, name: (raw['name'] ?? '').toString());
+    final Object? url = raw['indexUrl'];
+    if (url is! String || url.isEmpty) return null;
+    final Object? name = raw['name'];
+    if (name != null && name is! String) malformed?.call('name');
+    return LnReaderStore(indexUrl: url, name: name is String ? name : '');
   }
 
   final String indexUrl;
@@ -220,11 +218,6 @@ class LnReaderStore {
 
   /// 最近一次刷新的错误；只在内存里，不落盘。
   final String? lastError;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'indexUrl': indexUrl,
-    'name': name,
-  };
 
   LnReaderStore withError(String? error) =>
       LnReaderStore(indexUrl: indexUrl, name: name, lastError: error);
@@ -316,7 +309,7 @@ class LnReaderNovel {
     artist: _optionalString(json['artist']),
     status: _optionalString(json['status']),
     chapters: _chapterList(json['chapters']),
-    totalPages: (json['totalPages'] as num?)?.toInt() ?? 1,
+    totalPages: lnReaderJsonInt(json['totalPages']) ?? 1,
   );
 
   final String name;
@@ -545,6 +538,13 @@ class LnReaderXhtml {
   final String xhtml;
   final List<({String url, String fileName})> images;
 }
+
+/// 不可信 JSON（v182 旧文件、插件返回值、远端统计）里的整数：是有限数就取整，
+/// 否则 null。`jsonDecode` 会把溢出的字面量（`1e400`）解成无穷大，直接
+/// `toInt()` 抛 [UnsupportedError]、`as num` 遇到别的类型抛 [TypeError]——坏数据
+/// 不许变成 `Error`，这一类入口一律走这里。
+int? lnReaderJsonInt(Object? value) =>
+    value is num && value.isFinite ? value.toInt() : null;
 
 String? _optionalString(Object? value) {
   if (value == null) return null;

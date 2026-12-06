@@ -21,8 +21,6 @@ import 'dart:io';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/host_slot.dart';
-import 'package:fushi_engine/media/audiobook/book_text_sections.dart'
-    show PdfTextSectionsLoader;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegBackend;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider_display_name.dart'
@@ -32,6 +30,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider_displa
 import 'package:fushi_engine/ocr/ocr_host_bindings.dart'
     show OcrIsolateBootstrap;
 import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
+import 'package:fushi_engine/pdf/pdfium_runtime.dart' show PdfiumInitializer;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show FfmpegRemoteInputRoute;
 import 'package:meta/meta.dart';
@@ -82,7 +81,7 @@ final class EngineHostBindings {
     required this.ffprobePathOverride,
     required this.ffmpegRemoteInputRoute,
     required this.aacsDecryptionAvailable,
-    required this.pdfTextSections,
+    required this.pdfium,
     required this.ocrSessionFactory,
     required this.ocrIsolateBootstrap,
     required this.platformSystemProxyReader,
@@ -111,7 +110,7 @@ final class EngineHostBindings {
         'worker isolate 不跑 ffmpeg',
       ),
       aacsDecryptionAvailable = false,
-      pdfTextSections = const HostNotApplicable('worker isolate 不读 PDF'),
+      pdfium = const HostNotApplicable('worker isolate 不读 PDF'),
       ocrSessionFactory = const HostNotApplicable('worker isolate 不跑 OCR'),
       ocrIsolateBootstrap = const HostNotApplicable('worker isolate 不跑 OCR'),
       platformSystemProxyReader = const HostNotApplicable(
@@ -153,8 +152,9 @@ final class EngineHostBindings {
   /// 蓝光 AACS 解密的商店合规门（`aacsDecryptionAvailable`）。
   final bool aacsDecryptionAvailable;
 
-  /// PDF 文本层读取（`pdfTextSectionsLoader`）；不适用 = 宿主没有 PDFium。
-  final HostSlot<PdfTextSectionsLoader> pdfTextSections;
+  /// PDFium 的初始化（`ensurePdfium`）：PDF 的打开 / 栅格化 / 文本层都在引擎里，宿主只交「怎么把
+  /// PDFium 动态库加载起来」；不适用 = 宿主没有 PDFium，碰 PDF 的引擎入口如实抛。
+  final HostSlot<PdfiumInitializer> pdfium;
 
   /// 在后台 isolate 里构造 OCR 会话工厂的顶层函数（`ocrSessionFactoryBuilder`）。
   final HostSlot<OcrSessionFactory Function()> ocrSessionFactory;
@@ -186,7 +186,7 @@ final class EngineHostBindings {
     HostSlotEntry('ffmpegPathOverride', ffmpegPathOverride),
     HostSlotEntry('ffprobePathOverride', ffprobePathOverride),
     HostSlotEntry('ffmpegRemoteInputRoute', ffmpegRemoteInputRoute),
-    HostSlotEntry('pdfTextSections', pdfTextSections),
+    HostSlotEntry('pdfium', pdfium),
     HostSlotEntry('ocrSessionFactory', ocrSessionFactory),
     HostSlotEntry('ocrIsolateBootstrap', ocrIsolateBootstrap),
     HostSlotEntry('platformSystemProxyReader', platformSystemProxyReader),
@@ -210,7 +210,7 @@ final EngineHostBindings _uninstalled = EngineHostBindings(
   ffprobePathOverride: const HostNotApplicable(_kUninstalled),
   ffmpegRemoteInputRoute: const HostNotApplicable(_kUninstalled),
   aacsDecryptionAvailable: !Platform.isIOS,
-  pdfTextSections: const HostNotApplicable(_kUninstalled),
+  pdfium: const HostNotApplicable(_kUninstalled),
   ocrSessionFactory: const HostNotApplicable(_kUninstalled),
   ocrIsolateBootstrap: const HostNotApplicable(_kUninstalled),
   platformSystemProxyReader: const HostNotApplicable(_kUninstalled),
@@ -275,7 +275,7 @@ void _patch({
   HostSlot<String>? ffprobePathOverride,
   HostSlot<FfmpegRemoteInputRouteResolver>? ffmpegRemoteInputRoute,
   bool? aacsDecryptionAvailable,
-  HostSlot<PdfTextSectionsLoader>? pdfTextSections,
+  HostSlot<PdfiumInitializer>? pdfium,
   HostSlot<OcrSessionFactory Function()>? ocrSessionFactory,
   HostSlot<OcrIsolateBootstrapBinding>? ocrIsolateBootstrap,
   HostSlot<PlatformSystemProxyReader>? platformSystemProxyReader,
@@ -297,7 +297,7 @@ void _patch({
     ffmpegRemoteInputRoute: ffmpegRemoteInputRoute ?? b.ffmpegRemoteInputRoute,
     aacsDecryptionAvailable:
         aacsDecryptionAvailable ?? b.aacsDecryptionAvailable,
-    pdfTextSections: pdfTextSections ?? b.pdfTextSections,
+    pdfium: pdfium ?? b.pdfium,
     ocrSessionFactory: ocrSessionFactory ?? b.ocrSessionFactory,
     ocrIsolateBootstrap: ocrIsolateBootstrap ?? b.ocrIsolateBootstrap,
     platformSystemProxyReader:
@@ -409,13 +409,12 @@ bool get aacsDecryptionAvailable => _current.aacsDecryptionAvailable;
 set aacsDecryptionAvailable(bool available) =>
     _patch(aacsDecryptionAvailable: available);
 
-/// 宿主注入的 PDF 文本层读取器；null = 宿主没有 PDFium。
-PdfTextSectionsLoader? get pdfTextSectionsLoader =>
-    _current.pdfTextSections.valueOrNull;
+/// 宿主的 PDFium 初始化；null = 宿主没有 PDFium。读它的是 `ensurePdfium`。
+PdfiumInitializer? get pdfiumInitializer => _current.pdfium.valueOrNull;
 
 @visibleForTesting
-set pdfTextSectionsLoader(PdfTextSectionsLoader? loader) =>
-    _patch(pdfTextSections: _slotOf<PdfTextSectionsLoader>(loader));
+set pdfiumInitializer(PdfiumInitializer? initializer) =>
+    _patch(pdfium: _slotOf<PdfiumInitializer>(initializer));
 
 /// 在后台 isolate 里构造 OCR 会话工厂（顶层函数）；null = 没装。
 OcrSessionFactory Function()? get ocrSessionFactoryBuilder =>

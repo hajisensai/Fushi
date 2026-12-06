@@ -67,7 +67,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiListTileControl;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -245,11 +246,11 @@ Future<(String, String)> _seedVideo(
     throw StateError('ffmpeg 生成素材失败: ${r.failureSummary}');
   }
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('embedded-sub-slow'),
-      videoPath: Value(videoPath),
+      videoPath: Value(rootRegistry.toStored(videoPath)),
     ),
   );
   return (bookUid, videoPath);

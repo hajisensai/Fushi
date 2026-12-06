@@ -829,7 +829,9 @@ class MangaDownloadService {
     required bool autoOcr,
   }) async {
     if (!onlineMangaChapterDownloadsAvailable(entry.runtime)) {
-      throw StateError('Chapter downloads are unavailable on this platform');
+      throw const MangaDownloadPreconditionFailed(
+        'Chapter downloads are unavailable on this platform',
+      );
     }
     final String bookKey = OnlineMangaLibraryService.bookKeyOf(entry);
     final String jobId = mangaDownloadJobId(
@@ -848,8 +850,11 @@ class MangaDownloadService {
         case MangaDownloadJobStatus.done:
           final EpubBookRow? row = await _database.getEpubBook(bookKey);
           if (row != null &&
-              row.extractDir.isNotEmpty &&
-              await isChapterDownloaded(row.extractDir, chapter.key)) {
+              rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty &&
+              await isChapterDownloaded(
+                rootRegistry.localPathOrEmpty(row.extractDir),
+                chapter.key,
+              )) {
             return existing;
           }
       }
@@ -1239,7 +1244,7 @@ class MangaDownloadService {
     }
     final OnlineMangaChapter chapter = entry.chapters[chapterIndex];
     row = await service.ensureBookDirectory(row);
-    final String bookDir = row.extractDir;
+    final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
     final Directory chapterDir = mangaChapterDirectory(bookDir, chapter.key);
     final File mangaJson = mangaChapterJsonFile(chapterDir);
     if (await isChapterDownloaded(bookDir, chapter.key)) {
@@ -1771,7 +1776,7 @@ class MangaDownloadService {
       if (job.kind != MangaDownloadJobKind.chapter) return;
       final EpubBookRow? row = await _database.getEpubBook(job.bookKey);
       if (row == null) return;
-      final String bookDir = row.extractDir;
+      final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       if (bookDir.isEmpty) return;
       if (await isChapterDownloaded(bookDir, job.chapterKey)) return;
       await deleteChapterDownload(bookDir, job.chapterKey);

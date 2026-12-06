@@ -211,14 +211,14 @@ void main() {
         expect(
           page,
           contains(
-            '_bottomBarFloating && !_lyricsMode && _bottomBarShouldPaint',
+            '_bottomBarFloating && !_lyrics.mode && _bottomBarShouldPaint',
           ),
         );
         expect(
           page,
           isNot(
             contains(
-              '_floatingToolbars && !_lyricsMode && _bottomBarShouldPaint',
+              '_floatingToolbars && !_lyrics.mode && _bottomBarShouldPaint',
             ),
           ),
         );
@@ -345,7 +345,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       expect(source.topProgressFloating, isTrue);
       expect(source.autoHideChromeMillis, 3000);
@@ -359,7 +359,7 @@ void main() {
         MediaSource.setDatabase(db);
 
         final source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         final ReaderSettings perBook = ReaderSettings(db);
         await perBook.refreshFromDb();
@@ -443,7 +443,7 @@ void main() {
       // 删除，顶部预留不再含 _macosWindowTitlebarInset；派生 getter 本身仍是
       // 唯一真相源（关掉进度 / 桌面顶栏挤压都靠它回收空白）。
       for (final String term in <String>[
-        '_stableTopInset',
+        '_viewport.topInset',
         '_topProgressReserve',
         '_desktopHeaderReserve',
       ]) {
@@ -535,9 +535,9 @@ void main() {
           reason: 'pill 的 blur 分支必须走纯函数门控（真值表可测），不得裸挂 BackdropFilter',
         );
         expect(
-          src.contains('obscured: _appearanceSheetOpen'),
+          src.contains('obscured: _panel.sessionOpen'),
           isTrue,
-          reason: '遮挡信号必须取自快速设置抽屉的重入守卫旗 _appearanceSheetOpen',
+          reason: '遮挡信号必须取自面板会话的重入守卫旗 _panel.sessionOpen',
         );
       },
     );

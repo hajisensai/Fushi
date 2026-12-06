@@ -1,4 +1,11 @@
+import 'package:analyzer/error/error.dart' show DiagnosticCode;
+// mock SDK 缺成员时要忽略的那条诊断只在实现库里有名字。
+// ignore: implementation_imports
+import 'package:analyzer/src/diagnostic/diagnostic.dart' as diag;
+import 'package:fushi_lints/src/ledger/platform_dirs_via_app_paths.dart';
+import 'package:fushi_lints/src/ratchet.dart' show Allowance;
 import 'package:fushi_lints/src/rules/platform_dirs_via_app_paths.dart';
+import 'package:test/test.dart' show expect, isEmpty, test;
 
 import 'rule_test_base.dart';
 
@@ -88,6 +95,89 @@ Future<Object> f() => getTemporaryDirectory();
       },
     },
   );
+  defineRuleTests<SystemTempInAppTest>(
+    SystemTempInAppTest.new,
+    <String, RuleCase<SystemTempInAppTest>>{
+      'prefixedAccess_reported': (SystemTempInAppTest t) async {
+        const String src = '''
+import 'dart:io';
+
+Object f() => Directory.systemTemp;
+''';
+        await t.assertSystemTempReported(src, 'systemTemp');
+      },
+      'importPrefix_reported': (SystemTempInAppTest t) async {
+        const String src = '''
+import 'dart:io' as io;
+
+Object f() => io.Directory.systemTemp;
+''';
+        await t.assertSystemTempReported(src, 'systemTemp');
+      },
+      'docComment_and_otherMember_clean': (SystemTempInAppTest t) async {
+        await t.assertNoDiagnostics('''
+import 'dart:io';
+
+class Paths {
+  static Object get systemTemp => 0;
+}
+
+/// Not [Directory.systemTemp]: this one belongs to Fushi.
+Object f() => Paths.systemTemp;
+Object g() => Directory('x');
+''');
+      },
+    },
+  );
+  defineRuleTests<SystemTempInEngineTest>(
+    SystemTempInEngineTest.new,
+    <String, RuleCase<SystemTempInEngineTest>>{
+      'enginePackage_inScope': (SystemTempInEngineTest t) async {
+        const String src = '''
+import 'dart:io';
+
+Object f() => Directory.systemTemp;
+''';
+        await t.assertSystemTempReported(src, 'systemTemp');
+      },
+    },
+  );
+  defineRuleTests<SystemTempEntryTest>(
+    SystemTempEntryTest.new,
+    <String, RuleCase<SystemTempEntryTest>>{
+      'entryFile_uncounted_restOfPackage_reported':
+          (SystemTempEntryTest t) async {
+            const String src = '''
+import 'dart:io';
+
+Object f() => Directory.systemTemp;
+''';
+            final String entry = t.writePackageFile(
+              'lib/src/utils/scratch_root.dart',
+              src,
+            );
+            final String other = t.writePackageFile(
+              'lib/src/utils/other.dart',
+              src,
+            );
+            await t.assertSystemTempReportedInFile(entry, src, null);
+            await t.assertSystemTempReportedInFile(other, src, 'systemTemp');
+          },
+    },
+  );
+
+  test('入口文件就是账里登记的那一个，且不带豁免额度', () {
+    expect(PlatformDirs.ledger.uncounted[PlatformDirs.systemTempKind], <String>[
+      PlatformDirs.systemTempEntry,
+    ]);
+    expect(
+      PlatformDirs.exemptions.where(
+        (Allowance a) => a.kind == PlatformDirs.systemTempKind,
+      ),
+      isEmpty,
+      reason: 'Directory.systemTemp 没有豁免：临时文件一律落专属临时根',
+    );
+  });
 }
 
 const String _platformFallback =
@@ -107,6 +197,47 @@ class PlatformDirsViaAppPathsTest extends FushiRuleTest {
         .addFile('lib/path_provider.dart', _pathProvider);
     super.setUp();
   }
+}
+
+/// 测试用的 mock SDK 里 `Directory` 没有 `systemTemp`：分析器会另报一条
+/// 「没有这个静态成员」（这里忽略它），规则靠限定它的 `Directory` 认出来（真实 SDK 上
+/// 两条路都通）。
+abstract class _SystemTempTest extends FushiRuleTest {
+  @override
+  void setUp() {
+    rule = PlatformDirsViaAppPaths();
+    super.setUp();
+  }
+
+  @override
+  List<DiagnosticCode> get ignoredDiagnosticCodes => <DiagnosticCode>[
+    ...super.ignoredDiagnosticCodes,
+    diag.undefinedStaticMemberReadNotFound,
+  ];
+
+  Future<void> assertSystemTempReported(String src, String needle) =>
+      assertDiagnostics(src, <ExpectedDiagnostic>[lintAt(src, needle)]);
+
+  /// [needle] 为 null = 这个文件里不报规则诊断。
+  Future<void> assertSystemTempReportedInFile(
+    String path,
+    String src,
+    String? needle,
+  ) => assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+    if (needle != null) lintAt(src, needle),
+  ]);
+}
+
+class SystemTempInAppTest extends _SystemTempTest {}
+
+class SystemTempInEngineTest extends _SystemTempTest {
+  @override
+  String get packageDir => 'packages/fushi_engine';
+}
+
+class SystemTempEntryTest extends _SystemTempTest {
+  @override
+  String get packageDir => 'packages/fushi_core';
 }
 
 class PlatformDirsInPackagesTest extends FushiRuleTest {

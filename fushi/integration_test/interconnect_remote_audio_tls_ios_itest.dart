@@ -4,8 +4,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
@@ -17,6 +15,7 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart'
 import 'package:fushi/src/utils/misc/tts_channel.dart' show TtsChannel;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart' show readyAppModel;
 import 'helpers/media_fixtures.dart' show generateSilentAudio;
 import 'support/itest_startup_guard.dart';
@@ -142,6 +141,15 @@ class _FixtureAudioLookup implements FushiRemoteLookupService {
   final Uint8List bytes;
 
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,

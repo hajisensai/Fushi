@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:fushi_engine/leaderboard/cover_compare.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
@@ -1144,6 +1145,29 @@ void main() {
       expect(shelfBodies.single['remove'], isEmpty);
     });
 
+    test(
+      '书架请求的签名 / 出站加载失败（Error）原样上抛，不包进 LeaderboardSyncException（BUG-5822）',
+      () async {
+        // 每个请求签名后紧接着取出站 client：在这一点抛加载失败，与签名身份（原生 p256）加载失败从
+        // 同一个 await 冒出来。包进 LeaderboardSyncException 的话，服务端 `leaderboard sync` 会把它
+        // 按业务失败转成退出码 1 吞掉。
+        final NativeLibraryUnavailableError gone =
+            NativeLibraryUnavailableError('fushi_p256', 'not found');
+        await expectLater(
+          syncShelf(
+            LeaderboardClient(
+              baseUrl: Uri.parse('https://rank.example'),
+              identity: id,
+              httpClientFactory: () async => throw gone,
+            ),
+            _shelf(<LocalShelfEntry>[_e('book:a')]),
+            LeaderboardSyncState.empty,
+          ),
+          throwsA(same(gone)),
+        );
+      },
+    );
+
     test('中途失败：抛 LeaderboardSyncException，partialState 含已成功的批', () async {
       final List<LocalShelfEntry> entries = <LocalShelfEntry>[
         for (int i = 0; i < 501; i++) _e(_k(i)),
@@ -1294,7 +1318,7 @@ void main() {
         ],
         LeaderboardSyncState.empty,
         coverThumb: (LocalShelfEntry e) async {
-          if (e.localKey == 'book:a') throw StateError('disk');
+          if (e.localKey == 'book:a') throw const FormatException('disk');
           return Uint8List.fromList(<int>[0]);
         },
       );
@@ -1303,12 +1327,32 @@ void main() {
         'check W_book_b hash=${hashes[0]}',
         'check W_book_c hash=${hashes[0]}',
       ]);
-      expect(out.coverError, isA<StateError>());
+      expect(out.coverError, isA<FormatException>());
       expect(out.state.coverVotes.keys.toSet(), <String>{
         'W_book_a',
         'W_book_b',
       });
       expect(out.state.coverVotes['W_book_a']!.hash, isNull);
+    });
+
+    test('封面：算哈希的原生内核加载失败（Error）原样上抛，不当成封面问题记账（BUG-5813 复审）', () async {
+      final NativeLibraryUnavailableError gone = NativeLibraryUnavailableError(
+        'fushi_compute',
+        'not found',
+      );
+      await expectLater(
+        syncShelf(
+          client(),
+          _shelf(<LocalShelfEntry>[_e('book:a', cover: '/c/a.jpg')]),
+          LeaderboardSyncState.empty,
+          coverThumb: thumb,
+          coverFingerprint: fingerprint,
+          coverHash: (Uint8List _) async => throw gone,
+          coverCompare: compareStub,
+        ),
+        throwsA(same(gone)),
+      );
+      expect(coverRequests, isEmpty);
     });
 
     test('封面：409 conflict（并发回滚）不记账、继续后面的，下次同步重投', () async {

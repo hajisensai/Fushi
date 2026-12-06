@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
@@ -996,7 +997,7 @@ void main() {
       );
       addTearDown(() => tmp.delete(recursive: true));
       final Directory root = Directory(
-        p.join(tmp.path, kTtsAudiobookShareStagingDirName),
+        p.join(tmp.path, AppStorageArea.ttsAudiobookShareStaging.relativePath),
       );
 
       final Directory first = await prepareTtsAudiobookShareStagingDir(root);
@@ -1015,7 +1016,7 @@ void main() {
         'lib/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart',
       ).readAsStringSync();
       expect(src, contains('prepareTtsAudiobookShareStagingDir('));
-      expect(src, contains('kTtsAudiobookShareStagingDirName'));
+      expect(src, contains('AppStorageArea.ttsAudiobookShareStaging'));
       expect(
         RegExp(r"createTemp\(\s*'fushi_m4b").hasMatch(src),
         isFalse,

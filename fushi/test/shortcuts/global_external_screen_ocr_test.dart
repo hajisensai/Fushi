@@ -73,10 +73,9 @@ void main() {
           .first;
       for (final ShortcutScope scope in ShortcutScope.values) {
         expect(
-          registry.hasKeyboardConflict(
-            scope,
+          registry.findConflict(
+            ShortcutAction.globalExternalScreenOcr,
             binding,
-            exclude: ShortcutAction.globalExternalScreenOcr,
           ),
           isNull,
           reason: '$platform / $scope 的默认绑定撞上了截屏识字热键',

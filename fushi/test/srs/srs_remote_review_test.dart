@@ -6,17 +6,17 @@
 // - 回包丢了用同一请求 id 重发：只记一条日志；出卡后卡在主机上被复习过：作答回 stale；
 // - 媒体按名字拉进缓存，同名只拉一次，非法名字不发请求；
 // - 本机同一个 SrsReviewPage 跑在远程作用域里：键盘翻面 → 评分 → 下一张 → Ctrl+Z 撤销，日志写在主机库。
-import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart'
@@ -56,6 +56,9 @@ import '../helpers/test_platform_services.dart';
 import '../../../packages/fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 const FushiClientUrl _peer = FushiClientUrl(
   url: 'http://host:8765',
@@ -261,10 +264,10 @@ class _FakeConnector extends SrsRemoteHostConnector {
   DateTime clock = DateTime(2026, 11, 7, 9);
 
   @override
-  SyncRepository? get repository => host.repository;
+  SyncRepository get repository => host.repository;
 
   @override
-  String? readHomeCache() => homeCache;
+  String readHomeCache() => homeCache;
 
   @override
   Future<void> writeHomeCache(String value) async => homeCache = value;
@@ -371,6 +374,7 @@ Future<void> _pumpHome(
   tester.view.physicalSize = const Size(412, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -381,17 +385,19 @@ Future<void> _pumpHome(
         ...overrides,
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          navigatorKey: nav,
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: false,
+        child: withShortcutScope(
+          MaterialApp(
+            navigatorKey: nav,
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: false,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: home,
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: home,
         ),
       ),
     ),
@@ -444,19 +450,20 @@ void main() {
     );
   });
 
-  test('首页已配对设备的落盘缓存：偏好键已登记且设备本地；库没开时不读不写', () async {
+  test('首页已配对设备的落盘缓存：偏好键已登记且设备本地；偏好没装载就读写抛（不给「没有缓存」）', () async {
     expect(isKnownPreferenceKey(kSrsHomePairedCachePrefKey), isTrue);
     expect(
       SyncRepository.deviceLocalPrefKeys.keys,
       contains(kSrsHomePairedCachePrefKey),
       reason: '描述的是这台设备配对的主机，不随备份 / 同步 / Profile 走',
     );
+    // 偏好层没接上的宿主（SrsTestAppModel 默认接一份固定偏好，这里要的正是「没装载」）。
     final SrsRemoteHostConnector connector = SrsRemoteHostConnector(
-      SrsTestAppModel(),
+      AppModel(testPlatformServices()),
       FfiFsrsEngine.create(),
     );
-    expect(connector.readHomeCache(), isNull);
-    await connector.writeHomeCache('x');
+    expect(connector.readHomeCache, throwsStateError);
+    await expectLater(connector.writeHomeCache('x'), throwsStateError);
   });
 
   group('远程库 ↔ 主机', () {
@@ -495,11 +502,15 @@ void main() {
       );
       addTearDown(sub.cancel);
       rwkv.now = const SrsRwkvStatus(SrsRwkvPhase.ready);
-      // 等到客户端自己问到（墙钟定时器 + 一次真实握手，耗时随机器负载）；等不到由下面的断言报红。
-      final Stopwatch waited = Stopwatch()..start();
-      while (events.isEmpty && waited.elapsed < const Duration(seconds: 30)) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
+      // 等到客户端自己问到（墙钟定时器 + 一次真实握手，耗时随机器负载）。30 秒只是挂死兜底，
+      // 到点由 untilReal 报出 what；本条 test 的超时放宽到 90 秒，保证先到点的是这里而不是
+      // 框架默认的 30 秒超时。
+      await untilReal(
+        () => events.isNotEmpty,
+        what: '客户端问到 RWKV 就绪',
+        timeout: const Duration(seconds: 30),
+        interval: const Duration(milliseconds: 50),
+      );
       expect(events, <SrsRwkvPhase>[SrsRwkvPhase.ready]);
       expect(shadow.ready, isTrue);
       expect(
@@ -511,7 +522,7 @@ void main() {
         SrsRemoteRwkvStatus.pollEvery + const Duration(milliseconds: 600),
       );
       expect(host.ops.length, asked, reason: '就绪后不再轮询');
-    });
+    }, timeout: const Timeout(Duration(seconds: 90)));
 
     test('主机没报 RWKV 状态（老主机 / 没有运行时）：只按就绪与否', () async {
       final SrsRemoteStore remote = await host.remote();
@@ -1179,6 +1190,7 @@ void main() {
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+      await ensureMemoryPrefs(app, tester: tester);
       final List<SrsCardFace> faces = <SrsCardFace>[];
       await tester.pumpWidget(
         ProviderScope(
@@ -1194,21 +1206,23 @@ void main() {
             }),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: false,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: SrsRemoteCollectionScope(
-                store: remote,
-                media: media,
-                child: SrsReviewPage(
-                  deckId: remote.defaultDeckId,
-                  deckName: 'Default',
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: false,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: SrsRemoteCollectionScope(
+                  store: remote,
+                  media: media,
+                  child: SrsReviewPage(
+                    deckId: remote.defaultDeckId,
+                    deckName: 'Default',
+                  ),
                 ),
               ),
             ),
@@ -2090,6 +2104,7 @@ void main() {
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+      await ensureMemoryPrefs(app, tester: tester);
       final List<SrsCardFace> faces = <SrsCardFace>[];
       host.malformed['studyState'] = <String, Object?>{'result': 7};
       await tester.pumpWidget(
@@ -2106,21 +2121,23 @@ void main() {
             }),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: false,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: SrsRemoteCollectionScope(
-                store: remote,
-                media: media,
-                child: SrsReviewPage(
-                  deckId: remote.defaultDeckId,
-                  deckName: 'Default',
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: false,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: SrsRemoteCollectionScope(
+                  store: remote,
+                  media: media,
+                  child: SrsReviewPage(
+                    deckId: remote.defaultDeckId,
+                    deckName: 'Default',
+                  ),
                 ),
               ),
             ),
@@ -2180,6 +2197,7 @@ void main() {
       ))!;
       final AppModel app = AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+      await ensureMemoryPrefs(app, tester: tester);
       final List<SrsCardFace> faces = <SrsCardFace>[];
       await tester.pumpWidget(
         ProviderScope(
@@ -2196,21 +2214,23 @@ void main() {
             }),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: false,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: SrsRemoteCollectionScope(
-                store: remote,
-                media: media,
-                child: SrsReviewPage(
-                  deckId: remote.defaultDeckId,
-                  deckName: 'Default',
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: false,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: SrsRemoteCollectionScope(
+                  store: remote,
+                  media: media,
+                  child: SrsReviewPage(
+                    deckId: remote.defaultDeckId,
+                    deckName: 'Default',
+                  ),
                 ),
               ),
             ),
@@ -2275,6 +2295,7 @@ void main() {
         ),
       ))!;
       final AppModel app = AppModel(testPlatformServices());
+      await ensureMemoryPrefs(app, tester: tester);
       host.malformed['editHistory'] = <String, Object?>{'result': 7};
       await tester.pumpWidget(
         ProviderScope(
@@ -2283,19 +2304,21 @@ void main() {
             ...srsTestDonationOverrides,
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: false,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: SrsRemoteCollectionScope(
-                store: remote,
-                media: media,
-                child: SrsEditHistoryPage(noteId: noteId),
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: false,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: SrsRemoteCollectionScope(
+                  store: remote,
+                  media: media,
+                  child: SrsEditHistoryPage(noteId: noteId),
+                ),
               ),
             ),
           ),
