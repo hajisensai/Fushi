@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_scroll_motion.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 卡片悬浮抬升：鼠标移入时轻微放大，并把 hover 态交给 [builder]，由调用方决定
 /// 还要不要顺带加深阴影/描边。
@@ -233,7 +234,7 @@ const double kFushiHoverLiftOverflow = (kFushiHoverLiftScale - 1) / 2;
 const Duration kFushiHoverLiftDuration = Duration(milliseconds: 120);
 
 class _FushiHoverLiftState extends State<FushiHoverLift>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, StateResourceScope<FushiHoverLift> {
   /// 指针是否真的在这张卡上（[MouseRegion] 的真值，滚动**不得**改它）。
   bool _hovering = false;
 
@@ -379,9 +380,12 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
       context,
     );
     if (!identical(hostPointer, _hostPointer)) {
-      _hostPointer?.removeListener(_onHostPointer);
       _hostPointer = hostPointer;
-      _hostPointer?.addListener(_onHostPointer);
+      if (hostPointer != null) {
+        listenTo(hostPointer, _onHostPointer, slot: #hostPointer);
+      } else {
+        onTeardown(() {}, slot: #hostPointer);
+      }
     }
     if (hostHovering != _hostHovering) {
       _hostHovering = hostHovering;
@@ -394,16 +398,26 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
     }
     final FushiScrollMotion? motion = FushiScrollMotion.maybeOf(context);
     if (!identical(motion, _motion)) {
-      _motion?.removeListener(_onMotionChanged);
       _motion = motion;
-      _motion?.addListener(_onMotionChanged);
+      if (motion != null) {
+        listenTo(motion, _onMotionChanged, slot: #motion);
+      } else {
+        onTeardown(() {}, slot: #motion);
+      }
     }
     final ScrollNotificationObserverState? next =
         ScrollNotificationObserver.maybeOf(context);
     if (identical(next, _scrollObserver)) return;
-    _scrollObserver?.removeListener(_onScrollNotification);
     _scrollObserver = next;
-    _scrollObserver?.addListener(_onScrollNotification);
+    if (next != null) {
+      next.addListener(_onScrollNotification);
+      onTeardown(
+        () => next.removeListener(_onScrollNotification),
+        slot: #scrollObserver,
+      );
+    } else {
+      onTeardown(() {}, slot: #scrollObserver);
+    }
   }
 
   @override
@@ -419,11 +433,8 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
 
   @override
   void dispose() {
-    _scrollObserver?.removeListener(_onScrollNotification);
     _scrollObserver = null;
-    _motion?.removeListener(_onMotionChanged);
     _motion = null;
-    _hostPointer?.removeListener(_onHostPointer);
     _hostPointer = null;
     _tilt.dispose();
     _curved.dispose();

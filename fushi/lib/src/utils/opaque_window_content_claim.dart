@@ -1,6 +1,7 @@
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
 
 /// BUG-5888：声明「这层此刻把整个窗口客户区盖成不透明像素」。
@@ -34,19 +35,35 @@ class OpaqueWindowContentClaim extends StatefulWidget {
       _OpaqueWindowContentClaimState();
 }
 
-class _OpaqueWindowContentClaimState extends State<OpaqueWindowContentClaim> {
+class _OpaqueWindowContentClaimState extends State<OpaqueWindowContentClaim>
+    with StateResourceScope<OpaqueWindowContentClaim> {
   Animation<double>? _routeAnimation;
   bool _held = false;
   bool _acquireScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // 进程级认领：正常退场与挂载失败的孤儿路径都要放手（先于路由监听摘除之前
+    // 登记 = 逆序撤销时最后跑，与原 dispose 顺序一致）。
+    onTeardown(_releaseClaim);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final Animation<double>? next = ModalRoute.of(context)?.animation;
     if (!identical(next, _routeAnimation)) {
-      _routeAnimation?.removeStatusListener(_onRouteStatus);
       _routeAnimation = next;
-      _routeAnimation?.addStatusListener(_onRouteStatus);
+      if (next == null) {
+        releaseSlot(#route);
+      } else {
+        next.addStatusListener(_onRouteStatus);
+        onTeardown(
+          () => next.removeStatusListener(_onRouteStatus),
+          slot: #route,
+        );
+      }
     }
     // Idempotent; also the first evaluation for a claim outside any route.
     _sync();
@@ -70,7 +87,7 @@ class _OpaqueWindowContentClaimState extends State<OpaqueWindowContentClaim> {
     if (_wanted) {
       if (_held || _acquireScheduled) return;
       _acquireScheduled = true;
-      SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+      schedulePostFrame((Duration _) {
         _acquireScheduled = false;
         if (_held || !_wanted) return;
         _held = true;
@@ -79,20 +96,14 @@ class _OpaqueWindowContentClaimState extends State<OpaqueWindowContentClaim> {
       SchedulerBinding.instance.ensureVisualUpdate();
       return;
     }
-    if (_held) {
-      _held = false;
-      WindowCaptionChannel.releaseOpaqueContent();
-    }
+    _releaseClaim();
   }
 
-  @override
-  void dispose() {
-    _routeAnimation?.removeStatusListener(_onRouteStatus);
+  void _releaseClaim() {
     if (_held) {
       _held = false;
       WindowCaptionChannel.releaseOpaqueContent();
     }
-    super.dispose();
   }
 
   @override

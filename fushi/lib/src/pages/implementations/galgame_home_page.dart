@@ -78,6 +78,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 游戏模块的默认首屏（游戏首页 / 仪表盘），布局对齐 ReinaManager `HomePage`
 /// （见 `docs/design/galgame-library-reina-visual-parity.md` §3）。
@@ -157,7 +158,8 @@ class _GameKpis {
   );
 }
 
-class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
+class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
+    with StateResourceScope<GalgameHomePage> {
   late final AppModel _appModel = ref.read(appProvider);
   late final GalgameRepository _repo = _appModel.galgameRepo;
   late final FushiDatabase _db = _appModel.database;
@@ -196,9 +198,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     final FushiGameStreamHost? host =
         _appModel.syncHost.syncServerController.activeGameStreamHost;
     if (!identical(_streamHost, host)) {
-      _streamHost?.removeListener(_onStreamChanged);
       _streamHost = host;
-      host?.addListener(_onStreamChanged);
+      // host 为 null = 只摘 slot 上的旧监听。
+      listenTo(host, _onStreamChanged, slot: #streamHost);
     }
     _onStreamChanged();
   }
@@ -208,7 +210,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   GalHookSessionController? get _session => Platform.isWindows
       ? (widget.sessionController ?? GalHookSessionController.instance)
       : null;
-  GalHookSessionController? _listenedSession;
 
   void _onSessionChanged() {
     if (mounted) setState(() {});
@@ -261,27 +262,15 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   @override
   void initState() {
     super.initState();
-    _repo.addListener(_onRepoChanged);
+    listenTo(_repo, _onRepoChanged);
     _games = _repo.games;
-    gameSectionNotifier.addListener(_onSectionChanged);
-    _listenedSession = _session?..addListener(_onSessionChanged);
+    listenTo(gameSectionNotifier, _onSectionChanged);
+    listenTo(_session, _onSessionChanged);
     if (Platform.isWindows) {
-      _appModel.syncHost.syncServerController.addListener(_onSyncChanged);
+      listenTo(_appModel.syncHost.syncServerController, _onSyncChanged);
       _onSyncChanged();
     }
     unawaited(_reload());
-  }
-
-  @override
-  void dispose() {
-    _repo.removeListener(_onRepoChanged);
-    gameSectionNotifier.removeListener(_onSectionChanged);
-    _listenedSession?.removeListener(_onSessionChanged);
-    _streamHost?.removeListener(_onStreamChanged);
-    if (Platform.isWindows) {
-      _appModel.syncHost.syncServerController.removeListener(_onSyncChanged);
-    }
-    super.dispose();
   }
 
   /// 仓储变化（库页增删 / 刮削）→ 重算首屏（不再触发仓储写，避免回环）。

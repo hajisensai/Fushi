@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
@@ -45,7 +46,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/shelf_collection_open_request.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/collections/collection_continue.dart';
 import 'package:fushi/src/media/collections/book_continue.dart';
 import 'package:fushi/src/media/collections/book_read_progress.dart';
@@ -327,13 +327,11 @@ class _HomeAvatarPill extends ConsumerStatefulWidget {
   ConsumerState<_HomeAvatarPill> createState() => _HomeAvatarPillState();
 }
 
-class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
+class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill>
+    with StateResourceScope<_HomeAvatarPill> {
   /// 当前 Profile 名（没开排行榜账户时的首字来源）。
   String? _profileName;
   bool _selfRequested = false;
-
-  /// `profiles` / `preferences` 表的写入通知（改名、切换激活 Profile）。
-  StreamSubscription<void>? _profileChanges;
 
   /// 名字读取的代次：写入通知可能连发，只认最后一次发起的读取结果。
   int _loadGeneration = 0;
@@ -342,18 +340,15 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
   void initState() {
     super.initState();
     final FushiDatabase db = ref.read(appProvider).database;
-    _profileChanges = db
-        .watchPrefRowsOrTablesChanged(
-          <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
-        )
-        .listen((void _) => unawaited(_loadProfileName()));
+    // `profiles` / `preferences` 表的写入通知（改名、切换激活 Profile）。
+    ownSubscription(
+      db
+          .watchPrefRowsOrTablesChanged(
+            <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
+          )
+          .listen((void _) => unawaited(_loadProfileName())),
+    );
     unawaited(_loadProfileName());
-  }
-
-  @override
-  void dispose() {
-    unawaited(_profileChanges?.cancel());
-    super.dispose();
   }
 
   Future<void> _loadProfileName() async {
@@ -885,11 +880,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// `_remoteGateAtLastLoad`），用于在 prefsRepo 的高频通知里只识别门控翻转。
   bool _remoteGateAtLastLoad = true;
 
-  /// 「显示远端条目」开关落在 prefsRepo（独立 ChangeNotifier），不经 AppModel
-  /// 通知、也不在 [_scheduleReload] 的表级信号里——必须显式订阅（[initState] 挂，
-  /// [dispose] 解除）才能让翻开关立即生效。
-  PreferencesRepository? _prefsRepoForRemoteGate;
-
   /// 已加载的统一事实面日行（v92：[StatFacts.daily] 按 mediaKind 分三份；今日
   /// 目标分子 / 今日时长 / 近 7 日日均都对它求和，免重查）。
   List<StatFact> _readingRows = const <StatFact>[];
@@ -954,17 +944,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 去掉上锁作品后的那份（待链接拼贴块不露上锁作品的封面 / 标题）。
   MediaTrackingHomeSnapshot _allTracking = MediaTrackingHomeSnapshot.empty;
 
-  /// 订阅「数据变了」信号（阅读/观看/导入落库）以自动刷新，及其防抖定时器。
-  /// 首页不保活、且阅读器是 pushed 路由（读完回来首页不重建 initState），故必须靠
-  /// DB 表级变更主动重查，否则「打开一本书读完回来」活动/热力图仍是旧数据。
-  StreamSubscription<void>? _dataChangeSub;
+  /// 「数据变了」信号（阅读/观看/导入落库）触发自动刷新的防抖定时器（订阅见
+  /// [initState]）。
   Timer? _reloadDebounce;
 
-  /// 切换激活 Profile（写 `preferences.active_profile_id`）/ 增删 Profile 的表级
-  /// 信号。统计按 Profile 隔离，但这两张表不在 `watchDashboardDataChanges` 的表集里，
-  /// 首页在屏 / 保活时切配置就一直停在上一个配置的统计（反馈 FH1toxJJxz）。
-  /// 偏好写入很频繁，所以信号到达只防抖后核对一次激活 Profile，真变了才重载。
-  StreamSubscription<void>? _profileChangeSub;
+  /// 激活 Profile 表级信号的防抖定时器（订阅见 [initState]）。
   Timer? _profileCheckDebounce;
 
   /// 最近一次发起的整批载入所针对的 Profile（[_loadDashboardDataUnsafe] 开头解析）；
@@ -1010,8 +994,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       context,
     );
     if (!identical(values, _tickerValues)) {
-      _tickerValues?.removeListener(_syncSrsLive);
-      _tickerValues = values..addListener(_syncSrsLive);
+      listenTo(values, _syncSrsLive, slot: #tickerValues);
+      _tickerValues = values;
     }
     _syncSrsLive();
   }
@@ -1022,7 +1006,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final bool live = _tickerValues?.value.enabled ?? true;
     if (ref.read(homeSrsLiveProvider) == live) return;
     // TickerMode 的通知与依赖变化回调都在构建期内，不能当场改 provider。
-    scheduleMicrotask(() {
+    scheduleScopedMicrotask(() {
       if (mounted) ref.read(homeSrsLiveProvider.notifier).state = live;
     });
   }
@@ -1030,11 +1014,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   @override
   void initState() {
     super.initState();
-    homeWidgetEditRequested.addListener(_onWidgetEditRequested);
+    listenTo(homeWidgetEditRequested, _onWidgetEditRequested);
     // 设置页「编辑首页」在本页建出来之前就发了请求（首页 tab 首次进入）。
-    WidgetsBinding.instance.addPostFrameCallback(
-      (Duration _) => _onWidgetEditRequested(),
-    );
+    schedulePostFrame((Duration _) => _onWidgetEditRequested());
     // 有上一轮快照：首帧直接用它渲染（骨架只在「本进程第一次进首页」出现），
     // 下面的整批重拉照常跑、到达后整体替换。
     final _HomeDashboardSnapshot? snapshot =
@@ -1046,44 +1028,68 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _serverContinue = ServerContinueFeed.of(
       ref.read(appProvider).database,
     ).current;
-    // 「本版新内容」：没有基线（新装 / 降级）先定基线，升级上来的才出卡片。
-    unawaited(ref.read(appProvider).whatsNew?.ensureBaseline());
-    unawaited(_loadDashboardData());
     // Kavita 绑定书：服务器端改了进度（网页端翻页 / 标已读未读）时静默对账，
     // 采用后写本地阅读位置，表级信号会带动本页重载。进入 / 切回首页 / 回前台触发。
-    _kavitaLifecycle = AppLifecycleListener(onResume: _onResumeForKavita);
-    homeShellTabNotifier.addListener(_onTabForKavita);
-    _reconcileKavitaProgress();
-    unawaited(_loadServerContinue());
+    final AppLifecycleListener kavitaLifecycle = AppLifecycleListener(
+      onResume: _onResumeForKavita,
+    );
+    onTeardown(kavitaLifecycle.dispose);
+    listenTo(homeShellTabNotifier, _onTabForKavita);
     // 阅读/观看/导入写库 → 表级变更 → 防抖后重查聚合，首页自动刷新（竞态无关：
     // 信号在写入 commit 后才发，重查读到的是已落库数据）。
-    _dataChangeSub = watchHomeDataChanges(
-      ref.read(appProvider).database,
-    ).listen((_) => _scheduleReload());
+    // 首页不保活、且阅读器是 pushed 路由（读完回来首页不重建 initState），故必须靠
+    // DB 表级变更主动重查，否则「打开一本书读完回来」活动/热力图仍是旧数据。
+    ownSubscription(
+      watchHomeDataChanges(
+        ref.read(appProvider).database,
+      ).listen((_) => _scheduleReload()),
+    );
     final FushiDatabase db = ref.read(appProvider).database;
-    _profileChangeSub = db
-        .watchPrefRowsOrTablesChanged(
-          <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
-        )
-        .listen((void _) => _scheduleActiveProfileCheck());
+    // 切换激活 Profile（写 `preferences.active_profile_id`）/ 增删 Profile 的表级
+    // 信号。统计按 Profile 隔离，但这两张表不在 `watchDashboardDataChanges` 的表集里，
+    // 首页在屏 / 保活时切配置就一直停在上一个配置的统计（反馈 FH1toxJJxz）。
+    // 偏好写入很频繁，所以信号到达只防抖后核对一次激活 Profile，真变了才重载。
+    ownSubscription(
+      db
+          .watchPrefRowsOrTablesChanged(
+            <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
+          )
+          .listen((void _) => _scheduleActiveProfileCheck()),
+    );
     // P4：游戏改名/刮削（库页写穿 galgames 表后 GalgameRepository.load() 通知）
     // 也要刷新日明细/时间轴的游戏显示名——galgames 表不在
     // watchDashboardDataChanges 的表集里，走仓储 ChangeNotifier 这条既有通道
     // 与视频（书库行读缓存的展示变化，见 watchHomeDataChanges）对齐失效语义。
-    _galgameRepo = ref.read(appProvider).galgameRepo
-      ..addListener(_scheduleReload);
+    listenTo(ref.read(appProvider).galgameRepo, _scheduleReload);
     // Bangumi 同步状态：outbox 与偏好都不在 watchDashboardDataChanges 的表集里，
     // 由服务层每轮同步结束后自增的 revision 通知（后台自动同步完成也会刷新本卡）。
-    _trackingRevision =
-        ref.read(appProvider).mediaTrackingService.statusRevision
-          ..addListener(_scheduleReload);
+    final EngineValueListenable<int> trackingRevision = ref
+        .read(appProvider)
+        .mediaTrackingService
+        .statusRevision;
+    trackingRevision.addListener(_scheduleReload);
+    onTeardown(() => trackingRevision.removeListener(_scheduleReload));
     // 「显示远端条目」门控翻转（BUG-1182 同款，视频页已修、本页此前漏了）：
     // 翻开 → 立即补拉远端；关掉 → 立即清掉已混排进「继续」/时间轴的远端条目。
-    final PreferencesRepository prefsForRemoteGate = ref.read(
-      preferencesRepositoryProvider,
-    )..addListener(_onPrefsChangedForRemoteGate);
-    _prefsRepoForRemoteGate = prefsForRemoteGate;
-    _updateCount = HomeUpdateCount(ref.read(appUpdatesProvider).feed);
+    // 「显示远端条目」开关落在 prefsRepo（独立 ChangeNotifier），不经 AppModel
+    // 通知、也不在 [_scheduleReload] 的表级信号里——必须显式订阅才能让翻开关立即生效。
+    listenTo(
+      ref.read(preferencesRepositoryProvider),
+      _onPrefsChangedForRemoteGate,
+    );
+    // 更新计数器在构造时就订阅了更新源：随清单释放（BUG-5604）。
+    final HomeUpdateCount updateCount = HomeUpdateCount(
+      ref.read(appUpdatesProvider).feed,
+    );
+    _updateCount = updateCount;
+    onTeardown(updateCount.dispose);
+    // 以下取数起跑就撤不回来（只认 mounted），放在同步装配全部完成之后
+    // （BUG-5602 / BUG-5604）。
+    // 「本版新内容」：没有基线（新装 / 降级）先定基线，升级上来的才出卡片。
+    unawaited(ref.read(appProvider).whatsNew?.ensureBaseline());
+    unawaited(_loadDashboardData());
+    _reconcileKavitaProgress();
+    unawaited(_loadServerContinue());
   }
 
   /// prefsRepo 变更回调：只关心「显示远端条目」门控是否翻转，其余偏好变动一概
@@ -1102,12 +1108,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     if (gate == _remoteGateAtLastLoad) return;
     unawaited(_loadRemoteDashboardData());
   }
-
-  /// 追踪状态版本号（[initState] 挂监听，[dispose] 解除）。
-  EngineValueListenable<int>? _trackingRevision;
-
-  /// 游戏库仓储（[initState] 挂监听，[dispose] 解除）。
-  GalgameRepository? _galgameRepo;
 
   /// 首页 tab 保活（2026-10 切 tab 卡顿）后，切回首页不再整页重挂载；切回时
   /// 只补做隐藏期间被推迟的重载（[_reloadDeferredWhileHidden]），并经共享 TTL
@@ -1166,8 +1166,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 最近一次混排上屏的三份远端清单（对象身份）；门控关闭清空远端状态时一并作废。
   List<RemoteBookInfo>? _appliedRemoteBooks;
   List<RemoteVideoInfo>? _appliedRemoteVideos;
-
-  AppLifecycleListener? _kavitaLifecycle;
 
   void _onTabForKavita() {
     if (_isVisibleTab) _reconcileKavitaProgress();
@@ -1249,22 +1247,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   @override
   void dispose() {
     _reloadDebounce?.cancel();
-    _kavitaLifecycle?.dispose();
-    _tickerValues?.removeListener(_syncSrsLive);
-    homeShellTabNotifier.removeListener(_onTabForKavita);
-    _midnightReload?.cancel();
-    unawaited(_dataChangeSub?.cancel());
     _profileCheckDebounce?.cancel();
-    unawaited(_profileChangeSub?.cancel());
-    _galgameRepo?.removeListener(_scheduleReload);
-    _trackingRevision?.removeListener(_scheduleReload);
-    _prefsRepoForRemoteGate?.removeListener(_onPrefsChangedForRemoteGate);
-    homeWidgetEditRequested.removeListener(_onWidgetEditRequested);
     _dashboardScrollController.dispose();
     _toolbarScroll.dispose();
     _mastheadChrome.dispose();
     _mastheadActions.dispose();
-    _updateCount?.dispose();
     super.dispose();
   }
 
@@ -1291,9 +1278,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 到下一个本地午夜整页重拉（每次加载重新排一次；页面已卸载则不动）。
   void _armMidnightReload(DateTime now) {
     _midnightReload?.cancel();
-    _midnightReload = Timer(StatWindow.untilNextStatDayBoundary(now), () {
-      if (mounted) _scheduleReload();
-    });
+    _midnightReload = ownTimer(
+      Timer(StatWindow.untilNextStatDayBoundary(now), () {
+        if (mounted) _scheduleReload();
+      }),
+      slot: #midnightReload,
+    );
   }
 
   Future<void> _loadDashboardDataUnsafe(int generation) async {
@@ -5149,7 +5139,7 @@ class _FushiMigrationBanner extends StatefulWidget {
 }
 
 class _FushiMigrationBannerState extends State<_FushiMigrationBanner>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<_FushiMigrationBanner> {
   static const MigrationTargetChannel _channel = MigrationTargetChannel();
   static const MigrationImporter _importer = MigrationImporter();
 
@@ -5167,13 +5157,8 @@ class _FushiMigrationBannerState extends State<_FushiMigrationBanner>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     _refresh();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
   }
 
   @override

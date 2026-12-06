@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart'
 
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -577,6 +578,16 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     }
   }
 
+  // 进程级注册的撤销（BUG-5604）：都在 initState 登记，挂载半途抛错时随
+  // StateResourceScope 的清单按登记逆序撤；正常退场时 dispose 在原来的位置逐条
+  // release（音量键所有权必须早于其它拆栈交还，退出 flush 与停表有先后依赖）。
+  late final ScopedRelease _inputRelease;
+  late final ScopedRelease _controllerLookupRelease;
+  late final ScopedRelease _reviewRelease;
+  late final ScopedRelease _fullscreenRelease;
+  late final ScopedRelease _sessionRemoteRelease;
+  late final ScopedRelease _exitFlushRelease;
+
   @override
   void initState() {
     super.initState();
@@ -597,6 +608,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       matchSearch: ref.read(dictionaryLookupProvider),
     );
     _input = MangaReaderInputController(host: this);
+    _inputRelease = onTeardown(_input.dispose);
     _chrome.addListener(_onChromeChanged);
     _study = MangaStudySession(
       startMode: prefs.readerStudyClockStartMode,
@@ -650,12 +662,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       registry: appModelNoUpdate.shortcutRegistry,
       bookKey: widget.bookKey,
     );
-    _nav.page.addListener(_onReaderPageChanged);
+    listenTo(_nav.page, _onReaderPageChanged);
     _controllerLookup = MangaControllerLookupTarget(
       host: this,
       navigator: _nav,
       prefs: prefs,
     )..attach();
+    _controllerLookupRelease = onTeardown(_controllerLookup.detach);
     _review = MangaSourceReviewController(
       host: this,
       loader: _loader,
@@ -664,6 +677,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       bookKey: widget.bookKey,
       openedForReview: widget.sourceReview != null,
     );
+    _reviewRelease = onTeardown(_review.dispose);
     _stats = MangaStatisticsController(
       host: this,
       study: _study,
@@ -762,12 +776,23 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       actions: _pageActions,
     );
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
     readerSessionRemotes.register(_sessionRemote);
-    _fullscreen.attach();
+    _sessionRemoteRelease = onTeardown(
+      () => readerSessionRemotes.unregister(_sessionRemote),
+    );
     // 进程退出兜底：把未落盘的页码 + 学习段 flush 掉（与 EPUB/PDF 阅读器同纪律）。
     ExitFlushRegistry.instance.register(_flushForExit);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loader.loadBook());
+    _exitFlushRelease = onTeardown(
+      () => ExitFlushRegistry.instance.unregister(_flushForExit),
+    );
+    // 以下起跑就撤不回来的异步任务（只认 mounted）放在同步装配全部完成之后
+    // （BUG-5602 / BUG-5604）。开书排在首帧之后，经 schedulePostFrame：挂载失败后
+    // 不再回调。
+    _fullscreen.attach();
+    _fullscreenRelease = onTeardown(_fullscreen.dispose);
+    schedulePostFrame((_) => _loader.loadBook());
     // TODO-2936：应用「漫画」媒体类型 / 本书 book 级的 Profile 绑定（与 EPUB/
     // 视频阅读器同范式：非致命、与开书链并行；漫画的 bookKey 就是 Profile 的
     // book 级 entryKey，见 book_format_convert.dart 的身份说明）。
@@ -798,15 +823,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // ONNX session 每本书新建一份（模型 9 MB 级），不关就是每开一本书泄漏一份；
     // 还在建的那份落地后由检测器槽自己关掉。
     _panels.dispose();
-    readerSessionRemotes.unregister(_sessionRemote);
-    _controllerLookup.detach();
+    _sessionRemoteRelease.release();
+    _controllerLookupRelease.release();
     _companion.dispose();
-    _review.dispose();
-    _fullscreen.dispose();
+    _reviewRelease.release();
+    _fullscreenRelease.release();
     // 交还音量键所有权：必须早于其它拆栈，且无条件执行。
-    _input.dispose();
-    ExitFlushRegistry.instance.unregister(_flushForExit);
-    WidgetsBinding.instance.removeObserver(this);
+    _inputRelease.release();
+    _exitFlushRelease.release();
     // 加载中的窗口必须以明确状态收尾：否则窗口装载会挂满 10s 超时，
     // 再从 unawaited 调用点抛出未捕获异步异常（BUG-1171）。
     _nav.dispose();

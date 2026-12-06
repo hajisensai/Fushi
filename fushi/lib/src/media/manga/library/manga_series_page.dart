@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:io';
 
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
@@ -222,7 +223,8 @@ class MangaSeriesPage extends ConsumerStatefulWidget {
   ConsumerState<MangaSeriesPage> createState() => _MangaSeriesPageState();
 }
 
-class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
+class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
+    with StateResourceScope<MangaSeriesPage> {
   EpubBookRow? _row;
   OnlineMangaLibraryEntry? _entry;
   OnlineMangaLibraryService? _service;
@@ -423,7 +425,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   void _watchOcr(String bookKey) {
     if (_ocrChangesWatch != null) return;
     final MangaOcrJobRegistry registry = ref.read(mangaOcrJobRegistryProvider);
-    _ocrChangesWatch = registry.changes.listen((_) => _syncOcrJob(bookKey));
+    _ocrChangesWatch = ownSubscription(
+      registry.changes.listen((_) => _syncOcrJob(bookKey)),
+      slot: #ocrChanges,
+    );
     _syncOcrJob(bookKey);
   }
 
@@ -434,13 +439,18 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final List<String> queued = registry.queuedDirectories(bookKey);
     if (!identical(job, _ocrJob)) {
       unawaited(_ocrEventsWatch?.cancel());
-      _ocrEventsWatch = job?.events.listen(
-        (MangaOcrBackgroundEvent event) {
-          if (mounted) setState(() => _ocrEvent = event);
-        },
-        onError: (Object _, StackTrace __) => _syncOcrJob(bookKey),
-        onDone: () => _syncOcrJob(bookKey),
-      );
+      _ocrEventsWatch = job == null
+          ? null
+          : ownSubscription(
+              job.events.listen(
+                (MangaOcrBackgroundEvent event) {
+                  if (mounted) setState(() => _ocrEvent = event);
+                },
+                onError: (Object _, StackTrace __) => _syncOcrJob(bookKey),
+                onDone: () => _syncOcrJob(bookKey),
+              ),
+              slot: #ocrEvents,
+            );
       _ocrEvent = job?.lastEvent;
     }
     // 任务起止（尤其是跑完）都可能改了某章 manga.json 的识别结果。
@@ -576,18 +586,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     if (_jobsWatchBookKey != row.bookKey) {
       unawaited(_jobsWatch?.cancel());
       _jobsWatchBookKey = row.bookKey;
-      _jobsWatch = downloads
-          .watchChapterJobsForBook(row.bookKey)
-          .listen(
-            (_) => unawaited(_refreshDownloadState()),
-            onError: (Object error, StackTrace stack) {
-              ErrorLogService.instance.log(
-                'MangaSeriesPage.watchDownloads',
-                error,
-                stack,
-              );
-            },
-          );
+      _jobsWatch = ownSubscription(
+        downloads
+            .watchChapterJobsForBook(row.bookKey)
+            .listen(
+              (_) => unawaited(_refreshDownloadState()),
+              onError: (Object error, StackTrace stack) {
+                ErrorLogService.instance.log(
+                  'MangaSeriesPage.watchDownloads',
+                  error,
+                  stack,
+                );
+              },
+            ),
+        slot: #jobsWatch,
+      );
     }
     final Map<String, MangaDownloadJobRow> jobs = await downloads.jobsForBook(
       row.bookKey,
@@ -3193,8 +3206,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   void _watchScrapeDetail(EpubBookRow row) {
     if (row.uid.isEmpty || _scrapeChanges != null) return;
     final FushiDatabase db = _appModel.database;
-    _scrapeChanges = db.watchItemScrapeChanged().listen(
-      (_) => unawaited(_reloadScrapeDetail()),
+    _scrapeChanges = ownSubscription(
+      db.watchItemScrapeChanged().listen(
+        (_) => unawaited(_reloadScrapeDetail()),
+      ),
+      slot: #scrapeChanges,
     );
     unawaited(_reloadScrapeDetail());
   }
@@ -3277,6 +3293,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       // 改名覆盖层在偏好里：偏好表的变化信号只经偏好入口取。
       db.watchPrefRowsChanged().listen(sync),
     ];
+    for (final StreamSubscription<void> sub in _localVolumeChanges!) {
+      ownSubscription(sub);
+    }
   }
 
   Future<void> _syncLocalVolume(String bookKey) async {

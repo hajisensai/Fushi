@@ -62,6 +62,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 检查器的页签。
@@ -1238,7 +1239,8 @@ class SrsBrowseDetailPage extends ConsumerStatefulWidget {
       _SrsBrowseDetailPageState();
 }
 
-class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage> {
+class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage>
+    with StateResourceScope<SrsBrowseDetailPage> {
   final FocusNode _focusNode = FocusNode(debugLabel: 'srs-browse-detail');
   late final PageFocusOwnership _focusOwnership = PageFocusOwnership(
     node: _focusNode,
@@ -1253,12 +1255,11 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage> {
   @override
   void initState() {
     super.initState();
-    widget.revision.addListener(_onRevision);
+    listenTo(widget.revision, _onRevision);
   }
 
   @override
   void dispose() {
-    widget.revision.removeListener(_onRevision);
     _lookupCtl.dispose();
     _focusNode.dispose();
     super.dispose();
