@@ -2506,6 +2506,46 @@ mixin _FushiDbVideoDomain
     return changed == 1;
   }
 
+  /// 写 / 清任务的字幕条目钉选（v185 `subtitle_pin_json`，[pin] 为 null = 清掉，回到全局
+  /// 字幕语言自动匹配）。只改钉选与 updatedAt。返回任务是否存在。
+  Future<bool> setVideoDownloadJobSubtitlePin({
+    required String jobId,
+    required VideoDownloadSubtitlePin? pin,
+    required int nowAt,
+  }) async {
+    final int changed =
+        await (update(
+          videoDownloadJobs,
+        )..where(($VideoDownloadJobsTable t) => t.jobId.equals(jobId))).write(
+          VideoDownloadJobsCompanion(
+            subtitlePin: Value<VideoDownloadSubtitlePin?>(pin),
+            updatedAt: Value<int>(nowAt),
+          ),
+        );
+    return changed == 1;
+  }
+
+  /// 记下任务在下载途中已提前整理并入库（v185 `imported_early_at`，边下边播）。只在还没
+  /// 记过时写（第一次提前入库的时刻不被后来的重放覆盖），任务的阶段 / 生命周期不动——
+  /// 它仍在 `download` 阶段被跟踪进度。返回这次是否写下了标记（任务不存在或已记过为 false）。
+  Future<bool> markVideoDownloadJobImportedEarly({
+    required String jobId,
+    required int at,
+  }) async {
+    final int changed =
+        await (update(videoDownloadJobs)..where(
+              ($VideoDownloadJobsTable t) =>
+                  t.jobId.equals(jobId) & t.importedEarlyAt.isNull(),
+            ))
+            .write(
+              VideoDownloadJobsCompanion(
+                importedEarlyAt: Value<int?>(at),
+                updatedAt: Value<int>(at),
+              ),
+            );
+    return changed == 1;
+  }
+
   /// Explicit user resume. A cancelled job is paused durable state, not a
   /// failed retry: preserve its current stage when the backend task still
   /// exists, or rewind only when the embedded fast-resume entry disappeared.
@@ -2996,6 +3036,23 @@ mixin _FushiDbVideoDomain
                 t.subscriptionId.equals(subscriptionId),
           ))
           .write(patch);
+
+  /// 写 / 清订阅的字幕条目钉选（v185 `subtitle_pin_json`；订阅派生的任务继承它）。只改
+  /// 钉选与 updatedAt。返回订阅是否存在。
+  Future<bool> setVideoDownloadSubscriptionSubtitlePin({
+    required String subscriptionId,
+    required VideoDownloadSubtitlePin? pin,
+    required int nowAt,
+  }) async {
+    final int changed = await updateVideoDownloadSubscription(
+      subscriptionId,
+      VideoDownloadSubscriptionsCompanion(
+        subtitlePin: Value<VideoDownloadSubtitlePin?>(pin),
+        updatedAt: Value<int>(nowAt),
+      ),
+    );
+    return changed == 1;
+  }
 
   Future<int> deleteVideoDownloadSubscription(String subscriptionId) =>
       (delete(videoDownloadSubscriptions)..where(

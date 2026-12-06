@@ -2927,6 +2927,8 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       // v172：本地 MV 自动匹配缓存——本机文件算出来的，必须本机重算。
       'music_video_prints',
       'music_video_match_checks',
+      // v185：自动导入歌单的列表文件指纹——本机那份文件的事实，设备本地。
+      'music_playlist_file_imports',
       // v135：游戏 VNDB 配音表缓存——本机取得的缓存，按需重取。
       'game_voice_casts',
       // v133：音乐刮削三表（键含本机路径派生的 track_uid），设备本地。

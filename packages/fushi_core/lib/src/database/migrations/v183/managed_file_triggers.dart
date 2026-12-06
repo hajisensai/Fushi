@@ -45,6 +45,11 @@ import '../../stored_path_inventory.dart';
 /// 有声书 / 字幕书持久目录所在的区域（`StorageArea.id`，冻结的落库值）。
 const String kAudiobookPersistArea = 'audiobooks';
 
+/// 选择器副本的受管区域（`StorageArea.id`，冻结的落库值）：`<support>/imported_videos`。
+/// 视频行的 `video_path` 与 `playlist_json` 成员落在这里的是 app 从选择器临时副本收进来的
+/// 副本（不是用户原件），归属主视频行（v185，拍板台 `design-b3-d3-playlist-ledger`）。
+const String kPickedVideoCopiesArea = 'imported_videos';
+
 /// 有声书 / 字幕书持久目录在 `audiobooks` 区域下的目录名：书键（`audiobooks.book_key` /
 /// `srt_books.uid`）的 FNV-1a 32 位（UTF-8）十六进制。导入落盘（fushi_audio
 /// `AudiobookStorage.persistDirPathUnder`）与账本登记（[ManagedDerivedDir]）共用这一个
@@ -452,6 +457,16 @@ List<Trigger> managedFileTriggers(FushiDatabase db) => <Trigger>[
 /// 建全部受管文件触发器（`onCreate` 与 `s01/ddl` 共用）。
 Future<void> createManagedFileTriggers(FushiDatabase db, Migrator m) async {
   for (final Trigger trigger in managedFileTriggers(db)) {
+    await m.createTrigger(trigger);
+  }
+}
+
+/// 按当前账本声明重建全部受管文件触发器（同名先删再建）。账本声明变了的台阶调它
+/// （v185：`video_books.video_path` / `playlist_json` 加了账本声明），升级库与新装库因此
+/// 是同一组触发器。幂等。
+Future<void> recreateManagedFileTriggers(FushiDatabase db, Migrator m) async {
+  for (final Trigger trigger in managedFileTriggers(db)) {
+    await db.customStatement('DROP TRIGGER IF EXISTS "${trigger.entityName}"');
     await m.createTrigger(trigger);
   }
 }

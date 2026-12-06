@@ -48,12 +48,14 @@ import 'migrations/v183/retired_pref_families.dart'
 import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
 import 'migrations/v184_release_payload.dart';
+import 'migrations/v185/runner.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
+import 'video_download_subtitle_pin.dart';
 import '../prefs/pref_key.dart';
 import '../prefs/prefs_core.dart';
 import '../storage/root_registry.dart';
@@ -1286,6 +1288,7 @@ void _requireOneVideoMetadataOwner({
     MusicDiscSources,
     MusicPlaylists,
     MusicPlaylistEntries,
+    MusicPlaylistFileImports,
     MusicRemoteTracks,
     MusicServerDownloads,
     MusicServerPendingActions,
@@ -4163,6 +4166,19 @@ base class FushiDatabase extends _$FushiDatabase
             }
           },
           db: this,
+        );
+      }
+      if (due(185)) {
+        // v185（第 7 批）：本批全部持久化变化的唯一台阶——字幕条目钉选 / 提前入库标记 /
+        // 歌单列表文件指纹表、视频路径列的选择器副本账本声明（触发器重建）、缓存根里的存量
+        // 选择器副本搬进受管区域、互联配对列表的认领与全局回落凭据实体化。见
+        // migrations/v185/runner.dart；各段可重跑。
+        await runV185Upgrade(
+          db: this,
+          migrator: m,
+          host: hostContext,
+          columnExists: _columnExists,
+          tableExists: _tableExists,
         );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
