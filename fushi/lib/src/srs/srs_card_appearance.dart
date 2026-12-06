@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/srs/kanji_strokes.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_card_translation_blur.dart';
@@ -105,6 +106,7 @@ class SrsCardAppearance {
     this.separateFrontSize = false,
     this.frontTextScale = 1.0,
     this.frontTermScale = 1.0,
+    this.kanjiStrokeOrder = false,
   });
 
   /// [glossaryDictLimit] 的上限（UI 只给 全部 / 前 2 本 / 前 3 本）。
@@ -210,6 +212,12 @@ class SrsCardAppearance {
   /// 正面词条字号倍率，[separateFrontSize] 开时生效。
   final double frontTermScale;
 
+  /// 背面词条旁画汉字笔顺格（KanjiVG，逐笔动画带序号，复合词依次播，点格重播；拍板台
+  /// MrB2IVwbj_）。默认关；开着时数据按需下载一次（`kanji_stroke_library.dart`）。原生卡面
+  /// 与模板卡面（宿主类 `fushi-srs-kanji-strokes`）同一个开关；导出到 Anki 的模板改由词条
+  /// 区块的 `strokes` 选项打开（模板里没有宿主注入）。
+  final bool kanjiStrokeOrder;
+
   /// 正面实际用的正文倍率。
   double get effectiveFrontTextScale =>
       separateFrontSize ? frontTextScale : textScale;
@@ -245,6 +253,7 @@ class SrsCardAppearance {
     bool? separateFrontSize,
     double? frontTextScale,
     double? frontTermScale,
+    bool? kanjiStrokeOrder,
   }) => SrsCardAppearance(
     textScale: textScale ?? this.textScale,
     termScale: termScale ?? this.termScale,
@@ -272,6 +281,7 @@ class SrsCardAppearance {
     separateFrontSize: separateFrontSize ?? this.separateFrontSize,
     frontTextScale: frontTextScale ?? this.frontTextScale,
     frontTermScale: frontTermScale ?? this.frontTermScale,
+    kanjiStrokeOrder: kanjiStrokeOrder ?? this.kanjiStrokeOrder,
   );
 
   static double _num(Object? v, double fallback, double min, double max) =>
@@ -342,6 +352,7 @@ class SrsCardAppearance {
         minTermScale,
         maxTermScale,
       ),
+      kanjiStrokeOrder: _bool(json['kanjiStrokeOrder'], d.kanjiStrokeOrder),
     );
   }
 
@@ -381,6 +392,7 @@ class SrsCardAppearance {
     'separateFrontSize': separateFrontSize,
     'frontTextScale': frontTextScale,
     'frontTermScale': frontTermScale,
+    'kanjiStrokeOrder': kanjiStrokeOrder,
   };
 
   String encode() => jsonEncode(toJson());
@@ -502,6 +514,20 @@ String? srsFontPathFromUrl(Uri url) {
   }
 }
 
+/// 卡面虚拟域上笔顺数据的 URL 前缀（`<scheme>://srs.local/kanjivg/`，后接 KanjiVG 文件名）：
+/// 注入成 `--fushi-srs-kanjivg-base`，模板笔顺脚本有它就从本机数据取，没有（导出到 Anki）
+/// 就走 CDN。
+String srsKanjiVgUrlBase({required bool customScheme}) =>
+    '${customScheme ? kSrsMediaScheme : 'https'}://$kSrsMediaHost$kKanjiVgUrlPath';
+
+/// 拦截到的 URL 是不是笔顺数据请求；是则返回对应的字，否则 null。
+String? srsKanjiVgCharFromUrl(Uri url) {
+  if (url.host != kSrsMediaHost) return null;
+  if (url.scheme != 'https' && url.scheme != kSrsMediaScheme) return null;
+  if (!url.path.startsWith(kKanjiVgUrlPath)) return null;
+  return kanjiVgCharOfFileName(url.path.substring(kKanjiVgUrlPath.length));
+}
+
 /// 卡面字体链里导入字体文件的路径（规范化；拦截器的白名单）。只认启用的、落在
 /// [fontRoot]（字体库目录）内的文件。
 Set<String> srsCardFontWhitelist(
@@ -537,6 +563,7 @@ String srsCardAppearanceCss({
   required String Function(String path) fontUrl,
   Iterable<Map<String, dynamic>> fonts = const <Map<String, dynamic>>[],
   String? fontRoot,
+  String? kanjiVgBase,
 }) {
   final SrsCardAppearance a = appearance;
   // 没有字体目录时只认系统字体（不带路径的条目）：build 在根为空时不做目录校验。
@@ -583,8 +610,11 @@ String srsCardAppearanceCss({
     ..write('--fushi-srs-label-more:${srsCssString(labels.allDefinitions)};')
     ..write('--fushi-srs-label-frequency:${srsCssString(labels.frequency)};')
     ..write('--fushi-srs-label-source:${srsCssString(labels.source)};')
-    ..write('--fushi-srs-label-show-more:${srsCssString(labels.showMore)};')
-    ..write('}');
+    ..write('--fushi-srs-label-show-more:${srsCssString(labels.showMore)};');
+  if (kanjiVgBase != null) {
+    vars.write('--fushi-srs-kanjivg-base:${srsCssString(kanjiVgBase)};');
+  }
+  vars.write('}');
   // 区块间距 / 内边距按设计系统间距令牌与密度档生成。模板把它们写在 `.card` 与
   // `.card.fushi-srs-density-*` 上（不读宿主变量），这里用更高优先级的选择器覆盖。
   final String spacing =
@@ -614,6 +644,9 @@ Map<String, double> srsCardShapeVars(SrsCardTokens tokens) => <String, double>{
   '--fushi-srs-radius-inner': tokens.radiusInner,
 };
 
+/// 外观开了汉字笔顺时 `.card` 上的宿主类名（模板笔顺脚本认它）。
+const String kSrsCardKanjiStrokesClass = 'fushi-srs-kanji-strokes';
+
 /// 外观 → `.card` 上的宿主类名（空格分隔，不含 `card` 本身与夜间类名）。
 String srsCardAppearanceClasses(SrsCardAppearance a) => <String>[
   if (a.frontReading) 'fushi-srs-front-reading',
@@ -627,6 +660,7 @@ String srsCardAppearanceClasses(SrsCardAppearance a) => <String>[
   if (a.aggregateFrequency) 'fushi-srs-freq-aggregate',
   if (!a.showSource) 'fushi-srs-hide-source',
   if (!a.compactPhone) 'fushi-srs-full-gloss',
+  if (a.kanjiStrokeOrder) kSrsCardKanjiStrokesClass,
   if (a.density != SrsCardDensity.standard)
     'fushi-srs-density-${a.density.wire}',
 ].join(' ');

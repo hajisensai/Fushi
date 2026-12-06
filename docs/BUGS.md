@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5177 条。点号进各自文件。
+> 共 5178 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -62,6 +62,7 @@
 | [BUG-5889](bugs/BUG-5889-collection-ghost-duplicate.md) | ✅ | ✅ | 书架「管理合集」比书架多出同名重复合集（用户合集 + 规则 playlist 永不收敛） |
 | [BUG-5888](bugs/BUG-5888-win-fullscreen-state-animation.md) | ✅ | ✅ | win-fullscreen-state-animation |
 | [BUG-5887](bugs/BUG-5887-video-subtitle-panel-open-full-page-rebuild.md) | ✅ | ✅ | 点开视频字幕侧栏，滑入动画卡住大半秒：字幕源枚举两次整页重建 |
+| [BUG-5886](bugs/BUG-5886-srs-card-script-media-rewrite.md) | ✅ | ✅ | 卡面媒体改写把模板 <script> 里的 src= / url( / [sound:] 也改了，模板脚本语法错误不执行 |
 | [BUG-5885](bugs/BUG-5885-gamepad-bt-reconnect-gameinput-wedged.md) | ✅ | ✅ | Windows 蓝牙手柄自动关机再开后快捷键全失效，重启 Fushi 也不恢复 |
 | [BUG-5884](bugs/BUG-5884-play-while-dl-admit-state.md) | ✅ | ✅ | play-while-dl-admit-state |
 | [BUG-5883](bugs/BUG-5883-early-import-lost-torrent-readd.md) | 🚧 | 🚧 | early-import-lost-torrent-readd |
