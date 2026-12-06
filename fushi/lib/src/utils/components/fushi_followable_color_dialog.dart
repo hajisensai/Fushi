@@ -1,6 +1,9 @@
 /// 「跟随某个主题色 / 自选色」两态颜色设置共用的取色对话框：整块取色器
 /// （[FushiDialogColorPicker]）+「跟随」/ 取消 / 完成。桌面浮窗颜色行
 /// （overlay_color_setting_item.dart）与复习卡外观的注音颜色共用这一份。
+///
+/// 本身不画系统控件外观，与设计系统无关：对话框 / 按钮全走已分 M3E / Cupertino
+/// 两套的 [FushiAlertDialog]、[FushiTextButton]、[FushiFilledButton]。
 library;
 
 import 'package:material_ui/material_ui.dart';
