@@ -11,7 +11,10 @@ import 'package:fushi_dictionary/fushi_dictionary.dart'
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
-    show kDesktopCloseToTrayPref;
+    show
+        kDesktopCloseToTrayPref,
+        kFloatingBallIdleOpacityPref,
+        kFloatingBallSizePref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -1601,20 +1604,18 @@ class PreferencesRepository extends ChangeNotifier
   /// 应用内悬浮球球径（dp）与收起态不透明度；读出时夹进可调范围，坏值落回出厂。
   /// 应用外原生球不读这两项（原生几何另有常量）。
   double get floatingBallSize {
-    final Object? v = getPref('floating_ball.size', defaultValue: null);
-    final double d = v is num ? v.toDouble() : kReaderFloatingBallSize;
+    final double d = get(kFloatingBallSizePref);
     if (!d.isFinite) return kReaderFloatingBallSize;
     return d.clamp(kReaderFloatingBallMinSize, kReaderFloatingBallMaxSize);
   }
 
   Future<void> setFloatingBallSize(double value) async {
-    await setPref('floating_ball.size', value);
+    await set(kFloatingBallSizePref, value);
     notifyListeners();
   }
 
   double get floatingBallIdleOpacity {
-    final Object? v = getPref('floating_ball.idle_opacity', defaultValue: null);
-    final double d = v is num ? v.toDouble() : kReaderFloatingBallIdleOpacity;
+    final double d = get(kFloatingBallIdleOpacityPref);
     if (!d.isFinite) return kReaderFloatingBallIdleOpacity;
     return d.clamp(
       kReaderFloatingBallMinIdleOpacity,
@@ -1623,7 +1624,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   Future<void> setFloatingBallIdleOpacity(double value) async {
-    await setPref('floating_ball.idle_opacity', value);
+    await set(kFloatingBallIdleOpacityPref, value);
     notifyListeners();
   }
 

@@ -65,6 +65,26 @@ void main() {
     );
   });
 
+  test('collapsed corner radius scales with the ball size', () {
+    expect(
+      readerFloatingBallCollapsedRadius(kReaderFloatingBallSize),
+      kReaderFloatingBallCollapsedRadius,
+    );
+    expect(
+      readerFloatingBallCollapsedRadius(kReaderFloatingBallMaxSize) /
+          kReaderFloatingBallMaxSize,
+      closeTo(
+        kReaderFloatingBallCollapsedRadius / kReaderFloatingBallSize,
+        1e-9,
+      ),
+    );
+    // 解码宽度够最大球径的 4×，大球不糊。
+    expect(
+      kReaderFloatingBallMascotDecodeWidth,
+      greaterThanOrEqualTo(4 * kReaderFloatingBallMaxSize),
+    );
+  });
+
   test('size / opacity prefs default, persist and clamp', () async {
     final Directory directory = Directory.systemTemp.createTempSync(
       'fushi_ball_size_',
