@@ -251,8 +251,12 @@ Object? _withDeletedDecisionWrites(Object? noop, Map<String, Object?> vector) {
   }
   return <Object?>[
     for (final Object? n in noop! as List<Object?>)
-      if ((n! as List<Object?>)[0] == 'deleted')
-        <Object?>[n[0], n[1], false]
+      if (n! as List<Object?> case [
+        final Object? k,
+        final Object? v,
+        _,
+      ] when k == 'deleted')
+        <Object?>[k, v, false]
       else
         n,
   ];
