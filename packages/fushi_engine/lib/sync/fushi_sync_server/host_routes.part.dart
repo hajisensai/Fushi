@@ -582,6 +582,11 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             (InterconnectRequest r) async => _handleExtensionStatus(),
             methods: _kPost,
           ),
+          _route(
+            const InterconnectPath.exact(kExtensionPopupSizePath),
+            (InterconnectRequest r) => _handleExtensionPopupSize(r.raw),
+            methods: _kPost,
+          ),
         ],
       ),
       // 制卡（含 Anki 笔记类型 / 来源笔记 / 媒体去重 / 查重）。
@@ -1525,11 +1530,34 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
     headers: const <String, String>{'Content-Type': 'application/json'},
   );
 
-  shelf.Response _handleExtensionStatus() => jsonResponse(<String, dynamic>{
-    'app': 'fushi',
-    'ready': true,
-    'port': port,
-    // BUG-4394：能力位——扩展见到它才把词典图片 URL 的 token 换成派生 key。
-    'dictionaryMediaKey': kDictionaryMediaKeyScheme,
-  });
+  shelf.Response _handleExtensionStatus() {
+    final ExtensionPopupAppearance? appearance = _extensionPopupAppearance;
+    return jsonResponse(<String, dynamic>{
+      'app': 'fushi',
+      'ready': true,
+      'port': port,
+      // BUG-4394：能力位——扩展见到它才把词典图片 URL 的 token 换成派生 key。
+      'dictionaryMediaKey': kDictionaryMediaKeyScheme,
+      // 扩展界面语言跟随 host（与 app FushiApiServer 的 `locale` 同一字段）。
+      if (appearance != null) 'locale': appearance.appLocale,
+    });
+  }
+
+  /// `POST /api/extension/popup-size {maxWidth, maxHeight}`：扩展拖角 / 设置页改弹窗尺寸后
+  /// 回写（与 app `FushiExtensionApiCore` 同一请求 / 响应形状）。下次查词的 `theme` 带回新值。
+  Future<shelf.Response> _handleExtensionPopupSize(
+    shelf.Request request,
+  ) async {
+    final ExtensionPopupAppearance? appearance = _extensionPopupAppearance;
+    if (appearance == null) return shelf.Response.notFound('Not found');
+    final Map<String, dynamic>? body = await readJsonObjectBody(request);
+    if (body == null) return shelf.Response(400, body: 'Invalid JSON');
+    final Object? w = body['maxWidth'];
+    final Object? h = body['maxHeight'];
+    if (w is! num || h is! num) {
+      return shelf.Response(400, body: 'Missing maxWidth/maxHeight');
+    }
+    await appearance.applyPopupSize(w.toDouble(), h.toDouble());
+    return jsonResponse(<String, dynamic>{'ok': true});
+  }
 }

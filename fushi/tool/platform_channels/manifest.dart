@@ -708,9 +708,16 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     platforms: <ChannelPlatform>[
       ChannelPlatform.macos,
       ChannelPlatform.windows,
+      ChannelPlatform.linux,
     ],
     methods: <ChannelMethod>[
-      ChannelMethod('showStartupWindow'),
+      ChannelMethod(
+        'showStartupWindow',
+        platforms: <ChannelPlatform>[
+          ChannelPlatform.macos,
+          ChannelPlatform.windows,
+        ],
+      ),
       ChannelMethod('beginStartupWindowPreparation', platforms: _windows),
       ChannelMethod('endStartupWindowPreparation', platforms: _windows),
       ChannelMethod('setCaptionColors', platforms: _windows),
@@ -718,8 +725,18 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
       ChannelMethod('clearTaskbarFlash', platforms: _windows),
       ChannelMethod('setFullscreen', platforms: _windows),
       ChannelMethod('isFullscreen', platforms: _windows),
+      ChannelMethod('setContentOpaque', platforms: _windows),
+      ChannelMethod('fullscreenTrace', platforms: _windows),
       ChannelMethod('reportRasterizedFrameSize', platforms: _windows),
-      ChannelMethod('dartHeartbeat', platforms: _windows),
+      // Windows / Linux runner 的卡顿看门狗吃这条心跳（BUG-2588 / BUG-5625）；Linux 的
+      // `app.fushi/window` 只实现它一个。
+      ChannelMethod(
+        'dartHeartbeat',
+        platforms: <ChannelPlatform>[
+          ChannelPlatform.windows,
+          ChannelPlatform.linux,
+        ],
+      ),
       ChannelMethod('setWindowIcon', platforms: _windows),
       ChannelMethod('setShortcutIcon', platforms: _windows),
       ChannelMethod('setCaptionMaxButtonRect', platforms: _windows),

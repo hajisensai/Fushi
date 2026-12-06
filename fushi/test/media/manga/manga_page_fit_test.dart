@@ -7,6 +7,7 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart';
+import 'package:fushi_compute/fushi_compute.dart' show FfcResampleFilter;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import '../../helpers/real_until.dart';
 
@@ -75,14 +76,24 @@ void main() {
       );
     });
 
-    test('near 1:1 serves the original', () {
+    test('only an exact width match serves the original', () {
+      // 页图要按屏幕物理像素 1:1 点对点上屏：差几个像素也交给内核重采样，
+      // 不交 WebView 再缩一遍（2026-12-01「比别的阅读器糊」）。
+      expect(
+        mangaEnhancedFitTarget(
+          sourceWidth: 1000,
+          sourceHeight: 1400,
+          fitWidth: 1000,
+        ),
+        isNull,
+      );
       expect(
         mangaEnhancedFitTarget(
           sourceWidth: 1000,
           sourceHeight: 1400,
           fitWidth: 1024,
         ),
-        isNull,
+        (width: 1024, height: 1434),
       );
       expect(
         mangaEnhancedFitTarget(
@@ -90,8 +101,12 @@ void main() {
           sourceHeight: 1400,
           fitWidth: 976,
         ),
-        isNull,
+        (width: 976, height: 1366),
       );
+    });
+
+    test('display downscale uses the sharpest kernel', () {
+      expect(kMangaEnhancedDownFilter, FfcResampleFilter.lanczos3);
     });
 
     test('low-res sources are pre-upscaled, capped at 2x and pixel budget', () {
@@ -221,7 +236,11 @@ void main() {
         height: 1800,
       ));
       // 两档都给原图 / 都转的情形与各自的纯函数一致。
-      expect(of(1000, 1500, 990, MangaFitQuality.enhanced), isNull);
+      expect(of(1000, 1500, 1000, MangaFitQuality.enhanced), isNull);
+      expect(of(1000, 1500, 990, MangaFitQuality.enhanced), (
+        width: 990,
+        height: 1485,
+      ));
       expect(
         of(3840, 5400, 1280, MangaFitQuality.standard),
         mangaFitTarget(sourceWidth: 3840, sourceHeight: 5400, fitWidth: 1280),
@@ -708,14 +727,17 @@ void main() {
       }
     }
 
-    test('enhanced scaling: finer step and the fq flag on the URL', () async {
-      await runHarness(doc(fit: true, enhanced: true), _enhancedHarness);
-      expect(
-        doc(fit: true, enhanced: true, gamma: true),
-        contains("var FIT_HQ = '&fq=g';"),
-      );
-      expect(doc(fit: true), contains("var FIT_HQ = '';"));
-    });
+    test(
+      'enhanced scaling: exact physical width, fq flag, 1:1 crisp',
+      () async {
+        await runHarness(doc(fit: true, enhanced: true), _enhancedHarness);
+        expect(
+          doc(fit: true, enhanced: true, gamma: true),
+          contains("var FIT_HQ = '&fq=g';"),
+        );
+        expect(doc(fit: true), contains("var FIT_HQ = '';"));
+      },
+    );
 
     test(
       'text gamma: page carries its box signature, URL carries tb=',
@@ -789,6 +811,93 @@ void main() {
         }
       },
     );
+
+    group('online pages with placeholder geometry', () {
+      // 在线直读章没取到的页，payload 里是占位尺寸：按它算的 `fit=` 档与宽高比校验都是错的。
+      // 这类页先挂原图，原图到了回填真实尺寸后才换降采样图；已测出尺寸的页照常直接降采样。
+      String onlineDoc() => mangaWindowDocument(
+        const <MokuroImage>[
+          MokuroImage(
+            url: 'p0.jpg',
+            size: MokuroSize(1350, 1920),
+            blocks: <MokuroBlock>[],
+          ),
+          MokuroImage(
+            url: 'p1.jpg',
+            size: MokuroSize(1350, 1920),
+            blocks: <MokuroBlock>[],
+          ),
+        ],
+        const <String>[
+          'https://manga.local/img/p0.jpg?v=1',
+          'https://manga.local/img/p1.jpg?v=1',
+        ],
+        mode: MangaReadingMode.spread,
+        spreadDirection: 'rtl',
+        inlineSelectionJs: '',
+        pageNumbers: const <int>[0, 1],
+        fitImagesToDisplay: true,
+        geometryPendingPages: const <int>{1},
+        readerPreferences: MangaReaderPreferences(
+          enhancedScaling: true,
+          gammaCorrectScaling: false,
+        ),
+      );
+
+      test('pending page loads the original first and is flagged', () {
+        final String document = onlineDoc();
+        expect(
+          document,
+          contains('<img data-src="https://manga.local/img/p0.jpg?v=1"'),
+        );
+        expect(
+          document,
+          contains(
+            '<img src="https://manga.local/img/p1.jpg?v=1" '
+            'data-src="https://manga.local/img/p1.jpg?v=1"',
+          ),
+        );
+        expect('data-fit-pending="1"'.allMatches(document).length, 1);
+        final int page1 = document.indexOf('data-page="1"');
+        final int flag = document.indexOf('data-fit-pending="1"');
+        expect(flag, greaterThan(page1));
+        expect(
+          mangaWindowDocument(
+            const <MokuroImage>[
+              MokuroImage(
+                url: 'p0.jpg',
+                size: MokuroSize(1350, 1920),
+                blocks: <MokuroBlock>[],
+              ),
+            ],
+            const <String>['https://manga.local/img/p0.jpg?v=1'],
+            mode: MangaReadingMode.spread,
+            spreadDirection: 'rtl',
+            inlineSelectionJs: '',
+            fitImagesToDisplay: false,
+            geometryPendingPages: const <int>{0},
+          ).contains('data-fit-pending="1"'),
+          isFalse,
+          reason: '没开降采样时不打标记，照旧只写 src',
+        );
+      });
+
+      test('the load handler clears the flag before backfilling geometry', () {
+        final String document = onlineDoc();
+        final int clear = document.indexOf(
+          "page.removeAttribute('data-fit-pending');",
+        );
+        final int backfill = document.indexOf(
+          '      window.__mangaUpdatePageGeometry(',
+        );
+        expect(clear, greaterThan(0));
+        expect(backfill, greaterThan(clear));
+      });
+
+      test('_refitPage waits for real geometry, then fits to it', () async {
+        await runHarness(onlineDoc(), _pendingHarness);
+      });
+    });
 
     test('dragging the window edge re-requests only the final tier', () async {
       // manga-22：resize 一秒几十次，每次都直接换 `fit=` 档的话，已加载的页每跨过
@@ -964,17 +1073,79 @@ _refitPage(unknown);
 assert.equal(unknown.img.a.src,'https://manga.local/img/p3.jpg','还没排版（缩放未知）先取原图，不卡空白');
 ''';
 
+const String _pendingHarness = r'''
+const assert=require('node:assert/strict');
+var ZOOM=1, CURRENT=0, IS_WEBTOON=false;
+const window={innerWidth:800,innerHeight:1200,devicePixelRatio:2};
+const orig='https://manga.local/img/p1.jpg?v=1';
+const img={a:{'src':orig,'data-src':orig}, sets:0,
+  getAttribute(k){ return k in this.a ? this.a[k] : null; },
+  setAttribute(k,v){ this.a[k]=String(v); this.sets++; }};
+const attrs={'data-spread':'0','data-fit-pending':'1'};
+// 占位尺寸 1350 宽、排版缩放 0.3。
+const page={dataset:{pw:'1350'}, __fitScale:0.3,
+  getAttribute(k){ return k in attrs ? attrs[k] : null; },
+  removeAttribute(k){ delete attrs[k]; },
+  querySelector(){ return img; },
+  getBoundingClientRect(){ return {top:0,bottom:10}; }};
+const document={querySelectorAll(){ return [page]; }};
+/*SECTION*/
+_refitPage(page);
+assert.equal(img.a.src, orig, '尺寸未知：不按占位尺寸换档，原图照常加载');
+assert.equal(img.sets, 0);
+// 原图到了：加载回调摘掉标记、回填真实尺寸（真实宽 2000），排版缩放按新几何变成 0.2。
+page.removeAttribute('data-fit-pending');
+page.dataset.pw='2000';
+page.__fitScale=0.2;
+_refitPage(page);
+// 2000 × 0.2 × 2 = 800，恰是 32 的整数倍（画质缩放档）。原图还没 complete，直接换 src。
+assert.equal(img.a.src, orig+'&fit=800&fq=1');
+''';
+
 const String _enhancedHarness = r'''
 const assert=require('node:assert/strict');
 var ZOOM=1, CURRENT=0, IS_WEBTOON=false;
 const window={innerWidth:800,innerHeight:1200,devicePixelRatio:2.625};
-const img={a:{'data-src':'https://manga.local/img/p0.jpg?v=1'}, getAttribute(k){ return k in this.a ? this.a[k] : null; }, setAttribute(k,v){ this.a[k]=String(v); }};
-const page={dataset:{pw:'3840'}, __fitScale:0.2, getAttribute(k){ return k==='data-spread' ? '0' : null; }, querySelector(){ return img; }, getBoundingClientRect(){ return {top:0,bottom:10}; }};
+const img={a:{'data-src':'https://manga.local/img/p0.jpg?v=1'}, complete:false, naturalWidth:0, naturalHeight:0,
+  getAttribute(k){ return k in this.a ? this.a[k] : null; }, setAttribute(k,v){ this.a[k]=String(v); },
+  removeAttribute(k){ delete this.a[k]; }};
+const page={dataset:{pw:'3840', ph:'5400'}, __fitScale:0.2003, __srcScaleW:0.2003, __srcScaleH:0.2003,
+  getAttribute(k){ return k==='data-spread' ? '0' : null; }, querySelector(){ return img; },
+  getBoundingClientRect(){ return {top:0,bottom:10}; }};
 const document={querySelectorAll(){ return [page]; }};
 /*SECTION*/
 _refitPage(page);
-// 3840 × 0.2 × 2.625 = 2016，恰是 32 的整数倍（标准档会取到 2048）。
-assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=2016&fq=1');
+// 3840 × 0.2003 × 2.625 = 2019.02：按精确物理像素宽要图，不取整档（旧实现取到 32 / 128 的倍数再让 WebView 缩）。
+assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=2019&fq=1');
+// 屏上页跟着 ZOOM 精确要图（不是 2 的幂档）：2019.02 × 1.5 = 3028.5。
+ZOOM=1.5;
+_refitPage(page);
+assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=3029&fq=1');
+// 超过预放大上限（2 倍、16 Mpx：floor(sqrt(16777216 × 3840 / 5400)) = 3454）就按上限要图：
+// 内核也只出这么大，ZOOM 再变不换 URL、不重转。
+ZOOM=8;
+_refitPage(page);
+assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=3454&fq=1');
+ZOOM=6;
+_refitPage(page);
+assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=3454&fq=1', '封顶后放大倍数变了也是同一张图');
+// 点对点上屏：图到货且与屏幕物理像素 1:1（5400 × 0.2003 × 2.625 = 2839.3）→ data-crisp。
+ZOOM=1;
+img.complete=true; img.naturalWidth=2019; img.naturalHeight=2839;
+_updateCrisp(page);
+assert.equal(img.a['data-crisp'], '1', '1:1 时最近邻原样上屏，不让 WebView 双线性再糊一遍');
+// 缩放手势途中不再 1:1：立刻摘掉，交回平滑缩放（最近邻非 1:1 会出锯齿）。
+ZOOM=1.3;
+_updateCrispAll();
+assert.equal(img.a['data-crisp'], undefined);
+// 原图（没转码 / 在线直读）与屏幕不是 1:1：不打。
+ZOOM=1; img.naturalWidth=3840; img.naturalHeight=5400;
+_updateCrisp(page);
+assert.equal(img.a['data-crisp'], undefined);
+// 还没加载完不打。
+img.complete=false; img.naturalWidth=2019; img.naturalHeight=2839;
+_updateCrisp(page);
+assert.equal(img.a['data-crisp'], undefined);
 ''';
 
 const String _textGammaHarness = r'''

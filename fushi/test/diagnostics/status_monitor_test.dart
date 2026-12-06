@@ -472,20 +472,26 @@ void main() {
   });
 
   group('悬浮小窗', () {
-    Widget host(StatusMonitor m) => MaterialApp(
-      home: Stack(
-        children: <Widget>[
-          const SizedBox.expand(),
-          StatusMonitorOverlayHost(monitor: m),
-        ],
-      ),
-    );
-
-    testWidgets('关着时不画，开了画读数且整层不吃点击', (WidgetTester tester) async {
+    testWidgets('关着时不画；开了画读数，点读数＝标记刚才卡了，读数之外整层透传', (WidgetTester tester) async {
       final _Fake f = _Fake();
       final StatusMonitor m = f.monitor();
       addTearDown(m.resetForTest);
-      await tester.pumpWidget(host(m));
+      int marks = 0;
+      int pageTaps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Stack(
+            children: <Widget>[
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => pageTaps++,
+                child: const SizedBox.expand(),
+              ),
+              StatusMonitorOverlayHost(monitor: m, onMark: () => marks++),
+            ],
+          ),
+        ),
+      );
       expect(find.byType(StatusMonitorReadout), findsNothing);
 
       await m.setOverlayEnabled(true);
@@ -494,13 +500,17 @@ void main() {
       await tester.pump();
       expect(find.byType(StatusMonitorReadout), findsOneWidget);
       expect(find.textContaining('RAM 300 MB', findRichText: true), findsOne);
-      expect(
-        find.ancestor(
-          of: find.byType(StatusMonitorReadout),
-          matching: find.byType(IgnorePointer),
-        ),
-        findsWidgets,
-      );
+
+      await tester.tap(find.byType(StatusMonitorReadout));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(marks, 1);
+      expect(pageTaps, 0);
+
+      // 屏幕中央（读数在右上角之外）：点击落到下层页面。
+      await tester.tapAt(tester.getCenter(find.byType(Stack).first));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(pageTaps, 1);
+      expect(marks, 1);
       await m.setOverlayEnabled(false);
       await tester.pump();
     });

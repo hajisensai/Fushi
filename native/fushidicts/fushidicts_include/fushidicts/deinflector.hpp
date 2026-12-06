@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -61,6 +63,10 @@ class Deinflector {
     // >= 0：这条规则同时作用于短语动词的动词头（"gave up" → "give up"），值是
     // phrasal_langs_ 的下标；-1 = 只作用于整个候选串。见 deinflect_phrasal。
     int phrasal_lang = -1;
+    // transforms JSON 规则的 `stemExclude`：还原出的词形整串匹配它时这条规则不成立
+    // （正字法约束，见 Deinflector::stem_admitted）。nullptr = 不约束。同一个模式串在
+    // 整个 Deinflector 里只编译一次（stem_patterns_），各规则共享。
+    std::shared_ptr<const std::regex> stem_exclude;
   };
 
   struct PrefixRule {
@@ -109,6 +115,11 @@ class Deinflector {
   int add_group(const TransformGroup& group);
   int phrasal_lang_index(const std::string& lang);
   int language_index(const std::string& primary);
+  // `stemExclude` 模式串 → 编译好的正则（同一模式只编译一次）；模式非法时记日志并返回
+  // nullptr（等于这条规则不带约束），不让一处数据错误拖垮整张变形表的装载。
+  std::shared_ptr<const std::regex> compile_stem_pattern(const std::string& pattern, const std::string& lang);
+  // [stem] 是否满足 [rule] 的正字法约束（不带 stemExclude 的规则恒为真）。
+  static bool stem_admitted(const SuffixRule& rule, const std::string& stem);
 
   std::unordered_map<std::string, uint64_t> condition_bits_;
   std::unordered_map<std::string, uint64_t> pos_to_condition_cache_;
@@ -118,6 +129,7 @@ class Deinflector {
   std::vector<PhrasalLanguage> phrasal_langs_;
   std::vector<TransformGroup> groups_;
   std::vector<std::string> languages_;
+  std::unordered_map<std::string, std::shared_ptr<const std::regex>> stem_patterns_;
   size_t max_suffix_length_;
   size_t max_prefix_length_;
 };

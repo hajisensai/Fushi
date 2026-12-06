@@ -380,7 +380,7 @@ final class RoutedTorrentBackend implements TorrentBackend {
   ) async => (await _routeTo(torrentId)).moveStorage(torrentId, newSavePath);
 
   @override
-  Future<bool> addTrackers(
+  Future<TorrentTrackerAddResult> addTrackers(
     String torrentId,
     Iterable<String> trackerUrls,
   ) async => (await _routeTo(torrentId)).addTrackers(torrentId, trackerUrls);

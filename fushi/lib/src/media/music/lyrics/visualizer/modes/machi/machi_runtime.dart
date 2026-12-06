@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_scene_raster.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_director.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_lens.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_math.dart';
@@ -354,7 +355,9 @@ class MachiRuntime {
     return cam.anchor.dy;
   }
 
-  void paint(Canvas canvas, Size size) {
+  /// [devicePixelRatio]：[canvas] 的变换之外还要乘的像素比（倒影光带的遮罩、景深用的场景纹理按它选分辨率）。
+  void paint(Canvas canvas, Size size, {double devicePixelRatio = 1}) {
+    text.devicePixelRatio = devicePixelRatio;
     final MachiFrame f = _frame!;
     final MachiCamera cam = _camera!;
     final List<MachiLensBand> bands = resolveMachiLensBands(
@@ -372,7 +375,14 @@ class MachiRuntime {
     final ui.PictureRecorder rec = ui.PictureRecorder();
     _paintWorld(Canvas(rec), size, f, cam);
     final ui.Picture picture = rec.endRecording();
-    canvas.drawPicture(picture);
+    // 场景只光栅化一次：清晰一遍和每条横带的模糊层都画这份纹理（逐像素与重放 Picture 相同）。
+    final LyricVisualizerSceneRaster scene = LyricVisualizerSceneRaster.of(
+      picture,
+      size,
+      devicePixelRatio: devicePixelRatio,
+    );
+    picture.dispose();
+    scene.paint(canvas);
     // 歌词屏不虚（folia 里歌词屏与默认对焦处差不多远；这里横带近似会误伤它）。
     Path? keep;
     final List<MachiV3> face = _scene!.screenFace;
@@ -407,11 +417,11 @@ class MachiRuntime {
             tileMode: TileMode.clamp,
           ),
       );
-      canvas.drawPicture(picture);
+      scene.paint(canvas);
       canvas.restore();
       canvas.restore();
     }
-    picture.dispose();
+    scene.dispose();
   }
 
   void _paintWorld(Canvas canvas, Size size, MachiFrame f, MachiCamera cam) {

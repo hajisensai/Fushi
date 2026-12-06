@@ -775,7 +775,7 @@ void main() {
     );
   });
 
-  // 边下边播（videoDownloadJobCanImportWhileDownloading）：只给正在下载、有后端任务、
+  // 边下边播（videoDownloadJobEarlyImport）：只给正在下载、有后端任务、
   // 还没提前入库过的受管视频任务；入过之后改显示「已入库，可边下边播」。
   testWidgets(
     'import-early entry: only downloading managed jobs not yet imported',
@@ -832,6 +832,60 @@ void main() {
       await tester.tap(entry('downloading'));
       await tester.pumpAndSettle();
       expect(requested, <String>['downloading']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  // 标记（imported_early_at）只表示文件已放进来源；库里没有条目时不能说「已入库」，
+  // 且入口保留让用户重试入库（admittedLoader 决定库里有没有）。
+  testWidgets(
+    'placed but not admitted: neutral label and entry kept; admitted: label only',
+    (WidgetTester tester) async {
+      final _MemoryJobsStore store = _MemoryJobsStore();
+      addTearDown(store.close);
+      final List<String> requested = <String>[];
+      await _pumpPanel(
+        tester,
+        size: const Size(1200, 1800),
+        panel: VideoDownloadJobsPanel(
+          store: store,
+          admittedLoader: (Iterable<VideoDownloadJobRow> jobs) async =>
+              <String>{'admitted'},
+          onImportWhileDownloading: (VideoDownloadJobRow job) async {
+            requested.add(job.jobId);
+          },
+        ),
+      );
+      VideoDownloadJobRow placed(String id) =>
+          _job(id: id, title: 'Show $id').copyWith(
+            torrentHash: Value<String?>('$id-hash'),
+            importedEarlyAt: const Value<int?>(5),
+          );
+      store.emit(<VideoDownloadJobRow>[placed('admitted'), placed('stuck')]);
+      await tester.pumpAndSettle();
+
+      Finder byKey(String key) => find.byKey(ValueKey<String>(key));
+      expect(
+        byKey('video-download-job-imported-early-admitted'),
+        findsOneWidget,
+      );
+      expect(byKey('video-download-job-import-early-admitted'), findsNothing);
+      expect(byKey('video-download-job-imported-early-stuck'), findsNothing);
+      expect(
+        byKey('video-download-job-placed-in-source-stuck'),
+        findsOneWidget,
+      );
+      expect(find.text(t.download_task_imported_early), findsOneWidget);
+      expect(find.text(t.download_task_placed_in_source), findsOneWidget);
+      expect(
+        byKey('video-download-job-import-early-stuck'),
+        findsOneWidget,
+        reason: '库里没有条目，入口必须保留以便重试入库',
+      );
+
+      await tester.tap(byKey('video-download-job-import-early-stuck'));
+      await tester.pumpAndSettle();
+      expect(requested, <String>['stuck']);
       expect(tester.takeException(), isNull);
     },
   );

@@ -616,6 +616,7 @@ abstract final class FushiChannels {
         platforms: <FushiChannelPlatform>{
           FushiChannelPlatform.macos,
           FushiChannelPlatform.windows,
+          FushiChannelPlatform.linux,
         },
         methods: FushiWindowMethods.values,
       );
@@ -909,6 +910,14 @@ abstract final class FushiWindowMethods {
     'isFullscreen',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
   );
+  static const FushiWindowMethod setContentOpaque = FushiWindowMethod._(
+    'setContentOpaque',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod fullscreenTrace = FushiWindowMethod._(
+    'fullscreenTrace',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
   static const FushiWindowMethod reportRasterizedFrameSize =
       FushiWindowMethod._(
         'reportRasterizedFrameSize',
@@ -916,7 +925,10 @@ abstract final class FushiWindowMethods {
       );
   static const FushiWindowMethod dartHeartbeat = FushiWindowMethod._(
     'dartHeartbeat',
-    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+    platforms: <FushiChannelPlatform>{
+      FushiChannelPlatform.windows,
+      FushiChannelPlatform.linux,
+    },
   );
   static const FushiWindowMethod setWindowIcon = FushiWindowMethod._(
     'setWindowIcon',
@@ -951,6 +963,8 @@ abstract final class FushiWindowMethods {
     clearTaskbarFlash,
     setFullscreen,
     isFullscreen,
+    setContentOpaque,
+    fullscreenTrace,
     reportRasterizedFrameSize,
     dartHeartbeat,
     setWindowIcon,

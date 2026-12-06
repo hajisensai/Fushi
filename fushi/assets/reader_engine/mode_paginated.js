@@ -419,6 +419,15 @@ window.fushiReader = Object.assign({
     return this._alignRangeToPage(range);
   },
   _alignRangeToPage: function(range) {
+    // BUG-5650：卷页预览中（curlPreview 把正文瞬时落到相邻页，Flutter 覆盖层正盖着截下的
+    // 原页卷动）页位置归卷页所有。有声书跟读每换一句就揭示一次，旧实现在预览期间照样
+    // 落页，把正文写回当前句所在的原页——卷起的纸下面露出的不是下一页而是同一页，看上去
+    // 和上一页叠在一起。与 reapplyImageLateAnchor / _realignRevealTarget 同一处理：只记
+    // pending，回卷后 curlRevert 按 scrollToRange 已登记的揭示目标补做，提交翻页则作废。
+    if (this._curl) {
+      this._curlLateAnchorPending = true;
+      return false;
+    }
     var context = this.getScrollContext();
     if (context.pageSize <= 0) return false;
     var rect = this.getRect(range);

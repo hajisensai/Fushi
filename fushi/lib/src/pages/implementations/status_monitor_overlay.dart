@@ -1,47 +1,62 @@
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/diagnostics/status_monitor.dart';
+import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 全局状态悬浮小窗（设置 › 诊断 › 状态监测 › 显示悬浮小窗）：盖在所有页面之上的一小块
-/// 读数。整层 [IgnorePointer]，不抢任何点击 / 拖动；单独一层 [RepaintBoundary]，每秒刷新
-/// 只重绘自己，不连带页面。
+/// 读数。只有读数小块本身接点击——点一下＝卡顿黑匣子「标记刚才卡了」（手机上没有快捷键，
+/// 卡了顺手点一下）；小块之外整层透传，不抢页面的点击 / 拖动。单独一层 [RepaintBoundary]，
+/// 每秒刷新只重绘自己，不连带页面。
 ///
 /// 必须作为 [Stack] 的直接子节点（返回 [Positioned.fill]）。
 class StatusMonitorOverlayHost extends StatelessWidget {
-  const StatusMonitorOverlayHost({super.key, this.monitor});
+  const StatusMonitorOverlayHost({super.key, this.monitor, this.onMark});
 
   /// 测试注入；默认 [StatusMonitor.instance]。
   final StatusMonitor? monitor;
 
+  /// 测试注入；默认 [markJankFromUser]。
+  final VoidCallback? onMark;
+
   @override
   Widget build(BuildContext context) {
     final StatusMonitor m = monitor ?? StatusMonitor.instance;
+    // Align / SafeArea 只在子节点范围内命中：小块之外的点击原样落到下层页面。
     return Positioned.fill(
-      child: IgnorePointer(
-        child: ListenableBuilder(
-          listenable: m,
-          builder: (BuildContext context, Widget? _) {
-            if (!m.overlayEnabled) return const SizedBox.shrink();
-            return SafeArea(
-              child: Align(
-                alignment: switch (m.overlayCorner) {
-                  StatusMonitorOverlayCorner.topLeft => Alignment.topLeft,
-                  StatusMonitorOverlayCorner.topRight => Alignment.topRight,
-                  StatusMonitorOverlayCorner.bottomLeft => Alignment.bottomLeft,
-                  StatusMonitorOverlayCorner.bottomRight =>
-                    Alignment.bottomRight,
-                },
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: RepaintBoundary(
-                    child: StatusMonitorReadout(sample: m.latest),
+      child: ListenableBuilder(
+        listenable: m,
+        builder: (BuildContext context, Widget? _) {
+          if (!m.overlayEnabled) return const SizedBox.shrink();
+          return SafeArea(
+            child: Align(
+              alignment: switch (m.overlayCorner) {
+                StatusMonitorOverlayCorner.topLeft => Alignment.topLeft,
+                StatusMonitorOverlayCorner.topRight => Alignment.topRight,
+                StatusMonitorOverlayCorner.bottomLeft => Alignment.bottomLeft,
+                StatusMonitorOverlayCorner.bottomRight => Alignment.bottomRight,
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Semantics(
+                  button: true,
+                  label: t.status_monitor_mark_jank_hint,
+                  child: FushiPressScale(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onMark ?? markJankFromUser,
+                      child: RepaintBoundary(
+                        child: StatusMonitorReadout(sample: m.latest),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }
