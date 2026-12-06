@@ -619,7 +619,7 @@ SettingsDestination buildVideoDestination() {
             id: 'video.playback.hold_seek_forward_speed',
             title: t.video_setting_hold_seek_forward_speed,
             subtitle: t.video_setting_hold_seek_forward_speed_hint,
-            icon: Icons.keyboard_outlined,
+            icon: FushiIcons.keyboard,
             video: VideoPlacement(group: VideoGroup.playback, order: 61),
             value: (SettingsContext settingsContext) =>
                 currentVideoAsbConfig(settingsContext).holdSeekForwardSpeed,

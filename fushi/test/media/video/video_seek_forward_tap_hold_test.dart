@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// 快进键「短按快进、长按临时倍速」（对齐 B 站网页播放器）。
@@ -18,13 +19,9 @@ import '../../pages/video_fushi_page_source_corpus.dart';
 String _flat(String v) =>
     v.replaceAll(RegExp(r'\s+'), '').replaceAll(',)', ')');
 
-String _region(String src, String startSig, String endSig) {
-  final int start = src.indexOf(startSig);
-  expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-  final int end = src.indexOf(endSig, start + startSig.length);
-  expect(end, greaterThan(start), reason: 'missing $endSig after $startSig');
-  return src.substring(start, end);
-}
+/// 视频页状态类里成员 [name] 的方法体（按库 + 类型 + 成员名找声明，不按文本锚切片）。
+String _memberBody(DartSource lib, String name) =>
+    lib.bodyCode(name, owner: '_VideoFushiPageState');
 
 void main() {
   const LogicalKeyboardKey right = LogicalKeyboardKey.arrowRight;
@@ -118,14 +115,13 @@ void main() {
 
   group('视频页接线（源码守卫）', () {
     final String src = readVideoFushiSource();
+    final DartSource lib = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
 
     test('开关门住按下沿：只有开着时 videoSeekForward 的按下沿才转入短按 / 长按判定', () {
       final String shortcut = _flat(
-        _region(
-          src,
-          'bool _handleVideoKeyboardShortcut(KeyEvent event) {',
-          'void _beginSeekForwardTapHold(',
-        ),
+        _memberBody(lib, '_handleVideoKeyboardShortcut'),
       );
       const String gate =
           'if(action==ShortcutAction.videoSeekForward&&'
@@ -153,24 +149,14 @@ void main() {
     });
 
     test('长按进入 / 松开恢复走共用的临时倍速入口，短按走同一个快进回调', () {
-      final String begin = _flat(
-        _region(
-          src,
-          'void _beginSeekForwardTapHold(',
-          'bool _handleSeekForwardTapHoldKey(',
-        ),
-      );
+      final String begin = _flat(_memberBody(lib, '_beginSeekForwardTapHold'));
       expect(begin, contains('Timer(kVideoSeekForwardHoldThreshold'));
       expect(
         begin,
         contains('_runWhenImmersiveAllowsShortcuts(_engageHoldSpeed);'),
       );
       final String followUp = _flat(
-        _region(
-          src,
-          'bool _handleSeekForwardTapHoldKey(',
-          'void _endSeekForwardTapHold(',
-        ),
+        _memberBody(lib, '_handleSeekForwardTapHoldKey'),
       );
       expect(followUp, contains('[ShortcutAction.videoSeekForward]?.call();'));
       expect(
