@@ -173,7 +173,7 @@ void main() {
           'ExpressionReading': 'ぐうぜん',
           'ExpressionAudio': '',
         },
-        const <String>{FushiCardFields.termAudio},
+        <String>{FushiFieldRole.termAudio.fushiCardName},
       );
       expect(_firstTts(out['ExpressionAudio']!)!.text, 'ぐうぜん');
     });
@@ -181,12 +181,12 @@ void main() {
     test('汉字词头读音为空不填；纯假名词头照常填', () {
       final Map<String, String> kanji = srsFillTtsAudioFields(
         const <String, String>{'Term': '偶然', 'TermAudio': ''},
-        const <String>{FushiCardFields.termAudio},
+        <String>{FushiFieldRole.termAudio.fushiCardName},
       );
       expect(kanji['TermAudio'], '');
       final Map<String, String> kana = srsFillTtsAudioFields(
         const <String, String>{'Term': 'あちら', 'TermAudio': ''},
-        const <String>{FushiCardFields.termAudio},
+        <String>{FushiFieldRole.termAudio.fushiCardName},
       );
       expect(_firstTts(kana['TermAudio']!)!.text, 'あちら');
     });
@@ -282,7 +282,7 @@ void main() {
       await s.editFields(SrsEntityKind.deck, s.defaultDeckId, <String, Object?>{
         SrsFieldKeys.deckTtsFill: <String>[
           'SentenceAudio',
-          FushiCardFields.termAudio,
+          FushiFieldRole.termAudio.fushiCardName,
           'Bogus',
         ],
       });
@@ -299,7 +299,7 @@ void main() {
       )!;
       final String termAudio = FushiCardFields.value(
         filled.fields,
-        FushiCardFields.termAudio,
+        FushiFieldRole.termAudio.fushiCardName,
       )!;
       expect(_firstTts(sentenceAudio)!.text, '散歩の途中で偶然会った。');
       expect(_firstTts(termAudio)!.text, 'ぐうぜん');
@@ -330,7 +330,10 @@ void main() {
         isNotNull,
       );
       expect(
-        FushiCardFields.value(inherited.fields, FushiCardFields.termAudio),
+        FushiCardFields.value(
+          inherited.fields,
+          FushiFieldRole.termAudio.fushiCardName,
+        ),
         isNot(contains(kSrsTtsSoundPrefix)),
       );
 

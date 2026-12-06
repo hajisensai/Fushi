@@ -30,17 +30,11 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show FushiCardFields, ankiStripHtml;
+    show FushiCardFields, FushiFieldRole, ankiStripHtml;
 import 'package:meta/meta.dart' show immutable;
 
 /// 伪声音名的前缀（`[sound:fushi-tts:<载荷>]`）。
 const String kSrsTtsSoundPrefix = 'fushi-tts:';
-
-/// 例句音频字段名（Fushi 卡片与 Lapis 同名）。
-const String kSrsSentenceAudioField = 'SentenceAudio';
-
-/// 例句字段名（Fushi 卡片与 Lapis 同名）。
-const String kSrsSentenceField = 'Sentence';
 
 /// 一颗朗读键要念什么。
 @immutable
@@ -187,10 +181,16 @@ class SrsCardTtsOptions {
 Set<String> srsTtsFillFieldsOf(Set<String> deckValue) =>
     deckValue.intersection(kSrsTtsFillableAudioFields);
 
-/// 可以「没有音频时出朗读键」的音频字段（规范名）。
-const Set<String> kSrsTtsFillableAudioFields = <String>{
-  FushiCardFields.termAudio,
-  kSrsSentenceAudioField,
+/// 可以「没有音频时出朗读键」的音频字段角色，按设置页里的顺序（例句在前：词头念读音，读音为空的
+/// 汉字词头本来就不出）。
+const List<FushiFieldRole> kSrsTtsFillableAudioRoles = <FushiFieldRole>[
+  FushiFieldRole.sentenceAudio,
+  FushiFieldRole.termAudio,
+];
+
+/// [kSrsTtsFillableAudioRoles] 的规范字段名（牌组选项 `ttsFill` 存的值）。
+final Set<String> kSrsTtsFillableAudioFields = <String>{
+  for (final FushiFieldRole r in kSrsTtsFillableAudioRoles) r.fushiCardName,
 };
 
 final RegExp _rubyAnnotation = RegExp(
@@ -248,14 +248,13 @@ Map<String, String> srsFillTtsAudioFields(
   for (final MapEntry<String, String> e in fields.entries) {
     final String canonical = FushiCardFields.canonical(e.key);
     if (!fill.contains(canonical) || srsFieldHasAudio(e.value)) continue;
-    final String? text = switch (canonical) {
-      FushiCardFields.termAudio => srsTtsHeadwordText(
-        term: FushiCardFields.value(fields, FushiCardFields.term) ?? '',
-        reading:
-            FushiCardFields.value(fields, FushiCardFields.termReading) ?? '',
+    final String? text = switch (FushiFieldRole.ofFieldName(canonical)) {
+      FushiFieldRole.termAudio => srsTtsHeadwordText(
+        term: _roleValue(fields, FushiFieldRole.term),
+        reading: _roleValue(fields, FushiFieldRole.termReading),
       ),
-      kSrsSentenceAudioField => _nonEmpty(
-        srsTtsSpeechText(fields[kSrsSentenceField] ?? ''),
+      FushiFieldRole.sentenceAudio => _nonEmpty(
+        srsTtsSpeechText(_roleValue(fields, FushiFieldRole.sentence)),
       ),
       _ => null,
     };
@@ -267,6 +266,10 @@ Map<String, String> srsFillTtsAudioFields(
 }
 
 String? _nonEmpty(String s) => s.isEmpty ? null : s;
+
+/// 这张卡 [role] 那个字段的值（新旧名都认）；没有该字段为空串。
+String _roleValue(Map<String, String> fields, FushiFieldRole role) =>
+    FushiCardFields.value(fields, role.fushiCardName) ?? '';
 
 final RegExp _ttsTag = RegExp(
   r'\[anki:tts\b([^\]]*)\]([\s\S]*?)\[/anki:tts\]',
@@ -284,11 +287,8 @@ String srsRenderTtsTags(
   bool enabled = true,
 }) {
   if (!html.contains('[anki:tts')) return html;
-  final String term = srsTtsSpeechText(
-    FushiCardFields.value(fields, FushiCardFields.term) ?? '',
-  );
-  final String reading =
-      FushiCardFields.value(fields, FushiCardFields.termReading) ?? '';
+  final String term = srsTtsSpeechText(_roleValue(fields, FushiFieldRole.term));
+  final String reading = _roleValue(fields, FushiFieldRole.termReading);
   return html.replaceAllMapped(_ttsTag, (Match m) {
     if (!enabled) return '';
     String text = srsTtsSpeechText(m.group(2)!);

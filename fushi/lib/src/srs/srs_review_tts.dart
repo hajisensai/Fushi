@@ -8,7 +8,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:fushi_anki/fushi_anki_core.dart' show FushiCardFields;
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
 import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:meta/meta.dart' show immutable;
 
@@ -88,16 +88,9 @@ class SrsReviewTts {
   int get hashCode => Object.hash(templateTags, speakSelection, autoplay);
 }
 
-/// 牌组选项「没有音频时朗读」可选的字段，按设置页里的顺序（例句在前：词头念读音，读音为空的
-/// 汉字词头本来就不出）。
-const List<String> kSrsReviewTtsFillFieldOrder = <String>[
-  kSrsSentenceAudioField,
-  FushiCardFields.termAudio,
-];
-
-/// [kSrsReviewTtsFillFieldOrder] 里字段的显示名。
-String srsReviewTtsFieldLabel(String field) => switch (field) {
-  kSrsSentenceAudioField => t.srs_review_tts_field_sentence,
-  FushiCardFields.termAudio => t.srs_review_tts_field_term,
-  _ => field,
+/// 牌组选项「没有音频时朗读」可选字段（[kSrsTtsFillableAudioRoles]）的显示名。
+String srsReviewTtsFieldLabel(FushiFieldRole role) => switch (role) {
+  FushiFieldRole.sentenceAudio => t.srs_review_tts_field_sentence,
+  FushiFieldRole.termAudio => t.srs_review_tts_field_term,
+  _ => role.fushiCardName,
 };

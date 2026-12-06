@@ -146,8 +146,7 @@ class _SrsReviewTtsSheetState extends State<SrsReviewTtsSheet> {
                   0,
                 ),
                 child: Text(
-                  '${t.srs_review_tts_fill_deck_note}
-${t.srs_review_tts_cache_note}',
+                  '${t.srs_review_tts_fill_deck_note}\n${t.srs_review_tts_cache_note}',
                   key: const ValueKey<String>('srs-review-tts-cache-note'),
                   style: context.fushiType.bodySmall.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,

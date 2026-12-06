@@ -12,7 +12,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_engine/srs/srs_card_tts.dart' show srsTtsFillFieldsOf;
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
+import 'package:fushi_engine/srs/srs_card_tts.dart'
+    show kSrsTtsFillableAudioRoles, srsTtsFillFieldsOf;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -182,8 +184,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     ),
     // 集合按排好序的内容比（`==` 只比身份）。
     (
-      key: () => (_ttsFill.toList()..sort()).join('
-'),
+      key: () => (_ttsFill.toList()..sort()).join(','),
       raw: () => _ttsFill,
       restore: (Object? v) => _ttsFill = v! as Set<String>,
     ),
@@ -581,8 +582,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       final Set<String> ttsFill = srsTtsFillFieldsOf(deck.ttsFillFields);
       if (_ttsFill.length != ttsFill.length || !_ttsFill.containsAll(ttsFill)) {
         out[SrsFieldKeys.deckTtsFill] = <String>[
-          for (final String f in kSrsReviewTtsFillFieldOrder)
-            if (_ttsFill.contains(f)) f,
+          for (final FushiFieldRole r in kSrsTtsFillableAudioRoles)
+            if (_ttsFill.contains(r.fushiCardName)) r.fushiCardName,
         ];
       }
       if (_newCardOrder != deck.newCardOrder) {
@@ -921,10 +922,10 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
           emptySelectionAllowed: true,
           selected: _ttsFill,
           segments: <ButtonSegment<String>>[
-            for (final String f in kSrsReviewTtsFillFieldOrder)
+            for (final FushiFieldRole r in kSrsTtsFillableAudioRoles)
               ButtonSegment<String>(
-                value: f,
-                label: Text(srsReviewTtsFieldLabel(f)),
+                value: r.fushiCardName,
+                label: Text(srsReviewTtsFieldLabel(r)),
               ),
           ],
           onSelectionChanged: (Set<String> v) => setState(() => _ttsFill = v),

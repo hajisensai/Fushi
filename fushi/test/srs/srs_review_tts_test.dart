@@ -237,7 +237,7 @@ void main() {
         SrsEntityKind.deck,
         store.defaultDeckId,
         <String, Object?>{
-          SrsFieldKeys.deckTtsFill: <String>[kSrsSentenceAudioField],
+          SrsFieldKeys.deckTtsFill: <String>['SentenceAudio'],
         },
       ),
     );
