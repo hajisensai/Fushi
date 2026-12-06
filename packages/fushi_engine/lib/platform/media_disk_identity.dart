@@ -106,7 +106,7 @@ Future<bool> isRemoteMediaVolume(String path) {
     try {
       if (Platform.isWindows) {
         // 断开的网络盘上 FFI 可能阻塞数秒：放后台 isolate。
-        return await Isolate.run(() => _windowsIsRemoteVolume(dir));
+        return await runIsolateWithRoots(() => _windowsIsRemoteVolume(dir));
       }
       if (Platform.isLinux || Platform.isAndroid) {
         final ProcessResult r = await Process.run('stat', <String>[
