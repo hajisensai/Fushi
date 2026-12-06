@@ -9,10 +9,11 @@ import 'package:fushi/src/media/downloads/apple/apple_download_task_row.dart';
 import 'package:fushi/src/media/downloads/download_task_browser.dart';
 import 'package:fushi/src/media/downloads/download_task_card.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscriptions_panel.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 下载页 Apple（Cupertino 方案 A）外观：
 /// - `isGlassDesign` 为真时任务页走 Apple 版式：汇总行、默认按状态分组（需要处理
@@ -35,13 +36,15 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glassDesign: glass,
-          ).copyWith(platform: platform),
-          home: FushiGlassScope(child: Scaffold(body: child)),
+        child: withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glassDesign: glass,
+            ).copyWith(platform: platform),
+            home: FushiGlassScope(child: Scaffold(body: child)),
+          ),
         ),
       ),
     );

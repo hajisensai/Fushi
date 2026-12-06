@@ -6,8 +6,10 @@ import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3606：竖排引号方向不一致（「」、。横着躺、ー …… 竖着）。
 ///
@@ -25,7 +27,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode(writingMode);
-    await settings.setViewMode(viewMode);
+    await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
     return settings;
   }
 
@@ -125,6 +127,7 @@ void main() {
   group('歌词竖排共用同一子集', () {
     String lyrics({required bool vertical, String language = 'ja'}) =>
         LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[
             AudioCue()
               ..id = 1
@@ -193,9 +196,12 @@ void main() {
     });
 
     test('阅读器拦截器下发这一固定路径', () {
-      final String source = File(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      final String source = readReaderSources(
+        dart: const <String>[
+          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        ],
+        engine: const <String>['install', 'wheel_paged'],
+      );
       expect(
         source,
         contains('if (path == ReaderVerticalPunctuationFont.urlPath)'),

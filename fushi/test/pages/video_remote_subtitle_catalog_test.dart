@@ -16,6 +16,15 @@ import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
 SubtitleSource _local(String path) =>
     SubtitleSource.external(externalPath: path, label: path.split('/').last);
 
+/// 「持久化值能否按路径直接重放」（原 `isImportedExternalSubtitlePath`）：
+/// [SubtitleTrackFile] 且扩展名可解析。
+bool replayableSubtitleFile(String? persisted) =>
+    switch (SubtitleTrackRef.parse(persisted)) {
+      SubtitleTrackFile(:final bool hasParseableExtension) =>
+        hasParseableExtension,
+      _ => false,
+    };
+
 void main() {
   group('remoteSubtitleFileEntries', () {
     test('后端默认字幕一行（不可删）+ 每个本机档一行（可删）', () {
@@ -123,12 +132,15 @@ void main() {
       });
 
       test('选择编码往返：找回同一条；host 已没有 / 不是该编码 → null', () {
-        final String key = remoteHostSidecarSubtitleSource('ep01.zh.ass');
-        expect(SubtitleSource.isHostSidecarPersisted(key), isTrue);
+        final String key = SubtitleTrackHostSidecar('ep01.zh.ass').persisted;
+        expect(
+          (SubtitleTrackRef.parse(key) is SubtitleTrackHostSidecar),
+          isTrue,
+        );
         expect(remoteHostSidecarForSource(key, sidecars), same(sidecars[1]));
         expect(
           remoteHostSidecarForSource(
-            remoteHostSidecarSubtitleSource('gone.srt'),
+            SubtitleTrackHostSidecar('gone.srt').persisted,
             sidecars,
           ),
           isNull,
@@ -147,29 +159,29 @@ void main() {
         expect(def.kind, RemoteSubtitleFileKind.backendDefault);
         expect(def.isSelectedBy('/tmp/fushi_remote_ep01.ja.srt'), isTrue);
         expect(
-          def.isSelectedBy(remoteHostSidecarSubtitleSource('ep01.ja.srt')),
+          def.isSelectedBy(SubtitleTrackHostSidecar('ep01.ja.srt').persisted),
           isTrue,
         );
         expect(
-          def.isSelectedBy(remoteHostSidecarSubtitleSource('ep01.zh.ass')),
+          def.isSelectedBy(SubtitleTrackHostSidecar('ep01.zh.ass').persisted),
           isFalse,
         );
         expect(def.isSelectedBy(null), isFalse);
         final RemoteSubtitleFileEntry zh = rows[1];
         expect(
-          zh.isSelectedBy(remoteHostSidecarSubtitleSource('ep01.zh.ass')),
+          zh.isSelectedBy(SubtitleTrackHostSidecar('ep01.zh.ass').persisted),
           isTrue,
         );
         expect(
-          zh.isSelectedBy(remoteHostSidecarSubtitleSource('ep01.ja.srt')),
+          zh.isSelectedBy(SubtitleTrackHostSidecar('ep01.ja.srt').persisted),
           isFalse,
         );
       });
 
       test('选择编码不是本机文件路径：不会被当成导入档去按路径重放', () {
-        final String key = remoteHostSidecarSubtitleSource('ep01.ja.srt');
-        expect(isExternalSubtitleFilePathForMenu(key), isFalse);
-        expect(isImportedExternalSubtitlePath(key), isFalse);
+        final String key = SubtitleTrackHostSidecar('ep01.ja.srt').persisted;
+        expect((SubtitleTrackRef.parse(key) is SubtitleTrackFile), isFalse);
+        expect(replayableSubtitleFile(key), isFalse);
       });
     });
 
@@ -256,7 +268,7 @@ void main() {
     ).readAsStringSync();
 
     String loadRemoteEpisodeBody() {
-      final int start = page.indexOf('Future<void> _loadRemoteEpisode(');
+      final int start = page.indexOf('Future<void> _loadRemoteStream(');
       expect(start, greaterThanOrEqualTo(0));
       final int end = page.indexOf('_separatedAudio.runLoad', start);
       expect(end, greaterThan(start));
@@ -265,12 +277,22 @@ void main() {
 
     test('换集 / 重进从持久化重建本机档列表，不再清空了事；后端默认槽先清空', () {
       final String body = loadRemoteEpisodeBody();
-      expect(body, contains('_remoteSubtitlePath = null;'));
+      // 后端默认槽随新一程的本集状态（VideoEpisodeState）从空起，不再手写清空：换集
+      // 由 [_openRemoteEpisode] 开新一程再交给 [_loadRemoteStream]。
+      final int openAt = page.indexOf('Future<void> _openRemoteEpisode(');
+      expect(openAt, greaterThanOrEqualTo(0));
+      final int openEnd = page.indexOf('await _loadRemoteStream(', openAt);
+      expect(openEnd, greaterThan(openAt));
+      expect(
+        page.substring(openAt, openEnd),
+        contains('_episodeSlot.open(identity, exit: exit);'),
+      );
+      expect(body.contains('remoteSubtitlePath = null;'), isFalse);
       final String compact = body.replaceAll(RegExp(r'\s+'), '');
       const String restore =
-          'finalList<SubtitleSource>restoredLocalSubtitles=await_restoreRemoteLocalSubtitleFiles(index);';
-      const String staleGate = 'if(seq!=_episodeLoadSeq||!mounted)return;';
-      const String assign = '_importedSubtitleSources=restoredLocalSubtitles;';
+          'finalList<SubtitleSource>restoredLocalSubtitles=await_subtitleStore.restoreLocalFiles(identity.progressKey);';
+      const String staleGate = 'if(!seq.isCurrent||!mounted)return;';
+      const String assign = '.importedSubtitleSources=restoredLocalSubtitles;';
       final int restoreAt = compact.indexOf(restore);
       expect(restoreAt, greaterThanOrEqualTo(0), reason: '按本集持久化重建');
       // 作废门必须夹在 await 与落列表之间：快速连切时较早那集的 `File.exists` 可能晚回，
@@ -279,24 +301,24 @@ void main() {
       expect(gateAt, greaterThan(restoreAt));
       expect(compact.indexOf(assign, gateAt), greaterThan(gateAt));
       expect(
-        compact.contains('_importedSubtitleSources=await'),
+        compact.contains('.importedSubtitleSources=await'),
         isFalse,
         reason: '不得在集序号校验之前直接落列表',
       );
       expect(
-        body.contains('_importedSubtitleSources = const <SubtitleSource>[];'),
+        body.contains('.importedSubtitleSources = const <SubtitleSource>[];'),
         isFalse,
       );
     });
 
     test('重放上次选的本机档不写进后端默认槽（不再变成删不掉的「服务端字幕」行）', () {
       final String body = loadRemoteEpisodeBody();
-      expect(body.contains('_remoteSubtitlePath = persistedSub;'), isFalse);
+      expect(body.contains('remoteSubtitlePath = persistedSub;'), isFalse);
       // 唯一保留的写入点是后端默认字幕下载分支。
       expect(
-        '_remoteSubtitlePath = '.allMatches(body).length,
-        2,
-        reason: '一处起播清空 + 一处后端默认字幕下载',
+        'remoteSubtitlePath = '.allMatches(body).length,
+        1,
+        reason: '只有后端默认字幕下载这一处写入',
       );
       expect(body, contains('t.video_subtitle_restore_failed('));
     });
@@ -319,13 +341,19 @@ void main() {
 
     test('登记 / 删除本机档同步写按集持久化列表', () {
       final String compact = subtitle.replaceAll(RegExp(r'\s+'), '');
+      // 落点（远端写偏好、本机库书不记）由后端的字幕存取策略定，见
+      // video_subtitle_store_test。
       expect(
         compact,
-        contains('_persistRemoteLocalSubtitleFile(path,add:true,'),
+        contains(
+          '_rememberLocalSubtitleFile(_currentProgressKey,path,add:true)',
+        ),
       );
       expect(
         compact,
-        contains('_persistRemoteLocalSubtitleFile(path,add:false,'),
+        contains(
+          '_rememberLocalSubtitleFile(_progressKeyOf(session),path,add:false)',
+        ),
       );
     });
   });

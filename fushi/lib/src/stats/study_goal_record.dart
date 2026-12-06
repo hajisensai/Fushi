@@ -21,6 +21,7 @@ import 'dart:math' as math;
 import 'package:fushi/src/stats/study_goal_period.dart';
 import 'package:fushi/src/stats/study_goal_slots.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show
         StudyGoalLanguage,
@@ -261,7 +262,7 @@ List<StudyGoal> migrateLegacyStudyGoals({
 }
 
 /// 复习目标为什么在首页 / 小组件上不出现：复习数只有内置复习（Fushi SRS）给得出，
-/// 与 `studyGoalsUseBuiltInSrs` 同一判据。设置 › 目标与目标面板据此写一句说明。
+/// 判据是制卡目标的 [MiningDestination.reviewsInFushi]。设置 › 目标与目标面板据此写一句说明。
 enum StudyGoalReviewsHidden {
   /// 复习模块关着。
   srsModuleOff,
@@ -273,10 +274,10 @@ enum StudyGoalReviewsHidden {
 /// 复习目标此刻是否被藏起来、为什么；null = 正常出现。
 StudyGoalReviewsHidden? studyGoalReviewsHiddenFor({
   required bool srsModuleEnabled,
-  required bool miningToAnki,
+  required MiningDestination destination,
 }) {
   if (!srsModuleEnabled) return StudyGoalReviewsHidden.srsModuleOff;
-  if (miningToAnki) return StudyGoalReviewsHidden.cardsGoToAnki;
+  if (!destination.reviewsInFushi) return StudyGoalReviewsHidden.cardsGoToAnki;
   return null;
 }
 

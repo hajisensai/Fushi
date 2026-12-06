@@ -27,7 +27,6 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -96,7 +95,7 @@ class SrsDeckSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
-  SrsDbStore? _store;
+  SrsCollection? _store;
   SrsDeckView? _deck;
   SrsDeckView? _owner;
   bool _hasParent = false;
@@ -304,11 +303,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   Future<void> _load() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final SrsDeckTree tree = await store.deckTree();
       final SrsDeckView? deck = tree[widget.deckId];
-      if (deck == null) throw StateError('deck ${widget.deckId} not found');
+      if (deck == null) {
+        throw SrsUnavailableException.missing('deck ${widget.deckId}');
+      }
       final Set<String> conflictKeys = <String>{
         for (final (SrsEntityKind kind, String id, SrsRegister reg)
             in await store.syncConflicts(
@@ -323,12 +323,15 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         // 不能把用户的编辑静默盖掉、再把基准一并重置（那样按返回也不再拦）。
         final List<Object?> before = _baseline;
         final bool keepEdits = _deck != null && before.length == _fields.length;
-        final List<Object?> edited = keepEdits
-            ? _formSnapshot()
-            : const <Object?>[];
-        final List<Object?> raws = keepEdits
-            ? <Object?>[for (final _FormField f in _fields) f.raw()]
-            : const <Object?>[];
+        // 改过的项（当前比较键 ≠ 基准里同位置的键）连同原始输入一起记下：逐项并排走，不按下标取。
+        final List<(_FormField, Object?)> edits = <(_FormField, Object?)>[];
+        if (keepEdits) {
+          final Iterator<Object?> baseline = before.iterator;
+          for (final _FormField f in _fields) {
+            baseline.moveNext();
+            if (f.key() != baseline.current) edits.add((f, f.raw()));
+          }
+        }
         _store = store;
         _deck = deck;
         _owner = tree.paramsOwner(deck.id);
@@ -368,13 +371,11 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         _relearnSteps.text = _formatSteps(_baselineRelearn);
         _loading = false;
         _baseline = _formSnapshot();
-        if (keepEdits) {
-          for (int i = 0; i < _fields.length; i++) {
-            if (edited[i] != before[i]) _fields[i].restore(raws[i]);
-          }
+        for (final (_FormField field, Object? raw) in edits) {
+          field.restore(raw);
         }
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.load', e, stack);
       if (mounted) {
         setState(() {
@@ -582,7 +583,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   }
 
   Future<void> _save() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null || _deck == null || _saving) return;
     final Map<String, Object?>? changes = _changes();
     if (changes == null) {
@@ -597,7 +598,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       if (!mounted) return;
       // 已落库：表单此刻的样子就是新的基准，下面的 maybePop 不再被当成「有改动」拦下。
       _baseline = _formSnapshot();
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_settings_saved,
         severity: ToastSeverity.success,
@@ -615,7 +615,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   }
 
   Future<void> _rescheduleAll() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return;
     final bool ok = await showFushiConfirmDialog(
       context: context,
@@ -628,7 +628,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     if (!ok || !mounted) return;
     final int n = await store.rescheduleDeck(widget.deckId);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(msg: t.srs_settings_rescheduled(n: n));
   }
 
@@ -636,7 +635,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   /// 记忆率 / 算法 / 学习与重学步长 / 自动优化就对整棵子树生效（Anki 导入的子牌组常各带一份预设，逐个改
   /// 太累）。后代自己的每日上限不动；后代上写过的步长留在库里但不再生效（改回「单独设置」时又用上）。
   Future<void> _childrenInherit() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final List<String> targets = _ownDescendants;
     if (store == null || targets.isEmpty) return;
     final bool ok = await showFushiConfirmDialog(
@@ -658,7 +657,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         ),
     ]);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(
       msg: t.srs_settings_children_inherit_done(n: targets.length),
       severity: ToastSeverity.success,
@@ -679,7 +677,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       );
       if (!mounted) return;
       if (round == null) {
-        FushiToast.show(msg: t.srs_engine_unavailable);
+        FushiToast.show(msg: t.srs_sync_store_unavailable);
       } else if (round.applied.isEmpty) {
         FushiToast.show(msg: t.srs_settings_optimize_not_enough);
       } else if (round.applied.any((SrsOptimizationResult r) => r.adopted)) {
@@ -690,9 +688,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       } else {
         FushiToast.show(msg: t.srs_settings_optimize_kept);
       }
-      bumpSrsRevision(ref);
       await _load();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.optimize', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -705,7 +702,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   /// 「恢复默认参数」：清掉当前算法的参数组，触发基线重置为「此刻 + 当前有效复习条数」。
   Future<void> _resetParams() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsDeckView? owner = _owner;
     if (store == null || owner == null) return;
     final bool ok = await showFushiConfirmDialog(
@@ -718,24 +715,14 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     );
     if (!ok || !mounted) return;
     try {
-      final SrsOptimizationInput? input = await srsPrepareOptimization(
-        store,
-        owner.id,
-      );
-      await srsResetParams(
-        store,
-        owner.id,
-        owner.localAlgorithm,
-        reviewCount: input?.reviewCount ?? 0,
-      );
+      await store.resetDeckParams(owner.id);
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_settings_reset_params_done,
         severity: ToastSeverity.success,
       );
       await _load();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.resetParams', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -754,7 +741,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     final double? loss = set?.logLoss;
     final bool canOptimize =
         !_optimizing &&
-        (_store?.canSchedule ?? false) &&
+        _store != null &&
         ref.watch(srsAppRuntimeProvider) != null;
     return <Widget>[
       Text(
@@ -811,7 +798,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final String title = t.srs_deck_settings;
     final String? deckName = _deck?.name;
@@ -820,13 +806,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       onPopInvokedWithResult: (bool didPop, Object? result) {
         if (!didPop) unawaited(_onPopBlocked());
       },
-      child: _buildScaffold(context, apple, masthead, title, deckName),
+      child: _buildScaffold(context, masthead, title, deckName),
     );
   }
 
   Widget _buildScaffold(
     BuildContext context,
-    bool apple,
     bool masthead,
     String title,
     String? deckName,
@@ -846,8 +831,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
-      header: apple ? null : _buildTopBar(context, title),
-      actions: apple || masthead
+      header: _buildTopBar(context, title),
+      actions: masthead
           ? <Widget>[
               FushiIconButton(
                 key: _saveItem.key,
@@ -1662,7 +1647,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     add(
       FushiOutlinedButton.icon(
         key: const ValueKey<String>('srs-settings-reschedule'),
-        onPressed: _store?.canSchedule ?? false
+        onPressed: _store != null
             ? () => srsRunLogged('SrsDeckSettings.reschedule', _rescheduleAll)
             : null,
         icon: const FushiIcon(FushiIcons.schedule),

@@ -9,15 +9,14 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-1063：台词显示不得被自己的语音配对拖慢，以及浮窗「重播并录音」补录链路。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<void> waitUntil(bool Function() done) async {
-    for (int i = 0; i < 200 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   test('语音抓取挂起时后续台词照常显示（BUG-1063 显示延迟根因守卫）', () async {

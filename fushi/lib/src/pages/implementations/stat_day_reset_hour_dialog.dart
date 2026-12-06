@@ -49,12 +49,12 @@ class StatSettingsDialog extends StatefulWidget {
 }
 
 class _StatSettingsDialogState extends State<StatSettingsDialog> {
-  late int _hour = widget.appModel.statDayResetHour;
+  late int _hour = widget.appModel.prefsRepo.statDayResetHour;
 
   Future<void> _onHourChanged(double value) async {
     await widget.appModel.setStatDayResetHourByUser(value.round());
     if (!mounted) return;
-    setState(() => _hour = widget.appModel.statDayResetHour);
+    setState(() => _hour = widget.appModel.prefsRepo.statDayResetHour);
   }
 
   @override

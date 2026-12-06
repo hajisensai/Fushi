@@ -13,11 +13,15 @@ library;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 
-/// 墓碑列表 → itemKey → deletedAt（同键取大）。
-Map<String, int> webTombstoneMap(Iterable<AggregateTombstoneRecord> records) {
+/// 墓碑列表 → itemKey → deletedAt（同键取新，按 [newerSyncStamp]：毒戳按 0 比，保留原始
+/// 戳给后面的仲裁再比）。
+Map<String, int> webTombstoneMap(
+  Iterable<AggregateTombstoneRecord> records, {
+  required int nowMs,
+}) {
   final Map<String, int> out = <String, int>{};
   for (final AggregateTombstoneRecord t in records) {
-    if (t.deletedAt > (out[t.itemKey] ?? 0)) out[t.itemKey] = t.deletedAt;
+    out[t.itemKey] = newerSyncStamp(out[t.itemKey], t.deletedAt, nowMs: nowMs)!;
   }
   return out;
 }
@@ -87,40 +91,63 @@ arbitrateWebHistory({
   return (entries: entries, tombstones: _tombstoneList(live));
 }
 
-/// 书签按 uid LWW 并集（updatedAt 大者；同刻按 JSON 字典序定胜负，保证交换律）。
+/// 书签按 uid LWW 并集（updatedAt 新者；同刻按 JSON 字典序定胜负，保证交换律）。「新」按
+/// [compareSyncStamps]：超出未来余量的毒戳按 0 比（BUG-3367）——时钟走快的设备改过的
+/// 书签不会永远压住别的设备之后的修改。结果保留胜者的**原始**戳（还要拿去跟墓碑比），
+/// 截戳在 [arbitrateWebBookmarks] 出结果时做。
 List<WebBookmarkRecord> mergeWebBookmarks(
   List<WebBookmarkRecord> local,
-  List<WebBookmarkRecord> remote,
-) {
+  List<WebBookmarkRecord> remote, {
+  required int nowMs,
+}) {
   final Map<String, WebBookmarkRecord> byUid = <String, WebBookmarkRecord>{};
   for (final WebBookmarkRecord r in <WebBookmarkRecord>[...local, ...remote]) {
     final WebBookmarkRecord? prev = byUid[r.uid];
-    if (prev == null ||
-        r.updatedAt > prev.updatedAt ||
-        (r.updatedAt == prev.updatedAt &&
-            r.toJson().toString().compareTo(prev.toJson().toString()) > 0)) {
+    final int byStamp = prev == null
+        ? 1
+        : compareSyncStamps(r.updatedAt, prev.updatedAt, nowMs: nowMs);
+    if (byStamp > 0 ||
+        (byStamp == 0 &&
+            r.toJson().toString().compareTo(prev!.toJson().toString()) > 0)) {
       byUid[r.uid] = r;
     }
   }
   return byUid.values.toList();
 }
 
-/// 书签「删除 vs 再修改」仲裁：`deletedAt > updatedAt` 出局；已有更晚修改的墓碑退场。
+/// 书签 [r] 是否被墓碑压制：同 uid 的删除严格新于它的修改（[compareSyncStamps]，毒戳按
+/// 0）。合并仲裁、上行过滤、本机落地三处都经这里。纯函数。
+bool webBookmarkSuppressed(
+  WebBookmarkRecord r, {
+  required Map<String, int> tombstones,
+  required int nowMs,
+}) => switch (tombstones[r.uid]) {
+  null => false,
+  final int t => compareSyncStamps(t, r.updatedAt, nowMs: nowMs) > 0,
+};
+
+/// 书签「删除 vs 再修改」仲裁：删除严格新于修改出局；已有更晚修改的墓碑退场。「新」按
+/// [compareSyncStamps]（毒戳按 0），留下的书签与墓碑的戳都截到 [capFutureSyncStamp]
+/// 再发布（BUG-3367：毒戳不随合并结果扩散）。
 ({List<WebBookmarkRecord> bookmarks, List<AggregateTombstoneRecord> tombstones})
 arbitrateWebBookmarks({
   required List<WebBookmarkRecord> union,
   required Map<String, int> tombstones,
+  required int nowMs,
 }) {
   final Map<String, int> latest = <String, int>{
     for (final WebBookmarkRecord r in union) r.uid: r.updatedAt,
   };
   final List<WebBookmarkRecord> bookmarks = <WebBookmarkRecord>[
     for (final WebBookmarkRecord r in union)
-      if ((tombstones[r.uid] ?? 0) <= r.updatedAt) r,
+      if (!webBookmarkSuppressed(r, tombstones: tombstones, nowMs: nowMs))
+        r.withUpdatedAt(capFutureSyncStamp(r.updatedAt, nowMs: nowMs)),
   ];
   final Map<String, int> live = <String, int>{
     for (final MapEntry<String, int> e in tombstones.entries)
-      if ((latest[e.key] ?? -1) < e.value) e.key: e.value,
+      if (latest[e.key] == null ||
+          compareSyncStamps(latest[e.key]!, e.value, nowMs: nowMs) < 0)
+        e.key: capFutureSyncStamp(e.value, nowMs: nowMs),
   };
   return (bookmarks: bookmarks, tombstones: _tombstoneList(live));
 }
@@ -185,12 +212,16 @@ filterWebBrowserTombstoned(
   FushiDatabase db, {
   required List<WebHistoryRecord> history,
   required List<WebBookmarkRecord> bookmarks,
+  int? nowMs,
 }) async {
+  final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   final Map<String, int> historyTombs = webTombstoneMap(
     await _localTombstones(db, SyncTombstoneKind.webhistory),
+    nowMs: now,
   );
   final Map<String, int> bookmarkTombs = webTombstoneMap(
     await _localTombstones(db, SyncTombstoneKind.webbookmark),
+    nowMs: now,
   );
   return (
     history: historyTombs.isEmpty
@@ -208,32 +239,41 @@ filterWebBrowserTombstoned(
         ? bookmarks
         : <WebBookmarkRecord>[
             for (final WebBookmarkRecord r in bookmarks)
-              if ((bookmarkTombs[r.uid] ?? 0) <= r.updatedAt) r,
+              if (!webBookmarkSuppressed(
+                r,
+                tombstones: bookmarkTombs,
+                nowMs: now,
+              ))
+                r,
           ],
   );
 }
 
 /// 把快照的浏览器四个家族落进本机：墓碑先落（只写严格较新者）并删掉被压制的行，再按
 /// 本机（含刚落下的）墓碑过滤后并入历史与书签。幂等：重复应用同一快照不改变任何行。
+///
+/// 墓碑「严格较新」按 [syncStampNewer] 判、落地截到 [capFutureSyncStamp]（BUG-3367）；
+/// [nowMs] 缺省取当前时刻。
 Future<void> applyWebBrowserFamilies(
   FushiDatabase db,
-  AggregateSnapshot snapshot,
-) async {
+  AggregateSnapshot snapshot, {
+  int? nowMs,
+}) async {
+  final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   Future<Map<String, int>> persist(
     SyncTombstoneKind kind,
     List<AggregateTombstoneRecord> incoming,
   ) async {
     final Map<String, int> existing = webTombstoneMap(
       await _localTombstones(db, kind),
+      nowMs: now,
     );
     for (final AggregateTombstoneRecord t in incoming) {
-      if (t.deletedAt > (existing[t.itemKey] ?? 0)) {
-        await db.writeSyncDeletionTombstone(
-          kind.dbValue,
-          t.itemKey,
-          t.deletedAt,
-        );
-        existing[t.itemKey] = t.deletedAt;
+      final int? held = existing[t.itemKey];
+      if (held == null || syncStampNewer(t.deletedAt, held, nowMs: now)) {
+        final int landed = capFutureSyncStamp(t.deletedAt, nowMs: now);
+        await db.writeSyncDeletionTombstone(kind.dbValue, t.itemKey, landed);
+        existing[t.itemKey] = landed;
       }
     }
     return existing;
@@ -251,7 +291,7 @@ Future<void> applyWebBrowserFamilies(
     await db.removeWebBrowserHistorySuppressedBy(historyTombs);
   }
   if (snapshot.webBookmarkTombstones.isNotEmpty) {
-    await db.removeWebBrowserBookmarksSuppressedBy(bookmarkTombs);
+    await db.removeWebBrowserBookmarksSuppressedBy(bookmarkTombs, nowMs: now);
   }
 
   for (final WebHistoryRecord r in snapshot.webHistory) {
@@ -274,7 +314,7 @@ Future<void> applyWebBrowserFamilies(
   // （环 / 孤儿）最后落，父级找不到时落根目录。
   final List<WebBookmarkRecord> pending = <WebBookmarkRecord>[
     for (final WebBookmarkRecord r in snapshot.webBookmarks)
-      if ((bookmarkTombs[r.uid] ?? 0) <= r.updatedAt) r,
+      if (!webBookmarkSuppressed(r, tombstones: bookmarkTombs, nowMs: now)) r,
   ];
   final Set<String> inSnapshot = <String>{
     for (final WebBookmarkRecord r in pending) r.uid,
@@ -290,24 +330,28 @@ Future<void> applyWebBrowserFamilies(
           !placed.contains(parent)) {
         continue;
       }
-      await _upsertBookmark(db, r);
+      await _upsertBookmark(db, r, now);
       placed.add(r.uid);
       pending.remove(r);
       progressed = true;
     }
   }
   for (final WebBookmarkRecord r in pending) {
-    await _upsertBookmark(db, r);
+    await _upsertBookmark(db, r, now);
   }
 }
 
-Future<void> _upsertBookmark(FushiDatabase db, WebBookmarkRecord r) =>
-    db.upsertWebBrowserBookmarkFromSync(
-      uid: r.uid,
-      title: r.title,
-      url: r.url,
-      parentUid: r.parentUid,
-      position: r.position,
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-    );
+Future<void> _upsertBookmark(
+  FushiDatabase db,
+  WebBookmarkRecord r,
+  int nowMs,
+) => db.upsertWebBrowserBookmarkFromSync(
+  uid: r.uid,
+  title: r.title,
+  url: r.url,
+  parentUid: r.parentUid,
+  position: r.position,
+  createdAt: r.createdAt,
+  updatedAt: r.updatedAt,
+  nowMs: nowMs,
+);

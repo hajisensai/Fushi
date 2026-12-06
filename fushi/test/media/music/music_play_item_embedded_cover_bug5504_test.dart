@@ -1,9 +1,12 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
@@ -25,7 +28,7 @@ MusicTrackRow _track(
   bool hasEmbeddedCover = false,
 }) => MusicTrackRow(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'Title $uid',
   albumUid: albumUid,
   isLossless: true,
@@ -39,7 +42,7 @@ MusicAlbumRow _album(String uid, {String? coverPath, String? coverTrackUid}) =>
     MusicAlbumRow(
       albumUid: uid,
       title: 'Album $uid',
-      coverPath: coverPath,
+      coverPath: rootRegistry.toStoredNullable(coverPath),
       coverTrackUid: coverTrackUid,
       addedAt: 1,
       updatedAt: 1,
@@ -111,7 +114,8 @@ void main() {
           tracks[1],
           album: album,
           pathByUid: <String, String>{
-            for (final MusicTrackRow t in tracks) t.trackUid: t.path,
+            for (final MusicTrackRow t in tracks)
+              t.trackUid: rootRegistry.resolve(t.path),
           },
         ).embeddedFromPath,
         item.embeddedCoverPath,
@@ -153,8 +157,7 @@ void main() {
       player = FakeMusicPlayer();
       routes = buildMusicCtlRoutesFor(
         database: () => db,
-        musicEnabled: () => true,
-        isReadonly: () => false,
+        gates: OpGates.fake(),
         player: () => player,
         scraper: () => FakeMusicScraper(db).port,
         removeSource: (FushiDatabase d, int id) async {},
@@ -182,7 +185,7 @@ void main() {
           (CtlRoute r) =>
               r.method == 'POST' && r.pattern == '$kMusicCtlRoot/player/play',
         )
-        .handler(
+        .invoke(
           CtlCall(
             method: 'POST',
             path: '$kMusicCtlRoot/player/play',

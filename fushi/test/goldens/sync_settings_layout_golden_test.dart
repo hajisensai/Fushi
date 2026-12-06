@@ -17,10 +17,10 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 同步/互联设置页排版的 golden 基线（C 系列重组的改前/改后对照）。
 ///
@@ -82,9 +82,6 @@ Future<void> _pumpDetail(
           useMaterial3: true,
           platform: TargetPlatform.android,
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-          extensions: <ThemeExtension<dynamic>>[
-            FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-          ],
         ),
         home: Scaffold(
           body: FushiFocusRoot(
@@ -95,7 +92,6 @@ Future<void> _pumpDetail(
                 builder: (BuildContext context, WidgetRef ref, _) {
                   final SettingsContext sc = SettingsContext(
                     context: context,
-                    appModel: ref.read(appProvider),
                     ref: ref,
                     readerSource: ReaderFushiSource.instance,
                     refresh: () => setState(() {}),

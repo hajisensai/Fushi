@@ -303,4 +303,34 @@ void main() {
     expect(a, greaterThan(b), reason: 'most queued first');
     expect(lines[b], contains('7m30s in    2 run(s)'));
   });
+
+  group('heavyTypicalRuns', () {
+    const Duration min = Duration(minutes: 1);
+    HeavyHistoryEntry run(
+      String kind,
+      int ranMin, {
+      HeavyRanWhere where = HeavyRanWhere.here,
+      int exitCode = 0,
+    }) => HeavyHistoryEntry(
+      at: DateTime(2026, 11, 22),
+      kind: kind,
+      label: kind,
+      where: where,
+      queued: Duration.zero,
+      ran: min * ranMin,
+      exitCode: exitCode,
+    );
+
+    test('the median of a kind run here often enough, others left out', () {
+      final Map<String, Duration> t = heavyTypicalRuns(<HeavyHistoryEntry>[
+        for (final int m in <int>[1, 2, 3, 4, 50]) run('test', m),
+        for (int i = 0; i < 4; i++) run('build', 9),
+        for (int i = 0; i < 9; i++)
+          run('analyze', 30, where: HeavyRanWhere.elsewhere),
+        for (int i = 0; i < 9; i++)
+          run('other', 30, exitCode: kHeavyCallerGoneExit),
+      ]);
+      expect(t, <String, Duration>{'test': min * 3});
+    });
+  });
 }

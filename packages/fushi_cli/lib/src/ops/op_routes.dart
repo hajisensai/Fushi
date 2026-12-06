@@ -3,9 +3,9 @@
 /// 只要一条路由有描述，CLI 就自动能用——「补齐」从一次性工作变成结构保证。
 library;
 
-import '../ctl_routes.dart';
-import 'fushi_op.dart';
-import 'op_catalog.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_catalog.dart';
 
 const String kCtlOpsPath = '/api/admin/ops';
 const String kCtlOpsDescribePath = '/api/admin/ops/describe/:id';

@@ -22,11 +22,11 @@ import 'package:fushi/src/settings/settings_page_reset.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiIconButtonControl;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 页级「恢复本页默认」：普通 schema 设置行不再有「改过默认值」圆点与行尾撤销钮，
 /// 改由详情页页头溢出菜单统一恢复；判据只有 settingsResetSpecFor 一份。
@@ -159,7 +159,6 @@ class _HostState extends ConsumerState<_Host> {
   Widget build(BuildContext context) {
     final SettingsContext sctx = SettingsContext(
       context: context,
-      appModel: ref.read(appProvider),
       ref: ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {
@@ -203,9 +202,6 @@ Future<void> _pump(
           useMaterial3: true,
           platform: TargetPlatform.android,
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-          extensions: <ThemeExtension<dynamic>>[
-            FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-          ],
         ),
         home: _Host(destination: destination),
       ),
@@ -405,7 +401,6 @@ void main() {
     final BuildContext context = tester.element(find.byType(_Host));
     final SettingsContext sctx = SettingsContext(
       context: context,
-      appModel: ProviderScope.containerOf(context).read(appProvider),
       ref: (tester.state(find.byType(_Host)) as ConsumerState<_Host>).ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {},

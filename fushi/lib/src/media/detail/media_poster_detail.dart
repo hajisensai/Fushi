@@ -41,7 +41,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellClip, shellShape;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_block_color_scope.dart'
-    show fushiBlockAppleColors, fushiBlockColorScheme;
+    show fushiBlockAppleColorsOverride, fushiBlockColorScheme;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
@@ -84,13 +84,14 @@ ThemeData mediaPosterDetailTheme(ThemeData base, FushiCoverBlockColors colors) {
   Color mix(double alpha) => Color.alphaBlend(on.withValues(alpha: alpha), bg);
   // 配色与带色卡片的局部配色同一份（fushiBlockColorScheme / fushiBlockAppleColors）。
   final ColorScheme scheme = fushiBlockColorScheme(base.colorScheme, colors);
-  final FushiAppleColors? apple = base.extension<FushiAppleColors>();
-  // ThemeData 按扩展类型建表、后者覆盖前者，所以把面板版 FushiAppleColors 追加
-  // 在原扩展之后即可替换掉原值。不写 `ThemeExtension<dynamic>` 元素类型注解：前端编译器把它按上界展开，与
-  // analyzer 的推断不一致，显式注解会编不过（video_side_panel.dart 同款写法）。
-  final List<FushiAppleColors> panelApple = <FushiAppleColors>[
-    if (apple != null) fushiBlockAppleColors(apple, colors),
-  ];
+  // ThemeData 按扩展类型建表、后者覆盖前者，所以把面板版 FushiAppleColors（主题
+  // 挂了 Apple 色板时才有）追加在原扩展之后即可替换掉原值。不写
+  // `ThemeExtension<dynamic>` 元素类型注解：前端编译器把它按上界展开，与 analyzer
+  // 的推断不一致，显式注解会编不过（video_side_panel.dart 同款写法）。
+  final List<FushiAppleColors> panelApple = fushiBlockAppleColorsOverride(
+    base,
+    colors,
+  );
   return base.copyWith(
     colorScheme: scheme,
     scaffoldBackgroundColor: bg,

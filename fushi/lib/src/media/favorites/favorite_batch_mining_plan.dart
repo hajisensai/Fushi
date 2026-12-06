@@ -1,10 +1,14 @@
-import 'dart:convert';
-
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiMiningSource;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceGame, kStatSourceMusic, kStatSourceVideo;
+    show
+        StoredPlaylistEntry,
+        kStatSourceBook,
+        kStatSourceGame,
+        kStatSourceMusic,
+        kStatSourceVideo,
+        rootRegistry;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 
 /// 收藏夹一键制卡：每一条收藏「该配什么句子媒体」的纯决策层（无 IO，可单测）。
@@ -98,7 +102,7 @@ FavoriteMiningMediaPlan planVideoFavoriteMedia({
   required FavoriteMiningItem item,
   required String? videoTitle,
   required String? videoPath,
-  required String? playlistJson,
+  required List<StoredPlaylistEntry>? playlistJson,
 }) {
   if (videoPath == null) {
     return const FavoriteTextOnlyPlan(FavoriteTextOnlyReason.videoMissing);
@@ -119,13 +123,15 @@ FavoriteMiningMediaPlan planVideoFavoriteMedia({
       0,
       episodeCount - 1,
     );
-    final PlaylistEntry? entry = _playlistEntryAt(playlistJson!, episodeIndex);
-    if (entry == null || entry.path.isEmpty) {
+    final StoredPlaylistEntry entry = playlistJson![episodeIndex];
+    // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+    final String? entryPath = rootRegistry.tryResolveElement(entry.path);
+    if (entryPath == null || entryPath.isEmpty) {
       return const FavoriteTextOnlyPlan(
         FavoriteTextOnlyReason.videoAnchorUnusable,
       );
     }
-    filePath = entry.path;
+    filePath = entryPath;
     documentTitle = composeFavoriteVideoDocumentTitle(
       seriesTitle: seriesTitle,
       episodeTitle: entry.title,
@@ -141,18 +147,6 @@ FavoriteMiningMediaPlan planVideoFavoriteMedia({
     documentTitle: documentTitle,
     titleTag: seriesTitle,
   );
-}
-
-PlaylistEntry? _playlistEntryAt(String playlistJson, int index) {
-  try {
-    final Object? decoded = jsonDecode(playlistJson);
-    if (decoded is! List || index < 0 || index >= decoded.length) return null;
-    final Object? raw = decoded[index];
-    if (raw is! Map<String, dynamic>) return null;
-    return PlaylistEntry.fromJson(raw);
-  } catch (_) {
-    return null;
-  }
 }
 
 /// 播放列表的卡片标题：「系列名 - 剧集名」，任一为空退化为另一个（与视频页

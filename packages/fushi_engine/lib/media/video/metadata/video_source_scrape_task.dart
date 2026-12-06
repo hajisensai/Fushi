@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_pending_note.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
@@ -84,6 +86,22 @@ class SourceScrapeIssue {
   /// 不能拿 [workTitle] 去手动指定 / 重刮作品。
   bool get isScopeLevel => scopeSourceId != null;
 
+  /// 记在 [SourceScrapeReport.errors] 里的这一条是不是「出了错 / 没真正跑」
+  /// （见 [PendingIdentityCause.isFault]）。
+  ///
+  /// 协调器把「查无」也记成 errors + `failedWorks`（作品停在没有身份），与资料源
+  /// 5xx、写库抛错、封禁期间整批跳过记在同一个清单里；区别只在挂起原因标记
+  /// （`video_scrape_pending_note.dart`）的原因码。不带标记的条目（侧车 / 图片
+  /// 写入失败等）都是出错。
+  bool get isFault =>
+      parseVideoScrapePendingNote(message)?.cause.isFault ?? true;
+
+  /// 给人看的原因：挂起原因标记里的文案，没有标记就是 [message] 原文。
+  String get reason {
+    final String? noted = parseVideoScrapePendingNote(message)?.reason;
+    return noted == null || noted.isEmpty ? message : noted;
+  }
+
   @override
   String toString() {
     final String subject = switch (scopeSourceId) {
@@ -131,6 +149,34 @@ class SourceScrapeReport {
       pendingConfirmations == 0 &&
       errors.isNotEmpty &&
       errors.every((SourceScrapeIssue issue) => issue.providerUnavailable);
+
+  /// [errors] 里真的出了错 / 没真正跑的那些（见 [SourceScrapeIssue.isFault]）。
+  /// 成功作品的侧车写入错误也在内。
+  List<SourceScrapeIssue> get faults => <SourceScrapeIssue>[
+    for (final SourceScrapeIssue issue in errors)
+      if (issue.isFault) issue,
+  ];
+
+  /// 出错 / 被跳过而没有结论的作品数：[failedWorks] 去掉干净跑完但查无的那些
+  /// （它们每部在 [errors] 里恰有一条非出错的记录）。
+  int get faultedWorks {
+    final int clean = errors.length - faults.length;
+    return failedWorks > clean ? failedWorks - clean : 0;
+  }
+
+  /// 干净跑完但没认出来的作品数：待确认 + 查无。
+  int get unidentifiedWorks =>
+      pendingConfirmations + (failedWorks - faultedWorks);
+
+  /// AI 请求失败（或本趟已失败而跳过）留下的记录：`ai:failed` 标记记在
+  /// [warnings] 里（作品本身只是待确认，协调器不把它算错）。
+  List<VideoScrapeAiIdentityNote> get aiFailures => <VideoScrapeAiIdentityNote>[
+    for (final SourceScrapeIssue issue in warnings)
+      if (parseVideoScrapeAiIdentityNote(issue.message)
+          case final VideoScrapeAiIdentityNote note
+          when note.kind == VideoScrapeAiNoteKind.failed)
+        note,
+  ];
 
   SourceScrapeReport merge(SourceScrapeReport other) => SourceScrapeReport(
     sourceIds: <int>{...sourceIds, ...other.sourceIds}.toList()..sort(),

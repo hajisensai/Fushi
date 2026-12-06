@@ -15,10 +15,10 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/scheduler.dart';
-import 'package:fushi_engine/ai/agent/agent_session.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatImage;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart'
+    show AiAgentScreenAttachments;
 import 'package:fushi/src/floating_ball/app_floating_ball_host.dart'
     show pendingSystemOcrSetup;
 import 'package:fushi/src/ocr/screen_text_capture.dart';
@@ -35,9 +35,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
-/// 附进上下文时用的键（模型在 `screenText` 下读到屏幕全文）。
-const String kAiAgentScreenTextKey = 'screenText';
-
 /// 「附上屏幕文字」按钮 / chip 的 key（测试 / 焦点驱动定位用）。
 const ValueKey<String> kAiAgentAttachScreenTextKey = ValueKey<String>(
   'ai-agent-attach-screen-text',
@@ -49,38 +46,9 @@ const ValueKey<String> kAiAgentScreenImageChipKey = ValueKey<String>(
   'ai-agent-screen-image-chip',
 );
 
-/// 发送时取走的附件：屏幕文字（进上下文）与截图（作为这句的图片）。
-typedef AiAgentScreenAttachments = ({String? text, Uint8List? image});
-
-/// 截图 → 发给模型的图片；没附图时为空表。
-List<AiChatImage> aiAgentImagesFor(Uint8List? image) => image == null
-    ? const <AiChatImage>[]
-    : <AiChatImage>[AiChatImage(bytes: image)];
-
 /// 取屏幕的函数形（[captureScreenText] 的子集；测试注入假实现）。
 typedef AiAgentScreenCapture =
     Future<ScreenTextCaptureResult> Function({bool keepImage, bool recognize});
-
-/// 把屏幕文字并进本句的上下文：[base] 为空（没有页面上下文 / 用户点掉了上下文
-/// chip）时新起一份 `general` 上下文。[screenText] 为空时原样返回 [base]。
-AgentUiContext? aiAgentContextWithScreenText(
-  AgentUiContext? base,
-  String? screenText,
-) {
-  if (screenText == null || screenText.isEmpty) return base;
-  return AgentUiContext(
-    scene: base?.scene ?? 'general',
-    page: base?.page,
-    itemKind: base?.itemKind,
-    itemId: base?.itemId,
-    itemTitle: base?.itemTitle,
-    position: base?.position,
-    extra: <String, Object?>{
-      ...?base?.extra,
-      kAiAgentScreenTextKey: screenText,
-    },
-  );
-}
 
 /// 一场对话里「附上屏幕」的状态：截取中 / 已附上的文字与截图。
 class AiAgentScreenTextAttachment extends ChangeNotifier {
@@ -122,6 +90,20 @@ class AiAgentScreenTextAttachment extends ChangeNotifier {
     _image = null;
     _notify();
     return value;
+  }
+
+  /// 把 [take] 取走的附件还回来：带着它的那句话没进对话（见
+  /// `AiAgentConversationController.takeSendReports`）。文字、截图各只有一份的位置：
+  /// 这期间用户又附了新的，新的留下（与「再截一次换掉上一次」同一口径），空着的
+  /// 位置才填回。
+  void restore(AiAgentScreenAttachments taken) {
+    if (_disposed) return;
+    final String? text = _text ?? taken.text;
+    final Uint8List? image = _image ?? taken.image;
+    if (text == _text && image == _image) return;
+    _text = text;
+    _image = image;
+    _notify();
   }
 
   /// 用户点掉了文字 chip。

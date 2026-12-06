@@ -25,6 +25,7 @@ void main() {
 
   test('every past-dim .cue opacity rule excludes :hover', () {
     final String html = LyricsModeHtml.generate(
+      documentId: 1,
       cues: <AudioCue>[cue(0), cue(1), cue(2), cue(3)],
       currentIndex: 2,
       backgroundColor: 'transparent',

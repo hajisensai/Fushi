@@ -1,12 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../../helpers/source_guard.dart';
-import '../../pages/video_fushi_page_source_corpus.dart';
 import 'package:fushi/src/media/video/video_chapter_markers.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
+
+import '../../helpers/source_guard.dart';
+import '../../pages/video_fushi_page_source_corpus.dart';
 
 void main() {
   group('chapterMarkerFractions (TODO-432)', () {
@@ -347,15 +347,33 @@ void main() {
       // M3E 浮动工具栏（2026-10-05）：轨道再内缩一个悬浮轨道槽的探出量，槽外缘
       // 对齐浮动胶囊外缘。Apple（方案 C，2026-11-24）：触屏进度条两端是时间，轨道
       // 再让出时间标签宽；桌面进度条在底部条行内，刻度改画在行内道里。
+      // 两套取值在 chrome 契约（[_VideoChromeSkin.seekBarSideInset]）里各写一次。
+      final String compactSrc = src.replaceAll(RegExp(r'\s+'), '');
       expect(
-        src.contains(
-          'double get _videoSeekBarSideInset => _appleChrome\n'
-          '      ? _videoAppleButtonBarSideInset +\n'
-          '            (_isDesktopVideoControls ? 0 : _appleTouchTimeLabelReserve)\n'
-          '      : _videoM3eFloatingSideInset + _videoM3eSeekLaneOverhang;',
+        compactSrc.contains(
+          'double get _videoSeekBarSideInset =>_chromeSkin.seekBarSideInset(this);'
+              .replaceAll(' ', ''),
         ),
         isTrue,
-        reason: '进度条内缩必须与浮动工具栏胶囊 / 轨道槽同源',
+        reason: '进度条内缩只能经 chrome 契约取',
+      );
+      expect(
+        compactSrc.contains(
+          'doubleseekBarSideInset(_VideoFushiPageStates)=>'
+          '_VideoFushiPageState._videoM3eFloatingSideInset+'
+          's._videoM3eSeekLaneOverhang;',
+        ),
+        isTrue,
+        reason: 'M3E 进度条内缩必须与浮动工具栏胶囊 / 轨道槽同源',
+      );
+      expect(
+        compactSrc.contains(
+          'doubleseekBarSideInset(_VideoFushiPageStates)=>'
+          '_VideoFushiPageState._videoAppleButtonBarSideInset+'
+          '(s._isDesktopVideoControls?0:s._appleTouchTimeLabelReserve);',
+        ),
+        isTrue,
+        reason: 'Apple 触屏进度条两端是时间，轨道再让出时间标签宽',
       );
       // 随控制条可见性显隐，与 seek bar 同步。
       expect(

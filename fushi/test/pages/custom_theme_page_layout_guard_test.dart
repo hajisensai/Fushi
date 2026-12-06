@@ -222,7 +222,7 @@ void main() {
       );
       expect(
         methodBody(appModel, 'ColorScheme buildCustomThemeColorScheme('),
-        contains('einkMode: einkMode'),
+        contains('einkMode: themeNotifier.einkMode'),
       );
       final String scheme = methodBody(
         notifier,

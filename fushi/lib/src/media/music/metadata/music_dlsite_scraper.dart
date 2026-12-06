@@ -100,7 +100,10 @@ class MusicDlsiteScraper {
       musicAlbumDlsiteWorkId(
         title: album.title,
         catalogNo: album.catalogNo,
-        trackPaths: <String>[for (final MusicTrackRow t in tracks) t.path],
+        trackPaths: <String>[
+          for (final MusicTrackRow t in tracks)
+            rootRegistry.localPathOrEmpty(t.path),
+        ],
       );
 
   /// 专辑的编号与已缓存的快照；认不出编号为 null。不发请求。
@@ -251,7 +254,7 @@ class MusicDlsiteScraper {
       await tmp.copy(target.path);
       await db.setMusicAlbumScrapedCover(
         albumUid: album.albumUid,
-        coverPath: target.path,
+        coverPath: rootRegistry.toStored(target.path),
         updatedAt: _clock(),
       );
     } finally {

@@ -133,6 +133,7 @@ void main() {
 
     // 关键：注册表是构造期快照，不重建的话新服务器要等冷启动才出现。
     final List<OpdsDiscoverySource> added = appModel
+        .discoveryHost
         .mediaDiscoveryService
         .sources
         .whereType<OpdsDiscoverySource>()
@@ -171,7 +172,10 @@ void main() {
     final OpdsServerConfig saved = prefs.discoveryOpdsServers.single;
     expect(saved.apiKey, '2067b06fcf97', reason: '首尾空白去掉，key 本身原样保存');
     // 运行期源拿到的是带 key 的新配置（注册表已重建）。
-    final OpdsDiscoverySource source = appModel.mediaDiscoveryService.sources
+    final OpdsDiscoverySource source = appModel
+        .discoveryHost
+        .mediaDiscoveryService
+        .sources
         .whereType<OpdsDiscoverySource>()
         .single;
     expect(
@@ -194,7 +198,8 @@ void main() {
     await pumpSection(tester);
 
     expect(
-      appModel.mediaDiscoveryService.sources.whereType<OpdsDiscoverySource>(),
+      appModel.discoveryHost.mediaDiscoveryService.sources
+          .whereType<OpdsDiscoverySource>(),
       isEmpty,
     );
 
@@ -209,7 +214,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      appModel.mediaDiscoveryService.sources.whereType<OpdsDiscoverySource>(),
+      appModel.discoveryHost.mediaDiscoveryService.sources
+          .whereType<OpdsDiscoverySource>(),
       hasLength(1),
     );
   });
@@ -266,7 +272,8 @@ void main() {
     ]);
     await pumpSection(tester);
     expect(
-      appModel.mediaDiscoveryService.sources.whereType<OpdsDiscoverySource>(),
+      appModel.discoveryHost.mediaDiscoveryService.sources
+          .whereType<OpdsDiscoverySource>(),
       hasLength(1),
     );
 
@@ -280,7 +287,8 @@ void main() {
 
     expect(prefs.discoveryOpdsServers, isEmpty);
     expect(
-      appModel.mediaDiscoveryService.sources.whereType<OpdsDiscoverySource>(),
+      appModel.discoveryHost.mediaDiscoveryService.sources
+          .whereType<OpdsDiscoverySource>(),
       isEmpty,
     );
   });

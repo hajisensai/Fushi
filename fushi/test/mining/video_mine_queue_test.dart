@@ -102,6 +102,10 @@ void main() {
       context: AnkiMiningContext(
         sentence: '$wordの文。',
         cueSentence: '$wordの文。',
+        subtitleTracks: SubtitleTrackTexts(
+          primary: '$wordの文。',
+          secondary: '$word 的译文',
+        ),
         coverPath: cover.path,
         sentenceAudioPath: audio.path,
         source: AnkiMiningSource.video,
@@ -163,6 +167,11 @@ void main() {
     expect(first.bookTitleTag, '第1話');
     // 出处「系列 → 集」（反馈 MCJLSBR5Wg）：暂存的系列名随卡落地（meta.json 往返）。
     expect(first.seriesTitle, '作品');
+    // 反馈 di6Ket2Np7：主 / 副字幕原文随暂存卡落地（meta.json 往返）。
+    expect(
+      first.subtitleTracks,
+      const SubtitleTrackTexts(primary: '走るの文。', secondary: '走る 的译文'),
+    );
     expect(first.source, AnkiMiningSource.video);
     expect(first.clipStartMs, 1000);
     expect(first.clipEndMs, 2500);

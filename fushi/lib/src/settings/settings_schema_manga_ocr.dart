@@ -1,12 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
-import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart'
-    show createInterconnectMangaOcrRunner, mangaAiOcrProviderReady;
 import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
-import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
+import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -20,9 +16,8 @@ import 'package:fushi/i18n/strings.g.dart';
 ///
 /// 全平台显示（P4）：模型下载/状态行移动端也需要（单框补扫用识别三件套）；
 /// 整卷 OCR 向导仍桌面/远程，外部 mokuro CLI 块在 section 正文内自行按桌面
-/// gating。模型管理子页复用 [MangaOcrSettingsSection]，
-/// 服务从 [mangaOcrServiceProvider] 取（本文件是 UI 侧少数几个直接经 provider
-/// 触达 `MangaOcrServiceImpl` 的接线点之一——见 provider 注释）。
+/// gating。模型管理子页复用 [MangaOcrSettingsSection]，偏好与服务的接线统一走
+/// [wiredMangaOcrSettingsSection]（服务从 `mangaOcrServiceProvider` 取）。
 SettingsSection buildMangaOcrSection() {
   return SettingsSection(
     id: 'manga.section.ocr',
@@ -50,32 +45,7 @@ SettingsDestination buildOcrSettingsPage(SettingsDestinationId owner) {
     title: 'OCR',
     icon: FushiIcons.ocr,
     sections: const <SettingsSection>[],
-    body: (SettingsContext c) => MangaOcrSettingsSection(
-      service: c.ref.watch(mangaOcrServiceProvider),
-      enginePreferenceGetter: () => c.appModel.mangaOcrEnginePreference,
-      enginePreferenceSetter: c.appModel.setMangaOcrEnginePreference,
-      parallelTasksGetter: () => c.appModel.mangaOcrParallelTasks,
-      parallelTasksSetter: c.appModel.setMangaOcrParallelTasks,
-      ignoreFuriganaGetter: () => c.appModel.mangaOcrIgnoreFurigana,
-      ignoreFuriganaSetter: c.appModel.setMangaOcrIgnoreFurigana,
-      localModelGetter: () => c.appModel.mangaOcrLocalModel,
-      localModelSetter: c.appModel.setMangaOcrLocalModel,
-      lensLanguageGetter: () => c.appModel.mangaOcrLensLanguage,
-      lensLanguageSetter: c.appModel.setMangaOcrLensLanguage,
-      pairedHostModelGetter: () => c.appModel.mangaOcrPairedHostModel,
-      pairedHostModelSetter: c.appModel.setMangaOcrPairedHostModel,
-      // AI 档位面板按 aiModeGetter 是否为 null 自我门控：AI 模块关掉时不传。
-      aiModeGetter: isAiModuleEnabled(c.appModel.moduleVisibility)
-          ? () => c.appModel.mangaOcrAiMode
-          : null,
-      aiModeSetter: c.appModel.setMangaOcrAiMode,
-      aiProviderReady: () => mangaAiOcrProviderReady(c.appModel),
-      openAiSettings: pushAiSettingsPage,
-      remoteRunner: createInterconnectMangaOcrRunner(
-        c.appModel,
-        c.appModel.database,
-      ),
-    ),
+    body: (SettingsContext c) => wiredMangaOcrSettingsSection(c.ref),
   );
 }
 
@@ -100,9 +70,11 @@ SettingsSection buildMangaCatalogSection() {
         keyboardType: TextInputType.url,
         placeholder: kMokuroMoeDefaultBaseUrl,
         value: (SettingsContext settingsContext) =>
-            settingsContext.appModel.mangaOnlineCatalogBaseUrl,
+            settingsContext.appModel.prefsRepo.mangaOnlineCatalogBaseUrl,
         onChanged: (SettingsContext settingsContext, String value) =>
-            settingsContext.appModel.setMangaOnlineCatalogBaseUrl(value.trim()),
+            settingsContext.appModel.prefsRepo.setMangaOnlineCatalogBaseUrl(
+              value.trim(),
+            ),
       ),
       // 在线源封面磁盘缓存的保留天数（BUG-2450 用户诉求「缓存失效时间拉长」）。
       // 生效点是 MihonCoverCache.maxAge：过期条目下次读取时删掉重取。
@@ -119,9 +91,11 @@ SettingsSection buildMangaCatalogSection() {
         commitOnRelease: true,
         label: (double v) => t.stat_format_days(n: v.round()),
         value: (SettingsContext c) =>
-            c.appModel.mangaCoverCacheMaxAgeDays.toDouble(),
-        onChanged: (SettingsContext c, double value) =>
-            c.appModel.setMangaCoverCacheMaxAgeDays(value.round()),
+            c.appModel.prefsRepo.mangaCoverCacheMaxAgeDays.toDouble(),
+        onChanged: (SettingsContext c, double value) => c
+            .appModel
+            .onlineSourcesHost
+            .setMangaCoverCacheMaxAgeDays(value.round()),
         defaultValue: kMangaCoverCacheDefaultMaxAgeDays.toDouble(),
       ),
     ],

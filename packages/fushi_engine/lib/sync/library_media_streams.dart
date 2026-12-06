@@ -93,6 +93,7 @@ class LibraryMediaGrant {
     required this.id,
     required this.issuer,
     required this.createdAt,
+    required this.libraryConnection,
     this.ticket,
     this.options,
   });
@@ -106,6 +107,10 @@ class LibraryMediaGrant {
   final String issuer;
   final DateTime createdAt;
 
+  /// 签发时的库连接身份（库换代，`library_generation.dart`）：票上的 [id] 只在这一代库里指那个对象，
+  /// 换代后同一个 id 可能是另一部视频 / 另一首曲子，[LibraryMediaStreams.prune] 把别代的票摘掉。
+  final Object? libraryConnection;
+
   /// 随哪张流票一起释放（BUG-4461）。null = 这张票本身就是流票（回给 client 的 `ticket` 即它的值）；
   /// 附属票（光盘制卡 token）填主票的值，client 释放主票时一并作废。
   final String? ticket;
@@ -118,15 +123,20 @@ class LibraryMediaGrant {
 class LibraryMediaStreams {
   LibraryMediaStreams({
     required DateTime Function() now,
+    required Object? Function() libraryConnection,
     this.ttl = const Duration(hours: 6),
     this.capacity = kLibraryMediaStreamCapacity,
     void Function(String token)? onDrop,
     Random? random,
   }) : _now = now,
+       _libraryConnection = libraryConnection,
        _onDrop = onDrop,
        _random = random ?? Random.secure();
 
   final DateTime Function() _now;
+
+  /// 当前库连接身份（server 交来的是库模块表的那个；没有库模块的 host 恒为 null）。票按它签发与失效。
+  final Object? Function() _libraryConnection;
 
   /// 票的有效期。视频播放时间长，6 小时；曲目与 MV 同一套（一张票就是一次播放会话）。
   final Duration ttl;
@@ -179,6 +189,7 @@ class LibraryMediaStreams {
       id: id,
       issuer: issuer,
       createdAt: _now(),
+      libraryConnection: _libraryConnection(),
       ticket: ticket,
       options: options,
     );
@@ -214,14 +225,18 @@ class LibraryMediaStreams {
     return keys;
   }
 
-  /// 按 TTL 清过期。
+  /// 清掉用不得的票：过了 TTL 的，以及签发于别一代库连接的（库换代后同一个 id 不再指那个对象）。签发
+  /// 与每次取流的门都先调它，所以票表恒跟着当前这一代库。
   void prune() {
     final DateTime cutoff = _now().subtract(ttl);
-    final List<String> expired = <String>[
+    final Object? connection = _libraryConnection();
+    final List<String> stale = <String>[
       for (final MapEntry<String, LibraryMediaGrant> e in _grants.entries)
-        if (e.value.createdAt.isBefore(cutoff)) e.key,
+        if (e.value.createdAt.isBefore(cutoff) ||
+            !identical(e.value.libraryConnection, connection))
+          e.key,
     ];
-    expired.forEach(drop);
+    stale.forEach(drop);
   }
 
   /// 停机：全部摘掉。

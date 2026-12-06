@@ -59,7 +59,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: id,
           title: 'Some Series $id',
-          videoPath: 'media-server://$id',
+          videoPath: rootRegistry.toStored('media-server://$id'),
         ),
       );
     }

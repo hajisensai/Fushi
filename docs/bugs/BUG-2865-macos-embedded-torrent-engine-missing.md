@@ -19,3 +19,4 @@
   钉 macOS 加载候选；CI macos job 的「Verify macOS fushi_torrent dylib bundle」核对包内产物，
   并用包里那份 dylib 跑 `packages/fushi_torrent` 全套真 FFI 测试（本地 rig 下载管线）。
 - **备注**：iOS 仍无内置引擎（不变）。无头服务端的 macOS 版不在本次范围。
+- **后续（2026-11-28，原生库登记表）**：`fushi/macos/bundle_fushi_torrent.sh` 已并进 `fushi/macos/bundle_native_libs.sh`（读 `native/crates.json`，torrent 在 macOS 仍是 optional / copy-if-present）。

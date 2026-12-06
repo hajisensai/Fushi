@@ -14,12 +14,17 @@
 ///
 /// 2. **整批采用某一台设备的版本**（[srsAdoptNoteConflictSide]）：冲突中心「批量处理」的一项，用户点名一台
 ///    设备，每条待裁决笔记的每个冲突字段都取那台设备写的值（那台设备在这个字段上没有候选的保持原样）。
+///
+/// 3. **「一台设备删除了这条笔记，另一台同时修改了它」整批裁决**（[srsResolveNoteDeleteConflicts]，拍板
+///    d6njR3G6zE）：这类不是字段冲突（冲突的是删除与并发修改，[_conflictedFields] 不含删除键），第 2 项管不到。
+///    全部保留 = 恢复笔记，全部以删除为准 = 写一条新的删除并落定遗留的字段冲突；编辑页「恢复」「确认删除」走同一份。
 library;
 
 import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
+import 'package:fushi_engine/srs/srs_collection.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 
@@ -219,6 +224,55 @@ Future<int> srsAdoptNoteConflictSide(
       if (any) touched++;
     }
     if (changes.isNotEmpty) await store.editFieldsBatch(changes);
+  }
+  return touched;
+}
+
+/// 「删除与并发修改」类待裁决笔记（[SrsNoteCacheRow.deletedAt] 非空的待裁决行；冲突中心与编辑页都按它标「一台设备删除了
+/// 这条笔记，另一台设备同时修改了它」）。
+bool srsIsNoteDeleteConflict(SrsNoteCacheRow row) => row.deletedAt != null;
+
+/// 裁决「已删除 + 待裁决」的笔记（文件头第 3 项；冲突中心批量处理与编辑页「恢复」「确认删除」共用这一份），返回处理了的
+/// 笔记数。
+///
+/// - [delete] 为 false：保留——清掉删除（[SrsFieldKeys.deleted] 写 null，与 [SrsCollection.restoreNote] 同一条写）。
+///   删除只是笔记上的一个寄存器：卡片随笔记重新可见，复习记录从没被删，一并回来。笔记上另有字段冲突的，恢复后照旧
+///   作为字段冲突等用户决定（要内容就得看内容）。
+/// - [delete] 为 true：以删除为准——写一条新的删除（与 [SrsCollection.deleteNote] 同一条写），新记录在因果上晚于本机
+///   已见的全部修改，不再与它们并发；笔记上遗留的字段冲突按当前生效值落定（笔记已删、看不见，以删除为准就是这条
+///   笔记上不再有要你决定的事；以后恢复，内容就是删除时显示的那份）。只写删除的话，带字段冲突的已删笔记会一直挂在
+///   「等你决定的笔记」里，点几次「确认删除」都消不掉。
+///
+/// 只动此刻仍是「已删除 + 待裁决」的笔记：列表是页面打开时读的，期间同步过来的裁决（别的设备已处理）不再覆盖。
+Future<int> srsResolveNoteDeleteConflicts(
+  SrsCollection store,
+  List<String> noteIds, {
+  required bool delete,
+}) async {
+  int touched = 0;
+  for (int at = 0; at < noteIds.length; at += kSrsNoteConflictBatch) {
+    final int end = at + kSrsNoteConflictBatch > noteIds.length
+        ? noteIds.length
+        : at + kSrsNoteConflictBatch;
+    final Map<String, SrsNoteView?> notes = await store.notes(
+      noteIds.sublist(at, end),
+    );
+    final List<SrsNoteView> targets = <SrsNoteView>[
+      for (final SrsNoteView? n in notes.values)
+        if (n != null && n.deletedAt != null && n.hasPendingDecision) n,
+    ];
+    if (targets.isEmpty) continue;
+    final Object? deleted = delete ? store.now().$1 : null;
+    await store.editFieldsBatch(<SrsFieldChange>[
+      for (final SrsNoteView n in targets) ...<SrsFieldChange>[
+        SrsFieldChange(SrsEntityKind.note, n.id, SrsFieldKeys.deleted, deleted),
+        // 有冲突的寄存器写回生效值不是空写（内核 `write_is_noop`：有冲突的一律要写），新记录覆盖全部候选。
+        if (delete)
+          for (final SrsRegister r in _conflictedFields(n))
+            SrsFieldChange(SrsEntityKind.note, n.id, r.key, r.value),
+      ],
+    ]);
+    touched += targets.length;
   }
   return touched;
 }

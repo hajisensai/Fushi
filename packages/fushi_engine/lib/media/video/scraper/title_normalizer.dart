@@ -7,7 +7,7 @@
 /// 算法在 Rust 计算内核里（native/fushi_compute/src/parse/title_score.rs，繁简映射与
 /// 装饰符号表在 native/fushi_compute/tool/gen_title_tables.dart），这里只是经
 /// `fushi_compute` FFI 调过去的外壳——**没有 Dart 回退实现**，原生库缺失时抛
-/// `FushiComputeUnavailableError`。结果与原 Dart 实现逐位一致（迁移时用旧实现冻结的
+/// `NativeLibraryUnavailableError`。结果与原 Dart 实现逐位一致（迁移时用旧实现冻结的
 /// 向量对拍，见 packages/fushi_compute/test/title_score_test.dart）。
 ///
 /// 纯静态工具类，无状态、无 IO、无用户可见字符串。

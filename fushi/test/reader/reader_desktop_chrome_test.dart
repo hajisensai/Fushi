@@ -26,7 +26,11 @@ void main() {
       expect(chrome, contains('? _statusFooterPaintedBand'));
       expect(
         chrome,
-        contains('height: _separatePlaybackStatus ? 0 : _stableBottomInset'),
+        contains(
+          'height: _separatePlaybackStatus\n'
+          '                          ? 0\n'
+          '                          : _viewport.bottomInset',
+        ),
       );
       // 读数并进底栏那块遮罩时：它是底栏 Column 的最后一行（居中），底栏整体贴屏底，
       // 屏底那一层不再另画（否则同一串读数上下两份 / 两块半透明遮罩接缝）。
@@ -55,7 +59,7 @@ void main() {
       expect(
         chrome,
         contains(
-          '    final bool audio = _audiobookController != null;\n'
+          '    final bool audio = _audiobook.controller != null;\n'
           '    final bool dock = _bottomSlotsHaveButtons;\n'
           '    if (!audio && !dock) return 0;\n'
           '    if (!_floatingToolbars) return _readerChromeHeight;',

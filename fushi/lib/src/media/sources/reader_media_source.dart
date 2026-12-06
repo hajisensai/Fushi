@@ -76,13 +76,12 @@ abstract class ReaderMediaSource extends MediaSource {
       item.mediaIdentifier,
     );
     if (srtUid == null) return;
-    final SrtBookRepository repo = SrtBookRepository(db);
-    final SrtBook? book = await repo.findByUid(srtUid);
-    if (book == null) return;
-    // 与 updateEpubBookAuthor 同一「空白即清空」语义。
+    // 与 updateEpubBookAuthor 同一「空白即清空」语义。只写作者一列：整行覆盖会把读出
+    // 的本机路径写回路径列，本机解析不了的值就被抹掉。
     final String trimmed = (author ?? '').trim();
-    book.author = trimmed.isEmpty ? null : trimmed;
-    await repo.save(book);
+    await SrtBookRepository(
+      db,
+    ).setAuthor(srtUid, trimmed.isEmpty ? null : trimmed);
   }
 
   /// 书族显示名出口：用户改过的显示名（override）原样显示；没改过时显示原名，
@@ -109,15 +108,18 @@ abstract class ReaderMediaSource extends MediaSource {
   /// 删书时连同刮削层（卷封面 + 来源元数据，横幅按引用回收）一起清掉。
   @override
   Future<void> clearOverrideValues({
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     required MediaItem item,
   }) async {
-    await super.clearOverrideValues(appModel: appModel, item: item);
+    await super.clearOverrideValues(
+      thumbnailsDirectory: thumbnailsDirectory,
+      item: item,
+    );
     final String? bookKey = ReaderFushiSource.parseBookKey(
       item.mediaIdentifier,
     );
     if (bookKey != null) {
-      await BookArtStore.of(appModel.thumbnailsDirectory).remove(bookKey);
+      await BookArtStore.of(thumbnailsDirectory).remove(bookKey);
     }
   }
 

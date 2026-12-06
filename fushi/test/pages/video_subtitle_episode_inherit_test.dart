@@ -29,21 +29,29 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
+import '../helpers/video_progress_seed.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
-    : super(platformServices);
+    : super(platformServices) {
+    themeNotifier = _TestAppModelTheme();
+  }
 
   final FushiDatabase _db;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   FushiDatabase get database => _db;
+}
+
+/// [_TestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _TestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 const String _srt = '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n';
@@ -131,12 +139,18 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>(uid),
-            videoPath: Value<String>(video(uid)),
-            subtitleSource: Value<String?>(
-              uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video(uid))),
+            subtitleSource: Value<StoredSubtitleSource?>(
+              storedSubtitleSourceOrNull(
+                uid == 'ep1' ? ep1Subtitle : ep2Subtitle,
+              ),
             ),
-            lastPlayedAt: Value<int?>(uid == 'ep1' ? ep1PlayedAt : null),
           ),
+        );
+        await seedVideoProgress(
+          db,
+          uid,
+          playedAt: uid == 'ep1' ? ep1PlayedAt : null,
         );
         await db.upsertCollectionItemAt(
           id,
@@ -165,12 +179,13 @@ void main() {
     );
     final VideoFushiTestHooks hooks =
         tester.state(find.byType(VideoFushiPage)) as VideoFushiTestHooks;
-    for (int round = 0; round < 40 && !hooks.debugLoadFailed; round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => hooks.debugLoadFailed,
+      what: 'hooks.debugLoadFailed',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     final ({String? source, int cueCount})? loaded =
         hooks.debugLastLoadSubtitle;
     expect(loaded, isNotNull, reason: '载入应已越过字幕判定（_applyLoad 入口）');
@@ -181,7 +196,9 @@ void main() {
   Future<String?> ep2RowSubtitle(WidgetTester tester) async {
     String? source;
     await tester.runAsync(() async {
-      source = (await db.getVideoBookByBookUid('ep2'))?.subtitleSource;
+      source = localSubtitleSourceText(
+        (await db.getVideoBookByBookUid('ep2'))?.subtitleSource,
+      );
     });
     return source;
   }
@@ -209,12 +226,12 @@ void main() {
   testWidgets('兄弟集关了字幕：本集关着起播，不退 sidecar 探测', (WidgetTester tester) async {
     final int id = await seedSeries(
       tester,
-      ep1Subtitle: SubtitleSource.offSentinel,
+      ep1Subtitle: const SubtitleTrackOff().persisted,
       ep1PlayedAt: 1000,
       files: <String, String>{sidecar('ep2', '.ja.srt'): _srt},
     );
     final ({String? source, int cueCount}) loaded = await openEp2(tester, id);
-    expect(loaded.source, SubtitleSource.offSentinel);
+    expect(loaded.source, const SubtitleTrackOff().persisted);
     expect(loaded.cueCount, 0);
     expect(await ep2RowSubtitle(tester), isNull);
   });
@@ -257,10 +274,10 @@ void main() {
   testWidgets('兄弟集的选择没有播放时刻：不沿用（无从判断新旧）', (WidgetTester tester) async {
     final int id = await seedSeries(
       tester,
-      ep1Subtitle: SubtitleSource.offSentinel,
+      ep1Subtitle: const SubtitleTrackOff().persisted,
       files: <String, String>{sidecar('ep2', '.ja.srt'): _srt},
     );
     final ({String? source, int cueCount}) loaded = await openEp2(tester, id);
-    expect(loaded.source, isNot(SubtitleSource.offSentinel));
+    expect(loaded.source, isNot(const SubtitleTrackOff().persisted));
   });
 }

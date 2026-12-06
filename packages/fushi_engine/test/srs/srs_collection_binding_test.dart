@@ -15,6 +15,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:test/test.dart';
 
 import 'support/srs_raw_sql.dart';
@@ -53,6 +54,7 @@ class _Device {
     core: srs.core,
     profileUid: await db.profileUidOf(profileId),
     deviceId: deviceId,
+    engine: FfiFsrsEngine.create(),
   );
 
   /// 与 SrsSyncScheduler 同序：关联 → 同步 v2 的一轮 → 发布说明文件。[key] = 位置身份。

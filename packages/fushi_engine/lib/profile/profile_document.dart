@@ -194,12 +194,15 @@ Future<String> uniqueProfileName(FushiDatabase db, String base) async {
 
 /// 入站设置项的唯一准入判据（落 `profile_settings` 与服务端寄存共用）。
 ///
-/// v63 只拒绝旧全局超分键的 pref 分类。不要改成过滤全部 isExcludedPref：其它
-/// 排除键有各自的跨版本/设备本地语义，扩大过滤会无授权地改变旧 Profile JSON 的
-/// 导入行为；同名非 pref 分类也必须保留。
+/// pref 分类只拒绝两类：v63 的旧全局超分键，与 v183 退役的键族
+/// （[isV183RetiredPrefKey]：值已搬进专用表，旧版导出的 Profile JSON 仍带着它们，落进
+/// `profile_settings` 后切 Profile 时会撞上库写入口的退役拦截）。不要改成过滤全部
+/// isExcludedPref：其它排除键有各自的跨版本/设备本地语义，扩大过滤会无授权地改变旧
+/// Profile JSON 的导入行为；同名非 pref 分类也必须保留。
 bool isAcceptedProfileSettingEntry(ProfileSettingEntry e) =>
     e.category != kProfileSettingCategoryPref ||
-    e.key != kObsoleteGalgameUpscalingModePrefKey;
+    (e.key != kObsoleteGalgameUpscalingModePrefKey &&
+        !isV183RetiredPrefKey(e.key));
 
 /// 把解析出的设置项绑定到真实 profileId，构造 insert companions。
 List<ProfileSettingsCompanion> profileSettingCompanions(

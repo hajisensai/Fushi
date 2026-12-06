@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/pubspec_lock.dart';
+
 /// 源码守卫（TODO-116）：**视频调速不闪退的根因不变量**。
 ///
 /// 背景：有声书曾在 Windows 上一拖调速滑条就闪退（TODO-070/BUG-070）。根因是
@@ -88,21 +90,10 @@ void main() {
     // 钉死我们依赖的 upstream 版本与行为：若 media_kit 升级改了 setRate 分支语义，
     // 本守卫与上面的不变量都需要重新核对（防止 upstream 漂移悄悄改变崩溃面）。
     test('pubspec.lock 仍钉在 media_kit 1.2.6（setRate 分支语义来源）', () {
-      final String lock = read('pubspec.lock');
-      // 精确锚到 `name: media_kit`（媒体内核包本体，非 media_kit_libs_* 等同前缀包），
-      // 取该块后第一条 version。media_kit_libs_* 的 name 不等于 `media_kit`，不误命中。
-      final int nameAt = lock.indexOf('name: media_kit\n');
+      // 按顶层 `  media_kit:` 包块取（不认 media_kit_libs_* 等同前缀包）；media_kit
+      // 是补丁包，lock 里是 path 源，没有 hosted 才有的 `name:` 行。
       expect(
-        nameAt,
-        greaterThanOrEqualTo(0),
-        reason: 'pubspec.lock 找不到 media_kit 包块',
-      );
-      final RegExpMatch? m = RegExp(
-        r'version:\s*"([0-9][^"]*)"',
-      ).firstMatch(lock.substring(nameAt));
-      expect(m, isNotNull, reason: 'media_kit 包块内找不到 version');
-      expect(
-        m!.group(1),
+        PubspecLock.ofRepo().versionOf('media_kit'),
         '1.2.6',
         reason:
             'media_kit 版本变化时须重核 setRate 的 configuration.pitch 分支语义'

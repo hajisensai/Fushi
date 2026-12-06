@@ -132,7 +132,7 @@ void main() {
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(port: 0, bind: '127.0.0.1', tls: true, adminToken: 'tok');
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -143,11 +143,9 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
       dictionaryHost: ServerDictionaryHost(
         db: db,
         dictionaryResourceRoot: paths.dictionaryResources,
-        libraryPath: p.join(tmp.path, 'missing', 'libfushidicts_ffi.so'),
       ),
     );
     await host.start();

@@ -1,5 +1,7 @@
 package app.fushi.reader.mihon
 
+import mextensionserver.impl.HostPreferenceSnapshot
+
 /**
  * 一次偏好桥请求要做的写入，按落地顺序拆好（纯 Kotlin，不碰 androidx，JVM 单测可测）。
  *
@@ -27,29 +29,11 @@ internal data class MihonPreferencePlan(
             for (item in values) {
                 val key = item["key"]?.toString().orEmpty()
                 if (key.isEmpty() || key == CONTEXT_KEY) continue
-                val value = valueOf(item) ?: continue
+                // 取值规则与桌面 sidecar 同一份：vendored overlay 的 HostPreferenceSnapshot.valueOf。
+                val value = HostPreferenceSnapshot.valueOf(item) ?: continue
                 if (key == changedKey) changed = key to value else snapshot += key to value
             }
             return MihonPreferencePlan(snapshot, changed)
-        }
-
-        /**
-         * 一条桥条目携带的值，按源读回时的类型：列表项是 `entryValues[valueIndex]`（条目自带
-         * entryValues，不必先建 screen）。取不到可用值时为 null。
-         */
-        fun valueOf(item: Map<String, Any?>): Any? {
-            (item["checkBoxPreference"] as? Map<*, *>)?.let { return it["value"] as? Boolean }
-            (item["switchPreferenceCompat"] as? Map<*, *>)?.let { return it["value"] as? Boolean }
-            (item["editTextPreference"] as? Map<*, *>)?.let { return it["value"]?.toString() }
-            (item["listPreference"] as? Map<*, *>)?.let { list ->
-                val index = (list["valueIndex"] as? Number)?.toInt() ?: return null
-                val entryValues = list["entryValues"] as? List<*> ?: return null
-                return entryValues.getOrNull(index)?.toString()
-            }
-            (item["multiSelectListPreference"] as? Map<*, *>)?.let { multi ->
-                return (multi["values"] as? List<*>)?.map { entry -> entry.toString() }?.toSet()
-            }
-            return null
         }
     }
 }

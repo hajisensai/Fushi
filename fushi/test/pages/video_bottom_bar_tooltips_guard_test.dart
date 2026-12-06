@@ -121,20 +121,28 @@ void main() {
     // 缩进变了；守的是「委托给共享 helper」这条，不是缩进。2026-10-05 M3E 重做在
     // Expanded 与 helper 之间夹了一层显隐位移（VideoM3eChromeSlide），故只钉
     // 「helper 作为 child 出现且各一次」。
+    // 两套主题的底栏都经 chrome 契约（[_VideoChromeSkin.bottomButtonBar]）取，M3E
+    // 的按钮行（[_m3eBottomButtonBar]）把 desktop 原样传给共享 helper。
     final String flat = corpus.replaceAll(RegExp(r'\s+'), '');
     expect(
-      'child:_centeredBottomControlBar(controller,desktop:true)'
+      '...skin.bottomButtonBar(this,controller,layout,desktop:true)'
           .allMatches(flat)
           .length,
       1,
       reason: 'desktop bottom bar should use the shared helper',
     );
     expect(
-      'child:_centeredBottomControlBar(controller,desktop:false)'
+      '...skin.bottomButtonBar(this,controller,layout,desktop:false)'
           .allMatches(flat)
           .length,
       1,
       reason: 'mobile bottom bar should use the shared helper',
+    );
+    expect(
+      'child:_centeredBottomControlBar(controller,desktop:desktop)'
+          .allMatches(flat)
+          .length,
+      1,
     );
   });
 

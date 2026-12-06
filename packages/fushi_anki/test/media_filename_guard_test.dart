@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 class _RecordingAnkiConnectService extends AnkiConnectService {
   final List<String> storedFilenames = <String>[];
@@ -197,7 +198,7 @@ void main() {
       'AnkiDroid does not reuse preferred media names when a fixed local audio path changes content',
       () async {
         TestWidgetsFlutterBinding.ensureInitialized();
-        const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+        const MethodChannel channel = FushiChannels.anki;
         final List<List<String>> addedNotes = <List<String>>[];
         final List<String> preferredNames = <String>[];
 
