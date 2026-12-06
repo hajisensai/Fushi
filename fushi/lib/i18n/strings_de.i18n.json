@@ -14241,6 +14241,7 @@
   "video_playlist_order_shuffle": "Zufällig",
   "video_portrait_lookup_resize": "Ziehen, um die Größe des Wörterbuchs zu ändern",
   "video_portrait_no_cue": "Gerade kein Untertitel",
+  "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Vorige Folge",
   "video_quality": "Qualität",
   "video_quality_auto": "Automatisch",

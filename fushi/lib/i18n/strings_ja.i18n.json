@@ -14241,6 +14241,7 @@
   "video_playlist_order_shuffle": "シャッフル",
   "video_portrait_lookup_resize": "ドラッグで辞書カードの高さを調整",
   "video_portrait_no_cue": "現在字幕はありません",
+  "video_portrait_secondary_subtitle_current": "副字幕：$name",
   "video_prev_episode": "前のエピソード",
   "video_quality": "画質",
   "video_quality_auto": "自動",

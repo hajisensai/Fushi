@@ -115,6 +115,14 @@ sealed class _VideoSubtitleRoute {
     VideoEpisodeSession session,
   );
 
+  /// [remoteControlTracks] 的同步读法：此刻已经知道的轨表（同一份行模型，不触发枚举；
+  /// 本机路线在字幕面板 / 遥控还没枚举过时可能为空）。竖屏工具栏「⋯ → 副字幕」按它
+  /// 显示当前副字幕轨名（[_VideoFushiPageState._secondarySubtitleTrackLabel]）。
+  List<VideoRemoteSubtitleTrack> loadedTracks(
+    _VideoPagePlaybackRemote remoteControl,
+    VideoPlayerController controller,
+  );
+
   /// 遥控选字幕（[source] 是轨表里的持久化值）。
   Future<void> remoteControlSelect(
     _VideoPagePlaybackRemote remoteControl,
@@ -248,6 +256,15 @@ final class _LibrarySubtitleRoute extends _VideoSubtitleRoute {
     VideoPlayerController controller,
     VideoEpisodeSession session,
   ) => remoteControl._libraryTracks(controller, session);
+
+  @override
+  List<VideoRemoteSubtitleTrack> loadedTracks(
+    _VideoPagePlaybackRemote remoteControl,
+    VideoPlayerController controller,
+  ) => remoteControl._libraryTracksLoaded(
+    controller,
+    _state._episodeSlot.current,
+  );
 
   @override
   Future<void> remoteControlSelect(
@@ -407,7 +424,13 @@ final class _RemoteSubtitleRoute extends _VideoSubtitleRoute {
     _VideoPagePlaybackRemote remoteControl,
     VideoPlayerController controller,
     VideoEpisodeSession session,
-  ) async => <VideoRemoteSubtitleTrack>[
+  ) async => loadedTracks(remoteControl, controller);
+
+  @override
+  List<VideoRemoteSubtitleTrack> loadedTracks(
+    _VideoPagePlaybackRemote remoteControl,
+    VideoPlayerController controller,
+  ) => <VideoRemoteSubtitleTrack>[
     for (final _RemoteSubtitleRow row in remoteControl._remoteRows(
       sources,
       controller,

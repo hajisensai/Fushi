@@ -125,6 +125,15 @@ extension _VideoPortrait on _VideoFushiPageState {
         onLookup: _handleSubtitleListLookup,
         onTapCue: _handleSubtitleJumpTap,
         emptyHint: t.video_portrait_no_cue,
+        // 副字幕小字（拍板台 jJt0PSb1LO）：同一时刻可能有多条活动副字幕，按行拼。
+        secondaryText: () => controller.secondaryActiveCues
+            .map((AudioCue c) => c.text.trim())
+            .where((String text) => text.isNotEmpty)
+            .join('\n'),
+        secondaryObscureMode:
+            appModel.prefsRepo.videoSecondarySubtitleObscureMode,
+        secondaryRevealOnInteraction:
+            appModel.prefsRepo.videoSecondarySubtitleObscureReveal,
         fontFamily: appModel.subtitleFontFamily,
         fontSize: 22 * _videoUiScale,
       ),
@@ -229,7 +238,12 @@ extension _VideoPortrait on _VideoFushiPageState {
     );
   }
 
-  /// 底部纯图标浮动工具栏：上一句 / 播放 / 下一句 / 循环本句 / 收藏本句。
+  /// 底部纯图标浮动工具栏（拍板台 jJt0PSb1LO 设计图 A）：常驻 上一句 / 播放 / 下一句 /
+  /// 循环本句 / 切字幕轨 / 转横屏；收藏本句、播放设置、字幕工作台、副字幕选择按这个
+  /// 优先级排，宽度够就平铺，放不下的收进「⋯」（360dp 手机恰好 6 颗 +「⋯」）。
+  ///
+  /// 转横屏常驻在这里，不再只藏在点视频才出来的控件栏里（视频条宽 < 480 时控件栏是
+  /// mini 档、没有按钮行，用户根本找不到它），也不依赖系统「自动旋转」。
   Widget _portraitToolbar(VideoPlayerController controller) {
     return ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[
@@ -270,16 +284,87 @@ extension _VideoPortrait on _VideoFushiPageState {
               onPressed: _toggleLoopCurrentCue,
             ),
             FushiToolbarItem(
+              key: const ValueKey<String>('video-portrait-subtitle-track'),
+              icon: FushiIcons.subtitles,
+              label: t.video_control_subtitle_track,
+              // 与控制条「字幕轨」按钮同一入口：开「字幕」面板（手机竖屏是贴底面板）。
+              onPressed: () => unawaited(_showSubtitleSourceMenu(controller)),
+            ),
+            FushiToolbarItem(
+              key: const ValueKey<String>('video-portrait-rotate'),
+              icon: FushiIcons.screenRotation,
+              label: t.video_control_rotate_landscape,
+              // 与控制条转屏槽位同一实现：锁横屏，开着「记住每部作品的方向」时落库。
+              onPressed: _toggleVideoScreenOrientation,
+            ),
+          ],
+          foldable: <FushiToolbarItem>[
+            FushiToolbarItem(
               key: const ValueKey<String>('video-portrait-favorite'),
               icon: FushiIcons.star,
               label: ShortcutAction.videoToggleFavoriteSentence.label,
               selected: favorited,
               onPressed: () => unawaited(_toggleFavoriteCurrentCue()),
             ),
+            FushiToolbarItem(
+              key: const ValueKey<String>('video-portrait-settings'),
+              icon: FushiIcons.settings,
+              label: t.video_control_settings,
+              onPressed: _showPlayerSettings,
+            ),
+            if (_subtitleStudioAvailable(controller))
+              FushiToolbarItem(
+                key: const ValueKey<String>('video-portrait-subtitle-studio'),
+                icon: FushiIcons.transcribe,
+                label: t.video_subtitle_studio_title,
+                onPressed: _subtitleLoadingShown
+                    ? null
+                    : () => unawaited(_openSubtitleStudio(controller)),
+              ),
+            FushiToolbarItem(
+              key: const ValueKey<String>('video-portrait-secondary-subtitle'),
+              icon: FushiIcons.language,
+              // 设计图 A：「⋯」里这一项带上当前副字幕轨名，不用打开面板就知道开的是哪条。
+              label: switch (_secondarySubtitleTrackLabel(controller)) {
+                final String name =>
+                  t.video_portrait_secondary_subtitle_current(name: name),
+                null => t.video_secondary_subtitle_sources,
+              },
+              // 开「字幕」面板并把「副字幕」可展开区直接展开。
+              onPressed: () => _showPlayerSettings(
+                initialCategory: 'subtitle',
+                expandSecondarySubtitles: true,
+              ),
+            ),
           ],
         );
       },
     );
+  }
+
+  /// 当前副字幕轨名（拍板台 jJt0PSb1LO 设计图 A「⋯ → 副字幕：<轨名>」）：与字幕面板 /
+  /// 遥控同一份轨表（[_VideoSubtitleRoute.loadedTracks]），不另起一套命名。没选副字幕
+  /// （null / 显式关闭）→ null。本机路线的轨表要枚举（字幕面板打开时才跑），还没枚举过
+  /// 就按视频路径补跑一次（有缓存、幂等，见 [_ensureSubtitleMenuSourcesLoaded]），枚举完
+  /// 页面重建、轨名补上；枚举失败也只试这一次，不随重建反复探测。
+  String? _secondarySubtitleTrackLabel(VideoPlayerController controller) {
+    final String? persisted = _currentSecondarySubtitleSource;
+    if (persisted == null ||
+        SubtitleTrackRef.parse(persisted) is SubtitleTrackOff) {
+      return null;
+    }
+    final VideoRemoteSubtitleTrack? track = _driver.subtitleRoute
+        .loadedTracks(_playbackRemote, controller)
+        .firstWhereOrNull((VideoRemoteSubtitleTrack t) => t.secondary);
+    if (track != null) return track.label;
+    final String? videoPath = _currentVideoPath;
+    if (videoPath != null && _portraitTrackLabelsProbedFor != videoPath) {
+      _portraitTrackLabelsProbedFor = videoPath;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_ensureSubtitleMenuSourcesLoaded());
+      });
+    }
+    return null;
   }
 
   /// 竖屏（任何竖屏版式）时查词卡强制从底部升起。

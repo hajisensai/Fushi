@@ -14241,6 +14241,7 @@
   "video_playlist_order_shuffle": "สุ่ม",
   "video_portrait_lookup_resize": "ลากเพื่อปรับขนาดพจนานุกรม",
   "video_portrait_no_cue": "ไม่มีคำบรรยายในขณะนี้",
+  "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "ตอนก่อนหน้า",
   "video_quality": "คุณภาพ",
   "video_quality_auto": "อัตโนมัติ",

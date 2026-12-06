@@ -14241,6 +14241,7 @@
   "video_playlist_order_shuffle": "Willekeurig",
   "video_portrait_lookup_resize": "Sleep om het woordenboek te vergroten of verkleinen",
   "video_portrait_no_cue": "Nu geen ondertitel",
+  "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Vorige aflevering",
   "video_quality": "Kwaliteit",
   "video_quality_auto": "Automatisch",
