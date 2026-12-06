@@ -945,6 +945,94 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     ];
   }
 
+  /// 本机一个成员都没有的合集（BUG-5597）：合集 id → 成员行数。
+  ///
+  /// 「本机有」按成员种类查本机条目表：epub = `epub_books`（uid，或下载落地后尚未
+  /// 收敛成 uid 的透传 bookKey）、srt = `srt_books.uid`、video =
+  /// `video_books.book_uid`、game = `galgames.id`。视频成员只有 `video/` 开头的文件
+  /// 派生键才参与判定：媒体服务器 / 在线视频源收养进来的合集（成员键是服务器条目 id
+  /// 等，用户库实测 3145 个 Jellyfin 系列 playlist）条目不在任何设备上，不归这一类。成员行存在但一条都查不上 = 这些
+  /// 条目只在别的设备上（合集同步对本机没有的条目照抄透传，见
+  /// `applyCollectionLocalChanges`）。只看本机条目表，与库页的标签筛选、上锁、折叠
+  /// 归属（成员被更小 id 的合集折走）都无关。含本机不认识的成员种类（对端新版本的
+  /// 种类）的合集不算：判不了它在不在本机，宁可不报。
+  ///
+  /// [collectionIds] 非空时只查这些合集（删除确认按单个合集问）。
+  Future<Map<int, int>> getCollectionsWithoutLocalMembers({
+    Iterable<int>? collectionIds,
+  }) async {
+    final List<int>? ids = collectionIds?.toSet().toList(growable: false);
+    if (ids != null && ids.isEmpty) return const <int, int>{};
+    // 每个已知种类一条「本机有这条成员」分支，由 [_localMemberSqlOf] 的穷尽 switch
+    // 给出：新增 [MediaKind] 不补判据就编不过，不会悄悄落到 ELSE 0 被当成「只在
+    // 其它设备上」。
+    final String known = <String>[
+      for (final MediaKind k in MediaKind.values) "'${k.dbValue}'",
+    ].join(',');
+    final String localBranches = <String>[
+      for (final MediaKind k in MediaKind.values)
+        "WHEN i.media_type = '${k.dbValue}' AND (${_localMemberSqlOf(k)}) THEN 1",
+    ].join(' ');
+    final Map<int, int> out = <int, int>{};
+    Future<void> run(List<int>? chunk) async {
+      final List<QueryRow> rows = await customSelect(
+        'SELECT i.collection_id AS cid, COUNT(*) AS n FROM media_collection_items i '
+        '${chunk == null ? '' : 'WHERE i.collection_id IN (${List<String>.filled(chunk.length, '?').join(',')}) '}'
+        'GROUP BY i.collection_id '
+        'HAVING SUM(CASE '
+        'WHEN i.media_type NOT IN ($known) THEN 1 '
+        '$localBranches '
+        'ELSE 0 END) = 0',
+        variables: <Variable<Object>>[
+          if (chunk != null)
+            for (final int id in chunk) Variable<int>(id),
+        ],
+        readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+          mediaCollectionItems,
+          epubBooks,
+          srtBooks,
+          videoBooks,
+          galgames,
+        },
+      ).get();
+      for (final QueryRow r in rows) {
+        out[r.read<int>('cid')] = r.read<int>('n');
+      }
+    }
+
+    if (ids == null) {
+      await run(null);
+    } else {
+      for (final List<int> chunk in _chunkForSqlVariables<int>(
+        ids,
+        _kVideoDeleteChunkSize,
+      )) {
+        await run(chunk);
+      }
+    }
+    return out;
+  }
+
+  /// [getCollectionsWithoutLocalMembers] 里「成员行 `i` 指向的条目在本机」的 SQL
+  /// 条件，按成员种类各查本机条目表。
+  static String _localMemberSqlOf(MediaKind kind) => switch (kind) {
+    // uid，或下载落地后尚未收敛成 uid 的透传 bookKey。
+    MediaKind.epub =>
+      'EXISTS (SELECT 1 FROM epub_books b WHERE b.uid = i.entry_key) '
+          'OR EXISTS (SELECT 1 FROM epub_books b WHERE b.book_key = i.entry_key)',
+    MediaKind.srt =>
+      'EXISTS (SELECT 1 FROM srt_books s WHERE s.uid = i.entry_key)',
+    // 视频只有文件派生的 `video/<文件名>` 键（本机 / 互联对端的文件，
+    // [coreSingleVideoBookUid]）才能断言「在别的设备上」；媒体服务器条目 id、
+    // 在线视频源集 id 等来源键的条目在服务器 / 源上，不是别的设备的文件——判不了，
+    // 当「在」处理（不进只在其它设备上）。
+    MediaKind.video =>
+      "substr(i.entry_key, 1, 6) <> 'video/' "
+          'OR EXISTS (SELECT 1 FROM video_books v WHERE v.book_uid = i.entry_key)',
+    MediaKind.game =>
+      'EXISTS (SELECT 1 FROM galgames g WHERE g.id = i.entry_key)',
+  };
+
   /// 漫画格式 epub 行的成员键（uid 与旧 bookKey 都收），供按域分书 / 漫画。
   Future<Set<String>> _mangaEntryKeys() async {
     final Set<String> mangaKeys = <String>{};
