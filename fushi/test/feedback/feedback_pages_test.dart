@@ -784,6 +784,11 @@ void main() {
     await settleIo(tester, () => f.unseenCount == 1);
 
     expect(f.unseenCount, 1);
+    // 未登录账户：提示登录后才能跨设备查看。
+    expect(
+      find.byKey(const ValueKey<String>('feedback-center-login-hint')),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey<String>('feedback-ticket-oldoldold0')),
       findsOneWidget,

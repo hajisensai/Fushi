@@ -3373,6 +3373,7 @@
   "feedback_category_other": "其他",
   "feedback_category_suggestion": "建议",
   "feedback_center_empty": "还没有提交过反馈。",
+  "feedback_center_login_hint": "未登录时提交的反馈只保存在本机。登录账户后，才能在所有设备上查看你的反馈。",
   "feedback_compose_add_files": "添加文件",
   "feedback_compose_add_image": "添加图片",
   "feedback_compose_add_video": "添加视频",

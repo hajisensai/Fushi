@@ -3373,6 +3373,7 @@
   "feedback_category_other": "其他",
   "feedback_category_suggestion": "建議",
   "feedback_center_empty": "還沒有提交過回饋。",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "加入檔案",
   "feedback_compose_add_image": "加入圖片",
   "feedback_compose_add_video": "新增影片",

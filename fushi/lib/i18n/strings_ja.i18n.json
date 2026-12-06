@@ -3373,6 +3373,7 @@
   "feedback_category_other": "その他",
   "feedback_category_suggestion": "要望",
   "feedback_center_empty": "まだフィードバックを送信していません。",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "ファイルを追加",
   "feedback_compose_add_image": "画像を追加",
   "feedback_compose_add_video": "動画を追加",

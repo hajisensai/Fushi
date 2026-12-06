@@ -3373,6 +3373,7 @@
   "feedback_category_other": "기타",
   "feedback_category_suggestion": "제안",
   "feedback_center_empty": "아직 보낸 피드백이 없습니다.",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "파일 추가",
   "feedback_compose_add_image": "이미지 추가",
   "feedback_compose_add_video": "비디오 추가",

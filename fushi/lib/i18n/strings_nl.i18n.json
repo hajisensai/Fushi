@@ -3373,6 +3373,7 @@
   "feedback_category_other": "Overig",
   "feedback_category_suggestion": "Suggestie",
   "feedback_center_empty": "Je hebt nog geen feedback verstuurd.",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "Bestanden toevoegen",
   "feedback_compose_add_image": "Afbeelding toevoegen",
   "feedback_compose_add_video": "Video toevoegen",

@@ -3373,6 +3373,7 @@
   "feedback_category_other": "อื่น ๆ",
   "feedback_category_suggestion": "ข้อเสนอแนะ",
   "feedback_center_empty": "คุณยังไม่ได้ส่งความคิดเห็นใด ๆ",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "เพิ่มไฟล์",
   "feedback_compose_add_image": "เพิ่มรูปภาพ",
   "feedback_compose_add_video": "เพิ่มวิดีโอ",
