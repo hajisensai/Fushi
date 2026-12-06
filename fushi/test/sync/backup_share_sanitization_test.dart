@@ -104,7 +104,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: 'x',
-        extractDir: 'y',
+        extractDir: rootRegistry.toStored('y'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -160,7 +160,7 @@ void main() {
         ),
       ],
     );
-    await db.upsertMangaSourcePreference(
+    await db.upsertMangaSourcePreferences(<MangaSourcePreferencesCompanion>[
       MangaSourcePreferencesCompanion.insert(
         extensionPackage: 'org.example.extension',
         sourceId: '9223372036854775807',
@@ -169,7 +169,7 @@ void main() {
         valueJson: '"SECRET_SOURCE_TOKEN"',
         updatedAt: 1,
       ),
-    );
+    ]);
     await db.trustMangaSigner(
       MangaTrustedSignersCompanion.insert(
         fingerprint: 'signer-sha',

@@ -21,8 +21,7 @@ import 'package:meta/meta.dart';
 
 /// 每台 host 最近一次探到的引擎能力（按 [InterconnectHostRef.key]）。
 ///
-/// [TorrentPauseBackend.pauseControlAvailable] / [TorrentDetailBackend.detailAvailable]
-/// 是同步 getter，而管线每个 tick 都新建后端实例：能力必须跨实例缓存，否则每个
+/// [TorrentBackend.capabilities] 是同步 getter，而管线每个 tick 都新建后端实例：能力必须跨实例缓存，否则每个
 /// 新实例在首次往返前都只能瞎猜。
 final Map<String, TorrentEngineCapability> _capabilityCache =
     <String, TorrentEngineCapability>{};
@@ -31,15 +30,7 @@ final Map<String, TorrentEngineCapability> _capabilityCache =
 @visibleForTesting
 void resetRemoteTorrentEngineCapabilityCache() => _capabilityCache.clear();
 
-class RemoteFushiTorrentBackend
-    implements
-        TorrentRemovalBackend,
-        TorrentPauseBackend,
-        TorrentDetailBackend,
-        TorrentMetainfoBackend,
-        TorrentPausedMetainfoBackend,
-        TorrentBulkFilePriorityBackend,
-        TorrentTrackerMutationBackend {
+class RemoteFushiTorrentBackend implements TorrentBackend {
   RemoteFushiTorrentBackend({
     required SyncRepository repo,
     required this.host,
@@ -55,7 +46,9 @@ class RemoteFushiTorrentBackend
            InterconnectHostChannel(
              repo: repo,
              host: host,
-             plainClient: plainClient,
+             plainClientFactory: interconnectTestPlainClientFactory(
+               plainClient,
+             ),
            ),
        _trackerSubscriptionService = trackerSubscriptionService,
        _autoAddTrackerSubscription = autoAddTrackerSubscription,
@@ -78,25 +71,24 @@ class RemoteFushiTorrentBackend
   final Duration _probeTimeout;
   bool _closed = false;
 
-  /// 最近一次 [probeConnection] 失败的原因（设置页「测试连接」原样展示）；成功后清空。
-  String? lastProbeFailure;
+  /// 最近一次 [refreshCapability] 探不到能力的原因（[probeConnection] 随失败
+  /// 结果交出，设置页「测试连接」原样展示）；成功后清空。
+  String? _capabilityFailure;
 
   /// 最近一次探到的能力；没探过 = null。
   TorrentEngineCapability? get capability => _capabilityCache[host.key];
 
-  /// 没探过时按「对端是 Fushi 引擎、能力齐全」乐观处理：内置引擎与 qb 都实现全部
-  /// 能力，真不支持时对端回 `ok:false`，调用方按失败处理（不会静默成功）。
+  /// 没探过 / 对端能力未知时按「对端是 Fushi 引擎、能力齐全」乐观处理：真不
+  /// 支持时对端回 `ok:false`，调用方按失败处理（不会静默成功）。
   @override
-  bool get pauseControlAvailable => capability?.pauseControlAvailable ?? true;
-
-  @override
-  bool get detailAvailable => capability?.detailAvailable ?? true;
+  TorrentBackendCapabilities get capabilities =>
+      capability?.effectiveCapabilities ?? TorrentBackendCapabilities.all;
 
   /// 重新探这台 host 的 `torrentEngine` 能力并写进缓存；探不到返回 null（缓存保留
   /// 上一次的值：一次网络抖动不该把能力位翻成 false）。
   Future<TorrentEngineCapability?> refreshCapability() async {
     if (_closed) return null;
-    lastProbeFailure = null;
+    _capabilityFailure = null;
     try {
       final InterconnectCapabilityOutcome<TorrentEngineCapability> outcome =
           await probeInterconnectCapability<TorrentEngineCapability>(
@@ -114,7 +106,7 @@ class RemoteFushiTorrentBackend
       }
       if (outcome
           is InterconnectCapabilityUnavailable<TorrentEngineCapability>) {
-        lastProbeFailure =
+        _capabilityFailure =
             outcome.failure == InterconnectHostFailure.unsupported
             ? 'this device does not lend its torrent engine '
                   '(update Fushi on it)'
@@ -134,7 +126,32 @@ class RemoteFushiTorrentBackend
     Map<String, String> query = const <String, String>{},
     bool idempotent = false,
   }) async {
-    if (_closed) return null;
+    try {
+      return await _callOrThrow(
+        method,
+        path,
+        body: body,
+        query: query,
+        idempotent: idempotent,
+      );
+    } on TorrentBackendUnreachable {
+      return null;
+    }
+  }
+
+  /// 发一条命令；连不上 / 对端报错抛 [TorrentBackendUnreachable]（带原因）。
+  Future<Map<String, dynamic>> _callOrThrow(
+    String method,
+    String path, {
+    Map<String, Object?>? body,
+    Map<String, String> query = const <String, String>{},
+    bool idempotent = false,
+  }) async {
+    if (_closed) {
+      throw const TorrentBackendUnreachable(
+        'the remote torrent backend is closed',
+      );
+    }
     final InterconnectChannelResponse r;
     try {
       r = await _channel.send(
@@ -145,20 +162,22 @@ class RemoteFushiTorrentBackend
         timeout: _requestTimeout,
         idempotent: idempotent || method == 'GET',
       );
-    } on InterconnectChannelException {
-      return null;
+    } on InterconnectChannelException catch (error) {
+      throw TorrentBackendUnreachable('interconnect channel: ${error.code}');
     }
     if (r.statusCode >= 400) {
+      final String detail = r.jsonString('error') ?? r.text;
       // 400 / 404 是请求或状态问题（路径越界、种子不是远程任务）——记下原文，
       // 503 / 连接类是对端此刻没引擎，属于离线，不刷日志。
       if (r.statusCode != 503) {
         engineLog.logDiagnostic(
           'RemoteFushiTorrentBackend',
-          '$method $path → HTTP ${r.statusCode}: '
-              '${r.jsonString('error') ?? r.text}',
+          '$method $path → HTTP ${r.statusCode}: $detail',
         );
       }
-      return null;
+      throw TorrentBackendUnreachable(
+        '$method $path → HTTP ${r.statusCode}: $detail',
+      );
     }
     return r.jsonObject ?? <String, dynamic>{};
   }
@@ -175,21 +194,22 @@ class RemoteFushiTorrentBackend
       (await _call(method, path, body: body, query: query))?['ok'] == true;
 
   @override
-  Future<String?> probeConnection() async {
+  Future<TorrentProbeOutcome> probeConnection() async {
     final TorrentEngineCapability? cap = await refreshCapability();
-    if (cap == null) return null;
+    if (cap == null) return TorrentProbeOutcome.failed(_capabilityFailure);
     if (!cap.supported) {
-      lastProbeFailure =
-          'the device has no usable torrent engine (backend: ${cap.backend})';
-      return null;
+      return TorrentProbeOutcome.failed(
+        'the device has no usable torrent engine (backend: ${cap.backend})',
+      );
     }
     final Map<String, dynamic>? r = await _call('GET', '/probe');
     final Object? version = r?['version'];
     if (version == null) {
-      lastProbeFailure = 'the device did not answer the engine probe';
-      return null;
+      return const TorrentProbeOutcome.failed(
+        'the device did not answer the engine probe',
+      );
     }
-    return 'Fushi ${cap.backend} $version';
+    return TorrentProbeOutcome.ok('Fushi ${cap.backend} $version');
   }
 
   @override
@@ -291,18 +311,27 @@ class RemoteFushiTorrentBackend
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
-    final Map<String, dynamic>? r = await _call(
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
+    if (hashes != null && hashes.isEmpty) return const <TorrentSnapshot>[];
+    final Map<String, dynamic> r = await _callOrThrow(
       'GET',
       '/torrents',
-      query: category == null
-          ? const <String, String>{}
-          : <String, String>{'category': category},
+      query: <String, String>{
+        if (category != null) 'category': category,
+        if (hashes != null) 'hashes': (hashes.toList()..sort()).join('|'),
+      },
     );
-    return decodeTorrentWireList<TorrentSnapshot>(
-      r?['torrents'],
-      torrentSnapshotFromWire,
-    );
+    // 旧 host 不认 `hashes` 参数、回的是全量：本端再按同一判定过滤一次。
+    return <TorrentSnapshot>[
+      for (final TorrentSnapshot s in decodeTorrentWireList<TorrentSnapshot>(
+        r['torrents'],
+        torrentSnapshotFromWire,
+      ))
+        if (torrentHashSelected(hashes, s.hash)) s,
+    ];
   }
 
   @override

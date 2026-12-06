@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_page_curl_controller.dart';
 import 'package:fushi/src/reader/page_curl/page_curl.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 

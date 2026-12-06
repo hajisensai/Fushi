@@ -124,6 +124,7 @@ void main() {
             as SettingsCustomItem;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => model)],
         child: TranslationProvider(
           child: MaterialApp(
             home: Scaffold(
@@ -131,7 +132,6 @@ void main() {
                 builder: (BuildContext context, WidgetRef ref, Widget? child) {
                   final SettingsContext settingsContext = SettingsContext(
                     context: context,
-                    appModel: model,
                     ref: ref,
                     readerSource: ReaderFushiSource.instance,
                     refresh: () {},

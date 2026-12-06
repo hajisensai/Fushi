@@ -6,6 +6,7 @@ import 'package:fushi/src/leaderboard/leaderboard_link.dart';
 import 'package:fushi/src/lookup/lookup_deep_link.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
 import 'package:fushi/src/platform/widget_links.dart';
+import 'package:fushi/src/stats/wrapped/year_wrapped_link.dart';
 
 /// 外部投递进 app 的 `fushi://` 链接分哪几类。
 ///
@@ -33,6 +34,9 @@ enum FushiIncomingLinkKind {
 
   /// `fushi://leaderboard/user|work/<id>`：排行榜分享页「在 Fushi 中打开」。
   leaderboard(host: LeaderboardDeepLink.host, routedByNativeShell: true),
+
+  /// `fushi://wrapped?year=&return=`：官网年度总结页「用 Fushi 打开」。
+  wrapped(host: YearWrappedLink.host, routedByNativeShell: true),
 
   /// `fushi://lookup?word=`：快捷指令 / 其它 app 发来的查词。
   lookup(host: 'lookup', routedByNativeShell: true),
@@ -78,6 +82,8 @@ sealed class FushiIncomingLink {
     if (widgetLink != null) return WidgetIncomingLink(widgetLink);
     final LeaderboardDeepLink? leaderboard = LeaderboardDeepLink.tryParse(data);
     if (leaderboard != null) return LeaderboardIncomingLink(leaderboard);
+    final YearWrappedLink? wrapped = YearWrappedLink.tryParse(data);
+    if (wrapped != null) return WrappedIncomingLink(wrapped);
     final String? word = lookupWordFromDeepLink(data);
     if (word != null) return LookupIncomingLink(word);
     final String normalized = data.toLowerCase();
@@ -127,6 +133,13 @@ final class LeaderboardIncomingLink extends FushiIncomingLink {
   final LeaderboardDeepLink link;
   @override
   FushiIncomingLinkKind get kind => FushiIncomingLinkKind.leaderboard;
+}
+
+final class WrappedIncomingLink extends FushiIncomingLink {
+  const WrappedIncomingLink(this.link);
+  final YearWrappedLink link;
+  @override
+  FushiIncomingLinkKind get kind => FushiIncomingLinkKind.wrapped;
 }
 
 final class LookupIncomingLink extends FushiIncomingLink {

@@ -4,15 +4,10 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi_core/fushi_core.dart' show DatabaseSnapshotDeletionResult;
-import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
-    show pruneDeadInterconnectFileBox;
 import 'package:material_color_utilities/material_color_utilities.dart'
     show Hct;
 
-import 'package:fushi/src/media/video/video_shader_downloader.dart';
-import 'package:fushi/src/settings/settings_schema_widgets.dart'
-    show settingsFootnoteStyle;
+import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -22,6 +17,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -32,7 +28,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 设置 →「存储」目的地正文（经 [SettingsDestination.body] 逃生口渲染）。
 ///
 /// 两块：
-/// 1. 磁盘占用总览——[StorageUsageService.scanCategories] 逐类目渐进出结果，
+/// 1. 磁盘占用总览——[StorageUsageService.report] 给出全部类目（占用快照的投影），
 ///    **每个类目都可展开明细**：书籍/词典是 DB 已知条目（可单条删除），其余
 ///    类目是类目根下的直接子项（只读，看清是哪个文件在吃盘）；着色器类目行
 ///    额外挂 Anime4K 预设删除（只删清单内文件，恢复走视频设置既有下载入口）；
@@ -43,120 +39,23 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 本机 OCR 模型」（`manga_ocr_models_storage_section.dart`，走
 /// `MangaOcrService.deleteModels` 原语），本总览只如实显示它占多少。
 ///
-/// 删除一律复用各域既有路径（见 [StorageUsageService] 头注释），本文件零裸
-/// `Directory.delete`。所有依赖经构造参数注入（服务/取数/删除回调），
-/// widget 测试注 fake 即可；真实接线在 `settings_schema_storage.dart`。
+/// 删除一律交给明细自己的所有者（fushi_engine `storage_usage.dart`），本文件零裸
+/// `Directory.delete`，也不按明细种类分流。依赖只有两个：扫描服务与一份原语接线
+/// （[StorageUsageActions]），widget 测试注 fake 即可；真实接线在
+/// `settings_schema_storage.dart`。
 class StorageUsageView extends ConsumerStatefulWidget {
   const StorageUsageView({
     required this.service,
-    required this.booksProvider,
-    required this.dictionaryNamesProvider,
-    this.dictionaryDisplayNamesProvider,
-    required this.deleteBook,
-    required this.deleteSrtBook,
-    required this.deleteDictionary,
-    required this.deleteDatabaseSnapshots,
-    required this.deleteFiles,
-    this.videosProvider,
-    this.deleteVideo,
-    this.anime4kBytesProvider = anime4kInstalledBytes,
-    this.anime4kDelete = deleteAnime4kShaderFiles,
-    this.pruneInterconnectFileBox = pruneDeadInterconnectFileBox,
-    this.interconnectHostStatus,
-    this.isInterconnectHostRunning,
+    required this.actions,
     super.key,
   });
 
-  /// 从 [StorageUsageActions] 一次接线：设置页正文走这里，取数 / 删除原语逐个
-  /// 原样透传。转发只写这一处——设置页手写逐参转发时曾漏掉 `videosProvider` /
-  /// `deleteVideo`，视频明细在正式设置页里静默退回空列表、只有控制通道接上了。
-  StorageUsageView.fromActions({
-    required StorageUsageService service,
-    required StorageUsageActions actions,
-    Key? key,
-  }) : this(
-         service: service,
-         booksProvider: actions.booksProvider,
-         dictionaryNamesProvider: actions.dictionaryNamesProvider,
-         dictionaryDisplayNamesProvider: actions.dictionaryDisplayNamesProvider,
-         deleteBook: actions.deleteBook,
-         deleteSrtBook: actions.deleteSrtBook,
-         deleteDictionary: actions.deleteDictionary,
-         deleteDatabaseSnapshots: actions.deleteDatabaseSnapshots,
-         deleteFiles: actions.deleteFiles,
-         videosProvider: actions.videosProvider,
-         deleteVideo: actions.deleteVideo,
-         anime4kBytesProvider: actions.anime4kBytesProvider,
-         anime4kDelete: actions.anime4kDelete,
-         pruneInterconnectFileBox: actions.pruneInterconnectFileBox,
-         interconnectHostStatus: actions.interconnectHostStatus,
-         isInterconnectHostRunning: actions.isInterconnectHostRunning,
-         key: key,
-       );
-
   final StorageUsageService service;
 
-  /// 清理互联同步数据里的「旧版残留」（见
-  /// [StorageUsageActions.pruneInterconnectFileBox]；参数是 `<sync-data>` 目录）。
-  final Future<List<String>> Function(String syncDataDir)
-  pruneInterconnectFileBox;
-
-  /// 见 [StorageUsageActions.interconnectHostStatus]：起停时重建「旧版残留」那一行。
-  final Listenable? interconnectHostStatus;
-
-  /// 见 [StorageUsageActions.isInterconnectHostRunning]：运行中「立即清理」禁用。
-  final bool Function()? isInterconnectHostRunning;
-
-  /// 书籍清单取数（真实现读 `epub_books` 表）。
-  final Future<List<StorageBookRef>> Function() booksProvider;
-
-  /// 词典名清单取数（真实现读 `AppModel.dictionaries`）。
-  final Future<List<String>> Function() dictionaryNamesProvider;
-
-  /// 词典改名（v95）：真名 -> 显示名。可选——不传（测试 seam / 旧调用点）就按
-  /// 真名显示，与改名前逐字节一致。条目 id 与磁盘路径始终是真名，只有 label 翻译。
-  final Future<Map<String, String>> Function()? dictionaryDisplayNamesProvider;
-
-  /// 删除一本书（真实现 `ReaderFushiSource.instance.deleteBook`）。
-  /// 返回 null = 成功，非 null = 失败原因。
-  final Future<String?> Function(String bookKey) deleteBook;
-
-  /// 删除一本纯字幕书 / standalone 有声书（真实现 `SrtBookRepository.delete`）。
-  /// BUG-1893：这类书没有 EpubBooks 行、`bookKey` 恒空，[deleteBook] 那条路按
-  /// bookKey 找行必然落空——必须单独接原语，否则条目有行却删不掉。
-  final Future<String?> Function(String uid) deleteSrtBook;
-
-  /// 删除一部词典（真实现 `AppModel.deleteDictionary` + 删除后核对词典表）。
-  /// 返回 null = 成功，非 null = 失败原因——`deleteDictionary` 内部 catch-all
-  /// 不上抛，接线方必须以「删除后该名是否仍在」为准回报，不能拿无异常当成功。
-  final Future<String?> Function(String name) deleteDictionary;
-
-  /// 删除 support 根下全部主库快照残留（BUG-1870；真实现 fushi_core
-  /// `deleteDatabaseSnapshotFiles(supportRoot)`，识别口径与扫描侧同源：
-  /// 展示什么就删什么，活库/侧车/待恢复副本结构上删不到）。返回逐文件容错的
-  /// 结果——部分文件被占用时其余照删，失败清单原样带给用户。
-  final Future<DatabaseSnapshotDeletionResult> Function()
-  deleteDatabaseSnapshots;
-
-  /// 删除 [StorageEntryKind.derivedFile] 明细指向的路径（文件或目录）。
-  ///
-  /// 只有 [kDeletableEntryCategories] 里的类目会产出这种明细 —— 那里装的都是派生
-  /// 数据 / 缓存 / 可重新获取的资源，没有 DB 行引用，所以这条原语就是裸删；本 widget
-  /// 自身仍不碰磁盘（真实现在 `settings_schema_storage.dart` 接线）。
-  /// 返回 null = 成功，非 null = 失败原因。
-  final Future<String?> Function(List<String> paths) deleteFiles;
-
-  /// 视频库行取数（真实现 `loadStorageVideoRefs`）。null = 「视频下载」类目只按
-  /// 磁盘子项只读展示（旧行为）。
-  final Future<List<StorageVideoRef>> Function()? videosProvider;
-
-  /// 删一条视频（真实现走视频库删除链 `deleteVideoBooksWithDecision`，行 + 文件
-  /// 一起删）。返回 null = 成功，非 null = 失败原因。null = 视频明细不给删除钮。
-  final Future<String?> Function(String bookUid)? deleteVideo;
-
-  /// Anime4K 已下载字节数 / 删除（默认真实现；测试注临时目录版）。
-  final Future<int> Function() anime4kBytesProvider;
-  final Future<List<String>> Function() anime4kDelete;
+  /// 取数 / 删除原语的接线，页面与控制通道同一份（所有者由它装配）。页面只收这
+  /// 一个对象：以前逐个原语转发时曾漏掉 `videosProvider` / `deleteVideo`，视频明细
+  /// 在正式设置页里静默退回空列表、只有控制通道接上了。
+  final StorageUsageActions actions;
 
   @override
   ConsumerState<StorageUsageView> createState() => _StorageUsageViewState();
@@ -175,7 +74,6 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   /// 丢弃——否则「GB 级词典类目还在扫时删了一本书」会被 `_scanning` guard
   /// 静默吞掉，数字不刷新（审查 L1）。
   int _scanEpoch = 0;
-  StreamSubscription<StorageCategoryUsage>? _scanSub;
 
   /// 正在删除的条目 id（书 bookKey / 词典名）。非 null 时禁用全部删除入口——
   /// 词典删除原语在 UI isolate 同步删 GB 级目录，期间再点别的删除只会排队
@@ -197,70 +95,80 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   @override
   void initState() {
     super.initState();
+    // 别的出口（控制通道）或上一次打开刚扫过：先把那份画出来，再等新的。
+    final StorageUsageReport? latest = widget.service.latest;
+    if (latest != null) _applyReport(latest);
     _rescan();
+    unawaited(_measureLedger());
   }
 
-  @override
-  void dispose() {
-    unawaited(_scanSub?.cancel());
-    super.dispose();
-  }
-
-  Future<void> _rescan() async {
-    final int epoch = ++_scanEpoch;
-    setState(() {
-      _scanning = true;
-      _usage.clear();
-    });
-    unawaited(_loadExtras());
-    List<StorageBookRef> books = const <StorageBookRef>[];
-    List<String> dictNames = const <String>[];
-    Map<String, String> dictDisplayNames = const <String, String>{};
-    List<StorageVideoRef> videos = const <StorageVideoRef>[];
+  /// 让回收器补量受管文件账本里待测的条目（BUG-5818）：账本字节沿用到属主行变动为止
+  /// （属主行一写，库触发器就把它引用的条目清成待测），平时只有刚变过的几条要量，不整
+  /// 账本走盘；待测的条目显示「测量中」。测量写回了账本就再读一次，页面不用手动刷新。
+  Future<void> _measureLedger() async {
+    final bool changed;
     try {
-      books = await widget.booksProvider();
-      dictNames = await widget.dictionaryNamesProvider();
-      dictDisplayNames =
-          await widget.dictionaryDisplayNamesProvider?.call() ??
-          const <String, String>{};
-      videos = await widget.videosProvider?.call() ?? const <StorageVideoRef>[];
+      changed = await widget.service.measureManagedLedger();
     } catch (e) {
-      debugPrint('[storage] listing failed: $e');
+      debugPrint('[storage] ledger measure failed: $e');
+      return;
     }
-    if (!mounted || epoch != _scanEpoch) return;
-    await _scanSub?.cancel();
-    if (!mounted || epoch != _scanEpoch) return;
-    _scanSub = widget.service
-        .scanCategories(
-          books: books,
-          dictionaryNames: dictNames,
-          dictionaryDisplayNames: dictDisplayNames,
-          videos: videos,
-        )
-        .listen(
-          (StorageCategoryUsage usage) {
-            if (!mounted || epoch != _scanEpoch) return;
-            setState(() => _usage[usage.id] = usage);
-          },
-          onError: (Object e) {
-            debugPrint('[storage] scan failed: $e');
-            if (mounted && epoch == _scanEpoch) {
-              setState(() => _scanning = false);
-            }
-          },
-          onDone: () {
-            if (mounted && epoch == _scanEpoch) {
-              setState(() => _scanning = false);
-            }
-          },
-        );
+    if (changed && mounted) {
+      await _rescan(freshness: StorageUsageFreshness.reuse);
+    }
+  }
+
+  /// 重新取一份占用报告，量完一个类目显示一个（新数字到之前继续显示上一份的）。
+  ///
+  /// [freshness]：打开页面用默认值——书 / 词典沿用到库行变动为止，其余重新量；刚经
+  /// 本页删过东西传 [StorageUsageFreshness.reuse]（快照里只有受影响的区域被失效，只补
+  /// 那几块）；手动刷新传 [StorageUsageFreshness.rescan]（整份重扫）。
+  Future<void> _rescan({
+    StorageUsageFreshness freshness = StorageUsageFreshness.remeasureUntracked,
+  }) async {
+    final int epoch = ++_scanEpoch;
+    setState(() => _scanning = true);
+    unawaited(_loadExtras());
+    try {
+      final StorageUsageReport report = await widget.service.report(
+        owners: widget.actions.owners,
+        freshness: freshness,
+        onCategory: (StorageCategoryUsage usage) {
+          if (!mounted || epoch != _scanEpoch) return;
+          setState(() => _usage[usage.id] = usage);
+        },
+        // 库读不出来不该让整页没有数字：那个所有者这一轮没有条目，它的东西
+        // 照常以「没人认领的子项」出现。
+        onEnumerateError: (Object e) =>
+            debugPrint('[storage] listing failed: $e'),
+      );
+      if (!mounted || epoch != _scanEpoch) return;
+      setState(() {
+        _applyReport(report);
+        _scanning = false;
+      });
+    } catch (e) {
+      debugPrint('[storage] scan failed: $e');
+      if (mounted && epoch == _scanEpoch) {
+        setState(() => _scanning = false);
+      }
+    }
+  }
+
+  void _applyReport(StorageUsageReport report) {
+    _usage
+      ..clear()
+      ..addEntries(<MapEntry<StorageCategoryId, StorageCategoryUsage>>[
+        for (final StorageCategoryUsage u in report.categories)
+          MapEntry<StorageCategoryId, StorageCategoryUsage>(u.id, u),
+      ]);
   }
 
   /// 总览之外的附加信息：Anime4K 预设占用（决定着色器类目行给不给删除按钮）
   /// 与随包组件清单。与类目扫描并行跑，慢的一方不挡另一方。
   Future<void> _loadExtras() async {
     try {
-      final int bytes = await widget.anime4kBytesProvider();
+      final int bytes = await widget.actions.anime4kBytesProvider();
       if (mounted) setState(() => _anime4kBytes = bytes);
     } catch (e) {
       debugPrint('[storage] anime4k size failed: $e');
@@ -292,32 +200,13 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     return ok && mounted;
   }
 
-  /// 条目显示名：快照聚合条目按文件数翻译，其余用服务层给的 label。
-  String _entryTitle(StorageEntryUsage entry) => storageEntryTitle(entry);
-
   Future<void> _deleteEntry(StorageEntryUsage entry) async {
     if (_deleteBusy) return;
-    final String body = switch (entry.kind) {
-      StorageEntryKind.book ||
-      StorageEntryKind.srtBook => t.storage_entry_delete_book_confirm_body,
-      StorageEntryKind.dictionary =>
-        t.storage_entry_delete_dictionary_confirm_body,
-      StorageEntryKind.videoBook => t.storage_entry_delete_video_confirm_body,
-      StorageEntryKind.databaseSnapshots =>
-        t.storage_entry_delete_database_snapshots_confirm_body,
-      StorageEntryKind.backupArchives =>
-        t.storage_entry_delete_backups_confirm_body,
-      StorageEntryKind.derivedFile => t.storage_entry_delete_files_confirm_body,
-      StorageEntryKind.interconnectLegacyFileBox =>
-        t.storage_entry_interconnect_legacy_confirm_body,
-      StorageEntryKind.readOnly => throw StateError('read-only entry'),
-    };
+    final StorageDeletePrompt prompt = entry.owner.promptOf(entry);
     if (!await _confirmDelete(
-      _entryTitle(entry),
-      body,
-      confirmLabel: entry.kind == StorageEntryKind.interconnectLegacyFileBox
-          ? t.storage_entry_interconnect_legacy_clean_action
-          : null,
+      entry.title,
+      prompt.body,
+      confirmLabel: prompt.actionLabel,
     )) {
       return;
     }
@@ -327,11 +216,9 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     // 页面上的字节数会一直停在删除前的旧值（审查 M3）。
     bool changed = false;
     try {
-      // 分流与控制通道共用（storage_usage_actions.dart），页面只负责确认与提示。
-      final StorageEntryDeleteOutcome outcome = await deleteStorageEntry(
-        _actions,
-        entry,
-      );
+      // 删除交给明细的所有者（与控制通道同一条路），页面只负责确认与提示。
+      final StorageEntryDeleteOutcome outcome = await widget.service
+          .deleteEntry(entry);
       failure = outcome.failure;
       changed = outcome.changed;
     } catch (e) {
@@ -346,31 +233,12 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
           : t.storage_entry_delete_failed(reason: failure),
       severity: failure == null ? ToastSeverity.success : ToastSeverity.error,
     );
-    if (changed) await _rescan();
+    if (changed) await _rescan(freshness: StorageUsageFreshness.reuse);
   }
-
-  /// 本页注入的取数 / 删除原语打包成与控制通道同形的 [StorageUsageActions]。
-  StorageUsageActions get _actions => StorageUsageActions(
-    booksProvider: widget.booksProvider,
-    dictionaryNamesProvider: widget.dictionaryNamesProvider,
-    dictionaryDisplayNamesProvider: widget.dictionaryDisplayNamesProvider,
-    deleteBook: widget.deleteBook,
-    deleteSrtBook: widget.deleteSrtBook,
-    deleteDictionary: widget.deleteDictionary,
-    deleteDatabaseSnapshots: widget.deleteDatabaseSnapshots,
-    deleteFiles: widget.deleteFiles,
-    videosProvider: widget.videosProvider,
-    deleteVideo: widget.deleteVideo,
-    anime4kBytesProvider: widget.anime4kBytesProvider,
-    anime4kDelete: widget.anime4kDelete,
-    pruneInterconnectFileBox: widget.pruneInterconnectFileBox,
-    interconnectHostStatus: widget.interconnectHostStatus,
-    isInterconnectHostRunning: widget.isInterconnectHostRunning,
-  );
 
   // ── 一键清除全部缓存（反馈 jg3XoDVISk）─────────────────────────────────
 
-  /// 当前扫描结果里一键清缓存要删的明细（类目口径见 [kClearAllCacheCategories]）。
+  /// 当前扫描结果里一键清缓存要删的明细（口径见 [buildStorageCacheClearPlan]）。
   StorageCacheClearPlan get _cacheClearPlan =>
       buildStorageCacheClearPlan(_usage.values);
 
@@ -394,7 +262,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     setState(() => _clearingCache = true);
     StorageCacheClearOutcome outcome;
     try {
-      outcome = await clearStorageCache(_actions, plan);
+      outcome = await clearStorageCache(widget.service, plan);
     } finally {
       if (mounted) setState(() => _clearingCache = false);
     }
@@ -407,7 +275,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
           : t.storage_clear_cache_partial(size: freed, reason: failure),
       severity: failure == null ? ToastSeverity.success : ToastSeverity.error,
     );
-    if (outcome.changed) await _rescan();
+    if (outcome.changed) await _rescan(freshness: StorageUsageFreshness.reuse);
   }
 
   Widget _buildClearCacheRow() {
@@ -451,7 +319,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
     setState(() => _anime4kBusy = true);
     List<String> deleted = const <String>[];
     try {
-      deleted = await widget.anime4kDelete();
+      deleted = await widget.actions.anime4kDelete();
     } catch (e) {
       if (mounted) {
         FushiToast.show(
@@ -468,8 +336,10 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       msg: t.storage_modules_anime4k_delete_done(n: deleted.length),
       severity: ToastSeverity.success,
     );
+    // 专用按钮删的不是某条明细：整份快照作废。
+    widget.service.invalidateAll();
     await _loadExtras();
-    await _rescan();
+    await _rescan(freshness: StorageUsageFreshness.reuse);
   }
 
   // ── 渲染 ────────────────────────────────────────────────────────────
@@ -489,6 +359,7 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
         StorageCategoryId.backups: FushiIcons.backup,
         StorageCategoryId.database: FushiIcons.storage,
         StorageCategoryId.ocrModels: FushiIcons.ocr,
+        StorageCategoryId.models: FushiIcons.ai,
         StorageCategoryId.cache: FushiIcons.history,
         StorageCategoryId.other: FushiIcons.moreHoriz,
       };
@@ -602,7 +473,12 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
         FushiIconButtonControl(
           tooltip: t.storage_overview_refresh,
           icon: const FushiIcon(FushiIcons.refresh),
-          onPressed: _scanning ? null : _rescan,
+          onPressed: _scanning
+              ? null
+              : () {
+                  _rescan(freshness: StorageUsageFreshness.rescan);
+                  unawaited(_measureLedger());
+                },
         ),
       ],
     );
@@ -781,8 +657,12 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
       // 一致；Apple 下图标是强调色单色、按下是 systemFill 高亮），不再混用列表项。
       AdaptiveSettingsRow(
         title: _categoryTitle(id),
-        // 占比（与环形图同一口径）；0 字节 / 扫描中不显示。
-        subtitle: usage != null && usage.bytes > 0 && total > 0
+        // 受管文件账本还有没测过大小的条目（BUG-5818）：字节还不全，显示「测量中」
+        // （[_measureLedger] 等测量写回后自动重读一次）。否则显示占比（与
+        // 环形图同一口径）；0 字节 / 扫描中不显示。
+        subtitle: usage != null && usage.unmeasured > 0
+            ? t.storage_category_measuring
+            : usage != null && usage.bytes > 0 && total > 0
             ? _percentLabel(usage.bytes / total)
             : null,
         icon: _categoryIcons[id],
@@ -821,13 +701,10 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
               const SizedBox(width: 4),
               // 展开指示：Apple = iOS 披露 chevron（展开转到朝下），MD3 =
               // expand_more（展开翻转朝上）；与可折叠设置分组同一口径。
-              AnimatedRotation(
-                turns: expanded ? (isGlassDesign(context) ? 0.25 : 0.5) : 0.0,
+              FushiDisclosureChevron(
+                expanded: expanded,
                 duration: context.fushiMotion.spatialFast.duration,
                 curve: context.fushiMotion.spatialFast.curve,
-                child: isGlassDesign(context)
-                    ? const FushiAppleChevron()
-                    : const FushiIcon(FushiIcons.expandMore, size: 18),
               ),
             ],
           ],
@@ -898,37 +775,37 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
   }
 
   Widget _buildEntryRow(StorageEntryUsage entry) {
-    final Listenable? hostStatus = widget.interconnectHostStatus;
-    if (entry.kind == StorageEntryKind.interconnectLegacyFileBox &&
-        hostStatus != null) {
-      // host 起停时只重建这一行（按钮可用性与说明跟着变）。
-      return ListenableBuilder(
-        listenable: hostStatus,
-        builder: (BuildContext _, Widget? _) => _buildEntryRowNow(entry),
+    final StorageEntryBlock? block = entry.deletable
+        ? entry.owner.deleteBlock
+        : null;
+    final Stream<void>? changes = block?.changes;
+    if (changes != null) {
+      // 所有者「此刻能不能删」变化时只重建这一行（按钮可用性与说明跟着变）。
+      return StreamBuilder<void>(
+        stream: changes,
+        builder: (BuildContext _, AsyncSnapshot<void> _) =>
+            _buildEntryRowNow(entry, block),
       );
     }
-    return _buildEntryRowNow(entry);
+    return _buildEntryRowNow(entry, block);
   }
 
-  Widget _buildEntryRowNow(StorageEntryUsage entry) {
-    // 互联 host 运行中不清「旧版残留」（在跑的旧客户端可能正往里写），副标题写明原因。
-    final bool hostBlocks =
-        entry.kind == StorageEntryKind.interconnectLegacyFileBox &&
-        (widget.isInterconnectHostRunning?.call() ?? false);
-    final bool deletable = isStorageEntryDeletable(
-      entry,
-      canDeleteVideos: widget.deleteVideo != null,
-    );
+  Widget _buildEntryRowNow(StorageEntryUsage entry, StorageEntryBlock? block) {
+    final bool deletable = entry.deletable;
+    // 所有者此刻不让删（例如互联 host 运行中），副标题写明原因。
+    final String? blocked = block?.reasonOf(entry);
+    final String? actionLabel = deletable
+        ? entry.owner.promptOf(entry).actionLabel
+        : null;
     return FushiListItem(
       key: ValueKey<String>('storage_entry:${entry.id}'),
-      title: Text(_entryTitle(entry)),
+      title: Text(entry.title),
       // BUG-1893：externalPaths 非空 = 桌面「引用原文件」导入，音频留在 app 目录
       // 外，既不占应用空间也删不掉。不加这句说明的话，条目只显示 EPUB 正文那几百
       // KB，用户会以为音频丢了——体积统计的口径必须自己说清楚。
       subtitle: Text(
-        hostBlocks
-            ? '${formatStorageBytes(entry.bytes)} · '
-                  '${t.storage_entry_interconnect_legacy_host_running}'
+        blocked != null
+            ? '${formatStorageBytes(entry.bytes)} · $blocked'
             : entry.externalPaths.isEmpty
             ? formatStorageBytes(entry.bytes)
             : '${formatStorageBytes(entry.bytes)} · '
@@ -947,22 +824,22 @@ class _StorageUsageViewState extends ConsumerState<StorageUsageView> {
                     height: 16,
                     child: FushiCircularProgressIndicator(strokeWidth: 2),
                   )
-                : entry.kind == StorageEntryKind.interconnectLegacyFileBox
-                // 「旧版残留」是一次性整批清理，不是删某个对象：给明确的文字
+                : actionLabel != null
+                // 所有者给了动作名 = 一次性整批动作，不是删某个对象：给明确的文字
                 // 动作（MD3 / Apple 由 FushiTextButton 分派，自带按压反馈）。
                 ? FushiTextButton(
                     destructive: true,
-                    onPressed: _deleteBusy || hostBlocks
+                    onPressed: _deleteBusy || blocked != null
                         ? null
                         : () => _deleteEntry(entry),
-                    child: Text(
-                      t.storage_entry_interconnect_legacy_clean_action,
-                    ),
+                    child: Text(actionLabel),
                   )
                 : FushiIconButtonControl(
                     tooltip: t.dialog_delete,
                     icon: const FushiIcon(FushiIcons.delete, size: 18),
-                    onPressed: _deleteBusy ? null : () => _deleteEntry(entry),
+                    onPressed: _deleteBusy || blocked != null
+                        ? null
+                        : () => _deleteEntry(entry),
                   )),
     );
   }
@@ -1034,7 +911,7 @@ class _CacheClearPlanList extends StatelessWidget {
                 _kMaxEntriesPerCategory,
               ))
                 _PlanLine(
-                  label: storageEntryTitle(entry),
+                  label: entry.title,
                   bytes: entry.bytes,
                   style: type.bodySmall.copyWith(color: cs.onSurfaceVariant),
                   indent: 12,

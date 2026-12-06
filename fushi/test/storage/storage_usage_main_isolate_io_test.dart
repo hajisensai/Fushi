@@ -6,9 +6,13 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/storage_test_owners.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 // settings-storage-page-open-jank：打开 设置 › 存储 时 UI isolate 卡顿。
 //
@@ -168,7 +172,7 @@ void main() {
             bookKey: 'book-a',
             title: 'Book A',
             epubPath: 'a.epub',
-            extractDir: '/docs/fushi_books/book-a',
+            extractDir: rootRegistry.toStored('/docs/fushi_books/book-a'),
             chapterCount: 200,
             chaptersJson: fatJson,
             tocJson: Value(fatJson),
@@ -179,9 +183,11 @@ void main() {
           db.audiobooks,
           AudiobooksCompanion.insert(
             bookKey: 'book-a',
-            audioRoot: const Value('/docs/audiobooks/book-a'),
+            audioRoot: Value(rootRegistry.toStored('/docs/audiobooks/book-a')),
             alignmentFormat: 'srt',
-            alignmentPath: '/docs/audiobooks/book-a/align.srt',
+            alignmentPath: rootRegistry.toStored(
+              '/docs/audiobooks/book-a/align.srt',
+            ),
           ),
         );
         b.insert(
@@ -189,8 +195,12 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video-1',
             title: 'Video 1',
-            videoPath: '/docs/videos/v1.mkv',
-            playlistJson: Value(fatJson),
+            videoPath: rootRegistry.toStored('/docs/videos/v1.mkv'),
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              storedPlaylistOfPaths(
+                List<String>.filled(200, '/docs/videos/v1-episode.mkv'),
+              ),
+            ),
           ),
         );
       });
@@ -225,7 +235,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'video-2',
               title: 'Video 2',
-              videoPath: '/docs/videos/v2.mkv',
+              videoPath: rootRegistry.toStored('/docs/videos/v2.mkv'),
             ),
           );
       final int older = await db.createMediaCollection('作品 A');
@@ -283,7 +293,7 @@ void main() {
       final String shadersPath = p.join(tempRoot.path, 'shaders');
       final String booksRoot = p.join(
         docsPath,
-        kStorageCategoryDocumentsChildren[StorageCategoryId.books]!.first,
+        EngineStorageArea.epubBooks.relativePath,
       );
       _writeFile(p.join(booksRoot, 'book-a', 'content.xhtml'), 300);
       _writeFile(p.join(supportPath, 'fushi.db'), 200);
@@ -305,7 +315,7 @@ void main() {
         );
         return (
           usage: await service
-              .scanCategories(
+              .scanWith(
                 books: <StorageBookRef>[
                   StorageBookRef(
                     id: 'book-a',

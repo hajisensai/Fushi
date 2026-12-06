@@ -13,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -34,6 +34,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/shortcut_scope.dart';
 
 const String _kDir = 'D:/lib';
 
@@ -107,7 +108,6 @@ class _OpenAppModel extends SrsTestAppModel {
 ThemeData _theme() => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
   textTheme: Typography.material2021().black,
-  designSystem: FushiDesignSystem.material,
   glass: FushiGlassMaterial.off,
   glassDesign: false,
 );
@@ -140,11 +140,13 @@ Future<void> _pump(
         ...overrides,
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: _theme(),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: home,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: _theme(),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: home,
+          ),
         ),
       ),
     ),
@@ -285,7 +287,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             ctx = SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -351,7 +352,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             final SettingsContext ctx = SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -377,7 +377,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             final SettingsContext ctx = SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -503,7 +502,7 @@ void main() {
       tester.element(find.byType(Scaffold)),
     );
     for (int i = 0; i < 3; i++) {
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await srsSettle(tester);
     }
     expect(backend.states, 1, reason: '评分 / 编辑 / 同步拉入不改变保留副本');

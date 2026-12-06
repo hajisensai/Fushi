@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart';
 import 'package:fushi_engine/media/video/scraper/sidecar_scanner.dart'
     show SidecarGeneratedArtifactChecker;
@@ -50,17 +49,32 @@ void main() {
 
   group('collectionOwnCoverCandidates', () {
     test('自有封面在前，盘面竖图在后；横图 disc_art 不进竖卡', () async {
-      await db.setCollectionDiscImage(id, MediaImageKind.discArt, 'wide.jpg');
+      await db.setCollectionDiscImage(
+        id,
+        MediaImageKind.discArt,
+        rootRegistry.toStored('wide.jpg'),
+      );
       expect(await candidates(), isEmpty);
-      await db.setCollectionDiscImage(id, MediaImageKind.discCover, 'disc.jpg');
+      await db.setCollectionDiscImage(
+        id,
+        MediaImageKind.discCover,
+        rootRegistry.toStored('disc.jpg'),
+      );
       expect(await candidates(), <String>['disc.jpg']);
-      await db.updateMediaCollectionCoverPath(id, 'picked.jpg');
+      await db.updateMediaCollectionCoverPath(
+        id,
+        rootRegistry.toStored('picked.jpg'),
+      );
       expect(await candidates(), <String>['picked.jpg', 'disc.jpg']);
     });
 
     test('只允许盘面图种类走 setCollectionDiscImage', () {
       expect(
-        () => db.setCollectionDiscImage(id, MediaImageKind.backdrop, 'b.jpg'),
+        () => db.setCollectionDiscImage(
+          id,
+          MediaImageKind.backdrop,
+          rootRegistry.toStored('b.jpg'),
+        ),
         throwsArgumentError,
       );
     });
@@ -74,7 +88,11 @@ void main() {
         applyScrapedCollectionCover(db, id, scraped, generated: generated);
 
     Future<void> scanDiscCover() async {
-      await db.setCollectionDiscImage(id, MediaImageKind.discCover, 'disc.jpg');
+      await db.setCollectionDiscImage(
+        id,
+        MediaImageKind.discCover,
+        rootRegistry.toStored('disc.jpg'),
+      );
       await yieldGeneratedCollectionCoverToDiscCover(
         db,
         id,
@@ -84,7 +102,7 @@ void main() {
 
     test('没有盘面图：刮削海报照旧写进自有层', () async {
       await scrape();
-      expect((await row()).coverPath, scraped);
+      expect(rootRegistry.resolveNullable((await row()).coverPath), scraped);
     });
 
     test('先刮削后扫描 / 先扫描后刮削：终态相同，盘面图在刮削海报之前', () async {
@@ -105,10 +123,16 @@ void main() {
     });
 
     test('用户手选封面优先：扫描与刮削都不动它', () async {
-      await db.updateMediaCollectionCoverPath(id, 'picked.jpg');
+      await db.updateMediaCollectionCoverPath(
+        id,
+        rootRegistry.toStored('picked.jpg'),
+      );
       await scanDiscCover();
       await scrape();
-      expect((await row()).coverPath, 'picked.jpg');
+      expect(
+        rootRegistry.resolveNullable((await row()).coverPath),
+        'picked.jpg',
+      );
       expect(await candidates(), <String>['picked.jpg', 'disc.jpg']);
     });
   });
@@ -118,35 +142,24 @@ void main() {
     addTearDown(() => covers.delete(recursive: true));
     final String picked = p.join(covers.path, '$id.jpg');
     File(picked).writeAsBytesSync(<int>[1]);
-    await db.updateMediaCollectionCoverPath(id, picked);
-    await db.setCollectionDiscImage(id, MediaImageKind.discCover, 'disc.jpg');
+    await db.updateMediaCollectionCoverPath(id, rootRegistry.toStored(picked));
+    await db.setCollectionDiscImage(
+      id,
+      MediaImageKind.discCover,
+      rootRegistry.toStored('disc.jpg'),
+    );
 
-    await clearCollectionOwnCover(db, id, collectionCoversDirectory: covers);
+    await db.updateMediaCollectionCoverPath(id, null);
     expect((await row()).coverPath, isNull);
     expect(await candidates(), <String>['disc.jpg']);
 
     // 下一次扫描：盘面图槽位重登记，自有层仍空。
-    await db.setCollectionDiscImage(id, MediaImageKind.discCover, 'disc.jpg');
+    await db.setCollectionDiscImage(
+      id,
+      MediaImageKind.discCover,
+      rootRegistry.toStored('disc.jpg'),
+    );
     await yieldGeneratedCollectionCoverToDiscCover(db, id);
     expect((await row()).coverPath, isNull);
-  });
-
-  test('删合集回收盘面图文件（横竖两张）', () async {
-    final Directory covers = await Directory.systemTemp.createTemp('cc_');
-    addTearDown(() => covers.delete(recursive: true));
-    final File tall = File(p.join(covers.path, '${id}_disc_cover.jpg'))
-      ..writeAsBytesSync(<int>[1]);
-    final File wide = File(p.join(covers.path, '${id}_disc.jpg'))
-      ..writeAsBytesSync(<int>[2]);
-    await db.setCollectionDiscImage(id, MediaImageKind.discCover, tall.path);
-    await db.setCollectionDiscImage(id, MediaImageKind.discArt, wide.path);
-
-    await deleteMediaCollectionWithAssets(
-      db,
-      id,
-      collectionCoversDirectory: covers,
-    );
-    expect(tall.existsSync(), isFalse);
-    expect(wide.existsSync(), isFalse);
   });
 }

@@ -13,7 +13,7 @@ import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/startup/test_environment.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 import 'package:fushi/src/sync/game_stream_mining.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
@@ -169,7 +169,7 @@ Future<void> importGameStreamTestDictionary(
   final ValueNotifier<String> progress = ValueNotifier<String>('');
   bool imported = false;
   try {
-    await app.importDictionary(
+    await app.dictionaryMaintenance.importDictionary(
       file: file,
       progressNotifier: progress,
       onImportSuccess: () => imported = true,
@@ -178,7 +178,7 @@ Future<void> importGameStreamTestDictionary(
     progress.dispose();
   }
   if (!imported ||
-      !app.dictionaries.any(
+      !app.dictRepo.dictionaries.any(
         (dictionary) => dictionary.name == gameStreamTestDictionary,
       )) {
     throw StateError('The isolated dictionary was not imported');

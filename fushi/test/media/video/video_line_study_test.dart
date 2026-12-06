@@ -1,12 +1,15 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi_audio/fushi_audio.dart';
+
 // 视频逐句学习工具（副屏 S6）：重播本句后暂停、每句播完自动暂停、循环当前句 N 次、
 // A-B 循环。
 //
 // 控制器层钉死状态机：自动暂停与一次性「播完就停」走同一套句尾判定（相邻句 / gap 两条
 // 路径，同一句不停两次）；循环开着时自动暂停让位，有限次数用完的最后一遍照常往下（自动
 // 暂停开着就停在句尾）；A-B 只在自然播放越过 B 时回绕 A，显式 seek 撤武装，换片作废。
-import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/video_player_controller.dart';
-import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/best_known_position.dart';
+import '../../helpers/fake_seek_backend.dart';
 
 AudioCue _cue(int i, int s, int e) => AudioCue()
   ..bookKey = 'video/1'
@@ -23,7 +26,7 @@ AudioCue _cue(int i, int s, int e) => AudioCue()
   List<AudioCue>? cues,
 }) {
   final List<String> actions = <String>[];
-  final VideoPlayerController c = VideoPlayerController();
+  final VideoPlayerController c = trackedVideoController();
   c.setCues(
     cues ??
         <AudioCue>[
@@ -107,6 +110,7 @@ void main() {
       c.debugSetPositionForTesting(2500);
       c.debugUpdateCueForPosition(2500); // cue1 句中
       await c.skipToNextCue(); // → cue2（与 cue1 首尾相接）
+      landSeek(c);
       // seek 落地后的第一拍已在 cue2 里（越过 cue1 句尾），此刻 currentCueIndex 还是 cue1。
       c.debugUpdateCueForPosition(3050);
       await _flush();
@@ -149,10 +153,10 @@ void main() {
       final (:VideoPlayerController c, :List<String> actions) = _setUp();
       addTearDown(c.dispose);
       c.setAutoPauseAtCueEnd(true);
-      // 播放态：普通 seek 的在途保护只在播放时按真实位置放行（暂停态一直钉在目标上）。
       c.debugSetIsPlayingForTesting(true);
       c.debugUpdateCueForPosition(2800); // cue1
       await c.seekMs(2200); // 仍在 cue1，句尾之前
+      landSeek(c);
       for (int ms = 2200; ms <= 3100; ms += 150) {
         c.debugUpdateCueForPosition(ms);
       }
@@ -186,12 +190,12 @@ void main() {
       addTearDown(c.dispose);
       c.setAutoPauseAtCueEnd(true);
       c.setLoopCurrentCue(true);
-      final int gen0 = c.seekGeneration;
+      final SeekIssue before = c.latestSeekIssue;
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(3100);
       await _flush();
       expect(actions, isNot(contains('pause')));
-      expect(c.seekGeneration, gen0 + 1, reason: '回绕');
+      expect(before.isLatestOf(c), isFalse, reason: '回绕');
     });
 
     test('开关只在翻转时通知', () {
@@ -214,24 +218,26 @@ void main() {
       expect(c.loopCurrentCue, isTrue);
       expect(c.loopRepeatsRemaining, 2);
       expect(c.loopRepeatTimes, 2);
-      final int gen0 = c.seekGeneration;
+      final SeekIssue before = c.latestSeekIssue;
 
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(3100); // 第 1 次回绕
-      expect(c.seekGeneration, gen0 + 1);
+      expect(before.isLatestOf(c), isFalse);
+      final SeekIssue first = c.latestSeekIssue;
       expect(c.loopRepeatsRemaining, 1);
       expect(c.loopRepeatTimes, 2, reason: 'N 不随回绕变');
 
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100); // 第 2 次（最后一次）回绕
-      expect(c.seekGeneration, gen0 + 2);
+      expect(first.isLatestOf(c), isFalse);
+      final SeekIssue second = c.latestSeekIssue;
       expect(c.loopCurrentCue, isFalse);
       expect(c.loopRepeatsRemaining, isNull);
       expect(c.loopRepeatTimes, isNull);
 
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100); // 最后一遍播完：不再回绕
-      expect(c.seekGeneration, gen0 + 2);
+      expect(second.isLatestOf(c), isTrue);
     });
 
     test('最后一遍播完时自动暂停接手', () async {
@@ -243,6 +249,7 @@ void main() {
       c.debugUpdateCueForPosition(3100); // 唯一一次回绕
       await _flush();
       expect(actions, isNot(contains('pause')));
+      landSeek(c);
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100);
       await _flush();
@@ -268,11 +275,12 @@ void main() {
       final (:VideoPlayerController c, actions: _) = _setUp();
       addTearDown(c.dispose);
       c.startCueLoop();
-      final int gen0 = c.seekGeneration;
+      SeekIssue previous = c.latestSeekIssue;
       for (int i = 1; i <= 4; i++) {
         c.debugUpdateCueForPosition(2500);
         c.debugUpdateCueForPosition(3100);
-        expect(c.seekGeneration, gen0 + i);
+        expect(previous.isLatestOf(c), isFalse, reason: '第 $i 次回绕');
+        previous = c.latestSeekIssue;
       }
       expect(c.loopCurrentCue, isTrue);
     });
@@ -287,6 +295,7 @@ void main() {
       expect(c.debugOneShotHoldCueIndex, 1);
       expect(actions, contains('play'));
       actions.clear();
+      landSeek(c);
       c.debugUpdateCueForPosition(2100);
       c.debugUpdateCueForPosition(3100);
       await _flush();
@@ -305,7 +314,7 @@ void main() {
 
     test('无字幕：no-op', () async {
       final List<String> actions = <String>[];
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetSubtitleEndHoldHooksForTesting(
         onPause: () async => actions.add('pause'),
@@ -342,7 +351,7 @@ void main() {
 
     test('自然播放越过 B 回到 A；暂停中不回绕', () async {
       bool playing = true;
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetSubtitleEndHoldHooksForTesting(
         isPlaying: () => playing,
@@ -354,27 +363,28 @@ void main() {
       c.setAbLoopB();
       c.debugSetPositionForTesting(null);
 
-      final int gen0 = c.seekGeneration;
+      final SeekIssue before = c.latestSeekIssue;
       c.debugUpdateCueForPosition(3900);
       c.debugUpdateCueForPosition(4100);
-      expect(c.seekGeneration, gen0 + 1);
-      expect(c.resumePositionMs, 1000);
+      expect(before.isLatestOf(c), isFalse);
+      final SeekIssue wrap = c.latestSeekIssue;
+      expect(bestKnownMs(c.resumePositionMs), 1000);
       await _flush();
 
       // seek 在途的滞后 tick 不连发回绕。
       c.debugUpdateCueForPosition(4200);
-      expect(c.seekGeneration, gen0 + 1);
+      expect(wrap.isLatestOf(c), isTrue);
 
       // 落到 A、进入区间重新武装；暂停中越过 B 不回绕。
       c.debugUpdateCueForPosition(1000);
       c.debugUpdateCueForPosition(2000);
       playing = false;
       c.debugUpdateCueForPosition(4100);
-      expect(c.seekGeneration, gen0 + 1);
+      expect(wrap.isLatestOf(c), isTrue);
     });
 
     test('显式 seek 到 B 之后不被拽回，回到区间内重新生效', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetSubtitleEndHoldHooksForTesting(
         isPlaying: () => true,
@@ -388,20 +398,20 @@ void main() {
 
       c.debugUpdateCueForPosition(2000); // 武装
       await c.seekMs(8000);
-      final int gen0 = c.seekGeneration;
+      final SeekIssue userSeek = c.latestSeekIssue;
       c.debugUpdateCueForPosition(8000);
       c.debugUpdateCueForPosition(8200);
-      expect(c.seekGeneration, gen0, reason: '用户 seek 走了，不回绕');
+      expect(userSeek.isLatestOf(c), isTrue, reason: '用户 seek 走了，不回绕');
 
       // 进度条拖动（只有 clearSeekTargetSnap 信号）同样撤武装。
       c.debugUpdateCueForPosition(2000);
       c.clearSeekTargetSnap();
       c.debugUpdateCueForPosition(5000);
-      expect(c.seekGeneration, gen0);
+      expect(userSeek.isLatestOf(c), isTrue);
     });
 
     test('只有 A 时不循环；setAbLoopB 没有 A 时拒绝；clearAbLoop 无端点返回 false', () {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetSubtitleEndHoldHooksForTesting(
         isPlaying: () => true,
@@ -412,10 +422,10 @@ void main() {
       expect(c.clearAbLoop(), isFalse);
       c.setAbLoopA();
       c.debugSetPositionForTesting(null);
-      final int gen0 = c.seekGeneration;
+      final SeekIssue gen0 = c.latestSeekIssue;
       c.debugUpdateCueForPosition(3500);
       c.debugUpdateCueForPosition(9000);
-      expect(c.seekGeneration, gen0);
+      expect(gen0.isLatestOf(c), isTrue);
       expect(c.clearAbLoop(), isTrue);
     });
   });

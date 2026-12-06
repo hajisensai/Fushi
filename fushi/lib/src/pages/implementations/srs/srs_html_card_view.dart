@@ -30,8 +30,6 @@ import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart'
     show srsCardImageWidget, srsRubyWidgetSpan;
 import 'package:fushi/src/srs/srs_card_appearance.dart'
     show SrsCardAppearance, kSrsCardDefaultFontZh;
-import 'package:fushi/src/srs/srs_card_design_skin.dart'
-    show srsCardDesignSkinFont;
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_fushi_card_items.dart'
     show kSrsHtmlFragmentHostCss;
@@ -333,7 +331,7 @@ class _Skin {
        _font = srsCssFontFamilies(
          (languageCode ?? '').toLowerCase().startsWith('zh')
              ? 'system-ui, $kSrsCardDefaultFontZh'
-             : srsCardDesignSkinFont(apple: tokens.apple),
+             : tokens.fontFamily,
        );
 
   final bool on;

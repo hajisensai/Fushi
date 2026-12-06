@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
@@ -8,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
@@ -35,7 +35,10 @@ class BookContentRecovery {
     final Set<String> tombstones = await _db.getBookTombstoneKeys();
     return <EpubBookRow>[
       for (final EpubBookRow book in missing)
-        if (_isManagedChild(book.extractDir, root) &&
+        if (_isManagedChild(
+              rootRegistry.localPathOrEmpty(book.extractDir),
+              root,
+            ) &&
             !tombstones.contains(book.bookKey))
           book,
     ];
@@ -59,7 +62,12 @@ class BookContentRecovery {
   }) async {
     if (!_needsRecovery(book)) return false;
     final String root = p.normalize(await EpubStorage.baseDirectory());
-    if (!_isManagedChild(book.extractDir, root)) return false;
+    if (!_isManagedChild(
+      rootRegistry.localPathOrEmpty(book.extractDir),
+      root,
+    )) {
+      return false;
+    }
     checkCanPlace?.call();
 
     await _tempDir.create(recursive: true);
@@ -92,7 +100,9 @@ class BookContentRecovery {
             return false;
           }
           checkCanPlace?.call();
-          final Directory target = Directory(p.normalize(current.extractDir));
+          final Directory target = Directory(
+            p.normalize(rootRegistry.localPathOrEmpty(current.extractDir)),
+          );
           if (FileSystemEntity.typeSync(target.path, followLinks: false) ==
               FileSystemEntityType.notFound) {
             // Sibling staging is on the same filesystem. Publish in one rename.
@@ -113,10 +123,14 @@ class BookContentRecovery {
   }
 
   static Future<List<EpubBookRow>> _scanMissing(List<EpubBookRow> books) =>
-      Isolate.run(
+      runIsolateWithRoots(
         () => books.where((EpubBookRow book) {
-          if (p.basename(p.dirname(p.normalize(book.extractDir))) !=
-              'fushi_books') {
+          if (p.basename(
+                p.dirname(
+                  p.normalize(rootRegistry.localPathOrEmpty(book.extractDir)),
+                ),
+              ) !=
+              EngineStorageArea.epubBooks.topLevelName) {
             return false;
           }
           try {
@@ -132,14 +146,14 @@ class BookContentRecovery {
     EpubBookRow book,
     String packagePath,
     String stagePath,
-  ) => Isolate.run(() => _stage(book, packagePath, stagePath));
+  ) => runIsolateWithRoots(() => _stage(book, packagePath, stagePath));
 
   static bool _isManagedChild(String path, String root) =>
       p.isAbsolute(path) && p.equals(p.dirname(p.normalize(path)), root);
 
   static bool _needsRecovery(EpubBookRow book) {
     final BookFormat? format = BookFormat.tryParse(book.format);
-    if (book.extractDir.isEmpty ||
+    if (rootRegistry.localPathOrEmpty(book.extractDir).isEmpty ||
         book.bookKey.isEmpty ||
         book.uid.isEmpty ||
         book.chapterCount <= 0 ||
@@ -151,7 +165,7 @@ class BookContentRecovery {
     }
 
     final FileSystemEntityType type = FileSystemEntity.typeSync(
-      book.extractDir,
+      rootRegistry.localPathOrEmpty(book.extractDir),
       followLinks: false,
     );
     if (type != FileSystemEntityType.directory &&
@@ -159,9 +173,16 @@ class BookContentRecovery {
       return false;
     }
     return switch (format) {
-      BookFormat.epub => resolveExtractedEpubRoot(book.extractDir) == null,
+      BookFormat.epub =>
+        resolveExtractedEpubRoot(
+              rootRegistry.localPathOrEmpty(book.extractDir),
+            ) ==
+            null,
       BookFormat.manga => !File(
-        p.join(book.extractDir, kMangaPackageMarker),
+        p.join(
+          rootRegistry.localPathOrEmpty(book.extractDir),
+          kMangaPackageMarker,
+        ),
       ).existsSync(),
       BookFormat.pdf =>
         _safePdfName(book.epubPath) &&
@@ -282,10 +303,12 @@ class BookContentRecovery {
     }
   }
 
+  /// 删本次恢复的暂存（书库根下的 staging、下载中转目录）：写入事务自己的残留
+  /// （[deleteWriteResidue]）。
   static Future<void> _clean(Directory? directory) async {
     if (directory == null) return;
     try {
-      if (await directory.exists()) await directory.delete(recursive: true);
+      await deleteWriteResidue(directory, WriteResidueKind.staging);
     } on FileSystemException {
       // Temporary folders remain eligible for the ordinary import cleanup.
     }

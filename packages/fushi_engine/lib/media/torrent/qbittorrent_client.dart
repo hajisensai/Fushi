@@ -118,6 +118,8 @@ List<TorrentSnapshot> parseQbTorrentInfos(String body) {
       if (e is! Map) continue;
       final dynamic hash = e['hash'];
       if (hash is! String || hash.isEmpty) continue;
+      final String state = e['state'] is String ? e['state'] as String : '';
+      final TorrentStateWord word = torrentStateFromWord(state);
       out.add(
         TorrentSnapshot(
           hash: hash,
@@ -125,7 +127,9 @@ List<TorrentSnapshot> parseQbTorrentInfos(String body) {
           progress: e['progress'] is num
               ? (e['progress'] as num).toDouble()
               : 0,
-          state: e['state'] is String ? e['state'] as String : '',
+          phase: word.phase,
+          downloadDone: word.downloadDone,
+          rawState: state,
           savePath: e['save_path'] is String ? e['save_path'] as String : '',
           contentPath: e['content_path'] is String
               ? e['content_path'] as String
@@ -565,14 +569,35 @@ class QBittorrentClient {
         (isQbActionSuccess(res.statusCode) || res.statusCode == 409);
   }
 
-  /// 列种子：`GET /api/v2/torrents/info`，[category] 非空时只列该分类。
-  Future<List<TorrentSnapshot>> fetchTorrents({String? category}) async {
+  /// 列种子：`GET /api/v2/torrents/info`，[category] 非空时只列该分类，
+  /// [hashes] 非 null 时走 qB 的 `hashes=a|b` 过滤（空集合直接回空，不发请求）。
+  ///
+  /// 列不出来（连不上 / 认证失败 / 非 200）抛 [TorrentBackendUnreachable]，原因取
+  /// [lastFailure]（见 [TorrentBackend.listTorrents] 的契约）。
+  Future<List<TorrentSnapshot>> fetchTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
+    const String path = '/api/v2/torrents/info';
+    if (hashes != null && hashes.isEmpty) return const <TorrentSnapshot>[];
+    final Map<String, String> query = <String, String>{
+      if (category != null) 'category': category,
+      if (hashes != null) 'hashes': (hashes.toList()..sort()).join('|'),
+    };
     final http.Response? res = await _request(
       'GET',
-      '/api/v2/torrents/info',
-      query: category == null ? null : <String, String>{'category': category},
+      path,
+      query: query.isEmpty ? null : query,
     );
-    if (res == null || res.statusCode != 200) return const <TorrentSnapshot>[];
+    if (res == null) {
+      throw TorrentBackendUnreachable(
+        _lastFailure ?? 'qBittorrent request failed: GET $path',
+      );
+    }
+    if (res.statusCode != 200) {
+      _lastFailure = 'HTTP ${res.statusCode} from $path';
+      throw TorrentBackendUnreachable(_lastFailure!);
+    }
     return parseQbTorrentInfos(res.body);
   }
 
@@ -721,7 +746,7 @@ class QBittorrentClient {
   /// 给一个种子追加 Tracker；多个 URL 按 qB Web API 要求以换行分隔。
   ///
   /// 私有种子一律拒绝（qB 后端的**唯一**判据，契约见
-  /// [TorrentTrackerMutationBackend]）：先读 `torrents/properties`，只有确认
+  /// [TorrentBackend.addTrackers]）：先读 `torrents/properties`，只有确认
   /// 「元数据已到且 is_private=false」才发 `addTrackers`。qB 不替我们挂起，
   /// 元数据未到 / 版本太旧不报 is_private 时按私有处理（fail-closed）。
   Future<TorrentTrackerAddResult> addTrackers(

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -208,7 +209,7 @@ void main() {
     required int pageColumns,
     required WidgetTester tester,
   }) async {
-    await settings.setViewMode('paginated');
+    await settings.setViewMode(ReaderViewMode.paginated);
     await settings.setWritingMode(writingMode);
     await settings.setPageSpread(
       pageColumns >= 2 ? ReaderPageSpread.double : ReaderPageSpread.single,
@@ -358,7 +359,7 @@ void main() {
       addTearDown(db.close);
       final ReaderSettings settings = ReaderSettings(db);
       await settings.refreshFromDb();
-      await settings.setViewMode('paginated');
+      await settings.setViewMode(ReaderViewMode.paginated);
       await settings.setWritingMode('horizontal-tb');
       await settings.setPageSpread(ReaderPageSpread.double);
 

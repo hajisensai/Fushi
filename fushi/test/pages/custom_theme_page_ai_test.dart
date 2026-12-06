@@ -11,21 +11,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show kCustomThemeDefaultSeed;
 import 'package:fushi/src/pages/implementations/custom_theme_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _RecordingAppModel extends AppModel {
-  _RecordingAppModel() : super(testPlatformServices());
+  _RecordingAppModel() : super(testPlatformServices()) {
+    themeNotifier = _RecordingAppModelTheme(this);
+  }
 
   final List<CustomThemeEntry> upserts = <CustomThemeEntry>[];
   final List<Color?> audioHighlightWrites = <Color?>[];
+}
+
+/// [_RecordingAppModel] 覆写的 [ThemeNotifier] 成员。
+class _RecordingAppModelTheme extends Fake implements ThemeNotifier {
+  _RecordingAppModelTheme(this._app);
+
+  final _RecordingAppModel _app;
 
   @override
   List<CustomThemeEntry> get customThemes => const <CustomThemeEntry>[];
@@ -38,7 +47,7 @@ class _RecordingAppModel extends AppModel {
 
   @override
   Future<void> upsertCustomTheme(CustomThemeEntry entry) async {
-    upserts.add(entry);
+    _app.upserts.add(entry);
   }
 
   @override
@@ -55,7 +64,7 @@ class _RecordingAppModel extends AppModel {
 
   @override
   Future<void> setAudioHighlightColor(Color? color) async {
-    audioHighlightWrites.add(color);
+    _app.audioHighlightWrites.add(color);
   }
 
   @override
@@ -99,7 +108,12 @@ http.Response _openAiReply(String content) => http.Response(
   headers: <String, String>{'content-type': 'application/json'},
 );
 
-Widget _host(_RecordingAppModel appModel, Widget home) {
+Future<Widget> _host(
+  WidgetTester tester,
+  _RecordingAppModel appModel,
+  Widget home,
+) async {
+  await ensureMemoryPrefs(appModel, tester: tester);
   return ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
@@ -128,7 +142,8 @@ Future<void> _pumpAndRunAi(
   required AiChatClient Function() aiClientFactory,
 }) async {
   await tester.pumpWidget(
-    _host(
+    await _host(
+      tester,
       appModel,
       CustomThemePage(
         resolveAiProvider: () => provider,

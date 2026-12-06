@@ -1,9 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
 /// 可见字符区间 `[start, end)` 的 shell 侧守卫（统计口径「翻走即计 + 覆盖并集」）。
@@ -30,12 +28,15 @@ void main() {
   late String webview;
 
   setUpAll(() {
-    paginated = ReaderPaginationScripts.paginatedShellSource();
-    continuous = ReaderPaginationScripts.continuousShellSource();
-    vn = ReaderVisualNovelScripts.vnShellScript();
-    webview = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
+    paginated = readerEngineModeJs(ReaderViewMode.paginated);
+    continuous = readerEngineModeJs(ReaderViewMode.continuous);
+    vn = readerEngineModeJs(ReaderViewMode.vn);
+    webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    ).replaceAll('\r\n', '\n');
   });
 
   group('三个 shell 都暴露 getLastVisibleCharOffset', () {
@@ -59,7 +60,7 @@ void main() {
       final String body = maskJsComments(
         methodBody(
           vn,
-          'vn.getLastVisibleCharOffset = function()',
+          'getLastVisibleCharOffset: function()',
           lexicon: SourceLexicon.js,
         ),
       );
@@ -271,9 +272,7 @@ void main() {
       // BUG-2492：起点是否在本页由 getLastVisibleCharOffset(start) 校验（不在 → -1），
       // atEnd 的 total 钳位只能盖在已校验通过的 end 上，不能绕过 -1。
       expect(
-        body.contains(
-          'var end = hasEnd ? r.getLastVisibleCharOffset(off) : -1;',
-        ),
+        body.contains('var end = r.getLastVisibleCharOffset(off);'),
         isTrue,
         reason: 'end 必须先经 getLastVisibleCharOffset(start) 校验，atEnd 不得直接取 total',
       );
@@ -283,12 +282,11 @@ void main() {
         reason: 'atEnd 时已校验通过的 end 必须钳到 total（-1 保持 -1）',
       );
       expect(
-        body.contains(
-          "return read + ',' + total + ',' + off + (hasEnd ? ',' + end : '');",
-        ),
+        body.contains("return read + ',' + total + ',' + off + ',' + end;"),
         isTrue,
         reason:
-            '返回 current,total,start,end 四段（无 getLastVisibleCharOffset 的旧 shell 不追加）',
+            '返回 current,total,start,end 四段（getLastVisibleCharOffset 是三种 mode 都有的'
+            '宿主契约，没有「不追加」的旧 shell）',
       );
     });
   });

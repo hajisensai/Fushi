@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -19,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// BUG-1839：「系列」页的准入资格。
@@ -31,6 +33,8 @@ import '../helpers/test_platform_services.dart';
 /// 是折叠方式（合集折成一张封面卡 vs 逐条平铺），不是刮削资格。下面四条把这个
 /// 契约钉死，避免再按 provider 给页面加准入门。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -115,7 +119,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title),
-      videoPath: Value<String>('/abs/$uid.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$uid.mp4')),
       importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
     ),
   );

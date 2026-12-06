@@ -266,11 +266,11 @@ void main() {
       );
       expect(
         fw.headwordFieldId,
-        srsFushiCardFieldId(kProfile, FushiCardFields.term),
+        srsFushiCardFieldId(kProfile, FushiFieldRole.term.fushiCardName),
       );
       expect(
         fw.readingFieldId,
-        srsFushiCardFieldId(kProfile, FushiCardFields.termReading),
+        srsFushiCardFieldId(kProfile, FushiFieldRole.termReading.fushiCardName),
       );
     });
   });
@@ -360,13 +360,13 @@ void main() {
       fushiNote = await s.createNote(
         noteTypeId: s.fushiCardNoteTypeId,
         fieldsById: <String, String>{
-          fushiField(FushiCardFields.term): '見る',
-          fushiField(FushiCardFields.termReading): 'みる',
+          fushiField(FushiFieldRole.term.fushiCardName): '見る',
+          fushiField(FushiFieldRole.termReading.fushiCardName): 'みる',
         },
       );
       t += 60000;
       final String c1 = (await s.cardsOfNote(lapisReviewed)).single.id;
-      await s.answer(c1, 3, durationMs: 90000);
+      await s.answer(c1, 3, durationMs: 90000, questionMs: 70000);
       t += 600000;
       await s.answer(c1, 3, durationMs: 3000);
       t += 60000;
@@ -488,6 +488,14 @@ void main() {
           hasLength(4),
         );
 
+        // 翻面前用时表：只有记了它的复习有一行（这里只有那条 90 s 的），time 仍是合计。
+        final List<Row> timing = db
+            .select('SELECT id, question_ms FROM fushi_revlog_timing')
+            .toList();
+        expect(timing, hasLength(1));
+        expect(timeOf[timing.single['id']], 90000);
+        expect(timing.single['question_ms'], 70000);
+
         // 元信息。
         final Map<String, String> meta = <String, String>{
           for (final Row r in db.select(
@@ -497,7 +505,7 @@ void main() {
         };
         expect(meta, <String, String>{
           'format': 'fushi-srs-donation',
-          'version': '1',
+          'version': '2',
           'donor_id': srsDonationIdentity(kProfile).donorId,
           'exported_at': '$t',
           'app_version': '9.9.9+1',

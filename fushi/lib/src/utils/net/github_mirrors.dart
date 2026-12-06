@@ -97,6 +97,40 @@ bool isTransportFailure(Object error) =>
     error is TlsException ||
     error is http.ClientException;
 
+/// 按 [gitHubMirrorCandidates] 的顺序对 [url] 逐个试 [attempt]，全仓「直连权威、
+/// 传输失败才换镜像」的唯一实现（Mihon 仓库 / APK 与 LNReader 仓库 / 插件共用，
+/// BUG-1875）。
+///
+/// - [attempt] 要把「内容可用」的判定也做完（解析 / 格式校验在里面跑）：公共 gh
+///   代理限流时常回 200 + 一页 HTML，解析放到外面就等于第一个镜像返 HTML 整轮就结束。
+/// - 直连只有 [isTransportFailure] 才轮到镜像；服务端已答复的错误立即抛出。镜像的
+///   任何失败都只是「换下一个」。
+/// - [exhausted] 返回 true 时不再换镜像（调用方的总时限）。
+/// - 全部失败时抛**直连**的原始错误：排在最后的死镜像的 DNS 失败对用户没有诊断价值。
+Future<T> fetchWithGitHubMirrors<T>(
+  Uri url,
+  Future<T> Function(Uri candidate) attempt, {
+  bool Function()? exhausted,
+}) async {
+  Object? directError;
+  StackTrace? directStack;
+  final List<Uri> candidates = gitHubMirrorCandidates(url);
+  for (int index = 0; index < candidates.length; index++) {
+    final bool isDirect = index == 0;
+    if (!isDirect && (exhausted?.call() ?? false)) break;
+    try {
+      return await attempt(candidates[index]);
+    } on Object catch (error, stack) {
+      if (isDirect) {
+        if (!isTransportFailure(error)) rethrow;
+        directError = error;
+        directStack = stack;
+      }
+    }
+  }
+  Error.throwWithStackTrace(directError!, directStack!);
+}
+
 /// jsDelivr 的独立 CDN 边缘网络（同一 GitHub 仓库内容）。单个边缘节点对某文件
 /// 缓存未命中 / 限流 / 抖动时换一个独立网络即可成；中国大陆通常可达。
 const List<String> kJsDelivrHosts = <String>[

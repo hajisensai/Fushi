@@ -27,7 +27,9 @@ void main() {
         reason: '开页必须 seed 隐藏热槽，使弹窗 WebView 冷加载一次后全程复用',
       );
       expect(
-        pageSrc.contains('_popup.lowMemory = _appModel.lowMemoryMode'),
+        pageSrc.contains(
+          '_popup.lowMemory = _appModel.prefsRepo.lowMemoryMode',
+        ),
         isTrue,
         reason: 'seed 前须按 lowMemory 决定是否保留热槽（对齐 home_dictionary_page）',
       );

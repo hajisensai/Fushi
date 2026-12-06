@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_unified_search.dart';
-import 'package:fushi_core/fushi_core.dart' show MusicTrackRow;
+import 'package:fushi_core/fushi_core.dart' show MusicTrackRow, rootRegistry;
 import 'package:fushi_corpus/fushi_corpus.dart'
     show CorpusHit, CorpusSourceKind;
 import 'package:fushi_music/fushi_music.dart' show MusicPluginManifest;
@@ -34,7 +34,7 @@ CorpusHit _hit(String uid, int pos, String text) => CorpusHit(
 
 MusicTrackRow _track(String uid) => MusicTrackRow(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: uid,
   isLossless: true,
   fileMtimeAt: 1,

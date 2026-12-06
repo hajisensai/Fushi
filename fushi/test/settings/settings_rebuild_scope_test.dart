@@ -71,6 +71,7 @@ void main() {
 
   Widget harness(AppModel appModel) {
     return ProviderScope(
+      overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
       child: MaterialApp(
         theme: ThemeData(useMaterial3: true),
         home: Consumer(
@@ -80,7 +81,6 @@ void main() {
               refreshHost = () => setState(() {});
               final SettingsContext settingsContext = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () => setState(() {}),

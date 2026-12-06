@@ -1,3 +1,10 @@
+// tests-for-changes: fushi/lib/src/lookup/**
+// tests-for-changes: fushi/lib/src/pages/implementations/**
+// tests-for-changes: fushi/lib/src/platform/**
+// tests-for-changes: fushi/windows/runner/**
+// tests-for-changes: native/galgame_hook/hook/**
+// tests-for-changes: native/galgame_hook/include/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
