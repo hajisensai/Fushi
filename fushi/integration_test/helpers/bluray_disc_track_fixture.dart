@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_disc_menu.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:path/path.dart' as p;
@@ -30,7 +31,7 @@ Future<void> seedPersistedBlurayTextSubtitle({
   );
   await repo.saveSubtitleSelection(
     bookUid: bookUid,
-    subtitleSource: file.path,
+    subtitleSource: storedSubtitleSourceOf(file.path),
     cues: <AudioCue>[
       AudioCue()
         ..bookKey = bookUid
@@ -113,12 +114,13 @@ Future<void> selectFushiSubtitleOffByFocus({
   await _waitForTracks(tester, hooks, () {
     final VideoFushiTestHooks? current = hooks();
     return current?.debugDiscTrackOwner == VideoDiscTrackOwner.fushi &&
-        current?.debugCurrentSubtitleSource == SubtitleSource.offSentinel &&
+        current?.debugCurrentSubtitleSource ==
+            const SubtitleTrackOff().persisted &&
         current?.debugActiveSubtitleTrackId == 'no';
   }, 'Fushi subtitle Off override');
   expect(
     (await repo.getByBookUid(bookUid))!.subtitleSource,
-    SubtitleSource.offSentinel,
+    StoredSubtitleSource.off,
   );
   if (off.evaluate().isNotEmpty) {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);

@@ -12,11 +12,10 @@ import 'package:fushi/src/models/preference_keys.dart'
         kWhatsNewSeenSeqPrefKey,
         kWhatsNewSeenVersionPrefKey,
         kWorkProfileSessionPrefKey;
-import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
-    show kPageBackdropDeviceLocalPrefKeys;
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi/src/prefs/pref_path_shapes.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellLayoutInstallDefault;
-import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show
         kDownloadExecutionHostPrefKey,
@@ -42,6 +41,9 @@ import 'package:fushi/src/sync/remote_video_list_store.dart'
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show kInterconnectAudiobookRevisionsPrefKey;
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
+import 'package:fushi/src/sync/host_keyed_state.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show applyIssuedInterconnectToken, InterconnectAddressOwnerConflict;
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
@@ -61,7 +63,10 @@ import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/collection_sync_baseline.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
-    show kSyncWebHistoryPrefKey, readWebHistorySyncEnabled;
+    show
+        kAggregateLastPushedHashPrefBase,
+        kSyncWebHistoryPrefKey,
+        readWebHistorySyncEnabled;
 export 'package:fushi_engine/sync/sync_channel_scope.dart'
     show SyncChannelScope;
 
@@ -74,9 +79,10 @@ export 'package:fushi_engine/sync/sync_channel_scope.dart'
 /// M1b）按 `clientDeviceId` 逐台派发，而列表里的地址可能属于**不同的 host**
 /// （LAN 发现里点谁配谁，每次都往同一个列表 append）。凭据若只有一个全局槽，
 /// 配对第二台就会把第一台的 token 覆盖掉——之后第一台地址排在前面、依然可达、
-/// 却用着第二台的 token → 401。故 token 落在**地址行上**，[token] 为空的行
-/// （老配置 / 手动加的同 host 备用地址）回落到全局键，行为与升级前逐字一致。
-class FushiClientUrl {
+/// 却用着第二台的 token → 401。故 token 落在**地址行上**；v185 起只有行内凭据（全局
+/// 回落键已实体化成各行的行内凭据后删除，拍板台 `design-b5-host-repair-evidence` c），
+/// [token] 为空的行就是还没有凭据、等配对的地址。
+class FushiClientUrl implements HostAddressFacts {
   const FushiClientUrl({
     required this.url,
     this.enabled = true,
@@ -87,32 +93,39 @@ class FushiClientUrl {
     this.learned = false,
     this.addressKind,
     this.lookupEnabled = true,
+    this.aliasMergePending = false,
   });
 
+  @override
   final String url;
   final bool enabled;
 
   /// https 端点的证书 SHA-256 指纹钉扎值（aa:bb:.. 形式）。null = 明文 http
   /// 老路径不钉扎（向后兼容）；非 null = https 路径，client 用它做指纹钉扎。
   /// M0 仅落地字段，钉扎接线在 M1。
+  @override
   final String? fingerprintSha256;
 
   /// 对端展示名（M0 仅落地，UI/配对在 M1 使用）。
   final String? deviceName;
 
-  /// 本地址专属的访问凭据（BUG-1550）。配对成功时写在这里；null/空 = 老配置或
-  /// 同 host 的备用地址，回落全局 `sync_hibiki_client_token`。
+  /// 本地址专属的访问凭据（BUG-1550）。配对成功时写在这里（同一台 host 的全部地址
+  /// 一起换，53NT7G_tSO）；null/空 = 这条地址还没有凭据，用不了，等配对或手贴凭据。
   ///
   /// 该字段随 `sync_hibiki_client_urls` 落库，而该键已在
   /// [SyncRepository.deviceLocalPrefKeys] 的设备本地清单里，故不会随备份/同步
-  /// 携带出设备（与全局 token 键同待遇）。
+  /// 携带出设备（与行内凭据同待遇）。
+  @override
   final String? token;
 
   /// 这条地址属于哪台 host（host 的稳定设备 id，来自 `/api/ping` 与
   /// `/api/host/addresses` 回报的 `hostId`）。同 hostId 的多条地址是**同一台机器**的不同路径（LAN / IPv6 /
   /// 组网 / 公网 / P2P），选路时组内并发、列设备时合并为一台。null = 老条目或
   /// 老 host，单独成组，行为与升级前逐字一致
-  /// （docs/specs/2026-09-28-interconnect-remote-reach.md §1）。
+  /// （docs/specs/2026-09-28-interconnect-remote-reach.md §1）。读时归一：空白串当没有
+  /// （[FushiClientUrl.fromJson]）。这台 host 的身份一律经 [HostIdentity.of] 判，不在
+  /// 调用方拿它与地址各拼一套口径。
+  @override
   final String? hostId;
 
   /// 由 host 公布的地址集自动学到（而非用户手输）。只有 learned 条目会被后续
@@ -130,6 +143,11 @@ class FushiClientUrl {
   /// [token] 同为设备本地。同一台 host 的多条地址由设置页一起改。
   final bool lookupEnabled;
 
+  /// v185 把这条老地址的认领实体化成行上 [hostId] 时打的标记：它升级前按自己的地址伪
+  /// id 记账的状态（旧口径别名）还没并进这台 host 的规范键。启动归并
+  /// （[SyncRepository.settleHostKeys]）并掉后在同一事务清掉，此后恒为 false。
+  final bool aliasMergePending;
+
   /// 这条地址此刻能否承担远端**词典**查词：已启用且没关掉 [lookupEnabled]。
   bool get isDictionaryLookupCandidate => enabled && lookupEnabled;
 
@@ -144,6 +162,7 @@ class FushiClientUrl {
     if (addressKind != null) 'kind': addressKind,
     // 只记非默认值：默认开着的老条目写回后逐字节不变。
     if (!lookupEnabled) 'lookupEnabled': false,
+    if (aliasMergePending) 'aliasMergePending': true,
   };
 
   factory FushiClientUrl.fromJson(Map<String, dynamic> json) => FushiClientUrl(
@@ -152,10 +171,14 @@ class FushiClientUrl {
     fingerprintSha256: json['fingerprintSha256'] as String?,
     deviceName: json['deviceName'] as String?,
     token: json['token'] as String?,
-    hostId: json['hostId'] as String?,
+    hostId: switch ((json['hostId'] as String?)?.trim()) {
+      final String id when id.isNotEmpty => id,
+      _ => null,
+    },
     learned: json['learned'] as bool? ?? false,
     addressKind: json['kind'] as String?,
     lookupEnabled: json['lookupEnabled'] as bool? ?? true,
+    aliasMergePending: json['aliasMergePending'] as bool? ?? false,
   );
 
   /// 复制并覆盖部分字段（不可变更新）。`null` 入参保留原值；要显式清空请直接构造。
@@ -169,6 +192,7 @@ class FushiClientUrl {
     bool? learned,
     String? addressKind,
     bool? lookupEnabled,
+    bool? aliasMergePending,
   }) => FushiClientUrl(
     url: url ?? this.url,
     enabled: enabled ?? this.enabled,
@@ -179,80 +203,102 @@ class FushiClientUrl {
     learned: learned ?? this.learned,
     addressKind: addressKind ?? this.addressKind,
     lookupEnabled: lookupEnabled ?? this.lookupEnabled,
+    aliasMergePending: aliasMergePending ?? this.aliasMergePending,
+  );
+
+  /// 行内凭据换成 [token]（null = 清掉），其余字段原样（[copyWith] 清不掉字段）。
+  FushiClientUrl withToken(String? token) => FushiClientUrl(
+    url: url,
+    enabled: enabled,
+    fingerprintSha256: fingerprintSha256,
+    deviceName: deviceName,
+    token: token,
+    hostId: hostId,
+    learned: learned,
+    addressKind: addressKind,
+    lookupEnabled: lookupEnabled,
+    aliasMergePending: aliasMergePending,
+  );
+
+  /// 清掉 [aliasMergePending]（启动归并并掉旧口径别名之后），其余字段原样。
+  FushiClientUrl withoutAliasMergePending() => FushiClientUrl(
+    url: url,
+    enabled: enabled,
+    fingerprintSha256: fingerprintSha256,
+    deviceName: deviceName,
+    token: token,
+    hostId: hostId,
+    learned: learned,
+    addressKind: addressKind,
+    lookupEnabled: lookupEnabled,
   );
 }
-
-/// 服务器托管词典（`remote_dictionary_metadata`）按哪个 host 身份归档：配对记下的
-/// [FushiClientUrl.hostId]；老条目没有 hostId 时用地址本身（去掉首尾空白与结尾 `/`）
-/// 充当伪 id——与 `InterconnectSyncBackend.connectedHostIdentity` 对老条目的口径一致，
-/// 同步编排的词典阶段拿到的身份与这里算出的能对上。
-String remoteDictionaryHostIdOf(FushiClientUrl candidate) {
-  final String? hostId = candidate.hostId;
-  if (hostId != null && hostId.isNotEmpty) return hostId;
-  final String url = candidate.url.trim();
-  return url.endsWith('/') ? url.substring(0, url.length - 1) : url;
-}
-
-/// [remoteDictionaryHostIdOf] 给出的是不是**地址充当的伪 id**（老条目没有 hostId，
-/// 拿 URL 顶上）。伪 id 是服务器地址，配置导出时必须剔掉（不把用户的服务器地址带出
-/// 本机）；真 hostId 是不透明的设备 id，照常导出。
-bool isRemoteDictionaryPseudoHostId(String hostId) => hostId.contains('://');
 
 /// 「用这台服务器查词典」是按 host 的设置：一台 host 原有的地址全都关掉了它时，
 /// 这次写入里**新加入**这台 host 的地址（新 URL，或原有 URL 新归到这台 host）也跟着
 /// 关掉——否则配对学到一条新地址 / 手动加一条地址后，用户关掉的 host 会悄悄重新
 /// 参与查词。原有地址的值（含用户刚在设置页整组打开）一律不动。没有任何变化时原样
-/// 返回 [after]（调用方靠 `identical` 判断要不要落库）。
+/// 返回 [after]（调用方靠 `identical` 判断要不要落库）。host 按 [HostIdentity.of]
+/// 归组（写入前后各用各自那批行判）。
 List<FushiClientUrl> inheritInterconnectLookupDisabled(
   List<FushiClientUrl> before,
   List<FushiClientUrl> after,
 ) {
-  final Map<String, bool> allOffByHost = <String, bool>{};
-  final Set<String> knownMembership = <String>{};
+  final HostIdentityBook<FushiClientUrl> was = HostIdentityBook<FushiClientUrl>(
+    before,
+  );
+  final Map<HostIdentity, bool> allOffByHost = <HostIdentity, bool>{};
+  final Set<(HostIdentity, String)> knownMembership =
+      <(HostIdentity, String)>{};
   for (final FushiClientUrl u in before) {
-    final String host = remoteDictionaryHostIdOf(u);
+    final HostIdentity? host = was.identityOf(u);
+    if (host == null) continue;
     allOffByHost[host] = (allOffByHost[host] ?? true) && !u.lookupEnabled;
-    knownMembership.add('$host\u0000${u.url}');
+    knownMembership.add((host, u.url));
   }
   if (!allOffByHost.containsValue(true)) return after;
-  bool changed = false;
-  final List<FushiClientUrl> out = <FushiClientUrl>[
+  final HostIdentityBook<FushiClientUrl> now = HostIdentityBook<FushiClientUrl>(
+    after,
+  );
+  bool joinsDisabledHost(FushiClientUrl u) {
+    if (!u.lookupEnabled) return false;
+    final HostIdentity? host = now.identityOf(u);
+    return host != null &&
+        allOffByHost[host] == true &&
+        !knownMembership.contains((host, u.url));
+  }
+
+  if (!after.any(joinsDisabledHost)) return after;
+  return <FushiClientUrl>[
     for (final FushiClientUrl u in after)
-      if (u.lookupEnabled &&
-          allOffByHost[remoteDictionaryHostIdOf(u)] == true &&
-          !knownMembership.contains(
-            '${remoteDictionaryHostIdOf(u)}\u0000${u.url}',
-          ))
-        () {
-          changed = true;
-          return u.copyWith(lookupEnabled: false);
-        }()
-      else
-        u,
+      joinsDisabledHost(u) ? u.copyWith(lookupEnabled: false) : u,
   ];
-  return changed ? out : after;
 }
 
-/// [urls] 里此刻承担远端词典查词的 host 身份集合（[FushiClientUrl.isDictionaryLookupCandidate]
-/// 的地址按 [remoteDictionaryHostIdOf] 归组）。词典仓库只把这些 host 的目录行混进查词过滤。
-Set<String> remoteDictionaryLookupHostIdsOf(Iterable<FushiClientUrl> urls) =>
-    <String>{
-      for (final FushiClientUrl u in urls)
-        if (u.isDictionaryLookupCandidate) remoteDictionaryHostIdOf(u),
-    };
+/// [book] 里此刻承担远端词典查词的 host 键集合（[FushiClientUrl.isDictionaryLookupCandidate]
+/// 的地址按 [HostIdentity.of] 归组，取 [HostIdentity.key]）。词典仓库只把这些 host 的
+/// 目录行混进查词过滤。
+Set<String> remoteDictionaryLookupHostIdsOf(
+  HostIdentityBook<FushiClientUrl> book,
+) => <String>{
+  for (final FushiClientUrl u in book.rows)
+    if (u.isDictionaryLookupCandidate)
+      if (book.identityOf(u) case final HostIdentity host) host.key,
+};
 
-/// BUG-1550：解析某个候选地址该用哪份凭据——地址行自带的 [FushiClientUrl.token]
-/// 优先，为空时回落全局 token（老配置 / 同 host 的备用地址）。两者都空返回 null，
-/// 调用方按「未配置凭据」处理。
-///
-/// 抽成顶层函数而非 [SyncRepository] 方法：全部消费方（sync backend / POST 传输层 /
-/// 漫画 OCR client）都已经各自把候选列表与全局 token 读在手上，这里只做纯选择，
-/// 不再多打一次库。
-String? interconnectTokenFor(FushiClientUrl candidate, String? fallbackToken) {
-  final String? own = candidate.token;
-  if (own != null && own.isNotEmpty) return own;
-  if (fallbackToken != null && fallbackToken.isNotEmpty) return fallbackToken;
-  return null;
+/// BUG-1550：某个候选地址的凭据——地址行自带的 [FushiClientUrl.token]（v185 起没有
+/// 全局回落）。空返回 null，调用方按「未配置凭据」处理。
+String? interconnectTokenFor(FushiClientUrl candidate) =>
+    hostAddressCredential(candidate);
+
+/// 设置页「手动填写」输入框显示的凭据：[urls] 每一行都带行内凭据且彼此相同时是它
+/// （手贴凭据写到每一行后就是这个形状），否则 null（各台 host 各有一份，没有「一份
+/// 共同的」可显示）。
+String? interconnectSharedToken(List<FushiClientUrl> urls) {
+  final Set<String?> tokens = <String?>{
+    for (final FushiClientUrl u in urls) interconnectTokenFor(u),
+  };
+  return tokens.length == 1 ? tokens.single : null;
 }
 
 /// TODO-961 M1：当一个已记录非空指纹的 https 候选地址再次出现、但带来的新指纹与
@@ -282,12 +328,20 @@ const String kSyncSettingsEnabledPrefKey = 'sync_settings_enabled';
 /// [SyncRepository.isBackupMergeSettingsEnabled]）。
 const String kBackupMergeSettingsPrefKey = 'backup_merge_import_settings';
 
+/// 互联配对配置的读取面：地址行（凭据在行上）。`InterconnectHostChannel` 只认它，
+/// 不认某一种存法——[SyncRepository] 每次读库；互联同步后端的会话交出它在
+/// `restoreAuth` 时读到的那份快照（一次同步几千个请求，不为每个请求读两次库）。
+abstract interface class InterconnectPairingSource {
+  /// 配对地址行的身份账本：通道按它选地址、判「这条地址是哪台 host」。
+  Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook();
+}
+
 /// 同步配置和缓存的持久化层（基于 Preferences 表）。
 ///
 /// 桌面 OAuth 凭据（refresh token, client secret）存储在用户级 SQLite 数据库中，
 /// 采用 base64 编码。安全模型与 gcloud/aws-cli 等桌面 CLI 工具一致：
 /// 依赖操作系统文件权限保护用户数据目录。
-class SyncRepository {
+class SyncRepository implements InterconnectPairingSource {
   SyncRepository(this._db);
   final FushiDatabase _db;
 
@@ -320,6 +374,11 @@ class SyncRepository {
   // 行为开关，随备份恢复（与上面两个自动同步开关同类）。
   static const _keySrsAutoSync = 'srs_sync_auto';
   static const _keyLastSyncMs = 'sync_last_sync_ms';
+  // 已废弃的 "SMB"（实为 WebDAV 网关）后端的存量键：只有一次性迁移
+  // [migrateSmbToWebDav] 读它们、读完删掉。键名冻结，不得被别的功能复用。
+  static const _keyLegacySmbUrl = 'sync_smb_webdav_url';
+  static const _keyLegacySmbUsername = 'sync_smb_username';
+  static const _keyLegacySmbPassword = 'sync_smb_password';
   static const _keyCollectionsBaselineMs = 'sync_collections_baseline_ms';
   // 删除墓碑消费的因果基线：描述「本设备见过远端删除标记到什么时刻」。远端墓碑
   // deletedAt 晚于它才是「新闻」（弹逐条确认），早于它视为本设备已处理过、不再反复弹。
@@ -335,12 +394,10 @@ class SyncRepository {
   static const _keyStreamVideoPullSinceMs = 'sync_stream_video_pull_since_ms';
   // 删除墓碑**推送**的因果基线（互联通道专用，与上面的消费基线镜像对称）：描述
   // 「本设备已把删除推给对端 host 到什么时刻」。deletedAt 晚于它的墓碑才需要推。
-  //
   // 为什么不复用墓碑行上的 `remotePublishedAt`：那个字段的语义是「已写进云端
   // `__tombstones__` 资产」。互联推送去标它，会让同时配了云备份的设备在云通道
   // `syncDeletionTombstones` 的 `remotePublishedAt == 0` 过滤里永远跳过这条——只连
   // 云的第三台设备就再也收不到这次删除了。两个通道各记各的账。
-  //
   // 设备本地（[deviceLocalPrefKeys]）：随备份跨设备会让新设备以为自己已经推过一批
   // 它从没连过的 host。
   static const _keyDeletionTombstonesPushBaselineMs =
@@ -439,42 +496,31 @@ class SyncRepository {
   static const String syncAudioBookPreferenceKey = _keySyncAudioBook;
 
   // ── Folder cache（按通道分槽，BUG-1576） ───────────────────────────
-  //
   // 根 folderId 与「书名→folderId」映射描述的是**某一个远端**的目录布局，绝不是
   // 设备的属性。双通道并存后共用一份全局键 = 后写者覆盖先写者，而互联/WebDAV 的
   // folderId 是绝对 URL，被另一条通道读回后会连同自己的凭据发往对端主机
   // （webdav_ops 的 buildRequest 对绝对 URL 直接 open + 附 Authorization）。
   // 故读写一律带 [SyncChannelScope]。
 
-  Future<String?> getRootFolderId(SyncChannelScope scope) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyRootFolderId))))
-            .getSingleOrNull();
-    return row?.value;
-  }
+  Future<String?> getRootFolderId(SyncChannelScope scope) =>
+      _db.getPref(scope.key(_keyRootFolderId));
 
   Future<void> setRootFolderId(SyncChannelScope scope, String? id) async {
     final String key = scope.key(_keyRootFolderId);
     if (id == null) {
-      await (_db.delete(_db.preferences)..where((t) => t.key.equals(key))).go();
+      await _db.deletePrefs(<String>[key]);
       return;
     }
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: id),
-        );
+    await _db.putPrefRowUnstamped(key, id);
   }
 
   Future<Map<String, String>> getFolderCache(SyncChannelScope scope) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyFolderCache))))
-            .getSingleOrNull();
-    if (row == null) return {};
-    return Map<String, String>.from(
-      jsonDecode(row.value) as Map<String, dynamic>,
+    final String? raw = await _db.getPref(scope.key(_keyFolderCache));
+    if (raw == null) return {};
+    return parseUntrusted<Object?, Map<String, String>>(
+      'sync folder cache',
+      jsonDecode(raw),
+      (Object? json) => Map<String, String>.from(json! as Map<String, dynamic>),
     );
   }
 
@@ -482,28 +528,21 @@ class SyncRepository {
     SyncChannelScope scope,
     Map<String, String> cache,
   ) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: scope.key(_keyFolderCache),
-            value: jsonEncode(cache),
-          ),
-        );
+    await _db.putPrefRowUnstamped(
+      scope.key(_keyFolderCache),
+      jsonEncode(cache),
+    );
   }
 
   /// [scope] 通道的云盘内容判型缓存（`CloudLegacyMangaSniffer`）；没有或损坏返回空表。
   Future<Map<String, Object?>> getContentSniffCache(
     SyncChannelScope scope,
   ) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyContentSniffCache))))
-            .getSingleOrNull();
-    if (row == null) return <String, Object?>{};
+    final String? raw = await _db.getPref(scope.key(_keyContentSniffCache));
+    if (raw == null) return <String, Object?>{};
     final Object? decoded;
     try {
-      decoded = jsonDecode(row.value);
+      decoded = jsonDecode(raw);
     } on FormatException {
       // 缓存行坏了就当没有缓存：最坏是重新嗅探一遍，不影响任何用户数据。
       return <String, Object?>{};
@@ -517,24 +556,17 @@ class SyncRepository {
     SyncChannelScope scope,
     Map<String, Object?> entries,
   ) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: scope.key(_keyContentSniffCache),
-            value: jsonEncode(entries),
-          ),
-        );
+    await _db.putPrefRowUnstamped(
+      scope.key(_keyContentSniffCache),
+      jsonEncode(entries),
+    );
   }
 
   Future<void> clearFolderCache(SyncChannelScope scope) async {
-    await (_db.delete(_db.preferences)..where(
-          (t) => t.key.isIn(<String>[
-            scope.key(_keyRootFolderId),
-            scope.key(_keyFolderCache),
-          ]),
-        ))
-        .go();
+    await _db.deletePrefs(<String>[
+      scope.key(_keyRootFolderId),
+      scope.key(_keyFolderCache),
+    ]);
   }
 
   /// 清掉**所有**通道的 folder 缓存（含解耦前的旧全局键）。
@@ -551,7 +583,7 @@ class SyncRepository {
         scope.key(_keyFolderCache),
       ],
     ];
-    await (_db.delete(_db.preferences)..where((t) => t.key.isIn(keys))).go();
+    await _db.deletePrefs(keys);
   }
 
   /// 一次性清理解耦前的**全局** folder 缓存键（BUG-1576 迁移）。
@@ -565,10 +597,7 @@ class SyncRepository {
   ///
   /// 幂等：键已不存在时是 no-op。
   Future<void> migrateFolderCacheToPerChannel() async {
-    await (_db.delete(_db.preferences)..where(
-          (t) => t.key.isIn(<String>[_keyRootFolderId, _keyFolderCache]),
-        ))
-        .go();
+    await _db.deletePrefs(<String>[_keyRootFolderId, _keyFolderCache]);
   }
 
   // ── Sync settings ─────────────────────────────────────────────────
@@ -673,8 +702,8 @@ class SyncRepository {
   /// 刚同步过的通道当成从未同步、立刻再跑一轮）。写侧只写本槽位。
   Future<int?> getLastSyncMs(SyncChannelScope scope) async {
     final s =
-        await _getStringOrNull(scope.key(_keyLastSyncMs)) ??
-        await _getStringOrNull(_keyLastSyncMs);
+        await _db.getPref(scope.key(_keyLastSyncMs)) ??
+        await _db.getPref(_keyLastSyncMs);
     return s == null ? null : int.tryParse(s);
   }
 
@@ -704,7 +733,7 @@ class SyncRepository {
   /// 7c 视频刮削元数据增量拉取基线：上次从该通道见过的最大 host `updatedAt`
   /// （毫秒）。0 = 从未拉过（全量）。设备本地、按通道分槽。
   Future<int> getVideoMetadataSyncSinceMs(SyncChannelScope scope) async {
-    final String? s = await _getStringOrNull(
+    final String? s = await _db.getPref(
       scope.key(_keyVideoMetadataSyncSinceMs),
     );
     return s == null ? 0 : int.tryParse(s) ?? 0;
@@ -717,7 +746,7 @@ class SyncRepository {
   /// 0 = 从未拉过（全量）。设备本地、按通道分槽。
   Future<int> getStreamVideoPullSinceMs(SyncChannelScope scope) async =>
       _parseStreamVideoPullSinceMs(
-        await _getStringOrNull(scope.key(_keyStreamVideoPullSinceMs)),
+        await _db.getPref(scope.key(_keyStreamVideoPullSinceMs)),
       );
 
   /// [getStreamVideoPullSinceMs] 的快照版：从一份已读好的整表偏好（`getAllPrefs`）里
@@ -750,8 +779,8 @@ class SyncRepository {
   /// 墓碑重新当成新闻、逐条再弹一遍）。写侧只写本槽位。
   Future<int> getDeletionTombstonesBaselineMs(SyncChannelScope scope) async {
     final String? s =
-        await _getStringOrNull(scope.key(_keyDeletionTombstonesBaselineMs)) ??
-        await _getStringOrNull(_keyDeletionTombstonesBaselineMs);
+        await _db.getPref(scope.key(_keyDeletionTombstonesBaselineMs)) ??
+        await _db.getPref(_keyDeletionTombstonesBaselineMs);
     return s == null ? 0 : int.tryParse(s) ?? 0;
   }
 
@@ -768,9 +797,7 @@ class SyncRepository {
   /// （[getDeletionTombstonesBaselineMs]）也是同样的全局口径，两侧保持一致。
   /// 设备本地（[deviceLocalPrefKeys]），理由见键定义处注释。
   Future<int> getDeletionTombstonesPushBaselineMs() async {
-    final String? s = await _getStringOrNull(
-      _keyDeletionTombstonesPushBaselineMs,
-    );
+    final String? s = await _db.getPref(_keyDeletionTombstonesPushBaselineMs);
     return s == null ? 0 : int.tryParse(s) ?? 0;
   }
 
@@ -780,30 +807,26 @@ class SyncRepository {
   // ── Desktop OAuth credentials ──────────────────────────────────────
 
   Future<String?> getDesktopCredentials() async {
-    final encoded = await _getStringOrNull(_keyDesktopCredentials);
+    final encoded = await _db.getPref(_keyDesktopCredentials);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
   Future<void> setDesktopCredentials(String? json) async {
     if (json == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyDesktopCredentials))).go();
+      await _deleteKey(_keyDesktopCredentials);
       return;
     }
     await _setString(_keyDesktopCredentials, _encodeSecret(json));
   }
 
   Future<void> clearDesktopSession() async {
-    await (_db.delete(
-      _db.preferences,
-    )..where((t) => t.key.equals(_keyDesktopCredentials))).go();
+    await _deleteKey(_keyDesktopCredentials);
   }
 
   // ── Backend type ───────────────────────────────────────────────────
 
   Future<SyncBackendType> getBackendType() async {
-    final raw = await _getStringOrNull(_keyBackendType);
+    final raw = await _db.getPref(_keyBackendType);
     if (raw == null) return SyncBackendType.googleDrive;
     for (final type in SyncBackendType.values) {
       if (type.name == raw) return type;
@@ -877,24 +900,20 @@ class SyncRepository {
   /// `sync_smb_*` 死键。仅当对应 WebDAV 字段为空时才搬运，绝不覆盖用户已有的
   /// WebDAV 配置。幂等：无 SMB 数据时是 no-op。
   ///
-  /// 用原始 key 字符串而非常量，因为 SMB 的 key 常量已随后端一并删除；迁移代码
-  /// 必须独立于已删除的符号。
+  /// 键名是迁移自己的存量常量（[_keyLegacySmbUrl] 等），与已随后端删除的 SMB 符号
+  /// 无关。
   Future<void> migrateSmbToWebDav() async {
-    const String kSmbUrl = 'sync_smb_webdav_url';
-    const String kSmbUser = 'sync_smb_username';
-    const String kSmbPass = 'sync_smb_password';
-
-    final String? backend = await _getStringOrNull(_keyBackendType);
+    final String? backend = await _db.getPref(_keyBackendType);
     if (backend == 'smb') {
       // All-or-nothing: only seed WebDAV from SMB when there's no existing
       // WebDAV config at all. Avoids a hybrid (URL from one source, password
       // from the other) when the user had configured both.
-      final bool hasWebDav = (await _getStringOrNull(_keyWebDavUrl)) != null;
+      final bool hasWebDav = (await _db.getPref(_keyWebDavUrl)) != null;
       if (!hasWebDav) {
-        final String? smbUrl = await _getStringOrNull(kSmbUrl);
-        final String? smbUser = await _getStringOrNull(kSmbUser);
+        final String? smbUrl = await _db.getPref(_keyLegacySmbUrl);
+        final String? smbUser = await _db.getPref(_keyLegacySmbUsername);
         // 密码以 base64 存储，原样搬运（不解码再编码，避免双重编码）。
-        final String? smbPass = await _getStringOrNull(kSmbPass);
+        final String? smbPass = await _db.getPref(_keyLegacySmbPassword);
         if (smbUrl != null) await _setString(_keyWebDavUrl, smbUrl);
         if (smbUser != null) await _setString(_keyWebDavUsername, smbUser);
         if (smbPass != null) await _setString(_keyWebDavPassword, smbPass);
@@ -903,9 +922,9 @@ class SyncRepository {
     }
 
     for (final String k in const <String>[
-      kSmbUrl,
-      kSmbUser,
-      kSmbPass,
+      _keyLegacySmbUrl,
+      _keyLegacySmbUsername,
+      _keyLegacySmbPassword,
       'sync_smb_host',
       'sync_smb_share',
       'sync_smb_domain',
@@ -935,7 +954,7 @@ class SyncRepository {
     if (await _db.getPrefTyped<bool>(_keyInterconnectBackendMigrated, false)) {
       return;
     }
-    final String? backend = await _getStringOrNull(_keyBackendType);
+    final String? backend = await _db.getPref(_keyBackendType);
     if (backend == SyncBackendType.fushiServer.name) {
       await setInterconnectEnabled(true);
       await _setString(_keyBackendType, SyncBackendType.googleDrive.name);
@@ -1112,6 +1131,7 @@ class SyncRepository {
 
   /// 聚合快照两族（统计 / 收藏）互联侧开关的统一读法：新键有行就用新值，缺行则
   /// 回退到拆开关前代管它们的旧键 `sync_stats_enabled`（其自身默认 true）。
+  @rawPrefAccess
   Future<bool> _interconnectAggregateFlag(String key) async {
     if (await _db.getPref(key) == null) return isSyncStatsEnabled();
     return _db.getPrefTyped<bool>(key, true);
@@ -1175,52 +1195,34 @@ class SyncRepository {
   Future<void> setInterconnectServiceConfigSyncEnabled(bool v) =>
       _db.setPrefTyped<bool>(_keyInterconnectServiceConfigSync, v);
 
-  // ── Per-book audiobook position (synced) ──────────────────────────
-
-  static const _keyAudiobookPositionPrefix = 'audiobook_pos_';
-
-  /// 每本书的有声书播放位置（毫秒）。键为书的 bookKey，与
-  /// AudiobookRepository 的 `audiobook_pos_<bookKey>` 同一键空间。默认 0 表示
-  /// 无记录。集中走仓库层，避免散落的 `audiobook_pos_...` 字面量与类型漂移。
-  Future<int> getAudiobookPosition(String bookKey) =>
-      _db.getPrefTyped<int>('$_keyAudiobookPositionPrefix$bookKey', 0);
-  Future<void> setAudiobookPosition(String bookKey, int positionMs) =>
-      _db.setPrefTyped<int>('$_keyAudiobookPositionPrefix$bookKey', positionMs);
-
   // ── WebDAV credentials ────────────────────────────────────────────
 
-  Future<String?> getWebDavUrl() => _getStringOrNull(_keyWebDavUrl);
+  Future<String?> getWebDavUrl() => _db.getPref(_keyWebDavUrl);
   Future<void> setWebDavUrl(String? url) async {
     if (url == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavUrl))).go();
+      await _deleteKey(_keyWebDavUrl);
       return;
     }
     await _setString(_keyWebDavUrl, url);
   }
 
-  Future<String?> getWebDavUsername() => _getStringOrNull(_keyWebDavUsername);
+  Future<String?> getWebDavUsername() => _db.getPref(_keyWebDavUsername);
   Future<void> setWebDavUsername(String? username) async {
     if (username == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavUsername))).go();
+      await _deleteKey(_keyWebDavUsername);
       return;
     }
     await _setString(_keyWebDavUsername, username);
   }
 
   Future<String?> getWebDavPassword() async {
-    final encoded = await _getStringOrNull(_keyWebDavPassword);
+    final encoded = await _db.getPref(_keyWebDavPassword);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
   Future<void> setWebDavPassword(String? password) async {
     if (password == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavPassword))).go();
+      await _deleteKey(_keyWebDavPassword);
       return;
     }
     await _setString(_keyWebDavPassword, _encodeSecret(password));
@@ -1243,7 +1245,7 @@ class SyncRepository {
   static const _keyOneDriveToken = 'sync_onedrive_token';
 
   Future<String?> getOneDriveToken() async {
-    final encoded = await _getStringOrNull(_keyOneDriveToken);
+    final encoded = await _db.getPref(_keyOneDriveToken);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
@@ -1260,7 +1262,7 @@ class SyncRepository {
   static const _keyDropboxToken = 'sync_dropbox_token';
 
   Future<String?> getDropboxToken() async {
-    final encoded = await _getStringOrNull(_keyDropboxToken);
+    final encoded = await _db.getPref(_keyDropboxToken);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
@@ -1280,15 +1282,15 @@ class SyncRepository {
   static const _keyFtpPassword = 'sync_ftp_password';
   static const _keyFtpUseTls = 'sync_ftp_use_tls';
 
-  Future<String?> getFtpHost() => _getStringOrNull(_keyFtpHost);
+  Future<String?> getFtpHost() => _db.getPref(_keyFtpHost);
   Future<void> setFtpHost(String? v) => _setOrDelete(_keyFtpHost, v);
   Future<int> getFtpPort() => _db.getPrefTyped<int>(_keyFtpPort, 21);
   Future<void> setFtpPort(int v) => _db.setPrefTyped<int>(_keyFtpPort, v);
-  Future<String?> getFtpUsername() => _getStringOrNull(_keyFtpUsername);
+  Future<String?> getFtpUsername() => _db.getPref(_keyFtpUsername);
   Future<void> setFtpUsername(String? v) => _setOrDelete(_keyFtpUsername, v);
 
   Future<String?> getFtpPassword() async {
-    final encoded = await _getStringOrNull(_keyFtpPassword);
+    final encoded = await _db.getPref(_keyFtpPassword);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
@@ -1313,15 +1315,15 @@ class SyncRepository {
   static const _keySftpPassword = 'sync_sftp_password';
   static const _keySftpPrivateKey = 'sync_sftp_private_key';
 
-  Future<String?> getSftpHost() => _getStringOrNull(_keySftpHost);
+  Future<String?> getSftpHost() => _db.getPref(_keySftpHost);
   Future<void> setSftpHost(String? v) => _setOrDelete(_keySftpHost, v);
   Future<int> getSftpPort() => _db.getPrefTyped<int>(_keySftpPort, 22);
   Future<void> setSftpPort(int v) => _db.setPrefTyped<int>(_keySftpPort, v);
-  Future<String?> getSftpUsername() => _getStringOrNull(_keySftpUsername);
+  Future<String?> getSftpUsername() => _db.getPref(_keySftpUsername);
   Future<void> setSftpUsername(String? v) => _setOrDelete(_keySftpUsername, v);
 
   Future<String?> getSftpPassword() async {
-    final encoded = await _getStringOrNull(_keySftpPassword);
+    final encoded = await _db.getPref(_keySftpPassword);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
@@ -1334,7 +1336,7 @@ class SyncRepository {
   }
 
   Future<String?> getSftpPrivateKey() async {
-    final encoded = await _getStringOrNull(_keySftpPrivateKey);
+    final encoded = await _db.getPref(_keySftpPrivateKey);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
@@ -1434,7 +1436,7 @@ class SyncRepository {
   /// 「这台机器在外网叫什么」，换一台机器就不对了。
   Future<List<String>> getInterconnectPublicUrls() async {
     return decodeInterconnectPublicUrls(
-      await _getStringOrNull(_keyInterconnectPublicUrls),
+      await _db.getPref(_keyInterconnectPublicUrls),
     );
   }
 
@@ -1458,7 +1460,7 @@ class SyncRepository {
 
   /// 本机 iroh 私钥（设备本地；同一把钥匙出现在两台设备上就是同一个 NodeId）。
   Future<String?> getInterconnectP2pSecret() async {
-    final String? encoded = await _getStringOrNull(_keyInterconnectP2pSecret);
+    final String? encoded = await _db.getPref(_keyInterconnectP2pSecret);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
@@ -1468,7 +1470,7 @@ class SyncRepository {
   /// 自建 iroh-relay 地址（空 = iroh 默认公共中继）。
   Future<List<String>> getInterconnectP2pRelayUrls() async =>
       decodeInterconnectPublicUrls(
-        await _getStringOrNull(_keyInterconnectP2pRelayUrls),
+        await _db.getPref(_keyInterconnectP2pRelayUrls),
       );
 
   Future<void> setInterconnectP2pRelayUrls(List<String> urls) async {
@@ -1503,14 +1505,14 @@ class SyncRepository {
   /// 显式设置过 TLS 的更不动，保持明文现状（Never break userspace）。
   /// 返回是否真的应用了默认值（供 UI 同步开关显示）。
   Future<bool> applyFirstHostingTlsDefault() async {
-    if (await _getStringOrNull(_keyServerTlsEnabled) != null) return false;
-    if (await _getStringOrNull(_keyServerEnabled) != null) return false;
+    if (await _db.getPref(_keyServerTlsEnabled) != null) return false;
+    if (await _db.getPref(_keyServerEnabled) != null) return false;
     await setServerTlsEnabled(true);
     return true;
   }
 
   Future<String?> getServerPassword() async {
-    final encoded = await _getStringOrNull(_keyServerPassword);
+    final encoded = await _db.getPref(_keyServerPassword);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
@@ -1526,7 +1528,7 @@ class SyncRepository {
   /// LAN and (b) filter our own service out of discovery results. Generated
   /// once on first use and persisted; never overwritten by a backup import.
   Future<String> getOrCreateDeviceId() async {
-    final existing = await _getStringOrNull(_keyDeviceId);
+    final existing = await _db.getPref(_keyDeviceId);
     if (existing != null && existing.isNotEmpty) return existing;
     final String id = FushiSyncServer.generateToken();
     await _setString(_keyDeviceId, id);
@@ -1541,9 +1543,7 @@ class SyncRepository {
   /// 备份 / 导出外带。仓内现在有 flutter_secure_storage（2026-10-29 为音乐插件凭据保险库的数据
   /// 密钥引入，见 `media/music/plugin/music_plugin_vault_key.dart`），这两把钥匙尚未迁过去。
   Future<InterconnectDeviceKey> getOrCreateInterconnectDeviceKey() async {
-    final String? encoded = await _getStringOrNull(
-      _keyInterconnectDevicePrivateKey,
-    );
+    final String? encoded = await _db.getPref(_keyInterconnectDevicePrivateKey);
     if (encoded != null && encoded.isNotEmpty) {
       try {
         return InterconnectDeviceKey.decodePrivateKey(_decodeSecret(encoded));
@@ -1585,9 +1585,9 @@ class SyncRepository {
   /// 脏项（非 Map / 缺必填字段）逐项丢弃，不整列表作废：一台服务器的配置坏了
   /// 不该把其它几台一起登出。
   Future<List<MediaServerConfig>> getMediaServers() async {
-    final String? raw = await _getStringOrNull(_keyJellyfinServers);
+    final String? raw = await _db.getPref(_keyJellyfinServers);
     if (raw != null) return _decodeMediaServers(raw);
-    final String? legacy = await _getStringOrNull(_keyJellyfinServer);
+    final String? legacy = await _db.getPref(_keyJellyfinServer);
     if (legacy == null) return const <MediaServerConfig>[];
     final JellyfinServerConfig? migrated = _decodeJellyfinServer(legacy);
     final List<MediaServerConfig> servers = <MediaServerConfig>[
@@ -1745,38 +1745,43 @@ class SyncRepository {
 
   // ── Fushi Client (connect to another Fushi instance) ───────────
 
-  static const _keyFushiClientUrl = 'sync_hibiki_client_url';
   static const _keyFushiClientUrls = 'sync_hibiki_client_urls';
+  // v185 退役的旧单地址键与全局回落凭据键：v185 已把它们实体化进地址列表后删除，运行期
+  // 不再读写。只留偏好键登记（[_prefKeyDefs]）：旧版本导出的备份里仍可能带着它们，导入
+  // 时须按设备本地剔除，不能当普通设置写进本机。
+  static const _keyFushiClientUrl = 'sync_hibiki_client_url';
   static const _keyFushiClientToken = 'sync_hibiki_client_token';
   // 视频模块遥控按钮上次选中的 host（hostId）。指向本设备配对的那台电脑，
   // 随备份到别的设备只会指错，属设备本地。
   static const _keyVideoRemoteLastHostId = 'video_remote_last_host_id';
 
   Future<String?> getVideoRemoteLastHostId() =>
-      _getStringOrNull(_keyVideoRemoteLastHostId);
+      _db.getPref(_keyVideoRemoteLastHostId);
   Future<void> setVideoRemoteLastHostId(String? hostId) =>
       _setOrDelete(_keyVideoRemoteLastHostId, hostId);
 
-  /// 旧的单地址 API，仅为向后兼容保留；新代码请用 [getFushiClientUrls]。
-  @Deprecated('Use getFushiClientUrls / setFushiClientUrls')
-  Future<String?> getFushiClientUrl() => _getStringOrNull(_keyFushiClientUrl);
-  @Deprecated('Use getFushiClientUrls / setFushiClientUrls')
-  Future<void> setFushiClientUrl(String? v) =>
-      _setOrDelete(_keyFushiClientUrl, v);
-
-  /// 有序候选地址列表（下标即优先级）。新键缺失时，从旧的单地址键迁移种子，
-  /// 保证老用户无感。
+  /// 有序候选地址列表（下标即优先级）。旧单地址键已由 v185 实体化成列表的一行，
+  /// 这里不再拿它当种子。
   Future<List<FushiClientUrl>> getFushiClientUrls() async {
-    final raw = await _getStringOrNull(_keyFushiClientUrls);
-    if (raw != null) {
-      final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
-      return list.map(FushiClientUrl.fromJson).toList();
+    final raw = await _db.getPref(_keyFushiClientUrls);
+    if (raw == null) return const <FushiClientUrl>[];
+    return parseUntrusted(
+      'fushi client urls',
+      jsonDecode(raw),
+      (Object? j) => <FushiClientUrl>[
+        for (final Object? e in j! as List<Object?>)
+          FushiClientUrl.fromJson((e! as Map).cast<String, dynamic>()),
+      ],
+    );
+  }
+
+  /// [url] 那一行的行内凭据（没有这一行 / 没有凭据 → null）。配对入口重配一条已配对的
+  /// 地址时拿它向 host 取证（`FushiPairV2Client.pair(previousCredential:)`）。
+  Future<String?> getFushiClientCredential(String url) async {
+    for (final FushiClientUrl u in await getFushiClientUrls()) {
+      if (u.url == url) return interconnectTokenFor(u);
     }
-    final legacy = await _getStringOrNull(_keyFushiClientUrl);
-    if (legacy != null && legacy.isNotEmpty) {
-      return <FushiClientUrl>[FushiClientUrl(url: legacy)];
-    }
-    return const <FushiClientUrl>[];
+    return null;
   }
 
   /// 候选地址列表的进程内「已变更」广播。除了设置页，后台的地址学习
@@ -1788,28 +1793,128 @@ class SyncRepository {
     0,
   );
 
-  /// 候选列表「读-改-写」的进程级串行化：后台地址学习、链接配对各自读-改-写，
-  /// 并发时后写者会把前者的结果（甚至用户刚删掉的 host 连同 token）写回来
-  /// （审查问题 10）。[transform] 返回同一个实例 = 不写盘。
-  static Future<void> _urlsWriteChain = Future<void>.value();
-
+  /// 配对列表的读-改-写口（与签发凭据 [setFushiClientTokenForUrl] 同一条写路径
+  /// [_updatePairing]）。[transform] 返回同一个实例 = 不写盘。
   Future<List<FushiClientUrl>> updateFushiClientUrls(
     List<FushiClientUrl> Function(List<FushiClientUrl> current) transform,
-  ) {
-    final Future<List<FushiClientUrl>> result = _urlsWriteChain.then((_) async {
-      final List<FushiClientUrl> before = await getFushiClientUrls();
-      final List<FushiClientUrl> after = inheritInterconnectLookupDisabled(
-        before,
-        transform(before),
-      );
-      if (!identical(after, before)) await setFushiClientUrls(after);
-      return after;
-    });
-    _urlsWriteChain = result.then<void>((_) {}, onError: (Object _) {});
-    return result;
+  ) => _updatePairing(urls: transform);
+
+  /// 配对事实（地址列表，每行自带凭据与 hostId）唯一的写路径（批 3 B5）：
+  ///
+  /// - 读、改、写与键归并全在**一个库事务**里：同一个库上的事务互斥，后台地址学习、
+  ///   链接配对、设置页各自的读-改-写不会互相覆盖（并发时后写者把前者的结果、甚至用户
+  ///   刚删掉的 host 连同 token 写回来，审查问题 10）。不另设进程级写链——串行化的
+  ///   范围就是这个库，别的库（测试里每例一个）的写不会被排在一起。
+  /// - 认领实体化（[materializeHostClaims]）：没记 hostId、但有 host 一侧证据（指纹 /
+  ///   行内凭据）认得出是哪台的行，写上那台的 hostId——读侧只看行上事实，删除按行上
+  ///   hostId 删一台时它随之一起删（`pr4751a`）。
+  /// - 查词开关继承（[inheritInterconnectLookupDisabled]）。
+  /// - 写入前后两本身份账按 [hostKeyMerges] 算出要并的键（老 host 学到 / 被实体化
+  ///   真实 hostId、换了凭据、规范键随老地址增删而变），与配对事实同一事务落盘
+  ///   （[mergeHostKeyedState]），任何一步失败都不落。
+  /// - [issue]（配对签发凭据，与 [urls] 二选一）拿到写入前的地址列表——「同一台 host」
+  ///   按写入前的身份账与 host 一侧的证据判（[applyIssuedInterconnectToken]），被证据
+  ///   并入的凭据作用域交给 [hostKeyMerges] 的 `proven`：凭据与按 host 记账的状态按同一个
+  ///   判定走。
+  /// - [urls] / [issue] 返回同一个实例（且没有可实体化的认领）= 不写盘。
+  Future<List<FushiClientUrl>> _updatePairing({
+    List<FushiClientUrl> Function(List<FushiClientUrl> current)? urls,
+    HostCredentialIssue<FushiClientUrl> Function(List<FushiClientUrl> current)?
+    issue,
+  }) async {
+    assert(urls == null || issue == null, 'urls 与 issue 二选一');
+    final (List<FushiClientUrl> after, bool changed) = await _db.transaction(
+      () async {
+        final List<FushiClientUrl> before = await getFushiClientUrls();
+        final HostCredentialIssue<FushiClientUrl>? issued = issue?.call(before);
+        final List<FushiClientUrl> edited =
+            issued?.rows ?? urls?.call(before) ?? before;
+        final List<FushiClientUrl> claimed = materializeHostClaims(
+          edited,
+          withHostId: (FushiClientUrl u, String hostId) =>
+              u.copyWith(hostId: hostId),
+        );
+        final List<FushiClientUrl> after = identical(claimed, before)
+            ? before
+            : inheritInterconnectLookupDisabled(before, claimed);
+        if (identical(after, before)) return (after, false);
+        await _writeFushiClientUrls(after);
+        await mergeHostKeyedState(
+          _db,
+          hostKeyMerges(
+            HostIdentityBook<FushiClientUrl>(after),
+            before: HostIdentityBook<FushiClientUrl>(before),
+            proven: issued?.provenScopes ?? const <CredentialScopeIdentity>{},
+          ),
+        );
+        return (after, true);
+      },
+    );
+    if (changed) fushiClientUrlsRevision.value++;
+    return after;
   }
 
-  Future<void> setFushiClientUrls(List<FushiClientUrl> urls) async {
+  /// 启动时归并：同一份凭据下的多条老地址按旧口径（每条地址各自的伪 id）落库的状态不会
+  /// 经历任何一次「写入」，所以启动时把别名并进规范键（[hostKeyMerges]，不带 before）；
+  /// v185 把认领实体化成 hostId 的老地址（[FushiClientUrl.aliasMergePending]）的地址键
+  /// 一并并进它行上的 hostId，同一事务清掉标记。之后的变化都由写口 [_updatePairing] 在
+  /// 写入事务里并掉。与写口一样在一个库事务里读列表并归并，两者互斥；幂等，失败下次
+  /// 启动重来。
+  ///
+  /// 由 `AppModel` 在仓库装载后、按 host 记账的服务（词典目录等）启动前调用一次；读身份
+  /// 的地方（[getHostIdentityBook]）不触发写——读不该顺带开写事务。
+  Future<void> settleHostKeys() => _db.transaction<void>(() async {
+    final List<FushiClientUrl> rows = await getFushiClientUrls();
+    final Map<HostIdentity, Set<String>> aliases =
+        <HostIdentity, Set<String>>{};
+    for (final FushiClientUrl u in rows) {
+      final String? hostId = HostIdentity.ownHostIdOf(u);
+      if (!u.aliasMergePending || hostId == null) continue;
+      (aliases[HostIdentity.hostId(hostId)] ??= <String>{}).addAll(<String>{
+        u.url,
+        HostIdentity.addressKeyOf(u.url),
+      });
+    }
+    await mergeHostKeyedState(
+      _db,
+      hostKeyMerges(HostIdentityBook<FushiClientUrl>(rows), aliases: aliases),
+    );
+    if (rows.any((FushiClientUrl u) => u.aliasMergePending)) {
+      await _writeFushiClientUrls(<FushiClientUrl>[
+        for (final FushiClientUrl u in rows)
+          u.aliasMergePending ? u.withoutAliasMergePending() : u,
+      ]);
+    }
+  });
+
+  /// 配对地址行的身份账本（[HostIdentityBook]）：需要「这条地址是哪台 host」的地方都
+  /// 从它判。按 host 记账的状态只在规范键名下（启动时 [settleHostKeys]、写口
+  /// [_updatePairing] 负责归并）。
+  @override
+  Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook() async {
+    return HostIdentityBook<FushiClientUrl>(await getFushiClientUrls());
+  }
+
+  /// 按 host 记账的状态唯一的读-改-写入口（`host_keyed_scope.dart`）：在一个库事务里
+  /// （与配对写口 [_updatePairing] 互斥）把 [hostKey] 按现读的配对账本规范化
+  /// （[HostIdentityBook.canonicalKeyOf]）后交给 [body]；这台 host 已不在配对列表里
+  /// （被忘记 / 来源不可考）→ 放弃这一次，返回 null。写入方不在事务外拿着键整份写回。
+  Future<R?> updateHostKeyedState<R>(
+    String hostKey,
+    Future<R> Function(HostKeyedScope scope) body,
+  ) => runInHostKeyedScope<R>(
+    _db,
+    hostKey: hostKey,
+    readBook: getHostIdentityBook,
+    body: body,
+  );
+
+  /// 整份替换配对列表。与 [updateFushiClientUrls] 同一条写路径（串行化、查词开关继承、
+  /// 键归并），没有绕过它的写法。
+  Future<void> setFushiClientUrls(List<FushiClientUrl> urls) =>
+      updateFushiClientUrls((_) => urls);
+
+  Future<void> _writeFushiClientUrls(List<FushiClientUrl> urls) async {
     if (urls.isEmpty) {
       await _deleteKey(_keyFushiClientUrls);
     } else {
@@ -1818,7 +1923,6 @@ class SyncRepository {
         jsonEncode(urls.map((FushiClientUrl u) => u.toJson()).toList()),
       );
     }
-    fushiClientUrlsRevision.value++;
   }
 
   /// 追加 / 升级一个候选地址（TOFU 指纹记录器）。保持原有顺序与 token 不变，返回最终列表。
@@ -1889,72 +1993,56 @@ class SyncRepository {
   /// 同语义的 norm，两份实现一旦漂开就会出现「铉扎握手过了、TOFU 说不符」）。
   static bool _fingerprintEquals(String a, String b) => fingerprintEquals(a, b);
 
-  Future<String?> getFushiClientToken() async {
-    final encoded = await _getStringOrNull(_keyFushiClientToken);
-    return encoded != null ? _decodeSecret(encoded) : null;
+  /// BUG-1550：用户在设置页手贴凭据——写到配对列表此刻的**每一行**（空 = 清掉各行的
+  /// 行内凭据）。与 v185 之前「全局键改成它、同时清掉各行残留的行内凭据」的生效结果相同：
+  /// 每条地址都用用户贴的这一份。之后新加的地址不借用它（没有全局回落了），各自配对或再贴。
+  /// 经 [_updatePairing]：认领实体化、键归并与写入同一事务。
+  Future<void> applyManualFushiClientToken(String? token) {
+    final String? v = (token == null || token.isEmpty) ? null : token;
+    return _updatePairing(
+      urls: (List<FushiClientUrl> urls) {
+        if (urls.every((FushiClientUrl u) => interconnectTokenFor(u) == v)) {
+          return urls;
+        }
+        return <FushiClientUrl>[
+          for (final FushiClientUrl u in urls) u.withToken(v),
+        ];
+      },
+    );
   }
 
-  Future<void> setFushiClientToken(String? v) async {
-    if (v == null) {
-      await _deleteKey(_keyFushiClientToken);
-      return;
-    }
-    await _setString(_keyFushiClientToken, _encodeSecret(v));
-  }
-
-  /// BUG-1550：把配对拿到的 per-peer token 落在**这一条地址**上，并同步写全局键。
-  ///
-  /// 两处都写的理由：地址行上的 token 让「多台对端各自一份凭据」成立（这是本 bug
-  /// 的根因修复）；全局键继续维持，是为了那些 token 为空的行（老配置、用户手动补
-  /// 的同 host 备用地址）仍能鉴权——升级前的行为逐字保留（Never break userspace）。
-  ///
-  /// [url] 不在列表里时只写全局键（配对流程会在此之前把地址 append 进去，正常路径
-  /// 不会走到；防御性处理避免凭据丢失）。
+  /// BUG-1550：把配对拿到的 per-peer token 落在**这一条地址**上（行内凭据；地址行上的
+  /// token 让「多台对端各自一份凭据」成立）。
   ///
   /// 53NT7G_tSO：host 按设备只认一份 token（重新配对即作废旧的），所以新 token 同时
   /// 写到**同一台 host 的全部地址**；[hostId]（配对时 ping 回报的身份）让还没归组的
-  /// 新地址先按指纹判据归组，见 [applyIssuedInterconnectToken]。
+  /// 新地址先按指纹判据归组，[evidence]（host 证明了自己是这条地址旧凭据的签发者）让
+  /// 只有凭据作用域的老 host 的其余地址一起换新、并进这台，见
+  /// [applyIssuedInterconnectToken]。
+  ///
+  /// [url] 不在列表里时什么都不写（配对流程会在此之前把地址 append 进去，正常路径
+  /// 不会走到）。
   ///
   /// 地址归属闸：[url] 已归另一台 host 而 [reassignOwner] 为 false 时，变换里抛
   /// [InterconnectAddressOwnerConflict]（与 [addFushiClientUrl] 抛
-  /// [FushiFingerprintMismatchException] 同一模式），列表与全局 token 键都不写。
+  /// [FushiFingerprintMismatchException] 同一模式），列表不写。
   Future<void> setFushiClientTokenForUrl(
     String url,
     String token, {
     String? hostId,
     bool reassignOwner = false,
+    IssuedCredentialEvidence? evidence,
   }) async {
-    await updateFushiClientUrls(
-      (List<FushiClientUrl> urls) => applyIssuedInterconnectToken(
+    await _updatePairing(
+      issue: (List<FushiClientUrl> urls) => applyIssuedInterconnectToken(
         urls,
         url: url,
         token: token,
         hostId: hostId,
         reassignOwner: reassignOwner,
+        evidence: evidence,
       ),
     );
-    await setFushiClientToken(token);
-  }
-
-  /// BUG-1550：清空所有地址行上的 per-peer token，让全局键重新成为唯一凭据。
-  /// 用户在设置页手贴 token 时调用——那是显式覆盖，不该被残留的行内凭据压过。
-  Future<void> clearFushiClientUrlTokens() async {
-    await updateFushiClientUrls((List<FushiClientUrl> urls) {
-      if (!urls.any((FushiClientUrl u) => u.token != null)) return urls;
-      return <FushiClientUrl>[
-        for (final FushiClientUrl u in urls)
-          FushiClientUrl(
-            url: u.url,
-            enabled: u.enabled,
-            fingerprintSha256: u.fingerprintSha256,
-            deviceName: u.deviceName,
-            hostId: u.hostId,
-            learned: u.learned,
-            addressKind: u.addressKind,
-            lookupEnabled: u.lookupEnabled,
-          ),
-      ];
-    });
   }
 
   /// BUG-1557：某条地址已铉扎的证书指纹（未铉扎 / 地址不在列表里 → null）。
@@ -1997,6 +2085,7 @@ class SyncRepository {
           learned: existing.learned,
           addressKind: existing.addressKind,
           lookupEnabled: existing.lookupEnabled,
+          aliasMergePending: existing.aliasMergePending,
         );
     });
     return cleared;
@@ -2004,46 +2093,31 @@ class SyncRepository {
 
   // ── Device-local key catalog ──────────────────────────────────────
 
-  /// 导入备份时必须保留在本设备、不能被备份覆盖的 preference key：后端选择 +
-  /// 全部凭据/令牌 + 本机服务器配置 + 互联客户端地址/令牌（含旧单地址键）。
+  /// 设备本地的键：导入备份时必须保留在本设备、不能被备份覆盖——后端选择 +
+  /// 全部凭据/令牌 + 本机服务器配置 + 互联客户端地址/令牌（含旧单地址键）。从偏好键登记表
+  /// 派生（[PrefTrait.deviceLocal]，含 [prefKeyDefs] 与各模块自带的登记），不再手写清单。
+  /// `contains(key)` 按生效策略判定（固定键与键族一视同仁），`.keys` / `.families` 是同一个
+  /// 集合的枚举形态。
   ///
-  /// 故意排除：
+  /// 故意不在其中：
   /// - 行为开关 `sync_auto_enabled`/`sync_stats_enabled`/`sync_audiobook_enabled`/
   ///   `sync_content_enabled`/`sync_manga_content_enabled` —— 当作用户设置，随备份恢复。
-  /// - 内容 `audiobook_pos_*` —— 随备份恢复。
+  /// - 有声书播放位置 —— 不在偏好表（v183 起是 `audiobook_progress` 表），随备份恢复。
   /// - folder cache `sync_root_folder_id`/`sync_folder_cache` —— 不还原，下次同步重建。
-  ///
-  /// 这是"哪些 key 属于设备本地"的唯一真相源；备份导入只引用本清单，杜绝两处漂移。
-  ///
-  /// BUG-1579：因果基线拆成 per-channel 键后，本清单同步展开成「基名 × 全部槽位」
-  /// （[_perChannelDeviceLocalBases] × [SyncChannelScope.all]）。漏展开的后果不是
-  /// 编译错误而是静默泄漏——基线会随备份跨设备携带，正是拆键前就有的老毛病。
-  static final List<String> deviceLocalPrefKeys = <String>[
-    ..._deviceLocalFixedKeys,
-    ...installScopedPrefKeys,
-    for (final String base in _perChannelDeviceLocalBases)
-      for (final SyncChannelScope scope in SyncChannelScope.all)
-        scope.key(base),
-  ];
+  static final PrefKeySelection deviceLocalPrefKeys = kFushiPrefRegistry.select(
+    PrefTrait.deviceLocal,
+  );
 
-  /// 设备本地键里更严的一类：描述**本次安装**的一次性判定 / 迁移结论。
+  /// 设备本地键里更严的一类：描述**本次安装**的一次性判定 / 迁移结论
+  /// （[PrefTrait.installScoped]，固定键与键族一视同仁）。
   ///
   /// 和其余设备本地键一样导出时剔除、不进 Profile 快照 / 分享。导入侧更严：导入
   /// 设置的覆盖恢复（含崩溃恢复重放）会把它们**清掉**——外来值是别的机器的结论，
   /// 本机旧值依据的是恢复前的数据，两者都不留，下次启动按恢复后的数据重新判定
   /// （见 `BackupRestoreService._clearInstallScopedPrefs`）。不导入设置的恢复把设置层
   /// 整层写回本机，判定随之保留。旧版本导出的、还带着这些键的包也靠这一步兜住。
-  ///
-  /// - `srs_mining_target_install_default`：挖词目标出厂默认（'anki' / 'srs'），兼
-  ///   一次性判定标记。维护者用装了新版的机器打推荐包，包里会是 'anki'；新用户一导入
-  ///   就会被当成老 Anki 用户（复习模块关、挖词发 Anki）。
-  /// - `remote_lookup_host_switches_migrated`：全局「远程查词」并入每台 host 开关的
-  ///   一次性迁移已跑标记。配对列表是设备本地的，别的机器的标记随过来会让本机跳过
-  ///   迁移，原先关着远程查词的已配对 host 更新后直接开始查服务器。
-  static const List<String> installScopedPrefKeys = <String>[
-    PreferencesRepository.srsMiningTargetInstallDefaultKey,
-    PreferencesRepository.remoteLookupHostSwitchesMigratedKey,
-  ];
+  static final PrefKeySelection installScopedPrefKeys = kFushiPrefRegistry
+      .select(PrefTrait.installScoped);
 
   /// 按通道分槽、且属设备本地的键基名（展开进 [deviceLocalPrefKeys]）。
   ///
@@ -2065,311 +2139,1127 @@ class SyncRepository {
   /// `syncRemoteAccountPrefKey`（`sync_baseline_scope.dart`）。设备本地。
   static const String syncRemoteAccountPrefBase = 'sync_remote_account';
 
-  static const List<String> _deviceLocalFixedKeys = <String>[
+  /// 同步 / 备份域登记的设备本地键（架构重构 F1）：凡是「只对这台设备成立、绝不随备份 /
+  /// 设置同步 / Profile 走」的固定键都在这里声明一次，[deviceLocalPrefKeys]、
+  /// [installScopedPrefKeys]、`PrefRedactionPolicy`、`ProfileKeys.isExcludedPref` 全部从
+  /// 登记表派生。内置浏览器、页面背景、功能模块的键在各自文件里登记。
+  ///
+  /// BUG-1579：因果基线拆成 per-channel 键后，这里同步登记「基名 × 全部槽位」
+  /// （[_perChannelDeviceLocalBases] × [SyncChannelScope.all]）。漏登的后果不是编译错误
+  /// 而是静默泄漏——基线会随备份跨设备携带。
+  static final List<PrefKeyDef> prefKeyDefs = <PrefKeyDef>[
+    // 不分槽的旧冷却戳：拆成按通道分槽的键后只作 [getLastSyncMs] 的读回退，不再写。
+    // 策略与拆键前一致：不在设备本地清单里（冷却戳随备份恢复），名字是 `sync_` 通道
+    // 配置的形状，不跨设备同步。
+    PrefKey.raw(
+      _keyLastSyncMs,
+      policy: PrefPolicy.profileUnsynced,
+      kind: PrefKind.state,
+    ),
+    // 已废弃 SMB 后端的存量键（见 [migrateSmbToWebDav]）：迁移读完即删。策略是它们
+    // 未登记时按名字形状得到的那一份（`sync_` 不同步；密码按凭据不出境），登记不改变
+    // 任何通道的行为。
+    PrefKey.raw(
+      _keyLegacySmbUrl,
+      policy: PrefPolicy.profileUnsynced,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.raw(
+      _keyLegacySmbUsername,
+      policy: PrefPolicy.profileUnsynced,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.raw(
+      _keyLegacySmbPassword,
+      policy: PrefPolicy.credentialOnly,
+      kind: PrefKind.setting,
+    ),
     // 楽天ブックス书籍检索凭据：用户自己注册的应用凭据，只留在这台设备。
-    'book_scrape_rakuten_access_key',
-    'book_scrape_rakuten_application_id',
+    // 楽天ブックス书籍检索凭据：键名没有 api_key / token 形状，必须点名。也在
+    // deviceLocalPrefKeys 中。
+    // 楽天ブックス书籍检索凭据。
+    PrefKey<String>(
+      'book_scrape_rakuten_access_key',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'book_scrape_rakuten_application_id',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // 「同步浏览历史」是这台设备的隐私许可：从另一台设备恢复备份不得替这台设备
     // 打开浏览轨迹外流。
-    kSyncWebHistoryPrefKey,
+    PrefKey.untyped(
+      kSyncWebHistoryPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「同步设置」同理是这台设备「接收别处设置」的许可。
-    kSyncSettingsEnabledPrefKey,
-    // app 内浏览器的版式 / 行为偏好（标签页样式、侧边栏开合……）：
-    // 按这台设备的屏幕与习惯调，唯一清单在 web_browser_prefs.dart。
-    ...kWebBrowserDeviceLocalPrefKeys,
-    // 页面背景的自定义图片文件路径与取色缓存：文件只在这台设备的数据目录里。
-    ...kPageBackdropDeviceLocalPrefKeys,
+    PrefKey.untyped(
+      kSyncSettingsEnabledPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 第二块屏启动策略、已同意的副屏与查词显示屏（SecondScreenController 的键）：
     // 描述的是本机硬件，不跟去别的设备。
-    'second_screen_mode',
-    'second_screen_approved_displays',
-    'second_screen_lookup_screen',
+    PrefKey.untyped(
+      'second_screen_mode',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      'second_screen_approved_displays',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      'second_screen_lookup_screen',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 手柄查词模式的开启方式（ControllerLookupStyle）：跟这台设备的手柄走。
-    'controller_lookup_style',
+    PrefKey.untyped(
+      'controller_lookup_style',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // v105 统计按 Profile 隔离：legacy 统计归属 Profile 的值是本库自增 id，
     // 换一台设备就指向别的 Profile，绝不随备份 / Profile 分享出境。
-    kStatLegacyProfileIdPrefKey,
-    // 主进程此刻打开的作品会话（值是本库自增配置 id，只给本机弹窗进程镜像用）。
-    kWorkProfileSessionPrefKey,
+    // v105 统计按 Profile 隔离：legacy 统计家族归属哪个 Profile 是**本库**的
+    // 事实（值是本库自增 id），与 active_profile_id 同族。进快照就会被别的
+    // Profile 的 applyProfile 剪掉，legacy 历史随即对所有 Profile 可见。
+    PrefKey.untyped(
+      kStatLegacyProfileIdPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    // 主进程此刻打开的作品会话（值是本库自增配置 id，发给本机弹窗进程镜像）：策略与
+    // active_profile_id 同族。弹窗进程从**自己的偏好缓存**读它（`mirrorMainProcessWorkSession`），
+    // 只能靠 `prefs_version` 看到变化，所以类别是跨进程状态、写入抬水位。
+    PrefKey<String>(
+      kWorkProfileSessionPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.crossProcessState,
+    ),
     // 「本版新内容」看到哪个版本：描述这台设备装过的包，跟去别的设备会误判。
-    kWhatsNewSeenVersionPrefKey,
-    kWhatsNewSeenSeqPrefKey,
-    kWhatsNewCardDismissedVersionPrefKey,
+    // 「本版新内容」看到哪个版本：描述本机装过的包，与新手引导标志同族。
+    PrefKey<String>(
+      kWhatsNewSeenVersionPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey<int>(
+      kWhatsNewSeenSeqPrefKey,
+      defaultValue: 0,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey<String>(
+      kWhatsNewCardDismissedVersionPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 库页「每行数量」：合适的列数取决于这台设备的屏幕（BUG-4219）。
-    kLibraryGridColumnsPrefKey,
+    PrefKey<String?>(
+      kLibraryGridColumnsPrefKey,
+      defaultValue: null,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 库页布局出厂判定（G1：新安装 = 拼贴 / 升级上来 = 封面网格 + 待弹选择框）：
     // 本设备一次性的判定结论。不进 Profile 快照 / 备份 / 设置同步，导入时保留本机
     // 值——随推荐包或老 Profile 换进来会把新用户重判成老用户（切网格并弹框）。
     // 有意不放进 [installScopedPrefKeys]：那一类导入时会被清掉、下次启动重判，
     // 而重判在已有书库的数据上必然得出「升级上来」。
-    ShellLayoutInstallDefault.prefKey,
+    PrefKey.untyped(
+      ShellLayoutInstallDefault.prefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 书架文件夹导入「缺字幕就转录」：几个小时的设备端推理，跑不跑得动是这台设备
     // 的事（手机上开着、恢复到没有 ASR 算力的机器上不该跟着开）。同组的总开关
     // `audiobook_auto_transcribe` 是同步的，这一个有意设成设备本地。
-    PreferencesRepository.audiobookFolderImportTranscribeKey,
+    PrefKey<bool>(
+      PreferencesRepository.audiobookFolderImportTranscribeKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // Android 桌面小组件的默认隐私：描述这台设备的桌面。
-    PreferencesRepository.widgetPrivacyHideTitlesKey,
-    PreferencesRepository.widgetPrivacyHideDefinitionsKey,
-    PreferencesRepository.widgetPrivacyHideProfileKey,
+    // Android 桌面小组件的默认隐私：描述这台设备的桌面，不随 Profile 走。
+    PrefKey<bool>(
+      PreferencesRepository.widgetPrivacyHideTitlesKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<bool>(
+      PreferencesRepository.widgetPrivacyHideDefinitionsKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<bool>(
+      PreferencesRepository.widgetPrivacyHideProfileKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 复习同步 v2 的文件夹存储位置：路径是这台设备的磁盘 / 挂载点，换设备恢复带过去没有意义。
-    PreferencesRepository.srsFolderLocationsKey,
+    PrefKey<String>(
+      PreferencesRepository.srsFolderLocationsKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 移除了、本机复习内核还没忘掉的位置：描述的是这台设备的内核状态，与上一项同一个事务写。
-    PreferencesRepository.srsForgetPendingKey,
+    PrefKey<String>(
+      PreferencesRepository.srsForgetPendingKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 复习同步 v2 里关掉的通道位置：是这台设备「在不在那里同步」的选择，别的设备恢复备份不能替它关 / 开。
-    PreferencesRepository.srsDisabledLocationsKey,
+    PrefKey<String>(
+      PreferencesRepository.srsDisabledLocationsKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 首次 v2 同步的确认是这台设备做的：别的设备恢复备份带过来不能替它确认。
-    PreferencesRepository.srsSync2MergeConfirmedKey,
+    PrefKey<bool>(
+      PreferencesRepository.srsSync2MergeConfirmedKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 复习同步 v2 存储位置的加密密钥：凭据，绝不随备份 / Profile 出境（换设备时重新输入口令）。
-    PreferencesRepository.srsLocationKeysKey,
+    // 复习同步 v2 各存储位置的端到端加密密钥（hex）。
+    // 复习同步 v2 各存储位置的集合密钥（hex）。
+    PrefKey<String>(
+      PreferencesRepository.srsLocationKeysKey,
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.state,
+    ),
     // 复习首页「已配对设备」的牌组摘要缓存（kSrsHomePairedCachePrefKey）：描述的是这台设备配对的主机与
     // 上次看到的数字，别的设备恢复备份带过来只会画出它没配对的主机。
-    'srs_home_paired_cache',
+    PrefKey.untyped(
+      'srs_home_paired_cache',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // BUG-3644 统计同步的 Profile 名字别名：键是本库自增 id，同上。
-    kStudyProfileNameAliasesPrefKey,
+    // BUG-3644 统计同步的 Profile 名字别名：键是本库自增 id，同族。
+    PrefKey.untyped(
+      kStudyProfileNameAliasesPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 待确认队列里「忽略」的作品：元素是本机合集自增 id / 书 uid 拼的作品键，
     // 换一台设备就指向别的作品（反馈 Fbchzxuq6f）。
-    kVideoScrapeIgnoredWorksPrefKey,
+    PrefKey.untyped(
+      kVideoScrapeIgnoredWorksPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 书 / 漫画与游戏的同一种忽略（BUG-5283）：键里是本机合集 / 游戏自增 id。
-    kBookScrapeIgnoredPrefKey,
-    kGameScrapeIgnoredPrefKey,
-    _keyBackendType,
+    PrefKey.untyped(
+      kBookScrapeIgnoredPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      kGameScrapeIgnoredPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      _keyBackendType,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 云备份通道开关与上一行的后端选择是同一件事的两半——「这台设备走不走云盘、
     // 走哪个」——而凭据本就设备本地。随备份 / 设置同步漂走会出错：只想在电脑上
     // 保留互联的用户一关，手机恢复备份（或收到同步过来的设置）就跟着静默停掉云备份，
     // 而对只靠云盘同步的设备，这等于用同步本身把同步通道切断。
-    _keyCloudSyncEnabled,
+    PrefKey.untyped(
+      _keyCloudSyncEnabled,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「新下载任务交给哪台互联 host 执行」指向的是本设备配的 host 地址，随备份
     // 到别的设备只会指错（PC 恢复手机的备份后把任务投给它自己）。
-    kDownloadExecutionHostPrefKey,
+    PrefKey<String>(
+      kDownloadExecutionHostPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「允许配对设备远程启动游戏」是本机安全开关：从另一台电脑恢复备份不得替
     // 这台电脑打开远程起进程的门。
-    kGameStreamRemoteLaunchPrefKey,
+    PrefKey<bool>(
+      kGameStreamRemoteLaunchPrefKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 串流查词栏尺寸按这台设备的屏幕调：平板上调大的值恢复到手机上只会不合身。
-    kGameStreamLookupLayoutPrefKey,
+    PrefKey<String>(
+      kGameStreamLookupLayoutPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 串流手柄按键映射按这台设备的手柄配：掌机的映射恢复到手机上没有意义。
-    kGameStreamButtonProfilePrefKey,
+    PrefKey<String>(
+      kGameStreamButtonProfilePrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 串流第二块屏开关按这台设备有没有第二块屏选：掌机的选择恢复到手机上没有意义。
-    kGameStreamSecondScreenPrefKey,
+    PrefKey<String>(
+      kGameStreamSecondScreenPrefKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // Windows 悬浮字幕窗口矩形存的是本机物理像素坐标：换一台显示器布局 / DPI
     // 不同的设备恢复，窗口会落到屏幕外或尺寸错位。
-    kFloatingLyricWindowRectPrefKey,
+    PrefKey.untyped(
+      kFloatingLyricWindowRectPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 「本机作为制卡落地设备」：换设备恢复备份若把它带过去，就会同时有两台落地设备，
     // 同一张卡被两边各落一次。
-    _keyPendingMineLandingClaimedAt,
+    PrefKey.untyped(
+      _keyPendingMineLandingClaimedAt,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // Anki 制卡设置：AnkiConnect 地址 / apiKey（明文）/ 本机 Anki 路径都是这台设备的
     // 事实，迁 Drift 之前它活在 SharedPreferences 里，本来就不随备份 / 同步出境。
-    kAnkiSettingsPrefKey,
+    // 同形：AnkiSettings JSON 里的 AnkiConnect apiKey 明文。
+    // Anki 制卡设置整份 JSON（含 AnkiConnect apiKey）：牌组 / 笔记类型 / 映射等
+    // 字段已由 [ankiSettingsToMap] 按字段随 Profile 走；整行进快照的话，切到迁 Drift
+    // 之前建的老 Profile 会因「快照里没有这个键」把它删掉，Anki 设置整份清空。
+    // （它同时在设备本地名单里，[isExcludedPref] 第一道判定已拦；这里点名防名单漂移。）
+    // AnkiSettings JSON 里的 AnkiConnect apiKey（明文）。
+    PrefKey.untyped(
+      kAnkiSettingsPrefKey,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // （旧键 google_drive_hoshi_compat 已由 fushi_core v72 迁移清行：Hoshi 共享
     // 空间功能删除后它无任何读写方；导入的旧备份库开库时同样被清，故无需再列。）
-    _keyDesktopCredentials,
-    _keyOneDriveToken,
-    _keyDropboxToken,
-    _keyWebDavUrl,
-    _keyWebDavUsername,
-    _keyWebDavPassword,
-    _keyFtpHost,
-    _keyFtpPort,
-    _keyFtpUsername,
-    _keyFtpPassword,
-    _keyFtpUseTls,
-    _keySftpHost,
-    _keySftpPort,
-    _keySftpUsername,
-    _keySftpPassword,
-    _keySftpPrivateKey,
-    _keyServerEnabled,
-    _keyServerPort,
-    _keyServerPassword,
-    _keyDeviceId,
-    _keyLanRequiresPin,
-    _keyServerTlsEnabled,
-    _keyInterconnectPublicUrls,
+    PrefKey.untyped(
+      _keyDesktopCredentials,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyOneDriveToken,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyDropboxToken,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyWebDavUrl,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyWebDavUsername,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyWebDavPassword,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyFtpHost,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyFtpPort,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyFtpUsername,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyFtpPassword,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyFtpUseTls,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keySftpHost,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keySftpPort,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keySftpUsername,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keySftpPassword,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keySftpPrivateKey,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyServerEnabled,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyServerPort,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyServerPassword,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyDeviceId,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      _keyLanRequiresPin,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyServerTlsEnabled,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyInterconnectPublicUrls,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // P2P：私钥外带 = 两台设备同一个 NodeId；开关与中继是本机的意愿与网络环境。
-    _keyInterconnectP2pEnabled,
-    _keyInterconnectP2pSecret,
-    _keyInterconnectP2pRelayUrls,
+    PrefKey.untyped(
+      _keyInterconnectP2pEnabled,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyInterconnectP2pSecret,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      _keyInterconnectP2pRelayUrls,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 互联设备钥匙与「我的设备」：私钥外带 = 两台设备共用一个身份；host 侧的标记 /
     // 指纹描述的是**本机**配对表里的 peer，搬到别的设备上毫无意义（还会串号）。
-    _keyInterconnectDevicePrivateKey,
-    kInterconnectOwnerDevicePeersPref,
-    kInterconnectPeerDeviceKeysPref,
-    _keyFushiClientUrls,
-    _keyFushiClientToken,
-    _keyFushiClientUrl,
-    _keyVideoRemoteLastHostId,
+    PrefKey.untyped(
+      _keyInterconnectDevicePrivateKey,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      kInterconnectOwnerDevicePeersPref,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      kInterconnectPeerDeviceKeysPref,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      _keyFushiClientUrls,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyFushiClientToken,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyFushiClientUrl,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyVideoRemoteLastHostId,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // Jellyfin 服务器绑定含访问令牌，属设备本地凭据，绝不随备份跨设备。旧单值键
     // 与新列表键都列：旧键在迁移前的备份里仍可能存在。
-    _keyJellyfinServer,
-    _keyJellyfinServers,
+    PrefKey.untyped(
+      _keyJellyfinServer,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyJellyfinServers,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「要不要接收 host 的 service-config（外部服务 API key）」是每台设备自己的
     // 信任决策，跨设备携带会把 A 机的选择强加给 B 机。
-    _keyInterconnectServiceConfigSync,
+    PrefKey.untyped(
+      _keyInterconnectServiceConfigSync,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 来源共享的收 / 发开关与账本（记的是「这台设备从哪台 host 收下了哪条来源」）：
     // 都只对这台设备成立。
-    _keyInterconnectSourceShareSync,
-    _keyInterconnectSourceShareHost,
-    _keyInterconnectSourceShareHostItems,
-    _keyInterconnectSourceSharePlugins,
-    'interconnect_source_share_ledger',
+    PrefKey.untyped(
+      _keyInterconnectSourceShareSync,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyInterconnectSourceShareHost,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      _keyInterconnectSourceShareHostItems,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      _keyInterconnectSourceSharePlugins,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      'interconnect_source_share_ledger',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 在线源条目同步账本（拍板台 mY5VWg1nD-）：记的是这台设备的库见过哪些在线条目，
     // 随 Profile 快照 / 备份走会让本机删过的条目被建回、或对端新加的建不出来。
-    kOnlineLibraryLedgerPrefKey,
+    PrefKey.untyped(
+      kOnlineLibraryLedgerPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 「当 host 时愿不愿意为对端转码视频」是本机算力的意愿：一台台式机说「可以」，
     // 不代表那台跑着同一份备份的旧笔记本也愿意被烤。
-    kInterconnectTranscodeEnabledPref,
+    PrefKey<bool>(
+      kInterconnectTranscodeEnabledPref,
+      defaultValue: true,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「当 host 时让不让已配对设备用本机的 AI 额度」同理是这台机器主人的决定。
-    kInterconnectAiRelayEnabledPref,
+    PrefKey<bool>(
+      kInterconnectAiRelayEnabledPref,
+      defaultValue: true,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 合集同步因果基线：描述「本设备见过共享清单到什么时刻」，跨设备携带会让
     // 新设备把没见过的墓碑误判成旧闻而复活成员（见 getCollectionsSyncBaselineMs）。
     // 这两条是**解耦前的全局键**：现值仍被 per-channel 读作迁移初值，故照旧不能
     // 跨设备携带；per-channel 槽位由 _perChannelDeviceLocalBases 展开补上。
-    _keyCollectionsBaselineMs,
+    PrefKey.untyped(
+      _keyCollectionsBaselineMs,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 删除墓碑消费基线：同理设备本地，跨设备携带会让新设备反复弹老墓碑确认框。
-    _keyDeletionTombstonesBaselineMs,
+    PrefKey.untyped(
+      _keyDeletionTombstonesBaselineMs,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 删除墓碑推送基线：同理设备本地，跨设备携带会让新设备以为自己已经把一批删除
     // 推给过一个它从没连过的 host（漏推 = 对端该删的没删）。
-    _keyDeletionTombstonesPushBaselineMs,
+    PrefKey.untyped(
+      _keyDeletionTombstonesPushBaselineMs,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // TODO-1961：下载保存根与历史根都是**本机绝对路径**（如 D:\downloads），跨设备
     // 恢复必然指向新机不存在的位置。启动校验会回退默认根并警告（不丢数据），但让它
     // 漂过去只会给用户「我明明设过怎么变了」的困惑，故按设备本地处理不随备份携带。
-    'download_save_root',
-    'download_save_root_history',
+    // TODO-1961: the download folder (and the history of folders we still have
+    // to recognise) describes this device's disks, not a reading profile.
+    // Snapshotting it would make a profile switch redirect downloads onto a
+    // path that may not even exist on this machine.
+    // 第 3 批 D2：两者都是下载根的**定义**（不能相对 `downloads` 根自己表达），库里存
+    // 逻辑路径文本（`RootDefinitionShape`）。
+    PrefKey<String>(
+      'download_save_root',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+      pathShape: kDownloadSaveRootPathShape,
+    ),
+    PrefKey<String>(
+      'download_save_root_history',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+      pathShape: kDownloadSaveRootHistoryPathShape,
+    ),
     // 发现/下载闭环：第三方 indexer / 字幕服务配置、下载后端路径映射和受管来源
     // 都描述本机能力。跨设备恢复会携带明文凭据、无效绝对路径或错误 source id。
-    'video_resource_torznab_config',
-    'video_subtitle_opensubtitles_config',
+    // JSON 内含 API key / OpenSubtitles 登录密码；名字本身不含 credential 形状，
+    // 必须显式点名。
+    PrefKey.untyped(
+      'video_resource_torznab_config',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'video_subtitle_opensubtitles_config',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // 用户 BT 站清单：与 Torznab 同类（第三方 indexer 地址，可能带 passkey）。
-    'resource_bt_sites',
+    // 同形：用户 BT 站清单，地址里可能带站点 passkey。
+    PrefKey.untyped(
+      'resource_bt_sites',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // 旧内置 BT 站迁移的已跑标记：描述本安装的一次性判定，随备份漂到新装设备会让
     // 新设备跳过判定、漂回老设备会让它重跑，都不对。
-    kBtSitesLegacyMigrationPref,
+    PrefKey.untyped(
+      kBtSitesLegacyMigrationPref,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 用户自配的 AI 提供商：条目里带 base64 的 API key，且本地推理服务（Ollama /
     // LM Studio）的地址是 `http://localhost:11434` 这种只对本机成立的端点。跨设备
     // 恢复既泄付费凭据又指向一台并不在跑的服务。功能映射按 provider id 指向它们，
     // 单独漂过去只会变成一堆悬空 id，故一并设备本地。
-    'ai_providers',
-    'ai_feature_providers',
+    // AI 提供商清单：每条里带 base64 的 API key，键名本身没有 api_key/token 形状，
+    // 必须显式点名，否则备份/Profile 分享时会把用户的付费 key 旁路带出设备。
+    // 每条 AI 提供商记录里带 base64 的 apiKeyB64。
+    PrefKey<String>(
+      'ai_providers',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'ai_feature_providers',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 多 key 轮换的冷却记录：按本机 key 的指纹索引，换台设备全是悬空记录。
-    'ai_key_health',
+    // 跨进程状态：引擎全局 `aiKeyHealthStore` 在每个建了 PreferencesRepository 的进程里
+    // 都接到本进程的偏好缓存（`:popup` / 悬浮词典的 AI 请求也从缓存挑 key）。只在冷却
+    // 状态真的变了时才写，不是高频写。
+    PrefKey.untyped(
+      PreferencesRepository.aiKeyHealthPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.crossProcessState,
+    ),
     // 联网搜索后端：JSON 内含 Brave API key，SearXNG 地址也可能是本机实例。
-    'ai_web_search',
+    // 同形：联网搜索配置 JSON 里的 Brave API key。
+    // 联网搜索配置 JSON 里的 Brave API key。
+    PrefKey<String?>(
+      'ai_web_search',
+      defaultValue: null,
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // 「抓搜索结果网页交给 AI」的同意：同意的是这台设备上配的那个后端，跟着它设备本地。
-    'ai_web_search_page_fetch',
+    PrefKey.untyped(
+      'ai_web_search_page_fetch',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「AI 助手自主联网搜索」的首次确认：同理跟着这台设备配的后端设备本地。
-    'ai_agent_web_search',
+    PrefKey.untyped(
+      'ai_agent_web_search',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「允许已配对设备远程使用 AI 助手」：授权的是这台机器的 AI 指派与操作目录，
     // 只对点它的那台设备成立；漂过去会让另一台设备静默对配对设备开放。
-    'ai_agent_for_peers',
+    PrefKey<bool>(
+      'ai_agent_for_peers',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // AI 助手在本机还是远端执行：远端指的是这台设备配对的执行设备，换台设备没有意义。
-    'ai_agent_executor',
+    PrefKey<String>(
+      'ai_agent_executor',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 外部 AI 访问（MCP）的开关与配对令牌摘要：授权的是这台机器上的 MCP 客户端，
     // 漂过去会让另一台设备静默对外开放、或让旧令牌在新设备上生效。
-    'ai_mcp_enabled',
-    'ai_mcp_token_sha256',
+    PrefKey<bool>(
+      'ai_mcp_enabled',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'ai_mcp_token_sha256',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.state,
+    ),
     // AI 助手接入的外部 MCP server：请求头里可能有 token，本地程序的命令与路径只对
     // 这台机器成立；漂到别的设备既泄凭据又会去拉起一个不存在的程序。
-    'ai_mcp_client_servers',
+    // 同形：外部 MCP server 清单里 base64 的请求头 / 环境变量值（可能是 token）。
+    // 外部 MCP server 清单里 base64 的请求头 / 环境变量值（可能是 token）。
+    PrefKey<String>(
+      'ai_mcp_client_servers',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // 音乐输出设备与独占模式描述的是这台机器的声卡 / DAC：别的设备上同名设备不存在，
     // 独占在另一台机器上会让别的程序静默无声。
-    'music_audio_device',
-    'music_exclusive_output',
+    PrefKey<String>(
+      'music_audio_device',
+      defaultValue: 'auto',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<bool>(
+      'music_exclusive_output',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // Apple Music 账号连接：授权（Apple ID / Music-User-Token）只在授权的那台设备上存在，
     // 漂过去会让另一台设备显示「已连接」却拿不到 token。
-    'music_apple_music_connected',
+    PrefKey<bool>(
+      'music_apple_music_connected',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 漫画 OCR 大模型档位：开了就是「上传漫画页 + 按量计费」，这种同意只对点它的
     // 那台设备成立，漂过去会让另一台配了 AI 的设备静默开始上传。
-    'manga_ocr_ai_mode',
+    PrefKey<String>(
+      'manga_ocr_ai_mode',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 视频日语字幕的 AI 校对开关与「会发送什么」的同意：与上一条同理，只对点它的
     // 那台设备成立。分段方式 / MOSS 后端取决于这台机器的显卡，换设备没有意义。
-    'video_subtitle_ai_proofread',
-    'video_subtitle_ai_consented',
+    PrefKey<bool>(
+      'video_subtitle_ai_proofread',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<bool>(
+      'video_subtitle_ai_consented',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 画面参考（AI 校对时附上视频画面）与它的同意：发图的同意同样只对点它的那台设备成立。
-    'video_subtitle_ai_frames',
-    'video_subtitle_ai_frames_consented',
+    PrefKey<bool>(
+      'video_subtitle_ai_frames',
+      defaultValue: true,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<bool>(
+      'video_subtitle_ai_frames_consented',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // AI 整理库：自动整理开关、开关时刻与「会发送什么」的同意——与上两条同理只对
     // 点它的那台设备成立（只在一台设备上开就够，结果靠合集同步传播）。
-    'library_organize_allowed_keys',
-    'library_organize_auto',
-    'library_organize_auto_since',
-    'library_organize_consented',
+    PrefKey<String>(
+      'library_organize_allowed_keys',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey<bool>(
+      'library_organize_auto',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<int>(
+      'library_organize_auto_since',
+      defaultValue: 0,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey<bool>(
+      'library_organize_consented',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // AI 库管家：自动开关与本机运行记录 / 水位——同理只对这台设备成立。
-    'library_curate_auto',
-    'library_curate_state',
+    PrefKey<bool>(
+      'library_curate_auto',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'library_curate_state',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // AI 管库自动复查：开关与本机复查水位——同理只对这台设备成立（水位漂过去会让
     // 另一台设备以为已经全库复查过）。
-    'library_agent_review_auto',
-    'library_agent_review_state',
-    'video_subtitle_segmenter',
-    'video_subtitle_moss_backend',
+    PrefKey<bool>(
+      'library_agent_review_auto',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'library_agent_review_state',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey<String>(
+      'video_subtitle_segmenter',
+      defaultValue: 'auto',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'video_subtitle_moss_backend',
+      defaultValue: 'auto',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 按系列记住的字幕文件夹（0PZAhFd1RO）：值是这台机器上的外部绝对路径，系列键里
     // 是本库自增的合集 id——换台设备路径不存在、id 指向别的合集。
-    'video_subtitle_series_dirs',
+    PrefKey<String>(
+      'video_subtitle_series_dirs',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 已删除的「查词自动按句意挑词条」开关（2026-10-09 移除）：存量值仍是
     // 设备本地的计费同意，留在清单里免得旧备份把它漂到别的设备。
-    'lookup_ai_context_auto',
+    PrefKey.untyped(
+      'lookup_ai_context_auto',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 用户自配的 OPDS 书目服务器：条目里带 base64 密码，且服务器地址多是
     // 局域网 IP（`http://192.168.x.x:8080`），跨设备恢复既泄凭据又指向一台
     // 新机根本连不到的主机。
-    'discovery_opds_servers',
+    // 同形：JSON 内含 base64 的 OPDS 服务器密码，键名本身没有 credential 形状。
+    // 每条 OPDS 服务器记录里带 base64 的 passwordB64。
+    PrefKey<String>(
+      'discovery_opds_servers',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // 同形：AList / OpenList 站点清单，条目里带 base64 密码。
-    'discovery_alist_sites',
+    // 同形：AList / OpenList 站点清单里的 base64 密码。
+    // 每条 AList / OpenList 站点记录里带 base64 的 passwordB64。
+    PrefKey<String>(
+      'discovery_alist_sites',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // 同形：Kavita 服务器清单，条目里带 base64 长期 API key，服务器地址多是局域网 IP。
-    'kavita_servers',
+    // 同形：Kavita 服务器清单里的 base64 长期 API key。
+    // 每条 Kavita 服务器记录里带 base64 的长期 API key。
+    PrefKey.untyped(
+      'kavita_servers',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // Kavita 漫画每章「上次成功同步」时刻：只对这台设备的本地进度有意义，漂到别的
     // 设备会让进度决策的基线错位（把别处的推进误判成冲突或被覆盖）。
-    'kavita_manga_sync_state',
+    PrefKey.untyped(
+      'kavita_manga_sync_state',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 同形：Audiobookshelf 服务器清单，条目里带 base64 令牌（refresh token 会轮换，
     // 两台设备共用一枚只会互相把对方挤下线）。
-    'discovery_audiobookshelf_servers',
+    // 同形：Audiobookshelf 服务器清单里的 base64 access / refresh token。
+    // 每条 Audiobookshelf 服务器记录里带 base64 的 access / refresh token。
+    PrefKey<String>(
+      'discovery_audiobookshelf_servers',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
     // 同形：OpenSubsonic 服务器清单（服务器曲库），条目里带 base64 密码 / API key；
     // 混排开关按这些服务器的 id 记，跟着一起设备本地。
-    'music_subsonic_servers',
-    'music_server_library_mix',
+    // 同形：OpenSubsonic 服务器清单（服务器曲库）里的 base64 密码 / API key。
+    // 每条 OpenSubsonic 服务器记录里带 base64 的 passwordB64 / apiKeyB64。
+    PrefKey<String>(
+      'music_subsonic_servers',
+      defaultValue: '',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'music_server_library_mix',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 音乐库生成字幕按条目记住的「先分离人声」：键是本机曲库的曲目 / 专辑身份与本库
     // 自增的来源 id，换台设备指向别的条目。
-    'music_subtitle_vocal_separation',
-    'video_download_backend_path_mappings',
-    'video_download_target_source_id',
-    'video_download_embedded_installation_id',
+    PrefKey<String>(
+      'music_subtitle_vocal_separation',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'video_download_backend_path_mappings',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<int>(
+      'video_download_target_source_id',
+      defaultValue: 0,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'video_download_embedded_installation_id',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 安装统计（updates/usage_heartbeat.dart）：回退种子 / PoW 缓存随备份漂到另一台设备，
     // 两台设备就可能被算成同一个安装；发不发统计是这台设备上的同意，上次心跳时刻也只对本机有意义。
-    'usage_stats_enabled',
-    'usage_stats_install_id',
-    'usage_stats_install_pow',
-    'usage_stats_last_ping_at',
+    PrefKey<bool>(
+      'usage_stats_enabled',
+      defaultValue: true,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<String>(
+      'usage_stats_install_id',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey<String>(
+      'usage_stats_install_pow',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey<int>(
+      'usage_stats_last_ping_at',
+      defaultValue: 0,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 服务端通知（updates/notice_feed.dart）：缓存的是发给这台设备这份构建的通知，
     // 已弹过的记录也只对本机有意义。
-    'notices_cache',
-    'notices_seen',
+    PrefKey.untyped(
+      'notices_cache',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    PrefKey.untyped(
+      'notices_seen',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 书架「仅从本机移除」的远端书：语义就是只对这台设备成立，随备份漂到另一台
     // 设备会让那边的同一份远端书也莫名消失。
-    'hidden_remote_books',
+    PrefKey<String?>(
+      'hidden_remote_books',
+      defaultValue: null,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 朗读声音预设：带 base64 的 API key，地址多是本机 / 局域网的 GPT-SoVITS
     // 服务（`http://127.0.0.1:9880`），跨设备带过去只会指向一台不存在的服务。
     // 当前预设 id 指向的就是这份清单里的条目，一起留在本机。
-    'tts_voice_presets',
-    'tts_active_preset_id',
+    // 同形：朗读声音预设清单里 base64 的 Azure / Google API key 与网关 Bearer。
+    // 每份朗读声音预设里 base64 的 secretsB64（API key / Bearer）。
+    PrefKey.untyped(
+      'tts_voice_presets',
+      policy: PrefPolicy.localCredential,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
+      'tts_active_preset_id',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 朗读声音按作品记（本书 / 系列 + 语言 → 预设 id）：同样指向上面清单里的条目。
-    'tts_media_voices',
+    PrefKey.untyped(
+      'tts_media_voices',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 制卡单词音频的 TTS 兜底声音：可能是上面清单里某份预设的 id，一起留在本机。
     // 各配置自己那份按 uid 停放（`mining_tts_fallback_voice::<uid>`，
-    // PrefRedactionPolicy.deviceLocalKeyPrefixes），同样不离开本机。
-    'mining_tts_fallback_voice',
+    // 偏好键登记表的设备本地键族），同样不离开本机。
+    PrefKey.untyped(
+      'mining_tts_fallback_voice',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // galgame 台词浮窗 TTS 设置：里面的声音也是上面清单里的预设 id。
-    'gal_line_tts_settings',
+    PrefKey.untyped(
+      'gal_line_tts_settings',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 本机 GPT-SoVITS 整合包的磁盘路径与端口：换一台设备毫无意义。
-    'tts_gpt_sovits_local',
+    PrefKey.untyped(
+      'tts_gpt_sovits_local',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 本机 Irodori-TTS-Server 的专属目录与端口：同上。
-    'tts_irodori_local',
+    PrefKey.untyped(
+      'tts_irodori_local',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 「制卡到已配对设备」每台主机的「保存到」：按 hostId 记、指向这台设备配对过的主机，
     // 带到另一台设备上没有意义。
-    PreferencesRepository.mineToServerTargetsKey,
+    PrefKey<String>(
+      PreferencesRepository.mineToServerTargetsKey,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 从互联对端下载的有声书当时的内容版本：记的是「这台设备手上是哪一份」，带到别的
     // 设备上会让它误报 / 漏报「对端有更新」。
-    kInterconnectAudiobookRevisionsPrefKey,
+    PrefKey.untyped(
+      kInterconnectAudiobookRevisionsPrefKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
     // 电脑端「缓存其他应用的声音」：开着就常驻录这台机器的系统混音，是这台设备的
     // 录音许可，不能随备份 / 同步在别的设备上被替用户打开。
-    PreferencesRepository.crossAppAudioCaptureDesktopKey,
+    PrefKey<bool>(
+      PreferencesRepository.crossAppAudioCaptureDesktopKey,
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    // 跨进程状态：`:popup` / 悬浮词典 / 伴屏从自己的偏好缓存读它（`srsMiningTarget`、
+    // `moduleEnabled(ModuleId.srs)`）。新装时主进程的判定只写这一把键，不抬水位的话
+    // 先起来的热弹窗会一直按「判定前」读（复习按关、挖词发 Anki）直到进程被杀。
+    PrefKey.untyped(
+      PreferencesRepository.srsMiningTargetInstallDefaultKey,
+      policy: PrefPolicy.installScopedLocal,
+      kind: PrefKind.crossProcessState,
+    ),
+    // 跨进程状态：`:popup` 的 `initialiseForDictionaryPopup` 也跑
+    // `settleRemoteLookupHostSwitches`，从自己的偏好缓存读这个标记。每个安装只写一次。
+    PrefKey<bool>(
+      PreferencesRepository.remoteLookupHostSwitchesMigratedKey,
+      defaultValue: false,
+      policy: PrefPolicy.installScopedLocal,
+      kind: PrefKind.crossProcessState,
+    ),
+    for (final String base in _perChannelDeviceLocalBases)
+      for (final SyncChannelScope scope in SyncChannelScope.all)
+        PrefKey.untyped(
+          scope.key(base),
+          policy: PrefPolicy.local,
+          kind: PrefKind.state,
+        ),
+    // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelRawSyncStateBases]）：只把类别登记
+    // 成状态（写入不抬 `prefs_version`，同步一轮不让弹窗进程整表重载），策略照登记前的
+    // 生效策略（未登记起算 + `sync_` 形状兜底 = profileUnsynced），各通道判定不变。
+    // 这三者都经 [_setString] / [_getStringOrNull] 按裸字符串读写，登记成 [PrefKey.raw]。
+    for (final String base in _perChannelRawSyncStateBases)
+      for (final SyncChannelScope scope in SyncChannelScope.all)
+        PrefKey.raw(
+          scope.key(base),
+          policy: PrefPolicy.profileUnsynced,
+          kind: PrefKind.state,
+        ),
+    // 聚合快照的上次上传哈希：引擎 `AggregateSyncService` 每轮上传后写，类别与策略同上，
+    // 但它经 `getPrefTyped<String>` / `setPrefTyped<String>` 读写（库里是带类型标签的
+    // 编码），所以按真实编码登记成默认 tagged codec 的 `PrefKey<String>`。
+    for (final SyncChannelScope scope in SyncChannelScope.all)
+      PrefKey<String>(
+        scope.key(kAggregateLastPushedHashPrefBase),
+        defaultValue: '',
+        policy: PrefPolicy.profileUnsynced,
+        kind: PrefKind.state,
+      ),
+  ];
+
+  /// 按通道分槽、每轮同步都写、但不在设备本地清单里、按裸字符串读写的状态键基名（见
+  /// [prefKeyDefs] 末尾）：冷却戳（解耦前就随备份恢复，见 [_perChannelDeviceLocalBases]）、
+  /// 云盘目录缓存。聚合快照的上次上传哈希按带类型标签编码读写，不在这里，单独登记。
+  static const List<String> _perChannelRawSyncStateBases = <String>[
+    _keyLastSyncMs,
+    _keyRootFolderId,
+    _keyFolderCache,
+  ];
+
+  /// 全部按通道分槽（`SyncChannelScope.key`）的偏好键基名：每个基名 ×
+  /// [SyncChannelScope.all] 都在 [prefKeyDefs] 里登记成状态。守卫测试从源码里收集
+  /// 每一处 `scope.key(...)` 的基名对照本清单，新增通道游标漏登即红。
+  static const List<String> perChannelPrefBases = <String>[
+    ..._perChannelDeviceLocalBases,
+    ..._perChannelRawSyncStateBases,
+    kAggregateLastPushedHashPrefBase,
   ];
 
   // ── Helpers ───────────────────────────────────────────────────────
@@ -2383,21 +3273,10 @@ class SyncRepository {
   }
 
   Future<void> _deleteKey(String key) async {
-    await (_db.delete(_db.preferences)..where((t) => t.key.equals(key))).go();
-  }
-
-  Future<String?> _getStringOrNull(String key) async {
-    final row = await (_db.select(
-      _db.preferences,
-    )..where((t) => t.key.equals(key))).getSingleOrNull();
-    return row?.value;
+    await _db.deletePrefs(<String>[key]);
   }
 
   Future<void> _setString(String key, String value) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: value),
-        );
+    await _db.putPrefRowUnstamped(key, value);
   }
 }

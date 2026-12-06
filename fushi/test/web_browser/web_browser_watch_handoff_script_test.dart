@@ -3,12 +3,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/web_browser/features/play_in_fushi/play_in_fushi_feature.dart';
+import '../helpers/node_runtime.dart';
 
 /// G-Vr-zkb5L：Netflix 观看页要在**导航提交之前**交给播放页，浏览器标签页不建播放会话
 /// （旧实现在 onUpdateVisitedHistory——SPA 已进 /watch 路由、会话已在建——之后才交接，
 /// 同账号两次起播触发限流）。node 真执行 document-start 脚本，喂假的 DOM / 桥。
 void main() {
-  final String? nodeExe = _resolveNode();
+  final String? nodeExe = resolveNodeExecutable();
 
   /// 跑一遍脚本。[href]：文档地址；[handled]：Dart 交接 handler 的回答；[clickHref]：
   /// 非 null 时派发一次点在该链接上的 click。返回脚本的副作用记录。
@@ -280,16 +281,4 @@ setTimeout(() => process.stdout.write(JSON.stringify(out)), 20);
     expect(handOff('https://example.com/', always), isFalse);
     expect(handOff('https://example.com/video/1', always), isFalse);
   });
-}
-
-String? _resolveNode() {
-  final String exe = Platform.isWindows ? 'node.exe' : 'node';
-  final String pathEnv = Platform.environment['PATH'] ?? '';
-  final String separator = Platform.isWindows ? ';' : ':';
-  for (final String dir in pathEnv.split(separator)) {
-    if (dir.isEmpty) continue;
-    final File candidate = File('$dir${Platform.pathSeparator}$exe');
-    if (candidate.existsSync()) return candidate.path;
-  }
-  return null;
 }

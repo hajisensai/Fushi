@@ -1,10 +1,11 @@
 import 'dart:convert';
 
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/sync/backup_service.dart';
-import 'package:fushi/src/sync/pref_redaction_policy.dart';
 
 void main() {
   group('ProfileKeys.isExcludedPref', () {
@@ -59,8 +60,10 @@ void main() {
       expect(ProfileKeys.isExcludedPref('reader_vertical'), isFalse);
     });
 
-    test('BUG-1019: per-book audiobook playback state is progress, '
-        'never profile-snapshotted', () {
+    test('BUG-1019: retired per-book audiobook state families (v183 moved '
+        'them to audiobook tables) stay excluded from profile snapshots', () {
+      // v183 把这些键族搬出偏好表（kV183RetiredPrefKeyFamilies），app 登记表把退役族
+      // 展开成 PrefPolicy.local；旧版 Profile / 备份里残留的键仍不得进快照。
       expect(ProfileKeys.isExcludedPref('audiobook_pos_bookA'), isTrue);
       expect(ProfileKeys.isExcludedPref('audiobook_pos_at_bookA'), isTrue);
       expect(ProfileKeys.isExcludedPref('audiobook_speed_bookA'), isTrue);
@@ -321,10 +324,11 @@ void main() {
 
     test('delegates to the shared policy rather than re-implementing it', () {
       // 防漂移：任何只改 PrefRedactionPolicy 而漏改这里的做法都会被这条抓住。
-      for (final String key in PrefRedactionPolicy.sensitiveKeys) {
+      for (final String key
+          in kFushiPrefRegistry.select(PrefTrait.credential).keys) {
         expect(ProfileKeys.isExcludedPref(key), isTrue);
       }
-      for (final String substring in PrefRedactionPolicy.credentialSubstrings) {
+      for (final String substring in PrefKeyRegistry.defaultCredentialShapes) {
         expect(ProfileKeys.isExcludedPref('any_subsystem_$substring'), isTrue);
       }
     });

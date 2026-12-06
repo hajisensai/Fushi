@@ -17,7 +17,7 @@ typedef _SummarizeDart = int Function(Pointer<Uint16>, int, Pointer<Int64>);
 final class SubtitleTimingNative implements Finalizable {
   SubtitleTimingNative._(this._summarize);
 
-  final _SummarizeDart _summarize;
+  final NativeFn<_SummarizeDart> _summarize;
 
   /// 输出槽：3 × i64。
   final NativeScratch _out = NativeScratch.fixed(24);
@@ -32,8 +32,10 @@ final class SubtitleTimingNative implements Finalizable {
     final FushiCompute compute = FushiCompute.require();
     try {
       return SubtitleTimingNative._(
-        compute.library.lookupFunction<_SummarizeC, _SummarizeDart>(
+        NativeFn(
           'ffc_parse_subtiming_summarize',
+          (String s) =>
+              compute.library.lookupFunction<_SummarizeC, _SummarizeDart>(s),
         ),
       );
     } on ArgumentError catch (e) {
@@ -52,12 +54,11 @@ final class SubtitleTimingNative implements Finalizable {
       }
     }
     final Pointer<Int64> out = _out.pointer.cast<Int64>();
-    final int status = _summarize(buffer, length, out);
-    if (status != FfcStatus.ok) {
-      throw StateError(
-        'ffc_parse_subtiming_summarize failed with status $status',
-      );
-    }
+
+    FushiCompute.require().calls.check(
+      _summarize,
+      (f) => f(buffer, length, out),
+    );
     return (cueCount: out[0], firstStartMs: out[1], lastEndMs: out[2]);
   }
 }

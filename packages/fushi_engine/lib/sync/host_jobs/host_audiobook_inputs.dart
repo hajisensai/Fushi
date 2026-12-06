@@ -8,7 +8,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart'
-    show AudiobookRow, FushiDatabase, SrtBookRow;
+    show AudiobookRow, FushiDatabase, SrtBookRow, rootRegistry;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show resolvePlayableAudiobookAudioPaths;
 
@@ -19,7 +19,7 @@ Future<List<String>> hostAudiobookInputCandidates(FushiDatabase db) async {
     paths.addAll(
       await resolvePlayableAudiobookAudioPaths(
         row.audioPathsJson,
-        row.audioRoot,
+        rootRegistry.tryResolveNullable(row.audioRoot),
       ),
     );
   }
@@ -27,7 +27,7 @@ Future<List<String>> hostAudiobookInputCandidates(FushiDatabase db) async {
     paths.addAll(
       await resolvePlayableAudiobookAudioPaths(
         row.audioPathsJson,
-        row.audioRoot,
+        rootRegistry.tryResolveNullable(row.audioRoot),
       ),
     );
   }

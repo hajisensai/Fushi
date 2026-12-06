@@ -23,7 +23,7 @@ class TransformDescriptionCatalog {
 
   static String? _localeTag;
 
-  /// 每次 [apply] / [clear] +1。后台查词 isolate（`FushiDicts.lookupInBackground`）
+  /// 每次 [apply] / [clear] +1。词典引擎 isolate（`FushiDicts.lookup`）
   /// 有自己的一份静态表，靠比对这个代次决定要不要把当前译文表同步过去。
   static int _revision = 0;
 

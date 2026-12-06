@@ -2,9 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 
 @visibleForTesting
 class BookDragTarget extends StatefulWidget {
@@ -59,15 +58,7 @@ class _BookDragTargetState extends State<BookDragTarget> {
                   Positioned.fill(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        // eink：半透明罩在墨水屏上合成抖动灰；只留描边 + 图标
-                        // （CollectionDropTarget / CollectionShelfRow 同款处理）。
-                        // MD3 primary 12% 状态层；Apple 中性 systemFill 灰罩 +
-                        // 强调色描边（三处拖放落点同一口径）。
-                        color: isEinkTheme(context)
-                            ? null
-                            : isGlassDesign(context)
-                            ? appleColorsOf(context).fill
-                            : hoverColor.withValues(alpha: 0.12),
+                        color: fushiDropHoverFill(context, hoverColor),
                         borderRadius: tokens.radii.cardRadius,
                         border: Border.all(
                           color: hoverColor,

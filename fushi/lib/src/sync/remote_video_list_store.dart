@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart';
@@ -9,10 +8,12 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/sync/server_url_credentials.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 媒体服务器远端视频清单的磁盘缓存与重验规则（内存缓存那一侧的读法见
 /// `persisted_remote_video_list.dart`）。
@@ -40,15 +41,15 @@ class RemoteVideoListStore {
   /// 文件格式版本。改了信封或条目的序列化方式就 +1，旧文件随之被忽略并覆盖。
   static const int formatVersion = 1;
 
-  static const String directoryName = 'remote_video_lists';
+  static String get directoryName =>
+      AppStorageArea.remoteVideoLists.relativePath;
 
   /// 缓存目录；null = 不落盘（纯 Dart 单测里没有 path_provider）。
   static Future<Directory?> Function() _dirResolver = _defaultDir;
 
   static Future<Directory?> _defaultDir() async {
     try {
-      final Directory root = await AppPaths.appCacheRootDirectory();
-      return Directory(p.join(root.path, directoryName));
+      return await AppPaths.areaDirectory(AppStorageArea.remoteVideoLists);
     } on Object {
       return null;
     }
@@ -280,10 +281,10 @@ class _EncodeJob {
 // 后台 isolate 的入口单独成函数：闭包只捕获 job 本身。写在调用方里的闭包会连带
 // 捕获外层作用域里的 Future / client（不可跨 isolate 发送）。
 Future<_Decoded?> _decodeInBackground(_DecodeJob job) =>
-    Isolate.run(() => _decodeFile(job));
+    runIsolateWithRoots(() => _decodeFile(job));
 
 Future<void> _encodeInBackground(_EncodeJob job) =>
-    Isolate.run(() => _encodeFile(job));
+    runIsolateWithRoots(() => _encodeFile(job));
 
 /// 后台 isolate：读文件 → 校验信封 → 还原条目（补凭据）。不符 / 坏文件 → null。
 Future<_Decoded?> _decodeFile(_DecodeJob job) async {

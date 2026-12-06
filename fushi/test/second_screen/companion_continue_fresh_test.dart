@@ -40,19 +40,25 @@ void main() {
             uid: const Value<String>('uid-vol-1'),
             title: 'Volume 1',
             epubPath: '/fake/vol-1.cbz',
-            extractDir: '/fake/vol-1',
+            extractDir: rootRegistry.toStored('/fake/vol-1'),
             chapterCount: 10,
             chaptersJson: '[]',
             importedAt: 1000,
             format: const Value<String>('manga'),
           ),
         );
-    final ReaderPositionRepository positions = ReaderPositionRepository(db);
-    await positions.save(
-      bookUid: 'uid-vol-1',
-      sectionIndex: 4,
-      normCharOffset: 0,
+    // The manga reader's write path for a volume: book-level progress through
+    // the progress store, landing on the volume's single chapter state.
+    final ReaderProgressStore positions = ReaderProgressStore(db);
+    Future<void> save(int page) => positions.commit(
+      LocalProgressWrite(
+        bookUid: 'uid-vol-1',
+        sectionIndex: page,
+        normCharOffset: 0,
+        charAnchor: const ReaderCharAnchor.exact(0),
+      ),
     );
+    await save(4);
 
     final ProviderContainer container = ProviderContainer(
       overrides: [appProvider.overrideWith((ref) => appModel)],
@@ -90,11 +96,7 @@ void main() {
 
     // Reading on top saves positions; the shelf caches stay as they were
     // until the reader's exit hook invalidates them.
-    await positions.save(
-      bookUid: 'uid-vol-1',
-      sectionIndex: 6,
-      normCharOffset: 0,
-    );
+    await save(6);
     expect(await progress(), closeTo(0.7, 1e-9));
   });
 }

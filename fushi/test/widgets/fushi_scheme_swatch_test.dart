@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
 /// 完整预览 = 四个角色色全部上画布：页面底 / 顶栏（菜单面）/ 文字线 / 强调色按钮。
@@ -65,16 +66,16 @@ void main() {
     () {
       // 当前预设只定义种子和变体；明暗模式独立选择。每套模式下所有预设都必须
       // 保留可辨认的四色组合，避免旧单种子色点掩盖实际主题差异（TODO-100）。
-      final List<String> keys = AppModel.themePresets.keys.toList();
+      final List<String> keys = ThemeNotifier.themePresets.keys.toList();
       expect(
         keys,
         containsAll(<String>['m3-baseline', 'm3-blue', 'm3-neutral']),
       );
       for (final Brightness brightness in Brightness.values) {
         final List<List<Color>> swatches = keys.map((String key) {
-          final ThemePreset preset = AppModel.themePresets[key]!;
+          final ThemePreset preset = ThemeNotifier.themePresets[key]!;
           return fushiSchemeSwatchColors(
-            AppModel.buildPresetColorScheme(preset, brightness),
+            ThemeNotifier.buildPresetColorScheme(preset, brightness),
           );
         }).toList();
         for (int i = 0; i < swatches.length; i++) {

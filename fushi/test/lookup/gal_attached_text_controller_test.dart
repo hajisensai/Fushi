@@ -277,8 +277,12 @@ void main() {
     preferenceWriteError = null;
     providerClaimGate = null;
     controller = GalAttachedTextController(
-      preferenceReader: (String key) => preferences[key],
-      preferenceWriter: (String key, Object? value) async {
+      profileReader: (String exePath) =>
+          preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(exePath)],
+      profileWriter: (String exePath, Object? value) async {
+        final String key = GalLookupSurfaceProfileV1.storeKeyForExePath(
+          exePath,
+        );
         final Completer<void>? gate = preferenceWriteGate;
         if (gate != null) await gate.future;
         final Object? error = preferenceWriteError;
@@ -319,7 +323,7 @@ void main() {
     inspectOnly: inspectOnly,
   );
 
-  String key() => GalLookupSurfaceProfileV1.preferenceKeyForExePath(_exePath);
+  String key() => GalLookupSurfaceProfileV1.storeKeyForExePath(_exePath);
 
   GalLookupSurfaceVariantV1 measuredVariant({
     GalLookupReferenceClientV1 client = _client,

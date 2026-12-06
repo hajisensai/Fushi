@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
@@ -22,14 +24,18 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/fake_image_bytes.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-820：互联下载对端视频后必须建 VideoBooks 行，否则下载好的文件躺磁盘但视频
 /// 列表（唯一数据源是 VideoBooks 行）根本看不到。这里在真实下载路径上断言「下载完
 /// DB 确有该行」「重复下载 upsert 同行不重复」「host 有字幕则连带写入 cue」。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -99,17 +105,19 @@ void main() {
   Widget buildApp({required RemoteVideoClient client}) => ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: repo,
-            // #792 分区化：home 分区只渲染 dashboard 概览，远端占位卡所在的
-            // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
-            section: VideoLibrarySection.allVideos,
-            remoteVideoClientLoader: () async => client,
-            remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: repo,
+              // #792 分区化：home 分区只渲染 dashboard 概览，远端占位卡所在的
+              // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
+              section: VideoLibrarySection.allVideos,
+              remoteVideoClientLoader: () async => client,
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
+                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+            ),
           ),
         ),
       ),
@@ -126,8 +134,8 @@ void main() {
   ///
   /// 等待循环**交替**推进两个 zone：`runAsync` 一小片让真实 IO 与登记链（点击发生在
   /// runAsync 里，登记链跑在真实 zone）往前走，随后 `pump` 推进 fake zone 的假时钟与
-  /// 微任务。后者不可省——页面自己的后台封面任务（视频 uid 流触发的
-  /// `_maybeBackfillCovers`、进页的 `runMemberCoverCleanup`）挂在 fake zone，会抢到进程级
+  /// 微任务。后者不可省——页面自己的后台封面任务（书库维护的缺封面回填、进页的
+  /// `runMemberCoverCleanup`）挂在 fake zone，会抢到进程级
   /// [VideoCoverMutationGate] 后停在下一个假微任务 / 假定时器上；只在 runAsync 里空转
   /// 时它永远不放锁，登记链的封面步骤排在后面直到墙钟上限（Linux CI 上 31～32 秒、
   /// coverPath 为 null 的间歇红就是这个；由「fake 区后台任务持封面锁时」那条用例钉住）。
@@ -224,7 +232,7 @@ void main() {
 
     await tapDownloadAwaitRow(tester);
 
-    // 撤掉 saveVideoBook 建行后此断言转红（行不存在）。
+    // 撤掉入库建行后此断言转红（行不存在）。
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.title, 'Remote Clip');
@@ -236,28 +244,28 @@ void main() {
       row.bookUid,
     );
     expect(
-      row.videoPath,
+      rootRegistry.resolveNullable(row.videoPath),
       '${pathProviderDir.path}/${'remote-clip'.hashCode}.mp4',
     );
   });
 
-  // 重复下载去重的保证来自「bookUid 恒为稳定 video.id + saveVideoBook 是 upsert」。
+  // 重复下载去重的保证来自「bookUid 恒为稳定 video.id + 入库单一入口按 uid 覆盖」。
   // 首测试已验证 UI 下载路径建行用 bookUid=video.id；这里在 repo 层验证「同 bookUid
   // 二次写只覆盖同一行、不新增条目」（第一次下载后该卡已从配对区去重消失，UI 无法重复
   // tap，故去重不靠 UI 二次点击而靠稳定身份 + upsert）。
   test('重复下载同一对端视频 upsert 同一行（同 video.id 不新增条目）', () async {
-    await repo.saveVideoBook(
-      const VideoBooksCompanion(
+    await repo.database.upsertVideoBook(
+      VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip'),
-        videoPath: Value('/dl/remote-clip.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dl/remote-clip.mp4')),
       ),
     );
-    await repo.saveVideoBook(
-      const VideoBooksCompanion(
+    await repo.database.upsertVideoBook(
+      VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip Re-downloaded'),
-        videoPath: Value('/dl/remote-clip-2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dl/remote-clip-2.mp4')),
       ),
     );
     final List<VideoBookRow> rows = await repo.listAll();
@@ -268,7 +276,10 @@ void main() {
     final VideoBookRow row =
         await repo.getByBookUid('remote-clip') as VideoBookRow;
     expect(row.title, 'Remote Clip Re-downloaded');
-    expect(row.videoPath, '/dl/remote-clip-2.mp4');
+    expect(
+      rootRegistry.resolveNullable(row.videoPath),
+      '/dl/remote-clip-2.mp4',
+    );
   });
 
   testWidgets('host 有外挂字幕时连带下载并解析成 cue 写入', (WidgetTester tester) async {
@@ -291,7 +302,7 @@ void main() {
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.subtitleFormat, 'srt');
-    expect(row.subtitleSource, isNotNull);
+    expect(localSubtitleSourceText(row.subtitleSource), isNotNull);
     final List<dynamic> cues = await repo.loadCues('remote-clip');
     expect(cues, isNotEmpty);
   });
@@ -339,12 +350,15 @@ void main() {
       'http://x/videos/remote-clip/cover',
     }, reason: 'host 有 coverUrl 时先拉 host 封面');
     expect(row.coverPath, isNotNull);
-    expect(File(row.coverPath!).readAsBytesSync(), decodableTinyPngBytes());
+    expect(
+      File(rootRegistry.resolve(row.coverPath!)).readAsBytesSync(),
+      decodableTinyPngBytes(),
+    );
     await releaseCoverFileHandles(tester);
   });
 
   // 上一条在 Linux CI 上的间歇红（coverPath 为 null、用例卡满 30 秒）：页面自己的后台
-  // 封面任务（视频 uid 流触发的 `_maybeBackfillCovers`、进页的 `runMemberCoverCleanup`）
+  // 封面任务（书库维护的缺封面回填、进页的 `runMemberCoverCleanup`）
   // 跑在 testWidgets 的 fake-async zone，而下载登记链跑在 runAsync 的真实 zone。两者争
   // 进程级 [VideoCoverMutationGate]：fake 区持锁者的续体只在 pump（推进假时钟 / 抽干假
   // 微任务）时才走，等待循环若只在 runAsync 里空转，登记链就排在锁后面直到墙钟上限。
@@ -385,7 +399,10 @@ void main() {
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.coverPath, isNotNull);
-    expect(File(row.coverPath!).readAsBytesSync(), decodableTinyPngBytes());
+    expect(
+      File(rootRegistry.resolve(row.coverPath!)).readAsBytesSync(),
+      decodableTinyPngBytes(),
+    );
   });
 }
 
@@ -424,7 +441,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -433,7 +450,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await dest.create(recursive: true);
     await dest.writeAsString(subtitleContent ?? '');
@@ -455,7 +472,7 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -463,6 +480,6 @@ class _FakeRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

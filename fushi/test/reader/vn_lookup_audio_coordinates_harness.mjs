@@ -69,7 +69,7 @@ function pageFor(fixture) {
     'window.flutter_inappwebview={callHandler:(name,payload)=>{' +
     'if(name==="onTextSelected")window.lastPayload=JSON.parse(payload);' +
     'if(name==="onRestoreComplete")window.restoreCount++;}};' +
-    scripts.units + '</script>' + scripts.shell +
+    scripts.units + '</script><script>' + scripts.shell + '</script>' +
     '<script>' + scripts.selection +
     ';window.__fushiShells.vn(' + JSON.stringify(config) + ');</script>' +
     '</head><body>' + fixture.html + '</body></html>';

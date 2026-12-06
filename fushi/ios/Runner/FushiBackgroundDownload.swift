@@ -19,7 +19,7 @@ import UIKit
 /// 注册表条目由 Dart 拿到结局后 `forget`，或判定没人要时 `discard`（顺带删已交付文件）。
 final class FushiBackgroundDownload: NSObject, URLSessionDownloadDelegate {
   static let shared = FushiBackgroundDownload()
-  static let channelName = "app.fushi.reader/background_download"
+  static let channelName = FushiChannelName.backgroundDownload
   private static let identifierPrefix = "app.fushi.reader.dict-download"
   private static let progressInterval: TimeInterval = 0.25
   private static let registryFileName = "fushi_background_downloads.json"
@@ -530,7 +530,7 @@ final class FushiBackgroundDownload: NSObject, URLSessionDownloadDelegate {
 /// iOS 没有前台服务；能做的只有 `beginBackgroundTask`：切走后多换约半分钟执行时间，
 /// 够导入收尾 / 小文件下完。大文件的传输由上面的后台会话接管。
 enum FushiDownloadKeepAlive {
-  static let channelName = "app.fushi.reader/download_keep_alive"
+  static let channelName = FushiChannelName.downloadKeepAlive
   private static var task: UIBackgroundTaskIdentifier = .invalid
 
   static func register(binaryMessenger: FlutterBinaryMessenger) {

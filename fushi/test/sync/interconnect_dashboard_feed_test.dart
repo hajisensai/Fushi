@@ -9,11 +9,11 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/dashboard_remote_merge.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 「继续/活动也走 hibiki 互联」守卫：
 ///
@@ -33,10 +33,9 @@ LocalLibraryHostService _makeService({
 }) {
   final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
     ..createSync(recursive: true);
-  return LocalLibraryHostService(
-    db: db,
+  return partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: dictRoot,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     videoSubtitleExplicitLanguage: () => 'ja',
@@ -84,7 +83,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: p.join(extract.path, '$key.epub'),
-          extractDir: extract.path,
+          extractDir: rootRegistry.toStored(extract.path),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -153,12 +152,11 @@ void main() {
         eventType: 'watch',
         mediaType: 'video',
         title: 'S01E01',
-        dateKey: '2026-07-20',
         timestampMs: 1700000000000,
         mediaKey: 'video/s01e01',
         durationMs: 1200000,
       );
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: p.join(tmp.path, 'sync'),
         port: 0,
         token: token,
@@ -192,7 +190,7 @@ void main() {
     });
 
     test('老 host 无端点 → client listRemoteActivity 降级空表', () async {
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_act_old').path,
         port: 0,
         token: token,
@@ -209,7 +207,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );

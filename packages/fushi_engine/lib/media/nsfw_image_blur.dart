@@ -8,12 +8,12 @@
 /// 宿主经 [blurImageForNsfwAsync] 送进后台 isolate。
 library;
 
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:image/image.dart' as img;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 缩小采样后的长边像素：足够小到认不出画面，又留得住主色块。
 const int kNsfwBlurSampleEdge = 12;
@@ -57,4 +57,6 @@ Uint8List? blurImageForNsfw(Uint8List bytes, {int quality = 85}) {
 
 /// [blurImageForNsfw] 的后台 isolate 变体（顶层函数，只捕获参数）。
 Future<Uint8List?> blurImageForNsfwAsync(Uint8List bytes, {int quality = 85}) =>
-    Isolate.run<Uint8List?>(() => blurImageForNsfw(bytes, quality: quality));
+    runIsolateWithRoots<Uint8List?>(
+      () => blurImageForNsfw(bytes, quality: quality),
+    );

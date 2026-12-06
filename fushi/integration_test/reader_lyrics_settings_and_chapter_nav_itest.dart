@@ -5,8 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
 import 'package:fushi/src/models/app_model.dart' show AppModel;
@@ -26,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/epub/epub_book.dart' show EpubBook;
 import 'package:fushi_engine/epub/epub_parser.dart' show EpubParser;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedAudiobook;
@@ -33,6 +32,7 @@ import 'helpers/media_fixtures.dart'
     show buildAudiobookEpubBytes, buildSampleCues;
 import 'support/itest_startup_guard.dart';
 import 'test_helpers.dart';
+import '../test/helpers/best_known_position.dart';
 
 /// 歌词模式两条用户反馈的真机门（Windows 离屏 runner）：
 ///
@@ -78,7 +78,7 @@ Future<AudiobookPlayerController> _waitForActiveAudiobook(
   for (int i = 0; i < 80; i++) {
     await tester.pump(const Duration(milliseconds: 500));
     final AudiobookPlayerController? controller =
-        appModel.audiobookSession.controller;
+        appModel.audiobookHost.audiobookSession.controller;
     if (controller != null && controller.chapterCueCount > 0) {
       return controller;
     }
@@ -99,7 +99,7 @@ Future<double> _cueFontSizePx() async {
 /// 形态：EPUB 有声书导入一定经过 `_matchCuesToTtu`，命中的 cue 带
 /// `s=<章>&ns=<matchable 起>&ne=<matchable 止>`；章号反查（跳章）与学习单位映射
 /// （统计）都只认这种坐标。matchable 文本 = 章纯文本按 [AudioTextNormalizer]
-/// 折叠（与 `ReaderAudioPositionIndex` 同一折叠），句子按序在里面找起点。
+/// 折叠（与 `ChapterTextMap.matchableText` 同一折叠），句子按序在里面找起点。
 Future<List<AudioCue>> _rematchedFixtureCues({
   required String bookKey,
   required String title,
@@ -180,7 +180,7 @@ void main() {
           );
 
           final AppModel appModel = await readyAppModel(tester);
-          await appModel.setExperimentalFocusNavigationEnabled(true);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
           for (int i = 0; i < 8; i++) {
             await tester.pump(const Duration(milliseconds: 250));
           }
@@ -330,7 +330,7 @@ void main() {
 
           // ── ② 歌词模式顶栏必须仍有章节导航键，跳章走音频定位而不换文档 ──
           await ReaderFushiPage.debugEvaluateJavascript?.call(
-            "window.flutter_inappwebview.callHandler('onLyricsTapEmpty');true",
+            "window.fushiBridge.emit('onLyricsTapEmpty');true",
           );
           final Finder header = find.byKey(
             const ValueKey<String>('fushi_desktop_header'),
@@ -358,7 +358,7 @@ void main() {
           await controller.skipToCueIndex(3);
           await tester.pump(const Duration(seconds: 1));
           expect(
-            controller.globalPosition.inMilliseconds - firstMs,
+            bestKnownMs(controller.globalPosition)! - firstMs,
             greaterThan(500),
             reason: '前置：跳到第 4 句后位置必须离开章首',
           );
@@ -371,7 +371,7 @@ void main() {
             isTrue,
             reason: '歌词模式下跳章不能把歌词文档换成 EPUB 章',
           );
-          final int posMs = controller.globalPosition.inMilliseconds;
+          final int posMs = bestKnownMs(controller.globalPosition)!;
           expect(
             (posMs - firstMs).abs(),
             lessThan(500),

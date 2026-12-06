@@ -103,11 +103,13 @@ void main() {
         .blurInactive;
     expect(viewBlurs(), isTrue, reason: '默认开');
 
-    await tester.runAsync(() => app.setMusicLyricsBlurInactive(false));
+    await tester.runAsync(
+      () => app.prefsRepo.setMusicLyricsBlurInactive(false),
+    );
     await tester.pump();
     expect(viewBlurs(), isFalse, reason: '页面开着时关掉，不必退出重进');
 
-    await tester.runAsync(() => app.setMusicLyricsBlurInactive(true));
+    await tester.runAsync(() => app.prefsRepo.setMusicLyricsBlurInactive(true));
     await tester.pump();
     expect(viewBlurs(), isTrue);
 

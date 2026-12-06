@@ -156,7 +156,7 @@ void main() {
 }
 
 /// 第一次写排序时停在 [gate] 上，模拟「保存尚未完成」的窗口；统计排序写入数。
-class _GatedDatabase extends FushiDatabase {
+final class _GatedDatabase extends FushiDatabase {
   _GatedDatabase() : super.forTesting(NativeDatabase.memory());
 
   Completer<void>? gate;

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart'
-    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_format_badge.dart';
@@ -124,9 +124,29 @@ String _fixtureRoot() {
   throw StateError('fixtures not found');
 }
 
+/// 本文件扫描用到的音乐来源行（id 1 / 3 / 7）。扫描收尾按来源对齐成员表
+/// （`SourceEntryStore.syncMembers` 要推进该来源行的 `last_scan_id`），与生产一样来源行
+/// 必须先在——扫描从来只发生在已登记的来源上。
+Future<void> _addMusicSources(FushiDatabase db) async {
+  for (final int id in const <int>[1, 3, 7]) {
+    await db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        id: Value<int>(id),
+        label: 'Music $id',
+        mediaKind: 'music',
+        rootPath: '/m$id',
+        createdAt: 1,
+      ),
+    );
+  }
+}
+
 void main() {
   late FushiDatabase db;
-  setUp(() => db = FushiDatabase.forTesting(NativeDatabase.memory()));
+  setUp(() async {
+    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await _addMusicSources(db);
+  });
   tearDown(() => db.close());
 
   test('批次换算：同专辑封面取第一个有的；没封面不写封面列', () {
@@ -141,7 +161,10 @@ void main() {
     );
     expect(w.tracks, hasLength(3));
     expect(w.albums, hasLength(1));
-    expect(w.albums.single.coverPath.value, '/m/cover.jpg');
+    expect(
+      rootRegistry.resolveNullable(w.albums.single.coverPath.value),
+      '/m/cover.jpg',
+    );
     expect(w.albums.single.coverTrackUid.value, 't2');
     expect(w.artists, hasLength(1));
     expect(w.credits, hasLength(6));
@@ -363,6 +386,7 @@ void main() {
     db = FushiDatabase.forTesting(
       NativeDatabase.memory().interceptWith(counter),
     );
+    await _addMusicSources(db);
     final List<MusicScanRecord> first = <MusicScanRecord>[
       for (int d = 0; d < 20; d++)
         for (int i = 0; i < 10; i++)
@@ -563,7 +587,9 @@ void main() {
       'legacyB',
     });
     expect(
-      rows.firstWhere((MusicTrackRow t) => t.trackUid == 'legacyB').path,
+      rootRegistry.resolveNullable(
+        rows.firstWhere((MusicTrackRow t) => t.trackUid == 'legacyB').path,
+      ),
       canonB,
     );
   });
@@ -588,7 +614,10 @@ void main() {
     final MusicAlbumRow albumA = snap.albums.firstWhere(
       (MusicAlbumRow a) => a.title == 'Album A',
     );
-    expect(albumA.coverPath, endsWith('cover.png'));
+    expect(
+      rootRegistry.resolveNullable(albumA.coverPath),
+      endsWith('cover.png'),
+    );
     expect(snap.tracksOfAlbum(albumA.albumUid), hasLength(2));
 
     // 第二遍：文件都没动 → 全部走 unchanged，一首都不重解析，也不软删。

@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 各同步后端把「服务端修改时间」映射进 [AssetEntry.modifiedAt]（UTC 毫秒）。
 ///
@@ -166,11 +167,6 @@ void main() {
     });
 
     test('解析 RFC 1123 getlastmodified（含带属性的写法）为 UTC 毫秒', () {
-      final WebDavOps ops = WebDavOps(
-        baseUrl: 'https://dav.example',
-        username: 'u',
-        password: 'p',
-      );
       const String xml =
           '<?xml version="1.0"?>'
           '<D:multistatus xmlns:D="DAV:">'
@@ -189,7 +185,7 @@ void main() {
           '<D:getlastmodified>not a date</D:getlastmodified>'
           '</D:prop></D:propstat></D:response>'
           '</D:multistatus>';
-      final List<DavEntry> entries = ops.parsePropfindResponse(
+      final List<DavEntry> entries = WebDavOps.parsePropfindResponse(
         xml,
         'https://dav.example/dav/w/',
       );
@@ -225,7 +221,7 @@ void main() {
       probe = File('${dir.path}/probe');
       await probe.writeAsBytes(<int>[1]);
       token = FushiSyncServer.generateToken();
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,

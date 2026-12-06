@@ -33,7 +33,7 @@ void main() {
       isFalse,
       reason: 'isEnabled 门控做不到让位，不得改回去',
     );
-    // 必须是 X 而不是 Y：游戏库是 home tab，与 home scope 同 co-active 组，Y 在那里
+    // 必须是 X 而不是 Y：游戏库是 home tab，与 home scope 同 界面，Y 在那里
     // 绑着注册表动作 homeFocusSearch，卡片抢 Y = 把一个设置页里看得见、可改键的动作
     // 吞掉，而游戏库里焦点几乎总在某张卡上 ⇒ 该 tab 里 Y=搜索永久失效。
     expect(

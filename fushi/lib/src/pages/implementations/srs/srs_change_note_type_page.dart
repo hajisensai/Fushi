@@ -22,7 +22,6 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -92,7 +91,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
   Future<void> _refreshPreview() async {
     final int seq = ++_previewSeq;
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return;
       final SrsNoteTypeChangePreview p = await store.previewNoteTypeChange(
         noteIds: widget.noteIds,
@@ -101,7 +100,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
         templateMap: _templateMap,
       );
       if (mounted && seq == _previewSeq) setState(() => _preview = p);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsChangeNoteType.preview', e, stack);
     }
   }
@@ -225,8 +224,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
     if (!ok || !mounted) return;
     setState(() => _applying = true);
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       await store.changeNoteType(
         noteIds: widget.noteIds,
         targetTypeId: _to.id,
@@ -234,13 +232,12 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
         templateMap: _templateMap,
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_change_type_done,
         severity: ToastSeverity.success,
       );
       Navigator.of(context).pop(true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsChangeNoteType.apply', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -261,13 +258,12 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_change_type_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               FushiIconButton(
                 key: _applyItem.key,

@@ -93,7 +93,7 @@ class _PackRow {
   bool get downloading => downloads.isActive(pack.id);
   int get downloadReceived => downloads.progressOf(pack.id)?.receivedBytes ?? 0;
   int get downloadTotal => downloads.progressOf(pack.id)?.totalBytes ?? 0;
-  String get downloadFile => downloads.progressOf(pack.id)?.currentFile ?? '';
+  String get downloadFile => downloads.progressOf(pack.id)?.currentItem ?? '';
 
   /// 取消进行中的下载（没有则无事）。已落盘的 `.part` 留着，下次「下载」由下载
   /// 器 Range 续上。

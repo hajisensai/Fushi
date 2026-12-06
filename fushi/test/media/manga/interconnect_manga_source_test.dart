@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../../support/app_host_test_assembly.dart';
 
 /// 互联漫画源端到端：真 [FushiSyncServer] + 真 [InterconnectSyncBackend] + 真适配器。
 ///
@@ -214,7 +215,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String url, String tok) async => true,
   );
@@ -240,7 +241,7 @@ void main() {
 
   setUp(() async {
     host = _MangaHost(pageBytes);
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_mangasrc').path,
       port: 0,
       token: token,
@@ -534,7 +535,7 @@ void main() {
     late InterconnectSyncBackend legacyBackend;
 
     setUp(() async {
-      legacy = FushiSyncServer(
+      legacy = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_legacy').path,
         port: 0,
         token: token,

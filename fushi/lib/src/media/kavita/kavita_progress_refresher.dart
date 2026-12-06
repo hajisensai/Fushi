@@ -80,11 +80,15 @@ class KavitaProgressRefresher {
             (KavitaServerConfig s) => s.id == c.binding.serverConfigId,
           );
           if (await _reconcile(db, c.row, c.binding, apiFor(server))) adopted++;
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } on Object {
           // 离线 / 超时 / 服务器错误：这本跳过，下个窗口再试。
         }
       }
       return adopted;
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object {
       return 0;
     } finally {

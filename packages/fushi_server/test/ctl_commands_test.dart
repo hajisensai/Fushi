@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
@@ -16,6 +17,8 @@ import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 class _Seen {
   _Seen(this.method, this.path, this.query, this.auth, this.body, this.raw);
@@ -99,12 +102,16 @@ void main() {
   });
 
   String? secret;
-  Future<int> ctl(List<String> args) => runCtlAction(
-    client,
+  Future<int> ctl(List<String> args) => _jsonChecked(
     buildCtlParser().parse(args),
-    out: out,
-    err: err,
-    readSecret: (String _) => secret,
+    out,
+    (ArgResults command) => runCtlAction(
+      client,
+      command,
+      out: out,
+      err: err,
+      readSecret: (String _) => secret,
+    ),
   );
 
   group('动词 → 请求', () {
@@ -124,6 +131,8 @@ void main() {
           ),
           <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
           <String>['jobs', 'rm', 'j1']: ('DELETE', '/api/admin/jobs/j1'),
+          <String>['tasks']: ('GET', '/api/admin/tasks'),
+          <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
           <String>['downloads']: ('GET', '/api/admin/downloads'),
           <String>['downloads', 'cancel', 'd1']: (
             'POST',
@@ -451,6 +460,7 @@ void main() {
       expect(await ctl(<String>[]), 64);
       expect(await ctl(<String>['nope']), 64);
       expect(await ctl(<String>['jobs', 'rm']), 64);
+      expect(await ctl(<String>['tasks', 'get']), 64);
       expect(admin.seen, isEmpty);
     });
   });
@@ -1006,12 +1016,16 @@ void main() {
       await tmp.delete(recursive: true);
     });
 
-    Future<int> upload(List<String> args) => runCtlAction(
-      upClient,
+    Future<int> upload(List<String> args) => _jsonChecked(
       buildCtlParser().parse(args),
-      out: out,
-      err: err,
-      uploadChunkBytes: 4,
+      out,
+      (ArgResults command) => runCtlAction(
+        upClient,
+        command,
+        out: out,
+        err: err,
+        uploadChunkBytes: 4,
+      ),
     );
 
     test('分块上传，字节与 Content-Range 正确', () async {
@@ -1141,12 +1155,16 @@ void main() {
     tearDown(() => ic.close());
 
     Future<int> ictl(List<String> args, {CtlTorrentFetcher? fetch}) =>
-        runCtlAction(
-          ic,
+        _jsonChecked(
           buildCtlParser().parse(args),
-          out: out,
-          err: err,
-          fetchTorrent: fetch,
+          out,
+          (ArgResults command) => runCtlAction(
+            ic,
+            command,
+            out: out,
+            err: err,
+            fetchTorrent: fetch,
+          ),
         );
 
     test('admin 路径翻成互联路径；fushi_server 独有的接口本地拒绝', () {
@@ -1306,13 +1324,13 @@ void main() {
 
     test('runCtl 从环境变量取 host 地址与密码（不需要配置文件）', () async {
       admin.nextBody = <String, Object?>{'jobs': <Object?>[]};
+      final ArgResults command = buildCtlParser().parse(<String>['downloads']);
       final int code = await runCtl(
         File(
           '${Directory.systemTemp.path}/no-such-dir-${DateTime.now().microsecondsSinceEpoch}/fushi_server.yaml',
         ),
-        buildCtlParser().parse(<String>['downloads']),
-        out: out,
-        err: err,
+        command,
+        io: CommandIo.forCommand(command, out: out, err: err),
         environment: <String, String>{
           'FUSHI_HOST_URL': admin.uri.toString(),
           'FUSHI_HOST_PASSWORD': 'env-pw',
@@ -1327,15 +1345,15 @@ void main() {
     });
 
     test('缺密码 = 64', () async {
+      final ArgResults command = buildCtlParser().parse(<String>[
+        'downloads',
+        '--interconnect',
+        admin.uri.toString(),
+      ]);
       final int code = await runCtl(
         File('${Directory.systemTemp.path}/nope/fushi_server.yaml'),
-        buildCtlParser().parse(<String>[
-          'downloads',
-          '--interconnect',
-          admin.uri.toString(),
-        ]),
-        out: out,
-        err: err,
+        command,
+        io: CommandIo.forCommand(command, out: out, err: err),
         environment: const <String, String>{},
       );
       expect(code, 64);
@@ -1354,13 +1372,42 @@ void main() {
     tearDown(() => dir.delete(recursive: true));
 
     Future<int> add(List<String> args, {CtlTorrentFetcher? fetch}) =>
-        runCtlAction(
-          client,
+        _jsonChecked(
           buildCtlParser().parse(<String>['downloads', 'add', ...args]),
-          out: out,
-          err: err,
-          fetchTorrent: fetch,
+          out,
+          (ArgResults command) => runCtlAction(
+            client,
+            command,
+            out: out,
+            err: err,
+            fetchTorrent: fetch,
+          ),
         );
+
+    test('--json 失败（连不上）：stdout 是 {ok:false,exitCode:69}（BUG-5646）', () async {
+      await admin.close();
+      expect(await add(<String>['magnet:?xt=x', '--title', 't', '--json']), 69);
+      expect(jsonDecode(out.toString()), <String, Object?>{
+        'ok': false,
+        'exitCode': 69,
+        'error': contains('POST downloads failed'),
+      });
+      expect(err.toString(), contains('POST downloads failed'));
+    });
+
+    test('--json 失败（服务端回 4xx）：服务端 body 进 response，不原样顶替结果', () async {
+      admin
+        ..nextStatus = 400
+        ..nextBody = <String, Object?>{'error': 'magnet and title required'};
+      expect(await add(<String>['magnet:?xt=x', '--title', 't', '--json']), 1);
+      final Map<Object?, Object?> doc =
+          jsonDecode(out.toString()) as Map<Object?, Object?>;
+      expect(doc['ok'], false);
+      expect(doc['exitCode'], 1);
+      expect(doc['response'], <String, Object?>{
+        'error': 'magnet and title required',
+      });
+    });
 
     test('--list-files 只列清单，不发请求', () async {
       expect(await add(<String>['--torrent', torrent.path, '--list-files']), 0);
@@ -1606,4 +1653,21 @@ List<int> _doraemonPack() {
     '${file('[Fabre-RAW] Doraemon Movie 11 (1990) [1080p].mkv', 3)}'
     'e4:name${str('Doraemon Movies')}12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee',
   );
+}
+
+/// 跑一条 ctl 动作，顺带验 BUG-5646 的约定：`--json` 且非 0 时这次写出的 stdout 必须是
+/// 一份 JSON 对象（[expectJsonFailureDocument]，与模块夹具同一条判据）。
+Future<int> _jsonChecked(
+  ArgResults command,
+  StringBuffer out,
+  Future<int> Function(ArgResults command) run,
+) async {
+  final int start = out.length;
+  final int code = await run(command);
+  expectJsonFailureDocument(
+    json: commandChainWantsJson(command),
+    code: code,
+    out: out.toString().substring(start),
+  );
+  return code;
 }

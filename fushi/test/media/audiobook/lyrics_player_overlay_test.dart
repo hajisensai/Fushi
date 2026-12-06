@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/media/audiobook/lyrics_player/**
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';

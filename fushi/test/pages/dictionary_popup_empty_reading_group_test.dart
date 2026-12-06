@@ -39,15 +39,14 @@ void main() {
   }
 
   List<Map<String, dynamic>> groups(List<FushiLookupResult> results) {
-    final json = buildPopupJsonFromLookup(
+    final json = buildLookupDocument(
       results: results,
       maximumTerms: 100,
-      hiddenDictionaries: const <String>{},
-    );
+    ).toPopupJson();
     return (jsonDecode(json) as List).cast<Map<String, dynamic>>();
   }
 
-  group('buildPopupJsonFromLookup empty-reading grouping (BUG-791)', () {
+  group('popupJson projection: empty-reading grouping (BUG-791)', () {
     test('假名词：显式读音与空读音合成一张卡', () {
       // 「それだけ」：明鏡给 reading=それだけ，小学館日中辞典 reading 留空。
       final result = groups([
@@ -170,44 +169,45 @@ void main() {
         expect(result.single['reading'], 'とりもどす', reason: '先建组的空读音行不能把卡片读音定成空');
       });
 
-      test('buildResultFromLookup：同一个词头，MDX entry 读音补全', () {
-        final r = buildResultFromLookup(
+      test('buildLookupDocument：同一个词头，MDX entry 读音补全', () {
+        final r = DictionarySearchResult.ofDocument(
           searchTerm: '取り戻す',
-          results: torimodosu(),
-          maximumTerms: 1,
+          document: buildLookupDocument(results: torimodosu(), maximumTerms: 1),
         );
         expect(r.headwordCount, 1, reason: '合并后只占一个词头预算');
         expect(r.truncated, isFalse);
         expect(r.entries.length, 3);
         expect(r.entries.map((e) => e.reading).toSet(), {
           'とりもどす',
-        }, reason: 'buildLookupEntriesJson / 制卡 / 音频都读 entry.reading');
+        }, reason: '弹窗 / 制卡 / 音频都读 entry.reading');
       });
 
-      test('多读音时 buildResultFromLookup 不给空读音 entry 猜读音', () {
-        final r = buildResultFromLookup(
+      test('多读音时 buildLookupDocument 不给空读音 entry 猜读音', () {
+        final r = DictionarySearchResult.ofDocument(
           searchTerm: '辛い',
-          results: [
-            makeResult(
-              expression: '辛い',
-              reading: 'つらい',
-              dictName: 'A',
-              gloss: 'a',
-            ),
-            makeResult(
-              expression: '辛い',
-              reading: 'からい',
-              dictName: 'B',
-              gloss: 'b',
-            ),
-            makeResult(
-              expression: '辛い',
-              reading: '',
-              dictName: 'C',
-              gloss: 'c',
-            ),
-          ],
-          maximumTerms: 100,
+          document: buildLookupDocument(
+            results: [
+              makeResult(
+                expression: '辛い',
+                reading: 'つらい',
+                dictName: 'A',
+                gloss: 'a',
+              ),
+              makeResult(
+                expression: '辛い',
+                reading: 'からい',
+                dictName: 'B',
+                gloss: 'b',
+              ),
+              makeResult(
+                expression: '辛い',
+                reading: '',
+                dictName: 'C',
+                gloss: 'c',
+              ),
+            ],
+            maximumTerms: 100,
+          ),
         );
         expect(r.headwordCount, 3);
         expect(

@@ -7,18 +7,58 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/pages/implementations/browser_extension_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 安卓「准备扩展文件」要往公共 Download/Fushi 写，用户拒绝全文件访问时：
 /// ① 不去解压（否则抛 FileSystemException）；② 页面复位「准备中」，按钮可再点，
 /// 并提示去授权。此前 `_prepare` 没有 finally，异常后按钮永远转圈。
 class _DeniedStorageAppModel extends AppModel {
-  _DeniedStorageAppModel() : super(testPlatformServices());
+  _DeniedStorageAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   int permissionRequests = 0;
+
+  /// 查词服务的启停归 [BrowserExtensionHost]（F7 第二轮 #4915）：替身经工厂换成
+  /// 「服务已就绪」的宿主，测试不去真开本机端口。
+  @override
+  BrowserExtensionHost createBrowserExtensionHost() =>
+      _ServerReadyBrowserExtensionHost(this);
+
+  @override
+  Future<bool> hasExternalStoragePermission() async => false;
+
+  @override
+  Future<void> requestExternalStoragePermissions() async {
+    permissionRequests++;
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _DeniedStorageAppModelPrefs
+            ? prefsRepo
+            : _DeniedStorageAppModelPrefs(prefsRepo),
+      );
+}
+
+/// 查词服务恒就绪的扩展宿主（只换服务启停这一处）。
+class _ServerReadyBrowserExtensionHost extends BrowserExtensionHost {
+  _ServerReadyBrowserExtensionHost(super.context);
+
+  @override
+  Future<bool> ensureFushiApiServerForBrowserExtension() async => true;
+}
+
+/// [_DeniedStorageAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _DeniedStorageAppModelPrefs extends PreferencesRepository {
+  _DeniedStorageAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get fushiApiServerEnabled => true;
@@ -28,17 +68,6 @@ class _DeniedStorageAppModel extends AppModel {
 
   @override
   String get fushiApiKey => 'token';
-
-  @override
-  Future<bool> ensureFushiApiServerForBrowserExtension() async => true;
-
-  @override
-  Future<bool> hasExternalStoragePermission() async => false;
-
-  @override
-  Future<void> requestExternalStoragePermissions() async {
-    permissionRequests++;
-  }
 }
 
 Future<BrowserKind?> _noDefaultBrowser() async => null;

@@ -12,10 +12,10 @@ import 'reader_fushi_page_source_corpus.dart';
 /// reader 上下文消费 + 换词/制卡清空时机，防止任一环被悄悄断开（无头测试照不到真实
 /// WebView，故用源码扫描守卫）。
 /// 在 [compactCode] 语料上匹配
-/// `_miningDraft.composeAudioRange(_currentSentenceAudioRange())`，容忍
+/// `_mining.draft.composeAudioRange(_currentSentenceAudioRange())`，容忍
 /// `dart format` 把实参拆行时补上的尾逗号。
 final RegExp _composeAudioRangeOfCurrentSentence = RegExp(
-  r'_miningDraft\.composeAudioRange\(_currentSentenceAudioRange\(\),?\)',
+  r'_mining.draft\.composeAudioRange\(_currentSentenceAudioRange\(\),?\)',
 );
 
 void main() {
@@ -128,10 +128,10 @@ void main() {
         ),
       );
       expect(src, contains('surroundingSentencesInvocation('));
-      expect(src, contains('_miningDraft.setContext('));
+      expect(src, contains('_mining.draft.setContext('));
       // Mine composes draft + current for both text and audio range（音频区间经
       // `_miningSentenceAudioClip` 合并草稿并叠加「高级制卡」的起止偏移）。
-      expect(src, contains('_miningDraft.composeText(currentSentence)'));
+      expect(src, contains('_mining.draft.composeText(currentSentence)'));
       expect(compactCode(src), matches(_composeAudioRangeOfCurrentSentence));
       expect(src, contains('sourceAudioRange = _miningSentenceAudioClip('));
     },
@@ -156,13 +156,13 @@ void main() {
     expect(
       snapshotBody,
       contains(
-        'final String sentence = _miningDraft.composeText(currentSentence);',
+        'final String sentence = _mining.draft.composeText(currentSentence);',
       ),
     );
     expect(
       RegExp(
         r'final\s+String\s+snapshotCueSentence\s*=\s*'
-        r'_miningDraft\.isEmpty\s*\?\s*'
+        r'_mining.draft\.isEmpty\s*\?\s*'
         r"appModel\.currentMediaSource\?\.currentCueSentence\.text\s*\?\?\s*''"
         r'\s*:\s*sentence\s*;',
       ).hasMatch(snapshotBody),
@@ -184,7 +184,7 @@ void main() {
     final String src = readReaderPageSource();
     // >=3: new lookup (_handleTextSelected), mine success, onAllPopupsDismissed.
     expect(
-      '_miningDraft.clear()'.allMatches(src).length,
+      '_mining.draft.clear()'.allMatches(src).length,
       greaterThanOrEqualTo(3),
     );
   });

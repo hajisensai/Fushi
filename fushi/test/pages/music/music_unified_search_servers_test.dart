@@ -1,16 +1,18 @@
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show MusicTrackRow;
+import 'package:fushi_core/fushi_core.dart' show MusicTrackRow, rootRegistry;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_unified_search.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart'
     show MusicPluginManifest, MusicPluginSearchType;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
+import '../../helpers/shortcut_scope.dart';
+import '../../helpers/memory_prefs.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// 统一搜索接入服务器来源（Jellyfin / OpenSubsonic / Apple Music catalog）：来源 chip 有
@@ -115,16 +117,19 @@ Future<void> _pump(WidgetTester tester, Widget body) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        appProvider.overrideWith((Ref ref) => AppModel(testPlatformServices())),
+        platformServicesProvider.overrideWithValue(testPlatformServices()),
+        memoryHostAppOverride(await openMemoryHost(tester: tester)),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            builder: (BuildContext context, Widget? child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(body: body),
           ),
-          home: Scaffold(body: body),
         ),
       ),
     ),
@@ -443,9 +448,9 @@ void main() {
   });
 
   group('歌曲行的菜单入口', () {
-    const MusicTrackRow localTrack = MusicTrackRow(
+    final MusicTrackRow localTrack = MusicTrackRow(
       trackUid: 'lt1',
-      path: '/m/local.flac',
+      path: rootRegistry.toStored('/m/local.flac'),
       title: 'Local Song',
       isLossless: true,
       fileMtimeAt: 1,
@@ -476,7 +481,7 @@ void main() {
     testWidgets('本地曲目：行尾「⋯」触屏可开菜单，整行右键给播放 / 曲目详情', (WidgetTester tester) async {
       await pumpSongs(
         tester,
-        local: const MusicSearchLocalItems(tracks: <MusicTrackRow>[localTrack]),
+        local: MusicSearchLocalItems(tracks: <MusicTrackRow>[localTrack]),
       );
       final Finder row = find.byKey(
         const ValueKey<String>('music-search-song-local-lt1'),
@@ -516,7 +521,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('Apple Music 曲目有行尾「⋯」；其它服务器曲目没有菜单', (
+    testWidgets('Apple Music 曲目有行尾「⋯」；其它服务器曲目右键是曲库菜单', (
       WidgetTester tester,
     ) async {
       const MusicServerSearchResult result = MusicServerSearchResult(
@@ -561,10 +566,17 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await tester.pumpAndSettle();
+      // 非 Apple Music 服务器曲目没有 Apple 菜单，整行右键给的是曲库菜单（加入音乐库 / 歌单，
+      // musicServerTrackLibraryMenu）：宿主初始化完成、库开着时恒有。
       expect(
-        find.byWidgetPredicate((Widget w) => w is PopupMenuItem),
-        findsNothing,
-        reason: '非 Apple Music 服务器曲目没有菜单，右键不弹',
+        find.byKey(const ValueKey<String>('music-menu-action-addToLibrary')),
+        findsOneWidget,
+        reason: '非 Apple Music 服务器曲目右键弹曲库菜单',
+      );
+      expect(
+        find.byKey(const ValueKey<String>('apple-music-track-menu-tr1')),
+        findsOneWidget,
+        reason: '行尾「⋯」仍只在 Apple Music 那一行',
       );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

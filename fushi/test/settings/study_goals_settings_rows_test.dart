@@ -11,9 +11,10 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/settings/settings_schema_study_goals.dart';
 import 'package:fushi/src/srs/srs_providers.dart'
-    show srsMiningToReviewProvider;
+    show miningDestinationProvider;
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -80,7 +81,7 @@ void main() {
     appModel = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir);
-    await appModel.setStudyGoals(seed);
+    await appModel.prefsRepo.setStudyGoals(seed);
   });
 
   tearDown(() async {
@@ -91,7 +92,7 @@ void main() {
   Finder byKey(String key) => find.byKey(ValueKey<String>(key));
 
   List<String> ids() => <String>[
-    for (final StudyGoal g in appModel.studyGoals) g.id,
+    for (final StudyGoal g in appModel.prefsRepo.studyGoals) g.id,
   ];
 
   Future<void> pumpRows(WidgetTester tester) async {
@@ -102,7 +103,7 @@ void main() {
       ProviderScope(
         // 复习数不参与这里的断言：不走内置复习统计。
         overrides: <Override>[
-          srsMiningToReviewProvider.overrideWithValue(false),
+          miningDestinationProvider.overrideWithValue(const AnkiDestination()),
         ],
         child: TranslationProvider(
           child: MaterialApp(

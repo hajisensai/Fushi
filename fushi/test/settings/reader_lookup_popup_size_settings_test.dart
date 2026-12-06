@@ -14,15 +14,15 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart';
+import 'package:fushi/src/settings/settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 小说阅读器快捷设置 › 查词：弹窗宽高调整（用户 2026-10-05）。
 ///
@@ -67,20 +67,13 @@ Widget _readerLookupHarness(
   return ProviderScope(
     overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
     child: MaterialApp(
-      theme: ThemeData(
-        useMaterial3: true,
-        platform: TargetPlatform.android,
-        extensions: <ThemeExtension<dynamic>>[
-          FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-        ],
-      ),
+      theme: ThemeData(useMaterial3: true, platform: TargetPlatform.android),
       home: StatefulBuilder(
         builder: (BuildContext context, StateSetter setState) {
           return Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               final SettingsContext sctx = SettingsContext(
                 context: context,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () => setState(() {}),
@@ -202,8 +195,8 @@ void main() {
         height.onChanged(sctx, 480);
         await tester.pump(const Duration(milliseconds: 50));
 
-        expect(appModel.popupMaxWidth, 620);
-        expect(appModel.popupMaxHeight, 480);
+        expect(appModel.prefsRepo.popupMaxWidth, 620);
+        expect(appModel.prefsRepo.popupMaxHeight, 480);
         expect(await db.getPref('popup_max_width'), isNotNull);
         expect(await db.getPref('popup_max_height'), isNotNull);
 
@@ -223,8 +216,8 @@ void main() {
             tester.view.physicalSize / tester.view.devicePixelRatio;
         final Rect expected = lookupPopupPreviewRect(
           screen: screen,
-          maxWidth: 620 * appModel.appUiScale,
-          maxHeight: 480 * appModel.appUiScale,
+          maxWidth: 620 * appModel.themeNotifier.appUiScale,
+          maxHeight: 480 * appModel.themeNotifier.appUiScale,
           bottomDocked: false,
           verticalWriting: ReaderFushiSource.instance.readerWritingMode
               .startsWith('vertical'),
@@ -250,7 +243,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(appModel.popupBottomDocked, isFalse);
+        expect(appModel.prefsRepo.popupBottomDocked, isFalse);
         final Finder books = _switchRow(t.popup_bottom_docked_books);
         expect(tester.widget<AdaptiveSettingsSwitchRow>(books).value, isFalse);
 

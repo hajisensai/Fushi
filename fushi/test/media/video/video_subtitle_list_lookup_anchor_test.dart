@@ -7,6 +7,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/shortcut_scope.dart';
 
 // BUG-2367：字幕列表点词查词时，浮层锚点原先只有**被点那一个字**的矩形。查询串恒是
 // 「被点字位 → 句末」、真实匹配长度要等引擎回报，故被查词跨行时第二排不在锚里，
@@ -27,8 +28,10 @@ AudioCue _cue(int i, int s, int e, String text) => AudioCue()
   ..endMs = e
   ..audioFileIndex = 0;
 
-Widget _wrap(Widget child) => MaterialApp(
-  home: Scaffold(body: Stack(children: <Widget>[child])),
+Widget _wrap(Widget child) => withShortcutScope(
+  MaterialApp(
+    home: Scaffold(body: Stack(children: <Widget>[child])),
+  ),
 );
 
 Rect _unionRects(Iterable<Rect> rects) {
