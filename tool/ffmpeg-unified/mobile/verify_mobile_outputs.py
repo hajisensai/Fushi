@@ -61,6 +61,13 @@ APPLE_ONLY_MARKERS = (
     ("libavformat", b"/System/Library/Frameworks/Security.framework/",
      "patch 0004: libavformat links Security.framework"),
 )
+# Staged library proofs (with --require-staged): a string only the external
+# library itself carries, so a wrapper name alone (configure "declared it")
+# cannot pass (BUG-1057 discipline). Moves to the always-on checks together with
+# its capabilities.json entry once every platform's artifact is re-vendored.
+STAGED_LIB_PROOFS = (
+    ("libavcodec", b"MAX_HEADER_BUF too small", "LAME (libmp3lame) linked into libavcodec"),
+)
 # capabilities.json key -> library that registers that component class.
 CAPABILITY_LIBS = {
     "encoders": "libavcodec", "decoders": "libavcodec", "bsfs": "libavcodec",
@@ -95,6 +102,9 @@ def check_capabilities(label: str, blobs: dict[str, bytes], failures: list[str])
     for flag in staged.get("configure", []):
         if flag not in conf:
             failures.append(f"{label}: staged configure flag {flag} missing")
+    for lib, marker, meaning in STAGED_LIB_PROOFS:
+        if marker not in blobs[lib]:
+            failures.append(f"{label}: staged: {meaning}: {marker!r} not in {lib}")
     # Dynamic link to the shared DVD libraries (ELF DT_NEEDED "libdvdnav.so" or
     # Mach-O "@rpath/libdvdnav.framework/libdvdnav"), never a private copy.
     for dvd in ("libdvdnav", "libdvdread"):
