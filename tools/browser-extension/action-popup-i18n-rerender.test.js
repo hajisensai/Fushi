@@ -162,7 +162,7 @@ function loadPopup({ queue }) {
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   // 装载顺序同 action-popup.html 末尾的 <script>（只取本测试涉及的几份）。
-  for (const f of ['locales/en.js', 'i18n.js', 'connection-diagnostics.js', 'popup-size.js',
+  for (const f of ['settings-manifest.js', 'locales/en.js', 'i18n.js', 'connection-diagnostics.js', 'popup-size.js',
     'profile-selection.js', 'mine-outcome.js', 'vendor/action-popup.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), sandbox, { filename: f });
   }
