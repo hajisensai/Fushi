@@ -26,6 +26,8 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_canonical_ids.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart'
+    show srsResolveNoteDeleteConflicts;
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/models/app_model.dart';
@@ -47,7 +49,6 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -85,7 +86,7 @@ class SrsNoteEditorPage extends ConsumerStatefulWidget {
 }
 
 class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
-  SrsDbStore? _store;
+  SrsCollection? _store;
   bool _loading = true;
   bool _saving = false;
   Object? _error;
@@ -137,8 +138,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   Future<void> _load() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final List<SrsNoteTypeView> types = await store.noteTypes();
       // 只取牌组名：deckSummaries 会对 RWKV 牌组全量推理，编辑页打开会很慢。
       final List<SrsDeckChoice> decks = await srsDeckChoices(store);
@@ -147,7 +147,9 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
       String deckId = widget.initialDeckId ?? store.defaultDeckId;
       if (widget.noteId != null) {
         note = await store.note(widget.noteId!);
-        if (note == null) throw StateError('note ${widget.noteId} not found');
+        if (note == null) {
+          throw SrsUnavailableException.missing('note ${widget.noteId}');
+        }
         type = await store.noteType(note.noteTypeId);
         deckId = note.deckId ?? store.defaultDeckId;
       } else {
@@ -174,7 +176,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         _applyType(type, from: note);
         if (note != null) _tags.text = note.tags.join(' ');
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteEditorPage.load', e, stack);
       if (mounted) {
         setState(() {
@@ -311,7 +313,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
       _fields.values.any((SrsFieldModel m) => m.value.trim().isNotEmpty);
 
   Future<void> _save() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsNoteTypeView? type = _type;
     if (store == null || type == null || _saving || !_hasContent) return;
     setState(() => _saving = true);
@@ -362,7 +364,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         );
         widget.onSaved?.call(undo);
         if (!mounted) return;
-        bumpSrsRevision(ref);
         await Navigator.of(context).maybePop();
         return;
       }
@@ -373,7 +374,6 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
         tags: _parseTags(),
       );
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(msg: t.srs_note_added, severity: ToastSeverity.success);
       // 连续添加：清空字段，保留牌组 / 类型 / 标签。
       for (final SrsFieldModel m in _fields.values) {
@@ -392,7 +392,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   /// 冲突候选点选：写一条覆盖全部候选的新记录，然后重读笔记。
   Future<void> _pickCandidate(SrsFieldDef field, String value) async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final String? noteId = widget.noteId;
     if (store == null || noteId == null) return;
     await store.updateNote(
@@ -403,12 +403,11 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   }
 
   Future<void> _reloadNote() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final String? noteId = widget.noteId;
     if (store == null || noteId == null) return;
     final SrsNoteView? note = await store.note(noteId);
     if (!mounted || note == null) return;
-    bumpSrsRevision(ref);
     setState(() => _note = note);
     for (final MapEntry<String, SrsFieldModel> e in _fields.entries) {
       e.value.reset(note.field(e.key));
@@ -420,10 +419,26 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
     await _reloadNote();
   }
 
+  /// 「删除与并发修改」待裁决项的「确认删除」：与冲突中心「全部以删除为准」同一份裁决（遗留的字段冲突一并落定，
+  /// 否则带字段冲突的已删笔记点了也消不掉，拍板 d6njR3G6zE）。
+  ///
+  /// 只管已删除、待裁决的笔记（[srsResolveNoteDeleteConflicts] 只动这类）；没删的笔记从顶栏删走 [_deleteNote]。
   Future<void> _confirmDelete() async {
-    await _store?.deleteNote(widget.noteId!);
+    final SrsCollection? store = _store;
+    if (store == null) return;
+    await srsResolveNoteDeleteConflicts(store, <String>[
+      widget.noteId!,
+    ], delete: true);
     if (!mounted) return;
-    bumpSrsRevision(ref);
+    await Navigator.of(context).maybePop();
+  }
+
+  /// 顶栏「删除」：没删的笔记直接删除（[_canDelete]）。
+  Future<void> _deleteNote() async {
+    final SrsCollection? store = _store;
+    if (store == null) return;
+    await store.deleteNote(widget.noteId!);
+    if (!mounted) return;
     await Navigator.of(context).maybePop();
   }
 
@@ -449,7 +464,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   /// 已有笔记换类型：先保存未保存的字段修改（换类型按已存的值搬字段），再走映射流程，完成后重读。
   Future<void> _changeType() async {
     final String? noteId = widget.noteId;
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (noteId == null || store == null) return;
     // 只存真改过的字段：没动过的字段若有并发冲突，照原样留给用户裁决，不被这次保存顺手覆盖。
     final SrsNoteView? note = _note;
@@ -491,7 +506,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   Future<Map<String, String>> _expandForPreview(
     Map<String, String> values,
   ) async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return values;
     return store.expandFields(values, dropMissing: true);
   }
@@ -539,7 +554,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   Future<void> _deleteWithConfirm() async {
     if (!await confirmSrsNoteDelete(context)) return;
-    await _confirmDelete();
+    await _deleteNote();
   }
 
   FushiToolbarItem? get _deleteItem => !_canDelete
@@ -567,13 +582,12 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: _title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               for (final FushiToolbarItem item in <FushiToolbarItem>[
                 ?_previewItem,
@@ -843,7 +857,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   }
 
   Map<String, String> _miningSlotsOf(SrsNoteTypeView type) {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return const <String, String>{};
     return _miningSlots ??= srsMiningFieldMappingsFor(
       type: type,

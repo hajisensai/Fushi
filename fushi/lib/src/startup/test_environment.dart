@@ -1,22 +1,10 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 import 'package:path/path.dart' as p;
 
 const String _dartDefineTestRoot = String.fromEnvironment('FUSHI_TEST_ROOT');
 const String _dartDefineTestRunId = String.fromEnvironment('FUSHI_TEST_RUN_ID');
-
-String? fushiTestRootPath({
-  Map<String, String>? environment,
-  String dartDefineRoot = _dartDefineTestRoot,
-}) {
-  final String raw = dartDefineRoot.trim().isNotEmpty
-      ? dartDefineRoot
-      : (environment ?? Platform.environment)['FUSHI_TEST_ROOT'] ?? '';
-  if (raw.trim().isEmpty) {
-    return null;
-  }
-  return Directory(raw).absolute.path;
-}
 
 String? fushiTestRunId({
   Map<String, String>? environment,

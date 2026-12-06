@@ -1,6 +1,7 @@
 // 真库 + 真权重：库找不到、权重没下载都判红（硬依赖，不 skip）。
 // 权重：native/fushi_rwkv/fetch_model.{sh,ps1}；库：native/fushi_rwkv/build_*.{ps1,sh} 或 FUSHI_RWKV_LIB。
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_rwkv/fushi_rwkv.dart';
@@ -397,5 +398,28 @@ void main() {
         ),
       ),
     );
+  });
+
+  group('worker: close 时 worker 已死 / 正在死都算关闭成功', () {
+    test('close 已发出、等回信时 worker 才死：close 正常结束，不抛判死', () async {
+      final RwkvWorker worker = await RwkvWorker.spawn(
+        modelPath: _smallWeights().path,
+        threads: 1,
+      );
+      // 杀掉后宿主还没收到 onExit：close 照常发命令，等到的是判死。
+      worker.debugKillIsolate();
+      await worker.close();
+      await expectLater(worker.stats(), throwsA(isA<RemoteError>()));
+    });
+
+    test('close 之前已判死：close 不再发命令，正常结束', () async {
+      final RwkvWorker worker = await RwkvWorker.spawn(
+        modelPath: _smallWeights().path,
+        threads: 1,
+      );
+      worker.debugKillIsolate();
+      await expectLater(worker.stats(), throwsA(isA<RemoteError>()));
+      await worker.close();
+    });
   });
 }

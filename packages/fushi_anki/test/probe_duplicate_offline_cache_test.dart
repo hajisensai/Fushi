@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -33,7 +34,7 @@ void main() {
   );
 
   group('AnkiDroid', () {
-    const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+    const MethodChannel channel = FushiChannels.anki;
 
     void mockChannel(Future<Object?> Function(MethodCall call) handler) {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

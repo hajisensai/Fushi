@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_engine/media/video/video_dynamic_range.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Windows HDR / 10-bit 输出（`docs/specs/2026-10-06-hdr-in-flutter-compositor.md`）。
 ///
@@ -153,9 +154,9 @@ bool shouldUseHdrOutput({
 /// 换回没打补丁的构建时这里必须同步改回 false。
 bool textureRendererReshapesDolbyVision({
   required bool isWindows,
-  required bool isApple,
+  required bool isApplePlatform,
   required bool isAndroid,
-}) => isWindows || isApple || isAndroid;
+}) => isWindows || isApplePlatform || isAndroid;
 
 /// Android 上 DV P5 片源（服务器元数据预先告知）要不要本次开片强制软解。
 ///
@@ -172,14 +173,14 @@ bool shouldForceSoftwareDecodeForDolbyVision({
 /// （Linux 系统 libmpv）为 true。
 bool dolbyVisionColorsUnsupported({
   bool isWindows = false,
-  bool isApple = false,
+  bool isApplePlatform = false,
   bool isAndroid = false,
   required bool sourceDolbyVision,
 }) {
   if (!sourceDolbyVision) return false;
   return !textureRendererReshapesDolbyVision(
     isWindows: isWindows,
-    isApple: isApple,
+    isApplePlatform: isApplePlatform,
     isAndroid: isAndroid,
   );
 }
@@ -357,14 +358,12 @@ class _HdrGraphicsWhiteLevelState extends State<HdrGraphicsWhiteLevel> {
 /// 非 Windows 平台一切调用都是 no-op。[channel] 可注入以便单测。
 class HdrOutputChannel {
   HdrOutputChannel({MethodChannel? channel, bool? isWindows})
-    : _channel = channel ?? const MethodChannel(channelName),
+    : _channel = channel ?? FushiChannels.hdrOutput,
       _isWindows = isWindows ?? Platform.isWindows {
     if (_isWindows) {
       _channel.setMethodCallHandler(_handleNativeCall);
     }
   }
-
-  static const String channelName = 'app.fushi/hdr_output';
 
   final MethodChannel _channel;
   final bool _isWindows;

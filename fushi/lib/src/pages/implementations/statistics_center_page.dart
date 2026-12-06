@@ -12,6 +12,7 @@ import 'package:fushi/src/pages/implementations/reading_statistics_page.dart';
 import 'package:fushi/src/pages/implementations/video_statistics_page.dart';
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/media/media_cover_source.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/pages/implementations/galgame_detail_page.dart';
@@ -324,8 +325,9 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
       _primaryCollectionByEntry = await db.getPrimaryCollectionIdByEntry();
       _games = await appModel.galgameRepo.load();
       _videoCoverPathByUid = <String, String>{
-        for (final VideoBookRow b in await VideoBookRepository(db).listAll())
-          if (b.coverPath case final String path when path.isNotEmpty)
+        for (final VideoBookRow b in await VideoLibraryProjection.of(db).rows())
+          if (rootRegistry.tryResolveNullable(b.coverPath)
+              case final String path when path.isNotEmpty)
             b.bookUid: path,
       };
       _bookItemsByKey = <String, MediaItem>{
@@ -340,7 +342,7 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
             key: item,
       };
       _error = null;
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('StatsOverviewTab.load', error, stack);
       _error = error.toString();
     }

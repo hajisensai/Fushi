@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-3412：查词弹窗顶栏三组控件（左簇 A−/A+ 按钮组、中段宿主 header 按钮组、右簇
 /// 关闭圆钮）在手机宽度上大小不一。
@@ -16,6 +17,8 @@ import '../widgets/widget_test_helpers.dart';
 /// header 自带的 FittedBox 把整组 scaleDown 到半大。修复后 header 拿两簇之间的全部
 /// 剩余宽、能居中才居中，三组共用同一边长 / 同一图标尺寸。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   final double extent = dictionaryPopupTopActionExtent(
     mobile: isMobilePlatform,
   );

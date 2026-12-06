@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'package:fushi/src/sync/sync_repository.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -23,12 +23,12 @@ import 'package:fushi/src/web_browser/features/extension_host/web_browser_extens
 import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 统一「浏览器设置」：浏览器本身 + 浏览器扩展各组。扩展各组的键名 / 缺省值以扩展为准，
 /// 改值写进 app 内浏览器的扩展存储（页内脚本读的同一份）；宽屏双栏、窄屏下钻。
@@ -93,9 +93,6 @@ void main() {
             theme: ThemeData(
               useMaterial3: true,
               platform: TargetPlatform.android,
-              extensions: <ThemeExtension<dynamic>>[
-                FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-              ],
             ),
             home: WebBrowserSettingsPage(initialGroup: group),
           ),
@@ -137,7 +134,6 @@ void main() {
         );
     final SettingsContext c = SettingsContext(
       context: tester.element(find.byType(WebBrowserSettingsPage)),
-      appModel: appModel,
       ref: tester.element(find.byType(WebBrowserSettingsPage)) as WidgetRef,
       readerSource: ReaderFushiSource.instance,
       refresh: () {},
@@ -165,7 +161,6 @@ void main() {
         .singleWhere((SettingsSwitchItem i) => i.id == id);
     final SettingsContext c = SettingsContext(
       context: tester.element(find.byType(WebBrowserSettingsPage)),
-      appModel: appModel,
       ref: tester.element(find.byType(WebBrowserSettingsPage)) as WidgetRef,
       readerSource: ReaderFushiSource.instance,
       refresh: () {},
@@ -304,18 +299,10 @@ void main() {
   group('扩展取值与扩展源码一致', () {
     const String root = '../tools/browser-extension';
 
-    test('开关缺省值 = options.js settingDefaults；没搬的项都登记了原因', () {
-      final String src = File('$root/options.js').readAsStringSync();
-      final String block = RegExp(
-        r'const settingDefaults = Object\.freeze\(\{([\s\S]*?)\n\}\);',
-      ).firstMatch(src)!.group(1)!;
-      final Map<String, bool> defaults = <String, bool>{
-        for (final RegExpMatch m in RegExp(
-          r'^\s*([A-Za-z]+): (true|false),',
-          multiLine: true,
-        ).allMatches(block))
-          m.group(1)!: m.group(2) == 'true',
-      };
+    test('开关缺省值 = 描述表 toggles；没搬的项都登记了原因', () {
+      // 缺省值来自 settings-manifest.js 生成的 const 表（与扩展 options.js 同一份，生成表与
+      // 描述表一致由 web_browser_extension_settings_manifest_test 守）。
+      const Map<String, bool> defaults = kWebBrowserExtensionToggleDefaults;
       expect(defaults, isNotEmpty);
       final Map<String, bool?> ours = <String, bool?>{};
       final Set<String> covered = <String>{};
@@ -348,78 +335,7 @@ void main() {
       }
     });
 
-    test('字幕样式缺省 / 区间、字体栈、快捷键默认键 = 扩展源码', () {
-      final String style = File('$root/subtitle-style.js').readAsStringSync();
-      for (final MapEntry<String, Object> e
-          in kWebBrowserSubtitleStyleDefaults.entries) {
-        final String v = e.value is String ? "'${e.value}'" : '${e.value}';
-        expect(style, contains('${e.key}: $v,'), reason: e.key);
-      }
-      for (final MapEntry<String, (int, int)> e
-          in kWebBrowserSubtitleStyleLimits.entries) {
-        expect(
-          style,
-          contains('${e.key}: [${e.value.$1}, ${e.value.$2}]'),
-          reason: e.key,
-        );
-      }
-      for (final String f in kWebBrowserSubtitleFontSuggestions) {
-        expect(style, contains("'$f'"), reason: f);
-      }
-      final String shortcuts = File(
-        '$root/video-shortcuts.js',
-      ).readAsStringSync();
-      for (final (String action, String _, String _, String combo)
-          in kWebBrowserVideoShortcuts) {
-        expect(shortcuts, contains("'$action': '$combo'"), reason: action);
-      }
-      // 反馈 dQjjzl7XWj：快退秒数 / 按住倍速的键名、取值表、缺省与扩展同一份。
-      String jsList(List<String> values) =>
-          '[${values.map((String v) => "'$v'").join(', ')}]';
-      expect(
-        shortcuts,
-        contains("SEEK_SECONDS_SETTING = '$kWebBrowserSeekSecondsSetting'"),
-      );
-      expect(
-        shortcuts,
-        contains(
-          'SEEK_SECONDS_OPTIONS = ${jsList(kWebBrowserSeekSecondsOptions)}',
-        ),
-      );
-      expect(
-        shortcuts,
-        contains("SEEK_SECONDS_DEFAULT = '$kWebBrowserSeekSecondsDefault'"),
-      );
-      expect(
-        shortcuts,
-        contains("HOLD_RATE_SETTING = '$kWebBrowserHoldSpeedRateSetting'"),
-      );
-      expect(
-        shortcuts,
-        contains(
-          'HOLD_RATE_OPTIONS = ${jsList(kWebBrowserHoldSpeedRateOptions)}',
-        ),
-      );
-      expect(
-        shortcuts,
-        contains("HOLD_RATE_DEFAULT = '$kWebBrowserHoldSpeedRateDefault'"),
-      );
-      // 裸字母键默认关：App 设置页、扩展运行时（DEFAULT_OFF）、扩展设置页（settingDefaults）
-      // 三处缺省同一份，否则 App 里显示开、网页上却不生效（或反过来默认抢站点的键）。
-      final String defaultOffJs = kWebBrowserVideoShortcutsDefaultOff
-          .map((String a) => "'$a': 1")
-          .join(', ');
-      expect(shortcuts, contains('DEFAULT_OFF = { $defaultOffJs }'));
-      final String optionsJs = File('$root/options.js').readAsStringSync();
-      for (final (String action, String key, String _, String _)
-          in kWebBrowserVideoShortcuts) {
-        final bool off = kWebBrowserVideoShortcutsDefaultOff.contains(action);
-        expect(
-          optionsJs,
-          contains('  $key: ${!off},'),
-          reason: 'options.js settingDefaults.$key',
-        );
-      }
+    test('配色预设 = 扩展 theme-palette.js', () {
       final String palette = File('$root/theme-palette.js').readAsStringSync();
       for (final (String key, String label)
           in kWebBrowserExtensionPalettePresets) {

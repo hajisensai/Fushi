@@ -6,7 +6,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:test/test.dart';
 
 /// 经真原生库：`ffm_playlist_parse` 与本地扫描里的播放列表记录（kind 4）。原生库是硬依赖：
-/// 找不到库这里判红（FushiMusicUnavailableError），不 skip。
+/// 找不到库这里判红（NativeLibraryUnavailableError），不 skip。
 String _fixtureAlbum() {
   Directory dir = Directory.current.absolute;
   for (int i = 0; i < 6; i++) {
@@ -59,9 +59,9 @@ void main() {
       File('${_fixtureAlbum()}/$name').copySync('${album.path}/$name');
     }
     Directory('${tmp.path}/Lists').createSync();
-    File('${tmp.path}/Lists/mix.m3u8').writeAsStringSync(
-      '#EXTM3U\n../Album A/02 Second Song.mp3\n../Album A/01 First Song.flac\n',
-    );
+    const String listText =
+        '#EXTM3U\n../Album A/02 Second Song.mp3\n../Album A/01 First Song.flac\n';
+    File('${tmp.path}/Lists/mix.m3u8').writeAsStringSync(listText);
 
     final MusicScanSession s = MusicScanSession.open(tmp.path);
     final List<MusicScanRecord> records = <MusicScanRecord>[];
@@ -84,6 +84,7 @@ void main() {
     expect(lists, hasLength(1));
     expect(lists.single.path, endsWith('mix.m3u8'));
     expect(lists.single.mtimeMs, greaterThan(0));
+    expect(lists.single.sizeBytes, listText.length);
     expect(lists.single.playlist.entries, hasLength(2));
     expect(lists.single.playlist.entries.first, endsWith('02 Second Song.mp3'));
     expect(trackPaths.containsAll(lists.single.playlist.entries), isTrue);

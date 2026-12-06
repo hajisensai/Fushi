@@ -9,6 +9,9 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, scratchSessionDirectory;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 typedef AnkiMobileUrlOpener = Future<bool> Function(Uri uri);
@@ -68,9 +71,7 @@ class AnkiMobilePasteboardRead {
   final String? json;
 }
 
-const MethodChannel _ankiMobileChannel = MethodChannel(
-  'app.fushi.reader/ankimobile',
-);
+const MethodChannel _ankiMobileChannel = FushiChannels.ankiMobile;
 
 /// 谁触发了「去读 AnkiMobile 回传结果」（BUG-2493）。
 enum AnkiMobileInfoReturnTrigger {
@@ -189,19 +190,6 @@ AnkiMobileRepository? resolveAnkiMobileRepository(BaseAnkiRepository repo) {
     }
     return null;
   }
-}
-
-/// 制卡最终落在**本机** AnkiMobile 上吗？只拆装饰器；已经转发到互联主机的
-/// （[RemoteMiningAnkiRepository]）不算——那种情况卡写在主机的 Anki 里。
-///
-/// 与 [resolveAnkiMobileRepository] 的区别：那个要找回本地仓库去收 x-callback，
-/// 所以连互联包装一起拆；这个回答的是「卡落在哪」。
-bool minesOnLocalAnkiMobile(BaseAnkiRepository repo) {
-  BaseAnkiRepository current = repo;
-  while (current is DelegatingAnkiRepository) {
-    current = current.inner;
-  }
-  return current is AnkiMobileRepository;
 }
 
 String _encodeAnkiMobileQueryComponent(String value) =>
@@ -732,7 +720,7 @@ class AnkiMobileRepository extends BaseAnkiRepository {
         final data = AnkiAudioRef.decodeDataUri(audio);
         if (data == null) return const _AnkiMobileAudioField('');
         final tempFile = File(
-          '${Directory.systemTemp.path}'
+          '${scratchSessionDirectory().path}'
           '${Platform.pathSeparator}fushi_word_audio_'
           '${DateTime.now().microsecondsSinceEpoch}.${data.extension}',
         );
@@ -839,9 +827,7 @@ class _AnkiMobileMediaServer {
   var _closed = false;
 
   static Future<_AnkiMobileMediaServer> start() async {
-    final tempDir = await Directory.systemTemp.createTemp(
-      'fushi_ankimobile_media_',
-    );
+    final tempDir = await createScratchTemp('fushi_ankimobile_media_');
     try {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       return _AnkiMobileMediaServer._(server, tempDir);

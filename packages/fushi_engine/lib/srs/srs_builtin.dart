@@ -30,7 +30,7 @@ class SrsBuiltinNoteTypeSpec {
 }
 
 /// 全部内置笔记类型（顺序 = 播种顺序）。
-const List<SrsBuiltinNoteTypeSpec> kSrsBuiltinNoteTypes =
+final List<SrsBuiltinNoteTypeSpec> kSrsBuiltinNoteTypes =
     <SrsBuiltinNoteTypeSpec>[
       SrsBuiltinNoteTypeSpec(
         key: kSrsBuiltinLapisKey,
@@ -141,9 +141,11 @@ SrsBuiltinNoteType srsBuiltinNoteTypeIn(
         if (srsBuiltinFieldSeed(key, f) != f)
           nameToId[f]!: srsBuiltinFieldSeed(key, f),
     },
-    termFieldId: nameToId['Expression'] ?? nameToId[FushiCardFields.term],
+    termFieldId:
+        nameToId['Expression'] ?? nameToId[FushiFieldRole.term.fushiCardName],
     freqFieldId:
-        nameToId['FreqSort'] ?? nameToId[FushiCardFields.frequencyRank],
+        nameToId['FreqSort'] ??
+        nameToId[FushiFieldRole.frequencyRank.fushiCardName],
   );
 }
 
@@ -165,13 +167,16 @@ SrsBuiltinNoteType srsBuiltinFushiCard(String profileUid) =>
 String? srsBuiltinReadingFieldId(String profileUid, String? key) =>
     srsBuiltinNoteTypeSpec(key) == null
     ? null
-    : srsBuiltinFieldId(
-        profileUid,
-        key!,
-        key == kSrsBuiltinFushiCardKey
-            ? FushiCardFields.termReading
-            : 'ExpressionReading',
-      );
+    : srsBuiltinReadingFieldIdIn(srsBuiltinNoteTypeId(profileUid, key!), key);
+
+/// 笔记类型 ID 已知（[nt]，内置类型 [key] 的）时的读音字段：由 [nt] 派生，不碰 profile uid（同 [srsBuiltinNoteTypeIn]）。
+String srsBuiltinReadingFieldIdIn(String nt, String key) => _builtinFieldIdIn(
+  nt,
+  key,
+  key == kSrsBuiltinFushiCardKey
+      ? FushiFieldRole.termReading.fushiCardName
+      : 'ExpressionReading',
+);
 
 /// Lapis 的读音字段（词状态的 readingKey 来源）。
 String srsLapisReadingFieldId(String profileUid) =>
@@ -205,4 +210,14 @@ List<SrsEntityRecord> srsBuiltinEntities(String profileUid) {
         },
       ),
   ];
+}
+
+/// 内置 Fushi 卡笔记类型在库里不存在或已删除：库数据的运行期状态（同步 / 导入后可能出现），
+/// 迁移入口的错误边界接住它给出失败态，不当编程错误。
+final class SrsBuiltinNoteTypeMissingException implements Exception {
+  const SrsBuiltinNoteTypeMissingException();
+
+  @override
+  String toString() =>
+      'SrsBuiltinNoteTypeMissingException: built-in Fushi card note type is missing';
 }

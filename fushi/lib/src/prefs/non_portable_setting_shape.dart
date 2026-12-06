@@ -1,7 +1,7 @@
 /// 「设置能不能跨设备同步」的名字形状兜底（反馈 AWp-0BtDDv 的排除清单）。
 ///
 /// 它是偏好键登记表的一条 [PrefShapeRule]：命中的键把「不同步」并进生效策略
-/// （[PrefPolicy.unsyncableOnly]，其它通道一概不动）。所以设置同步通道只读
+/// （[PrefPolicy.profileUnsynced]，其它通道一概不动）。所以设置同步通道只读
 /// `policyOf(key).syncable` 一个字段——登记的声明与这份形状兜底在登记表里合并成同一个
 /// 结论，通道自己不再叠第二套判定。
 ///
@@ -10,8 +10,14 @@
 /// 防漏优先于防误伤：误伤一个只是那项设置不跨设备跟随（各设备照旧各自保存），漏一个则是
 /// 把别的设备的路径 / 连接地址写进这台设备。
 ///
-/// 登记表构造期会校验：声明成可同步的固定键，名字不得命中这份形状（声明不得比生效策略
-/// 宽）——想让一个名字带 `path` 的键同步，得先在这里把规则改准，而不是在别处开特例。
+/// 和所有形状兜底一样，它**只管没有声明的键**：键族的运行时段是内容标识（视频名、书名），
+/// 不拿来切词——名字里带 `Windows` / `server` 的视频不该因此单独不同步（BUG-5618）。
+/// 运行时段本身是本机路径的键族（游戏 exe 路径）把整族声明成
+/// [PrefPolicy.profileUnsynced]。
+///
+/// 登记表构造期会校验：声明成可同步的固定键 / 键族，写死的名字不得命中这份形状（声明
+/// 不得比自己的名字宽）——想让一个名字带 `path` 的键同步，得先在这里把规则改准，而不是
+/// 在别处开特例。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -20,7 +26,7 @@ import 'package:fushi_core/fushi_core.dart';
 final class NonPortableSettingShapeRule extends PrefShapeRule {
   /// 形状规则。
   const NonPortableSettingShapeRule()
-    : super(name: 'non-portable setting', policy: PrefPolicy.unsyncableOnly);
+    : super(name: 'non-portable setting', policy: PrefPolicy.profileUnsynced);
 
   /// 整族不可移植的 key 前缀（小写比较）。
   static const List<String> prefixes = <String>[

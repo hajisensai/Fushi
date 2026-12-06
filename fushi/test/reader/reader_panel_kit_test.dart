@@ -1,11 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-Widget _host(Widget child) => MaterialApp(
-  theme: ThemeData(useMaterial3: true),
+Widget _host(Widget child, {bool apple = false}) => MaterialApp(
+  theme: ThemeData(
+    useMaterial3: true,
+    extensions: <ThemeExtension<dynamic>>[
+      FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
+    ],
+  ),
   home: Scaffold(body: SingleChildScrollView(child: child)),
 );
 
@@ -32,10 +38,12 @@ void main() {
         matching: find.byType(DecoratedBox),
       ),
     );
-    expect(
-      (badge.decoration as ShapeDecoration).shape,
-      isA<ReaderCookieBorder>(),
-    );
+    final ShapeDecoration deco = badge.decoration as ShapeDecoration;
+    expect(deco.shape, isA<MaterialShapeBorder>(), reason: '官方 M3E 形状库');
+    final ColorScheme cs = Theme.of(
+      tester.element(find.text('Audiobook')),
+    ).colorScheme;
+    expect(deco.color, cs.primaryContainer);
     await tester.tap(
       find.byKey(const ValueKey<String>('fushi_side_sheet_close')),
     );
@@ -112,5 +120,62 @@ void main() {
       ),
       findsNWidgets(2),
     );
+  });
+
+  for (final bool apple in <bool>[false, true]) {
+    testWidgets('shape badge: M3E shape library / Apple rounded square '
+        '(apple=$apple)', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        _host(
+          const ReaderShapeBadge(
+            icon: Icons.star,
+            size: 40,
+            shape: ReaderBadgeShape.flower,
+          ),
+          apple: apple,
+        ),
+      );
+      final DecoratedBox box = tester.widget<DecoratedBox>(
+        find.descendant(
+          of: find.byType(ReaderShapeBadge),
+          matching: find.byType(DecoratedBox),
+        ),
+      );
+      final ShapeBorder shape = (box.decoration as ShapeDecoration).shape;
+      expect(
+        shape,
+        apple ? isA<RoundedRectangleBorder>() : isA<MaterialShapeBorder>(),
+      );
+    });
+  }
+
+  testWidgets('quote card: overline, highlight, meta row actions', (
+    WidgetTester tester,
+  ) async {
+    int deletes = 0;
+    await tester.pumpWidget(
+      _host(
+        ReaderQuoteCard(
+          overline: 'p. 12',
+          text: 'abcdef',
+          highlight: const TextRange(start: 2, end: 4),
+          meta: '3 min ago',
+          onTap: () {},
+          actions: <Widget>[
+            TextButton(onPressed: () => deletes++, child: const Text('Del')),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('p. 12'), findsOneWidget);
+    expect(find.text('3 min ago'), findsOneWidget);
+    expect(find.text('abcdef', findRichText: true), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('reader_quote_card_rail')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Del'));
+    expect(deletes, 1);
+    expect(tester.takeException(), isNull);
   });
 }

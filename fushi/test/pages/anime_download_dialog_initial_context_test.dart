@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,14 +6,15 @@ import 'package:http/testing.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-2485：AnimeDownloadDialog 初始上下文入参。
 /// ① initialMedia（合集绑 anilistId 时本地合成）→ 直达选种段：Nyaa 查询词与
@@ -67,6 +66,7 @@ void main() {
     String? initialSearchQuery,
   }) async {
     final _FakeAppModel appModel = _FakeAppModel(handler);
+    await ensureMemoryPrefs(appModel, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
@@ -74,8 +74,7 @@ void main() {
           child: MaterialApp(
             home: Scaffold(
               body: AnimeDownloadDialog(
-                embedded: true,
-                showTasks: false,
+                sheet: true,
                 initialMedia: initialMedia,
                 initialEpisode: initialEpisode,
                 initialSearchQuery: initialSearchQuery,
@@ -151,23 +150,29 @@ void main() {
   });
 }
 
-/// 纯内存计划存储（widget 测试不碰真实文件）。
-class _MemPlanStore extends AnimeDownloadPlanStore {
-  _MemPlanStore() : super(baseDir: Directory('unused-mem-store'));
+class _FakeAppModel extends AppModel {
+  _FakeAppModel(this._httpHandler) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  final Future<http.Response> Function(http.Request request) _httpHandler;
 
   @override
-  Future<List<AnimeDownloadPlan>> loadAll() async =>
-      const <AnimeDownloadPlan>[];
+  Future<http.Client> createDownloadHttpClient() async =>
+      MockClient(_httpHandler);
 
   @override
-  Future<bool> save(AnimeDownloadPlan plan) async => true;
-
-  @override
-  Future<void> delete(String id) async {}
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo),
+      );
 }
 
-class _FakeAppModel extends AppModel {
-  _FakeAppModel(this._httpHandler) : super(testPlatformServices());
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base) : super.sharing();
 
   // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
   @override
@@ -180,9 +185,6 @@ class _FakeAppModel extends AppModel {
       nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
     ),
   ];
-
-  final Future<http.Response> Function(http.Request request) _httpHandler;
-  final _MemPlanStore store = _MemPlanStore();
 
   @override
   String get jimakuApiKey => 'key';
@@ -199,11 +201,4 @@ class _FakeAppModel extends AppModel {
   // BT 前的 P2P 说明不在这些用例的范围里。
   @override
   bool get p2pDownloadNoticeDismissed => true;
-
-  @override
-  AnimeDownloadPlanStore? get animeDownloadPlanStore => store;
-
-  @override
-  Future<http.Client> createDownloadHttpClient() async =>
-      MockClient(_httpHandler);
 }

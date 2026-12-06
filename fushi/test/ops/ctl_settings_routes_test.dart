@@ -586,6 +586,27 @@ void main() {
     expect(redactCtlSecret(''), '');
   });
 
+  test('机密判定：内容键族的运行时段带 secret / token / password 不打码（BUG-5618）', () {
+    for (final String key in <String>[
+      'src:reader_fushi:override_title://fushi://book/The Secret Garden',
+    ]) {
+      expect(
+        isCtlSecretSetting(key, declaredSecret: false),
+        isFalse,
+        reason: key,
+      );
+    }
+    // 真凭据键族、开放命名空间里名字像凭据的键照旧打码。
+    expect(
+      isCtlSecretSetting('media_source_secret_42', declaredSecret: false),
+      isTrue,
+    );
+    expect(
+      isCtlSecretSetting('src:some_source:api_token', declaredSecret: false),
+      isTrue,
+    );
+  });
+
   test('统计域参数：listen 没有独立口径给 400', () {
     expect(ctlStatMediaKindOf(null), isNull);
     expect(ctlStatMediaKindOf('read'), kActivityMediaBook);

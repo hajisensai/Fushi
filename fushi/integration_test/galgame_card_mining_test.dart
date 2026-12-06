@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,9 +36,7 @@ void main() {
 
   // 引擎-hook 读侧通道：直接用裸 MethodChannel（不经 EngineHookGalAudioSource——那会自己
   // 拉起 injector + 超时杀游戏，本测试要自己掌控每个游戏的生命周期）。
-  const MethodChannel voiceChannel = MethodChannel(
-    'app.fushi.reader/voice_hook',
-  );
+  const MethodChannel voiceChannel = FushiChannels.voiceHook;
 
   testWidgets('逐个 galgame 抓真实音频并经 AnkiConnect 推带音频卡', (
     WidgetTester tester,

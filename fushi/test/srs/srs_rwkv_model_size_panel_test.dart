@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rwkv_panel.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart';
 import 'package:fushi_engine/srs/srs_rwkv_models.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   late Directory support;
@@ -66,7 +67,6 @@ void main() {
             theme: buildFushiThemeData(
               scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
               textTheme: Typography.material2021().black,
-              designSystem: FushiDesignSystem.material,
               glass: FushiGlassMaterial.off,
               glassDesign: false,
             ),
@@ -102,17 +102,17 @@ void main() {
 
     // 分段条的段标签不一定是可点的独立 Text（自适应分段组件自己画），直接走行的回调：测的是选了之后的接线。
     row(tester).onChanged(SrsRwkvModelSize.small);
-    // 写设置文件是真 IO：假时钟里 pump 推进 Dart 侧，runAsync 让出真实事件循环给文件写入，交替直到写完。
-    for (
-      int i = 0;
-      i < 200 && readSrsRwkvModelSize(support) != SrsRwkvModelSize.small;
-      i++
-    ) {
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-    }
+    // 写设置文件是真 IO：假时钟里 pump 推进 Dart 侧，runAsync 让出真实事件循环给文件写入，交替直到
+    // 档位 provider 重读出新档。等的是 provider 而不是文件内容：文件内容先可见、写入的 Future
+    // 后完成（Linux 上常见），srsSetRwkvModelSize 在写入完成后才 invalidate，只等文件会早退。
+    await pumpRealUntil(
+      tester,
+      () =>
+          container.read(srsRwkvModelSizeProvider).valueOrNull ==
+          SrsRwkvModelSize.small,
+      what: 'srsRwkvModelSizeProvider == SrsRwkvModelSize.small',
+      realStep: const Duration(milliseconds: 10),
+    );
     await tester.pumpAndSettle();
 
     expect(srsRwkvModelSizeFile(support).readAsStringSync(), 'small');

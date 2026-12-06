@@ -67,8 +67,8 @@ enum SettingsDestinationId {
   // Synthetic destination for the reader quick-settings dialog; its own id so
   // it never collides with the real reading destination (HBK-AUDIT-131).
   readerQuickSettings,
-  // Synthetic destination for the pushed app-icon sub-page
-  // (MiscellaneousSettingsPage)；own id so the shell no longer borrows
+  // Synthetic destination for the app-icon sub-page
+  // (buildAppIconSettingsDestination)；own id so the shell no longer borrows
   // `appearance` for content that isn't the appearance destination.
   appIcon,
   // Synthetic destination for the in-video quick-settings sheet; its own id so

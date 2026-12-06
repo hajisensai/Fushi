@@ -7,6 +7,7 @@ import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart';
 import 'package:fushi/src/media/video/cover_ui/cover_backdrop_color.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 封面「模糊垫底」在图源自带透明区时的底色补全。
 ///
@@ -150,18 +151,23 @@ void main() {
       );
       // 真实解码 + 异步主色采样都在 runAsync 区里跑完，再 pump 应用 setState。
       // 采样要 `toByteData` 走一趟引擎，不是一个微任务能等到的——轮着 pump，
-      // 直到底色层出现或超时（固定 delay 容易在慢机上假红）。
+      // 直到采样落定（[CoverProbeMemo] 记下结论：要底色 / 不要底色都算），不按轮数封顶。
       await tester.runAsync<void>(
         () => precacheImage(provider, tester.element(find.byType(Image).first)),
       );
       await tester.pump();
-      for (int i = 0; i < 40; i++) {
-        await tester.runAsync<void>(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump();
-        if (tintedLayers(tester).isNotEmpty) break;
-      }
+      await pumpRealUntil(
+        tester,
+        () {
+          final double? aspect = CoverProbeMemo.aspectOf(provider);
+          return aspect != null &&
+              CoverProbeMemo.seedOf(provider, aspect).known;
+        },
+        what: 'cover backdrop seed sampled',
+        realStep: const Duration(milliseconds: 10),
+      );
+      // 采样回调里的 setState 可能落在最后一轮 pump 之后，再 pump 一帧把它画上。
+      await tester.pump();
     }
 
     /// 找铺满槽位的纯压暗层：旧实现用它把 `Color(0x59000000)` 涂满整张卡。

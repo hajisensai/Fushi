@@ -1,6 +1,9 @@
+// tests-for-changes: packages/*/*
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/pubspec_lock.dart';
 
 /// drift 运行时与 drift_dev 生成器必须成对钉住（BUG-5615）。
 ///
@@ -63,22 +66,8 @@ void main() {
   }
 
   /// `pubspec.lock` 里 [name] 解析到的版本。
-  String lockedVersion(String name) {
-    final List<String> lines = File(
-      '${root.path}/pubspec.lock',
-    ).readAsLinesSync();
-    final int start = lines.indexOf('  $name:');
-    expect(start, isNot(-1), reason: 'pubspec.lock 里没有 $name');
-    for (int i = start + 1; i < lines.length; i++) {
-      final String l = lines[i];
-      if (!l.startsWith('    ')) break;
-      final RegExpMatch? m = RegExp(
-        r'^\s+version:\s*"?([^"\s]+)"?',
-      ).firstMatch(l);
-      if (m != null) return m.group(1)!;
-    }
-    fail('pubspec.lock 里 $name 没有 version 行');
-  }
+  String lockedVersion(String name) =>
+      PubspecLock.ofRepo(root.path).versionOf(name);
 
   test('drift 约束全仓单一值，且是单个 minor 系列', () {
     final Map<String, List<String>> byFile = <String, List<String>>{};

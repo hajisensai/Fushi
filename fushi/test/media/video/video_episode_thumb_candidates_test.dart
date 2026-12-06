@@ -9,7 +9,8 @@ import 'package:fushi/src/media/async_file_existence_cache.dart'
 import 'package:fushi/src/media/collections/collection_detail_layout.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_image_provider.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoMetadataImageRow;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoMetadataImageRow, rootRegistry;
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -153,7 +154,7 @@ void main() {
           provider: 'tmdb',
           kind: kind,
           position: 0,
-          localPath: localPath,
+          localPath: rootRegistry.toStoredNullable(localPath),
           remoteUrl: remoteUrl,
           updatedAt: 0,
         ),

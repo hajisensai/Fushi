@@ -61,10 +61,18 @@ function instantiate({paged, vertical, bodyLeft, bodyTop}) {
     })
   };
   const document = {documentElement: root, body};
+  // The caret asks the reader through its host contract (core.js): whether a
+  // step past the page edge turns the page (the mode strategy's
+  // caretPagesAtEdge) and the writing mode (isVertical). The stub implements
+  // exactly that contract; a caret that probes reader internals instead
+  // throws here.
   const window = {
     innerWidth: 0,
     innerHeight: 0,
-    fushiReader: paged ? {paginationMetrics: {}} : {},
+    fushiReader: {
+      caretPagesAtEdge: () => paged,
+      isVertical: () => vertical,
+    },
   };
   const getComputedStyle = element => element === root
     ? {getPropertyValue: name => name === '--page-width' ? '375px' :

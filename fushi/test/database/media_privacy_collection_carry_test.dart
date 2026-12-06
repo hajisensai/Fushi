@@ -20,7 +20,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '/x/$key.epub',
-        extractDir: '/x/$key',
+        extractDir: rootRegistry.toStored('/x/$key'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 0,
@@ -35,7 +35,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: '/v/$uid.mkv',
+          videoPath: rootRegistry.toStored('/v/$uid.mkv'),
           importedAt: const Value<int?>(0),
         ),
       );

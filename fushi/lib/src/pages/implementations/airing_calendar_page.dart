@@ -30,6 +30,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -235,13 +236,12 @@ class _AiringCalendarPageState extends ConsumerState<AiringCalendarPage> {
       _weekStart.month,
       _weekStart.day + 6,
     );
-    final bool glass = isGlassDesign(context);
     final bool thisWeek =
         daysBetweenLocalDates(_weekStart, localWeekStart(DateTime.now())) == 0;
-    final bool tinted = thisWeek && !glass;
-    final Color rangeForeground = tinted
-        ? theme.colorScheme.onPrimaryContainer
-        : theme.colorScheme.onSurface;
+    final _WeekRangeStyle range = _WeekRangeStyle.of(
+      context,
+      thisWeek: thisWeek,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
       child: HorizontalDragScrollable(
@@ -264,14 +264,8 @@ class _AiringCalendarPageState extends ConsumerState<AiringCalendarPage> {
                     alignment: Alignment.center,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     decoration: BoxDecoration(
-                      color: glass
-                          ? null
-                          : tinted
-                          ? theme.colorScheme.primaryContainer
-                          : theme.colorScheme.surfaceContainerHigh,
-                      borderRadius: tinted
-                          ? FushiM3eShape.cardRadius
-                          : FushiM3eShape.smallRadius,
+                      color: range.background,
+                      borderRadius: range.radius,
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -279,14 +273,14 @@ class _AiringCalendarPageState extends ConsumerState<AiringCalendarPage> {
                         FushiIcon(
                           FushiIcons.calendar,
                           size: 18,
-                          color: rangeForeground,
+                          color: range.foreground,
                         ),
                         const SizedBox(width: 8),
                         Text(
                           '${FushiTimeFormat.dayKey(_weekStart)} ~ '
                           '${FushiTimeFormat.dayKey(weekEnd)}',
                           style: context.fushiType.labelLargeEmphasized.tabular
-                              .copyWith(color: rangeForeground),
+                              .copyWith(color: range.foreground),
                         ),
                       ],
                     ),
@@ -590,21 +584,12 @@ class _AiringCalendarPageState extends ConsumerState<AiringCalendarPage> {
     );
     final bool isToday = daysBetweenLocalDates(day, DateTime.now()) == 0;
     final String date = FushiTimeFormat.dayKey(day).substring(5);
-    final bool glass = isGlassDesign(context);
-    // 今天 = primary 色块；其余日子 = 中性 surfaceContainerHigh 块。墨水屏
-    // （tone 色返回 null）与 Apple 不铺底，只给前景色。
-    final FushiCardColors? tone = isToday
-        ? fushiCardToneColors(context, FushiCardTone.primary)
-        : null;
-    final Color? background = glass
-        ? null
-        : tone?.container ??
-              (isEinkTheme(context)
-                  ? null
-                  : theme.colorScheme.surfaceContainerHigh);
-    final Color foreground = glass
-        ? (isToday ? theme.colorScheme.primary : theme.colorScheme.onSurface)
-        : tone?.onContainer ?? theme.colorScheme.onSurface;
+    final _DayHeaderColors colors = _DayHeaderColors.of(
+      context,
+      isToday: isToday,
+    );
+    final Color? background = colors.background;
+    final Color foreground = colors.foreground;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
@@ -713,4 +698,69 @@ class _DayCountLabel extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 周区间块的样式契约：MD3 本周铺 primaryContainer 大圆角块、其余周中性
+/// surfaceContainerHigh 小圆角块；Apple 不铺底（本周也不着色）。
+@immutable
+class _WeekRangeStyle implements FushiSkinStyle {
+  const _WeekRangeStyle({
+    required this.background,
+    required this.foreground,
+    required this.radius,
+  });
+
+  factory _WeekRangeStyle.of(BuildContext context, {required bool thisWeek}) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_WeekRangeStyle>(
+      context,
+      material: () => _WeekRangeStyle(
+        background: thisWeek ? cs.primaryContainer : cs.surfaceContainerHigh,
+        foreground: thisWeek ? cs.onPrimaryContainer : cs.onSurface,
+        radius: thisWeek ? FushiM3eShape.cardRadius : FushiM3eShape.smallRadius,
+      ),
+      apple: () => _WeekRangeStyle(
+        background: null,
+        foreground: cs.onSurface,
+        radius: FushiM3eShape.smallRadius,
+      ),
+    );
+  }
+
+  final Color? background;
+  final Color foreground;
+  final BorderRadius radius;
+}
+
+/// 日期头的色（样式契约）：MD3 今天 = primary 色块、其余日子 = 中性
+/// surfaceContainerHigh 块，墨水屏（tone 色返回 null）不铺底；Apple 不铺底，今天
+/// 只把前景换成 primary。
+@immutable
+class _DayHeaderColors implements FushiSkinStyle {
+  const _DayHeaderColors({required this.background, required this.foreground});
+
+  factory _DayHeaderColors.of(BuildContext context, {required bool isToday}) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_DayHeaderColors>(
+      context,
+      material: () {
+        final FushiCardColors? tone = isToday
+            ? fushiCardToneColors(context, FushiCardTone.primary)
+            : null;
+        return _DayHeaderColors(
+          background:
+              tone?.container ??
+              (isEinkTheme(context) ? null : cs.surfaceContainerHigh),
+          foreground: tone?.onContainer ?? cs.onSurface,
+        );
+      },
+      apple: () => _DayHeaderColors(
+        background: null,
+        foreground: isToday ? cs.primary : cs.onSurface,
+      ),
+    );
+  }
+
+  final Color? background;
+  final Color foreground;
 }

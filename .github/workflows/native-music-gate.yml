@@ -3,7 +3,7 @@
 #
 # ── 补的是哪个缺口（与 native-compute-gate.yml 的 rust-tests job 同一形态）─────────────
 #   build_windows_dll.ps1 / build_linux_so.sh / build_macos_dylib.sh / iOS 伞形库
-#       -> build-multiplatform.yml 与 .github/actions/test-native-linux 只**编** .so / dylib 并跑
+#       -> build-multiplatform.yml 与 .github/actions/host-test-libs 只**编** .so / dylib 并跑
 #          verify_abi.sh 核对导出符号，不跑任何测试。
 #   src/ 下各模块的单元测试（KRC / QRC 解密与解压上限、`[kana:]` 注音轨、TTML、合并……）与
 #   tests/ 的集成测试（lyrics.rs 的格式 golden、scan.rs / remote.rs 的曲库扫描 golden）
@@ -25,6 +25,8 @@ on:
     branches: ['main', 'develop']
     paths:
       - 'native/fushi_music/**'
+      # Cargo path 依赖（native_crates.py paths fushi_music）。
+      - 'native/fushi_ffi_core/**'
       # #[path] 编进 fushi_music 的 crate 外源码（native/crates.json external_sources）。
       - 'native/fushi_compute/src/legacy_text.rs'
       - '.github/workflows/native-music-gate.yml'
@@ -44,15 +46,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链钉法与 native-compute-gate.yml / native-fsrs-gate.yml 一致（Rust 1.95.0）。
       - name: Set up Rust (fushi_music)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
       - name: Cache Rust build (fushi_music tests)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_music -> target
           key: fushi-music-tests
       - name: cargo test --release (fushi_music)
+        if: ${{ success() }}
         shell: bash
         working-directory: native/fushi_music
         run: |

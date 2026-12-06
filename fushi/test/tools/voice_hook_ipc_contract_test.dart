@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 契约头的唯一真相源。host 读侧曾有一份手抄副本（`windows/runner/voice_hook_ipc.h`），
 /// 本文件当时就是对着副本断言的——而副本的 `HasReadyGameResourceAudio` 漏掉了 Tyrano /
 /// BGI / Artemis / CatSystem2 / Malie 五个引擎的 ready 位，本测试却绿着：断言只手点了
@@ -305,16 +307,16 @@ void main() {
       reason: '扫不到契约头的 kLookupBitmapBytes —— 判红，别让空集假绿',
     );
 
-    final String dart = File(
-      'lib/src/lookup/gal_ingame_lookup_controller.dart',
-    ).readAsStringSync();
-    final RegExp dartRe = RegExp(r'_kCardBitmapBytes = (\d+) \* 1024 \* 1024;');
-    final RegExpMatch? dartMatch = dartRe.firstMatch(dart);
-    expect(dartMatch, isNotNull, reason: '扫不到 Dart 侧镜像常量 —— 判红');
+    // Dart 侧初值按语法树取并求值（注释掉的诱饵不算；改成别的写法也照样比字节数）。
+    final num dartBytes = numericValue(
+      DartSource.file(
+        'lib/src/lookup/gal_ingame_lookup_controller.dart',
+      ).initializer('_kCardBitmapBytes'),
+    );
 
     expect(
-      dartMatch!.group(1),
-      headerMatch!.group(1),
+      dartBytes,
+      int.parse(headerMatch!.group(1)!) * 1024 * 1024,
       reason: '两侧位图预算必须一致（单位 MiB）；改一处就要改另一处',
     );
   });

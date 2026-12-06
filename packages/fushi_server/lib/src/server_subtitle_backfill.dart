@@ -155,12 +155,16 @@ class ServerSubtitleBackfill {
     final Set<String> downloaded = <String>{
       for (final VideoDownloadJobFileRow row
           in await db.getImportedVideoDownloadJobFiles())
-        normalizeVideoPath(row.finalAbsolutePath!),
+        normalizeVideoPath(
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+        ),
     };
     return notice.work.members.any(
       (VideoBookRow book) =>
-          book.videoPath.trim().isNotEmpty &&
-          downloaded.contains(normalizeVideoPath(book.videoPath)),
+          rootRegistry.localPathOrEmpty(book.videoPath).trim().isNotEmpty &&
+          downloaded.contains(
+            normalizeVideoPath(rootRegistry.localPathOrEmpty(book.videoPath)),
+          ),
     );
   }
 
@@ -188,7 +192,7 @@ class ServerSubtitleBackfill {
         );
       }
       return report;
-    } on Object catch (e, st) {
+    } on Exception catch (e, st) {
       engineLog.log('$kServerSubtitleBackfillLogSource.retry', e, st);
       return null;
     } finally {

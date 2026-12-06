@@ -13,16 +13,15 @@
 ///   遥控不会把它当成哪个视频的任务。
 library;
 
-import 'package:fushi_engine/asr/asr_job_tree.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/asr/asr_job_tree.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_types.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';

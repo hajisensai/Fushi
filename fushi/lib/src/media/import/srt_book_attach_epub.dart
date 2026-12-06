@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio_core.dart';
 
-import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
+import 'package:fushi_core/fushi_core.dart' show isPairedSrtBookRow;
 
 /// 给「没有用户 EPUB 正文」的字幕书补一本书籍文件时，书籍导入对话框需要的预填。
 ///
@@ -32,11 +32,11 @@ class SrtBookEpubAttachPrefill {
 
 /// 这本字幕书能否「添加书籍文件」：正文**不是**用户自己的 EPUB 时才能。
 ///
-/// 判据与 `reimportSrtBook` 的负向闸门同源（uid 形态）：`srtbook_epub_<bookKey>`
-/// 是 EPUB 有声书的配对行，它已经有用户的 EPUB 正文，再「添加」就是重复导入。
-/// bookKey 为空的孤儿字幕书（首次导入没生成正文）同样可以补 EPUB。
+/// 判据与有声书身份派生同一条（[isPairedSrtBookRow]）：配对行是 EPUB / 漫画有声书的
+/// 一部分，它已经有用户的正文，再「添加」就是重复导入。bookKey 为空的孤儿字幕书（首次
+/// 导入没生成正文）同样可以补 EPUB。
 bool srtBookCanAttachEpub(SrtBook book) =>
-    book.uid != epubBackedSrtBookUid(book.bookKey);
+    !isPairedSrtBookRow(uid: book.uid, bookKey: book.bookKey);
 
 /// 解析 [book] 现有音频与字幕的真实路径，供书籍导入对话框预填。
 ///

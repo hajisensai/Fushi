@@ -44,12 +44,12 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // BUG-2953：根 Overlay 查词浮层的自带导航层；宿主经本文件取用，故此处 re-export。
 export 'package:fushi/src/lookup/lookup_overlay_navigator.dart'
     show LookupOverlayNavigator;
@@ -64,7 +64,7 @@ Rect calcPopupPosition({
   double padding = 6.0,
   double maxWidth = kLookupPopupDefaultWidth,
   // 默认与单一真相源（kLookupPopupDefaultWidth/Height）对齐；两个真实调用方都显式
-  // 传 appModel.popupMaxWidth/Height，此默认仅兜底/测试用。
+  // 传 appModel.prefsRepo.popupMaxWidth/Height，此默认仅兜底/测试用。
   double maxHeight = kLookupPopupDefaultHeight,
   double bottomReserve = 0.0,
   double topReserve = 0.0,
@@ -943,8 +943,9 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
   late final AnimationController _progress;
   late final Animation<double> _opacity;
 
-  /// 最近一次 build 是否墨水屏（淡入归零 = 一可见即满不透明）。
-  bool _eink = false;
+  /// 最近一次 build 是否不播动效（墨水屏 / 系统「减弱动态效果」，判据
+  /// [fushiMotionEnabled]）：淡入归零 = 一可见即满不透明。
+  bool _instant = false;
 
   /// 已回报给 [_PopupEntranceFade.onSettledChanged] 的值；null = 还没回报过。
   bool? _reportedSettled;
@@ -964,7 +965,7 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
   }
 
   /// 本层此刻是否满不透明地画在屏上。
-  bool get _settled => widget.visible && (_eink || _progress.isCompleted);
+  bool get _settled => widget.visible && (_instant || _progress.isCompleted);
 
   /// 把 [_settled] 的翻转回报给宿主。状态可能在 build 期间变（didUpdateWidget 里复位
   /// 进度、首帧即满进度），那时宿主不能 setState，所以统一挪到本帧帧末发出。
@@ -1008,17 +1009,17 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
 
   @override
   Widget build(BuildContext context) {
-    final bool eink = isEinkTheme(context);
-    if (eink != _eink) {
-      _eink = eink;
+    final bool instant = !fushiMotionEnabled(context);
+    if (instant != _instant) {
+      _instant = instant;
       _scheduleSettledReport();
     }
     return FadeTransition(
-      // 墨水屏模式：淡入归零为瞬时显示——慢刷新屏上 0→1 补间是一段灰阶残影，
-      // 且弹窗「先出壳后出内容」的观感在 e-ink 上尤其糟。
+      // 不播动效（墨水屏 / 系统「减弱动态效果」）：淡入归零为瞬时显示——慢刷新屏上
+      // 0→1 补间是一段灰阶残影，且弹窗「先出壳后出内容」的观感在 e-ink 上尤其糟。
       opacity: !widget.visible
           ? kAlwaysDismissedAnimation
-          : (eink ? kAlwaysCompleteAnimation : _opacity),
+          : (instant ? kAlwaysCompleteAnimation : _opacity),
       child: widget.child,
     );
   }
@@ -1172,7 +1173,7 @@ BoxConstraints dictionaryPopupTopActionConstraints() {
 /// A−/A+ / Ctrl+滚轮改的就是词典字号），夹到 [0.8, 1.5]：再小点不中，再大顶栏会吃掉
 /// 正文高度。弹窗处在界面缩放中和器之下（净缩放 1），界面大小只能由这里乘进来——此前
 /// 只有阅读器 header 自己乘了界面大小，左右两簇没乘，于是中间的收藏按钮与两侧大小不一。
-/// 反馈 2jGkpD-iD6：[appUiScale] 传的是弹窗生效缩放 `AppModel.popupUiScale`（界面大小 ×
+/// 反馈 2jGkpD-iD6：[appUiScale] 传的是弹窗生效缩放 `PopupDictionaryEntry.popupUiScale`（界面大小 ×
 /// 弹窗缩放系数），与正文 zoom 同源。
 double dictionaryPopupTopBarScale({
   required double appUiScale,
@@ -1230,10 +1231,7 @@ class _PopupScrolledUnderBar extends StatelessWidget {
     final Color? tone = dictionaryPopupToolGroupColor(context);
     if (!enabled || tone == null) return child;
     final Color under = Theme.of(context).colorScheme.surfaceContainer;
-    final Duration duration = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 200),
-    );
+    final Duration duration = fushiMotionDuration(context, Durations.short4);
     return ValueListenableBuilder<bool>(
       valueListenable: scrolledUnder,
       child: child,
@@ -1269,10 +1267,69 @@ const double _kTopBarInset = 6;
 /// [DictionaryPopupToolGroup] 胶囊的左右内边距。
 const double _kToolGroupHorizontalPadding = 2;
 
-/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色；玻璃设计系统与墨水屏不铺色（null）。
-Color? dictionaryPopupToolGroupColor(BuildContext context) {
-  if (isGlassDesign(context) || isEinkTheme(context)) return null;
-  return Theme.of(context).colorScheme.surfaceContainerHigh;
+/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色（[_PopupToolGroupSkin.fill]）；
+/// null = 不铺。
+Color? dictionaryPopupToolGroupColor(BuildContext context) =>
+    _PopupToolGroupSkin.of(context).fill(context);
+
+/// 查词弹窗顶栏按钮组的两套实现（样式契约）：按钮组外观与 tonal 底色出自同一套。
+sealed class _PopupToolGroupSkin implements FushiSkinStyle {
+  const _PopupToolGroupSkin();
+
+  static _PopupToolGroupSkin of(BuildContext context) =>
+      fushiStyleBySkin<_PopupToolGroupSkin>(
+        context,
+        material: () => const _PopupToolGroupMaterialSkin(),
+        apple: () => const _PopupToolGroupAppleSkin(),
+      );
+
+  /// 按钮组胶囊 / 关闭圆钮的底色；null = 不铺。
+  Color? fill(BuildContext context);
+
+  /// 托住一组按钮（[row]）的那一层。
+  Widget group(BuildContext context, Widget row);
+}
+
+/// M3E：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号图标按钮；墨水屏不铺色、
+/// 改 1px 描边胶囊（灰阶抖动下色块读不出来）。
+final class _PopupToolGroupMaterialSkin extends _PopupToolGroupSkin {
+  const _PopupToolGroupMaterialSkin();
+
+  @override
+  Color? fill(BuildContext context) => isEinkTheme(context)
+      ? null
+      : Theme.of(context).colorScheme.surfaceContainerHigh;
+
+  @override
+  Widget group(BuildContext context, Widget row) {
+    final bool eink = isEinkTheme(context);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: fill(context),
+        shape: StadiumBorder(
+          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: _kToolGroupHorizontalPadding,
+        ),
+        child: row,
+      ),
+    );
+  }
+}
+
+/// Apple：沿用原生玻璃按钮，不再套一层底。
+final class _PopupToolGroupAppleSkin extends _PopupToolGroupSkin {
+  const _PopupToolGroupAppleSkin();
+
+  @override
+  Color? fill(BuildContext context) => null;
+
+  @override
+  Widget group(BuildContext context, Widget row) => row;
 }
 
 /// 查词弹窗顶栏的 M3E 按钮组：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号
@@ -1288,23 +1345,7 @@ class DictionaryPopupToolGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget row = Row(mainAxisSize: MainAxisSize.min, children: children);
-    if (isGlassDesign(context)) return row;
-    final bool eink = isEinkTheme(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: dictionaryPopupToolGroupColor(context),
-        shape: StadiumBorder(
-          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: _kToolGroupHorizontalPadding,
-        ),
-        child: row,
-      ),
-    );
+    return _PopupToolGroupSkin.of(context).group(context, row);
   }
 }
 
@@ -1715,14 +1756,11 @@ class DictionaryPopupLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final fillColor = overrideFillColor ?? colorScheme.surface;
-    // Apple 设计系统：面板是玻璃（[FushiPopupSurface] 把 colorScheme.surface 换成
-    // secondarySystemGroupedBackground 材质色）。搜索中 / 空结果的不透明盖板要与
-    // 玻璃同色系，否则深色下是一块纯黑（systemGroupedBackground）压在 #1C1C1E
-    // 玻璃上，切换时闪一下。MD3 不变。
+    // 搜索中 / 空结果的不透明盖板与面板实际底色同色系（[fushiPopupPanelColor]）。
     final Color coverColor =
         coverFillColor ??
-        (overrideFillColor == null && isGlassDesign(context)
-            ? appleColorsOf(context).secondaryGroupedBackground
+        (overrideFillColor == null
+            ? fushiPopupPanelColor(context, fillColor)
             : fillColor);
 
     final Widget? topBar = _buildTopBar(context);

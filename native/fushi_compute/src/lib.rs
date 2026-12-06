@@ -7,28 +7,29 @@
 //! - 数据走原始缓冲区（指针 + 长度），不走 JSON：这些接口按块 / 像素 / 字符批量调用，
 //!   编码开销会吃掉收益（fushi_fsrs 实测逐次 JSON 往返 25～30 µs）。
 //! - 能由调用方分配输出就由调用方分配；必须由 Rust 分配的缓冲区用 [ffc_free_bytes] 释放。
-//! - 返回 `i32` 状态码：0 = 成功，负数 = 失败（见 [status]）；panic 一律接住转成
-//!   [status::PANIC]，不越过 FFI 边界。
+//! - 返回 `i32` 状态码：0 = 成功，负数 = 失败（见 [status]，全库同一套，fushi_ffi_core）；panic 一律接住转成
+//!   [status::PANIC] 并记进本线程最近错误（[ffc_last_error]），不越过 FFI 边界。
 //! - **硬依赖、无 Dart 回退**：五个平台 app 与无头服务端都必须随包本库（缺产物构建失败），
-//!   Dart 侧加载失败抛带原因的 `FushiComputeUnavailableError`。所以每个域只有这一份实现；
+//!   Dart 侧加载失败抛带原因的 `NativeLibraryUnavailableError`。所以每个域只有这一份实现；
 //!   从 Dart 迁过来的内核要先用旧 Dart 实现冻结输入 → 输出向量做回归测试，再删 Dart。
 //! - 新增符号不升 [ABI_VERSION]（Dart 侧按域 lookup，库比绑定旧时那个域抛缺符号异常）；
 //!   改动既有符号的签名或语义、或删掉符号才升（v2：有声书 cue 吸附 / 修边 / 余量的三个
 //!   `ffc_signal_cue_*` 迁到上游 crate 后删除，改由 `fcp_*` 提供；v3：`ffc_upscale_configure` 加
 //!   `out_generation` 出参，`EVENT_MODELS_FAILED` 的 token 改为失败那一代的代际；v4：`ffc_mana_start` / `ffc_upscale_start` 的事件
-//!   回调改成 Dart 原生端口（`Dart_PostCObject` + 端口号），见 `dart_port.rs`）。
+//!   回调改成 Dart 原生端口（`Dart_PostCObject` + 端口号），见 `dart_port.rs`；v5：本库专属返回码从
+//!   与公共段重叠的 `-20..=-30` 搬进 `-400..=-499` 号段（[status]），同步文件读写失败改报公共的 `IO_ERROR`）。
 
 // 让 cargo 的新鲜度指纹带上「这是哪个 worktree」：多个 worktree 共用一个 CARGO_TARGET_DIR 时，没有它会把别的
 // worktree 编出的产物当成本 worktree 的直接用（假绿 / 假红）。值来自仓库根 .cargo/config.toml 的 [env]，不进产物。
 // 每个 native crate 的入口文件都要有这一行（守卫 fushi/test/build/native_crate_worktree_fingerprint_guard_test.dart）。
 const _: Option<&str> = option_env!("FUSHI_WORKTREE_ROOT");
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 pub mod archive;
+mod byte_batch;
 pub mod crypto;
 pub mod dart;
-pub mod dart_port;
+/// 原生线程 → Dart 的事件通道（全库共用一份，见 fushi_ffi_core）。
+pub use fushi_ffi_core::dart_port;
 pub mod document_charset;
 pub mod font;
 pub mod galcal;
@@ -44,6 +45,7 @@ pub mod signal;
 pub mod stats;
 pub mod text;
 pub mod ts;
+pub mod unicode_norm;
 pub mod upscale;
 
 #[cfg(test)]
@@ -54,55 +56,77 @@ mod test_alloc;
 pub extern crate fushi_asr_cue_post;
 
 /// C ABI 版本。Dart 侧加载时比对，不一致抛带原因的加载异常。
-pub const ABI_VERSION: i32 = 4;
+pub const ABI_VERSION: i32 = 5;
 
-/// 各导出函数共用的返回码。
+/// 各导出函数的返回码：公共段全库同一套（fushi_ffi_core），本库专属码只落在
+/// `fushi_ffi_core::ranges::COMPUTE`（`-400..=-499`）里，按域分小段。Dart 侧对应 `FfiStatus.compute*`。
 pub mod status {
-    pub const OK: i32 = 0;
-    /// 必需的指针为空。
-    pub const NULL_ARGUMENT: i32 = -1;
-    /// 参数取值非法（长度、尺寸、取值范围）。
-    pub const INVALID_ARGUMENT: i32 = -2;
-    /// 输入数据无法解析（坏图、截断的流）。
-    pub const BAD_INPUT: i32 = -3;
-    /// 调用方给的输出缓冲区不够大。
-    pub const BUFFER_TOO_SMALL: i32 = -4;
-    /// 文件打不开 / 读失败（读盘的接口，如 `ffc_hash_sha256_file`）。
-    pub const IO_ERROR: i32 = -5;
-    /// 调用方经取消标志取消（可取消的长调用，如 `ffc_hash_sha256_file_cancellable`）。
-    pub const CANCELLED: i32 = -6;
-    /// Rust 侧 panic（已接住）。
-    pub const PANIC: i32 = -100;
+    fushi_ffi_core::crate_status! {
+        range: COMPUTE;
+        /// 归档：包加密了、调用方没给口令。
+        ARCHIVE_PASSWORD_REQUIRED = -400 => "archive_password_required";
+        /// 归档：给的口令不对（或加密数据损坏——两者在密码学上分不开，7-Zip 也报「口令错误？」）。
+        ARCHIVE_WRONG_PASSWORD = -401 => "archive_wrong_password";
+        /// 归档：条目路径不安全（zip-slip 等），整包拒绝。
+        ARCHIVE_UNSAFE_ENTRY = -402 => "archive_unsafe_entry";
+        /// 归档：解出的总字节数或文件数超过调用方给的上限。
+        ARCHIVE_TOO_LARGE = -403 => "archive_too_large";
+        /// 归档：格式或压缩方法本库不支持（含 RAR、未编进的压缩算法）。
+        ARCHIVE_UNSUPPORTED = -404 => "archive_unsupported";
+        /// 归档：分卷包拼不全：给的不是第一卷（`.001`），或后面缺卷。
+        ARCHIVE_MISSING_VOLUME = -405 => "archive_missing_volume";
+
+        /// AACS：未加密单元的 TS 同步字节不对（数据损坏或不是 M2TS），与密钥无关。
+        AACS_CLEAR_UNIT_INVALID = -410 => "aacs_clear_unit_invalid";
+        /// AACS：所有 unit key 都解不出合法 TS，且还没有证据表明 key 是对的。
+        AACS_NO_MATCHING_KEY = -411 => "aacs_no_matching_key";
+        /// AACS：所有 unit key 都解不出合法 TS，但此前已用这批 key 解开过加密单元（数据损坏，不是密钥问题）。
+        AACS_UNIT_CORRUPT = -412 => "aacs_unit_corrupt";
+        /// ECDSA P-256 验签不通过（签名格式合法但不对，或 r / s 不在 [1, n-1]）。
+        P256_SIGNATURE_INVALID = -413 => "p256_signature_invalid";
+
+        /// 音乐分析：ORT 接不上（模型被禁用，只剩 DSP）。
+        MANA_RUNTIME_UNAVAILABLE = -420 => "mana_runtime_unavailable";
+        /// 音乐分析：引擎没启动。
+        MANA_NOT_STARTED = -421 => "mana_not_started";
+
+        /// 超分：ORT 运行时接不上（库不在 / 版本太旧）。
+        UPSCALE_RUNTIME_UNAVAILABLE = -430 => "upscale_runtime_unavailable";
+        /// 超分：引擎还没 `ffc_upscale_start` / 没配置档位。
+        UPSCALE_NOT_READY = -431 => "upscale_not_ready";
+        /// 超分：缓存里没有。
+        UPSCALE_NOT_CACHED = -432 => "upscale_not_cached";
+        /// 超分：这个后端跑不了这一档。
+        UPSCALE_UNSUPPORTED = -433 => "upscale_unsupported";
+    }
 }
 
-/// 跑 [body]，把 panic 转成 [status::PANIC]。
-#[allow(dead_code)]
-pub(crate) fn guard(body: impl FnOnce() -> i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(body)).unwrap_or(status::PANIC)
-}
+/// 跑 [body]，把 panic 转成 [status::PANIC]（并记进本线程最近错误，见 [ffc_last_error]）。
+#[allow(unused_imports)]
+pub(crate) use fushi_ffi_core::guard;
+
+/// 返回句柄的导出用：失败 / panic 返回空指针并记进本线程最近错误（见 [ffc_last_error]）。
+pub(crate) use fushi_ffi_core::{guard_ptr, into_handle};
 
 /// 把 Rust 分配的字节交给调用方：写 `out_ptr` / `out_len`，之后用 [ffc_free_bytes] 释放。
+#[allow(unused_imports)]
+pub(crate) use fushi_ffi_core::hand_over_bytes;
+
+fushi_ffi_core::ffi_exports! {
+    abi_version: ffc_abi_version = ABI_VERSION;
+    free_bytes: ffc_free_bytes;
+    free_string: ffc_free_string;
+    last_error: ffc_last_error;
+    kinds: status::kind_of;
+}
+
+/// libmpv 等只认 `void (*)(void*)` 的 C 库的唤醒回调（见 [dart_port::port_wakeup]）。
 ///
 /// # Safety
-/// `out_ptr` / `out_len` 必须非空且可写。
-#[allow(dead_code)]
-pub(crate) unsafe fn hand_over_bytes(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usize) {
-    let boxed = bytes.into_boxed_slice();
-    *out_len = boxed.len();
-    *out_ptr = Box::into_raw(boxed) as *mut u8;
-}
-
+/// `d` 为空（什么也不做）或指向有效的 [dart_port::PortWakeup]。
 #[no_mangle]
-pub extern "C" fn ffc_abi_version() -> i32 {
-    ABI_VERSION
-}
-
-/// 释放本库分配并交给调用方的缓冲区（长度必须与交出时一致）。
-#[no_mangle]
-pub extern "C" fn ffc_free_bytes(ptr: *mut u8, len: usize) {
-    if !ptr.is_null() {
-        unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len))) };
-    }
+pub unsafe extern "C" fn ffc_port_wakeup(d: *mut std::ffi::c_void) {
+    dart_port::port_wakeup(d)
 }
 
 #[cfg(test)]
@@ -122,6 +146,6 @@ mod tests {
         unsafe { hand_over_bytes(vec![1, 2, 3], &mut ptr, &mut len) };
         assert_eq!(len, 3);
         assert_eq!(unsafe { std::slice::from_raw_parts(ptr, len) }, &[1, 2, 3]);
-        ffc_free_bytes(ptr, len);
+        unsafe { ffc_free_bytes(ptr, len) };
     }
 }
