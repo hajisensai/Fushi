@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5173 条。点号进各自文件。
+> 共 5174 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -347,6 +347,7 @@
 | [BUG-5593](bugs/BUG-5593-tts-studio-voice-picker-no-add.md) | ✅ | ✅ | tts-studio-voice-picker-no-add |
 | [BUG-5592](bugs/BUG-5592-music-nav-peek-nsfw-cover-not-blurred.md) | ✅ | ✅ | 侧栏音乐速览卡不模糊 NSFW 专辑封面 |
 | [BUG-5591](bugs/BUG-5591-music-shuffle-always-first.md) | ✅ | ✅ | music-shuffle-always-first |
+| [BUG-5591](bugs/BUG-5591-win-fullscreen-state-animation.md) | ✅ | ✅ | win-fullscreen-state-animation |
 | [BUG-5590](bugs/BUG-5590-srs-donation-status-device-local-mirror.md) | ✅ | ✅ | srs-donation-status-device-local-mirror |
 | [BUG-5590](bugs/BUG-5590-video-subtitle-panel-open-full-page-rebuild.md) | ✅ | ✅ | 点开视频字幕侧栏，滑入动画卡住大半秒：字幕源枚举两次整页重建 |
 | [BUG-5589](bugs/BUG-5589-music-mv-auto-match-stalls.md) | ✅ | ✅ | 本地 MV 自动匹配停在几首整片音轨上，CD 曲目一首没对过 |

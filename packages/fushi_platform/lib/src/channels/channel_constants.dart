@@ -910,6 +910,14 @@ abstract final class FushiWindowMethods {
     'isFullscreen',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
   );
+  static const FushiWindowMethod setContentOpaque = FushiWindowMethod._(
+    'setContentOpaque',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod fullscreenTrace = FushiWindowMethod._(
+    'fullscreenTrace',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
   static const FushiWindowMethod reportRasterizedFrameSize =
       FushiWindowMethod._(
         'reportRasterizedFrameSize',
@@ -955,6 +963,8 @@ abstract final class FushiWindowMethods {
     clearTaskbarFlash,
     setFullscreen,
     isFullscreen,
+    setContentOpaque,
+    fullscreenTrace,
     reportRasterizedFrameSize,
     dartHeartbeat,
     setWindowIcon,

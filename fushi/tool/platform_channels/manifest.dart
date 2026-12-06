@@ -725,6 +725,8 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
       ChannelMethod('clearTaskbarFlash', platforms: _windows),
       ChannelMethod('setFullscreen', platforms: _windows),
       ChannelMethod('isFullscreen', platforms: _windows),
+      ChannelMethod('setContentOpaque', platforms: _windows),
+      ChannelMethod('fullscreenTrace', platforms: _windows),
       ChannelMethod('reportRasterizedFrameSize', platforms: _windows),
       // Windows / Linux runner 的卡顿看门狗吃这条心跳（BUG-2588 / BUG-5625）；Linux 的
       // `app.fushi/window` 只实现它一个。
