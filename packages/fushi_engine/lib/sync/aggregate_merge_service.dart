@@ -2,7 +2,8 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart'
     show StudySegmentRecord, StudyTombstoneRecord;
 import 'package:fushi_audio/fushi_audio_core.dart'
     show FavoriteSentence, FavoriteSentenceRepository;
-import 'package:fushi_core/fushi_core.dart' show kActivityMediaGame;
+import 'package:fushi_core/fushi_core.dart'
+    show capFutureSyncStamp, compareSyncStamps, kActivityMediaGame;
 
 /// Pure, side-effect-free merge semantics for the aggregate families that
 /// travel between devices on both offline backup merge-import (TODO-888) and
@@ -82,29 +83,50 @@ class AggregateMergeService {
   }
 
   /// v92 学习事实段的并集（wire v2）：按 `uid` 并集，同 uid 取 `updatedAt` 大者
-  /// （LWW；相等时保留 local，值本就相同）。**不是** MAX-union——段有幂等键，两端
+  /// （LWW；原始戳相等时保留 local，值本就相同）。**不是** MAX-union——段有幂等键，两端
   /// 各写各的 uid，并集天然不重复、不塌缩，四条不变量照样成立：只增（uid 不会丢）、
   /// 值不缩（同 uid 只被更新的覆盖）、幂等、交换。
+  ///
+  /// 「更大」按 [compareSyncStamps] 的全序判（BUG-3367 毒戳纪律：超出未来余量的戳按 0，
+  /// 可信值平手再比原始值——两份都是毒戳时胜者与参数顺序无关，交换律成立），结果里的
+  /// 戳一律截到 [capFutureSyncStamp]——时钟走快的设备写下的段既不会永远压住真实更新，
+  /// 毒戳也不随并集写回本机、再上行扩散。与 DAO `upsertStudySegmentsIfNewer`、备份合并
+  /// 同一口径。
   static Map<String, StudySegmentRecord> mergeStudySegments(
     Iterable<StudySegmentRecord> local,
-    Iterable<StudySegmentRecord> remote,
-  ) {
+    Iterable<StudySegmentRecord> remote, {
+    required int nowMs,
+  }) {
+    // 先按原始戳裁决（毒戳在比较里按 0），选定之后再截戳：先截会把毒戳变成一个
+    // 「可信的未来值」，反而压住正常值。
     final Map<String, StudySegmentRecord> out = <String, StudySegmentRecord>{
       for (final StudySegmentRecord r in local) r.uid: r,
     };
     for (final StudySegmentRecord r in remote) {
       final StudySegmentRecord? existing = out[r.uid];
-      if (existing == null || r.updatedAt > existing.updatedAt) out[r.uid] = r;
+      if (existing == null ||
+          compareSyncStamps(r.updatedAt, existing.updatedAt, nowMs: nowMs) >
+              0) {
+        out[r.uid] = r;
+      }
     }
-    return out;
+    return out.map((String uid, StudySegmentRecord r) {
+      final int at = capFutureSyncStamp(r.updatedAt, nowMs: nowMs);
+      return MapEntry<String, StudySegmentRecord>(
+        uid,
+        at == r.updatedAt ? r : r.withUpdatedAt(at),
+      );
+    });
   }
 
   /// v92 段墓碑并集：同 (profileName, mediaKind, mediaKey) 取 max deletedAt
-  /// （v105 起键带 Profile 名，见 [StudyTombstoneRecord.key]）。
+  /// （v105 起键带 Profile 名，见 [StudyTombstoneRecord.key]）。比较与截断同
+  /// [mergeStudySegments]：毒戳碑既不压住正常碑，也不以未来戳把之后开始的段一并删掉。
   static Map<String, StudyTombstoneRecord> mergeStudyTombstones(
     Iterable<StudyTombstoneRecord> local,
-    Iterable<StudyTombstoneRecord> remote,
-  ) {
+    Iterable<StudyTombstoneRecord> remote, {
+    required int nowMs,
+  }) {
     final Map<String, StudyTombstoneRecord> out =
         <String, StudyTombstoneRecord>{};
     for (final StudyTombstoneRecord t in <StudyTombstoneRecord>[
@@ -112,9 +134,18 @@ class AggregateMergeService {
       ...remote,
     ]) {
       final StudyTombstoneRecord? prev = out[t.key];
-      if (prev == null || t.deletedAt > prev.deletedAt) out[t.key] = t;
+      if (prev == null ||
+          compareSyncStamps(t.deletedAt, prev.deletedAt, nowMs: nowMs) > 0) {
+        out[t.key] = t;
+      }
     }
-    return out;
+    return out.map((String key, StudyTombstoneRecord t) {
+      final int at = capFutureSyncStamp(t.deletedAt, nowMs: nowMs);
+      return MapEntry<String, StudyTombstoneRecord>(
+        key,
+        at == t.deletedAt ? t : t.withDeletedAt(at),
+      );
+    });
   }
 
   /// BUG-2221：游戏（galgame hook 字数段）是本机局域身份（`galgames.id` 不跨端

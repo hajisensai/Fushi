@@ -170,6 +170,7 @@ SrsReviewLog _replayOf(SrsReviewLog l, SrsLogContext ctx, String backupId) {
     origin: l.origin,
     reviewType: l.reviewType,
     durationMs: l.durationMs,
+    questionMs: l.questionMs,
     paramsHash: l.paramsHash,
     algorithm: l.algorithm,
     utcOffsetMin: l.utcOffsetMin,

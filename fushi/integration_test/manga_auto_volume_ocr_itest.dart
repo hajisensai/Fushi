@@ -77,7 +77,8 @@ void main() {
     FlutterError.onError = testErrorHandler;
     expect(homeReady, isTrue);
     final AppModel appModel = await readyAppModel(tester);
-    final bool focusBefore = appModel.experimentalFocusNavigationEnabled;
+    final bool focusBefore =
+        appModel.prefsRepo.experimentalFocusNavigationEnabled;
     await enableFocusNavigation(tester);
     final bool systemAvailable = await const MethodChannelSystemOcr()
         .isAvailable();
@@ -93,10 +94,10 @@ void main() {
         kGoogleLensDisclosureVersion,
       );
     }
-    final String engineBefore = appModel.mangaOcrEnginePreference;
-    final String languageBefore = appModel.mangaOcrLensLanguage;
-    final String spreadBefore = appModel.mangaSpreadPreference;
-    final bool floatingBefore = appModel.mangaChromeFloating;
+    final String engineBefore = appModel.prefsRepo.mangaOcrEnginePreference;
+    final String languageBefore = appModel.prefsRepo.mangaOcrLensLanguage;
+    final String spreadBefore = appModel.prefsRepo.mangaSpreadPreference;
+    final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
     final Directory bookDir = Directory.systemTemp.createTempSync(
       'manga_auto_volume_ocr_',
     );
@@ -125,7 +126,7 @@ void main() {
         bookKey: key,
         title: 'Auto volume OCR fixture',
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: _pageCount,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -152,10 +153,10 @@ void main() {
 
     final NavigatorState navigator = appModel.navigatorKey.currentState!;
     try {
-      await appModel.setMangaOcrEnginePreference(engine);
-      await appModel.setMangaOcrLensLanguage('en');
-      await appModel.setMangaSpreadPreference('single');
-      await appModel.setMangaChromeFloating(false);
+      await appModel.prefsRepo.setMangaOcrEnginePreference(engine);
+      await appModel.prefsRepo.setMangaOcrLensLanguage('en');
+      await appModel.prefsRepo.setMangaSpreadPreference('single');
+      await appModel.prefsRepo.setMangaChromeFloating(false);
       final BuildContext context = navigator.context;
       if (!context.mounted) fail('navigator unmounted');
       unawaited(
@@ -224,11 +225,13 @@ void main() {
     } finally {
       navigator.popUntil((Route<dynamic> route) => route.isFirst);
       await tester.pump(const Duration(seconds: 1));
-      await appModel.setMangaOcrEnginePreference(engineBefore);
-      await appModel.setMangaOcrLensLanguage(languageBefore);
-      await appModel.setMangaSpreadPreference(spreadBefore);
-      await appModel.setMangaChromeFloating(floatingBefore);
-      await appModel.setExperimentalFocusNavigationEnabled(focusBefore);
+      await appModel.prefsRepo.setMangaOcrEnginePreference(engineBefore);
+      await appModel.prefsRepo.setMangaOcrLensLanguage(languageBefore);
+      await appModel.prefsRepo.setMangaSpreadPreference(spreadBefore);
+      await appModel.prefsRepo.setMangaChromeFloating(floatingBefore);
+      await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(
+        focusBefore,
+      );
       if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
     }
   });

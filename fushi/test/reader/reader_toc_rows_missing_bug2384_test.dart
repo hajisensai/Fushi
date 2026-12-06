@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -18,6 +19,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-2384：阅读器目录「章节列表显示不全」的两条根因。
 ///
@@ -73,6 +75,11 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -84,7 +91,6 @@ void main() {
                     readerProgress: const (0, 2),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     presentation:

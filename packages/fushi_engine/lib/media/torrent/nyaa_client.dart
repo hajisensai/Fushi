@@ -634,8 +634,7 @@ class NyaaClient {
   ///
   /// 没有这层，`search` 就完全不设时限：`http` 的 IO client 依赖
   /// `HttpClient.connectionTimeout`，而它默认是 null（不超时），站点被墙或
-  /// 代理半开的连接能挂到操作系统重传耗尽为止（BUG-2079）。订阅检查
-  /// (`anime_download_subscription.dart`) 与搜索对话框在调用点各自包了
+  /// 代理半开的连接能挂到操作系统重传耗尽为止（BUG-2079）。选种对话框在调用点包了
   /// `.timeout(kDownloadDiscoveryTimeout)`，但 discovery source
   /// (`nyaa_discovery_source.dart`) 与 resource provider
   /// (`nyaa_resource_provider.dart`) 这两条注册表路径没有——超时必须落在
@@ -643,7 +642,7 @@ class NyaaClient {
   ///
   /// **值必须是 [kDownloadDiscoveryTimeout] 而不是 torznab 那个 20s**：
   /// 20s 正是 BUG-1141 从这条链路上拆掉的直连口径魔法数字（代理下握手 +
-  /// TLS 常年超它），而且它比上述调用点的外层 60s 更紧，等于替那两条路径
+  /// TLS 常年超它），而且它比上述调用点的外层 60s 更紧，等于替那些调用点
   /// 偷偷回退 BUG-1141。torznab 的索引器多是自建/本机，20s 在那边另有依据，
   /// 两边不合并。
   final Duration requestTimeout;

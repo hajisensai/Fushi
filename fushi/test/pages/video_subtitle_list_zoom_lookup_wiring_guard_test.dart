@@ -12,7 +12,7 @@ void main() {
   group('BUG-877 面板宽度可自定义 + 持久化', () {
     test('面板宽度从 Drift preferences 读（未自定义按屏宽自适应）', () {
       expect(
-        src.contains('appModel.videoSubtitleListWidth'),
+        src.contains('appModel.prefsRepo.videoSubtitleListWidth'),
         isTrue,
         reason: '面板宽度必须读持久化值（0=跟随自适应）',
       );
@@ -25,7 +25,7 @@ void main() {
         reason: '必须有左边缘拖拽把手改宽度（撤 BUG-877 → 无把手）',
       );
       expect(
-        src.contains('appModel.setVideoSubtitleListWidth('),
+        src.contains('appModel.prefsRepo.setVideoSubtitleListWidth('),
         isTrue,
         reason: '拖拽 / 双击复位必须经 appModel setter 落 Drift preferences',
       );
@@ -37,7 +37,7 @@ void main() {
       expect(
         RegExp(
           r'initialFontScaleIndex:\s*'
-          r'appModel\.videoSubtitleListFontScaleIndex',
+          r'appModel\.prefsRepo\.videoSubtitleListFontScaleIndex',
         ).hasMatch(src),
         isTrue,
         reason: '字号档位初值必须来自持久化（不再每次重开重置成默认档）',
@@ -52,7 +52,7 @@ void main() {
         // 也是排版不是接线。
         RegExp(
           r'onFontScaleIndexChanged:\s*\(int value\)\s*=>\s*unawaited\(\s*'
-          r'appModel\s*\.\s*setVideoSubtitleListFontScaleIndex\(\s*value\s*,?\s*\)',
+          r'appModel\s*\.\s*prefsRepo\s*\.\s*setVideoSubtitleListFontScaleIndex\(\s*value\s*,?\s*\)',
         ).hasMatch(src),
         isTrue,
         reason: '字号档位变化必须经 appModel setter 持久化（BUG-878）',

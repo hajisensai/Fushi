@@ -18,6 +18,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-1009（预防性）：合集详情页成员卡的手柄/键盘焦点 id 不得与书架同名。
 ///
@@ -88,7 +89,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -119,14 +120,16 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        // 焦点根置于 Navigator 之上：书架与 push 出的详情页共用同一注册表，
-        // 复刻生产的「两条路由同时注册」环境。
-        builder: (BuildContext context, Widget? child) =>
-            FushiFocusRoot(child: child ?? const SizedBox.shrink()),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+      child: withShortcutScope(
+        MaterialApp(
+          // 焦点根置于 Navigator 之上：书架与 push 出的详情页共用同一注册表，
+          // 复刻生产的「两条路由同时注册」环境。
+          builder: (BuildContext context, Widget? child) =>
+              FushiFocusRoot(child: child ?? const SizedBox.shrink()),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookClientLoader: () async => null,
+            ),
           ),
         ),
       ),

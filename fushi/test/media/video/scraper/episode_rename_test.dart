@@ -48,7 +48,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: title,
-        videoPath: '/videos/$uid.mkv',
+        videoPath: rootRegistry.toStored('/videos/$uid.mkv'),
       ),
     );
     await db.addToCollectionRaw(collectionId, 'video', uid);
@@ -79,17 +79,9 @@ void main() {
         reason: '空白集名等同无集名',
       );
       expect(
-        proposeEpisodeDisplayName(
-          episodeNumber: 7,
-          episodeTitle: 'x',
-          padWidth: 3,
-        ),
-        'E007 x',
-      );
-      expect(
         proposeEpisodeDisplayName(episodeNumber: 123),
         'E123',
-        reason: '集号宽于 padWidth 时不截断',
+        reason: '三位数集号不截断，与磁盘命名的 videoEpisodeToken 同一写法',
       );
     });
   });
@@ -191,37 +183,40 @@ void main() {
       expect(proposals.single.newTitle, 'E01');
     });
 
-    test('pad width follows max episode number (three digits)', () async {
-      final FushiDatabase db = await openDb();
-      final int id = await boundCollection(db);
-      await addScrapedEpisode(
-        db,
-        id,
-        'u1',
-        title: 'a',
-        episodeNumber: 1,
-        episodeTitle: '一',
-      );
-      await addScrapedEpisode(
-        db,
-        id,
-        'u100',
-        title: 'b',
-        episodeNumber: 100,
-        episodeTitle: '百',
-      );
+    test(
+      'pad width is the shared episode token (two digits minimum)',
+      () async {
+        final FushiDatabase db = await openDb();
+        final int id = await boundCollection(db);
+        await addScrapedEpisode(
+          db,
+          id,
+          'u1',
+          title: 'a',
+          episodeNumber: 1,
+          episodeTitle: '一',
+        );
+        await addScrapedEpisode(
+          db,
+          id,
+          'u100',
+          title: 'b',
+          episodeNumber: 100,
+          episodeTitle: '百',
+        );
 
-      final List<EpisodeRenameProposal> proposals =
-          await renameCollectionEpisodes(
-            db: db,
-            collectionId: id,
-            dryRun: true,
-          );
-      expect(
-        proposals.map((EpisodeRenameProposal p) => p.newTitle).toList(),
-        <String>['E001 一', 'E100 百'],
-        reason: '零填充宽度取合集内最大集号宽度',
-      );
-    });
+        final List<EpisodeRenameProposal> proposals =
+            await renameCollectionEpisodes(
+              db: db,
+              collectionId: id,
+              dryRun: true,
+            );
+        expect(
+          proposals.map((EpisodeRenameProposal p) => p.newTitle).toList(),
+          <String>['E01 一', 'E100 百'],
+          reason: '集记号全应用只有 videoEpisodeToken 一种写法，不按合集最大集号加宽',
+        );
+      },
+    );
   });
 }

@@ -434,10 +434,7 @@ RwkvRows srsRwkvNowRows(
   required SrsDayContext day,
   FushiFsrs? library,
 }) {
-  final FushiFsrs lib =
-      library ??
-      FushiFsrs.instance ??
-      (throw SrsHistoryKernelUnavailableError());
+  final FushiFsrs lib = library ?? FushiFsrs.instance;
   const int words = 9;
   final int n = cards.length;
   final Pointer<Int64> ints = malloc<Int64>(n == 0 ? 1 : n * words);
@@ -460,7 +457,7 @@ RwkvRows srsRwkvNowRows(
         nowMs,
       ]);
     }
-    final Pointer<Uint8> out = lib.bindings.ffsrs_rwkv_now_rows(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_rwkv_now_rows.fn(
       ints,
       n,
       day.utcOffsetMin,
@@ -473,7 +470,7 @@ RwkvRows srsRwkvNowRows(
       final String message = e == nullptr
           ? 'rwkv now rows failed'
           : e.cast<Utf8>().toDartString();
-      if (e != nullptr) lib.bindings.ffsrs_free_string(e);
+      if (e != nullptr) lib.bindings.ffsrs_free_string.fn(e);
       throw FormatException(message);
     }
     final int len = outLen.value;
@@ -482,7 +479,7 @@ RwkvRows srsRwkvNowRows(
         Uint8List.fromList(out.asTypedListOutOfLine(len)),
       );
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc.free(ints);

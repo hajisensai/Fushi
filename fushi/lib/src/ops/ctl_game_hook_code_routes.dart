@@ -7,7 +7,6 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// Galgame Hook Code 配置（`luna_hook_profiles.tsv`）的控制通道路由：文本 Hook 页「导入 /
@@ -26,9 +25,7 @@ final Expando<GameHookCodeCtlDeps> _depsByContext =
 GameHookCodeCtlDeps gameHookCodeCtlDeps(OpContext context) =>
     _depsByContext[context] ??= GameHookCodeCtlDeps(
       store: LunaHookCodeProfileStore.openDefault,
-      available: () => Platform.isWindows,
-      gamesEnabled: () =>
-          context.appModel.moduleVisibility.isEnabled(ModuleId.games),
+      gates: context.gates,
     );
 
 /// 测试：给 [context] 换上假依赖（临时目录下的 store、平台判据）。
@@ -49,28 +46,15 @@ const String kGameHookCodeCtlRoot = '/api/admin/game/hook-codes';
 
 /// 路由依赖（测试注入临时目录下的 store）。
 class GameHookCodeCtlDeps {
-  const GameHookCodeCtlDeps({
-    required this.store,
-    required this.available,
-    required this.gamesEnabled,
-  });
+  const GameHookCodeCtlDeps({required this.store, required this.gates});
 
   final Future<LunaHookCodeProfileStore> Function() store;
-  final bool Function() available;
-  final bool Function() gamesEnabled;
+  final OpGates gates;
 }
 
 /// 路由表本体。
 List<CtlRoute> buildGameHookCodeCtlRoutesFor(GameHookCodeCtlDeps deps) {
-  Future<LunaHookCodeProfileStore> requireStore() async {
-    if (!deps.available()) {
-      throw const CtlFailure.unsupported('Galgame Hook 只支持 Windows');
-    }
-    if (!deps.gamesEnabled()) {
-      throw const CtlFailure.rejected('「游戏」模块已关闭（设置 › 功能模块）');
-    }
-    return deps.store();
-  }
+  final OpGate hook = deps.gates.galgameHook;
 
   String absolutePath(CtlCall call) {
     final String raw = call.requireString('path').trim();
@@ -82,7 +66,7 @@ List<CtlRoute> buildGameHookCodeCtlRoutesFor(GameHookCodeCtlDeps deps) {
 
   return <CtlRoute>[
     CtlRoute.get(kGameHookCodeCtlRoot, (CtlCall call) async {
-      final LunaHookCodeProfileStore store = await requireStore();
+      final LunaHookCodeProfileStore store = await deps.store();
       final List<LunaHookCodeProfile> profiles = await store.load();
       return <String, Object?>{
         'path': store.file.path,
@@ -97,9 +81,9 @@ List<CtlRoute> buildGameHookCodeCtlRoutesFor(GameHookCodeCtlDeps deps) {
             },
         ],
       };
-    }),
+    }, availability: hook),
     CtlRoute.post('$kGameHookCodeCtlRoot/export', (CtlCall call) async {
-      final LunaHookCodeProfileStore store = await requireStore();
+      final LunaHookCodeProfileStore store = await deps.store();
       final String path = absolutePath(call);
       if (!Directory(p.dirname(path)).existsSync()) {
         throw CtlFailure.notFound('目录不存在：${p.dirname(path)}');
@@ -112,9 +96,9 @@ List<CtlRoute> buildGameHookCodeCtlRoutesFor(GameHookCodeCtlDeps deps) {
         'path': path,
         'profiles': (await store.load()).length,
       };
-    }),
+    }, availability: hook),
     CtlRoute.post('$kGameHookCodeCtlRoot/import', (CtlCall call) async {
-      final LunaHookCodeProfileStore store = await requireStore();
+      final LunaHookCodeProfileStore store = await deps.store();
       final String path = absolutePath(call);
       final File source = File(path);
       if (!source.existsSync()) throw CtlFailure.notFound('文件不存在：$path');
@@ -130,6 +114,6 @@ List<CtlRoute> buildGameHookCodeCtlRoutesFor(GameHookCodeCtlDeps deps) {
         // 撤销用：导入后的内容指纹（判断之后有没有被改过）。
         'revision': await hookCodeStoreRevision(store),
       };
-    }),
+    }, availability: hook),
   ];
 }

@@ -834,8 +834,10 @@ class PlexApi {
 
   static List<PlexSection> parseSections(Map<String, Object?> container) =>
       <PlexSection>[
-        for (final Object? raw
-            in (container['Directory'] as List?) ?? const <Object?>[])
+        for (final Object? raw in switch (container['Directory']) {
+          final List<Object?> l => l,
+          _ => const <Object?>[],
+        })
           if (raw is Map)
             PlexSection(
               key: _str(raw['key']) ?? '',
@@ -859,8 +861,10 @@ class PlexApi {
     }
 
     addAll(container['Metadata']);
-    for (final Object? hub
-        in (container['Hub'] as List?) ?? const <Object?>[]) {
+    for (final Object? hub in switch (container['Hub']) {
+      final List<Object?> l => l,
+      _ => const <Object?>[],
+    }) {
       if (hub is Map) addAll(hub['Metadata']);
     }
     return PlexMetadataPage(
@@ -876,7 +880,10 @@ class PlexApi {
     if (ratingKey == null || ratingKey.isEmpty) return null;
     final int? lastViewedAt = _int(json['lastViewedAt']);
     bool hasClearLogo = false;
-    for (final Object? image in (json['Image'] as List?) ?? const <Object?>[]) {
+    for (final Object? image in switch (json['Image']) {
+      final List<Object?> l => l,
+      _ => const <Object?>[],
+    }) {
       if (image is Map && image['type'] == 'clearLogo') hasClearLogo = true;
     }
     return PlexMetadata(
@@ -909,11 +916,17 @@ class PlexApi {
       childCount: _int(json['childCount']),
       rating: _double(json['audienceRating']) ?? _double(json['rating']),
       genres: <String>[
-        for (final Object? g in (json['Genre'] as List?) ?? const <Object?>[])
+        for (final Object? g in switch (json['Genre']) {
+          final List<Object?> l => l,
+          _ => const <Object?>[],
+        })
           if (g is Map && _str(g['tag']) != null) _str(g['tag'])!,
       ],
       media: <PlexMedia>[
-        for (final Object? m in (json['Media'] as List?) ?? const <Object?>[])
+        for (final Object? m in switch (json['Media']) {
+          final List<Object?> l => l,
+          _ => const <Object?>[],
+        })
           if (m is Map) _parseMedia(m.cast<String, Object?>()),
       ],
       providerIds: parseProviderIds(json),
@@ -928,7 +941,10 @@ class PlexApi {
   /// `plex://…` guids are Plex's own and carry no external id.
   static Map<String, String> parseProviderIds(Map<String, Object?> json) {
     final Map<String, String> out = <String, String>{};
-    for (final Object? g in (json['Guid'] as List?) ?? const <Object?>[]) {
+    for (final Object? g in switch (json['Guid']) {
+      final List<Object?> l => l,
+      _ => const <Object?>[],
+    }) {
       if (g is! Map) continue;
       final String id = _str(g['id']) ?? '';
       final int sep = id.indexOf('://');
@@ -964,7 +980,10 @@ class PlexApi {
     id: _int(json['id']) ?? 0,
     durationMs: _int(json['duration']),
     parts: <PlexPart>[
-      for (final Object? p in (json['Part'] as List?) ?? const <Object?>[])
+      for (final Object? p in switch (json['Part']) {
+        final List<Object?> l => l,
+        _ => const <Object?>[],
+      })
         if (p is Map && _str(p['key']) != null)
           PlexPart(
             id: _int(p['id']) ?? 0,
@@ -973,8 +992,10 @@ class PlexApi {
             sizeBytes: _int(p['size']),
             container: _str(p['container']),
             streams: <PlexStream>[
-              for (final Object? s
-                  in (p['Stream'] as List?) ?? const <Object?>[])
+              for (final Object? s in switch (p['Stream']) {
+                final List<Object?> l => l,
+                _ => const <Object?>[],
+              })
                 if (s is Map)
                   PlexStream(
                     id: _int(s['id']) ?? 0,

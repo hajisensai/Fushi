@@ -1,4 +1,4 @@
-# Single entry point for the galgame_hook source-of-truth guards.
+﻿# Single entry point for the galgame_hook source-of-truth guards.
 #
 # Why this file exists instead of an inline multi-line `run:` block:
 # GitHub Actions `shell: pwsh` steps only honour the exit code of the LAST

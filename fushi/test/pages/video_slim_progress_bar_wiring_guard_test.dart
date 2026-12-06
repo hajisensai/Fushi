@@ -20,7 +20,7 @@ void main() {
 
   test('偏好 → 判据 → 组件 三段接线齐全', () {
     expect(
-      src.contains('appModel.videoSlimProgressBar'),
+      src.contains('appModel.prefsRepo.videoSlimProgressBar'),
       isTrue,
       reason: '细进度条必须现读偏好；不读它这个开关就是个摆设',
     );

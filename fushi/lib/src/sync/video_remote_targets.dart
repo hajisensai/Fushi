@@ -4,6 +4,7 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show interconnectPeerRepresentatives;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_client.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 
 /// 一台可以从本机操作的互联主机（不限是电脑还是手机 / 平板）：已配对、此刻可达、
 /// `/api/capabilities` 声明了所要的能力（视频遥控 `videoRemoteControlV1`、远程复习库
@@ -16,7 +17,8 @@ class InterconnectHostTarget {
     required this.peer,
   });
 
-  /// host 的稳定设备 id（同一台主机的多条地址共用）。记住上次选择用它。
+  /// host 的稳定设备 id（[HostIdentity.of] 判出的 hostId：同一台主机的多条地址、被
+  /// 认领到它的老地址共用）。记住上次选择用它。
   final String hostId;
 
   /// 给用户看的名字：配对时记下的设备名，没有就用地址的主机部分。
@@ -31,7 +33,10 @@ typedef VideoRemoteTarget = InterconnectHostTarget;
 
 /// 探一台对端是否声明某项能力。null = 没有应答（视为不可用）。
 typedef InterconnectCapabilityProbe =
-    Future<bool?> Function(SyncRepository repository, FushiClientUrl peer);
+    Future<bool?> Function(
+      SyncRepository repository,
+      InterconnectHostTarget target,
+    );
 
 /// 视频遥控的能力探测。
 typedef VideoRemoteCapabilityProbe = InterconnectCapabilityProbe;
@@ -39,11 +44,12 @@ typedef VideoRemoteCapabilityProbe = InterconnectCapabilityProbe;
 /// 一次性 client，探完关掉它的连接。
 Future<bool?> _defaultProbe(
   SyncRepository repository,
-  FushiClientUrl peer,
+  InterconnectHostTarget target,
 ) async {
   final VideoRemoteClient client = VideoRemoteClient(
     repository: repository,
-    peer: peer,
+    peer: target.peer,
+    hostKey: target.hostId,
   );
   try {
     return await client.supportsVideoRemote();
@@ -52,27 +58,25 @@ Future<bool?> _defaultProbe(
   }
 }
 
-/// 固定的对端：凭据按 BUG-1550 规则取；本行没有指纹（P2P 明文转发口等）
-/// 时沿用同一台 host 的配对指纹，客户端据此拒绝任何不符的证书。
+/// 固定的对端：凭据按 BUG-1550 规则取；本行没有指纹（P2P 明文转发口等）且属于一台
+/// 带 hostId 的 host（[HostIdentity.of]）时沿用那台 host 的配对指纹，客户端据此拒绝
+/// 任何不符的证书。
 FushiClientUrl interconnectHostPeerFor(
+  HostIdentityBook<FushiClientUrl> book,
   FushiClientUrl u,
-  List<FushiClientUrl> allUrls,
-  String? fallbackToken,
 ) {
   String? pin = u.fingerprintSha256;
-  if ((pin == null || pin.isEmpty) && u.hostId != null) {
-    for (final FushiClientUrl other in allUrls) {
+  final HostIdentity? identity = book.identityOf(u);
+  if ((pin == null || pin.isEmpty) && identity is HostIdIdentity) {
+    for (final FushiClientUrl other in book.membersOf(identity)) {
       final String? fp = other.fingerprintSha256;
-      if (other.hostId == u.hostId && fp != null && fp.isNotEmpty) {
+      if (fp != null && fp.isNotEmpty) {
         pin = fp;
         break;
       }
     }
   }
-  return u.copyWith(
-    token: interconnectTokenFor(u, fallbackToken),
-    fingerprintSha256: pin,
-  );
+  return u.copyWith(token: book.credentialOf(u), fingerprintSha256: pin);
 }
 
 /// 列出此刻可以遥控的电脑（[probeInterconnectHostTargets] 按视频遥控能力探）。
@@ -102,8 +106,9 @@ Future<List<InterconnectHostTarget>> probeInterconnectHostTargets({
 /// 本机互联配置此刻允许连的主机（纯本地读库，不走网络；每台 host 只一条，顺序同配对清单）。
 ///
 /// 互联未启用、本机正在做互联 host（`serverEnabled`：host 本身不能再作为客户端
-/// 连出去）时返回空。只列启用的、有凭据的条目；没有 hostId 的老条目无法稳定
-/// 认出是哪台主机，不列。缓存了主机列表的调用方每次复用前都要用它重新对账：
+/// 连出去）时返回空。只列启用的、有凭据、身份是 hostId 的主机（[HostIdentity.of]：
+/// 被认领到某台 hostId 的老地址算那台）；认不出 hostId 的老条目（凭据作用域）不列——
+/// 调用方按 hostId 记住所选主机。缓存了主机列表的调用方每次复用前都要用它重新对账：
 /// 请求层只按 hostId + 凭据挑地址，不看总开关与服务端模式。
 Future<List<InterconnectHostTarget>> configuredInterconnectHostTargets(
   SyncRepository repository,
@@ -114,24 +119,23 @@ Future<List<InterconnectHostTarget>> configuredInterconnectHostTargets(
   if (await repository.isServerEnabled()) {
     return const <InterconnectHostTarget>[];
   }
-  final List<FushiClientUrl> urls = await repository.getFushiClientUrls();
-  final String? fallbackToken = await repository.getFushiClientToken();
+  final HostIdentityBook<FushiClientUrl> book = await repository
+      .getHostIdentityBook();
   return <InterconnectHostTarget>[
     for (final FushiClientUrl u in interconnectPeerRepresentatives(
-      urls.where((FushiClientUrl u) => u.enabled),
+      book,
+      book.rows.where((FushiClientUrl u) => u.enabled),
     ))
-      if (u.hostId != null &&
-          u.hostId!.isNotEmpty &&
-          interconnectTokenFor(u, fallbackToken) != null)
-        _targetOf(interconnectHostPeerFor(u, urls, fallbackToken)),
+      if (book.identityOf(u) case HostIdIdentity(
+        :final String hostId,
+      ) when book.credentialOf(u) != null)
+        InterconnectHostTarget(
+          hostId: hostId,
+          displayName: _displayNameOf(u),
+          peer: interconnectHostPeerFor(book, u),
+        ),
   ];
 }
-
-InterconnectHostTarget _targetOf(FushiClientUrl peer) => InterconnectHostTarget(
-  hostId: peer.hostId!,
-  displayName: _displayNameOf(peer),
-  peer: peer,
-);
 
 /// [candidates] 里此刻声明了 [probe] 能力的那些（顺序不变）。各 host 并发探测，单台超过
 /// [timeout] 或探测抛错都静默视为不可用——入口只在确认可用时出现，不报错。
@@ -143,7 +147,7 @@ Future<List<InterconnectHostTarget>> filterInterconnectHostTargets({
 }) async {
   Future<bool> supported(InterconnectHostTarget target) async {
     try {
-      return await probe(repository, target.peer).timeout(timeout) == true;
+      return await probe(repository, target).timeout(timeout) == true;
     } catch (_) {
       return false;
     }

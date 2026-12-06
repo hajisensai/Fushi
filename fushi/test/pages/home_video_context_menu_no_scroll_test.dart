@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -27,7 +28,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/series_scrape_seed.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 反馈 1120 #i10：Windows 视频页「系列」墙右键合集卡，菜单弹出的同时页面自己
 /// 往下滚了一大段，大标题 / 筛选条 / 星级分组条跟着收起。
@@ -35,6 +38,8 @@ import '../helpers/test_platform_services.dart';
 /// 右键不该改页面状态：主滚动区的 pixels 不变、浮动顶栏（[FushiFloatingChromeController]
 /// ——库页外壳的显隐真相，滚动通知喂给它）不收起；Esc 关菜单、焦点回落之后同样不变。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -91,7 +96,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(title),
-          videoPath: Value<String>('/abs/c$i.mp4'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/c$i.mp4')),
           importedAt: Value<int>(DateTime(2026, 1, 1).millisecondsSinceEpoch),
         ),
       );
@@ -122,19 +127,21 @@ void main() {
             appProvider.overrideWith((ref) => appModel),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              // 与 main.dart 同形：焦点根包住整个 Navigator（卡片据此挂
-              // FushiFocusTarget，桌面鼠标按下把方向导航焦点带到卡上）。
-              builder: (BuildContext context, Widget? child) =>
-                  FushiFocusRoot(child: child!),
-              home: Scaffold(
-                body: FushiFloatingChromeScope(
-                  controller: chrome,
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: chrome.handleScrollNotification,
-                    child: HomeVideoPage(
-                      repo: VideoBookRepository(db),
-                      section: VideoLibrarySection.series,
+            child: withShortcutScope(
+              MaterialApp(
+                // 与 main.dart 同形：焦点根包住整个 Navigator（卡片据此挂
+                // FushiFocusTarget，桌面鼠标按下把方向导航焦点带到卡上）。
+                builder: (BuildContext context, Widget? child) =>
+                    FushiFocusRoot(child: child!),
+                home: Scaffold(
+                  body: FushiFloatingChromeScope(
+                    controller: chrome,
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: chrome.handleScrollNotification,
+                      child: HomeVideoPage(
+                        repo: VideoBookRepository(db),
+                        section: VideoLibrarySection.series,
+                      ),
                     ),
                   ),
                 ),

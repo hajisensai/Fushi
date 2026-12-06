@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // AI 功能模块（ModuleId.ai）的入口守卫：每个 AI 入口在渲染前都经过唯一 UI 判据
 // `isAiModuleEnabled`，运行时由 `PreferencesRepository.aiFeatureAssignments` 兜底。
 //

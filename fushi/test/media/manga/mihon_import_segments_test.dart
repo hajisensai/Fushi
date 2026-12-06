@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_installed_sources_section.dart';
@@ -49,7 +50,7 @@ void main() {
       rootDirectory: root,
       runtime: _PageRuntime(),
     );
-    await manager.reload();
+    await manager.ensureLocalReady();
     manager.available = <MihonAvailableExtension>[
       _extension(
         name: 'Fixture Extension',
@@ -255,10 +256,8 @@ void main() {
             select: selected.add,
             child: Builder(
               builder: (BuildContext context) => TextButton(
-                onPressed: () => openOnlineSourceExtensions(
-                  context,
-                  OnlineSourcesDomain.video,
-                ),
+                onPressed: () =>
+                    openOnlineSourceExtensions(context, OnlineSourceKind.anime),
                 child: const Text('go'),
               ),
             ),

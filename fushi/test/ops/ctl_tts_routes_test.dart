@@ -28,7 +28,6 @@ import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show registerMangaAudio;
@@ -37,6 +36,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_tts_package_routes.dart'
     show kTtsMangaPackageCtlRoot;
 import 'package:fushi/src/ops/ctl_tts_routes.dart';
@@ -46,10 +46,14 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_tts.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// 只覆盖漫画有声路由用到的 AppModel 面：库、数据目录、模块门、只读态。
 class _TtsTestModel extends AppModel {
-  _TtsTestModel(this._db, this._dir) : super(testPlatformServices());
+  _TtsTestModel(this._db, this._dir) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final FushiDatabase _db;
   final Directory _dir;
@@ -62,10 +66,22 @@ class _TtsTestModel extends AppModel {
   Directory get databaseDirectory => _dir;
 
   @override
-  bool get isMigrationReadonly => false;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TtsTestModelPrefs
+            ? prefsRepo
+            : _TtsTestModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TtsTestModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TtsTestModelPrefs extends PreferencesRepository {
+  _TtsTestModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TtsTestModel _app;
 
   @override
-  bool moduleEnabled(ModuleId module) => !disabled.contains(module);
+  bool moduleEnabled(ModuleId module) => !_app.disabled.contains(module);
 }
 
 class _Ref implements WidgetRef {
@@ -241,6 +257,11 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     tmp = await Directory.systemTemp.createTemp('ctl_tts_');
     model = _TtsTestModel(db, Directory(p.join(tmp.path, 'db')));
+    // 路由的模块门读 `moduleVisibility`（开关 ∧ 平台 + 用户排序），排序是偏好：
+    // 像初始化完成那样先装载偏好仓库，不另给门换判据。
+    final PreferencesRepository prefs = PreferencesRepository(db);
+    await prefs.loadFromDb();
+    model.wirePreferencesForTesting(prefs);
     final Directory volDir = Directory(p.join(tmp.path, 'vol'))
       ..createSync(recursive: true);
     File(p.join(volDir.path, 'manga.json')).writeAsStringSync(
@@ -277,7 +298,7 @@ void main() {
         bookKey: bookKey,
         title: '第1巻',
         epubPath: 'manga.json',
-        extractDir: volDir.path,
+        extractDir: rootRegistry.toStored(volDir.path),
         // 漫画卷的 chapterCount 是页数（MangaImporter 落库约定）。
         chapterCount: 3,
         chaptersJson: '[]',
@@ -290,7 +311,7 @@ void main() {
         bookKey: 'novel',
         title: '小説',
         epubPath: 'x.epub',
-        extractDir: '/x/novel',
+        extractDir: rootRegistry.toStored('/x/novel'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -417,7 +438,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(
+      .invoke(
         CtlCall(method: method, path: pattern, params: params, body: body),
       );
 
@@ -429,16 +450,18 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) async {
     final FushiOp op = catalog[id]!;
-    final CtlCall c = CtlCall(
-      method: op.route.method,
-      path: op.route.pattern,
-      params: params,
-      body: body,
+    final OpArgs c = op.parse(
+      CtlCall(
+        method: op.route.method,
+        path: op.route.pattern,
+        params: params,
+        body: body,
+      ),
     );
     final OpUndo undo = op.undo!;
     final Map<String, Object?> before =
         await undo.capture?.call(c) ?? const <String, Object?>{};
-    final Object? result = await op.route.handler(c);
+    final Object? result = await op.route.invoke(c);
     final OpUndoRecord record = undo.record(c, before, result);
     final Map<String, Object?> payload =
         jsonDecode(jsonEncode(record.payload)) as Map<String, Object?>;
@@ -447,10 +470,7 @@ void main() {
 
   /// 等到 [condition] 成立（任务 / 队列落盘是真 IO，不能只转微任务）。
   Future<void> until(bool Function() condition) async {
-    for (int i = 0; i < 400 && !condition(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(condition(), isTrue, reason: '等待超时');
+    await untilReal(condition, what: '等待超时');
   }
 
   Matcher failure(int status) => throwsA(
@@ -764,18 +784,30 @@ void main() {
     expect(consent, isTrue);
     expect(result, containsPair('taskId', wire));
     expect(result, containsPair('status', 'running'));
+    // 屏障：标注进度在标注器那次调用返回后才记一页。
     await until(() => tasks.taskFor(bookKey)?.progressDone == 1);
     expect(annotator.calls, 1);
 
     final Map<String, Object?> status =
         (await call('GET', '$item/status'))! as Map<String, Object?>;
     expect(status['annotate'], containsPair('status', 'running'));
+    // 任务 id 带上「这一次」：回包里的 taskId 只是条目键，同一卷之后再起的标注
+    // 也是它。
+    final FushiOp annotateOp = catalog['tts.manga.annotate']!;
+    final String annotateTask = annotateOp.taskIdFrom(result)!;
     expect(
-      await catalog['tts.manga.annotate']!.taskStatus!(wire).then(
-        (OpTaskStatus s) => s.terminal,
-      ),
-      isFalse,
+      annotateTask,
+      '$wire@${tasks.taskFor(bookKey)!.startedAt.millisecondsSinceEpoch}',
     );
+    expect((await annotateOp.taskStatus!(annotateTask)).terminal, isFalse);
+    // 别的一次（重启前的那次 / 没带标识的旧 id）不拿这一卷现在的任务顶替：按已
+    // 不在结束，不报成功。
+    for (final String stale in <String>['$wire@1', wire]) {
+      final OpTaskStatus gone = await annotateOp.taskStatus!(stale);
+      expect(gone.terminal, isTrue, reason: stale);
+      expect(gone.succeeded, isFalse, reason: stale);
+      expect(gone.summary, contains('no longer tracked'), reason: stale);
+    }
     await expectLater(
       call(
         'PUT',
@@ -800,16 +832,18 @@ void main() {
 
   test('标注跑完后被手改过：撤销不覆盖', () async {
     consent = true;
-    final (_, Future<OpUndoOutcome> Function() undo) = await runOp(
-      'tts.manga.annotate',
-    );
+    final (Object? started, Future<OpUndoOutcome> Function() undo) =
+        await runOp('tts.manga.annotate');
     annotator.gate.complete();
     await tasks.taskFor(bookKey)!.finished;
     expect(tasks.taskFor(bookKey)!.status, MangaAnnotateTaskStatus.completed);
-    final OpTaskStatus done = await catalog['tts.manga.annotate']!.taskStatus!(
-      wire,
+    final FushiOp annotateOp = catalog['tts.manga.annotate']!;
+    final OpTaskStatus done = await annotateOp.taskStatus!(
+      annotateOp.taskIdFrom(started)!,
     );
     expect(done.terminal && done.succeeded, isTrue);
+    // 这一卷的任务跑成功了，但不是「那一次」的不沾它的结果。
+    expect((await annotateOp.taskStatus!('$wire@1')).succeeded, isFalse);
     await call(
       'PUT',
       '$item/lines/:line',
@@ -926,6 +960,7 @@ void main() {
         (await call('POST', '$item/render'))! as Map<String, Object?>;
     expect(queued['taskId'], wire);
     expect(queued['render'], containsPair('voice', 'v1'));
+    // 屏障：生成器已开跑这一份，同一卷再提交应回「已在排」。
     await until(() => renderRunner.runs == 1);
     final Map<String, Object?> again =
         (await call('POST', '$item/render'))! as Map<String, Object?>;
@@ -938,24 +973,32 @@ void main() {
       ),
       failure(409),
     );
-    expect(
-      (await catalog['tts.manga.render']!.taskStatus!(wire)).terminal,
-      isFalse,
-    );
+    final FushiOp renderOp = catalog['tts.manga.render']!;
+    final String renderTask = renderOp.taskIdFrom(queued)!;
+    expect(renderTask, '$wire@${queue.latestFor(bookKey)!.id}');
+    expect(renderOp.taskIdFrom(again), renderTask, reason: '同一个排着的任务');
+    expect((await renderOp.taskStatus!(renderTask)).terminal, isFalse);
+    // 标注与生成的任务 id 不同名：同一场对话里两条各盯各的。
+    for (final String stale in <String>['$wire@other-job', wire]) {
+      final OpTaskStatus gone = await renderOp.taskStatus!(stale);
+      expect(gone.terminal, isTrue, reason: stale);
+      expect(gone.succeeded, isFalse, reason: stale);
+    }
 
     final (_, Future<OpUndoOutcome> Function() undo) = await runOp(
       'tts.manga.render-cancel',
     );
+    // 屏障：op 的任务状态由队列里这份作业派生。
     await until(
       () => queue.latestFor(bookKey)!.status == TtsRenderJobStatus.cancelled,
     );
-    expect(
-      (await catalog['tts.manga.render']!.taskStatus!(wire)).succeeded,
-      isFalse,
-    );
+    final OpTaskStatus cancelled = await renderOp.taskStatus!(renderTask);
+    expect(cancelled.terminal, isTrue);
+    expect(cancelled.succeeded, isFalse);
     await expectLater(call('POST', '$item/render/cancel'), failure(404));
 
     expect((await undo()).status, OpUndoStatus.done);
+    // 屏障：撤销重新排上的作业已开跑（生成器第二次起跑），此刻不该是终态。
     await until(() => renderRunner.runs == 2);
     expect(queue.latestFor(bookKey)!.isTerminal, isFalse);
   });
@@ -1059,7 +1102,10 @@ void main() {
     expect(r1, containsPair('durationMs', 2001));
     AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
     expect(row!.alignmentFormat, kMangaAlignmentFormat);
-    expect(row.alignmentPath, first.absolute.path);
+    expect(
+      rootRegistry.resolveNullable(row.alignmentPath),
+      first.absolute.path,
+    );
     expect(await db.getCuesForBook(bookKey), hasLength(2));
 
     final File second = await writeExternalManifest(
@@ -1071,7 +1117,9 @@ void main() {
       coded(409, 'manga_audio_exists', first.absolute.path),
     );
     expect(
-      (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      rootRegistry.resolveNullable(
+        (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      ),
       first.absolute.path,
     );
 
@@ -1092,8 +1140,11 @@ void main() {
 
     expect((await undoSecond()).status, OpUndoStatus.done);
     row = await db.getAudiobookByBookKey(bookKey);
-    expect(row!.alignmentPath, first.absolute.path);
-    expect(jsonDecode(row.audioPathsJson!) as List<dynamic>, hasLength(2));
+    expect(
+      rootRegistry.resolveNullable(row!.alignmentPath),
+      first.absolute.path,
+    );
+    expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), hasLength(2));
     final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
     expect(cues.map((AudioCueRow c) => c.cueText), <String>[
       'line 0',
@@ -1340,7 +1391,7 @@ void main() {
     expect(rows.map((AudioCueRow c) => c.endMs), <int>[1500, 1200, 1500]);
     final Audiobook? book = await AudiobookRepository(
       db,
-    ).findByBookKey(bookKey);
+    ).registrationForBook(bookKey);
     expect(book!.audioPaths![0], endsWith(l0.file));
     // 断点原在第 3 句（p1b0）的 600 ms 处；第 1 句换了不归零，第 3 句自己也换了 →
     // 从第 3 句开头接着听。
@@ -1394,7 +1445,7 @@ void main() {
       Future<MangaRenderManifest> extManifest() async =>
           (await MangaRenderManifest.load(external))!;
       Future<Audiobook> book() async =>
-          (await AudiobookRepository(db).findByBookKey(bookKey))!;
+          (await AudiobookRepository(db).registrationForBook(bookKey))!;
 
       // 换本地音频：外部清单这句换成整形后的文件，写在外部目录里，登记仍指向外部清单。
       final (
@@ -1605,6 +1656,7 @@ void main() {
       params: <String, String>{'key': wire, 'name': '太郎'},
     );
     expect(r1, containsPair('taskId', wire));
+    // 屏障：生成器开跑时作业的逐句请求已经定了。
     await until(() => renderRunner.runs == 1);
     final TtsRenderJob job1 = queue.latestFor(bookKey)!;
     expect(job1.lineRequests.single.lineId, 'p0b0');

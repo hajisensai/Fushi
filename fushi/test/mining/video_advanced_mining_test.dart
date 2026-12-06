@@ -3,7 +3,7 @@
 import 'package:test/test.dart';
 import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show MiningMosaicRegion, MiningRequestOverrides;
+    show MiningMosaicRegion, MiningRequestOverrides, SubtitleTrackTexts;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
 
@@ -13,6 +13,7 @@ const VideoMiningRange _range = (
   stillFrameAtMs: 11000,
   sentence: 'それでも',
   cueSentence: 'それでも',
+  subtitleTracks: SubtitleTrackTexts(primary: 'それでも', secondary: '即便如此'),
 );
 
 void main() {
@@ -33,6 +34,11 @@ void main() {
       expect(r.clipEndMs, 15120);
       expect(r.stillFrameAtMs, 11000, reason: '音频偏移不挪封面帧');
       expect(r.sentence, 'それでも');
+      expect(
+        r.subtitleTracks,
+        _range.subtitleTracks,
+        reason: '主 / 副字幕原文按制卡句时间窗取，音频微调不改它们',
+      );
     });
 
     test('起点不早于 0，终点至少比起点晚 100ms', () {
@@ -54,6 +60,7 @@ void main() {
         stillFrameAtMs: 5000,
         sentence: '',
         cueSentence: null,
+        subtitleTracks: null,
       );
       final VideoMiningRange r = applyVideoMiningOverrides(
         none,

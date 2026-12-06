@@ -208,6 +208,18 @@ class MediaPrivacySnapshot {
   bool isGamePrivate(String gameId) =>
       _games.contains(gameId) ||
       _inPrivateCollection(MediaKind.game.dbValue, gameId);
+
+  /// 活动域作品（统计事实 / 学习会话的 `mediaKind` + `mediaKey`）是否私密。音乐没有
+  /// 作品级私密标记，恒 false；空 key 不对应任何作品。
+  bool isActivityMediaPrivate(ActivityMediaKind kind, String mediaKey) {
+    if (mediaKey.isEmpty) return false;
+    return switch (kind) {
+      ActivityMediaKind.book => isBookPrivate(mediaKey),
+      ActivityMediaKind.video => isVideoPrivate(mediaKey),
+      ActivityMediaKind.game => isGamePrivate(mediaKey),
+      ActivityMediaKind.music => false,
+    };
+  }
 }
 
 /// [kind] / [entryKey] 宿主所在的、被标成私密的合集（按名字排序）。作品级私密开关

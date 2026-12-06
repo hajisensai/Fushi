@@ -4,15 +4,14 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../helpers/glass_unwrap.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// BUG-1907：字幕列表加「搜索（Ctrl+F 可快捷触发）和导出（导出收藏语句）」
 /// （用户 2026-08-28）。

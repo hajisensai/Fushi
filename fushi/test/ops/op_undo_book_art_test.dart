@@ -167,7 +167,7 @@ void main() {
           bookKey: 'k$v',
           title: 'テスト漫画 $v',
           epubPath: '/nonexistent/k$v.cbz',
-          extractDir: '/nonexistent/k$v',
+          extractDir: rootRegistry.toStored('/nonexistent/k$v'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,

@@ -3,7 +3,7 @@
 // Swift Charts 式星期首字母，大数字是 Apple label 色；MD3 下原样（InkWell 分区卡、
 // 不画星期行）。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -16,9 +16,6 @@ void main() {
   ThemeData theme({required bool apple}) => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
-    designSystem: apple
-        ? FushiDesignSystem.cupertino
-        : FushiDesignSystem.material,
     glass: FushiGlassMaterial.off,
     glassDesign: apple,
   );

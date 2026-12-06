@@ -1,0 +1,6 @@
+## BUG-5715 · 合集同步内核表达不了空合集：新建未放内容的合集不会同步到对端
+- **报告**：2026-12-01（架构重构 B7 迁移备份合并时发现）
+- **真实性**：✅ 真 bug。`packages/fushi_engine/lib/sync/collection_sync_engine.dart:583` `_prune` 把「活、无成员、无成员墓碑」的条目当成不携带知识的空壳从清单剪掉；`applyCollectionLocalChanges`（同文件 `:1220`）又把无成员的活目标态当成「移空自删」解散本机行。两处合起来，用户新建、还没放东西的合集在线同步不到对端；清单格式里没有「空但存在」这一态。
+- **[x] ① 已修复** — 合集清单 wire 只增字段 `createdEmptyAt`（`packages/fushi_engine/lib/sync/collection_manifest.dart` 的 `CollectionManifestEntry.createdEmptyAt`，拍板：用户授权集成方 2026-12-02 代拍「做」）：本机有合集行、没有成员 = 用户建的空合集，清单带上行的建行时刻；移空的壳（成员全移出、行已按移空自删解散）不带。合并时标记取新，`CollectionSyncEngine._prune` 只在标记**严格新于**条目里最新的成员移出戳（`compareSyncStamps`，毒戳按 0）时保留——移空之后又建的空合集留下，旧的空合集后来被移空过的作废；`applyCollectionLocalChanges` 对带标记的无成员活条目建行（建行时刻取标记，各端同一个值），不带标记的照旧解散。在线同步（`merge` / `combinePeers`）与备份合并（`mergeUnionOnly`）同一判据，备份合并原先自带的 `_CollectionCarry.empty` 补建逻辑已删。旧对端不认这个字段，照旧把无成员活条目当壳剪掉（旧版本来就同步不了空合集），不受影响。同类修复：引擎里复制清单条目的四处手写构造（盖发布戳、集号序、规则序、备份的游戏成员换号）改走 `CollectionManifestEntry.copyWith`，新加的 wire 字段不会在某条重建路径上被悄悄丢掉。
+- **[x] ② 已加自动化测试** — `fushi/test/sync/collection_sync_engine_test.dart` 的「BUG-5715 用户建的空合集与移空的壳」组：新建空合集往返一轮两端都在、有成员的合集移空后两端都解散、移空后再建同名空合集留下、标记不新于移出墓碑时作废（两种合并顺序 + `combinePeers`）、wire 缺字段 / 非法值读成 null；`fushi/test/sync/backup_merge_kernel_test.dart` 的「mergeUnionOnly：备份里用户建的空合集建出来，本机移空得更晚的不复活」。
+- **备注**：PR #4747（架构重构 B7 第 4 次返修）。

@@ -39,7 +39,7 @@
 - 第 3 波起各组写了「闸」：点名的在途 PR 合入（或明确放弃）后才开。
 - 第一波踩过的坑，后面各组直接照做：
   - `dart run tool/bug.dart settle` 的默认基线是 `origin/develop`。上游 remote 不叫 `origin` 的 clone 里它可能是过期的，会报「判不出先后」，这时带 `--base upstream/develop`。并行组多时号会反复相撞，合入后由 develop 上的 settle CI 收口。
-  - 闭包不碰 `dart:ui` 的新测试要 `import 'package:test/test.dart'`，否则 `pure_dart_test_import_guard_test.dart` 在 PR CI 里红（c10、c20 都红过）。
+  - （2026-11-29 起作废：`pure_dart_test_import_guard_test.dart` 已删，测试入口只按包的 pubspec 定，见 `docs/agent/heavy-lease.md`「测试入口按包定」。）
   - 源码扫描型守卫不得手写注释剥离，统一用 `helpers/source_guard.dart` 的 `maskComments`（c04 红过）。
   - 新写的 Node 测试跑手：payload 走 stdin 而不是 `process.argv` 指的文件，执行脚本用 `node:vm` 的 `compileFunction` 而不是 `new Function`，公共段抽进支持模块，否则 SonarCloud 的安全评级与重复率两项会红（c05、c06 都修过一轮）。
   - 定向测试里只要有 Windows 专属套件，外包到 dist 机器时它没有可用 worker、零执行、整体退出码 1。这不是红，要在本机用 `heavy.dart --here` 补跑那几个文件。

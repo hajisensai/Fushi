@@ -2,7 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -33,9 +33,6 @@ const double kVideoAppleCapsuleBottomPadding = 2;
 
 /// 胶囊圆角上限（AVKit 底栏是大圆角矩形，不是整条药丸）。
 const double kVideoAppleCapsuleMaxRadius = 28;
-
-/// Apple 设计系统下的播放器 chrome 是否生效（墨水屏恒 false，见 [isGlassDesign]）。
-bool videoAppleChrome(BuildContext context) => isGlassDesign(context);
 
 /// 播放器 chrome 的玻璃 settings：压在画面上的控件层，取透明液态玻璃
 /// （[fushiClearGlassSettings]，[bar] = 大面积浮动条）。iOS / macOS 上画面可能是
@@ -197,7 +194,7 @@ class VideoAppleChromeBackdrop extends StatelessWidget {
         builder: (BuildContext context, bool shown, Widget? child) {
           return TweenAnimationBuilder<double>(
             tween: Tween<double>(end: shown ? 1.0 : 0.0),
-            duration: einkSafeDuration(context, duration),
+            duration: fushiMotionDuration(context, duration),
             curve: Curves.easeInOut,
             builder: (BuildContext context, double opacity, Widget? child) =>
                 fushiChromeFade(context, opacity, child!),

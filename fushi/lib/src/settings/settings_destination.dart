@@ -76,7 +76,10 @@ typedef SettingsDoubleFormatter = String Function(double value);
 /// [SettingsSliderItem.boundsOf] 返回它；record 自带结构相等，渲染签名可直接比较。
 typedef SettingsSliderBounds = ({double min, double max, int? divisions});
 
-class SettingsDestination {
+/// 设置导航里的一页。`final class`：库外不许继承 / 实现——子类的 `super(body: …)`
+/// 会是一处「设置项只声明一次」棘轮之外的 body 逃生口，见
+/// test/helpers/settings_destination_body_scan.dart。
+final class SettingsDestination {
   const SettingsDestination({
     required this.id,
     required this.title,
@@ -127,6 +130,29 @@ class SettingsDestination {
 
   bool isVisible(SettingsContext context) => visible?.call(context) ?? true;
 
+  /// 换掉 [body]、其余字段原样保留的副本。替换正文（例如测试里把正文换成接假
+  /// 服务器的同一个组件）一律走这里，不按字段手抄——手抄会漏掉
+  /// [bodyBeforeSections] 这类影响布局的字段，且以后增删字段不会跟着走。
+  ///
+  /// 名字刻意唯一（不叫 `copyWith`）：给 destination 换上自绘正文就是一处 body
+  /// 逃生口，「设置项只声明一次」棘轮按这个名字逐个数调用点
+  /// （test/helpers/settings_destination_body_scan.dart），通用的 `copyWith` 名字
+  /// 在没有类型信息的语法树上分不出是不是本类。
+  SettingsDestination withReplacedBody(SettingsItemBuilder body) {
+    return SettingsDestination(
+      id: id,
+      title: title,
+      icon: icon,
+      sections: sections,
+      summary: summary,
+      visible: visible,
+      body: body,
+      bodyBeforeSections: bodyBeforeSections,
+      bodySearchEntries: bodySearchEntries,
+      bodyFillsViewport: bodyFillsViewport,
+    );
+  }
+
   List<SettingsSection> visibleSections(SettingsContext context) {
     return sections
         .where((SettingsSection section) => section.isVisible(context))
@@ -176,6 +202,7 @@ class SettingsSection {
     this.id,
     this.title,
     this.footer,
+    this.footerBuilder,
     this.visible,
     bool collapsedByDefault = false,
     SettingsSectionPresentation? presentation,
@@ -186,6 +213,7 @@ class SettingsSection {
            (collapsedByDefault
                ? SettingsSectionPresentation.collapsed
                : SettingsSectionPresentation.alwaysExpanded),
+       assert(footer == null || footerBuilder == null),
        _unfiltered = null;
 
   /// [visibleCopy] 的产物：记住过滤前的分组，[liveListenable] 触发时据此重新
@@ -197,6 +225,7 @@ class SettingsSection {
     this.id,
     this.title,
     this.footer,
+    this.footerBuilder,
     this.visible,
     this.summaryBuilder,
     this.liveListenable,
@@ -209,8 +238,16 @@ class SettingsSection {
 
   final String? title;
   final String? footer;
+
+  /// 组尾说明取决于运行期状态时用它（返回 null = 不显示），与 [footer] 二选一。
+  /// 状态不经 `SettingsContext.refresh` 变化的，配 [liveListenable] 一起声明。
+  final SettingsSubtitleBuilder? footerBuilder;
   final SettingsVisibility? visible;
   final List<SettingsItem> items;
+
+  /// 渲染用的组尾说明（[footerBuilder] 优先于静态 [footer]）。
+  String? resolveFooter(SettingsContext context) =>
+      footerBuilder != null ? footerBuilder!(context) : footer;
 
   /// 本分组的行（标题 / 副标题 / 值 / 行级可见性）读的**外部事件源**——不是设置
   /// 偏好、不经 `SettingsContext.refresh` 变化的运行期状态（错误 / 调试日志条数、
@@ -233,6 +270,21 @@ class SettingsSection {
 
   bool isVisible(SettingsContext context) => visible?.call(context) ?? true;
 
+  /// 换掉行、其余声明（标题 / 组尾说明 / 可见性 / 折叠形态 / 摘要 / 事件源）原样
+  /// 保留的副本。投影页（快捷面板等）改行时一律用它，不手抄字段——手抄会在分组
+  /// 新增字段时静默丢掉它（曾丢 [liveListenable]）。
+  SettingsSection withItems(List<SettingsItem> items) => SettingsSection(
+    id: id,
+    title: title,
+    footer: footer,
+    footerBuilder: footerBuilder,
+    visible: visible,
+    presentation: presentation,
+    summaryBuilder: summaryBuilder,
+    liveListenable: liveListenable,
+    items: items,
+  );
+
   SettingsSection visibleCopy(SettingsContext context) {
     final SettingsSection source = _unfiltered ?? this;
     return SettingsSection._filtered(
@@ -242,6 +294,7 @@ class SettingsSection {
           (source.items.isEmpty ? null : 'section.${source.items.first.id}'),
       title: source.title,
       footer: source.footer,
+      footerBuilder: source.footerBuilder,
       visible: source.visible,
       presentation: source.presentation,
       summaryBuilder: source.summaryBuilder,
@@ -314,6 +367,18 @@ sealed class SettingsItem {
   /// [subtitle]。
   String? resolveSubtitle(SettingsContext context) =>
       subtitleBuilder?.call(context) ?? subtitle;
+
+  /// 本行推入的子 schema 页：设置搜索、控制通道索引、伴屏、快捷面板投影、凭据
+  /// 地址分组都只经这一个入口走进子页（[SettingsNavigationItem.child] 与自绘
+  /// 入口行 [SettingsCustomItem.child]）。null = 本行没有子页。
+  SettingsDestination Function()? get subPage => null;
+
+  /// 本行的值在控制通道上的读写（`fushi_cli config get/set`），给值闭包不是
+  /// 开关 / 分段 / 滑杆那几种标准形态的行用：自绘行（[SettingsCustomItem.cliValue]）
+  /// 与「点开选择器选一个值」的导航行（[SettingsNavigationItem.cliValue]）。值只在
+  /// 拥有它的这一行上声明一次——选择器的回调与 [SettingsCliValue.write] 调同一个
+  /// 写入函数，不另在操作层登记一份（架构重构 O3）。null = 本行没有可直接读写的值。
+  SettingsCliValue? get cliValue => null;
 }
 
 class SettingsNavigationItem extends SettingsItem {
@@ -325,6 +390,7 @@ class SettingsNavigationItem extends SettingsItem {
     this.onTap,
     this.child,
     this.showIcon = false,
+    this.cliValue,
     super.subtitle,
     super.subtitleBuilder,
     super.icon,
@@ -346,6 +412,14 @@ class SettingsNavigationItem extends SettingsItem {
   /// `settings_schema_cache_test` 纪律）。
   final SettingsDestination Function()? child;
   final bool showIcon;
+
+  /// 点本行打开选择器选一个值（内容语言、输入法语言…）时，这个值在控制通道上的
+  /// 读写；[onTap] 里选择器的回调与 [SettingsCliValue.write] 调同一个写入函数。
+  @override
+  final SettingsCliValue? cliValue;
+
+  @override
+  SettingsDestination Function()? get subPage => child;
 }
 
 /// 只读状态行：图标 + 标题 + 状态文本 + 可选一个行尾动作按钮。
@@ -504,6 +578,21 @@ class SettingsCliValue {
     this.offPageWritable = false,
   });
 
+  /// 值的写法由 [codec] 编解码：[read] 取偏好值、[write] 收偏好值（与该行界面回调
+  /// 调的是同一个写入函数）。写法不合法时以失败的 Future 报出（与其它 write 同一
+  /// 契约），不同步抛。
+  SettingsCliValue.coded({
+    required String Function(SettingsContext context) read,
+    required Future<void> Function(SettingsContext context, String stored)
+    write,
+    required SettingsCliCodec codec,
+    this.offPageWritable = false,
+  }) : read = ((SettingsContext c) => codec.show(read(c))),
+       write = ((SettingsContext c, String raw) async =>
+           write(c, codec.parse(raw))),
+       help = codec.help,
+       options = ((SettingsContext _) => codec.options());
+
   /// 行本身只在某个页面里可见（如只在播放页快捷面板出现），但值是全局偏好、
   /// 离开那个页面写入同样有效（下次进入生效）：控制通道不按行可见性拒绝。
   final bool offPageWritable;
@@ -520,6 +609,24 @@ class SettingsCliValue {
   /// 可选值（有固定取值集时）。
   final List<String> Function(SettingsContext context)? options;
 }
+
+/// 一种值写法的编解码（偏好值 ↔ CLI 写法），多行共用同一份写法时交给
+/// [SettingsCliValue.coded]。是记录类型：声明写法的文件不必 import 本文件（本文件经
+/// [SettingsContext] 连到 AppModel，写法文件反向连过来就进了 AppModel 的大 import 环，
+/// 见 `import_cycle_guard_test.dart`）。
+typedef SettingsCliCodec = ({
+  /// 偏好值 → CLI 写法。
+  String Function(String stored) show,
+
+  /// CLI 写法 → 偏好值；不合法时抛 [ArgumentError] / [FormatException]（→ 400）。
+  String Function(String raw) parse,
+
+  /// 可写的取值。
+  List<String> Function() options,
+
+  /// 写法说明。
+  String help,
+});
 
 /// [SettingsCustomItem.cliList]：可增删的记录列表在控制通道上的操作
 /// （`fushi_cli config items ls|add|set|rm <key>`）。每条记录必须带 `id` 字段。
@@ -597,8 +704,8 @@ class SettingsSwitchItem extends SettingsItem {
 
   /// 出厂默认值；非 null 时渲染层在值偏离默认时标「已改过」并提供单项恢复默认
   /// （见 settings_kit 的 settingsResetSpecFor）。只是 UI 元数据，与持久化无关——
-  /// 必须与读取端（AppModel getter 的 defaultValue）保持一致，守卫见
-  /// test/settings/settings_default_values_test.dart。
+  /// 必须与读取端（AppModel getter 的 defaultValue）保持一致。两处之间目前没有通用的
+  /// 自动核对（只有个别设置项在各自的测试里断言了默认值），改默认值时两处一起改。
   final bool? defaultValue;
 }
 
@@ -799,7 +906,7 @@ class SettingsStepperItem extends SettingsItem {
 
 /// 一等文本输入项：字符串值经 getter/setter 闭包同步读写。渲染复用
 /// settings_schema_fields 的 [SettingsSecretField] 内部（防抖/提交语义一致），
-/// 由共享 SettingsSchemaItem 分发，Material/Cupertino 同路径。
+/// 由共享 SettingsSchemaItem 分发，MD3 / 玻璃同路径。
 class SettingsTextItem extends SettingsItem {
   const SettingsTextItem({
     required super.id,
@@ -888,6 +995,7 @@ class SettingsCustomItem extends SettingsItem {
     this.reset,
     this.cliValue,
     this.cliList,
+    this.child,
     super.subtitle,
     super.icon,
     super.visible,
@@ -914,6 +1022,7 @@ class SettingsCustomItem extends SettingsItem {
     super.reader,
     super.video,
   }) : reset = null,
+       child = null,
        builder = ((SettingsContext context) => Column(
          mainAxisSize: MainAxisSize.min,
          crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -941,10 +1050,20 @@ class SettingsCustomItem extends SettingsItem {
   final SettingsCustomReset? reset;
 
   /// 控制通道上的单值读写（见 [SettingsCliValue]）；与 [cliList] 二选一。
+  @override
   final SettingsCliValue? cliValue;
 
   /// 控制通道上的记录列表操作（见 [SettingsCliList]）。
   final SettingsCliList? cliList;
+
+  /// 自绘的子页入口行推入的子 schema 页（行要异步状态——「已配置 N 台服务器」
+  /// 要读数据库——[SettingsNavigationItem] 画不了时用）。[builder] 负责画行并在
+  /// 点按时推 `SettingsDetailPage.subPage(child)`；索引 / 搜索经 [subPage] 走进
+  /// 子页，子页里的行与顶层行一样进设置搜索、控制通道与伴屏。
+  final SettingsDestination Function()? child;
+
+  @override
+  SettingsDestination Function()? get subPage => child;
 }
 
 /// [SettingsCustomItem.reset]：自绘行改没改过默认值、怎么恢复、恢复确认框里

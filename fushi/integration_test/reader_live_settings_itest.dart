@@ -1,10 +1,9 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
 import 'package:fushi/src/models/app_model.dart' show AppModel;
@@ -13,6 +12,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
 import 'package:fushi/src/reader/reader_status_footer.dart'
     show kReaderStatusFooterHeight;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedReaderBook;
 import 'helpers/observe_capture.dart';
@@ -213,10 +213,10 @@ void main() {
           final double baseMarginTop = source.readerMarginTop;
           final double baseSwipe = source.swipePageTurnSensitivity;
           final int baseWheel = source.wheelPageTurnInterval;
-          final bool baseScan = appModel.scanNonJapaneseText;
+          final bool baseScan = appModel.prefsRepo.scanNonJapaneseText;
           try {
             await source.setReaderWritingMode('vertical-rl');
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await _pumpForPref(tester);
 
             final String bookKey = await seedReaderBook(
@@ -307,7 +307,7 @@ void main() {
             // 其余热更新键。
             await source.setSwipePageTurnSensitivity(baseSwipe * 2);
             await source.setWheelPageTurnInterval(baseWheel + 100);
-            await appModel.setScanNonJapaneseText(!baseScan);
+            await appModel.prefsRepo.setScanNonJapaneseText(!baseScan);
             ReaderFushiSource.onSettingsChangedLive?.call();
             await _pumpForPref(tester);
             final _Probe gestures = await _settled(tester, runJs, 'gestures');
@@ -338,7 +338,7 @@ void main() {
             await source.setReaderMarginTop(baseMarginTop);
             await source.setSwipePageTurnSensitivity(baseSwipe);
             await source.setWheelPageTurnInterval(baseWheel);
-            await appModel.setScanNonJapaneseText(baseScan);
+            await appModel.prefsRepo.setScanNonJapaneseText(baseScan);
             await _pumpForPref(tester);
             if (!_readerPageGone()) {
               final NavigatorState nav = Navigator.of(

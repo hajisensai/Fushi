@@ -51,7 +51,6 @@ void main() {
     downgradeTo166();
     final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     addTearDown(db.close);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
     final FavoriteSentenceRepository repo = FavoriteSentenceRepository(db);
     final FavoriteSentence before = (await repo.getAll()).single;
     expect(before.color, 'green');

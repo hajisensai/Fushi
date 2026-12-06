@@ -58,11 +58,32 @@ class GameStreamCompanionController extends ChangeNotifier {
         _revision = message.revision;
         resources.updateStyles(message.dictionaryStyles);
         final String? json = message.resultJson;
-        _result = json == null
-            ? null
-            : (DictionarySearchResult.fromJson(json)
-                ..popupJson = message.popupJson);
-        notifyListeners();
+        if (json == null) {
+          _result = null;
+          notifyListeners();
+          return;
+        }
+        // 大结果在后台 isolate 里解码成形；回来时已有更新的结果就丢掉这份。两条路的
+        // 失败（主引擎发来的结果 JSON 坏了）都交给 [_rejectResult]。
+        final int revision = message.revision;
+        final FutureOr<DictionarySearchResult> decoded;
+        try {
+          decoded = DictionarySearchResult.decode(json);
+        } on FormatException catch (error, stack) {
+          _rejectResult(revision, error, stack);
+          return;
+        }
+        if (decoded is DictionarySearchResult) {
+          _adoptResult(revision, decoded);
+        } else {
+          unawaited(
+            decoded.then(
+              (DictionarySearchResult r) => _adoptResult(revision, r),
+              onError: (Object error, StackTrace stack) =>
+                  _rejectResult(revision, error, stack),
+            ),
+          );
+        }
       case GameStreamCompanionCommand():
         _commands.add(message.command);
       case GameStreamCompanionReply():
@@ -71,8 +92,33 @@ class GameStreamCompanionController extends ChangeNotifier {
     }
   }
 
+  void _adoptResult(int revision, DictionarySearchResult result) {
+    if (revision != _revision || _disposed) return;
+    _result = result;
+    notifyListeners();
+  }
+
+  /// 第 [revision] 次结果解不出来：失败交给 [FlutterError.reportError]；它仍是最新的一次
+  /// 时清掉旧结果（旧结果属于更早的一次查词，留着会被当成这次的）。
+  void _rejectResult(int revision, Object error, StackTrace stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        library: 'game stream companion',
+        context: ErrorDescription('while decoding a companion lookup result'),
+      ),
+    );
+    if (revision != _revision || _disposed) return;
+    _result = null;
+    notifyListeners();
+  }
+
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     link.close();
     unawaited(_commands.close());
     super.dispose();

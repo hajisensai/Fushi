@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
 import 'package:fushi/src/reader/reader_css_highlight_capability.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3343：Blink 105–119 的 `::highlight()` 在竖排里画在转置后的错误位置（标题字高亮
 /// 跑到左上邻列，正文字高亮落到别处 / 看不见）。修法是把「能否用 CSS Custom Highlight」
@@ -26,8 +28,8 @@ void main() {
     final Map<String, String> sources = <String, String>{
       'selection': ReaderSelectionScripts.source(),
       'highlightBridge': HighlightBridge.debugScriptSource,
-      'paginated': ReaderPaginationScripts.paginatedShellSource(),
-      'continuous': ReaderPaginationScripts.continuousShellSource(),
+      'paginated': readerEngineModeJs(ReaderViewMode.paginated),
+      'continuous': readerEngineModeJs(ReaderViewMode.continuous),
     };
     sources.forEach((String name, String js) {
       expect(js, contains(assign), reason: '$name 没用共享判据');

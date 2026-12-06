@@ -58,6 +58,9 @@ const Set<BackupCategory> _bookOrVideo = <BackupCategory>{
   BackupCategory.videos,
 };
 
+/// 收藏句表名：分类表登记它，「保留本机内容」回灌面也列它（整表换回本机的），名字只写这一处。
+const String _favoriteSentencesTable = 'favorite_sentences';
+
 /// **每张表**在备份导出里的去向——唯一真相源。
 ///
 /// 以前只有被某段剥离逻辑点名的表才受类别勾选约束，没人点名的表（剪贴板历史、
@@ -102,9 +105,6 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
     BackupCategory.books,
   }),
   'revealed_images': BackupTableRule.follows(<BackupCategory>{
-    BackupCategory.books,
-  }),
-  'manga_chapter_states': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
   'manga_reader_overrides': BackupTableRule.follows(<BackupCategory>{
@@ -281,6 +281,11 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'reader_positions': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.progress,
   }),
+  // v183（设计 §3.9）：漫画的进度只在章状态上（本地卷是单章作品），它就是进度，不再
+  // 随书走。
+  'manga_chapter_states': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
   'bookmarks': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.progress,
   }),
@@ -322,7 +327,7 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
     BackupCategory.statistics,
   }),
   // v166：收藏句（原偏好 `favorite_sentences`，BUG-816 起归「书籍」类别）。
-  'favorite_sentences': BackupTableRule.follows(<BackupCategory>{
+  _favoriteSentencesTable: BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
   'activity_events': BackupTableRule.follows(<BackupCategory>{
@@ -425,6 +430,8 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   // v172：本地 MV 自动匹配缓存，设备本地（见 _deviceLocalTables）。
   'music_video_prints': BackupTableRule.deviceLocal(),
   'music_video_match_checks': BackupTableRule.deviceLocal(),
+  // v185：自动导入歌单的列表文件指纹，设备本地（见 _deviceLocalTables）。
+  'music_playlist_file_imports': BackupTableRule.deviceLocal(),
   // v135：游戏 VNDB 配音表缓存，设备本地（见 _deviceLocalTables）。
   'game_voice_casts': BackupTableRule.deviceLocal(),
   // v133：音乐刮削三表（识别结论 / 原始快照 / 字段锁），键含本机路径派生的 track_uid、
@@ -437,7 +444,139 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'remote_audio_bindings': BackupTableRule.deviceLocal(),
   // v153：服务器托管词典的本机目录行，键是本机配对的 hostId（见 _deviceLocalTables）。
   'remote_dictionary_metadata': BackupTableRule.deviceLocal(),
+
+  // ── 第 3 批（v183，fushi_core batch3_tables.dart）──
+  // 段账本：这台设备的迁移 / 宿主文件步骤历史（见 _deviceLocalTables）。
+  'schema_migration_segments': BackupTableRule.deviceLocal(),
+  // D3 受管文件账本（设计 §3.2）：设备本地、不随包，也**不从本机 bak 回灌**——恢复出来
+  // 的库里路径列才是事实来源，由首轮对账按 StoredPath 重建。子表在前。
+  'managed_file_intake': BackupTableRule.alwaysStripped(),
+  'managed_file_refs': BackupTableRule.alwaysStripped(),
+  'managed_files': BackupTableRule.alwaysStripped(),
+  // E3 来源成员表（§3.3）：外键指着随包恢复的 media_sources，回灌本机旧行会对不上
+  // 来源 id；恢复后由下一轮扫描重建。
+  'source_entries': BackupTableRule.alwaysStripped(),
+  // E5 增强作业（§3.4）：单元身份属于本机书库，恢复后由扫描重新入列。
+  'library_enrichment_jobs': BackupTableRule.alwaysStripped(),
+  // H1 视频进度（§3.6）、I2 有声书位置（§3.8）、F5b TTS 朗读断点：备份「进度」类别。
+  // video_progress 另随 video_books 行级裁剪：_retainVideos 剪掉的视频连带剪它的进度行
+  // （本地视频的进度行键就是 book_uid）。视图 video_book_entries 对它左连接，整表清空
+  // 只让视频按「没看过」投影，视频行照常可见。
+  // tts_resume_ 旧键族归「设置」类别只是没登记时的默认策略；它是续读位置，与有声书
+  // 位置同类（集成方代拍，见 #4752 正文「F5b 备份去向」、拍板台
+  // design-b3-f5b-backup-sync）。
+  'video_progress': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
+  'audiobook_progress': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
+  'tts_resume_points': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
+  // I1 有声书身份（§3.7）：与 srt_books 一样恒随包。无主身份行不靠裁剪代码：
+  // audiobooks / srt_books 的删除触发器在最后一个引用行删掉时同步删身份行，
+  // _retainAudiobooks 剪掉的书连身份一起消失。
+  'audiobook_identities': BackupTableRule.rowLevel(
+    '无类别：随 audiobooks / srt_books（删除触发器剪无主行）',
+  ),
+  // I2 有声书逐本播放设置、F5b 视频逐条 / 逐系列播放设置：备份「设置」类别（旧偏好键
+  // 一直随设置类别走）。逐系列设置的键是合集的本机自增 id，「保留本机设置」回灌时按合集
+  // 语义身份改指（restore.part `_snapshotRebinders`）。
+  'audiobook_playback_settings': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  'video_playback_settings': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  'video_collection_playback_settings': BackupTableRule.follows(
+    <BackupCategory>{BackupCategory.settings},
+  ),
+  // F5b 学习时长覆盖窗口：统计页的观看 / 听歌时长来源，跟「统计」类别——它是
+  // video_watch_statistics 等计数的去重依据，两者必须同进同出，否则只恢复其中一边会
+  // 重复计时或漏计（旧键族归「设置」类别是没登记时的默认策略）。
+  'media_play_coverage': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.statistics,
+  }),
+  // F5b 纯缓存（放送日历、EPUB 跨页配对）：可重算，不随包、不回灌。
+  'airing_calendar_cache': BackupTableRule.alwaysStripped(),
+  'epub_spread_cache': BackupTableRule.alwaysStripped(),
+  // F5b 更新流检查时刻：与它判定的 update_feed_entries 同为设备本地。旧键族随备份恢复
+  // 检查时刻却不恢复条目，换机恢复后到期判据以为刚查过、更新流空到下个周期——两者必须
+  // 同去向。
+  'update_feed_checks': BackupTableRule.deviceLocal(),
+  // F5b 游戏捕获记忆 / 查词浮层方案：键是本机 exe 路径（不跨设备同步），但旧键族一直随
+  // 备份「设置」类别走（profileUnsynced）——同一台机器重装后恢复备份要能找回，不改。
+  'galgame_capture_memories': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  'galgame_lookup_surfaces': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  // M2b LNReader（§3.10）：与 <support>/lnreader/ 目录的去向一致（不进备份，覆盖恢复后
+  // 从本机 bak 回灌）。子表在前。
+  'lnreader_plugin_storage': BackupTableRule.deviceLocal(),
+  'lnreader_plugins': BackupTableRule.deviceLocal(),
+  'lnreader_stores': BackupTableRule.deviceLocal(),
 };
+
+/// 各类别「随它走的表」（[backupTableRules] 里 follows 到它的表集合）最近一次变动所在的
+/// schema 版本；没登记的类别自有备份格式起没变过。
+///
+/// 备份清单里的行数（[BackupMeta.progressCount] 等）是导出方按**它那一版**的规则数的，
+/// 导入时决定给不给某类别的开关、不勾时剥哪些表，用的却是本版规则。清单 schema 早于这里
+/// 登记的版本时那一项行数口径对不上（[BackupMeta.currentRuleRowCount] 返回 null），导入改为
+/// 窥探包内库、按本版口径现数。否则旧包里那张换了类别的表会被数漏：类别不出开关 → 覆盖
+/// 导入当成未勾 → 整表剥掉。
+///
+/// **生效范围**：只有 [BackupMeta.rowCountedCategories] 里的类别（清单记了行数、导入按行数
+/// 决定开关）参与这道版本门控（[BackupMeta.currentRuleRowCount] 只查它们）。「书」「设置」
+/// 等其余类别不按清单行数出开关，这里的登记只是给守卫留的表集合变动记录，不改变导入行为。
+///
+/// 改某类别的表集合时必须把它登记成那一版的 schema（守卫
+/// `test/sync/backup_category_rules_epoch_guard_test.dart` 钉住各类别的表集合，变了就红）。
+const Map<BackupCategory, int> backupCategoryRulesSince = <BackupCategory, int>{
+  // v183（设计 §3.9）：manga_chapter_states 从「书」改随「进度」——漫画进度只在章状态上。
+  BackupCategory.books: 183,
+  // v183：+ manga_chapter_states（L1）、audiobook_progress / video_progress /
+  // tts_resume_points（偏好键族搬表）。
+  BackupCategory.progress: 183,
+  // v183（F5b）：偏好键族搬成的播放设置表、galgame 捕获记忆 / 查词面。
+  BackupCategory.settings: 183,
+  // v183（F5b）：media_play_coverage（取代 *_coverage_ 偏好键族）。
+  BackupCategory.statistics: 183,
+};
+
+/// 跟着 [category] 走的表（[backupTableRules] 里 `follows` 且含该类别），按规则表顺序
+/// （同组子表在前）。类别的剥离面、计数面与「保留本机」回灌面都从这里派生，不再各自
+/// 手写表名：新表登记进规则表就自动跟上（以前进度类别的计数只数 `reader_positions` +
+/// `bookmarks`，剥离却另有一份名单，两边一漂移就静默丢数据）。
+List<String> backupTablesFollowing(BackupCategory category) => <String>[
+  for (final MapEntry<String, BackupTableRule> e in backupTableRules.entries)
+    if (e.value.fate == BackupTableFate.followsCategories &&
+        e.value.categories.contains(category))
+      e.key,
+];
+
+/// 覆盖导入时从本机恢复前快照整表回灌的表面（都走
+/// `BackupRestoreService._reapplyTableFromSnapshot`）：设备本地表、「保留本机设置」时回灌
+/// 的设置类别表与配置档案层、词典层、收藏句。这些表若有整数外键指向随包恢复的表（自增
+/// id 已换成备份包里的），原样拷回就撞外键或挂错行，必须登记改指法
+/// （[backupSnapshotRebinderTablesForTesting]）。守卫 `backup_table_rules_guard_test.dart`
+/// 用 `PRAGMA foreign_key_list` 核对两边一致。
+@visibleForTesting
+Set<String> get backupLocalReapplySurfaceForTesting => <String>{
+  ..._deviceLocalTables,
+  ...backupTablesFollowing(BackupCategory.settings),
+  ...BackupRestoreService._settingsLayerTables,
+  ...BackupRestoreService._dictionaryLayerTables,
+  _favoriteSentencesTable,
+};
+
+/// 回灌时按语义身份改指外键的表（`BackupRestoreService._snapshotRebinders`）。
+@visibleForTesting
+Set<String> get backupSnapshotRebinderTablesForTesting =>
+    BackupRestoreService._snapshotRebinders.keys.toSet();
 
 /// 守卫测试用：各段专门剥离逻辑点名的表清单，用来核对与 [backupTableRules]
 /// 不漂移。
@@ -454,11 +593,17 @@ Map<String, List<String>> get backupNamedTableListsForTesting =>
 /// 表。跑在各段专门剥离之后，作为统一的兜底：专门逻辑已清过的表在这里是空操作。
 /// 外键保持开启、按 [backupTableRules] 的子表在前顺序删，cascade / setNull 照常生效。
 /// 最后 VACUUM + checkpoint，删掉的原文不留在空闲页 / WAL。
+///
+/// 表名逐个取自 [backupTableRules]，其中有同步内核的表，所以带内核写标注。
 Future<void> _stripTablesOfExcludedCategories(
   String dbDirectory,
   Set<BackupCategory> included,
 ) async {
-  final FushiDatabase db = FushiDatabase(dbDirectory);
+  final FushiDatabase db = FushiDatabase.open(
+    dbDirectory,
+    access: _backupAccess,
+    hostContext: AppDatabaseHostContexts.live,
+  );
   try {
     await db.transaction(() async {
       for (final MapEntry<String, BackupTableRule> e

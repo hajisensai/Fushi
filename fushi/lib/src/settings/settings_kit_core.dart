@@ -1,8 +1,8 @@
-import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -51,6 +51,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         fushiMastheadPaletteOf,
         fushiMastheadProgressOf,
         kFushiMastheadTrackedOffset;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
     show FushiPageTitleTier;
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
@@ -78,7 +79,7 @@ export 'package:fushi/src/utils/components/settings_section_anchor.dart'
 // - [SettingsKitStyle.apple]：「玻璃」设计系统（iOS / macOS 26「设置」）。系统色
 //   着色的图标字形（不垫底）、液态玻璃胶囊搜索框、大标题收成行内标题。
 //
-// 墨水屏与系统「减弱动态效果」下所有装饰性动效归零（[fushiExpressiveMotionEnabled]
+// 墨水屏与系统「减弱动态效果」下所有装饰性动效归零（[fushiMotionEnabled]
 // / [fushiMotionDuration]），状态变化仍然发生、只是瞬间到位。
 //
 // API 一览（快捷键页等新页面直接复用）：
@@ -98,20 +99,373 @@ export 'package:fushi/src/utils/components/settings_section_anchor.dart'
 // =============================================================================
 
 /// 设置模块的两套视觉语言。
-enum SettingsKitStyle {
+enum SettingsKitStyle implements FushiSkinStyle {
   /// Material 3 Expressive。
   expressive,
 
   /// 「玻璃」设计系统（Apple）。
   apple;
 
-  /// 当前上下文的视觉语言：玻璃设计系统（且不是隐藏的 Cupertino renderer）→
-  /// [apple]，其余一律 [expressive]。
+  /// 当前上下文的视觉语言：玻璃设计系统 → [apple]，其余一律 [expressive]。
   static SettingsKitStyle of(BuildContext context) =>
-      isGlassDesign(context) && !isCupertinoPlatform(context)
-      ? SettingsKitStyle.apple
-      : SettingsKitStyle.expressive;
+      fushiStyleBySkin<SettingsKitStyle>(
+        context,
+        material: () => SettingsKitStyle.expressive,
+        apple: () => SettingsKitStyle.apple,
+      );
+
+  /// 状态过渡弹簧：M3E 用 [base]（带过冲的 Expressive 弹簧）；Apple 同刚度改临界
+  /// 阻尼——iOS / macOS 的状态过渡不过冲。
+  SpringDescription stateSpring(SpringDescription base) => switch (this) {
+    SettingsKitStyle.expressive => base,
+    SettingsKitStyle.apple => SpringDescription.withDampingRatio(
+      mass: base.mass,
+      stiffness: base.stiffness,
+      ratio: 1,
+    ),
+  };
+
+  /// 圆角分级·大容器：M3E 28 / Apple（iOS）12。
+  double get containerRadius => switch (this) {
+    SettingsKitStyle.expressive => 28,
+    SettingsKitStyle.apple => 12,
+  };
+
+  /// 圆角分级·内卡：M3E 20 / Apple 10。
+  double get cardRadius => switch (this) {
+    SettingsKitStyle.expressive => 20,
+    SettingsKitStyle.apple => 10,
+  };
+
+  /// 圆角分级·小件：M3E 12 / Apple 8。
+  double get smallRadius => switch (this) {
+    SettingsKitStyle.expressive => 12,
+    SettingsKitStyle.apple => 8,
+  };
+
+  /// 图标块色调的（容器色, 前景色）：M3E 走 ColorScheme 的三组强调 container，
+  /// Apple 走 iOS 系统色实底 + 白色字形（墨水屏由 [settingsToneColors] 先塌缩）。
+  (Color, Color) toneColors(BuildContext context, SettingsIconTone tone) =>
+      switch (this) {
+        SettingsKitStyle.expressive => _expressiveToneColors(
+          Theme.of(context).colorScheme,
+          tone,
+        ),
+        SettingsKitStyle.apple => _appleToneColors(context, tone),
+      };
+
+  /// 计数徽标的（底色, 字色）：M3E secondaryContainer 一组；Apple tertiaryFill 底 +
+  /// 次级文字色。
+  (Color, Color) countBadgeColors(BuildContext context) => switch (this) {
+    SettingsKitStyle.expressive => (
+      Theme.of(context).colorScheme.secondaryContainer,
+      Theme.of(context).colorScheme.onSecondaryContainer,
+    ),
+    SettingsKitStyle.apple => (
+      appleColorsOf(context).tertiaryFill,
+      appleColorsOf(context).secondaryLabel,
+    ),
+  };
+
+  /// 空状态的字形：M3E 72 的紫色调图标块；Apple 44 的三级文字色裸图标。
+  Widget emptyStateGlyph(BuildContext context, IconData icon) => switch (this) {
+    SettingsKitStyle.expressive => SettingsShapeIcon(
+      icon: icon,
+      tone: SettingsIconTone.purple,
+      size: 72,
+      selected: false,
+    ),
+    SettingsKitStyle.apple => FushiIcon(
+      icon,
+      size: 44,
+      color: appleColorsOf(context).tertiaryLabel,
+    ),
+  };
+
+  /// 空状态的（标题, 说明）字样：M3E titleMedium 粗体 + onSurfaceVariant 说明；
+  /// Apple titleLarge semibold（label 色）+ 次级文字色说明。
+  (TextStyle?, TextStyle?) emptyStateText(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return switch (this) {
+      SettingsKitStyle.expressive => (
+        theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        theme.textTheme.bodyMedium?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      SettingsKitStyle.apple => (
+        theme.textTheme.titleLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: appleColorsOf(context).label,
+        ),
+        theme.textTheme.bodyMedium?.copyWith(
+          color: appleColorsOf(context).secondaryLabel,
+        ),
+      ),
+    };
+  }
+
+  /// 加载指示器：M3E 形状变形的 contained loading indicator；Apple 固定
+  /// Cupertino 转圈（`.adaptive()` 按平台选，Windows / Android 上 Apple 设计系统
+  /// 仍会出 Material 圆圈）。
+  Widget loadingIndicator(BuildContext context, {String? semanticsLabel}) =>
+      switch (this) {
+        SettingsKitStyle.expressive => FushiExpressiveLoadingIndicator(
+          contained: true,
+          semanticsLabel: semanticsLabel,
+        ),
+        SettingsKitStyle.apple => fushiAppleActivityIndicator(
+          context,
+          size: 28,
+          radius: 12,
+        ),
+      };
+
+  /// 危险操作行行首图标块边长：M3E 36；Apple 交给 [SettingsShapeIcon] 的系统档
+  /// （null）。
+  double? get dangerIconSize => switch (this) {
+    SettingsKitStyle.expressive => 36,
+    SettingsKitStyle.apple => null,
+  };
+
+  /// 页头控件（返回 / 动作 / 标题胶囊）的高：Apple 是 iOS 26 bar button 尺寸
+  /// （[fushiAppleFloatingExtent]）；M3E 三块实色胶囊同高
+  /// [kFushiFloatingToolbarCompactExtent]。
+  double headerControlExtent(BuildContext context) => switch (this) {
+    SettingsKitStyle.expressive => kFushiFloatingToolbarCompactExtent,
+    SettingsKitStyle.apple => fushiAppleFloatingExtent(context),
+  };
+
+  /// 页头控件外的胶囊，与共享悬浮工具栏（`FushiFloatingTopBar`）同一套：Apple 是
+  /// 常驻的透明玻璃圆钮 / 胶囊（[FushiFloatingPill] 的 Apple 形态，[shape] 决定圆
+  /// 还是胶囊）；M3E 是实色胶囊底，随 [t]（0 展开 → 1 收起）淡入。
+  Widget headerCapsule(
+    BuildContext context, {
+    required Widget child,
+    required double t,
+    required Color color,
+    OutlinedBorder shape = const StadiumBorder(),
+  }) => switch (this) {
+    SettingsKitStyle.apple => FushiFloatingPill(
+      color: color,
+      shape: shape,
+      padding: EdgeInsets.zero,
+      child: child,
+    ),
+    SettingsKitStyle.expressive => Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: t.clamp(0.0, 1.0),
+              child: DecoratedBox(
+                decoration: fushiFloatingPillDecoration(context, color: color),
+              ),
+            ),
+          ),
+        ),
+        child,
+      ],
+    ),
+  };
+
+  /// 页头标题块：Apple 是纯文字（iOS 导航栏标题不进胶囊）；M3E 与返回 / 动作
+  /// 同样进 [headerCapsule]。
+  Widget headerTitle(
+    BuildContext context, {
+    required Widget child,
+    required double t,
+    required Color color,
+  }) => switch (this) {
+    SettingsKitStyle.apple => child,
+    SettingsKitStyle.expressive => headerCapsule(
+      context,
+      child: child,
+      t: t,
+      color: color,
+    ),
+  };
+
+  /// 页头字样：（展开大标题, 收起标题, 副标题）。M3E headlineSmall / titleMedium
+  /// 粗体 onSurface + primary 副标题；Apple headlineLarge 粗体 / titleLarge semibold
+  /// label 色 + 次级文字色副标题。
+  (TextStyle, TextStyle, TextStyle) headerTextStyles(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return switch (this) {
+      SettingsKitStyle.expressive => (
+        (text.headlineSmall ?? const TextStyle()).copyWith(
+          fontWeight: FontWeight.w700,
+          color: scheme.onSurface,
+        ),
+        (text.titleMedium ?? const TextStyle()).copyWith(
+          fontWeight: FontWeight.w700,
+          color: scheme.onSurface,
+        ),
+        (text.labelMedium ?? const TextStyle()).copyWith(
+          color: scheme.primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      SettingsKitStyle.apple => (
+        (text.headlineLarge ?? const TextStyle()).copyWith(
+          fontWeight: FontWeight.w700,
+          color: appleColorsOf(context).label,
+        ),
+        (text.titleLarge ?? const TextStyle()).copyWith(
+          fontWeight: FontWeight.w600,
+          color: appleColorsOf(context).label,
+        ),
+        (text.labelMedium ?? const TextStyle()).copyWith(
+          color: appleColorsOf(context).secondaryLabel,
+        ),
+      ),
+    };
+  }
+
+  /// 页头行首图标块边长（展开, 收起）：M3E 40 → 28；Apple 30 → 22。
+  (double, double) get headerIconExtents => switch (this) {
+    SettingsKitStyle.expressive => (40, 28),
+    SettingsKitStyle.apple => (30, 22),
+  };
+
+  /// 「改过默认值」行的（行水平内缩, 行首图标位宽）：与共享设置行同一套几何——
+  /// M3E 取设计令牌的行内缩与 30 宽图标位；Apple 取 [FushiAppleMetrics]。
+  (double, double) modifiedRowMetrics(BuildContext context) => switch (this) {
+    SettingsKitStyle.expressive => (
+      FushiDesignTokens.of(context).spacing.rowHorizontal,
+      30,
+    ),
+    SettingsKitStyle.apple => (
+      FushiAppleMetrics.of(context).rowHorizontal,
+      FushiAppleMetrics.of(context).iconTileSize,
+    ),
+  };
+
+  /// 搜索命中片段的字样：M3E primaryContainer 底 + 粗体（墨水屏改下划线、不铺
+  /// 底）；Apple 强调色 semibold、不铺底。
+  TextStyle searchHighlight(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool eink = isEinkTheme(context);
+    return switch (this) {
+      SettingsKitStyle.expressive => TextStyle(
+        color: eink ? scheme.onSurface : scheme.onPrimaryContainer,
+        backgroundColor: eink ? null : scheme.primaryContainer,
+        fontWeight: FontWeight.w700,
+        decoration: eink ? TextDecoration.underline : null,
+      ),
+      SettingsKitStyle.apple => TextStyle(
+        color: appleColorsOf(context).accent,
+        fontWeight: FontWeight.w600,
+      ),
+    };
+  }
+
+  /// 分组标题（搜索结果按目的地分组）的字样：M3E titleSmall primary 粗体；Apple
+  /// 系统 footnote（分组表头）。
+  TextStyle? groupTitleStyle(BuildContext context) => switch (this) {
+    SettingsKitStyle.expressive =>
+      Theme.of(context).textTheme.titleSmall?.copyWith(
+        color: Theme.of(context).colorScheme.primary,
+        fontWeight: FontWeight.w700,
+      ),
+    SettingsKitStyle.apple => FushiAppleMetrics.of(
+      context,
+    ).footnoteStyle(context),
+  };
+
+  /// 分组卡片的底色：M3E 卡片表面令牌；Apple 二级 grouped 背景（inset grouped
+  /// 卡片）。
+  Color groupedCardSurface(BuildContext context) => switch (this) {
+    SettingsKitStyle.expressive => FushiDesignTokens.of(context).surfaces.card,
+    SettingsKitStyle.apple => appleColorsOf(context).secondaryGroupedBackground,
+  };
+
+  /// 全屏设置面板（设置搜索）的底色：M3E 页面表面令牌；Apple grouped 背景。
+  Color sheetBackground(BuildContext context) => switch (this) {
+    SettingsKitStyle.expressive => FushiDesignTokens.of(context).surfaces.page,
+    SettingsKitStyle.apple => appleColorsOf(context).groupedBackground,
+  };
+
+  /// 主题预设色块（边长 [extent]）在选中弹簧值 [v] 下的圆角：Apple 恒为圆；M3E
+  /// 选中时从圆变形成 12 圆角方块（Expressive 形状变形）。
+  double presetSwatchRadius(double extent, double v) => switch (this) {
+    SettingsKitStyle.expressive =>
+      (lerpDouble(extent / 2, 12, v) ?? extent / 2).clamp(4.0, extent / 2),
+    SettingsKitStyle.apple => extent / 2,
+  };
+
+  /// 当前步骤标记（直径 [extent]）在激活弹簧值 [c] 下的圆角：Apple 恒为圆；M3E
+  /// 激活时从圆变形成 0.3 倍边长的圆角方块（Expressive 形状变形）。
+  double activeStepRadius(double extent, double c) => switch (this) {
+    SettingsKitStyle.expressive => lerpDouble(extent / 2, extent * 0.3, c)!,
+    SettingsKitStyle.apple => extent / 2,
+  };
+
+  /// 主题预设卡色条的圆角：M3E 6 / Apple 4。
+  double get presetStripeRadius => switch (this) {
+    SettingsKitStyle.expressive => 6,
+    SettingsKitStyle.apple => 4,
+  };
+
+  /// 设置整页的底色。M3E 是页面底色；Apple 是 grouped 背景，[groupedForm]（macOS
+  /// 27 grouped form 的详情窗格）时取窗口底（深 #1E1E1E / 浅 #F5F5F5），外壳让
+  /// 内容区铺到窗口顶，这块底一直画到窗口按钮那一行，没有接缝。
+  Color pageBackground(BuildContext context, {required bool groupedForm}) =>
+      switch (this) {
+        SettingsKitStyle.expressive => fushiPageBackgroundColor(context),
+        SettingsKitStyle.apple => fushiPageBackgroundColorOr(
+          context,
+          groupedForm
+              ? FushiAppleMetrics.of(context).formBackground(context)
+              : appleColorsOf(context).groupedBackground,
+        ),
+      };
 }
+
+/// [SettingsKitStyle.toneColors] 的 Apple 一支：iOS 系统色实底 + 白色字形。
+(Color, Color) _appleToneColors(BuildContext context, SettingsIconTone tone) {
+  final bool dark = Theme.of(context).brightness == Brightness.dark;
+  final FushiAppleColors apple = appleColorsOf(context);
+  final Color fill = switch (tone) {
+    SettingsIconTone.blue => apple.accent,
+    SettingsIconTone.green => apple.success,
+    SettingsIconTone.orange => apple.warning,
+    SettingsIconTone.red => apple.destructive,
+    SettingsIconTone.gray => apple.secondaryLabel,
+    // 三种 iOS 系统色在 FushiAppleColors 里没有命名槽位，按 iOS HIG 的
+    // 明 / 暗两档取值（teal / purple / pink）。
+    SettingsIconTone.teal =>
+      dark ? const Color(0xFF40C8E0) : const Color(0xFF30B0C7),
+    SettingsIconTone.purple =>
+      dark ? const Color(0xFFBF5AF2) : const Color(0xFFAF52DE),
+    SettingsIconTone.pink =>
+      dark ? const Color(0xFFFF375F) : const Color(0xFFFF2D55),
+  };
+  return (fill, Colors.white);
+}
+
+/// [SettingsKitStyle.toneColors] 的 M3E 一支：ColorScheme 的三组强调 container。
+(Color, Color) _expressiveToneColors(
+  ColorScheme scheme,
+  SettingsIconTone tone,
+) => switch (tone) {
+  SettingsIconTone.blue ||
+  SettingsIconTone.teal => (scheme.primaryContainer, scheme.onPrimaryContainer),
+  SettingsIconTone.purple || SettingsIconTone.pink => (
+    scheme.tertiaryContainer,
+    scheme.onTertiaryContainer,
+  ),
+  SettingsIconTone.green || SettingsIconTone.orange => (
+    scheme.secondaryContainer,
+    scheme.onSecondaryContainer,
+  ),
+  SettingsIconTone.red => (scheme.errorContainer, scheme.onErrorContainer),
+  SettingsIconTone.gray => (
+    scheme.surfaceContainerHighest,
+    scheme.onSurfaceVariant,
+  ),
+};
 
 /// 玻璃设计系统里设置详情正文的水平内边距：桌面 28（macOS 详情窗格的留白）、触屏
 /// 16（iOS inset grouped 卡片离屏幕边 16）。放在 kit 层而不是
@@ -122,20 +476,6 @@ double settingsGlassDetailHorizontalInset(BuildContext context) =>
     FushiAppleMetrics.of(context).desktop
     ? 28 * fushiAppleMacScale(context)
     : 16;
-
-/// M3E 圆角分级：大容器 28 / 内卡 20 / 小件 12（Apple 走 iOS 的 12 / 10 / 8）。
-class SettingsKitRadii {
-  const SettingsKitRadii._();
-
-  static double container(SettingsKitStyle style) =>
-      style == SettingsKitStyle.apple ? 12 : 28;
-
-  static double card(SettingsKitStyle style) =>
-      style == SettingsKitStyle.apple ? 10 : 20;
-
-  static double small(SettingsKitStyle style) =>
-      style == SettingsKitStyle.apple ? 8 : 12;
-}
 
 // -----------------------------------------------------------------------------
 // 弹簧
@@ -173,43 +513,33 @@ class _SettingsSpringValueState extends State<SettingsSpringValue>
   // [didChangeDependencies] 里确定后，Apple 换成同刚度的临界阻尼弹簧。
   late FushiSpring _spring;
 
-  /// 当前弹簧按哪套设计系统建的；null = 还没读过主题（initState 建的是 M3E）。
-  bool? _apple;
+  /// 当前弹簧的参数（initState 建的是未经视觉语言调整的 [_baseSpring]）。
+  late SpringDescription _built;
 
-  SpringDescription _springFor({required bool apple}) {
-    final SpringDescription base =
-        widget.spring ?? fushiExpressiveDefaultSpatial;
-    if (!apple) return base;
-    return SpringDescription.withDampingRatio(
-      mass: base.mass,
-      stiffness: base.stiffness,
-      ratio: 1,
-    );
-  }
+  SpringDescription get _baseSpring =>
+      widget.spring ?? fushiExpressiveDefaultSpatial;
 
   @override
   void initState() {
     super.initState();
-    _spring = FushiSpring(
-      vsync: this,
-      initial: widget.value,
-      spring: _springFor(apple: false),
-    );
+    _built = _baseSpring;
+    _spring = FushiSpring(vsync: this, initial: widget.value, spring: _built);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final bool apple = isGlassDesign(context);
-    final bool rebuild = _apple == null ? apple : apple != _apple;
-    _apple = apple;
-    if (!rebuild) return;
+    final SpringDescription next = SettingsKitStyle.of(
+      context,
+    ).stateSpring(_baseSpring);
+    if (next.mass == _built.mass &&
+        next.stiffness == _built.stiffness &&
+        next.damping == _built.damping) {
+      return;
+    }
+    _built = next;
     final FushiSpring old = _spring;
-    _spring = FushiSpring(
-      vsync: this,
-      initial: old.target,
-      spring: _springFor(apple: apple),
-    );
+    _spring = FushiSpring(vsync: this, initial: old.target, spring: next);
     old.dispose();
   }
 
@@ -217,10 +547,7 @@ class _SettingsSpringValueState extends State<SettingsSpringValue>
   void didUpdateWidget(SettingsSpringValue oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value) {
-      _spring.animateTo(
-        widget.value,
-        animate: fushiExpressiveMotionEnabled(context),
-      );
+      _spring.animateTo(widget.value, animate: fushiMotionEnabled(context));
     }
   }
 
@@ -260,46 +587,7 @@ enum SettingsIconTone { blue, teal, green, orange, purple, pink, red, gray }
   if (isEinkTheme(context)) {
     return (scheme.surfaceContainerHighest, scheme.onSurface);
   }
-  final SettingsKitStyle resolved = style ?? SettingsKitStyle.of(context);
-  if (resolved == SettingsKitStyle.apple) {
-    final bool dark = Theme.of(context).brightness == Brightness.dark;
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color fill = switch (tone) {
-      SettingsIconTone.blue => apple.accent,
-      SettingsIconTone.green => apple.success,
-      SettingsIconTone.orange => apple.warning,
-      SettingsIconTone.red => apple.destructive,
-      SettingsIconTone.gray => apple.secondaryLabel,
-      // 三种 iOS 系统色在 FushiAppleColors 里没有命名槽位，按 iOS HIG 的
-      // 明 / 暗两档取值（teal / purple / pink）。
-      SettingsIconTone.teal =>
-        dark ? const Color(0xFF40C8E0) : const Color(0xFF30B0C7),
-      SettingsIconTone.purple =>
-        dark ? const Color(0xFFBF5AF2) : const Color(0xFFAF52DE),
-      SettingsIconTone.pink =>
-        dark ? const Color(0xFFFF375F) : const Color(0xFFFF2D55),
-    };
-    return (fill, Colors.white);
-  }
-  return switch (tone) {
-    SettingsIconTone.blue || SettingsIconTone.teal => (
-      scheme.primaryContainer,
-      scheme.onPrimaryContainer,
-    ),
-    SettingsIconTone.purple || SettingsIconTone.pink => (
-      scheme.tertiaryContainer,
-      scheme.onTertiaryContainer,
-    ),
-    SettingsIconTone.green || SettingsIconTone.orange => (
-      scheme.secondaryContainer,
-      scheme.onSecondaryContainer,
-    ),
-    SettingsIconTone.red => (scheme.errorContainer, scheme.onErrorContainer),
-    SettingsIconTone.gray => (
-      scheme.surfaceContainerHighest,
-      scheme.onSurfaceVariant,
-    ),
-  };
+  return (style ?? SettingsKitStyle.of(context)).toneColors(context, tone);
 }
 
 /// 分类 / 行首图标块。
@@ -325,32 +613,31 @@ class SettingsShapeIcon extends StatelessWidget {
   final double? size;
 
   @override
-  Widget build(BuildContext context) {
-    final SettingsKitStyle style = SettingsKitStyle.of(context);
-    if (style == SettingsKitStyle.apple) {
-      final (Color container, Color _) = settingsToneColors(
-        context,
-        tone,
-        style: style,
-      );
-      // 玻璃：图标不垫底色块（用户 2026-10-04「图标不要填充底」），只用 iOS
-      // 系统色给字形着色区分分类；占位宽度与 iOS 图标位一致，文字左缘对齐。
-      final double extent =
-          size ??
-          (FushiAppleMetrics.of(context).desktop
-              ? 22 * fushiAppleMacScale(context)
-              : 30);
-      return SizedBox.square(
-        dimension: extent,
-        child: Center(
-          child: FushiIcon(
-            icon,
-            size: extent * 0.78,
-            color: selected ? appleColorsOf(context).onAccent : container,
-          ),
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildExpressive, apple: _buildApple);
+
+  Widget _buildApple(BuildContext context) {
+    final (Color container, Color _) = settingsToneColors(context, tone);
+    // 玻璃：图标不垫底色块（用户 2026-10-04「图标不要填充底」），只用 iOS
+    // 系统色给字形着色区分分类；占位宽度与 iOS 图标位一致，文字左缘对齐。
+    final double extent =
+        size ??
+        (FushiAppleMetrics.of(context).desktop
+            ? 22 * fushiAppleMacScale(context)
+            : 30);
+    return SizedBox.square(
+      dimension: extent,
+      child: Center(
+        child: FushiIcon(
+          icon,
+          size: extent * 0.78,
+          color: selected ? appleColorsOf(context).onAccent : container,
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  Widget _buildExpressive(BuildContext context) {
     // M3E 同样不垫色块（用户 2026-10-29「这些图标底色都去掉」，与 Apple 版和
     // 二级导航行一致）：裸字形统一 primary 实色（见 settingsToneGlyphColor），
     // 宽窄屏同色；占位宽度保持原块边长，标题左缘不漂移。
@@ -477,9 +764,10 @@ class _SettingsSearchBarState extends State<SettingsSearchBar> {
 
   @override
   Widget build(BuildContext context) {
-    final Widget field = SettingsKitStyle.of(context) == SettingsKitStyle.apple
-        ? _buildApple(context)
-        : _buildExpressive(context);
+    final Widget field = FushiSkinSwitch(
+      material: _buildExpressive,
+      apple: _buildApple,
+    );
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -583,14 +871,9 @@ class SettingsCountBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
-    final Color fill = apple
-        ? appleColorsOf(context).tertiaryFill
-        : scheme.secondaryContainer;
-    final Color fg = apple
-        ? appleColorsOf(context).secondaryLabel
-        : scheme.onSecondaryContainer;
+    final (Color fill, Color fg) = SettingsKitStyle.of(
+      context,
+    ).countBadgeColors(context);
     return DecoratedBox(
       decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),
       child: Padding(
@@ -629,17 +912,11 @@ class SettingsEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
-    final Widget glyph = apple
-        ? FushiIcon(icon, size: 44, color: appleColorsOf(context).tertiaryLabel)
-        : SettingsShapeIcon(
-            icon: icon,
-            tone: SettingsIconTone.purple,
-            size: 72,
-            selected: false,
-          );
+    final SettingsKitStyle style = SettingsKitStyle.of(context);
+    final Widget glyph = style.emptyStateGlyph(context, icon);
+    final (TextStyle? titleStyle, TextStyle? messageStyle) = style
+        .emptyStateText(context);
     return FushiStaggeredEntrance(
       index: 0,
       child: Padding(
@@ -652,31 +929,10 @@ class SettingsEmptyState extends StatelessWidget {
           children: <Widget>[
             glyph,
             SizedBox(height: tokens.spacing.card),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: apple
-                  ? theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: appleColorsOf(context).label,
-                    )
-                  : theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-            ),
+            Text(title, textAlign: TextAlign.center, style: titleStyle),
             if (message != null) ...<Widget>[
               SizedBox(height: tokens.spacing.gap),
-              Text(
-                message!,
-                textAlign: TextAlign.center,
-                style: apple
-                    ? theme.textTheme.bodyMedium?.copyWith(
-                        color: appleColorsOf(context).secondaryLabel,
-                      )
-                    : theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-              ),
+              Text(message!, textAlign: TextAlign.center, style: messageStyle),
             ],
             if (action != null) ...<Widget>[
               SizedBox(height: tokens.spacing.card),
@@ -697,22 +953,15 @@ class SettingsLoadingState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return Padding(
       padding: EdgeInsets.all(tokens.spacing.section),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (apple)
-            // 固定 Apple（Cupertino）指示器：.adaptive() 按平台选，Windows / Android
-            // 上 Apple 设计系统仍会出 Material 圆圈。
-            fushiAppleActivityIndicator(context, size: 28, radius: 12)
-          else
-            FushiExpressiveLoadingIndicator(
-              contained: true,
-              semanticsLabel: label,
-            ),
+          SettingsKitStyle.of(
+            context,
+          ).loadingIndicator(context, semanticsLabel: label),
           if (label != null) ...<Widget>[
             SizedBox(height: tokens.spacing.card),
             Text(label!, textAlign: TextAlign.center),
@@ -835,7 +1084,7 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
     final ThemeData theme = Theme.of(context);
     final double p = fushiMastheadProgressOf(
       compact: fushiMastheadCompact(context),
-      motionEnabled: fushiExpressiveMotionEnabled(context),
+      motionEnabled: fushiMotionEnabled(context),
       offset: _mastheadOffset,
     );
     final String? subtitle = widget.subtitle;
@@ -900,78 +1149,29 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
   Widget _buildHeader(BuildContext context) {
     final SettingsKitStyle style = SettingsKitStyle.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final bool apple = style == SettingsKitStyle.apple;
     // 与共享悬浮工具栏（fushi_floating_toolbar.dart 的 FushiFloatingTopBar）
     // 同一套胶囊：同色板、同阴影 / 发丝描边；展开态胶囊淡出成纯文字标题。
     final Color pillColor = fushiFloatingToolbarPalette(context).container;
-    // Apple：返回 / 动作是常驻的透明玻璃圆钮 / 胶囊（[FushiFloatingPill] 的
-    // Apple 形态，iOS 26 bar button 尺寸），标题是纯文字（iOS 导航栏标题不进
-    // 胶囊）；MD3 三块实色胶囊同高 [kFushiFloatingToolbarCompactExtent]。
-    final double extent = apple
-        ? fushiAppleFloatingExtent(context)
-        : kFushiFloatingToolbarCompactExtent;
+    final double extent = style.headerControlExtent(context);
     Widget capsule({
       required Widget child,
       required double t,
-      OutlinedBorder appleShape = const StadiumBorder(),
-    }) {
-      if (apple) {
-        return FushiFloatingPill(
-          color: pillColor,
-          shape: appleShape,
-          padding: EdgeInsets.zero,
-          child: child,
-        );
-      }
-      final double c = t.clamp(0.0, 1.0);
-      return Stack(
-        children: <Widget>[
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Opacity(
-                opacity: c,
-                child: DecoratedBox(
-                  decoration: fushiFloatingPillDecoration(
-                    context,
-                    color: pillColor,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          child,
-        ],
-      );
-    }
-
-    final TextStyle expandedTitle = apple
-        ? (theme.textTheme.headlineLarge ?? const TextStyle()).copyWith(
-            fontWeight: FontWeight.w700,
-            color: appleColorsOf(context).label,
-          )
-        : (theme.textTheme.headlineSmall ?? const TextStyle()).copyWith(
-            fontWeight: FontWeight.w700,
-            color: scheme.onSurface,
-          );
-    final TextStyle collapsedTitle = apple
-        ? (theme.textTheme.titleLarge ?? const TextStyle()).copyWith(
-            fontWeight: FontWeight.w600,
-            color: appleColorsOf(context).label,
-          )
-        : (theme.textTheme.titleMedium ?? const TextStyle()).copyWith(
-            fontWeight: FontWeight.w700,
-            color: scheme.onSurface,
-          );
-    final TextStyle subtitleStyle = apple
-        ? (theme.textTheme.labelMedium ?? const TextStyle()).copyWith(
-            color: appleColorsOf(context).secondaryLabel,
-          )
-        : (theme.textTheme.labelMedium ?? const TextStyle()).copyWith(
-            color: scheme.primary,
-            fontWeight: FontWeight.w600,
-          );
+      OutlinedBorder shape = const StadiumBorder(),
+    }) => style.headerCapsule(
+      context,
+      child: child,
+      t: t,
+      color: pillColor,
+      shape: shape,
+    );
+    final (
+      TextStyle expandedTitle,
+      TextStyle collapsedTitle,
+      TextStyle subtitleStyle,
+    ) = style.headerTextStyles(
+      context,
+    );
+    final (double iconExpanded, double iconCollapsed) = style.headerIconExtents;
 
     return SettingsSpringValue(
       value: _collapsed ? 1 : 0,
@@ -989,7 +1189,7 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
                 SettingsShapeIcon(
                   icon: widget.leadingIcon!,
                   tone: widget.leadingTone,
-                  size: lerpDouble(apple ? 30 : 40, apple ? 22 : 28, c),
+                  size: lerpDouble(iconExpanded, iconCollapsed, c),
                 ),
                 SizedBox(width: tokens.spacing.gap + 4),
               ],
@@ -1051,7 +1251,7 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
               if (widget.onBack != null) ...<Widget>[
                 capsule(
                   t: 1,
-                  appleShape: const CircleBorder(),
+                  shape: const CircleBorder(),
                   child: FushiFillSlot.wrap(
                     extent: Size.square(extent),
                     shape: const CircleBorder(),
@@ -1079,7 +1279,12 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
                         child: titleBlock,
                       ),
                     );
-                    return apple ? title : capsule(t: t, child: title);
+                    return style.headerTitle(
+                      context,
+                      child: title,
+                      t: t,
+                      color: pillColor,
+                    );
                   }(),
                 ),
               ),
@@ -1087,7 +1292,7 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
                 SizedBox(width: tokens.spacing.gap),
                 capsule(
                   t: math.max(t, 0.6),
-                  appleShape:
+                  shape:
                       widget.actions.length == 1 &&
                           fushiIsChromeIconButton(widget.actions.single)
                       ? const CircleBorder()
@@ -1339,22 +1544,18 @@ class _JumpChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return FushiSkinSwitch(material: _buildExpressive, apple: _buildApple);
+  }
+
+  /// M3E（含墨水屏）：surfaceContainerHigh 胶囊，选中换 secondaryContainer 并
+  /// 变宽（M3E 按钮组「选中项变宽」）；墨水屏选中加 2px 描边。
+  Widget _buildExpressive(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
     final bool eink = isEinkTheme(context);
-    if (apple && !eink) return _buildApple(context);
-    final Color idle = apple
-        ? appleColorsOf(context).tertiaryFill
-        : scheme.surfaceContainerHigh;
-    final Color active = apple
-        ? appleColorsOf(context).accent
-        : scheme.secondaryContainer;
-    final Color idleFg = apple
-        ? appleColorsOf(context).label
-        : scheme.onSurfaceVariant;
-    final Color activeFg = apple
-        ? appleColorsOf(context).onAccent
-        : scheme.onSecondaryContainer;
+    final Color idle = scheme.surfaceContainerHigh;
+    final Color active = scheme.secondaryContainer;
+    final Color idleFg = scheme.onSurfaceVariant;
+    final Color activeFg = scheme.onSecondaryContainer;
     return KeyedSubtree(
       key: valueKey,
       child: SettingsSpringValue(
@@ -1372,14 +1573,10 @@ class _JumpChip extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: onTap,
-                // Apple：按下变淡、不扩散水波纹（iOS 胶囊按钮的按压反馈）。
-                splashFactory: apple ? NoSplash.splashFactory : null,
-                highlightColor: apple ? appleColorsOf(context).fill : null,
                 child: Padding(
-                  // 选中胶囊变宽（M3E 按钮组「选中项变宽」）；Apple 只换填色，
-                  // 不变形。
+                  // 选中胶囊变宽（M3E 按钮组「选中项变宽」）。
                   padding: EdgeInsets.symmetric(
-                    horizontal: apple ? 14 : lerpDouble(14, 20, t)!,
+                    horizontal: lerpDouble(14, 20, t)!,
                     vertical: 7,
                   ),
                   child: Text(
@@ -1425,16 +1622,12 @@ class SettingsModifiedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
-    final Color dot = apple ? appleColorsOf(context).accent : scheme.primary;
+    final Color dot = FushiRoleColors.of(context).accent;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double horizontalInset = apple
-        ? FushiAppleMetrics.of(context).rowHorizontal
-        : tokens.spacing.rowHorizontal;
-    final double iconWidth = apple
-        ? FushiAppleMetrics.of(context).iconTileSize
-        : 30; // Matches the shared settings row's leading icon slot.
+    // 与共享设置行的行内缩 / 行首图标位一致。
+    final (double horizontalInset, double iconWidth) = SettingsKitStyle.of(
+      context,
+    ).modifiedRowMetrics(context);
     final double labelWidth =
         (kSettingsRowLabelMinWidth * MediaQuery.textScalerOf(context).scale(1))
             .clamp(kSettingsRowLabelMinWidth, 2 * kSettingsRowLabelMinWidth)
@@ -1544,11 +1737,8 @@ class SettingsDangerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
-    final Color danger = apple
-        ? appleColorsOf(context).destructive
-        : scheme.error;
+    final double? iconSize = SettingsKitStyle.of(context).dangerIconSize;
+    final Color danger = FushiRoleColors.of(context).destructive;
     return FushiPressScale(
       child: FushiListItem(
         leading: icon == null
@@ -1556,7 +1746,7 @@ class SettingsDangerRow extends StatelessWidget {
             : SettingsShapeIcon(
                 icon: icon!,
                 tone: SettingsIconTone.red,
-                size: apple ? null : 36,
+                size: iconSize,
               ),
         title: Text(
           title,
@@ -1594,6 +1784,63 @@ class SettingsKitScaffold extends StatefulWidget {
     this.bodyConsumesTopPadding = false,
     this.subtitle,
   });
+
+  /// 静态行列表页（字体推荐、自由软件声明、选项选择页…）：正文是一列
+  /// [children]，滚到叠放的页头底下；[bottom] 钉在列表下方、不随内容滚动
+  /// （多选态的批量操作栏）。原 `AdaptiveSettingsScaffold` 并入这里——设置子页
+  /// 只有这一套整页壳（架构重构 O3）。
+  SettingsKitScaffold.list({
+    required this.title,
+    required List<Widget> children,
+    super.key,
+    this.actions = const <Widget>[],
+    this.subtitle,
+    this.floatingActionButton,
+    EdgeInsetsGeometry? padding,
+    Widget? bottom,
+  }) : leadingIcon = null,
+       leadingTone = SettingsIconTone.blue,
+       showBack = true,
+       sections = const <(String, String)>[],
+       bodyConsumesTopPadding = true,
+       bodyBuilder =
+           ((
+             BuildContext context,
+             ScrollController controller,
+             SettingsSectionSpy _,
+           ) => _listBody(context, controller, children, padding, bottom));
+
+  static Widget _listBody(
+    BuildContext context,
+    ScrollController controller,
+    List<Widget> children,
+    EdgeInsetsGeometry? padding,
+    Widget? bottom,
+  ) {
+    final EdgeInsetsGeometry listPadding =
+        padding ??
+        EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          8 + MediaQuery.paddingOf(context).bottom,
+        );
+    final Widget list = ListView(
+      controller: controller,
+      // 列表滚到叠放的页头底下：顶部内边距加上壳的页头让位。
+      padding: listPadding.add(
+        EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+      ),
+      children: children,
+    );
+    if (bottom == null) return list;
+    return Column(
+      children: <Widget>[
+        Expanded(child: list),
+        bottom,
+      ],
+    );
+  }
 
   final String title;
 
@@ -1716,22 +1963,11 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool form = _appleForm(context);
-    // grouped form：详情窗格是 macOS 27 的窗口底（深 #1E1E1E / 浅 #F5F5F5），
-    // 外壳让内容区铺到窗口顶，这块底一直画到窗口按钮那一行，没有接缝。
-    final Color page = form
-        ? fushiPageBackgroundColorOr(
-            context,
-            FushiAppleMetrics.of(context).formBackground(context),
-          )
-        : apple
-        ? fushiPageBackgroundColorOr(
-            context,
-            appleColorsOf(context).groupedBackground,
-          )
-        : fushiPageBackgroundColor(context);
+    final bool form = _groupedFormPane(context);
+    final Color page = SettingsKitStyle.of(
+      context,
+    ).pageBackground(context, groupedForm: form);
     final bool canPop =
         widget.showBack && (ModalRoute.of(context)?.canPop ?? false);
     // 正文在 Builder 里构建：[bodyBuilder] 拿到的 context 在下面的 MediaQuery
@@ -1799,19 +2035,21 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
         );
       },
     );
-    final Widget column = form
-        ? FushiAppleFormScope(
-            child: _buildApple(
-              context,
-              jumpBar: jumpBar,
-              body: body,
-              canPop: canPop,
-              form: true,
-            ),
-          )
-        : apple || isGlassDesign(context)
-        ? _buildApple(context, jumpBar: jumpBar, body: body, canPop: canPop)
-        : _buildOverlaid(context, header: header, jumpBar: jumpBar, body: body);
+    final Widget column = FushiSkinSwitch(
+      material: (BuildContext context) =>
+          _buildOverlaid(context, header: header, jumpBar: jumpBar, body: body),
+      apple: (BuildContext context) => form
+          ? FushiAppleFormScope(
+              child: _buildApple(
+                context,
+                jumpBar: jumpBar,
+                body: body,
+                canPop: canPop,
+                form: true,
+              ),
+            )
+          : _buildApple(context, jumpBar: jumpBar, body: body, canPop: canPop),
+    );
     // 独立路由页用 Scaffold（SnackBar / 键盘避让都要它）；嵌在宽屏右窗格时
     // 只铺 Material，不再套第二层 Scaffold。
     if (widget.showBack) {
@@ -2060,13 +2298,11 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
     );
   }
 
-  /// 本页是否按 macOS 27 grouped form 排：Apple 设计系统、宽屏主从的详情窗格
-  /// （不画返回钮的那一种）、桌面档宽窗。
-  bool _appleForm(BuildContext context) =>
-      !widget.showBack &&
-      (SettingsKitStyle.of(context) == SettingsKitStyle.apple ||
-          isGlassDesign(context)) &&
-      FushiAppleMetrics.of(context).desktop;
+  /// 本页在 Apple 设计系统下是否按 macOS 27 grouped form 排：宽屏主从的详情窗格
+  /// （不画返回钮的那一种）、桌面档宽窗。只在 Apple 一支（整页底色、整页排法）
+  /// 里起作用。
+  bool _groupedFormPane(BuildContext context) =>
+      !widget.showBack && FushiAppleMetrics.of(context).desktop;
 
   /// grouped form 工具栏行里的分组跳转条（页内 ≥ 2 个带标题分组才有）：接在
   /// 标题后、左边留 16，选中项中性灰圆角底（[_JumpChip] 的 Apple 形态）。
@@ -2162,9 +2398,7 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
                           ? 0
                           : fushiMastheadProgressOf(
                               compact: fushiMastheadCompact(context),
-                              motionEnabled: fushiExpressiveMotionEnabled(
-                                context,
-                              ),
+                              motionEnabled: fushiMotionEnabled(context),
                               offset: _controller.positions.first.pixels,
                             ),
                     ),

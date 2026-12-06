@@ -13,13 +13,18 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoNumberToken;
 
 /// 逻辑集的稳定键，`S01E05` 形态（季 / 集各至少两位补零）。
 ///
 /// 订阅条目的 `logicalItemKey`、下载任务文件的集号判重都用这一个形态。
+///
+/// **格式冻结**：这是持久键（已落库的订阅条目 / 任务文件靠它判重），与磁盘命名
+/// 规则（video_library_naming.dart 的 `videoEpisodeToken`）各自独立，命名规则改了
+/// 它也不跟着变；只共用补零 helper [videoNumberToken]。
 String videoEpisodeKey(int season, int episode) =>
-    'S${season.toString().padLeft(2, '0')}'
-    'E${episode.toString().padLeft(2, '0')}';
+    'S${videoNumberToken(season)}E${videoNumberToken(episode)}';
 
 final RegExp _episodeKeyEpisodePattern = RegExp(r'E(\d+)$');
 
@@ -57,7 +62,7 @@ class VideoLibraryPresence {
 
   /// 第 [season] 季里最大的集号；这一季一集都没有则为 null。
   int? highestEpisodeOf(int season) {
-    final String prefix = 'S${season.toString().padLeft(2, '0')}E';
+    final String prefix = 'S${videoNumberToken(season)}E';
     return _highest(
       managedEpisodeKeys.where((String k) => k.startsWith(prefix)),
     );
@@ -81,8 +86,9 @@ class VideoLibraryPresence {
 /// - [mediaKind] 为电影时没有集可扫（订阅侧用 `movie` 逻辑键判重），但作品
 ///   身份照查：`inLibrary` / `workId` 对已刮到的剧场版必须为真，否则 AI 下载
 ///   流程会把库里已有的电影再下一遍。
-/// - provider 归一为 `trim().toLowerCase()`、externalId 归一为 `trim()`；
-///   归一后任一为空也返回 [VideoLibraryPresence.none]。
+/// - provider 归一为 [videoIdentityFold]、externalId 归一为 [videoIdentityTrim]（视频
+///   元数据身份的唯一口径，与按身份查库的 SQL 表达式同一函数）；归一后任一为空也
+///   返回 [VideoLibraryPresence.none]。
 /// - 任务扫描与合集扫描的取舍见函数体内注释。
 Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   FushiDatabase database, {
@@ -90,8 +96,8 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
   required String externalId,
   required VideoMetadataMediaKind mediaKind,
 }) async {
-  final String provider = metadataProvider.trim().toLowerCase();
-  final String normalizedExternalId = externalId.trim();
+  final String provider = videoIdentityFold(metadataProvider);
+  final String normalizedExternalId = videoIdentityTrim(externalId);
   if (provider.isEmpty || normalizedExternalId.isEmpty) {
     return VideoLibraryPresence.none;
   }
@@ -108,10 +114,17 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     );
   }
   final Set<String> result = <String>{};
+  // 身份查询按 [videoIdentityFold] 两边相等筛（外部 id 大小写不敏感），是这里口径的
+  // 超集；外部 id 在这里区分大小写，用同一套函数逐行收窄。
   bool sameIdentity(VideoDownloadJobRow job) =>
-      job.metadataProvider?.trim().toLowerCase() == provider &&
-      job.externalId?.trim() == normalizedExternalId;
-  for (final VideoDownloadJobRow job in await database.getVideoDownloadJobs()) {
+      videoIdentityFold(job.metadataProvider ?? '') == provider &&
+      videoIdentityTrim(job.externalId ?? '') == normalizedExternalId;
+  for (final VideoDownloadJobRow job
+      in await database.getVideoDownloadJobsByMetadataIdentities(
+        <({String provider, String externalId})>[
+          (provider: provider, externalId: normalizedExternalId),
+        ],
+      )) {
     // 只有 active / completed 的任务才算「这一集的文件已经有人管」。
     //
     // 这份判据与订阅侧的 `subscriptionItemStillClaimed` **不同**且有意不同：
@@ -156,7 +169,9 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
       item.entryKey,
     );
     if (book == null) continue;
-    final VideoNameInfo parsed = parseVideoFilename(book.videoPath);
+    final VideoNameInfo parsed = parseVideoFilename(
+      rootRegistry.localPathOrEmpty(book.videoPath),
+    );
     final int? episode = parsed.episode;
     if (episode == null || episode <= 0) continue;
     result.add(videoEpisodeKey(parsed.season ?? 1, episode));

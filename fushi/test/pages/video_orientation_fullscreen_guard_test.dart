@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart' show compactCode;
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫 (TODO-149 / BUG-221): 删除视频竖屏模式 + 双击暂停 + 返回手势直接退出。
@@ -252,10 +253,22 @@ void main() {
         isTrue,
         reason: '移动端 _toggleVideoFullscreen 必须 no-op (否则全屏路由进栈 两段式返回)',
       );
+      // 切全屏按画面来源分流（BUG-5839）：本机播放器驱动推 / 退全屏路由
+      // （_pushNeutralizedVideoFullscreen），网页档走窗口全屏。移动端闸门必须排在
+      // 交给驱动之前，任一来源都进不了全屏路由。
       final int gate = body.indexOf('if (isMobilePlatform) return;');
-      final int push = body.indexOf('_pushNeutralizedVideoFullscreen(context)');
+      final int push = body.indexOf('_driver.toggleFullscreen(context)');
       expect(gate, greaterThanOrEqualTo(0));
       expect(push, greaterThan(gate), reason: '移动端早返回必须排在进全屏路由之前');
+      expect(
+        compactCode(src),
+        contains(
+          'Future<void>toggleFullscreen(BuildContextcontext)=>isFullscreen(context)'
+          '?_state._exitVideoFullscreen(context)'
+          ':_state._pushNeutralizedVideoFullscreen(context);',
+        ),
+        reason: '本机播放器驱动切全屏 = 推 / 退全屏路由（唯一推路由处在移动端闸门之后）',
+      );
     });
 
     test('移动端隐藏全屏按钮 (底栏无全屏入口, 永不进全屏路由)', () {

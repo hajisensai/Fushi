@@ -162,7 +162,7 @@ void main() {
               in await repo.getCollectionItems(c.id))
             if (await repo.getByBookUid(item.entryKey)
                 case final VideoBookRow row)
-              p.normalize(row.videoPath),
+              p.normalize(rootRegistry.localPathOrEmpty(row.videoPath)),
         ];
       }
       return result;
@@ -192,7 +192,10 @@ void main() {
       final List<VideoBookRow> all = await VideoBookRepository(db).listAll();
       expect(
         all.where(
-          (VideoBookRow r) => r.videoPath.toLowerCase().endsWith('.vob'),
+          (VideoBookRow r) => rootRegistry
+              .localPathOrEmpty(r.videoPath)
+              .toLowerCase()
+              .endsWith('.vob'),
         ),
         isEmpty,
       );

@@ -10,7 +10,6 @@ import 'video_fushi_page_source_corpus.dart';
 void main() {
   late String modeSrc;
   late String prefsSrc;
-  late String appModelSrc;
   late String pageSrc;
 
   // 阶段B：沉浸模式行声明移入 settings_schema_video.dart（唯一真相源），
@@ -32,7 +31,6 @@ void main() {
 
     modeSrc = readOrEmpty('lib/src/media/video/video_immersive_mode.dart');
     prefsSrc = readOrEmpty('lib/src/models/preferences_repository.dart');
-    appModelSrc = File('lib/src/models/app_model.dart').readAsStringSync();
     // TODO-590 batch16: `onCharTap: _handleSubtitleLookupTap,` 在 _buildVideoControlsInner
     // 已搬到 video_fushi/layout.part.dart，故读「主壳 + 全部 part」合并语料；本测试其余
     // pageSrc 断言（_videoImmersiveMode 等 getter、_handleVideoPointerUp / _handleSecondaryTap
@@ -96,9 +94,10 @@ void main() {
       reason: 'immersive mode must persist in preferences',
     );
     expect(
-      appModelSrc.contains('VideoImmersiveMode get videoImmersiveMode'),
+      prefsSrc.contains('VideoImmersiveMode get videoImmersiveMode'),
       isTrue,
-      reason: 'AppModel must expose the video immersive mode preference',
+      reason:
+          'PreferencesRepository must expose the video immersive mode preference',
     );
   });
 
@@ -300,7 +299,7 @@ void main() {
     );
     expect(
       pageSrc.contains(
-        'onImmersiveModeChanged: appModel.setVideoImmersiveMode',
+        'onImmersiveModeChanged: appModel.prefsRepo.setVideoImmersiveMode',
       ),
       isTrue,
       reason: '播放页必须把沉浸模式回调接到持久化',

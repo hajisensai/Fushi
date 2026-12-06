@@ -26,7 +26,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: 'scan.epub',
-        extractDir: '/books/$key',
+        extractDir: rootRegistry.toStored('/books/$key'),
         chapterCount: 12,
         chaptersJson: '["c1","c2"]',
         importedAt: 1700000000000,
@@ -63,7 +63,11 @@ void main() {
     expect(row.mangaReadingMode, isNull, reason: 'null = 跟随按页图比例自动判定');
     // 不该被动到的列。
     expect(row.bookKey, key, reason: '主键不变是整个转化设计的地基');
-    expect(row.extractDir, '/books/$key', reason: '三种格式共用同一个书目录');
+    expect(
+      rootRegistry.resolveNullable(row.extractDir),
+      '/books/$key',
+      reason: '三种格式共用同一个书目录',
+    );
     expect(row.title, key);
     expect(row.author, '作者');
   });
@@ -161,9 +165,12 @@ void main() {
       coverPath: 'images/page_0001.png',
     );
 
-    final ReaderPositionRow? pos = await db.getReaderPosition(bookUid);
-    expect(pos, isNotNull, reason: '进度行按 bookUid 关联，身份不变就不该丢');
+    // L1：漫画的书级进度是本地卷那一章的状态，换格式时进度跟着搬过去（页码与时刻不丢）。
+    expect(await db.getReaderPosition(bookUid), isNull);
+    final BookPosition? pos = await db.getBookPosition(bookUid);
+    expect(pos, isNotNull, reason: '进度按 bookUid 关联，身份不变就不该丢');
     expect(pos!.sectionIndex, 3);
+    expect(pos.updatedAt, 1700000000000);
     expect((await db.getEpubBook(key))!.completedAt, isNotNull);
   });
 
@@ -211,7 +218,7 @@ void main() {
         bookKey: 'Another',
         title: 'Another',
         epubPath: 'other.epub',
-        extractDir: '/books/Another',
+        extractDir: rootRegistry.toStored('/books/Another'),
         chapterCount: 5,
         chaptersJson: '[]',
         importedAt: 1700000000000,
