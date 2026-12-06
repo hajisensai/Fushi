@@ -88,6 +88,9 @@ extension _FushiSyncServerLookup on FushiSyncServer {
   ///    400，绝不交给引擎；
   ///  * 单文件上限 [kRemoteDictionaryMediaMaxBytes]，超了 413；
   ///  * Content-Type 由服务端按扩展名判定（[dictionaryMediaMimeType]），不信客户端。
+  ///
+  /// 这里只给原始字节、不收 `ink`：单色 SVG 的着色由请求方自己的 `image://` 处理在
+  /// 本机做（`DictionaryMediaRequest.finish`），旧版对端也能着色。
   Future<shelf.Response> _handleRemoteDictionaryMedia(
     shelf.Request request,
     FutureOr<Uint8List?> Function(String, String) provider,
