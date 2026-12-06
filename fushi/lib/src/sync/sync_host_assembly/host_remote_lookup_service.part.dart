@@ -139,6 +139,8 @@ class _HostRemoteLookupService
         // 同 [_withForwardedMiningContext]：客户端搬不来字节的插图由本机词典补齐。
         writeHostDictionaryMedia: writeDictionaryMediaCache,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, st) {
       return RemoteMineLanding(
         remoteMineError(

@@ -73,6 +73,8 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_appearance_page.dar
 import 'package:fushi/src/pages/implementations/srs/srs_note_type_editor_page.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 enum AnkiSettingsPanel { connection, lapis, maintenance, fields, media }
 
@@ -1754,6 +1756,8 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       if (!mounted) return;
       setState(() => _ankiBackupImportedCount = count);
       FushiToast.show(msg: t.anki_backup_import_done(count: count));
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('AnkiSettings.importAnkiBackup', e, stack);
       if (mounted) FushiToast.show(msg: t.anki_backup_import_failed);

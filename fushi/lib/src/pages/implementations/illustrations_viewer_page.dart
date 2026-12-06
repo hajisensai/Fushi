@@ -4,7 +4,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show ReaderPosition, ReaderProgressStore;
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, NativeLibraryUnavailableError;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubBook, EpubImageRef;
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/opened_epub_book.dart'
@@ -155,6 +156,8 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
           ),
         );
       });
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('IllustrationsViewer.load', e, stack);
       if (mounted) setState(() => _error = e.toString());

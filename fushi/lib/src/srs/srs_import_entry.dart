@@ -607,6 +607,8 @@ Future<void> openSrsMinedHistoryImport(
       ),
       severity: ToastSeverity.success,
     );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, stack) {
     ErrorLogService.instance.log('openSrsMinedHistoryImport', e, stack);
     FushiToast.show(msg: srsActionFailedText(e), severity: ToastSeverity.error);

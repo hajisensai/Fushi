@@ -292,6 +292,8 @@ Future<VideoAudioMigrationReport> migrateAudioOnlyVideoBooksToMusic(
       );
       carried += sub.wrote;
       if (sub.keepRow) continue;
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (e) {
       errors.add(
         'subtitle ${rootRegistry.tryResolveNullable(r.videoPath)}: $e',

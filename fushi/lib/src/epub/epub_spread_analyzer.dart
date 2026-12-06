@@ -107,6 +107,8 @@ Map<int, bool> _analyzeInIsolate(List<_EdgePair> pairs) {
       final Uint8List rightBytes = File(pair.rightPath).readAsBytesSync();
       final double score = EpubEdgeMatcher.compareEdges(leftBytes, rightBytes);
       results[pair.chapterIndex] = score >= EpubEdgeMatcher.spreadThreshold;
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (_) {
       results[pair.chapterIndex] = false;
     }

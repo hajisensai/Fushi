@@ -910,6 +910,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
           bytes,
         );
         images.add((normOffset: ref.normOffset, bytes: downsampled));
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } catch (e, stack) {
         ErrorLogService.instance.log(
           'ReaderFushi.extractSelectionClipImages.read',

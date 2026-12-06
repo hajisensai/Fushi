@@ -1066,6 +1066,8 @@ class MangaDownloadService {
         _reportKeepAlive(next);
         try {
           await _run(next, active);
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } on Object catch (error, stack) {
           // _run 自己把失败落库；能到这里的是落库本身失败（库已关等）。
           ErrorLogService.instance.log(
@@ -1154,6 +1156,8 @@ class MangaDownloadService {
         );
         await _discardPartialDownload(job);
         return;
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } on Object catch (error, stack) {
         ErrorLogService.instance.log(
           'MangaDownloadService.download ${job.jobId}',
@@ -1485,6 +1489,8 @@ class MangaDownloadService {
           done += 1;
           await progress.report(done: done, total: pages.length);
           _reportKeepAlive(job, done: done, total: pages.length);
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } on Object catch (error, stack) {
           firstError ??= error;
           firstStack ??= stack;
