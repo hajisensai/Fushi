@@ -238,7 +238,14 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
       if (note.hasPendingDecision) 'pendingDecision': true,
       'cards': <Map<String, Object?>>[
         for (final SrsCardCacheRow c in await store.cardsOfNote(id))
-          if (!c.hidden) _cardJson(c, tree),
+          if (!c.hidden)
+            _cardJson(
+              c,
+              tree,
+              byRecall:
+                  c.queue == SrsQueue.review.wire &&
+                  store.instantActiveFor(tree, c.deckId),
+            ),
       ],
     };
   }),
@@ -698,25 +705,36 @@ Map<String, Object?> _browseItemJson(SrsBrowseRow c, SrsBrowseMode mode) =>
         'template': c.templateName,
         'queue': c.queue?.name,
         'dueInDays': c.dueInDays,
+        // RWKV 回忆率排队的复习卡没有到期天数（null 不等于今天到期）：dueNow = RWKV 此刻会出。
+        if (c.due case SrsBrowseDueByRecall(:final bool dueNow)) ...{
+          'byRecall': true,
+          'dueNow': dueNow,
+        },
         'reps': c.reps,
         'lapses': c.lapses,
       } else
         'cards': c.cardCount,
     };
 
-Map<String, Object?> _cardJson(SrsCardCacheRow c, SrsDeckTree tree) =>
-    <String, Object?>{
-      'id': c.id,
-      'deck': tree[c.deckId] == null ? c.deckId : tree.fullName(c.deckId),
-      'queue': c.queue,
-      if (c.dueDay != null) 'dueDay': c.dueDay,
-      if (c.dueAt != null) 'dueAt': c.dueAt,
-      'intervalDays': c.scheduledDays,
-      'reps': c.reps,
-      'lapses': c.lapses,
-      if (c.suspended) 'suspended': true,
-      if (c.flag != 0) 'flag': c.flag,
-    };
+/// [byRecall]：复习卡所在牌组此刻按 RWKV 回忆率排队（[SrsDbStore.instantActiveFor]）。这时存下的 `dueDay`
+/// 不排队、不给出去，免得调用方把它当到期日（浏览页曾因此把整个 RWKV 牌组显示成今天到期）。
+Map<String, Object?> _cardJson(
+  SrsCardCacheRow c,
+  SrsDeckTree tree, {
+  required bool byRecall,
+}) => <String, Object?>{
+  'id': c.id,
+  'deck': tree[c.deckId] == null ? c.deckId : tree.fullName(c.deckId),
+  'queue': c.queue,
+  if (byRecall) 'byRecall': true,
+  if (c.dueDay != null && !byRecall) 'dueDay': c.dueDay,
+  if (c.dueAt != null) 'dueAt': c.dueAt,
+  'intervalDays': c.scheduledDays,
+  'reps': c.reps,
+  'lapses': c.lapses,
+  if (c.suspended) 'suspended': true,
+  if (c.flag != 0) 'flag': c.flag,
+};
 
 Map<String, Object?> _editJson(SrsFieldEdit e) => <String, Object?>{
   'value': e.value,

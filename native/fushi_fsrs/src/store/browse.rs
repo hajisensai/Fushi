@@ -2493,7 +2493,8 @@ impl Session {
 
     /// 结果的一段行（`from..to`）：字符串列走 JSON（`[卡 id, 笔记 id, 排序字段, 牌组名, 笔记类型名, 牌组 id, 模板名, 标签,
     /// 字段摘要, 图片, 音频, 出处键, 出处 kind, 出处 JSON, 字段摘要各自的字段名, 笔记类型的模板数]`；模板数 > 1 时浏览页在卡片行上标出模板名），整数列每行 11 个 i64（小端）放进 `rows.i64`：`[队列 (0 新 /
-    /// 1 学习 / 2 复习 / 3 重学；-1 = 卡已不在), 到期天数 (i64::MIN = 没有), 旗标, 位 (1 暂停 / 2 搁置 / 4 待裁决), 该行
+    /// 1 学习 / 2 复习 / 3 重学；-1 = 卡已不在), 到期天数 (i64::MIN = 没有), 旗标, 位 (1 暂停 / 2 搁置 / 4 待裁决 /
+    /// 8 按 RWKV 此刻回忆率排队、没有到期天数 / 16 其中 RWKV 此刻会出，与 `is:due` 同口径), 该行
     /// 卡数, 复习次数, 遗忘次数, 间隔 (新卡 i64::MIN), 添加时刻, 修改时刻, 上次复习时刻 (i64::MIN = 没有)]`，小数列每行
     /// 2 个 f64 放进 `rows.f64`：`[难度, 保持率]`（NaN = 没有）。行的数据取会话里**此刻**的值（结果之后的写入已重读
     /// 进来）；字段原文 / 修改时刻 / 出处只为这一页的笔记读一次（[Session::ensure_detail]）。
@@ -2586,9 +2587,14 @@ impl Session {
                 preview_fields,
                 ty.map_or(0, |t| t.tpls.len()),
             ]));
+            // 按 RWKV 回忆率排队的复习卡没有到期天数（`DUE_NONE`），「到期」由位 8 / 16 说清：只给 None 时
+            // 调用方分不出「此刻会出」与「回忆率还高」，浏览页曾把整个 RWKV 牌组都显示成今天到期。
+            let by_recall = r.ctx.by_recall(c);
             let bits = i64::from(c.suspended)
                 | (i64::from(r.ctx.is_buried(c)) << 1)
-                | (i64::from(n.pending) << 2);
+                | (i64::from(n.pending) << 2)
+                | (i64::from(by_recall) << 3)
+                | (i64::from(by_recall && r.ctx.instant_due(c)) << 4);
             let modified = detail
                 .and_then(|d| d.modified)
                 .map_or(n.created, |m| m.max(n.created));
@@ -4089,6 +4095,65 @@ mod tests {
                 "{op}"
             );
         }
+    }
+
+    /// 按 RWKV 回忆率排队的复习卡：没有到期天数，行的位 8 标出「按回忆率」、位 16 标出「RWKV 此刻会出」（与 `is:due`
+    /// 同口径）。只给 None 时浏览页分不出两者，把整个 RWKV 牌组都显示成「今天到期」，复习页却一张不出。RWKV 不可用
+    /// （不带 `instant`）或牌组按 FSRS 排时照旧给到期天数、两位都不置。
+    #[test]
+    fn browse_rows_mark_recall_queued_reviews_and_which_are_due_now() {
+        let (d, _, deck) = rich_library();
+        let due_now = review_n1(&d);
+        let card2 = card_of_note(&d, N2);
+        d.core
+            .writer()
+            .unwrap()
+            .execute(
+                "UPDATE srs_cards_cache SET queue = 'review', stability = 300.0, difficulty = 5.0, scheduled_days = 600, \
+                 due_day = 0, reps = 9, last_reviewed_at = ?1 WHERE id = srs_id(?2)",
+                rusqlite::params![NOW - DAY, card2],
+            )
+            .unwrap();
+        let rwkv = json!({
+            "sort": {"col": "created", "asc": true},
+            "decks": {&deck: ["Default", true]},
+            "instant": [due_now],
+        });
+        let (_, rows) = query_rows(&d, &deck, rwkv);
+        let (a, b) = (rows.by_note(N1), rows.by_note(N2));
+        assert_eq!(rows.int(a, 1), DUE_NONE, "recall-queued: no due days");
+        assert_eq!(rows.int(b, 1), DUE_NONE, "recall-queued: no due days");
+        assert_eq!(rows.int(a, 3) & 24, 24, "by recall, and due now");
+        assert_eq!(rows.int(b, 3) & 24, 8, "by recall, recall still high");
+        let new = rows.by_note(N3);
+        assert_eq!(
+            rows.int(new, 3) & 24,
+            0,
+            "new cards are never recall-queued"
+        );
+
+        // RWKV 不可用：照旧按存下的到期日，两位都不置。
+        let (_, rows) = query_rows(
+            &d,
+            &deck,
+            json!({"sort": {"col": "created", "asc": true}, "decks": {&deck: ["Default", true]}}),
+        );
+        let b = rows.by_note(N2);
+        assert_ne!(
+            rows.int(b, 1),
+            DUE_NONE,
+            "RWKV unavailable: stored due date"
+        );
+        assert_eq!(rows.int(b, 3) & 24, 0);
+        // FSRS 牌组（排队方式为假）带了 instant 也不按回忆率。
+        let (_, rows) = query_rows(
+            &d,
+            &deck,
+            json!({"sort": {"col": "created", "asc": true}, "instant": [due_now]}),
+        );
+        let a = rows.by_note(N1);
+        assert_ne!(rows.int(a, 1), DUE_NONE);
+        assert_eq!(rows.int(a, 3) & 24, 0);
     }
 
     /// 行详情缓存只存取行要的投影：字段原文再长，会话里留下的也只是摘要（≤120 字符）和媒体文件名。

@@ -2382,6 +2382,24 @@ void main() {
           r.cardId: r,
       };
       expect(byId[cards[0]]!.dueInDays, isNull);
+      // 行自己说清「按回忆率、此刻会不会出」：只给 null 时浏览页把整个 RWKV 牌组都显示成今天到期。
+      expect(
+        byId[cards[0]]!.due,
+        isA<SrsBrowseDueByRecall>().having(
+          (SrsBrowseDueByRecall d) => d.dueNow,
+          'dueNow',
+          isTrue,
+        ),
+      );
+      expect(
+        byId[cards[1]]!.due,
+        isA<SrsBrowseDueByRecall>().having(
+          (SrsBrowseDueByRecall d) => d.dueNow,
+          'dueNow',
+          isFalse,
+        ),
+        reason: 'R 0.95 高于目标：按回忆率排队，但今天不出',
+      );
       await browse.close();
 
       final Map<String, SrsTermStatus> term = await f.store.lookupTermStatus(
@@ -2396,6 +2414,11 @@ void main() {
       )).report(futureDays: 3650)).future;
       expect(fallback.byRecall, 0);
       expect(fallback.total, 3);
+      final SrsBrowseSession fallbackBrowse = SrsBrowseSession(f.store);
+      for (final SrsBrowseRow r in await (await fallbackBrowse.query()).all()) {
+        expect(r.due, isA<SrsBrowseDueInDays>(), reason: 'RWKV 用不了：浏览也按存下的到期日');
+      }
+      await fallbackBrowse.close();
     });
   });
 
