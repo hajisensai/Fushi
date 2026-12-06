@@ -119,11 +119,7 @@ Future<String?> resolveLookupAudioUrl(
       );
   if (configured != null && configured.isNotEmpty) return configured;
   if (!ttsFallback) return configured;
-  return synthesizeLookupTtsFallback(
-    host,
-    request,
-    profileView: profileView,
-  );
+  return synthesizeLookupTtsFallback(host, request, profileView: profileView);
 }
 
 List<AudioSourceConfig> _lookupAudioSourceConfigs(
