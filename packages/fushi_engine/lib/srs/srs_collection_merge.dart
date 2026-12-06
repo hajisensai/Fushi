@@ -214,39 +214,65 @@ class SrsPendingCollectionMerge {
   final int? at;
 }
 
+/// 别的设备已经把本机的独立库 [from] 并进了本机的 [into]（`into` 的日志里有受信作者写的 `Join{from 的集合}`），本机还
+/// 单独绑着 [from]：要跟随（`collection_merge {follow: true}`，内核 `collection_merge.rs` 文件头「别的设备上跟随」）。
+class SrsJoinedElsewhere {
+  const SrsJoinedElsewhere({required this.from, required this.into});
+
+  final String from;
+  final String into;
+}
+
+/// 本机合并的收尾状态（`collection_merges`）：本机墓碑 [merges]，与别的设备已并掉、本机还拆着的独立库 [joined]。
+class SrsCollectionMergeState {
+  const SrsCollectionMergeState({required this.merges, required this.joined});
+
+  final List<SrsPendingCollectionMerge> merges;
+  final List<SrsJoinedElsewhere> joined;
+
+  bool get isEmpty => merges.isEmpty && joined.isEmpty;
+}
+
 /// 把独立库 [from] 并进共享库 [into] 之前的预览（读快照）。
 Future<SrsMergePreview> srsCollectionMergePreview(
   SrsCore core, {
   required String from,
   required String into,
 }) async => SrsMergePreview.fromJson(
-  await srsRunLibraryCommand(core, SrsKernelOp.collectionMergePreview, <
-    String,
-    Object?
-  >{
-    'profile': into,
-    'from': from,
-    'into': into,
-  }),
+  await srsRunLibraryCommand(
+    core,
+    SrsKernelOp.collectionMergePreview,
+    <String, Object?>{'profile': into, 'from': from, 'into': into},
+  ),
 );
 
 /// `collection_merge`（[SrsKernelOp.collectionMerge]）的参数（[srsCollectionMerge] 经核心句柄直发；共享库的副本开着时
 /// app 经它的 `sync2Command` 发同一份，回包里的 `bindingChanged` 让那份副本的缓存整份作废、重取身份）。
+/// [follow]：跟随别的设备上已做的合并（[SrsJoinedElsewhere]）——内核只在 [into] 里已有受信的 `Join` 时接受，不算冲突、
+/// 不写回，所以不带 [resolutions]。
 Map<String, Object?> srsCollectionMergeArgs({
   required String from,
   required String into,
   required int nowMs,
   Map<String, SrsMergeChoice> resolutions = const <String, SrsMergeChoice>{},
-}) => <String, Object?>{
-  'profile': into,
-  'from': from,
-  'into': into,
-  'now': nowMs,
-  'resolutions': <String, String>{
-    for (final MapEntry<String, SrsMergeChoice> e in resolutions.entries)
-      e.key: e.value.wire,
-  },
-};
+  bool follow = false,
+}) {
+  assert(
+    !follow || resolutions.isEmpty,
+    'a follow-up merge takes no resolutions',
+  );
+  return <String, Object?>{
+    'profile': into,
+    'from': from,
+    'into': into,
+    'now': nowMs,
+    'resolutions': <String, String>{
+      for (final MapEntry<String, SrsMergeChoice> e in resolutions.entries)
+        e.key: e.value.wire,
+    },
+    if (follow) 'follow': true,
+  };
+}
 
 /// 把独立库 [from] 整个并进共享库 [into]（内核一个写事务）。[resolutions]：冲突笔记 ID → 保留哪一边；没列的保留共享库。
 /// 调用方先作废 [from] 的副本（之后再写它的都会报错），之后把组合的 `srs.library` 恢复继承、再
@@ -257,6 +283,7 @@ Future<SrsMergeResult> srsCollectionMerge(
   required String into,
   required int nowMs,
   Map<String, SrsMergeChoice> resolutions = const <String, SrsMergeChoice>{},
+  bool follow = false,
 }) async => SrsMergeResult.fromJson(
   await srsRunLibraryCommand(
     core,
@@ -266,27 +293,36 @@ Future<SrsMergeResult> srsCollectionMerge(
       into: into,
       nowMs: nowMs,
       resolutions: resolutions,
+      follow: follow,
     ),
   ),
 );
 
-/// 本机还没收尾的合并（墓碑）。
-Future<List<SrsPendingCollectionMerge>> srsPendingCollectionMerges(
-  SrsCore core,
-) async {
+/// 本机还没收尾的合并（墓碑）与别的设备已并掉、本机还拆着的独立库。
+Future<SrsCollectionMergeState> srsCollectionMergeState(SrsCore core) async {
   final Map<String, Object?> r = await srsRunLibraryCommand(
     core,
     SrsKernelOp.collectionMerges,
   );
-  return <SrsPendingCollectionMerge>[
-    for (final Object? m in (r['merges'] as List<Object?>?) ?? const [])
-      if (m case final Map<Object?, Object?> x)
-        SrsPendingCollectionMerge(
-          from: x['from']! as String,
-          into: x['into'] as String?,
-          at: x['at'] as int?,
-        ),
-  ];
+  return SrsCollectionMergeState(
+    merges: <SrsPendingCollectionMerge>[
+      for (final Object? m in (r['merges'] as List<Object?>?) ?? const [])
+        if (m case final Map<Object?, Object?> x)
+          SrsPendingCollectionMerge(
+            from: x['from']! as String,
+            into: x['into'] as String?,
+            at: x['at'] as int?,
+          ),
+    ],
+    joined: <SrsJoinedElsewhere>[
+      for (final Object? m in (r['joined'] as List<Object?>?) ?? const [])
+        if (m case final Map<Object?, Object?> x)
+          SrsJoinedElsewhere(
+            from: x['from']! as String,
+            into: x['into']! as String,
+          ),
+    ],
+  );
 }
 
 /// 删掉 [from] 的墓碑（组合已恢复继承）。没有也不报错。

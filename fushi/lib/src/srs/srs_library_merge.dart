@@ -13,6 +13,11 @@
 ///    `srs.library` 拆分），之后它制卡 / 复习都落共享库。
 /// 5. **删墓碑**，再删独立库的媒体目录与 RWKV 快照。
 ///
+/// **别的设备上跟随**：设备 1 合并之后，设备 2 收到共享库的段，内核据共享库里受信的 `Join` 认出「本机这个独立库已被
+/// 并掉」（`collection_merges` 的 `joined`）。设备 2 主进程在同样的时机（[SrsLibraryMerger.finishPending]）对本机组合仍拆着
+/// 这个独立库、且共享库就是并它的那份的，按 1～5 同样的顺序做一次**跟随合并**（`follow`：不算冲突、不写回——裁决已在
+/// 设备 1 作为共享库里的修改发布，寄存器按 HLC 收敛；设备 2 上还没发出去的独立库操作随并集进共享库）。不再弹确认框。
+///
 /// 3 与 4 之间被杀：墓碑留着，主进程下次装载配置列表（`ProfileViewModel` 装载完成后）与进配置管理页时
 /// [SrsLibraryMerger.finishPending] 补做 4、5（数据早就在共享库里）。补做之前墓碑让内核拒绝给独立库的 uid 另建空集合
 /// （`identity` 报错），经它的打开 / 制卡明确失败，不会把新卡写进收尾后看不见的孤儿集合。4 之后、5 之前被杀同理
@@ -31,6 +36,8 @@ import 'package:fushi_core/fushi_core.dart' show ProfileRow;
 import 'package:fushi_engine/profile/combo/combo_srs_library.dart';
 import 'package:fushi_engine/srs/srs_collection_merge.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_profile_data.dart'
+    show srsRunLibraryCommand;
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart'
     show srsDeleteRwkvSnapshots;
@@ -193,78 +200,116 @@ class SrsLibraryMerger {
         ends.into != plan.intoUid) {
       throw SrsLibraryMergeStaleException(plan.profileId);
     }
-    final SrsStorage storage = await _openStorage();
-    final Directory support = await _deps.supportRoot();
-    final Directory fromMedia = SrsMediaStore.directoryFor(
-      support,
-      plan.fromUid,
-    );
-    await _copyMissing(
-      fromMedia,
-      SrsMediaStore.directoryFor(support, plan.intoUid),
-    );
-    final int now = _deps.clock().millisecondsSinceEpoch;
-    Future<SrsMergeResult> direct() => srsCollectionMerge(
-      storage.core,
+    return _run(
+      await _openStorage(),
       from: plan.fromUid,
       into: plan.intoUid,
+      resolutions: resolutions,
+      follow: false,
+      restoreInheritance: restoreInheritance,
+    );
+  }
+
+  /// 库文档第 1～5 步（手动合并与跟随共用）。
+  Future<SrsMergeResult> _run(
+    SrsStorage storage, {
+    required String from,
+    required String into,
+    required Map<String, SrsMergeChoice> resolutions,
+    required bool follow,
+    required Future<void> Function() restoreInheritance,
+  }) async {
+    final Directory support = await _deps.supportRoot();
+    await _copyMissing(
+      SrsMediaStore.directoryFor(support, from),
+      SrsMediaStore.directoryFor(support, into),
+    );
+    final int now = _deps.clock().millisecondsSinceEpoch;
+    final Map<String, Object?> args = srsCollectionMergeArgs(
+      from: from,
+      into: into,
       nowMs: now,
       resolutions: resolutions,
+      follow: follow,
+    );
+    Future<SrsMergeResult> direct() async => SrsMergeResult.fromJson(
+      await srsRunLibraryCommand(
+        storage.core,
+        SrsKernelOp.collectionMerge,
+        args,
+      ),
     );
     final SrsDbStore? active = await _deps.activeStore();
     final SrsMergeResult result;
-    if (active != null && active.profileUid == plan.fromUid) {
+    if (active != null && active.profileUid == from) {
       // 正看着独立库：在它最后一段独占区里并，之后它作废（库没了）。
-      await _deps.releaseForeign(plan.intoUid);
+      await _deps.releaseForeign(into);
       result = await active.retire(
         direct,
-        reason: 'library ${plan.fromUid} was merged into ${plan.intoUid}',
+        reason: 'library $from was merged into $into',
       );
-    } else if (active != null &&
-        active.isUsable &&
-        active.profileUid == plan.intoUid) {
+    } else if (active != null && active.isUsable && active.profileUid == into) {
       // 正看着共享库：经它发，回包的 `bindingChanged` 让它的缓存整份作废、重取身份（多了 Join、盐与并进来的内容）。
-      await _deps.releaseForeign(plan.fromUid);
+      await _deps.releaseForeign(from);
       result = SrsMergeResult.fromJson(
-        (await active.sync2Command(
-          SrsKernelOp.collectionMerge,
-          srsCollectionMergeArgs(
-            from: plan.fromUid,
-            into: plan.intoUid,
-            nowMs: now,
-            resolutions: resolutions,
-          ),
-        )).map,
+        (await active.sync2Command(SrsKernelOp.collectionMerge, args)).map,
       );
     } else {
-      await _deps.releaseForeign(plan.fromUid);
-      await _deps.releaseForeign(plan.intoUid);
+      await _deps.releaseForeign(from);
+      await _deps.releaseForeign(into);
       result = await direct();
     }
-    await _finish(storage, plan.fromUid, restoreInheritance);
+    await _finish(storage, from, restoreInheritance);
     return result;
   }
 
-  /// 补做内核已并完、组合还没恢复继承的合并（墓碑）。[restoreInheritance]：撤掉组合 id 的 `srs.library` 拆分（调用方在
-  /// 配置变更锁里给）。复习库打不开、或不是主进程时什么都不做。返回收尾了几条。
+  /// 补做内核已并完、组合还没恢复继承的合并（墓碑），再跟随别的设备上已做的合并（库文档「别的设备上跟随」）。
+  /// [restoreInheritance]：撤掉组合 id 的 `srs.library` 拆分（调用方在配置变更锁里给）。复习库打不开、或不是主进程时
+  /// 什么都不做。返回收尾 / 跟随了几条。
+  ///
+  /// 只跟随「本机组合此刻仍把这个独立库拆出来、且共享库就是并它的那份」的：组合已恢复继承（数据早在共享库）、共享库换了
+  /// 宿主（并它的不是本机此刻的共享库）、或没有组合拆着它的，都不动——那是不同的归属，不替用户合并。
   Future<int> finishPending({
     required Future<void> Function(int profileId) restoreInheritance,
   }) async {
     if (!_deps.isMainProcess()) return 0;
     final SrsStorage? storage = await _deps.storage();
     if (storage == null) return 0;
-    final List<SrsPendingCollectionMerge> pending =
-        await srsPendingCollectionMerges(storage.core);
-    if (pending.isEmpty) return 0;
+    final SrsCollectionMergeState state = await srsCollectionMergeState(
+      storage.core,
+    );
+    if (state.isEmpty) return 0;
     final List<ProfileRow> profiles = await _deps.profiles();
-    for (final SrsPendingCollectionMerge m in pending) {
+    int done = 0;
+    for (final SrsPendingCollectionMerge m in state.merges) {
       await _finish(storage, m.from, () async {
         for (final ProfileRow r in profiles) {
           if (r.uid == m.from) await restoreInheritance(r.id);
         }
       });
+      done++;
     }
-    return pending.length;
+    if (state.joined.isEmpty) return done;
+    final ComboSrsLibraries libraries = await _deps.libraries();
+    for (final SrsJoinedElsewhere j in state.joined) {
+      for (final ProfileRow r in profiles) {
+        if (r.uid != j.from) continue;
+        final ({String from, String into})? ends = endpointsOf(libraries, r.id);
+        if (ends == null || ends.from != j.from || ends.into != j.into) {
+          continue;
+        }
+        await _run(
+          storage,
+          from: j.from,
+          into: j.into,
+          resolutions: const <String, SrsMergeChoice>{},
+          follow: true,
+          restoreInheritance: () => restoreInheritance(r.id),
+        );
+        done++;
+      }
+    }
+    return done;
   }
 
   /// 库文档第 4、5 步：恢复继承 → 删墓碑 → 删独立库的媒体目录与 RWKV 快照（数据都已在共享库里）。

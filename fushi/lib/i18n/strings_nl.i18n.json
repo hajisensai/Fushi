@@ -11614,6 +11614,8 @@
   "srs_library_merge_done": "Merged into the shared review library",
   "srs_library_merge_empty": "(empty)",
   "srs_library_merge_failed": "Merge failed; nothing was changed",
+  "srs_library_merge_keep_all_merged": "Keep this library for all",
+  "srs_library_merge_keep_all_shared": "Keep the shared library for all",
   "srs_library_merge_keep_merged": "This library",
   "srs_library_merge_keep_shared": "Shared library",
   "srs_library_merge_no_conflicts": "No note differs between the two libraries.",

@@ -504,4 +504,172 @@ fn collection_merge_statements_use_their_keys() {
             "{q}: {plan:?}"
         );
     }
+    // `join_ix` 整表扫（每条 `Join` 一行），两边的 `collections` 按唯一键点查。
+    let mut stmt = c
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            super::JOINED_ELSEWHERE_SQL
+        ))
+        .unwrap();
+    let mut rows = stmt.raw_query();
+    let mut plan = Vec::new();
+    while let Some(r) = rows.next().unwrap() {
+        plan.push(r.get::<_, String>(3).unwrap());
+    }
+    assert!(
+        plan.iter()
+            .filter(|l| l.as_str() != "SCAN j" && !l.contains("TEMP B-TREE"))
+            .all(|l| l.starts_with("SEARCH")),
+        "{plan:?}"
+    );
+}
+
+/// 设备 1 上把独立库并进共享库之后，设备 2（同步着同一份共享库、本机还拆着同一个独立库）跟随（模块文件头「别的设备上
+/// 跟随」）：收到共享库的段之后 `collection_merges` 的 `joined` 列出它；`follow` 合并不算冲突、不写回——设备 1 的裁决
+/// （默认保留共享库、合并时刻写回）照常按 HLC 胜出，设备 2 上还没发出去的独立库复习进了共享库；`joined` 随即清空，
+/// 墓碑与手动合并相同。没有受信 `Join` 时 `follow` 被拒，带裁决的 `follow` 被拒。
+#[test]
+fn another_device_follows_a_merge_made_elsewhere_without_asking_again() {
+    use super::super::sync_tests::{Dev, Loc, sync_all};
+    use crate::store::sync2::tests::P;
+
+    let i = ids();
+    let mut d1 = Dev::new("cm-follow-1");
+    ready(d1.h, A);
+    run(d1.h, P, "apply", T1, json!({}), &content(P, &i, "鳥"));
+    run(
+        d1.h,
+        A,
+        "apply",
+        T1 + 60_000,
+        json!({}),
+        &content(A, &i, "鯨"),
+    );
+    run(
+        d1.h,
+        A,
+        "apply",
+        T1 + 60_001,
+        json!({}),
+        &[review(
+            A,
+            "0193a1b2-0000-7000-8000-0000000002a1",
+            &i.card,
+            &i.note,
+            T1 + 60_001,
+        )],
+    );
+    let mut loc = Loc::new();
+    sync_all(&[&d1], &mut loc, T1 + 100_000, Default::default());
+    let d2 = d1.copy("cm-follow-2");
+    sync_all(&[&d1, &d2], &mut loc, T1 + 110_000, Default::default());
+
+    let follow = json!({"from": A, "into": P, "follow": true});
+    // 还没有谁并过：不列、`follow` 被拒，什么都没动。
+    let m = run(d2.h, P, "collection_merges", T1, json!({}), &[]);
+    assert_eq!(m["joined"], json!([]), "{m}");
+    let e = try_run(
+        d2.h,
+        P,
+        "collection_merge",
+        T1 + 115_000,
+        follow.clone(),
+        &[],
+    )
+    .unwrap_err();
+    assert!(e.contains("has not joined"), "{e}");
+    assert_eq!(reviews(d2.h, A), 1, "被拒的 follow 什么都没动");
+
+    // 设备 1 合并（默认保留共享库：A 的值较新，写回「鳥」），收尾。
+    let v = run(
+        d1.h,
+        P,
+        "collection_merge",
+        T1 + 120_000,
+        json!({"from": A, "into": P, "resolutions": {}}),
+        &[],
+    );
+    assert_eq!(
+        (v["merged"].clone(), v["rewritten"].clone()),
+        (json!(true), json!(1)),
+        "{v}"
+    );
+    run(
+        d1.h,
+        P,
+        "collection_merge_done",
+        T1,
+        json!({"from": A}),
+        &[],
+    );
+    // 设备 2 在独立库里又复习了一次（还没发出去）。
+    run(
+        d2.h,
+        A,
+        "apply",
+        T1 + 125_000,
+        json!({}),
+        &[review(
+            A,
+            "0193a1b2-0000-7000-8000-0000000002a2",
+            &i.card,
+            &i.note,
+            T1 + 125_000,
+        )],
+    );
+    sync_all(&[&d1, &d2], &mut loc, T1 + 130_000, Default::default());
+
+    let m = run(d2.h, P, "collection_merges", T1, json!({}), &[]);
+    assert_eq!(m["merges"], json!([]), "{m}");
+    assert_eq!(m["joined"], json!([{"from": A, "into": P}]), "{m}");
+    let e = try_run(
+        d2.h,
+        P,
+        "collection_merge",
+        T1 + 135_000,
+        json!({"from": A, "into": P, "follow": true, "resolutions": {i.note.clone(): "from"}}),
+        &[],
+    )
+    .unwrap_err();
+    assert!(e.contains("takes no resolutions"), "{e}");
+
+    let v = run(d2.h, P, "collection_merge", T1 + 140_000, follow, &[]);
+    assert_eq!(v["merged"], json!(true), "{v}");
+    assert_eq!(v["outcome"], json!("alreadyJoined"), "{v}");
+    assert_eq!(
+        (v["conflicts"].clone(), v["rewritten"].clone()),
+        (json!(0), json!(0)),
+        "{v}"
+    );
+    assert_eq!(
+        run(d2.h, P, "profile_uids", T1, json!({}), &[])["uids"],
+        json!([P]),
+        "设备 2 上独立库的集合也没了"
+    );
+    assert_eq!(
+        reviews(d2.h, P),
+        2,
+        "两次复习（设备 1 并进来的与设备 2 后来的）都在共享库里"
+    );
+    let m = run(d2.h, P, "collection_merges", T1, json!({}), &[]);
+    assert_eq!(m["joined"], json!([]), "{m}");
+    assert_eq!(m["merges"][0]["from"], json!(A), "{m}");
+    // 设备 1 的裁决（合并时刻的写回）依赖它并进来的独立库操作，在设备 2 上一直扣着等依赖；跟随把那些操作并进共享库之后，
+    // 下一轮收段放出它，按 HLC 胜过独立库里更早的旧值。
+    sync_all(&[&d1, &d2], &mut loc, T1 + 150_000, Default::default());
+    let field = d2_field(&d2, &i.note, &format!("f/{}", i.field));
+    assert_eq!(field.as_deref(), Some("\"鳥\""), "设备 1 的裁决胜出");
+}
+
+/// 设备 [d] 上共享库（`P`）里笔记 [note] 的寄存器 [key]（只读连接现读）。
+fn d2_field(d: &super::super::sync_tests::Dev, note: &str, key: &str) -> Option<String> {
+    let c = G4Core::open(&d.dir.0, OpenMode::Secondary).unwrap();
+    let v = c
+        .read(|t| {
+            let col = t.binding_of(crate::store::sync2::tests::P)?.unwrap().col;
+            Index::new(t, col).class_value(EntKind::Note, &Ref::of(&Key::of(note)), key)
+        })
+        .unwrap();
+    c.close();
+    v
 }

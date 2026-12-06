@@ -5,8 +5,8 @@
 //! | 命令 | 读 / 写 | 做什么 |
 //! |---|---|---|
 //! | `collection_merge_preview {from, into}` | 读快照 | 规模与冲突表：两边都有的笔记里笔记类型 / 删除状态 / 字段内容不同的 |
-//! | `collection_merge {from, into, now, resolutions}` | 一个写事务 | 并入 + 按用户的选择写回冲突笔记 + 记墓碑 |
-//! | `collection_merges` | 读快照 | 本机还没收尾的墓碑（app 侧还没把组合的 `srs.library` 恢复继承） |
+//! | `collection_merge {from, into, now, resolutions, follow?}` | 一个写事务 | 并入 + 按用户的选择写回冲突笔记 + 记墓碑 |
+//! | `collection_merges` | 读快照 | 本机还没收尾的墓碑 + 别的设备已经并掉、本机还拆着的独立库（`joined`） |
 //! | `collection_merge_done {from}` | 写本机状态 | 删墓碑 |
 //!
 //! # 并入怎么做（与 `profile_merge_commit` 同一条路）
@@ -53,9 +53,25 @@
 //! 删墓碑。墓碑只记 uid，没有引用任何集合
 //! 数据；`from` 的 profile 之后被删也只是多一行，下次收尾时删掉。
 //!
+//! # 别的设备上跟随（`joined` 与 `follow`）
+//!
+//! 设备 1 上点了合并，设备 2 上同一个组合的独立库也还在（它同步着同一份集合）。设备 2 收到共享库的段之后，共享库的日志
+//! 里有设备 1 写的 `Join{from: 独立库的集合}`，而本机那个集合还单独绑着那个组合：数据其实已经在共享库里（设备 1 并入
+//! 时导入的操作随段过来了），只是设备 2 的组合仍指向独立库——不处理的话那边要再点一次合并，还会把设备 1 已经裁决过
+//! 的冲突再问一遍。
+//!
+//! - `collection_merges` 的 `joined`（[JOINED_ELSEWHERE_SQL] + [Index::joined] 的受信判据）列出这种「本机绑着、已被本机
+//!   另一个集合里受信作者的 `Join` 并掉」的独立库：`{from: 它的 uid, into: 并它的集合的 uid}`。已经有本机墓碑的不列
+//!   （本机合并的收尾走墓碑那条路）。
+//! - app 主进程对每一条发 `collection_merge {from, into, follow: true}`：**只有** `into` 里已经有受信的 `Join{from}`
+//!   时才接受；不算冲突、不写回——裁决在设备 1 上已经作为 `into` 里的普通修改发布了，这里只做操作并集，寄存器照常按
+//!   HLC 取较新：设备 1 的裁决（合并时刻写的）胜过设备 2 上更早的旧值，设备 2 在那之后自己改的仍然胜出。设备 2 上还没
+//!   发出去的独立库操作（复习、制卡）随并集进共享库，不丢。其余（丢独立库、墓碑、`BindingChanged`）与手动合并相同。
+//!
 //! # 查询
 //!
-//! 共有笔记 [SHARED_NOTES_SQL]：`from` 的 `notes` 按主键前缀 `col` 扫、`into` 按主键点查。墓碑 [MERGED_MARKS_SQL]：
+//! 别的设备已并掉的本机独立库 [JOINED_ELSEWHERE_SQL]：`join_ix` 整表扫（每条 `Join` 一行，条数是「合并过几次」量级），
+//! 两边按 `collections` 的唯一键点查。共有笔记 [SHARED_NOTES_SQL]：`from` 的 `notes` 按主键前缀 `col` 扫、`into` 按主键点查。墓碑 [MERGED_MARKS_SQL]：
 //! `srs_meta` 主键区间。执行计划测试 `collection_merge_statements_use_their_keys`。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -74,6 +90,7 @@ use crate::store::gen4::import::{import_ops, import_peers};
 use crate::store::gen4::local::KEY_PREFIX as LOCAL_STATE_PREFIX;
 use crate::store::gen4::schema::sql;
 use crate::store::gen4::truth::{Binding, Truth};
+use crate::sync2::id::Id;
 use crate::sync2::op::EntKind;
 
 /// 墓碑的键前缀（模块文件头「墓碑」）。
@@ -82,6 +99,12 @@ pub const MERGED_PREFIX: &str = "collection_merged/";
 /// 本机还没收尾的墓碑（主键区间：`/` 的下一个字符是 `0`）。
 pub(crate) const MERGED_MARKS_SQL: &str = "SELECT key, value FROM srs_meta \
      WHERE key >= 'collection_merged/' AND key < 'collection_merged0' ORDER BY key";
+
+/// 本机绑着、又被本机另一个集合的某条 `Join` 并掉的集合：(它的 uid, 它的集合标识, 并它的集合的 uid, 并它的集合号)。
+/// 受信与否在 [collection_merges] 里按 [Index::joined] 现判（同盐集合的口径）。
+pub(crate) const JOINED_ELSEWHERE_SQL: &str = "SELECT a.profile_uid, a.collection, b.profile_uid, b.col \
+     FROM join_ix j JOIN collections a ON a.collection = j.src JOIN collections b ON b.col = j.col \
+     WHERE a.col != b.col ORDER BY a.profile_uid, b.profile_uid";
 
 /// 两个集合都有的笔记（缓存层）：?1 = `from`，?2 = `into`。
 pub(crate) const SHARED_NOTES_SQL: &str = "SELECT a.id, a.guid, a.note_type_id, a.deleted_at, a.sort_field, a.updated_at, \
@@ -459,20 +482,40 @@ pub fn collection_merge(t: &Truth<'_>, req: &Value) -> Result<Emitting, String> 
         Some(v @ Value::Object(_)) => v.clone(),
         Some(v) => return Err(format!("{OP}: resolutions must be an object, got {v}")),
     };
+    let follow = match req.get("follow") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(v) => return Err(format!("{OP}: follow must be a bool, got {v}")),
+    };
+    if follow && resolutions.as_object().is_some_and(|m| !m.is_empty()) {
+        return Err(format!(
+            "{OP}: a follow-up merge takes no resolutions (they were decided where the merge started)"
+        ));
+    }
     let Some(src) = t.binding_of(from)? else {
         return Ok((json!({"merged": false}), None));
     };
     // `into` 没绑定 / 没有本机身份就按打开 profile 的口径建（同 `profile_merge_commit`），已有的不动。
     identity_ensure(t, into, now)?;
     let dst = bound(t, into, OP)?;
-    let chosen: Vec<(Conflict, bool)> = scan(t, src.col, dst.col)?
-        .conflicts
-        .into_iter()
-        .map(|c| {
-            let f = keeps_from(&resolutions, &c.note)?;
-            Ok((c, f))
-        })
-        .collect::<Result<_, String>>()?;
+    // 跟随别的设备上的合并（模块文件头「别的设备上跟随」）：只认 `into` 里已经有受信的 `Join{from}`，不算冲突、不写回。
+    let chosen: Vec<(Conflict, bool)> = if follow {
+        if !Index::new(t, dst.col).joined(&src.collection)? {
+            return Err(format!(
+                "{OP}: {into} has not joined the collection of {from}; a follow-up merge only finishes a merge made on another device"
+            ));
+        }
+        Vec::new()
+    } else {
+        scan(t, src.col, dst.col)?
+            .conflicts
+            .into_iter()
+            .map(|c| {
+                let f = keeps_from(&resolutions, &c.note)?;
+                Ok((c, f))
+            })
+            .collect::<Result<_, String>>()?
+    };
     // 用户选的笔记必须是此刻的冲突之一（预览之后两边又变了：多出来的冲突按默认保留共享库，消失的选不到——但拿着一个
     // 根本不在两边的笔记 ID 来选是调用方的 bug）。
     if let Value::Object(m) = &resolutions {
@@ -539,26 +582,53 @@ fn note_in(t: &Truth<'_>, col: i64, note: &str) -> Result<bool, String> {
 
 // ---------------------------------------------------------------------- 墓碑
 
-/// `collection_merges` → `{merges: [{from, into, at, collection}]}`（按 `from` 升序）。一个读快照。值读不懂的照样列出
-/// （`into` 为 null），app 照样能收尾删掉它。
+/// `collection_merges` → `{merges: [{from, into, at, collection}], joined: [{from, into}]}`（各按 `from` 升序）。一个读
+/// 快照。`merges` 是本机墓碑，值读不懂的照样列出（`into` 为 null），app 照样能收尾删掉它。`joined` 是别的设备已经并掉、
+/// 本机还单独绑着的独立库（模块文件头「别的设备上跟随」），有墓碑的不重复列。
 pub fn collection_merges(t: &Truth<'_>) -> Result<Value, String> {
     snapshot(t, |t| {
-        let mut stmt = t.conn().prepare_cached(MERGED_MARKS_SQL).map_err(sql)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(sql)?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (key, value) = row.map_err(sql)?;
-            let v: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
-            out.push(json!({
-                "from": &key[MERGED_PREFIX.len()..],
-                "into": v.get("into").cloned().unwrap_or(Value::Null),
-                "at": v.get("at").cloned().unwrap_or(Value::Null),
-                "collection": v.get("collection").cloned().unwrap_or(Value::Null),
-            }));
+        let mut merges = Vec::new();
+        let mut marked = BTreeSet::new();
+        {
+            let mut stmt = t.conn().prepare_cached(MERGED_MARKS_SQL).map_err(sql)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(sql)?;
+            for row in rows {
+                let (key, value) = row.map_err(sql)?;
+                let from = key[MERGED_PREFIX.len()..].to_owned();
+                let v: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
+                merges.push(json!({
+                    "from": &from,
+                    "into": v.get("into").cloned().unwrap_or(Value::Null),
+                    "at": v.get("at").cloned().unwrap_or(Value::Null),
+                    "collection": v.get("collection").cloned().unwrap_or(Value::Null),
+                }));
+                marked.insert(from);
+            }
         }
-        Ok(json!({"merges": out}))
+        let candidates: Vec<(String, Vec<u8>, String, i64)> = {
+            let mut stmt = t.conn().prepare_cached(JOINED_ELSEWHERE_SQL).map_err(sql)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+                .map_err(sql)?;
+            rows.collect::<Result<_, _>>().map_err(sql)?
+        };
+        let mut joined = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (from, collection, into, col) in candidates {
+            if marked.contains(&from) || seen.contains(&from) {
+                continue;
+            }
+            let id: [u8; 16] = collection.as_slice().try_into().map_err(|_| {
+                format!("collection_merges: bad collection id bound to profile {from}")
+            })?;
+            if Index::new(t, col).joined(&Id(id))? {
+                joined.push(json!({"from": &from, "into": into}));
+                seen.insert(from);
+            }
+        }
+        Ok(json!({"merges": merges, "joined": joined}))
     })
 }
 

@@ -11614,6 +11614,8 @@
   "srs_library_merge_done": "已合并进共享复习库",
   "srs_library_merge_empty": "（空）",
   "srs_library_merge_failed": "合并失败，什么都没改",
+  "srs_library_merge_keep_all_merged": "全部保留这个库",
+  "srs_library_merge_keep_all_shared": "全部保留共享库",
   "srs_library_merge_keep_merged": "这个库",
   "srs_library_merge_keep_shared": "共享库",
   "srs_library_merge_no_conflicts": "两边没有内容不同的笔记。",
