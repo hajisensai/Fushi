@@ -11,12 +11,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
+import 'package:fushi_engine/media/video/video_library_prune.dart'
+    show syncVideoSourceMembers;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -31,6 +35,27 @@ LocalVideoFileAdmission _local(
     VideoRowDraft(title: title ?? p.basenameWithoutExtension(path)),
   ),
 );
+
+/// 记下按路径等值查 `video_books` 的语句（`video_path IN (...)`，见
+/// [FushiDatabase.videoBooksAtStoredPaths]）。
+final class _PathLookupRecorder extends QueryInterceptor {
+  static final RegExp _pathLookup = RegExp(
+    r'"?video_path"?\s+IN\s*\(',
+    caseSensitive: false,
+  );
+
+  int pathLookups = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (_pathLookup.hasMatch(statement)) pathLookups++;
+    return super.runSelect(executor, statement, args);
+  }
+}
 
 File _touch(String path) {
   final File f = File(path)..createSync(recursive: true);
@@ -437,6 +462,69 @@ void main() {
     )).single.admittedOrThrow;
     expect(created.kind, VideoAdmissionKind.created);
     expect(created.bookUid, 'video/02 (3)');
+  });
+
+  // 复审（verify-landed）：重扫时本来源已入库的文件经成员表 `source_entries` 主键认回，
+  // 不逐条按路径扫 `video_books`（video_path 没有索引，逐条等值查是 O(N²)，BUG-5878）。
+  test('重扫：本来源已入库的文件经成员表主键认回，不按路径查 video_books', () async {
+    final _PathLookupRecorder recorder = _PathLookupRecorder();
+    final FushiDatabase sdb = FushiDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(recorder),
+    );
+    try {
+      final String root = p.join(temp.path, 'src');
+      final List<String> files = <String>[
+        for (int i = 0; i < 6; i++)
+          _touch(p.join(root, 'Show', 'ep$i.mkv')).path,
+      ];
+      final int sourceId = await sdb.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'v',
+          mediaKind: SourceLibraryKind.video.dbValue,
+          rootPath: root,
+          createdAt: 1,
+        ),
+      );
+      final VideoLibraryIntake sIntake = VideoLibraryIntake(sdb);
+      Future<List<VideoAdmitted>> scan(
+        List<String> paths,
+      ) async => <VideoAdmitted>[
+        for (final VideoAdmissionOutcome o in await sIntake.admitLocalFiles(
+          <LocalVideoFileAdmission>[for (final String f in paths) _local(f)],
+          sourceId: sourceId,
+          claim: VideoSourceClaim.newRowsOnly,
+        ))
+          o.admittedOrThrow,
+      ];
+      final List<VideoAdmitted> first = await scan(files);
+      expect(
+        first.map((VideoAdmitted o) => o.kind).toSet(),
+        <VideoAdmissionKind>{VideoAdmissionKind.created},
+      );
+      await syncVideoSourceMembers(
+        sdb,
+        sourceId: sourceId,
+        rootPath: root,
+        isLocal: true,
+      );
+
+      final String fresh = _touch(p.join(root, 'Show', 'ep9.mkv')).path;
+      recorder.pathLookups = 0;
+      final List<VideoAdmitted> again = await scan(<String>[...files, fresh]);
+      expect(
+        again.take(files.length).map((VideoAdmitted o) => o.kind).toSet(),
+        <VideoAdmissionKind>{VideoAdmissionKind.reused},
+      );
+      expect(
+        again.take(files.length).map((VideoAdmitted o) => o.bookUid),
+        first.map((VideoAdmitted o) => o.bookUid),
+      );
+      expect(again.last.kind, VideoAdmissionKind.created);
+      // 只有成员表里没有的新文件走一次路径等值查。
+      expect(recorder.pathLookups, 1);
+    } finally {
+      await sdb.close();
+    }
   });
 
   test('指纹补算只取缺指纹的行与点名复查的行', () async {

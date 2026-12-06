@@ -34,6 +34,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
+import 'package:fushi_engine/media/source_library/source_entry_store.dart'
+    show SourceEntryStore;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
 import 'package:fushi_engine/media/video/external_video.dart'
@@ -552,7 +554,7 @@ class VideoLibraryIntake {
     if (items.isEmpty && alongside == null) {
       return const <VideoAdmissionOutcome>[];
     }
-    final _AdmissionBatch batch = _AdmissionBatch(_db);
+    final _AdmissionBatch batch = _AdmissionBatch(_db, sourceId: sourceId);
     if (atomicity == VideoAdmissionAtomicity.allOrNothing) {
       // 整批两段：解析（含调用方 prepare 与文件 IO）全在事务外，落库一个事务。
       final List<_Plan> plans = <_Plan>[];
@@ -1222,13 +1224,19 @@ final class _Plan {
 /// 同一路径第二次出现复用第一次）。
 ///
 /// 不整表读 `video_books`：按 uid 是主键查，防撞名是同名族的主键范围查
-/// （[FushiDatabase.videoBookUidsInFamily]），按路径是库内形态等值查
+/// （[FushiDatabase.videoBookUidsInFamily]）。按路径先查本来源的成员表
+/// （`source_entries` 主键 `(source_id, rel)` → `media_uid` = `book_uid`，再按 uid 主键取行
+/// 核对路径）——重扫时本来源已入库的文件都在这一步命中，不扫 `video_books`；成员表没命中的
+/// （新文件、跨来源 / 无来源的旧行、合集里的一集）才走库内形态等值查
 /// （[FushiDatabase.videoBooksAtStoredPaths]，D2 之后来源根 / 受管根下的路径是规范的
 /// `fushi-src://` / `fushi-root://`，跨来源、无来源的旧行同样查得到）。
 final class _AdmissionBatch {
-  _AdmissionBatch(this._db);
+  _AdmissionBatch(this._db, {required int? sourceId}) : _sourceId = sourceId;
 
   final FushiDatabase _db;
+
+  /// 本批入库所属的来源；null（手动导入等）时没有成员表可查。
+  final int? _sourceId;
 
   /// 本批新建占用的 uid。判「库里已有的行」时不算它们（它们是这一批的决定，与按批开始时
   /// 的库认身份同一口径），防撞名时算。
@@ -1244,23 +1252,46 @@ final class _AdmissionBatch {
   Future<VideoBookRow?> existingRow(String uid) async =>
       _createdUids.contains(uid) ? null : await _db.getVideoBookByBookUid(uid);
 
-  /// 归一路径与 [path] 相同的行的 uid：本批认领的优先，其次库里的行（同一路径多行时取
-  /// 表序第一条）；都没有时 null。
+  /// 归一路径与 [path] 相同的行的 uid：本批认领的优先，其次本来源成员表登记的行，再次库里
+  /// 按路径等值查到的行（同一路径多行时取表序第一条）；都没有时 null。
   Future<String?> uidAtPath(String path) async {
     final String key = normalizeVideoPath(path);
     final String? claimed = _claimedPaths[key];
     if (claimed != null) return claimed;
+    final String? member = await _memberUidAtPath(path, key);
+    if (member != null) return member;
     for (final VideoBookRow row in await _db.videoBooksAtStoredPaths(
       _storedSpellingsOf(path, key),
     )) {
-      if (_createdUids.contains(row.bookUid)) continue;
-      if (normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)) ==
-          key) {
-        return row.bookUid;
-      }
+      if (_matches(row, key)) return row.bookUid;
     }
     return null;
   }
+
+  /// 本来源成员表里 [path] 那一行认领的条目，且该条目的主文件归一后就是 [key]；否则 null。
+  ///
+  /// 成员 rel 与扫描收尾写成员表（`videoSourceMembers`）同一口径：路径规范成本来源的
+  /// `fushi-src://<id>/<rel>` 后取 rel（嵌套的内层来源 / 根外路径不归本来源，直接不查）。
+  /// 合集的一集也登记成员（`media_uid` 是合集行），主文件对不上就交给等值查。
+  Future<String?> _memberUidAtPath(String path, String key) async {
+    final int? sourceId = _sourceId;
+    if (sourceId == null) return null;
+    final String? rel = sourceEntryRelOfSourceUri(
+      rootRegistry.toStored(path).encode(),
+      sourceId,
+    );
+    if (rel == null) return null;
+    final String? uid = (await SourceEntryStore(
+      _db,
+    ).entryAt(sourceId, rel))?.mediaUid;
+    if (uid == null) return null;
+    final VideoBookRow? row = await existingRow(uid);
+    return row != null && _matches(row, key) ? uid : null;
+  }
+
+  bool _matches(VideoBookRow row, String key) =>
+      !_createdUids.contains(row.bookUid) &&
+      normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)) == key;
 
   /// 归一到同一 [key] 的路径在库里可能的写法：根下的路径由 `toStored` 规范成唯一形态；
   /// 根外的绝对路径（[ExternalPath]）按写入方给的原样存，写入方给的是请求原样、正斜杠
