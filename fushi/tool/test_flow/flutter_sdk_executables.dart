@@ -1,16 +1,20 @@
 import 'dart:io';
 
+import '../flutter_sdk_store.dart' show kEntryManifest, kRecordFile;
+
 /// Locates the `flutter` / `dart` launchers the repo tools spawn.
-///
-/// Same precedence as `tool/bootstrap.ps1`'s `Resolve-FlutterExe`, minus the
-/// version-directory guessing (the tools are already *running* on an SDK):
 ///
 ///  1. `FUSHI_FLUTTER` — explicit path to a flutter launcher (bootstrap's
 ///     override; the dart launcher sits next to it).
-///  2. `FLUTTER_ROOT` — the SDK root the flutter tool exports to its children.
-///  3. The Flutter SDK whose dart is running this tool
+///  2. The checkout's Flutter SDK entry ([recordedRoot]: the patched SDK
+///     `fushi/tool/flutter_sdk_store.dart` built for this checkout's patch
+///     set, recorded in `.dart_tool/fushi_flutter_root`). The installed SDK
+///     is never patched, so any other SDK builds without the framework
+///     patches and the patched engine.
+///  3. `FLUTTER_ROOT` — the SDK root the flutter tool exports to its children.
+///  4. The Flutter SDK whose dart is running this tool
 ///     (`<sdk>/bin/cache/dart-sdk/bin/dart[.exe]`).
-///  4. The bare command name, resolved through `PATH` by the OS.
+///  5. The bare command name, resolved through `PATH` by the OS.
 ///
 /// A candidate only counts when the launcher file actually exists, so a stale
 /// variable falls through instead of producing a "file not found" spawn.
@@ -22,20 +26,27 @@ class FlutterSdkExecutables {
     required this.resolvedExecutable,
     required this.isWindows,
     required this.fileExists,
+    this.recordedRoot,
   });
 
-  /// Reads the real process environment and file system.
-  factory FlutterSdkExecutables.current() => FlutterSdkExecutables(
-    environment: Platform.environment,
-    resolvedExecutable: Platform.resolvedExecutable,
-    isWindows: Platform.isWindows,
-    fileExists: (String path) => File(path).existsSync(),
-  );
+  /// Reads the real process environment and file system; the checkout is
+  /// [checkout], else the one the current directory is in.
+  factory FlutterSdkExecutables.current({String? checkout}) =>
+      FlutterSdkExecutables(
+        environment: Platform.environment,
+        resolvedExecutable: Platform.resolvedExecutable,
+        isWindows: Platform.isWindows,
+        fileExists: (String path) => File(path).existsSync(),
+        recordedRoot: recordedSdkEntry(checkout ?? _checkoutOfCwd()),
+      );
 
   final Map<String, String> environment;
   final String resolvedExecutable;
   final bool isWindows;
   final bool Function(String path) fileExists;
+
+  /// The checkout's recorded Flutter SDK entry, or null.
+  final String? recordedRoot;
 
   String _launcher(String name) => isWindows ? '$name.bat' : name;
 
@@ -59,8 +70,8 @@ class FlutterSdkExecutables {
     return seg.sublist(0, cache - 1).join('/');
   }
 
-  /// SDK roots in precedence order (FUSHI_FLUTTER's SDK, FLUTTER_ROOT, the
-  /// running SDK); empty or missing entries are skipped.
+  /// SDK roots in precedence order (FUSHI_FLUTTER's SDK, the recorded entry,
+  /// FLUTTER_ROOT, the running SDK); empty or missing entries are skipped.
   List<String> get _sdkRoots {
     final List<String> roots = <String>[];
     final String? override = environment['FUSHI_FLUTTER'];
@@ -68,6 +79,8 @@ class FlutterSdkExecutables {
       final List<String> seg = override.replaceAll(r'\', '/').split('/');
       if (seg.length >= 3) roots.add(seg.sublist(0, seg.length - 2).join('/'));
     }
+    final String? recorded = recordedRoot;
+    if (recorded != null && recorded.isNotEmpty) roots.add(recorded);
     final String? flutterRoot = environment['FLUTTER_ROOT'];
     if (flutterRoot != null && flutterRoot.isNotEmpty) roots.add(flutterRoot);
     final String? running = _runningSdkRoot;
@@ -110,4 +123,32 @@ class FlutterSdkExecutables {
     'dart' => dart(),
     _ => executable,
   };
+}
+
+/// The complete Flutter SDK entry [checkout] records in [kRecordFile]
+/// (`fushi/tool/flutter_sdk_store.dart`), or null (no checkout, no record,
+/// or a record naming something that is not a complete entry).
+String? recordedSdkEntry(String? checkout) {
+  if (checkout == null) return null;
+  final File record = File('$checkout/$kRecordFile');
+  if (!record.existsSync()) return null;
+  final String entry = record.readAsStringSync().trim();
+  if (entry.isEmpty || !File('$entry/$kEntryManifest').existsSync()) {
+    return null;
+  }
+  return entry;
+}
+
+/// The checkout (a directory with `.git`) the current directory is in.
+String? _checkoutOfCwd() {
+  Directory d = Directory.current.absolute;
+  while (true) {
+    if (FileSystemEntity.typeSync('${d.path}/.git') !=
+        FileSystemEntityType.notFound) {
+      return d.path;
+    }
+    final Directory up = d.parent;
+    if (up.path == d.path) return null;
+    d = up;
+  }
 }

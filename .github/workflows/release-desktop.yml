@@ -52,7 +52,6 @@ on:
       - 'tool/linux/**'
       - 'tool/sign_windows_release.ps1'
       - 'tool/simplysign_connect.ps1'
-      - 'tool/engine_overlay.ps1'
       - 'third_party/**'
       - 'tool/vendored_binaries.json'
       - 'tool/vendored_binaries.py'
@@ -68,7 +67,6 @@ on:
       - '.github/actions/native-artifact-store/**'
       - '.github/actions/native-store-names/**'
       - '.github/actions/pdfium-hook-cache/**'
-      - '.github/actions/flutter-engine-overlay/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
@@ -236,12 +234,6 @@ jobs:
           FUSHI_CI_EFFECT: none
         with:
           purpose: windows
-      # 合成器内 HDR 需要打过补丁的 flutter_windows.dll（ci/patches/flutter-engine/）。
-      - uses: ./.github/actions/flutter-engine-overlay
-        if: ${{ !cancelled() && steps.flutter.outcome == 'success' }}
-        id: engine_overlay
-        env:
-          FUSHI_CI_EFFECT: none
       - name: Resolve desktop release channel
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         id: channel
@@ -811,7 +803,7 @@ jobs:
         shell: pwsh
         run: New-Item -ItemType Directory -Force -Path fushi/build/windows-dart-symbols | Out-Null
       - name: Build Windows release
-        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.engine_overlay.outcome == 'success' && steps.channel.outcome == 'success' && steps.secrets.outcome == 'success' && steps.i18n.outcome == 'success' && steps.symbols_dir.outcome == 'success' && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') && steps.fsrs_build.outcome == 'success' && steps.web_core_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.channel.outcome == 'success' && steps.secrets.outcome == 'success' && steps.i18n.outcome == 'success' && steps.symbols_dir.outcome == 'success' && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') && steps.fsrs_build.outcome == 'success' && steps.web_core_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' }}
         id: windows_build
         env:
           FUSHI_CI_EFFECT: none

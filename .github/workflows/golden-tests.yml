@@ -49,8 +49,6 @@ jobs:
         id: checkout
       # 与发布 workflow 的 Windows job 同法：只缓存 pub、不缓存 SDK
       # （理由与实测见 build-multiplatform.yml windows job 同处注释）。
-      # 不装 flutter-engine-overlay：它只替换 flutter_windows.dll（桌面 app 的
-      # 合成器 HDR），flutter test 用的 flutter_tester 不受影响。
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: ${{ success() }}
         with:
