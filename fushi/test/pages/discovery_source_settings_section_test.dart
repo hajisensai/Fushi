@@ -92,7 +92,7 @@ void main() {
 
       // 遍历运行期注册表，不抄第二份 id 清单：新加一个 adapter 自动出现在这里。
       final List<MediaDiscoverySource> sources =
-          appModel.mediaDiscoveryService.sources;
+          appModel.discoveryHost.mediaDiscoveryService.sources;
       expect(sources, isNotEmpty);
       // Fushi 不内置任何 BT 站：注册表里不该再有旧的 nyaa / sukebei 内置源。
       expect(
@@ -137,7 +137,7 @@ void main() {
 
     // 前提：这台服务器确实已经在运行期注册表里（否则这条断言是空转）。
     expect(
-      appModel.mediaDiscoveryService.sources.where(
+      appModel.discoveryHost.mediaDiscoveryService.sources.where(
         (MediaDiscoverySource s) => s.isUserConfigured,
       ),
       hasLength(1),
@@ -147,7 +147,10 @@ void main() {
       findsNothing,
     );
     // 内置源仍在。
-    final MediaDiscoverySource builtin = appModel.mediaDiscoveryService.sources
+    final MediaDiscoverySource builtin = appModel
+        .discoveryHost
+        .mediaDiscoveryService
+        .sources
         .firstWhere((MediaDiscoverySource s) => !s.isUserConfigured);
     expect(
       find.byKey(ValueKey<String>('discovery-source-${builtin.id}')),
@@ -174,7 +177,7 @@ void main() {
 
     // 前提：站点确实已作为自配源进了运行期注册表。
     expect(
-      appModel.mediaDiscoveryService.sources
+      appModel.discoveryHost.mediaDiscoveryService.sources
           .where((MediaDiscoverySource s) => s.id == 'bt-site1')
           .single
           .isUserConfigured,
@@ -196,7 +199,7 @@ void main() {
     await tester.pumpWidget(harness());
     await tester.pumpAndSettle();
 
-    final String sourceId = appModel.mediaDiscoveryService.sources
+    final String sourceId = appModel.discoveryHost.mediaDiscoveryService.sources
         .firstWhere((MediaDiscoverySource s) => !s.isUserConfigured)
         .id;
     final Finder row = find.byKey(
@@ -208,7 +211,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // 停用清单是**唯一**状态：开关写的就是发现页聚合读的那个偏好。
-    expect(appModel.discoveryDisabledSourceIds, contains(sourceId));
+    expect(
+      appModel.discoveryHost.discoveryDisabledSourceIds,
+      contains(sourceId),
+    );
     expect(prefs.discoveryDisabledSources.split(','), contains(sourceId));
     expect(
       tester.widget<SwitchListTile>(glassUnwrap<SwitchListTile>(row)).value,
@@ -217,7 +223,10 @@ void main() {
 
     await tester.tap(row);
     await tester.pumpAndSettle();
-    expect(appModel.discoveryDisabledSourceIds, isNot(contains(sourceId)));
+    expect(
+      appModel.discoveryHost.discoveryDisabledSourceIds,
+      isNot(contains(sourceId)),
+    );
     expect(
       tester.widget<SwitchListTile>(glassUnwrap<SwitchListTile>(row)).value,
       isTrue,

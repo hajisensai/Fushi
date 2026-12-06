@@ -98,8 +98,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'CLANNAD',
-          exePath: 'Z:\\vn\\clannad\\clannad.exe',
-          workdir: 'Z:\\vn\\clannad',
+          exePath: rootRegistry.toStored('Z:\\vn\\clannad\\clannad.exe'),
+          workdir: rootRegistry.toStored('Z:\\vn\\clannad'),
           addedAt: 1,
         ),
       );

@@ -1,3 +1,4 @@
+import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
@@ -87,8 +88,7 @@ abstract class VideoResourceCandidate {
   /// safe fallback when an indexer does not expose one.
   String get identityKey {
     final String hash = infoHash?.trim().toLowerCase() ?? '';
-    if (RegExp(r'^[0-9a-f]{40}$').hasMatch(hash) ||
-        RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
+    if (isTorrentInfoHashHex(hash)) {
       return 'torrent:$hash';
     }
     return '$providerId:$providerInstanceId:$remoteId';

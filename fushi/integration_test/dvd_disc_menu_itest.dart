@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_disc_menu.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
-import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -54,11 +53,11 @@ void main() {
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final String uid =
           'video/itest-dvd-menu-${DateTime.now().microsecondsSinceEpoch}';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('DVD menu integration fixture'),
-          videoPath: Value(titlePath),
+          videoPath: Value(rootRegistry.toStored(titlePath)),
         ),
       );
 

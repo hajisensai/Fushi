@@ -32,8 +32,10 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
     show asrCueWithProofreadText;
 import 'package:path/path.dart' as p;
@@ -484,7 +486,7 @@ class CloudWhisperTranscriptionService extends AsrTranscriptionService {
     if (config == null) {
       throw const AiChatFailure('provider_not_configured');
     }
-    if (config.protocol != AiWireProtocol.openAiCompatible) {
+    if (config.protocol.adapter.transcriptionUri(config.baseUrl) == null) {
       throw const AiChatFailure(kAiTranscriptionUnsupportedProtocol);
     }
     final Directory dir = await jobDirFor(audioPaths, language);
@@ -583,9 +585,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
       elapsed: clock.elapsed,
     );
 
-    final Directory tempDir = await Directory.systemTemp.createTemp(
-      'fushi_cloud_asr_',
-    );
+    final Directory tempDir = await createScratchTemp('fushi_cloud_asr_');
     try {
       for (final String path in audioPaths) {
         final int? ms = await _pcm.probeDurationMs(path);

@@ -14,9 +14,9 @@ import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'aggregate_host_wire_test_ext.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-2717：本机当互联 host 时，对端的聚合 PUT / 合集 POST 不得排在本机整轮
 /// 自动同步（`runExclusiveWithSync`）后面；但仍须与本机出站同步的本地落库步骤
@@ -27,15 +27,13 @@ import 'aggregate_host_wire_test_ext.dart';
 
 const Duration _prompt = Duration(seconds: 30);
 
-LocalLibraryHostService _appWiredHost(FushiDatabase db) =>
-    LocalLibraryHostService(
-      db: db,
-      dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
-      refreshDictionaryCache: () async {},
-      runExclusive: runExclusiveWithSync,
-      runSyncStateExclusive: runExclusiveWithSyncStateApply,
-    );
+LocalLibraryHostService _appWiredHost(FushiDatabase db) => partialLibraryHost(
+  database: () => db,
+  dictionaryResourceRoot: Directory.systemTemp,
+  refreshDictionaryCache: () async {},
+  runExclusive: runExclusiveWithSync,
+  runSyncStateExclusive: runExclusiveWithSyncStateApply,
+);
 
 AggregateSnapshot _readingSnapshot(int chars) => AggregateSnapshot(
   readingStats: <ReadingStatRecord>[
@@ -97,7 +95,7 @@ Future<void> _seedProgressTargets(FushiDatabase db) async {
       bookKey: 'book-a',
       title: 'book-a',
       epubPath: '/tmp/book-a.epub',
-      extractDir: '/tmp/book-a',
+      extractDir: rootRegistry.toStored('/tmp/book-a'),
       chapterCount: 3,
       chaptersJson: '["ch1","ch2","ch3"]',
       importedAt: 1700000000000,
@@ -107,14 +105,14 @@ Future<void> _seedProgressTargets(FushiDatabase db) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/a',
       title: 'Video A',
-      videoPath: '/tmp/video-a.mp4',
+      videoPath: rootRegistry.toStored('/tmp/video-a.mp4'),
     ),
   );
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: 'book-a',
       alignmentFormat: 'srt',
-      alignmentPath: '/tmp/book-a.srt',
+      alignmentPath: rootRegistry.toStored('/tmp/book-a.srt'),
     ),
   );
 }
@@ -197,7 +195,8 @@ void main() {
     });
 
     test('本机出站聚合同步卡在网络上时（持整轮锁），对端 PUT 不被窄锁挡住', () async {
-      final Completer<Uint8List?> network = Completer<Uint8List?>();
+      final Completer<AggregateRemoteRead> network =
+          Completer<AggregateRemoteRead>();
       final Completer<void> fetchStarted = Completer<void>();
       // 按生产形状：出站同步整轮持 runExclusiveWithSync，本地落库步骤持窄锁。
       final Future<void> outbound = runExclusiveWithSync(() async {
@@ -218,7 +217,7 @@ void main() {
           db,
         ).applyAggregateSnapshot(_readingSnapshot(300)).timeout(_prompt);
       } finally {
-        network.complete(null);
+        network.complete(const AggregateRemoteEndpointMissing());
         await outbound;
       }
       expect(await _localChars(db), 300);
@@ -305,7 +304,8 @@ void main() {
         count: 4,
       );
 
-      final Completer<Uint8List?> network = Completer<Uint8List?>();
+      final Completer<AggregateRemoteRead> network =
+          Completer<AggregateRemoteRead>();
       final Completer<void> fetchStarted = Completer<void>();
       Object? pushed;
       final Future<void> outbound =
@@ -327,7 +327,11 @@ void main() {
       expect(await _localChars(db), 500);
       // 远端回来的是 200：merged 基于陈旧的本地 100 → 200。旧实现直接写回 merged
       // 会把 500 覆盖成 200。
-      network.complete(encodeAggregateWireJson(_readingSnapshot(200).toJson()));
+      network.complete(
+        AggregateRemoteSnapshot(
+          encodeAggregateWireJson(_readingSnapshot(200).toJson()),
+        ),
+      );
       await outbound.timeout(_prompt);
 
       expect(await _localChars(db), 500, reason: '统计只增不减：对端折进的值不得丢失');
@@ -355,7 +359,7 @@ void main() {
   group('源码守卫', () {
     test('app 的 host 库服务把同步状态域接到窄锁上', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly.dart',
       ).readAsStringSync();
       expect(
         src,
@@ -375,29 +379,68 @@ void main() {
         2,
         reason: '云通道 sync() 与互联 syncOverClient() 两处都要接锁',
       );
-      for (final String path in <String>[
-        'lib/src/sync/sync_orchestrator.dart',
-        'lib/src/sync/sync_orchestrator/collections.part.dart',
-      ]) {
-        final String src = File(path).readAsStringSync();
-        // 容忍 dart format 把实参拆到下一行（`applyCollectionLocalChanges(\n  _db,`）。
-        final int applyAt =
-            RegExp(
-              r'applyCollectionLocalChanges\(\s*_db',
-            ).firstMatch(src)?.start ??
-            -1;
-        expect(applyAt, greaterThan(0), reason: path);
-        final int lockAt = src.lastIndexOf(
-          'runExclusiveWithSyncStateApply(',
-          applyAt,
-        );
-        expect(lockAt, greaterThan(0), reason: '$path 的合集落库未持窄锁');
-        expect(
-          src.substring(lockAt, applyAt),
-          isNot(contains('await _backend')),
-          reason: '$path：窄锁内不得有网络调用',
-        );
+      // 清单内核（manifest_sync.part.dart）：种类的并入（含合集落库）只在 _mergeManifest
+      // 的窄锁里调；锁里跑的是各轮次（_ManifestRound 子类）的 mergeLocked，轮次整个类里
+      // 都不得持有编排器 / 同步后端（类型上够不到网络）。
+      final String manifest = File(
+        'lib/src/sync/sync_orchestrator/manifest_sync.part.dart',
+      ).readAsStringSync();
+      final List<RegExpMatch> merges = RegExp(
+        r'\.mergeLocked\(',
+      ).allMatches(manifest).toList();
+      expect(merges, hasLength(1), reason: '并入只有内核这一个调用点');
+      final int lockAt = manifest.lastIndexOf(
+        'runExclusiveWithSyncStateApply(',
+        merges.single.start,
+      );
+      expect(lockAt, greaterThan(0), reason: '清单并入未持窄锁');
+      expect(
+        '\n'.allMatches(manifest.substring(lockAt, merges.single.start)).length,
+        lessThanOrEqualTo(1),
+        reason: '并入必须直接写在窄锁闭包里',
+      );
+      final List<RegExpMatch> rounds = RegExp(
+        r'class (\w+)(?:<[^>]*>)?\s+extends _ManifestRound<',
+      ).allMatches(manifest).toList();
+      expect(rounds, hasLength(3), reason: 'LWW / 合集 / 在线源条目三种轮次');
+      for (final RegExpMatch round in rounds) {
+        final int open = manifest.indexOf('{', round.end);
+        int depth = 0;
+        int close = open;
+        for (; close < manifest.length; close++) {
+          final String c = manifest[close];
+          if (c == '{') depth++;
+          if (c == '}' && --depth == 0) break;
+        }
+        final String body = manifest.substring(open, close);
+        for (final Pattern banned in <Pattern>[
+          'SyncOrchestrator',
+          RegExp('backend', caseSensitive: false),
+          '_liveHost',
+          '_fileStore',
+          'SyncRemote',
+          'SyncAssetStore',
+        ]) {
+          expect(
+            body.contains(banned),
+            isFalse,
+            reason:
+                '${round.group(1)} 在锁内并入，不得持有 / 调用 $banned'
+                '（锁内只做本地读-改-写）',
+          );
+        }
       }
+      expect(
+        RegExp(r'applyCollectionLocalChanges\(').allMatches(manifest).length,
+        1,
+      );
+      expect(
+        File(
+          'lib/src/sync/sync_orchestrator.dart',
+        ).readAsStringSync().contains('applyCollectionLocalChanges('),
+        isFalse,
+        reason: '合集落库只在清单内核里',
+      );
     });
   });
 }

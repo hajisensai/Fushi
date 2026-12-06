@@ -1,10 +1,16 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_backup_archive.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_position_mapping.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_stat_segments.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        AdoptedProgressWrite,
+        ReaderCharAnchor,
+        ReaderProgressOutcome,
+        ReaderProgressStore,
+        SourceNewer;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
@@ -139,9 +145,7 @@ class ExternalReaderImportService {
     final Map<String, int> deletedAtByKey = await _tombstones(profileId);
     final Set<(int, String)> winningDays = _winningDailyRecords(backup.books);
 
-    final Directory tempDir = await Directory.systemTemp.createTemp(
-      'fushi_ext_import_',
-    );
+    final Directory tempDir = await createScratchTemp('fushi_ext_import_');
     try {
       final int total = backup.books.length;
       for (int i = 0; i < total; i++) {
@@ -276,9 +280,9 @@ class ExternalReaderImportService {
       // EPUB 自己的标题与 Hoshi 书名不同、却撞上库里已有的书：那本就是它。
       report.booksMatched++;
       return sanitizeTtuFilename(e.title);
-    } catch (e) {
-      // 单本失败（坏 EPUB、解析抛 Error 也算）不能中断整份导入：记进报告，
-      // 这本书的统计仍按书名挂上。
+    } on Exception catch (e) {
+      // 单本失败（坏 EPUB、解析出错）不能中断整份导入：记进报告，这本书的统计
+      // 仍按书名挂上。Error（编程错误、原生库加载失败）不在逐本失败之列，原样上抛。
       report.failures.add(
         ExternalReaderImportFailure(title: book.title, reason: '$e'),
       );
@@ -329,22 +333,22 @@ class ExternalReaderImportService {
         ? row.uid
         : (await db.resolveEpubBookUid(row.bookKey) ?? '');
     if (uid.isEmpty) return;
-    final ReaderPositionRow? existing = await db.getReaderPosition(uid);
-    if (existing != null &&
-        (sourceAt == null || existing.updatedAt >= sourceAt)) {
-      report.positionsKept++;
-      return;
-    }
-    await db.upsertReaderPosition(
-      ReaderPositionsCompanion(
-        bookUid: Value(uid),
-        sectionIndex: Value(mapped.sectionIndex),
-        normCharOffset: Value(mapped.normCharOffset),
-        charOffset: const Value(-1),
-        updatedAt: Value(sourceAt ?? 1),
+    // 来源没给时刻时按最旧（1）算：本地有行就保留本地，没有行才落。
+    final ReaderProgressOutcome outcome = await ReaderProgressStore(db).commit(
+      AdoptedProgressWrite(
+        bookUid: uid,
+        sectionIndex: mapped.sectionIndex,
+        normCharOffset: mapped.normCharOffset,
+        charAnchor: ReaderCharAnchor.none,
+        sourceStamp: sourceAt ?? 1,
+        guard: const SourceNewer(),
       ),
     );
-    report.positionsWritten++;
+    if (outcome.written) {
+      report.positionsWritten++;
+    } else {
+      report.positionsKept++;
+    }
   }
 
   Future<void> _writeStatistics({

@@ -16,43 +16,38 @@ extension _CloudBookContentRecovery on SyncOrchestrator {
     final Map<String, EpubBookRow> candidates = <String, EpubBookRow>{};
     final Map<String, List<SyncFileRef>> folders =
         <String, List<SyncFileRef>>{};
-    try {
-      final List<EpubBookRow> missing = await recovery.missingBooks();
-      for (final EpubBookRow book in missing) {
-        final String name = sanitizeTtuFilename(book.title);
-        if (name.isEmpty ||
-            isReservedSyncFolderName(name) ||
-            vetoedBookKeys.contains(book.bookKey) ||
-            BookFormat.tryParse(book.format) == BookFormat.pdf) {
-          continue;
-        }
-        if (listing != null &&
-            _uniqueCloudRecoveryAsset(book, listing.entriesOf(name)) == null) {
-          continue;
-        }
-        candidates[name] = book;
+    final List<EpubBookRow> missing = await recovery.missingBooks();
+    for (final EpubBookRow book in missing) {
+      final String name = sanitizeTtuFilename(book.title);
+      if (name.isEmpty ||
+          isReservedSyncFolderName(name) ||
+          vetoedBookKeys.contains(book.bookKey) ||
+          BookFormat.tryParse(book.format) == BookFormat.pdf) {
+        continue;
       }
-      if (candidates.isEmpty) return;
+      if (listing != null &&
+          _uniqueCloudRecoveryAsset(book, listing.entriesOf(name)) == null) {
+        continue;
+      }
+      candidates[name] = book;
+    }
+    if (candidates.isEmpty) return;
 
-      // 同名本机书即使只有一本缺文件，也无法单靠云端目录名确认是哪一本。
-      final Set<String> seen = <String>{};
-      for (final EpubBookMeta book in await _db.getEpubBookMetas()) {
-        final String name = sanitizeTtuFilename(book.title);
-        if (!seen.add(name)) candidates.remove(name);
-      }
-      if (candidates.isEmpty) return;
+    // 同名本机书即使只有一本缺文件，也无法单靠云端目录名确认是哪一本。
+    final Set<String> seen = <String>{};
+    for (final EpubBookMeta book in await _db.getEpubBookMetas()) {
+      final String name = sanitizeTtuFilename(book.title);
+      if (!seen.add(name)) candidates.remove(name);
+    }
+    if (candidates.isEmpty) return;
 
-      // 整根快照可复用文件项，但会把同名目录折叠在同一个键里。
-      // 仅有恢复候选时再读一次目录身份，确保同名目录唯一。
-      _checkpoint();
-      for (final SyncFileRef folder in await _backend.listBooks(root)) {
-        if (candidates.containsKey(folder.name)) {
-          (folders[folder.name] ??= <SyncFileRef>[]).add(folder);
-        }
+    // 整根快照可复用文件项，但会把同名目录折叠在同一个键里。
+    // 仅有恢复候选时再读一次目录身份，确保同名目录唯一。
+    _checkpoint();
+    for (final SyncFileRef folder in await _fileStore.listBooks(root)) {
+      if (candidates.containsKey(folder.name)) {
+        (folders[folder.name] ??= <SyncFileRef>[]).add(folder);
       }
-    } catch (error) {
-      _noteDimensionError(report, 'list cloud books for recovery', error);
-      return;
     }
 
     final List<({EpubBookRow book, SyncFileRef folder})> work =

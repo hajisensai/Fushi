@@ -43,7 +43,7 @@ void main() {
           for (final String uid in <String>['r18', 'safe'])
             MusicTracksCompanion.insert(
               trackUid: '$uid-01',
-              path: '/m/$uid/01.mp3',
+              path: rootRegistry.toStored('/m/$uid/01.mp3'),
               title: '01',
               albumUid: Value<String?>(uid),
               fileMtimeAt: 1,
@@ -56,7 +56,9 @@ void main() {
             MusicAlbumsCompanion.insert(
               albumUid: uid,
               title: uid,
-              coverPath: Value<String?>('/covers/$uid.jpg'),
+              coverPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable('/covers/$uid.jpg'),
+              ),
               addedAt: 1,
               updatedAt: 1,
             ),

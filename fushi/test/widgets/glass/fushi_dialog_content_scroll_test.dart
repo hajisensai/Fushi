@@ -3,7 +3,7 @@
 // SingleChildScrollView；吃满剩余高度的列表内容布局不变（不能直接用
 // AlertDialog.scrollable，那会给列表无界高度而断言）。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_dialog_content_scroll.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';

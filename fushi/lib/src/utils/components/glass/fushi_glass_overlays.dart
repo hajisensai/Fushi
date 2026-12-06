@@ -534,7 +534,7 @@ class _FushiGlassDialogShell extends StatelessWidget {
       role: semanticsRole,
       child: AnimatedPadding(
         padding: effectivePadding,
-        duration: insetAnimationDuration,
+        duration: fushiMotionDuration(context, insetAnimationDuration),
         curve: insetAnimationCurve,
         child: MediaQuery.removeViewInsets(
           removeLeft: true,
@@ -681,50 +681,7 @@ class FushiAlertDialog extends StatelessWidget {
     this.alignment,
     this.constraints,
     this.scrollable,
-  }) : scrollController = null,
-       actionScrollController = null,
-       insetAnimationDuration = const Duration(milliseconds: 100),
-       insetAnimationCurve = Curves.decelerate,
-       _adaptive = false;
-
-  /// [AlertDialog.adaptive] 的分派版：MD3 下恒为 Material 对话框（`auto` 五平台
-  /// 统一 M3E，iOS 不再出 Cupertino 对话框，BUG-3309），只有隐藏的
-  /// `FushiDesignSystem.cupertino` 才按平台分派（[useCupertinoAdaptiveControls]）；
-  /// 玻璃下（含用户可见的「Cupertino」玻璃设计）与默认构造器同一个玻璃外壳。
-  const FushiAlertDialog.adaptive({
-    super.key,
-    this.icon,
-    this.iconPadding,
-    this.iconColor,
-    this.title,
-    this.titlePadding,
-    this.titleTextStyle,
-    this.content,
-    this.contentPadding,
-    this.contentTextStyle,
-    this.actions,
-    this.actionsPadding,
-    this.actionsAlignment,
-    this.actionsOverflowAlignment,
-    this.actionsOverflowDirection,
-    this.actionsOverflowButtonSpacing,
-    this.buttonPadding,
-    this.backgroundColor,
-    this.elevation,
-    this.shadowColor,
-    this.surfaceTintColor,
-    this.semanticLabel,
-    this.insetPadding,
-    this.clipBehavior,
-    this.shape,
-    this.alignment,
-    this.constraints,
-    this.scrollable,
-    this.scrollController,
-    this.actionScrollController,
-    this.insetAnimationDuration = const Duration(milliseconds: 100),
-    this.insetAnimationCurve = Curves.decelerate,
-  }) : _adaptive = true;
+  });
 
   final Widget? icon;
   final EdgeInsetsGeometry? iconPadding;
@@ -759,54 +716,9 @@ class FushiAlertDialog extends StatelessWidget {
   /// true = [AlertDialog.scrollable]（标题与内容一起滚，内容拿无界高度）；
   /// false = 不套任何滚动，内容自己管高度。
   final bool? scrollable;
-  final ScrollController? scrollController;
-  final ScrollController? actionScrollController;
-  final Duration insetAnimationDuration;
-  final Curve insetAnimationCurve;
-  final bool _adaptive;
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context) &&
-        _adaptive &&
-        useCupertinoAdaptiveControls(context)) {
-      return FushiDialogScrollbarInset(
-        cornerRadius: _md3DialogCornerRadius(context, shape),
-        child: AlertDialog.adaptive(
-          icon: _md3HeroIcon(),
-          iconPadding: iconPadding,
-          iconColor: iconColor,
-          title: title,
-          titlePadding: titlePadding,
-          titleTextStyle: titleTextStyle,
-          content: _scrollableContent(),
-          contentPadding: contentPadding,
-          contentTextStyle: contentTextStyle,
-          actions: actions,
-          actionsPadding: actionsPadding,
-          actionsAlignment: actionsAlignment,
-          actionsOverflowAlignment: actionsOverflowAlignment,
-          actionsOverflowDirection: actionsOverflowDirection,
-          actionsOverflowButtonSpacing: actionsOverflowButtonSpacing,
-          buttonPadding: buttonPadding,
-          backgroundColor: backgroundColor,
-          elevation: elevation,
-          shadowColor: shadowColor,
-          surfaceTintColor: surfaceTintColor,
-          semanticLabel: semanticLabel,
-          insetPadding: _resolveDialogInset(context, insetPadding),
-          clipBehavior: clipBehavior,
-          shape: shape,
-          alignment: alignment,
-          constraints: _resolveMd3DialogConstraints(context, constraints),
-          scrollable: scrollable ?? false,
-          scrollController: scrollController,
-          actionScrollController: actionScrollController,
-          insetAnimationDuration: insetAnimationDuration,
-          insetAnimationCurve: insetAnimationCurve,
-        ),
-      );
-    }
     if (!isGlassDesign(context)) {
       return FushiDialogScrollbarInset(
         cornerRadius: _md3DialogCornerRadius(context, shape),
@@ -1358,11 +1270,14 @@ class FushiDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 嵌入动画（键盘推起时的内边距补间）随墨水屏 / 减弱动态效果归零；三条分支
+    // 共用一个门控后的时长。
+    final Duration inset = fushiMotionDuration(context, insetAnimationDuration);
     if (!isGlassDesign(context)) {
       if (_fullscreen) {
         return Dialog.fullscreen(
           backgroundColor: backgroundColor,
-          insetAnimationDuration: insetAnimationDuration,
+          insetAnimationDuration: inset,
           insetAnimationCurve: insetAnimationCurve,
           semanticsRole: semanticsRole,
           child: child,
@@ -1375,7 +1290,7 @@ class FushiDialog extends StatelessWidget {
           elevation: elevation,
           shadowColor: shadowColor,
           surfaceTintColor: surfaceTintColor,
-          insetAnimationDuration: insetAnimationDuration,
+          insetAnimationDuration: inset,
           insetAnimationCurve: insetAnimationCurve,
           insetPadding: _resolveDialogInset(context, insetPadding),
           clipBehavior: clipBehavior,
@@ -1394,7 +1309,7 @@ class FushiDialog extends StatelessWidget {
       constraints: constraints,
       clipBehavior: clipBehavior,
       semanticsRole: semanticsRole,
-      insetAnimationDuration: insetAnimationDuration,
+      insetAnimationDuration: inset,
       insetAnimationCurve: insetAnimationCurve,
       fullscreen: _fullscreen,
       child: child ?? const SizedBox.shrink(),
@@ -1920,8 +1835,6 @@ Future<T?> showFushiMenu<T>({
   final _FushiMenuRoute<T> route = _FushiMenuRoute<T>(
     apple: apple,
     appleRadius: apple ? _menuRadius(context) : 0,
-    // 墨水屏与系统减弱动效同一入口（fushiMotionEnabled），HBK-AUDIT-042。
-    reduceMotion: !fushiMotionEnabled(context),
     focusItemOnOpen: keyboardOpened,
     position: position,
     positionBuilder: positionBuilder,
@@ -1977,7 +1890,6 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
   _FushiMenuRoute({
     required this.apple,
     required this.appleRadius,
-    required this.reduceMotion,
     required this.focusItemOnOpen,
     required this.position,
     required this.positionBuilder,
@@ -2001,7 +1913,6 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
 
   final bool apple;
   final double appleRadius;
-  final bool reduceMotion;
 
   /// 打开时是否把焦点落进菜单项（当前项，否则第一项）。
   final bool focusItemOnOpen;
@@ -2030,22 +1941,31 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
   @override
   bool get barrierDismissible => true;
 
-  bool get _noAnimation =>
-      reduceMotion || popUpAnimationStyle?.duration == Duration.zero;
+  /// 调用方显式要了无动画（[AnimationStyle.noAnimation]）。墨水屏与系统减弱动效
+  /// 走 [fushiRouteMotionDuration]（同 fushiMotionEnabled 一处判据，HBK-AUDIT-042）。
+  bool get _noAnimation => popUpAnimationStyle?.duration == Duration.zero;
 
   @override
   Duration get transitionDuration {
     if (_noAnimation) return Duration.zero;
     // Apple 的弹簧时长由弹簧本身决定，不吃调用方的 MD3 动效时长。
-    if (apple) return _kAppleMenuOpenDuration;
-    return popUpAnimationStyle?.duration ?? _kMd3MenuOpenDuration;
+    return fushiRouteMotionDuration(
+      this,
+      apple
+          ? _kAppleMenuOpenDuration
+          : popUpAnimationStyle?.duration ?? _kMd3MenuOpenDuration,
+    );
   }
 
   @override
   Duration get reverseTransitionDuration {
     if (_noAnimation) return Duration.zero;
-    if (apple) return _kAppleMenuCloseDuration;
-    return popUpAnimationStyle?.reverseDuration ?? _kMd3MenuCloseDuration;
+    return fushiRouteMotionDuration(
+      this,
+      apple
+          ? _kAppleMenuCloseDuration
+          : popUpAnimationStyle?.reverseDuration ?? _kMd3MenuCloseDuration,
+    );
   }
 
   /// 面板几何进度（Apple：弹簧；MD3：展开曲线）。

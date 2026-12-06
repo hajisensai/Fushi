@@ -13,15 +13,17 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show md5;
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 
-/// 单词音频落盘缓存目录（`systemTemp/fushi_word_audio`）最多保留的文件数；超出按
+/// 单词音频落盘缓存目录（`<专属临时根>/fushi_word_audio`）最多保留的文件数；超出按
 /// mtime 淘汰最旧的。每段都是一两秒的词音频，几十个足够覆盖「反复点同一批词」。
 const int kWordAudioCacheMaxFiles = 64;
 
-/// 默认缓存目录：`systemTemp/fushi_word_audio`。
-Directory defaultWordAudioCacheDir() => Directory(
-  '${Directory.systemTemp.path}${Platform.pathSeparator}fushi_word_audio',
-);
+/// 默认缓存目录：`<专属临时根>/fushi_word_audio`（[AppStorageArea.wordAudioTemp]）。
+Directory defaultWordAudioCacheDir() =>
+    appScratchDirectory(AppStorageArea.wordAudioTemp);
 
 /// 把 [bytes] 落到 [cacheDir]（缺省 [defaultWordAudioCacheDir]）下按内容寻址的
 /// `<md5>.<fileExt>` 文件并返回其路径：同一段音频复用同一文件（播放中的文件不会

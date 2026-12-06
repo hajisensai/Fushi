@@ -12,7 +12,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -22,6 +21,8 @@ import 'package:fushi/src/onnx/onnx_inference_ort.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 切片人声检测器（可替换，测试注入）。
 abstract interface class GalLoopbackVoiceDetector {
@@ -121,7 +122,7 @@ class VadGalLoopbackVoiceDetector implements GalLoopbackVoiceDetector {
   Future<bool?> _detect(GalAudioSlice slice, {required int leadInMs}) async {
     final asr.AsrVadScorer? scorer = await _scorerFactory();
     if (scorer == null) return null;
-    final Float32List? pcm = await Isolate.run<Float32List?>(
+    final Float32List? pcm = await runIsolateWithRoots<Float32List?>(
       () => galSliceToVadPcm(slice),
     );
     if (pcm == null) return null;
@@ -170,7 +171,9 @@ class SileroGalLoopbackVadScorers {
 
   Future<File> _ensureModel() async {
     final Directory support = await AppPaths.supportRootDirectory();
-    final Directory models = Directory(p.join(support.path, 'asr_models'));
+    final Directory models = Directory(
+      AppStorageArea.asrModels.pathUnder(support.path),
+    );
     bool ready(File file) =>
         file.existsSync() && file.lengthSync() == asr.kAsrVadFile.expectedBytes;
     if (await models.exists()) {

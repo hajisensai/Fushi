@@ -23,7 +23,7 @@ Channel data sources (they are deliberately different -- see below):
   stable / beta
       GitHub Releases API. Classification mirrors the client's own
       ``releaseMatchesUpdateChannel``
-      (fushi/lib/src/utils/misc/update_checker_release.dart) so the chart and
+      (packages/fushi_engine/lib/updates/release_model.dart) so the chart and
       the in-app update channels can never disagree.
 
   debug
@@ -66,7 +66,7 @@ DEBUG_WORKFLOW = "release.yml"
 # GitHub caps any Actions run listing at 1000 items regardless of total_count.
 RUNS_LIST_CAP = 1000
 
-# Mirrors fushi/lib/src/utils/misc/update_checker_release.dart:26-31. Do not
+# Mirrors the tag patterns in packages/fushi_engine/lib/updates/release_model.dart. Do not
 # invent new patterns here -- a chart that classifies releases differently from
 # the client is worse than no chart.
 _BETA_TAG = re.compile(r"^v\d+(?:\.\d+)*-beta\.\d+$")

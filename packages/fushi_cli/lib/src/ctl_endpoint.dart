@@ -4,7 +4,7 @@ import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
-import 'ctl_paths.dart';
+import 'package:fushi_cli/src/ctl_paths.dart';
 
 /// 控制通道发现文件的内容：app 进程写、CLI 读。
 class CtlEndpoint {

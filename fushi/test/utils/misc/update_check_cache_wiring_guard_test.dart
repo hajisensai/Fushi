@@ -60,7 +60,7 @@ void main() {
     final String src = read('lib/src/pages/implementations/home_page.dart');
     expect(
       src,
-      contains('cacheWriter: appModel.setUpdateCheckCache,'),
+      contains('cacheWriter: appModel.prefsRepo.setUpdateCheckCache,'),
       reason: '启动期后台检查跑完写回缓存',
     );
   });
@@ -71,14 +71,14 @@ void main() {
     expect(src, contains('cachedEntryForChannel('), reason: '手动检查先读缓存');
     expect(
       src,
-      contains('updateTagIsNewerThanCurrent('),
+      contains('isUpdateVersionNewer('),
       reason: '据缓存 tag 判断给「发现新版」/「已是最新」乐观反馈（公开通道感知判定）',
     );
     expect(src, contains('t.update_cached_newer('));
     expect(src, contains('t.update_cached_up_to_date('));
     // 无缓存才退回原「正在检查…」。
     expect(src, contains('t.update_checking_now'));
-    expect(src, contains('cacheWriter: appModel.setUpdateCheckCache,'));
+    expect(src, contains('cacheWriter: host.prefsRepo.setUpdateCheckCache,'));
   });
 
   test('cache lives in the preferences table (no schema bump)', () {
@@ -86,12 +86,9 @@ void main() {
     expect(repo, contains('updateCheckCachePrefKey'));
     expect(repo, contains('UpdateCheckCacheEntry? get updateCheckCache'));
     expect(repo, contains('Future<void> setUpdateCheckCache('));
-    // 通过 getPref/setPref（key-value preferences 表），不新建表。
-    expect(repo, contains('getPref(updateCheckCachePrefKey'));
+    // 通过类型化读 prefOf / setPref（key-value preferences 表），不新建表
+    // （BUG-5711 起偏好读取一律类型化，3e71fd7f9b）。
+    expect(repo, contains('prefOf<String>(updateCheckCachePrefKey'));
     expect(repo, contains('setPref(updateCheckCachePrefKey'));
-
-    final String model = read('lib/src/models/app_model.dart');
-    expect(model, contains('UpdateCheckCacheEntry? get updateCheckCache'));
-    expect(model, contains('Future<void> setUpdateCheckCache('));
   });
 }

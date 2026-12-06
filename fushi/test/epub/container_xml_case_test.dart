@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 /// `FormatException: Invalid EPUB: missing META-INF/container.xml`.
 ///
 /// Two complementary fixes, both guarded here:
-///  1. extraction-side (treats the cause): `_safeArchivePath` now writes the
+///  1. extraction-side (treats the cause): `_planArchiveExtraction` (via `EpubExtractRoot.resolve`) now writes the
 ///     archive entry with its ORIGINAL case (it used `p.canonicalize`, which
 ///     lower-cases on Windows). The zip-slip boundary check is preserved —
 ///     covered by `path_traversal_test.dart` plus the absolute-path case below.

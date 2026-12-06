@@ -185,7 +185,7 @@ Future<Map<String, dynamic>> buildRemoteSubtitleFetchResponse(
       'provider': candidate.providerId,
       ...parsed,
     };
-  } on Object catch (error) {
+  } on Exception catch (error) {
     final ExternalProviderFailure failure =
         ExternalProviderFailure.fromException(
           providerId: candidate.providerId,

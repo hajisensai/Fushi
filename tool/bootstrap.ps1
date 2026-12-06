@@ -1,19 +1,24 @@
 ﻿# Workspace bootstrap for Windows (workaround for melos CJK encoding bug).
-# On Linux/CI, use `dart run melos bootstrap` instead.
+# On Linux/macOS use tool/bootstrap.sh. A fresh clone cannot start with `dart run melos bootstrap`:
+# melos resolves the workspace before its pre hook, and the patched-package links do not exist yet
+# (run bash ci/apply-patches.sh first; docs/agent/build.md).
 #
 # 网络：`flutter pub get` 走的是本进程的环境变量（HTTPS_PROXY / HTTP_PROXY /
 # NO_PROXY），子进程只能继承，不会自己去找代理。而 agent 每次工具调用都是新
 # shell —— 上一条命令里 export/$env: 设的代理，到下一条起 setup_worktree.ps1 的
-# 新 shell 就没了。本机直连 pub.dev 时好时坏，于是表现成「首跑 socket error，
-# 带代理重跑就过」。这里把代理来源收敛成三条，并在真正开跑前先探一次连通性，
-# 不通就把配法打在前面（只示警不拦路，实测单次探测会误报），pub get 真失败时
-# 再把同一份配法作为报错抛出，而不是甩一句光秃秃的 socket error。
+# 新 shell 就没了。这里把代理来源收敛成三条（没有就直连），开跑前探一次连通性
+# （只示警不拦路，实测单次探测会误报）。
+#
+# 失败提示按真实原因给（tool/flutter_failure_hint.ps1）：SDK 版本缓存缺失 / 被写坏
+# （BUG-5749）、启动锁被别的 flutter 命令占着、输出里真有网络错误，各给各的修法；
+# 以前 pub get 一失败就归到「没配代理」，而本机早就直连，碰到的其实是前两种。
 #   1) 调用方已设的 HTTPS_PROXY / HTTP_PROXY / ALL_PROXY（最高优先级）
 #   2) FUSHI_BOOTSTRAP_PROXY（只影响 bootstrap，不污染其它工具）
 #   3) <主 checkout>/tool/bootstrap.local.env（gitignore，本机私有，一次配置长期生效）
 # 三条都没有也照常跑（CI / 直连可用的机器不受影响）。
 #
-# Rust 原生库：$NativeTestCrates 里的每个 crate（fushi_compute / fushi_fsrs / fushi_web_core / fushi_rwkv）都是
+# Rust 原生库：登记表 native/crates.json 派生的清单（`tool/native_crates.py list --host-local <平台>`：flutter test
+# 加载的主机测试库，加上本平台 required: always 且随 app 打包的 Rust 库；本文件不列库名）里的每个 crate 都是
 # app 与 flutter test 的**硬依赖**——缺库时 CMake / Gradle 构建失败、测试成片报 *Unavailable*，
 # 没有 Dart 回退。所以这里在 pub get 之后按主机平台把每个都备好（Windows: build_windows_dll.ps1，
 # Linux: build_linux_so.sh，macOS: build_macos_dylib.sh）。新 worktree 不必每个都从零 cargo build：
@@ -134,15 +139,21 @@ function Resolve-FlutterExe {
 
     $version = Get-PinnedFlutterVersion -RepoRoot $RepoRoot
     $checked = New-Object System.Collections.Generic.List[string]
+    $cacheProblems = New-Object System.Collections.Generic.List[string]
 
     foreach ($sdk in (Get-FlutterSdkCandidates -Version $version)) {
         $checked.Add($sdk)
         if (-not (Test-Path -LiteralPath $sdk)) { continue }
         $exe = Get-FlutterExeInSdk -SdkRoot $sdk
         if (-not $exe) { continue }
-        # 目录名按版本号拼出来只是候选；SDK 自报了别的版本就不认。
+        # 目录名按版本号拼出来只是候选；SDK 自报了别的版本就不认。按版本号拼出的目录
+        # 自报别的版本，多半是版本缓存被写坏（BUG-5749），记下来报给人。
         $reported = Get-FlutterSdkVersion -SdkRoot $sdk
-        if ($reported -and $reported -ne $version) { continue }
+        if ($reported -and $reported -ne $version) {
+            $problem = Get-FlutterSdkCacheProblem -SdkRoot $sdk -PinnedVersion $version
+            if ($problem) { $cacheProblems.Add("$sdk：$problem") }
+            continue
+        }
         # fvm 缓存常是指向真实 SDK 的链接：按链接目标返回，同一份 SDK 只有一个路径
         # （package_config 的 flutterRoot、setup_worktree 的编译缓存预热都按路径认 SDK）。
         $item = Get-Item -LiteralPath $sdk
@@ -183,6 +194,10 @@ function Resolve-FlutterExe {
     }
 
     $pathNote = if ($mismatched.Count -gt 0) { "PATH 上的 flutter 版本不符：`n    " + ($mismatched -join "`n    ") } else { 'PATH 上没有 flutter。' }
+    if ($cacheProblems.Count -gt 0) {
+        # 装了 $version、只是版本缓存坏了：给修法，别让人去重装 SDK。
+        throw ("找到了按版本号命名的 Flutter $version 目录，但它的版本缓存不对：`n" + ($cacheProblems -join "`n"))
+    }
     throw @"
 找不到 Flutter $version（版本取自 fushi/.fvmrc）。不会回退到其它版本：旧版本编不过本仓，pub get 还会改写 lockfile。
 $pathNote
@@ -195,39 +210,10 @@ $pathNote
 "@
 }
 
-# --- Git for Windows 的 bash -----------------------------------------------
-# 不能用 PATH 上的裸 `bash`：Windows 上它常解析到 C:\Windows\System32\bash.exe
-# （WSL），ci/apply-patches.sh 在 WSL 里看到的是 Linux 侧的 pub cache 与工具链，
-# 必然失败。按 git 自己的安装位置推导 Git Bash；非 Windows 直接用 PATH 上的 bash。
-function Resolve-GitBash {
-    [OutputType([string])]
-    param()
-
-    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return 'bash' }
-
-    $roots = New-Object System.Collections.Generic.List[string]
-    # git --exec-path = <Git>/mingw64/libexec/git-core（或 mingw32 / clangarm64）。
-    $execPath = (& git --exec-path 2>$null | Out-String).Trim()
-    if ($execPath) {
-        $roots.Add((Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $execPath))))
-    }
-    # git.exe 在 <Git>/cmd 或 <Git>/bin 下。
-    $gitCmd = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($gitCmd) { $roots.Add((Split-Path -Parent (Split-Path -Parent $gitCmd.Source))) }
-    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432)) {
-        if ($base) { $roots.Add((Join-Path $base 'Git')) }
-    }
-    if ($env:LOCALAPPDATA) { $roots.Add((Join-Path $env:LOCALAPPDATA 'Programs/Git')) }
-
-    foreach ($root in $roots) {
-        foreach ($rel in @('bin/bash.exe', 'usr/bin/bash.exe')) {
-            $candidate = Join-Path $root $rel
-            if (Test-Path -LiteralPath $candidate) { return $candidate }
-        }
-    }
-
-    throw "找不到 Git for Windows 的 bash.exe（已按 git --exec-path 与常见安装目录查找：$($roots -join '; ')）。不会用 PATH 上的 bash：那通常是 WSL。安装 Git for Windows 后重跑。"
-}
+# Git for Windows 的 bash（不用 PATH 上的裸 bash：那常是 WSL）。实现在 tool/git_bash.ps1。
+. (Join-Path $PSScriptRoot 'git_bash.ps1')
+# flutter / pub get 失败时按真实原因给提示（版本缓存 / 启动锁 / 网络）。
+. (Join-Path $PSScriptRoot 'flutter_failure_hint.ps1')
 
 # --- 代理解析 --------------------------------------------------------------
 function Get-ProxyFromEnv {
@@ -330,7 +316,7 @@ function Resolve-BootstrapProxy {
     return @{ Proxy = $null; Source = $null }
 }
 
-# 配代理的三种办法。预检警告和 pub get 失败两处共用同一份文案，别各写各的。
+# 配代理的三种办法。只在 pub get 输出里真有网络错误、且当前直连时给出（Get-FlutterFailureHint）。
 function Get-ProxyHelpText {
     [OutputType([string])]
     param()
@@ -373,8 +359,8 @@ if (-not $env:FUSHI_BOOTSTRAP_SKIP_NETCHECK) {
             Write-Warning "预检没连通 pub.dev（经代理 $proxy，来源: $($resolved.Source)，10s 超时）。可能只是抖动，继续往下跑；接下来若 pub get 报网络错误，先确认该代理进程还活着、端口没变。"
         }
         else {
-            Write-Warning "预检没连通 pub.dev（直连，10s 超时），且当前没有配置任何代理。可能只是抖动，继续往下跑；接下来若 pub get 卡住或报 socket error，按下面的办法配代理后重跑。"
-            Write-Host (Get-ProxyHelpText) -ForegroundColor DarkYellow
+            Write-Warning "预检没连通 pub.dev（直连，10s 超时）。可能只是抖动，继续往下跑；pub get 真失败时会按输出给出原因。"
+
         }
         Write-Host "（本机就该直连、这条预检恒误报的话，设 FUSHI_BOOTSTRAP_SKIP_NETCHECK=1 可整个跳过预检。）" -ForegroundColor DarkGray
     }
@@ -386,34 +372,15 @@ if (-not $env:FUSHI_BOOTSTRAP_SKIP_NETCHECK) {
 # 放在代理解析之后：python 的 urllib 认 HTTPS_PROXY / HTTP_PROXY。
 & (Join-Path $PSScriptRoot 'vendored_binaries.ps1')
 
-# Pub workspace：解析只在根发生一次，产出唯一的 pubspec.lock 和唯一的
-# .dart_tool/package_config.json，所有成员共用。
-#
-# 这里以前是逐个 cd 进 6 个包各跑一次 pub get —— 那是 Melos 6 的做法，也正是
-# 「主 app 与包各解析各的」的本地来源：fushi 被入库的 lock 钉在 sqlite3 3.3.3，
-# packages/fushi_core 自己解析却拿到 3.5.2，包测试验证的依赖版本和生产跑的不是
-# 同一个。改用 workspace 后各包的 pubspec.lock 由 pub 自动删除，再逐个 pub get
-# 既是浪费也会重新制造 stray files。
-Write-Host "pub get: workspace root" -ForegroundColor Cyan
-Push-Location $root
-& $flutter pub get
-if ($LASTEXITCODE -ne 0) {
-    Pop-Location
-    if ($proxy) {
-        throw "flutter pub get failed in workspace root（已经过代理 $proxy，来源: $($resolved.Source)）。若是网络错误，先确认该代理进程还活着、端口没变。"
-    }
-    throw ("flutter pub get failed in workspace root。若报 socket error / 超时，多半是直连 pub.dev 不通，而当前没有配置任何代理。`n`n" + (Get-ProxyHelpText))
-}
-Pop-Location
-
-Write-Host "`nWorkspace resolved (single lockfile at repo root)." -ForegroundColor Green
-
-# Apply pub-cache patches for the non-vendored packages (single source of truth:
-# ci/apply-patches.sh), run with Git Bash (see Resolve-GitBash; never the WSL bash).
+# 打过补丁的第三方包（单一真值 ci/apply-patches.sh → fushi/tool/patched_pub.dart）必须在
+# pub get **之前**备好：根 pubspec 用 path override 把它们指到 .dart_tool/fushi_patched/<包>，
+# 这一步把这些链接指向全机共用、按内容寻址的不可变副本（全局 pub cache 永远不改），顺带
+# 打 Flutter SDK 补丁、修复旧分支留在 pub cache 里的补丁残留。用 Git Bash 跑
+# （见 Resolve-GitBash；绝不用 WSL bash）。
 $gitBash = Resolve-GitBash
-Write-Host "Applying pub-cache patches... (bash: $gitBash)" -ForegroundColor Cyan
-# apply-patches.sh 自己找 SDK 打 flutter-sdk 补丁时优先认 FLUTTER_ROOT、否则取 PATH 上的
-# flutter —— 必须钉成上面 pub get 用的同一份 SDK，否则补丁打到 PATH 上的旧版本上。
+Write-Host "Patched packages + Flutter SDK patches... (bash: $gitBash)" -ForegroundColor Cyan
+# apply-patches.sh 选 dart、找 SDK 打 flutter-sdk 补丁时优先认 FLUTTER_ROOT、否则取 PATH 上的
+# flutter —— 必须钉成下面 pub get 用的同一份 SDK，否则补丁打到 PATH 上的旧版本上。
 # 用正斜杠：交给 Git Bash 的路径别带反斜杠。
 $flutterSdkRoot = (Split-Path -Parent (Split-Path -Parent $flutter)) -replace '\\', '/'
 $previousFlutterRoot = $env:FLUTTER_ROOT
@@ -425,10 +392,63 @@ try {
 }
 finally {
     Pop-Location
-    $env:FLUTTER_ROOT = $previousFlutterRoot
 }
 if ($patchExit -ne 0) {
-    throw "ci/apply-patches.sh failed (bash: $gitBash, exit $patchExit)."
+    $env:FLUTTER_ROOT = $previousFlutterRoot
+    # 最常见的原因是 SDK 版本缓存缺失 / 被写坏：apply-patches 按它认 SDK 版本挑补丁。
+    $cacheProblem = Get-FlutterSdkCacheProblem -SdkRoot $flutterSdkRoot -PinnedVersion (Get-PinnedFlutterVersion -RepoRoot $root)
+    if ($cacheProblem) { throw "ci/apply-patches.sh failed (exit $patchExit)。`n$cacheProblem" }
+    throw "ci/apply-patches.sh failed (bash: $gitBash, exit $patchExit)，原因见上方输出。"
+}
+
+# Pub workspace：解析只在根发生一次，产出唯一的 pubspec.lock 和唯一的
+# .dart_tool/package_config.json，所有成员共用。
+#
+# 这里以前是逐个 cd 进 6 个包各跑一次 pub get —— 那是 Melos 6 的做法，也正是
+# 「主 app 与包各解析各的」的本地来源：fushi 被入库的 lock 钉在 sqlite3 3.3.3，
+# packages/fushi_core 自己解析却拿到 3.5.2，包测试验证的依赖版本和生产跑的不是
+# 同一个。改用 workspace 后各包的 pubspec.lock 由 pub 自动删除，再逐个 pub get
+# 既是浪费也会重新制造 stray files。
+Write-Host "pub get: workspace root" -ForegroundColor Cyan
+Push-Location $root
+# 输出照常打到控制台，同时收下来：失败时按输出与 SDK 状态判原因。PS 5.1 里原生命令的
+# stderr 经 2>&1 会包成 ErrorRecord，$ErrorActionPreference=Stop 下会直接中断，这里临时放开。
+$pubLines = New-Object System.Collections.Generic.List[string]
+$previousEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    & $flutter pub get 2>&1 | ForEach-Object { $text = "$_"; $pubLines.Add($text); Write-Host $text }
+    $pubExit = $LASTEXITCODE
+}
+finally {
+    $ErrorActionPreference = $previousEap
+}
+if ($pubExit -ne 0) {
+    Pop-Location
+    $env:FLUTTER_ROOT = $previousFlutterRoot
+    $hint = Get-FlutterFailureHint -Output ($pubLines -join "`n") -SdkRoot $flutterSdkRoot `
+        -PinnedVersion (Get-PinnedFlutterVersion -RepoRoot $root) `
+        -Proxy $proxy -ProxySource ([string]$resolved.Source) -ProxyHelp (Get-ProxyHelpText)
+    throw "flutter pub get failed in workspace root (exit $pubExit)。`n$hint"
+}
+Pop-Location
+
+Write-Host "`nWorkspace resolved (single lockfile at repo root)." -ForegroundColor Green
+
+# 不参加 workspace 统一求解的包（analyzer 插件 packages/fushi_lints：它的门与包测试要
+# 自己的 package_config）各自解析，清单与原因在 tool/pub_get_standalone.sh。
+Write-Host "Resolving standalone packages... (bash: $gitBash)" -ForegroundColor Cyan
+Push-Location $root
+try {
+    & $gitBash tool/pub_get_standalone.sh
+    $standaloneExit = $LASTEXITCODE
+}
+finally {
+    Pop-Location
+    $env:FLUTTER_ROOT = $previousFlutterRoot
+}
+if ($standaloneExit -ne 0) {
+    throw "tool/pub_get_standalone.sh failed (bash: $gitBash, exit $standaloneExit)."
 }
 
 # fushi/lib/i18n/strings.g.dart 不入库：由 i18n json 生成（slang + dart format，带戳记，
@@ -447,7 +467,7 @@ if ($genExit -ne 0) {
     throw "fushi/tool/gen_i18n.dart failed (exit $genExit)."
 }
 
-# --- Rust 原生硬依赖（fushi_compute / fushi_fsrs / fushi_web_core / fushi_rwkv）------------------
+# --- Rust 原生硬依赖（清单读登记表 native/crates.json，见 tool/native_libs.ps1）------------------
 # 备库逻辑（戳记复用 / 兄弟 worktree 拷贝 / 编译）在 tool/native_libs.ps1，已有 worktree 缺库时也可单独跑它。
 if ($SkipNativeCompute -or $env:FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE) {
     Write-Warning "已跳过 Rust 原生库（硬依赖）：flutter build / test 之前必须跑 tool/native_libs.ps1（或 native/<crate>/ 下对应平台的 build_* 脚本）。"

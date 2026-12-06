@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/video_remote_session_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 void main() {
   test(
@@ -181,13 +182,15 @@ void main() {
         'video-remote-engine',
       );
       final _RecordingService service = _RecordingService();
-      final FushiSyncServer server = FushiSyncServer(
+      // 已配对 token 集：server 构造时接的闭包每次现读它。
+      Set<String> paired = <String>{'paired'};
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: temp.path,
         port: 0,
         token: 'legacy',
         videoRemoteService: service,
+        pairedPeerTokensProvider: () async => paired,
       );
-      server.pairedPeerTokensProvider = () async => <String>{'paired'};
       await server.start();
       final HttpClient client = HttpClient();
       addTearDown(() async {
@@ -279,7 +282,7 @@ void main() {
       expect((jsonDecode(crashBody) as Map)['error'], videoRemoteInternalError);
       expect(crashBody, isNot(contains('adapter bug')));
       service.crash = null;
-      server.pairedPeerTokensProvider = () async => <String>{};
+      paired = <String>{};
       server.invalidatePeerTokenCache();
       expect(
         (await send('/api/video-remote/snapshot', token: 'paired')).$1,

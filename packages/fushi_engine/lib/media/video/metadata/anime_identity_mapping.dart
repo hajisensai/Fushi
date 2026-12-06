@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_transport.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Cross-service identifiers only. This catalog supplies no anime metadata and
 /// deliberately does not infer episode/season equivalence across services.
@@ -170,7 +170,7 @@ class AnimeIdentityMapping {
     final String body = response.body;
     final int statusCode = response.statusCode;
     final int limit = maxResponseBytes;
-    return Isolate.run(
+    return runIsolateWithRoots(
       () => _decodeIdentityCatalog(body, statusCode: statusCode, limit: limit),
       debugName: 'anime-identity-mapping',
     );

@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -45,7 +46,8 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 
 /// hook 台词到达后多久把字数写穿（去抖：连续几行只写一次）。
 ///
@@ -3713,9 +3715,8 @@ class GalHookSessionController extends ChangeNotifier {
       return null;
     }
     try {
-      final Directory dir = Directory(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}'
-        'fushi_gal_track_preview',
+      final Directory dir = appScratchDirectory(
+        AppStorageArea.galTrackPreviewTemp,
       );
       await dir.create(recursive: true);
       final File out = File(
@@ -3783,9 +3784,8 @@ class GalHookSessionController extends ChangeNotifier {
     final GalAudioSlice? slice = _lineVoiceCache[lineId];
     if (slice != null && !slice.isEmpty) {
       try {
-        final Directory dir = Directory(
-          '${Directory.systemTemp.path}${Platform.pathSeparator}'
-          'fushi_gal_track_preview',
+        final Directory dir = appScratchDirectory(
+          AppStorageArea.galTrackPreviewTemp,
         );
         await dir.create(recursive: true);
         final File out = File(
@@ -5382,7 +5382,7 @@ class GalHookSessionController extends ChangeNotifier {
         details: <String, Object?>{'lineId': lineId, 'durationMs': durationMs},
       );
     }
-    final Directory jobDirectory = await Directory.systemTemp.createTemp(
+    final Directory jobDirectory = await createScratchTemp(
       'fushi-gal-mining-job-',
     );
     try {
@@ -5880,7 +5880,7 @@ class GalHookSessionController extends ChangeNotifier {
   ///
   /// 时长与字符数是**互补的两条写入**（契约 §3.1）：hook 文本路径只写 `charsDelta`
   /// （durationMs 恒 null），这里只写 `durationMs`（charsDelta 刻意不传）——
-  /// `getActivityDailyTotals` 的 SUM 才不会把同一次游玩计两遍。
+  /// 统计事实面（`loadStatFacts`）的游戏日面才不会把同一次游玩计两遍。
   /// `galgame_sessions` 刻意无统计投影，读取端一律现算 GROUP BY（表注释）。
   GalgamePlaySessionSink _makePlaySessionSink({
     required String gameId,
@@ -5890,9 +5890,6 @@ class GalHookSessionController extends ChangeNotifier {
       final FushiDatabase? database = _activityDatabaseResolver?.call();
       if (database == null) return;
       try {
-        final String dateKey = FushiTimeFormat.dayKey(
-          DateTime.fromMillisecondsSinceEpoch(result.endMs),
-        );
         // 快进 / 跳过流的停留不算游玩（阅读）时长：字数已经撤回，时长也扣掉，阅读
         // 速度（字 / 时）才不被这两头一起扭曲（反馈 LUgHjyc8By）。
         final int skippedSeconds = _activitySkippedMs ~/ 1000;
@@ -5907,14 +5904,12 @@ class GalHookSessionController extends ChangeNotifier {
           );
         }
         if (durationSeconds <= 0) return;
+        // 日键由 DB 层按结束时刻派生（统计日，与 hook 字数段同一语义，BUG-5700）。
         await database.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: result.gameId,
-            startMs: result.startMs,
-            endMs: result.endMs,
-            durationSeconds: durationSeconds,
-            dateKey: dateKey,
-          ),
+          gameId: result.gameId,
+          startMs: result.startMs,
+          endMs: result.endMs,
+          durationSeconds: durationSeconds,
         );
         // v92：时长只落 galgame_sessions 这一张事实表；首页活动流 / 热力图从它
         // 派生，不再另写 activity 行（那是第二本账）。

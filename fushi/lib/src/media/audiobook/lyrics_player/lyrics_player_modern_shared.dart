@@ -528,7 +528,7 @@ class LyricsSpringEntrance extends StatelessWidget {
     final FushiMotionScheme motion = context.fushiMotion;
     final double d = delay.clamp(0.0, 0.6);
     Duration total(Duration base) =>
-        base == Duration.zero ? Duration.zero : base * (1 / (1 - d));
+        fushiMotionDuration(context, base * (1 / (1 - d)));
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: total(motion.effectsSlow.duration),

@@ -9,14 +9,14 @@
 //! RFC 6979 确定性 k）。
 //!
 //! 返回码在 [crate::status] 之外另有本域的：
-//! - [AACS_CLEAR_UNIT_INVALID]：未加密单元（首字节高两位为 0）的 TS 同步字节不对——与密钥
+//! - [status::AACS_CLEAR_UNIT_INVALID]：未加密单元（首字节高两位为 0）的 TS 同步字节不对——与密钥
 //!   无关，只可能是数据损坏（读盘错误填零的镜像整单元全零就落在这里）或根本不是 M2TS；
-//! - [AACS_NO_MATCHING_KEY]：所有 unit key 都解不出合法 TS，且**没有**证据表明 key 是对的
+//! - [status::AACS_NO_MATCHING_KEY]：所有 unit key 都解不出合法 TS，且**没有**证据表明 key 是对的
 //!   （本解码器还没成功解过任何加密单元）：盘密钥不符、不支持的保护，或首个加密单元就坏了；
-//! - [AACS_UNIT_CORRUPT]：所有 unit key 都解不出合法 TS，但 key 已被证明是对的（本解码器此前
+//! - [status::AACS_UNIT_CORRUPT]：所有 unit key 都解不出合法 TS，但 key 已被证明是对的（本解码器此前
 //!   用这批 key 解开过加密单元），或单元里有整扇区（2048 字节）全零（AES-CBC 密文全零的概率
 //!   为 2^-16384，只能是读盘错误填零）：数据损坏，不是密钥问题；
-//! - [ecdsa::P256_SIGNATURE_INVALID]：验签不通过。
+//! - [status::P256_SIGNATURE_INVALID]：验签不通过。
 
 pub mod ecdsa;
 pub mod sync_xor;
@@ -32,10 +32,6 @@ use crate::{guard, status};
 /// AACS 对齐单元长度（32 个 192 字节源包）。
 pub const AACS_UNIT_LEN: usize = 6144;
 const SOURCE_PACKET_LEN: usize = 192;
-
-pub const AACS_CLEAR_UNIT_INVALID: i32 = -20;
-pub const AACS_NO_MATCHING_KEY: i32 = -21;
-pub const AACS_UNIT_CORRUPT: i32 = -23;
 
 /// 光盘扇区长度：一个 aligned unit = 3 个扇区，读盘错误按扇区填零。
 const SECTOR_LEN: usize = 2048;
@@ -84,7 +80,7 @@ impl AacsDecoder {
             return if valid_transport(unit) {
                 status::OK
             } else {
-                AACS_CLEAR_UNIT_INVALID
+                status::AACS_CLEAR_UNIT_INVALID
             };
         }
         let count = self.keys.len();
@@ -113,9 +109,9 @@ impl AacsDecoder {
             return status::OK;
         }
         if self.decrypted_any || has_zero_sector(unit) {
-            AACS_UNIT_CORRUPT
+            status::AACS_UNIT_CORRUPT
         } else {
-            AACS_NO_MATCHING_KEY
+            status::AACS_NO_MATCHING_KEY
         }
     }
 }
@@ -205,12 +201,29 @@ pub unsafe extern "C" fn ffc_crypto_aacs_decrypt_units(
             let code = decoder.decrypt_unit(unit);
             if code != status::OK {
                 *out_done = index;
-                return code;
+                // 失败单元的下标经 out_done 交回（调用方换算成流内偏移），原因只写判定。
+                return fushi_ffi_core::FfiError::new(code, aacs_failure_reason(code)).report();
             }
         }
         *out_done = len / AACS_UNIT_LEN;
         status::OK
     })
+}
+
+/// [AacsDecoder::decrypt_unit] 失败码的原因（写进 `ffc_last_error`，Dart 的异常文案带上它）。
+fn aacs_failure_reason(code: i32) -> &'static str {
+    match code {
+        status::AACS_CLEAR_UNIT_INVALID => {
+            "marked unencrypted but its TS sync bytes are wrong (damaged data, not a key problem)"
+        }
+        status::AACS_UNIT_CORRUPT => {
+            "no unit key yields valid TS although the keys are proven (or a sector is zero-filled): damaged data"
+        }
+        status::AACS_NO_MATCHING_KEY => {
+            "no unit key yields valid TS and none is proven yet: key mismatch, unsupported protection, or damaged data"
+        }
+        _ => "decryption failed",
+    }
 }
 
 /// AES-128 ECB 原地解 `len` 字节（16 的倍数）。AACS unit key 表解密用。
@@ -336,8 +349,9 @@ pub unsafe extern "C" fn ffc_crypto_aes_cbc_encrypt(
     data: *mut u8,
     len: usize,
 ) -> i32 {
-    use aes::cipher::BlockEncryptMut;
     guard(|| {
+        use aes::cipher::BlockEncryptMut;
+
         if key.is_null() || iv.is_null() || (data.is_null() && len != 0) {
             return status::NULL_ARGUMENT;
         }
@@ -443,15 +457,44 @@ mod tests {
         let mut unit = encrypt_unit(&[9u8; 16], &plain);
         let original = unit.clone();
         let mut dec = AacsDecoder::new(&[[1u8; 16]]);
-        assert_eq!(dec.decrypt_unit(&mut unit), AACS_NO_MATCHING_KEY);
+        assert_eq!(dec.decrypt_unit(&mut unit), status::AACS_NO_MATCHING_KEY);
         assert_eq!(unit, original);
+    }
+
+    /// 批量解在第几个单元失败、为什么，写进 `ffc_last_error`（Dart 的 AacsUnitDecryptException 文案带上它）。
+    #[test]
+    fn decrypt_units_reports_failed_unit_and_reason_via_last_error() {
+        let key = [1u8; 16];
+        let mut buf = [
+            encrypt_unit(&key, &plain_unit(1)),
+            encrypt_unit(&[9u8; 16], &plain_unit(2)),
+        ]
+        .concat();
+        let handle = Box::into_raw(Box::new(AacsDecoder::new(&[key])));
+        let mut done = 0usize;
+        let code = unsafe {
+            ffc_crypto_aacs_decrypt_units(handle, buf.as_mut_ptr(), buf.len(), &mut done)
+        };
+        assert_eq!(code, status::AACS_UNIT_CORRUPT);
+        assert_eq!(done, 1);
+        let raw = crate::ffc_last_error();
+        assert!(!raw.is_null(), "failure must record ffc_last_error");
+        let json = unsafe { std::ffi::CStr::from_ptr(raw) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { crate::ffc_free_string(raw) };
+        assert!(
+            json.contains("\"message\":\"no unit key yields valid TS although the keys are proven"),
+            "{json}"
+        );
+        unsafe { ffc_crypto_aacs_close(handle) };
     }
 
     #[test]
     fn zero_filled_unit_is_corrupt_clear_unit() {
         let mut unit = vec![0u8; AACS_UNIT_LEN];
         let mut dec = AacsDecoder::new(&[[1u8; 16]]);
-        assert_eq!(dec.decrypt_unit(&mut unit), AACS_CLEAR_UNIT_INVALID);
+        assert_eq!(dec.decrypt_unit(&mut unit), status::AACS_CLEAR_UNIT_INVALID);
     }
 
     #[test]
@@ -460,7 +503,7 @@ mod tests {
         unit[SECTOR_LEN..2 * SECTOR_LEN].fill(0);
         let original = unit.clone();
         let mut dec = AacsDecoder::new(&[[1u8; 16]]);
-        assert_eq!(dec.decrypt_unit(&mut unit), AACS_UNIT_CORRUPT);
+        assert_eq!(dec.decrypt_unit(&mut unit), status::AACS_UNIT_CORRUPT);
         assert_eq!(unit, original);
     }
 
@@ -472,7 +515,7 @@ mod tests {
         assert_eq!(dec.decrypt_unit(&mut good), status::OK);
         let mut bad = encrypt_unit(&key, &plain_unit(6));
         bad[192 + 4 - 16] ^= 0x01;
-        assert_eq!(dec.decrypt_unit(&mut bad), AACS_UNIT_CORRUPT);
+        assert_eq!(dec.decrypt_unit(&mut bad), status::AACS_UNIT_CORRUPT);
         // 明文单元成功不算 key 被证明：新解码器上明文 + 盘外 key 加密单元仍判 key 不符。
         let mut fresh = AacsDecoder::new(&[key]);
         let mut clear = plain_unit(7);
@@ -481,7 +524,10 @@ mod tests {
         }
         assert_eq!(fresh.decrypt_unit(&mut clear), status::OK);
         let mut foreign = encrypt_unit(&[9u8; 16], &plain_unit(8));
-        assert_eq!(fresh.decrypt_unit(&mut foreign), AACS_NO_MATCHING_KEY);
+        assert_eq!(
+            fresh.decrypt_unit(&mut foreign),
+            status::AACS_NO_MATCHING_KEY
+        );
     }
 
     #[test]

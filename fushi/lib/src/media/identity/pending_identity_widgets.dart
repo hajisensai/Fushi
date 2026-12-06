@@ -13,7 +13,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/identity/pending_identity_text.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -32,6 +31,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -102,43 +102,48 @@ class PendingIdentityBanner extends StatelessWidget {
   }
 
   Widget _buildCard(BuildContext context) {
-    if (isGlassDesign(context)) return _buildAppleCard(context);
-    final VoidCallback? open = onOpen;
-    return Padding(
-      key: ValueKey<String>(keyPrefix),
-      padding: const EdgeInsets.only(bottom: 8),
-      child: FushiCard(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: <Widget>[
-              const FushiIcon(FushiIcons.manageSearch, size: 20),
-              const SizedBox(width: 10),
-              Expanded(child: Text(message(pendingKeys.length))),
-              if (open != null) ...<Widget>[
-                const SizedBox(width: 8),
-                FushiPressScale(
-                  child: FushiFilledButton.tonal(
-                    key: ValueKey<String>('$keyPrefix-open'),
-                    onPressed: open,
-                    child: Text(
-                      actionLabel ??
-                          t.video_library_scrape_pending_banner_action,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleCard(context),
+      material: (BuildContext context) {
+        final VoidCallback? open = onOpen;
+        return Padding(
+          key: ValueKey<String>(keyPrefix),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: FushiCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: <Widget>[
+                  const FushiIcon(FushiIcons.manageSearch, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(message(pendingKeys.length))),
+                  if (open != null) ...<Widget>[
+                    const SizedBox(width: 8),
+                    FushiPressScale(
+                      child: FushiFilledButton.tonal(
+                        key: ValueKey<String>('$keyPrefix-open'),
+                        onPressed: open,
+                        child: Text(
+                          actionLabel ??
+                              t.video_library_scrape_pending_banner_action,
+                        ),
+                      ),
                     ),
+                  ],
+                  const SizedBox(width: 4),
+                  FushiIconButtonControl(
+                    key: ValueKey<String>('$keyPrefix-dismiss'),
+                    tooltip:
+                        dismissTooltip ?? t.identity_pending_banner_dismiss,
+                    onPressed: onDismiss,
+                    icon: const FushiIcon(FushiIcons.close),
                   ),
-                ),
-              ],
-              const SizedBox(width: 4),
-              FushiIconButtonControl(
-                key: ValueKey<String>('$keyPrefix-dismiss'),
-                tooltip: dismissTooltip ?? t.identity_pending_banner_dismiss,
-                onPressed: onDismiss,
-                icon: const FushiIcon(FushiIcons.close),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
