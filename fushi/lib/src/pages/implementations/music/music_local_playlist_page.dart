@@ -167,11 +167,16 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
 
   void _playAll(_PlaylistData d, {bool shuffle = false}) {
     final MusicPlaylistRow p = d.playlist ?? widget.playlist;
+    final MusicTrackPathOf trackPathOf = musicTrackPathsOf(<MusicTrackRow>[
+      for (final MusicPlaylistItem i in d.items)
+        if (i.entry case MusicLocalEntry(:final MusicTrackRow track)) track,
+    ]);
     final List<MusicPlayItem> items = <MusicPlayItem>[
-      for (final MusicPlaylistItem i in d.items) ?i.entry.playItem(d.albums),
+      for (final MusicPlaylistItem i in d.items)
+        ?i.entry.playItem(d.albums, trackPathOf: trackPathOf),
     ];
     unawaited(
-      _app.musicSession.engine.playQueue(
+      _app.musicHost.musicSession.engine.playQueue(
         items,
         shuffle: shuffle,
         source: _source(p),
@@ -221,7 +226,7 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
       for (final MusicPlaylistItem i in d.items)
         if (i.entry case MusicLocalEntry(:final MusicTrackRow track))
           MusicPlaylistExportItem(
-            location: track.path,
+            location: rootRegistry.localPathOrEmpty(track.path),
             title: track.title,
             artist: track.artistCredit,
             durationMs: track.durationMs,
@@ -305,7 +310,9 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
               switch (i.entry) {
                 final MusicRemoteEntry e => e.coverUrl,
                 MusicLocalEntry(:final MusicTrackRow track) =>
-                  d.albums[track.albumUid]?.coverPath,
+                  rootRegistry.tryResolveNullable(
+                    d.albums[track.albumUid]?.coverPath,
+                  ),
               },
           ].nonNulls.firstOrNull;
           final List<Widget> actions = <Widget>[
@@ -373,7 +380,7 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
                         if (i.entry case MusicLocalEntry(
                           :final MusicTrackRow track,
                         ))
-                          track.path,
+                          rootRegistry.localPathOrEmpty(track.path),
                     ].nonNulls.firstOrNull,
               eyebrow: t.music_playlists_local,
               meta: t.music_tracks_count(count: items.length),

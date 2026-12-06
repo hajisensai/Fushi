@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v118：epub_books / srt_books / video_books 各加 `local_added_at`（本机开始拥有
 /// 该条目的时刻），从 `imported_at`（原始入库时刻）里拆出来。
 ///
@@ -31,7 +33,7 @@ void main() {
         bookKey: 'Book',
         title: 'Book',
         epubPath: 'b.epub',
-        extractDir: '/abs/b',
+        extractDir: rootRegistry.toStored('/abs/b'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1111,
@@ -41,35 +43,34 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-1',
         title: 'Srt',
-        srtPath: '/abs/s.srt',
+        srtPath: rootRegistry.toStored('/abs/s.srt'),
         importedAt: 2222,
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('vid-1'),
         title: Value<String>('Vid'),
-        videoPath: Value<String>('/abs/v.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/v.mp4')),
         importedAt: Value<int?>(3333),
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('vid-legacy'),
         title: Value<String>('Legacy'),
-        videoPath: Value<String>('/abs/l.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/l.mp4')),
         importedAt: Value<int?>(null),
       ),
     );
     await db.close();
 
-    final sqlite.Database raw = sqlite.sqlite3.open(path);
-    for (final String t in tables) {
-      raw.execute('ALTER TABLE $t DROP COLUMN local_added_at');
-      expect(columnsOf(raw, t), isNot(contains('local_added_at')));
-    }
-    raw.execute('PRAGMA user_version = 117');
-    raw.dispose();
+    forgeLegacyVersion(path, 117, (sqlite.Database raw) {
+      for (final String t in tables) {
+        raw.execute('ALTER TABLE $t DROP COLUMN local_added_at');
+        expect(columnsOf(raw, t), isNot(contains('local_added_at')));
+      }
+    });
     return path;
   }
 
@@ -83,16 +84,13 @@ void main() {
     final FushiDatabase migrated = FushiDatabase.atFile(
       path,
       isMainProcess: false,
+      hostContext: ladderTo(118),
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.customSelect('SELECT 1').get();
     await migrated.close();
 
     final sqlite.Database probe = sqlite.sqlite3.open(path);
-    expect(
-      probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
-    );
+    expect(probe.select('PRAGMA user_version').first.values.first, 118);
     for (final String t in tables) {
       expect(columnsOf(probe, t), contains('local_added_at'), reason: t);
     }
@@ -123,16 +121,14 @@ void main() {
     final FushiDatabase reopened = FushiDatabase.atFile(
       path,
       isMainProcess: false,
+      hostContext: ladderTo(118),
     );
     await reopened.customSelect('SELECT 1').get();
     await reopened.close();
 
     final sqlite.Database probe2 = sqlite.sqlite3.open(path);
     addTearDown(probe2.dispose);
-    expect(
-      probe2.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
-    );
+    expect(probe2.select('PRAGMA user_version').first.values.first, 118);
     expect(
       probe2.select('SELECT local_added_at FROM epub_books').first.values.first,
       9999,

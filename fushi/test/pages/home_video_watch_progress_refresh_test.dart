@@ -13,16 +13,18 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/pages/implementations/home_page.dart'
-    show HomeTab, homeShellTabNotifier;
+import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/video_progress_seed.dart';
 
 /// BUG-3610：从合集详情页播放 → 退回详情页 → 再退回视频媒体库，库页卡片上的
 /// 观看进度停在旧值（看到第 7 集仍显示第 6 集），要下拉同步或杀进程才刷新。
@@ -69,7 +71,7 @@ void main() {
 
   setUp(() async {
     // 本页只在「视频 tab 是当前 tab 且路由在栈顶」时立即重读进度。
-    homeShellTabNotifier.value = HomeTab.video;
+    showShellTabForTest(HomeTab.video);
     SharedPreferences.setMockInitialValues(<String, Object>{});
     LocaleSettings.setLocale(AppLocale.zhCn);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -86,7 +88,6 @@ void main() {
   });
 
   tearDown(() async {
-    homeShellTabNotifier.value = HomeTab.home;
     await db.close();
     if (storeDir.existsSync()) {
       storeDir.deleteSync(recursive: true);
@@ -130,16 +131,22 @@ void main() {
     int positionMs = 0,
     bool completed = false,
     int? lastPlayedAt,
-  }) => db.upsertVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
-      lastPositionMs: Value<int>(positionMs),
-      completedAt: Value<DateTime?>(completed ? DateTime.now() : null),
-      lastPlayedAt: Value<int?>(lastPlayedAt),
-    ),
-  );
+  }) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(title),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: positionMs,
+      playedAt: lastPlayedAt,
+      completedAt: completed ? DateTime.now() : null,
+    );
+  }
 
   Finder nextUpText(int cid, int n, {bool skipOffstage = true}) =>
       find.descendant(
@@ -185,8 +192,13 @@ void main() {
   /// 别处把第 2 集看完了：与播放页退出落库同一批写入（断点 + 时刻 + 看完）。
   Future<void> watchEpisode2ToEnd() async {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    await db.updateVideoBookPosition('video/ps-ep2', 1, playedAt: nowMs);
-    await db.markVideoCompleted('video/ps-ep2', DateTime.now());
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey('video/ps-ep2'), positionMs: 1, at: nowMs);
+    await VideoProgressStore.of(db).markCompleted(
+      'video/ps-ep2',
+      at: (DateTime.now()).millisecondsSinceEpoch,
+    );
   }
 
   testWidgets('库页在前台时，别处写下的观看进度立即反映到卡片上', (WidgetTester tester) async {
@@ -250,7 +262,10 @@ void main() {
     expect(nextUpText(cid, 2), findsOneWidget);
 
     // 直接改库但只动封面列：进度信号不发，卡片维持原样（防自愈回写重刷环）。
-    await db.updateVideoBookCover('video/ps-ep2', '/abs/cover.jpg');
+    await db.updateVideoBookCover(
+      'video/ps-ep2',
+      rootRegistry.toStored('/abs/cover.jpg'),
+    );
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
     expect(nextUpText(cid, 2), findsOneWidget);

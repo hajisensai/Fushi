@@ -13,6 +13,11 @@ import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// BUG-1310 守卫：合集详情页 hero 展示刮削回来的作品资料。
 ///
@@ -32,6 +37,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// 整宽在顶、自带背景带；放送日期收成年份胶囊；页头（[MediaPosterDetailChrome]）
 /// 常驻一份作品名（滚过 hero 后淡入），所以标题断言限定在 hero 卡内。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -73,7 +79,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
@@ -107,7 +113,7 @@ void main() {
   }) async {
     await db.updateMediaCollectionCoverPath(
       collectionId,
-      coverPath ?? existingCoverPath,
+      rootRegistry.toStored(coverPath ?? existingCoverPath),
     );
     await db.upsertCollectionScrapeMeta(
       CollectionScrapeMetaCompanion.insert(
@@ -133,7 +139,7 @@ void main() {
             MediaImagesCompanion.insert(
               collectionId: Value<int?>(collectionId),
               kind: MediaImageKind.backdrop.dbValue,
-              path: backdropPath,
+              path: rootRegistry.toStored(backdropPath),
             ),
         ]);
     if (confirmedTitle != null) {
@@ -166,13 +172,6 @@ void main() {
     ),
   );
 
-  /// 海报面板按封面取色（[MediaPosterDetailTheme] → 进程级 `coverColorSchemeCache`
-  /// → `extractImageProviderSeedArgb` 给图片加载挂 10 秒超时）。远程封面在
-  /// fakeAsync 里永远加载不完，这条取色请求属于进程级缓存、按设计不随页面销毁，
-  /// 测试结束时把 10 秒走完（超时落 null），免得定时器挂到 widget 树销毁之后。
-  Future<void> drainCoverTint(WidgetTester tester) =>
-      tester.pump(const Duration(seconds: 11));
-
   /// 限定在 hero 卡里找：页头（[MediaPosterDetailChrome]）常驻一份作品名（滚过
   /// hero 后才淡入），全页找同名文本会命中两处。
   Finder inHero(Finder matching) => find.descendant(
@@ -201,7 +200,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     await settleCoverProbes(tester);
   }
@@ -213,7 +212,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
     await settleCoverProbes(tester);
   }
@@ -485,9 +484,9 @@ void main() {
       reason: '安全目录判定阻止作品根图落盘时，详情页不能退回分集截图',
     );
     // settleCoverProbes 给真实 IO 的 runAsync 窗口里远程封面的磁盘缓存也真的起来了，
-    // 它排了一个 10 秒的清理定时器；海报面板取色也给远程封面挂了 10 秒加载超时。
-    // 走完它们，免得测试结束时还有定时器挂着。
-    await drainCoverTint(tester);
+    // 它排了一个 10 秒的清理定时器（flutter_cache_manager 自己的，与封面取色无关）；
+    // 走完它，免得测试结束时还有定时器挂着。
+    await tester.pump(const Duration(seconds: 11));
   });
 
   // BUG：剧集目录从 `D:\smb\<剧名>` 挪进 `D:\smb\动漫\<剧名>` 后，合集
@@ -496,7 +495,7 @@ void main() {
   testWidgets('合集封面路径悬空 → 详情页 hero 回落到刮削的规范封面', (WidgetTester tester) async {
     await db.updateMediaCollectionCoverPath(
       collectionId,
-      '/moved-away/series/poster.jpg',
+      rootRegistry.toStored('/moved-away/series/poster.jpg'),
     );
     final int workId = await db.upsertVideoMetadataWork(
       VideoMetadataWorksCompanion.insert(
@@ -513,7 +512,9 @@ void main() {
           provider: 'tmdb',
           kind: 'cover',
           remoteUrl: 'https://image.example/moved-poster.jpg',
-          localPath: const Value<String?>('/moved-away/cache/poster.jpg'),
+          localPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable('/moved-away/cache/poster.jpg'),
+          ),
           updatedAt: 1,
         ),
       ],
@@ -539,7 +540,6 @@ void main() {
       (remote as CachedNetworkImageProvider).url,
       'https://image.example/moved-poster.jpg',
     );
-    await drainCoverTint(tester);
   });
 
   testWidgets('无横版 backdrop → 封面模糊垫底 + 封面卡清晰显示', (WidgetTester tester) async {
@@ -575,7 +575,10 @@ void main() {
     // 网络盘上的同步文件 API 一律记账；两张图都已不在，探测落定后落到远程封面。
     final String netPoster = '${coverDir.path}/__fushi_net_mount__/poster.jpg';
     final String netCache = '${coverDir.path}/__fushi_net_mount__/cache.jpg';
-    await db.updateMediaCollectionCoverPath(collectionId, netPoster);
+    await db.updateMediaCollectionCoverPath(
+      collectionId,
+      rootRegistry.toStored(netPoster),
+    );
     final int workId = await db.upsertVideoMetadataWork(
       VideoMetadataWorksCompanion.insert(
         collectionId: Value<int?>(collectionId),
@@ -591,7 +594,9 @@ void main() {
           provider: 'tmdb',
           kind: 'cover',
           remoteUrl: 'https://image.example/net-poster.jpg',
-          localPath: Value<String?>(netCache),
+          localPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(netCache),
+          ),
           updatedAt: 1,
         ),
       ],
@@ -627,7 +632,6 @@ void main() {
       (remote as CachedNetworkImageProvider).url,
       'https://image.example/net-poster.jpg',
     );
-    await drainCoverTint(tester);
   });
 }
 

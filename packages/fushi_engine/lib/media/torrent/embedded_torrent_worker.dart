@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart';
 
 /// 内置 libtorrent 的专用工作 isolate（BUG-3577）。
@@ -36,18 +39,24 @@ class EmbeddedTorrentHostOpenArgs {
     required this.baseSavePath,
     this.legacySavePaths = const <String>[],
     required this.resumeDir,
-    this.restoreIds,
+    this.retention = TorrentRetention.incomplete,
     this.listenInterfaces = '0.0.0.0:6881,[::]:6881',
     this.enableDht = true,
+    this.maintenanceInterval = EmbeddedTorrentHost.maintenanceInterval,
   });
 
   final String? libraryPath;
   final String baseSavePath;
   final List<String> legacySavePaths;
   final String resumeDir;
-  final Set<String>? restoreIds;
+
+  /// 打开时所有者登记派生的保留集合（不完整 = 先不恢复，等 updateRetention）。
+  final TorrentRetention retention;
   final String listenInterfaces;
   final bool enableDht;
+
+  /// 宿主自己的维护时钟周期（[EmbeddedTorrentHost.runMaintenance]）。
+  final Duration maintenanceInterval;
 }
 
 /// 生产工厂：真 DLL + 真 session（[EmbeddedTorrentHost.open]）。
@@ -57,7 +66,7 @@ EmbeddedTorrentHost? openEmbeddedTorrentHost(EmbeddedTorrentHostOpenArgs args) {
     baseSavePath: args.baseSavePath,
     legacySavePaths: args.legacySavePaths,
     resumeDir: args.resumeDir,
-    restoreIds: args.restoreIds,
+    retention: args.retention,
     listenInterfaces: args.listenInterfaces,
     enableDht: args.enableDht,
   );
@@ -85,7 +94,7 @@ abstract interface class EmbeddedTorrentWorkerState {
 
   /// 关宿主（强制存 resume + 关 session），幂等。关闭命令与工作 isolate 退出
   /// 前的兜底都走这里，同一个 session 只关一次。
-  void disposeHost({Set<String>? keepIds});
+  void disposeHost();
 }
 
 class _EmbeddedTorrentWorkerState implements EmbeddedTorrentWorkerState {
@@ -121,11 +130,21 @@ class _EmbeddedTorrentWorkerState implements EmbeddedTorrentWorkerState {
 
   bool _hostDisposed = false;
 
+  /// 维护时钟的一拍；宿主已释放（关闭命令之后还排着的拍子）时什么也不做。
+  void runMaintenance() {
+    if (_hostDisposed) return;
+    try {
+      host.runMaintenance();
+    } on Object catch (e, s) {
+      engineLog.log('EmbeddedTorrentWorker.maintenance', e, s);
+    }
+  }
+
   @override
-  void disposeHost({Set<String>? keepIds}) {
+  void disposeHost() {
     if (_hostDisposed) return;
     _hostDisposed = true;
-    host.dispose(keepIds: keepIds);
+    host.dispose();
   }
 }
 
@@ -133,25 +152,21 @@ class _EmbeddedTorrentWorkerState implements EmbeddedTorrentWorkerState {
 class _Shutdown {
   const _Shutdown(this.id);
 
-  final int id;
+  final IsolateRequestId id;
+}
+
+/// 维护时钟的一拍：工作 isolate 自己的定时器发给自己的请求端口，与主 isolate 的命令
+/// 排在同一条队列里逐条执行（原生桥无锁、依赖调用方串行，定时器不能直接调宿主）。
+class _MaintenanceTick {
+  const _MaintenanceTick();
 }
 
 /// 发往工作 isolate 的一条请求。
 class _Request {
   const _Request(this.id, this.command);
 
-  final int id;
+  final IsolateRequestId id;
   final EmbeddedTorrentCommand<Object?> command;
-}
-
-/// 工作 isolate 回给主 isolate 的一条应答。
-class _Response {
-  const _Response(this.id, this.value, this.error, this.stack);
-
-  final int id;
-  final Object? value;
-  final String? error;
-  final String? stack;
 }
 
 /// 工作 isolate 的日志转发（`fushiDebugPrint` / `engineLog` 的装配点带不过
@@ -222,7 +237,10 @@ void _workerMain(_WorkerBoot boot) {
   final SendPort logPort = boot.logPort;
   fushiDebugPrint = (String? message, {int? wrapWidth}) =>
       logPort.send(_DebugPrintRecord(message));
-  engineLog = _ForwardingEngineLogSink(logPort);
+  // 本 isolate 的引擎装配：只把日志转回主 isolate（全局按 isolate 隔离，主 isolate 装的带不过来）。
+  installEngine(
+    EngineHostBindings.forwardingWorker(log: _ForwardingEngineLogSink(logPort)),
+  );
 
   final ReceivePort requests = ReceivePort('embedded-torrent-worker');
   // 未捕获的错误不许直接打死本 isolate：默认 errorsAreFatal 下 isolate 当场
@@ -263,11 +281,22 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
   // 无锁、依赖调用方串行；backend 的 add 路径里还有 begin/endNetworkWake
   // 包住同步 add 的不变量，交错执行会让并发 add 提前收回发现协议。
   SendPort? replyPort;
-  int? shutdownId;
+  IsolateRequestId? shutdownId;
+  // 宿主自己的维护时钟（反吸血 / 上传策略扫描 + resume 周期落盘）：app 与服务端都不再
+  // 各起一个定时器往里投扫描。
+  final SendPort self = requests.sendPort;
+  final Timer maintenance = Timer.periodic(
+    boot.args.maintenanceInterval,
+    (_) => self.send(const _MaintenanceTick()),
+  );
   try {
     await for (final Object? message in requests) {
       if (message is SendPort) {
         replyPort = message;
+        continue;
+      }
+      if (message is _MaintenanceTick) {
+        state.runMaintenance();
         continue;
       }
       if (message is _Shutdown) {
@@ -275,20 +304,21 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
         break;
       }
       if (message is! _Request) continue;
-      Object? value;
-      String? error;
-      String? stack;
+      final SendPort? reply = replyPort;
+      // 回信走共享信封：命令的失败以**原错误对象**回到主 isolate（业务失败仍是
+      // Exception，加载失败 / 程序错误仍是 Error，调用方按类型分流）；结果或错误
+      // 发不过去时退成 RemoteError，这条请求照样结束、worker 不因 send 抛出而死。
       try {
-        value = await message.command(state);
-      } on Object catch (e, s) {
-        error = '$e';
-        stack = '$s';
+        final Object? value = await message.command(state);
+        if (reply != null) IsolateReply.sendValue(reply, message.id, value);
+      } catch (error, stack) {
+        if (reply != null) {
+          IsolateReply.sendError(reply, message.id, error, stack);
+        }
       }
-      // 结果不可发送时这里同步抛出：落到外层 finally（关 session），错误本身
-      // 交给 [_workerMain] 的守护 zone 记录。
-      replyPort?.send(_Response(message.id, value, error, stack));
     }
   } finally {
+    maintenance.cancel();
     requests.close();
     // 无论怎么离开循环（正常关闭 / 命令处理之外的未捕获错误 / 请求端口被守护
     // zone 关掉），session 都在本 isolate 退出前关掉。正常关闭路径上关闭前的
@@ -299,25 +329,17 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
       engineLog.log('EmbeddedTorrentWorker.dispose', e, s);
     }
     // 关闭应答排在 session 真正关掉之后：主 isolate 拿到它时端口已经释放。
-    if (shutdownId != null) {
-      replyPort?.send(_Response(shutdownId, null, null, null));
+    final SendPort? reply = replyPort;
+    if (shutdownId != null && reply != null) {
+      IsolateReply.sendValue(reply, shutdownId, null);
     }
   }
 }
 
-/// 工作 isolate 里命令抛出的错误（原错误只剩文本——异常对象不一定可发送）。
-class EmbeddedTorrentWorkerError extends Error {
-  EmbeddedTorrentWorkerError(this.message, this.remoteStack);
-
-  final String message;
-  final String? remoteStack;
-
-  @override
-  String toString() => 'EmbeddedTorrentWorkerError: $message';
-}
-
-/// 工作 isolate 已经退出（关闭后再调用 / isolate 意外死亡）。
-class EmbeddedTorrentWorkerClosed extends Error {
+/// 工作 isolate 已经退出（关闭后再调用 / isolate 意外死亡）。运行期失败，是
+/// [Exception]：调用方的 `on Exception` 接得住，不必为它单开分支（命令自身的失败
+/// 经共享信封以原错误对象回来，见 [_serveWorker]）。
+final class EmbeddedTorrentWorkerClosed implements Exception {
   @override
   String toString() => 'EmbeddedTorrentWorkerClosed';
 }
@@ -352,8 +374,9 @@ class EmbeddedTorrentWorker {
   /// open 内首次恢复是否已用真实计划集合跑过（见 [EmbeddedTorrentHost.hasRestored]）。
   final bool hasRestoredAtOpen;
 
-  final Map<int, Completer<Object?>> _pending = <int, Completer<Object?>>{};
-  int _nextId = 0;
+  /// 在等回信的命令（共享回信信封：失败以工作 isolate 里的原错误对象结束）。
+  final PendingIsolateReplies<Object?> _pending =
+      PendingIsolateReplies<Object?>();
   bool _closed = false;
   bool _exitedUnexpectedly = false;
   final Completer<void> _closedSignal = Completer<void>();
@@ -381,7 +404,7 @@ class EmbeddedTorrentWorker {
     logs.listen(_replayLog);
     final Isolate isolate;
     try {
-      isolate = await Isolate.spawn<_WorkerBoot>(
+      isolate = await spawnOwnedIsolate<_WorkerBoot>(
         _workerMain,
         _WorkerBoot(
           handshakePort: handshake.sendPort,
@@ -440,23 +463,31 @@ class EmbeddedTorrentWorker {
   /// 在工作 isolate 里执行 [command]，返回其结果。命令按发送顺序逐条执行。
   Future<R> run<R>(EmbeddedTorrentCommand<R> command) {
     if (_closed) return Future<R>.error(EmbeddedTorrentWorkerClosed());
-    final int id = _nextId++;
-    final Completer<Object?> completer = Completer<Object?>();
-    _pending[id] = completer;
-    _requestPort.send(_Request(id, command));
-    return completer.future.then((Object? value) => value as R);
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
+    _requestPort.send(_Request(request.id, command));
+    return request.result.then((Object? value) => value as R);
   }
 
   Future<void> _requestShutdown() {
-    final int id = _nextId++;
-    final Completer<Object?> completer = Completer<Object?>();
-    _pending[id] = completer;
-    _requestPort.send(_Shutdown(id));
-    return completer.future;
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
+    _requestPort.send(_Shutdown(request.id));
+    return request.result;
   }
 
   /// 执行 [finalCommand]（如退出前存 resume + 关 session）后关闭工作 isolate。
   /// 幂等；之后的 [run] 一律以 [EmbeddedTorrentWorkerClosed] 失败。
+  ///
+  /// 失败口径：判死（[EmbeddedTorrentWorkerClosed]，isolate 已经没了、session 随它关掉）
+  /// 算关闭达成，与 `RwkvWorker.close` 同一判据。**命令自身失败**（[finalCommand] 或收尾
+  /// 命令在 worker 里抛）这里记 [engineLog] 后照样收尾、不抛给调用方——与 `RwkvWorker.close`
+  /// 的 rethrow 不同，是因为两者所处的边界不同：rwkv 的 close 在用户发起的任务里
+  /// （`srsRwkvReplayPredictions` 的 finally），失败要进任务结果；本类的 close 只在宿主
+  /// 关停边界被调（`EmbeddedTorrentHostClient.dispose` ← app 退出 flush / `AppModel.dispose`
+  /// 的 unawaited 投递 / 服务端 `DownloadHost` 停机），调用方没有可做的补救，抛出去只会让
+  /// unawaited 的那条变成未处理异常、或打断后面的停机步骤。日志落 engineLog（日志文件 /
+  /// WebUI 日志页），不吞。
   Future<void> close([EmbeddedTorrentCommand<Object?>? finalCommand]) async {
     if (_closed) return;
     try {
@@ -467,25 +498,17 @@ class EmbeddedTorrentWorker {
     if (_closed) return;
     try {
       await _requestShutdown();
-    } on Object {
-      // isolate 已退出：下面照样收尾。
+    } on EmbeddedTorrentWorkerClosed {
+      // 关闭途中 isolate 退出（判死）：session 随它一起没了，关闭已经达成，下面照样收尾。
+    } on Object catch (e, s) {
+      // 收尾命令自己在 worker 里失败：与 finalCommand 同口径记下，照样收尾。
+      engineLog.log('EmbeddedTorrentWorker.close', e, s);
     }
     _shutDownLocally();
   }
 
   void _onResponse(Object? message) {
-    if (message is! _Response) return;
-    final Completer<Object?>? completer = _pending.remove(message.id);
-    if (completer == null) return;
-    final String? error = message.error;
-    if (error != null) {
-      completer.completeError(
-        EmbeddedTorrentWorkerError(error, message.stack),
-        message.stack == null ? null : StackTrace.fromString(message.stack!),
-      );
-    } else {
-      completer.complete(message.value);
-    }
+    if (message is IsolateReply) _pending.deliver(message);
   }
 
   void _onExit() {
@@ -501,11 +524,8 @@ class EmbeddedTorrentWorker {
   void _shutDownLocally() {
     if (_closed) return;
     _closed = true;
-    final List<Completer<Object?>> pending = _pending.values.toList();
-    _pending.clear();
-    for (final Completer<Object?> completer in pending) {
-      completer.completeError(EmbeddedTorrentWorkerClosed());
-    }
+    // worker 死亡 / 关闭：在等的命令以「工作 isolate 已关」结束（持有方据此摘下、重建）。
+    _pending.failAll(EmbeddedTorrentWorkerClosed());
     _responses.close();
     _logs.close();
     _exits.close();

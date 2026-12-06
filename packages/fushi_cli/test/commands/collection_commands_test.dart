@@ -1,4 +1,5 @@
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:test/test.dart';
 
@@ -55,7 +56,7 @@ void main() {
       out: out,
       err: err,
     );
-    expect(code, kCliExitOk, reason: '$err');
+    expect(code, kExitOk, reason: '$err');
     expect(out.toString(), contains('--by'));
   });
 

@@ -8,6 +8,7 @@
 // - 首次开复习补的默认 4 点（[AppModel.setStatDayResetHour]）只改本机，从不写进复习。
 //
 // 真实主库（内存）+ 真实 srs.db + Rust 内核，按 app 的方式经 SrsProfileStores 开激活副本。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -48,7 +49,7 @@ void main() {
       profileUid: _uid,
       deviceId: 'dev',
       engine: const SrsTestEngine(),
-      fallbackRolloverHour: () => app.statDayResetHour,
+      fallbackRolloverHour: () => app.prefsRepo.statDayResetHour,
     ),
   );
 
@@ -116,25 +117,31 @@ void main() {
     // 与 main.dart 同样的接线。
     stores.onActivated = (SrsDbStore s) =>
         lastFlush = app.flushPendingDayRollover(s);
-    app
-      ..srsProfileStoresReader = (() => stores)
-      ..srsCardsAddedNotifier = () => notified++;
+    app.srsProfileStoresReader = () => stores;
     store = await activate();
+    // 复习界面的重读信号来自库自己发的变更事件（本机写入），AppModel 不通知任何人。
+    final StreamSubscription<SrsStoreChange> changes = store.changes.listen((
+      SrsStoreChange c,
+    ) {
+      if (c.needsPush) notified++;
+    });
+    addTearDown(changes.cancel);
   });
 
   test('用户改日界：本机统计日界 + 复习翻日时刻字段都写上，并通知复习界面重读', () async {
     await app.setStatDayResetHourByUser(6);
-    expect(app.statDayResetHour, 6);
+    expect(app.prefsRepo.statDayResetHour, 6);
     expect(FushiDatabase.statDayResetHour, 6);
     expect((await store.syncedDayRollover())?.hour, 6);
     expect((await store.dayContext()).rolloverHour, 6);
-    expect(notified, 1);
+    await pumpEventQueue();
+    expect(notified, greaterThan(0), reason: '库发了本机写入事件：复习界面随之重读');
     expect(pendingOf(), anyOf(isNull, -1), reason: '写进去了就没有待写标记');
   });
 
   test('只有默认值（首次开复习补 4 点）：只改本机，复习字段一直为空', () async {
-    await app.setStatDayResetHour(4);
-    expect(app.statDayResetHour, 4);
+    await app.prefsRepo.setStatDayResetHour(4);
+    expect(app.prefsRepo.statDayResetHour, 4);
     expect(pendingOf(), isNull, reason: '默认值不记待写标记');
     await turnSrsOff();
     await turnSrsOn();
@@ -153,12 +160,12 @@ void main() {
 
     await turnSrsOff();
     await app.setStatDayResetHourByUser(2);
-    expect(app.statDayResetHour, 2);
+    expect(app.prefsRepo.statDayResetHour, 2);
     expect(pendingOf(), 2, reason: '写不进复习：记下待写标记');
 
     // 模块还关着时来了一次「拉入」，profile 里仍是旧的 6：不能改回去。
     await app.adoptSyncedDayRollover(_uid, () async => old);
-    expect(app.statDayResetHour, 2);
+    expect(app.prefsRepo.statDayResetHour, 2);
 
     await turnSrsOn();
     expect((await store.syncedDayRollover())?.hour, 2, reason: '激活时补写了');
@@ -166,7 +173,7 @@ void main() {
 
     // 开启后的同步拉入：生效的就是刚补写的那条，本机不动。
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
-    expect(app.statDayResetHour, 2);
+    expect(app.prefsRepo.statDayResetHour, 2);
     expect((await store.dayContext()).rolloverHour, 2);
   });
 
@@ -181,7 +188,7 @@ void main() {
     );
     final int ops = (await store.sync2Status())['ops']! as int;
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
-    expect(app.statDayResetHour, 3);
+    expect(app.prefsRepo.statDayResetHour, 3);
     expect(FushiDatabase.statDayResetHour, 3);
     expect(
       (await store.sync2Status())['ops'],
@@ -190,9 +197,9 @@ void main() {
     );
 
     // 本机之后只动了本机偏好（比如首次开复习补默认值），下一轮拉入里还是那条修改：不覆盖。
-    await app.setStatDayResetHour(5);
+    await app.prefsRepo.setStatDayResetHour(5);
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
-    expect(app.statDayResetHour, 5);
+    expect(app.prefsRepo.statDayResetHour, 5);
   });
 
   test('用户改日界与同步拉入后的采纳同时发生：采纳排在用户写完之后、现读生效值，本机与复习不分叉', () async {
@@ -214,30 +221,35 @@ void main() {
     await Future.wait(<Future<void>>[user, pulled]);
 
     expect((await store.syncedDayRollover())?.hour, 6, reason: '复习字段是用户的新值');
-    expect(app.statDayResetHour, 6, reason: '采纳没有拿用户改之前的那条修改把本机改回 3');
+    expect(app.prefsRepo.statDayResetHour, 6, reason: '采纳没有拿用户改之前的那条修改把本机改回 3');
     expect(FushiDatabase.statDayResetHour, 6);
-    expect((await store.dayContext()).rolloverHour, app.statDayResetHour);
+    expect(
+      (await store.dayContext()).rolloverHour,
+      app.prefsRepo.statDayResetHour,
+    );
 
     // 之后的拉入里生效的仍是用户那条（本机写下、已见）：不再变。
     await app.adoptSyncedDayRollover(_uid, store.syncedDayRollover);
-    expect(app.statDayResetHour, 6);
+    expect(app.prefsRepo.statDayResetHour, 6);
   });
 
-  test('远程复习库显式不支持日界读写（不落到 noSuchMethod）', () {
-    final String src = File(
+  // 翻日时刻是本机设置的同步那一份，只由本机激活副本读写；远程库（主机的数据）不读也不改它。以前远程库冒充
+  // 整个 SrsDbStore、靠这两个成员显式抛错兜着；现在远程库只实现窄接口 SrsCollection，接口里没有它们，页面写不出来。
+  test('日界读写不在复习会话的接口里（远程库上写不出来）', () {
+    final String iface = File(
+      '../packages/fushi_engine/lib/srs/srs_collection.dart',
+    ).readAsStringSync();
+    expect(iface, contains('abstract interface class SrsCollection {'));
+    final String client = File(
       'lib/src/srs/srs_remote_store_client.dart',
     ).readAsStringSync();
+    expect(client, contains('class SrsRemoteStore implements SrsCollection {'));
     for (final String member in <String>[
-      'Future<SrsDayRollover?> syncedDayRollover()',
-      'Future<SrsDayRollover?> setDayRolloverHour(int hour)',
+      'syncedDayRollover',
+      'setDayRolloverHour',
     ]) {
-      final int at = src.indexOf(member);
-      expect(at, greaterThan(0), reason: '$member 要在 SrsRemoteStore 里显式声明');
-      expect(
-        src.substring(at, at + 200),
-        contains('UnsupportedError'),
-        reason: '$member 给出明确的不支持错误',
-      );
+      expect(iface, isNot(contains(member)), reason: member);
+      expect(client, isNot(contains(member)), reason: member);
     }
   });
 }

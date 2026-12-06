@@ -408,7 +408,7 @@ const double kReaderStatusInlineClockButtonSize = 32;
 /// state layer + ripple + tooltip，点一下当场停 / 续表。
 ///
 /// 图标与 tooltip 跟统计侧栏那颗暂停键同源（`reader_statistics_sheet.dart` 的
-/// `_SessionClock`，同一个 `_toggleStudyClockManualPause` 入口）：同一个动作只用一套
+/// `_SessionClock`，同一个 `ReaderStudyClockController.toggleManualPause` 入口）：同一个动作只用一套
 /// 符号——计时中画 ⏸（点了会停），已停画 ▶（点了会续），文案复用同一对 i18n key。
 ///
 /// 尺寸是方的 [size]，状态行里就等于整条行高（[kReaderStatusFooterHeight]）：视觉
@@ -1085,7 +1085,7 @@ class ReaderStatusInline extends StatefulWidget {
   final Color textColor;
 
   /// 停 / 续表（与状态行的 [ReaderStatusFooter.onTapTracker] 同一入口
-  /// `_toggleStudyClockManualPause`）。此前内联形态整块不接指针：播放条一唤出，
+  /// `ReaderStudyClockController.toggleManualPause`）。此前内联形态整块不接指针：播放条一唤出，
   /// 状态行让位（BUG-2467），屏幕上就只剩这一份写着「计时中」的读数，而它点不动。
   final VoidCallback? onToggleTimer;
 

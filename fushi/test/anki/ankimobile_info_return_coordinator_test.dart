@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/anki/**
+
 import 'dart:async';
 import 'dart:io';
 
@@ -12,6 +14,7 @@ import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dar
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 // BUG-2493：iOS 上 AnkiMobile `infoForAdding` 往返回到 Fushi 后牌组/笔记类型不刷新。
 // 此前整条回传链只有一个入口——`fushi://ankiFetch` 回调——它没送达（或到得比预期
@@ -311,6 +314,7 @@ void main() {
         infoReturnCoordinator: AnkiMobileInfoReturnCoordinator(),
       );
       final wrapped = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: local,
         client: _NoopMineSender(),
       );
@@ -368,6 +372,7 @@ void main() {
       );
       AutoRepositionAnkiRepository wrap(BaseAnkiRepository inner) =>
           AutoRepositionAnkiRepository(
+            license: MiningChainLicense.forTesting,
             inner: inner,
             scheduler: AnkiAutoRepositionScheduler(
               runner: AnkiDeckRepositionRunner(inner),
@@ -380,7 +385,11 @@ void main() {
       expect(
         resolveAnkiMobileRepository(
           wrap(
-            RemoteMiningAnkiRepository(local: local, client: _NoopMineSender()),
+            RemoteMiningAnkiRepository(
+              license: MiningChainLicense.forTesting,
+              local: local,
+              client: _NoopMineSender(),
+            ),
           ),
         ),
         same(local),
@@ -389,6 +398,7 @@ void main() {
       expect(
         resolveAnkiMobileRepository(
           PendingMiningAnkiRepository(
+            license: MiningChainLicense.forTesting,
             inner: wrap(local),
             store: PendingMineStore(
               db: () => throw StateError('解包不应碰数据库'),
@@ -397,49 +407,6 @@ void main() {
           ),
         ),
         same(local),
-      );
-    });
-
-    // card_source_router 的判据：装饰器链里是本机 AnkiMobile 才改走互联主机；
-    // 已经转发到主机的不能再包一层。
-    test('minesOnLocalAnkiMobile 只拆装饰器、遇到互联转发停下', () {
-      final local = AnkiMobileRepository(
-        openUrl: (_) async => true,
-        readInfoForAddingJson: () async =>
-            const AnkiMobilePasteboardRead.empty(),
-        infoReturnCoordinator: AnkiMobileInfoReturnCoordinator(),
-      );
-      AutoRepositionAnkiRepository wrap(BaseAnkiRepository inner) =>
-          AutoRepositionAnkiRepository(
-            inner: inner,
-            scheduler: AnkiAutoRepositionScheduler(
-              runner: AnkiDeckRepositionRunner(inner),
-              loadSettings: inner.loadSettings,
-            ),
-          );
-      PendingMiningAnkiRepository queue(BaseAnkiRepository inner) =>
-          PendingMiningAnkiRepository(
-            inner: inner,
-            store: PendingMineStore(
-              db: () => throw StateError('判据不应碰数据库'),
-              root: () async => Directory.systemTemp,
-            ),
-          );
-
-      expect(minesOnLocalAnkiMobile(local), isTrue);
-      expect(minesOnLocalAnkiMobile(queue(wrap(local))), isTrue);
-      expect(
-        minesOnLocalAnkiMobile(
-          queue(
-            wrap(
-              RemoteMiningAnkiRepository(
-                local: local,
-                client: _NoopMineSender(),
-              ),
-            ),
-          ),
-        ),
-        isFalse,
       );
     });
 
@@ -500,6 +467,7 @@ void main() {
 
     test('本地后端不是 AnkiMobile 时返回 null', () {
       final wrapped = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: AnkiConnectRepository(),
         client: _NoopMineSender(),
       );

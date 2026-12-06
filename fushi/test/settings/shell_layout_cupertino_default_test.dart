@@ -6,6 +6,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/theme_fixture.dart';
 
 void main() {
   late FushiDatabase database;
@@ -30,7 +31,12 @@ void main() {
       'design_system': 'glass',
     });
     addTearDown(notifier.dispose);
-    expect(notifier.shellContentLayoutDefault, ShellContentLayout.grid);
+    expect(
+      notifier.designSystemPreference.shellContentLayoutDefault(
+        notifier.shellLayoutInstallDefault,
+      ),
+      ShellContentLayout.grid,
+    );
     expect(notifier.shellContentLayout, ShellContentLayout.grid);
     expect(notifier.shellTheme.contentLayout, ShellContentLayout.grid);
   });

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
+
 import '../audiobook/audiobook_model.dart';
 import 'text_file_io.dart';
 
@@ -39,13 +41,19 @@ class JsonAlignmentParser {
   }
 
   /// 解析 JSON 对齐字符串并返回所有 [AudioCue]。纯函数，测试入口。
+  ///
+  /// 形状不符（不是对象、cue 不是对象、字段类型不对）抛 [FormatException]：这是外来文件，
+  /// 不是本机的程序错误。
   static List<AudioCue> parseString({
     required String content,
     required String bookKey,
-  }) {
-    final Map<String, dynamic> json =
-        jsonDecode(content) as Map<String, dynamic>;
+  }) => parseUntrusted<Object?, List<AudioCue>>(
+    'JSON alignment',
+    jsonDecode(content),
+    (Object? document) => _cuesOf(document! as Map<String, dynamic>, bookKey),
+  );
 
+  static List<AudioCue> _cuesOf(Map<String, dynamic> json, String bookKey) {
     final List<dynamic> rawCues = json['cues'] as List<dynamic>? ?? [];
 
     final List<AudioCue> cues = [];

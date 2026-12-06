@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show normalizeCertFingerprint;
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/io_client.dart';
 
@@ -15,11 +17,9 @@ String fingerprintOfDer(List<int> der) {
   return buf.toString();
 }
 
-/// 归一化指纹串以便比对：去冒号、转小写、去空白。
-String _normalizeFingerprint(String fp) =>
-    fp.replaceAll(':', '').replaceAll(RegExp(r'\s'), '').toLowerCase();
-
-final RegExp _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
+/// 归一化指纹串以便比对：去冒号、转小写、去空白（唯一实现在 fushi_core
+/// [normalizeCertFingerprint]）。
+String _normalizeFingerprint(String fp) => normalizeCertFingerprint(fp);
 
 /// 把任意写法的 SHA-256 指纹（`AA:BB:..`、裸 hex、首尾/中间带空白或多余冒号）
 /// 规范成**唯一形态**：64 位小写 hex、无分隔符；不是 SHA-256 指纹时返回 null。
@@ -30,7 +30,7 @@ final RegExp _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 /// 这一处，与 [fingerprintEquals] 共用同一份归一化。
 String? canonicalSha256Fingerprint(String fp) {
   final String normalized = _normalizeFingerprint(fp);
-  return _sha256Hex.hasMatch(normalized) ? normalized : null;
+  return isSha256Hex(normalized) ? normalized : null;
 }
 
 /// 两个指纹串是否指同一张证书（归一化后相等）。

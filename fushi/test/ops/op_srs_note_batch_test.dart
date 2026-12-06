@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -63,8 +64,7 @@ class _Ops {
       context,
       SrsCtlDeps(
         store: () async => store,
-        moduleEnabled: () => true,
-        changed: () => changed++,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => true),
       ),
     );
     catalog = buildAppOpCatalog(context, buildDomainOpRoutes(context));
@@ -73,7 +73,6 @@ class _Ops {
 
   late final OpCatalog catalog;
   late final OpInvoker invoker;
-  int changed = 0;
 
   Future<(Map<String, Object?>, OpUndoRecord)> run(
     String id,
@@ -139,6 +138,7 @@ void main() {
       SrsFushiFrontKind.word,
     );
 
+    final int revision = store.revision;
     final (Map<String, Object?> preview, _) = await ops.run(
       'srs.notes.card-type',
       <String, Object?>{
@@ -149,7 +149,7 @@ void main() {
     );
     expect(preview['notes'], 1);
     expect(preview['dryRun'], isTrue);
-    expect(ops.changed, 0);
+    expect(store.revision, revision, reason: '预演不写库');
     expect(
       srsFushiFrontKind(await _byName(store, broken)),
       SrsFushiFrontKind.word,
@@ -333,7 +333,7 @@ void main() {
     final CtlRoute call = routes.singleWhere(
       (CtlRoute r) => r.method == 'POST' && r.pattern == kCtlOpsCallPath,
     );
-    final Object? result = await call.handler(
+    final Object? result = await call.invoke(
       CtlCall(
         method: 'POST',
         path: kCtlOpsCallPath,

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 // The page requires the native media_kit surface. These guards cover its
 // orchestration; ASR conversion and subtitle parsing have separate unit tests.
@@ -22,7 +23,7 @@ void main() {
     expect(generation, contains('_importExternalSubtitle(controller, target)'));
     expect(generation, contains('_applyRemoteSubtitle(controller, target)'));
     expect(generation, contains('await _setDelayMs(0)'));
-    expect(generation, contains('_episodeLoadSeq == loadSeq'));
+    expect(generation, contains('loadSeq.isCurrent'));
     expect(generation, contains('identical(_controller, controller)'));
     expect(generation, contains('transcriptSrt == null || !isCurrent()'));
     expect(generation, contains('catch (error, stack)'));
@@ -56,7 +57,9 @@ void main() {
         .split('Future<void> _extractJapaneseFromBilingualSubtitle(')[0];
     expect(
       studio,
-      contains('_canTranscribeVideoSpeech || _canRunSubtitlePipeline'),
+      contains(
+        '_canTranscribeVideoSpeechOf(session) || _canRunSubtitlePipeline',
+      ),
     );
     expect(studio, contains('_openSubtitleGeneration(controller)'));
     expect(studio, contains('_retimeSubtitleWithSpeechModel(controller)'));
@@ -77,7 +80,7 @@ void main() {
     expect(split, contains('_importExternalSubtitle(controller, target)'));
     expect(split, contains('_applyRemoteSubtitle(controller, target)'));
     expect(split, contains('identical(_controller, controller)'));
-    expect(split, contains('_episodeLoadSeq == loadSeq'));
+    expect(split, contains('loadSeq.isCurrent'));
     expect(split, contains("'video.subtitleBilingualSplit'"));
     // 远端片名（「Re:Zero」）拼档名前必须清洗，否则 Windows 上写不出文件。
     expect(split, contains('safeWindowsFileName(rawBaseName)'));
@@ -108,7 +111,7 @@ void main() {
       remote,
       matches(
         RegExp(
-          r'_remoteHostSubtitleTarget\(\s*videoId,\s*episode,\s*'
+          r'_remoteHostSubtitleTarget\(\s*remote,\s*videoId,\s*episode,\s*'
           r'audioTrack: controller\.currentAudioStreamIndex',
         ),
       ),
@@ -116,8 +119,8 @@ void main() {
     expect(remote, contains('episodeIndex: episode'));
     expect(remote, isNot(contains('episode > 0')));
     final String studioPanel = source
-        .split('Future<WidgetBuilder?> _subtitleStudioGeneratePanel(')[1]
-        .split('final String? videoPath = _localPipelineMediaPath;')[0];
+        .split('Future<WidgetBuilder?> _remoteSubtitleStudioPanel(')[1]
+        .split('Future<void> _openSubtitleStudio(')[0];
     expect(studioPanel, contains('_remoteHostSubtitleTarget('));
     expect(
       studioPanel,
@@ -168,7 +171,7 @@ void main() {
         .split('Future<void> _alignSubtitleToEmbeddedTracks(')[0];
     expect(retiming, isNot(contains('if (!mounted) return;')));
     expect(retiming, contains('identical(_controller, controller)'));
-    expect(retiming, contains('_episodeLoadSeq == loadSeq'));
+    expect(retiming, contains('loadSeq.isCurrent'));
     expect('if (!isCurrent()) return;'.allMatches(retiming), hasLength(3));
 
     // 完整管线与「仅本机转录」同口径：两个入口（工作台内嵌面板、菜单里的管线面板）
@@ -282,7 +285,7 @@ void main() {
 
     final String locate = source
         .split('RemoteDiscHostTitle? _remoteDiscHostTitle() {')[1]
-        .split('bool get _subtitleAppliesInMemory')[0];
+        .split('Future<void> _uploadRemoteSubtitleToHost(')[0];
     expect(locate, contains('controller.isRemoteDiscSession'));
     expect(locate, contains('_discLearningBlocked'));
     // 多角度 title 按正在播的角度交给 host（角度成员路径）。
@@ -298,7 +301,7 @@ void main() {
     expect(router, contains('_openRemoteDiscSubtitlePipeline('));
     expect(
       router.indexOf('discTitle != null'),
-      lessThan(router.indexOf('_isRemote && _remoteHostVideoTarget() == null')),
+      lessThan(router.indexOf('_remoteHostVideoTargetOf(session) == null')),
     );
 
     final String studioPanel = source
@@ -326,9 +329,20 @@ void main() {
         '_applyRemoteDiscPipelineSubtitleWhenDone(controller, job, discTitle)',
       ),
     );
+    // 远端原盘走本机库路线（_LibrarySubtitleRoute）：先认原盘 title，再落本机管线。
+    final String libraryPanel = source
+        .split('Future<WidgetBuilder?> _librarySubtitleStudioPanel(')[1]
+        .split('Future<WidgetBuilder?> _remoteSubtitleStudioPanel(')[0];
     expect(
-      studioPanel.indexOf('_remoteDiscHostTitle()'),
-      lessThan(studioPanel.indexOf('if (_isRemote)')),
+      libraryPanel.indexOf('_remoteDiscHostTitle()'),
+      allOf(
+        isNonNegative,
+        lessThan(
+          libraryPanel.indexOf(
+            'final String? videoPath = _localPipelineMediaPath;',
+          ),
+        ),
+      ),
     );
 
     final String target = source
@@ -340,7 +354,7 @@ void main() {
     final String done = source
         .split('Future<void> _applyRemoteDiscPipelineSubtitleWhenDone(')[1]
         .split('Future<void> _applyRemotePipelineSubtitleWhenDone(')[0];
-    expect(done, contains('_episodeLoadSeq != loadSeq'));
+    expect(done, contains('!loadSeq.isCurrent'));
     expect(done, contains('controller.discTitleGeneration != generation'));
     expect(done, contains('_remoteDiscHostTitle() != title'));
     expect(done, contains('matchesDiscTitle(title.videoId, title.discTitle)'));
@@ -351,26 +365,28 @@ void main() {
     final String timing = source
         .split('Future<_SubtitleTimingAudio?> _resolveSubtitleTimingAudio()')[1]
         .split('Future<_SubtitleTimingAudio?> _cachedRemoteTimingAudio(')[0];
-    expect(timing, contains('widget.remoteDisc?.fetchTitleAudio'));
+    expect(timing, contains('_driver.discSource?.fetchTitleAudio'));
     expect(timing, contains("'disc|\${discTitle.key}|"));
     expect(
-      source.split('bool get _hasLocalOrHostTimingAudio =>')[1].split(';')[0],
+      source
+          .split(
+            'bool _hasLocalOrHostTimingAudioOf(VideoEpisodeSession session) =>',
+          )[1]
+          .split(';')[0],
       contains('_remoteDiscHostTitle() != null'),
     );
 
-    // 取回的字幕在远端原盘会话里只进内存（会话不写库）；Fushi 字幕接管原盘字幕选择。
+    // 取回的字幕在远端原盘会话里只进内存（会话不写库：原盘后端的字幕存取策略是
+    // InMemoryVideoSubtitleStore，见 video_subtitle_store_test）；Fushi 字幕接管原盘字幕选择。
     final String apply = source
         .split('Future<bool> _applyRemoteSubtitle(')[1]
         .split('String _remoteEmbeddedSubtitleSource(')[0];
     expect(apply, contains('controller.claimDiscTrackOwnership();'));
-    expect(
-      apply.indexOf('widget.remoteDisc != null'),
-      lessThan(apply.indexOf('_rememberRemoteSubtitleSource(')),
-    );
+    expect(apply, contains('_rememberPrimarySubtitle('));
     final String select = source
         .split('Future<bool> _selectSubtitleSource(')[1]
         .split('final String bookUid = _activeBookUid;')[0];
-    expect(select, contains('widget.remoteDisc != null'));
+    expect(select, contains('_backend.subtitleAppliesInMemory'));
     expect(select, contains('_applyRemoteSubtitle('));
   });
 
@@ -387,21 +403,25 @@ void main() {
     final String router = source
         .split('Future<void> _openSubtitleGeneration(')[1]
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
-    expect(router, contains('_isRemote && _remoteHostVideoTarget() == null'));
+    String flat(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
     expect(
       router,
+      contains('if (_remoteHostVideoTargetOf(session) == null) {'),
+    );
+    expect(
+      flat(router),
       contains(
-        '_openStreamSubtitlePipeline(controller, onTranscribeInApp: inApp)',
+        '_openStreamSubtitlePipeline( remote, controller, onTranscribeInApp: inApp, )',
       ),
     );
 
     final String studioPanel = source
-        .split('Future<WidgetBuilder?> _subtitleStudioGeneratePanel(')[1]
-        .split('final String? videoPath = _localPipelineMediaPath;')[0];
+        .split('Future<WidgetBuilder?> _remoteSubtitleStudioPanel(')[1]
+        .split('Future<void> _openSubtitleStudio(')[0];
     expect(
-      studioPanel,
+      flat(studioPanel),
       contains(
-        'if (host == null) return _streamSubtitleStudioPanel(controller, inApp);',
+        'if (host == null) { return _streamSubtitleStudioPanel(remote, controller, inApp); }',
       ),
     );
 
@@ -418,7 +438,7 @@ void main() {
         .split(
           'Future<VideoStreamSubtitleAudioInput> _prepareStreamWholeAudio(',
         )[1]
-        .split('VideoStreamSubtitleAudioStaging? _startStreamWholeAudio()')[0];
+        .split('VideoStreamSubtitleAudioStaging? _startStreamWholeAudio(')[0];
     // 拉前现取地址（短 TTL 签名链接），再按制卡同一判据走本机中继。
     expect(prepare, contains('is RemoteVideoSubtitleAudioRefresh'));
     expect(prepare, contains('.freshSubtitleAudio('));
@@ -426,10 +446,10 @@ void main() {
     expect(prepare, contains('relayFfmpegRemoteInput('));
 
     final String dialog = source
-        .split('Future<File?> _stageStreamWholeAudioWithDialog()')[1]
+        .split('Future<File?> _stageStreamWholeAudioWithDialog(')[1]
         .split('Future<AppVideoSubtitleTarget?> _streamSubtitleTarget(')[0];
     expect(dialog, contains('_stageWholeAudioWithDialog('));
-    expect(dialog, contains('start: _startStreamWholeAudio'));
+    expect(dialog, contains('start: () => _startStreamWholeAudio(remote)'));
     expect(dialog, contains("'video.streamSubtitleAudio'"));
     // 进度对话框本体（可取消）抽成在线流与网页档共用的一份（BUG-5419）。
     final String sharedDialog = File(
@@ -447,15 +467,25 @@ void main() {
         .split('Future<void> _openStreamSubtitlePipeline(')[0];
     expect(target, contains('.resolveStream('));
     expect(target, contains('workTitle: remoteVideoWorkTitle(info)'));
-    expect(target, contains('model.setRemoteSubtitleSource(subUid, subEp'));
+    expect(
+      target,
+      matches(
+        RegExp(
+          r'subtitleStore\s*\.\s*savePrimary\(\s*subKey,\s*SubtitleTrackFile\(subtitlePath\)',
+        ),
+      ),
+    );
     expect(target, contains('videoStreamSubtitleFrameSource('));
 
     final String done = source
         .split('Future<void> _applyStreamPipelineSubtitleWhenDone(')[1]
         .split('/// ASR 只接单音轨文件')[0];
-    expect(done, contains('_episodeLoadSeq != loadSeq'));
+    expect(done, contains('!loadSeq.isCurrent'));
     expect(done, contains('identical(_controller, controller)'));
-    expect(done, contains('_streamWholeAudioIdentity()?.key != streamKey'));
+    expect(
+      done,
+      contains('_streamWholeAudioIdentity(remote)?.key != streamKey'),
+    );
     expect(done, contains('_registerImportedSubtitleSource(output)'));
     expect(done, contains('_applyRemoteSubtitle(controller, output)'));
     expect(done, contains('await _setDelayMs(0)'));
@@ -464,7 +494,7 @@ void main() {
     final String timing = source
         .split('Future<_SubtitleTimingAudio?> _resolveSubtitleTimingAudio()')[1]
         .split('String? get _streamAlignAudioSource')[0];
-    expect(timing, contains('_stageStreamWholeAudioWithDialog()'));
+    expect(timing, contains('_stageStreamWholeAudioWithDialog(remote)'));
     expect(
       source,
       contains(
@@ -483,26 +513,34 @@ void main() {
   // 流），整集音频与在线流同一个拉取器、同一个 resolveStream；产物登记到这一集的书上，作为
   // 「生成的字幕」轨并进站点轨、选中，重进时读回。字幕菜单里有工作台入口。
   test('web mode reaches the full pipeline and shows the generated track', () {
-    final String web = File(
-      'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-    ).readAsStringSync();
+    final String web = readWebVideoControllerSource();
 
     final String gate = source
         .split('bool get _canRunSubtitlePipeline =>')[1]
         .split('bool _subtitleStudioAvailable(')[0];
-    expect(gate, contains('_canRunWebSubtitlePipeline'));
+    expect(gate, contains('_driver.canRunPageSubtitlePipeline'));
     expect(
       web.split('bool get _canRunWebSubtitlePipeline =>')[1],
-      contains('encrypted: _webSession?.lastState?.encrypted ?? false'),
+      contains('encrypted: _session?.lastState?.encrypted ?? false'),
     );
+    // 网页档的入口经 driver（[_WebVideoPlaybackController]）回到同一套网页档例程。
+    expect(
+      web,
+      contains(
+        'bool get canRunPageSubtitlePipeline => _canRunWebSubtitlePipeline;',
+      ),
+    );
+    expect(web, contains('}) => _openWebSubtitlePipeline(controller);'));
+    expect(web, contains('}) async => _webSubtitleStudioPanel(controller);'));
+    expect(web, contains('await _webSubtitleFrameInput(session) != null'));
 
     final String router = source
         .split('Future<void> _openSubtitleGeneration(')[1]
         .split('Future<void> _generateSubtitleWithSpeechModel(')[0];
-    expect(router, contains('await _openWebSubtitlePipeline(controller)'));
+    // 先按画面来源分（网页档整条走自己的管线），本机播放器再分远端 / 在线流 / 本机。
     expect(
-      router.indexOf('if (_webMode)'),
-      lessThan(router.indexOf('_remoteHostVideoTarget() == null')),
+      router.indexOf('await _driver.openSubtitlePipeline('),
+      lessThan(router.indexOf('_remoteHostVideoTargetOf(session) == null')),
     );
 
     final String studioPanel = source
@@ -510,7 +548,7 @@ void main() {
         .split('final String? videoPath = _localPipelineMediaPath;')[0];
     expect(
       studioPanel,
-      contains('if (_webMode) return _webSubtitleStudioPanel(controller);'),
+      contains('return _driver.subtitleStudioPanel(controller, inApp: inApp);'),
     );
 
     final String aiReference = source
@@ -520,16 +558,20 @@ void main() {
         .split(
           'Map<String, List<SubtitleEvidenceTrack>> _playerSubtitleEvidence(',
         )[0];
-    expect(aiReference, contains('_canRunWebSubtitlePipeline'));
-    expect(aiReference, contains('_webSubtitleFrameInput(webSession)'));
+    expect(aiReference, contains('_driver.canRunPageSubtitlePipeline'));
+    expect(aiReference, contains('_driver.hasPageSubtitleFrameInput()'));
 
     // 菜单：工作台入口在网页档轨列表里。
     final String rows = web
         .split('Widget _buildWebSubtitleTrackRows(')[1]
         .split('void _onWebPageLookup(')[0];
-    expect(rows, contains("'video-web-subtitle-studio'"));
     expect(rows, contains('_subtitleStudioAvailable(controller)'));
     expect(rows, contains('_openSubtitleStudio(controller)'));
+    // 行本身画在纯展示的 [VideoWebSubtitleTrackRows] 里（BUG-5543 抽出，widget 测试直接构建）。
+    final String rowsWidget = web
+        .split('class VideoWebSubtitleTrackRows')[1]
+        .split('final class _WebVideoPlaybackController')[0];
+    expect(rowsWidget, contains("'video-web-subtitle-studio'"));
 
     // 取地址：页面回执 + cookie；拿不到时以说明原因的失败结束。这一集的身份 / 开拉 / 管线目标
     // 抽成原生播放器页网页档与制卡重放宿主共用的 web_video_subtitle_generation.dart（BUG-5419）。
@@ -562,9 +604,14 @@ void main() {
         .split('Future<AppVideoSubtitleTarget?> webVideoSubtitleTarget(')[1]
         .split('VideoSubtitleEpisodeResult? webVideoSubtitleJobEpisode(')[0];
     expect(target, contains('.resolveStream('));
+    // 第 3 批起字幕来源列是类型化的 StoredSubtitleSource：本机路径经
+    // storedSubtitleSourceOf 换成库内形态再写。按去空白比，不怕 dart format 折行。
     expect(
-      target,
-      contains('repo.updateSubtitleSource(bookUid, subtitlePath)'),
+      target.replaceAll(RegExp(r'\s+'), ''),
+      contains(
+        'remember:(StringsubtitlePath)=>repo.updateSubtitleSource('
+        'bookUid,storedSubtitleSourceOf(subtitlePath),)',
+      ),
     );
     expect(target, contains('videoStreamSubtitleFrameSource('));
     expect(
@@ -632,6 +679,10 @@ void main() {
     final String split = source
         .split('Future<void> _extractJapaneseFromBilingualSubtitle(')[1]
         .split('Future<void> _openSubtitleGeneration(')[0];
-    expect(split, contains('_selectWebLocalSubtitleTrack(target, cues)'));
+    expect(split, contains('await _driver.adoptSplitSubtitle('));
+    final String adoptWeb = web
+        .split('Future<void> adoptSplitSubtitle(')[1]
+        .split('bool get acceptsSubtitleImport')[0];
+    expect(adoptWeb, contains('_selectWebLocalSubtitleTrack(target, cues)'));
   });
 }

@@ -1,8 +1,14 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show ConditionalExpression, Expression;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 浮动顶栏页面的顶部可读性只允许无硬边的柔和渐变（2026-10-06 用户：视频
 /// 详情页滚动后集卡在顶栏下沿被一条水平硬边切开，之前按页面修过多次仍复发）。
@@ -95,22 +101,17 @@ void main() {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
         final String source = entity.readAsStringSync();
         if (!source.contains('extendBodyBehindAppBar: true')) continue;
-        int from = 0;
-        while (true) {
-          final int start = source.indexOf('FushiAppBar(', from);
-          if (start < 0) break;
-          final String args = _balancedArgs(
-            source,
-            start + 'FushiAppBar'.length,
-          );
-          from = start + 1;
-          final RegExpMatch? bg = RegExp(
-            r'(?<![A-Za-z])backgroundColor:\s*([^,)\n]+)',
-          ).firstMatch(args);
-          if (bg != null && bg.group(1)!.trim() != 'Colors.transparent') {
-            offenders.add('${entity.path}: backgroundColor ${bg.group(1)}');
+        // 按语法树取 FushiAppBar 调用的命名实参：注释掉的实参不算，实参值里含逗号 /
+        // 括号也不截断。
+        for (final Expression bar in callsNamed(
+          DartSource(source).unit,
+          'FushiAppBar',
+        )) {
+          final Expression? bg = namedArgumentOf(bar, 'backgroundColor');
+          if (bg != null && bg.toSource() != 'Colors.transparent') {
+            offenders.add('${entity.path}: backgroundColor ${bg.toSource()}');
           }
-          if (args.contains('flexibleSpace:')) {
+          if (namedArgumentOf(bar, 'flexibleSpace') != null) {
             offenders.add('${entity.path}: flexibleSpace');
           }
         }
@@ -378,18 +379,25 @@ void main() {
 
       // ③ 标题行底色看不见：只能是全透明，或沉浸页 macOS 上为抢回平台视图
       // 命中而铺的 1/255 页面底色——不能退回一条实色带。
-      final Match? fillDecl = RegExp(
-        r'final Color captionFill =([^;]*);',
-      ).firstMatch(bar);
-      expect(fillDecl, isNotNull, reason: '找不到标题行底色 captionFill');
-      final String expr = fillDecl!.group(1)!;
-      expect(expr.contains('Colors.transparent'), isTrue);
-      final List<String> branches = expr
-          .split(RegExp(r'[?:]'))
-          .skip(1)
-          .map((String s) => s.trim())
-          .toList();
-      expect(branches, isNotEmpty);
+      // 按语法树取初值（注释掉的同名声明不算），把嵌套三元的每个叶子分支都拿出来。
+      final Expression captionFill = DartSource(
+        bar,
+      ).initializer('captionFill', owner: '_FushiDesktopTitleBarState');
+      expect(captionFill, isA<ConditionalExpression>(), reason: '标题行底色应按场景分支');
+      Iterable<Expression> leaves(Expression e) sync* {
+        final Expression inner = e.unParenthesized;
+        if (inner is ConditionalExpression) {
+          yield* leaves(inner.thenExpression);
+          yield* leaves(inner.elseExpression);
+        } else {
+          yield inner;
+        }
+      }
+
+      final List<String> branches = <String>[
+        for (final Expression leaf in leaves(captionFill)) leaf.toSource(),
+      ];
+      expect(branches, contains('Colors.transparent'));
       for (final String branch in branches) {
         expect(
           branch == 'Colors.transparent' || branch.endsWith('.withAlpha(1)'),
@@ -399,18 +407,4 @@ void main() {
       }
     });
   });
-}
-
-/// 从 [open]（指向 `(`）开始取配平的参数文本。
-String _balancedArgs(String source, int open) {
-  int depth = 0;
-  for (int i = open; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '(') depth++;
-    if (c == ')') {
-      depth--;
-      if (depth == 0) return source.substring(open, i + 1);
-    }
-  }
-  return source.substring(open);
 }

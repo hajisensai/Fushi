@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 
 /// activity_events 表（schema v49）的 CRUD 守卫：写入 / 倒序读取 / limit / 类别过滤 /
 /// 按标题删除 / 清空。fresh DB 走 onCreate.createAll 建表，验证迁移与查询契约。
@@ -21,7 +26,6 @@ void main() {
         mediaType: kActivityMediaBook,
         title: '吾輩は猫である',
         mediaKey: 'book-1',
-        dateKey: '2026-07-18',
         timestampMs: 1000,
         durationMs: 60000,
         charsDelta: 300,
@@ -43,7 +47,6 @@ void main() {
           eventType: kActivityRead,
           mediaType: kActivityMediaBook,
           title: 'T$ts',
-          dateKey: '2026-07-18',
           timestampMs: ts,
         );
       }
@@ -62,7 +65,6 @@ void main() {
           eventType: kActivityWatch,
           mediaType: kActivityMediaVideo,
           title: 'V$i',
-          dateKey: '2026-07-18',
           timestampMs: i,
         );
       }
@@ -83,21 +85,18 @@ void main() {
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'R',
-        dateKey: '2026-07-18',
         timestampMs: 1,
       );
       await db.addActivityEvent(
         eventType: kActivityWatch,
         mediaType: kActivityMediaVideo,
         title: 'W',
-        dateKey: '2026-07-18',
         timestampMs: 2,
       );
       await db.addActivityEvent(
         eventType: kActivityAdded,
         mediaType: kActivityMediaBook,
         title: 'A',
-        dateKey: '2026-07-18',
         timestampMs: 3,
       );
       final List<ActivityEventRow> onlyWatch = await db.getRecentActivityEvents(
@@ -122,14 +121,12 @@ void main() {
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'Keep',
-        dateKey: '2026-07-18',
         timestampMs: 1,
       );
       await db.addActivityEvent(
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'Drop',
-        dateKey: '2026-07-18',
         timestampMs: 2,
       );
       final int deleted = await db.deleteActivityEventsForTitle('Drop');
@@ -138,106 +135,6 @@ void main() {
 
       await db.clearAllActivityEvents();
       expect(await db.getRecentActivityEvents(), isEmpty);
-    });
-
-    test('getActivityDailyTotals 按日聚合字符/时长，类别过滤，null 记 0', () async {
-      final db = await _openDb();
-      // game 同日两行（应合并），跨日一行；另有一条 read 不应混入。
-      await db.addActivityEvent(
-        eventType: kActivityGame,
-        mediaType: kActivityMediaGame,
-        title: 'GameA',
-        dateKey: '2026-07-18',
-        timestampMs: 1,
-        durationMs: 60000,
-        charsDelta: 300,
-      );
-      await db.addActivityEvent(
-        eventType: kActivityGame,
-        mediaType: kActivityMediaGame,
-        title: 'GameB',
-        dateKey: '2026-07-18',
-        timestampMs: 2,
-        durationMs: 30000,
-        charsDelta: 200,
-      );
-      await db.addActivityEvent(
-        eventType: kActivityGame,
-        mediaType: kActivityMediaGame,
-        title: 'GameA',
-        dateKey: '2026-07-19',
-        // null charsDelta / durationMs → COALESCE 记 0。
-        timestampMs: 3,
-      );
-      await db.addActivityEvent(
-        eventType: kActivityRead,
-        mediaType: kActivityMediaBook,
-        title: 'Book',
-        dateKey: '2026-07-18',
-        timestampMs: 4,
-        durationMs: 99999,
-        charsDelta: 9999,
-      );
-      final List<(String, int, int)> totals = await db.getActivityDailyTotals(
-        kActivityGame,
-      );
-      final Map<String, (int, int)> byDay = <String, (int, int)>{
-        for (final (String dateKey, int chars, int durationMs) in totals)
-          dateKey: (chars, durationMs),
-      };
-      expect(byDay.keys.toSet(), <String>{'2026-07-18', '2026-07-19'});
-      // 2026-07-18: 两行合并 → 字符 500 / 时长 90000（read 行不混入）。
-      expect(byDay['2026-07-18'], (500, 90000));
-      // 2026-07-19: null 字段记 0。
-      expect(byDay['2026-07-19'], (0, 0));
-    });
-
-    test('getActivityTitleTotalsForDay 按标题聚合，按时长降序，null 记 0', () async {
-      final db = await _openDb();
-      // 同日三行：Short 两行合并（时长 5000）、Long 一行（时长 40000）。
-      await db.addActivityEvent(
-        eventType: kActivityGame,
-        mediaType: kActivityMediaGame,
-        title: 'Short',
-        dateKey: '2026-07-18',
-        timestampMs: 1,
-        durationMs: 3000,
-        charsDelta: 10,
-      );
-      await db.addActivityEvent(
-        eventType: kActivityGame,
-        mediaType: kActivityMediaGame,
-        title: 'Short',
-        dateKey: '2026-07-18',
-        timestampMs: 2,
-        durationMs: 2000,
-        // null charsDelta → 只累加另一行的 10。
-      );
-      await db.addActivityEvent(
-        eventType: kActivityGame,
-        mediaType: kActivityMediaGame,
-        title: 'Long',
-        dateKey: '2026-07-18',
-        timestampMs: 3,
-        durationMs: 40000,
-        charsDelta: 500,
-      );
-      // 异日同标题不应混入。
-      await db.addActivityEvent(
-        eventType: kActivityGame,
-        mediaType: kActivityMediaGame,
-        title: 'Long',
-        dateKey: '2026-07-19',
-        timestampMs: 4,
-        durationMs: 111,
-        charsDelta: 111,
-      );
-      final List<(String, int, int)> totals = await db
-          .getActivityTitleTotalsForDay(kActivityGame, '2026-07-18');
-      // 时长降序：Long(40000) 先于 Short(5000)。
-      expect(totals.map((r) => r.$1).toList(), <String>['Long', 'Short']);
-      expect(totals[0], ('Long', 500, 40000));
-      expect(totals[1], ('Short', 10, 5000));
     });
 
     test('watchDashboardDataChanges 在写入活动事件时 emit（首页自动刷新信号）', () async {
@@ -250,7 +147,6 @@ void main() {
         eventType: kActivityRead,
         mediaType: kActivityMediaBook,
         title: 'X',
-        dateKey: '2026-07-20',
         timestampMs: 1,
       );
       // 不抛 = 收到 emit（.first 自行取消订阅，onCancel 收敛不挂测试）。
@@ -302,22 +198,35 @@ void main() {
       await emitted;
     });
 
-    test('watchDashboardDataChanges 在视频改名（updateVideoBookTitle）时也 emit '
-        '（P4：别页改名后首页 _videos 缓存自动失效重载的根通道）', () async {
+    test('watchHomeDataChanges 在视频改名（updateVideoBookTitle）时 emit，'
+        '只改播放设置（字幕延迟，video_playback_settings 表）不 emit'
+        '（P4 / 架构重构 H5）', () async {
       final db = await _openDb();
+      addTearDown(() => VideoLibraryProjection.release(db));
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'v-rename',
           title: '旧名',
-          videoPath: '/tmp/v.mp4',
+          videoPath: rootRegistry.toStored('/tmp/v.mp4'),
         ),
       );
-      // 先插行再订阅：只验证「改名写穿 videoBooks 表 → 表级信号」这一步。
-      final Future<void> emitted = db.watchDashboardDataChanges().first.timeout(
-        const Duration(seconds: 3),
-      );
+      // 读缓存先对齐当前库：只验证之后的写入。
+      await VideoLibraryProjection.of(db).current();
+      int emitted = 0;
+      final StreamSubscription<void> sub = watchHomeDataChanges(
+        db,
+      ).listen((_) => emitted++);
+      addTearDown(sub.cancel);
+
+      await VideoPlaybackSettingsStore(db).stampDelay('v-rename', 250);
+      await VideoLibraryProjection.of(db).current();
+      await pumpEventQueue();
+      expect(emitted, 0, reason: '播放配置列只有播放页用，不唤醒首页');
+
       await db.updateVideoBookTitle('v-rename', '新名');
-      await emitted;
+      await VideoLibraryProjection.of(db).current();
+      await pumpEventQueue();
+      expect(emitted, 1);
       expect((await db.getVideoBookByBookUid('v-rename'))!.title, '新名');
     });
   });

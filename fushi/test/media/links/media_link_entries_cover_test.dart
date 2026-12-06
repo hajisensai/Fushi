@@ -41,8 +41,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: 'Show A $uid',
-        videoPath: 'media-server://$uid/Show A $uid',
-        coverPath: Value<String?>(coverPath),
+        videoPath: rootRegistry.toStored('media-server://$uid/Show A $uid'),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
       ),
     );
     await db.addToCollection(collectionId, MediaKind.video, uid);
@@ -63,7 +63,10 @@ void main() {
     final String own = await touch('collection_own.jpg');
     final String member = await touch('member.jpg');
     await addMember('ep1', coverPath: member);
-    await db.updateMediaCollectionCoverPath(collectionId, own);
+    await db.updateMediaCollectionCoverPath(
+      collectionId,
+      rootRegistry.toStored(own),
+    );
 
     final MediaLinkEntry entry = await resolveMediaLinkEntry(db, endpoint);
 

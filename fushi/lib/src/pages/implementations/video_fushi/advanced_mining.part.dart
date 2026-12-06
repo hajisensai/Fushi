@@ -119,11 +119,11 @@ class _VideoAdvancedMiningSession {
     _snapshot = null;
     if (snapshot == null || _snapshotHandedOff) return;
     unawaited(
-      snapshot.then<void>((CachedMediaSnapshot? value) {
+      snapshot.then<void>((CachedMediaSnapshot? value) async {
         if (value == null) return;
         try {
           final File file = File(value.path);
-          if (file.existsSync()) file.deleteSync();
+          if (await file.exists()) await file.delete();
         } on FileSystemException catch (e) {
           debugPrint('[video] advanced mining snapshot cleanup failed: $e');
         }
@@ -209,7 +209,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
       );
       final int endMs = range.clipEndMs + _kAdvancedMiningSnapshotMarginMs;
       session.attachSnapshot(
-        getTemporaryDirectory()
+        AppPaths.sessionTempDirectory()
             .then(
               (Directory dir) => controller.snapshotCachedRange(
                 startMs: startMs,
@@ -282,14 +282,15 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
             await controller.stopPlayRange();
           }
         },
-        nudgeStepMs: appModel.advancedMiningAudioNudgeStepMs,
-        onNudgeStepChanged: appModel.setAdvancedMiningAudioNudgeStepMs,
+        nudgeStepMs: appModel.prefsRepo.advancedMiningAudioNudgeStepMs,
+        onNudgeStepChanged: (int ms) =>
+            unawaited(appModel.prefsRepo.setAdvancedMiningAudioNudgeStepMs(ms)),
         sources: _advancedMiningAudioSources(controller),
       ),
       videoImage: AdvancedMiningVideoImageSection(
         modes: modes,
         defaultMode: advancedMiningDefaultVideoImageMode(
-          appModel.videoMiningImageMode,
+          appModel.prefsRepo.videoMiningImageMode,
           modes,
         ),
         frameAt: frameAt,
@@ -318,7 +319,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
       zeroMs = snapshot.zeroMs;
     }
     if (session.closed) return null;
-    final Directory dir = await getTemporaryDirectory();
+    final Directory dir = await AppPaths.sessionTempDirectory();
     final String output = p.join(
       dir.path,
       'advanced_mining_frame_${DateTime.now().microsecondsSinceEpoch}.jpg',
@@ -340,7 +341,7 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
     } finally {
       try {
         final File file = File(output);
-        if (file.existsSync()) file.deleteSync();
+        if (await file.exists()) await file.delete();
       } on FileSystemException catch (_) {}
     }
   }

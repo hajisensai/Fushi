@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// 淡出型 chrome 的统一门（BUG-1301 根因修复）：**不可见 ⇒ 不可点、不可聚焦**，
 /// 三者绑死同一个 [visible] 判据，结构上消除「隐形但可聚焦」这类特殊状态。
@@ -46,7 +47,7 @@ class FadingChromeGate extends StatelessWidget {
         excluding: !visible,
         child: AnimatedOpacity(
           opacity: visible ? 1.0 : 0.0,
-          duration: duration,
+          duration: fushiMotionDuration(context, duration),
           curve: curve,
           child: child,
         ),

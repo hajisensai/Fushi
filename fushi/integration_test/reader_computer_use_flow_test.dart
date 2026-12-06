@@ -9,8 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
@@ -20,8 +18,12 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
 import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show resolveReaderArrowPageTurn;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/startup/test_environment.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart';
 import 'test_helpers.dart';
@@ -118,8 +120,8 @@ Future<void> _enableFocusNavigation(
   WidgetTester tester,
   AppModel appModel,
 ) async {
-  if (appModel.experimentalFocusNavigationEnabled) return;
-  await appModel.setExperimentalFocusNavigationEnabled(true);
+  if (appModel.prefsRepo.experimentalFocusNavigationEnabled) return;
+  await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
   await tester.pump(const Duration(seconds: 1));
 }
 
@@ -145,7 +147,7 @@ Future<void> _ensureLookupDictionary(
   final ValueNotifier<String> progress = ValueNotifier<String>('');
   final Completer<void> imported = Completer<void>();
   try {
-    await appModel.importDictionary(
+    await appModel.dictionaryMaintenance.importDictionary(
       file: generated,
       progressNotifier: progress,
       onImportSuccess: () {
@@ -175,9 +177,8 @@ Future<bool> _hasLookupEntry(
   String term,
   String expectedGloss,
 ) async {
-  final result = await appModel.searchDictionary(
-    searchTerm: term,
-    searchWithWildcards: false,
+  final result = await appModel.dictionaryLookup.lookup(
+    LookupQuery(rawTerm: term, maxTerms: appModel.maximumTerms),
   );
   if (result.entries.any(
     (entry) =>
@@ -187,7 +188,7 @@ Future<bool> _hasLookupEntry(
   )) {
     return true;
   }
-  return result.popupJson?.contains(expectedGloss) ?? false;
+  return result.document.toPopupJson().contains(expectedGloss);
 }
 
 Future<void> _openSeededBook(
@@ -324,27 +325,31 @@ void _focusReaderSurface(WidgetTester tester) {
 
 void _assertPageShortcutBindings(AppModel appModel) {
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.pageDown,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.pageDown,
+        modifiers: const <ModifierKey>{},
+      ),
     ),
     ShortcutAction.readerPageForward,
     reason: 'PageDown must resolve through readerPageForward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveGamepad(
-      GamepadButton.rb,
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      GamepadShortcutInput(GamepadButton.rb),
     ),
     ShortcutAction.readerPageForward,
     reason: 'Gamepad RB must resolve through readerPageForward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.arrowRight,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.arrowRight,
+        modifiers: const <ModifierKey>{},
+      ),
     ),
     ShortcutAction.readerPageForward,
     reason: 'ArrowRight must resolve through readerPageForward before stress',
@@ -360,36 +365,42 @@ void _assertPageShortcutBindings(AppModel appModel) {
     reason: 'vertical-rl fixture must map ArrowLeft to readerPageForward',
   );
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.pageUp,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.pageUp,
+        modifiers: const <ModifierKey>{},
+      ),
     ),
     ShortcutAction.readerPageBackward,
     reason: 'PageUp must resolve through readerPageBackward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.arrowLeft,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.arrowLeft,
+        modifiers: const <ModifierKey>{},
+      ),
     ),
     ShortcutAction.readerPageBackward,
     reason: 'ArrowLeft must resolve through readerPageBackward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveKeyboard(
-      LogicalKeyboardKey.space,
-      modifiers: const <ModifierKey>{ModifierKey.shift},
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.space,
+        modifiers: const <ModifierKey>{ModifierKey.shift},
+      ),
     ),
     ShortcutAction.readerPageBackward,
     reason: 'Shift+Space must resolve through readerPageBackward before stress',
   );
   expect(
-    appModel.shortcutRegistry.resolveGamepad(
-      GamepadButton.lb,
-      scope: ShortcutScope.reader,
+    appModel.shortcutRegistry.resolve(
+      ShortcutSurface.reader,
+      GamepadShortcutInput(GamepadButton.lb),
     ),
     ShortcutAction.readerPageBackward,
     reason: 'Gamepad LB must resolve through readerPageBackward before stress',
@@ -575,7 +586,7 @@ JSON.stringify((function() {
   var ctx = r.getScrollContext ? r.getScrollContext() : null;
   var metrics = r.paginationMetrics ||
       (r.buildPaginationMetrics ? r.buildPaginationMetrics() : null);
-  var info = r.pageInfo ? r.pageInfo() : null;
+  var info = r.pageInfo();
   var scroll = ctx && r.getPagePosition ? r.getPagePosition(ctx) : 0;
   return {
     ready: true,
@@ -585,9 +596,8 @@ JSON.stringify((function() {
     minScroll: Math.round((metrics && metrics.minScroll) || 0),
     currentPage: info ? info.currentPage : null,
     totalPages: info ? info.totalPages : null,
-    firstVisibleCharOffset: r.getFirstVisibleCharOffset ?
-        r.getFirstVisibleCharOffset() : null,
-    progress: r.calculateProgress ? r.calculateProgress() : null,
+    firstVisibleCharOffset: r.getFirstVisibleCharOffset(),
+    progress: r.calculateProgress(),
     vertical: ctx ? !!ctx.vertical : null,
     bodyTextLength: (document.body && document.body.innerText ?
         document.body.innerText.trim().length : 0),

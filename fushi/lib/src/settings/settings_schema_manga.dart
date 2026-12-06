@@ -99,17 +99,24 @@ SettingsSection _mangaPagingSection() {
           ),
         ],
         selected: (SettingsContext c) {
-          final MangaReaderPreferences p = c.appModel.mangaReaderPreferences;
+          final MangaReaderPreferences p =
+              c.appModel.prefsRepo.mangaReaderPreferences;
           return p.autoMode ? 'auto' : p.mode.storageKey;
         },
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.setMangaReaderPreferences(
-              c.appModel.mangaReaderPreferences.copyWithJson(<String, Object?>{
-                'autoMode': value == 'auto',
-                'mode': value == 'auto'
-                    ? c.appModel.mangaReaderPreferences.mode.storageKey
-                    : value,
-              }),
+            c.appModel.prefsRepo.setMangaReaderPreferences(
+              c.appModel.prefsRepo.mangaReaderPreferences
+                  .copyWithJson(<String, Object?>{
+                    'autoMode': value == 'auto',
+                    'mode': value == 'auto'
+                        ? c
+                              .appModel
+                              .prefsRepo
+                              .mangaReaderPreferences
+                              .mode
+                              .storageKey
+                        : value,
+                  }),
             ),
         defaultValue: 'auto',
       ),
@@ -128,9 +135,10 @@ SettingsSection _mangaPagingSection() {
             label: t.manga_direction_ltr,
           ),
         ],
-        selected: (SettingsContext c) => c.appModel.mangaReadingDirection,
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.mangaReadingDirection,
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.setMangaReadingDirection(value),
+            c.appModel.prefsRepo.setMangaReadingDirection(value),
         defaultValue: 'rtl',
       ),
       SettingsSegmentedItem<String>(
@@ -159,10 +167,11 @@ SettingsSection _mangaPagingSection() {
             label: t.page_turn_animation_curl,
           ),
         ],
-        selected: (SettingsContext c) =>
-            mangaPageAnimationFromKey(c.appModel.mangaPageAnimation).key,
+        selected: (SettingsContext c) => mangaPageAnimationFromKey(
+          c.appModel.prefsRepo.mangaPageAnimation,
+        ).key,
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.setMangaPageAnimation(value),
+            c.appModel.prefsRepo.setMangaPageAnimation(value),
         defaultValue: kMangaPageAnimationDefault.key,
       ),
       // 速度只在有动画时才有意义，随效果显隐（同点击热区布局的口径）；跟手与
@@ -172,7 +181,9 @@ SettingsSection _mangaPagingSection() {
         title: t.page_turn_animation_speed,
         icon: FushiIcons.speed,
         visible: (SettingsContext c) =>
-            mangaPageAnimationFromKey(c.appModel.mangaPageAnimation) !=
+            mangaPageAnimationFromKey(
+              c.appModel.prefsRepo.mangaPageAnimation,
+            ) !=
             PageTurnAnimation.none,
         options: <SettingsSegmentOption<String>>[
           SettingsSegmentOption<String>(
@@ -188,9 +199,10 @@ SettingsSection _mangaPagingSection() {
             label: t.page_turn_animation_speed_slow,
           ),
         ],
-        selected: (SettingsContext c) => c.appModel.mangaPageAnimationSpeed,
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.mangaPageAnimationSpeed,
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.setMangaPageAnimationSpeed(value),
+            c.appModel.prefsRepo.setMangaPageAnimationSpeed(value),
         defaultValue: PageTurnAnimationSpeed.normal.key,
       ),
       SettingsSwitchItem(
@@ -198,9 +210,10 @@ SettingsSection _mangaPagingSection() {
         title: t.page_turn_follow_drag,
         subtitle: t.page_turn_follow_drag_description,
         icon: FushiIcons.swipe,
-        value: (SettingsContext c) => c.appModel.mangaPageTurnFollowDrag,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.mangaPageTurnFollowDrag,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaPageTurnFollowDrag(value),
+            c.appModel.prefsRepo.setMangaPageTurnFollowDrag(value),
         defaultValue: kMangaPageTurnFollowDragDefault,
       ),
       // 滑动翻页灵敏度（R721ZgWVSB 选 b：漫画单独一个偏好）：值越大越灵敏，缩放跟手与
@@ -214,10 +227,11 @@ SettingsSection _mangaPagingSection() {
         max: kMangaSwipePageTurnSensitivityMax,
         divisions: 25,
         commitOnRelease: true,
-        value: (SettingsContext c) => c.appModel.mangaSwipePageTurnSensitivity,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.mangaSwipePageTurnSensitivity,
         label: (double value) => value.toStringAsFixed(1),
         onChanged: (SettingsContext c, double value) =>
-            c.appModel.setMangaSwipePageTurnSensitivity(value),
+            c.appModel.prefsRepo.setMangaSwipePageTurnSensitivity(value),
         defaultValue: kMangaSwipePageTurnSensitivityDefault,
       ),
       SettingsSwitchItem(
@@ -225,9 +239,9 @@ SettingsSection _mangaPagingSection() {
         title: t.manga_tap_zone_paging,
         subtitle: t.manga_tap_zone_paging_subtitle,
         icon: Icons.touch_app_outlined,
-        value: (SettingsContext c) => c.appModel.mangaTapZonePaging,
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaTapZonePaging,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaTapZonePaging(value),
+            c.appModel.prefsRepo.setMangaTapZonePaging(value),
         defaultValue: true,
       ),
       // 热区布局只在点击翻页开启时才有意义，故随开关显隐——关着还留一排预设
@@ -237,7 +251,7 @@ SettingsSection _mangaPagingSection() {
         title: t.manga_tap_zone_layout,
         subtitle: t.manga_tap_zone_layout_subtitle,
         icon: Icons.grid_view_outlined,
-        visible: (SettingsContext c) => c.appModel.mangaTapZonePaging,
+        visible: (SettingsContext c) => c.appModel.prefsRepo.mangaTapZonePaging,
         options: <SettingsSegmentOption<String>>[
           SettingsSegmentOption<String>(
             value: MangaTapZoneLayout.leftRight.key,
@@ -256,10 +270,11 @@ SettingsSection _mangaPagingSection() {
             label: t.manga_tap_zone_layout_top_bottom,
           ),
         ],
-        selected: (SettingsContext c) =>
-            MangaTapZoneLayoutKey.fromKey(c.appModel.mangaTapZoneLayout).key,
+        selected: (SettingsContext c) => MangaTapZoneLayoutKey.fromKey(
+          c.appModel.prefsRepo.mangaTapZoneLayout,
+        ).key,
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.setMangaTapZoneLayout(value),
+            c.appModel.prefsRepo.setMangaTapZoneLayout(value),
         defaultValue: kMangaTapZoneLayoutDefault,
       ),
       // 只影响在线漫画（有章节的条目）；本地卷恒按书级位置恢复，两种口径一致。
@@ -278,10 +293,11 @@ SettingsSection _mangaPagingSection() {
             label: t.manga_resume_target_last,
           ),
         ],
-        selected: (SettingsContext c) =>
-            MangaResumeTargetKey.fromKey(c.appModel.mangaResumeTarget).key,
+        selected: (SettingsContext c) => MangaResumeTargetKey.fromKey(
+          c.appModel.prefsRepo.mangaResumeTarget,
+        ).key,
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.setMangaResumeTarget(value),
+            c.appModel.prefsRepo.setMangaResumeTarget(value),
         defaultValue: kMangaResumeTargetDefault,
       ),
       // 反转键盘左右键翻页方向：漫画自己的一份，与小说「阅读控制」里的同名开关分开
@@ -291,9 +307,10 @@ SettingsSection _mangaPagingSection() {
         title: t.manga_reverse_arrow_page_turn,
         subtitle: t.manga_reverse_arrow_page_turn_subtitle,
         icon: FushiIcons.swap,
-        value: (SettingsContext c) => c.appModel.mangaReverseArrowPageTurn,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.mangaReverseArrowPageTurn,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaReverseArrowPageTurn(value),
+            c.appModel.prefsRepo.setMangaReverseArrowPageTurn(value),
         defaultValue: false,
       ),
       // 音量键只有 Android 侧 `MainActivity.dispatchKeyEvent` 会拦截并转发
@@ -304,9 +321,9 @@ SettingsSection _mangaPagingSection() {
         subtitle: t.manga_volume_key_paging_subtitle,
         icon: Icons.volume_up_outlined,
         visible: (_) => hostPlatform.isAndroid,
-        value: (SettingsContext c) => c.appModel.mangaVolumeKeyPaging,
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaVolumeKeyPaging,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaVolumeKeyPaging(value),
+            c.appModel.prefsRepo.setMangaVolumeKeyPaging(value),
         defaultValue: true,
       ),
     ],
@@ -341,12 +358,12 @@ SettingsSection _mangaDisplaySection() {
             ),
         ],
         selected: (SettingsContext c) =>
-            c.appModel.mangaReaderPreferences.scaleType.key,
+            c.appModel.prefsRepo.mangaReaderPreferences.scaleType.key,
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.setMangaReaderPreferences(
-              c.appModel.mangaReaderPreferences.copyWithJson(<String, Object?>{
-                'scaleType': value,
-              }),
+            c.appModel.prefsRepo.setMangaReaderPreferences(
+              c.appModel.prefsRepo.mangaReaderPreferences.copyWithJson(
+                <String, Object?>{'scaleType': value},
+              ),
             ),
         defaultValue: MangaScaleType.fitScreen.key,
       ),
@@ -361,11 +378,11 @@ SettingsSection _mangaDisplaySection() {
         titleReadout: true,
         commitOnRelease: true,
         label: (double v) => '${v.round()}%',
-        value: (SettingsContext c) => c.appModel.mangaZoomPercent
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaZoomPercent
             .clamp(kMangaZoomMinPercent, kMangaZoomMaxPercent)
             .toDouble(),
         onChanged: (SettingsContext c, double value) =>
-            c.appModel.setMangaZoomPercent(value.round()),
+            c.appModel.prefsRepo.setMangaZoomPercent(value.round()),
         defaultValue: 100,
       ),
       // 灵敏度：滚轮/捏合每一步缩放多少的倍率。旧实现丢弃滚轮 delta 幅值、
@@ -382,11 +399,11 @@ SettingsSection _mangaDisplaySection() {
         titleReadout: true,
         commitOnRelease: true,
         label: (double v) => '${v.round()}%',
-        value: (SettingsContext c) => c.appModel.mangaZoomSensitivity
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaZoomSensitivity
             .clamp(kMangaZoomSensitivityMin, kMangaZoomSensitivityMax)
             .toDouble(),
         onChanged: (SettingsContext c, double value) =>
-            c.appModel.setMangaZoomSensitivity(value.round()),
+            c.appModel.prefsRepo.setMangaZoomSensitivity(value.round()),
         defaultValue: kMangaZoomSensitivityDefault.toDouble(),
       ),
       // 底色：此前恒黑，两处硬编码（WebView 文档的 html,body 与页面 Scaffold）。
@@ -412,10 +429,11 @@ SettingsSection _mangaDisplaySection() {
             label: t.manga_background_theme,
           ),
         ],
-        selected: (SettingsContext c) =>
-            MangaBackgroundKey.fromKey(c.appModel.mangaBackground).key,
+        selected: (SettingsContext c) => MangaBackgroundKey.fromKey(
+          c.appModel.prefsRepo.mangaBackground,
+        ).key,
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.setMangaBackground(value),
+            c.appModel.prefsRepo.setMangaBackground(value),
         defaultValue: kMangaBackgroundDefault,
       ),
       // 顶栏悬浮/常驻：与 EPUB 阅读器「点空白隐藏控制栏」同一模型（悬浮 = 不占
@@ -425,9 +443,9 @@ SettingsSection _mangaDisplaySection() {
         title: t.manga_chrome_floating,
         subtitle: t.manga_chrome_floating_subtitle,
         icon: Icons.vertical_align_top_outlined,
-        value: (SettingsContext c) => c.appModel.mangaChromeFloating,
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaChromeFloating,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaChromeFloating(value),
+            c.appModel.prefsRepo.setMangaChromeFloating(value),
         defaultValue: true,
       ),
       // 漫画阅读器工具栏按钮布局（与小说阅读器的「阅读器按钮布局」同一套编辑器
@@ -565,9 +583,9 @@ SettingsSection _mangaSpreadPanelsSection() {
           ),
         ],
         selected: (SettingsContext c) =>
-            c.appModel.mangaSpreadOffset >= 1 ? 1 : 0,
+            c.appModel.prefsRepo.mangaSpreadOffset >= 1 ? 1 : 0,
         onChanged: (SettingsContext c, int value) =>
-            c.appModel.setMangaSpreadOffset(value),
+            c.appModel.prefsRepo.setMangaSpreadOffset(value),
         defaultValue: kMangaSpreadOffsetDefault,
       ),
       SettingsSwitchItem(
@@ -575,9 +593,9 @@ SettingsSection _mangaSpreadPanelsSection() {
         title: t.manga_wide_page_solo,
         subtitle: t.manga_wide_page_solo_subtitle,
         icon: Icons.panorama_horizontal_outlined,
-        value: (SettingsContext c) => c.appModel.mangaWidePageSolo,
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaWidePageSolo,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaWidePageSolo(value),
+            c.appModel.prefsRepo.setMangaWidePageSolo(value),
         defaultValue: kMangaWidePageSoloDefault,
       ),
       SettingsSwitchItem(
@@ -585,9 +603,9 @@ SettingsSection _mangaSpreadPanelsSection() {
         title: t.manga_panel_navigation,
         subtitle: t.manga_panel_navigation_subtitle,
         icon: Icons.view_carousel_outlined,
-        value: (SettingsContext c) => c.appModel.mangaPanelNavigationEnabled,
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaPanelNavigation,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaPanelNavigationEnabled(value),
+            c.appModel.prefsRepo.setMangaPanelNavigation(value),
         defaultValue: kMangaPanelNavigationDefault,
       ),
       SettingsSwitchItem(
@@ -595,9 +613,10 @@ SettingsSection _mangaSpreadPanelsSection() {
         title: t.manga_mining_crop_to_panel,
         subtitle: t.manga_mining_crop_to_panel_hint,
         icon: FushiIcons.crop,
-        value: (SettingsContext c) => c.appModel.mangaMiningCropToPanel,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.mangaMiningCropToPanel,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.setMangaMiningCropToPanel(value),
+            c.appModel.prefsRepo.setMangaMiningCropToPanel(value),
         defaultValue: kMangaMiningCropToPanelDefault,
       ),
       SettingsNavigationItem(

@@ -138,7 +138,7 @@ void main() {
     test('AppDelegate 暴露 getInstallSource 并挂在 update 通道上', () {
       expect(appDelegate.existsSync(), isTrue);
       final String swift = appDelegate.readAsStringSync();
-      expect(swift, contains('app.fushi.reader/update'));
+      expect(swift, contains('FushiChannelName.update'));
       expect(swift, contains('getInstallSource'));
       expect(swift, contains('sandboxReceipt'));
       // 三个返回值必须与 parseIosInstallSource 认得的字面量一致。

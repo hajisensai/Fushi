@@ -1,4 +1,4 @@
-// BUG-5380：浏览页检查器（编辑页签）的字段编辑器和笔记编辑页一样带字段 AI 键（共用 srs_field_ai_action.dart）。
+// BUG-5470：浏览页检查器（编辑页签）的字段编辑器和笔记编辑页一样带字段 AI 键（共用 srs_field_ai_action.dart）。
 // - AI 模块开着：文字 / 富文本字段有 `srs-field-ai-<字段名>`，图片 / 音频 / 开关字段没有；
 // - AI 模块关着：一个都没有；
 // - 没指派提供商时点它不开抽屉、不改字段（一个请求都不发）；
@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_inspector.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_preview.dart'
     show SrsPreviewCommand;
@@ -138,7 +138,6 @@ Future<void> _pumpInspector(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: false,
           ),

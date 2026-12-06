@@ -357,7 +357,7 @@ Future<List<_Candidate>> _videoCandidates(
   final List<_Candidate> out = <_Candidate>[];
   for (final VideoBookRow v in await db.allVideoBooks()) {
     final String memberKey = '${MediaKind.video.dbValue}\u0000${v.bookUid}';
-    // 权威作品身份（BUG-5460）：刮削作品只认挂在这一条本身上的（下面按合集补的那份
+    // 权威作品身份（BUG-5480）：刮削作品只认挂在这一条本身上的（下面按合集补的那份
     // 是「它在这个合集里」推出来的，不能拿来判它该不该留在这个合集）。
     final OrganizeWorkIdentity identity = OrganizeWorkIdentity(
       externalWorkKey: workByBook[v.bookUid]?.key,
@@ -373,15 +373,17 @@ Future<List<_Candidate>> _videoCandidates(
     // 媒体服务器 / 在线源条目的路径是自定义标识（`media-server://<条目 id>/…`），
     // 目录段是条目 id 而不是文件夹，不能当 `folder` 发给 AI。
     final bool remote =
-        v.videoPath.startsWith('http://') ||
-        v.videoPath.startsWith('https://') ||
-        isMediaServerVideoPath(v.videoPath) ||
-        isAnimeSourceVideoPath(v.videoPath);
+        rootRegistry.localPathOrEmpty(v.videoPath).startsWith('http://') ||
+        rootRegistry.localPathOrEmpty(v.videoPath).startsWith('https://') ||
+        isMediaServerVideoPath(rootRegistry.tryResolveNullable(v.videoPath)) ||
+        isAnimeSourceVideoPath(rootRegistry.tryResolveNullable(v.videoPath));
     final String fileName = remote
         ? v.title
-        : p.basenameWithoutExtension(v.videoPath);
+        : p.basenameWithoutExtension(storedPathNamingText(v.videoPath));
     final VideoNameInfo info = parseVideoFilename(fileName);
-    final String folder = remote ? '' : p.basename(p.dirname(v.videoPath));
+    final String folder = remote
+        ? ''
+        : p.basename(p.dirname(rootRegistry.localPathOrEmpty(v.videoPath)));
     out.add(
       _Candidate(
         mediaType: MediaKind.video.dbValue,

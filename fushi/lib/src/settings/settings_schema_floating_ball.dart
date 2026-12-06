@@ -17,6 +17,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/reader/reader_control_layout.dart';
 import 'package:fushi/src/reader/reader_control_layout_editor.dart';
+import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -124,6 +125,40 @@ SettingsDestination buildFloatingBallDestination() {
               c.refresh();
             },
             defaultValue: true,
+          ),
+          SettingsSliderItem(
+            id: 'floating_ball.size',
+            title: t.floating_ball_size,
+            subtitle: t.floating_ball_size_hint,
+            icon: FushiIcons.fontSize,
+            visible: (SettingsContext c) => _prefs(c).floatingBallInApp,
+            min: kReaderFloatingBallMinSize,
+            max: kReaderFloatingBallMaxSize,
+            divisions: 10,
+            label: (double v) => '${v.round()} dp',
+            titleReadout: true,
+            defaultValue: kReaderFloatingBallSize,
+            value: (SettingsContext c) => _prefs(c).floatingBallSize,
+            onChanged: (SettingsContext c, double value) async {
+              await _prefs(c).setFloatingBallSize(value);
+            },
+          ),
+          SettingsSliderItem(
+            id: 'floating_ball.idle_opacity',
+            title: t.floating_ball_idle_opacity,
+            subtitle: t.floating_ball_idle_opacity_hint,
+            icon: FushiIcons.opacity,
+            visible: (SettingsContext c) => _prefs(c).floatingBallInApp,
+            min: kReaderFloatingBallMinIdleOpacity,
+            max: kReaderFloatingBallMaxIdleOpacity,
+            divisions: 16,
+            label: (double v) => '${(v * 100).round()}%',
+            titleReadout: true,
+            defaultValue: kReaderFloatingBallIdleOpacity,
+            value: (SettingsContext c) => _prefs(c).floatingBallIdleOpacity,
+            onChanged: (SettingsContext c, double value) async {
+              await _prefs(c).setFloatingBallIdleOpacity(value);
+            },
           ),
           SettingsSegmentedItem<FloatingBallAutoRestore>(
             id: 'floating_ball.auto_restore',

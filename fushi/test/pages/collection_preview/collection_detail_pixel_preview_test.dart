@@ -35,6 +35,9 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../../helpers/memory_prefs.dart';
+
+import '../../helpers/video_progress_seed.dart';
 
 const String _fontFamily = 'PreviewCJK';
 
@@ -215,21 +218,21 @@ Future<List<VideoBookRow>> _seedMembers(
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(title),
-        videoPath: Value<String>('/v/$title.mkv'),
-        coverPath: Value<String?>(cover),
-        completedAt: i == 0
-            ? Value<DateTime?>(DateTime(2026, 1, 2))
-            : const Value<DateTime?>(null),
-        lastPositionMs: Value<int>(i == 1 ? 754000 : 0),
-        lastPlayedAt: Value<int?>(
-          i == 0
-              ? DateTime(2026, 1, 2).millisecondsSinceEpoch
-              : i == 1
-              ? DateTime(2026, 1, 3).millisecondsSinceEpoch
-              : null,
-        ),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/v/$title.mkv')),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
         importedAt: Value<int?>(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: i == 1 ? 754000 : 0,
+      playedAt: i == 0
+          ? DateTime(2026, 1, 2).millisecondsSinceEpoch
+          : i == 1
+          ? DateTime(2026, 1, 3).millisecondsSinceEpoch
+          : null,
+      completedAt: i == 0 ? DateTime(2026, 1, 2) : null,
     );
     await db.addToCollection(collectionId, MediaKind.video, uid);
     rows.add((await db.getVideoBookByBookUid(uid))!);
@@ -267,7 +270,7 @@ MediaCollectionRow _collectionRow(int id, String name, String coverPath) =>
       name: name,
       collectionType: 'playlist',
       coverSource: null,
-      coverPath: coverPath,
+      coverPath: rootRegistry.toStored(coverPath),
       sortOrder: 0,
       createdAt: 0,
       orderUpdatedAt: 0,
@@ -283,7 +286,10 @@ Future<_Fixture> _legacyFull(FushiDatabase db, Directory images) async {
   );
   final List<VideoBookRow> rows = await _seedMembers(db, images, collectionId);
   final String poster = await _writeImage(images, 'poster', w: 400, h: 600);
-  await db.updateMediaCollectionCoverPath(collectionId, poster);
+  await db.updateMediaCollectionCoverPath(
+    collectionId,
+    rootRegistry.toStored(poster),
+  );
   await db.upsertCollectionScrapeMeta(
     CollectionScrapeMetaCompanion.insert(
       collectionId: Value<int>(collectionId),
@@ -324,12 +330,12 @@ Future<_Fixture> _legacyFull(FushiDatabase db, Directory images) async {
     MediaImagesCompanion.insert(
       collectionId: Value<int?>(collectionId),
       kind: MediaImageKind.backdrop.dbValue,
-      path: backdrop,
+      path: rootRegistry.toStored(backdrop),
     ),
     MediaImagesCompanion.insert(
       collectionId: Value<int?>(collectionId),
       kind: MediaImageKind.logo.dbValue,
-      path: logo,
+      path: rootRegistry.toStored(logo),
     ),
   ]);
   final RemoteVideoInfo remote = _remoteEpisode();
@@ -363,7 +369,10 @@ Future<_Fixture> _canonical(
   );
   final List<VideoBookRow> rows = await _seedMembers(db, images, collectionId);
   final String poster = await _writeImage(images, 'poster2', w: 400, h: 600);
-  await db.updateMediaCollectionCoverPath(collectionId, poster);
+  await db.updateMediaCollectionCoverPath(
+    collectionId,
+    rootRegistry.toStored(poster),
+  );
   final int workId = await db.upsertVideoMetadataWork(
     VideoMetadataWorksCompanion.insert(
       collectionId: Value<int?>(collectionId),
@@ -515,7 +524,12 @@ Widget _harness(GlobalKey key, _Fixture fixture, Size size) {
   );
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   // 像素预览只在 FUSHI_PREVIEW=1 时跑（见文件头）。
   final bool skip = Platform.environment['FUSHI_PREVIEW'] != '1';
   late FushiDatabase db;
@@ -545,7 +559,9 @@ void main() {
     _setView(tester, size, dpr);
     await tester.runAsync(_loadFont);
     final GlobalKey key = GlobalKey();
-    await tester.pumpWidget(_harness(key, fixture, size));
+    await tester.pumpWidget(
+      memoryHostScope(_testHost, _harness(key, fixture, size)),
+    );
     await _settleWithImages(tester);
     await _capture(tester, key, '${name}_top');
     await _scrollToEnd(tester);

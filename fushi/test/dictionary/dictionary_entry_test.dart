@@ -131,6 +131,35 @@ void main() {
       expect(entry.extra, '123');
     });
 
+    test(
+      'fromJson / fromMap throw FormatException (not TypeError) on bad data',
+      () {
+        for (final String bad in <String>[
+          '5',
+          '[1]',
+          jsonEncode({'word': 5}),
+          jsonEncode({
+            'reading': <int>[1],
+          }),
+          jsonEncode({'popularity': 'high'}),
+          jsonEncode({
+            'extra': <String, Object?>{'a': 1},
+          }),
+          'not json',
+        ]) {
+          expect(
+            () => DictionaryEntry.fromJson(bad),
+            throwsFormatException,
+            reason: bad,
+          );
+        }
+        expect(
+          () => DictionaryEntry.fromMap(<String, dynamic>{'meaning': 1}),
+          throwsFormatException,
+        );
+      },
+    );
+
     test('equality ignores dictionaryName, extra, popularity', () {
       final a = DictionaryEntry(
         word: '猫',

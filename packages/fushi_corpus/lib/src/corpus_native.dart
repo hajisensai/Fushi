@@ -10,17 +10,8 @@ import 'fushi_corpus_library.dart';
 
 /// `fcorp_*` 调用返回了失败码（语料目录读写失败 / 输入格式不对）。
 ///
-/// 与 [FushiCorpusUnavailableError] 不同：这是一次具体调用的失败，调用方可以按业务处理
+/// 与 [NativeLibraryUnavailableError] 不同：这是一次具体调用的失败，调用方可以按业务处理
 /// （记日志、下次重建），不是部署缺陷。
-class FushiCorpusException implements Exception {
-  FushiCorpusException(this.operation, this.status);
-
-  final String operation;
-  final int status;
-
-  @override
-  String toString() => 'FushiCorpusException: $operation failed ($status)';
-}
 
 typedef _OpenC = Int32 Function(Pointer<Uint8>, Size, Pointer<Pointer<Void>>);
 typedef _OpenDart = int Function(Pointer<Uint8>, int, Pointer<Pointer<Void>>);
@@ -114,41 +105,63 @@ typedef _SplitDart =
 /// fushi_corpus 的 `fcorp_*` 绑定（每个 isolate 一份，首次访问时 lookup）。
 final class CorpusNative {
   CorpusNative._(this._lib)
-    : _open = _lib.library.lookupFunction<_OpenC, _OpenDart>('fcorp_open'),
-      _close = _lib.library.lookupFunction<_CloseC, _CloseDart>('fcorp_close'),
-      _put = _lib.library.lookupFunction<_PutC, _PutDart>('fcorp_put'),
-      _remove = _lib.library.lookupFunction<_RemoveC, _RemoveDart>(
+    : _open = NativeFn(
+        'fcorp_open',
+        (String s) => _lib.library.lookupFunction<_OpenC, _OpenDart>(s),
+      ),
+      _close = NativeFn(
+        'fcorp_close',
+        (String s) => _lib.library.lookupFunction<_CloseC, _CloseDart>(s),
+      ),
+      _put = NativeFn(
+        'fcorp_put',
+        (String s) => _lib.library.lookupFunction<_PutC, _PutDart>(s),
+      ),
+      _remove = NativeFn(
         'fcorp_remove',
+        (String s) => _lib.library.lookupFunction<_RemoveC, _RemoveDart>(s),
       ),
-      _removeKinds = _lib.library
-          .lookupFunction<_RemoveKindsC, _RemoveKindsDart>(
-            'fcorp_remove_kinds',
-          ),
-      _docs = _lib.library.lookupFunction<_DocsC, _DocsDart>('fcorp_docs'),
-      _export = _lib.library.lookupFunction<_ExportC, _ExportDart>(
+      _removeKinds = NativeFn(
+        'fcorp_remove_kinds',
+        (String s) =>
+            _lib.library.lookupFunction<_RemoveKindsC, _RemoveKindsDart>(s),
+      ),
+      _docs = NativeFn(
+        'fcorp_docs',
+        (String s) => _lib.library.lookupFunction<_DocsC, _DocsDart>(s),
+      ),
+      _export = NativeFn(
         'fcorp_export',
+        (String s) => _lib.library.lookupFunction<_ExportC, _ExportDart>(s),
       ),
-      _stats = _lib.library.lookupFunction<_BytesOutC, _BytesOutDart>(
+      _stats = NativeFn(
         'fcorp_stats',
+        (String s) => _lib.library.lookupFunction<_BytesOutC, _BytesOutDart>(s),
       ),
-      _query = _lib.library.lookupFunction<_QueryC, _QueryDart>('fcorp_query'),
-      _split = _lib.library.lookupFunction<_SplitC, _SplitDart>('fcorp_split');
+      _query = NativeFn(
+        'fcorp_query',
+        (String s) => _lib.library.lookupFunction<_QueryC, _QueryDart>(s),
+      ),
+      _split = NativeFn(
+        'fcorp_split',
+        (String s) => _lib.library.lookupFunction<_SplitC, _SplitDart>(s),
+      );
 
   final FushiCorpus _lib;
-  final _OpenDart _open;
-  final _CloseDart _close;
-  final _PutDart _put;
-  final _RemoveDart _remove;
-  final _RemoveKindsDart _removeKinds;
-  final _DocsDart _docs;
-  final _ExportDart _export;
-  final _BytesOutDart _stats;
-  final _QueryDart _query;
-  final _SplitDart _split;
+  final NativeFn<_OpenDart> _open;
+  final NativeFn<_CloseDart> _close;
+  final NativeFn<_PutDart> _put;
+  final NativeFn<_RemoveDart> _remove;
+  final NativeFn<_RemoveKindsDart> _removeKinds;
+  final NativeFn<_DocsDart> _docs;
+  final NativeFn<_ExportDart> _export;
+  final NativeFn<_BytesOutDart> _stats;
+  final NativeFn<_QueryDart> _query;
+  final NativeFn<_SplitDart> _split;
 
   static CorpusNative? _instance;
 
-  /// 本 isolate 的绑定；库或符号缺失抛 [FushiCorpusUnavailableError]。
+  /// 本 isolate 的绑定；库或符号缺失抛 [NativeLibraryUnavailableError]。
   static CorpusNative get instance {
     final CorpusNative? existing = _instance;
     if (existing != null) return existing;
@@ -179,10 +192,7 @@ final class FushiCorpusIndex {
     return using((Arena arena) {
       final Pointer<Uint8> dirPtr = _copy(arena, dir);
       final Pointer<Pointer<Void>> out = arena<Pointer<Void>>();
-      final int status = native._open(dirPtr, dir.length, out);
-      if (status != FcorpStatus.ok) {
-        throw FushiCorpusException('fcorp_open($directory)', status);
-      }
+      native._lib.calls.check(native._open, (f) => f(dirPtr, dir.length, out));
       return FushiCorpusIndex._(native, out.value);
     });
   }
@@ -200,19 +210,16 @@ final class FushiCorpusIndex {
   void put(CorpusDocument document, Uint8List terms) {
     final Uint8List doc = encodeCorpusDocument(document);
     using((Arena arena) {
-      final int status = _native._put(
-        _handle,
-        _copy(arena, doc),
-        doc.length,
-        _copy(arena, terms),
-        terms.length,
+      _native._lib.calls.check(
+        _native._put,
+        (f) => f(
+          _handle,
+          _copy(arena, doc),
+          doc.length,
+          _copy(arena, terms),
+          terms.length,
+        ),
       );
-      if (status != FcorpStatus.ok) {
-        throw FushiCorpusException(
-          'fcorp_put(${document.kind.name}:${document.key}#${document.part})',
-          status,
-        );
-      }
     });
   }
 
@@ -220,45 +227,38 @@ final class FushiCorpusIndex {
   int remove(CorpusSourceKind kind, String key, {int? part}) {
     final Uint8List k = utf8.encode(key);
     return using((Arena arena) {
-      final int status = _native._remove(
-        _handle,
-        kind.code,
-        _copy(arena, k),
-        k.length,
-        part ?? -1,
-        part == null ? 1 : 0,
+      return _native._lib.calls.check(
+        _native._remove,
+        (f) => f(
+          _handle,
+          kind.code,
+          _copy(arena, k),
+          k.length,
+          part ?? -1,
+          part == null ? 1 : 0,
+        ),
       );
-      if (status < 0) throw FushiCorpusException('fcorp_remove', status);
-      return status;
     });
   }
 
   /// 删除这些 kind 的全部文档（「重建索引」）。返回删掉的文档数。
   int removeKinds(Iterable<CorpusSourceKind> kinds) {
-    final int status = _native._removeKinds(
-      _handle,
-      CorpusSourceKind.maskOf(kinds),
+    return _native._lib.calls.check(
+      _native._removeKinds,
+      (f) => f(_handle, CorpusSourceKind.maskOf(kinds)),
     );
-    if (status < 0) throw FushiCorpusException('fcorp_remove_kinds', status);
-    return status;
   }
 
   /// 文档清单（[kind] / [key] 过滤）。
   List<CorpusDocInfo> docs({CorpusSourceKind? kind, String? key}) {
     final Uint8List k = utf8.encode(key ?? '');
-    final String json = _bytesOut('fcorp_docs', (
+    final String json = _bytesOut(_native._docs, (
+      f,
       Pointer<Pointer<Uint8>> out,
       Pointer<Size> len,
       Arena arena,
     ) {
-      return _native._docs(
-        _handle,
-        kind?.code ?? -1,
-        _copy(arena, k),
-        k.length,
-        out,
-        len,
-      );
+      return f(_handle, kind?.code ?? -1, _copy(arena, k), k.length, out, len);
     });
     return <CorpusDocInfo>[
       for (final Object? raw in jsonDecode(json) as List<Object?>)
@@ -269,37 +269,21 @@ final class FushiCorpusIndex {
   /// 读回一份文档的原文（重新归一用：词典换了时取回原句重新分词再 [put]）。不存在返回 null。
   CorpusDocument? export(CorpusSourceKind kind, String key, int part) {
     final Uint8List k = utf8.encode(key);
-    return using((Arena arena) {
-      final Pointer<Pointer<Uint8>> out = arena<Pointer<Uint8>>();
-      final Pointer<Size> len = arena<Size>();
-      final int status = _native._export(
-        _handle,
-        kind.code,
-        _copy(arena, k),
-        k.length,
-        part,
-        out,
-        len,
-      );
-      if (status != FcorpStatus.ok) {
-        throw FushiCorpusException('fcorp_export', status);
-      }
-      try {
-        if (len.value == 0) return null;
-        return decodeCorpusDocument(
-          Uint8List.fromList(out.value.asTypedListOutOfLine(len.value)),
-        );
-      } finally {
-        _native._lib.freeBytes(out.value, len.value);
-      }
-    });
+    final Uint8List bytes = using(
+      (Arena arena) => _native._lib.calls.callBytes(
+        _native._export,
+        (f, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+            f(_handle, kind.code, _copy(arena, k), k.length, part, out, len),
+      ),
+    );
+    return bytes.isEmpty ? null : decodeCorpusDocument(bytes);
   }
 
   CorpusStats stats() {
     final String json = _bytesOut(
-      'fcorp_stats',
-      (Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena) =>
-          _native._stats(_handle, out, len),
+      _native._stats,
+      (f, Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena) =>
+          f(_handle, out, len),
     );
     return CorpusStats.fromJson(jsonDecode(json) as Map<String, Object?>);
   }
@@ -327,31 +311,34 @@ final class FushiCorpusIndex {
     if (matchAll) w.u8(1);
     final Uint8List q = w.takeBytes();
     final String json = _bytesOut(
-      'fcorp_query',
-      (Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena) =>
-          _native._query(_handle, _copy(arena, q), q.length, out, len),
+      _native._query,
+      (f, Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena) =>
+          f(_handle, _copy(arena, q), q.length, out, len),
     );
     return CorpusQueryResult.fromJson(jsonDecode(json) as Map<String, Object?>);
   }
 
   /// 只给测试：释放句柄。调用方保证再没有任何 isolate 用它。
-  void close() => _native._close(_handle);
+  void close() => _native._close.fn(_handle);
 
-  String _bytesOut(
-    String op,
-    int Function(Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena)
+  String _bytesOut<F extends Object>(
+    NativeFn<F> fn,
+    int Function(
+      F f,
+      Pointer<Pointer<Uint8>> out,
+      Pointer<Size> len,
+      Arena arena,
+    )
     call,
-  ) => using((Arena arena) {
-    final Pointer<Pointer<Uint8>> out = arena<Pointer<Uint8>>();
-    final Pointer<Size> len = arena<Size>();
-    final int status = call(out, len, arena);
-    if (status != FcorpStatus.ok) throw FushiCorpusException(op, status);
-    try {
-      return utf8.decode(out.value.asTypedListOutOfLine(len.value));
-    } finally {
-      _native._lib.freeBytes(out.value, len.value);
-    }
-  });
+  ) => using(
+    (Arena arena) => utf8.decode(
+      _native._lib.calls.callBytes(
+        fn,
+        (F f, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+            call(f, out, len, arena),
+      ),
+    ),
+  );
 }
 
 /// 一章 / 一段正文切句（原生 `fcorp_split`）：返回各句的 UTF-16 `[start, end)`。
@@ -363,35 +350,22 @@ List<({int start, int end})> splitCorpusSentences(
   if (text.isEmpty) return const <({int start, int end})>[];
   final CorpusNative native = CorpusNative.instance;
   final Uint8List bytes = utf8.encode(text);
-  return using((Arena arena) {
-    final Pointer<Pointer<Uint8>> out = arena<Pointer<Uint8>>();
-    final Pointer<Size> len = arena<Size>();
-    final int status = native._split(
-      _copy(arena, bytes),
-      bytes.length,
-      maxUnits,
-      out,
-      len,
-    );
-    if (status != FcorpStatus.ok) {
-      throw FushiCorpusException('fcorp_split', status);
-    }
-    try {
-      final ByteData data = ByteData.sublistView(
-        out.value.asTypedListOutOfLine(len.value),
-      );
-      final int n = data.getUint32(0, Endian.little);
-      return <({int start, int end})>[
-        for (int i = 0; i < n; i++)
-          (
-            start: data.getUint32(4 + i * 8, Endian.little),
-            end: data.getUint32(8 + i * 8, Endian.little),
-          ),
-      ];
-    } finally {
-      native._lib.freeBytes(out.value, len.value);
-    }
-  });
+  final Uint8List reply = using(
+    (Arena arena) => native._lib.calls.callBytes(
+      native._split,
+      (f, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+          f(_copy(arena, bytes), bytes.length, maxUnits, out, len),
+    ),
+  );
+  final ByteData data = ByteData.sublistView(reply);
+  final int n = data.getUint32(0, Endian.little);
+  return <({int start, int end})>[
+    for (int i = 0; i < n; i++)
+      (
+        start: data.getUint32(4 + i * 8, Endian.little),
+        end: data.getUint32(8 + i * 8, Endian.little),
+      ),
+  ];
 }
 
 /// 文档线格式（native/fushi_corpus/src/wire.rs 的「文档」）。

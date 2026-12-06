@@ -45,7 +45,7 @@ class _OpenStashDialogPage extends BasePageState<OpenStashDialogPage> {
   Widget build(BuildContext context) {
     return OpenStashDialogFrame(
       content: buildContent(),
-      actions: appModel.getStash().isEmpty ? null : actions,
+      actions: appModel.mediaHistoryRepo.getStash().isEmpty ? null : actions,
     );
   }
 
@@ -68,7 +68,7 @@ class _OpenStashDialogPage extends BasePageState<OpenStashDialogPage> {
         controller: _scrollController,
         child: SingleChildScrollView(
           controller: _scrollController,
-          child: appModel.getStash().isEmpty
+          child: appModel.mediaHistoryRepo.getStash().isEmpty
               ? buildEmptyMessage()
               : Wrap(children: getTextWidgets().reversed.toList()),
         ),
@@ -79,7 +79,7 @@ class _OpenStashDialogPage extends BasePageState<OpenStashDialogPage> {
   List<Widget> getTextWidgets() {
     List<Widget> widgets = [];
 
-    appModel.getStash().forEachIndexed((index, segment) {
+    appModel.mediaHistoryRepo.getStash().forEachIndexed((index, segment) {
       // 共享可选 chip（MD3 Expressive / Apple 中性灰选中 + 强调色字），
       // 替换原先 GestureDetector + 手搭圆角方块：后者既不跟设计系统走，也不是
       // 焦点停靠点（键盘 / 手柄选不中暂存词）。
@@ -153,13 +153,18 @@ class _OpenStashDialogPage extends BasePageState<OpenStashDialogPage> {
   }
 
   void executeExport() async {
-    String exportText = appModel.getStash().reversed.toList().join('\n');
+    String exportText = appModel.mediaHistoryRepo
+        .getStash()
+        .reversed
+        .toList()
+        .join('\n');
     await FushiShare.shareText(exportText);
   }
 
   void executeSelect() {
     if (_selectionNotifier.value != null) {
-      String selection = appModel.getStash()[_selectionNotifier.value!];
+      String selection = appModel.mediaHistoryRepo
+          .getStash()[_selectionNotifier.value!];
       widget.onSelect?.call(selection);
       Navigator.pop(context);
     }
@@ -167,7 +172,8 @@ class _OpenStashDialogPage extends BasePageState<OpenStashDialogPage> {
 
   void executeSearch() {
     if (_selectionNotifier.value != null) {
-      String selection = appModel.getStash()[_selectionNotifier.value!];
+      String selection = appModel.mediaHistoryRepo
+          .getStash()[_selectionNotifier.value!];
       widget.onSearch?.call(selection);
     }
   }
@@ -177,7 +183,7 @@ class _OpenStashDialogPage extends BasePageState<OpenStashDialogPage> {
       context: context,
       builder: (context) => OpenStashClearDialog(
         onConfirm: () {
-          appModel.clearStash();
+          appModel.mediaHistoryRepo.clearStash();
           Navigator.pop(context);
           setState(() {});
         },

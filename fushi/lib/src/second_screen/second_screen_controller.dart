@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
 
 /// User setting for the second screen.
 enum SecondScreenMode {
@@ -56,14 +57,16 @@ const String kSecondScreenLookupScreenPrefKey = 'second_screen_lookup_screen';
 /// inactive then and comes back after).
 class SecondScreenController extends ChangeNotifier {
   SecondScreenController({
-    required this.readPref,
-    required this.writePref,
+    required PrefStore Function() prefs,
     required SecondScreenHost? host,
-  }) : _host = host;
+  }) : _prefs = prefs,
+       _host = host;
 
-  /// Preference access, injected so tests need no AppModel.
-  final Object? Function(String key) readPref;
-  final Future<void> Function(String key, Object? value) writePref;
+  /// The preference store, looked up on each use (the app-wide provider is
+  /// built before AppModel has loaded preferences); injected so tests need no
+  /// AppModel. Reads and writes go through it with this controller's own
+  /// fixed keys.
+  final PrefStore Function() _prefs;
 
   /// Null where a second screen is not supported: always inactive.
   final SecondScreenHost? _host;
@@ -133,11 +136,13 @@ class SecondScreenController extends ChangeNotifier {
   Future<void> start() async {
     if (_started) return;
     _started = true;
-    _mode = SecondScreenMode.fromPref(readPref(kSecondScreenModePrefKey));
-    _lookupScreen = SecondScreenLookupScreen.fromPref(
-      readPref(kSecondScreenLookupScreenPrefKey),
+    _mode = SecondScreenMode.fromPref(
+      _prefs().getPref(kSecondScreenModePrefKey),
     );
-    _approved = _decodeApproved(readPref(kSecondScreenApprovedPrefKey));
+    _lookupScreen = SecondScreenLookupScreen.fromPref(
+      _prefs().getPref(kSecondScreenLookupScreenPrefKey),
+    );
+    _approved = _decodeApproved(_prefs().getPref(kSecondScreenApprovedPrefKey));
     final SecondScreenHost? host = _host;
     if (host == null) return;
     host.displays.addListener(_onDisplays);
@@ -162,7 +167,7 @@ class SecondScreenController extends ChangeNotifier {
     if (_mode == mode) return;
     _mode = mode;
     _sessionOverride = null;
-    await writePref(kSecondScreenModePrefKey, mode.name);
+    await _prefs().setPref(kSecondScreenModePrefKey, mode.name);
     await _apply();
   }
 
@@ -170,7 +175,7 @@ class SecondScreenController extends ChangeNotifier {
     if (_lookupScreen == screen) return;
     _lookupScreen = screen;
     _notify();
-    await writePref(kSecondScreenLookupScreenPrefKey, screen.name);
+    await _prefs().setPref(kSecondScreenLookupScreenPrefKey, screen.name);
   }
 
   /// Answer to the approval prompt for the current screen.
@@ -180,7 +185,7 @@ class SecondScreenController extends ChangeNotifier {
     final String fingerprint = screen.fingerprint;
     if (useScreen) {
       _approved = <String>{..._approved, fingerprint};
-      await writePref(
+      await _prefs().setPref(
         kSecondScreenApprovedPrefKey,
         jsonEncode(_approved.toList()),
       );

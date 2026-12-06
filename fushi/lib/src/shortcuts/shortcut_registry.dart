@@ -2,9 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 持久化快照的 schema 版本。每当给某个**已存在**的 [ShortcutAction] 在默认表里
 /// 新增（而非改写）一个键位时 +1，并在 [FushiShortcutRegistry._migratePersistedDefaults]
@@ -41,23 +43,33 @@ class FushiShortcutRegistry extends ChangeNotifier {
   final Map<ShortcutAction, ShortcutBindingSet> _bindings = {};
   final Map<String, dynamic> _unknownEntries = {};
 
-  ShortcutBindingSet bindingsFor(ShortcutAction action) =>
-      _bindings[action] ?? const ShortcutBindingSet();
+  /// 装过一次绑定（[loadDefaults] / [loadFromJsonString] / [resetToDefaults]）没有。
+  /// 只经 [_table] 读：不对外暴露成可分支的值（偏好派生缓存的装载状态，同
+  /// `PrefsCore.requireLoaded`）。
+  bool _loaded = false;
 
-  /// 这个注册表是否已经装过绑定（[loadDefaults] / [loadFromJsonString]）。
-  ///
-  /// 未装载时 [bindingsFor] 对**每个** action 都返回空绑定集，这与「用户把某个动作
-  /// 的绑定清空了」在数据上无法区分。绝大多数消费者跑在完成 initialise() 的主进程
-  /// 里、不必关心；但把绑定**序列化下发**给别的运行时（如注入给弹窗 WebView 的
-  /// popup.js）时必须区分：空表在那边的语义是「该动作已被用户关掉」，未装载时误发
-  /// 空表会让功能静默失效。这类调用方用本标志回落到平台默认。
-  bool get isLoaded => _bindings.isNotEmpty;
+  /// 已装载的绑定表。注册表是偏好 `shortcut_bindings_json` 派生的缓存，宿主在偏好装载后
+  /// 立即装它（主进程 / 弹窗进程的初始化、切 Profile 的 `shortcuts.registry` 镜像重放）；
+  /// 装载前读拿到的只会是空表——那与「用户清空了绑定」在数据上分不开，下发给 popup.js
+  /// 会让功能静默失效，回落平台默认又是拿出厂值冒充用户设置（BUG-207 一类）。所以装载前
+  /// 读、改都抛 [PrefsNotLoadedError]，不给空表也不给默认。
+  Map<ShortcutAction, ShortcutBindingSet> get _table {
+    if (_loaded) return _bindings;
+    throw PrefsNotLoadedError(
+      'FushiShortcutRegistry read before it was loaded: load it from '
+      'preferences first (loadShortcutRegistry / loadDefaults).',
+    );
+  }
+
+  ShortcutBindingSet bindingsFor(ShortcutAction action) =>
+      _table[action] ?? const ShortcutBindingSet();
 
   void loadDefaults(TargetPlatform platform) {
     _bindings
       ..clear()
       ..addAll(ShortcutDefaults.forPlatform(platform));
     _unknownEntries.clear();
+    _loaded = true;
   }
 
   void loadFromJson(Map<String, dynamic> json) =>
@@ -97,6 +109,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
     // 解析全部成功，覆盖默认值中被显式声明的条目（保留未在 JSON 中出现的默认）。
     _bindings.addAll(parsedBindings);
     _unknownEntries.addAll(parsedUnknown);
+    _loaded = true;
     // 老快照（版本 < 当前）补回「用户没动过的 action」上新增的默认键（BUG-318）。
     // platform==null（直接 loadFromJson，无平台上下文）时跳过迁移，保持旧契约不变；
     // 真实加载路径 loadFromJsonString 永远带平台。
@@ -107,7 +120,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
   }
 
   /// 动作的手柄通道已关闭（[ShortcutAction.channels] 不含 gamepad）时剥掉快照里残留
-  /// 的手柄绑定：通道关了就没有派发点，留着它会在 [resolveGamepad] / 直接读
+  /// 的手柄绑定：通道关了就没有派发点，留着它会在 [resolve] / 直接读
   /// [bindingsFor] 的页面里继续生效（2026-11-22 手柄查词统一关掉 videoEnterCaret /
   /// readerEnterCaret / readerLookupAtCursor 的手柄通道，老快照里的 Select / A
   /// 自定义绑定随之失效）。只动 gamepad，其余通道原样保留（鼠标绑定另有弹窗桥
@@ -555,8 +568,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
   Map<String, dynamic> toJson() {
     return {
       kShortcutSchemaVersionKey: kShortcutSchemaVersion,
-      for (final entry in _bindings.entries)
-        entry.key.key: entry.value.toJson(),
+      for (final entry in _table.entries) entry.key.key: entry.value.toJson(),
       ..._unknownEntries,
     };
   }
@@ -569,13 +581,15 @@ class FushiShortcutRegistry extends ChangeNotifier {
       final decoded = jsonDecode(jsonString) as Map<String, dynamic>;
       // 带平台上下文走内部加载，使老快照的「新增默认键」迁移生效（BUG-318）。
       _loadFromJson(decoded, platform: platform);
-    } catch (_) {
-      // Corrupted JSON — keep defaults.
+    } on FormatException {
+      // 损坏的 JSON（解不开）：保留默认。
+    } on TypeError {
+      // 形状不对（顶层不是对象、条目类型不符）：保留默认。
     }
   }
 
   void updateBinding(ShortcutAction action, ShortcutBindingSet bindings) {
-    _bindings[action] = bindings;
+    _table[action] = bindings;
     notifyListeners();
   }
 
@@ -587,57 +601,48 @@ class FushiShortcutRegistry extends ChangeNotifier {
     Iterable<MouseBinding> removeMouseConflicts = const <MouseBinding>[],
     Iterable<WheelBinding> removeWheelConflicts = const <WheelBinding>[],
   }) {
-    final Set<InputBinding> keyboardToRemove = Set<InputBinding>.of(
-      removeKeyboardConflicts,
-    );
-    final Set<GamepadBinding> gamepadToRemove = Set<GamepadBinding>.of(
-      removeGamepadConflicts,
-    );
-    final Set<MouseBinding> mouseToRemove = Set<MouseBinding>.of(
-      removeMouseConflicts,
-    );
-    final Set<WheelBinding> wheelToRemove = Set<WheelBinding>.of(
-      removeWheelConflicts,
-    );
-
-    if (keyboardToRemove.isNotEmpty ||
-        gamepadToRemove.isNotEmpty ||
-        mouseToRemove.isNotEmpty ||
-        wheelToRemove.isNotEmpty) {
-      for (final ShortcutScope scope in action.scope.coactiveScopes) {
-        for (final ShortcutAction oldAction in ShortcutAction.actionsForScope(
-          scope,
-        )) {
-          if (oldAction == action) continue;
-          final ShortcutBindingSet oldBindings = bindingsFor(oldAction);
-          final List<InputBinding> keyboard = oldBindings.keyboardBindings
-              .where((InputBinding b) => !keyboardToRemove.contains(b))
-              .toList(growable: false);
-          final List<GamepadBinding> gamepad = oldBindings.gamepadBindings
-              .where((GamepadBinding b) => !gamepadToRemove.contains(b))
-              .toList(growable: false);
-          final List<MouseBinding> mouse = oldBindings.mouseBindings
-              .where((MouseBinding b) => !mouseToRemove.contains(b))
-              .toList(growable: false);
-          final List<WheelBinding> wheel = oldBindings.wheelBindings
-              .where((WheelBinding b) => !wheelToRemove.contains(b))
-              .toList(growable: false);
-          if (keyboard.length != oldBindings.keyboardBindings.length ||
-              gamepad.length != oldBindings.gamepadBindings.length ||
-              mouse.length != oldBindings.mouseBindings.length ||
-              wheel.length != oldBindings.wheelBindings.length) {
-            _bindings[oldAction] = oldBindings.copyWith(
-              keyboardBindings: keyboard,
-              gamepadBindings: gamepad,
-              mouseBindings: mouse,
-              wheelBindings: wheel,
-            );
-          }
+    // 只从**与 [action] 真冲突**的动作上摘（判据与 [findConflict] 同一个
+    // [shortcutBindingsConflict]）：同一个键在互不相遇的界面上各有其主，不能误摘。
+    final List<Object> toRemove = <Object>[
+      ...removeKeyboardConflicts,
+      ...removeGamepadConflicts,
+      ...removeMouseConflicts,
+      ...removeWheelConflicts,
+    ];
+    if (toRemove.isNotEmpty) {
+      for (final ShortcutAction oldAction in ShortcutAction.values) {
+        if (oldAction == action) continue;
+        final ShortcutBindingSet oldBindings = bindingsFor(oldAction);
+        bool keep(Object b) =>
+            !toRemove.contains(b) ||
+            !shortcutBindingsConflict(action, oldAction, b);
+        final List<InputBinding> keyboard = oldBindings.keyboardBindings
+            .where(keep)
+            .toList(growable: false);
+        final List<GamepadBinding> gamepad = oldBindings.gamepadBindings
+            .where(keep)
+            .toList(growable: false);
+        final List<MouseBinding> mouse = oldBindings.mouseBindings
+            .where(keep)
+            .toList(growable: false);
+        final List<WheelBinding> wheel = oldBindings.wheelBindings
+            .where(keep)
+            .toList(growable: false);
+        if (keyboard.length != oldBindings.keyboardBindings.length ||
+            gamepad.length != oldBindings.gamepadBindings.length ||
+            mouse.length != oldBindings.mouseBindings.length ||
+            wheel.length != oldBindings.wheelBindings.length) {
+          _table[oldAction] = oldBindings.copyWith(
+            keyboardBindings: keyboard,
+            gamepadBindings: gamepad,
+            mouseBindings: mouse,
+            wheelBindings: wheel,
+          );
         }
       }
     }
 
-    _bindings[action] = bindings;
+    _table[action] = bindings;
     notifyListeners();
   }
 
@@ -649,197 +654,99 @@ class FushiShortcutRegistry extends ChangeNotifier {
   void resetScopeToDefaults(ShortcutScope scope, TargetPlatform platform) {
     final defaults = ShortcutDefaults.forPlatform(platform);
     for (final action in ShortcutAction.actionsForScope(scope)) {
-      _bindings[action] = defaults[action] ?? const ShortcutBindingSet();
+      _table[action] = defaults[action] ?? const ShortcutBindingSet();
     }
     notifyListeners();
   }
 
-  /// 解析按下的键到 scope 内绑定的动作。正常路径走 [InputBinding.==] 精确相等
-  /// （logicalKey + modifiers）。
+  /// 把一次输入在 [surface] 上解析成动作：按 [ShortcutSurface.resolvedLayers]（界面
+  /// 自己的处理器无条件解析的层）的优先级逐层比对，首个命中的层赢；层内按动作声明序
+  /// 取首个。键盘探针按「精确 → 物理键回退」逐层比对（同层先精确，见
+  /// [KeyboardShortcutInput]）。
   ///
-  /// 精确匹配落空时，传入的 [physicalKey] 经 [InputBinding.normalizeCapturedKey]
-  /// 把表外逻辑键（BUG-2948：macOS 上 Shift+/ 报 `question`）收拢回表内键再比一次；
-  /// 调用方在文本框持焦时传 null 关闭回退。
-  ///
-  /// 这里**没有** IME 特例：Windows 输入法吞键时引擎根本不发 KeyEvent，修在平台
-  /// 边界（`WindowsImeGuard`，BUG-430/1450）。物理回退仅对 US-QWERTY 物理布局正确。
-  ShortcutAction? resolveKeyboard(
-    LogicalKeyboardKey key, {
-    required Set<ModifierKey> modifiers,
-    required ShortcutScope scope,
-    PhysicalKeyboardKey? physicalKey,
-  }) {
-    final target = InputBinding(key: key, modifiers: modifiers);
-    for (final action in ShortcutAction.actionsForScope(scope)) {
-      final bindings = _bindings[action];
-      if (bindings == null) continue;
-      for (final kb in bindings.keyboardBindings) {
-        if (kb == target) return action;
-      }
-    }
-    // 物理键回退：与录入侧同一契约 [InputBinding.normalizeCapturedKey]——表外逻辑键
-    // （BUG-2948：macOS 上 Shift+/ 报 `question`）按物理键收拢回表内键再比一次。正常路径（上面精确相等）已先尝试，存量的
-    // `#<keyId>` 绑定不受影响。调用方在文本框 composing 时传 null 关闭回退。
-    if (physicalKey != null) {
-      final LogicalKeyboardKey normalized = InputBinding.normalizeCapturedKey(
-        logicalKey: key,
-        physicalKey: physicalKey,
-      );
-      if (normalized != key) {
-        final InputBinding fallback = InputBinding(
-          key: normalized,
-          modifiers: modifiers,
-        );
-        for (final action in ShortcutAction.actionsForScope(scope)) {
-          final bindings = _bindings[action];
-          if (bindings == null) continue;
-          for (final kb in bindings.keyboardBindings) {
-            if (kb == fallback) return action;
-          }
-        }
-      }
+  /// 只走界面自己的层表：抢占层（app 外查词）与 app 根兜底层由各自的派发器经
+  /// [ShortcutSurface.globalExternal] / [ShortcutSurface.appRoot] 解析。查词弹窗手柄
+  /// 覆盖层**不在这里**：页面手柄处理器一律经 `resolveSurfaceGamepadButton` 解析，弹窗
+  /// 可见性只在那一个入口里读，页面拿不到「弹窗可见与否」这个自由参数。
+  ShortcutAction? resolve(ShortcutSurface surface, ShortcutInput input) =>
+      resolveInLayers(surface.resolvedLayers, input);
+
+  /// 按给定的层序（高 → 低）解析 [input]，首个命中的层赢。层序一律取自分派计划
+  /// （[ShortcutSurface.resolvedLayers] / [ShortcutSurface.resolutionLayers]），不手写；
+  /// 页面不直接调——带弹窗覆盖层的界面上，手柄输入只能在 `resolveSurfaceGamepadButton`
+  /// 函数体里构造并解析（`shortcut_surface_plan_test` 按文件 + 函数体守着）。
+  ShortcutAction? resolveInLayers(
+    Iterable<ScopeLayer> layers,
+    ShortcutInput input,
+  ) {
+    for (final ScopeLayer layer in layers) {
+      final ShortcutAction? hit = _resolveLayer(layer, input);
+      if (hit != null) return hit;
     }
     return null;
   }
 
-  ShortcutAction? resolveGamepad(
-    GamepadButton button, {
-    required ShortcutScope scope,
-  }) {
-    final target = GamepadBinding(button);
-    for (final action in ShortcutAction.actionsForScope(scope)) {
-      final bindings = _bindings[action];
-      if (bindings == null) continue;
-      for (final gp in bindings.gamepadBindings) {
-        if (gp == target) return action;
-      }
+  /// 与 [resolve] 同口径，但返回**每一层**的首个命中（按优先级）。给「前一层的执行体
+  /// 让路（返回 ignored）时要继续问下一层」的派发器用——app 根的焦点导航方向键与
+  /// 整页滚动方向键就是这样按焦点仲裁让位的。
+  List<ShortcutAction> resolveAll(
+    ShortcutSurface surface,
+    ShortcutInput input,
+  ) {
+    final List<ShortcutAction> hits = <ShortcutAction>[];
+    for (final ScopeLayer layer in surface.resolvedLayers) {
+      final ShortcutAction? hit = _resolveLayer(layer, input);
+      if (hit != null && !hits.contains(hit)) hits.add(hit);
     }
-    return null;
+    return hits;
   }
 
-  ShortcutAction? resolveMouse(int button, {required ShortcutScope scope}) {
-    final target = MouseBinding(button);
-    for (final action in ShortcutAction.actionsForScope(scope)) {
-      final bindings = _bindings[action];
-      if (bindings == null) continue;
-      for (final mb in bindings.mouseBindings) {
-        if (mb == target) return action;
-      }
-    }
-    return null;
+  /// [input] 是否绑在 [action] 上（不经界面优先级）。给「这个键是不是返回键」这类
+  /// 只关心单个动作的判定用；要知道一次按下在某个界面上**做什么**，用 [resolve]。
+  bool triggers(ShortcutAction action, ShortcutInput input) {
+    final List<Object> bound = shortcutBindingsInChannel(
+      bindingsFor(action),
+      input.channel,
+    );
+    return input.probes.any(bound.contains);
   }
 
-  /// 键盘冲突检测**额外**扫 `globalExternal`，理由与
-  /// [_gamepadPreemptingScopes] 同构、而且更强：这个 scope 的键盘绑定由
-  /// `GlobalLookupController` 注册成 win32 `RegisterHotKey`，是**全系统级**吞键
-  /// ——命中时前台程序（包括 Fushi 自己的页面）根本收不到那次按键。于是用户把
-  /// app 外热键改成某个 app 内已用组合键（比如 Ctrl+F）后，阅读器 / 首页的
-  /// Ctrl+F 会在全 app 静默失效，而设置页一声不吭。
-  ///
-  /// 同样只改**检测**不改 `coactiveScopes`：后者同时喂运行时解析
-  /// （`resolveKeyboard` / `reverse_binding_index`），动它就是改派发。
-  static const List<ShortcutScope> _keyboardPreemptingScopes = <ShortcutScope>[
-    ShortcutScope.globalExternal,
-  ];
-
-  ShortcutAction? hasKeyboardConflict(
-    ShortcutScope scope,
-    InputBinding binding, {
-    required ShortcutAction? exclude,
-  }) {
-    // globalExternal 自己改键时只扫自己：它已经是被扫的那一方，再把页面 scope 全
-    // 拉进来会让「OS 热键 vs 页面键」这条**单向**抢占被报成双向冲突。
-    final List<ShortcutScope> scopes = scope == ShortcutScope.globalExternal
-        ? scope.coactiveScopes
-        : <ShortcutScope>[
-            ...scope.coactiveScopes,
-            ..._keyboardPreemptingScopes,
-          ];
-    for (final coactive in scopes) {
-      for (final action in ShortcutAction.actionsForScope(coactive)) {
-        if (action == exclude) continue;
-        final bindings = _bindings[action];
+  ShortcutAction? _resolveLayer(ScopeLayer layer, ShortcutInput input) {
+    final List<ShortcutAction> actions = layer
+        .actionsOn(input.channel)
+        .toList(growable: false);
+    for (final Object probe in input.probes) {
+      for (final ShortcutAction action in actions) {
+        final ShortcutBindingSet? bindings = _table[action];
         if (bindings == null) continue;
-        for (final kb in bindings.keyboardBindings) {
-          if (kb == binding) return action;
+        if (shortcutBindingsInChannel(
+          bindings,
+          input.channel,
+        ).contains(probe)) {
+          return action;
         }
       }
     }
     return null;
   }
 
-  /// 手柄冲突检测**额外**扫 `globalExternal`。
+  /// 把 [binding] 绑给 [action] 会与谁冲突；不冲突返回 null。
   ///
-  /// `globalExternal` 的 `coactiveScopes` 是它自己（"不经页面派发"），但 TODO-1066
-  /// 之后手柄那条已经**排在页面 Actions 之前**（`GamepadService` 里
-  /// `tryGlobalExternalLookupGamepadButton` 先跑，理由是主窗失焦时焦点树整棵不可
-  /// 聚焦、页面那条必然落空）。于是用户把手柄 Y 绑给 app 外查词后，Y 在阅读器 /
-  /// 视频 / 漫画里会被静默吃掉，而设置页一声不吭。
-  ///
-  /// 只改**检测**不改 `coactiveScopes`：后者同时喂运行时解析
-  /// （`resolveMouse` / `reverse_binding_index`），动它就是改派发。
-  static const List<ShortcutScope> _gamepadPreemptingScopes = <ShortcutScope>[
-    ShortcutScope.globalExternal,
-  ];
-
-  ShortcutAction? hasGamepadConflict(
-    ShortcutScope scope,
-    GamepadBinding binding, {
-    required ShortcutAction? exclude,
-  }) {
-    final List<ShortcutScope> scopes = scope == ShortcutScope.globalExternal
-        ? scope.coactiveScopes
-        : <ShortcutScope>[...scope.coactiveScopes, ..._gamepadPreemptingScopes];
-    for (final coactive in scopes) {
-      for (final action in ShortcutAction.actionsForScope(coactive)) {
-        if (action == exclude) continue;
-        final bindings = _bindings[action];
-        if (bindings == null) continue;
-        for (final gp in bindings.gamepadBindings) {
-          if (gp == binding) return action;
-        }
-      }
-    }
-    return null;
-  }
-
-  /// TODO-1088: mouse-button conflict detection, mirroring the keyboard/gamepad
-  /// checks so binding a mouse button that's already owned by another action in a
-  /// coactive scope can prompt the same reassignment flow.
-  ShortcutAction? hasMouseConflict(
-    ShortcutScope scope,
-    MouseBinding binding, {
-    required ShortcutAction? exclude,
-  }) {
-    for (final coactive in scope.coactiveScopes) {
-      for (final action in ShortcutAction.actionsForScope(coactive)) {
-        if (action == exclude) continue;
-        final bindings = _bindings[action];
-        if (bindings == null) continue;
-        for (final mb in bindings.mouseBindings) {
-          if (mb == binding) return action;
-        }
-      }
-    }
-    return null;
-  }
-
-  /// 滚轮绑定的冲突检测，与键盘/手柄/鼠标三条同形：同一 co-active 组里同一
-  /// 「修饰键 + 方向」组合只能属于一个动作，否则后者永远不触发。
-  ShortcutAction? hasWheelConflict(
-    ShortcutScope scope,
-    WheelBinding binding, {
-    required ShortcutAction? exclude,
-  }) {
-    for (final coactive in scope.coactiveScopes) {
-      for (final action in ShortcutAction.actionsForScope(coactive)) {
-        if (action == exclude) continue;
-        final bindings = _bindings[action];
-        if (bindings == null) continue;
-        for (final wb in bindings.wheelBindings) {
-          if (wb == binding) return action;
-        }
-      }
+  /// 从分派计划（[ShortcutSurface.layers]）推导，与运行时解析同一张表：在任一同时
+  /// 含有 [action] 与另一动作的界面上，两者共享 [binding] 且
+  ///   · 同层 —— 解析按声明序只认先声明的那个；
+  ///   · 不同层 —— 高层静默遮蔽低层（含 app 外查词的 OS 级抢占、页面键遮蔽
+  ///     「返回上一级」）。
+  /// 两种都报。不报的只有：被遮蔽的是通用兜底层（[ScopeLayer.yieldsToHigherLayers]），
+  /// 或这一对登记为有意遮蔽（[ScopeLayer.intentionalShadows]）。
+  ShortcutAction? findConflict(ShortcutAction action, Object binding) {
+    final ShortcutChannel channel = shortcutBindingChannel(binding);
+    for (final ShortcutAction other in ShortcutAction.values) {
+      if (other == action) continue;
+      final ShortcutBindingSet? set = _table[other];
+      if (set == null) continue;
+      if (!shortcutBindingsInChannel(set, channel).contains(binding)) continue;
+      if (shortcutBindingsConflict(action, other, binding)) return other;
     }
     return null;
   }

@@ -17,11 +17,11 @@ import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/src/settings/settings_search_sheet.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 「在线服务」「漫画」两页沿用 AI 页（#2042）的折叠形态：默认折叠状态、分组头
 /// 摘要计数、以及设置搜索命中被折叠的项时自动展开并定位到该行。
@@ -144,9 +144,9 @@ void main() {
       expect(summary('manga.section.viewing'), isNull);
 
       await tester.runAsync(() async {
-        await appModel.setMangaBackground('white');
-        await appModel.setMangaZoomPercent(150);
-        await appModel.setMangaPageAnimation('fade');
+        await appModel.prefsRepo.setMangaBackground('white');
+        await appModel.prefsRepo.setMangaZoomPercent(150);
+        await appModel.prefsRepo.setMangaPageAnimation('fade');
       });
       expect(
         summary('manga.section.display'),
@@ -180,7 +180,9 @@ void main() {
     });
 
     testWidgets('页面上收起的分组不渲染行，分组头显示摘要', (WidgetTester tester) async {
-      await tester.runAsync(() => appModel.setMangaBackground('white'));
+      await tester.runAsync(
+        () => appModel.prefsRepo.setMangaBackground('white'),
+      );
       await _pumpPage(tester, db, appModel, buildMangaDestination());
       expect(find.text(t.manga_reading_direction), findsOneWidget);
       // 分组头 + 顶部分区跳转条各一处。
@@ -209,7 +211,6 @@ void main() {
               builder: (BuildContext context, WidgetRef ref, _) {
                 settingsContext = SettingsContext(
                   context: context,
-                  appModel: appModel,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -265,7 +266,6 @@ Future<SettingsContext> _pumpContext(
         builder: (BuildContext context, WidgetRef ref, _) {
           settingsContext = SettingsContext(
             context: context,
-            appModel: appModel,
             ref: ref,
             readerSource: ReaderFushiSource.instance,
             refresh: () {},
@@ -317,13 +317,7 @@ Widget _harness({
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: navigatorKey,
-        theme: ThemeData(
-          useMaterial3: true,
-          platform: TargetPlatform.android,
-          extensions: <ThemeExtension<dynamic>>[
-            FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-          ],
-        ),
+        theme: ThemeData(useMaterial3: true, platform: TargetPlatform.android),
         home: child,
       ),
     ),

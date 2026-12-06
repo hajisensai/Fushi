@@ -256,7 +256,7 @@ void main() {
     });
   });
 
-  group('handleDiscShareRequest', () {
+  group('admitDiscShareRequest + serveDiscShareRequest', () {
     late Directory root;
     late DiscShareTokenStore store;
     late String token;
@@ -273,14 +273,24 @@ void main() {
       );
     });
 
-    Future<shelf.Response> get(String path, {Map<String, String>? headers}) {
+    /// 过门（会话 token）再服务；门不放行回 null（host 上由端点表回 403 `invalid_ticket`）。
+    Future<shelf.Response?> tryGet(
+      String path, {
+      Map<String, String>? headers,
+    }) async {
       final shelf.Request request = shelf.Request(
         'GET',
         Uri.parse('http://127.0.0.1/${path.substring(1)}'),
         headers: headers,
       );
-      return handleDiscShareRequest(store, request, 'GET', path);
+      final DiscShareAccess? access = await admitDiscShareRequest(store, path);
+      return access == null ? null : serveDiscShareRequest(access, request);
     }
+
+    Future<shelf.Response> get(
+      String path, {
+      Map<String, String>? headers,
+    }) async => (await tryGet(path, headers: headers))!;
 
     test('清单', () async {
       final shelf.Response res = await get(
@@ -320,8 +330,9 @@ void main() {
         404,
       );
       expect(
-        (await get('/api/library/disc/nope/files/BDMV/index.bdmv')).statusCode,
-        401,
+        await tryGet('/api/library/disc/nope/files/BDMV/index.bdmv'),
+        isNull,
+        reason: '坏 token 过不了门',
       );
       expect((await get('/api/library/disc/$token/other')).statusCode, 404);
     });

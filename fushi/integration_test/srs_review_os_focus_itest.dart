@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/focus/native_surface_focus_arbiter.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -210,7 +211,7 @@ void main() {
         },
       );
     }
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
     final int main = _mainWindow();
     final int thread = _threadOf(main);
@@ -266,12 +267,12 @@ void main() {
     }
 
     final void Function(FlutterView) realRequest =
-        SrsReviewPage.requestNativeViewFocus;
+        NativeSurfaceFocusArbiter.requestViewFocus;
     final Map<String, bool> verdicts = <String, bool>{};
     try {
       for (final String mode in <String>['with-view-focus', 'no-view-focus']) {
         int requests = 0;
-        SrsReviewPage.requestNativeViewFocus = mode == 'with-view-focus'
+        NativeSurfaceFocusArbiter.requestViewFocus = mode == 'with-view-focus'
             ? (FlutterView v) {
                 requests++;
                 realRequest(v);
@@ -339,7 +340,7 @@ void main() {
         await _pumpFor(tester, const Duration(seconds: 1));
       }
     } finally {
-      SrsReviewPage.requestNativeViewFocus = realRequest;
+      NativeSurfaceFocusArbiter.requestViewFocus = realRequest;
       if (previousForeground != 0) _setForegroundWindow(previousForeground);
     }
     _log('[srs-os-focus] VERDICTS $verdicts');

@@ -91,9 +91,11 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) => inner.prepareSourceNoteFields(
+    original: original,
     rawPayloadJson: rawPayloadJson,
     context: context,
   );
@@ -172,6 +174,20 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
 
   @override
   bool get supportsNoteTypeEditing => inner.supportsNoteTypeEditing;
+
+  @override
+  bool get supportsSourceNotes => inner.supportsSourceNotes;
+
+  @override
+  bool get forwardsToPairedDevice => inner.forwardsToPairedDevice;
+
+  @override
+  Future<void> bindSourcePeer(
+    String sourceId,
+    String peerUrl, {
+    required String pairingIdentity,
+  }) =>
+      inner.bindSourcePeer(sourceId, peerUrl, pairingIdentity: pairingIdentity);
 
   @override
   Future<AnkiNoteTypeDefinition?> readNoteTypeDefinition(String modelName) =>

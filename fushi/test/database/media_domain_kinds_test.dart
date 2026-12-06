@@ -47,7 +47,6 @@ void main() {
         eventType: kActivityRead,
         mediaType: ActivityMediaKind.book.dbValue,
         title: 'T',
-        dateKey: '2026-07-27',
         timestampMs: 1,
       );
       final rows = await db.getRecentActivityEvents(limit: 10);

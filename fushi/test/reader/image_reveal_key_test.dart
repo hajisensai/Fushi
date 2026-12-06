@@ -1,11 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/image_reveal_key.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi_engine/epub/epub_book.dart' show normalizeEpubImageKey;
 
-/// BUG-898：阅读器 reveal key 与图片库磁盘 File 归一到同一稳定 key 的守护测试。
+/// BUG-898：阅读器 reveal key 与解析器扫出的 `EpubImageRef.revealKey` 归一到同一稳定
+/// key 的守护测试。
 ///
 /// 稳定 key = extractDir 相对、percent-decode、正斜杠路径。normalize（阅读器回传）与
-/// fromFile（图片库）必须对「同一张图」产出逐字相等的 key，否则书内↔图片库无法同步。
+/// normalizeEpubImageKey（解析器 → 图片库 / 歌词插图）必须对「同一张图」产出逐字相等的
+/// key，否则书内↔图片库无法同步。
 void main() {
   group('ImageRevealKey.normalize', () {
     test('fushi.local https 绝对 URL 剥 /epub/ 得相对路径', () {
@@ -61,31 +63,29 @@ void main() {
     });
   });
 
-  group('ImageRevealKey.fromFile', () {
-    test('extractDir 相对磁盘路径 → 正斜杠 key（跨平台）', () {
-      final String extractDir = p.join('root', 'book', 'extract');
-      final String file = p.join(extractDir, 'OEBPS', 'images', 'foo.jpg');
-      expect(ImageRevealKey.fromFile(file, extractDir), 'OEBPS/images/foo.jpg');
-    });
-
-    test('extractDir 外的文件（../ 越界）返回 null', () {
-      final String extractDir = p.join('root', 'book', 'extract');
-      final String outside = p.join('root', 'other', 'foo.jpg');
-      expect(ImageRevealKey.fromFile(outside, extractDir), isNull);
-    });
-  });
-
-  group('两端一致性（同一张图 normalize == fromFile）', () {
-    test('阅读器 URL key 与图片库 File key 对同一图逐字相等', () {
-      // 图片库看到的磁盘文件（原生分隔符，用 p.join 构造保证跨平台）。
-      final String extractDir = p.join('data', 'book', 'extract');
-      final String file = p.join(extractDir, 'OEBPS', 'images', 'foo bar.jpg');
+  group('两端一致性（同一张图 normalize == normalizeEpubImageKey）', () {
+    test('阅读器 URL key 与解析器书内 href key 对同一图逐字相等', () {
+      // 解析器看到的书内 href（解压根相对，percent-encoded）。
+      const String href = 'OEBPS/images/foo%20bar.jpg';
       // 阅读器 JS 看到的资源 URL（percent-encoded）。
       const String url = 'https://fushi.local/epub/OEBPS/images/foo%20bar.jpg';
-      final String? fromLib = ImageRevealKey.fromFile(file, extractDir);
+      final String? fromParser = normalizeEpubImageKey(href);
       final String? fromReader = ImageRevealKey.normalize(url);
-      expect(fromLib, 'OEBPS/images/foo bar.jpg');
-      expect(fromReader, fromLib, reason: '两端 key 必须逐字相等才能共享持久化揭开状态');
+      expect(fromParser, 'OEBPS/images/foo bar.jpg');
+      expect(fromReader, fromParser, reason: '两端 key 必须逐字相等才能共享持久化揭开状态');
+    });
+
+    test('越界 / 退化输入两端同样拒绝', () {
+      for (final String raw in <String>[
+        '',
+        '.',
+        '..',
+        '../x.jpg',
+        'a/../../x',
+      ]) {
+        expect(normalizeEpubImageKey(raw), isNull, reason: raw);
+        expect(ImageRevealKey.normalize(raw), isNull, reason: raw);
+      }
     });
   });
 

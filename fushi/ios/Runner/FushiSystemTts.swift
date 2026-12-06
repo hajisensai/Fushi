@@ -15,9 +15,9 @@ import Flutter
 ///   合成没产出音频 → `SYNTHESIS_FAILED`。
 ///
 /// 一次只合成一句（排队）：`write` 是异步的，合成器必须活到最后一块缓冲回来。
-final class FushiSystemTts: NSObject, AVSpeechSynthesizerDelegate {
+final class FushiSystemTts: NSObject, AVSpeechSynthesizerDelegate, FushiTtsMethodHandler {
   static let shared = FushiSystemTts()
-  static let channelName = "app.fushi.reader/tts"
+  static let channelName = FushiChannelName.tts
 
   /// 一句从开始到结束的上界：个别系统版本 `write` 既不回空缓冲也不回 didFinish，
   /// 队列不能就此卡死。
@@ -42,33 +42,30 @@ final class FushiSystemTts: NSObject, AVSpeechSynthesizerDelegate {
 
   static func register(binaryMessenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: channelName, binaryMessenger: binaryMessenger)
-    channel.setMethodCallHandler { call, result in
-      shared.handle(call, result: result)
-    }
+    // 方法表由通道清单生成（FushiChannelNames.swift）：清单外的方法一律
+    // FlutterMethodNotImplemented，清单里的方法缺实现编译不过。
+    channel.setMethodCallHandler(FushiChannelMethod.Tts.dispatch(to: shared))
   }
 
-  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    switch call.method {
-    case "getVoices":
-      result(Self.voiceList())
-    case "ttsToFile":
-      let args = call.arguments as? [String: Any] ?? [:]
-      guard let text = args["text"] as? String, !text.isEmpty,
-        let outputPath = args["outputPath"] as? String, !outputPath.isEmpty
-      else {
-        result(FlutterError(code: "INVALID_ARGUMENT", message: "text and outputPath are required", details: nil))
-        return
-      }
-      queue.append(
-        Job(
-          text: text, outputPath: outputPath,
-          languageTag: (args["languageTag"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-          voiceId: (args["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-          result: result))
-      pump()
-    default:
-      result(FlutterMethodNotImplemented)
+  func ttsGetVoices(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    result(Self.voiceList())
+  }
+
+  func ttsTtsToFile(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    guard let text = args["text"] as? String, !text.isEmpty,
+      let outputPath = args["outputPath"] as? String, !outputPath.isEmpty
+    else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "text and outputPath are required", details: nil))
+      return
     }
+    queue.append(
+      Job(
+        text: text, outputPath: outputPath,
+        languageTag: (args["languageTag"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+        voiceId: (args["voice"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+        result: result))
+    pump()
   }
 
   static func voiceList() -> [[String: Any]] {

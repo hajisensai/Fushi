@@ -4,7 +4,7 @@
       "name": "self-win",
       "kind": "local",
       "os": "windows",
-      "capabilities": ["golden", "realdata", "ffmpeg", "chrome", "itest"]
+      "capabilities": ["golden", "realdata", "itest"]
     },
     {
       "name": "self-mac",
@@ -28,7 +28,7 @@
       "os": "linux",
       "slots": 1,
       "path": ["$HOME/flutter/bin", "$HOME/.cargo/bin"],
-      "capabilities": ["ffmpeg"]
+      "capabilities": []
     },
     {
       "name": "friend-win",

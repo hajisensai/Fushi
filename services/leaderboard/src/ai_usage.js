@@ -5,7 +5,7 @@
 //
 // 没配 USAGE_UPLOAD_TOKEN 时整个接口当不存在（404）；token 不对 401。只存汇总计数。
 
-import { HttpError, timingSafeEqual, utcDateKey } from './util.js';
+import { HttpError, utcDateKey } from './util.js';
 import { spend } from './budget.js';
 
 export const USAGE_LIMITS = {
@@ -34,15 +34,6 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
  */
 export function weightedCost(u) {
   return u.input + u.output * 5 + u.cacheWrite * 1.25 + u.cacheRead * 0.1;
-}
-
-/** Bearer 鉴权：没配 token 当不存在（404）；token 不对 401。 */
-function requireUploadToken(request, env) {
-  const token = typeof env.USAGE_UPLOAD_TOKEN === 'string' ? env.USAGE_UPLOAD_TOKEN : '';
-  if (!token) throw new HttpError(404, 'not_found');
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!given || !timingSafeEqual(given, token)) throw new HttpError(401, 'unauthorized');
 }
 
 function count(v, what) {
@@ -89,15 +80,13 @@ export function normalizeUsage(body, now) {
 }
 
 /**
- * 接收一批汇总（整行覆盖，重传幂等）。
+ * 接收一批汇总（整行覆盖，重传幂等）。Bearer USAGE_UPLOAD_TOKEN 由路由表声明、分发器先验（credentials.js usageToken）。
  * @param {any} env
- * @param {Request} request
  * @param {unknown} body
  * @param {number} now
  * @returns {Promise<{accepted: number}>}
  */
-export async function recordAiUsage(env, request, body, now) {
-  requireUploadToken(request, env);
+export async function recordAiUsage(env, body, now) {
   const { source, rows } = normalizeUsage(body, now);
   await spend(env, 'write_rows', rows.length, now);
   const stmt = env.DB.prepare(

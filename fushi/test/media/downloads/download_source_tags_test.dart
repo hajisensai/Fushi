@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
@@ -6,7 +7,6 @@ import 'package:fushi/src/media/downloads/download_task_card.dart';
 import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart'
     show kMokuroMoeDownloadRuntime;
-import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/pages/implementations/download_notice.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
@@ -67,7 +67,7 @@ void main() {
         'p2p_download_notice_dismissed',
         'game_resource_notice_dismissed',
       ]) {
-        expect(kKnownPreferenceKeys, contains(key));
+        expect(isKnownPreferenceKey(key), isTrue);
         expect(ProfileKeys.isExcludedPref(key), isTrue);
       }
     });
@@ -239,26 +239,29 @@ void main() {
       expect(result?.proceed, isFalse);
     });
 
-    testWidgets('without an app model the notice never blocks a download', (
-      WidgetTester tester,
-    ) async {
-      late BuildContext captured;
-      await tester.pumpWidget(
-        _host(
-          Builder(
-            builder: (BuildContext context) {
-              captured = context;
-              return const SizedBox.shrink();
-            },
+    testWidgets(
+      'without a ProviderScope the notice throws instead of passing',
+      (WidgetTester tester) async {
+        late BuildContext captured;
+        await tester.pumpWidget(
+          _host(
+            Builder(
+              builder: (BuildContext context) {
+                captured = context;
+                return const SizedBox.shrink();
+              },
+            ),
           ),
-        ),
-      );
-      expect(await confirmP2pDownloadNotice(captured), isTrue);
-      expect(
-        await confirmDownloadNotice(captured, DownloadNoticeKind.gameResource),
-        isTrue,
-      );
-    });
+        );
+        // 下载入口都在初始化完成后的界面里，宿主必有 ProviderScope：缺了是装配错，
+        // 不当成「用户已勾过不再提示」放行。
+        await expectLater(confirmP2pDownloadNotice(captured), throwsStateError);
+        await expectLater(
+          confirmDownloadNotice(captured, DownloadNoticeKind.gameResource),
+          throwsStateError,
+        );
+      },
+    );
 
     testWidgets('game resource notice shows the risk text and external tag', (
       WidgetTester tester,

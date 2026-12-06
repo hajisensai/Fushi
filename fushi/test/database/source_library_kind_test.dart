@@ -10,10 +10,12 @@ void main() {
     expect(SourceLibraryKind.manga.dbValue, 'manga');
     expect(SourceLibraryKind.music.dbValue, 'music');
     expect(SourceLibraryKind.game.dbValue, 'game');
+    // 与服务端一直写进 media_sources 的有声书根落库串逐字一致（拍板 E6，不迁数据）。
+    expect(SourceLibraryKind.audiobook.dbValue, 'audiobook');
     expect(
       SourceLibraryKind.values,
-      hasLength(5),
-      reason: '新增来源库种类必须同步扫描/统计/对话框的穷尽 switch 与本守卫',
+      hasLength(6),
+      reason: '新增来源库种类必须在种类登记里写全领域属性，并同步本守卫',
     );
   });
 
@@ -23,6 +25,10 @@ void main() {
     expect(SourceLibraryKind.tryParse('manga'), SourceLibraryKind.manga);
     expect(SourceLibraryKind.tryParse('music'), SourceLibraryKind.music);
     expect(SourceLibraryKind.tryParse('game'), SourceLibraryKind.game);
+    expect(
+      SourceLibraryKind.tryParse('audiobook'),
+      SourceLibraryKind.audiobook,
+    );
     expect(
       SourceLibraryKind.tryParse('epub'),
       isNull,
