@@ -14186,6 +14186,7 @@
   "video_playlist_order_shuffle": "Aleatorio",
   "video_portrait_lookup_resize": "Arrastre para cambiar el tamaño del diccionario",
   "video_portrait_no_cue": "No hay subtítulo en este momento",
+  "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Episodio anterior",
   "video_quality": "Calidad",
   "video_quality_auto": "Automática",

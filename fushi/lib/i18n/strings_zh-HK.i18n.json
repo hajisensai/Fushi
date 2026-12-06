@@ -14186,6 +14186,7 @@
   "video_playlist_order_shuffle": "隨機",
   "video_portrait_lookup_resize": "拖動調整查詞卡高度",
   "video_portrait_no_cue": "目前沒有字幕",
+  "video_portrait_secondary_subtitle_current": "副字幕：$name",
   "video_prev_episode": "上一集",
   "video_quality": "畫質",
   "video_quality_auto": "自動",

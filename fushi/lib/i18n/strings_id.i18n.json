@@ -14186,6 +14186,7 @@
   "video_playlist_order_shuffle": "Acak",
   "video_portrait_lookup_resize": "Seret untuk mengubah ukuran kamus",
   "video_portrait_no_cue": "Tidak ada subtitle saat ini",
+  "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Episode sebelumnya",
   "video_quality": "Kualitas",
   "video_quality_auto": "Otomatis",

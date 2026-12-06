@@ -2615,6 +2615,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「音频轨」「字幕轨」按钮把轨切换收进设置面板对应 tab，靠它把面板直接开在目标分类。
   String? _settingsInitialCategory;
 
+  /// 下次构建「字幕」面板时是否把「副字幕」可展开区直接展开（竖屏工具栏「⋯」里的
+  /// 「副字幕」入口用，拍板台 jJt0PSb1LO）。每次开面板都由 [_showPlayerSettings] 重写。
+  bool _expandSecondarySubtitlesOnOpen = false;
+
   final ValueNotifier<_VideoControlPopoverKind?> _videoControlPopover =
       ValueNotifier<_VideoControlPopoverKind?>(null);
   final Map<String, LayerLink> _controlPopoverItemLinks = <String, LayerLink>{};
@@ -2798,6 +2802,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 竖屏学习版式下半屏当前页签。
   final ValueNotifier<VideoPortraitTab> _portraitTab =
       ValueNotifier<VideoPortraitTab>(VideoPortraitTab.subtitles);
+
+  /// 竖屏工具栏副字幕轨名为补枚举字幕轨已经探测过的视频路径
+  /// （[_VideoPortrait._secondarySubtitleTrackLabel]：每个视频只补跑一次）。
+  String? _portraitTrackLabelsProbedFor;
 
   /// 「竖屏时显示字幕列表」上次看到的值：偏好仓库每次通知都比一下，真变了才重建。
   bool _portraitSubtitleListPref = true;
@@ -13803,6 +13811,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _showPlayerSettings({
     VideoControlSlot? sourceSlot,
     String? initialCategory,
+    bool expandSecondarySubtitles = false,
   }) {
     // TODO-1351：记住目标分类（音频轨/字幕轨按钮传 'audio'/'subtitle'，设置按钮传 null），
     // 供 _buildVideoQuickSettingsSheet 读；面板 didUpdateWidget 据其变化跳分类。
@@ -13813,6 +13822,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _ => _VideoSidePanelKind.settings,
     };
     _settingsInitialCategory = initialCategory;
+    _expandSecondarySubtitlesOnOpen = expandSecondarySubtitles;
     _showVideoSidePanel(kind, sourceSlot: sourceSlot);
   }
 

@@ -14186,6 +14186,7 @@
   "video_playlist_order_shuffle": "Перемешать",
   "video_portrait_lookup_resize": "Перетащите, чтобы изменить размер словаря",
   "video_portrait_no_cue": "Сейчас нет субтитров",
+  "video_portrait_secondary_subtitle_current": "Secondary subtitles: $name",
   "video_prev_episode": "Предыдущая серия",
   "video_quality": "Качество",
   "video_quality_auto": "Авто",
