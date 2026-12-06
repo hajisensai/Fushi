@@ -36,6 +36,7 @@ import 'drift_remote_cause.dart';
 import 'storage_write_gate.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
+import 'galgame_cover_origin.dart';
 import 'media_kind.dart';
 import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
@@ -49,6 +50,7 @@ import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
 import 'migrations/v184_release_payload.dart';
 import 'migrations/v185/runner.dart';
+import 'migrations/v187/runner.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
@@ -4199,6 +4201,16 @@ base class FushiDatabase extends _$FushiDatabase
             collectionMemberTombstones.autoPruned,
           );
         }
+      }
+      if (due(187)) {
+        // v187（第 8 批）：本批全部持久化变化的唯一台阶——游戏封面来源列
+        // `galgames.cover_origin`（存量 NULL = 来源没记录，只读）。见
+        // migrations/v187/runner.dart；各段可重跑。
+        await runV187Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的

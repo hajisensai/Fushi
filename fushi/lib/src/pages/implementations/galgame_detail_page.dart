@@ -1865,6 +1865,7 @@ class _GalgameEditTabState extends State<_GalgameEditTab> {
       // 同上：日语区域档位也不在编辑 Tab 里设（在库页右键菜单），必须原样透传。
       japaneseLocaleMode: game.japaneseLocaleMode,
       coverPath: game.coverPath,
+      coverOrigin: game.coverOrigin,
       addedAt: game.addedAt,
       playStatus: game.playStatus,
       primarySource: game.primarySource,

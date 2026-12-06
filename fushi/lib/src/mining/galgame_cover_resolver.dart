@@ -7,7 +7,8 @@ import 'package:fushi/src/mining/galgame_exe_icon.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/fushi_core.dart'
+    show GalgameCoverOrigin, runIsolateWithRoots;
 
 /// 游戏库「自动获取封面」的解析器：给一条 [GalgameEntry] 的 exe / 工作目录，
 /// 按**离线级联**挑一张封面并落盘到 `<documents>/game_covers/<id>.<ext>`。
@@ -240,6 +241,12 @@ class ResolvedGameCover {
 
   final String path;
   final GameCoverSource source;
+
+  /// 落库的来源（`galgames.cover_origin`）：两级都是自动挑的，属于生成物。
+  GalgameCoverOrigin get origin => switch (source) {
+    GameCoverSource.directoryImage => GalgameCoverOrigin.directoryImage,
+    GameCoverSource.exeIcon => GalgameCoverOrigin.exeIcon,
+  };
 }
 
 /// 为一个游戏自动解析封面并落盘，返回结果；两级来源都不中返回 null。

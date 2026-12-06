@@ -17,6 +17,10 @@ enum CoverReleaseOutcome {
   /// 指针在列出之后变了（用户换了封面 / 重新生成过）：什么都没动。
   pointerChanged,
 
+  /// 指针没变，但记着的来源此刻不是生成物（列出之后用户在同一路径上换了自己挑的图）：
+  /// 什么都没动。
+  notGenerated,
+
   /// 还有别的行（合集 / 关联条目等）指着同一个文件：清掉这一条也回收不了，什么都没动。
   referencedElsewhere,
 }

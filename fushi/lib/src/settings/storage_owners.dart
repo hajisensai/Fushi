@@ -37,11 +37,14 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/asr/music_asr_subtitle_sink.dart'
     show kMusicSubtitleJobTree;
+import 'package:fushi/src/media/metadata/book_art_store.dart'
+    show BookArtLayer, BookArtStore;
 import 'package:fushi/src/media/video/video_shader_downloader.dart'
     show
         anime4kManifestFileNames,
         deleteAnime4kPresetFiles,
         isAnime4kPresetFile;
+import 'package:fushi/src/mining/galgame_cover_lock.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/backup_archive_name.dart'
@@ -1173,18 +1176,23 @@ class StorageCoverRef {
     required this.path,
     required this.label,
     required this.origin,
+    this.companionPaths = const <String>[],
   });
 
   /// 封面文件的本机绝对路径。
   final String path;
 
-  /// 指着它的那一行的显示名（视频标题 / 专辑名）。
+  /// 指着它的那一行的显示名（视频标题 / 专辑名 / 游戏名 / 书名）。
   final String label;
 
   final StorageCoverOrigin origin;
+
+  /// 与这张封面同生同灭、和它放在同一目录的伴随文件（刮削层的来源记录 `<封面>.json`）：
+  /// 计入这一条的体积，由同一个删除原语一起删。
+  final List<String> companionPaths;
 }
 
-/// 一个媒体岛（视频 / 音乐…）的封面区域的所有者：岛只回答两件事——库里哪些行指着
+/// 一个媒体岛（视频 / 音乐 / 游戏 / 书的刮削层）的封面区域的所有者：岛只回答两件事——库里哪些行指着
 /// 哪张封面、各自的来源是什么（[covers]），以及「删一张生成的封面」的原语（[release]，
 /// 同一个库事务里清掉指着它的引用）。可删性**只**由来源推出（[enumerate] 在这里写死，
 /// 岛不能自己给可删性）：一个文件被几行指着时，全部是 [StorageCoverOrigin.generated]
@@ -1202,7 +1210,11 @@ abstract class CoverStorageOwner extends StorageAreaOwner
   /// 线上 `kind` 名（控制通道 ls，冻结）。
   String get wireKind;
 
-  /// 区域根下**没有任何行指着**的直接子文件是不是也都是生成物（例如音乐封面区域只放
+  /// 封面文件放在区域根下的哪个子目录（相对路径；默认就是区域根）。书的刮削层住在
+  /// `thumbnails/scraped/`，与同区域根下用户手设的 override 缩略图分开。
+  String get coverSubdirectory => '';
+
+  /// 封面目录下**没有任何行指着**的直接子文件是不是也都是生成物（例如音乐封面区域只放
   /// 刮削下载与远程目录图缓存）。是的话它们以 [StorageCoverOrigin.generated] 成明细；
   /// 否则（视频封面区域还放着来源账本 `cover_meta.json`、合集封面子目录）留给扫描器
   /// 按区域登记铺成只读子项。
@@ -1211,8 +1223,9 @@ abstract class CoverStorageOwner extends StorageAreaOwner
   /// 库里指着本区域封面的行。
   Future<List<StorageCoverRef>> covers();
 
-  /// 删 [path] 这张生成的封面：同一个库事务里清掉指着它的引用（文件随后由账本回收或
-  /// 由岛自己删）。返回 null = 成功，否则是给用户看的失败原因。
+  /// 删 [path] 这张生成的封面（连同它的伴随文件）：同一个库事务里清掉指着它的引用（文件
+  /// 随后由账本回收或由岛自己删）。删之前岛要重读来源，此刻不是生成物就不动。返回 null =
+  /// 成功，否则是给用户看的失败原因。
   Future<String?> release(String path);
 
   @override
@@ -1221,24 +1234,36 @@ abstract class CoverStorageOwner extends StorageAreaOwner
   @override
   Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
     final String root = area.pathUnder(_storageRootPath(context, area.root));
-    // 只认领区域根的直接子文件：用扫描器已经列好、量好的那份，不另做 IO；指针指到
+    final String dir = coverSubdirectory.isEmpty
+        ? root
+        : p.join(root, coverSubdirectory);
+    // 只认领封面目录的直接子文件：用扫描器已经列好、量好的那份，不另做 IO；指针指到
     // 盘上已经不在的文件（悬空引用）不成明细。
     final Map<String, StorageChild> files = <String, StorageChild>{
-      for (final StorageChild child in await context.childrenOf(root))
+      for (final StorageChild child in await context.childrenOf(dir))
         if (child.isFile) p.normalize(child.path): child,
     };
     final Map<String, List<StorageCoverRef>> byPath =
         <String, List<StorageCoverRef>>{};
+    final Set<String> companions = <String>{};
     for (final StorageCoverRef ref in await covers()) {
       final String key = p.normalize(ref.path);
       if (!files.containsKey(key)) continue;
       (byPath[key] ??= <StorageCoverRef>[]).add(ref);
+      companions.addAll(ref.companionPaths.map(p.normalize));
     }
     return <StorageClaim>[
       for (final MapEntry<String, StorageChild> file in files.entries)
         if (byPath[file.key] case final List<StorageCoverRef> refs)
           _claim(
             file.value,
+            companions: <StorageChild>[
+              for (final String c in <String>{
+                for (final StorageCoverRef r in refs)
+                  ...r.companionPaths.map(p.normalize),
+              })
+                if (files[c] case final StorageChild child) child,
+            ],
             label: <String>{
               for (final StorageCoverRef r in refs) r.label,
             }.join(' / '),
@@ -1246,10 +1271,11 @@ abstract class CoverStorageOwner extends StorageAreaOwner
               (StorageCoverRef r) => r.origin == StorageCoverOrigin.generated,
             ),
           )
-        else if (unreferencedFilesAreGenerated)
+        else if (unreferencedFilesAreGenerated &&
+            !companions.contains(file.key))
           _claim(
             file.value,
-            label: '${p.basename(root)}/${p.basename(file.value.path)}',
+            label: '${p.basename(dir)}/${p.basename(file.value.path)}',
             generated: true,
           ),
     ];
@@ -1259,12 +1285,16 @@ abstract class CoverStorageOwner extends StorageAreaOwner
     StorageChild file, {
     required String label,
     required bool generated,
+    List<StorageChild> companions = const <StorageChild>[],
   }) => StorageClaim(
     id: file.path,
     label: label,
     owner: this,
-    paths: <String>[file.path],
-    bytes: file.bytes,
+    paths: <String>[file.path, for (final StorageChild c in companions) c.path],
+    bytes: companions.fold<int>(
+      file.bytes,
+      (int sum, StorageChild c) => sum + c.bytes,
+    ),
     deletability: generated
         ? StorageEntryDeletability.confirm
         : StorageEntryDeletability.no,
@@ -1450,17 +1480,180 @@ Future<String?> releaseGeneratedMusicCoverFile(
   return failure;
 }
 
+/// 游戏封面的来源 → 存储页判据：自动获取的目录图 / exe 图标、自动补齐的刮削图可删；
+/// 用户挑的本地图片、亲手选中的刮削图只读；没有记录（v187 之前的存量）按用户资产只读。
+StorageCoverOrigin storageCoverOriginOfGame(GalgameCoverOrigin? origin) =>
+    switch (origin) {
+      null => StorageCoverOrigin.unrecorded,
+      final GalgameCoverOrigin o when o.isGenerated =>
+        StorageCoverOrigin.generated,
+      _ => StorageCoverOrigin.userChosen,
+    };
+
+/// 一条游戏封面引用（`galgames.cover_path` + `cover_origin`）。
+typedef StorageGameCoverRow = ({
+  String gameId,
+  String title,
+  String coverPath,
+  GalgameCoverOrigin? origin,
+});
+
+/// 游戏封面区域（`<documents>/game_covers`）的岛：手选与自动获取的封面同名混放，来源记在
+/// 行上（`galgames.cover_origin`，v187）。删除走 [releaseGeneratedGameCoverFile]：在该游戏
+/// 的封面锁里、库事务内重读指针与来源，仍是这张生成的封面才成对清空；文件由受管文件账本
+/// 回收（`cover_path` 有账本声明），自动补封面 / 自动刮削在没有可用封面时重新生成。
+class GameCoverStorageOwner extends CoverStorageOwner {
+  const GameCoverStorageOwner({required this.rows, required this.releaseCover});
+
+  /// 有封面指针的游戏（真实现 `FushiDatabase.allGalgameCoverRows`）。
+  final Future<List<StorageGameCoverRow>> Function() rows;
+
+  /// 删一个游戏的生成封面（真实现 [releaseGeneratedGameCoverFile]）。
+  final Future<String?> Function(String gameId, String coverPath) releaseCover;
+
+  static const String kWireKind = 'gameCover';
+
+  @override
+  StorageArea get area => AppStorageArea.gameCovers;
+
+  @override
+  String get wireKind => kWireKind;
+
+  @override
+  Future<List<StorageCoverRef>> covers() async => <StorageCoverRef>[
+    for (final StorageGameCoverRow row in await rows())
+      StorageCoverRef(
+        path: row.coverPath,
+        label: row.title,
+        origin: storageCoverOriginOfGame(row.origin),
+      ),
+  ];
+
+  @override
+  Future<String?> release(String path) async {
+    for (final StorageGameCoverRow row in await rows()) {
+      if (!p.equals(row.coverPath, path)) continue;
+      final String? failure = await releaseCover(row.gameId, path);
+      if (failure != null) return '${row.title}: $failure';
+    }
+    // 列出之后指针全换走了：要删的那张已经没人指着，账本自己会回收。
+    return null;
+  }
+}
+
+/// [GameCoverStorageOwner] 的真实删除原语：与换封面同一把锁（[GalgameCoverLock]）里做
+/// 库事务（[FushiDatabase.releaseGeneratedGalgameCover]），成功后驱逐解码缓存并通知游戏库
+/// 重载（[onReleased]）。文件由受管文件账本的回收器删。
+Future<String?> releaseGeneratedGameCoverFile(
+  FushiDatabase db, {
+  required String gameId,
+  required String coverPath,
+  Future<void> Function()? onReleased,
+}) async {
+  final CoverReleaseOutcome outcome = await GalgameCoverLock.run(
+    gameId,
+    () => db.releaseGeneratedGalgameCover(
+      gameId: gameId,
+      coverPath: rootRegistry.toStored(coverPath),
+    ),
+  );
+  switch (outcome) {
+    case CoverReleaseOutcome.released:
+      await evictImageCacheForFile(File(coverPath));
+      await onReleased?.call();
+      return null;
+    case CoverReleaseOutcome.notGenerated:
+      return t.storage_entry_cover_not_generated;
+    case CoverReleaseOutcome.pointerChanged:
+      return t.storage_entry_cover_changed;
+    case CoverReleaseOutcome.referencedElsewhere:
+      return t.storage_entry_cover_referenced_elsewhere;
+  }
+}
+
+/// 书的刮削层来源 → 存储页判据：自动匹配写下的刮削层是生成物，可删（重刮再生成）；系列是
+/// 用户钉死的（[BookArtLayer.pinned]）算用户亲手定的，只读。
+StorageCoverOrigin storageCoverOriginOfBookArt(BookArtLayer layer) =>
+    layer.pinned ? StorageCoverOrigin.userChosen : StorageCoverOrigin.generated;
+
+/// 书籍缩略图区域（`<documents>/thumbnails`）的岛：只认领刮削层的卷封面
+/// （`scraped/<sha1(bookKey)>`，伴随来源记录 `<封面>.json`），每本书一条；删除走
+/// [BookArtStore.remove]（卷封面 + 记录，回收没人引用的横幅）。同区域根下用户手设的
+/// override 缩略图、系列横幅与撤销备份不归它，照区域登记只读。
+class BookArtStorageOwner extends CoverStorageOwner {
+  const BookArtStorageOwner({
+    required this.layers,
+    required this.layerAt,
+    required this.removeLayer,
+    required this.titles,
+  });
+
+  /// 盘上每本书的刮削层（真实现 [BookArtStore.layers]）。
+  final Future<List<BookArtLayer>> Function() layers;
+
+  /// 重读一张卷封面所属的刮削层（真实现 [BookArtStore.layerAt]）。
+  final Future<BookArtLayer?> Function(String coverPath) layerAt;
+
+  /// 删一本书的刮削层（真实现 [BookArtStore.remove]）。
+  final Future<void> Function(String bookKey) removeLayer;
+
+  /// bookKey → 书名（库里没有这本书的用系列名 / 卷号拼）。
+  final Future<Map<String, String>> Function() titles;
+
+  static const String kWireKind = 'bookArtCover';
+
+  @override
+  StorageArea get area => AppStorageArea.thumbnails;
+
+  @override
+  String get wireKind => kWireKind;
+
+  @override
+  String get coverSubdirectory => 'scraped';
+
+  @override
+  Future<List<StorageCoverRef>> covers() async {
+    final Map<String, String> byKey = await titles();
+    return <StorageCoverRef>[
+      for (final BookArtLayer layer in await layers())
+        StorageCoverRef(
+          path: layer.coverPath,
+          companionPaths: <String>[layer.recordPath],
+          label: byKey[layer.bookKey] ?? _bookArtFallbackLabel(layer),
+          origin: storageCoverOriginOfBookArt(layer),
+        ),
+    ];
+  }
+
+  @override
+  Future<String?> release(String path) async {
+    final BookArtLayer? layer = await layerAt(path);
+    // 列出之后记录没了（书删了 / 用户在编辑弹窗里清掉了）：已经是目标状态。
+    if (layer == null) return null;
+    if (storageCoverOriginOfBookArt(layer) != StorageCoverOrigin.generated) {
+      return t.storage_entry_cover_not_generated;
+    }
+    try {
+      await removeLayer(layer.bookKey);
+    } on FileSystemException catch (e) {
+      return '${p.basename(path)}: $e';
+    }
+    return null;
+  }
+}
+
+String _bookArtFallbackLabel(BookArtLayer layer) {
+  final num? volume = layer.volume;
+  final String series = layer.seriesTitle.isEmpty
+      ? layer.bookKey
+      : layer.seriesTitle;
+  return volume == null ? series : '$series #$volume';
+}
+
 /// 封面区域里还认不出来源、因此整区只读的（区域 id → 原因）。补上来源记录、写好岛之后
 /// 从这里删掉、加进 `StorageUsageActions` 的封面岛（守卫核对两边加起来正好是全部封面
-/// 区域）。
-const Map<String, String> kCoverAreasWithoutRecordedOrigin = <String, String>{
-  'game_covers':
-      '游戏封面没有来源记录：手选与自动获取的封面同名混放（`<galgames.id>.<ext>`），'
-      '自动路径只以「文件在不在」为保护判据，分不清哪张是用户选的。',
-  'thumbnails':
-      '书籍 override 缩略图全是用户手设的；刮削层（scraped/、scraped_banners/）与撤销'
-      '备份是子目录，按书拆分要由 BookArtStore 给出逐书条目与删除原语。',
-};
+/// 区域）。目前每个封面区域都有岛。
+const Map<String, String> kCoverAreasWithoutRecordedOrigin = <String, String>{};
 
 // ── Anime4K 预设（着色器）───────────────────────────────────────────────────
 

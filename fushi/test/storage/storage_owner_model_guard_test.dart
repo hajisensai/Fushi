@@ -207,6 +207,7 @@ void main() {
     final Set<String> islands = <String>{
       for (final CoverStorageOwner owner in StorageUsageActions.coverOwnersFor(
         db,
+        thumbnailsDirectory: Directory.systemTemp,
       ))
         owner.area.id,
     };
@@ -220,6 +221,7 @@ void main() {
     expect(islands.union(unrecorded), coverAreas);
     for (final CoverStorageOwner owner in StorageUsageActions.coverOwnersFor(
       db,
+      thumbnailsDirectory: Directory.systemTemp,
     )) {
       expect(owner.category, StorageCategoryId.covers, reason: owner.area.id);
     }

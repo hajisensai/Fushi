@@ -7,7 +7,11 @@ import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show ProfileMediaKind, GalgameSessionRow, GalgameSourceRow;
+    show
+        GalgameCoverOrigin,
+        GalgameSessionRow,
+        GalgameSourceRow,
+        ProfileMediaKind;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
@@ -753,32 +757,33 @@ class _AppGameCtlHost implements GameCtlHost {
       _app.galgameRepo.updateEntry(entry);
 
   /// 库页「设置封面」去掉文件对话框：同一个 [MediaCoverService.applyGameCover]
-  /// （拷盘 + 双键驱逐）→ `setCoverPath`。
+  /// （拷盘 + 双键驱逐），经 [GalgameRepository.replaceCover] 记成用户挑的图。
   @override
-  Future<String?> importCoverFile(String gameId, String sourcePath) async {
-    final String? saved = await MediaCoverService.applyGameCover(
-      gameId: gameId,
-      sourcePath: sourcePath,
-    );
-    if (saved == null) return null;
-    await _app.galgameRepo.setCoverPath(gameId, saved);
-    return saved;
-  }
+  Future<String?> importCoverFile(String gameId, String sourcePath) async =>
+      (await _app.galgameRepo.replaceCover(gameId, () async {
+        final String? saved = await MediaCoverService.applyGameCover(
+          gameId: gameId,
+          sourcePath: sourcePath,
+        );
+        return saved == null
+            ? null
+            : (path: saved, origin: GalgameCoverOrigin.userFile);
+      }))?.path;
 
+  /// 自动获取封面（库页同一条级联）；解析期间条目被移除就不回填（仓储判据）。
   @override
-  Future<String?> autoCover(GalgameEntry game) async {
-    final ResolvedGameCover? resolved = await autoResolveGameCover(
-      gameId: game.id,
-      gameName: game.displayName,
-      exePath: game.exePath,
-      workdir: game.workdir,
-    );
-    if (resolved == null) return null;
-    // 解析期间条目可能已被移除：仓储按 id 更新，行不在就不回填（库页同判据）。
-    if (_app.galgameRepo.byId(game.id) == null) return null;
-    await _app.galgameRepo.setCoverPath(game.id, resolved.path);
-    return resolved.path;
-  }
+  Future<String?> autoCover(GalgameEntry game) async =>
+      (await _app.galgameRepo.replaceCover(game.id, () async {
+        final ResolvedGameCover? resolved = await autoResolveGameCover(
+          gameId: game.id,
+          gameName: game.displayName,
+          exePath: game.exePath,
+          workdir: game.workdir,
+        );
+        return resolved == null
+            ? null
+            : (path: resolved.path, origin: resolved.origin);
+      }))?.path;
 
   @override
   Future<String?> removeGame(
@@ -2516,6 +2521,7 @@ class _GameCtl {
       japaneseLocaleMode: game.japaneseLocaleMode,
       language: game.language,
       coverPath: game.coverPath,
+      coverOrigin: game.coverOrigin,
       addedAt: game.addedAt,
       playStatus: game.playStatus,
       primarySource: game.primarySource,

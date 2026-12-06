@@ -191,7 +191,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, GalgameEntry game) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
 
     final List<int> imageBytes = _fakePngBytes(2048);
     final _FakeCoverHttpClient http = _FakeCoverHttpClient(imageBytes);
@@ -235,6 +238,8 @@ void main() {
     expect(http.requests, 1, reason: '显式「使用」必须发起封面下载——即使该游戏已有封面。');
     final String? coverPath = repo.byId('g1')!.coverPath;
     expect(coverPath, isNotNull);
+    // 亲手选的候选：来源记成用户定的（存储页只读）。
+    expect(repo.byId('g1')!.coverOrigin, GalgameCoverOrigin.scrapePicked);
     expect(
       coverPath,
       isNot(oldCover.path),
@@ -259,7 +264,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, _) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
 
     final List<int> imageBytes = _fakePngBytes(2048);
     final _FakeCoverHttpClient http = _FakeCoverHttpClient(imageBytes);
@@ -307,6 +315,7 @@ void main() {
     expect(http.requests, 1, reason: '候选摘要没带图时取详情里的完整封面 URL 下载。');
     final GalgameEntry after = repo.byId('g1')!;
     expect(after.coverPath, isNot(oldCover.path));
+    expect(after.coverOrigin, GalgameCoverOrigin.scrapePicked);
     expect(File(after.coverPath!).readAsBytesSync(), imageBytes);
     // 只取图：不落源快照、不改显示名与主显示源。
     expect(await repo.sourcesOf('g1'), isEmpty);
@@ -323,7 +332,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, _) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
     final _FakeAdapter bgm = _FakeAdapter(GalgameMetadataSource.bgm)
       ..draft = const GalgameMetadataDraft(name: 'alpha', externalId: '4885');
     final _FakeCoverHttpClient http = _FakeCoverHttpClient(_fakePngBytes(2048));
@@ -359,7 +371,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, _) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
     final _FakeAdapter bgm = _FakeAdapter(GalgameMetadataSource.bgm)
       ..draft = const GalgameMetadataDraft(
         name: 'alpha',
@@ -394,7 +409,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, _) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
 
     const String url = 'https://example.com/covers/alpha.png';
     final _FakeAdapter bgm = _FakeAdapter(GalgameMetadataSource.bgm)
@@ -441,7 +459,10 @@ void main() {
     final File cover = File('${dir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, GalgameEntry game) = await buildRepo();
-    await repo.setCoverPath('g1', cover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: cover.path, origin: GalgameCoverOrigin.userFile),
+    );
 
     const String url = 'https://example.invalid/unreachable.jpg';
     final _FakeAdapter bgm = _FakeAdapter(GalgameMetadataSource.bgm)

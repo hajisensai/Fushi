@@ -217,6 +217,34 @@ class BookArtSnapshot {
   };
 }
 
+/// 一本书的刮削层在盘上的那份（存储页「封面」类目逐书列、按书删）。
+@immutable
+class BookArtLayer {
+  const BookArtLayer({
+    required this.bookKey,
+    required this.coverPath,
+    required this.recordPath,
+    required this.pinned,
+    required this.seriesTitle,
+    this.volume,
+  });
+
+  /// 这本书的键（删除原语 [BookArtStore.remove] 认它）。
+  final String bookKey;
+
+  /// 卷封面文件路径（不论存在与否）。
+  final String coverPath;
+
+  /// 来源记录 `<卷封面>.json`。
+  final String recordPath;
+
+  /// 系列是用户钉死的（[BookArtRecord.pinned]）：这份刮削层是用户亲手定的，不是自动匹配的。
+  final bool pinned;
+
+  final String seriesTitle;
+  final num? volume;
+}
+
 /// 刮削层的存储 + 内存索引。按缩略图目录取单例（[of]），渲染期只查内存。
 class BookArtStore extends ChangeNotifier {
   BookArtStore._(this.thumbnailsDirectory, this._now);
@@ -426,6 +454,51 @@ class BookArtStore extends ChangeNotifier {
       await evictImageCacheForFile(cover);
     }
     _scanCovers().remove(fileKeyFor(bookKey));
+  }
+
+  /// 盘上每本有来源记录的书一条（直接读 `scraped/*.json`，不走内存缓存：存储页要的是盘上
+  /// 此刻的样子）。记录读不出、或记录里的 bookKey 与文件名对不上的跳过。
+  Future<List<BookArtLayer>> layers() async {
+    final Directory dir = _coverDir;
+    if (!await dir.exists()) return const <BookArtLayer>[];
+    final List<BookArtLayer> out = <BookArtLayer>[];
+    await for (final FileSystemEntity e in dir.list(followLinks: false)) {
+      if (e is! File || p.extension(e.path) != '.json') continue;
+      final BookArtLayer? layer = await _layerFromRecord(e);
+      if (layer != null) out.add(layer);
+    }
+    return out;
+  }
+
+  /// [coverPath] 这张卷封面所属那本书的刮削层（重读盘上的来源记录，删之前判钉选用）；
+  /// 不是本层的卷封面、或没有记录为 null。
+  Future<BookArtLayer?> layerAt(String coverPath) async {
+    if (!p.equals(p.dirname(coverPath), _coverDir.path)) return null;
+    return _layerFromRecord(File('$coverPath.json'));
+  }
+
+  Future<BookArtLayer?> _layerFromRecord(File record) async {
+    final BookArtRecord parsed;
+    try {
+      final Object? json = jsonDecode(await record.readAsString());
+      if (json is! Map) return null;
+      parsed = BookArtRecord.fromJson(Map<String, Object?>.from(json));
+    } on FormatException catch (e) {
+      ErrorLogService.instance.logDiagnostic('BookArtStore.layers', '$e');
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+    final String cover = coverPathFor(parsed.bookKey);
+    if (!p.equals('$cover.json', record.path)) return null;
+    return BookArtLayer(
+      bookKey: parsed.bookKey,
+      coverPath: cover,
+      recordPath: record.path,
+      pinned: parsed.pinned,
+      seriesTitle: parsed.seriesTitle,
+      volume: parsed.volume,
+    );
   }
 
   /// 删除一本书的刮削层（卷封面 + 元数据），并回收不再被引用的横幅。

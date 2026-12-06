@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -6,7 +8,10 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart'
     show TtsServices;
+import 'package:fushi/src/media/metadata/book_art_store.dart' show BookArtStore;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart'
+    show GalgameCustomData;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult, deleteVideoBooksWithDecision;
@@ -137,7 +142,13 @@ class StorageUsageActions {
     deleteDatabaseSnapshots: () async =>
         deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
     subsystemOwners: _subsystemOwnersFor(appModel),
-    coverOwners: coverOwnersFor(appModel.database),
+    coverOwners: coverOwnersFor(
+      appModel.database,
+      thumbnailsDirectory: appModel.thumbnailsDirectory,
+      reloadGames: () async {
+        await appModel.galgameRepo.load();
+      },
+    ),
     deleteFiles: deleteStorageDerivedFiles,
     deleteDictionary: (String name) async {
       // DictionaryMaintenanceService.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
@@ -210,7 +221,14 @@ class StorageUsageActions {
   final List<CoverStorageOwner> coverOwners;
 
   /// 真实接线的封面岛（守卫用同一个工厂核对「每个封面区域要么有岛、要么写明原因」）。
-  static List<CoverStorageOwner> coverOwnersFor(FushiDatabase db) {
+  /// [thumbnailsDirectory] 是书籍缩略图根（刮削层 [BookArtStore] 按它取单例）；
+  /// [reloadGames] 在删掉一张游戏封面后让游戏库缓存重读（仓储缓存整库，不监听库）。
+  static List<CoverStorageOwner> coverOwnersFor(
+    FushiDatabase db, {
+    required Directory thumbnailsDirectory,
+    Future<void> Function()? reloadGames,
+  }) {
+    final BookArtStore bookArt = BookArtStore.of(thumbnailsDirectory);
     return <CoverStorageOwner>[
       VideoCoverStorageOwner(
         rows: db.allVideoBookCoverPaths,
@@ -227,6 +245,46 @@ class StorageUsageActions {
         rows: db.allMusicAlbumCoverPaths,
         releaseCover: (String coverPath) =>
             releaseGeneratedMusicCoverFile(db, coverPath),
+      ),
+      GameCoverStorageOwner(
+        rows: () async => <StorageGameCoverRow>[
+          for (final ({
+                String id,
+                String name,
+                String? customDataJson,
+                String coverPath,
+                GalgameCoverOrigin? origin,
+              })
+              row
+              in await db.allGalgameCoverRows())
+            (
+              gameId: row.id,
+              title: switch (GalgameCustomData.decode(
+                row.customDataJson,
+              ).name) {
+                final String custom when custom.isNotEmpty => custom,
+                _ => row.name,
+              },
+              coverPath: row.coverPath,
+              origin: row.origin,
+            ),
+        ],
+        releaseCover: (String gameId, String coverPath) =>
+            releaseGeneratedGameCoverFile(
+              db,
+              gameId: gameId,
+              coverPath: coverPath,
+              onReleased: reloadGames,
+            ),
+      ),
+      BookArtStorageOwner(
+        layers: bookArt.layers,
+        layerAt: bookArt.layerAt,
+        removeLayer: bookArt.remove,
+        titles: () async => <String, String>{
+          for (final EpubBookRow book in await db.getAllEpubBooks())
+            book.bookKey: book.title,
+        },
       ),
     ];
   }

@@ -109,6 +109,8 @@ Future<AutoFrameCoverReleaseResult> releaseAutoFrameVideoCover(
       switch (outcome) {
         case CoverReleaseOutcome.pointerChanged:
           return AutoFrameCoverReleaseResult.pointerChanged;
+        case CoverReleaseOutcome.notGenerated:
+          return AutoFrameCoverReleaseResult.notAutoFrame;
         case CoverReleaseOutcome.referencedElsewhere:
           return AutoFrameCoverReleaseResult.referencedElsewhere;
         case CoverReleaseOutcome.released:
