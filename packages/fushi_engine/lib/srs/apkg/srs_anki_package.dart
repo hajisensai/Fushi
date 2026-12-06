@@ -13,6 +13,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
@@ -22,9 +23,6 @@ import 'package:fushi_engine/srs/apkg/srs_zip_file_reader.dart';
 /// 导入失败（整包不可用）。单条笔记 / 卡片的问题不抛，进导入报告。
 class SrsImportException implements Exception {
   const SrsImportException(this.code, this.message);
-
-  /// 新格式需要 zstd，而排程内核（native/fushi_fsrs）不可用。
-  static const String needsKernel = 'needsKernel';
 
   /// 包里没有集合文件。
   static const String noCollection = 'noCollection';
@@ -39,11 +37,11 @@ class SrsImportException implements Exception {
   String toString() => 'SrsImportException($code): $message';
 }
 
-/// zstd 解码函数（库不可用或数据非法时返回 null）。
+/// zstd 解码函数（数据非法时返回 null）。
 typedef SrsZstdDecoder = Uint8List? Function(Uint8List data);
 
-/// zstd 文件到文件解码：库不可用返回 null，成功 true，数据非法 / 读写失败 false。
-typedef SrsZstdFileDecoder = bool? Function(String inPath, String outPath);
+/// zstd 文件到文件解码：成功 true，数据非法 / 读写失败 false。
+typedef SrsZstdFileDecoder = bool Function(String inPath, String outPath);
 
 const List<int> _zstdMagic = <int>[0x28, 0xB5, 0x2F, 0xFD];
 
@@ -121,7 +119,7 @@ class SrsAnkiPackage {
     return Uint8List(0);
   }
 
-  /// 解包。[zstd] 只在新格式时用到；它返回 null 视为排程内核不可用。
+  /// 解包。[zstd] 只在新格式时用到；它返回 null = 那段数据不是合法 zstd 帧（包坏了）。
   static SrsAnkiPackage open(Uint8List bytes, {required SrsZstdDecoder zstd}) {
     final Archive archive;
     try {
@@ -132,12 +130,11 @@ class SrsAnkiPackage {
     ArchiveFile? find(String name) => archive.findFile(name);
 
     Uint8List unzstd(Uint8List data, String what) {
-      final Uint8List? out = _tryZstd(zstd, data);
+      final Uint8List? out = zstd(data);
       if (out == null) {
         throw SrsImportException(
-          SrsImportException.needsKernel,
-          '$what is zstd-compressed (new .apkg format) and the scheduling '
-          'kernel library is unavailable',
+          SrsImportException.corrupt,
+          '$what: invalid zstd data',
         );
       }
       return out;
@@ -229,12 +226,11 @@ class SrsAnkiPackage {
   static Uint8List Function(Uint8List data, String what) _unzstdOrThrow(
     SrsZstdDecoder zstd,
   ) => (Uint8List data, String what) {
-    final Uint8List? out = _tryZstd(zstd, data);
+    final Uint8List? out = zstd(data);
     if (out == null) {
       throw SrsImportException(
-        SrsImportException.needsKernel,
-        '$what is zstd-compressed (new .apkg format) and the scheduling '
-        'kernel library is unavailable',
+        SrsImportException.corrupt,
+        '$what: invalid zstd data',
       );
     }
     return out;
@@ -285,15 +281,7 @@ class SrsAnkiPackage {
       srsExtractZipEntrySync(raf, colEntry, raw);
       if (_fileStartsWithZstd(raw)) {
         final String what = c21b != null ? 'collection.anki21b' : 'collection';
-        final bool? ok = _tryZstdFile(zstdFile, raw.path, collection.path);
-        if (ok == null) {
-          throw SrsImportException(
-            SrsImportException.needsKernel,
-            '$what is zstd-compressed (new .apkg format) and the scheduling '
-            'kernel library is unavailable',
-          );
-        }
-        if (!ok) {
+        if (!zstdFile(raw.path, collection.path)) {
           throw SrsImportException(
             SrsImportException.corrupt,
             '$what: invalid zstd data',
@@ -341,32 +329,12 @@ class SrsAnkiPackage {
     );
   }
 
-  static bool? _tryZstdFile(
-    SrsZstdFileDecoder zstd,
-    String inPath,
-    String outPath,
-  ) {
-    try {
-      return zstd(inPath, outPath);
-    } on Object {
-      return false;
-    }
-  }
-
   static bool _fileStartsWithZstd(File f) {
     final RandomAccessFile r = f.openSync();
     try {
       return _isZstd(r.readSync(4));
     } finally {
       r.closeSync();
-    }
-  }
-
-  static Uint8List? _tryZstd(SrsZstdDecoder zstd, Uint8List data) {
-    try {
-      return zstd(data);
-    } on Object {
-      return null;
     }
   }
 
@@ -377,12 +345,11 @@ class SrsAnkiPackage {
     final Uint8List? raw = await _loadEntry(entry);
     if (raw == null) return null;
     if (!_isZstd(raw)) return raw;
-    final Uint8List? out = _tryZstd(_zstd, raw);
+    final Uint8List? out = _zstd(raw);
     if (out == null) {
       throw SrsImportException(
-        SrsImportException.needsKernel,
-        'media "$name" is zstd-compressed and the scheduling kernel library '
-        'is unavailable',
+        SrsImportException.corrupt,
+        'media "$name": invalid zstd data',
       );
     }
     return out;
@@ -561,7 +528,7 @@ class SrsAnkiCollection {
 
   /// 把 SQLite 字节写进临时文件并打开（只读）。用完必须 [close]。
   static Future<SrsAnkiCollection> open(Uint8List sqliteBytes) async {
-    final Directory dir = await Directory.systemTemp.createTemp('fushi_apkg_');
+    final Directory dir = await createScratchTemp('fushi_apkg_');
     final File f = File('${dir.path}${Platform.pathSeparator}collection.db');
     await f.writeAsBytes(sqliteBytes, flush: true);
     final Database db;

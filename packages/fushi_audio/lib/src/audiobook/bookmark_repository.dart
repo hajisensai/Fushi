@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -114,17 +112,9 @@ class BookmarkRepository {
 
   final FushiDatabase _db;
 
-  // 遗留偏好键空间冻结在旧 bookKey（`bookmarks_<bookKey>`），与 DB 键（v82 起
-  // uid）解耦：迁移需要调用方显式给 legacyBookKey，其余路径纯 uid。
-  String _key(String legacyBookKey) => 'bookmarks_$legacyBookKey';
-
-  Future<List<Bookmark>> getBookmarks(
-    String bookUid, {
-    String? legacyBookKey,
-  }) async {
-    if (legacyBookKey != null) {
-      await _migrateLegacyBookmarks(bookUid, legacyBookKey);
-    }
+  // 遗留偏好书签（`bookmarks_<旧 bookKey>`）由 v183 `f5b/state` 段一次并进本表，
+  // 这里只读表。
+  Future<List<Bookmark>> getBookmarks(String bookUid) async {
     final rows =
         await (_db.select(_db.bookmarks)
               ..where((tbl) => tbl.bookUid.equals(bookUid))
@@ -185,50 +175,7 @@ class BookmarkRepository {
         .go();
   }
 
-  Future<void> _migrateLegacyBookmarks(
-    String bookUid,
-    String legacyBookKey,
-  ) async {
-    final raw = await _db.getPref(_key(legacyBookKey));
-    if (raw == null || raw.isEmpty) return;
-    final existing =
-        await (_db.selectOnly(_db.bookmarks)
-              ..where(_db.bookmarks.bookUid.equals(bookUid))
-              ..addColumns([_db.bookmarks.id.count()]))
-            .map((row) => row.read(_db.bookmarks.id.count()) ?? 0)
-            .getSingle();
-    if (existing == 0) {
-      final List<dynamic> list;
-      try {
-        list = jsonDecode(raw) as List<dynamic>;
-      } catch (_) {
-        await _db.deletePref(_key(legacyBookKey));
-        return;
-      }
-      for (final dynamic e in list) {
-        if (e is! Map<String, dynamic>) continue;
-        final bookmark = Bookmark.fromJson(e);
-        await addBookmark(
-          bookUid,
-          Bookmark(
-            sectionIndex: bookmark.sectionIndex,
-            normCharOffset: bookmark.normCharOffset,
-            label: bookmark.label,
-            createdAt: bookmark.createdAt,
-            // 遗留 json 里的旧 bookKey 值不落库——DB 键统一为传入的 uid。
-            bookUid: bookUid,
-            pageInChapter: bookmark.pageInChapter,
-            totalPagesInChapter: bookmark.totalPagesInChapter,
-            bookTitle: bookmark.bookTitle,
-          ),
-        );
-      }
-    }
-    await _db.deletePref(_key(legacyBookKey));
-  }
-
   Future<List<Bookmark>> getAllBookmarks() async {
-    await _db.migrateLegacyBookmarkPreferences();
     final rows = await (_db.select(
       _db.bookmarks,
     )..orderBy([(tbl) => OrderingTerm.desc(tbl.createdAt)])).get();

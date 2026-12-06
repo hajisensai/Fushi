@@ -1,20 +1,22 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse, PlatformDispatcher;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/ai/agent/ai_agent_entry.dart'
     show openAiAgentFromShortcut;
 import 'package:fushi/src/ai/mcp/ai_mcp_ui.dart' show buildAiMcpHttpEndpoint;
 import 'package:fushi/src/platform/desktop/windows_owned_file_picker.dart';
 import 'package:fushi/src/media/video/windows_hwdec_capability.dart';
+import 'package:fushi/src/media/video/subtitle/opensubtitles_app_key.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
 import 'package:fushi/src/focus/main_window_focus_gate.dart';
-import 'package:macos_ui/macos_ui.dart'
-    show MacosTheme, MacosWindow, WindowManipulator;
+import 'package:macos_window_utils/macos_window_utils.dart'
+    show WindowManipulator;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
@@ -34,6 +36,10 @@ import 'package:window_manager/window_manager.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart';
+import 'package:fushi/src/startup/root_app_view.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kDesktopCloseToTrayPref;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'
     show registerMangaAudioWorkbenchEntry;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
@@ -64,8 +70,9 @@ import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/utils/archive/archive_passwords.dart'
     show ArchivePasswords;
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
-import 'package:fushi/src/srs/srs_providers.dart'
-    show srsProfileStoresProvider, srsRevisionProvider;
+import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
+import 'package:fushi/src/stats/wrapped/year_wrapped_handoff.dart';
+import 'package:fushi/src/stats/wrapped/year_wrapped_link.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart'
     show InterconnectLanRelocator, installInterconnectLanRelocation;
 import 'package:fushi/src/sync/interconnect_p2p_app.dart'
@@ -81,15 +88,12 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show loadAppIconCustomSupport, restoreWindowsWindowIcon;
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/flutter_error_log.dart';
 import 'package:fushi/src/utils/misc/present_watchdog.dart';
-import 'package:fushi/src/utils/misc/shortcut_icon_sync.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
-import 'package:fushi/src/utils/misc/code_integrity_log.dart';
-import 'package:fushi/src/utils/misc/hang_watchdog_log.dart';
-import 'package:fushi/src/utils/misc/wgc_capture_log.dart';
 import 'package:fushi/src/utils/rasterized_frame_size_reporter.dart';
 import 'package:fushi/src/utils/dart_heartbeat.dart';
 import 'package:fushi/src/utils/scheduling/ambient_ticker.dart'
@@ -97,7 +101,6 @@ import 'package:fushi/src/utils/scheduling/ambient_ticker.dart'
 import 'package:fushi/src/utils/settled_theme.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
-import 'package:fushi/src/utils/adaptive/fushi_macos_theme.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -114,6 +117,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
@@ -139,8 +143,10 @@ import 'package:fushi/src/pages/implementations/status_monitor_overlay.dart';
 import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/diagnostics/storage_footprint_log.dart';
+import 'package:fushi/src/storage/scratch_root_sweep.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
@@ -230,11 +236,11 @@ import 'package:fushi/src/platform/engine_deep_link_route_guard.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/floating_ball/app_floating_ball_host.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/feedback/crash_report.dart';
 import 'package:fushi/src/feedback/feedback_service.dart'
     show feedbackServiceProvider;
-import 'package:fushi/src/startup/test_environment.dart' show fushiTestRootPath;
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
 import 'package:fushi/src/feedback/feedback_entry_gate.dart';
 import 'package:fushi/src/feedback/feedback_reply_alerts.dart';
@@ -249,6 +255,7 @@ import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/external_video.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
+import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsService;
 import 'package:fushi/src/platform/desktop/linux_external_open_channel.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -261,6 +268,7 @@ import 'package:fushi_core/fushi_core.dart'
         BookFormat,
         EpubBookRow,
         FushiDatabaseFailureKind,
+        fushiTestRootPath,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         VideoBookRow;
@@ -299,9 +307,23 @@ final List<String> _pendingCardSourceUrls = <String>[];
 /// （docs/specs/2026-09-28-interconnect-remote-reach.md §4）。
 final List<String> _pendingPairLinks = <String>[];
 
+/// AnkiMobile 加完卡回跳（`fushi://ankiSuccess?expression=`）里要读制卡仓库的那一半
+/// （待发队列确认送达）。与别的入站链接同一机制：app 初始化完成前到达的只入队，
+/// 根组件进入正常界面（[_FushiReaderAppState._syncShellIntegrations]）时再排空——装载前
+/// 根本走不到制卡仓库与偏好。
+final List<String> _pendingAnkiMobileDeliveries = <String>[];
+
+/// AnkiMobile `infoForAdding` 往返的终点（`fushi://ankiFetch` 回调 / iOS 回前台兜底）
+/// 在初始化完成前到达时记下的那一次触发，就绪后再消费；同上。
+AnkiMobileInfoReturnTrigger? _pendingAnkiMobileInfoReturn;
+
 /// 桌面冷启动 argv 里的排行榜深链（`fushi://leaderboard/user|work/<id>`，分享页
 /// 「在 Fushi 中打开」）。根 build 就绪后交给 `_leaderboardLinks` 队列。
 LeaderboardDeepLink? _pendingArgvLeaderboardLink;
+
+/// 桌面冷启动 argv 里的年度总结深链（`fushi://wrapped?year=&return=`，官网年度总结页
+/// 「用 Fushi 打开」）。根 build 就绪后交给 `_yearWrappedLinks` 队列。
+YearWrappedLink? _pendingArgvYearWrappedLink;
 
 /// Single source of truth for the status/navigation bar overlay style.
 ///
@@ -356,34 +378,6 @@ void srsWriteHostMain() {
 /// 冷启动恢复 Windows 窗口 / 任务栏图标的在途操作；显窗前等它落定。永不以错误结束。
 Future<void>? _startupWindowIconRestore;
 
-Future<void> _restoreWindowsWindowIcon(AppIconSelection selection) async {
-  try {
-    final String? iconPath = selection.usesCustomFile
-        ? selection.customPath
-        : await exportPresetIconToFile(selection.presetKey);
-    if (iconPath != null && File(iconPath).existsSync()) {
-      final bool applied = await WindowCaptionChannel.setWindowIcon(iconPath);
-      if (applied) {
-        // TODO-901：安装器更新可能把桌面 / 开始菜单 / 任务栏固定项的
-        // IconLocation 重置回 exe；同一档图标又不能靠重新点选触发设置页同步。
-        // 冷启动成功恢复窗口图标后，用同一源文件字节重写 .lnk 以自愈。
-        // 不 await：这里还在 runApp 之前，.lnk 自愈是尽力而为、与首帧无关，
-        // 没有理由让每次启动都等它（编码 + 原生改写 + shell 通知）。
-        unawaited(() async {
-          try {
-            final Uint8List iconBytes = await File(iconPath).readAsBytes();
-            await syncWindowsShortcutIcons(iconBytes);
-          } catch (e) {
-            debugPrint('[Fushi] shortcut icon sync failed: $e');
-          }
-        }());
-      }
-    }
-  } catch (e) {
-    debugPrint('[Fushi] window icon restore failed: $e');
-  }
-}
-
 /// Application execution starts here.
 ///
 /// [args] are the Dart entrypoint arguments. On Windows the runner forwards the
@@ -392,7 +386,11 @@ Future<void> _restoreWindowsWindowIcon(AppIconSelection selection) async {
 /// video path here. We stash the first supported video path for the widget tree
 /// to act on once the app has finished initialising.
 void main([List<String> args = const <String>[]]) {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.main);
   StartupTimeline.begin();
+  // 引擎不持有烘进包的密钥：OpenSubtitles 应用 key 由 app 在一切客户端构造之前交过去。
+  installBakedOpenSubtitlesKey();
   // 启动期限：到点主窗还没显示，把已走到的启动阶段落盘（卡在哪个 await，见该文件注释）。
   armStartupStallDeadline();
   // 有声漫画工作台挂到环外入口（书卡菜单 / 侧栏速览经入口打开，见入口文件注释）。
@@ -424,6 +422,11 @@ void main([List<String> args = const <String>[]]) {
       );
       if (leaderboardLink != null) {
         _pendingArgvLeaderboardLink = leaderboardLink;
+        break;
+      }
+      final YearWrappedLink? wrappedLink = YearWrappedLink.tryParse(arg);
+      if (wrappedLink != null) {
+        _pendingArgvYearWrappedLink = wrappedLink;
         break;
       }
       final String? word = lookupWordFromDeepLink(arg);
@@ -553,6 +556,14 @@ void main([List<String> args = const <String>[]]) {
           debugPrint('[Fushi] Android launcher icon restore failed: $e');
         }
       }
+      // BUG-5869 / BUG-5870：「能否自定义应用图标」是进程常量，在启动装配里探一次并
+      // 发布到 [appIconCustomSupported]；图标网格、分组脚注只读它，不在 widget 生命周期
+      // 里探测（Windows 分支没有 await，挂在 initState 上会在父级 build 期同步通知）。
+      try {
+        await loadAppIconCustomSupport();
+      } catch (e) {
+        debugPrint('[Fushi] app icon custom-support probe failed: $e');
+      }
       // BUG-2462：Windows 子窗 resize 闸门的确认信号。必须在 runApp 之前挂——
       // 首帧起 runner 就在等这条上报来确认它交付的第一个尺寸。
       StartupTimeline.mark('app-icon');
@@ -612,7 +623,7 @@ void main([List<String> args = const <String>[]]) {
         // 不在这里 await：窗口此刻还藏着，图标只需在显窗前就位（[_releaseStartupFrame]
         // 显窗前等它），让导出图标文件 + 原生设置与后面的初始化并行（实测 22-30 ms）。
         if (Platform.isWindows) {
-          _startupWindowIconRestore = _restoreWindowsWindowIcon(startupAppIcon);
+          _startupWindowIconRestore = restoreWindowsWindowIcon(startupAppIcon);
         }
       }
       StartupTimeline.mark('window-icon');
@@ -643,15 +654,11 @@ void main([List<String> args = const <String>[]]) {
       // BUG-1015 的保护不变。启动路径不得新增任何打开音频输出流的调用。
       // （BUG-1093 弹窗 WebView <audio> 首次无声是 WebView2 autoplay 策略，与此无关。）
 
-      // macOS native shell: initialise the macos_window_utils channel (paired with
-      // MainFlutterWindowManipulator.start in MainFlutterWindow.swift) so the
-      // MacosWindow transparent titlebar / sidebar vibrancy work. enableWindow
-      // Delegate is required for fullscreen presentation options. macos_ui's ToolBar
-      // adds a passthrough view constrained to the titlebar, which throws
-      // `NSLayoutAttributeTop requires NSWindowStyleMaskFullSizeContentView` unless
-      // the window has a full-size content view + transparent titlebar, so enable
-      // those explicitly here (before runApp) so the style mask is correct before
-      // any ToolBar mounts. No-op / not called on other platforms.
+      // macOS：初始化 macos_window_utils 通道（与 MainFlutterWindow.swift 的
+      // MainFlutterWindowManipulator.start 配对）。enableWindowDelegate 是全屏
+      // presentation options 与 [MacosFullscreenState] 的前提；透明标题栏 +
+      // full-size content view 让自绘顶栏与 vibrancy 窗口材质铺到交通灯下方
+      // （Material 壳用 kMacTitleBarHeight 让位）。必须在 runApp 前设好 style mask。
       if (Platform.isMacOS) {
         await WindowManipulator.initialize(enableWindowDelegate: true);
         await WindowManipulator.makeTitlebarTransparent();
@@ -791,6 +798,9 @@ void main([List<String> args = const <String>[]]) {
         // 去屈折规则表（随包资源）：之后新建的词典引擎实例才装得上，须先于
         // AppModel.initialise()。
         FushiDicts.preloadTransforms(),
+        // 阅读器 JS 引擎源码（assets/reader_engine）：阅读器、查词弹窗、漫画、卡面、
+        // 浏览器拼 HTML / 注入脚本都同步读它，须在任何 WebView 宿主建起来之前装好。
+        ReaderEngineAssets.preload(),
         DebugLogService.instance.init(),
         // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时只剩黑匣子的轻量档。
         StatusMonitor.instance.init(),
@@ -800,19 +810,11 @@ void main([List<String> args = const <String>[]]) {
         // 用户 2026-09-22：视频卡顿 / 查词卡的分析日志。默认关闭（开关在设置 › 诊断），
         // init 只读一次偏好 + 解析日志文件位置，关着时后续全链路零开销。
         VideoDiagLog.instance.init(),
-        // BUG-209 / TODO-398：把上次运行残留的 Windows WGC 帧捕获生命周期日志
-        // 折进错误日志（仅 Windows），纳入现有上传链路，为 GraphicsCapture 延迟
-        // UAF 崩溃提供可读的崩前生命周期证据。
-        WgcCaptureLog.foldIntoErrorLog(),
-        // BUG-772：把上次运行 present 楔死取证（首帧从未 rasterize）折进错误日志（仅
-        // Windows），纳入上传链路，为 raster/present 管线死锁提供可读崩前证据。
-        PresentStallLog.foldIntoErrorLog(),
-        // BUG-2588：把上次运行主线程停泵看门狗抓 hang dump 的记录折进错误日志（仅
-        // Windows），让「卡死后强杀」在日志里与 native 崩溃分开、并指向可分享的 hang-*.dmp。
-        HangWatchdogLog.foldIntoErrorLog(),
-        // BUG-5484：runner 自动读出的智能应用控制 / WDAC 拦截记录（被拦的 Fushi 文件 +
-        // SAC 状态）折进错误日志，用户不用自己翻事件查看器。
-        CodeIntegrityLog.foldIntoErrorLog(),
+        // 原生证据通道（仅 Windows）：WGC 帧捕获生命周期（BUG-209）、present 楔死（BUG-772）、
+        // 主线程停泵看门狗（BUG-2588）、智能应用控制 / WDAC 拦截（BUG-5484）……上次运行
+        // 留下的记录读后清、按登记表的严重度折进错误日志，随反馈上传。新增一种原生证据只在
+        // `diag_channels.dart` 的 kNativeEvidenceChannels 加一项。
+        foldNativeEvidence(),
         // 上次进程「怎么没的」：会话标记（全平台）+ Android ApplicationExitInfo /
         // onTrimMemory、Windows 崩溃摘要、macOS .ips、iOS MetricKit 的摘要折进错误
         // 日志，随反馈日志上传（Dart 接不到的原生崩溃 / 被系统杀）。
@@ -859,6 +861,8 @@ void main([List<String> args = const <String>[]]) {
           ErrorLogService.instance.logDiagnostic('SrsOpLedger.heavy', line);
       // 同一 bug：启动后在后台量一遍 App 数据根的目录 / 大文件分项，记进诊断日志随反馈上传。
       scheduleStorageFootprintLog();
+      // 已死进程留在专属临时根里的会话、桌面旧版本留在共享临时目录里的固定名目录清一次。
+      scheduleScratchRootSweep();
       // 闪退报告（crash_report.dart）：上次是崩溃 / 异常退出就记进待报，下次问用户要不要
       // 把日志发给开发者。debug 构建（停 `flutter run` 就是强杀）与集成测试根下不问不发——
       // 测试绝不能往线上反馈服务交东西。
@@ -888,11 +892,12 @@ void main([List<String> args = const <String>[]]) {
       // 反馈 biLEesNqWb（并入 TODO-2936 的「浏览器」媒体类型绑定）：扩展请求按哪份配置处理
       // ——扩展手动所选 > 「浏览器」绑定 > 跟随 App；都只影响扩展请求、按该配置的只读设置
       // 视图读设置，不切换 App 的激活配置。须在 initialise() 之前注入（server 在其内启动）。
-      appModel.browserExtensionProfileApi = AppExtensionProfileApi(
-        repository: () => container.read(profileRepositoryProvider),
-        database: () => appModel.database,
-        servicesForView: appModel.extensionRequestServicesForView,
-      );
+      appModel.browserExtensionHost.browserExtensionProfileApi =
+          AppExtensionProfileApi(
+            repository: () => container.read(profileRepositoryProvider),
+            database: () => appModel.database,
+            servicesForView: appModel.syncHost.extensionRequestServicesForView,
+          );
       // 扩展所选配置的挖词目标是 Fushi 复习时，卡进那份配置的复习：同一个 srs.db 句柄上按它的
       // uid 取副本（srs_profile_stores.dart），「在复习里打开」的编辑页套那份副本。
       appModel.srsProfileStoresReader = () =>
@@ -921,16 +926,11 @@ void main([List<String> args = const <String>[]]) {
             miner,
             noteId,
           );
-      // 互联对端「保存到」激活配置的复习时（主机挖词目标不是复习、不经 hostMiningAnkiRepositoryProvider），
-      // 写入后同样刷新牌组列表 / 首页复习条的计数。
-      appModel.srsCardsAddedNotifier = () =>
-          container.read(srsRevisionProvider.notifier).state++;
       // BUG-5542：Android 辅助进程（`:popup` 查词窗 / 第二块屏面板）只读打开复习库，它们的写入（制卡、覆写、改字段、
-      // 删卡）经原生 `SrsWriteRelayService` 转交到这里，在主界面的复习副本上执行；写完同样刷新牌组列表 / 计数。
+      // 删卡）经原生 `SrsWriteRelayService` 转交到这里，在主界面的复习副本上执行（库自己发事件，列表 / 计数随之重读）。
       if (Platform.isAndroid) {
         final SrsWriteRelayHost srsRelayHost = SrsWriteRelayHost(
           resolveMiner: appModel.srsRelayMiner,
-          onWritten: () => container.read(srsRevisionProvider.notifier).state++,
         );
         unawaited(
           SrsWriteRelayHostChannel.install(
@@ -1003,8 +1003,10 @@ void main([List<String> args = const <String>[]]) {
         relocationRepo,
         InterconnectLanRelocator(
           ownDeviceId: relocationRepo.getOrCreateDeviceId,
-          onBrowseStart: appModel.syncServerController.registerDiscovery,
-          onBrowseEnd: appModel.syncServerController.unregisterDiscovery,
+          onBrowseStart:
+              appModel.syncHost.syncServerController.registerDiscovery,
+          onBrowseEnd:
+              appModel.syncHost.syncServerController.unregisterDiscovery,
         ).urlsFor,
       );
       // BUG-4242：上一个进程上传途中被杀（iOS 挂起 / 内存压力）时，混淆临时目录
@@ -1036,7 +1038,7 @@ void main([List<String> args = const <String>[]]) {
       if (shouldPrewarmWebView(
         isMobile: isMobilePlatform,
         isDesktop: isDesktopPlatform,
-        lowMemory: appModel.lowMemoryMode,
+        lowMemory: appModel.prefsRepo.lowMemoryMode,
       )) {
         unawaited(
           runWebViewPrewarmWhenIdle(
@@ -1104,7 +1106,7 @@ void main([List<String> args = const <String>[]]) {
               // 闩（`_started`）、生产路径没有 stop，所以关掉 games 模块要到下次
               // 启动才真的不装 galgame 钩子；这正是用户选的「不切断进行中的任务」。
               await startDesktopLookupSurfaces(appModel);
-            } catch (e, st) {
+            } on Exception catch (e, st) {
               // 🔴 这里以前只有 debugPrint —— release 构建下它**无处可去**。于是这一整段
               // 桌面查词启动链（全局查词覆盖窗 / galgame 台词浮窗）里任何一步抛异常，
               // 都会静默地把后面全部跳过：用户看到的是"某个功能
@@ -1121,45 +1123,48 @@ void main([List<String> args = const <String>[]]) {
       // galgame helper 与 Magpie 都只从 Windows 主包随附归档安装（BUG-1196 / BUG-1292）。
       // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
 
-      /// Capture Flutter framework errors with full details.
-      FlutterError.onError = (details) {
-        final msg = details.exceptionAsString();
-        FlutterError.presentError(details);
-        // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
-        // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
-        // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
-        if (details.silent) {
-          ErrorLogService.instance.logDiagnostic(
+      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收
+      /// （[installTopLevelErrorHooks]，四个入口同一份）。
+      installTopLevelErrorHooks(
+        onFlutterError: (FlutterErrorDetails details) {
+          final msg = details.exceptionAsString();
+          FlutterError.presentError(details);
+          // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
+          // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
+          // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
+          if (details.silent) {
+            ErrorLogService.instance.logDiagnostic(
+              flutterErrorLogSource(details),
+              '$msg\n${details.stack}',
+            );
+            return;
+          }
+          // TODO-607 P0-1：FlutterError 是致命级，用同步 flush 落盘——若这条错误紧接着把
+          // 进程带崩（如 build/layout 期的 native 回调异常），异步 append 来不及写盘。
+          ErrorLogService.instance.logFatal(
             flutterErrorLogSource(details),
-            '$msg\n${details.stack}',
+            msg,
+            details.stack,
           );
-          return;
-        }
-        // TODO-607 P0-1：FlutterError 是致命级，用同步 flush 落盘——若这条错误紧接着把
-        // 进程带崩（如 build/layout 期的 native 回调异常），异步 append 来不及写盘。
-        ErrorLogService.instance.logFatal(
-          flutterErrorLogSource(details),
-          msg,
-          details.stack,
-        );
-      };
+        },
 
-      /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
-      /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
-      /// [runZonedGuarded] 的 onError——它们走 [PlatformDispatcher.onError]。此前没装
-      /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
-      /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
-      /// 引擎把它再当未处理崩溃上报。
-      PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
-        ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
-        return true;
-      };
+        /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
+        /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
+        /// [runZonedGuarded] 的 onError——它们走 `PlatformDispatcher.onError`。此前没装
+        /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
+        /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
+        /// 引擎把它再当未处理崩溃上报。
+        onPlatformError: (Object error, StackTrace stack) {
+          ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
+          return true;
+        },
+      );
     },
-    (exception, stack) {
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       /// Log the error. UncaughtZone 是致命级（zone 顶层未捕获），同步 flush 落盘
       /// （TODO-607 P0-1）——这条之后进程往往就终止了，异步 append 来不及写盘。
       ErrorLogService.instance.logFatal('UncaughtZone', exception, stack);
-    },
+    }),
     // 卡顿黑匣子的深度归因（默认关）：在登记回调时记调用点、执行时计时。钩子常驻、
     // 关着时只多一次判断；开关即时生效（slow_task_tracer.dart）。
     zoneSpecification: SlowTaskTracer.zoneSpecification(),
@@ -1270,6 +1275,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         run: _runLeaderboardLink,
       );
 
+  /// 官网年度总结页「用 Fushi 打开」的深链（`fushi://wrapped?…`），冷启动排队同上。
+  late final YearWrappedLinkQueue _yearWrappedLinks = YearWrappedLinkQueue(
+    isActive: () => mounted,
+    run: (YearWrappedLink link) => runYearWrappedLink(link, ref),
+    exclusive: true,
+  );
+
   /// 桌面小组件的快照采集 / 推送（Android / iOS / macOS 同一份 JSON）；其余平台整个不工作。
   late final WidgetSnapshotSource _widgetSnapshots = WidgetSnapshotSource(
     ref: ref,
@@ -1292,18 +1304,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// D-Bus，第二次启动的 argv 经 `command-line` 信号落到首实例再推过来（见
   /// `linux/runner/my_application.cc`）。macOS 走 `source_urls` 事件流与系统
   /// open-file 事件，不注册本通道。
-  static const MethodChannel _externalVideoChannel = MethodChannel(
-    'app.fushi/external_video',
-  );
+  static const MethodChannel _externalVideoChannel =
+      FushiChannels.externalVideo;
 
   /// TODO-1092: Windows 系统强调色/主题色实时变更通知 channel。runner 侧
   /// （`windows/runner/flutter_window.cpp` 的 MessageHandler）收到
   /// WM_DWMCOLORIZATIONCOLORCHANGED / WM_SETTINGCHANGE("ImmersiveColorSet") /
   /// WM_THEMECHANGED 后经此 channel 推 `onSystemColorChanged`，Dart 侧据此调
   /// [AppModel.refreshSystemPalette] 让动态取色实时刷新（不再等生命周期 resumed）。
-  static const MethodChannel _systemThemeChannel = MethodChannel(
-    'app.fushi/system_theme',
-  );
+  static const MethodChannel _systemThemeChannel = FushiChannels.systemTheme;
 
   /// 去抖：一次系统色变更常连发多条 Win32 广播（DWM + ImmersiveColorSet +
   /// THEMECHANGED），合并到一次 [AppModel.refreshSystemPalette]，避免同一变更重复
@@ -1401,6 +1410,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void initState() {
     super.initState();
 
+    // 壳层副作用不在 build 里跑：订阅一次，输入（根组件进入 / 回到正常界面、界面语言、
+    // 新手引导、模块开关）变了才触发；「关闭到托盘」按键订阅。订阅随本 State 一起撤。
+    ref.listenManual<Object?>(rootShellInputsProvider, (
+      Object? _,
+      Object? next,
+    ) {
+      if (next != null) _syncShellIntegrations();
+    }, fireImmediately: true);
+
     WidgetsBinding.instance.addObserver(this);
     crashReportStartupPrompt.addListener(_onCrashReportStartupPrompt);
     _pendingMineArrivals = PendingMineRelay.arrivals.listen(
@@ -1485,18 +1503,23 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    FushiToast.mineNoticeFilter = ref.read(appProvider).mineNoticeShown;
+    FushiToast.mineNoticeFilter = ref
+        .read(preferencesRepositoryProvider)
+        .mineNoticeShown;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
-      prefs: () => ref.read(appProvider).prefsRepo,
+      prefs: () => ref.read(preferencesRepositoryProvider),
     );
     installFushiApiPortConflictNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
-      conflictPort: ref.read(appProvider).fushiApiStartupPortConflict,
+      conflictPort: ref
+          .read(appProvider)
+          .browserExtensionHost
+          .fushiApiStartupPortConflict,
     );
     // 桌面 Mihon sidecar 是无头 JVM，被 Cloudflare 拦下时由宿主弹 WebView 解题；
     // Android 有自己的 CloudflareChallengeActivity，不走这条。
-    if (MihonRuntimeFactory.isSupported && !Platform.isAndroid) {
+    if (MihonRuntimeFactory.usesDesktopSidecar) {
       installMihonCloudflareResolver(ref.read(appProvider).navigatorKey);
     }
     // 发现页直链下载撞上下载网关的人机验证（BUG-4354）时，由宿主弹 WebView 解题。
@@ -1664,7 +1687,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (!Platform.isAndroid) return;
     unawaited(
       ref
-          .read(appProvider)
+          .read(popupDictionaryEntryProvider)
           .reloadPopupWrittenPrefs()
           .catchError(
             (Object e, StackTrace s) => ErrorLogService.instance.log(
@@ -1676,6 +1699,11 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
+  /// 系统要内存时放掉统计事实面缓存（可随时重算的派生，见
+  /// [StatFactsService.maxEntries] 的常驻上限）。放缓存与库开没开无关，不问装载状态。
+  @override
+  void didHaveMemoryPressure() => StatFactsService.releaseAllCached();
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 小组件快照：进后台前补发一次最新数字（读完一本书 / 刷完卡回桌面就是最常见的
@@ -1686,9 +1714,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     }
     if (state == AppLifecycleState.resumed) {
       ref.read(appProvider).refreshSystemPalette();
-      _reloadPopupWrittenPrefs();
       _flushPendingMines();
+      // 还没初始化完：偏好还没装载、反馈仓库还没建，初始化本身就读最新的，这一次不补。
       if (ref.read(appProvider).isInitialised) {
+        _reloadPopupWrittenPrefs();
         unawaited(_checkFeedbackReplies());
       }
       if (Platform.isIOS) {
@@ -1828,9 +1857,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     //    依赖。过去串行 await 让各自的超时预算直接相加。
     await Future.wait(<Future<void>>[
       _guardedExitStep('sync source fast shutdown', () async {
-        await appModel.syncServerController.shutdownForExitFast().timeout(
-          _exitBonsoirStopTimeout,
-        );
+        await appModel.syncHost.syncServerController
+            .shutdownForExitFast()
+            .timeout(_exitBonsoirStopTimeout);
       }),
       // ② flush 活跃页面 pending 进度/统计（缓存值落库，不碰退出期正在拆的 WebView）。
       _guardedExitStep('exit flush', () async {
@@ -1883,7 +1912,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     });
     // ③ close database：WAL checkpoint + 排空后台 isolate pending 写。退出最后一道
     //    数据完整性闸门——必须在 exit(0) 之前完成。
-    //    加超时上界：quiesceBackgroundDatabaseWriters 内部要等在飞的下载任务收尾，
+    //    加超时上界：关库（DatabaseSession.close）要等在飞的下载任务收尾，
     //    这里过去是整条退出链上唯一的无界等待。WAL 本身崩溃安全，超时放行只损失一次
     //    checkpoint（下次启动自动回放），不损失任何已提交的数据。
     await _guardedExitStep('database close', () async {
@@ -1927,7 +1956,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     AppExitCoordinator.instance.begin('lifecycleDetached');
     final AppModel appModel = ref.read(appProvider);
     try {
-      await appModel.syncServerController.shutdownForExit().timeout(
+      await appModel.syncHost.syncServerController.shutdownForExit().timeout(
         const Duration(milliseconds: 1500),
       );
     } on TimeoutException {
@@ -2020,6 +2049,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         _queueWidgetLink(link);
       case LeaderboardIncomingLink(:final LeaderboardDeepLink link):
         _queueLeaderboardLink(link);
+      case WrappedIncomingLink(:final YearWrappedLink link):
+        _queueYearWrappedLink(link);
       // iOS：快捷指令 / 其它 app 打开的 `fushi://lookup?word=` 交给应用内查词弹窗
       // （Android 的这条链接由 manifest 直接路由到 :popup 查词窗，到不了这里；
       // Windows 走 argv / WM_COPYDATA，见 [lookupWordFromDeepLink]）。
@@ -2028,7 +2059,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       case OAuthRedirectIncomingLink(:final String url):
         await _handleOAuthRedirect(url);
       case AnkiFetchIncomingLink():
-        await _handleAnkiMobileInfoCallback();
+        await _consumeAnkiMobileInfoReturn(
+          AnkiMobileInfoReturnTrigger.urlCallback,
+        );
       case AnkiSuccessIncomingLink(:final String url):
         await _recordAnkiMobileMinedNote(url);
     }
@@ -2083,7 +2116,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     final HomeTab tab = entry.homeTab!;
     void selectHomeTab(HomeTab tab) => homeShellTabNotifier.value = tab;
     // 新手引导没走完：只在引导下面切 tab，不动路由栈（与长按图标快捷方式同口径）。
-    if (!appModel.onboardingCompleted) {
+    if (!appModel.prefsRepo.onboardingCompleted) {
       selectHomeTab(tab);
       return;
     }
@@ -2121,7 +2154,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void _onHiddenToTray() {
     unawaited(DesktopWindowPlacement.saveCurrentBoundsNow());
     if (!mounted) return;
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     if (prefs.desktopTrayHintShown) return;
     unawaited(prefs.setDesktopTrayHintShown(true));
     unawaited(
@@ -2132,11 +2165,17 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
+  /// 入站事件（快捷方式 / 排行榜 / 年度总结 / 小组件链接）能否立刻执行：根组件还挂着、
+  /// 且初始化已完成。未就绪的只入队，由 [rootShellInputsProvider] 的订阅补发。
+  /// 四个 `_queue*` 入口共用这一处判断，不各写一份。
+  bool get _inboundEventsReady =>
+      mounted && ref.read(appProvider).isInitialised;
+
   void _queueAppShortcut(AppShortcut shortcut) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
+    // 未初始化：只入队；根组件进入正常界面时 [initState] 里对 [rootShellInputsProvider]
+    // 的订阅会调 [AppShortcutQueue.schedule]。
     _appShortcuts.enqueue(shortcut, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [AppShortcutQueue.schedule]。
-    if (mounted && !ready) setState(() {});
   }
 
   Future<void> _runAppShortcut(AppShortcut shortcut) {
@@ -2144,7 +2183,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     return runAppShortcut(
       shortcut,
       visibility: appModel.moduleVisibility,
-      onboardingCompleted: appModel.onboardingCompleted,
+      onboardingCompleted: appModel.prefsRepo.onboardingCompleted,
       navigator: appModel.navigatorKey.currentState,
       selectHomeTab: (HomeTab tab) => homeShellTabNotifier.value = tab,
       // 用户点「查词」就是要打字：送进搜索框。
@@ -2153,10 +2192,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   void _queueLeaderboardLink(LeaderboardDeepLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
     _leaderboardLinks.enqueue(link, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [LeaderboardDeepLinkQueue.schedule]。
-    if (mounted && !ready) setState(() {});
+  }
+
+  void _queueYearWrappedLink(YearWrappedLink link) {
+    final bool ready = _inboundEventsReady;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
+    _yearWrappedLinks.enqueue(link, ready: ready);
   }
 
   Future<void> _runLeaderboardLink(LeaderboardDeepLink link) {
@@ -2172,10 +2216,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   void _queueWidgetLink(WidgetLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
     _widgetLinks.enqueue(link, ready: ready);
-    // 未初始化：初始化完成后的根 build 会调 [WidgetLinkQueue.schedule]。
-    if (mounted && !ready) setState(() {});
   }
 
   Future<void> _runWidgetLink(WidgetLink link) {
@@ -2183,7 +2226,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     return runWidgetLink(
       link,
       visibility: appModel.moduleVisibility,
-      onboardingCompleted: appModel.onboardingCompleted,
+      onboardingCompleted: appModel.prefsRepo.onboardingCompleted,
       navigator: appModel.navigatorKey.currentState,
       selectHomeTab: (HomeTab tab) => homeShellTabNotifier.value = tab,
       openContinueItem: (WidgetContinueLink target) =>
@@ -2211,11 +2254,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   void _queuePairLink(String url) {
     if (!_pendingPairLinks.contains(url)) _pendingPairLinks.add(url);
-    if (!mounted) return;
-    if (!ref.read(appProvider).isInitialised) {
-      setState(() {});
-      return;
-    }
+    // 未初始化：只入队，同 [_queueAppShortcut]（[_syncShellIntegrations] 就绪后排期）。
+    if (!mounted || !ref.read(appProvider).isInitialised) return;
     _schedulePairLinks();
   }
 
@@ -2247,7 +2287,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         }
         try {
           await runInterconnectLinkPairingFlow(navContext, appModel, link);
-        } catch (error, stackTrace) {
+        } on Exception catch (error, stackTrace) {
           ErrorLogService.instance.log('PairLink.open', error, stackTrace);
           FushiToast.show(msg: t.sync_pair_failed);
         }
@@ -2260,11 +2300,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void _queueCardSourceUrl(String url) {
     if (_openingCardSourceUrl == url) return;
     if (!_pendingCardSourceUrls.contains(url)) _pendingCardSourceUrls.add(url);
-    if (!mounted) return;
-    if (!ref.read(appProvider).isInitialised) {
-      setState(() {});
-      return;
-    }
+    // 未初始化：只入队，同 [_queueAppShortcut]（[_syncShellIntegrations] 就绪后排期）。
+    if (!mounted || !ref.read(appProvider).isInitialised) return;
     _scheduleCardSourceNavigation();
   }
 
@@ -2317,6 +2354,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   ///
   /// 不判后端类型：这个 scheme 只可能由我们发给 AnkiMobile 的 `x-success` 触发。
   /// 落账失败只吞掉记日志，绝不打断回跳（用户此刻正在看着 app 从 AnkiMobile 切回来）。
+  ///
+  /// 落账（[AnkiMobileMinedLedger]，SharedPreferences）不依赖偏好，收到就记；待发队列的
+  /// 确认送达要读制卡仓库（由偏好派生），与别的入站链接同一机制：初始化完成前只入队，
+  /// [_syncShellIntegrations] 就绪后排空（iOS 冷启动由这条回跳拉起时就走这条路）。
   Future<void> _recordAnkiMobileMinedNote(String data) async {
     final Uri? uri = Uri.tryParse(data);
     final String? expression = uri?.queryParameters['expression'];
@@ -2326,27 +2367,50 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     } catch (e, stack) {
       debugPrint('AnkiMobile mined ledger record failed: $e\n$stack');
     }
-    // 待发队列的「全部发送」：回跳是这张卡真正进了 Anki 的唯一证据，据此出队并发下一张。
-    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    if (repo is! PendingMiningAnkiRepository) return;
-    try {
-      await repo.confirmAnkiMobileDelivery(expression);
-    } catch (e, stack) {
-      debugPrint('Pending mine AnkiMobile confirm failed: $e\n$stack');
+    _pendingAnkiMobileDeliveries.add(expression);
+    if (mounted && ref.read(appProvider).isInitialised) {
+      await _drainAnkiMobileDeliveries();
     }
   }
 
-  Future<void> _handleAnkiMobileInfoCallback() =>
-      _consumeAnkiMobileInfoReturn(AnkiMobileInfoReturnTrigger.urlCallback);
+  bool _ankiMobileDeliveriesRunning = false;
+
+  /// 待发队列的「全部发送」：回跳是这张卡真正进了 Anki 的唯一证据，据此出队并发下一张。
+  /// 只在初始化完成后跑（[_recordAnkiMobileMinedNote] / [_syncShellIntegrations]）。
+  Future<void> _drainAnkiMobileDeliveries() async {
+    if (_ankiMobileDeliveriesRunning) return;
+    _ankiMobileDeliveriesRunning = true;
+    try {
+      while (mounted && _pendingAnkiMobileDeliveries.isNotEmpty) {
+        final String expression = _pendingAnkiMobileDeliveries.removeAt(0);
+        final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+        if (repo is! PendingMiningAnkiRepository) continue;
+        try {
+          await repo.confirmAnkiMobileDelivery(expression);
+        } catch (e, stack) {
+          debugPrint('Pending mine AnkiMobile confirm failed: $e\n$stack');
+        }
+      }
+    } finally {
+      _ankiMobileDeliveriesRunning = false;
+    }
+  }
 
   /// AnkiMobile `infoForAdding` 往返的终点（BUG-2493）。两条路都进这里：
   /// `fushi://ankiFetch` 回调，以及 iOS 上 app 回到前台的兜底——回调没送达、
   /// 用户手动切回、或 AnkiMobile 那侧没同意时，用户此前只会看到设置页永远挂着
   /// 「已打开 AnkiMobile，请去同意」。同一次往返只读一次剪贴板，由
   /// [AnkiMobileInfoReturnCoordinator] 去重。
+  ///
+  /// 要读制卡仓库（由偏好派生），与别的入站链接同一机制：初始化完成前到达的只记下这次
+  /// 触发（同一次往返只消费一次，记最先到的那个），[_syncShellIntegrations] 就绪后再消费。
   Future<void> _consumeAnkiMobileInfoReturn(
     AnkiMobileInfoReturnTrigger trigger,
   ) async {
+    if (!mounted || !ref.read(appProvider).isInitialised) {
+      _pendingAnkiMobileInfoReturn ??= trigger;
+      return;
+    }
     final AnkiMobileRepository? repo = resolveAnkiMobileRepository(
       ref.read(ankiRepositoryProvider),
     );
@@ -2443,6 +2507,11 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     if (leaderboardLink != null) {
       _queueLeaderboardLink(leaderboardLink);
+      return null;
+    }
+    final YearWrappedLink? wrappedLink = YearWrappedLink.tryParse(videoPath);
+    if (wrappedLink != null) {
+      _queueYearWrappedLink(wrappedLink);
       return null;
     }
     // BUG-1666：单实例转交的是「候选 argv 字符串」，不只视频路径——Anki 卡片上的
@@ -2772,16 +2841,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         return;
       }
       _windowsUpdateHandoffChecked = true;
-      // Windows 与 macOS 运行时互斥；两个 reconcile 各自按平台自守（非本平台即早退），
-      // 故并列调用只会有一个真正执行。共用同一 checked 旗标做一次性去重。
+      // 按本平台安装器分派（Windows launcher / macOS 换包脚本；其余平台无交接）。
       unawaited(
-        UpdateChecker.reconcilePendingWindowsInstallerHandoff(
-          navigatorContext,
-          currentVersion,
-        ),
-      );
-      unawaited(
-        UpdateChecker.reconcilePendingMacInstallerHandoff(
+        UpdateChecker.reconcilePendingInstallerHandoff(
           navigatorContext,
           currentVersion,
         ),
@@ -2974,6 +3036,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   @override
   Widget build(BuildContext context) {
+    // 根组件只在它真正画出来的状态变了时重建（主题 / 语言 / 字体 / 界面缩放……），
+    // 不跟 AppModel 的每一次通知走。
+    ref.watch(rootAppViewProvider);
     final CrashReportStartupRequest? crashPrompt =
         crashReportStartupPrompt.value;
     if (appModel.isInitialised ||
@@ -3435,45 +3500,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       );
     }
 
-    _scheduleCardSourceNavigation();
-    _schedulePairLinks();
-    _appShortcuts.schedule();
-    _widgetLinks.schedule();
-    final LeaderboardDeepLink? argvLeaderboardLink =
-        _pendingArgvLeaderboardLink;
-    if (argvLeaderboardLink != null) {
-      _pendingArgvLeaderboardLink = null;
-      _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
-    }
-    _leaderboardLinks.schedule();
-    // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次，不在 build 里订阅）；
-    // 之后界面语言 / 模块开关变化由 [onContextChanged] 去重后触发。
-    if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {
-      _widgetSnapshotsStartScheduled = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _widgetSnapshots.start();
-      });
-    }
-    _widgetSnapshots.onContextChanged(appModel);
-    // 长按图标菜单跟着模块开关与界面语言走：两者一变根 build 就重跑（模块开关
-    // notifyListeners / 语言切换重建整树），发布器按签名去重，平时不过通道。
-    AppShortcutsPublisher.instance.sync(
-      AppShortcut.available(appModel.moduleVisibility),
-      labelOf: (AppShortcut shortcut) => homeNavItemFor(shortcut.homeTab).label,
-      disabledMessage: t.module_disabled_hint,
-    );
-    // 托盘菜单同口径：跟着模块开关与界面语言走，按签名去重。
-    DesktopTray.instance.sync(
-      items: buildDesktopTrayMenu(
-        isModuleEnabled: appModel.moduleVisibility.isEnabled,
-        labelOf: _trayEntryLabel,
-        screenOcrAvailable: isDesktopSystemBallPlatform,
-        clipboardLookupAvailable: true,
-      ),
-      tooltip: 'Fushi',
-      closeToTray: appModel.prefsRepo.desktopCloseToTray,
-    );
-
     if (!_startupFeedbackChecked) {
       _startupFeedbackChecked = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3556,8 +3582,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       executableVersion: appModel.packageInfo.version,
       channel: () => appUpdateChannelOf(ref.read(appProvider)).name,
     );
-    final ThemeData lightTheme = appModel.theme;
-    final ThemeData darkTheme = appModel.darkTheme;
+    final ThemeData lightTheme = appModel.themeNotifier.theme;
+    final ThemeData darkTheme = appModel.themeNotifier.darkTheme;
     return KeyedSubtree(
       key: ValueKey<String>('app-locale-${locale.toLanguageTag()}'),
       child: TranslationProvider(
@@ -3647,14 +3673,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             // 11 Mica via the runner, macOS NSVisualEffectView vibrancy). The
             // home shell only turns translucent once the platform reports
             // success (`systemBackdropActive`), so Win10 / others stay solid.
-            // Decoupled from the component surface material on purpose
-            // (owner decision 2026-10-13): Apple floating surfaces are solid
-            // (glass material pinned to off) but the window-level Mica /
-            // vibrancy stays — so this asks the design system + reduce
-            // transparency + high contrast, never `glassMaterialOf`.
-            // Guarded by `test/widgets/window_backdrop_decoupling_test.dart`.
-            WindowCaptionChannel.setSystemBackdrop(
-              mica: windowBackdropRequestedOf(context),
+            syncWindowSystemBackdrop(
+              context,
               dark: settled.brightness == Brightness.dark,
             );
             // Drive the status/navigation bar icon brightness from the *live*
@@ -3687,15 +3707,16 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                                   constraints.hasBoundedHeight
                               ? constraints.biggest
                               : MediaQuery.sizeOf(context);
-                          final double uiScale = appModel
+                          final double uiScale = appModel.themeNotifier
                               .resolveAppUiScaleForViewport(
                                 viewport: viewport,
                                 platform: Theme.of(context).platform,
                               );
                           Widget navigation = wrapWithGlobalNavigation(
                             navigatorKey: appModel.navigatorKey,
-                            focusNavigationEnabled:
-                                appModel.experimentalFocusNavigationEnabled,
+                            focusNavigationEnabled: appModel
+                                .prefsRepo
+                                .experimentalFocusNavigationEnabled,
                             registry: appModel.shortcutRegistry,
                             // 全局快捷键「呼出 AI 助手」（D4 ②，默认 Ctrl+J / ⌘J）：
                             // AI 模块关着时不认领。
@@ -3713,8 +3734,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                             // 零受管目标页把焦点回收到兜底节点后，Esc/全局快捷键根本
                             // 到不了全局处理器——整个全局键处理静默失效。
                             child: _wrapFocusNavigation(
-                              enabled:
-                                  appModel.experimentalFocusNavigationEnabled,
+                              enabled: appModel
+                                  .prefsRepo
+                                  .experimentalFocusNavigationEnabled,
                               // TODO-354 ①：常驻悬浮字幕查词宿主覆盖在导航之上，让书架/
                               // 首页开的悬浮字幕（无 reader）点词也能在主窗口弹查词。无
                               // 挂起请求时整层 IgnorePointer 透传，不抢任何页面的命中测试。
@@ -3757,59 +3779,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                               ),
                             ),
                           );
-                          if (isMacosPlatform(context)) {
-                            // macOS native shell (Approach B): the MacosWindow + Sidebar
-                            // wrap the WHOLE navigator so every route — home tabs AND
-                            // pushed routes (reader, settings detail, dialogs) — inherits
-                            // a MacosWindowScope and can use native MacosScaffold/ToolBar.
-                            // MacosTheme is derived from the SAME live ColorScheme as the
-                            // rest of the app. The sidebar destinations come from the
-                            // dynamic HomeTab list (video/games toggles) so they
-                            // stay in lock-step with HomePage's rail; selection is shared
-                            // via homeShellTabNotifier. Hide the sidebar while a media
-                            // item (reader/video) is open so reading is full-width; the
-                            // builder reruns when appModel notifies (openMedia/close).
-                            // TODO-1375：sidebar 显隐由 appModel.mediaOpenNotifier 驱动，
-                            // 不再直接读 appModel.isMediaOpen。根因：isMediaOpen 变化不
-                            // notifyListeners，退出阅读器后本 builder 不重跑、sidebar 卡在
-                            // stale null（永久消失→设置 tab 无出口→困死）。改用
-                            // ValueListenableBuilder 监听可靠通知源：退出媒体必重建恢复
-                            // sidebar。navigation（=整个 navigator）作为不变 child 透传，
-                            // 只有 sidebar 参数随 mediaOpen 变，绝不重建 navigator 路由栈。
-                            navigation = MacosTheme(
-                              data: fushiMacosThemeFromColorScheme(
-                                cs,
-                                cs.brightness,
-                              ),
-                              child: ValueListenableBuilder<bool>(
-                                valueListenable: appModel.mediaOpenNotifier,
-                                builder:
-                                    (
-                                      BuildContext context,
-                                      bool mediaOpen,
-                                      Widget? child,
-                                    ) {
-                                      return MacosWindow(
-                                        sidebar: mediaOpen
-                                            ? null
-                                            : buildFushiMacosSidebar(
-                                                // 与 HomePage._activeTabs 同一真值、
-                                                // 同一个参数。此前这里是第二份手抄的
-                                                // 七参实参表，漏传 gamesEnabled 靠缺省
-                                                // false 蒙对，注释还把漏写说成「macOS
-                                                // 恒 false」——收成一个 ModuleVisibility
-                                                // 后不可能再漂移。
-                                                activeTabs: homeActiveTabs(
-                                                  appModel.moduleVisibility,
-                                                ),
-                                              ),
-                                        child: child!,
-                                      );
-                                    },
-                                child: navigation,
-                              ),
-                            );
-                          }
                           navigation = FushiAppUiScale(
                             scale: uiScale,
                             // 通知层包住整个 navigator（含全局浮层）：横幅 / 全屏层
@@ -3831,8 +3800,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                             navigation = ListenableBuilder(
                               // The home rail is only on screen while the home
                               // shell is the top route; opening a media item
-                              // covers it — the same signal the macOS shell uses
-                              // to drop its sidebar — so the title has to
+                              // covers it, so the title has to
                               // un-indent with it. `navigation` is passed through
                               // as the unchanging `child`, so flipping this never
                               // rebuilds the navigator subtree.
@@ -3848,32 +3816,21 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                                 final bool railVisible =
                                     !mediaOpen &&
                                     sizeClass != WindowSizeClass.compact;
-                                // 展开侧栏（玻璃 208 悬浮侧栏 / MD3 220 展开
-                                // rail）与收起 rail 宽度不同，标题跟着它缩进；
-                                // 展开态与首页 rail 同一判据（尺寸档 + MD3 菜单钮
-                                // 手动切换的记忆）。
-                                // Apple 宽窗口收成顶部标签栏时左边没有侧栏，
-                                // 标题不缩进。
-                                final bool appleTabBar =
-                                    adaptiveAppleTabBarMode(
+                                // 主导航占掉的宽（玻璃 208 贴边侧栏 / MD3 220
+                                // 展开 rail / 收起窄条 / Apple 顶部标签栏 0），
+                                // 标题跟着它缩进；与首页外壳同一份形态判据
+                                // （尺寸档 + 手动收展记忆）。
+                                final double railWidth =
+                                    adaptiveNavLeadingWidth(
                                       context,
-                                      sizeClass: sizeClass,
-                                      userExpanded: appModel
-                                          .navRailExpandedNotifier
-                                          .value,
-                                    );
-                                final double railWidth = appleTabBar
-                                    ? 0
-                                    : adaptiveNavRailWidthFor(
+                                      resolveAdaptiveNavLayout(
                                         context,
-                                        extended: adaptiveNavRailExtended(
-                                          context,
-                                          sizeClass: sizeClass,
-                                          userExpanded: appModel
-                                              .navRailExpandedNotifier
-                                              .value,
-                                        ),
-                                      );
+                                        sizeClass: sizeClass,
+                                        userExpanded: appModel
+                                            .navRailExpandedNotifier
+                                            .value,
+                                      ),
+                                    );
                                 return FushiDesktopTitleBar(
                                   // The native-sized frame sits outside app UI
                                   // zoom; align its title with the visually scaled
@@ -3923,13 +3880,88 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
-  /// Responsible for managing global app-wide state.
-  AppModel get appModel => ref.watch(appProvider);
+  /// 根组件的壳层副作用：排队的链接落地、小组件快照、长按图标菜单、托盘菜单。由
+  /// [initState] 里对 [rootShellInputsProvider] 的订阅触发（根组件进入正常界面那一刻、
+  /// 以及此后输入每变一次），各自幂等 / 按签名去重。
+  void _syncShellIntegrations() {
+    final AppModel appModel = ref.read(appProvider);
+    // 「关闭到托盘」按键订阅：偏好装载后才订（根组件进入正常界面这一刻起），装载前
+    // 没有偏好可订。订阅随本 State 一起撤。
+    _closeToTraySubscription ??= ref.listenManual<bool>(
+      prefProvider(kDesktopCloseToTrayPref),
+      (bool? _, bool _) {
+        if (ref.read(rootShellInputsProvider) != null) _syncDesktopTray();
+      },
+    );
+    if (_pendingAnkiMobileDeliveries.isNotEmpty) {
+      unawaited(_drainAnkiMobileDeliveries());
+    }
+    final AnkiMobileInfoReturnTrigger? infoReturn =
+        _pendingAnkiMobileInfoReturn;
+    if (infoReturn != null) {
+      _pendingAnkiMobileInfoReturn = null;
+      unawaited(_consumeAnkiMobileInfoReturn(infoReturn));
+    }
+    _scheduleCardSourceNavigation();
+    _schedulePairLinks();
+    _appShortcuts.schedule();
+    _widgetLinks.schedule();
+    final LeaderboardDeepLink? argvLeaderboardLink =
+        _pendingArgvLeaderboardLink;
+    if (argvLeaderboardLink != null) {
+      _pendingArgvLeaderboardLink = null;
+      _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
+    }
+    _leaderboardLinks.schedule();
+    final YearWrappedLink? argvYearWrappedLink = _pendingArgvYearWrappedLink;
+    if (argvYearWrappedLink != null) {
+      _pendingArgvYearWrappedLink = null;
+      _yearWrappedLinks.enqueue(argvYearWrappedLink, ready: false);
+    }
+    _yearWrappedLinks.schedule();
+    // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次）；之后界面语言 / 模块开关
+    // 变化由 [onContextChanged] 去重后触发。
+    if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {
+      _widgetSnapshotsStartScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _widgetSnapshots.start();
+      });
+    }
+    _widgetSnapshots.onContextChanged(appModel);
+    // 长按图标菜单跟着模块开关与界面语言走，发布器按签名去重，平时不过通道。
+    AppShortcutsPublisher.instance.sync(
+      AppShortcut.available(appModel.moduleVisibility),
+      labelOf: (AppShortcut shortcut) => homeNavItemFor(shortcut.homeTab).label,
+      disabledMessage: t.module_disabled_hint,
+    );
+    _syncDesktopTray();
+  }
+
+  ProviderSubscription<bool>? _closeToTraySubscription;
+
+  /// 托盘菜单：跟着模块开关、界面语言与「关闭到托盘」走，按签名去重。
+  void _syncDesktopTray() {
+    final AppModel appModel = ref.read(appProvider);
+    DesktopTray.instance.sync(
+      items: buildDesktopTrayMenu(
+        isModuleEnabled: appModel.moduleVisibility.isEnabled,
+        labelOf: _trayEntryLabel,
+        screenOcrAvailable: isDesktopSystemBallPlatform,
+        clipboardLookupAvailable: true,
+      ),
+      tooltip: 'Fushi',
+      closeToTray: appModel.prefsRepo.desktopCloseToTray,
+    );
+  }
+
+  /// Responsible for managing global app-wide state. 只取句柄、不订阅：根组件订阅的是
+  /// [rootAppViewProvider]（[build] 第一行），副作用走 [initState] 里的 `ref.listenManual`。
+  AppModel get appModel => ref.read(appProvider);
 
   /// The application will open to this page upon startup.
   Widget get home => _isMainIntent ? const HomePage() : const Scaffold();
 
-  ThemeMode get themeMode => appModel.themeMode;
+  ThemeMode get themeMode => appModel.themeNotifier.themeMode;
 
   /// The current app chrome locale, dependent on the display language.
   Locale get locale => appModel.appLocale;

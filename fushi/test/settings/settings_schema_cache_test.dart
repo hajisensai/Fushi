@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/src/settings/*
+// tests-for-changes: fushi/lib/src/sync/*
+// tests-for-changes: fushi/lib/src/sync/*/*
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull;
@@ -63,7 +66,6 @@ void main() {
             builder: (BuildContext ctx, WidgetRef ref, Widget? _) {
               sctx = SettingsContext(
                 context: ctx,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -95,7 +97,7 @@ void main() {
             .map((SettingsItem item) => item.id)
             .toSet();
         for (final bool enabled in <bool>[false, true, false]) {
-          await sctx.appModel.setVideoDanmakuEnabled(enabled);
+          await sctx.appModel.prefsRepo.setVideoDanmakuEnabled(enabled);
           expect(identical(buildSettingsSchema(sctx), schema), isTrue);
           expect(identical(collectVideoItems(sctx), projection), isTrue);
           final SettingsDestination panel = buildVideoGroupDestination(

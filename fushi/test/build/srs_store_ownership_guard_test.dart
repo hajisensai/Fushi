@@ -1,3 +1,12 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: native/fushi_fsrs/src/**
+// tests-for-changes: packages/fushi_engine/lib/srs/**
+// tests-for-changes: packages/*/bin/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/tool/**
+// tests-for-changes: tool/**
+// tests-for-changes: packages/*/*
 // SRS 事件库归 Rust 的 srs.db（docs/specs/2026-10-23-srs-rust-store.md §1 / §6）：
 //
 // 1. srs_* 表名（代码，不算注释）只许出现在老形态兼容代码里：主库迁移阶梯、一次性搬迁、老形态备份——它们碰的
@@ -11,9 +20,11 @@
 // 新增白名单条目要说明它为什么必须直接碰表名。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// srs.db 的 SRS 表：9 张老表（与 fushi_core `kLegacySrsTableDdl` 的键相同）+ srs.db 自己的有效复习投影。
@@ -36,7 +47,7 @@ const Map<String, String> _kAllowed = <String, String>{
   'packages/fushi_core/lib/src/database/database.dart': '迁移阶梯',
   'packages/fushi_core/lib/src/database/database_srs.part.dart': '老表 DDL / 索引',
   // 主库残留协议 1 表的检测（只查 sqlite_master 有没有 srs_entities）：有就拒绝打开（SrsLegacyMainDatabasePending）。
-  'packages/fushi_engine/lib/srs/srs_storage.dart': '老形态检测',
+  'packages/fushi_engine/lib/srs/srs_storage.dart': '老形态检测与导入',
   // 备份合并的老形态来源（SRS 表在备份主库里，ATTACH 进来读）。
   'packages/fushi_engine/lib/srs/srs_backup_merge.dart': '老形态备份来源',
   // 通用备份里老形态（SRS 表还在主库 / 老备份主库条目里）的唯一处置点。
@@ -219,7 +230,8 @@ void main() {
       isFalse,
       reason: 'SRS 表归 srs.db（表结构只在内核 store/schema.rs），不进主库 schema',
     );
-    final String database = File(
+    // 按语法树取 `@DriftDatabase(tables: [...])` 的元素（注释掉的表名不是 AST 节点）。
+    final DartSource database = DartSource.file(
       p.join(
         _repo.path,
         'packages',
@@ -229,14 +241,29 @@ void main() {
         'database',
         'database.dart',
       ),
-    ).readAsStringSync();
-    final RegExpMatch? decl = RegExp(
-      r'@DriftDatabase\(\s*tables:\s*\[([\s\S]*?)\]',
-    ).firstMatch(database);
-    expect(decl, isNotNull, reason: '找不到 FushiDatabase 的 @DriftDatabase 清单');
+    );
+    final List<Expression> tableLists = <Expression>[
+      for (final Annotation a in nodesOf<Annotation>(database.unit))
+        if (a.name.name == 'DriftDatabase')
+          for (final Argument arg
+              in a.arguments?.arguments ?? const <Argument>[])
+            if (arg is NamedArgument && arg.name.lexeme == 'tables')
+              arg.argumentExpression,
+    ];
     expect(
-      RegExp(r'\bSrs\w+').hasMatch(decl!.group(1)!),
-      isFalse,
+      tableLists,
+      hasLength(1),
+      reason: '找不到 FushiDatabase 的 @DriftDatabase 清单',
+    );
+    final List<String> srsTables = <String>[
+      for (final SimpleIdentifier id in nodesOf<SimpleIdentifier>(
+        tableLists.single,
+      ))
+        if (id.name.startsWith('Srs')) id.name,
+    ];
+    expect(
+      srsTables,
+      isEmpty,
       reason: 'FushiDatabase 的 @DriftDatabase 清单不得包含 Srs* 表',
     );
   });

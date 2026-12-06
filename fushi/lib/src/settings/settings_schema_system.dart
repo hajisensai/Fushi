@@ -16,13 +16,15 @@ import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/pages/implementations/status_monitor_page.dart';
 import 'package:fushi/src/feedback/crash_report.dart';
 import 'package:fushi/src/feedback/feedback_reply_alerts.dart';
+import 'package:fushi/src/feedback/feedback_reply_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart' show updateFeedEnabledPref;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
-    show openFeedbackCenter;
+    show openFeedbackCenter, openFeedbackWithLogs;
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_tab.dart'
     show LeaderboardPage;
 import 'package:fushi/src/pages/implementations/updates_center_open.dart'
@@ -43,6 +45,8 @@ import 'package:fushi/src/updates/app_update_cli.dart'
     show checkAppUpdateForCli;
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/usage_heartbeat.dart';
+import 'package:fushi_engine/updates/release_model.dart'
+    show canonicalReleaseVersion, releaseVersionBase;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/crash_dump_locator.dart';
@@ -89,7 +93,7 @@ SettingsSection _homeShortcutsSection() {
         title: t.updates_center_title,
         icon: FushiIcons.notifications,
         onTap: (SettingsContext c) =>
-            openUpdatesCenter(c.context, c.appModel.updateFeedService),
+            openUpdatesCenter(c.context, c.appModel.appUpdates.feed),
       ),
       SettingsNavigationItem(
         id: 'system.home_shortcut_statistics',
@@ -136,7 +140,7 @@ List<SettingsSegmentOption<String>> _startupModuleOptions(
 /// 当前生效的启动页 token：所选模块此刻不可见时显示默认，与启动时的实际落点
 /// （`homeInitialTab` 回退到第一个可见页）一致。
 String _startupModuleToken(AppModel appModel) {
-  final ModuleId? module = appModel.startupModule;
+  final ModuleId? module = appModel.prefsRepo.startupModule;
   if (module == null ||
       homeTabOfModule(module) == null ||
       !appModel.moduleVisibility.isEnabled(module)) {
@@ -248,10 +252,11 @@ SettingsDestination buildSystemDestination() {
             options: _updateDownloadSourceOptions(kGitHubMirrorPrefixes),
             optionsBuilder: (_) =>
                 _updateDownloadSourceOptions(updateCheckProxyPrefixes),
-            selected: (SettingsContext c) =>
-                _effectiveUpdateDownloadSource(c.appModel.updateDownloadSource),
+            selected: (SettingsContext c) => _effectiveUpdateDownloadSource(
+              c.appModel.prefsRepo.updateDownloadSource,
+            ),
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setUpdateDownloadSource(value);
+              await c.appModel.prefsRepo.setUpdateDownloadSource(value);
               c.refresh();
             },
           ),
@@ -280,7 +285,8 @@ SettingsDestination buildSystemDestination() {
               await pushSettingsPage(
                 settingsContext,
                 (_) => ChangelogPage(
-                  customProxy: settingsContext.appModel.updateCustomProxy,
+                  customProxy:
+                      settingsContext.appModel.prefsRepo.updateCustomProxy,
                 ),
               );
             },
@@ -291,9 +297,11 @@ SettingsDestination buildSystemDestination() {
             subtitle: t.settings_system_update_never_remind_hint,
             icon: Icons.notifications_off_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.updateNeverRemind,
+                settingsContext.appModel.prefsRepo.updateNeverRemind,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setUpdateNeverRemind(value);
+              await settingsContext.appModel.prefsRepo.setUpdateNeverRemind(
+                value,
+              );
               settingsContext.refresh();
             },
           ),
@@ -304,9 +312,11 @@ SettingsDestination buildSystemDestination() {
             icon: Icons.download_done_outlined,
             visible: (_) => platformSupportsInAppInstall(),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.updateAutoInstall,
+                settingsContext.appModel.prefsRepo.updateAutoInstall,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setUpdateAutoInstall(value);
+              await settingsContext.appModel.prefsRepo.setUpdateAutoInstall(
+                value,
+              );
               settingsContext.refresh();
             },
           ),
@@ -314,73 +324,44 @@ SettingsDestination buildSystemDestination() {
       ),
       // v101 统一更新提醒。四个域各一个开关 + 系统通知总开关。
       //
-      // 四个域开关**不经 `AppModel.updateFeedService`**，直接读写 pref 键：
-      // service 本身也只是这些键的读写者，走它等于给纯偏好项挂上整条 DB 依赖。
+      // 各域开关**不经 `AppUpdatesHost.feed`**，直接读写类型化键
+      // [updateFeedEnabledPref]（登记在 `kUpdateFeedEnabledPrefs`）：读写这些键
+      // 只有这一个入口，service 也只按同一把键读，不另开读写方法；走 service
+      // 等于给纯偏好项挂上整条 DB 依赖。
       // **例外是「系统通知」总开关**：它的显示值要合并系统权限状态、打开时要
       // 申请权限，这两件事只有 service 知道（BUG-2498）。所以渲染系统页的
-      // widget 测试必须 `wireDatabaseForTesting`——`updateFeedService` 首次访问
+      // widget 测试必须 `wireDatabaseForTesting`——`AppUpdatesHost.feed` 首次访问
       // 会解引用数据库。
       SettingsSection(
         id: 'system.section.update_notifications',
         title: t.updates_notify_section,
         items: <SettingsItem>[
-          for (final (
-                UpdateFeedKind kind,
-                String title,
-                String hint,
-                IconData icon,
-              )
-              in <(UpdateFeedKind, String, String, IconData)>[
-                (
-                  UpdateFeedKind.videoEpisode,
-                  t.updates_notify_video_episode,
-                  t.updates_notify_video_episode_hint,
-                  FushiIcons.video,
-                ),
-                (
-                  UpdateFeedKind.mangaChapter,
-                  t.updates_notify_manga_chapter,
-                  t.updates_notify_manga_chapter_hint,
-                  FushiIcons.manga,
-                ),
-                (
-                  UpdateFeedKind.mangaExtension,
-                  t.updates_notify_manga_extension,
-                  t.updates_notify_manga_extension_hint,
-                  FushiIcons.browserExtension,
-                ),
-                (
-                  UpdateFeedKind.animeExtension,
-                  t.updates_notify_anime_extension,
-                  t.updates_notify_anime_extension_hint,
-                  FushiIcons.browserExtension,
-                ),
-                (
-                  UpdateFeedKind.appRelease,
-                  t.updates_notify_app_release,
-                  t.updates_notify_app_release_hint,
-                  Icons.system_update_outlined,
-                ),
-              ])
-            SettingsSwitchItem(
-              id: 'system.updates.${kind.dbValue}',
-              title: title,
-              subtitle: hint,
-              icon: icon,
-              value: (SettingsContext settingsContext) =>
-                  settingsContext.appModel.prefsRepo.getPref(
-                        kind.enabledPrefKey,
-                        defaultValue: true,
-                      )
-                      as bool,
-              onChanged: (SettingsContext settingsContext, bool value) async {
-                await settingsContext.appModel.prefsRepo.setPref(
-                  kind.enabledPrefKey,
-                  value,
-                );
-                settingsContext.refresh();
-              },
-            ),
+          // 按枚举穷举派生：新增更新域漏了开关会编译失败，不会静默少一行。
+          // 展示顺序显式给（[_updateNotifyOrder]），不随枚举的追加顺序漂：
+          // 枚举只能往末尾追加（分组通知 id 用 index），「应用新版」要排最后。
+          for (final UpdateFeedKind kind in _updateNotifyKindsInDisplayOrder)
+            if (_updateNotifyToggle(kind) case (
+              final String title,
+              final String hint,
+              final IconData icon,
+            ))
+              SettingsSwitchItem(
+                id: 'system.updates.${kind.dbValue}',
+                title: title,
+                subtitle: hint,
+                icon: icon,
+                value: (SettingsContext settingsContext) => settingsContext
+                    .appModel
+                    .prefsRepo
+                    .get(updateFeedEnabledPref(kind)),
+                onChanged: (SettingsContext settingsContext, bool value) async {
+                  await settingsContext.appModel.prefsRepo.set(
+                    updateFeedEnabledPref(kind),
+                    value,
+                  );
+                  settingsContext.refresh();
+                },
+              ),
           // 显示值 = 偏好开 && 系统已授权；打开 = 唯一会弹系统权限框的地方
           // （BUG-2498：启动期不再申请，申请只跟着用户这一下）。
           SettingsSwitchItem(
@@ -390,11 +371,12 @@ SettingsDestination buildSystemDestination() {
             icon: Icons.notifications_active_outlined,
             value: (SettingsContext settingsContext) => settingsContext
                 .appModel
-                .updateFeedService
+                .appUpdates
+                .feed
                 .systemNotificationsActive,
             onChanged: (SettingsContext settingsContext, bool value) async {
               final UpdateFeedService feed =
-                  settingsContext.appModel.updateFeedService;
+                  settingsContext.appModel.appUpdates.feed;
               if (value) {
                 await feed.enableSystemNotifications();
               } else {
@@ -483,13 +465,13 @@ SettingsDestination buildSystemDestination() {
             icon: FushiIcons.sync,
             defaultValue: false,
             visible: (_) =>
-                MihonRuntimeFactory.isSupported &&
-                (StoreRestrictedCapability.onlineMangaSource.isAvailable ||
-                    StoreRestrictedCapability.onlineVideoSource.isAvailable),
+                OnlineSourceKind.manga.isAvailable ||
+                OnlineSourceKind.anime.isAvailable,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.mihonExtensionAutoUpdate,
+                settingsContext.appModel.prefsRepo.mihonExtensionAutoUpdate,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setMihonExtensionAutoUpdate(value);
+              await settingsContext.appModel.prefsRepo
+                  .setMihonExtensionAutoUpdate(value);
               settingsContext.refresh();
             },
           ),
@@ -528,7 +510,8 @@ SettingsDestination buildSystemDestination() {
                 tooltip: t.network_proxy_mode_manual_hint,
               ),
             ],
-            selected: (SettingsContext c) => c.appModel.networkProxyMode,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.networkProxyMode,
             onChanged: (SettingsContext c, String value) async {
               await c.appModel.setNetworkProxyMode(value);
               resetSyncHttpClient();
@@ -543,9 +526,9 @@ SettingsDestination buildSystemDestination() {
             placeholder: t.network_proxy_hint,
             keyboardType: TextInputType.url,
             visible: (SettingsContext c) =>
-                c.appModel.networkProxyMode == kProxyModeManual,
+                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.updateCustomProxy,
+                settingsContext.appModel.prefsRepo.updateCustomProxy,
             onChanged: (SettingsContext settingsContext, String value) async {
               final String trimmed = value.trim();
               await settingsContext.appModel.setUpdateCustomProxy(trimmed);
@@ -575,10 +558,11 @@ SettingsDestination buildSystemDestination() {
             subtitle: t.network_proxy_credentials_scope_hint,
             icon: FushiIcons.person,
             visible: (SettingsContext c) =>
-                c.appModel.networkProxyMode == kProxyModeManual,
-            value: (SettingsContext c) => c.appModel.networkProxyUsername,
+                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.networkProxyUsername,
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setNetworkProxyUsername(value.trim());
+              await c.appModel.prefsRepo.setNetworkProxyUsername(value.trim());
               resetSyncHttpClient();
             },
           ),
@@ -588,10 +572,11 @@ SettingsDestination buildSystemDestination() {
             icon: Icons.password_outlined,
             secret: true,
             visible: (SettingsContext c) =>
-                c.appModel.networkProxyMode == kProxyModeManual,
-            value: (SettingsContext c) => c.appModel.networkProxyPassword,
+                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.networkProxyPassword,
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setNetworkProxyPassword(value);
+              await c.appModel.prefsRepo.setNetworkProxyPassword(value);
               resetSyncHttpClient();
             },
           ),
@@ -605,9 +590,10 @@ SettingsDestination buildSystemDestination() {
             subtitle: t.network_github_mirrors_hint,
             icon: FushiIcons.cloudDownload,
             defaultValue: true,
-            value: (SettingsContext c) => c.appModel.gitHubMirrorsEnabled,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.gitHubMirrorsEnabled,
             onChanged: (SettingsContext c, bool value) async {
-              await c.appModel.setGitHubMirrorsEnabled(value);
+              await c.appModel.prefsRepo.setGitHubMirrorsEnabled(value);
               c.refresh();
             },
           ),
@@ -641,7 +627,7 @@ SettingsDestination buildSystemDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.p2pProxyMode,
+                settingsContext.appModel.prefsRepo.p2pProxyMode,
             onChanged: (SettingsContext settingsContext, String value) async {
               await settingsContext.appModel.setP2pProxyMode(value);
               settingsContext.refresh();
@@ -663,9 +649,11 @@ SettingsDestination buildSystemDestination() {
             icon: Icons.query_stats_outlined,
             visible: _usageStatsVisible,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.usageStatsEnabled,
+                settingsContext.appModel.prefsRepo.usageStatsEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setUsageStatsEnabled(value);
+              await settingsContext.appModel.prefsRepo.setUsageStatsEnabled(
+                value,
+              );
               settingsContext.refresh();
             },
           ),
@@ -715,7 +703,8 @@ SettingsDestination buildSystemDestination() {
             titleBuilder: (_) =>
                 t.error_log_label(n: ErrorLogService.instance.entries.length),
             icon: Icons.report_problem_outlined,
-            builder: (_) => const ErrorLogPage(),
+            builder: (_) =>
+                const ErrorLogPage(sendWithFeedback: openFeedbackWithLogs),
           ),
           // TODO-607 P0-3：崩溃转储（native minidump）。仅 Windows 显示——native
           // 端只在 Windows runner 经 SetUnhandledExceptionFilter 写 .dmp，移动端无此
@@ -778,7 +767,8 @@ SettingsDestination buildSystemDestination() {
             visible: (_) =>
                 DebugLogService.instance.enabled ||
                 DebugLogService.instance.entries.isNotEmpty,
-            builder: (_) => const DebugLogPage(),
+            builder: (_) =>
+                const DebugLogPage(sendWithFeedback: openFeedbackWithLogs),
           ),
           SettingsSwitchItem(
             id: 'diagnostics.debug_log_enabled',
@@ -1036,11 +1026,10 @@ SettingsItem buildFocusNavigationItem() {
     subtitle: t.focus_navigation_enabled_hint,
     icon: Icons.gamepad_outlined,
     value: (SettingsContext settingsContext) =>
-        settingsContext.appModel.experimentalFocusNavigationEnabled,
+        settingsContext.appModel.prefsRepo.experimentalFocusNavigationEnabled,
     onChanged: (SettingsContext settingsContext, bool value) async {
-      await settingsContext.appModel.setExperimentalFocusNavigationEnabled(
-        value,
-      );
+      await settingsContext.appModel.prefsRepo
+          .setExperimentalFocusNavigationEnabled(value);
       settingsContext.refresh();
     },
   );
@@ -1054,7 +1043,7 @@ SettingsItem buildLowMemoryModeItem() {
     subtitle: t.low_memory_mode_hint,
     icon: Icons.memory_outlined,
     value: (SettingsContext settingsContext) =>
-        settingsContext.appModel.lowMemoryMode,
+        settingsContext.appModel.prefsRepo.lowMemoryMode,
     onChanged: (SettingsContext settingsContext, bool value) async {
       await settingsContext.appModel.setLowMemoryMode(value);
       settingsContext.refresh();
@@ -1120,7 +1109,7 @@ SettingsItem buildStartupPageItem() {
     selected: (SettingsContext settingsContext) =>
         _startupModuleToken(settingsContext.appModel),
     onChanged: (SettingsContext settingsContext, String token) async {
-      await settingsContext.appModel.setStartupModule(
+      await settingsContext.appModel.prefsRepo.setStartupModule(
         _startupModuleOfToken(token),
       );
       settingsContext.refresh();
@@ -1148,14 +1137,14 @@ Future<Object?> _writeDiagExport(Map<String, String> args, String log) async {
 Future<String> _buildStudyDiagLog(AppModel appModel) => buildStudyDiagExport(
   appModel.database,
   appVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
-  readingIdleTimeoutMinutes: appModel.readingIdleTimeoutMinutes,
-  statDayResetHour: appModel.statDayResetHour,
+  readingIdleTimeoutMinutes: appModel.prefsRepo.readingIdleTimeoutMinutes,
+  statDayResetHour: appModel.prefsRepo.statDayResetHour,
 );
 
 Future<String> _buildVideoDiagLog(AppModel appModel) =>
     buildVideoDiagExportFromDisk(
       appVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
-      lowMemoryMode: appModel.lowMemoryMode,
+      lowMemoryMode: appModel.prefsRepo.lowMemoryMode,
     );
 
 /// 设置 › 诊断 › 导出统计诊断日志（正文见 [buildStudyDiagExport]）。
@@ -1189,8 +1178,8 @@ Future<void> _checkUpdateNow(SettingsContext settingsContext) =>
     checkAppUpdateNow(settingsContext.context, settingsContext.appModel);
 
 String _selectedUpdateChannel(SettingsContext settingsContext) {
-  if (settingsContext.appModel.updateDebugChannel) return 'debug';
-  if (settingsContext.appModel.updateBetaChannel) return 'beta';
+  if (settingsContext.appModel.prefsRepo.updateDebugChannel) return 'debug';
+  if (settingsContext.appModel.prefsRepo.updateBetaChannel) return 'beta';
   return 'stable';
 }
 
@@ -1341,16 +1330,61 @@ String formatAppVersionDisplay(
 /// 坏了」告警。真出这种跨通道半更新态时，更新检查侧（[resolveCurrentAppVersion] 吃
 /// 代码版本）仍会照常提示新版本，用户不会被困住。
 bool _isSameBuildVersion(String codeVersion, String executableVersion) {
-  final String code = _normalizedVersion(codeVersion);
-  final String executable = _normalizedVersion(executableVersion);
+  final String code = canonicalReleaseVersion(codeVersion);
+  final String executable = canonicalReleaseVersion(executableVersion);
   if (code == executable) return true;
-  return executable == _withoutPrerelease(code);
+  // 原生版本字段只收数字段的平台上，版本资源里落地的是基版本段。
+  return executable == releaseVersionBase(code);
 }
 
-String _normalizedVersion(String version) =>
-    version.trim().replaceFirst(RegExp('^[vV]'), '').split('+').first;
+/// 更新提醒开关的展示顺序（[UpdateFeedKind] 穷举）：内容域在前，扩展域其次，
+/// 「应用新版」最后。
+int _updateNotifyOrder(UpdateFeedKind kind) => switch (kind) {
+  UpdateFeedKind.videoEpisode => 0,
+  UpdateFeedKind.mangaChapter => 1,
+  UpdateFeedKind.mangaExtension => 2,
+  UpdateFeedKind.animeExtension => 3,
+  UpdateFeedKind.novelExtension => 4,
+  UpdateFeedKind.appRelease => 5,
+};
 
-/// 剥掉 semver 预发布段（`2.2.1-beta.30` → `2.2.1`）——原生版本字段只收数字段的
-/// 平台上，版本资源里落地的就是这个值。
-String _withoutPrerelease(String normalizedVersion) =>
-    normalizedVersion.split('-').first;
+final List<UpdateFeedKind> _updateNotifyKindsInDisplayOrder =
+    List<UpdateFeedKind>.of(UpdateFeedKind.values)..sort(
+      (UpdateFeedKind a, UpdateFeedKind b) =>
+          _updateNotifyOrder(a).compareTo(_updateNotifyOrder(b)),
+    );
+
+/// 更新提醒开关一行的文案与图标（[UpdateFeedKind] 穷举）。
+(String, String, IconData) _updateNotifyToggle(UpdateFeedKind kind) =>
+    switch (kind) {
+      UpdateFeedKind.videoEpisode => (
+        t.updates_notify_video_episode,
+        t.updates_notify_video_episode_hint,
+        FushiIcons.video,
+      ),
+      UpdateFeedKind.mangaChapter => (
+        t.updates_notify_manga_chapter,
+        t.updates_notify_manga_chapter_hint,
+        FushiIcons.manga,
+      ),
+      UpdateFeedKind.mangaExtension => (
+        t.updates_notify_manga_extension,
+        t.updates_notify_manga_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.animeExtension => (
+        t.updates_notify_anime_extension,
+        t.updates_notify_anime_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.novelExtension => (
+        t.updates_notify_novel_extension,
+        t.updates_notify_novel_extension_hint,
+        FushiIcons.browserExtension,
+      ),
+      UpdateFeedKind.appRelease => (
+        t.updates_notify_app_release,
+        t.updates_notify_app_release_hint,
+        Icons.system_update_outlined,
+      ),
+    };

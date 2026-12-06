@@ -24,6 +24,7 @@ AudioCue _cue(int i) => AudioCue()
 
 String _doc({bool before = false, bool after = false}) =>
     LyricsModeHtml.generate(
+      documentId: 1,
       cues: <AudioCue>[for (int i = 0; i < 5; i++) _cue(i)],
       currentIndex: 2,
       hasCuesBefore: before,
@@ -73,7 +74,7 @@ void main() {
   test('document splices cues in place and requests edges', () {
     final String doc = _doc(after: true);
     expect(doc, contains('window.__lyricsSpliceCues = function('));
-    expect(doc, contains("callHandler('onLyricsEdge'"));
+    expect(doc, contains("fushiBridge.emit('onLyricsEdge'"));
     // 拼接后由脚本按锚点补偿，浏览器自带的滚动锚定关掉免得补两次。
     expect(doc, contains('overflow-anchor: none'));
   });
@@ -122,7 +123,7 @@ void main() {
       greaterThan(slide),
     );
     expect(reload, isNonNegative);
-    expect(source, contains("handlerName: 'onLyricsEdge'"));
+    expect(source, contains('case LyricsEdge():'));
     final String slideFn = _between(
       source,
       '  bool _slideLyricsWindow({required bool forward, required int anchor}) {',
@@ -148,7 +149,7 @@ void main() {
       // 浏览中播放推进不滑窗口；播放句走出窗口只摘高亮，不重载（重载会拽走视口）。
       final int follows = sync.indexOf('final bool follows =');
       expect(follows, isNonNegative);
-      expect(sync, contains('_lyricsCueWindowUsesAllBookCues && follows'));
+      expect(sync, contains('_lyrics.cueWindowUsesAllBookCues && follows'));
       // BUG-4007 R2：摘高亮的同时照样下发播放态（见 lyrics_play_state_sync_test）。
       const String clear =
           'overlaySyncScript(playing: playing, clearCue: true)';
@@ -160,19 +161,19 @@ void main() {
 
       final String edge = _between(
         source,
-        "handlerName: 'onLyricsEdge',",
-        'controller.addJavaScriptHandler(',
+        'case LyricsEdge():',
+        'case LyricsBrowse():',
       );
       expect(edge, contains('_lyricsFollowsPlayback(ctrl)'));
-      expect(edge, contains('_lyricsCueIndexOffset + viewRel'));
+      expect(edge, contains('_lyrics.cueIndexOffset + viewRel'));
       expect(edge, contains('__lyricsEdgeIdle'));
 
       final String browse = _between(
         source,
-        "handlerName: 'onLyricsBrowse',",
-        'controller.addJavaScriptHandler(',
+        'case LyricsBrowse():',
+        'case LyricsVisible():',
       );
-      expect(browse, contains('_lyricsJsBrowsing = browsing'));
+      expect(browse, contains('_lyrics.jsBrowsing = event.browsing'));
       expect(browse, contains('_resyncLyricsOverlayToAudio()'));
     },
   );
@@ -182,15 +183,15 @@ void main() {
     expect(
       doc,
       contains(
-        "bridge.callHandler('onLyricsEdge', dir, window.__fushiLyricsLoadGeneration,\n"
-        '        _lyViewAnchorIndex());',
+        "window.fushiBridge.emit('onLyricsEdge', dir, window.__fushiLyricsLoadGeneration,\n"
+        '      _lyViewAnchorIndex()).then(null, function() { _lyEdgeWant &= ~bit; });',
       ),
     );
     expect(doc, contains('window.__lyricsEdgeIdle = function(dir)'));
     expect(
       doc,
       contains(
-        "bridge.callHandler('onLyricsBrowse', on, window.__fushiLyricsLoadGeneration);",
+        "window.fushiBridge.emit('onLyricsBrowse', on, window.__fushiLyricsLoadGeneration);",
       ),
     );
     // 浏览态只经 _lySetBrowsing 写（否则 Dart 收不到进出）。
@@ -273,7 +274,7 @@ void main() {
       final String source = readReaderPageSource();
       final String inject = _between(
         source,
-        '  Future<void> _injectAudiobookBridge() async {',
+        '  _prepareAudiobookBridge() async {',
         '\n  }\n',
       );
       expect(inject, contains('setAllBookCues('));
@@ -287,7 +288,7 @@ void main() {
       final String onCue = _between(
         source,
         '  void _onCueChanged() {',
-        '    final bool navigationReveal =',
+        '    final bool reveal = switch (revealDecision) {',
       );
       expect(onCue, contains('_syncLyricsOverlayCue(controller'));
 
@@ -298,7 +299,7 @@ void main() {
       );
       // 无整书 cue 的书：按章 cue 列表身份重载（跨章照常换章）。
       final int chapterReload = sync.indexOf(
-        '!identical(controller.chapterCuesSnapshot, _lyricsCueList)',
+        '!identical(controller.chapterCuesSnapshot, _lyrics.cueList)',
       );
       // 整书 cue 窗口：元素身份校验失败才重载，且排在任何 setCue 下发之前。
       final int sliceCheck = sync.indexOf('lyricsWindowIsSliceOf<AudioCue>(');
@@ -312,7 +313,7 @@ void main() {
       );
       expect(
         sync.substring(sliceCheck - 200, sliceCheck),
-        contains('_lyricsCueWindowUsesAllBookCues &&'),
+        contains('_lyrics.cueWindowUsesAllBookCues &&'),
       );
 
       // 滑动窗口与同步共用同一判据。

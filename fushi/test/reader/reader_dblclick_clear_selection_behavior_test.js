@@ -27,11 +27,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const readerPath = path.resolve(
-  __dirname,
-  '../../lib/src/pages/implementations/reader_fushi/webview.part.dart',
-);
-const source = fs.readFileSync(readerPath, 'utf8');
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const source = engineFile('install');
 
 // (1) Extract the capture-phase clear-selection dblclick listener from
 // _buildReaderSetupScript. Anchor on the TODO-1028 comment and capture the whole

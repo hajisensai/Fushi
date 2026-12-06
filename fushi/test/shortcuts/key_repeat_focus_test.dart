@@ -6,6 +6,7 @@ import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/utils/components/fushi_focus_ring.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   Future<FushiFocusController> pumpManagedColumn(
@@ -32,6 +33,7 @@ void main() {
         home: FushiFocusRoot(
           child: FushiFocusRing(
             child: wrapWithGlobalNavigation(
+              registry: defaultShortcutRegistry(),
               navigatorKey: navKey,
               child: Builder(
                 builder: (BuildContext context) {

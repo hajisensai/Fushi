@@ -451,7 +451,10 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
 
   /// 同步落地：按 uid LWW 并入一条对端书签。[parentUid] 为 null = 根；父级在本机
   /// 不存在（尚未到达 / 已被本机删）时落到根目录，不丢条目。本机已有同 uid 且
-  /// `updatedAt` 不小于对端时不动（幂等）。返回落地后的本机 id。
+  /// `updatedAt` 不比对端旧时不动（幂等）。返回落地后的本机 id。
+  ///
+  /// 毒戳纪律（BUG-3367）：「对端更新」按 [syncStampNewer] 判（两侧毒戳按 0），落地戳截到
+  /// [capFutureSyncStamp]。[nowMs] 缺省取当前时刻。
   Future<int> upsertWebBrowserBookmarkFromSync({
     required String uid,
     required String title,
@@ -460,7 +463,10 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
     required int position,
     required int createdAt,
     required int updatedAt,
+    int? nowMs,
   }) async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final int landedAt = capFutureSyncStamp(updatedAt, nowMs: now);
     int? parentId;
     if (parentUid != null) {
       final WebBrowserBookmarkRow? parent =
@@ -483,11 +489,13 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
           parentId: Value(parentId),
           position: Value(position),
           createdAt: createdAt,
-          updatedAt: updatedAt,
+          updatedAt: landedAt,
         ),
       );
     }
-    if (existing.updatedAt >= updatedAt) return existing.id;
+    if (!syncStampNewer(updatedAt, existing.updatedAt, nowMs: now)) {
+      return existing.id;
+    }
     // 环保护：对端把文件夹挪进了本机认为是它后代的地方（两端并发移动）——落根。
     if (parentId != null &&
         (parentId == existing.id ||
@@ -504,24 +512,29 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
         url: Value(url),
         parentId: Value(parentId),
         position: Value(position),
-        updatedAt: Value(updatedAt),
+        updatedAt: Value(landedAt),
       ),
     );
     return existing.id;
   }
 
-  /// 同步落地：删掉 uid 被墓碑严格压制（`deletedAt > updatedAt`）的书签行。被删文件夹
-  /// 下仍存活的子项（对端在删除之后新加 / 改过）挂回根目录，不随父级消失。
+  /// 同步落地：删掉 uid 被墓碑严格压制（删除严格新于修改，[compareSyncStamps]：毒戳按 0，
+  /// BUG-3367）的书签行。被删文件夹下仍存活的子项（对端在删除之后新加 / 改过）挂回根
+  /// 目录，不随父级消失。[nowMs] 缺省取当前时刻。
   Future<void> removeWebBrowserBookmarksSuppressedBy(
-    Map<String, int> tombstones,
-  ) async {
+    Map<String, int> tombstones, {
+    int? nowMs,
+  }) async {
     if (tombstones.isEmpty) return;
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final List<WebBrowserBookmarkRow> all = await select(
       webBrowserBookmarks,
     ).get();
     final Set<int> doomed = <int>{
       for (final WebBrowserBookmarkRow r in all)
-        if ((tombstones[r.uid] ?? 0) > r.updatedAt) r.id,
+        if (tombstones[r.uid] case final int t
+            when compareSyncStamps(t, r.updatedAt, nowMs: now) > 0)
+          r.id,
     };
     if (doomed.isEmpty) return;
     await transaction(() async {

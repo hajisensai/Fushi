@@ -6,6 +6,7 @@ import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// TODO-1213：视频加载态覆盖层（有上下文的加载反馈，替代裸 `CircularProgressIndicator`）。
 ///
@@ -184,14 +185,18 @@ class VideoBufferingIndicator extends StatelessWidget {
       seedColor: cs.primary,
       brightness: Brightness.dark,
     );
-    final Widget spinner = isGlassDesign(context) || isEinkTheme(context)
-        ? const FushiCircularProgressIndicator(color: color)
-        : FushiExpressiveLoadingIndicator(
-            size: 64,
-            contained: true,
-            color: chrome.onPrimaryContainer,
-            containerColor: chrome.primaryContainer.withValues(alpha: 0.85),
-          );
+    const Widget plainSpinner = FushiCircularProgressIndicator(color: color);
+    final Widget spinner = FushiSkinSwitch(
+      apple: (_) => plainSpinner,
+      material: (BuildContext context) => isEinkTheme(context)
+          ? plainSpinner
+          : FushiExpressiveLoadingIndicator(
+              size: 64,
+              contained: true,
+              color: chrome.onPrimaryContainer,
+              containerColor: chrome.primaryContainer.withValues(alpha: 0.85),
+            ),
+    );
     if (speed == null) return spinner;
     return Column(
       mainAxisSize: MainAxisSize.min,

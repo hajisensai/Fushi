@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/srs/donation/srs_donation_banner.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
@@ -46,9 +46,6 @@ Widget _app({
       theme: buildFushiThemeData(
         scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
         textTheme: Typography.material2021().black,
-        designSystem: apple
-            ? FushiDesignSystem.cupertino
-            : FushiDesignSystem.material,
         glass: FushiGlassMaterial.off,
         glassDesign: apple,
       ),

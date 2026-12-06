@@ -18,15 +18,15 @@ void main() {
       const PrefKeyFamily<int>(
         prefix: 'audiobook_pos_',
         defaultValue: 0,
-        policy: PrefPolicy.progress,
+        policy: PrefPolicy.unscoped,
         kind: PrefKind.state,
       ),
       PrefKeyFamily.untyped(
         prefix: 'audiobook_pos_at_',
-        policy: PrefPolicy.progress,
+        policy: PrefPolicy.unscoped,
         kind: PrefKind.state,
       ),
-      PrefKeyFamily.untyped(
+      PrefKeyFamily.openNamespace(
         prefix: 'src:',
         policy: PrefPolicy.profile,
         kind: PrefKind.setting,
@@ -64,7 +64,7 @@ void main() {
     test('policyOf：命中的登记按更严合并', () {
       final PrefPolicy p = registry.policyOf('audiobook_pos_at_book');
       expect(p.profileScoped, isFalse);
-      expect(p.backup, PrefBackup.progress);
+      expect(p.backup, PrefBackup.settings);
       // src: 默认随 Profile，书名改名 marker 收紧成内容。
       final PrefPolicy title = registry.policyOf('src:1:override_title://x');
       expect(title.profileScoped, isFalse);
@@ -73,11 +73,90 @@ void main() {
       expect(registry.policyOf('unknown_key'), PrefPolicy.profile);
     });
 
-    test('形状兜底：未登记或运行时段带凭据形状的键照样按凭据拦', () {
+    test('形状兜底：没有声明的键（未登记、只落在开放命名空间里）名字像凭据就按凭据拦', () {
       expect(registry.policyOf('some_new_api_key').redacted, isTrue);
-      expect(registry.policyOf('src:my_token_source:x').redacted, isTrue);
       expect(registry.policyOf('Some_PASSWORD').credential, isTrue);
       expect(registry.policyOf('reader_follow_layout').redacted, isFalse);
+      // 开放命名空间的成员是各自起名的键，没有逐个声明：形状兜底照常生效。
+      expect(registry.isDeclared('src:1:api_token'), isFalse);
+      expect(registry.policyOf('src:1:api_token').credential, isTrue);
+      expect(registry.policyOf('src:my_token_source:x').redacted, isTrue);
+      expect(registry.policyOf('src:1:font'), PrefPolicy.profile);
+    });
+
+    test('已声明键族的运行时段不按形状猜：标识里带 secret / token / password 不是凭据'
+        '（BUG-5618）', () {
+      for (final String id in <String>[
+        'The Secret Garden',
+        'token_ring_handbook',
+        'password-manager-guide',
+        'My Credential Story',
+        'private_key 入門',
+        'api_key_cookbook',
+      ]) {
+        for (final String key in <String>[
+          'audiobook_pos_$id',
+          'audiobook_pos_at_$id',
+          'src:reader_fushi:override_title://fushi://book/$id',
+        ]) {
+          expect(registry.isDeclared(key), isTrue, reason: key);
+          final PrefPolicy p = registry.policyOf(key);
+          expect(p.credential, isFalse, reason: key);
+          expect(p.redacted, isFalse, reason: key);
+          expect(p.backedUp, isTrue, reason: key);
+        }
+        expect(
+          registry.policyOf('audiobook_pos_$id'),
+          PrefPolicy.unscoped,
+          reason: id,
+        );
+        expect(
+          registry.policyOf('src:1:override_title://$id'),
+          PrefPolicy.content,
+          reason: id,
+        );
+      }
+    });
+
+    test('族里真有凭据：把族本身声明成凭据，写死的名字像凭据却没声明的族在构造期被拦', () {
+      final PrefKeyRegistry r = PrefKeyRegistry(<PrefKeyDef>[
+        PrefKeyFamily.untyped(
+          prefix: 'media_source_secret_',
+          policy: PrefPolicy.credentialOnly,
+          kind: PrefKind.state,
+        ),
+      ]);
+      expect(r.policyOf('media_source_secret_42').credential, isTrue);
+      expect(r.has('media_source_secret_42', PrefTrait.notBackedUp), isTrue);
+      for (final PrefKeyFamily<Object?> wide in <PrefKeyFamily<Object?>>[
+        PrefKeyFamily.untyped(
+          prefix: 'media_source_secret_',
+          policy: PrefPolicy.profile,
+          kind: PrefKind.state,
+        ),
+        PrefKeyFamily.untyped(
+          prefix: 'peer_',
+          suffix: '_token',
+          policy: PrefPolicy.unscoped,
+          kind: PrefKind.state,
+        ),
+        PrefKeyFamily.untyped(
+          marker: '/password/',
+          policy: PrefPolicy.local,
+          kind: PrefKind.state,
+        ),
+        PrefKeyFamily.openNamespace(
+          prefix: 'vault_secret:',
+          policy: PrefPolicy.profile,
+          kind: PrefKind.setting,
+        ),
+      ]) {
+        expect(
+          () => PrefKeyRegistry(<PrefKeyDef>[wide]),
+          throwsStateError,
+          reason: wide.pattern,
+        );
+      }
     });
 
     test('select 与 has 同源：枚举形态（固定键 + 键族 + 形状兜底）等于逐键判定', () {
@@ -101,7 +180,10 @@ void main() {
         'src:1:override_title://x',
         'src:1:font',
         'src:my_token_source:x',
+        'src:1:override_title://my_secret_book',
+        'audiobook_pos_my_token_book',
         'media_tracking_bgm_declined_v1',
+        'media_tracking_password_declined_v1',
         'media_tracking_bgm',
         'some_new_api_key',
         'nobody_registered_me',
@@ -114,7 +196,8 @@ void main() {
               selection.families.any(
                 (PrefKeyFamily<Object?> f) => f.matches(key),
               ) ||
-              selection.shapes.any((PrefShapeRule r) => r.matches(key)) ||
+              (!registry.isDeclared(key) &&
+                  selection.shapes.any((PrefShapeRule r) => r.matches(key))) ||
               (selection.coversUnregistered && registry.lookup(key) == null);
           expect(
             selection.contains(key),
@@ -149,7 +232,7 @@ void main() {
                           installScoped: installScoped,
                         ),
       ];
-      expect(all.length, greaterThan(30));
+      expect(all.length, greaterThan(20), reason: '穷举塌了就是假绿');
       for (final PrefPolicy a in all) {
         for (final PrefPolicy b in all) {
           final PrefPolicy merged = a.merge(b);
@@ -165,15 +248,15 @@ void main() {
       }
     });
 
-    test('备份类别的严格顺序：进度 > 内容 > 设置（同时落在进度族和内容族里仍算进度）', () {
+    test('备份类别的严格顺序：内容 > 设置（同时落在设置族和内容族里算内容）', () {
+      // 没有「进度」档：偏好表里不再存进度（v183 `i2/state` 把唯一的进度键族搬进了
+      // `audiobook_progress`）。
       expect(PrefBackup.values, <PrefBackup>[
         PrefBackup.settings,
         PrefBackup.content,
-        PrefBackup.progress,
       ]);
       const String key = 'audiobook_pos_src:1:override_title://x';
-      expect(registry.policyOf(key).backup, PrefBackup.progress);
-      expect(registry.has(key, PrefTrait.progressBackup), isTrue);
+      expect(registry.policyOf(key).backup, PrefBackup.content);
       expect(registry.has(key, PrefTrait.outsideSettingsBackup), isTrue);
     });
 
@@ -275,7 +358,7 @@ void main() {
         () => PrefKeyRegistry(<PrefKeyDef>[
           PrefKeyFamily.untyped(
             prefix: 'pos_',
-            policy: PrefPolicy.progress,
+            policy: PrefPolicy.unscoped,
             kind: PrefKind.state,
           ),
           PrefKeyFamily.untyped(
@@ -286,17 +369,17 @@ void main() {
         ]),
         throwsStateError,
       );
-      // 备份类别冲突同理：内容类固定键落在进度族里，生效是进度，声明不符。
+      // 备份类别冲突同理：设置类固定键落在内容族里，生效是内容，声明不符。
       expect(
         () => PrefKeyRegistry(<PrefKeyDef>[
           PrefKeyFamily.untyped(
             prefix: 'pos_',
-            policy: PrefPolicy.progress,
+            policy: PrefPolicy.content,
             kind: PrefKind.state,
           ),
           PrefKey.untyped(
             'pos_title',
-            policy: PrefPolicy.content,
+            policy: PrefPolicy.unscoped,
             kind: PrefKind.state,
           ),
         ]),
@@ -307,7 +390,7 @@ void main() {
     test('形状兜底可扩展：只收紧同步的规则不动其它通道，声明成可同步的固定键被拦', () {
       const PrefShapeRule windowShape = PrefSubstringShapeRule(
         name: 'non-portable',
-        policy: PrefPolicy.unsyncableOnly,
+        policy: PrefPolicy.profileUnsynced,
         substrings: <String>['window'],
       );
       final PrefKeyRegistry r = PrefKeyRegistry(

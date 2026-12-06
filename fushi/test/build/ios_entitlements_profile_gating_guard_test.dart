@@ -103,20 +103,20 @@ void main() {
     expect(entitlementKeys(), contains(appGroup));
     final String step = signingStep();
     // 主 app 描述文件与扩展描述文件都得带 group（值也要对得上）才算授予。
-    expect(
-      step,
-      contains(
-        "Print :Entitlements:$appGroup' \"\$PROFILE_PLIST\" 2>/dev/null "
-        '| grep -qF "\$APP_GROUP"',
-      ),
-    );
-    expect(
-      step,
-      contains(
-        "Print :Entitlements:$appGroup' \"\$W_PLIST\" 2>/dev/null "
-        '| grep -qF "\$APP_GROUP"',
-      ),
-    );
+    // 断言语义：同一条命令既用 PlistBuddy 读该描述文件的 application-groups，
+    // 又用 grep -qF 匹配 $APP_GROUP；不绑死管道 / 进程替换的写法（BUG-5627
+    // 把 `| grep -q` 改成了 `grep -q < <(...)`）。
+    for (final String plist in <String>[r'$PROFILE_PLIST', r'$W_PLIST']) {
+      final bool probed = step
+          .split('\n')
+          .any(
+            (String line) =>
+                line.contains('PlistBuddy') &&
+                line.contains("Print :Entitlements:$appGroup' \"$plist\"") &&
+                line.contains('grep -qF "\$APP_GROUP"'),
+          );
+      expect(probed, isTrue, reason: '$plist 没有按 \$APP_GROUP 核对 App Group');
+    }
     // 没授予：删掉这项并把扩展整个摘掉，不能只删 key 留下读不到快照的扩展。
     final int drop = step.indexOf("Delete :$appGroup' \"\$ENTITLEMENTS_FILE\"");
     final int strip = step.indexOf('widgets_target.rb strip ios');

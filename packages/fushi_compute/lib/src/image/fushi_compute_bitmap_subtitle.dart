@@ -119,41 +119,47 @@ typedef _ComposeDart =
 
 /// 位图字幕的 DVB 像素串（测量 / 区域渲染，`ffc_image_dvb_*`）与黑底合成
 /// （`ffc_image_compose_indexed`）。只有原生这一份实现；库或符号缺失抛
-/// [FushiComputeUnavailableError]。PGS / VobSub 的 RLE 解码也在这里（单份实现）。
+/// [NativeLibraryUnavailableError]。PGS / VobSub 的 RLE 解码也在这里（单份实现）。
 ///
 /// 输出写进 arena 缓冲后拷回 Dart 堆：渲染跑在 `Isolate.run` 里、结果经 `Isolate.exit`
 /// 移交，挂 finalizer 的原生内存会在工作 isolate 退出时被释放（见 `FushiComputeImage`）。
 class FushiComputeBitmapSubtitle {
   FushiComputeBitmapSubtitle._(FushiCompute lib)
-    : _pgs = lib.library.lookupFunction<_PgsC, _PgsDart>(
+    : _pgs = NativeFn(
         'ffc_image_pgs_rle_decode',
+        (String s) => lib.library.lookupFunction<_PgsC, _PgsDart>(s),
       ),
-      _dvd = lib.library.lookupFunction<_DvdC, _DvdDart>(
+      _dvd = NativeFn(
         'ffc_image_dvd_rle_decode',
+        (String s) => lib.library.lookupFunction<_DvdC, _DvdDart>(s),
       ),
-      _dvbSize = lib.library.lookupFunction<_DvbSizeC, _DvbSizeDart>(
+      _dvbSize = NativeFn(
         'ffc_image_dvb_object_size',
+        (String s) => lib.library.lookupFunction<_DvbSizeC, _DvbSizeDart>(s),
       ),
-      _dvbRender = lib.library.lookupFunction<_DvbRenderC, _DvbRenderDart>(
+      _dvbRender = NativeFn(
         'ffc_image_dvb_render_region',
+        (String s) =>
+            lib.library.lookupFunction<_DvbRenderC, _DvbRenderDart>(s),
       ),
-      _compose = lib.library.lookupFunction<_ComposeC, _ComposeDart>(
+      _compose = NativeFn(
         'ffc_image_compose_indexed',
+        (String s) => lib.library.lookupFunction<_ComposeC, _ComposeDart>(s),
       );
 
-  final _PgsDart _pgs;
-  final _DvdDart _dvd;
-  final _DvbSizeDart _dvbSize;
-  final _DvbRenderDart _dvbRender;
-  final _ComposeDart _compose;
+  final NativeFn<_PgsDart> _pgs;
+  final NativeFn<_DvdDart> _dvd;
+  final NativeFn<_DvbSizeDart> _dvbSize;
+  final NativeFn<_DvbRenderDart> _dvbRender;
+  final NativeFn<_ComposeDart> _compose;
 
   static FushiComputeBitmapSubtitle? _instance;
 
-  /// 默认库上的绑定；库不可用或缺本域符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的绑定；库不可用或缺本域符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeBitmapSubtitle get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeBitmapSubtitle bind(FushiCompute lib) {
     try {
       return FushiComputeBitmapSubtitle._(lib);
@@ -162,10 +168,11 @@ class FushiComputeBitmapSubtitle {
     }
   }
 
-  static void _check(String symbol, int status) {
-    if (status != FfcStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: status $status');
-    }
+  static void _check<F extends Object>(
+    NativeFn<F> fn,
+    int Function(F f) invoke,
+  ) {
+    FushiCompute.require().calls.check(fn, invoke);
   }
 
   static Pointer<Uint8> _copyIn(Uint8List bytes, Arena arena) {
@@ -192,8 +199,8 @@ class FushiComputeBitmapSubtitle {
     return using((Arena arena) {
       final Pointer<Uint8> out = NativeScratch.output.reserve(outLen);
       _check(
-        'ffc_image_pgs_rle_decode',
-        _pgs(_scratchIn(rle), rle.length, width, height, out, outLen),
+        _pgs,
+        (f) => f(_scratchIn(rle), rle.length, width, height, out, outLen),
       );
       return Uint8List.fromList(out.asTypedListOutOfLine(outLen));
     });
@@ -215,8 +222,8 @@ class FushiComputeBitmapSubtitle {
     return using((Arena arena) {
       final Pointer<Uint8> out = NativeScratch.output.reserve(outLen);
       _check(
-        'ffc_image_dvd_rle_decode',
-        _dvd(
+        _dvd,
+        (f) => f(
           _scratchIn(packet),
           packet.length,
           width,
@@ -236,8 +243,8 @@ class FushiComputeBitmapSubtitle {
       using((Arena arena) {
         final Pointer<Uint32> out = arena<Uint32>(2);
         _check(
-          'ffc_image_dvb_object_size',
-          _dvbSize(
+          _dvbSize,
+          (f) => f(
             _copyIn(top, arena),
             top.length,
             bottom == null ? nullptr : _copyIn(bottom, arena),
@@ -277,8 +284,8 @@ class FushiComputeBitmapSubtitle {
         s.y = o.y;
       }
       _check(
-        'ffc_image_dvb_render_region',
-        _dvbRender(
+        _dvbRender,
+        (f) => f(
           width,
           height,
           depth,
@@ -332,8 +339,8 @@ class FushiComputeBitmapSubtitle {
         s.sourceY = l.sourceY;
       }
       _check(
-        'ffc_image_compose_indexed',
-        _compose(
+        _compose,
+        (f) => f(
           ls,
           layers.length,
           originX,

@@ -11,9 +11,9 @@ import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/game_identity_index.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联标签同步：小说 / 漫画（epub）、字幕书、视频、合集、游戏的标签在两端保持一致
 /// （加入 / 移除 / 改名 / 删标签都传播，不复活），游戏按跨端身份对号。
@@ -35,7 +35,7 @@ void main() {
       bookKey: bookKey,
       title: bookKey,
       epubPath: '/tmp/$bookKey.epub',
-      extractDir: '/tmp/$bookKey',
+      extractDir: rootRegistry.toStored('/tmp/$bookKey'),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: 0,
@@ -47,7 +47,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(uid),
-      videoPath: Value('/abs/$uid.mp4'),
+      videoPath: Value(rootRegistry.toStored('/abs/$uid.mp4')),
     ),
   );
 
@@ -55,7 +55,7 @@ void main() {
     SrtBooksCompanion.insert(
       uid: uid,
       title: uid,
-      srtPath: '/abs/$uid.srt',
+      srtPath: rootRegistry.toStored('/abs/$uid.srt'),
       importedAt: 1,
     ),
   );
@@ -71,8 +71,8 @@ void main() {
       GalgamesCompanion.insert(
         id: id,
         name: name ?? id,
-        exePath: exe ?? 'Z:\\vn\\$id\\$id.exe',
-        workdir: 'Z:\\vn\\$id',
+        exePath: rootRegistry.toStored(exe ?? 'Z:\\vn\\$id\\$id.exe'),
+        workdir: rootRegistry.toStored('Z:\\vn\\$id'),
         addedAt: 1700000000000,
       ),
     );
@@ -95,7 +95,7 @@ void main() {
   Future<Set<String>> names(Future<List<BookTagRow>> rows) async =>
       (await rows).map((BookTagRow t) => t.name).toSet();
 
-  /// 模拟一轮 client ↔ host 标签同步（与 SyncOrchestrator._syncTagsLive 同形）。
+  /// 模拟一轮 client ↔ host 标签同步（与 清单内核 manifest_sync.part.dart 同形）。
   Future<void> syncPair(FushiDatabase client, FushiDatabase host) async {
     final TagManifest remote = await loadLocalTagManifest(host);
     await applyTagManifest(client, remote);
@@ -409,7 +409,7 @@ void main() {
                 tracks: <MusicTracksCompanion>[
                   MusicTracksCompanion.insert(
                     trackUid: '$uid-t',
-                    path: '/m/$uid/01.mp3',
+                    path: rootRegistry.toStored('/m/$uid/01.mp3'),
                     title: '01',
                     albumUid: Value<String?>(uid),
                     fileMtimeAt: 1,
@@ -600,7 +600,7 @@ void main() {
       await seedGame(db, 'g2', name: 'dup', exe: 'X:\\a.exe');
       final GameIdentityIndex index = await GameIdentityIndex.load(db);
       expect(index.wireIdentity('g1').key, 'g1');
-      expect(index.resolve(<String>['g1']), 'g1');
+      expect(index.resolve(<String>['g1']).matchedId, 'g1');
     });
   });
 
@@ -633,7 +633,45 @@ void main() {
         (await GameIdentityIndex.load(
           client,
         )).resolve(<String>['vndb:v4', 'exe:z:/vn/h1/h1.exe', 'title:clannad']),
-        isNull,
+        isA<GameIdentityConflicting>().having(
+          (GameIdentityConflicting r) => r.localId,
+          'localId',
+          'c1',
+        ),
+      );
+    });
+
+    // 拍板 design-b7-backup-game-identity：同 id 即同一款是第一级，在线同步同样适用——
+    // 备份恢复出来的库保留原 id，之后一边重新刮削成另一个条目，仍是同一行。
+    test('裸 id 命中但刮削 id 冲突：在线同步仍对上同一行', () async {
+      final FushiDatabase host = memDb();
+      final FushiDatabase client = memDb();
+      await seedGame(
+        host,
+        '1700000000000001',
+        name: 'Clannad',
+        sources: <String, String>{'vndb': 'v4'},
+      );
+      await host.addTagToGame('1700000000000001', await tagId(host, '原版'));
+      await seedGame(
+        client,
+        '1700000000000001',
+        name: 'Clannad FV',
+        sources: <String, String>{'vndb': 'v999'},
+      );
+      await syncPair(client, host);
+      expect(await names(client.getTagsForGame('1700000000000001')), <String>{
+        '原版',
+      }, reason: 'id 是添加时刻铸出的行身份，比刮削 id 硬');
+      expect(
+        (await GameIdentityIndex.load(
+          client,
+        )).resolve(<String>['vndb:v4', '1700000000000001']),
+        isA<GameIdentityMatched>().having(
+          (GameIdentityMatched r) => r.id,
+          'id',
+          '1700000000000001',
+        ),
       );
     });
 
@@ -682,15 +720,14 @@ void main() {
         await seedVideo(db, 'v');
       }
       const String token = 'tags-token';
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_tags_srv').path,
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: LocalLibraryHostService(
-          db: hostDb,
+        libraryService: partialLibraryHost(
+          database: () => hostDb,
           dictionaryResourceRoot: Directory.systemTemp,
-          packages: SyncAssetPackageService(db: hostDb),
           refreshDictionaryCache: () async {},
           runExclusive: (Future<void> Function() body) => body(),
         ),
@@ -702,7 +739,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );
@@ -714,18 +751,13 @@ void main() {
         dictionaryResourceRoot: Directory.systemTemp,
         audioDatabaseRoot: Directory.systemTemp,
         tempDir: Directory.systemTemp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: false,
+        enabled: const <SyncToggle>{SyncToggle.favorites},
       );
 
       await clientDb.addTagToBook('b', await tagId(clientDb, '收藏'));
       await hostDb.addTagToVideoBook('v', await tagId(hostDb, '重温'));
       final SyncRunReport report = SyncRunReport();
-      await orchestrator.syncTagsLiveForTest(report, backend);
+      await orchestrator.runKinds(report, const <SyncKindId>{SyncKindId.tags});
       expect(report.errors, isEmpty);
       expect(report.tagsUpdated, 1);
       expect(await names(hostDb.getTagsForBook('b')), <String>{'收藏'});
@@ -830,6 +862,7 @@ void main() {
         mergeLockCredentials(
           (verifier: 'b', updatedAt: 3),
           (verifier: 'a', updatedAt: 3),
+          nowMs: 1000,
         ),
         (verifier: 'b', updatedAt: 3),
       );
@@ -837,6 +870,7 @@ void main() {
         mergeLockCredentials(
           (verifier: null, updatedAt: 3),
           (verifier: 'a', updatedAt: 3),
+          nowMs: 1000,
         ),
         (verifier: 'a', updatedAt: 3),
       );

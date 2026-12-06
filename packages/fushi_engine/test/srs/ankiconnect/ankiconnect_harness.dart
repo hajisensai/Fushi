@@ -7,8 +7,9 @@ import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_media.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
-import '../support/srs_test_storage.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+
+import '../support/srs_test_storage.dart';
 
 const String kAcProfile = '01928c3e-0000-7000-8000-0000000000ac';
 
@@ -45,6 +46,7 @@ class AcHarness {
         bootClockMs: () => 0,
       ),
       styles: styles,
+      engine: FfiFsrsEngine.create(),
     );
     final AcHarness h = AcHarness._(store);
     h.handler = SrsAnkiConnectHandler(

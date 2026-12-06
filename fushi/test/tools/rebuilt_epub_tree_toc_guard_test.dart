@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+
 /// 守卫：EPUB 解压树换了（或 OPF 续了章）之后，目录必须和章节一起写回（UXtYShn4Yj）。
 ///
 /// `EpubImporter.rebuildExtractedInPlace` / `reparseExtractedBook` /

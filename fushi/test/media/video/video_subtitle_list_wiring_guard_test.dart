@@ -188,11 +188,11 @@ void main() {
   group('TODO-613 subtitle-list auto-scroll persistence wiring', () {
     test('jump panel reads the persisted auto-scroll value on open', () {
       // 接线断言对 dart format 的换行容忍：源里 initialAutoScroll: 与
-      // appModel.videoSubtitleListAutoScroll 可能被折到两行（subtitle.part.dart
+      // appModel.prefsRepo.videoSubtitleListAutoScroll 可能被折到两行（subtitle.part.dart
       // 缩进较深时会换行），用 \s+ 匹配而非写死单空格。
       expect(
         RegExp(
-          r'initialAutoScroll:\s*appModel\.videoSubtitleListAutoScroll,',
+          r'initialAutoScroll:\s*appModel\.prefsRepo\.videoSubtitleListAutoScroll,',
         ).hasMatch(src),
         isTrue,
         reason:
@@ -208,7 +208,7 @@ void main() {
         // 写死点号紧邻会让这条守卫在无关改动上假红。
         RegExp(
           r'onAutoScrollChanged:\s*\(bool value\)\s*=>\s*unawaited\(\s*'
-          r'appModel\s*\.\s*setVideoSubtitleListAutoScroll\(value\)',
+          r'appModel\s*\.\s*prefsRepo\s*\.\s*setVideoSubtitleListAutoScroll\(value\)',
         ).hasMatch(src),
         isTrue,
         reason:

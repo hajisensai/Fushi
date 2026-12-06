@@ -15,11 +15,15 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_seed.dart';
+import '../helpers/video_progress_fields.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 /// iPad 经互联看电脑上的视频，与「下载到本机再看」的三处差异（反馈 _sZllpFQWm）：
 ///
@@ -72,15 +76,14 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final Directory dictRoot = Directory(p.join(tmp.path, 'dicts'))
       ..createSync(recursive: true);
-    svc = LocalLibraryHostService(
-      db: db,
+    svc = partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: dictRoot,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       scrapeController: () async => null,
     );
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: tmp.path,
       port: 0,
       token: token,
@@ -108,14 +111,14 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/kon-s1e1',
           title: '冬日！',
-          videoPath: s1.path,
+          videoPath: rootRegistry.toStored(s1.path),
         ),
       );
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/kon-s2e1',
           title: '企划会议！',
-          videoPath: s2.path,
+          videoPath: rootRegistry.toStored(s2.path),
         ),
       );
 
@@ -177,7 +180,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'local-e2',
           title: 'Show S01E02',
-          videoPath: '/videos/Show/Show S01E02.mkv',
+          videoPath: rootRegistry.toStored('/videos/Show/Show S01E02.mkv'),
         ),
       );
       final VideoBookRow local = (await db.getVideoBookByBookUid('local-e2'))!;
@@ -212,7 +215,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: '集名 $uid',
-            videoPath: f.path,
+            videoPath: rootRegistry.toStored(f.path),
           ),
         );
       }
@@ -312,7 +315,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: uid,
-            videoPath: f.path,
+            videoPath: rootRegistry.toStored(f.path),
           ),
         );
         final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
@@ -368,7 +371,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep01',
           title: '刮削后的集名',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
         ),
       );
 
@@ -431,7 +434,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/stream',
           title: 'Stream',
-          videoPath: 'https://example.com/a.mp4',
+          videoPath: rootRegistry.toStored('https://example.com/a.mp4'),
         ),
       );
       expect(
@@ -456,8 +459,10 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep01',
           title: 'Ep01',
-          videoPath: video.path,
-          subtitleSource: Value<String?>(downloaded.path),
+          videoPath: rootRegistry.toStored(video.path),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(downloaded.path),
+          ),
         ),
       );
 
@@ -502,8 +507,10 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep02',
           title: 'Ep02',
-          videoPath: video.path,
-          subtitleSource: Value<String?>(downloaded.path),
+          videoPath: rootRegistry.toStored(video.path),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(downloaded.path),
+          ),
         ),
       );
       expect(
@@ -524,8 +531,10 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep03',
           title: 'Ep03',
-          videoPath: video.path,
-          subtitleSource: const Value<String?>('embedded:0'),
+          videoPath: rootRegistry.toStored(video.path),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull('embedded:0'),
+          ),
         ),
       );
       expect(await svc.resolveVideoSubtitle('video/ep03'), isNull);
@@ -540,12 +549,14 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/playlist',
           title: 'Playlist',
-          videoPath: video.path,
-          subtitleSource: Value<String?>(downloaded.path),
-          playlistJson: Value<String?>(
-            jsonEncode(<Map<String, String>>[
-              <String, String>{'path': video.path, 'title': 'a'},
-              <String, String>{'path': other.path, 'title': 'b'},
+          videoPath: rootRegistry.toStored(video.path),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(downloaded.path),
+          ),
+          playlistJson: Value<List<StoredPlaylistEntry>?>(
+            storedPlaylist(<({String title, String path})>[
+              (title: 'a', path: video.path),
+              (title: 'b', path: other.path),
             ]),
           ),
         ),
@@ -583,17 +594,20 @@ void main() {
       );
     }
 
-    test('host 只有行位置（无 prefs）：清单戳是 importedAt，与 GET 相同', () async {
+    // 第 3 批 H1：断点只有 `video_progress` 一份（不再是「行位置 + prefs」两份取较新），
+    // 时刻未知的断点戳就是 0（迁移时 `last_played_at` 为空的存量断点），不拿 importedAt
+    // 冒充；清单与 GET 读同一行，给出同一对 (位置, 戳)。
+    test('时刻未知的断点（戳 0）：清单与 GET 相同，不拿 importedAt 冒充戳', () async {
       const int importedMs = 1700000000000;
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/row-only',
           title: 'Row only',
-          videoPath: writeVideo('RowOnly.mkv', 16).path,
-          lastPositionMs: const Value(90000),
+          videoPath: rootRegistry.toStored(writeVideo('RowOnly.mkv', 16).path),
           importedAt: const Value(importedMs),
         ),
       );
+      await seedVideoProgress(db, 'video/row-only', positionMs: 90000);
 
       final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
         'video/row-only',
@@ -601,37 +615,7 @@ void main() {
       final ({int positionMs, int updatedAtMs}) viaGet = await endpointPosition(
         'video/row-only',
       );
-      expect(viaGet, (positionMs: 90000, updatedAtMs: importedMs));
-      expect(listed, viaGet);
-    });
-
-    test('prefs 戳早于 importedAt：清单与 GET 取同一个胜者', () async {
-      const int importedMs = 1700000000000;
-      await db.upsertVideoBook(
-        VideoBooksCompanion.insert(
-          bookUid: 'video/both',
-          title: 'Both',
-          videoPath: writeVideo('Both.mkv', 16).path,
-          lastPositionMs: const Value(90000),
-          importedAt: const Value(importedMs),
-        ),
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/both'),
-        30000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/both'),
-        importedMs - 1000,
-      );
-
-      final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
-        'video/both',
-      );
-      final ({int positionMs, int updatedAtMs}) viaGet = await endpointPosition(
-        'video/both',
-      );
-      expect(viaGet, (positionMs: 90000, updatedAtMs: importedMs));
+      expect(viaGet, (positionMs: 90000, updatedAtMs: 0));
       expect(listed, viaGet);
     });
 
@@ -641,19 +625,13 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/newer',
           title: 'Newer',
-          videoPath: writeVideo('Newer.mkv', 16).path,
-          lastPositionMs: const Value(90000),
+          videoPath: rootRegistry.toStored(writeVideo('Newer.mkv', 16).path),
           importedAt: const Value(importedMs),
         ),
       );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/newer'),
-        120000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/newer'),
-        importedMs + 5000,
-      );
+      await seedVideoProgress(db, 'video/newer', positionMs: 90000);
+      await setTestVideoPositionMs(db, 'video/newer', 120000);
+      await setTestVideoPositionAt(db, 'video/newer', importedMs + 5000);
 
       final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
         'video/newer',

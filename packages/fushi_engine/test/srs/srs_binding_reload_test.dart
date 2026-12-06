@@ -59,8 +59,7 @@ void main() {
   );
 
   Future<Map<String, Object?>> addSalt(SrsDbStore s) async =>
-      (await s.sync2Command(<String, Object?>{
-        'op': 'collection_salts_add',
+      (await s.sync2Command(SrsKernelOp.collectionSaltsAdd, <String, Object?>{
         'salts': <String>[kExtraSalt],
         'now': now,
       })).map;
@@ -138,7 +137,7 @@ void main() {
     final SrsStorage primary = await storage(SrsOpenMode.primary);
     final SrsDbStore a = await open(primary, kProfileA);
     final String bindingBefore = a.bindingKey!;
-    a.debugBindingReloadFailure = StateError('injected reload failure');
+    a.debugBindingReloadFailure = Exception('injected reload failure');
 
     expect((await addSalt(a))['outcome'], 'saltsAdded');
     expect(a.debugBindingStale, isTrue);

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/startup/startup_stall_deadline.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
 import 'package:fushi/src/utils/misc/hang_watchdog_log.dart';
@@ -112,7 +113,7 @@ void main() {
       ),
       now: DateTime(2026, 1, 2, 3, 4, 5),
     );
-    final String? content = HangWatchdogLog.readAndClear(log);
+    final String? content = readAndClearTextFile(log);
     expect(content, contains('last phase reached=(none)'));
     expect(content, contains('firstFrameRasterized=unknown'));
     expect(log.readAsStringSync(), isEmpty);

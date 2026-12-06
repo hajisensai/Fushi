@@ -9,25 +9,20 @@ enum ShortcutScope {
   // 「返回上一级」这一件事的唯一归属地（用户拍板：Esc 一键从任何界面退一层，
   // 且退书 / 退漫画 / 退视频只能有**一个**配置项）。
   //
-  // 为什么是独立 scope 而不是塞进 global：媒体页（reader/manga/video）都只解析
-  // 自己那一组 co-active scope，若把「返回」留在 global 就得让它们连 home 组一起
-  // 解析——那会把 home+global+reader+audiobook 串成一个巨大的 co-active 组，
-  // reader 的 Ctrl+F（readerOpenNavigation）与 home 的 Ctrl+F（homeFocusSearch）
-  // 这类**本就永不同时激活**的键会被冲突检测误判成撞键。universal 自成一组，由
-  // 每个表面在**自己 scope 未命中之后**兜底解析，故：
+  // 为什么是独立 scope 而不是塞进 global：「返回」要在**每个**界面上兜底，而 global
+  // 的其余动作（整页滚动、全屏……）只在部分界面上页内解析。各界面把 universal 排在
+  // 自己的页面 scope **之后**（见 `ShortcutSurface.layers`），故：
   //   · 页面专属键永远优先（阅读器内手柄 B 仍是 audiobookPrevSentence 上一句，
-  //     不被「返回」夺舍——这是 TODO-700 T1/T2 的既有约束，不得回归）；
-  //   · 页面没占用的键才落到「返回上一级」。
-  // ⚠️ 代价说明：正因为它是兜底，页面 scope 绑了同一个键就会**静默遮蔽**它，而
-  // 冲突检测（只扫 co-active 组）看不见。守卫 `universal_back_test` 因此对着默认
-  // 表核一遍「universal 的默认键不得被任何页面 scope 的默认键遮蔽」，B 在 reader
-  // 组是唯一登记在案的有意例外。
+  //     不被「返回」夺舍——TODO-700 T1/T2 的既有约束，登记为分派计划里的有意遮蔽）；
+  //   · 页面没占用的键才落到「返回上一级」；
+  //   · 用户把返回键绑给某个页面动作时，冲突检测从同一张分派计划推出「遮蔽」并报出，
+  //     不会再出现「绑完那个页面就退不出去」。
   universal,
 
   // TODO-1066：桌面「app 外全局查词」的系统级触发热键作用域。此 scope 的动作
-  // **不经 resolveKeyboard / 页面派发**，而是由 GlobalLookupController 直接读其
+  // **不经 resolve / 页面派发**，而是由 GlobalLookupController 直接读其
   // 绑定注册到操作系统级 hotkey_manager（默认 Ctrl+Alt+D）。它跨页面常驻、不与
-  // 任何应用内页面的键盘绑定竞争，故自成独立 co-active 组，冲突检测只扫自己，
+  // 任何应用内页面的键盘绑定竞争，但它先于页面把键拿走（OS 级吞键），故作为抢占层登记进每个界面的分派计划，
   // 绝不与 global/home 等页面 scope 互相牵连。仅桌面（Windows）有意义。
   globalExternal,
 
@@ -42,7 +37,7 @@ enum ShortcutScope {
   // app 内浏览器（多标签页 WebView 外壳）。与 video / manga 同理是独立界面：页面只
   // 解析自己这一组绑定，未命中再兜底 universal（Esc 返回）。动作集是桌面浏览器的
   // 肌肉记忆（新建 / 关闭标签页、地址栏、页内查找、缩放…），与任何其它页面都不
-  // 同时激活，故自成 co-active 组。
+  // 同时激活，分派计划见 `ShortcutSurface`。
   webBrowser,
   // 音乐播放（播放 / 上下曲 / ±5 s）。曲库页与播放页（歌词页）都解析，与视频 / 阅读器
   // 不同时激活。
@@ -50,11 +45,11 @@ enum ShortcutScope {
   // 音乐全屏播放页 / 歌词页**独有**的键（拍板台 vo1KPp0_Rh：裸 ←/→ ±5 秒，与视频页
   // 习惯一致）。曲库页的裸方向键是网格焦点移动，不能被播放控制夺走，所以这组绑定单独
   // 成 scope、只在播放页解析：播放页先解析本 scope、未命中再解析 [music]；曲库页只解析
-  // [music]。两者在播放页同时激活，故与 music 同一 co-active 组。
+  // [music]。两者在播放页同时激活，分派计划见 `ShortcutSurface.musicPlayer`。
   musicPlayer,
   // SRS 复习页（翻面 / 四个评分 / 重播音频 / 撤销 / 卡面缩放，反馈 itlb0djDq6 要求可改键）。
   // 复习页只解析自己这一组绑定，未命中的键（Esc / Alt+← / 手柄 B）冒泡到根上由
-  // universal 的「返回上一级」兜底，故自成 co-active 组。
+  // universal 的「返回上一级」兜底，分派计划见 `ShortcutSurface`。
   srsReview,
   // 「焦点导航」：上 / 下 / 左 / 右移焦 + 确认（反馈 bjPjRHsaUy，所有者拍板）。
   // 设置页里显示为「焦点导航」分组；枚举名 `gamepad` 与动作名 `dpad*` 是**冻结**
@@ -66,7 +61,7 @@ enum ShortcutScope {
   // `global_navigation.dart` 的硬编码收进注册表，用户可给焦点移动加 WASD /
   // Shift+方向键之类的备选键，在左右键被句子导航占用的媒体页里也能把焦点移到按钮上。
   //
-  // 与页面的优先级：本作用域自成 co-active 组，与 universal 一样是**兜底**——页面
+  // 与页面的优先级：本作用域是 app 根的**通用兜底层**——页面
   // scope（阅读器 / 有声书 / 视频…）先解析，页面没占用的键才落到焦点导航。所以
   // 默认的裸方向键在媒体页仍是翻页 / seek / 句子导航（行为不变），用户要在这些页面
   // 移焦就给焦点导航绑一个页面没占用的键。
@@ -76,99 +71,25 @@ enum ShortcutScope {
   // docs/specs/2026-11-22-gamepad-lookup-unification-design.md）：模式激活期间
   // 十字键挪光标、右摇杆左右调选区右端、X/Y 制卡/发音……全部按本 scope 解析，
   // 可在设置里改键。**只在模式激活时解析**（模式在页面派发之前截键），模式关着时
-  // 这些键照常归页面，所以它不与任何页面 scope 同时解析，自成 co-active 组。
+  // 这些键照常归页面，所以它自成一个界面（`ShortcutSurface.controllerLookup`）。
   // 进入模式的键（按住 L1 / Select）不在这里：由偏好 `controller_lookup_style` 决定。
   controllerLookup,
 
   // 查词弹窗内部的导航动作（Yomitan 式「上/下一个词条」）。这些动作**不经
-  // resolveKeyboard / 页面派发**：弹窗内容是 WebView，输入事件先到 WebView 的
+  // resolve / 页面派发**：弹窗内容是 WebView，输入事件先到 WebView 的
   // JS，故绑定由 popup_settings_injection 注入给 popup.js，命中即调
   // fushiFocusDictionaryEntryMove。它跨所有弹窗宿主（阅读器 / 视频 / 首页词典 /
-  // 桌面全局查词窗）常驻，与任何页面 scope 都不竞争，故自成独立 co-active 组。
+  // 桌面全局查词窗）常驻，自成一个界面（`ShortcutSurface.dictionaryPopup`）。
   dictionaryPopup;
 
-  // Scopes that are resolved together on the same page. The reader page
-  // resolves reader + audiobook bindings; the home page resolves home + global.
-  // Because the page tries these scopes in sequence, a single physical key can
-  // only ever trigger one of them, so a binding shared across a co-active group
-  // is a real conflict (the later scope silently never fires). Conflict
-  // detection must therefore scan the whole group, not just one scope. This is
-  // the single source of truth both the pages and the registry rely on.
-  /// ⚠️ [universal]（「返回上一级」）**刻意不进任何组**，它与页面 scope 的关系不是
-  /// 「同时解析、谁先声明谁赢」，而是「页面全都没中才轮到」——单向遮蔽，且这个方向
-  /// 上有一个**有意**的既存例外：书内手柄 B 归有声书「上一句」，返回键在阅读器被它
-  /// 吃掉正是 TODO-700 约束2/4 要的效果。把 universal 并进各组会让默认表自带一条
-  /// 需要开例外的「冲突」，反而侵蚀这套冲突检测的可信度。
-  ///
-  /// 代价（已知限制，不要以为它被覆盖了）：用户在设置页把 Esc 之类的返回键绑给某个
-  /// 页面动作时，**不会**收到冲突提示，绑完那个页面就退不出去（改回来即可恢复）。
-  /// 默认表这一侧由 `universal_back_test` 的静态守卫逐平台钉死：任何页面 scope 的
-  /// 默认键盘绑定都不得与 globalBack 撞键，手柄侧只放行登记在案的 B。
-  List<ShortcutScope> get coactiveScopes {
-    switch (this) {
-      case reader:
-      case audiobook:
-        return const <ShortcutScope>[reader, audiobook];
-      case home:
-      case global:
-        return const <ShortcutScope>[home, global];
-      // The video player page is a standalone surface: it resolves only its own
-      // bindings, so the video scope is its own co-active group. Conflict
-      // detection therefore scans just video.
-      case video:
-        return const <ShortcutScope>[video];
-      // 漫画阅读器同样是独立界面：只解析自己的绑定，故自成 co-active 组，
-      // 冲突检测只扫 manga（与 video 同理）。
-      case manga:
-        return const <ShortcutScope>[manga];
-      // app 内浏览器同样是独立界面：只解析自己的绑定，自成 co-active 组，冲突检测
-      // 只扫 webBrowser（与 video / manga 同理）。
-      case webBrowser:
-        return const <ShortcutScope>[webBrowser];
-      // 音乐：播放页（歌词页）先解析 musicPlayer、再解析 music，曲库页只解析 music
-      // （见 music_shortcuts.dart 的 MusicShortcutSurface）。两者在播放页同时激活，
-      // 冲突检测要扫整组；与 video / manga 等其它页面不同时激活。
-      case music:
-      case musicPlayer:
-        return const <ShortcutScope>[musicPlayer, music];
-      // SRS 复习页只解析自己的绑定（与 music / video 同理），自成 co-active 组。
-      case srsReview:
-        return const <ShortcutScope>[srsReview];
-      // gamepad（dpad 四向）是独立 co-active 组：dpad 绑定永不与 reader/home 的
-      // 按钮跨组冲突，冲突检测只扫 gamepad 自身。
-      case gamepad:
-        return const <ShortcutScope>[gamepad];
-      // 手柄查词模式只在模式激活时、由 `ControllerLookupMode` 单独解析（它在页面
-      // 派发之前截键），与任何页面 scope 都不在同一次解析里，自成 co-active 组。
-      case controllerLookup:
-        return const <ShortcutScope>[controllerLookup];
-      // globalExternal（系统级 app 外查词）是独立 co-active 组：**运行时解析**永不与
-      // 任何应用内 scope 牵连（`resolveMouse` / `reverse_binding_index` 都按这里扫）。
-      //
-      // ⚠ 但「冲突检测只扫自己」这句自 TODO-1066 起已不再成立：键盘那条走 win32
-      // `RegisterHotKey`（OS 级），手柄那条在 `GamepadService` 里排在页面 Actions
-      // **之前**——两者在 app 内都会抢走页面的那个键。所以手柄冲突检测额外扫这一组，
-      // 见 `FushiShortcutRegistry.hasGamepadConflict`；那里只改检测、不动本表，因为
-      // 本表同时喂运行时解析。
-      case globalExternal:
-        return const <ShortcutScope>[globalExternal];
-      // universal（「返回上一级」）是独立 co-active 组：它由每个表面在自身 scope
-      // 未命中后兜底解析，与任何页面 scope 都不在同一次解析里竞争，故冲突检测只
-      // 扫自己。跨组遮蔽由 `universal_back_test` 的默认表守卫兜住（见枚举注释）。
-      case universal:
-        return const <ShortcutScope>[universal];
-      // dictionaryPopup（查词弹窗内导航）同理是独立 co-active 组：它的绑定由弹窗
-      // WebView 的 JS 消费，永不与任何页面 scope 的键位竞争，冲突检测只扫自己。
-      case dictionaryPopup:
-        return const <ShortcutScope>[dictionaryPopup];
-    }
-  }
+  // 各界面按什么顺序解析哪些 scope、冲突检测按什么判，唯一登记在
+  // `shortcut_surface.dart` 的 [ShortcutSurface.layers]（O4 分派计划单表）。
 
   /// 本 scope 真正会被消费的输入通道。设置页的编辑对话框据此渲染章节——绑了不会
   /// 生效的通道根本不给入口，杜绝「设置里能配、按了没反应」的死项。
   ///
   /// ⚠️ 这里开一个通道，就等于对用户承诺该通道真的能用，因此**必须同时存在该通道
-  /// 的解析入口**（`resolveKeyboard/resolveGamepad/resolveMouse(scope: 本 scope)`，
+  /// 的解析入口**（某个 `ShortcutSurface` 的分派计划含本 scope 且该界面有 `resolve` 调用点，
   /// 或按 action 取 `bindingsFor(...).<通道>Bindings`）。守卫
   /// `shortcut_channel_wiring_guard_test` 会对着源码核这件事：新开一个没有解析入口
   /// 的通道即红。它与 `shortcut_action_wiring_guard` 互补——后者只看「action 符号
@@ -183,14 +104,15 @@ enum ShortcutScope {
   ///     scope，`universal` / `global` 由 app 根的 `wrapWithGlobalNavigation` 统一兜底
   ///     （指针没有冒泡，两层互斥靠 `MouseBindingDispatch` 的认领，见该文件）。
   ///   · **WebView 的 DOM `mousedown`**：阅读器 `onPointerSeek` / 歌词
-  ///     `onLyricsPointerSeek` → `resolveMouse`。原生 WebView 会吃掉指针，Flutter 的
+  ///     `onLyricsPointerSeek` → `resolve(surface, MouseShortcutInput)`。原生 WebView 会吃掉指针，Flutter 的
   ///     [Listener] 在那片区域收不到事件，故 WebView 宿主必须走这条。
   ///
   /// 两条都不通的 scope 才不开 mouse（dpad 四向、OS 级全局热键，见各自 case）。
   Set<ShortcutChannel> get channels {
     switch (this) {
       // 阅读器与有声书是 WebView 宿主：键盘/手柄走页面派发，鼠标侧键经 WebView 的
-      // DOM mousedown → `resolveMouse`（webview.part.dart / pointer_seek.dart）。
+      // DOM mousedown → `resolve(ShortcutSurface.reader, MouseShortcutInput)`
+      // （webview.part.dart / pointer_seek.dart）。
       case reader:
       case audiobook:
         return const <ShortcutChannel>{
@@ -199,7 +121,7 @@ enum ShortcutScope {
           ShortcutChannel.mouse,
         };
       // 首页 / 全局：三通道齐全。
-      //   · 键盘/手柄：home_page 的 resolveKeyboard/resolveGamepad + global_navigation
+      //   · 键盘/手柄：home_page 的 resolve + global_navigation
       //     + 各页 GamepadButtonIntent；
       //   · 鼠标：home 由 home_page 的 `_handleHomePointerDown` 解析（只解析 home
       //     自己的 scope），global 由 app 根 `_handleGlobalPointerDown` 兜底解析并执行
@@ -221,7 +143,7 @@ enum ShortcutScope {
       //
       // ⚠️ 注意通道开关的真实作用域：它只管**设置页的录入入口**。已经存在的鼠标绑定
       // 一直是可派发的——词典弹窗表面那条路（`dictionaryPopupInputSpecFor` →
-      // `resolveDictionaryPopupInputToken`）读 `bindingsFor` / `resolveMouse`，
+      // `resolveDictionaryPopupInputToken`）读 `bindingsFor` / 界面解析，
       // **不查本 getter**。所以「通道关着」≠「该 scope 的鼠标绑定不生效」，别再据此
       // 推出「这些绑定是死的、可以清掉」（那条 v10→v11 迁移正是这么错的，已撤销）。
       //
@@ -236,7 +158,7 @@ enum ShortcutScope {
         };
       // universal（「返回上一级」）：三通道齐全。
       //   · 键盘/手柄：每个表面在自身 scope 未命中后按
-      //     `resolveKeyboard/resolveGamepad(scope: universal)` 兜底（reader caret.part /
+      //     各页面分派计划里的 universal 层 兜底（reader caret.part /
       //     manga page / video page / global_navigation 四处）；
       //   · 鼠标：app 根 `_handleGlobalPointerDown` 的兜底阶梯首段就是 universal，落地
       //     到与键盘同一个 `Navigator.maybePop()`。页面层刻意**不**各自解析它——鼠标
@@ -252,9 +174,9 @@ enum ShortcutScope {
         };
       // 焦点导航（枚举名 gamepad 冻结）：键盘 + 手柄。
       //   · 手柄：GamepadService._dispatchButton 在页面 Actions / 弹窗 / 滚页兜底都
-      //     没消费后 `resolveGamepad(scope: gamepad)`，映射成移焦 / ActivateIntent；
+      //     没消费后 app 根分派计划（`ShortcutSurface.appRoot`）的 gamepad 层，映射成移焦 / ActivateIntent；
       //   · 键盘：app 根 `wrapWithGlobalNavigation` 的 `_handleGlobalFocusNavigation`
-      //     `resolveKeyboard(scope: gamepad)`（页面处理器都没消费才轮到它）。
+      //     app 根分派计划的 gamepad 层（键盘）（页面处理器都没消费才轮到它）。
       // 鼠标不开：指针本身就能点按钮，没有「用鼠标键移焦」的派发点。
       case gamepad:
         return const <ShortcutChannel>{
@@ -262,22 +184,22 @@ enum ShortcutScope {
           ShortcutChannel.gamepad,
         };
       // 手柄查词模式：只有手柄。解析入口是 `ControllerLookupMode` 的
-      // `resolveGamepad(button, scope: ShortcutScope.controllerLookup)`（桌面轮询与
+      // `resolve(ShortcutSurface.controllerLookup, ...)`（桌面轮询与
       // Android 早期键处理两条路都先进模式）。键盘有自己的光标模式，不走这里。
       case controllerLookup:
         return const <ShortcutChannel>{ShortcutChannel.gamepad};
       // app 内浏览器：键盘 + 手柄（反馈 wegu0vewts：「浏览器里的快捷键映射只能映射
       // 键盘」）。
-      //   · 键盘：浏览器页的键事件节点 `resolveKeyboard(event, scope: webBrowser)`
+      //   · 键盘：浏览器页的键事件节点 `resolve(ShortcutSurface.webBrowser, ...)`
       //     （→ 未命中兜底 universal）；网页持焦时经键盘桥回传的 token 走同一个解析；
       //   · 手柄：浏览器页根上的 `Actions(GamepadButtonIntent: …)` →
-      //     `_handleGamepadButton` → `resolveGamepad(scope: webBrowser)`（桌面轮询的
+      //     `_handleGamepadButton` → `resolve(ShortcutSurface.webBrowser, ...)`（桌面轮询的
       //     GamepadButtonIntent 与 Android gameButton* 键事件经全局 wrapper 汇合到同一
       //     Intent，与 SRS 复习页同构）。未命中的按钮显式转发给祖先，焦点遍历 / B 返回
       //     照旧。默认不给任何手柄绑定——浏览器里的手柄默认就是焦点导航，给默认值等于
       //     抢走导航键。
       //   · 鼠标**不开**：正文是原生 WebView，指针归 WebView，侧键「后退 / 前进」由
-      //     WebView 自己按浏览器语义处理，宿主没有 `resolveMouse(scope: webBrowser)`。
+      //     WebView 自己按浏览器语义处理，宿主没有 `ShortcutSurface.webBrowser` 的鼠标解析。
       // 要开鼠标通道，先在页面里接上对应的解析入口（守卫
       // `shortcut_channel_wiring_guard_test` 盯着）。
       case webBrowser:
@@ -286,16 +208,16 @@ enum ShortcutScope {
           ShortcutChannel.gamepad,
         };
       // 音乐：只有键盘有解析入口（曲库页 / 歌词页的键事件节点 →
-      // music_shortcuts.dart 的 `resolveKeyboard(scope: music)`）；手柄 / 鼠标还没有
+      // music_shortcuts.dart 的 `resolve(ShortcutSurface.musicLibrary/musicPlayer, ...)`）；手柄 / 鼠标还没有
       // 派发点，不开通道（歌词行中键跳转复用 audiobook 的点句绑定，不走 music scope）。
-      // musicPlayer 同理：只有播放页的键事件节点解析它（`MusicShortcutSurface.player`）。
+      // musicPlayer 同理：只有播放页的键事件节点解析它（`ShortcutSurface.musicPlayer`）。
       case music:
       case musicPlayer:
         return const <ShortcutChannel>{ShortcutChannel.keyboard};
       // SRS 复习页：键盘 + 手柄。
-      //   · 键盘：srs_review_page.dart 的 `_onKey` → `resolveKeyboard(scope: srsReview)`；
-      //     WebView 卡面持焦时经键盘桥回传的 token 走同一个 `resolveKeyboard`；
-      //   · 手柄：同文件 `_handleGamepadButton` → `resolveGamepad(scope: srsReview)`
+      //   · 键盘：srs_review_page.dart 的 `_onKey` → `resolve(ShortcutSurface.srsReview, ...)`；
+      //     WebView 卡面持焦时经键盘桥回传的 token 走同一个 `resolve`；
+      //   · 手柄：同文件 `_handleGamepadButton` → `resolve(ShortcutSurface.srsReview, ...)`
       //     （桌面轮询的 GamepadButtonIntent 与 Android gameButton* 键事件经全局
       //     wrapper 汇合到同一 Intent，与漫画页同构）。
       //   · 鼠标**不开**：复习页没有 Flutter 侧 Listener 解析入口，WebView 卡面的指针
@@ -332,16 +254,16 @@ enum ShortcutScope {
           ShortcutChannel.gamepad,
           ShortcutChannel.mouse,
         };
-      // 漫画页：键盘走 `_resolveMangaKeyAction`（resolveKeyboard），手柄走
-      // `_handleGamepadButton`（resolveGamepad manga → universal，桌面轮询的
+      // 漫画页：键盘走 `_resolveMangaKeyAction`（resolve），手柄走
+      // `_handleGamepadButton`（漫画页分派计划 manga → universal，桌面轮询的
       // GamepadButtonIntent 与 Android gameButton* 键事件汇合到同一入口，与
       // reader 同构）。滚轮翻页是硬编码的 `wheelInputAction`（不查注册表）。
       //
       // 鼠标本轮接上，**两条腿**——因为本页正文是原生 WebView，指针归谁按平台不同
       // （见 `hostOwnsWebViewPointerInput`）：指针归宿主时走页面根 [Listener] 的
       // `_handleMangaPointerDown`；归 WebView 时走页内 JS 鼠标桥
-      // （`onMangaMouseButton`）回传 `_handleNativeNavigationKey`。两条互斥安装，
-      // 且都汇进与键盘/手柄同一个 `_executeReaderInputAction`。
+      // （`onMangaMouseButton`）回传 `MangaReaderInputController.handleBridgeToken`。两条互斥安装，
+      // 且都汇进与键盘/手柄同一个 `MangaReaderInputController.execute`。
       case manga:
         return const <ShortcutChannel>{
           ShortcutChannel.keyboard,
@@ -349,11 +271,11 @@ enum ShortcutScope {
           ShortcutChannel.mouse,
         };
       // 查词弹窗：滚轮（上/下一个词条）+ 键盘（制卡）+ 手柄。滚轮/键盘不经
-      // resolveKeyboard —— 绑定由 popup_settings_injection 序列化后注入给 popup.js，
+      // resolve —— 绑定由 popup_settings_injection 序列化后注入给 popup.js，
       // 命中判定在 JS 侧（弹窗内容是 WebView，输入事件先到它的 JS）；键盘通道的
       // 取用点同样是 `bindingsFor(popupMineEntry).keyboardBindings`。
       // 手柄（P2）走 Dart 侧：GamepadService 在页面 Actions 未消费后按
-      // `resolveGamepad(scope: dictionaryPopup)` 解析，经
+      // `resolve(ShortcutSurface.dictionaryPopup, ...)` 解析，经
       // DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS（词条导航/制卡/发音）。
       case dictionaryPopup:
         return const <ShortcutChannel>{
@@ -372,7 +294,7 @@ enum ShortcutChannel { keyboard, gamepad, mouse, wheel }
 enum ShortcutAction {
   // 声明顺序 = 设置页各组的展示顺序（actionsForScope 按 values 声明序过滤），各组
   // 按 关闭/返回 → 高频操作 → 界面/杂项 分簇排列，重要动作靠前。持久化走字符串
-  // key，与声明序无关。⚠️ 唯一的顺序敏感点：resolveKeyboard / resolveGamepad 按
+  // key，与声明序无关。⚠️ 唯一的顺序敏感点：resolve 按
   // 声明序取首个命中——同 scope 内故意共享绑定的别名对（readerLookupAtCursor 与
   // readerEnterCaret 同绑 A/Enter），先声明者在 resolve 路径胜出；重排时必须保持
   // readerLookupAtCursor 在 readerEnterCaret 之前。
@@ -400,7 +322,7 @@ enum ShortcutAction {
   // （见 reader_caret_router.isEnterTrigger*）。默认与旧硬编码一致，行为不变，只
   // 是变成可改键。注意它与 readerLookupAtCursor 默认同绑 A/Enter——这是有意的并行
   // 别名（一个管「进光标」、一个管「进光标后查词/激活」），enter-trigger 不经
-  // resolveKeyboard 故无枚举顺序歧义，no-shadow 守卫显式排除它；resolve 路径按
+  // resolve 故无枚举顺序歧义，分派计划在 reader 层登记为有意遮蔽；resolve 路径按
   // 声明序先命中 readerLookupAtCursor（见枚举头部排序契约，勿排到它前面）。
   readerEnterCaret(ShortcutScope.reader, 'reader_enter_caret'),
 
@@ -414,19 +336,19 @@ enum ShortcutAction {
   // TODO-1309①：一键打开阅读器「导航」界面（书内搜索 / 字符跳转 / 目录 / 书签 /
   // 收藏，即快速设置面板的 location 分类）。与 readerOpenMenu 正交——后者落主菜单
   // （窄窗）/ 默认分类（宽窗），这个直达导航子页。默认键盘 Ctrl+F：reader+audiobook
-  // co-active 组内 Ctrl+F 未被占用；home 组的 homeFocusSearch 也绑 Ctrl+F，但两组
-  // 不同 co-active 组、绝不同时激活，不构成冲突（no-shadow 守卫只扫同组）。执行体
+  // 界面内 Ctrl+F 未被占用；home 的 homeFocusSearch 也绑 Ctrl+F，但两者的分派
+  // 计划（`ShortcutSurface.reader` / `.home`）互不包含，`findConflict` 不报。执行体
   // = _showAppearanceSheet(initialSubPage: 'location')。
   readerOpenNavigation(ShortcutScope.reader, 'reader_open_navigation'),
   // 桌面端 ッツ 形态工具栏的三个入口各给一键：插图画廊 G / 阅读统计 I / 有声书面板 B
-  // （reader+audiobook co-active 组内三键均未被占用；video 组的 I/B 属不同组）。
+  // （reader 界面内三键均未被占用；video 的 I/B 在另一个界面）。
   readerOpenGallery(ShortcutScope.reader, 'reader_open_gallery'),
   readerOpenStatistics(ShortcutScope.reader, 'reader_open_statistics'),
   readerOpenAudiobook(ShortcutScope.reader, 'reader_open_audiobook'),
-  // 一键停 / 续阅读统计计时（执行体 = _toggleStudyClockManualPause，与状态行 /
+  // 一键停 / 续阅读统计计时（执行体 = ReaderStudyClockController.toggleManualPause，与状态行 /
   // 播放条内联读数里那颗 [ReaderStudyClockButton] 同一入口）。此前停表只能用指针
   // 点那颗键，键盘 / 手柄用户中途离开得先唤出底栏再找按钮。默认键盘 P（reader+
-  // audiobook co-active 组内未被占用；video 组的 P 属不同组）。手柄留空，用户可自绑。
+  // audiobook 界面内未被占用；video 的 P 在另一个界面）。手柄留空，用户可自绑。
   readerToggleStudyClock(ShortcutScope.reader, 'reader_toggle_study_clock'),
 
   // Home
@@ -534,14 +456,14 @@ enum ShortcutAction {
   audiobookPrevSentence(ShortcutScope.audiobook, 'audiobook_prev_sentence'),
   audiobookNextSentence(ShortcutScope.audiobook, 'audiobook_next_sentence'),
   // 鼠标中键点句 → 跳到该句并播放。位置型动作，运行时不走
-  // _executeShortcutAction，而是 onPointerSeek 经 resolveMouse 判定后定位执行。
+  // _executeShortcutAction，而是 onPointerSeek 经 resolve(reader, 鼠标) 判定后定位执行。
   audiobookSeekToClickedSentence(
     ShortcutScope.audiobook,
     'audiobook_seek_clicked_sentence',
   ),
   // 歌词模式按钮的快捷键（2026-10-25 用户：「可以自定义布局可以自定义快捷键」）：
   // 与歌词页按钮同一执行体，阅读器正文态同样生效（都是有声书动作）。默认**不绑**——
-  // reader+audiobook co-active 组的空闲键不多，留给用户自绑，不抢任何现有默认键。
+  // reader+audiobook 界面的空闲键不多，留给用户自绑，不抢任何现有默认键。
   // 停 / 续计时与统计侧栏沿用 reader 组的 readerToggleStudyClock / readerOpenStatistics。
   audiobookReplaySentence(ShortcutScope.audiobook, 'audiobook_replay_sentence'),
   audiobookSeekBackward(ShortcutScope.audiobook, 'audiobook_seek_backward'),
@@ -679,7 +601,7 @@ enum ShortcutAction {
   // 键盘。videoOpenSubtitleAlign 一键弹波形对轴放大视图（复用 SubtitleWaveformZoomView，
   // 与面板入口同一逻辑、零第二套状态）；videoSubtitleDelayIncrease/Decrease 像 mpv 的
   // z/x 一样按固定步进整体平移字幕延迟（走现有 _setDelayMs 写穿 delayMs 落盘）。三者都
-  // 在 video 独立 co-active 组内，默认键与既有视频键无冲突。
+  // 在 video 独立界面内，默认键与既有视频键无冲突。
   videoOpenSubtitleAlign(ShortcutScope.video, 'video_open_subtitle_align'),
   videoSubtitleDelayIncrease(
     ShortcutScope.video,
@@ -692,7 +614,7 @@ enum ShortcutAction {
   // asbplayer 式「字幕偏移对齐」（用户请求，默认 Ctrl+Shift+←/→）：把上一句 / 下一句
   // 字幕的起点整体平移到当前播放时间点（按目标 cue 求**绝对**偏移，一键粗对齐整轨；与
   // z/x 的固定步进平移互补）。执行体走同一 _setDelayMs 写穿路径（clamp + 落盘 + OSD），
-  // 决策集中在纯函数 VideoPlayerController.snapSubtitleDelayMs。video co-active 组内
+  // 决策集中在纯函数 VideoPlayerController.snapSubtitleDelayMs。video 界面内
   // Ctrl+Shift+箭头未被占用（裸箭头=time seek、Ctrl+箭头=跳句，均不冲突）。
   videoAlignSubtitleToPrev(ShortcutScope.video, 'video_align_subtitle_to_prev'),
   videoAlignSubtitleToNext(ShortcutScope.video, 'video_align_subtitle_to_next'),
@@ -757,7 +679,7 @@ enum ShortcutAction {
   mangaPanRight(ShortcutScope.manga, 'manga_pan_right'),
   // 漫画的统计侧栏 / 停续学习计时（执行体 = 控制条 statistics / studyTimer 键同一
   // 入口）。与 reader 组的 readerOpenStatistics(I) / readerToggleStudyClock(P) 同键：
-  // manga scope 内 I / P 未被占用，与小说分属不同 co-active 组、绝不同时激活，
+  // manga scope 内 I / P 未被占用，与小说分属不同界面、绝不同时激活，
   // 肌肉记忆跨阅读器复用。手柄留空，用户可自绑。
   mangaOpenStatistics(ShortcutScope.manga, 'manga_open_statistics'),
   mangaToggleStudyClock(ShortcutScope.manga, 'manga_toggle_study_clock'),
@@ -767,7 +689,7 @@ enum ShortcutAction {
   // 手柄留空（B 归 universal 返回）。
   mangaToggleBookmark(ShortcutScope.manga, 'manga_toggle_bookmark'),
   // 逐格读（气泡聚焦）进 / 出：视图缩放到当前气泡、按阅读顺序跳气泡。默认键盘 Z
-  // （manga scope 内空闲；video 的 Z 是字幕延迟，分属不同 co-active 组）。手柄留空。
+  // （manga scope 内空闲；video 的 Z 是字幕延迟，分属不同界面）。手柄留空。
   mangaToggleBubbleFocus(ShortcutScope.manga, 'manga_toggle_bubble_focus'),
   // 朗读 / 漫画有声（成品音频）的播放暂停 / 上一句 / 下一句：执行体 = 播放条同名按钮。
   // 只开键盘通道：漫画页手柄的方向键 / 肩键归翻页、B 归 universal 返回（见
@@ -778,7 +700,7 @@ enum ShortcutAction {
 
   // Web browser：app 内浏览器（[ShortcutScope.webBrowser]）。声明顺序 = 设置页展示
   // 顺序：标签页 → 导航 → 页面工具 → 缩放。执行体在 fushi_web_browser_page 的
-  // `resolveKeyboard(event, scope: webBrowser)` 派发 switch。
+  // `resolve(ShortcutSurface.webBrowser, ...)` 派发 switch。
   webBrowserNewTab(ShortcutScope.webBrowser, 'web_browser_new_tab'),
   webBrowserCloseTab(ShortcutScope.webBrowser, 'web_browser_close_tab'),
   webBrowserReopenClosedTab(
@@ -890,7 +812,7 @@ enum ShortcutAction {
   // Global external lookup (TODO-1066)：桌面「app 外全局查词」的系统级触发热键。
   // 执行体是 GlobalLookupController（读本 action 的键盘绑定注册到 hotkey_manager，
   // 默认 Ctrl+Alt+D），而非页面/媒体 _executeShortcutAction 派发——它是唯一一个
-  // 走操作系统热键、不经 resolveKeyboard 的 action。设置页据此渲染出可改键行，
+  // 走操作系统热键、不经 resolve 的 action。设置页据此渲染出可改键行，
   // 修复「app 外查词快捷键没办法设置」。
   globalExternalLookup(ShortcutScope.globalExternal, 'global_external_lookup'),
 
@@ -904,7 +826,7 @@ enum ShortcutAction {
   // 因此它没有「选中什么」这个前提，在任何时刻按都有确定行为。
   //
   // 执行体同样在 GlobalLookupController（globalExternal scope 的动作一律由它读绑定
-  // 注册进 hotkey_manager，不经 resolveKeyboard / 页面派发）：唤前台走
+  // 注册进 hotkey_manager，不经 resolve / 页面派发）：唤前台走
   // DesktopLookupService.bringMainWindowToFront（已含 Windows 前台归属判断与任务栏
   // 闪烁清理），落地面走 AppModel.requestHomeDictionaryTab —— 与桌面取词 / 悬浮字幕
   // 点词同一条 `_revealDictionary(carryingPendingLookup: true)` 路径：这是一次**用户
@@ -937,7 +859,7 @@ enum ShortcutAction {
   // 执行体同样登记在 GlobalLookupController._osHotKeyActions（本 scope 的动作一律由
   // 它读绑定注册进 hotkey_manager / GlobalShortcuts portal，不经页面派发）；播放控制
   // 落到 app 级 `AudiobookSession.controller`（悬浮窗按钮走的同一个控制器），显隐落到
-  // `AppModel.setFloatingLyricEnabled`（设置页开关的同一个置位入口，窗与意图 pref
+  // `AudiobookSessionHost.setFloatingLyricEnabled`（设置页开关的同一个置位入口，窗与意图 pref
   // 原子同步）。没有活动的有声书会话时什么都不做（记日志），不偷偷改 pref。
   //
   // 键盘-only，理由同 globalExternalOpenLookupPage。桌面默认**不绑键**：OS 级热键
@@ -1095,6 +1017,19 @@ enum ShortcutAction {
 
   final ShortcutScope scope;
   final String key;
+
+  /// 是否「整页滚动」类动作：没有页面专属方向键语义时才轮到的通用兜底。分派计划
+  /// （`ShortcutSurface`）按这条把 global scope 分成「整页滚动」兜底层与「直接做一件
+  /// 事」的命令层——两层按构造互补，新增 global 动作不必再登记进任何名单。
+  bool get isPageScroll => switch (this) {
+    globalScrollPageDown ||
+    globalScrollPageUp ||
+    globalScrollLineDown ||
+    globalScrollLineUp ||
+    globalScrollToTop ||
+    globalScrollToBottom => true,
+    _ => false,
+  };
 
   /// 这个动作**真正有派发点**的通道。
   ///

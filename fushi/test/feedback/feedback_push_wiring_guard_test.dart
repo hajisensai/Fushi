@@ -6,7 +6,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/feedback/feedback_push.dart';
 
 void main() {
   group('原生 / 签名接线', () {
@@ -14,7 +13,7 @@ void main() {
       final String swift = File(
         'ios/Runner/AppDelegate.swift',
       ).readAsStringSync();
-      expect(swift, contains('"$kRemotePushChannel"'));
+      expect(swift, contains('FushiChannelName.remotePush'));
       for (final String m in <String>[
         '"register"',
         '"takeLaunchFeedbackId"',

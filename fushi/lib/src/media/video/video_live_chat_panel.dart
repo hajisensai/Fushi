@@ -6,7 +6,6 @@ import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
 import 'package:fushi/src/media/video/video_live_chat_replay.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart'
     show VideoSubtitleJumpPanel, formatCueTimestamp;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -17,6 +16,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/media/video/youtube_live_chat_replay.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 播放头之前这么久以内发出的消息算「当前时刻」，整行高亮。
 const int kVideoLiveChatCurrentWindowMs = 5000;
@@ -359,20 +359,20 @@ class _VideoLiveChatPanelState extends State<VideoLiveChatPanel> {
           ),
           // 方案 b：Apple 风格是文字「完成」，MD3 是 ×。
           if (onClose != null)
-            if (isGlassDesign(context))
-              FushiTextButton(
+            FushiSkinSwitch(
+              apple: (BuildContext context) => FushiTextButton(
                 key: const ValueKey<String>('video-live-chat-close'),
                 onPressed: onClose,
                 child: Text(t.video_live_chat_done),
-              )
-            else
-              FushiIconButtonControl(
+              ),
+              material: (BuildContext context) => FushiIconButtonControl(
                 key: const ValueKey<String>('video-live-chat-close'),
                 tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
                 icon: FushiIcon(FushiIcons.close, size: widget.fontSize + 4),
                 color: cs.onSurfaceVariant,
                 onPressed: onClose,
               ),
+            ),
         ],
       ),
     );

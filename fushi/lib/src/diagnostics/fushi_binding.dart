@@ -178,7 +178,7 @@ class FushiWidgetsFlutterBinding extends WidgetsFlutterBinding
       AxTreeDesyncSentinel.wrap(super.createSemanticsUpdateBuilder());
 }
 
-/// 副引擎入口（悬浮查词 `floatingDictMain`、弹窗 `popupMain`、副屏 `secondScreenMain`）
+/// 副引擎入口（弹窗 `popupMain`、副屏 `secondScreenMain`）
 /// 用的 binding：只带调度修复（[FramePacedTaskScheduler] + [ambientAwareSchedulingStrategy]），
 /// 不带主引擎的要帧归因与 AXTree 哨兵。
 ///

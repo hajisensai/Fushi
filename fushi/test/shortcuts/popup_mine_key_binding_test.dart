@@ -8,8 +8,10 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
@@ -35,10 +37,7 @@ void main() {
   group('popupKeyBindingsJson', () {
     test('默认下发 Ctrl+Enter 制卡；词条导航键盘默认为空（它走 Alt+滚轮）', () {
       final Map<String, dynamic> cfg = decode(
-        popupKeyBindingsJson(
-          registryFor(TargetPlatform.windows),
-          TargetPlatform.windows,
-        ),
+        popupKeyBindingsJson(registryFor(TargetPlatform.windows)),
       );
       expect(cfg['mine'], <Map<String, Object>>[
         <String, Object>{
@@ -56,10 +55,7 @@ void main() {
       // 「能配、按了没反应」——正是 shortcut_channel_wiring_guard_test 判定为「比压根没有
       // 这个选项更糟」的情形。
       final Map<String, dynamic> cfg = decode(
-        popupKeyBindingsJson(
-          registryFor(TargetPlatform.windows),
-          TargetPlatform.windows,
-        ),
+        popupKeyBindingsJson(registryFor(TargetPlatform.windows)),
       );
       expect(cfg.keys.toSet(), <String>{'mine', 'next', 'prev', 'audio'});
       expect(
@@ -71,10 +67,7 @@ void main() {
 
     test('macOS 把 Ctrl 换成 Meta（跟随平台默认表）', () {
       final Map<String, dynamic> cfg = decode(
-        popupKeyBindingsJson(
-          registryFor(TargetPlatform.macOS),
-          TargetPlatform.macOS,
-        ),
+        popupKeyBindingsJson(registryFor(TargetPlatform.macOS)),
       );
       expect((cfg['mine'] as List<dynamic>).single, <String, Object>{
         'key': 'enter',
@@ -97,9 +90,7 @@ void main() {
           ],
         ),
       );
-      final Map<String, dynamic> cfg = decode(
-        popupKeyBindingsJson(registry, TargetPlatform.windows),
-      );
+      final Map<String, dynamic> cfg = decode(popupKeyBindingsJson(registry));
       // mods 排序后下发，JS 侧做集合全等比对。
       expect((cfg['mine'] as List<dynamic>).single, <String, Object>{
         'key': 'm',
@@ -115,21 +106,17 @@ void main() {
         ShortcutAction.popupMineEntry,
         const ShortcutBindingSet(),
       );
-      final Map<String, dynamic> cfg = decode(
-        popupKeyBindingsJson(registry, TargetPlatform.windows),
-      );
+      final Map<String, dynamic> cfg = decode(popupKeyBindingsJson(registry));
       expect(cfg['mine'], isEmpty);
     });
 
-    test('注册表未装载 → 回落平台默认（弹窗进程的精简初始化早于 loadShortcutRegistry）', () {
-      // 裸 registry（isLoaded=false）若照读空绑定，Ctrl+Enter 会在弹窗进程里静默失效。
-      final Map<String, dynamic> cfg = decode(
-        popupKeyBindingsJson(FushiShortcutRegistry(), TargetPlatform.windows),
+    test('注册表未装载 → 抛 PrefsNotLoadedError（不发空表、不回落平台默认）', () {
+      // 裸 registry 照读会发空表（popup.js 当成用户清空），回落默认又是出厂值冒充用户
+      // 设置：注册表与偏好一起装载，装载前读就抛。
+      expect(
+        () => popupKeyBindingsJson(FushiShortcutRegistry()),
+        throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect((cfg['mine'] as List<dynamic>).single, <String, Object>{
-        'key': 'enter',
-        'mods': <String>['ctrl'],
-      });
     });
   });
 
@@ -145,15 +132,19 @@ void main() {
         desktop[ShortcutAction.popupMineEntry]!.keyboardBindings,
         contains(ctrlEnter),
       );
-      // 同键但不冲突：两者在不同 co-active 组，永不同时解析。键位一致是有意的——
+      // 同键但不冲突：两者永不在同一界面上解析。键位一致是有意的——
       // 用户不该为「在阅读器里制卡」和「在 app 外查词窗里制卡」记两个键。
       expect(
         desktop[ShortcutAction.readerCreateCardFromPopup]!.keyboardBindings,
         contains(ctrlEnter),
       );
       expect(
-        ShortcutAction.popupMineEntry.scope.coactiveScopes,
-        isNot(contains(ShortcutScope.reader)),
+        shortcutBindingsConflict(
+          ShortcutAction.popupMineEntry,
+          ShortcutAction.readerCreateCardFromPopup,
+          ctrlEnter,
+        ),
+        isFalse,
       );
     });
 

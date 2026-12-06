@@ -33,29 +33,20 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
   bool _isUploadableLocalVideo(VideoBookRow v) {
     if (v.streamSpecJson != null) return false;
     if (v.playlistJson != null) return false;
-    if (videoPathLacksSingleMediaFile(v.videoPath)) return false;
+    if (videoPathLacksSingleMediaFile(
+      rootRegistry.localPathOrEmpty(v.videoPath),
+    )) {
+      return false;
+    }
     return true;
   }
 
   /// 互联视频播放进度 live 双向同步（TODO-767 + TODO-816）。
   ///
-  /// 此前只遍历本地 `VideoBooks`，对每条比对 host 进度。但 client 流式看的远端视频
-  /// 在本地**没有 VideoBooks 行**（[home_video_page._openRemote] 只 push 不 upsert，
-  /// 进度只落 `video_remote_position_<uid>` prefs，见 video_fushi_page._persistRemotePosition）
-  /// → 旧 sweep 永远扫不到，流式视频进度无法纳入全量双向同步（TODO-816 子问题1 断点①）。
-  ///
-  /// 修复：同步基底统一为 uid 集合 = 「本地 VideoBooks 行 uid」∪「本地有
-  /// `video_remote_position_<uid>` prefs 的 uid（哪怕无行）」，只对 host 也有的 uid 同步。
-  ///
-  /// 本地进度真相：书架视频与流式视频共用一个 `_at_` prefs 时间戳。书架视频的位置
-  /// 在 `VideoBooks.lastPositionMs`（本机播放写），流式视频的位置在
-  /// `video_remote_position_<uid>` prefs（resume 路径写）——同一进度的两处镜像，不会
-  /// 同时各有不同含义。本地位置取「有行用 lastPositionMs，否则用 prefs 位置」，时间戳
-  /// 统一取 `_at_` prefs（无则 0=旧数据，被任何带时间戳的远端进度盖过）。
-  ///
-  /// 写回时位置真相统一落 `video_remote_position_<uid>` + `_at_` prefs（resume 路径
-  /// 同键空间）；**仅当本地存在 VideoBooks 行时**才一并更新 `lastPositionMs`
-  /// （流式视频绝不强建行污染书架）。
+  /// 同步基底 = 本机 `video_progress` 里有整条视频（集号 0）进度的 uid ∪ 本机视频行
+  /// 的 uid（client 流式看的远端视频在本机没有行，进度同样落在 `video_progress`），
+  /// 只对 host 也有的 uid 同步。本机进度的读写都经 [VideoProgressStore]（书架视频与
+  /// 流式视频同一行），落地不建视频行（流式视频不污染书架）。
   ///
   /// 三方判定（BUG-3367）、冲突上报与逐条错误处理见共享模板 [_syncPositionsLive]。
   ///
@@ -91,6 +82,11 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         : await backend.listRemoteVideos();
     List<VideoBookRow> localRows = await _db.allVideoBooks();
     final Map<String, String> allPrefs = await _db.getAllPrefs();
+    final VideoProgressStore progressStore = VideoProgressStore.of(_db);
+    final Map<String, VideoProgress> progressByUid = <String, VideoProgress>{
+      for (final VideoProgress p in await progressStore.readAll())
+        if (p.key.episodeIndex == 0) p.key.videoUid: p,
+    };
     final ({List<RemoteVideoInfo> hostList, bool pulled}) aligned =
         await _reconcileStreamVideosLive(
           report,
@@ -102,17 +98,11 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     final List<RemoteVideoInfo> hostList = aligned.hostList;
     if (aligned.pulled) localRows = await _db.allVideoBooks();
 
-    // 基底①：本地 VideoBooks 行（uid → lastPositionMs，向后兼容书架视频）。
-    final Map<String, int> rowPositionByUid = <String, int>{};
-    for (final VideoBookRow video in localRows) {
-      rowPositionByUid[video.bookUid] = video.lastPositionMs;
-    }
-    // 基底②：本地看过的流式视频（有 video_remote_position_<uid> prefs 但无行）。
-    final Set<String> localUids = <String>{...rowPositionByUid.keys};
-    for (final String key in allPrefs.keys) {
-      final String? uid = videoUidFromRemotePositionPrefKey(key);
-      if (uid != null) localUids.add(uid);
-    }
+    // 基底：本机视频行 ∪ 有进度的 uid（含没有行的流式视频）。
+    final Set<String> rowUids = <String>{
+      for (final VideoBookRow video in localRows) video.bookUid,
+    };
+    final Set<String> localUids = <String>{...rowUids, ...progressByUid.keys};
     if (localUids.isEmpty) return;
 
     final Map<String, RemoteVideoInfo> hostById = <String, RemoteVideoInfo>{};
@@ -138,12 +128,9 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         return title == null || title.isEmpty ? uid : title;
       },
       // 与 [InterconnectPlaybackPositionSync.localPosition] 同口径，读的是上面已
-      // 取来的行与偏好快照，零查询。
-      localFromSnapshot: (String uid) => sync.localPositionFromPrefs(
-        uid,
-        prefs: allPrefs,
-        rowPositionMs: rowPositionByUid[uid],
-      ),
+      // 取来的进度快照，零查询。
+      localFromSnapshot: (String uid) =>
+          progressByUid[uid]?.position ?? (positionMs: 0, updatedAtMs: 0),
       // host 清单条目已带 positionMs / positionUpdatedAtMs，无需逐视频 GET。
       readHost: (String uid) async {
         final RemoteVideoInfo info = hostById[uid]!;
@@ -158,33 +145,40 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     // 调轴/音轨/副字幕源/副字幕调轴）。与进度共用同一 uid 基底 + host 清单带戳
     // 字段（零额外网络读）；逐字段「严格较新时间戳者胜」。本地较新字段聚合成一次
     // putRemoteVideoPlayback（旧 host 无端点 404 → 静默吞，不刷 report 噪音）；
-    // host 较新字段写回本地键对（时间戳用对端的，同进度写回纪律）+ 本地有
-    // VideoBooks 行时写穿行值，本机播放立即跟随。
+    // host 较新字段写回本地逐条播放设置（时间戳用对端的，同进度写回纪律）；本机播放
+    // 读的就是这张表，立即跟随。
     //
     // 本地字段先从 sweep 开头的偏好快照取（零查询）：两端每个字段的戳都相等（既
     // 不推也不写回）就跳过；否则照旧逐字段重读本地再判定、落地——快照只用来
     // 跳过，从不用来写（此前每个视频每轮固定 8 次偏好查询）。
+    final VideoPlaybackSettingsStore playbackStore = VideoPlaybackSettingsStore(
+      _db,
+    );
+    final Map<String, VideoPlaybackSettingsRow> playbackRows =
+        await playbackStore.rows(localUids);
     for (final String uid in localUids) {
       final RemoteVideoInfo? info = hostById[uid];
       if (info == null) continue;
       try {
         final VideoPlaybackSyncState host = info.playback;
         if (!_videoPlaybackNeedsSync(
-          await _readVideoPlaybackState(
-            uid,
-            (String key) async => allPrefs[key],
-          ),
+          _readVideoPlaybackState(playbackRows[uid], progressByUid[uid]),
           host,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
         )) {
           continue;
         }
-        final VideoPlaybackSyncState local = await _readVideoPlaybackState(
-          uid,
-          _db.getPref,
+        final VideoPlaybackSyncState local = _readVideoPlaybackState(
+          await playbackStore.row(uid),
+          await progressStore.read(VideoProgressKey(uid)),
         );
 
         // 本地→host：只带本地严格较新的字段（at 置 0 的字段 host 端 merge 忽略）。
-        final VideoPlaybackSyncState push = _videoPlaybackPush(local, host);
+        final VideoPlaybackSyncState push = _videoPlaybackPush(
+          local,
+          host,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
         if (!push.isEmpty) {
           try {
             await backend.putRemoteVideoPlayback(uid, push);
@@ -197,87 +191,51 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         }
 
         // host→本地：逐字段写回严格较新者。
-        final bool hasRow = rowPositionByUid.containsKey(uid);
         final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
           local,
           host,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
         );
         if (merged.delayAt != local.delayAt) {
-          await _db.setPrefTyped<int>(
-            videoRemoteDelayPrefKey(uid),
+          await playbackStore.stampDelay(
+            uid,
             merged.delayMs,
+            atMs: merged.delayAt,
           );
-          await _db.setPrefTyped<int>(
-            videoRemoteDelayAtPrefKey(uid),
-            merged.delayAt,
-          );
-          if (hasRow) await _db.updateVideoBookDelayMs(uid, merged.delayMs);
         }
         if (merged.audioTrackAt != local.audioTrackAt) {
-          await _db.setPrefTyped<String>(
-            videoRemoteAudioTrackPrefKey(uid),
-            merged.audioTrackId ?? '',
+          await playbackStore.stampAudioTrack(
+            uid,
+            merged.audioTrackId,
+            atMs: merged.audioTrackAt,
           );
-          await _db.setPrefTyped<int>(
-            videoRemoteAudioTrackAtPrefKey(uid),
-            merged.audioTrackAt,
-          );
-          if (hasRow) {
-            await _db.updateVideoBookAudioTrackId(uid, merged.audioTrackId);
-          }
         }
         if (merged.secondarySubtitleAt != local.secondarySubtitleAt) {
-          await _db.setPrefTyped<String>(
-            videoRemoteSecondarySubtitlePrefKey(uid),
-            merged.secondarySubtitleSource ?? '',
+          await playbackStore.stampSecondarySubtitle(
+            uid,
+            switch (merged.secondarySubtitleSource) {
+              final String source when source.isNotEmpty =>
+                storedSubtitleSourceOf(source),
+              _ => null,
+            },
+            atMs: merged.secondarySubtitleAt,
           );
-          await _db.setPrefTyped<int>(
-            videoRemoteSecondarySubtitleAtPrefKey(uid),
-            merged.secondarySubtitleAt,
-          );
-          if (hasRow) {
-            await _db.updateVideoBookSecondarySubtitleSource(
-              uid,
-              merged.secondarySubtitleSource,
-            );
-          }
         }
         if (merged.secondaryDelayAt != local.secondaryDelayAt) {
-          await _db.setPrefTyped<String>(
-            videoRemoteSecondaryDelayPrefKey(uid),
-            merged.secondaryDelayMs?.toString() ?? '',
+          await playbackStore.stampSecondaryDelay(
+            uid,
+            merged.secondaryDelayMs,
+            atMs: merged.secondaryDelayAt,
           );
-          await _db.setPrefTyped<int>(
-            videoRemoteSecondaryDelayAtPrefKey(uid),
-            merged.secondaryDelayAt,
-          );
-          if (hasRow) {
-            await _db.updateVideoBookSecondaryDelayMs(
-              uid,
-              merged.secondaryDelayMs,
-            );
-          }
         }
         // 看完标记（手动标记已看 / 未看，见 VideoBookRepository.setWatched）：
-        // 对端严格较新 → 镜像键用对端的戳落地，有行时写穿 completedAt。
+        // 对端严格较新 → 用对端的戳落进进度表（没有视频行的流式视频同样落）。
         if (merged.completedMarkedAt != local.completedMarkedAt) {
-          await _db.setPrefTyped<int>(
-            videoRemoteCompletedPrefKey(uid),
-            merged.completedAt ?? 0,
+          await progressStore.mergeCompleted(
+            uid,
+            completedAt: merged.completedAt,
+            stampAt: merged.completedMarkedAt,
           );
-          await _db.setPrefTyped<int>(
-            videoRemoteCompletedAtPrefKey(uid),
-            merged.completedMarkedAt,
-          );
-          if (hasRow) {
-            final int? completedAt = merged.completedAt;
-            await _db.updateVideoBookCompletedAt(
-              uid,
-              completedAt == null
-                  ? null
-                  : DateTime.fromMillisecondsSinceEpoch(completedAt),
-            );
-          }
         }
       } catch (e) {
         _noteDimensionError(report, 'live video playback "$uid"', e);
@@ -285,86 +243,63 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     }
   }
 
-  /// 读本端某视频的播放偏好（调轴 / 音轨 / 副字幕源 / 副字幕调轴 + 各自戳）。
-  ///
-  /// [readRaw] 返回偏好原始串（缺失 null）：sweep 先传偏好快照的查表做「是否
-  /// 需要同步」的判定，需要时再传 [FushiDatabase.getPref] 重读。解码与
-  /// [FushiDatabase.getPrefTyped] 同口径。
-  Future<VideoPlaybackSyncState> _readVideoPlaybackState(
-    String uid,
-    Future<String?> Function(String key) readRaw,
-  ) async {
-    Future<int> readInt(String key) async {
-      final String? raw = await readRaw(key);
-      return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
-    }
-
-    Future<String> readString(String key) async {
-      final String? raw = await readRaw(key);
-      return raw == null ? '' : PrefCodec.decode<String>(raw, '');
-    }
-
-    String? nullableStr(String raw) => raw.isEmpty ? null : raw;
-    return VideoPlaybackSyncState(
-      delayMs: await readInt(videoRemoteDelayPrefKey(uid)),
-      delayAt: await readInt(videoRemoteDelayAtPrefKey(uid)),
-      audioTrackId: nullableStr(
-        await readString(videoRemoteAudioTrackPrefKey(uid)),
-      ),
-      audioTrackAt: await readInt(videoRemoteAudioTrackAtPrefKey(uid)),
-      secondarySubtitleSource: nullableStr(
-        await readString(videoRemoteSecondarySubtitlePrefKey(uid)),
-      ),
-      secondarySubtitleAt: await readInt(
-        videoRemoteSecondarySubtitleAtPrefKey(uid),
-      ),
-      secondaryDelayMs: int.tryParse(
-        await readString(videoRemoteSecondaryDelayPrefKey(uid)),
-      ),
-      secondaryDelayAt: await readInt(videoRemoteSecondaryDelayAtPrefKey(uid)),
-      completedAt: switch (await readInt(videoRemoteCompletedPrefKey(uid))) {
-        final int ms when ms > 0 => ms,
-        _ => null,
-      },
-      completedMarkedAt: await readInt(videoRemoteCompletedAtPrefKey(uid)),
-    );
-  }
+  /// 本端某视频的播放偏好（调轴 / 音轨 / 副字幕源 / 副字幕调轴 + 各自戳，取自 [row]）
+  /// 与看完标记（取自 [progress]：`video_progress` 的 `(uid, 0)`；没有记录 = null）。
+  VideoPlaybackSyncState _readVideoPlaybackState(
+    VideoPlaybackSettingsRow? row,
+    VideoProgress? progress,
+  ) => VideoPlaybackSettingsStore.stampedOf(
+    row,
+    completedAt: progress?.completedAt,
+    completedMarkedAt: progress?.completedStampAt ?? 0,
+  );
 
   /// 本地→host 要推的字段：只带本地严格较新的（at 置 0 的字段 host 端 merge 忽略）。
+  ///
+  /// 「严格较新」与 host 端 [VideoPlaybackSyncState.merge] 同一判据（[compareSyncStamps]
+  /// 的全序：两侧毒戳按 0，BUG-3367）——host 存着毒戳、本机是真实的较新值时照样推，让
+  /// host 自愈；推出去的戳截到 [capFutureSyncStamp]，本机的毒戳不外传。
   VideoPlaybackSyncState _videoPlaybackPush(
     VideoPlaybackSyncState local,
-    VideoPlaybackSyncState host,
-  ) => VideoPlaybackSyncState(
-    delayMs: local.delayMs,
-    delayAt: local.delayAt > host.delayAt ? local.delayAt : 0,
-    audioTrackId: local.audioTrackId,
-    audioTrackAt: local.audioTrackAt > host.audioTrackAt
-        ? local.audioTrackAt
-        : 0,
-    secondarySubtitleSource: local.secondarySubtitleSource,
-    secondarySubtitleAt: local.secondarySubtitleAt > host.secondarySubtitleAt
-        ? local.secondarySubtitleAt
-        : 0,
-    secondaryDelayMs: local.secondaryDelayMs,
-    secondaryDelayAt: local.secondaryDelayAt > host.secondaryDelayAt
-        ? local.secondaryDelayAt
-        : 0,
-    completedAt: local.completedAt,
-    completedMarkedAt: local.completedMarkedAt > host.completedMarkedAt
-        ? local.completedMarkedAt
-        : 0,
-  );
+    VideoPlaybackSyncState host, {
+    required int nowMs,
+  }) {
+    int pushed(int localAt, int hostAt) =>
+        compareSyncStamps(localAt, hostAt, nowMs: nowMs) > 0
+        ? capFutureSyncStamp(localAt, nowMs: nowMs)
+        : 0;
+    return VideoPlaybackSyncState(
+      delayMs: local.delayMs,
+      delayAt: pushed(local.delayAt, host.delayAt),
+      audioTrackId: local.audioTrackId,
+      audioTrackAt: pushed(local.audioTrackAt, host.audioTrackAt),
+      secondarySubtitleSource: local.secondarySubtitleSource,
+      secondarySubtitleAt: pushed(
+        local.secondarySubtitleAt,
+        host.secondarySubtitleAt,
+      ),
+      secondaryDelayMs: local.secondaryDelayMs,
+      secondaryDelayAt: pushed(local.secondaryDelayAt, host.secondaryDelayAt),
+      completedAt: local.completedAt,
+      completedMarkedAt: pushed(
+        local.completedMarkedAt,
+        host.completedMarkedAt,
+      ),
+    );
+  }
 
   /// 这一视频的播放偏好这一轮是否有事可做：有本地较新字段要推，或有 host 较新
   /// 字段要写回（与下方落地分支的判据逐条对应）。
   bool _videoPlaybackNeedsSync(
     VideoPlaybackSyncState local,
-    VideoPlaybackSyncState host,
-  ) {
-    if (!_videoPlaybackPush(local, host).isEmpty) return true;
+    VideoPlaybackSyncState host, {
+    required int nowMs,
+  }) {
+    if (!_videoPlaybackPush(local, host, nowMs: nowMs).isEmpty) return true;
     final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
       local,
       host,
+      nowMs: nowMs,
     );
     return merged.delayAt != local.delayAt ||
         merged.audioTrackAt != local.audioTrackAt ||
@@ -385,7 +320,8 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
   /// [putRemoteAudiobook] 同为裸 octet-stream），故 host 清单 [RemoteVideoInfo.sizeBytes]
   /// == 本地明文尺寸，可直接按尺寸判幂等（不必像云后端那样绕物理尺寸走清单）。
   ///
-  /// 仅当 client syncVideoFiles 开且 isInterconnect 时由 [run] 调用。进度走
+  /// 由 [SyncStageId.videoFilesLive] 阶段调用：只有互联通道的计划里有它，且受
+  /// [SyncToggle.videoFiles] 开关放行（见种类登记表）。进度走
   /// [SyncPhase.videos]，逐项错误进 report.errors 不中断，[report.videosExported] 计上传数。
   ///
   /// 返回本轮取到的 host 清单（带年龄），**仅当这一轮没有任何东西要推**（视频、
@@ -434,17 +370,20 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
       }
       final RemoteVideoInfo? host = hostByUid[v.bookUid];
       // 下面要按字节读：只认「路径本身就是装着全部媒体字节的单文件」。
-      if (!await hasLocalSingleMediaFile(v.videoPath)) {
+      if (!await hasLocalSingleMediaFile(
+        rootRegistry.localPathOrEmpty(v.videoPath),
+      )) {
         // 文件不在（移动硬盘 / NAS 没挂）：host 已有这一项时既比不了大小也没东西
         // 可传，本轮对它无事可做，不是错误；host 没有才是真的传不上去。
         if (host == null) {
           report.errors.add(
-            'live push video "${v.title}": local file missing: ${v.videoPath}',
+            'live push video "${v.title}": local file missing: '
+            '${rootRegistry.tryResolveNullable(v.videoPath)}',
           );
         }
         continue;
       }
-      final File file = File(v.videoPath);
+      final File file = File(rootRegistry.localPathOrEmpty(v.videoPath));
       final int? hostSize = host?.sizeBytes;
       final int localSize = await file.length();
       // host 已有：尺寸可比且相等 ⇒ 跳过（幂等）；host 尺寸不可知（null）也跳过（无从
@@ -457,7 +396,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
       final bool pushSubtitles =
           (pushVideo || !host.hasSubtitle) &&
           (await _localSidecarSubtitles(
-            v.videoPath,
+            rootRegistry.localPathOrEmpty(v.videoPath),
             sidecarDirCache,
           )).isNotEmpty;
       if (!pushVideo && !pushSubtitles) continue;
@@ -534,9 +473,11 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     required VideoBookRow row,
     required Map<String, List<String>?> sidecarDirCache,
   }) async {
-    final String stem = p.basenameWithoutExtension(row.videoPath);
+    final String stem = p.basenameWithoutExtension(
+      storedPathNamingText(row.videoPath),
+    );
     for (final File sub in await _localSidecarSubtitles(
-      row.videoPath,
+      rootRegistry.localPathOrEmpty(row.videoPath),
       sidecarDirCache,
     )) {
       final String suffix = p.basename(sub.path).substring(stem.length);

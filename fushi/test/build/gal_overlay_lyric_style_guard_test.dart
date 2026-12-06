@@ -19,13 +19,15 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   final String window = File(
     'windows/runner/floating_lyric_window.cpp',
   ).readAsStringSync();
-  final String controller = File(
+  final DartSource controller = DartSource.file(
     'lib/src/lookup/gal_hook_text_overlay_controller.dart',
-  ).readAsStringSync();
+  );
   final String prefs = File(
     'lib/src/models/preferences_repository.dart',
   ).readAsStringSync();
@@ -126,16 +128,14 @@ void main() {
   });
 
   test('④ Dart 默认底板全透明，◐ 恢复值非零', () {
+    // 初值按语法树取：注释掉的同名诱饵不算，找不到 / 多处直接 fail。
     expect(
-      controller.contains('_defaultOpacity = 0.0'),
-      isTrue,
+      numericValue(controller.initializer('_defaultOpacity')),
+      0,
       reason: '桌面歌词式默认无底板；可读性由 native 描边承担',
     );
-    final RegExp restore = RegExp(r'_defaultRestoreOpacity = (\d+(?:\.\d+)?);');
-    final Match? m = restore.firstMatch(controller);
-    expect(m, isNotNull, reason: '◐ 的恢复常量必须存在');
     expect(
-      double.parse(m!.group(1)!),
+      numericValue(controller.initializer('_defaultRestoreOpacity')),
       greaterThan(0),
       reason: '恢复值为 0 会让 ◐ 在 0 ↔ 0 之间空转',
     );

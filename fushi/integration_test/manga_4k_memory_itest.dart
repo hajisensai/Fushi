@@ -113,7 +113,7 @@ void main() {
         bookKey: bookKey,
         title: '4K memory fixture',
         epubPath: MangaStorage.kMangaJsonFileName,
-        extractDir: bookDir,
+        extractDir: rootRegistry.toStored(bookDir),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,

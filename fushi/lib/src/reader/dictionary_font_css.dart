@@ -50,8 +50,10 @@ class DictionaryFontCss {
   /// 拦截器的白名单（`configuredDictionaryFontPaths`）必须用同一个谓词。三处各写
   /// 一遍的话，被用户停用的字体会出现在其中一处而不在另一处——BUG-1868 里拦截器就
   /// 漏了这个过滤，于是停用的字体文件仍可经 `/dictfonts/` 读出。
-  static bool isEntryEnabled(Map<String, dynamic> e) =>
-      e['enabled'] as bool? ?? true;
+  static bool isEntryEnabled(Map<String, dynamic> e) => switch (e['enabled']) {
+    final bool v => v,
+    _ => true,
+  };
 
   /// Builds the dictionary font CSS for [fonts] (a `[{name,path,enabled}]`
   /// list). [allowedDirectories] gates which file paths may be inlined (same
@@ -98,14 +100,20 @@ class DictionaryFontCss {
         <DictionaryFontFaceSource>[];
 
     for (final Map<String, dynamic> e in enabled) {
-      final String? rawName = e['name'] as String?;
+      final String? rawName = switch (e['name']) {
+        final String v => v,
+        _ => null,
+      };
       if (rawName == null || rawName.trim().isEmpty) continue;
       final String cssName = ReaderCustomFontCss.cssFontFamilyName(rawName);
       final String bareName = ReaderCustomFontCss.normalizedFontFamilyName(
         rawName,
       );
 
-      final String? fontPath = e['path'] as String?;
+      final String? fontPath = switch (e['path']) {
+        final String v => v,
+        _ => null,
+      };
       if (fontPath == null) {
         // System font: the platform resolves it by family name directly.
         families.add(cssName);
@@ -186,12 +194,18 @@ class DictionaryFontCss {
     final StringBuffer buffer = StringBuffer();
     for (final Map<String, dynamic> e in fonts) {
       if (!isEntryEnabled(e)) continue;
-      final String? name = e['name'] as String?;
+      final String? name = switch (e['name']) {
+        final String v => v,
+        _ => null,
+      };
       if (name == null || name.trim().isEmpty) continue;
       buffer
         ..write(name)
         ..write('\u0001');
-      final String? fontPath = e['path'] as String?;
+      final String? fontPath = switch (e['path']) {
+        final String v => v,
+        _ => null,
+      };
       if (fontPath == null) {
         buffer.write('sys\u0002');
         continue;

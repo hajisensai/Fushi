@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTempSync;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 
 /// 把 [payload] 的媒体字节落成本机临时文件 / 词典缓存、重建 [AnkiMiningContext]，
@@ -42,7 +43,7 @@ Future<T> withMaterializedMiningContext<T>(
   String rawPayloadJson = bundledMediaOnly
       ? _stripUnbundledMedia(payload)
       : payload.rawPayloadJson;
-  final Directory tmp = Directory.systemTemp.createTempSync('fushi_fwd_mine_');
+  final Directory tmp = createScratchTempSync('fushi_fwd_mine_');
   try {
     // ① 封面 → 临时文件 → context.coverPath
     String? coverPath;
@@ -81,6 +82,7 @@ Future<T> withMaterializedMiningContext<T>(
     final AnkiMiningContext context = AnkiMiningContext(
       sentence: payload.sentence,
       cueSentence: payload.cueSentence,
+      subtitleTracks: payload.subtitleTracks,
       documentTitle: payload.documentTitle,
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
@@ -203,8 +205,7 @@ Future<void> _materializeDictionaryMedia(List<ForwardedDictMedia> media) async {
     // 防御：文件名扩展名派生自对端提供的 path，理论上可含分隔符。落在缓存目录之外 /
     // 嵌套子目录是不可接受的——直接跳过该条（外字缺失即降级），绝不写出目录。
     if (fname.contains('/') || fname.contains('\\')) continue;
-    final File f = File('${dir.path}/$fname');
-    await f.writeAsBytes(bytes, flush: true);
+    await writeAnkiMediaStagingFile(fname, bytes: bytes, dir: dir);
   }
 }
 

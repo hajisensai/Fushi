@@ -15,6 +15,13 @@ import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// BUG-1704 · 互联客户端打开合集详情显示「合集为空」。
 ///
@@ -28,6 +35,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// ② 全员在对端时详情页不显示「合集为空」，而是列出各集；
 /// ③ 点远端集卡走远端流播入口，并带上全部远端成员 + 起播下标（跨成员连播）。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -84,25 +92,27 @@ void main() {
     InterconnectDownloadManager? downloads,
     Future<bool> Function(VideoBookRow row)? deleteLocalCopy,
   }) => TranslationProvider(
-    child: MaterialApp(
-      home: MediaCollectionDetailPage(
-        database: db,
-        collection: collectionRow(),
-        loadEpisodes: () => loadCollectionEpisodeSlots(
-          repository: repo,
-          collectionId: collectionId,
-          loadRemoteMembers: (List<String> ids) async => remoteVideos,
+    child: withShortcutScope(
+      MaterialApp(
+        home: MediaCollectionDetailPage(
+          database: db,
+          collection: collectionRow(),
+          loadEpisodes: () => loadCollectionEpisodeSlots(
+            repository: repo,
+            collectionId: collectionId,
+            loadRemoteMembers: (List<String> ids) async => remoteVideos,
+          ),
+          onOpenEpisode: (VideoBookRow _) {},
+          remote: CollectionRemoteContext(
+            loadRemoteMembers: (List<String> ids) async => remoteVideos,
+            openEpisode:
+                onOpenRemote ??
+                (RemoteVideoInfo _, List<RemoteVideoInfo> __, int ___) {},
+            downloads: downloads,
+            deleteLocalCopy: deleteLocalCopy,
+          ),
+          onChanged: () {},
         ),
-        onOpenEpisode: (VideoBookRow _) {},
-        remote: CollectionRemoteContext(
-          loadRemoteMembers: (List<String> ids) async => remoteVideos,
-          openEpisode:
-              onOpenRemote ??
-              (RemoteVideoInfo _, List<RemoteVideoInfo> __, int ___) {},
-          downloads: downloads,
-          deleteLocalCopy: deleteLocalCopy,
-        ),
-        onChanged: () {},
       ),
     ),
   );
@@ -113,7 +123,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: const Value('/v/Show 02.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
     for (final String uid in <String>['video/e1', 'video/e2', 'video/e3']) {
@@ -156,7 +166,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: const Value('/v/Show 02.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
     await db.addToCollection(collectionId, MediaKind.video, 'video/e1');
@@ -181,11 +191,14 @@ void main() {
 
     useTallSurface(tester);
     await tester.pumpWidget(
-      detailPage(
-        remoteVideos: <RemoteVideoInfo>[
-          remoteEpisode('video/e1', 'Show 01', 0),
-          remoteEpisode('video/e2', 'Show 02', 1),
-        ],
+      memoryHostScope(
+        _testHost,
+        detailPage(
+          remoteVideos: <RemoteVideoInfo>[
+            remoteEpisode('video/e1', 'Show 01', 0),
+            remoteEpisode('video/e2', 'Show 02', 1),
+          ],
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -216,14 +229,17 @@ void main() {
 
     useTallSurface(tester);
     await tester.pumpWidget(
-      detailPage(
-        remoteVideos: <RemoteVideoInfo>[
-          // host 上手动钉到 PV·特典的短篇：文件名派生是第 1 季。
-          withSection(remoteEpisode('video/e1', 'Show 01', 0), 'extras'),
-          withSection(remoteEpisode('video/e2', 'Show 02', 1), 's1'),
-          // 旧 host 不下发：按文件名派生。
-          withSection(remoteEpisode('video/e3', 'Show 03', 2), null),
-        ],
+      memoryHostScope(
+        _testHost,
+        detailPage(
+          remoteVideos: <RemoteVideoInfo>[
+            // host 上手动钉到 PV·特典的短篇：文件名派生是第 1 季。
+            withSection(remoteEpisode('video/e1', 'Show 01', 0), 'extras'),
+            withSection(remoteEpisode('video/e2', 'Show 02', 1), 's1'),
+            // 旧 host 不下发：按文件名派生。
+            withSection(remoteEpisode('video/e3', 'Show 03', 2), null),
+          ],
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -272,7 +288,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: const Value('/v/Show 02.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
     for (final String uid in <String>['video/e1', 'video/e2']) {
@@ -281,10 +297,13 @@ void main() {
 
     useTallSurface(tester);
     await tester.pumpWidget(
-      detailPage(
-        remoteVideos: <RemoteVideoInfo>[
-          remoteEpisode('video/e1', 'Show 01', 0),
-        ],
+      memoryHostScope(
+        _testHost,
+        detailPage(
+          remoteVideos: <RemoteVideoInfo>[
+            remoteEpisode('video/e1', 'Show 01', 0),
+          ],
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -351,12 +370,15 @@ void main() {
 
     useTallSurface(tester);
     await tester.pumpWidget(
-      detailPage(
-        remoteVideos: <RemoteVideoInfo>[
-          remoteEpisode('video/e1', 'Show 01', 0),
-          remoteEpisode('video/e2', 'Show 02', 1),
-        ],
-        downloads: manager,
+      memoryHostScope(
+        _testHost,
+        detailPage(
+          remoteVideos: <RemoteVideoInfo>[
+            remoteEpisode('video/e1', 'Show 01', 0),
+            remoteEpisode('video/e2', 'Show 02', 1),
+          ],
+          downloads: manager,
+        ),
       ),
     );
     await tester.pump();
@@ -404,21 +426,24 @@ void main() {
 
     useTallSurface(tester);
     await tester.pumpWidget(
-      detailPage(
-        remoteVideos: <RemoteVideoInfo>[
-          remoteEpisode('video/e1', 'Show 01', 0),
-          remoteEpisode('video/e2', 'Show 02', 1),
-        ],
-        onOpenRemote:
-            (
-              RemoteVideoInfo episode,
-              List<RemoteVideoInfo> members,
-              int index,
-            ) {
-              opened = episode;
-              passedMembers = members;
-              passedIndex = index;
-            },
+      memoryHostScope(
+        _testHost,
+        detailPage(
+          remoteVideos: <RemoteVideoInfo>[
+            remoteEpisode('video/e1', 'Show 01', 0),
+            remoteEpisode('video/e2', 'Show 02', 1),
+          ],
+          onOpenRemote:
+              (
+                RemoteVideoInfo episode,
+                List<RemoteVideoInfo> members,
+                int index,
+              ) {
+                opened = episode;
+                passedMembers = members;
+                passedIndex = index;
+              },
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -449,14 +474,14 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e1'),
         title: const Value('Show 01'),
-        videoPath: const Value('/remote_videos/Show 01.mkv'),
+        videoPath: Value(rootRegistry.toStored('/remote_videos/Show 01.mkv')),
       ),
     );
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: const Value('/v/Show 02.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
     for (final String uid in <String>['video/e1', 'video/e2', 'video/e3']) {
@@ -486,16 +511,19 @@ void main() {
 
     useTallSurface(tester);
     await tester.pumpWidget(
-      detailPage(
-        remoteVideos: <RemoteVideoInfo>[
-          remoteEpisode('video/e1', 'Show 01', 0),
-          remoteEpisode('video/e3', 'Show 03', 2),
-        ],
-        downloads: manager,
-        deleteLocalCopy: (VideoBookRow row) async {
-          deletedCopies.add(row.bookUid);
-          return false;
-        },
+      memoryHostScope(
+        _testHost,
+        detailPage(
+          remoteVideos: <RemoteVideoInfo>[
+            remoteEpisode('video/e1', 'Show 01', 0),
+            remoteEpisode('video/e3', 'Show 03', 2),
+          ],
+          downloads: manager,
+          deleteLocalCopy: (VideoBookRow row) async {
+            deletedCopies.add(row.bookUid);
+            return false;
+          },
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -536,18 +564,14 @@ void main() {
     );
     await tester.tap(find.text(t.interconnect_download_cancel));
     // 取消里有真实文件 IO（删 part / 清单）：交替让出真实时间与冲刷 fake zone。
-    for (
-      int i = 0;
-      i < 200 &&
-          (manager.taskFor('video/e3') != null ||
-              File('${dest.path}.part').existsSync());
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () =>
+          !(manager.taskFor('video/e3') != null ||
+              File('${dest.path}.part').existsSync()),
+      what:
+          r"!(manager.taskFor('video/e3') != null || File('${dest.path}.part').existsSync())",
+    );
     await tester.pumpAndSettle();
     expect(manager.taskFor('video/e3'), isNull, reason: '取消后任务移出');
     expect(

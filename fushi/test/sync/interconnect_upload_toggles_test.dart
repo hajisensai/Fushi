@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
@@ -138,16 +140,34 @@ void main() {
       isFalse,
       reason: '互联词典自动同步开关已删除，不得再有读取方',
     );
-    final int i = trigger.indexOf(
-      'final SyncOrchestrator orchestrator = SyncOrchestrator(',
+    // 自动 sweep 的开关集只从 [ChannelSyncFlags.toggles] 来：全部开关都开着，里面也没有
+    // 词典这一项，登记表里词典种类的放行开关（SyncToggle.dictionaries）就永远不成立。
+    expect(trigger.contains('enabled: flags.toggles,'), isTrue);
+    const ChannelSyncFlags allOn = ChannelSyncFlags(
+      syncStats: true,
+      syncFavorites: true,
+      syncWebHistory: true,
+      syncSettings: true,
+      syncAudioBookPosition: true,
+      syncContent: true,
+      syncMangaContent: true,
+      syncAudioBookFiles: true,
+      syncVideoFiles: true,
     );
-    expect(i, greaterThan(0), reason: '_runSyncChannel 改形了就要同步改这条守卫');
-    final String body = trigger.substring(i, i + 1200);
     expect(
-      body.contains('syncDictionary: false,'),
-      isTrue,
+      allOn.toggles.contains(SyncToggle.dictionaries),
+      isFalse,
       reason: '自动 sweep 必须恒不同步词典',
     );
+    for (final SyncChannelSemantics channel in SyncChannelSemantics.values) {
+      expect(
+        SyncPlan.sweep(
+          channel: channel,
+          enabled: allOn.toggles,
+        ).skipped[SyncKindId.dictionaries],
+        isA<SyncKindDisabled>(),
+      );
+    }
 
     final String repoSrc = File(
       'lib/src/sync/sync_repository.dart',

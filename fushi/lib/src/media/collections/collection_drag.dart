@@ -27,8 +27,8 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// [addMediaRefToCollection] 的结果：三种结局各自对应一条不同的用户可见提示。
 enum CollectionAddOutcome {
@@ -478,7 +478,6 @@ class _CollectionDropHighlight extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Color hoverColor = tokens.surfaces.primary;
-    final bool eink = isEinkTheme(context);
     final Widget stack = Stack(
       children: <Widget>[
         child,
@@ -492,11 +491,7 @@ class _CollectionDropHighlight extends StatelessWidget {
                   // MD3：primary 12% 状态层（原 18% 盖得太实，卡片内容
                   // 发灰）；Apple：中性 systemFill 灰罩 + 强调色描边
                   // （单色强调色下黑 / 白半透明罩是一块脏色）。
-                  color: eink
-                      ? null
-                      : isGlassDesign(context)
-                      ? appleColorsOf(context).fill
-                      : hoverColor.withValues(alpha: 0.12),
+                  color: fushiDropHoverFill(context, hoverColor),
                   borderRadius: borderRadius ?? tokens.radii.cardRadius,
                   border: Border.all(
                     color: hoverColor,

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -319,7 +320,7 @@ void main() {
 
           final ReaderFushiSource source = ReaderFushiSource.instance;
           final String originalWritingMode = source.readerWritingMode;
-          final String originalViewMode = source.readerViewMode;
+          final ReaderViewMode originalViewMode = source.readerViewMode;
           final double originalFontSize = source.readerFontSize;
           final List<String> failures = <String>[];
           try {
@@ -357,7 +358,7 @@ void main() {
               reason: 'needle not found in any chapter',
             );
 
-            await source.setReaderViewMode('vn');
+            await source.setReaderViewMode(ReaderViewMode.vn);
             await _pumpForPref(tester);
             await _pinSection(appModel, row.uid, needleSection);
             await _openBook(tester, bookKey);
@@ -397,7 +398,7 @@ void main() {
             }
 
             for (final String mode in <String>['paginated', 'continuous']) {
-              await source.setReaderViewMode(mode);
+              await source.setReaderViewMode(ReaderViewMode.fromStored(mode));
               await _pumpForPref(tester);
               await _pinSection(appModel, row.uid, needleSection);
               await _openBook(tester, bookKey);
