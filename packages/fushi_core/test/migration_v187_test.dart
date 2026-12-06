@@ -27,8 +27,10 @@ void main() {
   });
 
   test('v186 → v187：游戏封面来源列加上，存量封面来源为 NULL；重开幂等', () async {
-    final StoredPath cover = rootRegistry.toStored(
-      p.join(dir.path, 'game_covers', 'g1.png'),
+    // 指针直接造成根相对形，不依赖本 isolate 注册过存储根。
+    final StoredPath cover = StoredPath.inRoot(
+      StorageRootId.documents,
+      'game_covers/g1.png',
     );
     FushiDatabase db = FushiDatabase.atFile(path);
     await db.upsertGalgame(

@@ -7,7 +7,6 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
-import 'package:fushi_engine/foundation/storage_area.dart';
 
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
