@@ -1423,7 +1423,8 @@ base class FushiDatabase extends _$FushiDatabase
     this.backgroundWork,
     this.writeGate, {
     required bool bindsDefinedRootsOnOpen,
-  }) : _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
+  }) : _isMainProcess = isMainProcess,
+       _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
        _openedRef = ref,
        _dbFilePath = p.join(dbDirectory, fushiDatabaseFileName),
        super(
@@ -1517,7 +1518,8 @@ base class FushiDatabase extends _$FushiDatabase
     this.backgroundWork,
     this.writeGate, {
     required bool bindsDefinedRootsOnOpen,
-  }) : _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
+  }) : _isMainProcess = isMainProcess,
+       _bindsDefinedRootsOnOpen = bindsDefinedRootsOnOpen,
        _openedRef = null,
        super(
          executor
@@ -1535,7 +1537,8 @@ base class FushiDatabase extends _$FushiDatabase
     this.hostContext,
     this.backgroundWork,
     this.writeGate,
-  ) : _bindsDefinedRootsOnOpen = false,
+  ) : _isMainProcess = false,
+      _bindsDefinedRootsOnOpen = false,
       _openedRef = null,
       _dbFilePath = null,
       super(
@@ -1568,6 +1571,12 @@ base class FushiDatabase extends _$FushiDatabase
 
   /// 库文件路径（v183 升级前快照用）；内存库 / 共享连接为 null。
   final String? _dbFilePath;
+
+  /// 本库实例是不是主进程开的（Android `:popup` 等辅助进程为 false）。只有主进程做一次性
+  /// 数据改写（如配置的组合格式迁移），辅助进程只读。
+  final bool _isMainProcess;
+
+  bool get isMainProcess => _isMainProcess;
 
   /// 本库实例上的后台写库工作（换库的生命周期边界，见 [DatabaseBackgroundWork]）。
   ///

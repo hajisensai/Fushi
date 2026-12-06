@@ -254,21 +254,25 @@ void main() {
         defaults: snapA,
         snapshot: snapB,
       );
+      // 阶段 3 按 `_snapshotRowsDiffer`（BUG-4693）：`defaults` 缺少 `snapshot` 持有的
+      // Daijirin 行时，会把 `dictionary` 拆出来以免远程/未装词典被丢掉。
       expect(diff.splitLeafIds, <String>{
         FushiComboNode.appearanceTheme,
         FushiComboNode.miningDeck,
+        FushiComboNode.dictionary,
       });
       // 反过来以较新的 B 为默认：A 缺 Daijirin 那一行 = 沿用，不能把 A 误判成「单独
       // 设置了词典」（BUG-1994：Profile 不拥有「装了哪些」）。
       expect(tree.node(FushiComboNode.dictionary).absentKeysInherit, isTrue);
-      expect(
-        diffAgainstDefaults(
-          tree: tree,
-          defaults: snapB,
-          snapshot: snapA,
-        ).splitLeafIds,
-        <String>{FushiComboNode.appearanceTheme, FushiComboNode.miningDeck},
+      final ComboDocument diffReverse = diffAgainstDefaults(
+        tree: tree,
+        defaults: snapB,
+        snapshot: snapA,
       );
+      expect(diffReverse.splitLeafIds, <String>{
+        FushiComboNode.appearanceTheme,
+        FushiComboNode.miningDeck,
+      });
       final ResolvedSettings resolved = resolveCombos(
         tree: tree,
         defaults: snapA,
@@ -287,6 +291,21 @@ void main() {
       );
       expect(
         resolved.sourceOf(FushiComboNode.dictionary),
+        const ComboSource(ComboScope.mediaType, 'B'),
+      );
+      final ResolvedSettings resolvedReverse = resolveCombos(
+        tree: tree,
+        defaults: snapB,
+        layers: <ComboLayer>[
+          ComboLayer(
+            scope: ComboScope.mediaType,
+            comboRef: 'A',
+            document: diffReverse,
+          ),
+        ],
+      );
+      expect(
+        resolvedReverse.sourceOf(FushiComboNode.dictionary),
         const ComboSource.defaults(),
       );
     });
