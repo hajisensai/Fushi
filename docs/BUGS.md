@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5137 条。点号进各自文件。
+> 共 5140 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -167,8 +167,11 @@
 | [BUG-5751](bugs/BUG-5751-heavy-analyze-junction-stale-lint-plugin.md) | 🚧 | 🚧 | 本机 analyze 用的 lint 插件 AOT 不随 `packages/fushi_lints` 源码内容重编（经槽位 junction 时还会用到别的 checkout 编的） |
 | [BUG-5750](bugs/BUG-5750-reader-body-walkers-bypass-non-body-rule.md) | ✅ | ✅ | 阅读器正文里还有几条文本遍历绕开「哪些文本算正文」的唯一判据：有声书句子标注把 <style> 包进 span、VN 屏内搜索高亮拼进注音 |
 | [BUG-5749](bugs/BUG-5749-git-hook-flutter-launcher-corrupts-sdk.md) | ✅ | ✅ | worktree 里 checkout / merge 触发的 git 钩子经 Flutter 启动脚本起 Dart，把共用 SDK 的版本缓存写坏 |
+| [BUG-5749](bugs/BUG-5749-word-audio-tts-ignores-entry-dictionary-language.md) | ✅ | ✅ | 单词音频 TTS 兜底（系统语音）不认词条出自的词典：中日词典都装着时中文词按日语念 |
 | [BUG-5748](bugs/BUG-5748-boundary-repo-callback-closures.md) | ✅ | ✅ | 边界规则不派生交给本仓库函数、在调用处同步执行的闭包 |
+| [BUG-5748](bugs/BUG-5748-word-audio-tts-reads-romanized-reading.md) | ✅ | ✅ | 单词音频 TTS 兜底念读音栏的转写：中文词条念拼音（qiǎng）而不是汉字（搶） |
 | [BUG-5747](bugs/BUG-5747-host-keyed-stale-writer.md) | ✅ | ✅ | 按 host 记账的写入方拿着旧键整份写回，抹掉归并结果并留下永久孤儿键 |
+| [BUG-5747](bugs/BUG-5747-lookup-audio-button-hidden-with-tts-fallback.md) | ✅ | ✅ | 音频源全关、只选了 TTS 兜底声音时，查词 ♪ 按钮不渲染、自动朗读不响 |
 | [BUG-5746](bugs/BUG-5746-sched-remote-no-measured-peaks.md) | ✅ | ✅ | 远端批次不回报内存峰值、无上限：analyze 在 16 GB Linux 上被 OOM 杀而非按实测记账 |
 | [BUG-5745](bugs/BUG-5745-windows-ssh-untrusted-junction.md) | ✅ | ✅ | wight-win 准备 pub get 报不受信任的装入点（errno 448），节点被反复派活 |
 | [BUG-5744](bugs/BUG-5744-worker-orphan-test-process.md) | ✅ | ✅ | dist worker 作业子进程不在自己的进程组：结束/取消后留下父进程为 init 的 flutter_tester |

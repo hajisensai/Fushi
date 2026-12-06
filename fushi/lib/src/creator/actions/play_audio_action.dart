@@ -9,7 +9,7 @@ import 'package:fushi/src/creator/enhancements/local_audio_enhancement.dart';
 import 'package:fushi/src/creator/fields/audio_field.dart';
 import 'package:fushi/src/creator/quick_action.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupEntryMatchedText;
+    show WordAudioRequest;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -60,14 +60,11 @@ class PlayAudioAction extends QuickAction {
       field: AudioField.instance,
     );
 
-    // 带上词条出自的词典：系统语音兜底按它声明的词头语言念（BUG-3669）。
+    // 整个词条交给音频解析（BUG-5749）：词典决定系统语音兜底的语言（BUG-3669），
+    // 命中原文决定词头带替换写法时念什么（反馈 WJFhjUGaTn）。
     final File? file = await enhancement.fetchEntryAudio(
       appModel: appModel,
-      term: entry.word,
-      reading: entry.reading,
-      dictionaryName: dictionaryName ?? entry.dictionaryName,
-      // 词头带替换写法（`quite a/the something`）时 TTS 兜底念命中原文（反馈 WJFhjUGaTn）。
-      matched: lookupEntryMatchedText(entry),
+      request: WordAudioRequest.fromEntry(entry),
     );
 
     if (file != null) {

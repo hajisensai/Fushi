@@ -397,16 +397,20 @@ mixin DictionaryPageMixin {
     FavoriteLookupContext? Function()? lookupContext,
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) => mixinAppModel.moduleVisibility.isEnabled(ModuleId.cardCreation)
-      ? (int entryIndex, String matched, String expression, String reading) =>
-            _openAdvancedMiningDialog(
-              webViewKey: webViewKey,
-              entryIndex: entryIndex,
-              matched: matched,
-              expression: expression,
-              reading: reading,
-              lookupContext: lookupContext ?? () => favoriteLookupContext,
-              sentenceSection: sentenceSection,
-            )
+      ? (
+          int entryIndex,
+          String matched,
+          String expression,
+          WordAudioRequest wordAudio,
+        ) => _openAdvancedMiningDialog(
+          webViewKey: webViewKey,
+          entryIndex: entryIndex,
+          matched: matched,
+          expression: expression,
+          wordAudio: wordAudio,
+          lookupContext: lookupContext ?? () => favoriteLookupContext,
+          sentenceSection: sentenceSection,
+        )
       : null;
 
   /// 「高级制卡」（视频 / 首页查词车道）：点某词条的「高级制卡」→ 弹 **app 原生顶层
@@ -424,7 +428,7 @@ mixin DictionaryPageMixin {
     required int entryIndex,
     required String matched,
     required String expression,
-    required String reading,
+    required WordAudioRequest wordAudio,
     required FavoriteLookupContext? Function() lookupContext,
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) async {
@@ -474,16 +478,13 @@ mixin DictionaryPageMixin {
               : buildAdvancedMiningWordAudioSection(
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
-                        expression,
-                        reading.isEmpty ? expression : reading,
-                        matched: matched,
+                        wordAudio,
                       ) ??
                       const <Map<String, String>>[],
                   refreshSource: (int sourceIndex) async =>
                       await webViewKey.webViewState
                           ?.listWordAudioChoicesForSource(
-                            expression,
-                            reading.isEmpty ? expression : reading,
+                            wordAudio,
                             sourceIndex,
                           ) ??
                       const <Map<String, String>>[],
@@ -708,21 +709,17 @@ mixin DictionaryPageMixin {
   /// 真的开始播放（去重窗口靠它，BUG-1127）。
   @protected
   ///
-  /// [matched] 是查词命中原文：词头带替换写法时本机 TTS 兜底念它（反馈 WJFhjUGaTn，
-  /// 见 `wordAudioTtsText`）。
+  /// [request] 是整个词条上下文（BUG-5749）：命中原文与词典名决定本机 TTS 兜底念什么、
+  /// 用什么语言念。
   Future<bool> playPopupWordAudio(
-    String expression,
-    String reading,
-    DictionaryPopupWebViewState? Function()? popupState, {
-    String matched = '',
-  }) => autoReadWordUnified(
+    WordAudioRequest request,
+    DictionaryPopupWebViewState? Function()? popupState,
+  ) => autoReadWordUnified(
     mixinAppModel,
-    expression,
-    reading,
+    request,
     playInWebView: popupState == null
         ? null
         : DictionaryPopupWebViewState.lazyWordAudioPlayer(popupState),
-    matched: matched,
   );
 
   /// 弹窗词典侧资源（样式 / 媒体 / ♪）的来源，透传给每一层 [DictionaryPopupLayer]。
@@ -964,7 +961,7 @@ mixin DictionaryPageMixin {
     return MinePopupResult.failed(outcome, message: described.message);
   }
 
-  /// Resolves and plays the audio for [expression] / [reading]. [popupState]
+  /// Resolves and plays the audio for the entry [request]. [popupState]
   /// looks up the WebView of the popup layer this lookup rendered into (when
   /// this surface renders results in a popup): auto-read then plays through its
   /// own `<audio>` element — the unified fast path shared with the manual ♪
@@ -973,16 +970,13 @@ mixin DictionaryPageMixin {
   /// may not have mounted its state yet (BUG-5278). Null (e.g. an inline
   /// full-page view with no popup WebView) falls back to the Dart player.
   Future<void> autoReadWord(
-    String expression,
-    String reading, {
+    WordAudioRequest request, {
     DictionaryPopupWebViewState? Function()? popupState,
-    String matched = '',
   }) async {
     await LookupAutoReadCoordinator.instance.runAutomatic(
-      expression: expression,
-      reading: reading,
-      play: () =>
-          playPopupWordAudio(expression, reading, popupState, matched: matched),
+      expression: request.expression,
+      reading: request.reading,
+      play: () => playPopupWordAudio(request, popupState),
     );
   }
 
@@ -1874,10 +1868,8 @@ mixin DictionaryPageMixin {
         final first = result.entries.first;
         if (first.word.isNotEmpty) {
           autoReadWord(
-            first.word,
-            first.reading,
+            WordAudioRequest.fromEntry(first),
             popupState: () => entry.webViewKey.webViewState,
-            matched: lookupEntryMatchedText(first),
           );
         }
       }
@@ -2009,10 +2001,8 @@ mixin DictionaryPageMixin {
         final DictionaryEntry first = result.entries.first;
         if (first.word.isNotEmpty) {
           autoReadWord(
-            first.word,
-            first.reading,
+            WordAudioRequest.fromEntry(first),
             popupState: () => entry.webViewKey.webViewState,
-            matched: lookupEntryMatchedText(first),
           );
         }
       }

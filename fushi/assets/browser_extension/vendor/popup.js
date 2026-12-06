@@ -140,6 +140,11 @@ window.__fushiReportJsError = function(source, message, stack) {
         }
     } catch (_) { /* 上报失败静默，避免二次错误 */ }
 };
+// catch 到的错误值（Error、被 reject 的任意值，含 null / undefined）一律经这里拆出
+// message + stack 再上报：取值规则只写这一处，各 catch 与 unhandledrejection 不各拼一份。
+window.__fushiReportCaughtError = function(source, error) {
+    window.__fushiReportJsError(source, error?.message || String(error), error?.stack || '');
+};
 // 只在真浏览器 / WebView（window.addEventListener 存在）注册全局监听。Node 行为测试
 // harness（vm.runInContext + stub window，无 addEventListener）与任何非浏览器宿主下跳过——
 // __fushiReportJsError 仍已定义（渲染 catch 直接调），只是这里不挂 window 事件，故 popup.js
@@ -160,10 +165,7 @@ window.__fushiReportJsError = function(source, message, stack) {
         window.__fushiReportJsError('window.onerror', message, stack);
     });
     window.addEventListener('unhandledrejection', function(e) {
-        var reason = e && e.reason;
-        var message = (reason && reason.message) ? reason.message : String(reason);
-        var stack = (reason && reason.stack) ? reason.stack : '';
-        window.__fushiReportJsError('unhandledrejection', message, stack);
+        window.__fushiReportCaughtError('unhandledrejection', e?.reason);
     });
 })();
 
@@ -189,19 +191,52 @@ const NUMERIC_TAG = /^\d+$/;
 const POS_TAGS = new Set(['n', 'adj-i', 'adj-na', 'adj-no', 'v1', 'vk', 'vs', 'vs-i', 'vs-s', 'vz', 'vi', 'vt']);
 const audioUrls = {};
 
-// matched（查词命中原文）也进键：同一下标上同一词头换了命中原文时，TTS 兜底念的字
-// 不同（见 fetchAudioUrl），不能复用上一条。
-function audioCacheKey(expression, reading, matched) {
-    return `${expression || ''}\u0000${reading || ''}\u0000${matched || ''}`;
+// 单词音频请求（BUG-5749）：「这段音频是给哪个词条的」。每一个单词音频桥调用
+// （resolveWordAudio / listWordAudioSources / openAdvancedMining，以及浏览器扩展
+// auto-read.js 的自动朗读）的 payload 都只由这里从词条构造，宿主一律由 Dart 的
+// WordAudioRequest.fromJson 一处解析——以前 expression / reading / matched 在各个调用点
+// 手拼，漏一个字段就静默退化（词典名就是全漏了：系统语音只能按文字猜语言）。
+//   expression：词头；reading：读音，缺省回落词头（♪ 一直如此）；
+//   matched：查词命中的原文，词头带替换写法时 TTS 兜底念它（反馈 WJFhjUGaTn）；
+//   dictionary：词条第一条未隐藏释义所属的词典（与释义渲染同一 hiddenDictionaryNames
+//   过滤口径），系统语音兜底按它声明的词头语言念。
+// 音频源只按 expression / reading 查；不认新键的旧宿主原样忽略。
+function wordAudioRequestOf(entry) {
+    const source = entry || {};
+    const expression = String(source.expression || '');
+    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
+    let dictionary = '';
+    for (const g of (Array.isArray(source.glossaries) ? source.glossaries : [])) {
+        const name = g?.dictionary;
+        if (typeof name === 'string' && name && !hiddenDictionaryNames.includes(name)) {
+            dictionary = name;
+            break;
+        }
+    }
+    return {
+        expression,
+        reading: String(source.reading || '') || expression,
+        matched: String(source.matched || ''),
+        dictionary,
+    };
+}
+// 扩展的 auto-read.js（与本文件同 realm、在其后加载）经它构造自动朗读的请求。
+window.fushiWordAudioRequestOf = wordAudioRequestOf;
+
+// 播放缓存键覆盖请求的全部字段：任何一个变了解析结果都可能不同（matched 决定 TTS 念
+// 什么，dictionary 决定用什么语言念），同一下标换了词条上下文不能复用上一条。
+function audioCacheKey(request) {
+    return [request.expression, request.reading, request.matched, request.dictionary]
+        .map((part) => part || '').join('\u0000');
 }
 
-async function resolveCachedAudioUrl(expression, reading, entryIndex, matched) {
-    const key = audioCacheKey(expression, reading, matched);
+async function resolveCachedAudioUrl(request, entryIndex) {
+    const key = audioCacheKey(request);
     const cached = audioUrls[entryIndex];
     if (cached?.key === key) {
         return cached.url;
     }
-    const url = await fetchAudioUrl(expression, reading, matched);
+    const url = await fetchAudioUrl(request);
     if (url) {
         audioUrls[entryIndex] = { key, url };
     } else {
@@ -3066,7 +3101,11 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     const phoneticTranscriptions =
         constructPhoneticTranscriptionsHtml(normalizedPitches);
 
-    const audioReading = reading || expression;
+    // 与 ♪ 同一个请求（同一词条、同一缓存键）。下标对应的词条不在时（宿主直接调制卡）
+    // 用参数凑一个，仍经同一个构造点。
+    const audioRequest = wordAudioRequestOf(
+        window.lookupEntries?.[idx] || { expression, reading, matched });
+    const audioKey = audioCacheKey(audioRequest);
     let audio = '';
     if (window.audioSources?.length && window.needsAudio) {
         // TODO-766: mining must NOT reuse the playback cache. A remote host signs
@@ -3077,19 +3116,19 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
         // resolve here (re-signing a new token) and decouple it from the playback
         // cache. If the fresh resolve fails (host has no audio for this word),
         // fall back to whatever the cache holds rather than regressing to empty.
-        const fresh = await fetchAudioUrl(expression, audioReading, matched);
+        const fresh = await fetchAudioUrl(audioRequest);
         if (fresh) {
             audio = fresh;
-            audioUrls[idx] = { key: audioCacheKey(expression, audioReading, matched), url: fresh };
+            audioUrls[idx] = { key: audioKey, url: fresh };
         } else {
             const cached = audioUrls[idx];
-            if (cached?.key === audioCacheKey(expression, audioReading, matched)) {
+            if (cached?.key === audioKey) {
                 audio = cached.url;
             }
         }
     } else {
         const cached = audioUrls[idx];
-        if (cached?.key === audioCacheKey(expression, audioReading, matched)) {
+        if (cached?.key === audioKey) {
             audio = cached.url;
         }
     }
@@ -3197,7 +3236,8 @@ const MINED_ACTION_OPEN_CLASS = 'mined-action-open';
 //   - 键盘：按钮聚焦时 ContextMenu 键 / Shift+F10（打开后焦点进菜单首项）。
 // [isActive]：此刻是否提供次级菜单（未制卡的「+」不提供，原生菜单与单击照常）。
 // [isOpen]：菜单已开着时右键只吞原生菜单、不重复打开。
-// [open]({focusFirst})：打开次级菜单。
+// [open]({focusFirst})：打开次级菜单；可以是 async——返回的 Promise 由这里统一接住，失败经
+//   __fushiReportJsError 按「secondaryAction」上报，调用方不必各自处理（也不许丢掉返回值）。
 // 新增「长按 / 右键」次级动作的弹窗按钮一律走这里，不再自己挂 pointerdown 计时。
 const POPUP_LONG_PRESS_MS = 450;
 const POPUP_LONG_PRESS_MOVE_TOLERANCE_PX = 10;
@@ -3209,6 +3249,13 @@ function isPopupLongPressPointer(e) {
 function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
     const active = typeof isActive === 'function' ? isActive : () => true;
     const alreadyOpen = typeof isOpen === 'function' ? isOpen : () => false;
+    const invokeOpen = async (options) => {
+        try {
+            await open(options);
+        } catch (e) {
+            window.__fushiReportCaughtError('secondaryAction', e);
+        }
+    };
     let pressTimer = 0;
     let pressStart = null;
     const cancelPress = () => {
@@ -3227,7 +3274,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
             pressStart = null;
             if (!active()) return;
             button.dataset.fushiSuppressClick = '1';
-            open({ focusFirst: false });
+            void invokeOpen({ focusFirst: false });
         }, POPUP_LONG_PRESS_MS);
     });
     button.addEventListener('pointermove', (e) => {
@@ -3250,14 +3297,14 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
         if (e.pointerType === 'touch' || e.pointerType === 'pen') {
             button.dataset.fushiSuppressClick = '1';
         }
-        open({ focusFirst: false });
+        void invokeOpen({ focusFirst: false });
     });
     button.addEventListener('keydown', (e) => {
         const isMenuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
         if (!isMenuKey || !active()) return;
         e.preventDefault();
         e.stopPropagation();
-        open({ focusFirst: true });
+        void invokeOpen({ focusFirst: true });
     });
 }
 
@@ -3268,7 +3315,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
 function bindMinedCardManageTriggers(button, openManage) {
     bindPopupSecondaryActionTriggers(button, {
         isActive: () => button.dataset.mined === '1' && button.dataset.mining !== '1',
-        open: () => { openManage(); },
+        open: () => openManage(),
     });
 }
 
@@ -5850,13 +5897,10 @@ function createGlossarySectionWrapper(entry) {
     return { details: section, body, grouped, dictNames };
 }
 
-// matched：查词命中的原文（句子里实际出现的写法）。宿主只拿它决定 TTS 兜底念什么——
-// 词头带替换写法（`quite a/the something`）时念原文，不连斜杠念词头（反馈
-// WJFhjUGaTn）；音频源照旧按 expression / reading 查。不认这个键的旧宿主原样忽略。
-async function fetchAudioUrl(expression, reading, matched) {
+// request：wordAudioRequestOf(entry) 构造的单词音频请求，原样交给宿主。
+async function fetchAudioUrl(request) {
     try {
-        return await window.flutter_inappwebview.callHandler(
-            'resolveWordAudio', { expression, reading, matched: matched || '' });
+        return await window.flutter_inappwebview.callHandler('resolveWordAudio', request);
     } catch {
         return null;
     }
@@ -6069,7 +6113,8 @@ function showNoAudioHint(button) {
     }, 1800);
 }
 
-function createAudioButton(expression, reading, entryIndex, matched) {
+function createAudioButton(entry, entryIndex) {
+    const request = wordAudioRequestOf(entry);
     const button = el('button', {
         className: 'inline-action-button audio-button',
         onclick: async () => {
@@ -6078,7 +6123,7 @@ function createAudioButton(expression, reading, entryIndex, matched) {
                 delete button.dataset.fushiSuppressClick;
                 return;
             }
-            const audioUrl = await resolveCachedAudioUrl(expression, reading || expression, entryIndex, matched);
+            const audioUrl = await resolveCachedAudioUrl(request, entryIndex);
             if (!audioUrl) {
                 // TODO-1251: 无音频源 → 明确「暂无发音」提示，区别于播放失败。
                 showNoAudioHint(button);
@@ -6090,7 +6135,7 @@ function createAudioButton(expression, reading, entryIndex, matched) {
         }
     });
     setButtonIcon(button, 'audio');
-    bindAudioSourceMenuTriggers(button, expression, reading || expression, matched);
+    bindAudioSourceMenuTriggers(button, request);
     return button;
 }
 
@@ -6098,7 +6143,7 @@ function createAudioButton(expression, reading, entryIndex, matched) {
 // 单击 ♪ 播默认源（首个解析出的源，与原行为一致）；长按 ~450ms（触屏 / 触控笔 / 鼠标
 // 主键）/ 右键 / 按钮聚焦时 Shift+F10 或 ContextMenu 键 → 在按钮旁弹出菜单，列出当前词每个启用
 // 音频源各自解析出的候选（源名 + 变体），点项即播并关菜单。列表经宿主桥
-// `listWordAudioSources({expression, reading})` → `[{name, variant, url}]` 取得：
+// `listWordAudioSources(wordAudioRequestOf(entry))` → `[{name, variant, url}]` 取得：
 // app 内 / app 外由 Dart 逐源解析（listWordAudioWebViewChoices），扩展经 background
 // 打 /api/lookup/audio/list。旧宿主没有这根桥（抛错 / 回 null）时菜单退化为只列
 // 默认源一项，绝不报错。选中项只用于本次播放：制卡仍按 TODO-766 现解析默认源
@@ -6108,22 +6153,19 @@ function createAudioButton(expression, reading, entryIndex, matched) {
 let __fushiAudioMenu = null; // { menu, button, modal, onDocPointerDown, generation }
 let __fushiAudioMenuGeneration = 0;
 
-function bindAudioSourceMenuTriggers(button, expression, reading, matched) {
+function bindAudioSourceMenuTriggers(button, request) {
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-expanded', 'false');
     bindPopupSecondaryActionTriggers(button, {
         isOpen: () => !!(__fushiAudioMenu && __fushiAudioMenu.button === button),
-        open: ({ focusFirst }) => {
-            openAudioSourceMenu(button, expression, reading, { focusFirst, matched });
-        },
+        open: ({ focusFirst }) => openAudioSourceMenu(button, request, { focusFirst }),
     });
 }
 
-async function fetchAudioSourceChoices(expression, reading, matched) {
+async function fetchAudioSourceChoices(request) {
     let list = null;
     try {
-        list = await window.flutter_inappwebview.callHandler(
-            'listWordAudioSources', { expression, reading, matched: matched || '' });
+        list = await window.flutter_inappwebview.callHandler('listWordAudioSources', request);
     } catch (_) {
         list = null;
     }
@@ -6131,7 +6173,7 @@ async function fetchAudioSourceChoices(expression, reading, matched) {
         return list.filter((item) => item && typeof item.url === 'string' && item.url);
     }
     // 旧宿主没有列表桥：退化成只列默认源。
-    const url = await fetchAudioUrl(expression, reading, matched);
+    const url = await fetchAudioUrl(request);
     return url ? [{ name: '', variant: '', url }] : [];
 }
 
@@ -6446,7 +6488,7 @@ function renderAudioSourceMenuItems(menu, button, choices, reading) {
     });
 }
 
-async function openAudioSourceMenu(button, expression, reading, options) {
+async function openAudioSourceMenu(button, request, options) {
     if (!button || !button.isConnected) return;
     closeAudioSourceMenu(false);
     __fushiHideButtonTip();
@@ -6498,9 +6540,9 @@ async function openAudioSourceMenu(button, expression, reading, options) {
     requestAnimationFrame(() => menu.classList.add('visible'));
     try { menu.focus({ preventScroll: true }); } catch (_) { /* no-op */ }
 
-    const choices = await fetchAudioSourceChoices(expression, reading, options?.matched);
+    const choices = await fetchAudioSourceChoices(request);
     if (!__fushiAudioMenu || __fushiAudioMenu.generation !== generation) return;
-    renderAudioSourceMenuItems(menu, button, choices, reading);
+    renderAudioSourceMenuItems(menu, button, choices, request.reading);
     positionAudioSourceMenu(menu, button);
     const items = audioMenuItems(menu);
     if (items.length && (options && options.focusFirst)) {
@@ -6743,7 +6785,7 @@ function createEntryHeader(entry, idx) {
     const miningEnabled = window.__fushiMiningEnabled !== false;
     
     if (window.audioSources?.length) {
-        buttonsContainer.appendChild(createAudioButton(expression, reading, idx, matched));
+        buttonsContainer.appendChild(createAudioButton(entry, idx));
     }
 
     buttonsContainer.appendChild(createFavoriteButton(expression, reading, idx));
@@ -7405,10 +7447,13 @@ function createEntryHeader(entry, idx) {
                 // 曾经独一份地 JSON.stringify 过，宿主 handler 只认 Map（args[0] is
                 // Map），于是 entryIndex 恒退化成 0、matched 恒为空——「确认制卡」永远去
                 // 点第一个词条的按钮（用户在第 2+ 个词条上点，看到的就是「没反应」）。
+                // entryIndex / matched / expression / reading 是词条身份（app 外覆盖窗转交主窗时
+                // 按它们找回同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，
+                // 同样只由 wordAudioRequestOf 构造（BUG-5749）。
                 if (advancedMining) {
                     window.flutter_inappwebview.callHandler(
                         'openAdvancedMining',
-                        { entryIndex: idx, matched: matched, expression: expression, reading: reading || '' });
+                        { entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestOf(entry) });
                 } else {
                     window.flutter_inappwebview.callHandler(
                         'openSentenceContextModal',
@@ -10324,7 +10369,7 @@ window.renderPopup = function() {
         kanjiSection = buildKanjiCards();
     } catch (e) {
         console.error('[popup] renderPopup kanji card render failed', e);
-        window.__fushiReportJsError('renderPopup.kanjiCard', (e && e.message) || String(e), e && e.stack);
+        window.__fushiReportCaughtError('renderPopup.kanjiCard', e);
         kanjiSection = null;
     }
 
@@ -10407,7 +10452,7 @@ window.renderPopup = function() {
     } catch (e) {
         // 渲染抛错也发信号让 Dart 翻可见（哪怕内容不全），杜绝永久挂起。
         console.error('[popup] renderPopup first-entry render failed', e);
-        window.__fushiReportJsError('renderPopup.firstEntry', (e && e.message) || String(e), e && e.stack);
+        window.__fushiReportCaughtError('renderPopup.firstEntry', e);
         try { firstEntry?.remove(); } catch (_) { /* partially appended first card */ }
         window._renderedGlossaryCounts = [];
         window._entryDomIndex = [];
@@ -10542,7 +10587,7 @@ window.renderPopup = function() {
                 }
             } catch (e) {
                 console.error('[popup] renderPopup rest-entries render failed', e);
-                window.__fushiReportJsError('renderPopup.restEntries', (e && e.message) || String(e), e && e.stack);
+                window.__fushiReportCaughtError('renderPopup.restEntries', e);
                 // Partial cards cannot satisfy the count/map contract. Remove the
                 // current card and publish only the trustworthy completed prefix.
                 rollbackActiveEntry();

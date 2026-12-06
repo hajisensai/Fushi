@@ -25,8 +25,9 @@ class _FakeLookup implements FushiRemoteLookupService {
   int fullLookupCount = 0;
   int popupLookupCount = 0;
   RemoteAudioLookup? audioResult;
-  String? lastAudioExpression;
-  String? lastAudioReading;
+
+  /// 最近一次 lookupAudio 收到的整个请求（null = 没被调用）。
+  WordAudioRequest? lastAudio;
 
   /// true = 查不到任何词条（两条查词路径都回 null）。
   bool noMatch = false;
@@ -76,12 +77,8 @@ class _FakeLookup implements FushiRemoteLookupService {
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async {
-    lastAudioExpression = expression;
-    lastAudioReading = reading;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async {
+    lastAudio = request;
     return audioResult;
   }
 }
@@ -628,8 +625,8 @@ void main() {
         );
         expect(resp.statusCode, 200);
         expect((await _json(resp))['result'], 'success');
-        expect(lookup.lastAudioExpression, '鼠');
-        expect(lookup.lastAudioReading, 'ねずみ');
+        expect(lookup.lastAudio?.expression, '鼠');
+        expect(lookup.lastAudio?.reading, 'ねずみ');
         expect(
           mining.plainFields!['audio'],
           'data:audio/mpeg;base64,${base64Encode(<int>[1, 2, 3])}',
@@ -651,7 +648,7 @@ void main() {
           auth: _basic('k123'),
         );
         final String url = (await _json(issue))['url'] as String;
-        lookup.lastAudioExpression = null;
+        lookup.lastAudio = null;
         lookup.audioResult = null; // 后端此刻若被打到会得 null → 断言能分辨
         final HttpClientResponse resp = await _post(
           server.port,
@@ -671,7 +668,7 @@ void main() {
           mining.plainFields!['audio'],
           'data:audio/ogg;base64,${base64Encode(<int>[9, 8, 7])}',
         );
-        expect(lookup.lastAudioExpression, isNull);
+        expect(lookup.lastAudio, isNull);
       });
 
       test('token 过期且音频库无此词 → 原引用保留（让 404 诊断照常浮出）', () async {
@@ -712,7 +709,7 @@ void main() {
           );
           expect(resp.statusCode, 200);
           expect(mining.plainFields!['audio'], ref);
-          expect(lookup.lastAudioExpression, isNull);
+          expect(lookup.lastAudio, isNull);
         }
       });
 
@@ -872,18 +869,27 @@ void main() {
         bytes: Uint8List.fromList(<int>[9, 8, 7]),
         contentType: 'audio/mpeg',
       );
-      final HttpClientResponse resp = await _post(
-        server.port,
-        '/api/lookup/audio',
-        <String, dynamic>{'expression': '走る', 'reading': 'はしる'},
-        auth: _basic('k123'),
-      );
+      final HttpClientResponse resp =
+          await _post(server.port, '/api/lookup/audio', <String, dynamic>{
+            'expression': '走る',
+            'reading': 'はしる',
+            'matched': '走って',
+            'dictionary': 'JMdict',
+          }, auth: _basic('k123'));
       expect(resp.statusCode, 200);
       final Map<String, dynamic> j = await _json(resp);
       expect(j['type'], 'audioResult');
       expect(j['contentType'], 'audio/mpeg');
-      expect(lookup.lastAudioExpression, '走る');
-      expect(lookup.lastAudioReading, 'はしる');
+      // BUG-5749：词条上下文整个原样交给 lookupAudio（TTS 兜底按词典语言念）。
+      expect(
+        lookup.lastAudio,
+        const WordAudioRequest(
+          expression: '走る',
+          reading: 'はしる',
+          matched: '走って',
+          dictionaryName: 'JMdict',
+        ),
+      );
       final String url = j['url'] as String;
       expect(url, contains('/api/lookup/audio/file?id='));
       // 文件端点裸 GET（HTML5 Audio 无 Authorization）→ 免鉴权返回字节。
@@ -922,7 +928,7 @@ void main() {
       );
       expect(resp.statusCode, 200);
       expect((await _json(resp))['url'], isNull);
-      expect(lookup.lastAudioExpression, isNull);
+      expect(lookup.lastAudio, isNull);
     });
 
     // 本服务器没有端点表：「制卡没接」由它自己的分发判一遍（共享正文 RemoteLookupRoutes 只收非空

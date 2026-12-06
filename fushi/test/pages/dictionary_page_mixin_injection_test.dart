@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -96,7 +97,7 @@ class _StubResources implements DictionaryPopupResourceSource {
   @override
   Future<DictionaryPopupMedia?> mediaFile(String d, String p) async => null;
   @override
-  Future<String?> wordAudioRef(String e, String r) async => null;
+  Future<String?> wordAudioRef(WordAudioRequest request) async => null;
 }
 
 class _Host extends ConsumerStatefulWidget {
@@ -157,12 +158,10 @@ class _HostState extends ConsumerState<_Host> with DictionaryPageMixin {
 
   @override
   Future<bool> playPopupWordAudio(
-    String expression,
-    String reading,
-    DictionaryPopupWebViewState? Function()? popupState, {
-    String matched = '',
-  }) async {
-    played.add('$expression/$reading');
+    WordAudioRequest request,
+    DictionaryPopupWebViewState? Function()? popupState,
+  ) async {
+    played.add('${request.expression}/${request.reading}');
     return true;
   }
 
@@ -305,7 +304,9 @@ void main() {
     WidgetTester tester,
   ) async {
     final (_HostState host, _) = await pump(tester);
-    await host.autoReadWord('猫', 'ねこ');
+    await host.autoReadWord(
+      const WordAudioRequest(expression: '猫', reading: 'ねこ'),
+    );
     expect(host.played, <String>['猫/ねこ']);
   });
 

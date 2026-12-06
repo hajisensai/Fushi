@@ -873,29 +873,23 @@ class _HostRemoteLookupService
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async {
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async {
     // TODO-1335 ②：与 app 内查词弹窗同一条 resolveLookupAudioUrl 全源解析（本地库 +
     // fushiRemote + 远程 URL 模板），而非只查本地库——否则仅配了远程发音源（jpod/forvo）
     // 的用户在扩展/远端查词弹窗里恒无单词音频。解析结果可能是本地文件路径或远程 http(s)
     // URL，remoteAudioLookupFromResolvedUrl 统一归一成字节（远程下载、本地读文件），仍经
     // 本地短命 token 播放。
+    // 词条上下文（含词典名）原样交给解析：扩展所选配置的词典决定 TTS 兜底的语言
+    // （BUG-5749）。
     final String? resolved = await resolveLookupAudioUrl(
       _host,
-      expression,
-      reading,
+      request,
       profileView: _view,
     );
     return remoteAudioLookupFromResolvedUrl(
       resolved,
       downloadRemote: _downloadRemoteAudioBytes,
-      loadLocalFile: (String filePath) async {
-        final File audioFile = File(filePath);
-        if (!audioFile.existsSync()) return null;
-        return audioFile.readAsBytes();
-      },
+      loadLocalFile: _readLocalAudioBytes,
     );
   }
 
@@ -904,15 +898,11 @@ class _HostRemoteLookupService
   /// 归一化取回字节（本机短命 token 播放）。并发下载、上限 12 项——远端列表型源
   /// 一个词可能给出几十条录音，菜单只需要够挑。取不回字节的候选直接略过。
   @override
-  Future<List<RemoteAudioChoice>> listAudio({
-    required String expression,
-    required String reading,
-  }) async {
+  Future<List<RemoteAudioChoice>> listAudio(WordAudioRequest request) async {
     final List<WordAudioCandidate> candidates =
         (await listLookupAudioCandidates(
           _host,
-          expression,
-          reading,
+          request,
           profileView: _view,
         )).take(12).toList(growable: false);
     final List<RemoteAudioLookup?> audios =
@@ -921,14 +911,10 @@ class _HostRemoteLookupService
             remoteAudioLookupFromResolvedUrl(
               c.ref,
               downloadRemote: _downloadRemoteAudioBytes,
-              loadLocalFile: (String filePath) async {
-                final File audioFile = File(filePath);
-                if (!audioFile.existsSync()) return null;
-                return audioFile.readAsBytes();
-              },
+              loadLocalFile: _readLocalAudioBytes,
             ),
         ]);
-    return <RemoteAudioChoice>[
+    final List<RemoteAudioChoice> choices = <RemoteAudioChoice>[
       for (int i = 0; i < candidates.length; i++)
         if (audios[i] != null)
           RemoteAudioChoice(
@@ -937,6 +923,30 @@ class _HostRemoteLookupService
             audio: audios[i]!,
           ),
     ];
+    if (choices.isNotEmpty) return choices;
+    // 与单击 ♪（[lookupAudio] → resolveLookupAudioUrl）同一兜底：已配置源一条都没
+    // 给出时补上 TTS 兜底声音，与 app 内弹窗菜单（listWordAudioWebViewChoices）一致
+    // （BUG-5747）。
+    final RemoteAudioLookup? tts = await remoteAudioLookupFromResolvedUrl(
+      await synthesizeLookupTtsFallback(_host, request, profileView: _view),
+      downloadRemote: _downloadRemoteAudioBytes,
+      loadLocalFile: _readLocalAudioBytes,
+    );
+    return <RemoteAudioChoice>[
+      if (tts != null)
+        RemoteAudioChoice(
+          name: t.models_tts_fallback_voice,
+          variant: '',
+          audio: tts,
+        ),
+    ];
+  }
+
+  /// 解析结果是本机文件路径时读出字节（文件已不在 → null，候选略过）。
+  static Future<Uint8List?> _readLocalAudioBytes(String filePath) async {
+    final File audioFile = File(filePath);
+    if (!audioFile.existsSync()) return null;
+    return audioFile.readAsBytes();
   }
 
   /// TODO-1335 ②：服务端下载远程发音源字节（Forvo/jpod/fushiRemote 解析出的 http(s)
