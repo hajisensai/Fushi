@@ -7,6 +7,7 @@ import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
     show AutoFrameCoverReleaseResult;
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
     show CoverMeta, CoverOrigin;
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -19,7 +20,13 @@ import '../helpers/storage_test_owners.dart';
 /// 封面类目按来源放开逐条删除（拍板台 design-arch-b1-cover-anime4k）：可删性只由来源
 /// 推出——自动生成的可删、删除交给岛的原语（同一事务清引用）；用户定的、来源没记录的
 /// 只读；没有岛认领的封面区域照旧按区域登记只读（BUG-5613）。
+List<int> _png(int width, int height) =>
+    img.encodePng(img.Image(width: width, height: height));
+
 void main() {
+  // 删除原语会驱逐解码缓存（ImageCache 要 binding）。
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late Directory tempRoot;
   late Directory docs;
   late Directory support;
@@ -363,7 +370,6 @@ void main() {
   });
 
   test('书的刮削层逐书成明细：自动匹配的可删（连同来源记录），钉选的只读；override 缩略图不归它', () async {
-    TestWidgetsFlutterBinding.ensureInitialized();
     BookArtStore.resetForTesting();
     addTearDown(BookArtStore.resetForTesting);
     final Directory thumbs = Directory(p.join(docs.path, 'thumbnails'))
@@ -380,19 +386,17 @@ void main() {
           scrapedAt: 1,
           pinned: pinned,
         );
-    await store.write(
-      record: record('auto'),
-      coverBytes: List<int>.filled(100, 1),
-    );
+    await store.write(record: record('auto'), coverBytes: _png(4, 6));
     await store.write(
       record: record('pinned', pinned: true),
-      coverBytes: List<int>.filled(200, 2),
+      coverBytes: _png(6, 8),
     );
-    await store.writeBanner('mangabaka_42', List<int>.filled(50, 3));
+    await store.writeBanner('mangabaka_42', _png(8, 2));
     final String override = writeFile(p.join(thumbs.path, 'override-hash'), 30);
     final String autoCover = store.coverPathFor('auto');
     final String pinnedCover = store.coverPathFor('pinned');
-    final int autoRecordBytes = File('$autoCover.json').lengthSync();
+    final int autoBytes =
+        File(autoCover).lengthSync() + File('$autoCover.json').lengthSync();
 
     final List<String> removed = <String>[];
     final StorageUsageActions actions = fakeStorageActions(
@@ -415,7 +419,7 @@ void main() {
     expect(auto.title, 'Auto Book');
     expect(auto.wireKind, BookArtStorageOwner.kWireKind);
     expect(auto.deletable, isTrue);
-    expect(auto.bytes, 100 + autoRecordBytes, reason: '卷封面连同来源记录');
+    expect(auto.bytes, autoBytes, reason: '卷封面连同来源记录');
     final StorageEntryUsage pinned = entryAt(covers, pinnedCover);
     expect(pinned.deletable, isFalse, reason: '钉选的系列是用户定的');
     expect(pinned.title, 'Series #3', reason: '库里没有这本书时用系列名与卷号');
@@ -434,7 +438,6 @@ void main() {
   });
 
   test('书的刮削层：列出之后用户钉选了，删除原语重读记录后拒绝', () async {
-    TestWidgetsFlutterBinding.ensureInitialized();
     BookArtStore.resetForTesting();
     addTearDown(BookArtStore.resetForTesting);
     final Directory thumbs = Directory(p.join(docs.path, 'thumbnails'))
@@ -447,7 +450,7 @@ void main() {
       seriesTitle: 'S',
       scrapedAt: 1,
     );
-    await store.write(record: base, coverBytes: List<int>.filled(10, 1));
+    await store.write(record: base, coverBytes: _png(4, 6));
     final BookArtStorageOwner owner = BookArtStorageOwner(
       layers: store.layers,
       layerAt: store.layerAt,

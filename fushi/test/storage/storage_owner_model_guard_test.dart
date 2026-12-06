@@ -213,9 +213,13 @@ void main() {
     };
     final Set<String> unrecorded = kCoverAreasWithoutRecordedOrigin.keys
         .toSet();
+    // 覆盖导入的暂存目录（`game_covers.import-tmp` 等）与目标同类目，但里面是导入中途的
+    // 半成品、只读展示，不是一个放封面的区域。
     final Set<String> coverAreas = <String>{
       for (final StorageArea area in kAppStorageAreas.areas)
-        if (area.category == StorageCategoryId.covers) area.id,
+        if (area.category == StorageCategoryId.covers &&
+            area is! TreeImportStagingArea)
+          area.id,
     };
     expect(islands.intersection(unrecorded), isEmpty);
     expect(islands.union(unrecorded), coverAreas);

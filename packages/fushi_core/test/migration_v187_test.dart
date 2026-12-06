@@ -61,7 +61,10 @@ void main() {
     await db.close();
 
     final raw.Database check = raw.sqlite3.open(path);
-    expect(check.select('PRAGMA user_version').single.values.single, 187);
+    expect(
+      check.select('PRAGMA user_version').single.values.single,
+      kFushiDbSchemaVersion,
+    );
     expect(
       check
           .select("SELECT cover_origin FROM galgames WHERE id = 'g1'")
