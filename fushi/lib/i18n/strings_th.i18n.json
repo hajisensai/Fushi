@@ -9135,6 +9135,7 @@
   "pdf_bookmark_added": "เพิ่มบุ๊กมาร์กแล้ว",
   "pdf_bookmarks": "บุ๊กมาร์ก",
   "pdf_bookmarks_empty": "ยังไม่มีบุ๊กมาร์ก",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "PDF นี้ไม่มีเลเยอร์ข้อความ (ภาพสแกน) จึงไม่สามารถค้นหาคำได้",
   "pdf_outline": "สารบัญ",
   "pdf_outline_empty": "PDF นี้ไม่มีสารบัญ",

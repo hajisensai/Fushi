@@ -9135,6 +9135,7 @@
   "pdf_bookmark_added": "북마크 추가됨",
   "pdf_bookmarks": "북마크",
   "pdf_bookmarks_empty": "북마크가 아직 없습니다.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "이 PDF에는 텍스트 레이어가 없어(스캔 이미지) 검색을 사용할 수 없습니다.",
   "pdf_outline": "목차",
   "pdf_outline_empty": "이 PDF에는 목차가 없습니다.",

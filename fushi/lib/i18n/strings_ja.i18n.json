@@ -9135,6 +9135,7 @@
   "pdf_bookmark_added": "ブックマークを追加しました",
   "pdf_bookmarks": "ブックマーク",
   "pdf_bookmarks_empty": "ブックマークはまだありません。",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "このPDFにはテキストレイヤーがありません（スキャン画像）。辞書引きは利用できません。",
   "pdf_outline": "目次",
   "pdf_outline_empty": "このPDFには目次がありません。",

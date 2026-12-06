@@ -9135,6 +9135,7 @@
   "pdf_bookmark_added": "已添加書簽",
   "pdf_bookmarks": "書簽",
   "pdf_bookmarks_empty": "還沒有書簽。",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "此 PDF 沒有文本層（掃描圖），無法查詞。",
   "pdf_outline": "目錄",
   "pdf_outline_empty": "此 PDF 沒有目錄。",

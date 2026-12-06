@@ -9135,6 +9135,7 @@
   "pdf_bookmark_added": "Signet ajouté",
   "pdf_bookmarks": "Signets",
   "pdf_bookmarks_empty": "Aucun signet.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "Ce PDF n'a pas de couche de texte (image scannée), la recherche n'est donc pas disponible.",
   "pdf_outline": "Sommaire",
   "pdf_outline_empty": "Ce PDF n'a pas de sommaire.",

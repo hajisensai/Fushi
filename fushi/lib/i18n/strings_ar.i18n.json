@@ -9135,6 +9135,7 @@
   "pdf_bookmark_added": "تمت إضافة إشارة مرجعية",
   "pdf_bookmarks": "الإشارات المرجعية",
   "pdf_bookmarks_empty": "لا توجد إشارات مرجعية بعد.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "هذا الملف PDF لا يحتوي على طبقة نصية (صورة ممسوحة)، لذا البحث غير متاح.",
   "pdf_outline": "المحتويات",
   "pdf_outline_empty": "هذا الملف PDF لا يحتوي على محتويات.",

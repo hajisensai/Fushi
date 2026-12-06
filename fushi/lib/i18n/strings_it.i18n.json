@@ -9135,6 +9135,7 @@
   "pdf_bookmark_added": "Segnalibro aggiunto",
   "pdf_bookmarks": "Segnalibri",
   "pdf_bookmarks_empty": "Nessun segnalibro.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "Questo PDF non ha un livello di testo (immagine scansionata), quindi la ricerca non è disponibile.",
   "pdf_outline": "Indice",
   "pdf_outline_empty": "Questo PDF non ha un indice.",

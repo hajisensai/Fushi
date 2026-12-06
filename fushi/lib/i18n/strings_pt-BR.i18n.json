@@ -9135,6 +9135,7 @@
   "pdf_bookmark_added": "Marcador adicionado",
   "pdf_bookmarks": "Marcadores",
   "pdf_bookmarks_empty": "Nenhum marcador ainda.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "Este PDF não tem camada de texto (imagem escaneada), então a consulta está indisponível.",
   "pdf_outline": "Sumário",
   "pdf_outline_empty": "Este PDF não tem sumário.",
