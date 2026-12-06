@@ -304,14 +304,16 @@ Future<void> openLocalVideoBook({
 /// 卡与侧栏速览「继续」的同一条入口。
 ///
 /// [collectionMembers] 是客户端合集播放的有序远端成员（多于一个时播放器据此建
-/// 剧集列表 + 跨成员连播），[startIndex] 是起播下标。返回的 future 在播放页
-/// 关掉时完成。
+/// 剧集列表 + 跨成员连播），[startIndex] 是起播下标；[memberClients] 是其中不归
+/// [client] 的成员各自的来源（跨来源合集，见 [VideoFushiPage.remoteCollectionMemberClients]）。
+/// 返回的 future 在播放页关掉时完成。
 Future<void> openRemoteVideoStream({
   required BuildContext context,
   required VideoBookRepository repo,
   required RemoteVideoClient client,
   required RemoteVideoInfo video,
   List<RemoteVideoInfo>? collectionMembers,
+  Map<String, RemoteVideoClient>? memberClients,
   int startIndex = 0,
 }) {
   final bool playlist =
@@ -325,6 +327,7 @@ Future<void> openRemoteVideoStream({
         repo: repo,
         client: client,
         remoteCollectionMembers: playlist ? collectionMembers : null,
+        remoteCollectionMemberClients: playlist ? memberClients : null,
         initialEpisodeIndex: playlist ? startIndex : null,
       ),
     ),
@@ -3871,21 +3874,54 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (mounted) _refreshAfterPlayback();
   }
 
-  /// [members] 里与 [video] 同一来源的成员（顺序不变）；全部同源时原样返回同一个
-  /// 列表对象。
-  List<RemoteVideoInfo>? _membersFromSameSource(
-    RemoteVideoInfo video,
+  /// [id] 这条远端视频在哪个来源上能取流：live 来源（互联 / 媒体服务器）就是它
+  /// 自己；云盘目录给它的分块流播 client（后端不支持按范围读时 null = 只能下载）。
+  RemoteVideoClient? _streamClientOf(String id) =>
+      _liveClientOf(id) ?? _cloudClientOf(id)?.streamingClient();
+
+  /// 合集连播的成员与每个成员的取流来源（拍板台 pr4581-remote-sources）。
+  ///
+  /// 互联 / 媒体服务器 / 云盘并存后，一部合集的成员可能分属不同来源；播放器按成员
+  /// 各自的来源取流（[openRemoteVideoStream] 的 `memberClients`），所以跨来源合集照样
+  /// 整部连播。只略去此刻没有任何来源能取流的成员（来源已不可用、云盘后端不支持
+  /// 流播），[startIndex] 随之换算到留下的列表里。全部能播时原样返回同一个列表对象。
+  ({
     List<RemoteVideoInfo>? members,
+    Map<String, RemoteVideoClient> clients,
+    int startIndex,
+  })
+  _playableCollection(
+    RemoteVideoInfo video,
+    RemoteVideoClient launchClient,
+    List<RemoteVideoInfo>? members,
+    int startIndex,
   ) {
-    if (members == null) return null;
-    final RemoteVideoSource? owner = _remoteSourceOf(video.id);
-    if (members.every((RemoteVideoInfo m) => _remoteSourceOf(m.id) == owner)) {
-      return members;
+    if (members == null) {
+      return (
+        members: null,
+        clients: const <String, RemoteVideoClient>{},
+        startIndex: startIndex,
+      );
     }
-    return <RemoteVideoInfo>[
-      for (final RemoteVideoInfo m in members)
-        if (_remoteSourceOf(m.id) == owner) m,
-    ];
+    final List<RemoteVideoInfo> playable = <RemoteVideoInfo>[];
+    final Map<String, RemoteVideoClient> clients =
+        <String, RemoteVideoClient>{};
+    for (final RemoteVideoInfo m in members) {
+      final RemoteVideoClient? c = m.id == video.id
+          ? launchClient
+          : _streamClientOf(m.id);
+      if (c == null) continue;
+      playable.add(m);
+      if (!identical(c, launchClient)) clients[m.id] = c;
+    }
+    if (playable.length == members.length) {
+      return (members: members, clients: clients, startIndex: startIndex);
+    }
+    return (
+      members: playable,
+      clients: clients,
+      startIndex: playable.indexWhere((RemoteVideoInfo m) => m.id == video.id),
+    );
   }
 
   Future<void> _openRemote(
@@ -3920,21 +3956,28 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 「点击立即建立远端流」（home_video_remote_interconnect_test），把一次性的着色器
     // 提示放到 await 导航前会让远端串流请求永远不发出（TODO-026 回归）。提示是纯信息
     // 性的（只置 videoAnime4kPromptShown），叠加在已打开的播放页之上即可，不必先于导航。
-    // 远端来源多个并存时，一部合集的成员可能分属不同来源；播放器的剧集列表只能用
-    // 一个 client 取流，所以连播只带与这一集同一来源的成员。
-    final List<RemoteVideoInfo>? members = streamClient != null
-        ? collectionMembers
-        : _membersFromSameSource(video, collectionMembers);
+    // 远端来源多个并存时，一部合集的成员可能分属不同来源：每个成员配上它自己的
+    // 取流来源，跨来源合集照样整部连播（[_playableCollection]）。
+    final ({
+      List<RemoteVideoInfo>? members,
+      Map<String, RemoteVideoClient> clients,
+      int startIndex,
+    })
+    playable = _playableCollection(
+      video,
+      client,
+      collectionMembers,
+      startIndex,
+    );
     unawaited(
       openRemoteVideoStream(
         context: context,
         repo: widget.repo,
         client: client,
         video: video,
-        collectionMembers: members,
-        startIndex: members == null || identical(members, collectionMembers)
-            ? startIndex
-            : members.indexWhere((RemoteVideoInfo m) => m.id == video.id),
+        collectionMembers: playable.members,
+        memberClients: playable.clients,
+        startIndex: playable.startIndex,
       ),
     );
     await _showAnime4kFirstUsePromptIfNeeded();

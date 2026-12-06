@@ -178,6 +178,7 @@ import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/interconnect_download_background_tasks.dart'
     show interconnectDownloadStageLabel, interconnectDownloadStageStatus;
 import 'package:fushi/src/sync/hidden_remote_books.dart';
+import 'package:fushi/src/sync/own_library_remote_sources.dart';
 import 'package:fushi/src/sync/remote_book_source_host.dart';
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/hidden_remote_book.dart';
@@ -191,6 +192,7 @@ import 'package:fushi/src/sync/remote_download_progress_badge.dart';
 import 'package:fushi/src/sync/remote_download_temp_file.dart';
 import 'package:fushi/src/sync/remote_cover_image.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
+import 'package:fushi/src/sync/remote_book_sources.dart';
 import 'package:fushi/src/sync/remote_deletion_filter.dart';
 import 'package:fushi/src/sync/remote_delete_availability.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart' show syncBackendLabel;
@@ -306,7 +308,7 @@ class ReaderFushiHistoryPage extends HistoryReaderPage
   const ReaderFushiHistoryPage({
     this.mangaOnly = false,
     this.navigation,
-    this.remoteBookClientLoader,
+    this.remoteBookSourcesLoader,
     this.remoteBookDownloadDestination,
     this.remoteBookImporter,
     this.remoteAudiobookFetcher,
@@ -323,7 +325,9 @@ class ReaderFushiHistoryPage extends HistoryReaderPage
   /// 本页作为独立页面使用时为 null，页头与此前逐像素一致。
   final Widget? navigation;
 
-  final Future<RemoteBookClient?> Function()? remoteBookClientLoader;
+  /// 测试注入点：书架的远端书来源（按优先级，互联 > 云盘），替代生产解析
+  /// （`resolveShelfRemoteBookSources`）。空表 = 没有远端来源。
+  final Future<List<RemoteBookClient>> Function()? remoteBookSourcesLoader;
   final Future<File> Function(RemoteBookInfo book)?
   remoteBookDownloadDestination;
   // 返回本地入库的 bookKey（生产路径来自 importSyncedBookFile）。
@@ -620,7 +624,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Map<String, String> _itemBackdropPathByKey = const <String, String>{};
   Map<String, String> _itemLogoPathByKey = const <String, String>{};
 
-  RemoteBookClient? _remoteBookClient;
+  /// 当前的远端书来源（按优先级；互联与云盘并存，拍板台 pr4581-remote-sources）。
+  /// 每本远端书归哪个来源见 [_RemoteBookState.bookSources]。
+  List<RemoteBookClient> _remoteBookSources = const <RemoteBookClient>[];
 
   /// 远端清单的共享 TTL 缓存（BUG-1180）。与视频页 / 首页 dashboard 同一实例
   /// （app 级 provider），所以「首页刚拉过书列表、切到书架」不会再问对端要一次。

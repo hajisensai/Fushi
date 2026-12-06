@@ -167,22 +167,48 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
   /// 的有序成员（含自己，>1 才成合集）；[launchStartIndex] 是解析阶段已经定位好的起播
   /// 成员（在线源入库集重开时按来源链接定位），null = 由页面按入口参数定。
   ///
+  /// [memberClients]：跨来源合集里**不归 [launchClient]** 的成员各自的取流来源（成员
+  /// id → client；拍板台 pr4581-remote-sources）。互联与云盘、媒体服务器并存后，一部
+  /// 合集的成员可能分属不同来源；此前播放器只有一个 client，连播只能带同源成员。缺省
+  /// （或表里没有的成员）= [launchClient]。表里的 client 归调用方，本页不关。
+  ///
   /// [ownsClient]：客户端是不是本页现建的（流媒体书 / 媒体服务器 / 在线源解析，或调用方
   /// 现建后交给本页的，BUG-5402）。真 = 退页时经 [release] 等收尾用完再关；假 = 归调用方。
   /// [handedOver]：客户端是不是由调用方随路由交进来的（互联 host、媒体服务器浏览器、
   /// 收藏跳转），而不是本页按库行解析出来的。
   RemoteVideoPlaybackBackend({
     required RemoteVideoInfo launchInfo,
-    required this.client,
+    required RemoteVideoClient client,
     required this.ownsClient,
     required this.handedOver,
     List<RemoteVideoInfo>? members,
+    Map<String, RemoteVideoClient>? memberClients,
     this.launchStartIndex,
   }) : _launchInfo = launchInfo,
-       members = members ?? const <RemoteVideoInfo>[];
+       launchClient = client,
+       members = members ?? const <RemoteVideoInfo>[],
+       memberClients = memberClients ?? const <String, RemoteVideoClient>{};
 
   final RemoteVideoInfo _launchInfo;
-  final RemoteVideoClient client;
+
+  /// 打开本页时的来源（合集连播 = 起播成员的来源）；[ownsClient] 说的是它。
+  final RemoteVideoClient launchClient;
+
+  /// 跨来源合集成员各自的来源，见构造函数说明。
+  final Map<String, RemoteVideoClient> memberClients;
+
+  /// [video] 这一条在哪个来源上取流 / 上报：跨来源合集按成员查 [memberClients]，
+  /// 其余都是 [launchClient]。
+  RemoteVideoClient clientOf(RemoteVideoInfo video) =>
+      memberClients[video.id] ?? launchClient;
+
+  /// [identity] 那一程的来源（与 [infoFor] 成对）。
+  RemoteVideoClient clientFor(EpisodeIdentity identity) =>
+      clientOf(infoFor(identity));
+
+  /// 此刻这一页对应的远端条目（[info]）的来源：能力查询（[capability]）、字幕来源、
+  /// 收藏来源身份都跟着当前成员走。
+  RemoteVideoClient get client => clientOf(info);
   final bool ownsClient;
   final bool handedOver;
   final List<RemoteVideoInfo> members;
@@ -242,7 +268,7 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
 
   /// 调用方随路由交进来的条目 / 客户端（[handedOver]）；本页按库行解析出来的为 null。
   RemoteVideoInfo? get handedOverInfo => handedOver ? _launchInfo : null;
-  RemoteVideoClient? get handedOverClient => handedOver ? client : null;
+  RemoteVideoClient? get handedOverClient => handedOver ? launchClient : null;
 
   /// 重新起播（首开 / 重试）前回到打开时的条目。
   void resetActiveMember() => _activeMember = null;
@@ -302,7 +328,7 @@ final class RemoteVideoPlaybackBackend extends VideoPlaybackBackend {
     if (!ownsClient) return;
     unawaited(
       teardown
-          .closeAfterInFlight(() => closeOwnedRemoteVideoClient(client))
+          .closeAfterInFlight(() => closeOwnedRemoteVideoClient(launchClient))
           .catchError((Object error, StackTrace stack) {
             ErrorLogService.instance.log(
               'VideoFushi.closeStreamClient',

@@ -1,6 +1,6 @@
 /// 远端书来源的对端身份：互联对端用会话所连 host 的身份（[HostIdentity.key]），其它来源无身份。
 ///
-/// 从 hidden_remote_books.dart 拆出：那边的 [resolveShelfRemoteBookClient] 要 import
+/// 从 hidden_remote_books.dart 拆出：那边的 [resolveShelfRemoteBookSources] 要 import
 /// 云盘远端书客户端（经同步编排连到 AppModel），只想要「对端是谁」的有声书版本记录
 /// （remote_audiobook_revision_store.dart）会因此被拖进 import 大环（import_cycle_guard）。
 library;
