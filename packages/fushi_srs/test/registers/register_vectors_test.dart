@@ -243,6 +243,21 @@ Object? _withDeletedPendingOnlyConcurrent(
   return <String, Object?>{...v, 'pending': concurrent};
 }
 
+/// 同一处语义改动（BUG-5881）的写入一侧：删除键上有与删除并发的修改（待裁决）时，再写一次删除一律要写（新记录见过
+/// 全部候选，写下它就是裁决；registers.rs `write_is_noop`），即使值与生效的删除相同。
+Object? _withDeletedDecisionWrites(Object? noop, Map<String, Object?> vector) {
+  if ((_map(vector['expect'])['concurrent']! as List<Object?>).isEmpty) {
+    return noop;
+  }
+  return <Object?>[
+    for (final Object? n in noop! as List<Object?>)
+      if ((n! as List<Object?>)[0] == 'deleted')
+        <Object?>[n[0], n[1], false]
+      else
+        n,
+  ];
+}
+
 List<SrsEditItem> _items(Object? edits, Map<String, Object?> server) {
   return <SrsEditItem>[
     for (final Object? j in edits! as List<Object?>)
@@ -474,6 +489,7 @@ void main() {
     int checked = 0;
     int unsetAdjusted = 0;
     int deletedPendingAdjusted = 0;
+    int noopAdjusted = 0;
     for (final Map<String, Object?> v in ofKind(<String>{
       'note',
       'notetype',
@@ -504,7 +520,9 @@ void main() {
       final Object? want = _withDeletedPendingOnlyConcurrent(unset, v);
       if (jsonEncode(want) != jsonEncode(unset)) deletedPendingAdjusted++;
       expect(jsonEncode(got['view']), jsonEncode(want), reason: jsonEncode(v));
-      expect(got['noop'], e['noop'], reason: jsonEncode(v));
+      final Object? noop = _withDeletedDecisionWrites(e['noop'], v);
+      if (jsonEncode(noop) != jsonEncode(e['noop'])) noopAdjusted++;
+      expect(got['noop'], noop, reason: jsonEncode(v));
       checked++;
     }
     expect(checked, greaterThan(1200));
@@ -512,6 +530,8 @@ void main() {
     expect(unsetAdjusted, 33);
     // BUG-5881 语义偏离实际改动的向量条数（已删、有字段冲突、没有与删除并发的修改的笔记）。
     expect(deletedPendingAdjusted, 2);
+    // 同一处改动的写入一侧：删除待裁决时同值的删除不再算空写（向量条数）。
+    expect(noopAdjusted, 34);
   });
 
   test('整批与逐个同结果（一批多个实体一次 FFI）', () {

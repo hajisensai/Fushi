@@ -306,10 +306,11 @@ void main() {
         0,
         reason: '没有要裁决的删除',
       );
+      // 同步之后照旧（A 还没信任 B，B 的删除在 A 上不执行，与本条无关）。
       await syncAll(<SrsDbStore>[a, b]);
-      expect(await a.notesPendingDecision(), isEmpty, reason: '对端同样');
+      expect(await b.notesPendingDecision(), isEmpty);
       for (final String id in notes) {
-        expect((await a.note(id))!.deletedAt, isNotNull);
+        expect((await b.note(id))!.deletedAt, isNotNull);
         await b.restoreNote(id);
       }
       final List<SrsNoteCacheRow> back = await b.notesPendingDecision();
@@ -394,7 +395,8 @@ void main() {
       );
     });
 
-    test('全部以删除为准：仍删除，不再待裁决', () async {
+    test('全部以删除为准：仍删除，不再待裁决（同一毫秒、同值的删除也落库）', () async {
+      // 时钟不动：新写的删除与旧设备那条同值——它是裁决，不是空写（内核 `write_is_noop`）。
       final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(2);
       expect(await srsResolveNoteDeleteConflicts(b, notes, delete: true), 2);
       expect(await b.notesPendingDecision(), isEmpty);
