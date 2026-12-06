@@ -15,7 +15,7 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 ///
 /// 根因：阅读器退出链是全程 await 的串行链
 /// `PopScope.onPopInvokedWithResult` → `onWillPop` → `onSourcePagePop`
-/// → **`await appModel.audiobookSession.stop()`** → `closeMedia` → `nav.pop()`，
+/// → **`await appModel.audiobookHost.audiobookSession.stop()`** → `closeMedia` → `nav.pop()`，
 /// 而 `stop()` 的 await 段是「停 native 播放器 + 销毁解码器」
 /// （`stopPlayback` → just_audio `_setPlatformActive(false)` 拆平台，随后
 /// `disposeAndRelease` 再 await 一次 `_player.dispose()`）：耗时不可控，且**只有

@@ -117,6 +117,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="fushi" android:host="leaderboard" />
             </intent-filter>
+            <!-- 官网年度总结页（fushi.moe/wrapped）的「用 Fushi 打开」：
+                 fushi://wrapped?year=<年份>&return=<官网页>（Dart 解析 year_wrapped_link.dart）。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fushi" android:host="wrapped" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />

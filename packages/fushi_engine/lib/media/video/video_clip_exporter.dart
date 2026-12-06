@@ -2,10 +2,13 @@ import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
 import 'package:fushi_engine/media/video/video_clip_subtitle.dart';
 import 'package:fushi_engine/media/video/video_clip_subtitle_burn.dart';
+import 'package:fushi_engine/media/video/media_path_probe.dart'
+    show awaitMediaPathExists;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:meta/meta.dart';
@@ -875,7 +878,10 @@ Future<VideoClipExportResult> exportVideoClipViaFfmpeg({
       VideoClipExportFailure.invalidRange,
     );
   }
-  if (!File(inputPath).existsSync()) {
+  // BUG-5605：导出由播放页在 UI isolate 上发起，输入常在网络盘上——异步判存在，不同步
+  // stat。导出是用户主动操作（审查后修正）：无时限必达检查，卷慢就等它答复，不报假的
+  // 「暂不可用」。
+  if (!await awaitMediaPathExists(inputPath)) {
     _deleteIfPresent(output);
     return const VideoClipExportResult.failure(
       VideoClipExportFailure.inputMissing,
@@ -1123,7 +1129,7 @@ Future<_BurnFrames?> _renderClipBurnFrames({
 }) async {
   Directory? dir;
   try {
-    dir = await Directory.systemTemp.createTemp('fushi_clip_burn');
+    dir = await createScratchTemp('fushi_clip_burn');
     final List<ClipBurnCue> out = <ClipBurnCue>[];
     for (int i = 0; i < cues.length; i++) {
       final ClipSubtitleCue cue = cues[i];
@@ -1158,7 +1164,7 @@ Future<_BurnFrames?> _renderClipBurnFrames({
 Future<Directory?> _writeTempSubtitleFiles(List<String> contents) async {
   Directory? dir;
   try {
-    dir = await Directory.systemTemp.createTemp('fushi_clip_sub');
+    dir = await createScratchTemp('fushi_clip_sub');
     for (int i = 0; i < contents.length; i++) {
       // flush: true——ffmpeg 进程随后立刻读这些文件，不能停在 OS 写缓冲里。
       // encoding: utf8 且不写 BOM：ffmpeg 的 srt demuxer 默认按 UTF-8 解析。

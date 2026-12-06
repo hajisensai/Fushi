@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// 桌面端**原地改名升级**的数据连续性守卫。
 ///
 /// 桌面不是跨包名迁移：同一个 Inno AppId、同一个安装目录、覆盖安装。用户什么都
@@ -50,10 +52,10 @@ void main() {
     multiLine: true,
   ).firstMatch(source)?.group(1);
 
-  /// Dart 顶层字符串常量：const String NAME = 'value';
-  String? dartStringConst(String source, String name) => RegExp(
-    r'const\s+String\s+' + name + r"\s*=\s*'([^']*)'\s*;",
-  ).firstMatch(source)?.group(1);
+  /// Dart 顶层字符串常量：const String NAME = 'value';（按语法树取初值，注释掉的
+  /// 诱饵声明不算；不是字符串字面量就 fail）。
+  String dartStringConst(String source, String name) =>
+      stringValue(DartSource(source).initializer(name));
 
   /// Dart 顶层字符串列表常量。
   List<String>? dartStringListConst(String source, String name) {

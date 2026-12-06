@@ -48,6 +48,7 @@ void main() {
       final VideoRemoteClient client = VideoRemoteClient(
         repository: repository,
         peer: selected,
+        hostKey: selected.hostId ?? '',
         httpClient: MockClient((http.Request request) async {
           reached.add(request.url.host);
           return http.Response(
@@ -83,6 +84,7 @@ void main() {
     final VideoRemoteClient client = VideoRemoteClient(
       repository: repository,
       peer: selected,
+      hostKey: selected.hostId ?? '',
       httpClient: MockClient(
         (http.Request request) async =>
             http.Response(jsonEncode(bodies.removeAt(0)), 404),
@@ -118,6 +120,7 @@ void main() {
       final VideoRemoteClient client = VideoRemoteClient(
         repository: repository,
         peer: selected,
+        hostKey: selected.hostId ?? '',
         httpClient: MockClient((http.Request request) async {
           expect(request.url.path, '/api/video-remote/events');
           expect(jsonDecode(request.body), <String, dynamic>{
@@ -162,6 +165,7 @@ void main() {
         final VideoRemoteClient client = VideoRemoteClient(
           repository: repository,
           peer: pinnedPeer,
+          hostKey: pinnedPeer.hostId ?? '',
           httpClient: MockClient((http.Request request) async {
             reached.add(request.url);
             return http.Response('{}', 200);
@@ -204,6 +208,7 @@ void main() {
       final VideoRemoteClient client = VideoRemoteClient(
         repository: repository,
         peer: pinnedPeer,
+        hostKey: pinnedPeer.hostId ?? '',
         httpClient: MockClient((http.Request request) async {
           reached.add(request.url);
           return http.Response('{}', 200);
@@ -237,6 +242,7 @@ void main() {
       final VideoRemoteClient client = VideoRemoteClient(
         repository: repository,
         peer: pinnedPeer,
+        hostKey: pinnedPeer.hostId ?? '',
         pinnedClientFactory: (String pin) {
           pins.add(pin);
           return MockClient((http.Request request) async {
@@ -258,6 +264,7 @@ void main() {
     final VideoRemoteClient client = VideoRemoteClient(
       repository: repository,
       peer: selected,
+      hostKey: selected.hostId ?? '',
       httpClient: MockClient((http.Request request) async {
         expect(request.url.host, 'selected');
         expect(request.method, 'GET');
@@ -273,6 +280,7 @@ void main() {
     final VideoRemoteClient client = VideoRemoteClient(
       repository: repository,
       peer: selected,
+      hostKey: selected.hostId ?? '',
       httpClient: MockClient((http.Request request) async {
         reached.add(request.url);
         expect(request.method, 'GET');
@@ -306,6 +314,7 @@ void main() {
     String namespace(FushiClientUrl peer) => VideoRemoteClient(
       repository: repository,
       peer: peer,
+      hostKey: peer.hostId ?? '',
     ).coverCacheNamespace;
     final String base = namespace(selected);
     // 内容摘要，跨进程不变（磁盘缓存要在重启后还读得中）。
@@ -348,6 +357,7 @@ void main() {
     final VideoRemoteClient client = VideoRemoteClient(
       repository: repository,
       peer: selected,
+      hostKey: selected.hostId ?? '',
       httpClient: MockClient((http.Request request) async {
         final Map<String, dynamic> body =
             jsonDecode(request.body) as Map<String, dynamic>;

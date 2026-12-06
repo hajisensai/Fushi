@@ -37,8 +37,8 @@ class _FakeSession implements MangaOcrPageSession, MangaOcrTextImageSession {
   }
 
   @override
-  Future<String> ocrPage(String relativeUrl) =>
-      Future<String>.error(StateError('text images only'));
+  Future<OcrPageResult> ocrPage(String relativeUrl) =>
+      Future<OcrPageResult>.error(StateError('text images only'));
 
   @override
   Future<void> close() async => closed = true;
@@ -89,8 +89,7 @@ class _FakeService implements MangaOcrService, MangaOcrPageService {
   }
 
   @override
-  Future<String> resolvePageCacheDirPath({required String imageDirPath}) =>
-      throw UnimplementedError();
+  Future<String> resolveEngineSignature() => throw UnimplementedError();
 
   @override
   Stream<MangaOcrDownloadEvent> downloadModels() => throw UnimplementedError();

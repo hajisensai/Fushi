@@ -6,7 +6,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/sync/deletion_disclosure.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi/src/media/collections/collection_remote_only.dart';
 import 'package:fushi/src/media/collections/collection_owned_subscriptions.dart';
 import 'package:fushi/src/media/collections/collection_one_key_sort.dart';
@@ -29,7 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// 上下文菜单（与单卡的长按对话框割裂，用户实报）。本对话框复用单卡同款
 /// [MediaItemDialogFrame] 骨架，动作语义与详情页 AppBar 完全同源：
 /// 重命名走 [FushiDatabase.renameMediaCollection]，标签走 [TagPickerPage]
-/// （合集路），删除走 [deleteMediaCollectionWithAssets]（纯解链 + 回收合集自有
+/// （合集路），删除走 [FushiDatabase.deleteMediaCollection]（纯解链 + 回收合集自有
 /// 封面，不删成员本体，可选
 /// 「连同成员本体一起删」勾选，与详情页 `_delete` 同一纪律）。
 ///
@@ -331,7 +330,7 @@ Future<void> _sortCollection({
 
 /// 删除合集：确认（可选「连同成员本体一起删」勾选，及其下的「同时删除本地文件」
 /// 二级勾选）→ 先删成员本体（调用方注入，按媒体域删 DB 行 + 磁盘副本，勾了二级
-/// 就连原始文件一起删）→ [deleteMediaCollectionWithAssets] 解散容器
+/// 就连原始文件一起删）→ [FushiDatabase.deleteMediaCollection] 解散容器
 /// （清引用行 + 写合集级墓碑 + 回收合集自有封面）。与两个合集详情页的 `_delete`
 /// 同一顺序、同一入口（BUG-1319：回收必须挂在删除动作上，不能各入口各写一遍）。
 Future<void> _deleteCollection({
@@ -389,7 +388,7 @@ Future<void> _deleteCollection({
       result.deleteStatistics,
     );
   }
-  await deleteMediaCollectionWithAssets(db, collection.id);
+  await db.deleteMediaCollection(collection.id);
   onChanged();
 }
 

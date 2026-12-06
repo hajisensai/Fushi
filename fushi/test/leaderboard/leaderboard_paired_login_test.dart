@@ -6,17 +6,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_store.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_device_link.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
+import 'package:fushi_engine/leaderboard/leaderboard_models.dart'
+    show LeaderboardSelf;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:http/testing.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 跟随已配对设备自动登录：真互联 host（[FushiSyncServer]，真 TLS）+ 真 host 侧
 /// [AppLeaderboardLinkHost] + 真 client 侧 [LeaderboardPairedLogin]，排行榜服务端用假的。
@@ -117,23 +121,23 @@ void main() {
         ..useCertificateChainBytes(utf8.encode(id.certificatePem))
         ..usePrivateKeyBytes(utf8.encode(id.privateKeyPem));
     }
-    final FushiSyncServer started =
-        FushiSyncServer(
-            syncDataDir: '${root.path}/sync',
-            port: 0,
-            token: 'shared-token',
-            allowLan: false,
-            securityContext: ctx,
-          )
-          ..pairedPeerTokensProvider = (() async => <String>{_peerToken})
-          ..leaderboardLinkHost = withHost
-              ? AppLeaderboardLinkHost(
-                  enabled: () async => hostLinkEnabled,
-                  isOwnerDevicePeer: (String token) async =>
-                      ownerTokens.contains(token),
-                  service: () => hostService,
-                )
-              : null;
+    final FushiSyncServer started = partialSyncServer(
+      syncDataDir: '${root.path}/sync',
+      port: 0,
+      token: 'shared-token',
+      allowLan: false,
+      securityContext: ctx,
+
+      pairedPeerTokensProvider: (() async => <String>{_peerToken}),
+      leaderboardLinkHost: withHost
+          ? AppLeaderboardLinkHost(
+              enabled: () async => hostLinkEnabled,
+              isOwnerDevicePeer: (String token) async =>
+                  ownerTokens.contains(token),
+              service: () => hostService,
+            )
+          : null,
+    );
     await started.start();
     server = started;
   }
@@ -150,12 +154,10 @@ void main() {
 
   /// 互联传输：记下发往 host 的每个请求（断言载荷里没有私钥），https 走信任任意证书的
   /// client（生产是指纹钉扎，钉扎本身另有测试）。
-  InterconnectPostTransport transport() {
+  InterconnectHostFanout transport() {
     http.Client record(http.Client inner) =>
-        _RecordingClient(inner, (http.BaseRequest r) {
-          if (r is http.Request) hostRequests.add(r);
-        });
-    return InterconnectPostTransport(
+        _RecordingClient(inner, hostRequests.add);
+    return InterconnectHostFanout(
       repo: SyncRepository(phoneDb),
       httpClient: record(http.Client()),
       pinnedClientFactory: (String _) => record(
@@ -338,6 +340,73 @@ void main() {
     expect(rank.requests, isEmpty);
   });
 
+  group('原生库加载失败（BUG-5822 ②）', () {
+    /// 只开一条已启用的配对记录：注入点在请求发出之前就抛，host 不需要起。
+    Future<void> pairWithoutHost() =>
+        SyncRepository(phoneDb).setFushiClientUrls(<FushiClientUrl>[
+          const FushiClientUrl(
+            url: 'https://127.0.0.1:9',
+            fingerprintSha256: 'aa:bb',
+            deviceName: 'Desk PC',
+            token: _peerToken,
+          ),
+        ]);
+
+    LeaderboardPairedLogin runnerOver(LeaderboardService s) =>
+        LeaderboardPairedLogin(
+          service: s,
+          repository: SyncRepository(phoneDb),
+          transport: transport,
+          clockMs: () => now,
+        );
+
+    for (final _NativeFailAt at in _NativeFailAt.values) {
+      test('${at.name} 抛加载失败：原样上抛同一对象，不退避、不记日志', () async {
+        await pairWithoutHost();
+        final NativeLibraryUnavailableError injected =
+            NativeLibraryUnavailableError('fushi_p256', 'injected');
+        final _NativeFailingService s = _NativeFailingService(
+          database: () => phoneDb,
+          supportRoot: () async =>
+              Directory('${root.path}/phone_native')..createSync(),
+          clockMs: () => now,
+          failAt: at,
+          error: injected,
+        );
+        addTearDown(s.dispose);
+        final LeaderboardPairedLogin r = runnerOver(s);
+        final int logged = ErrorLogService.instance.entries.length;
+
+        await expectLater(r.maybeRun(), throwsA(same(injected)));
+        expect(r.nextAttemptAt, isNull, reason: '加载失败不是一次「配对登录失败」');
+        expect(ErrorLogService.instance.entries.length, logged);
+        expect(hostRequests, isEmpty);
+      });
+    }
+
+    test('对照：同一注入点抛普通异常照旧记日志并退避', () async {
+      await pairWithoutHost();
+      final _NativeFailingService s = _NativeFailingService(
+        database: () => phoneDb,
+        supportRoot: () async =>
+            Directory('${root.path}/phone_native')..createSync(),
+        clockMs: () => now,
+        failAt: _NativeFailAt.adoptFromPairedDevice,
+        error: StateError('boom'),
+      );
+      addTearDown(s.dispose);
+      final LeaderboardPairedLogin r = runnerOver(s);
+      final int logged = ErrorLogService.instance.entries.length;
+
+      expect(await r.maybeRun(), isNull);
+      expect(
+        r.nextAttemptAt,
+        now + kLeaderboardPairedLoginBaseBackoff.inMilliseconds,
+      );
+      expect(ErrorLogService.instance.entries.length, logged + 1);
+    });
+  });
+
   group('端点门', () {
     Future<({int status, String body})> post(
       String scheme, {
@@ -485,14 +554,58 @@ class _RecordingClient extends http.BaseClient {
   _RecordingClient(this._inner, this._onSend);
 
   final http.Client _inner;
-  final void Function(http.BaseRequest request) _onSend;
+  final void Function(http.Request request) _onSend;
 
+  /// 通道发的是流式请求（要知道请求体开始写出没有）；这里读完请求体、按缓冲请求
+  /// 记下并原样转发，断言才看得到载荷。
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    _onSend(request);
-    return _inner.send(request);
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final http.Request copy = http.Request(request.method, request.url)
+      ..headers.addAll(request.headers)
+      ..bodyBytes = await request.finalize().toBytes();
+    _onSend(copy);
+    return _inner.send(copy);
   }
 
   @override
   void close() => _inner.close();
+}
+
+/// [LeaderboardService] 里会碰原生签名身份（`LeaderboardIdentity`，p256）的两个入口。
+enum _NativeFailAt { canFollowPairedLogin, adoptFromPairedDevice }
+
+/// 在 [failAt] 处抛 [error]，模拟签名身份的原生库加载失败（或对照用的普通异常）。
+class _NativeFailingService extends LeaderboardService {
+  _NativeFailingService({
+    required super.database,
+    required super.supportRoot,
+    required super.clockMs,
+    required this.failAt,
+    required this.error,
+  }) : super(
+         profileId: () async => 1,
+         httpClientFactory: () async =>
+             MockClient((http.Request _) async => http.Response('', 500)),
+         defaultBaseUrl: Uri.parse('https://rank.example'),
+       );
+
+  final _NativeFailAt failAt;
+  final Error error;
+
+  @override
+  Future<bool> canFollowPairedLogin() async {
+    if (failAt == _NativeFailAt.canFollowPairedLogin) throw error;
+    return super.canFollowPairedLogin();
+  }
+
+  @override
+  Future<LeaderboardSelf?> adoptFromPairedDevice(
+    Future<({Map<String, dynamic> account, String? serverUrl})> Function(
+      LeaderboardDeviceLinkRequest request,
+    )
+    link,
+  ) async {
+    if (failAt == _NativeFailAt.adoptFromPairedDevice) throw error;
+    return super.adoptFromPairedDevice(link);
+  }
 }

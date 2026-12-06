@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Verify Fushi P2P sync interop between the Windows host (sync server) and a
   connected Android emulator (P2P client), end-to-end over 10.0.2.2.

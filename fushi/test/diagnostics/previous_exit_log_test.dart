@@ -162,7 +162,7 @@ void main() {
 
     test('startMemorySampling 立即采一次并写进本次会话标记；系统内存压力也采', () async {
       await PreviousExitLog.collect(
-        appDir: tmp,
+        diagnosticsDir: tmp,
         version: 'v',
         isAndroid: false,
         isWindows: false,
@@ -188,7 +188,7 @@ void main() {
 
     test('firstSampleAfter：开头那一次等它完成才采，期间停掉就不补', () async {
       await PreviousExitLog.collect(
-        appDir: tmp,
+        diagnosticsDir: tmp,
         version: 'v',
         isAndroid: false,
         isWindows: false,
@@ -319,7 +319,7 @@ void main() {
         ..start(nowMs: 1000)
         ..recordLifecycle('resumed', nowMs: 1094);
       final List<ExitReportEntry> entries = await PreviousExitLog.collect(
-        appDir: tmp,
+        diagnosticsDir: tmp,
         version: '3.3.0-debug.27714',
         isAndroid: false,
         isWindows: false,
@@ -481,7 +481,7 @@ void main() {
           .setMockMethodCallHandler(channel, null),
     );
     final List<ExitReportEntry> entries = await PreviousExitLog.collect(
-      appDir: tmp,
+      diagnosticsDir: tmp,
       version: 'v',
       isAndroid: true,
       isWindows: false,
@@ -548,7 +548,7 @@ void main() {
             .setMockMethodCallHandler(channel, null),
       );
       final List<ExitReportEntry> entries = await PreviousExitLog.collect(
-        appDir: tmp,
+        diagnosticsDir: tmp,
         version: '3.3.0-debug.23025',
         isAndroid: true,
         isWindows: false,
@@ -1715,7 +1715,7 @@ void main() {
       required int nowMs,
       bool android = true,
     }) => PreviousExitLog.collect(
-      appDir: tmp,
+      diagnosticsDir: tmp,
       version: '3.3.0-debug.23025',
       isAndroid: android,
       isWindows: false,
@@ -1926,7 +1926,7 @@ void main() {
             return <String, Object?>{kLaunchPresenceHasUiKey: false};
           });
       await PreviousExitLog.collect(
-        appDir: tmp,
+        diagnosticsDir: tmp,
         version: 'v',
         isAndroid: false,
         isWindows: false,
@@ -2017,7 +2017,7 @@ void main() {
         'dump=hibiki-1-2.dmp\r\n',
       );
     final List<ExitReportEntry> entries = await PreviousExitLog.collect(
-      appDir: tmp,
+      diagnosticsDir: tmp,
       version: 'v',
       isAndroid: false,
       isWindows: true,
@@ -2079,7 +2079,7 @@ void main() {
     ).writeAsStringSync('$header\n$body');
 
     Future<List<ExitReportEntry>> run() => PreviousExitLog.collect(
-      appDir: tmp,
+      diagnosticsDir: tmp,
       version: 'v',
       isAndroid: false,
       isWindows: false,
@@ -2159,7 +2159,7 @@ void main() {
       );
 
     Future<List<ExitReportEntry>> run(int at) => PreviousExitLog.collect(
-      appDir: tmp,
+      diagnosticsDir: tmp,
       version: '3.3.0-debug.24440',
       isAndroid: false,
       isWindows: false,
@@ -2257,7 +2257,7 @@ void main() {
         }),
       );
     final List<ExitReportEntry> entries = await PreviousExitLog.collect(
-      appDir: tmp,
+      diagnosticsDir: tmp,
       version: 'v',
       isAndroid: false,
       isWindows: false,
@@ -2432,7 +2432,7 @@ void main() {
       MethodChannel? androidChannel,
     }) async {
       final List<ExitReportEntry> entries = await PreviousExitLog.collect(
-        appDir: tmp,
+        diagnosticsDir: tmp,
         version: 'v',
         isAndroid: isAndroid,
         isWindows: false,

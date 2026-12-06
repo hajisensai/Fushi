@@ -61,18 +61,11 @@ enum SrsWordAudioBackfillPhase { scanning, running, done, failed }
 
 /// 一次补全的状态机：扫描 → 逐张处理 → 汇总。[cancel] 后处理完当前这张就停。
 class SrsWordAudioBackfillController extends ChangeNotifier {
-  SrsWordAudioBackfillController({
-    required this.scan,
-    required this.deps,
-    this.onWritten,
-  });
+  SrsWordAudioBackfillController({required this.scan, required this.deps});
 
   /// 扫出待补的卡。
   final Future<List<SrsWordAudioBackfillItem>> Function() scan;
   final SrsWordAudioBackfillDeps deps;
-
-  /// 跑完（含取消）且写过卡时调用：让列表 / 复习页重读。
-  final VoidCallback? onWritten;
 
   SrsWordAudioBackfillPhase _phase = SrsWordAudioBackfillPhase.scanning;
   SrsWordAudioBackfillPhase get phase => _phase;
@@ -140,7 +133,6 @@ class SrsWordAudioBackfillController extends ChangeNotifier {
     }
     _result = result;
     _phase = SrsWordAudioBackfillPhase.done;
-    if (result.filled > 0) onWritten?.call();
     _notify();
   }
 
@@ -175,9 +167,6 @@ Future<void> openSrsWordAudioBackfill(
             fieldsById: <String, String>{fields.audioFieldId: value},
           ),
         ),
-        onWritten: () {
-          if (context.mounted) bumpSrsRevision(ref);
-        },
       );
   final Future<void> run = controller.start();
   try {

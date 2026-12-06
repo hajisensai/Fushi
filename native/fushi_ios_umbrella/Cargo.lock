@@ -1288,6 +1288,7 @@ dependencies = [
  "crc32fast",
  "encoding_rs",
  "fushi_asr_cue_post",
+ "fushi_ffi_core",
  "image",
  "jpeg-encoder",
  "libloading",
@@ -1300,11 +1301,19 @@ dependencies = [
  "sevenz-rust2",
  "sha1 0.10.7",
  "sha2 0.10.9",
+ "unicode-normalization",
  "zip",
 ]
 
 [[package]]
 name = "fushi_corpus"
+version = "0.1.0"
+dependencies = [
+ "fushi_ffi_core",
+]
+
+[[package]]
+name = "fushi_ffi_core"
 version = "0.1.0"
 
 [[package]]
@@ -1349,6 +1358,7 @@ dependencies = [
  "data-encoding",
  "encoding_rs",
  "flate2",
+ "fushi_ffi_core",
  "lofty",
  "quick-xml",
  "rusty-chromaprint",
@@ -1371,6 +1381,7 @@ dependencies = [
 name = "fushi_rwkv"
 version = "0.1.0"
 dependencies = [
+ "fushi_ffi_core",
  "half",
  "rayon",
 ]
@@ -5007,6 +5018,15 @@ name = "unicode-ident"
 version = "1.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c5713f0fc4b5db668a2ac63cdb7bb4469d8c9fed047b1d0292cc7b0ce2ba921"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"

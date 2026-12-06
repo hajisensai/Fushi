@@ -4,46 +4,29 @@
 // 未知状态词。这些分支一旦回归，UI 会显示「ETA ∞」「NaN」或裸英文状态词。
 
 import 'package:test/test.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 
 void main() {
-  group('torrentDisplayStatusFor', () {
+  group('torrentPhaseFromStateWord', () {
     test('qb 下载词族', () {
       expect(
-        torrentDisplayStatusFor('downloading'),
-        TorrentDisplayStatus.downloading,
+        torrentPhaseFromStateWord('downloading'),
+        TorrentPhase.downloading,
       );
-      expect(
-        torrentDisplayStatusFor('forcedDL'),
-        TorrentDisplayStatus.downloading,
-      );
-      expect(
-        torrentDisplayStatusFor('stalledDL'),
-        TorrentDisplayStatus.stalled,
-      );
-      expect(torrentDisplayStatusFor('queuedDL'), TorrentDisplayStatus.queued);
-      expect(
-        torrentDisplayStatusFor('metaDL'),
-        TorrentDisplayStatus.fetchingMetadata,
-      );
+      expect(torrentPhaseFromStateWord('forcedDL'), TorrentPhase.downloading);
+      expect(torrentPhaseFromStateWord('stalledDL'), TorrentPhase.stalled);
+      expect(torrentPhaseFromStateWord('queuedDL'), TorrentPhase.queued);
+      expect(torrentPhaseFromStateWord('metaDL'), TorrentPhase.metadata);
     });
 
     test('qb 做种/完成词族', () {
-      expect(
-        torrentDisplayStatusFor('uploading'),
-        TorrentDisplayStatus.seeding,
-      );
-      expect(
-        torrentDisplayStatusFor('stalledUP'),
-        TorrentDisplayStatus.seeding,
-      );
-      expect(torrentDisplayStatusFor('forcedUP'), TorrentDisplayStatus.seeding);
-      expect(torrentDisplayStatusFor('queuedUP'), TorrentDisplayStatus.queued);
-      expect(
-        torrentDisplayStatusFor('checkingUP'),
-        TorrentDisplayStatus.checking,
-      );
-      expect(torrentDisplayStatusFor('moving'), TorrentDisplayStatus.moving);
+      expect(torrentPhaseFromStateWord('uploading'), TorrentPhase.seeding);
+      expect(torrentPhaseFromStateWord('stalledUP'), TorrentPhase.seeding);
+      expect(torrentPhaseFromStateWord('forcedUP'), TorrentPhase.seeding);
+      expect(torrentPhaseFromStateWord('queuedUP'), TorrentPhase.queued);
+      expect(torrentPhaseFromStateWord('checkingUP'), TorrentPhase.checking);
+      expect(torrentPhaseFromStateWord('moving'), TorrentPhase.moving);
     });
 
     test('暂停词族：qb 4.x paused* 与 qb 5.x stopped* 同义', () {
@@ -53,49 +36,65 @@ void main() {
         'stoppedDL',
         'stoppedUP',
       ]) {
-        expect(
-          torrentDisplayStatusFor(s),
-          TorrentDisplayStatus.paused,
-          reason: s,
-        );
+        expect(torrentPhaseFromStateWord(s), TorrentPhase.paused, reason: s);
       }
     });
 
     test('内置引擎词族（native state_label 全集）', () {
+      expect(torrentPhaseFromStateWord('metadata'), TorrentPhase.metadata);
+      expect(torrentPhaseFromStateWord('checking'), TorrentPhase.checking);
       expect(
-        torrentDisplayStatusFor('metadata'),
-        TorrentDisplayStatus.fetchingMetadata,
+        torrentPhaseFromStateWord('downloading'),
+        TorrentPhase.downloading,
       );
-      expect(
-        torrentDisplayStatusFor('checking'),
-        TorrentDisplayStatus.checking,
-      );
-      expect(
-        torrentDisplayStatusFor('downloading'),
-        TorrentDisplayStatus.downloading,
-      );
-      expect(
-        torrentDisplayStatusFor('finished'),
-        TorrentDisplayStatus.completed,
-      );
-      expect(torrentDisplayStatusFor('seeding'), TorrentDisplayStatus.seeding);
-      expect(torrentDisplayStatusFor('error'), TorrentDisplayStatus.error);
+      expect(torrentPhaseFromStateWord('finished'), TorrentPhase.finished);
+      expect(torrentPhaseFromStateWord('seeding'), TorrentPhase.seeding);
+      expect(torrentPhaseFromStateWord('error'), TorrentPhase.error);
     });
 
     test('错误词族与未知词', () {
+      expect(torrentPhaseFromStateWord('missingFiles'), TorrentPhase.error);
+      expect(torrentPhaseFromStateWord('allocating'), TorrentPhase.checking);
+      expect(torrentPhaseFromStateWord(''), TorrentPhase.unknown);
       expect(
-        torrentDisplayStatusFor('missingFiles'),
-        TorrentDisplayStatus.error,
+        torrentPhaseFromStateWord('someFutureState'),
+        TorrentPhase.unknown,
       );
-      expect(
-        torrentDisplayStatusFor('allocating'),
-        TorrentDisplayStatus.checking,
-      );
-      expect(torrentDisplayStatusFor(''), TorrentDisplayStatus.unknown);
-      expect(
-        torrentDisplayStatusFor('someFutureState'),
-        TorrentDisplayStatus.unknown,
-      );
+    });
+  });
+
+  group('torrentStateFromWord：下载侧是否完成与阶段分开', () {
+    test('qb 的 *UP 词与内置 finished / seeding 声明下载侧已完成', () {
+      for (final String word in <String>[
+        'uploading',
+        'stalledUP',
+        'forcedUP',
+        'pausedUP',
+        'stoppedUP',
+        'queuedUP',
+        'checkingUP',
+        'finished',
+        'seeding',
+      ]) {
+        expect(torrentStateFromWord(word).downloadDone, isTrue, reason: word);
+      }
+    });
+
+    test('下载侧未完成的词', () {
+      for (final String word in <String>[
+        'downloading',
+        'pausedDL',
+        'stoppedDL',
+        'queuedDL',
+        'stalledDL',
+        'checkingDL',
+        'metaDL',
+        'metadata',
+        'error',
+        '',
+      ]) {
+        expect(torrentStateFromWord(word).downloadDone, isFalse, reason: word);
+      }
     });
   });
 

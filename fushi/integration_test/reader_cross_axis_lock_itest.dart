@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -238,7 +239,7 @@ void main() {
         );
         final ReaderFushiSource source = ReaderFushiSource.instance;
         final String originalWm = source.readerWritingMode;
-        final String originalMode = source.readerViewMode;
+        final ReaderViewMode originalMode = source.readerViewMode;
 
         final List<String> summary = <String>[];
         final List<String> failures = <String>[];
@@ -252,7 +253,7 @@ void main() {
             ('horizontal-tb', 'vn'),
           ]) {
             await source.setReaderWritingMode(wm);
-            await source.setReaderViewMode(mode);
+            await source.setReaderViewMode(ReaderViewMode.fromStored(mode));
             for (int i = 0; i < 6; i++) {
               await tester.pump(const Duration(milliseconds: 150));
             }

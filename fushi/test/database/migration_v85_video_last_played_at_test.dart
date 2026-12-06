@@ -73,6 +73,8 @@ CREATE TABLE video_watch_statistics (
   rawDb.execute('PRAGMA user_version = 84');
 }
 
+/// 回填的时刻（v85 的 `video_books.last_played_at`）。阶梯只跑到 v85
+/// （[DatabaseHostContext.migrateToVersion]），v183 把它搬进 `video_progress` 由 H1 的段测试守。
 Future<int?> _lastPlayedAt(FushiDatabase db, String uid) async {
   final QueryRow row = await db
       .customSelect(
@@ -86,6 +88,7 @@ Future<int?> _lastPlayedAt(FushiDatabase db, String uid) async {
 void main() {
   FushiDatabase openUpgraded() {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 85),
       NativeDatabase.memory(setup: _seedV84),
     );
     addTearDown(db.close);
@@ -98,17 +101,21 @@ void main() {
     final QueryRow version = await db
         .customSelect('PRAGMA user_version')
         .getSingle();
-    expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
+    expect(version.read<int>('user_version'), 85, reason: '阶梯只跑到被测这一步');
 
-    final List<VideoBookRow> rows = await db.select(db.videoBooks).get();
+    final List<QueryRow> rows = await db
+        .customSelect(
+          'SELECT book_uid, title, video_path, last_position_ms '
+          'FROM video_books ORDER BY book_uid',
+        )
+        .get();
     expect(rows, hasLength(4), reason: '迁移丢一行就是丢一部视频的观看记录');
-    final VideoBookRow ep0 = rows.firstWhere(
-      (VideoBookRow r) => r.bookUid == 'video/ep0',
+    final QueryRow ep0 = rows.firstWhere(
+      (QueryRow r) => r.read<String>('book_uid') == 'video/ep0',
     );
-    expect(ep0.title, 'PV 01');
-    expect(ep0.videoPath, '/abs/ep0.mkv');
-    expect(ep0.lastPositionMs, 24000);
+    expect(ep0.read<String>('title'), 'PV 01');
+    expect(ep0.read<String>('video_path'), '/abs/ep0.mkv');
+    expect(ep0.read<int>('last_position_ms'), 24000);
   });
 
   test('存量回填：取该 bookUid 的 MAX(last_modified)', () async {
@@ -129,11 +136,5 @@ void main() {
   test('v39 前无身份统计行不参与回填（按 title 键控会跨视频互串）', () async {
     final FushiDatabase db = openUpgraded();
     expect(await _lastPlayedAt(db, 'video/dup'), isNull);
-  });
-
-  test('回填后新写入照常覆盖（迁移不是终点，只是起点）', () async {
-    final FushiDatabase db = openUpgraded();
-    await db.updateVideoBookPosition('video/ep2', 3000, playedAt: 20000);
-    expect(await _lastPlayedAt(db, 'video/ep2'), 20000);
   });
 }

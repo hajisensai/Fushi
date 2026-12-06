@@ -24,13 +24,37 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const dart = fs.readFileSync(
-  path.resolve(__dirname, '../../lib/src/reader/reader_ruby_metrics_script.dart'),
-  'utf8',
-);
-const m = dart.match(/kReaderRubyMetricsJs = r'''([\s\S]*?)''';/);
-assert.ok(m, 'kReaderRubyMetricsJs not found');
-const script = m[1];
+const {
+  engineFile,
+  installFushiSelection,
+  closestByTagList,
+} = require('../helpers/reader_engine_js.cjs');
+const script = engineFile('ruby_metrics');
+
+// 「哪些文本算正文」与 ruby 元素的取法（isNonBodyText / rubiesIn / rubyTextOf，见 BUG-5742）
+// 只在 selection.js 写一次：度量脚本经它们跳过注音找基字。这里用 selection.js 装出来的生产
+// 实现（共用 helper，不切原文、不另写标签列表），fake 元素的 closest 按标签名匹配选择器列表。
+function tagClosest(el) {
+  return (selector) => closestByTagList(el, selector);
+}
+const productionSelection = installFushiSelection({
+  window: {},
+  Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+});
+const fushiSelection = Object.assign(Object.create(productionSelection), {
+  // selection.js 的 bodyTextWalker：文档序里 isNonBodyText 之外的文本节点（fake DOM 没有
+  // 真 TreeWalker，按同一判据过滤）。
+  bodyTextWalker(root) {
+    const texts = [];
+    const walk = (n) => {
+      if (n.nodeType === 3) { if (!this.isNonBodyText(n)) texts.push(n); return; }
+      (n.childNodes || []).forEach(walk);
+    };
+    walk(root);
+    let i = 0;
+    return { nextNode: () => texts[i++] || null };
+  },
+});
 
 // One fake <ruby>. `rtRects` / `baseRects` are what getClientRects() returns, so a
 // ruby whose annotation was split across two columns (BUG-2810) has two rt rects.
@@ -39,24 +63,27 @@ function makeRuby(spec, opts) {
     nodeType: 1, tagName: 'RT',
     getClientRects: () => spec.rtRects,
   };
-  const rtText = { nodeType: 3, nodeValue: 'まれ', parentNode: rt };
+  const rtText = { nodeType: 3, nodeValue: 'まれ', parentNode: rt, parentElement: rt };
   rt.childNodes = [rtText];
-  rt.closest = (s) => (s === 'rt, rp' ? rt : null);
+  rt.closest = tagClosest(rt);
   const baseText = { nodeType: 3, nodeValue: spec.baseText || '稀', baseRects: spec.baseRects };
   const ruby = {
     nodeType: 1, tagName: 'RUBY',
     querySelector: (s) => (s === 'rt' ? rt : null),
-    closest: () => null,
   };
+  ruby.closest = tagClosest(ruby);
   rt.parentNode = ruby;
   // BUG-2806: the audiobook follow highlight wraps the base text in a span INSIDE
   // the ruby; the probe must still find it.
   if (spec.wrappedBase) {
-    const wrapper = { nodeType: 1, tagName: 'SPAN', childNodes: [baseText], parentNode: ruby, closest: () => null };
+    const wrapper = { nodeType: 1, tagName: 'SPAN', childNodes: [baseText], parentNode: ruby };
+    wrapper.closest = tagClosest(wrapper);
     baseText.parentNode = wrapper;
+    baseText.parentElement = wrapper;
     ruby.childNodes = [wrapper, rt];
   } else {
     baseText.parentNode = ruby;
+    baseText.parentElement = ruby;
     ruby.childNodes = [baseText, rt];
   }
   return { ruby, rt, baseText, fs: opts.fs, rfs: opts.rfs };
@@ -107,7 +134,7 @@ function run(opts) {
   };
   const styleEl = { id: 'fushi-reader-style' };
   const sandbox = {
-    window: { MutationObserver: FakeMutationObserver },
+    window: { MutationObserver: FakeMutationObserver, fushiSelection },
     MutationObserver: FakeMutationObserver,
     document: {
       documentElement: root,

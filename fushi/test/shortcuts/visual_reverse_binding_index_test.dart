@@ -52,7 +52,7 @@ void main() {
         registry,
         ShortcutScope.reader,
       );
-      // audiobook is co-active with reader; its play/pause keyboard default
+      // audiobook is 同界面 with reader; its play/pause keyboard default
       // must surface in the reader-view reverse index.
       final ShortcutBindingSet play = registry.bindingsFor(
         ShortcutAction.audiobookPlayPause,

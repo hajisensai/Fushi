@@ -37,6 +37,7 @@ import 'package:flutter/rendering.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/pages/implementations/home_widget_size_picker.dart';
@@ -193,16 +194,6 @@ class _HomeWidgetGridState extends State<HomeWidgetGrid>
       n.dispose();
     }
     super.dispose();
-  }
-
-  void _syncJiggle(bool on) {
-    if (on) {
-      if (!_jiggle.isAnimating) _jiggle.repeat(reverse: true);
-    } else if (_jiggle.isAnimating || _jiggle.value != 0) {
-      _jiggle
-        ..stop()
-        ..value = 0;
-    }
   }
 
   void _scheduleReveal() {
@@ -534,8 +525,9 @@ class _HomeWidgetGridState extends State<HomeWidgetGrid>
   @override
   Widget build(BuildContext context) {
     final bool motion = fushiMotionEnabled(context);
-    final bool apple = isGlassDesign(context);
-    _syncJiggle(widget.editing && apple && motion);
+    _WidgetGridSkin.of(
+      context,
+    ).driveEditJiggle(_jiggle, editing: widget.editing && motion);
     _scheduleReveal();
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -862,11 +854,11 @@ class _GridTileState extends State<_GridTile> {
       );
       // Apple：iOS 主屏式轻微抖动（相邻两块反相）；控制器只在允许动效时转。
       // 只在绘制层转动（[HomeWidgetJiggle]），块内容烘成一层、逐帧只换变换矩阵。
-      if (isGlassDesign(context) && !lifted && motion) {
-        content = HomeWidgetJiggle(
-          animation: widget.jiggle,
+      if (!lifted && motion) {
+        content = _WidgetGridSkin.of(context).jiggleTile(
+          content,
+          jiggle: widget.jiggle,
           sign: widget.index.isEven ? 1 : -1,
-          child: RepaintBoundary(child: content),
         );
       }
       content = RawGestureDetector(
@@ -1386,5 +1378,56 @@ class RenderHomeWidgetJiggle extends RenderProxyBox {
           context.paintChild(child, offset),
       oldLayer: _transformLayer.layer,
     );
+  }
+}
+
+/// 首页小组件网格在两套设计系统下的编辑态取舍（页面级皮肤契约）。
+enum _WidgetGridSkin implements FushiSkinStyle {
+  material,
+  apple;
+
+  static _WidgetGridSkin of(BuildContext context) =>
+      fushiStyleBySkin<_WidgetGridSkin>(
+        context,
+        material: () => _WidgetGridSkin.material,
+        apple: () => _WidgetGridSkin.apple,
+      );
+
+  /// 编辑态抖动的驱动：Apple 在 [editing]（编辑中且允许动效）时让 [controller]
+  /// 往复转（iOS 主屏式轻微抖动）；M3E 不抖，控制器恒停在 0。
+  void driveEditJiggle(
+    AnimationController controller, {
+    required bool editing,
+  }) => switch (this) {
+    _WidgetGridSkin.apple when editing => _startJiggle(controller),
+    _WidgetGridSkin.apple ||
+    _WidgetGridSkin.material => _stopJiggle(controller),
+  };
+
+  /// 一块的抖动层：Apple 把块内容烘成一层（[RepaintBoundary]）、只在绘制层按
+  /// [jiggle] 转动（[HomeWidgetJiggle]，相邻两块 [sign] 反相）；M3E 原样返回。
+  Widget jiggleTile(
+    Widget content, {
+    required Animation<double> jiggle,
+    required double sign,
+  }) => switch (this) {
+    _WidgetGridSkin.material => content,
+    _WidgetGridSkin.apple => HomeWidgetJiggle(
+      animation: jiggle,
+      sign: sign,
+      child: RepaintBoundary(child: content),
+    ),
+  };
+}
+
+void _startJiggle(AnimationController controller) {
+  if (!controller.isAnimating) controller.repeat(reverse: true);
+}
+
+void _stopJiggle(AnimationController controller) {
+  if (controller.isAnimating || controller.value != 0) {
+    controller
+      ..stop()
+      ..value = 0;
   }
 }

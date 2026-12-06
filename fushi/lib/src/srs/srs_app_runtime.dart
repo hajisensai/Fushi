@@ -20,6 +20,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show fushiAnkiConnectCompatInstanceId;
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart'
+    show SrsLocationKey;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -50,6 +52,7 @@ import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_sync_scheduler.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -75,14 +78,13 @@ final Provider<SrsAppRuntime?>
 srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
   if (!ref.watch(srsModuleEnabledProvider)) return null;
   final AppModel app = ref.read(appProvider);
-  final SrsRevisionOrigin revisionOrigin = SrsRevisionOrigin();
   late final SrsAppRuntime runtime;
   runtime = SrsAppRuntime(
     app: app,
     readStore: () async {
       try {
         return await ref.read(srsStoreProvider.future);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readStore', e, stack);
         return null;
       }
@@ -94,7 +96,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
         return await ref.read(srsStoreProvider.future);
       } on SrsStoreOpenBlocked {
         rethrow;
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readRemoteStore', e, stack);
         return null;
       }
@@ -102,16 +104,19 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     readMedia: () async {
       try {
         return await ref.read(srsMediaStoreProvider.future);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readMedia', e, stack);
         return null;
       }
     },
     engine: () => ref.read(srsEngineProvider),
-    bumpRevision: () => ref.read(srsRevisionProvider.notifier).state++,
-    bumpPulledRevision: () {
-      revisionOrigin.bumpPulled(ref.read(srsRevisionProvider.notifier));
-      // BUG-4075 取证：修订号「同步拉入」的一跳（本机写入的一跳在下面 listenSrsLocalWrites 里记）。
+    noteDetachedLocalWrite: () => ref
+        .read(srsStoreChangeFeedProvider.notifier)
+        .checkStore(writtenLocally: true),
+    noteSyncRoundChanged: () {
+      // 库里拉进来的变化库自己已经发了事件（来源 pulled，不触发推送）；这里只补库外的那部分（下载到的媒体）。
+      ref.read(srsStoreChangeFeedProvider.notifier).syncRoundChanged();
+      // BUG-4075 取证：「同步拉入」的一跳（本机写入的一跳在下面 srsLocalWriteProvider 的监听里记）。
       SrsOpLedger.mark('rev:pulled');
       // 别的设备可能改了复习翻日时刻：本机统计日界跟上（单向，不写回复习）。
       unawaited(runtime.adoptSyncedDayRollover());
@@ -135,19 +140,15 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     ),
   );
   // 本机写了复习数据：去抖后经互联与云盘通道各推一轮（设计 §6.3，反馈 O4MSorhpie）。同步拉进来的变更不触发
-  // （反馈 I1Bg6uMZ32：拉入 → 修订号 +1 → 又推一轮同步，见 [SrsRevisionOrigin]）。
-  // BUG-4075 取证：修订号每跳一次按来源记一笔（`rev:local` 本机写入 / `rev:pulled` 同步拉入，后者在
-  // bumpPulledRevision 里记）：停在复习页不动时它跳不跳、跳多少次、是谁在跳，直接看内存采样里的 marks。
-  // 不另挂直接 listen 修订号的监听：那样分不出来源（srs_revision_origin_test 接线守卫）。
-  listenSrsLocalWrites(ref, revisionOrigin, () {
+  // （反馈 I1Bg6uMZ32：拉入 → 又推一轮同步）：来源由库的事件带着（[SrsStoreChange.needsPush]），只有本机写入
+  // 才推进 [srsLocalWriteProvider]。复习页的评分 / 撤销也在其中（它只压住列表重读，见 [SrsStoreChangeFeed.quietly]）。
+  // BUG-4075 取证：按来源各记一笔（`rev:local` 本机写入 / `rev:pulled` 同步拉入，后者在 noteSyncRoundChanged
+  // 里记）：停在复习页不动时它跳不跳、跳多少次、是谁在跳，直接看内存采样里的 marks。
+  // 不挂直接 listen [srsRevisionProvider] 的监听来推送：那一个不分来源（srs_store_change_feed_test 接线守卫）。
+  ref.listen<int>(srsLocalWriteProvider, (int? previous, int next) {
     SrsOpLedger.mark('rev:local');
     runtime.notifyLocalWrite();
   });
-  // 复习页的评分 / 撤销等只发这个信号（不叫醒被盖住的列表，见 srsLocalWriteProvider）。
-  ref.listen<int>(
-    srsLocalWriteProvider,
-    (int? previous, int next) => runtime.notifyLocalWrite(),
-  );
   // RWKV 排程服务随模块常驻（store.rwkv 由它装配；对象很轻，重活按需启动）。
   ref.listen<AsyncValue<Object?>>(
     srsRwkvServiceProvider,
@@ -173,9 +174,9 @@ class SrsAppRuntime {
     required this.app,
     required Future<SrsDbStore?> Function() readStore,
     required Future<SrsMediaStore?> Function() readMedia,
-    required FsrsEngine? Function() engine,
-    required void Function() bumpRevision,
-    required void Function() bumpPulledRevision,
+    required FsrsEngine Function() engine,
+    required void Function() noteDetachedLocalWrite,
+    required void Function() noteSyncRoundChanged,
     Future<SrsDbStore?> Function()? readRemoteStore,
     SrsProfileLinker? profileLinker,
   }) : _profileLinker = profileLinker,
@@ -183,8 +184,8 @@ class SrsAppRuntime {
        _readRemoteStore = readRemoteStore ?? readStore,
        _readMedia = readMedia,
        _engine = engine,
-       _bumpRevision = bumpRevision,
-       _bumpPulledRevision = bumpPulledRevision;
+       _noteDetachedLocalWrite = noteDetachedLocalWrite,
+       _noteSyncRoundChanged = noteSyncRoundChanged;
 
   final AppModel app;
   final Future<SrsDbStore?> Function() _readStore;
@@ -192,10 +193,11 @@ class SrsAppRuntime {
   /// 远程复习服务读库：与 [_readStore] 同一份，但库在换代途中时抛 [SrsStoreOpenBlocked]（服务据此回机读码）。
   final Future<SrsDbStore?> Function() _readRemoteStore;
   final Future<SrsMediaStore?> Function() _readMedia;
-  final FsrsEngine? Function() _engine;
+  final FsrsEngine Function() _engine;
 
-  /// 本机写入（自动优化应用了新参数）：界面重读 + 推给别的设备。
-  final void Function() _bumpRevision;
+  /// 后台 isolate 里的任务不经激活副本对象改了库（[SrsAppHost.notifyLocalWrite]）：让副本去认。经副本对象的写入
+  /// （自动优化写回参数、消解伪冲突、已配对设备的远程写入）不用通知——库自己发事件。
+  final void Function() _noteDetachedLocalWrite;
 
   /// 同步拉入之后：生效的翻日时刻是本机没见过的修改（别的设备的用户改了日界）就让本机统计日界跟上；还是本机
   /// 写下 / 采纳过的那条就不动（[AppModel.adoptSyncedDayRollover]）。复习自己的「今天」不靠这一步，
@@ -217,8 +219,8 @@ class SrsAppRuntime {
     }
   }
 
-  /// 同步拉进了别的设备的变更：界面重读，不再推送（[SrsRevisionOrigin]）。
-  final void Function() _bumpPulledRevision;
+  /// 同步一轮带来了变化（[SrsSyncScheduler] 的 `onDataChanged`）：补库外的那部分（媒体）与拉入之后的收尾。
+  final void Function() _noteSyncRoundChanged;
   final SrsProfileLinker? _profileLinker;
 
   late final SrsSyncScheduler sync = SrsSyncScheduler(
@@ -226,34 +228,42 @@ class SrsAppRuntime {
     channels: (Future<void> Function(SyncAssetStore backend) body) =>
         runOnAuthenticatedSyncChannels(
           db: app.database,
-          body: (SyncBackend backend) => body(backend),
+          body: (SyncRemote backend) => body(backend),
+          onChannelError: _noteChannelError,
         ),
     directoryKeyOf: (SyncAssetStore backend) =>
         srsDirectoryKeyOf(backend, SyncRepository(app.database)),
     localDirectories: _localDirectories,
-    folderLocations: () async => app.srsFolderLocations,
+    folderLocations: () async => app.prefsRepo.srsFolderLocations,
     // 移除了的文件夹位置（同步与历史页）：配置里去掉时同一个事务记下，这里逐个让内核忘掉、划掉。
-    pendingForgets: () => app.srsPendingLocationForgets,
-    onForgotten: app.markSrsLocationForgotten,
+    pendingForgets: () => app.prefsRepo.srsPendingLocationForgets,
+    onForgotten: (String locationId) =>
+        app.prefsRepo.markSrsLocationForgotten(locationId),
     profileLinker: _profileLinker,
-    onDataChanged: _bumpPulledRevision,
+    onDataChanged: _noteSyncRoundChanged,
     onNotice: _showSyncNotice,
     readMediaRoot: () async => (await _readMedia())?.root,
     // 库关着（备份恢复 / 数据根迁移 / 退出）时不开新一轮；重开后自动恢复。
     canRun: () => app.isInitialised,
     // 首次 v2 同步要用户确认一次（复习页弹窗，见 ensureSrsFirstSyncConfirmed）。
-    firstSyncConfirmed: () => app.srsSync2MergeConfirmed,
+    firstSyncConfirmed: () => app.prefsRepo.srsSync2MergeConfirmed,
     // 本机作为 host 发布了新数据：唤醒连着它的设备（长轮询 /api/srs/changes）。
-    onLocalDirectoryPublished: app.syncServerController.notifySrsChanged,
+    onLocalDirectoryPublished:
+        app.syncHost.syncServerController.notifySrsChanged,
     // 每个位置的端到端加密密钥（设备本地凭据；同步与历史页里开 / 输入口令）。
-    locationKey: (String id) => app.srsLocationKeys[id],
-    onEncryptionEnabled: app.setSrsLocationKey,
+    locationKey: (String id) => app.prefsRepo.srsLocationKeys[id],
+    // 回写隔了一次网络往返：按现读的配对账本规范化位置身份、只标库里现存的同一把密钥。
+    onEncryptionEnabled: (String id, SrsLocationKey key) =>
+        app.prefsRepo.markSrsLocationKeyEnabled(id, key),
     // 设置 › 同步「自动同步复习数据」（反馈 VNz9dsLeIy）：关掉后只剩手动同步与进复习页的节流同步。
     autoSyncEnabled: () => SyncRepository(app.database).isSrsAutoSyncEnabled(),
     // 同步与历史页「存储位置」上逐个关掉的通道位置（只停复习同步，通道本身照常）。
-    locationDisabled: (String id) => app.srsDisabledLocations.contains(id),
+    locationDisabled: (String id) =>
+        app.prefsRepo.srsDisabledLocations.contains(id),
     // 一轮跑完问通道那头的设备（互联 host）加入复习同步了没有（BUG-4320）：没加入时摘要 / 立即同步不说「已同步」。
     peerJoined: srsChannelPeerJoined,
+    // 经互联 host 的那一路（进复习 tab 只为它的缺口补跑这一路，见 [SrsSyncScheduler.hasHostLaneGap]）。
+    viaHost: (SyncAssetStore backend) => interconnectHostOf(backend) != null,
   );
 
   /// 互联快速通道（srs_interconnect_watch.dart）：长轮询所连 host，有新数据立刻同步这一条通道。
@@ -273,7 +283,15 @@ class SrsAppRuntime {
     }),
     // host 重新可达：推送不必再等退避期满。
     onReachable: () => localPush.resetBackoff(),
+    // 长轮询失败 / host 不支持 / 第一次拿基线：经 host 那一路记一个缺口，进复习 tab 时补（BUG-5603）。
+    onGap: () => sync.markHostLaneGap(),
   );
+
+  /// 复习同步跑某条通道时它抛了错（认证阶段或轮次里）：互联通道的就记成经 host 那一路的缺口——认证阶段的异常轮次本身
+  /// 没跑到，[SrsSyncScheduler] 看不出是哪一路的错（BUG-5603）。
+  void _noteChannelError(SyncChannel channel, Object _) {
+    if (channel.isInterconnect) sync.markHostLaneGap();
+  }
 
   /// 本机变动后去抖推送（设计 §6.3），按通道分两条、各自一个 [SrsLocalPush]（反馈 O4MSorhpie：以前只推互联，云盘
   /// 通道要等进复习 tab / 常规同步 / 「立即同步」才带上答卡记录）：
@@ -310,7 +328,9 @@ class SrsAppRuntime {
 
   /// 此刻能不能为复习同步联网：库开着、首次同步已确认、app 在前台（或 [allowBackground]：进后台时的那一次推送）。
   bool _syncAllowedNow({bool allowBackground = false}) {
-    if (!app.isInitialised || !app.srsSync2MergeConfirmed) return false;
+    if (!app.isInitialised || !app.prefsRepo.srsSync2MergeConfirmed) {
+      return false;
+    }
     final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
     return allowBackground ||
         state == null ||
@@ -344,7 +364,8 @@ class SrsAppRuntime {
             runOnAuthenticatedSyncChannels(
               db: app.database,
               where: (SyncChannel c) => c.isInterconnect == interconnect,
-              body: (SyncBackend backend) => body(backend),
+              body: (SyncRemote backend) => body(backend),
+              onChannelError: _noteChannelError,
             ),
         lane: interconnect ? kInterconnectPushLane : kCloudPushLane,
         ready: () async => _syncAllowedNow(allowBackground: leaving),
@@ -367,13 +388,12 @@ class SrsAppRuntime {
     readStore: _readStore,
     engine: _engine,
     jobFactory: () {
-      final FsrsEngine? e = _engine();
+      final FsrsEngine e = _engine();
       return SrsIsolateOptimizationJob(
         libraryPath: e is FfiFsrsEngine ? e.library.libraryPath : null,
       );
     },
     canRunNow: _idleForOptimization,
-    onApplied: _bumpRevision,
   );
 
   AppLifecycleListener? _lifecycle;
@@ -383,11 +403,11 @@ class SrsAppRuntime {
   /// 装进常规同步的通道后置步骤（卸下时按身份核对，不误卸别人装的）。
   late final SyncChannelPostRunHook _postRunHook = _postRun;
 
-  Future<void> _postRun(SyncBackend backend) async {
+  Future<void> _postRun(SyncRemote backend) async {
     final SrsSync2Report? r = await sync.autoSyncWithBackend(backend);
     // 常规同步经这条通道跑通了一轮：它可达，这条通道的推送不必再等退避期满。
     if (r != null && r.error == null) {
-      (backend is InterconnectSyncBackend ? localPush : cloudPush)
+      (interconnectHostOf(backend) != null ? localPush : cloudPush)
           .resetBackoff();
     }
   }
@@ -396,7 +416,7 @@ class SrsAppRuntime {
   /// 不在这里同步，它的复习数据就到不了连它的设备、也读不到它们的）。目录身份与客户端看到的
   /// hostId 相同（host 的 hostId 就是本机设备 id）。
   Future<List<SrsLocalDirectory>> _localDirectories() async {
-    final Directory? root = app.syncServerController.clientSyncRoot;
+    final Directory? root = app.syncHost.syncServerController.clientSyncRoot;
     if (root == null) return const <SrsLocalDirectory>[];
     final String hostId = await SyncRepository(
       app.database,
@@ -462,9 +482,7 @@ class SrsAppRuntime {
         final SrsDbStore? store = await _readStore();
         final SrsMediaStore? media = await _readMedia();
         if (store == null || media == null) return;
-        if (await srsReconcileMediaRefConflicts(store, media) > 0) {
-          _bumpRevision();
-        }
+        await srsReconcileMediaRefConflicts(store, media);
       } catch (e, stack) {
         ErrorLogService.instance.log(
           'SrsAppRuntime.reconcileMediaRefConflicts',
@@ -487,25 +505,24 @@ class SrsAppRuntime {
       remoteStore: SrsRemoteStoreService(
         readStore: _readRemoteStore,
         readMedia: (String name) async => (await _readMedia())?.load(name),
-        // 已配对设备的远程写入与本机写入一样：本机界面重读，互联推送照常发出。
-        onWrite: (String _) => _bumpRevision(),
+        // 已配对设备的远程写入经本机副本落库：与本机写入一样由库发事件（界面重读，互联推送照常发出）。
       ),
-      notifyLocalWrite: _bumpRevision,
+      notifyLocalWrite: _noteDetachedLocalWrite,
     );
     fushiAnkiConnectCompatInstanceId = instanceId;
     final SrsAnkiConnectEndpoint endpoint = buildAnkiConnectEndpoint();
     _endpoint = endpoint;
-    app.srsAnkiConnectEndpoint = endpoint;
+    app.browserExtensionHost.srsAnkiConnectEndpoint = endpoint;
     syncChannelPostRunHook = _postRunHook;
     homeShellTabNotifier.addListener(_onHomeTabChanged);
     srsActiveReviewSessions.addListener(_onReviewSessionsChanged);
     _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
     optimizer.start();
     app.addDatabaseCloseQuiescer(_quiesceSync);
-    _hostWrites = app.syncServerController.clientSyncWrites.listen(
+    _hostWrites = app.syncHost.syncServerController.clientSyncWrites.listen(
       _onHostClientWrite,
     );
-    _hostUploads = app.syncServerController.clientUploads.listen(
+    _hostUploads = app.syncHost.syncServerController.clientUploads.listen(
       _onHostClientUpload,
     );
     interconnectWatch.start();
@@ -547,8 +564,8 @@ class SrsAppRuntime {
     if (identical(syncChannelPostRunHook, _postRunHook)) {
       syncChannelPostRunHook = null;
     }
-    if (identical(app.srsAnkiConnectEndpoint, _endpoint)) {
-      app.srsAnkiConnectEndpoint = null;
+    if (identical(app.browserExtensionHost.srsAnkiConnectEndpoint, _endpoint)) {
+      app.browserExtensionHost.srsAnkiConnectEndpoint = null;
     }
     if (_endpoint case final SrsAnkiConnectEndpoint endpoint) {
       unawaited(
@@ -571,12 +588,12 @@ class SrsAppRuntime {
       handler: SrsAnkiConnectHandler(
         store: () async {
           final SrsDbStore? store = await _readStore();
-          if (store == null) throw StateError('Fushi review is not available');
+          if (store == null) throw const SrsUnavailableException.noStore();
           return store;
         },
         instanceId: instanceId,
         apiKey: () {
-          final String key = app.fushiApiKey;
+          final String key = app.prefsRepo.fushiApiKey;
           return key.isEmpty ? null : key;
         },
         onSync: () => unawaited(
@@ -593,7 +610,9 @@ class SrsAppRuntime {
         },
         mediaSink: (String filename, Uint8List bytes) async {
           final SrsMediaStore? media = await _readMedia();
-          if (media == null) throw StateError('Fushi review is not available');
+          if (media == null) {
+            throw const SrsUnavailableException('srs media store unavailable');
+          }
           return media.store(filename, bytes);
         },
       ),
@@ -606,22 +625,68 @@ class SrsAppRuntime {
   /// 这一轮跑遍全部通道与本机目录，是两条推送的超集：此刻排着的推送由它带上、撤掉（[SrsLocalPush.takePending]，
   /// BUG-4382）。以前排着的推送在「已同步」提示之后去抖到期又各跑一轮空同步，同步状态行在提示后继续走。这一轮
   /// 没同步成功（有错 / 抛错）就把撤掉的推送排回去，本机改动照常等推送补上。
-  Future<SrsSyncNowResult> syncNow() => srsSyncSupersedingPushes(
-    <SrsLocalPush>[localPush, cloudPush],
-    sync.syncNow,
-    synced: (SrsSyncNowResult r) => r.errors.isEmpty,
-  );
+  Future<SrsSyncNowResult> syncNow() {
+    // 用户明说「现在就同步」：互联选路的失败退避也一并清掉。
+    InterconnectSyncBackend.instance.resetResolveBackoff();
+    return srsSyncSupersedingPushes(
+      <SrsLocalPush>[localPush, cloudPush],
+      sync.syncNow,
+      synced: (SrsSyncNowResult r) => r.errors.isEmpty,
+    );
+  }
 
   void _onHomeTabChanged() {
     if (homeShellTabNotifier.value != HomeTab.srs) return;
     _maybeShowProfileConflict(tabEntry: true);
     unawaited(
-      sync.syncThrottled().catchError((Object e, StackTrace stack) {
+      _syncOnTabEntry().catchError((Object e, StackTrace stack) {
         ErrorLogService.instance.log('SrsAppRuntime.tabSync', e, stack);
-        return false;
+        return SrsTabEntrySync.pushAndPull;
       }),
     );
   }
+
+  /// 进复习 tab：经 host 那一路有已知缺口、且不在退避 / 节流期才补跑这一路，云盘 / 文件夹只节流拉（[srsSyncOnTabEntry]）。
+  Future<SrsTabEntrySync> _syncOnTabEntry() => srsSyncOnTabEntry(
+    throttledOnly: () async =>
+        !app.prefsRepo.srsSync2MergeConfirmed ||
+        !await sync.isAutoSyncEnabled(),
+    throttledRound: () async {
+      await sync.syncThrottled();
+    },
+    hasHostGap: () => sync.hasHostLaneGap,
+    hostHeldOff: () =>
+        InterconnectSyncBackend.instance.resolveBackedOff ||
+        sync.hostLaneGapThrottled,
+    hostGapRound: () async {
+      final SrsSyncNowResult r = await sync.syncHostLaneGap(
+        _srsChannels(interconnect: true),
+      );
+      // 本机状态类原因（库没开等）不算失败，同 [SrsSyncScheduler.autoPush]。
+      return r.errors.every(
+        (Object e) =>
+            e is SrsSyncReportError &&
+            kSrsSyncLocalStateErrors.contains(e.message),
+      );
+    },
+    pullDirect: () async {
+      await sync.pullDirectLocationsThrottled(
+        _srsChannels(interconnect: false),
+      );
+    },
+    hostPush: localPush,
+    directPush: cloudPush,
+  );
+
+  /// 复习同步用的一组通道：[interconnect] 为真 = 互联通道（经 host 那一路），否则 = 云盘通道。
+  SrsChannelRunner _srsChannels({required bool interconnect}) =>
+      (Future<void> Function(SyncAssetStore backend) body) =>
+          runOnAuthenticatedSyncChannels(
+            db: app.database,
+            where: (SyncChannel c) => c.isInterconnect == interconnect,
+            body: (SyncRemote backend) => body(backend),
+            onChannelError: _noteChannelError,
+          );
 
   void _onReviewSessionsChanged() {
     final int now = srsActiveReviewSessions.value;
@@ -702,7 +767,6 @@ class SrsAppRuntime {
   }
 
   List<String> _ignoredConflicts() {
-    if (!app.isPreferencesReady) return const <String>[];
     final Object? raw = app.prefsRepo.getPref(kIgnoredProfileConflictsPrefKey);
     return raw is List
         ? <String>[for (final Object? x in raw) '$x']
@@ -751,7 +815,6 @@ class SrsAppRuntime {
             _deferredConflictKey = conflict.ignoreKey;
             return;
           case SrsProfileConflictKeepSeparate():
-            if (!app.isPreferencesReady) return;
             await app.prefsRepo.setPref(
               kIgnoredProfileConflictsPrefKey,
               <String>[..._ignoredConflicts(), conflict.ignoreKey],
@@ -784,7 +847,7 @@ class SrsAppRuntime {
               );
             }
         }
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.profileConflict', e, stack);
       } finally {
         _conflictDialogOpen = false;

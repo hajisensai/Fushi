@@ -12,8 +12,7 @@ Cloudflare Worker + D1 + R2。设计与分期见
   服务端只存 HMAC、没有明文，这是结构性限制。升级冲突见 `GET /admin/api/email-conflicts`；旧规则存下、
   而 NFKC / punycode 会改写成另一个地址的老账户不回退旧哈希（码会发去另一个收件箱），只能联系管理员。
 - 书架**增量上报**（每批 ≤ 500）；跨用户作品靠匹配键（bgm / isbn / vndb / anidb / mal / tmdb / src / 标题+作者）汇合，见 `src/shelf.js` 文件头。
-- 与日志服务（`services/log-backend/`）完全隔离，不共用任何凭据。
-- **AI 额度消耗**：`POST /v1/ci/usage`（Bearer `USAGE_UPLOAD_TOKEN`，没配则 404）收维护者机器按「UTC 日 × 模型」汇总的 Claude Code 用量，`GET /usage` 公开展示近 30 天（只存计数，不含项目名 / 提示词）。上传端 `tool/claude_usage_upload.mjs`，计划任务安装 `tool/install_claude_usage_upload.ps1`；部署前先 `d1 migrations apply` 到 `0019_ai_usage.sql`，再 `wrangler secret put USAGE_UPLOAD_TOKEN`。
+- **AI 额度消耗**：`POST /v1/ci/usage`（Bearer `USAGE_UPLOAD_TOKEN`，没配则 404）收维护者机器按「UTC 日 × 模型」汇总的 Claude Code 用量，`GET /usage` 公开展示近 30 天（只存计数，不含项目名 / 提示词）。上传端 `tool/claude_usage_upload.mjs`，计划任务安装 `tool/install_claude_usage_upload.ps1`；部署前先 `d1 migrations apply` 到 `0019_ai_usage.sql`，再 `wrangler secret put USAGE_UPLOAD_TOKEN`。同一个上传端另把明细（harness × 模型 × 项目 × 身份（主会话 / 子代理类型）、冷启动、会话榜、models.dev 单价）传到 `POST /v1/ci/usage/detail`（同一个 token，一次请求带一台机器若干天、每天整天覆盖），处理台 `/dev/usage` 展示总 Token / API 折算费用 / 缓存命中率 / 冷启动浪费、Token 构成、按费用排序的会话榜（列出子任务占比与子代理）与多维归因（设备 / Harness / 设备 × Harness / 模型 / 项目 / 身份），可按主会话 / 子任务、身份、模型筛选；首次或换机器后用 `--days 60` 回补历史（只有开发者会话能看；这部分含项目目录名与会话 id 前 12 位，口径见 `src/ai_usage_detail.js` 文件头）。
 
 ## 成本（防 Cloudflare / 发信超额计费）
 
@@ -80,6 +79,7 @@ dashboard 的 Email Sending 里 Onboard 发件域名），否则用 Resend（`wr
 > `0007_feedback_video_mine.sql`（`feedback.has_video` + 两个索引）：没迁移就部署时视频补传、`GET /v1/feedback/mine` 与定时清理会 500。
 > `0008_media_video_pool.sql`（`media_usage.video_bytes`，反馈视频配额池）：没迁移就部署时视频补传与视频到期清理会 500。
 > `0027_srs_donations.sql`（SRS 捐赠四张新表 + `media_usage.donation_bytes` 捐赠配额池）：没迁移就部署时捐赠上传 / 撤回 / 统计会 500（其余接口不受影响）——**先迁移**。
+> `0029_srs_donation_feeds.sql`（新表 `srs_donation_feeds`；删 `srs_donation_batches` 与 `srs_donation_withdrawals.reported_batch`）：没迁移就部署时 feed 下载 / 管理与撤回会 500——**先迁移**；迁移后、部署前旧 Worker 的撤回会 500（只有一次部署的窗口）。
 > 例如 `0006_feedback_dev_notes.sql`：新代码的处理台列表显式选 `ai_summary` 列，没迁移就部署时 `/v1/dev/feedback` 与网页 `/dev` 会整页 500（反馈人接口不受影响）。迁移只加列，先迁移、旧代码照跑不受影响。
 > `0011_install_stats.sql`（`installs` / `install_days` 两张表 + `feedback.install_id`）：没迁移就部署时 `POST /v1/ping`、反馈提交、处理台详情与定时清理都会 500——**这条迁移碰了反馈提交，务必先迁移**。
 > `0014_cover_replace_guard.sql`（`cover_votes.confirmed` / `works.cover_cleared_at` 两列 + `cover_mismatches` 表 + 一个部分索引）：纯增量，旧 Worker 在线时先迁移不受影响；没迁移就部署时封面投票 / 上传 / 物化、删号与定时任务都会 500——**务必先迁移**（Actions 部署自动先迁移）。
@@ -195,7 +195,7 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
 社交写（好友 / 屏蔽 / 举报）按账户每小时 120 次限流（`LIMITS.socialWritePerHour`）。被管理员隐藏的账户
 不出现在任何列表里，也不能被加好友或屏蔽。
 
-## SRS 复习历史捐赠（迁移 0027，`src/srs_donations.js`）
+## SRS 复习历史捐赠（迁移 0027 / 0029，`src/srs_donations.js`）
 
 用户自愿把脱敏复习历史（Anki 兼容 `.apkg`）捐给 anki-rwkv 训练调度模型（设计 `docs/specs/2026-11-26-srs-review-donation.md`）。
 文件存 R2 `srs-donations/<donorId>.apkg`，一个捐赠者一个文件，重传覆盖。字节占捐赠专用配额池（`budget.js` 的 `donation` 池，`media_usage.donation_bytes`，
@@ -206,14 +206,15 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
 |---|---|---|---|
 | PUT | `/v1/srs-donations/:donorId` | Bearer donorKey | body = apkg 原始字节（必须 `Content-Length`，≤ 64 MiB，zip 魔数，流式写 R2），头 `x-donation-reviews` / `x-donation-cards` / 可选 `x-donation-app-version` → `{donated: true, updatedAt}`。首次上传的 key 认领该 ID（库里只存 SHA-256），之后换 key 403 `donor_key_mismatch`；每 donorId 每小时 2 次、每 IP 每日 128 MiB（429 `upload_quota_daily`） |
 | GET | `/v1/srs-donations/:donorId` | Bearer donorKey | `{donated, reviews, cards, updatedAt}`，无记录 `{donated: false}` |
-| DELETE | `/v1/srs-donations/:donorId` | Bearer donorKey | 撤回：删文件与行、记撤回（进下一批的撤回清单）→ `{donated: false}`，幂等 |
-| POST | `/v1/admin/srs-donations/batch` | Basic | 生成私有批次（快照全部捐赠 + 未报告的撤回，token 30 天有效）→ `{url, token, expiresAt, donors, reviews, withdrawn}` |
+| DELETE | `/v1/srs-donations/:donorId` | Bearer donorKey | 撤回：删文件与行、记撤回（立即出现在 feed 清单的 `withdrawn`）→ `{donated: false}`，幂等 |
+| POST | `/v1/admin/srs-donations/feeds` | Basic | body `{label}` 签发长期 feed（token 只给这一次，库里存哈希，不过期）→ `{id, label, createdAt, url, token}` |
+| DELETE | `/v1/admin/srs-donations/feeds/:id` | Basic | 吊销 feed（幂等，不存在 404）→ `{id, revokedAt}` |
 | GET | `/v1/srs-donations/stats` | 无（公开） | `{donors, reviews}`：捐赠者数与复习条数合计（无记录各为 0）；其他方法 405，走 READ_LIMITER |
-| GET | `/v1/admin/srs-donations` | Basic | 统计（含捐赠池占用 `pool: {usedBytes, quotaBytes}`）与历史批次 |
-| GET | `/d/srs-donations/<token>/`、`…/<donorId>.apkg`、`…/withdrawn.txt` | 链接即凭据 | 批次 JSON 清单 / 文件下载（attachment）/ 撤回 ID；过期或快照后已撤回 404 |
+| GET | `/v1/admin/srs-donations` | Basic | 统计（含捐赠池占用 `pool: {usedBytes, quotaBytes}`、撤回数 `withdrawals`）与全部 feed |
+| GET | `/d/srs-donations/<token>/`、`…/<donorId>.apkg`、`…/withdrawn.txt` | 链接即凭据 | 实时 JSON 清单 / 文件下载（attachment）/ 撤回 ID，均带 ETag（`If-None-Match` 命中 304）；吊销后或已撤回 404 |
 
-每月：`ADMIN_USER=… ADMIN_PASS=… node scripts/srs_donation_batch.mjs` 打印链接交给作者（`--stats` 只看数字，不生成批次——
-生成会把未报告的撤回标成已报告）。捐赠者数到 30 的提醒不在服务端做：所有者本地的 kaguya bot（fushi-bot）每小时轮询
+签发一次：`ADMIN_USER=… ADMIN_PASS=… node scripts/srs_donation_feed.mjs create anki-rwkv` 打印长期链接交给作者（token 只出现这一次；
+泄露或丢了用 `revoke <id>` 吊销再签发；不带命令 = `stats` 看数字与全部 feed）。作者自行定时拉清单（ETag 304）。捐赠者数到 30 的提醒不在服务端做：所有者本地的 kaguya bot（fushi-bot）每小时轮询
 公开的 `GET /v1/srs-donations/stats`，第一次 ≥ 30 人时在群里 @所有者；服务端没有 webhook / 里程碑表。
 
 ## 测试

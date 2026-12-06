@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 /// BUG-1556：配对会话的 90s TTL 从**请求入口**起算，而 pinRequired 会话在同一个
 /// handler 里还要 `await` host 的人工审批（用户去拿手机、正在忙）。审批一慢，会话在被
@@ -24,21 +25,20 @@ void main() {
     Duration approvalDelay = Duration.zero,
   }) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_pair_ttl_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'tok',
-            allowLan: true,
-            now: () => fakeNow,
-          )
-          // host 审批「慢」= 审批期间墙上时钟推进（真实世界里就是用户去够手机的那段时间）。
-          ..onPairRequest = ((FushiPairRequest _) async {
-            fakeNow = fakeNow.add(approvalDelay);
-            return true;
-          })
-          ..onPairPinGenerated = ((FushiPairSession _) => kPin)
-          ..lanRequiresPinProvider = (() async => lanRequiresPin);
+    server = partialSyncServer(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'tok',
+      allowLan: true,
+      now: () => fakeNow,
+
+      onPairRequest: ((FushiPairRequest _) async {
+        fakeNow = fakeNow.add(approvalDelay);
+        return true;
+      }),
+      onPairPinGenerated: ((FushiPairSession _) => kPin),
+      lanRequiresPinProvider: (() async => lanRequiresPin),
+    );
     await server.start();
   }
 

@@ -23,8 +23,10 @@ Future<SyncRepository> _repo({
   String token = 'tok',
 }) async {
   final SyncRepository repo = SyncRepository(db);
-  await repo.setFushiClientUrls(urls);
-  await repo.setFushiClientToken(token);
+  await repo.setFushiClientUrls(<FushiClientUrl>[
+    for (final FushiClientUrl u in urls)
+      interconnectTokenFor(u) == null ? u.withToken(token) : u,
+  ]);
   return repo;
 }
 
@@ -101,7 +103,8 @@ void main() {
     expect(requestedHosts, <String>['lan', 'wan']);
     expect(result, isNotNull);
     expect(result!.entries.single.meaning, 'cat');
-    expect(result.popupJson, '{"html":"ok"}');
+    // 弹窗 JSON 是本端从词条反建的文档的投影，不取 host 随附的那份。
+    expect(result.document.toPopupJson(), contains('"content":"cat"'));
   });
 
   // BUG-1550：401 只否掉**这一台**（每台对端有自己的 per-peer 凭据）。全部候选都拒了
@@ -142,9 +145,10 @@ void main() {
       addTearDown(db.close);
       final SyncRepository repo = await _repo(
         db: db,
+        // 两台 host（各自签发的凭据）：老版本那台没有音频端点，换下一台。
         urls: const <FushiClientUrl>[
-          FushiClientUrl(url: 'http://old:8765'),
-          FushiClientUrl(url: 'http://new:8765'),
+          FushiClientUrl(url: 'http://old:8765', token: 'tok-old'),
+          FushiClientUrl(url: 'http://new:8765', token: 'tok-new'),
         ],
       );
       final List<String> requestedHosts = <String>[];
@@ -777,12 +781,15 @@ void main() {
     addTearDown(db.close);
     final SyncRepository repo = await _repo(
       db: db,
+      // 两台 host（各自签发的凭据）。同一份凭据就是同一台 host，钉了证书的 host 的明文
+      // 地址一律本地拒绝（钉扎闸），那是另一条契约。
       urls: const <FushiClientUrl>[
         FushiClientUrl(
           url: 'https://pinned:38765',
           fingerprintSha256: 'aa:bb:cc',
+          token: 'tok-pinned',
         ),
-        FushiClientUrl(url: 'http://plain:38765'),
+        FushiClientUrl(url: 'http://plain:38765', token: 'tok-plain'),
       ],
     );
 

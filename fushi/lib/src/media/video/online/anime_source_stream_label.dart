@@ -4,12 +4,12 @@
 /// 标识；下载完的集会被替换成本地文件（见 `anime_source_library.dart`），于是
 /// 「是不是只在线」的判据就是 [isAnimeSourceVideoPath]。源名从扩展表
 /// （`manga_online_sources`，`media_kind = 'anime'`）按 `(扩展包, 源 id)` 查——
-/// 只读数据库，不碰 `AppModel.animeMihonManager`（取它会把本进程判成「在用在线源」，
+/// 只读数据库，不碰 `OnlineSourcesHost.animeMihonManager`（取它会把本进程判成「在用在线源」，
 /// 推迟扩展自动更新）。
 library;
 
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, MangaOnlineSourceRow, VideoBookRow;
+    show FushiDatabase, MangaOnlineSourceRow, VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -29,8 +29,12 @@ Map<String, String?> animeSourceStreamingNames(
   };
   return <String, String?>{
     for (final VideoBookRow member in members)
-      if (isAnimeSourceVideoPath(member.videoPath))
-        member.bookUid: switch (parseAnimeSourceVideoPath(member.videoPath)) {
+      if (isAnimeSourceVideoPath(
+        rootRegistry.tryResolveNullable(member.videoPath),
+      ))
+        member.bookUid: switch (parseAnimeSourceVideoPath(
+          rootRegistry.tryResolveNullable(member.videoPath),
+        )) {
           (:final String extensionPackage, :final String sourceId) =>
             nameByRef['$extensionPackage/$sourceId'],
           null => null,
@@ -43,7 +47,10 @@ Future<Map<String, String?>> loadAnimeSourceStreamingNames(
   FushiDatabase database,
   List<VideoBookRow> members,
 ) async {
-  if (!members.any((VideoBookRow m) => isAnimeSourceVideoPath(m.videoPath))) {
+  if (!members.any(
+    (VideoBookRow m) =>
+        isAnimeSourceVideoPath(rootRegistry.tryResolveNullable(m.videoPath)),
+  )) {
     return const <String, String?>{};
   }
   final List<MangaOnlineSourceRow> sources = await database

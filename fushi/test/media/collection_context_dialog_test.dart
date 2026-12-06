@@ -40,7 +40,7 @@ void main() {
                 bookKey: key,
                 title: key,
                 epubPath: '/tmp/$key.epub',
-                extractDir: '/tmp/$key',
+                extractDir: StoredPath.external('/tmp/$key'),
                 chapterCount: 1,
                 chaptersJson: '[]',
                 importedAt: 1000,

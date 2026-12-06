@@ -17,6 +17,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart'
     show VideoResourceProvider;
@@ -26,7 +27,7 @@ import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/subscriptions/pipeline_subscription_host.dart';
 
-class AppDownloadHost implements HostDownloadHost {
+class AppDownloadHost with PipelineHostDownloadJobs {
   AppDownloadHost({
     required FushiDatabase Function() database,
     required VideoDownloadPipelineService? Function() pipeline,
@@ -35,8 +36,13 @@ class AppDownloadHost implements HostDownloadHost {
     required Future<int?> Function() targetSourceId,
     required VideoResourceRegistry? Function() resourceRegistry,
     required VideoDownloadSubscriptionService? Function() subscriptionService,
+    required Future<bool> Function(int sourceId) isManagedVideoSource,
+    required List<VideoDownloadPathMapping> Function(String? profileId)
+    pathMappings,
     this.discoveryImportSupported = true,
-  }) : _database = database,
+  }) : _isManagedVideoSource = isManagedVideoSource,
+       _pathMappings = pathMappings,
+       _database = database,
        _pipeline = pipeline,
        _backendTarget = backendTarget,
        _readyBackend = readyBackend,
@@ -47,17 +53,25 @@ class AppDownloadHost implements HostDownloadHost {
   final FushiDatabase Function() _database;
   final VideoDownloadPipelineService? Function() _pipeline;
 
-  /// 本机当前的后端落点（`AppModel.currentVideoDownloadBackendTarget`）。
+  /// 本机当前的后端落点（`DownloadCenterHost.currentVideoDownloadBackendTarget`）。
   final Future<VideoDownloadBackendTarget> Function() _backendTarget;
 
   /// 就绪的后端名 `embedded` / `qbittorrent`，null = 本机没配好下载后端
-  /// （`AppModel.readyVideoDownloadBackend`，与下载页「添加任务」同一判据）。
+  /// （`DownloadCenterHost.readyVideoDownloadBackend`，与下载页「添加任务」同一判据）。
   final String? Function() _readyBackend;
 
   /// 视频任务的落地来源：用户在本机选的默认受管视频来源；null = 一个都没有。
   final Future<int?> Function() _targetSourceId;
   final VideoResourceRegistry? Function() _resourceRegistry;
   final VideoDownloadSubscriptionService? Function() _subscriptionService;
+
+  /// 编辑订阅时目标库的判据：是不是一个可用的受管视频来源（与下载页目标库下拉同一份）。
+  final Future<bool> Function(int sourceId) _isManagedVideoSource;
+
+  /// 后端配置档（任务行 `backendProfileId`）的下载路径映射：没有管线时删任务文件，按
+  /// 任务自己那台后端的映射解释它记下的路径（`DownloadCenterHost.downloadPathMappingsForProfile`）。
+  final List<VideoDownloadPathMapping> Function(String? profileId)
+  _pathMappings;
 
   /// 本机能否把非视频域下载按域入库（有发现导入执行器）。
   final bool discoveryImportSupported;
@@ -79,18 +93,14 @@ class AppDownloadHost implements HostDownloadHost {
   };
 
   @override
-  Future<List<VideoDownloadJobRow>> listJobs() =>
-      _database().getVideoDownloadJobs();
+  FushiDatabase get jobsDatabase => _database();
 
-  VideoDownloadPipelineService get _requirePipeline =>
-      _pipeline() ??
-      (throw const VideoDownloadPipelineActionRequired(
-        'downloads are not configured on this host',
-      ));
+  @override
+  VideoDownloadPipelineService? get jobsPipeline => _pipeline();
 
   @override
   Future<String> add(HostDownloadAddRequest request) async {
-    final VideoDownloadPipelineService pipeline = _requirePipeline;
+    final VideoDownloadPipelineService pipeline = requireJobsPipeline;
     if (_readyBackend() == null) {
       throw const VideoDownloadPipelineActionRequired(
         'no torrent backend configured on this host',
@@ -105,8 +115,17 @@ class AppDownloadHost implements HostDownloadHost {
       }
       kind = DiscoveryMediaKind.values.byName(discoveryKind);
     }
-    int? sourceId;
-    if (kind == null) {
+    int? sourceId = request.targetSourceId;
+    if (sourceId != null) {
+      // 目标库只对视频任务有意义；给了就必须是一个可用的受管视频来源（与下载页目标库
+      // 下拉同一份判据）。
+      if (kind != null) {
+        throw ArgumentError('a target library only applies to video tasks');
+      }
+      if (!await _isManagedVideoSource(sourceId)) {
+        throw ArgumentError('no such managed video source: $sourceId');
+      }
+    } else if (kind == null) {
       sourceId = await _targetSourceId();
       if (sourceId == null) {
         throw const VideoDownloadPipelineActionRequired(
@@ -114,12 +133,9 @@ class AppDownloadHost implements HostDownloadHost {
         );
       }
     }
-    final VideoDownloadBackendTarget target;
-    try {
-      target = await _backendTarget();
-    } on VideoDownloadBackendUnavailable catch (error) {
-      throw VideoDownloadPipelineActionRequired(error.message);
-    }
+    // 后端没配好（[VideoDownloadBackendUnavailable]）原样上抛：操作层的下载域映射表
+    // （`downloadCtlFailure`）把它换成 409 `action_required`。
+    final VideoDownloadBackendTarget target = await _backendTarget();
     return pipeline.enqueueManual(
       request.toEnqueueRequest(
         backendTarget: target,
@@ -130,28 +146,30 @@ class AppDownloadHost implements HostDownloadHost {
   }
 
   @override
-  Future<List<VideoDownloadJobSubtitleRow>?> listJobSubtitles(
-    String jobId,
-  ) async {
+  Future<bool> deleteJob(String jobId, {bool? deleteFiles}) async {
+    // [deleteFiles] 是调用方在删除确认框里的显式勾选（BUG-3437），按字面执行。
+    // 缺省（旧客户端不带参数）**不删磁盘文件**：host 是用户自己的机器，任务表是本机
+    // 全表（含 host 主人自己加的任务），没问过就把主人已经下载好的文件删了是不可接受的。
+    // 无头 `fushi_server` 那边整台机器本就是为对端服务的，缺省语义不同。
+    final bool effective = deleteFiles ?? false;
+    final VideoDownloadPipelineService? pipeline = _pipeline();
+    if (pipeline != null) {
+      await pipeline.deleteJob(jobId, deleteFiles: effective);
+      return effective;
+    }
+    // 没有管线（下载后端没配好 / 还没起来）：与下载页任务面板同一条退路，只删持久化
+    // 任务（与它记下的文件）。
     final FushiDatabase db = _database();
-    if (await db.getVideoDownloadJob(jobId) == null) return null;
-    return db.getVideoDownloadJobSubtitles(jobId);
+    final VideoDownloadJobRow? job = await db.getVideoDownloadJob(jobId);
+    if (job == null) return effective;
+    await deletePersistedVideoDownloadJob(
+      database: db,
+      job: job,
+      deleteFiles: effective,
+      pathMappings: _pathMappings(job.backendProfileId),
+    );
+    return effective;
   }
-
-  @override
-  Future<void> cancelJob(String jobId) => _requirePipeline.cancelJob(jobId);
-
-  @override
-  Future<void> retryJob(String jobId) => _requirePipeline.retryJob(jobId);
-
-  @override
-  Future<void> deleteJob(String jobId, {bool? deleteFiles}) =>
-      // [deleteFiles] 是对端用户在删除确认框里的显式勾选（BUG-3437），按字面执行。
-      // 缺省（旧客户端不带参数）**不删磁盘文件**：host 是用户自己的机器，
-      // `listJobs` 返回的是本机全表（含 host 主人自己加的任务），没问过就把主人
-      // 已经下载好的文件删了是不可接受的。无头 `fushi_server` 那边整台机器本就是
-      // 为对端服务的，缺省语义不同。
-      _requirePipeline.deleteJob(jobId, deleteFiles: deleteFiles ?? false);
 }
 
 /// 每次调用都按当下的 registry / service 重建一份 [PipelineSubscriptionHost]：
@@ -160,8 +178,9 @@ class AppDownloadHost implements HostDownloadHost {
 /// 顶上——能力位如实报 supported=false、provider 清单为空，列表 / 启停 / 删除 /
 /// 编辑只碰 DB 照常可用。
 ///
-/// 这是本机订阅操作的**唯一入口**：订阅页（`video_download_subscriptions_panel.dart`）
-/// 与桌面控制通道（`ctl_download_subscription_routes.dart`）都只调这里，不各自写库，
+/// 这是本机订阅操作的**唯一入口**：订阅页（`video_download_subscriptions_panel.dart`）、
+/// 桌面控制通道与互联 `/api/subscriptions`（engine `subscription_ops.dart` 的同一份操作）
+/// 都只调这里，不各自写库，
 /// 语义才不会分叉（守卫 `test/ops/ctl_ui_action_facade_coverage_guard_test.dart`）。
 class AppSubscriptionHost implements HostSubscriptionHost {
   const AppSubscriptionHost._(this._owner);
@@ -188,6 +207,7 @@ class AppSubscriptionHost implements HostSubscriptionHost {
     releaseSeedsOutsideTarget: _owner
         ._pipeline()
         ?.releaseSubscriptionSeedsOutsideTarget,
+    isTargetSource: _owner._isManagedVideoSource,
   );
 
   @override
@@ -216,11 +236,18 @@ class AppSubscriptionHost implements HostSubscriptionHost {
   Future<void> delete(String subscriptionId) =>
       _delegate.delete(subscriptionId);
 
-  /// 逐集历史（本机专用，见 [PipelineSubscriptionHost.items]）。
+  @override
   Future<List<VideoDownloadSubscriptionItemRow>> items(String subscriptionId) =>
       _delegate.items(subscriptionId);
 
-  /// 编辑订阅规则（本机专用，见 [PipelineSubscriptionHost.update]）。
+  @override
+  SubscriptionProviderCatalog providerCatalog() => _delegate.providerCatalog();
+
+  @override
+  Future<bool> acceptsTargetSource(int sourceId) =>
+      _delegate.acceptsTargetSource(sourceId);
+
+  @override
   Future<VideoDownloadSubscriptionRow> update(
     String subscriptionId,
     VideoDownloadSubscriptionRuleEdit edit,

@@ -36,10 +36,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTemp, runIsolateWithRoots;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsOpTooLargeException;
@@ -63,8 +65,6 @@ const int _kLegacyReaderVersion = 1;
 const int _kLegacyMaxEventsBytes = 1024 << 20;
 const int _kLegacyMaxServerTimesBytes = 512 << 20;
 const int _kLegacyMaxMediaBytes = 2047 << 20;
-
-final RegExp _sha256Re = RegExp(r'^[0-9a-f]{64}$');
 
 /// 清单的上限（外部文件不可信，防解压炸弹）。
 const int _kMaxManifestBytes = 64 << 20;
@@ -154,9 +154,7 @@ Future<SrsFushiSrsExport> srsExportFushiSrs(
   Directory? mediaRoot,
   bool withMedia = true,
 }) async {
-  final Directory staging = await Directory.systemTemp.createTemp(
-    'fushi_srs_export_',
-  );
+  final Directory staging = await createScratchTemp('fushi_srs_export_');
   try {
     final String opsPath = p.join(staging.path, 'ops.bin');
     final Map<String, Object?> core = await store.sync2ExportOps(opsPath);
@@ -197,7 +195,7 @@ Future<SrsFushiSrsExport> _runWriteFushiSrs({
   required String outPath,
   required String? mediaRootPath,
   required List<String> mediaNames,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () =>
       _writeFushiSrs(opsPath, manifestJson, outPath, mediaRootPath, mediaNames),
   debugName: 'srs-fushisrs-export',
@@ -243,9 +241,7 @@ Future<SrsFushiSrsImport> srsImportFushiSrs(
   Directory? mediaRoot,
   Future<bool> Function(SrsFushiSrsForeign foreign)? confirmForeign,
 }) async {
-  final Directory staging = await Directory.systemTemp.createTemp(
-    'fushi_srs_import_',
-  );
+  final Directory staging = await createScratchTemp('fushi_srs_import_');
   try {
     final String opsPath = p.join(staging.path, 'ops.bin');
     final _FushiSrsRead read = await _runReadFushiSrs(
@@ -447,7 +443,7 @@ Future<Map<String, Object?>> _kernelLegacyImport(
 Future<_FushiSrsRead> _runReadFushiSrs({
   required String path,
   required String opsPath,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => _readFushiSrs(path, opsPath),
   debugName: 'srs-fushisrs-import',
 );
@@ -457,7 +453,7 @@ Future<List<String>> _runCopyFushiSrsMedia({
   required String path,
   required String mediaRootPath,
   bool legacy = false,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => legacy
       ? _copyLegacyMedia(path, mediaRootPath)
       : _copyFushiSrsMedia(path, mediaRootPath),
@@ -776,7 +772,7 @@ Future<List<String>> _copyLegacyMedia(String path, String mediaRootPath) async {
       final Object? name = raw['name'];
       final Object? sha = raw['sha256'];
       if (name is! String || sha is! String) continue;
-      if (!srsIsBareMediaName(name) || !_sha256Re.hasMatch(sha)) continue;
+      if (!srsIsBareMediaName(name) || !isSha256Hex(sha)) continue;
       final File local = File(p.join(mediaRoot.path, name));
       if (local.existsSync()) continue;
       final List<int>? bytes = _legacyMediaBytes(zip, sha, pool);

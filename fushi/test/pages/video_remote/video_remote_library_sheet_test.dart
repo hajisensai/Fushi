@@ -5,6 +5,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_library_sheet.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 1×1 透明 PNG。
 const List<int> _kTransparentPng = <int>[
@@ -179,12 +180,11 @@ void main() {
       matching: find.byType(FushiIcon),
     );
     // 解码失败要真实异步跑完才回到 errorBuilder：按条件等，不按固定时长。
-    for (int i = 0; i < 20 && fallback.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => fallback.evaluate().isNotEmpty,
+      what: 'fallback.evaluate().isNotEmpty',
+    );
     expect(cover, findsOneWidget);
     expect(
       find.descendant(of: cover, matching: find.byType(FushiIcon)),

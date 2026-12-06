@@ -43,7 +43,7 @@ void main() {
     },
   );
 
-  test('updateDelayMs 同步盖 audiobook_delay_at_ 时间戳（互联 LWW 载体）', () async {
+  test('updateDelayMs 同步盖调轴时间戳（互联 LWW 载体）', () async {
     final FushiDatabase db = await _openDb();
     final AudiobookRepository repo = AudiobookRepository(db);
 
@@ -52,7 +52,7 @@ void main() {
     final int after = DateTime.now().millisecondsSinceEpoch;
 
     expect(await repo.readDelayMs('book-A'), -1500);
-    final int at = await db.getPrefTyped<int>('audiobook_delay_at_book-A', 0);
+    final int at = (await AudiobookStateStore(db).delay('book-A')).updatedAtMs;
     expect(
       at,
       inInclusiveRange(before, after),

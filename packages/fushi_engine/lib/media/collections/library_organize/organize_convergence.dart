@@ -396,6 +396,22 @@ Future<void> rehomeDissolvedOrganizerCollections(
     MediaCollectionRow? target = await collectionHoldingOrganizeKey(db, key);
     if (target == null) {
       final String name = disambiguatedOrganizeName(d.row.name, key);
+      // 要新建时先确认至少有一个成员放得进去：全被用户移出过就不建，绝不留一行
+      // 空的整理器合集（BUG-5715 复审）。
+      final Set<String> nameTombs = await db.collectionMemberTombstoneKeysFor(
+        name,
+        d.row.collectionType,
+      );
+      bool placeable = false;
+      for (final MediaCollectionItemRow m in d.members) {
+        if (!nameTombs.contains(
+          await db.collectionMemberTombstoneKeyOf(m.mediaType, m.entryKey),
+        )) {
+          placeable = true;
+          break;
+        }
+      }
+      if (!placeable) continue;
       final int id = await db.createMediaCollection(
         name,
         collectionType: d.row.collectionType,

@@ -14,13 +14,12 @@ import 'package:fushi_engine/utils/misc/synchronized_video_exporter.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiMiningSource;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 第二层B（TODO-1000）：驱动后台专用软解 WebView2 实例抓 Netflix 片段音画。仅 Windows。
 /// native 缺失（未构建 / 非 Windows）时 [capture] 返回 error，seam 降级为 2A 截图卡。
 abstract final class ImmersionCaptureChannel {
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi.reader/immersion_capture',
-  );
+  static const MethodChannel _channel = FushiChannels.immersionCapture;
 
   static Future<ImmersionCaptureResult> capture({
     required String netflixVideoId,

@@ -1,0 +1,12 @@
+## BUG-5800 · app-icon-custom-support-notify-during-build
+- **报告**：2026-12-02（用户：集成方在 PR #4738 定向回归里看到，`test/settings/settings_schema_coverage_test.dart`「all settings destinations: focus-driven, change persists and takes effect」只在 Windows 本机（dist `local`）红，self-linux 重跑绿。报错是 `appIcon: render threw setState() or markNeedsBuild() called during build … ListenableBuilder … SettingsSearchTarget`）
+- **真实性**：✅ 真 bug，只在 Windows 上出现（`appIconSwitchSupported` 只在 Android / Windows 上为真，linux / mac 节点根本不渲染这个目的地）。和 PR #4738 的改动无关：该 PR 没有动应用图标相关代码。根因：
+  - `fushi/lib/src/pages/implementations/miscellaneous_settings_page.dart:52`：`_AppIconPresetGridState.initState` → `_loadCurrentIcon` → `unawaited(loadAppIconCustomSupport())`，这一串在 build 阶段执行。
+  - `fushi/lib/src/utils/misc/app_icon_apply.dart:50-58`：`_probeAppIconCustomSupport` 在 Windows 分支上没有 `await`，于是 async 函数同步跑到 `appIconCustomSupported.value = supported`。这一步在 build 中途通知了分区的 `liveListenable`（`miscellaneous_settings_page.dart:352`）挂的 `ListenableBuilder`，触发 markNeedsBuild-during-build。
+  - Android 分支先 `await` 了通道调用，赋值落在之后的微任务里，所以不出现。
+- **[ ] ① 未修复** — 根本方案：能力值在 Windows 上是平台常量，不该经「探测 → 发布」这条异步路径赋值，也不该由某个组件在 build 里触发发布。做法：
+  - `appIconCustomSupported` 的初值由平台判据直接给出；
+  - 只有 Android 走通道探测，探测在首个可交互帧之后由拥有者（应用图标服务）发起，不从 `initState` 里起。
+  - 不用 `addPostFrameCallback` / 延迟去绕开。
+- **[ ] ② 未加自动化测试** — 拟在 widget 测试里以 Windows 宿主平台渲染应用图标目的地，断言没有 build 期异常。现有 `settings_schema_coverage_test` 在 Windows 本机已经是端到端复现。
+- **备注**：Linux / mac 的 CI 不渲染这个目的地，所以 PR CI 看不到这条红。

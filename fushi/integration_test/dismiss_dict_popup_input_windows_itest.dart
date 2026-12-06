@@ -33,6 +33,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import 'helpers/focus_driver.dart';
 
@@ -146,7 +147,7 @@ class _HostShellState extends State<_HostShell> {
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: widget.registry,
       token: token,
-      scope: ShortcutScope.reader,
+      surface: ShortcutSurface.reader,
     );
     if (action == ShortcutAction.readerDismissDict) _closePopup();
   }
@@ -155,10 +156,9 @@ class _HostShellState extends State<_HostShell> {
   KeyEventResult _onHostPageKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     widget.log.hostPageKeys.add(event.logicalKey);
-    final ShortcutAction? action = widget.registry.resolveKeyboard(
-      event.logicalKey,
-      modifiers: activeModifierKeys(),
-      scope: ShortcutScope.reader,
+    final ShortcutAction? action = widget.registry.resolve(
+      ShortcutSurface.reader,
+      KeyboardShortcutInput(event.logicalKey, modifiers: activeModifierKeys()),
     );
     if (action == ShortcutAction.readerDismissDict) {
       _closePopup();

@@ -26,7 +26,7 @@ void main() {
             bookKey: 'Book A',
             title: 'Book A',
             epubPath: '/tmp/a.epub',
-            extractDir: '/tmp/a',
+            extractDir: StoredPath.external('/tmp/a'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1,
@@ -40,7 +40,7 @@ void main() {
           SrtBooksCompanion.insert(
             uid: 'srt-1',
             title: 's',
-            srtPath: '/tmp/s.srt',
+            srtPath: StoredPath.external('/tmp/s.srt'),
             importedAt: 1,
           ),
         );
@@ -50,7 +50,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/v1',
             title: 'v',
-            videoPath: '/tmp/v.mkv',
+            videoPath: StoredPath.external('/tmp/v.mkv'),
           ),
         );
     await db
@@ -59,8 +59,8 @@ void main() {
           GalgamesCompanion.insert(
             id: 'g1',
             name: 'g',
-            exePath: '/tmp/g.exe',
-            workdir: '/tmp',
+            exePath: StoredPath.external('/tmp/g.exe'),
+            workdir: StoredPath.external('/tmp'),
             addedAt: 1,
           ),
         );
