@@ -2,9 +2,14 @@
 // every node's `flutter test` (heavy_offload.dart parseDistTestArgs); the
 // options removed with the 2026-11-30 scheduler are refused with a note.
 
+import 'dart:io';
+
 import 'package:test/test.dart';
 
 import '../../tool/dist_test.dart';
+import '../../tool/sched/sched_proc.dart' show kLocalMaxCommandChars;
+import '../../tool/test_flow/dist_plan.dart' show splitByPathChars;
+import '../../tool/test_flow/path_list_file.dart';
 
 void main() {
   DistTestOptions parse(List<String> args, {bool dartPackage = false}) =>
@@ -132,4 +137,110 @@ void main() {
       ]);
     },
   );
+
+  group('--files-from (a list too long for a Windows command line)', () {
+    // ~580 paths of the merge batch (2026-12-06) were ~30 000 characters;
+    // cmd.exe behind dart.bat / flutter.bat stops at 8191.
+    final List<String> hundreds = <String>[
+      for (int i = 0; i < 600; i++)
+        'test/some/fairly/deep/directory_$i/a_rather_long_guard_name_test.dart',
+    ];
+
+    test('reads hundreds of paths that would never fit a command line', () {
+      expect(hundreds.join(' ').length, greaterThan(8191 * 4));
+      final DistTestOptions o = DistTestOptions.parse(
+        <String>['--files-from=list.txt', 'test/extra_test.dart', '-j', '2'],
+        dartTests: (String _) => false,
+        readPathList: (String v) {
+          expect(v, 'list.txt');
+          return hundreds;
+        },
+      );
+      expect(o.paths, <String>['test/extra_test.dart', ...hundreds]);
+      expect(o.concurrency, 2);
+    });
+
+    test('every local flutter test below it stays under cmd.exe\'s limit', () {
+      // sched_local_runner.dart starts one `flutter test` (flutter.bat) per
+      // chunk; the rest of its command line (SDK path, options) is far below
+      // the headroom left here.
+      expect(kLocalMaxCommandChars, lessThanOrEqualTo(8191 - 2000));
+      final List<List<String>> chunks = splitByPathChars(
+        hundreds,
+        kLocalMaxCommandChars,
+      );
+      expect(chunks.length, greaterThan(1));
+      expect(chunks.expand((List<String> c) => c), hundreds);
+      for (final List<String> c in chunks) {
+        expect(c.join(' ').length, lessThanOrEqualTo(kLocalMaxCommandChars));
+      }
+    });
+
+    test('a list file: CRLF, blank lines, comments, backslashes', () {
+      final Directory dir = Directory.systemTemp.createTempSync('files_from');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final File f = File('${dir.path}/list.txt')
+        ..writeAsStringSync(
+          '# merge batch\r\ntest/a_test.dart\r\n\r\n  test\b\c_test.dart  \r\n',
+        );
+      expect(readPathListOption(f.path), <String>[
+        'test/a_test.dart',
+        'test/b/c_test.dart',
+      ]);
+      expect(
+        readPathListOption('-', readStdin: () => 'test/s_test.dart\n'),
+        <String>['test/s_test.dart'],
+      );
+      expect(
+        () => readPathListOption('${dir.path}/missing.txt'),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException e) => e.message,
+            'message',
+            contains('cannot read it'),
+          ),
+        ),
+      );
+    });
+
+    test('an empty list is refused, never "no paths" = all of test/', () {
+      for (final String text in <String>['', '\n\n', '# only\r\n']) {
+        expect(
+          () => parsePathList(text, source: 'x'),
+          throwsA(
+            isA<FormatException>().having(
+              (FormatException e) => e.message,
+              'message',
+              contains('lists no path'),
+            ),
+          ),
+          reason: text,
+        );
+      }
+      expect(
+        () =>
+            parsePathList('test/a_test.dart\n--update-goldens\n', source: 'x'),
+        throwsFormatException,
+      );
+      expect(() => readPathListOption(''), throwsFormatException);
+    });
+
+    test('goes with test runs only', () {
+      for (final List<String> args in <List<String>>[
+        <String>['--analyze', '--files-from=l.txt'],
+        <String>['--files-from=l.txt', '--build', '--', 'flutter', 'build'],
+      ]) {
+        expect(
+          () => DistTestOptions.parse(
+            args,
+            dartTests: (String _) => false,
+            analyzePathExists: (String _, String _) => true,
+            readPathList: (String _) => <String>['test/a_test.dart'],
+          ),
+          throwsFormatException,
+          reason: args.join(' '),
+        );
+      }
+    });
+  });
 }
