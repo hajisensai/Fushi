@@ -35,6 +35,8 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_timing_check.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken, videoSeasonToken;
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/commands/video_cli_support.dart';
@@ -449,14 +451,17 @@ Future<ExitCode> subsSearch(
     );
   }
 
+  final int? specSeason = spec.season;
+  final int? specEpisode = spec.episode;
+  final String where = specEpisode != null
+      ? ' ${videoEpisodeToken(specSeason, specEpisode)}'
+      : specSeason != null
+      ? ' ${videoSeasonToken(specSeason)}'
+      : '';
   io.err.writeln(
     tr(
-      '搜索 "${spec.query}"'
-          '${spec.season == null ? '' : ' S${spec.season}'}${spec.episode == null ? '' : ' E${spec.episode}'}'
-          ' @ ${usable.join(', ')} …',
-      'Searching "${spec.query}"'
-          '${spec.season == null ? '' : ' S${spec.season}'}${spec.episode == null ? '' : ' E${spec.episode}'}'
-          ' @ ${usable.join(', ')} ...',
+      '搜索 "${spec.query}"$where @ ${usable.join(', ')} …',
+      'Searching "${spec.query}"$where @ ${usable.join(', ')} ...',
     ),
   );
   final VideoSubtitleRegistry registry = VideoSubtitleRegistry(

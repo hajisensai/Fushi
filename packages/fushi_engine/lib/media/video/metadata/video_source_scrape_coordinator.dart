@@ -4177,7 +4177,7 @@ class VideoSourceScrapeCoordinator
             path: rootRegistry.tryResolveNullable(member.videoPath),
             message:
                 '${p.basename(storedPathNamingText(member.videoPath))}：本文件还覆盖 AniDB 集 $epnoText（eid ${share.episodeId}），'
-                '经 TMDB S${extra.tmdbEpisode.seasonNumber}E${extra.tmdbEpisode.episodeNumber} 对应到第 ${extraKey.$1} 季第 ${extraKey.$2} 集'
+                '经 TMDB ${videoEpisodeToken(extra.tmdbEpisode.seasonNumber, extra.tmdbEpisode.episodeNumber)} 对应到第 ${extraKey.$1} 季第 ${extraKey.$2} 集'
                 '（${_ratingLabel(extra.rating)}），同一文件再绑一集。',
           ),
         );
@@ -4217,7 +4217,7 @@ class VideoSourceScrapeCoordinator
           message:
               '${p.basename(storedPathNamingText(member.videoPath))}：文件名解析为 ${current == null ? '无季集' : '第 ${current.$1} 季第 ${current.$2} 集'}，'
               'AniDB 文件身份（集 ${identity.episodeNumber}${identity.episodeAirDate == null ? '' : '，播出 ${identity.episodeAirDate}'}）'
-              '经 TMDB S${tmdb.seasonNumber}E${tmdb.episodeNumber} 对应到第 ${cardKey.$1} 季第 ${cardKey.$2} 集'
+              '经 TMDB ${videoEpisodeToken(tmdb.seasonNumber, tmdb.episodeNumber)} 对应到第 ${cardKey.$1} 季第 ${cardKey.$2} 集'
               '（${_ratingLabel(link.rating)}），按身份归位。',
         ),
       );
