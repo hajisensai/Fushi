@@ -40,7 +40,8 @@ import 'package:fushi/src/mining/galgame_window_gif.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/magpie_upscaling.dart';
 import 'package:fushi/src/mining/magpie_upscaling_service.dart';
-import 'package:fushi/src/mining/tyrano_dom/tyrano_dom_feed.dart';
+import 'package:fushi/src/mining/gal_measured_text_feed.dart';
+import 'package:fushi/src/mining/gal_ocr_region_flow.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -216,7 +217,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     String sourceText,
     String launchExePath,
     bool inspectOnly,
-    TyranoDomFeed? measuredFeed,
+    GalMeasuredTextFeed? measuredFeed,
   })?
   _attachedSyncDesiredRequest;
   bool _attachedSyncNeedsReconcile = false;
@@ -240,6 +241,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
   bool _pushedRecapturing = false;
   bool _pushedSpeaking = false;
   bool _pushedAutoSpeak = false;
+
+  /// 已推给 native 的工具条槽表（OCR 游戏模式 = kGalOcr 槽表）与 OCR 暂停态。
+  bool _pushedOcrToolbar = false;
+  bool _pushedOcrPaused = false;
 
   /// 台词 TTS 设置（偏好 [kGalLineTtsSettingsPrefKey]，整份 JSON）。
   GalLineTtsSettings _ttsSettings = const GalLineTtsSettings();
@@ -416,6 +421,8 @@ class GalHookTextOverlayController extends ChangeNotifier {
       onTogglePassThrough: togglePassThrough,
       onToggleTransparency: toggleTransparency,
       onOpenWorkbench: openWorkbench,
+      onToggleOcrPause: toggleOcrPaused,
+      onAdjustOcrRegion: adjustOcrRegion,
       onCopyLine: copyCurrentLine,
       onClose: closeForCurrentSession,
       onOverlayDestroyed: _onOverlayDestroyed,
@@ -744,7 +751,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
         '${state.gamePid}:${state.boundWindow?.pid}:'
         '${state.boundWindow?.hwnd}:${state.launchExe}:'
         // DOM 源换代（连上 / 断开 / 重连）是查词几何的生命周期边。
-        '${identityHashCode(_session.tyranoDomFeed)}';
+        '${identityHashCode(_session.measuredTextFeed)}';
   }
 
   String get _currentAttachedRoutingKey =>
@@ -905,7 +912,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     required String? launchExePath,
     required bool inspectOnly,
     required int syncRevision,
-    required TyranoDomFeed? measuredFeed,
+    required GalMeasuredTextFeed? measuredFeed,
   }) async {
     final request = (
       active: active,
@@ -978,7 +985,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
       String sourceText,
       String launchExePath,
       bool inspectOnly,
-      TyranoDomFeed? measuredFeed,
+      GalMeasuredTextFeed? measuredFeed,
     })
     request,
   ) {
@@ -1207,8 +1214,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
       launchExePath: state.launchExe,
       inspectOnly: true,
       syncRevision: syncRevision,
-      // TyranoScript DOM 源在线时 attached surface 走实测排版路线（不要校准 profile）。
-      measuredFeed: _session.tyranoDomFeed,
+      // 有实测数据源（TyranoScript DOM / OCR 游戏模式）时 attached surface 走实测排版路线
+      // （不要校准 profile）。
+      measuredFeed: _session.measuredTextFeed,
     );
     if (!_isSyncSnapshotCurrent(syncRevision, nextSessionKey)) return;
 
@@ -1242,7 +1250,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
           launchExePath: state.launchExe,
           inspectOnly: false,
           syncRevision: syncRevision,
-          measuredFeed: _session.tyranoDomFeed,
+          measuredFeed: _session.measuredTextFeed,
         );
     if (!_isSyncSnapshotCurrent(syncRevision, nextSessionKey)) return;
     final bool forceAttached =
@@ -1385,6 +1393,8 @@ class GalHookTextOverlayController extends ChangeNotifier {
       final bool hoverAutoLookup = _readHoverAutoLookup();
       final GalHookToolbarPalette palette = _toolbarPalette();
       final GalHookCaptionColors captionColors = _captionColors;
+      final bool ocrToolbar = state.isOcrMode;
+      final bool ocrPaused = ocrToolbar && state.ocrPaused;
       _visible = await GalHookTextOverlayChannel.show(
         rect: _savedRect,
         fontSize: _fontSize,
@@ -1413,10 +1423,14 @@ class GalHookTextOverlayController extends ChangeNotifier {
         lookupTrigger: _readLookupTrigger(),
         toolbarAutoHide: _readToolbarAutoHide(),
         passThroughBlocksMouse: _readPassThroughBlocksMouse(),
-        slotTooltips: _slotTooltips,
-        slotLabels: _slotLabels,
+        slotTooltips: ocrToolbar ? _ocrSlotTooltips : _slotTooltips,
+        slotLabels: ocrToolbar ? _ocrSlotLabels : _slotLabels,
         toolbarLabels: _readToolbarLabels(),
+        ocrToolbar: ocrToolbar,
+        ocrPaused: ocrPaused,
       );
+      _pushedOcrToolbar = ocrToolbar;
+      _pushedOcrPaused = ocrPaused;
       _pushedHoverAutoLookup = hoverAutoLookup;
       // 浮窗一出来就把桌面查词窗的静态段预热好：浮窗里第一次点词不再现场灌几十 MB。
       if (_visible) {
@@ -1445,6 +1459,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
       }
       notifyListeners();
       await _syncVoiceState();
+      await _syncToolbarMode();
       return;
     }
     // 换句（id 变）或就地扩写（id 不变、文本变长）都要重推。
@@ -1466,6 +1481,43 @@ class GalHookTextOverlayController extends ChangeNotifier {
     // 补录窗口可能由 session 侧超时自行收束：每轮都比对一次，浮窗上的「录音中」
     // 高亮才不会停在已结束的状态上。
     await _syncVoiceState();
+    // 浮窗开着时会话换成 / 换出 OCR 游戏模式，或识别被暂停 / 恢复（工作台、AI 操作、
+    // 浮窗自己的键都改的是会话状态）：工具条槽表与暂停键跟着会话走。
+    await _syncToolbarMode();
+  }
+
+  /// 工具条槽表（hook / OCR 游戏模式）与 OCR 暂停态，只在变化时推。
+  Future<void> _syncToolbarMode() async {
+    final GalHookSessionState state = _session.state;
+    final bool ocr = state.isOcrMode;
+    final bool paused = ocr && state.ocrPaused;
+    if (ocr == _pushedOcrToolbar && paused == _pushedOcrPaused) return;
+    _pushedOcrToolbar = ocr;
+    _pushedOcrPaused = paused;
+    await GalHookTextOverlayChannel.setToolbarMode(
+      ocrToolbar: ocr,
+      ocrPaused: paused,
+      slotTooltips: ocr ? _ocrSlotTooltips : _slotTooltips,
+      slotLabels: ocr ? _ocrSlotLabels : _slotLabels,
+    );
+  }
+
+  /// 浮窗 OCR 键「暂停 / 恢复识别」：与工作台、`game.ocr.pause` 同一个会话入口。
+  Future<void> toggleOcrPaused() async {
+    final GalHookSessionState state = _session.state;
+    if (!state.isActive || !state.isOcrMode) return;
+    _session.setOcrPaused(!state.ocrPaused);
+  }
+
+  /// 浮窗 OCR 键「调整识别区域」：框选对话框在主窗口里，先把主窗口（捕获工作台）抬到
+  /// 前台，再走工作台同一个 [adjustGalOcrRegion] 流程。
+  Future<void> adjustOcrRegion() async {
+    if (!_session.state.isOcrMode) return;
+    await openWorkbench();
+    final AppModel? app = _appModel;
+    final BuildContext? context = app?.navigatorKey.currentContext;
+    if (app == null || context == null || !context.mounted) return;
+    await adjustGalOcrRegion(context, session: _session, prefs: app.prefsRepo);
   }
 
   /// 工具条槽位悬停提示文案，**下标与 native `hook_toolbar::kSlotActions`
@@ -1484,6 +1536,43 @@ class GalHookTextOverlayController extends ChangeNotifier {
     t.game_hook_btn_copy,
     t.game_hook_btn_topmost,
     t.game_hook_btn_close,
+  ];
+
+  /// OCR 游戏模式槽表的悬停提示，**下标与 native `hook_toolbar::kGalOcrSlotActions`
+  /// 严格同序**（hook 表在「跟随」后插「暂停识别 / 调整识别区域」两颗）。
+  List<String> get _ocrSlotTooltips => <String>[
+    t.game_hook_btn_replay,
+    t.game_hook_btn_recapture,
+    t.game_hook_btn_speak,
+    t.game_hook_btn_auto_speak,
+    t.game_hook_btn_follow,
+    t.game_ocr_pause,
+    t.game_ocr_region_adjust,
+    t.game_hook_btn_passthrough,
+    t.game_hook_btn_transparency,
+    t.game_hook_btn_lock,
+    t.game_hook_btn_workbench,
+    t.game_hook_btn_copy,
+    t.game_hook_btn_topmost,
+    t.game_hook_btn_close,
+  ];
+
+  /// OCR 游戏模式槽表的短标签，下标同 [_ocrSlotTooltips]。
+  List<String> get _ocrSlotLabels => <String>[
+    t.gal_hook_toolbar_label_replay,
+    t.gal_hook_toolbar_label_recapture,
+    t.gal_hook_toolbar_label_speak,
+    t.gal_hook_toolbar_label_auto_speak,
+    t.gal_hook_toolbar_label_follow,
+    t.gal_hook_toolbar_label_ocr_pause,
+    t.gal_hook_toolbar_label_ocr_region,
+    t.gal_hook_toolbar_label_passthrough,
+    t.gal_hook_toolbar_label_transparency,
+    t.gal_hook_toolbar_label_lock,
+    t.gal_hook_toolbar_label_workbench,
+    t.gal_hook_toolbar_label_copy,
+    t.gal_hook_toolbar_label_topmost,
+    t.gal_hook_toolbar_label_close,
   ];
 
   /// 工具条槽位图标下的短标签，下标同 [_slotTooltips]（与 native

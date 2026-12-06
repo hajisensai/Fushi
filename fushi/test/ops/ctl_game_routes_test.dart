@@ -75,14 +75,21 @@ TexthookerLineEntry _line(
 );
 
 /// 路由表 + 按假宿主上的开关状态给的门。
-List<CtlRoute> _gameRoutes(_FakeHost host) => buildGameCtlRoutesWith(
-  host,
-  gates: OpGates.fake(
+List<CtlRoute> _gameRoutes(_FakeHost host) {
+  final OpGates gates = OpGates.fake(
     moduleOn: (ModuleId _) => host.gamesModuleEnabled,
     windows: () => host.isWindows,
     readonly: () => host.readonly,
-  ),
-);
+  );
+  return <CtlRoute>[
+    ...buildGameCtlRoutesWith(host, gates: gates),
+    for (final FushiOp op in buildGameOcrOpsWith(
+      host,
+      availability: gates.galgameHook,
+    ))
+      op.route,
+  ];
+}
 
 class _FakeHost implements GameCtlHost {
   bool isWindows = true;
@@ -189,6 +196,14 @@ class _FakeHost implements GameCtlHost {
     calls.add('ocr-binarize:$binarize');
     snap = GameCtlSessionSnapshot(
       state: snap.state.copyWith(ocrBinarize: binarize),
+    );
+  }
+
+  @override
+  void setOcrPaused(bool paused) {
+    calls.add('ocr-paused:$paused');
+    snap = GameCtlSessionSnapshot(
+      state: snap.state.copyWith(ocrPaused: paused),
     );
   }
 
@@ -927,6 +942,7 @@ void main() {
           'height': 0.2,
         },
         'binarize': true,
+        'paused': false,
         'issue': 'none',
       });
 
@@ -1050,8 +1066,62 @@ void main() {
           'height': 0.5,
         },
         'binarize': true,
+        'paused': false,
         'issue': 'none',
       });
+    });
+
+    test('OCR pause：没有 OCR 会话 409；暂停 / 恢复只动本局状态', () async {
+      final _FakeHost host = _FakeHost()
+        ..windows = const <ExternalWindowInfo>[a];
+      final List<CtlRoute> routes = _gameRoutes(host);
+      await expectLater(
+        _call(
+          routes,
+          'PUT',
+          '/api/admin/game/ocr/paused',
+          body: {'paused': true},
+        ),
+        _status(409),
+      );
+      await _call(
+        routes,
+        'POST',
+        '/api/admin/game/ocr/start',
+        body: {'hwnd': 11},
+      );
+      await expectLater(
+        _call(
+          routes,
+          'PUT',
+          '/api/admin/game/ocr/paused',
+          body: <String, Object?>{},
+        ),
+        _status(400),
+      );
+      final Map<String, Object?> paused =
+          await _call(
+                routes,
+                'PUT',
+                '/api/admin/game/ocr/paused',
+                body: {'paused': true},
+              )
+              as Map<String, Object?>;
+      expect(paused['paused'], isTrue);
+      expect(host.snap.state.ocrPaused, isTrue);
+      final Map<String, Object?> resumed =
+          await _call(
+                routes,
+                'PUT',
+                '/api/admin/game/ocr/paused',
+                body: {'paused': false},
+              )
+              as Map<String, Object?>;
+      expect(resumed['paused'], isFalse);
+      expect(
+        host.calls.where((String c) => c.startsWith('ocr-paused')),
+        <String>['ocr-paused:true', 'ocr-paused:false'],
+      );
     });
 
     test('stop 透传 keepBinding', () async {
