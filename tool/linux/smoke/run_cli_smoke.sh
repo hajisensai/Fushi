@@ -8,7 +8,7 @@ step() {
   local name="$1"; shift
   local out; out="$("$@" 2>&1)"; local rc=$?
   echo "STEP $name exit=$rc"
-  printf '%s\n' "$out" | head -n "${LINES_MAX:-12}" | cut -c1-220
+  printf '%s\n' "$out" | sed -n "1,${LINES_MAX:-12}p" | cut -c1-220
   echo
   if [ -n "${SHOT_DIR:-}" ]; then
     sleep 1

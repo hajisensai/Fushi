@@ -99,7 +99,7 @@ prune_matching() { # <dir> <keep> <pattern>
   [ -d "$dir" ] || return 0
   for e in $(ls -1 "$dir" | grep -E "$pattern"); do
     if [ -d "$dir/$e" ]; then
-      newest=$(ls -1t "$dir/$e" | head -1)
+      newest=$(ls -1t "$dir/$e" | sed -n 1p)
       [ -z "$newest" ] || touch -r "$dir/$e/$newest" "$dir/$e" 2>/dev/null || true
     fi
   done

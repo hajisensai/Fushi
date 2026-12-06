@@ -57,7 +57,7 @@ while :; do
     esac
   else
     # 本地查询失败（断网 / DNS / Apple 接口 5xx）：submission 仍在服务端，下轮再查。
-    echo "::warning title=Notarization status query failed::$submission_id: $(printf '%s' "$info_out" | head -c 400)"
+    echo "::warning title=Notarization status query failed::$submission_id: ${info_out:0:400}"
   fi
   if [ "$SECONDS" -ge "$deadline" ]; then
     echo "::error title=Notarization timed out::$submission_id still ${status:-unknown} after ${TIMEOUT_SECONDS}s for $ARTIFACT"
