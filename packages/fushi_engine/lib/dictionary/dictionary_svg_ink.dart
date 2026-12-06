@@ -301,7 +301,8 @@ class _SvgInkPass {
   /// 声明了 fill 的简单 CSS 规则。
   final List<_SimpleRule> _fillRules = <_SimpleRule>[];
 
-  /// 有声明 fill 的规则用了解析不了的选择器：这些规则可能命中任何元素。
+  /// 有声明 fill 的规则用了解析不了的选择器（复合 / 后代 / 伪类、`@media` 等块级
+  /// at-rule 里的规则）：它们命中哪些元素看不全，[run] 直接判「看不全」原样返回。
   bool _opaqueFillRule = false;
 
   String? run() {
@@ -311,7 +312,8 @@ class _SvgInkPass {
       return null;
     }
     _collectCssRules();
-    if (_rejected) return null;
+    // 解析不了的选择器带 fill：哪些形状吃到这条规则算不清，宁可漏判，不碰。
+    if (_rejected || _opaqueFillRule) return null;
     final String? out = _rewrite();
     if (out == null || _rejected) return null;
     final Set<String> colors = <String>{..._colors};
@@ -531,8 +533,7 @@ class _SvgInkPass {
     final bool inClipPath = (parent?.inClipPath ?? false) || name == 'clippath';
     final bool hasFill = ownFill || (parent?.hasFill ?? false);
     if (_filledShapes.contains(name) && !hasFill && !inClipPath) {
-      // 没有任何 fill 来源：画成缺省黑。解析不了的 CSS 规则可能命中它——那就更不止一种颜色，
-      // 判定照样按「缺省黑」计入，只会让结果偏向原样返回。
+      // 没有任何 fill 来源：画成缺省黑（解析不了的 fill 规则在 [run] 入口已整张放弃）。
       _usesDefaultFill = true;
     }
     if (!tag.endsWith('/>')) {

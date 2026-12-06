@@ -132,11 +132,20 @@ void main() {
       expect(tint(svg), isNull);
     });
 
-    test('解析不了的 CSS 选择器带 fill：无 inline fill 的形状按缺省黑计', () {
+    test('解析不了的 CSS 选择器带 fill：整张看不全，原样', () {
       const String svg =
           '<svg viewBox="0 0 10 10"><style>g > path{fill:#c00}</style>'
           '<g><path d="M0 0z"/></g></svg>';
       expect(tint(svg), isNull);
+      // 规则色与缺省黑同色也不碰：命中范围算不清。
+      const String sameColor =
+          '<svg viewBox="0 0 10 10"><style>g > path{fill:#000}</style>'
+          '<g><path d="M0 0z"/></g></svg>';
+      expect(tint(sameColor), isNull);
+      const String atMedia =
+          '<svg viewBox="0 0 10 10"><style>@media (min-width:1px)'
+          '{.a{fill:#000}}</style><path class="a" d="M0 0z"/></svg>';
+      expect(tint(atMedia), isNull);
     });
 
     test('不是 SVG / 没有形状颜色可言', () {

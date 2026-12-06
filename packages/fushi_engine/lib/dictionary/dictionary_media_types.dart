@@ -12,9 +12,9 @@ import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show mimeTypeForFilePath;
 
-import 'dictionary_svg_ink.dart';
+import 'package:fushi_engine/dictionary/dictionary_svg_ink.dart';
 
-export 'dictionary_svg_ink.dart'
+export 'package:fushi_engine/dictionary/dictionary_svg_ink.dart'
     show
         kDictionaryMediaInkParam,
         parseDictionaryMediaInk,
