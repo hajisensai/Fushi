@@ -3863,14 +3863,16 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     ], stamps: true);
   });
 
-  /// 一组候选写入 `(现值, 键, 新值, 草稿)` 里会改变现值的那些的草稿（值没变且无冲突的键不产生记录；
-  /// 现值为 null = 实体还没有记录，全都要写）。要比较值的整批一次 FFI 调用（「值相同」只在字段寄存器
-  /// 内核里算）。
+  /// 一组候选写入 `(现值, 键, 新值, 草稿)` 里会改变现值的那些的草稿（值没变且没有待裁决的键不产生记录，
+  /// [srsEntityEditsAreNoop]；现值为 null = 实体还没有记录，全都要写）。要比较值的整批一次 FFI 调用（「值相同」只在
+  /// 字段寄存器内核里算）。
   static List<T> _changing<T>(List<(SrsEntityEdits?, String, Object?, T)> c) {
-    final List<bool> noop = srsEditsAreNoop(<(SrsRegister?, Object?)>[
-      for (final (SrsEntityEdits? cur, String key, Object? value, T _) in c)
-        (cur?[key], value),
-    ]);
+    final List<bool> noop = srsEntityEditsAreNoop(
+      <(SrsEntityEdits?, String, Object?)>[
+        for (final (SrsEntityEdits? cur, String key, Object? value, T _) in c)
+          (cur, key, value),
+      ],
+    );
     return <T>[
       for (int i = 0; i < c.length; i++)
         if (!noop[i]) c[i].$4,
