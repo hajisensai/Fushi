@@ -449,6 +449,11 @@ class HomePage extends BasePage {
   @visibleForTesting
   static void Function(HomeTab tab)? debugSelectTab;
 
+  /// 测试钩子：切到「浏览」并打开指定页签（与站内跳转同一条 [_openBrowseTab] 路径）。
+  /// 仅 debug/profile build 注册。
+  @visibleForTesting
+  static void Function(BrowseTab tab)? debugOpenBrowseTab;
+
   /// 测试钩子：拿到 HomePage 真正接线给发现页/详情页的
   /// [VideoDiscoveryActions]（`_productionVideoDiscoveryActions`）。这些回调的
   /// 签名是 `(BuildContext, VideoDiscoveryItem)`、不捕获 State 的 context，所以
@@ -643,6 +648,7 @@ class _HomePageState extends BasePageState<HomePage>
     WidgetsBinding.instance.addObserver(this);
     assert(() {
       HomePage.debugSelectTab = _selectTab;
+      HomePage.debugOpenBrowseTab = (BrowseTab tab) => _openBrowseTab(tab);
       HomePage.debugVideoDiscoveryActions = () =>
           _productionVideoDiscoveryActions;
       return true;
@@ -1110,6 +1116,7 @@ class _HomePageState extends BasePageState<HomePage>
     }
     assert(() {
       HomePage.debugSelectTab = null;
+      HomePage.debugOpenBrowseTab = null;
       HomePage.debugVideoDiscoveryActions = null;
       return true;
     }());
