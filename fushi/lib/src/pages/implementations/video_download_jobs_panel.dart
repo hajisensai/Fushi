@@ -1165,7 +1165,7 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
     unawaited(
       loader(widget.jobs).then((Set<String> ids) {
         if (mounted) setState(() => _admittedJobIds = ids);
-      }, onError: (Object _) {}),
+      }),
     );
   }
 
