@@ -215,8 +215,8 @@
 | 第 1 批其余与拍板后续 | #4632、#4636 复审通过，在第二批合并里验证；#4631、#4628、#4637～#4640 第四轮返修中，见 §10 |
 | i18n 拆分（P5） | 等第 1 批的 PR 合完再做，避免与它们的 i18n 改动冲突 |
 | 第 2 批 | 已并入：C2 相关的 AI 作废 wire（#4664）、K1 / K3 / K4（#4671）、A3 / A4（#4681）、D4 / D5（#4674），见 §13；B1 / B4 / B6（#4672）、C2 + C5（#4668）、H2 / H4 / H6（#4676）、J1～J3（#4679）、F2～F4（#4680）第九轮返修中 |
-| 第 3 批 | 6 条流已并入 `integration/batch3`（`e4bff50a7a`），收口中：合 develop、全量验证、开整批 PR |
-| 第 4 批 | 第一轮各上帝对象拆出第一块，见 §14；G6 直接进 develop；剩余块排第二轮 |
+| 第 3 批 | 已合入 develop（#4886，v183 单次迁移） |
+| 第 4 批 | 三轮全部合入 develop：第一轮 #4892（§14），第二轮 #4930、第三轮 #4937（§15） |
 
 ## 6. 第 0 批的结论与遗留
 
@@ -473,3 +473,24 @@
 | O2 皮肤分支 | #4875 → batch4 `3b20e51c85` | 一部分收进组件，`skin_branch_leak_ratchet` 棘轮 | 功能页约 181 文件 / 457 处按目录逐页收；阅读器 / 视频 / 漫画三页 147 处等对应拆分完成；`theme_notifier.dart` 34 处要先把判据源头挪进 `utils/adaptive` |
 
 **基线问题**：`integration/batch3` / `batch4` 起点比 develop 落后约 1230 个提交，G1～G5、H3 只在 develop 上。第二轮不在旧基线上继续：第 3 批、第 4 批先各自合 develop 一次后开整批 PR 合入，第二轮从新的 develop 另开集成分支。
+
+## 15. 第 4 批第二、三轮（2026-12-05 ～ 12-06）
+
+第二轮在 `integration/batch5` 做（#4893–#4920，25 步），整批 #4930 合入 develop（`798ddb3110`）；第三轮在 `integration/batch6` 做（#4921–#4936），整批 #4937 合入 develop（`d947dd0db3`）。每步一次复审、至多一次返修，复审通过由复审方直接合进集成分支。
+
+| 对象 | 结果 |
+|---|---|
+| F7 AppModel | 拆完：12 个服务各有 Provider，`SyncHostAssembly` 只依赖 `SyncHostContext`，`PopupDictionaryEntry` 独立；设置上下文的 AppModel 只从 `ref` 派生（同类的阅读器 / 视频快捷设置面板双来源一并删掉） |
+| G6 阅读器 State | 9 块全部拆出，State 只留组装与 build |
+| L4 漫画页 State | 拆完，只剩几个一两行的组装方法 |
+| H7 视频页 | 播放 driver 按本地 / 远端流 / 流式原盘拆成三份，远端字幕收成 `VideoSubtitleSourceProvider`，BUG-5839 结案；字幕选择编码唯一实现在零依赖包 `packages/fushi_subtitle_ref`（原定 fushi_core，因 `dart compile exe` 构建钩子限制改包） |
+| N5 管线 | sealed `ReleasePayload`、按阶段登记表、按 fingerprint / torrentHash / targetSourceId 索引查询、元数据身份表达式索引（BUG-5873），持久化变化在 **v184** 迁移 |
+| O2 皮肤分支 | 功能页清零、守卫零容忍；样式契约统一为 `FushiSkinStyle` / `fushiStyleBySkin`；BUG-5866 / 5867 / 5868 / 5871 / 5875 结案 |
+| 遗留 BUG | 5854（错误映射单一来源，CLI / 服务端错误码随 engine）、5855、5841 / 5849 / 5853 / 5857、5864（删除时文件被占用回 200 + `deletedFiles: false`）、5869 / 5870、5872 已修 |
+
+**全量验证**：本机全量 analyze 的 lib / test 分片仍会崩（0xC0000409），两批都按分片在 self-linux 拿齐 No issues；根因修复 #4936（BUG-5877）合入 develop 后生效，待下次全量确认。全量 dist：第二轮 6526 suite / 60277 测试、第三轮 6530 suite / 60287 测试，真红全部按根因修完。29 个 macOS 专属 suite（含 BUG-5863）无节点可跑，看 develop CI。
+
+**仍在账上**：
+- BUG-5876：源码守卫按字面量切片的机制已建（语法树定位工具 + 棘轮），基线还剩 65 个文件 / 145 处，随改动逐步清。
+- 拍板台待用户拍：`design-reader-panel-kit-merge`（两份阅读器面板 kit 以哪份为准，BUG-5874）、`design-video-episode-token-padding`（集记号统一 S01E02）。
+- `fushi_skin.dart` 2 处 `Icons.radio_button_*` 要清零需重新子集化 FushiIcons 字体。

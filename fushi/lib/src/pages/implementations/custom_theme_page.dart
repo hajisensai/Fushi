@@ -29,7 +29,6 @@ import 'package:fushi/src/models/theme_notifier.dart'
 import 'package:fushi/src/pages/implementations/ai_provider_settings_section.dart'
     show aiFailureText;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -48,6 +47,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:material_color_utilities/material_color_utilities.dart' as mcu;
 
 /// 自定义主题编辑页里可改的颜色「角色」——按用户看得见的用途命名，不按 Material
@@ -221,7 +221,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     // fresh blank entry with the brand default seed and no role overrides that
     // exists only in this State until apply upserts it.
     final CustomThemeEntry? persisted = widget.themeId != null
-        ? appModelNoUpdate.customThemeById(widget.themeId!)
+        ? appModelNoUpdate.themeNotifier.customThemeById(widget.themeId!)
         : null;
     _isDraft = persisted == null;
     final CustomThemeEntry entry =
@@ -235,10 +235,13 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         );
     _entryId = entry.id;
     _nameController = TextEditingController(text: entry.name);
-    _previewBrightness = appModelNoUpdate.isDarkMode
+    _previewBrightness = appModelNoUpdate.themeNotifier.isDarkMode
         ? Brightness.dark
         : Brightness.light;
-    _loadEntry(entry, audioHighlight: appModelNoUpdate.audioHighlightColor);
+    _loadEntry(
+      entry,
+      audioHighlight: appModelNoUpdate.themeNotifier.audioHighlightColor,
+    );
     _nameFocus.addListener(_onNameFocusChanged);
   }
 
@@ -281,7 +284,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   // ── 派生：ColorScheme / 阅读器色 / 各角色实际显示色 ──
 
   /// 系统是否提供取色（Android 壁纸 / 桌面强调色）。
-  Color? get _systemAccent => appModelNoUpdate.systemPrimaryColor;
+  Color? get _systemAccent => appModelNoUpdate.themeNotifier.systemPrimaryColor;
 
   /// 实际参与派生的主题色：跟随系统时是系统色（系统没有则回落所选色）。
   Color get _resolvedAccent =>
@@ -295,8 +298,8 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     _overrides[_ThemeRole.tertiary]?.toARGB32(),
     _overrides[_ThemeRole.container]?.toARGB32(),
     _overrides[_ThemeRole.surface]?.toARGB32(),
-    appModelNoUpdate.einkMode,
-    appModelNoUpdate.pureBlackDark,
+    appModelNoUpdate.themeNotifier.einkMode,
+    appModelNoUpdate.themeNotifier.pureBlackDark,
   );
 
   ColorScheme _schemeFor(Brightness brightness) {
@@ -511,14 +514,14 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
       }
     });
     if (role == _ThemeRole.audioHighlight) {
-      appModel.setAudioHighlightColor(color);
+      appModel.themeNotifier.setAudioHighlightColor(color);
     }
   }
 
   void _resetRole(_ThemeRole role) {
     setState(() => _overrides[role] = null);
     if (role == _ThemeRole.audioHighlight) {
-      appModel.setAudioHighlightColor(null);
+      appModel.themeNotifier.setAudioHighlightColor(null);
     }
   }
 
@@ -551,10 +554,12 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   /// hint (`Custom N`). Falls back to list length + 1 for a not-yet-persisted
   /// new entry.
   int get _defaultNameIndex {
-    final int idx = appModelNoUpdate.customThemes.indexWhere(
+    final int idx = appModelNoUpdate.themeNotifier.customThemes.indexWhere(
       (CustomThemeEntry e) => e.id == _entryId,
     );
-    return idx >= 0 ? idx + 1 : appModelNoUpdate.customThemes.length + 1;
+    return idx >= 0
+        ? idx + 1
+        : appModelNoUpdate.themeNotifier.customThemes.length + 1;
   }
 
   // ── 分享码（wire 格式不变：hibiki-theme:<seed>:<brightness>[:xx<argb>...]）──
@@ -562,10 +567,12 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   String _encodeTheme() {
     String hex(int argb) => argb.toRadixString(16).padLeft(8, '0');
     final CustomThemeEntry entry = _buildEntry();
-    final String mode = appModelNoUpdate.brightnessMode;
-    var code = 'hibiki-theme:${hex(entry.seed)}:$mode';
+    final String mode = appModelNoUpdate.themeNotifier.brightnessMode;
+    final StringBuffer code = StringBuffer(
+      'hibiki-theme:${hex(entry.seed)}:$mode',
+    );
     void segment(String tag, int? argb) {
-      if (argb != null) code += ':$tag${hex(argb)}';
+      if (argb != null) code.write(':$tag${hex(argb)}');
     }
 
     segment('fc', entry.fontColor);
@@ -579,9 +586,9 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     segment('sk', entry.sentenceAudioHighlightColor);
     segment('lk', entry.linkColor);
     segment('sf', entry.surfaceColor);
-    if (entry.followSystemAccent) code += ':sa1';
-    if (entry.neutralDerived) code += ':nd1';
-    return code;
+    if (entry.followSystemAccent) code.write(':sa1');
+    if (entry.neutralDerived) code.write(':nd1');
+    return code.toString();
   }
 
   /// 解析分享码成条目（id/name 用当前编辑中的）。格式不合法返回 null。
@@ -633,7 +640,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   }) {
     setState(() => _loadEntry(imported, audioHighlight: audioHighlight));
     // TODO-977：导入的音频高亮色也写穿全局偏好（与主题解耦），保持与手动改色一致。
-    appModel.setAudioHighlightColor(audioHighlight);
+    appModel.themeNotifier.setAudioHighlightColor(audioHighlight);
   }
 
   Future<void> _importTheme() async {
@@ -764,10 +771,8 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
     final FushiMotionScheme motion = context.fushiMotion;
-    final bool apple = isGlassDesign(context);
+    final _ThemeEditorStyle style = _ThemeEditorStyle.of(context);
     final double gap = tokens.spacing.gap;
-    // 徽章：M3E 是 tertiaryContainer 的 cookie 形图形强调；Apple 是强调色实底
-    // 圆角方块 + 白字形（iOS 设置图标的语言）。
     final Widget badge = FushiTooltip(
       message: t.ai_assist_section,
       child: Container(
@@ -775,20 +780,10 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         height: 40,
         alignment: Alignment.center,
         decoration: ShapeDecoration(
-          color: apple ? appleColorsOf(context).accent : cs.tertiaryContainer,
-          shape: apple
-              ? const RoundedRectangleBorder(
-                  borderRadius: FushiM3eShape.smallRadius,
-                )
-              : MaterialShapeBorder(shape: MaterialShapes.cookie9Sided),
+          color: style.aiBadgeColor,
+          shape: style.aiBadgeShape,
         ),
-        child: FushiIcon(
-          FushiIcons.ai,
-          size: 20,
-          color: apple
-              ? appleColorsOf(context).onAccent
-              : cs.onTertiaryContainer,
-        ),
+        child: FushiIcon(FushiIcons.ai, size: 20, color: style.onAiBadgeColor),
       ),
     );
     final List<Widget> feedback = <Widget>[
@@ -821,7 +816,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         key: const ValueKey<String>('custom-theme-ai-card'),
         pressScale: false,
         borderRadius: BorderRadius.circular(
-          SettingsKitRadii.card(SettingsKitStyle.of(context)),
+          SettingsKitStyle.of(context).cardRadius,
         ),
         padding: EdgeInsets.all(gap + gap / 2),
         child: Column(
@@ -949,8 +944,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool wide =
-            constraints.maxWidth >= kCustomThemeWideLayoutMinWidth &&
-            !isCupertinoPlatform(context);
+            constraints.maxWidth >= kCustomThemeWideLayoutMinWidth;
         _wideLayout = wide;
         return SettingsKitScaffold(
           title: t.custom_theme,
@@ -1067,12 +1061,13 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     final double card = tokens.spacing.card;
     final bool lowLight = _accentLowContrast(Brightness.light);
     final bool lowDark = _accentLowContrast(Brightness.dark);
-    final String? overrideNote = switch (appModel.activeAccentOverrideSource) {
-      ThemeAccentOverrideSource.pageBackdrop =>
-        t.theme_accent_override_page_backdrop,
-      ThemeAccentOverrideSource.appIcon => t.theme_accent_override_app_icon,
-      null => null,
-    };
+    final String? overrideNote =
+        switch (appModel.themeNotifier.activeAccentOverrideSource) {
+          ThemeAccentOverrideSource.pageBackdrop =>
+            t.theme_accent_override_page_backdrop,
+          ThemeAccentOverrideSource.appIcon => t.theme_accent_override_app_icon,
+          null => null,
+        };
     return <Widget>[
       // ── hero：名称 + 导入 / 分享 / 更多 + 预览明暗 ──
       _buildHeaderCard(),
@@ -1231,10 +1226,10 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   Future<void> _applyAndClose() async {
     final NavigatorState navigator = Navigator.of(context);
     final CustomThemeEntry entry = _buildEntry();
-    await appModel.upsertCustomTheme(entry);
-    await appModel.selectCustomTheme(entry.id);
+    await appModel.themeNotifier.upsertCustomTheme(entry);
+    await appModel.themeNotifier.selectCustomTheme(entry.id);
     // 「应用」= 用户明确要这个主题：与主题选择色卡同一入口，先关掉背景图 / 图标取色覆盖。
-    await appModel.pickAppThemeKey('custom-theme:${entry.id}');
+    await appModel.themeNotifier.pickAppThemeKey('custom-theme:${entry.id}');
     if (!mounted) return;
     navigator.pop();
   }
@@ -1299,8 +1294,8 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     if (!confirmed) return;
 
     final String nextKey = _resolveThemeKeyAfterDelete(_entryId);
-    await appModel.deleteCustomTheme(_entryId);
-    await appModel.setAppThemeKey(nextKey);
+    await appModel.themeNotifier.deleteCustomTheme(_entryId);
+    await appModel.themeNotifier.setAppThemeKey(nextKey);
     if (!mounted) return;
     navigator.pop();
   }
@@ -1309,7 +1304,9 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   /// should point at the first remaining custom theme (`custom-theme:<id>`), or
   /// fall back to `system-theme` when the list becomes empty. Pure for testing.
   String _resolveThemeKeyAfterDelete(String deletedId) {
-    final List<CustomThemeEntry> remaining = appModelNoUpdate.customThemes
+    final List<CustomThemeEntry> remaining = appModelNoUpdate
+        .themeNotifier
+        .customThemes
         .where((CustomThemeEntry e) => e.id != deletedId)
         .toList();
     if (remaining.isEmpty) return 'system-theme';
@@ -1329,7 +1326,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
       key: const ValueKey<String>('custom-theme-header'),
       tone: FushiCardTone.primary,
       pressScale: false,
-      borderRadius: BorderRadius.circular(SettingsKitRadii.container(style)),
+      borderRadius: BorderRadius.circular(style.containerRadius),
       padding: EdgeInsets.all(tokens.spacing.card),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1385,9 +1382,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
   /// 色调；点击先走 [_confirmDelete] 的确认弹窗。草稿不渲染（BUG-1841：草稿还
   /// 没进列表，也不该借删除去改全局主题键）。宽度不够时由外层 Wrap 整体换行。
   Widget _buildDeleteButton() {
-    final Color destructive = isGlassDesign(context)
-        ? appleColorsOf(context).destructive
-        : Theme.of(context).colorScheme.error;
+    final Color destructive = FushiRoleColors.of(context).destructive;
     return FushiFilledButton.tonalIcon(
       key: const ValueKey<String>('custom-theme-delete'),
       onPressed: () => unawaited(_confirmDelete()),
@@ -1399,7 +1394,6 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
 
   /// 「更多」：让 AI 帮忙（跳到 AI 卡）。
   Widget _buildMoreMenu() {
-    final bool apple = isGlassDesign(context);
     Widget item(IconData icon, String label) => Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -1411,7 +1405,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     return FushiPopupMenuButton<String>(
       key: const ValueKey<String>('custom-theme-more'),
       tooltip: t.common_more_actions,
-      icon: FushiIcon(apple ? FushiIcons.moreHoriz : FushiIcons.more),
+      icon: FushiIcon(FushiRoleIcons.of(context).more),
       onSelected: (String value) {
         if (value == 'ai') _focusAiCard();
       },
@@ -1555,7 +1549,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
     final FushiMotionScheme motion = context.fushiMotion;
-    final bool apple = isGlassDesign(context);
+    final _ThemeEditorStyle style = _ThemeEditorStyle.of(context);
     final double gap = tokens.spacing.gap;
     final Color picked = _resolvedAccent;
     final Color shown = _effectiveColor(_ThemeRole.accent);
@@ -1569,13 +1563,9 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         child: FushiCard(
           key: const ValueKey<String>('custom-theme-role-accent'),
           selected: _selectedRole == _ThemeRole.accent,
-          color: _selectedRole == _ThemeRole.accent
-              ? null
-              : (apple
-                    ? appleColorsOf(context).tertiaryFill
-                    : cs.surfaceContainerHigh),
+          color: _selectedRole == _ThemeRole.accent ? null : style.tileFill,
           borderRadius: BorderRadius.circular(
-            SettingsKitRadii.card(SettingsKitStyle.of(context)),
+            SettingsKitStyle.of(context).cardRadius,
           ),
           padding: EdgeInsets.all(gap + gap / 2),
           onTap: locked ? null : () => unawaited(_openRole(_ThemeRole.accent)),
@@ -1657,7 +1647,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
                   ),
           ),
           // 墨水屏下整套配色被黑白顶掉，色阶没有意义。
-          if (!appModelNoUpdate.einkMode) ...<Widget>[
+          if (!appModelNoUpdate.themeNotifier.einkMode) ...<Widget>[
             SizedBox(height: gap * 2),
             _buildTonalPalette(),
           ],
@@ -1726,7 +1716,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
               message: rows[i].$1,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(
-                  isGlassDesign(context) ? 6 : 10,
+                  _ThemeEditorStyle.of(context).toneStripRadius,
                 ),
                 child: SizedBox(
                   height: 20,
@@ -1825,7 +1815,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
-    final bool apple = isGlassDesign(context);
+    final _ThemeEditorStyle style = _ThemeEditorStyle.of(context);
     final double gap = tokens.spacing.gap;
     final bool custom = _overrides[role] != null;
     final bool selected = _selectedRole == role;
@@ -1838,13 +1828,9 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
         child: FushiCard(
           key: ValueKey<String>('custom-theme-role-${role.name}'),
           selected: selected,
-          color: selected
-              ? null
-              : (apple
-                    ? appleColorsOf(context).tertiaryFill
-                    : cs.surfaceContainerHigh),
+          color: selected ? null : style.tileFill,
           borderRadius: BorderRadius.circular(
-            SettingsKitRadii.card(SettingsKitStyle.of(context)),
+            SettingsKitStyle.of(context).cardRadius,
           ),
           padding: EdgeInsets.all(gap + gap / 2),
           onTap: () => unawaited(_openRole(role)),
@@ -1925,11 +1911,11 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
     required double size,
     required bool squared,
   }) {
-    final bool apple = isGlassDesign(context);
+    final _ThemeEditorStyle style = _ThemeEditorStyle.of(context);
     final FushiMotionScheme motion = context.fushiMotion;
     final Color border = Theme.of(context).colorScheme.outlineVariant;
     return SettingsSpringValue(
-      value: squared && !apple ? 1 : 0,
+      value: style.blockMorphTarget(squared: squared),
       spring: fushiExpressiveFastSpatial,
       builder: (BuildContext context, double v, Widget? _) {
         final double radius = (lerpDouble(size / 2, size * 0.3, v) ?? size / 2)
@@ -2128,7 +2114,7 @@ class _CustomThemePageState extends BasePageState<CustomThemePage> {
       decoration: BoxDecoration(
         color: cs.surface,
         borderRadius: BorderRadius.circular(
-          SettingsKitRadii.container(SettingsKitStyle.of(context)),
+          SettingsKitStyle.of(context).containerRadius,
         ),
         border: Border.all(color: cs.outlineVariant),
       ),
@@ -2547,9 +2533,9 @@ class _ShapeSwatch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
+    final _ThemeEditorStyle style = _ThemeEditorStyle.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final Color ring = apple ? appleColorsOf(context).accent : cs.onSurface;
+    final Color ring = style.swatchRing;
     final Color check = color.computeLuminance() > 0.5
         ? const Color(0xFF000000)
         : const Color(0xFFFFFFFF);
@@ -2560,12 +2546,7 @@ class _ShapeSwatch extends StatelessWidget {
         spring: fushiExpressiveFastSpatial,
         builder: (BuildContext context, double v, Widget? _) {
           final double settled = v.clamp(0.0, 1.0);
-          final double radius = apple
-              ? size / 2
-              : (lerpDouble(size / 2, size * 0.28, v) ?? size / 2).clamp(
-                  4.0,
-                  size / 2,
-                );
+          final double radius = style.swatchRadius(size, v);
           final BorderRadius shape = BorderRadius.circular(radius);
           return Semantics(
             selected: selected,
@@ -2587,16 +2568,11 @@ class _ShapeSwatch extends StatelessWidget {
                       color: Color.lerp(cs.outlineVariant, ring, settled)!,
                     ),
                   ),
-                  child: apple
-                      ? null
-                      : Opacity(
-                          opacity: settled,
-                          child: FushiIcon(
-                            FushiIcons.check,
-                            size: size * 0.5,
-                            color: check,
-                          ),
-                        ),
+                  child: style.swatchCheck(
+                    opacity: settled,
+                    size: size,
+                    color: check,
+                  ),
                 ),
               ),
             ),
@@ -2700,7 +2676,7 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
       children: <Widget>[
         ClipRRect(
           borderRadius: BorderRadius.circular(
-            SettingsKitRadii.small(SettingsKitStyle.of(context)),
+            SettingsKitStyle.of(context).smallRadius,
           ),
           child: SizedBox(
             height: 160,
@@ -2864,4 +2840,99 @@ class _ThemeImportDialogState extends State<_ThemeImportDialog> {
       ),
     );
   }
+}
+
+/// 主题编辑页的样式契约。
+///
+/// - AI 徽章：M3E 是 tertiaryContainer 的 cookie 形图形强调；Apple 是强调色实底
+///   圆角方块 + 白字形（iOS 设置图标的语言）。
+/// - 角色卡底：M3E surfaceContainerHigh；Apple tertiaryFill。
+/// - 色块形状表达状态（自定义弹簧变成圆角方块、选中的色板弹成圆角方块并打勾）
+///   是 M3E 形状语言；Apple 恒为正圆颜色井、选中只靠强调色描边。
+@immutable
+class _ThemeEditorStyle implements FushiSkinStyle {
+  const _ThemeEditorStyle({
+    required this.aiBadgeColor,
+    required this.onAiBadgeColor,
+    required this.aiBadgeShape,
+    required this.tileFill,
+    required this.toneStripRadius,
+    required bool colorBlocksMorph,
+    required this.swatchRing,
+    required bool swatchShowsCheck,
+  }) : _morphs = colorBlocksMorph,
+       _checks = swatchShowsCheck;
+
+  factory _ThemeEditorStyle.of(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_ThemeEditorStyle>(
+      context,
+      material: () => _ThemeEditorStyle(
+        aiBadgeColor: cs.tertiaryContainer,
+        onAiBadgeColor: cs.onTertiaryContainer,
+        aiBadgeShape: MaterialShapeBorder(shape: MaterialShapes.cookie9Sided),
+        tileFill: cs.surfaceContainerHigh,
+        toneStripRadius: 10,
+        colorBlocksMorph: true,
+        swatchRing: cs.onSurface,
+        swatchShowsCheck: true,
+      ),
+      apple: () {
+        final FushiAppleColors apple = appleColorsOf(context);
+        return _ThemeEditorStyle(
+          aiBadgeColor: apple.accent,
+          onAiBadgeColor: apple.onAccent,
+          aiBadgeShape: const RoundedRectangleBorder(
+            borderRadius: FushiM3eShape.smallRadius,
+          ),
+          tileFill: apple.tertiaryFill,
+          toneStripRadius: 6,
+          colorBlocksMorph: false,
+          swatchRing: apple.accent,
+          swatchShowsCheck: false,
+        );
+      },
+    );
+  }
+
+  final Color aiBadgeColor;
+  final Color onAiBadgeColor;
+  final ShapeBorder aiBadgeShape;
+
+  /// 角色卡（未选中）底色。
+  final Color tileFill;
+
+  /// 色调条圆角。
+  final double toneStripRadius;
+
+  /// 色块按状态在正圆与圆角方块之间弹簧形变（契约内部用，调用方取
+  /// [blockMorphTarget] / [swatchRadius]）。
+  final bool _morphs;
+
+  /// 色板选中描边色。
+  final Color swatchRing;
+
+  /// 色板选中时打勾（契约内部用，调用方取 [swatchCheck]）。
+  final bool _checks;
+
+  /// 色块形变的弹簧目标：0 = 正圆，1 = 圆角方块（[squared] 且本外观会形变）。
+  double blockMorphTarget({required bool squared}) =>
+      squared && _morphs ? 1 : 0;
+
+  /// 色板在选中进度 [v] 下的圆角：会形变时从正圆弹成圆角方块，否则恒为正圆。
+  double swatchRadius(double size, double v) => !_morphs
+      ? size / 2
+      : (lerpDouble(size / 2, size * 0.28, v) ?? size / 2).clamp(4.0, size / 2);
+
+  /// 色板选中对勾（随选中进度 [opacity] 渐显）；不打勾的外观为 null。
+  Widget? swatchCheck({
+    required double opacity,
+    required double size,
+    required Color color,
+  }) => !_checks
+      ? null
+      : Opacity(
+          opacity: opacity,
+          child: FushiIcon(FushiIcons.check, size: size * 0.5, color: color),
+        );
 }

@@ -8,17 +8,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_dialog.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
+    show kLocalMangaOcrEngineSignature;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/pump_real_until.dart';
+
 /// Fake 内置 OCR 服务：ocrFolder 返回可由测试手动喂事件的 controller。
-class _FakeOcrService implements MangaOcrService {
+/// 本地 ONNX 任务的逐页缓存签名只由服务自报，fake 也要报一个。
+class _FakeOcrService
+    implements MangaOcrService, MangaOcrEngineSignatureSource {
   _FakeOcrService();
+
+  @override
+  Future<String> resolveEngineSignature() async =>
+      '$kLocalMangaOcrEngineSignature-fake';
 
   final bool supported = true;
   final bool ready = true;
   StreamController<MangaOcrVolumeEvent>? volumeController;
+
+  /// 等任务流真的调到 [ocrFolder]：任务流在那之前要做真实文件 IO（开卷、查整卷
+  /// 缓存），`tester.pump` 的假时钟等不到它，不能假定点完按钮就已开跑。
+  Future<void> waitStarted(WidgetTester tester) => pumpRealUntil(
+    tester,
+    () => volumeController != null,
+    what: 'job stream reaches ocrFolder',
+  );
+
   bool ocrCancelled = false;
 
   @override
@@ -122,27 +141,37 @@ void main() {
       expect(runBtn, findsOneWidget);
       await tester.tap(runBtn);
       await tester.pump();
+      await service.waitStarted(tester);
 
-      // 喂逐页进度。
+      // 喂逐页进度。任务流要从逐页缓存读回该页（真实 IO）再交给 UI。
       service.volumeController!.add(
         const MangaOcrVolumeEvent.page(pagesDone: 1, pagesTotal: 2),
       );
-      await tester.pump();
-      expect(
-        find.text(t.manga_ocr_wizard_page_progress(done: 1, total: 2)),
-        findsOneWidget,
+      final Finder progress = find.text(
+        t.manga_ocr_wizard_page_progress(done: 1, total: 2),
       );
+      await pumpRealUntil(
+        tester,
+        () => progress.evaluate().isNotEmpty,
+        what: 'page progress shown',
+      );
+      expect(progress, findsOneWidget);
 
       // 完成 → 触发落库 → pop。
       final String jsonPath = p.join(imageDir.path, 'manga.json');
       service.volumeController!.add(
         MangaOcrVolumeEvent.finished(pagesTotal: 2, mangaJsonPath: jsonPath),
       );
+      await pumpRealUntil(
+        tester,
+        () => poppedResult != null,
+        what: 'wizard pops after import',
+      );
       await tester.pumpAndSettle();
 
+      expect(poppedResult, 'bookkey1');
       expect(importedPath, jsonPath);
       expect(importedExternal, isFalse);
-      expect(poppedResult, 'bookkey1');
     },
   );
 
@@ -191,10 +220,18 @@ void main() {
         find.widgetWithText(FilledButton, t.manga_ocr_wizard_run),
       );
       await tester.pump();
+      await service.waitStarted(tester);
       service.volumeController!.add(
         const MangaOcrVolumeEvent.page(pagesDone: 1, pagesTotal: 3),
       );
-      await tester.pump();
+      await pumpRealUntil(
+        tester,
+        () => find
+            .text(t.manga_ocr_wizard_page_progress(done: 1, total: 3))
+            .evaluate()
+            .isNotEmpty,
+        what: 'page progress shown',
+      );
 
       // running 阶段只有一个 Cancel 按钮。
       await tester.tap(find.widgetWithText(TextButton, t.dialog_cancel));

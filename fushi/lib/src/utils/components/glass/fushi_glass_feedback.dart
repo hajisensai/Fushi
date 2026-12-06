@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -233,12 +234,11 @@ class _FushiAppleLinearProgressState extends State<FushiAppleLinearProgress>
 
   /// 只在不定态且允许动画时跑往返动画；确定态不留常驻 ticker。
   void _syncSweep() {
-    final bool reduceMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bool reduceMotion = !fushiMotionEnabled(context);
     if (widget.value == null && !reduceMotion) {
       final AnimationController sweep = _sweep ??= AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 1100),
+        duration: _kIndeterminateSweepPeriod,
       );
       if (!sweep.isAnimating) sweep.repeat(reverse: true);
     } else {
@@ -267,7 +267,7 @@ class _FushiAppleLinearProgressState extends State<FushiAppleLinearProgress>
     if (value != null) {
       bar = TweenAnimationBuilder<double>(
         tween: Tween<double>(end: value.clamp(0.0, 1.0)),
-        duration: const Duration(milliseconds: 200),
+        duration: fushiMotionDuration(context, Durations.short4),
         curve: Curves.easeOut,
         builder: (BuildContext context, double v, Widget? _) {
           return Align(
@@ -367,7 +367,7 @@ class FushiAppleProgressRing extends StatelessWidget {
         dimension: size,
         child: TweenAnimationBuilder<double>(
           tween: Tween<double>(end: v),
-          duration: const Duration(milliseconds: 200),
+          duration: fushiMotionDuration(context, Durations.short4),
           curve: Curves.easeOut,
           builder: (BuildContext context, double animated, Widget? _) {
             return CustomPaint(
@@ -570,15 +570,10 @@ class FushiCircularProgressIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!isGlassDesign(context)) {
-      final TargetPlatform platform = Theme.of(context).platform;
-      // MD3 下 `.adaptive` 只在隐藏的 FushiDesignSystem.cupertino 时才出菊花
-      // （BUG-3309；用户可见的「Cupertino」玻璃设计已在上面的 isGlassDesign 分流）。
-      final bool cupertinoAdaptive =
-          _variant == _CircularVariant.adaptive &&
-          useCupertinoAdaptiveControls(context) &&
-          (platform == TargetPlatform.iOS || platform == TargetPlatform.macOS);
-      if (cupertinoAdaptive ||
-          _useNativeMaterial(context, year2023, controller)) {
+      // MD3 下 `.adaptive` 与默认构造器同样画 M3E 波浪环（BUG-3309）；只有走原生
+      // Material 控件的情形（墨水屏 / year2023 / 外部 controller / 非 M3）才落到
+      // [_buildNative]，那里 `.adaptive` 仍交给 SDK 的平台分派。
+      if (_useNativeMaterial(context, year2023, controller)) {
         return _buildNative();
       }
       return _followValueColor(valueColor, (BuildContext context) {
@@ -850,3 +845,6 @@ Offset fushiTooltipEdgePosition(TooltipPositionContext context) {
     margin: 8,
   );
 }
+
+/// 不定态进度条往返一次的周期；只在 [fushiMotionEnabled] 时创建并 repeat。
+const Duration _kIndeterminateSweepPeriod = Duration(milliseconds: 1100);

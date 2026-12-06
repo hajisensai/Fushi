@@ -9,15 +9,19 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _TestAppModel extends AppModel {
-  _TestAppModel(this._config) : super(testPlatformServices());
+  _TestAppModel(this._config) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final QbConnectionConfig _config;
 
@@ -33,7 +37,22 @@ class _TestAppModel extends AppModel {
   );
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _config;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TestAppModel _app;
+
+  @override
+  QbConnectionConfig? get qbConnectionConfig => _app._config;
 }
 
 /// 存量配置：用户在某个版本里**显式**选过内置引擎（不是 auto），
@@ -42,7 +61,11 @@ const QbConnectionConfig _explicitEmbedded = QbConnectionConfig(
   backend: QbConnectionConfig.backendEmbedded,
 );
 
-Widget _harness(TorrentSettingsScope scope, {bool embeddedSupported = true}) {
+Future<Widget> _harness(
+  WidgetTester tester,
+  TorrentSettingsScope scope, {
+  bool embeddedSupported = true,
+}) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -55,6 +78,8 @@ Widget _harness(TorrentSettingsScope scope, {bool embeddedSupported = true}) {
     });
   final AppModel appModel = _TestAppModel(_explicitEmbedded)
     ..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -67,9 +92,6 @@ Widget _harness(TorrentSettingsScope scope, {bool embeddedSupported = true}) {
         useMaterial3: true,
         platform: TargetPlatform.android,
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-        extensions: <ThemeExtension<dynamic>>[
-          FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-        ],
       ),
       home: Scaffold(
         body: SizedBox(
@@ -91,7 +113,7 @@ void main() {
     testWidgets('${scope.name} disposal does not initialize hidden fields', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(_harness(scope));
+      await tester.pumpWidget(await _harness(tester, scope));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
@@ -106,7 +128,9 @@ void main() {
   testWidgets('common controls remain visible without advanced forms', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(_harness(TorrentSettingsScope.common));
+    await tester.pumpWidget(
+      await _harness(tester, TorrentSettingsScope.common),
+    );
     await tester.pumpAndSettle();
     // 下载根搬到了通用的「下载位置」分组（DownloadLocationSection，BUG-4702），
     // torrent 区不再重复一份。
@@ -125,7 +149,9 @@ void main() {
   testWidgets(
     'advanced page exposes real field search targets without common duplicates',
     (WidgetTester tester) async {
-      await tester.pumpWidget(_harness(TorrentSettingsScope.advanced));
+      await tester.pumpWidget(
+        await _harness(tester, TorrentSettingsScope.advanced),
+      );
       await tester.pumpAndSettle();
       expect(find.text(t.video_setting_torrent_memory_limit), findsOneWidget);
       expect(find.text(t.video_setting_qb_category), findsOneWidget);
@@ -144,7 +170,11 @@ void main() {
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
-      _harness(TorrentSettingsScope.connection, embeddedSupported: false),
+      await _harness(
+        tester,
+        TorrentSettingsScope.connection,
+        embeddedSupported: false,
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text(t.video_setting_qb_url), findsOneWidget);

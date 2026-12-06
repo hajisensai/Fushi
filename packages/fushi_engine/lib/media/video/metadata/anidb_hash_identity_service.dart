@@ -1,6 +1,8 @@
 import 'dart:collection';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
+
 import 'package:fushi_engine/media/video/metadata/anidb_ed2k.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_file_identity_store.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
@@ -462,7 +464,7 @@ class AnidbHashIdentityService {
     ed2k: hash.ed2k,
     size: hash.size,
     identity: identity,
-    filePath: absolutePath,
+    filePath: rootRegistry.toStored(absolutePath),
     fileModifiedAt: hash.modifiedAt,
     resolvedAt: resolvedAt,
     missAttempts: identity == null ? missAttempts : 0,

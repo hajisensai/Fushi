@@ -2,6 +2,7 @@ import 'dart:async' show unawaited;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart' show HomeTab;
 import 'package:fushi/src/models/module_registry.dart' show isHomeTabVisible;
@@ -565,7 +566,7 @@ class _HomeGamePageState extends State<HomeGamePage> {
     if (builder != null) return builder(context, _sourcesKey);
     return MediaSourcesView(
       key: _sourcesKey,
-      mediaKind: SourceLibraryKind.game.dbValue,
+      kind: SourceLibraryKind.game,
       presentation: MediaSourcesPresentation.blocks,
       // 0 引导首块 → 1..2 方式块 → 3 区头 → 来源块。
       entranceIndexOffset: 4,
@@ -620,15 +621,8 @@ class _HomeGamePageState extends State<HomeGamePage> {
             title: const SizedBox.shrink(),
             // 顶部不再放「捕获工作台」图标钮——它与下方 GameSectionTabs 的
             // 「工作台」分段去向完全相同，纯冗余；入口收敛到分段导航 + 状态带。
-            // 网格 / 列表切换（与视频库「全部视频」同位：页头动作）。只在真库页
-            // 时出现——注入 libraryBuilder 的测试宿主没有 ProviderScope。
-            // 真库页（非 Cupertino）的网格 / 列表切换已并进游戏库自己的单行页头
-            // （与搜索 / 刮削 / 排序同一组动作，2026-10-14），这里只给 Cupertino
-            // 旧版面保留。
-            actions: <Widget>[
-              if (widget.libraryBuilder == null && isCupertinoPlatform(context))
-                const GamesLibraryLayoutToggle(),
-            ],
+            // 网格 / 列表切换已并进游戏库自己的单行页头（与搜索 / 刮削 / 排序
+            // 同一组动作，2026-10-14），这里不再挂页头动作。
           ),
           Expanded(
             // 生产路径：库页自己把搜索 / 筛选行叠进浮动工具区、主滚动视图消费
@@ -887,14 +881,15 @@ class _SessionPhaseChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final FushiAppleColors? appleColors = !eink && isGlassDesign(context)
-        ? appleColorsOf(context)
-        : null;
+    final ({Color background, Color foreground}) badge =
+        fushiStyleBySkin<_GameBadgeSkin>(
+          context,
+          material: () => _GameBadgeSkin.material,
+          apple: () => _GameBadgeSkin.apple,
+        ).colors(context);
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: eink
-            ? colors.surface
-            : appleColors?.accent.withValues(alpha: 0.15) ?? colors.primary,
+        color: eink ? colors.surface : badge.background,
         shape: StadiumBorder(
           side: eink ? BorderSide(color: colors.outline) : BorderSide.none,
         ),
@@ -906,12 +901,30 @@ class _SessionPhaseChip extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: context.fushiType.labelSmallEmphasized.copyWith(
-            color: eink
-                ? colors.onSurface
-                : appleColors?.accent ?? colors.onPrimary,
+            color: eink ? colors.onSurface : badge.foreground,
           ),
         ),
       ),
     );
+  }
+}
+
+/// 游戏首页角标在两套设计系统下的配色（页面级皮肤契约；墨水屏另由调用方处理）。
+enum _GameBadgeSkin implements FushiSkinStyle {
+  /// M3E：primary 实底 + onPrimary 字。
+  material,
+
+  /// Apple：强调色 15% 淡底 + 强调色字。
+  apple;
+
+  ({Color background, Color foreground}) colors(BuildContext context) {
+    switch (this) {
+      case _GameBadgeSkin.material:
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        return (background: scheme.primary, foreground: scheme.onPrimary);
+      case _GameBadgeSkin.apple:
+        final Color accent = appleColorsOf(context).accent;
+        return (background: accent.withValues(alpha: 0.15), foreground: accent);
+    }
   }
 }

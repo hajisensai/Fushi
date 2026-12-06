@@ -6,6 +6,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_control_card.dart';
 import 'package:fushi/src/pages/implementations/video_remote/video_remote_models.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
@@ -155,15 +156,12 @@ void main() {
     );
     await tester.pump();
     // Apple：tonal = 中性灰底圆钮，未选与前后句本就同色；传底色会被当成
-    // 「自定义底色」画成玻璃强调钮，所以这里必须不传。
+    // 「自定义底色」画成玻璃强调钮，所以这里必须不传（开关键的同色底只在 M3E
+    // 由组件的 toggleKeepsTonalFill 补，见 FushiIconButtonControl）。
     final FushiIconButtonControl favorite = tester.widget(
       _control(VideoRemoteControlItem.favorite),
     );
     expect(favorite.style, isNull);
-    final BuildContext context = tester.element(
-      _control(VideoRemoteControlItem.favorite),
-    );
-    expect(videoRemotePrimaryToggleStyle(context, isToggle: true), isNull);
   });
 
   testWidgets('MD3：非开关键（如倍速）放进主控制行沿用 tonal 默认', (WidgetTester tester) async {

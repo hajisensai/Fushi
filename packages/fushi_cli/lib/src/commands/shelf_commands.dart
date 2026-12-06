@@ -1,8 +1,10 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'collection_commands.dart' show collectionOrderCommandSpecs;
-import 'library_commands.dart' show libraryItemPath;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/collection_commands.dart'
+    show collectionOrderCommandSpecs;
+import 'package:fushi_cli/src/commands/library_commands.dart'
+    show libraryItemPath;
 
 /// 书架管理命令组：合集 / 标签 / 书签 / 收藏句（app 侧路由见
 /// `fushi/lib/src/ops/ctl_library_manage_routes.dart`）。

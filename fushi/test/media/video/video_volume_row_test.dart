@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
 
@@ -22,23 +23,12 @@ void main() {
     'lib/src/media/video/video_volume_overlays.dart',
   );
 
-  String methodBody(String src, RegExp re, String label) {
-    final RegExpMatch? m = re.firstMatch(src);
-    if (m == null) {
-      throw StateError('找不到 $label 方法体（源码守卫正则失配）');
-    }
-    return m.group(1)!;
-  }
+  // 方法体按语法树取（test/helpers/dart_decl_ast.dart）：声明是 AST 节点、注释掩成
+  // 空白，不靠「签名正则 + `\n  }` 收口」猜边界。
+  final DartSource pageDart = DartSource.files(videoFushiPageFiles());
 
   group('TODO-438 紧凑音量入口结构', () {
-    final String build = methodBody(
-      page,
-      RegExp(
-        r'Widget _buildVolumeButton\(\s*VideoPlayerController controller, \{\s*required bool desktop,\s*required VideoControlSlot slot,\s*\}\) \{(.*?)\n  \}',
-        dotAll: true,
-      ),
-      '_buildVolumeButton',
-    );
+    final String build = pageDart.bodyCode('_buildVolumeButton');
 
     test('音量控件是图标锚点，底栏不内联 Slider 或 Row', () {
       expect(
@@ -145,14 +135,7 @@ void main() {
         reason: '底栏图标现在是浮层入口，静音按钮保留在浮层内',
       );
 
-      final String toggle = methodBody(
-        page,
-        RegExp(
-          r'void _toggleControlPopover\(\s*_VideoControlPopoverKind kind,\s*\{\s*required LayerLink popoverLink,\s*VideoControlSlot\? sourceSlot,\s*VideoControlItem\? sourceItem,\s*\}\s*\) \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_toggleControlPopover',
-      );
+      final String toggle = pageDart.bodyCode('_toggleControlPopover');
       expect(
         toggle,
         contains('_controlPopoverPinned'),
@@ -165,14 +148,7 @@ void main() {
       );
       expect(toggle, contains('pinned: true'), reason: 'click / tap 应打开并固定浮层');
 
-      final String popover = methodBody(
-        page,
-        RegExp(
-          r'Widget _buildVolumePopover\(\{required double width\}\) \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_buildVolumePopover',
-      );
+      final String popover = pageDart.bodyCode('_buildVolumePopover');
       expect(
         popover,
         contains('VideoVolumePopoverCard('),
@@ -209,14 +185,7 @@ void main() {
     });
 
     test('可移动音量键只从底栏左右槽渲染完整音量按钮', () {
-      final String bottom = methodBody(
-        page,
-        RegExp(
-          r'List<VideoBarEntry> _bottomSlotButtons\(\s*VideoControlSlot slot,\s*VideoPlayerController controller, \{\s*required bool desktop,\s*required VideoBarCluster cluster,\s*\}\) \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_bottomSlotButtons',
-      );
+      final String bottom = pageDart.bodyCode('_bottomSlotButtons');
       expect(
         bottom,
         contains('_buildVolumeButton('),
@@ -249,14 +218,7 @@ void main() {
             '那正是槽内顺序被丢掉的原因',
       );
 
-      final String chipItems = methodBody(
-        page,
-        RegExp(
-          r'List<VideoControlItem> _slotChipItems\(VideoControlSlot slot\) \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_slotChipItems',
-      );
+      final String chipItems = pageDart.bodyCode('_slotChipItems');
       expect(
         chipItems,
         contains('item != VideoControlItem.volume'),
@@ -280,27 +242,13 @@ void main() {
     });
 
     test('_setVolumeFromSlider 经统一 helper 写 controller + 同步显示真相源', () {
-      final String body = methodBody(
-        page,
-        RegExp(
-          r'void _setVolumeFromSlider\(double value\) \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_setVolumeFromSlider',
-      );
+      final String body = pageDart.bodyCode('_setVolumeFromSlider');
       expect(
         body,
         contains('_applyUserVideoVolume(next)'),
         reason: '滑条拖动须走统一真实音量 helper',
       );
-      final String helper = methodBody(
-        page,
-        RegExp(
-          r'Future<void> _applyUserVideoVolume\(\s*double volume, \{\s*bool persist = true,\s*bool applyToController = true,\s*\}\) async \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_applyUserVideoVolume',
-      );
+      final String helper = pageDart.bodyCode('_applyUserVideoVolume');
       expect(
         helper,
         contains('controller.setVolume(clamped)'),
@@ -314,14 +262,7 @@ void main() {
     });
 
     test('_syncVolumeDisplay 写 _volumeDisplay.value 并 clamp 到音量上限', () {
-      final String body = methodBody(
-        page,
-        RegExp(
-          r'void _syncVolumeDisplay\(double volume\) \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_syncVolumeDisplay',
-      );
+      final String body = pageDart.bodyCode('_syncVolumeDisplay');
       expect(
         body,
         contains('_volumeDisplay.value'),
@@ -336,27 +277,13 @@ void main() {
     });
 
     test('键盘音量键 / 静音切换 / media_kit 移动竖滑都走统一显示 helper', () {
-      final String adjust = methodBody(
-        page,
-        RegExp(
-          r'Future<void> _adjustVolume\(double delta\) async \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_adjustVolume',
-      );
+      final String adjust = pageDart.bodyCode('_adjustVolume');
       expect(
         adjust,
         contains('_applyUserVideoVolume(next)'),
         reason: '键盘音量键调音量须经统一 helper 同步显示',
       );
-      final String mute = methodBody(
-        page,
-        RegExp(
-          r'Future<void> _toggleMute\(\) async \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_toggleMute',
-      );
+      final String mute = pageDart.bodyCode('_toggleMute');
       expect(
         mute,
         contains('persist: false'),
@@ -367,14 +294,7 @@ void main() {
         contains('applyToController: false'),
         reason: '静音切换已由 controller.toggleMute 写播放器，不能再 setVolume(0)',
       );
-      final String mk = methodBody(
-        page,
-        RegExp(
-          r'void _onMediaKitVolumeChanged\(double value\) \{(.*?)\n  \}',
-          dotAll: true,
-        ),
-        '_onMediaKitVolumeChanged',
-      );
+      final String mk = pageDart.bodyCode('_onMediaKitVolumeChanged');
       expect(
         mk,
         contains('_applyUserVideoVolume(pct)'),
@@ -419,23 +339,22 @@ void main() {
     });
 
     test('dispose 释放音量显示与浮层状态', () {
-      final RegExpMatch? m = RegExp(
-        r'void dispose\(\) \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(page);
-      expect(m, isNotNull, reason: '找不到 dispose 方法体');
+      final String m = pageDart.bodyCode(
+        'dispose',
+        owner: '_VideoFushiPageState',
+      );
       expect(
-        m!.group(1),
+        m,
         contains('_volumeDisplay.dispose()'),
         reason: 'dispose 须释放 _volumeDisplay',
       );
       expect(
-        m.group(1),
+        m,
         contains('_controlPopoverHoverDismiss.dispose()'),
         reason: 'dispose 须取消浮层延迟关闭 timer（收起判据持有）',
       );
       expect(
-        m.group(1),
+        m,
         contains('_videoControlPopover.dispose()'),
         reason: 'dispose 须释放浮层 ValueNotifier',
       );

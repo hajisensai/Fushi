@@ -1,50 +1,17 @@
 part of '../fushi_sync_server.dart';
 
 extension _FushiSyncServerGameStream on FushiSyncServer {
+  /// 门（已装配 → HTTPS → 已配对设备）声明在端点表上（host_routes.part 的 `_HostFeatures.gameStream` 与路由的 `pairedPeer` 门）；这里
+  /// 拿到的 [caller] 已是当前已配对的设备。
   Future<shelf.Response> _handleGameStream(
     shelf.Request request,
     String method,
     String reqPath,
+    InterconnectPairedCaller caller,
+    FushiRemoteGameStreamService service,
   ) async {
-    final FushiRemoteGameStreamService? service = _gameStreamService;
-    if (service == null) {
-      return gameStreamErrorResponse(
-        404,
-        'Game stream off',
-        code: GameStreamRejection.streamOff,
-      );
-    }
-    // HTTPS is not optional here. WebRTC's DTLS-SRTP confidentiality rests
-    // entirely on the integrity of the signalling channel: over plaintext HTTP
-    // an on-path attacker swaps the `a=fingerprint` in the answer and becomes
-    // the real peer -- game video, loopback audio, and input injection into the
-    // host's game window. The repo already forces HTTPS for the far weaker
-    // service-config and profile-transfer endpoints (`sync_state.part.dart`);
-    // TLS here is the root of the trust chain, not a hardening nicety. Existing
-    // LAN hosts default to plaintext (`applyFirstHostingTlsDefault` only opts in
-    // brand-new devices), so this gate is what those users actually hit.
-    if (_securityContext == null) {
-      return gameStreamErrorResponse(
-        403,
-        'HTTPS required for game stream',
-        code: GameStreamRejection.httpsRequired,
-      );
-    }
-    final String authorization = request.headers['authorization'] ?? '';
-    // Control access requires a currently paired device credential; legacy
-    // shared WebDAV passwords do not identify the sole authorised controller.
-    if (!await _validatePeerAuth(authorization)) return _gameStreamUnpaired();
-    // `_validatePeerAuth` only succeeds once it has decoded a password, but that
-    // is a cross-file invariant; decode explicitly rather than assert non-null.
-    // NOTE: this digest is a deterministic hash of a live credential -- never log it.
-    final String? peerPassword = _basicPassword(authorization);
-    if (peerPassword == null) return _gameStreamUnpaired();
-    final String peerIdentity = sha256
-        .convert(utf8.encode(peerPassword))
-        .toString();
     shelf.Request routed = request;
-    if (method == 'POST' &&
-        (reqPath == '/api/game-stream/mine' || reqPath.endsWith('/mine'))) {
+    if (method == 'POST' && GameStreamEndpoint.carriesMineBody(reqPath)) {
       final shelf.Request? rewritten = await _resolveGameStreamMineAudio(
         request,
       );
@@ -57,15 +24,10 @@ extension _FushiSyncServerGameStream on FushiSyncServer {
       routed,
       method,
       reqPath,
-      peerIdentity: peerIdentity,
+      // 归属键是活凭据的确定性哈希——不要写进日志。
+      peerIdentity: caller.peerIdentity,
     );
   }
-
-  shelf.Response _gameStreamUnpaired() => gameStreamErrorResponse(
-    403,
-    'Unknown game-stream peer',
-    code: GameStreamRejection.unauthorizedPeer,
-  );
 
   /// The receiver's popup resolves word audio on the phone: a pinned host
   /// token materialized into a phone-local file, a host token URL, or an

@@ -4,6 +4,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/second_screen/panel/companion/companion_panel_session.dart';
 import 'package:fushi/src/second_screen/panel/companion_panel_app.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 
@@ -12,7 +13,9 @@ const Color _appSeed = Color(0xFF2E7D32);
 /// An AppModel whose start-up stages the test drives: preferences
 /// (appearance) loaded or not, initialisation failed or not.
 class _StagedAppModel extends AppModel {
-  _StagedAppModel() : super(testPlatformServices());
+  _StagedAppModel() : super(testPlatformServices()) {
+    themeNotifier = _StagedAppModelTheme(this);
+  }
 
   bool appearanceReady = false;
   String? failure;
@@ -42,21 +45,28 @@ class _StagedAppModel extends AppModel {
   String? get initError => failure;
 
   @override
-  ThemeData get theme => _theme;
-
-  @override
-  ThemeData get darkTheme => _theme;
-
-  @override
-  ThemeMode get themeMode => ThemeMode.light;
-
-  @override
   Locale get appLocale => const Locale('en', 'US');
 
   @override
   Map<String, Locale> get locales => <String, Locale>{
     'en-US': const Locale('en', 'US'),
   };
+}
+
+/// [_StagedAppModel] 覆写的 [ThemeNotifier] 成员。
+class _StagedAppModelTheme extends Fake implements ThemeNotifier {
+  _StagedAppModelTheme(this._app);
+
+  final _StagedAppModel _app;
+
+  @override
+  ThemeData get theme => _app._theme;
+
+  @override
+  ThemeData get darkTheme => _app._theme;
+
+  @override
+  ThemeMode get themeMode => ThemeMode.light;
 }
 
 /// Records the primary colour of every themed frame the panel content gets.
@@ -117,7 +127,7 @@ void main() {
           'fallback seed colour',
     );
     final MaterialApp app = tester.widget(find.byType(MaterialApp));
-    expect(app.theme, same(appModel.theme));
+    expect(app.theme, same(appModel.themeNotifier.theme));
   });
 
   testWidgets('a failed initialisation still shows the panel (fallback '

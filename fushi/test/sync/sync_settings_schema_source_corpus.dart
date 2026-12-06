@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/sync/sync_settings_schema/**
+
 import '../helpers/part_corpus.dart';
 
 /// TODO-585: `sync_settings_schema.dart` 被拆成主库 + `sync_settings_schema/*.part.dart`

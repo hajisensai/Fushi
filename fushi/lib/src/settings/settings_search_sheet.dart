@@ -12,7 +12,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 
 /// 从一条搜索结果跳到它所在的页面并高亮那一行（窄屏 / 从任意设置子页发起）：
@@ -36,8 +35,8 @@ void openSettingsSearchEntry(
       ),
     );
   }
-  for (final SettingsNavigationItem hop in entry.subPagePath) {
-    final SettingsDestination Function() child = hop.child!;
+  for (final SettingsItem hop in entry.subPagePath) {
+    final SettingsDestination Function() child = hop.subPage!;
     navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => SettingsDetailPage.subPage(child),
@@ -131,10 +130,7 @@ class _SettingsSearchPageState extends BasePageState<SettingsSearchPage>
 
   @override
   Widget build(BuildContext context) {
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: appModel,
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final List<SettingsDestination> destinations =
         buildSettingsSchema(settingsContext)
             .where((SettingsDestination d) => d.isVisible(settingsContext))
@@ -145,13 +141,10 @@ class _SettingsSearchPageState extends BasePageState<SettingsSearchPage>
             flattenVisibleSettings(destinations, settingsContext),
             _query,
           );
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double inset = tokens.spacing.page;
     return Material(
-      color: apple
-          ? appleColorsOf(context).groupedBackground
-          : tokens.surfaces.page,
+      color: SettingsKitStyle.of(context).sheetBackground(context),
       child: SafeArea(
         bottom: false,
         child: Column(

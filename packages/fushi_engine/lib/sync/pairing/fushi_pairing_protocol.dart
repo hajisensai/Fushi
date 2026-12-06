@@ -168,6 +168,68 @@ class FushiPairingProtocol {
     return buf.toString();
   }
 
+  /// pair/v2 起会话响应里的能力位：host 认得 confirm 里的「旧凭据挑战应答」
+  /// （[computePreviousCredentialProof]），并在认出时回执（拍板台
+  /// `design-b5-host-repair-evidence` b）。老 host 不带它，client 退回签发前取证（a）。
+  static const String previousCredentialProofCapability =
+      'previousCredentialProof';
+
+  /// confirm 请求里 client 的旧凭据挑战应答字段名。
+  static const String previousCredentialProofField = 'previousCredentialProof';
+
+  /// confirm 响应里 host 的回执字段名（只在认出那份旧凭据时出现）。
+  static const String previousCredentialReceiptField =
+      'previousCredentialReceipt';
+
+  /// 「旧凭据挑战应答」：本机重配一条已带凭据 [credential] 的地址时，向 host 证明自己
+  /// 拿着它，而**不把它明文发给**此刻在那个地址上应答的机器（可能已是 DHCP 改分到的
+  /// 另一台）。`HMAC-SHA256(key=credential, msg=标签|角色|sessionId|clientNonce|hostNonce)`，
+  /// 小写 hex；[fromHost] 区分方向：client 发应答（false），host 认出后回执（true）——
+  /// 回执只有同样拿着这份凭据的 host 算得出，client 验它才算「同一把」的证据，冒名
+  /// 应答「认得」没有用。三个会话值都进 MAC：应答绑定本会话、不能重放到别的会话。
+  static String computePreviousCredentialProof({
+    required String credential,
+    required String sessionId,
+    required String clientNonce,
+    required String hostNonce,
+    required bool fromHost,
+  }) {
+    final Hmac hmac = Hmac(sha256, utf8.encode(credential));
+    final String role = fromHost ? 'host' : 'client';
+    final Digest digest = hmac.convert(
+      utf8.encode(
+        'fushi-pair-previous-credential-v1|$role|$sessionId|$clientNonce|$hostNonce',
+      ),
+    );
+    final StringBuffer buf = StringBuffer();
+    for (final int b in digest.bytes) {
+      buf.write(b.toRadixString(16).padLeft(2, '0'));
+    }
+    return buf.toString();
+  }
+
+  /// [submitted] 是否等于用 [credential] 与本会话值重算的 [computePreviousCredentialProof]
+  /// （常量时间比较，归一化同 [verifyPinProof]）。
+  static bool verifyPreviousCredentialProof({
+    required String credential,
+    required String sessionId,
+    required String clientNonce,
+    required String hostNonce,
+    required bool fromHost,
+    required String submitted,
+  }) => constantTimeEquals(
+    _normalizeProof(
+      computePreviousCredentialProof(
+        credential: credential,
+        sessionId: sessionId,
+        clientNonce: clientNonce,
+        hostNonce: hostNonce,
+        fromHost: fromHost,
+      ),
+    ),
+    _normalizeProof(submitted),
+  );
+
   /// 校验 client 提交的 [submittedProof] 是否等于用本会话 PIN/nonce 重算的期望值。
   /// 用常量时间比较防计时侧信道。归一化（去空白、转小写）以容忍大小写/空白噪声。
   static bool verifyPinProof({

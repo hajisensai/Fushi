@@ -76,8 +76,11 @@ void main() {
     });
 
     test('越界角度与非 DVD title 拒绝拼', () {
-      expect(() => dvdTitleAnglePath(title, -1), throwsRangeError);
-      expect(() => dvdTitleAnglePath(title, kDvdMaxAngles), throwsRangeError);
+      expect(() => dvdTitleAnglePath(title, -1), throwsArgumentError);
+      expect(
+        () => dvdTitleAnglePath(title, kDvdMaxAngles),
+        throwsArgumentError,
+      );
       expect(
         () => dvdTitleAnglePath('/d/BDMV/PLAYLIST/00001.mpls', 1),
         throwsArgumentError,

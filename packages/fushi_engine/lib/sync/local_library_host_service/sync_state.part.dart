@@ -1,53 +1,20 @@
 part of '../local_library_host_service.dart';
 
 /// 同步状态域（B4 按域拆出）：Profile 传输、互联 service-config、活动流、聚合快照、合集清单、删除墓碑。
-/// 方法逐字搬自 LocalLibraryHostService。
-mixin _LocalLibraryHostSyncState
-    on _LocalLibraryHostBase, _LocalLibraryHostShared {
-  @override
-  Future<bool> isInterconnectProfileTransferEnabled() async {
-    // 三者缺一即视为不可用：没有导出/导入回调时开着开关也无从服务。
-    final Future<bool> Function()? enabled = _isProfileTransferEnabled;
-    if (enabled == null) return false;
-    if (_exportActiveProfileJson == null || _importProfileJson == null) {
-      return false;
-    }
-    return enabled();
-  }
-
-  /// 导出**也**要串行：激活 Profile 的导出会先 `snapshotCurrentSettings()`，
-  /// 那是一次写库 —— 一个远端 GET 就能和正在跑的备份恢复 / 集合同步交错。
-  @override
-  Future<String> exportInterconnectProfile() async {
-    final Future<String> Function()? export = _exportActiveProfileJson;
-    if (export == null) {
-      throw UnsupportedError('profile export not wired on this host');
-    }
-    late final String json;
-    await _runExclusive(() async {
-      json = await export();
-    });
-    return json;
-  }
-
-  /// 导入必须串行：底下的 `importProfileFromJson` 是跨三个 await 的
-  /// check-then-act（算唯一名 → 建 Profile → 写设置）。两个并发对端（或一个对端
-  /// 重试）会算出**同一个名字**，而且在建行与写设置之间存在一个「有名字、零设置」
-  /// 的半成品 Profile 对本机 UI 可见。client 侧的 `_busy` 只挡本机重复点击，挡不
-  /// 住并发对端 —— 串行锁得由 host 侧兜。
-  @override
-  Future<String> importInterconnectProfile(String json) async {
-    final Future<String> Function(String json)? import = _importProfileJson;
-    if (import == null) {
-      throw UnsupportedError('profile import not wired on this host');
-    }
-    late final String name;
-    await _runExclusive(() async {
-      name = await import(json);
-    });
-    return name;
-  }
-
+/// 持有自己的装配期依赖（见构造器）。
+@hostAssembly
+final class LocalLibrarySyncStateHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements
+        LibrarySyncStateHost,
+        DeletionTombstoneHost,
+        PeerPushDeletionGate,
+        InterconnectServiceConfigHost,
+        TagSyncHost,
+        MediaLinkSyncHost,
+        HostManifestBodyHost {
+  LocalLibrarySyncStateHost({required LibraryHostContext context})
+    : super(context);
   @override
   Future<InterconnectServiceConfigSnapshot>
   getInterconnectServiceConfig() async {
@@ -144,7 +111,7 @@ mixin _LocalLibraryHostSyncState
 
   /// 把 client 上报的合集清单并入 host DB 并返回合并后清单。
   ///
-  /// 与云后端 orchestrator [SyncOrchestrator.syncCollections] 的核心完全同构，仅
+  /// 与 client 清单内核的合集轮次（app `manifest_sync.part.dart`）核心完全同构，仅
   /// 通道不同：`CollectionSyncEngine.merge`（host 自身 `sync_collections_baseline_ms`
   /// 因果基线）→ [applyCollectionLocalChanges] 把本地变更集落 host DB → 推进 host
   /// 基线 → 返回合并后清单（client 端再拿它重跑引擎收敛，双端同一并集）。
@@ -231,26 +198,36 @@ mixin _LocalLibraryHostSyncState
   /// 下载任务 / 订阅表的写入只在「由下载管理的合集」变了时作废
   /// （[collectionManifestProjectedTables]，下载进行中它们写得勤）。
   /// 标签 / 作品图谱清单只有几 KB，现算代价远小于维护一份表清单的风险，不缓存。
-  late final HostManifestBodyCache _collectionsBodyCache =
-      HostManifestBodyCache(
-        invalidations: () => collectionManifestInvalidations(_db),
-        projectedUpdates: () => collectionManifestProjectedUpdates(_db),
-        projection: () => collectionManifestProjection(_db),
-        compute: () =>
-            _encodeManifestInBackground(HostManifestKind.collections),
-      );
+  ///
+  /// 缓存与它的两条表写入订阅都**属于建它时的那条连接**（[LibraryHostContext.bind]）：库换代后第一次
+  /// 读就把旧的连同订阅一起收掉、对着新连接重建，不会回旧库的清单与 ETag，也不会挂在已关的旧连接上。
+  late final LibraryBound<FushiDatabase, HostManifestBodyCache>
+  _collectionsBodyCache = _context.bind(
+    build: (FushiDatabase db) => HostManifestBodyCache(
+      invalidations: () => collectionManifestInvalidations(db),
+      projectedUpdates: () => collectionManifestProjectedUpdates(db),
+      projection: () => collectionManifestProjection(db),
+      compute: () => _encodeManifestInBackground(db, kCollectionsManifestKind),
+    ),
+    retire: (HostManifestBodyCache stale) => stale.close(),
+  );
 
   @override
-  Future<HostManifestBody> getManifestBody(HostManifestKind kind) =>
-      switch (kind) {
-        HostManifestKind.collections => _collectionsBodyCache.get(),
-        _ => _encodeManifestInBackground(kind),
-      };
+  Future<HostManifestBody> getManifestBody(
+    HostedManifestKind<CanonicalJsonManifest> kind,
+  ) => switch (kind) {
+    CollectionsManifestKind() => _collectionsBodyCache.value.get(),
+    LwwManifestKind<CanonicalJsonManifest>() => _encodeManifestInBackground(
+      _db,
+      kind,
+    ),
+  };
 
   Future<HostManifestBody> _encodeManifestInBackground(
-    HostManifestKind kind,
+    FushiDatabase db,
+    HostedManifestKind<CanonicalJsonManifest> kind,
   ) async {
-    final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
+    final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(db);
     try {
       final (TransferableTypedData bytes, String etag) = await owner.run(
         encodeLocalManifestCommand(kind),
@@ -268,7 +245,7 @@ mixin _LocalLibraryHostSyncState
   /// 都在后台所有者里，本 isolate 只落合集变更集（见 [_mergeCollectionsLocked]）。
   @override
   Future<HostManifestMergeResult> mergeManifestBody(
-    HostManifestKind kind,
+    HostedManifestKind<CanonicalJsonManifest> kind,
     Uint8List body, {
     String? encodingName,
   }) async {
@@ -284,7 +261,7 @@ mixin _LocalLibraryHostSyncState
       if (rejected != null) return HostManifestRejected(rejected);
       final TransferableTypedData merged;
       switch (kind) {
-        case HostManifestKind.collections:
+        case CollectionsManifestKind():
           merged = await _mergeCollectionsLocked(
             (int baseline) async {
               final (
@@ -299,11 +276,10 @@ mixin _LocalLibraryHostSyncState
             needsConvergence: () =>
                 owner.run(collectionsNeedConvergenceCommand()),
           );
-        case HostManifestKind.tags:
-        case HostManifestKind.mediaLinks:
+        case final LwwManifestKind<CanonicalJsonManifest> lww:
           late TransferableTypedData bytes;
           await _runSyncStateExclusive(() async {
-            bytes = await owner.run(applyIncomingLwwManifestCommand(kind));
+            bytes = await owner.run(applyIncomingLwwManifestCommand(lww));
           });
           merged = bytes;
       }
@@ -316,50 +292,41 @@ mixin _LocalLibraryHostSyncState
   // ── 标签清单（互联标签同步，tag_sync.dart）────────────────────────────────
 
   @override
-  Future<TagManifest> getTagManifest() => loadLocalTagManifest(_db);
+  Future<TagManifest> getTagManifest() => kTagsManifestKind.loadLocal(_db);
 
   /// 把 client 上报的标签清单按 LWW 并入 host DB，返回并入后的 host 清单。按名
   /// 合并与顺序无关、重放幂等，所以不需要合集那样的因果基线；与本机出站同步的
   /// 标签落库经 [_runSyncStateExclusive] 串行，避免读-改-写交错。
   @override
-  Future<TagManifest> mergeTagManifest(TagManifest incoming) async {
-    late TagManifest merged;
-    await _runSyncStateExclusive(() async {
-      await applyTagManifest(_db, incoming);
-      merged = await loadLocalTagManifest(_db);
-    });
-    return merged;
-  }
+  Future<TagManifest> mergeTagManifest(TagManifest incoming) =>
+      _mergeLwwManifest(kTagsManifestKind, incoming);
 
   // ── 作品图谱清单（互联作品图谱同步，media_link_sync.dart）──────────────────
 
   @override
   Future<MediaLinkManifest> getMediaLinkManifest() =>
-      loadLocalMediaLinkManifest(_db);
+      kMediaLinksManifestKind.loadLocal(_db);
 
   /// 把 client 上报的作品图谱清单按整行 LWW 并入 host DB，返回并入后的 host
   /// 清单。与标签清单同一把窄锁（[_runSyncStateExclusive]）。
   @override
   Future<MediaLinkManifest> mergeMediaLinkManifest(
     MediaLinkManifest incoming,
+  ) => _mergeLwwManifest(kMediaLinksManifestKind, incoming);
+
+  /// LWW 清单（[LwwManifestKind]）并入 host DB 并读回：与本机出站同步的落库经
+  /// [_runSyncStateExclusive] 串行，避免读-改-写交错。
+  Future<M> _mergeLwwManifest<M extends CanonicalJsonManifest>(
+    LwwManifestKind<M> kind,
+    M incoming,
   ) async {
-    late MediaLinkManifest merged;
+    late M merged;
     await _runSyncStateExclusive(() async {
-      await applyMediaLinkManifest(_db, incoming);
-      merged = await loadLocalMediaLinkManifest(_db);
+      await kind.apply(_db, incoming);
+      merged = await kind.loadLocal(_db);
     });
     return merged;
   }
-
-  /// 在线源条目清单（`online_library_sync.dart`）：host 自己（app 当 host）+ 信箱。
-  @override
-  Future<List<OnlineLibraryManifest>> getOnlineLibraryManifests() =>
-      _onlineLibrary.getOnlineLibraryManifests();
-
-  /// 收下一台设备的在线源条目清单（存信箱；app 当 host 时并进本机库，持同步状态锁）。
-  @override
-  Future<void> putOnlineLibraryManifest(OnlineLibraryManifest incoming) =>
-      _onlineLibrary.putOnlineLibraryManifest(incoming);
 
   @override
   Future<List<({String mediaType, String itemKey, int deletedAt})>>

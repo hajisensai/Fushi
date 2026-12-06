@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,9 +18,12 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import '../../helpers/test_music_host.dart';
 import '../../helpers/popup_mining_target_overrides.dart';
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 记下每次整队打开（[openPair]）的假后端：重建队列 = 多一次 openPair。
 class _Backend implements MusicOutputBackend {
@@ -86,10 +90,12 @@ class _AppModel extends AppModel {
     required Directory dir,
     required this.backend,
   }) : super(testPlatformServices()) {
+    themeNotifier = _AppModelTheme();
     wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
     wireDatabaseForTesting(db);
-    wireMusicPluginManagerForTesting(
+    musicHost.wireMusicPluginManagerForTesting(
       MusicPluginManager(
+        ensureWritable: (String _) {},
         rootDir: Directory('${dir.path}/no-plugins'),
         httpClientFactory: HttpClient.new,
         log: (_, _, _) {},
@@ -104,14 +110,17 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: () => backend),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
   );
 
   @override
-  MusicSession get musicSession => _session;
+  MusicHost createMusicHost() => TestMusicHost(this, session: () => _session);
+}
 
+/// [_AppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppModelTheme extends Fake implements ThemeNotifier {
   // 播放页（BaseSourcePage）的查词层读界面缩放；测试替身没跑 initialise、没有主题。
   @override
   double get appUiScale => 1.0;
@@ -119,7 +128,7 @@ class _AppModel extends AppModel {
 
 MusicTracksCompanion _track(String uid, int no) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: 'Song $uid',
   albumUid: const Value<String?>('al'),
   artistCredit: const Value<String?>('Singer'),
@@ -169,7 +178,7 @@ Future<({MusicPlayerEngine engine, _Backend backend})> _pumpLibrary(
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     app = _AppModel(db: db, prefs: prefs, dir: dir, backend: backend);
-    await before?.call(app.musicSession.engine);
+    await before?.call(app.musicHost.musicSession.engine);
   });
 
   LocaleSettings.setLocale(AppLocale.en);
@@ -180,19 +189,21 @@ Future<({MusicPlayerEngine engine, _Backend backend})> _pumpLibrary(
         ...popupMiningTargetTestOverrides(),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            builder: (BuildContext context, Widget? child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: const Scaffold(body: MusicLibraryPage()),
           ),
-          home: const Scaffold(body: MusicLibraryPage()),
         ),
       ),
     ),
   );
   await tester.pumpAndSettle();
-  return (engine: app.musicSession.engine, backend: backend);
+  return (engine: app.musicHost.musicSession.engine, backend: backend);
 }
 
 /// 让真 IO（数据库、播放页读歌词）落地，再推几帧走完转场。

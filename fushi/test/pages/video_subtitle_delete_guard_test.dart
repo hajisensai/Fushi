@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
@@ -237,13 +239,13 @@ void main() {
       _flat('await _forgetDeletedSubtitleSelection(controller);'),
     );
     final int offSecondary = del.indexOf(
-      _flat('_selectSecondarySubtitleOff(controller)'),
+      _flat('_driver.subtitleRoute.turnOffSecondary(controller)'),
     );
     final int removeEnumerated = del.indexOf(
       _flat('_subtitleMenuSources = _subtitleMenuSources.where(notDeleted)'),
     );
     final int removeImported = del.indexOf(
-      _flat('_importedSubtitleSources.where(notDeleted)'),
+      _flat('.importedSubtitleSources.where(notDeleted)'),
     );
     expect(
       confirm,
@@ -308,8 +310,30 @@ void main() {
           '副字幕没有自动选择，null 与 off: 恢复行为相同，'
           '所以直接复用既有 _selectSecondarySubtitleOff',
     );
+    // 关副字幕按字幕路线：本机复用 _selectSecondarySubtitleOff，远端是
+    // _clearRemoteSecondarySubtitle。
+    final String route = _flat(
+      File(
+        'lib/src/pages/implementations/video_fushi/subtitle_route.part.dart',
+      ).readAsStringSync(),
+    );
     expect(
-      del.contains(_flat('_clearRemoteSecondarySubtitle(controller)')),
+      route.contains(
+        _flat(
+          'Future<void> turnOffSecondary(VideoPlayerController controller) =>\n'
+          '      _state._selectSecondarySubtitleOff(controller);',
+        ),
+      ),
+      isTrue,
+      reason: '本机路线副字幕的关闭路径是 _selectSecondarySubtitleOff',
+    );
+    expect(
+      route.contains(
+        _flat(
+          'Future<void> turnOffSecondary(VideoPlayerController controller) =>\n'
+          '      _state._clearRemoteSecondarySubtitle(controller);',
+        ),
+      ),
       isTrue,
       reason: '远端模式副字幕的关闭路径是 _clearRemoteSecondarySubtitle',
     );
@@ -343,27 +367,21 @@ void main() {
       reason: '内存态 overlay cue 要清空',
     );
     expect(
-      forget.contains('setRemoteSubtitleSource(uid, ep, null)'),
+      forget.contains(
+        '_subtitleStore.savePrimary(_progressKeyOf(session), null)',
+      ),
       isTrue,
-      reason: '远端：清回 null，下次起播恢复 host 默认字幕',
+      reason:
+          '清回 null（远端下次起播恢复 host 默认字幕；三种落点由后端的字幕存取策略定，'
+          '见 video_subtitle_store_test）',
     );
     expect(
-      forget.contains('_remoteSubtitleUserDismissed'),
+      forget.contains('remoteSubtitleUserDismissed'),
       isFalse,
       reason: '用户没有表达「不要字幕」，不得置 userDismissed',
     );
     expect(
-      forget.contains('subtitleSource: null,'),
-      isTrue,
-      reason: '单视频：cue + 指针原子写（BUG-081），指针为 null',
-    );
-    expect(
-      forget.contains('updateSubtitleSource(_activeBookUid, null)'),
-      isTrue,
-      reason: '播放列表：只写指针，为 null',
-    );
-    expect(
-      forget.contains('offSentinel'),
+      forget.contains('SubtitleTrackOff'),
       isFalse,
       reason: 'off: 会短路下次起播的自动选择（TODO-818）',
     );

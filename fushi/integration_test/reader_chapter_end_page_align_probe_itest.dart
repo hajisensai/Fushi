@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -230,7 +231,7 @@ void main() {
 
           final ReaderFushiSource source = ReaderFushiSource.instance;
           final String originalWritingMode = source.readerWritingMode;
-          final String originalViewMode = source.readerViewMode;
+          final ReaderViewMode originalViewMode = source.readerViewMode;
           final double originalFontSize = source.readerFontSize;
           final double originalMarginTop = source.readerMarginTop;
           final double originalMarginBottom = source.readerMarginBottom;
@@ -287,7 +288,7 @@ void main() {
                 'vn',
               ]) {
                 await source.setReaderWritingMode(wm);
-                await source.setReaderViewMode(mode);
+                await source.setReaderViewMode(ReaderViewMode.fromStored(mode));
                 await _pumpForPref(tester);
                 await _pinChapterEnd(appModel, row.uid, section);
                 await _openBook(tester, bookKey);

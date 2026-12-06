@@ -18,8 +18,8 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_anki_migration_setup_page.dart';
@@ -40,7 +40,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -224,7 +223,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
         snapshot = await snapshotAnkiCollection(
           collection: profile.collection,
           mediaDir: profile.mediaDir,
-          tempParent: await getTemporaryDirectory(),
+          tempParent: await AppPaths.sessionTempDirectory(),
         );
       } on AnkiSnapshotException catch (e, stack) {
         ErrorLogService.instance.log('SrsAnkiMigration.snapshot', e, stack);
@@ -292,7 +291,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     required String summary,
     bool sourceProbablyOpen = false,
   }) async {
-    final PrefStore prefs = ref.read(appProvider).prefsRepo;
+    final PrefStore prefs = ref.read(preferencesRepositoryProvider);
     final SrsAnkiMigrationSettings? settings =
         await openSrsAnkiMigrationSetupPage(
           context,
@@ -321,7 +320,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     final SrsDbStore? store;
     try {
       store = await readSrsStore(ref);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsAnkiMigration.openStore', e, stack);
       await cleanup?.call();
       if (mounted) {
@@ -335,7 +334,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     SrsMediaStore? media;
     try {
       media = await ref.read(srsMediaStoreProvider.future);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsAnkiMigration.media', e, stack);
     }
     if (store == null || media == null || !mounted) {
@@ -353,8 +352,8 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     final AppModel app = ref.read(appProvider);
     // 迁移完成后切卡片去向：任务可能在本页关掉之后才结束，偏好写入口在入队时就绑好。
     final SrsCardTargetSwitch cardTargetSwitch = SrsCardTargetSwitch(
-      setMiningTarget: app.setSrsMiningTarget,
-      setMineToServer: app.setMineToServer,
+      setMiningTarget: app.prefsRepo.setSrsMiningTarget,
+      setMineToServer: app.prefsRepo.setMineToServer,
     );
     final SrsImportTask task = ref
         .read(srsImportControllerProvider)
@@ -445,13 +444,12 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_anki_migrate,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               for (final FushiToolbarItem a in _actions)
                 FushiIconButton(

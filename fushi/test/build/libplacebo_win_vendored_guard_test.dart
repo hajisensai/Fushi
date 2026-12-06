@@ -1,3 +1,5 @@
+// tests-for-changes: third_party/libplacebo-win/bin/**
+
 import 'dart:convert';
 import 'dart:io';
 

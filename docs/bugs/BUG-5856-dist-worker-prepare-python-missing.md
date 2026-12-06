@@ -1,0 +1,9 @@
+## BUG-5856 · dist-worker-prepare-python-missing
+- **报告**：2026-12-05（develop 收尾合并任务：dist_test / heavy analyze 外包时每批都看到）
+- **真实性**：✅ 真问题（环境 + 脚本前置条件）。`fushi/tool/dist_test/worker_prepare.sh:168-172`「vendored binaries」阶段先试 `python3`、不可用就直接调 `python`；wight-win（`ssh-shim`，Git Bash）上两者都没有，报 `worker_prepare.sh: line 172: python: command not found`，prepare 以 127 失败，该节点整批单元改派别处（`prepare on wight-win#1 failed (exit 1)`）。结果是 wight-win 实际上一直不分担 test / analyze，本机与其他节点内存吃紧（同日多次 `no result (memory …)`、本机 analyze 子进程崩溃）。
+  - 脚本侧同类缺口：Windows 上标准的 Python 入口是 `py` 启动器，脚本不认；缺 Python 时也不在 prepare 前置检查里给出可读的「这台 worker 缺 Python」，而是到第三个阶段才 127。
+- **[x] ① 已修复（脚本侧）** — Python 探测收成一处 `wp_python`（`fushi/tool/dist_test/worker_proc.sh`）：依次试 `python3`、`python`、Windows 的 `py -3`，每个都真跑一次确认是 Python 3（Windows 的 Store 别名 `python3` 会非零退出），输出整条命令行；`worker_prepare.sh`（`--missing` 体检与 vendored binaries / native 各阶段）与 `worker_build.sh`（Android 原生库键）都经它，调用方按数组展开（`py -3` 是两个词）。体检 `--missing` 本来就在调度器接入 / 探测时报 `prepare_missing=python`、调度器不给该机派活（2026-12-02 已有），现在同一判据也认 `py -3`，不会出现「体检说有、prepare 才 127」或反过来。
+  - 调度器行为哈希：worker_*.sh 不是守护进程源码（`schedSourceFiles` 只收 `tool/sched.dart`、`tool/sched/` 及其 import，资源只有 `worker_slot.sh`），不进 `schedBehaviourHash`，`sched_generation.json` 不用动（`fushi/test/tools/sched_protocol_test.dart` 绿）；worker 拿到的脚本版本由 `sched_worker_scripts` 按 develop 上 `worker_files.txt` 所列文件的内容自动派生。
+  - 余项（机主操作，不是代码）：wight-win 若连 `py` 启动器也没有，仍需机主装 Python；装上前体检照常报 `prepare_missing=python`，调度器不给它派活。
+- **[x] ② 已加自动化测试** — 「缺 Python → `prepare_missing=python` → 调度器不派活」已由 `fushi/test/tools/sched_remote_ssh_test.dart` / `sched_worker_scripts_test.dart`（真跑安装后的 `worker_prepare.sh --missing`）覆盖；`wp_python` 认 `py -3` 本机以只放 `py` 的 PATH 手测（输出 `py -3`），未另写 bash 单测。
+- **备注**：ssh-shim 拒绝任意命令（`error: rejected request`），无法从这边直接确认 wight-win 装了什么。

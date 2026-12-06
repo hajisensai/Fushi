@@ -6,9 +6,9 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
-import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// Explicit, backed-up video adaptation of the currently selected note type.
 class AnkiVideoTemplateService {
@@ -37,8 +37,11 @@ class AnkiVideoTemplateService {
     return repository;
   }
 
+  /// 模板与字段映射必须属于同一后端：链转发给已配对设备时模板改在主机上、映射却是本机设置，
+  /// 不可编辑。问整条链（[BaseAnkiRepository.forwardsToPairedDevice]），不看最外层类型——
+  /// 转发底座外面恒包着自动重排 / 待发队列，按外层类型判永远判不出来。
   bool get supportsEditing =>
-      _repository is! RemoteMiningAnkiRepository &&
+      !_repository.forwardsToPairedDevice &&
       _repository.supportsNoteTypeEditing;
 
   final Expando<String> _readTargets = Expando<String>();
@@ -397,8 +400,9 @@ class AnkiVideoTemplateService {
     final Directory directory = _backupDirectoryResolver == null
         ? Directory(
             p.join(
-              (await AppPaths.supportRootDirectory()).path,
-              'backups',
+              AppStorageArea.ankiBackups.pathUnder(
+                (await AppPaths.supportRootDirectory()).path,
+              ),
               'video-templates',
             ),
           )

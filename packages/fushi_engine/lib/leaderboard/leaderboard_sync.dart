@@ -40,6 +40,7 @@
 
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:fushi_engine/leaderboard/cover_compare.dart';
 import 'package:fushi_engine/leaderboard/cover_hash.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
@@ -704,6 +705,11 @@ class _ShelfSyncRun {
       _forgetExpiredDaily();
     } on LeaderboardUploadOwnedElsewhere {
       rethrow;
+    } on NativeLibraryUnavailableError {
+      // 每个请求都经签名身份（`LeaderboardIdentity.sign`，原生 p256）：加载失败是硬依赖缺失，不是
+      // 「同步中途失败」，原样上抛，不包进 [LeaderboardSyncException]（否则调用方按业务失败转成
+      // 退出码 / 提示吞掉，BUG-5822）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+      rethrow;
     } on Object catch (e, st) {
       if (_isOwnedElsewhere(e)) throw const LeaderboardUploadOwnedElsewhere();
       throw LeaderboardSyncException(
@@ -972,6 +978,10 @@ class _ShelfSyncRun {
           votes[w.key] = done;
           _checks.removeWhere((String k, bool _) => _checkWork(k) == w.key);
         }
+      } on NativeLibraryUnavailableError {
+        // 算哈希 / 签名走原生内核（[coverHash] 默认 [coverDHash]），加载失败是硬依赖缺失，原样
+        // 上抛，不当成「封面问题」记账（BUG-5822）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+        rethrow;
       } on Object catch (e, st) {
         error ??= e;
         stack ??= st;
@@ -1038,7 +1048,8 @@ class _ShelfSyncRun {
       try {
         bytes = await thumb(e);
         hash = bytes == null || bytes.isEmpty ? null : await coverHash(bytes);
-      } on Object catch (err) {
+      } on Exception catch (err) {
+        // 只把业务失败包成 [_CoverThumbFailure]；原生库加载失败（Error）不洗成 Exception。
         throw _CoverThumbFailure(err);
       }
       if (bytes == null || hash == null) {

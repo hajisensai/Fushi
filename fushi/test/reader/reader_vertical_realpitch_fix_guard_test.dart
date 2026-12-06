@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-792 竖排「文字整体往下 / 逐列斜置 + 翻页累积漂移」根因修复守卫（容器高度对齐纯 V）。
 ///
@@ -25,9 +26,10 @@ void main() {
 
   setUpAll(() {
     css = File('lib/src/reader/reader_content_styles.dart').readAsStringSync();
-    js = File(
-      'lib/src/reader/reader_pagination_scripts.dart',
-    ).readAsStringSync();
+    js = readReaderSources(
+      dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    );
   });
 
   test('多列容器 body 高度用纯 V（--reader-viewport-height），不用 V+O 的 --page-height', () {

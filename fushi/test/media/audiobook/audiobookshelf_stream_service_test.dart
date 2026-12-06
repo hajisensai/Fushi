@@ -10,6 +10,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_subtitle_match.dart';
@@ -17,6 +18,8 @@ import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/managed_file_reclaim.dart';
 
 const String _srt = '''1
 00:00:00,100 --> 00:00:00,900
@@ -251,6 +254,14 @@ void main() {
   testWidgets('正文 EPUB 落库后持久化失败：回滚正文、字幕书与持久目录，不留孤儿行', (
     WidgetTester tester,
   ) async {
+    // 回滚不直接删盘（受管区域只有回收器一家删，BUG-5825）：删掉的行的解包目录与持久目录
+    // 由删行触发器释放、没登记的持久目录经 discardIntoManagedReclaim 交给回收器。按生产
+    // 布局把正文解包目录也放进 documents 根，回滚之后跑一轮回收器再看盘。
+    final ManagedFileKeeper reclaim = installManagedFileReclaim(
+      db,
+      documents: docs.path,
+    );
+    EpubStorage.debugBaseDirectoryOverride = docs.path;
     final Object? error = await tester.runAsync<Object?>(() async {
       final Directory staging = await AudiobookStorage.stagingDir();
       final File staged = File(p.join(staging.path, 'abs_item_1_Fables.srt'))
@@ -273,6 +284,7 @@ void main() {
       }
     });
     expect(error, isA<FileSystemException>());
+    await tester.runAsync(reclaim.runPass);
     expect(await tester.runAsync(() => db.getAllEpubBooks()), isEmpty);
     expect(
       await tester.runAsync(() => SrtBookRepository(db).listAll()),
@@ -289,12 +301,10 @@ void main() {
       ).listSync(),
       isEmpty,
     );
-    // 正文 EPUB 的解包目录（`<books>/fushi_books/<key>/`）也要删掉；基目录本身可留。
-    final List<Directory> extracted = books
-        .listSync(recursive: true)
-        .whereType<Directory>()
-        .where((Directory d) => p.basename(d.path) != 'fushi_books')
-        .toList();
+    // 正文 EPUB 的解包目录（`<documents>/fushi_books/<key>/`）也要删掉；基目录本身可留。
+    final List<Directory> extracted = Directory(
+      p.join(docs.path, 'fushi_books'),
+    ).listSync(recursive: true).whereType<Directory>().toList();
     expect(extracted, isEmpty, reason: '正文 EPUB 的解包目录也要删掉');
   });
 
@@ -363,28 +373,38 @@ void main() {
     );
   });
 
-  testWidgets('没有音轨：StateError，不落任何行', (WidgetTester tester) async {
-    final AudiobookshelfItemDetail empty = _bookDetail(
-      tracks: <Map<String, Object?>>[],
-    );
-    final Object? error = await tester.runAsync<Object?>(() async {
-      try {
-        await service.create(
-          item: empty.item,
-          detail: empty,
-          subtitle: LocalSubtitleChoice(writeLocalSrt()),
-        );
-        return null;
-      } catch (e) {
-        return e;
-      }
-    });
-    expect(error, isA<StateError>());
-    expect(
-      await tester.runAsync(() => SrtBookRepository(db).listAll()),
-      isEmpty,
-    );
-  });
+  testWidgets(
+    '没有音轨：AudiobookshelfNoAudioTracks（Exception，条目页 on Exception 边界接住），不落任何行',
+    (WidgetTester tester) async {
+      final AudiobookshelfItemDetail empty = _bookDetail(
+        tracks: <Map<String, Object?>>[],
+      );
+      final Object? error = await tester.runAsync<Object?>(() async {
+        try {
+          await service.create(
+            item: empty.item,
+            detail: empty,
+            subtitle: LocalSubtitleChoice(writeLocalSrt()),
+          );
+          return null;
+        } catch (e) {
+          return e;
+        }
+      });
+      expect(
+        error,
+        isA<AudiobookshelfNoAudioTracks>().having(
+          (AudiobookshelfNoAudioTracks e) => e.itemId,
+          'itemId',
+          empty.item.id,
+        ),
+      );
+      expect(
+        await tester.runAsync(() => SrtBookRepository(db).listAll()),
+        isEmpty,
+      );
+    },
+  );
 
   testWidgets('refreshExisting：音轨没变不动，服务器重扫后重切', (WidgetTester tester) async {
     final AudiobookshelfItemDetail detail = _bookDetail();

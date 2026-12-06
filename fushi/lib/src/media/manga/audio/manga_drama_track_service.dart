@@ -260,7 +260,9 @@ class MangaDramaTrackService {
     if (!probe.isSuccess) throw const MangaDramaFfmpegMissing();
     final File manifestFile = mangaDramaManifestFile(appModel, volume.bookKey);
     // 段文件会被原地替换：先停掉这卷的播放（Windows 上被占用的文件换不掉）。
-    await appModel.audiobookSession.stopIfPlayingAny(<String>[volume.bookKey]);
+    await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+      volume.bookKey,
+    ]);
     final MangaDramaOutcome outcome = await runMangaDramaTrack(
       units: volume.units,
       pageCount: volume.pageCount,
@@ -273,7 +275,9 @@ class MangaDramaTrackService {
       onProgress: onProgress,
     );
     cancel.throwIfCancelled();
-    await appModel.audiobookSession.stopIfPlayingAny(<String>[volume.bookKey]);
+    await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+      volume.bookKey,
+    ]);
     await registerMangaAudio(
       appModel.database,
       bookKey: volume.bookKey,

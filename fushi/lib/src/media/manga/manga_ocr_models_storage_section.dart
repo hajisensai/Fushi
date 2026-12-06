@@ -10,6 +10,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/ocr/manga_ocr_custom_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetProgress;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -165,9 +167,7 @@ class _MangaOcrModelsStorageSectionState
 
   String _subtitle(_ModelRow row) {
     final MangaOcrModelStatus? status = row.status;
-    final MangaOcrModelDownloadProgress? progress = _downloads.progressOf(
-      row.model,
-    );
+    final ModelAssetProgress? progress = _downloads.progressOf(row.model);
     final List<String> parts = <String>[];
     if (progress != null) {
       if (status != null && status.totalBytes > 0) {
@@ -215,9 +215,7 @@ class _MangaOcrModelsStorageSectionState
 
   Widget _actions(_ModelRow row) {
     final MangaOcrModelStatus? status = row.status;
-    final MangaOcrModelDownloadProgress? progress = _downloads.progressOf(
-      row.model,
-    );
+    final ModelAssetProgress? progress = _downloads.progressOf(row.model);
     if (progress != null) {
       return FushiTextButton(
         key: ValueKey<String>('ocr-models-cancel-${row.model.key}'),
@@ -278,9 +276,7 @@ class _MangaOcrModelsStorageSectionState
       row.model.isUserImported && row.customInfo == null;
 
   Widget _row(_ModelRow row) {
-    final MangaOcrModelDownloadProgress? progress = _downloads.progressOf(
-      row.model,
-    );
+    final ModelAssetProgress? progress = _downloads.progressOf(row.model);
     final int total = row.status?.totalBytes ?? 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

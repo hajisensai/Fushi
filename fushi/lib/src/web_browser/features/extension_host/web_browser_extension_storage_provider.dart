@@ -45,7 +45,7 @@ final Provider<WebBrowserExtensionStorage> webBrowserExtensionStorageProvider =
           'extensionStyle': () => 'm3e',
           // 调色板「跟随 Fushi」读它（扩展里由 background 从查词响应镜像进来）。
           'appThemeMirror': () => webBrowserExtensionThemeMirror(
-            colors: app.browserExtensionThemeColors,
+            colors: app.browserExtensionHost.browserExtensionThemeColors,
             dark: app.themeNotifier.isDarkMode,
           ),
         },

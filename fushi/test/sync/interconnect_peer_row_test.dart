@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
@@ -10,6 +11,9 @@ import 'sync_settings_schema_source_corpus.dart';
 ///
 /// 选什么显示 / 测哪些行是纯函数（单测）；面板是私有 State，接线用源码守卫
 /// （同目录 `interconnect_settings_bug1693_guard_test.dart` 范式）。
+HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> rows) =>
+    HostIdentityBook<FushiClientUrl>(rows);
+
 void main() {
   group('BUG-4275 interconnectPeerRowName', () {
     test('uses the row own device name without the brand prefix', () {
@@ -18,7 +22,7 @@ void main() {
         deviceName: '  Fushi · Desk PC ',
       );
       expect(
-        interconnectPeerRowName(const <FushiClientUrl>[row], row),
+        interconnectPeerRowName(_book(const <FushiClientUrl>[row]), row),
         'Desk PC',
       );
     });
@@ -40,11 +44,10 @@ void main() {
         hostId: 'h2',
       );
       expect(
-        interconnectPeerRowName(const <FushiClientUrl>[
-          other,
-          manual,
+        interconnectPeerRowName(
+          _book(const <FushiClientUrl>[other, manual, learned]),
           learned,
-        ], learned),
+        ),
         'Desk PC',
       );
     });
@@ -56,11 +59,17 @@ void main() {
       );
       const FushiClientUrl noHost = FushiClientUrl(url: 'http://10.0.0.1:1');
       expect(
-        interconnectPeerRowName(const <FushiClientUrl>[legacy, noHost], legacy),
+        interconnectPeerRowName(
+          _book(const <FushiClientUrl>[legacy, noHost]),
+          legacy,
+        ),
         isNull,
       );
       expect(
-        interconnectPeerRowName(const <FushiClientUrl>[legacy, noHost], noHost),
+        interconnectPeerRowName(
+          _book(const <FushiClientUrl>[legacy, noHost]),
+          noHost,
+        ),
         isNull,
       );
     });
@@ -90,7 +99,7 @@ void main() {
     test('BUG-4275 row title prefers the peer name over the URL', () {
       final String masked = maskComments(corpus);
       expect(
-        masked.contains('interconnectPeerRowName(_urls, u)'),
+        masked.contains('interconnectPeerRowName(_book, u)'),
         isTrue,
         reason: '行标题要取对端设备名（含同 host 组借名）',
       );
