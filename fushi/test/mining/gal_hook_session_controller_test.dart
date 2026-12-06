@@ -28,6 +28,7 @@ import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/source_guard.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   // BUG-1027 音轨快照自动刷新会在会话激活后触发（未 mock 的）voice_hook channel 的
@@ -133,9 +134,10 @@ void main() {
         await controller.startAttachedCapture(
           const ExternalWindowInfo(hwnd: 9, pid: 4242, title: 'synthetic game'),
         );
-        for (int i = 0; i < 100 && !engine.pollCursors.contains(1); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
+        await untilReal(
+          () => engine.pollCursors.contains(1),
+          what: 'engine.pollCursors.contains(1)',
+        );
         expect(engine.pollCursors, contains(1));
         expect(
           service.entries,
@@ -161,13 +163,10 @@ void main() {
           files.add(resource(ownedName));
           index.invalidate();
           await index.synchronize();
-          for (
-            int i = 0;
-            i < 100 && service.entries.single.audioResourceId == null;
-            i++
-          ) {
-            await Future<void>.delayed(const Duration(milliseconds: 5));
-          }
+          await untilReal(
+            () => service.entries.single.audioResourceId != null,
+            what: 'service.entries.single.audioResourceId != null',
+          );
         }
         final bool shouldMatch =
             scenario == 'already exported' ||
@@ -216,13 +215,10 @@ void main() {
               ),
             );
           };
-          for (
-            int i = 0;
-            i < 100 && service.entries.single.sourceSequence != 2;
-            i++
-          ) {
-            await Future<void>.delayed(const Duration(milliseconds: 5));
-          }
+          await untilReal(
+            () => service.entries.single.sourceSequence == 2,
+            what: 'service.entries.single.sourceSequence == 2',
+          );
           expect(service.entries.single.sourceSequence, 2);
           expect(
             service.entries.single.audioResourceId,
@@ -265,13 +261,10 @@ void main() {
               hookName: 'SiglusEngine message',
             ),
           );
-          for (
-            int i = 0;
-            i < 100 && service.entries.single.sourceSequence != 2;
-            i++
-          ) {
-            await Future<void>.delayed(const Duration(milliseconds: 5));
-          }
+          await untilReal(
+            () => service.entries.single.sourceSequence == 2,
+            what: 'service.entries.single.sourceSequence == 2',
+          );
           expect(service.entries.single.id, rowId);
           expect(service.entries.single.sourceSequence, 2);
           expect(
@@ -320,13 +313,10 @@ void main() {
           files.add(resource(nextName));
           index.invalidate();
           await index.synchronize();
-          for (
-            int i = 0;
-            i < 100 && service.entries.single.audioResourceId == null;
-            i++
-          ) {
-            await Future<void>.delayed(const Duration(milliseconds: 5));
-          }
+          await untilReal(
+            () => service.entries.single.audioResourceId != null,
+            what: 'service.entries.single.audioResourceId != null',
+          );
           expect(service.entries.single.audioResourceId, nextName);
           expect(
             await controller.captureAudioForOccurrence(
@@ -802,9 +792,10 @@ void main() {
       final Future<GalHookLaunchResult> launch = controller.launchGame(
         r'D:\sgre\sgre_steam.exe',
       );
-      for (var i = 0; i < 20 && engine.rememberedNativePolicies.isEmpty; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await untilReal(
+        () => engine.rememberedNativePolicies.isNotEmpty,
+        what: 'engine.rememberedNativePolicies.isNotEmpty',
+      );
       expect(
         engine.rememberedNativePolicies.single,
         GalNativeLoopbackPolicy.allow,
@@ -1200,9 +1191,10 @@ void main() {
     final Future<void> attaching = controller.startAttachedCapture(
       const ExternalWindowInfo(hwnd: 22, pid: 202, title: 'second game'),
     );
-    for (int i = 0; i < 100 && engine.pollInvocations < 2; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !(engine.pollInvocations < 2),
+      what: '!(engine.pollInvocations < 2)',
+    );
     expect(engine.pollInvocations, greaterThanOrEqualTo(2));
     releaseFirstPoll.complete();
     await attaching;
@@ -1279,9 +1271,10 @@ void main() {
       // 「选了哪条线程」因此成了本用例的显式前提。
       await controller.selectTextThread(3);
       controller.setAudioFallbackPolicy(GalAudioFallbackPolicy.cleanOnly);
-      for (int i = 0; i < 40 && service.entries.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => service.entries.isNotEmpty,
+        what: 'service.entries.isNotEmpty',
+      );
       expect(service.entries, hasLength(1));
       final TexthookerLineEntry entry = service.entries.single;
 
@@ -1692,9 +1685,10 @@ void main() {
       // v13：采集期不再按选定线程丢行，过滤挪到消费期，
       // 「选了哪条线程」因此成了本用例的显式前提。
       await controller.selectTextThread(9);
-      for (int i = 0; i < 20 && service.textThreads.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => service.textThreads.isNotEmpty,
+        what: 'service.textThreads.isNotEmpty',
+      );
 
       expect(service.entries, isEmpty);
       expect(service.textThreads, hasLength(1));
@@ -1764,9 +1758,10 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(9);
-    for (int i = 0; i < 20 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
 
     expect(
       service.entries.map((TexthookerLineEntry e) => e.text).toList(),
@@ -1855,9 +1850,12 @@ void main() {
         reason: 'retained engine helper must still accept Luna thread choices',
       );
 
-      for (int i = 0; i < 60 && loopback.grabRecentCalls == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      // 等这一行的回环取音落定（取到切片 → 标 fallback → 人声检测改写 reason）：
+      // grabRecentCalls 在 grabRecent 一被调用就涨，那时行还停在 pending。
+      await untilReal(
+        () => _loopbackVoiceSettled(service),
+        what: '回环语音落定到唯一一行',
+      );
       expect(service.entries, hasLength(1));
       expect(service.entries.single.text, 'やめろ化け物め！');
       expect(
@@ -1976,9 +1974,7 @@ void main() {
       );
       // v13：采集期不按线程丢行，消费期才过滤，选线程是本用例的显式前提。
       expect(await controller.selectTextThread(99), isTrue);
-      for (int i = 0; i < 100 && detector.calls == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(() => detector.calls != 0, what: 'detector.calls != 0');
       expect(detector.calls, 1, reason: 'the locked slice must be checked');
       expect(
         detector.leadInMs,
@@ -2020,10 +2016,11 @@ void main() {
         const ExternalWindowInfo(hwnd: 7, pid: 19332, title: 'manosaba'),
       );
       expect(await controller.selectTextThread(99), isTrue);
-      for (int i = 0; i < 100 && loopback.grabRecentCalls == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+      // 等人声检测改写完 reason（不是等 grabRecent 被调用、再睡 5ms 猜它写完了）。
+      await untilReal(
+        () => _loopbackVoiceSettled(service),
+        what: '回环语音落定到唯一一行',
+      );
       expect(
         service.entries.single.fallbackReason,
         kGalLoopbackVoiceUnverifiedReason,
@@ -2094,9 +2091,10 @@ void main() {
       reason: 'loopback must remain available behind the resource source',
     );
 
-    for (int i = 0; i < 20 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
     expect(
       service.entries.single.audioStatus,
       TexthookerLineAudioStatus.matched,
@@ -2189,11 +2187,12 @@ void main() {
       // v13：采集期不再按选定线程丢行，过滤挪到消费期，
       // 「选了哪条线程」因此成了本用例的显式前提。
       await controller.selectTextThread(19);
-      for (int i = 0; i < 20 && service.entries.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(card['audio_backend'], 'resource_audio');
+      await untilReal(
+        () => service.entries.isNotEmpty,
+        what: 'service.entries.isNotEmpty',
+      );
       expect(service.entries.single.audioBackend, 'game_resource');
+      expect(card['audio_backend'], 'resource_audio');
       expect(
         service.entries.single.audioStatus,
         TexthookerLineAudioStatus.matched,
@@ -2263,16 +2262,14 @@ void main() {
       await controller.selectTextThread(4948456556519461331);
       expect(controller.state.audioBackend, GalHookAudioBackend.systemLoopback);
 
-      for (
-        int i = 0;
-        i < 20 &&
-            (service.entries.isEmpty ||
+      await untilReal(
+        () =>
+            !(service.entries.isEmpty ||
                 controller.state.audioBackend !=
-                    GalHookAudioBackend.gameResource);
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+                    GalHookAudioBackend.gameResource),
+        what:
+            '!(service.entries.isEmpty || controller.state.audioBackend != GalHookAudioBackend.gameResource)',
+      );
 
       expect(engine.readinessRefreshCalls, greaterThan(0));
       expect(controller.state.audioBackend, GalHookAudioBackend.gameResource);
@@ -2356,9 +2353,10 @@ void main() {
       // v13：采集期不再按选定线程丢行，过滤挪到消费期，
       // 「选了哪条线程」因此成了本用例的显式前提。
       await controller.selectTextThread(5);
-      for (int i = 0; i < 20 && service.entries.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => service.entries.isNotEmpty,
+        what: 'service.entries.isNotEmpty',
+      );
       final TexthookerLineEntry entry = service.entries.single;
       expect(entry.audioStatus, TexthookerLineAudioStatus.matched);
       expect(entry.audioBackend, 'engine_pcm');
@@ -2490,9 +2488,10 @@ void main() {
       ExternalWindowInfo(hwnd: 12, pid: 9, title: '别的窗口'),
       ExternalWindowInfo(hwnd: 34, pid: 4242, title: '天使☆騒々 RE-BOOT!'),
     ];
-    for (int i = 0; i < 40 && controller.state.boundWindow == null; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await untilReal(
+      () => controller.state.boundWindow != null,
+      what: 'controller.state.boundWindow != null',
+    );
 
     expect(
       controller.state.boundWindow?.hwnd,
@@ -2570,9 +2569,10 @@ void main() {
 
     // 主窗口出现：改绑过去。
     windows = const <ExternalWindowInfo>[main];
-    for (int i = 0; i < 40 && controller.state.boundWindow?.hwnd != 34; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await untilReal(
+      () => !(controller.state.boundWindow?.hwnd != 34),
+      what: '!(controller.state.boundWindow?.hwnd != 34)',
+    );
     expect(
       controller.state.boundWindow?.hwnd,
       main.hwnd,
@@ -2778,17 +2778,18 @@ void main() {
       const ExternalWindowInfo(hwnd: 8, pid: 909, title: '窗口标题'),
     );
     await controller.selectTextThread(1);
-    for (int i = 0; i < 40 && service.entries.length < 2; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !(service.entries.length < 2),
+      what: '!(service.entries.length < 2)',
+    );
     expect(service.entries, hasLength(2));
 
     // 不停止监听：去抖（测试注入 5ms）后段已写穿，两行合计 5 + 6 = 11 字。
     List<StudySegmentRow> rows = const <StudySegmentRow>[];
-    for (int i = 0; i < 200 && (rows.isEmpty || rows.single.chars < 11); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+    await untilRealAsync(() async {
       rows = await db.getStudySegments();
-    }
+      return rows.isNotEmpty && rows.single.chars >= 11;
+    }, what: 'study_segments 写穿到 11 字');
     expect(rows, hasLength(1), reason: '两行记到同一段（同 uid 绝对值 upsert）');
     final StudySegmentRow live = rows.single;
     expect(live.chars, 11);
@@ -2865,10 +2866,10 @@ void main() {
     expect(service.entries, hasLength(1), reason: '续写折进同一行');
 
     List<StudySegmentRow> rows = const <StudySegmentRow>[];
-    for (int i = 0; i < 200 && (rows.isEmpty || rows.single.chars < 13); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+    await untilRealAsync(() async {
       rows = await db.getStudySegments();
-    }
+      return rows.isNotEmpty && rows.single.chars >= 13;
+    }, what: 'study_segments 写穿到 13 字');
     expect(rows, hasLength(1));
     expect(rows.single.chars, 13, reason: '续写的新尾巴也要计入，不能只计第一次识别到的半句');
 
@@ -2926,9 +2927,10 @@ void main() {
       const ExternalWindowInfo(hwnd: 8, pid: 909, title: 'サノバウィッチ'),
     );
     await controller.selectTextThread(1);
-    for (int i = 0; i < 40 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
     expect(service.entries, hasLength(1));
 
     await controller.stopCapture();
@@ -3004,19 +3006,20 @@ void main() {
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(1);
     expect(result.launched, isTrue);
-    for (int i = 0; i < 40 && service.entries.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => service.entries.isNotEmpty,
+      what: 'service.entries.isNotEmpty',
+    );
     expect(service.entries, hasLength(1));
 
     await controller.stopCapture();
     // v92：默认写入方落 study_segments 一条 chars-only 段（时长恒 0：时长真相源
     // 是 galgame_sessions）。flush 内写入是 unawaited，轮询等其完成。
     List<StudySegmentRow> rows = const <StudySegmentRow>[];
-    for (int i = 0; i < 40 && rows.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+    await untilRealAsync(() async {
       rows = await db.getStudySegments();
-    }
+      return rows.isNotEmpty;
+    }, what: 'flush 写出 study_segments 行');
     expect(rows, hasLength(1));
     expect(rows.single.mediaKind, kActivityMediaGame);
     expect(rows.single.title, '统一后的显示名');
@@ -3079,9 +3082,10 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(1);
-    for (int i = 0; i < 40 && service.entries.length < 3; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !(service.entries.length < 3),
+      what: '!(service.entries.length < 3)',
+    );
     expect(service.entries, hasLength(3));
 
     // 引擎已计数后，外部 WS 通道送来的同游戏台词不得再计（Luna 并行双计场景）。
@@ -3153,9 +3157,10 @@ void main() {
       const ExternalWindowInfo(hwnd: 8, pid: 909, title: 'サノバウィッチ'),
     );
     await controller.selectTextThread(1);
-    for (int i = 0; i < 80 && service.entries.length < lines.length; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !(service.entries.length < lines.length),
+      what: '!(service.entries.length < lines.length)',
+    );
     expect(service.entries, hasLength(lines.length));
 
     await controller.stopCapture();
@@ -3295,8 +3300,8 @@ void _playTrackerLaunchWiring() {
       GalgamesCompanion.insert(
         id: 'galgame-row-42',
         name: '统一后的显示名',
-        exePath: gameExe,
-        workdir: gameDir,
+        exePath: rootRegistry.toStored(gameExe),
+        workdir: rootRegistry.toStored(gameDir),
         addedAt: 0,
       ),
     );
@@ -3304,17 +3309,19 @@ void _playTrackerLaunchWiring() {
   }
 
   Future<void> accrueUntil(GalgamePlayTracker tracker, int seconds) async {
-    for (
-      int i = 0;
-      i < 400 && (tracker.machine?.activeSeconds ?? 0) < seconds;
-      i++
-    ) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !((tracker.machine?.activeSeconds ?? 0) < seconds),
+      what: '!((tracker.machine?.activeSeconds ?? 0) < seconds)',
+    );
     expect(tracker.machine?.activeSeconds ?? 0, greaterThanOrEqualTo(seconds));
   }
 
   test('P4 B1：库页启动接线游玩计时，游戏进程退出自动结算落库', () async {
+    // 重置整点设成 23：除 23 点那一小时外，统计日都比日历日早一天，按日历日写的
+    // 日键会和 statDateKeyOf 对不上（BUG-5700）。
+    final int savedResetHour = FushiDatabase.statDayResetHour;
+    FushiDatabase.statDayResetHour = 23;
+    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
     final FushiDatabase db = await openDbWithGame();
     final harness = buildHarness(db);
 
@@ -3340,18 +3347,20 @@ void _playTrackerLaunchWiring() {
     harness.probe.processes.clear();
     harness.probe.deadPids.add(4242);
     List<GalgameSessionRow> sessions = const <GalgameSessionRow>[];
-    for (int i = 0; i < 400 && sessions.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+    await untilRealAsync(() async {
       sessions = await db.getGalgameSessions('galgame-row-42');
-    }
+      return sessions.isNotEmpty;
+    }, what: '游戏进程退出后结算出 galgame_sessions 行');
     expect(sessions, hasLength(1));
     final GalgameSessionRow session = sessions.single;
     expect(session.durationSeconds, greaterThanOrEqualTo(kMinSessionSeconds));
     expect(session.endMs, greaterThanOrEqualTo(session.startMs));
     expect(
       session.dateKey,
-      // 与事实表 dateKey 约定同源：取 endMs 的本地日期。
-      matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')),
+      // 与学习段同一语义：endMs 所属的统计日（跟随重置整点，BUG-5700）。
+      FushiDatabase.statDateKeyOf(
+        DateTime.fromMillisecondsSinceEpoch(session.endMs),
+      ),
     );
 
     // v92：游玩时长只落 galgame_sessions 这一张事实表；首页活动流 / 热力图从它
@@ -3707,8 +3716,8 @@ void _playTrackerAttachWiring() {
         GalgamesCompanion.insert(
           id: 'galgame-attached-7',
           name: '附着的游戏',
-          exePath: gameExe,
-          workdir: gameDir,
+          exePath: rootRegistry.toStored(gameExe),
+          workdir: rootRegistry.toStored(gameDir),
           addedAt: 0,
         ),
       );
@@ -3717,13 +3726,10 @@ void _playTrackerAttachWiring() {
   }
 
   Future<void> accrueUntil(GalgamePlayTracker tracker, int seconds) async {
-    for (
-      int i = 0;
-      i < 400 && (tracker.machine?.activeSeconds ?? 0) < seconds;
-      i++
-    ) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !((tracker.machine?.activeSeconds ?? 0) < seconds),
+      what: '!((tracker.machine?.activeSeconds ?? 0) < seconds)',
+    );
     expect(tracker.machine?.activeSeconds ?? 0, greaterThanOrEqualTo(seconds));
   }
 
@@ -3748,10 +3754,10 @@ void _playTrackerAttachWiring() {
     harness.probe.processes.clear();
     harness.probe.deadPids.add(gamePid);
     List<GalgameSessionRow> sessions = const <GalgameSessionRow>[];
-    for (int i = 0; i < 400 && sessions.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+    await untilRealAsync(() async {
       sessions = await db.getGalgameSessions('galgame-attached-7');
-    }
+      return sessions.isNotEmpty;
+    }, what: '游戏进程退出后结算出 galgame_sessions 行');
     expect(sessions, hasLength(1));
     expect(
       sessions.single.durationSeconds,
@@ -3825,8 +3831,8 @@ void _playTrackerAttachWiring() {
       GalgamesCompanion.insert(
         id: 'galgame-launched-1',
         name: '先启动的游戏',
-        exePath: p.join(gameDir, 'launched.exe'),
-        workdir: gameDir,
+        exePath: rootRegistry.toStored(p.join(gameDir, 'launched.exe')),
+        workdir: rootRegistry.toStored(gameDir),
         addedAt: 0,
       ),
     );
@@ -3995,9 +4001,10 @@ void _bug950Guard() {
     await controller.startAttachedCapture(
       const ExternalWindowInfo(hwnd: 9, pid: 4242, title: 'synthetic game'),
     );
-    for (int i = 0; i < 200 && !engine.pollCursors.contains(2); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => engine.pollCursors.contains(2),
+      what: 'engine.pollCursors.contains(2)',
+    );
     expect(engine.pollCursors, contains(2), reason: '选择前两行已被消费为未选定');
     expect(service.entries, isEmpty);
 
@@ -4014,9 +4021,10 @@ void _bug950Guard() {
     await Future<void>.delayed(const Duration(milliseconds: 60));
     gate.complete();
     expect(await selecting, isTrue);
-    for (int i = 0; i < 100 && service.entries.length < 3; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(
+      () => !(service.entries.length < 3),
+      what: '!(service.entries.length < 3)',
+    );
     expect(
       service.entries.map((TexthookerLineEntry e) => e.sourceSequence),
       <int>[1, 2, 3],
@@ -4702,13 +4710,10 @@ void _bug950Guard() {
         const ExternalWindowInfo(hwnd: 8, pid: 909, title: 'SGRE'),
       );
       // 不手选线程：session 应在引擎精确线程真出过行之后自己选中它。
-      for (
-        int i = 0;
-        i < 100 && controller.selectedNativeTextThreadId != 77;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => controller.selectedNativeTextThreadId == 77,
+        what: 'controller.selectedNativeTextThreadId == 77',
+      );
 
       expect(controller.selectedNativeTextThreadId, 77);
       final TexthookerTextThread chosen = service.textThreads.firstWhere(
@@ -4788,15 +4793,18 @@ void _bug950Guard() {
     );
     // 等到那 2 行确实被摄入（自动选线程的判定就在同一轮 poll 里跑完），
     // 再断言「没有选中」——不靠固定睡眠，避免只是没等够就绿。
-    TexthookerTextThread? exactThread;
-    for (int i = 0; i < 200; i++) {
+    TexthookerTextThread? thread77() {
       final Iterable<TexthookerTextThread> found = service.textThreads.where(
         (TexthookerTextThread t) => t.nativeThreadId == 77,
       );
-      exactThread = found.isEmpty ? null : found.first;
-      if ((exactThread?.observedLineCount ?? 0) >= 2) break;
-      await Future<void>.delayed(const Duration(milliseconds: 5));
+      return found.isEmpty ? null : found.first;
     }
+
+    await untilReal(
+      () => (thread77()?.observedLineCount ?? 0) >= 2,
+      what: 'native text thread 77 observed 2 lines',
+    );
+    final TexthookerTextThread? exactThread = thread77();
     expect(exactThread, isNotNull);
     expect(exactThread!.observedLineCount, 2);
     expect(isEngineExactTextThread(exactThread), isTrue);
@@ -4954,13 +4962,10 @@ void _bug950Guard() {
         await controller.startAttachedCapture(
           const ExternalWindowInfo(hwnd: 8, pid: 909, title: 'Unity'),
         );
-        for (
-          int i = 0;
-          i < 200 && controller.selectedNativeTextThreadId != wanted;
-          i++
-        ) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
+        await untilReal(
+          () => controller.selectedNativeTextThreadId == wanted,
+          what: 'controller.selectedNativeTextThreadId == wanted',
+        );
 
         expect(controller.selectedNativeTextThreadId, wanted);
         final TexthookerTextThread chosen = service.textThreads.firstWhere(
@@ -5009,12 +5014,13 @@ void _bug950Guard() {
         const ExternalWindowInfo(hwnd: 8, pid: 909, title: 'Unity'),
       );
       // 等到最后一行确实被摄入（自动选线程的判定就在同一轮 poll 里跑完）。
-      for (int i = 0; i < 200; i++) {
-        final Iterable<TexthookerTextThread> preview = service.textThreads
-            .where((TexthookerTextThread t) => t.nativeThreadId == 300);
-        if (preview.isNotEmpty && preview.first.observedLineCount >= 12) break;
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => service.textThreads.any(
+          (TexthookerTextThread t) =>
+              t.nativeThreadId == 300 && t.observedLineCount >= 12,
+        ),
+        what: 'native text thread 300 observed 12 lines',
+      );
       final TexthookerTextThread preview = service.textThreads.firstWhere(
         (TexthookerTextThread t) => t.nativeThreadId == 300,
       );
@@ -5151,13 +5157,10 @@ void _bug950Guard() {
       GalHookSessionController controller,
       int threadId,
     ) async {
-      for (
-        int i = 0;
-        i < 200 && controller.selectedNativeTextThreadId != threadId;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => controller.selectedNativeTextThreadId == threadId,
+        what: 'controller.selectedNativeTextThreadId == threadId',
+      );
     }
 
     Future<TexthookerTextThread> waitForLines(
@@ -5387,9 +5390,10 @@ void _bug950Guard() {
         final GalHookSessionController controller = session.controller;
 
         // 第一次接管被拒：没有任何选择，也没发生接管。
-        for (int i = 0; i < 200 && !selectCalls.contains(77); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
+        await untilReal(
+          () => selectCalls.contains(77),
+          what: 'selectCalls.contains(77)',
+        );
         expect(selectCalls, contains(77));
         await Future<void>.delayed(const Duration(milliseconds: 30));
         expect(controller.selectedNativeTextThreadId, isNull);
@@ -5814,8 +5818,8 @@ Future<FushiDatabase> _openDbWithLibraryGame() async {
     GalgamesCompanion.insert(
       id: _kLiveGameId,
       name: _kLiveGameName,
-      exePath: _kLiveGameExe,
-      workdir: r'C:\Games\Live',
+      exePath: rootRegistry.toStored(_kLiveGameExe),
+      workdir: rootRegistry.toStored(r'C:\Games\Live'),
       addedAt: 0,
     ),
   );
@@ -5955,9 +5959,7 @@ void _gameExitWatchTests() {
   }
 
   Future<void> pumpUntil(bool Function() done) async {
-    for (int i = 0; i < 200 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   Iterable<String> codes(GalHookSessionController controller) =>
@@ -6209,9 +6211,16 @@ TyranoDomFrame _domFrame(
 );
 
 Future<void> _until(bool Function() condition) async {
-  for (int i = 0; i < 200 && !condition(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
+  await untilReal(condition, what: 'condition()');
+}
+
+/// 唯一一行的回环取音已落定：取到切片标成 fallback，且人声检测已把「检测中」改写成
+/// 结论（[GalHookSessionController] 的 `_classifyLoopbackLineVoice`）。
+bool _loopbackVoiceSettled(TexthookerService service) {
+  final TexthookerLineEntry? line = service.entries.singleOrNull;
+  return line != null &&
+      line.audioStatus == TexthookerLineAudioStatus.fallback &&
+      line.fallbackReason != kGalLoopbackVoiceCheckingReason;
 }
 
 void _tyranoDomSessionTests() {
@@ -6437,8 +6446,9 @@ void _tyranoDomSessionTests() {
           threadId: 5,
         ),
       );
+      // 屏障：轮询串行，以 seq 2 为起点的下一轮 poll 发出时，含 seq 2 的那批已整批
+      // 消费完（_consumeTextLane 持 _pollInFlight 同步走完一批）。
       await _until(() => engine.pollCursors.contains(2));
-      await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(
         service.entries.map((TexthookerLineEntry e) => e.text),
         isNot(contains('synthetic engine line two')),
@@ -6752,6 +6762,7 @@ void _tyranoDomVoiceTests() {
       // 同一原件在同一句里重放不算第二条语音。
       dom.emitVoice(_voiceEvent('./data/sound/vo/lily/3.ogg', lineSeq: 3));
       dom.emit(_voicedFrame('synthetic three', generation: 1, lineSeq: 3));
+      // 屏障：两条语音都已落库（voice_stored ×2），两次取件必已完成。
       await _until(
         () =>
             service.entries.isNotEmpty &&
@@ -6874,6 +6885,7 @@ void _tyranoDomVoiceTests() {
       sources.single.emit(
         _voicedFrame('synthetic bad', generation: 1, lineSeq: 5),
       );
+      // 屏障：记下 voice_unpaired 诊断即这一句的配对已判定为不配。
       await _until(
         () => controller.events.any(
           (GalHookEvent e) => e.code == 'tyrano_dom.voice_unpaired',

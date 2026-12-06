@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/srs/**
 // 卡面路线的统一判据（反馈 O5YDP27Xko）：复习页、浏览预览、笔记 / 模板编辑预览、外观页预览
 // 只经 srsCardFaceRoute 判「原生 Fushi / 原生 HTML / 整面 WebView（带原因）」。
 import 'dart:io';

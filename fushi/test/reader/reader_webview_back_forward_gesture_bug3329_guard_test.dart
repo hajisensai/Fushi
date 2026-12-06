@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -60,6 +62,8 @@ void main() {
     'lib/src/pages/implementations/dict_style_preview.dart': '只加载一次预览文档，无历史可退',
     'lib/src/anki/lapis_style_editor_page.dart': '只加载一次预览文档，无历史可退',
     'lib/src/anki/anki_video_template_page.dart': '只加载一次预览文档，无历史可退',
+    'lib/src/anki/anki_field_value_view.dart':
+        '字段值预览只加载一次 initialData 文档、shouldOverrideUrlLoading 拦掉一切跳转，无历史可退',
   };
 
   /// 从 `initialSettings: InAppWebViewSettings(` 起按圆括号配对截出整段实参。

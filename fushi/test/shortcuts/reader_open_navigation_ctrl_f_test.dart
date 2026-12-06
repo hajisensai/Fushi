@@ -4,11 +4,12 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// TODO-1309①: Ctrl+F must be a live reader-scope shortcut that opens the reader
 /// navigation surface. Before this, Ctrl+F was only bound to the *home*-scope
 /// `homeFocusSearch`, and the reader page only resolves the reader+audiobook
-/// co-active group — so Ctrl+F was a dead key inside a book. The new
+/// surface group — so Ctrl+F was a dead key inside a book. The new
 /// `readerOpenNavigation` action gives the reader page its own Ctrl+F that opens
 /// the quick-settings sheet straight to the `location` (navigation) sub-page.
 void main() {
@@ -89,10 +90,12 @@ void main() {
         final FushiShortcutRegistry registry = FushiShortcutRegistry();
         registry.loadDefaults(TargetPlatform.windows);
         expect(
-          registry.resolveKeyboard(
-            LogicalKeyboardKey.keyF,
-            modifiers: const <ModifierKey>{ModifierKey.ctrl},
-            scope: ShortcutScope.reader,
+          registry.resolve(
+            ShortcutSurface.reader,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.keyF,
+              modifiers: const <ModifierKey>{ModifierKey.ctrl},
+            ),
           ),
           ShortcutAction.readerOpenNavigation,
         );
@@ -100,39 +103,44 @@ void main() {
     );
 
     test('Ctrl+F stays home-scope library search too: the two live in DISJOINT '
-        'co-active groups so there is no real conflict', () {
+        'surface groups so there is no real conflict', () {
       final FushiShortcutRegistry registry = FushiShortcutRegistry();
       registry.loadDefaults(TargetPlatform.windows);
-      // Same physical chord, different co-active group → resolves to the
+      // Same physical chord, different surface group → resolves to the
       // scope-appropriate action on each page (the reader page never resolves
       // the home group, and vice versa). Since 2026-10-14 the home-group Ctrl+F
       // is the library page search (librarySearch); homeFocusSearch moved to
       // Ctrl+K.
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyF,
-          modifiers: const <ModifierKey>{ModifierKey.ctrl},
-          scope: ShortcutScope.home,
+        registry.resolve(
+          ShortcutSurface.home,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyF,
+            modifiers: const <ModifierKey>{ModifierKey.ctrl},
+          ),
         ),
         ShortcutAction.librarySearch,
       );
-      // The reader co-active group and the home co-active group must not
+      // The reader surface group and the home surface group must not
       // overlap, which is exactly why Ctrl+F can be reused across them.
-      final Set<ShortcutScope> readerGroup = ShortcutScope.reader.coactiveScopes
-          .toSet();
-      final Set<ShortcutScope> homeGroup = ShortcutScope.home.coactiveScopes
-          .toSet();
-      expect(readerGroup.intersection(homeGroup), isEmpty);
+      expect(
+        ShortcutSurface.reader.resolvedScopes,
+        isNot(contains(ShortcutScope.home)),
+      );
+      expect(
+        ShortcutSurface.home.resolvedScopes,
+        isNot(contains(ShortcutScope.reader)),
+      );
     });
 
-    test('no other reader co-active action shadows Ctrl+F', () {
+    test('no other reader surface action shadows Ctrl+F', () {
       final Map<ShortcutAction, ShortcutBindingSet> defaults =
           ShortcutDefaults.forPlatform(TargetPlatform.windows);
       const InputBinding ctrlF = InputBinding(
         key: LogicalKeyboardKey.keyF,
         modifiers: <ModifierKey>{ModifierKey.ctrl},
       );
-      for (final ShortcutScope scope in ShortcutScope.reader.coactiveScopes) {
+      for (final ShortcutScope scope in ShortcutSurface.reader.resolvedScopes) {
         for (final ShortcutAction action in ShortcutAction.actionsForScope(
           scope,
         )) {

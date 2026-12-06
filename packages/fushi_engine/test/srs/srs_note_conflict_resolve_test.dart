@@ -5,7 +5,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
+import 'package:fushi_core/fushi_core.dart'
+    show SrsCardCacheRow, SrsNoteCacheRow;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -256,5 +257,101 @@ void main() {
         expect((await s.note(n))!.field(sentence), 'A の例文 [sound:$orig]');
       }
     }
+  });
+
+  // 拍板 d6njR3G6zE：「一台设备删除了这条笔记，另一台同时修改了它」整批保留（恢复，卡片与复习记录一并回来）/
+  // 整批以删除为准；排序字段为空的这类笔记标题退到笔记内容（冲突中心不再整列「—」）。
+  group('删除与并发修改', () {
+    /// 两台设备：A 制 [n] 条笔记并各复习一次，同步；两边离线各改一次例句（字段冲突），同步；B 再把它们删掉 →
+    /// B 上每条都是「已删除 + 待裁决」（冲突中心标成「一台设备删除了这条笔记，另一台设备同时修改了它」）。
+    /// [blankSort] = 排序字段（Expression）为空。
+    Future<(SrsDbStore, List<String>)> deletedWhileEdited(
+      int n, {
+      bool blankSort = false,
+    }) async {
+      final SrsDbStore a = await device('a');
+      final SrsDbStore b = await device('b');
+      final List<String> notes = <String>[
+        for (int i = 0; i < n; i++)
+          await a.createNote(
+            noteTypeId: a.lapisNoteTypeId,
+            fieldsById: lapis(blankSort ? '' : '語$i'),
+          ),
+      ];
+      for (final String id in notes) {
+        await a.answer((await a.cardsOfNote(id)).first.id, 3);
+      }
+      await syncAll(<SrsDbStore>[a, b]);
+      t += 1000;
+      for (final String id in notes) {
+        await a.updateNote(id, fieldsById: <String, String>{sentence: 'A$id'});
+        await b.updateNote(id, fieldsById: <String, String>{sentence: 'B$id'});
+      }
+      await syncAll(<SrsDbStore>[a, b]);
+      t += 1000;
+      for (final String id in notes) {
+        await b.deleteNote(id);
+      }
+      final List<SrsNoteCacheRow> pending = await b.notesPendingDecision();
+      expect(pending.map((SrsNoteCacheRow r) => r.id).toSet(), notes.toSet());
+      expect(pending.every(srsIsNoteDeleteConflict), isTrue, reason: '前提');
+      return (b, notes);
+    }
+
+    test('全部保留：恢复笔记，卡片重新可见、复习记录还在；字段冲突照旧留给用户', () async {
+      final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(3);
+      expect(await srsResolveNoteDeleteConflicts(b, notes, delete: false), 3);
+      final List<SrsNoteCacheRow> left = await b.notesPendingDecision();
+      expect(left.where(srsIsNoteDeleteConflict), isEmpty);
+      expect(
+        left.map((SrsNoteCacheRow r) => r.id).toSet(),
+        notes.toSet(),
+        reason: '恢复只清删除；两边改例句的字段冲突仍等用户决定',
+      );
+      for (final String id in notes) {
+        final SrsNoteView note = (await b.note(id))!;
+        expect(note.deletedAt, isNull);
+        expect(note.field(sentence), isIn(<String>['A$id', 'B$id']));
+        final SrsCardCacheRow card = (await b.cardsOfNote(id)).first;
+        expect(card.hidden, isFalse);
+        expect(card.reps, 1, reason: '复习记录随笔记回来');
+      }
+      expect(
+        await srsResolveNoteDeleteConflicts(b, notes, delete: false),
+        0,
+        reason: '已处理的不再写（列表过时也不重复处理）',
+      );
+    });
+
+    test('全部以删除为准：仍删除，不再待裁决', () async {
+      final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(2);
+      expect(await srsResolveNoteDeleteConflicts(b, notes, delete: true), 2);
+      expect(await b.notesPendingDecision(), isEmpty);
+      for (final String id in notes) {
+        expect((await b.note(id))!.deletedAt, isNotNull);
+        expect(
+          (await b.cardsOfNote(id)).every((SrsCardCacheRow c) => c.hidden),
+          isTrue,
+        );
+      }
+    });
+
+    test('排序字段为空：人读名退到笔记内容，不是空', () async {
+      final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(
+        2,
+        blankSort: true,
+      );
+      final List<SrsNoteCacheRow> pending = await b.notesPendingDecision();
+      expect(pending.map((SrsNoteCacheRow r) => r.sortField), everyElement(''));
+      final ({Map<String, String> cards, Map<String, String> notes}) labels =
+          await b.sortLabelsOf(
+            noteIds: notes,
+            cardIds: <String>[(await b.cardsOfNote(notes.first)).first.id],
+          );
+      for (final String id in notes) {
+        expect(labels.notes[id], isIn(<String>['A$id', 'B$id']));
+      }
+      expect(labels.cards.values.single, labels.notes[notes.first]);
+    });
   });
 }

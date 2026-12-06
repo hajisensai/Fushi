@@ -20,12 +20,14 @@ import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show fushiTopBarActionsBudget;
 import 'package:fushi/src/focus/panel_focus_scope.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_m3e_panel_theme.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/video/video_current_line_copy.dart';
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
@@ -39,6 +41,7 @@ import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/media/video/web_video_host_fullscreen.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
+import 'package:fushi/src/media/video/web_video_seek_ledger.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi/src/media/video/web_video_track_selection.dart';
 import 'package:fushi/src/media/video/web_video_subtitle_generation.dart';
@@ -47,8 +50,6 @@ import 'package:fushi/src/media/video/web_video_subtitle_media.dart'
         kWebVideoGeneratedTrackLang,
         webVideoGeneratedSubtitleLanguage,
         webVideoGeneratedTrackKey;
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show isExternalSubtitleFilePathForMenu;
 import 'package:fushi/src/web_adblock/web_adblock_service.dart'
     show WebAdblockService, webAdblockServiceProvider;
 import 'package:fushi/src/media/video/web_video_shaders.dart';
@@ -113,10 +114,10 @@ import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost;
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show videoRemotePositionEpisodeAtPrefKey, videoRemotePositionEpisodePrefKey;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/app_ui_scale.dart';
@@ -131,6 +132,7 @@ import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 内置网页播放器（Windows）：**网页视频制卡队列重放的后台宿主**（可捕获档，软件 DRM，帧可截）。
 /// 用户看网页视频只用原生播放器页（「制卡优先」/「画质优先」两档同一套控件，拍板
@@ -424,7 +426,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 手机「在线搜索字幕」的执行体（候选按 id 记在里面，随本页释放）。
   late final RemoteOnlineSubtitleSearch _remoteOnlineSubtitles =
       RemoteOnlineSubtitleSearch(
-        registry: _appModel.subtitleSearchRegistry,
+        registry: _appModel.downloadCenter.subtitleSearchRegistry,
         preferredLanguageFor: AppSubtitleWorkbenchHost(
           _appModel,
         ).preferredLanguageFor,
@@ -451,7 +453,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 窗口全屏（Fushi 切的）与站点 DOM 全屏分开记（[WebVideoHostFullscreen]，BUG-5414 备注）。
   final WebVideoHostFullscreen _fullscreen = WebVideoHostFullscreen();
 
-  bool _pausedForLookup = false;
+  /// 查词按住播放的记账（与本地视频页同一个 [PlaybackHoldSet]）。
+  late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
+    CallbackPlaybackHoldTarget(
+      isPlaying: () => _controller.isPlaying,
+      pause: () => unawaited(_playbackHoldCommand = _pause()),
+      resume: () => unawaited(_playbackHoldCommand = _play()),
+    ),
+  );
+
+  /// 最近一次由持有集合下发的暂停 / 续播（手机遥控查词要等它做完再回读播放态）。
+  Future<void> _playbackHoldCommand = Future<void>.value();
   AudioCue? _lastLookupCue;
 
   OverlayEntry? _popupOverlayEntry;
@@ -473,7 +485,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       if (tracker == null || !tracker.isSampling) return null;
       return tracker.clock;
     },
-    idleTimeout: () => _appModel.readingIdleTimeout,
+    idleTimeout: () => _appModel.prefsRepo.readingIdleTimeout,
     focusHeldByOwnWindow: () =>
         GlobalLookupController.instance.desktopLookupInFlight,
     onApplied: (bool running, bool appForeground) =>
@@ -607,9 +619,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：撤掉查词暂停标记，随后
   /// [_popNestedPopupAt] 关栈时就不续播。
   @override
-  void dropLookupPauseMark() {
-    _pausedForLookup = false;
-  }
+  void dropLookupPauseMark() => _playbackHolds.surrender();
 
   /// 查词 / 制卡计数归属 = 观看时长同一身份（时钟 `mediaKey` = [WebVideoFushiPage.bookUid]），
   /// 与本地视频页 `_studyStatsIdentity` 同律；此前未覆写，网页档的查词 / 制卡只进汇总。
@@ -621,7 +631,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   ModuleId? get lookupHostModule => ModuleId.video;
 
   @override
-  ShortcutScope? get dictionaryPopupInputScope => ShortcutScope.video;
+  ShortcutSurface? get dictionaryPopupInputSurface => ShortcutSurface.video;
 
   @override
   Set<ShortcutAction> get dictionaryPopupForwardedActions => <ShortcutAction>{
@@ -634,7 +644,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return false;
     _popNestedPopupAt(_popup.lastVisibleIndex);
@@ -644,6 +654,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   @override
   void initState() {
     super.initState();
+    _controller.bindSeekBackend(_seekLedger);
     attachLookupCounter(_popup);
     _studyLifecycle = AppLifecycleListener(
       onStateChange: _onStudyLifecycleChanged,
@@ -726,7 +737,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Future<void> _initGuarded() async {
     try {
       await _init();
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // release 版 Windows 上 stdout 无人接收，debugPrint 等于丢弃——而 BUG-2230
       // 的立论就是「异常无归宿」。给了用户归宿（失败终态）就不能把诊断也扔了：
       // WebViewEnvironment.create 失败 / 资源缺失 / cookie 拷贝 IO 错这三类根因
@@ -783,7 +794,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     _studyClockGate.dispose();
     _studyAccrualClaim.release();
-    // 机器驱动的播放头不是用户的续播点，[_persistPosition] 自己会挡（[_playheadIsUsers]）。
+    // 机器驱动的播放头不是用户的续播点，[_recordProgress] 自己会挡（[_playheadIsUsers]）。
     unawaited(_flushPosition());
     final OverlayEntry? entry = _popupOverlayEntry;
     if (entry != null) {
@@ -800,6 +811,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     _session = null;
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
+    unawaited(_seekLedger.dispose());
     _popup.dispose();
     _searchRequests.dispose();
     _m3eChromeVisible.dispose();
@@ -816,7 +828,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       setState(() => _failReason = t.video_load_failed_not_found);
       return;
     }
-    final Uri? uri = Uri.tryParse(row.videoPath);
+    final Uri? uri = Uri.tryParse(rootRegistry.localPathOrEmpty(row.videoPath));
     if (uri == null || uri.host.isEmpty) {
       setState(() => _failReason = t.video_load_failed_not_found);
       return;
@@ -831,7 +843,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     if (!mounted) return;
     final WebVideoSession session = WebVideoSession(
       bookUid: widget.bookUid,
-      pageUrl: row.videoPath,
+      pageUrl: rootRegistry.localPathOrEmpty(row.videoPath),
       hosting: WebVideoHosting.builtin,
       softwareDrm: _softwareDrm,
       // Flutter 叠层画在 WebView 上面、WebView 照常收输入，整页始终是播放页。
@@ -885,7 +897,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final WebVideoPlaybackState? last = _state;
     _shaderActive = false;
     _state = null;
-    _dropSeekTarget();
+    _seekLedger.abort(); // 渲染进程没了：在途的 seek 不会再有回执
     final ({LoopbackGalAudioSource source, PcmFormat format})? pre =
         _preStartedAudio;
     _preStartedAudio = null;
@@ -913,6 +925,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   /// 每个文档加载完（会话已重投整轨）：重挂属于当前文档、整页导航会丢的页面状态。
   void _onDocumentReady() {
+    _seekLedger.abort(); // 上一份文档里在途的 seek 随文档一起没了
     unawaited(_setNativeSubtitlesHidden(_hideNativeSubtitles || _mineRunning));
     // BUG-2260：队列换集走 loadUrl 整页重载，上一份文档里的 chrome 隐藏 <style> 随之消失，
     // 之后每张卡都带控制条/分级提示。隐藏态归 Dart 所有，新文档就绪时按 _mineRunning 重挂。
@@ -921,7 +934,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   void _seedWarmPopup() {
     if (!mounted) return;
-    _popup.lowMemory = _appModel.lowMemoryMode;
+    _popup.lowMemory = _appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
     _syncPopupOverlay();
   }
@@ -939,7 +952,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final WebVideoTrackReselect r = _trackSel.reselect(
       updatedKey: updatedKey,
       preferredLanguage: webVideoPreferredSubtitleLanguage(
-        subtitleWorkbenchLanguage: _appModel.jimakuDefaultLanguage,
+        subtitleWorkbenchLanguage: _appModel.prefsRepo.jimakuDefaultLanguage,
         bookLanguage: _row?.language,
         defaultContentLanguage: _appModel.defaultContentLanguage,
       ),
@@ -958,7 +971,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       final bool generatedWasActive =
           _trackSel.activeKey != null &&
           _trackSel.activeKey == webVideoGeneratedTrackKey(_trackSel.videoKey);
-      _dropSeekTarget(); // 上一个视频的跳转目标对这一个没有意义
+      _seekLedger.abort(); // 上一个视频上在途的 seek 不会再有回执
       _trackSel.beginVideo(state.videoKey);
       _reselectTrack();
       _installGeneratedTrack(
@@ -985,7 +998,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       );
       // 机器驱动的播放头（队列重放期间 / 制卡宿主页全程）不算观看进度、不计观看时长。
       if (_playheadIsUsers) {
-        _maybePersistPosition(pos);
+        _maybeRecordProgress(pos);
         _syncWatchTracker();
       }
     }
@@ -1017,7 +1030,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
     if (_popup.hasVisiblePopup) {
@@ -1037,55 +1050,42 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   // 播放控制意图都记一笔 [_remoteControlRevision]（手机遥控据此判断查词期间电脑上有没有
   // 人动过播放，语义同 [VideoPlayerController.remoteControlRevision]）。
   //
-  // 每次 seek 带序号：glue / bridge 在途时把连发的 seek 合并成「落地后补发最后一个」，
-  // [_seekTargetMs] 记住最后一次的目标，回执（或没发出去）才清掉。连按 ←/→ 时相对跳转以它为
-  // 基准，而不是以还没追上的轮询位置为基准对同一落点反复 seek。回执可能永远不来（在途时整页
-  // 重载 / 换集，页面里的轮询随文档一起没了），所以目标只在 [_kSeekTargetLifetime] 内、且仍是
-  // 同一个视频时作数（[_relativeSeekBaseMs]），换视频时直接作废。
-  Future<void> _seekMs(int ms) async {
+  // seek 只有这一个出口。每次都先在控制器的 [SeekTracker] 里登记成在途（[cue] 非空 =
+  // 跳到这一句，高亮钉在它上面；否则是普通跳转，字幕按目标位置算），再带序号发给页面；
+  // glue / bridge 在途时把连发的 seek 合并成「落地后补发最后一个」。收场只听页面的事实
+  // （[_seekLedger]）：回执、没发出去、换了视频、换了文档、渲染进程没了。连按 ←/→ 的
+  // 相对跳转以在途目标为基准（[VideoPlayerController.resumePositionMs]），而不是以还没
+  // 追上的轮询位置为基准对同一落点反复 seek。
+  Future<void> _seekMs(int ms, {AudioCue? cue}) async {
     _remoteControlRevision++;
-    final int id = ++_seekSeq;
-    _seekTargetMs = ms;
-    _seekTargetAt = DateTime.now();
+    if (cue != null) {
+      unawaited(_controller.skipToCue(cue));
+    } else {
+      _controller.notifyExternalSeek(ms);
+    }
+    final int id = _seekLedger.begin();
     final Object? result = await _js('window.__fushiWebVideo.seek($ms, $id)');
-    if (!mounted || id != _seekSeq) return;
-    if (result != 'bridge' && result != 'direct') _dropSeekTarget();
+    if (result != 'bridge' && result != 'direct') _seekLedger.notSent(id);
   }
 
-  int _seekSeq = 0;
-  int? _seekTargetMs;
-  DateTime? _seekTargetAt;
+  /// 站点 `<video>` 上在途的 seek：本页控制器的 seek 后端
+  /// （[VideoPlayerController.bindSeekBackend]）。
+  final WebVideoSeekLedger _seekLedger = WebVideoSeekLedger();
 
   /// seek 回执写日志的判据与限流状态（与播放器后端同一份，BUG-4186 诊断）。
   final WebVideoSeekDoneLog _seekDoneLog = WebVideoSeekDoneLog();
 
-  /// bridge 单次 seek 最长 4 s 超时，再留一次排队补发的余量。
-  static const Duration _kSeekTargetLifetime = Duration(seconds: 9);
-
-  void _dropSeekTarget() {
-    _seekTargetMs = null;
-    _seekTargetAt = null;
-  }
-
-  int _relativeSeekBaseMs() {
-    final int? target = _seekTargetMs;
-    final DateTime? at = _seekTargetAt;
-    if (target != null &&
-        at != null &&
-        DateTime.now().difference(at) <= _kSeekTargetLifetime) {
-      return target;
-    }
-    _dropSeekTarget();
-    return _state?.positionMs ?? 0;
-  }
+  int _relativeSeekBaseMs() =>
+      _controller.resumePositionMs?.sinkMs ?? _state?.positionMs ?? 0;
 
   void _onSeekDone(WebVideoSeekDone? done) {
     if (done == null) return;
     final String? line = _seekDoneLog.lineFor(done);
     if (line != null) ErrorLogService.instance.log('web_video', line);
-    if (done.id == null || done.id == _seekSeq) _dropSeekTarget();
+    _seekLedger.done(id: done.id, ok: done.ok);
   }
 
+  @startsPlayback
   Future<void> _play() {
     _remoteControlRevision++;
     return _js('window.__fushiWebVideo.play()');
@@ -1134,29 +1134,25 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   // ── 进度 / 统计登记（与视频页远端分支同口径）──────────────────────────
 
-  void _maybePersistPosition(int posMs) {
+  void _maybeRecordProgress(int posMs) {
     final int sec = posMs ~/ 1000;
     if (sec == _lastPersistedSec) return;
     _lastPersistedSec = sec;
-    unawaited(_persistPosition(posMs));
+    unawaited(_recordProgress(posMs));
   }
 
-  /// 续播点写库的唯一出口（每秒一次的 [_maybePersistPosition]、dispose / 切宿主档的
-  /// [_flushPosition] 都经这里），所以「不是用户的播放头不写」只在这里判一次。
-  Future<void> _persistPosition(int posMs) async {
-    if (!_playheadIsUsers) return;
-    if (posMs < kWebVideoMinPersistPositionMs || _row == null) return;
-    final int now = DateTime.now().millisecondsSinceEpoch;
+  /// 续播点写库的唯一出口（每秒一次的 [_maybeRecordProgress]、dispose / 切宿主档的
+  /// [_flushPosition] 都经这里），所以「不是用户的播放头不写」只在这里判一次。进度表按
+  /// 远端流的门槛记（[VideoProgressSource.remotePlayback]：近起点不算看过）。
+  Future<void> _recordProgress(int posMs) async {
+    if (!_playheadIsUsers || _row == null) return;
     try {
-      await _appModel.prefsRepo.setPref(
-        videoRemotePositionEpisodePrefKey(widget.bookUid, 0),
+      await VideoProgressStore.of(_appModel.database).record(
+        VideoProgressKey(widget.bookUid),
         posMs,
+        source: VideoProgressSource.remotePlayback,
+        durationMs: _state?.durationMs,
       );
-      await _appModel.prefsRepo.setPref(
-        videoRemotePositionEpisodeAtPrefKey(widget.bookUid, 0),
-        now,
-      );
-      await widget.repo.updatePosition(widget.bookUid, posMs, playedAt: now);
     } catch (e) {
       ErrorLogService.instance.log('web_video', 'persist: $e');
     }
@@ -1165,7 +1161,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Future<void> _flushPosition() async {
     final int? pos = _state?.positionMs;
     if (pos == null) return;
-    await _persistPosition(pos);
+    await _recordProgress(pos);
   }
 
   /// 每条站点播放快照都过一次（队列重放 / 制卡宿主页除外，见 [_playheadIsUsers]）：按需建 tracker、采样没在
@@ -1180,7 +1176,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       // 计时开始方式（与小说 / 本地视频页同一偏好）：赶在 tracker 第一次报播放态之前。
       if (!_studyStartModeApplied) {
         _studyStartModeApplied = true;
-        _studyClockGate.applyStartMode(_appModel.readerStudyClockStartMode);
+        _studyClockGate.applyStartMode(
+          _appModel.prefsRepo.readerStudyClockStartMode,
+        );
       }
       tracker = VideoWatchTracker(
         bookUid: widget.bookUid,
@@ -1192,7 +1190,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           mediaKey: widget.bookUid,
           title: row.title,
           // 起表时再由计时门从设置刷（[applyStudyClockRun]）。
-          idleTimeout: _appModel.readingIdleTimeout,
+          idleTimeout: _appModel.prefsRepo.readingIdleTimeout,
           // 与浏览器扩展视频同时播放时只一边入账时长（[VideoStudyAccrualArbiter]）。
           isActive: () => _studyAccrualClaim.timeAllowed,
           onWriteError: (Object e, StackTrace st) => ErrorLogService.instance
@@ -1200,9 +1198,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           deferWrite: ExitFlushRegistry.instance.defer,
         ),
         loadCoverage: () =>
-            db.getPref(videoWatchCoveragePrefKey(widget.bookUid)),
-        saveCoverage: (String json) =>
-            db.setPref(videoWatchCoveragePrefKey(widget.bookUid), json),
+            db.getMediaPlayCoverage(kMediaPlayCoverageVideo, widget.bookUid),
+        saveCoverage: (String json) => db.setMediaPlayCoverage(
+          kMediaPlayCoverageVideo,
+          widget.bookUid,
+          json,
+        ),
         onPlayingChanged: _studyClockGate.setPlaying,
       )..attach(_controller);
       _watchTracker = tracker;
@@ -1280,7 +1281,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final String videoKey = _trackSel.videoKey;
     final String href = _state?.href.isNotEmpty == true
         ? _state!.href
-        : row.videoPath;
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     final String sentence = fieldSentence.isEmpty
         ? simultaneousCueText(_controller.cueStreamOwning(cue), cue)
         : fieldSentence;
@@ -1310,8 +1311,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final RemoteMineResult? res;
     try {
       res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () =>
-            _appModel.createRemoteMiningService().mineImmersion(payload),
+        mineDirect: () => _appModel.syncHost
+            .createRemoteMiningService()
+            .mineImmersion(payload),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',
@@ -1761,15 +1763,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         final String tempDir = (await AppPaths.sessionTempDirectory()).path;
         final MiningMediaCompression compression =
             MiningMediaCompression.resolve(
-              imageTier: _appModel.miningImageQuality,
-              audioTier: _appModel.miningAudioQuality,
-              format: _appModel.videoMiningAnimatedFormat,
+              imageTier: _appModel.prefsRepo.miningImageQuality,
+              audioTier: _appModel.prefsRepo.miningAudioQuality,
+              format: _appModel.prefsRepo.videoMiningAnimatedFormat,
             );
         // 图片模式按目标模板生效（模板不原样渲染图片字段时片段改动图），录之前定下：
         // 动图 / 片段模式要在重放期间连续采帧，静图模式只截中点一张。
         final VideoMiningImageMode imageMode =
             await resolveTargetMiningImageMode(
-              _appModel.videoMiningImageMode,
+              _appModel.prefsRepo.videoMiningImageMode,
               repo: ref.read(ankiRepositoryProvider),
             );
         final WebMineReplayRunner runner = WebMineReplayRunner(
@@ -1913,7 +1915,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           cueSentence: row.cueSentence,
           documentTitle: title,
           source: AnkiMiningSource.video,
-          bookTitleTag: _appModel.autoAddBookNameToTags
+          bookTitleTag: _appModel.prefsRepo.autoAddBookNameToTags
               ? BaseAnkiRepository.sanitizeTitleTag(title)
               : null,
           imageMode: media.imageMode,
@@ -1926,13 +1928,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           // 缺音频只记一条诊断日志（行落卡后直接出表，见 [WebMineQueueStore.markDone]），
           // 不整行报废。
           requireAudio: false,
-          stillFormat: _appModel.videoMiningStillFormat,
+          stillFormat: _appModel.prefsRepo.videoMiningStillFormat,
         ),
         compression: compression,
         tempDir: tempDir,
         repo: ref.read(ankiRepositoryProvider),
       );
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('web_video.mineQueue', e, st);
       await _mineQueue.markFailed(row.id, '$e');
       return '$e';
@@ -2010,9 +2012,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       compression: compression,
       tempDir: tempDir,
       imageMode: mode,
-      format: _appModel.videoMiningAnimatedFormat,
-      stillFormat: _appModel.videoMiningStillFormat,
-      clipFormat: _appModel.videoMiningClipFormat,
+      format: _appModel.prefsRepo.videoMiningAnimatedFormat,
+      stillFormat: _appModel.prefsRepo.videoMiningStillFormat,
+      clipFormat: _appModel.prefsRepo.videoMiningClipFormat,
     );
     final Uint8List? cover = res.gifBytes;
     if (!res.ok || cover == null) {
@@ -2171,10 +2173,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }) async {
     final String term = subtitleLookupTerm(sentence, graphemeIndex);
     if (term.isEmpty) return;
-    if (_controller.isPlaying) {
-      _pausedForLookup = true;
-      unawaited(_pause());
-    }
+    _playbackHolds.acquire(PlaybackHoldReason.lookup);
     _lastLookupCue = resolveVideoLookupAnchorCue(
       overrideCue: overrideCue,
       currentCue: _controller.currentCue,
@@ -2262,10 +2261,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
     setState(() => _popup.dismissAt(index));
     if (!_popup.hasVisiblePopup) {
-      if (_pausedForLookup) {
-        _pausedForLookup = false;
-        unawaited(_play());
-      }
+      _playbackHolds.release(PlaybackHoldReason.lookup);
       _focusOwnership.reclaim(FocusReclaimCause.popupDismissed);
     }
   }
@@ -2396,7 +2392,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 短 / 长步进（键盘 ←/→ 与 Shift+←/→、手机遥控步进键）：秒数与本地视频页同一份
   /// asbplayer 配置（seekSeconds / longSeekSeconds），用的时候现读，设置页改了立即生效。
   VideoAsbplayerConfig get _asbConfig =>
-      VideoAsbplayerConfig.decode(_appModel.videoAsbplayerConfig);
+      VideoAsbplayerConfig.decode(_appModel.prefsRepo.videoAsbplayerConfig);
 
   int get _shortSeekMs => _asbConfig.seekSeconds * 1000;
 
@@ -2578,7 +2574,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     if (row == null || state == null) return null;
     return webVideoBookSubtitleEpisode(
       bookUid: widget.bookUid,
-      bookVideoPath: row.videoPath,
+      bookVideoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       title: row.title,
       href: state.href,
       audioTrack: state.siteAudioTrackCurrent,
@@ -2588,10 +2584,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 重进时读回这本书登记的生成字幕（`subtitleSource`，由管线落点写）：文件还在就作为生成
   /// 字幕轨装上（站点视频 key 还没到时，到了再挂）。
   Future<void> _restoreGeneratedSubtitle(VideoBookRow row) async {
-    final String? source = row.subtitleSource;
-    if (source == null ||
-        !isExternalSubtitleFilePathForMenu(source) ||
-        !await File(source).exists()) {
+    final String source;
+    if (localSubtitleFileOf(row.subtitleSource) case final String path
+        when await File(path).exists()) {
+      source = path;
+    } else {
       return;
     }
     final List<AudioCue> cues = await loadVideoRemoteSubtitleFile(
@@ -2645,6 +2642,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       return;
     }
     final VideoRemotePlaybackBinding binding = VideoRemotePlaybackBinding(
+      // 手机遥控查词与页内查词同一份记账。
+      playbackHolds: _playbackHolds,
+      playbackHoldsSettled: () => _playbackHoldCommand,
       identity: _remoteIdentity,
       title: () {
         final VideoBookRow? row = _row;
@@ -2733,13 +2733,15 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     final VideoRemotePlaybackBinding? previous = _remoteBinding;
     _remoteBinding = binding;
-    _appModel.videoRemoteHost.register(binding);
-    if (previous != null) _appModel.videoRemoteHost.unregister(previous);
+    _appModel.syncHost.videoRemoteHost.register(binding);
+    if (previous != null) {
+      _appModel.syncHost.videoRemoteHost.unregister(previous);
+    }
   }
 
   void _unregisterRemote() {
     final VideoRemotePlaybackBinding? binding = _remoteBinding;
-    if (binding != null) _appModel.videoRemoteHost.unregister(binding);
+    if (binding != null) _appModel.syncHost.videoRemoteHost.unregister(binding);
     _remoteBinding = null;
   }
 
@@ -2781,8 +2783,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       startMs: startMs,
       endMs: endMs,
       cues: _controller.cues,
-      headPadMs: _appModel.miningAudioHeadPadMs,
-      tailPadMs: _appModel.miningAudioTailPadMs,
+      headPadMs: _appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: _appModel.prefsRepo.miningAudioTailPadMs,
     );
     return (
       clipStartMs: miningClipTimeMs(padded.startMs, anchor.delayMs),
@@ -2896,7 +2898,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       );
       return;
     }
-    if (await isLocalVideoResourceMissing(row.videoPath)) {
+    if (await isLocalVideoResourceMissing(
+      rootRegistry.tryResolveNullable(row.videoPath),
+    )) {
       throw favoriteSourceUnavailableException(
         FavoriteVideoOriginFailure.localFileMissing,
       );
@@ -2935,7 +2939,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
     final String href = _state?.href.isNotEmpty == true
         ? _state!.href
-        : row.videoPath;
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     final String videoKey = _trackSel.videoKey;
     Future<void> enqueue() async {
       await _mineQueue.enqueue(
@@ -2962,17 +2966,18 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         selection.endMs,
       );
       final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () => _appModel.createRemoteMiningService().mineImmersion(
-          ImmersionMinePayload(
-            fields: parsed.fields,
-            sentence: sentence,
-            cueSentence: selection.cueSentence,
-            documentTitle: _barTitle(row),
-            youtubeVideoId: youtubeId,
-            clipStartMs: window.clipStartMs,
-            clipEndMs: window.clipEndMs,
-          ),
-        ),
+        mineDirect: () =>
+            _appModel.syncHost.createRemoteMiningService().mineImmersion(
+              ImmersionMinePayload(
+                fields: parsed.fields,
+                sentence: sentence,
+                cueSentence: selection.cueSentence,
+                documentTitle: _barTitle(row),
+                youtubeVideoId: youtubeId,
+                clipStartMs: window.clipStartMs,
+                clipEndMs: window.clipEndMs,
+              ),
+            ),
         enqueue: enqueue,
         onFallback: (String reason) => ErrorLogService.instance.log(
           'web_video.mine',
@@ -3002,13 +3007,10 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncPopupOverlay());
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool m3e = videoM3eChrome(context);
     // 失败 / 加载态的页底：M3E（非墨水屏）深色模式与播放页同一块黑底、日间模式是
     // 面板方案的浅色 surface（[videoM3ePanelBackdrop]），正文进面板主题；
     // Apple / 墨水屏保持主题页底（墨水屏不铺大面积黑）。
-    final Color? stateBackground = videoM3ePanelNeutral(context)
-        ? videoM3ePanelBackdrop(cs)
-        : null;
+    final Color? stateBackground = VideoPanelSkin.of(context).stateBackdrop(cs);
     final String? fail = _failReason;
     if (fail != null) {
       return Scaffold(
@@ -3052,7 +3054,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           // 画在 Scaffold 底色上，整页黑底会让它变成黑条（标题按 onSurface 取色，
           // 浅色主题下黑字压黑底看不见）。M3E：顶栏是与原生播放器同一套深色浮动
           // 胶囊，整页黑底，胶囊浮在画面上方的黑带里。
-          backgroundColor: m3e ? Colors.black : cs.surface,
+          backgroundColor: FushiRoleColors.of(context).playerPageBackground,
           appBar: _fullscreen.chromeHidden
               ? null
               : _buildChromeBar(row: row, cs: cs),
@@ -3135,12 +3137,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     VideoBookRow? row,
     required ColorScheme cs,
   }) {
-    if (!videoM3eChrome(context)) {
-      return row == null ? FushiAppBar() : _buildAppBar(row, cs);
-    }
-    return PreferredSize(
-      preferredSize: const Size.fromHeight(_kM3eStripHeight),
-      child: _buildM3eTopBar(row),
+    return fushiAppBarBySkin(
+      context,
+      material: () => PreferredSize(
+        preferredSize: const Size.fromHeight(_kM3eStripHeight),
+        child: _buildM3eTopBar(row),
+      ),
+      apple: () => row == null ? FushiAppBar() : _buildAppBar(row, cs),
     );
   }
 
@@ -3289,7 +3292,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
     final List<FushiAdaptiveAction> actions = row == null
         ? const <FushiAdaptiveAction>[]
-        : _webBarActions(m3e: true);
+        : _webBarActions(_WebBarForm.capsule);
     return SafeArea(
       bottom: false,
       child: SizedBox(
@@ -3344,17 +3347,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   /// 顶栏动作（M3E 与 Apple 同一组、同一顺序）。列表**末尾优先级最高**
   /// （[FushiAdaptiveActionStrip.foldFromStart]）：窗口窄到放不下时先收进
-  /// 「⋯」的是最左的宿主 / 超分档，全屏与字幕列表最后收。[m3e] 决定平铺形态：
-  /// true = M3E 浮动胶囊里的 [VideoM3eIconButton]，false = Apple 顶栏的
-  /// [FushiIconButtonControl] / [FushiPopupMenuButton]。
-  List<FushiAdaptiveAction> _webBarActions({required bool m3e}) {
+  /// 「⋯」的是最左的宿主 / 超分档，全屏与字幕列表最后收。[form] 决定平铺形态
+  /// （[_WebBarForm]）。
+  List<FushiAdaptiveAction> _webBarActions(_WebBarForm form) {
+    final bool capsule = form == _WebBarForm.capsule;
     Widget iconButton({
       required String tooltip,
       required Widget icon,
       required VoidCallback? onPressed,
       bool selected = false,
       VideoM3eButtonTone tone = VideoM3eButtonTone.neutral,
-    }) => m3e
+    }) => capsule
         ? _m3eIconAction(
             tooltip: tooltip,
             icon: icon,
@@ -3402,7 +3405,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       required PopupMenuItemBuilder<T> itemBuilder,
       required PopupMenuItemSelected<T> onSelected,
       bool selected = false,
-    }) => m3e
+    }) => capsule
         ? _m3eMenuButton<T>(
             menuKey: menuKey,
             tooltip: tooltip,
@@ -3645,7 +3648,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           moreKey: const ValueKey<String>('web-video-top-actions-more'),
           foldFromStart: true,
           reservedWidth: FushiAdaptiveActionStrip.titleBarReservedWidth,
-          actions: _webBarActions(m3e: false),
+          actions: _webBarActions(_WebBarForm.titleBar),
         ),
       ],
     );
@@ -3663,33 +3666,35 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       child: VideoSubtitleJumpPanel(
         key: const ValueKey<String>('web-video-subtitle-jump-panel'),
         controller: _controller,
-        onTapCue: (AudioCue cue) {
-          _controller.skipToCue(cue);
-          unawaited(_seekMs(cue.startMs));
-        },
+        onTapCue: (AudioCue cue) => unawaited(_seekMs(cue.startMs, cue: cue)),
         onLookupCue: _handleListLookup,
         hitTester: _listHitTester,
         onCopyCue: _copyCue,
         onFavoriteCue: _toggleFavoriteCue,
         isCueFavorited: _isCueFavorited,
         fontFamily: _appModel.subtitleFontFamily,
-        initialAutoScroll: _appModel.videoSubtitleListAutoScroll,
-        onAutoScrollChanged: (bool value) =>
-            unawaited(_appModel.setVideoSubtitleListAutoScroll(value)),
-        initialTapLookup: _appModel.videoSubtitleListTapLookup,
-        onTapLookupChanged: (bool value) =>
-            unawaited(_appModel.setVideoSubtitleListTapLookup(value)),
-        initialShowEffects: _appModel.videoSubtitleListShowEffects,
-        onShowEffectsChanged: (bool value) =>
-            unawaited(_appModel.setVideoSubtitleListShowEffects(value)),
-        initialFilter: videoSubtitleListFilterFromName(
-          _appModel.videoSubtitleListFilter,
+        initialAutoScroll: _appModel.prefsRepo.videoSubtitleListAutoScroll,
+        onAutoScrollChanged: (bool value) => unawaited(
+          _appModel.prefsRepo.setVideoSubtitleListAutoScroll(value),
         ),
-        onFilterChanged: (VideoSubtitleListFilter value) =>
-            unawaited(_appModel.setVideoSubtitleListFilter(value.name)),
-        initialFontScaleIndex: _appModel.videoSubtitleListFontScaleIndex,
-        onFontScaleIndexChanged: (int value) =>
-            unawaited(_appModel.setVideoSubtitleListFontScaleIndex(value)),
+        initialTapLookup: _appModel.prefsRepo.videoSubtitleListTapLookup,
+        onTapLookupChanged: (bool value) =>
+            unawaited(_appModel.prefsRepo.setVideoSubtitleListTapLookup(value)),
+        initialShowEffects: _appModel.prefsRepo.videoSubtitleListShowEffects,
+        onShowEffectsChanged: (bool value) => unawaited(
+          _appModel.prefsRepo.setVideoSubtitleListShowEffects(value),
+        ),
+        initialFilter: videoSubtitleListFilterFromName(
+          _appModel.prefsRepo.videoSubtitleListFilter,
+        ),
+        onFilterChanged: (VideoSubtitleListFilter value) => unawaited(
+          _appModel.prefsRepo.setVideoSubtitleListFilter(value.name),
+        ),
+        initialFontScaleIndex:
+            _appModel.prefsRepo.videoSubtitleListFontScaleIndex,
+        onFontScaleIndexChanged: (int value) => unawaited(
+          _appModel.prefsRepo.setVideoSubtitleListFontScaleIndex(value),
+        ),
         hoverAutoLookupEnabled: ReaderFushiSource.instance.hoverAutoLookup,
         hoverLookupModifier: ReaderFushiSource.instance.hoverLookupModifier,
         onClose: _toggleList,
@@ -3709,3 +3714,8 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     );
   }
 }
+
+/// 网页视频顶栏动作的平铺形态：[capsule] = M3E 浮动胶囊里的
+/// [VideoM3eIconButton]；[titleBar] = Apple 顶栏的 [FushiIconButtonControl] /
+/// [FushiPopupMenuButton]。
+enum _WebBarForm { capsule, titleBar }

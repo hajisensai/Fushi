@@ -73,13 +73,12 @@ void main() {
     () {
       // Source-scan guard (BUG-089): the cause must still surface via
       // logMineFailure — now consolidated inside the single describeMineOutcome
-      // helper, which all 5 call sites route through (no bare
+      // helper, which all 4 call sites route through (no bare
       // `t.card_export_failed` toast). These pages embed real WebViews / platform
       // channels and cannot be widget-tested directly, so we guard at the source.
       final List<String> callSites = <String>[
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
         'lib/src/pages/implementations/reader_fushi_page.dart',
-        'lib/src/pages/implementations/floating_dict_page.dart',
         'lib/src/pages/implementations/video_fushi_page.dart',
         'lib/src/models/app_model.dart',
       ];

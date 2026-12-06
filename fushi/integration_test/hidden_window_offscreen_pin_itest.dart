@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/main.dart' as app;
 import 'package:fushi/src/startup/test_root_shared_preferences.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/legacy_support_dir_migration.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
@@ -38,7 +39,12 @@ void main() {
     isolateSharedPreferencesUnderTestRoot();
     await migrateLegacySupportDir();
     final AppPaths paths = await AppPaths.resolve();
-    final FushiDatabase db = FushiDatabase(paths.supportRoot.path);
+    // 开的是 app 真实数据根：与 app.main() 走同一扇升级门（PendingSegment 拒绝、升级前
+    // 快照），不能用测试上下文把旧库半套迁到 183。测试根是新装库时走 onCreate，不受影响。
+    final FushiDatabase db = FushiDatabase(
+      paths.supportRoot.path,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
       await db.setPrefTyped<bool>('first_time_setup', false);
       await db.setPrefTyped<bool>('onboarding_completed', true);

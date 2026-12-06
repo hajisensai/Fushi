@@ -1,6 +1,3 @@
-import 'dart:isolate';
-
-import 'package:drift/isolate.dart' show DriftIsolate;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -14,8 +11,6 @@ import 'package:fushi/src/media/video/video_folder_collection_policy.dart'
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi/src/media/video/video_library_memo.dart'
     show entriesOfKind;
-import 'package:fushi/src/media/video/video_library_overview.dart'
-    show latestWatchAtByKey;
 import 'package:fushi/src/media/video/video_library_scrape_maps.dart'
     show
         buildCollectionScrapeMetaById,
@@ -27,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         CollectionScrapeMetaRow,
         FushiDatabase,
+        FushiSharedConnection,
         MediaCollectionItemRow,
         MediaCollectionRow,
         MediaKind,
@@ -34,8 +30,10 @@ import 'package:fushi_core/fushi_core.dart'
         VideoBookRow,
         VideoMetadataExtraRow,
         VideoMetadataWorkRow,
-        VideoWatchStatisticRow,
-        kActivityMediaVideo;
+        kActivityMediaVideo,
+        runIsolateWithRoots;
+import 'package:fushi_engine/stats/stat_facts.dart'
+    show StatRecency, loadStatRecency;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
@@ -68,7 +66,7 @@ class VideoHomeSlot {
 
 /// 选集要用的库级快照。[collectionIdByUid] / [sortIndexByUid] 按**裸 uid** 键控
 /// （复合键表经 [entriesOfKind] 换过来）；[watchAtByUid] / [legacyWatchAtByTitle] 是
-/// 本机播放统计的最近观看时刻（[buildVideoWatchRecency]）。
+/// 本机播放统计的最近观看时刻（[loadVideoWatchRecency]）。
 class VideoContinueInputs {
   const VideoContinueInputs({
     required this.collectionIdByUid,
@@ -76,7 +74,6 @@ class VideoContinueInputs {
     required this.sortIndexByUid,
     required this.watchAtByUid,
     required this.legacyWatchAtByTitle,
-    required this.durationMsOf,
     this.excludedUids = const <String>{},
     this.metadataWorkByCollection = const <int, VideoMetadataWorkRow>{},
     this.collectionScrapeMetaById = const <int, CollectionScrapeMetaRow>{},
@@ -87,9 +84,6 @@ class VideoContinueInputs {
   final Map<String, int> sortIndexByUid;
   final Map<String, DateTime> watchAtByUid;
   final Map<String, DateTime> legacyWatchAtByTitle;
-
-  /// 播放器记下的片长（`video_duration_pref`）；没播过 → null。
-  final int? Function(String bookUid) durationMsOf;
 
   /// 不进继续观看的本地条目（刮削认定的特典）。
   final Set<String> excludedUids;
@@ -135,7 +129,7 @@ class VideoContinueInputs {
                 ? slot.local!.completedAt != null
                 : slot.remote!.completedAt != null,
             durationMs: slot.local != null
-                ? durationMsOf(slot.local!.bookUid)
+                ? slot.local!.durationMs
                 : slot.remote!.durationMs,
           ),
       ];
@@ -262,7 +256,7 @@ List<VideoContinueCandidate> selectVideoContinueCandidates({
         CollectionMemberProgress(
           positionMs: book.lastPositionMs,
           completed: book.completedAt != null,
-          durationMs: inputs.durationMsOf(book.bookUid),
+          durationMs: book.durationMs,
         ).isFinished) {
       continue;
     }
@@ -391,10 +385,10 @@ Future<VideoLibraryMembership> loadVideoLibraryMembership(
 
 /// 闭包只捕获本函数的两个参数（都可发送），不碰调用方的库对象。
 Future<VideoLibraryMembership> _loadVideoLibraryMembershipInBackground(
-  DriftIsolate connection,
+  FushiSharedConnection connection,
   List<VideoBookRow> books,
-) => Isolate.run<VideoLibraryMembership>(() async {
-  final FushiDatabase db = FushiDatabase.shared(await connection.connect());
+) => runIsolateWithRoots<VideoLibraryMembership>(() async {
+  final FushiDatabase db = await connection.open();
   try {
     return await _loadVideoLibraryMembershipHere(db, books);
   } finally {
@@ -452,29 +446,23 @@ typedef VideoWatchRecency = ({
   Map<String, DateTime> legacyByTitle,
 });
 
-/// watch-stats 全量行 + `study_segments` 最近时刻 → [VideoWatchRecency]。
-///
-/// v39 新行按 bookUid 键控；迁移遗留 NULL-uid 行按 title 建回退映射。v92 起
-/// `video_watch_statistics` 冻结为 legacy 只读，新的观看只写 `study_segments`：两处
-/// 的 (uid, 时刻) 一起喂 [latestWatchAtByKey]，同 uid 取最大。无身份判定 NULL 与 ''
-/// 都算（'' 行进不了任何 uid 匹配，落标题回退才不会从「最近观看」消失）。首页的全量
-/// 与窄刷新、速览的现读都走这里，映射逐字节一致。
-VideoWatchRecency buildVideoWatchRecency(
-  List<VideoWatchStatisticRow> watchRows,
-  Map<String, int> segmentEndAtByUid,
-) => (
-  byUid: latestWatchAtByKey(<(String, int)>[
-    for (final VideoWatchStatisticRow r in watchRows)
-      if (r.bookUid case final String uid when uid.isNotEmpty)
-        (uid, r.lastModified),
-    for (final MapEntry<String, int> e in segmentEndAtByUid.entries)
-      if (e.key.isNotEmpty) (e.key, e.value),
-  ]),
-  legacyByTitle: latestWatchAtByKey(<(String, int)>[
-    for (final VideoWatchStatisticRow r in watchRows)
-      if (r.bookUid == null || r.bookUid!.isEmpty) (r.title, r.lastModified),
-  ]),
+/// 视频域的 [StatRecency]（事实面上的唯一「最近观看」投影）→ [VideoWatchRecency]。
+VideoWatchRecency videoWatchRecencyOf(StatRecency recency) => (
+  byUid: _epochMsToDateTime(recency.byKey),
+  legacyByTitle: _epochMsToDateTime(recency.legacyByTitle),
 );
+
+Map<String, DateTime> _epochMsToDateTime(Map<String, int> ms) =>
+    <String, DateTime>{
+      for (final MapEntry<String, int> e in ms.entries)
+        e.key: DateTime.fromMillisecondsSinceEpoch(e.value),
+    };
+
+/// 当前 Profile 的「最近观看」：经共享事实面（[loadStatRecency]）取，遵守 Profile
+/// 隔离与 legacy 可见性。视频页的全量 / 窄刷新、侧栏速览的现读都走这里，与首页
+/// 「继续观看」同一份投影。
+Future<VideoWatchRecency> loadVideoWatchRecency(FushiDatabase db) =>
+    loadStatRecency(db, kActivityMediaVideo).then(videoWatchRecencyOf);
 
 /// 首页可见的远端占位（不过任何筛选）：「显示远端条目」开着、清单没失败、对端没
 /// 上锁（或本次会话已解锁），且本机同一合集里没有同一集（BUG-2978）。首页与速览
@@ -525,9 +513,7 @@ class VideoContinueLibrary {
   final Map<int, VideoMetadataWorkRow> metadataWorkByCollection;
   final Map<int, CollectionScrapeMetaRow> collectionScrapeMetaById;
 
-  VideoContinueInputs inputs({
-    required int? Function(String bookUid) durationMsOf,
-  }) => VideoContinueInputs(
+  VideoContinueInputs inputs() => VideoContinueInputs(
     collectionIdByUid: entriesOfKind<int>(
       primaryCollectionByEntry,
       MediaKind.video,
@@ -536,7 +522,6 @@ class VideoContinueLibrary {
     sortIndexByUid: entriesOfKind<int>(memberSortIndex, MediaKind.video),
     watchAtByUid: recency.byUid,
     legacyWatchAtByTitle: recency.legacyByTitle,
-    durationMsOf: durationMsOf,
     excludedUids: localExtraBookUids,
     metadataWorkByCollection: metadataWorkByCollection,
     collectionScrapeMetaById: collectionScrapeMetaById,
@@ -555,11 +540,7 @@ Future<VideoContinueLibrary> loadVideoContinueLibrary(
   final Future<VideoLibraryMembership> membershipF = booksF.then(
     (List<VideoBookRow> books) => loadVideoLibraryMembership(db, books: books),
   );
-  final Future<List<VideoWatchStatisticRow>> watchRowsF = db
-      .getAllVideoWatchStatistics();
-  final Future<Map<String, int>> segmentsF = db.getLatestStudyEndAtByMedia(
-    kActivityMediaVideo,
-  );
+  final Future<VideoWatchRecency> recencyF = loadVideoWatchRecency(db);
   final Future<List<VideoMetadataExtraRow>> extrasF = db
       .getAllVideoMetadataExtras();
   final Future<List<VideoMetadataWorkRow>> worksF = db
@@ -572,8 +553,7 @@ Future<VideoContinueLibrary> loadVideoContinueLibrary(
     collectionsF,
     booksF,
     membershipF,
-    watchRowsF,
-    segmentsF,
+    recencyF,
     extrasF,
   ]);
   final List<MediaCollectionRow> collections = await collectionsF;
@@ -586,7 +566,7 @@ Future<VideoContinueLibrary> loadVideoContinueLibrary(
       for (final MediaCollectionRow c in collections) c.id: c,
     },
     memberSortIndex: membership.memberSortIndex,
-    recency: buildVideoWatchRecency(await watchRowsF, await segmentsF),
+    recency: await recencyF,
     localExtraBookUids: videoLocalExtraBookUids(await extrasF),
     metadataWorkByCollection: buildVideoWorksByCollection(await worksF),
     collectionScrapeMetaById: buildCollectionScrapeMetaById(

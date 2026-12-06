@@ -31,6 +31,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 const Duration _kSaveDebounce = Duration(milliseconds: 600);
 
@@ -71,6 +73,8 @@ class _KavitaServerSettingsSectionState
     try {
       final int count = (await _bookService(appModel).cachedBookKeys()).length;
       if (mounted) setState(() => _cachedBookCount = count);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('KavitaServerSettings.count', error, stack);
     }
@@ -81,6 +85,8 @@ class _KavitaServerSettingsSectionState
     KavitaCacheCleanup? result;
     try {
       result = await _bookService(appModel).clearCache();
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('KavitaServerSettings.clear', error, stack);
     }
@@ -112,7 +118,6 @@ class _KavitaServerSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     if (!_loaded) {
       _loaded = true;
       _drafts = <KavitaDraft>[

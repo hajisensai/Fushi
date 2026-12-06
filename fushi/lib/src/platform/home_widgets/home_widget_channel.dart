@@ -3,8 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Live Activity（iOS）/ 菜单栏播放条（macOS）与小组件按钮回调的原生通道门面
 /// （`fushi/apple/HomeWidgets/FushiHomeWidgets.swift`）。主屏小组件的快照不走这里，走与

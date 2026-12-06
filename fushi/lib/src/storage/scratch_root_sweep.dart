@@ -14,14 +14,14 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart'
     show
         fushiTestRootPath,
         legacySharedTempLeftovers,
         reclaimDeadScratchSessionsSync,
-        scratchRootDirectory;
+        scratchRootDirectory,
+        runIsolateWithRoots;
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -63,7 +63,7 @@ Future<ScratchRootSweepResult> sweepScratchRoot({
   required Directory scratchRoot,
   required List<Directory> legacyRoots,
   required Set<String> legacyNames,
-}) => Isolate.run(() {
+}) => runIsolateWithRoots(() {
   final List<String> failed = <String>[];
   final List<String> deleted = reclaimDeadScratchSessionsSync(
     scratchRoot,

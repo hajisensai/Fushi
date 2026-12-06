@@ -100,6 +100,7 @@ test('mobile-drawer 抽屉状态机全链（门控/底挂/让位/adopt/还原/�
   function flush() { while (captured.rafs.length) captured.rafs.shift()(); }
   const syncUi = () => captured.intervals[0](); // 脚本尾部第一支 setInterval = 900ms 轮询 syncUi（永久可指）
   const fsFire = () => (document._h.fullscreenchange || []).forEach((fn) => fn());
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(SRC, sandbox);
 

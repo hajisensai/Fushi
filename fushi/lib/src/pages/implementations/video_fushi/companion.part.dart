@@ -33,7 +33,7 @@ class _VideoCompanionPageAdapter implements VideoCompanionPage {
       collectionId: _state.widget.playlistCollectionId,
       title: _state._title ?? '',
       series: _state._playlistTitle,
-      coverPath: _state._bookRow?.coverPath,
+      coverPath: rootRegistry.tryResolveNullable(_state._bookRow?.coverPath),
       episodeIndex: episodes > 1 ? _state._currentEpisode : -1,
       episodeCount: episodes,
       playing: controller.isPlaying,
@@ -232,7 +232,9 @@ class _VideoCompanionPageAdapter implements VideoCompanionPage {
   /// The same pause as the in-page popup ([_VideoLookupFavorite]).
   @override
   void lookupOpened() {
-    if (_state.mounted) _state._pauseForLookup();
+    if (_state.mounted) {
+      _state._pauseForLookup(PlaybackHoldReason.companionLookup);
+    }
   }
 
   @override

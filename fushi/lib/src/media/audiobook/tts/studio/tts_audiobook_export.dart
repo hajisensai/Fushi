@@ -463,7 +463,7 @@ Future<String> exportTtsAudiobookM4b({
     throw const AudiobookExportFailure('export_failed', 'book not found');
   }
   final AudiobookRepository repo = AudiobookRepository(db);
-  final Audiobook? audiobook = await repo.findByBookKey(bookKey);
+  final Audiobook? audiobook = await repo.registrationForBook(bookKey);
   if (audiobook == null) {
     throw const AudiobookExportFailure('export_failed', 'no audiobook');
   }

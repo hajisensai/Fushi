@@ -56,38 +56,8 @@ void main() {
   });
 
   test('取消后还在排队的源不再发请求（优化清单 manga-17c）', () async {
-    final FushiDatabase database = FushiDatabase.forTesting(
-      NativeDatabase.memory(),
-    );
-    final Directory root = await Directory.systemTemp.createTemp(
-      'fushi-global-search-',
-    );
     final _CountingRuntime runtime = _CountingRuntime();
-    final MihonManager manager = MihonManager(
-      database: database,
-      rootDirectory: root,
-      runtime: runtime,
-    );
-    addTearDown(() async {
-      manager.dispose();
-      await database.close();
-      await root.delete(recursive: true);
-    });
-    await database.upsertMangaExtension(
-      MangaExtensionsCompanion.insert(
-        packageName: 'pkg',
-        name: 'Pkg',
-        versionCode: 1,
-        versionName: '1',
-        libVersion: '1.5',
-        language: 'all',
-        apkPath: 'pkg.apk',
-        apkSha256: 'x',
-        signerSha256: 'y',
-        installedAt: 0,
-      ),
-    );
-    await manager.reload();
+    final MihonManager manager = await _mountManager(runtime);
 
     final List<MangaSourceSearchRun> runs = <MangaSourceSearchRun>[
       for (int i = 0; i < 4; i++)
@@ -111,6 +81,38 @@ void main() {
       everyElement(MangaSearchRunStatus.loading),
     );
     expect(updates, 0);
+  });
+
+  test('prepare 取到的源默认筛选原样带进 search（PR #4724）', () async {
+    const List<MihonFilter> defaults = <MihonFilter>[
+      MihonFilter(
+        name: 'Sort',
+        kind: MihonFilterKind.select,
+        state: 2,
+        values: <String>['Latest', 'Popular', 'Rating'],
+      ),
+      MihonFilter(
+        name: 'Completed',
+        kind: MihonFilterKind.checkBox,
+        state: true,
+      ),
+    ];
+    final _CountingRuntime runtime = _CountingRuntime(filters: defaults);
+    final MihonManager manager = await _mountManager(runtime);
+    final List<MangaSourceSearchRun> runs = <MangaSourceSearchRun>[
+      MangaSourceSearchRun(const MihonGlobalSource(_row)),
+    ];
+
+    await MangaGlobalSearchRunner(mihonManager: manager).search(
+      runs: runs,
+      query: 'q',
+      isCancelled: () => false,
+      onRunUpdated: () {},
+    );
+
+    expect(runs.single.status, MangaSearchRunStatus.empty);
+    expect(runtime.filterFetches, 1, reason: '搜之前先 prepare() 取一次默认筛选');
+    expect(runtime.searchedFilters, <List<MihonFilter>>[defaults]);
   });
 
   test('isCloudflareError：类型化挑战包在 cause 链里也认（优化清单 manga-17d）', () {
@@ -157,9 +159,62 @@ void main() {
   });
 }
 
+/// 建一个只装了 `pkg` 扩展的 [MihonManager]，运行时换成 [runtime]。
+Future<MihonManager> _mountManager(_CountingRuntime runtime) async {
+  final FushiDatabase database = FushiDatabase.forTesting(
+    NativeDatabase.memory(),
+  );
+  final Directory root = await Directory.systemTemp.createTemp(
+    'fushi-global-search-',
+  );
+  final MihonManager manager = MihonManager(
+    database: database,
+    rootDirectory: root,
+    runtime: runtime,
+  );
+  addTearDown(() async {
+    manager.dispose();
+    await database.close();
+    await root.delete(recursive: true);
+  });
+  await database.upsertMangaExtension(
+    MangaExtensionsCompanion.insert(
+      packageName: 'pkg',
+      name: 'Pkg',
+      versionCode: 1,
+      versionName: '1',
+      libVersion: '1.5',
+      language: 'all',
+      apkPath: 'pkg.apk',
+      apkSha256: 'x',
+      signerSha256: 'y',
+      installedAt: 0,
+    ),
+  );
+  await manager.reload();
+  return manager;
+}
+
 class _CountingRuntime extends Fake implements MihonRuntime {
+  _CountingRuntime({this.filters = const <MihonFilter>[]});
+
+  /// 源的默认筛选：全局搜索与浏览页 / AI 操作目录共用 MihonSourceSession，搜之前先
+  /// prepare() 取它（PR #4724），再原样交给 [search]。
+  final List<MihonFilter> filters;
+  int filterFetches = 0;
   int searches = 0;
+  final List<List<MihonFilter>> searchedFilters = <List<MihonFilter>>[];
   void Function()? onSearch;
+
+  @override
+  Future<List<MihonFilter>> getFilters(
+    MihonExtensionRef extension,
+    MihonSource source, {
+    List<MihonPreference> preferences = const <MihonPreference>[],
+  }) async {
+    filterFetches++;
+    return filters;
+  }
 
   @override
   Future<MihonMangaPage> search(
@@ -171,6 +226,7 @@ class _CountingRuntime extends Fake implements MihonRuntime {
     List<MihonPreference> preferences = const <MihonPreference>[],
   }) async {
     searches++;
+    searchedFilters.add(filters);
     onSearch?.call();
     return const MihonMangaPage(items: <MihonManga>[], hasNextPage: false);
   }

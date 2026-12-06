@@ -312,7 +312,7 @@ class _AudiobookshelfItemPageState
         }
       }
       await _openBook(book);
-    } catch (e) {
+    } on Exception catch (e) {
       if (mounted) {
         FushiToast.show(
           msg: t.audiobookshelf_stream_failed(

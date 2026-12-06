@@ -5,7 +5,8 @@
 # **最新的 develop 尖端**上跑 `bug.dart settle`：每组同号文件里最早进入 develop 首父链
 # （`git log --first-parent --diff-filter=A`）的那份保留原号，其余依次改到下一个空号
 # （文件名 / 正文 H2 / 它进入 develop 那次合并改动里的引用一起改，范围外文件断言一字未变），
-# 再重建 docs/BUGS.md 索引（它在 .gitattributes 里是 merge=union，合并不冲突，但行序可能乱）。
+# 再重建 docs/BUGS.md 索引（本地合并走按索引行的合并驱动 fushi-bugs-index；没注册驱动的合并
+# 留下的乱序 / 重复行在这里一并理顺）。
 # 没有改动就什么都不提交。
 #
 # 判据是无状态的，不用 `github.event.before` / `github.sha`：
@@ -44,17 +45,31 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
         with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
           ref: develop
           # 首父链判据要完整历史。
           fetch-depth: 0
       # bug.dart 只用 dart:*，不需要 pub get。版本与 Flutter 3.50.0 自带的 Dart 一致。
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           sdk: '3.12.0'
       - name: Settle on the latest develop tip
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: publish
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # checkout 不留 token（persist-credentials: false），只有这一步拿它推送。
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           for attempt in 1 2 3 4 5; do
@@ -70,7 +85,7 @@ jobs:
             fi
             git add -A
             git commit --quiet -m "chore(bugs): settle BUG number collisions on $(git rev-parse --short=9 origin/develop)"
-            if git push origin HEAD:refs/heads/develop; then
+            if git push "$remote" HEAD:refs/heads/develop; then
               exit 0
             fi
             echo "::notice::第 ${attempt} 次推送被拒：develop 在收口期间前进了，丢弃本轮结果，按新尖端整轮重算"

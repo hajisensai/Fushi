@@ -36,7 +36,7 @@ EngineHostBindings _bindings({EngineLogSink? log, String? ffmpeg}) =>
       ffprobePathOverride: const HostNotYetWired('BUG-0000'),
       ffmpegRemoteInputRoute: const HostNotApplicable('test'),
       aacsDecryptionAvailable: true,
-      pdfTextSections: const HostNotApplicable('test'),
+      pdfium: const HostNotApplicable('test'),
       ocrSessionFactory: const HostNotApplicable('test'),
       ocrIsolateBootstrap: const HostNotApplicable('test'),
       platformSystemProxyReader: const HostNotApplicable('test'),
@@ -97,7 +97,7 @@ void main() {
 
     expect(table, isNot(contains('`ffmpegPathOverride`')));
     expect(table, contains('| `ffprobePathOverride` | 未接 | BUG-0000 |'));
-    expect(table, contains('| `pdfTextSections` | 不适用 | test |'));
+    expect(table, contains('| `pdfium` | 不适用 | test |'));
   });
 
   test('守卫：EngineHostBindings 的每个 HostSlot 字段都进了槽位表', () {

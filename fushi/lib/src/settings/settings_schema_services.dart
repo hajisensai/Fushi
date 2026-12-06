@@ -1,3 +1,4 @@
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
@@ -15,9 +16,10 @@ import 'package:fushi/src/pages/implementations/kavita/kavita_server_settings_se
 import 'package:fushi/src/pages/implementations/music/music_server_settings.dart';
 import 'package:fushi/src/pages/implementations/opds_server_settings_section.dart';
 import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_registry.dart';
-import 'package:fushi/src/media/music/server/music_servers.dart'
-    show kMusicServerBitrateChoices;
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -80,9 +82,9 @@ SettingsDestination buildServicesDestination() {
             id: 'services.jimaku',
             title: 'Jimaku',
             scope: VideoExternalProviderScope.jimaku,
-            status: (SettingsContext c) => !c.appModel.jimakuEnabled
+            status: (SettingsContext c) => !c.appModel.prefsRepo.jimakuEnabled
                 ? t.settings_service_disabled
-                : c.appModel.jimakuApiKey.trim().isEmpty
+                : c.appModel.prefsRepo.jimakuApiKey.trim().isEmpty
                 ? t.settings_service_not_configured
                 : t.settings_service_configured,
             entries: <SettingsBodySearchEntry>[
@@ -144,9 +146,10 @@ SettingsDestination buildServicesDestination() {
             id: 'services.subdl',
             title: 'SubDL',
             scope: VideoExternalProviderScope.subdl,
-            status: (SettingsContext c) => !c.appModel.videoSubtitleSubdlEnabled
+            status: (SettingsContext c) =>
+                !c.appModel.prefsRepo.videoSubtitleSubdlEnabled
                 ? t.settings_service_disabled
-                : c.appModel.videoSubtitleSubdlApiKey.trim().isEmpty
+                : c.appModel.prefsRepo.videoSubtitleSubdlApiKey.trim().isEmpty
                 ? t.settings_service_not_configured
                 : t.settings_service_configured,
             entries: <SettingsBodySearchEntry>[
@@ -164,7 +167,8 @@ SettingsDestination buildServicesDestination() {
             title: t.settings_services_ajatt_title,
             subtitle: t.video_ajatt_enabled_hint,
             icon: FushiIcons.subtitles,
-            value: (SettingsContext c) => c.appModel.videoSubtitleAjattEnabled,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.videoSubtitleAjattEnabled,
             onChanged: (SettingsContext c, bool value) =>
                 c.appModel.setVideoSubtitleAjattEnabled(value),
             defaultValue: true,
@@ -190,7 +194,7 @@ SettingsDestination buildServicesDestination() {
             id: 'services.bt_sites',
             title: t.bt_site_section_title,
             status: (SettingsContext c) {
-              final List<BtSiteConfig> sites = c.appModel.btSites;
+              final List<BtSiteConfig> sites = c.appModel.prefsRepo.btSites;
               if (sites.isEmpty) return t.settings_service_not_configured;
               return sites.any((BtSiteConfig site) => site.enabled)
                   ? t.settings_service_configured
@@ -259,18 +263,19 @@ SettingsDestination buildServicesDestination() {
                       subtitle: t.video_anidb_hash_hint,
                       icon: FushiIcons.fingerprint,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<bool>(
                                 kVideoAniDbHashEnabledPref,
-                                defaultValue: kVideoAniDbHashEnabledDefault,
-                              )
-                              as bool,
+                                kVideoAniDbHashEnabledDefault,
+                              ),
                       onChanged:
                           (SettingsContext settingsContext, bool value) async {
                             await settingsContext.appModel.prefsRepo.setPref(
                               kVideoAniDbHashEnabledPref,
                               value,
                             );
-                            await settingsContext.appModel
+                            await settingsContext.appModel.downloadCenter
                                 .reloadVideoDownloadPipelineRuntime();
                           },
                     ),
@@ -279,11 +284,9 @@ SettingsDestination buildServicesDestination() {
                       title: t.video_anidb_username,
                       icon: FushiIcons.person,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoAniDbUsernamePref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(kVideoAniDbUsernamePref, ''),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -298,11 +301,9 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.lock,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoAniDbPasswordPref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(kVideoAniDbPasswordPref, ''),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -319,11 +320,9 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.lock,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoAniDbUdpApiKeyPref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(kVideoAniDbUdpApiKeyPref, ''),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -339,11 +338,12 @@ SettingsDestination buildServicesDestination() {
                       subtitle: t.video_source_scrape_anidb_client_hint,
                       icon: Icons.badge_outlined,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(
                                 kVideoMetadataAniDbClientNamePref,
-                                defaultValue: '',
-                              )
-                              as String,
+                                '',
+                              ),
                       onChanged:
                           (
                             SettingsContext settingsContext,
@@ -363,11 +363,12 @@ SettingsDestination buildServicesDestination() {
                       icon: Icons.numbers_outlined,
                       placeholder: '1',
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(
                                 kVideoMetadataAniDbClientVersionPref,
-                                defaultValue: '',
-                              )
-                              as String,
+                                '',
+                              ),
                       onChanged:
                           (
                             SettingsContext settingsContext,
@@ -427,11 +428,9 @@ SettingsDestination buildServicesDestination() {
             id: 'services.metadata.tmdb',
             title: 'TMDB',
             subtitleBuilder: (SettingsContext c) =>
-                (c.appModel.prefsRepo.getPref(
-                          kVideoScraperTmdbApiKeyPref,
-                          defaultValue: '',
-                        )
-                        as String)
+                (c.ref
+                        .read(preferencesRepositoryProvider)
+                        .prefOf<String>(kVideoScraperTmdbApiKeyPref, ''))
                     .trim()
                     .isEmpty
                 ? t.settings_service_builtin
@@ -458,11 +457,9 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.key,
                       secret: true,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.prefsRepo.getPref(
-                                kVideoScraperTmdbApiKeyPref,
-                                defaultValue: '',
-                              )
-                              as String,
+                          settingsContext.ref
+                              .read(preferencesRepositoryProvider)
+                              .prefOf<String>(kVideoScraperTmdbApiKeyPref, ''),
                       onChanged:
                           (SettingsContext settingsContext, String value) =>
                               commitVideoMetadataRuntimePreference(
@@ -537,7 +534,7 @@ SettingsDestination buildServicesDestination() {
             id: 'services.danmaku.configure',
             title: 'Dandanplay',
             subtitleBuilder: (SettingsContext c) =>
-                c.appModel.videoDanmakuConfig.baseUrl.trim().isEmpty
+                c.appModel.prefsRepo.videoDanmakuConfig.baseUrl.trim().isEmpty
                 ? t.settings_service_builtin
                 : t.settings_service_configured,
             child: () => SettingsDestination(
@@ -554,15 +551,21 @@ SettingsDestination buildServicesDestination() {
                       icon: FushiIcons.server,
                       keyboardType: TextInputType.url,
                       value: (SettingsContext settingsContext) =>
-                          settingsContext.appModel.videoDanmakuConfig.baseUrl,
+                          settingsContext
+                              .appModel
+                              .prefsRepo
+                              .videoDanmakuConfig
+                              .baseUrl,
                       onChanged:
                           (
                             SettingsContext settingsContext,
                             String value,
                           ) async {
-                            final DandanplayConfig current =
-                                settingsContext.appModel.videoDanmakuConfig;
-                            await settingsContext.appModel
+                            final DandanplayConfig current = settingsContext
+                                .appModel
+                                .prefsRepo
+                                .videoDanmakuConfig;
+                            await settingsContext.appModel.prefsRepo
                                 .setVideoDanmakuConfig(
                                   current.copyWith(baseUrl: value.trim()),
                                 );
@@ -607,7 +610,7 @@ SettingsItem buildSubtitleSearchLanguageItem() {
           label: jimakuLanguageLabel(language),
         ),
     ],
-    selected: (SettingsContext c) => c.appModel.jimakuDefaultLanguage,
+    selected: (SettingsContext c) => c.appModel.prefsRepo.jimakuDefaultLanguage,
     onChanged: (SettingsContext c, String value) =>
         c.appModel.setJimakuDefaultLanguage(value),
     defaultValue: '',
@@ -625,7 +628,6 @@ SettingsItem buildSubtitleSearchLanguageItem() {
 /// 分组顺序**保持原样**、不把已配置的组挪到前面：位置稳定才有肌肉记忆、顶部
 /// 分区跳转条与焦点遍历顺序也不随配置变化跳动；状态已由摘要在收起时报出。
 String? _servicesSectionSummary(String sectionId, SettingsContext context) {
-  if (!context.appModel.isPreferencesReady) return null;
   final SettingsSection section = buildServicesDestination().sections
       .firstWhere((SettingsSection s) => s.id == sectionId);
   final String configuredLabel = t.settings_service_configured;
@@ -802,15 +804,7 @@ class _JellyfinSettingsLinkState extends State<_JellyfinSettingsLink> {
     // 复用父分类 `services` 的 id，按 id 找回来的是整页「在线服务」（BUG-2485）。
     await pushSettingsPage(
       widget.settingsContext,
-      (_) => SettingsDetailPage.subPage(
-        () => SettingsDestination(
-          id: SettingsDestinationId.services,
-          title: 'Jellyfin · Emby',
-          icon: FushiIcons.cloud,
-          sections: const <SettingsSection>[],
-          body: (SettingsContext c) => JellyfinConfigWidget(settingsContext: c),
-        ),
-      ),
+      (_) => const SettingsDetailPage.subPage(buildJellyfinSettingsDestination),
     );
     if (mounted) {
       setState(_load);
@@ -833,6 +827,70 @@ class _JellyfinSettingsLinkState extends State<_JellyfinSettingsLink> {
             ),
   );
 }
+
+/// Jellyfin / Emby 配置子页。两枚全局偏好是 schema 行（设置搜索、控制通道、伴屏
+/// 都认得）；已登录服务器列表与登录表单是正文（记录列表的控制通道入口是
+/// `services.media_server.jellyfin` 行的 cliList）。
+SettingsDestination buildJellyfinSettingsDestination() => SettingsDestination(
+  id: SettingsDestinationId.services,
+  title: 'Jellyfin · Emby',
+  icon: FushiIcons.cloud,
+  sections: <SettingsSection>[
+    SettingsSection(
+      id: 'services.media_server.jellyfin.library',
+      items: <SettingsItem>[
+        // B4：混排是显式 opt-in（默认关）：开了才把服务器条目拍平混进首页 /
+        // 系列 / 全部视频；关着时条目只在「媒体服务器」分区按服务器自己的树浏览。
+        SettingsSwitchItem(
+          id: 'services.media_server.jellyfin.show_in_library',
+          title: t.jellyfin_show_in_library_title,
+          subtitle: t.jellyfin_show_in_library_hint,
+          value: (SettingsContext c) =>
+              c.ref.read(preferencesRepositoryProvider).jellyfinShowInLibrary,
+          onChanged: (SettingsContext c, bool value) async {
+            await c.ref
+                .read(preferencesRepositoryProvider)
+                .setJellyfinShowInLibrary(value);
+            c.refresh();
+          },
+          defaultValue: false,
+        ),
+        // BUG-1891 止血阀 ①：进页面自动枚举的总开关（默认开，小库无感）。全局
+        // 偏好（非每服务器——换服务器重登也该保持）。混排关着时没有意义——库页
+        // 根本不会去问服务器要拍平清单——所以禁用而不是藏起来，用户能看出两者的
+        // 从属关系。
+        SettingsSwitchItem(
+          id: 'services.media_server.jellyfin.auto_list_videos',
+          title: t.jellyfin_auto_list_title,
+          subtitle: t.jellyfin_auto_list_hint,
+          value: (SettingsContext c) =>
+              c.ref.read(preferencesRepositoryProvider).jellyfinAutoListVideos,
+          enabled: (SettingsContext c) =>
+              c.ref.read(preferencesRepositoryProvider).jellyfinShowInLibrary,
+          onChanged: (SettingsContext c, bool value) async {
+            await c.ref
+                .read(preferencesRepositoryProvider)
+                .setJellyfinAutoListVideos(value);
+            c.refresh();
+          },
+          defaultValue: true,
+        ),
+      ],
+    ),
+  ],
+  body: (SettingsContext c) => JellyfinConfigWidget(settingsContext: c),
+);
+
+/// Plex 配置子页。正文是已登录服务器列表、plex.tv PIN 登录与手动添加；PIN 登录
+/// 在控制通道上是本页入口行的流程入口（后台任务：打印授权链接与 PIN，
+/// `fushi_cli task get <id> --wait 60` 等结果）。
+SettingsDestination buildPlexSettingsDestination() => SettingsDestination(
+  id: SettingsDestinationId.services,
+  title: 'Plex',
+  icon: FushiIcons.cloud,
+  sections: const <SettingsSection>[],
+  body: (SettingsContext c) => PlexConfigWidget(settingsContext: c),
+);
 
 /// Plex 入口行：与 [_JellyfinSettingsLink] 同形，只读本地配置判「已配置」。
 class _PlexSettingsLink extends StatefulWidget {
@@ -865,15 +923,7 @@ class _PlexSettingsLinkState extends State<_PlexSettingsLink> {
     // 与 Jellyfin 入口同理必须走 `.subPage`（BUG-2485）。
     await pushSettingsPage(
       widget.settingsContext,
-      (_) => SettingsDetailPage.subPage(
-        () => SettingsDestination(
-          id: SettingsDestinationId.services,
-          title: 'Plex',
-          icon: FushiIcons.cloud,
-          sections: const <SettingsSection>[],
-          body: (SettingsContext c) => PlexConfigWidget(settingsContext: c),
-        ),
-      ),
+      (_) => const SettingsDetailPage.subPage(buildPlexSettingsDestination),
     );
     if (mounted) {
       setState(_load);
@@ -921,6 +971,7 @@ SettingsSection buildMediaServersSection() {
         id: 'services.media_server.jellyfin',
         searchTitle: 'Jellyfin · Emby · ${t.jellyfin_settings_title}',
         cliList: buildJellyfinCliList(),
+        child: buildJellyfinSettingsDestination,
         builder: (SettingsContext c) =>
             _JellyfinSettingsLink(settingsContext: c),
       ),
@@ -928,6 +979,7 @@ SettingsSection buildMediaServersSection() {
         id: 'services.media_server.plex',
         searchTitle: 'Plex · ${t.video_library_media_servers}',
         cliList: buildPlexCliList(),
+        child: buildPlexSettingsDestination,
         builder: (SettingsContext c) => _PlexSettingsLink(settingsContext: c),
       ),
       // 以下四项都是用户自己填地址的服务器（同 Jellyfin / Plex）：浏览、阅读 /

@@ -368,7 +368,7 @@ class AniDbVideoMetadataProvider
         );
         if (parsed != null && (fresh || !isHttpApiAvailable)) return parsed;
         stale = parsed;
-      } on Object {
+      } on Exception {
         // 坏缓存当没有：下面照常远程。
       }
     }
@@ -1103,7 +1103,9 @@ class AniDbVideoMetadataProvider
     selected ??= _findTitle(record.titles, 'en', 'official');
     selected ??= record.titles.isEmpty ? null : record.titles.first;
     if (selected == null) {
-      throw StateError('AniDB title record contains no usable titles');
+      throw const VideoMetadataNetworkException(
+        'AniDB title record contains no usable titles',
+      );
     }
     final String title = selected.value;
     final AniDbTitle? japanese =

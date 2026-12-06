@@ -54,6 +54,7 @@ import 'heavy_job.dart'
         heavyWorktreeLockSkipReason,
         kHeavyWorktreeLockEnv,
         withHeavyWorktreeLock;
+import 'step_processes.dart';
 
 /// What `host-stale` (tool/native_crates.py) says, from its `status\t<word>`
 /// line -- the only part of its output this file reads.
@@ -415,19 +416,23 @@ Future<int> runHostNativeCommand(
   // name (`flutter`, `melos`) needs the shell to find its .bat on PATH.
   final bool resolved =
       File(command.first).isAbsolute && File(command.first).existsSync();
-  try {
-    final Process p = await Process.start(
-      command.first,
-      command.sublist(1),
-      environment: environment,
-      runInShell: Platform.isWindows && !resolved,
-      mode: ProcessStartMode.inheritStdio,
-    );
-    return await p.exitCode;
-  } on ProcessException catch (e) {
-    stderr.writeln('cannot start ${command.first}: ${e.message}');
-    return 127;
-  }
+  // Tied to all it starts (step_processes.dart): what it leaves behind ends
+  // with it.
+  return inStepProcesses((StepProcesses steps) async {
+    try {
+      final Process p = await steps.start(
+        command.first,
+        command.sublist(1),
+        environment: environment,
+        shellOnWindows: !resolved,
+        mode: ProcessStartMode.inheritStdio,
+      );
+      return await p.exitCode;
+    } on ProcessException catch (e) {
+      stderr.writeln('cannot start ${command.first}: ${e.message}');
+      return 127;
+    }
+  });
 }
 
 String _tail(String output, {int lines = 30}) {
@@ -455,30 +460,41 @@ Future<HostNativeStep> runHostNativeCaptured(List<String> argv) async {
 
 /// Runs [argv] with its output going straight to this process's stderr as it
 /// comes (a build can take minutes), keeping the tail for the message.
-Future<HostNativeStep> runHostNativeStreamed(List<String> argv) async {
-  final Process p;
-  try {
-    p = await Process.start(argv.first, argv.sublist(1));
-  } on ProcessException catch (e) {
-    return (exitCode: 127, output: 'cannot start ${argv.first}: ${e.message}');
-  }
-  final StringBuffer out = StringBuffer();
-  void forward(String chunk) {
-    stderr.write(chunk);
-    out.write(chunk);
-  }
+Future<HostNativeStep> runHostNativeStreamed(List<String> argv) =>
+    // Tied to all it starts (step_processes.dart): a build's compiler
+    // processes end with it.
+    inStepProcesses((StepProcesses steps) async {
+      final Process p;
+      try {
+        p = await steps.start(argv.first, argv.sublist(1));
+      } on ProcessException catch (e) {
+        return (
+          exitCode: 127,
+          output: 'cannot start ${argv.first}: ${e.message}',
+        );
+      }
+      final StringBuffer out = StringBuffer();
+      void forward(String chunk) {
+        stderr.write(chunk);
+        out.write(chunk);
+      }
 
-  await p.stdin.close();
-  await Future.wait(<Future<void>>[
-    p.stdout
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .forEach(forward),
-    p.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .forEach(forward),
-  ]);
-  return (exitCode: await p.exitCode, output: out.toString());
-}
+      final Future<void> piped = Future.wait(<Future<void>>[
+        p.stdout
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .forEach(forward),
+        p.stderr
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .forEach(forward),
+      ]);
+      await p.stdin.close();
+      final int code = await p.exitCode;
+      // What it left behind first: a leftover holding the pipes would keep
+      // them open.
+      await steps.end(p);
+      await piped;
+      return (exitCode: code, output: out.toString());
+    });
 
 String _launcherName(String exe) {
   final String last = exe.replaceAll(r'\', '/').split('/').last.toLowerCase();

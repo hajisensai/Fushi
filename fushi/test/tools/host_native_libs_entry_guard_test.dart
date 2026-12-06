@@ -1,3 +1,12 @@
+// git pathspec 的 `*` 跨目录匹配，声明按它的实际范围写。
+// tests-for-changes: **/*.mjs
+// tests-for-changes: **/*.ps1
+// tests-for-changes: **/*.py
+// tests-for-changes: **/*.sh
+// tests-for-changes: fushi/tool/**/*.dart
+// tests-for-changes: packages/**/tool/**/*.dart
+// tests-for-changes: pubspec.yaml
+// tests-for-changes: tool/**/*.dart
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -46,8 +55,11 @@ void main() {
   final RegExp quotedStart = RegExp(
     r'''["']flutter(\.bat|\.cmd)?\s+(test|drive|run)\b''',
   );
-  // Dart: a process start whose argument list carries the verb.
-  final RegExp dartProcess = RegExp(r'Process\.(start|run)(Sync)?\(');
+  // Dart: a process start whose argument list carries the verb (tool/ starts
+  // its processes through test_flow/step_processes.dart: `steps.start(`).
+  final RegExp dartProcess = RegExp(
+    r'Process\.(start|run)(Sync)?\(|\bsteps\.start\(',
+  );
   final RegExp dartVerb = RegExp(
     r"""^\s*'(test|drive)',\s*$""",
     multiLine: true,

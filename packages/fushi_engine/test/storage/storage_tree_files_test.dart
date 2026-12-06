@@ -43,4 +43,26 @@ void main() {
   test('根不在时是空表', () {
     expect(treeFilesSync(p.join(root.path, 'missing')), isEmpty);
   });
+
+  test('受管文件账本的测量口径：量不出来给 null，不与真 0 字节混同（BUG-5818 第三轮复审）', () {
+    final String missing = p.join(root.path, 'gone');
+    final File empty = File(p.join(root.path, 'empty.bin'))..createSync();
+    final Directory emptyDir = Directory(p.join(root.path, 'd'))..createSync();
+    File(p.join(root.path, 'full', 'x.bin'))
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(List<int>.filled(7, 1));
+
+    expect(
+      treesBytesSync(<String>[
+        missing,
+        empty.path,
+        emptyDir.path,
+        p.join(root.path, 'full'),
+      ]),
+      <int?>[null, 0, 0, 7],
+      reason: '判类型之后被删 / 挪走的给 null，由 recordMeasured 保留原值',
+    );
+    expect(exactTreeBytesSync(missing), isNull);
+    expect(treeBytesSync(missing), 0, reason: '占用展示的口径不变：不在按 0');
+  });
 }

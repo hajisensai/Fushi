@@ -5,13 +5,12 @@
 /// 白名单 / 存储页类目表 / 书库证据豁免 / `ServerPaths` 五处手写，再靠扫源码的守卫
 /// 对齐。现在它只写在这里定义的 [StorageArea] 值上：
 ///
-/// - 引擎定义值类型与 [StorageAreaRegistry]，并持有**两个宿主都有**的区域：落点相同的
-///   是 [EngineStorageArea]（app 与服务端逐字节同形）；落点不同的是
-///   [HostSubsystemArea]——区域是什么（id、类目、性质、可删性）只在这里声明一次，
-///   每个宿主用 [HostStorageLayout] 给出它落在哪个根的哪条相对路径。只有一个宿主才有的
-///   区域由那个宿主用自己的增强枚举实现 [StorageArea]。装配期把三者交给
+/// - 引擎定义值类型与 [StorageAreaRegistry]，并持有**两个宿主都有**的区域
+///   [EngineStorageArea]（app 与服务端落点逐字节同形：第 3 批 D2-server 把服务端的目录
+///   布局收拢到 app 的布局之后，「同一个子系统两个宿主落点不同」这一类不再存在）。只有
+///   一个宿主才有的区域由那个宿主用自己的增强枚举实现 [StorageArea]。装配期把它们交给
 ///   [StorageAreaRegistry]——枚举值就是登记项，新加一个区域只加一个枚举值，不存在
-///   「声明了却忘了登记」；新加一个 [HostSubsystemArea] 两个宿主的落点 switch 都会编不过。
+///   「声明了却忘了登记」。
 /// - 所有者从自己登记的区域取目录（`EnginePaths.areaDirectory` /
 ///   `AppPaths.areaDirectory` / [StorageAreaPath.pathUnder]），不再手写
 ///   `p.join(<根>, '<字面量>')`。
@@ -20,7 +19,17 @@
 /// 引擎只带 id：类目的标题与图标、确认文案留在 app 层。
 library;
 
+export 'package:fushi_core/fushi_core.dart' show StorageRootId;
+
 import 'package:fushi_anki/fushi_anki_core.dart' show kAnkiMediaStagingDirName;
+import 'package:fushi_core/fushi_core.dart'
+    show ManagedArea, ManagedAreaTable, StorageRootId, kManagedFileRoots;
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
+    show kEmbeddedTorrentFastResumeDirName;
+import 'package:fushi_engine/sync/fushi_sync_server.dart'
+    show kInterconnectSyncDataDirName, kInterconnectVideoFingerprintsFileName;
+import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart'
+    show kInterconnectTlsDirName;
 import 'package:path/path.dart' as p;
 
 /// 书库正文目录 `fushi_books` 的存量旧名（W2-7：启动就地改名，改名失败时仍可能留在
@@ -33,61 +42,9 @@ const String kSrsDatabaseFileName = 'srs.db';
 /// 新代复习库的文件名（native/fushi_fsrs/src/store/gen4/files.rs `GEN4_FILE`）。
 const String kSrsGen4DatabaseFileName = 'srs4.db';
 
-/// 区域挂在哪个根下。根的绝对路径由宿主解析（app：`AppPaths`；服务端：`ServerPaths`）。
-enum StorageRootId {
-  /// 内容 / 书库根（数据根的 documents 半边；老安装扁平布局下 = 共享的用户 Documents）。
-  documents(migratesWithDataRoot: true, wholeRootIsCache: false),
-
-  /// 数据库 / 模型根（数据根的 support 半边）。它搬不搬由迁移请求整体决定
-  /// （BUG-1188：默认根迁移时数据库留在原地），区域自己不单独决定。
-  support(migratesWithDataRoot: true, wholeRootIsCache: false),
-
-  /// 平台的 Application Support 目录本身（`getApplicationSupportDirectory()`）。默认
-  /// 数据根下它与 [support] 是同一个目录；用户把数据根搬到别处后 [support] 跟着走，
-  /// 这里的东西（诊断日志、制卡暂存、桌面小组件封面…）**留在原地**——它们从来不经
-  /// 数据根解析，也不参与数据根迁移。无头服务端没有这个根。
-  platformSupport(migratesWithDataRoot: false, wholeRootIsCache: false),
-
-  /// 临时根。app：移动端是 `getTemporaryDirectory()`（沙盒里的缓存目录，系统托管），
-  /// 桌面端就是 [scratch]（系统临时目录全系统共享，Fushi 只用自己的独占子目录）；
-  /// 无头服务端：`<data_dir>/tmp`。
-  temp(migratesWithDataRoot: false, wholeRootIsCache: true),
-
-  /// Fushi 专属的工作临时根（fushi_core `scratchRootDirectory()`，D5）：桌面 = 系统
-  /// 临时目录下的独占子目录 `fushi_scratch`；移动端 = 系统临时目录本身（已在沙盒里，
-  /// 系统托管）。只靠 `dart:io` 同步求出、任何 isolate 一致，所以两个宿主同一个落点，
-  /// 不经宿主解析。名字固定的临时目录登记成它下面的区域（`appScratchDirectory`）；
-  /// 一次性工作目录（`createScratchTemp`）直接建在根下，不登记，按纯缓存算。
-  ///
-  /// 桌面 app 上它与 [temp] 是同一个目录，所以两个根下的顶层名共用一个名字空间
-  /// （[StorageAreaRegistry] 构造期校验）。
-  scratch(migratesWithDataRoot: false, wholeRootIsCache: true),
-
-  /// 本 app 专属缓存根（`getApplicationCacheDirectory()`）。
-  appCache(migratesWithDataRoot: false, wholeRootIsCache: true),
-
-  /// 用户可见的导出基目录（Android 外部 app 专属目录 / iOS「文件」App 可见的
-  /// Documents / 桌面平台 Documents）。直连平台目录，刻意**不**随数据根走：
-  /// 那里放的是交给用户的导出物，搬走反而与读写方脱节。
-  userExports(migratesWithDataRoot: false, wholeRootIsCache: false),
-
-  /// 无头服务端的 `data_dir` 本身（`interconnect/`、`logs/` 挂在这里）。app 没有这个根。
-  hostData(migratesWithDataRoot: false, wholeRootIsCache: false);
-
-  const StorageRootId({
-    required this.migratesWithDataRoot,
-    required this.wholeRootIsCache,
-  });
-
-  /// 挂在这个根下的区域是否随数据根迁移。
-  final bool migratesWithDataRoot;
-
-  /// 整个根都是缓存 / 暂存（系统随时可能清掉它，里面没有任何库行 / 配置 / 用户产物
-  /// 指着的东西）。只有这种根下**没登记成区域**的东西可以进「一键清除全部缓存」
-  /// （[unregisteredEntryDeletability]）；挂在它下面的区域也只能是
-  /// [StorageLifecycle.cache]（[StorageAreaRegistry] 构造期校验）。
-  final bool wholeRootIsCache;
-
+/// [StorageRootId] 下没登记成区域的直接子项的可删性（枚举本身在 fushi_core，可删性是
+/// 存储页的概念，留在引擎）。
+extension StorageRootDeletability on StorageRootId {
   /// 这个根下没登记成区域的直接子项的可删性：缓存根 = 纯缓存，其余根 = 不可删
   /// （不知道是谁的东西，只读展示）。通用文件明细的可删性只有两个出处——区域
   /// （[StorageAreaPath.entryDeletability]）和这里，扫描器不自己写。
@@ -297,6 +254,22 @@ class StorageAreaRegistry {
 
   final List<StorageArea> areas;
 
+  /// 受管文件账本（第 3 批 D3）认的区域表：落在受管根（[kManagedFileRoots]）上的全部区域。
+  /// 宿主登记根表时一并交给 fushi_core（`StorageRootTable.managedAreas`），迁移回填与运行期
+  /// 账本按它判「这个文件落在哪个区域」；哪一列认哪些区域由路径清单上的账本声明决定。
+  late final ManagedAreaTable managedAreas = ManagedAreaTable(<ManagedArea>[
+    for (final StorageArea a in areas)
+      if (kManagedFileRoots.contains(a.root))
+        ManagedArea(a.id, a.root, a.relativePath),
+  ]);
+
+  late final Map<String, StorageArea> _byId = <String, StorageArea>{
+    for (final StorageArea a in areas) a.id: a,
+  };
+
+  /// id 为 [id] 的区域；不在本宿主登记表里为 null。
+  StorageArea? byId(String id) => _byId[id];
+
   /// [root] 下的全部区域。
   Iterable<StorageArea> under(StorageRootId root) =>
       areas.where((StorageArea a) => a.root == root);
@@ -418,8 +391,9 @@ class StorageAreaRegistry {
   }
 }
 
-/// 两个宿主都有、落点也相同的区域（app 与服务端逐字节同形）。落点不同的见
-/// [HostSubsystemArea]。
+/// 两个宿主都有的区域（app 与服务端落点逐字节同形）。服务端存量的旧落点由 v183 宿主
+/// 步骤 `d2/layout_server` 一次搬过来（fushi_server `server_layout_step.dart`），之后不再
+/// 存在「同一个子系统两个宿主落点不同」的区域。
 enum EngineStorageArea implements StorageArea {
   /// EPUB / 漫画解压正文根 `<documents>/fushi_books`。
   epubBooks(
@@ -694,6 +668,138 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// 互联 host 的 WebDAV 根与配对身份 `<support>/sync-data`（`FushiSyncServer` 的基目录
+  /// 是 support 根本身，它在里面拼 `sync-data`）。
+  interconnectSyncData(
+    id: 'interconnect_sync_data',
+    root: StorageRootId.support,
+    relativePath: kInterconnectSyncDataDirName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 互联 host 的远程漫画 OCR 任务 `<support>/manga_ocr_jobs`（上传的页图，按 TTL 自己
+  /// 回收；任务在跑时占着，不放开删除）。
+  mangaOcrJobs(
+    id: 'manga_ocr_jobs',
+    root: StorageRootId.support,
+    relativePath: 'manga_ocr_jobs',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 互联 host 的 TLS 自签身份 `<support>/sync-tls`（证书 + 私钥，`FushiTlsIdentityStore`；
+  /// 丢了已配对设备钉扎的指纹就对不上）。
+  interconnectTlsIdentity(
+    id: 'interconnect_tls_identity',
+    root: StorageRootId.support,
+    relativePath: kInterconnectTlsDirName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 互联 host 给库里视频算的来源指纹表 `<support>/video_fingerprints.json`
+  /// （`VideoFingerprintStore`，单个状态文件；缺了重算，但重算要把视频读一遍，不放开删除）。
+  videoFingerprints(
+    id: 'video_fingerprints',
+    root: StorageRootId.support,
+    relativePath: kInterconnectVideoFingerprintsFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 互联 host 截屏识字的工作目录 `<support>/screen_ocr`（`ScreenOcrHost`：收到的截图与
+  /// 识别中间物，请求在跑时占着，不放开删除）。
+  screenOcr(
+    id: 'screen_ocr',
+    root: StorageRootId.support,
+    relativePath: 'screen_ocr',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 互联 host 图形字幕（PGS / VobSub / DVB）整轨导出的缓存
+  /// `<temp>/fushi_graphic_sub_tracks`（`InterconnectGraphicSubtitleExporter`，缺了重抽）。
+  graphicSubTracks(
+    id: 'graphic_sub_tracks',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_graphic_sub_tracks',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 文件内容哈希（SHA-256）缓存 `<appCache>/content_hash_cache.json`
+  /// （`FileContentHashCache`，单个文件；按绝对路径记，缺了重算）。
+  contentHashCache(
+    id: 'content_hash_cache',
+    root: StorageRootId.appCache,
+    relativePath: 'content_hash_cache.json',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 词典资源根 `<documents>/dictionaryResources`（每部词典一个子目录，有库行）。
+  dictionaryResources(
+    id: 'dictionary_resources',
+    root: StorageRootId.documents,
+    relativePath: 'dictionaryResources',
+    category: StorageCategoryId.dictionaries,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 词典过滤器 / 索引缓存 `<appCache>/fushidicts`（缺了重建）。
+  dictionaryFilterCache(
+    id: 'fushidicts_cache',
+    root: StorageRootId.appCache,
+    relativePath: 'fushidicts',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 下载页「手动添加任务」的 .torrent 元数据 `<documents>/manual_torrents`（随任务长期
+  /// 持久化）。
+  manualTorrents(
+    id: 'manual_torrents',
+    root: StorageRootId.documents,
+    relativePath: 'manual_torrents',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 内置下载引擎的**默认**落盘根 `<documents>/anime_downloads/content`（下载下来的视频，
+  /// 有库行 / 任务指着；库里存成 `fushi-root://downloads/…`，`downloads` 根默认指这里）。
+  /// app 上它嵌在下载数据根 `anime_downloads` 里（根下那一项归 app 的 `animeDownloads`）。
+  downloadSaveRoot(
+    id: 'download_save_root',
+    root: StorageRootId.documents,
+    relativePath: 'anime_downloads/content',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
+  /// 内置 torrent 引擎的 fastResume 目录 `<documents>/anime_downloads/resume`（续传元数据；
+  /// 借本机引擎的远程任务租约 `peer_leases.json` 落在它的上一级）。
+  torrentFastResume(
+    id: 'torrent_fast_resume',
+    root: StorageRootId.documents,
+    relativePath: 'anime_downloads/$kEmbeddedTorrentFastResumeDirName',
+    category: StorageCategoryId.videoDownloads,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 本地音频库（查词发音）的库副本目录 `<support>/local_audio`（`local_audio_<时间戳>.db`，
+  /// 登记在偏好 `local_audio_dbs`；服务端只做存储中转，见 `LocalAudioLibraryStore`）。
+  localAudioLibraries(
+    id: 'local_audio_libraries',
+    root: StorageRootId.support,
+    relativePath: 'local_audio',
+    category: StorageCategoryId.dictionaries,
+    lifecycle: StorageLifecycle.libraryContent,
+  ),
+
   /// EPUB 插图索引缓存 `<support>/epub_image_index/<sha1>.json`：按解压目录内容算出来的
   /// 派生物，缺了现算。读 / 替换 / 删除走目录里的锁文件互斥（BUG-3519），所以**不是**
   /// 「删路径」就能删的东西——区域级只读，条目枚举与清空原语由所有者给
@@ -738,158 +844,6 @@ enum EngineStorageArea implements StorageArea {
   bool get countsAsLibraryEvidence => true;
 
   /// 引擎区域都随所在的根走。
-  @override
-  bool get staysBehindOnDataRootMove => false;
-}
-
-/// 两个宿主（app / 无头服务端）都有、但**落点不同**的子系统区域。
-///
-/// 「它是什么」只在这里声明一次；「它在这个宿主上落在哪」由宿主的 [HostStorageLayout]
-/// 给（根 + 相对路径）。目录布局本身不动——落点差异是参数，不是两份登记。统一落点要
-/// 搬存量目录，归发版前那一次迁移。
-enum HostSubsystemArea {
-  /// 互联 host 的 WebDAV 根与配对身份（`FushiSyncServer` 的 `sync-data`）。
-  interconnectSyncData(
-    id: 'interconnect_sync_data',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.control,
-  ),
-
-  /// 互联 host 的远程漫画 OCR 任务（上传的页图，按 TTL 自己回收；任务在跑时占着，
-  /// 不放开删除）。
-  mangaOcrJobs(
-    id: 'manga_ocr_jobs',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.derived,
-    deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
-  /// 下载页「手动添加任务」的 .torrent 元数据（随任务长期持久化）。
-  manualTorrents(
-    id: 'manual_torrents',
-    category: StorageCategoryId.videoDownloads,
-    lifecycle: StorageLifecycle.control,
-  ),
-
-  /// 词典资源根（每部词典一个子目录，有库行）。
-  dictionaryResources(
-    id: 'dictionary_resources',
-    category: StorageCategoryId.dictionaries,
-    lifecycle: StorageLifecycle.libraryContent,
-  ),
-
-  /// 词典过滤器 / 索引缓存 `fushidicts`（缺了重建）。
-  dictionaryFilterCache(
-    id: 'fushidicts_cache',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
-  /// 互联 host 的 TLS 自签身份（证书 + 私钥，`FushiTlsIdentityStore`；丢了已配对设备
-  /// 钉扎的指纹就对不上）。目录名见 `kInterconnectTlsDirName`。
-  interconnectTlsIdentity(
-    id: 'interconnect_tls_identity',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.control,
-  ),
-
-  /// 互联 host 给库里视频算的来源指纹表（`VideoFingerprintStore`，单个状态文件；缺了
-  /// 重算，但重算要把视频读一遍，不放开删除）。文件名见
-  /// `kInterconnectVideoFingerprintsFileName`。
-  videoFingerprints(
-    id: 'video_fingerprints',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.derived,
-    deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
-  /// 互联 host 截屏识字的工作目录（`ScreenOcrHost`：收到的截图与识别中间物，请求在跑
-  /// 时占着，不放开删除）。
-  screenOcr(
-    id: 'screen_ocr',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-    deletabilityOverride: StorageEntryDeletability.no,
-  ),
-
-  /// 互联 host 图形字幕（PGS / VobSub / DVB）整轨导出的缓存
-  /// （`InterconnectGraphicSubtitleExporter`，缺了重抽）。
-  graphicSubTracks(
-    id: 'graphic_sub_tracks',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
-  /// 文件内容哈希（SHA-256）缓存（`FileContentHashCache`，单个文件；按绝对路径记，缺了
-  /// 重算）。
-  contentHashCache(
-    id: 'content_hash_cache',
-    category: StorageCategoryId.cache,
-    lifecycle: StorageLifecycle.cache,
-  ),
-
-  /// 内置下载引擎的默认落盘根（下载下来的视频，有库行 / 任务指着）。
-  downloadSaveRoot(
-    id: 'download_save_root',
-    category: StorageCategoryId.videoDownloads,
-    lifecycle: StorageLifecycle.libraryContent,
-  ),
-
-  /// 内置 torrent 引擎的 fastResume 目录（续传元数据）。
-  torrentFastResume(
-    id: 'torrent_fast_resume',
-    category: StorageCategoryId.videoDownloads,
-    lifecycle: StorageLifecycle.control,
-  );
-
-  const HostSubsystemArea({
-    required this.id,
-    required this.category,
-    required this.lifecycle,
-    this.deletabilityOverride,
-  });
-
-  final String id;
-  final StorageCategoryId category;
-  final StorageLifecycle lifecycle;
-  final StorageEntryDeletability? deletabilityOverride;
-}
-
-/// 一个 [HostSubsystemArea] 在某个宿主上的落点。
-class StoragePlacement {
-  const StoragePlacement(this.root, this.relativePath);
-
-  final StorageRootId root;
-
-  /// 相对 [root] 的路径，用 `/` 分隔。
-  final String relativePath;
-}
-
-/// 放进某个宿主布局里的 [HostSubsystemArea]：声明来自引擎，落点来自宿主。
-class PlacedHostArea implements StorageArea {
-  const PlacedHostArea._(this.declaration, this._placement);
-
-  /// 引擎侧的那一份声明。
-  final HostSubsystemArea declaration;
-  final StoragePlacement _placement;
-
-  @override
-  String get id => declaration.id;
-  @override
-  StorageRootId get root => _placement.root;
-  @override
-  String get relativePath => _placement.relativePath;
-  @override
-  List<String> get legacyNames => const <String>[];
-  @override
-  StorageCategoryId get category => declaration.category;
-  @override
-  StorageLifecycle get lifecycle => declaration.lifecycle;
-  @override
-  StorageEntryDeletability? get deletabilityOverride =>
-      declaration.deletabilityOverride;
-  @override
-  bool get countsAsLibraryEvidence => true;
   @override
   bool get staysBehindOnDataRootMove => false;
 }
@@ -964,24 +918,4 @@ class TreeImportStagingArea implements StorageArea {
 
   @override
   int get hashCode => Object.hash(target, staging);
-}
-
-/// 一个宿主的布局：每个 [HostSubsystemArea] 落在哪。宿主只给一个落点函数（写成对
-/// [HostSubsystemArea] 的穷尽 switch，新加一个声明两个宿主都会编不过）；每个声明在一个
-/// 宿主里只有一个 [PlacedHostArea] 实例，可以直接当 Set / Map 的键。
-class HostStorageLayout {
-  HostStorageLayout(
-    StoragePlacement Function(HostSubsystemArea area) placementOf,
-  ) : _areas = <HostSubsystemArea, PlacedHostArea>{
-        for (final HostSubsystemArea a in HostSubsystemArea.values)
-          a: PlacedHostArea._(a, placementOf(a)),
-      };
-
-  final Map<HostSubsystemArea, PlacedHostArea> _areas;
-
-  /// [area] 在这个宿主上的登记项。
-  PlacedHostArea operator [](HostSubsystemArea area) => _areas[area]!;
-
-  /// 这个宿主上的全部 [HostSubsystemArea]（按声明顺序）。
-  Iterable<PlacedHostArea> get areas => _areas.values;
 }

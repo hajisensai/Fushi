@@ -12,6 +12,7 @@ import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 反馈 JAEwvc6Lmr：离线已制卡缓存——Anki 里**已有**的词（按查重作用域分份）的本地副本。
 ///
@@ -217,6 +218,8 @@ class MinedExpressionCache {
 ///   （AnkiMobile）「成功」只代表拉起了 app，不记。
 class MinedExpressionCacheAnkiRepository extends DelegatingAnkiRepository {
   MinedExpressionCacheAnkiRepository({
+    // 只能经 `buildMiningChain` 构造（[MiningChainLicense]）。
+    required MiningChainLicense license,
     required super.inner,
     MinedExpressionCache? cache,
   }) : _cache = cache ?? MinedExpressionCache.instance;

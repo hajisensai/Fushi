@@ -1,3 +1,6 @@
+// `SchedDaemon(stateDir: Directory('sched'))` 只为断言相对 state 目录在构造时就被拒
+// （throwsArgumentError），列不到它的父目录 fushi/。
+// tests-for-changes-ignore: fushi
 // Guard: the scheduler daemon depends on no working directory.
 //
 // The daemon runs from a kernel under <state>/sched/bin with <state>/sched
@@ -65,6 +68,14 @@ const Map<String, int> _allowed = <String, int>{
   // heavyWorktreeKey resolves a relative root; the daemon gets absolute ones
   // only (schedWirePath checks before SchedWorktree.of is made).
   'tool/test_flow/heavy_worktree_key.dart': 1,
+  // _resolvePosix: execvp's own rule, which Process.start would apply to the
+  // same arguments -- an exe with a `/` or an empty PATH entry stands for
+  // the child's working directory, this process's when none is given. No
+  // repo file is looked up there: the daemon's local steps
+  // (sched_local_runner.dart) give an absolute workingDirectory (the
+  // checkout / its fushi/), the ssh transport a PATH name. PR #4821 brought
+  // this file into the closure.
+  'tool/test_flow/step_processes.dart': 2,
 };
 
 void main() {

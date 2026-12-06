@@ -257,13 +257,14 @@ void main() {
     }
 
     test('漫画阅读器右键菜单：锚点经 Overlay 换算，边界用 overlay.size', () {
+      // 右键菜单归 MangaPageActionsController（L4 第三轮拆漫画页 State）。
       final String source = read(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_page_actions_controller.dart',
       );
       final String fn = slice(
         source,
-        'Future<void> _showReaderContextMenu(String payloadJson)',
-        'if (!mounted || action == null) return;',
+        'Future<void> showContextMenu(String payloadJson)',
+        'if (!_host.pageActionsHostAlive || action == null) return;',
       );
 
       expect(

@@ -103,7 +103,9 @@ bool homeSrsAutoDefault({
 /// 挖词目标是复习时不读卡数。只在首页布局要现算迁移时订阅。
 final Provider<bool> homeSrsAutoDefaultProvider = Provider<bool>((Ref ref) {
   if (!ref.watch(srsModuleEnabledProvider)) return false;
-  final bool miningToReview = ref.watch(srsMiningToReviewProvider);
+  final bool miningToReview = ref
+      .watch(miningDestinationProvider)
+      .reviewsInFushi;
   if (miningToReview) return true;
   return homeSrsAutoDefault(
     miningToReview: false,

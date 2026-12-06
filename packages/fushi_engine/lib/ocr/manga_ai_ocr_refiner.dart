@@ -19,7 +19,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -34,6 +33,7 @@ import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/ocr_line_layout.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 漫画 OCR 的大模型档位。
 enum MangaAiOcrMode {
@@ -402,7 +402,7 @@ class MangaAiOcrRefiner {
   }) => _refinePage(
     page,
     // 解码整页是几百毫秒级的 CPU 活，放后台 isolate，别卡阅读器 UI。
-    (List<MokuroRect> boxes) => Isolate.run(
+    (List<MokuroRect> boxes) => runIsolateWithRoots(
       () => cropMangaAiOcrBlocks(
         imageBytes,
         pageWidth: page.size.width,
@@ -422,7 +422,7 @@ class MangaAiOcrRefiner {
   }) => _refinePage(
     page,
     // 裁块 + 编 PNG 在原生内核里，仍放后台 isolate（像素随消息拷一次，比编码便宜得多）。
-    (List<MokuroRect> boxes) => Isolate.run(
+    (List<MokuroRect> boxes) => runIsolateWithRoots(
       () => cropMangaAiOcrBlocksRgba(
         image,
         pageWidth: page.size.width,

@@ -11,8 +11,11 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 // BUG-1858 守卫：设置页里**只有一条**输入框宽度规则——与普通设置行共用同一条
 // 16px 左右基线，正文吃满剩下的宽度。
@@ -23,7 +26,9 @@ import '../helpers/test_platform_services.dart';
 // 撑满，两层限宽随之删除。本守卫钉住：内容容器与每一个输入框都吃满 pane 宽减去
 // 两边各 16px，且左边缘落在同一条基线上。
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -36,13 +41,29 @@ class _TestAppModel extends AppModel {
     buildNumber: '1',
   );
 
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
+
   // prefs 未初始化的裸 AppModel：把本组件 build 路径读到的两个 pref-backed
   // getter 换成常量默认（qb 未配置 → 桌面解析成内置引擎，字段最全）。
   @override
   QbConnectionConfig? get qbConnectionConfig => null;
 }
 
-Widget _harness({required double paneWidth}) {
+Future<Widget> _harness(
+  WidgetTester tester, {
+  required double paneWidth,
+}) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -54,6 +75,8 @@ Widget _harness({required double paneWidth}) {
       'custom_theme_seed': PrefCodec.encode(0xFF1F4959),
     });
   final AppModel appModel = _TestAppModel()..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -155,7 +178,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     const double paneWidth = 2400;
-    await tester.pumpWidget(_harness(paneWidth: paneWidth));
+    await tester.pumpWidget(await _harness(tester, paneWidth: paneWidth));
     await tester.pumpAndSettle();
 
     await expectSingleBaseline(tester, paneWidth: paneWidth);
@@ -169,7 +192,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     const double paneWidth = 400;
-    await tester.pumpWidget(_harness(paneWidth: paneWidth));
+    await tester.pumpWidget(await _harness(tester, paneWidth: paneWidth));
     await tester.pumpAndSettle();
 
     await expectSingleBaseline(tester, paneWidth: paneWidth);

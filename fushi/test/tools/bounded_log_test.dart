@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/**
 // The state-directory logs grow through one capped append
 // (tool/test_flow/bounded_log.dart): tasks.jsonl used to have no cap at all
 // while daemon.log and history.jsonl each carried their own (2026-11-30).

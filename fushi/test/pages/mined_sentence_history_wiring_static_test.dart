@@ -69,8 +69,24 @@ void main() {
       contains('source: kStatSourceVideo'),
       reason: 'video 制卡历史来源应为视频',
     );
+    // 制卡入口按画面来源分流（BUG-5839）：`_onMineEntryImpl` 只转给 `_driver.mineEntry`，
+    // 本机播放器档落到 `_mineFromPlayerMedia`（网页档只入重放队列，由内置档重放落卡时走
+    // 同一条 recordVideoMinedSentence）。历史快照在本机播放器档那一支里冻结。
+    expect(
+      compactCode(methodBody(src, 'Future<MinePopupResult> _onMineEntryImpl(')),
+      contains(
+        'return_driver.mineEntry(fields,awaitLocalLanding:awaitLocalLanding);',
+      ),
+    );
+    expect(
+      compactCode(src),
+      contains(
+        '_state._mineFromPlayerMedia(fields,awaitLocalLanding:awaitLocalLanding);',
+      ),
+      reason: '本机播放器驱动的制卡必须落到 _mineFromPlayerMedia',
+    );
     final String mine = compactCode(
-      methodBody(src, 'Future<MinePopupResult> _onMineEntryImpl('),
+      methodBody(src, 'Future<MinePopupResult> _mineFromPlayerMedia('),
     );
     expect(mine, contains('VideoMiningHistorySnapshot.capture('));
     // 制卡时冻结句子所属那一行的 uid：原盘菜单切标题后不能仍记入口视频；原盘「全部
@@ -96,7 +112,7 @@ void main() {
     expect(
       compactCode(src),
       contains(
-        'Stringget_activeBookUid=>_discBookUid??_webEpisodeBookUid??widget.bookUid;',
+        'Stringget_activeBookUid=>_discBookUid??_driver.episodeBookUid??widget.bookUid;',
       ),
       reason: '普通视频仍使用 widget.bookUid，原盘使用已绑定的当前标题身份',
     );

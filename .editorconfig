@@ -1,0 +1,8 @@
+# 仓库根 editorconfig：只钉「编辑器保存时会悄悄改坏」的属性，不管缩进等风格（风格交给各语言格式化器）。
+root = true
+
+# Windows PowerShell 5.1 按系统 ANSI 代码页（中文系统是 GBK）读无 BOM 的脚本，
+# 含中文的 .ps1 会被读成乱码甚至解析失败；必须带 UTF-8 BOM。
+# 守卫：fushi/test/build/powershell_utf8_bom_guard_test.dart（BUG 见该文件头）。
+[*.{ps1,psm1,psd1}]
+charset = utf-8-bom

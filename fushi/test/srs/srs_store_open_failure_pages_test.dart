@@ -4,11 +4,13 @@
 // 内存库 + 确定性假排程内核；打开失败用 srsStoreProvider 的覆盖模拟（可切换成功 / 失败）。
 // 数据库读写一律放 tester.runAsync（fake zone 里 await 真异步会挂死）。
 
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_inspector.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_conflicts_page.dart';
@@ -28,6 +30,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 复习库的打开：[failing] 为真时打开失败；记下打开了几次（重试真的重开 = 次数增加）。
 class _Opener {
@@ -40,7 +43,7 @@ class _Opener {
   Future<SrsDbStore?> open() {
     attempts++;
     return failing
-        ? Future<SrsDbStore?>.error(StateError('srs.db corrupt'))
+        ? Future<SrsDbStore?>.error(const FileSystemException('srs.db corrupt'))
         : Future<SrsDbStore?>.value(store);
   }
 }
@@ -71,6 +74,7 @@ Future<void> _pump(WidgetTester tester, _Opener opener, Widget page) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = SrsTestAppModel();
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -138,6 +142,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final AppModel app = SrsTestAppModel();
+    await ensureMemoryPrefs(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[

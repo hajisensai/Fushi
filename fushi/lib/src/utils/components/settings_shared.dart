@@ -26,7 +26,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
-    show SettingsKitScaffold;
+    show settingsGlassDetailHorizontalInset;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
@@ -35,6 +35,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
@@ -166,90 +167,14 @@ const double kSettingsPickerMinInlineWidth = 120;
 /// the screen edge. Short option sets keep the inline control.
 const int kSettingsPickerInlineLimit = 8;
 
-class AdaptiveSettingsScaffold extends StatelessWidget {
-  const AdaptiveSettingsScaffold({
-    required this.title,
-    required this.children,
-    super.key,
-    this.actions,
-    this.padding,
-    this.bottom,
-    this.subtitle,
-  });
+enum SettingsSectionTitlePlacement {
+  outside,
+  inside,
 
-  final Widget title;
-
-  /// 页名下一行（可交互，如词典管理页的「配置 · 名字」按钮）。与 [title] 分开
-  /// 传：[title] 保持纯 [Text] 才走统一的页头大字；把副标题拼进标题组件会让整页
-  /// 退回旧胶囊顶栏（BUG-5410）。
-  final Widget? subtitle;
-  final List<Widget> children;
-  final List<Widget>? actions;
-  final EdgeInsetsGeometry? padding;
-
-  /// 钉在列表下方、不随内容滚动的一条（多选态的批量操作栏用）。为空时布局与
-  /// 加它之前逐字相同。
-  final Widget? bottom;
-
-  @override
-  Widget build(BuildContext context) {
-    final EdgeInsets mediaPadding = MediaQuery.of(context).padding;
-    final EdgeInsetsGeometry listPadding =
-        padding ?? EdgeInsets.fromLTRB(16, 8, 16, 8 + mediaPadding.bottom);
-
-    // 设置类子页统一壳（settings kit）：标题是纯文字时走 SettingsKitScaffold——
-    // 浮动页头（返回 + 标题胶囊 + 动作组，随滚动收缩）+ 页内 ≥ 2 个带标题分组时
-    // 的分组跳转条，与 schema 详情页同一套外观。标题是自定义组件时保持原工具栏。
-    final Widget titleWidget = title;
-    if (titleWidget is Text && titleWidget.data != null) {
-      return SettingsKitScaffold(
-        title: titleWidget.data!,
-        subtitle: subtitle,
-        actions: actions ?? const <Widget>[],
-        // 列表滚到叠放的页头底下：顶部内边距加上壳的页头让位。
-        bodyConsumesTopPadding: true,
-        bodyBuilder:
-            (
-              BuildContext context,
-              ScrollController controller,
-              SettingsSectionSpy spy,
-            ) {
-              final Widget list = ListView(
-                controller: controller,
-                padding: listPadding.add(
-                  EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-                ),
-                children: children,
-              );
-              return bottom == null
-                  ? list
-                  : Column(
-                      children: <Widget>[
-                        Expanded(child: list),
-                        bottom!,
-                      ],
-                    );
-            },
-      );
-    }
-    final Widget list = ListView(padding: listPadding, children: children);
-    return FushiToolScaffold.customTitle(
-      title: title,
-      subtitle: subtitle,
-      actions: actions ?? const <Widget>[],
-      body: bottom == null
-          ? list
-          : Column(
-              children: <Widget>[
-                Expanded(child: list),
-                bottom!,
-              ],
-            ),
-    );
-  }
+  /// 按设计系统：Apple 的不可折叠分组标题在卡片上方（iOS inset grouped / macOS
+  /// 系统设置的分组标题），可折叠分组与 MD3 把标题（披露头）放在卡片里。
+  adaptive,
 }
-
-enum SettingsSectionTitlePlacement { outside, inside }
 
 class AdaptiveSettingsSurface extends StatelessWidget {
   const AdaptiveSettingsSurface({
@@ -513,8 +438,12 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
   Widget _buildSection(BuildContext context) {
     final bool glassDesign = isGlassDesign(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool titleInside =
-        widget.titlePlacement == SettingsSectionTitlePlacement.inside;
+    final bool titleInside = switch (widget.titlePlacement) {
+      SettingsSectionTitlePlacement.inside => true,
+      SettingsSectionTitlePlacement.outside => false,
+      SettingsSectionTitlePlacement.adaptive =>
+        !glassDesign || widget.collapsible,
+    };
     final bool collapsible =
         widget.collapsible &&
         titleInside &&
@@ -558,21 +487,13 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
                   style: tokens.type.metadata,
                 ),
               ),
-            AnimatedRotation(
-              // 玻璃：iOS 披露箭头 chevron_forward 展开时转到朝下（1/4 圈）。
-              turns: expanded ? (glassDesign ? 0.25 : 0.5) : 0.0,
+            FushiDisclosureChevron(
+              expanded: expanded,
               // eink 下动画归零（连续重绘=残影），箭头直接跳到目标朝向。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
-              child: glassDesign
-                  ? const FushiAppleChevron()
-                  : FushiIcon(
-                      Icons.expand_more,
-                      size: 22,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
+              materialIcon: Icons.expand_more,
+              materialSize: 22,
+              materialColor: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ],
         ),
@@ -580,10 +501,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
         // 平滑高度过渡，ClipRect 防过渡帧溢出。eink 下高度过渡同样归零。
         child: ClipRect(
           child: FushiAnimatedSize(
-            duration: einkSafeDuration(
-              context,
-              const Duration(milliseconds: 180),
-            ),
+            duration: fushiMotionDuration(context, FushiMotion.short),
             curve: Curves.easeInOut,
             alignment: Alignment.topCenter,
             child: expanded
@@ -736,10 +654,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
             AnimatedRotation(
               turns: expanded ? 0.5 : 0.0,
               // eink 下动画归零（连续重绘=残影）。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               child: FushiIcon(
                 Icons.expand_more,
                 size: 22,
@@ -758,10 +673,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
           // 收起时行不入树（不可聚焦、不参与焦点驱动）。
           ClipRect(
             child: FushiAnimatedSize(
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               curve: Curves.easeInOut,
               alignment: Alignment.topCenter,
               child: expanded
@@ -963,6 +875,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.controlBelow = false,
+    this.actionBelowOnTouch = false,
     this.trailingFlexible = false,
     this.trailingWidth,
     this.titleMaxLines,
@@ -1049,6 +962,11 @@ class AdaptiveSettingsRow extends StatelessWidget {
   final VoidCallback? onTap;
   final bool controlBelow;
 
+  /// [trailing] 是状态行的动作按钮：iOS「设置」触屏档把它换到标题下方；macOS 系统
+  /// 设置（Apple 桌面档）与 MD3（Android 16 设置）留在行右侧（窄到放不下时行照常
+  /// 自己堆叠）。按设计系统换位由本组件定，调用方只声明「这是动作按钮」。
+  final bool actionBelowOnTouch;
+
   /// When true (and [controlBelow] is false), [trailing] is hosted as a
   /// `Flexible(fit: loose)` child of the inline Row instead of a non-flex one,
   /// so it receives BOUNDED main-axis constraints. Use this for an intrinsically
@@ -1071,6 +989,11 @@ class AdaptiveSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool controlBelow =
+        this.controlBelow ||
+        (actionBelowOnTouch &&
+            isGlassDesign(context) &&
+            !FushiAppleMetrics.of(context).desktop);
     // 「玻璃」：分组里一行「标题 + 输入框」的设置行就是 iOS / macOS 的表单行——
     // 标题交给字段（iOS 写法① 当占位 / 写法② 左标题；macOS 左标题 + 右输入框），
     // 说明排在行内下方，不再是「标题在上 + 下面一个填充框」的 M3E 表单写法。
@@ -1716,21 +1639,46 @@ class AdaptiveSettingsSwitchRow extends StatelessWidget {
       showIcon: showIcon,
       horizontalPadding: horizontalPadding,
       trailingWidth: trailingWidth,
-      trailing: isGlassDesign(context)
-          ? glassSettingsSwitch(
-              context: context,
-              value: value,
-              onChanged: onChanged,
-            )
-          : adaptiveSwitch(
-              context: context,
-              value: value,
-              onChanged: onChanged,
-            ),
+      trailing: adaptiveSettingsSwitch(
+        context: context,
+        value: value,
+        onChanged: onChanged,
+      ),
       onTap: onChanged == null ? null : () => onChanged!(!value),
     );
   }
 }
+
+/// 设置详情类页面（含手写的设置式子页）正文的水平内边距，两套设计系统：Apple =
+/// macOS 详情窗格 / iOS inset grouped 的留白（[settingsGlassDetailHorizontalInset]），
+/// M3E = 页面边距 [FushiSpacingTokens.page]。
+double settingsDetailHorizontalInset(BuildContext context) =>
+    isGlassDesign(context)
+    ? settingsGlassDetailHorizontalInset(context)
+    : FushiDesignTokens.of(context).spacing.page;
+
+/// 设置式面板里的说明 / 提示小字：Apple 是脚注字阶（[FushiAppleMetrics.footnoteStyle]）；
+/// M3E 是 bodySmall + onSurfaceVariant。
+TextStyle? settingsHintTextStyle(BuildContext context) {
+  if (isGlassDesign(context)) {
+    return FushiAppleMetrics.of(context).footnoteStyle(context);
+  }
+  final ThemeData theme = Theme.of(context);
+  return theme.textTheme.bodySmall?.copyWith(
+    color: theme.colorScheme.onSurfaceVariant,
+  );
+}
+
+/// 设置行同款开关（两套设计系统）：Apple 是 [glassSettingsSwitch]（iOS 27 设置页开关），
+/// M3E 是 [adaptiveSwitch]。设置行以外、要与设置行同一枚开关的地方（行内列表开关）也用它，
+/// 不在页面里自己按皮肤挑。
+Widget adaptiveSettingsSwitch({
+  required BuildContext context,
+  required bool value,
+  required ValueChanged<bool>? onChanged,
+}) => isGlassDesign(context)
+    ? glassSettingsSwitch(context: context, value: value, onChanged: onChanged)
+    : adaptiveSwitch(context: context, value: value, onChanged: onChanged);
 
 /// 「玻璃」设计系统设置行的开关：与 [FushiSwitch] 的 Apple 分支同一枚
 /// [FushiAppleSwitch]（库 `GlassSwitch`，iOS 27 的 63×28 全胶囊轨 + 横向白色
@@ -3089,7 +3037,7 @@ class _SegmentedStripScrollerState extends State<_SegmentedStripScroller> {
     if (animate) {
       _controller.animateTo(
         clamped,
-        duration: const Duration(milliseconds: 200),
+        duration: fushiMotionDuration(context, Durations.short4),
         curve: Curves.easeOutCubic,
       );
     } else {
@@ -3661,6 +3609,37 @@ class SettingsFormField extends StatelessWidget
       ),
     );
   }
+}
+
+/// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 下不加
+/// 内边距——直接作分组一行时由分组排成表单行（[FushiAppleFormRowScope]，无填充框、
+/// 行间分隔线）；M3E 按设置行内边距排。
+class SettingsGroupField extends StatelessWidget
+    implements FushiAppleFormRowField {
+  const SettingsGroupField({
+    required this.field,
+    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 8),
+    super.key,
+  });
+
+  /// 输入框（通常是 [FushiTextField]）。
+  final Widget field;
+
+  /// M3E 下的行内边距。
+  final EdgeInsets padding;
+
+  /// 分组里自成一行的任意子节点：文本输入组件（[FushiAppleFormRowField]）交给
+  /// [SettingsGroupField]（Apple 排成表单行）；其余组合行（带开关 / 删除钮）两套
+  /// 设计系统都按 [padding] 排在自己的一行里。分组只认**直接**子节点的类型，所以
+  /// 这里按子节点类型分派，页面不各写一遍。
+  static Widget row(Widget child, {required EdgeInsets padding}) =>
+      child is FushiAppleFormRowField
+      ? SettingsGroupField(padding: padding, field: child)
+      : Padding(padding: padding, child: child);
+
+  @override
+  Widget build(BuildContext context) =>
+      isGlassDesign(context) ? field : Padding(padding: padding, child: field);
 }
 
 class AdaptiveSettingsStepperRow extends StatelessWidget {

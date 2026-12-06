@@ -18,6 +18,7 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/test_flow/heavy_budget.dart';
+import '../../tool/test_flow/heavy_exit_codes.dart';
 
 void main() {
   final String heavy = File('tool/heavy.dart').absolute.path;
@@ -153,6 +154,112 @@ void main() {
     expect(out.last, startsWith('DIST TEST VERDICT: PASSED'));
     expect(out, contains(contains('[local] batch 1')));
   }, timeout: const Timeout(Duration(minutes: 4)));
+
+  test('a green is remembered only for the tree it ran on: one whose tree '
+      'changed while it ran is no verdict (73), one whose checkout went is a '
+      'failure (74), neither is remembered (2026-12-02)', () async {
+    await startDaemon();
+    final String mini = _miniCheckout(tmp, repoRoot);
+    final String root = Directory('$mini/../..').absolute.path;
+    File('$mini/test/edits_test.dart').writeAsStringSync(
+      "import 'dart:io';\n\nimport 'package:test/test.dart';\n\n"
+      "void main() {\n  test('edits its checkout', () {\n"
+      "    File(r'$mini/edited.txt').writeAsStringSync('x');\n"
+      '  });\n}\n',
+    );
+    File('$mini/test/removes_test.dart').writeAsStringSync(
+      "import 'dart:io';\n\nimport 'package:test/test.dart';\n\n"
+      "void main() {\n  test('removes the .git of its checkout', () {\n"
+      "    Directory(r'$root/.git').deleteSync(recursive: true);\n"
+      '  });\n}\n',
+    );
+    void git(List<String> args) {
+      final ProcessResult g = Process.runSync(
+        'git',
+        args,
+        workingDirectory: root,
+      );
+      expect(g.exitCode, 0, reason: 'git ${args.join(' ')}: ${g.stderr}');
+    }
+
+    git(<String>['add', '-A']);
+    git(<String>[
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      'commit',
+      '-qm',
+      'tests',
+    ]);
+    final Directory results = Directory('${tmp.path}/heavy/results');
+    int remembered() => !results.existsSync()
+        ? 0
+        : results
+              .listSync()
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.json'))
+              .length;
+
+    // The tree it started on is the one it ended on: remembered, and the
+    // next identical run answers from it.
+    final ProcessResult same = await run(<String>[
+      '--here',
+      '--',
+      'dart',
+      'test',
+      'test/a_test.dart',
+    ], mini);
+    expect(
+      same.exitCode,
+      0,
+      reason:
+          '${same.stdout}\n${same.stderr}\nchanged: '
+          '${Process.runSync('git', <String>['status', '--porcelain', '--untracked-files=all'], workingDirectory: root).stdout}',
+    );
+    expect(remembered(), 1);
+    final ProcessResult again = await run(<String>[
+      '--here',
+      '--',
+      'dart',
+      'test',
+      'test/a_test.dart',
+    ], mini);
+    expect(again.exitCode, 0, reason: '${again.stdout}\n${again.stderr}');
+    expect('${again.stdout}', contains('CACHED PASS'));
+
+    // Its own test edits the checkout: green, but no verdict.
+    final ProcessResult changed = await run(<String>[
+      '--here',
+      '--',
+      'dart',
+      'test',
+      'test/edits_test.dart',
+    ], mini);
+    expect(
+      changed.exitCode,
+      kHeavyTreeChangedExit,
+      reason: '${changed.stdout}\n${changed.stderr}',
+    );
+    expect('${changed.stderr}', contains('the working tree changed while'));
+    expect(remembered(), 1, reason: 'not remembered');
+
+    // Its own test removes the checkout's .git: failed, whatever it said.
+    final ProcessResult gone = await run(<String>[
+      '--here',
+      '--',
+      'dart',
+      'test',
+      'test/removes_test.dart',
+    ], mini);
+    expect(
+      gone.exitCode,
+      kHeavyTreeGoneExit,
+      reason: '${gone.stdout}\n${gone.stderr}',
+    );
+    expect('${gone.stderr}', contains('is gone'));
+    expect(remembered(), 1, reason: 'not remembered');
+  }, timeout: const Timeout(Duration(minutes: 6)));
 
   test('--status shows the scheduler\'s nodes; none running: says so, starts '
       'none', () async {
@@ -326,6 +433,14 @@ String _miniCheckout(Directory tmp, String repoRoot) {
   Directory('$pkg/test').createSync(recursive: true);
   Directory('$pkg/.dart_tool').createSync(recursive: true);
   Directory('$root/tool').createSync(recursive: true);
+  // What running a test writes there is ignored as in this repo's
+  // .gitignore: pub's output, a package's lock that pub resolves again
+  // (packages/*/pubspec.lock) and heavy's own worktree lock (.codex-test/).
+  // It is no content of the tree (heavy_result_cache.dart heavyWorkingTree
+  // honours .gitignore).
+  File(
+    '$root/.gitignore',
+  ).writeAsStringSync('.dart_tool/\n.codex-test/\npackages/*/pubspec.lock\n');
   File('$pkg/pubspec.yaml').writeAsStringSync(
     'name: mini\nenvironment:\n  sdk: ^3.9.0\ndev_dependencies:\n  test: any\n',
   );
@@ -358,22 +473,26 @@ String _miniCheckout(Directory tmp, String repoRoot) {
   File(
     '$root/tool/native_libs.sh',
   ).writeAsStringSync('printf "status\\tfresh\\n"\n');
-  for (final List<String> git in <List<String>>[
-    <String>['init', '-q'],
-    <String>['add', '-A'],
-    <String>[
-      '-c',
-      'user.email=t@t',
-      '-c',
-      'user.name=t',
-      'commit',
-      '-qm',
-      'init',
-    ],
-  ]) {
-    final ProcessResult r = Process.runSync('git', git, workingDirectory: root);
-    expect(r.exitCode, 0, reason: 'git ${git.join(' ')}: ${r.stderr}');
+  void git(List<String> args) {
+    final ProcessResult r = Process.runSync(
+      'git',
+      args,
+      workingDirectory: root,
+    );
+    expect(r.exitCode, 0, reason: 'git ${args.join(' ')}: ${r.stderr}');
   }
+
+  git(<String>['init', '-q']);
+  git(<String>['add', '-A']);
+  git(<String>[
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-qm',
+    'init',
+  ]);
   return pkg;
 }
 

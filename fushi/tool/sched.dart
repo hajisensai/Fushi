@@ -2,17 +2,21 @@
 // scheduler-redesign.md).
 //
 //   dart tool/sched.dart serve --state=<dir> [--resources=<dir>]
-//         [--hash=<h>] [--env=K=V ...]
+//         [--hash=<h>] [--heavy=<dir>] [--idle-exit-s=<n>] [--env=K=V ...]
+//       --heavy: where the machine's slot / grant files live (default: the
+//       state's parent); a private daemon (sched_launch.dart schedScope)
+//       has its own state but the machine's capacity files.
 //       Runs the daemon (clients start it this way, from a compiled kernel
 //       file, detached, with the resources bundled next to it:
 //       sched/sched_launch.dart). --resources may be left out only when run
 //       from source (then this tool/ is it). Exits 3 when another daemon
 //       already holds <state>/daemon.lock, 64 on bad arguments.
 //   dart tool/sched.dart status
-//       Prints the running daemon's view (nodes, running tasks, queue).
+//       Prints the view of the daemon this checkout uses (nodes, running
+//       tasks, queue): the shared one or its private one (schedScope).
 //   dart tool/sched.dart stop
-//       Asks the running daemon to retire: it admits nothing new, finishes
-//       what is in flight and exits.
+//       Asks that daemon to retire: it admits nothing new, finishes what is
+//       in flight and exits.
 //   dart tool/sched.dart ensure
 //       Connects, starting the daemon when none runs, prints its pid, exits.
 
@@ -22,7 +26,9 @@ import 'dart:io';
 import 'sched/sched_client.dart';
 import 'sched/sched_daemon.dart';
 import 'sched/sched_launch.dart';
+import 'sched/sched_remote.dart' show schedNoStepsLine;
 import 'test_flow/bounded_log.dart';
+import 'test_flow/step_processes.dart' show stepProcessesUnavailable;
 
 Future<void> main(List<String> args) async {
   final String verb = args.isEmpty ? 'status' : args.first;
@@ -33,6 +39,8 @@ Future<void> main(List<String> args) async {
       final SchedClient? c = await schedConnectExisting(purpose: 'status');
       if (c == null) {
         stdout.writeln('scheduler: not running');
+        final String? noSteps = schedNoStepsLine(stepProcessesUnavailable());
+        if (noSteps != null) stdout.writeln(noSteps);
         exit(0);
       }
       final SchedStatus s = await c.status();
@@ -40,7 +48,9 @@ Future<void> main(List<String> args) async {
       await c.close();
       exit(0);
     case 'stop':
-      final SchedEndpoint? ep = SchedEndpoint.read(schedStateDir());
+      final SchedEndpoint? ep = SchedEndpoint.read(
+        schedScope(toolDir: schedToolDir()).stateDir,
+      );
       final int? daemon = await schedRetireExisting();
       if (daemon == null || ep == null) {
         stdout.writeln('scheduler: not running');
@@ -65,7 +75,9 @@ Future<void> main(List<String> args) async {
         purpose: 'ensure',
         log: stderr.writeln,
       );
-      final SchedEndpoint? ep = SchedEndpoint.read(schedStateDir());
+      final SchedEndpoint? ep = SchedEndpoint.read(
+        schedScope(toolDir: schedToolDir()).stateDir,
+      );
       stdout.writeln('scheduler pid ${ep?.pid ?? '?'}');
       await c.close();
       exit(0);
@@ -78,6 +90,8 @@ Future<void> main(List<String> args) async {
 Future<int> _serve(List<String> args) async {
   String? state;
   String? resources;
+  String? heavy;
+  Duration? idleExit;
   String hash = 'dev';
   final List<String> bad = <String>[];
   final Map<String, String> env = Map<String, String>.of(Platform.environment);
@@ -86,6 +100,15 @@ Future<int> _serve(List<String> args) async {
       state = a.substring('--state='.length);
     } else if (a.startsWith('--resources=')) {
       resources = a.substring('--resources='.length);
+    } else if (a.startsWith('--heavy=')) {
+      heavy = a.substring('--heavy='.length);
+    } else if (a.startsWith('--idle-exit-s=')) {
+      final int? s = int.tryParse(a.substring('--idle-exit-s='.length));
+      if (s == null || s <= 0) {
+        bad.add('sched serve: bad $a');
+      } else {
+        idleExit = Duration(seconds: s);
+      }
     } else if (a.startsWith('--hash=')) {
       hash = a.substring('--hash='.length);
     } else if (a.startsWith('--env=')) {
@@ -130,9 +153,14 @@ Future<int> _serve(List<String> args) async {
   } on StateError catch (e) {
     return refuse(e.message);
   }
-  env['FUSHI_HEAVY_DIR'] = stateDir.parent.path;
+  final Directory heavyDir = heavy == null
+      ? stateDir.parent
+      : Directory(heavy).absolute;
+  env['FUSHI_HEAVY_DIR'] = heavyDir.path;
   final SchedDaemon daemon = SchedDaemon(
     stateDir: stateDir,
+    heavyDir: heavyDir,
+    idleExit: idleExit ?? kSchedIdleExit,
     environment: env,
     hash: hash,
     resources: loaded,
