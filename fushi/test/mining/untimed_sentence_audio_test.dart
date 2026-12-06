@@ -190,6 +190,51 @@ void main() {
       expect(args, isNot(contains('-map')));
       expect(args, isNot(contains('-ss')));
     });
+
+    test('本地文件不带任何远端输入参数', () {
+      final List<String> args = buildUntimedVoicePcmArgs(
+        source: '/v/a.mkv',
+        outputPath: '/tmp/o.wav',
+        startMs: 1000,
+        durationMs: 1000,
+      );
+      expect(args, isNot(contains('-user_agent')));
+      expect(args, isNot(contains('-reconnect')));
+    });
+
+    test('网络流与制卡同一组远端输入参数：防盗链头、重连、互联钉扎都在 -i 前', () {
+      final List<String> args = buildUntimedVoicePcmArgs(
+        source: 'https://media.example/v/1.m3u8',
+        outputPath: '/tmp/o.wav',
+        startMs: 51000,
+        durationMs: 18000,
+        httpHeaders: const <String, String>{
+          'Referer': 'https://site.example/watch/1',
+          'User-Agent': 'ExtUA/1.0',
+        },
+        tlsPinSha256: 'ab' * 32,
+      );
+      final int input = args.indexOf('-i');
+      expect(args[input + 1], 'https://media.example/v/1.m3u8');
+      for (final String flag in <String>[
+        '-user_agent',
+        '-referer',
+        '-reconnect',
+        '-tls_pin_sha256',
+      ]) {
+        expect(
+          args.indexOf(flag),
+          inInclusiveRange(0, input - 1),
+          reason: flag,
+        );
+      }
+      expect(args[args.indexOf('-user_agent') + 1], 'ExtUA/1.0');
+      expect(
+        args[args.indexOf('-referer') + 1],
+        'https://site.example/watch/1',
+      );
+      expect(args.indexOf('-ss'), lessThan(input));
+    });
   });
 
   group('decodeWavPcm16', () {
@@ -271,6 +316,22 @@ void main() {
         ),
       );
       expect(untimed, contains('UntimedSentenceAudioMode.off) return null'));
+    });
+
+    test('人声检测与制卡共用同一个截当前媒体的 ffmpeg 输入出口，不再只认本地文件', () {
+      // 中继登记只在出口里做一次；制卡与人声检测都从出口取来源、头与钉扎。
+      expect(RegExp(r'relayFfmpegRemoteInput\(').allMatches(mining).length, 1);
+      expect(
+        RegExp(
+          r'= _ffmpegPlaybackInput\(\s*controller,?\s*\)',
+        ).hasMatch(mining),
+        isTrue,
+      );
+      expect(untimed, contains('_ffmpegPlaybackInput(controller)'));
+      expect(untimed, contains('httpHeaders: input.httpHeaders'));
+      expect(untimed, contains('tlsPinSha256: input.tlsPinSha256'));
+      expect(untimed, isNot(contains('isNetworkStreamUri')));
+      expect(untimed, isNot(contains('controller.miningSource')));
     });
 
     test('制卡 / 覆盖 / 高级制卡都先等人声检测，猜出的区间不再加字幕余量', () {

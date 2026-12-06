@@ -113,8 +113,9 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
   }
 
   /// 人声检测：截暂停位置前后一段音频跑 Silero VAD，取包含暂停位置（或紧挨在前）的
-  /// 那段人声替换占位的固定窗口。来源测不了（网络流）/ 模型下不来 / 解不出音频 / 没有
-  /// 人声 → 保留固定窗口，来源记「人声检测失败」，原因进错误日志。
+  /// 那段人声替换占位的固定窗口。本地文件与网络流（媒体服务器、在线源、互联 host）都测，
+  /// 连接参数与制卡同一个出口 [_ffmpegPlaybackInput]。没有可截的来源 / 模型下不来 /
+  /// 解不出音频 / 没有人声 → 保留固定窗口，来源记「人声检测失败」，原因进错误日志。
   Future<void> _refineUntimedAudioByVoice(
     VideoPlayerController controller,
     _UntimedAudioAnchor anchor, {
@@ -122,9 +123,15 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
     required int maxMs,
   }) async {
     try {
-      final ({String source, int? audioStreamIndex, int? audioStreamCount})?
-      input = _untimedVoiceInput(controller);
-      if (input == null) return;
+      // 外挂 / 分离的音频源优先（它只有一条音轨），否则视频本身的当前播放音轨。
+      final VideoFfmpegPlaybackInput input = _ffmpegPlaybackInput(controller);
+      final String? audioOnly = input.audioSource;
+      final String? source = audioOnly ?? input.mediaSource;
+      if (source == null) {
+        throw const UntimedVoiceDetectionException('no media source');
+      }
+      // 只有视频本身改走中继时才有登记要等；纯音频源直连（与制卡同口径）。
+      if (audioOnly == null) await input.routeReady;
       final ({int startMs, int durationMs}) analysis =
           untimedVoiceAnalysisWindow(
             positionMs: anchor.lookupPositionMs,
@@ -133,11 +140,17 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
           );
       final List<({int startMs, int endMs})> segments =
           await SileroUntimedVoiceSegmentDetector.shared.detect(
-            source: input.source,
-            audioStreamIndex: input.audioStreamIndex,
-            audioStreamCount: input.audioStreamCount,
+            source: source,
+            audioStreamIndex: audioOnly == null
+                ? controller.currentAudioStreamIndex
+                : null,
+            audioStreamCount: audioOnly == null
+                ? controller.realAudioStreamCount
+                : null,
             startMs: analysis.startMs,
             durationMs: analysis.durationMs,
+            httpHeaders: input.httpHeaders,
+            tlsPinSha256: input.tlsPinSha256,
           );
       final UntimedSentenceAudioWindow? picked = untimedVoiceWindow(
         segments: segments,
@@ -146,7 +159,11 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
         headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
         tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
       );
-      if (picked == null) return;
+      if (picked == null) {
+        throw const UntimedVoiceDetectionException(
+          'no voice at or before the lookup position',
+        );
+      }
       // 检测期间换集 / 关页 / 又查了别的词：结果作废，不碰新的锚点。
       if (!mounted ||
           !identical(_controller, controller) ||
@@ -169,27 +186,6 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
     } finally {
       anchor.pendingRefinement = null;
     }
-  }
-
-  /// 人声检测读哪份音频：外挂 / 分离的音频源优先（它只有一条音轨），否则视频本身的
-  /// 当前播放音轨。只测本地文件——网络流要走播放器中继与防盗链头，这里不为几秒的检测
-  /// 再拉一次流，退回固定窗口。
-  ({String source, int? audioStreamIndex, int? audioStreamCount})?
-  _untimedVoiceInput(VideoPlayerController controller) {
-    final String? audioOnly = controller.miningAudioSource;
-    final String? source = audioOnly ?? controller.miningSource;
-    if (source == null || isNetworkStreamUri(source) || !p.isAbsolute(source)) {
-      return null;
-    }
-    return (
-      source: source,
-      audioStreamIndex: audioOnly == null
-          ? controller.currentAudioStreamIndex
-          : null,
-      audioStreamCount: audioOnly == null
-          ? controller.realAudioStreamCount
-          : null,
-    );
   }
 
   /// 高级制卡句子音频区那行「来源」小字；当前锚点不是猜的区间时 null。

@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:fushi_engine/media/video/video_clip_exporter.dart'
     show resolveAudioMapIndex;
+import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
+    show buildFfmpegRemoteInputArgs, ffmpegRemoteInputFor;
 
 /// 「无字幕时间时的句子音频」（拍板台 lmJyeqpCaO）。
 ///
@@ -212,6 +214,11 @@ UntimedSentenceAudioWindow? untimedVoiceWindow({
 /// **纯函数**：构造「从 [source] 截 [startMs] 起 [durationMs] 长、16 kHz 单声道
 /// s16 WAV」的 ffmpeg 参数。多音轨按 [resolveAudioMapIndex] 裁到正在听的那条（越界
 /// 回退默认轨，与制卡裁音同一判据）。输入端 `-ss` 在转码时是精确 seek。
+///
+/// [source] 是网络流时，远端输入参数（UA / Referer / 其余防盗链头 / 断线重连 / 本机
+/// 中继或 app 代理 / 互联钉扎 [tlsPinSha256]）与制卡截音频共用
+/// [buildFfmpegRemoteInputArgs]，输入地址经 [ffmpegRemoteInputFor] 取中继登记的替代
+/// 地址——与制卡同一条连接，不另写一套。本地文件这两步都是 no-op。
 List<String> buildUntimedVoicePcmArgs({
   required String source,
   required String outputPath,
@@ -219,6 +226,8 @@ List<String> buildUntimedVoicePcmArgs({
   required int durationMs,
   int? audioStreamIndex,
   int? audioStreamCount,
+  Map<String, String> httpHeaders = const <String, String>{},
+  String? tlsPinSha256,
 }) {
   final int? mapIndex = resolveAudioMapIndex(
     audioStreamIndex: audioStreamIndex,
@@ -230,9 +239,14 @@ List<String> buildUntimedVoicePcmArgs({
     '-loglevel',
     'error',
     '-y',
+    ...buildFfmpegRemoteInputArgs(
+      source,
+      tlsPinSha256: tlsPinSha256,
+      httpHeaders: httpHeaders,
+    ),
     if (startMs > 0) ...<String>['-ss', (startMs / 1000).toStringAsFixed(3)],
     '-i',
-    source,
+    ffmpegRemoteInputFor(source),
     '-t',
     (durationMs / 1000).toStringAsFixed(3),
     if (mapIndex != null) ...<String>['-map', '0:a:$mapIndex'],

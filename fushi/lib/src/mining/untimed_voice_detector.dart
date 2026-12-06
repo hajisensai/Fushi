@@ -10,6 +10,10 @@ import 'package:path/path.dart' as p;
 
 /// 人声检测器：返回 [startMs] 起 [durationMs] 长那一段里的人声窗口（播放器轴毫秒，
 /// 未外扩）。可替换（测试注入）。
+///
+/// [source] 可以是本地文件，也可以是网络流：网络流的连接参数（[httpHeaders] 防盗链头、
+/// [tlsPinSha256] 互联钉扎；本机中继由调用方登记好再传改写后的地址）与制卡截音频同一份，
+/// 由视频页的 `_ffmpegPlaybackInput` 给出。
 abstract interface class UntimedVoiceSegmentDetector {
   Future<List<({int startMs, int endMs})>> detect({
     required String source,
@@ -17,6 +21,8 @@ abstract interface class UntimedVoiceSegmentDetector {
     required int? audioStreamCount,
     required int startMs,
     required int durationMs,
+    Map<String, String> httpHeaders,
+    String? tlsPinSha256,
   });
 }
 
@@ -55,6 +61,8 @@ class SileroUntimedVoiceSegmentDetector implements UntimedVoiceSegmentDetector {
     required int? audioStreamCount,
     required int startMs,
     required int durationMs,
+    Map<String, String> httpHeaders = const <String, String>{},
+    String? tlsPinSha256,
   }) async {
     if (!asr.isLocalOnnxRuntimeAvailable) {
       throw const UntimedVoiceDetectionException('ONNX runtime unavailable');
@@ -67,6 +75,8 @@ class SileroUntimedVoiceSegmentDetector implements UntimedVoiceSegmentDetector {
       audioStreamCount: audioStreamCount,
       startMs: startMs,
       durationMs: durationMs,
+      httpHeaders: httpHeaders,
+      tlsPinSha256: tlsPinSha256,
     );
     final asr.AsrVadSegmenter segmenter = asr.AsrVadSegmenter(session: session);
     final List<asr.AsrSpeechSegment> segments = <asr.AsrSpeechSegment>[
@@ -147,6 +157,8 @@ class SileroUntimedVoiceSegmentDetector implements UntimedVoiceSegmentDetector {
     required int? audioStreamCount,
     required int startMs,
     required int durationMs,
+    required Map<String, String> httpHeaders,
+    required String? tlsPinSha256,
   }) async {
     final Directory work = await Directory.systemTemp.createTemp(
       'fushi_untimed_vad_',
@@ -161,6 +173,8 @@ class SileroUntimedVoiceSegmentDetector implements UntimedVoiceSegmentDetector {
           durationMs: durationMs,
           audioStreamIndex: audioStreamIndex,
           audioStreamCount: audioStreamCount,
+          httpHeaders: httpHeaders,
+          tlsPinSha256: tlsPinSha256,
         ),
         const Duration(seconds: 30),
       );
