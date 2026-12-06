@@ -391,6 +391,75 @@ void main() {
       expect(source.measuredFeed.isClosed, isTrue);
     });
 
+    test('暂停识别：不截窗、撤掉命中框；恢复后同一句只交回命中框、不重复出句', () async {
+      final List<String> lines = <String>[];
+      final Completer<void> paused = Completer<void>();
+      final Completer<void> exhausted = Completer<void>();
+      int captures = 0;
+      int ocrCalls = 0;
+      late final GalOcrLineSource source;
+      source = GalOcrLineSource(
+        hwnd: 7,
+        region: bottom,
+        interval: Duration.zero,
+        capture: (int hwnd) async {
+          captures++;
+          if (captures == 4) {
+            // 第 4 帧截到一半用户按了暂停：这一轮作废。
+            source.setPaused(true);
+            if (!paused.isCompleted) paused.complete();
+          }
+          if (captures > 8) {
+            if (!exhausted.isCompleted) exhausted.complete();
+            return const WindowCaptureResult(error: 'done');
+          }
+          return WindowCaptureResult(pngBytes: frame(5), metadata: plainClient);
+        },
+        recognize: (Uint8List rgba, int w, int h) async {
+          ocrCalls++;
+          return GalOcrRecognition(
+            'あい',
+            charBoxes: Float32List.fromList(<double>[
+              10, 10, 30, 40, //
+              30, 10, 50, 40,
+            ]),
+          );
+        },
+        onLine: lines.add,
+      );
+      final List<GalOcrMeasuredFrame> frames = <GalOcrMeasuredFrame>[];
+      final StreamSubscription<GalOcrMeasuredFrame> sub = source
+          .measuredFeed
+          .frames
+          .listen(frames.add);
+      source.start();
+      await paused.future.timeout(const Duration(seconds: 10));
+      // 暂停期间泵不再截窗。
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(source.isPaused, isTrue);
+      expect(captures, 4);
+      expect(lines, <String>['あい']);
+      expect(ocrCalls, 1);
+      expect(frames.map((GalOcrMeasuredFrame f) => f.isClear), <bool>[
+        false,
+        true,
+      ], reason: '暂停撤掉了命中框');
+
+      source.setPaused(false);
+      await exhausted.future.timeout(const Duration(seconds: 10));
+      await source.stop();
+      await sub.cancel();
+
+      expect(lines, <String>['あい'], reason: '恢复后同一句不重复出句');
+      expect(ocrCalls, 2, reason: '画面没变也重读一次，好交回命中框');
+      final List<GalOcrMeasuredFrame> shown = frames
+          .where((GalOcrMeasuredFrame f) => !f.isClear)
+          .toList();
+      expect(shown, hasLength(2));
+      expect(shown.last.text, 'あい');
+      expect(shown.last.glyphs, shown.first.glyphs);
+    });
+
     test('截图元数据缺失 / 不完整：不猜坐标，不发几何', () async {
       final Completer<void> exhausted = Completer<void>();
       int index = 0;

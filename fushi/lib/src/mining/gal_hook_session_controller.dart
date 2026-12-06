@@ -572,6 +572,7 @@ class GalHookSessionState {
     this.ocrRegion,
     this.ocrBinarize = false,
     this.ocrIssue = GalOcrSourceIssue.none,
+    this.ocrPaused = false,
   });
 
   final GalHookSessionPhase phase;
@@ -648,6 +649,10 @@ class GalHookSessionState {
   /// OCR 泵的健康状况（截不到窗口 / 识别器不可用…），UI 据此提示。非 OCR 模式恒为 none。
   final GalOcrSourceIssue ocrIssue;
 
+  /// OCR 游戏模式的识别被用户暂停了（[GalHookSessionController.setOcrPaused]）：不截窗、
+  /// 不出句、游戏画面上没有命中框。按会话复位，非 OCR 模式恒为 false。
+  final bool ocrPaused;
+
   bool get isOcrMode => ocrRegion != null;
 
   bool get isActive =>
@@ -696,6 +701,7 @@ class GalHookSessionState {
     bool clearOcrRegion = false,
     bool? ocrBinarize,
     GalOcrSourceIssue? ocrIssue,
+    bool? ocrPaused,
   }) {
     return GalHookSessionState(
       phase: phase ?? this.phase,
@@ -764,6 +770,7 @@ class GalHookSessionState {
       ocrIssue: clearOcrRegion
           ? GalOcrSourceIssue.none
           : ocrIssue ?? this.ocrIssue,
+      ocrPaused: clearOcrRegion ? false : ocrPaused ?? this.ocrPaused,
     );
   }
 }
@@ -2525,6 +2532,7 @@ class GalHookSessionController extends ChangeNotifier {
         ocrRegion: region,
         ocrBinarize: binarize,
         ocrIssue: GalOcrSourceIssue.none,
+        ocrPaused: false,
       ),
     );
     _record(
@@ -2607,6 +2615,22 @@ class GalHookSessionController extends ChangeNotifier {
       'ocr.binarize_changed',
       'Screen OCR binarize ${binarize ? 'on' : 'off'}',
       details: <String, Object?>{'binarize': binarize},
+    );
+  }
+
+  /// 会话中暂停 / 恢复识别（游戏画面上的 OCR 浮条、台词工作台、`game.ocr.pause`）。不是
+  /// OCR 模式时无动作。暂停只属于本局，不进按游戏的捕获记忆。
+  void setOcrPaused(bool paused) {
+    final GalOcrLineSource? source = _ocrSource;
+    if (source == null || !_state.isOcrMode) return;
+    if (paused == _state.ocrPaused) return;
+    source.setPaused(paused);
+    _setState(_state.copyWith(ocrPaused: paused));
+    _record(
+      GalHookEventSeverity.info,
+      'ocr',
+      paused ? 'ocr.paused' : 'ocr.resumed',
+      paused ? 'Screen OCR paused' : 'Screen OCR resumed',
     );
   }
 

@@ -441,6 +441,13 @@ class GalOcrLineSource {
   bool _running = false;
   bool _stopped = false;
 
+  /// 用户暂停了识别（[setPaused]）：泵不截窗、不识别，直到恢复。
+  bool _paused = false;
+
+  /// 刚从暂停恢复：下一轮开始前让 Rust tracker 忘掉帧标记，好让画面没变时也把当前这句
+  /// 再识别一次、交回命中框（上一句保留，所以不会重复出句）。
+  bool _forgetFrameOnResume = false;
+
   /// 换了区域：下一轮开始前让 Rust tracker 忘掉旧区域的帧与上一句；在途的那一轮作废。
   int _regionGeneration = 0;
   int _trackerGeneration = 0;
@@ -453,6 +460,7 @@ class GalOcrLineSource {
   GalOcrRegion get region => _region;
   bool get binarize => _binarize;
   bool get isRunning => _running;
+  bool get isPaused => _paused;
 
   /// 开始泵（幂等）。
   void start() {
@@ -477,6 +485,21 @@ class GalOcrLineSource {
   void setBinarize(bool binarize) {
     if (binarize == _binarize) return;
     _binarize = binarize;
+    _wake();
+  }
+
+  /// 暂停 / 恢复识别（OCR 游戏模式的「暂停识别」：菜单、战斗等不是台词的画面时用）。
+  ///
+  /// 暂停时撤掉命中框——暂停期间画面会变，留着旧框会吞掉本该推进游戏的点击；在途的那一轮
+  /// 作废。恢复后当前画面重新识别一次：是同一句只交回命中框，不重复出句；换了句就照常出句。
+  void setPaused(bool paused) {
+    if (paused == _paused) return;
+    _paused = paused;
+    if (paused) {
+      measuredFeed.clear();
+    } else {
+      _forgetFrameOnResume = true;
+    }
     _wake();
   }
 
@@ -507,17 +530,25 @@ class GalOcrLineSource {
 
   Future<void> _run() async {
     while (_running) {
+      if (_paused) {
+        // 暂停：不截窗，等 [setPaused] / [stop] 叫醒。
+        await _nap(null);
+        continue;
+      }
       final Stopwatch clock = Stopwatch()..start();
       await _tick();
       if (!_running) break;
       final Duration rest = interval - clock.elapsed;
-      if (rest > Duration.zero) {
-        final Completer<void> sleep = Completer<void>();
-        _sleep = sleep;
-        _sleepTimer = Timer(rest, _wake);
-        await sleep.future;
-      }
+      if (rest > Duration.zero) await _nap(rest);
     }
+  }
+
+  /// 睡到 [rest] 过去（null = 一直睡）或被 [_wake] 叫醒。
+  Future<void> _nap(Duration? rest) {
+    final Completer<void> sleep = Completer<void>();
+    _sleep = sleep;
+    if (rest != null) _sleepTimer = Timer(rest, _wake);
+    return sleep.future;
   }
 
   /// 一轮：截窗 → Rust 判帧 →（需要时）OCR → Rust 判文本 → 送出。
@@ -531,9 +562,13 @@ class GalOcrLineSource {
       tracker.configure(binarize: _binarize);
       _appliedBinarize = _binarize;
     }
+    if (_forgetFrameOnResume) {
+      tracker.forgetFrame();
+      _forgetFrameOnResume = false;
+    }
     final int generation = _regionGeneration;
     final GalOcrRegion region = _region;
-    bool stale() => !_running || generation != _regionGeneration;
+    bool stale() => !_running || _paused || generation != _regionGeneration;
 
     final WindowCaptureResult shot;
     try {

@@ -225,6 +225,35 @@ void main() {
     expect(controller.state.phase, GalHookSessionPhase.idle);
   });
 
+  test('暂停识别只属于本局：状态与泵同步，新会话复位，非 OCR 模式无动作', () async {
+    controller.setOcrPaused(true);
+    expect(controller.state.ocrPaused, isFalse, reason: '没有 OCR 会话时无动作');
+
+    await controller.startOcrCapture(
+      window,
+      region: region,
+      recognize: recognize,
+    );
+    controller.setOcrPaused(true);
+    expect(controller.state.ocrPaused, isTrue);
+    expect(source.isPaused, isTrue);
+    controller.setOcrPaused(false);
+    expect(controller.state.ocrPaused, isFalse);
+    expect(source.isPaused, isFalse);
+
+    controller.setOcrPaused(true);
+    await controller.stopCapture();
+    expect(controller.state.ocrPaused, isFalse, reason: '退出 OCR 模式即复位');
+
+    await controller.startOcrCapture(
+      window,
+      region: region,
+      recognize: recognize,
+    );
+    expect(controller.state.ocrPaused, isFalse);
+    expect(source.isPaused, isFalse);
+  });
+
   test('OCR 设置按游戏记（BUG-5141 ②）：框与二值化进该游戏捕获记忆，下次按窗口交回', () async {
     final Map<String, GalCaptureMemory> store = <String, GalCaptureMemory>{};
     controller.attachCaptureMemory(

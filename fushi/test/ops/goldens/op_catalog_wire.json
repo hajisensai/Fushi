@@ -5061,6 +5061,37 @@
       },
       "needsConfirmation": true
     },
+    "game.ocr.pause": {
+      "describe": {
+        "id": "game.ocr.pause",
+        "summary": "Pause or resume recognition of the running OCR capture session (e.g. while the game shows menus or battles instead of dialogue). Resuming re-reads the current dialogue box; the same line is not emitted twice.",
+        "method": "PUT",
+        "path": "/api/admin/game/ocr/paused",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "paused",
+            "type": "boolean",
+            "description": "true = pause recognition (no captures, no new lines, no lookup boxes on the game); false = resume.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean",
+            "description": "true = pause recognition (no captures, no new lines, no lookup boxes on the game); false = resume."
+          }
+        },
+        "required": [
+          "paused"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "game.ocr.region.set": {
       "describe": {
         "id": "game.ocr.region.set",
