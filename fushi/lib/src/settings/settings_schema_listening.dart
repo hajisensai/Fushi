@@ -10,6 +10,13 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout_editor.dart'
+    show LyricsControlLayoutTargetEditor;
+import 'package:fushi/src/controls/control_layout_editor.dart'
+    show controlLayoutEditorHintStyle;
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show isDesktopPlatform;
 import 'package:fushi/src/media/listening_reminder.dart';
 import 'package:fushi/src/media/listening_reminder_app.dart'
     show enableListeningReminder;
@@ -890,4 +897,59 @@ List<SettingsItem> buildListeningReminderItems() {
       },
     ),
   ];
+}
+
+/// 「有声书 › 歌词模式按钮」子页（「外观 › 自定义布局」链入，反馈 JONk4qmF8V）：
+/// 与歌词模式内「按钮布局」侧板同一个编辑器、同一份偏好（`lyrics_control_layout`
+/// / `_compact`），手机与平板桌面两份分开编辑。开着的书经 chrome 重载即换布局。
+/// 子页共用父分类 id。
+SettingsDestination buildLyricsControlLayoutSettingsDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.listening,
+    title: t.settings_custom_layouts_lyrics_controls,
+    summary: t.settings_custom_layouts_lyrics_controls_hint,
+    icon: FushiIcons.dashboardCustomize,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'listening.section.lyrics_control_layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'listening.lyrics.control_layout_editor',
+            searchTitle: t.settings_custom_layouts_lyrics_controls,
+            builder: buildLyricsControlLayoutSettingsEditor,
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 歌词模式按钮布局编辑器（设置页版）：读写走 [ReaderFushiSource] 的同一对
+/// 访问器（开着书时写书内设置层，否则写全局偏好），写完通知阅读器重载 chrome。
+Widget buildLyricsControlLayoutSettingsEditor(SettingsContext context) {
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          t.lyrics_control_layout_hint,
+          style: controlLayoutEditorHintStyle(context.context),
+        ),
+      ),
+      LyricsControlLayoutTargetEditor(
+        read: (bool compact) =>
+            context.readerSource.lyricsControlLayoutFor(compact: compact),
+        write: (bool compact, LyricsControlLayout layout) async {
+          await context.readerSource.setLyricsControlLayoutFor(
+            compact: compact,
+            layout: layout,
+          );
+          notifyReaderChromeChanged(context);
+        },
+        isTouchControls: !isDesktopPlatform,
+      ),
+    ],
+  );
 }
