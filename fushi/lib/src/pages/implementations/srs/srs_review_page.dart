@@ -3228,7 +3228,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       return;
     }
     final String name = SrsTtsSound(text: text).name;
-    // 不走 [_guarded]：朗读不写库，也不该在合成的这一两秒里把评分键锁住。
+    // 不走 [_guarded]：朗读不写库，也不该在合成的这一两秒里把评分键锁住。只接合成 / 落盘的
+    // 失败（IO、复习库打不开）；编程错误照常抛出。
     try {
       final SrsTtsResolution r = await srsResolveTtsSound(
         ref.read(srsCardTtsAudioProvider),
@@ -3238,7 +3239,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       );
       if (!mounted || r.file == null) return;
       _playNames(<String>[name]);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsReviewPage.speakSelection', e, stack);
     }
   }

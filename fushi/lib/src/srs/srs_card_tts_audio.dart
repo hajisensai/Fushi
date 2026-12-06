@@ -28,9 +28,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show measureTreesBytes;
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:meta/meta.dart' show immutable, visibleForTesting;
@@ -232,17 +235,13 @@ Future<List<File>> srsTtsCacheFiles(SrsMediaStore store) async {
   return out;
 }
 
-/// 朗读缓存一共占多少字节（「清除朗读缓存」的副标题）。
+/// 朗读缓存一共占多少字节（「清除朗读缓存」的副标题）。按存储页同一口径在后台量
+/// （[measureTreesBytes]）；统计途中被删 / 读不了的文件不算。
 Future<int> srsTtsCacheBytes(SrsMediaStore store) async {
-  int total = 0;
-  for (final File f in await srsTtsCacheFiles(store)) {
-    try {
-      total += await f.length();
-    } on FileSystemException {
-      // 统计途中被删（另一路清理）：不算。
-    }
-  }
-  return total;
+  final List<int?> sizes = await measureTreesBytes(<String>[
+    for (final File f in await srsTtsCacheFiles(store)) f.path,
+  ]);
+  return sizes.fold<int>(0, (int sum, int? b) => sum + (b ?? 0));
 }
 
 /// 删掉全部朗读缓存；之后再念的时候重新合成。返回删掉的文件数。
@@ -319,8 +318,9 @@ class SrsCardTtsAudio {
             voices: () => miningTtsVoiceSourceOf(services()),
             tempo: plan.tempo,
           ),
+      // 本进程的临时会话目录（有锁保护、退出后清扫），不直接落系统临时目录。
       scratch: () async =>
-          Directory(p.join(Directory.systemTemp.path, 'fushi_srs_tts')),
+          Directory(p.join(scratchSessionDirectory().path, 'fushi_srs_tts')),
     );
   }
 
