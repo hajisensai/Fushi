@@ -32,6 +32,7 @@ import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_library_merge_dialog.dart';
 import 'package:fushi/src/srs/srs_library.dart';
 import 'package:fushi/src/srs/srs_library_merge.dart';
+import 'package:fushi/src/srs/srs_providers.dart' show srsLibrariesProvider;
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
 import 'package:fushi/src/utils/misc/collection_exporter.dart';
