@@ -5699,6 +5699,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         identity.progressKey.uid,
         episodeIndex: identity.progressKey.episodeIndex,
       );
+      // BUG-5464：远端合集里这一成员自己没选过字幕时，按描述沿用兄弟成员最近一次的选择
+      // （[_inheritedRemoteSubtitleSource]）——优先级：本成员自己的选择 > 沿用 > 下面的
+      // 语言偏好 / 服务器默认。沿用来的编码与重放走同一条路径，但和起播默认挑选一样
+      // **不持久化**（persistedSub 仍为 null，libmpv 回落 / 图形轨都按它判不记）。
+      final String? inheritedSub = persistedSub == null && remote.isCollection
+          ? await _inheritedRemoteSubtitleSource(
+              info,
+              remote: remote,
+              embeddedTracks: seq.state.remoteEmbeddedSubtitleTracks,
+              sidecars: seq.state.remoteSidecarSubtitles,
+            )
+          : null;
+      if (!seq.isCurrent || !mounted) return;
       // 反馈 wCQIR4Pvz9：这一集没有持久化选择时，按「app 主字幕语言偏好 > 服务器默认
       // 标记（Jellyfin / Emby `IsDefault`）」挑一条轨起播；都不命中才落回下方后端默认
       // 外挂字幕。挑中的轨编码成 `embedded:<n>`，走下面与手选 / 重放同一条路径（服务器
@@ -5717,6 +5730,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           : null;
       final String? startupSub =
           persistedSub ??
+          inheritedSub ??
           (startupTrack == null
               ? null
               : SubtitleTrackEmbedded(startupTrack.streamIndex).persisted);
@@ -5999,6 +6013,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   playerRenderedTrack,
                   source: _remoteEmbeddedSubtitleSource(playerRenderedTrack),
                   label: _remoteEmbeddedSubtitleLabel(playerRenderedTrack),
+                  // 沿用兄弟成员来的图形轨（BUG-5464）不写回本成员。
+                  remember: persistedSub != null,
                 ),
         );
       }
@@ -6200,6 +6216,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 记下 [key] 那一集的主字幕选择（[SubtitleTrackOff] = 显式关闭；参数见
   /// [VideoSubtitleStore.savePrimary]）。卡片片段回看中暂存，继续观看时补存（BUG-3490）；
   /// 策略在调用这一刻取定。
+  ///
+  /// 远端后端同时按**这一刻**本集的轨表记下这条选择的轨描述（BUG-5464，
+  /// [describeRemoteSubtitleChoice]）：远端合集里没选过字幕的兄弟成员靠它按语言 + 标题
+  /// 沿用（[_inheritedRemoteSubtitleSource]）。描述不了的选择（关闭、本机档、后端默认）
+  /// 删掉旧描述。选择值本身的格式不变。
   Future<void> _savePrimarySubtitle(
     EpisodeProgressKey key,
     SubtitleTrackRef? ref, {
@@ -6207,6 +6228,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     bool replaceStoredCues = false,
   }) async {
     final VideoSubtitleStore store = _subtitleStore;
+    final String? source = ref?.persisted;
+    final RemoteSubtitleChoiceDescriptor? descriptor =
+        store is RemoteVideoSubtitleStore && source != null
+        ? describeRemoteSubtitleChoice(
+            source: source,
+            embeddedTracks:
+                _episodeSlot.current.state.remoteEmbeddedSubtitleTracks,
+            videoFileName: _remoteCurrentVideoFileName,
+          )
+        : null;
     await _saveReviewableChoice(
       _ReviewChoiceKind.primarySubtitle,
       () => store.savePrimary(
@@ -6214,7 +6245,79 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         ref,
         cues: cues,
         replaceStoredCues: replaceStoredCues,
+        descriptor: descriptor,
       ),
+    );
+  }
+
+  /// 当前远端集的视频文件名（host 外挂字幕的尾巴按它切，BUG-5464）：合集成员 / 单视频
+  /// 取 [RemoteVideoInfo.fileName]；host-playlist（一个 info 多集）的文件名不是这一集的，
+  /// 不给。
+  String? get _remoteCurrentVideoFileName {
+    final RemoteVideoPlaybackBackend? remote = _backend.remote;
+    if (remote == null) return null;
+    if (remote.isCollection) return remote.info.fileName;
+    final RemoteVideoInfo info = remote.info;
+    if (info.isPlaylist || _streamBookEpisodes) return null;
+    return info.fileName;
+  }
+
+  /// 远端合集里本成员（[member]）自己没有字幕选择时，沿用兄弟成员最近一次的选择
+  /// （BUG-5464）：返回本成员自己的选择编码（`off:` / `embedded:<n>` /
+  /// `hostsidecar:<文件名>`），沿用不了返回 null。
+  ///
+  /// 兄弟成员的选择与描述读 prefs（`video_remote_subtitle` / `_descriptor`），播放时刻读
+  /// 进度表 `video_progress`（与开播断点判定同一真相源，[VideoProgressStore.readMany]）；
+  /// 挑选与落轨都是纯函数（[pickLatestRemoteSiblingSubtitleChoice] /
+  /// [resolveRemoteInheritedSubtitleSource]）。不为读兄弟成员的轨表去 host 开取流会话：
+  /// 没有描述的旧选择不沿用。
+  Future<String?> _inheritedRemoteSubtitleSource(
+    RemoteVideoInfo member, {
+    required RemoteVideoPlaybackBackend remote,
+    required List<RemoteVideoEmbeddedSubtitleTrack> embeddedTracks,
+    required List<RemoteVideoSidecarSubtitle> sidecars,
+  }) async {
+    final Map<String, String> sources =
+        appModel.prefsRepo.remoteSubtitleSources;
+    final Map<String, RemoteSubtitleChoiceDescriptor> descriptors =
+        appModel.prefsRepo.remoteSubtitleDescriptors;
+    final List<RemoteVideoInfo> candidates = <RemoteVideoInfo>[
+      for (final RemoteVideoInfo m in remote.members)
+        if (m.id != member.id &&
+            isInheritableRemoteSubtitleChoice(
+              sources[PreferencesRepository.remoteSubtitleKey(m.id, 0)],
+              descriptors[PreferencesRepository.remoteSubtitleKey(m.id, 0)],
+            ))
+          m,
+    ];
+    if (candidates.isEmpty) return null;
+    final Map<VideoProgressKey, VideoProgress> progress =
+        await VideoProgressStore.of(
+          appModel.database,
+        ).readMany(<String>[for (final RemoteVideoInfo m in candidates) m.id]);
+    final List<RemoteMemberSubtitleMemory> memories =
+        <RemoteMemberSubtitleMemory>[
+          for (final RemoteVideoInfo m in candidates)
+            (
+              memberId: m.id,
+              subtitleSource:
+                  sources[PreferencesRepository.remoteSubtitleKey(m.id, 0)],
+              descriptor:
+                  descriptors[PreferencesRepository.remoteSubtitleKey(m.id, 0)],
+              playedAt: progress[VideoProgressKey(m.id)]?.positionAt ?? 0,
+            ),
+        ];
+    final RemoteSiblingSubtitleChoice? choice =
+        pickLatestRemoteSiblingSubtitleChoice(
+          memories,
+          currentMemberId: member.id,
+        );
+    if (choice == null) return null;
+    return resolveRemoteInheritedSubtitleSource(
+      choice: choice,
+      embeddedTracks: embeddedTracks,
+      sidecars: sidecars,
+      videoFileName: member.fileName,
     );
   }
 

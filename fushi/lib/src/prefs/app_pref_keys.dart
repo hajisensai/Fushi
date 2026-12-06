@@ -714,6 +714,16 @@ final List<PrefKeyDef> _pathPrefKeyDefs = <PrefKeyDef>[
     kind: PrefKind.setting,
     pathShape: kVideoRemoteSubtitlePathShape,
   ),
+  // JSON map `{remoteSubtitleKey: RemoteSubtitleChoiceDescriptor.toJson}`：远端视频按集
+  // 记下的字幕选择附带的轨描述（语言 + 标题 + 文本 / 图形，或 host 外挂字幕的尾巴），
+  // 带着它描述的选择值；远端合集里没选过字幕的成员按它沿用兄弟成员最近的选择
+  // （BUG-5464）。值里没有路径，不需要 pathShape。
+  PrefKey<String>(
+    'video_remote_subtitle_descriptor',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
   PrefKey.untyped(
     'video_remote_subtitle_files',
     policy: PrefPolicy.profile,
