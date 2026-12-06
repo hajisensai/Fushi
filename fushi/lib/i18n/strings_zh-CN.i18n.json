@@ -9342,6 +9342,8 @@
   "popup_mining_scheme_delete": "删除制卡按钮",
   "popup_mining_scheme_delete_confirm": "删除「${name}」制卡按钮？",
   "popup_mining_scheme_edit": "编辑制卡按钮",
+  "popup_mining_scheme_field_blank": "这颗按钮让此字段留空",
+  "popup_mining_scheme_field_blank_hint": "此按钮留空",
   "popup_mining_scheme_fields": "字段",
   "popup_mining_scheme_fields_hint": "只填这颗按钮要改的字段，留空的沿用字段映射。",
   "popup_mining_scheme_inherit": "跟随设置",

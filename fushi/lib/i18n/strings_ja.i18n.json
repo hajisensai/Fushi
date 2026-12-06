@@ -9342,6 +9342,8 @@
   "popup_mining_scheme_delete": "カード作成ボタンを削除",
   "popup_mining_scheme_delete_confirm": "「${name}」カード作成ボタンを削除しますか？",
   "popup_mining_scheme_edit": "カード作成ボタンを編集",
+  "popup_mining_scheme_field_blank": "Leave this field empty",
+  "popup_mining_scheme_field_blank_hint": "Left empty by this button",
   "popup_mining_scheme_fields": "フィールド",
   "popup_mining_scheme_fields_hint": "このボタンで変えるフィールドだけ入力します。空欄はフィールド割り当てのままです。",
   "popup_mining_scheme_inherit": "設定に従う",

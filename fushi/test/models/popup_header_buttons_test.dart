@@ -105,6 +105,7 @@ void main() {
             id: 'kana',
             label: '假名',
             deckName: 'Kana',
+            noteTypeName: 'Kana card',
             fieldTemplates: <String, String>{
               'Expression': '{reading}',
               'Hint': '',
@@ -115,6 +116,15 @@ void main() {
         .withHidden('favorite', true)
         .moved(0, 2);
     expect(PopupHeaderButtonsConfig.parse(c.encode()), c);
+    expect(
+      PopupHeaderButtonsConfig.parse(c.encode()).schemes.single.noteTypeName,
+      'Kana card',
+    );
+    expect(
+      c.schemes.single.overrides.noteTypeName,
+      'Kana card',
+      reason: '方案的笔记类型随单次制卡覆盖项走',
+    );
 
     final Map<String, Object?> raw = c.toJson();
     raw['schemes'] = <Object?>[

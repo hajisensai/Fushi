@@ -53,6 +53,7 @@ class PopupMiningScheme {
     required this.id,
     required this.label,
     this.deckName,
+    this.noteTypeName,
     this.fieldTemplates = const <String, String>{},
     this.omitAudio = false,
     this.omitImage = false,
@@ -67,7 +68,11 @@ class PopupMiningScheme {
   /// 写进哪个卡组；null = 跟随设置。
   final String? deckName;
 
-  /// Anki 字段名 → 这颗按钮改用的模板；不在表里的字段继承字段映射。
+  /// 用哪个笔记类型；null = 跟随设置。落点（Anki / Fushi 复习）里找不到这个名字时照设置走。
+  final String? noteTypeName;
+
+  /// 字段名 → 这颗按钮改用的模板；不在表里的字段继承字段映射。值为空串 = 这颗按钮
+  /// 刻意让该字段留空（与「继承」不同）。
   final Map<String, String> fieldTemplates;
 
   /// 不要句子音频。
@@ -82,6 +87,7 @@ class PopupMiningScheme {
   /// 这套方案作为单次制卡请求的覆盖项。
   MiningRequestOverrides get overrides => MiningRequestOverrides(
     deckName: deckName,
+    noteTypeName: noteTypeName,
     fieldTemplates: fieldTemplates,
     omitAudio: omitAudio,
     omitImage: omitImage,
@@ -91,6 +97,8 @@ class PopupMiningScheme {
     String? label,
     String? deckName,
     bool clearDeckName = false,
+    String? noteTypeName,
+    bool clearNoteTypeName = false,
     Map<String, String>? fieldTemplates,
     bool? omitAudio,
     bool? omitImage,
@@ -98,6 +106,9 @@ class PopupMiningScheme {
     id: id,
     label: label ?? this.label,
     deckName: clearDeckName ? null : (deckName ?? this.deckName),
+    noteTypeName: clearNoteTypeName
+        ? null
+        : (noteTypeName ?? this.noteTypeName),
     fieldTemplates: fieldTemplates ?? this.fieldTemplates,
     omitAudio: omitAudio ?? this.omitAudio,
     omitImage: omitImage ?? this.omitImage,
@@ -107,6 +118,7 @@ class PopupMiningScheme {
     'id': id,
     'label': label,
     if (deckName != null) 'deck': deckName,
+    if (noteTypeName != null) 'noteType': noteTypeName,
     if (fieldTemplates.isNotEmpty) 'fieldTemplates': fieldTemplates,
     if (omitAudio) 'omitAudio': true,
     if (omitImage) 'omitImage': true,
@@ -119,11 +131,15 @@ class PopupMiningScheme {
     final Object? label = raw['label'];
     if (id is! String || id.isEmpty || label is! String) return null;
     final Object? deck = raw['deck'];
+    final Object? noteType = raw['noteType'];
     final Object? templates = raw['fieldTemplates'];
     return PopupMiningScheme(
       id: id,
       label: label,
       deckName: deck is String && deck.trim().isNotEmpty ? deck : null,
+      noteTypeName: noteType is String && noteType.trim().isNotEmpty
+          ? noteType
+          : null,
       fieldTemplates: templates is Map
           ? Map<String, String>.unmodifiable(<String, String>{
               for (final MapEntry<Object?, Object?> e in templates.entries)
@@ -143,6 +159,7 @@ class PopupMiningScheme {
       other.id == id &&
       other.label == label &&
       other.deckName == deckName &&
+      other.noteTypeName == noteTypeName &&
       other.omitAudio == omitAudio &&
       other.omitImage == omitImage &&
       _mapEquals(other.fieldTemplates, fieldTemplates);
@@ -152,6 +169,7 @@ class PopupMiningScheme {
     id,
     label,
     deckName,
+    noteTypeName,
     omitAudio,
     omitImage,
     Object.hashAllUnordered(

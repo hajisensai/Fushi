@@ -240,6 +240,71 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
   );
 }
 
+/// [type]（null / 与 [store] 的 Lapis 同 id = 内置 Lapis）制卡时实际用的字段映射（fieldId → 制卡
+/// 占位符）。内置类型（Lapis、Fushi 卡片）固定用各自的默认映射（按字段键定位，不受改名影响）；
+/// 其它类型用按类型存的映射，按 [canonical]（已换成规范 ID 的落点）的键查。制卡与制卡方案编辑器
+/// （[srsMiningSchemeFieldsFor]）共用这一处。
+Map<String, String> srsMiningMappingFor(
+  SrsDbStore store,
+  SrsNoteTypeView? type,
+  SrsMiningDestination canonical,
+) => type == null || type.id == store.lapisNoteTypeId
+    ? srsMiningFieldMappingsFor(
+        builtinKey: kSrsBuiltinLapisKey,
+        profileUid: store.profileUid,
+      )
+    : srsMiningFieldMappingsFor(
+        type: type,
+        builtinKey: type.builtinKey,
+        profileUid: store.profileUid,
+        stored: canonical.fieldMappingsByType[type.id],
+      );
+
+/// [type] 的 fieldId → 字段名，给共享渲染里**按字段名**判定的规则用（制卡位置落
+/// MiscInfo，[AnkiNoteComposer.charPositionTargetField]），也是制卡方案按字段名换模板
+/// （[MiningRequestOverrides.applyFieldTemplates]）的名字口径：SRS 的映射键是 fieldId，
+/// 不换回名字就永远匹配不上。内置类型（Lapis、Fushi 卡片）给字段键（`MiscInfo` /
+/// `Source`，与映射同源、不受用户改名影响）；其它类型给字段名。
+Map<String, String> srsMiningFieldNamesFor(
+  SrsDbStore store,
+  SrsNoteTypeView? type,
+) {
+  final bool lapis = type == null || type.id == store.lapisNoteTypeId;
+  final SrsBuiltinNoteTypeSpec? builtin = srsBuiltinNoteTypeSpec(
+    lapis ? kSrsBuiltinLapisKey : type.builtinKey,
+  );
+  if (builtin != null) {
+    return <String, String>{
+      for (final String fieldKey in builtin.defaultFieldMappings.keys)
+        srsBuiltinFieldId(store.profileUid, builtin.key, fieldKey): fieldKey,
+    };
+  }
+  return <String, String>{
+    for (final SrsFieldDef f in type!.fields) f.id: f.name,
+  };
+}
+
+/// 制卡方案编辑器（拍板台 b1JDe8McbS）列给 [type] 的字段：方案里按这个名字记模板，
+/// [template] 是不覆盖时制卡继承的模板。与制卡同一份名字 / 映射口径，按字段顺序。
+List<({String name, String template})> srsMiningSchemeFieldsFor(
+  SrsDbStore store,
+  SrsNoteTypeView? type,
+  SrsMiningDestination canonical,
+) {
+  final Map<String, String> mapping = srsMiningMappingFor(
+    store,
+    type,
+    canonical,
+  );
+  return <({String name, String template})>[
+    for (final MapEntry<String, String> e in srsMiningFieldNamesFor(
+      store,
+      type,
+    ).entries)
+      (name: e.value, template: mapping[e.key] ?? ''),
+  ];
+}
+
 /// 非 Lapis 笔记类型实际生效的字段映射（fieldId → 模板）：用户映射过的字段用用户的
 /// （映射成空串 = 明确不填）；没映射过的按字段名猜（[srsGuessFieldMapping]：Lapis
 /// 同名字段沿用 Lapis 默认模板，常见的「Front / Word / 单词」「Back / 意味」等
@@ -472,36 +537,10 @@ class SrsMiner with AnkiNoteComposer {
   Map<String, String> _mappingFor(
     SrsNoteTypeView? type,
     SrsMiningDestination canonical,
-  ) => _isLapis(type)
-      ? srsMiningFieldMappingsFor(
-          builtinKey: kSrsBuiltinLapisKey,
-          profileUid: store.profileUid,
-        )
-      : srsMiningFieldMappingsFor(
-          type: type,
-          builtinKey: type!.builtinKey,
-          profileUid: store.profileUid,
-          stored: canonical.fieldMappingsByType[type.id],
-        );
+  ) => srsMiningMappingFor(store, type, canonical);
 
-  /// [type] 的 fieldId → 字段名，给共享渲染里**按字段名**判定的规则用（制卡位置落
-  /// MiscInfo，[AnkiNoteComposer.charPositionTargetField]）：SRS 的映射键是 fieldId，
-  /// 不换回名字就永远匹配不上。内置类型（Lapis、Fushi 卡片）给字段键（`MiscInfo` /
-  /// `Source`，与映射同源、不受用户改名影响）；其它类型给字段名。
-  Map<String, String> _fieldNamesFor(SrsNoteTypeView? type) {
-    final SrsBuiltinNoteTypeSpec? builtin = srsBuiltinNoteTypeSpec(
-      _isLapis(type) ? kSrsBuiltinLapisKey : type!.builtinKey,
-    );
-    if (builtin != null) {
-      return <String, String>{
-        for (final String fieldKey in builtin.defaultFieldMappings.keys)
-          srsBuiltinFieldId(store.profileUid, builtin.key, fieldKey): fieldKey,
-      };
-    }
-    return <String, String>{
-      for (final SrsFieldDef f in type!.fields) f.id: f.name,
-    };
-  }
+  Map<String, String> _fieldNamesFor(SrsNoteTypeView? type) =>
+      srsMiningFieldNamesFor(store, type);
 
   /// 同一套渲染（媒体存进 [media]，字段键 = fieldId）。标签、紧凑释义等其余设置
   /// 沿用用户的制卡设置。
