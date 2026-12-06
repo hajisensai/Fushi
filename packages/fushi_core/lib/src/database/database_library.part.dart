@@ -27,6 +27,7 @@ final class RemoteCollectionMemberAdoption {
     this.localEntryKey,
     this.userIntent = false,
     this.organizerRemovedKeys = const <String, int>{},
+    this.pinMember = false,
   });
 
   final String name;
@@ -40,6 +41,10 @@ final class RemoteCollectionMemberAdoption {
   /// 只在 [userIntent] 时生效：条目键 → 那次 AI 整理自动移出所在运行的结束时刻
   /// （毫秒，见 [FushiDatabase.adoptRemoteCollectionMember]）。
   final Map<String, int> organizerRemovedKeys;
+
+  /// 来源断言的剧归属：收养时把成员钉住（`pinned_by_user`，见
+  /// [FushiDatabase.adoptRemoteCollectionMember]）。
+  final bool pinMember;
 
   /// 落成成员行的键：本机有入库行时是本机键，否则是远端占位键。
   String get targetEntryKey => localEntryKey ?? remoteEntryKey;
@@ -2138,6 +2143,10 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 记录认出，DAO 不解析整理记录的载荷）。AI 的移出不是用户否决，用户亲手再加入
   /// 这部作品就清掉它留下的成员墓碑、让集回到合集里。只清 `deletedAt <=` 上界的：
   /// 用户之后（加回又）亲手移出写下的新墓碑更晚，照常拦（BUG-5016 / BUG-5518）。
+  ///
+  /// [pinMember]：成员归属由来源断言（媒体服务器 / 在线视频源的剧元数据，用户选了
+  /// 「加入媒体库」的整部剧）——收养时把成员钉住（`pinned_by_user`，新插入与已在的
+  /// 行都钉），AI 整理的自动移出 / 拆散 / 挪走一律让路（BUG-5468）。
   Future<int?> adoptRemoteCollectionMember({
     required String name,
     required String collectionType,
@@ -2147,6 +2156,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     String? localEntryKey,
     bool userIntent = false,
     Map<String, int> organizerRemovedKeys = const <String, int>{},
+    bool pinMember = false,
   }) => transaction(() async {
     final ({int? collectionId, bool wrote}) result =
         await _adoptRemoteCollectionMemberInTransaction(
@@ -2159,6 +2169,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             localEntryKey: localEntryKey,
             userIntent: userIntent,
             organizerRemovedKeys: organizerRemovedKeys,
+            pinMember: pinMember,
           ),
         );
     return result.collectionId;
@@ -2210,15 +2221,16 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       for (final RemoteCollectionMemberAdoption r in requests)
         if (!r.userIntent) ...<String>[r.remoteEntryKey, r.targetEntryKey],
     };
-    final Set<(String, String, String, String)> present =
-        <(String, String, String, String)>{};
+    final Map<(String, String, String, String), bool> present =
+        <(String, String, String, String), bool>{};
     if (keys.isNotEmpty) {
       final List<QueryRow> rows = await customSelect(
         'WITH primary_collections AS ('
         ' SELECT MIN(id) AS id, name, collection_type FROM media_collections'
         ' GROUP BY name, collection_type) '
         'SELECT p.name AS name, p.collection_type AS collection_type,'
-        ' i.media_type AS media_type, i.entry_key AS entry_key '
+        ' i.media_type AS media_type, i.entry_key AS entry_key,'
+        ' i.pinned_by_user AS pinned_by_user '
         'FROM media_collection_items i '
         'INNER JOIN primary_collections p ON p.id = i.collection_id '
         'WHERE i.entry_key IN (SELECT value FROM json_each(?))',
@@ -2228,20 +2240,32 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
         readsFrom: {mediaCollections, mediaCollectionItems},
       ).get();
       for (final QueryRow row in rows) {
-        present.add((
+        present[(
           row.read<String>('name'),
           row.read<String>('collection_type'),
           row.read<String>('media_type'),
           row.read<String>('entry_key'),
-        ));
+        )] = row.read<bool>(
+          'pinned_by_user',
+        );
       }
     }
     bool has(RemoteCollectionMemberAdoption r, String entryKey) => present
-        .contains((r.name, r.collectionType, r.mediaType.dbValue, entryKey));
+        .containsKey((r.name, r.collectionType, r.mediaType.dbValue, entryKey));
+    bool needsPin(RemoteCollectionMemberAdoption r) =>
+        r.pinMember &&
+        present[(
+              r.name,
+              r.collectionType,
+              r.mediaType.dbValue,
+              r.targetEntryKey,
+            )] ==
+            false;
     return <RemoteCollectionMemberAdoption>[
       for (final RemoteCollectionMemberAdoption r in requests)
         if (r.userIntent ||
             !has(r, r.targetEntryKey) ||
+            needsPin(r) ||
             (r.targetEntryKey != r.remoteEntryKey && has(r, r.remoteEntryKey)))
           r,
     ];
@@ -2264,6 +2288,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     final String? localEntryKey = request.localEntryKey;
     final bool userIntent = request.userIntent;
     final Map<String, int> organizerRemovedKeys = request.organizerRemovedKeys;
+    final bool pinMember = request.pinMember;
     bool wrote = false;
     if (request.userIntent) {
       wrote = await _clearCollectionDeletionTombstone(name, collectionType) > 0;
@@ -2372,11 +2397,29 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           entryKey: targetKey,
           sortIndex: Value(index),
           // 远端占位行换成本机键：「用户亲手放进来」跟着搬（v159）。
-          pinnedByUser: Value<bool>(placeholder?.pinnedByUser ?? false),
+          pinnedByUser: Value<bool>(
+            pinMember || (placeholder?.pinnedByUser ?? false),
+          ),
         ),
         mode: InsertMode.insertOrIgnore,
       );
       wrote = true;
+    } else if (pinMember) {
+      // 已在合集里（存量收养没钉过）：补钉，下次探针 / 重新加入即自愈。
+      final int pinned =
+          await (update(mediaCollectionItems)..where(
+                (t) =>
+                    t.collectionId.equals(collectionId) &
+                    t.mediaType.equals(mediaType.dbValue) &
+                    t.entryKey.equals(targetKey) &
+                    t.pinnedByUser.equals(false),
+              ))
+              .write(
+                const MediaCollectionItemsCompanion(
+                  pinnedByUser: Value<bool>(true),
+                ),
+              );
+      if (pinned > 0) wrote = true;
     }
     if (targetKey != remoteEntryKey && placeholder != null) {
       await deleteCollectionItemRaw(

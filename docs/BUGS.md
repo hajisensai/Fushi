@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5143 条。点号进各自文件。
+> 共 5144 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -437,6 +437,7 @@
 | [BUG-5470](bugs/BUG-5470-srs-browse-inspector-field-ai-missing.md) | ✅ | ✅ | 浏览页检查器的字段编辑器没有字段 AI 键 |
 | [BUG-5469](bugs/BUG-5469-tts-cast-reasoning-output-limit.md) | ✅ | ✅ | tts-cast-reasoning-output-limit |
 | [BUG-5468](bugs/BUG-5468-ai-reasoning-effort-unsupported-model.md) | ✅ | ✅ | ai-reasoning-effort-unsupported-model |
+| [BUG-5468](bugs/BUG-5468-ai-review-dissolves-source-series.md) | ✅ | ✅ | 媒体服务器 / 在线源整部剧入库后被 AI 管库拆散，集在视频库 / 首页「最近添加」里一集一张卡 |
 | [BUG-5467](bugs/BUG-5467-tts-cast-local-model-timeout.md) | ✅ | ✅ | tts-cast-local-model-timeout |
 | [BUG-5466](bugs/BUG-5466-tts-cast-unclosed-json-array.md) | ✅ | ✅ | tts-cast-unclosed-json-array |
 | [BUG-5465](bugs/BUG-5465-video-subtitle-autoload-hardcoded-ja.md) | ✅ | ✅ | 视频打开时自动挑字幕写死日语：sidecar 只认日语后缀，内封轨不看语言取第一条文本轨，繁 / 简中文不分 |
