@@ -3530,8 +3530,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// [_openSubtitleGeneration]，由它说明原因或走本机转录。非互联的远端流嵌「先拉整集
   /// 音频」的前置面板，拉好后原地换成同一个本机管线面板（[_streamSubtitleStudioPanel]）。
   Future<WidgetBuilder?> _subtitleStudioGeneratePanel(
-    VideoPlayerController controller,
-  ) async {
+    VideoPlayerController controller, {
+    bool autoFetchAudio = false,
+  }) async {
     if (!_canRunSubtitlePipeline) return null;
     final VideoSubtitleInAppTranscribe? inApp = _canTranscribeVideoSpeech
         ? ({required bool proofread}) => unawaited(
@@ -3542,7 +3543,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
           )
         : null;
     // 网页档：先从页面取媒体地址把整集音频拉到本机，再换成本机管线面板。
-    return _driver.subtitleStudioPanel(controller, inApp: inApp);
+    return _driver.subtitleStudioPanel(
+      controller,
+      inApp: inApp,
+      autoFetchAudio: autoFetchAudio,
+    );
   }
 
   /// 本机库书 / 原盘会话的「生成字幕」面板（[_LibrarySubtitleRoute.studioPanel]）：远端
@@ -3612,10 +3617,16 @@ extension _VideoSubtitle on _VideoFushiPageState {
     RemoteVideoPlaybackBackend remote,
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
+    bool autoFetchAudio = false,
   }) async {
     final InterconnectHostVideoTarget? host = _remoteHostVideoTarget();
     if (host == null) {
-      return _streamSubtitleStudioPanel(remote, controller, inApp);
+      return _streamSubtitleStudioPanel(
+        remote,
+        controller,
+        inApp,
+        autoFetchAudio: autoFetchAudio,
+      );
     }
     final (
       InterconnectSyncBackend _,
@@ -3646,7 +3657,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 打开字幕工作台（[openVideoSubtitleStudioPage]）。参考区读的都是播放器的现值
   /// （主 / 副字幕 cue、各自扣过调轴的等效位置、裸画面截图），页面开着时随播放实时
   /// 刷新；工具全部复用本页既有路径，就地跑、进度与结果经 OSD 转给工作台显示。
-  Future<void> _openSubtitleStudio(VideoPlayerController controller) async {
+  ///
+  /// [autoFetchAudio]：在线流 / 网页档的生成面板打开即开始拉整集音频（「打开就生成字幕」
+  /// 是用户在浏览器里明确点的；平时拉取要消耗流量，等用户点）。
+  Future<void> _openSubtitleStudio(
+    VideoPlayerController controller, {
+    bool autoFetchAudio = false,
+  }) async {
     // 工作台在这一程上打开：await 之后的入口判据都按它（换集后不按新一集判）。
     final VideoEpisodeSession session = _episodeSlot.current;
     // 主字幕语言随工具换轨变化（拆分 / 对轴另存的新档会被选中）：按 cue 列表身份缓存。
@@ -3666,6 +3683,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (!context.mounted || !identical(_controller, controller)) return;
     final WidgetBuilder? generatePanel = await _subtitleStudioGeneratePanel(
       controller,
+      autoFetchAudio: autoFetchAudio,
     );
     if (!context.mounted || !identical(_controller, controller)) return;
     await openVideoSubtitleStudioPage(
@@ -4541,8 +4559,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
   WidgetBuilder? _streamSubtitleStudioPanel(
     RemoteVideoPlaybackBackend remote,
     VideoPlayerController controller,
-    VideoSubtitleInAppTranscribe? inApp,
-  ) {
+    VideoSubtitleInAppTranscribe? inApp, {
+    bool autoFetchAudio = false,
+  }) {
     final ({
       String key,
       String title,
@@ -4559,6 +4578,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         _streamWholeAudioIdentity(remote)?.key == id.key;
     final AppVideoSubtitleService service = appVideoSubtitleService(appModel);
     return (BuildContext context) => VideoStreamSubtitleAudioPanel(
+      autoStart: autoFetchAudio,
       existing: () => appVideoStreamSubtitleAudioStager.existing(
         key: id.key,
         title: id.title,

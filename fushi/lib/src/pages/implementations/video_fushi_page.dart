@@ -189,6 +189,8 @@ import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio.dart'
         videoStreamSubtitleAudioKey,
         videoStreamSubtitleExportDirUnder,
         videoStreamSubtitleFrameSource;
+import 'package:fushi/src/media/video/subtitle/subtitle_generate_link_launch.dart'
+    show VideoSubtitleGenerateLaunch;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio_panel.dart'
     show VideoStreamSubtitleAudioPanel;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart'
@@ -654,6 +656,7 @@ part 'video_fushi/flicker_notice.part.dart';
 part 'video_fushi/remote_disc_buffering.part.dart';
 part 'video_fushi/subtitle.part.dart';
 part 'video_fushi/subtitle_route.part.dart';
+part 'video_fushi/subtitle_generate_launch.part.dart';
 part 'video_fushi/controls_popover.part.dart';
 part 'video_fushi/volume_osd.part.dart';
 part 'video_fushi/apple_chrome.part.dart';
@@ -1077,6 +1080,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     this.webReturnState,
     this.webHosting,
     this.remoteDisc,
+    this.subtitleGenerateLaunch,
     super.key,
   }) : remoteInfo = null,
        remoteClient = null,
@@ -1111,6 +1115,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
        webReturnState = null,
        webHosting = null,
        remoteDisc = null,
+       subtitleGenerateLaunch = null,
        playlistCollectionId = null,
        youtubePlaylistId = null;
 
@@ -1200,6 +1205,11 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// 会话里的标题不绑定库行、不写进度。
   final RemoteDiscMenuSource? remoteDisc;
 
+  /// 一次性启动任务「打开就生成字幕」（浏览器扩展的深链，`subtitle_generate_link_launch.dart`）：
+  /// 这一集能跑字幕生成管线时打开字幕工作台并开始拉整集音频；它的字幕语言是这一程默认字幕
+  /// 的首选语言。null = 普通打开。只给这一页，换集换出去的新页不带。
+  final VideoSubtitleGenerateLaunch? subtitleGenerateLaunch;
+
   /// 打开视频播放页的**唯一入口**：在路由层用 [FushiAppUiScaleNeutralizer] 把整页中和
   /// （与阅读器 [ReaderFushiSource.buildLaunchPage] 同范式）。
   ///
@@ -1228,6 +1238,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     bool webBackToBrowser = false,
     WebMineReturnState? webReturnState,
     WebVideoHosting? webHosting,
+    VideoSubtitleGenerateLaunch? subtitleGenerateLaunch,
   }) => FushiAppUiScaleNeutralizer(
     child: VideoFushiPage(
       bookUid: bookUid,
@@ -1249,6 +1260,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
       webBackToBrowser: webBackToBrowser,
       webReturnState: webReturnState,
       webHosting: webHosting,
+      subtitleGenerateLaunch: subtitleGenerateLaunch,
     ),
   );
 
@@ -4312,11 +4324,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     progressKey: EpisodeProgressKey(bookUid, _playingEpisodeIndex),
   );
 
+  /// 「打开就生成字幕」（[VideoFushiPage.subtitleGenerateLaunch]）已经跑过 / 已经说明过为什么
+  /// 跑不了：只跑一次（subtitle_generate_launch.part.dart）。
+  bool _subtitleGenerateLaunchDone = false;
+
   /// [_loadSingle] 读库解析出的本视频字幕目标语言标签（见 [_subtitleLanguageTag]）；
   /// null = 这次打开不经 [_loadSingle]（远端 / 串流）。
   String? _resolvedSubtitleLanguageTag;
 
   /// 本视频打开时自动挑字幕的目标语言标签（`ja` / `zh-Hant` …；空串 = 未知，不猜）。
+  ///
+  /// 「打开就生成字幕」（[VideoFushiPage.subtitleGenerateLaunch]）带了用户在网页上正看着的
+  /// 字幕语言时以它为准：播放页默认选中同一种语言的字幕，它随即成为 AI 校对的参考轨。
   ///
   /// 本机单视频 / 合集里的一集由 [_loadSingle] 读库解析（合集系列字幕语言 > 字幕
   /// 工作台默认语言 > 本视频语言 > 刮削原语言 > 默认内容语言，
@@ -4324,6 +4343,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 链现算。此前这里恒为日语（`JapaneseLanguage` 硬编码），韩剧旁的 `.ko.srt` 永远
   /// 不会自动加载。
   String get _subtitleLanguageTag =>
+      widget.subtitleGenerateLaunch?.subtitleLanguage ??
       _resolvedSubtitleLanguageTag ??
       resolveSubtitleLanguageTarget(
         explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
@@ -6050,6 +6070,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       if (client is UrlStreamVideoClient && client.youtubeCaptionsUrl != null) {
         unawaited(_resolveDeferredYoutubeCaptionTracks(client, seq));
       }
+      // 制卡 / 整集音频的流地址刚定下来：「打开就生成字幕」可能就在等这一刻。
+      if (seq.isCurrent) _maybeRunSubtitleGenerateLaunch();
       // 起播途中分离音轨已被拒（控制器记了账、当时有载入在途没处理）：现在收尾处理。
       if (seq.isCurrent && mounted && !_failed) {
         unawaited(_recoverFromExternalAudioFailure());

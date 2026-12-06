@@ -780,6 +780,8 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         );
       }
     }
+    // 播放器档 / 落书 / 加密状态都可能刚变：「打开就生成字幕」按最新的页面快照再判一次。
+    _state._maybeRunSubtitleGenerateLaunch();
   }
 
   /// 逐拍喂实测探针（按本页实际档位下结论），结论按站点记下（下次默认档位据此定）。
@@ -1083,7 +1085,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   }
 
   /// 默认字幕语言（与内置网页播放器同一条偏好链，[webVideoPreferredSubtitleLanguage]）。
+  /// 「打开就生成字幕」带了网页上正看着的字幕语言时以它为准（同 [_subtitleLanguageTag]）。
   String? get _webPreferredSubtitleLanguage =>
+      _state.widget.subtitleGenerateLaunch?.subtitleLanguage ??
       webVideoPreferredSubtitleLanguage(
         subtitleWorkbenchLanguage:
             _state.appModel.prefsRepo.jimakuDefaultLanguage,
@@ -1784,7 +1788,10 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 工作台内嵌的网页档生成面板：先拉整集音频（[VideoStreamSubtitleAudioPanel]，有进度、可
   /// 取消、拿不到媒体时说明原因；已拉好 / 正在拉时直接接上），拉好后原地换成本机管线面板。
   /// 换了集 / 播放器重建之后不再开拉、不再出面板。
-  WidgetBuilder? _webSubtitleStudioPanel(VideoPlayerController controller) {
+  WidgetBuilder? _webSubtitleStudioPanel(
+    VideoPlayerController controller, {
+    bool autoFetchAudio = false,
+  }) {
     final WebVideoSubtitleEpisode? id = _webWholeAudioIdentity();
     if (id == null) return null;
     bool isCurrent() =>
@@ -1795,6 +1802,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       _state.appModel,
     );
     return (BuildContext context) => VideoStreamSubtitleAudioPanel(
+      autoStart: autoFetchAudio,
       existing: () => appVideoStreamSubtitleAudioStager.existing(
         key: id.key,
         title: id.title,
@@ -2880,6 +2888,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   @override
   bool get canRunPageSubtitlePipeline => _canRunWebSubtitlePipeline;
 
+  @override
+  bool get pageMediaEncrypted => _session?.lastState?.encrypted ?? false;
+
   /// YouTube 现取的是纯音频流、没有画面（[_webSubtitleFrameInput]）。
   @override
   Future<bool> hasPageSubtitleFrameInput() async {
@@ -2892,7 +2903,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   Future<WidgetBuilder?> subtitleStudioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
-  }) async => _webSubtitleStudioPanel(controller);
+    bool autoFetchAudio = false,
+  }) async =>
+      _webSubtitleStudioPanel(controller, autoFetchAudio: autoFetchAudio);
 
   @override
   Future<void> openSubtitlePipeline(

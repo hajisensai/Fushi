@@ -3,7 +3,9 @@
 /// 生成面板（`VideoSubtitleGenerateSheet(embedded: true)`）。
 ///
 /// 已有完整副本（上次拉好、任务没跑完）或同一集正在拉（播放器菜单那边点的）时直接接上，
-/// 不重拉。拉取要消耗流量，所以面板打开时不自动开拉，用户点「拉取音频」才开始。
+/// 不重拉。拉取要消耗流量，所以面板打开时默认不自动开拉，用户点「拉取音频」才开始；
+/// 用户已经在别处明确要求生成（浏览器扩展「在 Fushi 中生成字幕」）时传 [VideoStreamSubtitleAudioPanel.autoStart]，
+/// 查完没有现成副本就直接开拉。
 library;
 
 import 'dart:async';
@@ -29,7 +31,12 @@ class VideoStreamSubtitleAudioPanel extends StatefulWidget {
     required this.start,
     required this.ready,
     this.onFailed,
+    this.autoStart = false,
   });
+
+  /// 查完没有现成副本、也没有在拉的那一次时直接开拉（不等用户点「拉取音频」）。只在打开
+  /// 时判一次：拉失败 / 取消后回到「拉取」，由用户再点。
+  final bool autoStart;
 
   /// 已拉好的副本（打开时查一次）；没有为 null。
   final Future<File?> Function() existing;
@@ -79,6 +86,7 @@ class _VideoStreamSubtitleAudioPanelState
       return;
     }
     setState(() => _phase = _Phase.idle);
+    if (widget.autoStart) _fetch();
   }
 
   void _fetch() {

@@ -125,6 +125,16 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="fushi" android:host="wrapped" />
             </intent-filter>
+            <!-- 浏览器扩展「在 Fushi 中生成字幕」（拍板台 Cw5paA2akm）：
+                 fushi://subtitles/generate?url=<观看页>&lang=<字幕轨语言>&title=<标题>
+                 （Dart 解析 subtitle_generate_link.dart）。收哪些 host 由
+                 FushiIncomingLinkKind.android 派生、source_url_native_contract_test 对齐。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fushi" android:host="subtitles" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />
