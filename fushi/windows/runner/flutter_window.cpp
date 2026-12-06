@@ -40,6 +40,7 @@
 #include "hang_watchdog.h"
 #include "low_level_mouse_hook.h"
 #include "startup_reveal_policy.h"
+#include "subtitle_font_fallback_channel.h"
 #include "system_font_list.h"
 #include "system_transparency_channel.h"
 #include "utils.h"
@@ -610,6 +611,8 @@ bool FlutterWindow::OnCreate() {
   RegisterMagpieChannel();
   RegisterGameStreamInputChannel();
   RegisterSystemFontListChannel(flutter_controller_->engine()->messenger());
+  RegisterSubtitleFontFallbackChannel(
+      flutter_controller_->engine()->messenger());
   RegisterTrayChannel();
   RegisterSystemTransparencyChannel(flutter_controller_->engine()->messenger());
   ::fushi::RegisterStartupTraceChannel(
