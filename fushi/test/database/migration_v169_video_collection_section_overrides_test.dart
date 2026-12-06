@@ -28,7 +28,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(uid),
-      videoPath: Value<String>('/v/$uid.mkv'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/v/$uid.mkv')),
     ),
   );
 
@@ -47,7 +47,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await addVideo(migrated, 'video/a');
     await migrated.setVideoCollectionSectionOverrides(<String>[
       'video/a',

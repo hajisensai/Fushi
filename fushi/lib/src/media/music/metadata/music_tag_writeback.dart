@@ -7,8 +7,6 @@
 /// CUE 虚拟曲目不能写回：一份整轨文件只有一组标签，写进去会改到同盘所有曲目。
 library;
 
-import 'dart:isolate';
-
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 
@@ -145,15 +143,18 @@ class MusicTagWriteback {
     if (track.cueStartMs != null) {
       return MusicTagPreview(
         trackUid: trackUid,
-        path: track.path,
+        path: rootRegistry.localPathOrEmpty(track.path),
         changes: const <MusicTagChange>[],
         blockedReason: MusicTagBlocked.cueTrack,
       );
     }
-    if (isMusicRemoteSourceTrack(sourceId: track.sourceId, path: track.path)) {
+    if (isMusicRemoteSourceTrack(
+      sourceId: track.sourceId,
+      path: rootRegistry.localPathOrEmpty(track.path),
+    )) {
       return MusicTagPreview(
         trackUid: trackUid,
-        path: track.path,
+        path: rootRegistry.localPathOrEmpty(track.path),
         changes: const <MusicTagChange>[],
         blockedReason: MusicTagBlocked.remoteFile,
       );
@@ -164,15 +165,15 @@ class MusicTagWriteback {
     if (meta == null || meta.status != 'matched') {
       return MusicTagPreview(
         trackUid: trackUid,
-        path: track.path,
+        path: rootRegistry.localPathOrEmpty(track.path),
         changes: const <MusicTagChange>[],
         blockedReason: MusicTagBlocked.notIdentified,
       );
     }
-    final String path = track.path;
+    final String path = rootRegistry.localPathOrEmpty(track.path);
     final Map<MusicTagField, String> current;
     try {
-      current = await Isolate.run(
+      current = await runIsolateWithRoots(
         () => MusicTagFieldsIo.instance.read(path),
         debugName: 'music-tag-read',
       );
@@ -212,7 +213,7 @@ class MusicTagWriteback {
     };
     final String path = preview.path;
     if (fields.isNotEmpty) {
-      await Isolate.run(
+      await runIsolateWithRoots(
         () => MusicTagFieldsIo.instance.write(path, fields),
         debugName: 'music-tag-write',
       );

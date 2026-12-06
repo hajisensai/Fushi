@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
 // 命名统一轮 G8 + BUG-1122：单一 MIME 映射表守卫。
 //
 // 6 份「扩展名 → MIME」switch 副本收敛到 fushi_core `kMimeTypeByExtension`：
@@ -162,13 +168,15 @@ void main() {
     test('lib 下 image 扩展名 case 标签只允许出现在白名单文件', () {
       final Directory root = _repoRoot();
       // 允许保留的例外（各自注释说明了不并表的原因）：
-      // - manga_fushi_page.dart：漫画图片服务，刻意 jpeg 兜底（非 octet-stream）。
-      //   PR#474 把实现从 `pages/implementations/` 搬到 `media/manga/reader/`
-      //   （旧路径只剩 3 行 re-export shim），`_mangaMimeForPath` 逐字未变，
-      //   所以豁免**跟随文件移动**，不是新开豁免；旧路径同时移出名单，免得
-      //   将来真有人在那条路径上新写一份 switch 却被这条陈旧条目放行。
+      // - manga_page_resource_server.dart：漫画图片服务，刻意 jpeg 兜底（非
+      //   octet-stream）。PR#474 把实现从 `pages/implementations/` 搬到
+      //   `media/manga/reader/manga_fushi_page.dart`，第 4 批拆漫画页 State 又把页图
+      //   服务整块搬进 `reader/page/manga_page_resource_server.dart`，
+      //   `_mangaMimeForPath` 逐字未变，所以豁免**跟随文件移动**，不是新开豁免；
+      //   旧路径同时移出名单，免得将来真有人在那条路径上新写一份 switch 却被这条
+      //   陈旧条目放行。
       const Set<String> allowlist = <String>{
-        'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
+        'fushi/lib/src/media/manga/reader/page/manga_page_resource_server.dart',
       };
       final RegExp caseRe = RegExp(
         r"case\s+'\.?(?:png|jpe?g|webp|gif|svg)'\s*:",

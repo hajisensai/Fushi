@@ -4,8 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.updateAll
-import app.fushi.reader.constants.ChannelNames
-import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,24 +23,23 @@ object WidgetChannel {
     private val widgets: List<GlanceAppWidget> get() = WidgetRegistry.all
 
     @JvmStatic
-    fun registerWith(engine: FlutterEngine, context: Context) {
+    fun handler(context: Context): MethodChannel.MethodCallHandler {
         val app = context.applicationContext
-        MethodChannel(engine.dartExecutor.binaryMessenger, ChannelNames.WIDGETS)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "updateSnapshot" -> {
-                        val json = call.arguments as? String
-                        if (json == null) {
-                            result.error("bad_args", "updateSnapshot expects a JSON string", null)
-                        } else {
-                            WidgetStore.save(app, json)
-                            refreshAll(app)
-                            result.success(null)
-                        }
+        return MethodChannel.MethodCallHandler { call, result ->
+            when (call.method) {
+                "updateSnapshot" -> {
+                    val json = call.arguments as? String
+                    if (json == null) {
+                        result.error("bad_args", "updateSnapshot expects a JSON string", null)
+                    } else {
+                        WidgetStore.save(app, json)
+                        refreshAll(app)
+                        result.success(null)
                     }
-                    else -> result.notImplemented()
                 }
+                else -> result.notImplemented()
             }
+        }
     }
 
     private fun refreshAll(context: Context) {

@@ -23,7 +23,7 @@ import 'package:fushi_engine/srs/srs_store_background.dart';
 const String srsDonationFormat = 'fushi-srs-donation';
 
 /// `fushi_donation_meta.version`。
-const int srsDonationVersion = 1;
+const int srsDonationVersion = 2;
 
 /// 一条会保留词头的笔记（预览词表的一行）。
 class SrsDonationWord {
@@ -107,8 +107,8 @@ String _normalizeFieldName(String name) =>
 
 /// 笔记类型 [noteTypeId]（内置时 [builtinKey] 非 null）里哪个字段算词头、哪个算读音。
 ///
-/// 内置 Lapis：`Expression` / `ExpressionReading`；内置 Fushi 卡片：[FushiCardFields.term] /
-/// [FushiCardFields.termReading]（按字段 ID 认，不受改名影响）。其他类型按字段名白名单，
+/// 内置 Lapis：`Expression` / `ExpressionReading`；内置 Fushi 卡片：[FushiFieldRole.term.fushiCardName] /
+/// [FushiFieldRole.termReading.fushiCardName]（按字段 ID 认，不受改名影响）。其他类型按字段名白名单，
 /// 每类取 [fields] 顺序里第一个命中的。
 SrsDonationWordFields srsDonationWordFieldsOf({
   required String noteTypeId,
@@ -122,9 +122,12 @@ SrsDonationWordFields srsDonationWordFieldsOf({
         f.name: f.id,
     };
     final bool fushi = spec.key == kSrsBuiltinFushiCardKey;
-    final String? hw = idOf[fushi ? FushiCardFields.term : 'Expression'];
+    final String? hw =
+        idOf[fushi ? FushiFieldRole.term.fushiCardName : 'Expression'];
     final String? rd =
-        idOf[fushi ? FushiCardFields.termReading : 'ExpressionReading'];
+        idOf[fushi
+            ? FushiFieldRole.termReading.fushiCardName
+            : 'ExpressionReading'];
     final Set<String> present = <String>{
       for (final SrsFieldDef f in fields) f.id,
     };

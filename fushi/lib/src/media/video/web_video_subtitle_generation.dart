@@ -15,6 +15,7 @@ import 'dart:io';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show immutable;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_pipeline.dart'
     show VideoSubtitleEpisodeResult;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -190,8 +191,10 @@ Future<AppVideoSubtitleTarget?> webVideoSubtitleTarget({
       contentLanguage: contentLanguage == null || contentLanguage.isEmpty
           ? null
           : contentLanguage,
-      remember: (String subtitlePath) =>
-          repo.updateSubtitleSource(bookUid, subtitlePath),
+      remember: (String subtitlePath) => repo.updateSubtitleSource(
+        bookUid,
+        storedSubtitleSourceOf(subtitlePath),
+      ),
       frameSource: frame == null
           ? null
           : videoStreamSubtitleFrameSource(

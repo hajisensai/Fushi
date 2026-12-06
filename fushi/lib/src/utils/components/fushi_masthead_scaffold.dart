@@ -53,11 +53,9 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         kFushiMastheadActionExtent,
         kFushiMastheadTrackedOffset;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
-    show FushiMotion, fushiMotionDuration;
+    show FushiMotion, fushiMotionDuration, fushiMotionEnabled;
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
     show FushiPageTitleMetrics, FushiPageTitleScale, FushiPageTitleTier;
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
-    show fushiExpressiveMotionEnabled;
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show
         FushiAppleLargeTitle,
@@ -779,7 +777,7 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame> {
   double _progress(BuildContext context, double offset) =>
       fushiMastheadProgressOf(
         compact: fushiMastheadCompact(context),
-        motionEnabled: fushiExpressiveMotionEnabled(context),
+        motionEnabled: fushiMotionEnabled(context),
         offset: offset,
       );
 

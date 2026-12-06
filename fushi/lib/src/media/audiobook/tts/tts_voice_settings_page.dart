@@ -40,13 +40,10 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_list_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/voicevox_local_page.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -61,6 +58,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_local_page.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 const Duration _kSaveDebounce = Duration(milliseconds: 600);
 
@@ -121,7 +119,8 @@ String? ttsPromptTextFromFileName(String path) {
 }
 
 /// 「选择文件」复制进来的参考音频所在目录名（app 数据目录下）。
-const String kTtsReferenceAudioDirName = 'tts_reference_audio';
+final String kTtsReferenceAudioDirName =
+    AppStorageArea.ttsReferenceAudio.relativePath;
 
 /// 删掉 [removed] 这份声音后，它的参考音频副本能不能一起删：只认 app 复制进
 /// [referenceDir] 的文件（用户手填的任意路径绝不碰），且 [remaining] 里没有别的
@@ -174,7 +173,7 @@ Future<void> deleteOrphanedTtsReferenceAudio(
     final String? orphan = ttsOrphanedReferenceAudio(
       removed: removed,
       remaining: remaining,
-      referenceDir: p.join(support.path, kTtsReferenceAudioDirName),
+      referenceDir: AppStorageArea.ttsReferenceAudio.pathUnder(support.path),
     );
     if (orphan == null) return;
     final File file = File(orphan);
@@ -980,7 +979,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
     try {
       final Directory support = await enginePaths.supportRootDirectory();
       final Directory dir = Directory(
-        p.join(support.path, kTtsReferenceAudioDirName),
+        AppStorageArea.ttsReferenceAudio.pathUnder(support.path),
       );
       await dir.create(recursive: true);
       // 同名不同文件互不覆盖：时间戳前缀。原名保留，方便用户认。
@@ -1047,21 +1046,15 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
   Widget build(BuildContext context) {
     final TtsProviderDescriptor? descriptor = widget.descriptor;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     final double rowInset = tokens.spacing.rowHorizontal;
     final List<String> problems =
         descriptor?.validate(_preset) ?? const <String>[];
-    // Apple：直接是输入框的行交给分组排成表单行（[FushiAppleFormRowScope]），
-    // 不再自带内边距；其余组合行照旧按行内边距排。
-    final bool glass = isGlassDesign(context);
-    Widget field(Widget child) => glass && child is FushiAppleFormRowField
-        ? child
-        : Padding(
-            padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
-            child: child,
-          );
+    // 输入框行交给分组排成表单行，其余组合行按行内边距排（[SettingsGroupField.row]）。
+    Widget field(Widget child) => SettingsGroupField.row(
+      child,
+      padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
+    );
 
     List<Widget> children(BuildContext context) => <Widget>[
       if (descriptor != null && descriptor.capabilities.online)

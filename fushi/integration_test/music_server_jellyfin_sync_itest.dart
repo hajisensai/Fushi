@@ -293,7 +293,7 @@ void main() {
         final Map<String, Object?> before = await userData(first.id);
         final int countBefore = (before['PlayCount'] as num?)?.toInt() ?? 0;
         debugPrint('[jf-music] before play: $before');
-        await app.musicSession.engine.playQueue(<MusicPlayItem>[
+        await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
           musicServerPlayItem(browser, first, albumTitle: album.title),
         ]);
         expect(
@@ -312,17 +312,19 @@ void main() {
         expect(after['LastPlayedDate'], isNotNull);
 
         // ── 5. 服务器歌词 ──
-        final MusicPlayItem playing = app.musicSession.engine.current!;
-        final MusicLyricsResolution? lyrics = await app.musicLyrics.resolve(
-          MusicLyricsTrackRef(
-            trackUid: playing.trackUid,
-            path: playing.path,
-            title: playing.title,
-            artist: playing.artist,
-            album: playing.album,
-            durationMs: playing.durationMs,
-          ),
-        );
+        final MusicPlayItem playing =
+            app.musicHost.musicSession.engine.current!;
+        final MusicLyricsResolution? lyrics = await app.musicHost.musicLyrics
+            .resolve(
+              MusicLyricsTrackRef(
+                trackUid: playing.trackUid,
+                path: playing.path,
+                title: playing.title,
+                artist: playing.artist,
+                album: playing.album,
+                durationMs: playing.durationMs,
+              ),
+            );
         expect(lyrics, isNotNull, reason: '带 .lrc 的曲目应取到歌词');
         expect(lyrics!.source, MusicLyricsSource.server);
         expect(lyrics.timeline.lines, isNotEmpty);
@@ -333,8 +335,8 @@ void main() {
         await tester.pump(const Duration(seconds: 3));
         await captureFlutterFrame(tester, 'jfm-06-playing', settle: false);
 
-        await app.musicSession.engine.stop();
-        await app.musicSession.serverReporting!.idle;
+        await app.musicHost.musicSession.engine.stop();
+        await app.musicHost.musicSession.serverReporting!.idle;
         debugPrint('[jf-music] stopped; final ${await userData(first.id)}');
       },
     );

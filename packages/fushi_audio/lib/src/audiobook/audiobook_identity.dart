@@ -1,0 +1,356 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+import 'audiobook_model.dart';
+import 'srt_book_model.dart';
+
+/// 一本有声书此刻可播放的 cue 与音频文件（[AudiobookRepository.playbackMaterial]）。
+final class AudiobookPlaybackMaterial {
+  /// 见字段。
+  const AudiobookPlaybackMaterial({
+    required this.cues,
+    required this.audioFiles,
+  });
+
+  /// 命名空间 [AudiobookSessionRecord.stateKey] 下的 cue。
+  final List<AudioCue> cues;
+
+  /// 解析到的音频文件（按 cue 的 `audioFileIndex` 口径排序）。
+  final List<File> audioFiles;
+}
+
+/// 有声书正文绑定（v183 I1，设计 §3.7）：一本有声书有没有正文书、cue / 进度挂在哪个
+/// 命名空间。由 `audiobook_identities.text_binding` 解析，是「这本有声书是正文书的配音还是
+/// 独立字幕书」的唯一判据——不再看「有没有 audiobooks 行」「book_key 空不空」「uid 长
+/// 什么样」。正文书是 EPUB 还是漫画不在身份里（看 `epub_books.format`，见
+/// `i1_audiobook_identity_sql.dart` 库文档）。
+sealed class AudiobookTextBinding {
+  const AudiobookTextBinding();
+}
+
+/// 正文是本机的书 [bookKey]（EPUB / PDF / 漫画）；cue 与进度挂在 [bookKey] 上。
+final class BookTextBinding extends AudiobookTextBinding {
+  /// 见字段。
+  const BookTextBinding(this.bookKey);
+
+  /// 正文书。
+  final String bookKey;
+}
+
+/// 独立字幕书 [srtUid]：cue 挂在 uid 命名空间的扁平章节下，进度挂在 uid 上。
+final class StandaloneSrtTextBinding extends AudiobookTextBinding {
+  /// 见字段。
+  const StandaloneSrtTextBinding(this.srtUid);
+
+  /// `srt_books.uid`。
+  final String srtUid;
+}
+
+/// 一本有声书的单一身份（`audiobook_identities` 一行）。
+final class AudiobookIdentity {
+  /// 见字段。
+  const AudiobookIdentity({
+    required this.audiobookId,
+    required this.binding,
+    required this.progressKey,
+  });
+
+  /// 由库行解析。
+  factory AudiobookIdentity.fromRow(AudiobookIdentityRow row) {
+    final AudiobookTextBinding binding = switch (AudiobookTextBindingKind.parse(
+      row.textBinding,
+    )) {
+      AudiobookTextBindingKind.book => BookTextBinding(row.bookKey!),
+      AudiobookTextBindingKind.standaloneSrt => StandaloneSrtTextBinding(
+        row.srtUid!,
+      ),
+    };
+    return AudiobookIdentity(
+      audiobookId: row.audiobookId,
+      binding: binding,
+      progressKey: row.progressKey,
+    );
+  }
+
+  /// 稳定 id：`bk:<bookKey>` / `srt:<uid>`。
+  final String audiobookId;
+
+  /// 正文绑定。
+  final AudiobookTextBinding binding;
+
+  /// 互联 / 云同步 / 播放进度用的身份（`bk:` 取 bookKey，`srt:` 取 uid）。
+  final String progressKey;
+
+  /// 有正文书时的正文 bookKey；独立字幕书为 null。
+  String? get bookKey => switch (binding) {
+    BookTextBinding(:final String bookKey) => bookKey,
+    StandaloneSrtTextBinding() => null,
+  };
+}
+
+/// [resolveAudiobookSession] 的结果：身份 + 它名下的两张表的行。
+///
+/// - 有正文书（EPUB / 漫画）：[audiobooksRow] 是 `audiobooks` 行（播放的权威来源）；
+///   [srtBook] 是同一身份的配对 `srt_books` 行（`srtbook_epub_*`，与 audiobooks 行登记
+///   同一批音频，只为互联旧对端齐备两表而写），可能没有。
+/// - 独立字幕书：[srtBook] 必有，[audiobooksRow] 恒为 null。
+///
+/// cue 与播放状态挂在哪个命名空间只看绑定：[stateKey]（身份的 `progress_key`）。「这本有声书
+/// 是哪一种」只看 [identity] 的绑定，不看 [audiobooksRow] 在不在：只剩配对行的正文书配音
+/// 没有那一行，照样是正文书绑定（守卫 `audiobook_identity_single_lookup_guard_test.dart`
+/// 只放行列明理由的行级读写处读这个字段）。
+final class AudiobookSessionRecord {
+  /// 见字段。
+  const AudiobookSessionRecord({
+    required this.identity,
+    required this.audiobooksRow,
+    required this.srtBook,
+  });
+
+  /// 身份。
+  final AudiobookIdentity identity;
+
+  /// `audiobooks` 行（行级读写用；判种类看 [identity]，取播放登记看 [playbackAudiobook]）。
+  final Audiobook? audiobooksRow;
+
+  /// 同一身份的 `srt_books` 行。
+  final SrtBook? srtBook;
+
+  /// cue 与播放状态（进度 / 调轴 / 倍速……）的命名空间：正文书绑定是正文 bookKey，
+  /// 独立字幕书是 uid。会话、阅读器、写入口一律按它读写，不再看「是哪张表的行」。
+  String get stateKey => identity.progressKey;
+
+  /// 交给播放控制器的有声书描述（`bookKey` 恒为 [stateKey]）：正文书绑定取 `audiobooks`
+  /// 行；只有配对行（`audiobooks` 行被删掉、配对行还在）时按配对行登记的音频与字幕构造——
+  /// 同一身份的第二份登记，命名空间不变。独立字幕书按它的音频与 SRT 构造。没有任何一行
+  /// 时 null。
+  Audiobook? get playbackAudiobook {
+    final Audiobook? own = audiobooksRow;
+    if (own != null && identity.binding is! StandaloneSrtTextBinding) {
+      return own;
+    }
+    final SrtBook? srt = srtBook;
+    if (srt == null) return null;
+    return Audiobook()
+      ..bookKey = stateKey
+      ..audioRoot = srt.audioRoot
+      ..audioPaths = srt.audioPaths
+      ..alignmentFormat = 'srt'
+      ..alignmentPath = srt.srtPath;
+  }
+}
+
+/// 一个身份与它名下的库行（行级；[AudiobookSessionRecord] 是它的模型版）。
+///
+/// [audiobooksRow] 只有有正文书的身份才可能有（有没有它不决定种类，种类看 [identity]）；[srtBook] 是同一身份的 `srt_books` 行：同一
+/// 身份挂着多条时按 [pickIdentitySrtRow] 取一条。
+final class AudiobookIdentityRows {
+  /// 见字段。
+  const AudiobookIdentityRows({
+    required this.identity,
+    required this.audiobooksRow,
+    required this.srtBook,
+  });
+
+  /// 身份。
+  final AudiobookIdentity identity;
+
+  /// `audiobooks` 行（行级读写用；判种类看 [identity]）。
+  final AudiobookRow? audiobooksRow;
+
+  /// 同一身份的 `srt_books` 行。
+  final SrtBookRow? srtBook;
+
+  /// 互联 host / 同步口径的「这本有声书在不在」：有正文书的要有 `audiobooks` 行，独立
+  /// 字幕书要有 `srt_books` 行。
+  bool get exists => switch (identity.binding) {
+    StandaloneSrtTextBinding() => srtBook != null,
+    BookTextBinding() => audiobooksRow != null,
+  };
+}
+
+Future<AudiobookIdentityRows?> _rowsFor(
+  FushiDatabase db,
+  AudiobookIdentityRow? identityRow,
+) async {
+  if (identityRow == null) return null;
+  final AudiobookIdentity identity = AudiobookIdentity.fromRow(identityRow);
+  final String id = identity.audiobookId;
+  final AudiobookRow? abRow = switch (identity.binding) {
+    StandaloneSrtTextBinding() => null,
+    BookTextBinding() => await (db.select(
+      db.audiobooks,
+    )..where((t) => t.audiobookId.equals(id))).getSingleOrNull(),
+  };
+  final List<SrtBookRow> srtRows = await (db.select(
+    db.srtBooks,
+  )..where((t) => t.audiobookId.equals(id))).get();
+  return AudiobookIdentityRows(
+    identity: identity,
+    audiobooksRow: abRow,
+    srtBook: pickIdentitySrtRow(srtRows),
+  );
+}
+
+/// 按单一身份 [audiobookId] 取身份与它名下的行；身份不存在时 null。
+Future<AudiobookIdentityRows?> loadAudiobookIdentityRows(
+  FushiDatabase db,
+  String audiobookId,
+) async => _rowsFor(
+  db,
+  await (db.select(
+    db.audiobookIdentities,
+  )..where((t) => t.audiobookId.equals(audiobookId))).getSingleOrNull(),
+);
+
+/// 互联 / 云同步的边界换算：wire 上收发的有声书身份（host 清单的 `identity`：有正文书是
+/// bookKey、独立字幕书是 uid）就是 `audiobook_identities.progress_key`。查无时 null。
+Future<AudiobookIdentityRows?> loadAudiobookIdentityRowsByWireIdentity(
+  FushiDatabase db,
+  String wireIdentity,
+) async => _rowsFor(
+  db,
+  await (db.select(
+    db.audiobookIdentities,
+  )..where((t) => t.progressKey.equals(wireIdentity))).getSingleOrNull(),
+);
+
+/// 全部身份与它们名下的行（三条整表查询，按身份建行时刻、id 排序）。
+Future<List<AudiobookIdentityRows>> loadAllAudiobookIdentityRows(
+  FushiDatabase db,
+) async {
+  final List<AudiobookIdentityRow> identities =
+      await (db.select(db.audiobookIdentities)
+            ..orderBy(<OrderClauseGenerator<$AudiobookIdentitiesTable>>[
+              (t) => OrderingTerm.asc(t.createdAt),
+              (t) => OrderingTerm.asc(t.audiobookId),
+            ]))
+          .get();
+  final Map<String, AudiobookRow> audiobooks = <String, AudiobookRow>{
+    for (final AudiobookRow r in await db.getAllAudiobooks())
+      if (r.audiobookId.isNotEmpty) r.audiobookId: r,
+  };
+  final Map<String, List<SrtBookRow>> srtRows = <String, List<SrtBookRow>>{};
+  for (final SrtBookRow r in await db.getAllSrtBooks()) {
+    if (r.audiobookId.isEmpty) continue;
+    (srtRows[r.audiobookId] ??= <SrtBookRow>[]).add(r);
+  }
+  return <AudiobookIdentityRows>[
+    for (final AudiobookIdentityRow row in identities)
+      () {
+        final AudiobookIdentity identity = AudiobookIdentity.fromRow(row);
+        return AudiobookIdentityRows(
+          identity: identity,
+          audiobooksRow: identity.binding is StandaloneSrtTextBinding
+              ? null
+              : audiobooks[identity.audiobookId],
+          srtBook: pickIdentitySrtRow(
+            srtRows[identity.audiobookId] ?? const <SrtBookRow>[],
+          ),
+        );
+      }(),
+  ];
+}
+
+/// 读一本有声书：按 [audiobookId] 取身份与它名下的行（设计 §3.7「唯一读口」）。身份不存在
+/// 或身份名下一行都没有时返回 null。
+Future<AudiobookSessionRecord?> resolveAudiobookSession(
+  FushiDatabase db,
+  String audiobookId, {
+  required Audiobook Function(AudiobookRow row) audiobookFromRow,
+  required SrtBook Function(SrtBookRow row) srtBookFromRow,
+}) async {
+  final AudiobookIdentityRows? rows = await loadAudiobookIdentityRows(
+    db,
+    audiobookId,
+  );
+  if (rows == null) return null;
+  final AudiobookRow? abRow = rows.audiobooksRow;
+  final SrtBookRow? srtRow = rows.srtBook;
+  if (abRow == null && srtRow == null) return null;
+  return AudiobookSessionRecord(
+    identity: rows.identity,
+    audiobooksRow: abRow == null ? null : audiobookFromRow(abRow),
+    srtBook: srtRow == null ? null : srtBookFromRow(srtRow),
+  );
+}
+
+/// 正文书 [bookKey]（阅读器 / 书架拿到的那个；独立字幕书是它生成的正文）名下的全部
+/// 有声书身份：绑定在它上面的 `bk:<bookKey>`，以及正文指向它的独立字幕书 `srt:<uid>`。
+/// `bk:` 在前，其余按身份建行时刻。这是「按正文 bookKey 找有声书 / 字幕书」的**唯一**
+/// 入口（`srt_books.book_key` 只在这里按正文查；守卫
+/// `audiobook_identity_single_lookup_guard_test.dart`）。
+Future<List<AudiobookIdentityRows>> loadAudiobookIdentityRowsForBody(
+  FushiDatabase db,
+  String bookKey,
+) async {
+  if (bookKey.isEmpty) return const <AudiobookIdentityRows>[];
+  final List<AudiobookIdentityRow> identities = await db
+      .customSelect(
+        'SELECT i.* FROM audiobook_identities i WHERE i.book_key = ?1 OR '
+        'i.audiobook_id IN (SELECT s.audiobook_id FROM srt_books s '
+        'WHERE s.book_key = ?1) ORDER BY '
+        "CASE WHEN substr(i.audiobook_id, 1, ${kAudiobookIdBookPrefix.length}) "
+        "= '$kAudiobookIdBookPrefix' THEN 0 ELSE 1 END, i.created_at, "
+        'i.audiobook_id',
+        variables: <Variable<Object>>[Variable<String>(bookKey)],
+      )
+      .map((QueryRow row) => db.audiobookIdentities.map(row.data))
+      .get();
+  return <AudiobookIdentityRows>[
+    for (final AudiobookIdentityRow row in identities)
+      (await _rowsFor(db, row))!,
+  ];
+}
+
+/// 正文书 [bookKey] 名下全部有声书身份（[loadAudiobookIdentityRowsForBody]）的**全部**
+/// `srt_books` 行——那里每个身份只挑一行，删书要清的是每一行（持久目录按 uid、原件按行
+/// 登记）。顺序：按身份的顺序，每个身份挑出的那行在前，其余按导入时刻。app 删书与互联
+/// host 删书共用。
+Future<List<SrtBookRow>> loadSrtBookRowsForBody(
+  FushiDatabase db,
+  String bookKey,
+) async {
+  final List<SrtBookRow> out = <SrtBookRow>[];
+  for (final AudiobookIdentityRows rows
+      in await loadAudiobookIdentityRowsForBody(db, bookKey)) {
+    final String id = rows.identity.audiobookId;
+    final SrtBookRow? picked = rows.srtBook;
+    if (picked != null) out.add(picked);
+    out.addAll(
+      (await (db.select(db.srtBooks)
+                ..where((t) => t.audiobookId.equals(id))
+                ..orderBy(<OrderClauseGenerator<$SrtBooksTable>>[
+                  (t) => OrderingTerm.asc(t.importedAt),
+                  (t) => OrderingTerm.asc(t.id),
+                ]))
+              .get())
+          .where((SrtBookRow r) => r.uid != picked?.uid),
+    );
+  }
+  return out;
+}
+
+/// 字幕书卡 / 互联 / 导出拿到的是 `srt_books.uid`：换算成它所属的身份与名下的行。查无时
+/// null。
+Future<AudiobookIdentityRows?> loadAudiobookIdentityRowsBySrtUid(
+  FushiDatabase db,
+  String uid,
+) async {
+  final SrtBookRow? row = await db.getSrtBookByUid(uid);
+  if (row == null || row.audiobookId.isEmpty) return null;
+  return loadAudiobookIdentityRows(db, row.audiobookId);
+}
+
+/// 阅读器 / 书架拿到的是正文书的 bookKey：换算成有声书身份（[loadAudiobookIdentityRowsForBody]
+/// 的第一个：EPUB / 漫画有声书优先，否则正文指向它的独立字幕书）；都没有时 null。
+Future<String?> audiobookIdForReaderBookKey(
+  FushiDatabase db,
+  String bookKey,
+) async {
+  final List<AudiobookIdentityRows> rows =
+      await loadAudiobookIdentityRowsForBody(db, bookKey);
+  return rows.isEmpty ? null : rows.first.identity.audiobookId;
+}

@@ -25,13 +25,11 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart'
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_native_material.dart';
+import 'package:fushi/src/utils/adaptive/popup_document_skin.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
     show lookupWordAudioPlaysNatively;
@@ -39,7 +37,7 @@ import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/dictionary_language_css.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi_engine/mining/mining_destination.dart';
 
 /// Call-site-specific knobs for [buildPopupSettingsJs]. Everything that must be
 /// IDENTICAL between the in-app popup and the app-outside global-lookup window
@@ -127,7 +125,7 @@ String _themeVariablesJs({
       override: appModel.overrideDictionaryColor,
     ),
     surfaceContainerHigh: scheme.surfaceContainerHigh,
-    dictionaryColumns: appModel.popupDictionaryColumns,
+    dictionaryColumns: appModel.popupDictionary.popupDictionaryColumns,
   );
   // TODO-1065: mobileExternal tags the doc so popup.css `html.mobile-external`
   // turns the documentElement transparent (external popup washout fix), the
@@ -146,44 +144,6 @@ String _themeVariablesJs({
   final bool eink = theme.extension<FushiEinkTheme>()?.einkMode ?? false;
   final String einkLine =
       "document.documentElement.classList.toggle('eink', $eink);\n";
-  // 弹窗卡面由 Flutter [FushiPopupSurface] 画（app 内两套设计系统都是压在正文上的
-  // 玻璃——与浏览器扩展同一材质；独立窗是不透明面板），WebView 文档背景透明、词条
-  // 直接落在材质上，并与扩展同一套强调色淡染（popup.css `html.fushi-glass-host`）。
-  // 桌面全局查词窗（.global-lookup）卡面是文档自己的 body，不挂；墨水屏不挂。
-  // toggle 同 eink：热槽跨渲染持久，开墨水屏后必须摘掉。
-  final bool glassHost = !globalLookup && !eink;
-  // 背后能不能真模糊（宿主能力声明）：iOS / macOS 的弹窗 WebView 是原生平台视图，
-  // Flutter 画在它背后的面板与正文都采不到，文档里的浮层（音频源菜单）用实底；
-  // 其它平台菜单的 backdrop-filter 真能模糊下面的词条——包括 Android：它的 WebView
-  // 虽是 Hybrid Composition（Flutter 面板因此恒不透明，见 fushiPopupBackdropSampleable），
-  // 菜单模糊的是同一文档里的词条，在 Chromium 自己的合成器里完成，与 Flutter 无关。
-  // 宿主在 WebView 下方垫了原生系统材质（NSVisualEffectView / UIVisualEffectView，
-  // [fushiNativePopupMaterialAvailable]）时，背后是真模糊，走与其它平台同一档。
-  final bool solidBackdrop =
-      (theme.platform == TargetPlatform.iOS ||
-          theme.platform == TargetPlatform.macOS) &&
-      !(glassHost &&
-          !mobileExternal &&
-          fushiNativePopupMaterialAvailable(
-            theme: theme,
-            highContrast: WidgetsBinding
-                .instance
-                .platformDispatcher
-                .accessibilityFeatures
-                .highContrast,
-          ));
-  // Apple 设计系统（色板扩展 [FushiAppleColors] 只挂在 Apple 主题上）：popup.css 的
-  // `html.fushi-glass-host.fushi-apple` 把顶栏 tonal 按钮（「调整上下文」）换成 Apple
-  // 胶囊口径（系统灰填充 + 按下变暗、不做形状变形）；MD3 下走 M3 Expressive 的按压
-  // 形状变形。只随玻璃宿主挂（墨水屏 / 桌面全局查词窗不挂）；toggle 同上要能摘除。
-  final bool appleDesign =
-      glassHost && theme.extension<FushiAppleColors>() != null;
-  // M3 Expressive 视觉层（用户 2026-10-05：Material 设计系统一律 M3E）：popup.css 的
-  // `html.fushi-m3e` 段把卡片 / 标签 / 动作按钮 / 提示 / 菜单换成 M3E 色块与形状。
-  // 只看设计系统本身（不随玻璃宿主）：桌面全局查词窗与 app 外窗同样是 Material。
-  // 墨水屏与 Apple 设计系统不挂。减弱动态效果（系统无障碍「关闭动画」）挂
-  // fushi-reduced-motion，CSS 侧归零按压位移与过渡（CSS 不能写 @media，见生成器）。
-  final bool m3e = !eink && theme.extension<FushiAppleColors>() == null;
   final bool reducedMotion = WidgetsBinding
       .instance
       .platformDispatcher
@@ -195,11 +155,15 @@ String _themeVariablesJs({
   final bool touch =
       theme.platform == TargetPlatform.android ||
       theme.platform == TargetPlatform.iOS;
+  // 设计系统那几枚 class（玻璃宿主 / 实底 / Apple / M3E）由设计系统层按主题给出。
+  final String skinLine = popupDocumentSkinClassJs(
+    theme,
+    globalLookup: globalLookup,
+    mobileExternal: mobileExternal,
+    eink: eink,
+  );
   final String glassLine =
-      "document.documentElement.classList.toggle('fushi-glass-host', $glassHost);\n"
-      "document.documentElement.classList.toggle('fushi-solid-backdrop', $solidBackdrop);\n"
-      "document.documentElement.classList.toggle('fushi-apple', $appleDesign);\n"
-      "document.documentElement.classList.toggle('fushi-m3e', $m3e);\n"
+      '$skinLine'
       "document.documentElement.classList.toggle('fushi-reduced-motion', $reducedMotion);\n"
       "document.documentElement.classList.toggle('fushi-touch', $touch);\n";
   return '''
@@ -273,7 +237,6 @@ class _FontStyleMemoSlot {
 
 final _FontStyleMemoSlot _fontStyleMemoInline = _FontStyleMemoSlot();
 final _FontStyleMemoSlot _fontStyleMemoUrl = _FontStyleMemoSlot();
-final Object _noSettingsFontStyleToken = Object();
 
 /// 测试用：清空两个字体 memo 槽，避免用例之间互相污染。
 @visibleForTesting
@@ -308,35 +271,27 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
 }) {
   final List<Map<String, dynamic>> fonts = settings.dictionaryFonts;
   final List<String> allowedDirectories = <String>[
-    p.join(appModel.appDirectory.path, 'custom_fonts'),
+    AppStorageArea.customFonts.pathUnder(appModel.appDirectory.path),
   ];
   // 全局默认内容语言（设置 · 外观 · 排版）。前两档真值都缺时的兜底语言。
   // 与词典语言一样必须进 memo 键。
   final String defaultContentLanguage = view != null
       ? view.prefs.defaultContentLanguage
-      : appModel.isDatabaseReady
-      ? appModel.prefsRepo.defaultContentLanguage
-      : '';
+      : appModel.prefsRepo.defaultContentLanguage;
   // 内容语言字体链：词典名 -> 释义语言。memo 键必须带上它，否则用户在词典设置里
-  // 改了语言、字体列表没变 -> 命中旧 memo -> 改了不生效。
-  // `dictRepo` 是 late 字段，且 `_databaseOpened` 先于它置位，所以这里不能只看
-  // settings 判空——初始化早期 / 测试 seam 会命中「DB 就绪但词典仓库还
-  // 没建」的窗口，直接读会抛 LateInitializationError。
-  // 未就绪时退化成空列表：只出兜底链，不做 per-dictionary 分流，不崩。
-  final List<Dictionary>? dictionaries = view != null
+  // 改了语言、字体列表没变 -> 命中旧 memo -> 改了不生效。词典仓库没装载就抛
+  // （BUG-5637），不退化成「没有词典」的兜底链。
+  final List<Dictionary> dictionaries = view != null
       ? view.dictionaries
-      : appModel.isDictionaryRepoReady
-      ? appModel.dictionaries
-      : null;
-  final List<DictionaryLanguageEntry> dictionaryLanguages = dictionaries != null
-      ? <DictionaryLanguageEntry>[
-          for (final Dictionary d in dictionaries)
-            DictionaryLanguageEntry(
-              name: d.name,
-              glossaryLanguage: d.effectiveTargetLanguage,
-            ),
-        ]
-      : const <DictionaryLanguageEntry>[];
+      : appModel.dictRepo.dictionaries;
+  final List<DictionaryLanguageEntry> dictionaryLanguages =
+      <DictionaryLanguageEntry>[
+        for (final Dictionary d in dictionaries)
+          DictionaryLanguageEntry(
+            name: d.name,
+            glossaryLanguage: d.effectiveTargetLanguage,
+          ),
+      ];
   final String languageFingerprint = dictionaryLanguages
       .map((DictionaryLanguageEntry e) => '${e.name}=${e.glossaryLanguage}')
       .join('|');
@@ -369,31 +324,27 @@ typedef ExtensionDictionaryFont = ({
 ///   * 兜底链挂在 `#entries-container` 而不是 `html, body`（shadow root 里没有后两者）。
 ///
 /// 按指纹 memo：它挂在每次查词都会调用的 provider 上。
-ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) {
-  ReaderSettings? settings;
-  try {
-    settings = ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-  } catch (_) {
-    // 早期 / 测试 seam 里 AppModel 的 late 字段可能还没赋值：与「没配字体」同义。
-  }
-  if (settings == null) return _kNoExtensionDictionaryFont;
-  return _extensionDictionaryFontFrom(
-    _resolveDictionaryFontInputs(appModel, settings),
-  );
-}
+///
+/// 偏好没装载就抛（扩展端点只在初始化完成后起），不当成「没配字体」。
+ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) =>
+    _extensionDictionaryFontFrom(
+      _resolveDictionaryFontInputs(
+        appModel,
+        ReaderFushiSource.resolveEffectiveReaderSettings(appModel),
+      ),
+    );
 
 /// 反馈 biLEesNqWb：[browserExtensionDictionaryFont] 按浏览器扩展所选的**非激活**配置
 /// 算——词典字体列表取 [view] 合成的阅读器设置，语言分流取 [view] 的词典与默认内容
-/// 语言。该配置用到的字体路径登记进 [AppModel.extensionProfileViewDictionaryFontPaths]，
+/// 语言。该配置用到的字体路径登记进 `SyncHostAssembly.extensionProfileViewDictionaryFontPaths`，
 /// 扩展随后按路径取字体字节时（`/api/extension/fonts/dictionary`）白名单认得它们。
 ExtensionDictionaryFont browserExtensionDictionaryFontForView(
   AppModel appModel,
   ProfileSettingsView view,
 ) {
-  if (!appModel.isDatabaseReady) return _kNoExtensionDictionaryFont;
-  final ReaderSettings settings = ReaderSettings(appModel.database)
+  final ReaderSettings settings = ReaderSettings.onCore(appModel.prefsRepo.core)
     ..applyPrefsSnapshot(view.prefsMap);
-  appModel.extensionProfileViewDictionaryFontPaths.addAll(
+  appModel.syncHost.extensionProfileViewDictionaryFontPaths.addAll(
     enabledDictionaryFontPaths(settings.dictionaryFonts),
   );
   return _extensionDictionaryFontFrom(
@@ -469,12 +420,6 @@ typedef _ExtensionDictionaryFont = ({
 
 _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
 
-const ExtensionDictionaryFont _kNoExtensionDictionaryFont = (
-  faces: <Map<String, String>>[],
-  css: '',
-  languages: <String, String>{},
-);
-
 ({String cacheKey, Object cacheToken, String js}) _dictionaryFontStyleJsMemo(
   AppModel appModel, {
   String Function(String safePath)? fontUrlBuilder,
@@ -494,19 +439,10 @@ const ExtensionDictionaryFont _kNoExtensionDictionaryFont = (
   // 的白名单（configuredDictionaryFontPaths）必须解析出与这里同一份设置，两边分叉
   // 就是「CSS 里引了某个字体、拦截器却回 403」的哑失败。所以取值统一走
   // [ReaderFushiSource.resolveEffectiveReaderSettings]，不要在这里重新拼一次。
-  // 拿不到（DB / prefs 仓库未就绪）时退回不注入字体，与修复前一致。
-  final ReaderSettings? settings =
-      ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-  if (settings == null) {
-    return (
-      cacheKey: 'no-settings',
-      cacheToken: _noSettingsFontStyleToken,
-      js: '',
-    );
-  }
+  // 偏好没装载就抛（查词界面只在初始化完成后出现），不退回「不注入字体」。
   final _DictionaryFontInputs inputs = _resolveDictionaryFontInputs(
     appModel,
-    settings,
+    ReaderFushiSource.resolveEffectiveReaderSettings(appModel),
   );
   final List<Map<String, dynamic>> fonts = inputs.fonts;
   final List<String> allowedDirectories = inputs.allowedDirectories;
@@ -743,7 +679,9 @@ String buildPopupSettingsJs({
     theme: theme,
     options: options,
   );
-  return '${staticJs.head}${buildPopupEntriesJs(result)}${staticJs.tail}';
+  return '${staticJs.head}'
+      '${buildPopupEntriesJs(result, selection: appModel.lookupSelection)}'
+      '${staticJs.tail}';
 }
 
 /// 每次查词都会变化的动态负载：词条与汉字卡结果。与静态段分开注入后，热路径
@@ -758,12 +696,19 @@ String buildPopupSettingsJs({
 /// 也不一定在查）：popup.js 只画空占位盒，**绝不**画「No results」。换词时隐藏层先收到
 /// 这个占位（pending=false，因为层还没翻可见），旧实现把它画成「未找到」留在 DOM 里，
 /// 结果渲染一慢、兜底强制翻可见时用户就看到假空态（BUG-3274）。
+///
+/// [selection] = 当前生效的词典选择（`AppModel.lookupSelection`）。
+/// **词典可见性在这里执行，popup.js 不过滤**（`DictionarySearchResult.popupJsonFor`：
+/// 关掉的词典的释义 / 频率 / 音高、汉字部分关掉的词典的汉字条目）：本机新查询在引擎
+/// 里就排除了，这一步对它们是原样透传；查词历史回放、对端 / 串流结果（不是按本机现在
+/// 的选择查出来的）在这里摘掉。必填——没有「不说按哪份选择」就把词条交给 JS 的入口。
 String buildPopupEntriesJs(
   DictionarySearchResult result, {
+  required DictionarySelection selection,
   bool pending = false,
   bool idle = false,
 }) {
-  final String entriesJson = popupEntriesJsonOf(result);
+  final String entriesJson = result.popupJsonFor(selection);
   // BUG-3274：词条 JSON 以字符串字面量交给 JSON.parse，而不是当 JS 对象字面量 eval。
   // 结果多时这一段有 MB 级（38 本词典查 トランクルーム 是 2 MB）；V8 解析 JSON 文本比
   // 解析同等体量的对象字面量快（4 倍降速实测 347 → 236 ms），且每次查词的源码都不同，
@@ -776,12 +721,6 @@ String buildPopupEntriesJs(
   return '''    try { window.lookupEntries = JSON.parse($entriesJsonLiteral); } catch(e) { console.warn('[popup] lookupEntries JSON.parse failed', e); window.lookupEntries = []; }
 ${_popupEntriesMetaJs(result, pending: pending, idle: idle)}''';
 }
-
-/// 词条段的 JSON 文本（`window.lookupEntries` 的唯一来源）：引擎随结果带回的
-/// [DictionarySearchResult.popupJson]，缺省时现场序列化。
-String popupEntriesJsonOf(DictionarySearchResult result) =>
-    result.popupJson ??
-    DictionaryPopupWebViewState.buildLookupEntriesJson(result);
 
 /// 词条段里除词条本体以外的三项：汉字卡、`lookupPending`、`lookupIdle`。两种投递
 /// 方式共用，保证「同一份结果两条路渲染出同一个页面」。
@@ -877,19 +816,12 @@ ${_popupEntriesMetaJs(result, pending: pending, idle: idle)}
 /// `dir` 取 `WheelEvent.deltaY` 的符号，`mods` 是必须**恰好**按下的修饰键集合
 /// （popup.js 侧全等比对，Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。绑定为空时发空表，
 /// popup.js 据此关掉该方向（而不是回退到默认，否则用户清空绑定等于没清）。
-String popupEntryWheelBindingsJson(
-  FushiShortcutRegistry registry,
-  TargetPlatform platform,
-) {
-  // 注册表还没装载时（弹窗进程的精简初始化早于 loadShortcutRegistry，或测试里的
-  // 裸 registry）每个动作都读到空绑定 —— 而空表在 popup.js 那边的语义是「用户关掉
-  // 了这个方向」，直接下发会让 Alt+滚轮静默失效。这种情况下回落到平台默认表。
-  final Map<ShortcutAction, ShortcutBindingSet>? fallback = registry.isLoaded
-      ? null
-      : ShortcutDefaults.forPlatform(platform);
-  List<WheelBinding> bindingsOf(ShortcutAction action) => fallback == null
-      ? registry.bindingsFor(action).wheelBindings
-      : (fallback[action]?.wheelBindings ?? const <WheelBinding>[]);
+String popupEntryWheelBindingsJson(FushiShortcutRegistry registry) {
+  // 注册表与偏好一起装载（主进程 / 弹窗进程初始化里 loadShortcutRegistry 紧跟偏好装载），
+  // 装载前读直接抛 PrefsNotLoadedError：空表在 popup.js 那边是「用户关掉了这个方向」，
+  // 回落平台默认又是拿出厂值冒充用户设置，两样都不下发。
+  List<WheelBinding> bindingsOf(ShortcutAction action) =>
+      registry.bindingsFor(action).wheelBindings;
   List<Map<String, Object>> encode(ShortcutAction action) =>
       <Map<String, Object>>[
         for (final WheelBinding b in bindingsOf(action))
@@ -936,17 +868,10 @@ String _webKeyName(LogicalKeyboardKey key) {
 ///
 /// `mods` 是必须**恰好**按下的修饰键集合（popup.js 侧全等比对，Ctrl+Enter 绝不会被
 /// Ctrl+Shift+Enter 误触）。空表 = 未绑/用户清空 → popup.js 关掉该动作的键盘触发（而不是
-/// 回退默认，否则「清空」等于没清）。注册表未装载时回落平台默认，理由同滚轮那条。
-String popupKeyBindingsJson(
-  FushiShortcutRegistry registry,
-  TargetPlatform platform,
-) {
-  final Map<ShortcutAction, ShortcutBindingSet>? fallback = registry.isLoaded
-      ? null
-      : ShortcutDefaults.forPlatform(platform);
-  List<InputBinding> bindingsOf(ShortcutAction action) => fallback == null
-      ? registry.bindingsFor(action).keyboardBindings
-      : (fallback[action]?.keyboardBindings ?? const <InputBinding>[]);
+/// 回退默认，否则「清空」等于没清）。注册表装载前读抛，理由同滚轮那条。
+String popupKeyBindingsJson(FushiShortcutRegistry registry) {
+  List<InputBinding> bindingsOf(ShortcutAction action) =>
+      registry.bindingsFor(action).keyboardBindings;
   List<Map<String, Object>> encode(ShortcutAction action) =>
       <Map<String, Object>>[
         for (final InputBinding b in bindingsOf(action))
@@ -972,17 +897,14 @@ String popupKeyBindingsJson(
 
 /// 「＋」按钮的制卡快捷键提示整句（如 `Create card (Ctrl+Enter)`）。[action] 为 null
 /// 或该动作没有键盘绑定（用户清空 / 移动端）时返回空串，popup.js 据此不提示。取第一条
-/// 键盘绑定；注册表未装载时回落平台默认，与 [popupKeyBindingsJson] 同口径。
+/// 键盘绑定；注册表装载前读抛，与 [popupKeyBindingsJson] 同口径。
 String popupMineShortcutHint(
   FushiShortcutRegistry registry,
   TargetPlatform platform,
   ShortcutAction? action,
 ) {
   if (action == null) return '';
-  final List<InputBinding> keys = registry.isLoaded
-      ? registry.bindingsFor(action).keyboardBindings
-      : (ShortcutDefaults.forPlatform(platform)[action]?.keyboardBindings ??
-            const <InputBinding>[]);
+  final List<InputBinding> keys = registry.bindingsFor(action).keyboardBindings;
   if (keys.isEmpty) return '';
   return t.popup_mine_shortcut_hint(
     shortcut: joinShortcutDisplayParts(
@@ -1035,7 +957,6 @@ class _PopupStaticSettingsMemo {
     required this.expandedNames,
     required this.kanjiCollapsedNames,
     required this.kanjiExpandedNames,
-    required this.hiddenNames,
     required this.dictionaryDisplayNames,
     required this.stylesJson,
     required this.globalDictCSS,
@@ -1072,7 +993,6 @@ class _PopupStaticSettingsMemo {
   final String expandedNames;
   final String kanjiCollapsedNames;
   final String kanjiExpandedNames;
-  final String hiddenNames;
   final String dictionaryDisplayNames;
   final String stylesJson;
   final String globalDictCSS;
@@ -1141,13 +1061,12 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       _dictionaryFontStyleJsMemo(appModel, fontUrlBuilder: fontUrlBuilder);
   final String wheelBindingsJson = popupEntryWheelBindingsJson(
     appModel.shortcutRegistry,
-    theme.platform,
   );
   // 弹窗键盘绑定只对 **app 外**的裸 WebView2 表面（全局查词窗 / 剪贴板面板）下发真值。
   // in-app 宿主显式收 `null` 关掉 JS 侧判定，键盘由 Flutter 的单一消费者派发。
   // 两边同时启用会让同一次按键跨 WebView/Flutter 边界重复制卡。
   final String popupKeyBindings = options.globalLookup
-      ? popupKeyBindingsJson(appModel.shortcutRegistry, theme.platform)
+      ? popupKeyBindingsJson(appModel.shortcutRegistry)
       : 'null';
   final String mineShortcutHint = popupMineShortcutHint(
     appModel.shortcutRegistry,
@@ -1185,16 +1104,12 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       DictionaryCollapseState.expanded,
     ),
   );
-  // 与 popupJson 生成期共用同一个真相源，别再抄第二份表达式。
-  final String hiddenNames = jsonEncode(
-    appModel.hiddenDictionaryNames.toList(),
-  );
   // 词典改名：真名 -> 显示名的**旁路映射表**。popupJson 里的 `dictionary` 字段
   // 恒为真名（它同时是 CSS 作用域 key、媒体 URL 参数、隐藏/折叠/排序 key 和
   // Anki `{single-glossary-<名>}` token 的 key，替换它会静默打断上述全部），
   // popup.js 只在**渲染词典名文本**的那几处查这张表。只装真正改过名的条目。
   final String dictionaryDisplayNames = jsonEncode(
-    appModel.dictionaryDisplayNameOverrides,
+    appModel.dictRepo.displayNameOverrides,
   );
   // effective* = 可视化规则的编译产物 + 用户手写（产物在前、手写在后）。这里
   // 绝不能用裸 globalDictCSS / customDictCSS——那是编辑器回填用的原文。
@@ -1217,12 +1132,13 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // 「复习」功能模块（[ModuleId.srs]，默认关）。关着时 popup.js 不渲染复习词状态标记、
   // 也不发 srsTermStatus 桥（零开销）；与制卡模块互不牵连（只想看复习状态也行）。
   final bool srsEnabled = appModel.moduleVisibility.isEnabled(ModuleId.srs);
-  // 制卡此刻发往 Fushi 复习（与 `srsMiningToReviewProvider` 同一判据）：这时词条头上
+  // 制卡此刻落进本机 Fushi 复习（[AppModel.miningDestination]，与装饰链同一来源）：这时词条头上
   // 「在 Anki 中打开」↗ 经 SrsMiningAnkiRepository.openWordInAnki 打开的正是复习状态
   // 标记（「新卡」/「复习中」）打开的同一张笔记编辑页——两颗按钮去同一个地方，popup.js
   // 据此只留状态标记一颗。
-  final bool srsMiningToReview =
-      srsEnabled && appModel.srsMiningTarget == SrsMiningTarget.srs;
+  final bool srsMiningToReview = popupOpensReviewNote(
+    appModel.miningDestination,
+  );
 
   final String slotKey =
       '${options.globalLookup}|${options.mobileExternal}'
@@ -1233,14 +1149,14 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.themeVarsJs == themeVarsJs &&
       cached.fontCacheKey == fontStyle.cacheKey &&
       identical(cached.fontArtifactToken, fontStyle.cacheToken) &&
-      cached.popupUiScale == appModel.popupUiScale &&
-      cached.dictionaryFontSize == appModel.dictionaryFontSize &&
-      cached.popupWheelSpeed == appModel.popupWheelSpeed &&
-      cached.popupInstantScroll == appModel.popupInstantScroll &&
+      cached.popupUiScale == appModel.popupDictionary.popupUiScale &&
+      cached.dictionaryFontSize == appModel.prefsRepo.dictionaryFontSize &&
+      cached.popupWheelSpeed == appModel.prefsRepo.popupWheelSpeed &&
+      cached.popupInstantScroll == appModel.prefsRepo.popupInstantScroll &&
       cached.popupInstantScrollWheelStep ==
-          appModel.popupInstantScrollWheelStep &&
+          appModel.prefsRepo.popupInstantScrollWheelStep &&
       cached.popupInstantScrollTouchStep ==
-          appModel.popupInstantScrollTouchStep &&
+          appModel.prefsRepo.popupInstantScrollTouchStep &&
       cached.wheelBindingsJson == wheelBindingsJson &&
       cached.popupKeyBindings == popupKeyBindings &&
       cached.mineShortcutHint == mineShortcutHint &&
@@ -1250,13 +1166,16 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.miningEnabled == miningEnabled &&
       cached.srsEnabled == srsEnabled &&
       cached.srsMiningToReview == srsMiningToReview &&
-      cached.deduplicatePitchAccents == appModel.deduplicatePitchAccents &&
-      cached.harmonicFrequency == appModel.harmonicFrequency &&
-      cached.showExpressionTags == appModel.showExpressionTags &&
-      cached.collapseDictionaries == appModel.collapseDictionaries &&
-      cached.compactGlossaries == appModel.compactGlossaries &&
-      cached.dictionaryUnifiedStyle == appModel.dictionaryUnifiedStyle &&
-      cached.autoExpandRows == appModel.popupAutoExpandDictionaries &&
+      cached.deduplicatePitchAccents ==
+          appModel.prefsRepo.deduplicatePitchAccents &&
+      cached.harmonicFrequency == appModel.prefsRepo.harmonicFrequency &&
+      cached.showExpressionTags == appModel.prefsRepo.showExpressionTags &&
+      cached.collapseDictionaries == appModel.prefsRepo.collapseDictionaries &&
+      cached.compactGlossaries == appModel.prefsRepo.compactGlossaries &&
+      cached.dictionaryUnifiedStyle ==
+          appModel.prefsRepo.dictionaryUnifiedStyle &&
+      cached.autoExpandRows ==
+          appModel.popupDictionary.popupAutoExpandDictionaries &&
       cached.collapsedNames == collapsedNames &&
       // BUG-2158 补修：命中判据必须是产物**全部输入**的廉价投影（本类文档写死的
       // 契约）。漏掉它时「继承 → 显式展开」这一档转移不改 collapsedNames，命中判据
@@ -1266,7 +1185,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.expandedNames == expandedNames &&
       cached.kanjiCollapsedNames == kanjiCollapsedNames &&
       cached.kanjiExpandedNames == kanjiExpandedNames &&
-      cached.hiddenNames == hiddenNames &&
       cached.dictionaryDisplayNames == dictionaryDisplayNames &&
       identical(cached.stylesJson, stylesJson) &&
       cached.globalDictCSS == globalDictCSS &&
@@ -1276,10 +1194,10 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
 
   final String fontStyleJs = fontStyle.js;
   // 反馈 2jGkpD-iD6：内容 zoom 走弹窗生效缩放（界面大小 × 弹窗缩放系数），单一取值点
-  // AppModel.popupUiScale；盒子尺寸仍按界面大小。
+  // PopupDictionaryEntry.popupUiScale；盒子尺寸仍按界面大小。
   final double zoom = DictionaryPopupWebViewState.popupContentZoom(
-    appUiScale: appModel.popupUiScale,
-    dictionaryFontSize: appModel.dictionaryFontSize,
+    appUiScale: appModel.popupDictionary.popupUiScale,
+    dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
   );
 
   final String iconFontJs = options.globalLookup ? _globalLookupIconFontJs : '';
@@ -1320,22 +1238,22 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // 当前「界面大小」系数与「词典字号」暴露给弹窗（与上面 zoom 同源，每次注入刷新为
     // 最新真值）。滚轮监听器（dictionary_popup_webview 的 _zoomWheelJs，onLoadStop 装一次）
     // 读这两个全局算新字号 → 立即 documentElement.style.zoom，再回调 Dart 持久化。
-    window.__fushiPopupUiScale = ${appModel.popupUiScale};
-    window.__fushiPopupFontSize = ${appModel.dictionaryFontSize};
+    window.__fushiPopupUiScale = ${appModel.popupDictionary.popupUiScale};
+    window.__fushiPopupFontSize = ${appModel.prefsRepo.dictionaryFontSize};
     // BUG-1026: 查词弹窗滚轮速度倍率。popup.js 的 wheel 监听器把 factor 乘以它
     // （缺省 1.0）。三种 in-app 弹窗都经此 head 注入；浏览器扩展走 theme 通道另发。
-    window.__fushiPopupWheelSpeed = ${appModel.popupWheelSpeed};
+    window.__fushiPopupWheelSpeed = ${appModel.prefsRepo.popupWheelSpeed};
     // BUG-2284：墨水屏「瞬时滚动」。popup.js 的 wheel 监听读它决定滚轮是按 delta 比例
     // 连续滚（false，默认）还是每次手势跳固定距离（true）。此前该偏好只经
     // ReaderCaretScripts.setInstantScroll 走 fushiCaret 的 behavior 参数，而 caret 路径
     // 的两个分支（'instant' / 'auto'）在无 scroll-behavior:smooth 的弹窗里完全等价，
     // 滚轮路径又根本不读它——开关两端行为一致 = 用户看到的「不生效」。
-    window.__fushiPopupInstantScroll = ${appModel.popupInstantScroll};
+    window.__fushiPopupInstantScroll = ${appModel.prefsRepo.popupInstantScroll};
     // 瞬时滚动步长（占被滚表面视口高度的比例，clamp 0.1–1.0）：滚轮一格跳多少 /
     // 手指滑满多少跳一步。popup.js 的两条瞬时分支读它们替代原先写死的
     // POPUP_EINK_{WHEEL,TOUCH}_VIEWPORT_FRACTION（那两个常量退为缺省/非法时的回退）。
-    window.__fushiPopupInstantScrollWheelStep = ${appModel.popupInstantScrollWheelStep};
-    window.__fushiPopupInstantScrollTouchStep = ${appModel.popupInstantScrollTouchStep};
+    window.__fushiPopupInstantScrollWheelStep = ${appModel.prefsRepo.popupInstantScrollWheelStep};
+    window.__fushiPopupInstantScrollTouchStep = ${appModel.prefsRepo.popupInstantScrollTouchStep};
     // 查词弹窗「上/下一个词条」的滚轮绑定（ShortcutAction.popupNextEntry /
     // popupPrevEntry，默认 Alt+滚轮下/上）。popup.js 的 wheel 监听读它，命中即调
     // fushiFocusDictionaryEntryMove 并吃掉该事件（不滚动内容）。三种 in-app 弹窗
@@ -1417,33 +1335,32 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window._noResultsMessage = ${jsonEncode(t.no_search_results)};
     window._noResultsHint = ${jsonEncode(dictionaryLookupFileNotice(DictionaryFileHealthMonitor.instance.value) ?? t.settings_search_empty_hint)};
     window.embedMedia = true;
-    window.deduplicatePitchAccents = ${appModel.deduplicatePitchAccents};
+    window.deduplicatePitchAccents = ${appModel.prefsRepo.deduplicatePitchAccents};
     window.i18nPitchSourceCount = ${jsonEncode(t.dictionary_pitch_source_count(count: '{count}'))};
     // 界面文案节点（popup.js uiText）挂的 lang：界面串按界面语言选字体，不吃词典内容的
     // 兜底链（反馈 9GSrEkVLai：日文链下「音调」的「调」掉字形）。
     window.__fushiUiLanguage = ${jsonEncode(localeTag)};
-    window.harmonicFrequency = ${appModel.harmonicFrequency};
-    window.showExpressionTags = ${appModel.showExpressionTags};
-    window.collapseDictionaries = ${appModel.collapseDictionaries};
+    window.harmonicFrequency = ${appModel.prefsRepo.harmonicFrequency};
+    window.showExpressionTags = ${appModel.prefsRepo.showExpressionTags};
+    window.collapseDictionaries = ${appModel.prefsRepo.collapseDictionaries};
     // 对齐 Hoshi Reader Android 的 "Compact Glossaries"：popup.js 的
     // createDictionaryBlock 早就按这个全局产出「释义列表 inline + ` | ` 分隔」的
     // 紧凑 CSS（assets/popup/popup.js 的 compactCss），但此前全 app 无人给它赋值，
     // 恒 undefined = 恒关。这里补上唯一的写入点。
-    window.compactGlossaries = ${appModel.compactGlossaries};
+    window.compactGlossaries = ${appModel.prefsRepo.compactGlossaries};
     // 词典样式统一（默认开）：popup.js 把导入词典自带的颜色按语义换成当前
     // ColorScheme 令牌（__fushiUnifyDictStyles）。值变了才就地重排已渲染的词条，
     // 每次查词都重注入的宿主不会白白把旧 DOM 再分类一遍。
-    if (window.__fushiDictUnifiedStyle !== ${appModel.dictionaryUnifiedStyle}) {
-      window.__fushiDictUnifiedStyle = ${appModel.dictionaryUnifiedStyle};
+    if (window.__fushiDictUnifiedStyle !== ${appModel.prefsRepo.dictionaryUnifiedStyle}) {
+      window.__fushiDictUnifiedStyle = ${appModel.prefsRepo.dictionaryUnifiedStyle};
       window.__fushiApplyDictUnifiedStyle?.();
     }
-    window.autoExpandRows = ${appModel.popupAutoExpandDictionaries};
+    window.autoExpandRows = ${appModel.popupDictionary.popupAutoExpandDictionaries};
     window.collapsedDictionaryNames = $collapsedNames;
     window.expandedDictionaryNames = $expandedNames;
     window.kanjiCollapsedDictionaryNames = $kanjiCollapsedNames;
     window.kanjiExpandedDictionaryNames = $kanjiExpandedNames;
     window.i18nKanjiSection = ${jsonEncode(t.dict_category_kanji)};
-    window.hiddenDictionaryNames = $hiddenNames;
     window.dictionaryDisplayNames = $dictionaryDisplayNames;
 ''';
   final String tail =
@@ -1461,12 +1378,12 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     themeVarsJs: themeVarsJs,
     fontCacheKey: fontStyle.cacheKey,
     fontArtifactToken: fontStyle.cacheToken,
-    popupUiScale: appModel.popupUiScale,
-    dictionaryFontSize: appModel.dictionaryFontSize,
-    popupWheelSpeed: appModel.popupWheelSpeed,
-    popupInstantScroll: appModel.popupInstantScroll,
-    popupInstantScrollWheelStep: appModel.popupInstantScrollWheelStep,
-    popupInstantScrollTouchStep: appModel.popupInstantScrollTouchStep,
+    popupUiScale: appModel.popupDictionary.popupUiScale,
+    dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
+    popupWheelSpeed: appModel.prefsRepo.popupWheelSpeed,
+    popupInstantScroll: appModel.prefsRepo.popupInstantScroll,
+    popupInstantScrollWheelStep: appModel.prefsRepo.popupInstantScrollWheelStep,
+    popupInstantScrollTouchStep: appModel.prefsRepo.popupInstantScrollTouchStep,
     wheelBindingsJson: wheelBindingsJson,
     popupKeyBindings: popupKeyBindings,
     mineShortcutHint: mineShortcutHint,
@@ -1476,18 +1393,17 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     miningEnabled: miningEnabled,
     srsEnabled: srsEnabled,
     srsMiningToReview: srsMiningToReview,
-    deduplicatePitchAccents: appModel.deduplicatePitchAccents,
-    harmonicFrequency: appModel.harmonicFrequency,
-    showExpressionTags: appModel.showExpressionTags,
-    collapseDictionaries: appModel.collapseDictionaries,
-    compactGlossaries: appModel.compactGlossaries,
-    dictionaryUnifiedStyle: appModel.dictionaryUnifiedStyle,
-    autoExpandRows: appModel.popupAutoExpandDictionaries,
+    deduplicatePitchAccents: appModel.prefsRepo.deduplicatePitchAccents,
+    harmonicFrequency: appModel.prefsRepo.harmonicFrequency,
+    showExpressionTags: appModel.prefsRepo.showExpressionTags,
+    collapseDictionaries: appModel.prefsRepo.collapseDictionaries,
+    compactGlossaries: appModel.prefsRepo.compactGlossaries,
+    dictionaryUnifiedStyle: appModel.prefsRepo.dictionaryUnifiedStyle,
+    autoExpandRows: appModel.popupDictionary.popupAutoExpandDictionaries,
     collapsedNames: collapsedNames,
     expandedNames: expandedNames,
     kanjiCollapsedNames: kanjiCollapsedNames,
     kanjiExpandedNames: kanjiExpandedNames,
-    hiddenNames: hiddenNames,
     dictionaryDisplayNames: dictionaryDisplayNames,
     stylesJson: stylesJson,
     globalDictCSS: globalDictCSS,
@@ -1526,3 +1442,9 @@ List<String> popupExpandedDictionaryNames(AppModel appModel) => appModel
     .where((d) => d.isExplicitlyExpanded(JapaneseLanguage.instance))
     .map((d) => d.name)
     .toList();
+
+/// 弹窗词条头的「在 Anki 中打开」↗ 是不是打开复习笔记（只留复习状态标记一颗）：只看卡是否真落进
+/// **本机**复习（[MiningDestination.landsInLocalReview]）。转发给已配对设备时卡在主机，↗ 仍是
+/// Anki 的那颗（经转发仓库委派本地 Anki），即便本机挖词目标是复习。
+bool popupOpensReviewNote(MiningDestination destination) =>
+    destination.landsInLocalReview;

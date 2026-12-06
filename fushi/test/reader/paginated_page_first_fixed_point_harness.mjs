@@ -26,7 +26,7 @@ const PT = 24, PB = 32, PL = 20, PR = 28;
 // chrome is subtracted (measured 1258x646), and a body larger or smaller than the
 // viewport puts the caret probes and page edges in the wrong place.
 const CONFIG = {
-  vnMode: false, continuousMode: false, perfTraceEnabled: false,
+  viewMode: 'paginated', perfTraceEnabled: false,
   chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: 0, dartPageHeight: 0,
   initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
 };

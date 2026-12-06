@@ -1,6 +1,5 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_disc_routes.dart' show kDiscCtlMenuKeys;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
@@ -11,7 +10,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// 导航机（libbluray / libdvdnav），不写偏好、不写库——之后真放起正片，观看进度照常
 /// 按播放落库，与打开任何视频相同，不是这条操作写的。
 List<OpDescription> describeDiscOps(OpDescribeKit kit) {
-  final OpAvailability Function() video = kit.whenModule(ModuleId.video);
   return <OpDescription>[
     OpDescription(
       id: 'disc.list',
@@ -21,7 +19,6 @@ List<OpDescription> describeDiscOps(OpDescribeKit kit) {
           'List Blu-ray / UHD / DVD discs in the video library (one row per '
           'physical disc; uid opens it). present=false when the disc folder / '
           'image is not reachable now.',
-      availability: video,
       params: const <OpParam>[
         OpParam.string(
           'search',
@@ -38,7 +35,6 @@ List<OpDescription> describeDiscOps(OpDescribeKit kit) {
           'disc" on the detail page; brings the main window forward. Fails '
           'with the reason when this device cannot run the menu (BD-J on '
           'mobile, missing BD-J component). Navigation only.',
-      availability: video,
       params: const <OpParam>[
         OpParam.string(
           'uid',
@@ -55,7 +51,6 @@ List<OpDescription> describeDiscOps(OpDescribeKit kit) {
           'Current disc session: disc type, whether the menu is on screen or a '
           'title is playing, navigation title number, error. active=false when '
           'no disc session is open.',
-      availability: video,
     ),
     OpDescription(
       id: 'disc.session.key',
@@ -66,7 +61,6 @@ List<OpDescription> describeDiscOps(OpDescribeKit kit) {
           'back (BD: toggle popup; DVD: resume title), topMenu, titleMenu, '
           'popupMenu (DVD: chapter menu). Drives the disc menu only; changes '
           'no library data.',
-      availability: video,
       params: <OpParam>[
         OpParam.string(
           'key',
@@ -84,7 +78,6 @@ List<OpDescription> describeDiscOps(OpDescribeKit kit) {
           'Leave the disc session (like "Exit disc"): back to the previous '
           'page; watch progress is saved as on any player exit. Navigation '
           'only.',
-      availability: video,
     ),
   ];
 }

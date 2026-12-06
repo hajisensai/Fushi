@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 // TODO-1261: a backup MERGE must never land a dead "empty video" shell (a
@@ -29,7 +30,7 @@ VideoBooksCompanion _video(String uid, String videoPath, {String? title}) =>
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: title ?? uid,
-      videoPath: videoPath,
+      videoPath: rootRegistry.toStored(videoPath),
     );
 
 void main() {
@@ -95,12 +96,14 @@ void main() {
       ).createBackup(zip);
       await src.close();
 
-      final curVideos = await _tempDir('vr_curvid_');
-      addTearDown(() => cleanupTempDir(curVideos));
+      // 本机文档根：随包视频落到 <documents>/videos（备份按存储区域派生落点）。
+      final curDocs = await _tempDir('vr_curvid_');
+      addTearDown(() => cleanupTempDir(curDocs));
+      addTearDown(restoreEmptyTestStorageRoots);
+      registerTestStorageRoots(documents: curDocs.path, support: curDir.path);
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: curDir.path,
         zipPath: zip,
-        videosRootDirectory: curVideos.path,
       );
 
       final after = FushiDatabase(curDir.path);
@@ -294,14 +297,20 @@ void main() {
       await src.close();
 
       final meta = await BackupRestoreService.validateBackup(zip);
-      expect(meta!.videoFiles.keys, contains(strm.path));
+      // 格式 2：随包散文件按库内存的文本（StoredPath）记在 externalFiles。
+      expect(
+        meta!.externalFiles.keys,
+        contains(rootRegistry.toStored(strm.path).encode()),
+      );
 
-      final curVideos = await _tempDir('vr_curvid_');
-      addTearDown(() => cleanupTempDir(curVideos));
+      // 本机文档根：随包视频落到 <documents>/videos（备份按存储区域派生落点）。
+      final curDocs = await _tempDir('vr_curvid_');
+      addTearDown(() => cleanupTempDir(curDocs));
+      addTearDown(restoreEmptyTestStorageRoots);
+      registerTestStorageRoots(documents: curDocs.path, support: curDir.path);
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: curDir.path,
         zipPath: zip,
-        videosRootDirectory: curVideos.path,
       );
       final after = FushiDatabase(curDir.path);
       addTearDown(after.close);

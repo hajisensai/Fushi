@@ -32,11 +32,14 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart'
     show asrCueWithProofreadText;
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 云端转录在「模型选择」里的保留 id（与系统语音的保留 id 同一机制：不是
 /// [AsrModelPack]，`buildAsrModelRegistry` 认不出会忽略，由 UI 层解释）。
@@ -357,7 +360,7 @@ class CloudWhisperTranscriptionService extends AsrTranscriptionService {
     final Future<Directory> Function()? override = _jobsRootOverride;
     if (override != null) return override();
     final Directory support = await asrSupportRootDirectory();
-    return Directory(p.join(support.path, 'asr_jobs'));
+    return Directory(EngineStorageArea.asrJobs.pathUnder(support.path));
   }
 
   /// 纯函数：由文件名、字节数与「引擎 + 提供商主机 + 模型」派生稳定任务 id——
@@ -483,7 +486,7 @@ class CloudWhisperTranscriptionService extends AsrTranscriptionService {
     if (config == null) {
       throw const AiChatFailure('provider_not_configured');
     }
-    if (config.protocol != AiWireProtocol.openAiCompatible) {
+    if (config.protocol.adapter.transcriptionUri(config.baseUrl) == null) {
       throw const AiChatFailure(kAiTranscriptionUnsupportedProtocol);
     }
     final Directory dir = await jobDirFor(audioPaths, language);
@@ -582,9 +585,7 @@ class CloudWhisperRunningTranscription implements AsrRunningTranscription {
       elapsed: clock.elapsed,
     );
 
-    final Directory tempDir = await Directory.systemTemp.createTemp(
-      'fushi_cloud_asr_',
-    );
+    final Directory tempDir = await createScratchTemp('fushi_cloud_asr_');
     try {
       for (final String path in audioPaths) {
         final int? ms = await _pcm.probeDurationMs(path);

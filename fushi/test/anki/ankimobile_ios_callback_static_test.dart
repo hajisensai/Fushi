@@ -14,10 +14,10 @@ void main() {
   test('AppDelegate exposes AnkiMobile pasteboard and URL callbacks', () {
     final src = File('ios/Runner/AppDelegate.swift').readAsStringSync();
 
-    expect(src, contains('app.fushi.reader/ankimobile'));
+    expect(src, contains('FushiChannelName.ankiMobile'));
     expect(src, contains('consumeInfoForAddingPasteboard'));
     expect(src, contains('net.ankimobile.json'));
-    expect(src, contains('app.fushi.reader/url_events'));
+    expect(src, contains('FushiChannelName.urlEvents'));
     expect(src, contains('override func application('));
     expect(src, contains('open url: URL'));
   });
@@ -130,5 +130,21 @@ void main() {
     expect(main, contains('case AnkiSuccessIncomingLink('));
     expect(main, contains('_recordAnkiMobileMinedNote('));
     expect(main, contains('AnkiMobileMinedLedger.instance.record('));
+  });
+
+  test('AnkiMobile 回跳与别的入站链接同一机制：初始化完成前只入队，就绪后再读制卡仓库', () {
+    final main = File('lib/main.dart').readAsStringSync();
+    final vm = File('lib/src/anki/anki_view_model.dart').readAsStringSync();
+    // 待发队列确认送达与 infoForAdding 往返都要读由偏好派生的制卡仓库：冷启动由回跳
+    // 拉起时偏好还没装载，先记进队列，根组件进入正常界面（_syncShellIntegrations）时排空。
+    expect(main, contains('_pendingAnkiMobileDeliveries.add(expression)'));
+    expect(main, contains('_pendingAnkiMobileInfoReturn ??= trigger'));
+    final int sync = main.indexOf('void _syncShellIntegrations()');
+    expect(sync, greaterThan(0));
+    final String syncBody = main.substring(sync, sync + 2000);
+    expect(syncBody, contains('_drainAnkiMobileDeliveries()'));
+    expect(syncBody, contains('_consumeAnkiMobileInfoReturn(infoReturn)'));
+    // 制卡仓库不再按「偏好装载了没有」改道。
+    expect(vm, isNot(contains('isPreferencesReady')));
   });
 }

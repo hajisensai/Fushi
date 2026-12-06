@@ -16,6 +16,8 @@
 /// 纯 Dart、零 IO。
 library;
 
+import 'package:fushi_engine/sync/remote_json.dart';
+
 /// 合并清单所在的 `__tombstones__` 子文件夹名。
 const String kDeletionTombstoneBundlesFolder = '_bundles';
 
@@ -172,6 +174,7 @@ class DeletionTombstoneBundle {
   };
 
   /// 解析；不是本协议（format 不符 / 结构不对）返回 null。单条坏条目跳过。
+  @remoteJsonParser
   static DeletionTombstoneBundle? tryParse(Object? json) {
     if (json is! Map || json['format'] != kDeletionTombstoneBundleFormat) {
       return null;
