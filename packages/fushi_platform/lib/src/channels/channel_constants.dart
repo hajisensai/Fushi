@@ -141,6 +141,16 @@ abstract final class FushiChannels {
     androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
+  /// 字幕缺字体回退：按 libass `get_fallback`（DirectWrite、Arial 基底、MEDIUM 字重、
+  /// 空 locale）向系统查每个字符落到的回退字体与字重（拍板台
+  /// design-ass-missing-font-fallback）。实现：`windows/runner/subtitle_font_fallback*.cpp`。
+  static const FushiContractChannel<FushiSubtitleFontFallbackMethod>
+  subtitleFontFallback = FushiContractChannel<FushiSubtitleFontFallbackMethod>(
+    'app.fushi.reader/subtitle_font_fallback',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+    methods: FushiSubtitleFontFallbackMethods.values,
+  );
+
   /// Android SAF 目录 / 文件选择；iOS 目录导入（`FushiDirectoryImport.swift`）。
   static const FushiMethodChannel saf = FushiMethodChannel(
     'app.fushi.reader/saf',
@@ -616,6 +626,7 @@ abstract final class FushiChannels {
         platforms: <FushiChannelPlatform>{
           FushiChannelPlatform.macos,
           FushiChannelPlatform.windows,
+          FushiChannelPlatform.linux,
         },
         methods: FushiWindowMethods.values,
       );
@@ -861,6 +872,26 @@ abstract final class FushiLookupImeMethods {
   ];
 }
 
+/// `app.fushi.reader/subtitle_font_fallback` 的一个方法：只能取 [FushiSubtitleFontFallbackMethods] 里的常量。
+final class FushiSubtitleFontFallbackMethod extends FushiChannelMethod {
+  const FushiSubtitleFontFallbackMethod._(
+    super.name, {
+    required super.platforms,
+  });
+}
+
+/// `app.fushi.reader/subtitle_font_fallback` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
+abstract final class FushiSubtitleFontFallbackMethods {
+  static const FushiSubtitleFontFallbackMethod resolveFallbackFaces =
+      FushiSubtitleFontFallbackMethod._(
+        'resolveFallbackFaces',
+        platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+      );
+
+  static const List<FushiSubtitleFontFallbackMethod> values =
+      <FushiSubtitleFontFallbackMethod>[resolveFallbackFaces];
+}
+
 /// `app.fushi/window` 的一个方法：只能取 [FushiWindowMethods] 里的常量。
 final class FushiWindowMethod extends FushiChannelMethod {
   const FushiWindowMethod._(
@@ -909,6 +940,14 @@ abstract final class FushiWindowMethods {
     'isFullscreen',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
   );
+  static const FushiWindowMethod setContentOpaque = FushiWindowMethod._(
+    'setContentOpaque',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod fullscreenTrace = FushiWindowMethod._(
+    'fullscreenTrace',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
   static const FushiWindowMethod reportRasterizedFrameSize =
       FushiWindowMethod._(
         'reportRasterizedFrameSize',
@@ -916,7 +955,10 @@ abstract final class FushiWindowMethods {
       );
   static const FushiWindowMethod dartHeartbeat = FushiWindowMethod._(
     'dartHeartbeat',
-    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+    platforms: <FushiChannelPlatform>{
+      FushiChannelPlatform.windows,
+      FushiChannelPlatform.linux,
+    },
   );
   static const FushiWindowMethod setWindowIcon = FushiWindowMethod._(
     'setWindowIcon',
@@ -951,6 +993,8 @@ abstract final class FushiWindowMethods {
     clearTaskbarFlash,
     setFullscreen,
     isFullscreen,
+    setContentOpaque,
+    fullscreenTrace,
     reportRasterizedFrameSize,
     dartHeartbeat,
     setWindowIcon,

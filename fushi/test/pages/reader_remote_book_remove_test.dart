@@ -110,7 +110,7 @@ void main() {
           theme: gridShellTheme(),
           home: Scaffold(
             body: ReaderFushiHistoryPage(
-              remoteBookClientLoader: () async => client,
+              remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
               remoteBookDownloadDestination: (RemoteBookInfo book) async =>
                   File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
               remoteBookImporter: (File file) async => null,
@@ -438,7 +438,7 @@ void main() {
       MaterialPageRoute<void>(
         builder: (_) => HiddenRemoteBooksPage(
           prefs: prefs,
-          remoteClientLoader: () async => client,
+          remoteSourcesLoader: () async => <RemoteBookClient>[client],
           sourceHostResolver: (RemoteBookClient c) =>
               remoteBookSourceHost(db, c),
         ),

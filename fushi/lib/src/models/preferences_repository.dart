@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show PlatformDispatcher;
 
@@ -9,15 +10,26 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionaryUpdateInterval, FushiDicts;
 import 'package:fushi/src/mining/gal_mining_settings.dart';
+import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
         kDesktopCloseToTrayPref,
         kFloatingBallIdleOpacityPref,
-        kFloatingBallSizePref;
+        kFloatingBallSizePref,
+        kMiningUntimedAudioModePref,
+        kMiningUntimedAudioWindowMsPref,
+        kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show
+        SentenceAudioEncoderSupport,
+        SentenceAudioFormat,
+        kMiningAudioFormatPrefKey,
+        miningAudioFormatChoiceOf,
+        miningAudioFormatOf;
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -29,6 +41,8 @@ import 'package:fushi_engine/sync/remote_mining_target.dart'
 import 'package:fushi_engine/profile/profile_document.dart'
     show kProfileSettingCategoryPref;
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_prefs.dart';
+import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
+    show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show kLookupChineseScriptVariantsPrefKey;
 import 'package:fushi_engine/ai/ai_feature.dart';
@@ -43,6 +57,7 @@ import 'package:fushi_engine/ai/web_knowledge.dart'
         kLegacyWebKnowledgeSiteIds,
         parseWebKnowledgeCustomSites,
         parseWebKnowledgeEnabledIds;
+import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kAiAgentWebSearchAllow,
@@ -127,7 +142,7 @@ import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart'
     show GameStreamVideoSettings;
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/models/game_stream_lookup_layout.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show kLookupPopupDefaultHeight, kLookupPopupDefaultWidth;
 import 'package:fushi/src/media/video/dandanplay_client.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
@@ -432,6 +447,21 @@ class PreferencesRepository extends ChangeNotifier
         apply: (_) {
           FushiDatabase.statDayResetHour = statDayResetHour;
           StatWindow.weekStartDay = statWeekStart;
+        },
+      ),
+    );
+    // 句子音频选了 MP3（拍板 KVaud-OVEf）：在偏好变得可读 / 被改 / 被别的进程改过的那一刻
+    // 就探本进程 ffmpeg 有没有 LAME，制卡时 [miningAudioFormat] 同步读到的就是探明的结果。
+    // `:popup` 等副进程靠这条快照替换重放拿到主进程刚做的选择，不必等到制卡才探。
+    ensure(
+      PrefMirror(
+        name: 'mining.sentenceAudioEncoders',
+        keys: const <String>{kMiningAudioFormatPrefKey},
+        causes: PrefsSnapshotCause.all,
+        apply: (_) {
+          if (miningAudioFormatChoice != SentenceAudioFormat.aac) {
+            unawaited(SentenceAudioEncoderSupport.instance.ensureProbed());
+          }
         },
       ),
     );
@@ -2010,6 +2040,31 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setPopupAutoExpandDictionaries(int count) async {
     await setPref('popup_auto_expand_dictionaries', count.clamp(0, 6));
+    notifyListeners();
+  }
+
+  /// 查词弹窗词条头按钮的排布与额外制卡按钮（拍板台 b1JDe8McbS）。按原始串 memo 解析
+  /// 结果：每次查词注入都要读它，不能每次都 jsonDecode。
+  PopupHeaderButtonsConfig get popupHeaderButtons {
+    final String text = get(kPopupHeaderButtonsPref);
+    final ({String raw, PopupHeaderButtonsConfig config})? memo =
+        _popupHeaderButtonsMemo;
+    if (memo != null && memo.raw == text) return memo.config;
+    final PopupHeaderButtonsConfig config = PopupHeaderButtonsConfig.parse(
+      text,
+    );
+    _popupHeaderButtonsMemo = (raw: text, config: config);
+    return config;
+  }
+
+  ({String raw, PopupHeaderButtonsConfig config})? _popupHeaderButtonsMemo;
+
+  Future<void> setPopupHeaderButtons(PopupHeaderButtonsConfig config) async {
+    final PopupHeaderButtonsConfig normalized = config.normalized();
+    await set(
+      kPopupHeaderButtonsPref,
+      normalized.isDefault ? '' : normalized.encode(),
+    );
     notifyListeners();
   }
 
@@ -4230,6 +4285,64 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// BUG-5464 远端合集：[remoteSubtitleSources] 里每条选择附带的轨描述，同样按
+  /// [remoteSubtitleKey] 记：`{ "<key>": <RemoteSubtitleChoiceDescriptor.toJson> }`。
+  ///
+  /// 选择本身的值是冻结格式（旧版本 / 同步对端照样读写），描述只能另起一个键：兄弟成员
+  /// 没有自己的选择时，视频页按描述把最近那一集的选择落到本成员的轨表上（语言 + 标题，
+  /// 不按序号照搬）。描述带着它描述的选择值，对不上（别处改了选择没改描述）即作废。
+  /// 解析失败的整份 / 单条一律当没有（与 [remoteSubtitleSources] 同款容错）。
+  Map<String, RemoteSubtitleChoiceDescriptor> get remoteSubtitleDescriptors {
+    final String raw = prefOf<String>('video_remote_subtitle_descriptor', '');
+    if (raw.isEmpty) return <String, RemoteSubtitleChoiceDescriptor>{};
+    try {
+      final dynamic decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return <String, RemoteSubtitleChoiceDescriptor>{
+          for (final MapEntry<dynamic, dynamic> e in decoded.entries)
+            if (RemoteSubtitleChoiceDescriptor.fromJson(e.value)
+                case final RemoteSubtitleChoiceDescriptor d)
+              e.key.toString(): d,
+        };
+      }
+    } catch (e, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.remoteSubtitleDescriptors.decode',
+        e,
+        stack,
+      );
+    }
+    return <String, RemoteSubtitleChoiceDescriptor>{};
+  }
+
+  /// 记住 / 清除某远端集（[bookUid] + [episodeIndex]）字幕选择的轨描述；[descriptor]
+  /// 为 null 时删除该 key。
+  Future<void> setRemoteSubtitleDescriptor(
+    String bookUid,
+    int episodeIndex,
+    RemoteSubtitleChoiceDescriptor? descriptor,
+  ) async {
+    final Map<String, RemoteSubtitleChoiceDescriptor> map =
+        remoteSubtitleDescriptors;
+    final String key = remoteSubtitleKey(bookUid, episodeIndex);
+    if (descriptor == null) {
+      if (!map.containsKey(key)) return;
+      map.remove(key);
+    } else {
+      if (map[key] == descriptor) return;
+      map[key] = descriptor;
+    }
+    await setPref(
+      'video_remote_subtitle_descriptor',
+      jsonEncode(<String, Object?>{
+        for (final MapEntry<String, RemoteSubtitleChoiceDescriptor> e
+            in map.entries)
+          e.key: e.value.toJson(),
+      }),
+    );
+    notifyListeners();
+  }
+
   /// Xt3RCTPKhX：远端视频**本机落盘**的字幕档（在线下载 / 手动导入，存在
   /// `video_subtitles/`），按集（[remoteSubtitleKey]）记成路径列表。
   ///
@@ -4395,6 +4508,24 @@ class PreferencesRepository extends ChangeNotifier
       'mining_audio_quality',
       tier.clamp(0, MiningMediaCompression.audioTierCount - 1),
     );
+    notifyListeners();
+  }
+
+  // 拍板 KVaud-OVEf：句子音频编码格式（AAC 默认 / MP3，AnkiWeb 不播 AAC·M4A）。存的是
+  // 用户的**选择**；没设过 / 未知值 = AAC（[SentenceAudioFormat.fromPref]，现状零破坏）。
+  SentenceAudioFormat get miningAudioFormatChoice =>
+      miningAudioFormatChoiceOf(this);
+
+  /// 本进程**实际生效**的句子音频格式：选了 MP3 但这台设备的 ffmpeg 没有 LAME（或还没
+  /// 探明）时落回 AAC（[SentenceAudioEncoderSupport.effective]）。制卡调用点只读它。
+  SentenceAudioFormat get miningAudioFormat => miningAudioFormatOf(this);
+
+  void setMiningAudioFormat(SentenceAudioFormat format) async {
+    await setPref(kMiningAudioFormatPrefKey, format.prefValue);
+    // 选了 MP3 就探一次本机编码器（已探过直接返回缓存），结果到了再通知设置页刷新。
+    if (format != SentenceAudioFormat.aac) {
+      await SentenceAudioEncoderSupport.instance.ensureProbed();
+    }
     notifyListeners();
   }
 
@@ -4568,6 +4699,14 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setSrsReviewInlineEdit(bool value) async {
     await setPref('srs_review_inline_edit', value);
+    notifyListeners();
+  }
+
+  // 复习朗读（SrsReviewTts.encode() 的 JSON，[kSrsReviewTtsPref]）。默认 '' = 默认开关。
+  String get srsReviewTts => get(kSrsReviewTtsPref);
+
+  Future<void> setSrsReviewTts(String json) async {
+    await set(kSrsReviewTtsPref, json);
     notifyListeners();
   }
 
@@ -5441,6 +5580,29 @@ class PreferencesRepository extends ChangeNotifier
 
   void setMiningAudioTailPadMs(int ms) async {
     await setPref('mining_audio_tail_pad_ms', ms.clamp(0, kMiningPadMaxMs));
+    notifyListeners();
+  }
+
+  /// 没有字幕时间时的句子音频（拍板台 lmJyeqpCaO）：无字幕轨视频做画面 OCR 查词制卡
+  /// 时怎么截句子音频。默认 [UntimedSentenceAudioMode.off]（= 只附静图，与以前一样）。
+  UntimedSentenceAudioMode get miningUntimedAudioMode =>
+      UntimedSentenceAudioMode.fromWireName(get(kMiningUntimedAudioModePref));
+
+  Future<void> setMiningUntimedAudioMode(UntimedSentenceAudioMode mode) async {
+    await set(kMiningUntimedAudioModePref, mode.wireName);
+    notifyListeners();
+  }
+
+  /// 上一项的固定窗口长度 / 人声检测最长上限（毫秒，2–15 秒，默认 6 秒）。
+  int get miningUntimedAudioWindowMs => normalizeUntimedSentenceAudioWindowMs(
+    get(kMiningUntimedAudioWindowMsPref),
+  );
+
+  Future<void> setMiningUntimedAudioWindowMs(int ms) async {
+    await set(
+      kMiningUntimedAudioWindowMsPref,
+      normalizeUntimedSentenceAudioWindowMs(ms),
+    );
     notifyListeners();
   }
 

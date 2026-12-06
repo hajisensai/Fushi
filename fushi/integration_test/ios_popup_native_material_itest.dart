@@ -180,7 +180,7 @@ font:700 30px/1.5 -apple-system,sans-serif}
               onLinkClick: (String _, Rect __) {},
               onMineEntry: (Map<String, String> _) async =>
                   const MinePopupResult(),
-              onDuplicateCheck: (String expression, String reading) async =>
+              onDuplicateCheck: (String expression, String reading, _) async =>
                   false,
             ),
           ),

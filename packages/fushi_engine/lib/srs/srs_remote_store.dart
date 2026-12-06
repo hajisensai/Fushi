@@ -1488,10 +1488,12 @@ class SrsRemoteStoreService {
       SrsCollectionOp.cardDetail,
       _detail,
     ),
-    SrsCollectionOp.renderCard => _Handler<String, SrsRenderedCard?>(
-      SrsCollectionOp.renderCard,
-      (SrsDbStore s, String card) => s.renderCard(card),
-    ),
+    SrsCollectionOp.renderCard =>
+      _Handler<SrsRenderCardRequest, SrsRenderedCard?>(
+        SrsCollectionOp.renderCard,
+        (SrsDbStore s, SrsRenderCardRequest r) =>
+            s.renderCard(r.card, tts: r.tts),
+      ),
     SrsCollectionOp.preview => _Handler<String, SrsAnswerPreview>(
       SrsCollectionOp.preview,
       (SrsDbStore s, String card) => s.preview(card),

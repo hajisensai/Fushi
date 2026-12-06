@@ -17,6 +17,8 @@ import 'package:fushi/src/settings/settings_page_reset.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show fushiPageTitleTextStyle;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -359,11 +361,13 @@ class MaterialSettingsRenderer implements SettingsRenderer {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              // 详情窗格的页名：叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
               Text(
                 destination.title,
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  color: theme.colorScheme.onSurface,
-                  fontWeight: FontWeight.w400,
+                style: fushiPageTitleTextStyle(
+                  context,
+                  (theme.textTheme.headlineMedium ?? const TextStyle())
+                      .copyWith(fontWeight: FontWeight.w400),
                 ),
               ),
               if (destination.summary?.isNotEmpty ?? false)

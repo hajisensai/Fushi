@@ -965,7 +965,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
                           ),
                           SizedBox(width: tokens.spacing.gap),
                           Expanded(
-                            child: SelectableText(
+                            child: FushiSelectableText(
                               roots[i],
                               style: ctx.fushiType.bodyMedium.tabular,
                             ),

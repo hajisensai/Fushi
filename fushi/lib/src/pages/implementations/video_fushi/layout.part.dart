@@ -446,7 +446,7 @@ extension _VideoLayout on _VideoFushiPageState {
                     _buildVideoSidePanelOverlay(controller),
                     _buildDiscMenuChrome(controller),
                     Positioned.fill(child: _buildDiscExitHoldRing()),
-                    _buildOsdOverlay(),
+                    Positioned.fill(child: _buildOsdOverlay()),
                   ],
                 ),
               );
@@ -658,14 +658,13 @@ extension _VideoLayout on _VideoFushiPageState {
                           ),
                         ),
                         Positioned.fill(
-                          // 竖屏学习版式里当前句已在画面下方大字显示（可点查词），画面
-                          // 上不再叠同一句；没有文字字幕（只有图形字幕）时照常显示。
-                          child: Offstage(
-                            offstage:
-                                _portraitLayoutKind(context) !=
-                                    VideoPortraitLayoutKind.none &&
-                                controller.cues.isNotEmpty,
-                            child: _hdrGraphicsWhiteLevel(
+                          // 竖屏学习版式的视频条也照常画主 + 副字幕（拍板台 jJt0PSb1LO
+                          // 设计图 A：与横屏同一套字幕样式；此前竖屏整层 Offstage，副字幕
+                          // 在视频条上和当前句区都看不到）。字号按这一层自己的画面区域缩放
+                          // （[videoSubtitleEffectiveFontSize] 的 surface），竖屏视频条上
+                          // 字幕占画面的比例与横屏全屏一致，不按整屏放大挤满视频条。
+                          child: LayoutBuilder(
+                            builder: (BuildContext context, BoxConstraints surfaceBox) => _hdrGraphicsWhiteLevel(
                               controller,
                               // video-36f：字幕样式是 notifier，滑条拖动只重建这一层。
                               ValueListenableBuilder<VideoSubtitleStyle>(
@@ -765,6 +764,7 @@ extension _VideoLayout on _VideoFushiPageState {
                                       fontSize: videoSubtitleEffectiveFontSize(
                                         style.fontSize,
                                         MediaQuery.sizeOf(context),
+                                        surface: surfaceBox.biggest,
                                       ),
                                       textColor: style.resolveTextColor(),
                                       fontWeight: style.resolveFontWeight(
@@ -881,7 +881,7 @@ extension _VideoLayout on _VideoFushiPageState {
                           this,
                           () => _buildThumbnailPreviewOverlay(controller),
                         ),
-                        _buildOsdOverlay(),
+                        Positioned.fill(child: _buildOsdOverlay()),
                         // 在线视频后台制卡 / 看完再制卡的右上角角标（无任务时零尺寸）。
                         _buildMineQueueBadgeOverlay(),
                         // Ix4j5SKUth：「循环当前句」开着时的常驻标记（关着零尺寸）。

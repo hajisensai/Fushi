@@ -1962,7 +1962,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/flutter-build-ios.log"
           if ! flutter build ios --debug --no-codesign -v > "$log" 2>&1; then
-            grep -nE '(^|[^A-Za-z])error:|\*\* BUILD FAILED \*\*|The following build commands failed|Command [A-Za-z]+ failed' "$log" | head -n 300 || true
+            grep -nE '(^|[^A-Za-z])error:|\*\* BUILD FAILED \*\*|The following build commands failed|Command [A-Za-z]+ failed' "$log" | sed -n '1,300p' || true
             echo "::group::log tail"
             tail -n 200 "$log"
             echo "::endgroup::"

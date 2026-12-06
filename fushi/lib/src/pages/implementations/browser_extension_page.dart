@@ -51,6 +51,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 探测默认浏览器的注入点（测试里换成同步返回，避免真起 `reg` / `defaults`）。
 typedef BrowserKindDetector = Future<BrowserKind?> Function();
@@ -1204,7 +1205,7 @@ class _VersionBlock extends StatelessWidget {
           style: theme.textTheme.labelMedium?.copyWith(color: muted),
         ),
         const SizedBox(height: 4),
-        SelectableText(
+        FushiSelectableText(
           value ?? '—',
           maxLines: 1,
           style: theme.textTheme.titleSmall?.copyWith(
@@ -2036,7 +2037,7 @@ class _CodeBlock extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: SelectableText(
+              child: FushiSelectableText(
                 text,
                 maxLines: maxLines,
                 style: theme.textTheme.bodyMedium?.copyWith(

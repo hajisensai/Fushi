@@ -17,6 +17,7 @@ import 'package:fushi/src/anki/mining_media_quality_labels.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/gal_mining_settings_text.dart';
 import 'package:fushi/src/mining/video_online_mining_mode.dart';
+import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/mining/sentence_audio_source_text.dart';
 import 'package:fushi_engine/mining/sentence_audio_source.dart'
     show SentenceAudioSourcePick;
@@ -36,6 +37,8 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart'
         MiningClipFormat,
         MiningStillFormat,
         VideoMiningImageMode;
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
     show kMiningPadMaxMs;
 import 'package:fushi/src/platform/host_platform.dart';
@@ -626,6 +629,28 @@ CtlBodyPage _mediaPage() {
         onChanged: (SettingsContext c, double v) =>
             c.appModel.prefsRepo.setMiningAudioQuality(v.round()),
       ),
+      // 拍板 KVaud-OVEf：句子音频格式。本进程 ffmpeg 探明没有 LAME 时整行置灰、显示生效的
+      // AAC（[miningAudioFormatSelectable]）。
+      SettingsSegmentedItem<SentenceAudioFormat>(
+        id: _id('mining_audio_format'),
+        title: t.mining_audio_format,
+        subtitle: t.mining_audio_format_hint,
+        subtitleBuilder: (SettingsContext _) => miningAudioFormatSubtitle(),
+        defaultValue: SentenceAudioFormat.aac,
+        options: <SettingsSegmentOption<SentenceAudioFormat>>[
+          for (final SentenceAudioFormat format in SentenceAudioFormat.values)
+            SettingsSegmentOption<SentenceAudioFormat>(
+              value: format,
+              label: miningAudioFormatLabel(format),
+            ),
+        ],
+        enabled: (SettingsContext _) => miningAudioFormatSelectable(),
+        selected: (SettingsContext c) => miningAudioFormatSelectable()
+            ? c.appModel.prefsRepo.miningAudioFormatChoice
+            : c.appModel.prefsRepo.miningAudioFormat,
+        onChanged: (SettingsContext c, SentenceAudioFormat v) =>
+            c.appModel.prefsRepo.setMiningAudioFormat(v),
+      ),
       _padSlider(
         id: 'mining_audio_head_pad',
         title: t.mining_audio_head_pad,
@@ -641,6 +666,51 @@ CtlBodyPage _mediaPage() {
         read: (SettingsContext c) => c.appModel.prefsRepo.miningAudioTailPadMs,
         write: (SettingsContext c, int ms) =>
             c.appModel.prefsRepo.setMiningAudioTailPadMs(ms),
+      ),
+      // 拍板台 lmJyeqpCaO：无字幕轨视频画面 OCR 制卡时的句子音频。
+      _choice<UntimedSentenceAudioMode>(
+        id: 'mining_untimed_audio',
+        title: t.mining_untimed_audio,
+        subtitle: t.mining_untimed_audio_hint,
+        options: <SettingsSegmentOption<UntimedSentenceAudioMode>>[
+          SettingsSegmentOption<UntimedSentenceAudioMode>(
+            value: UntimedSentenceAudioMode.off,
+            label: t.mining_untimed_audio_off,
+          ),
+          SettingsSegmentOption<UntimedSentenceAudioMode>(
+            value: UntimedSentenceAudioMode.fixedWindow,
+            label: t.mining_untimed_audio_fixed,
+          ),
+          SettingsSegmentOption<UntimedSentenceAudioMode>(
+            value: UntimedSentenceAudioMode.voiceDetection,
+            label: t.mining_untimed_audio_voice,
+          ),
+        ],
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.miningUntimedAudioMode,
+        onChanged: (SettingsContext c, UntimedSentenceAudioMode v) =>
+            c.appModel.prefsRepo.setMiningUntimedAudioMode(v),
+      ),
+      SettingsSliderItem(
+        id: _id('mining_untimed_audio_window'),
+        title: t.mining_untimed_audio_window,
+        subtitle: t.mining_untimed_audio_window_hint,
+        min: kUntimedSentenceAudioWindowMinMs.toDouble(),
+        max: kUntimedSentenceAudioWindowMaxMs.toDouble(),
+        divisions:
+            (kUntimedSentenceAudioWindowMaxMs -
+                kUntimedSentenceAudioWindowMinMs) ~/
+            kUntimedSentenceAudioWindowStepMs,
+        step: kUntimedSentenceAudioWindowStepMs.toDouble(),
+        label: (double v) =>
+            t.mining_untimed_audio_seconds(seconds: v.round() ~/ 1000),
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.miningUntimedAudioWindowMs.toDouble(),
+        onChanged: (SettingsContext c, double v) =>
+            c.appModel.prefsRepo.setMiningUntimedAudioWindowMs(v.round()),
+        visible: (SettingsContext c) =>
+            c.appModel.prefsRepo.miningUntimedAudioMode !=
+            UntimedSentenceAudioMode.off,
       ),
       SettingsSwitchItem(
         id: _id('mining_audio_follow_playback_speed'),

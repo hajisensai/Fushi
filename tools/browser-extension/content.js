@@ -1312,6 +1312,10 @@ window.fushiMineContext = function () {
   const composed = fushiComposedContext();
   return {
     window: w,
+    // 主字幕原文（`{primary-subtitle}`，拍板台 design-di6Ket2Np7-web-queue）：扩展只跟一条
+    // 字幕流，它就是主字幕；取制卡句时间窗内这条流的原文——多句合一时是合成句，否则是当前
+    // 字幕行。没有当前字幕行（普通网页 / 间隙）为空串。扩展没有副字幕流，不发 secondary。
+    primarySubtitle: composed ? composed.sentence : (w ? (w.text || '') : ''),
     site: site,
     clip: clip,
     youtubeId: clip && clip.kind === 'youtube' ? clip.id : null,
@@ -1377,6 +1381,8 @@ window.fushiEnqueue = async function (fields, sentence) {
     youtubeId: youtubeId,
     netflixId: netflixId,
     documentTitle: documentTitle,
+    // 入队那一刻冻结的主字幕原文（生成时随 /api/mine 的 subtitleTracks 发出）。
+    primarySubtitle: ctx.primarySubtitle || '',
     ...(study ? { study: study } : {}),
   };
   // TODO-1222：已在队列（同词同句同片）→ 不重复入队，返回 duplicate 让弹窗提示「已在队列中」。
@@ -1610,6 +1616,8 @@ async function fushiRunNetflixBatch(introGate) {
                 clipStartMs: (typeof q.cueStartV === 'number' ? q.cueStartV : null),
                 clipEndMs: (typeof q.cueEndV === 'number' ? q.cueEndV : null),
                 mineAtMs: (typeof q.mineAtV === 'number' ? q.mineAtV : null),
+                // 入队时冻结的主字幕原文（旧队列项没有 → 不发）。
+                primarySubtitle: q.primarySubtitle || '',
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
                 documentTitle: q.documentTitle || (typeof netflixDocumentTitle === 'function' ? netflixDocumentTitle() : '') },
@@ -3692,7 +3700,7 @@ function fushiApplyTheme(c, theme, applyBox) {
   // 扩展选了预设 / 自定义调色板（theme.js extensionPalette 非 fushi/app）时，弹窗的 --md-* 等
   // 颜色项按同一款调色板覆盖，与设置页 / 侧边栏 / 字幕覆盖层同色；跟随 Fushi 时照旧吃 app 的。
   if (window.fushiTheme && typeof window.fushiTheme.applyPopupPalette === 'function') {
-    window.fushiTheme.applyPopupPalette(c, effective);
+    window.fushiTheme.applyPopupPalette(c, effective, theme);
   }
   // 多列词典（masonry）根因修：popup.js 的 dictColumns() 与 updateEffectiveDictColumns()
   // 都从 document.documentElement 读 --dict-columns（in-app 时 documentElement 就是弹窗自身

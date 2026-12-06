@@ -53,7 +53,8 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart'
     show playResolvedLookupAudio;
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
-import 'package:fushi_anki/fushi_anki.dart' show AnkiOpenWordOutcome;
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart'
     show kStatSourceVideo, mimeTypeForFilePath;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -1640,7 +1641,11 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   // 弹框随之退回「+ / ✓」两态。词收藏没有遥控协议（遥控只有按字幕句收藏）。
 
   @override
-  Future<bool> checkDuplicate(String expression, String reading) async => false;
+  Future<bool> checkDuplicate(
+    String expression,
+    String reading, [
+    MiningRequestOverrides? overrides,
+  ]) async => false;
 
   @override
   Future<int?> findOverwriteTargetNoteId(

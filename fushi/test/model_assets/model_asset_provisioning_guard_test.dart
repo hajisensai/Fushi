@@ -76,7 +76,7 @@ final RegExp _writesFile = RegExp(
 /// 审查据此核对新条目的说明是否属实（尤其不许把模型下载登记成「非模型」）。
 const ({int wrapped, int pending, int nonModel}) _registryCounts = (
   wrapped: 4,
-  pending: 9,
+  pending: 8,
   nonModel: 52,
 );
 
@@ -106,7 +106,6 @@ const Map<String, (String, String)> _wrappedPrimitives =
 
 /// 还没收编、已登记 BUG 的模型下载（只减不增）。
 const Map<String, String> _pending = <String, String>{
-  'lib/src/mining/gal_loopback_voice_detector.dart': 'BUG-5696',
   'lib/src/ocr/gal_lookup_calibration_ocr.dart': 'BUG-5696',
   '../packages/fushi_engine/lib/srs/srs_rwkv_models.dart': 'BUG-5696',
   '../packages/fushi_server/lib/src/admin/admin_api.dart': 'BUG-5683',

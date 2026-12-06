@@ -14,7 +14,7 @@
   `fushi/lib/src/media/audiobook/remote/audiobookshelf_stream_service.dart`（`AudiobookshelfNoAudioTracks`）。
   更深的调用链（深度 ≥ 2、跨包）当时既没盘点、也没有守卫阻止新写出「运行期失败抛 `Error`」——由下面的守卫
   与账本补上（经闭包 / 接口运行期才连上的按静态目标派生，见规则文档「管不到的」）。
-- **[ ] ① 未修复（机制已落地，存量未清零）** — 本条在账本归零时才关（2026-12-02 复审：账本还有 app 153 + 包 7 处时
+- **[x] ① 已修复（2026-12-06 存量清零，BUG-5711 收尾，分支 `fix/bug5711-boundary-ledger-zero`）** — 本条在账本归零时才关（2026-12-02 复审：账本还有 app 153 + 包 7 处时
   标 ✅ 与「清完 ratchet 归零、BUG-5657 关掉」的口径相反，改回 🚧）。存量的逐批清理记在 BUG-5711，归零后两条一起关。第四次返工（2026-12-02）账本登记已清空，等收口后的全量重盘
   （BUG-5711「待确认」）exit 0 后两条一起关。
   根本解按「显式 + 隐式」两半，现行规则（`packages/fushi_lints/lib/src/rules/boundary_failures_are_exceptions.dart`，
@@ -63,7 +63,7 @@
   - **管不到的**：没写 `as` 的隐式下转型（已解析 AST 里没有节点，要靠 `strict-casts`，BUG-5710）；解析树世界没有
     静态类型；虚分派只按静态目标派生；被调方把回调再转交给非登记函数的只派生一层（BUG-5748 已修：同步高阶
     函数按体派生、第三方按登记表）。
-- **[ ] ② 自动化测试（机制已有，随账本归零一起关）** — 规则单测
+- **[x] ② 自动化测试（随账本归零一起关）** — 规则单测
   `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart`（13 条）：下游 `StateError` 报在边界访问上；
   直接 throw / 强转；白名单与有类型担保的强转不报；不可信形状操作报、有类型的不变式不报；写法变体（`var`、保形链、
   JSON 列表、被再赋值的 `split` 局部）报；被再赋值 / 内层同名遮蔽 / 判后再写的段数守卫报；判过段数的 `split` 不报；

@@ -62,6 +62,8 @@ class FlutterWindow : public Win32Window,
   void WindowClearTaskbarFlash(const Call& call, Result result) override;
   void WindowSetFullscreen(const Call& call, Result result) override;
   void WindowIsFullscreen(const Call& call, Result result) override;
+  void WindowSetContentOpaque(const Call& call, Result result) override;
+  void WindowFullscreenTrace(const Call& call, Result result) override;
   void WindowDartHeartbeat(const Call& call, Result result) override;
   void WindowReportRasterizedFrameSize(const Call& call, Result result) override;
   void WindowSetWindowIcon(const Call& call, Result result) override;
@@ -168,6 +170,8 @@ class FlutterWindow : public Win32Window,
   // client. This is an independent HWND, not the movable hook text strip.
   std::unique_ptr<AttachedTextSurfaceWindow> attached_text_surface_window_;
   void RegisterGalHookTextChannel();
+  // hook 台词浮窗的槽表（hook / OCR 游戏模式）、文案与 OCR 暂停态（show / setToolbarMode）。
+  void ApplyGalHookToolbarMode(const flutter::EncodableMap* args);
 
   // TODO-617: drives the global lookup overlay (bare WebView2 window). The main
   // Dart engine pushes popupJson over this channel; image:// + JS messages route

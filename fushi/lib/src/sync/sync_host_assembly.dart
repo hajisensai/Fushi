@@ -14,6 +14,8 @@ import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -147,6 +149,10 @@ import 'package:fushi/src/sync/fushi_api_server.dart';
 import 'package:fushi/src/sync/extension_profile_api.dart'
     show ExtensionRequestServices;
 import 'package:fushi/src/profile/profile_settings_view.dart';
+import 'package:fushi/src/profile/combo/combo_repository.dart'
+    show ComboSrsLibraries, ComboSrsLibrary;
+import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show kMiningAnimatedPlayOnceZoneKey;
 import 'package:fushi/src/platform/platform_services.dart';
@@ -1124,6 +1130,7 @@ class SyncHostAssembly extends ChangeNotifier
       compression: () => MiningMediaCompression.resolve(
         imageTier: _prefs.miningImageQuality,
         audioTier: _prefs.miningAudioQuality,
+        audioFormat: _prefs.miningAudioFormat,
         format: _prefs.galMiningAnimatedFormat,
       ),
       imageMode: _prefs.galMiningImageMode,
@@ -1168,16 +1175,14 @@ class SyncHostAssembly extends ChangeNotifier
   /// [RemoteMiningAnkiRepository]）。复用与远程查词同一 keep-alive http client + 同一配对目标
   /// （enabled 的 FushiClientUrls），明文 http 候选走复用连接、https 带指纹候选走钉扎 client。
   ///
-  /// 卡落到主机的哪里（§4.8）：每台主机按用户的「保存到」，没选过 = 主机默认（带上本机当前 profile
-  /// 的 uid）。主机说所选的它没有时，这台主机的「保存到」退回主机默认，再交给 [onTargetUnavailable] 提示。
+  /// 卡落到主机的哪里（§4.8）：每台主机按用户的「保存到」，没选过 = 主机默认（带上本机此刻制卡落的那份
+  /// 复习库的 uid：组合阶段 4 起是共享库 / 激活组合拆出的独立库，两边同步的是同一个集合 uid）。主机说所选的它没有时，这台主机的「保存到」退回主机默认，再交给 [onTargetUnavailable] 提示。
   FushiRemoteMiningClient createRemoteMiningClient({
     void Function(RemoteMiningTarget? landed)? onTargetUnavailable,
   }) {
     return FushiRemoteMiningClient(
       repo: SyncRepository(_context.database),
-      activeProfileUid: () async => _context.database.profileUidOf(
-        await _context.database.resolveActiveProfileId(),
-      ),
+      activeProfileUid: () => resolveSrsLibraryUid(_context.database),
       chosenTarget: (String hostId) => _prefs.mineToServerTargets[hostId],
       onTargetUnavailable: (String hostId, RemoteMiningTarget? landed) {
         if (_prefs.mineToServerTargets[hostId] == null) return;
@@ -1275,43 +1280,78 @@ class SyncHostAssembly extends ChangeNotifier
         toResult: remoteMineResultFromOutcome,
       );
 
-  /// 本机复习此刻能落到的配置：激活配置 + srs.db 里已有复习数据的其它配置。复习模块关着 / 未装配时 null。
+  /// 本机复习此刻能落到的复习库：组合模型下 = 共享库 + 各组合拆出的独立库（组合阶段 4，名字写
+  /// 「共享复习库」/ 组合名）；共享库还没定（迁移待定）时照旧 = 激活配置 + srs.db 里已有复习数据的其它
+  /// 配置。复习模块关着 / 未装配时 null。
   Future<HostReviewMiningCatalog?> _hostReviewMiningCatalog() async {
     final SrsProfileStores Function()? reader = _context.srsProfileStoresReader;
     if (reader == null || !_context.moduleVisibility.isEnabled(ModuleId.srs)) {
       return null;
     }
     final SrsProfileStores stores = reader();
-    final String active = await _context.database.resolveActiveProfileUid();
+    final FushiDatabase db = _context.database;
+    final String active = await resolveSrsLibraryUid(db);
     if (active.isEmpty) return null;
+    final ComboSrsLibraries libraries = await loadComboSrsLibraries(db);
+    final List<ProfileRow> rows = await db.getAllProfiles();
+    final Map<int, String> names = <int, String>{
+      for (final ProfileRow r in rows) r.id: r.name,
+    };
     final List<HostReviewMiningProfile> profiles = <HostReviewMiningProfile>[];
-    for (final ProfileRow row in await _context.database.getAllProfiles()) {
-      final String uid = await _context.database.profileUidOf(row.id);
-      if (uid == active || await stores.hasReviewData(uid)) {
-        profiles.add(HostReviewMiningProfile(uid: uid, name: row.name));
+    if (libraries.decided) {
+      for (final ComboSrsLibrary l in libraries.libraries) {
+        profiles.add(
+          HostReviewMiningProfile(
+            uid: l.uid,
+            name: l.shared
+                ? t.srs_library_shared
+                : names[l.ownerProfileId] ?? l.uid,
+          ),
+        );
+      }
+    } else {
+      for (final ({int profileId, String uid}) l
+          in await undecidedProfileSrsLibraries(db)) {
+        if (l.uid == active || await stores.hasReviewData(l.uid)) {
+          profiles.add(
+            HostReviewMiningProfile(
+              uid: l.uid,
+              name: names[l.profileId] ?? l.uid,
+            ),
+          );
+        }
       }
     }
     return HostReviewMiningCatalog(activeProfile: active, profiles: profiles);
   }
 
-  /// uid 为 [profileUid] 的非激活配置的设置视图；是激活配置 / 不存在时 null。
-  Future<ProfileSettingsView?> _hostProfileViewForUid(String profileUid) async {
-    final int activeId = await _context.database.resolveActiveProfileId();
-    for (final ProfileRow row in await _context.database.getAllProfiles()) {
-      if (row.id == activeId) continue;
-      if (await _context.database.profileUidOf(row.id) != profileUid) continue;
-      return _context.interconnectProfileRepository().loadSettingsView(row.id);
+  /// 落进复习库 [libraryUid] 时读哪份配置的设置（复习落点 / 日界）；是激活配置的库 / 找不到时 null。
+  /// 独立库读拆出它的组合；共享库读默认组合；共享库还没定时按旧语义找 uid 相同的那份配置。
+  Future<ProfileSettingsView?> _hostProfileViewForUid(String libraryUid) async {
+    final FushiDatabase db = _context.database;
+    final int activeId = await db.resolveActiveProfileId();
+    final ComboSrsLibraries libraries = await loadComboSrsLibraries(db);
+    int? owner;
+    if (libraries.decided) {
+      for (final ComboSrsLibrary l in libraries.libraries) {
+        if (l.uid != libraryUid) continue;
+        owner = l.shared ? libraries.defaultId : l.ownerProfileId;
+        break;
+      }
+    } else {
+      owner = await profileIdOfSrsLibrary(db, libraryUid);
     }
-    return null;
+    if (owner == null || owner == activeId) return null;
+    return _context.interconnectProfileRepository().loadSettingsView(owner);
   }
 
-  /// 落进 [profileUid] 那份复习的仓库：激活配置用激活副本 + 激活配置的复习落点（不叠本机作品会话，与
-  /// `hostMiningAnkiRepositoryProvider` 同口径）；别的配置读它的设置视图。
+  /// 落进复习库 [profileUid] 的仓库：激活配置的库用激活配置的复习落点（不叠本机作品会话，与
+  /// `hostMiningAnkiRepositoryProvider` 同口径）；别的库读它那份配置的设置视图。
   Future<BaseAnkiRepository?> _hostReviewMiningRepository(
     String profileUid,
   ) async {
     if (_context.srsProfileStoresReader == null) return null;
-    if (profileUid == await _context.database.resolveActiveProfileUid()) {
+    if (profileUid == await resolveSrsLibraryUid(_context.database)) {
       return buildMiningChain(
         destination: const ReviewDestination(),
         role: MiningChainRole.host,
@@ -1336,7 +1376,7 @@ class SyncHostAssembly extends ChangeNotifier
     final SrsProfileStores Function()? reader = _context.srsProfileStoresReader;
     if (reader == null) return null;
     try {
-      if (profileUid == await _context.database.resolveActiveProfileUid()) {
+      if (profileUid == await resolveSrsLibraryUid(_context.database)) {
         return await reader().minerFor(
           profileUid: profileUid,
           destination: _context.hostSrsMiningDestination,
@@ -1362,8 +1402,14 @@ class SyncHostAssembly extends ChangeNotifier
     final SrsProfileStores Function()? reader = _context.srsProfileStoresReader;
     if (reader == null) return null;
     try {
+      // 那份配置解析出的复习库（组合阶段 4：没拆 `srs.library` 的是共享库）。
+      final String libraryUid = await resolveSrsLibraryUid(
+        _context.database,
+        baseProfileId: view.profileId,
+      );
+      if (libraryUid.isEmpty) return null;
       return await reader().minerFor(
-        profileUid: await _context.database.profileUidOf(view.profileId),
+        profileUid: libraryUid,
         destination: srsMiningDestinationIn(view.prefs),
         fallbackRolloverHour: () => view.prefs.statDayResetHour,
       );

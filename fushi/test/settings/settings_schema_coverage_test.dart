@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -55,6 +56,34 @@ const String _kFloatingBallSceneButtons =
     '各场景的勾选互不影响 / 勾选了但页面此刻没提供的专属按钮跳过';
 
 const Map<String, String> kCoveredElsewhere = <String, String>{
+  // 页眉 / 页脚分区手势（拍板台 JONk4qmF8V）：生效点是阅读器页眉 / 页脚的分区
+  // 点按 / 长按，harness 设置页里没有阅读器。偏好编解码（宽松解码、不可绑动作丢弃）、
+  // 分区命中（绑了的格子跑动作、没绑的落回整条栏）与「每个可绑动作在执行体里有
+  // 分支」由专项单测咬住。
+  'reading/Header left · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header left · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header center · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header center · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header right · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Header right · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer left · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer left · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer center · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer center · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer right · Tap':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
+  'reading/Footer right · Long press':
+      'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
   // 外壳样式（PR #3397）：生效点是外壳侧栏 / 库页 / 色块墙 / 主题层表面形状，
   // harness 设置页里没有外壳与库页。偏好 → 应用主题 [FushiShellTheme] 扩展由
   // 专项单测咬住，各消费方只读这一份扩展。
@@ -72,6 +101,14 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/settings/shell_style_settings_effect_test.dart（选交错 → 主题扩展带上所选值）',
   'appearance/Smooth corners':
       'test/settings/shell_style_settings_effect_test.dart（关平滑圆角 → 主题扩展跟着变）',
+  // 页面大标题样式三项（拍板台 DN2p82rNPg）：生效点是外壳页头大字与 Apple 大标题，
+  // 设置页 harness 里没有外壳页头。
+  'appearance/Title size':
+      'test/utils/components/page_title_style_test.dart（比例 → 页头大字 / Apple 大标题字号）',
+  'appearance/Title weight':
+      'test/utils/components/page_title_style_test.dart（粗细 → 页名字重）',
+  'appearance/Title color':
+      'test/utils/components/page_title_style_test.dart（强调色 → 页名颜色）',
   // 「目标」子页（通用 › 学习计时与小组件页两处入口）：生效点是首页「今日」格 /
   // 「语言目标」格与小组件快照，harness 设置页里没有首页。目标记录的增删改走目标
   // 面板（自绘行，焦点遍历不产出 id），由面板与首页专项测试咬住；主目标 / 左右
@@ -1129,6 +1166,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/settings/mining_media_quality_guard_test.dart + test/utils/desktop_audio_clipper_test.dart',
   'cardCreation/Audio quality':
       'test/settings/mining_media_quality_guard_test.dart + test/utils/desktop_audio_clipper_test.dart',
+  // 拍板 KVaud-OVEf：句子音频编码格式（AAC / MP3）。写 prefsRepo（changed / persisted
+  // 可见），生效点是制卡时 ffmpeg 的编码器与产物扩展名（miningAudioFormat →
+  // sentenceAudioCodecArgs / extension），harness 里没有制卡链可探；格式 ↔ 编码器 ↔ 扩展名、
+  // 本机编码器探测落回 AAC、各制卡调用点只读同一出口都在专项测试里。
+  'cardCreation/Sentence audio format':
+      'test/mining/sentence_audio_format_test.dart + test/settings/mining_media_quality_guard_test.dart + test/utils/misc/sentence_audio_ffmpeg_routing_guard_test.dart',
   // 句子音频头/尾 padding：效果在裁剪区间（padSentenceRange），纯函数 + 偏好写穿 +
   // 两条制卡链调用点源码守卫都在专项测试里。
   // 在线视频制卡方式（后台 / 看完再制卡）：写 prefsRepo，生效点是视频页
@@ -1145,6 +1188,13 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/settings/mining_audio_padding_guard_test.dart',
   'cardCreation/Audio padding after sentence':
       'test/settings/mining_audio_padding_guard_test.dart',
+  // 拍板台 lmJyeqpCaO：无字幕时间时的句子音频（三档 + 窗口长度 / 最长滑条，滑条标题随档位
+  // 换）。生效点在视频页画面 OCR 查词的合成锚点（harness 里没有无字幕视频可查词）；
+  // 区间纯函数、ffmpeg 参数与页面接线契约在专项测试里咬死。
+  'cardCreation/Sentence audio without subtitle timing':
+      'test/mining/untimed_sentence_audio_test.dart',
+  'cardCreation/Window length': 'test/mining/untimed_sentence_audio_test.dart',
+  'cardCreation/Maximum length': 'test/mining/untimed_sentence_audio_test.dart',
   // 有声书倍速制卡：效果在 ffmpeg `-af atempo`（纯函数 buildFfmpegAtempoFilter /
   // buildFfmpegClipArgs tempo 参数）+ 偏好写穿 + 阅读器制卡调用点源码守卫，都在专项测试里。
   'cardCreation/Match sentence audio to playback speed':
@@ -1284,8 +1334,13 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // AppModel 起来前读到），故 harness 的 DB 往返探针看不到它的写入。生效点是
   // 「此后每一条埋点记不记」——由 video_diag_log_test 的门控用例（关着时 add
   // 一行都不进内存环、不建文件；开着时落盘并受 msg-level 过滤）直接咬住。
-  'system/Video & lookup diagnostics log':
+  'system/Video, manga OCR & lookup diagnostics log':
       'test/diagnostics/video_diag_log_test.dart',
+  // 卡顿黑匣子 / 深度归因：与上面的调试日志同族，落裸 SharedPreferences（不进 prefsRepo，
+  // harness 的 DB 往返探针看不到写入）；生效点是 JankBlackBox 此后记不记 / 记不记起点调用点，
+  // 由 jank_black_box_test 的开关用例直接咬住。
+  'system/Stutter black box': 'test/diagnostics/jank_black_box_test.dart',
+  'system/Deep attribution': 'test/diagnostics/jank_black_box_test.dart',
   // BUG-1980 代理模式三态（自动/直连/手动）：写 prefsRepo（changed=true），生效点是
   // app_proxy.dart 的出口裁决与 HttpClient.findProxy / authenticateProxy 装配——
   // harness 里没有真实公网出站可探。三态语义（direct 忽略 env 与已填地址、manual
@@ -1525,9 +1580,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'downloads/Download engine':
       'test/pages/torrent_settings_android_backend_gating_test.dart + test/media/torrent/anime_download_config_backend_test.dart',
   // 「自动为新任务添加订阅 tracker」：生效点是 addTorrent 之后**多打一次**
-  // `/api/v2/torrents/addTrackers`（qB 后端）／把 tracker 追加进 magnet（内置引擎），
+  // `/api/v2/torrents/properties` + `addTrackers`（qB 后端，先确认非私有种子）／原生
+  // ht_add_trackers（内置引擎，私有种子拒绝），
   // 都在 widget 树之外。torrent_backend_test 咬住的是真行为而不只是编解码：开关为真时
-  // 断言请求序列是 add → addTrackers 且 urls 正是订阅拉回来的那两条。
+  // 断言请求序列是 add → properties → addTrackers 且 urls 正是订阅拉回来的那两条。
   'downloads/Automatically add subscription trackers to new downloads':
       'test/torrent/torrent_backend_test.dart',
   // 「限速也作用于局域网」：生效点在 native（ht_apply_limits_ex 把上限写进
@@ -2457,6 +2513,11 @@ void main() {
       // MissingPluginException）。socket 真关闭随后在真实事件循环兑现，与本断言无关。
       // 仅 Yomitan 留 Timer（texthooker/clipboard 切 ON 不留 fake Timer），故只停它。
       unawaited(appModel.browserExtensionHost.stopFushiApiServer());
+      // 卡顿黑匣子 / 深度归因开关切到 ON 时，单例 JankBlackBox 持着 StatusMonitor 的 1 秒
+      // 周期 Timer（全局还原只写回 pref，不放手）。两个 set 的同步段就关掉开关、取消
+      // Timer，同样只触发、不 await（后面的 prefs 写入是真异步）。
+      unawaited(JankBlackBox.instance.setDeepAttribution(false));
+      unawaited(JankBlackBox.instance.setEnabled(false));
 
       for (final ItemVerdict v in verdicts) {
         debugPrint('[schema-coverage] ${_describe(v)}');

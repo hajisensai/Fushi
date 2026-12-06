@@ -5693,7 +5693,10 @@ void main() {
       );
       final VideoDownloadJobRow before = (await environment.database
           .getVideoDownloadJob(jobId))!;
-      expect(videoDownloadJobCanImportWhileDownloading(before), isTrue);
+      expect(
+        videoDownloadJobEarlyImport(before, admitted: false).canRequest,
+        isTrue,
+      );
 
       expect(
         await environment.service.importWhileDownloading(jobId),
@@ -5711,9 +5714,20 @@ void main() {
       expect(early.stage, VideoDownloadJobStage.download);
       expect(early.lifecycle, VideoDownloadJobLifecycle.active);
       expect(
-        videoDownloadJobCanImportWhileDownloading(early),
+        (await videoDownloadJobEarlyImportOf(
+          environment.database,
+          early,
+        )).status,
+        VideoDownloadEarlyImportStatus.admitted,
+        reason: '库里有条目才算已入库',
+      );
+      expect(
+        (await videoDownloadJobEarlyImportOf(
+          environment.database,
+          early,
+        )).canRequest,
         isFalse,
-        reason: '入过一次之后不再提供入口',
+        reason: '入库成功之后不再提供入口',
       );
       expect(backend.renamedIndexes..sort(), <int>[0, 1]);
       final List<VideoDownloadJobFileRow> placed = await environment.database
@@ -5929,6 +5943,83 @@ void main() {
         reason: '${done.lastError}',
       );
       expect(backend.renamedIndexes.length, renamesBefore);
+      expect((await environment.database.allVideoBooks()).length, 2);
+    });
+
+    test('落位后入库失败：状态是「已放进来源、未入库」且入口保留；重试认领已落位文件、不重复改名、不重复建条目', () async {
+      final _FakeDetailTorrentBackend backend = _FakeDetailTorrentBackend(
+        snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.6)],
+        files: episodeFiles(),
+      );
+      final _PipelineEnvironment environment = await createEnvironment(backend);
+      addTearDown(environment.close);
+      const String jobId = 'early-admit-retry';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.download,
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+      await environment.database.customStatement(
+        'CREATE TEMP TRIGGER reject_video_books BEFORE INSERT ON video_books '
+        "BEGIN SELECT RAISE(ABORT, 'admission rejected'); END",
+      );
+      await expectLater(
+        environment.service.importWhileDownloading(jobId),
+        throwsA(anything),
+      );
+      final VideoDownloadJobRow failed = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.claimedBy == null && row.nextAttemptAt != null,
+      );
+      expect(failed.importedEarlyAt, isNotNull);
+      final ({VideoDownloadEarlyImportStatus status, bool canRequest}) stuck =
+          await videoDownloadJobEarlyImportOf(environment.database, failed);
+      expect(stuck.status, VideoDownloadEarlyImportStatus.placedNotAdmitted);
+      expect(stuck.canRequest, isTrue, reason: '库里没有条目，入口必须保留以便重试入库');
+
+      await environment.database.customStatement(
+        'DROP TRIGGER reject_video_books',
+      );
+      // 真实后端里改名是持久的：第一次提前整理改成功的名字，列文件时就是新名字。
+      for (final VideoDownloadJobFileRow row
+          in await environment.database.getVideoDownloadJobFiles(jobId)) {
+        final TorrentFileEntry old = backend.files[row.backendFileIndex!];
+        backend.files[row.backendFileIndex!] = TorrentFileEntry(
+          name: row.targetRelativePath!,
+          size: old.size,
+          progress: old.progress,
+          index: old.index,
+        );
+      }
+      final int renamesBefore = backend.renamedIndexes.length;
+      expect(
+        await environment.service.importWhileDownloading(jobId),
+        VideoDownloadEarlyImport.imported,
+      );
+      final VideoDownloadJobRow retried = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.claimedBy == null && row.nextAttemptAt != null,
+      );
+      expect(backend.renamedIndexes.length, renamesBefore, reason: '认领，不重新整理');
+      expect(retried.importedEarlyAt, failed.importedEarlyAt);
+      expect(
+        (await videoDownloadJobEarlyImportOf(
+          environment.database,
+          retried,
+        )).status,
+        VideoDownloadEarlyImportStatus.admitted,
+      );
+      expect((await environment.database.allVideoBooks()).length, 2);
+
+      // 条目已在：再点只会被拒（入口已收起），库里不会多出条目。
+      await expectLater(
+        environment.service.importWhileDownloading(jobId),
+        throwsA(isA<VideoDownloadPipelineActionRequired>()),
+      );
       expect((await environment.database.allVideoBooks()).length, 2);
     });
 

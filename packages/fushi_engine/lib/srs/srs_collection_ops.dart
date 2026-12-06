@@ -103,10 +103,12 @@ enum SrsCollectionOp<Req, Res> {
     _cardDetailRes,
     SrsRemoteWire.cardDetailFrom,
   ),
-  renderCard<String, SrsRenderedCard?>(
+
+  /// 请求带朗读选项（srs_card_tts.dart）；老客户端不带 `tts` = 默认（认 `{{tts}}`、不填字段）。
+  renderCard<SrsRenderCardRequest, SrsRenderedCard?>(
     'renderCard',
-    _cardArgs,
-    _cardReq,
+    _renderArgs,
+    _renderReq,
     _renderedRes,
     SrsRemoteWire.renderedFrom,
   ),
@@ -521,6 +523,7 @@ typedef SrsNoteTypeChangeRequest = ({
   Map<String, String?> fieldMap,
   Map<String, String?> templateMap,
 });
+typedef SrsRenderCardRequest = ({String card, SrsCardTtsOptions tts});
 typedef SrsNoteIdsOfTypeRequest = ({String type, int? limit});
 typedef SrsBrowseRequest = ({SrsKernelOp op, Map<String, Object?> args});
 
@@ -583,6 +586,13 @@ bool _forceReq(_Args a) => a.flag('force');
 
 Map<String, Object?> _cardArgs(String card) => <String, Object?>{'card': card};
 String _cardReq(_Args a) => a.str('card');
+
+Map<String, Object?> _renderArgs(SrsRenderCardRequest r) => <String, Object?>{
+  'card': r.card,
+  'tts': r.tts.toJson(),
+};
+SrsRenderCardRequest _renderReq(_Args a) =>
+    (card: a.str('card'), tts: SrsCardTtsOptions.fromJson(a.raw('tts')));
 
 Map<String, Object?> _deckArgs(String deck) => <String, Object?>{'deck': deck};
 String _deckReq(_Args a) => a.str('deck');

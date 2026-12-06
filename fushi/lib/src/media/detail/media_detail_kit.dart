@@ -52,6 +52,7 @@ import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 宽度 ≥ 它时 [MediaDetailLayout] 无条件切两栏。
 const double kMediaDetailTwoPaneMinWidth = 1080;
@@ -1343,7 +1344,7 @@ class _MediaDetailSynopsisState extends State<MediaDetailSynopsis> {
         painter.dispose();
         final int? maxLines = overflows && !_expanded ? collapsedLines : null;
         final Widget body = widget.selectable
-            ? SelectableText(
+            ? FushiSelectableText(
                 text,
                 key: const ValueKey<String>('media-detail-synopsis-text'),
                 maxLines: maxLines,

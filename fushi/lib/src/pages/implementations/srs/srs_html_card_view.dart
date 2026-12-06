@@ -46,6 +46,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
@@ -307,7 +308,7 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView> {
     );
   }
 
-  Widget _selectable(Widget child) => SelectionArea(
+  Widget _selectable(Widget child) => FushiSelectionArea(
     focusNode: _selectionFocus,
     onSelectionChanged: srsCardSelectionReporter(widget.face),
     child: child,

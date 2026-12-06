@@ -51,7 +51,6 @@ import '../test_flow/dist_plan.dart'
         DistPlatform,
         isDistItestPath,
         isDistPackageDir,
-        isSafeDistAnalyzePath,
         isSafeDistAnalyzeRepoPath,
         isSafeDistTestPath,
         kDistAnalyzeOptions,
@@ -1703,30 +1702,13 @@ class SshSchedRemote implements SchedRemote {
   }
 
   /// What worker_analyze.sh reads on stdin for [work]: the line
-  /// `<tool> <dir>`, then one checkout-relative path per line. A
-  /// generation-11 client's work ([SchedAnalyzeWork.legacy]) goes in that
-  /// generation's form (paths relative to fushi/ only), which its snapshot's
-  /// script reads. Throws [DistWorkerError] for anything the script would
-  /// refuse.
+  /// `<tool> <dir>`, then one checkout-relative path per line. Throws
+  /// [DistWorkerError] for anything the script would refuse.
   static String _analyzeInput(SchedAnalyzeWork work) {
     for (final String o in work.options) {
       if (!kDistAnalyzeOptions.contains(o)) {
         throw DistWorkerError('refusing to send analyze option "$o"');
       }
-    }
-    if (work.legacy) {
-      final List<String> paths = <String>[
-        for (final String p in work.paths)
-          p.startsWith('$kDistAppPackage/')
-              ? p.substring(kDistAppPackage.length + 1)
-              : p,
-      ];
-      for (final String p in paths) {
-        if (!isSafeDistAnalyzePath(p)) {
-          throw DistWorkerError('refusing to send unsafe analyze path "$p"');
-        }
-      }
-      return paths.isEmpty ? '' : '${paths.join('\n')}\n';
     }
     if (!kDistAnalyzeTools.contains(work.tool) || !isDistPackageDir(work.dir)) {
       throw DistWorkerError(

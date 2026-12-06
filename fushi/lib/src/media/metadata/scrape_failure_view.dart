@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 书籍、游戏等交互式元数据刮削的统一失败态展示件。
 ///
@@ -140,7 +141,7 @@ class _ScrapeFailureViewState extends State<ScrapeFailureView> {
                           ),
                           borderRadius: FushiM3eShape.smallRadius,
                           child: SingleChildScrollView(
-                            child: SelectableText(
+                            child: FushiSelectableText(
                               widget.detail,
                               // error 饱和卡：textTheme 自带页面前景，显式跟
                               // 卡片配对前景（HBK-AUDIT-022）。

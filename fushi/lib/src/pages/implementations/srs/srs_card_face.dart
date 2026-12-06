@@ -40,6 +40,7 @@ import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart'
     show ReaderCustomFontCss, isValidFontData;
+import 'package:fushi/src/srs/kanji_stroke_library.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart'
     show
@@ -55,6 +56,8 @@ import 'package:fushi/src/srs/srs_card_dict_style.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
 import 'package:fushi/src/srs/srs_card_remote_audio.dart';
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
+import 'package:fushi/src/srs/srs_card_tts_audio.dart'
+    show SrsTtsResolution, srsResolveTtsSound;
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_card_translation_blur.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -735,16 +738,20 @@ const String kSrsEditSelectionHandler = 'onSrsEditSelection';
 /// 复习时编辑：页内选区变了（防抖 200 ms）且选中了文字时，把选中的文字与它是文档里第几处同样的文字
 /// （都去掉注音 `<rt>` / `<rp>` 与空白，与 Dart 侧 srsFieldMatchText 同口径）交给宿主。选区清空不报：
 /// 查词弹窗关掉时会清页内选区，宿主留着最后一次选中的文字。幂等：外壳重放时不重复挂。
+/// 另带一份 `speech`（保留词间空格、去掉注音）给「朗读选中文字」用。
 const String kSrsCardEditSelectionScript = r'''
 (function () {
   if (window.__fushiSrsEditSel) return;
   window.__fushiSrsEditSel = true;
   var timer = null;
-  function plain(range) {
+  function spoken(range) {
     var f = range.cloneContents();
     var hidden = f.querySelectorAll('rt,rp,script,style');
     for (var i = 0; i < hidden.length; i++) hidden[i].remove();
-    return (f.textContent || '').replace(/\s+/g, '');
+    return (f.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+  function plain(range) {
+    return spoken(range).replace(/\s+/g, '');
   }
   function report() {
     timer = null;
@@ -761,7 +768,7 @@ const String kSrsCardEditSelectionScript = r'''
     for (var at = prefix.indexOf(text); at >= 0; at = prefix.indexOf(text, at + 1)) occ++;
     try {
       window.flutter_inappwebview.callHandler('onSrsEditSelection',
-        JSON.stringify({ text: text, occ: occ }));
+        JSON.stringify({ text: text, occ: occ, speech: spoken(r) }));
     } catch (e) {}
   }
   document.addEventListener('selectionchange', function () {
@@ -1426,10 +1433,6 @@ String srsCardStyleHash(String css) {
   return hash;
 }
 
-final RegExp _cardScriptBlock = RegExp(
-  r'<script\b[\s\S]*?</script\s*>',
-  caseSensitive: false,
-);
 final RegExp _cardStyleBlock = RegExp(
   r'<style(\s[^>]*)?>([\s\S]*?)</style\s*>',
   caseSensitive: false,
@@ -1496,17 +1499,8 @@ final Map<String, ({String body, List<String> styles})> _preparedBodyMemo =
         if (css.trim().isNotEmpty && !styles.contains(css)) styles.add(css);
         return '';
       });
-  final StringBuffer body = StringBuffer();
-  int last = 0;
-  for (final Match m in _cardScriptBlock.allMatches(html)) {
-    body
-      ..write(strip(html.substring(last, m.start)))
-      ..write(m.group(0));
-    last = m.end;
-  }
-  body.write(strip(html.substring(last)));
   final ({String body, List<String> styles}) out = (
-    body: body.toString(),
+    body: srsMapOutsideScripts(html, strip),
     styles: List<String>.unmodifiable(styles),
   );
   _extractMemo[html] = out;
@@ -1834,6 +1828,18 @@ Future<void> srsPlayCardSoundFile(
   } on Exception catch (e, stack) {
     ErrorLogService.instance.log(logTag, e, stack);
   }
+  // 朗读键：用户点的，合成失败带原因提示（srs_card_tts_audio.dart 已上报），不再报「缺文件」。
+  final SrsTtsResolution tts = await srsResolveTtsSound(
+    ref.read(srsCardTtsAudioProvider),
+    store,
+    name,
+    manual: true,
+  );
+  if (tts.isTts) {
+    final File? made = tts.file;
+    if (made != null) await ref.read(srsSoundPlayerProvider)(made.path);
+    return;
+  }
   final File? file = store?.resolve(name);
   if (file == null || !await file.exists()) {
     FushiToast.show(msg: t.srs_media_missing(name: name));
@@ -1929,6 +1935,35 @@ Future<WebResourceResponse?> srsCardFontResponse(
     headers: const <String, String>{
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'private, max-age=3600',
+    },
+    data: bytes,
+  );
+}
+
+/// 笔顺数据请求的响应：[library] 里有这个字就回 KanjiVG 原文，否则 404（模板脚本据此
+/// 不画这一格；数据没下好时由原生侧 / 设置页起下载，WebView 这里不触发下载）。
+@visibleForTesting
+Future<WebResourceResponse> srsKanjiVgResponse(
+  String kanji,
+  KanjiStrokeLibrary library,
+) async {
+  final Uint8List? bytes = await library.svgBytes(kanji);
+  if (bytes == null) {
+    return WebResourceResponse(
+      contentType: 'text/plain',
+      statusCode: 404,
+      reasonPhrase: 'Not Found',
+      headers: const <String, String>{'Access-Control-Allow-Origin': '*'},
+      data: Uint8List(0),
+    );
+  }
+  return WebResourceResponse(
+    contentType: 'image/svg+xml',
+    statusCode: 200,
+    reasonPhrase: 'OK',
+    headers: const <String, String>{
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'private, max-age=86400',
     },
     data: bytes,
   );
@@ -2037,6 +2072,7 @@ SrsCardFaceDocument srsCardFaceDocumentFor(
   required String Function(String path) fontUrl,
   Iterable<Map<String, dynamic>> fonts = const <Map<String, dynamic>>[],
   String? fontRoot,
+  String? kanjiVgBase,
 }) {
   final bool dark = theme.brightness == Brightness.dark;
   final bool fushi = face.fushiCard;
@@ -2069,6 +2105,7 @@ SrsCardFaceDocument srsCardFaceDocumentFor(
             fontUrl: fontUrl,
             fonts: fonts,
             fontRoot: fontRoot,
+            kanjiVgBase: kanjiVgBase,
           )
         : skin
         ? srsCardDesignSkinCss(
@@ -2263,6 +2300,9 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
           srsCardFontUrl(path, customScheme: webViewUsesCustomSchemeTransport),
       fonts: inputs.fonts,
       fontRoot: inputs.fontRoot,
+      kanjiVgBase: srsKanjiVgUrlBase(
+        customScheme: webViewUsesCustomSchemeTransport,
+      ),
     );
     _docCache = SrsCardFaceDocumentCache(inputs, document);
     return document;
@@ -2299,6 +2339,10 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
               )
             : const <String>{},
       );
+    }
+    final String? kanji = srsKanjiVgCharFromUrl(url);
+    if (kanji != null) {
+      return srsKanjiVgResponse(kanji, ref.read(kanjiStrokeLibraryProvider));
     }
     if (srsMediaNameFromUrl(url) == null) return null;
     return srsCardMediaResponse(url, await _mediaStore());
@@ -2494,7 +2538,14 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     final Object? text = json['text'];
     if (text is! String || text.trim().isEmpty) return;
     final Object? occ = json['occ'];
-    report(SrsCardSelection(text, occurrence: occ is int ? occ : null));
+    final Object? speech = json['speech'];
+    report(
+      SrsCardSelection(
+        text,
+        occurrence: occ is int ? occ : null,
+        speech: speech is String && speech.trim().isNotEmpty ? speech : null,
+      ),
+    );
   }
 
   void _onTextSelected(Object? raw) {

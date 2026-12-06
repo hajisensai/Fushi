@@ -3,14 +3,15 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_anki/fushi_anki.dart' show AnkiOpenWordOutcome;
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
     show UnderlayInputRegion;
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show
         kLookupPopupDefaultHeight,
         kLookupPopupDefaultWidth,
@@ -824,7 +825,7 @@ Widget parkedRealmPopupLayer({
       onLinkClick: (String query, Rect localRect) {},
       onMineEntry: (Map<String, String> fields) async =>
           const MinePopupResult(),
-      onDuplicateCheck: (String expression, String reading) async => false,
+      onDuplicateCheck: (String expression, String reading, _) async => false,
     ),
   );
 }
@@ -1535,7 +1536,11 @@ class DictionaryPopupLayer extends StatelessWidget {
 
   /// 查重（词条渲染时问 Anki「这张卡已经有了吗」）。**可空**：与 [onMineEntry] 同
   /// 进同退——制卡不可用时传 null，弹窗既不画 ✓ 也不发查重探测。
-  final Future<bool> Function(String expression, String reading)?
+  final Future<bool> Function(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  )?
   onDuplicateCheck;
 
   /// TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id（多张取最近），

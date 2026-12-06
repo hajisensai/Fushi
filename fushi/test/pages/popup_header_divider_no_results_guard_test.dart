@@ -48,7 +48,7 @@ void main() {
               onTextSelected: (text, rect, _, __) {},
               onLinkClick: (query, rect) {},
               onMineEntry: (fields) async => const MinePopupResult(),
-              onDuplicateCheck: (expression, reading) async => false,
+              onDuplicateCheck: (expression, reading, _) async => false,
             ),
           ),
         ),

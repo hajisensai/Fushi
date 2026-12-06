@@ -11,6 +11,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart' show mimeTypeForFilePath;
+import 'package:fushi_engine/srs/srs_card_tts.dart' show SrsTtsSound;
 
 import 'package:fushi/src/srs/srs_sound_tag.dart';
 
@@ -64,29 +65,74 @@ String _mediaUrl(String prefix, String rawName) =>
 /// 同时带 Anki reviewer 给 `[sound:]` 的类名 `replay-button soundLink`：导入的模板按它找音频键
 /// （eggrolls 背面 `document.querySelector('.VocabAudio .replay-button').click()` 强制播单词音频，
 /// 模板 CSS 也按它画键；反馈 uCPhpeCM35）。点击仍由 [kSrsCardMediaScript] 按 `data-sound` 接管。
+///
+/// 朗读键（`[sound:fushi-tts:…]`，srs_card_tts.dart）画成喇叭、多一个类名 `fushi-srs-tts`，
+/// 无障碍标签是要念的文字（不是编码后的伪名字）。
 String srsSoundButtonHtml(String name) {
-  final String n = srsEscapeHtml(srsSoundTagName(name));
+  final String raw = srsSoundTagName(name);
+  final String n = srsEscapeHtml(raw);
+  final SrsTtsSound? tts = SrsTtsSound.parse(raw);
+  if (tts != null) {
+    return '<button type="button" class="$kSrsSoundButtonClasses fushi-srs-tts" '
+        'data-sound="$n" aria-label="${srsEscapeHtml(tts.text)}">'
+        '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">'
+        '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05'
+        'A4.5 4.5 0 0 0 16.5 12z" fill="currentColor"/></svg></button>';
+  }
   return '<button type="button" class="$kSrsSoundButtonClasses" data-sound="$n" '
       'aria-label="$n">'
       '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">'
       '<path d="M8 5v14l11-7z" fill="currentColor"/></svg></button>';
 }
 
-/// 卡面正文的媒体改写（见文件头）。
-String srsLocalizeCardHtml(String html, {required String urlPrefix}) {
-  String out = html.replaceAllMapped(
-    srsSoundTagPattern,
-    (Match m) => srsSoundButtonHtml(m.group(1)!),
-  );
-  out = out.replaceAllMapped(_srcAttr, (Match m) {
-    final String value = m.group(3) ?? m.group(4)!;
-    if (!srsIsBareMediaName(value)) return m.group(0)!;
-    final String quote = m.group(2) ?? '"';
-    return '${m.group(1)}$quote'
-        '${srsEscapeHtml(_mediaUrl(urlPrefix, value))}$quote';
-  });
-  return srsLocalizeCardCss(out, urlPrefix: urlPrefix);
+/// 卡片 HTML 里的一个 `<script>` 块（含起止标签）。
+final RegExp _scriptBlock = RegExp(
+  r'<script\b[\s\S]*?</script\s*>',
+  caseSensitive: false,
+);
+
+/// 对 [html] 里 `<script>` 块**以外**的每一段文字做 [rewrite]，脚本块原样保留。
+///
+/// 卡面上所有按文本改写卡片 HTML 的步骤（媒体引用改写、`<style>` 抽取、媒体引用清点）都经这里：
+/// 脚本是模板作者的代码，与 Anki 一样不动它——以前媒体改写直接对整页 HTML 跑正则，脚本里的
+/// ` src="` / `url(` / `[sound:]` 字样被换成带引号的 URL / 按钮 HTML，模板脚本因此语法错误、整段
+/// 不执行（BUG-5886：笔记类型预览里模板脚本时好时坏，报
+/// 「SyntaxError: Failed to execute 'replaceChild' on 'Node': Unexpected string」）。改写的正则
+/// 只在一段非脚本文字之内匹配，也就不会再跨过 `</script>` 把两个脚本一起改坏。
+String srsMapOutsideScripts(
+  String html,
+  String Function(String chunk) rewrite,
+) {
+  // 与 [_scriptBlock] 同样不分大小写（`<Script>` 也是脚本）。
+  if (!html.toLowerCase().contains('<script')) return rewrite(html);
+  final StringBuffer out = StringBuffer();
+  int last = 0;
+  for (final Match m in _scriptBlock.allMatches(html)) {
+    out
+      ..write(rewrite(html.substring(last, m.start)))
+      ..write(m.group(0));
+    last = m.end;
+  }
+  out.write(rewrite(html.substring(last)));
+  return out.toString();
 }
+
+/// 卡面正文的媒体改写（见文件头）。`<script>` 块不改写（[srsMapOutsideScripts]）。
+String srsLocalizeCardHtml(String html, {required String urlPrefix}) =>
+    srsMapOutsideScripts(html, (String chunk) {
+      String out = chunk.replaceAllMapped(
+        srsSoundTagPattern,
+        (Match m) => srsSoundButtonHtml(m.group(1)!),
+      );
+      out = out.replaceAllMapped(_srcAttr, (Match m) {
+        final String value = m.group(3) ?? m.group(4)!;
+        if (!srsIsBareMediaName(value)) return m.group(0)!;
+        final String quote = m.group(2) ?? '"';
+        return '${m.group(1)}$quote'
+            '${srsEscapeHtml(_mediaUrl(urlPrefix, value))}$quote';
+      });
+      return srsLocalizeCardCss(out, urlPrefix: urlPrefix);
+    });
 
 /// 卡片 CSS 里 `url(_font.woff2)` 这类媒体库引用的改写。
 String srsLocalizeCardCss(String css, {required String urlPrefix}) =>
@@ -104,15 +150,18 @@ Set<String> srsCardReferencedMedia(String text) {
     if (srsIsBareMediaName(raw)) names.add(srsUnescapeMediaName(raw.trim()));
   }
 
-  for (final Match m in srsSoundTagPattern.allMatches(text)) {
-    add(m.group(1)!);
-  }
-  for (final Match m in _srcAttr.allMatches(text)) {
-    add(m.group(3) ?? m.group(4)!);
-  }
-  for (final Match m in _cssUrl.allMatches(text)) {
-    add(m.group(2)!);
-  }
+  srsMapOutsideScripts(text, (String chunk) {
+    for (final Match m in srsSoundTagPattern.allMatches(chunk)) {
+      add(m.group(1)!);
+    }
+    for (final Match m in _srcAttr.allMatches(chunk)) {
+      add(m.group(3) ?? m.group(4)!);
+    }
+    for (final Match m in _cssUrl.allMatches(chunk)) {
+      add(m.group(2)!);
+    }
+    return chunk;
+  });
   return names;
 }
 

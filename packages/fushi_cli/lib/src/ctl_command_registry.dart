@@ -15,6 +15,7 @@ import 'package:fushi_cli/src/commands/srs_commands.dart';
 import 'package:fushi_cli/src/commands/tts_commands.dart';
 import 'package:fushi_cli/src/commands/url_import_commands.dart';
 import 'package:fushi_cli/src/commands/video_commands.dart';
+import 'package:fushi_cli/src/commands/video_discovery_commands.dart';
 import 'package:fushi_cli/src/commands/web_commands.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 
@@ -26,6 +27,7 @@ const List<CtlCommandGroup> kCtlCommandGroups = <CtlCommandGroup>[
   ...dataCommandGroups,
   ...onlineCommandGroups,
   ...videoCommandGroups,
+  ...animeCommandGroups,
   ...gameCommandGroups,
   ...opCommandGroups,
   ...musicCommandGroups,

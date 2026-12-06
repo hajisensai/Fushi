@@ -5,7 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
@@ -288,7 +288,8 @@ class _ResizeTestHostState extends State<_ResizeTestHost> {
           onLinkClick: (String query, Rect localRect) {},
           onMineEntry: (Map<String, String> fields) async =>
               const MinePopupResult(),
-          onDuplicateCheck: (String expression, String reading) async => false,
+          onDuplicateCheck: (String expression, String reading, _) async =>
+              false,
           enableSwipeToClose: false,
           showResizeGrip: true,
           onResizeStart: _start,

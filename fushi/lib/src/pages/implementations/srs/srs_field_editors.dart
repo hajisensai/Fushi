@@ -33,7 +33,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_html_layout_editor.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rich_text_controller.dart';
 import 'package:fushi/src/srs/srs_field_markup.dart';
-import 'package:fushi/src/srs/srs_field_speech.dart' show srsSpeechText;
+import 'package:fushi_engine/srs/srs_card_tts.dart' show srsTtsSpeechText;
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart';
 import 'package:fushi/src/srs/srs_rich_format.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -208,6 +208,7 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
     final File? file = await synthesizeMiningTtsFallback(
       text: text,
       choice: choice,
+      audioFormat: appModel.prefsRepo.miningAudioFormat,
       // 系统语音念哪种语言：编辑器不知道词条出自哪本词典，只看文字本身与已装词典
       // 声明的词头语言（判据见 [resolveSystemTtsLanguageTag]）。
       languageTag: resolveSystemTtsLanguageTag(
@@ -437,7 +438,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
   /// 「用 TTS 生成」要念的字：第一个有字的朗读来源；null = 没有可念的。
   String? _speechText() {
     for (final SrsFieldModel m in widget.speechSources) {
-      final String text = srsSpeechText(m.value);
+      final String text = srsTtsSpeechText(m.value);
       if (text.isNotEmpty) return text;
     }
     return null;

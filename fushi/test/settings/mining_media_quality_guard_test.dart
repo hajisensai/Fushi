@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -135,6 +137,7 @@ void main() {
       final MiningMediaCompression r = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.defaultImageTier,
         audioTier: MiningMediaCompression.defaultAudioTier,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(r.screenshotMaxLongEdge, 1000);
       expect(r.screenshotQuality, 90);
@@ -148,6 +151,7 @@ void main() {
       final MiningMediaCompression r = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: MiningMediaCompression.audioTierCount - 1,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(r.screenshotMaxLongEdge, 0, reason: '0 = 不缩放（原图直通）');
       // BUG-1039：GIF 侧不存在「源分辨率/源帧率」档——GIF 无帧间压缩，0 哨兵会让

@@ -2769,7 +2769,12 @@ class _GameStreamPageState extends State<GameStreamPage>
                   onLinkClick: (String text, Rect rect) =>
                       unawaited(controller.lookup(text)),
                   onMineEntry: _mine,
-                  onDuplicateCheck: controller.isDuplicate,
+                  // 串流查重走主机链路，只认一键「+」的口径；制卡方案按钮问不到，画 +。
+                  onDuplicateCheck:
+                      (String expression, String reading, overrides) async =>
+                          overrides != null && overrides.changesNoteIdentity
+                          ? false
+                          : controller.isDuplicate(expression, reading),
                 ),
         ),
         if (_mineMessage != null)

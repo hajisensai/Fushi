@@ -387,21 +387,55 @@ pub const RULES_KEY: &str = "cacheRules";
 ///   `flag` / `new_position` / 牌组……是按 ID 序继承的，原地重开与重建不同，要重建一次才换成新口径。
 /// - 6（BUG-5476）：日志重放、卡片状态和统计以原始日志 ID 排序和选副本。规范 ID 只用于身份和引用。
 /// - 7（BUG-5525）：新增 `rwkv_last`（每张卡最后一条 RWKV 保留评分，与卡行一起物化）。按 6 物化的库这张表是空的，
-///   要重建一次才填上。
-pub const CACHE_RULES: i64 = 7;
+///   要重建一次才填上（就地升级见 [IN_PLACE_UPGRADES]）。
+/// - 8（BUG-5881）：已删除笔记的 `pending_decision` 只看与删除并发的修改（`registers.rs` `pending_decision`），遗留的
+///   字段冲突不再算待裁决。按 7 物化的库里这类行标着 1（就地升级见 [IN_PLACE_UPGRADES]）。
+pub const CACHE_RULES: i64 = 8;
 
-/// 能就地升到 [CACHE_RULES]、不必整层重建的旧修订号（BUG-5547）：7 相对 6 只多了 `rwkv_last` 这张表，别的缓存行与
-/// 派生层逐行相同。按 6 物化的库开库时（`dispatch.rs` `cache_config_set`）只把修订号记成当前值、置上
-/// [RWKV_FILL_KEY]，宿主随后分批回填（`cmd/training.rs` `rwkv_last_fill`），不在开库那一个写事务里整层重建——手机上
-/// 那一次重建要几分钟，中途切后台被系统回收就整笔回滚、下次从头再来，复习页永远停在加载（反馈 gPPVTfHm1b）。
+/// 从上一版就地升到这一版要做的事（[IN_PLACE_UPGRADES]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InPlaceStep {
+    /// 只多了 `rwkv_last` 这张表（BUG-5547）：记下回填游标 [RWKV_FILL_KEY]，表由宿主分批回填（`rwkv_last_fill`）。
+    RwkvLastFill,
+    /// 只改了已删笔记的待裁决判据（BUG-5881）：重算标着待裁决的已删笔记（[Index::recheck_deleted_pending]）。新判据只会
+    /// 把这类行从 1 变成 0，别的行逐行不变。
+    DeletedPending,
+}
+
+/// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881）。
 ///
-/// 下次升 [CACHE_RULES] 时，6 的库也要整层重建（新口径改的不只是 `rwkv_last`）：这里改成 None 或新的就地升级规则，
-/// `rwkv_fill_from_is_one_revision_below_cache_rules` 守着不让它跟丢。
-pub const RWKV_FILL_FROM: Option<i64> = Some(6);
+/// 开库的 `cache_config_set`（`dispatch.rs`）见库里记的修订号落后：从它到 [CACHE_RULES] 的**每一版**都在这张表里，就在
+/// 开库那一个写事务里按顺序做这几步（只碰受影响的少量行）；有任何一版不在表里，就整层重建——那一次重建要几分钟，
+/// 手机上中途切后台被系统回收就整笔回滚、下次从头再来，复习页永远停在加载（反馈 gPPVTfHm1b），所以升号时先想这一版
+/// 能不能写成就地升级。默认（不登记）= 整层重建，永远是对的；登记了就要有「就地升级 == 整层重建」的测试。
+pub const IN_PLACE_UPGRADES: &[(i64, InPlaceStep)] = &[
+    (7, InPlaceStep::RwkvLastFill),
+    (8, InPlaceStep::DeletedPending),
+];
+
+/// 从库里记的修订号 [from] 升到 [CACHE_RULES] 的就地升级步骤；有一版不在 [IN_PLACE_UPGRADES] 里（或 [from] 不比当前
+/// 旧）= None，要整层重建。
+pub fn in_place_path(from: i64) -> Option<Vec<InPlaceStep>> {
+    if from >= CACHE_RULES {
+        return None;
+    }
+    (from + 1..=CACHE_RULES)
+        .map(|rev| {
+            IN_PLACE_UPGRADES
+                .iter()
+                .find(|(r, _)| *r == rev)
+                .map(|(_, step)| *step)
+        })
+        .collect()
+}
 
 /// `derive_cfg` 里「`rwkv_last` 还没回填完」的键（BUG-5547）。值 = 已回填到的卡（`cards` 主键序最后一张的规范 ID
 /// 文本；空串 = 还没开始）；没有这一行 = 表是完整的。整份物化（[Index::materialize_caches]）填满了整张表，同时删掉它。
 pub const RWKV_FILL_KEY: &str = "rwkvLastFill";
+
+/// [Index::recheck_deleted_pending] 取的笔记：缓存行标着待裁决、又已删除的（走部分索引 `notes_pending`）。
+pub(crate) const RECHECK_DELETED_PENDING_SQL: &str =
+    "SELECT id FROM notes WHERE col = ?1 AND pending_decision = 1 AND deleted_at IS NOT NULL";
 
 /// [Index::log_class_rep] 每个成员一次的点查（走 `log_id (col, id, k)`；查询计划测试用同一份）。
 /// 一张原值卡（`?2`）的 `win = 1` 日志行，按 (发生时刻, 操作主键)：(操作主键, 发生时刻, 规范日志 ID, 这个规范日志 ID 的别名类
@@ -827,6 +861,35 @@ impl<'t, 'c> Index<'t, 'c> {
         }
         self.cache_touched.extend(raw);
         self.cache_log_flush(false)
+    }
+
+    /// 就地升级 [InPlaceStep::DeletedPending]（BUG-5881）：缓存行标着待裁决的已删笔记按当前判据重算（与增量收尾同一趟
+    /// [Index::cache_pass]，变更记录照常写，宿主按它作废）。只有这类行的推导变了：新判据对没删的笔记不变，对已删的只
+    /// 可能把 1 变成 0。在调用方的写事务里；返回重算的笔记数。
+    pub fn recheck_deleted_pending(&mut self) -> Result<usize, String> {
+        self.writing()?;
+        let Some(cfg) = self.cache_config()? else {
+            return Ok(0);
+        };
+        let notes: BTreeSet<Ref> = {
+            let mut stmt = self
+                .t
+                .conn()
+                .prepare_cached(RECHECK_DELETED_PENDING_SQL)
+                .map_err(sql)?;
+            let rows = stmt
+                .query_map([self.col], |r| r.get::<_, Ref>(0))
+                .map_err(sql)?;
+            rows.collect::<Result<_, _>>().map_err(sql)?
+        };
+        if notes.is_empty() {
+            return Ok(0);
+        }
+        let n = notes.len();
+        let mut out = Settled::default();
+        self.cache_pass(&cfg, notes, BTreeSet::new(), false, &mut out)?;
+        self.cache_log_flush(false)?;
+        Ok(n)
     }
 
     /// 把这一趟记下的笔记（[Index::cache_touched]）写成一个新代号的变更记录（文件头「变更记录」）；[full] = 整层重建：
@@ -2747,6 +2810,112 @@ mod tests {
         });
     }
 
+    /// BUG-5881：两台设备并发改同一字段（字段冲突待裁决），之后一台看过对方的修改再删掉笔记——删除不与任何修改并发，
+    /// 已删的笔记不再待裁决（遗留的字段冲突此刻没有要决定的事）；恢复后字段冲突照旧待裁决。每一步增量 == 整层重建。
+    #[test]
+    fn deleted_note_with_field_conflict_is_not_pending_until_restored() {
+        with(|t, col| {
+            put_cfg(t, col);
+            let (a, b) = script();
+            let state = || rows(t.conn(), "SELECT pending_decision, deleted_at FROM notes");
+            let step = |dev: u8, s: &Step| {
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    land(t, &mut ix, col, dev, s);
+                    ix.settle()?;
+                    Ok(())
+                })
+                .unwrap();
+            };
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                for s in &a[..7] {
+                    land(t, &mut ix, col, 0xa1, s);
+                }
+                land(t, &mut ix, col, 0xb2, &b[0]);
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(state(), strs(&[["1", "∅"]]), "字段冲突待裁决");
+            let del = set(EntKind::Note, note(), "deleted", json!(900));
+            step(0xa1, &(8, 900, vec![(0xb2, 1)], del));
+            assert_eq!(state(), strs(&[["0", "900"]]), "删除之后不待裁决");
+            assert_rebuild_is_identity(t, col);
+            let restore = set(EntKind::Note, note(), "deleted", Value::Null);
+            step(0xa1, &(9, 950, vec![(0xb2, 1)], restore));
+            assert_eq!(state(), strs(&[["1", "∅"]]), "恢复后字段冲突照旧待裁决");
+            assert_rebuild_is_identity(t, col);
+            // 对照：没见过 b2 那条修改的删除与它并发——新代把它扣住（冲突中心「扣住的删除」，`weigh.rs`），不生效：
+            // 笔记照常显示，字段冲突照旧待裁决。「已删 + 与删除并发」只剩带旧戳的修改（迁移来的旧记录不参与扣住）。
+            let blind = set(EntKind::Note, note(), "deleted", json!(1000));
+            step(0xc3, &(1, 1000, vec![(0xa1, 7)], blind));
+            assert_eq!(state(), strs(&[["1", "∅"]]));
+            assert_rebuild_is_identity(t, col);
+        });
+    }
+
+    /// BUG-5881 的就地升级（[super::InPlaceStep::DeletedPending]）：按 7 物化的库里，带遗留字段冲突的已删笔记标着待裁决；
+    /// 开库的 `cache_config_set` 不整层重建，只重算这类行，回包 `changed`，结果与整层重建逐行相同；再开什么都不做。
+    #[test]
+    fn deleted_note_with_field_conflict_is_rechecked_in_place_on_open() {
+        use super::{CACHE_RULES, RULES_KEY};
+        use crate::store::gen4::dispatch::cache_config_set;
+        use crate::store::gen4::schema::sql;
+        with(|t, col| {
+            put_cfg(t, col);
+            let (a, b) = script();
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                for s in &a[..7] {
+                    land(t, &mut ix, col, 0xa1, s);
+                }
+                land(t, &mut ix, col, 0xb2, &b[0]);
+                let del = set(EntKind::Note, note(), "deleted", json!(900));
+                land(t, &mut ix, col, 0xa1, &(8, 900, vec![(0xb2, 1)], del));
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            let pending = || rows(t.conn(), "SELECT pending_decision FROM notes");
+            assert_eq!(pending(), strs(&[["0"]]));
+            let gen = || rows(t.conn(), "SELECT gen FROM cache_gen")[0][0].clone();
+            let before = gen();
+            // 按 7 物化的样子：旧判据把它标成待裁决。
+            t.tx(|t| {
+                t.conn()
+                    .execute(
+                        "UPDATE notes SET pending_decision = 1 WHERE col = ?1",
+                        [col],
+                    )
+                    .map_err(sql)?;
+                t.set_derive_cfg(col, RULES_KEY, Some("7"))
+            })
+            .unwrap();
+            let caches = json!({"defaultDeck": id(DECK).text()});
+            let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+            assert_eq!(v, json!({"changed": true}), "就地重算、不整层重建");
+            assert_eq!(pending(), strs(&[["0"]]));
+            assert_eq!(
+                t.derive_cfg(col, RULES_KEY).unwrap(),
+                Some(CACHE_RULES.to_string())
+            );
+            assert_ne!(gen(), before, "重算的笔记写进变更记录");
+            assert_rebuild_is_identity(t, col);
+            let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+            assert_eq!(v, json!({"changed": false}));
+            // 没有要重算的行：照样就地记下修订号，`changed` 为假。
+            t.tx(|t| t.set_derive_cfg(col, RULES_KEY, Some("7")))
+                .unwrap();
+            let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+            assert_eq!(v, json!({"changed": false}));
+            assert_eq!(
+                t.derive_cfg(col, RULES_KEY).unwrap(),
+                Some(CACHE_RULES.to_string())
+            );
+        });
+    }
+
     /// 身份记录不成形的笔记（缺 `noteTypeId`）没有行，别的笔记照常物化，收尾不失败。
     #[test]
     fn a_malformed_note_gets_no_rows_and_does_not_block_the_rest() {
@@ -3428,7 +3597,7 @@ mod tests {
             );
         }
         // 不在日志排序键上的修订（各自由对应模块的测试钉口径）：(说明, 修订号)。
-        const ELSEWHERE: [(&str, i64); 4] = [
+        const ELSEWHERE: [(&str, i64); 5] = [
             (
                 "改名写入者的旧上下文只换到归回上界（class.rs 的 bounded_writer_rename_* 测试）",
                 4,
@@ -3445,6 +3614,10 @@ mod tests {
                 "rwkv_last 与卡行一起物化（derive.rs 的 assert_rwkv_last_matches_replay 守）",
                 7,
             ),
+            (
+                "已删笔记的待裁决只看与删除并发的修改（本文件 deleted_note_with_field_conflict_* 测试）",
+                8,
+            ),
         ];
         let latest = table
             .iter()
@@ -3459,17 +3632,34 @@ mod tests {
         );
     }
 
-    /// [super::RWKV_FILL_FROM] 只能是 [super::CACHE_RULES] 的前一版（BUG-5547）：那一版与当前只差 `rwkv_last`。
-    /// 升了 `CACHE_RULES` 而没改它，按旧版物化的库会跳过新口径的整层重建——这里红，逼升号的人重看就地升级规则。
+    /// [super::IN_PLACE_UPGRADES] 的形状（BUG-5547 / BUG-5881）：修订号严格递增、都在 `2..=CACHE_RULES` 里；
+    /// [super::in_place_path] 只在每一版都登记了时给出步骤（有一版没登记 = 整层重建）。
     #[test]
-    fn rwkv_fill_from_is_one_revision_below_cache_rules() {
-        if let Some(from) = super::RWKV_FILL_FROM {
-            assert_eq!(
-                from + 1,
-                super::CACHE_RULES,
-                "升了 CACHE_RULES：RWKV_FILL_FROM 的库不再只差 rwkv_last，改成 None 或新的就地升级规则"
+    fn in_place_upgrades_cover_only_registered_revisions() {
+        use super::{CACHE_RULES, IN_PLACE_UPGRADES, InPlaceStep, in_place_path};
+        for w in IN_PLACE_UPGRADES.windows(2) {
+            assert!(w[0].0 < w[1].0, "修订号要严格递增：{IN_PLACE_UPGRADES:?}");
+        }
+        for (rev, _) in IN_PLACE_UPGRADES {
+            assert!(
+                (2..=CACHE_RULES).contains(rev),
+                "{rev} 不在 2..={CACHE_RULES}"
             );
         }
+        assert_eq!(in_place_path(CACHE_RULES), None, "已是当前");
+        assert_eq!(in_place_path(CACHE_RULES + 1), None, "比当前新");
+        assert_eq!(
+            in_place_path(7),
+            Some(vec![InPlaceStep::DeletedPending]),
+            "7 → 8 只重算已删笔记的待裁决"
+        );
+        assert_eq!(
+            in_place_path(6),
+            Some(vec![InPlaceStep::RwkvLastFill, InPlaceStep::DeletedPending]),
+            "6 → 8 两步都就地"
+        );
+        assert_eq!(in_place_path(5), None, "6 不是就地升级来的：整层重建");
+        assert_eq!(in_place_path(0), None);
     }
 
     // ------------------------------------------------------------ 缓存配置记忆（CfgMemo）

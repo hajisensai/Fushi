@@ -27,6 +27,7 @@ import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 export 'package:fushi/src/sync/background_task.dart';
 export 'package:fushi/src/sync/sync_background_activity.dart'
@@ -523,7 +524,7 @@ class _BackgroundTaskRowState extends State<_BackgroundTaskRow> {
                           start: 32,
                           bottom: 4,
                         ),
-                        child: SelectableText(
+                        child: FushiSelectableText(
                           error,
                           style: context.fushiType.bodySmall.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,

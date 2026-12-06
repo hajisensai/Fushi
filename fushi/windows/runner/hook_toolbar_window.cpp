@@ -88,7 +88,8 @@ bool SameStates(const hook_toolbar::States& a, const hook_toolbar::States& b) {
   return a.replaying == b.replaying && a.recapturing == b.recapturing &&
          a.speaking == b.speaking && a.auto_speak == b.auto_speak &&
          a.playing == b.playing && a.pass_through == b.pass_through &&
-         a.locked == b.locked && a.topmost == b.topmost;
+         a.locked == b.locked && a.topmost == b.topmost &&
+         a.ocr_paused == b.ocr_paused;
 }
 
 }  // namespace
@@ -96,16 +97,30 @@ bool SameStates(const hook_toolbar::States& a, const hook_toolbar::States& b) {
 namespace hook_toolbar {
 
 int SlotCount(Profile profile) {
-  return profile == Profile::kAudiobook ? kAudiobookSlotCount
-                                        : kGalHookSlotCount;
+  switch (profile) {
+    case Profile::kAudiobook:
+      return kAudiobookSlotCount;
+    case Profile::kGalOcr:
+      return kGalOcrSlotCount;
+    case Profile::kGalHook:
+      break;
+  }
+  return kGalHookSlotCount;
 }
 
 const char* SlotAction(Profile profile, int slot) {
   if (slot < 0 || slot >= SlotCount(profile)) {
     return "";
   }
-  return profile == Profile::kAudiobook ? kAudiobookSlotActions[slot]
-                                        : kGalHookSlotActions[slot];
+  switch (profile) {
+    case Profile::kAudiobook:
+      return kAudiobookSlotActions[slot];
+    case Profile::kGalOcr:
+      return kGalOcrSlotActions[slot];
+    case Profile::kGalHook:
+      break;
+  }
+  return kGalHookSlotActions[slot];
 }
 
 bool SlotActive(Profile profile, int slot, const States& states) {
@@ -120,6 +135,8 @@ bool SlotActive(Profile profile, int slot, const States& states) {
   if (std::strcmp(action, "togglePassThrough") == 0) return states.pass_through;
   if (std::strcmp(action, "lock") == 0) return states.locked;
   if (std::strcmp(action, "topmost") == 0) return states.topmost;
+  // 与「跟随」同一个规矩：识别被暂停了才亮，默认（识别中）不上色。
+  if (std::strcmp(action, "toggleOcrPause") == 0) return states.ocr_paused;
   // playPause 不高亮：它的图标本身就在 play / pause 之间切，再上一层色只会
   // 让「正在播放」和「按钮被激活」两件事混在一起。
   return false;
@@ -161,6 +178,9 @@ const wchar_t* SlotGlyph(Profile profile, int slot, const States& states) {
   // 变成一颗空按钮，而不是在守卫里当场暴露。
   if (std::strcmp(action, "previousCue") == 0) return L"";
   if (std::strcmp(action, "nextCue") == 0) return L"";
+  // OCR 两颗（document_scanner / crop）同样不在子集里：矢量画法是唯一画法。
+  if (std::strcmp(action, "toggleOcrPause") == 0) return L"";
+  if (std::strcmp(action, "adjustOcrRegion") == 0) return L"";
   return L"";
 }
 
@@ -514,6 +534,62 @@ void DrawSlotIcon(ID2D1RenderTarget* target, ID2D1Factory* factory,
         target->FillGeometry(tri.Get(), brush);
       }
     }
+  } else if (is("toggleOcrPause")) {
+    // 扫描取景框（四个角），框里是「正在读的字」两行；暂停时换成两根暂停竖条。
+    // 不与「跟随」的 play / pause 字形撞形：外框说明这颗管的是 OCR 识别。
+    const float lo = 0.24f;
+    const float hi = 0.76f;
+    const float arm = 0.14f;
+    const float corners[4][2] = {{lo, lo}, {hi, lo}, {lo, hi}, {hi, hi}};
+    for (const auto& c : corners) {
+      const float dx = c[0] < 0.5f ? arm : -arm;
+      const float dy = c[1] < 0.5f ? arm : -arm;
+      Microsoft::WRL::ComPtr<ID2D1PathGeometry> corner;
+      if (SUCCEEDED(factory->CreatePathGeometry(corner.GetAddressOf()))) {
+        Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(corner->Open(sink.GetAddressOf()))) {
+          sink->BeginFigure(point(c[0] + dx, c[1]), D2D1_FIGURE_BEGIN_HOLLOW);
+          sink->AddLine(point(c[0], c[1]));
+          sink->AddLine(point(c[0], c[1] + dy));
+          sink->EndFigure(D2D1_FIGURE_END_OPEN);
+          sink->Close();
+          draw_path(corner.Get());
+        }
+      }
+    }
+    if (states.ocr_paused) {
+      target->FillRoundedRectangle(
+          D2D1::RoundedRect(rect(0.40f, 0.38f, 0.46f, 0.62f), size * 0.02f,
+                            size * 0.02f),
+          brush);
+      target->FillRoundedRectangle(
+          D2D1::RoundedRect(rect(0.54f, 0.38f, 0.60f, 0.62f), size * 0.02f,
+                            size * 0.02f),
+          brush);
+    } else {
+      target->DrawLine(point(0.37f, 0.44f), point(0.63f, 0.44f), brush, stroke,
+                       round_stroke.Get());
+      target->DrawLine(point(0.37f, 0.56f), point(0.56f, 0.56f), brush, stroke,
+                       round_stroke.Get());
+    }
+  } else if (is("adjustOcrRegion")) {
+    // crop：两只交叠的直角尺，表示「重新框台词区域」。
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> crop;
+    if (SUCCEEDED(factory->CreatePathGeometry(crop.GetAddressOf()))) {
+      Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+      if (SUCCEEDED(crop->Open(sink.GetAddressOf()))) {
+        sink->BeginFigure(point(0.36f, 0.22f), D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLine(point(0.36f, 0.64f));
+        sink->AddLine(point(0.78f, 0.64f));
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->BeginFigure(point(0.22f, 0.36f), D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLine(point(0.64f, 0.36f));
+        sink->AddLine(point(0.64f, 0.78f));
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        draw_path(crop.Get());
+      }
+    }
   } else if (is("nextCue")) {
     // ⏭ 右指三角 + 竖线（previousCue 的镜像，同样没有 skip_next U+E044 字形）。
     Microsoft::WRL::ComPtr<ID2D1PathGeometry> tri;
@@ -539,16 +615,34 @@ namespace {
 
 // 一 profile 一张表。共用一张的话，两个浮窗同时在屏上时后 show 的那个会把另一个
 // 的提示整表覆盖 —— 表现是「鼠标悬在播放键上，弹出的是『打开捕获工作台』」。
+// 按 profile 取一张表（三个 profile 三张，下标各按各的槽表）。
+std::vector<std::wstring>& StoreFor(Profile profile,
+                                    std::vector<std::wstring>& gal_hook,
+                                    std::vector<std::wstring>& gal_ocr,
+                                    std::vector<std::wstring>& audiobook) {
+  switch (profile) {
+    case Profile::kAudiobook:
+      return audiobook;
+    case Profile::kGalOcr:
+      return gal_ocr;
+    case Profile::kGalHook:
+      break;
+  }
+  return gal_hook;
+}
+
 std::vector<std::wstring>& SlotTooltipStore(Profile profile) {
   static std::vector<std::wstring> gal_hook_store;
+  static std::vector<std::wstring> gal_ocr_store;
   static std::vector<std::wstring> audiobook_store;
-  return profile == Profile::kAudiobook ? audiobook_store : gal_hook_store;
+  return StoreFor(profile, gal_hook_store, gal_ocr_store, audiobook_store);
 }
 
 std::vector<std::wstring>& SlotLabelStore(Profile profile) {
   static std::vector<std::wstring> gal_hook_store;
+  static std::vector<std::wstring> gal_ocr_store;
   static std::vector<std::wstring> audiobook_store;
-  return profile == Profile::kAudiobook ? audiobook_store : gal_hook_store;
+  return StoreFor(profile, gal_hook_store, gal_ocr_store, audiobook_store);
 }
 
 COLORREF ColorRefFromArgb(uint32_t argb) {

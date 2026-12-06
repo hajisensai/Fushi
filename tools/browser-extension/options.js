@@ -127,26 +127,39 @@ function effectivePort() {
   return parseInt($('port').value, 10) || Number(D.port) || 19633;
 }
 
-async function refreshConnection(force) {
+// 连接探测结果（null = 探测中）。文案由 renderConnectionCopy 按当前语言现算：语言包异步到货 /
+// 用户在本页换语言后要按新语言重画（见文末 fushiI18n.onChange，BUG-5906 同类）。
+let connectionShown = null;
+function renderConnectionCopy() {
   const card = $('connectionCard');
   const title = $('connTitle');
   const detail = $('connDetail');
+  if (!connectionShown) {
+    if (card) card.dataset.tone = 'loading';
+    if (title) title.textContent = tr('opt_connTitle_heading');
+    if (detail) detail.textContent = tr('opt_connDetail_text');
+    return;
+  }
+  const c = connectionShown;
+  const copy = self.FUSHI_CONNECTION.copy(c.state, c.port, c.manual, c.reason);
+  if (card) card.dataset.tone = copy.tone;
+  if (title) title.textContent = copy.title;
+  if (detail) detail.textContent = copy.detail;
+}
+
+async function refreshConnection(force) {
   const endpoint = $('connEndpoint');
   const button = $('check');
-  if (card) card.dataset.tone = 'loading';
-  if (title) title.textContent = tr('opt_connTitle_heading');
-  if (detail) detail.textContent = tr('opt_connDetail_text');
+  connectionShown = null;
+  renderConnectionCopy();
   if (button) button.disabled = true;
 
   const response = await runtimeMessage({ type: 'connectionStatus', force: force === true });
   const connection = response && response.connection
     ? response.connection
     : { state: 'offline', port: effectivePort(), base: 'http://127.0.0.1:' + effectivePort() };
-  const copy = self.FUSHI_CONNECTION.copy(
-    connection.state, connection.port, connection.manual, connection.reason);
-  if (card) card.dataset.tone = copy.tone;
-  if (title) title.textContent = copy.title;
-  if (detail) detail.textContent = copy.detail;
+  connectionShown = connection;
+  renderConnectionCopy();
   if (endpoint) endpoint.textContent = connection.base || ('http://127.0.0.1:' + effectivePort());
   if (button) button.disabled = false;
   // 状态卡就地给出解法：只在「恢复自动配置」确实能解决当前状态时出现（用户手动覆盖过连接设置）。
@@ -677,6 +690,20 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // 手动“重新检测”本来就是 force=true，首次自动检测保持同一语义。
 loadSettings().then(() => refreshConnection(true));
 refreshUpdateCard();
+
+// 语言包是异步取的（i18n.js loadLocale），用户也能在本页直接换界面语言：applyToDocument 只重写挂
+// data-i18n 的静态节点，脚本按当前状态画的文案（连接卡、自动配置占位、更新卡、性能日志摘要、配色格）
+// 要自己按新语言重画（BUG-5906 同类；字幕字体下拉在 loadSubtitleStyle 里另行订阅）。
+if (self.fushiI18n && typeof self.fushiI18n.onChange === 'function') {
+  self.fushiI18n.onChange(() => {
+    applyAutoDefaultPlaceholders();
+    renderConnectionCopy();
+    refreshUpdateCard();
+    const perfPanel = $('lookupPerfPanel');
+    if (perfPanel && perfPanel.open) refreshLookupPerfLogs();
+    renderPaletteGrid();
+  });
+}
 
 // ── 配色主题（与 Fushi 本体同一套：跟随 Fushi / 预设 / 自定义，见 theme-palette.js / theme.js）──
 // 选中项写 extensionPalette；自定义主题列表写 extensionCustomThemes（每项 {id, name, seed,

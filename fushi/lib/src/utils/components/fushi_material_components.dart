@@ -65,6 +65,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadRole,
         fushiMastheadCompact,
         fushiMastheadRoleOf,
+        fushiPageTitleTextStyle,
         kFushiMastheadActionExtent,
         kFushiMastheadActionGap;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -86,6 +87,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // ── 「玻璃」设计系统的共享原语 ────────────────────────────────────────────
 //
@@ -1326,6 +1328,9 @@ class FushiSearchField extends StatelessWidget {
         onEditingComplete: _finishSubmit,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
+        selectionControls: fushiTextSelectionHandleControls(context),
+        contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+        magnifierConfiguration: fushiTextMagnifierConfiguration(context),
       ),
     );
   }
@@ -1450,6 +1455,9 @@ class FushiSearchField extends StatelessWidget {
               onEditingComplete: _finishSubmit,
               onChanged: onChanged,
               onSubmitted: onSubmitted,
+              selectionControls: fushiTextSelectionHandleControls(context),
+              contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+              magnifierConfiguration: fushiTextMagnifierConfiguration(context),
             ),
           );
         },
@@ -2003,7 +2011,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
       maxLength: widget.maxLength,
       inputFormatters: widget.inputFormatters,
       contextMenuBuilder:
-          widget.contextMenuBuilder ?? fushiDefaultTextContextMenuBuilder,
+          widget.contextMenuBuilder ?? fushiEditableTextContextMenuBuilder,
       contentInsertionConfiguration: widget.contentInsertionConfiguration,
       autocorrect: widget.autocorrect,
       keyboardType: widget.keyboardType,
@@ -4060,12 +4068,16 @@ class FushiPageHeader extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 // 玻璃设计系统：GlassLargeTitle 的大标题观感（更重、略收字距）。
-                style: isGlassDesign(context)
-                    ? tokens.type.pageTitle.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.4,
-                      )
-                    : tokens.type.pageTitle,
+                // 根页大标题叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
+                style: fushiPageTitleTextStyle(
+                  context,
+                  isGlassDesign(context)
+                      ? tokens.type.pageTitle.copyWith(
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                        )
+                      : tokens.type.pageTitle,
+                ),
               ),
             if (resolvedSubtitle != null)
               Padding(
@@ -5064,8 +5076,10 @@ Widget? fushiAppleNavLeading(Widget? leading) {
 ///
 /// iOS 27 / macOS 27：移动 17 / 桌面 15 semibold（[fushiAppleInlineTitleStyle]，
 /// macOS 工具栏标题不再用 20 bold 的窗口大字）。
+///
+/// 它是推出页的页名，叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
 TextStyle fushiAppleNavTitleStyle(BuildContext context) =>
-    fushiAppleInlineTitleStyle(context);
+    fushiPageTitleTextStyle(context, fushiAppleInlineTitleStyle(context));
 
 /// Apple 导航栏的标题块：单行标题（+ 可选单行副标题，13pt secondaryLabel），
 /// 移动端居中、桌面靠前。
@@ -7086,7 +7100,7 @@ class _FushiLogPanelState extends State<FushiLogPanel> {
     final Offset anchor = overlayBox != null && overlayBox.hasSize
         ? overlayBox.globalToLocal(rawAnchor)
         : rawAnchor;
-    return AdaptiveTextSelectionToolbar.buttonItems(
+    return FushiTextContextMenu(
       // TODO-1380/BUG-694：锚点自持（[_lastPointerDownGlobalPosition]），不读
       // selectableRegionState.contextMenuAnchors——其 glyph 回退路径对选区端点
       // 空断言，toolbar 重建即崩。null 分支不可达（菜单必由面板内 pointer down
@@ -7131,8 +7145,8 @@ class _FushiLogPanelState extends State<FushiLogPanel> {
                     onPointerUp: (_) => _scrollController.endPointerSelection(),
                     onPointerCancel: (_) =>
                         _scrollController.endPointerSelection(),
-                    child: SelectionArea(
-                      key: _selectionAreaKey,
+                    child: FushiSelectionArea(
+                      selectionAreaKey: _selectionAreaKey,
                       contextMenuBuilder: _buildContextMenu,
                       // BUG-1582：记住「当前有没有选区」，供
                       // [_dropStaleSelectionOnUserScroll] 短路。不进 setState——
@@ -7415,6 +7429,9 @@ class FushiEditorPanel extends StatelessWidget {
                 focusedBorder: InputBorder.none,
                 contentPadding: EdgeInsets.all(tokens.spacing.card),
               ),
+              selectionControls: fushiTextSelectionHandleControls(context),
+              contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+              magnifierConfiguration: fushiTextMagnifierConfiguration(context),
             ),
             Positioned(
               top: tokens.spacing.gap,
@@ -8200,6 +8217,11 @@ class FushiCompactSearchRow extends StatelessWidget {
                 textInputAction: TextInputAction.search,
                 hintLocales: hintLocales,
                 onSubmitted: (_) => _submit(),
+                selectionControls: fushiTextSelectionHandleControls(context),
+                contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+                magnifierConfiguration: fushiTextMagnifierConfiguration(
+                  context,
+                ),
               ),
             ),
             if (keyboardSuffix != null) keyboardSuffix,

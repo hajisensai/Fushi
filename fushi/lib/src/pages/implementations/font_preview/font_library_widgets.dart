@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // =============================================================================
 // 字体库（设置 › 外观与交互 › 排版 › 字体库）的样张卡、详情面板与样例工具条。
@@ -1106,7 +1107,7 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
       if (entry.path != null)
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: SelectableText(
+          child: FushiSelectableText(
             entry.path!,
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,

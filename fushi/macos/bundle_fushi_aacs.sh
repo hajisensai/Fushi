@@ -21,7 +21,7 @@ cmake -S "$source_dir" -B "$build_dir" \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.4}"
 cmake --build "$build_dir" --target fushi_aacs --config Release
 
-built="$(find "$build_dir" -type f -name "$name" | head -n 1)"
+built="$(find "$build_dir" -type f -name "$name" | sed -n 1p)"
 if [[ -z "$built" ]]; then
   echo "error: $name was not produced under $build_dir" >&2
   exit 1

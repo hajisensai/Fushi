@@ -36,6 +36,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         FushiCardItem,
         kFushiOptAudio,
         kFushiOptFreq,
+        kFushiOptStrokes,
         kFushiOptLabel,
         kFushiOptPitch,
         kFushiOptTranslation;
@@ -49,6 +50,7 @@ import 'package:fushi/src/anki/card_source_router.dart'
 import 'package:fushi/src/models/app_model.dart' show appProvider;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/font_face_weight.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_kanji_stroke_tiles.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_source_jump.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_video_clip.dart';
@@ -81,6 +83,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
@@ -501,12 +504,13 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView> {
   /// 选中了上方的例句；平台视图要等这些识别器放弃（越过触摸阈值）才拿到拖动，释义滚动一顿
   /// 一跳。现在选区只包原生文字列（mainAxisSize.min，不含留白），释义 WebView 是它的兄弟、
   /// 不在它的子树里；WebView 自己声明手势（[srsCardFaceGestureRecognizers]）。
-  Widget _selectable(Widget child, {FocusNode? focusNode}) => SelectionArea(
-    focusNode: focusNode ?? _selectionFocus,
-    // 复习时编辑：原生区选中的文字交给复习页。
-    onSelectionChanged: srsCardSelectionReporter(widget.face),
-    child: child,
-  );
+  Widget _selectable(Widget child, {FocusNode? focusNode}) =>
+      FushiSelectionArea(
+        focusNode: focusNode ?? _selectionFocus,
+        // 复习时编辑：原生区选中的文字交给复习页。
+        onSelectionChanged: srsCardSelectionReporter(widget.face),
+        child: child,
+      );
 
   // ---------------------------------------------------------------- 正面
 
@@ -607,7 +611,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView> {
           rubyStyle: s.text(
             s.tokens.hero,
             scale: _heroScale(s, c) * _kSrsRubyRatio,
-            color: s.muted,
+            color: s.ruby,
           ),
           textAlign: TextAlign.center,
           lookup: true,
@@ -883,16 +887,51 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView> {
         (c.maxWidth * 0.10).clamp(min, s.sizeOf(s.tokens.termMax)) /
         min *
         s.appearance.termScale;
-    return SrsRubyText(
+    final TextStyle termStyle = s.term(s.tokens.termMin, scale: scale);
+    final Widget term = SrsRubyText(
       key: const ValueKey<String>('srs-fushi-term'),
       segments: segs,
-      style: s.term(s.tokens.termMin, scale: scale),
+      style: termStyle,
       rubyStyle: s.text(
         s.tokens.termMin,
         scale: scale * _kSrsRubyRatio,
-        color: s.muted,
+        color: s.ruby,
       ),
       lookup: true,
+    );
+    // 汉字笔顺（拍板台 MrB2IVwbj_）：外观开关或词条区块的 strokes 选项（导出到 Anki 也生效的
+    // 那一个）任一开着就在词条旁画；放不下时折到下一行。
+    final bool strokes =
+        s.appearance.kanjiStrokeOrder ||
+        (_plan.itemOf(FushiCardBlock.term)?.flag(kFushiOptStrokes) ?? false);
+    if (!strokes) return term;
+    final double size = (termStyle.fontSize ?? 32) * 1.25;
+    return Wrap(
+      spacing: s.gap,
+      runSpacing: s.gap / 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        term,
+        SrsKanjiStrokeTiles(
+          text: segs.map((SrsInline x) => x.text).join(),
+          style: SrsKanjiStrokeStyle(
+            size: size,
+            ink: s.scheme.onSurface,
+            activeInk: s.scheme.primary,
+            number: s.scheme.primary,
+            guide: s.scheme.outlineVariant.withValues(alpha: 0.6),
+            tile: s.tokens.surface1(s.scheme),
+            radius: s.tokens.radiusSmall,
+            credit: s.text(
+              s.tokens.termMin,
+              scale: 0.34,
+              height: 1.2,
+              color: s.muted,
+              ui: true,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1087,7 +1126,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView> {
       rubyStyle: s.text(
         s.tokens.ruby,
         scale: s.appearance.textScale,
-        color: s.muted,
+        color: s.ruby,
       ),
       emphasis: s.scheme.primary,
       textAlign: centered ? TextAlign.center : TextAlign.start,
@@ -1539,6 +1578,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView> {
               sel.text,
               occurrence: sel.occurrence,
               definitionsOnly: true,
+              speech: sel.speech,
             ),
           ),
   );
@@ -1764,6 +1804,9 @@ class _SrsCardStyle {
   final String? languageCode;
 
   Color get muted => scheme.onSurfaceVariant;
+
+  /// 卡片自带注音（词条 / 例句的 ruby）的颜色：默认跟随 [muted]，可在外观里单独设。
+  Color get ruby => srsCardRubyColor(appearance, scheme);
 
   double get gap => tokens.gap(appearance.density);
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -16,6 +17,7 @@ import 'package:fushi/src/media/video/video_screenshot_destination.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_orientation_policy.dart'
     show VideoEntryOrientation;
+import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/media/video/video_settings_cli.dart';
@@ -37,6 +39,8 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/shortcut_settings_page.dart';
+import 'package:fushi/src/pages/implementations/video_remote/video_remote_control_editor.dart'
+    show VideoRemoteControlEditor;
 import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutScope;
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
@@ -755,6 +759,17 @@ SettingsDestination buildVideoDestination() {
           ),
           // 「重置控件布局」原独占一个「控件」section（仅此一项）；单项撑一个分区
           // 是欠填充结构，并入「控制与手势」尾部。面板里归「控制」分类、排在拖拽编辑器后。
+          // 不在播放器里时（设置页）也能改控制条布局：host-less 编辑器收在子页，
+          // 「设置 › 外观 › 自定义布局」链到同一子页（反馈 JONk4qmF8V）。播放中面板
+          // 里仍是就地编辑器（video.player.controls_editor，改动当场生效）。
+          SettingsNavigationItem(
+            id: 'video.controls.open_control_layout',
+            title: t.settings_custom_layouts_video_controls,
+            subtitle: t.settings_custom_layouts_video_controls_hint,
+            icon: FushiIcons.dashboardCustomize,
+            visible: (SettingsContext c) => !videoHostVisible(c),
+            child: buildVideoControlLayoutSettingsDestination,
+          ),
           SettingsActionItem(
             id: 'video.controls.reset_layout',
             title: t.video_control_reset_layout,
@@ -1676,6 +1691,101 @@ SettingsDestination buildVideoDestination() {
         ],
       ),
     ],
+  );
+}
+
+/// 「视频 › 控制条布局」子页（不在播放器里时用）：编辑器直接读写偏好，下次打开
+/// 视频生效。子页共用父分类 id。
+SettingsDestination buildVideoControlLayoutSettingsDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.video,
+    title: t.settings_custom_layouts_video_controls,
+    summary: t.settings_custom_layouts_video_controls_hint,
+    icon: FushiIcons.dashboardCustomize,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'video.section.control_layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'video.controls.layout_editor',
+            searchTitle: t.settings_custom_layouts_video_controls,
+            cliValue: videoControlLayoutCli,
+            builder: buildVideoControlLayoutSettingsEditor,
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 「视频 › 沉浸模式按钮」子页（不在播放器里时用，「外观 › 自定义布局」链入）：
+/// 编辑器直接读写偏好，下次打开视频生效。子页共用父分类 id。
+SettingsDestination buildVideoImmersiveLayoutSettingsDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.video,
+    title: t.video_control_immersive_layout_title,
+    summary: t.settings_custom_layouts_video_immersive_hint,
+    icon: FushiIcons.dashboardCustomize,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'video.section.immersive_layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'video.controls.immersive_layout_editor',
+            searchTitle: t.video_control_immersive_layout_title,
+            cliValue: videoImmersiveControlLayoutCli,
+            builder: buildVideoImmersiveControlLayoutSettingsEditor,
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 「视频 › 遥控器按钮」子页（「外观 › 自定义布局」链入）：遥控页控制卡的按钮
+/// 布局，与遥控页 ⋯ 菜单「自定义按钮」同一个编辑器、同一份偏好
+/// `video_remote_control_layout`。子页共用父分类 id。
+SettingsDestination buildVideoRemoteLayoutSettingsDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.video,
+    title: t.settings_custom_layouts_video_remote,
+    summary: t.video_remote_control_editor_hint,
+    icon: FushiIcons.dashboardCustomize,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'video.section.remote_layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'video.remote.control_layout_editor',
+            searchTitle: t.settings_custom_layouts_video_remote,
+            builder: buildVideoRemoteControlLayoutSettingsEditor,
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 遥控器按钮布局编辑器（设置页版）：直接读写偏好，开着的遥控页经偏好通知重建。
+/// 与遥控页 sheet 同一写法：本地先换布局再异步落盘。
+Widget buildVideoRemoteControlLayoutSettingsEditor(SettingsContext context) {
+  final PreferencesRepository prefs = context.appModel.prefsRepo;
+  VideoRemoteControlLayout current = prefs.videoRemoteControlLayout;
+  return StatefulBuilder(
+    builder: (BuildContext buildContext, StateSetter setState) {
+      return VideoRemoteControlEditor(
+        layout: current,
+        isTouchControls: !isDesktopPlatform,
+        onLayoutChanged: (VideoRemoteControlLayout next) {
+          if (next == current) return;
+          setState(() => current = next);
+          unawaited(prefs.setVideoRemoteControlLayout(next));
+        },
+      );
+    },
   );
 }
 

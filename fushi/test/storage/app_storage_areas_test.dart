@@ -286,6 +286,10 @@ void main() {
         StorageEntryDeletability.no,
       ),
       'srs_backups': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'combo_migration_backups': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'sync-data': (StorageCategoryId.database, StorageEntryDeletability.no),
       'backups': (StorageCategoryId.database, StorageEntryDeletability.no),
       'gpu_runtime': (StorageCategoryId.models, StorageEntryDeletability.no),
@@ -295,6 +299,8 @@ void main() {
         StorageCategoryId.models,
         StorageEntryDeletability.no,
       ),
+      // 汉字笔顺数据（KanjiVG）：删除走外观页「笔顺数据」行。
+      'kanji_strokes': (StorageCategoryId.models, StorageEntryDeletability.no),
       'music_analysis_models': (
         StorageCategoryId.models,
         StorageEntryDeletability.no,

@@ -212,6 +212,12 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/test/srs/srs_media_store_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/srs/srs_style_dedup_app_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/srs/srs_sync_scheduler_test.dart': (sites: 3, reason: _fixture),
+  'fushi/test/srs/kanji_stroke_library_test.dart': (
+    sites: 1,
+    reason:
+        '行 71 列 kanjiStrokeSvgDirOf(tmp.path)：被测对象按测试自建的临时根算出的解包目录'
+        '（经 lib 函数，数据流追不到 systemTemp），不是仓库树',
+  ),
   'fushi/test/storage/data_root_migrator_fast_resume_test.dart': (
     sites: 1,
     reason: _fixture,
@@ -277,6 +283,12 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/site_previews/fetch_library_fixtures.dart': (
+    sites: 1,
+    reason:
+        '行 1481 dirSize 递归列命令行 --out 给的输出目录（运行时参数）算产物体积，'
+        '不是仓库树；这是抓取官网预览素材的命令行入口，不被测试 import',
+  ),
   'fushi/tool/sched/sched_dist_job.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_worker_scripts.dart': (
     sites: 1,

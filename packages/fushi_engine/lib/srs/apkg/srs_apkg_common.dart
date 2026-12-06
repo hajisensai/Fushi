@@ -20,6 +20,7 @@ const List<String> srsFushiExtDeckKeys = <String>[
   SrsFieldKeys.deckMaxInterval,
   SrsFieldKeys.deckAutoplay,
   SrsFieldKeys.deckReplayQuestion,
+  SrsFieldKeys.deckTtsFill,
   SrsFieldKeys.deckRwkvQueue,
   SrsFieldKeys.deckNewPlan,
   SrsFieldKeys.deckReviewOrder,

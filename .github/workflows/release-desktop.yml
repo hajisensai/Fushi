@@ -2602,8 +2602,8 @@ jobs:
           # Windows job has the same gate for the same reason).
           codesign --force --deep --sign - --timestamp=none "$app_dir"
           codesign --verify --deep --strict --verbose=2 "$app_dir"
-          "$target_dir/ffmpeg" -hide_banner -version | head -n 1
-          "$target_dir/ffprobe" -hide_banner -version | head -n 1
+          "$target_dir/ffmpeg" -hide_banner -version | sed -n 1p
+          "$target_dir/ffprobe" -hide_banner -version | sed -n 1p
           ls -lh "$target_dir/ffmpeg" "$target_dir/ffprobe"
           # The programs must load the player's frameworks from the bundle itself.
           python3 tool/ffmpeg-unified/verify_ffmpeg_capabilities.py \
@@ -2809,7 +2809,7 @@ jobs:
           done < <(security list-keychains -d user)
           security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KEYCHAINS
           IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
-            | grep 'Developer ID Application' | head -n 1 | sed 's/.*) \([0-9A-F]*\) ".*/\1/')"
+            | grep 'Developer ID Application' | sed -n 1p | sed 's/.*) \([0-9A-F]*\) ".*/\1/')"
           if [ -z "$IDENTITY" ]; then
             echo "::error title=No Developer ID identity::MACOS_DEVELOPER_ID_P12_BASE64 does not contain a 'Developer ID Application' certificate with its private key."
             security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
@@ -3535,7 +3535,7 @@ jobs:
             GNUPG="$RUNNER_TEMP/flatpak-gnupg"
             mkdir -p -m 700 "$GNUPG"
             printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --homedir "$GNUPG" --batch --import
-            KEY_ID="$(gpg --homedir "$GNUPG" --batch --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
+            KEY_ID="$(gpg --homedir "$GNUPG" --batch --list-secret-keys --with-colons | awk -F: '/^fpr/ && !n++ {print $10}')"
             echo "key_id=$KEY_ID" >> "$GITHUB_OUTPUT"
             echo "gnupg=$GNUPG" >> "$GITHUB_OUTPUT"
             SIGNED=true
@@ -4237,7 +4237,7 @@ jobs:
           done < <(security list-keychains -d user)
           security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KEYCHAINS
           IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
-            | grep 'Apple Distribution' | head -n 1 | sed 's/.*) \([0-9A-F]*\) ".*/\1/')"
+            | grep 'Apple Distribution' | sed -n 1p | sed 's/.*) \([0-9A-F]*\) ".*/\1/')"
           if [ -z "$IDENTITY" ]; then
             echo "::error title=No Apple Distribution identity::IOS_DIST_CERT_P12_BASE64 does not contain an 'Apple Distribution' certificate with its private key. A 'Apple Development' cert cannot sign an App Store build."
             security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
@@ -4270,7 +4270,7 @@ jobs:
           APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$PROFILE_PLIST")"
           PROFILE_BUNDLE_ID="${APP_ID#*.}"
           EXPECTED_BUNDLE_ID="$(sed -n 's/.*PRODUCT_BUNDLE_IDENTIFIER = \(.*\);/\1/p' \
-            fushi/ios/Runner.xcodeproj/project.pbxproj | grep -v -e RunnerTests -e '\.widgets$' | head -n 1)"
+            fushi/ios/Runner.xcodeproj/project.pbxproj | grep -v -e RunnerTests -e '\.widgets$' | sed -n 1p)"
           if [ "$PROFILE_BUNDLE_ID" != "$EXPECTED_BUNDLE_ID" ]; then
             echo "::error title=Provisioning profile mismatch::Profile is for '$PROFILE_BUNDLE_ID' but Runner builds '$EXPECTED_BUNDLE_ID'. A wildcard profile cannot be used for App Store distribution."
             exit 1
@@ -5200,7 +5200,7 @@ jobs:
           GNUPG="$RUNNER_TEMP/flatpak-gnupg"
           mkdir -p -m 700 "$GNUPG"
           printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --homedir "$GNUPG" --batch --import
-          KEY_ID="$(gpg --homedir "$GNUPG" --batch --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
+          KEY_ID="$(gpg --homedir "$GNUPG" --batch --list-secret-keys --with-colons | awk -F: '/^fpr/ && !n++ {print $10}')"
           URL="${REPO_URL_OVERRIDE:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}}"
           tar -C build -xf build/flatpak-repo.tar
           docker build -t fushi-flatpak-build tool/linux/flatpak

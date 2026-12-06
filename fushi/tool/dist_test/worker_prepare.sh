@@ -98,7 +98,7 @@ fi
 # switched SDK: a network step like pub get.
 phase "flutter sdk" 300 1800
 want=$(sed -n 's/.*"flutter": *"\([^"]*\)".*/\1/p' fushi/.fvmrc)
-have=$(flutter --version | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | head -1)
+have=$(flutter --version | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | sed -n 1p)
 if [ "$want" != "$have" ]; then
   echo "error: this worker runs Flutter '$have', fushi/.fvmrc pins '$want'" >&2
   exit 3

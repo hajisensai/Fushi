@@ -67,7 +67,7 @@ DictionaryPopupLayer _layer({
     onTextSelected: (String _, Rect __, List<Object?> ___, String ____) {},
     onLinkClick: (String _, Rect __) {},
     onMineEntry: (Map<String, String> _) async => const MinePopupResult(),
-    onDuplicateCheck: (String _, String __) async => false,
+    onDuplicateCheck: (String _, String __, _) async => false,
     enableSwipeToClose: enableSwipeToClose,
     headerWidget: headerWidget,
     onClose: onClose,

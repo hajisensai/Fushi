@@ -1,7 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/immersion_capture_channel.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
@@ -16,6 +19,27 @@ ImmersionMinePayload _payload({Uint8List? shot}) => ImmersionMinePayload(
 
 void main() {
   group('buildImmersionRequest', () {
+    // 拍板台 design-di6Ket2Np7-web-queue：扩展上报的主字幕原文进落卡请求。
+    test('扩展 /api/mine 的 subtitleTracks 原样进 request', () {
+      const SubtitleTrackTexts tracks = SubtitleTrackTexts(primary: '走る');
+      final req = buildImmersionRequest(
+        ImmersionMinePayload(
+          fields: const {'expression': '走る'},
+          sentence: 's',
+          subtitleTracks: tracks,
+          netflixVideoId: '81',
+          clipStartMs: 1000,
+          clipEndMs: 3000,
+        ),
+        ImmersionCaptureResult(
+          gifBytes: Uint8List.fromList([1]),
+          audioBytes: Uint8List.fromList([2]),
+        ),
+        audioExpected: true,
+      );
+      expect(req.subtitleTracks, tracks);
+    });
+
     // ── BUG-2080：卡面时间窗 vs 抽取意图，两层语义拆开 ──────────────────────
     //
     // 修复前这里硬编码 `clipStartMs: 0, clipEndMs: 0`，因为当时 `hasRange` 就是
@@ -85,7 +109,7 @@ void main() {
         expect(req.providedAudioBytes, [2]);
         expect(
           req.providedAudioName,
-          'netflix_audio.${immersionMiningAudioExtension()}',
+          'netflix_audio.${SentenceAudioFormat.aac.extension}',
         );
         expect(req.requireAudio, true);
         expect(req.mediaSource, isNull);
@@ -119,7 +143,7 @@ void main() {
       expect(req.providedAudioBytes, [2]);
       expect(
         req.providedAudioName,
-        'netflix_audio.${immersionMiningAudioExtension()}',
+        'netflix_audio.${SentenceAudioFormat.aac.extension}',
       );
       expect(req.requireAudio, true);
     });

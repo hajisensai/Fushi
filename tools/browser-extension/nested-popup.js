@@ -156,8 +156,8 @@
     if (container.classList) container.classList.toggle('fushi-glass', glass);
     // 预设 / 自定义调色板下弹窗颜色项按扩展主题覆盖（见 content.js fushiApplyTheme）。
     if (window.fushiTheme && typeof window.fushiTheme.applyPopupPalette === 'function') {
-      window.fushiTheme.applyPopupPalette(container, scheme);
-      window.fushiTheme.applyPopupPalette(document.documentElement, scheme);
+      window.fushiTheme.applyPopupPalette(container, scheme, theme);
+      window.fushiTheme.applyPopupPalette(document.documentElement, scheme, theme);
     }
     if (window.fushiTheme && typeof window.fushiTheme.applyPopupStyle === 'function') {
       window.fushiTheme.applyPopupStyle(container, theme['--fushi-glass'] === '0');

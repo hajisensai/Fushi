@@ -1602,19 +1602,6 @@ bool isSafeDistTestPath(String path) =>
         kDistItestPathPattern.hasMatch(path)) &&
     !path.split('/').contains('..');
 
-/// The path form of a generation-11 analyze request (relative to fushi/,
-/// lib/ test/ tool/ ... only). A generation-12 daemon still sends it, in
-/// that form, for a client of generation 11, whose snapshot's
-/// worker_analyze.sh reads nothing else ([SchedAnalyzeWork.legacy]). A
-/// registered compatibility layer (docs/bugs/BUG-5737): dropped with it once
-/// tasks.jsonl has no `legacyAnalyzeFrom` line for 7 days in a row.
-final RegExp kDistAnalyzePathPattern = RegExp(
-  r'^(lib|test|tool|integration_test|test_driver|bin)(/[A-Za-z0-9_.-]+)*/?$',
-);
-
-bool isSafeDistAnalyzePath(String path) =>
-    kDistAnalyzePathPattern.hasMatch(path) && !path.split('/').contains('..');
-
 /// A path an analyze job may name, relative to the checkout root: a dist
 /// package directory ([isDistPackageDir]) or a file / directory inside it,
 /// every segment plain (letters, digits, `_.-`, not starting with `.` or

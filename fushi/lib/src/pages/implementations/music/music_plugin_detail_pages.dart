@@ -107,7 +107,7 @@ List<Widget> _introBlocks(BuildContext context, String raw) => <Widget>[
         padding: EdgeInsets.only(
           bottom: FushiDesignTokens.of(context).spacing.gap,
         ),
-        child: SelectableText(b.text, style: context.fushiType.bodyMedium),
+        child: FushiSelectableText(b.text, style: context.fushiType.bodyMedium),
       ),
     },
 ];

@@ -106,5 +106,28 @@ void main() {
             '停在 GameInput 锁里的轮询线程 —— 那是把崩溃换成卡死。',
       );
     });
+
+    test('XInput 线程（OnotMzNmJ-）同样在析构里处置，且走「只停不发」档', () {
+      // xinput_thread 也是这个全局对象的 std::thread 成员，而且它不依赖
+      // GameInput.dll —— 只要 init() 跑过就一定 joinable，漏处置就是同一个崩溃。
+      expect(header, contains('std::thread xinput_thread;'));
+      final int start = source.indexOf('Gamepads::~Gamepads()');
+      final int bodyStart = source.indexOf('{', start);
+      final String body = source.substring(
+        bodyStart,
+        source.indexOf('\n}', bodyStart),
+      );
+      expect(body, contains('xinput_thread'));
+      expect(
+        body,
+        contains('kXInputStopExit'),
+        reason: '退出期 CRT 已在拆解，XInput 线程不能再补发松开 / 碰 event_emitter',
+      );
+      expect(
+        body,
+        isNot(contains('xinput_shutdown')),
+        reason: 'xinput_shutdown 会补发事件',
+      );
+    });
   });
 }

@@ -6,11 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_clip_subtitle_image.dart'
     show kClipSubtitleMaxWidthFraction;
+import 'package:fushi/src/media/video/video_orientation_policy.dart'
+    show VideoPortraitLayoutKind, resolveVideoPortraitLayout;
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart' show isMobilePlatform;
 
 /// 预览里的日文示例台词。字幕查词 / 制卡的内容语言是日文，示例用日文才能看出
 /// 字体回退链、字重与投影在假名 / 汉字上的真实效果；不随界面语言翻译。
@@ -179,6 +182,7 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
     final double fontSize = videoSubtitleEffectiveFontSize(
       style.fontSize,
       window.isEmpty ? area : window,
+      surface: _subtitleSurfaceIn(window, area),
     );
     final ColorScheme cs = Theme.of(context).colorScheme;
     // 颜色 null（TODO-051 之前的旧数据）的回退与播放页一致：正文固定白（#2312）、
@@ -341,6 +345,21 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
       padding.clamp(0, kVideoSubtitleMaxPadding).toDouble();
 
   /// 当前窗口里一段 16:9 视频（contain）会占的显示区。
+  /// 播放页上字幕层所在的那块画面：手机竖屏学习版式里是视频条（= 预览画布 [area]，
+  /// 字号与视频条同比缩小），其余情况字幕层铺满整个窗口。判据与播放页同一个
+  /// [resolveVideoPortraitLayout]（预览没有片源，按 16:9 算）。
+  Size _subtitleSurfaceIn(Size window, Size area) {
+    if (window.isEmpty) return area;
+    final VideoPortraitLayoutKind kind = resolveVideoPortraitLayout(
+      mobile: isMobilePlatform,
+      screen: window,
+      videoAspectRatio: null,
+      showSubtitleList: _appModel!.prefsRepo.videoPortraitSubtitleList,
+      miniSurface: false,
+    );
+    return kind == VideoPortraitLayoutKind.none ? window : area;
+  }
+
   static Size _videoAreaIn(Size window) {
     if (window.isEmpty) return _kFallbackVideoArea;
     final double width = window.width;

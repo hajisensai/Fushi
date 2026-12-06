@@ -69,14 +69,18 @@
   if (EMBED) document.documentElement.classList.add('fushi-embed');
   // 嵌入（手机抽屉）模式头部原本叠了标题+工具排+选轨+时轴偏移三四行，把列表挤得没法看。
   // 加一个折叠钮：折叠后只留工具排（＋J A− A＋ AS ⚙），列表近乎占满；再点恢复。
+  var renderFoldLabels = null; // 折叠钮的 title / aria-label（只有 embed 有），换语言时重画
   if (EMBED) {
     var foldTitleRow = document.querySelector('.title-row');
     if (foldTitleRow) {
       var foldBtn = document.createElement('button');
       foldBtn.type = 'button';
       foldBtn.className = 'hdr-fold';
-      foldBtn.title = tr('sp_fold_title');
-      foldBtn.setAttribute('aria-label', tr('sp_fold_aria_label'));
+      renderFoldLabels = function () {
+        foldBtn.title = tr('sp_fold_title');
+        foldBtn.setAttribute('aria-label', tr('sp_fold_aria_label'));
+      };
+      renderFoldLabels();
       // 折叠钮字形：Material Symbols Rounded（icons.js 先于本文件装入）；拿不到时退回文字三角。
       var setFoldGlyph = function (folded) {
         var glyph = typeof window.fushiIcon === 'function'
@@ -419,7 +423,7 @@
     if (scheme === 'dark' || scheme === 'light') lookupContainer.setAttribute('data-theme', scheme);
     // 预设 / 自定义调色板下弹窗颜色项按扩展主题覆盖（见 content.js fushiApplyTheme）。
     if (window.fushiTheme && typeof window.fushiTheme.applyPopupPalette === 'function') {
-      window.fushiTheme.applyPopupPalette(lookupContainer, scheme);
+      window.fushiTheme.applyPopupPalette(lookupContainer, scheme, theme);
     }
     // M3E 视觉层（与页面弹窗同一开关，见 theme.js applyPopupStyle）。
     if (window.fushiTheme && typeof window.fushiTheme.applyPopupStyle === 'function') {
@@ -2081,6 +2085,21 @@
       } catch (_) { embedVerifyBusy = false; /* 保持哨兵 + 空 tab = fail-closed */ }
     };
     requestEmbedAttestation();
+  }
+
+  // 语言包是异步取的（i18n.js loadLocale）：脚本按状态画的文案（状态行、选轨后缀、空列表提示、
+  // 行 title、收藏钮、折叠钮）在到货前按内置英文画完，选轨与行只在状态变时重建，会一直停在英文。
+  // 语言一变按当前状态整体重画（与工具栏面板同一做法，BUG-5906 同类）。
+  if (window.fushiI18n && typeof window.fushiI18n.onChange === 'function') {
+    window.fushiI18n.onChange(function () {
+      if (renderFoldLabels) renderFoldLabels();
+      paintVideoFavorite();
+      renderCues();
+      if (!currentState) return;
+      trackSig = '~'; // 选轨指纹不含语言：清掉才会按新语言重建 option
+      favoriteRev = -1; // 行重建后按最新快照重画星与收藏钮
+      applyState(currentState, false);
+    });
   }
 
   refresh(true);

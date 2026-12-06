@@ -244,13 +244,19 @@ abstract class _VideoPlaybackDriver {
   /// 本页能跑网页档字幕生成管线（先从页面取媒体地址拉整集音频）。
   bool get canRunPageSubtitlePipeline;
 
+  /// 页面上的主视频是 EME 加密流（DRM）：音频客观拉不出来，字幕生成管线永远跑不了。
+  /// 只有网页档知道（页面快照的 `encrypted`）；本机 / 远端流恒 false。
+  bool get pageMediaEncrypted;
+
   /// 网页档的生成管线能从页面拿到带画面的媒体地址（「参考画面」可用）。
   Future<bool> hasPageSubtitleFrameInput();
 
-  /// 字幕工作台「生成字幕」嵌进来的选项面板。
+  /// 字幕工作台「生成字幕」嵌进来的选项面板。[autoFetchAudio]：要先拉整集音频的面板
+  /// （在线流 / 网页档）打开即开拉，不等用户点（[_VideoSubtitle._openSubtitleStudio]）。
   Future<WidgetBuilder?> subtitleStudioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
+    bool autoFetchAudio = false,
   });
 
   /// 打开字幕生成管线（[session] 是发起时那一程）。
@@ -350,6 +356,12 @@ abstract class _VideoPlaybackDriver {
 
   int get debugVideoHeight;
   Future<String?> debugEvalJs(String js);
+
+  /// 网页档当前的播放方式（「制卡优先」/「画质优先」）；播放器档为 null。
+  WebVideoHosting? get debugWebHosting;
+
+  /// 「制卡优先」档截取链路体检（BUG-5893）；播放器档为 null。
+  Future<WebVideoCaptureStats?> debugWebCaptureStats();
 
   /// 退页收尾本 driver 持有的资源。
   void dispose();
@@ -603,13 +615,21 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
   bool get canRunPageSubtitlePipeline => false;
 
   @override
+  bool get pageMediaEncrypted => false;
+
+  @override
   Future<bool> hasPageSubtitleFrameInput() async => false;
 
   @override
   Future<WidgetBuilder?> subtitleStudioPanel(
     VideoPlayerController controller, {
     required VideoSubtitleInAppTranscribe? inApp,
-  }) => subtitleRoute.studioPanel(controller, inApp: inApp);
+    bool autoFetchAudio = false,
+  }) => subtitleRoute.studioPanel(
+    controller,
+    inApp: inApp,
+    autoFetchAudio: autoFetchAudio,
+  );
 
   @override
   Future<void> openSubtitlePipeline(
@@ -686,6 +706,12 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
 
   @override
   Future<String?> debugEvalJs(String js) async => null;
+
+  @override
+  WebVideoHosting? get debugWebHosting => null;
+
+  @override
+  Future<WebVideoCaptureStats?> debugWebCaptureStats() async => null;
 
   @override
   void dispose() {}

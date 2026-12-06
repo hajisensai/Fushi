@@ -44,12 +44,14 @@ void main() {
     expect(start, isNonNegative);
     final int end = view.indexOf('Future<void> importFolder() async {', start);
     final String addSource = view.substring(start, end);
-    expect(
-      addSource,
-      contains('hint: importNetworkTransportsSummary(widget.kind)'),
-    );
+    // 模块下每种来源各出选项（[_addOptionsFor]），网络项的说明按该种类的传输派生。
+    expect(addSource, contains('hint: importNetworkTransportsSummary(kind)'));
+    expect(addSource, contains('if (kind.networkTransports.isNotEmpty)'));
     expect(view, isNot(contains('media_source_network_subtitle')));
-    // 网络表单的协议分段也从同一真相源取。
-    expect(view, contains('widget.kind.networkTransports'));
+    // 网络表单的协议分段也从同一真相源取（按要加的种类）。
+    expect(
+      view,
+      contains('final List<String> transports = kind.networkTransports;'),
+    );
   });
 }

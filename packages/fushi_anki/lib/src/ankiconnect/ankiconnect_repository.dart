@@ -14,6 +14,7 @@ import '../anki_models.dart';
 import '../anki_remote_media_http.dart';
 import '../anki_note_type_definition.dart';
 import '../base_anki_repository.dart';
+import '../mining_request_overrides.dart';
 import '../card_source_link.dart' show AnkiSourceNote;
 import '../lapis_note_type.dart';
 import '../lapis_styling.dart';
@@ -417,8 +418,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    final settings = await loadSettings();
-    final service = _serviceForSettings(settings);
+    final AnkiSettings loaded = await loadSettings();
+    final service = _serviceForSettings(loaded);
 
     // 「高级制卡」的卡组覆盖在 payload 里，所以目标卡组必须在 payload 解析**之后**
     // 才能定（见 resolveTargetDeck）。解析失败时沿用旧的判定次序：设置里根本没有
@@ -428,7 +429,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       final json = Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map);
       payload = AnkiMiningPayload.fromJson(json);
     } catch (e, stack) {
-      if (resolveSelectedDeck(settings) == null) {
+      if (resolveSelectedDeck(loaded) == null) {
         return const MineOutcome.notConfigured();
       }
       return MineOutcome.failure(
@@ -437,6 +438,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         stackTrace: stack,
       );
     }
+    // 这一次的制卡方案（笔记类型 / 字段模板）叠到设置上，下面一律用这一份。
+    final AnkiSettings settings = loaded.forRequest(payload.overrides);
 
     // 覆盖卡组命中时即便设置里没选卡组也能落卡：它本就取自 availableDecks，是用户
     // 这一次明确挑的；没有覆盖 / 没命中 → 退回设置卡组，为空仍是 notConfigured。
@@ -742,7 +745,23 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     required AnkiMiningContext context,
   }) async {
     try {
-      final settings = await loadSettings();
+      final AnkiMiningPayload payload;
+      try {
+        final json = Map<String, dynamic>.from(
+          jsonDecode(rawPayloadJson) as Map,
+        );
+        payload = AnkiMiningPayload.fromJson(json);
+      } catch (e, stack) {
+        return MineOutcome.failure(
+          'Invalid card data (payload parse failed): $e',
+          error: e,
+          stackTrace: stack,
+        );
+      }
+      // 制卡方案换了笔记类型时，覆写目标也必须是那种笔记类型（下面的类型守卫）。
+      final AnkiSettings settings = (await loadSettings()).forRequest(
+        payload.overrides,
+      );
       final service = _serviceForSettings(settings);
       // 现有字段名是整体替换的清单来源；读不到（已删 / 不可达）就没法保证
       // 「每个字段都被写」，明确失败而不是退回只写映射字段的半覆盖。
@@ -782,20 +801,6 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           noteId,
           context,
           existingFields: existingFields,
-        );
-      }
-
-      final AnkiMiningPayload payload;
-      try {
-        final json = Map<String, dynamic>.from(
-          jsonDecode(rawPayloadJson) as Map,
-        );
-        payload = AnkiMiningPayload.fromJson(json);
-      } catch (e, stack) {
-        return MineOutcome.failure(
-          'Invalid card data (payload parse failed): $e',
-          error: e,
-          stackTrace: stack,
         );
       }
 
@@ -909,7 +914,24 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   /// [isDuplicate] 再把它折成 `false`（渲染路径的 fail-soft 口径不变）；离线已制卡
   /// 缓存据 `null` 退回本地词表。
   @override
-  Future<bool?> probeDuplicate(String expression, String reading) async {
+  Future<bool?> probeDuplicate(String expression, String reading) =>
+      _probeDuplicate(expression, reading, null);
+
+  /// 制卡方案按钮的 ✓（拍板台 b1JDe8McbS）：与一键「+」同一条判据，只是卡组 / 笔记类型 /
+  /// 第一字段值按这一次的方案算（[AnkiSettings.forRequest] / `duplicateKeyFor`）。
+  @override
+  Future<bool> isDuplicateFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async => (await _probeDuplicate(expression, reading, overrides)) ?? false;
+
+  /// [probeDuplicate] 的本体；[overrides] 为 null = 一键「+」的口径。
+  Future<bool?> _probeDuplicate(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async {
     // 不可达冷却窗内直接判「没问到」（BUG-1302）。查重是渲染路径上**逐词条**发起的
     // 装饰性探测：popup.js 的 createEntryHeader 对结果里每个词条都发一次 duplicateCheck
     // 桥调用，AnkiConnect 主机被防火墙静默丢包 / VPN 断开 / 配成了远程不在线的主机时，
@@ -929,14 +951,20 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       if (DateTime.now().isBefore(until)) return null;
       _duplicateCheckUnreachableUntil = null;
     }
-    final settings = await loadSettings();
-    final deck = _duplicateCheckDeck(settings);
+    final AnkiSettings loaded = await loadSettings();
+    final AnkiSettings settings = loaded.forRequest(overrides);
+    final deck = _duplicateCheckDeck(settings, overrides);
     final noteType = settings.selectedNoteType;
     if (deck == null || noteType == null || noteType.fields.isEmpty) {
       return false;
     }
     // 空词问 Anki 只会拿到「第一字段为空」，不是重复；提前退，别浪费一次往返。
     if (expression.isEmpty) return false;
+    final String firstFieldValue = loaded.duplicateKeyFor(
+      expression,
+      reading,
+      overrides,
+    );
     try {
       final service = _serviceForSettings(settings);
       bool duplicate;
@@ -947,7 +975,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           deckName: deck.name,
           modelName: noteType.name,
           firstFieldName: noteType.fields.first,
-          firstFieldValue: expression,
+          firstFieldValue: firstFieldValue,
           scope: settings.duplicateScope,
         );
       } on AnkiConnectException catch (e) {
@@ -963,7 +991,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         duplicate = (await service.findNotesByField(
           deckName: deck.name,
           fieldName: noteType.fields.first,
-          fieldValue: expression,
+          fieldValue: firstFieldValue,
           scope: settings.duplicateScope,
         )).isNotEmpty;
       }
@@ -1040,8 +1068,15 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     return out;
   }
 
-  /// 查重用的卡组：按 id 找，找不到再按名字找（与 [probeDuplicate] 同一判据）。
-  static AnkiDeck? _duplicateCheckDeck(AnkiSettings settings) =>
+  /// 查重用的卡组：制卡方案点名的卡组（按名精确命中，与 `resolveTargetDeck` 同一纪律）
+  /// 优先；否则按 id 找，找不到再按名字找（与 [probeDuplicate] 同一判据）。
+  static AnkiDeck? _duplicateCheckDeck(
+    AnkiSettings settings, [
+    MiningRequestOverrides? overrides,
+  ]) =>
+      settings.availableDecks.firstWhereOrNull(
+        (d) => d.name == overrides?.deckName,
+      ) ??
       settings.availableDecks.firstWhereOrNull(
         (d) => d.id == settings.selectedDeckId,
       ) ??
@@ -1102,18 +1137,26 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   Future<List<MinedNoteRef>> findMatchingNotes(
     String expression,
     String reading,
+  ) => _findMatchingNotes(expression, reading, null);
+
+  /// 制卡方案按钮的「已制卡」操作单（拍板台 b1JDe8McbS）：按这一次方案的卡组 / 笔记类型 /
+  /// 第一字段值反查（与 [isDuplicateFor] 同一判据）。
+  @override
+  Future<List<MinedNoteRef>> findMatchingNotesFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) => _findMatchingNotes(expression, reading, overrides);
+
+  Future<List<MinedNoteRef>> _findMatchingNotes(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
   ) async {
     if (expression.isEmpty) return const <MinedNoteRef>[];
-    final settings = await loadSettings();
-    final deck =
-        settings.availableDecks.firstWhereOrNull(
-          (d) => d.id == settings.selectedDeckId,
-        ) ??
-        (settings.selectedDeckName != null
-            ? settings.availableDecks.firstWhereOrNull(
-                (d) => d.name == settings.selectedDeckName,
-              )
-            : null);
+    final AnkiSettings loaded = await loadSettings();
+    final AnkiSettings settings = loaded.forRequest(overrides);
+    final deck = _duplicateCheckDeck(settings, overrides);
     final noteType = settings.selectedNoteType;
     if (deck == null || noteType == null || noteType.fields.isEmpty) {
       return const <MinedNoteRef>[];
@@ -1123,7 +1166,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       final List<int> ids = await service.findNotesByField(
         deckName: deck.name,
         fieldName: noteType.fields.first,
-        fieldValue: expression,
+        fieldValue: loaded.duplicateKeyFor(expression, reading, overrides),
         scope: settings.duplicateScope,
       );
       if (ids.isEmpty) return const <MinedNoteRef>[];

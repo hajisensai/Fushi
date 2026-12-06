@@ -19,6 +19,7 @@ add_executable(${BINARY_NAME}
   "screen_ocr_overlay.cc"
   "deck_buttons.cc"
   "global_lookup_channel.cc"
+  "hang_watchdog.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -42,6 +43,9 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::FONTCONFIG
   ${CMAKE_DL_LIBS})
+# Hang watchdog (hang_watchdog.cc): its side thread.
+find_package(Threads REQUIRED)
+target_link_libraries(${BINARY_NAME} PRIVATE Threads::Threads)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

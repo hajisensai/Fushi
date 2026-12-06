@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/immersion_capture_channel.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
@@ -65,7 +67,12 @@ class _FakeGifExtractor {
 
 /// 顶格档（imageTier 3）的压缩参数——顶格档才是格式分叉点，低档三种格式同值。
 MiningMediaCompression _topTier(MiningAnimatedFormat format) =>
-    MiningMediaCompression.resolve(imageTier: 3, audioTier: 0, format: format);
+    MiningMediaCompression.resolve(
+      imageTier: 3,
+      audioTier: 0,
+      audioFormat: SentenceAudioFormat.aac,
+      format: format,
+    );
 
 void main() {
   group('MiningAnimatedFormat.encodeAttempts（降级链下沉到格式自身）', () {
@@ -215,6 +222,7 @@ void main() {
       final MiningMediaCompression std = MiningMediaCompression.resolve(
         imageTier: 1,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.avif,
       );
       await extractAnimatedClipWithFallback(
@@ -321,7 +329,11 @@ void main() {
       final ImmersionCaptureResult cap = await transcodeClipToCapture(
         Uint8List.fromList(<int>[1, 2, 3, 4]),
         durationMs: 4000,
-        compression: MiningMediaCompression.resolve(imageTier: 1, audioTier: 0),
+        compression: MiningMediaCompression.resolve(
+          imageTier: 1,
+          audioTier: 0,
+          audioFormat: SentenceAudioFormat.aac,
+        ),
         tempDir: tempRoot.path,
         gifExtractor: fake.call,
         audioExtractor: noAudio,

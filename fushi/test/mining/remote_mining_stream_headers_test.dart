@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
@@ -136,6 +138,7 @@ void main() {
         compression: MiningMediaCompression.resolve(
           imageTier: 1,
           audioTier: 0,
+          audioFormat: SentenceAudioFormat.aac,
           format: MiningAnimatedFormat.gif,
         ),
         tempDir: tmp.path,
@@ -190,22 +193,42 @@ void main() {
     // `_mineVideoCard` 是页面 State 的私有方法（`part of video_fushi_page.dart`），
     // 没有可注入的缝；源码扫描是这一段能落地的最强层，与
     // `remote_mining_image_mode_test.dart` 的 imageMode 守卫同形。
-    test('ImmersionMiningRequest 收 _streamHttpHeaderFields', () {
-      final String src = File(
-        'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
-      ).readAsStringSync();
-      final String body = methodBody(
-        maskComments(src),
-        'ImmersionMiningRequest(',
-      );
-      expect(
-        body,
-        contains('mediaSourceHttpHeaders: _streamHttpHeaderFields'),
-        reason:
-            '制卡请求必须带上播放器取流用的同一组头，否则在线视频源扩展的剧集'
-            '恒 403（BUG-2625）。头的来源必须是 `_streamHttpHeaderFields`（当前已解析'
-            '流的头），不是某个常量。',
-      );
-    });
+    test(
+      'ImmersionMiningRequest 收当前流的头（经 _ffmpegPlaybackInput 取 _streamHttpHeaderFields）',
+      () {
+        final String src = File(
+          'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
+        ).readAsStringSync();
+        final String body = methodBody(
+          maskComments(src),
+          'ImmersionMiningRequest(',
+        );
+        // 制卡与无字幕人声检测共用截当前媒体的 ffmpeg 输入出口（`_ffmpegPlaybackInput`），
+        // 请求里的头取自它；头本身在出口里取 `_streamHttpHeaderFields`。两跳都钉住。
+        expect(
+          body,
+          contains('mediaSourceHttpHeaders: playbackInput.httpHeaders'),
+          reason:
+              '制卡请求必须带上播放器取流用的同一组头，否则在线视频源扩展的剧集'
+              '恒 403（BUG-2625）。头经 `_ffmpegPlaybackInput` 出口取，不是某个常量。',
+        );
+        final String input = methodBody(
+          maskComments(src),
+          'VideoFfmpegPlaybackInput _ffmpegPlaybackInput(',
+        );
+        expect(
+          input,
+          allOf(
+            contains(
+              'final Map<String, String> headers = _streamHttpHeaderFields;',
+            ),
+            contains('httpHeaders: headers'),
+          ),
+          reason:
+              '出口的头来源必须是 `_streamHttpHeaderFields`（当前已解析流的头），'
+              '不是某个常量。',
+        );
+      },
+    );
   });
 }

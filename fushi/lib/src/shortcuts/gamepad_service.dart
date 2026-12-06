@@ -434,6 +434,10 @@ class GamepadService {
   /// signal the caller uses to surface an in-app hint ("install Gaming
   /// Services") on a gamepad-related surface.
   ///
+  /// Since OnotMzNmJ- the plugin reads every Xbox-compatible controller
+  /// through XInput (no GameInput needed), so a missing GameInput only costs
+  /// the controllers XInput cannot see — the hint says exactly that.
+  ///
   /// Non-Windows platforms have no such optional DLL, so this returns `true`.
   /// Any query failure also returns `true` — the hint is only shown on a
   /// definitive `false`, so a transient channel error never nags the user.

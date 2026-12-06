@@ -112,8 +112,11 @@ void main() {
           isEmpty,
           reason: '第 $notch 档补间中途是亚像素位置，必须实时画',
         );
-        // 补间（140 ms）走完再落定两帧。
-        await frames(tester, 12);
+        // 补间（kDesktopWheelScrollDuration）走完再落定两帧。
+        await frames(
+          tester,
+          (kDesktopWheelScrollDuration.inMilliseconds / 16).ceil() + 2 - 3,
+        );
         final Set<RenderBakedSurface> end = attached(tester);
         final Set<RenderBakedSurface> stayed = end.intersection(start);
         final Set<RenderBakedSurface> entered = end.difference(start);

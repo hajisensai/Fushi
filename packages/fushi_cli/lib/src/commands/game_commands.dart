@@ -5,6 +5,7 @@ import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/game_hook_code_commands.dart';
+import 'package:fushi_cli/src/ops/specs/game_ocr_ops.dart';
 
 /// game 域命令（Galgame Hook，仅 Windows；app 侧路由见
 /// `fushi/lib/src/ops/ctl_game_routes.dart`）：启动 / 附着 / 停止
@@ -53,6 +54,20 @@ const List<CtlCommandGroup> gameCommandGroups = <CtlCommandGroup>[
         summary: '改正在进行的 OCR 捕获的对话框区域和 / 或二值化（记进本游戏）',
         configure: _configureOcrRegion,
         build: _buildOcrRegion,
+        render: _renderOcrRegion,
+      ),
+      CtlCommandSpec(
+        name: 'ocr-pause',
+        summary: '暂停正在进行的 OCR 捕获的识别（菜单 / 战斗等不是台词的画面时用；只属于本局）',
+        op: GameOcrOps.pause,
+        call: _callOcrPause,
+        render: _renderOcrRegion,
+      ),
+      CtlCommandSpec(
+        name: 'ocr-resume',
+        summary: '恢复 OCR 识别（当前台词框重读一次，同一句不重复出句）',
+        op: GameOcrOps.pause,
+        call: _callOcrResume,
         render: _renderOcrRegion,
       ),
       CtlCommandSpec(
@@ -555,6 +570,12 @@ CtlRequestSpec _buildOcrRegion(CtlCommandContext context) {
   );
 }
 
+CtlOpCall _callOcrPause(CtlCommandContext c) =>
+    CtlOpCall(args: <String, Object?>{GameOcrOps.paused.name: true});
+
+CtlOpCall _callOcrResume(CtlCommandContext c) =>
+    CtlOpCall(args: <String, Object?>{GameOcrOps.paused.name: false});
+
 String _renderOcrStart(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   final Object? window = data['window'];
@@ -577,6 +598,7 @@ String _renderOcrRegion(Object? data) {
       ? '区域 ${r['left']},${r['top']},${r['width']},${r['height']}'
       : '区域未设';
   return '$area · 二值化${data['binarize'] == true ? '开' : '关'}'
+      '${data['paused'] == true ? ' · 识别已暂停' : ''}'
       '${data['issue'] == null || data['issue'] == 'none' ? '' : ' · ${data['issue']}'}';
 }
 

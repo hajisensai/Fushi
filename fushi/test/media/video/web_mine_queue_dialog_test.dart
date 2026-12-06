@@ -21,6 +21,7 @@ void main() {
     cueStartMs: start,
     cueEndMs: start + 1500,
     sentence: '$wordの文。',
+    subtitleTracks: null,
     fields: <String, String>{'expression': word},
   );
 

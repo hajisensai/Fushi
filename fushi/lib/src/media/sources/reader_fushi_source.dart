@@ -48,6 +48,8 @@ import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_status_bar_actions.dart';
+import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 import 'package:fushi/src/shortcuts/visual/gamepad_glyphs.dart';
@@ -576,6 +578,11 @@ class ReaderFushiSource extends ReaderMediaSource {
     required WidgetRef ref,
     required AppModel appModel,
   }) async {}
+
+  /// 小说进出阅读器两套设计系统统一用 Material 的转场：Apple 设计系统的横向推入
+  /// 要把整块 WebView 平台视图跟着平移合成，进出时闪一下（用户 2026-11-27）。
+  @override
+  bool get launchesWithMaterialTransition => true;
 
   @override
   Widget buildLaunchPage({MediaItem? item, Bookmark? initialBookmarkJump}) {
@@ -2095,6 +2102,39 @@ class ReaderFushiSource extends ReaderMediaSource {
         setPreference<bool>(
           key: 'status_footer_persistent',
           value: !statusFooterPersistent,
+        ));
+  }
+
+  /// 常驻页眉 / 页脚布局（分层同 [statusFooterPersistent]；反馈 JONk4qmF8V）。
+  ReaderStatusBarLayout get statusBarLayout => ReaderStatusBarLayout.decode(
+    readerSettings?.statusBarLayout ??
+        getPreference<String>(
+          key: 'reader_status_bar_layout',
+          defaultValue: '',
+        ),
+  );
+
+  Future<void> setStatusBarLayout(ReaderStatusBarLayout layout) async {
+    final String encoded = layout.encode();
+    await (readerSettings?.setStatusBarLayout(encoded) ??
+        setPreference<String>(key: 'reader_status_bar_layout', value: encoded));
+  }
+
+  /// 页眉 / 页脚分区的点按 / 长按动作（分层同 [statusBarLayout]）。
+  ReaderStatusBarActions get statusBarActions => ReaderStatusBarActions.decode(
+    readerSettings?.statusBarActions ??
+        getPreference<String>(
+          key: 'reader_status_bar_actions',
+          defaultValue: '',
+        ),
+  );
+
+  Future<void> setStatusBarActions(ReaderStatusBarActions actions) async {
+    final String encoded = actions.encode();
+    await (readerSettings?.setStatusBarActions(encoded) ??
+        setPreference<String>(
+          key: 'reader_status_bar_actions',
+          value: encoded,
         ));
   }
 

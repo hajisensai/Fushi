@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_video_remote.dart';
 import 'package:fushi/src/web_browser/features/page_visibility/web_browser_page_visibility_feature.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -601,6 +602,9 @@ void main() {
       expect(payload.clipEndMs, 6200);
       expect(payload.sentence, '二');
       expect(payload.fields['expression'], '二');
+      // 拍板台 design-di6Ket2Np7-web-queue：页面唯一的字幕流 = 主字幕，取手机冻结区间（未 pad）
+      // 内的原文；没有副字幕流。
+      expect(payload.subtitleTracks, const SubtitleTrackTexts(primary: '二'));
     });
 
     test('Netflix / 取不到帧的普通站点 → video_extraction_unavailable', () async {
@@ -674,6 +678,7 @@ void main() {
         fields: <String, String>{'expression': 'x'},
         sentence: 's',
         cueSentence: 's',
+        subtitleTracks: const SubtitleTrackTexts(primary: 's'),
         documentTitle: 'T',
         clipStartMs: 100,
         clipEndMs: 900,
@@ -684,6 +689,7 @@ void main() {
       expect(p.clipSourcePlayurlBody, '{}');
       expect(p.screenshotBytes, <int>[1, 2, 3]);
       expect(p.clipStartMs, 100);
+      expect(p.subtitleTracks, const SubtitleTrackTexts(primary: 's'));
 
       p = webBrowserRemoteMinePayload(
         context: <String, Object?>{
@@ -693,6 +699,7 @@ void main() {
         fields: <String, String>{'expression': 'x'},
         sentence: 's',
         cueSentence: 's',
+        subtitleTracks: const SubtitleTrackTexts(primary: 's'),
         documentTitle: 'T',
         clipStartMs: 100,
         clipEndMs: 900,

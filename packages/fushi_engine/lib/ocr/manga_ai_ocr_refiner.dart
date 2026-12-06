@@ -33,6 +33,7 @@ import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/ocr_line_layout.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 漫画 OCR 的大模型档位。
@@ -160,9 +161,6 @@ Future<T> _runExclusiveOnCacheFile<T>(File file, Future<T> Function() action) {
   });
 }
 
-/// 临时文件名的进程内序号（与时间戳一起保证同进程内唯一）。
-int _mangaAiOcrCacheTempSequence = 0;
-
 /// 已读过的裁图 → 文字的磁盘缓存（按裁图字节的 SHA-1 键）。
 ///
 /// 存在的理由：本地任务中断后续跑、整卷缓存快路径回放时，页面会再次经过本层；
@@ -203,8 +201,10 @@ class MangaAiOcrCache {
   Future<Map<String, String>> _readDisk() async {
     final Map<String, String> entries = <String, String>{};
     try {
-      if (await file.exists()) {
-        final Object? decoded = jsonDecode(await file.readAsString());
+      // 与写者（[storeAll]，经 [writeTextFileAtomically]）互斥地读；不存在由它在锁里判。
+      final String? text = await readAtomicallyWrittenTextFileIfExists(file);
+      if (text != null) {
+        final Object? decoded = jsonDecode(text);
         if (decoded is Map) {
           decoded.forEach((Object? key, Object? value) {
             if (key is String && value is String) entries[key] = value;
@@ -227,20 +227,8 @@ class MangaAiOcrCache {
     await _runExclusiveOnCacheFile<void>(file, () async {
       final Map<String, String> entries = await _readDisk()
         ..addAll(values);
-      await file.parent.create(recursive: true);
-      final File temporary = File(
-        '${file.path}.${pid}_${DateTime.now().microsecondsSinceEpoch}_'
-        '${_mangaAiOcrCacheTempSequence++}.tmp',
-      );
-      try {
-        await temporary.writeAsString(jsonEncode(entries), flush: true);
-        // rename 直接覆盖目标（Windows 上 Dart 的 rename 也能覆盖），不先删：
-        // 删与 rename 之间目标不存在，别的读者会当成「没有缓存」多付一次钱。
-        await temporary.rename(file.path);
-      } on FileSystemException {
-        if (await temporary.exists()) await temporary.delete();
-        rethrow;
-      }
+      // 唯一临时名 + 直接覆盖（不先删）+ Windows 上 POSIX 语义替换，都在这一个 helper 里。
+      await writeTextFileAtomically(file, jsonEncode(entries));
       _entries = entries;
     });
   }

@@ -283,6 +283,19 @@ class FakeElement {
   // 因为 rewriteExportedGlossaryAnchors 用的是 'a[href]'。真 DOM 返回 NodeList，
   // 生产代码只对它 .forEach，所以这里返回数组即可。
   querySelectorAll(selector) {
+    // 选择器列表（`.mine-button, .mine-scheme-button`，拍板台 b1JDe8McbS）：各段并集，按 DOM 序。
+    if (selector.includes(',')) {
+      const groups = selector.split(',').map((part) => new Set(this.querySelectorAll(part.trim())));
+      const union = [];
+      const walk = (el) => {
+        for (const child of el.children ?? []) {
+          if (groups.some((group) => group.has(child))) union.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return union;
+    }
     // BUG-2627：`fushiPopupMineEntryByIndex` 按 `:scope > .entry` 取**直接子节点**的
     // DOM 序——那正是「调整上下文」按钮记下 entryIndex 时用的同一套索引。深度遍历
     // 会把嵌套节点也算进来，索引就和生产不同源了，故单独一条直接子节点分支。
@@ -5800,6 +5813,215 @@ testCrossAppAudioPanelGeometryAndProbe()
   () => console.log('cross-app audio panel tests passed'),
   (error) => {
     console.error(error);
+    process.exitCode = 1;
+  },
+);
+
+// ── 拍板台 b1JDe8McbS：词条头按钮按用户排布 + 额外制卡按钮（制卡方案） ──────────────
+
+function headerButtonsOf(header) {
+  const container = findByClassDeep(header, 'header-buttons');
+  assert.ok(container, 'header-buttons container exists');
+  return container.children;
+}
+
+function slotClassesOf(header) {
+  const known = ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button',
+    'mine-scheme-button', 'ctx-adjust-button'];
+  return Array.from(headerButtonsOf(header)).map((node) =>
+    known.find((name) => (node.className || '').split(/\s+/).includes(name) ||
+      (node.classList && node.classList.contains(name))) || '?');
+}
+
+async function testHeaderButtonsDefaultOrderUnchangedWithoutConfig() {
+  const context = loadPopup();
+  context.window.flutter_inappwebview.callHandler = (name) =>
+    Promise.resolve(name === 'duplicateCheck' ? false : null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  assert.deepStrictEqual(slotClassesOf(header),
+    ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button'],
+    'no injected config -> the pre-customisation order');
+}
+
+async function testHeaderButtonsFollowUserOrderAndHidden() {
+  const context = loadPopup();
+  context.window.advancedMiningEnabled = true;
+  context.window.__fushiHeaderButtons = {
+    order: ['advanced', 'openAnki', 'mine', 'favorite', 'unknown-slot'],
+    hidden: ['favorite'],
+    schemes: {},
+  };
+  context.window.flutter_inappwebview.callHandler = (name) =>
+    Promise.resolve(name === 'duplicateCheck' ? false : null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  assert.deepStrictEqual(slotClassesOf(header),
+    ['ctx-adjust-button', 'open-anki-button', 'mine-button', 'favorite-button', 'srs-status-badge'],
+    'slots follow the configured order; unknown slots are ignored');
+  const favorite = findByClassDeep(header, 'favorite-button');
+  assert.ok(favorite.classList.contains('fushi-user-hidden'),
+    'a hidden slot stays in the DOM, only marked hidden');
+  assert.ok(!findByClassDeep(header, 'mine-button').classList.contains('fushi-user-hidden'));
+}
+
+async function testMiningSchemeButtonIsItsOwnMineButton() {
+  const context = loadPopup();
+  const mined = [];
+  const updated = [];
+  const dupAsked = [];
+  // 「这种卡」制过没有：按 duplicateCheck 带不带 overrides 分开记（宿主 isDuplicateFor）。
+  const exists = {plain: false, scheme: false};
+  context.window.__fushiMinedCardActionNative = true;
+  const kana = {fieldTemplates: {Expression: '{reading}'}, deck: 'Kana'};
+  context.window.__fushiHeaderButtons = {
+    order: ['favorite', 'mine', 'scheme:kana', 'openAnki'],
+    hidden: [],
+    schemes: {'scheme:kana': {label: '假名', overrides: kana}},
+  };
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    const kind = payload && payload.overrides ? 'scheme' : 'plain';
+    if (name === 'duplicateCheck') {
+      dupAsked.push(kind);
+      return Promise.resolve(exists[kind]);
+    }
+    if (name === 'overwriteTargetNoteId') return Promise.resolve(null);
+    if (name === 'mineEntry') {
+      mined.push(payload);
+      exists[payload.miningOverrides ? 'scheme' : 'plain'] = true;
+      return Promise.resolve({ankiConnect: true, noteId: 700 + mined.length});
+    }
+    if (name === 'updateEntry') {
+      updated.push(payload);
+      return Promise.resolve({ankiConnect: true, noteId: payload.noteId});
+    }
+    return Promise.resolve(null);
+  };
+  const header = context.createEntryHeader(
+    {expression: '猫', reading: 'ねこ', matched: '猫', frequencies: [], pitches: [], rules: []}, 0);
+  await flush();
+  assert.deepStrictEqual(slotClassesOf(header),
+    ['favorite-button', 'mine-button', 'mine-scheme-button', 'open-anki-button',
+      'srs-status-badge']);
+  const scheme = findByClassDeep(header, 'mine-scheme-button');
+  const mine = findByClassDeep(header, 'mine-button');
+  assert.equal(scheme.textContent, '+假名', 'the scheme button shows its label');
+
+  // ① 方案按钮自己查重（带 overrides），自己制卡（这一次带方案的覆盖项）。
+  await scheme.onclick();
+  await flush();
+  assert.ok(dupAsked.includes('scheme'), 'the scheme button asks about its own kind of card');
+  assert.equal(mined.length, 1);
+  assert.deepStrictEqual(JSON.parse(mined[0].miningOverrides), kana,
+    'the scheme overrides ride along this one request');
+  assert.equal(scheme.disabled, false, 'scheme button never sticks disabled');
+  assert.equal(scheme.dataset.mined, '1', 'the scheme button paints its own ✓');
+  assert.ok(scheme.textContent.startsWith('✓'), 'mined glyph sits before the label');
+  assert.equal(mine.dataset.mined, '', 'the plain + is a different card: still +');
+  assert.equal(mine.dataset.latest, '', 'the plain + is not the latest editable card');
+
+  // ② 方案按钮刚制的那张是它自己的「最新可改」：再点就原地覆写它（带方案覆盖项）。
+  assert.equal(scheme.dataset.latest, '1');
+  await scheme.onclick();
+  await flush();
+  assert.equal(updated.length, 1, 'the scheme latest card is overwritten in place');
+  assert.deepStrictEqual(JSON.parse(updated[0].fields.miningOverrides), kana);
+
+  // ③ 一键「+」照常制它自己的卡，不带方案覆盖项。
+  await mine.onclick();
+  await flush();
+  assert.equal(mined.length, 2, 'the plain + mines its own card');
+  assert.equal(mined[1].miningOverrides, undefined, 'a plain + carries no scheme overrides');
+  assert.equal(mine.dataset.mined, '1');
+}
+
+async function testMiningSchemeButtonNotBlockedByQueuedPlainCard() {
+  const context = loadPopup();
+  const mined = [];
+  context.window.__fushiHeaderButtons = {
+    order: [], hidden: [],
+    schemes: {'scheme:sentence': {label: '句子', overrides: {deck: 'Sentences'}}},
+  };
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    if (name === 'duplicateCheck') return Promise.resolve(false);
+    if (name === 'mineEntry') {
+      mined.push(payload);
+      // 一键「+」那张进后台写入（queued），方案卡照常落地。
+      return Promise.resolve(payload.miningOverrides
+        ? {ankiConnect: true, noteId: 9}
+        : {ankiConnect: false, queued: true, queuedToken: 1});
+    }
+    return Promise.resolve(null);
+  };
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  const mine = findByClassDeep(header, 'mine-button');
+  const scheme = findByClassDeep(header, 'mine-scheme-button');
+  await mine.onclick();
+  await flush();
+  assert.equal(mine.dataset.queued, '1', 'the plain card is queued');
+  await scheme.onclick();
+  await flush();
+  assert.equal(mined.length, 2, 'a queued plain card does not block another kind of card');
+  assert.deepStrictEqual(JSON.parse(mined[1].miningOverrides), {deck: 'Sentences'});
+}
+
+async function testMiningButtonsFoldIntoOverflowAfterThree() {
+  const context = loadPopup();
+  const schemes = {};
+  for (const id of ['a', 'b', 'c', 'd']) {
+    schemes[`scheme:${id}`] = {label: id.toUpperCase(), overrides: {deck: id}};
+  }
+  context.window.__fushiHeaderButtons = {
+    order: ['mine', 'scheme:a', 'scheme:b', 'scheme:c', 'scheme:d'],
+    hidden: ['scheme:b'],
+    schemes,
+  };
+  context.window.flutter_inappwebview.callHandler = (name) =>
+    Promise.resolve(name === 'duplicateCheck' ? false : null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  const container = findByClassDeep(header, 'header-buttons');
+  const toggle = findByClassDeep(header, 'mine-overflow-toggle');
+  assert.ok(toggle, 'more than three visible mining buttons -> a ⋯ toggle');
+  const folded = Array.from(container.children)
+    .filter((n) => n.classList && n.classList.contains('mine-overflow-item'))
+    .map((n) => n.textContent);
+  assert.deepStrictEqual(folded, ['+D'],
+    '+ / +A / +C stay inline (hidden +B does not count), +D folds behind ⋯');
+  const children = Array.from(container.children);
+  assert.equal(children.indexOf(toggle) + 1,
+    children.findIndex((n) => n.textContent === '+D'), '⋯ sits where the folded buttons start');
+  toggle.onclick({stopPropagation() {}});
+  assert.ok(container.classList.contains('mine-overflow-open'), '⋯ expands in place');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+}
+
+async function testMiningSchemeButtonsAbsentWhenMiningModuleOff() {
+  const context = loadPopup();
+  context.window.__fushiMiningEnabled = false;
+  context.window.__fushiHeaderButtons = {
+    order: [], hidden: [],
+    schemes: {'scheme:kana': {label: '假名', overrides: {}}},
+  };
+  context.window.flutter_inappwebview.callHandler = () => Promise.resolve(null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  assert.equal(findByClassDeep(header, 'mine-scheme-button'), null,
+    'mining module off -> no scheme buttons either');
+}
+
+testHeaderButtonsDefaultOrderUnchangedWithoutConfig()
+  .then(testHeaderButtonsFollowUserOrderAndHidden)
+  .then(testMiningSchemeButtonIsItsOwnMineButton)
+  .then(testMiningSchemeButtonNotBlockedByQueuedPlainCard)
+  .then(testMiningButtonsFoldIntoOverflowAfterThree)
+  .then(testMiningSchemeButtonsAbsentWhenMiningModuleOff)
+  .then(
+  () => console.log('header button arrangement tests passed'),
+  (error) => {
+    process.stderr.write(`${error && error.stack || error}
+`);
     process.exitCode = 1;
   },
 );

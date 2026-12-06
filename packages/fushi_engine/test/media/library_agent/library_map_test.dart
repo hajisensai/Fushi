@@ -38,7 +38,14 @@ void main() {
     'INSERT INTO media_collections '
     '(id, name, collection_type, created_at, origin, source_folder_path) '
     'VALUES (?, ?, ?, 1, ?, ?)',
-    <Object?>[id, name, type, origin, folder],
+    // source_folder_path 是 StoredPath 列：裸 SQL 写的也得是落库形（读回时按 StoredPath 解析）。
+    <Object?>[
+      id,
+      name,
+      type,
+      origin,
+      folder == null ? null : rootRegistry.toStored(folder).encode(),
+    ],
   );
 
   Future<void> member(

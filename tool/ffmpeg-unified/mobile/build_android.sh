@@ -35,7 +35,7 @@ if ! FUSHI_DVD_ROOT="${DVD}" ./android.sh "${KIT_COMMON_OPTIONS[@]}" "${KIT_ANDR
   exit 1
 fi
 
-aar="$(find prebuilt -path '*bundle-android-aar*' -name 'ffmpeg-kit-next-*.aar' | head -1)"
+aar="$(find prebuilt -path '*bundle-android-aar*' -name 'ffmpeg-kit-next-*.aar' | sed -n 1p)"
 [ -n "${aar}" ] || { echo "build_android: no AAR produced" >&2; exit 5; }
 cp "${aar}" "${OUT}/ffmpeg-kit-next.aar"
 

@@ -125,6 +125,10 @@ import 'package:fushi/src/pages/implementations/shell_layout_choice_dialog.dart'
     show maybeShowShellLayoutChoice;
 import 'package:fushi/src/pages/implementations/browse_moved_notice.dart'
     show maybeShowBrowseMovedNotice;
+import 'package:fushi/src/profile/combo/combo_migration_report_dialog.dart'
+    show maybeShowComboMigrationNotice;
+import 'package:fushi/src/profile/profile_view_model.dart'
+    show profileRepositoryProvider;
 import 'package:fushi/src/pages/implementations/overwrite_snapshot_notice.dart'
     show maybeShowOverwriteSnapshotNotice;
 import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart'
@@ -449,6 +453,11 @@ class HomePage extends BasePage {
   @visibleForTesting
   static void Function(HomeTab tab)? debugSelectTab;
 
+  /// 测试钩子：切到「浏览」并打开指定页签（与站内跳转同一条 [_openBrowseTab] 路径）。
+  /// 仅 debug/profile build 注册。
+  @visibleForTesting
+  static void Function(BrowseTab tab)? debugOpenBrowseTab;
+
   /// 测试钩子：拿到 HomePage 真正接线给发现页/详情页的
   /// [VideoDiscoveryActions]（`_productionVideoDiscoveryActions`）。这些回调的
   /// 签名是 `(BuildContext, VideoDiscoveryItem)`、不捕获 State 的 context，所以
@@ -643,6 +652,7 @@ class _HomePageState extends BasePageState<HomePage>
     WidgetsBinding.instance.addObserver(this);
     assert(() {
       HomePage.debugSelectTab = _selectTab;
+      HomePage.debugOpenBrowseTab = (BrowseTab tab) => _openBrowseTab(tab);
       HomePage.debugVideoDiscoveryActions = () =>
           _productionVideoDiscoveryActions;
       return true;
@@ -736,6 +746,15 @@ class _HomePageState extends BasePageState<HomePage>
           context: context,
           appModel: appModelNoUpdate,
           freshInstall: freshInstall,
+        );
+      }
+
+      // 配置改成「组合」的迁移报告（拍板台 design-combo-node-split）：迁移改写了存量配置时
+      // 提示一次哪些组合单独设置了哪些项、生效顺序变化等；之后在配置管理页可重看。
+      if (mounted) {
+        await maybeShowComboMigrationNotice(
+          context: context,
+          repository: ref.read(profileRepositoryProvider),
         );
       }
 
@@ -1110,6 +1129,7 @@ class _HomePageState extends BasePageState<HomePage>
     }
     assert(() {
       HomePage.debugSelectTab = null;
+      HomePage.debugOpenBrowseTab = null;
       HomePage.debugVideoDiscoveryActions = null;
       return true;
     }());
@@ -1678,9 +1698,12 @@ class _HomePageState extends BasePageState<HomePage>
     );
     // 桌面剪贴板/热键查词不再叠加独立 overlay 页；监听生命周期收窄到查词 tab。
     // 系统窗口材质（Windows 11 Mica / macOS vibrancy）生效时首页外壳 scaffold
-    // 半透明让系统背景透出；push 出去的页面不受影响，仍是实心底。玻璃设计系统
-    // 下只有导航层（悬浮侧栏及其四周）透出，内容区由 [_GlassContentSurface]
-    // 垫回实色分组底（Apple 26：内容层永远是实色）。
+    // 刷成 0.6 的 surface。注意：装了桌面 frame（[FushiDesktopTitleBar]）的宿主
+    // 上，根层 frame 是一整块实色 surface 垫在所有路由下面，系统材质在正常画面
+    // 里透不出来，这层半透明没有可见效果（BUG-5888，用户 2026-11-28 拍板维持
+    // 现状，不改 frame）；只有外壳下面没有实色底时才真正透出系统背景。push
+    // 出去的页面不受影响，仍是实心底。玻璃设计系统下内容区由
+    // [_GlassContentSurface] 垫回实色分组底（Apple 26：内容层永远是实色）。
     // BackdropGroup：外壳里并排的玻璃导航（侧栏 / 底栏）用
     // BackdropFilter.grouped 共用一次背景采样，不再各自抓一遍屏。
     return ValueListenableBuilder<bool>(

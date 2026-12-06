@@ -84,6 +84,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// galgame 详情页（契约 §4.2）：头部常驻 + 统计 / 简介 / 编辑三个 tab。
 ///
@@ -696,7 +697,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         // 标题 / 开发商是刮削来的资料，要能复制去编辑 tab（反馈 2DmrXg-wtD）。
-        SelectableText(
+        FushiSelectableText(
           game.displayName,
           key: const ValueKey<String>('galgame-hero-title'),
           style: MediaDetailCompactHero.titleStyleOf(context),
@@ -705,7 +706,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
         if (developer != null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: SelectableText(
+            child: FushiSelectableText(
               developer,
               key: const ValueKey<String>('galgame-hero-developer'),
               maxLines: 1,
@@ -938,7 +939,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     return _metaCell(
       context,
       label,
-      SelectableText(value, style: theme.textTheme.bodyMedium),
+      FushiSelectableText(value, style: theme.textTheme.bodyMedium),
     );
   }
 
@@ -1504,7 +1505,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
                 t.game_summary_none,
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
               )
-            : SelectableText(
+            : FushiSelectableText(
                 summary,
                 key: const ValueKey<String>('galgame-summary-text'),
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
@@ -1562,7 +1563,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
             ),
           ),
           const SizedBox(height: 4),
-          SelectableText(value, style: theme.textTheme.bodyMedium),
+          FushiSelectableText(value, style: theme.textTheme.bodyMedium),
         ],
       ),
     );

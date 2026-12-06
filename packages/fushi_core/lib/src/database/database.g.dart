@@ -30538,6 +30538,21 @@ class $CollectionMemberTombstonesTable extends CollectionMemberTombstones
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _autoPrunedMeta = const VerificationMeta(
+    'autoPruned',
+  );
+  @override
+  late final GeneratedColumn<bool> autoPruned = GeneratedColumn<bool>(
+    'auto_pruned',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("auto_pruned" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     collectionName,
@@ -30548,6 +30563,7 @@ class $CollectionMemberTombstonesTable extends CollectionMemberTombstones
     organizeKey,
     organizeMerged,
     publishedAt,
+    autoPruned,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -30634,6 +30650,12 @@ class $CollectionMemberTombstonesTable extends CollectionMemberTombstones
         ),
       );
     }
+    if (data.containsKey('auto_pruned')) {
+      context.handle(
+        _autoPrunedMeta,
+        autoPruned.isAcceptableOrUnknown(data['auto_pruned']!, _autoPrunedMeta),
+      );
+    }
     return context;
   }
 
@@ -30683,6 +30705,10 @@ class $CollectionMemberTombstonesTable extends CollectionMemberTombstones
         DriftSqlType.int,
         data['${effectivePrefix}published_at'],
       ),
+      autoPruned: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}auto_pruned'],
+      )!,
     );
   }
 
@@ -30728,6 +30754,13 @@ class CollectionMemberTombstoneRow extends DataClass
   /// 保留、一经确定不刷新。NULL = 本机用户亲手移出 / 删除（进库时刻就是 [deletedAt]，
   /// 对端回退它判）或升级前的存量行。本机自己同步时不读它（本端侧按 [deletedAt] 裁决）。
   final int? publishedAt;
+
+  /// 合集级删除哨兵行：这次删除是存量清理（`pruneUnusedRemoteSeriesCollections`）删的
+  /// 「没人动过的媒体服务器剧名合集」（true），不是用户删的（false，默认）。schema
+  /// v186（BUG-5601）。视频库的剧名临时分组只被用户删除挡下，自动清理的不挡——清理
+  /// 不改变显示；合集同步里它输给成员带 pinned 的活合集（别的设备上用户认领过）。成员
+  /// 墓碑行恒 false。
+  final bool autoPruned;
   const CollectionMemberTombstoneRow({
     required this.collectionName,
     required this.collectionType,
@@ -30737,6 +30770,7 @@ class CollectionMemberTombstoneRow extends DataClass
     this.organizeKey,
     required this.organizeMerged,
     this.publishedAt,
+    required this.autoPruned,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -30753,6 +30787,7 @@ class CollectionMemberTombstoneRow extends DataClass
     if (!nullToAbsent || publishedAt != null) {
       map['published_at'] = Variable<int>(publishedAt);
     }
+    map['auto_pruned'] = Variable<bool>(autoPruned);
     return map;
   }
 
@@ -30770,6 +30805,7 @@ class CollectionMemberTombstoneRow extends DataClass
       publishedAt: publishedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(publishedAt),
+      autoPruned: Value(autoPruned),
     );
   }
 
@@ -30787,6 +30823,7 @@ class CollectionMemberTombstoneRow extends DataClass
       organizeKey: serializer.fromJson<String?>(json['organizeKey']),
       organizeMerged: serializer.fromJson<bool>(json['organizeMerged']),
       publishedAt: serializer.fromJson<int?>(json['publishedAt']),
+      autoPruned: serializer.fromJson<bool>(json['autoPruned']),
     );
   }
   @override
@@ -30801,6 +30838,7 @@ class CollectionMemberTombstoneRow extends DataClass
       'organizeKey': serializer.toJson<String?>(organizeKey),
       'organizeMerged': serializer.toJson<bool>(organizeMerged),
       'publishedAt': serializer.toJson<int?>(publishedAt),
+      'autoPruned': serializer.toJson<bool>(autoPruned),
     };
   }
 
@@ -30813,6 +30851,7 @@ class CollectionMemberTombstoneRow extends DataClass
     Value<String?> organizeKey = const Value.absent(),
     bool? organizeMerged,
     Value<int?> publishedAt = const Value.absent(),
+    bool? autoPruned,
   }) => CollectionMemberTombstoneRow(
     collectionName: collectionName ?? this.collectionName,
     collectionType: collectionType ?? this.collectionType,
@@ -30822,6 +30861,7 @@ class CollectionMemberTombstoneRow extends DataClass
     organizeKey: organizeKey.present ? organizeKey.value : this.organizeKey,
     organizeMerged: organizeMerged ?? this.organizeMerged,
     publishedAt: publishedAt.present ? publishedAt.value : this.publishedAt,
+    autoPruned: autoPruned ?? this.autoPruned,
   );
   CollectionMemberTombstoneRow copyWithCompanion(
     CollectionMemberTombstonesCompanion data,
@@ -30845,6 +30885,9 @@ class CollectionMemberTombstoneRow extends DataClass
       publishedAt: data.publishedAt.present
           ? data.publishedAt.value
           : this.publishedAt,
+      autoPruned: data.autoPruned.present
+          ? data.autoPruned.value
+          : this.autoPruned,
     );
   }
 
@@ -30858,7 +30901,8 @@ class CollectionMemberTombstoneRow extends DataClass
           ..write('deletedAt: $deletedAt, ')
           ..write('organizeKey: $organizeKey, ')
           ..write('organizeMerged: $organizeMerged, ')
-          ..write('publishedAt: $publishedAt')
+          ..write('publishedAt: $publishedAt, ')
+          ..write('autoPruned: $autoPruned')
           ..write(')'))
         .toString();
   }
@@ -30873,6 +30917,7 @@ class CollectionMemberTombstoneRow extends DataClass
     organizeKey,
     organizeMerged,
     publishedAt,
+    autoPruned,
   );
   @override
   bool operator ==(Object other) =>
@@ -30885,7 +30930,8 @@ class CollectionMemberTombstoneRow extends DataClass
           other.deletedAt == this.deletedAt &&
           other.organizeKey == this.organizeKey &&
           other.organizeMerged == this.organizeMerged &&
-          other.publishedAt == this.publishedAt);
+          other.publishedAt == this.publishedAt &&
+          other.autoPruned == this.autoPruned);
 }
 
 class CollectionMemberTombstonesCompanion
@@ -30898,6 +30944,7 @@ class CollectionMemberTombstonesCompanion
   final Value<String?> organizeKey;
   final Value<bool> organizeMerged;
   final Value<int?> publishedAt;
+  final Value<bool> autoPruned;
   final Value<int> rowid;
   const CollectionMemberTombstonesCompanion({
     this.collectionName = const Value.absent(),
@@ -30908,6 +30955,7 @@ class CollectionMemberTombstonesCompanion
     this.organizeKey = const Value.absent(),
     this.organizeMerged = const Value.absent(),
     this.publishedAt = const Value.absent(),
+    this.autoPruned = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CollectionMemberTombstonesCompanion.insert({
@@ -30919,6 +30967,7 @@ class CollectionMemberTombstonesCompanion
     this.organizeKey = const Value.absent(),
     this.organizeMerged = const Value.absent(),
     this.publishedAt = const Value.absent(),
+    this.autoPruned = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : collectionName = Value(collectionName),
        collectionType = Value(collectionType),
@@ -30934,6 +30983,7 @@ class CollectionMemberTombstonesCompanion
     Expression<String>? organizeKey,
     Expression<bool>? organizeMerged,
     Expression<int>? publishedAt,
+    Expression<bool>? autoPruned,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -30945,6 +30995,7 @@ class CollectionMemberTombstonesCompanion
       if (organizeKey != null) 'organize_key': organizeKey,
       if (organizeMerged != null) 'organize_merged': organizeMerged,
       if (publishedAt != null) 'published_at': publishedAt,
+      if (autoPruned != null) 'auto_pruned': autoPruned,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -30958,6 +31009,7 @@ class CollectionMemberTombstonesCompanion
     Value<String?>? organizeKey,
     Value<bool>? organizeMerged,
     Value<int?>? publishedAt,
+    Value<bool>? autoPruned,
     Value<int>? rowid,
   }) {
     return CollectionMemberTombstonesCompanion(
@@ -30969,6 +31021,7 @@ class CollectionMemberTombstonesCompanion
       organizeKey: organizeKey ?? this.organizeKey,
       organizeMerged: organizeMerged ?? this.organizeMerged,
       publishedAt: publishedAt ?? this.publishedAt,
+      autoPruned: autoPruned ?? this.autoPruned,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -31000,6 +31053,9 @@ class CollectionMemberTombstonesCompanion
     if (publishedAt.present) {
       map['published_at'] = Variable<int>(publishedAt.value);
     }
+    if (autoPruned.present) {
+      map['auto_pruned'] = Variable<bool>(autoPruned.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -31017,6 +31073,7 @@ class CollectionMemberTombstonesCompanion
           ..write('organizeKey: $organizeKey, ')
           ..write('organizeMerged: $organizeMerged, ')
           ..write('publishedAt: $publishedAt, ')
+          ..write('autoPruned: $autoPruned, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -68824,6 +68881,29 @@ class $WebMineQueueTable extends WebMineQueue
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _primarySubtitleMeta = const VerificationMeta(
+    'primarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> primarySubtitle = GeneratedColumn<String>(
+    'primary_subtitle',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _secondarySubtitleMeta = const VerificationMeta(
+    'secondarySubtitle',
+  );
+  @override
+  late final GeneratedColumn<String> secondarySubtitle =
+      GeneratedColumn<String>(
+        'secondary_subtitle',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _fieldsJsonMeta = const VerificationMeta(
     'fieldsJson',
   );
@@ -68895,6 +68975,8 @@ class $WebMineQueueTable extends WebMineQueue
     cueEndMs,
     sentence,
     cueSentence,
+    primarySubtitle,
+    secondarySubtitle,
     fieldsJson,
     status,
     error,
@@ -68974,6 +69056,24 @@ class $WebMineQueueTable extends WebMineQueue
         cueSentence.isAcceptableOrUnknown(
           data['cue_sentence']!,
           _cueSentenceMeta,
+        ),
+      );
+    }
+    if (data.containsKey('primary_subtitle')) {
+      context.handle(
+        _primarySubtitleMeta,
+        primarySubtitle.isAcceptableOrUnknown(
+          data['primary_subtitle']!,
+          _primarySubtitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('secondary_subtitle')) {
+      context.handle(
+        _secondarySubtitleMeta,
+        secondarySubtitle.isAcceptableOrUnknown(
+          data['secondary_subtitle']!,
+          _secondarySubtitleMeta,
         ),
       );
     }
@@ -69058,6 +69158,14 @@ class $WebMineQueueTable extends WebMineQueue
         DriftSqlType.string,
         data['${effectivePrefix}cue_sentence'],
       ),
+      primarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}primary_subtitle'],
+      ),
+      secondarySubtitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}secondary_subtitle'],
+      ),
       fieldsJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}fields_json'],
@@ -69107,6 +69215,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
   final String sentence;
   final String? cueSentence;
 
+  /// 制卡句时间窗内主 / 副字幕流各自的原文（v187，拍板台 `design-di6Ket2Np7-web-queue`），
+  /// 落卡时渲染 `{primary-subtitle}` / `{secondary-subtitle}`。入队那一刻冻结（与 [fieldsJson]
+  /// 同理：重放时字幕轨可能已换）。某条流没开 / 窗内无字幕 = NULL；v187 之前入队的行全 NULL。
+  final String? primarySubtitle;
+  final String? secondarySubtitle;
+
   /// 弹窗点击时的 Anki 字段映射（`Map<String,String>` JSON），重放时原样喂引擎。
   final String fieldsJson;
 
@@ -69127,6 +69241,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     required this.cueEndMs,
     required this.sentence,
     this.cueSentence,
+    this.primarySubtitle,
+    this.secondarySubtitle,
     required this.fieldsJson,
     required this.status,
     this.error,
@@ -69146,6 +69262,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     map['sentence'] = Variable<String>(sentence);
     if (!nullToAbsent || cueSentence != null) {
       map['cue_sentence'] = Variable<String>(cueSentence);
+    }
+    if (!nullToAbsent || primarySubtitle != null) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle);
+    }
+    if (!nullToAbsent || secondarySubtitle != null) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle);
     }
     map['fields_json'] = Variable<String>(fieldsJson);
     map['status'] = Variable<String>(status);
@@ -69174,6 +69296,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueSentence: cueSentence == null && nullToAbsent
           ? const Value.absent()
           : Value(cueSentence),
+      primarySubtitle: primarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(primarySubtitle),
+      secondarySubtitle: secondarySubtitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(secondarySubtitle),
       fieldsJson: Value(fieldsJson),
       status: Value(status),
       error: error == null && nullToAbsent
@@ -69203,6 +69331,10 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueEndMs: serializer.fromJson<int>(json['cueEndMs']),
       sentence: serializer.fromJson<String>(json['sentence']),
       cueSentence: serializer.fromJson<String?>(json['cueSentence']),
+      primarySubtitle: serializer.fromJson<String?>(json['primarySubtitle']),
+      secondarySubtitle: serializer.fromJson<String?>(
+        json['secondarySubtitle'],
+      ),
       fieldsJson: serializer.fromJson<String>(json['fieldsJson']),
       status: serializer.fromJson<String>(json['status']),
       error: serializer.fromJson<String?>(json['error']),
@@ -69223,6 +69355,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       'cueEndMs': serializer.toJson<int>(cueEndMs),
       'sentence': serializer.toJson<String>(sentence),
       'cueSentence': serializer.toJson<String?>(cueSentence),
+      'primarySubtitle': serializer.toJson<String?>(primarySubtitle),
+      'secondarySubtitle': serializer.toJson<String?>(secondarySubtitle),
       'fieldsJson': serializer.toJson<String>(fieldsJson),
       'status': serializer.toJson<String>(status),
       'error': serializer.toJson<String?>(error),
@@ -69241,6 +69375,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     int? cueEndMs,
     String? sentence,
     Value<String?> cueSentence = const Value.absent(),
+    Value<String?> primarySubtitle = const Value.absent(),
+    Value<String?> secondarySubtitle = const Value.absent(),
     String? fieldsJson,
     String? status,
     Value<String?> error = const Value.absent(),
@@ -69256,6 +69392,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     cueEndMs: cueEndMs ?? this.cueEndMs,
     sentence: sentence ?? this.sentence,
     cueSentence: cueSentence.present ? cueSentence.value : this.cueSentence,
+    primarySubtitle: primarySubtitle.present
+        ? primarySubtitle.value
+        : this.primarySubtitle,
+    secondarySubtitle: secondarySubtitle.present
+        ? secondarySubtitle.value
+        : this.secondarySubtitle,
     fieldsJson: fieldsJson ?? this.fieldsJson,
     status: status ?? this.status,
     error: error.present ? error.value : this.error,
@@ -69277,6 +69419,12 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
       cueSentence: data.cueSentence.present
           ? data.cueSentence.value
           : this.cueSentence,
+      primarySubtitle: data.primarySubtitle.present
+          ? data.primarySubtitle.value
+          : this.primarySubtitle,
+      secondarySubtitle: data.secondarySubtitle.present
+          ? data.secondarySubtitle.value
+          : this.secondarySubtitle,
       fieldsJson: data.fieldsJson.present
           ? data.fieldsJson.value
           : this.fieldsJson,
@@ -69299,6 +69447,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
           ..write('cueEndMs: $cueEndMs, ')
           ..write('sentence: $sentence, ')
           ..write('cueSentence: $cueSentence, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
           ..write('fieldsJson: $fieldsJson, ')
           ..write('status: $status, ')
           ..write('error: $error, ')
@@ -69319,6 +69469,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
     cueEndMs,
     sentence,
     cueSentence,
+    primarySubtitle,
+    secondarySubtitle,
     fieldsJson,
     status,
     error,
@@ -69338,6 +69490,8 @@ class WebMineQueueRow extends DataClass implements Insertable<WebMineQueueRow> {
           other.cueEndMs == this.cueEndMs &&
           other.sentence == this.sentence &&
           other.cueSentence == this.cueSentence &&
+          other.primarySubtitle == this.primarySubtitle &&
+          other.secondarySubtitle == this.secondarySubtitle &&
           other.fieldsJson == this.fieldsJson &&
           other.status == this.status &&
           other.error == this.error &&
@@ -69355,6 +69509,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
   final Value<int> cueEndMs;
   final Value<String> sentence;
   final Value<String?> cueSentence;
+  final Value<String?> primarySubtitle;
+  final Value<String?> secondarySubtitle;
   final Value<String> fieldsJson;
   final Value<String> status;
   final Value<String?> error;
@@ -69370,6 +69526,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     this.cueEndMs = const Value.absent(),
     this.sentence = const Value.absent(),
     this.cueSentence = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
     this.fieldsJson = const Value.absent(),
     this.status = const Value.absent(),
     this.error = const Value.absent(),
@@ -69386,6 +69544,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     required int cueEndMs,
     required String sentence,
     this.cueSentence = const Value.absent(),
+    this.primarySubtitle = const Value.absent(),
+    this.secondarySubtitle = const Value.absent(),
     required String fieldsJson,
     this.status = const Value.absent(),
     this.error = const Value.absent(),
@@ -69409,6 +69569,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     Expression<int>? cueEndMs,
     Expression<String>? sentence,
     Expression<String>? cueSentence,
+    Expression<String>? primarySubtitle,
+    Expression<String>? secondarySubtitle,
     Expression<String>? fieldsJson,
     Expression<String>? status,
     Expression<String>? error,
@@ -69425,6 +69587,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
       if (cueEndMs != null) 'cue_end_ms': cueEndMs,
       if (sentence != null) 'sentence': sentence,
       if (cueSentence != null) 'cue_sentence': cueSentence,
+      if (primarySubtitle != null) 'primary_subtitle': primarySubtitle,
+      if (secondarySubtitle != null) 'secondary_subtitle': secondarySubtitle,
       if (fieldsJson != null) 'fields_json': fieldsJson,
       if (status != null) 'status': status,
       if (error != null) 'error': error,
@@ -69443,6 +69607,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     Value<int>? cueEndMs,
     Value<String>? sentence,
     Value<String?>? cueSentence,
+    Value<String?>? primarySubtitle,
+    Value<String?>? secondarySubtitle,
     Value<String>? fieldsJson,
     Value<String>? status,
     Value<String?>? error,
@@ -69459,6 +69625,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
       cueEndMs: cueEndMs ?? this.cueEndMs,
       sentence: sentence ?? this.sentence,
       cueSentence: cueSentence ?? this.cueSentence,
+      primarySubtitle: primarySubtitle ?? this.primarySubtitle,
+      secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
       fieldsJson: fieldsJson ?? this.fieldsJson,
       status: status ?? this.status,
       error: error ?? this.error,
@@ -69495,6 +69663,12 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
     if (cueSentence.present) {
       map['cue_sentence'] = Variable<String>(cueSentence.value);
     }
+    if (primarySubtitle.present) {
+      map['primary_subtitle'] = Variable<String>(primarySubtitle.value);
+    }
+    if (secondarySubtitle.present) {
+      map['secondary_subtitle'] = Variable<String>(secondarySubtitle.value);
+    }
     if (fieldsJson.present) {
       map['fields_json'] = Variable<String>(fieldsJson.value);
     }
@@ -69527,6 +69701,8 @@ class WebMineQueueCompanion extends UpdateCompanion<WebMineQueueRow> {
           ..write('cueEndMs: $cueEndMs, ')
           ..write('sentence: $sentence, ')
           ..write('cueSentence: $cueSentence, ')
+          ..write('primarySubtitle: $primarySubtitle, ')
+          ..write('secondarySubtitle: $secondarySubtitle, ')
           ..write('fieldsJson: $fieldsJson, ')
           ..write('status: $status, ')
           ..write('error: $error, ')
@@ -121807,6 +121983,7 @@ typedef $$CollectionMemberTombstonesTableCreateCompanionBuilder =
       Value<String?> organizeKey,
       Value<bool> organizeMerged,
       Value<int?> publishedAt,
+      Value<bool> autoPruned,
       Value<int> rowid,
     });
 typedef $$CollectionMemberTombstonesTableUpdateCompanionBuilder =
@@ -121819,6 +121996,7 @@ typedef $$CollectionMemberTombstonesTableUpdateCompanionBuilder =
       Value<String?> organizeKey,
       Value<bool> organizeMerged,
       Value<int?> publishedAt,
+      Value<bool> autoPruned,
       Value<int> rowid,
     });
 
@@ -121868,6 +122046,11 @@ class $$CollectionMemberTombstonesTableFilterComposer
 
   ColumnFilters<int> get publishedAt => $composableBuilder(
     column: $table.publishedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get autoPruned => $composableBuilder(
+    column: $table.autoPruned,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -121920,6 +122103,11 @@ class $$CollectionMemberTombstonesTableOrderingComposer
     column: $table.publishedAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get autoPruned => $composableBuilder(
+    column: $table.autoPruned,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$CollectionMemberTombstonesTableAnnotationComposer
@@ -121962,6 +122150,11 @@ class $$CollectionMemberTombstonesTableAnnotationComposer
 
   GeneratedColumn<int> get publishedAt => $composableBuilder(
     column: $table.publishedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get autoPruned => $composableBuilder(
+    column: $table.autoPruned,
     builder: (column) => column,
   );
 }
@@ -122020,6 +122213,7 @@ class $$CollectionMemberTombstonesTableTableManager
                 Value<String?> organizeKey = const Value.absent(),
                 Value<bool> organizeMerged = const Value.absent(),
                 Value<int?> publishedAt = const Value.absent(),
+                Value<bool> autoPruned = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CollectionMemberTombstonesCompanion(
                 collectionName: collectionName,
@@ -122030,6 +122224,7 @@ class $$CollectionMemberTombstonesTableTableManager
                 organizeKey: organizeKey,
                 organizeMerged: organizeMerged,
                 publishedAt: publishedAt,
+                autoPruned: autoPruned,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -122042,6 +122237,7 @@ class $$CollectionMemberTombstonesTableTableManager
                 Value<String?> organizeKey = const Value.absent(),
                 Value<bool> organizeMerged = const Value.absent(),
                 Value<int?> publishedAt = const Value.absent(),
+                Value<bool> autoPruned = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CollectionMemberTombstonesCompanion.insert(
                 collectionName: collectionName,
@@ -122052,6 +122248,7 @@ class $$CollectionMemberTombstonesTableTableManager
                 organizeKey: organizeKey,
                 organizeMerged: organizeMerged,
                 publishedAt: publishedAt,
+                autoPruned: autoPruned,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -149351,6 +149548,8 @@ typedef $$WebMineQueueTableCreateCompanionBuilder =
       required int cueEndMs,
       required String sentence,
       Value<String?> cueSentence,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
       required String fieldsJson,
       Value<String> status,
       Value<String?> error,
@@ -149368,6 +149567,8 @@ typedef $$WebMineQueueTableUpdateCompanionBuilder =
       Value<int> cueEndMs,
       Value<String> sentence,
       Value<String?> cueSentence,
+      Value<String?> primarySubtitle,
+      Value<String?> secondarySubtitle,
       Value<String> fieldsJson,
       Value<String> status,
       Value<String?> error,
@@ -149422,6 +149623,16 @@ class $$WebMineQueueTableFilterComposer
 
   ColumnFilters<String> get cueSentence => $composableBuilder(
     column: $table.cueSentence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -149505,6 +149716,16 @@ class $$WebMineQueueTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get fieldsJson => $composableBuilder(
     column: $table.fieldsJson,
     builder: (column) => ColumnOrderings(column),
@@ -149573,6 +149794,16 @@ class $$WebMineQueueTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get primarySubtitle => $composableBuilder(
+    column: $table.primarySubtitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get secondarySubtitle => $composableBuilder(
+    column: $table.secondarySubtitle,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get fieldsJson => $composableBuilder(
     column: $table.fieldsJson,
     builder: (column) => column,
@@ -149637,6 +149868,8 @@ class $$WebMineQueueTableTableManager
                 Value<int> cueEndMs = const Value.absent(),
                 Value<String> sentence = const Value.absent(),
                 Value<String?> cueSentence = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
                 Value<String> fieldsJson = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<String?> error = const Value.absent(),
@@ -149652,6 +149885,8 @@ class $$WebMineQueueTableTableManager
                 cueEndMs: cueEndMs,
                 sentence: sentence,
                 cueSentence: cueSentence,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
                 fieldsJson: fieldsJson,
                 status: status,
                 error: error,
@@ -149669,6 +149904,8 @@ class $$WebMineQueueTableTableManager
                 required int cueEndMs,
                 required String sentence,
                 Value<String?> cueSentence = const Value.absent(),
+                Value<String?> primarySubtitle = const Value.absent(),
+                Value<String?> secondarySubtitle = const Value.absent(),
                 required String fieldsJson,
                 Value<String> status = const Value.absent(),
                 Value<String?> error = const Value.absent(),
@@ -149684,6 +149921,8 @@ class $$WebMineQueueTableTableManager
                 cueEndMs: cueEndMs,
                 sentence: sentence,
                 cueSentence: cueSentence,
+                primarySubtitle: primarySubtitle,
+                secondarySubtitle: secondarySubtitle,
                 fieldsJson: fieldsJson,
                 status: status,
                 error: error,

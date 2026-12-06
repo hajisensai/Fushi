@@ -47,6 +47,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
 import 'package:fushi_engine/media/torrent/bt_site_probe.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// BT 站设置的读写口。
 abstract interface class BtSiteSettingsStore {
@@ -946,7 +947,7 @@ class _BtSiteParserHelpDialogState extends State<BtSiteParserHelpDialog> {
         ),
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: SelectableText(
+          child: FushiSelectableText(
             kBtSiteParserRuleTemplate,
             key: const ValueKey<String>('bt-site-parser-help-template'),
             style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),

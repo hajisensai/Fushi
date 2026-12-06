@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -171,6 +172,59 @@ class WindowCaptionChannel {
     );
   }
 
+  /// BUG-5888：当前是否有画面声明「整个窗口客户区都是不透明像素」（引用计数，
+  /// 见 [OpaqueWindowContentClaim]）。0→1 / 1→0 时才下发 runner。
+  static int _opaqueContentClaims = 0;
+
+  @visibleForTesting
+  static int get debugOpaqueContentClaims => _opaqueContentClaims;
+
+  /// BUG-5888：一块画面开始 / 停止把整个客户区盖成不透明（本地视频页路由落定后）。
+  ///
+  /// runner 据此把主窗表面在 Mica 下也按不透明合成（`main_surface_composition.h`）：
+  /// 内容不透明时本来就看不到材质，而不透明表面能让全屏跳变的过渡快照留在视图底下
+  /// ——透底表面只能在视图新尺寸首帧光栅化后把快照撤回材质，DWM 真正合成那一帧
+  /// 还要晚 1–3 帧（runner 观测不到），中间露出整窗纯色材质。
+  ///
+  /// 只能在画面确实盖满、且不在缩放过程中时切换（[OpaqueWindowContentClaim] 只在
+  /// 路由入场动画完成后认领、退场动画开始时放手），runner 侧的重绘因此不可见。
+  /// 清单没登记它的平台（非 Windows）不记账、不发。
+  static void acquireOpaqueContent() {
+    if (!FushiWindowMethods.setContentOpaque.isSupported) return;
+    _opaqueContentClaims++;
+    if (_opaqueContentClaims == 1) unawaited(_sendContentOpaque(true));
+  }
+
+  static void releaseOpaqueContent() {
+    if (!FushiWindowMethods.setContentOpaque.isSupported ||
+        _opaqueContentClaims == 0) {
+      return;
+    }
+    _opaqueContentClaims--;
+    if (_opaqueContentClaims == 0) unawaited(_sendContentOpaque(false));
+  }
+
+  static Future<void> _sendContentOpaque(bool opaque) => _channel.invoke<void>(
+    FushiWindowMethods.setContentOpaque,
+    <String, bool>{'opaque': opaque},
+  );
+
+  /// BUG-5888：runner 记录的最近一次全屏切换时间线（`fullscreen_trace.h`），供
+  /// `integration_test/win_fullscreen_geometry_itest.dart` 断言几何序列。清单没登记
+  /// 它的平台（非 Windows）为空表。
+  static Future<List<Map<Object?, Object?>>> fullscreenTrace() async {
+    if (!FushiWindowMethods.fullscreenTrace.isSupported) {
+      return const <Map<Object?, Object?>>[];
+    }
+    final List<Object?>? raw = await _channel.invoke<List<Object?>>(
+      FushiWindowMethods.fullscreenTrace,
+    );
+    return <Map<Object?, Object?>>[
+      for (final Object? e in raw ?? const <Object?>[])
+        if (e is Map<Object?, Object?>) e,
+    ];
+  }
+
   /// macOS 应用自有的无边框全屏（原盘会话）：窗口去掉标题栏与边框、铺满当前屏幕、
   /// 菜单栏与 Dock 自动隐藏，退出时还原进入前的 styleMask / frame / 层级。不走
   /// AppKit 的 `toggleFullScreen`——那会进独立 Space、Esc 归系统，原盘会话的 Esc
@@ -208,7 +262,8 @@ class WindowCaptionChannel {
 
   /// Dart 存活心跳：runner 的看门狗（`hang_watchdog.h`）据此判断「Dart 失联」——
   /// 主线程还在泵消息、本心跳却连续静默 ≥10 s 时抓 hang dump。发送方是
-  /// `dart_heartbeat.dart`（每秒一次）。清单没登记它的平台不发。
+  /// `dart_heartbeat.dart`（每秒一次）。Windows 与 Linux runner 应答（Linux 的
+  /// `app.fushi/window` 只实现这一个方法，`my_application.cc`）；清单没登记它的平台不发。
   static Future<void> dartHeartbeat() async {
     if (!FushiWindowMethods.dartHeartbeat.isSupported) {
       return;

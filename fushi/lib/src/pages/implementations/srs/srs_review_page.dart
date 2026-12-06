@@ -41,6 +41,8 @@ import 'package:fushi_anki/fushi_anki_core.dart'
     show CardSourceLink, FushiCardBlock;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_card_tts.dart'
+    show SrsTtsSound, srsIsTtsSoundName;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart'
     show SrsCardNativeFallback;
@@ -79,6 +81,8 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
+import 'package:fushi/src/srs/srs_card_tts_audio.dart'
+    show SrsTtsResolution, srsResolveTtsSound;
 import 'package:fushi/src/srs/srs_fushi_card_media.dart';
 import 'package:fushi/src/srs/srs_card_face_route.dart';
 import 'package:fushi/src/srs/srs_fushi_card_plan.dart' show srsFushiCardPlan;
@@ -90,6 +94,7 @@ import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_edit.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
+import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/srs/srs_review_undo.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show FushiBackdropPage;
@@ -286,6 +291,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 同一高度的可监听版本，交给原生卡面（身份不变，不进卡面缓存键，见 [_cardFace]）。
   final ValueNotifier<double> _bottomBarInset = ValueNotifier<double>(0);
 
+  /// 底栏最上面那行重播键（连同它与下方按钮之间的间距）的实测高度；没有这行时为 0。
+  /// 这行只有一两颗实心小键、其余是空白，原生卡面的裁切线不算它（见 [_buildCard]）。
+  double _replayRowHeight = 0;
+
   /// 卡面区域（单击分区按它横向三等分）。
   final GlobalKey _cardSurfaceKey = GlobalKey(debugLabel: 'srs-card-surface');
 
@@ -436,6 +445,16 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       srsRevisionProvider,
       (int? previous, int next) =>
           srsRunLogged('SrsReviewPage.syncWithStore', _syncWithStore),
+    );
+    // 「复习选项 › 朗读」里改了影响卡面渲染的开关（认 `{{tts}}` / 没有音频的字段出朗读键）：
+    // 预取的下一张按旧选项渲染，作废；当前这张原地重渲。
+    ref.listenManual<SrsCardTtsOptions>(
+      srsReviewTtsProvider.select((SrsReviewTts v) => v.renderOptions),
+      (SrsCardTtsOptions? previous, SrsCardTtsOptions next) {
+        if (previous == next) return;
+        _prefetch = null;
+        srsRunLogged('SrsReviewPage.reloadForTts', _reloadCurrent);
+      },
     );
     _companion.startSnapshots(_companionSnapshot);
     unawaited(_start());
@@ -610,6 +629,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         final SrsRenderedCard? rendered = await store.renderCard(
           id,
           detail: detail,
+          tts: _ttsRenderOptions,
         );
         SrsReviewPage.debugPhase?.call('prefetch:render');
         // 卡面预处理（媒体改写、抽样式、样式哈希）趁出题间隙算好，换卡时全命中。
@@ -750,7 +770,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       final SrsCardDetail? detail = await store.cardDetail(id);
       final SrsRenderedCard? rendered = detail == null
           ? null
-          : await store.renderCard(id, detail: detail);
+          : await store.renderCard(id, detail: detail, tts: _ttsRenderOptions);
       SrsReviewPage.debugPhase?.call('render');
       if (detail == null) {
         // 排程选中的卡读不到（例如刚被同步删掉）：报错，不把 null 当「还在读」——
@@ -1033,6 +1053,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final Set<String> missing = <String>{};
     try {
       for (final String name in <String>{...m.question, ...m.answer}) {
+        // 朗读键不探：解析它就是合成（在线声音按次计费），换卡时不替用户把两面都念一遍；
+        // 真正播的时候再合成 / 取缓存。
+        if (srsIsTtsSoundName(name)) continue;
         if (await output.resolve(name) == null) missing.add(name);
       }
     } catch (e, stack) {
@@ -1068,13 +1091,18 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       return;
     }
     final ({List<String> question, List<String> answer}) m = _mediaOf(rendered);
-    final List<String> names = _present(
-      srsAutoplayOf(
-        question: m.question,
-        answer: m.answer,
-        answerSide: _showingAnswer,
-      ),
-    );
+    // 「自动播放也念朗读键」关着时只自动播卡里真有的音频（朗读键仍可点、可重播）。
+    final bool speakTts = ref.read(srsReviewTtsProvider).autoplay;
+    final List<String> names = <String>[
+      for (final String n in _present(
+        srsAutoplayOf(
+          question: m.question,
+          answer: m.answer,
+          answerSide: _showingAnswer,
+        ),
+      ))
+        if (speakTts || !srsIsTtsSoundName(n)) n,
+    ];
     srsRunLogged('SrsReviewPage.autoplay', () => _audio.play(names));
   }
 
@@ -1709,6 +1737,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     unawaited(_loadNext());
   }
 
+  /// 渲染卡面时的朗读选项（「复习选项 › 朗读」，srs_review_tts.dart）。
+  SrsCardTtsOptions get _ttsRenderOptions =>
+      ref.read(srsReviewTtsProvider).renderOptions;
+
   /// 原地刷新当前这张（库里关它的内容变了，经 [_syncWithStore]；或本页的标记等操作之后），保持正反面状态。
   ///
   /// 除了卡面内容与音频设置，间隔预览、顶栏计数与标题也现读（BUG-3547）：它们是本页
@@ -1735,7 +1767,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       await _loadNext();
       return;
     }
-    final SrsRenderedCard? rendered = await store.renderCard(id, detail: fresh);
+    final SrsRenderedCard? rendered = await store.renderCard(
+      id,
+      detail: fresh,
+      tts: _ttsRenderOptions,
+    );
     final _CardContext ctx = await _cardContextOf(store, fresh, mark);
     final SrsDeckSummary? sum = await _deckSummary();
     final SrsDayContext day = await store.dayContext();
@@ -2725,8 +2761,14 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   }) {
     final List<String> bridgeKeys = _currentBridgeKeys();
     final bool inlineEdit = ref.watch(srsReviewInlineEditProvider);
+    // 选区上报给「复习时编辑」与「朗读选中文字」共用（[_editSelection]）。
+    final bool reportSelection =
+        inlineEdit ||
+        ref.watch(
+          srsReviewTtsProvider.select((SrsReviewTts v) => v.speakSelection),
+        );
     final Object inputs = (
-      inlineEdit,
+      reportSelection,
       bridgeKeys,
       gestureArming,
       detail?.card.id,
@@ -2768,7 +2810,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       onVisibleSounds: _onVisibleSounds,
       onCardGesture: _onCardGesture,
       gestureArming: gestureArming,
-      onEditSelection: inlineEdit ? _onEditSelection : null,
+      onEditSelection: reportSelection ? _onEditSelection : null,
     );
     // 内置 Fushi 卡片（模板未改或只调了区块布局）走原生 + 释义 WebView 的混合渲染；其余卡片两面都在原生
     // 认得的 HTML / CSS 子集里就整面原生（[srsHtmlCardOf]），否则整面 WebView。
@@ -2829,9 +2871,14 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     // [_cardScrollsUnderHeader]）。
     final bool underBar = _nativeFace(rendered);
     // 底栏一律不画底（含卡面自定义配色时）：背后是路由层的页面背景（柔光 / 形状 / 自定义
-    // 图片）。滚到底栏背后的原生卡面内容在底栏上沿裁掉（[_SrsBottomCutClipper]），不从
-    // 按钮之间透出来；末尾内容靠卡面的底部滚动内边距（底栏高度）滚到底栏以上，不被遮住。
-    final double barCut = underBar ? _bottomBarHeight : 0;
+    // 图片）。滚到底栏背后的原生卡面内容在「显示答案」/ 评分按钮那一块的上沿裁掉
+    // （[_SrsBottomCutClipper]），不从按钮之间透出来；上面那行重播键不算——那行只有一两颗
+    // 实心小键、其余全是空白，按整条底栏裁会在卡面底部留一大条空白、把释义挡掉一截。重播键
+    // 像浮动按钮一样压在卡面上。末尾内容靠卡面的底部滚动内边距（整条底栏高度）滚到底栏
+    // 以上，不被遮住。
+    final double barCut = underBar
+        ? math.max(0.0, _bottomBarHeight - _replayRowHeight)
+        : 0;
     final Widget cardFace = _cardFace(
       context,
       detail: detail,
@@ -2936,19 +2983,26 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
                       tokens.spacing.page,
                       tokens.spacing.gap * 1.5,
                     ),
-                    child: _withBottomReplay(
-                      context,
-                      AnimatedSwitcher(
-                        duration: fushiMotionDuration(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        _buildSpeakSelectionRow(context),
+                        _withBottomReplay(
                           context,
-                          FushiMotion.short,
+                          AnimatedSwitcher(
+                            duration: fushiMotionDuration(
+                              context,
+                              FushiMotion.short,
+                            ),
+                            switchInCurve: FushiMotion.enter,
+                            switchOutCurve: FushiMotion.exit,
+                            child: _showingAnswer
+                                ? _buildAnswerBar(context)
+                                : _buildShowAnswer(context),
+                          ),
                         ),
-                        switchInCurve: FushiMotion.enter,
-                        switchOutCurve: FushiMotion.exit,
-                        child: _showingAnswer
-                            ? _buildAnswerBar(context)
-                            : _buildShowAnswer(context),
-                      ),
+                      ],
                     ),
                   ),
                 ),
@@ -2964,6 +3018,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     if (!mounted || (height - _bottomBarHeight).abs() < 0.5) return;
     _bottomBarInset.value = height;
     setState(() => _bottomBarHeight = height);
+  }
+
+  void _onReplayRowHeight(double height) {
+    if (!mounted || (height - _replayRowHeight).abs() < 0.5) return;
+    setState(() => _replayRowHeight = height);
   }
 
   /// 底栏按钮的设计系统高度：MD3 = M3E 中号按钮（56），Apple = 50（大于 HIG 44 的 iOS
@@ -3029,18 +3088,19 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 这张卡完全没有音频时整行收起。
   Widget _withBottomReplay(BuildContext context, Widget row) {
     final SrsReviewReplayButton side = ref.watch(srsReviewReplayButtonProvider);
-    if (side == SrsReviewReplayButton.off || _detail == null) return row;
+    // 关掉 / 还没有卡时按「没有音频」处理：结构恒定，整行收成 0 高，回报的行高随之归零。
+    final bool off = side == SrsReviewReplayButton.off || _detail == null;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     const double extent = _kReplayButtonExtent;
-    final List<String> slots = _replayNames(
-      includeQuestion: true,
-      answerSide: true,
-      layout: true,
-    );
-    final Set<String> playable = _replayNames(includeQuestion: true).toSet();
-    final bool canReplayFace = _replayNames(
-      includeQuestion: _replayIncludesQuestion,
-    ).isNotEmpty;
+    final List<String> slots = off
+        ? const <String>[]
+        : _replayNames(includeQuestion: true, answerSide: true, layout: true);
+    final Set<String> playable = off
+        ? const <String>{}
+        : _replayNames(includeQuestion: true).toSet();
+    final bool canReplayFace =
+        !off &&
+        _replayNames(includeQuestion: _replayIncludesQuestion).isNotEmpty;
 
     Widget replayButton(int i, {required bool split}) {
       final String? name = split ? slots[i] : null;
@@ -3121,21 +3181,86 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // 换到没有音频的卡时整行平滑收起，有音频时展开（不让评分按钮上下跳）。
-        FushiAnimatedSize(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          curve: FushiMotion.enter,
-          alignment: Alignment.bottomCenter,
-          child: slots.isEmpty
-              ? const SizedBox(width: double.infinity)
-              : Padding(
-                  padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-                  child: replay,
-                ),
+        // 换到没有音频的卡时整行平滑收起，有音频时展开（不让评分按钮上下跳）。行高回报给
+        // 卡面裁切（[_buildCard]）：这行的空白处让卡面内容透出来。
+        _SrsHeightReporter(
+          onHeight: _onReplayRowHeight,
+          child: FushiAnimatedSize(
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            curve: FushiMotion.enter,
+            alignment: Alignment.bottomCenter,
+            child: slots.isEmpty
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+                    child: replay,
+                  ),
+          ),
         ),
         row,
       ],
     );
+  }
+
+  /// 「朗读选中文字」键单独占的一行（卡面上有选区、「复习选项 › 朗读」开着时淡入）。答案面开着
+  /// 「复习时直接编辑」时这个键在编辑键那一排里（[_buildAnswerBar]），这里不重复出。
+  Widget _buildSpeakSelectionRow(BuildContext context) {
+    final bool speak = ref.watch(srsReviewTtsProvider).speakSelection;
+    final bool inEditBar =
+        _showingAnswer &&
+        _detail != null &&
+        ref.watch(srsReviewInlineEditProvider);
+    final bool show =
+        speak && !inEditBar && (_editSelection?.key ?? '').isNotEmpty;
+    return FushiAnimatedSize(
+      duration: fushiMotionDuration(context, FushiMotion.short),
+      curve: FushiMotion.standard,
+      child: AnimatedSwitcher(
+        duration: fushiMotionDuration(context, FushiMotion.short),
+        switchInCurve: FushiMotion.enter,
+        switchOutCurve: FushiMotion.exit,
+        child: show
+            ? Padding(
+                key: const ValueKey<String>('srs-review-speak-row'),
+                padding: EdgeInsets.only(
+                  bottom: FushiDesignTokens.of(context).spacing.gap,
+                ),
+                child: Center(
+                  child: SrsReviewSpeakKey(
+                    hasSelection: true,
+                    enabled: !_busy,
+                    onTap: () => unawaited(_speakSelection()),
+                  ),
+                ),
+              )
+            : const SizedBox(width: double.infinity),
+      ),
+    );
+  }
+
+  /// 朗读卡面上选中的文字（拍板台 YmWT1x57XV）：按复习朗读的声音合成（落进媒体库缓存，下次同一段
+  /// 直接播），交给卡面的播放序列（打断正在播的那段，同一时刻只出一路声音）。合成失败带原因提示。
+  Future<void> _speakSelection() async {
+    final String text = _editSelection?.speechText ?? '';
+    if (text.isEmpty) {
+      FushiToast.show(msg: t.srs_review_edit_select_hint);
+      return;
+    }
+    final String name = SrsTtsSound(text: text).name;
+    // 不走 [_guarded]：朗读不写库，也不该在合成的这一两秒里把评分键锁住。只接合成 / 落盘的
+    // 失败（IO、复习库打不开）；编程错误照常抛出。
+    try {
+      final SrsTtsResolution r = await srsResolveTtsSound(
+        ref.read(srsCardTtsAudioProvider),
+        await ref.read(srsMediaStoreProvider.future),
+        name,
+        manual: true,
+      );
+      if (!mounted || r.file == null) return;
+      _playNames(<String>[name]);
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('SrsReviewPage.speakSelection', e, stack);
+    }
   }
 
   /// 答案面底栏：评分按钮；开着「复习时直接编辑」时上面多一排编辑键（[SrsReviewEditBar]）。
@@ -3162,6 +3287,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
                   ? null
                   : () => unawaited(_reviewFieldAi()),
               onEditNote: () => unawaited(_editNote(detail)),
+              onSpeak: ref.watch(srsReviewTtsProvider).speakSelection
+                  ? () => unawaited(_speakSelection())
+                  : null,
             ),
             SizedBox(height: FushiDesignTokens.of(context).spacing.gap),
           ],

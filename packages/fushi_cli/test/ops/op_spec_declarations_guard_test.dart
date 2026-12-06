@@ -39,6 +39,8 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'InterconnectDownloadOps.retry': InterconnectDownloadOps.retry,
   'InterconnectDownloadOps.delete': InterconnectDownloadOps.delete,
   'DownloadJobOps.relocate': DownloadJobOps.relocate,
+  'DownloadJobOps.importEarly': DownloadJobOps.importEarly,
+  'GameOcrOps.pause': GameOcrOps.pause,
   'HostJobOps.input': HostJobOps.input,
   'HostJobOps.result': HostJobOps.result,
   'HostJobOps.resultNamed': HostJobOps.resultNamed,
@@ -81,6 +83,9 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'InterconnectSubscriptionOps.delete': InterconnectSubscriptionOps.delete,
   'UrlImportOps.probe': UrlImportOps.probe,
   'UrlImportOps.importVideo': UrlImportOps.importVideo,
+  'VideoDiscoveryOps.search': VideoDiscoveryOps.search,
+  'VideoDiscoveryOps.resources': VideoDiscoveryOps.resources,
+  'VideoDiscoveryOps.acquire': VideoDiscoveryOps.acquire,
   'WebSearchOps.search': WebSearchOps.search,
   'WebSearchOps.read': WebSearchOps.read,
 };

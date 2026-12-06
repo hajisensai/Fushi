@@ -58,7 +58,7 @@ fi
 sdk_version=""
 version_json="$sdk_root/bin/cache/flutter.version.json"
 if [[ -f "$version_json" ]]; then
-  sdk_version="$(sed -n 's/.*"frameworkVersion": *"\([^"]*\)".*/\1/p' "$version_json" | head -n 1)"
+  sdk_version="$(sed -n 's/.*"frameworkVersion": *"\([^"]*\)".*/\1/p' "$version_json" | sed -n 1p)"
 fi
 if [[ -z "$sdk_version" ]] && [[ -f "$sdk_root/version" ]]; then
   sdk_version="$(tr -d '[:space:]' < "$sdk_root/version")"
@@ -102,9 +102,14 @@ if [[ ${#patches[@]} -gt 0 ]]; then
 fi
 
 # Writes LF text <src> to <dest> with the line endings <like> has now: CR LF
-# when <like> has any CR (a Windows checkout; batch files MUST stay CR LF --
-# cmd.exe misparses labels / GOTO in LF batch files), else LF. Dart does not
-# care either way. The file is composed next to <dest> and renamed over it, so
+# when <like> has any CR (a Windows checkout), else LF. Dart does not care
+# either way. Batch files (*.bat, *.cmd) are always written CR LF, whatever
+# <like> has: cmd.exe misparses labels in an LF batch file, and <like> is the
+# file being replaced, so an LF launcher would otherwise stay LF on every rerun.
+# That happened on a dist worker (2026-12-03): shared.bat went LF, `CALL
+# :do_ensure_engine_version` failed with "cannot find the batch label", and
+# its `|| GOTO acquire_lock` retried forever -- every `flutter --version` hung
+# and spun a core. The file is composed next to <dest> and renamed over it, so
 # a process that opens it afterwards sees the old or the new file, never half
 # of one. Not so a batch file already being executed: cmd.exe reopens it by
 # path and reads on from its saved offset, so a `flutter.bat` / `shared.bat`
@@ -115,11 +120,15 @@ fi
 # rewritten, and the stamp below skips the whole step when the SDK is already
 # in the target state.
 # Returns 0 when <dest> changed, 1 when it already had that content.
+is_batch() {
+  case "$1" in *.bat|*.BAT|*.cmd|*.CMD) return 0 ;; *) return 1 ;; esac
+}
 put_like() {
   local src="$1" dest="$2" like="$3" tmp="$2.fushi-tmp.$$"
   # tr, not grep: Git for Windows' grep reads files in text mode and never
   # sees the CR.
-  if [[ -f "$like" ]] && [[ "$(tr -dc '\r' < "$like" | wc -c)" -gt 0 ]]; then
+  if is_batch "$dest" ||
+     { [[ -f "$like" ]] && [[ "$(tr -dc '\r' < "$like" | wc -c)" -gt 0 ]]; }; then
     awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$src" > "$tmp"
   else
     cp "$src" "$tmp"
@@ -174,7 +183,19 @@ if "${sdk_git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
       set_sum="$(cat "${patches[@]}" | cksum)"
     fi
     diff_sum="$("${sdk_git[@]}" diff --no-ext-diff -- packages bin 2>/dev/null | tr -d '\r' | cksum)"
-    echo "$sdk_version set=$set_sum diff=$diff_sum"
+    # The diff above drops CRs, so it cannot see a touched batch file that went
+    # LF (put_like); name such files, so that state is never "up to date" and
+    # the rewrite below restores CR LF. A healthy SDK adds nothing here: its
+    # state, and so every existing stamp, stays what it was.
+    local lf_bat="" rel f lf cr
+    for rel in ${touched[@]+"${touched[@]}"}; do
+      f="$sdk_root/$rel"
+      is_batch "$f" && [[ -f "$f" ]] || continue
+      lf="$(tr -dc '\n' < "$f" | wc -c)"
+      cr="$(tr -dc '\r' < "$f" | wc -c)"
+      [[ "$lf" -le "$cr" ]] || lf_bat+=" $rel"
+    done
+    echo "$sdk_version set=$set_sum diff=$diff_sum${lf_bat:+ lf-batch:$lf_bat}"
   }
   if [[ "$(cat "$stamp" 2>/dev/null || true)" == "$(sdk_state)" ]]; then
     echo "Flutter SDK patches up to date (${#patches[@]} patch(es))."

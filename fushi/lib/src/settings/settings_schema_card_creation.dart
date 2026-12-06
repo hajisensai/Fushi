@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_host.dart';
@@ -6,6 +7,7 @@ import 'package:fushi/src/anki/ankimobile_mined_ledger.dart'
     show ankiMobileLedgerIsDuplicateSource;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
 import 'package:fushi/src/models/module_registry.dart';
+import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -14,7 +16,7 @@ import 'package:fushi/src/settings/settings_schema_models.dart'
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
 import 'package:fushi/src/srs/srs_providers.dart'
-    show miningDestinationProvider;
+    show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
@@ -56,6 +58,21 @@ SettingsDestination buildCardCreationDestination() {
           AnkiSectionRow.compactGlossaries,
           // 制卡位置写进 MiscInfo（反馈 MhQHXQI-sB），是卡片内容，不再属于「默认标签」。
           AnkiSectionRow.tagCharPosition,
+        ],
+      ),
+      // 拍板台 b1JDe8McbS：查词弹窗词条头按钮的顺序 / 显隐，与额外的制卡按钮（各绑一套
+      // 制卡方案）。两种制卡目标都生效（方案随单次请求走），所以不放在「Anki」分组里。
+      SettingsSection(
+        id: 'card_creation.popup_buttons',
+        items: <SettingsItem>[
+          SettingsNavigationItem(
+            id: 'card_creation.popup_buttons.open',
+            title: t.popup_header_buttons_title,
+            subtitle: t.popup_header_buttons_hint,
+            icon: FushiIcons.ankiCard,
+            showIcon: true,
+            child: _buildPopupHeaderButtonsPage,
+          ),
         ],
       ),
       _rowsSection(
@@ -315,6 +332,30 @@ SettingsDestination buildCardCreationDestination() {
   );
 }
 
+/// 「查词弹窗按钮」子页：一整块可拖动排序的按钮列表（含额外制卡按钮的增删改）。
+SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
+  id: SettingsDestinationId.cardCreation,
+  title: t.popup_header_buttons_title,
+  icon: FushiIcons.ankiCard,
+  sections: <SettingsSection>[
+    SettingsSection(
+      id: 'card_creation.popup_buttons.section',
+      items: <SettingsItem>[
+        SettingsCustomItem(
+          id: 'card_creation.popup_buttons.list',
+          searchTitle: t.popup_header_buttons_title,
+          subtitle: t.popup_header_buttons_hint,
+          builder: (SettingsContext c) => PopupHeaderButtonsList(
+            prefs: c.appModel.prefsRepo,
+            onChanged: c.refresh,
+            loadSchemeTarget: () => _loadPopupMiningSchemeTarget(c.ref),
+          ),
+        ),
+      ],
+    ),
+  ],
+);
+
 SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
   return SettingsDestination(
     id: SettingsDestinationId.cardCreation,
@@ -523,6 +564,12 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
           subtitle: t.mining_audio_quality_hint,
         ),
         SettingsBodySearchEntry(
+          id: 'card_creation.anki.mining_audio_format',
+          hasRevealTarget: true,
+          title: t.mining_audio_format,
+          subtitle: t.mining_audio_format_hint,
+        ),
+        SettingsBodySearchEntry(
           id: 'card_creation.anki.mining_audio_head_pad',
           hasRevealTarget: true,
           title: t.mining_audio_head_pad,
@@ -533,6 +580,18 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
           hasRevealTarget: true,
           title: t.mining_audio_tail_pad,
           subtitle: t.mining_audio_tail_pad_hint,
+        ),
+        SettingsBodySearchEntry(
+          id: 'card_creation.anki.mining_untimed_audio',
+          hasRevealTarget: true,
+          title: t.mining_untimed_audio,
+          subtitle: t.mining_untimed_audio_hint,
+        ),
+        SettingsBodySearchEntry(
+          id: 'card_creation.anki.mining_untimed_audio_window',
+          hasRevealTarget: true,
+          title: t.mining_untimed_audio_window,
+          subtitle: t.mining_untimed_audio_window_hint,
         ),
         SettingsBodySearchEntry(
           id: 'card_creation.anki.mining_audio_follow_playback_speed',
@@ -779,3 +838,18 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
     _rowsItem('card_creation.anki.delivery_rows', ankiDeliveryRowsFor),
   ],
 );
+
+/// 按当前「卡落进哪」读制卡方案编辑器的落点。
+Future<PopupMiningSchemeTarget> _loadPopupMiningSchemeTarget(
+  WidgetRef ref,
+) async {
+  if (ref.read(miningDestinationProvider).landsInLocalReview) {
+    final SrsMiningChoices? choices = await ref.read(
+      srsMiningChoicesProvider.future,
+    );
+    if (choices != null) return PopupMiningSchemeTarget.fromSrs(choices);
+  }
+  return PopupMiningSchemeTarget.fromAnki(
+    ref.read(ankiViewModelProvider).settings,
+  );
+}

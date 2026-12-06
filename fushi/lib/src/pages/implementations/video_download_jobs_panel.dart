@@ -29,9 +29,11 @@ import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show
+        VideoDownloadEarlyImportStatus,
         VideoDownloadTaskSnapshotSource,
-        videoDownloadJobCanImportWhileDownloading,
-        videoDownloadJobCanRelocate;
+        videoDownloadJobCanRelocate,
+        videoDownloadJobEarlyImport,
+        videoDownloadJobHasLibraryEntries;
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -50,6 +52,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // 确认框已迁到 media/downloads 共享层（browser 也要用它做批量删除，
 // 而 panel 自己 import 了 browser——留在这里会构成循环 import）。
@@ -147,6 +150,16 @@ typedef VideoDownloadJobDeleteAction =
 typedef VideoDownloadPathRevealer = Future<bool> Function(String path);
 typedef VideoDownloadJobSelectedSizeLoader =
     Future<Map<String, int>> Function(Iterable<VideoDownloadJobRow> jobs);
+
+/// 这些任务里哪些在库里真有条目（边下边播的「已入库」要看库，不能只看
+/// `imported_early_at`，见 [videoDownloadJobEarlyImport]）。返回 jobId 集合。
+typedef VideoDownloadJobAdmittedLoader =
+    Future<Set<String>> Function(Iterable<VideoDownloadJobRow> jobs);
+
+typedef _EarlyImportView = ({
+  VideoDownloadEarlyImportStatus status,
+  bool canRequest,
+});
 
 /// 一条视频下载任务行 → 统一任务列表条目（[snapshot] 是后端实时观测，没有时按
 /// 持久生命周期判状态）。下载页与侧栏下载速览共用这一份映射
@@ -388,6 +401,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     this.pathRevealer = revealInFileManager,
     this.snapshotSource,
     this.selectedSizeLoader,
+    this.admittedLoader,
     this.lifecycleLabel,
     this.stageLabel,
     this.unified = false,
@@ -418,6 +432,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     VideoDownloadPathRevealer pathRevealer = revealInFileManager,
     VideoDownloadTaskSnapshotSource? snapshotSource,
     VideoDownloadJobSelectedSizeLoader? selectedSizeLoader,
+    VideoDownloadJobAdmittedLoader? admittedLoader,
     String Function(String lifecycle)? lifecycleLabel,
     String Function(String stage)? stageLabel,
     bool unified = false,
@@ -449,6 +464,10 @@ class VideoDownloadJobsPanel extends StatefulWidget {
         selectedSizeLoader ??
         (Iterable<VideoDownloadJobRow> jobs) =>
             _loadSelectedSizes(database, jobs),
+    admittedLoader:
+        admittedLoader ??
+        (Iterable<VideoDownloadJobRow> jobs) =>
+            _loadAdmittedJobIds(database, jobs),
     lifecycleLabel: lifecycleLabel,
     stageLabel: stageLabel,
     unified: unified,
@@ -501,7 +520,7 @@ class VideoDownloadJobsPanel extends StatefulWidget {
   /// [videoDownloadJobCanRelocate]）。传 null 表示宿主没接这个能力。
   final VideoDownloadJobAction? onRelocate;
 
-  /// 边下边播：下载途中提前整理并入库（见 [videoDownloadJobCanImportWhileDownloading]）。
+  /// 边下边播：下载途中提前整理并入库（见 [videoDownloadJobEarlyImport]）。
   /// 传 null 表示宿主没接这个能力。
   final VideoDownloadJobAction? onImportWhileDownloading;
   final VideoDownloadJobPriorityAction? onSetPriority;
@@ -510,6 +529,10 @@ class VideoDownloadJobsPanel extends StatefulWidget {
   final VideoDownloadPathRevealer pathRevealer;
   final VideoDownloadTaskSnapshotSource? snapshotSource;
   final VideoDownloadJobSelectedSizeLoader? selectedSizeLoader;
+
+  /// 「库里是否真有该任务条目」的读法；null = 宿主不接库（只读面板），提前落位过的
+  /// 任务按已入库显示。
+  final VideoDownloadJobAdmittedLoader? admittedLoader;
 
   /// Optional localization hooks. The persisted values remain visible by
   /// default, which is useful for diagnosing a stopped pipeline stage.
@@ -922,6 +945,7 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
       additionalTasks: widget.additionalTasks,
       snapshotSource: widget.snapshotSource,
       selectedSizeLoader: widget.selectedSizeLoader,
+      admittedLoader: widget.admittedLoader,
       actionsFor: _entryActions,
       snapshotRefresh: _snapshotRefresh,
       itemBuilder:
@@ -930,6 +954,7 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
             VideoDownloadJobRow job,
             TorrentSnapshot? snapshot,
             int? selectedSizeBytes,
+            _EarlyImportView earlyImport,
           ) => _VideoDownloadJobCard(
             compact: widget.unified,
             key: ValueKey<String>('video-download-job-${job.jobId}'),
@@ -966,9 +991,10 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
                 widget.onRelocate == null || !videoDownloadJobCanRelocate(job)
                 ? null
                 : () => _runAction(job, widget.onRelocate!),
+            earlyImportStatus: earlyImport.status,
             onImportWhileDownloading:
                 widget.onImportWhileDownloading == null ||
-                    !videoDownloadJobCanImportWhileDownloading(job)
+                    !earlyImport.canRequest
                 ? null
                 : () => _runAction(job, widget.onImportWhileDownloading!),
             onSetPriority: widget.onSetPriority == null
@@ -1017,12 +1043,30 @@ Future<Map<String, int>> _loadSelectedSizes(
   return Map<String, int>.unmodifiable(result);
 }
 
+Future<Set<String>> _loadAdmittedJobIds(
+  FushiDatabase database,
+  Iterable<VideoDownloadJobRow> jobs,
+) async {
+  final Set<String> result = <String>{};
+  await Future.wait(
+    jobs.where((VideoDownloadJobRow job) => job.importedEarlyAt != null).map((
+      VideoDownloadJobRow job,
+    ) async {
+      if (await videoDownloadJobHasLibraryEntries(database, job)) {
+        result.add(job.jobId);
+      }
+    }),
+  );
+  return Set<String>.unmodifiable(result);
+}
+
 typedef _VideoDownloadJobItemBuilder =
     Widget Function(
       BuildContext context,
       VideoDownloadJobRow job,
       TorrentSnapshot? snapshot,
       int? selectedSizeBytes,
+      _EarlyImportView earlyImport,
     );
 
 class _VideoDownloadJobList extends StatefulWidget {
@@ -1030,6 +1074,7 @@ class _VideoDownloadJobList extends StatefulWidget {
     required this.jobs,
     required this.snapshotSource,
     required this.selectedSizeLoader,
+    required this.admittedLoader,
     required this.itemBuilder,
     required this.actionsFor,
     required this.snapshotRefresh,
@@ -1068,6 +1113,7 @@ class _VideoDownloadJobList extends StatefulWidget {
   final List<VideoDownloadJobRow> jobs;
   final VideoDownloadTaskSnapshotSource? snapshotSource;
   final VideoDownloadJobSelectedSizeLoader? selectedSizeLoader;
+  final VideoDownloadJobAdmittedLoader? admittedLoader;
   final _VideoDownloadJobItemBuilder itemBuilder;
 
   @override
@@ -1081,15 +1127,48 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
   Map<String, TorrentSnapshot> _snapshots = const <String, TorrentSnapshot>{};
   Map<String, int> _selectedSizes = const <String, int>{};
 
+  /// 库里真有条目的任务 id；null = 还没读到（读到之前不下「已入库」的结论）。
+  Set<String>? _admittedJobIds;
+
   @override
   void initState() {
     super.initState();
     widget.snapshotRefresh.addListener(_onSnapshotRefreshRequested);
     _loadSelectedSizesOnce();
+    _loadAdmittedOnce();
   }
 
-  void _onSnapshotRefreshRequested() =>
-      widget.snapshotSource?.refreshTaskSnapshots();
+  void _onSnapshotRefreshRequested() {
+    widget.snapshotSource?.refreshTaskSnapshots();
+    // 动作（含边下边播重试入库）做完会触发刷新：条目状态跟着重读。
+    _loadAdmittedOnce();
+  }
+
+  /// 边下边播在这条任务行上的显示与可用性：判据只有
+  /// [videoDownloadJobEarlyImport]，这里只负责把「库里有没有条目」喂给它。
+  _EarlyImportView _earlyImportOf(VideoDownloadJobRow job) {
+    if (widget.admittedLoader == null) {
+      return videoDownloadJobEarlyImport(job, admitted: true);
+    }
+    final Set<String>? admitted = _admittedJobIds;
+    if (job.importedEarlyAt != null && admitted == null) {
+      return (status: VideoDownloadEarlyImportStatus.none, canRequest: false);
+    }
+    return videoDownloadJobEarlyImport(
+      job,
+      admitted: admitted?.contains(job.jobId) ?? false,
+    );
+  }
+
+  void _loadAdmittedOnce() {
+    final VideoDownloadJobAdmittedLoader? loader = widget.admittedLoader;
+    if (loader == null) return;
+    unawaited(
+      loader(widget.jobs).then((Set<String> ids) {
+        if (mounted) setState(() => _admittedJobIds = ids);
+      }),
+    );
+  }
 
   @override
   void didChangeDependencies() {
@@ -1118,12 +1197,16 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
         jobsChanged) {
       _loadSelectedSizesOnce();
     }
+    if (oldWidget.admittedLoader != widget.admittedLoader || jobsChanged) {
+      _loadAdmittedOnce();
+    }
   }
 
   String _jobIdentity(List<VideoDownloadJobRow> jobs) => jobs
       .map(
         (VideoDownloadJobRow job) =>
-            '${job.jobId}:${job.backendTaskId ?? job.torrentHash ?? ''}',
+            '${job.jobId}:${job.backendTaskId ?? job.torrentHash ?? ''}:'
+            '${job.importedEarlyAt}:${job.collectionId}',
       )
       .join('|');
 
@@ -1182,6 +1265,7 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
             job,
             snapshot,
             _selectedSizes[job.jobId],
+            _earlyImportOf(job),
           ),
         );
       }
@@ -1207,6 +1291,7 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
           job,
           _snapshots[job.jobId],
           _selectedSizes[job.jobId],
+          _earlyImportOf(job),
         );
       },
     );
@@ -1227,6 +1312,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
     required this.onPairAudiobook,
     required this.onRelocate,
     required this.onImportWhileDownloading,
+    required this.earlyImportStatus,
     required this.onSetPriority,
     required this.onOpenLocation,
     required this.onDelete,
@@ -1255,14 +1341,13 @@ class _VideoDownloadJobCard extends StatelessWidget {
   /// 非 null 时该任务可改名 / 移动（[videoDownloadJobCanRelocate]）。
   final VoidCallback? onRelocate;
 
-  /// 非 null 时该任务可边下边播（[videoDownloadJobCanImportWhileDownloading]）。
+  /// 非 null 时该任务可边下边播（[videoDownloadJobEarlyImport]）。
   final VoidCallback? onImportWhileDownloading;
 
-  /// 下载途中已提前入库：库里已有条目、可以边下边播，下完补字幕与刮削。
-  bool get _importedEarlyWhileDownloading =>
-      job.importedEarlyAt != null &&
-      job.lifecycle != VideoDownloadJobLifecycle.completed &&
-      job.stage == VideoDownloadJobStage.download;
+  /// 边下边播在这一行上的状态（[videoDownloadJobEarlyImport] 的结论，页面不自己判）：
+  /// 已入库（库里有条目）显示「已入库，可边下边播」；文件已放进来源但库里没有条目
+  /// 显示中性的「已放进视频来源」，入口（[onImportWhileDownloading]）保留以便重试入库。
+  final VideoDownloadEarlyImportStatus earlyImportStatus;
 
   /// 传 null 表示宿主没接这个能力（例如只读的历史面板）。
   final void Function(int priority)? onSetPriority;
@@ -1453,20 +1538,39 @@ class _VideoDownloadJobCard extends StatelessWidget {
             ),
           ),
         ],
-        if (_importedEarlyWhileDownloading) ...<Widget>[
+        if (earlyImportStatus == VideoDownloadEarlyImportStatus.admitted ||
+            earlyImportStatus ==
+                VideoDownloadEarlyImportStatus.placedNotAdmitted) ...<Widget>[
           const SizedBox(height: 8),
           Row(
             key: ValueKey<String>(
-              'video-download-job-imported-early-${job.jobId}',
+              earlyImportStatus == VideoDownloadEarlyImportStatus.admitted
+                  ? 'video-download-job-imported-early-${job.jobId}'
+                  : 'video-download-job-placed-in-source-${job.jobId}',
             ),
             children: <Widget>[
-              FushiIcon(FushiIcons.playCircle, size: 16, color: colors.primary),
+              FushiIcon(
+                earlyImportStatus == VideoDownloadEarlyImportStatus.admitted
+                    ? FushiIcons.playCircle
+                    : FushiIcons.folder,
+                size: 16,
+                color:
+                    earlyImportStatus == VideoDownloadEarlyImportStatus.admitted
+                    ? colors.primary
+                    : colors.onSurfaceVariant,
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  t.download_task_imported_early,
+                  earlyImportStatus == VideoDownloadEarlyImportStatus.admitted
+                      ? t.download_task_imported_early
+                      : t.download_task_placed_in_source,
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.primary,
+                    color:
+                        earlyImportStatus ==
+                            VideoDownloadEarlyImportStatus.admitted
+                        ? colors.primary
+                        : colors.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -1709,7 +1813,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
         ),
         if (resource != null && resource.isNotEmpty) ...<Widget>[
           const SizedBox(height: 6),
-          SelectableText(
+          FushiSelectableText(
             resource,
             maxLines: 2,
             style: context.fushiType.bodySmall.copyWith(color: secondary),
@@ -2118,7 +2222,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
                     style: theme.textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 12),
-                  SelectableText(
+                  FushiSelectableText(
                     raw,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,

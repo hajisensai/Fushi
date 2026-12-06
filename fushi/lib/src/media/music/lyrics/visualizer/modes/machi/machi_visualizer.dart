@@ -53,6 +53,7 @@ class _MachiVisualizerState extends State<MachiVisualizer> {
   @override
   Widget build(BuildContext context) {
     _runtime.configure(widget.context, DefaultTextStyle.of(context).style);
+    final double dpr = MediaQuery.devicePixelRatioOf(context);
     return LyricVisualizerFrame(
       context: widget.context,
       builder: (BuildContext c, LyricVisualizerTicks ticks) => RepaintBoundary(
@@ -62,6 +63,7 @@ class _MachiVisualizerState extends State<MachiVisualizer> {
             ticks: ticks,
             runtime: _runtime,
             input: widget.context,
+            devicePixelRatio: dpr,
           ),
         ),
       ),
@@ -74,20 +76,24 @@ class _MachiPainter extends CustomPainter {
     required this.ticks,
     required this.runtime,
     required this.input,
+    required this.devicePixelRatio,
   }) : super(repaint: ticks);
 
   final LyricVisualizerTicks ticks;
   final MachiRuntime runtime;
   final LyricVisualizerContext input;
+  final double devicePixelRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     runtime.step(ticks.value, size);
-    runtime.paint(canvas, size);
+    runtime.paint(canvas, size, devicePixelRatio: devicePixelRatio);
   }
 
   @override
   bool shouldRepaint(covariant _MachiPainter oldDelegate) =>
-      !identical(oldDelegate.input, input) || oldDelegate.runtime != runtime;
+      !identical(oldDelegate.input, input) ||
+      oldDelegate.runtime != runtime ||
+      oldDelegate.devicePixelRatio != devicePixelRatio;
 }

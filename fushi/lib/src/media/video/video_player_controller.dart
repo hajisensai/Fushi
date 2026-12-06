@@ -69,6 +69,7 @@ import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show dvdPlaybackUriForTitlePath, dvdTitlePath, isDvdTitlePath;
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -232,6 +233,11 @@ class VideoPlayerController extends ChangeNotifier
   VideoPlayerController() {
     _live.add(this);
   }
+
+  /// 本控制器的播放会话（[MediaPlaybackActivity]）：建好即算、[dispose] 时结束。网络卷上
+  /// 的整文件哈希等后台读盘据此让路，不和正在播（含暂停着）的流抢带宽（BUG-5890）。
+  final void Function() _endPlaybackSession = MediaPlaybackActivity.instance
+      .begin();
 
   /// 本进程里还没 [dispose] 的控制器（本地 libmpv 页与网页播放器页都算）。
   static final Set<VideoPlayerController> _live = <VideoPlayerController>{};
@@ -2995,6 +3001,21 @@ class VideoPlayerController extends ChangeNotifier
     windowStartMs: windowStartMs,
     windowEndMs: windowEndMs,
   );
+
+  /// [subtitleTrackTextsInWindow] 的「字幕坐标区间」版：`[startMs, endMs)` 是 [anchor] 所属流
+  /// 的字幕文件坐标（制卡句未 pad 的区间，入队 / 遥控制卡冻结的就是它），按该流的生效调轴
+  /// （[delayMsForCue]）换到播放器轴再取——与本机制卡 `_resolveVideoMiningRange` 同一换法。
+  SubtitleTrackTexts? subtitleTrackTextsForCueRange({
+    required AudioCue anchor,
+    required int startMs,
+    required int endMs,
+  }) {
+    final int delayMs = delayMsForCue(anchor);
+    return subtitleTrackTextsInWindow(
+      windowStartMs: (startMs + delayMs).clamp(0, 1 << 30),
+      windowEndMs: (endMs + delayMs).clamp(0, 1 << 30),
+    );
+  }
 
   /// [miningCues]（BUG-1592 有效 cue 流）对应的生效调轴：主流非空用主轨
   /// [_delayMs]，主流为空落副字幕流时用 [effectiveSecondaryDelayMs]。制卡按位置
@@ -7292,6 +7313,7 @@ class VideoPlayerController extends ChangeNotifier
   @override
   void dispose() {
     _live.remove(this);
+    _endPlaybackSession();
     _loadToken++;
     _endPlayRange(RangePlaybackEnd.interrupted);
     _loopCurrentCue.dispose();

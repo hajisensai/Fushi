@@ -111,7 +111,6 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/fushi_text_selection_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
@@ -125,7 +124,6 @@ import 'package:fushi/src/shortcuts/global_hotkey_backend.dart'
     show GlobalHotKeyBackendKind;
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
-import 'package:fushi/src/lookup/lookup_deep_link.dart';
 import 'package:fushi/src/leaderboard/leaderboard_deep_link.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
@@ -135,6 +133,9 @@ import 'package:fushi/src/lookup/gal_hook_overlay_theme_sync.dart';
 import 'package:fushi/src/startup/desktop_window_placement.dart';
 import 'package:fushi/src/diagnostics/native_heap_probe.dart';
 import 'package:fushi/src/diagnostics/windows_memory_probe.dart';
+import 'package:fushi/src/diagnostics/interaction_trail.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
+import 'package:fushi/src/diagnostics/slow_task_tracer.dart';
 import 'package:fushi/src/diagnostics/status_monitor.dart';
 import 'package:fushi/src/pages/implementations/status_monitor_overlay.dart';
 import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
@@ -199,6 +200,10 @@ import 'package:fushi/src/platform/app_exit_coordinator.dart';
 import 'package:fushi/src/platform/desktop/windows_native_pre_exit.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/platform/incoming_fushi_link.dart';
+import 'package:fushi/src/platform/deferred_link_queue.dart';
+import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart';
+import 'package:fushi/src/media/video/subtitle/subtitle_generate_link_launch.dart'
+    show openSubtitleGenerateLink;
 import 'package:fushi/src/platform/source_url_channel.dart';
 import 'package:fushi/src/platform/desktop/desktop_ctl_host.dart';
 import 'package:fushi/src/platform/desktop/desktop_tray.dart';
@@ -280,6 +285,7 @@ import 'package:fushi/src/media/discovery/download_gateway_challenge_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 Color? _savedSplashColor;
 
@@ -293,9 +299,9 @@ String? _pendingExternalVideoPath;
 String? _pendingExternalBookPath;
 bool _deferStartupFrame = false;
 
-/// BUG-1666：桌面端 `fushi://lookup?word=<词>` 深链（Anki 卡片上的词典交叉引用）
-/// 冷启动时从 `main(args)` 暂存待查词；app 初始化完成后由 [_FushiReaderAppState]
-/// 经 [DesktopLookupService.triggerLookup] 排队查词。null = 本次启动非深链查词。
+/// BUG-1666：桌面端 `fushi://lookup?word=<词>` 深链（Anki 卡片上的词典交叉引用）在
+/// app 初始化完成前经单实例转交到达时暂存的待查词；初始化完成后由 [_FushiReaderAppState]
+/// 经 [DesktopLookupService.triggerLookup] 排队查词。null = 没有待查的深链词。
 String? _pendingLookupDeepLinkWord;
 final List<String> _pendingCardSourceUrls = <String>[];
 
@@ -314,13 +320,12 @@ final List<String> _pendingAnkiMobileDeliveries = <String>[];
 /// 在初始化完成前到达时记下的那一次触发，就绪后再消费；同上。
 AnkiMobileInfoReturnTrigger? _pendingAnkiMobileInfoReturn;
 
-/// 桌面冷启动 argv 里的排行榜深链（`fushi://leaderboard/user|work/<id>`，分享页
-/// 「在 Fushi 中打开」）。根 build 就绪后交给 `_leaderboardLinks` 队列。
-LeaderboardDeepLink? _pendingArgvLeaderboardLink;
-
-/// 桌面冷启动 argv 里的年度总结深链（`fushi://wrapped?year=&return=`，官网年度总结页
-/// 「用 Fushi 打开」）。根 build 就绪后交给 `_yearWrappedLinks` 队列。
-YearWrappedLink? _pendingArgvYearWrappedLink;
+/// 桌面冷启动 argv 里的 `fushi://` 链接（Windows / Linux 协议注册把整个 scheme 交给
+/// `fushi "%1"`）。只按 [FushiIncomingLink.classify] 认，不在这里按种类拆：根组件进入
+/// 正常界面时（[_FushiReaderAppState._syncShellIntegrations]）原样交给 `handleIncomingUrl`，
+/// 与 Android / iOS / macOS 的入站链接同一个分流口——新增一类链接不必再改这里
+/// （守卫 desktop_incoming_link_routing_guard_test）。
+final List<String> _pendingArgvIncomingLinks = <String>[];
 
 /// Single source of truth for the status/navigation bar overlay style.
 ///
@@ -403,32 +408,11 @@ void main([List<String> args = const <String>[]]) {
         _pendingExternalBookPath = bookArg;
       }
     }
-    // BUG-1666：系统协议注册把 `fushi://lookup?word=<词>` 交给 `fushi.exe "%1"`，
-    // 冷启动时该 URL 就在 argv 里；与视频路径互斥判定（URL 不会命中视频白名单）。
+    // BUG-1666：系统协议注册把 `fushi://…` 交给 `fushi.exe "%1"`，冷启动时该 URL 就在
+    // argv 里；与视频路径互斥判定（URL 不会命中视频白名单）。认不认只看统一分类。
     for (final String arg in args) {
-      if (SourceUrlChannel.isSourceUrl(arg)) {
-        _pendingCardSourceUrls.add(arg);
-        break;
-      }
-      if (FushiPairLink.tryParse(arg) != null) {
-        _pendingPairLinks.add(arg);
-        break;
-      }
-      final LeaderboardDeepLink? leaderboardLink = LeaderboardDeepLink.tryParse(
-        arg,
-      );
-      if (leaderboardLink != null) {
-        _pendingArgvLeaderboardLink = leaderboardLink;
-        break;
-      }
-      final YearWrappedLink? wrappedLink = YearWrappedLink.tryParse(arg);
-      if (wrappedLink != null) {
-        _pendingArgvYearWrappedLink = wrappedLink;
-        break;
-      }
-      final String? word = lookupWordFromDeepLink(arg);
-      if (word != null) {
-        _pendingLookupDeepLinkWord = word;
+      if (FushiIncomingLink.classify(arg) != null) {
+        _pendingArgvIncomingLinks.add(arg);
         break;
       }
     }
@@ -799,12 +783,16 @@ void main([List<String> args = const <String>[]]) {
         // 浏览器拼 HTML / 注入脚本都同步读它，须在任何 WebView 宿主建起来之前装好。
         ReaderEngineAssets.preload(),
         DebugLogService.instance.init(),
-        // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时不采样、零开销。
+        // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时只剩黑匣子的轻量档。
         StatusMonitor.instance.init(),
+        // 用户 2026-11-29：卡顿黑匣子（默认开）。常驻轻量采样 + 操作轨迹，卡顿落盘到
+        // jank_log.txt 并随反馈附带（jank_black_box.dart）。
+        JankBlackBox.instance.init(),
         // 用户 2026-09-22：视频卡顿 / 查词卡的分析日志。默认关闭（开关在设置 › 诊断），
         // init 只读一次偏好 + 解析日志文件位置，关着时后续全链路零开销。
         VideoDiagLog.instance.init(),
-        // 原生证据通道（仅 Windows）：WGC 帧捕获生命周期（BUG-209）、present 楔死（BUG-772）、
+        // 原生证据通道（Windows；Linux 只有登记了缓存目录路径的看门狗，BUG-5625）：WGC 帧捕获
+        // 生命周期（BUG-209）、present 楔死（BUG-772）、
         // 主线程停泵看门狗（BUG-2588）、智能应用控制 / WDAC 拦截（BUG-5484）……上次运行
         // 留下的记录读后清、按登记表的严重度折进错误日志，随反馈上传。新增一种原生证据只在
         // `diag_channels.dart` 的 kNativeEvidenceChannels 加一项。
@@ -1159,6 +1147,9 @@ void main([List<String> args = const <String>[]]) {
       /// （TODO-607 P0-1）——这条之后进程往往就终止了，异步 append 来不及写盘。
       ErrorLogService.instance.logFatal('UncaughtZone', exception, stack);
     }),
+    // 卡顿黑匣子的深度归因（默认关）：在登记回调时记调用点、执行时计时。钩子常驻、
+    // 关着时只多一次判断；开关即时生效（slow_task_tracer.dart）。
+    zoneSpecification: SlowTaskTracer.zoneSpecification(),
   );
 }
 
@@ -1272,6 +1263,16 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     run: (YearWrappedLink link) => runYearWrappedLink(link, ref),
     exclusive: true,
   );
+
+  /// 浏览器扩展「在 Fushi 中生成字幕」的深链（`fushi://subtitles/generate?…`，拍板台
+  /// Cw5paA2akm），冷启动排队同上。落地要落库、开播放页，跑完再看下一条。
+  late final DeferredLinkQueue<SubtitleGenerateLink> _subtitleGenerateLinks =
+      DeferredLinkQueue<SubtitleGenerateLink>(
+        isActive: () => mounted,
+        run: (SubtitleGenerateLink link) =>
+            openSubtitleGenerateLink(link, ref.read(appProvider)),
+        exclusive: true,
+      );
 
   /// 桌面小组件的快照采集 / 推送（Android / iOS / macOS 同一份 JSON）；其余平台整个不工作。
   late final WidgetSnapshotSource _widgetSnapshots = WidgetSnapshotSource(
@@ -2042,11 +2043,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         _queueLeaderboardLink(link);
       case WrappedIncomingLink(:final YearWrappedLink link):
         _queueYearWrappedLink(link);
-      // iOS：快捷指令 / 其它 app 打开的 `fushi://lookup?word=` 交给应用内查词弹窗
-      // （Android 的这条链接由 manifest 直接路由到 :popup 查词窗，到不了这里；
-      // Windows 走 argv / WM_COPYDATA，见 [lookupWordFromDeepLink]）。
+      case SubtitleGenerateIncomingLink(:final SubtitleGenerateLink link):
+        _queueSubtitleGenerateLink(link);
       case LookupIncomingLink(:final String word):
-        deliverExternalLookup(word);
+        _deliverLookupLink(word);
       case OAuthRedirectIncomingLink(:final String url):
         await _handleOAuthRedirect(url);
       case AnkiFetchIncomingLink():
@@ -2192,6 +2192,31 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     final bool ready = _inboundEventsReady;
     // 未初始化：只入队，同 [_queueAppShortcut]。
     _yearWrappedLinks.enqueue(link, ready: ready);
+  }
+
+  void _queueSubtitleGenerateLink(SubtitleGenerateLink link) {
+    final bool ready = _inboundEventsReady;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
+    _subtitleGenerateLinks.enqueue(link, ready: ready);
+  }
+
+  /// `fushi://lookup?word=` 落地。iOS / macOS：快捷指令 / 其它 app 打开的交给应用内
+  /// 查词弹窗（[deliverExternalLookup]）。Windows / Linux（协议注册经 argv / 单实例转交，
+  /// Anki 卡片上的词典交叉引用）：交 DesktopLookupService 排一次显式查词并打开查词 tab
+  /// （explicit 起源，越过去重；Windows C++ 侧已前置主窗）；未初始化完成则暂存，交 build
+  /// 首启分支接手。Android 的这条链接由 manifest 直接路由到 :popup 查词窗，到不了这里。
+  void _deliverLookupLink(String word) {
+    if (!Platform.isWindows && !Platform.isLinux) {
+      deliverExternalLookup(word);
+      return;
+    }
+    if (!appModel.isInitialised) {
+      _pendingLookupDeepLinkWord = word;
+      _lookupDeepLinkHandled = false;
+      if (mounted) setState(() {});
+      return;
+    }
+    appModel.queueExternalLookup(word);
   }
 
   Future<void> _runLeaderboardLink(LeaderboardDeepLink link) {
@@ -2485,39 +2510,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (raw is! String) return null;
     final String videoPath = raw;
     if (videoPath.isEmpty) return null;
-    if (SourceUrlChannel.isSourceUrl(videoPath)) {
-      _queueCardSourceUrl(videoPath);
-      return null;
-    }
-    if (FushiPairLink.tryParse(videoPath) != null) {
-      _queuePairLink(videoPath);
-      return null;
-    }
-    final LeaderboardDeepLink? leaderboardLink = LeaderboardDeepLink.tryParse(
-      videoPath,
-    );
-    if (leaderboardLink != null) {
-      _queueLeaderboardLink(leaderboardLink);
-      return null;
-    }
-    final YearWrappedLink? wrappedLink = YearWrappedLink.tryParse(videoPath);
-    if (wrappedLink != null) {
-      _queueYearWrappedLink(wrappedLink);
-      return null;
-    }
-    // BUG-1666：单实例转交的是「候选 argv 字符串」，不只视频路径——Anki 卡片上的
-    // `fushi://lookup?word=<词>` 协议启动第二实例后经同一 WM_COPYDATA 通道到这里。
-    // 深链先于视频白名单分流：查词请求交 DesktopLookupService（explicit 起源，
-    // 越过去重；C++ 侧已前置主窗）；未初始化完成则暂存，交 build 首启分支接手。
-    final String? lookupWord = lookupWordFromDeepLink(videoPath);
-    if (lookupWord != null) {
-      if (!appModel.isInitialised) {
-        _pendingLookupDeepLinkWord = lookupWord;
-        _lookupDeepLinkHandled = false;
-        if (mounted) setState(() {});
-        return null;
-      }
-      appModel.queueExternalLookup(lookupWord);
+    // BUG-1666：单实例转交的是「候选 argv 字符串」，不只视频路径——`fushi://` 协议启动
+    // 第二实例后（Anki 卡片上的查词、排行榜 / 年度总结页、浏览器扩展的生成字幕……）经同一
+    // WM_COPYDATA / D-Bus 通道到这里。深链先于视频白名单分流，且只经统一分类
+    // [FushiIncomingLink.classify] 交给 [handleIncomingUrl]，不在这里按种类各拆一遍
+    // （守卫 desktop_incoming_link_routing_guard_test）。
+    if (FushiIncomingLink.classify(videoPath) != null) {
+      await handleIncomingUrl(data: videoPath, isInitial: false);
       return null;
     }
     // 原生层（Windows WM_COPYDATA / Linux D-Bus）转交的是任意候选路径、不看扩展名：
@@ -3206,7 +3205,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),
-                    SelectableText(
+                    FushiSelectableText(
                       appModel.initError!,
                       style: fallbackTheme.textTheme.bodySmall?.copyWith(
                         color: cs.onSurfaceVariant,
@@ -3343,19 +3342,40 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    SelectableText(
+                    FushiSelectableText(
                       appModel.initError!,
                       style: fallbackTheme.textTheme.bodySmall?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
                       textAlign: TextAlign.center,
-                      selectionControls: FushiTextSelectionControls(
-                        shareAction: (text) => FushiShare.shareText(text),
-                        allowCopy: true,
-                        allowCut: false,
-                        allowPaste: false,
-                        allowSelectAll: true,
-                      ),
+                      // 默认菜单项（复制 / 全选 / 查询……）之外加「分享」，
+                      // 走应用自己的分享通道。
+                      contextMenuBuilder:
+                          (
+                            BuildContext context,
+                            EditableTextState state,
+                          ) => FushiTextContextMenu(
+                            anchors: state.contextMenuAnchors,
+                            buttonItems: <ContextMenuButtonItem>[
+                              for (final ContextMenuButtonItem item
+                                  in state.contextMenuButtonItems)
+                                if (item.type != ContextMenuButtonType.share)
+                                  item,
+                              ContextMenuButtonItem(
+                                label: t.share,
+                                onPressed: () {
+                                  final TextEditingValue value =
+                                      state.textEditingValue;
+                                  state.hideToolbar();
+                                  unawaited(
+                                    FushiShare.shareText(
+                                      value.selection.textInside(value.text),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
                     ),
                     const SizedBox(height: 20),
                     Wrap(
@@ -3589,6 +3609,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
           // freshly-entered page (BUG-398).
           navigatorObservers: <NavigatorObserver>[
             appModel.focusHighlightObserver,
+            // 卡顿黑匣子的操作轨迹：页面 push / pop（黑匣子关着时直接返回）。
+            InteractionTrail.instance.navigatorObserver,
             floatingBallRouteObserver,
             // 反馈自动截图要等转场走完再截（BUG-3097）。
             feedbackRouteTransitions,
@@ -3895,19 +3917,17 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     _schedulePairLinks();
     _appShortcuts.schedule();
     _widgetLinks.schedule();
-    final LeaderboardDeepLink? argvLeaderboardLink =
-        _pendingArgvLeaderboardLink;
-    if (argvLeaderboardLink != null) {
-      _pendingArgvLeaderboardLink = null;
-      _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
-    }
     _leaderboardLinks.schedule();
-    final YearWrappedLink? argvYearWrappedLink = _pendingArgvYearWrappedLink;
-    if (argvYearWrappedLink != null) {
-      _pendingArgvYearWrappedLink = null;
-      _yearWrappedLinks.enqueue(argvYearWrappedLink, ready: false);
-    }
     _yearWrappedLinks.schedule();
+    _subtitleGenerateLinks.schedule();
+    // 桌面冷启动 argv 里的链接：此刻已就绪，与热启动转交同一个分流口。
+    if (_pendingArgvIncomingLinks.isNotEmpty) {
+      final List<String> argvLinks = List<String>.of(_pendingArgvIncomingLinks);
+      _pendingArgvIncomingLinks.clear();
+      for (final String link in argvLinks) {
+        unawaited(handleIncomingUrl(data: link, isInitial: true));
+      }
+    }
     // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次）；之后界面语言 / 模块开关
     // 变化由 [onContextChanged] 去重后触发。
     if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {

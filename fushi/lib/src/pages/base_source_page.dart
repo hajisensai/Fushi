@@ -18,7 +18,7 @@ import 'package:fushi_anki/fushi_anki.dart'
     show AnkiMiningPayload, AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
@@ -1373,11 +1373,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         // 制卡关掉时恒答「不重复」：既画不出撒谎的 ✓，也不会为一个用不了的按钮
         // 每次查词都去问一遍 Anki（模块关掉 = 该模块的后台流量也一起停）。
         onDuplicateCheck: cardCreationEnabled
-            ? (expression, reading) async {
+            ? (expression, reading, overrides) async {
                 final repo = ref.read(ankiRepositoryProvider);
-                return repo.isDuplicate(expression, reading);
+                return repo.isDuplicateFor(expression, reading, overrides);
               }
-            : (String expression, String reading) async => false,
+            : (String expression, String reading, _) async => false,
         // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id，让阅读器/
         // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest / AnkiDroid 回 null）。
         onOverwriteTargetNoteId: cardCreationEnabled
@@ -1955,6 +1955,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
       openChooser: openChooser,
+      overrides: MiningRequestOverrides.readFrom(fields),
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;

@@ -44,14 +44,51 @@ void main() {
     }
   });
 
-  test('app 已接的种类各属一个不同的功能模块', () {
-    final List<ModuleId> modules = <ModuleId>[
-      for (final SourceLibraryKind kind in SourceLibraryKind.hostedOn(
-        LibraryHost.app,
-      ))
-        sourceKindUiOf(kind)!.module,
-    ];
-    expect(modules.toSet(), hasLength(modules.length));
+  // 一个模块可以有多种来源（书库 = 书 + 有声书文件夹，拍板 design-arch-audiobook-kind）：
+  // 来源页按 [sourceKindsOfModule] 列出模块下全部种类，主种类（第一个）承接导入页的
+  // 「导入文件夹」「收件箱」，其余种类在「添加来源」里各占一项。
+  test('每个有来源的模块：主种类排第一、不带专属添加文案；其余种类都带', () {
+    for (final ModuleId module in ModuleId.values) {
+      final List<SourceLibraryKind> kinds = sourceKindsOfModule(module);
+      if (kinds.isEmpty) continue;
+      expect(
+        sourceKindUiOf(kinds.first)!.addFolderTitle,
+        isNull,
+        reason: '${module.name} 的主种类 ${kinds.first.dbValue} 用通用的「本地文件夹」',
+      );
+      for (final SourceLibraryKind kind in kinds.skip(1)) {
+        expect(
+          sourceKindUiOf(kind)!.addFolderTitle,
+          isNotNull,
+          reason:
+              '${kind.dbValue} 与 ${kinds.first.dbValue} 同在 ${module.name}，'
+              '「添加来源」里要有自己的一项',
+        );
+      }
+    }
+  });
+
+  test('导入文件夹（仅此一次）与收件箱只挂在模块的主种类上', () {
+    for (final ModuleId module in ModuleId.values) {
+      for (final SourceLibraryKind kind in sourceKindsOfModule(
+        module,
+      ).skip(1)) {
+        final SourceKindUi ui = sourceKindUiOf(kind)!;
+        expect(ui.folderImportAsSourceHint, isNull, reason: kind.dbValue);
+        expect(ui.inboxFolderName, isNull, reason: kind.dbValue);
+        expect(ui.audioCdImport, isFalse, reason: kind.dbValue);
+      }
+    }
+  });
+
+  test('同一模块下各种类的计数文案不同（同一列表里分得出是哪种来源）', () {
+    for (final ModuleId module in ModuleId.values) {
+      final List<String> labels = <String>[
+        for (final SourceLibraryKind kind in sourceKindsOfModule(module))
+          sourceKindUiOf(kind)!.countLabel(2),
+      ];
+      expect(labels.toSet(), hasLength(labels.length), reason: module.name);
+    }
   });
 
   test('已接的种类在每个宿主上都有缺失策略；没接的没有', () {
