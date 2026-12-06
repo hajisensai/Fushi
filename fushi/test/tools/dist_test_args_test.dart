@@ -181,7 +181,7 @@ void main() {
       addTearDown(() => dir.deleteSync(recursive: true));
       final File f = File('${dir.path}/list.txt')
         ..writeAsStringSync(
-          '# merge batch\r\ntest/a_test.dart\r\n\r\n  test\b\c_test.dart  \r\n',
+          '# merge batch\r\ntest/a_test.dart\r\n\r\n  test\\b\\c_test.dart  \r\n',
         );
       expect(readPathListOption(f.path), <String>[
         'test/a_test.dart',
