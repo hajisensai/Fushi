@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/ankiconnect_probe_message.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema_card_creation.dart';
@@ -17,6 +19,8 @@ import '../helpers/source_guard.dart';
 ///
 /// BUG-1608：这个选择此前只对 Android 接线，iOS 连工厂都没传，`_isAndroid` 一票
 /// 否决 → iOS 上 Lapis 样式区永远隐藏。
+///
+/// BUG-5617：移动端不再以「API key 非空」为开启前提，改为打开时向插件探测。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -94,8 +98,14 @@ void main() {
       );
       expect(source, contains('t.anki_connect_use_on_mobile'));
       expect(source, contains('obscureText: true'));
-      // 清空 API key 必须经页面自己的处置入口，不能直接接 vm（BUG-1608）。
-      expect(source, contains('onChanged: _updateAnkiConnectApiKey'));
+      // BUG-5617：打开开关前必须向插件探测，不能退回只查「key 非空」的客户端门槛。
+      final String toggle = methodBody(
+        source,
+        'Future<void> _updateMobileAnkiBackend(',
+      );
+      expect(toggle, contains('.probe()'));
+      expect(toggle, contains('mobileAnkiConnectProbeMessage('));
+      expect(source, isNot(contains('ankiConnectApiKey.trim().isEmpty')));
     },
   );
 
@@ -106,7 +116,7 @@ void main() {
       createMobileAnkiConnectRepository: AnkiConnectRepository.new,
     );
 
-    services.setUseAnkiConnectOnMobile(true, apiKey: 'secret');
+    services.setUseAnkiConnectOnMobile(true);
 
     expect(services.useAnkiConnectOnMobile, isTrue);
     expect(services.createAnkiRepository(), isA<AnkiConnectRepository>());
@@ -122,7 +132,7 @@ void main() {
     );
 
     expect(services.offersMobileAnkiConnectChoice, isTrue);
-    services.setUseAnkiConnectOnMobile(true, apiKey: 'secret');
+    services.setUseAnkiConnectOnMobile(true);
     expect(services.createAnkiRepository(), isA<AnkiConnectRepository>());
   });
 
@@ -132,7 +142,7 @@ void main() {
     );
 
     expect(services.offersMobileAnkiConnectChoice, isFalse);
-    services.setUseAnkiConnectOnMobile(true, apiKey: 'secret');
+    services.setUseAnkiConnectOnMobile(true);
     expect(
       services.useAnkiConnectOnMobile,
       isFalse,
@@ -179,8 +189,10 @@ void main() {
   });
 
   test(
-    'mobile fails closed when persisted remote backend has no API key',
+    'BUG-5617: persisted AnkiConnect choice survives an empty API key',
     () async {
+      // 插件默认不设 apiKey，此时 key 本来就该留空；启动期不能再以「key 空」为由
+      // 把用户的选择改回原生后端，也不能改写存储。
       SharedPreferences.setMockInitialValues(<String, Object>{
         'fushi_anki_settings': jsonEncode(
           const AnkiSettings(useAnkiConnectOnMobile: true).toJson(),
@@ -194,60 +206,47 @@ void main() {
 
       await services.init();
 
-      expect(services.useAnkiConnectOnMobile, isFalse);
-      expect(services.createAnkiRepository(), isA<AnkiRepository>());
+      expect(services.useAnkiConnectOnMobile, isTrue);
+      expect(services.createAnkiRepository(), isA<AnkiConnectRepository>());
       expect(
         (await AnkiRepository().loadSettings()).useAnkiConnectOnMobile,
-        isFalse,
+        isTrue,
       );
     },
   );
 
-  group('BUG-1608 ankiConnectUsableOnMobile 是唯一判据', () {
-    test('开关开 + key 非空 → 可用', () {
+  test('BUG-5617: switching back to the native backend needs no key', () {
+    final services = fakePlatformServices(
+      isMobile: true,
+      createAnkiRepository: AnkiRepository.new,
+      createMobileAnkiConnectRepository: AnkiConnectRepository.new,
+    );
+    services.setUseAnkiConnectOnMobile(true);
+    expect(services.createAnkiRepository(), isA<AnkiConnectRepository>());
+
+    services.setUseAnkiConnectOnMobile(false);
+    expect(services.useAnkiConnectOnMobile, isFalse);
+    expect(services.createAnkiRepository(), isA<AnkiRepository>());
+  });
+
+  group('BUG-5617 mobileAnkiConnectProbeMessage', () {
+    test('插件接受 → 不拦（null）', () {
+      expect(mobileAnkiConnectProbeMessage(const AnkiConnectProbeOk()), isNull);
+    });
+
+    test('插件拒绝 key → 指向插件配置里的 apiKey', () {
       expect(
-        const AnkiSettings(
-          useAnkiConnectOnMobile: true,
-          ankiConnectApiKey: 'secret',
-        ).ankiConnectUsableOnMobile,
-        isTrue,
+        mobileAnkiConnectProbeMessage(const AnkiConnectProbeApiKeyRejected()),
+        t.anki_connect_mobile_api_key_rejected,
       );
     });
 
-    test('开关开但 key 被清空 → 不可用（移动端强制要求 API key）', () {
-      expect(
-        const AnkiSettings(
-          useAnkiConnectOnMobile: true,
-          ankiConnectApiKey: '   ',
-        ).ankiConnectUsableOnMobile,
-        isFalse,
-        reason: '纯空白等同于没填',
+    test('连不上 → 带上具体原因', () {
+      final String? message = mobileAnkiConnectProbeMessage(
+        const AnkiConnectProbeFailed('Cannot reach 192.0.2.1:8765'),
       );
-    });
-
-    test('开关关 → 不可用（即便填了 key）', () {
-      expect(
-        const AnkiSettings(
-          ankiConnectApiKey: 'secret',
-        ).ankiConnectUsableOnMobile,
-        isFalse,
-      );
-    });
-
-    test('运行时选择与判据一致：清空 key 后立即回落原生后端', () {
-      final services = fakePlatformServices(
-        isMobile: true,
-        createAnkiRepository: AnkiRepository.new,
-        createMobileAnkiConnectRepository: AnkiConnectRepository.new,
-      );
-      services.setUseAnkiConnectOnMobile(true, apiKey: 'secret');
-      expect(services.createAnkiRepository(), isA<AnkiConnectRepository>());
-
-      // 用户清空了 API key：设置页当场以同一判据重算，运行时必须立刻改回原生
-      // 后端，而不是拖到下次启动 init() 才静默纠正。
-      services.setUseAnkiConnectOnMobile(true, apiKey: '');
-      expect(services.useAnkiConnectOnMobile, isFalse);
-      expect(services.createAnkiRepository(), isA<AnkiRepository>());
+      expect(message, isNotNull);
+      expect(message, contains('Cannot reach 192.0.2.1:8765'));
     });
   });
 

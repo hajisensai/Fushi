@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5159 条。点号进各自文件。
+> 共 5160 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -311,6 +311,7 @@
 | [BUG-5619](bugs/BUG-5619-music-visualizer-raster-jank.md) | ✅ | ✅ | music-visualizer-raster-jank |
 | [BUG-5619](bugs/BUG-5619-private-torrent-tracker-injection.md) | ✅ | ✅ | private-torrent-tracker-injection |
 | [BUG-5618](bugs/BUG-5618-credential-shape-drops-content-keys.md) | ✅ | ✅ | 标识里带 secret / token / password 的书，听书进度与改名不进备份 |
+| [BUG-5617](bugs/BUG-5617-mobile-ankiconnect-api-key-not-verified.md) | ✅ | ✅ | 移动端 AnkiConnect 强制要求 API key，却从不问插件要不要、对不对 |
 | [BUG-5617](bugs/BUG-5617-srs-review-replay-row-hides-card.md) | ✅ | ✅ | SRS 复习页原生卡面在整条底栏上沿裁切，重播键那一行把释义挡成一大条空白 |
 | [BUG-5616](bugs/BUG-5616-op-invoker-required-spread-param.md) | ✅ | ✅ | AI / ops-call 调 video.subtitle.glossary.set 必定 400（必填的 spread 参数永远判缺失） |
 | [BUG-5615](bugs/BUG-5615-drift-dev-version-pin-mismatch.md) | ✅ | ✅ | drift_dev 没和钉住的 drift 成对钉版，普通 codegen 生成的 database.g.dart 编不过 |

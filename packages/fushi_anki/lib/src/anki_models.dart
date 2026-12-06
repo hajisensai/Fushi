@@ -455,18 +455,10 @@ class AnkiSettings {
   /// 可达的机器上跑 AnkiConnect 时可以显式切过去，Lapis 样式客制化等能力随之可用。
   /// 缺键恒 false，升级不会凭空改道。
   ///
-  /// 这是**用户意图**，不是「此刻能不能用」——后者见 [ankiConnectUsableOnMobile]。
+  /// 开关本身就是后端选择，与 [ankiConnectApiKey] 是否为空无关：要不要 key 由插件
+  /// 配置决定，设置页打开开关时用 `AnkiConnectService.probe` 当场问插件（BUG-5617）。
   /// 持久化键名仍是 `useAnkiConnectOnAndroid`（存量偏好键冻结，见 fromJson/toJson）。
   final bool useAnkiConnectOnMobile;
-
-  /// 移动端此刻**真能不能**走 AnkiConnect 的唯一判据：开关打开 **且** API key 非空。
-  ///
-  /// 移动端的 AnkiConnect 走局域网明文 HTTP，所以强制要求 API key（见设置页文案）。
-  /// 判据必须只有这一份：UI 门控、[PlatformServices] 的运行时后端选择、启动期的
-  /// 存量状态修复三处各写一遍必然漂开，而漂开的表现就是「设置里显示开着、运行时
-  /// 却回落原生后端」这种用户无从察觉的静默不一致（BUG-1608）。
-  bool get ankiConnectUsableOnMobile =>
-      useAnkiConnectOnMobile && ankiConnectApiKey.trim().isNotEmpty;
 
   /// Lapis 卡片字号整体缩放百分比（100 = 原样）。只影响 Fushi 推送的
   /// styling 用户区段，不写卡片数据。
