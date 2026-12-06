@@ -451,8 +451,9 @@ abstract final class VideoDiagCategory {
   /// `true` 的类别每行只含毫秒数、计数、页号与平台参数，反馈日志
   /// （`feedback_video_diag_log.dart`）原样收录；`false` 的带用户内容（查词词条、
   /// libmpv 转写的文件路径 / 流 URL），只走设置里的整份导出。新增类别必须在这里
-  /// 登记（`video_diag_category_registry_guard_test.dart`），否则它的行永远进不了
-  /// 反馈附件——用户开着诊断复现完提交反馈，那一段却是空的（CL9cgrzfJ1 的起因）。
+  /// 登记（守卫：`test/diagnostics/manga_ocr_diag_test.dart` 的「类别登记表」组），
+  /// 否则它的行永远进不了反馈附件——用户开着诊断复现完提交反馈，那一段却是空的
+  /// （CL9cgrzfJ1 的起因）。
   static const Map<String, bool> feedbackSafe = <String, bool>{
     session: true,
     video: true,
