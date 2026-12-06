@@ -68,6 +68,10 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
         anchor,
         sentence: sentence,
         maxMs: windowMs,
+        // 偏好在这里（检测的 try 之外）读：检测体整个包在 catch-all 里，偏好读取放进去
+        // 等于把「没装载」也接住当检测失败（fushi_lints ready-check）。
+        headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+        tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
       );
     }
     return cue;
@@ -121,6 +125,8 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
     _UntimedAudioAnchor anchor, {
     required String sentence,
     required int maxMs,
+    required int headPadMs,
+    required int tailPadMs,
   }) async {
     try {
       // 外挂 / 分离的音频源优先（它只有一条音轨），否则视频本身的当前播放音轨。
@@ -156,8 +162,8 @@ extension _VideoUntimedAudio on _VideoFushiPageState {
         segments: segments,
         positionMs: anchor.lookupPositionMs,
         maxMs: maxMs,
-        headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
-        tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
+        headPadMs: headPadMs,
+        tailPadMs: tailPadMs,
       );
       if (picked == null) {
         throw const UntimedVoiceDetectionException(

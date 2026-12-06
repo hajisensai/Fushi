@@ -1444,8 +1444,14 @@ class FushiSyncServer {
         final shelf.Response innerResponse = await innerHandler(request);
         final String type = (innerResponse.headers['content-type'] ?? '')
             .toLowerCase();
+        // 只认 JSON 与 XML 文档类型本身（WebDAV 207 是 application/xml）。`image/svg+xml`
+        // 这类 `+xml` 后缀的是媒体文件（词典外字 SVG 走 /api/media/dictionary），按上面
+        // 「文件流一律不碰」不压：拿子串 `xml` 判会把它也压了。
+        final String mime = type.split(';').first.trim();
         final bool compressible =
-            (type.contains('application/json') || type.contains('xml')) &&
+            (type.contains('application/json') ||
+                mime == 'application/xml' ||
+                mime == 'text/xml') &&
             innerResponse.headers['content-encoding'] == null;
         if (!compressible) return innerResponse;
         // 表示随 Accept-Encoding 变（RFC 9110 §12.5.5）：发不发 gzip 都声明，缓存
