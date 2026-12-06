@@ -1345,6 +1345,8 @@ void main() {
       bool Function(VideoDownloadJobRow row)? until,
       List<String> preferredSubtitleLanguages = const <String>['ja'],
       VideoDownloadSubtitlePin? pin,
+      Future<void> Function(_PipelineEnvironment environment, String jobId)?
+      beforeWake,
     }) async {
       final _PipelineEnvironment environment =
           await _PipelineEnvironment.create(
@@ -1367,6 +1369,7 @@ void main() {
           nowAt: 1,
         );
       }
+      if (beforeWake != null) await beforeWake(environment, jobId);
       environment.service.wake();
       // bestEffort：候选校验不过也只是记「暂无字幕」，任务照样走到 completed。
       await _waitForJob(
@@ -1481,6 +1484,64 @@ void main() {
       expect(subtitleProvider.lastRequest!.pinnedEntry?.entryId, '4242');
       expect(subtitleProvider.lastRequest!.languages, <String>['ja']);
     });
+
+    // 复审：钉 zh、全局只有 ja 时自动选片按 zh 选出的 resolving 行已落库，进程重启 /
+    // 阶段重试后续跑要能按这条选择本身的语言找回它；只用全局语言重搜会被来源侧的语言
+    // 过滤（Jimaku 本地按 request.languages 滤文件）滤掉，报「已不可用」卡进需处理。
+    test(
+      'resuming a resolving row picked with the pinned language finds it again',
+      () async {
+        final _FakeSubtitleProvider subtitleProvider = _FakeSubtitleProvider(
+          bytes: Uint8List.fromList(<int>[49, 10, 50, 10]),
+          id: 'jimaku',
+          candidate: _PinnedEntryZhSubtitleCandidate(),
+          filterByRequestLanguages: true,
+        );
+        final _PipelineEnvironment environment = await runSubtitleStage(
+          subtitleProvider: subtitleProvider,
+          resolver: (_) => null,
+          pin: VideoDownloadSubtitlePin(
+            provider: VideoSubtitlePinProvider.jimaku,
+            entryId: '4242',
+            language: 'zh',
+          ),
+          beforeWake: (_PipelineEnvironment environment, String jobId) async {
+            final VideoDownloadJobFileRow jobFile =
+                (await environment.database.getVideoDownloadJobFiles(
+                  jobId,
+                )).single;
+            final int now = DateTime.now().millisecondsSinceEpoch;
+            await environment.database.upsertVideoDownloadJobSubtitle(
+              VideoDownloadJobSubtitlesCompanion.insert(
+                subtitleId: '$jobId:auto',
+                jobId: jobId,
+                jobFileId: Value<int?>(jobFile.id),
+                provider: 'jimaku',
+                selectedSubtitleId: const Value<String?>(
+                  '4242:Show - 02.zh.srt',
+                ),
+                language: const Value<String?>('zh'),
+                season: const Value<int?>(1),
+                episode: const Value<int?>(2),
+                originalFileName: const Value<String?>('Show - 02.zh.srt'),
+                status: const Value<String>(
+                  VideoDownloadJobSubtitleStatus.resolving,
+                ),
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+          },
+        );
+        expect(subtitleProvider.lastRequest!.languages, <String>['zh', 'ja']);
+        final VideoDownloadJobSubtitleRow subtitle =
+            (await environment.database.getVideoDownloadJobSubtitles(
+              'per-work-language-job',
+            )).single;
+        expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
+        expect(subtitle.selectedSubtitleId, '4242:Show - 02.zh.srt');
+      },
+    );
 
     test('an unpinned job sends no pinned entry', () async {
       final _FakeSubtitleProvider subtitleProvider = _FakeSubtitleProvider(
@@ -6958,6 +7019,21 @@ class _PinnedEntrySubtitleCandidate extends VideoSubtitleCandidate {
       );
 }
 
+/// 出自 Jimaku 条目 4242 的中文候选（钉 zh 时自动选出的那一条）。
+class _PinnedEntryZhSubtitleCandidate extends VideoSubtitleCandidate {
+  _PinnedEntryZhSubtitleCandidate()
+    : super(
+        providerId: 'jimaku',
+        remoteId: '4242:Show - 02.zh.srt',
+        fileName: 'Show - 02.zh.srt',
+        language: 'zh',
+        providerPriority: 0,
+        season: 1,
+        episode: 2,
+        collectionId: '4242',
+      );
+}
+
 class _FakeSubtitleProvider implements VideoSubtitleProvider {
   /// 测试假实现：不发真请求，探测门控取值不影响被测行为。
   @override
@@ -6967,13 +7043,19 @@ class _FakeSubtitleProvider implements VideoSubtitleProvider {
     required this.bytes,
     this.downloadFileName,
     this.id = 'opensubtitles',
-  });
+    this.filterByRequestLanguages = false,
+    VideoSubtitleCandidate? candidate,
+  }) : candidate = candidate ?? _FakeSubtitleCandidate();
 
   final Uint8List bytes;
 
+  /// true = 像真实来源一样按 `request.languages` 滤候选（按主语言子标签比较，
+  /// 空表示不限）。
+  final bool filterByRequestLanguages;
+
   /// 下载后才知道的真实文件名（SubDL 解 zip 的形态）；null = 与候选名相同。
   final String? downloadFileName;
-  final _FakeSubtitleCandidate candidate = _FakeSubtitleCandidate();
+  final VideoSubtitleCandidate candidate;
   int searchCalls = 0;
   int downloadCalls = 0;
 
@@ -6993,8 +7075,14 @@ class _FakeSubtitleProvider implements VideoSubtitleProvider {
   ) async {
     searchCalls += 1;
     lastRequest = request;
+    String primary(String language) =>
+        language.toLowerCase().split(RegExp('[-_]')).first;
+    final bool languageAllowed =
+        !filterByRequestLanguages ||
+        request.languages.isEmpty ||
+        request.languages.map(primary).contains(primary(candidate.language));
     return ProviderBatchResult<VideoSubtitleCandidate>.success(
-      <VideoSubtitleCandidate>[candidate],
+      <VideoSubtitleCandidate>[if (languageAllowed) candidate],
     );
   }
 
