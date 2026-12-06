@@ -32,7 +32,7 @@ bool _desktopForm(BuildContext context) {
   }
 }
 
-/// 文本长按 / 右键菜单。[glassDesign] 为 null 时读 [isGlassDesign]。
+/// 文本长按 / 右键菜单，外观按 [isGlassDesign] 选。
 ///
 /// 菜单项没给 label 的（SDK 默认项）按各自设计系统的本地化取名。
 class FushiTextContextMenu extends StatelessWidget {
@@ -40,17 +40,15 @@ class FushiTextContextMenu extends StatelessWidget {
     super.key,
     required this.anchors,
     required this.buttonItems,
-    this.glassDesign,
   });
 
   final TextSelectionToolbarAnchors anchors;
   final List<ContextMenuButtonItem> buttonItems;
-  final bool? glassDesign;
 
   @override
   Widget build(BuildContext context) {
     if (buttonItems.isEmpty) return const SizedBox.shrink();
-    if (glassDesign ?? isGlassDesign(context)) {
+    if (isGlassDesign(context)) {
       // 形态（iOS 胶囊工具条 / macOS 纵向上下文菜单）由 Cupertino 自适应工具条
       // 按平台选；两种都是 Apple 外观。
       return CupertinoAdaptiveTextSelectionToolbar.buttonItems(
