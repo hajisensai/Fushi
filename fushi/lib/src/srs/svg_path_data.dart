@@ -38,7 +38,7 @@ Path parseSvgPathData(String d) {
     } else if (command == null) {
       break;
     }
-    final String c = command!;
+    final String c = command;
     final bool rel = c == c.toLowerCase();
     try {
       switch (c.toUpperCase()) {
@@ -74,7 +74,7 @@ Path parseSvgPathData(String d) {
         case 'S':
           final Offset c1 = lastCubic == null
               ? current
-              : current * 2 - lastCubic!;
+              : current * 2 - lastCubic;
           final Offset c2 = point(rel);
           final Offset end = point(rel);
           path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, end.dx, end.dy);
@@ -89,9 +89,7 @@ Path parseSvgPathData(String d) {
           lastCubic = null;
           current = end;
         case 'T':
-          final Offset c1 = lastQuad == null
-              ? current
-              : current * 2 - lastQuad!;
+          final Offset c1 = lastQuad == null ? current : current * 2 - lastQuad;
           final Offset end = point(rel);
           path.quadraticBezierTo(c1.dx, c1.dy, end.dx, end.dy);
           lastQuad = c1;

@@ -168,7 +168,7 @@ void main() {
   });
 
   group('模板笔顺脚本与原生卡面同源（对齐守卫）', () {
-    final String back = kFushiCardBackTemplate;
+    const String back = kFushiCardBackTemplate;
 
     test('取字正则、CDN 版本、时长、宿主类名、注入变量、区块选项名一致', () {
       expect(back, contains('/$kKanjiStrokeCharPattern/gu'));

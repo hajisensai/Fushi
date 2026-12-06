@@ -10,10 +10,10 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:meta/meta.dart' show immutable, visibleForOverriding;
@@ -169,7 +169,8 @@ Stream<int> _installKanjiStrokeData({
     if (response.statusCode != HttpStatus.ok) {
       throw HttpException('KanjiVG download HTTP ${response.statusCode}');
     }
-    IOSink? sink = zip.openWrite();
+    final IOSink sink = zip.openWrite();
+    bool sinkClosed = false;
     try {
       int received = 0;
       await for (final List<int> chunk in response.timeout(stallTimeout)) {
@@ -177,22 +178,22 @@ Stream<int> _installKanjiStrokeData({
         if (received > manifest.bytes) {
           throw StateError('KanjiVG archive exceeds manifest size');
         }
-        sink!.add(chunk);
+        sink.add(chunk);
         yield received;
       }
-      await sink!.close();
-      sink = null;
+      sinkClosed = true;
+      await sink.close();
       if (received != manifest.bytes ||
           await ffcSha256File(zip.path) != manifest.sha256) {
         throw StateError('KanjiVG archive failed manifest validation');
       }
     } finally {
-      await sink?.close();
+      if (!sinkClosed) await sink.close();
     }
     if (await staging.exists()) await staging.delete(recursive: true);
     final String zipPath = zip.path;
     final String stagingSvgDir = p.join(staging.path, _svgDirName);
-    final int extracted = await Isolate.run(
+    final int extracted = await runIsolateWithRoots(
       () => _extractKanjiSvgs(zipPath, stagingSvgDir),
     );
     if (extracted == 0) {
