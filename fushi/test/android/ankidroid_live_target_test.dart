@@ -5,8 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
 
 /// Executes the production resolver on the JVM. Only the Android boundary is
-/// replaced: PackageManager exposes a mutable set of currently enabled providers.
-/// Each scenario changes that set within one Java process, without invalidation.
+/// replaced: PackageManager exposes a mutable set of currently enabled providers
+/// and SharedPreferences is an in-memory map (the user's "Anki app" choice).
+/// Each scenario changes that state within one Java process, without invalidation.
 void main() {
   const String javaRoot = 'android/app/src/main/java/app/fushi/reader';
   late Directory sandbox;
@@ -55,6 +56,9 @@ void main() {
     'parallel-main-priority',
     'provider-disabled-reenabled',
     'kuma3-fork-main-priority',
+    'preferred-kuma3-over-main',
+    'preferred-rejects-unknown-package',
+    'installed-in-candidate-order',
   ]) {
     test('resolver observes $scenario within the same process', () async {
       final ProcessResult result = await Process.run(jdkTool('java'), <String>[
@@ -104,7 +108,21 @@ const Map<String, String> _javaFixtures = <String, String>{
 package android.content;
 import android.content.pm.PackageManager;
 public abstract class Context {
+    public static final int MODE_PRIVATE = 0;
     public abstract PackageManager getPackageManager();
+    public abstract SharedPreferences getSharedPreferences(String name, int mode);
+}
+''',
+  'android/content/SharedPreferences.java': r'''
+package android.content;
+public interface SharedPreferences {
+    String getString(String key, String defValue);
+    Editor edit();
+    interface Editor {
+        Editor putString(String key, String value);
+        Editor remove(String key);
+        void apply();
+    }
 }
 ''',
   'android/content/pm/PackageManager.java': r'''
@@ -135,7 +153,12 @@ package app.fushi.reader;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
+import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public final class LiveTargetHarness {
@@ -164,9 +187,44 @@ public final class LiveTargetHarness {
         }
     }
 
+    /** In-memory SharedPreferences; edits land on apply(), like the real one. */
+    private static final class MemoryPrefs implements SharedPreferences {
+        final Map<String, String> values = new HashMap<>();
+        @Override public String getString(String key, String defValue) {
+            return values.containsKey(key) ? values.get(key) : defValue;
+        }
+        @Override public Editor edit() {
+            final Map<String, String> puts = new HashMap<>();
+            final List<String> removes = new ArrayList<>();
+            return new Editor() {
+                @Override public Editor putString(String key, String value) { puts.put(key, value); return this; }
+                @Override public Editor remove(String key) { removes.add(key); return this; }
+                @Override public void apply() {
+                    for (String key : removes) values.remove(key);
+                    values.putAll(puts);
+                }
+            };
+        }
+    }
+
     private static final class Device extends Context {
         final MutablePackages packages = new MutablePackages();
+        final Map<String, MemoryPrefs> prefs = new HashMap<>();
         @Override public PackageManager getPackageManager() { return packages; }
+        @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+            return prefs.computeIfAbsent(name, k -> new MemoryPrefs());
+        }
+    }
+
+    private static void expectPreferred(Device device, String expected) {
+        String actual = AnkiDroidTarget.preferredPackage(device);
+        if (expected == null ? actual != null : !expected.equals(actual)) {
+            throw new AssertionError("Expected preferred " + expected + ", got " + actual);
+        }
+    }
+
+    private static void expectSet(boolean accepted, String why) {
+        if (!accepted) throw new AssertionError(why);
     }
 
     private static void expectTarget(Device device, String expected) {
@@ -226,6 +284,55 @@ public final class LiveTargetHarness {
                 device.packages.disable(KUMA3);
                 expectTarget(device, null);
                 break;
+            case "preferred-kuma3-over-main":
+                // kuma3 is meant to sit next to AnkiDroid; the user's choice wins
+                // over the fixed order, and a missing choice falls back to it.
+                device.packages.enable(MAIN);
+                device.packages.enable(KUMA3);
+                expectTarget(device, MAIN);
+                expectSet(AnkiDroidTarget.setPreferredPackage(device, KUMA3), "kuma3 is a candidate");
+                expectPreferred(device, KUMA3);
+                expectTarget(device, KUMA3);
+                device.packages.disable(KUMA3);
+                expectTarget(device, MAIN);
+                expectPreferred(device, KUMA3);
+                device.packages.enable(KUMA3);
+                expectTarget(device, KUMA3);
+                device.packages.disable(MAIN);
+                device.packages.disable(KUMA3);
+                expectTarget(device, null);
+                device.packages.enable(MAIN);
+                device.packages.enable(KUMA3);
+                expectSet(AnkiDroidTarget.setPreferredPackage(device, null), "null resets to automatic");
+                expectPreferred(device, null);
+                expectTarget(device, MAIN);
+                break;
+            case "preferred-rejects-unknown-package":
+                // A package the manifest does not declare can never be reached.
+                device.packages.enable(MAIN);
+                device.packages.enable("com.example.notanki");
+                if (AnkiDroidTarget.setPreferredPackage(device, "com.example.notanki")) {
+                    throw new AssertionError("Unknown package must be rejected");
+                }
+                expectPreferred(device, null);
+                // A stale stored value (candidate removed later) reads as automatic.
+                device.getSharedPreferences(AnkiDroidTarget.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(AnkiDroidTarget.KEY_PREFERRED_PACKAGE, "com.example.notanki").apply();
+                expectPreferred(device, null);
+                expectTarget(device, MAIN);
+                break;
+            case "installed-in-candidate-order": {
+                device.packages.enable(KUMA3);
+                device.packages.enable(PARALLEL);
+                device.packages.enable(MAIN);
+                List<String> names = new ArrayList<>();
+                for (AnkiDroidTarget target : AnkiDroidTarget.installed(device)) names.add(target.packageName);
+                List<String> expected = List.of(MAIN, PARALLEL, KUMA3);
+                if (!expected.equals(names)) {
+                    throw new AssertionError("Expected " + expected + ", got " + names);
+                }
+                break;
+            }
             default: throw new AssertionError("Unknown scenario: " + args[0]);
         }
         System.out.println("PASS " + args[0]);
