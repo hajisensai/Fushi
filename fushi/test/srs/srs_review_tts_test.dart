@@ -31,6 +31,7 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsEntityKind, SrsFieldKeys;
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 
@@ -107,6 +108,7 @@ Future<ProviderContainer> _pumpReview(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices());
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
