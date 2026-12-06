@@ -136,6 +136,22 @@ class _NoteCandidate {
   }
 }
 
+/// 按 AnkiConnect 数字 id 查一条笔记的结局（[SrsAnkiConnectHandler._notesByNums]，与输入按位置对应）。
+sealed class _NoteByNum {
+  const _NoteByNum();
+}
+
+final class _NoteFound extends _NoteByNum {
+  const _NoteFound(this.note);
+  final SrsNoteView note;
+}
+
+/// 逐条查时会抛的错误（不是整数 / 不存在 / 已删除），由调用方按序抛出。
+final class _NoteNotFound extends _NoteByNum {
+  const _NoteNotFound(this.error);
+  final _AcError error;
+}
+
 /// 一条候选笔记的准备结局，与输入按位置一一对应。
 sealed class _Prepared {
   const _Prepared();
@@ -1341,12 +1357,14 @@ class SrsAnkiConnectHandler {
     // BUG-3543）。中途遇到不存在的笔记：前面算好的照写再报错，与逐条写同结果。
     final Map<String, List<String>> next = <String, List<String>>{};
     try {
-      for (final Object r in await _notesByNums(
+      for (final _NoteByNum r in await _notesByNums(
         store,
         _requireList(p, 'notes'),
       )) {
-        if (r is _AcError) throw r;
-        final SrsNoteView note = r as SrsNoteView;
+        final SrsNoteView note = switch (r) {
+          _NoteFound(:final SrsNoteView note) => note,
+          _NoteNotFound(:final _AcError error) => throw error,
+        };
         final List<String> before = next[note.id] ?? note.tags;
         final List<String> tags = List<String>.of(before);
         for (final String t in changes) {
@@ -1374,9 +1392,9 @@ class SrsAnkiConnectHandler {
     }
   }
 
-  /// [_noteByNum] 的成批版本：按序给出每项的笔记（[SrsNoteView]），或逐条查时它会抛的错误
-  /// （[_AcError]，由调用方按序抛出）。笔记按块一次预读。
-  Future<List<Object>> _notesByNums(
+  /// [_noteByNum] 的成批版本：按序给出每项的笔记（[_NoteFound]），或逐条查时它会抛的错误
+  /// （[_NoteNotFound]，由调用方按序抛出）。笔记按块一次预读。
+  Future<List<_NoteByNum>> _notesByNums(
     SrsDbStore store,
     List<Object?> raws,
   ) async {
@@ -1397,16 +1415,15 @@ class SrsAnkiConnectHandler {
       for (final (int?, String?) e in ids)
         if (e.$2 != null) e.$2!,
     ]);
-    return <Object>[
+    return <_NoteByNum>[
       for (final (int? n, String? id) in ids)
         if (n == null)
-          const _AcError('note id must be an integer')
-        else if (id == null ||
-            views[id] == null ||
-            views[id]!.deletedAt != null)
-          _AcError('Note was not found: $n')
+          const _NoteNotFound(_AcError('note id must be an integer'))
+        else if (views[id] case final SrsNoteView view
+            when view.deletedAt == null)
+          _NoteFound(view)
         else
-          views[id]!,
+          _NoteNotFound(_AcError('Note was not found: $n')),
     ];
   }
 
