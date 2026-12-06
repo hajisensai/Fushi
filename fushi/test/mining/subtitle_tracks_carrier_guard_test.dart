@@ -13,7 +13,8 @@ import '../helpers/source_guard.dart';
 /// 只接了视频页那几条，网页档与扩展路径上两个占位符一直悄悄渲染成空串——根因是**任何一处
 /// 构造载体时漏传就静默变空**，没有东西会红。这里把规则收成一条：凡是构造载体时传了
 /// `cueSentence:`（= 这是一条带字幕句的制卡路径）的调用，必须同时表态 `subtitleTracks:`
-/// （没有字幕流就显式传 null）。新加一个制卡入口忘了接，这里就红。
+/// （没有字幕流就显式传 null）。新加一个制卡入口忘了接，这里就红。显式写了非视频来源
+/// （`source: AnkiMiningSource.book` 等）的构造点除外——那里的 `cueSentence` 不是字幕句。
 ///
 /// 网页档队列入口 `WebMineQueueStore.enqueue` 另由类型守住（`subtitleTracks` 是必填命名参数）。
 void main() {
@@ -40,6 +41,11 @@ void main() {
   };
 
   final RegExp cueSentenceArg = RegExp(r'(?<![A-Za-z0-9_$])cueSentence\s*:');
+  // 显式声明了非视频来源（书 / 音乐歌词 / 漫画…）的构造点不在本规则里：那些来源的
+  // `cueSentence` 不是字幕句，本来就没有主 / 副字幕流。来源是变量 / 未写的照样检查。
+  final RegExp nonVideoSource = RegExp(
+    r'(?<![A-Za-z0-9_$])source\s*:\s*AnkiMiningSource\.(?!video\b)[A-Za-z_]',
+  );
   final RegExp subtitleTracksArg = RegExp(
     r'(?<![A-Za-z0-9_$])subtitleTracks\s*:',
   );
@@ -82,6 +88,7 @@ void main() {
           final EnclosingCall call = enclosingCall(src, m.end);
           final String args = maskComments(call.text);
           if (!cueSentenceArg.hasMatch(args)) continue;
+          if (nonVideoSource.hasMatch(args)) continue;
           checked++;
           final String key = '${repoRelative(file)}:$carrier';
           if (subtitleTracksArg.hasMatch(args)) continue;
