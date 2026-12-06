@@ -1039,6 +1039,20 @@ const FUSHI_YT_KEEPALIVE_MS = 20000;
  * @param {object} q 队列项（site:'youtube'）
  * @returns {Promise<{ok: boolean, status?: number, data?: object|null, error?: string}>}
  */
+/**
+ * `/api/mine` 的 `subtitleTracks` 片段（拍板台 design-di6Ket2Np7-web-queue）：制卡句时间窗内
+ * 主 / 副字幕原文，app 渲染 `{primary-subtitle}` / `{secondary-subtitle}`。扩展只跟一条字幕
+ * 流（= 主字幕），没有副字幕流。三条发送路（立即出卡 / Netflix 回放 / YouTube 批量）都只经
+ * 这一处拼，空串不发（旧 app 忽略这个键）。
+ * @param {string|undefined} primary 主字幕原文
+ * @returns {object} 要展开进请求体的片段
+ */
+function fushiSubtitleTracksBody(primary) {
+  return typeof primary === 'string' && primary
+    ? { subtitleTracks: { primary: primary } }
+    : {};
+}
+
 async function fushiMineYoutubeItem(q) {
   try {
     const { response: r } = await fushiFetch(({ base, token, profileId }) => fetch(base + '/api/mine', {
@@ -1048,6 +1062,7 @@ async function fushiMineYoutubeItem(q) {
         fields: q.fields, sentence: q.sentence || '',
         youtubeVideoId: q.youtubeId,
         clipStartMs: q.startV, clipEndMs: q.endV,
+        ...fushiSubtitleTracksBody(q.primarySubtitle),
         // 入队那一刻冻结的统计身份（content.js fushiEnqueue）：批量生成时不在视频页，
         // 只能靠它把成功的卡记到那条视频名下（反馈 PtsjrnVmH9）。旧队列项没有就不带。
         ...(q.study && typeof q.study.mediaKey === 'string' && q.study.mediaKey
@@ -1965,6 +1980,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(typeof msg.clipSourcePart === 'number'
               ? { clipSourcePart: msg.clipSourcePart } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...fushiSubtitleTracksBody(msg.primarySubtitle),
             // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
             ...(mineStudy ? { study: mineStudy } : {}),
           }),
@@ -2097,6 +2113,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               ? { clipStartMs: msg.clipStartMs, clipEndMs: msg.clipEndMs } : {}),
             ...(typeof msg.mineAtMs === 'number' ? { mineAtMs: msg.mineAtMs } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...fushiSubtitleTracksBody(msg.primarySubtitle),
             ...(clipStudy ? { study: clipStudy } : {}),
           }),
         }));

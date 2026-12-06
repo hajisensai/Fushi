@@ -241,6 +241,7 @@ ImmersionMiningRequest buildImmersionRequest(
     clipEndMs: p.clipEndMs ?? 0,
     sentence: p.sentence,
     cueSentence: p.cueSentence,
+    subtitleTracks: p.subtitleTracks,
     // BUG-676：扩展不发 documentTitle 时的回落。同样不能恒为 'Netflix'——非 Netflix 来源
     // 的卡上写着 Netflix 是错的事实，不是缺省值。扩展现在会带页面标题上来，这条回落只在
     // 老版扩展/标题为空时触发。

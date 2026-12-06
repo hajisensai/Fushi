@@ -2177,6 +2177,14 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     // 入队要的身份在点下这一刻冻结：YouTube 直裁失败退回入队时已过了几秒，用户可能换了集。
     final String bookUid = _state._activeBookUid;
     final String videoKey = _webTrackSel.videoKey;
+    // 主 / 副字幕原文同样在点下这一刻冻结（拍板台 design-di6Ket2Np7-web-queue）：重放时字幕轨
+    // 可能已换。取法与本机制卡同一实现（锚点 cue 的未 pad 区间，按所属流调轴换到播放器轴）。
+    final SubtitleTrackTexts? subtitleTracks = _state._controller
+        ?.subtitleTrackTextsForCueRange(
+          anchor: cue,
+          startMs: cue.startMs,
+          endMs: cue.endMs,
+        );
     Future<void> enqueue() async {
       await _webMineQueue.enqueue(
         bookUid: bookUid,
@@ -2186,6 +2194,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         cueEndMs: cue.endMs,
         sentence: sentence,
         cueSentence: cue.text,
+        subtitleTracks: subtitleTracks,
         fields: fields,
       );
       await _state._refreshStagedMineCount();
@@ -2208,6 +2217,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
             fields: fields,
             sentence: sentence,
             cueSentence: cue.text,
+            subtitleTracks: subtitleTracks,
             documentTitle: row.title,
             youtubeVideoId: youtubeId,
             clipStartMs: cue.startMs,
@@ -2602,6 +2612,12 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         : rootRegistry.localPathOrEmpty(row.videoPath);
     final String bookUid = _state._activeBookUid;
     final String videoKey = _webTrackSel.videoKey;
+    // 主 / 副字幕原文取手机冻结的合并区间（未 pad，换到播放器轴），与本机遥控制卡同一取法。
+    final SubtitleTrackTexts? subtitleTracks = _state._controller
+        ?.subtitleTrackTextsInWindow(
+          windowStartMs: miningClipTimeMs(selection.startMs, cue.delayMs),
+          windowEndMs: miningClipTimeMs(selection.endMs, cue.delayMs),
+        );
     Future<void> enqueue() async {
       await _webMineQueue.enqueue(
         bookUid: bookUid,
@@ -2611,6 +2627,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         cueEndMs: selection.endMs,
         sentence: sentence,
         cueSentence: selection.cueSentence,
+        subtitleTracks: subtitleTracks,
         fields: parsed.fields,
       );
       await _state._refreshStagedMineCount();
@@ -2642,6 +2659,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
                 fields: parsed.fields,
                 sentence: sentence,
                 cueSentence: selection.cueSentence,
+                subtitleTracks: subtitleTracks,
                 documentTitle: row.title,
                 youtubeVideoId: youtubeId,
                 clipStartMs: window.clipStartMs,

@@ -393,6 +393,7 @@ class _HostRemoteLookupService
           clipEndMs: yt.clipEndMs,
           sentence: yt.sentence,
           cueSentence: yt.cueSentence,
+          subtitleTracks: payload.subtitleTracks,
           documentTitle: yt.documentTitle ?? 'YouTube',
           source: AnkiMiningSource.video,
           // YouTube 有音频源 → 缺音频即失败（与应用内一致），不出无声卡。
@@ -527,6 +528,7 @@ class _HostRemoteLookupService
           clipEndMs: bi.clipEndMs,
           sentence: bi.sentence,
           cueSentence: bi.cueSentence,
+          subtitleTracks: payload.subtitleTracks,
           documentTitle: bi.documentTitle,
           source: AnkiMiningSource.video,
           providedCoverBytes: payload.screenshotBytes,

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_core/fushi_core.dart';
 
 /// `web_mine_queue`（schema v90）的读写：网页播放器观看时入队、重放时按书取待办、
@@ -16,6 +17,10 @@ class WebMineQueueStore {
   /// 自动 / 批量重试会无限重跑同一张。用户删了 Anki 里那张卡之后可以单行 [requeueRow]。
   static const String duplicateError = 'duplicate';
 
+  /// 入队一句。[subtitleTracks] 是制卡句时间窗内主 / 副字幕原文（`{primary-subtitle}` /
+  /// `{secondary-subtitle}`，v186 列），与 [fields] 一样在点下那一刻冻结——重放 / 落卡时
+  /// 字幕轨可能已经换了。必填（可为 null = 这次确实没有字幕流）：每个入队口都得表态，
+  /// 不会因为漏传而在网页档上悄悄出空字段（拍板台 `design-di6Ket2Np7-web-queue`）。
   Future<int> enqueue({
     required String bookUid,
     required String videoKey,
@@ -24,6 +29,7 @@ class WebMineQueueStore {
     required int cueEndMs,
     required String sentence,
     required Map<String, String> fields,
+    required SubtitleTrackTexts? subtitleTracks,
     String? cueSentence,
     DateTime? now,
   }) {
@@ -38,6 +44,10 @@ class WebMineQueueStore {
             cueEndMs: cueEndMs,
             sentence: sentence,
             cueSentence: Value<String?>(cueSentence),
+            primarySubtitle: Value<String?>(_nonEmpty(subtitleTracks?.primary)),
+            secondarySubtitle: Value<String?>(
+              _nonEmpty(subtitleTracks?.secondary),
+            ),
             fieldsJson: jsonEncode(fields),
             createdAt: (now ?? DateTime.now()).millisecondsSinceEpoch,
           ),
@@ -225,6 +235,20 @@ class WebMineQueueStore {
   Future<int> remove(int id) => (db.delete(
     db.webMineQueue,
   )..where(($WebMineQueueTable t) => t.id.equals(id))).go();
+}
+
+String? _nonEmpty(String? value) =>
+    value == null || value.isEmpty ? null : value;
+
+/// 队列行上冻结的主 / 副字幕原文（[WebMineQueueStore.enqueue] 的逆）。两列都空 = null。
+extension WebMineQueueRowSubtitleTracks on WebMineQueueRow {
+  SubtitleTrackTexts? get subtitleTracks {
+    final SubtitleTrackTexts texts = SubtitleTrackTexts(
+      primary: _nonEmpty(primarySubtitle),
+      secondary: _nonEmpty(secondarySubtitle),
+    );
+    return texts.isEmpty ? null : texts;
+  }
 }
 
 /// 行里冻结的 Anki 字段映射。
