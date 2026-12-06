@@ -149,6 +149,9 @@ enum TtsFailureCode {
   /// 服务端拒绝了这一句（HTTP 400/404/422：文本或参数不被接受）。重试同一句通常无用。
   rejected,
 
+  /// 服务端拒绝了请求中的参数（HTTP 400/422 的 `unsupported_parameter` 等）。不重试、不拆句。
+  unsupportedParameter,
+
   /// 服务正忙（HTTP 409：本机工作台有别的任务在跑）。稍后重试即可。
   busy,
   unsupported,
@@ -157,14 +160,22 @@ enum TtsFailureCode {
 
 class TtsFailure implements Exception {
   const TtsFailure(this.code, [this.detail])
-    : retryAfter = null,
+    : param = null,
+      retryAfter = null,
       _transient = null;
+
+  /// 参数不被服务端支持（如 `instructions`），绝不重试或拆句。
+  const TtsFailure.unsupportedParameter({this.param, this.detail})
+    : code = TtsFailureCode.unsupportedParameter,
+      retryAfter = null,
+      _transient = false;
 
   /// 带重试提示的失败：[retryAfter] 来自服务端 `Retry-After`；[transient] 覆盖按
   /// 错误码的默认判定（如「200 但音频为空」归 badResponse，却是服务端偶发）。
   const TtsFailure.withRetry(
     this.code, {
     this.detail,
+    this.param,
     this.retryAfter,
     bool? transient,
   }) : _transient = transient;
@@ -173,6 +184,9 @@ class TtsFailure implements Exception {
 
   /// 只放可公开的诊断（HTTP 状态码等），绝不放响应正文或密钥。
   final String? detail;
+
+  /// 被服务端指认为不支持的请求参数名（如 `instructions`），仅限安全 ASCII 参数名。
+  final String? param;
 
   /// 服务端要求的最短等待（HTTP `Retry-After`）。
   final Duration? retryAfter;

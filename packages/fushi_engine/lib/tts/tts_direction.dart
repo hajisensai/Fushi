@@ -170,6 +170,21 @@ TtsDirectionSupport ttsDirectionSupportOf(TtsProvider provider) =>
       _ => TtsDirectionSupport.none,
     };
 
+/// 可在规划 / 算缓存键前探测真实演出能力的引擎（可选能力接口）。
+abstract interface class TtsDirectionProbe {
+  /// 探测实际演出能力；返回能力是否发生变化（如从支持 `instructions` 降级到不支持）。
+  Future<bool> probeDirectionSupport({required TtsCancelToken cancel});
+}
+
+/// 若 [provider] 支持能力探测则执行一次；不支持直接返回 false。
+Future<bool> probeTtsDirectionSupport(
+  TtsProvider provider, {
+  required TtsCancelToken cancel,
+}) => switch (provider) {
+  final TtsDirectionProbe probe => probe.probeDirectionSupport(cancel: cancel),
+  _ => Future<bool>.value(false),
+};
+
 /// 情绪折算成的语速 / 音高 / 音量偏移（给不能原生表达情绪的引擎用）。
 typedef TtsProsodyOffsets = ({double rate, double pitch, double volume});
 

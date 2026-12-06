@@ -2,11 +2,15 @@
 library;
 
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
+import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
+import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/providers/openai_compatible_tts_provider.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_provider.dart' show kTtsMaxConcurrency;
 import 'package:fushi_engine/tts/tts_types.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
@@ -20,7 +24,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 
 /// 任务失败码 → 文案（码由制作流程写进任务清单）。
-String ttsRenderFailureText(String? code) {
+String ttsRenderFailureText(String? code, [String? detail]) {
   switch (code) {
     case 'voice_missing':
       return t.audiobook_studio_failure_voice_missing;
@@ -70,7 +74,15 @@ String ttsRenderFailureText(String? code) {
   if (code != null && code.startsWith('tts_')) {
     final String name = code.substring(4);
     for (final TtsFailureCode value in TtsFailureCode.values) {
-      if (value.name == name) return ttsFailureText(TtsFailure(value));
+      if (value.name == name) {
+        if (value == TtsFailureCode.unsupportedParameter) {
+          final String? param = detail == null || detail.trim().isEmpty
+              ? null
+              : detail.trim();
+          return ttsFailureText(TtsFailure.unsupportedParameter(param: param));
+        }
+        return ttsFailureText(TtsFailure(value));
+      }
     }
   }
   return t.audiobook_studio_failure_internal;
@@ -111,7 +123,7 @@ String ttsRenderJobStatusText(TtsRenderJob job) => switch (job.status) {
   TtsRenderJobStatus.done => t.audiobook_studio_status_done,
   TtsRenderJobStatus.cancelled => t.audiobook_studio_status_cancelled,
   TtsRenderJobStatus.failed => t.audiobook_studio_status_failed(
-    reason: ttsRenderFailureText(job.error),
+    reason: ttsRenderFailureText(job.error, job.errorDetail),
   ),
   TtsRenderJobStatus.running => switch (job.phase) {
     null || TtsRenderJobPhase.planning => t.audiobook_studio_phase_planning,
@@ -130,6 +142,93 @@ String ttsRenderJobStatusText(TtsRenderJob job) => switch (job.status) {
     TtsRenderJobPhase.importing => t.audiobook_studio_phase_importing,
   },
 };
+
+/// 这次因 `unsupportedParameter`（`instructions` / null）失败的任务，哪些 OpenAI 兼容
+/// 声音预设（含被任务 / 选角表 / 系列引用的预设，以及同端点未关 `instructions` 的
+/// 兄弟声音）需要把 `delivery_instructions` 切成 `off`。
+List<TtsVoicePreset> ttsPresetsNeedingDeliveryOff({
+  required TtsRenderJob job,
+  required List<TtsVoicePreset> allPresets,
+  required TtsCast cast,
+  SeriesCastProfile? series,
+}) {
+  if (job.status != TtsRenderJobStatus.failed) {
+    return const <TtsVoicePreset>[];
+  }
+  if (job.error != 'tts_${TtsFailureCode.unsupportedParameter.name}') {
+    return const <TtsVoicePreset>[];
+  }
+  if (job.errorDetail != null &&
+      job.errorDetail!.isNotEmpty &&
+      job.errorDetail != 'instructions') {
+    return const <TtsVoicePreset>[];
+  }
+  final Set<String> referencedIds = <String>{
+    job.presetId,
+    ...cast.voices.values,
+    for (final TtsCastLine line in cast.lines.values)
+      if (line.voice != null && line.voice!.isNotEmpty) line.voice!,
+    ...cast.retryVoices,
+  };
+  final CastVoiceAssignment? seriesVoices = series?.voices;
+  if (seriesVoices != null) {
+    if (seriesVoices.defaultVoice != null) {
+      referencedIds.add(seriesVoices.defaultVoice!);
+    }
+    if (seriesVoices.narrationVoice != null) {
+      referencedIds.add(seriesVoices.narrationVoice!);
+    }
+    referencedIds.addAll(seriesVoices.byCharacter.values);
+    for (final Map<CastLineKind, String> m
+        in seriesVoices.byCharacterKind.values) {
+      referencedIds.addAll(m.values);
+    }
+    referencedIds.addAll(seriesVoices.retryVoices);
+  }
+  referencedIds.removeWhere((String id) => id.isEmpty);
+
+  final Set<Uri> referencedBases = <Uri>{};
+  for (final TtsVoicePreset p in allPresets) {
+    if (!referencedIds.contains(p.id)) continue;
+    if (p.providerId != OpenAiCompatibleTtsDescriptor.providerId) continue;
+    final Uri? base = openAiCompatibleBaseUri(
+      p.param(
+        OpenAiCompatibleTtsDescriptor.endpointKey,
+        fallback: OpenAiCompatibleTtsDescriptor.defaultEndpoint,
+      ),
+    );
+    if (base != null) referencedBases.add(base);
+  }
+
+  return <TtsVoicePreset>[
+    for (final TtsVoicePreset p in allPresets)
+      if (p.providerId == OpenAiCompatibleTtsDescriptor.providerId &&
+          _presetUsesDeliveryInstructions(p) &&
+          (referencedIds.contains(p.id) ||
+              _sharesOpenAiBaseUri(p, referencedBases)))
+        p,
+  ];
+}
+
+bool _presetUsesDeliveryInstructions(TtsVoicePreset preset) =>
+    OpenAiDeliveryInstructionsMode.parse(
+      preset.param(
+        OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey,
+        fallback: OpenAiCompatibleTtsDescriptor.deliveryAuto,
+      ),
+    ) !=
+    OpenAiDeliveryInstructionsMode.off;
+
+bool _sharesOpenAiBaseUri(TtsVoicePreset preset, Set<Uri> bases) {
+  if (bases.isEmpty) return false;
+  final Uri? base = openAiCompatibleBaseUri(
+    preset.param(
+      OpenAiCompatibleTtsDescriptor.endpointKey,
+      fallback: OpenAiCompatibleTtsDescriptor.defaultEndpoint,
+    ),
+  );
+  return base != null && bases.contains(base);
+}
 
 /// 进度条取值：null = 不定进度；任务结束不显示进度条时调用方不用它。
 double? ttsRenderJobProgress(TtsRenderJob job) {

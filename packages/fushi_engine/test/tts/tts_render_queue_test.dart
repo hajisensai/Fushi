@@ -12,6 +12,8 @@ class _FakeRunner implements TtsRenderRunner {
 
   final Directory workRoot;
   String outcome = 'fail';
+  String failureCode = 'synthesis_failed';
+  String? failureDetail;
 
   @override
   Future<({bool verified, List<TtsRenderFlag> flags})> run(
@@ -22,7 +24,7 @@ class _FakeRunner implements TtsRenderRunner {
     final Directory dir = ttsRenderJobWorkDir(workRoot, job.id);
     await dir.create(recursive: true);
     await File(p.join(dir.path, 'tts_000.m4a')).writeAsBytes(<int>[1, 2, 3]);
-    if (outcome == 'fail') throw const TtsRenderFailure('synthesis_failed');
+    if (outcome == 'fail') throw TtsRenderFailure(failureCode, failureDetail);
     await dir.delete(recursive: true);
     return (verified: false, flags: const <TtsRenderFlag>[]);
   }
@@ -183,6 +185,43 @@ void main() {
     expect(ttsRenderJobWorkDir(workRoot, job.id).existsSync(), isTrue);
     expect(strayFile.existsSync(), isTrue, reason: '只清目录，不碰别的文件');
     expect(reopened.jobs.single.id, job.id);
+    await reopened.close();
+  });
+
+  test('errorDetail 持久化到清单，重试时随 error 一起清空', () async {
+    final _FakeRunner runner = _FakeRunner(workRoot)
+      ..failureCode = 'tts_unsupportedParameter'
+      ..failureDetail = 'instructions';
+    final TtsRenderQueue first = build(runner);
+    final TtsRenderJob job = await first.enqueue(
+      bookKey: 'book-err-detail',
+      title: 'B',
+      presetId: 'v',
+    );
+    await _untilTerminal(first, job.id);
+    expect(first.jobs.single.status, TtsRenderJobStatus.failed);
+    expect(first.jobs.single.error, 'tts_unsupportedParameter');
+    expect(first.jobs.single.errorDetail, 'instructions');
+    await first.close();
+
+    final TtsRenderQueue reopened = build(runner);
+    await reopened.load();
+    expect(reopened.jobs.single.error, 'tts_unsupportedParameter');
+    expect(reopened.jobs.single.errorDetail, 'instructions');
+
+    runner.failureCode = 'tts_rejected';
+    runner.failureDetail = null;
+    await reopened.retry(job.id);
+    await _untilTerminal(reopened, job.id);
+    expect(reopened.jobs.single.error, 'tts_rejected');
+    expect(reopened.jobs.single.errorDetail, isNull);
+
+    runner.outcome = 'done';
+    await reopened.retry(job.id);
+    await _untilTerminal(reopened, job.id);
+    expect(reopened.jobs.single.status, TtsRenderJobStatus.done);
+    expect(reopened.jobs.single.error, isNull);
+    expect(reopened.jobs.single.errorDetail, isNull);
     await reopened.close();
   });
 }
