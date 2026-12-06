@@ -473,4 +473,65 @@ void main() {
     expect(c.phase, SrsGen4MigrationPhase.idle);
     expect('${c.error}', contains('parity check failed'));
   });
+
+  // 复审：导入期间关库前的静默不能被吞掉——请求记下，导入一结束不进迁移、给 cancelled，静默在这之后才放行，
+  // 不调 onCommitted（不对正被关 / 换掉的目录重开复习库）。
+  test('quiesce during the protocol 1 import: no migration after it, '
+      'cancelled, released only once the import ends', () async {
+    final FakeGen4Backend b = FakeGen4Backend();
+    final Completer<bool> importGate = Completer<bool>();
+    int commits = 0;
+    final SrsGen4MigrationController c = SrsGen4MigrationController(
+      directory: 'dir',
+      onCommitted: () async => commits++,
+      importLegacyMain: () => importGate.future,
+      backend: b,
+      pollInterval: const Duration(milliseconds: 5),
+      nowMs: () => 1000,
+    );
+    addTearDown(c.dispose);
+    final Future<void> run = c.start();
+    await settle();
+    expect(c.importing, isTrue);
+    expect(c.canCancel, isFalse, reason: '导入半路停不下，页面不给取消按钮');
+    bool quiesced = false;
+    final Future<void> q = c.quiesce().then((_) => quiesced = true);
+    await settle();
+    expect(c.cancelRequested, isTrue, reason: '导入期间的叫停照样记下');
+    expect(quiesced, isFalse, reason: '导入没结束不放行关库');
+    importGate.complete(true);
+    await run;
+    await q;
+    expect(quiesced, isTrue);
+    expect(b.runs, isEmpty, reason: '导入之后不进迁移');
+    expect(b.cancels, isEmpty, reason: '迁移没开跑，不给内核登记叫停');
+    expect(commits, 0);
+    expect(c.phase, SrsGen4MigrationPhase.idle);
+    expect(c.outcome?.verdict, SrsGen4MigrationVerdict.cancelled);
+    expect(c.cancelRequested, isFalse);
+  });
+
+  test('the database starting to close during the import also stops before '
+      'the migration', () async {
+    final FakeGen4Backend b = FakeGen4Backend();
+    final Completer<bool> importGate = Completer<bool>();
+    bool open = true;
+    final SrsGen4MigrationController c = SrsGen4MigrationController(
+      directory: 'dir',
+      onCommitted: () async {},
+      importLegacyMain: () => importGate.future,
+      backend: b,
+      databaseOpen: () => open,
+      pollInterval: const Duration(milliseconds: 5),
+      nowMs: () => 1000,
+    );
+    addTearDown(c.dispose);
+    final Future<void> run = c.start();
+    await settle();
+    open = false;
+    importGate.complete(true);
+    await run;
+    expect(b.runs, isEmpty);
+    expect(c.outcome?.verdict, SrsGen4MigrationVerdict.cancelled);
+  });
 }
