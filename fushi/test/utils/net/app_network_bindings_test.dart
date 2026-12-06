@@ -9,7 +9,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/app_model_init_source.dart';
 
 void main() {
   setUp(() {
@@ -98,19 +98,19 @@ void main() {
     final String source = File(
       'lib/src/models/app_model.dart',
     ).readAsStringSync();
-    for (final String entry in <String>[
-      'Future<void> _initialiseOnce() async',
-      'Future<void> initialiseForDictionaryPopup() async',
+    for (final AppModelInitEntry entry in <AppModelInitEntry>[
+      AppModelInitEntry.main,
+      AppModelInitEntry.dictionaryPopup,
     ]) {
-      final String body = methodBody(source, entry);
+      final String body = appModelInitSteps(source, entry);
       final int bindings = body.indexOf('await installAppNetworkBindings();');
-      expect(bindings, greaterThanOrEqualTo(0), reason: entry);
+      expect(bindings, greaterThanOrEqualTo(0), reason: entry.name);
       expect(
         bindings,
         // 两个入口都经 `_buildMediaTrackingService` 这一处装配追踪服务。
         lessThan(body.indexOf('_buildMediaTrackingService')),
         reason:
-            '$entry must configure outbound clients before constructing services',
+            '${entry.name} must configure outbound clients before constructing services',
       );
       expect(body, isNot(contains('unawaited(primeAppProxy(')));
     }

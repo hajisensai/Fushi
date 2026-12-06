@@ -1,3 +1,13 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_torrent/lib/**
+
 /// 守卫（BUG-1498）：**出站 HTTP 客户端的统一装配纪律**。
 ///
 /// ## 为什么要守
@@ -71,10 +81,8 @@ const Map<String, String> kOutboundAssemblyPoints = <String, String>{
       '云同步共享 client 的装配点（BUG-1348）：60s 连接超时 + applyAppProxy',
   'packages/fushi_engine/lib/sync/tls/fushi_pinning_http.dart':
       '互联对端的证书指纹钉扎 client 装配点（自签证书，目标恒为局域网 peer）',
-  'fushi/lib/src/utils/misc/update_checker_net.dart':
-      '更新检查：自建 HttpClient 后立刻 applyAppProxy（每候选镜像单独建，需现场异步解析）',
   'fushi/lib/src/utils/misc/update_checker_release.dart':
-      '更新包下载：同上，逐镜像建 client + applyAppProxy',
+      '更新检查 / 发布列表 / 调试脉搏：自建 HttpClient 后立刻 applyAppProxy（逐镜像建 client，需现场异步解析）',
   'packages/fushi_anki/lib/src/anki_remote_media_http.dart':
       '制卡远程媒体的包内工厂钩子（BUG-1498）：未接线时回退裸 HttpClient，行为与接线前等价',
   'packages/fushi_anki/lib/src/ankiconnect/ankiconnect_installer.dart':
@@ -141,7 +149,7 @@ const Map<String, String> kBareOutboundRegistry = <String, String>{
 
 /// 登记在案的文件总数（装配点 + 豁免）。**这是自校验用的哨兵**：改清单必须同步改这个数，
 /// 光靠「新增未登记即红」挡不住「悄悄多登记一条」。
-const int kRegisteredOutboundFileCount = 24;
+const int kRegisteredOutboundFileCount = 23;
 
 /// 裸出站构造的判据。
 ///

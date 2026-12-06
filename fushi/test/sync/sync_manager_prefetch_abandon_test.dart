@@ -72,7 +72,7 @@ void main() {
           bookKey: 'key-$title',
           title: title,
           epubPath: '/tmp/$title.epub',
-          extractDir: '/tmp/$title',
+          extractDir: rootRegistry.toStored('/tmp/$title'),
           chapterCount: 1,
           chaptersJson: '[{"title":"c1","characters":1000}]',
           importedAt: 1,

@@ -1,6 +1,8 @@
 import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:io';
 import 'package:flutter/foundation.dart' show setEquals;
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show PickedFilePath;
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/disc/disc_session_entry.dart';
@@ -19,7 +21,6 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show collectionOwnCoverCandidates;
 import 'package:fushi/src/media/collections/collection_continue.dart';
@@ -35,7 +36,6 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/video/metadata/video_collection_section_dialog.dart';
 import 'package:fushi/src/media/video/metadata/video_episode_binding_dialog.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
@@ -437,9 +437,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   List<VideoMetadataTermRow> _workTerms = const <VideoMetadataTermRow>[];
   List<VideoMetadataExtraRow> _workExtras = const <VideoMetadataExtraRow>[];
 
-  /// 播放器记下的各集真实片长（bookUid → 毫秒，BUG-3491，见 video_duration_pref.dart）。
-  Map<String, int> _knownDurationsMs = const <String, int>{};
-
   /// 只能在线播放（在线视频源入库、还没下载）的集：bookUid → 源名（查不到为
   /// null）。集卡状态行据此写「Streams · 源名」代替空着的规格摘要（拍板台
   /// 646L8W6DK2），一眼分清哪些集还没下载。
@@ -677,7 +674,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     ];
     final List<String> localKeys = collectionGroupKeysForPaths(<String>[
       for (final CollectionEpisodeSlot slot in localSlots)
-        slot.local!.videoPath,
+        rootRegistry.localPathOrEmpty(slot.local!.videoPath),
     ]);
     final Map<String, String> groupKeys = <String, String>{
       for (final CollectionEpisodeSlot slot in episodeSlots)
@@ -700,9 +697,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     final MediaCollectionRow? fresh = await widget.database
         .getMediaCollectionById(widget.collection.id);
-    final Map<String, int> knownDurations = await loadKnownVideoDurationsMs(
-      widget.database,
-    );
     final Map<String, String?> streamingSources =
         await loadAnimeSourceStreamingNames(widget.database, members);
     final List<DiscRef> discs = collectDiscRefs(members);
@@ -716,7 +710,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     setState(() {
       _discs = discs;
       _hasRemoteDisc = remoteDisc;
-      _knownDurationsMs = knownDurations;
       _streamingSourceByUid = streamingSources;
       _slots = episodeSlots;
       _groupKeyByEntry = groupKeys;
@@ -735,9 +728,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           .where(
             (VideoMetadataImageRow row) =>
                 row.kind == VideoMetadataImageKind.cover.name &&
-                row.localPath?.isNotEmpty == true,
+                rootRegistry.tryResolveNullable(row.localPath)?.isNotEmpty ==
+                    true,
           )
-          .map((VideoMetadataImageRow row) => row.localPath!)
+          .map(
+            (VideoMetadataImageRow row) =>
+                rootRegistry.localPathOrEmpty(row.localPath!),
+          )
           .firstOrNull;
       _canonicalCoverRemoteUrl = canonicalImages
           .where(
@@ -750,10 +747,12 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       _backdropSources = <String>{
         for (final VideoMetadataImageRow row in canonicalImages)
           if (row.kind == VideoMetadataImageKind.backdrop.name &&
-              row.localPath?.isNotEmpty == true)
-            row.localPath!,
+              rootRegistry.tryResolveNullable(row.localPath)?.isNotEmpty ==
+                  true)
+            rootRegistry.localPathOrEmpty(row.localPath!),
         for (final MediaImageRow row in imageRows)
-          if (row.kind == MediaImageKind.backdrop.dbValue) row.path,
+          if (row.kind == MediaImageKind.backdrop.dbValue)
+            rootRegistry.localPathOrEmpty(row.path),
         for (final VideoMetadataImageRow row in canonicalImages)
           if (row.kind == VideoMetadataImageKind.backdrop.name &&
               row.remoteUrl.isNotEmpty)
@@ -763,9 +762,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           .where(
             (VideoMetadataImageRow row) =>
                 row.kind == VideoMetadataImageKind.logo.name &&
-                row.localPath?.isNotEmpty == true,
+                rootRegistry.tryResolveNullable(row.localPath)?.isNotEmpty ==
+                    true,
           )
-          .map((VideoMetadataImageRow row) => row.localPath!)
+          .map(
+            (VideoMetadataImageRow row) =>
+                rootRegistry.localPathOrEmpty(row.localPath!),
+          )
           .firstOrNull;
       _logoRemoteUrl = canonicalImages
           .where(
@@ -778,8 +781,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       for (final MediaImageRow row in imageRows) {
         if (_logoPath == null &&
             row.kind == MediaImageKind.logo.dbValue &&
-            row.path.isNotEmpty) {
-          _logoPath = row.path;
+            rootRegistry.localPathOrEmpty(row.path).isNotEmpty) {
+          _logoPath = rootRegistry.localPathOrEmpty(row.path);
           break;
         }
       }
@@ -1069,7 +1072,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     _backdropRotationTimer?.cancel();
     _backdropRotationTimer = null;
     if (!mounted || _backdropSources.length < 2) return;
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
+    if (!fushiMotionEnabled(context)) return;
     _backdropRotationTimer = Timer.periodic(const Duration(seconds: 10), (
       Timer _,
     ) {
@@ -1165,8 +1168,10 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         durationMs: _exactDurationMs(slot),
       );
 
+  /// 本机集取播放器记下的真实片长（`video_progress.duration_ms`，BUG-3491），远端集取
+  /// 对端下发的片长。
   int? _exactDurationMs(CollectionEpisodeSlot slot) =>
-      _knownDurationsMs[slot.entryKey] ?? slot.remote?.durationMs;
+      slot.local?.durationMs ?? slot.remote?.durationMs;
 
   /// 续播成员的键：分季视图里行下标是**节内**下标，与全局 [_continueIndex]
   /// 对不上，高亮统一按成员键判定（平铺视图两者等价）。
@@ -1391,8 +1396,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     if (_members.isEmpty) return null;
     for (final String? candidate in <String?>[
-      _members[_continueIndex].coverPath,
-      for (final VideoBookRow row in _members) row.coverPath,
+      rootRegistry.tryResolveNullable(_members[_continueIndex].coverPath),
+      for (final VideoBookRow row in _members)
+        rootRegistry.tryResolveNullable(row.coverPath),
     ]) {
       switch (_coverExists.lookupOptional(candidate)) {
         case null:
@@ -1535,9 +1541,12 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   /// AppBar「恢复默认封面」：清 `coverPath` + 回收那张图（与删合集共用同一套误删
-  /// 护栏，见 [clearCollectionOwnCover]），封面回落成员借用链 / canonical 海报。
+  /// 护栏，见 受管文件账本回收），封面回落成员借用链 / canonical 海报。
   Future<void> _resetCover() async {
-    await clearCollectionOwnCover(widget.database, widget.collection.id);
+    await widget.database.updateMediaCollectionCoverPath(
+      widget.collection.id,
+      null,
+    );
     if (!mounted) return;
     await _reload();
     widget.onChanged();
@@ -1858,7 +1867,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           context: context,
           builder: (_) => VideoImportDialog(
             repo: repo,
-            initialVideoPath: video,
+            // 拖入的是用户原始位置上的文件。
+            initialVideo: PickedFilePath(path: video, isRealPath: true),
             initialSubtitlePath: subtitle,
           ),
         );
@@ -1887,10 +1897,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   void _downloadRelation(CollectionRelationRow relation) {
     showAppDialog<void>(
       context: context,
-      builder: (_) => AnimeDownloadDialog(
-        showTasks: false,
-        initialSearchQuery: relation.title,
-      ),
+      builder: (_) => AnimeDownloadDialog(initialSearchQuery: relation.title),
     );
   }
 
@@ -1937,7 +1944,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     showAppDialog<void>(
       context: context,
       builder: (_) => AnimeDownloadDialog(
-        showTasks: false,
         initialMedia: anilistId == null
             ? null
             : AniListMedia(id: anilistId, romaji: collection.name),
@@ -2021,7 +2027,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// IGNORE、replaceCollectionRelations 整体替换）。「保留原合集 = 成员不动」而
   /// 非「变空壳」：removeFromCollection* 清空即自动删合集，空壳在数据模型上不存
   /// 在；成员本就允许多归属，拆分只是**新增**每季的归属映射，不动原映射。删除
-  /// 原合集在事务外走 deleteMediaCollectionWithAssets（含文件 IO，语义与
+  /// 原合集在事务外走 FushiDatabase.deleteMediaCollection（含文件 IO，语义与
   /// 「删除合集」菜单一致：只解链 + 回收合集自有封面，绝不删条目）。
   Future<void> _splitBySeason() async {
     if (!_hasSeasonTabs) return;
@@ -2101,10 +2107,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       }
     });
     if (!choice.keepOriginal) {
-      await deleteMediaCollectionWithAssets(
-        widget.database,
-        widget.collection.id,
-      );
+      await widget.database.deleteMediaCollection(widget.collection.id);
     }
     if (!mounted) return;
     widget.onChanged();
@@ -2153,7 +2156,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     // 先删各集视频本体（DB 行 + 封面/字幕副本），再解散容器。删视频会连带清各合集
     // 引用行并自删空合集，故随后的解散多为幂等收尾（写合集级墓碑）。解散必须走
-    // [deleteMediaCollectionWithAssets]：裸 deleteMediaCollection 只删 DB 行，合集
+    // [FushiDatabase.deleteMediaCollection]：裸 deleteMediaCollection 只删 DB 行，合集
     // 自有封面会永久留在磁盘上（BUG-1319）。
     if (result.checked && widget.onDeleteMembersMedia != null) {
       await widget.onDeleteMembersMedia!(
@@ -2162,10 +2165,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         result.deleteStatistics,
       );
     }
-    await deleteMediaCollectionWithAssets(
-      widget.database,
-      widget.collection.id,
-    );
+    await widget.database.deleteMediaCollection(widget.collection.id);
     if (!mounted) return;
     widget.onChanged();
     Navigator.of(context).maybePop();
@@ -2705,7 +2705,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
               separatorBuilder: (_, __) => SizedBox(width: tokens.spacing.card),
               itemBuilder: (BuildContext context, int index) {
                 final VideoMetadataExtraRow extra = extras[index];
-                final String? thumb = extra.thumbnailPath ?? extra.thumbnailUrl;
+                final String? thumb =
+                    rootRegistry.tryResolveNullable(extra.thumbnailPath) ??
+                    extra.thumbnailUrl;
                 return SizedBox(
                   width: 300,
                   child: FushiCard(
@@ -3022,7 +3024,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     return VideoSpecsInlineLine(
       service: widget.videoSpecs,
-      filePath: local?.videoPath,
+      filePath: rootRegistry.tryResolveNullable(local?.videoPath),
     );
   }
 
@@ -3622,7 +3624,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     if (local == null) return;
     final bool revealed = await revealFirstOf(
       localVideoFileCandidates(
-        videoPath: local.videoPath,
+        videoPath: rootRegistry.localPathOrEmpty(local.videoPath),
         playlistJson: local.playlistJson,
       ),
     );
@@ -3697,7 +3699,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 规格是**文件级**事实，所以入口挂在集上而不是作品上——同一合集里各集的分辨率、
   /// 音轨完全可以不同，作品级摆一份规格是在骗人。
   Future<void> _showEpisodeMediaInfo(CollectionEpisodeSlot episode) async {
-    final String? path = episode.local?.videoPath;
+    final String? path = rootRegistry.tryResolveNullable(
+      episode.local?.videoPath,
+    );
     if (path == null || path.isEmpty) return;
     await showAppDialog<void>(
       context: context,
@@ -3909,7 +3913,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           FushiIcons.imageSearch,
           t.video_cover_online_search,
         ),
-      if (_collection.coverPath?.isNotEmpty ?? false)
+      if (rootRegistry.tryResolveNullable(_collection.coverPath)?.isNotEmpty ??
+          false)
         action(
           _CollectionManageAction.resetCover,
           FushiIcons.undo,

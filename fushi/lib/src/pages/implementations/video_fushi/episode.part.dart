@@ -15,6 +15,28 @@ part of '../video_fushi_page.dart';
 /// domain) keeps calling the extracted `_episodeOverlayPanel` through shared private
 /// scope.
 extension _VideoEpisode on _VideoFushiPageState {
+  /// TODO-885: 远端单条目多集换集——本端无 VideoBooks 行：开新一程（[_openRemoteEpisode]
+  /// → [VideoEpisodeSlot.open]）时旧一程按它自己的身份收尾（同步释放流 → 精确位置落
+  /// 按集 prefs → 上报停止，不等落库），再按 host 集序号重新建流，取代慢路径旧集。
+  /// 每集一本流媒体书的列表（[_streamBookEpisodes]）不经这里：它和本地合集一样换页
+  /// （远端键见 [RemoteVideoPlaybackBackend.episodeIdentity]）。
+  Future<void> _switchRemoteEpisodeInPage(
+    RemoteVideoPlaybackBackend remote,
+    int index, {
+    required EpisodeStartIntent intent,
+  }) async {
+    // BUG-2119：与本地分支同律，远端换集也不等落库——旧一程的收尾 future 由
+    // [_episodeSlot] 交给 [_remoteTeardown] 托管、错误只记日志，落库抛错 / 挂死都
+    // 挡不住换集。
+    final VideoEpisodeExit exit = _remoteEpisodeExit(remote);
+    _watchTracker?.onEpisodeChanged();
+    // 视频源扩展取流是秒到几十秒级：这段时间旧集不能继续响着播——先停，换集 OSD
+    // （[_buildRemoteSwitchOverlay]）接手反馈；新集 load 内 autoPlay 起播。
+    await _controller?.pause();
+    if (!mounted) return;
+    await _openRemoteEpisode(remote, index, startIntent: intent, exit: exit);
+  }
+
   void _handlePlaybackCompleted() => _handlePlaybackEnded(
     positionMs: _controller?.positionMs,
     durationMs: _controller?.durationMs,
@@ -28,37 +50,35 @@ extension _VideoEpisode on _VideoFushiPageState {
   }) {
     if (_controller?.isBlurayNavigationSession == true) return;
     if (_sourceReviewActive) return;
+    // EOF 属于此刻在放的这一程：断流重载与「播完」收尾都绑它。
+    final VideoEpisodeSession session = _episodeSlot.current;
     // 媒体服务器的流在播放途中断了（EOF 远在片尾之前）：先问一次线路故障转移器，
     // 换到另一条可达线路就按当前位置重新取流接着播；换不了才按「播完」处理
     // （拍板台 design-media-server-failover-transport）。
-    final RemoteVideoClient? client = _effectiveRemoteClient;
-    if (client is RemoteVideoRouteFailover &&
+    final RemoteVideoRouteFailover? client = _backend
+        .capability<RemoteVideoRouteFailover>();
+    if (client != null &&
         !_streamRouteFailoverInFlight &&
         isInterruptedStreamEnd(
           positionMs: positionMs,
           durationMs: durationMs,
         )) {
-      unawaited(
-        _recoverInterruptedStream(
-          client as RemoteVideoRouteFailover,
-          positionMs!,
-        ),
-      );
+      unawaited(_recoverInterruptedStream(session, client, positionMs!));
       return;
     }
-    _finishPlaybackCompleted(positionMs);
+    _finishPlaybackCompleted(session, positionMs);
   }
 
   /// 流断了之后换线路重载（[_handlePlaybackCompleted]）：[client] 改走新线路成功时
   /// 与换档同一条路收尾旧会话、按 [positionMs] 重新取流（取流地址带新 host），弹
   /// OSD；没有别的可达线路 / 当前线路其实还通时按「播完」处理。整程绑定发起时的
-  /// 播放会话（[_reloadRemoteEpisodeInSession]）：问线路、停止上报、重新取流任一
-  /// 等待期间用户换了集（播放代际变了）或退出页面，就什么都不做（HBK-AUDIT-005）。
+  /// 那一程（[_reloadRemoteEpisode]）：问线路、停止上报、重新取流任一等待期间用户
+  /// 换了集（那一程被取代）或退出页面，就什么都不做（HBK-AUDIT-005）。
   Future<void> _recoverInterruptedStream(
+    VideoEpisodeSession session,
     RemoteVideoRouteFailover client,
     int positionMs,
   ) async {
-    final int generation = _remotePlaybackGeneration;
     _streamRouteFailoverInFlight = true;
     bool switched = false;
     try {
@@ -68,31 +88,21 @@ extension _VideoEpisode on _VideoFushiPageState {
     } finally {
       _streamRouteFailoverInFlight = false;
     }
-    if (!mounted || generation != _remotePlaybackGeneration) return;
+    if (!mounted || !session.isCurrent) return;
     if (!switched) {
-      _finishPlaybackCompleted(positionMs);
+      _finishPlaybackCompleted(session, positionMs);
       return;
     }
-    if (!await _reloadRemoteEpisodeInSession(
-      generation: generation,
-      positionMs: positionMs,
-    )) {
+    if (!await _reloadRemoteEpisode(session, positionMs: positionMs)) {
       return;
     }
     _showOsd(t.video_media_server_route_switched, icon: FushiIcons.swap);
   }
 
-  /// 「播完」的收尾：上报停止，满足条件时进自动连播倒计时。
-  void _finishPlaybackCompleted(int? positionMs) {
+  /// [session] 这一程「播完」的收尾：上报这一程的流停止，满足条件时进自动连播倒计时。
+  void _finishPlaybackCompleted(VideoEpisodeSession session, int? positionMs) {
     if (positionMs != null) {
-      unawaited(
-        _reportRemotePlaybackStopped(
-          info: _effectiveRemoteInfo,
-          client: _effectiveRemoteClient,
-          positionMs: positionMs,
-          generation: _remotePlaybackGeneration,
-        ),
-      );
+      unawaited(session.reportRemoteStopped(positionMs));
     }
     if (!mounted) return;
     // 有目标集才连播：顺序模式单集 / 末集 / 越界不推进，停在本集结束；随机模式
@@ -100,7 +110,7 @@ extension _VideoEpisode on _VideoFushiPageState {
     final int? nextEpisode = _autoAdvanceTargetEpisode();
     // TODO-639　三门控(自动连播开关/有下一集/未在换集)任一不满足都停在本集结束。
     if (!shouldAutoPlayNextOnCompletion(
-      autoPlayNextEnabled: appModel.videoAutoPlayNext,
+      autoPlayNextEnabled: appModel.prefsRepo.videoAutoPlayNext,
       hasNextEpisode: nextEpisode != null,
       alreadyAdvancing: _autoAdvanceInFlight,
     )) {
@@ -118,7 +128,8 @@ extension _VideoEpisode on _VideoFushiPageState {
   int? _autoAdvanceTargetEpisode() {
     final List<_PlaylistEpisodeRef> episodes = _episodes;
     final int cur = _currentEpisode;
-    if (appModel.videoPlaylistOrder == VideoPlaylistOrder.sequential) {
+    if (appModel.prefsRepo.videoPlaylistOrder ==
+        VideoPlaylistOrder.sequential) {
       return sequentialNextEpisode(count: episodes.length, current: cur);
     }
     final ({List<_PlaylistEpisodeRef> episodes, int current, int? target})?
@@ -204,6 +215,8 @@ extension _VideoEpisode on _VideoFushiPageState {
   }) async {
     if (!openBlurayMenu && (index < 0 || index >= _episodes.length)) return;
     if (!openBlurayMenu && index == _currentEpisode) return;
+    // 离开的这一集：任何 await 之前定下，本地换页落断点按它的身份。
+    final EpisodeIdentity leavingIdentity = _episodeIdentity;
     // TODO-639：任何换集（手动上/下一集、列表选集、倒计时推进）都先清掉挂着的自动连播
     // 倒计时 overlay，避免它停在旧目标上。
     _cancelAutoAdvanceCountdown();
@@ -212,66 +225,15 @@ extension _VideoEpisode on _VideoFushiPageState {
     // 列表 / 合集），换集 = 同一个 WebView 导航到那一集的播放页；落书 / 进度 / 字幕身份由
     // [_onWebState] 按新地址接上。列表里那一集不是网页站地址（合集里混着直链 / 本地文件）
     // 就照本地换集换页，新页按它自己的地址分流。
-    if (_webMode &&
-        (!_streamBookEpisodes ||
-            (index < _webEpisodeUrls.length &&
-                shouldOpenInWebVideoPlayer(_webEpisodeUrls[index])))) {
-      _switchWebEpisode(index);
-      return;
-    }
-
-    // TODO-885: 远端播放列表换集——本端无 VideoBooks 行，先把当前集精确位置落按集
-    // prefs（_persistRemotePosition 用 _currentEpisode），再按 episodeIndex 向 host
-    // 重新建流（_loadRemoteEpisode 内 ++_episodeLoadSeq 取代慢路径旧集）。
-    // 每集一本流媒体书的列表（[_streamBookEpisodes]）不在这里：它和本地合集一样换页
-    // （远端键见 [_remotePositionKeyForIndex]）。
-    if (_isRemote && !_streamBookEpisodes) {
-      // 换集 = 丢掉本集的流：在新集取流之前同步释放（BUG-4461）。
-      _releaseRemotePlayback(
-        info: _effectiveRemoteInfo,
-        client: _effectiveRemoteClient,
-        generation: _remotePlaybackGeneration,
-      );
-      final int? curPos = _controller?.positionMs;
-      if (curPos != null) {
-        final RemoteVideoInfo? currentInfo = _effectiveRemoteInfo;
-        final RemoteVideoClient? currentClient = _effectiveRemoteClient;
-        final int currentGeneration = _remotePlaybackGeneration;
-        // BUG-2119：与本地分支同律，远端换集也不等落库。
-        // `_persistRemotePosition` 里两次 `setPref` 加一次 `updatePosition` 走同一条
-        // 连接，任一次事务 COMMIT 抛错，异常就从这里逃逸——`_loadRemoteEpisode` 永不
-        // 执行、`_currentEpisode` 不推进，互联 / Jellyfin / 流媒体书的换集按钮、剧集
-        // 列表、连播全部失灵，与本地分支此前那条同形。
-        persistInBackground(
-          persist: () => _remoteTeardown.track(
-            () => _persistRemotePositionAndReportPlaybackStopped(
-              uid: _activeBookUid,
-              positionMs: curPos,
-              info: currentInfo,
-              client: currentClient,
-              generation: currentGeneration,
-            ),
-          ),
-          onPersistError: (Object error, StackTrace stack) => ErrorLogService
-              .instance
-              .log('VideoFushiPage.switchRemoteEpisodePersist', error, stack),
-        );
-      }
-      _watchTracker?.onEpisodeChanged();
-      // 视频源扩展取流是秒到几十秒级：这段时间旧集不能继续响着播——先停，换集 OSD
-      // （[_buildRemoteSwitchOverlay]）接手反馈；新集 load 内 autoPlay 起播。
-      await _controller?.pause();
-      if (!mounted) return;
-      await _loadRemoteEpisode(index, startIntent: intent);
-      return;
-    }
+    // 远端单条目多集在本页按 host 集序号重新取流（[_switchRemoteEpisodeInPage]）。
+    if (await _driver.switchEpisodeInPage(index, intent: intent)) return;
 
     // 反馈（无编号，子代理发现）：本地换集的 pause / pushReplacement 之间隔着 await，
     // 手动点选与自动连播倒计时归零可同时进入（`_autoAdvanceInFlight` 只挡连播自己）。
     // 第二次进来会再压一页新集页，并对已被第一次摘掉的本页路由再 removeRoute（抛
     // 异常）。本页同一时刻只允许一次本地换集在飞；先到者为准，后到者丢弃——它们的
     // 目标集在第一次完成后本页已被替换，不再有意义。远端换集不受此限（它靠
-    // `_episodeLoadSeq` 让后一次请求取代前一次）。
+    // `_episodeSlot` 让后一次请求取代前一次）。
     if (!mounted || _localEpisodeSwitchInFlight) return;
     _localEpisodeSwitchInFlight = true;
     try {
@@ -320,11 +282,13 @@ extension _VideoEpisode on _VideoFushiPageState {
         // 每集一本流媒体书的列表从内核 / 网页档换页：本集按它自己那条路落断点。
         final String uid = _activeBookUid;
         persistInBackground(
-          persist: () => _webMode
-              ? _persistWebPosition(uid, curPos)
-              : _isRemote
-              ? _persistRemotePosition(uid, curPos)
-              : _persistPosition(uid, curPos),
+          persist: () => switch (_backend) {
+            WebVideoPlaybackBackend() => _recordWebProgress(uid, curPos),
+            final RemoteVideoPlaybackBackend remote =>
+              _recordAndReportRemoteProgress(remote, leavingIdentity, curPos),
+            LocalVideoPlaybackBackend() || RemoteDiscVideoPlaybackBackend() =>
+              _recordLocalProgress(uid, curPos),
+          },
           onPersistError: (Object error, StackTrace stack) => ErrorLogService
               .instance
               .log('VideoFushiPage.switchEpisodePersist', error, stack),
@@ -424,8 +388,8 @@ extension _VideoEpisode on _VideoFushiPageState {
           bookUid: er.bookUid,
           title: er.title,
           displayTitle: scrapedName,
-          path: er.videoPath,
-          coverPath: er.coverPath,
+          path: rootRegistry.localPathOrEmpty(er.videoPath),
+          coverPath: rootRegistry.tryResolveNullable(er.coverPath),
           completed: er.completedAt != null,
           started: er.lastPositionMs > 0,
           sectionKey: sectionKeys[er.bookUid],
@@ -532,10 +496,6 @@ extension _VideoEpisode on _VideoFushiPageState {
       _streamBookEpisodes = true;
       _episodes = refs;
       _currentEpisode = current;
-      // 网页档原地换集导航到的地址（[_switchWebEpisode]）。
-      _webEpisodeUrls = <String>[
-        for (final _PlaylistEpisodeRef e in refs) e.path,
-      ];
     });
   }
 
@@ -560,7 +520,6 @@ extension _VideoEpisode on _VideoFushiPageState {
     _rebuild(() {
       _streamBookEpisodes = false;
       _episodes = const <_PlaylistEpisodeRef>[];
-      _webEpisodeUrls = const <String>[];
       _currentEpisode = 0;
     });
   }
@@ -774,15 +733,13 @@ extension _VideoEpisode on _VideoFushiPageState {
     });
   }
 
-  /// 远端集封面（[_PlaylistEpisodeRef.coverUrl]）的取图器：网页档的剧集剧照来自
-  /// 站点公开 CDN（Netflix metadata），用站点取图器；其余按来源客户端。剧集面板与
-  /// 手机遥控选集（`_remoteEpisodeCover`）共用。
-  RemoteCoverFetcher? get _episodeCoverFetcher => _webMode
-      ? const WebVideoCoverFetcher()
+  /// 远端集封面（[_PlaylistEpisodeRef.coverUrl]）的取图器：来源后端的封面能力
+  /// （网页档是站点取图器，远端流按来源客户端，见 [VideoPlaybackBackend.capability]）。
+  /// 剧集面板与手机遥控选集（`_remoteEpisodeCover`）共用。
+  RemoteCoverFetcher? get _episodeCoverFetcher => _streamBookEpisodes
       // 每集一本书的列表：远端封面是站点公开 CDN 上的缩略图（YouTube），与网页档同一个取图器。
-      : _streamBookEpisodes
       ? const WebVideoCoverFetcher()
-      : remoteCoverFetcherFor(widget.remoteClient ?? _resolvedStreamClient);
+      : _backend.capability<RemoteCoverFetcher>();
 
   /// 季 chip 文案：`s<N>` → 「第 N 季」；extras → 「PV·特典」（与合集详情页
   /// `_groupLabel` 同一套 i18n）。
@@ -802,10 +759,11 @@ extension _VideoEpisode on _VideoFushiPageState {
       MediaImageKind.backdrop,
     ]) {
       for (final MediaImageRow row in _playlistCollectionImages) {
-        if (row.kind == kind.dbValue && row.path.isNotEmpty) {
+        if (row.kind == kind.dbValue &&
+            rootRegistry.localPathOrEmpty(row.path).isNotEmpty) {
           return resolveMediaCoverImage(
             kind: MediaKind.video,
-            localPath: row.path,
+            localPath: rootRegistry.localPathOrEmpty(row.path),
           );
         }
       }
@@ -824,9 +782,9 @@ extension _VideoEpisode on _VideoFushiPageState {
     // M3E：剧集轨道与设置侧板同一层播放器 chrome——无色相中性深色渐变底 +
     // 面板中性主题（季 chip、卡片文字读白前景，强调色仍是 app 主色）；Apple /
     // 墨水屏照旧跟页面主题。
-    final bool neutral = videoM3ePanelNeutral(context);
-    final ColorScheme pageCs = _videoChromeColorScheme(context);
-    final ColorScheme cs = neutral ? videoM3ePanelScheme(pageCs) : pageCs;
+    final ColorScheme cs = VideoPanelSkin.of(
+      context,
+    ).panelScheme(_videoChromeColorScheme(context));
     // M3E 进出场：透明度走 effects 弹簧（不过冲），位移 + 轻微缩放走 spatial
     // 弹簧（带一点回弹）；墨水屏 / 减弱动态效果下 token 时长归零，瞬时到位。
     final FushiMotionScheme motion = context.fushiMotion;

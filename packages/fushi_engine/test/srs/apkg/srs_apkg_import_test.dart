@@ -19,12 +19,12 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
 
 import 'apkg_test_support.dart';
 import '../support/srs_sync2_peers.dart';
 import '../support/srs_stats_rows.dart';
 import '../support/srs_test_storage.dart';
-import 'package:fushi_engine/srs/srs_storage.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-000000000001';
 const String kProfile2 = '01928c3e-0000-7000-8000-000000000002';

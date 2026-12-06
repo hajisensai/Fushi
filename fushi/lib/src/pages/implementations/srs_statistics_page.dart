@@ -1565,7 +1565,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
         _calibration = report;
         _calibrationDeck = deck;
       });
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'SrsStatisticsTab.calibrationReport',
         error,

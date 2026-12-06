@@ -8,9 +8,12 @@ import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_store.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_device_link.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
+import 'package:fushi_engine/leaderboard/leaderboard_models.dart'
+    show LeaderboardSelf;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
@@ -337,6 +340,73 @@ void main() {
     expect(rank.requests, isEmpty);
   });
 
+  group('原生库加载失败（BUG-5822 ②）', () {
+    /// 只开一条已启用的配对记录：注入点在请求发出之前就抛，host 不需要起。
+    Future<void> pairWithoutHost() =>
+        SyncRepository(phoneDb).setFushiClientUrls(<FushiClientUrl>[
+          const FushiClientUrl(
+            url: 'https://127.0.0.1:9',
+            fingerprintSha256: 'aa:bb',
+            deviceName: 'Desk PC',
+            token: _peerToken,
+          ),
+        ]);
+
+    LeaderboardPairedLogin runnerOver(LeaderboardService s) =>
+        LeaderboardPairedLogin(
+          service: s,
+          repository: SyncRepository(phoneDb),
+          transport: transport,
+          clockMs: () => now,
+        );
+
+    for (final _NativeFailAt at in _NativeFailAt.values) {
+      test('${at.name} 抛加载失败：原样上抛同一对象，不退避、不记日志', () async {
+        await pairWithoutHost();
+        final NativeLibraryUnavailableError injected =
+            NativeLibraryUnavailableError('fushi_p256', 'injected');
+        final _NativeFailingService s = _NativeFailingService(
+          database: () => phoneDb,
+          supportRoot: () async =>
+              Directory('${root.path}/phone_native')..createSync(),
+          clockMs: () => now,
+          failAt: at,
+          error: injected,
+        );
+        addTearDown(s.dispose);
+        final LeaderboardPairedLogin r = runnerOver(s);
+        final int logged = ErrorLogService.instance.entries.length;
+
+        await expectLater(r.maybeRun(), throwsA(same(injected)));
+        expect(r.nextAttemptAt, isNull, reason: '加载失败不是一次「配对登录失败」');
+        expect(ErrorLogService.instance.entries.length, logged);
+        expect(hostRequests, isEmpty);
+      });
+    }
+
+    test('对照：同一注入点抛普通异常照旧记日志并退避', () async {
+      await pairWithoutHost();
+      final _NativeFailingService s = _NativeFailingService(
+        database: () => phoneDb,
+        supportRoot: () async =>
+            Directory('${root.path}/phone_native')..createSync(),
+        clockMs: () => now,
+        failAt: _NativeFailAt.adoptFromPairedDevice,
+        error: StateError('boom'),
+      );
+      addTearDown(s.dispose);
+      final LeaderboardPairedLogin r = runnerOver(s);
+      final int logged = ErrorLogService.instance.entries.length;
+
+      expect(await r.maybeRun(), isNull);
+      expect(
+        r.nextAttemptAt,
+        now + kLeaderboardPairedLoginBaseBackoff.inMilliseconds,
+      );
+      expect(ErrorLogService.instance.entries.length, logged + 1);
+    });
+  });
+
   group('端点门', () {
     Future<({int status, String body})> post(
       String scheme, {
@@ -499,4 +569,43 @@ class _RecordingClient extends http.BaseClient {
 
   @override
   void close() => _inner.close();
+}
+
+/// [LeaderboardService] 里会碰原生签名身份（`LeaderboardIdentity`，p256）的两个入口。
+enum _NativeFailAt { canFollowPairedLogin, adoptFromPairedDevice }
+
+/// 在 [failAt] 处抛 [error]，模拟签名身份的原生库加载失败（或对照用的普通异常）。
+class _NativeFailingService extends LeaderboardService {
+  _NativeFailingService({
+    required super.database,
+    required super.supportRoot,
+    required super.clockMs,
+    required this.failAt,
+    required this.error,
+  }) : super(
+         profileId: () async => 1,
+         httpClientFactory: () async =>
+             MockClient((http.Request _) async => http.Response('', 500)),
+         defaultBaseUrl: Uri.parse('https://rank.example'),
+       );
+
+  final _NativeFailAt failAt;
+  final Error error;
+
+  @override
+  Future<bool> canFollowPairedLogin() async {
+    if (failAt == _NativeFailAt.canFollowPairedLogin) throw error;
+    return super.canFollowPairedLogin();
+  }
+
+  @override
+  Future<LeaderboardSelf?> adoptFromPairedDevice(
+    Future<({Map<String, dynamic> account, String? serverUrl})> Function(
+      LeaderboardDeviceLinkRequest request,
+    )
+    link,
+  ) async {
+    if (failAt == _NativeFailAt.adoptFromPairedDevice) throw error;
+    return super.adoptFromPairedDevice(link);
+  }
 }

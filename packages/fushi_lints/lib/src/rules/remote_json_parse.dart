@@ -1,12 +1,13 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/dart/element/type_system.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
+import '../syntactic_receiver.dart';
 import '../ledger/remote_json_parse.dart';
 import '../ratchet.dart';
 
@@ -82,7 +83,7 @@ import '../ratchet.dart';
 ///   `dart:core` 成员另按 [_LazyFlow._coreKeeps] 的签名判法。SDK 的扩展成员（`dart:core`
 ///   之外声明的也算，例如 `dart:collection` 的 `nonNulls`）与 SDK 实例成员同一判法：
 ///   接收者不按「体不可见的别的库」算，惰性结果按自己的类型另判。
-/// - 文档注释不是代码：规则的遍历一律从 `_CodeVisitor` 派生，注释里的 `[json]` 不算读。
+/// - 文档注释不是代码：规则的遍历一律从 `CodeVisitor` 派生，注释里的 `[json]` 不算读。
 /// - 可被覆写的实例成员按本库里静态目标与全部覆写的并集追；本库外的覆写（公开成员被
 ///   别的库的子类覆写）看不到。
 /// - 经字节下载再自行解码的读法（`getAsset` 落盘后 `jsonDecode`）不在原语判据内，
@@ -139,14 +140,7 @@ class RemoteJsonParseRule extends RatchetedRule {
   }
 }
 
-/// 只走代码的递归遍历：文档注释（含 `[json]` 这类注释引用）不是代码，规则里所有按
-/// 标识符 / 元素扫的遍历都从这里派生，注释里的名字永远不算读、写、调用或引用。
-abstract class _CodeVisitor extends RecursiveAstVisitor<void> {
-  @override
-  void visitComment(Comment node) {}
-}
-
-class _Collector extends _CodeVisitor {
+class _Collector extends CodeVisitor {
   _Collector(this.library, this._units, {required this.appPackage});
 
   final LibraryElement? library;
@@ -575,7 +569,7 @@ abstract final class _Declarations {
   }
 }
 
-class _DeclarationVisitor extends _CodeVisitor {
+class _DeclarationVisitor extends CodeVisitor {
   final Map<Element, AstNode> scopes = <Element, AstNode>{};
 
   /// 有体（不抽象、不 `external`、体不是空体）才登记。
@@ -773,10 +767,10 @@ final class _LazyFlow {
   }
 
   /// 取值入口调用 [node] 里不是解析回调的部分（接收者、派生入口的普通实参）。
-  void visitNonParseParts(MethodInvocation node, AstVisitor<void> visitor) {
-    node.target?.accept(visitor);
+  void visitNonParseParts(MethodInvocation node, void Function(AstNode) visit) {
+    if (syntacticReceiver(node) case final AstNode target) visit(target);
     for (final Argument a in node.argumentList.arguments) {
-      if (!isParseArgument(node, a)) a.accept(visitor);
+      if (!isParseArgument(node, a)) visit(a);
     }
   }
 
@@ -801,7 +795,7 @@ final class _LazyFlow {
       }
       for (final AstNode scope in region) {
         final _Producers producers = _Producers(this);
-        scope.accept(producers);
+        producers.scan(scope);
         for (final (Expression node, String what, _Flow f) in producers.found) {
           final String? why = _follow(node, f);
           if (why != null) return '$what $why';
@@ -1128,10 +1122,10 @@ final class _LazyFlow {
             ? null
             : _follow(parent, f);
       case MethodInvocation(:final SimpleIdentifier methodName):
-        if (!identical(parent.target, e)) return null;
+        if (!identical(syntacticReceiver(parent), e)) return null;
         return _receiver(parent, methodName.element, f);
       case PropertyAccess(:final SimpleIdentifier propertyName):
-        if (!identical(parent.target, e)) return null;
+        if (!identical(syntacticReceiver(parent), e)) return null;
         return _receiver(parent, propertyName.element, f);
       case PrefixedIdentifier(:final SimpleIdentifier identifier):
         if (!identical(parent.prefix, e)) return null;
@@ -2065,27 +2059,21 @@ final class _LazyFlow {
 
 /// 区域里的惰性值与文档形参以外的原始 JSON 产出者（见 [_LazyFlow.producedBy]；只取
 /// 「值」位置的表达式：不取被调用的方法名、成员名、声明本身）。
-class _Producers extends GeneralizingAstVisitor<void> {
+class _Producers {
   _Producers(this.flow);
 
   final _LazyFlow flow;
   final List<(Expression, String, _Flow)> found =
       <(Expression, String, _Flow)>[];
 
-  @override
-  void visitAnnotation(Annotation node) {}
-
-  @override
-  void visitComment(Comment node) {}
-
-  @override
-  void visitFunctionDeclaration(FunctionDeclaration node) {
-    // 局部函数声明本身不是值；体照常扫（体若可达，也会作为区域里的函数体再扫）。
-    node.functionExpression.body.accept(this);
-  }
-
-  @override
-  void visitNode(AstNode node) {
+  /// 逐节点手动递归（原先是 GeneralizingAstVisitor 的 `visitNode`）：注解、文档注释不扫。
+  void scan(AstNode node) {
+    if (node is Annotation || node is Comment) return;
+    if (node is FunctionDeclaration) {
+      // 局部函数声明本身不是值；体照常扫（体若可达，也会作为区域里的函数体再扫）。
+      scan(node.functionExpression.body);
+      return;
+    }
     if (node is Expression && _isValue(node)) {
       for (final (String what, _Flow f) in flow.producedBy(node)) {
         found.add((node, what, f));
@@ -2093,10 +2081,12 @@ class _Producers extends GeneralizingAstVisitor<void> {
     }
     // 交给取值入口的解析回调在那次调用处另判，这里不进去。
     if (node is MethodInvocation && flow.isFunnelCall(node)) {
-      flow.visitNonParseParts(node, this);
+      flow.visitNonParseParts(node, scan);
       return;
     }
-    super.visitNode(node);
+    for (final Object e in node.childEntities) {
+      if (e is AstNode) scan(e);
+    }
   }
 
   static bool _isValue(Expression node) {
@@ -2136,7 +2126,7 @@ class _Producers extends GeneralizingAstVisitor<void> {
 /// `this(...)`、重定向 factory 的目标、隐式调用的父类构造；可覆写的实例成员连同本库
 /// 里的覆写）的作用域。交给取值入口的实参（它自己的解析回调）不算这个回调可达——那次
 /// 调用处另判；标了 `@remoteJsonParser` 的声明也不算——它在声明处按解析回调查。
-class _References extends _CodeVisitor {
+class _References extends CodeVisitor {
   _References(this.declarations, this.flow);
 
   final Map<Element, AstNode> declarations;
@@ -2157,7 +2147,7 @@ class _References extends _CodeVisitor {
   @override
   void visitMethodInvocation(MethodInvocation node) {
     if (flow.isFunnelCall(node)) {
-      flow.visitNonParseParts(node, this);
+      flow.visitNonParseParts(node, (AstNode n) => n.accept(this));
       return;
     }
     super.visitMethodInvocation(node);
@@ -2209,7 +2199,7 @@ class _References extends _CodeVisitor {
 
 /// 派生取值入口（见 [RemoteJsonParseRule]）：本库可执行声明的函数形参，被直接交给
 /// 取值入口当回调，或在交给取值入口的闭包里被调用。
-class _Forwarding extends _CodeVisitor {
+class _Forwarding extends CodeVisitor {
   _Forwarding(this.declarations, this.isParseArgument);
 
   final Map<Element, AstNode> declarations;
@@ -2250,12 +2240,12 @@ class _Forwarding extends _CodeVisitor {
 }
 
 /// 被直接调用的函数值（`f(x)`）解析到的元素。
-class _Invoked extends _CodeVisitor {
+class _Invoked extends CodeVisitor {
   final List<Element?> found = <Element?>[];
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.target == null) found.add(node.methodName.element);
+    if (node.realTarget == null) found.add(node.methodName.element);
     super.visitMethodInvocation(node);
   }
 
@@ -2267,7 +2257,7 @@ class _Invoked extends _CodeVisitor {
 }
 
 /// 模式里绑定的变量（声明的、赋值给已有变量的）。
-class _PatternVariables extends _CodeVisitor {
+class _PatternVariables extends CodeVisitor {
   final List<(AstNode, Element?)> found = <(AstNode, Element?)>[];
 
   @override
@@ -2284,7 +2274,7 @@ class _PatternVariables extends _CodeVisitor {
 }
 
 /// 扩展成员体里 `this` 的使用：显式 `this`，与隐式 `this` 调用同一扩展的实例成员。
-class _ThisUses extends _CodeVisitor {
+class _ThisUses extends CodeVisitor {
   _ThisUses(this.extension);
 
   final Element? extension;
@@ -2312,7 +2302,8 @@ class _ThisUses extends _CodeVisitor {
   static bool _implicitThis(SimpleIdentifier node) {
     final AstNode? p = node.parent;
     return switch (p) {
-      MethodInvocation() => !identical(p.methodName, node) || p.target == null,
+      MethodInvocation() =>
+        !identical(p.methodName, node) || p.realTarget == null,
       PropertyAccess() => !identical(p.propertyName, node),
       PrefixedIdentifier() => !identical(p.identifier, node),
       _ => true,
@@ -2321,7 +2312,7 @@ class _ThisUses extends _CodeVisitor {
 }
 
 /// [variable] 的读取（不含赋值左侧）。
-class _Reads extends _CodeVisitor {
+class _Reads extends CodeVisitor {
   _Reads(this.variable);
 
   final Element variable;
@@ -2341,7 +2332,7 @@ class _Reads extends _CodeVisitor {
 
 /// 变量（局部变量、顶层 / `static` 变量）的全部来源：初始化表达式与赋值右值
 /// （顶层 / `static` 变量的赋值写的是它的合成 setter）。
-class _Sources extends _CodeVisitor {
+class _Sources extends CodeVisitor {
   _Sources(this.variable);
 
   final Element variable;

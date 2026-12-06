@@ -2,6 +2,7 @@ import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 单双页判据（2026-11-07 「每页列数」改为自动 / 单页 / 双页）：横排双页 = 两栏，
 /// 竖排双页 = 对开；「自动」看折叠屏折痕与窗口宽。
@@ -21,7 +22,7 @@ void main() {
     Size window = phone,
   }) => resolveReaderSpreadLayout(
     preference: preference,
-    viewMode: viewMode,
+    viewMode: ReaderViewMode.fromStored(viewMode),
     writingMode: writingMode,
     hasFoldSpine: fold,
     window: window,

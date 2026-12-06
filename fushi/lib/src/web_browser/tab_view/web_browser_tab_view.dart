@@ -13,7 +13,6 @@ import 'package:share_plus/share_plus.dart' show XFile;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart'
     show hostOwnsWebViewHoverLookup;
@@ -54,6 +53,7 @@ import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 import 'package:fushi/src/webview/web_payload_limits.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 /// 一个标签页的网页视图：持有该标签页的 `InAppWebView` 与控制器生命周期，把页面
 /// 状态全部写进 [WebBrowserTab]（进度、地址、标题、图标、前进后退、失败、全屏）。
@@ -172,7 +172,9 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   WebBrowserTab get _tab => widget.tab;
 
   /// initState 里取一次：dispose 期间不能再经 ref 往上查（Riverpod 禁止）。
-  late final PreferencesRepository _prefs = ref.read(appProvider).prefsRepo;
+  late final PreferencesRepository _prefs = ref.read(
+    preferencesRepositoryProvider,
+  );
   bool get _mobile =>
       _platform == TargetPlatform.android || _platform == TargetPlatform.iOS;
 

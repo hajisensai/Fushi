@@ -40,7 +40,8 @@ fn scan_root(root: &str, max: u32, known: Option<Vec<u8>>) -> Vec<(bool, Vec<Rec
             status::OK
         );
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        ffm_free_bytes(ptr, len);
+        // Safety: ptr / len 原样来自本库刚交出的缓冲区，只释放这一次。
+        unsafe { ffm_free_bytes(ptr, len) };
         let (done, records) = wire::decode_batch(&bytes).expect("batch decodes");
         batches.push((done, records));
         if done {
@@ -120,9 +121,10 @@ fn tracks(batches: &[(bool, Vec<Record>)]) -> Vec<TrackRecord> {
 }
 
 #[test]
-fn abi_version_is_three() {
-    // 3：批次格式加了播放列表记录（kind 4）与 ffm_playlist_parse（2：远程封面记录与远程扫描游标）。
-    assert_eq!(ffm_abi_version(), 3);
+fn abi_version_is_four() {
+    // 4：状态码并进全库同一套（专属码挪进 -200..=-299）；3：批次格式加了播放列表记录（kind 4）与
+    // ffm_playlist_parse（2：远程封面记录与远程扫描游标）。
+    assert_eq!(ffm_abi_version(), 4);
 }
 
 #[test]

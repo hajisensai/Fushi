@@ -17,7 +17,7 @@ import FlutterMacOS
 /// 结果约定与 Android / Windows 相同：`"success"` / `"failed"`（取消或没通过）/
 /// `"unavailable"`（没设密码 / 不支持）。
 enum FushiDeviceOwnerAuth {
-  static let channelName = "app.fushi.reader/device_owner_auth"
+  static let channelName = FushiChannelName.deviceOwnerAuth
 
   static func register(binaryMessenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(

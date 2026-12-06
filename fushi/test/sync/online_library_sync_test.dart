@@ -32,6 +32,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart' show AssetEntry;
@@ -100,11 +101,13 @@ Future<void> _addAnimeEpisode(
   VideoBooksCompanion(
     bookUid: Value<String>(uid),
     title: const Value<String>('Show - E01'),
-    videoPath: Value<String>(
-      animeSourceVideoPath(
-        extensionPackage: 'pkg',
-        sourceId: '7',
-        label: 'Show - E01',
+    videoPath: Value<StoredPath?>(
+      rootRegistry.toStored(
+        animeSourceVideoPath(
+          extensionPackage: 'pkg',
+          sourceId: '7',
+          label: 'Show - E01',
+        ),
       ),
     ),
     streamSpecJson: Value<String?>(
@@ -151,7 +154,7 @@ Future<void> _addNovel(FushiDatabase db) => db.insertEpubBook(
     bookKey: 'Online Novel',
     title: 'Online Novel',
     epubPath: 'Online Novel.epub',
-    extractDir: '/nowhere',
+    extractDir: rootRegistry.toStored('/nowhere'),
     chapterCount: 2,
     chaptersJson: '[]',
     importedAt: 3000,
@@ -257,7 +260,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/local',
           title: 'Local',
-          videoPath: p.join(work.path, 'local.mp4'),
+          videoPath: rootRegistry.toStored(p.join(work.path, 'local.mp4')),
         ),
       );
       await _addMusic(a, uid: 'm1', at: 50);
@@ -307,7 +310,12 @@ void main() {
       expect(manga!.uid, source.uid, reason: 'uid 跟着条目走，合集 / 标签对得上');
       expect(manga.chapterCount, 0);
       expect(manga.importedAt, source.importedAt);
-      expect(File(p.join(manga.extractDir, 'manga.json')).existsSync(), isTrue);
+      expect(
+        File(
+          p.join(rootRegistry.localPathOrEmpty(manga.extractDir), 'manga.json'),
+        ).existsSync(),
+        isTrue,
+      );
       final OnlineMangaLibraryEntry? parsed = OnlineMangaLibraryEntry.tryParse(
         manga.sourceMetadata,
       );
@@ -316,7 +324,10 @@ void main() {
 
       final VideoBookRow? video = await b.getVideoBookByBookUid(_animeUid);
       expect(video, isNotNull);
-      expect(isAnimeSourceVideoPath(video!.videoPath), isTrue);
+      expect(
+        isAnimeSourceVideoPath(rootRegistry.resolveNullable(video!.videoPath)),
+        isTrue,
+      );
       expect(AnimeSourceBookSpec.tryParse(video.streamSpecJson), isNotNull);
 
       final List<EpubBookRow> novels =
@@ -396,7 +407,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: _animeUid,
           title: 'Show - E01',
-          videoPath: p.join(work.path, 'ep1.mp4'),
+          videoPath: rootRegistry.toStored(p.join(work.path, 'ep1.mp4')),
         ),
       );
       final OnlineLibraryApplyResult r = await applier(
@@ -404,7 +415,9 @@ void main() {
       ).apply(<OnlineLibraryManifest>[fromA], ownDeviceId: 'devB');
       expect(r.changed, 0);
       expect(
-        (await b.getVideoBookByBookUid(_animeUid))!.videoPath,
+        rootRegistry.resolveNullable(
+          (await b.getVideoBookByBookUid(_animeUid))!.videoPath,
+        ),
         p.join(work.path, 'ep1.mp4'),
       );
       // 标成本机设备 id 的清单整份跳过。
@@ -456,7 +469,7 @@ void main() {
               trackUid: 'm2',
               sourceKey: 'demo-plugin',
               itemId: 'track-m2',
-              filePath: p.join('x', 'm2.flac'),
+              filePath: rootRegistry.toStored(p.join('x', 'm2.flac')),
               downloadedAt: 150,
             ),
           );
@@ -540,11 +553,14 @@ void main() {
       expect(
         (await store.listChildren(kSyncCollectionsNamespace))
             .map((AssetEntry e) => e.name)
-            .where(isOnlineLibraryManifestName)
+            .where(kOnlineLibraryManifestKind.isFileName)
             .toSet(),
         <String>{'online-library-devA.json', 'online-library-devB.json'},
       );
-      expect(isCollectionsManifestName('online-library-devA.json'), isFalse);
+      expect(
+        kCollectionsManifestKind.isFileName('online-library-devA.json'),
+        isFalse,
+      );
     });
   });
 

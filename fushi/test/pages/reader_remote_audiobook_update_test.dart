@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -28,6 +27,8 @@ import 'package:path/path.dart' as p;
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
+import '../helpers/real_until.dart';
 
 /// 互联有声书「对端有更新」：本机整包下载时记下**包 manifest** 里的
 /// `contentRevision`，之后 host 清单里的值不同（host 上换过音频 / 字幕）→ 书卡副行
@@ -93,8 +94,10 @@ void main() {
       SrtBooksCompanion.insert(
         uid: _uid,
         title: 'Solo Cast',
-        audioPathsJson: Value(jsonEncode(<String>[localAudio.path])),
-        srtPath: localSrt.path,
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[localAudio.path]),
+        ),
+        srtPath: rootRegistry.toStored(localSrt.path),
         importedAt: 1,
       ),
     );
@@ -114,8 +117,10 @@ void main() {
       SrtBooksCompanion.insert(
         uid: _uid,
         title: 'Solo Cast',
-        audioPathsJson: Value(jsonEncode(<String>[hostAudio.path])),
-        srtPath: hostSrt.path,
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[hostAudio.path]),
+        ),
+        srtPath: rootRegistry.toStored(hostSrt.path),
         importedAt: 1,
       ),
     );
@@ -182,13 +187,11 @@ void main() {
       );
 
   Future<void> seedRecord(String revision) =>
-      RemoteAudiobookRevisionStore(db).put(
-        remoteAudiobookRevisionKeyForSrt(_uid),
-        // 测试 client 没有配对地址：对端身份为空串。
-        RemoteAudiobookRevisionRecord(
-          sourceId: 'interconnect|',
-          revision: revision,
-        ),
+      // 测试 client 没有配对地址：对端身份为空，按不分 host 的来源记。
+      RemoteAudiobookRevisionStore(db).recordUnhostedRevision(
+        key: remoteAudiobookRevisionKeyForSrt(_uid),
+        librarySourceId: 'interconnect',
+        revision: revision,
       );
 
   final Finder updateMeta = find.byKey(
@@ -216,16 +219,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text(label));
-      for (int i = 0; i < 200; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        final InterconnectDownloadStatus? status = manager
-            .taskFor(taskId)
-            ?.status;
-        if (status == InterconnectDownloadStatus.completed ||
-            status == InterconnectDownloadStatus.failed) {
-          break;
-        }
-      }
+      await untilReal(
+        () {
+          final InterconnectDownloadStatus? status = manager
+              .taskFor(taskId)
+              ?.status;
+          return status == InterconnectDownloadStatus.completed ||
+              status == InterconnectDownloadStatus.failed;
+        },
+        what: 'download task $taskId reached completed / failed',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pumpAndSettle();
     expect(manager.taskFor(taskId)?.error, isNull);
@@ -282,16 +286,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(download);
-      for (int i = 0; i < 200; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        final InterconnectDownloadStatus? status = manager
-            .taskFor(taskId)
-            ?.status;
-        if (status == InterconnectDownloadStatus.completed ||
-            status == InterconnectDownloadStatus.failed) {
-          break;
-        }
-      }
+      await untilReal(
+        () {
+          final InterconnectDownloadStatus? status = manager
+              .taskFor(taskId)
+              ?.status;
+          return status == InterconnectDownloadStatus.completed ||
+              status == InterconnectDownloadStatus.failed;
+        },
+        what: 'download task $taskId reached completed / failed',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pumpAndSettle();
 
@@ -304,12 +309,11 @@ void main() {
     ], reason: '本机拿到 host 的新字幕');
     expect(await storedRevision(tester), hostRevision);
     // 落地后书架重算远端状态（真 IO：读库 / 偏好），在 runAsync 里让它跑完再看。
-    for (int i = 0; i < 50 && updateMeta.evaluate().isNotEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => updateMeta.evaluate().isEmpty,
+      what: 'updateMeta.evaluate().isEmpty',
+    );
     expect(updateMeta, findsNothing, reason: '落地后提示消失');
   });
 
@@ -365,13 +369,13 @@ void main() {
       NativeDatabase.memory(),
     );
     addTearDown(store.close);
-    const RemoteAudiobookRevisionRecord rec = RemoteAudiobookRevisionRecord(
-      sourceId: 'interconnect|',
-      revision: 'r1-a',
-    );
     await Future.wait(<Future<void>>[
       for (int i = 0; i < 8; i++)
-        RemoteAudiobookRevisionStore(store).put('book:k$i', rec),
+        RemoteAudiobookRevisionStore(store).recordUnhostedRevision(
+          key: 'book:k$i',
+          librarySourceId: 'interconnect',
+          revision: 'r1-a',
+        ),
     ]);
     expect(
       (await RemoteAudiobookRevisionStore(store).load()).keys.toSet(),

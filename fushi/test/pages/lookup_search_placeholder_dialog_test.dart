@@ -5,15 +5,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// BUG-1364（BUG-797 / BUG-1040 / BUG-1327 同族遗留）：查词浮层子树里「搜索中」的
 /// 加载占位卡此前没接 `_popupHidingDialogDepth`。
@@ -33,12 +39,53 @@ import '../helpers/memory_prefs.dart';
 /// 后复原；并覆盖嵌套对话框（计数）不被内层 `finally` 提前复位。
 class _PlaceholderTestAppModel extends AppModel {
   _PlaceholderTestAppModel({this.results = const <DictionaryEntry>[]})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _PlaceholderTestAppModelTheme();
+  }
 
   final List<DictionaryEntry> results;
 
   @override
   int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm, entries: results);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _PlaceholderTestAppModelPrefs
+            ? prefsRepo
+            : _PlaceholderTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_PlaceholderTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _PlaceholderTestAppModelPrefs extends PreferencesRepository {
+  _PlaceholderTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   double get popupMaxWidth => 360;
@@ -51,31 +98,12 @@ class _PlaceholderTestAppModel extends AppModel {
 
   @override
   bool get popupBottomDocked => false;
+}
+
+/// [_PlaceholderTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _PlaceholderTestAppModelTheme extends Fake implements ThemeNotifier {
   @override
   double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm, entries: results);
-  }
 }
 
 /// 复刻三个根 Overlay 宿主的浮层 Stack 构成（占位卡 + 弹窗层），不牵扯 media_kit /
@@ -90,6 +118,14 @@ class _PlaceholderHostPage extends ConsumerStatefulWidget {
 
 class _PlaceholderHostPageState extends ConsumerState<_PlaceholderHostPage>
     with DictionaryPageMixin {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   final DictionaryPopupController controller = DictionaryPopupController(
     lowMemory: false,
   );

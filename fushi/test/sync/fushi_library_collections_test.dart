@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
@@ -25,6 +27,13 @@ import '../support/app_host_test_assembly.dart';
 /// - 合集清单 endpoint GET/POST roundtrip；
 /// - 双端各建合集→经真实 server + client backend + orchestrator 互推→收敛
 ///   （把 collection_sync_engine_test 的收敛场景搬到 endpoint 全链路层）。
+
+/// host 上 [kind] 那一份并集清单（老 host 无端点 = null）。
+Future<M?> _hostManifest<M extends CanonicalJsonManifest>(
+  InterconnectSyncBackend backend,
+  ManifestKind<M> kind,
+) async => (await backend.getLiveManifests(kind))?.single;
+
 void main() {
   FushiDatabase memDb() {
     final FushiDatabase db = FushiDatabase.forTesting(
@@ -51,7 +60,7 @@ void main() {
           bookKey: 'BookA',
           title: 'BookA',
           epubPath: '/tmp/BookA.epub',
-          extractDir: '/tmp/BookA',
+          extractDir: rootRegistry.toStored('/tmp/BookA'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -89,7 +98,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: '/tmp/$title.cbz',
-          extractDir: '/tmp/$title',
+          extractDir: rootRegistry.toStored('/tmp/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -159,7 +168,7 @@ void main() {
           bookKey: 'Bare',
           title: 'Bare',
           epubPath: '/tmp/Bare.epub',
-          extractDir: '/tmp/Bare',
+          extractDir: rootRegistry.toStored('/tmp/Bare'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -176,7 +185,7 @@ void main() {
           bookKey: 'Multi',
           title: 'Multi',
           epubPath: '/tmp/Multi.epub',
-          extractDir: '/tmp/Multi',
+          extractDir: rootRegistry.toStored('/tmp/Multi'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -208,7 +217,7 @@ void main() {
           bookKey: 'WindowBook',
           title: 'WindowBook',
           epubPath: '/tmp/WindowBook.epub',
-          extractDir: '/tmp/WindowBook',
+          extractDir: rootRegistry.toStored('/tmp/WindowBook'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -240,7 +249,7 @@ void main() {
           bookKey: 'AudioVol1',
           title: 'AudioVol1',
           epubPath: '/tmp/AudioVol1.epub',
-          extractDir: '/tmp/AudioVol1',
+          extractDir: rootRegistry.toStored('/tmp/AudioVol1'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -250,7 +259,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_AudioVol1',
           title: 'AudioVol1',
-          srtPath: '/tmp/AudioVol1.srt',
+          srtPath: rootRegistry.toStored('/tmp/AudioVol1.srt'),
           importedAt: 0,
           bookKey: const Value('AudioVol1'),
         ),
@@ -283,7 +292,7 @@ void main() {
           bookKey: 'LoneAudio',
           title: 'LoneAudio',
           epubPath: '/tmp/LoneAudio.epub',
-          extractDir: '/tmp/LoneAudio',
+          extractDir: rootRegistry.toStored('/tmp/LoneAudio'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -293,7 +302,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_LoneAudio',
           title: 'LoneAudio',
-          srtPath: '/tmp/LoneAudio.srt',
+          srtPath: rootRegistry.toStored('/tmp/LoneAudio.srt'),
           importedAt: 0,
           bookKey: const Value('LoneAudio'),
         ),
@@ -309,7 +318,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep1',
           title: 'Ep1',
-          videoPath: '/tmp/ep1.mp4',
+          videoPath: rootRegistry.toStored('/tmp/ep1.mp4'),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -342,7 +351,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/probe',
           title: 'Probe',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -500,8 +509,10 @@ void main() {
       final InterconnectSyncBackend backend = await buildBackend(clientDb);
 
       // GET：host 清单含 S{v1}。
-      final CollectionManifest? remote = await backend
-          .getRemoteCollectionManifest();
+      final CollectionManifest? remote = await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      );
       expect(remote, isNotNull);
       final CollectionManifestEntry sEntry = remote!.collections.firstWhere(
         (CollectionManifestEntry e) => e.name == 'S',
@@ -527,7 +538,7 @@ void main() {
           ),
         ],
       );
-      await backend.putRemoteCollectionManifest(pushed);
+      await backend.pushLiveManifest(kCollectionsManifestKind, pushed);
       expect(await orderOf(hostDb, 'T', 'collection'), <String>[
         't1',
       ], reason: 'host POST 端点经 mergeCollectionManifest 并入新合集');
@@ -669,7 +680,7 @@ void main() {
             bookKey: title,
             title: title,
             epubPath: '/tmp/$title.epub',
-            extractDir: '/tmp/$title',
+            extractDir: rootRegistry.toStored('/tmp/$title'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1000,
@@ -747,7 +758,7 @@ void main() {
           bookKey: '吾輩は猫である',
           title: '吾輩は猫である',
           epubPath: '/tmp/neko.epub',
-          extractDir: '/tmp/neko',
+          extractDir: rootRegistry.toStored('/tmp/neko'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -883,8 +894,10 @@ void main() {
       // 第二轮：两端知识已一致。host 用户亲手造的删除 / 墓碑 GET 回 null 发布戳；client
       // 若给远端已有的删除 / 墓碑再盖 now，合并结果永远与 host 清单字节不等 → 每轮整份
       // POST。client 本地 DB 存的「进库时刻」也不得掺进合并结果（v125）。
-      final CollectionManifest hostBefore = (await backend
-          .getRemoteCollectionManifest())!;
+      final CollectionManifest hostBefore = (await _hostManifest(
+        backend,
+        kCollectionsManifestKind,
+      ))!;
       final CollectionSyncOutcome replay = CollectionSyncEngine.merge(
         local: await loadLocalCollectionManifest(clientDb),
         remote: hostBefore,
@@ -1138,16 +1151,17 @@ class _CountingManifestBodies implements HostManifestBodyHost {
   final HostManifestBodyHost _inner;
 
   @override
-  Future<HostManifestBody> getManifestBody(HostManifestKind kind) =>
-      _inner.getManifestBody(kind);
+  Future<HostManifestBody> getManifestBody(
+    HostedManifestKind<CanonicalJsonManifest> kind,
+  ) => _inner.getManifestBody(kind);
 
   @override
   Future<HostManifestMergeResult> mergeManifestBody(
-    HostManifestKind kind,
+    HostedManifestKind<CanonicalJsonManifest> kind,
     Uint8List body, {
     String? encodingName,
   }) {
-    if (kind == HostManifestKind.collections) _owner.mergePosts++;
+    if (kind is CollectionsManifestKind) _owner.mergePosts++;
     return _inner.mergeManifestBody(kind, body, encodingName: encodingName);
   }
 }

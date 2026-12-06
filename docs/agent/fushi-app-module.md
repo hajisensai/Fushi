@@ -19,7 +19,6 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
   6. `appModel.initialise()` 完成后 `isInitialised=true`，从 `LoadingPage` 跳转到 `HomePage`
   7. 后台预热 WebView 引擎（仅移动端非低内存模式）
 - **弹窗词典入口**：`lib/popup_main.dart` -- `@pragma('vm:entry-point') popupMain()`
-- **悬浮词典入口**：`lib/floating_dict_main.dart`
 
 ## 对外接口
 
@@ -74,7 +73,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 - `PreferencesRepository` -- 偏好仓库。不存副本：它和 `ThemeNotifier`、`MediaSource`、`ReaderSettings`、服务端 `ServerPrefs` 都是连接上那份 `PrefsCore`（`packages/fushi_core/lib/src/prefs/prefs_core.dart`，app 侧只经 `appPrefsCore(db)` / `prefsRepo.core` 取，已叠作品级配置会话）的视图。
   - 读偏好：widget 用 `ref.watch(prefProvider(<PrefKey>))`（`prefs/pref_providers.dart`），非 widget 用 `prefsRepo.listenable(key)` / `core.addKeyListener`；只在该键**生效值**变了时通知。新代码不写 `ref.watch(appProvider)`（存量清单在 `test/prefs/prefs_single_cache_guard_test.dart`，只减不增）。
   - 从偏好派生、必须持有副本的进程状态（静态字段、单例字段、原生句柄、注册表）：在消费方旁边 `core.registerMirror(PrefMirror(...))` 登记一条。切 Profile / 设置同步导入 / 别的进程改过 / 作品叠加层进出都走 `PrefsCore` 的同一条管线重放它，**没有「切完要刷新谁」的名单可加**；`AppModel.refreshPrefCache(cause)` 只发事件。
-  - `preferences` 表只经连接的偏好入口读写（lint `fushi_preferences_via_prefs_core` 按解析出的表访问器 / SQL 表名逐文件钉数，存量在它的账本里只减不增）：用户设置走 `setPref` / `setPrefs` / `deletePref`，不是用户设置的状态行走 `putPrefStateRow` / `deletePrefStateRows`，库内批量语句包进 `writePrefRowsDirect`（都会进提交报告、缓存跟着走）；整表被换（应用配置快照等）之后调一次 `refreshPrefCache(<来源>)`。
+  - `preferences` 表只经连接的偏好入口读写（lint `fushi_preferences_via_prefs_core` 按解析出的表访问器 / SQL 表名逐文件钉数，存量在它的账本里只减不增）：写入走 `setPref` / `setPrefs` / `deletePref` / `deletePrefs`，不参与跨设备 LWW 的行（同步游标、目录缓存）走 `putPrefRowUnstamped`；抬不抬跨进程水位 `prefs_version` 由写库入口按键类别（`PrefKind`）决定，调用方不挑；库内批量语句包进 `writePrefRowsDirect`（都会进提交报告、缓存跟着走）；整表被换（应用配置快照等）之后调一次 `refreshPrefCache(<来源>)`。
 - `ThemeNotifier` -- 主题状态管理。
 
 ### 6. Profile 系统 (`lib/src/profile/`)
@@ -124,7 +123,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 ### 10. 互联/同步 (`lib/src/sync/`)
 
 - `interconnect_*.dart` -- 局域网互联（设备配对、远程书库/视频、远程查词）。
-- `aggregate_sync_service.dart` / `backup_merge_engine.dart` -- 聚合同步与备份合并引擎。
+- `aggregate_sync_service.dart` / `backup_merge/backup_merge_engine.dart` -- 聚合同步与备份合并引擎。
 - `cloud_remote_book_client.dart` -- 云端远程书籍客户端；另有 Google Drive / WebDAV / Dropbox / FTP 等 backend。
 - DB 侧配对设备表 `FushiPairedPeers`（定义在 `fushi_core`）。
 
@@ -213,7 +212,6 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 
 - `lib/main.dart` -- 主入口
 - `lib/popup_main.dart` -- 弹窗词典入口
-- `lib/floating_dict_main.dart` -- 悬浮词典入口
 - `lib/creator.dart` / `lib/media.dart` / `lib/models.dart` / `lib/pages.dart` / `lib/utils.dart` -- 旧 barrel，禁止 import（见上「对外接口」）
 - `lib/src/epub/` -- EPUB 处理（9 文件）
 - `lib/src/reader/` -- 阅读器 JS/CSS 注入封装（17 文件）

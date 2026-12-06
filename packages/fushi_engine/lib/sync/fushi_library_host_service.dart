@@ -7,6 +7,7 @@ import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show collectionGroupKeyForFilename, isValidCollectionSectionKey;
 import 'package:fushi_engine/media/video/bluray/bluray_remote_title.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
@@ -16,15 +17,24 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
     show VideoMetadataLookup;
+import 'package:fushi_engine/sync/position_lww.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+// 位置 LWW 的唯一定义在 position_lww.dart；host 端点与各调用方照旧经本库取用。
+export 'package:fushi_engine/sync/position_lww.dart'
+    show
+        PlaybackPositionRegister,
+        kPlaybackPositionRegister,
+        resolvePositionLww;
 
 // ── 术语约定（命名统一轮审计词表）────────────────────────────────────────────
 //
@@ -315,7 +325,7 @@ class RemoteAudiobookInfo {
   final int positionMs;
   final int positionUpdatedAtMs;
 
-  /// host 端调轴（`audiobook_delay_<identity>` prefs，毫秒可负）+ 最后更新时刻
+  /// host 端调轴（`audiobook_playback_settings.delay_ms`，毫秒可负）+ 最后更新时刻
   /// （LWW；与视频 BUG-1620 同范式。旧 host / 从未带戳调过 → 0）。
   final int delayMs;
   final int delayUpdatedAtMs;
@@ -392,8 +402,7 @@ class RemoteAudiobookInfo {
 /// 装没装看 [LibraryHostModules] 的槽位，没装 → `/delay` 落 404，client best-effort 降级。
 abstract interface class AudiobookDelayHost {
   /// 读 host 端有声书 [identity] 的调轴。返回 (毫秒（可负）, 更新时刻毫秒)；
-  /// 无带戳记录时值取既有 `audiobook_delay_` pref（时间戳 0），未知 identity
-  /// 返回 (0, 0)。
+  /// 无记录 / 未知 identity 返回 (0, 0)。
   Future<({int delayMs, int updatedAtMs})> getAudiobookDelay(String identity);
 
   /// 把 client 上报的调轴写入 host。「严格较新时间戳者胜」（[resolveDelayLww]）；
@@ -502,12 +511,20 @@ enum VideoSubtitleClearScope {
 class VideoSubtitleClearResult {
   const VideoSubtitleClearResult({
     required this.clearedSources,
+    this.clearedUnresolvableSources = const <String>[],
     required this.backedUpFiles,
     required this.remainingSidecars,
   });
 
-  /// 被清掉的 DB 字幕源：`primary` / `secondary` → 清之前的值（null = 本来就空）。
+  /// 被清掉的 DB 字幕源：`primary` / `secondary` → 清之前的值（本机文本形态：`off:`、
+  /// `embedded:<n>` 或本机路径；null = 本来就空）。清之前是本宿主解析不了的字幕文件时
+  /// 该 key 不在这里，在 [clearedUnresolvableSources] 里。
   final Map<String, String?> clearedSources;
+
+  /// 被清掉、但清之前的值是本宿主解析不了的字幕文件（宿主没有它所在的根 / 来源）的
+  /// `primary` / `secondary`：确实清掉了，只是给不出本机路径——只报 key，库内的逻辑路径
+  /// 文本不出 wire。
+  final List<String> clearedUnresolvableSources;
 
   /// 被挪走的 sidecar：原路径 → 改名后的备份路径（`<原名>.fushi-bak`）。
   final Map<String, String> backedUpFiles;
@@ -518,6 +535,8 @@ class VideoSubtitleClearResult {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'clearedSources': clearedSources,
+    if (clearedUnresolvableSources.isNotEmpty)
+      'clearedUnresolvableSources': clearedUnresolvableSources,
     'backedUpFiles': backedUpFiles,
     'remainingSidecars': remainingSidecars,
   };
@@ -1338,7 +1357,7 @@ List<String> _epubCoverCandidates(String extractDir, String? coverPath) {
 /// 字段照 `reader_positions` 列：[sectionIndex]/[normCharOffset]/[charOffset] 是
 /// 阅读器恢复锚（[charOffset] = -1 表示无精确偏移，回退 [normCharOffset] 分数），
 /// [updatedAtMs] 是该行 `updatedAt`（epoch 毫秒），跨设备冲突解决「取较新时间戳」用它
-/// （见 [resolveBookProgressSync]）。[updatedAtMs] = 0 表示 host 无记录（该书从未读过）。
+/// （host 写入判定 [resolveRegisterWrite] + [kBookProgressRegister]）。[updatedAtMs] = 0 表示 host 无记录（该书从未读过）。
 class RemoteBookProgress {
   const RemoteBookProgress({
     required this.sectionIndex,
@@ -1664,53 +1683,6 @@ abstract interface class MangaLibraryHost {
   });
 }
 
-/// 书籍阅读进度跨设备冲突解决（TODO-767）——「取较新时间戳」last-write-wins，
-/// 与视频/有声书统一的单维 LWW [resolvePositionLww] 同范式（取较新者；时间戳相等时
-/// 取「读得更远」者）。本函数是其双维（sectionIndex + normCharOffset）变体，且胜者
-/// 是整条 [RemoteBookProgress] 而非 (位置, 时间戳) 二元组——语义差异故未并入
-/// [resolvePositionLww]，合并需单独评审。
-///
-/// host 收到 client 上报时用它决定是否覆盖已存进度，client 全量 sweep 时用它在 host
-/// 真相与本地 `reader_positions` 之间选较新者再 upsert 回本地。纯函数。
-///
-/// [local]/[remote] 两侧进度。返回胜出的整条进度。两侧时间戳均为 0（都无记录）时
-/// 取阅读位置更靠后者（先比 [RemoteBookProgress.sectionIndex] 再比 normCharOffset），
-/// 保留 0 时间戳。
-RemoteBookProgress resolveBookProgressSync({
-  required RemoteBookProgress local,
-  required RemoteBookProgress remote,
-}) {
-  if (remote.updatedAtMs > local.updatedAtMs) return remote;
-  if (local.updatedAtMs > remote.updatedAtMs) return local;
-  // 时间戳相等（含都为 0）：取阅读位置更靠后者（读得更远者胜），保留该时间戳。
-  final bool remoteFurther =
-      remote.sectionIndex > local.sectionIndex ||
-      (remote.sectionIndex == local.sectionIndex &&
-          remote.normCharOffset > local.normCharOffset);
-  return remoteFurther ? remote : local;
-}
-
-/// 互联书籍进度三方判定的结论（BUG-2506）。
-///
-/// 互联 live 路径此前是纯「取较新时间戳」LWW（[resolveBookProgressSync]），没有
-/// 冲突概念：host 上哪怕只是重开一次书、位置没动，`reader_positions.updatedAt`
-/// 也会刷新（它同时是书架「最近阅读」排序键，不能改成位置不变就不刷新），下一轮
-/// sweep 就把 client 读到的位置静默盖掉。三方判定用**位置基线**而不是时间戳：
-/// 只有两端都偏离上次达成一致的位置、且互不相同，才算真分叉。
-enum BookProgressSyncAction {
-  /// 两端位置一致（时间戳可不同）：只需把时间戳对齐到较新者并记基线。
-  synced,
-
-  /// 只有本端偏离基线：把本端进度推给 host。
-  pushLocal,
-
-  /// 只有 host 偏离基线：把 host 进度落回本端。
-  applyRemote,
-
-  /// 两端都偏离基线且互不相同：真分叉，谁都不覆盖，交冲突弹窗让用户选。
-  conflict,
-}
-
 /// 上次两端达成一致的**位置**基线（BUG-2506）：sectionIndex + normCharOffset。
 ///
 /// 落库形态是 `sync_baselines` 表里一个 int（`baseVersion` 列，与云通道的进度
@@ -1760,41 +1732,74 @@ class BookProgressBaseline {
 bool sameBookPosition(RemoteBookProgress a, RemoteBookProgress b) =>
     a.sectionIndex == b.sectionIndex && a.normCharOffset == b.normCharOffset;
 
-/// 互联书籍进度的三方判定（BUG-2506）。纯函数。
-///
-/// - 一端「无记录」（updatedAtMs<=0）→ 另一端直接胜出（不是分叉）；
-/// - 两端位置相同 → [BookProgressSyncAction.synced]（调用方只对齐时间戳）；
-/// - 没有基线（第一次经三方路径）且两端位置不同 → 无法知道谁动了，按
-///   [BookProgressSyncAction.conflict] 交用户（与云通道 SyncManager「无 base 且
-///   双边不等 → 冲突」同口径，只发生一次，之后基线就有了）；
-/// - 有基线：只一端偏离 → 那端胜出；两端都偏离 → 冲突。
-BookProgressSyncAction resolveBookProgressThreeWay({
-  required RemoteBookProgress local,
-  required RemoteBookProgress remote,
-  required BookProgressBaseline? base,
-}) {
-  final bool localEmpty = local.updatedAtMs <= 0;
-  final bool remoteEmpty = remote.updatedAtMs <= 0;
-  if (localEmpty && remoteEmpty) return BookProgressSyncAction.synced;
-  if (remoteEmpty) return BookProgressSyncAction.pushLocal;
-  if (localEmpty) return BookProgressSyncAction.applyRemote;
-  if (sameBookPosition(local, remote)) return BookProgressSyncAction.synced;
-  if (base == null) return BookProgressSyncAction.conflict;
-  final bool localMoved = !base.matches(local);
-  final bool remoteMoved = !base.matches(remote);
-  if (localMoved && remoteMoved) return BookProgressSyncAction.conflict;
-  if (localMoved) return BookProgressSyncAction.pushLocal;
-  if (remoteMoved) return BookProgressSyncAction.applyRemote;
-  // 两端都「没动」却不相等——基线与两端都不符，理论上不可达；退回取较新者，
-  // 不让一条坏基线把这本书永远卡住。
-  final RemoteBookProgress winner = resolveBookProgressSync(
-    local: local,
-    remote: remote,
+/// 书阅读位置的寄存器语义（BUG-2506）：位置 = section + normCharOffset，基线是位置
+/// （[BookProgressBaseline]，不存时间戳）；charOffset 是同一位置的精确锚，不构成分歧，
+/// 但同位置时带着它的一端要把它推给另一端（[RegisterSemantics.sameValue]）。无时间戳 =
+/// 无记录。同戳时读得更远者胜。
+final class BookProgressRegister
+    extends RegisterSemantics<RemoteBookProgress, BookProgressBaseline> {
+  const BookProgressRegister();
+
+  @override
+  int stampOf(RemoteBookProgress v) => v.updatedAtMs;
+
+  @override
+  RemoteBookProgress withStamp(RemoteBookProgress v, int stamp) =>
+      RemoteBookProgress(
+        sectionIndex: v.sectionIndex,
+        normCharOffset: v.normCharOffset,
+        charOffset: v.charOffset,
+        updatedAtMs: stamp,
+      );
+
+  @override
+  bool get stamplessCarriesValue => false;
+
+  @override
+  bool samePosition(RemoteBookProgress a, RemoteBookProgress b) =>
+      sameBookPosition(a, b);
+
+  @override
+  bool sameValue(RemoteBookProgress a, RemoteBookProgress b) =>
+      sameBookPosition(a, b) && a.charOffset == b.charOffset;
+
+  @override
+  int compareContent(RemoteBookProgress a, RemoteBookProgress b) {
+    if (a.sectionIndex != b.sectionIndex) {
+      return a.sectionIndex > b.sectionIndex ? 1 : -1;
+    }
+    if (a.normCharOffset != b.normCharOffset) {
+      return a.normCharOffset > b.normCharOffset ? 1 : -1;
+    }
+    return 0;
+  }
+
+  @override
+  BookProgressBaseline baselineOf(RemoteBookProgress v) =>
+      BookProgressBaseline.of(v);
+
+  @override
+  bool atBaseline(BookProgressBaseline base, RemoteBookProgress v) =>
+      base.matches(v);
+
+  @override
+  int encodeBaseline(BookProgressBaseline base) => base.encode();
+
+  @override
+  BookProgressBaseline decodeBaseline(int raw) =>
+      BookProgressBaseline.decode(raw)!;
+
+  @override
+  RemoteBookProgress normalized(RemoteBookProgress v) => RemoteBookProgress(
+    sectionIndex: v.sectionIndex < 0 ? 0 : v.sectionIndex,
+    normCharOffset: v.normCharOffset < 0 ? 0 : v.normCharOffset,
+    charOffset: v.charOffset,
+    updatedAtMs: v.updatedAtMs,
   );
-  return identical(winner, remote)
-      ? BookProgressSyncAction.applyRemote
-      : BookProgressSyncAction.pushLocal;
 }
+
+/// [BookProgressRegister] 的唯一实例。
+const BookProgressRegister kBookProgressRegister = BookProgressRegister();
 
 /// 从远端书清单 [remote] 里剔除本端已存在的书（按 [localBookKeys] 去重）。
 ///
@@ -1985,174 +1990,17 @@ Map<String, RemoteBookInfo> remoteAudiobookOnlyCandidates({
 
 // ── 视频 ──────────────────────────────────────────────────────────────────────
 
-/// 播放断点 prefs 键「三件套」生成器：位置键、时间戳键、位置键→id 逆解析。
-///
-/// 视频（`video_remote_position_*`）与有声书（`audiobook_pos_*`）的断点键结构
-/// 完全同构——`<prefix><id>` 位置键（毫秒）、`<prefix>at_<id>` 时间戳键（epoch
-/// 毫秒）、以及从位置键反解 id（**必须排除更长前缀的时间戳键**，否则会把
-/// `<prefix>at_<id>` 误当成以 `at_` 开头的 id）。历史上两组三件套逐字复制（连
-/// 上述坑注释都是复制的），命名统一轮收口成本类；**键字符串逐字节不变**，由
-/// `position_pref_keys_guard_test.dart` 守卫锁死。
-class PositionPrefKeys {
-  const PositionPrefKeys(this.positionPrefix);
-
-  /// 位置键前缀（`video_remote_position_` / `audiobook_pos_`）。
-  final String positionPrefix;
-
-  /// 时间戳键前缀：`<positionPrefix>at_`。
-  String get atPrefix => '${positionPrefix}at_';
-
-  /// [id] 的位置键（值 = 断点毫秒）。
-  String positionKey(String id) => '$positionPrefix$id';
-
-  /// [id] 的「最后更新时间」键（值 = epoch 毫秒；LWW 冲突解决用，见
-  /// [resolvePositionLww]）。
-  String atKey(String id) => '$atPrefix$id';
-
-  /// [positionKey] 的逆：从位置键反解 id；时间戳键（更长前缀 [atPrefix]）、
-  /// 非本键空间、空 id 一律返回 null。
-  String? idFromPositionKey(String key) {
-    if (key.startsWith(atPrefix)) return null;
-    if (!key.startsWith(positionPrefix)) return null;
-    final String id = key.substring(positionPrefix.length);
-    return id.isEmpty ? null : id;
-  }
-}
-
-/// 视频远端断点三件套（TODO-559/653）。前缀冻结：`video_remote_position_`。
-const PositionPrefKeys videoRemotePositionPrefKeys = PositionPrefKeys(
-  'video_remote_position_',
-);
-
-/// 有声书断点三件套（BUG-471）。前缀冻结：`audiobook_pos_`（与
-/// `AudiobookRepository._kPositionMsKeyPrefix` 同公式）。
-const PositionPrefKeys audiobookPositionPrefKeys = PositionPrefKeys(
-  'audiobook_pos_',
-);
-
-/// 视频远端断点位置 prefs key（TODO-559/653）——单一真相源，host service 与
-/// video_fushi_page `_remotePositionPrefKey` 共用同一公式。
-///
-/// 在线远端视频在 client/host 本地都按稳定 bookUid（= `RemoteVideoInfo.id`）落
-/// Drift `preferences` 表。host 自己播放该视频时也用同一 key，故 host 上的这条 prefs
-/// 即跨设备进度的真相源。
-String videoRemotePositionPrefKey(String bookUid) =>
-    videoRemotePositionPrefKeys.positionKey(bookUid);
-
-/// [videoRemotePositionPrefKey] 对应的「最后更新时间」prefs key（epoch 毫秒）。
-/// 冲突解决「取较新时间戳」需要它（见 [resolvePositionLww]）。
-String videoRemotePositionAtPrefKey(String bookUid) =>
-    videoRemotePositionPrefKeys.atKey(bookUid);
-
-/// 远端**播放列表按集**断点位置 prefs key（TODO-885）——单一真相源，host service 与
-/// video_fushi_page 共用同一公式。
-///
-/// 设计：[episodeIndex] == 0 时回退到整书 [videoRemotePositionPrefKey]（与单视频 /
-/// 旧 TODO-559 prefs 完全同键，无迁移、向后兼容）；index>0 才用带 `#ep<index>` 后缀的
-/// 按集键，各集进度互不干扰。client 恢复某集、host 反查某集进度都用它。
-String videoRemotePositionEpisodePrefKey(String bookUid, int episodeIndex) =>
-    episodeIndex <= 0
-    ? videoRemotePositionPrefKey(bookUid)
-    : 'video_remote_position_$bookUid#ep$episodeIndex';
-
-/// [videoRemotePositionEpisodePrefKey] 对应的「最后更新时间」prefs key（epoch 毫秒）。
-String videoRemotePositionEpisodeAtPrefKey(String bookUid, int episodeIndex) =>
-    episodeIndex <= 0
-    ? videoRemotePositionAtPrefKey(bookUid)
-    : 'video_remote_position_at_$bookUid#ep$episodeIndex';
-
-/// [videoRemotePositionPrefKey] 的逆：从位置 prefs key 反解出 bookUid，非该 key 返回
-/// null。用于全量同步枚举「本地看过的流式视频 uid」（无 VideoBooks 行也有此 prefs，
-/// TODO-816 断点①）。时间戳键的排除见 [PositionPrefKeys.idFromPositionKey]。
-String? videoUidFromRemotePositionPrefKey(String key) =>
-    videoRemotePositionPrefKeys.idFromPositionKey(key);
-
-/// 视频字幕调轴（delayMs）跨设备三件套——键结构与断点三件套同构（复用
-/// [PositionPrefKeys]，值语义不同：断点是位置毫秒，这里是可负的调轴毫秒）。
-/// 前缀冻结：`video_remote_delay_`。
-///
-/// 为什么需要（互联远端调轴不持久化 bug）：断点有「本地 prefs + LWW + 上报 host」
-/// 三件套，而调轴此前只有 host→client 单向下发（BUG-996）——client 远端播放里调轴
-/// 写的是 `VideoBooks.delayMs` 的 UPDATE，但远端视频在 client 无行，静默 0 行写入；
-/// 重进又被 host 清单值覆盖归 0。本三件套补上 client 侧持久化与双向 LWW。
-const PositionPrefKeys videoRemoteDelayPrefKeys = PositionPrefKeys(
-  'video_remote_delay_',
-);
-
-/// 视频 [bookUid] 的字幕调轴 prefs key（值 = 调轴毫秒，可负）。client 远端播放与
-/// host 本机播放共用同一公式（与断点键空间同范式，TODO-816）。
-String videoRemoteDelayPrefKey(String bookUid) =>
-    videoRemoteDelayPrefKeys.positionKey(bookUid);
-
-/// [videoRemoteDelayPrefKey] 对应的「最后更新时间」prefs key（epoch 毫秒）。
-/// LWW 冲突解决用（见 [resolveDelayLww]）。
-String videoRemoteDelayAtPrefKey(String bookUid) =>
-    videoRemoteDelayPrefKeys.atKey(bookUid);
-
 /// 字幕调轴统一 clamp 界（±10 分钟，毫秒）。页面滑条 / host 端 PUT 收口共用，
 /// 防越界值经互联写进 DB/prefs。
 const int kVideoSubtitleDelayLimitMs = 600000;
-
-/// 视频「音轨选择」跨设备三件套（播放偏好同步泛化批）。值 = 轨 id 字符串（同一
-/// 文件的轨 id 跨设备同义）；空串 = 未选/已清除（跟随 libmpv 默认）。
-const PositionPrefKeys videoRemoteAudioTrackPrefKeys = PositionPrefKeys(
-  'video_remote_audio_track_',
-);
-
-String videoRemoteAudioTrackPrefKey(String bookUid) =>
-    videoRemoteAudioTrackPrefKeys.positionKey(bookUid);
-
-String videoRemoteAudioTrackAtPrefKey(String bookUid) =>
-    videoRemoteAudioTrackPrefKeys.atKey(bookUid);
-
-/// 视频「副字幕来源」跨设备三件套（TODO-2837 / 播放偏好同步泛化批）。值 = 四态
-/// 编码（本地字幕文件绝对路径 / `embedded:<n>` / `off:` 哨兵）；空串 = 未选。
-/// 本地绝对路径在对端解析不到文件时由恢复侧自然跳过（无特例分支）。
-const PositionPrefKeys videoRemoteSecondarySubtitlePrefKeys = PositionPrefKeys(
-  'video_remote_secondary_subtitle_',
-);
-
-String videoRemoteSecondarySubtitlePrefKey(String bookUid) =>
-    videoRemoteSecondarySubtitlePrefKeys.positionKey(bookUid);
-
-String videoRemoteSecondarySubtitleAtPrefKey(String bookUid) =>
-    videoRemoteSecondarySubtitlePrefKeys.atKey(bookUid);
-
-/// 视频「副字幕独立调轴」跨设备三件套（播放偏好同步泛化批）。值 = 毫秒（可负）；
-/// 空串 = 跟随主字幕（null）。「清除回跟随」也是一次带戳写（at 键存活），因此
-/// 清除同样跨设备收敛。
-const PositionPrefKeys videoRemoteSecondaryDelayPrefKeys = PositionPrefKeys(
-  'video_remote_secondary_delay_',
-);
-
-String videoRemoteSecondaryDelayPrefKey(String bookUid) =>
-    videoRemoteSecondaryDelayPrefKeys.positionKey(bookUid);
-
-String videoRemoteSecondaryDelayAtPrefKey(String bookUid) =>
-    videoRemoteSecondaryDelayPrefKeys.atKey(bookUid);
-
-/// 视频「看完标记」跨设备三件套（手动标记已看 / 未看）。值 = 看完时刻 epoch
-/// 毫秒；0 = 未看完（带戳 0 = 显式取消过已看）。行上的真相是
-/// `VideoBooks.completedAt`，这对键只是它的 LWW 镜像：写入点（
-/// `VideoBookRepository.setWatched` / `clearWatchProgress` / 撤销）与行同一事务盖戳，
-/// 互联按「严格较新者胜」两端收敛，标记不会被一次同步回退。
-const PositionPrefKeys videoRemoteCompletedPrefKeys = PositionPrefKeys(
-  'video_remote_completed_',
-);
-
-String videoRemoteCompletedPrefKey(String bookUid) =>
-    videoRemoteCompletedPrefKeys.positionKey(bookUid);
-
-String videoRemoteCompletedAtPrefKey(String bookUid) =>
-    videoRemoteCompletedPrefKeys.atKey(bookUid);
 
 /// 每视频「播放偏好」带戳状态（播放偏好同步泛化批）——互联同步的统一载体。
 ///
 /// 设计准则（用户拍板：**不应该让同步这件事变得困难**）：每个偏好 = (值, 时间戳)
 /// 一对，合并 = 逐字段「严格较新时间戳者胜」（[merge]）；两端存储 = 同一
-/// `video_remote_*_` prefs 键对；wire = 单一 `/playback` 端点 + 清单内联。新增
-/// 一个偏好字段只需：加一对键 + 本类加一对字段 + 写入点盖戳——不再每个偏好开
-/// 一条通道。
+/// `video_playback_settings` 行上的（值, 戳）列对（看完标记在 `video_progress` 的
+/// `completed_at` / `completed_stamp_at`）；wire = 单一 `/playback` 端点 + 清单内联。新增一个偏好字段只需：表上加一对
+/// 列 + 本类加一对字段 + 写入点盖戳——不再每个偏好开一条通道。
 ///
 /// 值语义：`null` 值 + `at>0` = 「已显式清除」（如副字幕调轴回跟随），与「从未
 /// 设过」（at==0）可区分——清除因此也能跨设备收敛。
@@ -2187,7 +2035,8 @@ class VideoPlaybackSyncState {
   final int secondaryDelayAt;
 
   /// 看完标记（epoch 毫秒；null = 未看完；带戳 null = 显式取消过已看）与它的
-  /// 标记时刻。值镜像 `VideoBooks.completedAt`，见 [videoRemoteCompletedPrefKeys]。
+  /// 标记时刻。真相在 `video_progress`（`completed_at` / `completed_stamp_at`，
+  /// 引擎 `VideoProgressStore`）。
   final int? completedAt;
   final int completedMarkedAt;
 
@@ -2238,41 +2087,61 @@ class VideoPlaybackSyncState {
         completedMarkedAt: _jsonInt(json['completedMarkedAt']) ?? 0,
       );
 
-  /// 逐字段「严格较新时间戳者胜」合并：[incoming] 某字段 at 严格大于 [held] 才
+  /// 逐字段「严格较新时间戳者胜」合并：[incoming] 某字段 at 严格新于 [held] 才
   /// 覆盖该字段（平局保守持有侧——host 收 PUT 时 held=已存，client 起播决议时
   /// held=host 下发值，与 [resolveDelayLww] 同一平局哲学）。纯函数。
+  ///
+  /// 「严格新于」按 [compareSyncStamps] 的全序（超出未来余量的毒戳按 0，BUG-3367；平手再比
+  /// 原始值，所以从未设过的字段仍收下对端带毒戳的值），胜出字段的
+  /// 戳截到 [capFutureSyncStamp]：时钟走快的设备调过的轴不会永远压住别的设备之后的调整，
+  /// 已存的毒戳也会被下一次正常值盖掉。
   static VideoPlaybackSyncState merge(
     VideoPlaybackSyncState held,
-    VideoPlaybackSyncState incoming,
-  ) => VideoPlaybackSyncState(
-    delayMs: incoming.delayAt > held.delayAt ? incoming.delayMs : held.delayMs,
-    delayAt: incoming.delayAt > held.delayAt ? incoming.delayAt : held.delayAt,
-    audioTrackId: incoming.audioTrackAt > held.audioTrackAt
-        ? incoming.audioTrackId
-        : held.audioTrackId,
-    audioTrackAt: incoming.audioTrackAt > held.audioTrackAt
-        ? incoming.audioTrackAt
-        : held.audioTrackAt,
-    secondarySubtitleSource:
-        incoming.secondarySubtitleAt > held.secondarySubtitleAt
-        ? incoming.secondarySubtitleSource
-        : held.secondarySubtitleSource,
-    secondarySubtitleAt: incoming.secondarySubtitleAt > held.secondarySubtitleAt
-        ? incoming.secondarySubtitleAt
-        : held.secondarySubtitleAt,
-    secondaryDelayMs: incoming.secondaryDelayAt > held.secondaryDelayAt
-        ? incoming.secondaryDelayMs
-        : held.secondaryDelayMs,
-    secondaryDelayAt: incoming.secondaryDelayAt > held.secondaryDelayAt
-        ? incoming.secondaryDelayAt
-        : held.secondaryDelayAt,
-    completedAt: incoming.completedMarkedAt > held.completedMarkedAt
-        ? incoming.completedAt
-        : held.completedAt,
-    completedMarkedAt: incoming.completedMarkedAt > held.completedMarkedAt
-        ? incoming.completedMarkedAt
-        : held.completedMarkedAt,
-  );
+    VideoPlaybackSyncState incoming, {
+    required int nowMs,
+  }) {
+    // 全序：毒戳按 0 比，平手再比原始值——字段从未设过（戳 0）时对端带毒戳的值仍并入
+    // （落地截戳），已存真实戳时毒戳压不过它。
+    bool wins(int incomingAt, int heldAt) =>
+        compareSyncStamps(incomingAt, heldAt, nowMs: nowMs) > 0;
+    int cap(int at) => capFutureSyncStamp(at, nowMs: nowMs);
+    final bool delay = wins(incoming.delayAt, held.delayAt);
+    final bool audio = wins(incoming.audioTrackAt, held.audioTrackAt);
+    final bool secondary = wins(
+      incoming.secondarySubtitleAt,
+      held.secondarySubtitleAt,
+    );
+    final bool secondaryDelay = wins(
+      incoming.secondaryDelayAt,
+      held.secondaryDelayAt,
+    );
+    final bool completed = wins(
+      incoming.completedMarkedAt,
+      held.completedMarkedAt,
+    );
+    return VideoPlaybackSyncState(
+      delayMs: delay ? incoming.delayMs : held.delayMs,
+      delayAt: delay ? cap(incoming.delayAt) : held.delayAt,
+      audioTrackId: audio ? incoming.audioTrackId : held.audioTrackId,
+      audioTrackAt: audio ? cap(incoming.audioTrackAt) : held.audioTrackAt,
+      secondarySubtitleSource: secondary
+          ? incoming.secondarySubtitleSource
+          : held.secondarySubtitleSource,
+      secondarySubtitleAt: secondary
+          ? cap(incoming.secondarySubtitleAt)
+          : held.secondarySubtitleAt,
+      secondaryDelayMs: secondaryDelay
+          ? incoming.secondaryDelayMs
+          : held.secondaryDelayMs,
+      secondaryDelayAt: secondaryDelay
+          ? cap(incoming.secondaryDelayAt)
+          : held.secondaryDelayAt,
+      completedAt: completed ? incoming.completedAt : held.completedAt,
+      completedMarkedAt: completed
+          ? cap(incoming.completedMarkedAt)
+          : held.completedMarkedAt,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -2310,127 +2179,25 @@ class VideoPlaybackSyncState {
 /// 数据）保守取 [aDelayMs] 侧——调用方把「平局时应保留的一侧」放 a：host 收 PUT 时
 /// a=已存值（仅严格更新才覆盖）；client 起播决议时 a=host 下发值（两侧都无戳 =
 /// 本机从未调过，跟随 host，保留 BUG-996 行为）。
+///
+/// 时间戳纪律（BUG-3367）：「严格较新」经 [syncStampNewer] 判（两侧超出未来余量的毒戳都按
+/// 0）；返回胜者的可信戳（[trustedStoredSyncStamp]），host 带毒戳的调轴压不过本机真实的
+/// 较新值，也不会被原样带进胜者。[nowMs] 是判定毒戳的此刻。
 ({int delayMs, int updatedAtMs}) resolveDelayLww({
   required int aDelayMs,
   required int aUpdatedAtMs,
   required int bDelayMs,
   required int bUpdatedAtMs,
-}) => bUpdatedAtMs > aUpdatedAtMs
-    ? (delayMs: bDelayMs, updatedAtMs: bUpdatedAtMs)
-    : (delayMs: aDelayMs, updatedAtMs: aUpdatedAtMs);
-
-/// 播放位置跨设备冲突解决——「取较新时间戳」last-write-wins（LWW）。
-///
-/// 视频（TODO-653）与有声书（BUG-471）共用同一实现：历史上
-/// `resolveVideoPositionSync` 与 `resolveAudiobookPositionSync` 除注释外逐字节
-/// 相同，命名统一轮合并为本函数。纯函数。
-///
-/// host 收到 client 上报时用它决定是否覆盖已存进度，client 恢复 / 全量 sweep 时
-/// 用它在 host 真相与本地 prefs 之间选较新者。旧数据无独立时间戳记 0，被任何带
-/// 时间戳的对端进度盖过（向后兼容降级）。
-///
-/// [localPositionMs]/[localUpdatedAtMs] 一侧；[remotePositionMs]/[remoteUpdatedAtMs]
-/// 另一侧。返回胜出的 (位置, 更新时间)。两侧时间戳均为 0（都无记录）时返回较大位置
-/// （看/听得更远者胜），保留该时间戳。
-///
-/// 关系脚注（本轮未并入，合并需单独评审）：书籍进度 [resolveBookProgressSync] 是
-/// 同范式的双维（sectionIndex + normCharOffset）变体；云通道
-/// `SyncManager._determineSyncDirection` 是同范式的方向枚举变体（返回同步方向而非
-/// 胜者值，且带存储网格量化 tie-break）。
-({int positionMs, int updatedAtMs}) resolvePositionLww({
-  required int localPositionMs,
-  required int localUpdatedAtMs,
-  required int remotePositionMs,
-  required int remoteUpdatedAtMs,
-}) {
-  if (remoteUpdatedAtMs > localUpdatedAtMs) {
-    return (positionMs: remotePositionMs, updatedAtMs: remoteUpdatedAtMs);
-  }
-  if (localUpdatedAtMs > remoteUpdatedAtMs) {
-    return (positionMs: localPositionMs, updatedAtMs: localUpdatedAtMs);
-  }
-  // 时间戳相等（含都为 0）：取较大位置（看/听得更远者胜），保留该时间戳。
-  final int winnerPos = localPositionMs >= remotePositionMs
-      ? localPositionMs
-      : remotePositionMs;
-  return (positionMs: winnerPos, updatedAtMs: localUpdatedAtMs);
-}
-
-/// 旧名兼容：视频进度 LWW 已并入 [resolvePositionLww]。
-@Deprecated(
-  '已并入 resolvePositionLww（与 resolveAudiobookPositionSync 逐字节相同），请改用新名',
-)
-({int positionMs, int updatedAtMs}) resolveVideoPositionSync({
-  required int localPositionMs,
-  required int localUpdatedAtMs,
-  required int remotePositionMs,
-  required int remoteUpdatedAtMs,
-}) => resolvePositionLww(
-  localPositionMs: localPositionMs,
-  localUpdatedAtMs: localUpdatedAtMs,
-  remotePositionMs: remotePositionMs,
-  remoteUpdatedAtMs: remoteUpdatedAtMs,
-);
-
-/// host 接收对端时间戳时允许的「未来」余量：超过 host 当前时刻 + 本值的时间戳视为
-/// 设备时钟错误。不截断的话，一台时钟走快的设备写下的戳会在所有 LWW 比较里永远
-/// 胜出，之后任何端的正常写入都盖不过它（BUG-3367）。
-const int kSyncFutureStampToleranceMs = 5 * 60 * 1000;
-
-/// 把对端上报的时间戳 [atMs] 截到 `nowMs + kSyncFutureStampToleranceMs`。纯函数。
-int capFutureSyncStamp(int atMs, {required int nowMs}) {
-  final int cap = nowMs + kSyncFutureStampToleranceMs;
-  return atMs > cap ? cap : atMs;
-}
-
-/// host 已存时间戳 [storedAtMs] 在比较时的有效值：超出未来余量的旧毒戳（截断规则
-/// 上线前写入的）不可信，按 0（「无时间戳」）参与比较，让下一次正常上报直接覆盖、
-/// 自愈；正常戳原样返回。纯函数。
-int trustedStoredSyncStamp(int storedAtMs, {required int nowMs}) =>
-    storedAtMs > nowMs + kSyncFutureStampToleranceMs ? 0 : storedAtMs;
-
-/// [capFutureSyncStamp] 的 SQLite 表达式版：[expr] 是一个非 NULL 整数列 / 表达式，
-/// 结果与 Dart 版逐值相同（同一个 [kSyncFutureStampToleranceMs]）。给只能写成
-/// SQL 的 LWW 合并用（备份合并，BUG-5612），口径不另定义。
-String capFutureSyncStampSql(String expr, {required int nowMs}) =>
-    'MIN($expr, ${nowMs + kSyncFutureStampToleranceMs})';
-
-/// [trustedStoredSyncStamp] 的 SQLite 表达式版：超出未来余量的毒戳按 0，其余原样。
-/// [expr] 是一个非 NULL 整数列 / 表达式。
-String trustedStoredSyncStampSql(String expr, {required int nowMs}) =>
-    '(CASE WHEN $expr > ${nowMs + kSyncFutureStampToleranceMs} '
-    'THEN 0 ELSE $expr END)';
-
-/// 书进度的「可信戳」视图：只把 [RemoteBookProgress.updatedAtMs] 换成
-/// [trustedStoredSyncStamp]（超限毒戳按 0），其余字段原样。戳本来可信时原样返回
-/// 同一个对象。比较前用它，书籍通道才与视频 / 有声书同样能自愈毒戳（BUG-3367 的
-/// 书籍版）。纯函数。
-RemoteBookProgress withTrustedStoredStamp(
-  RemoteBookProgress p, {
   required int nowMs,
-}) {
-  final int trusted = trustedStoredSyncStamp(p.updatedAtMs, nowMs: nowMs);
-  if (trusted == p.updatedAtMs) return p;
-  return RemoteBookProgress(
-    sectionIndex: p.sectionIndex,
-    normCharOffset: p.normCharOffset,
-    charOffset: p.charOffset,
-    updatedAtMs: trusted,
-  );
-}
-
-/// 书进度的上报戳截到 `nowMs + kSyncFutureStampToleranceMs`（[capFutureSyncStamp]），
-/// 其余字段原样；未超限时原样返回同一个对象。纯函数。
-RemoteBookProgress withCappedStamp(RemoteBookProgress p, {required int nowMs}) {
-  final int capped = capFutureSyncStamp(p.updatedAtMs, nowMs: nowMs);
-  if (capped == p.updatedAtMs) return p;
-  return RemoteBookProgress(
-    sectionIndex: p.sectionIndex,
-    normCharOffset: p.normCharOffset,
-    charOffset: p.charOffset,
-    updatedAtMs: capped,
-  );
-}
+}) => syncStampNewer(bUpdatedAtMs, aUpdatedAtMs, nowMs: nowMs)
+    ? (
+        delayMs: bDelayMs,
+        updatedAtMs: trustedStoredSyncStamp(bUpdatedAtMs, nowMs: nowMs),
+      )
+    : (
+        delayMs: aDelayMs,
+        updatedAtMs: trustedStoredSyncStamp(aUpdatedAtMs, nowMs: nowMs),
+      );
 
 /// 互联 live 写入（书进度 / 视频位置 / 有声书位置 `PUT`）的结果（BUG-4431）。
 /// wire 值即枚举名。
@@ -2537,7 +2304,7 @@ class LiveBookProgressWriteOutcome {
 /// 不发 [kLiveWriteHeader]。
 abstract interface class LivePositionWriteHost {
   /// [expectedPositionsMs] 非 null 时是前置条件：host 当前位置不在其中 →
-  /// [LiveWriteResult.preconditionFailed]，不写。判定口径见 [resolveLivePositionWrite]。
+  /// [LiveWriteResult.preconditionFailed]，不写。判定口径见 [resolveRegisterWrite]。
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
     String id,
     int positionMs,
@@ -2555,7 +2322,7 @@ abstract interface class LivePositionWriteHost {
   });
 
   /// 书进度版；host 无该书 → [LiveWriteResult.missing]。判定口径见
-  /// [resolveLiveBookProgressWrite]。
+  /// [resolveRegisterWrite]。
   Future<LiveBookProgressWriteOutcome> putBookProgressChecked(
     String bookKey,
     RemoteBookProgress progress, {
@@ -2599,231 +2366,70 @@ List<BookProgressBaseline>? parseLiveExpectedBookProgress(Object? raw) {
   ];
 }
 
-/// host 位置写入（视频 / 有声书 `PUT`）的唯一判定口径（BUG-4431）。纯函数。
+/// host 寄存器写入（书进度 / 视频 / 有声书位置 `PUT`）的唯一判定口径（BUG-4431）。
+/// 纯函数；条目不在库的 [LiveWriteResult.missing] 由调用方判。
 ///
-/// - 上报位置 clamp 0，上报戳截到 `now + 余量`；已存超限毒戳按 0 比较。
-/// - [expectedPositionsMs] 非 null（新 client 带前置条件）：host 当前位置不在其中 →
+/// - 上报值先规范化（[RegisterSemantics.normalized]），上报戳截到 `now + 余量`；已存
+///   超限毒戳按 0 比较。
+/// - [expected] 非 null（新 client 带前置条件）：host 当前值不停在其中任何一个基线上 →
 ///   [LiveWriteResult.preconditionFailed]；命中时**不按戳拒收**（写入方已核对过 host
 ///   此刻的值，时钟偏慢的设备也不该被拒），落库戳取 `max(上报戳, 已存可信戳 + 1)`，
-///   保证 host 戳单调前进；同位置且已存戳可信、上报戳不新 → [LiveWriteResult.unchanged]。
-///   已存毒戳一定被改写成可信戳。
-/// - null（旧 client）：沿用 [resolvePositionLww]；胜者是 host 已存值时按上报位置是否
-///   相同回 [LiveWriteResult.unchanged] / [LiveWriteResult.stale]，否则
-///   [LiveWriteResult.applied]。
+///   保证 host 戳单调前进；逐字段相同（含同一位置上的精确锚）且已存戳可信、上报戳不新 →
+///   [LiveWriteResult.unchanged]。已存毒戳一定被改写成可信戳。
+/// - null（旧 client）：按 [compareRegisterLww] 在已存可信戳视图与上报值之间取较新者；
+///   胜者是 host 已存值（或与已存值逐字段同戳）时按上报位置是否相同回
+///   [LiveWriteResult.unchanged] / [LiveWriteResult.stale]，否则
+///   [LiveWriteResult.applied]。不会把毒戳视图的 0 戳写回库。
 ///
 /// 返回的 `next` 是 host 写后应处的值（未写时即 [current]）。
-({LiveWriteResult result, ({int positionMs, int updatedAtMs}) next})
-resolveLivePositionWrite({
-  required ({int positionMs, int updatedAtMs}) current,
-  required int positionMs,
-  required int updatedAtMs,
-  required List<int>? expectedPositionsMs,
+({LiveWriteResult result, V next}) resolveRegisterWrite<V, B>(
+  RegisterSemantics<V, B> sem, {
+  required V current,
+  required V incoming,
+  required List<B>? expected,
   required int nowMs,
 }) {
-  final int inPos = positionMs < 0 ? 0 : positionMs;
-  final int inTs = capFutureSyncStamp(updatedAtMs, nowMs: nowMs);
-  final int curTs = trustedStoredSyncStamp(current.updatedAtMs, nowMs: nowMs);
-  final bool stampTrusted = curTs == current.updatedAtMs;
-  if (expectedPositionsMs != null) {
-    if (!expectedPositionsMs.contains(current.positionMs)) {
-      return (result: LiveWriteResult.preconditionFailed, next: current);
-    }
-    if (inPos == current.positionMs &&
-        stampTrusted &&
-        inTs <= current.updatedAtMs) {
-      return (result: LiveWriteResult.unchanged, next: current);
-    }
-    return (
-      result: LiveWriteResult.applied,
-      next: (
-        positionMs: inPos,
-        updatedAtMs: capFutureSyncStamp(
-          inTs > curTs ? inTs : curTs + 1,
-          nowMs: nowMs,
-        ),
-      ),
-    );
-  }
-  final ({int positionMs, int updatedAtMs}) winner = resolvePositionLww(
-    localPositionMs: current.positionMs,
-    localUpdatedAtMs: curTs,
-    remotePositionMs: inPos,
-    remoteUpdatedAtMs: inTs,
-  );
-  if (winner.positionMs == current.positionMs && winner.updatedAtMs == curTs) {
-    return (
-      result: inPos == current.positionMs
-          ? LiveWriteResult.unchanged
-          : LiveWriteResult.stale,
-      next: current,
-    );
-  }
-  return (result: LiveWriteResult.applied, next: winner);
-}
-
-/// host 书进度写入（`PUT /api/library/books/<bookKey>/progress`）的唯一判定口径
-/// （BUG-4431）。纯函数；书不在库的 [LiveWriteResult.missing] 由调用方判。
-///
-/// 与 [resolveLivePositionWrite] 同构：前置条件用 [BookProgressBaseline.matches]；
-/// 命中时 [LiveWriteResult.unchanged] 要求 section / normCharOffset / **charOffset**
-/// 三者都相同且已存戳可信、上报戳不新——同位置只差 charOffset 时照样写，host 才拿得到
-/// 精确锚点。无前置条件时沿用 [resolveBookProgressSync]（可信戳视图 vs 截戳上报）。
-({LiveWriteResult result, RemoteBookProgress next})
-resolveLiveBookProgressWrite({
-  required RemoteBookProgress current,
-  required RemoteBookProgress incoming,
-  required List<BookProgressBaseline>? expected,
-  required int nowMs,
-}) {
-  final RemoteBookProgress inP = RemoteBookProgress(
-    sectionIndex: incoming.sectionIndex < 0 ? 0 : incoming.sectionIndex,
-    normCharOffset: incoming.normCharOffset < 0 ? 0 : incoming.normCharOffset,
-    charOffset: incoming.charOffset,
-    updatedAtMs: capFutureSyncStamp(incoming.updatedAtMs, nowMs: nowMs),
-  );
-  final int curTs = trustedStoredSyncStamp(current.updatedAtMs, nowMs: nowMs);
-  final bool stampTrusted = curTs == current.updatedAtMs;
-  if (expected != null) {
-    if (!expected.any((BookProgressBaseline b) => b.matches(current))) {
-      return (result: LiveWriteResult.preconditionFailed, next: current);
-    }
-    if (sameBookPosition(inP, current) &&
-        inP.charOffset == current.charOffset &&
-        stampTrusted &&
-        inP.updatedAtMs <= current.updatedAtMs) {
-      return (result: LiveWriteResult.unchanged, next: current);
-    }
-    return (
-      result: LiveWriteResult.applied,
-      next: RemoteBookProgress(
-        sectionIndex: inP.sectionIndex,
-        normCharOffset: inP.normCharOffset,
-        charOffset: inP.charOffset,
-        updatedAtMs: capFutureSyncStamp(
-          inP.updatedAtMs > curTs ? inP.updatedAtMs : curTs + 1,
-          nowMs: nowMs,
-        ),
-      ),
-    );
-  }
-  final RemoteBookProgress trustedCurrent = withTrustedStoredStamp(
-    current,
+  final V inV = registerWithCappedStamp(
+    sem,
+    sem.normalized(incoming),
     nowMs: nowMs,
   );
-  final RemoteBookProgress winner = resolveBookProgressSync(
-    local: trustedCurrent,
-    remote: inP,
-  );
-  // 胜者是 host 已存那份（可信戳视图）就不写：不能把毒戳视图的 0 戳写回库。胜者是
-  // 上报那份时仍与**原始** current 逐字段比较（含原始戳）。
-  if (identical(winner, trustedCurrent) ||
-      (sameBookPosition(winner, current) &&
-          winner.charOffset == current.charOffset &&
-          winner.updatedAtMs == current.updatedAtMs)) {
+  final int inTs = sem.stampOf(inV);
+  final int curRaw = sem.stampOf(current);
+  final int curTs = trustedStoredSyncStamp(curRaw, nowMs: nowMs);
+  if (expected != null) {
+    if (!expected.any((B b) => sem.atBaseline(b, current))) {
+      return (result: LiveWriteResult.preconditionFailed, next: current);
+    }
+    if (sem.samePosition(inV, current) &&
+        sem.sameValue(inV, current) &&
+        curTs == curRaw &&
+        inTs <= curRaw) {
+      return (result: LiveWriteResult.unchanged, next: current);
+    }
     return (
-      result: sameBookPosition(inP, current)
+      result: LiveWriteResult.applied,
+      next: sem.withStamp(
+        inV,
+        capFutureSyncStamp(inTs > curTs ? inTs : curTs + 1, nowMs: nowMs),
+      ),
+    );
+  }
+  if (compareRegisterLww(sem, inV, current, nowMs: nowMs) <= 0 ||
+      (sem.samePosition(inV, current) &&
+          sem.sameValue(inV, current) &&
+          inTs == curRaw)) {
+    return (
+      result: sem.samePosition(inV, current)
           ? LiveWriteResult.unchanged
           : LiveWriteResult.stale,
       next: current,
     );
   }
-  return (result: LiveWriteResult.applied, next: winner);
-}
-
-/// 互联播放位置（视频 / 有声书）的三方判定（BUG-3367）。纯函数。
-///
-/// 与书籍进度 [resolveBookProgressThreeWay]（BUG-2506）同口径，只是位置是单维
-/// 毫秒：此前这里是纯「取较新时间戳」（[resolvePositionLww]），两台设备在两次同步
-/// 之间各自看 / 听过同一条目时，后同步的一端会被静默盖掉，用户毫无察觉。判定看的
-/// 是**位置基线**（上次两端达成一致的位置，`sync_baselines` 一行），不看时间戳：
-/// - 一端「无记录」（updatedAtMs<=0，含没带时间戳的旧数据）→ 另一端直接胜出；
-/// - 两端位置相同 → [BookProgressSyncAction.synced]（调用方只对齐时间戳）；
-/// - 没有基线且两端位置不同 → [BookProgressSyncAction.conflict] 交用户（BUG-4435，
-///   与书籍同口径）。不比较两台设备各自的墙钟：时钟偏快的一端会静默盖掉另一端的
-///   真实进度。升级首轮不会因此批量弹冲突——存量基线由按 host 分槽的领养
-///   （`ensureBaselinesAdopted`，BUG-4434）搬到新作用域；只有从未记过基线的条目
-///   （多 host、从备份恢复的新设备、新配对的 host）首次两端不等时问一次；
-/// - 有基线：只一端偏离 → 那端胜；两端都偏离 → [BookProgressSyncAction.conflict]，
-///   谁都不覆盖。
-///
-/// 结论枚举复用 [BookProgressSyncAction]：四个结论的含义与书籍完全相同。
-BookProgressSyncAction resolvePlaybackPositionThreeWay({
-  required ({int positionMs, int updatedAtMs}) local,
-  required ({int positionMs, int updatedAtMs}) remote,
-  required int? basePositionMs,
-}) {
-  final bool localEmpty = local.updatedAtMs <= 0;
-  final bool remoteEmpty = remote.updatedAtMs <= 0;
-  if (localEmpty && remoteEmpty) {
-    // 两端都没有时间戳（旧数据）：沿用 LWW 的平局规则「取较远位置」。
-    if (local.positionMs == remote.positionMs) {
-      return BookProgressSyncAction.synced;
-    }
-    return local.positionMs > remote.positionMs
-        ? BookProgressSyncAction.pushLocal
-        : BookProgressSyncAction.applyRemote;
-  }
-  if (remoteEmpty) return BookProgressSyncAction.pushLocal;
-  if (localEmpty) return BookProgressSyncAction.applyRemote;
-  if (local.positionMs == remote.positionMs) {
-    return BookProgressSyncAction.synced;
-  }
-  if (basePositionMs == null) return BookProgressSyncAction.conflict;
-  final bool localMoved = local.positionMs != basePositionMs;
-  final bool remoteMoved = remote.positionMs != basePositionMs;
-  if (localMoved && remoteMoved) return BookProgressSyncAction.conflict;
-  if (localMoved) return BookProgressSyncAction.pushLocal;
-  return BookProgressSyncAction.applyRemote;
+  return (result: LiveWriteResult.applied, next: inV);
 }
 
 // ── 有声书进度（BUG-471）──────────────────────────────────────────────────────
-
-/// 有声书播放位置 pref key（毫秒）——单一真相源，host service 与
-/// `AudiobookRepository._kPositionMsKeyPrefix` 共用同一公式。
-String audiobookPositionPrefKey(String bookKey) =>
-    audiobookPositionPrefKeys.positionKey(bookKey);
-
-/// [audiobookPositionPrefKey] 对应的「最后更新时间」pref key（epoch 毫秒）——与
-/// `AudiobookRepository._kPositionAtMsKeyPrefix` 同公式。冲突解决「取较新时间戳」用它。
-String audiobookPositionAtPrefKey(String bookKey) =>
-    audiobookPositionPrefKeys.atKey(bookKey);
-
-/// 有声书调轴三件套（互联完整支持批次）——键结构与断点三件套同构。值键
-/// `audiobook_delay_<identity>` 是既有冻结键（`AudiobookRepository._kDelayMsKeyPrefix`
-/// 同公式）；时间戳键 `audiobook_delay_at_<identity>` 为 LWW 新增（repo 的
-/// `updateDelayMs` 现同步盖戳）。identity = srt-backed 的 bookKey / 纯 SRT 的 uid，
-/// 与断点键空间同一身份约定。
-const PositionPrefKeys audiobookDelayPrefKeys = PositionPrefKeys(
-  'audiobook_delay_',
-);
-
-/// 有声书 [identity] 的调轴 pref key（值 = 毫秒，可负）。
-String audiobookDelayPrefKey(String identity) =>
-    audiobookDelayPrefKeys.positionKey(identity);
-
-/// [audiobookDelayPrefKey] 对应的「最后更新时间」pref key（epoch 毫秒；LWW 用）。
-String audiobookDelayAtPrefKey(String identity) =>
-    audiobookDelayPrefKeys.atKey(identity);
-
-/// [audiobookPositionPrefKey] 的逆：从位置 pref key 反解出 bookKey，非该 key 返回
-/// null。用于全量同步枚举「本地有有声书播放进度的 bookKey」。时间戳键的排除见
-/// [PositionPrefKeys.idFromPositionKey]。
-String? audiobookKeyFromPositionPrefKey(String key) =>
-    audiobookPositionPrefKeys.idFromPositionKey(key);
-
-/// 旧名兼容：有声书进度 LWW（BUG-471）已并入 [resolvePositionLww]。
-@Deprecated('已并入 resolvePositionLww（与 resolveVideoPositionSync 逐字节相同），请改用新名')
-({int positionMs, int updatedAtMs}) resolveAudiobookPositionSync({
-  required int localPositionMs,
-  required int localUpdatedAtMs,
-  required int remotePositionMs,
-  required int remoteUpdatedAtMs,
-}) => resolvePositionLww(
-  localPositionMs: localPositionMs,
-  localUpdatedAtMs: localUpdatedAtMs,
-  remotePositionMs: remotePositionMs,
-  remoteUpdatedAtMs: remoteUpdatedAtMs,
-);
 
 /// host 视频容器内封字幕轨的清单条目（[RemoteVideoInfo.embeddedSubtitleTracks]
 /// 的元素）：[streamIndex]/[codec] 定位轨道，[isText] 区分文本轨与图形轨，
@@ -2988,20 +2594,20 @@ List<RemoteVideoSidecarSubtitle> _jsonSidecarSubtitles(Object? value) =>
 class RemoteVideoEpisode {
   const RemoteVideoEpisode({required this.index, required this.title});
 
-  /// 该集在 `VideoBooks.playlistJson` 数组里的下标（= client 请求时传的 episodeIndex）。
-  final int index;
+  /// 该集在 `VideoBooks.playlistJson` 数组里的下标（= client 请求时传的 host 集序号）。
+  final HostEpisodeIndex index;
 
   /// 集标题（来自 m3u8 `#EXTINF` 解析，或回退文件名）。
   final String title;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'index': index,
+    'index': index.value,
     'title': title,
   };
 
   static RemoteVideoEpisode fromJson(Map<String, Object?> json) =>
       RemoteVideoEpisode(
-        index: _jsonInt(json['index']) ?? 0,
+        index: HostEpisodeIndex(_jsonInt(json['index']) ?? 0),
         title: json['title']?.toString() ?? '',
       );
 }
@@ -3047,7 +2653,7 @@ class RemoteVideoInfo {
     this.completedAt,
     this.completedMarkedAtMs = 0,
     this.episodes = const <RemoteVideoEpisode>[],
-    this.currentEpisode = 0,
+    this.currentEpisode = HostEpisodeIndex.single,
     this.tags = const <String>[],
     this.tagsAddedAt = const <String, int>{},
     this.tagTombstones = const <String, int>{},
@@ -3136,8 +2742,8 @@ class RemoteVideoInfo {
   /// 远端播放列表的剧集（TODO-885）。空 = 单视频（向后兼容）；length>1 = 多集播放列表。
   final List<RemoteVideoEpisode> episodes;
 
-  /// 默认起播集下标（= host 端 `VideoBooks.currentEpisode`）。单视频恒 0。
-  final int currentEpisode;
+  /// 默认起播集（= host 端 `VideoBooks.currentEpisode`，host 集序号）。单视频恒 0。
+  final HostEpisodeIndex currentEpisode;
 
   /// 该视频在 host 端的标签名列表（TODO-1165）。标签每设备本地，只传名；
   /// client 下载后 getOrCreateTagByName + addTagToVideoBook 重建映射。
@@ -3170,9 +2776,8 @@ class RemoteVideoInfo {
   /// host 端记录的该视频上次播放断点（毫秒，TODO-653 跨设备视频进度同步）。
   ///
   /// 视频远端是 host/client 模型——client 不存视频、只从 host 流式播放——故进度的
-  /// 唯一真相源是 host，落 host 自己的 `video_remote_position_<bookUid>` prefs（与
-  /// host 本地播放该视频时同一键空间，见 video_fushi_page `_remotePositionPrefKey`）。
-  /// 0 表示无记录（从头）。
+  /// 唯一真相源是 host，落 host 自己的 `video_progress`（`VideoProgressStore`，与
+  /// host 本地播放该视频时同一行）。0 表示无记录（从头）。
   final int positionMs;
 
   /// [positionMs] 的最后更新时间（epoch 毫秒）。跨设备冲突解决用「取较新时间戳」
@@ -3182,7 +2787,7 @@ class RemoteVideoInfo {
 
   /// host 端该视频的字幕时序偏移（毫秒，可负；BUG-996）。设备无关的纯时序设置，
   /// 跨端语义一致 → 远端播放时应用，使桌面设的字幕调轴在手机跟随。取值为 host 端
-  /// `video_remote_delay_` prefs（带戳，client 上报 / host 本机调轴写入）与旧
+  /// `video_playback_settings.delay_ms`（带戳，client 上报 / host 本机调轴写入）与旧
   /// `VideoBooks.delayMs`（无戳记 0）经 [resolveDelayLww] 的胜者。
   final int delayMs;
 
@@ -3317,7 +2922,8 @@ class RemoteVideoInfo {
       'episodes': <Map<String, Object?>>[
         for (final RemoteVideoEpisode ep in episodes) ep.toJson(),
       ],
-      if (currentEpisode > 0) 'currentEpisode': currentEpisode,
+      if (currentEpisode.isPlaylistEpisode)
+        'currentEpisode': currentEpisode.value,
     },
     if (tags.isNotEmpty) 'tags': tags,
     if (tagsAddedAt.isNotEmpty) 'tagsAddedAt': tagsAddedAt,
@@ -3430,7 +3036,7 @@ class RemoteVideoInfo {
       completedMarkedAtMs: _jsonInt(json['completedMarkedAtMs']) ?? 0,
       importedAt: _jsonInt(json['importedAt']),
       episodes: _jsonVideoEpisodes(json['episodes']),
-      currentEpisode: _jsonInt(json['currentEpisode']) ?? 0,
+      currentEpisode: HostEpisodeIndex(_jsonInt(json['currentEpisode']) ?? 0),
       tags: _jsonStringList(json['tags']),
       tagsAddedAt: _jsonNameIntMap(json['tagsAddedAt']),
       tagTombstones: _jsonNameIntMap(json['tagTombstones']),
@@ -3730,7 +3336,7 @@ abstract interface class BookLibraryHost {
   Future<RemoteBookProgress> getBookProgress(String bookKey);
 
   /// 把 client 上报的书 [bookKey] 阅读进度写入 host 自己的 `reader_positions`
-  /// （TODO-767）。冲突解决「取较新时间戳」（见 [resolveBookProgressSync]）：仅当
+  /// （TODO-767）。冲突解决「取较新时间戳」（见 [resolveRegisterWrite]）：仅当
   /// [progress] 严格新于 host 已存时间戳才覆盖，避免旧设备滞后上报回退新进度。
   Future<void> putBookProgress(String bookKey, RemoteBookProgress progress);
 
@@ -4041,8 +3647,8 @@ abstract interface class VideoDeletionHost {
   /// 语义与 host 用户在自己视频库里长按删除**完全一致**：删 `VideoBooks` 行 + 其字幕
   /// cue、清合集引用、记删除墓碑（供 host 的其它已配对设备继续传播），磁盘侧**只回收
   /// app 自己拥有的文件**——client 上传副本目录、封面 / 字幕缓存。
-  /// **用户自己导入的原始视频文件绝不删除**（本地删除路径同此约束，见
-  /// `VideoBookRepository.reclaimDeletedVideoBookAssets`）。
+  /// **用户自己导入的原始视频文件绝不删除**（本地删除路径同此约束：`video_path` 不进受管
+  /// 文件账本，见 `kStoredPathColumns`）。
   ///
   /// 幂等：[id] 不存在时静默返回。[id] 含路径穿越字符时抛 [ArgumentError]。
   Future<void> deleteVideo(String id);
@@ -4064,8 +3670,8 @@ abstract interface class TagSyncHost {
 /// host 端「能否收下对端推来的 PDF 书」的**可选**能力（反馈 Jq1_ujHa4t）。
 ///
 /// PDF 原件与 EPUB / 漫画包走同一个 books 端点推来，服务器按内容嗅探：是 PDF 就交给这个模块，
-/// [BookLibraryHost.importBook] 不碰 PDF。模块自己持有 PDF 导入器（app 里是 pdfrx 量页数 / 渲染封面），
-/// 无头服务端没有 PDF 引擎——装配期依赖不齐就**没有这个模块**（`LibraryHostModules.pdfBooks`），
+/// [BookLibraryHost.importBook] 不碰 PDF。模块自己持有 PDF 导入器（引擎的 `PdfImporter.importPushed`，
+/// PDFium 由宿主的 `pdfium` 钩子加载）。宿主装配没给 PDF 导入器就**没有这个模块**（`LibraryHostModules.pdfBooks`），
 /// 能力位 `liveLibrary.pdfBooks` 就是模块在不在，推来的 PDF 由服务器当场 415 拒收，没有「模块在、
 /// 却收不下」的中间态。client 只在能力位为 true 时才推 PDF，否则 PDF 留在本机。
 abstract interface class PdfBookImportHost {

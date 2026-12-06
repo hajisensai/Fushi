@@ -1,3 +1,5 @@
+// tests-for-changes: tools/browser-extension/**
+
 import 'dart:convert';
 import 'dart:io';
 

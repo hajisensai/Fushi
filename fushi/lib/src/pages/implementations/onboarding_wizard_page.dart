@@ -78,6 +78,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/official_links.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show AnkiDeck, AnkiNoteType, AnkiSettings;
 import 'package:fushi_audio/fushi_audio.dart'
@@ -323,7 +324,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       widget.systemPermissions ??
       (Platform.isAndroid
           ? AppOnboardingSystemPermissions(
-              updateFeed: appModelNoUpdate.updateFeedService,
+              updateFeed: ref.read(appUpdatesProvider).feed,
               permissionService: appModelNoUpdate.platformServices.permission,
             )
           : null);
@@ -399,11 +400,15 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       if (!_moduleAvailable(module)) continue;
       final OnboardingFeature? feature = onboardingFeatureOfModule(module);
       if (feature == null) continue;
-      if (appModelNoUpdate.moduleEnabled(module)) _selected.add(feature);
+      if (appModelNoUpdate.prefsRepo.moduleEnabled(module)) {
+        _selected.add(feature);
+      }
     }
     _usagePurpose = onboardingUsagePurposeOf(
-      lookupModuleEnabled: appModelNoUpdate.moduleEnabled(ModuleId.lookup),
-      cardCreationModuleEnabled: appModelNoUpdate.moduleEnabled(
+      lookupModuleEnabled: appModelNoUpdate.prefsRepo.moduleEnabled(
+        ModuleId.lookup,
+      ),
+      cardCreationModuleEnabled: appModelNoUpdate.prefsRepo.moduleEnabled(
         ModuleId.cardCreation,
       ),
     );
@@ -450,10 +455,10 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         ).markCompleted();
       }
       if (!widget.tutorialOnly) {
-        await appModelNoUpdate.setOnboardingCompleted(value: true);
+        await appModelNoUpdate.prefsRepo.setOnboardingCompleted(value: true);
         // 只有走完才收首页的引导卡；跳过照旧留着它当回来的入口。
         if (finished) {
-          await appModelNoUpdate.setOnboardingFinished(value: true);
+          await appModelNoUpdate.prefsRepo.setOnboardingFinished(value: true);
         }
       }
     } finally {
@@ -505,7 +510,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       // 向导不提供勾选的模块（首页）不写，保留用户在设置里的选择。
       if (feature == null) continue;
       final bool wanted = _selected.contains(feature);
-      if (appModel.moduleEnabled(module) == wanted) continue;
+      if (appModel.prefsRepo.moduleEnabled(module) == wanted) continue;
       await appModel.setModuleEnabled(module, wanted);
     }
     // 复习模块没有方格：只看媒体（且没手动勾回制卡）时在这里关掉；其余情况交给
@@ -515,7 +520,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       selected: _selected,
     );
     if (srsWanted != null &&
-        appModel.moduleEnabled(ModuleId.srs) != srsWanted) {
+        appModel.prefsRepo.moduleEnabled(ModuleId.srs) != srsWanted) {
       await appModel.setModuleEnabled(ModuleId.srs, srsWanted);
     }
     // 「至少保留一个导航模块」：用户之前在设置里关了首页、这里又把库页全取消，
@@ -664,7 +669,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
       applyOnboardingReviewMethod(
         method,
         setModuleEnabled: appModelNoUpdate.setModuleEnabled,
-        setMiningTarget: appModelNoUpdate.setSrsMiningTarget,
+        setMiningTarget: appModelNoUpdate.prefsRepo.setSrsMiningTarget,
         // 换笔记类型要先打开复习库（首次会建表、播种内置项），不让「下一步」等它。
         adoptFushiCard: () async => unawaited(_adoptFushiCard()),
       );
@@ -683,7 +688,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         stored,
       ], srsStoreCanonicalIds(store));
       if (srsCanonicalIdIn(canonical, stored) == store.lapisNoteTypeId) {
-        await appModelNoUpdate.setSrsMiningNoteTypeId('');
+        await appModelNoUpdate.prefsRepo.setSrsMiningNoteTypeId('');
       }
     } on Exception catch (e, stack) {
       // 复习库打不开时制卡照样回落默认（见 resolveSrsMiningDestination），只留痕。
@@ -759,7 +764,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   /// 查词教程用的练习句子：按已安装词典的词头语言挑，没有就按推荐包（日语）/
   /// 英语兜底。见 [onboardingSampleSentence]。
   String get _sampleSentence => onboardingSampleSentence(
-    dictionarySourceLanguages: appModel.dictionaries.map(
+    dictionarySourceLanguages: appModel.dictRepo.dictionaries.map(
       (Dictionary dictionary) => dictionary.effectiveSourceLanguage,
     ),
     recommendedPackSelected: _selected.contains(
@@ -1477,13 +1482,17 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
             OnboardingAction(
               icon: FushiIcons.globe,
               label: t.browser_extension_test_page_action,
-              description: appModel.fushiApiServerEnabled
+              description: appModel.prefsRepo.fushiApiServerEnabled
                   ? t.browser_extension_test_page_action_desc
                   : t.browser_extension_test_page_server_off,
               necessity: OnboardingActionNecessity.recommended,
-              onPressed: appModel.fushiApiServerEnabled
+              onPressed: appModel.prefsRepo.fushiApiServerEnabled
                   ? () => launchUrl(
-                      Uri.parse(appModel.browserExtensionTestPageUrl),
+                      Uri.parse(
+                        appModel
+                            .browserExtensionHost
+                            .browserExtensionTestPageUrl,
+                      ),
                       mode: LaunchMode.externalApplication,
                     )
                   : null,
@@ -1706,10 +1715,7 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
 
   Widget _buildWelcomeStep() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: appModel,
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     return _OnboardingStepList(
       children: <Widget>[
         OnboardingStepHero(
@@ -1739,11 +1745,11 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
           ),
           SizedBox(height: tokens.spacing.gap),
           ShellLayoutChoiceCards(
-            selected: appModel.shellContentLayout,
-            arrangement: appModel.shellBlockArrangement,
+            selected: appModel.themeNotifier.shellContentLayout,
+            arrangement: appModel.themeNotifier.shellBlockArrangement,
             covers: shellPreviewCoversOf(ref, appModel),
             onSelected: (ShellContentLayout layout) async {
-              await appModel.setShellContentLayout(layout);
+              await appModel.themeNotifier.setShellContentLayout(layout);
               if (mounted) setState(() {});
             },
           ),
@@ -2409,14 +2415,22 @@ class OnboardingProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final FushiSpringSpec spring = context.fushiMotion.spatialDefault;
-    final Color done = glass ? appleColorsOf(context).accent : colors.primary;
-    final Color track = glass
-        ? appleColorsOf(context).fill
-        : isEinkTheme(context)
-        ? colors.outlineVariant
-        : colors.secondaryContainer;
+    final _StepTrackStyle style = fushiStyleBySkin<_StepTrackStyle>(
+      context,
+      // M3E：secondaryContainer 轨（墨水屏 outlineVariant），当前段加粗到 8。
+      material: () => _StepTrackStyle(
+        track: isEinkTheme(context)
+            ? colors.outlineVariant
+            : colors.secondaryContainer,
+        currentHeight: 8,
+      ),
+      // Apple：systemFill 细轨，各段等高。
+      apple: () =>
+          _StepTrackStyle(track: appleColorsOf(context).fill, currentHeight: 4),
+    );
+    final Color done = FushiRoleColors.of(context).accent;
+    final Color track = style.track;
     return Semantics(
       label: '${current + 1} / $total',
       child: Padding(
@@ -2444,7 +2458,7 @@ class OnboardingProgressBar extends StatelessWidget {
                               duration: spring.duration,
                               curve: spring.curve,
                               // Apple 不做长高：iOS 分段指示是一条等粗细线。
-                              height: !glass && i == current ? 8 : 4,
+                              height: i == current ? style.currentHeight : 4,
                               decoration: BoxDecoration(
                                 color: i <= current ? done : track,
                                 borderRadius: tokens.radii.chipRadius,
@@ -2561,10 +2575,11 @@ class OnboardingStepHero extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        if (isGlassDesign(context))
-          FushiNeutralIconBadge(icon: icon, size: 64, iconSize: 32)
-        else
-          OnboardingHeroIllustration(icon: icon),
+        FushiSkinSwitch(
+          apple: (_) =>
+              FushiNeutralIconBadge(icon: icon, size: 64, iconSize: 32),
+          material: (_) => OnboardingHeroIllustration(icon: icon),
+        ),
         SizedBox(height: tokens.spacing.card),
         Text(title, style: type.headlineMediumEmphasized),
         SizedBox(height: tokens.spacing.gap),
@@ -2805,9 +2820,7 @@ class OnboardingFeatureTile extends StatelessWidget {
                         key: const ValueKey<String>(
                           'onboarding_feature_checked',
                         ),
-                        color: isGlassDesign(context)
-                            ? appleColorsOf(context).accent
-                            : colors.primary,
+                        color: FushiRoleColors.of(context).accent,
                       )
                     : DecoratedBox(
                         key: const ValueKey<String>(
@@ -3511,17 +3524,28 @@ class OnboardingSampleSentenceCard extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     // 示例句是卡片里的高亮信息块。M3E：tertiaryContainer 饱和色块（与主色的
     // 填充按钮区分开）；Apple：中性 tertiaryFill 填充，强调色只上在手势图标上。
-    final bool glass = isGlassDesign(context);
     final ColorScheme colors = theme.colorScheme;
-    final Color foreground = glass
-        ? fushiNeutralBlockForeground(context)
-        : colors.onTertiaryContainer;
-    final Color secondary = glass
-        ? fushiNeutralSecondaryForeground(context)
-        : colors.onTertiaryContainer.withValues(alpha: 0.78);
+    final _SampleBlockStyle style = fushiStyleBySkin<_SampleBlockStyle>(
+      context,
+      material: () => _SampleBlockStyle(
+        tone: FushiCardTone.tertiary,
+        foreground: colors.onTertiaryContainer,
+        secondary: colors.onTertiaryContainer.withValues(alpha: 0.78),
+        glyph: colors.onTertiaryContainer,
+      ),
+      apple: () => _SampleBlockStyle(
+        fill: fushiNeutralBlockColor(context),
+        tone: FushiCardTone.neutral,
+        foreground: fushiNeutralBlockForeground(context),
+        secondary: fushiNeutralSecondaryForeground(context),
+        glyph: fushiAccentForeground(context),
+      ),
+    );
+    final Color foreground = style.foreground;
+    final Color secondary = style.secondary;
     return FushiCard(
-      color: glass ? fushiNeutralBlockColor(context) : null,
-      tone: glass ? FushiCardTone.neutral : FushiCardTone.tertiary,
+      color: style.fill,
+      tone: style.tone,
       onTap: onTap,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -3529,11 +3553,7 @@ class OnboardingSampleSentenceCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              FushiIcon(
-                FushiIcons.touch,
-                size: 18,
-                color: glass ? fushiAccentForeground(context) : foreground,
-              ),
+              FushiIcon(FushiIcons.touch, size: 18, color: style.glyph),
               SizedBox(width: tokens.spacing.gap / 2),
               Text(
                 t.onboarding_sample_sentence_label,
@@ -3555,4 +3575,38 @@ class OnboardingSampleSentenceCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 引导页步骤条的两套外观：轨道色与当前段高度。
+@immutable
+final class _StepTrackStyle implements FushiSkinStyle {
+  const _StepTrackStyle({required this.track, required this.currentHeight});
+
+  /// 未到段的轨道色。
+  final Color track;
+
+  /// 当前段的高度（其余段 4）。
+  final double currentHeight;
+}
+
+/// 示例句高亮块的两套外观：M3E 是 tertiaryContainer 饱和色块（与主色的填充按钮
+/// 区分开）；Apple 是中性 tertiaryFill 填充，强调色只上在手势图标上。
+@immutable
+final class _SampleBlockStyle implements FushiSkinStyle {
+  const _SampleBlockStyle({
+    this.fill,
+    required this.tone,
+    required this.foreground,
+    required this.secondary,
+    required this.glyph,
+  });
+
+  /// 显式底色；null = 按 [tone] 取卡片色调底。
+  final Color? fill;
+  final FushiCardTone tone;
+  final Color foreground;
+  final Color secondary;
+
+  /// 手势图标色。
+  final Color glyph;
 }

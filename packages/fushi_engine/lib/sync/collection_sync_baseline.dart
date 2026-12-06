@@ -10,16 +10,14 @@ import 'package:fushi_engine/sync/sync_channel_scope.dart';
 
 const String kCollectionsSyncBaselineMsKey = 'sync_collections_baseline_ms';
 
-Future<String?> _readPref(FushiDatabase db, String key) => db.getPref(key);
-
 /// 未分账的旧键作为回退（分账之前写下的基线）。0 = 从未同步过。
 Future<int> readCollectionsSyncBaselineMs(
   FushiDatabase db,
   SyncChannelScope scope,
 ) async {
   final String? s =
-      await _readPref(db, scope.key(kCollectionsSyncBaselineMsKey)) ??
-      await _readPref(db, kCollectionsSyncBaselineMsKey);
+      await db.getPref(scope.key(kCollectionsSyncBaselineMsKey)) ??
+      await db.getPref(kCollectionsSyncBaselineMsKey);
   return s == null ? 0 : int.tryParse(s) ?? 0;
 }
 
@@ -27,5 +25,7 @@ Future<void> writeCollectionsSyncBaselineMs(
   FushiDatabase db,
   SyncChannelScope scope,
   int ms,
-) =>
-    db.putPrefStateRow(scope.key(kCollectionsSyncBaselineMsKey), ms.toString());
+) => db.putPrefRowUnstamped(
+  scope.key(kCollectionsSyncBaselineMsKey),
+  ms.toString(),
+);

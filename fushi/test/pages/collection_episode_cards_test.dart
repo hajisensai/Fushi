@@ -9,6 +9,8 @@ import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
 
@@ -39,7 +41,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(title),
-          videoPath: Value('/v/$title.mkv'),
+          videoPath: Value(rootRegistry.toStored('/v/$title.mkv')),
         ),
       );
     }
@@ -166,7 +168,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/e1'),
         title: const Value(longTitle),
-        videoPath: const Value('/v/Show 01.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 01.mkv')),
       ),
     );
     await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
@@ -367,9 +369,16 @@ void main() {
   testWidgets('集卡右键菜单「清除观看进度」只对有痕迹的集出现，点了真清行', (WidgetTester tester) async {
     useSurface(tester, const Size(1280, 1600));
     // e1 看完；e2 误点开看了两秒退出（用户实报形状）。
-    await db.updateVideoBookPosition('video/e1', 1400000, playedAt: 1000);
-    await db.markVideoCompleted('video/e1', DateTime(2026, 1, 1));
-    await db.updateVideoBookPosition('video/e2', 2000, playedAt: 2000);
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey('video/e1'), positionMs: 1400000, at: 1000);
+    await VideoProgressStore.of(db).markCompleted(
+      'video/e1',
+      at: (DateTime(2026, 1, 1)).millisecondsSinceEpoch,
+    );
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey('video/e2'), positionMs: 2000, at: 2000);
     await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 

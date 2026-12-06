@@ -18,11 +18,12 @@
 //                            修复 commit 记本次 push 的 sha（scope app），发布回填照常跟进；
 //            reason 'dropped' BUG 文件被删除 / 改号 / 标成 ❌ 未复现：open / in_progress → closed。
 //            只动 open / in_progress 的行；已结案的进 unchanged，没同步过的号进 missing。
-//   鉴权与其他 CI 接口相同（Bearer FEEDBACK_CI_TOKEN，feedback.js requireCi）。
+//   鉴权与其他 CI 接口相同（Bearer FEEDBACK_CI_TOKEN，credentials.js ciToken，路由表 FEEDBACK_ROUTES 声明）。
 //
 // 不扣 feedback 日预算（那是给用户提交的 300 条/天），只扣 write_rows。
 
 import { HttpError, randomId } from './util.js';
+import { DEVELOPER_ROLES_SQL } from './roles.js';
 import { spend } from './budget.js';
 import { FEEDBACK_LIMITS, MARK_FIXED_SQL, markFixedArgs, normalizeFixSha, ticketHash } from './feedback.js';
 
@@ -135,7 +136,7 @@ const DROP_SQL = [
 /** `as` → 唯一的开发者账户 id（署名不能猜：查不到 / 昵称重名都 400）。 */
 async function resolveDevAccount(env, who) {
   const rows = await env.DB.prepare(
-    "SELECT id FROM accounts WHERE role = 'dev' AND (id = ?1 OR nickname = ?1) LIMIT 2",
+    `SELECT id FROM accounts WHERE role IN ${DEVELOPER_ROLES_SQL} AND (id = ?1 OR nickname = ?1) LIMIT 2`,
   ).bind(who).all();
   if (rows.results.length !== 1) throw new HttpError(400, 'bad_account');
   return rows.results[0].id;

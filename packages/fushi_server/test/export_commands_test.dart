@@ -7,18 +7,19 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
-import 'package:args/args.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/export_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 void main() {
   late Directory tmp;
@@ -48,7 +49,10 @@ void main() {
     await res.create(recursive: true);
     await File(p.join(res.path, 'styles.css')).writeAsString('.x{}');
     // 本地音频库：登记格式与 app LocalAudioManager 同形（偏好 local_audio_dbs）。
-    final File audioDb = File(p.join(paths.support.path, 'local_audio_1.db'));
+    await paths.localAudioLibraries.create(recursive: true);
+    final File audioDb = File(
+      p.join(paths.localAudioLibraries.path, 'local_audio_1.db'),
+    );
     await audioDb.writeAsBytes(<int>[
       ...utf8.encode('SQLite format 3'),
       0,
@@ -75,13 +79,13 @@ void main() {
   });
 
   Future<int> export(List<String> args) {
-    final ExportModule module = ExportModule(out: out, err: err);
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    return module.run(
-      'export',
-      parser.parse(<String>['export', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+    final ExportModule module = ExportModule();
+    return runCliModule(
+      module,
+      <String>['export', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 
@@ -133,6 +137,63 @@ void main() {
       containsAll(<String>['manifest.json', 'resources/local_audio_1.db']),
     );
     expect(out.toString(), contains('NHK'));
+  });
+
+  group('audiobook 键换算（v183 I1 单一身份）', () {
+    late FushiDatabase db;
+    late _RecordingPackages packages;
+    setUp(() async {
+      db = FushiDatabase(paths.support.path);
+      packages = _RecordingPackages(db);
+      // BUG-4197：独立字幕书由 cue 生成了正文 EPUB，book_key 指向那本正文，wire 身份是 uid。
+      await db.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: 'srtbook_42',
+          title: 'solo',
+          srtPath: rootRegistry.toStored(p.join(tmp.path, 'solo.srt')),
+          importedAt: 1,
+          bookKey: const Value<String>('generated-body'),
+        ),
+      );
+      // EPUB 有声书的配对行。
+      await db.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: '${kEpubBackedSrtUidPrefix}K',
+          title: 'K',
+          srtPath: rootRegistry.toStored(p.join(tmp.path, 'k.srt')),
+          importedAt: 1,
+          bookKey: const Value<String>('K'),
+        ),
+      );
+    });
+    tearDown(() => db.close());
+
+    Future<String> exportedUid(String key) async {
+      await exportSyncAsset(
+        db: db,
+        packages: packages,
+        kind: ExportKind.audiobook,
+        key: key,
+        output: File(p.join(tmp.path, 'out-$key')),
+        dictionaryResourceRoot: paths.dictionaryResources,
+        localAudioEntries: () => const <LocalAudioDbEntry>[],
+      );
+      return packages.exported.removeLast();
+    }
+
+    test('wire 身份 / srt uid / 生成正文的 bookKey 都换算到同一本字幕书', () async {
+      expect(await exportedUid('srtbook_42'), 'srtbook_42');
+      expect(
+        await exportedUid('generated-body'),
+        'srtbook_42',
+        reason: '正文 bookKey 按阅读器同一口径换算（v182 getSrtBookByBookKey 能找到）',
+      );
+      expect(await exportedUid('K'), '${kEpubBackedSrtUidPrefix}K');
+      expect(
+        await exportedUid('${kEpubBackedSrtUidPrefix}K'),
+        '${kEpubBackedSrtUidPrefix}K',
+      );
+    });
   });
 
   test('找不到资产 = 66', () async {
@@ -195,4 +256,21 @@ void main() {
     expect(await export(<String>['books', 'x', '-o', 'y']), 64);
     expect(await export(<String>['dictionary', '-o', 'y']), 64);
   });
+}
+
+/// 只记下要导出哪本字幕书（键换算是被测对象，打包本身由引擎测试覆盖）。
+class _RecordingPackages extends SyncAssetPackageService {
+  _RecordingPackages(FushiDatabase db) : super(db: db);
+
+  final List<String> exported = <String>[];
+
+  @override
+  Future<File> exportAudioDatabasePackage({
+    required String srtBookUid,
+    required File outputFile,
+    String? bookKey,
+  }) async {
+    exported.add(srtBookUid);
+    return outputFile;
+  }
 }

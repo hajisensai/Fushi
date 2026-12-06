@@ -77,7 +77,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('a'),
         title: const Value<String>('a'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       ),
     );
     bool built = false;

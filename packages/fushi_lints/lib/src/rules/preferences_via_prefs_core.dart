@@ -1,13 +1,15 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/preferences_via_prefs_core.dart';
 import '../ratchet.dart';
+import '../syntactic_receiver.dart';
 import 'not_loaded_throws.dart';
+import 'sql_text.dart';
 
 /// `preferences` 表只经偏好的单一入口读写，偏好不靠「装载了没有」改道（架构重构 F2 / F4）。
 ///
@@ -24,7 +26,7 @@ import 'not_loaded_throws.dart';
 ///   manager（按声明库认）。`batch` / `all().get()` / `deleteAll()` / `managers` 都得先
 ///   拿到它；lambda 形参 `(t) => t.key...` 不是 getter，不重复计数。
 /// * `sql`——**不变式：交给执行原语的 SQL 文本求值后，没有一个表引用（去掉 schema 限定与
-///   引号后的表标识符）是 `preferences`。** 只看值流到执行原语的字符串（[_SqlSinks]：
+///   引号后的表标识符）是 `preferences`。** 只看值流到执行原语的字符串（[SqlSinks]：
 ///   drift / sqlite3 里收 SQL 文本的方法的第一个位置实参，按已解析元素认；值经本库的
 ///   变量、函数返回值、本库函数的形参、条件式分支、集合字面量 + for-in、dart:core 字符串 /
 ///   `Iterable` 上返回字符串的方法如 `trim` / `join` / `replaceAll` 流过去），报错
@@ -65,7 +67,9 @@ import 'not_loaded_throws.dart';
 ///     专用类型都算，无关类型不算），按 Dart 语义只看源码顺序里第一个覆盖它的子句，那个子句
 ///     只经 `rethrow` / `throw` 离开（日志 / 清理后重抛、`on PrefsNotLoadedError { rethrow; }`）
 ///     就不算接住、失败继续往外走（这样的包装函数本身也派生成「没就绪就抛」）；每次访问只计在
-///     最内层接住它的 `try` 上。
+///     最内层接住它的 `try` 上。接住它的子句体只有一句对 `@failureOutlet` 出口的调用、`try` 又是
+///     终态（返回 `void` / `Future<void>` 的具名函数体的最后一条语句）时，这个 `try` 按调用方计
+///     一处、不按访问计；出口的声明本身不计（见 [_Collector.visitTryStatement]）。
 ///   - 宿主缺席的另一种问法：按祖先探一下有没有 riverpod 的 `ProviderScope` /
 ///     `UncontrolledProviderScope`（`BuildContext` 的
 ///     `getElementForInheritedWidgetOfExactType` / `dependOnInheritedWidgetOfExactType` /
@@ -117,15 +121,12 @@ class PreferencesViaPrefsCoreRule extends RatchetedRule {
     'package:fushi_core/src/prefs/prefs_core.dart',
   );
 
-  /// 求值时代替运行期值的占位记号（源码里的 SQL 不会含 NUL）。
-  static const String runtimeValue = '\u0000';
-
   static const LintCode code = LintCode(
     ruleName,
     "Don't touch the preferences table outside the preference entry ({0}): {1}",
     correctionMessage:
         'Read and write preferences through FushiDatabase.getPref / '
-        'getPrefsByPrefix / setPref / putPrefStateRow / deletePrefStateRows / '
+        'getPrefsByPrefix / setPref / putPrefRowUnstamped / deletePrefs / '
         'writePrefRowsDirect / watchPref* (database_prefs_media.part.dart), or '
         'through PrefsCore (appPrefsCore(db) / prefsRepo / prefProvider). Read '
         'preferences directly after initialisation instead of branching on the '
@@ -174,15 +175,15 @@ class PreferencesViaPrefsCoreRule extends RatchetedRule {
     required List<CompilationUnit> libraryUnits,
     required NotLoadedThrows? throws,
   }) {
-    final _FinalInitializers finals = _FinalInitializers();
+    final FinalInitializers finals = FinalInitializers();
     unit.accept(finals);
     final _LoadStateFlow flow = _LoadStateFlow.of(libraryUnits);
     final _Collector collector = _Collector(
       path,
-      finals.map,
+      SqlTextEvaluator(finals.map),
       flow,
       throws,
-      _SqlSinks(libraryUnits),
+      SqlSinks(libraryUnits),
     );
     unit.accept(collector);
     return collector.sites;
@@ -198,385 +199,10 @@ class PreferencesViaPrefsCoreRule extends RatchetedRule {
 
   /// [text]（求值后的 SQL）里表标识符是 `preferences` 的表引用个数。
   static int preferencesTableRefs(String text) =>
-      _SqlTables(_sqlTokens(text)).count();
-}
-
-// ── sql：SQL 词法 ───────────────────────────────────────────────────────────
-
-enum _Tok { ident, placeholder, dot, comma, open, close, other }
-
-final class _SqlToken {
-  const _SqlToken(this.kind, this.text);
-
-  final _Tok kind;
-
-  /// 标识符去掉引号后的原文（关键字比较时转大写）。
-  final String text;
-
-  String get upper => text.toUpperCase();
-}
-
-final RegExp _sqlLexeme = RegExp(
-  r"\s+|--[^\n]*|/\*[\s\S]*?\*/|'(?:[^']|'')*'?|"
-  r'"(?:[^"]|"")*"?|`[^`]*`?|\[[^\]]*\]?|\u0000|[A-Za-z_$][\w$]*|\d+|[\s\S]',
-);
-
-List<_SqlToken> _sqlTokens(String text) {
-  final List<_SqlToken> out = <_SqlToken>[];
-  for (final RegExpMatch m in _sqlLexeme.allMatches(text)) {
-    final String s = m[0]!;
-    final String c = s[0];
-    if (s.trim().isEmpty || s.startsWith('--') || s.startsWith('/*')) continue;
-    if (c == "'") continue; // 字符串字面量：里面的词不是表引用。
-    if (c == '"' || c == '`' || c == '[') {
-      final String close = c == '[' ? ']' : c;
-      final String body = s.length >= 2 && s.endsWith(close)
-          ? s.substring(1, s.length - 1)
-          : s.substring(1);
-      out.add(_SqlToken(_Tok.ident, body));
-    } else if (s == PreferencesViaPrefsCoreRule.runtimeValue) {
-      out.add(const _SqlToken(_Tok.placeholder, ''));
-    } else if (RegExp(r'^[A-Za-z_$]').hasMatch(s)) {
-      out.add(_SqlToken(_Tok.ident, s));
-    } else {
-      out.add(
-        _SqlToken(switch (s) {
-          '.' => _Tok.dot,
-          ',' => _Tok.comma,
-          '(' => _Tok.open,
-          ')' => _Tok.close,
-          _ => _Tok.other,
-        }, s),
-      );
-    }
-  }
-  return out;
-}
-
-/// 在词法单元上找表引用：表关键字后面读一个（`FROM` 后面按逗号读一串）表引用，
-/// 表引用 = 可选 schema 限定（标识符或占位后跟 `.`）+ 表标识符 + 可选别名。
-final class _SqlTables {
-  _SqlTables(this.tokens);
-
-  final List<_SqlToken> tokens;
-
-  static const Set<String> _aliasStops = <String>{
-    'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'CROSS', 'FULL', //
-    'NATURAL', 'ON', 'USING', 'GROUP', 'ORDER', 'LIMIT', 'UNION', 'EXCEPT',
-    'INTERSECT', 'SET', 'VALUES', 'SELECT', 'DEFAULT', 'AS', 'HAVING',
-    'WINDOW', 'RETURNING', 'ADD', 'RENAME', 'DROP', 'INDEXED', 'NOT', 'DO',
-  };
-
-  int count() {
-    int n = 0;
-    bool indexOrTrigger = false;
-    for (int i = 0; i < tokens.length; i++) {
-      final _SqlToken t = tokens[i];
-      if (t.text == ';') indexOrTrigger = false;
-      if (t.kind != _Tok.ident) continue;
-      final String k = t.upper;
-      if (k == 'INDEX' || k == 'TRIGGER') indexOrTrigger = true;
-      if (k == 'FROM') {
-        n += _tableList(i + 1);
-      } else if (k == 'JOIN' || k == 'INTO') {
-        n += _isPreferences(i + 1) ? 1 : 0;
-      } else if (k == 'UPDATE') {
-        int j = i + 1;
-        if (_word(j) == 'OR') j += 2;
-        // 触发器的 `AFTER UPDATE ON t` / `UPDATE OF col ON t` 由 ON 计。
-        if (_word(j) != 'ON' && _word(j) != 'OF') {
-          n += _isPreferences(j) ? 1 : 0;
-        }
-      } else if (k == 'TABLE') {
-        int j = i + 1;
-        if (_word(j) == 'IF') {
-          j += 1;
-          if (_word(j) == 'NOT') j += 1;
-          if (_word(j) == 'EXISTS') j += 1;
-        }
-        n += _isPreferences(j) ? 1 : 0;
-      } else if (k == 'TO' && i > 0 && tokens[i - 1].upper == 'RENAME') {
-        n += _isPreferences(i + 1) ? 1 : 0;
-      } else if (k == 'ON' && indexOrTrigger) {
-        n += _isPreferences(i + 1) ? 1 : 0;
-      }
-    }
-    return n;
-  }
-
-  String? _word(int i) => i < tokens.length && tokens[i].kind == _Tok.ident
-      ? tokens[i].upper
-      : null;
-
-  /// `FROM` 后面的表列表：逗号分隔，每项一个表引用或子查询。
-  int _tableList(int start) {
-    int n = 0;
-    int i = start;
-    while (i < tokens.length) {
-      if (tokens[i].kind == _Tok.open) {
-        i = _skipParens(i);
-      } else {
-        if (_isPreferences(i)) n++;
-        i = _afterTableRef(i);
-      }
-      // 别名：`AS x` 或紧跟的一个非关键字标识符。
-      if (_word(i) == 'AS') i += 2;
-      if (i < tokens.length &&
-          (tokens[i].kind == _Tok.ident &&
-                  !_aliasStops.contains(tokens[i].upper) ||
-              tokens[i].kind == _Tok.placeholder)) {
-        i++;
-      }
-      if (i < tokens.length && tokens[i].kind == _Tok.comma) {
-        i++;
-        continue;
-      }
-      break;
-    }
-    return n;
-  }
-
-  int _skipParens(int open) {
-    int depth = 0;
-    for (int i = open; i < tokens.length; i++) {
-      if (tokens[i].kind == _Tok.open) depth++;
-      if (tokens[i].kind == _Tok.close && --depth == 0) return i + 1;
-    }
-    return tokens.length;
-  }
-
-  /// [i] 起的表引用结束后的下标（`schema . table` 或 `table`）。
-  int _afterTableRef(int i) {
-    if (i + 2 < tokens.length &&
-        _isName(tokens[i]) &&
-        tokens[i + 1].kind == _Tok.dot &&
-        _isName(tokens[i + 2])) {
-      return i + 3;
-    }
-    return i < tokens.length && _isName(tokens[i]) ? i + 1 : i;
-  }
-
-  static bool _isName(_SqlToken t) =>
-      t.kind == _Tok.ident || t.kind == _Tok.placeholder;
-
-  /// [i] 起的表引用的表标识符是不是 `preferences`。
-  bool _isPreferences(int i) {
-    final int end = _afterTableRef(i);
-    if (end == i) return false;
-    final _SqlToken table = tokens[end - 1];
-    return table.kind == _Tok.ident &&
-        table.text.toLowerCase() == 'preferences';
-  }
-}
-
-// ── sql：SQL 文本流到执行原语 ───────────────────────────────────────────────
-
-/// 字符串的值能不能流到执行 SQL 的原语（见规则文档 sql）：只有交给执行原语的才是 SQL
-/// 文本，报错信息、日志、注释式散文里的 `from preferences` 不是。
-///
-/// 执行原语按已解析元素认：声明在 drift / sqlite3 里、名字是执行 SQL 文本的那几个方法
-/// （[_executors]）的第一个位置实参。值的流动按本库（含全部 part）的数据流：
-/// 括号 / 条件式分支 / `??` / `as` 原样传；变量的初始化式与赋值右边 → 读这个变量的地方；
-/// 函数 / 方法的返回值 → 调用它的地方；本库函数的实参 → 对应形参被读的地方；集合字面量
-/// 的元素 → 集合，集合被 `for-in` 遍历 → 循环变量。字符串插值 / `+` 拼进更长的串不算流动
-/// （外层串整串求值、自己判，见 [_Collector._text]）。
-final class _SqlSinks {
-  _SqlSinks(this.units);
-
-  final List<CompilationUnit> units;
-
-  /// drift（`customSelect` 等、执行器的 `run*`、`Migrator.issueCustomQuery`）与 sqlite3
-  /// （`execute` / `select` / `prepare*`）里收 SQL 文本的方法。
-  static const Set<String> _executors = <String>{
-    'customSelect', 'customStatement', 'customUpdate', 'customInsert', //
-    'customWriteReturning', 'runSelect', 'runCustom', 'runInsert',
-    'runUpdate', 'runDelete', 'issueCustomQuery', 'execute', 'select',
-    'prepare', 'prepareMultiple',
-  };
-
-  static const Set<String> _sqlPackages = <String>{'drift', 'sqlite3'};
-
-  late final Map<Element, List<SimpleIdentifier>> _reads = _index();
-  final Map<Element, bool> _memo = <Element, bool>{};
-
-  Map<Element, List<SimpleIdentifier>> _index() {
-    final _ReadIndex index = _ReadIndex();
-    for (final CompilationUnit u in units) {
-      u.accept(index);
-    }
-    return index.reads;
-  }
-
-  /// [value] 的值能不能流到执行原语的 SQL 实参。
-  bool reaches(Expression value) {
-    AstNode child = value;
-    AstNode? p = value.parent;
-    while (p != null) {
-      if (p is ParenthesizedExpression ||
-          p is AsExpression ||
-          p is NamedArgument ||
-          p is ConditionalExpression && !identical(p.condition, child) ||
-          p is BinaryExpression && p.operator.lexeme == '??') {
-        child = p;
-        p = p.parent;
-        continue;
-      }
-      // 字符串上的变换（`sql.trim()`、`.replaceAll(…)`、`[...].join(';')`）：接收者的文本
-      // 流到结果里。按已解析元素认：dart:core 的 `String` / `Iterable` 上返回 `String` 的
-      // 实例方法。
-      if (p is MethodInvocation &&
-          identical(p.target, child) &&
-          _isTextTransform(p.methodName.element)) {
-        child = p;
-        p = p.parent;
-        continue;
-      }
-      if (p is ArgumentList) return _argument(child as Argument, p);
-      if (p is VariableDeclaration && identical(p.initializer, child)) {
-        return _variable(p.declaredFragment?.element);
-      }
-      if (p is AssignmentExpression && identical(p.rightHandSide, child)) {
-        return _variable(p.writeElement);
-      }
-      if (p is ExpressionFunctionBody || p is ReturnStatement) {
-        return _variable(_functionOf(p));
-      }
-      if (p is ListLiteral || p is SetOrMapLiteral) {
-        return reaches(p as Expression);
-      }
-      // 被 for-in 遍历的集合：元素流到循环变量。
-      if (p is ForEachPartsWithDeclaration && identical(p.iterable, child)) {
-        return _variable(p.loopVariable.declaredFragment?.element);
-      }
-      return false;
-    }
-    return false;
-  }
-
-  bool _argument(Argument arg, ArgumentList list) {
-    final AstNode? call = list.parent;
-    if (call is MethodInvocation &&
-        identical(list.arguments.firstOrNull, arg) &&
-        _isExecutor(call.methodName.element)) {
-      return true;
-    }
-    // 本库函数 / 方法 / 构造函数的形参：看它被读的地方（按位置 / 名字对到被调声明的形参）。
-    final Element? callee = switch (call) {
-      MethodInvocation() => call.methodName.element,
-      InstanceCreationExpression() => call.constructorName.element,
-      FunctionExpressionInvocation() => call.element,
-      _ => null,
-    };
-    if (callee is! ExecutableElement) return false;
-    final List<FormalParameterElement> params =
-        callee.baseElement.formalParameters;
-    if (arg is NamedArgument) {
-      for (final FormalParameterElement f in params) {
-        if (f.isNamed && f.name == arg.name.lexeme) return _variable(f);
-      }
-      return false;
-    }
-    final int index = list.arguments
-        .where((Argument a) => a is! NamedArgument)
-        .toList()
-        .indexOf(arg);
-    final List<FormalParameterElement> positional = <FormalParameterElement>[
-      for (final FormalParameterElement f in params)
-        if (f.isPositional) f,
-    ];
-    return index >= 0 && index < positional.length
-        ? _variable(positional[index])
-        : false;
-  }
-
-  /// [element] 是不是 dart:core 的 `String` / `Iterable` 上返回 `String` 的实例方法（接收者
-  /// 的文本流进结果：`trim` / `replaceAll` / `toLowerCase` / `join` 等）。
-  static bool _isTextTransform(Element? element) {
-    final Element? e = element?.baseElement;
-    if (e is! MethodElement || e.isStatic) return false;
-    final Element? owner = e.enclosingElement;
-    if (owner is! InterfaceElement ||
-        !e.library.isDartCore ||
-        !const <String>{'String', 'Iterable'}.contains(owner.name)) {
-      return false;
-    }
-    final DartType ret = e.returnType;
-    return ret is InterfaceType && ret.isDartCoreString;
-  }
-
-  static bool _isExecutor(Element? element) {
-    if (element is! MethodElement || !_executors.contains(element.name)) {
-      return false;
-    }
-    final Uri uri = element.library.uri;
-    return uri.isScheme('package') &&
-        uri.pathSegments.isNotEmpty &&
-        _sqlPackages.contains(uri.pathSegments.first);
-  }
-
-  /// [element]（变量 / 形参 / 函数）的值被读（调用）的地方有没有一处流到执行原语。
-  bool _variable(Element? element) {
-    final Element? key = _canon(element?.baseElement);
-    if (key == null) return false;
-    final bool? hit = _memo[key];
-    if (hit != null) return hit;
-    _memo[key] = false; // 环：正在求的当流不到。
-    bool r = false;
-    for (final SimpleIdentifier read in _reads[key] ?? const []) {
-      if (_readReaches(read)) {
-        r = true;
-        break;
-      }
-    }
-    return _memo[key] = r;
-  }
-
-  bool _readReaches(SimpleIdentifier read) {
-    final AstNode? parent = read.parent;
-    // 调用：值是调用的结果。
-    Expression use = read;
-    if (parent is MethodInvocation && identical(parent.methodName, read)) {
-      use = parent;
-    } else if (parent is PrefixedIdentifier &&
-        identical(parent.identifier, read)) {
-      use = parent;
-    } else if (parent is PropertyAccess &&
-        identical(parent.propertyName, read)) {
-      use = parent;
-    }
-    return reaches(use);
-  }
-
-  static Element? _functionOf(AstNode node) {
-    final FunctionBody? body = node.thisOrAncestorOfType<FunctionBody>();
-    final AstNode? owner = body?.parent;
-    if (owner is MethodDeclaration) return owner.declaredFragment?.element;
-    if (owner is FunctionExpression) {
-      final AstNode? decl = owner.parent;
-      if (decl is FunctionDeclaration) return decl.declaredFragment?.element;
-    }
-    return null;
-  }
-}
-
-/// 一个库里每个元素（归一到变量）被读 / 调用的名字节点。
-class _ReadIndex extends RecursiveAstVisitor<void> {
-  final Map<Element, List<SimpleIdentifier>> reads =
-      <Element, List<SimpleIdentifier>>{};
-
-  @override
-  void visitSimpleIdentifier(SimpleIdentifier node) {
-    if (node.inDeclarationContext() || !node.inGetterContext()) return;
-    final Element? key = _canon(node.element?.baseElement);
-    if (key != null) (reads[key] ??= <SimpleIdentifier>[]).add(node);
-  }
+      SqlTables(sqlTokens(text), 'preferences').count();
 }
 
 // ── ready-check：装载状态的局部数据流 ─────────────────────────────────────
-
-/// 引用 / 声明归一：getter / setter 归到它们的变量，别的原样。
-Element? _canon(Element? element) =>
-    element is PropertyAccessorElement ? element.variable : element;
 
 /// 一个编译单元里由装载状态派生出来的局部值（见规则文档 ready-check）。
 final class _LoadStateFlow {
@@ -626,7 +252,7 @@ final class _LoadStateFlow {
     if (element is InterfaceElement || element is ConstructorElement) {
       return false;
     }
-    final Element? canon = _canon(element);
+    final Element? canon = canonElement(element);
     final bool source = hasLoadState(element);
     if (!source && (canon == null || !derived.contains(canon))) return false;
     if (!node.inGetterContext()) return false;
@@ -681,7 +307,7 @@ final class _LoadStateFlow {
       return true;
     }
     if (parent is MethodInvocation) {
-      return identical(child, parent.target) ||
+      return identical(child, syntacticReceiver(parent)) ||
           identical(child, parent.methodName);
     }
     if (parent is FunctionExpressionInvocation) {
@@ -729,11 +355,11 @@ final class _LoadStateFlow {
 }
 
 /// 传播目标与流进它的表达式：变量的初始化式、赋值右边、函数的返回值。
-class _FlowTargets extends RecursiveAstVisitor<void> {
+class _FlowTargets extends CodeVisitor {
   final List<(Element, AstNode)> items = <(Element, AstNode)>[];
 
   void _add(Element? target, AstNode expr) {
-    final Element? canon = _canon(target);
+    final Element? canon = canonElement(target);
     if (canon != null) items.add((canon, expr));
   }
 
@@ -776,7 +402,7 @@ class _FlowTargets extends RecursiveAstVisitor<void> {
 }
 
 /// 一个函数体自己的 `return e`（闭包与局部函数的不算）。
-class _Returns extends RecursiveAstVisitor<void> {
+class _Returns extends CodeVisitor {
   final List<Expression> values = <Expression>[];
 
   @override
@@ -789,7 +415,7 @@ class _Returns extends RecursiveAstVisitor<void> {
   }
 }
 
-class _Finder extends RecursiveAstVisitor<void> {
+class _Finder extends CodeVisitor {
   _Finder(this.flow);
 
   final _LoadStateFlow flow;
@@ -804,34 +430,14 @@ class _Finder extends RecursiveAstVisitor<void> {
   }
 }
 
-/// 本文件里声明的 final（非 late、非 const）变量 → 初始化式：数据流上它的值就是这个
-/// 表达式（const 变量直接取常量值，不走这里）。
-class _FinalInitializers extends RecursiveAstVisitor<void> {
-  final Map<Element, Expression> map = <Element, Expression>{};
-
-  @override
-  void visitVariableDeclaration(VariableDeclaration node) {
-    final Element? element = node.declaredFragment?.element;
-    final Expression? init = node.initializer;
-    if (element is VariableElement &&
-        init != null &&
-        element.isFinal &&
-        !element.isLate &&
-        !element.isConst) {
-      map[element] = init;
-    }
-    super.visitVariableDeclaration(node);
-  }
-}
-
-class _Collector extends RecursiveAstVisitor<void> {
-  _Collector(this.path, this.finals, this.flow, this.throws, this.sinks);
+class _Collector extends CodeVisitor {
+  _Collector(this.path, this.sqlText, this.flow, this.throws, this.sinks);
 
   final String path;
-  final Map<Element, Expression> finals;
+  final SqlTextEvaluator sqlText;
   final _LoadStateFlow flow;
   final NotLoadedThrows? throws;
-  final _SqlSinks sinks;
+  final SqlSinks sinks;
   final List<RuleSite> sites = <RuleSite>[];
 
   void _add(AstNode node, String kind, String detail) {
@@ -839,15 +445,32 @@ class _Collector extends RecursiveAstVisitor<void> {
     sites.add(RuleSite(node, kind, detail));
   }
 
-  @override
-  void visitComment(Comment node) {}
-
   /// `@throwsUntilLoaded` 只补派生看不见的地方：抽象 / external 成员（没有体）与返回
   /// riverpod provider 的函数（不经返回值追到 provider）。有体的成员由体派生，再标就是
   /// 与派生漂移的第二份真相（复审 wave1i nit），一律报、不吃额度。
   @override
   void visitAnnotation(Annotation node) {
     final DartType? type = node.elementAnnotation?.computeConstantValue()?.type;
+    // 失败出口（fushi_core 的 `FailureOutlet`）：计数在每个把失败交给它的 `try` 上（见
+    // [visitTryStatement]），声明本身不计。只有方法 / 函数能当出口（catch 体对它的调用才认得出来），
+    // 标在别处一律报、不吃额度。
+    if (type is InterfaceType &&
+        type.element.name == 'FailureOutlet' &&
+        type.element.library.uri == loadStateLibrary) {
+      final AstNode? declaration = node.parent;
+      if (declaration is! MethodDeclaration &&
+          declaration is! FunctionDeclaration) {
+        sites.add(
+          RuleSite(
+            node,
+            PreferencesViaPrefsCore.readyCheck,
+            '@failureOutlet only marks a method or function: a catch clause '
+            'hands its failure to an outlet by calling it',
+            allowable: false,
+          ),
+        );
+      }
+    }
     if (type is InterfaceType &&
         type.element.name == 'ThrowsUntilLoaded' &&
         type.element.library.uri == loadStateLibrary &&
@@ -962,7 +585,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   bool _isDerived(Element? element) {
-    final Element? canon = _canon(element);
+    final Element? canon = canonElement(element);
     return canon != null && flow.derived.contains(canon);
   }
 
@@ -1006,15 +629,32 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   /// 靠异常问：`try` 体里（闭包体不算）一次会抛的访问，最内层接得住它的就是这个 `try`，
   /// 计一处（两种失败任一种算，同一处不重复计）。
+  ///
+  /// 例外是「交给失败出口」（fushi_core 的 `@failureOutlet`）：接住它的子句体只有一句对出口的调用、
+  /// 并且这个 `try` 是终态（[_terminal]：catch 之后控制流直接落到函数结束、函数不返回值），失败在
+  /// 出口落成用户看得见的终态，没有一条路能把默认值带出去——这个 `try` 按调用方计**一处**（报在
+  /// 对出口的调用上），不按访问计。不是终态的（catch 之后还有语句、函数有返回值）照常按访问计：
+  /// 交给出口之后再 `return v` 就是拿默认值冒充用户设置。
   @override
   void visitTryStatement(TryStatement node) {
     final NotLoadedThrows? t = throws;
     if (t != null && node.catchClauses.isNotEmpty) {
+      final bool terminal = _terminal(node);
+      AstNode? handOff;
       for (final ThrowSite site in t.sitesOf(node.body)) {
-        final bool asked = NotLoadedFailure.values.any(
-          (NotLoadedFailure f) =>
-              identical(t.escape(site.node, f), node) && t.throwsAt(site, f),
-        );
+        bool asked = false;
+        for (final DerivedFailure f in DerivedFailure.notLoaded) {
+          if (!identical(t.escape(site.node, f), node) ||
+              !t.throwsAt(site, f)) {
+            continue;
+          }
+          final Block handler = t.catchingClause(node, f)!.body;
+          if (terminal && handlerHandsToOutlet(handler)) {
+            handOff ??= handler.statements.single;
+          } else {
+            asked = true;
+          }
+        }
         if (asked) {
           _add(
             site.node,
@@ -1024,8 +664,41 @@ class _Collector extends RecursiveAstVisitor<void> {
           );
         }
       }
+      if (handOff != null) {
+        _add(
+          handOff,
+          PreferencesViaPrefsCore.readyCheck,
+          'handing the not-loaded failure to a failure outlet is a lifecycle '
+          'gate: register the terminal state the user sees (never defaults)',
+        );
+      }
     }
     super.visitTryStatement(node);
+  }
+
+  /// [node] 是不是终态的 `try`：它是具名方法 / 函数块体的最后一条语句（catch 之后没有可达语句，
+  /// 直接落到函数结束），那个函数返回 `void` / `Future<void>`（没有返回值能把默认值带给调用方）。
+  /// 闭包、嵌套在别的语句里的 `try` 都不是。
+  static bool _terminal(TryStatement node) {
+    final AstNode? block = node.parent;
+    if (block is! Block || !identical(block.statements.last, node)) {
+      return false;
+    }
+    final AstNode? body = block.parent;
+    if (body is! BlockFunctionBody || body.isGenerator) return false;
+    final AstNode? owner = body.parent;
+    final ExecutableElement? element = switch (owner) {
+      MethodDeclaration() => owner.declaredFragment?.element,
+      FunctionExpression(parent: final FunctionDeclaration declaration) =>
+        declaration.declaredFragment?.element,
+      _ => null,
+    };
+    final DartType? ret = element?.returnType;
+    if (ret is VoidType) return true;
+    return ret is InterfaceType &&
+        ret.isDartAsyncFuture &&
+        ret.typeArguments.length == 1 &&
+        ret.typeArguments.single is VoidType;
   }
 
   @override
@@ -1048,24 +721,16 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitBinaryExpression(BinaryExpression node) {
-    if (_isConcat(node)) _sqlRoot(node);
+    if (SqlTextEvaluator.isConcat(node)) _sqlRoot(node);
     super.visitBinaryExpression(node);
   }
 
   /// [node] 是最外层的字符串表达式时，整串求值后切词计数一次；它的片段（相邻字面量的
   /// 一段、插值里的表达式、`+` 的操作数）不是最外层，不会再算。
   void _sqlRoot(Expression node) {
-    AstNode? parent = node.parent;
-    while (parent is ParenthesizedExpression) {
-      parent = parent.parent;
-    }
-    if (parent is AdjacentStrings ||
-        parent is InterpolationExpression ||
-        (parent is BinaryExpression && _isConcat(parent))) {
-      return;
-    }
+    if (!SqlTextEvaluator.isRoot(node)) return;
     final int n = PreferencesViaPrefsCoreRule.preferencesTableRefs(
-      _text(node, <Element>{}),
+      sqlText.text(node),
     );
     if (n == 0 || !sinks.reaches(node)) return;
     for (int i = 0; i < n; i++) {
@@ -1074,59 +739,6 @@ class _Collector extends RecursiveAstVisitor<void> {
         PreferencesViaPrefsCore.sql,
         'raw SQL on the preferences table bypasses the preference cache',
       );
-    }
-  }
-
-  static bool _isConcat(BinaryExpression node) =>
-      node.operator.lexeme == '+' &&
-      (node.staticType?.isDartCoreString ?? false);
-
-  /// [node] 求值后的字符串；运行期才知道的部分换成占位记号。
-  String _text(Expression node, Set<Element> visiting) {
-    final Expression e = node.unParenthesized;
-    if (e is SimpleStringLiteral) return e.value;
-    if (e is AdjacentStrings) {
-      return <String>[
-        for (final StringLiteral s in e.strings) _text(s, visiting),
-      ].join();
-    }
-    if (e is StringInterpolation) {
-      return <String>[
-        for (final InterpolationElement part in e.elements)
-          switch (part) {
-            InterpolationString() => part.value,
-            InterpolationExpression() => _text(part.expression, visiting),
-          },
-      ].join();
-    }
-    if (e is BinaryExpression && _isConcat(e)) {
-      return _text(e.leftOperand, visiting) + _text(e.rightOperand, visiting);
-    }
-    return _variableText(e, visiting) ??
-        PreferencesViaPrefsCoreRule.runtimeValue;
-  }
-
-  /// [e] 引用的变量的字符串值：const 取常量值，本文件里有初始化式的 final 取初始化式
-  /// 求值的结果。别的（参数、可变变量、调用……）返回 null。
-  String? _variableText(Expression e, Set<Element> visiting) {
-    final Element? referenced = switch (e) {
-      Identifier() => e.element,
-      PropertyAccess() => e.propertyName.element,
-      _ => null,
-    };
-    final Element? variable = referenced is PropertyAccessorElement
-        ? referenced.variable
-        : referenced;
-    if (variable is! VariableElement) return null;
-    if (variable.isConst) {
-      return variable.computeConstantValue()?.toStringValue();
-    }
-    final Expression? init = finals[variable];
-    if (init == null || !visiting.add(variable)) return null;
-    try {
-      return _text(init, visiting);
-    } finally {
-      visiting.remove(variable);
     }
   }
 

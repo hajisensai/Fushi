@@ -69,13 +69,19 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(file),
-      videoPath: Value<String>('/a/$file'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/a/$file')),
     ),
   );
 
   setUp(() async {
     readonly = false;
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：库向只读判据登记（生产是 AppModel 的那一个）。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(
+        StorageReadonlyAuthority(() => readonly),
+      ),
+    );
     shelf = LibraryCtlShelf(
       db: db,
       galgameRepo: GalgameRepository(db),
@@ -85,7 +91,7 @@ void main() {
       database: () => db,
       shelf: () => shelf,
       aiSettings: _NoAi.new,
-      isReadonly: () => readonly,
+      gates: OpGates.fake(readonly: () => readonly),
     );
     collectionId = await db.createMediaCollection(
       'Show',
@@ -112,7 +118,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(method: method, path: path, params: params, body: body),
       );
     }
@@ -241,7 +247,11 @@ void main() {
           'keys': <String>['video:v1'],
         },
       ),
-      _status(422),
+      throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 422)
+            .having((CtlFailure f) => f.code, 'code', 'rejected'),
+      ),
     );
     await expectLater(
       call(
@@ -249,7 +259,11 @@ void main() {
         '$kCollectionCtlRoot/$collectionId/sort',
         body: <String, Object?>{'by': 'title'},
       ),
-      _status(422),
+      throwsA(
+        isA<CtlFailure>()
+            .having((CtlFailure f) => f.status, 'status', 422)
+            .having((CtlFailure f) => f.code, 'code', 'rejected'),
+      ),
     );
     final Map<String, Object?> dry =
         await call(
@@ -331,7 +345,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: '/x/$bookKey.epub',
-          extractDir: '/x/$bookKey',
+          extractDir: rootRegistry.toStored('/x/$bookKey'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,

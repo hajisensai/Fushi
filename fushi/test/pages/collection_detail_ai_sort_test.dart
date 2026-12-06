@@ -84,7 +84,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(file),
-          videoPath: Value<String>('/abs/$file'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$file')),
         ),
       );
       await db.addToCollection(collectionId, MediaKind.video, uid);

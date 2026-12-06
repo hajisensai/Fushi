@@ -1,3 +1,6 @@
+// tests-for-changes: third_party/universal_detector2_pod/UniversalDetector/**
+// tests-for-changes: third_party/universal_detector2_pod/external/uchardet/src/**
+
 import 'dart:convert';
 import 'dart:io';
 

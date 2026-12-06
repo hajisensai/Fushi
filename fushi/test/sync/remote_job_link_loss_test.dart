@@ -13,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
+import '../helpers/real_until.dart';
 
 const String _host = 'http://host-a.invalid:8080';
 
@@ -144,11 +145,12 @@ void main() {
           .where((HostJobRunning r) => r.reconnecting)
           .toList();
       expect(reconnecting, hasLength(1));
-      for (int i = 0; i < 50 && failuresAtDelete < 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(wire.where((String r) => r.startsWith('DELETE ')), hasLength(1));
+      await untilReal(
+        () => !(failuresAtDelete < 0),
+        what: '!(failuresAtDelete < 0)',
+      );
       expect(failuresAtDelete, 4, reason: '只在判定断连之后才清理');
+      expect(wire.where((String r) => r.startsWith('DELETE ')), hasLength(1));
     });
   });
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
@@ -42,7 +43,7 @@ Future<void> _tick() async {
 }
 
 /// 一台设备：自有 DB + deviceId，共享同一 FakeAssetStore（模拟同一云命名空间）。
-/// [syncCollections] 复刻编排器的云后端合集阶段（per-device 文件读-合-写）。
+/// [sync] 跑编排器的云后端合集阶段（清单内核，per-device 文件读-合-写）。
 class _Dev {
   _Dev(this.db, this.backend, this.tmp, this.deviceId);
   final FushiDatabase db;
@@ -68,7 +69,7 @@ class _Dev {
   Future<SyncRunReport> sync() async {
     await _tick();
     final SyncRunReport report = SyncRunReport();
-    await _orch.syncCollections(report);
+    await _orch.runKinds(report, const <SyncKindId>{SyncKindId.collections});
     await _tick();
     return report;
   }
@@ -131,7 +132,7 @@ void main() {
     );
     return <AssetEntry>[
       for (final AssetEntry e in children)
-        if (!e.isFolder && isCollectionsManifestName(e.name)) e,
+        if (!e.isFolder && kCollectionsManifestKind.isFileName(e.name)) e,
     ];
   }
 
@@ -440,7 +441,7 @@ void main() {
         // 预置一份旧单文件 collections.json（per-device 布局前遗留），带 Fav{legacy}。
         await store.putJsonAsset(
           kSyncCollectionsNamespace,
-          kSyncCollectionsManifestName,
+          kCollectionsManifestKind.singleFileName!,
           const CollectionManifest(
             collections: <CollectionManifestEntry>[
               CollectionManifestEntry(
@@ -468,7 +469,7 @@ void main() {
         expect(
           await store.findAsset(
             kSyncCollectionsNamespace,
-            kSyncCollectionsManifestName,
+            kCollectionsManifestKind.singleFileName!,
           ),
           isNull,
           reason: 'finding1：吸收后删除旧单文件，消除永久陈旧源',
@@ -498,7 +499,7 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: '${work.path}/b/Bk/original.epub',
-          extractDir: '${work.path}/b/Bk',
+          extractDir: rootRegistry.toStored('${work.path}/b/Bk'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,

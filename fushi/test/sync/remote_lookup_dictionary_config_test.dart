@@ -12,6 +12,8 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
         RemoteLookupDictionaryConfig,
         kRemoteLookupDictionariesField,
         kRemoteLookupDictionaryConfigAppliedField;
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdentity, HostIdentityBook;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -78,22 +80,44 @@ void main() {
   tearDown(() => db.close());
 
   test('addFushiClientUrl：同一 host 的地址全关了查词时，新加的地址继承关', () async {
-    // 老配对没有 hostId：身份是去掉结尾 `/` 的地址，带 `/` 的写法是同一台 host。
+    // 老配对没有 hostId：身份按它实际用的配对凭据（这里是全局凭据 `tok`，批 3 B5
+    // [HostIdentity.of] 第 3 条）。手输的新地址同样回落全局凭据 ⇒ 同一台 host。h1 的
+    // 地址带自己的凭据，认领不到这些老地址。
     await repo.setFushiClientUrls(const <FushiClientUrl>[
       FushiClientUrl(url: 'http://old:1', lookupEnabled: false),
-      FushiClientUrl(url: 'http://lan:2', hostId: 'h1', lookupEnabled: false),
-      FushiClientUrl(url: 'http://wan:2', hostId: 'h1', lookupEnabled: false),
+      FushiClientUrl(
+        url: 'http://lan:2',
+        hostId: 'h1',
+        token: 'h1tok',
+        lookupEnabled: false,
+      ),
+      FushiClientUrl(
+        url: 'http://wan:2',
+        hostId: 'h1',
+        token: 'h1tok',
+        lookupEnabled: false,
+      ),
     ]);
     List<FushiClientUrl> urls = await repo.addFushiClientUrl('http://old:1/');
     expect(urls.last.url, 'http://old:1/');
     expect(urls.last.lookupEnabled, isFalse);
 
-    // 别的 host 的新地址照常默认开。
-    urls = await repo.addFushiClientUrl('http://other:3');
+    // 别的 host（另一份配对凭据）的新地址照常默认开。
+    urls = await repo.updateFushiClientUrls(
+      (List<FushiClientUrl> current) => <FushiClientUrl>[
+        ...current,
+        const FushiClientUrl(url: 'http://other:3', token: 'othertok'),
+      ],
+    );
     expect(urls.last.lookupEnabled, isTrue);
 
     // 新地址随后被地址学习归到 h1（h1 的地址全关）⇒ 跟着关。
-    urls = await repo.addFushiClientUrl('http://p2p:2');
+    urls = await repo.updateFushiClientUrls(
+      (List<FushiClientUrl> current) => <FushiClientUrl>[
+        ...current,
+        const FushiClientUrl(url: 'http://p2p:2', token: 'p2ptok'),
+      ],
+    );
     expect(urls.last.lookupEnabled, isTrue);
     urls = await repo.updateFushiClientUrls(
       (List<FushiClientUrl> current) => <FushiClientUrl>[
@@ -117,14 +141,13 @@ void main() {
     expect(FushiClientUrl.fromJson(off.toJson()).lookupEnabled, isFalse);
     expect(off.copyWith(deviceName: 'PC').lookupEnabled, isFalse);
     expect(off.isDictionaryLookupCandidate, isFalse);
+    expect(HostIdentity.addressKeyOf(' http://old:1/ '), 'http://old:1');
     expect(
-      remoteDictionaryHostIdOf(const FushiClientUrl(url: ' http://old:1/ ')),
-      'http://old:1',
-    );
-    expect(
-      remoteDictionaryHostIdOf(
+      HostIdentity.of(
         const FushiClientUrl(url: 'http://x:1', hostId: 'h'),
-      ),
+        const <FushiClientUrl>[],
+        fallbackToken: null,
+      )?.key,
       'h',
     );
   });
@@ -142,7 +165,9 @@ void main() {
           timeout: const Duration(seconds: 1),
           authErrorMessage: 'x',
           idempotent: true,
-          candidateFilter: (FushiClientUrl c) => c.hostId == 'hb',
+          candidateFilter:
+              (FushiClientUrl c, HostIdentityBook<FushiClientUrl> book) =>
+                  c.hostId == 'hb',
         );
     expect(sent.map((s) => s.host), <String>['b']);
     expect(outcome.candidate?.hostId, 'hb');
@@ -156,7 +181,9 @@ void main() {
           timeout: const Duration(seconds: 1),
           authErrorMessage: 'x',
           idempotent: true,
-          candidateFilter: (FushiClientUrl c) => false,
+          candidateFilter:
+              (FushiClientUrl c, HostIdentityBook<FushiClientUrl> book) =>
+                  false,
         );
     expect(sent, isEmpty);
     expect(none.allUnreachable, isFalse);
@@ -208,9 +235,9 @@ void main() {
       term: '猫',
       wildcards: false,
       maximumTerms: 5,
-      dictionaryConfigFor: (FushiClientUrl candidate) {
-        asked.add(candidate.hostId!);
-        return candidate.hostId == 'ha'
+      dictionaryConfigFor: (String hostKey) {
+        asked.add(hostKey);
+        return hostKey == 'ha'
             ? const RemoteLookupDictionaryConfig(
                 excluded: <String>{'Meikyo'},
                 order: <String>['Daijirin', 'JMdict'],

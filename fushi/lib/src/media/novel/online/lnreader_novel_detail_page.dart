@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show Bookmark, ReaderPosition, ReaderPositionRepository;
+    show Bookmark, ReaderPosition, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
@@ -276,7 +276,7 @@ class _LnReaderNovelDetailPageState
 
   Future<ReaderPosition?> _readPosition(EpubBookRow? shelfBook) async {
     if (shelfBook == null || shelfBook.uid.isEmpty) return null;
-    return ReaderPositionRepository(
+    return ReaderProgressStore(
       ref.read(appProvider).database,
     ).findByBookUid(shelfBook.uid);
   }
@@ -387,7 +387,7 @@ class _LnReaderNovelDetailPageState
           .deleteBook(
             db: appModel.database,
             bookKey: book.bookKey,
-            appModel: appModel,
+            thumbnailsDirectory: appModel.thumbnailsDirectory,
             scope: decision.scope,
           );
       if (!mounted) return;

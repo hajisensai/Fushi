@@ -7,10 +7,15 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// TODO-1379：app 外查词窗（PopupDictionaryPage）的常驻隐藏热槽是 Android 原生
 /// InAppWebView 平台视图——IgnorePointer 只挡 Flutter 命中测试，挡不住原生视图直接
@@ -27,56 +32,77 @@ import '../helpers/memory_prefs.dart';
 ///   经 Visibility(maintainState) 收口；
 /// ③ warm 复用循环不回归：搜索提交后同一热槽（webViewKey 不变）翻可见、回屏内、可命中。
 class ParkedPopupTestAppModel extends AppModel {
-  ParkedPopupTestAppModel() : super(testPlatformServices());
+  ParkedPopupTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _ParkedPopupTestAppModelTheme();
+  }
 
   /// 放行 _seedWarmPopup 的 isInitialised 门，让开页真的 seed 常驻隐藏热槽。
   @override
   bool get isInitialised => true;
 
   @override
-  bool get lowMemoryMode => false;
+  int get maximumTerms => 10;
+
+  // 外部查词卡宽高读「app 外覆盖窗有效最大宽高」（K9YPrjtZE1），本桩没有 prefsRepo。
+  @override
+  LookupSize get overlayLookupEffectiveSize =>
+      LookupSize(prefsRepo.popupMaxWidth, kLookupPopupDefaultHeight);
 
   @override
-  int get maximumTerms => 10;
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ParkedPopupTestAppModelPrefs
+            ? prefsRepo
+            : _ParkedPopupTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [ParkedPopupTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _ParkedPopupTestAppModelPrefs extends PreferencesRepository {
+  _ParkedPopupTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get lowMemoryMode => false;
 
   /// 窄卡（300 < 窗口宽 800）：旧实现 `cardWidth + 8` 的停靠点（卡片右缘 ~556px）
   /// 正落在屏内——本测试对旧实现必红，对真·屏外停靠必绿。
   @override
   double get popupMaxWidth => 300;
 
-  // 外部查词卡宽高读「app 外覆盖窗有效最大宽高」（K9YPrjtZE1），本桩没有 prefsRepo。
-  @override
-  LookupSize get overlayLookupEffectiveSize =>
-      LookupSize(popupMaxWidth, kLookupPopupDefaultHeight);
-
   @override
   double get dictionaryFontSize => 16;
+}
 
+/// [ParkedPopupTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ParkedPopupTestAppModelTheme extends Fake implements ThemeNotifier {
   @override
   double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
-
-  @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
-  }
 }
 
 Widget _buildApp(AppModel appModel) {

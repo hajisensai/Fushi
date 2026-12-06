@@ -7,7 +7,6 @@ import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi/src/media/audiobook/srt_book_missing_audio.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/sources/book_cover_file_resolver.dart';
@@ -21,8 +20,7 @@ import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/epub/epub_storage.dart';
-import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart'
@@ -38,8 +36,6 @@ import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dar
     show InterconnectMangaCatalog;
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart'
     show onlineMangaShelfProgress;
-import 'package:fushi/src/media/collections/book_continue.dart'
-    show mergeMangaChapterReadRecency;
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
@@ -64,6 +60,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart' as pref_keys;
 import 'package:fushi/src/media/sources/book_media_identifier.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 export 'package:fushi_engine/media/media_pref_keys.dart'
     show kReaderSourcePersistedKey;
 
@@ -128,41 +125,34 @@ final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
   return SrtBookRepository(db).listAll();
 });
 
-/// 书架字幕书卡「音频文件丢失」的断链 uid 集合：随 [srtBooksProvider] 每出一份
-/// 新列表异步探一次，卡片 build 只查集合，不再逐卡同步探盘（gap-novelmisc-2）。
+/// 书架字幕书卡「音频文件丢失」的断链 uid 集合（gap-novelmisc-2）：[srtBooksProvider]
+/// 每出一份新书单就经 [SrtBookRepository.probeMissingAudioUids] 在后台 isolate 探一次
+/// 盘，卡片 build 只查集合，不逐卡同步探盘。路径是「根 + 相对路径」（v183），换数据根
+/// 不再遗弃库里的路径，这里只判定、不改写行（读时自愈已随逻辑路径删除），所以只需由
+/// 显示断链态的字幕书卡订阅。
 final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   ref,
 ) async {
-  final List<SrtBook> books = await ref.watch(srtBooksProvider.future);
-  return SrtBookMissingAudio.probeMissingUids(books);
+  // 只要库句柄：重算由书单（[srtBooksProvider]）触发，不订阅整个 AppModel。
+  final FushiDatabase db = ref.read(appProvider).database;
+  await ref.watch(srtBooksProvider.future);
+  return SrtBookRepository(db).probeMissingAudioUids();
 });
 
-/// 每本书的「最后阅读时间」（`reader_positions.updatedAt` 毫秒，key=书稳定身份：
+/// 每本书的「最后阅读时间」（毫秒，key=书稳定身份：
 /// v82 起 epub 行 = `EpubBooks.uid`，非 epub 遗留行沿用其原键。EPUB/SRT 同源——
 /// SRT 书经阅读器落位置也用其配对 epub 行的 uid）。消费方手里是 bookKey 时先经
 /// [epubBookUidByKeyProvider] 换算再查。BUG-777：继续阅读 hero 与书架「最近阅读」
 /// 排序的唯一 recency 真相源；关书时与 [fushiBooksProvider] 同点失效
 /// （[ReaderFushiSource.onSourceExit]），不会陈旧。
 ///
-/// BUG-5332：在线漫画只在作品页「标记已读」（或 Kavita 对齐）过的章不写
-/// `reader_positions`，这里与各章 `manga_chapter_states.readAt` 取大
-/// （[mergeMangaChapterReadRecency]）。章已读集合一变由 [fushiBooksProvider] 转手
-/// 失效本表（它本来就订着那条流），本表不再自己订 drift 流。
+/// 唯一来源 [FushiDatabase.getBookLastReadAt]：`reader_positions` 与漫画章状态
+/// （`updatedAt` / `readAt`）取大——漫画的进度只在章上（设计 §3.9），在线漫画只在作品页
+/// 「标记已读」（或 Kavita 对齐）过的章也算读过（BUG-5332）。章状态一变由
+/// [fushiBooksProvider] 转手失效本表（它本来就订着那条流），本表不再自己订 drift 流。
 final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) async {
   final FushiDatabase db = ref.watch(appProvider).database;
-  final List<ReaderPositionRow> rows = await db.getAllReaderPositions();
-  final Map<String, Map<String, MangaChapterStateRow>> chapterStates = await db
-      .getAllMangaChapterStatesByBook();
-  return mergeMangaChapterReadRecency(
-    readerPositionUpdatedAt: <String, int>{
-      for (final ReaderPositionRow r in rows) r.bookUid: r.updatedAt,
-    },
-    chapterStates: <({String bookUid, int? readAt})>[
-      for (final Map<String, MangaChapterStateRow> book in chapterStates.values)
-        for (final MangaChapterStateRow s in book.values)
-          (bookUid: s.bookUid, readAt: s.readAt),
-    ],
-  );
+  return db.getBookLastReadAt();
 });
 
 /// 「读完」的书的 bookKey 集合（`EpubBooks.completedAt` 非 null：手动标记或读到
@@ -262,7 +252,8 @@ int? lastReadAtForBookKey(
 
 /// 页式书（漫画 / PDF）的位置行是不是「重置阅读状态」写回的开头位置。
 ///
-/// 页式阅读器落位置恒显式传 `charOffset >= 0`（翻页 0、条漫存页内千分比），只有
+/// 页式阅读器落位置恒显式传 `charOffset >= 0`（翻页 0、条漫存页内千分比；漫画落在章状态
+/// 的 `lastFraction`，书级位置是它的逐位投影），只有
 /// `library_progress_reset.dart` 的重置会写「第 0 页 + 精确锚缺席（-1）」——重置不能
 /// 删行（两条同步通道都会把对端位置灌回来），只能写一条新位置，这一形状就是它的
 /// 标记。书架按 1-based 页序算进度（停在第 1 页也算在读），不认这一形状的话重置后
@@ -680,8 +671,9 @@ class ReaderFushiSource extends ReaderMediaSource {
     // 阅读位置一次整表取完（书 uid → 位置）。之前每本各查一次
     // `findByBookUid`：Drift 在单连接上串行执行，`Future.wait` 只能重叠 await、
     // 重叠不了 SQL，书架延迟仍随库大小线性增长（N 次往返 + N 次语句准备）。
-    final Map<String, ReaderPosition> positions =
-        await ReaderPositionRepository(db).findAllByBookUid();
+    final Map<String, ReaderPosition> positions = await ReaderProgressStore(
+      db,
+    ).findAllByBookUid();
     // 在线漫画的章状态同样一次整表取完（书 uid → 章 key → 行），进度按章
     // readAt 算（BUG-4356，[onlineMangaShelfProgress]）。
     final Map<String, Map<String, MangaChapterStateRow>> chapterStates =
@@ -719,7 +711,7 @@ class ReaderFushiSource extends ReaderMediaSource {
     // v82：位置键 = 行 uid（空 uid 视同无阅读记录）。
     final ReaderPosition? pos = book.uid.isEmpty
         ? null
-        : await ReaderPositionRepository(db).findByBookUid(book.uid);
+        : await ReaderProgressStore(db).findByBookUid(book.uid);
     return _bookToMediaItem(
       book,
       pos,
@@ -910,7 +902,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// (BUG-513).
   Future<String?> _resolveCoverUrl(EpubBookShelfRow book) async {
     final List<String> candidates = coverCandidatePaths(
-      extractDir: book.extractDir,
+      extractDir: rootRegistry.localPathOrEmpty(book.extractDir),
       coverPath: book.coverPath,
     );
     final String? direct = await resolveCoverUrlFor(
@@ -936,7 +928,7 @@ class ReaderFushiSource extends ReaderMediaSource {
     // isolate 的书架加载里，用同一解析的异步版（目录枚举 / 存在性探测走异步 IO），
     // 不在帧里同步 listSync。
     final String? resolved = await resolveBookCoverFilePathAsync(
-      extractDir: book.extractDir,
+      extractDir: rootRegistry.localPathOrEmpty(book.extractDir),
       coverPath: book.coverPath,
     );
     if (resolved != null) {
@@ -1071,7 +1063,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   Future<DeleteBookResult> deleteBook({
     required FushiDatabase db,
     required String bookKey,
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool deleteLocalFiles = false,
     bool deleteStatistics = false,
@@ -1081,8 +1073,21 @@ class ReaderFushiSource extends ReaderMediaSource {
     try {
       // 原件位置在 audiobooks / srt_books 行上，deleteEpubBook 的事务会把它们
       // 级联删掉，必须先快照。
+      // 这本书名下的全部有声书（EPUB / 漫画有声书、正文指向它的独立字幕书），按单一身份取。
+      final List<AudiobookSessionRecord> attached = await AudiobookRepository(
+        db,
+      ).recordsForBody(bookKey);
+      // 名下**全部**字幕书行（每个身份挑出的那行在前）：持久目录按 uid、原件按行登记，
+      // 一行都不能漏；与互联 host 删书同一入口。
+      final List<SrtBook> srtBooks = <SrtBook>[
+        for (final SrtBookRow row in await loadSrtBookRowsForBody(db, bookKey))
+          SrtBookRepository.rowToModel(row),
+      ];
       final Audiobook? audiobookBefore = deleteLocalFiles
-          ? await AudiobookRepository(db).findByBookKey(bookKey)
+          ? attached
+                .map((AudiobookSessionRecord r) => r.audiobooksRow)
+                .nonNulls
+                .firstOrNull
           : null;
       LocalFileDeleteReport localFileReport = const LocalFileDeleteReport();
       // HBK-AUDIT-041: db.deleteEpubBook removes every associated DB row
@@ -1090,14 +1095,14 @@ class ReaderFushiSource extends ReaderMediaSource {
       // same bookKey) inside one transaction. Previously deleteBook ALSO
       // deleted the audiobook/srt rows via the repos, double-deleting the same
       // rows and splitting the deletion across non-atomic layers. We now let
-      // the transaction own all row deletes and only run the non-redundant
-      // on-disk cleanups (deletePersistDir, extracted dir) afterwards.
+      // the transaction own all row deletes. The extract dir and the audiobook
+      // persist dirs are managed files of those rows: the delete triggers release
+      // them and the single reclaimer (ManagedFileKeeper) removes them.
       //
       // The book's on-disk extract dir and the srt uid must be resolved BEFORE
       // the transaction, because deleteEpubBook deletes the rows they live on.
       final EpubBookRow? bookRow = await db.getEpubBook(bookKey);
-      final SrtBookRepository srtRepo = SrtBookRepository(db);
-      final SrtBook? srt = await srtRepo.findByBookKey(bookKey);
+      final SrtBook? srt = srtBooks.firstOrNull;
 
       // BUG-439：bookKey 指向的行不存在（孤儿壳行 bookKey==''、key 不匹配、或重复
       // 删除）时，以前 deleteEpubBook 删 0 行后仍无条件 return true 谎报成功，调用方
@@ -1131,6 +1136,9 @@ class ReaderFushiSource extends ReaderMediaSource {
                 layout: await DownloadRoot.current(),
               );
           await writeOnlineMangaShelfSidecar(relocated);
+        } on StorageReadonlyException {
+          // 只读不是「删除失败」：原样交给调用面按只读提示 / 回包。
+          rethrow;
         } on Object catch (e, stack) {
           ErrorLogService.instance.log(
             'ReaderFushiSource.deleteBook.keepDownloads',
@@ -1145,7 +1153,10 @@ class ReaderFushiSource extends ReaderMediaSource {
         await deleteBookStatistics(
           db: db,
           title: bookRow?.title ?? srt!.title,
-          mediaKeys: <String>[bookKey, if (srt != null) srt.uid],
+          mediaKeys: <String>[
+            bookKey,
+            for (final SrtBook book in srtBooks) book.uid,
+          ],
         );
       }
 
@@ -1198,20 +1209,22 @@ class ReaderFushiSource extends ReaderMediaSource {
       // 泄漏——这正是用户「为什么删不掉」的真实根因。改为与下方 VACUUM 同一纪律：尾活
       // 失败只记日志、不翻转删除结果（磁盘副本孤儿无害，DB 行已消失不会再被引用）。
       try {
-        // On-disk cleanups (not covered by the DB transaction). The audiobook
-        // persist dir is keyed by the book's own key now (no legacy uid).
-        await AudiobookStorage.deletePersistDir(bookKey);
-        if (srt != null) {
-          await AudiobookStorage.deletePersistDir(srt.uid);
-        }
-        // Locate the extracted dir by the stored extract_dir column (the on-disk
-        // folder name may still be the legacy int id; the column is the truth).
+        // 解压目录（`fushi_books/<key>`）与有声书 / 字幕书持久目录（`audiobooks/<键哈希>`）
+        // 不在这里删：它们是删掉的那些行的受管文件（`epub_books.extract_dir` 带账本声明，
+        // 持久目录按书键派生登记，第 3 批 D3 / BUG-5825），删行的触发器已释放引用，由
+        // 唯一回收器 `ManagedFileKeeper` 删（目录被占用时记失败、下轮再试，不翻转删除
+        // 结果）。这里只删按解压路径命名、落在 support 根的派生插图表缓存，以及在线漫画
+        // 落在下载根（不是受管根，账本不回收）里的书目录。
         if (bookRow != null && !keepFiles) {
-          await EpubStorage.deleteBookDir(bookRow.extractDir);
+          await deleteEpubImageIndexCache(
+            rootRegistry.localPathOrEmpty(bookRow.extractDir),
+          );
+          await OnlineMangaLibraryService.deleteDownloadedBookDirectory(
+            bookRow,
+          );
         }
-        // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，文件
-        // 在 [compactAfterBookDeleteBestEffort] 里按「不再被任何 item_images 行引用」
-        // 回收——那一步要列整个附加图目录，批删时每本跑一遍是 N 次全目录扫描。
+        // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，删行的
+        // 触发器释放它们在受管文件账本里的引用，文件由回收器 ManagedFileKeeper 删。
         // 用户明确勾选后才删原始音频；两条记录可能指向同一批文件，第二次删到的
         // 已不存在，[deleteLocalFiles] 既不计入 removed 也不计入 failures。
         if (deleteLocalFiles) {
@@ -1220,9 +1233,9 @@ class ReaderFushiSource extends ReaderMediaSource {
               await deleteAudiobookLocalFiles(audiobookBefore.audioPaths),
             );
           }
-          if (srt != null) {
+          for (final SrtBook book in srtBooks) {
             localFileReport = localFileReport.merge(
-              await deleteAudiobookLocalFiles(srt.audioPaths),
+              await deleteAudiobookLocalFiles(book.audioPaths),
             );
           }
           for (final LocalFileDeleteFailure failure
@@ -1253,7 +1266,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       // BUG-4979：独立于上面的磁盘尾活——解压目录被占用（Windows errno 32，见
       // TODO-1359）等失败不能连带跳过这一步，否则同名重导照样带出旧封面。
       await _clearBookOverridesLogged(
-        appModel: appModel,
+        thumbnailsDirectory: thumbnailsDirectory,
         bookKey: bookKey,
         logSource: 'ReaderFushiSource.deleteBook.overrides',
       );
@@ -1276,6 +1289,8 @@ class ReaderFushiSource extends ReaderMediaSource {
       );
       debugPrint('[ReaderFushiSource] deleteBook: $reason');
       return DeleteBookResult.failure(reason);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushiSource.deleteBook', e, stack);
       debugPrint('[ReaderFushiSource] deleteBook failed: $e');
@@ -1303,7 +1318,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// 派生，同名重导拿到同一个 bookKey，不清旧封面就「复活」，BUG-4979）。失败只记
   /// 日志：DB 行是唯一真相源，删书结果不因这一步翻转。
   Future<void> _clearBookOverridesLogged({
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     required String bookKey,
     required String logSource,
   }) async {
@@ -1318,7 +1333,10 @@ class ReaderFushiSource extends ReaderMediaSource {
         canDelete: false,
         canEdit: true,
       );
-      await clearOverrideValues(appModel: appModel, item: item);
+      await clearOverrideValues(
+        thumbnailsDirectory: thumbnailsDirectory,
+        item: item,
+      );
     } catch (e, stack) {
       ErrorLogService.instance.log(logSource, e, stack);
     }
@@ -1328,46 +1346,30 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// `LocalLibraryHostService.deleteBook`）的「DB 行以外」清理，接在它的
   /// `cleanupBookOnDisk` 上。
   ///
-  /// host 删书不经 [deleteBook]：行、墓碑、解压目录由 host 服务自己处理，但有声书 /
-  /// 配对字幕书的持久目录和 override 书名 / 封面只有 app 知道放在哪。以前这个钩子在
-  /// app 里没接（#3722 c37 审查遗留，与 BUG-4979 同一根因）：对端删掉的书在 host 上
-  /// 留着几百 MB 的有声书副本，同名重导还带出旧封面。
+  /// host 删书不经 [deleteBook]：行、墓碑由 host 服务自己处理，override 书名 / 封面只有
+  /// app 知道放在哪（#3722 c37 审查遗留，与 BUG-4979 同一根因：同名重导带出旧封面）。
+  /// 解压目录与有声书 / 配对字幕书的持久目录是删掉的那些行的受管文件，由回收器删
+  /// （BUG-5825），不在这里。
   ///
   /// host 服务在删行**成功之后**才调（与 [deleteBook] 同序：DB 行是唯一真相源，删行
-  /// 失败时书还在，它的有声书副本与封面不能先没了）；配对字幕书的 uid 住在已被级联
-  /// 删掉的 srt_books 行上，由 host 服务删行前取好经 [pairedSrtUid] 传进来。与
-  /// [deleteBook] 的尾活同一纪律：磁盘目录被占用等失败只记日志；封面清理独立于前面
-  /// 的失败。行已删，这本书的条目附加图（横版背景 / logo）行也随事务删了，文件在
-  /// 这里按「不再被引用」回收（host 删书一次一本，与单删同样当场回收）。
+  /// 失败时书还在，它的封面不能先没了）。与 [deleteBook] 的尾活同一纪律：失败只记日志。
+  ///
+  /// 只收 override 封面所在的缩略图目录（宿主的 `thumbnailsDirectory`）：互联 host 装配
+  /// 不必为这一步持有整个宿主。
   Future<void> cleanupBookFilesForHostDelete({
-    required FushiDatabase db,
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     required EpubBookRow row,
-    required String? pairedSrtUid,
   }) async {
-    try {
-      await AudiobookStorage.deletePersistDir(row.bookKey);
-      if (pairedSrtUid != null) {
-        await AudiobookStorage.deletePersistDir(pairedSrtUid);
-      }
-    } catch (e, stack) {
-      ErrorLogService.instance.log(
-        'ReaderFushiSource.hostDeleteBook.cleanup',
-        e,
-        stack,
-      );
-    }
     await _clearBookOverridesLogged(
-      appModel: appModel,
+      thumbnailsDirectory: thumbnailsDirectory,
       bookKey: row.bookKey,
       logSource: 'ReaderFushiSource.hostDeleteBook.overrides',
     );
-    // 自己吞错记日志，不翻转删除结果。
-    await ItemScrapeStore(db).reclaimUnreferencedFiles();
   }
 
-  /// 删书后的整批收尾：回收不再被引用的条目附加图文件，再回收数据库空间（整库
-  /// `VACUUM` + `PRAGMA wal_checkpoint(TRUNCATE)`）。
+  /// 删书后的整批收尾：回收数据库空间（整库 `VACUUM` + `PRAGMA
+  /// wal_checkpoint(TRUNCATE)`）。条目附加图等受管文件由受管文件账本的回收器删，
+  /// 不在这里。
   ///
   /// [deleteBook] 默认每次删完调一次；一次删多本的调用方给每本传
   /// `compactDatabase: false`，循环结束后在 `finally` 里调本函数一次——附加图回收
@@ -1375,7 +1377,6 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// 遗留：附加图回收以前留在每本的尾活里）。VACUUM 必须在事务外。两步各自失败只记
   /// 日志（附加图回收自己吞错记日志）、互不连带，也不翻转任何删除结果（行已删）。
   static Future<void> compactAfterBookDeleteBestEffort(FushiDatabase db) async {
-    await ItemScrapeStore(db).reclaimUnreferencedFiles();
     try {
       await db.customStatement('VACUUM');
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -1405,7 +1406,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   Future<DeleteBookResult> deleteSrtShelfBook({
     required FushiDatabase db,
     required SrtBook book,
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     DeleteScope scope = DeleteScope.keepLocalOnly,
     bool deleteLocalFiles = false,
     bool deleteStatistics = false,
@@ -1415,7 +1416,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       return deleteBook(
         db: db,
         bookKey: book.bookKey,
-        appModel: appModel,
+        thumbnailsDirectory: thumbnailsDirectory,
         scope: scope,
         deleteLocalFiles: deleteLocalFiles,
         deleteStatistics: deleteStatistics,
@@ -1439,6 +1440,8 @@ class ReaderFushiSource extends ReaderMediaSource {
         return DeleteBookResult.failure(reason);
       }
       return DeleteBookResult.success(localFiles: removed.localFiles);
+    } on StorageReadonlyException {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiSource.deleteSrtShelfBook',
@@ -1457,12 +1460,17 @@ class ReaderFushiSource extends ReaderMediaSource {
     required String bookKey,
   }) async {
     if (bookKey.isEmpty) return false;
-    final Audiobook? ab = await AudiobookRepository(db).findByBookKey(bookKey);
-    if (ab != null && await resolveAudiobookHasLocalFiles(ab.audioPaths)) {
-      return true;
+    for (final AudiobookSessionRecord r in await AudiobookRepository(
+      db,
+    ).recordsForBody(bookKey)) {
+      for (final List<String>? paths in <List<String>?>[
+        r.audiobooksRow?.audioPaths,
+        r.srtBook?.audioPaths,
+      ]) {
+        if (await resolveAudiobookHasLocalFiles(paths)) return true;
+      }
     }
-    final SrtBook? srt = await SrtBookRepository(db).findByBookKey(bookKey);
-    return srt != null && await resolveAudiobookHasLocalFiles(srt.audioPaths);
+    return false;
   }
 
   // ── Settings (same keys as ReaderTtuSource for seamless migration) ──
@@ -1475,8 +1483,8 @@ class ReaderFushiSource extends ReaderMediaSource {
   ///
   /// **不要直接读 [readerSettings]。** 它在整个进程里只有一个赋值点
   /// （`AppModel._initialiseOnce()`），而 `AppModel.initialiseForDictionaryPopup()`
-  /// 从不给它赋值。于是在 Android 独立 `:popup` 进程与悬浮查词窗
-  /// （`popup_main.dart` / `floating_dict_main.dart`）里它**恒为 null**：任何直接
+  /// 从不给它赋值。于是在 Android 独立 `:popup` 进程
+  /// （`popup_main.dart`）里它**恒为 null**：任何直接
   /// 读它的判据在 app 外查词时都会静默退化成「用户什么都没配」。
   ///
   /// 没有活着的阅读器时退到偏好缓存背书的实例：[ReaderSettings] 不存偏好副本，是
@@ -2650,12 +2658,19 @@ class ReaderFushiSource extends ReaderMediaSource {
     onSettingsChangedLive?.call();
   }
 
-  String get readerViewMode =>
+  ReaderViewMode get readerViewMode =>
       readerSettings?.viewMode ??
-      getPreference<String>(key: 'view_mode', defaultValue: 'paginated');
-  Future<void> setReaderViewMode(String v) async {
+      ReaderViewMode.readPreference(
+        (String key, String defaultValue) =>
+            getPreference<String>(key: key, defaultValue: defaultValue),
+      );
+  Future<void> setReaderViewMode(ReaderViewMode v) async {
     await (readerSettings?.setViewMode(v) ??
-        setPreference<String>(key: 'view_mode', value: v));
+        ReaderViewMode.writePreference(
+          v,
+          (String key, String value) =>
+              setPreference<String>(key: key, value: value),
+        ));
     onSettingsChangedLive?.call();
   }
 

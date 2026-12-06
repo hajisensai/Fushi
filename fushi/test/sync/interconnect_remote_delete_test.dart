@@ -24,7 +24,9 @@ import 'package:fushi/src/sync/remote_book_client.dart'
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
@@ -110,7 +112,7 @@ void main() {
   }
 
   Future<void> insertHostBook(String bookKey) async {
-    final String extractDir = p.join(work.path, 'host_books', bookKey);
+    final String extractDir = p.join(work.path, 'fushi_books', bookKey);
     Directory(extractDir).createSync(recursive: true);
     File(p.join(extractDir, 'chapter.xhtml')).writeAsStringSync('<p>x</p>');
     await hostDb.insertEpubBook(
@@ -118,7 +120,7 @@ void main() {
         bookKey: bookKey,
         title: 'Title $bookKey',
         epubPath: p.join(extractDir, 'original.epub'),
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -235,13 +237,40 @@ void main() {
   });
 
   test('client 从远端删除 → host 删行、写同步墓碑，第三台设备经 /api/tombstones 拉得到', () async {
+    // 解压目录是书行的受管文件：host 删行释放引用，由受管区域唯一的删除者——回收器
+    // ManagedFileKeeper——删（BUG-5825）。host 的书库落在 documents 根下。
+    rootRegistry
+      ..reset()
+      ..registerRoots(
+        StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: work.path,
+        }, managedAreas: kAppStorageAreas.managedAreas),
+      );
+    addTearDown(
+      () => rootRegistry
+        ..reset()
+        ..registerRoots(StorageRootTable.none),
+    );
+    final ManagedFileKeeper keeper = ManagedFileKeeper(
+      hostDb,
+      // 账本时刻晚于写文件的墙钟（回收器拿 mtime 判同名覆盖）。
+      now: () => DateTime.now().millisecondsSinceEpoch + 60000,
+    );
+    addTearDown(keeper.stop);
     await insertHostBook('bk-del');
-    final String extractDir = p.join(work.path, 'host_books', 'bk-del');
+    await keeper.runPass();
+    final String extractDir = p.join(work.path, 'fushi_books', 'bk-del');
     final InterconnectSyncBackend client = await pairedClient();
 
     await client.deleteRemoteBook('bk-del');
 
     expect(await hostDb.getAllEpubBooks(), isEmpty);
+    expect(
+      Directory(extractDir).existsSync(),
+      isTrue,
+      reason: '删书路径不碰受管区域，只有回收器删（BUG-5825）',
+    );
+    await keeper.runPass();
     expect(Directory(extractDir).existsSync(), isFalse);
     expect(
       await hostBookTombstones('bk-del'),

@@ -83,15 +83,27 @@ class PortableSettingValue {
 }
 
 /// 一台设备发布的可移植设置快照（`__settings__/settings-<deviceId>.json`）。
+///
+/// [state] 是第 3 批 F5b 搬出偏好表的状态字段（逐条视频播放设置、学习时长覆盖、TTS
+/// 断点……，`state_sync.dart` 的 [kStateSyncFields]）：v182 它们是可同步的偏好键，搬表
+/// 后照样随这份快照流动（BUG-5780）。只**增**字段、不升 [version]：v182 对端只读
+/// `entries`、忽略多出来的 `state`，还能照常同步偏好设置。
 @immutable
 class SettingsSnapshot {
-  const SettingsSnapshot({required this.deviceId, required this.entries});
+  const SettingsSnapshot({
+    required this.deviceId,
+    required this.entries,
+    this.state = const <String, StateSyncEntry>{},
+  });
 
   static const String format = 'fushi.settings';
   static const int version = 1;
 
   final String deviceId;
   final Map<String, PortableSettingValue> entries;
+
+  /// 状态字段（[StateSyncEntry.key] → 字段）。
+  final Map<String, StateSyncEntry> state;
 
   /// 确定性编码（key 排序）：内容相同 ⇒ 字节相同，回写前据此判断要不要写。
   String canonicalJson() {
@@ -107,6 +119,11 @@ class SettingsSnapshot {
             't': entries[k]!.updatedAt,
           },
       },
+      if (state.isNotEmpty)
+        'state': <String, Object?>{
+          for (final String k in state.keys.toList()..sort())
+            k: <String, Object?>{'v': state[k]!.value, 't': state[k]!.at},
+        },
     });
   }
 
@@ -137,10 +154,55 @@ class SettingsSnapshot {
       if (!PortableSettingsPolicy.isPortable(k)) return;
       entries[k] = PortableSettingValue(value, t is int ? t : 0);
     });
+    // 状态段：键不是登记过的表 / 字段的（对端版本不同）丢掉，不进合并。
+    final Map<String, StateSyncEntry> state = <String, StateSyncEntry>{};
+    final Object? rawState = json['state'];
+    if (rawState is Map) {
+      rawState.forEach((Object? k, Object? e) {
+        if (k is! String || e is! Map) return;
+        final (String, String, String)? parsed = parseStateSyncKey(k);
+        if (parsed == null) return;
+        final Object? t = e['t'];
+        final StateSyncEntry entry = StateSyncEntry(
+          table: parsed.$1,
+          row: parsed.$2,
+          field: parsed.$3,
+          value: _stateValueFromWire(e['v']),
+          at: t is int && t > 0 ? t : 0,
+        );
+        state[entry.key] = entry;
+      });
+    }
     final Object? id = json['deviceId'];
-    return SettingsSnapshot(deviceId: id is String ? id : '', entries: entries);
+    return SettingsSnapshot(
+      deviceId: id is String ? id : '',
+      entries: entries,
+      state: state,
+    );
   }
 }
+
+/// 状态段一个字段的值（对端 JSON：标量 / 列表 / 对象）逐层拷成本进程的值，交给
+/// [StateSyncEntry] 的不再是对端文档的一部分。不是 JSON 值（对象键不是字符串等）抛
+/// [FormatException]，整份快照按坏快照处理。
+Object? _stateValueFromWire(Object? raw) => switch (raw) {
+  null => null,
+  final bool b => b,
+  final num n => n,
+  final String s => s,
+  final List<Object?> list => <Object?>[
+    for (final Object? item in list) _stateValueFromWire(item),
+  ],
+  final Map<Object?, Object?> map => <String, Object?>{
+    for (final MapEntry<Object?, Object?> entry in map.entries)
+      _stateKeyFromWire(entry.key): _stateValueFromWire(entry.value),
+  },
+  _ => throw FormatException('state value is not JSON: ${raw.runtimeType}'),
+};
+
+String _stateKeyFromWire(Object? key) => key is String
+    ? key
+    : throw FormatException('state value object key is not a string: $key');
 
 /// 同步根下设置快照的命名空间与文件名。
 const String kSyncSettingsNamespace = '__settings__';
@@ -153,18 +215,22 @@ bool isSettingsSnapshotName(String name) =>
     name.startsWith('settings-') && name.endsWith('.json');
 
 /// 把多份对端快照折叠成「每个 key 最新的那份值」。时刻相同取字典序较大的值，
-/// 保证与折叠顺序无关（各设备折出同一个结果）。
+/// 保证与折叠顺序无关（各设备折出同一个结果）。时刻按 [trustedStoredSyncStamp] 比
+/// （BUG-3367 毒戳纪律）：时钟走快的设备写下的未来戳按 0，不会在折叠里永远胜出。
 Map<String, PortableSettingValue> foldSettingsSnapshots(
-  Iterable<SettingsSnapshot> snapshots,
-) {
+  Iterable<SettingsSnapshot> snapshots, {
+  required int nowMs,
+}) {
+  int stamp(PortableSettingValue v) =>
+      trustedStoredSyncStamp(v.updatedAt, nowMs: nowMs);
   final Map<String, PortableSettingValue> out =
       <String, PortableSettingValue>{};
   for (final SettingsSnapshot s in snapshots) {
     s.entries.forEach((String k, PortableSettingValue v) {
       final PortableSettingValue? cur = out[k];
       if (cur == null ||
-          v.updatedAt > cur.updatedAt ||
-          (v.updatedAt == cur.updatedAt && v.value.compareTo(cur.value) > 0)) {
+          stamp(v) > stamp(cur) ||
+          (stamp(v) == stamp(cur) && v.value.compareTo(cur.value) > 0)) {
         out[k] = v;
       }
     });
@@ -175,7 +241,9 @@ Map<String, PortableSettingValue> foldSettingsSnapshots(
 /// 远端设置里该落到本机的那部分：**每项按真实修改时刻严格 LWW**，对哪台设备都一样。
 ///
 /// 本机没有这项、或远端时刻**严格更新**（且值不同）才采纳；平局保留本机（与
-/// `FushiDatabase.setPrefIfNewer` 同一规则）。
+/// `FushiDatabase.setPrefIfNewer` 同一规则）。「更新」按 [syncStampNewer] 判（两侧的
+/// 毒戳都按 0），采纳的值带 [capFutureSyncStamp] 截过的时刻——在线同步与备份合并
+/// 导入共用这一份，毒戳既压不住本机、也不随采纳扩散进本库。
 ///
 /// 没有「首次对齐以远端为准」的特例：那条规则让先开同步的新设备把它从没改过的
 /// 默认值整批盖到后开同步的老设备上，且关掉再开会重演。比较键 `updated_at` 记的是
@@ -185,20 +253,30 @@ Map<String, PortableSettingValue> foldSettingsSnapshots(
 Map<String, PortableSettingValue> settingsToAdopt({
   required Map<String, PortableSettingValue> local,
   required Map<String, PortableSettingValue> remote,
+  required int nowMs,
 }) {
   final Map<String, PortableSettingValue> out =
       <String, PortableSettingValue>{};
   remote.forEach((String k, PortableSettingValue r) {
     if (!PortableSettingsPolicy.isPortable(k)) return;
     final PortableSettingValue? l = local[k];
-    if (l == null || (r.updatedAt > l.updatedAt && l.value != r.value)) {
-      out[k] = r;
+    if (l == null ||
+        (syncStampNewer(r.updatedAt, l.updatedAt, nowMs: nowMs) &&
+            l.value != r.value)) {
+      out[k] = PortableSettingValue(
+        r.value,
+        capFutureSyncStamp(r.updatedAt, nowMs: nowMs),
+      );
     }
   });
   return out;
 }
 
 /// 读本机全部可移植设置（key → 值 + 修改时刻）。
+///
+/// 值是**本机形态**：路径类键（`PrefKey.pathShape`，第 3 批 D2）在库里存逻辑路径，出境前
+/// 换回本机路径（[FushiDatabase.localPrefValue]），快照的线上形态与 v182 相同（设计 §5「设置
+/// 同步没有字段改形」）；入境经 [applyAdoptedSettings] → `setPrefIfNewer` 的写边界换回库内形态。
 Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   FushiDatabase db,
 ) async {
@@ -206,25 +284,56 @@ Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   return <String, PortableSettingValue>{
     for (final PreferenceRow r in rows)
       if (PortableSettingsPolicy.isPortable(r.key))
-        r.key: PortableSettingValue(r.value, r.updatedAt),
+        r.key: PortableSettingValue(
+          db.localPrefValue(r.key, r.value),
+          r.updatedAt,
+        ),
   };
 }
 
-/// 把 [adopt] 写进本机（沿用对端时刻，严格更新才写）；返回实际改动的行数。
+/// 把 [adopt] 写进本机（沿用对端时刻，严格更新才写，判据与 [settingsToAdopt] 同一个
+/// [nowMs]）；返回实际改动的行数。在线同步与备份合并导入都经这里落库。
+///
+/// 键是 [adopt] 的各个键，调用处看不出读的是哪些键（[rawPrefOpaqueAccess]）。
+@rawPrefOpaqueAccess
 Future<int> applyAdoptedSettings(
   FushiDatabase db,
-  Map<String, PortableSettingValue> adopt,
-) async {
+  Map<String, PortableSettingValue> adopt, {
+  required int nowMs,
+}) async {
   int changed = 0;
   for (final MapEntry<String, PortableSettingValue> e in adopt.entries) {
     final bool wrote = await db.setPrefIfNewer(
       e.key,
       e.value.value,
       updatedAt: e.value.updatedAt,
+      nowMs: nowMs,
     );
     if (wrote) changed++;
   }
   return changed;
+}
+
+/// 本机状态字段（`state_sync.dart`）按快照键排好；本机快照的 `state` 段。
+Future<Map<String, StateSyncEntry>> loadLocalStateSyncEntries(
+  FushiDatabase db,
+) async => <String, StateSyncEntry>{
+  for (final StateSyncEntry e in await db.readStateSyncEntries()) e.key: e,
+};
+
+/// 本机状态字段相对上一份已发布快照新增 / 改了值的项数（口径同
+/// [countOutgoingSettingChanges]）。
+int countOutgoingStateChanges({
+  required Map<String, StateSyncEntry> previous,
+  required Map<String, StateSyncEntry> current,
+  required Set<String> adopted,
+}) {
+  int n = 0;
+  current.forEach((String k, StateSyncEntry v) {
+    if (adopted.contains(k)) return;
+    if (previous[k]?.encodedValue != v.encodedValue) n++;
+  });
+  return n;
 }
 
 /// 本机快照相对上一份已发布快照新增 / 改了值的设置项数（BUG-4501，手动同步摘要的

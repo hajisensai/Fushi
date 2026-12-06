@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // v92 统计域守卫（2026-08-29 根本性重构）。
 //
 // 数据结构结论：学习时长 / 字数 / 页数只有**一张事实表** `study_segments`，只有
@@ -12,7 +15,8 @@
 //     只允许 `sync/**`（legacy wire 家族的 MAX-union 落地面，app 与引擎两处）调用；
 //  ② `upsertStudySegment` 只允许一个写入方：`StudyClock`（fushi_audio）；页面 /
 //     galgame hook 不得自己拼段（BUG-2564 起 hook 字数也经 StudyClock）；
-//  ③ 页面不得直读 legacy 统计表 / 活动表做统计（只许经 `loadStatFacts`）；
+//  ③ 页面不得直读统计表 / 活动表做统计（只许经 `loadStatFacts`；「不直读」由 analyzer
+//     规则 `fushi_stat_fact_reads_via_service` 报，这里只钉统计页确实经它取数）；
 //  ④ 页面不得自己算窗口阈值（`subtract(const Duration(days:` 只许在 StatWindow）；
 //  ⑤ 页面不得持有会话累计器（`_sessionReadingMs` / `_sessionCharsRead` /
 //     `_sessionStartTime`）；
@@ -42,19 +46,6 @@ const List<String> kLegacySyncOnlyWriters = <String>[
   'addUnattributedHourlyReadingTime',
 ];
 
-/// ③ legacy 统计 / 活动读取口：统计展示只许经 loadStatFacts。
-const List<String> kLegacyStatReaders = <String>[
-  'getAllReadingStatistics',
-  'getAllVideoWatchStatistics',
-  'getAllReadingHourlyLogs',
-  'getAllVideoHourlyLogs',
-  'getHourlyLogsForDate',
-  'getVideoHourlyLogsForDate',
-  'getActivityDailyTotals',
-  'getActivityTitleTotalsForDay',
-  'getRecentActivityEvents',
-];
-
 /// legacy wire 家族的落地面：`sync/**`。
 ///
 /// 这批文件（aggregate_sync_service 等）原本住 `fushi/lib/src/sync/`，随引擎抽取
@@ -66,21 +57,6 @@ const List<String> kLegacyStatReaders = <String>[
 bool _isSyncDomain(String path) =>
     path.startsWith('lib/src/sync/') ||
     path.startsWith('../packages/fushi_engine/lib/sync/');
-
-/// ③ 的豁免（记录在案，逐条有理由）：
-///  - `../packages/fushi_engine/lib/stats/stat_facts.dart`：统一事实面的唯一加载器；
-///  - `sync/**`（app 的 `lib/src/sync/` 与引擎的 `packages/fushi_engine/lib/sync/`，
-///    见 [_isSyncDomain]）：legacy wire 物化 / 备份 / 比对；
-///  - `home_video_page.dart`：只取 `video_watch_statistics.lastModified` 做「最近观看」
-///    排序（不是统计展示），v92 起与 `getLatestStudyEndAtByMedia` 并集；
-///  - `video_continue_watching.dart`：同一份「最近观看」映射（`buildVideoWatchRecency`）
-///    的页外现读入口，侧栏视频速览没开过视频页时按它现算继续观看（BUG-5330），
-///    同样只取排序时刻、不做统计展示。
-const List<String> kLegacyReaderExemptFiles = <String>[
-  '../packages/fushi_engine/lib/stats/stat_facts.dart',
-  'lib/src/pages/implementations/home_video_page.dart',
-  'lib/src/media/video/video_continue_watching.dart',
-];
 
 /// ⑤ 会话累计器的旧形状。
 const List<String> kSessionAccumulatorShapes = <String>[
@@ -95,6 +71,7 @@ const List<String> kReaderPages = <String>[
   'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
   'lib/src/pages/implementations/reader_pdf_page.dart',
   'lib/src/media/manga/reader/manga_fushi_page.dart',
+  'lib/src/media/manga/reader/page/manga_study_session.dart',
 ];
 
 const List<String> kStatPages = <String>[
@@ -108,7 +85,11 @@ const List<String> kStatPages = <String>[
   'lib/src/pages/implementations/statistics_center_page.dart',
   'lib/src/pages/implementations/stat_period_detail_sheet.dart',
   'lib/src/pages/implementations/video_stat_aggregates.dart',
-  'lib/src/pages/implementations/game_stat_aggregates.dart',
+  // 游戏首页「今日 / 近 7 天」指标卡：按 StatWindow.lastDayKeys 切事实面游戏日面。
+  'lib/src/mining/galgame_home_selection.dart',
+  // 游戏详情页「今日」与每日时长柱：按 StatWindow.todayKey / lastDayKeys 取统计日
+  // （BUG-5700，与会话行 dateKey 同一语义）。
+  'lib/src/pages/implementations/galgame_detail_page.dart',
   'lib/src/pages/implementations/stat_activity.dart',
   'lib/src/pages/implementations/stat_source_totals.dart',
   'lib/src/pages/implementations/activity_feed.dart',
@@ -221,26 +202,11 @@ void main() {
     expect(containsIdentifier(clock, 'database.upsertStudySegment'), isTrue);
   });
 
-  test('③ 统计展示不直读 legacy 表 / 活动表，只经 loadStatFacts', () {
-    final List<String> offenders = <String>[];
-    for (final File f in dartFiles()) {
-      final String path = norm(f.path);
-      if (_isSyncDomain(path)) continue;
-      if (kLegacyReaderExemptFiles.contains(path)) continue;
-      final String src = f.readAsStringSync();
-      for (final String name in kLegacyStatReaders) {
-        if (containsIdentifierCall(src, name, allowNamedConstructor: false)) {
-          offenders.add('$path → $name');
-        }
-      }
-    }
-    expect(
-      offenders,
-      isEmpty,
-      reason:
-          '首页与统计页数字必须同源（用户拍板）：只许经 loadStatFacts 的统一事实面，'
-          '不许各页各读各表：\n${offenders.join('\n')}',
-    );
+  test('③ 统计页经 loadStatFacts 取数', () {
+    // 「不直读统计表」由 analyzer 规则 fushi_stat_fact_reads_via_service 按表报
+    // （packages/fushi_lints：统计读取方法 + 直接碰表；账本里是同步 / 导入 / 整库
+    // 备份 / 游戏库仓储的存量豁免）；这里只钉正面：
+    // 三个统计主入口确实走统一事实面。
     for (final String path in <String>[
       'lib/src/pages/implementations/reading_statistics_page.dart',
       'lib/src/pages/implementations/video_statistics_page.dart',
@@ -353,17 +319,12 @@ void main() {
           'EPUB 新读字数经 ReadUnitLedger（翻走即计，经开始方式门落定，'
           'BUG-3100）记进当前段',
     );
+    // 漫画的时钟与账本归 MangaStudySession（第 4 批拆漫画页 State）。
     final String manga = read(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'lib/src/media/manga/reader/page/manga_study_session.dart',
     );
-    expect(
-      containsCodeLine(manga, '_studyClock?.addChars(added.chars)'),
-      isTrue,
-    );
-    expect(
-      containsCodeLine(manga, '_studyClock?.addPages(added.pages)'),
-      isTrue,
-    );
+    expect(containsCodeLine(manga, '_clock?.addChars(added.chars)'), isTrue);
+    expect(containsCodeLine(manga, '_clock?.addPages(added.pages)'), isTrue);
   });
 
   test('⑥ 阅读面切屏暂停（paused/inactive stop、resumed start）；视频面 inactive 在播不停', () {
@@ -383,23 +344,23 @@ void main() {
       final String bg = body.substring(inactive, resumed);
       final String fg = body.substring(resumed);
       // 三个阅读面的 start / stop 决策都收敛到统一判据：EPUB 是 BUG-2209 的
-      // studyClockMayRun（生命周期分支只置旗再 _syncStudyClockRunState()）；漫画 / PDF
+      // studyClockMayRun（生命周期分支只经 ReaderStudyClockController 置旗再按判据对齐）；漫画 / PDF
       // 自 BUG-3994 起共用 StudyClockRunGate（「生命周期 + 被路由盖住」，回前台时仍被
       // 盖住就不续表，行为由 study_clock_run_gate_test 钉）。
       final bool novel = path.endsWith('reader_fushi_page.dart');
       expect(
         novel
-            ? bg.contains('_studyClockLifecycleStopped = true;') &&
-                  bg.contains('_syncStudyClockRunState();')
-            : bg.contains('_studyClockGate.setLifecycleStopped(true);'),
+            ? bg.contains('_studyClock.setLifecycleStopped(true);')
+            : bg.contains('_studyClockGate.setLifecycleStopped(true);') ||
+                  bg.contains('_study.setLifecycleStopped(true);'),
         isTrue,
         reason: '$path：失焦 / 进后台必须停表（切屏自动暂停，用户拍板只对阅读面）',
       );
       expect(
         novel
-            ? fg.contains('_studyClockLifecycleStopped = false;') &&
-                  fg.contains('_syncStudyClockRunState();')
-            : fg.contains('_studyClockGate.setLifecycleStopped(false);'),
+            ? fg.contains('_studyClock.setLifecycleStopped(false);')
+            : fg.contains('_studyClockGate.setLifecycleStopped(false);') ||
+                  fg.contains('_study.setLifecycleStopped(false);'),
         isTrue,
         reason: '$path：回前台重启（后台段靠停表丢弃，不靠重锚）',
       );

@@ -134,34 +134,25 @@ void main() {
 
     // 2026-10-25: analyze is mostly memory and under one core; holding a
     // regular slot at its full ceiling made tests queue behind it.
-    test('only analyze is light and books less than its ceiling', () {
+    test('only analyze is light; with nothing measured every kind books its '
+        'ceiling (2026-12-02: no fixed analyze booking any more)', () {
       for (final HeavyKind k in HeavyKind.values) {
         final HeavyNeed n = heavyNeedFor(k);
         expect(n.light, k == HeavyKind.analyze, reason: '$k');
-        expect(n.bookedMb, lessThanOrEqualTo(n.capMb), reason: '$k');
-        if (k != HeavyKind.analyze) {
-          expect(n.bookedMb, n.capMb, reason: '$k');
-        }
+        expect(n.bookedMb, n.capMb, reason: '$k');
       }
-      final HeavyNeed analyze = heavyNeedFor(HeavyKind.analyze);
-      // 2026-11-10: the 8 GB ceiling killed one full analyze in five.
-      expect(analyze.capMb, 16384);
-      expect(analyze.bookedMb, 8192);
-      // On a 64 GB machine (40 GB since 2026-11-20, the owner's call): three
-      // test runs at their fixed booking fit, as the replay that set the
-      // budget assumed; a fourth never does, nor do three next to an
-      // analyze. Two tests and an analyze fit, as do a test and both light
-      // slots.
+      // 2026-11-10: the 8 GB ceiling killed one full analyze in five. The
+      // fixed 8 GB booking went 2026-12-02 (whole-app runs peaked at 11-17
+      // GB): an analyze books what runs of its scope measured, else the
+      // enclosing scope's, else this ceiling (heavy_history.dart
+      // heavyLocalBook).
+      expect(heavyNeedFor(HeavyKind.analyze).capMb, 16384);
+      // On a 64 GB machine (48 GB since 2026-12-02, the owner's call: 3/4
+      // of the RAM): the three slots' unmeasured test runs fit, five do not.
       final int test = heavyNeedFor(HeavyKind.test).bookedMb;
       final int budget = defaultHeavyBudgetMb(65156);
       expect(3 * test, lessThanOrEqualTo(budget));
-      expect(4 * test, greaterThan(budget));
-      expect(3 * test + analyze.bookedMb, greaterThan(budget));
-      expect(2 * test + analyze.bookedMb, lessThanOrEqualTo(budget));
-      expect(
-        test + kLightSlotCount * analyze.bookedMb,
-        lessThanOrEqualTo(budget),
-      );
+      expect(5 * test, greaterThan(budget));
     });
   });
 
@@ -172,10 +163,24 @@ void main() {
     expect(defaultHeavySlots(256 * 1024), 4);
   });
 
-  test('defaultHeavyBudgetMb: 5/8 of the RAM in whole GB', () {
-    expect(defaultHeavyBudgetMb(65156), 40960);
-    expect(defaultHeavyBudgetMb(32 * 1024), 20480);
-    expect(defaultHeavyBudgetMb(8 * 1024), 5120);
+  test('defaultHeavyBudgetMb: 3/4 of the RAM (or a node share), '
+      'down to 256 MB', () {
+    expect(defaultHeavyBudgetMb(65156), 48640);
+    expect(defaultHeavyBudgetMb(32 * 1024), 24576);
+    expect(defaultHeavyBudgetMb(16384), 12288);
+    expect(defaultHeavyBudgetMb(15917), 11776);
+    expect(defaultHeavyBudgetMb(19925), 14848);
+    expect(
+      defaultHeavyBudgetMb(19925, share: (num: 4, den: 5)),
+      15872,
+      reason: 'self-linux, a 20 GB VM at 4/5 (owner, 2026-12-02)',
+    );
+    expect(
+      defaultHeavyBudgetMb(16384, share: (num: 4, den: 5)),
+      13056,
+      reason: 'self-mac, 16 GB at 4/5',
+    );
+    expect(defaultHeavyBudgetMb(8 * 1024), 6144);
   });
 
   test('heavyRunKey: one run however the tool and directory are spelled', () {
@@ -252,6 +257,23 @@ void main() {
     expect(testBookMb(closureFiles: 8683, testers: 4), greaterThan(5593));
   });
 
+  test('testMemScope: the memory class of a test run, the same inputs as its '
+      'booking (closure bucket, testers; dart test apart)', () {
+    expect(testMemScope(closureFiles: 1039, testers: null), 'small');
+    expect(testMemScope(closureFiles: 8683, testers: 4), 'large:j4');
+    expect(testMemScope(closureFiles: null, testers: 2), 'dir:j2');
+    expect(testMemScope(closureFiles: 8683, testers: 0), 'large:j1');
+    expect(testMemScope(closureFiles: 8683, testers: 99), 'large:j64');
+    expect(
+      testMemScope(closureFiles: 8683, testers: 4, flutter: false),
+      'dart',
+    );
+    expect(
+      testMemScope(closureFiles: kSmallTestClosureFiles, testers: 1),
+      isNot(testMemScope(closureFiles: kSmallTestClosureFiles + 1, testers: 1)),
+    );
+  });
+
   test('dartTestCommandFor: shared flags pass, flutter-only flags refuse', () {
     expect(
       dartTestCommandFor(<String>[
@@ -316,5 +338,26 @@ void main() {
       testConcurrencyOf(<String>['flutter', 'test', 'a_test.dart']),
       isNull,
     );
+  });
+
+  group('heavyLocalCeilingMb (BUG-5862)', () {
+    test('every kind is held to the machine limit here, not its own '
+        'ceiling', () {
+      final int limit = defaultHeavyBudgetMb(65156);
+      for (final HeavyKind k in HeavyKind.values) {
+        final int kindCap = heavyNeedFor(k).capMb;
+        expect(kindCap, lessThan(limit), reason: '$k');
+        expect(
+          heavyLocalCeilingMb(kindCapMb: kindCap, limitMb: limit),
+          limit,
+          reason: '$k',
+        );
+      }
+    });
+
+    test('RAM unknown, or an explicit cap above the limit: that cap', () {
+      expect(heavyLocalCeilingMb(kindCapMb: 16384, limitMb: null), 16384);
+      expect(heavyLocalCeilingMb(kindCapMb: 65536, limitMb: 48640), 65536);
+    });
   });
 }

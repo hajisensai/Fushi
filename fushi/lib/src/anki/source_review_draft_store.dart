@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/sync/remote_source_note.dart';
 
 class SourceReviewMiningDraft {
@@ -233,7 +233,7 @@ class SourceReviewDraftStore {
   }
 
   static String? _validatedPeerIdentity(String? value) {
-    if (value != null && !RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+    if (value != null && !isSha256Hex(value)) {
       throw const FormatException('Invalid saved pairing identity');
     }
     return value;

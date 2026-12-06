@@ -21,6 +21,7 @@ import 'package:fushi/src/media/video/media_server/media_server_library.dart'
 import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:fushi/src/media/video/video_library_overview.dart'
@@ -45,8 +46,6 @@ import 'package:fushi/src/media/discovery/discovery_download_tasks_section.dart'
 import 'package:fushi/src/media/downloads/download_task_share.dart';
 import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart'
     show MangaDownloadTaskSources, mangaDownloadTaskSnapshot;
-import 'package:fushi/src/pages/implementations/anime_download_dialog.dart'
-    show animeDownloadTaskSnapshot;
 import 'package:fushi/src/pages/implementations/download_task_sources.dart'
     show DownloadTaskSource, collectDownloadTaskSnapshot;
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_section.dart'
@@ -75,8 +74,6 @@ import 'package:fushi/src/web_browser/web_browser_prefs.dart'
 import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show openLocalVideoBook, openRemoteVideoStream;
 import 'package:fushi/src/media/video/video_continue_watching.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart'
-    show videoDurationMsFromPref, videoDurationPrefKey;
 import 'package:fushi/src/sync/remote_cover_image.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteVideoClient, RemoteVideoSource;
@@ -108,7 +105,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataWorkRow,
         VideoDownloadJobRow,
         VideoFileSpecRow,
-        kActivityMediaVideo;
+        kActivityMediaVideo,
+        rootRegistry;
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDeckSummary;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionarySearchResult, JapaneseLanguage;
@@ -138,10 +136,12 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/stats/stat_facts.dart'
-    show StatFacts, StatFactsScope, loadStatFacts;
+    show StatRecency, loadStatRecency;
 import 'package:material_ui/material_ui.dart';
 import 'package:transparent_image/transparent_image.dart';
 import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 速览卡最多列几个「最近」条目。
 const int _kPeekRecentCount = 4;
@@ -629,12 +629,9 @@ Future<NavPeekFeed> _loadVideos({
   );
   final VideoContinueLibrary library = await loadVideoContinueLibrary(
     appModel.database,
-    listBooks: repo.listForShelf,
+    listBooks: VideoLibraryProjection.of(appModel.database).rows,
   );
-  int? durationMsOf(String bookUid) => videoDurationMsFromPref(
-    appModel.prefsRepo.getPref(videoDurationPrefKey(bookUid)),
-  );
-  final VideoContinueInputs inputs = library.inputs(durationMsOf: durationMsOf);
+  final VideoContinueInputs inputs = library.inputs();
   // 上锁（未解锁）的视频与上锁合集里的视频不进速览（与视频页同口径）。
   bool hiddenByCollection(VideoBookRow b) {
     final int? cid = inputs.collectionIdByUid[b.bookUid];
@@ -699,7 +696,7 @@ Future<NavPeekFeed> _loadVideos({
   }
 
   ImageProvider? localCover(VideoBookRow v) {
-    final String? cover = v.coverPath;
+    final String? cover = rootRegistry.tryResolveNullable(v.coverPath);
     return cover == null || cover.isEmpty || !File(cover).existsSync()
         ? null
         : resolveMediaCoverImage(kind: MediaKind.video, localPath: cover);
@@ -778,7 +775,7 @@ Future<NavPeekFeed> _loadVideos({
               (local != null ? localCover(local) : remoteCover(remote!)),
           progress:
               (local != null
-                  ? fraction(local.lastPositionMs, durationMsOf(local.bookUid))
+                  ? fraction(local.lastPositionMs, local.durationMs)
                   : fraction(remote!.positionMs, remote.durationMs)) ??
               c.completedCount / c.members.length,
           onOpen: () => local != null
@@ -793,7 +790,7 @@ Future<NavPeekFeed> _loadVideos({
           subtitle: t.video_watched_up_to(
             time: formatVideoPosition(book.lastPositionMs),
           ),
-          progress: fraction(book.lastPositionMs, durationMsOf(book.bookUid)),
+          progress: fraction(book.lastPositionMs, book.durationMs),
           onOpen: () => openLocal(book),
         );
       case VideoContinueRemoteCandidate(:final RemoteVideoInfo video):
@@ -860,7 +857,9 @@ Future<NavPeekFeed> _loadGames({
   );
   return navPeekGamesFeed(
     games,
-    hideNsfw: GalgameLibraryView.decode(appModel.galgameLibraryView).hideNsfw,
+    hideNsfw: GalgameLibraryView.decode(
+      appModel.prefsRepo.galgameLibraryView,
+    ).hideNsfw,
     visibility: lockVisibility,
     // galgame Hook 只做 Windows（与游戏首页 `_session` 同一判据）。
     runningExe: Platform.isWindows
@@ -1032,7 +1031,6 @@ Future<List<DownloadTaskEntry>> loadDownloadTaskSnapshot({
         null => const <DownloadTaskEntry>[],
         final queue => AudiobookTranscribeTasksSection.entriesOf(queue),
       },
-    DownloadTaskSource.legacy => animeDownloadTaskSnapshot(appModel),
     DownloadTaskSource.direct => switch (DiscoveryDownloadTasksSection.appQueue(
       appModel,
     )) {
@@ -1258,7 +1256,7 @@ Future<ImageProvider?> _videoCollectionCover(
   for (final String kind in const <String>['cover', 'poster']) {
     for (final VideoMetadataImageRow row in images) {
       if (row.kind != kind) continue;
-      final String? local = row.localPath;
+      final String? local = rootRegistry.tryResolveNullable(row.localPath);
       if (local != null && local.isNotEmpty && File(local).existsSync()) {
         return resizedFileImage(File(local));
       }
@@ -1323,7 +1321,9 @@ Future<AdaptiveNavPeekData> _loadHome({
   final Future<Set<String>> completedF = ref.read(
     completedEpubBookKeysProvider.future,
   );
-  final Future<List<VideoBookRow>> videosF = videoRepo.listForShelf();
+  final Future<List<VideoBookRow>> videosF = VideoLibraryProjection.of(
+    db,
+  ).rows();
   final Future<List<MediaCollectionRow>> collectionsF = db
       .getAllMediaCollections();
   final Future<Map<String, ({int collectionId, int sortIndex})>> membershipF =
@@ -1333,12 +1333,10 @@ Future<AdaptiveNavPeekData> _loadHome({
       : appModel.galgameRepo.load();
   // 视频的最近观看时刻（与首页同一份观看域事实；视频模块关着时视频卡本就出局）。
   final Future<Map<String, int>> watchAtF = videoOn
-      ? loadStatFacts(
+      ? loadStatRecency(
           db,
-          scope: const StatFactsScope.domain(kActivityMediaVideo),
-        ).then(
-          (StatFacts facts) => homeContinueVideoWatchAtByUid(facts.dailyVideos),
-        )
+          kActivityMediaVideo,
+        ).then((StatRecency recency) => recency.byKey)
       : Future<Map<String, int>>.value(const <String, int>{});
   final NavPeekNsfwJudge nsfw = await NavPeekNsfwJudge.load(appModel);
 
@@ -1364,9 +1362,6 @@ Future<AdaptiveNavPeekData> _loadHome({
   final RemoteContinueFeed remoteFeed = RemoteContinueFeed.of(db);
   final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
       serverContinueGates(prefs: appModel.prefsRepo, visibility: modules);
-  int? durationMsOf(String bookUid) => videoDurationMsFromPref(
-    appModel.prefsRepo.getPref(videoDurationPrefKey(bookUid)),
-  );
   final List<HomeContinueUnit> units = composeHomeContinue(
     HomeContinueInputs(
       books: books,
@@ -1385,7 +1380,6 @@ Future<AdaptiveNavPeekData> _loadHome({
         memberSortIndex: membership.sortIndex,
       ),
       videoWatchAtByUid: await watchAtF,
-      videoDurationMsOf: durationMsOf,
       localMediaServerItemKeyOf: localMediaServerItemKeyOfVideo,
       games: games,
       // 「显示远端条目」关着时首页不混排远端（首页取数前同一道门）。
@@ -1406,10 +1400,11 @@ Future<AdaptiveNavPeekData> _loadHome({
   ];
 
   // 视频进度条要总时长：只查要显示的本地文件（首页同一张探测缓存表）。
-  final Map<String, VideoFileSpecRow> specs = await db
-      .videoFileSpecsByPath(<String>[
+  final Map<String, VideoFileSpecRow> specs =
+      await videoFileSpecsByLocalPath(db, <String>[
         for (final HomeContinueUnit u in shown)
-          if (u is HomeContinueVideoUnit) u.row.videoPath,
+          if (u is HomeContinueVideoUnit)
+            rootRegistry.localPathOrEmpty(u.row.videoPath),
       ]);
   // 合集卡用合集自己的封面（与视频库合集卡同一条链），只查要显示的几个。
   final Map<int, ImageProvider> collectionCovers = <int, ImageProvider>{};
@@ -1484,7 +1479,8 @@ Future<AdaptiveNavPeekData> _loadHome({
         final DashboardVideoProgress p = dashboardVideoContinueProgress(
           completed: row.completedAt != null,
           positionMs: row.lastPositionMs,
-          durationMs: specs[row.videoPath]?.durationMs,
+          durationMs:
+              specs[rootRegistry.localPathOrEmpty(row.videoPath)]?.durationMs,
           currentEpisode: row.currentEpisode,
           playlistEpisodeCount: playlistEpisodeCount(row.playlistJson),
           collectionEpisode: unit.collectionEpisode,
@@ -1499,7 +1495,12 @@ Future<AdaptiveNavPeekData> _loadHome({
             : collectionCovers[cid];
         return AdaptiveNavPeekEntry(
           title: unit.displayTitle,
-          cover: collectionCover ?? localCover(MediaKind.video, row.coverPath),
+          cover:
+              collectionCover ??
+              localCover(
+                MediaKind.video,
+                rootRegistry.tryResolveNullable(row.coverPath),
+              ),
           blurCover:
               nsfw(MediaNsfwTarget.video(row.bookUid)) ||
               (collectionCover != null &&
@@ -1623,7 +1624,7 @@ Future<AdaptiveNavPeekData> _loadMusic({
 }) async {
   final FushiDatabase db = appModel.database;
   final NavPeekNsfwJudge nsfw = await NavPeekNsfwJudge.load(appModel);
-  final MusicPlayerEngine engine = appModel.musicSession.engine;
+  final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
   final MediaVisibility lockVisibility = await MediaVisibility.load(db);
   final List<MusicTrackRow> played = <MusicTrackRow>[
     for (final MusicTrackRow t in await db.listRecentlyPlayedMusicTracks(
@@ -1797,8 +1798,9 @@ Future<AdaptiveNavPeekData> _loadDictionary({
   required VoidCallback openDictionary,
 }) async {
   // 冷启动后历史在后台装载，落定前读到的空表不代表「没查过词」。
-  await appModel.dictionaryHistoryLoaded;
-  final List<DictionarySearchResult> history = appModel.dictionaryHistory;
+  await appModel.dictRepo.dictionaryHistoryLoaded;
+  final List<DictionarySearchResult> history =
+      appModel.dictRepo.dictionaryHistory;
   if (history.isNotEmpty) {
     final Set<String> seen = <String>{};
     final List<DictionarySearchResult> latest = <DictionarySearchResult>[
@@ -1834,7 +1836,7 @@ Future<AdaptiveNavPeekData> _loadDictionary({
     recent: <AdaptiveNavPeekEntry>[
       for (final Dictionary d
           in appModel.dictRepo.termDictionaries
-              .where((Dictionary d) => !d.isHidden(JapaneseLanguage.instance))
+              .where((Dictionary d) => !d.isTermHidden)
               .take(_kPeekListCount))
         AdaptiveNavPeekEntry.noCover(
           title: names[d.name] ?? d.name,
@@ -1916,7 +1918,6 @@ Future<AdaptiveNavPeekData> _loadSettings({
   if (!context.mounted) return const AdaptiveNavPeekData();
   final SettingsContext settingsContext = SettingsContext(
     context: context,
-    appModel: appModel,
     ref: ref,
     readerSource: ReaderFushiSource.instance,
     refresh: () {},

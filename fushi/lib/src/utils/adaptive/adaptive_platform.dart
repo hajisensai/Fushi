@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/system_transparency.dart';
+import 'package:fushi/src/utils/window_caption_channel.dart';
 
 /// macOS 标准标题栏高度（逻辑像素）。`main.dart` 无条件启用透明标题栏 +
 /// full-size content view（`WindowManipulator`，Mica / vibrancy 窗口材质需要），Flutter 内容会整块
@@ -165,6 +166,19 @@ bool windowBackdropRequestedOf(BuildContext context) {
   );
 }
 
+/// 按当前设计系统向原生 runner 下发系统窗口材质（Windows 11 Mica / macOS
+/// NSVisualEffectView vibrancy），[dark] 是已落定主题的明暗。根 build 每次换主题都
+/// 调一次。判据只用 [windowBackdropRequestedOf]（设计系统 + 降低透明度 + 增强对比度），
+/// 刻意不看组件材质档 [glassMaterialOf]（所有者 2026-10-13：Apple 浮层是实色、材质
+/// 钉成 off，但窗口级 Mica / vibrancy 保留）。守卫见
+/// `test/widgets/window_backdrop_decoupling_test.dart`。
+void syncWindowSystemBackdrop(BuildContext context, {required bool dark}) {
+  WindowCaptionChannel.setSystemBackdrop(
+    mica: windowBackdropRequestedOf(context),
+    dark: dark,
+  );
+}
+
 /// 当前上下文是否走「玻璃」设计系统的组件族（`liquid_glass_widgets`）。
 /// 与 [glassMaterialOf] 正交：后者决定表面透不透明，这里决定渲染 MD3 还是
 /// 玻璃组件。墨水屏下恒 false（墨水屏的可读性调校全建在 MD3 组件上）；
@@ -177,12 +191,6 @@ bool isGlassDesign(BuildContext context) =>
 bool isGlassDesignTheme(ThemeData theme) {
   if (theme.extension<FushiEinkTheme>()?.einkMode ?? false) return false;
   return theme.extension<FushiGlassTheme>()?.glassDesign ?? false;
-}
-
-/// eink 下把动画时长归零（墨水屏连续重绘=残影），否则原样返回。
-/// 共享组件与页面级 Animated* 统一走这里，别再手写三元。
-Duration einkSafeDuration(BuildContext context, Duration duration) {
-  return isEinkTheme(context) ? Duration.zero : duration;
 }
 
 /// eink 下把不定态进度（`value == null`）钉成 0：不定态是一条永不停歇的往复

@@ -30,6 +30,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -313,8 +314,9 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
 
   @override
   Future<MangaOcrRemoteTarget?> probe() async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
-    final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(rows);
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(book);
     if (hosts.isEmpty) return null;
     final String? preferred = _preferredModel?.call();
     final String? preferredModel = preferred == null || preferred.isEmpty
@@ -332,7 +334,7 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
         final InterconnectCapabilityOutcome<MangaOcrRemoteTarget> outcome =
             await probeInterconnectCapability<MangaOcrRemoteTarget>(
               channel,
-              label: interconnectHostLabel(rows, host),
+              label: interconnectHostLabel(book, host),
               timeout: _probeTimeout,
               parse: (Map<String, dynamic> caps, FushiClientUrl via) {
                 final MangaOcrRemoteCapability? hostCapability =
@@ -615,7 +617,7 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
           final InterconnectHostRef? host =
               target.host ??
               interconnectHostRefForUrl(
-                await _repo.getFushiClientUrls(),
+                await _repo.getHostIdentityBook(),
                 target.baseUrl,
               );
           if (host == null) throw const MangaOcrRemoteException('no_host');

@@ -358,11 +358,12 @@ final class _HostFeatures {
     () => _s._dictionaryStylesProvider,
   );
 
-  late final InterconnectFeature<Uint8List? Function(String, String)>
-  dictionaryMedia = InterconnectFeature<Uint8List? Function(String, String)>(
-    'dictionaryMedia',
-    () => _s._dictionaryMediaProvider,
-  );
+  late final InterconnectFeature<FutureOr<Uint8List?> Function(String, String)>
+  dictionaryMedia =
+      InterconnectFeature<FutureOr<Uint8List?> Function(String, String)>(
+        'dictionaryMedia',
+        () => _s._dictionaryMediaProvider,
+      );
 
   // 此刻可用的制卡 service（[activeRemoteMiningService]）：服务端没有任何可写的落点时当没接。
   late final InterconnectFeature<FushiRemoteMiningService> mining =
@@ -508,7 +509,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             f.dictionaryMedia,
             (
               InterconnectRequest r,
-              Uint8List? Function(String, String) provider,
+              FutureOr<Uint8List?> Function(String, String) provider,
             ) => _handleRemoteDictionaryMedia(r.raw, provider),
             methods: _kPost,
           ),
@@ -568,7 +569,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             (
               InterconnectRequest r,
               InterconnectCaller? _,
-              Uint8List? Function(String, String) provider,
+              FutureOr<Uint8List?> Function(String, String) provider,
             ) async => _handleDictionaryMedia(
               r.raw,
               provider,
@@ -1001,8 +1002,13 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           _of(
             _syncPath(SyncKindId.tags),
             f.tags,
-            (InterconnectRequest r, TagSyncHost host) =>
-                _handleLibraryTags(r.raw, r.upperMethod, host),
+            (InterconnectRequest r, TagSyncHost host) => _handleLibraryManifest(
+              r.raw,
+              r.upperMethod,
+              kTagsManifestKind,
+              read: host.getTagManifest,
+              merge: host.mergeTagManifest,
+            ),
           ),
         ],
       ),
@@ -1016,7 +1022,13 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             _syncPath(SyncKindId.mediaLinks),
             f.mediaLinks,
             (InterconnectRequest r, MediaLinkSyncHost host) =>
-                _handleLibraryMediaLinks(r.raw, r.upperMethod, host),
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kMediaLinksManifestKind,
+                  read: host.getMediaLinkManifest,
+                  merge: host.mergeMediaLinkManifest,
+                ),
           ),
         ],
       ),
@@ -1076,7 +1088,13 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             _syncPath(SyncKindId.collections),
             f.library,
             (InterconnectRequest r, FushiLibraryHostService svc) =>
-                _handleLibraryCollections(r.raw, r.upperMethod, r.path, svc),
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kCollectionsManifestKind,
+                  read: svc.getCollectionManifest,
+                  merge: svc.mergeCollectionManifest,
+                ),
           ),
         ],
       ),

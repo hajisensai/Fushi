@@ -266,11 +266,11 @@ void main() {
       );
       expect(
         fw.headwordFieldId,
-        srsFushiCardFieldId(kProfile, FushiCardFields.term),
+        srsFushiCardFieldId(kProfile, FushiFieldRole.term.fushiCardName),
       );
       expect(
         fw.readingFieldId,
-        srsFushiCardFieldId(kProfile, FushiCardFields.termReading),
+        srsFushiCardFieldId(kProfile, FushiFieldRole.termReading.fushiCardName),
       );
     });
   });
@@ -360,8 +360,8 @@ void main() {
       fushiNote = await s.createNote(
         noteTypeId: s.fushiCardNoteTypeId,
         fieldsById: <String, String>{
-          fushiField(FushiCardFields.term): '見る',
-          fushiField(FushiCardFields.termReading): 'みる',
+          fushiField(FushiFieldRole.term.fushiCardName): '見る',
+          fushiField(FushiFieldRole.termReading.fushiCardName): 'みる',
         },
       );
       t += 60000;

@@ -15,6 +15,8 @@ import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart'
 import 'package:fushi/src/media/video/video_chapter.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/webview/untrusted_page_urls.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeShortLabel;
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 
 /// 一集。
@@ -111,7 +113,10 @@ class NetflixTitleMetadata {
     final int i = indexOfEpisode(watchId);
     if (i < 0) return title;
     final NetflixEpisode e = episodes[i];
-    final String code = 'S${e.seasonSeq}E${e.seq}';
+    final String code = videoEpisodeShortLabel(
+      season: e.seasonSeq,
+      episode: e.seq,
+    );
     final String episodeTitle = e.title.isEmpty ? code : '$code ${e.title}';
     return title.isEmpty ? episodeTitle : '$title · $episodeTitle';
   }

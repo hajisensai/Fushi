@@ -43,15 +43,35 @@ const int kHeavyNativeLibsExit = 69;
 /// one run (sched_entry.dart: one reconnect and resubmit first).
 const int kHeavyUnavailableExit = 71;
 
-/// Not run: no node may run it at all -- none with its platform /
-/// capabilities, every candidate barred for this run (left out by
-/// --workers / --no-local, no snapshot for remote nodes, another Flutter),
-/// or every candidate failed it. Not a wait that ran out: queueing it again
-/// changes nothing until the nodes or the options do.
+/// Not run: no node can run it at all as things are, structurally -- none
+/// with its platform / capabilities, every candidate barred for this run
+/// (left out by --workers / --no-local, no snapshot for remote nodes,
+/// another Flutter, past its memory limit: sched_policy.dart
+/// _memoryLimitBar, a remote node's held to what its worker could ever
+/// admit) or every candidate failed it. A test job exits with it when every
+/// suite that did not run was handed back so, one of them structurally,
+/// and none that ran failed (sched_dist_job.dart schedTestExitCode). Not a
+/// wait that ran out: queueing it again changes nothing until the nodes or
+/// the options do. A unit some node could run but none was available to
+/// (unhealthy, its slots someone else's, its worker short of memory now)
+/// for kSchedStalledFor is a wait that ran out: [kHeavyHopelessExit].
 const int kHeavyUnplaceableExit = 72;
 
+/// The run exited 0, but the working tree it started on had changed when
+/// it ended (or could no longer be fingerprinted): no verdict, not
+/// remembered (heavy_result_cache.dart heavySettledExit). Run it again on
+/// a tree nobody edits meanwhile.
+const int kHeavyTreeChangedExit = 73;
+
+/// The checkout the run started in (or its `.git`) was gone when it ended:
+/// failed, whatever the command said, never remembered.
+const int kHeavyTreeGoneExit = 74;
+
 /// --wait-max-min ran out, or the scheduler predicts it would (the worktree
-/// / native library lock waits included). Queue it again later.
+/// / native library lock waits included), or a distributed job's units
+/// some node could run found none available for kSchedStalledFor in total
+/// (sched_dist_job.dart schedTestExitCode, SchedUnplaceable.stalled). Not
+/// run; queue it again later.
 const int kHeavyHopelessExit = 75;
 
 /// Nothing the command started used any CPU time for 30 minutes (hung).
@@ -99,17 +119,36 @@ const List<HeavyExitCode> kHeavyExitCodes = <HeavyExitCode>[
   ),
   HeavyExitCode(
     kHeavyUnplaceableExit,
-    '没跑：没有节点能跑它（没有该平台 / 能力的节点，或候选节点都被本次排除：'
-        '`--workers` / `--no-local`、远端没有快照、Flutter 版本不同，或都失败过）。'
-        '**不是等不完，重排也没用**，改节点或参数才行',
-    '`DIST ...: NOT RUN - no node can run it: ...`',
+    '没跑：**结构上**没有节点能跑它，逐节点写明原因（没有该平台 / 能力的节点，或候选节点都被本次排除：'
+        '`--workers` / `--no-local`、远端没有快照、Flutter 版本不同、需求超过节点内存上限'
+        '（远端上限不超过「内存 − 余量」，即 worker 最多能准入的量），或都失败过）。'
+        'test 作业：没跑的 suite 都是被交回的、其中有结构上跑不了的、跑了的都绿时退它，有红批次仍退 1。'
+        '**不是等不完，重排也没用**，改节点或参数才行。'
+        '能跑的节点只是一时不可用（不健康、槽被别人占、worker 报内存暂缺）累计满 10 分钟的不归这里，退 75',
+    '`DIST ...: NOT RUN - no node can run it: ...` / '
+        '`DIST TEST VERDICT: NOT RUN - no node can run N of M suite(s) ...`',
+  ),
+  HeavyExitCode(
+    kHeavyTreeChangedExit,
+    '命令退 0，但运行结束时工作树内容与开始时不同（或已无法取指纹）：**无结论，不算绿**，'
+        '不进绿结果缓存；别人不改这棵树时重跑',
+    '`heavy: the working tree changed while <命令> ran ...`',
+  ),
+  HeavyExitCode(
+    kHeavyTreeGoneExit,
+    '运行结束时起跑的 checkout（或其 `.git`）已不在：**判失败**，'
+        '不管命令自己说了什么，不进缓存',
+    '`heavy: the checkout <路径> is gone ...`',
   ),
   HeavyExitCode(
     kHeavyHopelessExit,
-    '`--wait-max-min` 到点或预测等不完（含 worktree 锁 / 原生库锁的等待）；'
+    '`--wait-max-min` 到点或预测等不完（含 worktree 锁 / 原生库锁的等待），'
+        '或分布式作业里能跑的节点都一时不可用（不健康、槽被别人占、worker 报内存暂缺）'
+        '累计满 10 分钟（test 作业：没跑的 suite 全是这种、跑了的都绿）；没跑，'
         '可以稍后重排',
     '`gives up now: predicted to wait about N more min` / '
-        '`not admitted after N s`',
+        '`not admitted after N s` / `DIST ...: NOT RUN - no node was available: ...` / '
+        '`DIST TEST VERDICT: NOT RUN - no node was available for N of M suite(s) ...`',
   ),
   HeavyExitCode(
     kHeavyIdleExit,

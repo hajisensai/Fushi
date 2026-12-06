@@ -279,21 +279,22 @@ pub unsafe extern "C" fn ffc_parse_tts_split_utf16(
     out_count: *mut usize,
     out_pool_len: *mut usize,
 ) -> i32 {
-    if out_count.is_null()
-        || out_pool_len.is_null()
-        || (text_len > 0 && text.is_null())
-        || (ruby_count > 0 && rubies.is_null())
-        || (readings_len > 0 && readings.is_null())
-        || (break_count > 0 && breaks.is_null())
-        || (record_capacity > 0 && out_records.is_null())
-        || (pool_capacity > 0 && out_pool.is_null())
-    {
-        return status::NULL_ARGUMENT;
-    }
-    if max_length < 8 || text_len > i32::MAX as usize {
-        return status::INVALID_ARGUMENT;
-    }
     guard(|| {
+        if out_count.is_null()
+            || out_pool_len.is_null()
+            || (text_len > 0 && text.is_null())
+            || (ruby_count > 0 && rubies.is_null())
+            || (readings_len > 0 && readings.is_null())
+            || (break_count > 0 && breaks.is_null())
+            || (record_capacity > 0 && out_records.is_null())
+            || (pool_capacity > 0 && out_pool.is_null())
+        {
+            return status::NULL_ARGUMENT;
+        }
+        if max_length < 8 || text_len > i32::MAX as usize {
+            return status::INVALID_ARGUMENT;
+        }
+
         let text: &[u16] = slice_or_empty(text, text_len);
         let readings: &[u16] = slice_or_empty(readings, readings_len);
         let raw_rubies: &[i64] = slice_or_empty(rubies, ruby_count * 4);

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
@@ -118,7 +119,7 @@ class FontSyncService {
           'name': font.name,
           'file': assetName,
         });
-      } catch (e) {
+      } on Exception catch (e) {
         report.errors.add('${font.name}: $e');
       }
     }
@@ -191,7 +192,7 @@ class FontSyncService {
         localPathByAsset[assetName] = path;
         resolved[id] = (name: name, path: path);
         report.filesDownloaded++;
-      } catch (e) {
+      } on Exception catch (e) {
         report.errors.add('$name: $e');
       }
     }
@@ -220,7 +221,7 @@ class FontSyncService {
       if (!file.existsSync()) continue;
       try {
         byAsset[await fontAssetNameFor(file)] = path;
-      } catch (_) {
+      } on Exception catch (_) {
         // 读不了的本机文件当它不在：远端那份照常下载。
       }
     }
@@ -265,7 +266,7 @@ Future<String> fontAssetNameFor(File file) async {
 /// 是不是一个合法的字体资产名（64 位小写 hex + 扩展名）。清单是远端数据，拿来拼
 /// 本机路径之前必须先过这道，`../` 之类的东西进不来。
 bool isFontAssetName(String name) =>
-    RegExp(r'^[0-9a-f]{64}\.[a-z0-9]{1,8}$').hasMatch(name);
+    RegExp('^$kSha256HexPattern\\.[a-z0-9]{1,8}\$').hasMatch(name);
 
 /// 远端字体清单的一行：远端字体 id、名字、字体资产名（系统字体为 null；非 null 时已过
 /// [isFontAssetName]）。

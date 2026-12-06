@@ -20,11 +20,12 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'srs_location_crypto.dart';
-import 'srs_location_store.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
+
+import 'srs_location_crypto.dart';
+import 'srs_location_store.dart';
 
 /// 集合根下的媒体目录。
 const String kSrsMediaFolder = 'media';

@@ -12,15 +12,17 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 
@@ -42,10 +44,17 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  bool get isMigrationReadonly => false;
+  DownloadCenterHost createDownloadCenter() => _TestDownloadCenter(this);
+}
+
+class _TestDownloadCenter extends DownloadCenterHost {
+  _TestDownloadCenter(this._owner) : super(_owner);
+
+  final _TestAppModel _owner;
 
   @override
-  VideoSubtitleBackfillService? get videoSubtitleBackfillService => backfill;
+  VideoSubtitleBackfillService? get videoSubtitleBackfillService =>
+      _owner.backfill;
 
   @override
   String? seriesSubtitleLanguage(String seriesKey) => null;
@@ -300,7 +309,7 @@ void main() {
     );
     String path = pattern;
     params.forEach((String k, String v) => path = path.replaceAll(':$k', v));
-    return op.route.handler(
+    return op.route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -312,7 +321,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: title ?? uid,
-        videoPath: file.path,
+        videoPath: rootRegistry.toStored(file.path),
       ),
     );
   }
@@ -722,7 +731,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/movie',
           title: 'Movie',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
         ),
       );
       final int workId = await db.upsertVideoMetadataWork(
@@ -814,7 +823,7 @@ void main() {
 
     test('取消已看 → 撤销还回看完时刻与被清掉的断点', () async {
       await seedVideo('video/a');
-      await db.restoreVideoBookWatchState(
+      await VideoBookRepository(db).restoreWatchState(
         'video/a',
         completedAt: finishedAt,
         positionMs: 600000,
@@ -838,11 +847,9 @@ void main() {
 
     test('标已看 → 撤销回到未看 + 原断点；之后又看过 → superseded、不覆盖', () async {
       await seedVideo('video/b');
-      await db.restoreVideoBookWatchState(
-        'video/b',
-        completedAt: null,
-        positionMs: 300000,
-      );
+      await VideoBookRepository(
+        db,
+      ).restoreWatchState('video/b', completedAt: null, positionMs: 300000);
 
       final OpInvocation marked = await run(
         'library.item.complete',
@@ -859,7 +866,9 @@ void main() {
         <String, Object?>{'key': 'video:video/b', 'completed': true},
       );
       // 用户之后接着看了一段：撤销不得把他的新断点盖掉。
-      await db.updateVideoBookPosition('video/b', 42000, playedAt: 1);
+      await VideoProgressStore.of(
+        db,
+      ).putPosition(VideoProgressKey('video/b'), positionMs: 42000, at: 1);
       expect(await undo(again), OpUndoStatus.superseded);
       expect((await row('video/b')).lastPositionMs, 42000);
       expect((await row('video/b')).completedAt, isNotNull);

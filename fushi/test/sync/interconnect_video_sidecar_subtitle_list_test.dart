@@ -96,7 +96,7 @@ Future<Directory> _seedMovieWithSidecars(
     VideoBooksCompanion.insert(
       bookUid: 'video/movie',
       title: 'Movie',
-      videoPath: vid.path,
+      videoPath: rootRegistry.toStored(vid.path),
     ),
   );
   return dir;

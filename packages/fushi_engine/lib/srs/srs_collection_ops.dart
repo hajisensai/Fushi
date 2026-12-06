@@ -478,7 +478,9 @@ enum SrsCollectionOp<Req, Res> {
         _decodeResInTree;
     if (inTree == null) return _decodeRes(json);
     if (tree == null) {
-      throw StateError('SrsCollectionOp.$name: decoding needs the deck tree');
+      throw InvariantError(
+        'SrsCollectionOp.$name: decoding needs the deck tree',
+      );
     }
     return inTree(json, tree);
   }
@@ -883,7 +885,7 @@ Object? _asIs(Object? v) => v;
 
 /// 解码要用牌组树的操作没有不带树的解码器（[SrsCollectionOp.decodeResult] 走 `inTree`）。
 Never _treeOnly(Object? _) =>
-    throw StateError('SrsCollectionOp: this result decodes in a deck tree');
+    throw InvariantError('SrsCollectionOp: this result decodes in a deck tree');
 
 bool _boolFrom(Object? json) => json == true;
 

@@ -943,7 +943,10 @@ class _AppleMusicSongRow extends ConsumerWidget {
       ?track.albumTitle,
       if (!track.playable) t.music_plugin_unplayable else ?track.note,
     ].join(' · ');
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     final String uid = musicPluginTrackUid(manifest.id, track.id);
     return Opacity(
       key: ValueKey<String>('music-plugin-track-${track.id}'),
@@ -1117,7 +1120,8 @@ class _AppleMusicTopPicks extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel app = ref.watch(appProvider);
-    final MusicPluginFavorites? favorites = app.musicSession.favorites;
+    final MusicPluginFavorites? favorites =
+        app.musicHost.musicSession.favorites;
     Widget build(List<MusicPluginLikeState> likes) {
       final List<Widget> cards = _cards(context, ref, app, likes);
       if (cards.isEmpty) return const SizedBox.shrink();

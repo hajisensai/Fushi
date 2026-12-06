@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -81,9 +82,8 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  OnlineMangaLibraryService onlineMangaLibraryService(
-    OnlineMangaRuntimeKind runtime,
-  ) => _library;
+  OnlineSourcesHost createOnlineSources() =>
+      _FixedLibraryOnlineSources(this, _library);
 
   /// 开阅读器的副作用（沉浸模式 / wakelock / audio handler）与本测试无关，只记
   /// 「被调了」。
@@ -222,8 +222,11 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       bookUid = row.uid;
-      extractDir = row.extractDir;
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
       await db.saveMangaChapterState(
         bookUid: row.uid,
         chapterKey: '/chapter/1',
@@ -318,8 +321,11 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       bookUid = row.uid;
-      extractDir = row.extractDir;
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,
@@ -367,7 +373,7 @@ void main() {
       final EpubBookRow back = await reshelf.reshelve(scan.recoverable.single);
       expect(back.bookKey, bookKey, reason: 'bookKey 不变');
       expect(back.uid, bookUid, reason: 'uid 不变：卡片来源先按 uid 找书');
-      expect(back.extractDir, extractDir);
+      expect(rootRegistry.resolveNullable(back.extractDir), extractDir);
       expect((await reshelf.scan()).recoverable, isEmpty);
     });
   });
@@ -407,4 +413,16 @@ void main() {
       findsOneWidget,
     );
   });
+}
+
+/// 在线源域替身：书架服务一律给测试那份。
+class _FixedLibraryOnlineSources extends OnlineSourcesHost {
+  _FixedLibraryOnlineSources(super.context, this._library);
+
+  final OnlineMangaLibraryService _library;
+
+  @override
+  OnlineMangaLibraryService onlineMangaLibraryService(
+    OnlineMangaRuntimeKind runtime,
+  ) => _library;
 }

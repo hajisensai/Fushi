@@ -9,8 +9,8 @@
 // - 整条删除链的 SQL 语句数与删除条数无关（N+1 回归即红）；
 // - 批量统计删除的结果逐项钉死（歧义复核 / 按集偏好 / 墓碑判据不变）；
 // - 删除进度按阶段回报，回收阶段走到 total；勾了删本地文件时原件删除也计入，
-//   最后一个文件删完才报满，之后压缩数据库报不定态的 compacting；
-// - 批量回收 app 副本的护栏语义不变，逐本回报进度。
+//   最后一个文件删完才报满，之后压缩数据库报不定态的 compacting。
+// app 副本（封面 / 字幕）不在删除链里删，归受管文件账本回收（第 3 批 D3）。
 import 'dart:io';
 
 import 'package:drift/drift.dart'
@@ -25,7 +25,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:path/path.dart' as p;
 
@@ -109,7 +108,7 @@ Future<void> _seedVideo(
     VideoBooksCompanion.insert(
       bookUid: bookUid,
       title: title,
-      videoPath: videoPath ?? 'D:/Videos/$bookUid.mkv',
+      videoPath: rootRegistry.toStored(videoPath ?? 'D:/Videos/$bookUid.mkv'),
     ),
   );
   await db.upsertStudySegment(
@@ -142,7 +141,7 @@ Future<void> _seedVideo(
     sourceType: FushiDatabase.statSourceVideo,
     dateKey: '2026-09-16',
   );
-  await db.setPref(videoWatchCoveragePrefKey(bookUid), '{}');
+  await db.setMediaPlayCoverage(kMediaPlayCoverageVideo, bookUid, '{}');
 }
 
 Future<void> _insertWatch(
@@ -193,9 +192,9 @@ Future<Map<String, List<String>>> _statsSnapshot(FushiDatabase db) async {
       ),
     ),
     'coveragePrefs': sorted(
-      (await db.select(db.preferences).get())
-          .map((PreferenceRow r) => r.key)
-          .where((String k) => k.startsWith(kVideoWatchCoveragePrefPrefix)),
+      (await db.select(db.mediaPlayCoverage).get()).map(
+        (MediaPlayCoverageRow r) => r.mediaUid,
+      ),
     ),
   };
 }
@@ -228,9 +227,9 @@ Future<FushiDatabase> _ambiguityFixture() async {
     sourceType: FushiDatabase.statSourceVideo,
     dateKey: '2026-09-16',
   );
-  await db.setPref('${videoWatchCoveragePrefKey('video/a')}#ep2', '{}');
+  await db.setMediaPlayCoverage(kMediaPlayCoverageVideo, 'video/a#ep2', '{}');
   // 邻名 uid（video/ab 不删）的按集键不能被 video/a 的前缀误伤。
-  await db.setPref('${videoWatchCoveragePrefKey('video/ab')}#ep1', '{}');
+  await db.setMediaPlayCoverage(kMediaPlayCoverageVideo, 'video/ab#ep1', '{}');
   return db;
 }
 
@@ -329,10 +328,7 @@ void main() {
         '${FushiDatabase.statSourceVideo}|A-old',
         '${FushiDatabase.statSourceVideo}|S',
       ], reason: '自身 title 恒立碑；无歧义历史 title 立碑；别人也在用的 Shared-old 不立');
-      expect(snapshot['coveragePrefs'], <String>[
-        '${videoWatchCoveragePrefKey('video/ab')}#ep1',
-        videoWatchCoveragePrefKey('video/e'),
-      ]);
+      expect(snapshot['coveragePrefs'], <String>['video/ab#ep1', 'video/e']);
       expect(
         snapshot['watch'],
         includeUnattributed
@@ -459,49 +455,5 @@ void main() {
       files.length,
       reason: '回收阶段开始时原件都还在',
     );
-  });
-
-  test('批量回收 app 副本：护栏语义与逐本一致，逐本回报进度', () async {
-    final Directory root = await Directory.systemTemp.createTemp('bug4748_');
-    addTearDown(() => root.delete(recursive: true));
-    final Directory covers = await Directory(
-      p.join(root.path, 'covers'),
-    ).create();
-    final Directory subtitles = await Directory(
-      p.join(root.path, 'subs'),
-    ).create();
-    Future<String> touch(Directory dir, String name) async =>
-        (await File(p.join(dir.path, name)).writeAsString('x')).path;
-    final String coverA = await touch(covers, 'a.jpg');
-    final String coverShared = await touch(covers, 'shared.jpg');
-    final String subA = await touch(subtitles, 'a.srt');
-    final String subB2 = await touch(subtitles, 'b2.srt');
-    final String outside = await touch(root, 'user.srt');
-
-    final List<int> progress = <int>[];
-    final int removed = await VideoStorage.deleteBooksAssets(
-      books: <DeletedVideoAssetPaths>[
-        (coverPath: coverA, subtitlePath: subA, secondarySubtitlePath: null),
-        (
-          coverPath: coverShared,
-          subtitlePath: outside,
-          secondarySubtitlePath: subB2,
-        ),
-        (coverPath: null, subtitlePath: null, secondarySubtitlePath: null),
-      ],
-      stillReferencedCoverPaths: <String>[coverShared],
-      stillReferencedSubtitlePaths: const <String>[],
-      coversDirectory: covers,
-      subtitlesDirectory: subtitles,
-      onBookDone: progress.add,
-    );
-
-    expect(removed, 3);
-    expect(File(coverA).existsSync(), isFalse);
-    expect(File(subA).existsSync(), isFalse);
-    expect(File(subB2).existsSync(), isFalse, reason: '副字幕副本也回收');
-    expect(File(coverShared).existsSync(), isTrue, reason: '幸存行还引用');
-    expect(File(outside).existsSync(), isTrue, reason: 'app 目录外的文件绝不碰');
-    expect(progress, <int>[1, 2, 3]);
   });
 }

@@ -1,0 +1,8 @@
+## BUG-5841 · backup-merge-manga-chapter-states-no-landing-broadcast
+- **报告**：2026-12-04（第 3 批收口：章节式漫画章级会话落地后发现，非用户报告）
+- **真实性**：✅ 真（窄场景）。章状态的写入已收进 `MangaProgressStore`（`packages/fushi_engine/lib/media/manga/manga_progress_store.dart`：章会话、`landWhere` 落地广播），但备份合并导入仍在 `fushi/lib/src/sync/backup_merge/backup_merge_engine.dart` 里用 SQL 批量写 `manga_chapter_states`，不经仓、不广播：合并导入时若漫画阅读页正开着某章，会话收不到落地，关书 flush 可能把刚并进来的更新章状态盖回去。
+- **[x] ① 已修复** — 备份合并的章状态只经所有者落地：新增 `MangaProgressStore.adoptBackupStates` / `countBackupLandings`（`packages/fushi_engine/lib/media/manga/manga_progress_store.dart`），按书的形态分派——章节式作品经 `landWhere`（逐章广播），单章作品那一章经书级进度仓 `ReaderProgressStore.commit`（篇幅 / 读完标记作为附带写入同事务落），书不在库 / 文字书不落；裁决沿用进度仓的 `SourceNewer` / `AbsentLocally`（两边可信戳比较、落地截戳）。备份合并引擎删掉两条 `manga_chapter_states` 的 INSERT / UPDATE SQL，改为读 src 行交门面 `BackupMergeTarget.commitMangaChapterStates`；预览计数走同一裁决（`countMangaChapterLandings`）。`BackupMergeTable.mangaChapterStates` 删除，引擎在类型上就写不了这张表。
+- **同类盘点**：有落地广播 / 阅读器会话的状态所有者只有书级进度仓（`reader_positions`，BUG-5655 起已经它落）与章状态仓（本条）；视频进度仓 `VideoProgressStore` 没有会话裁决与落地广播（播放页按表 watch），合并直写 `video_progress` 不属于这一类。
+- **影响面更正**：生产上合并导入前 app 先 `closeDatabase()` 并上全屏遮罩、导入完重启（`sync_settings_schema/backup.part.dart`、`migration_import_page.dart`），合并时不会有开着的阅读器会话；本条是「章状态只有一条写路径」的结构违约，不是可见的数据回退。
+- **[x] ② 已加自动化测试** — `fushi/test/sync/backup_merge_manga_chapter_states_test.dart`：章会话开着时合并导入更新的章状态（会话收到落地、关书 flush 被挡下）、较新 / 较旧 / 缺章 / 阅读时刻取大、只补缺、毒戳、单章作品经书级进度仓（广播、篇幅 / 读完标记、别的 key 不收）、本机没有这本书不落、章状态表不在可直写表里；预览计数与落地一致。
+- **备注**：第 3 批收口分支 `b3-close`；第 5 批 `arch/b5-b3-leftovers` 修复。行为差异（数据不变式下不可达）：本机不在库的书的章状态不再落成孤儿行；单章作品上不是它那一章 key 的行不收；单章作品落地后阅读时刻随书级进度时刻（书级进度仓落库原语的口径）。

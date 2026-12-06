@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
@@ -32,37 +34,58 @@ enum RemoteDuplicateCheck {
 /// 「制卡到服务端」发送器的窄接口（供 [RemoteMiningAnkiRepository] 依赖，便于单测注入假实现，
 /// 不必拉起真实 HTTP + SyncRepository）。生产实现是 [FushiRemoteMiningClient]。
 abstract class RemoteSourceNoteSender {
-  String? sourcePeerUrl(String sourceId);
-  String? sourcePeerIdentity(String sourceId);
   Future<void> bindSourcePeer(
     String sourceId,
     String peerUrl, {
     required String pairingIdentity,
   });
   Future<AnkiSourceNote?> readSourceNote(String sourceId);
+
+  /// 在 [original] 读到的那台设备上渲染（见 [PairedDeviceSourceNoteLocation]）。
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  );
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  });
+
+  /// 写到 [original] 读到的那台设备。
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
   });
 }
 
+/// 出处笔记读自哪台已配对设备（[AnkiSourceNote.location]）。只在进程内随句柄走：[peer]
+/// 带生效凭据，不上 wire、不进草稿；草稿只存 [peerUrl]（安全的展示地址）与 [peerIdentity]。
+class PairedDeviceSourceNoteLocation extends AnkiSourceNoteLocation {
+  PairedDeviceSourceNoteLocation(this.peer, {required this.identity});
+
+  /// 读到这条笔记的配对条目（含本次生效的凭据）。
+  final FushiClientUrl peer;
+
+  /// 读到时按完整配对列表判出的 host 身份（[HostIdentity.of]）；null = 认不出。
+  final HostIdentity? identity;
+
+  @override
+  String get peerUrl => peer.url;
+
+  @override
+  String get peerIdentity => sourcePeerPairingIdentity(peer, identity);
+}
+
 /// Non-secret identity of an authenticated pairing. A reused network address
 /// must not let a draft move to another device after the client restarts.
 /// [peer.token] must be the effective credential (including legacy fallback).
 ///
-/// 条目带 hostId 时身份是 **host + 凭据**（v2），与经哪条地址到达无关：同一台 host
-/// 可经 LAN / IPv6 / 组网 / P2P 到达，把地址编进身份会让出门后草稿再也续不上
-/// （docs/specs/2026-09-28-interconnect-remote-reach.md）。无 hostId 的老条目仍是 v1。
-String sourcePeerPairingIdentity(FushiClientUrl peer) {
+/// [identity]（[HostIdentity.of]，按完整配对列表判）是 hostId 时身份是 **host + 凭据**
+/// （v2），与经哪条地址到达无关：同一台 host 可经 LAN / IPv6 / 组网 / P2P 到达（被认领
+/// 到它的老地址也一样），把地址编进身份会让出门后草稿再也续不上
+/// （docs/specs/2026-09-28-interconnect-remote-reach.md）。认不出 hostId 的老条目仍是 v1。
+String sourcePeerPairingIdentity(FushiClientUrl peer, HostIdentity? identity) {
   final String? token = peer.token;
   if (token == null || token.isEmpty) {
     throw StateError('Source pairing has no effective credential');
   }
-  final String? hostId = peer.hostId;
-  if (hostId != null && hostId.isNotEmpty) {
+  if (identity case HostIdIdentity(:final String hostId)) {
     return sha256
         .convert(
           utf8.encode(
@@ -75,7 +98,7 @@ String sourcePeerPairingIdentity(FushiClientUrl peer) {
 }
 
 /// v1 身份（scheme + host + port + 凭据 + 指纹）。升级前保存的草稿存的是它；
-/// 对应条目后来学到 hostId 之后，续草稿时两种都要认。
+/// 对应条目后来学到 / 认领到 hostId 之后，续草稿时两种都要认。
 String legacySourcePeerPairingIdentity(FushiClientUrl peer) {
   final Uri uri = Uri.parse(peer.url);
   final String? token = peer.token;
@@ -226,17 +249,12 @@ class FushiRemoteMiningClient
   _onTargetUnavailable;
   final Duration _mineTimeout;
   final Duration _duplicateTimeout;
-  final Map<String, FushiClientUrl> _sourcePeers = <String, FushiClientUrl>{};
 
-  /// Public display identity only; credentials stay in the transport snapshot.
-  @override
-  String? sourcePeerUrl(String sourceId) => _sourcePeers[sourceId]?.url;
-
-  @override
-  String? sourcePeerIdentity(String sourceId) {
-    final FushiClientUrl? peer = _sourcePeers[sourceId];
-    return peer == null ? null : sourcePeerPairingIdentity(peer);
-  }
+  /// 每条出处只向哪台设备读（[bindSourcePeer] 续草稿时绑定，或上一次成功读到它的设备），
+  /// 连同绑定时按完整配对列表判出的 host 身份：同一出处的后续读取不改投到别的主机。写入 /
+  /// 渲染不查这张表，跟着句柄上的位置走（[PairedDeviceSourceNoteLocation]）；只有从 wire
+  /// 解出、不带位置的句柄才按这里的绑定定位置，没有绑定就拒绝，绝不重新挑一台主机。
+  final Map<String, _SourcePeer> _sourcePeers = <String, _SourcePeer>{};
 
   @override
   Future<void> bindSourcePeer(
@@ -245,7 +263,7 @@ class FushiRemoteMiningClient
     required String pairingIdentity,
   }) async {
     CardSourceLink.validateSourceId(sourceId);
-    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(pairingIdentity)) {
+    if (!isSha256Hex(pairingIdentity)) {
       throw const FormatException('Missing or invalid saved pairing identity');
     }
     final Uri? saved = Uri.tryParse(peerUrl);
@@ -258,11 +276,12 @@ class FushiRemoteMiningClient
         saved.host.isEmpty) {
       throw const FormatException('Invalid saved peer URL');
     }
-    final String? fallbackToken = await _repo.getFushiClientToken();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
     final List<FushiClientUrl> matches = <FushiClientUrl>[];
-    for (final FushiClientUrl candidate in await _repo.getFushiClientUrls()) {
+    for (final FushiClientUrl candidate in book.rows) {
       final Uri? uri = Uri.tryParse(candidate.url);
-      final String? token = interconnectTokenFor(candidate, fallbackToken);
+      final String? token = book.credentialOf(candidate);
       if (candidate.enabled &&
           token != null &&
           uri != null &&
@@ -275,18 +294,20 @@ class FushiRemoteMiningClient
     if (matches.length != 1) {
       throw StateError('The saved peer is not uniquely paired and enabled.');
     }
-    if (sourcePeerPairingIdentity(matches.single) != pairingIdentity &&
+    final HostIdentity? identity = book.identityOf(matches.single);
+    if (sourcePeerPairingIdentity(matches.single, identity) !=
+            pairingIdentity &&
         legacySourcePeerPairingIdentity(matches.single) != pairingIdentity) {
       throw StateError('The saved draft belongs to a different pairing.');
     }
-    final FushiClientUrl? bound = _sourcePeers[sourceId];
+    final FushiClientUrl? bound = _sourcePeers[sourceId]?.peer;
     if (bound != null &&
         (bound.url != matches.single.url ||
             bound.token != matches.single.token ||
             bound.fingerprintSha256 != matches.single.fingerprintSha256)) {
       throw StateError('This source edit is already bound to another pairing.');
     }
-    _sourcePeers[sourceId] = matches.single;
+    _sourcePeers[sourceId] = (peer: matches.single, identity: identity);
   }
 
   @override
@@ -299,7 +320,7 @@ class FushiRemoteMiningClient
       idempotent: true,
       authErrorMessage:
           'The Fushi Interconnect server rejected source editing.',
-      onlyCandidate: _sourcePeers[sourceId],
+      onlyCandidate: _sourcePeers[sourceId]?.peer,
     );
     final Map<String, dynamic> json = _requireSourceResponse(outcome);
     if (!json.containsKey('note')) {
@@ -310,32 +331,41 @@ class FushiRemoteMiningClient
     if (note.sourceId != sourceId || outcome.candidate == null) {
       throw const FormatException('Source note identity mismatch');
     }
-    _sourcePeers[sourceId] = await _stableSourcePeer(outcome.candidate!);
-    return note;
+    final _SourcePeer bound = await _stableSourcePeer(outcome.candidate!);
+    _sourcePeers[sourceId] = bound;
+    return note.locatedAt(
+      PairedDeviceSourceNoteLocation(bound.peer, identity: bound.identity),
+    );
   }
 
-  /// 草稿记下的对端要稳定：取该 host 的身份代表（手输条目，永不被自动删改），
-  /// 而不是本次恰好连上的那条（可能是随 host 换 IP 被删的 learned 地址，或每次
-  /// 运行都换端口的 P2P 本地转发口）。凭据沿用本次实际生效的那份。
-  Future<FushiClientUrl> _stableSourcePeer(FushiClientUrl used) async {
-    final String? hostId = used.hostId;
-    if (hostId == null) return used;
-    for (final FushiClientUrl rep in interconnectPeerRepresentatives(
-      await _repo.getFushiClientUrls(),
-    )) {
-      if (rep.hostId == hostId) return rep.copyWith(token: used.token);
+  /// 草稿记下的对端要稳定：属于一台带 hostId 的 host（[HostIdentity.of]）时取该 host
+  /// 的身份代表（手输条目，永不被自动删改），而不是本次恰好连上的那条（可能是随
+  /// host 换 IP 被删的 learned 地址，或每次运行都换端口的 P2P 本地转发口）。凭据沿用
+  /// 本次实际生效的那份。
+  Future<_SourcePeer> _stableSourcePeer(FushiClientUrl used) async {
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final HostIdentity? identity = book.identityOf(used);
+    if (identity is HostIdIdentity) {
+      for (final FushiClientUrl rep in interconnectPeerRepresentatives(book)) {
+        if (book.identityOf(rep) == identity) {
+          return (peer: rep.copyWith(token: used.token), identity: identity);
+        }
+      }
     }
-    return used;
+    return (peer: used, identity: identity);
   }
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) async {
-    final String? sourceId = payload.sourceLink?.sourceId;
-    if (sourceId == null) throw StateError('Missing source identity');
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
+    if (payload.sourceLink?.sourceId != original.sourceId) {
+      throw StateError('Missing source identity');
+    }
     final Map<String, dynamic> json = await _postBoundSource(
-      sourceId: sourceId,
+      peer: _peerOf(original),
       path: '/api/anki/source/prepare',
       body: payload.toJson(),
     );
@@ -349,7 +379,7 @@ class FushiRemoteMiningClient
   }) async {
     if (fields.isEmpty) return;
     await _postBoundSource(
-      sourceId: original.sourceId,
+      peer: _peerOf(original),
       path: '/api/anki/source/patch',
       body: <String, dynamic>{
         'original': encodeRemoteSourceNote(original),
@@ -358,15 +388,26 @@ class FushiRemoteMiningClient
     );
   }
 
-  Future<Map<String, dynamic>> _postBoundSource({
-    required String sourceId,
-    required String path,
-    required Map<String, dynamic> body,
-  }) async {
-    final FushiClientUrl? peer = _sourcePeers[sourceId];
+  /// [original] 读到的那台设备：句柄带位置就用它；从 wire 解出、不带位置的按本客户端对这条
+  /// 出处的读取绑定（[_sourcePeers]）；都没有就拒绝。读在本机 / 复习里的句柄不经对端写。
+  FushiClientUrl _peerOf(AnkiSourceNote original) {
+    final AnkiSourceNoteLocation? location = original.location;
+    if (location is PairedDeviceSourceNoteLocation) return location.peer;
+    if (location != null) {
+      throw StateError('The source note was not read on a paired device.');
+    }
+    final FushiClientUrl? peer = _sourcePeers[original.sourceId]?.peer;
     if (peer == null) {
       throw StateError('Read the source note before editing it.');
     }
+    return peer;
+  }
+
+  Future<Map<String, dynamic>> _postBoundSource({
+    required FushiClientUrl peer,
+    required String path,
+    required Map<String, dynamic> body,
+  }) async {
     return _requireSourceResponse(
       await _transport.post(
         path: path,
@@ -440,12 +481,18 @@ class FushiRemoteMiningClient
     );
     final Map<String, dynamic>? json = outcome.json;
     if (json != null) {
-      final String? hostId = outcome.candidate?.hostId;
-      if (json['targetUnavailable'] == true && hostId != null) {
-        _onTargetUnavailable?.call(
-          hostId,
-          RemoteMiningTarget.fromJson(json['landed']),
+      final FushiClientUrl? via = outcome.candidate;
+      if (json['targetUnavailable'] == true && via != null) {
+        final String? hostId = _hostIdOf(
+          await _repo.getHostIdentityBook(),
+          via,
         );
+        if (hostId != null) {
+          _onTargetUnavailable?.call(
+            hostId,
+            RemoteMiningTarget.fromJson(json['landed']),
+          );
+        }
       }
       return json;
     }
@@ -497,8 +544,12 @@ class FushiRemoteMiningClient
   /// 发给 [candidate] 那台主机的 `target`（§4.8）：用户给它选过就用所选；否则只带本机 profile uid
   /// （= 主机默认，主机服务这份 profile 时落进这份）。都没有 = 不带（老行为）。
   @visibleForTesting
-  RemoteMiningTarget? targetFor(FushiClientUrl candidate, String? profileUid) {
-    final String? hostId = candidate.hostId;
+  RemoteMiningTarget? targetFor(
+    FushiClientUrl candidate,
+    String? profileUid,
+    HostIdentityBook<FushiClientUrl> book,
+  ) {
+    final String? hostId = _hostIdOf(book, candidate);
     final RemoteMiningTarget? chosen = hostId == null
         ? null
         : _chosenTarget?.call(hostId);
@@ -517,8 +568,10 @@ class FushiRemoteMiningClient
       // 读不到本机 profile：照样发卡，只是不带 uid（落主机默认 profile）。
       uid = null;
     }
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
     return (FushiClientUrl candidate) {
-      final RemoteMiningTarget? target = targetFor(candidate, uid);
+      final RemoteMiningTarget? target = targetFor(candidate, uid, book);
       return target == null
           ? null
           : <String, dynamic>{...body, 'target': target.toJson()};
@@ -641,3 +694,16 @@ class FushiRemoteMiningClient
     return outcome.json;
   }
 }
+
+/// 一条来源编辑绑定的对端与它的 host 身份（[HostIdentity.of]）。
+typedef _SourcePeer = ({FushiClientUrl peer, HostIdentity? identity});
+
+/// [candidate] 所属 host 的 hostId（[HostIdentity.of]：被认领的老地址算那台）；认不出
+/// hostId → null。「保存到」落点按 hostId 记。
+String? _hostIdOf(
+  HostIdentityBook<FushiClientUrl> book,
+  FushiClientUrl candidate,
+) => switch (book.identityOf(candidate)) {
+  HostIdIdentity(:final String hostId) => hostId,
+  _ => null,
+};

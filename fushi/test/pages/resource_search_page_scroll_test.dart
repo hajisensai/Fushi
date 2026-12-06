@@ -3,16 +3,13 @@
 // 契约：窄屏（< 600）结果列表与头部同属一个滚动视图（结果视口吃满头部以下的屏幕），
 // 上滑时头部随结果滚走；宽屏头部固定在滚动区外只滚结果。资源搜索页的页头大字与其它
 // 二级页一样随结果滚动收缩，把屏幕继续让给结果（不再截住滚动通知钉死页名）。
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
@@ -29,6 +26,7 @@ import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
@@ -109,6 +107,7 @@ const MediaSourceRow _source = MediaSourceRow(
   videoGroupingMode: 'series',
   isPrivate: false,
   autoScan: false,
+  lastScanId: 0,
   id: 1,
   label: 'videos',
   mediaKind: 'video',
@@ -162,8 +161,7 @@ Future<void> _pumpAnimeTorrentStage(WidgetTester tester) async {
         child: MaterialApp(
           home: Scaffold(
             body: AnimeDownloadDialog(
-              embedded: true,
-              showTasks: false,
+              sheet: true,
               initialMedia: const AniListMedia(id: 42, romaji: 'Ikoku Nikki'),
             ),
           ),
@@ -383,9 +381,15 @@ void main() {
       findsNothing,
       reason: '种子行应直接挂在选种段的滚动视图里',
     );
+    // 阶段区域 = 弹层外壳（标题 / 取消）之间分给选种段的那块 Expanded。
+    final double stageHeight = tester
+        .getSize(
+          find.byKey(const ValueKey<String>('anime-download-stage:torrents')),
+        )
+        .height;
     expect(
       _viewportHeightOf(tester, firstRow),
-      greaterThan(_phone.height * 0.8),
+      greaterThan(stageHeight * 0.95),
       reason: '种子列表视口应吃满整个阶段区域',
     );
     // 合集 / 单集筛选仍在头部。
@@ -450,7 +454,28 @@ void main() {
 }
 
 class _FakeAppModel extends AppModel {
-  _FakeAppModel(this._httpHandler) : super(testPlatformServices());
+  _FakeAppModel(this._httpHandler) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  final Future<http.Response> Function(http.Request request) _httpHandler;
+
+  @override
+  Future<http.Client> createDownloadHttpClient() async =>
+      MockClient(_httpHandler);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base) : super.sharing();
 
   // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
   @override
@@ -463,9 +488,6 @@ class _FakeAppModel extends AppModel {
       nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
     ),
   ];
-
-  final Future<http.Response> Function(http.Request request) _httpHandler;
-  final _MemPlanStore store = _MemPlanStore();
 
   @override
   String get jimakuApiKey => 'key';
@@ -481,26 +503,4 @@ class _FakeAppModel extends AppModel {
 
   @override
   bool get p2pDownloadNoticeDismissed => true;
-
-  @override
-  AnimeDownloadPlanStore? get animeDownloadPlanStore => store;
-
-  @override
-  Future<http.Client> createDownloadHttpClient() async =>
-      MockClient(_httpHandler);
-}
-
-/// 纯内存计划存储（widget 测试不碰真实文件）。
-class _MemPlanStore extends AnimeDownloadPlanStore {
-  _MemPlanStore() : super(baseDir: Directory('unused-mem-store'));
-
-  @override
-  Future<List<AnimeDownloadPlan>> loadAll() async =>
-      const <AnimeDownloadPlan>[];
-
-  @override
-  Future<bool> save(AnimeDownloadPlan plan) async => true;
-
-  @override
-  Future<void> delete(String id) async {}
 }

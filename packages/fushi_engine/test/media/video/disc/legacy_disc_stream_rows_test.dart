@@ -51,7 +51,7 @@ Future<void> _insertStreamRow(FushiDatabase db, String uid, String path) =>
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: p.basenameWithoutExtension(path),
-        videoPath: path,
+        videoPath: rootRegistry.toStored(path),
       ),
     );
 
@@ -127,7 +127,8 @@ void main() {
 
     final List<VideoBookRow> rows = await db.allVideoBooks();
     final Set<String> paths = <String>{
-      for (final VideoBookRow row in rows) row.videoPath,
+      for (final VideoBookRow row in rows)
+        rootRegistry.localPathOrEmpty(row.videoPath),
     };
     expect(paths, <String>{
       p.join(temp.path, 'other.mkv'),
@@ -135,7 +136,8 @@ void main() {
       p.join(root, 'BDMV', 'PLAYLIST', '00002.mpls'),
     });
     final Map<String, String> pathByUid = <String, String>{
-      for (final VideoBookRow row in rows) row.bookUid: row.videoPath,
+      for (final VideoBookRow row in rows)
+        row.bookUid: rootRegistry.localPathOrEmpty(row.videoPath),
     };
     final List<String> members = <String>[
       for (final MediaCollectionItemRow item in await db.getCollectionItems(

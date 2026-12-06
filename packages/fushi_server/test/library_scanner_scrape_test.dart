@@ -59,13 +59,15 @@ void main() {
     } catch (_) {}
   });
 
-  LibraryRootConfig root() =>
-      LibraryRootConfig(id: 'anime', path: libraryRoot.path, kind: 'video');
+  LibraryRootConfig root() => LibraryRootConfig(
+    id: 'anime',
+    path: libraryRoot.path,
+    kind: SourceLibraryKind.video,
+  );
 
   Future<ScanSummary> scan() => LibraryScanner(
     db: db,
     subtitleLanguage: 'ja',
-    extractCovers: false,
   ).scanAll(<LibraryRootConfig>[root()]);
 
   void writeSeries(String series, int episodes) {
@@ -125,11 +127,11 @@ void main() {
     final VideoBookRepository repo = VideoBookRepository(db);
     final Directory dir = Directory(p.join(libraryRoot.path, 'Frieren'));
     for (final FileSystemEntity f in dir.listSync()) {
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value('legacy/${p.basename(f.path)}'),
           title: Value(p.basenameWithoutExtension(f.path)),
-          videoPath: Value(f.path),
+          videoPath: Value(rootRegistry.toStored(f.path)),
           importedAt: const Value(1),
         ),
       );

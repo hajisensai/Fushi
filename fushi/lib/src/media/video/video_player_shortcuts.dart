@@ -9,9 +9,10 @@ import 'package:flutter/services.dart'
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/shortcuts/input_binding.dart'
-    show GamepadButton, InputBinding, ModifierKey;
+    show GamepadButton, ModifierKey;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// Coalesces a controller button and the synthetic secondary mouse click that
 /// some desktop controller mappers emit for the same physical press.
@@ -430,7 +431,7 @@ const Set<ShortcutAction> kVideoPressEdgeOnlyActions = <ShortcutAction>{
 ///
 /// **这不是视频页的主键盘通道**。主通道是 press-time 解析的
 /// [resolveVideoKeyboardShortcut]（挂在视频页最外层 `Focus.onKeyEvent`，与手柄
-/// [FushiShortcutRegistry.resolveGamepad] 派发同构）。本函数只服务**推到 Navigator
+/// 分派计划 [ShortcutSurface.video] 派发同构）。本函数只服务**推到 Navigator
 /// 上的独立弹窗**（字幕波形对轴视图）——那些路由不在视频页 Focus 的祖先链上，收不到
 /// 主通道，只能自带一张表。
 ///
@@ -596,7 +597,8 @@ HoldSpeedKeyTransition resolveHoldSpeedTransition<T extends Object>({
 /// keydown 是否命中注册表里 [ShortcutAction.videoHoldSpeed] 的键盘绑定。
 ///
 /// 修饰键取 [HardwareKeyboard] 实时状态（与 SingleActivator 同口径）；physicalKey
-/// 透传给 [FushiShortcutRegistry.resolveKeyboard] 供 IME 改写回退（TODO-847）。
+/// 透传给 [FushiShortcutRegistry.resolve] 供 IME 改写回退（TODO-847）。按视频页分派
+/// 计划解析，与主通道同一个 [_resolveVideoKeyboardAction]。
 /// [hasEditableFocus] 为 true 时按**与主通道同一条** [editableFocusClaimsKey] 判：文本框
 /// 自己会用的键让位（默认裸 E 正是这一类，输入时不会误触加速），它用不上的硬修饰组合
 /// 照常命中。这条通道排在主通道之前，判据必须与主通道同源，否则两条路径会在同一个键上
@@ -616,12 +618,7 @@ bool keyDownMatchesHoldSpeed(
       )) {
     return false;
   }
-  return registry.resolveKeyboard(
-        event.logicalKey,
-        modifiers: modifiers,
-        scope: ShortcutScope.video,
-        physicalKey: event.physicalKey,
-      ) ==
+  return _resolveVideoKeyboardAction(registry, event, modifiers) ==
       ShortcutAction.videoHoldSpeed;
 }
 
@@ -848,7 +845,7 @@ Map<ShortcutActivator, VoidCallback> guardVideoShortcutsWithPopupDismiss(
 }
 
 /// 视频页键盘通道的 **press-time 解析**：每次按键当场问注册表要动作，与手柄通道
-/// （[FushiShortcutRegistry.resolveGamepad] → [videoActionCallbacks] 派发）同构。
+/// （[FushiShortcutRegistry.resolve] → [videoActionCallbacks] 派发）同构。
 ///
 /// 为什么不是一张 activator 表：[CallbackShortcuts] 一旦 activator 匹配就**无条件**
 /// 返回 handled，表达不了「命中了但这次不该消费」。视频页恰恰有三处必须这么表达——
@@ -950,51 +947,19 @@ VideoKeyboardResolution resolveVideoKeyboardShortcut(
   return VideoKeyboardResolution(VideoKeyboardDispatch.run, action);
 }
 
-/// 按键 → 动作的查表部分（[resolveVideoKeyboardShortcut] 内部）。
-///
-/// 解析顺序 = 旧 activator 表的写入优先级：制卡键最后写入、覆盖同键的视频动作，故这里
-/// 最先查；video scope 未命中才落到 universal（globalBack 的逐级退出），与手柄
-/// [FushiShortcutRegistry.resolveGamepad] 的两段式兜底逐字对应。
+/// 按键 → 动作的查表部分（[resolveVideoKeyboardShortcut] 内部）：视频页分派计划
+/// [ShortcutSurface.video]——制卡键（查词弹窗 scope 的 popupMineEntry）覆盖同键的视频
+/// 动作 → video → universal（globalBack 的逐级退出）→ global 只认全屏键（BUG-2462：
+/// F11 接成视频自己的全屏切换，其余 global 动作留给 app 根）。与手柄同一张表。
 ShortcutAction? _resolveVideoKeyboardAction(
   FushiShortcutRegistry registry,
   KeyEvent event,
   Set<ModifierKey> modifiers,
-) {
-  final InputBinding target = InputBinding(
-    key: event.logicalKey,
-    modifiers: modifiers,
-  );
-  for (final InputBinding binding
-      in registry.bindingsFor(ShortcutAction.popupMineEntry).keyboardBindings) {
-    if (binding == target) return ShortcutAction.popupMineEntry;
-  }
-  return registry.resolveKeyboard(
-        event.logicalKey,
-        modifiers: modifiers,
-        scope: ShortcutScope.video,
-        physicalKey: event.physicalKey,
-      ) ??
-      registry.resolveKeyboard(
-        event.logicalKey,
-        modifiers: modifiers,
-        scope: ShortcutScope.universal,
-        physicalKey: event.physicalKey,
-      ) ??
-      _resolveGlobalToggleFullscreen(registry, event, modifiers);
-}
-
-/// global scope 里**只**认领全屏键（BUG-2462）：视频页要把 F11 接成自己的全屏切换，
-/// 其余 global 动作（翻页滚动、右键菜单……）照旧留给 app 根处理，不在这里截胡。
-ShortcutAction? _resolveGlobalToggleFullscreen(
-  FushiShortcutRegistry registry,
-  KeyEvent event,
-  Set<ModifierKey> modifiers,
-) {
-  final ShortcutAction? action = registry.resolveKeyboard(
+) => registry.resolve(
+  ShortcutSurface.video,
+  KeyboardShortcutInput(
     event.logicalKey,
     modifiers: modifiers,
-    scope: ShortcutScope.global,
     physicalKey: event.physicalKey,
-  );
-  return action == ShortcutAction.globalToggleFullscreen ? action : null;
-}
+  ),
+);

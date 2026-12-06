@@ -48,7 +48,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: title,
-        videoPath: '/videos/$uid.mkv',
+        videoPath: rootRegistry.toStored('/videos/$uid.mkv'),
       ),
     );
     await db.addToCollectionRaw(collectionId, 'video', uid);

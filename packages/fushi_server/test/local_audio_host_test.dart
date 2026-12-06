@@ -259,9 +259,13 @@ void main() {
     );
     expect(await svc.listLocalAudio(), isEmpty);
     expect(
-      paths.support.listSync().where(
-        (FileSystemEntity e) => p.basename(e.path).startsWith('local_audio_'),
-      ),
+      (paths.localAudioLibraries.existsSync()
+              ? paths.localAudioLibraries.listSync()
+              : const <FileSystemEntity>[])
+          .where(
+            (FileSystemEntity e) =>
+                p.basename(e.path).startsWith('local_audio_'),
+          ),
       isEmpty,
     );
   });

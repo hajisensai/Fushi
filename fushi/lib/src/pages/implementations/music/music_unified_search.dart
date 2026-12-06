@@ -14,7 +14,12 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show MusicAlbumRow, MusicArtistRow, MusicPlaylistRow, MusicTrackRow;
+    show
+        MusicAlbumRow,
+        MusicArtistRow,
+        MusicPlaylistRow,
+        MusicTrackRow,
+        rootRegistry;
 import 'package:fushi_music/fushi_music.dart'
     show
         MusicPluginAlbum,
@@ -46,6 +51,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_apple_music_pages.dart'
@@ -337,7 +343,7 @@ void _playSongs(
     return;
   }
   unawaited(
-    app.musicSession.engine.playQueue(
+    app.musicHost.musicSession.engine.playQueue(
       items,
       startIndex: math.min(startIndex, items.length - 1),
       context: MusicQueueContext.mixed,
@@ -1048,7 +1054,7 @@ class _MusicSearchResultsViewState
     final String q = widget.query.trim();
     try {
       final MusicPluginSource src = ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicPluginManager
           .source(m.id);
       final MusicPluginPage<Object> page = await musicPluginSearchPage(
@@ -1618,7 +1624,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
     MusicPluginSearchBest best;
     try {
       best = await ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicPluginManager
           .source(m.id)
           .searchBest(widget.query.trim());
@@ -1705,7 +1711,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
     _OverviewResult result;
     try {
       final MusicPluginPage<Object> page = await musicPluginSearchPage(
-        ref.read(appProvider).musicPluginManager.source(m.id),
+        ref.read(musicHostProvider).musicPluginManager.source(m.id),
         type,
         widget.query.trim(),
         page: 0,
@@ -1887,11 +1893,13 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
       MusicPluginPlaylist p => p.coverUrl,
       MusicPluginAlbum a => a.coverUrl,
       MusicPluginTrack p => p.coverUrl,
-      MusicAlbumRow a => a.coverPath,
+      MusicAlbumRow a => rootRegistry.tryResolveNullable(a.coverPath),
       MusicTrackRow r =>
         r.albumUid == null
             ? null
-            : widget.local.albumByUid[r.albumUid!]?.coverPath,
+            : rootRegistry.tryResolveNullable(
+                widget.local.albumByUid[r.albumUid!]?.coverPath,
+              ),
       _ => null,
     };
     final String kind = switch (item) {

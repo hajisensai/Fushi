@@ -30,11 +30,15 @@ abstract final class PreferencesViaPrefsCore {
   /// 走另一条路」的分支点。只有生命周期门（根组件的加载态、入站链接队列、关库期间不开新
   /// 工作……）有额度，理由里写明那道门；拿默认值冒充用户设置是 BUG-207 一类，没有额度。
   /// 错误边界也没有额度：接得住「没装载」的 catch-all 一律收窄为 `on Exception`
-  /// （`PrefsNotLoadedError` 是 `StateError`，不再被吞，2026-11-30 拍板）。
+  /// （`PrefsNotLoadedError` 是 `StateError`，不再被吞，2026-11-30 拍板）。唯一的例外是初始化
+  /// 总出口：fushi_core 的 `@failureOutlet`（`AppModel._recordInitFailure`）。catch 子句体只有一句对
+  /// 失败出口的调用、`try` 又是终态（返回 `void` / `Future<void>` 的函数体最后一条语句，catch 之后
+  /// 直接落到函数结束）时，这个 `try` 按调用方计一处（不按访问计），每个调用方各写一条落屏理由；
+  /// 出口的声明不计（不用 `rethrow` 绕开计数）。
   static const String readyCheck = 'ready-check';
 
   /// 偏好的单一入口：`FushiDatabase` 的偏好读写 API（`getPref` / `getPrefsByPrefix` /
-  /// `setPref` 系 / `putPrefStateRow` / `deletePrefStateRows` / `writePrefRowsDirect` /
+  /// `setPref` 系 / `putPrefRowUnstamped` / `deletePrefs` / `writePrefRowsDirect` /
   /// 变化信号 `watchPref*`）与 `PrefsCore` 的持久层适配都在这一个文件里。
   static const String entry =
       'packages/fushi_core/lib/src/database/database_prefs_media.part.dart';
@@ -51,13 +55,13 @@ abstract final class PreferencesViaPrefsCore {
       '迁移导入：drift 连接关闭后用 sqlite3 直写库文件，导入完成后重启',
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       sql,
-      16,
+      12,
       '合并导入：恢复期另开的连接（活连接已关）上与 ATTACH 的源库按行合并，完事重启',
     ),
     Allowance('fushi/lib/src/sync/backup_service.dart', table, 1, _copyDb),
-    Allowance('fushi/lib/src/sync/backup_service.dart', sql, 7, _copyDb),
+    Allowance('fushi/lib/src/sync/backup_service.dart', sql, 6, _copyDb),
     Allowance(
       'fushi/lib/src/sync/backup_service/restore.part.dart',
       table,
@@ -101,6 +105,12 @@ abstract final class PreferencesViaPrefsCore {
       _migration,
     ),
     Allowance(
+      'packages/fushi_core/lib/src/database/database_infra.part.dart',
+      allTables,
+      3,
+      '开库形状对账（F8）：按生成的 schema 补缺表 / 缺列 / 已声明索引，只发 DDL，不读写行',
+    ),
+    Allowance(
       'packages/fushi_core/lib/src/database/database_music_identity.part.dart',
       sql,
       2,
@@ -113,10 +123,10 @@ abstract final class PreferencesViaPrefsCore {
       _migration,
     ),
     Allowance(
-      'fushi/lib/floating_dict_main.dart',
-      readyCheck,
-      1,
-      '悬浮词典 engine 的根组件：初始化完成前只画加载态',
+      'packages/fushi_core/lib/src/database/migrations/v183/i2_state.dart',
+      sql,
+      2,
+      _migration,
     ),
     Allowance(
       'fushi/lib/main.dart',
@@ -183,17 +193,36 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/models/app_model.dart',
       readyCheck,
-      23,
-      'AppModel 自己的装载 / 关库流程：初始化幂等与串行（重复调 initialise* 直接返回、复习写入'
+      11,
+      '初始化总出口的唯一调用方 _runInitialisation（三条初始化入口共用的失败边界：所在函数体最后一条语句的 '
+          'try、catch-all 体只调失败出口 _recordInitFailure，函数返回 Future<void>）：主进程的失败落到专屏（数据根'
+          '不可用 / 降级 / 库太老 / 库坏了）或「初始化失败」屏；:popup 进程与无界面复习写入宿主落 initError（查词弹窗'
+          '画初始化失败、转交写入回失败不执行）。含原生库加载失败、初始化途中读了没装载的偏好这类编程错误，'
+          '_isInitialised 保持 false，不拿默认值往下跑（1 处）；'
+          'AppModel 自己的装载 / 关库流程：初始化幂等与串行（重复调 initialise* 直接返回、复习写入'
           '转交等初始化完成、第二块屏控制器初始化完再起）、dispose 只释放已装载的仓库（装载前退出也要释放）；库的生命周期门'
-          '（绑库服务的 database 闭包换库窗口给 null、换库窗口不开新的库工作、通知落点 / 互联 / '
-          '词典传输在库关着时不取连接）',
+          '（换库窗口不开新的库工作、词典传输在库关着时不取连接）；存储只读判据（StorageReadonlyAuthority）的「初始化完成」'
+          '一项：只读态从初始化完成起生效，初始化期间的开库 / 迁移 / 整理照常写（1 处）',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_data_routes.dart',
+      'fushi/lib/src/models/app_updates_host.dart',
       readyCheck,
       1,
-      '控制通道的下载中心：库关着时没有直链队列可看',
+      '库的生命周期门：系统通知点击落点在库关着时（换库窗口）不取连接',
+    ),
+    Allowance(
+      'fushi/lib/src/models/audiobook_session_host.dart',
+      readyCheck,
+      1,
+      '库的生命周期门：后台听书学习统计写入方的 database 闭包在库关着时（换库窗口）给 null，'
+          '会话按「不记统计」降级、不取连接（随有声书会话域从 app_model 搬来）',
+    ),
+    Allowance(
+      'fushi/lib/src/models/music_host.dart',
+      readyCheck,
+      9,
+      '库的生命周期门：音乐会话 / 歌词 / 刮削 / 响度 / MV 匹配 / 插件收藏等绑库服务的 database 闭包'
+          '在库关着时（换库窗口）给 null、启动断点续播不开新的库工作（随音乐域从 app_model 搬来）',
     ),
     Allowance(
       'fushi/lib/src/ops/op_routes.dart',
@@ -337,6 +366,12 @@ abstract final class PreferencesViaPrefsCore {
       readyCheck,
       1,
       '根组件画不画正常界面（rootShowsAppShell）',
+    ),
+    Allowance(
+      'fushi/lib/src/sync/sync_host_assembly.dart',
+      readyCheck,
+      1,
+      '库的生命周期门：互联共享音乐库的 database 闭包在换库窗口给 null（对端请求不取已关的连接）',
     ),
     // ALLOWANCES-END
   ];

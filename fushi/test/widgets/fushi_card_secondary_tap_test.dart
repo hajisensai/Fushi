@@ -1,9 +1,10 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../pages/reader_history_source_corpus.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+
+import '../pages/reader_history_source_corpus.dart';
 import '../helpers/shortcut_scope.dart';
 
 /// BUG-038：桌面端书架卡片只能长按才弹上下文菜单，PC 用户惯例是鼠标右键。

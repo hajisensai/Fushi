@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/assets/licenses/native/**
+// tests-for-changes: native/*
+// tests-for-changes: native/*/*
 // 原生依赖（Rust crate + 手写清单里的 C/C++ 库）许可汇编生成器。
 //
 // App 的「开源许可」页走 Flutter `LicenseRegistry`：pub 包自动收录，原生库没有自动机制。
@@ -36,6 +39,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+
+import 'test_flow/step_processes.dart';
 
 /// 生成产物所在目录（相对 `fushi/`）。
 const String kNativeLicenseAssetDir = 'assets/licenses/native';
@@ -505,13 +510,17 @@ Future<void> _runPrepare(
   if (Directory('${crateDir.path}/$marker').existsSync()) return;
   final List<String> cmd = (prepare['command'] as List<dynamic>).cast<String>();
   stdout.writeln('[prepare] ${crateDir.path}: ${cmd.join(' ')}');
-  final Process p = await Process.start(
-    cmd.first,
-    cmd.sublist(1),
-    workingDirectory: crateDir.path,
-    mode: ProcessStartMode.inheritStdio,
-  );
-  if (await p.exitCode != 0) {
+  // Tied to all it starts (test_flow/step_processes.dart).
+  final int code = await inStepProcesses((StepProcesses steps) async {
+    final Process p = await steps.start(
+      cmd.first,
+      cmd.sublist(1),
+      workingDirectory: crateDir.path,
+      mode: ProcessStartMode.inheritStdio,
+    );
+    return p.exitCode;
+  });
+  if (code != 0) {
     throw ProcessException(cmd.first, cmd.sublist(1), 'prepare 失败');
   }
 }

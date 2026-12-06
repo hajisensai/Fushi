@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/heavy_budget.dart' show heavyCapHit;
 import '../../tool/test_flow/heavy_job.dart';
+import '../../tool/test_flow/step_processes.dart';
 
 // Process governance that outlived the file-lock scheduler: the worktree
 // lock, the wait limit, the caller watch, the run guard and the Job Object
@@ -362,7 +367,7 @@ void main() {
     });
 
     test('the job says how much CPU time its tree used', () {
-      final HeavyJob? job = joinHeavyJob(null);
+      final HeavyJob? job = joinHeavyJob();
       if (job == null) return; // not Windows x64, or CI / FUSHI_HEAVY=off
       final Duration? before = job.cpuTime();
       expect(before, isNotNull);
@@ -376,14 +381,100 @@ void main() {
     });
   });
 
-  test('the job keeps priority and kill-on-close without a memory ceiling', () {
+  test('the tool\'s job: priority and kill-on-close, never a memory ceiling '
+      '(BUG-5877)', () {
     const int priorityClass = 0x20; // JOB_OBJECT_LIMIT_PRIORITY_CLASS
     const int jobMemory = 0x200; // JOB_OBJECT_LIMIT_JOB_MEMORY
     const int killOnClose = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    expect(
-      heavyJobLimitFlags(memoryCap: true),
-      priorityClass | jobMemory | killOnClose,
-    );
-    expect(heavyJobLimitFlags(memoryCap: false), priorityClass | killOnClose);
+    expect(kHeavyJobLimitFlags, priorityClass | killOnClose);
+    expect(kHeavyJobLimitFlags & jobMemory, 0);
   });
+
+  // BUG-5877: heavy.dart sat in the Job that held its command to the run's
+  // ceiling. When the analysis server filled it, the tool's own VM could
+  // not commit a new worker thread's stack and aborted (`Could not start
+  // thread DartWorker: 22`, 0xC0000409) -- no verdict, no peak, no history
+  // line. Now the command alone is under the ceiling, in a job of its own:
+  // a command that fills it to the brim and stays there leaves the tool
+  // free to start threads, and the tool reads the command's peak.
+  test('a command held at its ceiling does not starve the tool that runs it '
+      '(BUG-5877)', () async {
+    if (!Platform.isWindows) return; // Job Objects
+    final HeavyJob? job = joinHeavyJob();
+    if (job == null) return; // 32-bit, CI or FUSHI_HEAVY=off: no jobs at all
+    const int capMb = 700;
+    final StepProcesses steps = StepProcesses(capMb: capMb);
+    try {
+      // Commits native memory in its job until Windows refuses (16 MB, then
+      // 4 MB blocks), then holds it full for a while: the moment the tool
+      // would have died in -- in the old arrangement it can no longer commit
+      // the 64 MB below. Native blocks, not the managed heap, and nothing
+      // smaller than 4 MB, so the CLR keeps enough room to report "full";
+      // the filler may still die of its full job later, which is fine --
+      // only the tool's survival is under test.
+      final Process filler = await steps.start('powershell', <String>[
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r'$n = 0; foreach ($size in 16MB, 4MB) { try { while ($true) { '
+            r'[void][Runtime.InteropServices.Marshal]::AllocHGlobal($size); '
+            r'$n++ } } catch { } }; '
+            r'[Console]::Out.WriteLine("full"); [Console]::Out.Flush(); '
+            r'Start-Sleep -Seconds 4; [Console]::Out.WriteLine($n)',
+      ]);
+      final Completer<void> full = Completer<void>();
+      final Future<void> out = filler.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .forEach((String l) {
+            if (l.trim() == 'full' && !full.isCompleted) full.complete();
+          });
+      final Future<void> err = filler.stderr.drain<void>();
+      unawaited(
+        filler.exitCode.then((int code) {
+          if (!full.isCompleted) {
+            full.completeError(StateError('filler exited $code before full'));
+          }
+        }),
+      );
+      await full.future.timeout(const Duration(minutes: 2));
+      // The job is at its ceiling now. The tool still commits memory of its
+      // own -- what it could not do inside that job --
+      final Uint8List mine = Uint8List(64 << 20);
+      for (int i = 0; i < mine.length; i += 4096) {
+        mine[i] = 1;
+      }
+      expect(mine[mine.length - 4096], 1);
+      // -- and still runs commands of its own side by side: each one's exit
+      // and pipes come back through wait callbacks on pool threads, the
+      // path whose worker thread start aborted the tool (isolate `temp`).
+      final StepProcesses more = StepProcesses();
+      try {
+        final List<int> codes = await Future.wait(<Future<int>>[
+          for (int i = 0; i < 16; i++)
+            more.start('cmd', <String>['/c', 'exit', '$i']).then((
+              Process p,
+            ) async {
+              await Future.wait(<Future<void>>[
+                p.stdout.drain<void>(),
+                p.stderr.drain<void>(),
+              ]);
+              return p.exitCode;
+            }),
+        ]);
+        expect(codes, <int>[for (int i = 0; i < 16; i++) i]);
+      } finally {
+        await more.close();
+      }
+      await filler.exitCode.timeout(const Duration(minutes: 1));
+      await steps.end(filler);
+      await Future.wait(<Future<void>>[out, err]);
+      final int? peak = steps.peakMb();
+      expect(peak, isNotNull);
+      expect(heavyCapHit(peak!, capMb), isTrue, reason: 'peak $peak MB');
+    } finally {
+      await steps.close();
+    }
+    // Filling a 700 MB job and holding it outlasts the default 30 s.
+  }, timeout: const Timeout(Duration(minutes: 4)));
 }
