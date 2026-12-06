@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/syntactic_entity.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -2373,18 +2374,21 @@ void strangerOk() {
       expect(s.reach.keys, isNot(contains('Host._run')));
     });
 
-    test(
-      '规则 4 沿跨库的公开转手上溯：别的库里罩住公开 helper（直接 / 隔两层）照样红',
-      () {
-        final _Scan s = run(<String, String>{
-          'packages/fushi_demo/lib/src/demo_library.dart':
-              '$demoLibrary$demoIndex',
-          'fushi/lib/src/demo_user.dart': '''
+    test('规则 4 沿跨库的公开转手上溯：app 库之间按 import 追（直接 / 隔两层 / 静态方法），按作用域解析不撞名', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart':
+            '$demoLibrary$demoIndex',
+        'fushi/lib/src/demo_user.dart': '''
 void publicSteps() {
   DemoIndex.warmUp();
 }
+class Warmer {
+  static void warm() => DemoIndex.warmUp();
+}
 ''',
-          'fushi/lib/src/demo_other.dart': '''
+        'fushi/lib/src/demo_other.dart': '''
+import 'demo_user.dart';
+import 'package:fushi/src/demo_hop_two.dart';
 void viaOtherFile() {
   try {
     publicSteps();
@@ -2395,26 +2399,93 @@ void viaTwoHops() {
     hopTwo();
   } catch (_) {}
 }
+void viaStatic() {
+  try {
+    Warmer.warm();
+  } on Object {}
+}
+void passesThrough() {
+  try {
+    publicSteps();
+  } on FushiDemoUnavailableError {
+    rethrow;
+  } catch (_) {}
+}
 ''',
-          'fushi/lib/src/demo_hop_one.dart': '''
+        'fushi/lib/src/demo_hop_one.dart': '''
+import 'demo_user.dart';
 void hopOne() => publicSteps();
 ''',
-          'fushi/lib/src/demo_hop_two.dart': '''
+        'fushi/lib/src/demo_hop_two.dart': '''
+import 'demo_hop_one.dart';
 void hopTwo() {
   hopOne();
 }
 ''',
-        });
-        expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-          '4 catch 罩住 publicSteps',
-          '4 catch 罩住 hopTwo',
-        ]);
-      },
-      // app 库之间按名字求公开名不动点会多出约三百处兜底：要不要让每个高层兜底都给加载失败让路是
-      // 取舍，等拍板台 design-native-always-rule4-cross-library。包（`packages/*/lib/`）的公开出口
-      // 已按 import 跨库追（BUG-5813，见上一例）；拍了「做」就去掉 skip、把闭包放到 app 库之间。
-      skip: '待拍板 design-native-always-rule4-cross-library',
-    );
+        // 同名撞车：按 Dart 的作用域，下面每一处 `publicSteps(` 都不是 demo_user 里那一个。
+        'fushi/lib/src/demo_shadow.dart': '''
+import 'demo_user.dart';
+void byParameter(void Function() publicSteps) {
+  try {
+    publicSteps();
+  } catch (_) {}
+}
+void byLocal() {
+  void publicSteps() {}
+  try {
+    publicSteps();
+  } catch (_) {}
+}
+void byLoopVariable(List<void Function()> jobs) {
+  for (final publicSteps in jobs) {
+    try {
+      publicSteps();
+    } catch (_) {}
+  }
+}
+class Host {
+  void publicSteps() {}
+  void run() {
+    try {
+      publicSteps();
+    } catch (_) {}
+  }
+}
+''',
+        // 本库自己声明的同名顶层函数 / 类遮蔽导入的那个。
+        'fushi/lib/src/demo_own.dart': '''
+import 'demo_user.dart';
+void publicSteps() {}
+class Warmer {
+  static void warm() {}
+}
+void ownOk() {
+  try {
+    publicSteps();
+    Warmer.warm();
+  } catch (_) {}
+}
+''',
+        // 没导入 demo_user：同名调用不是那一个。
+        'fushi/lib/src/demo_stranger.dart': '''
+void publicSteps() {}
+void strangerOk() {
+  try {
+    publicSteps();
+  } catch (_) {}
+}
+''',
+      });
+      expect(
+        s.findings.map((_Finding f) => '${f.file} ${f.rule} ${f.what}'),
+        unorderedEquals(<String>[
+          'fushi/lib/src/demo_other.dart 4 catch 罩住 publicSteps',
+          'fushi/lib/src/demo_other.dart 4 catch 罩住 hopTwo',
+          'fushi/lib/src/demo_other.dart 4 on Object 罩住 Warmer.warm',
+        ]),
+        reason: s.findings.join('\n'),
+      );
+    });
 
     test(
       '规则 4 沿 import 追包的公开出口：直接导入 / 经 export / 导入前缀 / 静态方法 / 包间链都红（BUG-5813）',
@@ -4257,6 +4328,27 @@ final class _Parsed {
     for (final RegExpMatch m in _identifier.allMatches(code)) m[0]!,
   };
 
+  /// [name] 在 [offset] 处的那次出现被包住它的局部声明遮蔽（[_declaresLocal]），指的是那个局部、
+  /// 不是同名的顶层 / 成员声明。按下标缓存（同一个下标上的名字不变）。
+  bool shadowedByLocal(int offset, String name) =>
+      _localShadow.putIfAbsent(offset, () {
+        for (AstNode? n = _innermostAt(ast, offset); n != null; n = n.parent) {
+          if (_declaresLocal(n, name)) return true;
+        }
+        return false;
+      });
+  final Map<int, bool> _localShadow = <int, bool>{};
+
+  /// 类 / mixin / enum [container] 自己声明的成员名（字段、方法、getter / setter、构造）。
+  Set<String> memberNamesOf(String container) => _memberNames.putIfAbsent(
+    container,
+    () => <String>{
+      for (final _Unit u in units)
+        if (u.container == container) u.name,
+    },
+  );
+  final Map<String, Set<String>> _memberNames = <String, Set<String>>{};
+
   _Container? containerOf(int offset) {
     for (final _Container c in containers) {
       if (offset >= c.start && offset < c.end) return c;
@@ -5779,8 +5871,25 @@ final class _Entries {
   _Entries(
     this._libraryOf, {
     this.prefixes = const <String>{},
+    this.library,
+    this.ownTopLevel = const <String>{},
     _Executors? executors,
   }) : executors = executors ?? _Executors.seeds;
+
+  /// 这张表是哪个库的调用方表（[_Scan.of] 的 `triggerBy`）；为 null 时是全仓按名字记的闭包表
+  /// （[_Scan.reach] 等）。设了它，别的库里的声明（经 import 看得见的出口）单独记，引用时按 Dart 的
+  /// 作用域规则让位给本库同名的顶层声明（见 [ownTopLevel]）。
+  final String? library;
+
+  /// [library] 自己声明的全部顶层名（函数、变量、类 / mixin / enum / extension）：本库的声明遮蔽
+  /// 同名的导入，`foo(` 指的是本库那个 `foo`，不是别的库导出的出口。
+  final Set<String> ownTopLevel;
+
+  /// 别的库里、经 import 看得见的公开顶层出口（只在设了 [library] 时用）。
+  final Set<String> _importedPublics = <String>{};
+
+  /// 别的库里、经 import 看得见的公开类的静态方法 / 构造出口：类名 → 成员名。
+  final Map<String, Set<String>> _importedMembers = <String, Set<String>>{};
 
   /// 交给哪些调用的 tear-off 按调用算（[_handedToExecutor]；只给 [refs] 的 `callsOnly` 用）。
   final _Executors executors;
@@ -5798,11 +5907,34 @@ final class _Entries {
   Set<String> get keys => <String>{
     for (final MapEntry<String, Set<String>> e in _members.entries)
       for (final String m in e.value) '${e.key}.$m',
+    for (final MapEntry<String, Set<String>> e in _importedMembers.entries)
+      for (final String m in e.value) '${e.key}.$m',
     for (final Set<String> names in _privates.values) ...names,
     ..._publics,
+    ..._importedPublics,
   };
 
+  /// [u] 是别的库里的声明（经 import 看得见的出口），不是本表所属库自己的。
+  bool _imported(_Unit u) => library != null && _library(u.file) != library;
+
+  /// `类名.成员` 里类名 [id] 指到的成员表：本库自己的类，加上经 import 看得见、且没被本库同名
+  /// 顶层声明遮蔽的别的库的类。
+  Set<String>? _membersOf(String id) {
+    final Set<String>? mine = _members[id];
+    final Set<String>? theirs = ownTopLevel.contains(id)
+        ? null
+        : _importedMembers[id];
+    if (theirs == null) return mine;
+    if (mine == null) return theirs;
+    return <String>{...mine, ...theirs};
+  }
+
   bool add(_Unit u) {
+    if (_imported(u)) {
+      return u.container != null
+          ? (_importedMembers[u.container!] ??= <String>{}).add(u.name)
+          : _importedPublics.add(u.name);
+    }
     if (u.container != null) {
       return (_members[u.container!] ??= <String>{}).add(u.name);
     }
@@ -5813,7 +5945,11 @@ final class _Entries {
   }
 
   /// [u] 已经在表里。
-  bool has(_Unit u) => u.container != null
+  bool has(_Unit u) => _imported(u)
+      ? (u.container != null
+            ? _importedMembers[u.container!]?.contains(u.name) ?? false
+            : _importedPublics.contains(u.name))
+      : u.container != null
       ? _members[u.container!]?.contains(u.name) ?? false
       : u.name.startsWith('_')
       ? _privates[_library(u.file)]?.contains(u.name) ?? false
@@ -5824,7 +5960,9 @@ final class _Entries {
       _privates.containsKey(_library(file.file)) ||
       file.containers.any((_Container c) => _members.containsKey(c.name)) ||
       _members.keys.any(file.identifiers.contains) ||
-      _publics.any(file.identifiers.contains);
+      _publics.any(file.identifiers.contains) ||
+      _importedMembers.keys.any(file.identifiers.contains) ||
+      _importedPublics.any(file.identifiers.contains);
 
   /// [file] 的 `[start, end)`（位于 [container] 里）有没有引用任何入口：`类.成员`、`类(`（默认
   /// 构造）、公开的顶层名、本库（含 part 文件）私有的顶层名、类内不带限定名的成员。后三种不能是
@@ -5896,8 +6034,8 @@ final class _Entries {
     for (final Token t in file.tokensIn(start, end)) {
       if (!t.isKeywordOrIdentifier) continue;
       final String id = t.lexeme;
-      final Set<String>? members = _members[id];
-      if (members != null) {
+      final Set<String>? members = _membersOf(id);
+      if (members != null && !file.shadowedByLocal(t.offset, id)) {
         final Token? first = memberAfter(t);
         final String? member = first?.lexeme;
         if (member != null &&
@@ -5922,8 +6060,10 @@ final class _Entries {
           continue;
         }
       }
-      final bool private = privates != null && privates.contains(id);
-      final bool public = _publics.contains(id);
+      bool private = privates != null && privates.contains(id);
+      bool public =
+          _publics.contains(id) ||
+          (_importedPublics.contains(id) && !ownTopLevel.contains(id));
       final bool member = own != null && id != 'new' && own.contains(id);
       if (!private && !public && !member) continue;
       final Token? before = t.previous;
@@ -5944,6 +6084,17 @@ final class _Entries {
             }.contains(owner.previous?.lexeme);
         if (!viaPrefix) continue;
         start = owner;
+      } else {
+        // 不带限定名的名字按 Dart 的词法作用域解析：局部声明（形参、局部变量 / 函数、catch /
+        // 循环 / 模式变量）→ 本类的成员 → 本库顶层 → 导入。被前面的层遮蔽的同名声明不是它。
+        if (file.shadowedByLocal(t.offset, id)) continue;
+        if ((private || public) &&
+            container != null &&
+            file.memberNamesOf(container).contains(id)) {
+          private = false;
+          public = false;
+          if (!member) continue;
+        }
       }
       if (!called(start, t)) continue;
       if (private || t.next?.lexeme != ':') {
@@ -5954,6 +6105,92 @@ final class _Entries {
 }
 
 final RegExp _identifier = RegExp(r'[A-Za-z_]\w*');
+
+/// 语法树里包住 [offset] 的最内层节点。
+AstNode _innermostAt(AstNode root, int offset) {
+  AstNode node = root;
+  descend:
+  while (true) {
+    for (final SyntacticEntity child in node.childEntities) {
+      if (child is AstNode && child.offset <= offset && offset < child.end) {
+        node = child;
+        continue descend;
+      }
+    }
+    return node;
+  }
+}
+
+/// 节点 [n] 自己引入了名为 [name] 的局部声明，作用域包住它的子树：函数 / 方法 / 构造的形参，块里
+/// 的局部变量与局部函数，`for` 的循环变量，`catch` 的异常 / 栈变量，`if (… case …)` / `switch`
+/// 分支的模式变量。
+bool _declaresLocal(AstNode n, String name) {
+  bool params(FormalParameterList? list) =>
+      list != null &&
+      list.parameters.any((FormalParameter p) => p.name?.lexeme == name);
+  bool declaredIn(AstNode? scope) =>
+      scope != null &&
+      _nodesOf<DeclaredVariablePattern>(
+        scope,
+      ).any((DeclaredVariablePattern d) => d.name.lexeme == name);
+  bool variables(VariableDeclarationList list) =>
+      list.variables.any((VariableDeclaration v) => v.name.lexeme == name);
+  bool loop(ForLoopParts parts) => switch (parts) {
+    ForEachPartsWithDeclaration(:final DeclaredIdentifier loopVariable) =>
+      loopVariable.name.lexeme == name,
+    ForPartsWithDeclarations(variables: final VariableDeclarationList list) =>
+      variables(list),
+    ForEachPartsWithPattern(:final DartPattern pattern) => declaredIn(pattern),
+    ForPartsWithPattern(variables: final PatternVariableDeclaration d) =>
+      declaredIn(d.pattern),
+    _ => false,
+  };
+  return switch (n) {
+    FunctionExpression(:final FormalParameterList? parameters) => params(
+      parameters,
+    ),
+    MethodDeclaration(:final FormalParameterList? parameters) => params(
+      parameters,
+    ),
+    ConstructorDeclaration(:final FormalParameterList parameters) => params(
+      parameters,
+    ),
+    Block(:final NodeList<Statement> statements) => statements.any(
+      (Statement s) => switch (s) {
+        VariableDeclarationStatement(
+          variables: final VariableDeclarationList list,
+        ) =>
+          variables(list),
+        FunctionDeclarationStatement(
+          :final FunctionDeclaration functionDeclaration,
+        ) =>
+          functionDeclaration.name.lexeme == name,
+        PatternVariableDeclarationStatement(
+          :final PatternVariableDeclaration declaration,
+        ) =>
+          declaredIn(declaration.pattern),
+        _ => false,
+      },
+    ),
+    ForStatement(:final ForLoopParts forLoopParts) => loop(forLoopParts),
+    ForElement(:final ForLoopParts forLoopParts) => loop(forLoopParts),
+    CatchClause(
+      :final CatchClauseParameter? exceptionParameter,
+      :final CatchClauseParameter? stackTraceParameter,
+    ) =>
+      exceptionParameter?.name.lexeme == name ||
+          stackTraceParameter?.name.lexeme == name,
+    IfStatement(:final CaseClause? caseClause) => declaredIn(caseClause),
+    IfElement(:final CaseClause? caseClause) => declaredIn(caseClause),
+    SwitchPatternCase(:final GuardedPattern guardedPattern) => declaredIn(
+      guardedPattern,
+    ),
+    SwitchExpressionCase(:final GuardedPattern guardedPattern) => declaredIn(
+      guardedPattern,
+    ),
+    _ => false,
+  };
+}
 
 /// `[start, name]` 这段引用（tear-off）整段是某次调用的一个直接实参，而那个位次是**执行器**
 /// （[_Executors]：`compute(f, …)`、`Isolate.run(f)`、`runIsolateJob(f, …)`、`_serial(f)` 等，名单从
@@ -6464,10 +6701,6 @@ _Namespace? _namespaceOf(String from, NamespaceDirective d, String? prefix) {
 bool _passes(_Namespace ns, String name) =>
     (ns.show == null || ns.show!.contains(name)) && !ns.hide.contains(name);
 
-/// [file] 在某个包的 `lib/` 里（`packages/<包>/lib/…`）：包对外的出口所在。
-bool _isPackageLib(String file) =>
-    file.startsWith('packages/') && file.contains('/lib/');
-
 /// [u] 是对外的公开出口：公开的顶层函数、公开类的公开静态方法（按 `类.成员` 调用），或公开类的
 /// 公开构造（默认 / 命名 / 工厂构造，按 `类(` / `类.名字(` 调用）——名字都静态可解析。
 ///
@@ -6779,15 +7012,20 @@ final class _Scan {
     // 规则 4「兜底 `try` 体会不会触发加载」，不进 [reach] / [acquire]（不变成拿句柄的入口，不影响
     // 规则 1 / 2 / 3）。
     //
-    // 跨库：包（`packages/*/lib/`）里公开的顶层函数 / 公开类的静态方法与构造（[_isPublicExit]），
-    // 在它自己的库里已经会触发库 c 的加载（上面的闭包）——`renderPdfPage` 经
-    // `_encodeInBackground` 用编码库 `fushi_compute`，它自己的兜底只接 `Exception`、把加载失败原样放出去（BUG-5813）。别的库里
+    // 跨库（全仓，app 库之间与包之间同一口径；拍板台 design-native-always-rule4-cross-library）：
+    // 任何库里公开的顶层函数 / 公开类的静态方法与构造（[_isPublicExit]），在它自己的库里已经会
+    // 触发库 c 的加载（上面的闭包）——`renderPdfPage` 经 `_encodeInBackground` 用编码库
+    // `fushi_compute`，它自己的兜底只接 `Exception`、把加载失败原样放出去（BUG-5813）。别的库里
     // **import 了它**（直接导入它所在文件，或经 `export` 转出它的文件；`show` / `hide` 与导入前缀
     // 照算）的调用方再包一层兜底，同样吞掉那次加载失败：把调用方看得见的出口并进调用方所在库的
-    // 上溯起点，在那个库里照常求不动点，与本库算出的调用方合在同一张表里。调用方自己若也是包里的
-    // 公开出口，再往它的导入方传，直到出口不再增加（`fushi_srs` → `fushi_server` → app 这种链也
-    // 追得到）。可见性按 import 解析，不按名字撞；app（`fushi/lib/`）库之间的公开转手仍不在此列，
-    // 挂在拍板台 `design-native-always-rule4-cross-library`。
+    // 上溯起点，在那个库里照常求不动点，与本库算出的调用方合在同一张表里。调用方自己若也是公开
+    // 出口，再往它的导入方传，直到出口不再增加（`fushi_srs` → `fushi_server` → app、app 页面 →
+    // app 服务这种链都追得到）。
+    //
+    // 调用图的边按元素解析，不按名字撞：出口只在 import 看得见的库里算数；引用处按 Dart 的作用域
+    // 规则认它指的是哪个声明——局部声明（形参、局部变量 / 函数、循环 / catch / 模式变量）遮蔽一切，
+    // 类内不带限定名的名字先指本类成员，本库的顶层声明遮蔽同名的导入（[_Entries.library] /
+    // [_Entries.ownTopLevel] / [_Parsed.shadowedByLocal]）。
     final _Executors executors = scan.executors = _Executors.of(parsed);
     final Map<String, List<_Parsed>> byLibrary = <String, List<_Parsed>>{};
     for (final _Parsed file in parsed.values) {
@@ -6798,6 +7036,14 @@ final class _Scan {
     Set<String> prefixesOf(List<_Parsed> files) => <String>{
       for (final _Parsed f in files)
         for (final _Namespace ns in f.imports) ?ns.prefix,
+    };
+    // 库自己声明的顶层名（[_Entries.ownTopLevel]）：遮蔽同名的导入。
+    Set<String> topLevelOf(List<_Parsed> files) => <String>{
+      for (final _Parsed f in files) ...<String>[
+        for (final _Unit u in f.units)
+          if (u.container == null) u.name,
+        for (final _Container c in f.containers) c.name,
+      ],
     };
     final List<Map<String, _Entries>> triggerBy = <Map<String, _Entries>>[
       for (final _AlwaysCrate _ in crates) <String, _Entries>{},
@@ -6839,18 +7085,19 @@ final class _Scan {
         final _Entries callers = _Entries(
           scan.libraryOf,
           prefixes: prefixesOf(lib.value),
+          library: lib.key,
+          ownTopLevel: topLevelOf(lib.value),
           executors: executors,
         );
         grow(c, lib.key, callers);
         if (callers.keys.isNotEmpty) triggerBy[c][lib.key] = callers;
       }
     }
-    // 包里文件 → 它声明的、会触发库 c 加载的公开出口。
+    // 文件 → 它声明的、会触发库 c 加载的公开出口。
     Map<String, List<_Unit>> exitsOf(int c) => <String, List<_Unit>>{
       for (final MapEntry<String, Set<_Unit>> lib in ownTriggers[c].entries)
         for (final _Unit u in lib.value)
-          if (_isPackageLib(u.file) && _isPublicExit(parsed[u.file]!, u))
-            u.file: <_Unit>[],
+          if (_isPublicExit(parsed[u.file]!, u)) u.file: <_Unit>[],
     };
     for (int c = 0; c < crates.length; c++) {
       // 已经并进各库上溯起点的出口（按声明），避免重复传播。
@@ -6907,6 +7154,8 @@ final class _Scan {
           final _Entries callers = triggerBy[c][lib.key] ??= _Entries(
             scan.libraryOf,
             prefixes: prefixesOf(lib.value),
+            library: lib.key,
+            ownTopLevel: topLevelOf(lib.value),
             executors: executors,
           );
           fresh.forEach(callers.add);
