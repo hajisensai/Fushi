@@ -227,7 +227,7 @@ final class RemoteDebugInbox {
             (
               MapEntry<String, RemoteDebugPeerFeed> a,
               MapEntry<String, RemoteDebugPeerFeed> b,
-            ) => a.value.lastPushAt.isBefore(b.value.lastPushAt) ? a : b,
+            ) => b.value.lastPushAt.isBefore(a.value.lastPushAt) ? b : a,
           );
       _byIdentity.remove(oldest.key);
     }
