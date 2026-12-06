@@ -180,13 +180,13 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
   @override
   Future<void> saveTorznabConfigs(List<TorznabIndexerConfig> configs) async {
     await appModel.prefsRepo.setVideoResourceTorznabConfigs(configs);
-    await appModel.reloadVideoDownloadPipelineRuntime();
+    await appModel.downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   @override
   Future<void> saveOpenSubtitlesConfig(OpenSubtitlesConfig config) async {
     await appModel.prefsRepo.setVideoSubtitleOpenSubtitlesConfig(config);
-    await appModel.reloadVideoDownloadPipelineRuntime();
+    await appModel.downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   @override

@@ -31,7 +31,12 @@ void main() {
       'design_system': 'glass',
     });
     addTearDown(notifier.dispose);
-    expect(notifier.shellContentLayoutDefault, ShellContentLayout.grid);
+    expect(
+      notifier.designSystemPreference.shellContentLayoutDefault(
+        notifier.shellLayoutInstallDefault,
+      ),
+      ShellContentLayout.grid,
+    );
     expect(notifier.shellContentLayout, ShellContentLayout.grid);
     expect(notifier.shellTheme.contentLayout, ShellContentLayout.grid);
   });

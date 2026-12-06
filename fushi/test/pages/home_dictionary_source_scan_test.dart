@@ -22,6 +22,7 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 源文本条点字 = Yomitan 式**扫描**：整句留在条上、留在搜索框里，变的只有下方那份
 /// 查词结果和条上的高亮跨度。
@@ -66,7 +67,13 @@ class _ScanAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

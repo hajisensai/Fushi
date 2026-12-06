@@ -52,7 +52,7 @@ class MangaOcrJobSpec {
 
   final MangaOcrEngineId engine;
 
-  /// 四个引擎的 runner 集合（唯一装配点：[MangaOcrWizardEngines.resolve]）。
+  /// 四个引擎的 runner 集合（唯一装配点：[resolveMangaOcrWizardEngines]）。
   final MangaOcrWizardEngines engines;
 
   /// 待识别的图片目录（已入库漫画就是它的 extractDir）。

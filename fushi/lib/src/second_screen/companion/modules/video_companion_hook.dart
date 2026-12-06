@@ -11,7 +11,7 @@ import 'package:fushi/src/second_screen/companion/modules/video_companion_now_pl
 import 'package:fushi/src/second_screen/companion/modules/video_companion_schema.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_cli/subtitle_track_ref.dart'
+import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleTrackOff, SubtitleTrackRef;
 import 'package:material_ui/material_ui.dart' show Route;
 

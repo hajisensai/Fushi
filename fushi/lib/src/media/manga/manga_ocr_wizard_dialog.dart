@@ -74,7 +74,7 @@ class MangaOcrWizardDialog extends ConsumerStatefulWidget {
   ///
   /// 拆成一个对象而不是四个可选参数，是因为「某个入口漏传某个 runner」编译期
   /// 无痕、运行期只表现为选项少一个（BUG-1418）。生产装配一律走
-  /// [MangaOcrWizardEngines.resolve]。
+  /// [resolveMangaOcrWizardEngines]。
   final MangaOcrWizardEngines engines;
 
   /// 目标数据库（漫画行写入此处；导入器读取须为同一实例）。

@@ -87,7 +87,7 @@ import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/misc/app_icon_apply.dart'
-    show restoreWindowsWindowIcon;
+    show loadAppIconCustomSupport, restoreWindowsWindowIcon;
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi/src/utils/misc/flutter_error_log.dart';
 import 'package:fushi/src/utils/misc/present_watchdog.dart';
@@ -542,6 +542,14 @@ void main([List<String> args = const <String>[]]) {
           debugPrint('[Fushi] Android launcher icon restore failed: $e');
         }
       }
+      // BUG-5869 / BUG-5870：「能否自定义应用图标」是进程常量，在启动装配里探一次并
+      // 发布到 [appIconCustomSupported]；图标网格、分组脚注只读它，不在 widget 生命周期
+      // 里探测（Windows 分支没有 await，挂在 initState 上会在父级 build 期同步通知）。
+      try {
+        await loadAppIconCustomSupport();
+      } catch (e) {
+        debugPrint('[Fushi] app icon custom-support probe failed: $e');
+      }
       // BUG-2462：Windows 子窗 resize 闸门的确认信号。必须在 runApp 之前挂——
       // 首帧起 runner 就在等这条上报来确认它交付的第一个尺寸。
       StartupTimeline.mark('app-icon');
@@ -867,11 +875,12 @@ void main([List<String> args = const <String>[]]) {
       // 反馈 biLEesNqWb（并入 TODO-2936 的「浏览器」媒体类型绑定）：扩展请求按哪份配置处理
       // ——扩展手动所选 > 「浏览器」绑定 > 跟随 App；都只影响扩展请求、按该配置的只读设置
       // 视图读设置，不切换 App 的激活配置。须在 initialise() 之前注入（server 在其内启动）。
-      appModel.browserExtensionProfileApi = AppExtensionProfileApi(
-        repository: () => container.read(profileRepositoryProvider),
-        database: () => appModel.database,
-        servicesForView: appModel.extensionRequestServicesForView,
-      );
+      appModel.browserExtensionHost.browserExtensionProfileApi =
+          AppExtensionProfileApi(
+            repository: () => container.read(profileRepositoryProvider),
+            database: () => appModel.database,
+            servicesForView: appModel.syncHost.extensionRequestServicesForView,
+          );
       // 扩展所选配置的挖词目标是 Fushi 复习时，卡进那份配置的复习：同一个 srs.db 句柄上按它的
       // uid 取副本（srs_profile_stores.dart），「在复习里打开」的编辑页套那份副本。
       appModel.srsProfileStoresReader = () =>
@@ -977,8 +986,10 @@ void main([List<String> args = const <String>[]]) {
         relocationRepo,
         InterconnectLanRelocator(
           ownDeviceId: relocationRepo.getOrCreateDeviceId,
-          onBrowseStart: appModel.syncServerController.registerDiscovery,
-          onBrowseEnd: appModel.syncServerController.unregisterDiscovery,
+          onBrowseStart:
+              appModel.syncHost.syncServerController.registerDiscovery,
+          onBrowseEnd:
+              appModel.syncHost.syncServerController.unregisterDiscovery,
         ).urlsFor,
       );
       // BUG-4242：上一个进程上传途中被杀（iOS 挂起 / 内存压力）时，混淆临时目录
@@ -1474,7 +1485,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     installFushiApiPortConflictNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
-      conflictPort: ref.read(appProvider).fushiApiStartupPortConflict,
+      conflictPort: ref
+          .read(appProvider)
+          .browserExtensionHost
+          .fushiApiStartupPortConflict,
     );
     // 桌面 Mihon sidecar 是无头 JVM，被 Cloudflare 拦下时由宿主弹 WebView 解题；
     // Android 有自己的 CloudflareChallengeActivity，不走这条。
@@ -1646,7 +1660,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (!Platform.isAndroid) return;
     unawaited(
       ref
-          .read(appProvider)
+          .read(popupDictionaryEntryProvider)
           .reloadPopupWrittenPrefs()
           .catchError(
             (Object e, StackTrace s) => ErrorLogService.instance.log(
@@ -1816,9 +1830,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     //    依赖。过去串行 await 让各自的超时预算直接相加。
     await Future.wait(<Future<void>>[
       _guardedExitStep('sync source fast shutdown', () async {
-        await appModel.syncServerController.shutdownForExitFast().timeout(
-          _exitBonsoirStopTimeout,
-        );
+        await appModel.syncHost.syncServerController
+            .shutdownForExitFast()
+            .timeout(_exitBonsoirStopTimeout);
       }),
       // ② flush 活跃页面 pending 进度/统计（缓存值落库，不碰退出期正在拆的 WebView）。
       _guardedExitStep('exit flush', () async {
@@ -1915,7 +1929,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     AppExitCoordinator.instance.begin('lifecycleDetached');
     final AppModel appModel = ref.read(appProvider);
     try {
-      await appModel.syncServerController.shutdownForExit().timeout(
+      await appModel.syncHost.syncServerController.shutdownForExit().timeout(
         const Duration(milliseconds: 1500),
       );
     } on TimeoutException {
@@ -3611,14 +3625,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             // 11 Mica via the runner, macOS NSVisualEffectView vibrancy). The
             // home shell only turns translucent once the platform reports
             // success (`systemBackdropActive`), so Win10 / others stay solid.
-            // Decoupled from the component surface material on purpose
-            // (owner decision 2026-10-13): Apple floating surfaces are solid
-            // (glass material pinned to off) but the window-level Mica /
-            // vibrancy stays — so this asks the design system + reduce
-            // transparency + high contrast, never `glassMaterialOf`.
-            // Guarded by `test/widgets/window_backdrop_decoupling_test.dart`.
-            WindowCaptionChannel.setSystemBackdrop(
-              mica: windowBackdropRequestedOf(context),
+            syncWindowSystemBackdrop(
+              context,
               dark: settled.brightness == Brightness.dark,
             );
             // Drive the status/navigation bar icon brightness from the *live*
@@ -3760,32 +3768,21 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                                 final bool railVisible =
                                     !mediaOpen &&
                                     sizeClass != WindowSizeClass.compact;
-                                // 展开侧栏（玻璃 208 悬浮侧栏 / MD3 220 展开
-                                // rail）与收起 rail 宽度不同，标题跟着它缩进；
-                                // 展开态与首页 rail 同一判据（尺寸档 + MD3 菜单钮
-                                // 手动切换的记忆）。
-                                // Apple 宽窗口收成顶部标签栏时左边没有侧栏，
-                                // 标题不缩进。
-                                final bool appleTabBar =
-                                    adaptiveAppleTabBarMode(
+                                // 主导航占掉的宽（玻璃 208 贴边侧栏 / MD3 220
+                                // 展开 rail / 收起窄条 / Apple 顶部标签栏 0），
+                                // 标题跟着它缩进；与首页外壳同一份形态判据
+                                // （尺寸档 + 手动收展记忆）。
+                                final double railWidth =
+                                    adaptiveNavLeadingWidth(
                                       context,
-                                      sizeClass: sizeClass,
-                                      userExpanded: appModel
-                                          .navRailExpandedNotifier
-                                          .value,
-                                    );
-                                final double railWidth = appleTabBar
-                                    ? 0
-                                    : adaptiveNavRailWidthFor(
+                                      resolveAdaptiveNavLayout(
                                         context,
-                                        extended: adaptiveNavRailExtended(
-                                          context,
-                                          sizeClass: sizeClass,
-                                          userExpanded: appModel
-                                              .navRailExpandedNotifier
-                                              .value,
-                                        ),
-                                      );
+                                        sizeClass: sizeClass,
+                                        userExpanded: appModel
+                                            .navRailExpandedNotifier
+                                            .value,
+                                      ),
+                                    );
                                 return FushiDesktopTitleBar(
                                   // The native-sized frame sits outside app UI
                                   // zoom; align its title with the visually scaled

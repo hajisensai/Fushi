@@ -788,11 +788,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'indexOf(item)',
     ], _listIndex),
   },
-  'lib/src/media/manga/reader/manga_fushi_page.dart': <String, _Use>{
-    '_MangaFushiPageState._setMangaPageAsCover': _Use(<String>[
-      r'relative(source.path)',
-    ], _relativeKey),
-  },
   'lib/src/media/manga/reader/manga_reader_bookmarks.dart': <String, _Use>{
     'resolveMangaBookmarkJump': _Use(<String>[r'indexOf(key)'], _listIndex),
   },
@@ -804,6 +799,12 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   'lib/src/media/manga/reader/manga_resource_url.dart': <String, _Use>{
     'resolveImageUrlToFile': _Use(<String>[r"startsWith('/img/')"], _httpRoute),
   },
+  'lib/src/media/manga/reader/page/manga_page_actions_controller.dart':
+      <String, _Use>{
+        'MangaPageActionsController._setPageAsCover': _Use(<String>[
+          r'relative(source.path)',
+        ], _relativeKey),
+      },
   'lib/src/media/manga/reader/page/manga_page_resource_server.dart':
       <String, _Use>{
         'MangaPageResourceServer.interceptRequest': _Use(<String>[

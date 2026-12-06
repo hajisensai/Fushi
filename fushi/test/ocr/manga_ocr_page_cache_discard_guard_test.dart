@@ -43,8 +43,6 @@ final RegExp _delete = RegExp(
 
 /// 与逐页缓存无关的删除（文件 → 各处删除的接收者，按出现顺序）。
 const Map<String, List<String>> _unrelatedDeletes = <String, List<String>>{
-  // 制卡裁图的临时目录（createScratchTemp → `_deleteTempDir(dir)`），与 OCR 缓存无关。
-  'lib/src/media/manga/reader/manga_fushi_page.dart': <String>['dir'],
   // 删本地 OCR 模型目录（deleteModels），不是逐页缓存。
   '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart': <String>[
     'dir',

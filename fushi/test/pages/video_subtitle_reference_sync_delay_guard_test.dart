@@ -90,9 +90,9 @@ void main() {
     );
     final int guard = body.indexOf('if (_primarySubtitleAligned) {');
     expect(guard, greaterThan(0));
-    expect(body.indexOf('updateCollectionSubtitleDelayMs'), greaterThan(guard));
+    // 落盘（合集系列级 / 本集 / 远端 uid）按来源由 driver 写，全在对齐产物的早退之后。
     expect(
-      body.indexOf('_playbackSettings.stampDelay(bookUid'),
+      body.indexOf('driver.savePrimaryDelay(clamped, key)'),
       greaterThan(guard),
     );
   });

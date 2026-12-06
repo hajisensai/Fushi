@@ -351,7 +351,7 @@ Future<void> openMusicOnlineMvPage({
     context,
     listen: false,
   ).read(appProvider);
-  unawaited(app.musicSession.engine.pause());
+  unawaited(app.musicHost.musicSession.engine.pause());
   final MusicOnlineMvVideoClient client = MusicOnlineMvVideoClient(
     resolve: source.resolve,
     describeError: source.describeError,
@@ -422,7 +422,7 @@ Future<void> openMusicTrackVideo({
     FushiToast.show(msg: t.music_mv_open_failed, severity: ToastSeverity.error);
     return;
   }
-  unawaited(app.musicSession.engine.pause());
+  unawaited(app.musicHost.musicSession.engine.pause());
   if (!context.mounted) return;
   await Navigator.of(context).push<void>(
     adaptivePageRoute<void>(
@@ -681,15 +681,16 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage> {
   Future<String>? _libraryAudio;
 
   Future<void> _start() async {
-    final Duration enginePosition = _app.musicSession.engine.position;
+    final Duration enginePosition = _app.musicHost.musicSession.engine.position;
     final bool sameTrackInEngine =
-        _app.musicSession.engine.current?.trackUid == widget.track.trackUid;
-    unawaited(_app.musicSession.engine.pause());
+        _app.musicHost.musicSession.engine.current?.trackUid ==
+        widget.track.trackUid;
+    unawaited(_app.musicHost.musicSession.engine.pause());
 
     // 歌词与 ASS 原文先就位：画布比例取 ASS 的 PlayRes，默认叠加看特效检测。
     MusicLyricsResolution? lyrics;
     try {
-      lyrics = await _app.musicLyrics.resolve(widget.track.lyricsRef);
+      lyrics = await _app.musicHost.musicLyrics.resolve(widget.track.lyricsRef);
     } on Object catch (e, st) {
       // 在线歌词查不到不影响画面与 ASS（本地来源已先于在线返回）。
       ErrorLogService.instance.log('MusicKaraokeStage.lyrics', e, st);
@@ -870,9 +871,10 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage> {
     // 画布 / CD+G 放的就是这首歌：把引擎拨到这里的位置，回到歌词页接着唱。
     if (!_isMv) {
       final AppModel app = _app;
-      if (app.musicSession.engine.current?.trackUid == widget.track.trackUid &&
+      if (app.musicHost.musicSession.engine.current?.trackUid ==
+              widget.track.trackUid &&
           _position > Duration.zero) {
-        unawaited(app.musicSession.engine.seek(_position));
+        unawaited(app.musicHost.musicSession.engine.seek(_position));
       }
     }
     unawaited(_source?.release?.call());

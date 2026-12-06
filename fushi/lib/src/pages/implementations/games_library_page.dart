@@ -123,7 +123,6 @@ import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/galgame_poster_card.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -142,6 +141,8 @@ import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_divider.dart';
+import 'package:fushi/src/utils/components/fushi_primary_action.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable, WindowSizeClass;
 
@@ -288,7 +289,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     // 详情页编辑等）本页都能自动刷新，不再依赖「写操作都发生在本页」的隐含假设。
     _repo.addListener(_refresh);
     // BUG-1911：下载中的游戏要在库页占位，所以也得跟着下载队列刷新。
-    _appModel.discoveryDownloadQueue.addListener(_refresh);
+    _appModel.discoveryHost.discoveryDownloadQueue.addListener(_refresh);
     // 游戏首页「全部 ›」/「游玩状态」图例带着视图跳过来：本页常驻 IndexedStack、
     // 不会重读偏好，所以经这条 notifier 就地换视图（挂载前就发出的请求，偏好里
     // 已是新视图，这里消费掉即可）。
@@ -336,7 +337,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     _collectionDisplayCounts.dispose();
     _appModel.prefsRepo.removeListener(_onPrefsChanged);
     _repo.removeListener(_refresh);
-    _appModel.discoveryDownloadQueue.removeListener(_refresh);
+    _appModel.discoveryHost.discoveryDownloadQueue.removeListener(_refresh);
     galgameLibraryViewRequestNotifier.removeListener(_onViewRequest);
     _headerSearch.dispose();
     _searchController.dispose();
@@ -985,31 +986,24 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     if (widget.embedded) {
       return body;
     }
-    // Apple 没有 FAB：「添加游戏」是导航栏右上角的「+」（iOS / macOS 列表页的
-    // 添加动作在导航栏），MD3 才挂右下扩展 FAB。
-    final bool apple = isGlassDesign(context);
+    // 「添加游戏」是本页主操作：Apple 在导航栏右上角「+」、MD3 右下扩展 FAB
+    // （[FushiPrimaryAction]）。
+    final FushiPrimaryAction add = FushiPrimaryAction(
+      icon: FushiIcons.add,
+      label: t.game_add,
+      tooltip: t.game_add,
+      navBarKey: const ValueKey<String>('games-library-add'),
+      onPressed: _addGame,
+    );
     return Scaffold(
       appBar: FushiAppBar(
         title: Text(t.games),
         actions: <Widget>[
           const GamesLibraryLayoutToggle(),
-          if (apple)
-            FushiIconButton(
-              key: const ValueKey<String>('games-library-add'),
-              icon: FushiIcons.add,
-              tooltip: t.game_add,
-              onTap: _addGame,
-            ),
+          ...add.navBarActions(context),
         ],
       ),
-      floatingActionButton: apple
-          ? null
-          : FushiFab(
-              icon: const FushiIcon(FushiIcons.add),
-              label: Text(t.game_add),
-              tooltip: t.game_add,
-              onPressed: _addGame,
-            ),
+      floatingActionButton: add.fab(context),
       body: body,
     );
   }
@@ -1285,16 +1279,15 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
           _buildCompactOverflowMenu(),
         ],
       ),
-      // Apple iOS 档：标签胶囊 + 「管理标签…」在工具行下面一行（方案 A 第 8 项）。
-      appleFilterRow: isGlassDesign(context)
-          ? FushiTagFilterBar(
-              tags: allTags,
-              part: FushiTagFilterBarPart.appleFilterRow,
-              onToggleFilter: _toggleTagFilter,
-              onReorder: _reorderTags,
-              onTagsChanged: () => ref.invalidate(gameTagMapProvider),
-            )
-          : null,
+      // Apple iOS 档：标签胶囊 + 「管理标签…」在工具行下面一行（方案 A 第 8 项）；
+      // M3E 下 [LibraryToolbar] 不画这一行。
+      appleFilterRow: FushiTagFilterBar(
+        tags: allTags,
+        part: FushiTagFilterBarPart.appleFilterRow,
+        onToggleFilter: _toggleTagFilter,
+        onReorder: _reorderTags,
+        onTagsChanged: () => ref.invalidate(gameTagMapProvider),
+      ),
     );
   }
 
@@ -1370,9 +1363,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     return FushiPopupMenuButton<Object>(
       key: const ValueKey<String>('games_toolbar_overflow'),
       tooltip: t.common_more_actions,
-      icon: FushiIcon(
-        isGlassDesign(context) ? FushiIcons.moreHoriz : FushiIcons.more,
-      ),
+      icon: FushiIcon(FushiRoleIcons.of(context).more),
       onSelected: (Object value) {
         if (value is GalgameSortField) {
           _selectSortField(value);
@@ -1550,7 +1541,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       icon: FushiIcons.games,
       message: t.game_empty,
       // Apple ContentUnavailable 式说明行：也可以直接拖放（M3E 不变）。
-      detail: isGlassDesign(context) ? t.book_import_drop_hint : null,
+      appleDetail: t.book_import_drop_hint,
       // 嵌壳时空态引导去「导入」分段（唯一入库位置）；独立使用时直接选 exe。
       action: widget.embedded
           ? FushiFilledButton.icon(
@@ -1678,7 +1669,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// （[gameDownloadBlockTasks]），多于一屏横滑。
   List<Widget> _buildPendingDownloadSlivers(BuildContext context) {
     final List<DiscoveryDownloadTask> tasks = gameDownloadBlockTasks(
-      _appModel.discoveryDownloadQueue.tasks,
+      _appModel.discoveryHost.discoveryDownloadQueue.tasks,
     );
     if (tasks.isEmpty) return const <Widget>[];
     final VoidCallback? openDownloads =
@@ -3296,11 +3287,7 @@ class _GameCard extends StatelessWidget {
                     ],
                     FushiPopupMenuButton<GalgameItemAction>(
                       tooltip: t.common_more_actions,
-                      icon: FushiIcon(
-                        isGlassDesign(context)
-                            ? FushiIcons.moreHoriz
-                            : FushiIcons.more,
-                      ),
+                      icon: FushiIcon(FushiRoleIcons.of(context).more),
                       onSelected: actions.dispatch,
                       itemBuilder: (BuildContext context) =>
                           <PopupMenuEntry<GalgameItemAction>>[
@@ -3593,9 +3580,19 @@ class GalgameStatusBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final IconData icon = galgamePlayStatusIcon(status);
     final String label = galgamePlayStatusLabel(status);
-    if (isGlassDesign(context) || isEinkTheme(context)) {
-      return CoverBadge(icon: icon, label: label, iconSize: 12);
-    }
+    final Widget coverBadge = CoverBadge(
+      icon: icon,
+      label: label,
+      iconSize: 12,
+    );
+    return FushiSkinSwitch(
+      apple: (_) => coverBadge,
+      material: (BuildContext context) =>
+          isEinkTheme(context) ? coverBadge : _buildToned(context, icon, label),
+    );
+  }
+
+  Widget _buildToned(BuildContext context, IconData icon, String label) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiCardTone? tone = galgamePlayStatusTone(status);
     final FushiCardColors? toned = tone == null

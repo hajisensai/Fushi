@@ -7,8 +7,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show configuredDictionaryFontPaths;
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show isValidFontData;
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -173,7 +171,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     // （反馈 biLEesNqWb：那个配置的查词弹窗按它自己的字体渲染）。仍只认字体目录里的文件。
     final String canonical = p.canonicalize(safePath);
     if (!configuredDictionaryFontPaths(_appModel).contains(canonical) &&
-        !_appModel.extensionProfileViewDictionaryFontPaths.contains(
+        !_appModel.syncHost.extensionProfileViewDictionaryFontPaths.contains(
           canonical,
         )) {
       return null;

@@ -130,7 +130,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     _focusOwnership.reclaim(FocusReclaimCause.contentReady);
     // BUG-3798：spread 就绪就是这次导航的落地回执，与 _onRestoreComplete 同样
     // 通知有声书控制器（解除跨章守卫、按当前位置重算 cue）。
-    _audiobookController?.notifySectionRestoreCompleted(
+    _audiobook.controller?.notifySectionRestoreCompleted(
       currentReaderSection: _currentChapter,
       success: true,
     );
@@ -139,24 +139,22 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   void _onRestoreComplete({required bool revealed}) {
     ReaderChapterPerfTrace.mark('jsInitRestore');
     // 墨水屏全刷：翻页跨章到这里新章才真正落定，这一刻才计这一页。
-    if (_einkTurnPendingOnContentReady) {
-      _einkTurnPendingOnContentReady = false;
+    if (_pageTurn.takeEinkTurnPending()) {
       _noteEinkPageTurn();
     }
     // 文字领读：恢复期间的换屏上报被丢弃（见 _onTextLeadsScreenCues），落定后补报
     // 最终停住的那一屏。
-    if (_audiobookController?.textLeads ?? false) {
+    if (_audiobook.controller?.textLeads ?? false) {
       _requestTextLeadsScreenReport(adopt: false);
     }
 
     if (revealed) {
-      // BUG-111: 基线必须是「JS 实际分页用的宽高」(_paginatedWidth/Height)，
+      // BUG-111: 基线必须是「JS 实际分页用的宽高」(notePaginatedSize 记下的)，
       // 不能用 content-ready 这一刻的当前 MediaQuery——否则下面 postFrame 的
       // _syncPageSize 比对的是同一个值，width/height 差永远为 0、初始重排校验恒
-      // no-op。改用 _paginatedWidth 后：若界面缩放(scale!=1.0)未 settle 致初始
+      // no-op。取已分页尺寸后：若界面缩放(scale!=1.0)未 settle 致初始
       // 分页偏窄，settle 后的真实视口宽与基线不等 → _syncPageSize 重新分页铺满。
-      _lastSyncedWidth = _paginatedWidth;
-      _lastSyncedHeight = _paginatedHeight;
+      _viewport.adoptPaginatedBaseline();
       _openTrace.mark('firstRestore');
       _openTrace.report();
       // BUG-467：_hasEverLoaded 刚翻 true，底栏预留 _bottomChromeReserve 此刻才非 0。
@@ -184,7 +182,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       ReaderChapterPerfTrace.end();
     }
 
-    _audiobookController?.notifySectionRestoreCompleted(
+    _audiobook.controller?.notifySectionRestoreCompleted(
       currentReaderSection: _currentChapter,
       success: true,
     );
@@ -275,7 +273,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // _prefetchAdjacentChapterImages 的实测注释与配额）。方向来自 _beginNavigation 的
       // 采样：倒着读时预热上一章，而不是刚离开的那一章。
       _prefetchAdjacentChapterImages(
-        _currentChapter + _chapterAdvanceDirection,
+        _currentChapter + _pageTurn.advanceDirection,
       );
       // BUG-2424：积压的翻页意图在收尾的**最后**重放——此刻遮罩已撤、新章可见、
       // `fushiReader` 已就绪，页边界判定是在真实状态上做的（这正是原始「跳两章」
@@ -343,7 +341,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         now: DateTime.now(),
         // 歌词模式是独立模式：正文停着，它的滚动回传（重排 / 窗口变尺寸的瞬态）
         // 不代表阅读位置，不采样。
-        lyricsMode: _lyricsMode,
+        lyricsMode: _lyrics.mode,
         controllerAvailable: _controller != null,
       ),
     );
@@ -360,7 +358,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         '[ReaderDiag] _handleReaderScroll'
         ' readerContentReady=$_readerContentReady'
         ' restoreInFlight=$_restoreInFlight'
-        ' lyricsMode=$_lyricsMode'
+        ' lyricsMode=${_lyrics.mode}'
         ' controllerAvailable=${_controller != null}'
         ' effects=$effects',
       );
@@ -470,28 +468,22 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 同章重恢复（换字号/重排版/保不动点）不改方向——方向属于「读到哪儿去了」，
     // 不属于重排版。方向只喂给两路预热（插图 _prefetchAdjacentChapterImages、章节 HTML
     // _htmlPrefetchTarget，novel-17f）。
-    if (chapter != previousChapter) {
-      _chapterAdvanceDirection = chapter > previousChapter ? 1 : -1;
-    }
+    // 同一个采样点上一并处理（ReaderPageTurnController.beginNavigation 一处）：
+    // BUG-2424 非翻页导航（目录 / 书签 / 搜索 / 内链跳转）作废积压的翻页意图，翻页
+    // 触发的导航**保留**队列（排队正发生在它开启的在飞窗口里）；翻页动画（跨章）只有
+    // 翻页触发的跨章在新章恢复完位置后让正文整体淡入（效果为无 / 墨水屏 / 非翻页模式
+    // 不淡入，见 [_buildChapterTransitionOverlay]）；墨水屏等新章恢复完才计这一页。
+    // 「由翻页触发」消费一次即复位（下一次导航默认按非翻页处理）。
+    _pageTurn.beginNavigation(
+      fromChapter: previousChapter,
+      toChapter: chapter,
+      chapterFadeInEnabled: () => readerChapterFadeInEnabled(
+        viewMode: _settings?.viewMode,
+        effect: _effectivePageTurnAnimation,
+      ),
+    );
     // BUG-4103：落点标记只属于跳转目标那一章；导航去别的章就作废（同章重恢复保留）。
     if (_jumpTargetSpan?.chapter != chapter) _jumpTargetSpan = null;
-    // BUG-2424：非翻页导航（目录 / 书签 / 搜索 / 内链跳转）作废积压的翻页意图。翻页
-    // 触发的导航必须**保留**队列——排队正是发生在它开启的这段在飞窗口里，清掉就等于
-    // 又把用户的输入丢了。标记消费一次即复位（下一次导航默认按非翻页处理）。
-    if (!_navigationFromPageTurn) {
-      _pageTurnQueue.clear();
-    }
-    // 翻页动画（跨章）：只有翻页触发的跨章（不含目录 / 书签 / 搜索 / 恢复）在新章恢复完
-    // 位置后让正文整体淡入；效果为无 / 墨水屏 / 非翻页模式不淡入。见
-    // [_buildChapterTransitionOverlay]。
-    _chapterFadeInPending =
-        _navigationFromPageTurn &&
-        readerChapterFadeInEnabled(
-          viewMode: _settings?.viewMode,
-          effect: _effectivePageTurnAnimation,
-        );
-    _einkTurnPendingOnContentReady = _navigationFromPageTurn;
-    _navigationFromPageTurn = false;
     _rebuild(() {});
   }
 
@@ -517,7 +509,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 按不可见文档节流（rAF 冻结、timer 降频，同 BUG-2465 一族），restore 回执拖过
     // 看门狗 → 失败收尾 → 这里解除守卫。下一个 position tick 重新比对 cue 所属章与
     // reader 当前章，回前台时 WebView 已活，跨章导航正常落地。
-    _audiobookController?.abortChapterTransition();
+    _audiobook.controller?.abortChapterTransition();
     _preciseLocateQueue.clear();
     final Completer<bool>? completer = _restoreCompleter;
     if (completer != null && !completer.isCompleted) completer.complete(false);
@@ -537,7 +529,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 本 helper 把这类目标重定向到其宿主文本章（该章虚拟页拥有那张内联图）；其余章号原样
   /// 返回（幂等——宿主本身绝不会被吸收）。spread map 未就绪或合并关闭时 no-op。
   int _resolveNavChapter(int index) {
-    final EpubSpreadMap? map = _spreadMap;
+    final EpubSpreadMap? map = _session.spreadMap;
     if (map == null) return index;
     if (!map.isAbsorbedImageChapter(index)) return index;
     final int virtual = map.virtualPageForChapter(index);
@@ -561,9 +553,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     String? preciseLocateJs,
   }) async {
     if (!mounted ||
-        _book == null ||
+        _session.book == null ||
         index < 0 ||
-        index >= _book!.chapters.length) {
+        index >= _session.book!.chapters.length) {
       return false;
     }
     if (_controller == null) {
@@ -582,12 +574,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // TODO-807（纵深防御）：被动（有声书跟随）导航绝不落到 EPUB 目录/nav 页——
     // 否则跨章会把用户甩到目录。manual=true 是用户显式跳章（TOC 点击 / 翻章
     // 按钮），保留其自由不拦。被动命中 nav 页直接保位（不加载、不归零）。
-    if (!manual && _book!.isChapterNav(index)) {
+    if (!manual && _session.book!.isChapterNav(index)) {
       return false;
     }
 
     if (manual) {
-      _audiobookController?.noteManualReaderNavigation();
+      _audiobook.controller?.noteManualReaderNavigation();
     }
     _progressPollTimer?.cancel();
     _studyClock.flush();
@@ -692,7 +684,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   // put (never pops a blank OS browser — see _openExternalUrl / BUG-097).
   Future<void> _handleInternalLinkUrl(String url) async {
     if (url.isEmpty) return;
-    final ({int chapterIndex, String? fragment})? link = _book
+    final ({int chapterIndex, String? fragment})? link = _session.book
         ?.resolveInternalLink(url);
     if (link != null) {
       // HBK-AUDIT-038: a same-document anchor (e.g. href="#note1") resolves to
@@ -728,7 +720,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     required JumpSource source,
   }) async {
     await _recordTextJumpDeparture(source: source);
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       await _jumpToChapterInLyricsMode(index, source: source);
       return;
     }
@@ -745,7 +737,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
   /// 歌词模式的「跳章」（BUG-2596）。歌词文档是全书 cue 的连续列表，WebView 里
   /// 没有 EPUB 章可换——直接走 [_navigateToChapter] 会把歌词页换成正文章而
-  /// `_lyricsMode` 仍为真（歌词消失、cue 推进再也找不到 `__lyricsSetCue`）。这里
+  /// `_lyrics.mode` 仍为真（歌词消失、cue 推进再也找不到 `__lyricsSetCue`）。这里
   /// 把「跳章」定义成**把音频定位到该章首句**：[_onCueChanged] 的歌词分支随即把
   /// 高亮滚/重开窗口到那句，与有声书面板「章节」tab 的 `skipToCue` 同一条路。
   /// 目录里的 `#anchor` 子节在歌词里没有对应物，一律落该章首句。
@@ -756,14 +748,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     int index, {
     required JumpSource source,
   }) async {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     final AudioCue? first = _firstCueOfSection(index);
     if (ctrl != null && first != null) {
       await ctrl.skipToCue(first, jumpSource: source);
       return;
     }
     await _toggleLyricsMode();
-    if (!mounted || _lyricsMode) return;
+    if (!mounted || _lyrics.mode) return;
     await _navigateToChapter(index, manual: true);
   }
 
@@ -786,7 +778,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         ? _chapterCharCounts[target.chapter]
         : 0;
     final int inChapter = (target.progress * chapterLen).round();
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     final AudioCue? cue =
         _audioCueNearCharOffset(target.chapter, inChapter) ??
         _firstCueOfSection(target.chapter);
@@ -795,7 +787,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       return;
     }
     await _toggleLyricsMode();
-    if (!mounted || _lyricsMode) return;
+    if (!mounted || _lyrics.mode) return;
     await _jumpToGlobalCharOffset(globalOffset, source: source);
   }
 
@@ -804,7 +796,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 换成学习区间再比（单点在 [audioCueNearStudyOffset]）。只认带章内字符区间的
   /// `fushi-cue://` 家族（[SubtitleRematchCodec]），其余家族返回 null。
   AudioCue? _audioCueNearCharOffset(int section, int studyOffset) {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return null;
     return audioCueNearStudyOffset(
       ctrl.sentenceAudioCuesForSection(section),
@@ -818,24 +810,24 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 反查，**不做文本模糊匹配**（`_chapterIndexForText` 每次都要解析全书章节
   /// HTML，线性扫 cue 扫不起；定位错章比退回正文更糟）：
   /// - `fushi-cue://`（matcher 命中的原生 EPUB）：[AudiobookPlayerController.sectionFirstCue]；
-  /// - 独立 SRT 书（cue 合成的 EPUB）：[_srtChapterRanges] 的分桶首句序号
+  /// - 独立 SRT 书（cue 合成的 EPUB）：SRT 切章（[ReaderAudioCueSet.srtChapterRange]）的分桶首句序号
   ///   （与 [_restoreFromCurrentAudioCue] 同一口径，桶号即章号）；
   /// - SMIL / JSON 对齐：cue 自带的 `chapterHref` 精确等于该章 href。
   AudioCue? _firstCueOfSection(int index) {
-    final AudiobookPlayerController? ctrl = _audiobookController;
-    if (ctrl == null || _book == null) return null;
-    if (index < 0 || index >= _book!.chapters.length) return null;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
+    if (ctrl == null || _session.book == null) return null;
+    if (index < 0 || index >= _session.book!.chapters.length) return null;
     final AudioCue? byFragment = ctrl.sectionFirstCue(index);
     if (byFragment != null) return byFragment;
     final List<AudioCue> cues = ctrl.allBookCuesSnapshot;
-    final List<(int, int)>? ranges = _srtChapterRanges;
-    if (ranges != null && index < ranges.length) {
-      final int firstSentence = ranges[index].$1;
+    final (int, int)? range = _audioCues.srtChapterRange(index);
+    if (range != null) {
+      final int firstSentence = range.$1;
       for (final AudioCue cue in cues) {
         if (cue.sentenceIndex == firstSentence) return cue;
       }
     }
-    final String href = _book!.chapters[index].href;
+    final String href = _session.book!.chapters[index].href;
     for (final AudioCue cue in cues) {
       if (cue.chapterHref.trim() == href) return cue;
     }
@@ -847,7 +839,11 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     String? fragment, {
     bool manual = false,
   }) async {
-    if (_book == null || index < 0 || index >= _book!.chapters.length) return;
+    if (_session.book == null ||
+        index < 0 ||
+        index >= _session.book!.chapters.length) {
+      return;
+    }
     if (_controller == null) return;
 
     // TODO-1128：EPUB 内链目标是被吸收单图片章时重定向到宿主文本章章首（消除重复）。
@@ -861,9 +857,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
     _progressPollTimer?.cancel();
     if (manual) {
-      _audiobookController?.noteManualReaderNavigation();
+      _audiobook.controller?.noteManualReaderNavigation();
     } else {
-      _audiobookController?.cancelChapterTransition();
+      _audiobook.controller?.cancelChapterTransition();
     }
     _studyClock.flush();
 
@@ -931,36 +927,40 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
   }
 
+  /// 按当前排版设置重建会话的双页拼合表（设置没就绪时不动）。
   void _rebuildSpreadMap() {
-    if (_book == null || _settings == null) return;
-    _spreadMap = EpubSpreadMap.build(
-      book: _book!,
-      spreadMode: _settings!.spreadMode,
-      spreadDirection: _settings!.spreadDirection,
-      edgeMatchResults: _edgeMatchResults,
-      mergeImagePages: _settings!.mergeImagePages,
+    final ReaderSettings? settings = _settings;
+    if (settings == null) return;
+    _session.rebuildSpreadMap(
+      spreadMode: settings.spreadMode,
+      spreadDirection: settings.spreadDirection,
+      mergeImagePages: settings.mergeImagePages,
     );
   }
 
   Future<void> _initSpreadMap(FushiDatabase db) async {
-    if (_book == null || _settings == null) return;
+    if (_session.book == null || _settings == null) return;
     final String bookKey = widget.bookKey;
     if (_settings!.spreadMode == 'auto') {
-      _edgeMatchResults = await EpubSpreadAnalyzer.loadCached(db, bookKey);
+      _session.adoptEdgeMatchResults(
+        await EpubSpreadAnalyzer.loadCached(db, bookKey),
+      );
     }
     _rebuildSpreadMap();
 
-    if (_settings!.spreadMode == 'auto' && _edgeMatchResults == null) {
+    if (_settings!.spreadMode == 'auto' && _session.edgeMatchResults == null) {
       _runEdgeAnalysis(db, bookKey);
     }
   }
 
   Future<void> _runEdgeAnalysis(FushiDatabase db, String bookKey) async {
-    if (_book == null) return;
+    if (_session.book == null) return;
     try {
-      final Map<int, bool> results = await EpubSpreadAnalyzer.analyze(_book!);
+      final Map<int, bool> results = await EpubSpreadAnalyzer.analyze(
+        _session.book!,
+      );
       await EpubSpreadAnalyzer.saveCache(db, bookKey, results);
-      _edgeMatchResults = results;
+      _session.adoptEdgeMatchResults(results);
       _rebuildSpreadMap();
       if (mounted) _rebuild(() {});
     } catch (e, stack) {
@@ -973,9 +973,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     double progress = 0.0,
     bool manual = false,
   }) async {
-    if (_spreadMap == null) return;
-    if (virtualIndex < 0 || virtualIndex >= _spreadMap!.length) return;
-    final SpreadEntry entry = _spreadMap!.entryAt(virtualIndex);
+    if (_session.spreadMap == null) return;
+    if (virtualIndex < 0 || virtualIndex >= _session.spreadMap!.length) return;
+    final SpreadEntry entry = _session.spreadMap!.entryAt(virtualIndex);
     if (entry.isSpread) {
       await _navigateToSpread(entry);
     } else {
@@ -988,7 +988,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   Future<void> _navigateToSpread(SpreadEntry entry) async {
-    if (_book == null || _controller == null || !entry.isSpread) return;
+    if (_session.book == null || _controller == null || !entry.isSpread) return;
 
     _progressPollTimer?.cancel();
     _studyClock.flush();
@@ -1009,21 +1009,23 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   Future<void> _loadSpreadPage(SpreadEntry entry) async {
-    if (_book == null || !entry.isSpread) return;
+    if (_session.book == null || !entry.isSpread) return;
 
-    final String? srcA = _book!.chapterImageSrc(entry.chapterIndex);
-    final String? srcB = _book!.chapterImageSrc(entry.secondChapterIndex!);
+    final String? srcA = _session.book!.chapterImageSrc(entry.chapterIndex);
+    final String? srcB = _session.book!.chapterImageSrc(
+      entry.secondChapterIndex!,
+    );
     if (srcA == null || srcB == null) {
       await _loadChapterDirectly(entry.chapterIndex);
       return;
     }
 
     final String urlA = _resolveSpreadImageUrl(
-      _book!.chapters[entry.chapterIndex].href,
+      _session.book!.chapters[entry.chapterIndex].href,
       srcA,
     );
     final String urlB = _resolveSpreadImageUrl(
-      _book!.chapters[entry.secondChapterIndex!].href,
+      _session.book!.chapters[entry.secondChapterIndex!].href,
       srcB,
     );
 
@@ -1056,7 +1058,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       swipeFastDistThreshold: swipeThresholds.fastDist,
       swipeFastVelocity: swipeThresholds.fastVelocity,
       keyBridgeScript: keyBridgeScript,
-      gutterPx: _foldSpreadGutterPx,
+      gutterPx: _viewport.spreadGutterPx,
     );
 
     // BUG-1280：置位必须在 loadData 之前——`onLoadStop` 可能在 await 返回前就
@@ -1073,7 +1075,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         mimeType: 'text/html',
         encoding: 'utf-8',
         baseUrl: WebUri(
-          ReaderFushiSource.epubUrl(_book!.chapters[entry.chapterIndex].href),
+          ReaderFushiSource.epubUrl(
+            _session.book!.chapters[entry.chapterIndex].href,
+          ),
         ),
       );
     } catch (e) {
@@ -1089,9 +1093,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   bool _hasChapterTurnTarget(String direction) {
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     if (book == null) return false;
-    final EpubSpreadMap? spreadMap = _spreadMap;
+    final EpubSpreadMap? spreadMap = _session.spreadMap;
     if (spreadMap != null) {
       final int currentVirtual = spreadMap.virtualPageForChapter(
         _currentChapter,
@@ -1116,8 +1120,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         _controller == null) {
       return true;
     }
-    if (_chapterTransitionCaptureInFlight) return false;
-    _chapterTransitionCaptureInFlight = true;
+    if (!_pageTurn.beginSnapshotCapture()) return false;
     final InAppWebViewController controller = _controller!;
     try {
       final bytes = await controller.takeScreenshot().timeout(
@@ -1134,9 +1137,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         unawaited(snapshot.evict());
         return false;
       }
-      final MemoryImage? previous = _chapterTransitionSnapshot;
-      _rebuild(() => _chapterTransitionSnapshot = snapshot);
-      if (previous != null) unawaited(previous.evict());
+      _rebuild(() => _pageTurn.adoptTransitionSnapshot(snapshot));
       return true;
     } catch (error) {
       debugPrint(
@@ -1144,7 +1145,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       );
       return true;
     } finally {
-      _chapterTransitionCaptureInFlight = false;
+      _pageTurn.endSnapshotCapture();
     }
   }
 
@@ -1156,10 +1157,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 淡出——那正是 reader_fushi_lyrics_transition_static_test 要防的整屏遮罩。
   void _discardIdleChapterTransitionSnapshot() {
     if (!_readerContentReady) return;
-    final MemoryImage? snapshot = _chapterTransitionSnapshot;
-    if (snapshot == null) return;
-    _rebuild(() => _chapterTransitionSnapshot = null);
-    unawaited(snapshot.evict());
+    if (_pageTurn.transitionSnapshot == null) return;
+    _rebuild(_pageTurn.discardTransitionSnapshot);
   }
 
   /// 墨水屏「每 N 页全刷」的计数入口（`EinkFullRefreshController.notePageTurn`）。
@@ -1171,32 +1170,32 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   void _handlePageTurnLimit(String direction) {
-    if (_book == null) {
+    if (_session.book == null) {
       return;
     }
     // BUG-2424：本次导航由翻页触发。[_beginNavigation] 读它来决定要不要作废积压的
     // 翻页意图——只有**非翻页**导航（目录 / 书签 / 搜索 / 内链跳转）才作废：用户已经
     // 显式换了目的地，把之前排队的滚轮意图重放到新位置只会把他从那里带走。
-    _navigationFromPageTurn = true;
+    _pageTurn.markPageTurnNavigation();
     // BUG-369/TODO-656 诊断：跨章真正落子前记录方向与当前章号，便于对照「跳早了」。
     debugPrint(
       '[xchapter] handlePageTurnLimit dir=$direction '
-      'chapter=$_currentChapter spread=${_spreadMap != null}',
+      'chapter=$_currentChapter spread=${_session.spreadMap != null}',
     );
-    _audiobookController?.noteManualReaderNavigation();
+    _audiobook.controller?.noteManualReaderNavigation();
 
     // TODO-1128：翻页统一走虚拟页 map（含 spreadMode=='off'）。off 模式无合并时 map 是
     // identity（每章一页，与旧裸翻章逐章等价）；开启图片合并后被吸收单图片章没有自己的
     // 虚拟页，虚拟页翻页天然跳过它（前进落宿主正文顶部内联图，后退越过整段被吸收 run 到
     // 前一页），从源头消除「被吸收章被当独立页翻到 → 重复」。off 模式保留 manual=true 语义
     // （与旧裸 _navigateToChapter(manual:true) 一致）；spread 模式沿用 manual=false。
-    if (_spreadMap != null) {
-      final int currentVirtual = _spreadMap!.virtualPageForChapter(
+    if (_session.spreadMap != null) {
+      final int currentVirtual = _session.spreadMap!.virtualPageForChapter(
         _currentChapter,
       );
       final bool manual = _settings?.spreadMode == 'off';
       if (direction == 'forward') {
-        if (currentVirtual + 1 < _spreadMap!.length) {
+        if (currentVirtual + 1 < _session.spreadMap!.length) {
           _navigateToVirtualPage(currentVirtual + 1, manual: manual);
         }
       } else {
@@ -1213,7 +1212,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
 
     // 兜底：spread map 尚未构建（book/settings 未就绪，翻页前罕见）时退回裸翻章。
     if (direction == 'forward') {
-      if (_currentChapter < _book!.chapters.length - 1) {
+      if (_currentChapter < _session.book!.chapters.length - 1) {
         _navigateToChapter(_currentChapter + 1, manual: true);
       }
     } else {
@@ -1267,14 +1266,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 歌词模式是独立模式（2026-11-10）：阅读位置 / 账本单元归当前句
     // （`_settleLyricsCue`），正文停在进歌词那一刻的页上。10s 轮询与补刷 Timer 不看
     // 歌词态，这里统一挡住——否则正文那页会和当前句轮流 arrive，账本来回撤回 / 入账。
-    if (_controller == null || _restoreInFlight || _lyricsMode) return;
+    if (_controller == null || _restoreInFlight || _lyrics.mode) return;
     // 取样 + 「JS 往返期间换了章 / 重载 / 换了 WebView 就丢」的闸都在
     // [_takeStableProgressSnapshot]，与退出读共用同一份判据。
     final ({PositionSampleToken token, Object result})? sample =
         await _takeStableProgressSnapshot('ReaderFushi._refreshProgress.eval');
     // 采样在飞期间进了歌词模式：正文这页已在进歌词那一刻结算，位置 / 账本此后归
     // 当前句，晚到的正文快照不得再 arrive。
-    if (_lyricsMode) return;
+    if (_lyrics.mode) return;
     if (sample == null) {
       // 什么也不写：样本不可信 / evaluateJavascript 抛错（已记日志），或 BUG-493：
       // JS stableProgressInvocation 早退（重锚在飞 _reanchorPending / 尚未 settle）。
@@ -1410,8 +1409,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 拉到该章在全书中的章首位置（封面≈全书 0%），而不是沿用上一章旧百分比。只动进度
   /// 显示字段，不碰 DB 落库 / session 字数累计（图片页无章内文本进度可言）。
   void _applyImagePageProgressFallback() {
-    if (!mounted || _book == null) return;
-    if (!_book!.isImageOnlyChapter(_currentChapter)) return;
+    if (!mounted || _session.book == null) return;
+    if (!_session.book!.isImageOnlyChapter(_currentChapter)) return;
     final ({int currentChars, int totalChars})? anchor =
         imagePageProgressAnchor(
           chapterIndex: _currentChapter,
@@ -1451,7 +1450,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         cueOwnsPosition: _cueOwnsReadingPosition,
         exitProbe: ExitProbe(
           continuousMode: _settings?.isContinuousMode == true,
-          audioPlaying: _audiobookController?.isPlaying == true,
+          audioPlaying: _audiobook.controller?.isPlaying == true,
         ),
       ),
     );
@@ -1471,28 +1470,26 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 这一刻允许写 `reader_positions`（[ReadingPositionHost.acceptsPositionWrites]）。
   ///
   /// BUG-459: 临时浏览跳转（收藏句 / 制卡历史跳回原文）整页生命周期内不落盘——保住
-  /// 用户真实阅读进度，不被跳转锚覆盖。v82：位置键 = EpubBooks.uid（[_bookUid]，开书
+  /// 用户真实阅读进度，不被跳转锚覆盖。v82：位置键 = EpubBooks.uid（[_session.uid]，开书
   /// 定位时解析）。uid 缺失（书行不在库——正常路径 init 早已 pop，此处仅防御）时跳过
   /// 写入，不拿 bookKey 兜底造永远 JOIN 不上的孤儿行。防抖落库与退出 flush 都经
   /// [ReadingPositionDriver] 汇聚到这一处判断。
   bool get _acceptsPositionWrites =>
-      !_suppressPositionPersist && _bookUid != null;
+      !_suppressPositionPersist && _session.uid != null;
 
-  /// 开书读到存档 [opened] 后为本书开进度会话（[_bookUid] 缺失时不开，位置读写跳过）。
+  /// 开书读到存档 [opened] 后为本书开进度会话（[_session.uid] 缺失时不开，位置读写跳过）。
   void _openProgressSession(FushiDatabase db, ReaderPosition? opened) {
-    unawaited(_progressSession?.close());
-    final String? bookUid = _bookUid;
-    if (bookUid == null) {
-      _progressSession = null;
-      return;
-    }
-    final ReaderProgressSession session = ReaderProgressStore(db).openSession(
-      bookUid,
-      opened: opened,
-      anchorOf: (ReaderPosition row) => _charAnchorOf(row.charOffset),
-      onExternalLanding: _onExternalLanding,
+    final String? bookUid = _session.uid;
+    _session.replaceProgress(
+      bookUid == null
+          ? null
+          : ReaderProgressStore(db).openSession(
+              bookUid,
+              opened: opened,
+              anchorOf: (ReaderPosition row) => _charAnchorOf(row.charOffset),
+              onExternalLanding: _onExternalLanding,
+            ),
     );
-    _progressSession = session;
   }
 
   /// 别的写者（互联 / 云同步 / Kavita）落到本书的位置。按进度仓的同一条裁决：本页
@@ -1500,8 +1497,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 规则胜出。此刻位置不归视口管（有声书跟读 / 歌词模式、临时浏览、恢复在飞、正文
   /// 没就绪）时不跳，基线也不动——没动过的位置照样不会在关书时盖掉外部落地。
   void _onExternalLanding(ReaderPosition landed) {
-    final ReaderProgressSession? session = _progressSession;
-    final EpubBook? book = _book;
+    final ReaderProgressSession? session = _session.progress;
+    final EpubBook? book = _session.book;
     if (session == null || book == null || !mounted) return;
     final ReadingAnchor? here = _position.state.committed;
     if (here == null) return;
@@ -1519,7 +1516,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     if (landed.sectionIndex < 0 ||
         landed.sectionIndex >= book.chapters.length ||
         _suppressPositionPersist ||
-        _lyricsMode ||
+        _lyrics.mode ||
         _cueOwnsReadingPosition ||
         _position.state.restoreInFlight ||
         !_readerContentReady) {
@@ -1558,7 +1555,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     final int section = anchor.section;
     final double progress = anchor.progress;
     final int charOffset = anchor.charOffset;
-    final String? bookUid = _bookUid;
+    final String? bookUid = _session.uid;
     if (bookUid == null) return;
 
     // BUG-162/BUG-285：量化 + 精确锚取舍已凿进纯函数 readerPositionSaveArgs
@@ -1570,7 +1567,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       'section=$section normOffset=${saveArgs.normCharOffset} '
       'charOffset=$charOffset',
     );
-    final ReaderProgressSession? session = _progressSession;
+    final ReaderProgressSession? session = _session.progress;
     if (session == null) return;
     try {
       final ReaderProgressOutcome outcome = await session.commit(
@@ -1582,7 +1579,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 本来就是（[ReaderProgressAligned]）照常往下走——位置在位。
       if (!outcome.inPlace) return;
       // Kavita 绑定书：位置落库后转发给进度同步（防抖上报；非绑定书为 null）。
-      _kavitaSync?.onPositionSaved(section);
+      _session.kavitaSync?.onPositionSaved(section);
     } catch (e, stack) {
       // fail-open：本次位置未落盘（后续 debounce/flush 会重试），补日志便于诊断。
       ErrorLogService.instance.log('ReaderFushi._persistPosition', e, stack);
@@ -1593,7 +1590,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 绝不覆盖用户手动标记/取消的状态。手动翻页与有声书自动推进到末章末句都汇聚
     // _persistPosition，故两条路径统一由此接线；临时跳转已被上方 _suppressPositionPersist
     // 提前返回，不会误触发。widget.bookKey 即当前书（有声书会话为其配对 EpubBooks 行）。
-    final EpubBook? book = _book;
+    final EpubBook? book = _session.book;
     final bool completed =
         book != null &&
         book.chapters.isNotEmpty &&
@@ -1645,10 +1642,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 共用这一份映射，两边口径不会漂开。
   ({int section, double progress, int charOffset})?
   _readingPositionFromCurrentCue() {
-    final AudiobookPlayerController? ctrl = _audiobookController;
+    final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return null;
     // 歌词模式的当前句与歌词层高亮同源（整书 cue）；正文模式是控制器的跟随句。
-    final AudioCue? cue = _lyricsMode
+    final AudioCue? cue = _lyrics.mode
         ? _lyricsReadingCue(ctrl)
         : ctrl.currentCue;
     if (cue == null) return null;
@@ -1676,12 +1673,11 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         charOffset: studyOffset.value,
       );
     }
-    if (_srtCueChapterMap != null && _srtChapterRanges != null) {
-      final int? chapter = _srtCueChapterMap![cue.sentenceIndex];
-      if (chapter != null &&
-          chapter >= 0 &&
-          chapter < _srtChapterRanges!.length) {
-        final (int first, int last) = _srtChapterRanges![chapter];
+    final int? chapter = _audioCues.srtChapterOf(cue.sentenceIndex);
+    if (chapter != null) {
+      final (int, int)? range = _audioCues.srtChapterRange(chapter);
+      if (range != null) {
+        final (int first, int last) = range;
         final int span = last - first;
         return (
           section: chapter,
@@ -1703,7 +1699,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   ///
   /// 歌词模式是独立模式：正文停着，阅读位置恒归当前句（映射得出时），不看跟读门。
   bool get _cueOwnsReadingPosition =>
-      (_lyricsMode || _audiobookController?.shouldRevealCurrentCue == true) &&
+      (_lyrics.mode || _audiobook.controller?.shouldRevealCurrentCue == true) &&
       _readingPositionFromCurrentCue() != null;
 
   // HBK-AUDIT-122: in lyrics mode the persisted position must be derived from
@@ -1736,7 +1732,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 歌词模式：位置归当前句（同步、不碰 WebView）；正文停着的那页不是阅读位置。
       // 当前句映射不出位置时保留最近一次落定的存档，不拿正文旧页去盖。
       probe: () async {
-        if (_lyricsMode) {
+        if (_lyrics.mode) {
           _syncPositionFromCurrentCue();
           return;
         }
@@ -1744,7 +1740,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       },
       persist: () async {
         await _flushPosition();
-        await _audiobookController?.flushPosition();
+        await _audiobook.controller?.flushPosition();
       },
       probeBudget: kReaderExitProbeBudget,
       onProbeFailure: (Object error, StackTrace stack) {
@@ -1766,7 +1762,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     await _flushPosition();
     // 退出 / 退后台不是翻走：站着的那页不结算（`ReadUnitLedger` 类文档），只写穿时钟。
     await _studyClock.flush();
-    await _audiobookController?.flushPosition();
+    await _audiobook.controller?.flushPosition();
     // BUG-4807：追踪上报不在位置落库的等待链上，但进程要走了——把刚发起的那次
     // 等完，否则这次阅读的进度要到下次开书才报得出去。放在本地写穿之后：慢网不
     // 拖累位置 / 统计 / 有声书位置落盘；整个回调仍受 ExitFlushRegistry 的超时约束。
@@ -1799,7 +1795,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     JumpSource source = JumpSource.positionJump,
   }) async {
     if (_chapterCumulativeChars.isEmpty || _controller == null) return;
-    if (_lyricsMode) {
+    if (_lyrics.mode) {
       await _jumpToGlobalCharOffsetInLyricsMode(globalOffset, source: source);
       return;
     }

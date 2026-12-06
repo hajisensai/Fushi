@@ -724,7 +724,6 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
   Widget build(BuildContext context) {
     final SettingsContext settingsContext = SettingsContext(
       context: context,
-      appModel: appModel,
       ref: ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {

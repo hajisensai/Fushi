@@ -17,6 +17,7 @@ import '../helpers/test_platform_services.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 class _BarrierTapAppModel extends AppModel {
   _BarrierTapAppModel() : super(testPlatformServices()) {
@@ -37,7 +38,13 @@ class _BarrierTapAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
@@ -343,7 +350,7 @@ void main() {
       expect(
         RegExp(
           r'GlobalKey get _surfaceWebViewKey =>\s*'
-          r'_lyricsMode \? _lyricsWebViewKey : _webViewKey;',
+          r'_lyrics\.mode \? _lyrics\.webViewKey : _webViewKey;',
         ).hasMatch(corpus),
         isTrue,
         reason: 'outside lyrics mode the surface key must be the body WebView',
@@ -364,7 +371,7 @@ void main() {
       // only closes it -- it must not reach _selectTextAt (which would look up
       // the word under the finger). Lyrics overlay taps keep their own meaning.
       final int toggleGuard = body.indexOf(
-        'if (!_lyricsMode && !ReaderFushiSource.instance.highlightOnTap) {',
+        'if (!_lyrics.mode && !ReaderFushiSource.instance.highlightOnTap) {',
       );
       expect(toggleGuard, greaterThan(0));
       expect(

@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pdf/pdf_text_search.dart';
 import 'package:fushi/src/reader/reader_panel_kit.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -87,7 +86,6 @@ class _PdfSearchSheetState extends State<PdfSearchSheet> {
   Widget _buildQueryRow(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
     final bool searching =
         widget.controller.status == PdfTextSearchStatus.searching;
     return Row(
@@ -129,11 +127,7 @@ class _PdfSearchSheetState extends State<PdfSearchSheet> {
                     // 与书内搜索同形：M3E 强调色实心圆角方块，Apple 强调色实心圆。
                     backgroundColor: FushiRoleColors.of(context).accent,
                     enabledColor: FushiRoleColors.of(context).onAccent,
-                    shapeBorder: glass
-                        ? const CircleBorder()
-                        : const RoundedRectangleBorder(
-                            borderRadius: BorderRadius.all(Radius.circular(16)),
-                          ),
+                    shapeBorder: fushiSubmitButtonShape(context),
                     padding: EdgeInsets.all(tokens.spacing.gap + 4),
                     tooltip: t.search,
                     onTap: _submit,

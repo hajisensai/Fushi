@@ -77,6 +77,26 @@ describe('normalizeDecision / CLI SQL', () => {
     expect(env.DB.raw.prepare("SELECT body FROM decision_notes WHERE decision_id = 'zDThL5i5Kr'").get().body).toBe('不做，拉黑');
   });
 
+  it('add 接受 list --raw 导出的行原样回灌：null 决定 / 空留言等于没给，choices JSON 文本与导出列名照常认', () => {
+    const env = makeEnv();
+    const dumped = { ...ITEMS[0], verdict: null, choice: null, verdictAt: null, notes: [], stage: 'todo', state: 'open' };
+    env.DB.raw.exec(addSql([dumped, ITEMS[1]], NOW).sql);
+    expect(row(env, 'pr3162a').verdict).toBeNull();
+    expect(row(env, ITEMS[1].id)).toBeDefined();
+    // 带决定的导出行：choices 是库里的 JSON 文本、决定时间列名 verdict_at、留言时间 created_at。
+    const decided = { ...ITEMS[1], id: 'dumped2', choices: JSON.stringify(ITEMS[1].choices), verdict: 'choice', choice: 'b',
+      verdict_at: NOW - 7, notes: [{ id: 1, decision_id: 'dumped2', author: 'dev', account_id: null, body: '选 b', created_at: NOW - 8 }] };
+    env.DB.raw.exec(addSql([decided], NOW + 1).sql);
+    const d2 = row(env, 'dumped2');
+    expect([d2.verdict, d2.choice, d2.verdict_at]).toEqual(['choice', 'b', NOW - 7]);
+    expect(JSON.parse(d2.choices)).toEqual(ITEMS[1].choices);
+    expect(env.DB.raw.prepare("SELECT body, created_at FROM decision_notes WHERE decision_id = 'dumped2'").get())
+      .toEqual({ body: '选 b', created_at: NOW - 8 });
+    expect(() => addSql([{ ...ITEMS[1], choices: '{bad' }], NOW)).toThrow(/choices 不是合法 JSON/);
+    expect(() => addSql([{ ...ITEMS[0], verdict: 'bogus' }], NOW)).toThrow(/verdict 不合法/);
+    expect(() => addSql([{ ...ITEMS[0], notes: 'x' }], NOW)).toThrow(/notes 必须是数组/);
+  });
+
   it('参数解析：--json 是路径、--raw 是布尔', () => {
     expect(parseArgs(['add', '--json', 'a.json']).flags.json).toBe('a.json');
     expect(parseArgs(['list', '--stage', 'exec', '--raw']).flags).toEqual({ stage: 'exec', raw: true });

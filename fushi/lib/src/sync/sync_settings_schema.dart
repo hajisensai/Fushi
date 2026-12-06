@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
@@ -827,8 +828,10 @@ SettingsDestination buildInterconnectDestination() {
                     ctx.appModel.prefsRepo.gameStreamVideoSettings,
                 writeSettings:
                     ctx.appModel.prefsRepo.setGameStreamVideoSettings,
-                dictionaryConfigFor:
-                    ctx.appModel.remoteLookupDictionaryConfigFor,
+                dictionaryConfigFor: ctx
+                    .appModel
+                    .dictionaryLookup
+                    .remoteLookupDictionaryConfigFor,
                 readLookupLayout: () =>
                     ctx.appModel.prefsRepo.gameStreamLookupLayout,
                 writeLookupLayout:
@@ -1841,6 +1844,7 @@ MineToServerTargetAccess _mineTargetAccess(AppModel appModel) =>
     MineToServerTargetAccess(
       targets: () => appModel.prefsRepo.mineToServerTargets,
       labels: () => appModel.prefsRepo.mineToServerTargetLabels,
-      askHost: () => appModel.createRemoteMiningClient().miningTargets(),
+      askHost: () =>
+          appModel.syncHost.createRemoteMiningClient().miningTargets(),
       save: appModel.prefsRepo.setMineToServerTarget,
     );

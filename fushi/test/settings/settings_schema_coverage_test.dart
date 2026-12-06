@@ -2296,7 +2296,6 @@ void main() {
               builder: (BuildContext ctx, WidgetRef ref, Widget? _) {
                 final SettingsContext sctx = SettingsContext(
                   context: ctx,
-                  appModel: ref.read(appProvider),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -2444,7 +2443,7 @@ void main() {
       // 用 tester.runAsync 又会冲掉无关的 image-cache 真异步引出 path_provider
       // MissingPluginException）。socket 真关闭随后在真实事件循环兑现，与本断言无关。
       // 仅 Yomitan 留 Timer（texthooker/clipboard 切 ON 不留 fake Timer），故只停它。
-      unawaited(appModel.stopFushiApiServer());
+      unawaited(appModel.browserExtensionHost.stopFushiApiServer());
 
       for (final ItemVerdict v in verdicts) {
         debugPrint('[schema-coverage] ${_describe(v)}');

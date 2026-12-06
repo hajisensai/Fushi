@@ -152,14 +152,18 @@ void main() {
     );
     final ThemeNotifier theme = ThemeNotifier(db, () => const TextTheme());
     await theme.refreshFromDb();
-    expect(theme.designSystem, 'material');
+    expect(theme.designSystemPreference.designSystem, 'material');
 
     await openBook();
     await appPrefsCore(db).settled;
-    expect(theme.designSystem, 'glass', reason: '进书主题跟作品配置');
+    expect(
+      theme.designSystemPreference.designSystem,
+      'glass',
+      reason: '进书主题跟作品配置',
+    );
 
-    await theme.setDesignSystem('auto');
-    expect(theme.designSystem, 'auto');
+    await theme.designSystemPreference.setDesignSystem('auto');
+    expect(theme.designSystemPreference.designSystem, 'auto');
     expect(
       await snapshotValue(boundId, ProfileKeys.categoryPref, 'design_system'),
       PrefCodec.encode('auto'),
@@ -171,7 +175,11 @@ void main() {
     );
 
     vm.leaveWorkSession(reader);
-    expect(theme.designSystem, 'material', reason: '退出会话恢复全局');
+    expect(
+      theme.designSystemPreference.designSystem,
+      'material',
+      reason: '退出会话恢复全局',
+    );
     theme.dispose();
   });
 

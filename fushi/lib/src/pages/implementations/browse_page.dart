@@ -62,7 +62,6 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
     show fushiNotificationDrivesPageChrome;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -549,6 +548,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   Future<void> _relocateDownloadJob(VideoDownloadJobRow job) async {
     final VideoDownloadPipelineService? pipeline = ref
         .read(appProvider)
+        .downloadCenter
         .videoDownloadPipelineService;
     if (pipeline == null) return;
     final VideoDownloadJobDetails details = await pipeline.loadJobDetails(
@@ -983,15 +983,16 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
               : EdgeInsets.fromLTRB(page, page / 2, page, 4),
           leading: !showBackButton
               ? null
-              : isGlassDesign(context)
-              ? FushiRouteBackButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                )
-              : fushiFloatingLeading(
-                  FushiIconButton(
-                    icon: Icons.arrow_back,
-                    tooltip: t.back,
-                    onTap: () => Navigator.of(context).maybePop(),
+              : FushiSkinSwitch(
+                  apple: (BuildContext context) => FushiRouteBackButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  material: (BuildContext context) => FushiPageChromeCircle(
+                    child: FushiIconButton(
+                      icon: Icons.arrow_back,
+                      tooltip: t.back,
+                      onTap: () => Navigator.of(context).maybePop(),
+                    ),
                   ),
                 ),
           // 在线源的「来源 / 扩展」切换放在顶栏右上角的胶囊里（2026-10-30
@@ -1054,7 +1055,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     // 顶部说明原因；无问题时横幅零高度。横幅作为任务列表的顶部一块随列表滚动
     // （列表自己在最上方为浮动头部占位，横幅不会被头部盖住）。
     final Widget banner = ValueListenableBuilder<TorrentNetworkIssue>(
-      valueListenable: ref.read(appProvider).torrentNetworkIssue,
+      valueListenable: ref.read(appProvider).downloadCenter.torrentNetworkIssue,
       builder: (BuildContext context, TorrentNetworkIssue issue, _) =>
           TorrentNetworkIssueBanner(
             issue: issue,
@@ -1103,10 +1104,14 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onAddTask: _openManualTaskDialog,
       executionDeviceLabel: _executionDeviceLabel,
       onOpenExecutionSettings: _openDownloadSettings,
-      snapshotSource: ref.read(appProvider).videoDownloadPipelineService,
+      snapshotSource: ref
+          .read(appProvider)
+          .downloadCenter
+          .videoDownloadPipelineService,
       onRetry: (VideoDownloadJobRow job) async {
         await ref
             .read(appProvider)
+            .downloadCenter
             .videoDownloadPipelineService
             ?.retryJob(job.jobId);
       },
@@ -1115,12 +1120,14 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onResume: (List<VideoDownloadJobRow> jobs) async =>
           await ref
               .read(appProvider)
+              .downloadCenter
               .videoDownloadPipelineService
               ?.resumeJobs(_jobIds(jobs)) ??
           const <String, Object>{},
       onCancel: (VideoDownloadJobRow job) async {
         await ref
             .read(appProvider)
+            .downloadCenter
             .videoDownloadPipelineService
             ?.cancelJob(job.jobId);
       },
@@ -1129,12 +1136,14 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onPauseSeeding: (List<VideoDownloadJobRow> jobs) async =>
           await ref
               .read(appProvider)
+              .downloadCenter
               .videoDownloadPipelineService
               ?.pauseSeedingJobs(_jobIds(jobs)) ??
           const <String, Object>{},
       onResumeSeeding: (List<VideoDownloadJobRow> jobs) async =>
           await ref
               .read(appProvider)
+              .downloadCenter
               .videoDownloadPipelineService
               ?.resumeSeedingJobs(_jobIds(jobs)) ??
           const <String, Object>{},
@@ -1144,7 +1153,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onRelocate: _relocateDownloadJob,
       onOpenDetails: (VideoDownloadJobRow job) async {
         final appModel = ref.read(appProvider);
-        final pipeline = appModel.videoDownloadPipelineService;
+        final pipeline = appModel.downloadCenter.videoDownloadPipelineService;
         final details = pipeline != null
             ? await pipeline.loadJobDetails(job.jobId)
             : buildPersistedVideoDownloadJobDetails(
@@ -1166,23 +1175,29 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             liveDataAbsence: details.liveDataAbsence,
             initialSnapshot: details.snapshot,
             initialFiles: details.files,
-            networkIssue: appModel.torrentNetworkIssue,
+            networkIssue: appModel.downloadCenter.torrentNetworkIssue,
           ),
         );
       },
       onSetPriority: (VideoDownloadJobRow job, int priority) async {
-        final pipeline = ref.read(appProvider).videoDownloadPipelineService;
+        final pipeline = ref
+            .read(appProvider)
+            .downloadCenter
+            .videoDownloadPipelineService;
         await pipeline?.setJobPriority(job.jobId, priority);
       },
       locationLoader: (VideoDownloadJobRow job) async {
-        final pipeline = ref.read(appProvider).videoDownloadPipelineService;
+        final pipeline = ref
+            .read(appProvider)
+            .downloadCenter
+            .videoDownloadPipelineService;
         return pipeline == null
             ? null
             : await pipeline.resolveJobLocation(job.jobId);
       },
       onDelete: (job, {required bool deleteFiles}) async {
         final appModel = ref.read(appProvider);
-        final pipeline = appModel.videoDownloadPipelineService;
+        final pipeline = appModel.downloadCenter.videoDownloadPipelineService;
         if (pipeline != null) {
           await pipeline.deleteJob(job.jobId, deleteFiles: deleteFiles);
         } else {
@@ -1190,9 +1205,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             database: appModel.database,
             job: job,
             deleteFiles: deleteFiles,
-            pathMappings: appModel.downloadPathMappingsForProfile(
-              job.backendProfileId,
-            ),
+            pathMappings: appModel.downloadCenter
+                .downloadPathMappingsForProfile(job.backendProfileId),
           );
         }
       },

@@ -17,10 +17,13 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// BUG-712 P1 守卫：每次查词只把结果推进弹窗 WebView 一次。
 ///
@@ -1037,14 +1040,19 @@ class PushDedupAppModel extends AppModel {
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
   // BUG-717 ③：可变，供「偏好翻转 → 静态段重发」用例驱动 memo 失效。
   bool collapseDictionariesValue = false;
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

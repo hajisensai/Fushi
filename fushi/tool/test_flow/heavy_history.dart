@@ -374,11 +374,10 @@ int? heavyMeasuredBookMb(
 /// The most a run of the class reached when it met its memory ceiling
 /// ([HeavyHistoryEntry.capMb]) on this machine, in the window; null when
 /// none did. Such a run says the class needs at least that here: the next
-/// run books past it and is held to this machine's whole limit instead of
-/// the kind's ceiling (heavy.dart), so it finishes and its peak is a
-/// measurement -- the local side of the scheduler's _pastCap. 2026-12-02: a
-/// part of a split analyze met the 16 GB ceiling and would have booked and
-/// met it again on every run. [staticMb]: see [_classRuns].
+/// run books past it ([heavyLocalBook]) -- the local side of the
+/// scheduler's _pastCap. Lines before 2026-12-05 met the kind's ceiling
+/// (heavy_budget.dart heavyLocalCeilingMb: since then a run is held to
+/// this machine's limit). [staticMb]: see [_classRuns].
 int? heavyPastCapMb(
   Iterable<HeavyHistoryEntry> history, {
   required String kind,
@@ -415,13 +414,16 @@ typedef HeavyLocalBook = ({int bookMb, int capMb, bool measured, String? why});
 ///   distAnalyzeScopeParent: a part of a split analyze -> the whole
 ///   package -> the kind), else the class's fixed booking [staticMb];
 /// - a run of the class met its ceiling here ([heavyPastCapMb]): at least
-///   that plus a tenth, and the Job's ceiling is this machine's whole limit
-///   [limitMb] instead of the kind's [kindCapMb], so the run finishes and
-///   its peak is a measurement. Past the limit the scheduler finds it
-///   cannot run here (sched_policy.dart _memoryLimitBar).
+///   that plus a tenth. Past the limit the scheduler finds it cannot run
+///   here (sched_policy.dart _memoryLimitBar).
 ///
-/// The same rule as the scheduler's for the other machines
-/// (sched_model.dart schedBookMbOn, schedRemoteCapMb).
+/// The Job's ceiling is this machine's whole limit [limitMb]
+/// (heavy_budget.dart heavyLocalCeilingMb), the kind's [kindCapMb] only
+/// where that is unknown: a run is held to what this machine could give it
+/// at all, not to its kind's number (BUG-5862).
+///
+/// The same booking rule as the scheduler's for the other machines
+/// (sched_model.dart schedBookMbOn).
 HeavyLocalBook heavyLocalBook(
   Iterable<HeavyHistoryEntry> history, {
   required String kind,
@@ -439,13 +441,7 @@ HeavyLocalBook heavyLocalBook(
     staticMb: classMb,
     now: now,
   );
-  final int capMb =
-      past != null &&
-          past >= kindCapMb &&
-          limitMb != null &&
-          limitMb > kindCapMb
-      ? limitMb
-      : kindCapMb;
+  final int capMb = heavyLocalCeilingMb(kindCapMb: kindCapMb, limitMb: limitMb);
   int? measuredOf(String? s) => heavyMeasuredBookMb(
     history,
     kind: kind,

@@ -232,8 +232,12 @@ void main() {
         ('material', 'material'),
         ('apple', 'glass'),
       ]) {
-        await appModel.themeNotifier.setDesignSystem(design);
-        await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.off);
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          design,
+        );
+        await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+          FushiGlassMaterial.off,
+        );
         for (final (String shell, ShellContentLayout layout)
             in <(String, ShellContentLayout)>[
               ('card', ShellContentLayout.grid),
@@ -275,7 +279,9 @@ void main() {
         }
       }
 
-      await appModel.themeNotifier.setDesignSystem('auto');
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'auto',
+      );
       _log('errors: ${errors.length}');
       for (final String e in errors.take(10)) {
         _log('error: $e');

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 

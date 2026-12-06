@@ -13,109 +13,139 @@ void _push(BuildContext context, Widget page) => unawaited(
   ).push<void>(adaptivePageRoute<void>(context: context, builder: (_) => page)),
 );
 
+/// 两套设计系统各自的一列分段：同一份数据，个别段两套排法不同（艺人在 Apple 是一条
+/// 圆形头像货架，M3E 是段头 + 逐行），所以段数也可能不同。
+typedef _SkinSections = ({List<Widget> material, List<Widget> apple});
+
+/// 两套共用的段（两边同一个 widget，只建其中一套）。
+_SkinSections _sharedSections(List<Widget> sections) =>
+    (material: sections, apple: sections);
+
+/// 依次拼接多组分段。
+_SkinSections _joinSections(List<_SkinSections> parts) => (
+  material: <Widget>[for (final _SkinSections p in parts) ...p.material],
+  apple: <Widget>[for (final _SkinSections p in parts) ...p.apple],
+);
+
 /// 一组曲目 / 专辑排成的段：曲目走「先露几首 + 查看全部」的曲目段，专辑走横排卡。
 /// [title] 是整组的标题（主页「最常播放」等）：落在排在最前的那一段上，后面的段用
 /// 类别名；null（流派页 / 收藏）= 各段一律用类别名（歌曲 / 专辑 / 艺人）。
-List<Widget> _itemsSections(
+_SkinSections _itemsSections(
   BuildContext context,
   MusicServerBrowser browser,
   String? title,
   MusicServerItems items,
   String keyPrefix,
-) => <Widget>[
-  if (items.tracks.isNotEmpty)
-    MusicServerSongSection(
-      key: ValueKey<String>('$keyPrefix-tracks'),
-      title: title ?? t.music_section_songs,
-      browser: browser,
-      tracks: items.tracks,
-    ),
-  if (items.albums.isNotEmpty)
-    MusicShelfRow(
-      key: ValueKey<String>('$keyPrefix-albums'),
-      title: items.tracks.isEmpty && title != null
-          ? title
-          : t.music_section_albums,
-      children: <Widget>[
-        for (final MusicServerAlbum a in items.albums)
-          MusicServerAlbumCard(
-            key: ValueKey<String>('$keyPrefix-album-${a.id}'),
-            browser: browser,
-            album: a,
-          ),
-      ],
-    ),
-  if (items.artists.isNotEmpty && isGlassDesign(context))
-    // Cupertino：圆形头像货架（设计稿③「艺人」）。
-    appleMusicFitShelf(
-      context,
-      AppleMusicCoverShelfSection(
-        key: ValueKey<String>('$keyPrefix-artists'),
-        title: t.music_section_artists,
-        circular: true,
+) {
+  final List<Widget> shared = <Widget>[
+    if (items.tracks.isNotEmpty)
+      MusicServerSongSection(
+        key: ValueKey<String>('$keyPrefix-tracks'),
+        title: title ?? t.music_section_songs,
+        browser: browser,
+        tracks: items.tracks,
+      ),
+    if (items.albums.isNotEmpty)
+      MusicShelfRow(
+        key: ValueKey<String>('$keyPrefix-albums'),
+        title: items.tracks.isEmpty && title != null
+            ? title
+            : t.music_section_albums,
         children: <Widget>[
-          for (final MusicServerArtist a in items.artists)
-            AppleMusicAutoCoverTile(
-              key: ValueKey<String>('$keyPrefix-artist-${a.id}'),
-              title: a.name,
-              cover: browser.coverUri(a.coverRef)?.toString(),
-              circular: true,
-              onTap: () => _push(
-                context,
-                MusicServerArtistPage(browser: browser, artist: a),
-              ),
+          for (final MusicServerAlbum a in items.albums)
+            MusicServerAlbumCard(
+              key: ValueKey<String>('$keyPrefix-album-${a.id}'),
+              browser: browser,
+              album: a,
             ),
         ],
       ),
-    )
-  else if (items.artists.isNotEmpty) ...<Widget>[
-    FushiSectionTitle(t.music_section_artists),
-    for (final MusicServerArtist a in items.artists)
-      MusicCollectionRow(
-        key: ValueKey<String>('$keyPrefix-artist-${a.id}'),
-        title: a.name,
-        coverPath: browser.coverUri(a.coverRef)?.toString(),
-        circular: true,
-        onTap: () =>
-            _push(context, MusicServerArtistPage(browser: browser, artist: a)),
+  ];
+  if (items.artists.isEmpty) return _sharedSections(shared);
+  return (
+    material: <Widget>[
+      ...shared,
+      FushiSectionTitle(t.music_section_artists),
+      for (final MusicServerArtist a in items.artists)
+        MusicCollectionRow(
+          key: ValueKey<String>('$keyPrefix-artist-${a.id}'),
+          title: a.name,
+          coverPath: browser.coverUri(a.coverRef)?.toString(),
+          circular: true,
+          onTap: () => _push(
+            context,
+            MusicServerArtistPage(browser: browser, artist: a),
+          ),
+        ),
+    ],
+    apple: <Widget>[
+      ...shared,
+      // Cupertino：圆形头像货架（设计稿③「艺人」）。
+      appleMusicFitShelf(
+        context,
+        AppleMusicCoverShelfSection(
+          key: ValueKey<String>('$keyPrefix-artists'),
+          title: t.music_section_artists,
+          circular: true,
+          children: <Widget>[
+            for (final MusicServerArtist a in items.artists)
+              AppleMusicAutoCoverTile(
+                key: ValueKey<String>('$keyPrefix-artist-${a.id}'),
+                title: a.name,
+                cover: browser.coverUri(a.coverRef)?.toString(),
+                circular: true,
+                onTap: () => _push(
+                  context,
+                  MusicServerArtistPage(browser: browser, artist: a),
+                ),
+              ),
+          ],
+        ),
       ),
-  ],
-];
+    ],
+  );
+}
 
 /// 一列分段（错峰入场），没有内容时显示 [empty]。
 Widget _sectionList(
   BuildContext context,
-  List<Widget> sections, {
+  _SkinSections sections, {
   required String empty,
   IconData icon = FushiIcons.music,
 }) {
-  if (sections.isEmpty) {
-    return Center(
-      child: FushiPlaceholderMessage(icon: icon, message: empty),
-    );
-  }
-  final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+  Widget placeholder() => Center(
+    child: FushiPlaceholderMessage(icon: icon, message: empty),
+  );
   return FushiSkinSwitch(
     // Cupertino：段头 / 货架自带页边与段距，列表左右不留页边。
-    apple: (BuildContext context) => AppleMusicFullBleed(
-      child: FushiEntranceScope(
-        child: ListView.builder(
-          padding: musicBrowsePagePadding(context).copyWith(left: 0, right: 0),
-          itemCount: sections.length,
-          itemBuilder: fushiStaggeredItemBuilder(
-            (BuildContext context, int i) => sections[i],
+    apple: (BuildContext context) {
+      final List<Widget> list = sections.apple;
+      if (list.isEmpty) return placeholder();
+      return AppleMusicFullBleed(
+        child: FushiEntranceScope(
+          child: ListView.builder(
+            padding: musicBrowsePagePadding(
+              context,
+            ).copyWith(left: 0, right: 0),
+            itemCount: list.length,
+            itemBuilder: fushiStaggeredItemBuilder(
+              (BuildContext context, int i) => list[i],
+            ),
           ),
         ),
-      ),
-    ),
+      );
+    },
     material: (BuildContext context) {
+      final List<Widget> list = sections.material;
+      if (list.isEmpty) return placeholder();
+      final FushiDesignTokens tokens = FushiDesignTokens.of(context);
       return FushiEntranceScope(
         child: ListView.separated(
           padding: musicBrowsePagePadding(context),
-          itemCount: sections.length,
+          itemCount: list.length,
           separatorBuilder: (_, _) => SizedBox(height: tokens.spacing.section),
           itemBuilder: fushiStaggeredItemBuilder(
-            (BuildContext context, int i) => sections[i],
+            (BuildContext context, int i) => list[i],
           ),
         ),
       );
@@ -179,35 +209,41 @@ class _MusicServerHomeViewState extends State<MusicServerHomeView> {
       final _HomeData? d = snap.data;
       if (d == null) return const FushiLoadingView();
       final MusicServerBrowser b = widget.browser;
-      return _sectionList(context, <Widget>[
-        if (d.added.isNotEmpty)
-          MusicShelfRow(
-            key: const ValueKey<String>('music-server-home-added'),
-            title: t.music_server_recently_added,
-            children: <Widget>[
-              for (final MusicServerAlbum a in d.added)
-                MusicServerAlbumCard(
-                  key: ValueKey<String>('music-server-home-added-${a.id}'),
-                  browser: b,
-                  album: a,
-                ),
-            ],
+      return _sectionList(
+        context,
+        _joinSections(<_SkinSections>[
+          _sharedSections(<Widget>[
+            if (d.added.isNotEmpty)
+              MusicShelfRow(
+                key: const ValueKey<String>('music-server-home-added'),
+                title: t.music_server_recently_added,
+                children: <Widget>[
+                  for (final MusicServerAlbum a in d.added)
+                    MusicServerAlbumCard(
+                      key: ValueKey<String>('music-server-home-added-${a.id}'),
+                      browser: b,
+                      album: a,
+                    ),
+                ],
+              ),
+          ]),
+          _itemsSections(
+            context,
+            b,
+            t.music_server_most_played,
+            d.mostPlayed,
+            'music-server-home-most',
           ),
-        ..._itemsSections(
-          context,
-          b,
-          t.music_server_most_played,
-          d.mostPlayed,
-          'music-server-home-most',
-        ),
-        ..._itemsSections(
-          context,
-          b,
-          t.music_server_recently_played,
-          d.recent,
-          'music-server-home-recent',
-        ),
-      ], empty: t.music_server_home_empty);
+          _itemsSections(
+            context,
+            b,
+            t.music_server_recently_played,
+            d.recent,
+            'music-server-home-recent',
+          ),
+        ]),
+        empty: t.music_server_home_empty,
+      );
     },
   );
 }
@@ -395,81 +431,88 @@ class _MusicServerGenrePageState extends State<MusicServerGenrePage> {
         final List<MusicServerTrack> tracks = items.tracks;
         return _sectionList(
           context,
-          <Widget>[
-            if (tracks.isNotEmpty && isGlassDesign(context))
-              appleMusicInset(
-                context,
-                Padding(
-                  padding: EdgeInsets.only(top: tokens.spacing.gap),
-                  child: Wrap(
+          _joinSections(<_SkinSections>[
+            _sharedSections(<Widget>[
+              if (tracks.isNotEmpty)
+                FushiSkinSwitch(
+                  apple: (BuildContext context) => appleMusicInset(
+                    context,
+                    Padding(
+                      padding: EdgeInsets.only(top: tokens.spacing.gap),
+                      child: Wrap(
+                        spacing: tokens.spacing.gap,
+                        runSpacing: tokens.spacing.gap,
+                        children: <Widget>[
+                          AppleMusicCapsuleButton(
+                            key: const ValueKey<String>(
+                              'music-server-genre-play',
+                            ),
+                            icon: FushiIcons.play,
+                            label: t.music_play_all,
+                            onTap: () => playMusicServerTracks(
+                              context,
+                              widget.browser,
+                              tracks,
+                            ),
+                          ),
+                          AppleMusicCapsuleButton(
+                            icon: FushiIcons.shuffle,
+                            label: t.music_shuffle_play,
+                            onTap: () => playMusicServerTracks(
+                              context,
+                              widget.browser,
+                              tracks,
+                              shuffle: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  material: (BuildContext context) => Wrap(
                     spacing: tokens.spacing.gap,
                     runSpacing: tokens.spacing.gap,
                     children: <Widget>[
-                      AppleMusicCapsuleButton(
-                        key: const ValueKey<String>('music-server-genre-play'),
-                        icon: FushiIcons.play,
-                        label: t.music_play_all,
-                        onTap: () => playMusicServerTracks(
-                          context,
-                          widget.browser,
-                          tracks,
+                      FushiPressScale(
+                        child: FushiFilledButton.icon(
+                          key: const ValueKey<String>(
+                            'music-server-genre-play',
+                          ),
+                          size: FushiButtonSize.m,
+                          onPressed: () => playMusicServerTracks(
+                            context,
+                            widget.browser,
+                            tracks,
+                          ),
+                          icon: const FushiIcon(FushiIcons.play),
+                          label: Text(t.music_play_all),
                         ),
                       ),
-                      AppleMusicCapsuleButton(
-                        icon: FushiIcons.shuffle,
-                        label: t.music_shuffle_play,
-                        onTap: () => playMusicServerTracks(
-                          context,
-                          widget.browser,
-                          tracks,
-                          shuffle: true,
+                      FushiPressScale(
+                        child: FushiFilledButton.tonalIcon(
+                          size: FushiButtonSize.m,
+                          onPressed: () => playMusicServerTracks(
+                            context,
+                            widget.browser,
+                            tracks,
+                            shuffle: true,
+                          ),
+                          icon: const FushiIcon(FushiIcons.shuffle),
+                          label: Text(t.music_shuffle_play),
                         ),
                       ),
                     ],
                   ),
                 ),
-              )
-            else if (tracks.isNotEmpty)
-              Wrap(
-                spacing: tokens.spacing.gap,
-                runSpacing: tokens.spacing.gap,
-                children: <Widget>[
-                  FushiPressScale(
-                    child: FushiFilledButton.icon(
-                      key: const ValueKey<String>('music-server-genre-play'),
-                      size: FushiButtonSize.m,
-                      onPressed: () => playMusicServerTracks(
-                        context,
-                        widget.browser,
-                        tracks,
-                      ),
-                      icon: const FushiIcon(FushiIcons.play),
-                      label: Text(t.music_play_all),
-                    ),
-                  ),
-                  FushiPressScale(
-                    child: FushiFilledButton.tonalIcon(
-                      size: FushiButtonSize.m,
-                      onPressed: () => playMusicServerTracks(
-                        context,
-                        widget.browser,
-                        tracks,
-                        shuffle: true,
-                      ),
-                      icon: const FushiIcon(FushiIcons.shuffle),
-                      label: Text(t.music_shuffle_play),
-                    ),
-                  ),
-                ],
-              ),
-            ..._itemsSections(
+            ]),
+            _itemsSections(
               context,
               widget.browser,
               null,
               items,
               'music-server-genre',
             ),
-          ],
+          ]),
           empty: t.music_server_no_albums,
           icon: FushiIcons.tag,
         );

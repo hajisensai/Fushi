@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 
 void main() {
@@ -14,8 +15,10 @@ void main() {
     required void Function(String query, Rect rect, int charIndex) onLookup,
     double dictionaryHeadwordScale = 1.0,
     SourceLookupHighlight? highlight,
+    ThemeData? theme,
   }) {
     return MaterialApp(
+      theme: theme,
       home: Scaffold(
         body: SourceLookupTextPanel(
           text: text,
@@ -390,6 +393,14 @@ void main() {
     expect(allHighlightBoxes(), findsNothing);
   });
 
+  // 非 M3E 口径（Apple 主题，查词卡不挂 `html.fushi-m3e`）：命中高亮与卡内
+  // `--fushi-primary-highlight` 同色。M3E 口径见下方 tonal 一条。
+  final ThemeData appleTheme = ThemeData(
+    extensions: <ThemeExtension<dynamic>>[
+      FushiAppleColors.of(Brightness.light, const Color(0xFF007AFF)),
+    ],
+  );
+
   testWidgets(
     'highlight uses the popup in-card highlight color and only rounds the '
     'outer corners',
@@ -397,6 +408,7 @@ void main() {
       late final ThemeData theme;
       await tester.pumpWidget(
         MaterialApp(
+          theme: appleTheme,
           home: Scaffold(
             body: Builder(
               builder: (BuildContext context) {
@@ -446,6 +458,7 @@ void main() {
           text: 'あいう',
           onLookup: (_, __, ___) {},
           highlight: const SourceLookupHighlight(start: 1, length: 1),
+          theme: appleTheme,
         ),
       );
 
@@ -458,6 +471,39 @@ void main() {
       const Radius corner = Radius.circular(FushiRadii.chipValue);
       expect(radius.topLeft, corner);
       expect(radius.topRight, corner);
+    },
+  );
+
+  testWidgets(
+    'M3E theme: highlight follows the tonal card layer (primaryContainer, '
+    'pill corners), decided by the panel itself',
+    (WidgetTester tester) async {
+      late final ThemeData theme;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (BuildContext context) {
+                theme = Theme.of(context);
+                expect(SourceLookupTextPanel.tonalHighlightOf(context), isTrue);
+                return SourceLookupTextPanel(
+                  text: 'あいう',
+                  onLookup: (_, __, ___) {},
+                  highlight: const SourceLookupHighlight(start: 0, length: 3),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      final BoxDecoration first =
+          tester.widget<DecoratedBox>(highlightBoxOf('あ')).decoration
+              as BoxDecoration;
+      expect(first.color, theme.colorScheme.primaryContainer);
+      expect(
+        (first.borderRadius! as BorderRadius).topLeft,
+        const Radius.circular(10),
+      );
     },
   );
 

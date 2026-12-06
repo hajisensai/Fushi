@@ -26,8 +26,9 @@ List<CtlRoute> buildVideoSubtitleFetchCtlRoutes(OpContext context) {
   AppModel appModel() => context.appModel;
   final CtlVideoSubtitleFetchHandlers handlers = CtlVideoSubtitleFetchHandlers(
     database: () => appModel().database,
-    service: () => appModel().videoSubtitleBackfillService,
-    seriesLanguage: (String key) => appModel().seriesSubtitleLanguage(key),
+    service: () => appModel().downloadCenter.videoSubtitleBackfillService,
+    seriesLanguage: (String key) =>
+        appModel().downloadCenter.seriesSubtitleLanguage(key),
   );
   final OpGate video = context.gates.video;
   return <CtlRoute>[

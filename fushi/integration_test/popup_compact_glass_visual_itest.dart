@@ -88,7 +88,7 @@ Future<void> _seedDictionaries(AppModel appModel) async {
     );
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: f,
         progressNotifier: progress,
         onImportSuccess: () {},
@@ -259,23 +259,32 @@ void main() {
       }
     }
 
-    final String oldDesign = appModel.themeNotifier.designSystem;
+    final String oldDesign =
+        appModel.themeNotifier.designSystemPreference.designSystem;
     final String oldBrightness = appModel.themeNotifier.brightnessMode;
     try {
-      await appModel.themeNotifier.setDesignSystem('glass');
-      await appModel.themeNotifier.setGlassMaterial(FushiGlassMaterial.minimal);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'glass',
+      );
+      await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
+        FushiGlassMaterial.minimal,
+      );
       await appModel.themeNotifier.setBrightnessMode('light');
       await tester.pump(const Duration(seconds: 1));
       await capture('apple-light');
       await appModel.themeNotifier.setBrightnessMode('dark');
       await tester.pump(const Duration(seconds: 1));
       await capture('apple-dark');
-      await appModel.themeNotifier.setDesignSystem('material');
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'material',
+      );
       await appModel.themeNotifier.setBrightnessMode('light');
       await tester.pump(const Duration(seconds: 1));
       await capture('m3e-light');
     } finally {
-      await appModel.themeNotifier.setDesignSystem(oldDesign);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        oldDesign,
+      );
       await appModel.themeNotifier.setBrightnessMode(oldBrightness);
     }
   });

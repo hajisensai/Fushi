@@ -11,7 +11,7 @@ abstract final class PopupProjection {
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
     Allowance(
-      'fushi/lib/src/models/app_model.dart',
+      'fushi/lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
       toPopupJson,
       1,
       '替浏览器扩展 / 对端查词的服务出口：复用的完整结果按请求方的词典选择查出（缓存键带'

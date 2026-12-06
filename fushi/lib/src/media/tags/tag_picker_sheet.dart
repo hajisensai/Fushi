@@ -754,7 +754,6 @@ class _ScopeSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
     final Widget hint = AnimatedSwitcher(
       duration: fushiMotionDuration(context, FushiMotion.short),
       child: Text(
@@ -801,17 +800,22 @@ class _ScopeSelector extends StatelessWidget {
         hint,
       ],
     );
-    if (apple || isEinkTheme(context)) return column;
-    // M3E：饱和的 secondaryContainer 色块分区，把「作用范围」和标签云分开。
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: scheme.secondaryContainer.withValues(alpha: 0.55),
-        borderRadius: FushiM3eShape.cardRadius,
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(tokens.spacing.gap * 1.5),
-        child: column,
-      ),
+    // M3E：饱和的 secondaryContainer 色块分区，把「作用范围」和标签云分开；
+    // Apple / 墨水屏不分区。
+    return FushiSkinSwitch(
+      apple: (BuildContext _) => column,
+      material: (BuildContext context) => isEinkTheme(context)
+          ? column
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.secondaryContainer.withValues(alpha: 0.55),
+                borderRadius: FushiM3eShape.cardRadius,
+              ),
+              child: Padding(
+                padding: EdgeInsets.all(tokens.spacing.gap * 1.5),
+                child: column,
+              ),
+            ),
     );
   }
 }

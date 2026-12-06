@@ -47,6 +47,10 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_chrome_layer.dart'
+    show showMangaPageJumpDialog;
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/real_until.dart';
@@ -393,7 +397,7 @@ String _mangaJson({bool recognized = false}) {
         'url': 'p001.jpg',
         'width': 100,
         'height': 150,
-        // recognized：首页带一个文字块 = 整卷流程识别过（_volumeOcrSettled）。
+        // recognized：首页带一个文字块 = 整卷流程识别过（MangaReaderOcrController.volumeSettled）。
         'blocks': <Object?>[
           if (recognized)
             <String, Object?>{
@@ -1847,7 +1851,7 @@ void main() {
     // 当前上下文该不该执行」这层——它承载了本页与阅读器最关键的行为差异。
     test('查词弹窗显示时左右方向键仍翻页（关弹窗并翻页）', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: true,
           dictionaryShown: true,
@@ -1860,7 +1864,7 @@ void main() {
 
     test('Escape（mangaDismissDict）仅在弹窗可见时消费', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaDismissDict,
           crossPageStep: false,
           dictionaryShown: true,
@@ -1869,7 +1873,7 @@ void main() {
         MangaReaderInputAction.dismissDictionary,
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaDismissDict,
           crossPageStep: false,
           dictionaryShown: false,
@@ -1882,7 +1886,7 @@ void main() {
 
     test('弹窗可见时非方向键（空格等）让位给词典', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: false,
           dictionaryShown: true,
@@ -1895,7 +1899,7 @@ void main() {
 
     test('webtoon 模式：纵向键交原生竖滚，左右方向键仍翻页', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: false,
           dictionaryShown: false,
@@ -1905,7 +1909,7 @@ void main() {
         reason: 'webtoon 每页 width:100vw，纵向键属 WebView 原生滚动',
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: true,
           dictionaryShown: false,
@@ -1918,7 +1922,7 @@ void main() {
 
     test('未绑定动作 / 非本 scope 动作不产生输入', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: null,
           crossPageStep: true,
           dictionaryShown: false,
@@ -1927,7 +1931,7 @@ void main() {
         isNull,
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.readerPageForward,
           crossPageStep: false,
           dictionaryShown: false,
@@ -1941,15 +1945,15 @@ void main() {
 
   test('查词弹窗外的滚轮按主轴解析前后翻页', () {
     expect(
-      MangaFushiPage.wheelInputAction(const Offset(0, 120)),
+      mangaWheelInputAction(const Offset(0, 120)),
       MangaReaderInputAction.next,
     );
     expect(
-      MangaFushiPage.wheelInputAction(const Offset(-120, 1)),
+      mangaWheelInputAction(const Offset(-120, 1)),
       MangaReaderInputAction.previous,
     );
     expect(
-      MangaFushiPage.wheelInputAction(const Offset(0, 1)),
+      mangaWheelInputAction(const Offset(0, 1)),
       isNull,
       reason: '过滤触控板噪声',
     );
@@ -1960,7 +1964,7 @@ void main() {
     // IME 组字 / 输入框」三条判据，会吞 Ctrl+方向键和词典搜索框里的方向键）。
     // JS 本身的通用不变式由 test/focus/webview_key_bridge_test.dart 守，这里只钉
     // 本页特有的接线：键表、幂等、独占、不转发长按。
-    final String script = MangaFushiPage.navigationKeyBridgeScript;
+    final String script = mangaNavigationKeyBridgeScript;
     expect(
       script,
       contains('__fushiKeyBridgeInstalled_onMangaNavigationKey'),

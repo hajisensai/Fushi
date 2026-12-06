@@ -114,10 +114,6 @@ const Map<String, int> _allowedPlatformAppleLook = <String, int>{
   // 玻璃分支内部（外层 `if (isGlassDesign(context))`）：宽屏用 macOS 浮动
   // sheet（_AppleDesktopSheet），窄屏用 iOS 底部 sheet。
   'lib/src/utils/adaptive/adaptive_widgets.dart': 1,
-  // 游戏串流只有 Windows 有：`Platform.isWindows && apple` 时挂 Apple 版的
-  // 工具栏动作（_AppleStreamToolbarAction），皮肤仍由 `apple`（isGlassDesign）
-  // 定，平台只管这个功能有没有。
-  'lib/src/pages/implementations/galgame_home_page.dart': 1,
 };
 
 /// 全库扫一遍得到的两份名单：平台判据（种子 + 顶层 `bool` 声明的传递闭包）与

@@ -34,8 +34,17 @@ void main() {
   test('换集：每集一本书的列表不走远端原地换流，按本地合集换页', () {
     final String body = bodyOf('Future<void> _switchEpisode(');
     expect(
-      body.contains('if (remote != null && !_streamBookEpisodes) {'),
+      body.contains(
+        'if (await _driver.switchEpisodeInPage(index, intent: intent)) return;',
+      ),
       isTrue,
+    );
+    // 远端流 driver 对每集一本书的列表不原地换流（回 false，由页面换页）。
+    final int remote = src.indexOf('final class _RemoteStreamPlayerDriver');
+    expect(remote, greaterThan(-1));
+    expect(
+      src.indexOf('if (_state._streamBookEpisodes) return false;', remote),
+      greaterThan(remote),
     );
     expect(
       body.contains('await _episodeTargetBookUid(index)'),

@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/utils/adaptive/design_system_preference.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -32,14 +33,16 @@ import 'package:fushi/src/utils/fushi_localisations.dart';
 
 /// 全局设置上下文（不在任何播放页里）：BuildContext 取主导航器的。主窗口还没
 /// 起来时抛 409。
-SettingsContext settingsIndexContext(AppModel appModel, WidgetRef ref) {
-  final BuildContext? buildContext = appModel.navigatorKey.currentContext;
+SettingsContext settingsIndexContext(WidgetRef ref) {
+  final BuildContext? buildContext = ref
+      .read(appProvider)
+      .navigatorKey
+      .currentContext;
   if (buildContext == null) {
     throw const CtlFailure.conflict('主窗口尚未就绪，稍后再试');
   }
   return SettingsContext(
     context: buildContext,
-    appModel: appModel,
     ref: ref,
     readerSource: ReaderFushiSource.instance,
     refresh: () {},
@@ -79,17 +82,21 @@ List<String> settingsIndexLinkedKeys(String key) =>
 
 final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
     <String, SettingsIndexVirtual>{
-      // buildDesignSystemSelector（settings_actions.dart）：只开放设置页列出的三档，
-      // Apple 等隐藏值由 ThemeNotifier 在写入边界归一化。
+      // buildDesignSystemSelector（settings_actions.dart）：选项与读写同出
+      // design_system_preference.dart。
       'appearance.design_system': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.themeNotifier.designSystem,
+        read: (AppModel appModel) => designSystemPreferenceOf(
+          appModel.themeNotifier.designSystemPreference,
+        ),
         options: (AppModel _) => <(String, String)>[
-          ('auto', t.design_system_auto),
-          ('material', 'Material'),
-          ('glass', t.design_system_glass),
+          for (final DesignSystemChoice choice in designSystemChoices())
+            (choice.value, choice.label),
         ],
         write: (SettingsContext context, String value) =>
-            context.appModel.themeNotifier.setDesignSystem(value),
+            setDesignSystemPreference(
+              context.appModel.themeNotifier.designSystemPreference,
+              value,
+            ),
       ),
       // buildBrightnessSelector（settings_actions.dart）。
       'appearance.brightness': SettingsIndexVirtual(

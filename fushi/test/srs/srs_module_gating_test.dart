@@ -33,6 +33,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/no_background_update_checks.dart';
 
 class _HostAppModel extends AppModel {
   _HostAppModel(this._dir) : super(testPlatformServices());
@@ -60,7 +61,10 @@ class _HostAppModel extends AppModel {
   Locale get appLocale => const Locale('en');
 
   @override
-  void startUpdateChecks() {}
+  AppUpdatesHost get appUpdates => _appUpdates;
+  late final AppUpdatesHost _appUpdates = NoBackgroundUpdateChecks(
+    super.appUpdates,
+  );
 
   @override
   bool get isDatabaseOpen => true;

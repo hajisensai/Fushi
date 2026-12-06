@@ -7,6 +7,7 @@ import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-1330：浏览器扩展的远端制卡（YouTube / Netflix）过去完全不读动图格式偏好，恒出 GIF。
@@ -339,14 +340,19 @@ void main() {
     String codeOnly(String src) => maskComments(src);
 
     test('mineImmersion 读 videoMiningAnimatedFormat 并成对下发', () {
-      final String src = libFile('lib/src/models/app_model.dart');
+      final String src = libFile(
+        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+      );
       // 只看 mineImmersion 这一段，避免别处的同名符号把守卫拖成自洽废话。
-      final int start = src.indexOf('Future<RemoteMineResult> mineImmersion(');
-      expect(start, greaterThan(0), reason: 'mineImmersion 改名了？守卫锚点失效，请同步更新。');
-      final int end = src.indexOf('void recordHistory(', start);
-      expect(end, greaterThan(start));
-      // 剥注释：否则「解释这个 bug」的散文就能把守卫喂绿。
-      final String body = codeOnly(src.substring(start, end));
+      // 公开入口 mineImmersion 只套视图作用域、转调 _mineImmersion；两段一起看。注释已掩成
+      // 空白：否则「解释这个 bug」的散文就能把守卫喂绿。
+      final DartSource lookup = DartSource.library(
+        'lib/src/sync/sync_host_assembly.dart',
+      );
+      final String body = <String>[
+        for (final String name in <String>['mineImmersion', '_mineImmersion'])
+          lookup.declarationCode(name, owner: '_HostRemoteLookupService'),
+      ].join('\n');
 
       expect(
         body,
@@ -358,7 +364,7 @@ void main() {
       expect(
         RegExp(
           r'get _videoMiningAnimatedFormat =>\s*_view\?\.prefs\.videoMiningAnimatedFormat\s*\?\?\s*'
-          r'_appModel\.prefsRepo\.videoMiningAnimatedFormat;',
+          r'_assembly\._prefs\.videoMiningAnimatedFormat;',
         ).hasMatch(src),
         isTrue,
         reason: '_videoMiningAnimatedFormat 必须读用户偏好（视图或 AppModel），不能写死',

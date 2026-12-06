@@ -28,7 +28,6 @@ import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/ai/ai_text_process_assistant.dart';
 import 'package:fushi/src/mining/galgame_text_process.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -459,18 +458,15 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
   ) {
     final bool skipped = !trace.step.enabled;
     final _TextAffixes affixes = _commonAffixes(trace.input, trace.output);
-    final bool glass = isGlassDesign(context);
+    final FushiCardGroupLayout group = FushiCardGroupLayout.of(
+      context,
+      separateGap: tokens.spacing.gap,
+    );
     final Widget card = FushiCard(
       key: ValueKey<String>('gtp-trace-${trace.step.id}'),
-      grouped: !glass,
-      borderRadius: glass
-          ? null
-          : fushiGroupedItemRadius(context, index, count),
-      margin: EdgeInsets.only(
-        bottom: index >= count - 1
-            ? 0
-            : (glass ? tokens.spacing.gap : fushiGroupedListGap(context)),
-      ),
+      grouped: group.grouped,
+      borderRadius: group.radiusOf(context, index, count),
+      margin: EdgeInsets.only(bottom: index >= count - 1 ? 0 : group.spacing),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -642,9 +638,10 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
             // 大圆角），拖起时浮层按共享口径放大 + 投影。
             FushiReorderableColumn(
               itemCount: _steps.length,
-              spacing: isGlassDesign(context)
-                  ? tokens.spacing.gap
-                  : fushiGroupedListGap(context),
+              spacing: FushiCardGroupLayout.of(
+                context,
+                separateGap: tokens.spacing.gap,
+              ).spacing,
               feedbackBorderRadius: fushiCardBorderRadius(context),
               keyForIndex: (int index) =>
                   ValueKey<String>('gtp-step-row-${_steps[index].id}'),
@@ -710,13 +707,14 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
     int index,
     int count,
   ) {
-    final bool glass = isGlassDesign(context);
+    final FushiCardGroupLayout group = FushiCardGroupLayout.of(
+      context,
+      separateGap: tokens.spacing.gap,
+    );
     return FushiCard(
       key: ValueKey<String>('gtp-step-${step.id}'),
-      grouped: !glass,
-      borderRadius: glass
-          ? null
-          : fushiGroupedItemRadius(context, index, count),
+      grouped: group.grouped,
+      borderRadius: group.radiusOf(context, index, count),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[

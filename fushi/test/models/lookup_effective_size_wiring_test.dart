@@ -75,7 +75,7 @@ void main() {
     expect(appModel.prefsRepo.overlayLookupIndependentSize, isFalse);
     expect(appModel.prefsRepo.extensionPopupIndependentSize, isFalse);
     expect(appModel.overlayLookupEffectiveSize, shared);
-    expect(appModel.extensionPopupEffectiveSize, shared);
+    expect(appModel.popupDictionary.extensionPopupEffectiveSize, shared);
   });
 
   test('解锁 overlay 后用自身非对称宽高（700×900），宽高不互串', () async {
@@ -92,7 +92,7 @@ void main() {
       appModel.prefsRepo.popupMaxWidth,
       appModel.prefsRepo.popupMaxHeight,
     );
-    expect(appModel.extensionPopupEffectiveSize, shared);
+    expect(appModel.popupDictionary.extensionPopupEffectiveSize, shared);
   });
 
   test('解锁 extension 后用自身非对称宽高（500×650），且不影响 overlay', () async {
@@ -102,7 +102,7 @@ void main() {
 
     expect(appModel.prefsRepo.extensionPopupIndependentSize, isTrue);
     expect(
-      appModel.extensionPopupEffectiveSize,
+      appModel.popupDictionary.extensionPopupEffectiveSize,
       const LookupSize(500.0, 650.0),
     );
 

@@ -16,6 +16,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// BUG-094: the video player seeds one persistent hidden warm popup slot and
 /// reuses it for every lookup (via [DictionaryPageMixin.pushNestedPopup] with
@@ -45,7 +46,13 @@ class MixinTestAppModel extends AppModel {
       NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,

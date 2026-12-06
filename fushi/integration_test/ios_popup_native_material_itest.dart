@@ -13,8 +13,10 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../test/helpers/test_platform_services.dart';
 import '../test/helpers/memory_prefs.dart';
+import '../test/helpers/fixed_popup_dictionary_entry.dart';
 
 /// iOS 查词弹窗「已制卡 ✓」探针：生产 [DictionaryPopupLayer] 挂真 WKWebView，
 /// `onDuplicateCheck` 恒答 true 并计数，读 DOM 上 `.mine-button[data-mined]`。
@@ -33,9 +35,8 @@ class _ProbeAppModel extends AppModel {
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
 
   @override
   void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>

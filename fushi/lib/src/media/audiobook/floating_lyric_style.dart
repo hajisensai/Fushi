@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart'
+import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart'
     show GalHookToolbarPalette, galHookToolbarPalette, galHookToolbarThemeArgs;
 import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show FloatingLyricStyle;

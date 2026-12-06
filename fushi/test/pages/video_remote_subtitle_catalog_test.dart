@@ -290,7 +290,7 @@ void main() {
       expect(body.contains('remoteSubtitlePath = null;'), isFalse);
       final String compact = body.replaceAll(RegExp(r'\s+'), '');
       const String restore =
-          'finalList<SubtitleSource>restoredLocalSubtitles=await_restoreRemoteLocalSubtitleFiles(identity.progressKey);';
+          'finalList<SubtitleSource>restoredLocalSubtitles=await_subtitleStore.restoreLocalFiles(identity.progressKey);';
       const String staleGate = 'if(!seq.isCurrent||!mounted)return;';
       const String assign = '.importedSubtitleSources=restoredLocalSubtitles;';
       final int restoreAt = compact.indexOf(restore);
@@ -341,13 +341,19 @@ void main() {
 
     test('登记 / 删除本机档同步写按集持久化列表', () {
       final String compact = subtitle.replaceAll(RegExp(r'\s+'), '');
+      // 落点（远端写偏好、本机库书不记）由后端的字幕存取策略定，见
+      // video_subtitle_store_test。
       expect(
         compact,
-        contains('_persistRemoteLocalSubtitleFile(path,add:true,'),
+        contains(
+          '_rememberLocalSubtitleFile(_currentProgressKey,path,add:true)',
+        ),
       );
       expect(
         compact,
-        contains('_persistRemoteLocalSubtitleFile(path,add:false,'),
+        contains(
+          '_rememberLocalSubtitleFile(_progressKeyOf(session),path,add:false)',
+        ),
       );
     });
   });

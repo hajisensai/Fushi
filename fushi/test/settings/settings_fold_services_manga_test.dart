@@ -211,7 +211,6 @@ void main() {
               builder: (BuildContext context, WidgetRef ref, _) {
                 settingsContext = SettingsContext(
                   context: context,
-                  appModel: appModel,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -267,7 +266,6 @@ Future<SettingsContext> _pumpContext(
         builder: (BuildContext context, WidgetRef ref, _) {
           settingsContext = SettingsContext(
             context: context,
-            appModel: appModel,
             ref: ref,
             readerSource: ReaderFushiSource.instance,
             refresh: () {},

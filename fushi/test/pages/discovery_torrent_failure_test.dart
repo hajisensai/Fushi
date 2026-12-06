@@ -10,6 +10,7 @@ import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -295,7 +296,7 @@ class _StageTestAppModel extends AppModel {
   final Exception? enqueueError;
 
   @override
-  MediaDiscoveryService get mediaDiscoveryService => _service;
+  DiscoveryHost createDiscoveryHost() => _StageDiscovery(this);
 
   @override
   FushiDatabase get database {
@@ -303,6 +304,15 @@ class _StageTestAppModel extends AppModel {
     if (failure != null) throw failure;
     throw StateError('database must not be reached before resolve succeeds');
   }
+}
+
+class _StageDiscovery extends DiscoveryHost {
+  _StageDiscovery(this._owner) : super(_owner);
+
+  final _StageTestAppModel _owner;
+
+  @override
+  MediaDiscoveryService get mediaDiscoveryService => _owner._service;
 }
 
 /// 交接下载后端时的运行期失败（入队错误边界是 `on Exception`，编程错误 [Error] 照常上抛）。

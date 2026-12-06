@@ -15,7 +15,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/card_source_origin.dart';
 import 'package:fushi/src/anki/card_source_router.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_source_jump.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';

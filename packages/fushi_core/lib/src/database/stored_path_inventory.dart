@@ -1392,6 +1392,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'category',
     'organization_policy',
     'subtitle_policy',
+    'release_payload',
     'lifecycle',
     'stage',
     'claimed_by',

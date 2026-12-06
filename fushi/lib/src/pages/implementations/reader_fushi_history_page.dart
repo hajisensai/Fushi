@@ -15,7 +15,6 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiRefreshIndicator;
@@ -106,6 +105,8 @@ import 'package:fushi_core/fushi_core.dart';
 // 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart'
+    show BackgroundListenResult;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/shelf_collection_open_request.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -205,7 +206,6 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/utils/components/section_deferred_build.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
@@ -1011,7 +1011,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// tabRefreshNotifier 回调：重载书架合集折叠映射。后台合集同步（仅
-  /// collectionsUpdated>0）现也触发 refreshTab（[AppModel.refreshAfterSyncRun]），
+  /// collectionsUpdated>0）现也触发 refreshTab（`SyncHostAssembly.refreshAfterSyncRun`），
   /// 落到这里重载 _shelfMapsFuture，让新同步进来的合集成员立即成组。
   void _reloadShelfMapsOnTabRefresh() {
     if (!mounted) return;
@@ -4135,7 +4135,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
               .deleteBook(
                 db: appModel.database,
                 bookKey: epubBookKey,
-                appModel: appModel,
+                thumbnailsDirectory: appModel.thumbnailsDirectory,
                 deleteStatistics: deleteStatistics,
                 compactDatabase: false,
               );
@@ -4149,7 +4149,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
                   .deleteBook(
                     db: appModel.database,
                     bookKey: book.bookKey,
-                    appModel: appModel,
+                    thumbnailsDirectory: appModel.thumbnailsDirectory,
                     deleteStatistics: deleteStatistics,
                     compactDatabase: false,
                   );
@@ -4447,25 +4447,25 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           );
     // Apple：ContentUnavailableView 式——大图标 + 标题 + 说明（可直接拖放）+
     // 主按钮同一块居中（方案 A 第 24 项）；M3E 版面不变。
-    if (isGlassDesign(context)) {
-      return FushiPlaceholderMessage(
+    return FushiSkinSwitch(
+      apple: (_) => FushiPlaceholderMessage(
         icon: mediaSource.icon,
         message: t.reader_no_books_added,
         detail: t.book_import_drop_hint,
         action: button,
-      );
-    }
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FushiPlaceholderMessage(
-            icon: mediaSource.icon,
-            message: t.reader_no_books_added,
-          ),
-          SizedBox(height: tokens.spacing.gap + tokens.spacing.gap / 2),
-          button,
-        ],
+      ),
+      material: (_) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FushiPlaceholderMessage(
+              icon: mediaSource.icon,
+              message: t.reader_no_books_added,
+            ),
+            SizedBox(height: tokens.spacing.gap + tokens.spacing.gap / 2),
+            button,
+          ],
+        ),
       ),
     );
   }

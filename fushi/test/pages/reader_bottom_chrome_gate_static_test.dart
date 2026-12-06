@@ -82,11 +82,11 @@ void main() {
       '  Widget _buildBottomChrome()',
       '  Widget _buildAudiobookBar()',
     );
-    // 歌词覆盖层在场时底栏额外停画（`_lyricsMode || ...`），但收敛门控本身必须
+    // 歌词覆盖层在场时底栏额外停画（`_lyrics.mode || ...`），但收敛门控本身必须
     // 仍是不画分支的判据之一。
     expect(
       RegExp(
-        r'if \((?:_lyricsMode \|\| )?!_bottomBarShouldPaint\) \{\s*'
+        r'if \((?:_lyrics\.mode \|\| )?!_bottomBarShouldPaint\) \{\s*'
         r'return const SizedBox\.shrink\(\);',
       ).hasMatch(buildChrome),
       isTrue,

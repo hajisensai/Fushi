@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-1069 / TODO-1070 / TODO-1072：悬浮字幕设置三修的源码 + i18n 守卫。
 ///
 /// 这三处 bug 的根因都在「onChanged 少调一步」或「文案含糊」，回归极易再犯（复制别的
@@ -11,9 +13,6 @@ import 'package:test/test.dart';
 void main() {
   final String schema = File(
     'lib/src/settings/settings_schema_listening.dart',
-  ).readAsStringSync();
-  final String appModel = File(
-    'lib/src/models/app_model.dart',
   ).readAsStringSync();
 
   group('TODO-1069：悬浮字幕字号改值即时推给原生窗', () {
@@ -59,22 +58,21 @@ void main() {
     );
 
     test(
-      'AppModel.setFloatingLyricEnabled 存在且是置位语义（非翻转），有会话时经 toggleFloatingLyric 显隐',
+      'AudiobookSessionHost.setFloatingLyricEnabled 存在且是置位语义（非翻转），有会话时经 toggleFloatingLyric 显隐',
       () {
-        final int idx = appModel.indexOf(
-          'Future<bool> setFloatingLyricEnabled(bool value) async {',
-        );
-        expect(
-          idx,
-          greaterThanOrEqualTo(0),
-          reason: '语义意图入口 setFloatingLyricEnabled 必须存在。',
-        );
-        // 方法体（到下一个顶层方法之前，取一段足够长的窗口）。
-        final String body = appModel.substring(idx, idx + 1400);
+        // 语义意图入口 setFloatingLyricEnabled 必须存在（找不到就红）。
+        final String body =
+            DartSource.library(
+              'lib/src/models/audiobook_session_host.dart',
+            ).declarationCode(
+              'setFloatingLyricEnabled',
+              owner: 'AudiobookSessionHost',
+            );
+        expect(body, startsWith('Future<bool> setFloatingLyricEnabled('));
 
         // 置位而非翻转：把 value 写进 pref（不是 !currentlyOn）。
         expect(
-          body.contains('await prefsRepo.setShowFloatingLyric(value);'),
+          body.contains('await _prefsRepo.setShowFloatingLyric(value);'),
           isTrue,
           reason: '意图 pref 必须被置为 value（置位语义），不是翻转。',
         );
@@ -93,15 +91,9 @@ void main() {
     test(
       '退书 stop() 隐窗时不改意图 pref（_stopBackgroundSurfaces 不写 setShowFloatingLyric）',
       () {
-        final String session = File(
+        final String body = DartSource.library(
           'lib/src/media/audiobook/audiobook_session.dart',
-        ).readAsStringSync();
-        final int idx = session.indexOf(
-          'Future<void> _stopBackgroundSurfaces()',
-        );
-        expect(idx, greaterThanOrEqualTo(0));
-        final int end = session.indexOf('\n  }', idx);
-        final String body = session.substring(idx, end);
+        ).bodyCode('_stopBackgroundSurfaces', owner: 'AudiobookSession');
         // 退出即停只隐窗（hide），绝不触碰意图 pref——否则退书会把用户意图清成 false，
         // 下次进书悬浮窗就不再自动拉起（TODO-1070 反相根因之一）。
         expect(body.contains('FloatingLyricChannel.hide()'), isTrue);

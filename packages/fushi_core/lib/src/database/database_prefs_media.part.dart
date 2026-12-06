@@ -400,8 +400,10 @@ mixin _FushiDbPrefsMedia
   /// 的信号（不带数据；`bindDatabaseDefinedRoots` 的兜底订阅用）。
   ///
   /// 根只由来源行的 `id` / `transport` / `root_path` 与下载根偏好定义，而 `transport` /
-  /// `root_path` 只在建行时写（[insertMediaSource]），来源表上的**改行**（UpdateKind.update：
-  /// 名称、扫描结果、轮次……）不会改根，不发。剩下的按写库方分：
+  /// `root_path` 只经建行（[insertMediaSource]）与改根（[relocateMediaSourceRoot]，自己在
+  /// 事务里刷新注册表）两个写入口写（lint `fushi_source_root_via_registry`，BUG-5857），
+  /// 来源表上别的**改行**（UpdateKind.update：名称、扫描结果、轮次……）不会改根，不发。
+  /// 剩下的按写库方分：
   ///
   /// - 在本连接的 [transaction] 里：偏好写一律经 [_recordPrefWrite]，下载根变了自动记在
   ///   事务帧上；来源表的增删即便绕过写入口直接写，也在这里记到帧上。最外层事务结束后由

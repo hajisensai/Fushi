@@ -262,8 +262,8 @@ enum ShortcutScope {
       // 鼠标本轮接上，**两条腿**——因为本页正文是原生 WebView，指针归谁按平台不同
       // （见 `hostOwnsWebViewPointerInput`）：指针归宿主时走页面根 [Listener] 的
       // `_handleMangaPointerDown`；归 WebView 时走页内 JS 鼠标桥
-      // （`onMangaMouseButton`）回传 `_handleNativeNavigationKey`。两条互斥安装，
-      // 且都汇进与键盘/手柄同一个 `_executeReaderInputAction`。
+      // （`onMangaMouseButton`）回传 `MangaReaderInputController.handleBridgeToken`。两条互斥安装，
+      // 且都汇进与键盘/手柄同一个 `MangaReaderInputController.execute`。
       case manga:
         return const <ShortcutChannel>{
           ShortcutChannel.keyboard,
@@ -854,7 +854,7 @@ enum ShortcutAction {
   // 执行体同样登记在 GlobalLookupController._osHotKeyActions（本 scope 的动作一律由
   // 它读绑定注册进 hotkey_manager / GlobalShortcuts portal，不经页面派发）；播放控制
   // 落到 app 级 `AudiobookSession.controller`（悬浮窗按钮走的同一个控制器），显隐落到
-  // `AppModel.setFloatingLyricEnabled`（设置页开关的同一个置位入口，窗与意图 pref
+  // `AudiobookSessionHost.setFloatingLyricEnabled`（设置页开关的同一个置位入口，窗与意图 pref
   // 原子同步）。没有活动的有声书会话时什么都不做（记日志），不偷偷改 pref。
   //
   // 键盘-only，理由同 globalExternalOpenLookupPage。桌面默认**不绑键**：OS 级热键

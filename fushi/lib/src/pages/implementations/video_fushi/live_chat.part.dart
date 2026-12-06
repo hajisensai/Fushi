@@ -23,11 +23,10 @@ extension _VideoLiveChat on _VideoFushiPageState {
   /// 已落书、站点此刻仍在播的那一集（反馈 C7c1ck6RMU：Windows 上 YouTube 默认走网页档，
   /// 从前只认 mpv 流，PC 上按钮永远不出）。站内点去了还没落书的视频时为 null。
   String? get _liveChatYoutubeWatchUrl {
-    final WebVideoSession? session = _backend.webSession;
     return liveChatWatchUrl(
       streamUrl: _currentYoutubeWatchUrl,
-      boundEpisodeUrl: session == null ? null : _webBoundEpisodeUrl,
-      lastHref: session?.lastState?.href,
+      boundEpisodeUrl: _driver.liveChatEpisodeUrl,
+      lastHref: _driver.siteHref,
     );
   }
 

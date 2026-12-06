@@ -15,7 +15,6 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -2099,11 +2098,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                   FushiIcon(
                     icon,
                     size: 20,
-                    // Apple 色板里 tertiary 是系统橙（warning），类型图标在
-                    // Apple 下走单色 secondaryLabel，不给内容行上彩。
-                    color: isGlassDesign(context)
-                        ? appleColorsOf(context).secondaryLabel
-                        : Theme.of(context).colorScheme.tertiary,
+                    color: _CollectionItemRowStyle.of(context).typeIconColor,
                   ),
                   Text(
                     typeLabel,
@@ -2162,11 +2157,9 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                       },
                     ),
                   if (canNavigate)
-                    // Apple 行尾 chevron：小号 tertiaryLabel（iOS disclosure
-                    // indicator 观感）；MD3 维持 24 号 onSurfaceVariant。
                     FushiIcon(
                       FushiIcons.chevronRight,
-                      size: isGlassDesign(context) ? 16 : null,
+                      size: _CollectionItemRowStyle.of(context).chevronSize,
                       color: FushiRoleColors.of(context).tertiaryLabel,
                     ),
                 ],
@@ -2466,7 +2459,7 @@ class FavoriteOriginNavigator {
         originSourceId: item.originSourceId,
         originLocator: item.originLocator,
         expectedTitle: item.bookTitle ?? '',
-        sources: appModel.favoriteVideoOriginSources(
+        sources: appModel.onlineSourcesHost.favoriteVideoOriginSources(
           cache: ref.read(remoteLibraryCacheProvider),
         ),
       );
@@ -3231,4 +3224,31 @@ class _BatchMineSheetState extends State<_BatchMineSheet> {
     if (text == null || text.isEmpty) return null;
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
+}
+
+/// 合集条目行的样式契约。类型图标：MD3 tertiary；Apple 色板里 tertiary 是系统橙
+/// （warning），类型图标走单色 secondaryLabel，不给内容行上彩。行尾 chevron：Apple
+/// 小号 16（iOS disclosure indicator 观感）；MD3 维持默认 24 号。
+@immutable
+class _CollectionItemRowStyle implements FushiSkinStyle {
+  const _CollectionItemRowStyle({
+    required this.typeIconColor,
+    required this.chevronSize,
+  });
+
+  factory _CollectionItemRowStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_CollectionItemRowStyle>(
+        context,
+        material: () => _CollectionItemRowStyle(
+          typeIconColor: Theme.of(context).colorScheme.tertiary,
+          chevronSize: null,
+        ),
+        apple: () => _CollectionItemRowStyle(
+          typeIconColor: appleColorsOf(context).secondaryLabel,
+          chevronSize: 16,
+        ),
+      );
+
+  final Color typeIconColor;
+  final double? chevronSize;
 }

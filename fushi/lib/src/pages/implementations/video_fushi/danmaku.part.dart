@@ -26,13 +26,13 @@ extension _VideoDanmaku on _VideoFushiPageState {
   ({String id, HostEpisodeIndex episodeIndex})? _remoteDanmakuTargetOf(
     VideoEpisodeSession session,
   ) {
-    final RemoteVideoInfo? info = _backend.remote?.info;
-    if (info == null ||
+    final String? id = _driver.sourceItemId;
+    if (id == null ||
         _backend.capability<RemoteVideoDanmakuKeyFetch>() == null) {
       return null;
     }
     // host 集序号只有一处来源：这一程的身份（[RemoteVideoPlaybackBackend.episodeIdentity]，与取流同一份）。
-    return (id: info.id, episodeIndex: _hostEpisodeIndexOf(session));
+    return (id: id, episodeIndex: _hostEpisodeIndexOf(session));
   }
 
   /// 弹弹play 选集记忆的键。本地沿用 [_activeBookUid]；远端按「成员 id + 集下标」
@@ -324,12 +324,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
   String _danmakuManualMatchKeyword() {
     final String? path = _currentVideoPath;
     if (path != null) return p.basenameWithoutExtension(path);
-    final RemoteVideoInfo? info = _backend.remote?.info;
-    if (info == null) return '';
-    final String? fileName = info.fileName;
-    return fileName != null && fileName.isNotEmpty
-        ? p.basenameWithoutExtension(fileName)
-        : info.title;
+    return _driver.danmakuMatchKeyword;
   }
 
   /// 手动匹配侧栏内容：以当前视频文件名为初始关键词，注入搜索/绑定回调。

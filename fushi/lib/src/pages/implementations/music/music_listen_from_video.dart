@@ -201,7 +201,7 @@ Future<void> musicListenToVideos(
   if (!await _ensureMusicModule(context, appModel) || !context.mounted) {
     return;
   }
-  final MusicPlayerEngine engine = appModel.musicPlayerEngine;
+  final MusicPlayerEngine engine = appModel.musicHost.musicPlayerEngine;
   final MusicListenTarget? target = await _pickTarget(
     context,
     engine,

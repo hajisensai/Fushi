@@ -859,7 +859,7 @@ class _LibraryManageHandlers {
         sourceId: id,
         migrateVideoDownloadsTo: migrateTo,
         disableVideoDownloadSubscriptions: migrateTo == null,
-        videoDownloadPipeline: _app.videoDownloadPipelineService,
+        videoDownloadPipeline: _app.downloadCenter.videoDownloadPipelineService,
       );
     } on ArgumentError {
       throw CtlFailure.badRequest('migrateTo=$migrateTo 不是另一个视频来源');

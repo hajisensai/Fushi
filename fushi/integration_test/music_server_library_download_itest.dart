@@ -195,14 +195,14 @@ void main() {
       for (final MusicServerTrack t in tracks) musicServerPlayItem(offline, t),
     ];
     await tester.runAsync(
-      () => app.musicSession.engine.playQueue(offlineItems),
+      () => app.musicHost.musicSession.engine.playQueue(offlineItems),
     );
     Duration pos = Duration.zero;
     for (int i = 0; i < 60 && pos < const Duration(milliseconds: 500); i++) {
       await settleFrames(1);
-      pos = app.musicSession.engine.position;
+      pos = app.musicHost.musicSession.engine.position;
     }
-    final MusicPlayItem? current = app.musicSession.engine.current;
+    final MusicPlayItem? current = app.musicHost.musicSession.engine.current;
     // ignore: avoid_print
     print('[itest] offline playing ${current?.path} at $pos');
     expect(
@@ -212,7 +212,7 @@ void main() {
     expect(File(current!.path).existsSync(), isTrue);
     expect(pos, greaterThan(Duration.zero), reason: '本地文件应在播放');
     await captureFlutterFrame(tester, 'jf_offline_playing', settle: false);
-    await tester.runAsync(() => app.musicSession.engine.stop());
+    await tester.runAsync(() => app.musicHost.musicSession.engine.stop());
 
     // 4c. 删掉服务器配置：曲库里这几首仍可用（离线副本）。
     await tester.runAsync(

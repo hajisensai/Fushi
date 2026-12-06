@@ -59,7 +59,7 @@ void main() {
     expect(
       readerSource,
       contains(
-        'if (manual) {\n      _audiobookController?.noteManualReaderNavigation();\n    }',
+        'if (manual) {\n      _audiobook.controller?.noteManualReaderNavigation();\n    }',
       ),
     );
     expect(

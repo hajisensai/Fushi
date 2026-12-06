@@ -225,7 +225,7 @@ Future<void> _importLocalDict(
   final ValueNotifier<String> progress = ValueNotifier<String>('');
   bool ok = false;
   try {
-    final Future<void> job = appModel.importDictionary(
+    final Future<void> job = appModel.dictionaryMaintenance.importDictionary(
       file: file,
       progressNotifier: progress,
       onImportSuccess: () => ok = true,
@@ -1253,10 +1253,11 @@ void main() {
           await _pumpFor(tester, const Duration(seconds: 1));
 
           // ── 6. 远端优先查词 ──────────────────────────────────────────────
-          final DictionarySearchResult result = await appModel.lookup(
-            LookupQuery(rawTerm: '猫舌', maxTerms: appModel.maximumTerms),
-            useCache: false,
-          );
+          final DictionarySearchResult result = await appModel.dictionaryLookup
+              .lookup(
+                LookupQuery(rawTerm: '猫舌', maxTerms: appModel.maximumTerms),
+                useCache: false,
+              );
           final List<String> dictNames = <String>[
             for (final DictionaryEntry e in result.entries) e.dictionaryName,
           ];
@@ -1264,7 +1265,7 @@ void main() {
             '$_kTag search 猫舌: entries=${result.entries.length} '
             'dictionaries=${dictNames.toSet().toList()} '
             'words=${result.entries.map((DictionaryEntry e) => e.word).toSet().toList()} '
-            'appliedByHost=${appModel.remoteDictionaryConfigAppliedByHost}',
+            'appliedByHost=${appModel.dictionaryLookup.remoteDictionaryConfigAppliedByHost}',
           );
           expect(
             dictNames,
@@ -1283,10 +1284,11 @@ void main() {
           if (cur.hidden != before.hidden) {
             await appModel.setRemoteDictionaryHidden(cur, before.hidden);
           }
-          final DictionarySearchResult neko = await appModel.lookup(
-            LookupQuery(rawTerm: '猫', maxTerms: appModel.maximumTerms),
-            useCache: false,
-          );
+          final DictionarySearchResult neko = await appModel.dictionaryLookup
+              .lookup(
+                LookupQuery(rawTerm: '猫', maxTerms: appModel.maximumTerms),
+                useCache: false,
+              );
           final List<String> nekoDicts = <String>[];
           for (final DictionaryEntry e in neko.entries) {
             if (!nekoDicts.contains(e.dictionaryName)) {

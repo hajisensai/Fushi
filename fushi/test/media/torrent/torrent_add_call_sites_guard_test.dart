@@ -38,7 +38,8 @@ const List<String> _roots = <String>[
 /// 允许直接调用后端加种子方法的文件（相对 `fushi/`，`/` 分隔）。
 const Set<String> _allowed = <String>{
   '../packages/fushi_engine/lib/media/torrent/torrent_add_coordinator.dart',
-  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart',
+  // 下载管线的入队阶段（batch6 N5 从管线本体拆出）。
+  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline/stage_enqueue.part.dart',
   '../packages/fushi_engine/lib/sync/torrent_engine/host_torrent_engine_routes.dart',
 };
 

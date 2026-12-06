@@ -40,7 +40,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 // 用同一套代理出口，故它不能再住在 net part 里。这里不单独 import——utils.dart 已经
 // re-export 它（再写一条会触发 unnecessary_import，CI 把 warning 当致命）。
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -52,6 +51,7 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/update_check_cache.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 part 'update_checker_release.dart';
 part 'update_checker_ui.dart';

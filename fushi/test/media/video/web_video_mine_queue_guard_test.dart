@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 /// 网页视频制卡队列的接线守卫。页面（`web_video_fushi_page.dart`）与会话
 /// （`web_video_session.dart`）都要真 WebView2 才跑得起来，行为规则已抽到
@@ -53,11 +54,7 @@ void main() {
         hasLength(1),
       );
       // 原生播放器页：只有「制卡优先」档（非底层合成 = 可捕获档）回抄。
-      final String native = maskComments(
-        File(
-          'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-        ).readAsStringSync(),
-      );
+      final String native = maskComments(readWebVideoControllerSource());
       final Iterable<RegExpMatch> calls = RegExp(
         r'syncWebVideoLoginToBrowser\(',
       ).allMatches(native);

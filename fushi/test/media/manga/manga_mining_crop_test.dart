@@ -296,13 +296,13 @@ void main() {
     // 注释掩掉再折叠空白（注释里会写「await」之类的字眼），走共享词法掩码。
     final String flat = compactCode(
       File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync(),
     );
 
     String onMineBody() {
       final int start = flat.indexOf(
-        'Future<MinePopupResult>_mineFromPopup(Map<String,String>fields,{int?overwriteNoteId,})async{',
+        'Future<MinePopupResult>mine(Map<String,String>fields,{int?overwriteNoteId,})async{',
       );
       expect(start, isNonNegative);
       return flat.substring(
@@ -321,9 +321,7 @@ void main() {
       expect(read, lessThan(firstAwait));
       expect(plan, lessThan(firstAwait));
       expect(
-        body.contains(
-          'cropToPanelByDefault:appModel.prefsRepo.mangaMiningCropToPanel',
-        ),
+        body.contains('cropToPanelByDefault:_prefs.mangaMiningCropToPanel'),
         isTrue,
       );
     });
@@ -381,7 +379,7 @@ void main() {
       );
       expect(body.contains('mosaic:imagePlan.mosaic,'), isTrue);
       // 临时裁图在制卡结束后清理。
-      expect(body.contains('_deleteTempDir(dir)'), isTrue);
+      expect(body.contains('deleteMangaScratchDir(dir)'), isTrue);
     });
 
     test('裁切走引擎的后台 isolate，从原图字节出发', () {
@@ -401,7 +399,7 @@ void main() {
       expect(start, isNonNegative);
       final String body = flat.substring(
         start,
-        flat.indexOf('Future<Uint8List?>_loadMiningPageBytes('),
+        flat.indexOf('bool_isStripPage(intpageIndex)'),
       );
       expect(
         body.contains('mangaImage:AdvancedMiningMangaImageSection('),
@@ -411,7 +409,15 @@ void main() {
       expect(body.contains('audio:'), isFalse);
       expect(body.contains('videoImage:'), isFalse);
       expect(body.contains('session.page(pageIndex)'), isFalse);
-      expect(flat.contains('(awaitsession.page(pageIndex)).bytes'), isTrue);
+      // 取页图字节的小工具在叶子 manga_page_scratch_io（制卡与朗读共用）。
+      expect(
+        compactCode(
+          File(
+            'lib/src/media/manga/reader/page/manga_page_scratch_io.dart',
+          ).readAsStringSync(),
+        ).contains('(awaitsession.page(pageIndex)).bytes'),
+        isTrue,
+      );
     });
   });
 }

@@ -12,7 +12,7 @@ import 'package:fushi/src/sync/extension_profile_api.dart';
 ///
 /// 解析一次扩展请求按哪份配置处理：扩展所选（请求头）> 「浏览器」媒体类型绑定 > 跟随 App
 /// 的激活配置。解析结果不是激活配置时，用 [ProfileRepository.loadSettingsView] 建该配置的
-/// 只读设置视图，再由 [_servicesForView]（`AppModel.extensionRequestServicesForView`）
+/// 只读设置视图，再由 [_servicesForView]（`SyncHostAssembly.extensionRequestServicesForView`）
 /// 建按视图读设置的服务组。全程不切换 App 的激活配置、不写任何表。
 ///
 /// 视图按配置 id 缓存：每次 hover 查词都现读整份快照太重。`profile_settings` /

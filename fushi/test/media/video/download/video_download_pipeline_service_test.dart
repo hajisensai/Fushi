@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/video/download/download_confirmed_identity.da
         downloadJobWorks,
         videoDownloadJobConfirmedLookup,
         videoDownloadJobConfirmedLookups;
+import 'package:fushi_engine/media/video/download/release_payload.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
@@ -2837,6 +2838,7 @@ void main() {
       await environment.insertJob(
         jobId: jobId,
         stage: VideoDownloadJobStage.import,
+        releasePayload: const SiblingWorksReleasePayload(),
       );
       final int now = DateTime.now().millisecondsSinceEpoch;
       const String sequelDir =
@@ -6650,8 +6652,17 @@ class _PipelineEnvironment {
     String? identityJson,
     String? mediaKind,
     String torrentHash = _torrentHash,
+    ReleasePayload? releasePayload,
   }) {
     final int now = DateTime.now().millisecondsSinceEpoch;
+    // 整理之后的阶段一定带着整理阶段落库的发布载荷（v184）；没指定就按散装。
+    final bool materialized =
+        !<String>[
+          VideoDownloadJobStage.enqueue,
+          VideoDownloadJobStage.download,
+          VideoDownloadJobStage.organize,
+        ].contains(stage) &&
+        VideoDownloadOrganization.parse(organizationPolicy).landsInVideoLibrary;
     return database.upsertVideoDownloadJob(
       VideoDownloadJobsCompanion.insert(
         jobId: jobId,
@@ -6681,6 +6692,11 @@ class _PipelineEnvironment {
         ),
         lifecycle: Value<String>(lifecycle),
         stage: Value<String>(stage),
+        releasePayload: Value<String?>(
+          (releasePayload ??
+                  (materialized ? const LooseReleasePayload() : null))
+              ?.stored,
+        ),
         claimedBy: Value<String?>(staleClaim ? 'previous-process' : null),
         claimExpiresAt: Value<int?>(staleClaim ? now - 1 : null),
         createdAt: now,

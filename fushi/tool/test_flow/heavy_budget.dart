@@ -33,12 +33,17 @@ class HeavyNeed {
     required this.worktreeExclusive,
     this.bookMb,
     this.light = false,
+    this.capsItsOwnCommands = false,
   });
 
   final HeavyKind kind;
 
-  /// Hard ceiling (Windows job memory limit) for the whole process tree; a
-  /// runaway run fails alone instead of paging out the desktop.
+  /// The kind's ceiling: what a run books when nothing measured says
+  /// otherwise ([bookedMb]) and what one batch is held to on another
+  /// machine (sched_model.dart schedRemoteCapMb). On this machine the
+  /// process tree's Job is held to the machine's limit instead
+  /// ([heavyLocalCeilingMb]), so a run fails at the ceiling only when it
+  /// outgrows what this machine could give it at all.
   final int capMb;
 
   /// Runs that write the checkout's build/ (native assets, sqlite3.dll,
@@ -54,6 +59,13 @@ class HeavyNeed {
   /// budget, so it never makes a test or build wait for a slot and never
   /// waits behind one.
   final bool light;
+
+  /// A repo tool that holds each command it runs to the ceiling itself
+  /// (pre_push_check.dart, flutter_test_failures.dart: their own
+  /// HeavyStepJob per step / batch). heavy.dart wrapping one runs it in a
+  /// job without a ceiling: the tool watches its commands and records them,
+  /// and inside their ceiling it would be starved by them (BUG-5877).
+  final bool capsItsOwnCommands;
 
   /// What this run books against the budget.
   int get bookedMb => bookMb ?? capMb;
@@ -237,19 +249,20 @@ HeavyNeed classifyHeavyCommand(List<String> argv) {
   return _other;
 }
 
-/// The kinds of step pre_push_check runs under a lease; each step gets its
-/// own kind's ceiling in its own job (heavy_job.dart HeavyStepJob).
+/// The kinds of step pre_push_check runs under a lease; each step books by
+/// its own kind and runs in a job of its own (heavy_job.dart HeavyStepJob).
 const List<HeavyKind> kPrePushStepKinds = <HeavyKind>[
   HeavyKind.test,
   HeavyKind.analyze,
 ];
 
-/// The memory ceiling around pre_push_check's whole tree. It only has to
-/// contain what the steps' own ceilings already allow at one moment: the
-/// largest step when they run one after another, a test batch plus an
-/// analyze when `--parallel` overlaps the two lanes. (It used to be the test
-/// ceiling alone, so an analyze step ran under 12 GB where its own ceiling
-/// is 16 GB.)
+/// The kind's ceiling of a pre_push_check run, what it books when wrapped
+/// in heavy.dart ([_leasedDartTool]): what the steps' own kind ceilings
+/// allow at one moment -- the largest step when they run one after
+/// another, a test batch plus an analyze when `--parallel` overlaps the
+/// two lanes. Only a booking: on this machine each step is held to the
+/// machine's limit in its own job ([heavyLocalCeilingMb]) and the tool
+/// itself to none ([HeavyNeed.capsItsOwnCommands]).
 int prePushCheckCapMb({required bool parallel}) {
   final List<int> caps = <int>[
     for (final HeavyKind kind in kPrePushStepKinds) heavyNeedFor(kind).capMb,
@@ -265,11 +278,13 @@ int prePushCheckCapMb({required bool parallel}) {
 /// dart command.
 ///
 /// Wrapped in tool/heavy.dart such a tool sees the wrapper's lease and takes
-/// none of its own, and its own Job Object nests inside the wrapper's, whose
-/// ceiling then binds the whole tree. So the wrapper must book and cap
-/// exactly what the tool would have: classifying it as "other" (16 GB)
-/// over-booked flutter_test_failures (12 GB) and under-capped
-/// `pre_push_check --parallel` (20 GB).
+/// none of its own. So the wrapper must book exactly what the tool would
+/// have: classifying it as "other" (16 GB) over-booked
+/// flutter_test_failures (12 GB) and under-booked
+/// `pre_push_check --parallel` (20 GB). It does not cap it: the tool holds
+/// each of its commands to the ceiling itself, and a ceiling around the tool
+/// too would starve the tool when one of them reached it
+/// ([HeavyNeed.capsItsOwnCommands], BUG-5877).
 HeavyNeed? _leasedDartTool(List<String> rest) {
   final List<String> positional = rest
       .where((String a) => !a.startsWith('-'))
@@ -285,9 +300,15 @@ HeavyNeed? _leasedDartTool(List<String> rest) {
         kind: HeavyKind.test,
         capMb: prePushCheckCapMb(parallel: rest.contains('--parallel')),
         worktreeExclusive: true,
+        capsItsOwnCommands: true,
       );
     case 'flutter_test_failures':
-      return _test;
+      return HeavyNeed(
+        kind: _test.kind,
+        capMb: _test.capMb,
+        worktreeExclusive: _test.worktreeExclusive,
+        capsItsOwnCommands: true,
+      );
   }
   return null;
 }
@@ -402,6 +423,28 @@ class MemorySnapshot {
 /// True when [peakMb] means the run hit its [capMb] (allocations near the
 /// ceiling fail, so the peak stops just short of it).
 bool heavyCapHit(int peakMb, int capMb) => peakMb >= capMb - 64;
+
+/// The memory ceiling of a heavy run's Job Object on this machine: the
+/// machine's whole limit [limitMb] (heavy_job.dart heavyBudgetMb: its
+/// budget, 3/4 of the RAM by default), the same line past which a job
+/// cannot run here at all (sched_policy.dart _memoryLimitBar); the kind's
+/// ceiling [kindCapMb] only where the RAM is unknown or when it is the
+/// higher one (an explicit `--cap-mb`).
+///
+/// A kind's ceiling ([HeavyNeed.capMb]) is what a run books when nothing
+/// measured says otherwise and what one batch is held to on another machine
+/// (sched_model.dart schedRemoteCapMb), never this machine's Job ceiling:
+/// the Job is the guard against a runaway taking the desktop, and the
+/// booking against the budget is what paces the runs. 2026-12-05
+/// (BUG-5862): 49 local runs since 11-28 died at the kind's 16 GB / 12 GB
+/// ceiling (0xC0000409, dartvm `Could not start thread DartWorker: 22` --
+/// the commit the Job refused), every one with its Job peak at the ceiling,
+/// while the machine had over 100 GB of commit left; analyzes of this repo
+/// finish at p95 14.6 GB and up to 28.7 GB, and a ceiling lifted only after
+/// a class had died at it (heavy_history.dart heavyPastCapMb) left every new
+/// analyze scope to die once first.
+int heavyLocalCeilingMb({required int kindCapMb, required int? limitMb}) =>
+    limitMb != null && limitMb > kindCapMb ? limitMb : kindCapMb;
 
 /// The environment variable a lease holder passes to its process tree: a
 /// nested tool (pre_push_check under tool/heavy.dart) must not queue again

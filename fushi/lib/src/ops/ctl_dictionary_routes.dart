@@ -17,6 +17,7 @@ import 'package:fushi/src/dictionary/dictionary_file_health.dart'
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/sync/remote_mine_result.dart';
 import 'package:fushi/src/models/dictionary_download_controller.dart';
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
@@ -166,11 +167,11 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         model.dictRepo.dictionaries,
         call.params['name']!,
       );
-      if (model.dictionaryDownloadController.isBusy) {
+      if (model.dictionaryMaintenance.dictionaryDownloadController.isBusy) {
         throw const CtlFailure.conflict('词典正在下载 / 导入，稍后再删');
       }
       // deleteDictionary 内部吞异常并弹 toast，这里按删后状态判定成败。
-      await model.deleteDictionary(target);
+      await model.dictionaryMaintenance.deleteDictionary(target);
       final bool stillThere = model.dictRepo.dictionaries.any(
         (Dictionary d) => d.name == target.name,
       );
@@ -241,11 +242,13 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       );
     }),
     CtlRoute.get('/api/admin/dictionaries/job', (CtlCall call) async {
-      return jobs.status(app().dictionaryDownloadController);
+      return jobs.status(
+        app().dictionaryMaintenance.dictionaryDownloadController,
+      );
     }),
     CtlRoute.post('/api/admin/dictionaries/job/cancel', (CtlCall call) async {
       final DictionaryDownloadController controller =
-          app().dictionaryDownloadController;
+          app().dictionaryMaintenance.dictionaryDownloadController;
       if (!controller.isBusy) {
         throw const CtlFailure.conflict('没有正在进行的词典任务');
       }
@@ -259,11 +262,11 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       final String term = call.requireString('term');
       final int limit = call.optInt('limit') ?? 10;
       if (limit < 1) throw const CtlFailure.badRequest('limit 必须 ≥ 1');
-      // 与查词页同一条查词链（AppModel.lookup：同一套清洗 / 缓存 /
+      // 与查词页同一条查词链（DictionaryLookupService.lookup：同一套清洗 / 缓存 /
       // 隐藏词典过滤，开着「远端查词」时远端优先），只是不要 popupJson。不走替对端
       // 查词的 createRemoteLookupService：它只查本机词典，瘦客户端上永远是空的
       // （BUG-4321）。`language`（可选）：调用方的查词语言；缺省按本机当前查词语言。
-      final DictionarySearchResult result = await app().lookup(
+      final DictionarySearchResult result = await app().dictionaryLookup.lookup(
         LookupQuery(
           rawTerm: term,
           maxTerms: limit,
@@ -386,7 +389,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
       DictionarySearchResult? found;
       if (lookup && (reading == null || glossary == null)) {
         // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
-        found = await app().lookup(
+        found = await app().dictionaryLookup.lookup(
           LookupQuery(
             rawTerm: word,
             maxTerms: 10,
@@ -551,7 +554,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
 // ── 词典导入 ──────────────────────────────────────────────────────────────
 
 /// 与词典管理页「导入词典」（`_importDictionaryPaths`）同一拆分：`.css` 作为样式附件，
-/// 其余逐个经 [AppModel.importDictionary]；目录走 [AppModel.importDictionaryFromDirectory]。
+/// 其余逐个经 [DictionaryMaintenanceService.importDictionary]；目录走 [DictionaryMaintenanceService.importDictionaryFromDirectory]。
 /// 整批跑在 [DictionaryDownloadController] 的互斥 `run` 里（与「从文件覆盖更新」同款），
 /// 避免与在线更新共用 `import_temp` 暂存目录互相踩。
 Future<Map<String, Object?>> _importDictionaries(
@@ -577,7 +580,7 @@ Future<Map<String, Object?>> _importDictionaries(
     throw const CtlFailure.badRequest('没有可导入的词典包（只给了 .css）');
   }
   final DictionaryDownloadController controller =
-      model.dictionaryDownloadController;
+      model.dictionaryMaintenance.dictionaryDownloadController;
   if (controller.isBusy) {
     throw const CtlFailure.conflict('已有词典下载 / 导入任务在进行（fushi_cli dict job 查看）');
   }
@@ -596,7 +599,7 @@ Future<Map<String, Object?>> _importDictionaries(
             .toSet();
         try {
           if (entity is Directory) {
-            await model.importDictionaryFromDirectory(
+            await model.dictionaryMaintenance.importDictionaryFromDirectory(
               directory: entity,
               progressNotifier: job.message,
               countNotifier: ValueNotifier<int?>(null),
@@ -605,7 +608,7 @@ Future<Map<String, Object?>> _importDictionaries(
               onMemoryError: () => memoryError = true,
             );
           } else {
-            await model.importDictionary(
+            await model.dictionaryMaintenance.importDictionary(
               file: entity as File,
               progressNotifier: job.message,
               cssFiles: cssFiles,
@@ -777,7 +780,7 @@ class _CtlDictionaryUpdateJobs {
     work,
   }) async {
     final DictionaryDownloadController controller =
-        model.dictionaryDownloadController;
+        model.dictionaryMaintenance.dictionaryDownloadController;
     if (controller.isBusy) {
       throw const CtlFailure.conflict(
         '已有词典下载 / 导入任务在进行（fushi_cli dict job 查看）',
@@ -877,7 +880,7 @@ class _CtlDictionaryUpdateJobs {
   };
 
   /// 单本：与词典管理页「更新」按钮（`_updateSingleDictionary`）同一判定——拉远端
-  /// index 比 revision，有新版才经 [AppModel.redownloadAndReimportDictionary]
+  /// index 比 revision，有新版才经 [DictionaryMaintenanceService.redownloadAndReimportDictionary]
   /// 下载并以这本为显式替换目标重导。
   Future<Map<String, Object?>> _updateOne(
     AppModel model,
@@ -898,7 +901,11 @@ class _CtlDictionaryUpdateJobs {
       )) {
         return _updateResult(dictionary, 'latest');
       }
-      await model.redownloadAndReimportDictionary(dictionary, remote, job);
+      await model.dictionaryMaintenance.redownloadAndReimportDictionary(
+        dictionary,
+        remote,
+        job,
+      );
       return _updateResult(dictionary, 'updated', revision: remote.revision);
     } on Exception catch (e, stack) {
       if (DictionaryDownloadController.isCancellation(e)) {

@@ -75,12 +75,12 @@ void main() {
       expect(appModel.isInitialised, isTrue);
 
       // ── Ensure a term dictionary with our known word exists ──────────
-      var probe = await appModel.lookup(
+      var probe = await appModel.dictionaryLookup.lookup(
         LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
       );
       if (probe.entries.isEmpty) {
         await _importTestDictionary(tester, appModel);
-        probe = await appModel.lookup(
+        probe = await appModel.dictionaryLookup.lookup(
           LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
         );
       }
@@ -351,7 +351,7 @@ Future<void> _importTestDictionary(
   await zipFile.writeAsBytes(zipBytes, flush: true);
 
   final Completer<void> done = Completer<void>();
-  await appModel.importDictionary(
+  await appModel.dictionaryMaintenance.importDictionary(
     file: zipFile,
     progressNotifier: ValueNotifier<String>(''),
     onImportSuccess: () {

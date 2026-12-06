@@ -199,6 +199,7 @@ void main() {
         await service.download(server, track, album: album),
         MusicServerDownloadStart.started,
       );
+      // 屏障：传输、封面、响度、歌词都在下载步骤里做完，之后才登记进索引。
       await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
 
       expect(transferred.single, contains('/Items/trk1/Download'));
@@ -302,6 +303,7 @@ void main() {
       );
       final String uid = musicServerTrackUid(rich.serverId, track.id);
       await withLyrics.download(rich, track, album: album);
+      // 屏障：传输、封面、响度、歌词都在下载步骤里做完，之后才登记进索引。
       await settle(() => index.isDownloaded(uid), what: '$uid 下载完成');
 
       expect(saved, <String>['$uid 歌詞']);

@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -85,6 +86,11 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            platformServicesProvider.overrideWithValue(testPlatformServices()),
+            appProvider.overrideWith((Ref ref) => model),
+          ],
+
           child: MaterialApp(
             theme: ThemeData(useMaterial3: true),
             home: Scaffold(
@@ -99,7 +105,6 @@ void main() {
                       readerProgress: const (1, 3),
                       onJumpSection: (_, __) async {},
                       onExitReader: () {},
-                      appModel: model,
                       ref: ref,
                       isFushiReader: true,
                       lyricsMode: lyricsMode,
@@ -193,6 +198,11 @@ void main() {
     final AppModel model = _testAppModel();
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -208,7 +218,6 @@ void main() {
                     readerProgress: const (1, 3),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     presentation:
@@ -283,6 +292,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -293,7 +307,6 @@ void main() {
                 readerProgress: const (1, 3),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
               ),
@@ -361,6 +374,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -371,7 +389,6 @@ void main() {
                 readerProgress: const (1, 3),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
                 presentation:
@@ -416,6 +433,11 @@ void main() {
     final List<String> changes = <String>[];
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -426,7 +448,6 @@ void main() {
                 readerProgress: const (1, 3),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
                 initialSideSheetTab: 'lookup',
@@ -482,6 +503,11 @@ void main() {
     int exitCount = 0;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -494,7 +520,6 @@ void main() {
                 onExitReader: () {
                   exitCount += 1;
                 },
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
               ),
@@ -534,6 +559,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -544,7 +574,6 @@ void main() {
                 readerProgress: const (1, 3),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 isFushiReader: true,
                 presentation:
@@ -577,6 +606,11 @@ void main() {
   ) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -590,7 +624,6 @@ void main() {
                 readerProgress: const (1, 2),
                 onJumpSection: (_, __) async {},
                 onExitReader: () {},
-                appModel: _testAppModel(),
                 ref: ref,
                 favoriteSentences: [
                   FavoriteSentence(

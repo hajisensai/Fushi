@@ -406,7 +406,7 @@ void main() {
         contains('readDesktopWindowFullscreen()'),
         reason: '① 进页必须问一次 native 真值，而不是相信镜像的初值',
       );
-      expect(initial, contains('_isWindowFullscreen = fullscreen'));
+      expect(initial, contains('_viewport.adoptWindowFullscreen(fullscreen)'));
 
       final String change = methodBody(
         chrome,
@@ -414,7 +414,7 @@ void main() {
       );
       expect(
         change,
-        contains('_isWindowFullscreen = applied'),
+        contains('_viewport.adoptWindowFullscreen(applied)'),
         reason: '② 按钮那条路必须按 native 回读的实际结果更新镜像',
       );
 
@@ -424,7 +424,7 @@ void main() {
       );
       expect(
         esc,
-        contains('_isWindowFullscreen = false'),
+        contains('_viewport.adoptWindowFullscreen(false)'),
         reason: '③ Esc 退掉全屏后图标必须跟着回到「进入全屏」，否则它稳定撒谎',
       );
     });
@@ -460,14 +460,15 @@ void main() {
     test('漫画页的返回阶梯不再只认「自己进的」全屏', () {
       // 用户用 F11 进的全屏不会置所有权标志，但在他眼里那和按钮进的是同一个全屏，
       // Esc 都该先退它，而不是连人带全屏一起退出漫画。
+      // 漫画页全屏归 MangaFullscreenController（L4 拆漫画页 State 第 6 批）。
       final String manga = maskComments(
         File(
-          'lib/src/media/manga/reader/manga_fushi_page.dart',
+          'lib/src/media/manga/reader/page/manga_fullscreen_controller.dart',
         ).readAsStringSync(),
       );
       final String exitBeforePop = methodBody(
         manga,
-        'Future<bool> _exitOwnedFullscreenBeforePop() async {',
+        'Future<bool> exitOwnedFullscreenBeforePop() async {',
       );
       expect(exitBeforePop, contains('readDesktopWindowFullscreen()'));
     });

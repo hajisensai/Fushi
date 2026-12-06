@@ -248,7 +248,8 @@ class SrsAppRuntime {
     // 首次 v2 同步要用户确认一次（复习页弹窗，见 ensureSrsFirstSyncConfirmed）。
     firstSyncConfirmed: () => app.prefsRepo.srsSync2MergeConfirmed,
     // 本机作为 host 发布了新数据：唤醒连着它的设备（长轮询 /api/srs/changes）。
-    onLocalDirectoryPublished: app.syncServerController.notifySrsChanged,
+    onLocalDirectoryPublished:
+        app.syncHost.syncServerController.notifySrsChanged,
     // 每个位置的端到端加密密钥（设备本地凭据；同步与历史页里开 / 输入口令）。
     locationKey: (String id) => app.prefsRepo.srsLocationKeys[id],
     // 回写隔了一次网络往返：按现读的配对账本规范化位置身份、只标库里现存的同一把密钥。
@@ -415,7 +416,7 @@ class SrsAppRuntime {
   /// 不在这里同步，它的复习数据就到不了连它的设备、也读不到它们的）。目录身份与客户端看到的
   /// hostId 相同（host 的 hostId 就是本机设备 id）。
   Future<List<SrsLocalDirectory>> _localDirectories() async {
-    final Directory? root = app.syncServerController.clientSyncRoot;
+    final Directory? root = app.syncHost.syncServerController.clientSyncRoot;
     if (root == null) return const <SrsLocalDirectory>[];
     final String hostId = await SyncRepository(
       app.database,
@@ -511,17 +512,17 @@ class SrsAppRuntime {
     fushiAnkiConnectCompatInstanceId = instanceId;
     final SrsAnkiConnectEndpoint endpoint = buildAnkiConnectEndpoint();
     _endpoint = endpoint;
-    app.srsAnkiConnectEndpoint = endpoint;
+    app.browserExtensionHost.srsAnkiConnectEndpoint = endpoint;
     syncChannelPostRunHook = _postRunHook;
     homeShellTabNotifier.addListener(_onHomeTabChanged);
     srsActiveReviewSessions.addListener(_onReviewSessionsChanged);
     _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
     optimizer.start();
     app.addDatabaseCloseQuiescer(_quiesceSync);
-    _hostWrites = app.syncServerController.clientSyncWrites.listen(
+    _hostWrites = app.syncHost.syncServerController.clientSyncWrites.listen(
       _onHostClientWrite,
     );
-    _hostUploads = app.syncServerController.clientUploads.listen(
+    _hostUploads = app.syncHost.syncServerController.clientUploads.listen(
       _onHostClientUpload,
     );
     interconnectWatch.start();
@@ -563,8 +564,8 @@ class SrsAppRuntime {
     if (identical(syncChannelPostRunHook, _postRunHook)) {
       syncChannelPostRunHook = null;
     }
-    if (identical(app.srsAnkiConnectEndpoint, _endpoint)) {
-      app.srsAnkiConnectEndpoint = null;
+    if (identical(app.browserExtensionHost.srsAnkiConnectEndpoint, _endpoint)) {
+      app.browserExtensionHost.srsAnkiConnectEndpoint = null;
     }
     if (_endpoint case final SrsAnkiConnectEndpoint endpoint) {
       unawaited(

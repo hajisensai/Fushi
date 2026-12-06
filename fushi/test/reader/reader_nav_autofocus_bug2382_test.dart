@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -114,6 +115,13 @@ void main() {
 
         await tester.pumpWidget(
           ProviderScope(
+            overrides: <Override>[
+              platformServicesProvider.overrideWithValue(
+                testPlatformServices(),
+              ),
+              appProvider.overrideWith((Ref ref) => model),
+            ],
+
             child: MaterialApp(
               theme: ThemeData(useMaterial3: true),
               home: Scaffold(
@@ -130,7 +138,6 @@ void main() {
                         readerProgress: const (1, 3),
                         onJumpSection: (_, __) async {},
                         onExitReader: () {},
-                        appModel: model,
                         ref: ref,
                         isFushiReader: true,
                         presentation:

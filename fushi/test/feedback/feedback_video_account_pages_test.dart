@@ -432,11 +432,11 @@ void main() {
     expect(byKey('feedback-compose-error'), findsNothing);
     expect(find.text('压缩时补充的描述'), findsOneWidget);
     expect(find.text(t.feedback_compose_submit), findsOneWidget);
-    // 被取消的压缩收尾（删掉半成品）是它这条链的最后一步：等到它，再看那次排队的提交
-    // 有没有被悄悄发出去——不是「等一会儿」。
     final Directory work = Directory(
       p.join(root.path, 'feedback', 'video_work'),
     );
+    // 屏障：被取消的压缩收尾（删掉半成品）是它这条链的最后一步：等到它，再看那次排队的提交
+    // 有没有被悄悄发出去——不是「等一会儿」。
     await settleIo(tester, () => !work.existsSync() || work.listSync().isEmpty);
     expect(sent('/v1/feedback', method: 'POST'), isFalse);
     expect(
@@ -603,6 +603,8 @@ void main() {
       findsNothing,
     );
     await tester.tap(retry);
+    // 屏障：待传槽位只在附件上传成功（或被永久拒收）后才移出，清空时 v0 的上传请求
+    // 必已发出。
     await settleIo(tester, () => f.pendingSlots('pendpend00').isEmpty);
     await tester.pump();
     expect(sent('/v1/feedback/pendpend00/attachments/v0'), isTrue);

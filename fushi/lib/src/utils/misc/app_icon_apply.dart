@@ -38,8 +38,10 @@ bool get appIconSwitchSupported =>
 ///
 /// 图标网格里「自定义」那一格、分组脚注「…或在下方选择自定义图片」与控制通道
 /// `appearance.app_icon.cli.set_custom` 共用这一个判据，不在各自状态里另存一份
-/// （此前脚注没读它，不支持的启动器上也提示「在下方选择」）。读之前先
-/// [loadAppIconCustomSupport]；未查询前为 false。
+/// （此前脚注没读它，不支持的启动器上也提示「在下方选择」）。由启动装配
+/// （`main.dart`，runApp 之前）调 [loadAppIconCustomSupport] 探一次并发布；widget
+/// 只读不探（BUG-5869 / BUG-5870：探测挂在 initState 上，Windows 分支没有 await，
+/// 会在父级 build 期同步通知监听它的 builder）。未查询前为 false。
 final ValueNotifier<bool> appIconCustomSupported = ValueNotifier<bool>(false);
 
 Future<bool>? _appIconCustomSupportProbe;

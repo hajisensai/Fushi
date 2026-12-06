@@ -39,7 +39,7 @@ final String gameStreamReceiverClientId =
 /// this one path so settings, lookup and mining behave identically.
 ///
 /// [dictionaryConfigFor] is this receiver's dictionary selection for the host
-/// (`AppModel.remoteLookupDictionaryConfigFor`): lookups run on the host, but
+/// (`DictionaryLookupService.remoteLookupDictionaryConfigFor`): lookups run on the host, but
 /// the dictionaries the user hid / reordered for it on this device apply.
 Future<void> openGameStreamSession({
   required BuildContext context,

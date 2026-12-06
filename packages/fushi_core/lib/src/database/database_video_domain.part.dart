@@ -4,6 +4,23 @@
 part of 'database.dart';
 
 /// 全量清理与仍在写入的来源刮削不能并行。
+/// 下载任务列表的统一顺序：优先级高的在前，同优先级新建的在前，再按 id 定序。
+final List<OrderingTerm Function($VideoDownloadJobsTable)>
+_videoDownloadJobOrder = <OrderingTerm Function($VideoDownloadJobsTable)>[
+  ($VideoDownloadJobsTable t) => OrderingTerm.desc(t.priority),
+  ($VideoDownloadJobsTable t) => OrderingTerm.desc(t.createdAt),
+  ($VideoDownloadJobsTable t) => OrderingTerm(expression: t.jobId),
+];
+
+/// [_videoDownloadJobOrder] 的内存版（按主键分批取回后重排用）。
+int _compareVideoDownloadJobs(VideoDownloadJobRow a, VideoDownloadJobRow b) {
+  final int byPriority = b.priority.compareTo(a.priority);
+  if (byPriority != 0) return byPriority;
+  final int byCreated = b.createdAt.compareTo(a.createdAt);
+  if (byCreated != 0) return byCreated;
+  return a.jobId.compareTo(b.jobId);
+}
+
 class VideoScrapeRecordsBusyException implements Exception {
   const VideoScrapeRecordsBusyException();
 
@@ -1944,14 +1961,138 @@ mixin _FushiDbVideoDomain
           ))
           .getSingleOrNull();
 
+  /// 全部任务（任务面板、互联 host 列表、备份这类确实要列全表的读者）。按某个身份找
+  /// 任务走下面的定向查询，不要拿全表再在内存里过滤。
   Future<List<VideoDownloadJobRow>> getVideoDownloadJobs() =>
+      (select(videoDownloadJobs)..orderBy(_videoDownloadJobOrder)).get();
+
+  /// 同一指纹（同一作品 + 同一发布范围）下的全部任务，走
+  /// `idx_video_download_jobs_fingerprint_torrent` 的前缀列。
+  Future<List<VideoDownloadJobRow>> getVideoDownloadJobsByFingerprint(
+    String fingerprint,
+  ) =>
       (select(videoDownloadJobs)
-            ..orderBy(<OrderingTerm Function($VideoDownloadJobsTable)>[
-              ($VideoDownloadJobsTable t) => OrderingTerm.desc(t.priority),
-              ($VideoDownloadJobsTable t) => OrderingTerm.desc(t.createdAt),
-              ($VideoDownloadJobsTable t) => OrderingTerm(expression: t.jobId),
-            ]))
+            ..where(
+              ($VideoDownloadJobsTable t) => t.fingerprint.equals(fingerprint),
+            )
+            ..orderBy(_videoDownloadJobOrder))
           .get();
+
+  /// 种子身份（info hash 或后端任务 id）命中 [torrentIds] 任一的任务，大小写不敏感；
+  /// 走 v184 的 `lower(torrent_hash)` / `lower(backend_task_id)` 表达式索引。
+  Future<List<VideoDownloadJobRow>> getVideoDownloadJobsByTorrentIds(
+    Iterable<String> torrentIds,
+  ) async {
+    final List<String> ids = <String>{
+      for (final String id in torrentIds)
+        if (id.trim().isNotEmpty) id.trim().toLowerCase(),
+    }.toList();
+    if (ids.isEmpty) return const <VideoDownloadJobRow>[];
+    final List<VideoDownloadJobRow> out = <VideoDownloadJobRow>[];
+    // SQLite 绑定参数上限按 900 一批。
+    for (int start = 0; start < ids.length; start += 900) {
+      final List<String> chunk = ids.sublist(
+        start,
+        (start + 900).clamp(0, ids.length),
+      );
+      out.addAll(
+        await (select(videoDownloadJobs)
+              ..where(
+                ($VideoDownloadJobsTable t) =>
+                    (t.torrentHash.isNotNull() &
+                        t.torrentHash.lower().isIn(chunk)) |
+                    (t.backendTaskId.isNotNull() &
+                        t.backendTaskId.lower().isIn(chunk)),
+              )
+              ..orderBy(_videoDownloadJobOrder))
+            .get(),
+      );
+    }
+    return out;
+  }
+
+  /// 元数据身份（`metadata_provider` + `external_id`）按 [videoIdentityFold] 与 [identities]
+  /// 任一相等的任务；走 v184 的 `idx_video_download_jobs_metadata_identity` 表达式索引
+  /// （`lower(trim(…))`，查询经 [videoIdentityFoldSql] 发出同一表达式）。
+  ///
+  /// [videoIdentityFold] 就是 SQLite `lower(trim(x))` 的 Dart 版，所以返回的行与「两边
+  /// [videoIdentityFold] 相等」的行完全一致；口径比它严的调用方（在场判定的外部 id 只按
+  /// [videoIdentityTrim] 比、区分大小写）在返回的行上收窄即可，不会漏行。规范化后空
+  /// provider / 空 id 的身份忽略。顺序同 [getVideoDownloadJobs]。
+  Future<List<VideoDownloadJobRow>> getVideoDownloadJobsByMetadataIdentities(
+    Iterable<({String provider, String externalId})> identities,
+  ) async {
+    final List<({String provider, String externalId})> keys =
+        <({String provider, String externalId})>{
+          for (final ({String provider, String externalId}) identity
+              in identities)
+            if ((
+                  provider: videoIdentityFold(identity.provider),
+                  externalId: videoIdentityFold(identity.externalId),
+                )
+                case final ({String provider, String externalId}) key
+                when key.provider.isNotEmpty && key.externalId.isNotEmpty)
+              key,
+        }.toList();
+    if (keys.isEmpty) return const <VideoDownloadJobRow>[];
+    final List<VideoDownloadJobRow> out = <VideoDownloadJobRow>[];
+    // 每个身份两个绑定参数，SQLite 绑定参数上限按 900 一批。
+    for (int start = 0; start < keys.length; start += 450) {
+      final List<({String provider, String externalId})> chunk = keys.sublist(
+        start,
+        (start + 450).clamp(0, keys.length),
+      );
+      out.addAll(
+        await (select(videoDownloadJobs)..where(
+              ($VideoDownloadJobsTable t) => Expression.or(<Expression<bool>>[
+                for (final ({String provider, String externalId}) key in chunk)
+                  videoIdentityFoldSql(
+                        t.metadataProvider,
+                      ).equals(key.provider) &
+                      videoIdentityFoldSql(t.externalId).equals(key.externalId),
+              ]),
+            ))
+            .get(),
+      );
+    }
+    out.sort(_compareVideoDownloadJobs);
+    return out;
+  }
+
+  /// 目标来源已解除绑定（来源被删，外键置空）或不在 [liveSourceIds] 里的已完成任务。
+  Future<List<VideoDownloadJobRow>> getCompletedVideoDownloadJobsOutsideSources(
+    Set<int> liveSourceIds,
+  ) =>
+      (select(videoDownloadJobs)
+            ..where(
+              ($VideoDownloadJobsTable t) =>
+                  t.lifecycle.equals(VideoDownloadJobLifecycle.completed) &
+                  (t.targetSourceId.isNull() |
+                      t.targetSourceId.isNotIn(liveSourceIds)),
+            )
+            ..orderBy(_videoDownloadJobOrder))
+          .get();
+
+  /// 按任务 id 取（主键），顺序同 [getVideoDownloadJobs]；不存在的 id 跳过。
+  Future<List<VideoDownloadJobRow>> getVideoDownloadJobsByIds(
+    Iterable<String> jobIds,
+  ) async {
+    final List<String> ids = jobIds.toSet().toList();
+    if (ids.isEmpty) return const <VideoDownloadJobRow>[];
+    final List<VideoDownloadJobRow> out = <VideoDownloadJobRow>[];
+    for (int start = 0; start < ids.length; start += 900) {
+      out.addAll(
+        await (select(videoDownloadJobs)..where(
+              ($VideoDownloadJobsTable t) => t.jobId.isIn(
+                ids.sublist(start, (start + 900).clamp(0, ids.length)),
+              ),
+            ))
+            .get(),
+      );
+    }
+    out.sort(_compareVideoDownloadJobs);
+    return out;
+  }
 
   Stream<List<VideoDownloadJobRow>> watchVideoDownloadJobs() =>
       (select(videoDownloadJobs)
@@ -2957,11 +3098,11 @@ mixin _FushiDbVideoDomain
     ];
   }
 
-  /// 作品身份归一键（provider 小写去空白、externalId 去空白，与
-  /// `resolveVideoLibraryPresence` 同口径）；任一缺失返回 `''`，不与任何身份相等。
+  /// 作品身份归一键（provider 经 [videoIdentityFold]、externalId 经 [videoIdentityTrim]，
+  /// 与 `resolveVideoLibraryPresence` 同口径）；任一缺失返回 `''`，不与任何身份相等。
   String _subscriptionIdentityKey(String? provider, String? externalId) {
-    final String p = provider?.trim().toLowerCase() ?? '';
-    final String e = externalId?.trim() ?? '';
+    final String p = videoIdentityFold(provider ?? '');
+    final String e = videoIdentityTrim(externalId ?? '');
     return p.isEmpty || e.isEmpty ? '' : '$p\u0000$e';
   }
 

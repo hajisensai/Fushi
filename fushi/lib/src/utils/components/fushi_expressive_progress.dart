@@ -1067,3 +1067,28 @@ class _MorphPainter extends CustomPainter {
       oldDelegate.containerColor != containerColor ||
       oldDelegate.progress != progress;
 }
+
+/// 静止的读数条（匹配置信度、评分这类「值」而不是「进度」）：不跑动画、不每帧
+/// 重绘。M3E 是停了波的 [FushiWavyLinearProgress]（主题进度色 / 轨道色）；Apple 与
+/// 墨水屏本来就是实线，走共享指示器 [FushiLinearProgressIndicator]。
+class FushiStillMeter extends StatelessWidget {
+  const FushiStillMeter({super.key, required this.value});
+
+  final double value;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isGlassDesign(context) || isEinkTheme(context)) {
+      return FushiLinearProgressIndicator(value: value);
+    }
+    final ThemeData theme = Theme.of(context);
+    return FushiWavyLinearProgress(
+      value: value,
+      color: theme.progressIndicatorTheme.color ?? theme.colorScheme.primary,
+      trackColor:
+          theme.progressIndicatorTheme.linearTrackColor ??
+          theme.colorScheme.secondaryContainer,
+      waving: false,
+    );
+  }
+}

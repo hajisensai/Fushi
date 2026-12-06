@@ -216,7 +216,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'default_content_language',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'delete_prompt_remembered_choices',
-  'design_system',
   'dictionary_entry_font_size',
   'dictionary_update_interval',
   // 发现页「全部源」聚合排除的内置源 id（逗号分隔，默认空）。String，读写见
@@ -236,7 +235,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'extension_popup_max_width',
   // bool，默认 true：「反馈有新回复时通知我」。开 = 移动端排后台检查（WorkManager /
   // BGTaskScheduler）、桌面运行中定时检查，新回复发系统通知；关 = 撤掉后台任务、
-  // 不发系统通知（应用内提示照常）。见 feedback_reply_alerts.dart。
+  // 不发系统通知（应用内提示照常）。见 feedback_reply_pref.dart。
   'feedback_reply_notifications',
   // 悬浮球（docs/specs/2026-09-28-floating-ball.md）。`.actions` / `.mode` 是
   // 旧版单份全局按钮 / 三态模式，只作迁移读取；新值是 `.in_app` / `.system`

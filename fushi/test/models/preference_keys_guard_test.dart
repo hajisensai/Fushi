@@ -998,7 +998,7 @@ class Repo {
 /// 开关（`updates_notify_*` 按 `UpdateFeedKind` 穷举派生 + 系统通知总开关）迁成类型化
 /// 登记后 522（PR #4716 曾往名单里手加 `updates_notify_novel_extension` 顶破上限）；12-04 并入第 3 批
 /// （搬表 / 删沙箱重定位与数据根 rebaser 后退役的 7 个存量键）后 515。
-const int _kKnownPreferenceKeysCeiling = 515;
+const int _kKnownPreferenceKeysCeiling = 514;
 
 /// 未声明类型的登记条数上限（不含退役键族；2026-12-02 现值：第 3 批 F5b 搬走 17 族、
 /// 删掉它们原来的登记后）。
@@ -1171,7 +1171,7 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/media/video/video_settings_actions.dart|commitVideoMetadataRuntimePreference|key':
       1,
-  'lib/src/models/app_model.dart|AppModel._settleLegacyBuiltinBtSites.stored|key':
+  'lib/src/models/discovery_host.dart|DiscoveryHost.settleLegacyBuiltinBtSites.stored|key':
       1,
   'lib/src/models/module_id.dart|ModuleVisibility.resolve|id': 1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository._galHookColor|key':

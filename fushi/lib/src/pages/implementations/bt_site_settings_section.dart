@@ -12,7 +12,7 @@
 /// passkey。地址只在编辑对话框的输入框里出现。
 ///
 /// 读写经 [BtSiteSettingsStore] 注入：生产路径是 [AppBtSiteSettingsStore]
-/// （`AppModel.setBtSites` 会重建下载流水线与发现源并唤醒暂停的订阅），widget
+/// （`DiscoveryHost.setBtSites` 会重建下载流水线与发现源并唤醒暂停的订阅），widget
 /// 测试换假 store，不碰网络。
 library;
 
@@ -76,7 +76,8 @@ class AppBtSiteSettingsStore implements BtSiteSettingsStore {
   List<BtSiteConfig> load() => appModel.prefsRepo.btSites;
 
   @override
-  Future<void> save(List<BtSiteConfig> sites) => appModel.setBtSites(sites);
+  Future<void> save(List<BtSiteConfig> sites) =>
+      appModel.discoveryHost.setBtSites(sites);
 
   @override
   Future<BtSiteProbeResult> detect(
@@ -84,7 +85,7 @@ class AppBtSiteSettingsStore implements BtSiteSettingsStore {
     required bool allowInsecureHttp,
     BtSiteParserRule? parser,
     String cookie = '',
-  }) => appModel.detectBtSite(
+  }) => appModel.discoveryHost.detectBtSite(
     url,
     allowInsecureHttp: allowInsecureHttp,
     parser: parser,
@@ -92,7 +93,8 @@ class AppBtSiteSettingsStore implements BtSiteSettingsStore {
   );
 
   @override
-  Future<int?> testSearch(BtSiteConfig site) => appModel.testBtSiteSearch(site);
+  Future<int?> testSearch(BtSiteConfig site) =>
+      appModel.discoveryHost.testBtSiteSearch(site);
 }
 
 /// 媒体域的界面名。

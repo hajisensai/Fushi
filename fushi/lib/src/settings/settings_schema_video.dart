@@ -1119,7 +1119,7 @@ SettingsDestination buildVideoDestination() {
                   limit.$1,
                   v.round(),
                 );
-                await settingsContext.appModel
+                await settingsContext.appModel.downloadCenter
                     .reloadVideoDownloadPipelineRuntime();
               },
             ),
@@ -1137,7 +1137,7 @@ SettingsDestination buildVideoDestination() {
                 kVideoMetadataStaffImagesPref,
                 value,
               );
-              await settingsContext.appModel
+              await settingsContext.appModel.downloadCenter
                   .reloadVideoDownloadPipelineRuntime();
             },
           ),

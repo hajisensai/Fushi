@@ -305,7 +305,7 @@ void main() {
         final AppVideoSubtitleTarget target =
             await MusicSubtitleTargets(
               database: db,
-              lyrics: appModel.musicLyrics,
+              lyrics: appModel.musicHost.musicLyrics,
             ).forRemoteTracks(
               tracks: <MusicRemoteAsrTrack>[
                 (item: item, audio: got.audio, staged: got.staged),

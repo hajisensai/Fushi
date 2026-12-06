@@ -29,7 +29,7 @@ import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
 
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
-import 'package:fushi/src/media/kavita/kavita_book_service.dart';
+import 'package:fushi/src/media/kavita/kavita_book_binding_store.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_reachability.dart';
@@ -89,7 +89,10 @@ class KavitaEpubSyncSession {
     final int Function() now =
         nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
     final KavitaApi api = apiFor(server);
-    final KavitaBookService store = KavitaBookService(db: db, nowMs: now);
+    final KavitaBookBindingStore store = KavitaBookBindingStore(
+      db: db,
+      nowMs: now,
+    );
     final int lastSection = row.chapterCount > 0 ? row.chapterCount - 1 : 0;
 
     final KavitaReachability reach = reachability ?? KavitaReachability.session;

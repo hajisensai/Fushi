@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_subtitle_ref/fushi_subtitle_ref.dart';
 import 'package:sqlite3/sqlite3.dart' show Database;
 import 'package:test/test.dart';
 
@@ -104,6 +105,56 @@ void main() {
     );
     await db.close().timeout(const Duration(seconds: 10));
     expect(rootRegistry.tryResolve(inSource), isNull, reason: '测试库关掉后它定义的根清掉');
+  });
+
+  test('偏好底表整体替换后紧接着关库：快照驱动的重读随关库收尾，不冒未捕获错误（BUG-5848）', () async {
+    // 快照替换（切 Profile / 设置导入 / 跨进程水位）触发的重读与关库竞争：重读必须是这条
+    // 连接登记的后台工作，关库封口后等它退出或打断它；漏登记时它会在已封口的连接上被拒，
+    // 以未捕获的 DatabaseWorkCancelledException 冒出。
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    final List<Object> uncaught = <Object>[];
+    final Completer<void> done = Completer<void>();
+    runZonedGuarded(
+      () async {
+        for (final PrefsSnapshotCause cause in <PrefsSnapshotCause>[
+          PrefsSnapshotCause.profileSwitch,
+          PrefsSnapshotCause.settingsImport,
+          PrefsSnapshotCause.crossProcess,
+        ]) {
+          final FushiDatabase db = FushiDatabase.forTesting(
+            NativeDatabase.memory(),
+          );
+          await db.insertMediaSource(
+            MediaSourcesCompanion.insert(
+              label: 'anime',
+              mediaKind: 'video',
+              transport: const Value<String>('local'),
+              rootPath: '/mnt/anime',
+              createdAt: 1,
+            ),
+          );
+          await db.prefsCore.load();
+          await db.prefsCore.reload(cause);
+          await db.close().timeout(const Duration(seconds: 10));
+        }
+        // 让被打断的重读（若漏登记）有机会把错误冒到本 Zone。
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        done.complete();
+      },
+      (Object error, StackTrace _) {
+        uncaught.add(error);
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    await done.future;
+    expect(uncaught, isEmpty);
+    expect(
+      rootRegistry.toStored('/mnt/anime/e1.mkv'),
+      StoredPath.external('/mnt/anime/e1.mkv'),
+      reason: '关掉的库定义的根不留在注册表里',
+    );
   });
 
   test('本连接事务里绕过写入口直接增来源：事务返回时注册表已是新的（写库方自己重读，不另起脱钩的重读）', () async {
@@ -422,6 +473,51 @@ void main() {
     );
   });
 
+  test('字幕来源的非路径态（含 host 外挂 hostsidecar:）经唯一编码解释，换根 / 判根不碰（BUG-5861）', () {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{StorageRootId.documents: '/d'}),
+    );
+    const SubtitleTrackRef hostSidecar = SubtitleTrackHostSidecar('a.ja.srt');
+    for (final String raw in <String>[
+      'off:',
+      'embedded:3',
+      'hostsidecar:a.ja.srt',
+      'embedded:abc',
+      'off:x',
+    ]) {
+      final StoredSubtitleSource? read = const StoredSubtitleSourceConverter()
+          .fromSql(raw);
+      expect(read, StoredSubtitleNonPath(SubtitleTrackRef.parse(raw)!));
+      expect(const StoredSubtitleSourceConverter().toSql(read), raw);
+      expect(localSubtitleSourceText(read), raw);
+      expect(localSubtitleFileOf(read), isNull);
+      // 换根改写（库内形态之间）与写入边界（本机路径 → 库内形态）都原样放过非路径态。
+      final MappingStoredPathElements remap = MappingStoredPathElements(
+        (StoredPath p) => StoredPath.inRoot(StorageRootId.documents, 'x'),
+      );
+      expect(kSubtitleSourceShape.rewrite(raw, remap), raw);
+      final StoringPathElements store = StoringPathElements(
+        (String v) => fail('非路径态不该判根：$v'),
+      );
+      expect(kSubtitleSourceShape.rewrite(raw, store), raw);
+    }
+    expect(
+      storedSubtitleSourceOf('hostsidecar:a.ja.srt'),
+      const StoredSubtitleNonPath(hostSidecar),
+    );
+    expect(
+      localSubtitleTrackOf(const StoredSubtitleNonPath(hostSidecar)),
+      hostSidecar,
+    );
+    expect(
+      kSubtitleSourceShape.rewrite(
+        '/d/s.ass',
+        StoringPathElements(rootRegistry.toStored),
+      ),
+      'fushi-root://documents/s.ass',
+    );
+  });
+
   group('写入口返回时注册表已是新的', () {
     late FushiDatabase db;
     late DatabaseRootsBinding binding;
@@ -462,6 +558,25 @@ void main() {
         rootRegistry.toStored('/mnt/anime/s1/e1.mkv'),
         StoredPath.inSource(id, 's1/e1.mkv'),
       );
+    });
+
+    // BUG-5857：服务端恢复 / 布局步骤搬来源目录后改根，以前用裸 SQL 改 root_path，注册表要
+    // 到重开库才知道。改根写入口返回时注册表已按新根解析，并抬跨进程水位。
+    test('relocateMediaSourceRoot 返回时注册表已按新根解析，并抬跨进程水位', () async {
+      final int id = await db.insertMediaSource(local('/old/anime'));
+      final StoredPath file = StoredPath.inSource(id, 's1/e1.mkv');
+      expect(rootRegistry.resolve(file), '/old/anime/s1/e1.mkv');
+      final String? before = await db.getPref(FushiDatabase.prefsVersionKey);
+
+      expect(await db.relocateMediaSourceRoot(id, '/new/anime'), isTrue);
+      expect(rootRegistry.resolve(file), '/new/anime/s1/e1.mkv');
+      expect(
+        rootRegistry.toStored('/new/anime/s2/e1.mkv'),
+        StoredPath.inSource(id, 's2/e1.mkv'),
+      );
+      expect(await db.getPref(FushiDatabase.prefsVersionKey), isNot(before));
+      // 不存在的来源：什么都不写。
+      expect(await db.relocateMediaSourceRoot(id + 100, '/x'), isFalse);
     });
 
     test('事务里插来源：同一事务接着写的路径按新根判；回滚后注册表退回库里的真值', () async {

@@ -124,7 +124,7 @@ void main() {
       contains(
         'onAfterCommit: () async { '
         'await _applyPendingPreciseLocate(); '
-        '_audiobookController?.resyncReaderToAudio(); '
+        '_audiobook.controller?.resyncReaderToAudio(); '
         'await _refreshProgress(); },',
       ),
       reason:

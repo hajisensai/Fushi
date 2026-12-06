@@ -92,25 +92,25 @@ final class InheritSidecarSubtitle extends InheritedSubtitleIntent {
 /// - 兄弟集的字幕文件读不出，或在本机解析不了（宿主没有该根 / 来源）。
 InheritedSubtitleIntent? inheritedSubtitleIntent(SiblingSubtitleChoice choice) {
   switch (choice.subtitleSource) {
-    case StoredSubtitleOff():
+    case StoredSubtitleNonPath(ref: SubtitleTrackOff()):
       return const InheritSubtitleOff();
-    case StoredSubtitleEmbedded(:final int? streamIndex):
-      if (streamIndex == null) return null;
+    case StoredSubtitleNonPath(
+      ref: SubtitleTrackEmbedded(:final int streamIndex),
+    ):
       return InheritEmbeddedSubtitle(
         previousVideoPath: choice.videoPath,
         streamIndex: streamIndex,
       );
     case StoredSubtitleFile(:final StoredPathElement path):
       final String? subtitlePath = rootRegistry.tryResolveElement(path);
-      if (subtitlePath == null ||
-          SubtitleTrackRef.parse(subtitlePath) is! SubtitleTrackFile) {
-        return null;
-      }
+      if (subtitlePath == null) return null;
       final String? suffix = sidecarSubtitleSuffix(
         videoPath: choice.videoPath,
         subtitlePath: subtitlePath,
       );
       return suffix == null ? null : InheritSidecarSubtitle(suffix);
+    case StoredSubtitleNonPath():
+      return null;
   }
 }
 

@@ -210,12 +210,13 @@ Future<void> _verifyJump(
   await _waitFor(
     tester,
     () =>
-        (appModel.audiobookSession.controller?.chapterCueCount ?? 0) ==
+        (appModel.audiobookHost.audiobookSession.controller?.chapterCueCount ??
+            0) ==
         _cueCount,
     '合成有声书必须载入全部 cue',
   );
   final AudiobookPlayerController controller =
-      appModel.audiobookSession.controller!;
+      appModel.audiobookHost.audiobookSession.controller!;
   final _RunJs eval = ReaderFushiPage.debugEvaluateJavascript!;
   final Map<String, dynamic> initial = await _readJs(eval, _screenJs);
   expect(initial['screens'], greaterThan(6));
@@ -349,7 +350,7 @@ void main() {
               await _verifyJump(tester, appModel, bookKey, mode);
             }
           } finally {
-            await appModel.audiobookSession.controller?.pause();
+            await appModel.audiobookHost.audiobookSession.controller?.pause();
             await _closeReader(tester);
             await source.setReaderViewMode(oldViewMode);
             await source.setReaderWritingMode(oldWritingMode);

@@ -221,14 +221,8 @@ const Map<String, Map<String, String>> _allowed = <String, Map<String, String>>{
         'extractDir': '下载根里的解包暂存（不在受管根上），幂等重解前清半成品',
         'dir': '下载根里的解包暂存（_tryDelete 只收本文件的暂存目录）',
       },
-  'fushi/lib/src/media/manga/reader/manga_fushi_page.dart': <String, String>{
-    'dir': '_deleteTempDir：只收本页 createScratchTemp 建的临时目录（裁封面 / 句子音频）',
-  },
   'fushi/lib/src/media/video/subtitle/remote_video_subtitle_service.dart':
       <String, String>{'out': '远程字幕作业的工作目录（_workRoot 下），不是账本区域'},
-  'fushi/lib/src/models/app_model.dart': <String, String>{
-    'tempDir': '词典资源目录下的自动更新暂存（dictionary_resources 不是账本区域）',
-  },
   'fushi/lib/src/pages/implementations/reader_fushi/audiobook.part.dart':
       <String, String>{'dir': '制卡剪辑的帧临时目录'},
   'fushi/lib/src/settings/storage_owners.dart': <String, String>{

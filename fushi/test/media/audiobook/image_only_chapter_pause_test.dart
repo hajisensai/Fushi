@@ -176,7 +176,7 @@ void main() {
     test('停留序列经纯决策 imageOnlyChaptersToPauseBetween 枚举中间图片章', () {
       expect(src.contains('imageOnlyChaptersToPauseBetween('), isTrue);
       expect(
-        src.contains('isImageOnly: _book!.isImageOnlyChapter'),
+        src.contains('isImageOnly: _session.book!.isImageOnlyChapter'),
         isTrue,
         reason: '复用既有 isImageOnlyChapter 能力判定纯图片章',
       );

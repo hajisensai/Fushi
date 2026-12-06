@@ -76,12 +76,9 @@ extension _VideoFullscreen on _VideoFushiPageState {
       await _exitVideoMiniWindow();
       if (!mounted || !context.mounted) return;
     }
-    // 网页档：站点画面是 WebView2 子窗口，不会跟进新推的全屏路由——只做窗口全屏，
-    // 页面本身铺满（见 web_source.part.dart）。
-    if (_backend.rendersInWebPage) return _toggleWebWindowFullscreen();
-    return isFullscreen(context)
-        ? _exitVideoFullscreen(context)
-        : _pushNeutralizedVideoFullscreen(context);
+    // 本机播放器推 / 退全屏路由；网页档是窗口全屏（站点画面是 WebView2 子窗口，跟不进
+    // 新路由，[_WebVideoPlaybackController.toggleFullscreen]）。
+    return _driver.toggleFullscreen(context);
   }
 
   /// BUG-839：从全屏页连播/换集而来的新页（[VideoFushiPage.initialFullscreen]）在首帧
@@ -467,7 +464,7 @@ extension _VideoFullscreen on _VideoFushiPageState {
     return Builder(
       builder: (BuildContext buttonContext) {
         return _chromeIconButton(
-          icon: isFullscreen(buttonContext) || _webWindowFullscreen
+          icon: isFullscreen(buttonContext) || _driver.inWindowFullscreen
               ? Icons.fullscreen_exit
               : Icons.fullscreen,
           desktop: desktop,

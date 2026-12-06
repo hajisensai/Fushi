@@ -17,7 +17,8 @@ QbConnectionConfig _config(SettingsContext context) =>
 
 bool _embedded(SettingsContext context) =>
     _config(context).resolveBackend(
-      embeddedSupported: context.appModel.supportsEmbeddedTorrent,
+      embeddedSupported:
+          context.appModel.downloadCenter.supportsEmbeddedTorrent,
     ) ==
     QbConnectionConfig.backendEmbedded;
 
@@ -62,7 +63,8 @@ SettingsDestination buildDownloadsDestination() => SettingsDestination(
     _entry(
       'backend',
       t.download_settings,
-      visible: (SettingsContext c) => c.appModel.supportsEmbeddedTorrent,
+      visible: (SettingsContext c) =>
+          c.appModel.downloadCenter.supportsEmbeddedTorrent,
     ),
     _entry('execution_host', t.download_execution_host_title),
     // 下载根是所有下载域的总目录（DownloadLocationSection），与后端无关。

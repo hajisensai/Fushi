@@ -2,6 +2,7 @@ import 'dart:async' show StreamSubscription, Timer, unawaited;
 import 'dart:convert' show utf8;
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart'
@@ -1977,9 +1978,34 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         collectionIdByProviderIdentity[key] = cid;
       }
     }
-    final List<VideoDownloadJobRow> jobs = subscriptions.isEmpty
-        ? const <VideoDownloadJobRow>[]
-        : await db.getVideoDownloadJobs();
+    // 只取解析用得到的任务：订阅条目指向的（主键）+ 与订阅同一元数据身份的（v184
+    // 身份索引），不拿全表（BUG-5873）。身份查询按 videoIdentityFold 筛（原样相等必然命中），精确比对在
+    // [subscribedVideoCollectionIds] 里照旧做。
+    final Map<String, VideoDownloadJobRow> jobsById =
+        <String, VideoDownloadJobRow>{
+          for (final VideoDownloadJobRow job in <VideoDownloadJobRow>[
+            ...await db.getVideoDownloadJobsByIds(<String>[
+              for (final List<VideoDownloadSubscriptionItemRow> items
+                  in itemsBySubscription.values)
+                for (final VideoDownloadSubscriptionItemRow item in items)
+                  ?item.jobId,
+            ]),
+            ...await db.getVideoDownloadJobsByMetadataIdentities(
+              <({String provider, String externalId})>[
+                for (final VideoDownloadSubscriptionRow sub in subscriptions)
+                  if ((sub.metadataProvider, sub.externalId) case (
+                    final String provider,
+                    final String externalId,
+                  ))
+                    (provider: provider, externalId: externalId),
+              ],
+            ),
+          ])
+            job.jobId: job,
+        };
+    final List<VideoDownloadJobRow> jobs = jobsById.values.toList(
+      growable: false,
+    );
     return subscribedVideoCollectionIds(
       subscriptions: subscriptions,
       itemsBySubscription: itemsBySubscription,
@@ -3150,7 +3176,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       result = await deleteVideoBooksWithDecision(
         repo: widget.repo,
         database: db,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         bookUids: toDelete,
         decision: decision,
         afterDeleteBeforeReclaim: () async {
@@ -5858,7 +5884,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       result = await deleteVideoBooksWithDecision(
         repo: widget.repo,
         database: appModel.database,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         bookUids: <String>[book.bookUid],
         decision: decision,
         afterDeleteBeforeReclaim: () async {
@@ -10039,7 +10065,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             allLabel: _sortModeLabel(ShelfSortMode.values.first),
             labelOf: _sortModeLabel,
             // Apple：Finder / 照片「排序方式」同款弹出菜单（当前项打勾）。
-            appleMenu: true,
+            alwaysMenu: true,
             onSelected: (ShelfSortMode mode) =>
                 update(() => _setSortMode(mode)),
           ),
@@ -10174,10 +10200,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 变成一枚不可点的空胶囊。
   List<Widget> _selectionHeaderActions() {
     final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
     return <Widget>[
-      if (!apple)
-        Padding(
+      ?_VideoLibrarySkin.of(context).selectionCount(
+        () => Padding(
           key: const ValueKey<String>('video-selection-count'),
           padding: const EdgeInsetsDirectional.only(start: 12, end: 4),
           child: Text(
@@ -10189,6 +10214,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             ),
           ),
         ),
+      ),
       FushiIconButton(
         key: const ValueKey<String>('video-selection-exit'),
         tooltip: t.action_exit,
@@ -10642,7 +10668,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       icon: FushiIcons.video,
       message: t.video_library_empty_source_hint,
       // Apple ContentUnavailable 式说明行：也可以直接拖放（M3E 不变）。
-      detail: isGlassDesign(context) ? t.book_import_drop_hint : null,
+      detail: _VideoLibrarySkin.of(
+        context,
+      ).emptyStateDetail(dropHint: t.book_import_drop_hint),
       action: widget.onOpenSources == null
           ? null
           : FushiFilledButton.icon(
@@ -11022,7 +11050,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 await deleteVideoBooksWithDecision(
                   repo: repo,
                   database: db,
-                  pipeline: appModel.videoDownloadPipelineService,
+                  pipeline:
+                      appModel.downloadCenter.videoDownloadPipelineService,
                   bookUids: uids,
                   decision: DeleteDecision(
                     scope: DeleteScope.keepLocalOnly,
@@ -11238,7 +11267,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (bookUids.isEmpty || !mounted) return;
     await runVideoFilenameOrganize(
       context,
-      service: ref.read(appProvider).videoFilenameOrganizeService,
+      service: ref
+          .read(appProvider)
+          .downloadCenter
+          .videoFilenameOrganizeService,
       bookUids: bookUids,
       onLibraryChanged: () async {
         if (mounted) _refresh();
@@ -11714,7 +11746,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       result = await deleteVideoBooksWithDecision(
         repo: widget.repo,
         database: appModel.database,
-        pipeline: appModel.videoDownloadPipelineService,
+        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
         bookUids: <String>[row.bookUid],
         decision: const DeleteDecision(
           scope: DeleteScope.keepLocalOnly,
@@ -12079,6 +12111,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                       database: db,
                       pipeline: ref
                           .read(appProvider)
+                          .downloadCenter
                           .videoDownloadPipelineService,
                       bookUids: members.map((VideoBookRow m) => m.bookUid),
                       decision: DeleteDecision(
@@ -13364,4 +13397,31 @@ enum _ScrapePresentationStale {
 
   /// 期间有批次结束：露出来补批次结束的整表兜底刷新。
   batchFinished,
+}
+
+/// 视频库页在两套设计系统下的取舍（页面级皮肤契约，[fushiStyleBySkin]）。
+enum _VideoLibrarySkin implements FushiSkinStyle {
+  material,
+  apple;
+
+  static _VideoLibrarySkin of(BuildContext context) =>
+      fushiStyleBySkin<_VideoLibrarySkin>(
+        context,
+        material: () => _VideoLibrarySkin.material,
+        apple: () => _VideoLibrarySkin.apple,
+      );
+
+  /// 多选态顶栏的选中计数：M3E 放顶栏（[count] 建）；Apple 计数只在底部批量栏
+  /// 中央出现一次，顶栏不放（null）。
+  Widget? selectionCount(Widget Function() count) => switch (this) {
+    _VideoLibrarySkin.material => count(),
+    _VideoLibrarySkin.apple => null,
+  };
+
+  /// 空库占位的说明行：Apple 多一行 [dropHint]（「也可以直接拖放」，
+  /// ContentUnavailable 式说明行）；M3E 没有（null）。
+  String? emptyStateDetail({required String dropHint}) => switch (this) {
+    _VideoLibrarySkin.material => null,
+    _VideoLibrarySkin.apple => dropHint,
+  };
 }

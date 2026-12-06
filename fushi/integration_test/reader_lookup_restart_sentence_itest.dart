@@ -222,12 +222,13 @@ Future<void> _runRound(
   await _waitFor(
     tester,
     () =>
-        (appModel.audiobookSession.controller?.chapterCueCount ?? 0) ==
+        (appModel.audiobookHost.audiobookSession.controller?.chapterCueCount ??
+            0) ==
         _cueCount,
     '[$label] 合成有声书必须载入全部 cue',
   );
   final AudiobookPlayerController controller =
-      appModel.audiobookSession.controller!;
+      appModel.audiobookHost.audiobookSession.controller!;
   final _RunJs eval = ReaderFushiPage.debugEvaluateJavascript!;
 
   // 从第 _startCue 句起播，播进句内一段。
@@ -380,7 +381,7 @@ void main() {
               await _runRound(tester, appModel, viewMode: mode, restart: true);
             }
           } finally {
-            await appModel.audiobookSession.controller?.pause();
+            await appModel.audiobookHost.audiobookSession.controller?.pause();
             await _closeReader(tester);
             await source.setReaderViewMode(oldViewMode);
             await source.setPauseOnLookup(value: oldPause);

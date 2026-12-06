@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/pages/implementations/gal_workbench_chrome.dart';
 
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
 import 'package:fushi/src/mining/gal_audio_tracks_panel.dart';
@@ -13,16 +14,13 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_apple_surface.dart';
-import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -187,9 +185,7 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
           children: <Widget>[
             Text(
               t.game_capture_setup_hint,
-              style: isGlassDesign(context)
-                  ? FushiAppleMetrics.of(context).subtitleStyle(context)
-                  : Theme.of(context).textTheme.bodyMedium,
+              style: GalWorkbenchSkin.of(context).hintStyle,
             ),
             const SizedBox(height: 16),
             Expanded(
@@ -221,45 +217,38 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
         );
       },
     );
-    final Widget close = FushiTextButton(
-      onPressed: () => _dismissOnce(yieldingToRiskConsent: false),
-      child: Text(t.dialog_close),
-    );
-    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来时
-    // 才有这个 scope）。整页返回即关，「关闭」只放在 sheet 底部。
-    final FushiAppleSurfaceForm? appleForm = FushiAppleSurfaceScope.maybeFormOf(
-      context,
-    );
-    if (appleForm != null) {
-      return FushiAppleSurfaceFrame(
-        title: t.game_capture_setup_title,
-        scrollable: false,
-        actions: <Widget>[if (appleForm == FushiAppleSurfaceForm.sheet) close],
-        body: body,
-      );
-    }
     final Size screen = MediaQuery.sizeOf(context);
-    final double dialogHeight = (screen.height * 0.72).clamp(420.0, 680.0);
-    // BUG-1474：宽度原先是硬编码 900。AlertDialog 默认 insetPadding 左右各 40，
-    // 窗口宽 < 980 时那个 900 会被父约束挤压，两栏跟着变窄、线程标题被吃掉。
+    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来）；
+    // M3E 是对话框。整页返回即关，「关闭」由外壳只排在有窗口边界的形态里。
+    // BUG-1474：对话框宽度原先是硬编码 900。AlertDialog 默认 insetPadding 左右各
+    // 40，窗口宽 < 980 时那个 900 会被父约束挤压，两栏跟着变窄、线程标题被吃掉。
     // 按可用宽度收口：想要 900，但绝不超过实际能给的宽度。
-    final double dialogWidth = (screen.width - 80).clamp(320.0, 900.0);
-    return FushiAlertDialog(
-      title: Text(t.game_capture_setup_title),
-      content: SizedBox(width: dialogWidth, height: dialogHeight, child: body),
-      actions: <Widget>[close],
+    return FushiDialogSurfaceFrame(
+      title: t.game_capture_setup_title,
+      scrollable: false,
+      dialogWidth: (screen.width - 80).clamp(320.0, 900.0),
+      dialogHeight: (screen.height * 0.72).clamp(420.0, 680.0),
+      actions: <Widget>[
+        FushiSurfaceDismissAction(
+          child: FushiTextButton(
+            onPressed: () => _dismissOnce(yieldingToRiskConsent: false),
+            child: Text(t.dialog_close),
+          ),
+        ),
+      ],
+      body: body,
     );
   }
 
   Widget _buildThreadPane(BuildContext context) {
     final List<TexthookerTextThread> threads = widget.session.textThreads;
     final Map<String, String> labels = assignThreadDisplayLabels(threads);
-    final bool glass = isGlassDesign(context);
     // M3E：外框是 surface 底的描边卡，候选线程是一组分段行（组首尾大圆角、
     // 内侧小圆角、悬停 / 按下形变）；外框若是填充卡，分段与外框同色看不出缝。
     return FushiCard(
       padding: EdgeInsets.zero,
-      variant: glass ? FushiCardVariant.filled : FushiCardVariant.outlined,
+      // Apple 的 FushiCard 是玻璃分组卡，不看 variant。
+      variant: FushiCardVariant.outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -270,13 +259,7 @@ class _GalCaptureSetupDialogState extends State<GalCaptureSetupDialog> {
                 ? null
                 : Text(
                     '${threads.length}',
-                    style:
-                        (glass
-                                ? FushiAppleMetrics.of(
-                                    context,
-                                  ).subtitleStyle(context)
-                                : context.fushiType.labelLarge)
-                            .tabular,
+                    style: GalWorkbenchSkin.of(context).countStyle.tabular,
                   ),
           ),
           Expanded(
@@ -505,13 +488,7 @@ class _PaneHeader extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: isGlassDesign(context)
-                  ? appleTextStyle(
-                      context,
-                      size: FushiAppleMetrics.of(context).titleSize,
-                      weight: FontWeight.w600,
-                    )
-                  : context.fushiType.titleMediumEmphasized,
+              style: GalWorkbenchSkin.of(context).paneTitleStyle,
             ),
           ),
           if (trailing != null) trailing!,

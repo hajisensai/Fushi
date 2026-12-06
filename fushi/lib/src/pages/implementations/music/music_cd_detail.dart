@@ -223,7 +223,10 @@ class _MusicCdDetailPanelState extends ConsumerState<MusicCdDetailPanel>
     bool openPlayer = false,
   }) {
     if (tracks.isEmpty) return;
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     unawaited(
       engine.playQueue(
         <MusicPlayItem>[

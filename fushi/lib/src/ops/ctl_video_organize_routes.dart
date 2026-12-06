@@ -52,7 +52,8 @@ import 'package:fushi_engine/media/video/video_library_naming.dart'
 List<CtlRoute> buildVideoOrganizeCtlRoutes(OpContext context) =>
     buildVideoOrganizeCtlRoutesFor(
       database: () => context.appModel.database,
-      organizer: () => context.appModel.videoFilenameOrganizeService,
+      organizer: () =>
+          context.appModel.downloadCenter.videoFilenameOrganizeService,
       // 审计要看时长；规格缓存是懒探的，缺的那几十个文件现探（服务自带并发闸门）。
       probeDurations: (List<String> paths) => Future.wait(<Future<void>>[
         for (final String path in paths)

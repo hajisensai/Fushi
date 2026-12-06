@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_video_clip.dart';
@@ -488,7 +488,10 @@ void main() {
       );
       final BuildContext ctx = tester.element(block);
       final SrsCardTokens tokens = SrsCardTokens.of(ctx);
-      expect(tokens.apple, apple);
+      expect(
+        tokens.surfaceLadder,
+        apple ? SrsCardSurfaceLadder.grouped : SrsCardSurfaceLadder.tonal,
+      );
       // 例句卡底 = 设计系统表面一档（MD3 surfaceContainer / Apple 分组背景）。
       expect(
         tester.widget<FushiCard>(block).color,

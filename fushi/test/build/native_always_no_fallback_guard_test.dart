@@ -714,7 +714,7 @@ void main() {
       // 旧写法：探测在 try 里、兜底是 catch-all（加载失败的 Error 也被改判成「这一本失败」）。
       // 现在的兜底是 on Exception、接不住加载失败，两样都放回去才是旧写法。
       final List<_Finding> added = mutate(
-        'fushi/lib/src/models/app_model.dart',
+        'fushi/lib/src/models/dictionary_lookup_service.dart',
         RegExp(
           r'final int\? mask = await FushiDicts\.probeDictContent\(probeDir\);',
         ),
@@ -913,7 +913,7 @@ void main() {
       ]);
       // C：漫画，在 try 外创建 Future、在 try 里 await。
       final List<_Finding> c = mutate(
-        'fushi/lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart',
+        'fushi/lib/src/media/manga/reader/page/manga_controller_lookup_target.dart',
         'final List<String> words = await TokenizationService.words(text);',
         (Match m) =>
             'final pending = TokenizationService.words(text);\n'
@@ -994,7 +994,7 @@ void main() {
     test('(y) 经本文件转手函数到入口的兜底改回接全部（BUG-5633）：查词预热 / 逐本导入 / 字体同步都红', () {
       // 查词预热：lookup → 本文件的查词管线 → 词典引擎命令。
       final List<_Finding> warmup = mutate(
-        'fushi/lib/src/models/app_model.dart',
+        'fushi/lib/src/models/dictionary_lookup_service.dart',
         RegExp(
           r"\} on Exception catch \(e, stack\) \{\s*ErrorLogService\.instance\.log\('AppModel\.searchWarmup'",
         ),
