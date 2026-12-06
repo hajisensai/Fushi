@@ -1357,4 +1357,4 @@ SettingsSection _pageTitleSection() {
 
 /// 没选过粗细时此刻生效的档位（随设计系统）。
 PageTitleWeight _pageTitleWeightDefault(SettingsContext settingsContext) =>
-    PageTitleWeight.defaultFor(apple: isGlassDesign(settingsContext.context));
+    PageTitleWeight.defaultOf(settingsContext.context);

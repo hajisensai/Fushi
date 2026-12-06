@@ -272,17 +272,31 @@ GalHookNoticeColors galHookNoticeColors(
       text: _argbWithAlpha(scheme.onInverseSurface, 0xFF),
     );
   }
-  final FushiAppleColors? apple = theme.extension<FushiAppleColors>();
-  if (apple != null) {
-    return (
-      background: _argbWithAlpha(apple.destructive, 0xFF),
-      text: 0xFFFFFFFF,
-    );
-  }
-  return (
-    background: _argbWithAlpha(scheme.errorContainer, 0xFF),
-    text: _argbWithAlpha(scheme.onErrorContainer, 0xFF),
-  );
+  return fushiStyleBySkinTheme<_GalHookErrorNotice>(
+    theme,
+    material: () => _GalHookErrorNotice.material(scheme),
+    apple: () => _GalHookErrorNotice.apple(appleColorsOfTheme(theme)),
+  ).colors;
+}
+
+/// 失败胶囊在两套设计系统下的底色 / 字色：MD3 `errorContainer` / `onErrorContainer`；
+/// Apple 系统 destructive 红底 + 白字。由 [fushiStyleBySkinTheme] 只建其中一套。
+final class _GalHookErrorNotice implements FushiSkinStyle {
+  const _GalHookErrorNotice(this.colors);
+
+  _GalHookErrorNotice.material(ColorScheme scheme)
+    : this((
+        background: _argbWithAlpha(scheme.errorContainer, 0xFF),
+        text: _argbWithAlpha(scheme.onErrorContainer, 0xFF),
+      ));
+
+  _GalHookErrorNotice.apple(FushiAppleColors apple)
+    : this((
+        background: _argbWithAlpha(apple.destructive, 0xFF),
+        text: 0xFFFFFFFF,
+      ));
+
+  final GalHookNoticeColors colors;
 }
 
 /// 下发给 native `show` / `updateStyle` 的工具条主题字段（历史三色另走具名参数）。

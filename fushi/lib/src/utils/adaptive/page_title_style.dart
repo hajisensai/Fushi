@@ -13,6 +13,9 @@ import 'dart:ui' show lerpDouble;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isGlassDesign;
+
 /// 页面大标题字号比例（double，1 = 出厂字号）。
 const String kPageTitleFontScalePrefKey = 'page_title_font_scale';
 
@@ -58,8 +61,9 @@ enum PageTitleWeight {
   final FontWeight fontWeight;
 
   /// 没选过时设置页显示的选中项：MD3 模块页是 w900（特粗），Apple 大标题 w700（粗）。
-  static PageTitleWeight defaultFor({required bool apple}) =>
-      apple ? bold : heavy;
+  /// 按 [context] 所在的设计系统取（判据只在组件层读，设置页不碰皮肤判据）。
+  static PageTitleWeight defaultOf(BuildContext context) =>
+      isGlassDesign(context) ? bold : heavy;
 
   /// 偏好值 → 档位；空串 / 未知值为 null（没选过，跟出厂走）。
   static PageTitleWeight? fromPref(String? value) {

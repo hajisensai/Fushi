@@ -6,8 +6,6 @@ import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
 import 'package:fushi/src/media/video/video_controls_density.dart';
 import 'package:fushi/src/media/video/video_orientation_policy.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -480,24 +478,16 @@ const ValueKey<String> kVideoPortraitToolbarMoreKey = ValueKey<String>(
   'video-portrait-toolbar-more',
 );
 
-/// [FushiFloatingToolbar] 在当前设计系统下的按钮度量：MD3 = 48dp 按钮 + 4 缝、胶囊两端
-/// 各 8，再整体乘胶囊缩放 [kFushiFloatingCapsuleScale]；Apple = bar button 边长
-/// （移动 44）无缝、两端各 4。
+/// [FushiFloatingToolbar] 在当前设计系统下的按钮度量（几何由组件层
+/// [fushiFloatingToolbarRowGeometry] 按设计系统给，页面不读皮肤判据）。
 VideoPortraitToolbarMetrics videoPortraitToolbarMetricsOf(
   BuildContext context,
 ) {
-  if (isGlassDesign(context)) {
-    return VideoPortraitToolbarMetrics(
-      slotWidth: fushiAppleFloatingExtent(context),
-      chromeWidth: 8,
-    );
-  }
-  return const VideoPortraitToolbarMetrics(
-    slotWidth:
-        (kMinInteractiveDimension + kFushiFloatingToolbarItemGap) *
-        kFushiFloatingCapsuleScale,
-    chromeWidth:
-        (2 * kFushiFloatingToolbarPadding - kFushiFloatingToolbarItemGap) *
-        kFushiFloatingCapsuleScale,
+  final ({double slot, double chrome}) row = fushiFloatingToolbarRowGeometry(
+    context,
+  );
+  return VideoPortraitToolbarMetrics(
+    slotWidth: row.slot,
+    chromeWidth: row.chrome,
   );
 }
