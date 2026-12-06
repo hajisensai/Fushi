@@ -61,8 +61,6 @@ import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi_failures/fushi_failures.dart'
-    show NativeLibraryUnavailableError;
 
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;

@@ -65,8 +65,6 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
-import 'package:fushi_failures/fushi_failures.dart'
-    show NativeLibraryUnavailableError;
 
 // ---------------------------------------------------------------- 导入（逻辑）
 
