@@ -28,7 +28,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show miningAudioFormatOf;
@@ -43,6 +42,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart'
     show resolveSystemTtsLanguageTag;
 import 'package:fushi/src/utils/misc/tts_channel.dart';
@@ -321,9 +322,9 @@ class SrsCardTtsAudio {
             voices: () => miningTtsVoiceSourceOf(services()),
             tempo: plan.tempo,
           ),
-      // 本进程的临时会话目录（有锁保护、退出后清扫），不直接落系统临时目录。
-      scratch: () async =>
-          Directory(p.join(scratchSessionDirectory().path, 'fushi_srs_tts')),
+      // 登记过的临时区（[AppStorageArea.srsTtsTemp]，与查词发音的 lookupTtsTemp 同一套
+      // 取法），不在调用点拼目录名。
+      scratch: () => AppPaths.areaDirectory(AppStorageArea.srsTtsTemp),
     );
   }
 
