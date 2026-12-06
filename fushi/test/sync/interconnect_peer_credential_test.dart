@@ -47,31 +47,38 @@ void main() {
   });
 
   group('interconnectTokenFor', () {
-    test('地址行自带的 token 优先于全局键', () {
+    test('只认地址行自带的 token（v185 起没有全局回落）', () {
       expect(
-        interconnectTokenFor(
-          const FushiClientUrl(url: 'u', token: 'own'),
-          'global',
-        ),
+        interconnectTokenFor(const FushiClientUrl(url: 'u', token: 'own')),
         'own',
       );
-    });
-
-    test('行上没有 token 时回落全局键', () {
+      expect(interconnectTokenFor(const FushiClientUrl(url: 'u')), isNull);
       expect(
-        interconnectTokenFor(const FushiClientUrl(url: 'u'), 'global'),
-        'global',
-      );
-    });
-
-    test('两边都空 → null（调用方按未配置凭据处理）', () {
-      expect(
-        interconnectTokenFor(const FushiClientUrl(url: 'u'), null),
+        interconnectTokenFor(const FushiClientUrl(url: 'u', token: '')),
         isNull,
       );
-      expect(interconnectTokenFor(const FushiClientUrl(url: 'u'), ''), isNull);
+    });
+
+    test('设置页「手动填写」显示各行共同的凭据，各行不同则为空', () {
       expect(
-        interconnectTokenFor(const FushiClientUrl(url: 'u', token: ''), ''),
+        interconnectSharedToken(const <FushiClientUrl>[
+          FushiClientUrl(url: 'a', token: 't'),
+          FushiClientUrl(url: 'b', token: 't'),
+        ]),
+        't',
+      );
+      expect(
+        interconnectSharedToken(const <FushiClientUrl>[
+          FushiClientUrl(url: 'a', token: 't'),
+          FushiClientUrl(url: 'b', token: 'u'),
+        ]),
+        isNull,
+      );
+      expect(
+        interconnectSharedToken(const <FushiClientUrl>[
+          FushiClientUrl(url: 'a', token: 't'),
+          FushiClientUrl(url: 'b'),
+        ]),
         isNull,
       );
     });
@@ -97,20 +104,23 @@ void main() {
         reason: '配对 B 不该把 A 的凭据抹掉——这正是 BUG-1550 的根因',
       );
       expect(urls[1].token, 'token-b');
-      // 全局键仍随最后一次配对更新，供行上没有 token 的老条目回落。
-      expect(await repo.getFushiClientToken(), 'token-b');
+      expect(
+        await db.getPref('sync_hibiki_client_token'),
+        isNull,
+        reason: '全局回落键已退役，配对不再写它',
+      );
     });
 
-    test('地址不在列表里时只写全局键，不丢凭据', () async {
+    test('地址不在列表里时什么都不写', () async {
       final FushiDatabase db = _testDb();
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
       await repo.setFushiClientTokenForUrl('http://ghost:8765', 'tok');
-      expect(await repo.getFushiClientToken(), 'tok');
       expect(await repo.getFushiClientUrls(), isEmpty);
+      expect(await db.getPref('sync_hibiki_client_token'), isNull);
     });
 
-    test('手贴 token 清掉各行残留凭据（显式覆盖必须生效）', () async {
+    test('手贴 token 写到每一行（显式覆盖必须生效），清空即清掉各行凭据', () async {
       final FushiDatabase db = _testDb();
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
@@ -124,15 +134,20 @@ void main() {
         ),
       ]);
 
-      await repo.overrideFushiClientToken('pasted');
+      await repo.applyManualFushiClientToken('pasted');
 
-      final List<FushiClientUrl> urls = await repo.getFushiClientUrls();
-      expect(urls.map((FushiClientUrl u) => u.token), everyElement(isNull));
-      expect(await repo.getFushiClientToken(), 'pasted');
-      // 清的只是凭据，地址身份（指纹/展示名/启用位）一个都不能掉。
+      List<FushiClientUrl> urls = await repo.getFushiClientUrls();
+      expect(urls.map((FushiClientUrl u) => u.token), everyElement('pasted'));
+      expect(interconnectSharedToken(urls), 'pasted');
+      // 改的只是凭据，地址身份（指纹/展示名/启用位）一个都不能掉。
       expect(urls[1].fingerprintSha256, 'aa:bb');
       expect(urls[1].deviceName, 'B');
       expect(urls[1].enabled, isTrue);
+
+      await repo.applyManualFushiClientToken(null);
+      urls = await repo.getFushiClientUrls();
+      expect(urls.map((FushiClientUrl u) => u.token), everyElement(isNull));
+      expect(urls, hasLength(2));
     });
   });
 }

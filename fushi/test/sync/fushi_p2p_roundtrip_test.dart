@@ -44,7 +44,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}'),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
 
       final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
       backend.clearCache();

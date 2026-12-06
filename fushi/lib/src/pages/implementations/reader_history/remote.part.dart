@@ -644,7 +644,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   ) async {
     HostIdentityBook<FushiClientUrl> book = HostIdentityBook<FushiClientUrl>(
       const <FushiClientUrl>[],
-      fallbackToken: null,
     );
     try {
       book = await SyncRepository(appModel.database).getHostIdentityBook();

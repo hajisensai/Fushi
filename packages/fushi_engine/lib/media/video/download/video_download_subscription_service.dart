@@ -823,6 +823,7 @@ class VideoDownloadSubscriptionService {
           ),
           targetSourceId: subscription.targetSourceId!,
           subtitlePolicy: _subtitlePolicy(subscription.subtitlePolicy),
+          subtitlePin: subscription.subtitlePin,
           coverUrl: subscription.coverUrl,
         ),
       );

@@ -4,7 +4,6 @@ library;
 
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
-import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart'
     show AiAgentSessionSummary, parseUntrusted;
@@ -16,6 +15,8 @@ import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart'
         kHostAssistantAgentHistoryVersion,
         kHostAssistantReasonsKey;
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart'
+    show kCapabilitiesCallerPairedPeerKey;
 import 'package:http/http.dart' as http;
 
 /// 一台已配对 host 的助手能力。
@@ -247,16 +248,15 @@ class InterconnectAssistantClient {
     }
     final String? groupPin = pin;
     final String? groupName = rawName;
-    // per-peer 口令按组内代表行判定（配对时同步给全组），不看这次碰巧走的那条。
-    final bool pairedToken =
-        (interconnectPeerRepresentativeOf(book, host.anchorUrl)?.token ?? '')
-            .isNotEmpty;
     return probeInterconnectCapability<HostAssistantTarget>(
       _channel(host),
       label: interconnectHostLabel(book, host),
       timeout: _probeTimeout,
       parse: (Map<String, dynamic> caps, FushiClientUrl via) {
         final String? deviceName = via.deviceName ?? groupName;
+        // 用的是不是 host 派给本机的专属口令，由 host 按这次请求的凭据回答：行上存着的
+        // 凭据本身分不出专属口令与手贴 / v1 拿到的共享口令。
+        final bool pairedToken = caps[kCapabilitiesCallerPairedPeerKey] == true;
         final Object? assistant = caps['assistant'];
         if (assistant is! Map) {
           return HostAssistantTarget(

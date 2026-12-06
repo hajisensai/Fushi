@@ -16,7 +16,7 @@
 /// | 2 | `i1/identity` 有声书身份回填；`srt_book_*` 两族进 `srt_books` | s01 |
 /// | 3 | `f5b/state` 其余状态键族进专用表（§10.1 第 3 条） | s01；排在 d2 前，让 d2 一并改写搬进新表的路径值 |
 /// | 4 | `d2/paths` 路径值改写，每张表一段（含 `d2/preferences`、`d2/profile_settings`） | s01、i1、f5b |
-/// | 5 | `i2/state` 有声书偏好键 → 两张表；删 `audiobooks.follow_audio`（死数据，不回填） | s01 |
+/// | 5 | `i2/state` 有声书偏好键 → 两张表；删 `audiobooks.follow_audio`（死数据，不回填） | s01、i1（i1 先把配对行 uid 命名空间的状态键并进正文 bookKey，i2 只按 progressKey 搬） |
 /// | 6 | `h1/progress` 视频进度 → `video_progress`；删 `video_books` 三列 | s01 |
 /// | 7 | `l1/manga` 本地卷进度 → `manga_chapter_states` | s01 |
 /// | 8 | `e3/backfill` 每个来源一段 `e3/source/<id>` | d2、i1 |

@@ -210,6 +210,16 @@ void main() {
   });
 
   group('dl', () {
+    test('import-early：任务 id 进路径、没有请求体参数', () {
+      final CtlRequestSpec spec = build('dl', 'import-early', <String>['j 1']);
+      expect(
+        (spec.method, spec.path),
+        ('POST', '/api/admin/downloads/j%201/import-early'),
+      );
+      expect(spec.body, anyOf(isNull, isEmpty));
+      expect(() => build('dl', 'import-early', <String>[]), usageError());
+    });
+
     test('relocate：--to 移动 / --file + --name 改名，两组恰给一组', () {
       final CtlRequestSpec move = build('dl', 'relocate', <String>[
         'j 1',

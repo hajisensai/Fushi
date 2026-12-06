@@ -23,8 +23,10 @@ Future<SyncRepository> _repo({
   String token = 'tok',
 }) async {
   final SyncRepository repo = SyncRepository(db);
-  await repo.setFushiClientUrls(urls);
-  await repo.setFushiClientToken(token);
+  await repo.setFushiClientUrls(<FushiClientUrl>[
+    for (final FushiClientUrl u in urls)
+      interconnectTokenFor(u) == null ? u.withToken(token) : u,
+  ]);
   return repo;
 }
 

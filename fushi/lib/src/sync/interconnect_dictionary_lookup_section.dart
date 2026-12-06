@@ -16,16 +16,14 @@ import 'package:material_ui/material_ui.dart';
 
 /// 把 [hostId]（[HostIdentity.key]）这台 host 的**全部地址**的
 /// 「用它查词典」改成 [enabled]，其余地址原样（经 `copyWith`，指纹 / 令牌 / 学习标记
-/// 都保留）。没有变化时原样返回 [urls]。地址按 [HostIdentity.of] 归到 host
-/// （[fallbackToken] 是全局配对凭据）。
+/// 都保留）。没有变化时原样返回 [urls]。地址按 [HostIdentity.of] 归到 host。
 List<FushiClientUrl> withInterconnectHostLookupEnabled(
   List<FushiClientUrl> urls,
   String hostId,
-  bool enabled, {
-  required String? fallbackToken,
-}) {
+  bool enabled,
+) {
   final HostIdentityBook<FushiClientUrl> book =
-      HostIdentityBook<FushiClientUrl>(urls, fallbackToken: fallbackToken);
+      HostIdentityBook<FushiClientUrl>(urls);
   bool ofHost(FushiClientUrl u) => book.identityOf(u)?.key == hostId;
   if (!urls.any(
     (FushiClientUrl u) => ofHost(u) && u.lookupEnabled != enabled,
@@ -59,18 +57,13 @@ List<FushiClientUrl> interconnectIdentifiedHosts(
 Future<void> applyInterconnectHostLookupIntent({
   required String hostId,
   required bool enabled,
-  required String? fallbackToken,
   required Future<void> Function(
     List<FushiClientUrl> Function(List<FushiClientUrl> current) transform,
   )
   mutateUrls,
 }) => mutateUrls(
-  (List<FushiClientUrl> current) => withInterconnectHostLookupEnabled(
-    current,
-    hostId,
-    enabled,
-    fallbackToken: fallbackToken,
-  ),
+  (List<FushiClientUrl> current) =>
+      withInterconnectHostLookupEnabled(current, hostId, enabled),
 );
 
 /// 设置页「查词 › 词典服务器」那行的副标题：在用的服务器（一台写名字、多台写台数）；
@@ -194,7 +187,7 @@ class InterconnectDictionaryLookupSection extends StatelessWidget {
     super.key,
   });
 
-  /// 配对列表（全部地址 + 全局凭据）。按 host（[HostIdentity.of]）归组后每台一组。
+  /// 配对列表（全部地址行，凭据在行上）。按 host（[HostIdentity.of]）归组后每台一组。
   final HostIdentityBook<FushiClientUrl> book;
   final Map<String, InterconnectHostDictionarySummary> summaries;
 

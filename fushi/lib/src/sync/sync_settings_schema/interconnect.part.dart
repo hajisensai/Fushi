@@ -171,12 +171,9 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   late final FocusNode _tokenFocus;
   List<FushiClientUrl> _urls = <FushiClientUrl>[];
 
-  /// 库里存的全局配对凭据（输入框里正在改的不算）：与 [_urls] 一起定每行的 host 身份。
-  String? _storedToken;
-
   /// [_urls] 的身份账本（[HostIdentity.of]）。
   HostIdentityBook<FushiClientUrl> get _book =>
-      HostIdentityBook<FushiClientUrl>(_urls, fallbackToken: _storedToken);
+      HostIdentityBook<FushiClientUrl>(_urls);
   // url -> last test-connection result (null = not tested this session).
   final Map<String, bool> _reachable = <String, bool>{};
   // 53NT7G_tSO：url -> 上一次测试失败的**原因**（凭据被拒 / 证书未记录 / 超时 / 连不上）。
@@ -253,20 +250,24 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   /// 意义，而 [_load] / [_reloadFromStore] 在自己的 setState 里已同步过
   /// [_tokenPresent]，所以那两条路径进到这里时值相同、直接 no-op，不会嵌套 setState。
   void _onTokenTextChanged() {
-    final bool present = _tokenController.text.trim().isNotEmpty;
+    final bool present = _credentialPresent;
     if (present == _tokenPresent || !mounted) return;
     setState(() => _tokenPresent = present);
   }
 
+  /// 「已连接」的判据：输入框里有凭据，或配对列表里有地址带着行内凭据（各行凭据不同
+  /// 时输入框为空，但照样是已配对）。
+  bool get _credentialPresent =>
+      _tokenController.text.trim().isNotEmpty ||
+      _urls.any((FushiClientUrl u) => interconnectTokenFor(u) != null);
+
   Future<void> _load() async {
     final List<FushiClientUrl> urls = await _repo.getFushiClientUrls();
-    final String? token = await _repo.getFushiClientToken();
     if (!mounted) return;
     setState(() {
       _urls = urls;
-      _storedToken = token;
-      _tokenController.text = token ?? '';
-      _tokenPresent = _tokenController.text.trim().isNotEmpty;
+      _tokenController.text = interconnectSharedToken(urls) ?? '';
+      _tokenPresent = _credentialPresent;
       _loaded = true;
     });
     _syncSettings(
@@ -304,7 +305,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     await applyInterconnectHostLookupIntent(
       hostId: hostId,
       enabled: enabled,
-      fallbackToken: await _repo.getFushiClientToken(),
+
       mutateUrls: _mutateUrls,
     );
     if (mounted) setState(() {});
@@ -356,15 +357,13 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   /// it has no focus, so we never clobber text the user is actively typing.
   Future<void> _reloadFromStore() async {
     final List<FushiClientUrl> urls = await _repo.getFushiClientUrls();
-    final String? token = await _repo.getFushiClientToken();
     if (!mounted) return;
     setState(() {
       _urls = urls;
-      _storedToken = token;
       if (!_tokenFocus.hasFocus) {
-        _tokenController.text = token ?? '';
+        _tokenController.text = interconnectSharedToken(urls) ?? '';
       }
-      _tokenPresent = _tokenController.text.trim().isNotEmpty;
+      _tokenPresent = _credentialPresent;
     });
     _syncSettings(widget.settingsContext)
       // 按 host 计数：同一台机器的多条地址（LAN / IPv6 / 组网）只算一台。
@@ -525,9 +524,9 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   Future<void> _saveToken() async {
     try {
       final String token = _tokenController.text.trim();
-      // BUG-1550：手贴 token 是用户的显式覆盖动作，同一次写入压过各地址行上残留的
-      // per-peer token。
-      await _repo.overrideFushiClientToken(token.isEmpty ? null : token);
+      // BUG-1550：手贴 token 是用户的显式覆盖动作，写到每一行（压过各行原有的
+      // per-peer token；v185 起没有全局回落键）。
+      await _repo.applyManualFushiClientToken(token.isEmpty ? null : token);
     } catch (e, stack) {
       ErrorLogService.instance.log('SyncConfig.saveFushiToken', e, stack);
     }
@@ -882,8 +881,8 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
 
   Future<void> _testAll() async {
     // BUG-1693：这里不再先调 [_saveToken]——它带着 BUG-1550 的显式覆盖语义
-    // （落全局键 + **清掉全部地址行的 per-peer token**），让「测试连接」变成一次
-    // 静默的凭据改写。手动输入路径的 onChanged 已逐次落库，此处没有要补存的东西。
+    // （把手贴凭据写进**全部地址行**、顶掉各行配对签发的 per-peer token），让「测试
+    // 连接」变成一次静默的凭据改写。手动输入路径的 onChanged 已逐次落库，此处没有要补存的东西。
     if (_urls.isEmpty) {
       if (mounted) _showSnackBar(context, t.sync_connection_failed);
       return;
@@ -896,14 +895,12 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       }
       return;
     }
-    final String globalToken = _tokenController.text.trim();
     setState(() => _isTesting = true);
     for (final FushiClientUrl u in targets) {
-      // BUG-1693：凭据逐地址取（行上 per-peer token 优先、回落全局键），与全部
-      // 真实同步消费点的 BUG-1550 规则一致。旧实现拿全局键测每一台：配对第二台
-      // 后全局键被覆写，第一台恒被误报失败；全局键为空时更是整体早退，哪怕各
-      // 地址行都带着自己的有效凭据。
-      final String? token = interconnectTokenFor(u, globalToken);
+      // BUG-1693：凭据逐地址取（行内 per-peer token；v185 起没有全局回落键），与
+      // 全部真实同步消费点的 BUG-1550 规则一致。旧实现拿全局键测每一台：配对第二台
+      // 后全局键被覆写，第一台恒被误报失败。
+      final String? token = interconnectTokenFor(u);
       bool ok = false;
       String? reason = token == null ? t.sync_err_not_paired : null;
       if (token != null) {
@@ -1196,7 +1193,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
           // 现在改为：已连接就只显示状态，原始令牌收进「手动填写」折叠项——手动粘贴对端令牌
           // 连接的回退路径仍在，只是不再和 host 端令牌摆成两个对不上的数字。per-peer 签发/
           // 鉴权/按设备吊销等后端安全机制一概不动。
-          // 全局 token 是回退凭据，删光对端不会清它；没有任何对端时谈不上「已连接」。
+          // 输入框里可能还留着手贴的凭据；没有任何对端时谈不上「已连接」。
           if (_tokenPresent && _urls.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -1325,6 +1322,13 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
       );
       // TODO-961 M1b: 上报本机稳定 deviceId，host 据此发 per-peer token 并落库。
       final String clientDeviceId = await _pairRepo.getOrCreateDeviceId();
+      // 重配一条已带凭据的地址：向 host 取证「它是不是旧凭据的签发者」，有证据才把
+      // 只有凭据作用域的老 host 的其余地址一起换新（design-b5-host-repair-evidence）。
+      final String? previous = await interconnectPreviousCredential(
+        _pairRepo,
+        baseUrl,
+        reassignOwner: owner.reassign,
+      );
       final FushiPairV2Outcome outcome = await client.pair(
         deviceName: await _localDeviceName(),
         // 仅当 host 回报 pinRequired 时才被调用；LAN 免 PIN 全程不弹 PIN 框。
@@ -1332,10 +1336,14 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
         clientDeviceId: clientDeviceId,
         // 证明 deviceId 真是本机：host 只给证明过设备钥匙的 peer「我的设备」资格。
         deviceKey: await _pairRepo.getOrCreateInterconnectDeviceKey(),
+        previousCredential: previous,
       );
       if (!mounted) return;
       switch (outcome) {
-        case FushiPairV2Success(:final String token):
+        case FushiPairV2Success(
+          :final String token,
+          :final bool previousCredentialProven,
+        ):
           message = await _onPairSuccess(
             baseUrl,
             token,
@@ -1343,6 +1351,10 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
             hostId: hostId,
             owner: owner,
             deviceName: deviceName,
+            evidence: interconnectIssueEvidence(
+              previous,
+              proven: previousCredentialProven,
+            ),
           );
         case FushiPairV2Failure(:final String reason):
           // 'cancelled' = 用户在 PIN 输入框点了取消，静默收场不弹提示。
@@ -1526,10 +1538,11 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
     String? hostId,
     _AddressOwnerDecision owner = const _AddressOwnerDecision.keep(),
     String? deviceName,
+    IssuedCredentialEvidence? evidence,
   }) async {
     // 与扫码 / 深链配对同一份落库（[recordInterconnectPairing]）：
-    // BUG-1550：per-peer token 落在**这条地址**上（同时写全局键作老配置回落）。
-    // 只写全局键会让「配对第二台对端」把第一台的凭据覆盖掉，而第一台地址仍排在
+    // BUG-1550：per-peer token 落在**这条地址**上（v185 起没有全局键）。共用一份
+    // 全局键会让「配对第二台对端」把第一台的凭据覆盖掉，而第一台地址仍排在
     // 候选前列且可达 → 拿着别人的 token 撞 401 → 整个互联瘫痪。
     // 53NT7G_tSO：重新配对会作废本机在这台 host 上的旧 token，新 token 要落到这台
     // host 的全部地址（内网 / 外网 / IPv6 …），否则其余地址一律 401。
@@ -1542,6 +1555,7 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
         deviceName: deviceName,
         hostId: hostId,
         reassignOwner: owner.reassign,
+        evidence: evidence,
       );
     } on FushiFingerprintMismatchException catch (e, stack) {
       ErrorLogService.instance.log('PairV2.fingerprintChanged', e, stack);
@@ -2387,6 +2401,19 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
 
     String message;
     try {
+      // v1 只有老 host：签发前用这条地址的旧凭据做一次带鉴权请求取证（a）——POST
+      // /api/pair 一旦签发，同一台 host 上的旧凭据可能已作废，事后就问不出来了。
+      final String? previous = await interconnectPreviousCredential(
+        repo,
+        baseUrl,
+        reassignOwner: owner.reassign,
+      );
+      // v1 只走明文：没有钉扎指纹。
+      final bool proven =
+          previous != null &&
+          await probeInterconnectRouteCredential(
+            InterconnectRoute(baseUrl: baseUrl, token: previous),
+          );
       final http.Response resp = await http
           .post(
             Uri.parse('$baseUrl/api/pair'),
@@ -2413,6 +2440,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
             token,
             hostId: hostId,
             reassignOwner: owner.reassign,
+            evidence: interconnectIssueEvidence(previous, proven: proven),
           );
           await _reconcileAfterAddressReassign(baseUrl, owner);
           // BUG-1693：与 v2 路径一致——拿到 token（配对成功）才落「互联已启用」。

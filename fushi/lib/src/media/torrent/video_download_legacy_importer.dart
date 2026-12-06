@@ -173,8 +173,10 @@ enum LegacyImportIssueKind {
   /// 目录里有导入清单之外的旧文件（不是本次已提交的导入处理过的）：原地不动，不归档。
   unlistedFile,
 
-  /// 旧版钉选的 Jimaku 条目没有带过来：新管线没有「钉选条目」这个概念（拍板台
-  /// `design-b3-n1-jimaku-pin`），原文件留在 `legacy_import_archive/`。
+  /// 旧**计划**钉选的 Jimaku 条目没有带过来：旧计划导成 legacy 整理形态，它的字幕阶段
+  /// 只安装导入的暂存行、不再去搜，钉选无处生效（订阅的钉选照常带进
+  /// `subtitle_pin_json`，见 [_LegacySubscriptionRules.jimakuPin]）。原文件留在
+  /// `legacy_import_archive/`。
   subtitlePinDropped,
 
   /// 导进来的订阅过不了订阅服务的配置校验，已停用（消息是校验分类）。
@@ -442,14 +444,6 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         }
         importedSubscriptions++;
         importedSubscriptionItems += imported.items;
-        if (subscription.jimakuEntryId != null) {
-          droppedJimakuPins++;
-          issue(
-            LegacyImportIssueKind.subtitlePinDropped,
-            file.fileName,
-            'pinned Jimaku entry ${subscription.jimakuEntryId} was not carried over',
-          );
-        }
         final VideoDownloadSubscriptionConfigIssue? disabled = imported.issue;
         if (disabled != null) {
           disabledSubscriptions++;
@@ -482,14 +476,6 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
             targetSourceId,
           );
       convertedLegacyRows++;
-      if (rules.jimakuPinned) {
-        droppedJimakuPins++;
-        issue(
-          LegacyImportIssueKind.subtitlePinDropped,
-          row.subscriptionId,
-          'pinned Jimaku entry was not carried over',
-        );
-      }
       if (disabled != null) {
         disabledSubscriptions++;
         issue(
@@ -856,7 +842,7 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
               .stored,
         ),
         // legacy 整理策略的字幕阶段只安装导入的暂存行（管线 `_installLegacyStagedSubtitles`），
-        // 不再去搜：`pending`（钉了条目、还没下）的计划没有暂存行，钉选按
+        // 不再去搜：`pending`（钉了条目、还没下）的计划没有暂存行，钉选无处生效，按
         // [_dropsJimakuPin] 记进账本，字幕阶段直接放行。
         subtitlePolicy: Value<String>(
           discoveryKind != null ||
@@ -965,6 +951,7 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
           const LibraryVideoOrganization().stored,
         ),
         subtitlePolicy: Value<String>(rules.subtitlePolicy),
+        subtitlePin: Value<VideoDownloadSubtitlePin?>(rules.jimakuPin),
         enabled: const Value<bool>(false),
         lastCheckedAt: Value<int?>(subscription.lastCheckedAtMs),
         lastMatchedAt: Value<int?>(subscription.lastMatchedAtMs),
@@ -1030,6 +1017,7 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
           const LibraryVideoOrganization().stored,
         ),
         subtitlePolicy: Value<String>(rules.subtitlePolicy),
+        subtitlePin: Value<VideoDownloadSubtitlePin?>(rules.jimakuPin),
         claimedBy: const Value<String?>(null),
         claimExpiresAt: const Value<int?>(null),
         retryCount: const Value<int>(0),
@@ -1137,9 +1125,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     return '${error.runtimeType}: $text';
   }
 
-  /// 旧计划钉了 Jimaku 条目、字幕还没下（`pending`）：条目钉选带不过来（新管线没有
-  /// 「钉选条目」，拍板台 `design-b3-n1-jimaku-pin`）。已下好的字幕作为暂存行导入，条目
-  /// id 留在 `selectedSubtitleId` 里，不算丢。
+  /// 旧计划钉了 Jimaku 条目、字幕还没下（`pending`）：条目钉选带不过来（legacy 整理形态
+  /// 的字幕阶段只装暂存行、不搜，见 [LegacyImportIssueKind.subtitlePinDropped]）。已下好的
+  /// 字幕作为暂存行导入，条目 id 留在 `selectedSubtitleId` 里，不算丢。
   static bool _dropsJimakuPin(LegacyDownloadPlan plan) =>
       plan.jimakuEntryId != null &&
       plan.subtitleStatus == LegacyDownloadPlan.subtitlePending;
@@ -1282,7 +1270,7 @@ final class _LegacySubscriptionRules {
     required this.resolution,
     required this.trustedOnly,
     required this.nyaaCategory,
-    required this.jimakuPinned,
+    required this.jimakuPin,
     required this.startAfterEpisode,
   });
 
@@ -1293,7 +1281,10 @@ final class _LegacySubscriptionRules {
     resolution: subscription.resolution,
     trustedOnly: subscription.trustedOnly,
     nyaaCategory: subscription.category,
-    jimakuPinned: subscription.jimakuEntryId != null,
+    jimakuPin: _jimakuPin(
+      subscription.jimakuEntryId,
+      subscription.jimakuLanguage,
+    ),
     startAfterEpisode: subscription.startAfterEpisode,
   );
 
@@ -1320,7 +1311,10 @@ final class _LegacySubscriptionRules {
       resolution: text('resolution'),
       trustedOnly: raw['trustedOnly'] == true,
       nyaaCategory: text('nyaaCategory') ?? '',
-      jimakuPinned: raw['jimakuEntryId'] is int,
+      jimakuPin: _jimakuPin(
+        raw['jimakuEntryId'] is int ? raw['jimakuEntryId'] as int : null,
+        text('jimakuLanguage'),
+      ),
       startAfterEpisode: row.startAfterEpisode,
     );
   }
@@ -1333,7 +1327,19 @@ final class _LegacySubscriptionRules {
 
   /// 旧版投给 Nyaa 搜索的分类参数（`1_0` 之类）。
   final String nyaaCategory;
-  final bool jimakuPinned;
+
+  /// 旧订阅钉的 Jimaku 条目 + 语言，原样成为新订阅的字幕条目钉选（v185
+  /// `subtitle_pin_json`，拍板台 `design-b3-n1-jimaku-pin`）；订阅派生的每一集继承它。
+  final VideoDownloadSubtitlePin? jimakuPin;
+
+  static VideoDownloadSubtitlePin? _jimakuPin(int? entryId, String? language) =>
+      entryId == null
+      ? null
+      : VideoDownloadSubtitlePin(
+          provider: VideoSubtitlePinProvider.jimaku,
+          entryId: '$entryId',
+          language: language,
+        );
 
   /// 旧版语义：只要**这一集之后**的集（`episode <= anchor` 跳过）。
   final int? startAfterEpisode;
@@ -1363,10 +1369,9 @@ final class _LegacySubscriptionRules {
     return anchor == null ? null : anchor + 1;
   }
 
-  /// 旧版钉了 Jimaku 条目 = 要字幕；钉选本身带不过来（见
-  /// [LegacyImportIssueKind.subtitlePinDropped]），按新管线的「尽力」字幕下载。没钉就
-  /// 不下字幕，与旧版一致。
-  String get subtitlePolicy => jimakuPinned ? 'bestEffort' : 'none';
+  /// 旧版钉了 Jimaku 条目 = 要字幕：按新管线的「尽力」字幕下载，只在钉的条目里找
+  /// （[jimakuPin]）。没钉就不下字幕，与旧版一致。
+  String get subtitlePolicy => jimakuPin != null ? 'bestEffort' : 'none';
 }
 
 /// 一条旧订阅的导入结果。

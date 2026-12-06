@@ -6318,16 +6318,17 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       );
       final SrsStringColumn id = n.strings('id');
       final SrsStringColumn sort = n.strings('sort_field');
+      // 只有缓存里有这条笔记、排序字段却为空的才退到内容；不存在的 ID 不多读一次。
+      final List<String> blank = <String>[];
       for (int i = 0; i < n.rows; i++) {
         final String text = sort[i].trim();
-        if (text.isNotEmpty) sortOf[id[i]] = text;
+        if (text.isNotEmpty) {
+          sortOf[id[i]] = text;
+        } else {
+          blank.add(id[i]);
+        }
       }
-      sortOf.addAll(
-        await _contentLabelsOf(<String>[
-          for (final String id in wanted)
-            if (!sortOf.containsKey(id)) id,
-        ]),
-      );
+      sortOf.addAll(await _contentLabelsOf(blank));
     }
     return (
       cards: <String, String>{

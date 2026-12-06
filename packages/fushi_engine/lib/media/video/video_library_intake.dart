@@ -34,6 +34,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
+import 'package:fushi_engine/media/source_library/source_entry_store.dart'
+    show SourceEntryStore;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
 import 'package:fushi_engine/media/video/external_video.dart'
@@ -552,20 +554,20 @@ class VideoLibraryIntake {
     if (items.isEmpty && alongside == null) {
       return const <VideoAdmissionOutcome>[];
     }
-    final _Snapshot snapshot = await _Snapshot.load(_db);
+    final _AdmissionBatch batch = _AdmissionBatch(_db, sourceId: sourceId);
     if (atomicity == VideoAdmissionAtomicity.allOrNothing) {
       // 整批两段：解析（含调用方 prepare 与文件 IO）全在事务外，落库一个事务。
       final List<_Plan> plans = <_Plan>[];
       for (final VideoAdmission item in items) {
         onItem?.call(item.path);
-        plans.add(await _resolve(item, snapshot, sourceId, claim));
+        plans.add(await _resolve(item, batch, sourceId, claim));
       }
       final List<VideoAdmissionOutcome> outcomes = await _db.transaction(
         () async {
           final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[
             for (final _Plan plan in plans) await _commit(plan, sourceId),
           ];
-          await _applyMovesAndOwnership(snapshot, sourceId);
+          await _applyMovesAndOwnership(batch, sourceId);
           if (alongside != null) await alongside(outcomes);
           return outcomes;
         },
@@ -577,12 +579,13 @@ class VideoLibraryIntake {
     }
     // 逐条交替：一条解析完立刻在它自己的事务里落库（与旧扫描器「解析一条落一行」同），
     // 书架逐条出现，峰值内存不随批大小涨，中途崩溃 / 取消时已落成的行留着。跨条的决定
-    // （taken / uidByPath / moves / merges）照旧记在共用快照里，搬家与归属在循环后一次结算。
+    // （占用的 uid / 认领的路径 / moves / merges）记在共用的 [_AdmissionBatch] 里，搬家与归属
+    // 在循环后一次结算。
     final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[];
     for (final VideoAdmission item in items) {
       onItem?.call(item.path);
       try {
-        final _Plan plan = await _resolve(item, snapshot, sourceId, claim);
+        final _Plan plan = await _resolve(item, batch, sourceId, claim);
         outcomes.add(await _db.transaction(() => _commit(plan, sourceId)));
         await _discardRedundantCopy(plan);
       } on DatabaseWorkCancelledException {
@@ -597,7 +600,7 @@ class VideoLibraryIntake {
         );
       }
     }
-    await _applyMovesAndOwnership(snapshot, sourceId);
+    await _applyMovesAndOwnership(batch, sourceId);
     if (alongside != null) await alongside(outcomes);
     return outcomes;
   }
@@ -606,7 +609,7 @@ class VideoLibraryIntake {
   /// [_commit] 只写库——库根在网络盘上时（BUG-3756）读文件首尾不占写锁。
   Future<_Plan> _resolve(
     VideoAdmission item,
-    _Snapshot s,
+    _AdmissionBatch s,
     int? sourceId,
     VideoSourceClaim claim,
   ) async {
@@ -625,20 +628,19 @@ class VideoLibraryIntake {
     };
   }
 
-  /// 一条请求的身份解析（读库快照 + 文件判据 + 调用方的 prepare，不写库）。
+  /// 一条请求的身份解析（按需读库 + 文件判据 + 调用方的 prepare，不写库）。
   Future<_Plan> _resolveIdentity(
     VideoAdmission item,
-    _Snapshot s,
+    _AdmissionBatch s,
     int? sourceId,
     VideoSourceClaim claim,
   ) async {
     final String path = item.path;
-    final String key = normalizeVideoPath(path);
     final bool physical =
         item is LocalVideoFileAdmission || item is DiscTitleAdmission;
     switch (item.identity) {
       case VideoUidIdentity(:final String uid):
-        final VideoBookRow? existing = s.byUid[uid];
+        final VideoBookRow? existing = await s.existingRow(uid);
         if (existing != null && !physical) {
           return _Plan.reuse(
             item,
@@ -661,7 +663,7 @@ class VideoLibraryIntake {
       case FreshVideoIdentity(:final String? uidBase):
         return _create(item, s, uidBase);
       case VideoPathIdentity(:final String? uidBase):
-        return await _resolveByPath(item, s, key, sourceId, claim) ??
+        return await _resolveByPath(item, s, sourceId, claim) ??
             await _create(item, s, uidBase);
       case VideoContentIdentity(:final String? uidBase):
         if (item is! LocalVideoFileAdmission) {
@@ -671,7 +673,7 @@ class VideoLibraryIntake {
             'VideoContentIdentity only identifies local video files',
           );
         }
-        return await _resolveByPath(item, s, key, sourceId, claim) ??
+        return await _resolveByPath(item, s, sourceId, claim) ??
             await _resolveByContent(item, s, sourceId, claim) ??
             await _create(item, s, uidBase);
     }
@@ -681,33 +683,27 @@ class VideoLibraryIntake {
   /// 先认搬家，再认同路径已在库的行；都不是为 null。
   Future<_Plan?> _resolveByPath(
     VideoAdmission item,
-    _Snapshot s,
-    String key,
+    _AdmissionBatch s,
     int? sourceId,
     VideoSourceClaim claim,
   ) async {
     final bool physical =
         item is LocalVideoFileAdmission || item is DiscTitleAdmission;
-    final String? liveUid = s.uidByPath[key];
+    final String? liveUid = await s.uidAtPath(item.path);
     if (item is LocalVideoFileAdmission) {
-      final _Plan? moved = await _resolveMove(
-        item,
-        s,
-        key: key,
-        liveUid: liveUid,
-      );
+      final _Plan? moved = await _resolveMove(item, s, liveUid: liveUid);
       if (moved != null) return moved;
     }
     if (liveUid == null) return null;
-    final VideoBookRow? row = s.byUid[liveUid];
+    final VideoBookRow? row = await s.existingRow(liveUid);
     if (item is LocalVideoFileAdmission &&
         item.transientCopy != null &&
         row != null) {
       return _resolveVolatileRow(item, s, row);
     }
-    if (physical) s.considerReown(liveUid, item.path, sourceId);
+    if (physical) await s.considerReown(liveUid, item.path, sourceId);
     if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
-      s.claimIfUnowned(liveUid);
+      await s.claimIfUnowned(liveUid);
     }
     return _Plan.reuse(
       item,
@@ -723,7 +719,7 @@ class VideoLibraryIntake {
   /// （同名的另一个文件覆盖了这个路径）时不认，交给按内容认身份 / 新建，为 null。
   Future<_Plan?> _resolveVolatileRow(
     LocalVideoFileAdmission item,
-    _Snapshot s,
+    _AdmissionBatch s,
     VideoBookRow row,
   ) async {
     final VideoContentFingerprintRow? known = (await s.fingerprints(
@@ -749,7 +745,7 @@ class VideoLibraryIntake {
   /// [videoRowFilePresence]）。都没有为 null。
   Future<_Plan?> _resolveByContent(
     LocalVideoFileAdmission item,
-    _Snapshot s,
+    _AdmissionBatch s,
     int? sourceId,
     VideoSourceClaim claim,
   ) async {
@@ -759,7 +755,7 @@ class VideoLibraryIntake {
       _db,
     )).values) {
       if (known.fileSizeBytes != size) continue;
-      final VideoBookRow? row = s.byUid[known.bookUid];
+      final VideoBookRow? row = await s.existingRow(known.bookUid);
       if (row == null || !isVideoContentFingerprintCandidate(row)) continue;
       if (!await _sameContent(known, row, item.path)) continue;
       final String rowPath = rootRegistry.localPathOrEmpty(row.videoPath);
@@ -770,7 +766,7 @@ class VideoLibraryIntake {
         return _planMove(item, s, row);
       }
       if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
-        s.claimIfUnowned(row.bookUid);
+        await s.claimIfUnowned(row.bookUid);
       }
       // 不变量：按内容认回的行，路径一定不是这次交来的文件。路径对得上的行在
       // [_resolveByPath] 已交给 [_resolveVolatileRow]，那边只在内容 different 时放手，
@@ -851,14 +847,12 @@ class VideoLibraryIntake {
 
   Future<_Plan> _create(
     VideoAdmission item,
-    _Snapshot s,
+    _AdmissionBatch s,
     String? uidBase,
   ) async {
-    final String uid = coreUniqueVideoBookUid(
+    final String uid = await s.takeUid(
       uidBase ?? singleVideoBookUid(item.path),
-      s.taken,
     );
-    s.taken.add(uid);
     final String stored = await _settledPath(item, uid);
     final VideoRowDraft draft = await item.prepare(uid, null);
     s.claimPath(normalizeVideoPath(stored), uid);
@@ -871,12 +865,12 @@ class VideoLibraryIntake {
   /// 不算：扫描不回收已删文件的行，删掉 A 剧再放进 B 剧的 `01.mkv` 时旧文件同样不在。
   Future<_Plan?> _resolveMove(
     LocalVideoFileAdmission item,
-    _Snapshot s, {
-    required String key,
+    _AdmissionBatch s, {
     required String? liveUid,
   }) async {
-    final VideoBookRow? candidate =
-        s.moveCandidates[singleVideoBookUid(item.path)];
+    final VideoBookRow? candidate = await s.moveCandidate(
+      singleVideoBookUid(item.path),
+    );
     if (candidate == null || candidate.bookUid == liveUid) return null;
     final VideoMoveEvidence evidence = await videoRowMoveEvidence(
       candidate,
@@ -889,7 +883,7 @@ class VideoLibraryIntake {
       fullContentOf: contentProbe.full,
     );
     if (evidence == VideoMoveEvidence.none) return null;
-    s.moveCandidates.remove(singleVideoBookUid(item.path));
+    s.spendMoveCandidate(singleVideoBookUid(item.path));
     if (liveUid != null) {
       // 修复前已经建出了 `X (2)`：把旧行并进在世的那一行再删旧行。
       s.merges.add((stale: candidate, liveUid: liveUid));
@@ -903,10 +897,10 @@ class VideoLibraryIntake {
   /// 新位置有字幕时才跟着换。临时副本先收进 [candidate] 的持久目录再改指。
   Future<_Plan> _planMove(
     LocalVideoFileAdmission item,
-    _Snapshot s,
+    _AdmissionBatch s,
     VideoBookRow candidate,
   ) async {
-    s.moveCandidates.remove(candidate.bookUid);
+    s.spendMoveCandidate(candidate.bookUid);
     final String stored = await _settledPath(item, candidate.bookUid);
     final String oldVideoPath = rootRegistry.localPathOrEmpty(
       candidate.videoPath,
@@ -973,7 +967,7 @@ class VideoLibraryIntake {
         final VideoBookRow? raced = await _db.getVideoBookByBookUid(uid);
         if (raced != null) {
           switch (item) {
-            // 外部身份的引用：快照之后别的写手先建了同一个身份，就是它。
+            // 外部身份的引用：解析之后别的写手先建了同一个身份，就是它。
             case RemoteVideoReferenceAdmission()
                 when item.identity is VideoUidIdentity:
               return VideoAdmitted(
@@ -986,7 +980,7 @@ class VideoLibraryIntake {
             case LocalVideoFileAdmission() || DiscTitleAdmission()
                 when item.identity is VideoUidIdentity:
               break;
-            // 快照之后别的写手占了这个派生 uid：不覆盖别人的行。
+            // 解析之后别的写手占了这个派生 uid：不覆盖别人的行。
             default:
               throw StateError('video book_uid taken concurrently: $uid');
           }
@@ -1031,7 +1025,7 @@ class VideoLibraryIntake {
 
   /// 一批里认出的搬家一次迁全部按路径关联的列，再把改指 / 归属错位的行归到本源；
   /// 无归属的复用行按 [VideoSourceClaim] 认领；并掉修复前建出的重复行。
-  Future<void> _applyMovesAndOwnership(_Snapshot s, int? sourceId) async {
+  Future<void> _applyMovesAndOwnership(_AdmissionBatch s, int? sourceId) async {
     await s.settleReowns(_db);
     if (s.movedUids.isNotEmpty) {
       await _repo.applyMediaFileMoves(moved: MovedMediaFiles(s.moves));
@@ -1225,34 +1219,109 @@ final class _Plan {
       _Plan._withFingerprint(this, fingerprint);
 }
 
-/// 一批请求共用的库快照与本批累积的决定（同一批里同一路径第二次出现复用第一次）。
-final class _Snapshot {
-  _Snapshot._(List<VideoBookRow> rows)
-    : byUid = <String, VideoBookRow>{
-        for (final VideoBookRow r in rows) r.bookUid: r,
-      },
-      taken = <String>{for (final VideoBookRow r in rows) r.bookUid},
-      uidByPath = <String, String>{},
-      moveCandidates = <String, VideoBookRow>{} {
-    for (final VideoBookRow r in rows) {
-      // 同一路径多行时认第一行（与旧的「扫到第一个就停」一致）。
-      uidByPath.putIfAbsent(
-        normalizeVideoPath(rootRegistry.localPathOrEmpty(r.videoPath)),
-        () => r.bookUid,
-      );
-      moveCandidates[r.bookUid] = r;
+/// 一批请求共用的判定状态：库里已有的行**按需查**（BUG-5785，拍板台
+/// `design-b3-e3-video-listall` 方案 a），本批自己做下的决定记在这里、跨条可见（同一批里
+/// 同一路径第二次出现复用第一次）。
+///
+/// 不整表读 `video_books`：按 uid 是主键查，防撞名是同名族的主键范围查
+/// （[FushiDatabase.videoBookUidsInFamily]）。按路径先查本来源的成员表
+/// （`source_entries` 主键 `(source_id, rel)` → `media_uid` = `book_uid`，再按 uid 主键取行
+/// 核对路径）——重扫时本来源已入库的文件都在这一步命中，不扫 `video_books`；成员表没命中的
+/// （新文件、跨来源 / 无来源的旧行、合集里的一集）才走库内形态等值查
+/// （[FushiDatabase.videoBooksAtStoredPaths]，D2 之后来源根 / 受管根下的路径是规范的
+/// `fushi-src://` / `fushi-root://`，跨来源、无来源的旧行同样查得到）。
+final class _AdmissionBatch {
+  _AdmissionBatch(this._db, {required int? sourceId}) : _sourceId = sourceId;
+
+  final FushiDatabase _db;
+
+  /// 本批入库所属的来源；null（手动导入等）时没有成员表可查。
+  final int? _sourceId;
+
+  /// 本批新建占用的 uid。判「库里已有的行」时不算它们（它们是这一批的决定，与按批开始时
+  /// 的库认身份同一口径），防撞名时算。
+  final Set<String> _createdUids = <String>{};
+
+  /// 本批认领的归一路径 → uid（新建 / 改指 / 显式身份写入），先于库里的行。
+  final Map<String, String> _claimedPaths = <String, String>{};
+
+  /// 本批已认领过的搬家候选（一行只搬一次）。
+  final Set<String> _spentMoveCandidates = <String>{};
+
+  /// 库里已有的行 [uid]（本批新建的不算）；没有时 null。
+  Future<VideoBookRow?> existingRow(String uid) async =>
+      _createdUids.contains(uid) ? null : await _db.getVideoBookByBookUid(uid);
+
+  /// 归一路径与 [path] 相同的行的 uid：本批认领的优先，其次本来源成员表登记的行，再次库里
+  /// 按路径等值查到的行（同一路径多行时取表序第一条）；都没有时 null。
+  Future<String?> uidAtPath(String path) async {
+    final String key = normalizeVideoPath(path);
+    final String? claimed = _claimedPaths[key];
+    if (claimed != null) return claimed;
+    final String? member = await _memberUidAtPath(path, key);
+    if (member != null) return member;
+    for (final VideoBookRow row in await _db.videoBooksAtStoredPaths(
+      _storedSpellingsOf(path, key),
+    )) {
+      if (_matches(row, key)) return row.bookUid;
     }
+    return null;
   }
 
-  static Future<_Snapshot> load(FushiDatabase db) async =>
-      _Snapshot._(await db.allVideoBooks());
+  /// 本来源成员表里 [path] 那一行认领的条目，且该条目的主文件归一后就是 [key]；否则 null。
+  ///
+  /// 成员 rel 与扫描收尾写成员表（`videoSourceMembers`）同一口径：路径规范成本来源的
+  /// `fushi-src://<id>/<rel>` 后取 rel（嵌套的内层来源 / 根外路径不归本来源，直接不查）。
+  /// 合集的一集也登记成员（`media_uid` 是合集行），主文件对不上就交给等值查。
+  Future<String?> _memberUidAtPath(String path, String key) async {
+    final int? sourceId = _sourceId;
+    if (sourceId == null) return null;
+    final String? rel = sourceEntryRelOfSourceUri(
+      rootRegistry.toStored(path).encode(),
+      sourceId,
+    );
+    if (rel == null) return null;
+    final String? uid = (await SourceEntryStore(
+      _db,
+    ).entryAt(sourceId, rel))?.mediaUid;
+    if (uid == null) return null;
+    final VideoBookRow? row = await existingRow(uid);
+    return row != null && _matches(row, key) ? uid : null;
+  }
 
-  final Map<String, VideoBookRow> byUid;
-  final Set<String> taken;
-  final Map<String, String> uidByPath;
+  bool _matches(VideoBookRow row, String key) =>
+      !_createdUids.contains(row.bookUid) &&
+      normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)) == key;
 
-  /// 搬家候选：uid → 旧行（按文件名族 uid 取；认领过的移除，一行只搬一次）。
-  final Map<String, VideoBookRow> moveCandidates;
+  /// 归一到同一 [key] 的路径在库里可能的写法：根下的路径由 `toStored` 规范成唯一形态；
+  /// 根外的绝对路径（[ExternalPath]）按写入方给的原样存，写入方给的是请求原样、正斜杠
+  /// 归一形（[normalizeVideoPath]）或 Windows 反斜杠归一形，三种都查。
+  static Set<StoredPath> _storedSpellingsOf(String path, String key) =>
+      <StoredPath>{
+        rootRegistry.toStored(path),
+        rootRegistry.toStored(key),
+        if (_windowsDrivePath.hasMatch(key))
+          rootRegistry.toStored(key.replaceAll('/', r'\')),
+      };
+
+  static final RegExp _windowsDrivePath = RegExp(r'^[A-Za-z]:/');
+
+  /// [base] 族里本批与库里都没占用的 uid，并记为本批占用。
+  Future<String> takeUid(String base) async {
+    final String uid = coreUniqueVideoBookUid(base, <String>{
+      ...await _db.videoBookUidsInFamily(base),
+      ..._createdUids,
+    });
+    _createdUids.add(uid);
+    return uid;
+  }
+
+  /// 文件名族 uid [uid] 的搬家候选（库里已有、本批还没认领过）。
+  Future<VideoBookRow?> moveCandidate(String uid) async =>
+      _spentMoveCandidates.contains(uid) ? null : await existingRow(uid);
+
+  /// [uid] 已被认领为搬家的旧行，本批不再当候选。
+  void spendMoveCandidate(String uid) => _spentMoveCandidates.add(uid);
 
   final Map<String, String> moves = <String, String>{};
   final List<String> movedUids = <String>[];
@@ -1267,17 +1336,17 @@ final class _Snapshot {
   final List<({String uid, String path, int sourceId})> _reownChecks =
       <({String uid, String path, int sourceId})>[];
 
-  void claimPath(String key, String uid) => uidByPath[key] = uid;
+  void claimPath(String key, String uid) => _claimedPaths[key] = uid;
 
-  void claimIfUnowned(String uid) {
-    final VideoBookRow? row = byUid[uid];
+  Future<void> claimIfUnowned(String uid) async {
+    final VideoBookRow? row = await existingRow(uid);
     if (row != null && row.sourceId == null) unownedClaims.add(uid);
   }
 
   /// BUG-5530：路径已在本源根下、归属源的根却不含它的行，归属改到本源；重叠来源（归属
   /// 源的根也含这个路径）不动。
-  void considerReown(String uid, String path, int? sourceId) {
-    final int? owner = byUid[uid]?.sourceId;
+  Future<void> considerReown(String uid, String path, int? sourceId) async {
+    final int? owner = (await existingRow(uid))?.sourceId;
     if (sourceId == null || owner == null || owner == sourceId) return;
     _reownChecks.add((uid: uid, path: path, sourceId: owner));
   }

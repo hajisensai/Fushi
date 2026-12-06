@@ -32,7 +32,9 @@ export 'src/database/migrations/v183/managed_file_triggers.dart'
         ManagedFileOwnerKind,
         audiobookPersistDirName,
         kAudiobookPersistArea,
+        kInboxImportsArea,
         kManagedFileReleaseTriggerName,
+        kPickedVideoCopiesArea,
         managedFileBytesTriggerNames;
 export 'src/database/migrations/v183/retired_pref_families.dart';
 export 'src/database/migrations/v183/runner.dart'
@@ -86,6 +88,7 @@ export 'src/database/srs_rows.dart';
 export 'src/database/tables.dart';
 export 'src/database/tag_host_kind.dart';
 export 'src/database/video_book_entries_view.dart';
+export 'src/database/video_download_subtitle_pin.dart';
 export 'package:fushi_failures/fushi_failures.dart';
 export 'src/prefs/load_state.dart';
 export 'src/prefs/pref_key.dart';
@@ -99,6 +102,7 @@ export 'src/storage/stored_path_mapper.dart';
 export 'src/storage/stored_path_shape.dart';
 export 'src/storage/stored_path_values.dart';
 export 'src/storage/write_residue.dart';
+export 'src/utils/cert_fingerprint.dart';
 export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';
 export 'src/utils/latin1_mojibake.dart';

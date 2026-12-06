@@ -26,7 +26,7 @@ Future<SyncRepository> _repo(FushiDatabase db) async {
   await repo.setFushiClientUrls(const <FushiClientUrl>[
     FushiClientUrl(url: 'http://host:8765'),
   ]);
-  await repo.setFushiClientToken('tok');
+  await repo.applyManualFushiClientToken('tok');
   return repo;
 }
 

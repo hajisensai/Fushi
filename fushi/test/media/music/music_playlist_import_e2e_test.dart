@@ -175,22 +175,20 @@ void main() {
       File(file).readAsBytesSync(),
       baseDir: p.dirname(file),
     );
-    final r = await importMusicPlaylistFile(
+    final r = await importMusicPlaylistFileManually(
       db,
       path: file,
       file: parsed,
       now: 1,
-      forceNewCopy: true,
     );
     expect(r.outcome, MusicPlaylistImportOutcome.imported);
     expect(r.matched, 2);
     expect((await db.getMusicPlaylist(r.playlistUid))!.name, 'Shared list');
-    final r2 = await importMusicPlaylistFile(
+    final r2 = await importMusicPlaylistFileManually(
       db,
       path: file,
       file: parsed,
       now: 2,
-      forceNewCopy: true,
     );
     expect(r2.outcome, MusicPlaylistImportOutcome.alreadyImported);
   });

@@ -16,7 +16,8 @@
 ///       视频只能存原处的绝对路径，换容器就悬空（正是本反馈前半段「过半天就要重新导入」的
 ///       同类问题）。`inbox_imports` 在数据根里。
 ///     - **库条目不被「文件」App 删改**：库里的文件只在 app 私有区，用户整理收件箱不会让
-///       库条目指向丢失的文件。删视频库条目时一并回收（`pickerImportCopyDirectories`）。
+///       库条目指向丢失的文件。批次落点是受管区域 `inbox_imports`：视频行指着的文件归该行，
+///       删库条目后只由受管文件账本回收（拍板台 `design-b3-d3-playlist-ledger`）。
 ///
 ///    批次扫描成功后写 [ImportInbox.importedMarkerName] 标记；没有标记的批次（扫描失败、
 ///    扫描途中 app 被杀）在下次点导入时先续导（[ImportInbox.unfinishedBatches]），文件不会

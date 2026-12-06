@@ -15,7 +15,8 @@ import 'package:fushi_core/fushi_core.dart'
     show
         FushiDatabase,
         VideoDownloadSubscriptionRow,
-        VideoDownloadSubscriptionsCompanion;
+        VideoDownloadSubscriptionsCompanion,
+        VideoDownloadSubtitlePin;
 import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
@@ -59,6 +60,7 @@ Future<String> enqueueLocalVideoDownload({
       backendTarget: target,
       targetSourceId: selection.source.id,
       subtitlePolicy: selection.subtitlePolicy,
+      subtitlePin: selection.subtitlePin,
       coverUrl: coverUrl,
     ),
   );
@@ -120,6 +122,11 @@ Future<void> createLocalVideoDownloadSubscription({
         const LibraryVideoOrganization().stored,
       ),
       subtitlePolicy: Value<String>(selection.download.subtitlePolicy.name),
+      // 订阅派生的每一集都继承这条钉选（订阅服务入队时带上）；
+      // 再次提交同一作品以这次的选择为准（没钉 = 清掉旧钉选）。
+      subtitlePin: Value<VideoDownloadSubtitlePin?>(
+        selection.download.subtitlePin,
+      ),
       enabled: const Value<bool>(true),
       nextCheckAt: Value<int?>(now),
       claimedBy: const Value<String?>(null),

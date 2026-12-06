@@ -159,7 +159,7 @@ Future<InterconnectSyncBackend> _buildBackend(String base) async {
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(_token);
+  await repo.applyManualFushiClientToken(_token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String url, String tok) async => true,
   );

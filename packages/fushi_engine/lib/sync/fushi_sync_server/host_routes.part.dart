@@ -1342,9 +1342,11 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                 _handlePing(),
             methods: _kGet,
           ),
-          _route(
+          _gated(
             const InterconnectPath.exact('/api/capabilities'),
-            (InterconnectRequest r) => _capabilitiesRoute(r.raw),
+            InterconnectGate.credential(),
+            (InterconnectRequest r, InterconnectCaller caller) =>
+                _capabilitiesRoute(r.raw, caller),
             methods: _kGet,
           ),
           _of(

@@ -21,7 +21,7 @@ Future<void> _seed(
   String token = 'tok',
 }) async {
   await repo.setFushiClientUrls(urls);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
 }
 
 void main() {
@@ -77,9 +77,10 @@ void main() {
         (String u, String t) async => true,
       );
       await backend.restoreAuth(repo);
+      final FushiClientUrl stored = url.withToken('tok');
       expect(
         await backend.connectedHostIdentity(),
-        HostIdentity.of(url, <FushiClientUrl>[url], fallbackToken: 'tok')!.key,
+        HostIdentity.of(stored, <FushiClientUrl>[stored])!.key,
         reason: 'hostId=${url.hostId}',
       );
     }

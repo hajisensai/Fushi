@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
 /// 反馈 iTMx1pCb2V：`{pitch-accent-positions}` 是 `<ul>` 列表，多音调的词在卡片上
@@ -16,6 +18,8 @@ const String _inline =
     '<span style="display:inline;"><span>[</span><span>2</span><span>]</span></span>';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('constructPitchPositionInlineHtml joins entries on one line '
       '(executes popup.js via node)', () async {
     final String? nodeExe = _resolveNode();
@@ -114,15 +118,12 @@ void main() {
   });
 
   test('settings page labels the marker', () {
-    final String src = File(
-      'lib/src/pages/implementations/anki_settings_page.dart',
-    ).readAsStringSync();
+    // 标签按 AnkiHandlebar 登记表穷举分派（_ankiHandlebarBaseLabel）：直接调公开入口，
+    // 断言选择器显示的是这个 marker 自己的本地化标签，不钉源码写法。
+    LocaleSettings.setLocale(AppLocale.en);
     expect(
-      src,
-      contains(
-        "case '{pitch-accent-positions-inline}':\n"
-        '      return t.handlebar_pitch_accent_positions_inline;',
-      ),
+      ankiHandlebarLabel('{pitch-accent-positions-inline}'),
+      t.handlebar_pitch_accent_positions_inline,
     );
   });
 

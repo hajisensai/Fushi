@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../prefs/raw_pref_access.dart';
 import '../storage/stored_path.dart';
 import '../storage/stored_path_values.dart';
+import 'video_download_subtitle_pin.dart';
 
 // ── media_open_history（v80：取代 jidoujisho 血统的 media_items） ────
 /// 「最近打开流」：一行 = 一个媒体条目最近一次被打开的事实。旧 media_items 把
@@ -2863,21 +2864,6 @@ abstract final class VideoDownloadJobStage {
   ];
 }
 
-/// 文件还没进受管来源的阶段：种子排队中或下载中（BUG-2755）。改订阅目标来源时
-/// 只带走这些任务——已进整理的任务可能已把文件改名进旧来源，中途换根会拆散它。
-const List<String> kVideoDownloadPreOrganizeStages = <String>[
-  VideoDownloadJobStage.enqueue,
-  VideoDownloadJobStage.download,
-];
-
-/// 目标来源失效时仍可重绑到别的来源的阶段（BUG-2755）：整理没做完，文件还没
-/// 最终落进来源目录；来源都没了，整理只能在新来源里重来。
-const List<String> kVideoDownloadSourceRebindableStages = <String>[
-  VideoDownloadJobStage.enqueue,
-  VideoDownloadJobStage.download,
-  VideoDownloadJobStage.organize,
-];
-
 /// 网页播放器自动制卡队列（schema v93）。
 ///
 /// 观看网页流媒体（Netflix 等）时点「制卡」**只入队**：观看档可能是硬件 DRM 的 4K 窗口宿主
@@ -3126,6 +3112,20 @@ class VideoDownloadJobs extends Table {
   /// 不再从文件行反推形态。
   TextColumn get releasePayload => text().nullable()();
 
+  /// v185：用户手选的字幕条目钉选（[VideoDownloadSubtitlePin]：来源 + 条目 id + 语言，拍板台
+  /// `design-b3-n1-jimaku-pin`）。NULL = 没钉选，字幕阶段按全局字幕语言 + 作品身份自动匹配；
+  /// 有值时字幕阶段只在这个条目里按包内真实文件名对位。
+  TextColumn get subtitlePin => text()
+      .named('subtitle_pin_json')
+      .nullable()
+      .map(const VideoDownloadSubtitlePinConverter())();
+
+  /// v185：边下边播——下载途中已提前整理并入库的时刻（拍板台
+  /// `design-b3-n1-play-while-dl`）。NULL = 没提前入库。任务仍停在 `download` 阶段被跟踪
+  /// 进度；下完后整理阶段认领已落位的文件、照常补字幕与刮削。「文件还没进受管来源」的
+  /// 判据（订阅改目标来源、来源失效改绑）按这一列区分下载中的任务，不再只看阶段。
+  IntColumn get importedEarlyAt => integer().nullable()();
+
   /// 下载后端观察到的保存根与最终应落到 source library 下的相对根。
   TextColumn get observedSavePath =>
       text().nullable().map(const StoredPathConverter())();
@@ -3333,6 +3333,13 @@ class VideoDownloadSubscriptions extends Table {
       text().withDefault(const Constant('library'))();
   TextColumn get subtitlePolicy =>
       text().withDefault(const Constant('bestEffort'))();
+
+  /// v185：订阅带的字幕条目钉选（同 `video_download_jobs.subtitle_pin_json`）；订阅派生的
+  /// 任务继承它。NULL = 没钉选。
+  TextColumn get subtitlePin => text()
+      .named('subtitle_pin_json')
+      .nullable()
+      .map(const VideoDownloadSubtitlePinConverter())();
 
   BoolColumn get enabled => boolean().withDefault(const Constant(true))();
   IntColumn get nextCheckAt => integer().nullable()();

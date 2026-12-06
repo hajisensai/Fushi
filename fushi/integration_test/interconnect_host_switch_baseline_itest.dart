@@ -67,7 +67,6 @@ void main() {
           final AppModel appModel = await readyAppModel(tester);
           final SyncRepository repo = SyncRepository(appModel.database);
           final List<FushiClientUrl> oldUrls = await repo.getFushiClientUrls();
-          final String? oldToken = await repo.getFushiClientToken();
           final NavigatorState navigator = tester.state<NavigatorState>(
             find.byType(Navigator).first,
           );
@@ -102,8 +101,6 @@ void main() {
                 a.candidate(hostId: withHostIds ? 'itest-host-a' : null),
                 b.candidate(hostId: withHostIds ? 'itest-host-b' : null),
               ]);
-              // 全局凭据留空：两条地址各用各的凭据。
-              await repo.setFushiClientToken(null);
 
               Future<InterconnectSyncBackend> connectTo(_Host only) async {
                 final InterconnectSyncBackend backend =
@@ -277,7 +274,6 @@ void main() {
               await h.stop();
             }
             await repo.setFushiClientUrls(oldUrls);
-            await repo.setFushiClientToken(oldToken);
             if (await work.exists()) {
               await work.delete(recursive: true);
             }

@@ -214,6 +214,52 @@ final RetiredPrefFamily kRetiredAudiobookHealthOverlay = RetiredPrefFamily._(
   movedTo: 'audiobooks',
 );
 
+/// v182 有声书播放状态偏好键的 9 种键形：`<族前缀><infix><progressKey>`（键名冻结）。
+///
+/// 单一登记源，`i1/identity`（把配对行 uid 命名空间的键换到正文 bookKey）与
+/// `i2/state`（按 progressKey 搬进 `audiobook_progress` / `audiobook_playback_settings`
+/// / `audiobooks` 健康度列）都从这里取，两段认的键形不会一边多一边少（拍板台
+/// `design-b3-i1-i2-order`：i1 换过来的某类键 i2 不搬，就会留在退役键上）。
+///
+/// **声明序即匹配序**：戳孪生（infix `at_`）排在同族的值键之前——`audiobook_pos_at_<k>`
+/// 也以 `audiobook_pos_` 开头，先判值键会把它当成 progressKey 以 `at_` 开头的位置键
+/// （v182 `PositionPrefKeys.idFromPositionKey` 同口径）。[ofKey] 依赖这一点。
+enum V182AudiobookStateKey {
+  positionAt,
+  position,
+  delayAt,
+  delay,
+  speed,
+  volume,
+  follow,
+  imagePause,
+  healthOverlay;
+
+  /// 这种键在退役族里的键形。
+  RetiredPrefKeyShape get shape => switch (this) {
+    positionAt => RetiredPrefKeyShape(kRetiredAudiobookPosition, 'at_'),
+    position => RetiredPrefKeyShape(kRetiredAudiobookPosition),
+    delayAt => RetiredPrefKeyShape(kRetiredAudiobookDelay, 'at_'),
+    delay => RetiredPrefKeyShape(kRetiredAudiobookDelay),
+    speed => RetiredPrefKeyShape(kRetiredAudiobookSpeed),
+    volume => RetiredPrefKeyShape(kRetiredAudiobookVolume),
+    follow => RetiredPrefKeyShape(kRetiredAudiobookFollow),
+    imagePause => RetiredPrefKeyShape(kRetiredAudiobookImagePause),
+    healthOverlay => RetiredPrefKeyShape(kRetiredAudiobookHealthOverlay),
+  };
+
+  /// 键名里 progressKey 之前的整段（族前缀 + infix）。
+  String get keyPrefix => '${shape.family.prefix}${shape.infix}';
+
+  /// 偏好键 [key] 属于哪种键形（按声明序取第一个前缀匹配的）；不是这 9 种时 null。
+  static V182AudiobookStateKey? ofKey(String key) {
+    for (final V182AudiobookStateKey kind in values) {
+      if (key.startsWith(kind.keyPrefix)) return kind;
+    }
+    return null;
+  }
+}
+
 /// E3：来源扫描索引（快照 `<prefix><来源 id>` + 逐条日志 `<快照键>~<rel>`）。
 final RetiredPrefFamily kRetiredSourceScanIndex = RetiredPrefFamily._(
   prefix: kV182SourceScanIndexPrefix,

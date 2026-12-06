@@ -103,7 +103,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(useToken);
+    await repo.applyManualFushiClientToken(useToken);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       probe,
     );

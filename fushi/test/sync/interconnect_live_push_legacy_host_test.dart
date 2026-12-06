@@ -123,7 +123,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: host.base, enabled: true),
     ]);
-    await repo.setFushiClientToken('stub-token');
+    await repo.applyManualFushiClientToken('stub-token');
     backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );

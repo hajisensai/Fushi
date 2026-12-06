@@ -798,6 +798,45 @@ mixin _FushiDbMusic on _$FushiDatabase {
   // 墓碑行（[deleteMusicPlaylist]），所以「uid 已被占用」要连墓碑一起算：下次扫描不会把
   // 用户删掉的歌单再导回来。
 
+  /// 自动导入歌单 [playlistUid] 的列表文件指纹（v185 `music_playlist_file_imports`）；没有
+  /// 记录（v185 之前导入、或不是自动导入的歌单）为 null。
+  Future<MusicPlaylistFileImportRow?> getMusicPlaylistFileImport(
+    String playlistUid,
+  ) =>
+      (select(musicPlaylistFileImports)..where(
+            ($MusicPlaylistFileImportsTable t) =>
+                t.playlistUid.equals(playlistUid),
+          ))
+          .getSingleOrNull();
+
+  /// 写下（覆盖）自动导入歌单 [playlistUid] 的列表文件指纹与此刻的歌单内容摘要：导入时、
+  /// 按文件原地更新后在同一事务里调。
+  Future<void> recordMusicPlaylistFileImport({
+    required String playlistUid,
+    required int fileMtimeMs,
+    required int fileSize,
+    required String fileDigest,
+    required String entriesDigest,
+    required int at,
+  }) => into(musicPlaylistFileImports).insertOnConflictUpdate(
+    MusicPlaylistFileImportsCompanion.insert(
+      playlistUid: playlistUid,
+      fileMtimeMs: fileMtimeMs,
+      fileSize: fileSize,
+      fileDigest: fileDigest,
+      entriesDigest: entriesDigest,
+      recordedAt: at,
+    ),
+  );
+
+  /// 删掉 [playlistUid] 的列表文件指纹（歌单不再按文件跟随时）。返回删掉的行数。
+  Future<int> deleteMusicPlaylistFileImport(String playlistUid) =>
+      (delete(musicPlaylistFileImports)..where(
+            ($MusicPlaylistFileImportsTable t) =>
+                t.playlistUid.equals(playlistUid),
+          ))
+          .go();
+
   /// [playlistUid] 是否已有歌单行（含已软删的墓碑）。
   Future<bool> musicPlaylistUidTaken(String playlistUid) async =>
       await (select(musicPlaylists)..where(
@@ -807,7 +846,7 @@ mixin _FushiDbMusic on _$FushiDatabase {
       null;
 
   /// 以指定 uid 新建歌单（播放列表文件导入用；[trackUids] 按顺序成为初始条目）。uid 已被
-  /// 占用（含软删墓碑）时什么都不做、回 false：同一个文件只导入一次。
+  /// 占用（含软删墓碑）时什么都不做、回 false：同一个文件不会建出第二份。
   Future<bool> createImportedMusicPlaylist({
     required String playlistUid,
     required String name,
@@ -827,6 +866,25 @@ mixin _FushiDbMusic on _$FushiDatabase {
       await addMusicPlaylistEntries(playlistUid, trackUids, at: at);
     }
     return true;
+  });
+
+  /// 把歌单 [playlistUid] 的名字与条目原地换成 [name] / [trackUids]（按顺序，位置 0..n-1），
+  /// 推进 `updated_at`。自动导入的歌单按列表文件更新时用（判据在 app 的
+  /// `music_local_playlists.dart`）。
+  Future<void> replaceMusicPlaylistContents(
+    String playlistUid, {
+    required String name,
+    required List<String> trackUids,
+    required int at,
+  }) => transaction(() async {
+    await (delete(musicPlaylistEntries)..where(
+          ($MusicPlaylistEntriesTable t) => t.playlistUid.equals(playlistUid),
+        ))
+        .go();
+    await renameMusicPlaylist(playlistUid, name, at: at);
+    if (trackUids.isNotEmpty) {
+      await addMusicPlaylistEntries(playlistUid, trackUids, at: at);
+    }
   });
 
   /// 按 [orderedEntryIds] 重排歌单，位置重写成 0..n-1。没列出的条目（页面上解析不到、没

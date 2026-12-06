@@ -102,6 +102,14 @@ final class SourceEntryStore {
           ))
           .get();
 
+  /// 来源 [sourceId] 里 rel 为 [relPath] 的那一行（主键查）；没有时 null。
+  Future<SourceEntryRow?> entryAt(int sourceId, String relPath) =>
+      (_db.select(_db.sourceEntries)..where(
+            ($SourceEntriesTable t) =>
+                t.sourceId.equals(sourceId) & t.relPath.equals(relPath),
+          ))
+          .getSingleOrNull();
+
   /// 在一个事务里写入 [upserts]（按主键覆盖）并删掉 [deletes] 里的 rel。
   Future<void> write(
     int sourceId, {

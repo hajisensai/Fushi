@@ -24,6 +24,7 @@ library;
 import 'package:fushi_core/fushi_core.dart'
     show
         databaseMergePendingMarkerFileName,
+        kInboxImportsArea,
         databasePreMergeSnapshotFileName,
         databasePreOverwriteSnapshotFileName,
         databasePreRestoreSnapshotFileName,
@@ -141,7 +142,7 @@ enum AppStorageArea implements StorageArea {
 
   /// iOS「文件」App 收件箱收进来的文件（拍板台 nLXhu0d7gV，`inbox_imports/<域>/<批次>/`）。
   inboxImports(
-    id: 'inbox_imports',
+    id: kInboxImportsArea,
     relativePath: 'inbox_imports',
     category: StorageCategoryId.videoDownloads,
     lifecycle: StorageLifecycle.libraryContent,

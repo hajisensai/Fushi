@@ -177,22 +177,6 @@ List<String>? decodeV182PathListPref(String raw) {
   return paths;
 }
 
-/// v182 有声书播放状态偏好键的各种键形（键名冻结，按身份的 progress key 结尾；戳孪生
-/// `audiobook_pos_at_<k>` / `audiobook_delay_at_<k>` 落在同前缀的退役族里）。i1 只做「键从
-/// 配对行 uid 换到正文 bookKey」这一件事，随后的 `i2/state` 再把它们搬进表。
-final List<RetiredPrefKeyShape> kV182AudiobookStateKeyShapes =
-    List<RetiredPrefKeyShape>.unmodifiable(<RetiredPrefKeyShape>[
-      RetiredPrefKeyShape(kRetiredAudiobookPosition, 'at_'),
-      RetiredPrefKeyShape(kRetiredAudiobookPosition),
-      RetiredPrefKeyShape(kRetiredAudiobookDelay, 'at_'),
-      RetiredPrefKeyShape(kRetiredAudiobookDelay),
-      RetiredPrefKeyShape(kRetiredAudiobookSpeed),
-      RetiredPrefKeyShape(kRetiredAudiobookVolume),
-      RetiredPrefKeyShape(kRetiredAudiobookFollow),
-      RetiredPrefKeyShape(kRetiredAudiobookImagePause),
-      RetiredPrefKeyShape(kRetiredAudiobookHealthOverlay),
-    ]);
-
 /// 第 3 步（见库文档）：每个 `bk:<K>` 身份的配对行 uid 命名空间收进 `K`。
 ///
 /// v182 谁驱动会话，就以谁的命名空间为准（不问磁盘，同一输入同一结果）：
@@ -301,8 +285,8 @@ Future<void> _adoptNamespace(
     );
   }
   await db.renamePrefRows(<String, String>{
-    for (final RetiredPrefKeyShape shape in kV182AudiobookStateKeyShapes)
-      shape.of(from).keyOrPrefix: shape.of(to).keyOrPrefix,
+    for (final V182AudiobookStateKey kind in V182AudiobookStateKey.values)
+      kind.shape.of(from).keyOrPrefix: kind.shape.of(to).keyOrPrefix,
   });
 }
 
@@ -317,8 +301,8 @@ Future<int> _dropNamespace(FushiDatabase db, String uid) async {
     'DELETE FROM audio_cues WHERE book_key = ?1',
     <Object?>[uid],
   );
-  for (final RetiredPrefKeyShape shape in kV182AudiobookStateKeyShapes) {
-    removed += await db.deleteRetiredPrefRows(shape.of(uid));
+  for (final V182AudiobookStateKey kind in V182AudiobookStateKey.values) {
+    removed += await db.deleteRetiredPrefRows(kind.shape.of(uid));
   }
   return removed;
 }

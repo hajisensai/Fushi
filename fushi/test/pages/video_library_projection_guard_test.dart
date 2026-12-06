@@ -156,7 +156,7 @@ void main() {
     // 该整表读的展示源）；写路径 / 迁移 / 备份 / 刮削规划需要与写入一致的读，留在
     // 这里。新增展示类读取请改用 `VideoLibraryProjection.of(db).rows()`；迁走一处就
     // 把基线调小，多了少了都红。
-    const int baseline = 69;
+    const int baseline = 67;
     int count = 0;
     for (final File file in dartSources()) {
       final String path = normalized(file.path);
