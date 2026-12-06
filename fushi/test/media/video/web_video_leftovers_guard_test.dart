@@ -10,12 +10,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 void main() {
   test('原生页网页档 YouTube 直裁成功记视频制卡统计', () {
-    final String src = File(
-      'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-    ).readAsStringSync();
+    final String src = readWebVideoControllerSource();
     final String body = maskComments(
       methodBody(src, 'Future<void> _mineWebYoutubeCue('),
     );

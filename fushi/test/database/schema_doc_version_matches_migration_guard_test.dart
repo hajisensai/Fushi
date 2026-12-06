@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart' show kMinSupportedSchemaVersion;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-2587 守卫：`tables.dart` 里 doc 声明的 schema 版本号，必须等于该表/列
@@ -132,9 +134,11 @@ void main() {
       80,
       reason: 'createTable 形态',
     );
+    // （原锚点 v85 的 videoBooks.lastPlayedAt 已随 v183 H1 从表定义删掉，v85 台阶改写死
+    // DDL，不再是 addColumn 形态。）
     expect(
-      index.columnAddedAt['videoBooks.lastPlayedAt'],
-      85,
+      index.columnAddedAt['videoBooks.language'],
+      88,
       reason: 'addColumn 形态',
     );
     expect(
@@ -175,6 +179,16 @@ void main() {
       index.tableRebuiltAt['mediaCollectionItems'],
       contains(83),
       reason: 'v83 重建形态',
+    );
+  });
+
+  test('迁移台阶一律写成 due(N)：阶梯测试能停在被测那一版（BUG-5790）', () {
+    // 裸 `if (from < N)` 不看本次目标版 `to`：测试用 migrateToVersion 把阶梯停在旧版时
+    // 它照跑，阶梯测试就又会一路走进只认真实 v182 形状的 v183。
+    expect(
+      _MigrationIndex.rawFromHeads(File(databasePath).readAsStringSync()),
+      isEmpty,
+      reason: 'onUpgrade 里的台阶头要写 `if (due(N))`，不要写 `if (from < N)`',
     );
   });
 
@@ -536,11 +550,12 @@ class _MigrationIndex {
     return tableCreatedAt[dot < 0 ? symbol : symbol.substring(0, dot)];
   }
 
-  // 块头两种形态：`if (from < 82)` 与带附加守卫的 `if (from < 83 && …)`（v83
+  // 块头两种形态：`if (due(82))` 与带附加守卫的 `if (due(83) && …)`（v83
   // 起加了 `_tableExists` 门控）。只认闭括号会把带守卫的块整个并进上一个块，
-  // 其中的建表/重建被错误归给上一个版本号。
+  // 其中的建表/重建被错误归给上一个版本号。`due(N)` = `from < N && N <= to`（测试可把
+  // 阶梯停在旧版，BUG-5790）；裸 `from < N` 块头由 [rawFromHeads] 单独报红。
   static final RegExp _blockHead = RegExp(
-    r'if\s*\(\s*from\s*<\s*(\d+)\s*(?:\)|&&)',
+    r'if\s*\(\s*due\(\s*(\d+)\s*\)\s*(?:\)|&&)',
   );
   // dart format 把放不下一行的调用折成多行时会补尾逗号
   // （`m.addColumn(\n  t,\n  t.c,\n)`），闭括号前必须容许一个可选逗号，
@@ -591,6 +606,22 @@ class _MigrationIndex {
       return methodBody(databaseSrc, sig);
     });
   }
+
+  /// 阶梯里还写成裸 `from < N`（N 为整数字面量）的台阶判据（应为空）：这种台阶不看
+  /// 本次目标版 `to`，测试把阶梯停在旧版时它照跑，阶梯测试就测不准（BUG-5790）。
+  /// 按语法树取 `onUpgrade:` 闭包里的比较表达式：`due(N)` 自身的
+  /// `from < version`（右侧是形参）与 `kMinSupportedSchemaVersion` 门槛不是字面量，不算；
+  /// 注释里的 `from < 87` 不是 AST 节点，不算。
+  static List<String> rawFromHeads(String databaseSrc) => <String>[
+    for (final BinaryExpression e in nodesOf<BinaryExpression>(
+      DartSource(databaseSrc).namedArgument('onUpgrade'),
+    ))
+      if (e.operator.lexeme == '<' &&
+          e.leftOperand is SimpleIdentifier &&
+          (e.leftOperand as SimpleIdentifier).name == 'from' &&
+          e.rightOperand is IntegerLiteral)
+        e.toSource(),
+  ];
 
   static _MigrationIndex parse(String databaseSrc, _TableModel model) {
     // 阶梯窗口用结构原语定边界，别用「从 onUpgrade 往后数 N 个字符」——方法体一

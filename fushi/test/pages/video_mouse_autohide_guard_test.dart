@@ -1,5 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫（BUG-106）：控制条自动隐藏时，鼠标光标也应隐藏。
@@ -23,19 +25,35 @@ void main() {
     // **锁语义不锁字面**——断言「是 `!( ... )` 否定表达式」+「两个列表 notifier 都在里面」，
     // 不再要求豁免项恰好是那两个、也不再要求它们的排列顺序。否则每加一个正当豁免项都要
     // 改一次守卫，而守卫真正要守的是「默认隐藏 + 这两个列表必须豁免」这两条语义。
+    // 按语法树取命名实参的值（注释掉的 `// hideMouseOnControlsRemoval: …` 不是 AST 节点，
+    // 骗不过；正则扫原文会先命中注释诱饵）。
     final String src = readVideoFushiSource();
-    final RegExp negatedExpr = RegExp(
-      r'hideMouseOnControlsRemoval:\s*!\(([\s\S]*?)\),',
-    );
-    final RegExpMatch? m = negatedExpr.firstMatch(src);
+    final DartSource dart = DartSource.files(videoFushiPageFiles());
+    final List<Expression> values = <Expression>[
+      for (final CompilationUnit u in dart.units)
+        ...namedArgumentNodes(u, 'hideMouseOnControlsRemoval'),
+    ];
     expect(
-      m,
-      isNotNull,
+      values,
+      hasLength(1),
+      reason: '桌面 controls theme 里应恰好一处 hideMouseOnControlsRemoval',
+    );
+    final Expression value = values.single;
+    expect(
+      value,
+      isA<PrefixExpression>().having(
+        (PrefixExpression e) => e.operator.lexeme,
+        'operator',
+        '!',
+      ),
       reason:
           '桌面控制条隐藏时默认一并隐藏光标（BUG-106），'
           '取值必须是 `!( 豁免条件 )` 形式，仅在豁免条件成立时才不隐藏',
     );
-    final String exemptions = m!.group(1)!.replaceAll(RegExp(r'\s+'), '');
+    final Set<String> exemptions = <String>{
+      for (final PrefixedIdentifier e in nodesOf<PrefixedIdentifier>(value))
+        e.toSource(),
+    };
     expect(
       exemptions.contains('_subtitleListVisible.value'),
       isTrue,

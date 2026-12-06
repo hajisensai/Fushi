@@ -402,7 +402,7 @@ void main() {
       final AddLocalFolderResult result = await addLocalFolderAsSource(
         db: db,
         transcribeAudiobook: null,
-        mediaKind: 'book',
+        kind: SourceLibraryKind.book,
         path: tmp.path,
         bookmark: 'Ym9va21hcms=',
       );
@@ -416,7 +416,7 @@ void main() {
       final AddLocalFolderResult result = await addLocalFolderAsSource(
         db: db,
         transcribeAudiobook: null,
-        mediaKind: 'book',
+        kind: SourceLibraryKind.book,
         path: tmp.path,
       );
       final MediaSourceRow row = (await db.getMediaSourceById(
@@ -434,7 +434,7 @@ void main() {
       final SourceScanSummary? summary = await importLocalFolderOnceAt(
         db: db,
         transcribeAudiobook: null,
-        mediaKind: 'book',
+        kind: SourceLibraryKind.book,
         path: tmp.path,
         bookmark: 'path:$root',
       );

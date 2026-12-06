@@ -24,6 +24,7 @@ import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:path/path.dart' as p;
 
 export 'package:fushi_engine/tts/local/local_service_support.dart'
@@ -133,11 +134,10 @@ GptSovitsPackage? gptSovitsPackageFromFile({
   if (name.toLowerCase().contains('update')) return null;
   final RegExpMatch? m = _packageName.firstMatch(name);
   if (m == null || size <= 0) return null;
-  final String digest = (sha256 ?? '').trim().toLowerCase();
   return GptSovitsPackage(
     name: name,
     sizeBytes: size,
-    sha256: RegExp(r'^[0-9a-f]{64}$').hasMatch(digest) ? digest : null,
+    sha256: normalizeSha256Digest(sha256),
     date: m.group(1)!,
     variant: m.group(2)!.toLowerCase().contains('nvidia50')
         ? GptSovitsPackageVariant.nvidia50

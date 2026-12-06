@@ -429,15 +429,12 @@ fn legacy_conn(dir: &std::path::Path) -> rusqlite::Connection {
 pub(super) fn migrate_to(dir: &std::path::Path, new: Id) {
     use crate::store::gen4::dryrun::Stop;
     use crate::store::gen4::migrate::{Options, Outcome, run};
-    let caches = std::collections::BTreeMap::from([(
-        crate::store::sync2::tests::P.to_owned(),
-        crate::store::gen4::dryrun::tests::cfg(),
-    )]);
+    let caches = crate::store::gen4::dryrun::tests::cfg();
     let pick = move |_: &str, _: i64| new;
     let out = run(
         dir,
         Options {
-            caches: &caches,
+            cache_config: &caches,
             batch: 64,
             now_ms: T1,
             stop: &Stop::new(),

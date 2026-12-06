@@ -5,7 +5,6 @@ import 'package:fushi/src/pages/implementations/font_preview/font_specimen.dart'
 import 'package:fushi/src/pages/implementations/font_preview/font_target_preview.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -16,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 按搜索词与日文筛选过滤系统字体。`supportsJapanese == null`（该平台判不出）
@@ -241,23 +241,11 @@ class _SystemFontBrowserPageState extends State<SystemFontBrowserPage> {
     final String? previewFamily = _previewFamily;
     // 底部预览面板：MD3 = group 底 + 2 级抬升；Apple = 无投影、顶部一条
     // separator 发丝线（iOS 底部工具区的分隔方式）。只换参数，不增删包装层。
-    final bool glass = isGlassDesign(context);
+    final _BottomPanelStyle panel = _BottomPanelStyle.of(context);
     final Widget bottomPanel = Material(
-      color: glass
-          ? appleColorsOf(context).secondaryGroupedBackground
-          : tokens.surfaces.group,
-      elevation: glass ? 0 : 2,
-      // M3E 底部面板：上两角 28（与底部弹层同一大容器形状）。
-      shape: glass
-          ? Border(
-              top: BorderSide(
-                color: appleColorsOf(context).separator,
-                width: 0.5,
-              ),
-            )
-          : const RoundedRectangleBorder(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-            ),
+      color: panel.color,
+      elevation: panel.elevation,
+      shape: panel.shape,
       child: SafeArea(
         top: false,
         child: Padding(
@@ -331,4 +319,40 @@ class _SystemFontBrowserPageState extends State<SystemFontBrowserPage> {
       ),
     );
   }
+}
+
+/// 底部预览面板的样式契约：MD3 = group 底 + 2 级抬升、上两角 28（与底部弹层同一
+/// 大容器形状）；Apple = secondaryGroupedBackground、无投影、顶部一条 separator
+/// 发丝线（iOS 底部工具区的分隔方式）。
+@immutable
+class _BottomPanelStyle implements FushiSkinStyle {
+  const _BottomPanelStyle({
+    required this.color,
+    required this.elevation,
+    required this.shape,
+  });
+
+  factory _BottomPanelStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_BottomPanelStyle>(
+        context,
+        material: () => _BottomPanelStyle(
+          color: FushiDesignTokens.of(context).surfaces.group,
+          elevation: 2,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+        ),
+        apple: () {
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _BottomPanelStyle(
+            color: apple.secondaryGroupedBackground,
+            elevation: 0,
+            shape: Border(top: BorderSide(color: apple.separator, width: 0.5)),
+          );
+        },
+      );
+
+  final Color color;
+  final double elevation;
+  final ShapeBorder shape;
 }

@@ -9,8 +9,9 @@ import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:sqlite3/sqlite3.dart';
-import '../support/srs_test_storage.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+
+import '../support/srs_test_storage.dart';
 
 /// 协议测试用的确定性假引擎（与 test/srs/srs_db_store_test.dart 同一份行为）。
 class FakeFsrsEngine implements FsrsEngine {

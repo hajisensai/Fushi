@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/mining/mining_destination.dart';
 
 import 'package:fushi/src/pages/implementations/stat_summary.dart'
     show computeWeekOverWeekPercent;
@@ -13,10 +14,10 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnit, StudyGoalUnitChoice, studyGoalUnitFor;
+import 'package:fushi_platform/fushi_channels.dart';
 
 export 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoal, StudyGoalId, StudyGoalPeriod;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 快照契约版本（见 docs/agent/android-widgets.md）。
 const int kWidgetSnapshotVersion = 2;
@@ -407,20 +408,28 @@ class WidgetGoalsInput {
   }
 }
 
-/// 复习卡片去向（`SrsMiningTarget` + 模块开关的合成结果）。
+/// 小组件的复习数来自哪里：制卡目标（`MiningDestination.reviewsInFushi`）的投影，只有两种——
+/// 复习模块关着时制卡恒发 Anki，所以「模块关、挖词目标仍是复习」也是 [anki]（以前的 `none`
+/// 设置引导态在 Dart 侧到不了，已删；原生侧只为没带 provider 的 v1 旧快照保留兜底）。
 enum WidgetSrsProvider {
   fushi,
-  anki,
-  none;
+  anki;
 
   String get wire => name;
 }
 
-/// 复习输入。**只有 [WidgetSrsProvider.fushi] 的计数字段会进快照**：anki / none
+/// [destination] 下小组件读哪边的复习数：复习在 Fushi 复习里（[MiningDestination.reviewsInFushi]，
+/// 转发给已配对设备时沿用本机挖词目标——复习经同步回到本机）→ [WidgetSrsProvider.fushi]。
+WidgetSrsProvider widgetSrsProviderFor(MiningDestination destination) =>
+    destination.reviewsInFushi
+    ? WidgetSrsProvider.fushi
+    : WidgetSrsProvider.anki;
+
+/// 复习输入。**只有 [WidgetSrsProvider.fushi] 的计数字段会进快照**：anki
 /// 时即使调用方误传了数字也被丢弃，两个 provider 的数永不混。
 class WidgetSrsInput {
   const WidgetSrsInput({
-    this.provider = WidgetSrsProvider.none,
+    required this.provider,
     this.label = '',
     this.ankiPackage = 'com.ichi2.anki',
     this.newCount = 0,
@@ -436,7 +445,7 @@ class WidgetSrsInput {
 
   final WidgetSrsProvider provider;
 
-  /// provider 的展示名（"Fushi SRS" / "AnkiDroid"），none 传空。
+  /// provider 的展示名（"Fushi SRS" / "AnkiDroid"）。
   final String label;
   final String ankiPackage;
   final int newCount;
@@ -681,7 +690,7 @@ String widgetPlainText(String raw, {int maxChars = kWidgetDefinitionMaxChars}) {
 /// - 关掉的模块：对应媒体先出局，再取「继续」与书架。「继续」= 按
 ///   [WidgetMediaInput.recentAt] 倒序第一条；书架 = 前 [kWidgetShelfLimit] 条。
 /// - 沉浸四类固定顺序；`today.goal*` / `goals` 只含用户设了目标（> 0）的项。
-/// - 复习：provider 为 anki / none 时**不带任何 Fushi 计数**（含 `timeline`）。
+/// - 复习：provider 为 anki 时**不带任何 Fushi 计数**（含 `timeline`）。
 /// - 零点切换：[nextDayAt]（下一个统计日边界，epoch 毫秒）给了且晚于 [generatedAt]
 ///   时带 `rollover`：同一批按天计算的块（`today` / `goals` / `week` / `month` /
 ///   `streak` / `heatmap`）按**下一个统计日**再算一遍，原生侧过了 `rollover.at` 就整块

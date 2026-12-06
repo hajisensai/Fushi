@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import '../../../helpers/real_until.dart';
 
 /// 大模型识别作为整卷任务的跟随步骤（[MangaAiOcrJobFollower]，注册表驱动）：
 /// finished 立即落本地结果并释放名额，大模型在任务之外收尾、按页读改写书根
@@ -517,10 +518,11 @@ void main() {
       await s.clients.started(2).timeout(const Duration(seconds: 5));
 
       // 第 2 页的请求一直挂着：第 1 页靠间隔落盘并补发。
-      final Stopwatch waited = Stopwatch()..start();
-      while (updates.isEmpty && waited.elapsed < const Duration(seconds: 5)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => updates.isNotEmpty,
+        what: '第 1 页靠间隔落盘并补发',
+        interval: const Duration(milliseconds: 10),
+      );
       expect(updates.single.pageIndex, 0);
       expect(diskLines(), <String>['p1.png:機嫌の悪い', 'p2.png:二']);
 
@@ -638,11 +640,11 @@ void main() {
         await s.clients.started(2).timeout(const Duration(seconds: 5));
 
         // 最后一页的请求挂着，第 1 页的定时冲刷到点发出（计时器已触发）。
-        final Stopwatch waited = Stopwatch()..start();
-        while ((flushTimers.isEmpty || flushTimers.first.isActive) &&
-            waited.elapsed < const Duration(seconds: 5)) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
+        await untilReal(
+          () => flushTimers.isNotEmpty && !flushTimers.first.isActive,
+          what: '第 1 页的定时冲刷到点发出',
+          interval: const Duration(milliseconds: 10),
+        );
         expect(flushTimers, hasLength(1));
         expect(flushTimers.single.isActive, isFalse);
 

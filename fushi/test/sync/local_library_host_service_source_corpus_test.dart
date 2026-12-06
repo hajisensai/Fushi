@@ -1,3 +1,5 @@
+// tests-for-changes: packages/fushi_engine/lib/sync/local_library_host_service/**
+
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/part_corpus_disk_guard.dart';

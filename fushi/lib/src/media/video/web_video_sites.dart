@@ -11,6 +11,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show downloadVideoCoverToPath, videoCoverFileName;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
@@ -92,10 +93,9 @@ VideoBookRow webVideoSiteRow(WebVideoSite site) => VideoBookRow(
   bookUid:
       '$kWebVideoSiteBookUidPrefix${Uri.tryParse(site.url)?.host ?? site.url}',
   title: site.title,
-  videoPath: site.url,
+  videoPath: rootRegistry.toStored(site.url),
   lastPositionMs: 0,
   currentEpisode: 0,
-  delayMs: 0,
 );
 
 bool isWebVideoSiteBookUid(String bookUid) =>
@@ -158,15 +158,20 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
   bool changed = false;
   if (videoTitle.isNotEmpty &&
       videoTitle != row.title &&
-      webVideoEpisodeTitleIsPlaceholder(row.title, row.videoPath)) {
+      webVideoEpisodeTitleIsPlaceholder(
+        row.title,
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      )) {
     await repo.updateTitle(row.bookUid, videoTitle);
     changed = true;
   }
   final String? coverUrl = webVideoEpisodeCoverUrl(
-    row.videoPath,
+    rootRegistry.localPathOrEmpty(row.videoPath),
     pageImage: pageImage,
   );
-  if ((row.coverPath == null || row.coverPath!.isEmpty) && coverUrl != null) {
+  if ((row.coverPath == null ||
+          rootRegistry.localPathOrEmpty(row.coverPath!).isEmpty) &&
+      coverUrl != null) {
     final String outputPath = p.join(
       (await AppPaths.videoCoversDirectory()).path,
       videoCoverFileName(row.bookUid),
@@ -176,7 +181,7 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
       outputPath: outputPath,
     );
     if (cover != null) {
-      await repo.updateCover(row.bookUid, cover);
+      await repo.updateCover(row.bookUid, rootRegistry.toStored(cover));
       changed = true;
     }
   }
@@ -218,18 +223,30 @@ Future<VideoBookRow?> ensureWebVideoEpisodeBook(
   required String episodeUrl,
   required String title,
 }) async {
-  final String bookUid = streamVideoBookUid(episodeUrl);
-  final VideoBookRow? existing = await repo.getByBookUid(bookUid);
-  if (existing != null) return existing;
-  await repo.saveVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value(bookUid),
-      title: Value(title),
-      videoPath: Value(episodeUrl),
-      streamSpecJson: Value<String?>(const StreamVideoSpec().toStorageJson()),
-      importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-    ),
-  );
-  await repo.recordVideoImportActivity(bookUid: bookUid, title: title);
-  return repo.getByBookUid(bookUid);
+  final VideoAdmitted admitted =
+      (await VideoLibraryIntake(repo.database).admitRemoteReferences(
+        <RemoteVideoReferenceAdmission>[
+          RemoteVideoReferenceAdmission(
+            path: episodeUrl,
+            identity: VideoUidIdentity(streamVideoBookUid(episodeUrl)),
+            prepare: videoRowDraft(
+              VideoRowDraft(
+                title: title,
+                fields: VideoBooksCompanion(
+                  streamSpecJson: Value<String?>(
+                    const StreamVideoSpec().toStorageJson(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      )).single.admittedOrThrow;
+  if (admitted.isNew) {
+    await repo.recordVideoImportActivity(
+      bookUid: admitted.bookUid,
+      title: title,
+    );
+  }
+  return repo.getByBookUid(admitted.bookUid);
 }

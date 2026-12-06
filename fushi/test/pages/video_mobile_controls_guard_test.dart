@@ -32,7 +32,18 @@ void main() {
       'MaterialVideoControlsThemeData _mobileControlsTheme(',
       '\n}',
     );
-    final String topBar = topButtonBarRegion(body);
+    // 顶栏按钮行出自 chrome 契约（[_VideoChromeSkin.topButtonBar]）：移动主题传
+    // desktop: false，M3E 的按钮行由 [_m3eTopButtonBar] 一处构造（桌面 / 移动共用）。
+    expect(
+      topButtonBarRegion(body),
+      contains(
+        '...skin.topButtonBar(this, controller, layout, desktop: false)',
+      ),
+    );
+    final String topBar = region(
+      'List<Widget> _m3eTopButtonBar(',
+      'List<Widget> _m3eBottomButtonBar(',
+    );
     expect(
       topBar.contains('Icons.more_vert'),
       isFalse,
@@ -178,10 +189,19 @@ void main() {
       isFalse,
       reason: 'seek labels must follow actual fit, not a width threshold',
     );
-    // 两套 controls 主题 bottomButtonBar 都委托同一个共享 helper。
+    // 两套 controls 主题 bottomButtonBar 都经 chrome 契约取同一条按钮行，M3E 的
+    // 按钮行（[_m3eBottomButtonBar]）委托同一个共享 helper。
+    for (final String desktop in <String>['true', 'false']) {
+      expect(
+        src,
+        contains(
+          '...skin.bottomButtonBar(this, controller, layout, desktop: $desktop)',
+        ),
+      );
+    }
     expect(
       'child: _centeredBottomControlBar('.allMatches(src).length,
-      2,
+      1,
       reason:
           'both desktop and mobile bottomButtonBar delegate the shared helper',
     );
@@ -196,7 +216,10 @@ void main() {
       reason: 'shared bottom bar should collapse into one VideoControlBar',
     );
     expect(bar.contains('PositionIndicator'), isTrue);
-    expect(src.contains('PlayOrPauseButton'), isTrue);
+    // 播放键出自 chrome 契约（两套各一个：M3E 的 VideoM3ePlayPauseButton、
+    // Apple 的系统字形键），底栏槽位只问契约要。
+    expect(src.contains('_chromeSkin.playPauseButton('), isTrue);
+    expect(src.contains('VideoM3ePlayPauseButton('), isTrue);
     expect(
       src.contains('_buildVolumeButton(controller'),
       isTrue,
@@ -346,18 +369,30 @@ void main() {
         reason: '应能界定 _mobileControlsTheme 方法体范围',
       );
       final String body = src.substring(start, end);
+      // 顶栏按钮行出自 chrome 契约：移动主题传 desktop: false，M3E 的按钮行
+      // （[_m3eTopButtonBar]）把它原样传给 slot renderer。
+      expect(
+        body,
+        contains(
+          '...skin.topButtonBar(this, controller, layout, desktop: false)',
+        ),
+      );
+      final String topBar = region(
+        'List<Widget> _m3eTopButtonBar(',
+        'List<Widget> _m3eBottomButtonBar(',
+      );
 
       expect(
         RegExp(
-          r'_topBarSlotGroup\(\s*VideoControlSlot\.topLeft[\s\S]*?desktop:\s*false',
-        ).hasMatch(body),
+          r'_topBarSlotGroup\(\s*VideoControlSlot\.topLeft[\s\S]*?desktop:\s*desktop',
+        ).hasMatch(topBar),
         isTrue,
         reason: '移动 controls 应使用真实 topLeft slot 渲染顶栏按钮',
       );
       expect(
         RegExp(
-          r'_topBarSlotGroup\(\s*VideoControlSlot\.topRight[\s\S]*?desktop:\s*false',
-        ).hasMatch(body),
+          r'_topBarSlotGroup\(\s*VideoControlSlot\.topRight[\s\S]*?desktop:\s*desktop',
+        ).hasMatch(topBar),
         isTrue,
         reason: '移动 controls 应使用真实 topRight slot 渲染字幕/音轨/截图等入口',
       );

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
@@ -149,8 +150,24 @@ void main() {
   late FushiDatabase db;
   late InMemoryKavitaMangaSyncStampStore stamps;
   late KavitaReachability reachability;
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 生产里 Kavita 漫画恒是书架上带 Kavita 描述符的一行（章节式）：章状态的写路径
+    // （`MangaProgressStore`）按书的形态分派，不在库里的 uid 不收章状态。
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: 'kavita-series-42',
+        uid: const Value<String>(_uid),
+        title: 'Series',
+        epubPath: '',
+        extractDir: null,
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 1,
+        format: const Value<String>('manga'),
+        sourceMetadata: Value<String?>(_entry().encode()),
+      ),
+    );
     stamps = InMemoryKavitaMangaSyncStampStore();
     // 每个用例一份：进程级的那份会把上一个离线用例的「不可达」带到下一个用例。
     reachability = KavitaReachability();
@@ -875,6 +892,51 @@ void main() {
     expect(stored, isNot(contains('K')), reason: 'no credentials');
     stored = 'not json';
     expect(store.lastSyncAt('a', '2'), isNull);
+  });
+
+  group('book deleted mid-sync is skipped, not an error', () {
+    setUp(() async {
+      ErrorLogService.instance.clear();
+      await db.deleteEpubBook('kavita-series-42');
+    });
+
+    List<String> diagnostics() => <String>[
+      for (final ErrorLogEntry e in ErrorLogService.instance.diagnosticEntries)
+        e.source,
+    ];
+
+    test('reconcile writes nothing and logs no error', () async {
+      final int written = await reconcileKavitaChapterStates(
+        db: db,
+        bookUid: _uid,
+        chapters: <OnlineMangaChapter>[
+          OnlineMangaChapter(
+            key: _chapterKey,
+            name: 'c',
+            raw: const <String, Object?>{'pages': 10, 'pagesRead': 4},
+          ),
+        ],
+      );
+      expect(written, 0);
+      expect(await db.getMangaChapterStates(_uid), isEmpty);
+      expect(ErrorLogService.instance.entries, isEmpty);
+      expect(diagnostics(), <String>['KavitaMangaSync.reconcile']);
+    });
+
+    test('align mark records no baseline for the gone book', () async {
+      await alignKavitaMangaChapterMark(
+        db: db,
+        stamps: stamps,
+        bookUid: _uid,
+        chapterKey: _chapterKey,
+        read: true,
+        totalPages: 10,
+      );
+      expect(await db.getMangaChapterStates(_uid), isEmpty);
+      expect(stamps.stampOf(_uid, _chapterKey), isNull);
+      expect(ErrorLogService.instance.entries, isEmpty);
+      expect(diagnostics(), <String>['KavitaMangaSync.alignMark']);
+    });
   });
 
   group('reconcileKavitaChapterStates', () {

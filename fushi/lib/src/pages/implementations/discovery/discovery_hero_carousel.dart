@@ -43,6 +43,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
@@ -497,7 +498,6 @@ class _HeroNavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final Widget glyph = SizedBox.square(
       dimension: size,
       child: Center(child: FushiIcon(icon, color: Colors.white, size: 22)),
@@ -516,14 +516,15 @@ class _HeroNavButton extends StatelessWidget {
             onTap: onTap,
             child: FushiPressScale(
               child: FushiHoverLift(
-                builder: (BuildContext context, bool hovering) => apple
-                    ? fushiClearGlassBezel(
+                builder: (BuildContext context, bool hovering) =>
+                    FushiSkinSwitch(
+                      apple: (BuildContext context) => fushiClearGlassBezel(
                         context,
                         radius: size / 2,
                         lighter: hovering,
                         child: glyph,
-                      )
-                    : AnimatedContainer(
+                      ),
+                      material: (BuildContext context) => AnimatedContainer(
                         duration: fushiMotionDuration(
                           context,
                           FushiMotion.short,
@@ -537,6 +538,7 @@ class _HeroNavButton extends StatelessWidget {
                         ),
                         child: glyph,
                       ),
+                    ),
               ),
             ),
           ),

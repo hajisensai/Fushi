@@ -5,97 +5,39 @@ import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:test/test.dart';
 
-/// 远程查词带**请求方配置的词典选择**（wire 字段 `dictionaries`，
-/// `{excluded: [...], order: [...]}`）：认识它的 host 按它查、回执
-/// `dictionaryConfigApplied: true`；不认识（旧实现 / 测试替身）或请求没带时走原分派、
-/// 不带回执。另含 `/api/library/dictionaries` 清单条目的目录字段。
+/// 远程查词请求的可选维度（语言 / 简繁开关 / 振假名 / 请求方词典选择 `dictionaries` /
+/// popup 窄结果 / 阶段计时）都经 [LookupQuery] 原样交给 service 的唯一入口
+/// [FushiRemoteLookupService.lookup]；回执 `dictionaryConfigApplied` 由 service 在
+/// [LookupOutcome] 里报告，handler 不按类型猜。另含 `/api/library/dictionaries` 清单条目
+/// 的目录字段。
 
-/// 只认识语言 / ruby、不认识词典选择的 service（旧 host / 测试替身）。
-class _LegacyLookup
-    implements
-        FushiRemoteLookupService,
-        FushiRemotePopupLookupService,
-        FushiRemoteLanguageLookupService,
-        FushiRemoteRubyLookupService {
-  final List<String> calls = <String>[];
+/// 记下收到的每一份查询；[appliesConfig] 模拟「认识请求方词典选择」的 host。
+class _RecordingLookup implements FushiRemoteLookupService {
+  _RecordingLookup({this.appliesConfig = true, this.popupCapable = true});
 
-  DictionarySearchResult _full(String term) =>
-      DictionarySearchResult(searchTerm: term, bestLength: 1);
-  static const RemoteDictionaryPopupLookup _popup = RemoteDictionaryPopupLookup(
-    popupJson: '[]',
-    bestLength: 1,
-  );
+  final bool appliesConfig;
+
+  /// false = 模拟不做窄结果的 service：popupOnly 请求也回完整结果。
+  final bool popupCapable;
+  final List<LookupQuery> queries = <LookupQuery>[];
 
   @override
-  Future<DictionarySearchResult?> searchDictionary({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  }) async {
-    calls.add('full');
-    return _full(term);
-  }
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopup({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  }) async {
-    calls.add('popup');
-    return _popup;
-  }
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryInLanguage({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required String? language,
-    bool? chineseScriptVariants,
-  }) async {
-    calls.add('full-language');
-    return _full(term);
-  }
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupInLanguage({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required String? language,
-    bool? chineseScriptVariants,
-    RemoteDictionaryPopupTiming? timing,
-  }) async {
-    calls.add('popup-language');
-    return _popup;
-  }
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryWithRuby({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required List<FushiRubySpan> rubySpans,
-    String? language,
-    bool? chineseScriptVariants,
-  }) async {
-    calls.add('full-ruby');
-    return _full(term);
-  }
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupWithRuby({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required List<FushiRubySpan> rubySpans,
-    String? language,
-    bool? chineseScriptVariants,
-    RemoteDictionaryPopupTiming? timing,
-  }) async {
-    calls.add('popup-ruby');
-    return _popup;
+  Future<LookupOutcome> lookup(LookupQuery query) async {
+    queries.add(query);
+    final bool applied = appliesConfig && query.dictionaryConfig != null;
+    if (query.popupOnly && popupCapable) {
+      return LookupOutcome(
+        popup: const RemoteDictionaryPopupLookup(
+          popupJson: '[]',
+          bestLength: 1,
+        ),
+        dictionaryConfigApplied: applied,
+      );
+    }
+    return LookupOutcome(
+      result: DictionarySearchResult(searchTerm: query.rawTerm, bestLength: 1),
+      dictionaryConfigApplied: applied,
+    );
   }
 
   @override
@@ -105,91 +47,43 @@ class _LegacyLookup
   }) async => null;
 }
 
-/// 认识词典选择的 service：记下收到的选择与其余参数。
-class _FilteredLookup extends _LegacyLookup
-    implements FushiRemoteFilteredLookupService {
-  final List<RemoteLookupDictionaryConfig> configs =
-      <RemoteLookupDictionaryConfig>[];
-  final List<String?> languages = <String?>[];
-  final List<bool?> scriptVariants = <bool?>[];
-  final List<List<FushiRubySpan>> spans = <List<FushiRubySpan>>[];
-  RemoteDictionaryPopupTiming? lastTiming;
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  }) async {
-    calls.add('full-filtered');
-    configs.add(dictionaryConfig);
-    languages.add(language);
-    scriptVariants.add(chineseScriptVariants);
-    spans.add(rubySpans);
-    return _full(term);
-  }
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    RemoteDictionaryPopupTiming? timing,
-  }) async {
-    calls.add('popup-filtered');
-    configs.add(dictionaryConfig);
-    languages.add(language);
-    scriptVariants.add(chineseScriptVariants);
-    spans.add(rubySpans);
-    lastTiming = timing;
-    return _LegacyLookup._popup;
-  }
-}
-
 const Map<String, Object?> _selection = <String, Object?>{
   'excluded': <String>['Hidden'],
   'order': <String>['B', 'A'],
 };
 
 void main() {
-  group('handler 分派', () {
-    test(
-      '带选择 + service 认识 ⇒ 走 filtered（完整），选择与语言 / ruby 一并交给它，回执 true',
-      () async {
-        final _FilteredLookup lookup = _FilteredLookup();
-        final Map<String, dynamic> resp =
-            await buildRemoteDictionaryLookupResponse(<String, dynamic>{
-              'term': '忙しい',
-              kRemoteLookupDictionariesField: _selection,
-              kRemoteLookupLanguageField: 'ja',
-              kRemoteLookupChineseScriptVariantsField: true,
-              kRemoteLookupRubyField: <Object>[
-                <String, Object>{'s': 0, 'e': 1, 'r': 'せわ'},
-              ],
-            }, lookup: lookup);
-        expect(lookup.calls, <String>['full-filtered']);
-        expect(lookup.configs.single.excluded, <String>{'Hidden'});
-        expect(lookup.configs.single.order, <String>['B', 'A']);
-        expect(lookup.languages.single, 'ja');
-        expect(lookup.scriptVariants.single, isTrue);
-        expect(lookup.spans.single, <FushiRubySpan>[
-          const FushiRubySpan(start: 0, end: 1, reading: 'せわ'),
-        ]);
-        expect(resp[kRemoteLookupDictionaryConfigAppliedField], isTrue);
-        expect(resp['result'], isNotNull);
-      },
-    );
+  group('handler：请求体 → LookupQuery → 响应', () {
+    test('词典选择、语言、简繁开关、振假名一并进同一份查询；回执 true', () async {
+      final _RecordingLookup lookup = _RecordingLookup();
+      final Map<String, dynamic> resp =
+          await buildRemoteDictionaryLookupResponse(<String, dynamic>{
+            'term': '忙しい',
+            'maximumTerms': 7,
+            kRemoteLookupDictionariesField: _selection,
+            kRemoteLookupLanguageField: 'ja',
+            kRemoteLookupChineseScriptVariantsField: true,
+            kRemoteLookupRubyField: <Object>[
+              <String, Object>{'s': 0, 'e': 1, 'r': 'せわ'},
+            ],
+          }, lookup: lookup);
+      final LookupQuery q = lookup.queries.single;
+      expect(q.rawTerm, '忙しい');
+      expect(q.maxTerms, 7);
+      expect(q.popupOnly, isFalse);
+      expect(q.dictionaryConfig?.excluded, <String>{'Hidden'});
+      expect(q.dictionaryConfig?.order, <String>['B', 'A']);
+      expect(q.language, 'ja');
+      expect(q.chineseScriptVariants, isTrue);
+      expect(q.rubySpans, <FushiRubySpan>[
+        const FushiRubySpan(start: 0, end: 1, reading: 'せわ'),
+      ]);
+      expect(resp[kRemoteLookupDictionaryConfigAppliedField], isTrue);
+      expect(resp['result'], isNotNull);
+    });
 
-    test('带选择 + popupOnly ⇒ 走 filtered popup 快路径，timing 透传，回执 true', () async {
-      final _FilteredLookup lookup = _FilteredLookup();
+    test('popupOnly ⇒ 查询声明 popupOnly，timing 透传，响应只带 bestLength', () async {
+      final _RecordingLookup lookup = _RecordingLookup();
       final RemoteDictionaryPopupTiming timing = RemoteDictionaryPopupTiming();
       final Map<String, dynamic> resp =
           await buildRemoteDictionaryLookupResponse(
@@ -201,41 +95,69 @@ void main() {
             lookup: lookup,
             popupTiming: timing,
           );
-      expect(lookup.calls, <String>['popup-filtered']);
-      expect(identical(lookup.lastTiming, timing), isTrue);
+      expect(lookup.queries.single.popupOnly, isTrue);
+      expect(identical(lookup.queries.single.timing, timing), isTrue);
       expect(resp[kRemoteLookupDictionaryConfigAppliedField], isTrue);
       expect(resp['popupJson'], '[]');
+      expect(resp['result'], <String, dynamic>{'bestLength': 1});
     });
 
-    test('不带选择 ⇒ 原分派（语言版），不带回执', () async {
-      final _FilteredLookup lookup = _FilteredLookup();
+    test('popupOnly + record ⇒ 必须是完整结果（要写历史），响应仍收窄成 bestLength', () async {
+      final _RecordingLookup lookup = _RecordingLookup();
+      final Map<String, dynamic> resp =
+          await buildRemoteDictionaryLookupResponse(<String, dynamic>{
+            'term': '忙しい',
+            'popupOnly': true,
+            'record': true,
+          }, lookup: lookup);
+      expect(lookup.queries.single.popupOnly, isFalse);
+      expect(resp['result'], <String, dynamic>{'bestLength': 1});
+    });
+
+    test('service 对 popupOnly 回完整结果也合法：响应同形', () async {
+      final _RecordingLookup lookup = _RecordingLookup(popupCapable: false);
+      final Map<String, dynamic> resp =
+          await buildRemoteDictionaryLookupResponse(<String, dynamic>{
+            'term': '忙しい',
+            'popupOnly': true,
+          }, lookup: lookup);
+      expect(resp['result'], <String, dynamic>{'bestLength': 1});
+      expect(resp['popupJson'], isNotNull);
+    });
+
+    test('不带选择 ⇒ 查询里没有选择，不带回执', () async {
+      final _RecordingLookup lookup = _RecordingLookup();
       final Map<String, dynamic> resp =
           await buildRemoteDictionaryLookupResponse(<String, dynamic>{
             'term': '忙しい',
             kRemoteLookupLanguageField: 'ja',
           }, lookup: lookup);
-      expect(lookup.calls, <String>['full-language']);
-      expect(lookup.configs, isEmpty);
+      expect(lookup.queries.single.dictionaryConfig, isNull);
+      expect(lookup.queries.single.language, 'ja');
       expect(
         resp.containsKey(kRemoteLookupDictionaryConfigAppliedField),
         isFalse,
       );
     });
 
-    test('畸形选择（非对象 / 两个名单都不是数组）当没给：原分派、不带回执', () async {
+    test('畸形选择（非对象 / 两个名单都不是数组）当没给：不带回执', () async {
       for (final Object? malformed in <Object?>[
         'A,B',
         <String>['A'],
         <String, Object?>{'excluded': 'A', 'order': 3},
         <String, Object?>{},
       ]) {
-        final _FilteredLookup lookup = _FilteredLookup();
+        final _RecordingLookup lookup = _RecordingLookup();
         final Map<String, dynamic> resp =
             await buildRemoteDictionaryLookupResponse(<String, dynamic>{
               'term': '忙しい',
               kRemoteLookupDictionariesField: malformed,
             }, lookup: lookup);
-        expect(lookup.calls, <String>['full'], reason: '$malformed');
+        expect(
+          lookup.queries.single.dictionaryConfig,
+          isNull,
+          reason: '$malformed',
+        );
         expect(
           resp.containsKey(kRemoteLookupDictionaryConfigAppliedField),
           isFalse,
@@ -245,20 +167,33 @@ void main() {
     });
 
     test('名单里的非字符串 / 空串项丢弃，其余照用', () async {
-      final _FilteredLookup lookup = _FilteredLookup();
+      final _RecordingLookup lookup = _RecordingLookup();
       await buildRemoteDictionaryLookupResponse(<String, dynamic>{
         'term': '忙しい',
         kRemoteLookupDictionariesField: <String, Object?>{
           'excluded': <Object?>['X', 3, '', null],
         },
       }, lookup: lookup);
-      expect(lookup.calls, <String>['full-filtered']);
-      expect(lookup.configs.single.excluded, <String>{'X'});
-      expect(lookup.configs.single.order, isEmpty);
+      expect(lookup.queries.single.dictionaryConfig?.excluded, <String>{'X'});
+      expect(lookup.queries.single.dictionaryConfig?.order, isEmpty);
     });
 
-    test('带选择但 service 不认识（旧 host）⇒ 原分派，不带回执', () async {
-      final _LegacyLookup lookup = _LegacyLookup();
+    test('空名单也是一份权威选择', () async {
+      final _RecordingLookup lookup = _RecordingLookup();
+      final Map<String, dynamic> resp =
+          await buildRemoteDictionaryLookupResponse(<String, dynamic>{
+            'term': 't',
+            kRemoteLookupDictionariesField: <String, Object?>{
+              'excluded': <String>[],
+              'order': <String>[],
+            },
+          }, lookup: lookup);
+      expect(lookup.queries.single.dictionaryConfig?.isEmpty, isTrue);
+      expect(resp[kRemoteLookupDictionaryConfigAppliedField], isTrue);
+    });
+
+    test('service 没按选择查（不认识它的 host）⇒ 不带回执', () async {
+      final _RecordingLookup lookup = _RecordingLookup(appliesConfig: false);
       final Map<String, dynamic> full =
           await buildRemoteDictionaryLookupResponse(<String, dynamic>{
             'term': '忙しい',
@@ -270,7 +205,6 @@ void main() {
             'popupOnly': true,
             kRemoteLookupDictionariesField: _selection,
           }, lookup: lookup);
-      expect(lookup.calls, <String>['full', 'popup']);
       expect(
         full.containsKey(kRemoteLookupDictionaryConfigAppliedField),
         isFalse,
@@ -282,59 +216,24 @@ void main() {
     });
 
     test('空 term 不查词、不带回执', () async {
-      final _FilteredLookup lookup = _FilteredLookup();
+      final _RecordingLookup lookup = _RecordingLookup();
       final Map<String, dynamic> resp =
           await buildRemoteDictionaryLookupResponse(<String, dynamic>{
             'term': ' ',
             kRemoteLookupDictionariesField: _selection,
           }, lookup: lookup);
-      expect(lookup.calls, isEmpty);
+      expect(lookup.queries, isEmpty);
       expect(
         resp.containsKey(kRemoteLookupDictionaryConfigAppliedField),
         isFalse,
       );
     });
-  });
-
-  group('分派函数', () {
-    const RemoteLookupDictionaryConfig config = RemoteLookupDictionaryConfig(
-      excluded: <String>{'Hidden'},
-      order: <String>['A'],
-    );
-
-    test('usesRemoteFilteredLookup 只在「有选择 + 认识」时为 true', () {
-      expect(usesRemoteFilteredLookup(_FilteredLookup(), config), isTrue);
-      expect(usesRemoteFilteredLookup(_FilteredLookup(), null), isFalse);
-      expect(usesRemoteFilteredLookup(_LegacyLookup(), config), isFalse);
-    });
-
-    test('filtered 优先于 ruby 分派；空名单也是一份权威选择', () async {
-      final _FilteredLookup lookup = _FilteredLookup();
-      await searchRemoteDictionaryForRequest(
-        lookup,
-        term: 't',
-        wildcards: false,
-        maximumTerms: 5,
-        language: null,
-        rubySpans: const <FushiRubySpan>[
-          FushiRubySpan(start: 0, end: 1, reading: 'て'),
-        ],
-        dictionaryConfig: const RemoteLookupDictionaryConfig(
-          excluded: <String>{},
-          order: <String>[],
-        ),
-      );
-      expect(lookup.calls, <String>['full-filtered']);
-      expect(lookup.configs.single.isEmpty, isTrue);
-    });
-
-    test('hasPopupFastPath：只认识 filtered（无旧 popup 接口）的 service 带选择时有快路径', () {
-      final _FilteredOnlyLookup lookup = _FilteredOnlyLookup();
-      expect(hasPopupFastPath(lookup), isFalse);
-      expect(hasPopupFastPath(lookup, dictionaryConfig: config), isTrue);
-    });
 
     test('RemoteLookupDictionaryConfig.toJson 经 wire 往返不变', () {
+      const RemoteLookupDictionaryConfig config = RemoteLookupDictionaryConfig(
+        excluded: <String>{'Hidden'},
+        order: <String>['A'],
+      );
       final RemoteLookupDictionaryConfig? back = remoteLookupDictionaryConfigOf(
         <String, dynamic>{kRemoteLookupDictionariesField: config.toJson()},
       );
@@ -484,44 +383,4 @@ void main() {
       );
     });
   });
-}
-
-/// 只认识 filtered、没有旧 popup 接口的 service。
-class _FilteredOnlyLookup
-    implements FushiRemoteLookupService, FushiRemoteFilteredLookupService {
-  @override
-  Future<DictionarySearchResult?> searchDictionary({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  }) async => null;
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  }) async => null;
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    RemoteDictionaryPopupTiming? timing,
-  }) async => null;
-
-  @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
 }

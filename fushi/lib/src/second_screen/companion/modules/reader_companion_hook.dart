@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/second_screen/companion/companion_context.dart';
 import 'package:fushi/src/second_screen/companion/companion_page_link.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
@@ -74,6 +75,7 @@ abstract interface class ReaderCompanionPage {
 
   Future<ReaderCompanionStats?> loadStats();
 
+  @startsPlayback
   Future<void> runReaderCommand(String action, Map<String, Object?> args);
 
   Future<void> runAudiobookCommand(String action, Map<String, Object?> args);

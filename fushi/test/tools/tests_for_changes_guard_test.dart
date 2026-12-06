@@ -1,3 +1,4 @@
+// tests-for-changes: **
 // 守卫：`tool/tests_for_changes.dart` 这条**推导规则**本身。
 //
 // ## 它替掉了什么
@@ -31,6 +32,71 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/tests_for_changes.dart';
+import '../helpers/scan_scope_check.dart';
+import '../helpers/scan_scope_scan.dart';
+
+/// 改成「从声明派生」之前 `docs/agent/fast-workflow.md`「合并后必跑」手抄的 59 条
+/// （`be8d97a2a2`）。派生清单必须是它的超集：哪条掉出去，就是判据把一条真在扫 Dart 源码树
+/// 的守卫漏判了。守卫被删 / 改名时从这里同步删掉。
+const List<String> _handListedMergeBatch = <String>[
+  'fushi/test/build/helper_isolate_lifetime_guard_test.dart',
+  'fushi/test/build/native_library_loader_guard_test.dart',
+  'fushi/test/build/ui_idle_wait_guard_test.dart',
+  'fushi/test/database/package_schema_version_literal_guard_test.dart',
+  'fushi/test/dictionary/parked_realm_host_registration_guard_test.dart',
+  'fushi/test/focus/focus_architecture_static_test.dart',
+  'fushi/test/i18n/i18n_completeness_test.dart',
+  'fushi/test/ios/info_plist_media_permission_guard_test.dart',
+  'fushi/test/lookup/auto_read_surface_coverage_guard_test.dart',
+  'fushi/test/lookup/popup_static_revision_dedup_guard_test.dart',
+  'fushi/test/media/drag_drop/drag_drop_platform_guard_test.dart',
+  'fushi/test/media/media_cover_write_guard_test.dart',
+  'fushi/test/media/sources/book_history_split_guard_test.dart',
+  'fushi/test/media/video/real_path_directory_picker_test.dart',
+  'fushi/test/models/preference_keys_guard_test.dart',
+  'fushi/test/ops/process_local_id_guard_test.dart',
+  'fushi/test/pages/legacy_video_scrape_surface_guard_test.dart',
+  'fushi/test/pages/library_view_labels_unique_test.dart',
+  'fushi/test/pages/lookup_overlay_dialog_gate_guard_test.dart',
+  'fushi/test/pages/open_in_anki_wiring_static_test.dart',
+  'fushi/test/pages/reader_fushi_page_source_corpus_test.dart',
+  'fushi/test/pages/reader_history_source_corpus_test.dart',
+  'fushi/test/pages/video_fushi_page_source_corpus_test.dart',
+  'fushi/test/settings/m3e_design_system_static_test.dart',
+  'fushi/test/shortcuts/shortcut_channel_wiring_guard_test.dart',
+  'fushi/test/shortcuts/video_pointer_channel_reachability_test.dart',
+  'fushi/test/stats/study_char_caliber_guard_test.dart',
+  'fushi/test/storage/scratch_root_guard_test.dart',
+  'fushi/test/storage/storage_area_derivation_guard_test.dart',
+  'fushi/test/storage/storage_owner_model_guard_test.dart',
+  'fushi/test/storage/storage_usage_snapshot_guard_test.dart',
+  'fushi/test/sync/desktop_lookup_foreground_guard_static_test.dart',
+  'fushi/test/sync/mime_types_test.dart',
+  'fushi/test/sync/no_hardcoded_google_secret_test.dart',
+  'fushi/test/sync/sync_settings_schema_source_corpus_test.dart',
+  'fushi/test/tools/book_format_discipline_guard_test.dart',
+  'fushi/test/tools/dart_source_no_raw_nul_guard_test.dart',
+  'fushi/test/tools/duplicate_policy_naming_guard_test.dart',
+  'fushi/test/tools/epub_chapter_parse_entry_guard_test.dart',
+  'fushi/test/tools/file_picker_discipline_guard_test.dart',
+  'fushi/test/tools/fushi_rename_guard_test.dart',
+  'fushi/test/tools/image_picker_usage_guard_test.dart',
+  'fushi/test/tools/integration_test_no_tester_tap_guard_test.dart',
+  'fushi/test/tools/itest_focus_navigation_prerequisite_guard_test.dart',
+  'fushi/test/tools/media_kind_persistence_guard_test.dart',
+  'fushi/test/tools/outbound_http_discipline_guard_test.dart',
+  'fushi/test/tools/outbound_user_agent_guard_test.dart',
+  'fushi/test/tools/safe_file_name_guard_test.dart',
+  'fushi/test/tools/source_guard_adoption_test.dart',
+  'fushi/test/tools/statistics_write_convergence_guard_test.dart',
+  'fushi/test/tools/tests_for_changes_guard_test.dart',
+  'fushi/test/torrent/download_http_client_proxy_test.dart',
+  'fushi/test/utils/net/network_image_proxy_guard_test.dart',
+  'fushi/test/utils/share_entry_point_guard_test.dart',
+  'fushi/test/webview/webview_render_process_gone_guard_test.dart',
+  'fushi/test/widgets/horizontal_drag_scroll_guard_test.dart',
+  'fushi/test/widgets/reorderable_scale_safety_guard_test.dart',
+];
 
 void main() {
   final RepoFs fs = RepoFs(locateRepoRoot(Directory.current));
@@ -326,14 +392,32 @@ void main() {
         reason: '仓库文件枚举塌了（实测上万），下面的 glob 校验会假绿',
       );
 
+      // 死不死与扫描面守卫同一份判据（scan_scope_check.dart 的 deadDeclarations）：盖住
+      // 本文件自己列目录的探针的 glob 是活的（如全仓 `*.psm1` 的编码守卫），眼下一个文件
+      // 都匹配不到不算死。
+      final String root = fs.root.path.replaceAll(r'\', '/');
+      final RepoSourceReader read = diskReader(root);
+      final RepoDirProbe probe = diskDirProbe(root);
+      bool isDir(String p) =>
+          probe(p) && !p.split('/').any(kNonSourceDirs.contains);
+      final List<String> Function(String root) filesUnder = gitFilesUnder(root);
       final List<String> declared = <String>[];
       final List<String> dead = <String>[];
       index.forEach((RepoPath test, TestTriggerFace face) {
-        for (final String glob in face.declaredGlobs) {
-          declared.add('$test: $glob');
-          final RegExp re = globToRegExp(glob);
-          if (!repoFiles.any(re.hasMatch)) dead.add('$test: $glob');
-        }
+        if (face.declaredGlobs.isEmpty) return;
+        declared.addAll(<String>[
+          for (final String glob in face.declaredGlobs) '$test: $glob',
+        ]);
+        dead.addAll(<String>[
+          for (final String glob in deadDeclarations(
+            test,
+            globs: face.declaredGlobs,
+            scans: () => tracedScans(test, read: read, isDir: isDir),
+            repoFiles: repoFiles,
+            filesUnder: filesUnder,
+          ))
+            '$test: $glob',
+        ]);
       });
       expect(
         declared,
@@ -347,7 +431,8 @@ void main() {
         dead,
         isEmpty,
         reason:
-            '这些声明的 glob 在仓库里匹配不到任何文件，已经是死规则：\n'
+            '这些声明的 glob 在仓库里匹配不到任何文件、也不是本文件按模式列目录要盖住的，'
+            '已经是死规则：\n'
             '${dead.join('\n')}',
       );
     });
@@ -355,13 +440,29 @@ void main() {
     test('声明的 tests-for-changes-ignore 必须对得上本文件真被提取到的引用', () {
       // 忽略声明同样是人写的：提取器改了口径、或 fixture 路径改名之后，一条对不上
       // 任何引用的忽略就是哑的，而它哑掉的方向是「以后谁往这个路径加真依赖也被
-      // 静默吞掉」。
+      // 静默吞掉」。忽略声明也作用在本文件列目录的根上（scan_scope_check），
+      // 那边追得到的根同样算活的。
+      final String root = fs.root.path.replaceAll(r'\', '/');
+      final RepoSourceReader read = diskReader(root);
+      final RepoDirProbe probe = diskDirProbe(root);
+      bool isDir(String p) =>
+          probe(p) && !p.split('/').any(kNonSourceDirs.contains);
       final List<String> declared = <String>[];
       final List<String> dead = <String>[];
       index.forEach((RepoPath test, TestTriggerFace face) {
+        Set<String>? scanRoots;
         for (final RepoPath p in face.ignoredPaths) {
           declared.add('$test: $p');
-          if (!face.referencedPaths.contains(p)) dead.add('$test: $p');
+          if (face.referencedPaths.contains(p)) continue;
+          scanRoots ??= <String>{
+            for (final DirectoryScan s in tracedScans(
+              test,
+              read: read,
+              isDir: isDir,
+            ))
+              ?s.root,
+          };
+          if (!scanRoots.contains(p)) dead.add('$test: $p');
         }
       });
       expect(
@@ -375,7 +476,8 @@ void main() {
         dead,
         isEmpty,
         reason:
-            '这些忽略声明在本文件里提取不到对应引用，已经是死声明：\n'
+            '这些忽略声明在本文件里提取不到对应引用、也不是本文件列目录的根，'
+            '已经是死声明：\n'
             '${dead.join('\n')}',
       );
     });
@@ -395,7 +497,101 @@ void main() {
       expect(derive('tool/bug.dart'), containsAll(<String>[pool, scope]));
     });
 
-    test('Dart 源码树的改动不由本工具输出（默认整批 35 条兜底）', () {
+    test('声明的扫描面对 Dart 树的改动也触发，helper 里的声明带给用它的测试', () {
+      // 2026-12-02 重放：#4808 只新增了一个测试文件，扫 test/ 全树的
+      // regex_declaration_body_guard_test 当时没被选中（它靠的那张手写整批表漏了它）。
+      expect(
+        derive('fushi/test/build/a_new_guard_test.dart'),
+        contains('fushi/test/build/regex_declaration_body_guard_test.dart'),
+        reason: '扫 test/ 全树的守卫声明了 fushi/test/**，新增任何测试文件都必须选中它',
+      );
+      // 语料 helper 列 part 目录、声明写在 helper 里：part 目录新增文件时，用这份语料的
+      // 测试（不自己写声明）照样被选中。
+      final Set<RepoPath> byPart = derive(
+        'fushi/lib/src/pages/implementations/video_fushi/a_new_part.dart',
+      );
+      expect(
+        byPart,
+        contains('fushi/test/pages/video_fushi_page_source_corpus_test.dart'),
+      );
+      expect(
+        byPart.length,
+        greaterThan(50),
+        reason: '视频页语料 helper 有上百个调用方，声明经 import 闭包传过去后都该选中',
+      );
+    });
+
+    test('glob 的 `**/` 是零层或多层目录', () {
+      final RegExp lock = globToRegExp('**/pubspec.lock');
+      expect(lock.hasMatch('pubspec.lock'), isTrue);
+      expect(lock.hasMatch('packages/x/pubspec.lock'), isTrue);
+      expect(lock.hasMatch('xpubspec.lock'), isFalse);
+      final RegExp tool = globToRegExp('fushi/tool/**/*.dart');
+      expect(tool.hasMatch('fushi/tool/a.dart'), isTrue);
+      expect(tool.hasMatch('fushi/tool/sched/a.dart'), isTrue);
+      expect(
+        globToRegExp('fushi/lib/**').hasMatch('fushi/lib/a/b.dart'),
+        isTrue,
+      );
+      // `:(icase)` 前缀（同 git pathspec magic）不区分大小写，不带的区分。
+      expect(globToRegExp(':(icase)**/*.ps1').hasMatch('tool/A.PS1'), isTrue);
+      expect(globToRegExp('**/*.ps1').hasMatch('tool/A.PS1'), isFalse);
+    });
+
+    test('--scope-guards 按有效声明派生（含 helper 写死的根），只用 LF 断行', () {
+      final List<RepoPath> listed = scopeGuardTests(index);
+      expect(
+        listed,
+        contains('fushi/test/build/regex_declaration_body_guard_test.dart'),
+      );
+      // 自己不写声明、靠语料 helper 写死 Dart 树根的测试也在清单里。
+      expect(
+        listed,
+        contains('fushi/test/anki/describe_mine_outcome_test.dart'),
+      );
+      // 原手抄清单的 59 条一条不少。
+      expect(
+        <String>[
+          for (final String t in _handListedMergeBatch)
+            if (!listed.contains(t)) t,
+        ],
+        isEmpty,
+        reason: '派生清单漏掉了原手抄清单里的守卫',
+      );
+      // 宽到盖住 Dart 树的声明（`**` / `fushi/**` / `packages/**`）也算扫描 Dart 树。
+      for (final String g in <String>[
+        '**',
+        'fushi/**',
+        'packages/**',
+        '**/*.dart',
+        'fushi/lib/src/sync/**',
+        'packages/*/lib/**',
+      ]) {
+        expect(isDartSourceTreeGlob(g), isTrue, reason: g);
+      }
+      for (final String g in <String>[
+        '**/*.ps1',
+        'native/**',
+        'fushi/assets/**',
+        'packages/*/pubspec.yaml',
+        'docs/**',
+      ]) {
+        expect(isDartSourceTreeGlob(g), isFalse, reason: g);
+      }
+      expect(
+        scopeGuardTests(index, all: true).length,
+        greaterThanOrEqualTo(listed.length),
+      );
+      // Git Bash 的 `$(…)` 不去 CR：清单里带 CR，每个路径都会拖着它交给 dist_test。
+      final String out = renderPathList(<String>[
+        'test/a_test.dart',
+        'test/b_test.dart',
+      ]);
+      expect(out, 'test/a_test.dart\ntest/b_test.dart\n');
+      expect(out.codeUnits, isNot(contains(13)));
+    });
+
+    test('路径字面量触发不输出 Dart 源码树的改动（声明的扫描面另算）', () {
       expect(
         isDefaultBatchCoveredChange('fushi/lib/src/models/app_model.dart'),
         isTrue,

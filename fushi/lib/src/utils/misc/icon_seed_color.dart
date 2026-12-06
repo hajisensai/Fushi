@@ -12,6 +12,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// 取色解码边长：与 `ColorScheme.fromImageProvider` 的 112 同量级，够量化用。
 const int kIconSeedDecodeWidth = 112;
@@ -84,7 +85,7 @@ Future<int?> extractIconSeedArgb(Uint8List encoded) async {
       format: ui.ImageByteFormat.rawStraightRgba,
     );
     if (raw == null) return null;
-    return await compute(
+    return await computeWithRoots(
       iconSeedFromRgba,
       raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
     );
@@ -144,7 +145,7 @@ Future<List<int>> extractImageSeedCandidates(
       raw.offsetInBytes,
       raw.lengthInBytes,
     );
-    return await compute(
+    return await computeWithRoots(
       (Uint8List bytes) => seedCandidatesFromRgba(bytes, desired),
       rgba,
     );
@@ -225,7 +226,7 @@ Future<int?> extractImageProviderSeedArgb(
       format: ui.ImageByteFormat.rawStraightRgba,
     );
     if (raw == null) return null;
-    return await compute(
+    return await computeWithRoots(
       iconSeedFromRgba,
       raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
     );

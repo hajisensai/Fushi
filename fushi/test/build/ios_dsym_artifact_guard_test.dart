@@ -39,7 +39,12 @@ void main() {
 
   test('TestFlight 签名归档的 dSYM 按序号存为 artifact，不混进 Release 资产', () {
     final String s = step('Upload signed iOS archive dSYMs');
-    expect(s, contains("if: steps.signing.outputs.testflight == 'true'"));
+    expect(
+      s,
+      contains(
+        "if: \${{ success() && steps.signing.outputs.testflight == 'true' }}",
+      ),
+    );
     expect(
       s,
       contains(

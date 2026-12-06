@@ -2,10 +2,16 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
+import 'package:fushi_engine/epub/epub_image_index_cache.dart'
+    show deleteEpubImageIndexCache;
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/epub/pdf_book_layout.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart'
+    show discardIntoManagedReclaim;
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show measureTreeBytes;
 import 'package:path/path.dart' as p;
 
 /// 孤儿书目录里能识别出的书类型（BUG-4701）。
@@ -198,17 +204,25 @@ class OrphanBookRecovery {
     final List<EpubBookMeta> books = await database.getEpubBookMetas();
     await EpubStorage.sweepImportResidue(
       booksRoot: booksRoot,
-      liveExtractDirs: books.map((EpubBookMeta b) => b.extractDir),
+      liveExtractDirs: books.map(
+        (EpubBookMeta b) => rootRegistry.localPathOrEmpty(b.extractDir),
+      ),
     );
     final Set<String> liveKeys = <String>{
       for (final EpubBookMeta b in books) b.bookKey,
     };
     final List<String> liveDirs = <String>[
       for (final EpubBookMeta b in books)
-        if (b.extractDir.isNotEmpty) p.normalize(b.extractDir),
+        if (rootRegistry.localPathOrEmpty(b.extractDir).isNotEmpty)
+          p.normalize(rootRegistry.localPathOrEmpty(b.extractDir)),
     ];
     final Set<String> tombstoned = (await database.getBookTombstoneKeys())
         .toSet();
+    // 删书后解压目录进受管文件账本的回收（第 3 批 D3），回收器删掉之前它还在盘上——
+    // 那是有主的目录，不是孤儿。
+    final Set<ManagedFileKey> reclaiming = await managedKeysAwaitingReclaim(
+      database,
+    );
 
     final List<RecoverableOrphanBook> recoverable = <RecoverableOrphanBook>[];
     final List<UnrecoverableOrphanDirectory> unrecoverable =
@@ -222,13 +236,17 @@ class OrphanBookRecovery {
       if (name.startsWith('.')) continue;
       if (liveKeys.contains(name)) continue;
       if (liveDirs.any((String live) => p.equals(live, dir.path))) continue;
+      if (rootRegistry.toStored(dir.path) case final RootedPath stored
+          when reclaiming.contains(ManagedFileKey(stored.root, stored.rel))) {
+        continue;
+      }
 
       Future<void> reject(OrphanBookIssue issue, {String? detail}) async {
         unrecoverable.add(
           UnrecoverableOrphanDirectory(
             directory: dir.path,
             issue: issue,
-            sizeBytes: await _directorySize(dir),
+            sizeBytes: await measureTreeBytes(dir.path),
             detail: detail,
           ),
         );
@@ -267,7 +285,7 @@ class OrphanBookRecovery {
                   await EpubImporter.readExtractedTitle(dir.path),
                 ) ==
                 name;
-          } catch (e) {
+          } on Exception catch (e) {
             await reject(OrphanBookIssue.unreadable, detail: '$e');
             continue;
           }
@@ -345,7 +363,10 @@ class OrphanBookRecovery {
     return OrphanBookRestoreResult(restored: restored, failures: failures);
   }
 
-  /// 删除一个孤儿目录（只允许书库根的直接子目录，且不能是任何书的 `extract_dir`）。
+  /// 删除一个孤儿目录（只允许书库根的直接子目录，且不能是任何书的 `extract_dir`）：以待删
+  /// 交给受管文件回收器（[discardIntoManagedReclaim]；受管区域只有回收器一家删，回收前
+  /// 它还会再核对一次没有任何路径列指着这里，BUG-5825）。孤儿扫描排除账本里待回收的键，
+  /// 所以交出去之后它立刻不再列出。
   Future<void> deleteDirectory(String directory) async {
     if (!p.equals(p.dirname(directory), booksRoot)) {
       throw ArgumentError.value(directory, 'directory', 'not under books root');
@@ -355,25 +376,16 @@ class OrphanBookRecovery {
       throw StateError('directory belongs to a live book: $directory');
     }
     final List<EpubBookMeta> books = await database.getEpubBookMetas();
-    if (books.any((EpubBookMeta b) => p.equals(b.extractDir, directory))) {
+    if (books.any(
+      (EpubBookMeta b) =>
+          p.equals(rootRegistry.localPathOrEmpty(b.extractDir), directory),
+    )) {
       throw StateError('directory belongs to a live book: $directory');
     }
-    await EpubStorage.deleteBookDir(directory);
-  }
-
-  static Future<int> _directorySize(Directory dir) async {
-    int total = 0;
-    try {
-      await for (final FileSystemEntity e in dir.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (e is File) total += await e.length();
-      }
-    } on FileSystemException {
-      // 读不全就报读到的部分：只用于展示。
+    await deleteEpubImageIndexCache(directory);
+    if (!await discardIntoManagedReclaim(database, directory, isDir: true)) {
+      throw StateError('directory is not in a managed area: $directory');
     }
-    return total;
   }
 }
 

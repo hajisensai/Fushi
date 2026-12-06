@@ -12,15 +12,15 @@
 #   的差来自上游的 libm / SIMD 求和顺序，靠 tests/common/mod.rs 的容差吸收。
 #   android：与 native-compute-gate.yml 同一形态——随包的 Android .so（build_android_so.sh，
 #            cargo-ndk 三个 ABI）是唯一没有别的 pull_request workflow 编的产物，这里真编一遍，
-#            核对 ELF 架构与 frwkv_* 符号（verify_abi.sh：src/ 声明 ∪ Dart 绑定 lookup）；
+#            核对 ELF 架构与 frwkv_* 符号（verify_abi.sh：tool/native_crates.py abi-verify）；
 #            iOS 目标只 cargo check（真正的 iOS 伞形库由 build-multiplatform.yml 的 ios job 编，
 #            路径门把 native/fushi_rwkv/** 路由给它）。
 #
 # ── 不负责什么 ────────────────────────────────────────────────────────────────────
 #   * Windows / Linux / macOS / iOS 的随包产物由 build-multiplatform.yml 的四个平台 job 编和核对
-#     （fushi_rwkv 是 app 的硬依赖，见 fushi/test/build/fushi_rwkv_hard_dependency_guard_test.dart），
+#     （fushi_rwkv 是 app 的硬依赖，见 fushi/test/build/native_crate_registry_guard_test.dart），
 #     这里不重复；不碰发布路径（全程只读，不上传产物）；不跑 tools/oracle。
-#   * 权重不入库：fetch_model.sh 按钉死 URL 下载大模型权重（~11 MB）与小模型 sm98（Instant-Only）的文件
+#   * 权重不入库：fetch_model.sh 按钉死 URL 下载大模型权重（~11 MB）与小模型 sm113 / sm130io（Instant-Only）的文件
 #     （int8 / f32 权重、architecture.json、黄金向量）并校验 SHA-256，actions/cache 的 key 带它们的哈希。
 #     缺失时测试直接失败（不会静默跳过）。
 #
@@ -34,9 +34,15 @@ on:
     branches: ['main', 'develop']
     paths:
       - 'native/fushi_rwkv/**'
-      # verify_abi.sh 的期望符号集也取自 Dart 绑定的 lookup 名：绑定新增符号要重新核对 .so。
+      # Cargo path 依赖（native_crates.py paths fushi_rwkv）。
+      - 'native/fushi_ffi_core/**'
+      # verify_abi.sh 的期望符号集（tool/native_crates.py abi-expected）也取自 Dart 绑定的 lookup 名：绑定新增符号要重新核对 .so。
       - 'packages/fushi_rwkv/**'
       # 门自己改了也要跑一遍。
+      # verify_abi.sh 交 tool/native_crates.py abi-verify 核对：登记表与它的读取实现也是判定输入
+      # （nativeVerifyAbiInputs，native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
       - '.github/workflows/native-rwkv-gate.yml'
 
 permissions:
@@ -47,14 +53,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # 与 fetch_model.sh 钉的 SHA-256 一致：大模型权重、小模型 sm98 的 int8 权重与黄金向量
+  # 与 fetch_model.sh 钉的 SHA-256 一致：大模型权重、Small 小模型 sm113 的 int8 权重与黄金向量
   # （f32 权重与 architecture.json 同一上游提交，随 int8 一起变）。任一变化都换缓存。
   RWKV_MODEL_SHA256: 749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec
-  RWKV_SMALL_INT8_SHA256: b2f335bd712b9d602150201de41ab5a0f0a4c291644705e2aa1ed2a1bf1592c3
-  RWKV_SMALL_VECTORS_SHA256: c7d8df407966fccd8f98227241816e114ce9ed1dfea799587e481c1d5926a453
-  # 省内存的 Tiny 小模型 sm101（设置里可选）：int8 权重与黄金向量，测试两套都对拍。
-  RWKV_TINY_INT8_SHA256: 77703dd2f2a21a1bcadaedfed1cec93ee0fd6fd6d3c840be221e72b5e1c05066
-  RWKV_TINY_VECTORS_SHA256: 18de8ae77a1a40986dc432531116dfb009beae2385001ef425389a3ad7919a9e
+  RWKV_SMALL_INT8_SHA256: 87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54
+  RWKV_SMALL_VECTORS_SHA256: d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e
+  # 六层 Tiny 小模型 sm130io（默认档位）：int8 权重与黄金向量，测试两套都对拍。
+  RWKV_TINY_INT8_SHA256: 24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771
+  RWKV_TINY_VECTORS_SHA256: 19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
 
 jobs:
   rust-tests:
@@ -75,25 +81,30 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链钉法与 native-fsrs-gate.yml 一致（Rust 1.95.0）。
       - name: Set up Rust (fushi_rwkv)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
       - name: Cache Rust build (fushi_rwkv)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-tests-${{ matrix.name }}
       - name: Cache RWKV weights
+        if: ${{ success() }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: native/fushi_rwkv/model
           key: fushi-rwkv-model-${{ env.RWKV_MODEL_SHA256 }}-${{ env.RWKV_SMALL_INT8_SHA256 }}-${{ env.RWKV_SMALL_VECTORS_SHA256 }}-${{ env.RWKV_TINY_INT8_SHA256 }}-${{ env.RWKV_TINY_VECTORS_SHA256 }}
       - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_rwkv/fetch_model.sh
       - name: cargo test --release (fushi_rwkv)
+        if: ${{ success() }}
         shell: bash
         working-directory: native/fushi_rwkv
         run: |
@@ -107,25 +118,32 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链钉法与 native-compute-gate.yml 一致（Rust 1.95.0、cargo-ndk 4.1.2）。
       - name: Set up Rust (fushi_rwkv, Android + iOS targets)
+        if: ${{ success() }}
+        id: rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,aarch64-apple-ios
       - name: Cache Rust build (fushi_rwkv Android)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-android
       - name: Install cargo-ndk
+        if: ${{ success() }}
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-ndk@4.1.2
       - name: Build fushi_rwkv Android .so (arm64-v8a, armeabi-v7a, x86_64)
+        if: ${{ success() }}
+        id: so_build
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_rwkv/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
       - name: Verify .so architecture and exported C ABI surface
+        if: ${{ !cancelled() && steps.so_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -143,6 +161,7 @@ jobs:
             bash native/fushi_rwkv/verify_abi.sh "$so" "$nm_bin"
           done
       - name: cargo check aarch64-apple-ios (no linking)
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
         shell: bash
         working-directory: native/fushi_rwkv
         run: |

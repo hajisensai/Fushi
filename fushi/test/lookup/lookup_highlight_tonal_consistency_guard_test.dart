@@ -1,9 +1,9 @@
 // BUG-3267：同一次查词的源文本条与结果卡命中高亮必须同色。
 //
-// M3E（Material、非玻璃、非墨水屏）下源文本条走 primaryContainer（tonalHighlight），
-// 结果 WebView 挂 html.fushi-m3e；popup.css 必须在该层把命中高亮同样换成
-// primaryContainer，两个宿主（app 外查词窗、首页词典 tab）都必须按同一判据传
-// tonalHighlight。任一侧漂移，同一个窗口里就又是两种颜色。
+// M3E（Material、非玻璃、非墨水屏）下源文本条走 primaryContainer，结果 WebView 挂
+// html.fushi-m3e；popup.css 必须在该层把命中高亮同样换成 primaryContainer。两边只读
+// 同一份判据 popupDocumentM3eLayer（源文本条组件自己判，宿主不传），任一侧漂移，
+// 同一个窗口里就又是两种颜色。
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -28,16 +28,30 @@ void main() {
     }
   });
 
-  test('两个源文本条宿主都按 M3E 判据传 tonalHighlight', () {
-    const String predicate = '!isGlassDesign(context) && !isEinkTheme(context)';
-    final String home = _squash(
-      _read('lib/src/pages/implementations/home_dictionary_page.dart'),
+  test('源文本条的命中口径由组件按 WebView 同一判据自己定，宿主不传', () {
+    // 组件与 WebView 注入都只读 popupDocumentM3eLayer 这一份判据。
+    final String panel = _squash(
+      _read('lib/src/utils/components/clipboard_lookup_text_panel.dart'),
     );
-    expect(home, contains('tonalHighlight: $predicate'));
-    final String popup = _squash(
-      _read('lib/src/pages/implementations/popup_dictionary_page.dart'),
+    expect(
+      panel,
+      contains(
+        'popupDocumentM3eLayer(Theme.of(context), eink: isEinkTheme(context))',
+      ),
     );
-    expect(popup, contains('final bool m3e = $predicate;'));
-    expect(popup, contains('tonalHighlight: m3e'));
+    final String skin = _squash(
+      _read('lib/src/utils/adaptive/popup_document_skin.dart'),
+    );
+    expect(
+      skin,
+      contains('final bool m3e = popupDocumentM3eLayer(theme, eink: eink);'),
+    );
+    // 两个宿主都不再各自判、各自传。
+    for (final String host in <String>[
+      'lib/src/pages/implementations/home_dictionary_page.dart',
+      'lib/src/pages/implementations/popup_dictionary_page.dart',
+    ]) {
+      expect(_read(host), isNot(contains('tonalHighlight:')), reason: host);
+    }
   });
 }

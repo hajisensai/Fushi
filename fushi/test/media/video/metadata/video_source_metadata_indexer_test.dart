@@ -40,7 +40,7 @@ Future<({File nfo, int sourceId})> _createMovieFixture(
     VideoBooksCompanion(
       bookUid: const Value<String>('movie-book'),
       title: const Value<String>('Movie'),
-      videoPath: Value<String>(video.path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -366,7 +366,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>('himouto-$episode'),
             title: Value<String>(p.basenameWithoutExtension(video.path)),
-            videoPath: Value<String>(video.path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
             sourceId: Value<int?>(sourceId),
           ),
         );
@@ -377,7 +377,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('himouto-ncop'),
           title: const Value<String>('Himouto NCOP'),
-          videoPath: Value<String>(ncop.path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(ncop.path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -470,7 +470,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>(p.basenameWithoutExtension(path)),
-            videoPath: Value<String>(path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
             sourceId: Value<int?>(sourceId),
           ),
         );

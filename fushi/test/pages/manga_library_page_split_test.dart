@@ -190,7 +190,7 @@ void main() {
         // 「发现」：内置发现源（外部发现合规门）或 iOS 上用户自配 OPDS / AList
         // 服务器的发现视图（2026-10-27 用户拍板），同一个视图，不是按宿主分叉。
         'builtInDiscover || userServerDiscover',
-        'isOnlineSourcesDomainAvailable(OnlineSourcesDomain.manga)',
+        'OnlineSourceKind.manga.isDomainAvailable',
         // 「媒体服务器」：用户自己的 Kavita（不是平台 / 扩展宿主分叉）。
         'mediaServers',
       }, reason: '视图列表只许按合规门分叉；按平台/扩展宿主分叉一律不行');

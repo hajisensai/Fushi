@@ -4,13 +4,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_web_core/fushi_web_core.dart';
 import 'package:fushi_web_core/testing.dart';
 import 'package:test/test.dart';
 
 void main() {
-  setUpAll(useDevFushiWebCoreLibrary);
-
   final Directory? vectors = locateWebCoreVectors();
   Uint8List input(String file) =>
       File('${vectors!.path}/article/inputs/$file').readAsBytesSync();
@@ -144,7 +143,7 @@ void main() {
     session.close();
     expect(session.isClosed, isTrue);
     expect((await pending).status, WebNovelIngestStatus.added);
-    expect(() => session.snapshot(), throwsStateError);
+    expect(() => session.snapshot(), throwsA(isA<InvariantError>()));
   });
 
   test('bad url surfaces the Rust error', () async {
@@ -154,8 +153,8 @@ void main() {
         Uri.parse('file:///x'),
       ),
       throwsA(
-        isA<StateError>().having(
-          (StateError e) => e.message,
+        isA<FormatException>().having(
+          (FormatException e) => e.message,
           'message',
           contains('scheme'),
         ),

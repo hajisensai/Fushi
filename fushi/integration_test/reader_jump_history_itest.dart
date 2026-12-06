@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +33,7 @@ import 'helpers/observe_capture.dart';
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/helpers/best_known_position.dart';
 
 /// 小说阅读器「跳转回退」胶囊的真机门（Windows 离屏 runner）。
 ///
@@ -108,7 +110,7 @@ const String _positionJs = r'''
   var r = window.fushiReader;
   return JSON.stringify({
     file: (document.baseURI || '').split('/').pop(),
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function')
+    firstChar: r
       ? r.getFirstVisibleCharOffset() : -1,
     vnIdx: (r && typeof r.currentScreenIndex === 'number') ? r.currentScreenIndex : -1
   });
@@ -189,7 +191,7 @@ Future<void> _runViewMode(
     if (!ok) failures.add('$viewMode: $what');
   }
 
-  await source.setReaderViewMode(viewMode);
+  await source.setReaderViewMode(ReaderViewMode.fromStored(viewMode));
   await _pumpFor(tester, const Duration(milliseconds: 800));
   final bool ready = await _open(tester, bookKey);
   check(ready, 'content never ready on open');
@@ -327,10 +329,10 @@ Future<void> _audioRoundTrip(
     if (!ok) failures.add('$label: $what');
   }
 
-  final int originMs = controller.globalPosition.inMilliseconds;
+  final int originMs = bestKnownMs(controller.globalPosition)!;
   await controller.seekGlobalMs(targetMs);
   await _pumpFor(tester, const Duration(seconds: 1));
-  final int landedMs = controller.globalPosition.inMilliseconds;
+  final int landedMs = bestKnownMs(controller.globalPosition)!;
   evidence['$label.origin'] = originMs;
   evidence['$label.landed'] = landedMs;
   check((landedMs - targetMs).abs() < 1500, 'seek did not land ($landedMs)');
@@ -349,7 +351,7 @@ Future<void> _audioRoundTrip(
   }
   check(await _press(tester, _kBack), 'could not press back');
   await _pumpFor(tester, const Duration(seconds: 2));
-  final int backMs = controller.globalPosition.inMilliseconds;
+  final int backMs = bestKnownMs(controller.globalPosition)!;
   evidence['$label.back'] = backMs;
   check(
     (backMs - originMs).abs() < 1500,
@@ -376,7 +378,7 @@ void main() {
           await _pumpFor(tester, const Duration(seconds: 2));
           await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final List<String> failures = <String>[];
           final Map<String, Object?> evidence = <String, Object?>{};
           try {
@@ -454,7 +456,7 @@ void main() {
           for (int i = 0; i < 80 && controller == null; i++) {
             await tester.pump(const Duration(milliseconds: 500));
             final AudiobookPlayerController? c =
-                appModel.audiobookSession.controller;
+                appModel.audiobookHost.audiobookSession.controller;
             if (c != null && c.chapterCueCount > 0) controller = c;
           }
           expect(controller, isNotNull, reason: 'audiobook must attach');

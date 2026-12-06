@@ -1,8 +1,7 @@
 // 复习页「评分按钮怎么选」首次说明（反馈 qQA11YJLQF）：
 // - 第一次翻到答案面：评分按钮上方出说明，每颗按钮一行，与按钮同序；正面不出；
 // - 只留「重来 / 良好」时只解释这两颗；
-// - 点「知道了」立即收起并落偏好，下次打开复习页不再出现；
-// - 偏好层没装好时不出（记不住「已看过」）。
+// - 点「知道了」立即收起并落偏好，下次打开复习页不再出现。
 //
 // 走真实路径：内存库 + 真偏好库 → SrsReviewPage。数据库读写放 tester.runAsync。
 import 'dart:io';
@@ -13,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rating_guide.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -76,16 +75,13 @@ void main() {
   Future<void> pumpReview(
     WidgetTester tester,
     SrsDbStore store, {
-    bool prefsReady = true,
     bool hideHardEasy = false,
   }) async {
     tester.view.physicalSize = const Size(1100, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final AppModel app = AppModel(testPlatformServices());
-    if (prefsReady) {
-      app.wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
-    }
+    app.wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[
@@ -105,7 +101,6 @@ void main() {
             theme: buildFushiThemeData(
               scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
               textTheme: Typography.material2021().black,
-              designSystem: FushiDesignSystem.material,
               glass: FushiGlassMaterial.off,
               glassDesign: false,
             ),
@@ -192,15 +187,6 @@ void main() {
     await pumpReview(tester, store, hideHardEasy: true);
     await flip(tester);
     expect(rows(tester), <String>['again', 'good']);
-    await unmount(tester);
-  });
-
-  testWidgets('偏好层没装好：不出说明（记不住已看过）', (WidgetTester tester) async {
-    final SrsDbStore store = await openStore(tester);
-    await pumpReview(tester, store, prefsReady: false);
-    await flip(tester);
-    expect(_guide, findsNothing);
-    expect(find.byKey(const ValueKey<String>('srs-rate-1')), findsOneWidget);
     await unmount(tester);
   });
 }

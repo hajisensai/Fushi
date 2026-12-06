@@ -3,16 +3,16 @@
 
 与 write_opensubtitles_key.py 同理：目标文件**不在** analyzer.exclude 里，必须写
 单引号 Dart 字面量（双引号触发 prefer_single_quotes → CI analyze 门失败）。
-key 走环境变量而不是 argv，避免出现在进程列表里；没给 key 时不动入库空占位。
+key 走环境变量而不是 argv，避免出现在进程列表里；没给 key 时不动目标文件（模板生成的空值）。
 """
 
 import os
 import sys
 
-# 与入库占位逐字一致：只替换 const 那一行的值，注释保持不变。
+# 目标文件不入库；头注释只说明它的来源。
 _HEADER = (
-    "/// AcoustID application API key supplied by CI, never a user's personal credential.\n"
-    "/// An empty source stub keeps unconfigured builds unavailable.\n"
+    "// Written by .github/actions/provide-baked-secrets from a repository\n"
+    "// secret. Untracked (.gitignore); template: the .example.dart next to it.\n"
 )
 _CONST = "const String kBuiltinAcoustidApiKey = '%s';\n"
 

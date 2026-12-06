@@ -30,6 +30,7 @@ pub mod sanitize;
 mod study_char_table;
 pub mod subtitle;
 pub mod subtitle_timing;
+pub mod text_map;
 pub mod title_score;
 pub mod tts_split;
 
@@ -173,10 +174,11 @@ pub unsafe extern "C" fn ffc_parse_study_chars_utf16(
     count: *mut u64,
     in_word: *mut u8,
 ) -> i32 {
-    if count.is_null() || in_word.is_null() || (len > 0 && units.is_null()) {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if count.is_null() || in_word.is_null() || (len > 0 && units.is_null()) {
+            return status::NULL_ARGUMENT;
+        }
+
         let slice: &[u16] = if len == 0 {
             &[]
         } else {
@@ -207,10 +209,11 @@ pub unsafe extern "C" fn ffc_parse_study_char_prefixes(
     n: usize,
     out: *mut u64,
 ) -> i32 {
-    if (len > 0 && units.is_null()) || (n > 0 && (offsets.is_null() || out.is_null())) {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if (len > 0 && units.is_null()) || (n > 0 && (offsets.is_null() || out.is_null())) {
+            return status::NULL_ARGUMENT;
+        }
+
         let text: &[u16] = if len == 0 {
             &[]
         } else {

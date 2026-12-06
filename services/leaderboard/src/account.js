@@ -9,7 +9,7 @@ import { accountVotes, voteStatements } from './cover_votes.js';
 import { periodContributions, workPeriodsDeltaStatements } from './periods.js';
 import { deleteMedia, spend } from './budget.js';
 import { publicAccount } from './views.js';
-import { ACCOUNT_ROLES } from './feedback.js';
+import { ACCOUNT_ROLES } from './roles.js';
 
 export function selfView(row) {
   return {

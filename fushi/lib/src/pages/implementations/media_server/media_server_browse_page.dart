@@ -12,10 +12,9 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show GamepadButton, activeModifierKeys;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart'
     show ModuleRootAwayReporter;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
@@ -192,25 +191,18 @@ class _MediaServerBrowsePageState extends State<MediaServerBrowsePage> {
     if (GamepadButton.fromKeyEvent(event) != null) {
       return KeyEventResult.ignored;
     }
-    final FushiShortcutRegistry? registry = ShortcutBindingScope.maybeOf(
-      context,
+    // 与 `_handleGlobalBack` 同款判据（含 IME 激活时的物理键回退，TODO-847）；宿主缺席
+    // 就抛，不回落裸 Esc（BUG-5644）。
+    final PhysicalKeyboardKey? imeFallbackPhysicalKey =
+        focusedEditableText() == null ? event.physicalKey : null;
+    final bool isBack = ShortcutBindingScope.of(context).triggers(
+      ShortcutAction.globalBack,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: activeModifierKeys(),
+        physicalKey: imeFallbackPhysicalKey,
+      ),
     );
-    final bool isBack;
-    if (registry == null) {
-      isBack = event.logicalKey == LogicalKeyboardKey.escape;
-    } else {
-      // 与 `_handleGlobalBack` 同款判据（含 IME 激活时的物理键回退，TODO-847）。
-      final PhysicalKeyboardKey? imeFallbackPhysicalKey =
-          focusedEditableText() == null ? event.physicalKey : null;
-      isBack =
-          registry.resolveKeyboard(
-            event.logicalKey,
-            modifiers: activeModifierKeys(),
-            scope: ShortcutScope.universal,
-            physicalKey: imeFallbackPhysicalKey,
-          ) ==
-          ShortcutAction.globalBack;
-    }
     if (!isBack) return KeyEventResult.ignored;
     // 搜索框里按 Escape 是「清焦点 / 收起」的既有语义，不抢来退层。
     if (focusedEditableText() != null) return KeyEventResult.ignored;
@@ -218,16 +210,9 @@ class _MediaServerBrowsePageState extends State<MediaServerBrowsePage> {
   }
 
   bool _handleGamepad(GamepadButtonIntent intent) {
-    final FushiShortcutRegistry? registry = ShortcutBindingScope.maybeOf(
+    final bool isBack = ShortcutBindingScope.of(
       context,
-    );
-    final bool isBack = registry == null
-        ? intent.button == GamepadButton.b
-        : registry.resolveGamepad(
-                intent.button,
-                scope: ShortcutScope.universal,
-              ) ==
-              ShortcutAction.globalBack;
+    ).triggers(ShortcutAction.globalBack, GamepadShortcutInput(intent.button));
     if (!isBack) return false;
     return _popNested();
   }
@@ -253,9 +238,7 @@ class _MediaServerBrowsePageState extends State<MediaServerBrowsePage> {
         child: Column(
           children: <Widget>[
             // 与兄弟分区（设置 / 来源 / 发现）同一种页头，切分区时顶栏不跳位。
-            // Cupertino 渲染下页签另有归宿，与其余分区一样不画。
-            if (!isCupertinoPlatform(context))
-              FushiPageHeader.customTitle(title: widget.navigation),
+            FushiPageHeader.customTitle(title: widget.navigation),
             Expanded(
               child: ModuleRootAwayReporter(
                 away: widget.systemBackActive && _nestedCanPop,

@@ -3,11 +3,12 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -49,7 +50,9 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        remoteLookupServiceFactory: () => _NoopLookupService(),
+        services: partialAppHostServices(
+          remoteLookupServiceFactory: () => _NoopLookupService(),
+        ),
       );
 
       final FushiServerStartOutcome outcome = await controller.start();
@@ -137,7 +140,9 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        remoteLookupServiceFactory: () => _NoopLookupService(),
+        services: partialAppHostServices(
+          remoteLookupServiceFactory: () => _NoopLookupService(),
+        ),
       );
       addTearDown(() => controller.stop());
 
@@ -169,7 +174,9 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        remoteLookupServiceFactory: () => _NoopLookupService(),
+        services: partialAppHostServices(
+          remoteLookupServiceFactory: () => _NoopLookupService(),
+        ),
       );
 
       await controller.start();
@@ -202,7 +209,9 @@ void main() {
         navigatorKey: GlobalKey<NavigatorState>(),
         database: () => db,
         syncDataDir: () => dir.path,
-        remoteLookupServiceFactory: () => _NoopLookupService(),
+        services: partialAppHostServices(
+          remoteLookupServiceFactory: () => _NoopLookupService(),
+        ),
       );
 
       await controller.start();
@@ -223,6 +232,15 @@ void main() {
 /// 最小 no-op 查词服务桩，用于需要真实绑定的测试。
 class _NoopLookupService implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,

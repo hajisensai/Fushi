@@ -7,6 +7,7 @@ Run:  python3 tool/server_release_plan_test.py   (no network, no framework)
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import unittest
 from typing import Dict, List, Optional
@@ -221,6 +222,43 @@ class HelpersTest(unittest.TestCase):
             ]},
         })
         self.assertEqual(count_failures(api, SRV, "release.yml"), {"v3.3.0": 2})
+
+
+class FloorIsInHistoryTest(unittest.TestCase):
+    """SERVER_BUILD_FLOOR must be a commit of this branch's history.
+
+    plan_auto asks GitHub's compare API whether a candidate contains the floor.
+    A floor commit that a squash / rebase merge rewrote never reaches develop:
+    compare then answers 404 / "diverged" for every candidate and automatic
+    server releases stop without any error here. ci-config-gate checks out the
+    full history (fetch-depth: 0) for this.
+    """
+
+    def test_floor_is_an_ancestor_of_head(self) -> None:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["git", "-C", root, *args], capture_output=True, text=True
+            )
+
+        shallow = git("rev-parse", "--is-shallow-repository").stdout.strip()
+        self.assertNotEqual(
+            shallow, "true",
+            "shallow clone: SERVER_BUILD_FLOOR cannot be checked "
+            "(check out with fetch-depth: 0)")
+        exists = git("cat-file", "-e", SERVER_BUILD_FLOOR + "^{commit}")
+        self.assertEqual(
+            exists.returncode, 0,
+            f"SERVER_BUILD_FLOOR {SERVER_BUILD_FLOOR} is not a commit of this "
+            "repository (squashed / rebased away?): point it at the commit on "
+            "develop that carries the new build contract")
+        ancestor = git("merge-base", "--is-ancestor", SERVER_BUILD_FLOOR, "HEAD")
+        self.assertEqual(
+            ancestor.returncode, 0,
+            f"SERVER_BUILD_FLOOR {SERVER_BUILD_FLOOR} is not an ancestor of "
+            "HEAD (a squash / rebase merge rewrote it?): the release planner "
+            "would treat every source as older than the floor")
 
 
 if __name__ == "__main__":

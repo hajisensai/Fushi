@@ -22,7 +22,7 @@ import UIKit
 /// `takePendingIntentLookup`：取走排队的词，同时宣告「Dart 已就绪」；此后的意图
 /// 直接 `invokeMethod("lookupFromIntent")`。这样同一个词不会既被推一次又被取一次。
 enum FushiFloatingBall {
-  static let channelName = "app.fushi.reader/floating_ball"
+  static let channelName = FushiChannelName.floatingBall
 
   private static var channel: FlutterMethodChannel?
   /// Dart 是否已经调过 `takePendingIntentLookup`（即处理器已装好）。
