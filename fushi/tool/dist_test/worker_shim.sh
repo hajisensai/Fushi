@@ -318,7 +318,7 @@ build_toolchains() {
 
 cmd_hello() {
   echo "os=$(os_kind)"
-  echo "flutter=$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | head -1)"
+  echo "flutter=$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | sed -n 1p)"
   echo "cores=$(cores)"
   echo "free_mem_mb=$(free_mem_mb)"
   echo "mem_total_mb=$(total_mem_mb)"

@@ -1197,7 +1197,7 @@ jobs:
         SHORT_SHA="${GITHUB_SHA::7}"
         APK_DIR=build/app/outputs/flutter-apk
         OUT_DIR=build/release-artifacts
-        DEBUG_APK=$(find "$APK_DIR" -maxdepth 1 -type f -name '*-debug.apk' | sort | head -n 1)
+        DEBUG_APK=$(find "$APK_DIR" -maxdepth 1 -type f -name '*-debug.apk' | sort | sed -n 1p)
         if [ -z "$DEBUG_APK" ]; then
           echo "::error title=Debug APK missing::No *-debug.apk found in $APK_DIR"
           exit 1
@@ -1236,7 +1236,7 @@ jobs:
         SHORT_SHA="${GITHUB_SHA::7}"
         APK_DIR=build/app/outputs/flutter-apk
         OUT_DIR=build/release-artifacts
-        DEBUG_CHANNEL_APK=$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' ! -name '*-debug.apk' | sort | head -n 1)
+        DEBUG_CHANNEL_APK=$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' ! -name '*-debug.apk' | sort | sed -n 1p)
         if [ -z "$DEBUG_CHANNEL_APK" ]; then
           echo "::error title=Debug channel APK missing::No release-signed APK found in $APK_DIR"
           exit 1
@@ -1256,7 +1256,7 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
-        apk=$(find build/release-artifacts -maxdepth 1 -type f -name 'fushi-*-debug.apk' | head -n 1)
+        apk=$(find build/release-artifacts -maxdepth 1 -type f -name 'fushi-*-debug.apk' | sed -n 1p)
         abis="$(unzip -Z1 "$apk" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u)"
         echo "lib ABIs in $apk: $(echo $abis)"
         if [ "$abis" != "arm64-v8a" ]; then
@@ -1290,7 +1290,7 @@ jobs:
           set +e +o pipefail
           while sleep 15; do
             echo "[res] $(awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{printf "%s%dMiB ", $1, $2/1024}' /proc/meminfo)disk=$(df -h --output=avail "$GITHUB_WORKSPACE" | tail -n 1 | tr -d ' ')"
-            ps -eo rss=,comm= --sort=-rss | head -n 4 | awk '{printf "[res]   %6d MiB %s\n", $1/1024, $2}'
+            ps -eo rss=,comm= --sort=-rss | sed -n '1,4p' | awk '{printf "[res]   %6d MiB %s\n", $1/1024, $2}'
           done
         ) &
         sampler=$!

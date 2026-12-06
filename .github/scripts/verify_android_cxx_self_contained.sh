@@ -33,7 +33,7 @@ fi
 unversioned="$("$NM" -D --undefined-only "$SO" | awk '$1 == "U" { print $2 }' | grep -v '@LIBC' || true)"
 if [[ -n "$unversioned" ]]; then
   echo "::error title=torrent .so has unresolved non-libc symbols::以下强未定义符号不由 bionic 提供（多半是 libc++ 没有静态链入）：" >&2
-  echo "$unversioned" | head -40 | sed 's/^/  - /' >&2
+  echo "$unversioned" | sed -n '1,40p' | sed 's/^/  - /' >&2
   exit 1
 fi
 echo "C++ runtime self-contained: OK"

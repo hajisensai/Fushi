@@ -75,7 +75,7 @@ fi
 # g_ZSTD_threading_useless_symbol is the only one).
 leaked="$(nm -gU -m "$out" 2>/dev/null | grep -v '(common)' | awk 'NF >= 3 { print $NF }' | grep -v '^_fushidicts_' | sort -u || true)"
 if [[ -n "$leaked" ]]; then
-  echo "error: fushidicts iOS archive still exports non-FFI symbols: $(echo "$leaked" | head -n 20 | tr '\n' ' ')" >&2
+  echo "error: fushidicts iOS archive still exports non-FFI symbols: $(echo "$leaked" | sed -n '1,20p' | tr '\n' ' ')" >&2
   exit 1
 fi
 count="$(nm -gU "$out" 2>/dev/null | awk 'NF >= 3 { print $NF }' | grep -c '^_fushidicts_' || true)"
