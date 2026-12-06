@@ -14,14 +14,9 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 void main(List<String> args) {
   final int n = args.isEmpty ? 50000 : int.parse(args.first);
-  final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
+  final FfiFsrsEngine engine = FfiFsrsEngine.create(
     libraryPath: Platform.environment['FUSHI_FSRS_LIB'],
   );
-  if (engine == null) {
-    stderr.writeln('native library not found');
-    exitCode = 1;
-    return;
-  }
   for (final SrsAlgorithm alg in SrsAlgorithm.values) {
     final List<double> params = engine.defaultParams(alg);
     final List<SrsMemory> memories = <SrsMemory>[
@@ -73,9 +68,9 @@ void main(List<String> args) {
 void _raw(FfiFsrsEngine engine, String request) {
   final Pointer<Char> req = request.toNativeUtf8().cast<Char>();
   try {
-    final Pointer<Char> resp = engine.library.bindings.ffsrs_call(req);
+    final Pointer<Char> resp = engine.library.bindings.ffsrs_call.fn(req);
     jsonDecode(resp.cast<Utf8>().toDartString());
-    engine.library.bindings.ffsrs_free_string(resp);
+    engine.library.bindings.ffsrs_free_string.fn(resp);
   } finally {
     calloc.free(req);
   }

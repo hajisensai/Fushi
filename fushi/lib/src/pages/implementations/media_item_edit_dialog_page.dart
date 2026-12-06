@@ -19,11 +19,11 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -491,10 +491,8 @@ class MediaItemCoverOverrideField extends StatelessWidget {
       ),
       // Apple：对话框里的内嵌块是无描边的系统灰填充（tertiaryFill），不画
       // 描边方框；MD3 维持 search 底 + outline 描边。
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).tertiaryFill
-          : tokens.surfaces.search,
-      borderColor: isGlassDesign(context) ? null : tokens.surfaces.outline,
+      color: _InlineBlockStyle.of(context).fill,
+      borderColor: _InlineBlockStyle.of(context).border,
       child: ConstrainedBox(
         constraints: BoxConstraints(
           minHeight: tokens.spacing.gap * 7,
@@ -557,4 +555,32 @@ class MediaItemCoverOverrideField extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 对话框内嵌块的样式契约：MD3 search 底 + outline 描边；Apple 无描边的系统灰
+/// 填充（tertiaryFill）。
+@immutable
+class _InlineBlockStyle implements FushiSkinStyle {
+  const _InlineBlockStyle({required this.fill, required this.border});
+
+  factory _InlineBlockStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_InlineBlockStyle>(
+        context,
+        material: () {
+          final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+          return _InlineBlockStyle(
+            fill: tokens.surfaces.search,
+            border: tokens.surfaces.outline,
+          );
+        },
+        apple: () => _InlineBlockStyle(
+          fill: appleColorsOf(context).tertiaryFill,
+          border: null,
+        ),
+      );
+
+  final Color fill;
+
+  /// 描边色；null = 不描边。
+  final Color? border;
 }

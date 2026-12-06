@@ -19,7 +19,7 @@ import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart'
     show SrsCore, SrsGenState, SrsOpenMode, SrsStoreNotMigrated;
-import 'package:path_provider/path_provider.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 给本进程的 SRS 库定 SQLite 临时目录（[SrsCore.useTempDirectory]）：开任何 SRS 库（含备份恢复里的源库）之前调。
 ///
@@ -27,7 +27,7 @@ import 'package:path_provider/path_provider.dart';
 /// 用 app 的 cache 目录：跟进程走、不随某份库或某次恢复被删。其它平台用系统默认临时目录，不设。
 Future<void> useSrsTempDirectory() async {
   if (!Platform.isAndroid) return;
-  final Directory cache = await getTemporaryDirectory();
+  final Directory cache = await AppPaths.tempRootDirectory();
   SrsCore.useTempDirectory(cache.path);
 }
 
@@ -133,6 +133,17 @@ class SrsStorageHost {
       if (e.state == SrsGenState.ready) return null;
       rethrow;
     }
+  }
+
+  /// 主库里待搬的协议 1 复习数据导进复习库（[srsImportLegacyMainDatabase]：导成协议 3 库、逐表对拍、删主库的表），
+  /// 之后目录处在「要迁移」。只有主进程做（非主进程从不碰主库的旧表，回 false）；没有待搬的数据回 false。迁移页的
+  /// 「开始升级」在换代迁移之前调它。
+  Future<bool> importLegacyMainDatabase() {
+    if (!_isMainProcess) return Future<bool>.value(false);
+    return srsImportLegacyMainDatabase(
+      db: _legacyDatabase(),
+      directory: _directory,
+    );
   }
 
   /// 丢掉缓存的打开结果、下次 [acquire] 重新打开（迁移提交之后）。已经打开的句柄先关掉（迁移只在打不开时跑，

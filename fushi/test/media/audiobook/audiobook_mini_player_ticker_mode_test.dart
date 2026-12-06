@@ -13,7 +13,8 @@ class _ScriptedController extends AudiobookPlayerController {
   bool get isPlaying => playing;
 
   @override
-  Duration get globalPosition => scriptedPosition;
+  BestKnownPositionMs get globalPosition =>
+      BestKnownPositionMs(scriptedPosition.inMilliseconds);
 
   @override
   Duration get totalDuration => const Duration(seconds: 100);

@@ -10,8 +10,6 @@ import 'package:test/test.dart';
 ///      （被全局缩放且未中和时立刻炸，而非等用户撞糊）；
 ///   2. 每一处把 DictionaryPopupWebView 挂在全局缩放下的活跃表面，都用中和器包裹。
 ///
-/// 悬浮词典（floating_dict_page → DictionaryPopupNative）是原生渲染、且 floating_dict_main
-/// 不套 FushiAppUiScale，故不在此列。
 void main() {
   String read(String p) => File(p).readAsStringSync();
 

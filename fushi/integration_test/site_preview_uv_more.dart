@@ -81,11 +81,11 @@ Future<void> _sceneUvSubtitle(_Ctx c) async {
   }
   final VideoBookRepository repo = VideoBookRepository(c.appModel.database);
   final String uid = singleVideoBookUid(video.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(v['title']! as String),
-      videoPath: Value(video.absolute.path),
+      videoPath: Value(rootRegistry.toStored(video.absolute.path)),
     ),
   );
   unawaited(

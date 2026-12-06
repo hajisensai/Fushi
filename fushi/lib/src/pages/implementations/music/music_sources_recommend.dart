@@ -24,14 +24,11 @@ import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommen
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show musicWithContextMenu;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
 import 'package:fushi/src/media/music/server/music_servers.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart'
@@ -57,6 +54,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/models/app_model.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 有推荐首页可看的来源：声明了 home 或 browse 的插件（只有 browse 的只露浏览入口），或有
 /// 浏览树的服务器（YouTube 内置音源只有搜索）。
@@ -110,14 +110,13 @@ Widget musicRecommendSourceTabs({
     secondary: true,
   );
   // Cupertino（方案 A）：大标题下的 Apple 来源胶囊行。
-  return Builder(
-    builder: (BuildContext context) => isGlassDesign(context)
-        ? musicRecommendAppleSourcePills(
-            sources: sources,
-            selected: effective,
-            onSelect: onSelect,
-          )
-        : material,
+  return FushiSkinSwitch(
+    apple: (BuildContext context) => musicRecommendAppleSourcePills(
+      sources: sources,
+      selected: effective,
+      onSelect: onSelect,
+    ),
+    material: (BuildContext context) => material,
   );
 }
 
@@ -221,14 +220,16 @@ class _MusicSourcesRecommendViewState
   }
 
   Future<void> _setStorefront(String sf) async {
-    await ref.read(appProvider).prefsRepo.setMusicAppleMusicStorefront(sf);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setMusicAppleMusicStorefront(sf);
     widget.onSourcesChanged();
   }
 
   Widget _chips(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    if (isGlassDesign(context)) {
-      return Padding(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => Padding(
         padding: EdgeInsets.fromLTRB(
           tokens.spacing.page,
           tokens.spacing.gap / 2,
@@ -240,40 +241,42 @@ class _MusicSourcesRecommendViewState
           selected: _selectedSource?.key,
           onSelect: _select,
         ),
-      );
-    }
-    // chip 选中与面板内容同一个有效值：选中的来源没了（被关掉 / 停用 / 删除）两者一起回到「全部」。
-    final String? effective = _selectedSource?.key;
-    Widget chip(String? key, String label) => Padding(
-      padding: EdgeInsetsDirectional.only(end: tokens.spacing.gap / 2),
-      child: FushiPressScale(
-        child: FushiChoiceChip(
-          key: ValueKey<String>('music-recommend-source-${key ?? 'all'}'),
-          label: Text(label),
-          selected: effective == key,
-          onSelected: (_) => _select(key),
-        ),
       ),
-    );
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        tokens.spacing.page,
-        tokens.spacing.gap / 2,
-        tokens.spacing.page,
-        0,
-      ),
-      child: HorizontalDragScrollable(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: <Widget>[
-              chip(null, t.music_search_source_all),
-              for (final MusicOnlineSource s in widget.sources)
-                chip(s.key, s.name),
-            ],
+      material: (BuildContext context) {
+        // chip 选中与面板内容同一个有效值：选中的来源没了（被关掉 / 停用 / 删除）两者一起回到「全部」。
+        final String? effective = _selectedSource?.key;
+        Widget chip(String? key, String label) => Padding(
+          padding: EdgeInsetsDirectional.only(end: tokens.spacing.gap / 2),
+          child: FushiPressScale(
+            child: FushiChoiceChip(
+              key: ValueKey<String>('music-recommend-source-${key ?? 'all'}'),
+              label: Text(label),
+              selected: effective == key,
+              onSelected: (_) => _select(key),
+            ),
           ),
-        ),
-      ),
+        );
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            tokens.spacing.page,
+            tokens.spacing.gap / 2,
+            tokens.spacing.page,
+            0,
+          ),
+          child: HorizontalDragScrollable(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  chip(null, t.music_search_source_all),
+                  for (final MusicOnlineSource s in widget.sources)
+                    chip(s.key, s.name),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -323,8 +326,7 @@ class _MusicSourcesRecommendViewState
             trailing: browser.kind == MusicServerKind.appleMusic
                 ? _AppleMusicRegionButton(
                     storefront: ref
-                        .read(appProvider)
-                        .prefsRepo
+                        .read(preferencesRepositoryProvider)
                         .musicAppleMusicStorefront,
                     onChanged: (String v) => unawaited(_setStorefront(v)),
                   )
@@ -579,8 +581,12 @@ class _ServerShelfState extends State<_ServerShelf> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildApple(context);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => _buildApple(context),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     if (widget.sliver) return _buildSliver(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double height =
@@ -678,23 +684,22 @@ class _AppleMusicRegionButton extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => isGlassDesign(context)
-      // Cupertino：设计稿③的「地区 · JP」胶囊，点开是系统 pull-down（showFushiMenu
-      // 的 Apple 分支）。
-      ? AppleMusicCapsuleButton(
-          key: const ValueKey<String>('music-apple-music-region'),
-          icon: FushiIcons.globe,
-          label: '${t.music_sources_region} · ${storefront.toUpperCase()}',
-          onTap: () => unawaited(_open(context)),
-        )
-      : FushiPressScale(
-          child: FushiTextButton.icon(
-            key: const ValueKey<String>('music-apple-music-region'),
-            onPressed: () => unawaited(_open(context)),
-            icon: const FushiIcon(FushiIcons.globe, size: 18),
-            label: Text(
-              '${t.music_sources_region} · ${storefront.toUpperCase()}',
-            ),
-          ),
-        );
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Cupertino：设计稿③的「地区 · JP」胶囊，点开是系统 pull-down（showFushiMenu
+    // 的 Apple 分支）。
+    apple: (BuildContext context) => AppleMusicCapsuleButton(
+      key: const ValueKey<String>('music-apple-music-region'),
+      icon: FushiIcons.globe,
+      label: '${t.music_sources_region} · ${storefront.toUpperCase()}',
+      onTap: () => unawaited(_open(context)),
+    ),
+    material: (BuildContext context) => FushiPressScale(
+      child: FushiTextButton.icon(
+        key: const ValueKey<String>('music-apple-music-region'),
+        onPressed: () => unawaited(_open(context)),
+        icon: const FushiIcon(FushiIcons.globe, size: 18),
+        label: Text('${t.music_sources_region} · ${storefront.toUpperCase()}'),
+      ),
+    ),
+  );
 }

@@ -10,9 +10,9 @@ import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
     show ParsedMediaName;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show isSidecarAudioExtension, isSidecarSubtitleSuffix;
-import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:path/path.dart' as p;
 
 enum VideoOrganizationKind { movie, episodic }
@@ -37,7 +37,7 @@ class VideoOrganizationRequest {
   final String sourceRoot;
   final VideoDownloadPathMapping pathMapping;
 
-  /// 用旧的 `_` 替身（[safeWindowsFileName]）而不是全角替身命名。只给「旧规则
+  /// 用旧的 `_` 替身（[videoLibrarySafeSegment] 的 legacy 规则）而不是全角替身命名。只给「旧规则
   /// 已经落过盘 / 落过整理意图」的任务用，判据见
   /// [videoOrganizationKeepsLegacyNames]。
   final bool legacyUnderscoreNames;
@@ -46,20 +46,19 @@ class VideoOrganizationRequest {
 /// 整理目标的作品目录名（`标题 (年份)`），与 [VideoDownloadOrganizer.plan] 同一
 /// 口径；标题安全化后为空抛 [FormatException]。
 ///
-/// 非法字符替身默认是全角（`Re:` → `Re：`，[fullwidthSafeFileName]），与视频库
+/// 非法字符替身默认是全角（`Re:` → `Re：`，[videoLibrarySafeSegment]），与视频库
 /// 「整理文件名」同一套——下载落盘的名字和库里刮削后的名字读起来一致。
 /// [legacy] = 旧规则（逐个换成 `_`），只为旧任务的崩溃重放与已有作品目录保留。
+///
+/// 名字本身由 [videoWorkDirectoryName]（video_library_naming.dart）算，这里只把
+/// 「空名」翻译成整理器的失败口径。
 String videoOrganizationDisplayRoot(
   String title,
   int? year, {
   bool legacy = false,
-}) {
-  final String safe = VideoDownloadOrganizer._safeSegment(
-    title,
-    legacy: legacy,
-  );
-  return year == null ? safe : '$safe ($year)';
-}
+}) =>
+    videoWorkDirectoryName(title, year, legacy: legacy) ??
+    (throw const FormatException('empty media title'));
 
 /// 这条任务的整理要不要沿用旧的 `_` 替身（纯函数，IO 由调用方做）。
 ///
@@ -140,6 +139,17 @@ class VideoOrganizationFilePlan {
 
   /// [companion] 配对到的视频的后端文件序号。
   final int? companionOfBackendFileIndex;
+
+  /// 落库的文件行 `kind`（唯一判据，整理意图写行与发布载荷认形态都读它）：外挂件
+  /// [videoDownloadCompanionFileKind]；盘内文件 `other`（入库按整盘走）；`Extras/` 下
+  /// 的非并列作品 `extra`；其余（含同包并列作品）`video`。
+  String get jobFileKind => companion != null
+      ? videoDownloadCompanionFileKind
+      : disc != null
+      ? 'other'
+      : targetRelativePath.contains('/Extras/') && !siblingWork
+      ? 'extra'
+      : 'video';
 }
 
 /// 一张原盘的整盘落位（BUG-4245）：盘根整体平移到 `<作品目录>/<盘根相对路径>`，盘内
@@ -648,14 +658,16 @@ class VideoDownloadOrganizer {
             legacy: request.legacyUnderscoreNames,
           ),
         ]);
-      } else if (episodeNumber != null) {
+      } else if ((seasonNumber, episodeNumber) case (
+        final int season,
+        final int episode,
+      )) {
+        // 认出集号时季号一定已定（见上方取证），两者一起解构，不靠 `!`。
         recognizedEpisodes += 1;
-        final String season = seasonNumber.toString().padLeft(2, '0');
-        final String episode = episodeNumber.toString().padLeft(2, '0');
         relative = _portableJoin(<String>[
           displayRoot,
-          'Season $season',
-          '$displayRoot - S${season}E$episode$extension',
+          videoSeasonDirectoryName(season),
+          '${videoEpisodeFileStem(displayRoot, season, episode)}$extension',
         ]);
       } else if (identical(file, mainMovie)) {
         relative = _portableJoin(<String>[
@@ -685,7 +697,7 @@ class VideoDownloadOrganizer {
       } else {
         relative = _portableJoin(<String>[
           displayRoot,
-          'Extras',
+          kVideoLibraryExtrasDirectoryName,
           ..._extraSegments(
             file.name,
             sharedRoot: sharedRoot,
@@ -988,12 +1000,10 @@ class VideoDownloadOrganizer {
     '.wmv',
   }.contains(p.extension(value).toLowerCase());
 
-  /// 一个目标路径段的安全化：默认全角替身（[fullwidthSafeFileName]，与视频库
+  /// 一个目标路径段的安全化（规则在 [videoLibrarySafeSegment]，与视频库
   /// 「整理文件名」同一套）；[legacy] = 旧规则（`_` 替身），只为旧任务保留。
   static String _safeSegment(String value, {required bool legacy}) {
-    final String safe = legacy
-        ? safeWindowsFileName(value).replaceAll(RegExp(r'[. ]+$'), '').trim()
-        : fullwidthSafeFileName(value);
+    final String safe = videoLibrarySafeSegment(value, legacy: legacy);
     if (safe.isEmpty) throw const FormatException('empty media title');
     return safe;
   }

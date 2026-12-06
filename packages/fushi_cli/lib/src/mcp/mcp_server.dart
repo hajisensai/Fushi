@@ -13,7 +13,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import '../ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
 
 /// 本实现能说的协议版本，新的在前。客户端要的版本不在其中时回最新的。
 const List<String> kMcpSupportedProtocolVersions = <String>[
@@ -173,7 +173,7 @@ class McpToolResult {
         'isError': true,
       };
     }
-    final Object? structured = data ?? const <String, Object?>{'ok': true};
+    final Object structured = data ?? const <String, Object?>{'ok': true};
     return <String, Object?>{
       'content': <Object?>[
         <String, Object?>{'type': 'text', 'text': jsonEncode(structured)},

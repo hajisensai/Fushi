@@ -46,7 +46,7 @@ extension _MusicLibraryCompanion on _MusicLibraryPageState {
     if (album == null) return null;
     final int tracks = snap.tracksOfAlbum(album.albumUid).length;
     final String? artist = album.albumArtistCredit?.trim();
-    final String? cover = album.coverPath;
+    final String? cover = rootRegistry.tryResolveNullable(album.coverPath);
     return CompanionLibraryItem(
       ref: CompanionLibraryRef.musicAlbum(album.albumUid),
       kind: CompanionLibraryItemKind.musicAlbum,

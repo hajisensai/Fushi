@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/card_source_router.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart'
@@ -225,10 +226,7 @@ void main() {
     final String mining = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
-    expect(
-      mining,
-      contains('final RemoteVideoFingerprintSource source => source'),
-    );
+    expect(mining, contains('.capability<RemoteVideoFingerprintSource>()'));
     expect(mining, contains('hostFingerprints.fetchRemoteVideoFingerprint('));
     final String router = File(
       'lib/src/anki/card_source_router.dart',
@@ -469,7 +467,22 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
-    expect(page, contains('_isRemote ? null : widget.sourceReview'));
+    expect(
+      page.replaceAll(RegExp(r'\s+'), ' '),
+      contains(
+        '_driver.verifiesSourceFingerprint ? widget.sourceReview : null',
+      ),
+    );
+    // 远端流的字节在 host 上，指纹由 host 核验：远端流 driver 不在本机核验。
+    final String driver = File(
+      'lib/src/pages/implementations/video_fushi/playback_driver.part.dart',
+    ).readAsStringSync();
+    final int remote = driver.indexOf('final class _RemoteStreamPlayerDriver');
+    expect(remote, greaterThan(-1));
+    expect(
+      driver.indexOf('bool get verifiesSourceFingerprint => false;', remote),
+      greaterThan(remote),
+    );
   });
 }
 
@@ -505,7 +518,7 @@ class _FakeFingerprints implements RemoteVideoFingerprintSource {
   @override
   Future<String?> fetchRemoteVideoFingerprint(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     bool wait = true,
   }) async {
     calls.add('$id#$episodeIndex');

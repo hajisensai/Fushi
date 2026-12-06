@@ -116,6 +116,7 @@ function load(adapter) {
   sandbox.window.window = sandbox.window;
   sandbox.self = sandbox.window;
   if (adapter) sandbox.__fushiHostAdapter = adapter;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(CONTENT, 'utf8'), sandbox, { filename: 'content.js' });
   const fire = (type, ev) => { for (const fn of docListeners[type] || []) fn(ev); };

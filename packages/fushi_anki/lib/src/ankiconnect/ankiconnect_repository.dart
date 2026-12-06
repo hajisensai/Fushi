@@ -9,10 +9,12 @@ import 'package:fushi_compute/fushi_compute.dart';
 
 import '../anki_media_dedup.dart';
 import '../anki_media_naming.dart';
+import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
 import '../anki_models.dart';
 import '../anki_remote_media_http.dart';
 import '../anki_note_type_definition.dart';
 import '../base_anki_repository.dart';
+import '../card_source_link.dart' show AnkiSourceNote;
 import '../lapis_note_type.dart';
 import '../lapis_styling.dart';
 import 'anki_desktop_foreground.dart';
@@ -378,6 +380,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         rawPayloadJson: rawPayloadJson,
         context: context,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       return _mineFailureFor(e, stack);
     }
@@ -593,39 +597,44 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     final _MediaUploadTransaction mediaTransaction = _MediaUploadTransaction(
       service,
     );
-    final List<Future<dynamic>> mediaFutures = <Future<dynamic>>[
-      context.coverPath != null
-          ? _storeLocalMedia(
-              service,
-              mediaTransaction,
-              context.coverPath!,
-              'fushi_cover_',
-            )
-          : Future<String?>.value(null),
-      context.sentenceAudioPath != null && !context.synchronizedVideo
-          ? _storeLocalMedia(
-              service,
-              mediaTransaction,
-              context.sentenceAudioPath!,
-              'fushi_audio_',
-            )
-          : Future<String?>.value(null),
-      payload.audio.isNotEmpty
-          ? _storeRemoteAudio(service, mediaTransaction, payload.audio)
-          : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none()),
-      buildDictionaryMediaTags(
-        payload.dictionaryMedia,
-        (media) => _storeDictionaryMedia(service, mediaTransaction, media),
-      ),
-    ];
+    final Future<String?> coverFuture = context.coverPath != null
+        ? _storeLocalMedia(
+            service,
+            mediaTransaction,
+            context.coverPath!,
+            'fushi_cover_',
+          )
+        : Future<String?>.value(null);
+    final Future<String?> sentenceAudioFuture =
+        context.sentenceAudioPath != null && !context.synchronizedVideo
+        ? _storeLocalMedia(
+            service,
+            mediaTransaction,
+            context.sentenceAudioPath!,
+            'fushi_audio_',
+          )
+        : Future<String?>.value(null);
+    final Future<AudioFetchOutcome> remoteAudioFuture = payload.audio.isNotEmpty
+        ? _storeRemoteAudio(service, mediaTransaction, payload.audio)
+        : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none());
+    final Future<Map<String, String>> dictionaryMediaFuture =
+        buildDictionaryMediaTags(
+          payload.dictionaryMedia,
+          (media) => _storeDictionaryMedia(service, mediaTransaction, media),
+        );
     try {
-      final List<dynamic> mediaResults = await Future.wait(mediaFutures);
-      final String? coverMediaName = mediaResults[0] as String?;
-      final String? sentenceAudioMediaRef = mediaResults[1] as String?;
-      final AudioFetchOutcome remoteAudio =
-          mediaResults[2] as AudioFetchOutcome;
+      // 四路并发：Future.wait 接住每一路（不留没人接的失败），有失败就抛第一路的；都成了再逐路取值。
+      await Future.wait<Object?>(<Future<Object?>>[
+        coverFuture,
+        sentenceAudioFuture,
+        remoteAudioFuture,
+        dictionaryMediaFuture,
+      ]);
+      final String? coverMediaName = await coverFuture;
+      final String? sentenceAudioMediaRef = await sentenceAudioFuture;
+      final AudioFetchOutcome remoteAudio = await remoteAudioFuture;
       final Map<String, String> dictionaryMediaTags =
-          mediaResults[3] as Map<String, String>;
+          await dictionaryMediaFuture;
 
       final String? remoteAudioRef = remoteAudio.ref;
       final RenderedMinedFields rendered = renderMediaPayload(
@@ -660,9 +669,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
+    requireLocalSourceNote(original);
     final AnkiSettings settings = await loadSettings();
     final AnkiMiningPayload payload = AnkiMiningPayload.fromJson(
       Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map),
@@ -679,6 +690,9 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     }
     return prepared.rendered.fields;
   }
+
+  @override
+  bool get supportsSourceNotes => true;
 
   @override
   Future<List<int>> findSourceNoteCandidates(String sourceId) async {
@@ -836,6 +850,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           stackTrace: stack,
         );
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       return _mineFailureFor(e, stack);
     }
@@ -2407,16 +2423,16 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           // （下方 storeMediaFile），不再当成不存在的本地文件丢弃。
           final data = AnkiAudioRef.decodeDataUri(url);
           if (data == null) return const AudioFetchOutcome.none();
-          final cacheDir = Directory('${Directory.systemTemp.path}/anki-media');
-          if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
           final filename = await fushiAnkiMediaFilenameForBytesAsync(
             prefix: 'fushi_audio_',
             bytes: data.bytes,
             sourceName: 'word_audio.${data.extension}',
             fallbackExtension: data.extension,
           );
-          audioFile = File('${cacheDir.path}/$filename');
-          await audioFile.writeAsBytes(data.bytes);
+          audioFile = await writeAnkiMediaStagingFile(
+            filename,
+            bytes: data.bytes,
+          );
         case AnkiAudioRefKind.localFile:
           // file:// URI or a bare absolute path (Unix `/…` or Windows `C:\…`).
           final file = File(AnkiAudioRef.localPath(url));
@@ -2459,10 +2475,6 @@ class AnkiConnectRepository extends BaseAnkiRepository {
               [],
               (a, b) => a..addAll(b),
             );
-            final cacheDir = Directory(
-              '${Directory.systemTemp.path}/anki-media',
-            );
-            if (!cacheDir.existsSync()) cacheDir.createSync(recursive: true);
             // HBK-AUDIT-062: derive the real extension from the response
             // Content-Type (falling back to the URL path, then mp3) so non-mp3
             // audio is not mislabeled as .mp3 in Anki.
@@ -2474,8 +2486,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
               sourceName: url,
               fallbackExtension: ext,
             );
-            audioFile = File('${cacheDir.path}/$filename');
-            await audioFile.writeAsBytes(bytes);
+            audioFile = await writeAnkiMediaStagingFile(filename, bytes: bytes);
           } finally {
             client.close();
           }
@@ -2492,6 +2503,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         filename: filename,
       );
       return AudioFetchOutcome.stored(filename);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // TODO-779: a thrown exception (DNS/connection/timeout) is also a visible
       // audio failure — the card is still created, surface the reason.
@@ -2538,7 +2551,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   ///
   /// 词典媒体（gaiji 外字、义项内嵌图）是**装饰性**的，写入方
   /// `writeDictionaryMediaCache` 按设计就是尽力而为：FushiDicts 未初始化、
-  /// `getMediaFile` 取不到字节（分卷 MDD 未挂载、词典里本就没这个资源）、写盘失败，
+  /// `FushiDicts.mediaFiles` 取不到字节（分卷 MDD 未挂载、词典里本就没这个资源）、写盘失败，
   /// 三种情况都跳过不写盘，契约是「该条退回 alt 文本，不阻断制卡」。共享的
   /// [BaseAnkiRepository.buildDictionaryMediaTags] 也据此收 `Future<String?>`：
   /// null 就不进映射表。AnkiDroid（`_addDictionaryMedia`）与 AnkiMobile

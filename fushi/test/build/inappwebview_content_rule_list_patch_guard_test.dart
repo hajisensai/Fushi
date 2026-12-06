@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/web_adblock/web_content_rule_list.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/pubspec_lock.dart';
 
 /// BUG-4013：iOS 虚拟地址空间耗尽闪退（浏览器那一项）。
 ///
@@ -12,8 +14,8 @@ import '../helpers/source_guard.dart';
 /// `compileContentRuleList`、不缓存。修复是 `ci/patches/hosted/flutter_inappwebview_{ios,macos}-1.1.2/`
 /// 的整文件覆盖补丁 + Dart 侧只传 identifier 引用（`web_content_rule_list.dart`）。Swift 不在任何
 /// Dart 测试的编译面上，这里用源码扫描钉住：
-///   1. 锁定版本与补丁目录同号，且 `ci/apply-patches.sh` 会覆盖 `patches/hosted/*`（版本一漂，
-///      apply-patches.sh 只告警跳过，修复静默失效）；
+///   1. 锁定版本与补丁目录同号，且根 pubspec 用 path override 指向补丁副本
+///      （fushi/tool/patched_pub.dart；没有 override 补丁就不生效）；
 ///   2. 补丁注册了 Dart 用的同名通道、同一组前缀，按 identifier lookUp → compile、清理旧表；
 ///   3. 初始化与 setSettings 两条路径都先认引用，认出来就不走上游的逐 WebView 编译；
 ///   4. Dart 侧不再逐条映射 / 下发规则。
@@ -35,15 +37,18 @@ void main() {
   String patchDir(String pkg) => 'ci/patches/hosted/$pkg-$version';
 
   test(
-    'apply-patches.sh overlays every hosted patch dir onto the pub cache',
+    'the patched copies are what pub resolves (path override on the patched_pub link)',
     () {
-      final String script = read('ci/apply-patches.sh');
-      expect(script, contains(r'for pkg_dir in "$PATCHES_DIR/hosted"/*/; do'));
-      expect(
-        script,
-        contains(r'target_dir="$PUB_CACHE_DIR/hosted/pub.dev/$pkg_name"'),
-      );
-      expect(script, contains(r'cp -r "$pkg_dir"* "$target_dir/"'));
+      final String pubspec = read('pubspec.yaml');
+      for (final (String pkg, String _) in targets) {
+        expect(
+          pubspec,
+          contains('  $pkg:\n    path: .dart_tool/fushi_patched/$pkg\n'),
+          reason:
+              '$pkg 必须经 path override 指向 fushi/tool/patched_pub.dart 建的补丁副本，'
+              '否则解析到的是 pub.dev 原包、补丁不生效',
+        );
+      }
     },
   );
 
@@ -52,12 +57,14 @@ void main() {
       final String classes = '${patchDir(pkg)}/$platform/Classes';
 
       test('pubspec.lock pins the patched version', () {
-        final RegExpMatch? m = RegExp(
-          '$pkg:\\n(?:\\s{4}.*\\n)*?\\s{4}version: "([^"]+)"',
-        ).firstMatch(read('pubspec.lock'));
-        expect(m, isNotNull, reason: '$pkg must stay in the root pubspec.lock');
+        final PubspecLock lock = PubspecLock.ofRepo();
         expect(
-          m!.group(1),
+          lock.contains(pkg),
+          isTrue,
+          reason: '$pkg must stay in the root pubspec.lock',
+        );
+        expect(
+          lock.versionOf(pkg),
           version,
           reason:
               '锁定版本变了：把 ci/patches/hosted/$pkg-* 移到新版本号并核对上游，'
@@ -69,7 +76,7 @@ void main() {
         final String helper = read(
           '$classes/InAppWebView/FushiContentRuleLists.swift',
         );
-        expect(helper, contains('"$kContentRuleListChannelName"'));
+        expect(helper, contains('"${FushiChannels.contentRuleList.name}"'));
         expect(helper, contains('"$kContentRuleListIdentifierPrefix"'));
         expect(helper, contains('"$kContentRuleListReferencePrefix"'));
         expect(

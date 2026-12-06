@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
@@ -24,6 +25,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// BUG-2479：锁定章（源站要登录并购买）点了不能默默入队然后必败——先弹引导。
 ///
@@ -113,9 +115,8 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  OnlineMangaLibraryService onlineMangaLibraryService(
-    OnlineMangaRuntimeKind runtime,
-  ) => _library;
+  OnlineSourcesHost createOnlineSources() =>
+      _FixedLibraryOnlineSources(this, _library);
 
   @override
   Future<void> openMedia({
@@ -139,8 +140,10 @@ Widget _harness(AppModel appModel, String bookKey) => ProviderScope(
     appProvider.overrideWith((ref) => appModel),
   ],
   child: TranslationProvider(
-    child: MaterialApp(
-      home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+    child: withShortcutScope(
+      MaterialApp(
+        home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+      ),
     ),
   ),
 );
@@ -205,6 +208,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('manga_series_locked_');
     EpubStorage.debugBaseDirectoryOverride = root.path;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
   });
 
@@ -383,4 +387,16 @@ void main() {
     );
     expect(await jobFor(bookKey, '/chapter/2'), isNull, reason: '锁定章不入队');
   });
+}
+
+/// 在线源域替身：书架服务一律给测试那份。
+class _FixedLibraryOnlineSources extends OnlineSourcesHost {
+  _FixedLibraryOnlineSources(super.context, this._library);
+
+  final OnlineMangaLibraryService _library;
+
+  @override
+  OnlineMangaLibraryService onlineMangaLibraryService(
+    OnlineMangaRuntimeKind runtime,
+  ) => _library;
 }

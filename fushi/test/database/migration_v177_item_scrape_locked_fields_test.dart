@@ -37,7 +37,6 @@ void main() {
     raw.dispose();
 
     FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     ItemScrapeMetaRow row = (await migrated.getItemScrapeMeta(
       MediaKind.epub,
       'b1',

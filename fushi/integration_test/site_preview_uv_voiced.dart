@@ -155,7 +155,9 @@ Future<void> _uvVoicedSeed(_Ctx c) async {
   ))!;
   // 页图 url 改成真实导入的形态（`images/<名>`，与 `enumerateMangaPages` 同口径）：
   // 逐句复核按它找原页图；共用的 [_seedDemoManga] 写的是裸文件名。
-  final File mangaJson = File(p.join(book.extractDir, book.epubPath));
+  final File mangaJson = File(
+    p.join(rootRegistry.resolve(book.extractDir!), book.epubPath),
+  );
   final Map<String, Object?> raw =
       jsonDecode(await mangaJson.readAsString()) as Map<String, Object?>;
   for (final Object? page in raw['pages']! as List<Object?>) {
@@ -433,7 +435,8 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     await _uvPress(tester, cursor, driver, readAloud);
     final int pressedAt = _sinceStart(rec);
     MangaAudioPlaybackDriver? audio() {
-      final Object? companion = c.appModel.audiobookSession.companion;
+      final Object? companion =
+          c.appModel.audiobookHost.audiobookSession.companion;
       return companion is MangaAudioPlaybackDriver ? companion : null;
     }
 
@@ -475,7 +478,7 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
       outSize: _kUvSceneSize,
     );
   } finally {
-    await c.appModel.audiobookSession.stop();
+    await c.appModel.audiobookHost.audiobookSession.stop();
     c.nav.popUntil((Route<dynamic> r) => r.isFirst);
     final TtsServices tts = TtsServices.of(c.appModel.prefsRepo);
     await tts.store.savePresets(presetsBefore);

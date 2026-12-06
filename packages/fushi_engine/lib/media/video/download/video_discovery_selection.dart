@@ -10,7 +10,8 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:meta/meta.dart' show immutable;
-import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaSourceRow, VideoDownloadSubtitlePin;
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/subscription_release_scope.dart';
@@ -24,12 +25,17 @@ class VideoDiscoveryDownloadSelection {
     required this.resource,
     required this.source,
     required this.subtitlePolicy,
+    this.subtitlePin,
   });
 
   final VideoMediaReference media;
   final VideoResourceCandidate resource;
   final MediaSourceRow source;
   final VideoDownloadSubtitlePolicy subtitlePolicy;
+
+  /// 用户手选的字幕条目钉选（番剧选种对话框的 Jimaku 条目 / 语言）；随任务与订阅一起
+  /// 落库，字幕阶段只在这个条目里对位。null = 全局字幕语言自动匹配。
+  final VideoDownloadSubtitlePin? subtitlePin;
 }
 
 @immutable

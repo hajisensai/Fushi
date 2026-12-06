@@ -11,10 +11,10 @@ import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 
-const InterconnectHostRef _pc = InterconnectHostRef.legacyUrl(
+final InterconnectHostRef _pc = InterconnectHostRef.anchor(
   'http://10.0.0.1:8080',
 );
-const InterconnectHostRef _phone = InterconnectHostRef.legacyUrl(
+final InterconnectHostRef _phone = InterconnectHostRef.anchor(
   'http://10.0.0.2:8080',
 );
 
@@ -108,7 +108,7 @@ void main() {
         interconnectRemoteOnlyFailureNotice<String>(
           <InterconnectCapabilityOutcome<String>>[
             ...syncOnlyHost,
-            const InterconnectCapabilityAvailable<String>(
+            InterconnectCapabilityAvailable<String>(
               host: _phone,
               label: 'Phone',
               target: 'ok',

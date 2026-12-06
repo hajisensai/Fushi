@@ -6,7 +6,7 @@ import 'package:test/test.dart';
 /// 字幕窗口**的「悬浮字幕」开关（不是只翻 bool）。
 ///
 /// 迷你条需要活动 [AudiobookSession] + 真 AppModel 才能渲染，host 上不便起完整
-/// 实例；这里钉住载重接线：①开关存在且走 [AppModel.toggleFloatingLyricFromControls]
+/// 实例；这里钉住载重接线：①开关存在且走 [AudiobookSessionHost.toggleFloatingLyricFromControls]
 /// （拉起/隐藏悬浮窗 + 偏好读写的单一收口）；②按 native 后端可用性平台门控（仅
 /// Android/Windows，其余桌面优雅降级隐藏）。任何静默移除/降级成纯 bool 的重构都会被
 /// 这里逮住。

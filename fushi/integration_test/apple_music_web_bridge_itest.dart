@@ -22,7 +22,7 @@ import 'package:fushi/src/media/music/apple_music/apple_music_web_bridge.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_web_login_page.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
-import 'package:fushi/src/media/music/server/music_servers.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/models/app_model.dart';
 
 import 'helpers/library_fixture.dart';
@@ -84,7 +84,7 @@ void main() {
     final bool wasEnabled = app.prefsRepo.musicAppleMusicEnabled;
     await app.prefsRepo.setMusicAppleMusicEnabled(true);
     try {
-      final AppleMusicBridge? bridge = app.appleMusicAccount.bridge;
+      final AppleMusicBridge? bridge = app.musicHost.appleMusicAccount.bridge;
       expect(bridge, isA<AppleMusicWebBridge>());
 
       // 1. 托管页 + configure + 账号状态。
@@ -117,7 +117,7 @@ void main() {
         artist: track.artist,
         durationMs: track.durationMs,
       );
-      final MusicPlayerEngine engine = app.musicSession.engine;
+      final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
       await _await(tester, engine.playQueue(<MusicPlayItem>[item]));
       final bool advanced = await _pumpUntil(
         tester,

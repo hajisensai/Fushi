@@ -75,7 +75,27 @@ void main() {
         Uint8List.fromList(<int>[0x98, 0x25, 0, 1, 2, 3]),
         hint: 'qrc',
       ),
-      throwsA(isA<LyricsParseException>()),
+      // 原因来自 ffm_last_error（Rust 解析器给的文字），转换成领域异常时不丢。
+      throwsA(
+        isA<LyricsParseException>().having(
+          (LyricsParseException e) => e.message,
+          'message',
+          'encrypted QRC decryption failed',
+        ),
+      ),
+    );
+  });
+
+  test('读不了的文件：内嵌歌词报 LyricsParseException，带上路径', () {
+    expect(
+      () => FushiLyrics.embedded('/definitely/not/here.flac'),
+      throwsA(
+        isA<LyricsParseException>().having(
+          (LyricsParseException e) => e.message,
+          'message',
+          startsWith('embedded lyrics of /definitely/not/here.flac: '),
+        ),
+      ),
     );
   });
 

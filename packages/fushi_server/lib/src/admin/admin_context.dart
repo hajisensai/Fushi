@@ -5,14 +5,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
+import 'package:fushi_server/src/video_scrape_host.dart';
 
 class AdminContext {
   AdminContext({
@@ -25,6 +27,7 @@ class AdminContext {
     required this.host,
     required this.startedAt,
     this.pruneOverride,
+    this.managedFiles,
     Map<String, String>? environment,
   }) : _config = config,
        _environment = environment;
@@ -42,6 +45,10 @@ class AdminContext {
   /// （启动扫描与 WebUI 触发的）都按它，优先于配置里的 `scan_prune`。
   final bool? pruneOverride;
 
+  /// 本进程的受管文件回收器（`ServerRuntime.managedFiles`）：存储占用的账本区域读它的账本
+  /// （BUG-5818）。null = 没有回收器的上下文（测试），账本区域整树测量。
+  final ManagedFileKeeper? managedFiles;
+
   /// 进程环境变量（`FUSHI_*` 凭据的先后判断用；测试注入）。
   final Map<String, String>? _environment;
   Map<String, String> get environment => _environment ?? Platform.environment;
@@ -58,7 +65,7 @@ class AdminContext {
     await next.save(configFile);
     _config = next;
     // 界面语言即时生效：之后的日志 / admin API 错误文案按新语言出。
-    serverLanguage = next.language;
+    outputLanguage = next.language;
     await host.applyConfig(next);
   }
 
@@ -93,16 +100,21 @@ class AdminContext {
   }
 
   /// 扫描完补刮一轮（后台，不占 [scanning]；进度看 status 的 `scrape`）。只刮从未
-  /// 识别过的作品，`scan_scrape: false` 时补刮器自己短路；已有批次在跑就放弃本轮。
+  /// 识别过的作品，`scan_scrape: false` 时补刮器自己短路；已有批次在跑时本轮不发
+  /// 批次，门空了由补刮器兑现。
   void _scrapeAfterScan() {
-    if (!config.libraries.any((LibraryRootConfig l) => l.kind == 'video')) {
+    if (!config.libraries.any(
+      (LibraryRootConfig l) => l.kind == SourceLibraryKind.video,
+    )) {
       return;
     }
-    final Future<void>? sweep = host.videoScrape?.sweep();
-    if (sweep == null) return;
+    final ServerVideoScrape? scrape = host.videoScrape;
+    if (scrape == null) return;
     unawaited(
-      sweep.catchError(
-        (Object e, StackTrace st) => log.log('AdminContext.scrape', e, st),
+      scrape.sweep().then<void>(
+        (_) {},
+        onError: (Object e, StackTrace st) =>
+            log.log('AdminContext.scrape', e, st),
       ),
     );
   }

@@ -1,0 +1,80 @@
+/// 一家 AI wire 协议的全部差异：请求怎么编、应答怎么解、有哪些能力。
+///
+/// [AiChatClient] 只管传输、key 轮换、限频与重试，不再出现任何按协议的分支；
+/// 某个协议在某个环节（截断判定、推理档位、模型列表、转录、工具调用……）怎么做，
+/// 全在这一家的适配器里。新增一家协议 = 新增一个实现 + 一个 [AiWireProtocol] 值，
+/// 接口里每个方法都由编译器逼着实现——能力位（[acceptsReasoningEffort]、
+/// [transcriptionUri]）没有默认值，不会因为漏写而静默变成「不支持」。
+library;
+
+import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
+import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/wire/anthropic_wire_adapter.dart';
+import 'package:fushi_engine/ai/wire/gemini_wire_adapter.dart';
+import 'package:fushi_engine/ai/wire/openai_wire_adapter.dart';
+
+/// 一次 chat 请求的地址与 JSON 载荷。
+typedef AiWireRequest = ({Uri uri, Map<String, Object?> payload});
+
+abstract interface class AiWireAdapter {
+  /// 请求头（含鉴权）；[key] 为空串表示没有 key（本地推理服务）。
+  Map<String, String> headers(String key);
+
+  /// 一次 chat 请求。[tools] 为空时载荷不带任何工具字段。
+  AiWireRequest chatRequest({
+    required AiProviderConfig provider,
+    required String key,
+    required List<AiChatMessage> messages,
+    required int maxTokens,
+    required List<AiChatToolSpec> tools,
+  });
+
+  /// 合法应答体里必有的顶层键（`choices` / `content` / `candidates`）：没有它却有
+  /// `error` 的 2xx 应答是端点不对；「测试连接」也拿它判应答形状。
+  String get replyKey;
+
+  /// 正文；形状不对为 null（空与否由调用方统一判）。
+  String? parseText(Map<Object?, Object?> body);
+
+  /// 这轮发起的工具调用；没有为空表。
+  List<AiChatToolCall> parseToolCalls(Map<Object?, Object?> body);
+
+  /// 原样的停止原因；应答里没有为 null。
+  String? parseStopReason(Map<Object?, Object?> body);
+
+  /// 这家「输出撞上上限被截断」的停止原因原文。
+  String get truncatedStopReason;
+
+  /// 用量；没有 usage 段或一个认得的字段都没有时为 null。
+  AiChatUsage? parseUsage(Map<Object?, Object?> body);
+
+  /// 模型列表地址。
+  Uri modelsUri(Uri baseUrl, String key);
+
+  /// 所配端点 + 模型收不收推理档位字段：推理档位设置是否有意义的唯一判据。
+  bool acceptsReasoningEffort({required Uri baseUrl, required String model});
+
+  /// 语音转录端点；这家协议没有转录端点为 null。
+  Uri? transcriptionUri(Uri baseUrl);
+}
+
+/// 协议 → 适配器：全仓唯一一处按协议分派。
+extension AiWireProtocolAdapter on AiWireProtocol {
+  AiWireAdapter get adapter => switch (this) {
+    AiWireProtocol.openAiCompatible => const OpenAiWireAdapter(),
+    AiWireProtocol.anthropicMessages => const AnthropicWireAdapter(),
+    AiWireProtocol.geminiGenerateContent => const GeminiWireAdapter(),
+  };
+}
+
+/// 把相对路径接到 base 上，容忍 base 带不带尾斜杠。
+Uri resolveAiUri(Uri base, String path) {
+  final String basePath = base.path.endsWith('/') ? base.path : '${base.path}/';
+  return base.replace(path: '$basePath$path');
+}
+
+/// 全部 system 消息按空行相接（Anthropic / Gemini 把 system 提到顶层）。
+String aiSystemText(List<AiChatMessage> messages) => messages
+    .where((AiChatMessage m) => m.isSystem)
+    .map((AiChatMessage m) => m.content)
+    .join('\n\n');

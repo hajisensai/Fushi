@@ -16,6 +16,7 @@
 #include "floating_lyric_channel.h"
 #include "gamescope_overlay.h"
 #include "global_lookup_channel.h"
+#include "fushi_channel_names.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -242,12 +243,12 @@ static void my_application_activate(GApplication* application) {
   self->clipboard_image_channel = fushi_clipboard_image_channel_new(messenger);
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->external_video_channel =
-      fl_method_channel_new(messenger, "app.fushi/external_video",
+      fl_method_channel_new(messenger, fushi_channels::kExternalVideo,
                             FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->external_video_channel, external_video_method_cb, self, nullptr);
   self->window_activation_channel =
-      fl_method_channel_new(messenger, "app.fushi.reader/window_activation",
+      fl_method_channel_new(messenger, fushi_channels::kWindowActivation,
                             FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->window_activation_channel,
                                             window_activation_method_cb, self,

@@ -1,31 +1,32 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/highlight_style_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
-import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/reader/reader_control_layout.dart';
-import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_control_layout_editor.dart';
+import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_tap_zones.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
-import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/volume_key_channel.dart';
-import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/platform/host_platform.dart';
+import 'package:material_ui/material_ui.dart';
 
 SettingsDestination buildReadingDestination() {
   bool isVertical(SettingsContext c) =>
@@ -34,7 +35,7 @@ SettingsDestination buildReadingDestination() {
   // _paginatedLayoutCss，连续(continuous)滚动与 VN 模式恒单页（resolveReaderSpreadLayout）。
   // 故非翻页模式下把该项隐藏，避免用户改了没反应、误判「功能坏了」。
   bool isPaginated(SettingsContext c) =>
-      c.readerSource.readerViewMode == 'paginated';
+      c.readerSource.readerViewMode == ReaderViewMode.paginated;
   // 「中缝折痕」只在本次排版实际一屏两页时有效果（与正文 CSS 同一判据
   // resolveReaderSpreadLayout）。「自动」看窗口尺寸与折叠状态，所以把当前窗口算进去
   // （读 MediaQuery，姿态 / 尺寸变化时宿主重建）。
@@ -50,9 +51,9 @@ SettingsDestination buildReadingDestination() {
   }
 
   bool isContinuous(SettingsContext c) =>
-      c.readerSource.readerViewMode == 'continuous';
+      c.readerSource.readerViewMode == ReaderViewMode.continuous;
   bool isVisualNovel(SettingsContext c) =>
-      c.readerSource.readerViewMode == 'vn';
+      c.readerSource.readerViewMode == ReaderViewMode.vn;
   bool isVisualNovelSentenceMode(SettingsContext c) =>
       isVisualNovel(c) &&
       c.readerSource.readerVisualNovelScreenMode == 'sentences';
@@ -70,7 +71,7 @@ SettingsDestination buildReadingDestination() {
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.reading_section_mode,
         items: <SettingsItem>[
-          SettingsSegmentedItem<String>(
+          SettingsSegmentedItem<ReaderViewMode>(
             id: 'reading_display.view_mode',
             title: t.reader_view_mode_label,
             icon: FushiIcons.readerMode,
@@ -78,25 +79,25 @@ SettingsDestination buildReadingDestination() {
             // TODO-725：翻页/滚动从「外观」迁到「布局与显示」组（用户最直指的
             // 「滚动/翻页应放进布局与显示」）。仅改展示分类/排序，onChanged 不变。
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 0),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'paginated',
+            options: <SettingsSegmentOption<ReaderViewMode>>[
+              SettingsSegmentOption<ReaderViewMode>(
+                value: ReaderViewMode.paginated,
                 label: t.reader_paginated,
                 tooltip: t.reader_paginated,
               ),
-              SettingsSegmentOption<String>(
-                value: 'continuous',
+              SettingsSegmentOption<ReaderViewMode>(
+                value: ReaderViewMode.continuous,
                 label: t.reader_scroll,
                 tooltip: t.reader_scroll,
               ),
-              SettingsSegmentOption<String>(
-                value: 'vn',
+              SettingsSegmentOption<ReaderViewMode>(
+                value: ReaderViewMode.vn,
                 label: t.reader_vn,
                 tooltip: t.reader_vn,
               ),
             ],
             selected: (SettingsContext c) => c.readerSource.readerViewMode,
-            onChanged: (SettingsContext c, String v) async {
+            onChanged: (SettingsContext c, ReaderViewMode v) async {
               // Persist the structural mode before asking the live reader to
               // reload.  The setter is asynchronous; firing the reload first
               // lets the WebView rebuild with the previous mode (especially
@@ -318,8 +319,9 @@ SettingsDestination buildReadingDestination() {
                 : null,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 7),
             // label 用本地化全称（从右到左/从左到右），不再用只有排版从业者
-            // 认识的 RTL/LTR 缩写；分段条过宽时 _SegmentedStripHost 自带横向
-            // 滚动兜底。
+            // 认识的 RTL/LTR 缩写；分段条过宽时设置行按
+            // [settingsSegmentedPlacement] 自己换形态（独占一行，再放不下收成
+            // 菜单）。
             options: <SettingsSegmentOption<String>>[
               SettingsSegmentOption<String>(
                 value: 'rtl',
@@ -816,7 +818,7 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_controls.wheel_page_turn_interval',
             titleReadout: true,
             title: t.wheel_page_turn_interval,
-            // 滚动模式的滚轮是无极滚动、不翻页（kContinuousWheelScrollJs），
+            // 滚动模式的滚轮是无极滚动、不翻页（install.js 的 CONTINUOUS_WHEEL_SCROLL 段），
             // 「翻页间隔」在那里无从谈起；分页与 VN 仍按它限速。
             visible: (SettingsContext c) => !isContinuous(c),
             icon: FushiIcons.mouse,
@@ -860,7 +862,7 @@ SettingsDestination buildReadingDestination() {
               notifyReaderSettingsChanged(settingsContext);
             },
           ),
-          // 翻页动画（View Transitions 快照翻页，见 reader_page_turn_script.dart）。只在
+          // 翻页动画（View Transitions 快照翻页，见 assets/reader_engine/part_page_turn.js）。只在
           // 翻页模式生效：滚动 / VN 模式下置灰并说明原因（不隐藏——让用户知道有这项、
           // 切回翻页模式就能用）。改值走 notifyReaderSettingsChanged → updateLive 热下发。
           SettingsSegmentedItem<PageTurnAnimation>(
@@ -1115,9 +1117,10 @@ SettingsDestination buildReadingDestination() {
                 icon: FushiIcons.webAsset,
               ),
             ],
-            selected: (SettingsContext c) => c.appModel.readerToolbarStyle,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.readerToolbarStyle,
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setReaderToolbarStyle(value);
+              await c.appModel.prefsRepo.setReaderToolbarStyle(value);
               notifyReaderChromeReanchored(c);
             },
           ),
@@ -1225,15 +1228,16 @@ SettingsDestination buildReadingDestination() {
               // 空号，避免与 volume_page_turning_speed(6)/keep_screen_awake(7) 撞号。
               order: 13,
             ),
-            value: (SettingsContext c) => c.appModel.reverseReaderBottomBar,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.reverseReaderBottomBar,
             onChanged: (SettingsContext c, bool value) {
-              c.appModel.toggleReverseReaderBottomBar();
+              c.appModel.prefsRepo.toggleReverseReaderBottomBar();
               notifyReaderChromeChanged(c);
             },
           ),
           // 阅读器顶栏 / 底栏按钮拖拽编辑器（与视频页 video.player.controls_editor
           // 同一套泛型编辑器，用户 2026-09-13 要求「和视频一样支持可视化调整」）。
-          // 写 appModel.setReaderControlLayout → prefsRepo 通知 → 阅读器页重建，
+          // 写 appModel.prefsRepo.setReaderControlLayout → prefsRepo 通知 → 阅读器页重建，
           // 开着的书立即换布局。底栏「空 ↔ 非空」会翻转挤压态的底栏预留高
           // （_bottomChromeReserve），所以走重锚通道重下 chrome insets。
           SettingsCustomItem(
@@ -1478,10 +1482,10 @@ List<SettingsItem> buildStudyClockItems() {
       max: PreferencesRepository.readingIdleTimeoutMinutesMax.toDouble(),
       step: 1,
       value: (SettingsContext c) =>
-          c.appModel.readingIdleTimeoutMinutes.toDouble(),
+          c.appModel.prefsRepo.readingIdleTimeoutMinutes.toDouble(),
       format: (double value) => '${value.round()} min',
       onChanged: (SettingsContext c, double value) async {
-        await c.appModel.setReadingIdleTimeoutMinutes(value.round());
+        await c.appModel.prefsRepo.setReadingIdleTimeoutMinutes(value.round());
         c.refresh();
       },
     ),
@@ -1510,9 +1514,10 @@ List<SettingsItem> buildStudyClockItems() {
           tooltip: t.reading_stats_clock_start_on_page_turn,
         ),
       ],
-      selected: (SettingsContext c) => c.appModel.readerStudyClockStartMode,
+      selected: (SettingsContext c) =>
+          c.appModel.prefsRepo.readerStudyClockStartMode,
       onChanged: (SettingsContext c, ReaderStudyClockStartMode mode) async {
-        await c.appModel.setReaderStudyClockStartMode(mode);
+        await c.appModel.prefsRepo.setReaderStudyClockStartMode(mode);
         c.refresh();
       },
     ),
@@ -1524,8 +1529,10 @@ List<SettingsItem> buildStudyClockItems() {
 /// 阅读器顶栏 / 底栏布局恢复出厂（宽窗 + 窄窗两份），并重锚 chrome。设置页
 /// 重置按钮与控制通道共用。
 Future<void> resetReaderControlLayouts(SettingsContext c) async {
-  await c.appModel.setReaderControlLayout(ReaderControlLayout.defaults);
-  await c.appModel.setReaderCompactControlLayout(
+  await c.appModel.prefsRepo.setReaderControlLayout(
+    ReaderControlLayout.defaults,
+  );
+  await c.appModel.prefsRepo.setReaderCompactControlLayout(
     ReaderControlLayout.compactDefaults,
   );
   notifyReaderChromeReanchored(c);
@@ -1567,9 +1574,9 @@ final SettingsCliValue readerControlLayoutCli = SettingsCliValue(
 
     final ReaderControlLayout? wide = parse(decoded['wide'], 'wide');
     final ReaderControlLayout? compact = parse(decoded['compact'], 'compact');
-    if (wide != null) await c.appModel.setReaderControlLayout(wide);
+    if (wide != null) await c.appModel.prefsRepo.setReaderControlLayout(wide);
     if (compact != null) {
-      await c.appModel.setReaderCompactControlLayout(compact);
+      await c.appModel.prefsRepo.setReaderCompactControlLayout(compact);
     }
     notifyReaderChromeReanchored(c);
   },
@@ -1591,13 +1598,15 @@ Widget buildReaderControlLayoutEditor(SettingsContext context) {
             context.appModel.readerControlLayoutFor(compact: compact),
         write: (bool compact, ReaderControlLayout layout) async {
           if (compact) {
-            await context.appModel.setReaderCompactControlLayout(layout);
+            await context.appModel.prefsRepo.setReaderCompactControlLayout(
+              layout,
+            );
           } else {
-            await context.appModel.setReaderControlLayout(layout);
+            await context.appModel.prefsRepo.setReaderControlLayout(layout);
           }
           notifyReaderChromeReanchored(context);
         },
-        floating: context.appModel.readerToolbarStyle != 'docked',
+        floating: context.appModel.prefsRepo.readerToolbarStyle != 'docked',
         isTouchControls: !isDesktopPlatform,
       ),
     ],

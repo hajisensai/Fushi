@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 
 /// 网页播放器逐句重放的宿主能力（[WebMineReplayRunner] 只认这个接口，页面实现它、
@@ -9,6 +10,7 @@ abstract interface class WebMineReplayHost {
   int? get positionMs;
   bool get isPlaying;
   Future<void> seek(int ms);
+  @startsPlayback
   Future<void> play();
   Future<void> pause();
 

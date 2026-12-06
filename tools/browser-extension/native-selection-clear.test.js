@@ -104,6 +104,7 @@ function loadContent({ collapsed = false, anchorNode = null } = {}) {
   };
   sandbox.window.window = sandbox.window;
 
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   loadFushiDictMedia(sandbox);
   vm.runInContext(src, sandbox, { filename: 'content.js' });

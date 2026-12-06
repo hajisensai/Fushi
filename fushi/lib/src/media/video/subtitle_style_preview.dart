@@ -10,7 +10,7 @@ import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 预览里的日文示例台词。字幕查词 / 制卡的内容语言是日文，示例用日文才能看出
 /// 字体回退链、字重与投影在假名 / 汉字上的真实效果；不随界面语言翻译。
@@ -106,9 +106,9 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
         context,
         style:
             videoSubtitleStyleDraft.value ??
-            VideoSubtitleStyle.decode(appModel.videoSubtitleStyle),
+            VideoSubtitleStyle.decode(appModel.prefsRepo.videoSubtitleStyle),
         fontFamily: appModel.subtitleFontFamily,
-        uiScale: widget.uiScale ?? appModel.appUiScale,
+        uiScale: widget.uiScale ?? appModel.themeNotifier.appUiScale,
       ),
     );
   }
@@ -119,13 +119,8 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
     required String? fontFamily,
     required double uiScale,
   }) {
-    final bool glass = isGlassDesign(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    // 外框：Apple = 分组卡底色（secondarySystemGroupedBackground），MD3 =
-    // surfaceContainerLow。画面本身恒为深色模拟画面，不随主题。
-    final Color frameColor = glass
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : cs.surfaceContainerLow;
+    // 外框：[FushiRoleColors.groupedSurfaceLow]。画面本身恒为深色模拟画面，不随主题。
+    final Color frameColor = FushiRoleColors.of(context).groupedSurfaceLow;
     final Widget screen = _buildScreen(
       context,
       style: style,

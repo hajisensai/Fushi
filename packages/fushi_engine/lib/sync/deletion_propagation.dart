@@ -7,6 +7,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart' show fnv1a32Utf16PairHex;
+import 'package:fushi_engine/sync/remote_json.dart';
 
 /// 用户在删除某资产时选择的传播范围（源设备弹窗采集）。
 ///
@@ -274,6 +275,7 @@ Map<String, Object?> deletionTombstoneJson(
 };
 
 /// 解析一条删除墓碑标记 JSON → (mediaType, itemKey, deletedAt)；非法返回 null（安全降级）。
+@remoteJsonParser
 ({String mediaType, String itemKey, int deletedAt})? parseDeletionTombstoneJson(
   Object? json,
 ) {

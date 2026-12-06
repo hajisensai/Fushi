@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// mpv 着色器内嵌管理视图：导入 `.glsl`/`.hook`、从本机 mpv 发现导入、一键下载
 /// Anime4K 推荐预设、勾选启用、即时应用。直接嵌进视频设置面板的「着色器」详情 pane
@@ -566,16 +567,17 @@ class _ShaderFamilyBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool glass = isGlassDesign(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _ShaderGroupLabel(text: label),
         for (int index = 0; index < rows.length; index++) ...<Widget>[
-          if (glass && index > 0)
-            _AppleSeparator(
-              afterIcon: settingsRowHasLeadingIcon(rows[index - 1]),
+          if (index > 0)
+            FushiSkinSwitch.appleOnly(
+              apple: (_) => _AppleSeparator(
+                afterIcon: settingsRowHasLeadingIcon(rows[index - 1]),
+              ),
             ),
           rows[index],
         ],
@@ -620,23 +622,32 @@ class _ShaderGroupLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
-    final double iconColumn = glass
-        ? FushiAppleMetrics.of(context).iconTileSize
-        : 30;
-    final TextStyle? style = glass
-        ? FushiAppleMetrics.of(context).footnoteStyle(context)
-        : Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          );
+    final _GroupLabelStyle style = fushiStyleBySkin<_GroupLabelStyle>(
+      context,
+      material: () => _GroupLabelStyle(
+        iconColumn: 30,
+        text: Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+        bottom: 0,
+      ),
+      apple: () => _GroupLabelStyle(
+        iconColumn: FushiAppleMetrics.of(context).iconTileSize,
+        text: FushiAppleMetrics.of(context).footnoteStyle(context),
+        bottom: 2,
+      ),
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        tokens.spacing.rowHorizontal + iconColumn + tokens.spacing.gap + 4,
+        tokens.spacing.rowHorizontal +
+            style.iconColumn +
+            tokens.spacing.gap +
+            4,
         tokens.spacing.gap + 2,
         tokens.spacing.rowHorizontal,
-        glass ? 2 : 0,
+        style.bottom,
       ),
-      child: Text(text, style: style),
+      child: Text(text, style: style.text),
     );
   }
 }
@@ -653,34 +664,7 @@ class _ShaderFootnote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    // M3E：警示脚注走全 app 唯一的提示横幅（中性块 + 语义色图标），与行文字
-    // 同一左右缘；Apple / 墨水屏维持一行脚注。
-    if (warning && !isGlassDesign(context) && !isEinkTheme(context)) {
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          tokens.spacing.rowHorizontal,
-          4,
-          tokens.spacing.rowHorizontal,
-          tokens.spacing.gap,
-        ),
-        child: FushiInlineNotice(
-          message: text,
-          severity: FushiNoticeSeverity.warning,
-          icon: FushiIcons.warning,
-        ),
-      );
-    }
-    final TextStyle? style = isGlassDesign(context)
-        ? FushiAppleMetrics.of(context)
-              .footnoteStyle(context)
-              .copyWith(color: warning ? appleColorsOf(context).warning : null)
-        : theme.textTheme.bodySmall?.copyWith(
-            color: warning
-                ? theme.colorScheme.tertiary
-                : theme.colorScheme.onSurfaceVariant,
-          );
-    return Padding(
+    Widget footnote(TextStyle? style) => Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.rowHorizontal,
         2,
@@ -688,6 +672,41 @@ class _ShaderFootnote extends StatelessWidget {
         tokens.spacing.gap,
       ),
       child: Text(text, style: style),
+    );
+    return FushiSkinSwitch(
+      // M3E：警示脚注走全 app 唯一的提示横幅（中性块 + 语义色图标），与行文字
+      // 同一左右缘；墨水屏维持一行脚注。
+      material: (BuildContext context) {
+        final ThemeData theme = Theme.of(context);
+        if (warning && !isEinkTheme(context)) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              tokens.spacing.rowHorizontal,
+              4,
+              tokens.spacing.rowHorizontal,
+              tokens.spacing.gap,
+            ),
+            child: FushiInlineNotice(
+              message: text,
+              severity: FushiNoticeSeverity.warning,
+              icon: FushiIcons.warning,
+            ),
+          );
+        }
+        return footnote(
+          theme.textTheme.bodySmall?.copyWith(
+            color: warning
+                ? theme.colorScheme.tertiary
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+        );
+      },
+      // Apple：footnote 灰字（警示用系统橙）。
+      apple: (BuildContext context) => footnote(
+        FushiAppleMetrics.of(context)
+            .footnoteStyle(context)
+            .copyWith(color: warning ? appleColorsOf(context).warning : null),
+      ),
     );
   }
 }
@@ -1070,18 +1089,20 @@ class VideoShaderTierComparison extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool glass = isGlassDesign(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final Color checkColor = glass
-        ? appleColorsOf(context).accent
-        : (isEinkTheme(context) ? cs.onSurface : cs.primary);
+    final Color checkColor = isEinkTheme(context)
+        ? cs.onSurface
+        : FushiRoleColors.of(context).accent;
     final List<VideoShaderTierSpec> specs = shaderTiersFor();
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         for (int i = 0; i < specs.length; i++) ...<Widget>[
-          if (glass && i > 0) const _AppleSeparator(afterIcon: true),
+          if (i > 0)
+            FushiSkinSwitch.appleOnly(
+              apple: (_) => const _AppleSeparator(afterIcon: true),
+            ),
           Semantics(
             selected: current == specs[i].tier,
             child: AdaptiveSettingsRow(
@@ -1102,4 +1123,18 @@ class VideoShaderTierComparison extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 着色器系列小组名的两套外观：行首图标列宽、字样、下边距。
+@immutable
+final class _GroupLabelStyle implements FushiSkinStyle {
+  const _GroupLabelStyle({
+    required this.iconColumn,
+    required this.text,
+    required this.bottom,
+  });
+
+  final double iconColumn;
+  final TextStyle? text;
+  final double bottom;
 }

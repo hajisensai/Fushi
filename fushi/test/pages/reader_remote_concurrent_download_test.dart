@@ -33,6 +33,8 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   group('① 并发下载的临时落点', () {
@@ -144,15 +146,17 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => client,
-            remoteBookDownloadDestination: (RemoteBookInfo book) async =>
-                File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
-            remoteBookImporter: (File file) async => null,
+      child: withShortcutScope(
+        MaterialApp(
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookClientLoader: () async => client,
+              remoteBookDownloadDestination: (RemoteBookInfo book) async =>
+                  File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
+              remoteBookImporter: (File file) async => null,
+            ),
           ),
         ),
       ),
@@ -262,12 +266,13 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey<String>('reader_shelf_batch_download')),
     );
-    for (int i = 0; i < 200 && client.fetched.length < 2; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => !(client.fetched.length < 2),
+      what: '!(client.fetched.length < 2)',
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     expect(client.fetched, <String>[
       'Vol1',
       'Vol2',

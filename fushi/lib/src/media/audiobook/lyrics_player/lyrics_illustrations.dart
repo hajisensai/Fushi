@@ -23,7 +23,7 @@ import 'package:fushi/src/reader/illustration_aspect_probe.dart';
 // 状态机（[LyricsIllustrationController]）。画法在 lyrics_illustration_view.dart。
 //
 // 「播放到插图」用的是阅读器现成的那把尺：cue 的 `fushi-cue://` 片段 →
-// `ReaderAudioPositionIndex.studyRangeForFragment` 给出章内学习单位偏移；插图的
+// `ChapterTextMap.studySpanOfMatchable` 给出章内学习单位偏移；插图的
 // 位置是 `EpubImageRef.charOffset`（同一章、同样跳过 ruby 注音的学习单位计数）。
 // 两者在同一坐标系里比较，不另造判据。
 
@@ -214,7 +214,7 @@ LyricsIllustrationSelection selectLyricsIllustrations({
 // ---------------------------------------------------------------------------
 
 /// 书中位置：spine 章号 + 章内学习单位偏移（与 `EpubImageRef.charOffset`、
-/// `ReaderAudioPositionIndex.studyRangeForFragment` 同一把尺）。
+/// `ChapterTextMap.studySpanOfMatchable` 同一把尺）。
 @immutable
 class LyricsBookPosition implements Comparable<LyricsBookPosition> {
   const LyricsBookPosition(this.chapter, this.offset);
