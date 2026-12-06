@@ -677,8 +677,8 @@ Future<void> _sceneUvVideo(
 Future<void> _uvConfigureMiningTarget(AppModel appModel) async {
   if (_kUv.isEmpty || _uvJson()['mineToSrs'] != true) return;
   await appModel.setModuleEnabled(ModuleId.srs, true);
-  await appModel.setSrsMiningTarget(SrsMiningTarget.srs);
-  await appModel.setSrsMiningBackground(false);
+  await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
+  await appModel.prefsRepo.setSrsMiningBackground(value: false);
 }
 
 /// 复习：打开默认牌组（视频段刚制的卡就落在这里），每张卡正面 → 空格翻到背面
@@ -812,21 +812,25 @@ Future<void> _sceneUvYoutube(_Ctx c) async {
       _uvJson()['youtube']! as Map<String, Object?>;
   final AppModel appModel = c.appModel;
   final int port = (cfg['port'] as int?) ?? 38991;
-  await appModel.seedFushiApiKeyIfEmpty();
-  await appModel.setFushiApiPort(port);
-  await appModel.setFushiApiServerEnabled(true);
-  await appModel.applyFushiApiServerConfigChange();
-  debugPrint('[site-preview] uv-yt api port=${appModel.fushiApiPort}');
+  await appModel.browserExtensionHost.seedFushiApiKeyIfEmpty();
+  await appModel.prefsRepo.setFushiApiPort(port);
+  await appModel.prefsRepo.setFushiApiServerEnabled(true);
+  await appModel.browserExtensionHost.applyFushiApiServerConfigChange();
+  debugPrint(
+    '[site-preview] uv-yt api port=${appModel.prefsRepo.fushiApiPort}',
+  );
 
   final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
-  final bool toSrs = container.read(srsMiningToReviewProvider);
+  final bool toSrs = container
+      .read(miningDestinationProvider)
+      .landsInLocalReview;
   final int revisionBefore = container.read(srsRevisionProvider);
   final Process proc = await Process.start('node', <String>[
     cfg['script']! as String,
     '--port',
     '$port',
     '--token',
-    appModel.fushiApiKey,
+    appModel.prefsRepo.fushiApiKey,
     '--out',
     cfg['out']! as String,
     '--mine',

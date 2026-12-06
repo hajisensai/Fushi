@@ -86,8 +86,8 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart'
     show LibrarySectionTabs;
 import 'package:fushi/src/srs/srs_providers.dart'
     show
+        miningDestinationProvider,
         srsEngineProvider,
-        srsMiningToReviewProvider,
         srsRevisionProvider,
         srsStoreProvider;
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
@@ -414,7 +414,9 @@ Future<void> _mineFromPopup(
   final int before = anki.notes.length;
   // 制卡目标是 Fushi 复习时卡不经 AnkiConnect：等复习库的修订号（写库后 +1）。
   final ProviderContainer container = ProviderScope.containerOf(popup.context);
-  final bool toSrs = container.read(srsMiningToReviewProvider);
+  final bool toSrs = container
+      .read(miningDestinationProvider)
+      .landsInLocalReview;
   final int revisionBefore = container.read(srsRevisionProvider);
   final Offset? target = await _mineButtonCenter(popup, entryIndex: entryIndex);
   debugPrint('[site-preview] mine button target=$target');
