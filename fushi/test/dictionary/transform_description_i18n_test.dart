@@ -198,6 +198,33 @@ void main() {
       );
     });
 
+    // BUG-5653：英语变形标签（came → come 上的 "irregular past"）在中文界面仍显示英文——
+    // 上一条守卫只遍历 ja.json 的名称，en.json / en_irregular.json 的名称从没进过译文表。
+    test('英语每项变形名都有中文译名', () {
+      TransformDescriptionCatalog.apply(
+        localeTag: 'zh-CN',
+        translations: _loadTable('zh-CN'),
+      );
+      final List<String> missing = <String>[];
+      for (final String file in <String>['en.json', 'en_irregular.json']) {
+        final Map<String, dynamic> asset =
+            jsonDecode(File('$_kTransformsDir/$file').readAsStringSync())
+                as Map<String, dynamic>;
+        for (final dynamic value
+            in (asset['transforms'] as Map<String, dynamic>).values) {
+          final Map<String, dynamic> transform = value as Map<String, dynamic>;
+          final String name = transform['name'] as String;
+          final DeinflectionTag tag = localizeDeinflectionTags([
+            (name: name, description: transform['description'] as String),
+          ]).single;
+          if (tag.name == name) missing.add('$file: $name');
+        }
+      }
+      expect(missing, isEmpty, reason: '这些英语变形名在中文界面会显示英文');
+      expect(TransformDescriptionCatalog.localize('irregular past'), '不规则过去式');
+      expect(TransformDescriptionCatalog.localize('comparative'), '比较级');
+    });
+
     test('zh-CN.json 的每个键都还是现存的英文原文', () {
       final Set<String> descriptions = _allDescriptions(includeNames: true);
       expect(descriptions, isNotEmpty, reason: '没读到任何 transforms 说明，判据失效');
