@@ -25,6 +25,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -126,7 +128,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _videoUid,
         title: 'race',
-        videoPath: videoFile.path,
+        videoPath: rootRegistry.toStored(videoFile.path),
       ),
     );
     server = partialSyncServer(
@@ -142,7 +144,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );
@@ -168,14 +170,8 @@ void main() {
       );
 
   Future<void> setLocal(int pos, int at) async {
-    await clientDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_videoUid),
-      pos,
-    );
-    await clientDb.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey(_videoUid),
-      at,
-    );
+    await setTestVideoPositionMs(clientDb, _videoUid, pos);
+    await setTestVideoPositionAt(clientDb, _videoUid, at);
   }
 
   Future<int> hostPos() async =>

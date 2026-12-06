@@ -28,7 +28,11 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadTaskSnapshotSource, downloadOnlyKindOfOrganizationPolicy;
+    show
+        VideoDownloadTaskSnapshotSource,
+        videoDownloadJobCanImportWhileDownloading,
+        videoDownloadJobCanRelocate;
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -36,7 +40,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
@@ -46,6 +49,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 确认框已迁到 media/downloads 共享层（browser 也要用它做批量删除，
 // 而 panel 自己 import 了 browser——留在这里会构成循环 import）。
@@ -333,8 +337,8 @@ DiscoveryMediaKind? videoDownloadJobDiscoveryKind(VideoDownloadJobRow job) =>
 /// 面板据此给一个直达导入对话框的补救入口（音频预填，用户只需再给一个字幕）。
 bool videoDownloadJobNeedsAudiobookPairing(VideoDownloadJobRow job) =>
     job.lifecycle == VideoDownloadJobLifecycle.completed &&
-    downloadOnlyKindOfOrganizationPolicy(job.organizationPolicy) ==
-        DiscoveryMediaKind.audiobook;
+    job.organization ==
+        const DownloadOnlyOrganization(DiscoveryMediaKind.audiobook);
 
 /// 类型筛选（纯函数）。
 List<VideoDownloadJobRow> filterVideoDownloadJobsByKind(
@@ -376,6 +380,8 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     this.onResumeSeeding,
     this.onOpenDetails,
     this.onPairAudiobook,
+    this.onRelocate,
+    this.onImportWhileDownloading,
     this.onSetPriority,
     this.locationLoader,
     this.onDelete,
@@ -404,6 +410,8 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     VideoDownloadJobsBatchAction? onResumeSeeding,
     VideoDownloadJobAction? onOpenDetails,
     VideoDownloadJobAction? onPairAudiobook,
+    VideoDownloadJobAction? onRelocate,
+    VideoDownloadJobAction? onImportWhileDownloading,
     VideoDownloadJobPriorityAction? onSetPriority,
     VideoDownloadJobLocationLoader? locationLoader,
     VideoDownloadJobDeleteAction? onDelete,
@@ -430,6 +438,8 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     onResumeSeeding: onResumeSeeding,
     onOpenDetails: onOpenDetails,
     onPairAudiobook: onPairAudiobook,
+    onRelocate: onRelocate,
+    onImportWhileDownloading: onImportWhileDownloading,
     onSetPriority: onSetPriority,
     locationLoader: locationLoader,
     onDelete: onDelete,
@@ -486,6 +496,14 @@ class VideoDownloadJobsPanel extends StatefulWidget {
   /// 有声书任务下完只有孤立音频时的补救入口（见
   /// [videoDownloadJobNeedsAudiobookPairing]）。传 null 表示宿主没接这个能力。
   final VideoDownloadJobAction? onPairAudiobook;
+
+  /// 改名 / 移动下好的内容（引擎侧改，做种不断；见
+  /// [videoDownloadJobCanRelocate]）。传 null 表示宿主没接这个能力。
+  final VideoDownloadJobAction? onRelocate;
+
+  /// 边下边播：下载途中提前整理并入库（见 [videoDownloadJobCanImportWhileDownloading]）。
+  /// 传 null 表示宿主没接这个能力。
+  final VideoDownloadJobAction? onImportWhileDownloading;
   final VideoDownloadJobPriorityAction? onSetPriority;
   final VideoDownloadJobLocationLoader? locationLoader;
   final VideoDownloadJobDeleteAction? onDelete;
@@ -944,6 +962,15 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
                     !videoDownloadJobNeedsAudiobookPairing(job)
                 ? null
                 : () => _runAction(job, widget.onPairAudiobook!),
+            onRelocate:
+                widget.onRelocate == null || !videoDownloadJobCanRelocate(job)
+                ? null
+                : () => _runAction(job, widget.onRelocate!),
+            onImportWhileDownloading:
+                widget.onImportWhileDownloading == null ||
+                    !videoDownloadJobCanImportWhileDownloading(job)
+                ? null
+                : () => _runAction(job, widget.onImportWhileDownloading!),
             onSetPriority: widget.onSetPriority == null
                 ? null
                 : (int priority) => _runAction(
@@ -1198,6 +1225,8 @@ class _VideoDownloadJobCard extends StatelessWidget {
     required this.onCancel,
     required this.onOpenDetails,
     required this.onPairAudiobook,
+    required this.onRelocate,
+    required this.onImportWhileDownloading,
     required this.onSetPriority,
     required this.onOpenLocation,
     required this.onDelete,
@@ -1222,6 +1251,18 @@ class _VideoDownloadJobCard extends StatelessWidget {
 
   /// 非 null 时该任务下完只有孤立音频，露出「补对齐文件」入口。
   final VoidCallback? onPairAudiobook;
+
+  /// 非 null 时该任务可改名 / 移动（[videoDownloadJobCanRelocate]）。
+  final VoidCallback? onRelocate;
+
+  /// 非 null 时该任务可边下边播（[videoDownloadJobCanImportWhileDownloading]）。
+  final VoidCallback? onImportWhileDownloading;
+
+  /// 下载途中已提前入库：库里已有条目、可以边下边播，下完补字幕与刮削。
+  bool get _importedEarlyWhileDownloading =>
+      job.importedEarlyAt != null &&
+      job.lifecycle != VideoDownloadJobLifecycle.completed &&
+      job.stage == VideoDownloadJobStage.download;
 
   /// 传 null 表示宿主没接这个能力（例如只读的历史面板）。
   final void Function(int priority)? onSetPriority;
@@ -1255,7 +1296,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (compact) {
-      return DownloadTaskCard(
+      Widget card(List<DownloadTaskMenuAction> menuActions) => DownloadTaskCard(
         coverUrl: job.coverUrl,
         taskId: job.jobId,
         title: job.title,
@@ -1272,19 +1313,19 @@ class _VideoDownloadJobCard extends StatelessWidget {
         leading: FushiIcon(_kindIcon),
         metrics: _compactMetrics,
         quickAction: _quickAction,
-        menuActions: isGlassDesign(context)
-            ? _appleMenuActions(context)
-            : _menuActions,
+        menuActions: menuActions,
         details: _buildCompactDetails(context),
+      );
+      return FushiSkinSwitch(
+        material: (_) => card(_menuActions),
+        apple: (BuildContext context) => card(_appleMenuActions(context)),
       );
     }
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    // Apple：完成是语义绿（单色强调色在 Apple 下是黑 / 白，不表达成功）。
     final Color statusColor =
-        isGlassDesign(context) &&
-            job.lifecycle == VideoDownloadJobLifecycle.completed
-        ? fushiStatusColor(context, FushiStatusTone.success)
+        job.lifecycle == VideoDownloadJobLifecycle.completed
+        ? FushiRoleColors.of(context).completedStatus
         : _statusColor(colors);
     final Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1412,6 +1453,26 @@ class _VideoDownloadJobCard extends StatelessWidget {
             ),
           ),
         ],
+        if (_importedEarlyWhileDownloading) ...<Widget>[
+          const SizedBox(height: 8),
+          Row(
+            key: ValueKey<String>(
+              'video-download-job-imported-early-${job.jobId}',
+            ),
+            children: <Widget>[
+              FushiIcon(FushiIcons.playCircle, size: 16, color: colors.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  t.download_task_imported_early,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
         if (onPairAudiobook != null) ...<Widget>[
           const SizedBox(height: 8),
           Row(
@@ -1438,6 +1499,8 @@ class _VideoDownloadJobCard extends StatelessWidget {
             onResume != null ||
             onCancel != null ||
             onPairAudiobook != null ||
+            onRelocate != null ||
+            onImportWhileDownloading != null ||
             onOpenDetails != null ||
             onOpenLocation != null ||
             onSetPriority != null ||
@@ -1457,6 +1520,24 @@ class _VideoDownloadJobCard extends StatelessWidget {
                     onPressed: busy ? null : onPairAudiobook,
                     icon: const FushiIcon(Icons.library_add_outlined, size: 18),
                     label: Text(t.download_task_audiobook_pair),
+                  ),
+                if (onImportWhileDownloading != null)
+                  FushiFilledButton.tonalIcon(
+                    key: ValueKey<String>(
+                      'video-download-job-import-early-${job.jobId}',
+                    ),
+                    onPressed: busy ? null : onImportWhileDownloading,
+                    icon: const FushiIcon(FushiIcons.playCircle, size: 18),
+                    label: Text(t.download_task_import_early),
+                  ),
+                if (onRelocate != null)
+                  FushiOutlinedButton.icon(
+                    key: ValueKey<String>(
+                      'video-download-job-relocate-${job.jobId}',
+                    ),
+                    onPressed: busy ? null : onRelocate,
+                    icon: const FushiIcon(FushiIcons.moveFile, size: 18),
+                    label: Text(t.download_task_relocate),
                   ),
                 if (onOpenDetails != null)
                   FushiOutlinedButton.icon(
@@ -1579,9 +1660,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
   Widget _buildCompactDetails(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    final Color secondary = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : colors.onSurfaceVariant;
+    final Color secondary = FushiRoleColors.of(context).secondaryLabel;
     final TextStyle keyStyle = context.fushiType.labelSmall.copyWith(
       color: secondary,
     );
@@ -1736,6 +1815,24 @@ class _VideoDownloadJobCard extends StatelessWidget {
                 tooltip: t.download_task_details,
                 icon: FushiIcons.info,
                 onTap: busy ? null : onOpenDetails,
+              ),
+            if (onImportWhileDownloading != null)
+              FushiIconButton(
+                key: ValueKey<String>(
+                  'video-download-job-import-early-${job.jobId}',
+                ),
+                tooltip: t.download_task_import_early,
+                icon: FushiIcons.playCircle,
+                onTap: busy ? null : onImportWhileDownloading,
+              ),
+            if (onRelocate != null)
+              FushiIconButton(
+                key: ValueKey<String>(
+                  'video-download-job-relocate-${job.jobId}',
+                ),
+                tooltip: t.download_task_relocate,
+                icon: FushiIcons.moveFile,
+                onTap: busy ? null : onRelocate,
               ),
             if (onOpenLocation != null)
               FushiIconButton(
@@ -1924,6 +2021,20 @@ class _VideoDownloadJobCard extends StatelessWidget {
           icon: FushiIcons.libraryAdd,
           label: t.download_task_audiobook_pair,
           onSelected: onPairAudiobook!,
+        ),
+      if (onImportWhileDownloading != null)
+        DownloadTaskMenuAction(
+          id: 'import-early',
+          icon: FushiIcons.playCircle,
+          label: t.download_task_import_early,
+          onSelected: onImportWhileDownloading!,
+        ),
+      if (onRelocate != null)
+        DownloadTaskMenuAction(
+          id: 'relocate',
+          icon: FushiIcons.moveFile,
+          label: t.download_task_relocate,
+          onSelected: onRelocate!,
         ),
       if (onDelete != null)
         DownloadTaskMenuAction(

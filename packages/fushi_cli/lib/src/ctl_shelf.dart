@@ -10,9 +10,8 @@
 library;
 
 import 'package:shelf/shelf.dart' as shelf;
-
-import 'ctl_protocol.dart';
-import 'ctl_routes.dart';
+import 'package:fushi_cli/src/ctl_protocol.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
 
 /// 宿主的线上形状：分发器产出的每一种结果怎么编码成 shelf 响应。
 abstract class CtlShelfPresenter {

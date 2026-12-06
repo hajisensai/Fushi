@@ -92,11 +92,20 @@ VideoDiscoveryDownloadSelection _download({
   required VideoResourceCandidate resource,
   VideoDownloadSubtitlePolicy subtitlePolicy =
       VideoDownloadSubtitlePolicy.required,
+  VideoDownloadSubtitlePin? subtitlePin,
 }) => VideoDiscoveryDownloadSelection(
   media: media,
   resource: resource,
   source: source,
   subtitlePolicy: subtitlePolicy,
+  subtitlePin: subtitlePin,
+);
+
+/// 选种对话框手选的 Jimaku 条目 / 语言（拍板台 design-b3-n1-jimaku-pin）。
+final VideoDownloadSubtitlePin _pin = VideoDownloadSubtitlePin(
+  provider: VideoSubtitlePinProvider.jimaku,
+  entryId: '4242',
+  language: 'ja',
 );
 
 VideoDiscoverySubscriptionSelection _subscription({
@@ -241,6 +250,7 @@ void main() {
           media: reference,
           source: source,
           resource: _FakeResourceCandidate(),
+          subtitlePin: _pin,
         ),
       );
       final String subscriptionId = videoDiscoverySubscriptionId(reference);
@@ -258,6 +268,7 @@ void main() {
       expect(first.mode, 'ongoing');
       expect(first.subtitlePolicy, VideoDownloadSubtitlePolicy.required.name);
       expect(first.startAfterEpisode, isNull);
+      expect(first.subtitlePin, _pin, reason: '订阅带上钉选，派生的每一集继承它');
       expect(first.createdAt, _firstAt);
       expect(first.updatedAt, _firstAt);
 
@@ -265,7 +276,13 @@ void main() {
         database: database,
         reference: item.reference,
         coverUrl: item.posterUrl,
-        selection: selection,
+        selection: _subscription(
+          download: _download(
+            media: reference,
+            source: source,
+            resource: _FakeResourceCandidate(),
+          ),
+        ),
         target: _target,
         searchQuery: 'custom query',
         nowMs: _secondAt,
@@ -273,6 +290,7 @@ void main() {
       final VideoDownloadSubscriptionRow second = (await database
           .getVideoDownloadSubscription(subscriptionId))!;
       expect(second.searchQuery, 'custom query');
+      expect(second.subtitlePin, isNull, reason: '再次提交以这次的选择为准：没钉 = 清掉');
       expect(second.createdAt, _firstAt);
       expect(second.updatedAt, _secondAt);
       expect(second.nextCheckAt, _secondAt);
@@ -335,6 +353,7 @@ void main() {
           source: source,
           resource: resource,
           subtitlePolicy: VideoDownloadSubtitlePolicy.bestEffort,
+          subtitlePin: _pin,
         ),
         target: _target,
       );
@@ -345,6 +364,7 @@ void main() {
       expect(job.targetSourceId, source.id);
       expect(job.coverUrl, 'https://img.example/cover.jpg');
       expect(job.subtitlePolicy, VideoDownloadSubtitlePolicy.bestEffort.name);
+      expect(job.subtitlePin, _pin);
       expect(job.resourceProvider, 'nyaa:test-instance');
       expect(job.selectedResourceId, 'release-1');
       expect(job.torrentHash, _torrentHash);

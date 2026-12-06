@@ -961,6 +961,7 @@ class SrsRemoteStore implements SrsCollection {
     String cardId,
     int rating, {
     int durationMs = 0,
+    int? questionMs,
     String? studyDeckId,
     SrsCustomStudy? custom,
   }) async {
@@ -975,6 +976,7 @@ class SrsRemoteStore implements SrsCollection {
         card: cardId,
         rating: rating,
         durationMs: durationMs,
+        questionMs: questionMs,
         deck: studyDeckId,
         custom: custom,
         checkBase: known,

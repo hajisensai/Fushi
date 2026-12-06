@@ -23,6 +23,8 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart'
+    show runIsolateWithRoots, spawnJobScopedIsolate;
 
 /// 抓轨进度：[trackIndex] 从 0 起，[fraction] 是整张盘的完成比例。
 typedef AudioCdRipProgress = ({
@@ -82,7 +84,7 @@ Future<AudioCdRipResult?> ripAudioCd({
   // 抓轨输出落在数据目录里、随后入库：与库同一道存储只读门，动光驱之前就拒。
   ManagedFileWrites.ensureWritable('audio cd rip $discPath');
   final _Disc disc = switch (layout) {
-    AudioCdLayout.windowsCda => await Isolate.run(
+    AudioCdLayout.windowsCda => await runIsolateWithRoots(
       () => _readWindowsDisc(discPath),
     ),
     AudioCdLayout.macCddafs => _readMacDisc(discPath),
@@ -263,7 +265,7 @@ Future<int?> _ripTrack({
 }) async {
   final String partPath = '$wavPath.part';
   final ReceivePort port = ReceivePort();
-  await Isolate.spawn(
+  await spawnJobScopedIsolate(
     _ripTrackWorker,
     (drivePath: drivePath, track: track, path: partPath, reply: port.sendPort),
     onExit: port.sendPort,
@@ -412,7 +414,9 @@ Future<bool> extractAudioCdRange({
   required String wavPath,
   AudioCdRipCancellation? cancellation,
 }) async {
-  final _Disc disc = await Isolate.run(() => _readWindowsDisc(drivePath));
+  final _Disc disc = await runIsolateWithRoots(
+    () => _readWindowsDisc(drivePath),
+  );
   final List<AudioCdTrack> audio = <AudioCdTrack>[
     for (final _DiscTrack t in disc.tracks) ?t.cdda,
   ];

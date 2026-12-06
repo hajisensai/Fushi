@@ -120,7 +120,7 @@ void main() {
             schema.first.arrowExpression('_floatingLyricOn').toSource(),
           ),
           normalizeCode(
-            'FloatingLyricChannel.supported && c.appModel.showFloatingLyric',
+            'FloatingLyricChannel.supported && c.appModel.prefsRepo.showFloatingLyric',
           ),
         );
       },

@@ -15,6 +15,7 @@ import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/focus_driver.dart' show enableFocusNavigation;
@@ -145,7 +146,7 @@ Future<String> _seedAudiobook(
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: 'srt',
-    path: audio.path,
+    path: rootRegistry.toStored(audio.path),
   );
   await repo.replaceAudio(bookKey: bookKey, audioPaths: <String>[audio.path]);
   await repo.saveCues(bookKey: bookKey, cues: cues);
@@ -221,12 +222,13 @@ Future<void> _runRound(
   await _waitFor(
     tester,
     () =>
-        (appModel.audiobookSession.controller?.chapterCueCount ?? 0) ==
+        (appModel.audiobookHost.audiobookSession.controller?.chapterCueCount ??
+            0) ==
         _cueCount,
     '[$label] 合成有声书必须载入全部 cue',
   );
   final AudiobookPlayerController controller =
-      appModel.audiobookSession.controller!;
+      appModel.audiobookHost.audiobookSession.controller!;
   final _RunJs eval = ReaderFushiPage.debugEvaluateJavascript!;
 
   // 从第 _startCue 句起播，播进句内一段。
@@ -358,7 +360,7 @@ void main() {
           expect(await waitForHome(tester), isTrue);
           final AppModel appModel = await readyAppModel(tester);
           final bool oldFocusNavigation =
-              appModel.experimentalFocusNavigationEnabled;
+              appModel.prefsRepo.experimentalFocusNavigationEnabled;
           await enableFocusNavigation(tester);
           expect(await seedDictionary(tester), isTrue);
           final ReaderFushiSource source = ReaderFushiSource.instance;
@@ -379,14 +381,14 @@ void main() {
               await _runRound(tester, appModel, viewMode: mode, restart: true);
             }
           } finally {
-            await appModel.audiobookSession.controller?.pause();
+            await appModel.audiobookHost.audiobookSession.controller?.pause();
             await _closeReader(tester);
             await source.setReaderViewMode(oldViewMode);
             await source.setPauseOnLookup(value: oldPause);
             await source.setRestartSentenceAfterLookup(value: oldRestart);
             await source.setReaderVisualNovelRevealSpeed(oldRevealSpeed);
             await source.setLyricsMode(oldLyricsMode);
-            await appModel.setExperimentalFocusNavigationEnabled(
+            await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(
               oldFocusNavigation,
             );
           }

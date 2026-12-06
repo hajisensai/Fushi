@@ -14,10 +14,15 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
-import '../helpers/fake_platform_services.dart';
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
+import '../helpers/mining_app_model.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 // BUG-3652 续（PR #2438 审查遗留）：#2438 让弹窗发起的制卡失败只在弹窗里说一次、宿主
 // 不再弹 toast。可回包回来时弹窗若已经不在（阅读器制卡排队 / AnkiConnect 慢，用户先关
@@ -47,56 +52,97 @@ MinePopupResult _failure({bool duplicate = false}) => MinePopupResult.failed(
 // ---------------------------------------------------------------------------
 
 class _AppModel extends AppModel {
-  _AppModel() : super(testPlatformServices());
+  _AppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _AppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-  @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppModelPrefs ? prefsRepo : _AppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _AppModelDict();
+}
+
+/// [_AppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _AppModelPrefs extends PreferencesRepository {
+  _AppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
   double get dictionaryFontSize => 16;
+
   @override
   double get popupWheelSpeed => 1.0;
+
   @override
   bool get popupInstantScroll => false;
+
   @override
   double get popupInstantScrollWheelStep => 0.5;
+
   @override
   double get popupInstantScrollTouchStep => 0.25;
+
   @override
   bool get compactGlossaries => false;
+
   @override
   bool get dictionaryUnifiedStyle => true;
-  @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
+
   @override
   bool get deduplicatePitchAccents => false;
+
   @override
   bool get harmonicFrequency => false;
+
   @override
   bool get showExpressionTags => false;
+
   @override
   bool get collapseDictionaries => false;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
+
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
+
   @override
   String get globalDictCSS => '';
+}
+
+/// [_AppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_AppModel] 覆写的 [DictionaryRepository] 成员。
+class _AppModelDict extends Fake implements DictionaryRepository {
+  @override
+  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 final DictionarySearchResult _hit = DictionarySearchResult(
@@ -177,7 +223,7 @@ _startMine(DictionaryPopupWebViewState state) {
 // ---------------------------------------------------------------------------
 
 class _FailingAnkiRepo extends BaseAnkiRepository {
-  _FailingAnkiRepo({super.settingsStore});
+  _FailingAnkiRepo();
 
   @override
   Future<MineOutcome> mineEntry({
@@ -213,8 +259,7 @@ class _FailingAnkiRepo extends BaseAnkiRepository {
   Future<bool> createDeck(String name) async => false;
 }
 
-AppModel _desktopModel() =>
-    AppModel(fakePlatformServices(ankiRepositoryFactory: _FailingAnkiRepo.new));
+AppModel _desktopModel() => appModelMiningTo(_FailingAnkiRepo());
 
 /// 把一条 popup.js 的 overlay 桥消息喂给生产 handler，等它经 resolveBridge 回包。
 Future<Map<String, Object?>> _overlayRoundTrip(

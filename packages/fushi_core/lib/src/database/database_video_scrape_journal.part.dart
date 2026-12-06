@@ -78,8 +78,9 @@ class VideoScrapePresentationDelta {
   int get keyCount => bookUids.length + collectionIds.length + workIds.length;
 }
 
-/// 自某个游标以来 `video_books` 被写到的行（插入 / 任一列更新 / 删除，含改 uid 时
-/// 的新旧两个 uid）。书库行的读缓存（`VideoLibraryProjection`）据此按 uid 重读。
+/// 自某个游标以来书库行（视图 `video_book_entries`）被写到的 uid：`video_books` 的插入 /
+/// 任一列更新 / 删除（含改 uid 时的新旧两个 uid），以及它投影的进度行（`video_progress`
+/// 的第 0 集）的写入。书库行的读缓存（`VideoLibraryProjection`）据此按 uid 重读。
 class VideoBookRowChanges {
   const VideoBookRowChanges({required this.cursor, required this.bookUids});
 
@@ -189,7 +190,8 @@ abstract final class _ScrapeJournalKind {
   static const int season = 5;
   static const int identity = 6;
 
-  /// `video_books` 任一行的插入 / 更新 / 删除（只给书库行增量用）。
+  /// 书库行的插入 / 更新 / 删除（`video_books` 与它投影的 `video_progress` 第 0 集；
+  /// 只给书库行增量用）。
   static const int bookRow = 7;
 }
 
@@ -278,7 +280,7 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     );
   });
 
-  /// 自 [since] 以来 `video_books` 被写到的 uid。与刮削展示增量同一份日志、同一套
+  /// 自 [since] 以来书库行被写到的 uid（见 [VideoBookRowChanges]）。与刮削展示增量同一份日志、同一套
   /// 失效语义：日志重装过（epoch 不符）或 [since] 之后的行已被裁掉时返回 null，
   /// 消费方必须整表重读。
   Future<VideoBookRowChanges?> readVideoBookRowChanges(
@@ -629,6 +631,19 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       'video_books',
       (String r) => <_ScrapeJournalKey>[
         (_ScrapeJournalKind.bookRow, 'NULL', '$r.book_uid'),
+      ],
+    );
+    // 书库行是视图 `video_book_entries`：断点 / 播放时刻 / 看完标记 / 片长投影自进度表的
+    // `(book_uid, 0)`，进度写入同样是书库行变更（不记的话库页最近观看 / 卡片进度停在
+    // 旧值）。只有第 0 集投影进行；远端视频的 uid 在本机没有行，重读时自然落空。
+    table(
+      'video_progress',
+      (String r) => <_ScrapeJournalKey>[
+        (
+          _ScrapeJournalKind.bookRow,
+          'NULL',
+          'CASE WHEN $r.episode_index = 0 THEN $r.video_uid END',
+        ),
       ],
     );
     return out;

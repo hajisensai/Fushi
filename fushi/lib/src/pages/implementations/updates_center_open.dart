@@ -107,7 +107,7 @@ Widget? _debugPulsePanelFor(BuildContext context) {
     service: DebugPulseService.instance,
     installedSeq: seq,
     platform: DebugPulsePlatform.fromOperatingSystem(Platform.operatingSystem),
-    customProxy: appModel.updateCustomProxy,
+    customProxy: appModel.prefsRepo.updateCustomProxy,
     onUpdate: updateChannel == null
         ? null
         : () => unawaited(
@@ -161,8 +161,9 @@ Future<void> openUpdateFeedEntry(
       await Navigator.of(context).push(
         adaptivePageRoute<void>(
           context: context,
-          builder: (_) =>
-              MihonExtensionsPage(manager: animeAppModel.animeMihonManager),
+          builder: (_) => MihonExtensionsPage(
+            manager: animeAppModel.onlineSourcesHost.animeMihonManager,
+          ),
         ),
       );
     case UpdateFeedKind.novelExtension:

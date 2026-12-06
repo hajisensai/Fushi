@@ -9,10 +9,15 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// 停驻的热槽页里加载动画无限循环（Windows WebView2 停驻仍 `IsVisible(true)`、文档仍
 /// visible，空闲持续出帧）：宿主注入的 `window.lookupPending` 曾按「结果是搜索期占位
@@ -20,56 +25,97 @@ import '../helpers/memory_prefs.dart';
 /// `popupLookupPending`（层在屏上 && 查询进行中 && 还没有内容）唯一派生，
 /// [DictionaryPopupLayer] 把它交给 [DictionaryPopupWebView.lookupPending]。
 class _AppModel extends AppModel {
-  _AppModel() : super(testPlatformServices());
+  _AppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _AppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-  @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppModelPrefs ? prefsRepo : _AppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _AppModelDict();
+}
+
+/// [_AppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _AppModelPrefs extends PreferencesRepository {
+  _AppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
   double get dictionaryFontSize => 16;
+
   @override
   double get popupWheelSpeed => 1.0;
+
   @override
   bool get popupInstantScroll => false;
+
   @override
   double get popupInstantScrollWheelStep => 0.5;
+
   @override
   double get popupInstantScrollTouchStep => 0.25;
+
   @override
   bool get compactGlossaries => false;
+
   @override
   bool get dictionaryUnifiedStyle => true;
-  @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
+
   @override
   bool get deduplicatePitchAccents => false;
+
   @override
   bool get harmonicFrequency => false;
+
   @override
   bool get showExpressionTags => false;
+
   @override
   bool get collapseDictionaries => false;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
+
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
+
   @override
   String get globalDictCSS => '';
+}
+
+/// [_AppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_AppModel] 覆写的 [DictionaryRepository] 成员。
+class _AppModelDict extends Fake implements DictionaryRepository {
+  @override
+  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 final GlobalKey<DictionaryPopupWebViewState> _webViewKey =

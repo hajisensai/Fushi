@@ -1018,7 +1018,9 @@ class _AppGameCtlHost implements GameCtlHost {
     DictionarySearchResult? found;
     if (lookup && (reading == null || glossary == null)) {
       // 与查词页同一条查词链（远端优先，BUG-4321）：瘦客户端靠电脑的词典补释义。
-      found = await _app.lookup(LookupQuery(rawTerm: word, maxTerms: 10));
+      found = await _app.dictionaryLookup.lookup(
+        LookupQuery(rawTerm: word, maxTerms: 10),
+      );
     }
     return buildCtlMineFields(
       word: word,
@@ -1048,13 +1050,13 @@ class _AppGameCtlHost implements GameCtlHost {
       fields: fields,
       sentenceOverride: sentence,
       compression: MiningMediaCompression.resolve(
-        imageTier: model.miningImageQuality,
-        audioTier: model.miningAudioQuality,
+        imageTier: model.prefsRepo.miningImageQuality,
+        audioTier: model.prefsRepo.miningAudioQuality,
         format: mining.animatedFormat,
       ),
       repo: model.miningAnkiRepository,
       updateNoteId: updateNoteId,
-      addTitleTag: model.autoAddBookNameToTags,
+      addTitleTag: model.prefsRepo.autoAddBookNameToTags,
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
       stillFormat: mining.stillFormat,

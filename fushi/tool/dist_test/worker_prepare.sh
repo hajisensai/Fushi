@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
-# dist_test worker: get this checkout ready for `flutter test --no-pub`.
-# Called by tool/dist_test.dart over ssh right after it checked out the run's
-# snapshot (docs/specs/2026-10-24-distributed-unit-tests.md §2). Each step is
-# keyed by a content hash under .git/fushi-dist/ and skipped when unchanged.
+# dist_test worker: check the run's snapshot out and get the checkout ready
+# for `flutter test --no-pub`.
+#   worker_prepare.sh <commit>     (DIST_TENURE: the run the lock is for)
+#   worker_prepare.sh              (a scheduler of generation 30 or before,
+#                                   which checked the snapshot out itself)
+#   worker_prepare.sh --missing
+# Run over ssh by the scheduler (sched_remote_ssh.dart) or the shim's
+# `prepare` (docs/specs/2026-10-24-distributed-unit-tests.md §2). Each step
+# after the checkout is keyed by a content hash under .git/fushi-dist/ and
+# skipped when unchanged.
 #
-# The whole script runs under worker_watch.sh (it starts itself there): tied
-# to the ssh session that asked for it, killed with its process group once a
-# phase makes no progress for its stall limit or runs past its ceiling, and
-# the checkout lock gets its heartbeat only while there is progress. Every
-# phase below names itself and its limits with `phase`.
+# The whole script runs under worker_watch.sh (it starts itself there), the
+# checkout first among its phases: tied to the ssh session that asked for
+# it, killed with its process group once a phase makes no progress for its
+# stall limit or runs past its ceiling, and the checkout lock gets its
+# heartbeat only while there is progress. The watch is the checkout's holder
+# from its first command on, so a lock taken with handover never goes to
+# another run while the work tree changes (2026-12-04, review of #4872: the
+# checkout ran before the watch, with nothing alive on record for up to 15
+# minutes). Every phase below names itself and its limits with `phase`.
 set -euo pipefail
 # The worker scripts' directory (installed: ~/.fushi-worker, the official
 # develop's copies, worker_files.txt; in a checkout: fushi/tool/dist_test) and
@@ -17,6 +27,8 @@ set -euo pipefail
 # scheduler's protocol (heartbeat, holder, peaks, process groups) must not
 # depend on which commit a run pushed.
 WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=worker_proc.sh
+. "$WD/worker_proc.sh"
 
 # `worker_prepare.sh --missing`: what this script needs that the machine
 # lacks, comma-separated, empty when nothing (the shim's hello and the
@@ -24,10 +36,11 @@ WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # scheduler gives such a machine no work and says why, instead of sending it
 # prepares that fail -- 2026-12-02: wight-win, no python, failed every
 # prepare at "vendored binaries"). Python: tool/vendored_binaries.py and
-# tool/native_crates.py below, on every platform.
+# tool/native_crates.py below, on every platform, found by wp_python
+# (worker_proc.sh: python3, python or Windows' `py -3`).
 prepare_missing() {
   local -a miss=()
-  { python3 -c '' || python -c ''; } > /dev/null 2>&1 || miss+=(python)
+  wp_python > /dev/null || miss+=(python)
   # bash < 4.4 under set -u calls an empty array unbound: count first.
   [ ${#miss[@]} -gt 0 ] || { echo; return 0; }
   local IFS=,
@@ -37,15 +50,27 @@ if [ "${1:-}" = --missing ]; then
   prepare_missing
   exit 0
 fi
+# The Python every phase below runs (`py -3` is two words: an array).
+py_cmd=$(wp_python) || {
+  echo "error: no Python 3 on this worker (tried python3, python, py -3)" >&2
+  exit 3
+}
+read -r -a py <<< "$py_cmd"
 cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOUT:-}" >&2; exit 2; }
 DIST_CHECKOUT=$(pwd)
 export DIST_CHECKOUT
+
+commit=${1:-}
+if [ -n "$commit" ] && ! grep -Eq '^[0-9a-f]{40}$' <<< "$commit"; then
+  echo "error: usage: worker_prepare.sh [<commit>] (got '$commit')" >&2
+  exit 2
+fi
 
 state=.git/fushi-dist
 mkdir -p "$state"
 if [ -z "${DIST_WATCH_PHASE:-}" ]; then
   exec bash "$WD/worker_watch.sh" "$state" prepare \
-    bash "$WD/worker_prepare.sh"
+    bash "$WD/worker_prepare.sh" ${commit:+"$commit"}
 fi
 
 # phase <name> <stall seconds> <ceiling seconds>: what comes next, how long
@@ -55,6 +80,19 @@ phase() {
   mv -f "$DIST_WATCH_PHASE.new" "$DIST_WATCH_PHASE"
   echo "==> $1"
 }
+
+# The snapshot onto the work tree. Its failure is no failure of the
+# snapshot's dependencies: exit 2, as a refused step. DIST_CHECKOUT_MAX: the
+# ceiling (900 s) for an owner whose disk is slow.
+# No commit: the caller checked it out already (generation 30 or before).
+if [ -n "$commit" ]; then
+  phase checkout 300 "${DIST_CHECKOUT_MAX:-900}"
+  if ! { git checkout -q --detach --force "$commit" &&
+         git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'; }; then
+    echo "error: checkout $commit failed" >&2
+    exit 2
+  fi
+fi
 
 # `flutter --version` downloads the Dart SDK / engine artifacts of a freshly
 # switched SDK: a network step like pub get.
@@ -137,11 +175,7 @@ fi
 # come from the per-user cache shared by every slot on this machine, else the
 # release (prepareEnv's proxy applies). Runs before the Windows early exit.
 phase "vendored binaries" 300 3600
-if command -v python3 >/dev/null 2>&1 && python3 -c '' >/dev/null 2>&1; then
-  python3 tool/vendored_binaries.py fetch
-else
-  python tool/vendored_binaries.py fetch
-fi
+"${py[@]}" tool/vendored_binaries.py fetch
 
 # Native hard dependencies of this host: what `flutter test` loads (the Rust
 # crates and the C++ dictionary engine fushidicts, registry host_test_lib) and what
@@ -149,15 +183,13 @@ fi
 # tool/native_crates.py `list --host-local` -- the same list and the same source
 # key as tool/native_libs.ps1 / tool/bootstrap.sh), keyed by the crate's source
 # key in this snapshot. A crate that fails to build fails the prepare step.
-py=python3
-python3 -c '' >/dev/null 2>&1 || py=python
 case "$(uname -s)" in
   Darwin) host=macos ;;
   Linux) host=linux ;;
   MINGW*|MSYS*) host=windows ;;
   *) echo "error: unsupported worker OS $(uname -s)" >&2; exit 3 ;;
 esac
-native_crates="$("$py" tool/native_crates.py list --host-local "$host" | tr '\n' ' ')"
+native_crates="$("${py[@]}" tool/native_crates.py list --host-local "$host" | tr '\n' ' ')"
 # A crate's registry `test_features` (fushi_fsrs: `raw_sql`, the raw SQL channel
 # that fushi_engine / fushi tests use to poke the database; release builds leave
 # it out) are part of the key (`key --features`), so a library built without
@@ -167,8 +199,8 @@ native_crates="$("$py" tool/native_crates.py list --host-local "$host" | tr '\n'
 # The features reach the build script through the variables `build-env` derives
 # from the crate name (one NAME=VALUE per line, values carry no whitespace).
 native_key() {
-  build_env="$("$py" tool/native_crates.py build-env "$1")"
-  key="$("$py" tool/native_crates.py key "$1" --features)"
+  build_env="$("${py[@]}" tool/native_crates.py build-env "$1")"
+  key="$("${py[@]}" tool/native_crates.py key "$1" --features)"
 }
 # Each library set is kept under its key (worker_cache.sh): two runs that
 # take turns on this checkout batch by batch (worker_slot.sh) with different
@@ -205,7 +237,7 @@ for crate in $native_crates; do
   # all the way; the last link step is silent but busy.
   phase "native/$crate" 600 5400
   native_key "$crate"
-  script="$("$py" tool/native_crates.py get "$crate" "build.$host")"
+  script="$("${py[@]}" tool/native_crates.py get "$crate" "build.$host")"
   # shellcheck disable=SC2086
   bash "$WD/worker_cache.sh" native "$state" "$crate" "$key" "$plat" \
     "${DIST_NATIVE_PEER:-}" \

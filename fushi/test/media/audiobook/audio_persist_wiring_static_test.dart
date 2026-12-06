@@ -90,7 +90,7 @@ void main() {
           reason: 'reader dispose 必须 detach session（不 dispose 控制器）',
         );
         expect(
-          disposeBody.contains('_audiobookController?.dispose()'),
+          disposeBody.contains('_audiobook.controller?.dispose()'),
           isFalse,
           reason: 'reader dispose 不得 dispose 控制器（控制器归 session 进程级持有）',
         );

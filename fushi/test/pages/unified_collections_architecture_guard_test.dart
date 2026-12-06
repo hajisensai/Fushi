@@ -343,17 +343,18 @@ void main() {
   });
 
   test('每集独立视频各自有封面：后台补齐 + playlist 详情页渲染每集缩略图', () {
-    // 拆集/迁移拆出的非首集 cover_path 为空 → 书库后台维护逐集抽帧补齐。
-    final String maintenanceSrc = File(
-      '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart',
+    // 拆集/迁移拆出的非首集 cover_path 为空 → 入库后增强队列的封面 handler 逐集抽帧补齐
+    // （app 与服务端各自的 worker 都消费它，不挂页面）。
+    final String enrichmentSrc = File(
+      '../packages/fushi_engine/lib/media/library_enrichment/video_cover_enrichment.dart',
     ).readAsStringSync();
     expect(
-      maintenanceSrc.contains('Future<bool> _backfillCovers('),
+      enrichmentSrc.contains("v.cover_path IS NULL OR v.cover_path = ''"),
       isTrue,
-      reason: '视频库必须后台给缺封面的各集抽帧补封面（每集独立视频应各有封面）',
+      reason: '必须后台给缺封面的各集抽帧补封面（每集独立视频应各有封面）',
     );
     expect(
-      maintenanceSrc.contains('extractVideoCover('),
+      enrichmentSrc.contains('extractVideoCover('),
       isTrue,
       reason: '补封面走单视频抽帧 extractVideoCover（非整本 playlist 封面）',
     );
@@ -626,10 +627,32 @@ void main() {
       isTrue,
       reason: 'recency 必须有唯一真相源 provider',
     );
+    // 第 3 批起漫画章状态进了专用表，recency 合并（reader_positions.updated_at 与
+    // manga_chapter_states 的 viewed_at / read_at 取大，BUG-5332）下沉成库里一条聚合
+    // 查询 getBookLastReadAt，provider 只调它一次。
     expect(
-      sourceSrc.contains('getAllReaderPositions'),
+      sourceSrc.contains('db.getBookLastReadAt()'),
       isTrue,
       reason: 'recency 映射必须一次批量查询 reader_positions',
+    );
+    final String dbSrc = File(
+      '../packages/fushi_core/lib/src/database/database_content_misc.part.dart',
+    ).readAsStringSync();
+    final String recencyBody = methodBody(
+      dbSrc,
+      'Future<Map<String, int>> getBookLastReadAt()',
+    );
+    expect(
+      recencyBody.contains(
+        'SELECT book_uid, updated_at AS at FROM reader_positions',
+      ),
+      isTrue,
+      reason: 'recency 必须读 reader_positions.updated_at（BUG-777）',
+    );
+    expect(
+      recencyBody.contains('FROM manga_chapter_states'),
+      isTrue,
+      reason: '只标记已读的漫画章也算最近阅读（BUG-5332）',
     );
     // 关书与书列表同点失效，否则 hero/「最近阅读」陈旧到重启。方法体终点锚定
     // 下一个 override（`\n  }` 会先撞上参数表的 `}) async {`，不能用）。

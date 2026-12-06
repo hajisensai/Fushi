@@ -34,6 +34,7 @@ import { FEEDBACK_API_ROUTES, feedbackKeyAccount } from './feedback_api.js';
 import { DECISION_SHARE_PATH, sharedFileResponse } from './decisions.js';
 import { recordPing } from './installs.js';
 import { USAGE_LIMITS, recordAiUsage } from './ai_usage.js';
+import { DETAIL_LIMITS, recordUsageDetail } from './ai_usage_detail.js';
 import { NOTICE_LIMITS, handleNotices } from './notices.js';
 import { SRS_DONATION_ROUTES } from './srs_donations.js';
 import { checkRouteCredentials, requireEnvToken } from './credentials.js';
@@ -98,6 +99,11 @@ const HEAD_ROUTES = [
   {
     method: 'POST', path: '/v1/ci/usage', limiter: 'auth', cache: 'none', auth: 'usageToken', body: USAGE_LIMITS.maxBodyBytes,
     doc: '上传 AI 额度消耗日汇总（ai_usage.js）', handler: async (c) => json(await recordAiUsage(c.env, body(c), c.now)),
+  },
+  {
+    method: 'POST', path: '/v1/ci/usage/detail', limiter: 'auth', cache: 'none', auth: 'usageToken', body: DETAIL_LIMITS.maxBodyBytes,
+    doc: '上传一台机器若干天的用量明细（ai_usage_detail.js；处理台 /dev/usage）',
+    handler: async (c) => json(await recordUsageDetail(c.env, body(c), c.now)),
   },
   {
     method: 'GET', path: '/v1/musickit/token', limiter: 'read', cache: 'none', auth: 'none',

@@ -15,11 +15,11 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 File _lockFile() =>
     File(p.join(Directory.systemTemp.path, kAtomicWriteReplaceLockFileName));
@@ -64,7 +64,7 @@ Future<List<int>> _writeWithScriptedLockOpens(
   String targetPath,
   List<int> failures, {
   required bool failForever,
-}) => Isolate.run<List<int>>(() async {
+}) => runIsolateWithRoots<List<int>>(() async {
   _ScriptedLockFile? lock;
   final Stopwatch elapsed = Stopwatch()..start();
   int errorCode = 0;
@@ -123,7 +123,7 @@ void main() {
   test('跨 isolate 并发写同一个目标，同时各自还在写别的目标：全部成功', () async {
     final String shared = p.join(temporary.path, 'shared.json');
     final String dir = temporary.path;
-    Future<void> writer(int seed) => Isolate.run<void>(() async {
+    Future<void> writer(int seed) => runIsolateWithRoots<void>(() async {
       for (int i = 0; i < 60; i++) {
         await Future.wait(<Future<void>>[
           writeTextFileAtomically(

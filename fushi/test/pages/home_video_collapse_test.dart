@@ -79,7 +79,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/ep1'),
         title: const Value('第1集'),
-        videoPath: const Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
@@ -87,7 +87,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/ep2'),
         title: const Value('第2集'),
-        videoPath: const Value('/abs/ep2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep2.mp4')),
         importedAt: Value(DateTime(2026, 1, 2).millisecondsSinceEpoch),
       ),
     );

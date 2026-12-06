@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_user_data_refresh.dart';
@@ -19,7 +20,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -28,7 +28,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 
@@ -359,17 +358,10 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
   /// Material（M3E）下整组装进一枚标题胶囊（与其它页头的标题胶囊同形同字阶）；
   /// Apple 是大标题粗体收字距。
   Widget _buildTitle(BuildContext context, FushiDesignTokens tokens) {
-    final bool apple = isGlassDesign(context);
-    final TextStyle style = apple
-        ? tokens.type.pageTitle.copyWith(
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.4,
-          )
-        : FushiPageChromeTitle.titleStyleOf(context);
     final ValueChanged<MediaServerBrowser>? onSwitch = widget.onSwitchServer;
     final bool canSwitch = onSwitch != null && widget.servers.length > 1;
-    final Widget row = Row(
-      mainAxisSize: apple ? MainAxisSize.max : MainAxisSize.min,
+    Widget row(TextStyle style, MainAxisSize size) => Row(
+      mainAxisSize: size,
       children: <Widget>[
         MediaServerStatusDot(status: _status),
         SizedBox(width: tokens.spacing.gap + 2),
@@ -385,20 +377,38 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
           _switchServerMenu(
             FushiIcon(
               FushiIcons.expandMore,
-              color: apple
-                  ? appleColorsOf(context).secondaryLabel
-                  : tokens.surfaces.onVariant,
+              color: FushiRoleColors.of(context).secondaryLabel,
             ),
           ),
       ],
     );
-    if (apple) return row;
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: FushiPageChromeCapsule(
-        padding: EdgeInsetsDirectional.fromSTEB(20, 4, canSwitch ? 4 : 20, 4),
-        child: DefaultTextStyle.merge(style: style, child: row),
+    return FushiSkinSwitch(
+      // Apple：大标题粗体收字距，不套胶囊。
+      apple: (BuildContext _) => row(
+        tokens.type.pageTitle.copyWith(
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.4,
+        ),
+        MainAxisSize.max,
       ),
+      material: (BuildContext _) {
+        final TextStyle style = FushiPageChromeTitle.titleStyleOf(context);
+        return Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FushiPageChromeCapsule(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              20,
+              4,
+              canSwitch ? 4 : 20,
+              4,
+            ),
+            child: DefaultTextStyle.merge(
+              style: style,
+              child: row(style, MainAxisSize.min),
+            ),
+          ),
+        );
+      },
     );
   }
 

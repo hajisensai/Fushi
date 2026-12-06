@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart'
+import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart'
     show GalHookToolbarPalette, galHookToolbarPalette, galHookToolbarThemeArgs;
 import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show FloatingLyricStyle;
@@ -109,7 +109,7 @@ int floatingLyricThemeColor(ColorScheme scheme, FloatingLyricColorRole role) {
 }
 
 /// 由设置快照 + 主题构造悬浮字幕样式（M3E）。context-free：调用方按明暗传
-/// `appModel.theme` / `appModel.darkTheme`（经单一主题工厂成型，墨水屏 / Apple
+/// `appModel.themeNotifier.theme` / `appModel.themeNotifier.darkTheme`（经单一主题工厂成型，墨水屏 / Apple
 /// 配色都在里面），不触碰 `Theme.of`。
 FloatingLyricStyle buildFloatingLyricStyle({
   required ThemeData theme,

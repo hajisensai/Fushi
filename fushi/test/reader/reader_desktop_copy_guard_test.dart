@@ -102,7 +102,7 @@ void main() {
     );
     expect(
       statementAt(body, 'final InAppWebViewController? readingSurface'),
-      allOf(contains('_lyricsController'), contains('_controller')),
+      allOf(contains('_lyrics.controller'), contains('_controller')),
     );
     expect(
       body.lastIndexOf('readingSurface'),

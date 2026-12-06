@@ -5,7 +5,8 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
+import 'package:fushi_core/fushi_core.dart'
+    show spawnOwnedIsolate, runIsolateWithRoots;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
@@ -395,27 +396,27 @@ abstract final class MusicPluginNative {
 /// 句柄是原生指针地址，同一句柄的调用由 [MusicPluginInstance] 串行化。
 abstract final class MusicPluginNativeAsync {
   static Future<Map<String, Object?>> inspect(Uint8List zip) =>
-      Isolate.run(() => MusicPluginNative.inspect(zip));
+      runIsolateWithRoots(() => MusicPluginNative.inspect(zip));
 
   static Future<Map<String, Object?>> verify(String dir) =>
-      Isolate.run(() => MusicPluginNative.verify(dir));
+      runIsolateWithRoots(() => MusicPluginNative.verify(dir));
 
   static Future<Map<String, Object?>> install(
     Uint8List zip,
     String root,
     String digest,
-  ) => Isolate.run(() => MusicPluginNative.install(zip, root, digest));
+  ) => runIsolateWithRoots(() => MusicPluginNative.install(zip, root, digest));
 
   static Future<({int handle, Map<String, Object?> summary})> open(
     String dir,
     int budgetMs,
-  ) => Isolate.run(() => MusicPluginNative.open(dir, budgetMs));
+  ) => runIsolateWithRoots(() => MusicPluginNative.open(dir, budgetMs));
 
   /// 保险库读写（Windows 上每次经 DPAPI 解封数据密钥，放后台 isolate）。
   static Future<Map<String, Object?>> vault(
     String root,
     Map<String, Object?> op,
-  ) => Isolate.run(() => MusicPluginNative.vault(root, op));
+  ) => runIsolateWithRoots(() => MusicPluginNative.vault(root, op));
 }
 
 /// 插件实例推进 JS 的执行面：[MusicPluginStepWorker] 是唯一的生产实现；测试经

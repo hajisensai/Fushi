@@ -1,6 +1,9 @@
 import 'package:drift/drift.dart';
 
 import '../prefs/raw_pref_access.dart';
+import '../storage/stored_path.dart';
+import '../storage/stored_path_values.dart';
+import 'video_download_subtitle_pin.dart';
 
 // ── media_open_history（v80：取代 jidoujisho 血统的 media_items） ────
 /// 「最近打开流」：一行 = 一个媒体条目最近一次被打开的事实。旧 media_items 把
@@ -33,8 +36,11 @@ class MediaOpenHistory extends Table {
   IntColumn get position => integer().withDefault(const Constant(0))();
   IntColumn get duration => integer().withDefault(const Constant(0))();
 
-  /// 其余展示/重开载荷（MediaItem.toJson 去掉列化字段后的 JSON）。
-  TextColumn get snapshotJson => text().withDefault(const Constant('{}'))();
+  /// 其余展示/重开载荷（MediaItem.toJson 去掉列化字段后的 JSON）。Dart 侧是
+  /// [MediaOpenSnapshot]：封面 `imageUrl` 是 [StoredPath]（本地封面的逻辑路径或远端地址）。
+  TextColumn get snapshotJson => text()
+      .withDefault(const Constant('{}'))
+      .map(const MediaOpenSnapshotConverter())();
 
   @override
   Set<Column> get primaryKey => {mediaSource, mediaId};
@@ -71,20 +77,33 @@ class SearchHistoryItems extends Table {
 }
 
 // ── audiobooks ──────────────────────────────────────────────────────
+/// v183（I2）删了 `follow_audio` 列：正文跟随是逐本播放设置，唯一真相在
+/// `audiobook_playback_settings.follow_audio`。旧列 v182 从不读（只认偏好），
+/// `i2/state` 不回填、直接删。
 @DataClassName('AudiobookRow')
+@TableIndex.sql(
+  'CREATE UNIQUE INDEX idx_audiobooks_audiobook_id ON audiobooks (audiobook_id) '
+  "WHERE audiobook_id != ''",
+)
 @TableIndex(name: 'idx_audiobooks_book_key', columns: {#bookKey})
 class Audiobooks extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get bookKey => text().unique()();
-  TextColumn get audioRoot => text().nullable()();
-  TextColumn get audioPathsJson => text().nullable()();
+  TextColumn get audioRoot =>
+      text().nullable().map(const StoredPathConverter())();
+  TextColumn get audioPathsJson =>
+      text().nullable().map(const StoredPathListConverter())();
   TextColumn get alignmentFormat => text()();
-  TextColumn get alignmentPath => text()();
+  TextColumn get alignmentPath =>
+      text().map(const OptionalStoredPathConverter())();
   TextColumn get healthKindRaw => text().nullable()();
   IntColumn get matchRatePct => integer().nullable()();
   DateTimeColumn get healthMeasuredAt => dateTime().nullable()();
   TextColumn get healthReason => text().nullable()();
-  BoolColumn get followAudio => boolean().nullable()();
+
+  /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
+  /// 部分唯一索引 `idx_audiobooks_audiobook_id`（`WHERE audiobook_id != ''`）。
+  TextColumn get audiobookId => text().withDefault(const Constant(''))();
 }
 
 // ── audio_cues ──────────────────────────────────────────────────────
@@ -113,16 +132,20 @@ class AudioCues extends Table {
 
 // ── srt_books ───────────────────────────────────────────────────────
 @DataClassName('SrtBookRow')
+@TableIndex(name: 'idx_srt_books_audiobook_id', columns: <Symbol>{#audiobookId})
 @TableIndex(name: 'idx_srt_books_book_key', columns: {#bookKey})
 class SrtBooks extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get uid => text().unique()();
   TextColumn get title => text()();
   TextColumn get author => text().nullable()();
-  TextColumn get audioRoot => text().nullable()();
-  TextColumn get audioPathsJson => text().nullable()();
-  TextColumn get srtPath => text()();
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get audioRoot =>
+      text().nullable().map(const StoredPathConverter())();
+  TextColumn get audioPathsJson =>
+      text().nullable().map(const StoredPathListConverter())();
+  TextColumn get srtPath => text().map(const OptionalStoredPathConverter())();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 原始入库时刻（毫秒，跨设备保留、展示与排序用；同步资产包导入时沿用包内值）。
   IntColumn get importedAt => integer()();
@@ -137,6 +160,21 @@ class SrtBooks extends Table {
   /// v88：字幕书/有声书的内容语言（BCP-47）。SRT 文件本身不声明语言，所以这一列
   /// 只能由用户指定；null = 未知，正文不写 font-family（不猜）。
   TextColumn get language => text().nullable()();
+
+  /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
+  TextColumn get audiobookId => text().withDefault(const Constant(''))();
+
+  /// v183（I1，吸收 `srt_book_audio_missing_dismissed_` 键族）：用户关掉「音频缺失」
+  /// 提示时的那组音频路径（`StoredPath` 文本形态的 JSON 数组）；NULL = 没关过。提示只对
+  /// **这一组**路径关闭，路径换了重新提示（`SrtBookMissingAudio.isDismissed` 的语义），
+  /// 所以存路径集而不是时刻（设计稿 §3.7 写的 `audio_missing_dismissed_at` 表达不了它）。
+  TextColumn get audioMissingDismissedPathsJson =>
+      text().nullable().map(const StoredPathListConverter())();
+
+  /// v183（I1，吸收 `srt_book_detached_audio_paths_` 键族）：已解绑的音频路径列表
+  /// （`StoredPath` 文本形态的 JSON 数组）。
+  TextColumn get detachedAudioPathsJson =>
+      text().nullable().map(const StoredPathListConverter())();
 }
 
 // ── reader_positions ────────────────────────────────────────────────
@@ -696,7 +734,8 @@ class EpubBooks extends Table {
   TextColumn get author => text().nullable()();
   TextColumn get coverPath => text().nullable()();
   TextColumn get epubPath => text()();
-  TextColumn get extractDir => text()();
+  TextColumn get extractDir =>
+      text().map(const OptionalStoredPathConverter())();
   IntColumn get chapterCount => integer()();
   TextColumn get chaptersJson => text()();
   TextColumn get tocJson => text().nullable()();
@@ -745,7 +784,7 @@ class EpubBooks extends Table {
   TextColumn get mangaReadingMode => text().nullable()();
 
   /// 书「读完」的时间戳（用户手动标记，或读到全书末尾自动写入）；null = 未完成。
-  /// 镜像 [VideoBooks.completedAt]，书架概览「Completed」统计用。跳过后记/附录的
+  /// 镜像视频的看完标记（`video_progress.completed_at`），书架概览「Completed」统计用。跳过后记/附录的
   /// 读者靠手动标记即可计入完成，不再受「必须读到最后一字」限制。
   DateTimeColumn get completedAt => dateTime().nullable()();
 
@@ -909,7 +948,11 @@ class SyncBaselines extends Table {
 }
 
 // ── video_books ─────────────────────────────────────────────────────
-@DataClassName('VideoBookRow')
+/// 视频库的一行（v183 起不含观看进度：进度在 `video_progress`，由引擎
+/// `VideoProgressStore` 独写）。读一律走视图 `video_book_entries`（
+/// 行类 `VideoBookRow`，带上本行 `(book_uid, 0)` 的进度投影）；本表的行类
+/// [VideoBookRecord] 只在写口与迁移里出现。
+@DataClassName('VideoBookRecord')
 class VideoBooks extends Table {
   /// 最近一次导入的分组选择（schema v98）；来源删除后仍保留目录/作品模式。
   /// NULL 是旧视频，按作品模式处理；存在来源时以来源当前设置为准。
@@ -920,7 +963,7 @@ class VideoBooks extends Table {
   // is its book_uid so it stays stable across devices/reimports.
   TextColumn get bookUid => text()();
   TextColumn get title => text()();
-  TextColumn get videoPath => text()();
+  TextColumn get videoPath => text().map(const OptionalStoredPathConverter())();
 
   /// v88：视频的内容语言（BCP-47），决定字幕用哪条字体链。
   ///
@@ -929,32 +972,13 @@ class VideoBooks extends Table {
   /// 而内嵌轨的 language 又常被打包者写错，所以必须留一个用户说了算的入口。
   TextColumn get language => text().nullable()();
 
-  TextColumn get subtitleSource => text().nullable()();
-
-  /// 副字幕源（TODO-857 视频双字幕 Path A）：与 [subtitleSource] 同款四态编码
-  /// （外挂存绝对路径；内嵌存 `embedded:<n>`；关闭存 `off:`；无副字幕存 null）。
-  /// TODO-1312 起副字幕走独立 Dart cue 流（Flutter overlay 副层渲染，可逐字符
-  /// 查词），**不再**由 libmpv `secondary-sid` 自渲染；持久化编码沿用不变。
-  TextColumn get secondarySubtitleSource => text().nullable()();
+  /// 字幕来源四态（[StoredSubtitleSource]：关闭 / 内嵌轨 / 本地字幕文件；NULL = 无偏好）。
+  TextColumn get subtitleSource =>
+      text().nullable().map(const StoredSubtitleSourceConverter())();
   TextColumn get subtitleFormat => text().nullable()();
   IntColumn get embeddedSubtitleTrack => integer().nullable()();
-  TextColumn get coverPath => text().nullable()();
-  IntColumn get lastPositionMs => integer().withDefault(const Constant(0))();
-
-  /// 最近一次播放的毫秒时刻（schema v85，BUG-1542）；null = 从未播放 / v85 前旧行
-  /// 回填不到。与 [lastPositionMs] **成对写入**（同一个 `updateVideoBookPosition`
-  /// 事务），使「这一行有进度」和「这进度是什么时候留下的」不可能失配。
-  ///
-  /// 有了它，合集续播的锚点才能是「用户刚才在看哪一集」。此前 `VideoBooks` 只有
-  /// 位置没有时刻，`continueMemberIndex` 只能拿「排序位置最靠后的有痕迹成员」当
-  /// 代理——等价于假设用户永远按集号单调前进，用户回头看 PV/补看早期某集后就选错
-  /// （BUG-1542：刚退出 PV 第 1 集，头部显示「继续看 第233集」）。
-  ///
-  /// 为什么不复用 `video_watch_statistics.lastModified`：那是**按天聚合**行的
-  /// mtime，且云聚合合并（`setVideoWatchStatistic`）会改写它 → 不是「本机最近播放
-  /// 这一集」的可靠事实；远端进度经 sync 写进 [lastPositionMs] 时也根本不产生统计
-  /// 行。v85 迁移仍从它回填存量库（唯一可得的历史近似），新写入一律走本列。
-  IntColumn get lastPlayedAt => integer().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 导入时间（毫秒戳，同 [EpubBooks].importedAt / [SrtBooks].importedAt int
   /// 范式）；null = 旧数据无导入时间。v57 前是 drift DateTime（Unix 秒存储），
@@ -968,29 +992,13 @@ class VideoBooks extends Table {
   /// importedAt 回填存量行；importedAt 为 null 的旧行仍为 null（时刻未知）。
   IntColumn get localAddedAt => integer().nullable()();
 
-  /// m3u8 多集播放列表 JSON：`[{title,path}]`（绝对路径）。单视频导入时为 null。
-  TextColumn get playlistJson => text().nullable()();
+  /// m3u8 多集播放列表 JSON：`[{title,path,positionMs}]`。Dart 侧是
+  /// [StoredPlaylistEntry] 列表（`path` 是 [StoredPath]）。单视频导入时为 null。
+  TextColumn get playlistJson =>
+      text().nullable().map(const StoredPlaylistConverter())();
 
   /// 当前播放到的集索引（对应 [playlistJson] 数组下标）；单视频恒 0。
   IntColumn get currentEpisode => integer().withDefault(const Constant(0))();
-
-  /// 用户选中的音轨（libmpv `AudioTrack.id`）；null=未选过，跟随 libmpv 默认。
-  /// 多集播放列表换集时复用同一值（如选了日语音轨，每集都用日语）。
-  TextColumn get audioTrackId => text().nullable()();
-
-  /// 音画延迟（毫秒）：正值=画面先于文字，查 cue 时把位置往回拨，让字幕与画面对齐。
-  /// 跨重启保留；多集播放列表换集时复用同一值（手动校准一次全片受用）。
-  IntColumn get delayMs => integer().withDefault(const Constant(0))();
-
-  /// 副字幕独立调轴（毫秒，schema v86，TODO-2837 主副字幕分开调轴）。**nullable**
-  /// （区别于 [delayMs] 的 withDefault(0)）：NULL = 未单独设置 = 副字幕跟随
-  /// [delayMs]（与 v86 前「主副共用一个 offset」逐字节一致，Never break
-  /// userspace——旧库升级后全 NULL，行为零变化）；非 NULL = 副字幕独立于主字幕
-  /// 调轴（主副字幕轴不同源时各调各的）。含义与 [delayMs] 同向（正值=字幕延后）。
-  IntColumn get secondaryDelayMs => integer().nullable()();
-
-  /// 视频首次播放进度 ≥ 90% 的时间戳（完成标记）；null = 未完成。统计去重计数用。
-  DateTimeColumn get completedAt => dateTime().nullable()();
 
   /// TODO-817：归属的网络/本地来源库（[MediaSources].id）。可空 = 手动导入无来源。
   /// onDelete:setNull = 移除来源时保留视频（归 NULL），不连坐删条目。
@@ -1308,6 +1316,10 @@ class MediaSources extends Table {
     #id,
     onDelete: KeyAction.setNull,
   )();
+
+  /// 扫描轮次（v183，E3）：每轮扫描 +1，`source_entries.last_seen_scan_id` 小于它的行在
+  /// 一轮结束后置 `missing`。
+  IntColumn get lastScanId => integer().withDefault(const Constant(0))();
 }
 
 /// 用户在音乐来源页单独删掉的自动来源（schema v145）：之后再扫 owner 视频来源时不再把
@@ -1391,7 +1403,8 @@ class MediaCollections extends Table {
 
   /// 目录自动合集的本机目录身份（schema v98）；NULL 表示非目录自动合集。
   /// 与来源根一样属于用户外部路径，不跨端同步，不据合集名称推断归属。
-  TextColumn get sourceFolderPath => text().nullable()();
+  TextColumn get sourceFolderPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 合集名（必填）。
   TextColumn get name => text()();
@@ -1421,7 +1434,8 @@ class MediaCollections extends Table {
   ///
   /// 机器本地绝对路径：随数据根迁移改写（`data_root_migrator.dart`，与
   /// [VideoBooks].coverPath / [Galgames].coverPath 同型），且**不跨端同步**。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 合集卡自身在库网格中的排序权重（与散条目同层混排，语义同旧 [Series.sortOrder]）。
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
@@ -1445,22 +1459,22 @@ class MediaCollections extends Table {
   /// 系列级音轨偏好（libmpv `AudioTrack.id`，schema v52）。统一合集迁移前多集视频
   /// 共享一行 [VideoBooks]，天然「整片一个音轨」；迁移后每集是独立行、换集不再共享 →
   /// 同系列音轨记忆退化（回归）。把偏好提升回系列容器修根：合集内任一集选音轨即写这里，
-  /// 任一集加载优先读这里（回退各集自己行的 [VideoBooks.audioTrackId]，兼容迁移前已存的
+  /// 任一集加载优先读这里（回退各集自己行的 `video_playback_settings.audio_track_id`，兼容迁移前已存的
   /// per-book 值）。NULL = 系列内没人选过（回退 per-book / libmpv 默认）。无损迁移：
   /// nullable 无 default → 旧库既有行全 NULL = 行为与旧版一致（Never break userspace）。
   TextColumn get audioTrackId => text().nullable()();
 
   /// 系列级字幕调轴（音画延迟，毫秒，schema v52）。与 [audioTrackId] 同款「系列共享」
   /// 语义，恢复统一合集迁移前多集共享一个调轴值的行为。合集内任一集调轴即写这里，任一集
-  /// 加载优先读这里（回退各集自己行的 [VideoBooks.delayMs]）。**nullable**（区别于
-  /// [VideoBooks.delayMs] 的 withDefault(0)）：NULL = 系列内没人调过（回退 per-book / 0），
+  /// 加载优先读这里（回退各集自己的 `video_playback_settings.delay_ms`）。**nullable**（区别于
+  /// 逐条值 NULL 时按 0）：NULL = 系列内没人调过（回退 per-book / 0），
   /// 与「显式调成 0」区分，避免 0 哨兵歧义。无损迁移：nullable 无 default → 旧库既有行全
   /// NULL = 行为与旧版一致（Never break userspace）。
   IntColumn get subtitleDelayMs => integer().nullable()();
 
   /// 系列级**副字幕**独立调轴（毫秒，schema v86，TODO-2837）。与 [subtitleDelayMs]
   /// 同款「系列共享」语义：合集内任一集调副轨轴即写这里，任一集加载优先读这里
-  /// （回退各集自己行的 [VideoBooks.secondaryDelayMs]）。两层都 NULL = 副字幕跟随
+  /// （回退各集自己行的 `video_playback_settings.secondary_delay_ms`）。两层都 NULL = 副字幕跟随
   /// 主字幕调轴（v86 前行为）。无损迁移：nullable 无 default → 旧库既有行全 NULL =
   /// 行为与旧版一致（Never break userspace）。
   IntColumn get secondarySubtitleDelayMs => integer().nullable()();
@@ -1860,7 +1874,8 @@ class CollectionScrapeMeta extends Table {
   ///
   /// NULL = 该源没有横版图（Bangumi 只提供竖版海报，永远为 NULL）。此时 hero 回落
   /// 到海报 + `LandscapeCoverImage` 的模糊垫底——那不是补丁，是 Bangumi 源的常态路径。
-  TextColumn get backdropPath => text().nullable()();
+  TextColumn get backdropPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 条目详情页 URL，供「查看条目」跳转。
   TextColumn get detailUrl => text().nullable()();
@@ -2015,7 +2030,8 @@ class CollectionRelations extends Table {
   TextColumn get coverUrl => text().nullable()();
 
   /// 目标封面本地路径（抓取层下载落地后回填）。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 起点合集 / 单视频恰好一个；已绑定目标合集 / 单视频至多一个。
   @override
@@ -2048,9 +2064,8 @@ class CollectionRelations extends Table {
 // 与 [CollectionScrapeMeta] 同族：可重建的刮削缓存（重刮即回填）。v64 的
 // `CollectionScrapeMeta.backdropPath` 由 v68 迁移搬进本表（kind='backdrop',
 // position=0），旧列冻结为遗留残留（Series 先例）——读写一律走本表，勿再碰旧列。
-// 删合集 / 删视频经 FK cascade 清行；磁盘文件回收走 collection_asset_reclaim /
-// VideoBookRepository 的既有单一入口（文件不在 gcOrphanCovers 的扫描面内，见
-// VideoStorage 子目录免疫说明）。
+// 删合集 / 删视频经 FK cascade 清行；磁盘文件由受管文件账本回收（`path` 带账本声明，
+// 删行触发器释放引用，唯一回收器 `ManagedFileKeeper` 删，第 3 批 D3）。
 @DataClassName('MediaImageRow')
 class MediaImages extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -2075,9 +2090,9 @@ class MediaImages extends Table {
   /// 同归属同种类内的排序位（仅 backdrop 允许 >0；其余恒 0）。
   IntColumn get position => integer().withDefault(const Constant(0))();
 
-  /// 本地文件绝对路径（合集图落 `video_covers/collections/`，视频图落
-  /// `video_covers/images/`——两个子目录都在 gcOrphanCovers 扫描面外）。
-  TextColumn get path => text()();
+  /// 本地文件路径（合集图落 `video_covers/collections/`，视频图落
+  /// `video_covers/images/`；受管文件账本登记，见上）。
+  TextColumn get path => text().map(const StoredPathConverter())();
 
   /// 来源远程 URL（重下/诊断用；手动设置的图为 null）。
   TextColumn get sourceUrl => text().nullable()();
@@ -2178,7 +2193,7 @@ class ItemScrapeMeta extends Table {
 /// (mediaType, entryKey)。不进本表的：主封面（书的 override 封面 / 游戏
 /// `galgames.cover_path` 照旧）。文件落 `<documents>/video_covers/items/`
 /// （`VideoStorage.itemImagesDir`，与合集 / 单视频附加图同一目录族：数据根迁移、
-/// 存储占用统计照常覆盖，gcOrphanCovers 不扫子目录）。
+/// 存储占用统计照常覆盖；文件由受管文件账本回收）。
 @DataClassName('ItemImageRow')
 class ItemImages extends Table {
   /// 宿主种类（`MediaKind.dbValue`），同 [ItemScrapeMeta.mediaType]。
@@ -2194,7 +2209,7 @@ class ItemImages extends Table {
   IntColumn get position => integer().withDefault(const Constant(0))();
 
   /// 本地文件绝对路径。
-  TextColumn get path => text()();
+  TextColumn get path => text().map(const StoredPathConverter())();
 
   /// 来源远程 URL（重下 / 诊断用；本地文件写入为 null）。
   TextColumn get sourceUrl => text().nullable()();
@@ -2390,7 +2405,8 @@ class VideoMetadataPeople extends Table {
   IntColumn get gender => integer().nullable()();
   TextColumn get placeOfBirth => text().nullable()();
   TextColumn get profileUrl => text().nullable()();
-  TextColumn get profilePath => text().nullable()();
+  TextColumn get profilePath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get updatedAt => integer()();
 
   @override
@@ -2408,7 +2424,8 @@ class VideoMetadataCharacters extends Table {
   TextColumn get originalName => text().nullable()();
   TextColumn get description => text().nullable()();
   TextColumn get imageUrl => text().nullable()();
-  TextColumn get imagePath => text().nullable()();
+  TextColumn get imagePath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get updatedAt => integer()();
 
   @override
@@ -2624,7 +2641,8 @@ class VideoMetadataImages extends Table {
   IntColumn get position => integer().withDefault(const Constant(0))();
   TextColumn get language => text().nullable()();
   TextColumn get remoteUrl => text()();
-  TextColumn get localPath => text().nullable()();
+  TextColumn get localPath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get width => integer().nullable()();
   IntColumn get height => integer().nullable()();
   RealColumn get rating => real().nullable()();
@@ -2676,7 +2694,8 @@ class VideoMetadataExtras extends Table {
   TextColumn get site => text().nullable()();
   TextColumn get remoteUrl => text().nullable()();
   TextColumn get thumbnailUrl => text().nullable()();
-  TextColumn get thumbnailPath => text().nullable()();
+  TextColumn get thumbnailPath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get durationMs => integer().nullable()();
   BoolColumn get official => boolean().withDefault(const Constant(false))();
   TextColumn get language => text().nullable()();
@@ -2796,7 +2815,7 @@ class VideoSidecarArtifacts extends Table {
   TextColumn get artifactKind => text()(); // nfo / poster / backdrop / ...
 
   /// 规范绝对路径；同一个物理 sidecar 只保留一条所有权记录。
-  TextColumn get path => text().unique()();
+  TextColumn get path => text().unique().map(const StoredPathConverter())();
   TextColumn get sha256 => text()();
   IntColumn get fileSize => integer().nullable()();
   TextColumn get generatorVersion => text()();
@@ -2833,22 +2852,17 @@ abstract final class VideoDownloadJobStage {
   static const String subtitle = 'subtitle';
   static const String import = 'import';
   static const String scrape = 'scrape';
+
+  /// 全部取值（与表上 `stage` 的 CHECK 同一组）；管线的阶段处理器登记表按它核对覆盖。
+  static const List<String> values = <String>[
+    enqueue,
+    download,
+    organize,
+    subtitle,
+    import,
+    scrape,
+  ];
 }
-
-/// 文件还没进受管来源的阶段：种子排队中或下载中（BUG-2755）。改订阅目标来源时
-/// 只带走这些任务——已进整理的任务可能已把文件改名进旧来源，中途换根会拆散它。
-const List<String> kVideoDownloadPreOrganizeStages = <String>[
-  VideoDownloadJobStage.enqueue,
-  VideoDownloadJobStage.download,
-];
-
-/// 目标来源失效时仍可重绑到别的来源的阶段（BUG-2755）：整理没做完，文件还没
-/// 最终落进来源目录；来源都没了，整理只能在新来源里重来。
-const List<String> kVideoDownloadSourceRebindableStages = <String>[
-  VideoDownloadJobStage.enqueue,
-  VideoDownloadJobStage.download,
-  VideoDownloadJobStage.organize,
-];
 
 /// 网页播放器自动制卡队列（schema v93）。
 ///
@@ -3019,6 +3033,24 @@ class RemoteAudioBindings extends Table {
 @TableIndex.sql(
   'CREATE UNIQUE INDEX idx_video_download_jobs_fingerprint_torrent ON video_download_jobs (fingerprint, torrent_hash) WHERE torrent_hash IS NOT NULL',
 )
+// v184：按种子身份（hash / 后端任务 id，大小写不敏感）定向找任务，不再全表扫描；目标来源
+// 索引服务按来源改绑 / 清理的语句与删来源时外键 SET NULL 的子表查找。
+@TableIndex.sql(
+  'CREATE INDEX idx_video_download_jobs_torrent_hash ON video_download_jobs (lower(torrent_hash)) WHERE torrent_hash IS NOT NULL',
+)
+@TableIndex.sql(
+  'CREATE INDEX idx_video_download_jobs_backend_task_id ON video_download_jobs (lower(backend_task_id)) WHERE backend_task_id IS NOT NULL',
+)
+@TableIndex(
+  name: 'idx_video_download_jobs_target_source',
+  columns: {#targetSourceId},
+)
+// v184：按元数据身份（provider + 外部 id，去空白、大小写不敏感）定向找任务——订阅 / 发现
+// 页的在场判定、发现页字幕搜索与在库状态、首页「已更新未看」都按它查，不再全表扫描
+// （BUG-5873）。表达式与 `getVideoDownloadJobsByMetadataIdentities` 发出的比较逐字相同。
+@TableIndex.sql(
+  'CREATE INDEX idx_video_download_jobs_metadata_identity ON video_download_jobs (lower(trim(metadata_provider)), lower(trim(external_id)))',
+)
 class VideoDownloadJobs extends Table {
   /// 调用方生成的稳定任务 id；不能用自增 id 充当跨崩溃幂等键。
   TextColumn get jobId => text()();
@@ -3074,8 +3106,29 @@ class VideoDownloadJobs extends Table {
   TextColumn get subtitlePolicy =>
       text().withDefault(const Constant('bestEffort'))();
 
+  /// v184：整理阶段认出的发布载荷形态（引擎 `ReleasePayload` 的 `.stored`：`loose` /
+  /// `disc` / `siblingWorks` / `collectionPack`）。NULL = 还没整理（入队 / 下载阶段），或
+  /// 不落视频库的形态（发现导入 / 只下载）。整理之后的入库、字幕、删除、补救只读它，
+  /// 不再从文件行反推形态。
+  TextColumn get releasePayload => text().nullable()();
+
+  /// v185：用户手选的字幕条目钉选（[VideoDownloadSubtitlePin]：来源 + 条目 id + 语言，拍板台
+  /// `design-b3-n1-jimaku-pin`）。NULL = 没钉选，字幕阶段按全局字幕语言 + 作品身份自动匹配；
+  /// 有值时字幕阶段只在这个条目里按包内真实文件名对位。
+  TextColumn get subtitlePin => text()
+      .named('subtitle_pin_json')
+      .nullable()
+      .map(const VideoDownloadSubtitlePinConverter())();
+
+  /// v185：边下边播——下载途中已提前整理并入库的时刻（拍板台
+  /// `design-b3-n1-play-while-dl`）。NULL = 没提前入库。任务仍停在 `download` 阶段被跟踪
+  /// 进度；下完后整理阶段认领已落位的文件、照常补字幕与刮削。「文件还没进受管来源」的
+  /// 判据（订阅改目标来源、来源失效改绑）按这一列区分下载中的任务，不再只看阶段。
+  IntColumn get importedEarlyAt => integer().nullable()();
+
   /// 下载后端观察到的保存根与最终应落到 source library 下的相对根。
-  TextColumn get observedSavePath => text().nullable()();
+  TextColumn get observedSavePath =>
+      text().nullable().map(const StoredPathConverter())();
   TextColumn get targetRelativeRoot => text().nullable()();
 
   TextColumn get lifecycle =>
@@ -3146,7 +3199,8 @@ class VideoDownloadJobFiles extends Table {
   TextColumn get originalRelativePath => text()();
   TextColumn get currentRelativePath => text()();
   TextColumn get targetRelativePath => text().nullable()();
-  TextColumn get finalAbsolutePath => text().nullable()();
+  TextColumn get finalAbsolutePath =>
+      text().nullable().map(const StoredPathConverter())();
   TextColumn get kind => text().withDefault(const Constant('other'))();
   IntColumn get season => integer().nullable()();
   IntColumn get episode => integer().nullable()();
@@ -3210,8 +3264,10 @@ class VideoDownloadJobSubtitles extends Table {
   IntColumn get season => integer().nullable()();
   IntColumn get episode => integer().nullable()();
   TextColumn get originalFileName => text().nullable()();
-  TextColumn get stagedPath => text().nullable()();
-  TextColumn get finalPath => text().nullable()();
+  TextColumn get stagedPath =>
+      text().nullable().map(const StoredPathConverter())();
+  TextColumn get finalPath =>
+      text().nullable().map(const StoredPathConverter())();
   TextColumn get status => text().withDefault(
     const Constant(VideoDownloadJobSubtitleStatus.pending),
   )();
@@ -3277,6 +3333,13 @@ class VideoDownloadSubscriptions extends Table {
       text().withDefault(const Constant('library'))();
   TextColumn get subtitlePolicy =>
       text().withDefault(const Constant('bestEffort'))();
+
+  /// v185：订阅带的字幕条目钉选（同 `video_download_jobs.subtitle_pin_json`）；订阅派生的
+  /// 任务继承它。NULL = 没钉选。
+  TextColumn get subtitlePin => text()
+      .named('subtitle_pin_json')
+      .nullable()
+      .map(const VideoDownloadSubtitlePinConverter())();
 
   BoolColumn get enabled => boolean().withDefault(const Constant(true))();
   IntColumn get nextCheckAt => integer().nullable()();
@@ -3392,7 +3455,7 @@ class Galgames extends Table {
   TextColumn get name => text()();
 
   /// 游戏可执行文件绝对路径（hook 注入目标）。
-  TextColumn get exePath => text()();
+  TextColumn get exePath => text().map(const OptionalStoredPathConverter())();
 
   /// v88：游戏文本的内容语言（BCP-47），决定 hook 文本浮窗与查词卡用哪条字体链。
   ///
@@ -3401,7 +3464,7 @@ class Galgames extends Table {
   TextColumn get language => text().nullable()();
 
   /// 工作目录（默认 exe 所在目录）。也是游玩计时判定「候选进程组」的范围依据。
-  TextColumn get workdir => text()();
+  TextColumn get workdir => text().map(const OptionalStoredPathConverter())();
 
   /// v56：启动游戏时追加给 exe 的命令行参数，存**用户原样输入的一整行**
   /// （如 `-windowed --save="D:\My Saves"`），空串 = 不带任何参数。
@@ -3435,7 +3498,8 @@ class Galgames extends Table {
   TextColumn get japaneseLocaleMode => text().withDefault(const Constant(''))();
 
   /// 本地封面绝对路径；null = 用默认手柄图标。
-  TextColumn get coverPath => text().nullable()();
+  TextColumn get coverPath =>
+      text().nullable().map(const StoredPathConverter())();
 
   /// 添加毫秒戳。
   IntColumn get addedAt => integer()();
@@ -3833,8 +3897,11 @@ class MangaChapterStates extends Table {
   /// 该章读到的 0-based 页码。
   IntColumn get lastPage => integer().withDefault(const Constant(0))();
 
-  /// webtoon 页内分数（千分比 0..1000），与 `ReaderPositions.charOffset` 同编码。
-  /// -1 = 无精确偏移。
+  /// webtoon 页内分数（千分比 0..1000），与 `ReaderPositions.charOffset` 同编码；翻页 0。
+  /// -1 = 「重置 / 回到开头」标记，只由重置（单章作品写重置位置）与标未读写——单章作品
+  /// 那一章投影成书级进度后，书架按「第 0 页 + -1」认重置（`isPageBasedResetPosition`）。
+  /// v182 及以前这里的 -1 是「无精确偏移」，v183 的 `l1/manga` 把单章作品的收成 0。
+  /// 列缺省 -1 是旧 schema 冻结的，写口一律显式传值（`saveMangaChapterState` 缺省 0）。
   IntColumn get lastFraction => integer().withDefault(const Constant(-1))();
 
   /// 该章总页数；拉过页表才知道，未知为 NULL。
@@ -3843,7 +3910,19 @@ class MangaChapterStates extends Table {
   /// 读完时刻（毫秒）。NULL = 未读完（可能读了一部分，看 [lastPage]）。
   IntColumn get readAt => integer().nullable()();
 
+  /// 最后一次改动这一行的时刻（毫秒）：章状态 LWW（互联 / 备份合并）与「继续阅读」选章的
+  /// 依据。阅读器之外的状态维护（作品页标为已读 / 未读、Kavita 对账）也刷新它。
   IntColumn get updatedAt => integer()();
+
+  /// 最后一次在阅读器里看这一章的时刻（毫秒，v183）；NULL = 没在阅读器里看过。
+  ///
+  /// 书的「最近阅读」（`getBookLastReadAt`）只认它与 [readAt]，不认 [updatedAt]：v182 的
+  /// 漫画最近阅读来自阅读器每翻一页写一次的书级 `reader_positions` 行，标为未读、Kavita
+  /// 对账不会把书顶到最近阅读前面；v183 去掉那份行后，阅读时刻落在这一列上（拍板
+  /// review-b3-l1-manga-recency）。只由阅读器（`MangaProgressStore.saveChapter`、单章作品
+  /// 的书级进度写口）写此刻；互联 / 备份把对端的这一列与本机的取大落地（本机看过就是看过）；
+  /// 其余写口沿用旧值。
+  IntColumn get viewedAt => integer().nullable()();
 
   @override
   Set<Column> get primaryKey => {bookUid, chapterKey};
@@ -3873,7 +3952,7 @@ class MangaChapterStates extends Table {
 class VideoFileSpecs extends Table {
   /// 视频文件绝对路径 = 身份。与 `VideoBooks.videoPath` 同语义（数据根内副本 / 用户
   /// 原位外部文件两态；流 URL 不入本表——探的是本地文件）。
-  TextColumn get filePath => text()();
+  TextColumn get filePath => text().map(const StoredPathConverter())();
 
   /// 探测当时的文件大小（字节）。失效判据之一。
   IntColumn get fileSizeBytes => integer()();
@@ -4127,7 +4206,8 @@ class AnidbFileIdentities extends Table {
   TextColumn get episodeTitle => text().withDefault(const Constant(''))();
   TextColumn get episodeRomajiTitle => text().withDefault(const Constant(''))();
   TextColumn get episodeKanjiTitle => text().withDefault(const Constant(''))();
-  TextColumn get filePath => text().nullable()();
+  TextColumn get filePath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get fileModifiedAt => integer().nullable()();
 
   /// v108：AniDB FILE 回 320「未收录」的连续复查次数，对齐 Shoko
@@ -4600,7 +4680,8 @@ class WebBrowserDownloads extends Table {
   TextColumn get state => text()();
 
   /// 下载落盘的本机绝对路径；完成前为 NULL。
-  TextColumn get savedPath => text().nullable()();
+  TextColumn get savedPath =>
+      text().nullable().map(const StoredPathConverter())();
   IntColumn get startedAt => integer()();
 }
 

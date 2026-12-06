@@ -7,6 +7,7 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// BUG-1929 回归：给导出备份加进度条时，`onProgress` 一传就把导出整个搞失效。
@@ -28,6 +29,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('bk_progress_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     if (root.existsSync()) await cleanupTempDir(root);
   });
 
@@ -35,7 +37,10 @@ void main() {
     final String dbDir = p.join(root.path, 'db');
     final String booksRoot = p.join(root.path, 'fushi_books');
     Directory(dbDir).createSync(recursive: true);
+    // 书库树由备份从存储区域派生（<documents>/fushi_books）。
+    registerTestStorageRoots(documents: root.path, support: dbDir);
     final File book = File(p.join(booksRoot, 'Bk', 'original.epub'));
+
     book.parent.createSync(recursive: true);
     await book.writeAsString('EPUB-BYTES');
 
@@ -44,7 +49,6 @@ void main() {
       db: db,
       dbDirectory: dbDir,
       appVersion: '1.0.0',
-      booksRootDirectory: booksRoot,
     );
 
     // 不可发送对象。真实链路是 onProgress → AppModel → FushiDatabase →

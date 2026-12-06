@@ -27,7 +27,6 @@ import 'package:fushi/src/reader/dictionary_style_css.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
 import 'package:fushi/src/models/audio_source_list_edit.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -36,6 +35,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -670,14 +670,9 @@ class _UnavailableSourceNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    final Color background = glass
-        ? appleColorsOf(context).destructive.withValues(alpha: 0.12)
-        : colors.errorContainer;
-    final Color foreground = glass
-        ? appleColorsOf(context).destructive
-        : colors.onErrorContainer;
+    final _StatusBlockColors block = _StatusBlockColors.of(context);
+    final Color background = block.background;
+    final Color foreground = block.foreground;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.gap,
@@ -871,8 +866,8 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
       listen: false,
     ).read(profileDraftCoordinatorProvider);
     final Object profileDraftScope = _profileDraftCoordinator.draftScope;
-    _dictNames = _appModel.dictionaries.map((d) => d.name).toList();
-    _dictDisplayNames = _appModel.dictionaries
+    _dictNames = _appModel.dictRepo.dictionaries.map((d) => d.name).toList();
+    _dictDisplayNames = _appModel.dictRepo.dictionaries
         .map((d) => d.effectiveDisplayName)
         .toList();
     final _DictCssDraftSession? existingDraft = _dictCssDraftSession;
@@ -1070,15 +1065,10 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
   }
 
   Widget _buildAiStatus(FushiDesignTokens tokens) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
     final bool ok = _aiMessage == null || _aiMessage == t.dict_style_ai_applied;
-    final bool glass = isGlassDesign(context);
-    final Color background = glass
-        ? fushiNeutralBlockColor(context)
-        : (ok ? colors.tertiaryContainer : colors.errorContainer);
-    final Color foreground = glass
-        ? (ok ? colors.primary : appleColorsOf(context).destructive)
-        : (ok ? colors.onTertiaryContainer : colors.onErrorContainer);
+    final _StatusBlockColors block = _AiStatusColors.of(context, ok: ok);
+    final Color background = block.background;
+    final Color foreground = block.foreground;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: background,
@@ -1160,9 +1150,12 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
               in _draft.cssByDictionary.entries) {
             final String? dictionaryName = entry.key;
             if (dictionaryName == null) {
-              await _appModel.setGlobalDictCSS(entry.value);
+              await _appModel.prefsRepo.setGlobalDictCSS(entry.value);
             } else {
-              await _appModel.setCustomCSSForDict(dictionaryName, entry.value);
+              await _appModel.prefsRepo.setCustomCSSForDict(
+                dictionaryName,
+                entry.value,
+              );
             }
           }
           // null = 本次没碰过可视化页。不能拿 `?? []` 兜底——那会把用户已存的
@@ -1240,8 +1233,8 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
     return _draft.cssByDictionary.putIfAbsent(
       _selectedDictionaryName,
       () => _isGlobal
-          ? _appModel.globalDictCSS
-          : _appModel.getCustomCSSForDict(_currentDictName),
+          ? _appModel.prefsRepo.globalDictCSS
+          : _appModel.prefsRepo.getCustomCSSForDict(_currentDictName),
     );
   }
 
@@ -1374,29 +1367,20 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
       data: popupTheme,
       child: Builder(
         builder: (BuildContext context) {
-          final bool glass = isGlassDesign(context);
-          final BorderRadius previewRadius = glass
-              ? FushiAppleMetrics.of(context).groupBorderRadius
-              : FushiM3eShape.cardRadius;
-          final Color previewSurface =
-              _appModel.overrideDictionaryColor == null &&
-                  glass &&
-                  !isEinkTheme(context)
-              ? appleColorsOf(context).secondaryGroupedBackground
-              : popupCardSurface(
-                  scheme: popupTheme.colorScheme,
-                  override: _appModel.overrideDictionaryColor,
-                );
+          final BorderRadius previewRadius = fushiCardBorderRadius(context);
+          final Color cardSurface = popupCardSurface(
+            scheme: popupTheme.colorScheme,
+            override: _appModel.overrideDictionaryColor,
+          );
+          // 预览框与真实弹窗面板同底色（[fushiPopupPanelColor]）。
+          final Color previewSurface = _appModel.overrideDictionaryColor == null
+              ? fushiPopupPanelColor(context, cardSurface)
+              : cardSurface;
           return DecoratedBox(
             decoration: BoxDecoration(
               color: previewSurface,
               borderRadius: previewRadius,
-              border: Border.all(
-                color: glass
-                    ? appleColorsOf(context).separator
-                    : FushiDesignTokens.of(context).surfaces.outline,
-                width: glass ? fushiHairline(context) : 1,
-              ),
+              border: Border.fromBorderSide(fushiOutlineSide(context)),
             ),
             child: ClipRRect(
               borderRadius: previewRadius,
@@ -1516,6 +1500,56 @@ class _DictCssEditorDialogState extends State<DictCssEditorDialog> {
         for (int i = 0; i < _dictNames.length; i++)
           (value: i + 1, label: _dictDisplayNames[i]),
       ],
+    );
+  }
+}
+
+/// 文件缺失提示块的色（样式契约）：M3E errorContainer 色调块；Apple destructive
+/// 12% 淡染底 + destructive 前景。
+@immutable
+class _StatusBlockColors implements FushiSkinStyle {
+  const _StatusBlockColors({
+    required this.background,
+    required this.foreground,
+  });
+
+  factory _StatusBlockColors.of(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_StatusBlockColors>(
+      context,
+      material: () => _StatusBlockColors(
+        background: colors.errorContainer,
+        foreground: colors.onErrorContainer,
+      ),
+      apple: () {
+        final Color destructive = appleColorsOf(context).destructive;
+        return _StatusBlockColors(
+          background: destructive.withValues(alpha: 0.12),
+          foreground: destructive,
+        );
+      },
+    );
+  }
+
+  final Color background;
+  final Color foreground;
+}
+
+/// AI 样式结果提示块的色（样式契约）：M3E 成功 tertiaryContainer / 失败
+/// errorContainer 色调块；Apple 中性灰块，前景成功 primary / 失败 destructive。
+abstract final class _AiStatusColors {
+  static _StatusBlockColors of(BuildContext context, {required bool ok}) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_StatusBlockColors>(
+      context,
+      material: () => _StatusBlockColors(
+        background: ok ? colors.tertiaryContainer : colors.errorContainer,
+        foreground: ok ? colors.onTertiaryContainer : colors.onErrorContainer,
+      ),
+      apple: () => _StatusBlockColors(
+        background: fushiNeutralBlockColor(context),
+        foreground: ok ? colors.primary : appleColorsOf(context).destructive,
+      ),
     );
   }
 }

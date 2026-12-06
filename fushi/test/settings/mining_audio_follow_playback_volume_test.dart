@@ -274,9 +274,11 @@ void main() {
       ).readAsStringSync();
       expect(
         src,
-        contains('followPlayback: appModel.miningAudioFollowPlaybackVolume'),
+        contains(
+          'followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume',
+        ),
       );
-      expect(src, contains('volume: _audiobookController?.volume'));
+      expect(src, contains('volume: _audiobook.controller?.volume'));
       expect(src, contains('gainDb: sentenceAudioGainDb,'));
     });
 
@@ -284,26 +286,36 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
       ).readAsStringSync();
-      expect(src, contains('videoMiningClipGainDb('));
+      expect(src, contains('_driver.miningClipGainDb('));
       expect(
         src,
-        contains('followPlayback: appModel.miningAudioFollowPlaybackVolume'),
+        contains(
+          'followPlayback: appModel.prefsRepo.miningAudioFollowPlaybackVolume',
+        ),
       );
       expect(
         src,
         contains('volume: controller.muted ? 0 : controller.requestedVolume'),
       );
-      expect(src, contains('webBackend: controller.isWebBackend'));
       expect(src, contains('audioGainDb: audioGainDb,'));
+      // 音量刻度按来源换算：本机播放器是 mpv 刻度，网页档是站点 0..100 线性刻度。
+      final String driver = File(
+        'lib/src/pages/implementations/video_fushi/playback_driver.part.dart',
+      ).readAsStringSync();
+      final String web = File(
+        'lib/src/pages/implementations/video_fushi/web_source.part.dart',
+      ).readAsStringSync();
+      expect(driver, contains('webBackend: false,'));
+      expect(web, contains('webBackend: true,'));
     });
 
     test('有声漫画制卡：朗读中的播放器音量，否则本卷记住的有声音量', () {
       final String src = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync();
       expect(src, contains('audiobookMiningClipGainDb('));
       expect(src, contains('liveVolume: miningAudioVolume,'));
-      expect(src, contains(').readVolume(widget.bookKey)'));
+      expect(src, contains(').readVolume(bookKey)'));
       expect(src, contains('curve: audiobookPlaybackVolumeCurve,'));
       expect(src, contains('gainDb: gainDb,'));
     });
@@ -323,10 +335,13 @@ void main() {
         'lib/src/pages/implementations/anki_settings_page.dart',
       ).readAsStringSync();
       expect(page, contains("id: '$id'"));
-      expect(page, contains('value: appModel.miningAudioFollowPlaybackVolume'));
       expect(
         page,
-        contains('appModel.toggleMiningAudioFollowPlaybackVolume()'),
+        contains('value: appModel.prefsRepo.miningAudioFollowPlaybackVolume'),
+      );
+      expect(
+        page,
+        contains('appModel.prefsRepo.toggleMiningAudioFollowPlaybackVolume()'),
       );
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',

@@ -229,12 +229,14 @@ void main() {
       }
 
       emitShieldState('ready');
+      // 屏障：原生点击门由已算好的附着状态推导后才写下（_nativeProviderAdmitted）。
       await _waitUntil(() => nativeInputWrites().contains(true));
       expect(
         controller.attachedText.status,
         GalAttachedTextStatus.activeNative,
       );
       emitShieldState('shieldHandshakePending');
+      // 屏障：原生点击门由已算好的附着状态推导后才写下（_nativeProviderAdmitted）。
       await _waitUntil(() => nativeInputWrites().last == false);
       expect(controller.attachedText.status, GalAttachedTextStatus.suspended);
       expect(
@@ -422,13 +424,16 @@ void main() {
     );
 
     textService.appendLine('次の台詞', source: TexthookerLineSource.websocket);
+    // 终态是「重新 show 了、且 Dart 镜像按回包置成可见」：`_visible` 在 show 的回包
+    // 之后才写，只等 show 调用会读到还没写的镜像。
     await _waitUntil(
       () =>
+          controller.isVisible &&
           nativeCalls.where((MethodCall call) => call.method == 'show').length >
-          initialShows,
+              initialShows,
     );
-    expect(nativeShowing, isTrue);
     expect(controller.isVisible, isTrue);
+    expect(nativeShowing, isTrue);
   });
 
   test('可见性是派生状态：每条台词都不再往 native 打 isShowing 轮询', () async {
@@ -474,6 +479,7 @@ void main() {
     // 还停在 true。开新会话时的一次性对账必须把它拉回来。
     nativeShowing = false;
     await startSession();
+    // 屏障：Dart 侧可见镜像只经 isShowing 对账改写，镜像校回时 isShowing 必已发出。
     await _waitUntil(() => !controller.isVisible || nativeShowing);
     expect(
       nativeCalls.where((MethodCall call) => call.method == 'isShowing'),
@@ -521,7 +527,7 @@ void main() {
         heightPx: 1,
         dpi: 96,
       );
-      preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(
         exe,
       )] = jsonEncode(
         const GalLookupSurfaceProfileV1(
@@ -624,7 +630,7 @@ void main() {
       const String exe = r'C:\Synthetic\Game.exe';
       const String sha =
           '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-      preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(
         exe,
       )] = jsonEncode(
         const GalLookupSurfaceProfileV1(
@@ -693,6 +699,7 @@ void main() {
       await controller.start(appModel: await memoryPrefsAppModel());
       await startSession();
       textService.appendLine('位置を復元する', source: TexthookerLineSource.websocket);
+      // 屏障：isVisible 只由 show 的回包置位，可见时 show 必已发出。
       await _waitUntil(() => controller.isVisible);
 
       final MethodCall show = nativeCalls.lastWhere(
@@ -739,6 +746,7 @@ void main() {
     await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     textService.appendLine('フォントサイズ', source: TexthookerLineSource.websocket);
+    // 屏障：isVisible 只由 show 的回包置位，可见时 show 必已发出。
     await _waitUntil(() => controller.isVisible);
 
     final MethodCall show = nativeCalls.lastWhere(
@@ -773,6 +781,7 @@ void main() {
     await controller.start(appModel: await memoryPrefsAppModel());
     await startSession();
     textService.appendLine('外観設定', source: TexthookerLineSource.websocket);
+    // 屏障：isVisible 只由 show 的回包置位，可见时 show 必已发出。
     await _waitUntil(() => controller.isVisible);
 
     final MethodCall show = nativeCalls.lastWhere(

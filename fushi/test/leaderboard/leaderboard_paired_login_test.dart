@@ -590,7 +590,7 @@ class _NativeFailingService extends LeaderboardService {
        );
 
   final _NativeFailAt failAt;
-  final Object error;
+  final Error error;
 
   @override
   Future<bool> canFollowPairedLogin() async {

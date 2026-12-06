@@ -144,7 +144,7 @@ void main() {
       // 只有「正在播」才谈得上后台继续放；用户自己暂停后切走的仍是暂停。
       expect(keep, greaterThan(takeover), reason: '先判是否接管，再判后台放声音');
       expect(suspend, greaterThan(keep));
-      expect(body.contains('appModel.videoBackgroundPlay'), isTrue);
+      expect(body.contains('appModel.prefsRepo.videoBackgroundPlay'), isTrue);
       // 挂起分支必须在按住播放之前 return，否则回前台会被当成「我们停的」再 play。
       expect(mark, greaterThan(suspend));
       final String keepBranch = body.substring(suspend, mark);

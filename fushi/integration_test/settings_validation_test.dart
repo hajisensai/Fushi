@@ -239,7 +239,7 @@ Future<_Persist> _verifyPersistence(WidgetTester tester, String page) async {
   final ProviderContainer container = ProviderScope.containerOf(
     tester.element(find.byType(MaterialApp).first),
   );
-  final prefs = container.read(appProvider).prefsRepo;
+  final prefs = container.read(preferencesRepositoryProvider);
 
   await prefs.refreshFromDb();
   final Map<String, String> before = Map<String, String>.from(

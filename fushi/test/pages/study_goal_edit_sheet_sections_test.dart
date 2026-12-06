@@ -37,7 +37,7 @@ void main() {
     appModel = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir);
-    await appModel.setStudyGoals(const <StudyGoal>[]);
+    await appModel.prefsRepo.setStudyGoals(const <StudyGoal>[]);
   });
 
   tearDown(() async {

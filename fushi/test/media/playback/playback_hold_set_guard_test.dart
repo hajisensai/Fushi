@@ -2,8 +2,11 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, FunctionBody, TryStatement;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// 「临时按住播放」只在 [PlaybackHoldSet] 里记账（架构重构 H6）。
@@ -172,20 +175,39 @@ void main() {
         File(p).readAsStringSync().replaceAll('\r\n', '\n');
 
     test('desktop lyric onLookup pauses on both lookup routes', () {
-      final String app = read('lib/src/models/app_model.dart');
-      final int start = app.indexOf('desktop: FloatingLyricMusicSurface(');
-      expect(start, isNonNegative);
-      final String surface = app.substring(
-        start,
-        app.indexOf('onPlayPause:', start),
+      // 音乐域（MusicHost）把「真弹出查词卡」回调交给 AppModel 的悬浮字幕查词路由；路由在
+      // 全局查词卡与应用内查词卡两条路线上都先回调它，再弹卡。
+      // 都按语法树取（BUG-5876）。
+      final String music = read('lib/src/models/music_host.dart');
+      final DartSource musicHost = DartSource.library(
+        'lib/src/models/music_host.dart',
       );
-      // 全局查词卡成功弹出后暂停；退回应用内查词卡前也暂停。
+      final List<Expression> surface = callsNamed(
+        musicHost.namedArgument('desktop'),
+        'FloatingLyricMusicSurface',
+      );
+      expect(surface, hasLength(1));
+      // onShown 挂在 onLookup 转给路由的那次调用上（surface 子树里唯一一处）。
       expect(
-        'lookupStarted();'.allMatches(surface).length,
+        <String>[
+          for (final Expression e in namedArgumentNodes(
+            surface.single,
+            'onShown',
+          ))
+            e.toSource(),
+        ],
+        <String>['lookupStarted'],
+      );
+      expect(music, contains('_prefsRepo.musicLyricsLookupPause'));
+      final String app = read('lib/src/models/app_model.dart');
+      final String body = DartSource.library(
+        'lib/src/models/app_model.dart',
+      ).bodyCode('routeFloatingLyricLookup', owner: 'AppModel');
+      expect(
+        'onShown?.call();'.allMatches(body).length,
         2,
         reason: '两条查词路线都要遵守「查词时暂停」',
       );
-      expect(app, contains('prefsRepo.musicLyricsLookupPause'));
       expect(
         app,
         contains('GlobalLookupController.instance.addHiddenListener('),
@@ -197,9 +219,21 @@ void main() {
     });
 
     test('global card fires hidden listeners on a desktop dismissal', () {
-      final String src = read('lib/src/lookup/global_lookup_controller.dart');
-      final int start = src.indexOf('void _onOverlayHidden(');
-      final String body = src.substring(start, src.indexOf('} finally', start));
+      // `_onOverlayHidden` 在 `finally` 之前的那一段（按语法树取，BUG-5876）。
+      final DartSource ctl = DartSource.library(
+        'lib/src/lookup/global_lookup_controller.dart',
+      );
+      final FunctionBody hidden = ctl.body(
+        '_onOverlayHidden',
+        owner: 'GlobalLookupController',
+      );
+      final List<TryStatement> tries = nodesOf<TryStatement>(
+        hidden,
+      ).where((TryStatement t) => t.finallyBlock != null).toList();
+      expect(tries, isNotEmpty, reason: '_onOverlayHidden 应有 try/finally');
+      final String body = ctl
+          .code(hidden)
+          .substring(0, tries.first.finallyKeyword!.offset - hidden.offset);
       final int desktop = body.indexOf("if (route.source == 'desktop')");
       expect(desktop, isNonNegative);
       expect(body.substring(desktop), contains('_hiddenListeners'));
@@ -210,8 +244,9 @@ void main() {
         'lib/src/media/audiobook/floating_lyric_lookup_host.dart',
       );
       expect(src, contains('onPop: _onPop,'));
-      final int start = src.indexOf('void _onPop(int index)');
-      final String body = src.substring(start, src.indexOf('}\n', start));
+      final String body = DartSource.library(
+        'lib/src/media/audiobook/floating_lyric_lookup_host.dart',
+      ).bodyCode('_onPop', owner: '_FloatingLyricLookupHostState');
       expect(body, contains('popNestedPopupAt(index, _popup)'));
       expect(body, contains('_notifier.notifyLookupClosed()'));
     });
@@ -223,7 +258,8 @@ void main() {
       'lib/src/pages/implementations/video_fushi_page.dart',
       'lib/src/pages/implementations/web_video_fushi_page.dart',
       'lib/src/media/music/music_session.dart',
-      'lib/src/pages/implementations/reader_fushi_page.dart',
+      // 阅读器的查词暂停归有声书绑定子域（G6）。
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart',
       'lib/src/media/manga/reader/manga_lookup_pause.dart',
     ]) {
       expect(code[path], contains('PlaybackHoldSet('), reason: path);
@@ -237,7 +273,7 @@ void main() {
       ),
     );
     expect(
-      code['lib/src/models/app_model.dart'],
+      code['lib/src/models/music_host.dart'],
       allOf(contains('session.holds'), isNot(contains('PlaybackHoldSet('))),
     );
     // 系统音频打断经同一条映射记进按住集合，不再各记一个布尔量。

@@ -288,7 +288,7 @@ void main() {
         // 「无缝衔接换章」）。
         '_dispatchPosition(SeamlessSectionEntered(section: to));',
         'final int generation = _navigateGeneration;',
-        '_audiobookController?.noteManualReaderNavigation();',
+        '_audiobook.controller?.noteManualReaderNavigation();',
       ]) {
         expect(syncPart, contains(needle), reason: needle);
       }
@@ -499,12 +499,16 @@ void main() {
       late SettingsItem item;
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith(
+              (Ref ref) => AppModel(testPlatformServices()),
+            ),
+          ],
           child: MaterialApp(
             home: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 settingsContext = SettingsContext(
                   context: context,
-                  appModel: AppModel(testPlatformServices()),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},

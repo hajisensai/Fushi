@@ -75,8 +75,9 @@ void main() {
       '  // ── Image Viewer',
     );
     final int guardIndex = paginate.indexOf('if (_paginationInFlight)');
+    // 判节流与 stamp 在 ReaderPageTurnController.acceptPageTurnInput 里一步完成。
     final int throttleStampIndex = paginate.indexOf(
-      '_lastPaginateTime = DateTime.now()',
+      '_pageTurn.acceptPageTurnInput(throttleMs)',
     );
     expect(throttleStampIndex, isNonNegative);
     expect(

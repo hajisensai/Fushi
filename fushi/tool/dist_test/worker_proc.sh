@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # dist_test worker: who is working on a checkout, and how its work ends.
-# Sourced by worker_watch.sh, worker_run.sh, worker_analyze.sh,
+# Sourced by worker_watch.sh, worker_run.sh, worker_analyze.sh, worker_prepare.sh,
 # worker_build.sh and worker_kill.sh (always the copies of one snapshot).
 #
 # One rule for everything that runs on a worker checkout (2026-11-29: stuck
@@ -21,6 +21,26 @@
 #     file to tell a run who has the checkout.
 
 WP_ALIVE='::fushi-dist alive::'
+
+# wp_python: the Python 3 this machine has, as a command line on stdout --
+# `python3`, `python` (when that is a Python 3), or Windows' launcher
+# `py -3` (BUG-5856: wight-win's Git Bash has only `py`, and every prepare
+# died at "vendored binaries" with `python: command not found`). Each is
+# run, not just looked up: Windows' `python3` / `python` may be the Store
+# alias that exits non-zero. Returns 1 with nothing printed when there is
+# none. Callers split the line into an array (`read -r -a`), one place for
+# worker_prepare.sh (its --missing probe and its phases) and worker_build.sh.
+wp_python() {
+  local c
+  for c in python3 python 'py -3'; do
+    # shellcheck disable=SC2086 # `py -3` is split on purpose
+    if $c -c 'import sys; sys.exit(sys.version_info[0] != 3)' > /dev/null 2>&1; then
+      echo "$c"
+      return 0
+    fi
+  done
+  return 1
+}
 # What the work took (sched_worker_config.dart kDistPeakMarker /
 # kDistOverCapMarker), written to stderr as the work ends.
 WP_PEAK='::fushi-dist peak-mb::'
@@ -468,8 +488,40 @@ wp_holder_clear() {
   [ "$hp" != "$$" ] || rm -f "$1/holder"
 }
 
+# Registers this script ($$) as the checkout's holder $2, then checks that
+# the checkout is still locked by the run the step is for (DIST_TENURE, set
+# by the shim and the scheduler from the tenure they checked). In that
+# order: a run taking the lock over (worker_slot.sh try_lock) first moves the
+# lock aside and then looks at the holder, so of the two one always sees the
+# other -- never a step at work on a checkout another run has just taken.
+# Refused (exit 2, the scheduler's kSchedLockLostMarker): the entry goes
+# again and nothing has started.
+#
+# Without DIST_TENURE the caller is a scheduler of generation 30 or before
+# (every generation installs develop's worker scripts on a trusted machine,
+# docs/agent/heavy-lease.md): the step is its lock's owner's, as it always
+# was. That is safe: such a caller never takes a lock with handover, so its
+# lock goes to nobody while it is held. DIST_TENURE is set to that owner
+# (possibly none, as before), so the rest reads one way.
+wp_claim() {
+  local owner
+  wp_holder "$1" "$2"
+  owner=$(cat "$1/lock/owner" 2>/dev/null)
+  if [ -z "${DIST_TENURE:-}" ]; then
+    DIST_TENURE=$owner
+    export DIST_TENURE
+    return 0
+  fi
+  if [ "$owner" != "$DIST_TENURE" ]; then
+    wp_holder_clear "$1"
+    echo "error: slot is not locked by $DIST_TENURE (it is ${owner:-nobody}'s now); call lock first" >&2
+    exit 2
+  fi
+}
+
 # For a script whose own stdout is the result stream (a batch, an analyze, a
-# build): registers it as the checkout's holder $2 and starts its heartbeat.
+# build): registers it as the checkout's holder $2 (wp_claim) and starts its
+# heartbeat.
 # Every DIST_ALIVE_EVERY seconds (30), while this script lives, the heartbeat
 # touches the checkout lock and writes one WP_ALIVE line to stderr (the
 # coordinator drops those lines); a write that fails means the ssh session is
@@ -481,13 +533,13 @@ wp_holder_clear() {
 # pipes is gone -- every batch would come back up to DIST_ALIVE_EVERY late.
 wp_work_begin() {
   local state=$1 main=$$
-  # The machine's memory first: refused, nothing has started yet.
-  wp_mem_admit || exit "$WP_MEM_SHORT_EXIT"
+  wp_claim "$state" "$2"
+  # The machine's memory: refused, nothing has started yet.
+  wp_mem_admit || { wp_holder_clear "$state"; exit "$WP_MEM_SHORT_EXIT"; }
   wp_peak_file="$state/peak.$$"
   wp_oom_from=$(wp_oom_kills)
   # One work per checkout at a time: any other peak file is a killed one's.
   rm -f "$state"/peak.*
-  wp_holder "$state" "$2"
   touch -c "$state/lock" 2>/dev/null
   (
     trap '' PIPE

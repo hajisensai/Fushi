@@ -62,7 +62,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken('tok-1');
+    await repo.applyManualFushiClientToken('tok-1');
   });
 
   tearDown(() async {
@@ -114,7 +114,7 @@ void main() {
     final String? oldAuth = authOf('PUT /fushi/ns/a.bin');
     expect(oldAuth, isNotNull);
 
-    await repo.setFushiClientToken('tok-2');
+    await repo.applyManualFushiClientToken('tok-2');
     expect(await backend.restoreAuth(repo), isTrue);
     expect(await backend.findAsset('$base/fushi/ns/', 'b.bin'), isNotNull);
     final String? newAuth = authOf('HEAD /fushi/ns/b.bin');

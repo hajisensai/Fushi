@@ -87,7 +87,7 @@ void main() {
     );
     expect(
       onPop.indexOf('await _syncAndFlushPosition()'),
-      lessThan(onPop.indexOf('await _flushReadingStats()')),
+      lessThan(onPop.indexOf('await _studyClock.flush()')),
       reason: 'position sync must precede the reading-stats flush on exit.',
     );
   });

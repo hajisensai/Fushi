@@ -106,6 +106,7 @@ void main() {
                       videoGroupingMode: 'series',
                       isPrivate: false,
                       autoScan: false,
+                      lastScanId: 0,
                       id: 1,
                       label: 'Videos',
                       mediaKind: 'video',

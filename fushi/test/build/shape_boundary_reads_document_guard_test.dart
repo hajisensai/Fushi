@@ -24,6 +24,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 
 final Directory _repo = Directory.current.parent;
@@ -171,11 +172,11 @@ bool _refersToParameter(
 bool _takesValue(SimpleIdentifier id) {
   final AstNode? parent = id.parent;
   return switch (parent) {
-    IndexExpression(:final Expression? target) => identical(target, id),
+    final IndexExpression i => identical(receiverOf(i), id),
     AsExpression() || IsExpression() => true,
-    PropertyAccess(:final Expression? target) => identical(target, id),
+    final PropertyAccess a => identical(receiverOf(a), id),
     PrefixedIdentifier(:final SimpleIdentifier prefix) => identical(prefix, id),
-    MethodInvocation(:final Expression? target) => identical(target, id),
+    final MethodInvocation m => identical(receiverOf(m), id),
     PostfixExpression() => true,
     final BinaryExpression b => b.operator.lexeme == '??',
     SpreadElement() => true,

@@ -21,8 +21,8 @@ library;
 import 'dart:async';
 
 import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -151,12 +151,8 @@ class _HomeProfileChipState extends State<HomeProfileChip> {
     }
     final double extent = widget.extent;
     final String tooltip = t.home_profile_chip_tooltip(name: shown.name);
-    final bool apple = isGlassDesign(context);
-    final FushiAppleColors? appleColors = apple ? appleColorsOf(context) : null;
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color fill = appleColors?.fill ?? tokens.surfaces.primaryContainer;
-    final Color onFill =
-        appleColors?.label ?? Theme.of(context).colorScheme.onPrimaryContainer;
+    final _ProfileChipSkin skin = _ProfileChipSkin.of(context);
+    final (:Color fill, :Color onFill) = skin.colors(context);
     final Widget content = SizedBox(
       height: extent,
       child: Padding(
@@ -199,31 +195,13 @@ class _HomeProfileChipState extends State<HomeProfileChip> {
         child: Builder(
           builder: (BuildContext anchor) {
             void open() => unawaited(_openMenu(anchor, shown.id));
-            if (apple) {
-              return FushiPlainButton(
-                onPressed: open,
-                fill: fill,
-                borderRadius: BorderRadius.circular(extent / 2),
-                child: content,
-              );
-            }
-            final Widget body = Material(
-              shape: const StadiumBorder(),
-              color: fill,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                customBorder: const StadiumBorder(),
-                onTap: open,
-                child: content,
-              ),
-            );
-            if (!widget.floating) return FushiPressScale(child: body);
-            return FushiPressScale(
-              child: FushiFloatingPill(
-                color: fushiFloatingToolbarPalette(context).container,
-                padding: const EdgeInsets.all(4),
-                child: body,
-              ),
+            return skin.button(
+              context,
+              onTap: open,
+              fill: fill,
+              extent: extent,
+              floating: widget.floating,
+              child: content,
             );
           },
         ),
@@ -306,4 +284,94 @@ class _HomeProfileChipState extends State<HomeProfileChip> {
       )?.showSnackBar(FushiSnackBar(content: Text(t.profile_switch_failed)));
     }
   }
+}
+
+/// 首页配置胶囊在两套设计系统下的形态（页面级皮肤契约）。
+sealed class _ProfileChipSkin implements FushiSkinStyle {
+  const _ProfileChipSkin();
+
+  static _ProfileChipSkin of(BuildContext context) =>
+      fushiStyleBySkin<_ProfileChipSkin>(
+        context,
+        material: () => const _ProfileChipMaterialSkin(),
+        apple: () => const _ProfileChipAppleSkin(),
+      );
+
+  /// 胶囊底色 / 前景色。
+  ({Color fill, Color onFill}) colors(BuildContext context);
+
+  /// 胶囊按钮本体（[floating] = 浮动工具栏里，外面再套一圈浮动胶囊）。
+  Widget button(
+    BuildContext context, {
+    required VoidCallback onTap,
+    required Color fill,
+    required double extent,
+    required bool floating,
+    required Widget child,
+  });
+}
+
+final class _ProfileChipMaterialSkin extends _ProfileChipSkin {
+  const _ProfileChipMaterialSkin();
+
+  @override
+  ({Color fill, Color onFill}) colors(BuildContext context) => (
+    fill: FushiDesignTokens.of(context).surfaces.primaryContainer,
+    onFill: Theme.of(context).colorScheme.onPrimaryContainer,
+  );
+
+  @override
+  Widget button(
+    BuildContext context, {
+    required VoidCallback onTap,
+    required Color fill,
+    required double extent,
+    required bool floating,
+    required Widget child,
+  }) {
+    final Widget body = Material(
+      shape: const StadiumBorder(),
+      color: fill,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: child,
+      ),
+    );
+    if (!floating) return FushiPressScale(child: body);
+    return FushiPressScale(
+      child: FushiFloatingPill(
+        color: fushiFloatingToolbarPalette(context).container,
+        padding: const EdgeInsets.all(4),
+        child: body,
+      ),
+    );
+  }
+}
+
+/// Apple：系统 fill 底 + label 字，按下整体变淡（[FushiPlainButton]）。
+final class _ProfileChipAppleSkin extends _ProfileChipSkin {
+  const _ProfileChipAppleSkin();
+
+  @override
+  ({Color fill, Color onFill}) colors(BuildContext context) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return (fill: apple.fill, onFill: apple.label);
+  }
+
+  @override
+  Widget button(
+    BuildContext context, {
+    required VoidCallback onTap,
+    required Color fill,
+    required double extent,
+    required bool floating,
+    required Widget child,
+  }) => FushiPlainButton(
+    onPressed: onTap,
+    fill: fill,
+    borderRadius: BorderRadius.circular(extent / 2),
+    child: child,
+  );
 }

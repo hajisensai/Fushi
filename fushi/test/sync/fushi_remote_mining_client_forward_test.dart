@@ -28,7 +28,7 @@ Future<FushiRemoteMiningClient> _clientOver(
   await repo.setFushiClientUrls(const <FushiClientUrl>[
     FushiClientUrl(url: 'http://host:8765'),
   ]);
-  await repo.setFushiClientToken('tok');
+  await repo.applyManualFushiClientToken('tok');
   return FushiRemoteMiningClient(repo: repo, httpClient: httpClient);
 }
 

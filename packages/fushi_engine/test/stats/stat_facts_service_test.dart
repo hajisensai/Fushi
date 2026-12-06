@@ -62,10 +62,10 @@ void main() {
   Future<StatFacts> load({StatFactsScope scope = StatFactsScope.all}) =>
       loadStatFacts(db, activityLimit: 0, profileId: _profile, scope: scope);
 
-  test('releaseCached 放掉缓存：之后同一请求重读', () async {
+  test('releaseAllCached 放掉缓存：之后同一请求重读（不经库实例）', () async {
     final StatFacts first = await load();
     expect(identical(await load(), first), isTrue);
-    StatFactsService.of(db).releaseCached();
+    StatFactsService.releaseAllCached();
     final StatFacts again = await load();
     expect(identical(again, first), isFalse);
     expect(_chars(again), 100);

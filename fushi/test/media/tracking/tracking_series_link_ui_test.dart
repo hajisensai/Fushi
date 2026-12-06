@@ -17,7 +17,7 @@ import 'package:fushi/src/media/tracking/page/tracking_page_rows.dart';
 import 'package:fushi/src/media/tracking/series_card_tracking_section.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -179,7 +179,7 @@ void main() {
       bookKey: title,
       title: title,
       epubPath: '/books/$title.cbz',
-      extractDir: '/books/$title',
+      extractDir: rootRegistry.toStored('/books/$title'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1,

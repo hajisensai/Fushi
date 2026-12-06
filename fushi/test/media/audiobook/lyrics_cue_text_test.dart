@@ -300,7 +300,8 @@ void main() {
         generateStart,
         lyrics.indexOf('\n    );', generateStart),
       );
-      expect(generate, contains('book: _book'));
+      // 书归 ReaderBookSession 持有（G6 第二轮 #4917）。
+      expect(generate, contains('book: _session.book,'));
       final String audio = File(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
       ).readAsStringSync();
@@ -309,18 +310,25 @@ void main() {
         syncStart,
         audio.indexOf('\n  ///', syncStart),
       );
-      expect(sync, contains('_lyricsMode && book != null'));
-      // 解析器按 _book 持有（自带章缓存），不能每次查词 new 一个——那等于每次
+      expect(sync, contains('_lyrics.mode && book != null'));
+      // 解析器按书持有（自带章缓存），不能每次查词 new 一个——那等于每次
       // 查词整章重解析 DOM。
-      expect(sync, contains('_lyricsCueTextResolverFor(book).textForCue(cue)'));
+      expect(
+        sync,
+        contains('_lyrics.cueTextResolverFor(book).textForCue(cue)'),
+      );
       expect(sync, isNot(contains('LyricsCueTextResolver(book)')));
-      final int forStart = audio.indexOf(
-        'LyricsCueTextResolver _lyricsCueTextResolverFor(EpubBook book)',
+      final String owner = File(
+        'lib/src/pages/implementations/reader_fushi/controllers/'
+        'reader_lyrics_controller.dart',
+      ).readAsStringSync();
+      final int forStart = owner.indexOf(
+        'LyricsCueTextResolver cueTextResolverFor(EpubBook book)',
       );
       expect(forStart, greaterThan(-1));
-      final String resolverFor = audio.substring(
+      final String resolverFor = owner.substring(
         forStart,
-        audio.indexOf('\n  }', forStart),
+        owner.indexOf('\n  }', forStart),
       );
       expect(resolverFor, contains('identical(cached.book, book)'));
       expect(sync, contains('setCurrentCueSentence('));

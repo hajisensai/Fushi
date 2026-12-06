@@ -23,6 +23,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinSwitch;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 /// 悬浮球停靠的屏幕边。
@@ -43,8 +45,15 @@ const double kReaderFloatingBallGap = 6;
 const double kReaderFloatingBallMargin = 8;
 
 /// 球本体的 M3E FAB 形状：收起是圆角方块（FAB 56/16 按 48 等比 ≈ 14），展开
-/// 变形成正圆关闭钮（FAB menu 的 close button）。
+/// 变形成正圆关闭钮（FAB menu 的 close button）。这是出厂球径
+/// [kReaderFloatingBallSize] 下的值；用户调了球径时按同一比例缩放
+/// （[readerFloatingBallCollapsedRadius]），形状不随大小走样。应用外原生球固定 48，
+/// 直接用这个值。
 const double kReaderFloatingBallCollapsedRadius = 14;
+
+/// 球径为 [size] 时收起态的圆角：与出厂 48 / 14 等比。
+double readerFloatingBallCollapsedRadius(double size) =>
+    kReaderFloatingBallCollapsedRadius * size / kReaderFloatingBallSize;
 
 /// 单列时按钮旁标签胶囊：与按钮的间距、高度、最大宽度（含内边距）。
 const double kReaderFloatingBallLabelGap = 8;
@@ -62,6 +71,15 @@ const double kReaderFloatingBallMinTouchTarget = 48;
 /// 底层合成（网页视频档，`underlay_composition.dart`）开着时不用：球要登记成挖洞输入区，
 /// 洞里没有网页像素，半透明的球透出的是黑底，所以那一档收起态也画成不透明。
 const double kReaderFloatingBallIdleOpacity = 0.42;
+
+/// 用户可调的球径范围（dp，设置 → 悬浮球 → 大小；出厂 [kReaderFloatingBallSize]）。
+/// 下限 40：再小命中区低于可点最小尺寸的八成，手指够不着。
+const double kReaderFloatingBallMinSize = 40;
+const double kReaderFloatingBallMaxSize = 80;
+
+/// 用户可调的收起态不透明度范围（出厂 [kReaderFloatingBallIdleOpacity]）。
+const double kReaderFloatingBallMinIdleOpacity = 0.2;
+const double kReaderFloatingBallMaxIdleOpacity = 1.0;
 
 /// 动作按钮登记挖洞时的内收量：抗锯齿边 + 按下缩放（[FushiMotion.pressScale]）让出的
 /// 半圈，洞始终落在按下后仍不透明的圆面里。
@@ -279,8 +297,16 @@ class ReaderFloatingBall extends StatefulWidget {
     this.foregroundColor,
     this.animate = true,
     this.showLabels = true,
+    this.ballSize = kReaderFloatingBallSize,
+    this.idleOpacity = kReaderFloatingBallIdleOpacity,
     super.key,
   });
+
+  /// 球径（dp）；展开按钮的大小不随它变。
+  final double ballSize;
+
+  /// 收起态不透明度；展开 / 拖动 / 底层合成时仍是 1。
+  final double idleOpacity;
 
   /// 阅读正文视口在 Stack 坐标系里的矩形（扣掉 chrome / 系统 inset）。
   final Rect viewport;
@@ -431,6 +457,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
     dock: _dock,
     verticalFraction: _fraction,
     actionCount: widget.actions.length,
+    ballSize: widget.ballSize,
     labelReach: _labelWidths.isEmpty
         ? 0
         : _labelWidths.reduce((double a, double b) => math.max(a, b)),
@@ -515,6 +542,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
       dock: _dock,
       verticalFraction: _fraction,
       actionCount: n,
+      ballSize: widget.ballSize,
     );
     if (bare.columnCount != 1) return const <double>[];
     final double available =
@@ -783,8 +811,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
   }) {
     final double opacity = dragging || underlay
         ? 1
-        : kReaderFloatingBallIdleOpacity +
-              (1 - kReaderFloatingBallIdleOpacity) * progress;
+        : widget.idleOpacity + (1 - widget.idleOpacity) * progress;
     return Opacity(
       opacity: opacity,
       // container：球必须自成一个语义节点。不设时这条标注会往上冒、并进包住整个
@@ -822,8 +849,10 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
 /// 球面贴图：Fushi 吉祥物（透明底前景，与启动页同一张），叠在主题色 FAB 上。
 const String kReaderFloatingBallIconAsset = 'assets/meta/splash_foreground.png';
 
-/// 球面吉祥物的解码宽度：432² 原图只在 48dp 球里露脸，按 4× 解码足够，别整帧进缓存。
-const int kReaderFloatingBallMascotDecodeWidth = 192;
+/// 球面吉祥物的解码宽度：432² 原图只在球里露脸，按可调最大球径
+/// [kReaderFloatingBallMaxSize] 的 4× 解码足够，别整帧进缓存。
+const int kReaderFloatingBallMascotDecodeWidth =
+    4 * kReaderFloatingBallMaxSize ~/ 1;
 
 /// 球面吉祥物图片源：按主题强调色推出的 [tint] 换色（墨水屏由 surface 推出，褪成
 /// 灰阶）；基线紫下就是原图。
@@ -870,66 +899,92 @@ class _BallFace extends StatelessWidget {
   /// 底层合成档：只许画不透明像素（玻璃半透明会透出洞底的黑）。
   final bool opaque;
 
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final bool einkMode = eink || isEinkTheme(context);
-    // 形变走 spatial 弹簧（可轻微过冲）；颜色 / 透明度截在 0..1。
-    final double s = FushiSpringCurve.spatial.transform(
-      progress.clamp(0.0, 1.0).toDouble(),
-    );
-    final double c = s.clamp(0.0, 1.0).toDouble();
+  /// 形变走 spatial 弹簧（可轻微过冲）。
+  double get _spring =>
+      FushiSpringCurve.spatial.transform(progress.clamp(0.0, 1.0).toDouble());
 
+  @override
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildMaterial, apple: _buildApple);
+
+  /// Apple：玻璃球面（底层合成档换不透明实色），关闭字形 label，光晕取强调色。
+  Widget _buildApple(BuildContext context) {
+    final FushiAppleColors colors = appleColorsOf(context);
+    final Widget surface = opaque
+        ? DecoratedBox(
+            decoration: BoxDecoration(
+              color: readerFloatingBallOpaqueGlassFill(colors),
+              shape: BoxShape.circle,
+            ),
+            child: SizedBox.square(dimension: size),
+          )
+        : GlassContainer(
+            useOwnLayer: true,
+            quality: fushiGlassQuality(context),
+            settings: fushiGlassSettingsOverPlatformView(context),
+            shape: const LiquidOval(),
+            platformViewBackdrop: fushiGlassOverPlatformView(context),
+            child: SizedBox.square(dimension: size),
+          );
+    return _compose(
+      context,
+      closeColor: colors.label,
+      surface: surface,
+      glow: colors.accent,
+    );
+  }
+
+  /// M3E：primaryContainer → primary 随展开插值、形状圆角随弹簧收放、elevation 1→3。
+  Widget _buildMaterial(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool einkMode = eink || isEinkTheme(context);
+    final double s = _spring;
+    final double c = s.clamp(0.0, 1.0).toDouble();
     final Color closeColor;
     final Widget surface;
-    if (apple && opaque) {
-      final FushiAppleColors colors = appleColorsOf(context);
-      closeColor = colors.label;
-      surface = DecoratedBox(
-        decoration: BoxDecoration(
-          color: readerFloatingBallOpaqueGlassFill(colors),
-          shape: BoxShape.circle,
-        ),
-        child: SizedBox.square(dimension: size),
-      );
-    } else if (apple) {
-      closeColor = appleColorsOf(context).label;
-      surface = GlassContainer(
-        useOwnLayer: true,
-        quality: fushiGlassQuality(context),
-        settings: fushiGlassSettingsOverPlatformView(context),
-        shape: const LiquidOval(),
-        platformViewBackdrop: fushiGlassOverPlatformView(context),
-        child: SizedBox.square(dimension: size),
-      );
-    } else {
-      final Color container = einkMode
-          ? cs.surface
-          : Color.lerp(cs.primaryContainer, cs.primary, c)!;
-      closeColor = einkMode
-          ? cs.onSurface
-          : Color.lerp(cs.onPrimaryContainer, cs.onPrimary, c)!;
-      final double radius =
-          (kReaderFloatingBallCollapsedRadius +
-                  (size / 2 - kReaderFloatingBallCollapsedRadius) * s)
-              .clamp(0.0, size / 2)
-              .toDouble();
-      surface = Material(
-        color: container,
-        shadowColor: cs.shadow,
-        // M3E elevation：收起 level 1、展开 / 拖动 level 3。
-        elevation: einkMode ? 0 : (dragging ? 6 : 1 + 5 * c),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(radius),
-          side: einkMode
-              ? BorderSide(color: cs.onSurface, width: 1.5)
-              : BorderSide.none,
-        ),
-        child: SizedBox.square(dimension: size),
-      );
-    }
+    final Color container = einkMode
+        ? cs.surface
+        : Color.lerp(cs.primaryContainer, cs.primary, c)!;
+    closeColor = einkMode
+        ? cs.onSurface
+        : Color.lerp(cs.onPrimaryContainer, cs.onPrimary, c)!;
+    final double collapsedRadius = readerFloatingBallCollapsedRadius(size);
+    final double radius = (collapsedRadius + (size / 2 - collapsedRadius) * s)
+        .clamp(0.0, size / 2)
+        .toDouble();
+    surface = Material(
+      color: container,
+      shadowColor: cs.shadow,
+      // M3E elevation：收起 level 1、展开 / 拖动 level 3。
+      elevation: einkMode ? 0 : (dragging ? 6 : 1 + 5 * c),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(radius),
+        side: einkMode
+            ? BorderSide(color: cs.onSurface, width: 1.5)
+            : BorderSide.none,
+      ),
+      child: SizedBox.square(dimension: size),
+    );
+    return _compose(
+      context,
+      closeColor: closeColor,
+      surface: surface,
+      glow: null,
+    );
+  }
 
+  /// 表面之上的吉祥物 / 关闭字形叠层（两套设计系统共用）。[glow] 是吉祥物光晕色
+  /// （null = 跟主题）。
+  Widget _compose(
+    BuildContext context, {
+    required Color closeColor,
+    required Widget surface,
+    required Color? glow,
+  }) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool einkMode = eink || isEinkTheme(context);
+    // 颜色 / 透明度截在 0..1。
+    final double c = _spring.clamp(0.0, 1.0).toDouble();
     return SizedBox.square(
       key: const ValueKey<String>('fushi_reader_floating_ball_icon'),
       dimension: size,
@@ -952,7 +1007,7 @@ class _BallFace extends StatelessWidget {
                       // 关着 / 墨水屏原样返回吉祥物。
                       builder: (BuildContext context, LogoAccentTint tint) =>
                           MascotGlow(
-                            color: apple ? appleColorsOf(context).accent : null,
+                            color: glow,
                             child: Image(
                               image: readerFloatingBallMascotImage(tint),
                               fit: BoxFit.contain,
@@ -1009,8 +1064,10 @@ class _ColumnButton extends StatelessWidget {
   final bool opaque;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildGlass(context);
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildMaterial, apple: _buildGlass);
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
     final Color bg = eink ? cs.surface : cs.secondaryContainer;
@@ -1129,8 +1186,12 @@ class _LabelCapsule extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context) && opaque) {
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildMaterial, apple: _buildApple);
+
+  /// Apple：玻璃胶囊（底层合成档换不透明实色）。
+  Widget _buildApple(BuildContext context) {
+    if (opaque) {
       final FushiAppleColors apple = appleColorsOf(context);
       return DecoratedBox(
         decoration: ShapeDecoration(
@@ -1144,21 +1205,23 @@ class _LabelCapsule extends StatelessWidget {
         ),
       );
     }
-    if (isGlassDesign(context)) {
-      final FushiAppleColors apple = appleColorsOf(context);
-      return GlassContainer(
-        useOwnLayer: true,
-        quality: fushiGlassQuality(context),
-        settings: fushiGlassSettingsOverPlatformView(context),
-        shape: const LiquidRoundedSuperellipse(borderRadius: 999),
-        platformViewBackdrop: fushiGlassOverPlatformView(context),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onPressed,
-          child: _text(apple.label),
-        ),
-      );
-    }
+    final FushiAppleColors apple = appleColorsOf(context);
+    return GlassContainer(
+      useOwnLayer: true,
+      quality: fushiGlassQuality(context),
+      settings: fushiGlassSettingsOverPlatformView(context),
+      shape: const LiquidRoundedSuperellipse(borderRadius: 999),
+      platformViewBackdrop: fushiGlassOverPlatformView(context),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: _text(apple.label),
+      ),
+    );
+  }
+
+  /// M3E：secondaryContainer 胶囊（墨水屏纸色 + 描边）。
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
     return Material(

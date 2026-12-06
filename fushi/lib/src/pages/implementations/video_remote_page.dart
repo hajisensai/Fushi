@@ -88,11 +88,15 @@ class VideoRemotePage extends ConsumerStatefulWidget {
   const VideoRemotePage({
     required this.repository,
     required this.peer,
+    required this.hostKey,
     this.httpClient,
     super.key,
   });
   final SyncRepository repository;
   final FushiClientUrl peer;
+
+  /// 这台电脑的身份键（`HostIdentity.key`，列主机时按完整配对列表判出）。
+  final String hostKey;
   final http.Client? httpClient;
   @override
   ConsumerState<VideoRemotePage> createState() => VideoRemotePageState();
@@ -118,6 +122,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   late final VideoRemoteClient _client = VideoRemoteClient(
     repository: widget.repository,
     peer: widget.peer,
+    hostKey: widget.hostKey,
     httpClient: widget.httpClient,
   );
   late FushiRemoteLookupClient _lookup = _createLookup();
@@ -313,6 +318,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     final VideoRemoteClient cleanup = VideoRemoteClient(
       repository: widget.repository,
       peer: widget.peer,
+      hostKey: widget.hostKey,
       httpClient: widget.httpClient,
     );
     try {
@@ -1279,7 +1285,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   /// 常驻热槽（BUG-094）：第一次查词时才 seed——那时 AppModel 一定已初始化。
   void _ensureWarmPopup() {
-    _popup.lowMemory = mixinAppModel.lowMemoryMode;
+    _popup.lowMemory = mixinAppModel.prefsRepo.lowMemoryMode;
     _popup.seedWarmSlot();
   }
 
@@ -1322,7 +1328,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         // 语言登记查词来源语言）。遥控端本机的查词语言与这次查词无关。
         // 词典选择则归遥控端：用户在词典管理里对这台电脑关掉 / 排过的词典照样生效
         // （拍板台 pr3602）。老 host 忽略该字段。
-        dictionaryConfigFor: _appModel.remoteLookupDictionaryConfigFor,
+        dictionaryConfigFor: ref
+            .read(dictionaryLookupProvider)
+            .remoteLookupDictionaryConfigFor,
       );
     } catch (e) {
       // 电脑不可达 / 配对被拒：横幅报原因，弹框按「没查到」收尾（不留半截搜索态）。

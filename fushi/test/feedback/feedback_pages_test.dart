@@ -784,6 +784,11 @@ void main() {
     await settleIo(tester, () => f.unseenCount == 1);
 
     expect(f.unseenCount, 1);
+    // 未登录账户：提示登录后才能跨设备查看。
+    expect(
+      find.byKey(const ValueKey<String>('feedback-center-login-hint')),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey<String>('feedback-ticket-oldoldold0')),
       findsOneWidget,
@@ -1762,6 +1767,11 @@ void main() {
       find.byKey(const ValueKey<String>('feedback-center-inbox')),
       findsOneWidget,
     );
+    // 已登录账户：不出「登录后才能跨设备查看」提示。
+    expect(
+      find.byKey(const ValueKey<String>('feedback-center-login-hint')),
+      findsNothing,
+    );
   });
 
   testWidgets('处理台详情：风险标记、不可信提示、服务端记录与自报信息分开、伪装字符剥掉', (
@@ -2311,6 +2321,8 @@ void main() {
         usedSlots: const <String>{'s0', 'log'},
       );
     });
+    // 屏障：新截图先落盘进待传槽位再上传（_addScreenshotsNow → _stash → 上传），PUT
+    // 被 gate 卡住时待传集合已经定了。
     await settleIo(
       tester,
       () => server.requests.any((http.Request r) => r.method == 'PUT'),
@@ -2332,9 +2344,10 @@ void main() {
     gate.complete();
     late FeedbackRetryResult r;
     await tester.runAsync(() async => r = await adding);
-    await settleIo(tester, () => !f.attachInFlight('oldoldold0'));
     expect(r.uploaded, 1);
     expect(r.remaining, 0);
+    await settleIo(tester, () => !f.attachInFlight('oldoldold0'));
+    expect(f.attachInFlight('oldoldold0'), isFalse);
     expect(f.pendingSlots('oldoldold0'), isEmpty);
     await tester.pump();
     expect(

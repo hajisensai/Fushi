@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:http/http.dart' as http;
 
 /// The lookup POST reached its paired peer, but the short-lived audio asset
@@ -92,7 +93,7 @@ class InterconnectHostFanout {
   InterconnectHostChannel _channelFor(
     FushiClientUrl representative, {
     InterconnectHostBinding? binding,
-    bool Function(FushiClientUrl row)? rowFilter,
+    InterconnectRowFilter? rowFilter,
   }) {
     final InterconnectHostChannel channel = InterconnectHostChannel(
       repo: _repo,
@@ -147,7 +148,7 @@ class InterconnectHostFanout {
     required bool idempotent,
     FushiClientUrl? onlyCandidate,
     Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    InterconnectRowFilter? candidateFilter,
     void Function(int statusCode, Map<String, dynamic>? json)?
     onRejectedResponse,
   }) async {
@@ -191,7 +192,7 @@ class InterconnectHostFanout {
     required Future<T?> Function(Uint8List body) decode,
     FushiClientUrl? onlyCandidate,
     Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    InterconnectRowFilter? candidateFilter,
     void Function(int statusCode, Map<String, dynamic>? json)?
     onRejectedResponse,
   }) async {
@@ -222,7 +223,7 @@ class InterconnectHostFanout {
     required String path,
     required Duration timeout,
     required String authErrorMessage,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    InterconnectRowFilter? candidateFilter,
   }) async {
     final _FanoutExchange exchange = await _exchange(
       method: 'GET',
@@ -250,21 +251,24 @@ class InterconnectHostFanout {
     required Future<Object?> Function(Uint8List body) decode,
     required InterconnectRequestBody? Function(FushiClientUrl host) bodyOf,
     FushiClientUrl? onlyCandidate,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    InterconnectRowFilter? candidateFilter,
     void Function(int statusCode, Map<String, dynamic>? json)?
     onRejectedResponse,
   }) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
-    final String? fallbackToken = await _repo.getFushiClientToken();
+    // 身份（哪几条地址是同一台 host）按配对列表现算（[HostIdentity.of] 唯一口径）。
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+
     final InterconnectHostRef? only = onlyCandidate == null
         ? null
         : InterconnectHostRef.ofRow(onlyCandidate);
     final List<FushiClientUrl> hosts = interconnectPeerRepresentatives(
-      rows.where(
+      book,
+      book.rows.where(
         (FushiClientUrl u) =>
             u.enabled &&
-            (candidateFilter == null || candidateFilter(u)) &&
-            (only == null || only.matches(u)),
+            (candidateFilter == null || candidateFilter(u, book)) &&
+            (only == null || only.matches(u, book)),
       ),
     );
 
@@ -336,9 +340,7 @@ class InterconnectHostFanout {
           json: decoded,
           allUnreachable: false,
           mayHaveDelivered: true,
-          candidate: response.via.copyWith(
-            token: interconnectTokenFor(response.via, fallbackToken),
-          ),
+          candidate: response.via,
         );
       }
       mayHaveDelivered = true;

@@ -49,11 +49,15 @@ class SubtitleRematch {
       );
       return null;
     }
-    final AudiobookHealth? overlay = await repo.readHealthOverlay(ab.bookKey);
+    // 上一次匹配留下的理由：健康度唯一真相是 audiobooks 行上的 health 列（重读，
+    // [ab] 可能是打开会话时的旧快照）。
+    final Audiobook? fresh = await repo.registrationForBook(ab.bookKey);
     if (!context.mounted) return null;
     final _MatchParams? picked = await _pickMatchParams(
       context: context,
-      previousReason: overlay?.reason,
+      previousReason: fresh == null
+          ? null
+          : AudiobookHealth.fromAudiobook(fresh).reason,
       repo: repo,
       bookKey: ab.bookKey,
     );
@@ -394,7 +398,7 @@ Future<SubtitleRematchOutcome> rematchStoredAudiobookCues({
         '${result.matchedCues}/${result.totalCues} cues matched '
         '(window=$window threshold=$similarityThreshold)',
   );
-  await repo.updateHealthOverlay(bookKey: bookKey, health: health);
+  await repo.writeHealth(bookKey: bookKey, health: health);
   return SubtitleRematchOutcome(
     result: result,
     searchWindow: window,

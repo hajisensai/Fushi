@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
@@ -48,6 +49,8 @@ import 'package:fushi/src/sync/desktop_oauth_wait_dialog.dart';
 import 'package:fushi/src/sync/dropbox_sync_backend.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/interconnect_host_update_tile.dart';
+import 'package:fushi/src/sync/interconnect_host_channel.dart'
+    show InterconnectRoute, probeInterconnectRouteCredential;
 import 'package:fushi/src/updates/host_self_update_service.dart'
     show hostRemoteUpdatePlatformSupported;
 import 'package:fushi/src/sync/interconnect_source_share_items.dart';
@@ -62,6 +65,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/sync/mine_to_server_target_picker.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -131,7 +135,6 @@ import 'package:fushi_platform/fushi_platform.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
@@ -827,8 +830,10 @@ SettingsDestination buildInterconnectDestination() {
                     ctx.appModel.prefsRepo.gameStreamVideoSettings,
                 writeSettings:
                     ctx.appModel.prefsRepo.setGameStreamVideoSettings,
-                dictionaryConfigFor:
-                    ctx.appModel.remoteLookupDictionaryConfigFor,
+                dictionaryConfigFor: ctx
+                    .appModel
+                    .dictionaryLookup
+                    .remoteLookupDictionaryConfigFor,
                 readLookupLayout: () =>
                     ctx.appModel.prefsRepo.gameStreamLookupLayout,
                 writeLookupLayout:
@@ -1233,9 +1238,9 @@ List<SettingsItem> buildMineToServerItems() {
       subtitle: t.anki_mine_to_server_hint,
       icon: FushiIcons.ankiCard,
       visible: available,
-      value: (SettingsContext ctx) => ctx.appModel.mineToServerEnabled,
+      value: (SettingsContext ctx) => ctx.appModel.prefsRepo.mineToServer,
       onChanged: (SettingsContext ctx, bool value) =>
-          ctx.appModel.setMineToServer(value),
+          ctx.appModel.prefsRepo.setMineToServer(value),
     ),
     // §4.8（所有者 2026-11-06）：手机选卡落到主机的哪里——主机默认（只带本机当前 profile，由主机
     // 自己的设置决定）/ 主机的某份复习 profile 与牌组 / 主机的 Anki 牌组。按主机存在本机。
@@ -1244,7 +1249,7 @@ List<SettingsItem> buildMineToServerItems() {
       title: t.anki_mine_to_server_target,
       icon: FushiIcons.ankiCard,
       visible: (SettingsContext ctx) =>
-          available(ctx) && ctx.appModel.mineToServerEnabled,
+          available(ctx) && ctx.appModel.prefsRepo.mineToServer,
       subtitleBuilder: (SettingsContext ctx) =>
           mineToServerTargetSubtitle(_mineTargetAccess(ctx.appModel)),
       onTap: (SettingsContext ctx) async {
@@ -1706,7 +1711,7 @@ class _SyncSettingsState {
 
   Future<void> _reloadPeerCount() async {
     final int count = interconnectPeerRepresentatives(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
     ).length;
     if (peerCount == count) return;
     peerCount = count;
@@ -1824,9 +1829,10 @@ class _SyncSettingsState {
           .isInterconnectRemoteUpdateEnabled();
       serverEnabled = await _repo.isServerEnabled();
       serverPort = await _repo.getServerPort();
-      final List<FushiClientUrl> urls = await _repo.getFushiClientUrls();
-      hasClientConnection = urls.isNotEmpty;
-      peerCount = interconnectPeerRepresentatives(urls).length;
+      final HostIdentityBook<FushiClientUrl> book = await _repo
+          .getHostIdentityBook();
+      hasClientConnection = book.rows.isNotEmpty;
+      peerCount = interconnectPeerRepresentatives(book).length;
       _loaded = true;
       _settingsContext.refresh();
     } finally {
@@ -1838,8 +1844,9 @@ class _SyncSettingsState {
 /// 「保存到」用到的 AppModel 能力（选择器不直接 import AppModel，见 [MineToServerTargetAccess]）。
 MineToServerTargetAccess _mineTargetAccess(AppModel appModel) =>
     MineToServerTargetAccess(
-      targets: () => appModel.mineToServerTargets,
-      labels: () => appModel.mineToServerTargetLabels,
-      askHost: () => appModel.createRemoteMiningClient().miningTargets(),
-      save: appModel.setMineToServerTarget,
+      targets: () => appModel.prefsRepo.mineToServerTargets,
+      labels: () => appModel.prefsRepo.mineToServerTargetLabels,
+      askHost: () =>
+          appModel.syncHost.createRemoteMiningClient().miningTargets(),
+      save: appModel.prefsRepo.setMineToServerTarget,
     );

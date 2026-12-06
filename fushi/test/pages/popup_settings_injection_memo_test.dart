@@ -20,9 +20,14 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -978,8 +983,16 @@ void main() {
 /// 真 getter 会抛 Null check），可变字段供失效用例翻转。
 class MemoAppModel extends AppModel {
   MemoAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _MemoAppModelTheme
+        ? theme
+        : (_MemoAppModelTheme(theme, this)..onPreferencesLoaded()),
+  );
 
   // 每个可变字段恰好对应 _PopupStaticSettingsMemo 的一个比较项，供「逐字段失效」
   // 用例只翻一个输入（这样删掉某一行比较就只有它对应的用例会红）。
@@ -1006,48 +1019,134 @@ class MemoAppModel extends AppModel {
   Directory? appDirectoryOverride;
 
   @override
-  double get appUiScale => appUiScaleValue;
-  @override
-  double get popupUiScaleFactor => popupUiScaleFactorValue;
-  @override
-  double get dictionaryFontSize => dictionaryFontSizeValue;
-  @override
-  double get popupWheelSpeed => popupWheelSpeedValue;
-  @override
-  int get popupDictionaryColumns => popupDictionaryColumnsValue;
-  @override
-  int get popupAutoExpandDictionaries => popupAutoExpandDictionariesValue;
-  @override
-  bool get deduplicatePitchAccents => deduplicatePitchAccentsValue;
-  @override
-  bool get harmonicFrequency => harmonicFrequencyValue;
-  @override
-  bool get showExpressionTags => showExpressionTagsValue;
-  @override
-  bool get collapseDictionaries => collapseDictionariesValue;
-  @override
-  bool get popupInstantScroll => popupInstantScrollValue;
-  @override
-  double get popupInstantScrollWheelStep => popupInstantScrollWheelStepValue;
-  @override
-  double get popupInstantScrollTouchStep => popupInstantScrollTouchStepValue;
-  @override
-  bool get compactGlossaries => compactGlossariesValue;
-  @override
-  bool get dictionaryUnifiedStyle => true;
-  @override
-  List<Dictionary> get dictionaries => dictionariesValue;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(
+        this,
+        columns: () => popupDictionaryColumnsValue,
+        autoExpandRows: () => popupAutoExpandDictionariesValue,
+      );
   // 折叠 / 展开名单读的是 lookupViewDictionaries（作品会话视图或激活配置）；
   // 62a2ac1320 起它在词典仓库未就绪时回空表，而这个替身不起 dictRepo，
   // 所以直接给出替身的词典表（无作品会话 = 激活配置口径）。
   @override
   List<Dictionary> get lookupViewDictionaries => dictionariesValue;
   @override
-  Map<String, String> get customDictCSS => customDictCSSValue;
-  @override
-  String get globalDictCSS => globalDictCSSValue;
-  @override
   List<String> get enabledAudioSources => enabledAudioSourcesValue;
   @override
   Directory get appDirectory => appDirectoryOverride ?? super.appDirectory;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MemoAppModelPrefs
+            ? prefsRepo
+            : _MemoAppModelPrefs(prefsRepo, this),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _MemoAppModelDict _unwiredDict = _MemoAppModelDict(
+    unwiredTestDatabase(),
+    this,
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _MemoAppModelDict(
+          db,
+          this,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [MemoAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MemoAppModelTheme extends ThemeNotifier {
+  _MemoAppModelTheme(super.base, this._app) : super.sharing();
+
+  final MemoAppModel _app;
+
+  @override
+  double get appUiScale => _app.appUiScaleValue;
+}
+
+/// [MemoAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MemoAppModelPrefs extends PreferencesRepository {
+  _MemoAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final MemoAppModel _app;
+
+  @override
+  double get dictionaryFontSize => _app.dictionaryFontSizeValue;
+
+  @override
+  double get popupWheelSpeed => _app.popupWheelSpeedValue;
+
+  @override
+  bool get deduplicatePitchAccents => _app.deduplicatePitchAccentsValue;
+
+  @override
+  bool get harmonicFrequency => _app.harmonicFrequencyValue;
+
+  @override
+  bool get showExpressionTags => _app.showExpressionTagsValue;
+
+  @override
+  bool get collapseDictionaries => _app.collapseDictionariesValue;
+
+  @override
+  bool get popupInstantScroll => _app.popupInstantScrollValue;
+
+  @override
+  double get popupInstantScrollWheelStep =>
+      _app.popupInstantScrollWheelStepValue;
+
+  @override
+  double get popupInstantScrollTouchStep =>
+      _app.popupInstantScrollTouchStepValue;
+
+  @override
+  bool get compactGlossaries => _app.compactGlossariesValue;
+
+  @override
+  bool get dictionaryUnifiedStyle => true;
+
+  @override
+  Map<String, String> get customDictCSS => _app.customDictCSSValue;
+
+  @override
+  String get globalDictCSS => _app.globalDictCSSValue;
+
+  @override
+  double get popupUiScale => _app.popupUiScaleFactorValue;
+}
+
+/// [MemoAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _MemoAppModelDict extends DictionaryRepository {
+  _MemoAppModelDict(
+    super.db,
+    this._app, {
+    super.onHistoryLoaded,
+    super.isLowMemory,
+  });
+
+  final MemoAppModel _app;
+
+  @override
+  List<Dictionary> get dictionaries => _app.dictionariesValue;
+
+  // 真仓库从装载缓存推导改名投影；替身的词典表是覆写的，投影跟着它推（没装载不读缓存）。
+  @override
+  Map<String, String> get displayNameOverrides =>
+      dictionaryDisplayNameOverridesOf(dictionaries);
 }

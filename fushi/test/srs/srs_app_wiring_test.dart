@@ -26,9 +26,11 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 class _NoLookup implements FushiRemoteLookupService {
   @override
@@ -55,12 +57,27 @@ class _NoLookup implements FushiRemoteLookupService {
 }
 
 class _RuntimeAppModel extends AppModel {
-  _RuntimeAppModel(this._db) : super(testPlatformServices());
+  _RuntimeAppModel(this._db) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final FushiDatabase _db;
 
   @override
   FushiDatabase get database => _db;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _RuntimeAppModelPrefs
+            ? prefsRepo
+            : _RuntimeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_RuntimeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _RuntimeAppModelPrefs extends PreferencesRepository {
+  _RuntimeAppModelPrefs(super.base) : super.sharing();
 
   @override
   String get fushiApiKey => '';
@@ -508,10 +525,10 @@ void main() {
         noteDetachedLocalWrite: () => bumps++,
         noteSyncRoundChanged: () {},
       );
-      expect(app.srsAnkiConnectEndpoint, isNull);
+      expect(app.browserExtensionHost.srsAnkiConnectEndpoint, isNull);
       runtime.install();
       addTearDown(runtime.dispose);
-      expect(app.srsAnkiConnectEndpoint, isNotNull);
+      expect(app.browserExtensionHost.srsAnkiConnectEndpoint, isNotNull);
       expect(fushiAnkiConnectCompatInstanceId, runtime.instanceId);
       expect(syncChannelPostRunHook, isNotNull);
       expect(SrsAppHost.current, isNotNull);
@@ -526,7 +543,7 @@ void main() {
         tokenizer: (List<String> ts) async => <List<TokenizedSegment>>[
           for (final String t in ts) <TokenizedSegment>[(text: t, reading: '')],
         ],
-        ankiConnectEndpoint: app.srsAnkiConnectEndpoint,
+        ankiConnectEndpoint: app.browserExtensionHost.srsAnkiConnectEndpoint,
       );
       await server.start();
       addTearDown(server.stop);
@@ -546,11 +563,12 @@ void main() {
       expect(idBody, contains(runtime.instanceId));
 
       runtime.dispose();
-      expect(app.srsAnkiConnectEndpoint, isNull);
+      expect(app.browserExtensionHost.srsAnkiConnectEndpoint, isNull);
       expect(fushiAnkiConnectCompatInstanceId, isNull);
       expect(syncChannelPostRunHook, isNull);
       expect(SrsAppHost.current, isNull);
-      server.ankiConnectEndpoint = app.srsAnkiConnectEndpoint;
+      server.ankiConnectEndpoint =
+          app.browserExtensionHost.srsAnkiConnectEndpoint;
       final (int after, _) = await _post(
         server.port,
         '/',

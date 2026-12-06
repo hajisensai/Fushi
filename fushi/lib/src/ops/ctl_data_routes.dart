@@ -28,7 +28,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/backup_service.dart';
@@ -123,25 +122,12 @@ void _runDetached(String label, Future<Object?> Function() body) {
 
 // ── 备份 ─────────────────────────────────────────────────────────────
 
-/// 与设置页「导出备份」同一份构造（`backup.part.dart` 的 `_export`）：数据根下的
-/// 书 / 有声书 / 字体 / 游戏封面树一起打包。
+/// 与设置页「导出备份」同一份构造（`backup.part.dart` 的 `_export`）：按树打包的内容
+/// （词典、书、有声书、字体、游戏封面……）由 [BackupArchiveTree] 从存储区域登记表派生。
 BackupService _backupServiceFor(AppModel appModel) => BackupService(
   db: appModel.database,
   dbDirectory: appModel.databaseDirectory.path,
-  dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
   appVersion: appModel.packageInfo.version,
-  booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
-    appModel.appDirectory.path,
-  ),
   srsStorage: appModel.srsStorageForBackup,
 );
 
@@ -225,8 +211,9 @@ List<CtlRoute> _backupRoutes(
       'path': path,
       'bytes': await File(path).length(),
       ...backupMetaToWire(meta),
-      'newerThanApp':
-          meta.schemaVersion > context.appModel.database.schemaVersion,
+      'newerThanApp': meta.isFromNewerApp(
+        context.appModel.database.schemaVersion,
+      ),
       'counts': backupSummaryToWire(summary),
     };
   }),
@@ -400,6 +387,11 @@ List<CtlRoute> _backupRoutes(
     if (preset != null) {
       final BackupMeta? meta = await BackupRestoreService.validateBackup(path);
       if (meta == null) throw const CtlFailure.rejected('不是有效的 Fushi 备份包');
+      if (meta.formatVersion > kBackupFormatVersion) {
+        throw CtlFailure.rejected(
+          '备份来自更新版本的 Fushi（备份格式 ${meta.formatVersion}），先升级 app',
+        );
+      }
       if (meta.schemaVersion > appModel.database.schemaVersion) {
         throw CtlFailure.rejected(
           '备份来自更新版本的 Fushi（schema ${meta.schemaVersion}），先升级 app',
@@ -632,7 +624,8 @@ List<CtlRoute> _mediaServerRoutes(OpContext context) => <CtlRoute>[
 // ── 互联 ─────────────────────────────────────────────────────────────
 
 Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
-  final FushiSyncServerController controller = appModel.syncServerController;
+  final FushiSyncServerController controller =
+      appModel.syncHost.syncServerController;
   final SyncRepository repo = SyncRepository(appModel.database);
   return <String, Object?>{
     'running': controller.isRunning,
@@ -679,7 +672,9 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
       throw const CtlFailure.rejected('本机已作为客户端连接了 host，不能同时当 host');
     }
     await repo.applyFirstHostingTlsDefault();
-    final FushiServerStartOutcome outcome = await appModel.syncServerController
+    final FushiServerStartOutcome outcome = await appModel
+        .syncHost
+        .syncServerController
         .start();
     switch (outcome) {
       case FushiServerStarted():
@@ -692,7 +687,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   CtlRoute.post('/api/admin/peers/host/stop', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    await appModel.syncServerController.stop(persistDisabled: true);
+    await appModel.syncHost.syncServerController.stop(persistDisabled: true);
     return _hostStatus(appModel);
   }),
   // 配对链接。缺省经 app 的确认框（链接可能来自任何网页）：拉起
@@ -729,7 +724,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
           if (reassignedFromHostId != null) {
             await reconcileDownloadExecutionHostAfterReassign(
               appModel.prefsRepo,
-              await repo.getFushiClientUrls(),
+              await repo.getHostIdentityBook(),
               url: baseUrl,
               previousHostId: reassignedFromHostId,
             );
@@ -769,7 +764,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   // 就是要交给对方设备的东西，所以原样回给终端（二维码里本来也是它）。
   CtlRoute.post('/api/admin/peers/pair-link', (CtlCall call) async {
     final FushiSyncServerController controller =
-        context.appModel.syncServerController;
+        context.appModel.syncHost.syncServerController;
     final FushiPairLink? link = await controller.createPairLink();
     if (link == null) {
       throw const CtlFailure.conflict('本机互联 host 没在运行（peer host start）');
@@ -791,7 +786,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   // 作废当前配对票据（= 关掉二维码窗口），凭它开出、还没确认的会话一并作废。
   CtlRoute.delete('/api/admin/peers/pair-link', (CtlCall call) async {
-    context.appModel.syncServerController.revokePairTicket();
+    context.appModel.syncHost.syncServerController.revokePairTicket();
     return const <String, Object?>{'ok': true, 'revoked': true};
   }),
   // 吊销一台已配对到本机 host 的设备：与设置页「移除已配对设备」同一入口
@@ -799,15 +794,15 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.delete('/api/admin/peers/clients/:peerId', (CtlCall call) async {
     _requireConfirm(call, '吊销已配对设备');
     final String peerId = call.params['peerId']!;
-    final bool revoked = await context.appModel.syncServerController.revokePeer(
-      peerId,
-    );
+    final bool revoked = await context.appModel.syncHost.syncServerController
+        .revokePeer(peerId);
     if (!revoked) throw CtlFailure.notFound('没有这台已配对设备：$peerId（peer ls 查看）');
     return <String, Object?>{'ok': true, 'peerId': peerId};
   }),
   // 忘记本机作为 client 记住的一台 host：与设置页地址行「删除」同一变换
   // [withoutInterconnectHost]，经 [SyncRepository.updateFushiClientUrls] 串行写库
-  // （与后台地址学习、链接配对互斥）。按 hostId 认：同一台 host 的全部地址一起删。
+  // （与后台地址学习、链接配对互斥）。按行上记的 hostId 认：同一 hostId 的全部地址一起删；
+  // hostId 在写入前解析好显式传入，解析出的那一行在写入前被地址学习删掉也照删其余地址。
   CtlRoute.delete('/api/admin/peers/hosts/:host', (CtlCall call) async {
     _requireConfirm(call, '忘记 host');
     final SyncRepository repo = SyncRepository(context.appModel.database);

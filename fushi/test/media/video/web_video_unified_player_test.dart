@@ -13,9 +13,8 @@ import 'package:fushi/src/media/video/web_video_mode_chip.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/web_video_controller_source.dart';
 
-const String _webSourcePath =
-    'lib/src/pages/implementations/video_fushi/web_source.part.dart';
 const String _hostPagePath =
     'lib/src/pages/implementations/web_video_fushi_page.dart';
 const String _playerPagePath =
@@ -102,14 +101,14 @@ void main() {
     late String hostPage;
 
     setUpAll(() {
-      webSource = maskComments(File(_webSourcePath).readAsStringSync());
+      webSource = maskComments(readWebVideoControllerSource());
       hostPage = maskComments(File(_hostPagePath).readAsStringSync());
     });
 
     test('网页站入口只在本页播：拿不到底层合成落到制卡优先，不再换成内置网页播放器页 / 浏览器', () {
       final String open = _slice(
         webSource,
-        'Future<void> _openWebSource(',
+        'Future<void> open(VideoBookRow row)',
         'void _onWebCaptureSurfaceCreated(',
       );
       expect(open, isNot(contains('WebVideoFushiPage')));
@@ -126,7 +125,7 @@ void main() {
       final String init = _slice(
         webSource,
         'Future<void> _initWebSource(',
-        'Future<void> _persistWebPosition(',
+        'void _onWebState(',
       );
       expect(
         init,
@@ -160,12 +159,17 @@ void main() {
         'bool _webHostingAvailable(',
       );
       expect(chip, isNot(contains('widget.webSite != null')));
-      expect(chip, contains('WebVideoModeChip('));
+      // 档位标识两套外观（M3E 实心 / Apple 由玻璃胶囊供底）出自 chrome 契约。
+      expect(chip, contains('_chromeSkin.webModeChip('));
+      final String skin = File(
+        'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart',
+      ).readAsStringSync();
+      expect('WebVideoModeChip('.allMatches(skin).length, 2);
       // M3E 顶栏与 Apple 右上玻璃胶囊都挂同一枚档位标识。
       expect(chip, contains('Widget? _webHostingTopBarButton('));
       expect(
         maskComments(File(_appleChromePath).readAsStringSync()),
-        contains('_webHostingButton(desktop: desktop)'),
+        contains('_driver.hostingButton(desktop: desktop)'),
       );
       final String sw = _slice(
         webSource,
@@ -214,10 +218,13 @@ void main() {
       );
       final int load = player.indexOf('await _loadStreamBookEpisodes();');
       expect(load, greaterThan(-1));
-      expect(
-        player.indexOf('shouldOpenInWebVideoPlayer(row.videoPath)'),
-        greaterThan(load),
-      );
+      // 第 3 批起 `row.videoPath` 是逻辑路径，分流判据吃的是它在本机解析出的路径。
+      final int split =
+          RegExp(
+            r'shouldOpenInWebVideoPlayer\(\s*rootRegistry\.localPathOrEmpty\(row\.videoPath\),?\s*\)',
+          ).firstMatch(player)?.start ??
+          -1;
+      expect(split, greaterThan(load));
       expect(hostPage, isNot(contains('VideoEpisodePanel(')));
       expect(hostPage, isNot(contains('_switchEpisode(')));
       expect(hostPage, isNot(contains('ensureStreamBookEpisode(')));
@@ -257,7 +264,7 @@ void main() {
     late String playerPage;
 
     setUpAll(() {
-      webSource = maskComments(File(_webSourcePath).readAsStringSync());
+      webSource = maskComments(readWebVideoControllerSource());
       playerPage = maskComments(File(_playerPagePath).readAsStringSync());
     });
 
@@ -265,7 +272,7 @@ void main() {
       final String init = _slice(
         webSource,
         'Future<void> _initWebSource(',
-        'Future<void> _persistWebPosition(',
+        'void _onWebState(',
       );
       expect(init, contains('onKeyToken: _onWebKeyToken,'));
       final String token = _slice(
@@ -283,10 +290,15 @@ void main() {
         'VideoPlayerShortcutActions _buildVideoShortcutActions(',
         'ocrFrame:',
       );
-      expect(
-        actions,
-        contains('videoWebBackendSupportsShortcutAction(action)'),
+      // 页面只问来源 driver；网页档控制器的回答就是那一个判据（不看档位）。
+      expect(actions, contains('_driver.supportsShortcutAction(action)'));
+      final String gate = _slice(
+        webSource,
+        'bool supportsShortcutAction(ShortcutAction action)',
+        'double? miningClipGainDb(',
       );
+      expect(gate, contains('videoWebBackendSupportsShortcutAction(action)'));
+      expect(gate, isNot(contains('_webHosting')));
       expect(actions, isNot(contains('_webHosting')));
       for (final String gated in <String>[
         'ShortcutAction.videoScreenshot,',
@@ -312,7 +324,7 @@ void main() {
     late String clipExport;
 
     setUpAll(() {
-      webSource = maskComments(File(_webSourcePath).readAsStringSync());
+      webSource = maskComments(readWebVideoControllerSource());
       playerPage = maskComments(File(_playerPagePath).readAsStringSync());
       clipExport = maskComments(File(_clipExportPath).readAsStringSync());
     });
@@ -323,13 +335,13 @@ void main() {
         'VideoPlayerShortcutActions _buildVideoShortcutActions(',
         'ocrFrame:',
       );
-      // 不再一刀切 `screenshot: web ? unsupported : …`；只过单一门控 webGated。
+      // 不再一刀切 `screenshot: web ? unsupported : …`；只过单一门控 sourceGated。
       expect(
         actions,
         isNot(matches(RegExp(r'screenshot(Subtitled)?: web\s*\?'))),
       );
-      expect(actions, contains('screenshot: webGated('));
-      expect(actions, contains('screenshotSubtitled: webGated('));
+      expect(actions, contains('screenshot: sourceGated('));
+      expect(actions, contains('screenshotSubtitled: sourceGated('));
       expect(actions, contains('_saveScreenshot(withSubtitles: false)'));
       expect(actions, contains('_saveScreenshot(withSubtitles: true)'));
       final String save = _slice(
@@ -338,7 +350,7 @@ void main() {
         'await controller?.screenshot()',
       );
       expect(save, contains('!controller.canCaptureFrame'));
-      expect(save, contains('_webFrameCaptureUnavailableMessage('));
+      expect(save, contains('_driver.frameCaptureUnavailableMessage('));
     });
 
     test('画质优先档截不到帧时指明要切到制卡优先', () {
@@ -354,7 +366,15 @@ void main() {
         'void _ocrCurrentFrame()',
         '_manualFrameOcrRequests.value++',
       );
-      expect(ocr, contains('_webFrameCaptureUnavailableMessage('));
+      expect(ocr, contains('_driver.frameCaptureUnavailableMessage('));
+      // 网页档 driver 的说明就是这一条。
+      expect(
+        webSource,
+        contains(
+          'String frameCaptureUnavailableMessage(String fallback) =>\n'
+          '      _webFrameCaptureUnavailableMessage(fallback);',
+        ),
+      );
     });
 
     test('选了超分但没挂上要报出来，不让面板选中态冒充已生效', () {
@@ -371,7 +391,7 @@ void main() {
     test('画质优先申请底层合成被拒时不再被当成可切的一档', () {
       final String open = _slice(
         webSource,
-        'Future<void> _openWebSource(',
+        'Future<void> open(VideoBookRow row)',
         'void _onWebCaptureSurfaceCreated(',
       );
       expect(

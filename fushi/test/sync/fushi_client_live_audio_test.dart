@@ -178,10 +178,14 @@ class _FakeLibraryService implements FushiLibraryHostService {
   ) async {
     final RemoteBookProgress current =
         bookProgress[bookKey] ?? RemoteBookProgress.empty;
-    bookProgress[bookKey] = resolveBookProgressSync(
-      local: current,
-      remote: progress,
-    );
+    // 与真 host 同一判定（`putBookProgress` 即无前置条件的 `resolveRegisterWrite`）。
+    bookProgress[bookKey] = resolveRegisterWrite(
+      kBookProgressRegister,
+      current: current,
+      incoming: progress,
+      expected: null,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    ).next;
   }
 
   // ── 有声书断点（真实记录，BUG-471）──────────────────────────────────────────────
@@ -269,7 +273,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
 
   // fake probe：直接返回 true，不做真实探测（server 已在运行）。
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
@@ -382,7 +386,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken('wrong-token');
+    await repo.applyManualFushiClientToken('wrong-token');
 
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
@@ -495,7 +499,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken('wrong-token');
+    await repo.applyManualFushiClientToken('wrong-token');
 
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,

@@ -135,6 +135,17 @@ class SrsStorageHost {
     }
   }
 
+  /// 主库里待搬的协议 1 复习数据导进复习库（[srsImportLegacyMainDatabase]：导成协议 3 库、逐表对拍、删主库的表），
+  /// 之后目录处在「要迁移」。只有主进程做（非主进程从不碰主库的旧表，回 false）；没有待搬的数据回 false。迁移页的
+  /// 「开始升级」在换代迁移之前调它。
+  Future<bool> importLegacyMainDatabase() {
+    if (!_isMainProcess) return Future<bool>.value(false);
+    return srsImportLegacyMainDatabase(
+      db: _legacyDatabase(),
+      directory: _directory,
+    );
+  }
+
   /// 丢掉缓存的打开结果、下次 [acquire] 重新打开（迁移提交之后）。已经打开的句柄先关掉（迁移只在打不开时跑，
   /// 这时本来就没有句柄）。
   Future<void> reopen() async {

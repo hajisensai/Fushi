@@ -65,7 +65,7 @@ ImageProvider? videoMetadataRowImage(
   final int width = videoMetadataImageDecodeWidth(kind);
   for (final VideoMetadataImageRow image in rows) {
     if (image.kind != kind) continue;
-    final String? path = image.localPath;
+    final String? path = rootRegistry.tryResolveNullable(image.localPath);
     if (path != null && localExists(path)) {
       return resizedFileImage(File(path), width: width);
     }
@@ -95,11 +95,13 @@ ImageProvider? videoFileEpisodeStillImage(
     episodes,
     positionMs: positionMs,
   )) {
-    switch (localExists(row.localPath)) {
+    switch (localExists(rootRegistry.tryResolveNullable(row.localPath))) {
       case null:
         return kPendingCoverImage;
       case true:
-        return resizedFileImage(File(row.localPath!));
+        return resizedFileImage(
+          File(rootRegistry.localPathOrEmpty(row.localPath!)),
+        );
       case false:
         break;
     }

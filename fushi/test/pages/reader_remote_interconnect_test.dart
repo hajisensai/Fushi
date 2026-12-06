@@ -180,7 +180,7 @@ void main() {
                       bookKey: key,
                       title: key,
                       epubPath: file.path,
-                      extractDir: pathProviderDir.path,
+                      extractDir: rootRegistry.toStored(pathProviderDir.path),
                       chapterCount: 1,
                       chaptersJson: '["a"]',
                       importedAt: 0,
@@ -630,6 +630,8 @@ void main() {
 
       await tester.runAsync(() async {
         await tester.tap(find.byTooltip(t.remote_book_download));
+        // 屏障：整书下载先导入 EPUB、再拉有声书（_downloadRemoteBook），有声书导入时
+        // EPUB 必已落地。
         await untilReal(
           () => importedAudiobooks.isNotEmpty,
           what: 'remote audiobook imported',
@@ -1004,7 +1006,7 @@ void main() {
       bookKey: sanitizeTtuFilename(remoteTitle),
       title: remoteTitle,
       epubPath: '${pathProviderDir.path}/twin.epub',
-      extractDir: pathProviderDir.path,
+      extractDir: rootRegistry.toStored(pathProviderDir.path),
       chapterCount: 1,
       chaptersJson: '["a"]',
       importedAt: 0,
@@ -1099,13 +1101,11 @@ void main() {
     final int before = booksProviderLoads;
 
     await tester.runAsync(() async {
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion.insert(
-          bookUid: 'some-manga',
-          sectionIndex: 0,
-          normCharOffset: 0,
-          updatedAt: 1,
-        ),
+      // 漫画的进度只写章状态（设计 §3.9），书架经同一条书级进度信号失效。
+      await db.saveMangaChapterState(
+        bookUid: 'some-manga',
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 0,
       );
       // 表级变更信号经 drift 的流异步送达。
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -1287,7 +1287,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1378,6 +1378,7 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(action);
+      // 屏障：只拉音频的路径到有声书导入就收尾，不会再回头下 EPUB。
       await untilReal(
         () => importedAudiobooks.isNotEmpty,
         what: 'remote audiobook imported',
@@ -1404,7 +1405,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book2.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1418,10 +1419,12 @@ void main() {
     await db.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: localKey,
-        audioRoot: Value(pathProviderDir.path),
-        audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
+        audioRoot: Value(rootRegistry.toStored(pathProviderDir.path)),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[localTrack.path]),
+        ),
         alignmentFormat: 'srt',
-        alignmentPath: '${pathProviderDir.path}/a.srt',
+        alignmentPath: rootRegistry.toStored('${pathProviderDir.path}/a.srt'),
       ),
     );
     remoteClient = _FakeRemoteBookClient(
@@ -1487,7 +1490,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book3.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1498,9 +1501,9 @@ void main() {
     await db.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: localKey,
-        audioPathsJson: const Value('[]'),
+        audioPathsJson: const Value<List<StoredPath>?>(<StoredPath>[]),
         alignmentFormat: 'srt',
-        alignmentPath: '${pathProviderDir.path}/a.srt',
+        alignmentPath: rootRegistry.toStored('${pathProviderDir.path}/a.srt'),
       ),
     );
     remoteClient = _FakeRemoteBookClient(

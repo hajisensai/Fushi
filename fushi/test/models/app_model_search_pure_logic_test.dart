@@ -2,11 +2,15 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:characters/characters.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 void main() {
   // 与 `lookup_text.dart` 同一判据（app 与服务端共用的那一份）。
+  // valid_regexps 误报：分析器里校验正则时不认 Extended_Pictographic 这个 Unicode 属性，
+  // 运行时（同一 Dart SDK 3.14，unicode: true）是合法的，lookup_text.dart 用的就是它。
+  // ignore: valid_regexps
   final RegExp emojiRegex = RegExp(r'\p{Extended_Pictographic}', unicode: true);
   final RegExp punctuationRegex = RegExp(
     r'^[\p{P}\p{S}]+|[\p{P}\p{S}]+$',

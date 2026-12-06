@@ -13,6 +13,8 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/media/video/acquisition/host_video_acquisition_assembly.dart'
+    show videoDiscoveryIdentityKeys, videoDiscoveryIdentityMatches;
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/subscription_release_scope.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
@@ -23,6 +25,8 @@ import 'package:fushi_engine/media/video/download/video_resource_version_groups.
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken, videoSeasonToken;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -165,7 +169,8 @@ typedef VideoDiscoveryRemoteDownloadSubmit =
 enum SubtitleInstallTarget { activeTask, existingVideo, directory }
 
 /// 独立字幕搜索只允许强身份一致、且尚未越过 subtitle 阶段的持久任务作为附加目标。
-/// 标题/年份不参与兜底，避免同名作品误挂字幕。
+/// 标题/年份不参与兜底，避免同名作品误挂字幕。身份口径与发现页在库状态同一份
+/// （[videoDiscoveryIdentityMatches]），候选任务按 [videoDiscoveryIdentityKeys] 走索引查。
 bool isAttachableVideoDownloadJob(
   VideoDownloadJobRow job,
   VideoMediaReference reference,
@@ -182,26 +187,11 @@ bool isAttachableVideoDownloadJob(
   }.contains(job.stage)) {
     return false;
   }
-  final String provider = job.metadataProvider?.trim().toLowerCase() ?? '';
-  final String externalId = job.externalId?.trim().toLowerCase() ?? '';
-  if (provider.isEmpty || externalId.isEmpty) return false;
-  if (provider == reference.providerId.trim().toLowerCase() &&
-      externalId == reference.mediaId.trim().toLowerCase()) {
-    return true;
-  }
-  return switch (provider) {
-    'tmdb' => externalId == reference.tmdbId?.toString(),
-    'anidb' => externalId == reference.anidbId?.toString(),
-    'anilist' => externalId == reference.anilistId?.toString(),
-    'bangumi' => externalId == reference.bangumiId?.toString(),
-    'imdb' => externalId == reference.imdbId?.trim().toLowerCase(),
-    'tvdb' => externalId == reference.tvdbId?.toString(),
-    _ => reference.externalIds.entries.any(
-      (MapEntry<String, String> entry) =>
-          entry.key.trim().toLowerCase() == provider &&
-          entry.value.trim().toLowerCase() == externalId,
-    ),
-  };
+  return videoDiscoveryIdentityMatches(
+    reference,
+    job.metadataProvider,
+    job.externalId,
+  );
 }
 
 /// 下载“资源”页没有现成发现卡片时，要求用户显式提供可确认的元数据身份。
@@ -2297,8 +2287,10 @@ class _VideoDiscoverySubtitleSearchDialogState
             candidate.language,
             if (candidate.releaseName?.trim().isNotEmpty == true)
               candidate.releaseName!,
-            if (candidate.season case final int season) 'S$season',
-            if (candidate.episode case final int episode) 'E$episode',
+            if (candidate.episode case final int episode)
+              videoEpisodeToken(candidate.season, episode)
+            else if (candidate.season case final int season)
+              videoSeasonToken(season),
             if (candidate.fileSize case final int bytes)
               FushiByteFormat.bytes(bytes),
             if (candidate.downloadCount > 0) '${candidate.downloadCount}✓',

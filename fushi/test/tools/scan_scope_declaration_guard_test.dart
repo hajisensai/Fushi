@@ -485,6 +485,58 @@ _untraceable = <String, Map<String, String>>{
 
 void main() {
   group('判据自校验（合成语料，与磁盘互不依赖）', () {
+    // 2026-12-05：非递归列 `native`（子目录 native/x 下没有直接文件），本守卫要求
+    // `native/*/*`，tests_for_changes 守卫却因它匹配不到现存文件判成死声明，两边互相矛盾。
+    // 现在死声明也按本守卫的探针判（scan_scope_check.dart 的 deadDeclarations）。
+    test('本守卫要求写的声明，死声明判定不判它死（子目录下没有直接文件）', () {
+      const String src =
+          "import 'dart:io'; void main(){ Directory('../native').listSync(); }";
+      const String want = 'native/*/*';
+      final List<String> problems = _problems(<String, String>{_t: src});
+      expect(problems, hasLength(1));
+      expect(problems.single, contains('`// tests-for-changes: $want`'));
+      final List<String> all = _synthFiles('');
+      expect(
+        all.any(globToRegExp(want).hasMatch),
+        isFalse,
+        reason: '语料要的就是「眼下一个文件都匹配不到」的情形',
+      );
+
+      final Map<String, String> declared = <String, String>{
+        _t: '// tests-for-changes: $want\n$src',
+      };
+      expect(_problems(declared), isEmpty);
+      expect(
+        deadDeclarations(
+          _t,
+          globs: <String>[want],
+          scans: () => repoDirectoryScans(
+            _t,
+            read: (String p) => declared[p],
+            isDir: _dirs.contains,
+          ),
+          repoFiles: all,
+          filesUnder: _synthFiles,
+        ),
+        isEmpty,
+      );
+      // 与本文件自己的列目录无关的死 glob 照旧判死。
+      expect(
+        deadDeclarations(
+          _t,
+          globs: <String>['nowhere/*'],
+          scans: () => repoDirectoryScans(
+            _t,
+            read: (String p) => declared[p],
+            isDir: _dirs.contains,
+          ),
+          repoFiles: all,
+          filesUnder: _synthFiles,
+        ),
+        <String>['nowhere/*'],
+      );
+    });
+
     for (final MapEntry<String, _Case> c in _cases.entries) {
       test('追得到：${c.key}', () {
         expect(_roots(c.value.files), c.value.roots);
@@ -770,14 +822,14 @@ void main() {
     test('不是列目录的 list(…) 不算', () {
       expect(
         _roots(<String, String>{
-          _t: "class M { List<int> list({int? section}) => <int>[]; } void main() { M().list(section: 1); M().list(); }",
+          _t: 'class M { List<int> list({int? section}) => <int>[]; } void main() { M().list(section: 1); M().list(); }',
         }),
         isEmpty,
       );
       // 直接 await 的 list() 返回 Future，接收者不是目录（Directory.list 返回 Stream）。
       expect(
         _roots(<String, String>{
-          _t: "Future<void> main(dynamic h) async { await h.subscriptions.list(); }",
+          _t: 'Future<void> main(dynamic h) async { await h.subscriptions.list(); }',
         }),
         isEmpty,
       );

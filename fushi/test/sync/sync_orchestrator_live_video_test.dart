@@ -24,6 +24,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -51,7 +52,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend =
       instance ??
       InterconnectSyncBackend.withProbe((String u, String t) async => true);
@@ -121,7 +122,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/movie',
         title: 'Movie',
-        videoPath: localVid.path,
+        videoPath: rootRegistry.toStored(localVid.path),
       ),
     );
     // 流媒体：http 路径，无本地字节 → _isUploadableLocalVideo 跳过。
@@ -129,7 +130,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/stream',
         title: 'Stream',
-        videoPath: 'https://example.com/s.m3u8',
+        videoPath: rootRegistry.toStored('https://example.com/s.m3u8'),
       ),
     );
     // 多集播放列表：单文件资产模型装不下 → 跳过。
@@ -137,9 +138,9 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/playlist',
         title: 'Playlist',
-        videoPath: localVid.path,
-        playlistJson: const Value<String?>(
-          '[{"path":"/a.mp4"},{"path":"/b.mp4"}]',
+        videoPath: rootRegistry.toStored(localVid.path),
+        playlistJson: Value<List<StoredPlaylistEntry>?>(
+          storedPlaylistOfPaths(<String>['/a.mp4', '/b.mp4']),
         ),
       ),
     );
@@ -162,17 +163,17 @@ void main() {
     expect(report.videosExported, 1);
     final VideoBookRow hosted = hostVideos.single;
     expect(hosted.title, 'Movie');
-    expect(p.isWithin(hostUploads.path, hosted.videoPath), isTrue);
-    expect(File(hosted.videoPath).readAsBytesSync(), <int>[
-      1,
-      2,
-      3,
-      4,
-      5,
-      6,
-      7,
-      8,
-    ]);
+    expect(
+      p.isWithin(
+        hostUploads.path,
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
+      ),
+      isTrue,
+    );
+    expect(
+      File(rootRegistry.localPathOrEmpty(hosted.videoPath)).readAsBytesSync(),
+      <int>[1, 2, 3, 4, 5, 6, 7, 8],
+    );
 
     // 幂等：再跑一次 sweep，host 不重复、videosExported 归零（同尺寸跳过）。
     final SyncRunReport report2 = await _orchestrator(
@@ -193,7 +194,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/channel',
         title: 'Channel',
-        videoPath: 'rtsp://10.0.0.1:554/live/1',
+        videoPath: rootRegistry.toStored('rtsp://10.0.0.1:554/live/1'),
       ),
     );
     // 本地 `.strm`：磁盘上真实存在，但内容只是一行地址——传过去 host 会把它当视频
@@ -204,7 +205,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/strm',
         title: 'Strm',
-        videoPath: strm.path,
+        videoPath: rootRegistry.toStored(strm.path),
       ),
     );
 
@@ -232,7 +233,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/uploaded',
         title: 'Uploaded',
-        videoPath: uploaded.path,
+        videoPath: rootRegistry.toStored(uploaded.path),
       ),
     );
     final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -252,7 +253,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/never',
         title: 'Never',
-        videoPath: p.join(work.path, 'never.mp4'),
+        videoPath: rootRegistry.toStored(p.join(work.path, 'never.mp4')),
       ),
     );
     final SyncRunReport second = await _orchestrator(
@@ -284,7 +285,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/movie',
         title: 'Movie',
-        videoPath: localVid.path,
+        videoPath: rootRegistry.toStored(localVid.path),
       ),
     );
     final _CountingBackend backend = _CountingBackend();

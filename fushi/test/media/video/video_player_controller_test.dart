@@ -1,12 +1,13 @@
 import 'dart:async';
 
-import '../../helpers/best_known_position.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+
+import '../../helpers/best_known_position.dart';
 import '../../helpers/fake_seek_backend.dart';
 
 AudioCue _cue(int i, int s, int e) => AudioCue()

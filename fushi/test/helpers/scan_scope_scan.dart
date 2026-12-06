@@ -1129,12 +1129,7 @@ class _Resolver {
       case PrefixedIdentifier():
         yield* _member(x.prefix, x.identifier.name, env, depth);
       case PropertyAccess():
-        final Expression? t = x.realTarget;
-        if (t == null) {
-          yield _unknown;
-        } else {
-          yield* _member(t, x.propertyName.name, env, depth);
-        }
+        yield* _member(x.realTarget, x.propertyName.name, env, depth);
       case SimpleIdentifier():
         yield* _identifier(x, env, depth);
       case IndexExpression():
@@ -2643,9 +2638,6 @@ class _Sites extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    final String m = node.methodName.name;
-    // `Directory.list` / `listSync` 只有命名参数 recursive / followLinks；带位置参数或别的
-    // 命名参数的（`service.list(section: …)`、`Scaffold.list(child: …)`）不是列目录。
     if (_isDirectoryListing(node)) lists.add(node);
     super.visitMethodInvocation(node);
   }

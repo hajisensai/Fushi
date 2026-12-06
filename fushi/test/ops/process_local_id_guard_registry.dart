@@ -145,9 +145,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'hook line id from the hook session',
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._lineVoiceCache':
       'hook line id from the hook session',
-  'lib/src/models/app_model.dart#AppModel._musicPluginQualityOverrides':
+  'lib/src/models/music_host.dart#MusicHost._musicPluginQualityOverrides':
       'track path',
-  'lib/src/models/app_model.dart#AppModel._browserExtensionPopupCssByProfile':
+  'lib/src/models/browser_extension_host.dart#BrowserExtensionHost._popupCssByProfile':
       'profile primary key (database)',
   'lib/src/pages/implementations/bt_site_settings_section.dart#_BtSiteSettingsSectionState._status':
       'BT site id from the site catalog',
@@ -157,7 +157,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'control bar item names (UI layout)',
   'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._controlPopoverTargetKeys':
       'control bar item names (UI layout)',
-  'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._webNetflixMeta':
+  'lib/src/pages/implementations/video_fushi/web_source.part.dart#_WebVideoPlaybackController._webNetflixMeta':
       'Netflix title id from the page',
   'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._playlistCoverMeta':
       'playlist file path',
@@ -261,13 +261,13 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'page name of the volume',
   'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart#MangaAiOcrJobFollower._records':
       'page url of the volume',
-  'lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart#_MangaControllerLookupTarget._requests':
-      'in-process lookup request token',
-  'lib/src/media/manga/reader/manga_fushi_page.dart#_MangaFushiPageState._panelResults':
-      'page index of the open volume',
   'lib/src/media/manga/reader/manga_read_aloud_controller.dart#MangaReadAloudController._plans':
       'page index of the open volume',
   'lib/src/media/manga/reader/manga_reader_stream_ocr.dart#MangaStreamPageOcr._results':
+      'page index of the open volume',
+  'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart#MangaControllerLookupTarget._requests':
+      'in-process lookup request token',
+  'lib/src/media/manga/reader/page/manga_panel_navigator.dart#MangaPanelNavigator._results':
       'page index of the open volume',
   'lib/src/media/manga/web/web_comic_runtime_adapter.dart#WebComicLibraryAdapter._prefetched':
       'chapter key from the web source',
@@ -523,8 +523,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'AI provider draft id (persisted setting)',
   'lib/src/pages/implementations/alist_site_settings_section.dart#_AListSiteSettingsSectionState._probes':
       'AList site draft id (persisted setting)',
-  'lib/src/pages/implementations/anime_download_dialog.dart#_RelocateDialogState._controllers':
-      'row index of the dialog',
+  'lib/src/pages/implementations/download_relocate_dialog.dart#_DownloadRelocateDialogState._controllers':
+      'file index inside the torrent (row of the dialog)',
   'lib/src/pages/implementations/audiobookshelf/audiobookshelf_item_page.dart#_AudiobookshelfItemPageState._progress':
       'Audiobookshelf item id (remote)',
   'lib/src/pages/implementations/audiobookshelf_server_settings_section.dart#_AudiobookshelfServerSettingsSectionState._probes':
@@ -764,7 +764,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'browser tab id (time-based)',
 
   // ── 操作层 import 得到的文件（包） ──
-  // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号。
+  // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号（按名字
+  // 反查枚举成员的表由 `values` 推导一次，K5 字段角色登记）。
   '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':
       'static lookup table keyed by the handlebar wire name',
   '../packages/fushi_anki/lib/src/fushi_field_role.dart#FushiFieldRole._byExactName':
@@ -775,16 +776,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static lookup table keyed by the normalized Lapis field name',
   '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_MediaUploadCoordinator._states':
       'media file name',
-  // 按名字反查枚举成员的静态表：键是枚举自带的写死名字（占位符 wire、字段角色的卡片名 /
-  // Lapis 名，归一后），由 `values` 推导一次，不是给进程内对象发的号（K5 字段角色登记）。
-  '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':
-      'static handlebar wire names of the enum',
-  '../packages/fushi_anki/lib/src/fushi_field_role.dart#FushiFieldRole._byExactName':
-      'static field role names of the enum',
-  '../packages/fushi_anki/lib/src/fushi_field_role.dart#_roleByNormalizedOwnName':
-      'static field role names of the enum, normalized',
-  '../packages/fushi_anki/lib/src/lapis_preset.dart#_lapisRoleByNormalizedName':
-      'static Lapis field names of the role enum, normalized',
   '../packages/fushi_anki/lib/src/fushi_card_blocks.dart#_layoutMemo':
       'card template content hash',
   // MCP 会话：键是 `Mcp-Session-Id`（安全随机），随连接存亡。
@@ -823,6 +814,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'tracking item key (media type + library key)',
   '../packages/fushi_engine/lib/media/video/disc/disc_format.dart#DiscFormatResolver._byRoot':
       'disc root path',
+  // 下载管线的阶段处理器表：键是任务行 `stage` 列的取值（代码里固定的
+  // VideoDownloadJobStage 清单，落库的），构造时校验恰好覆盖、之后不可变。
+  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart#VideoDownloadPipelineService._stageRegistry':
+      'static VideoDownloadJobStage catalog (persisted stage column)',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_task.dart#VideoSourceScrapeBatchContext.resolvedWorks':
       'work stable key within one scrape batch',
   '../packages/fushi_engine/lib/media/video/organize/video_placement_audit.dart#_WorkSpecials.specials':
@@ -928,8 +923,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'release key of a scraped resource',
   '../packages/fushi_engine/lib/media/video/dvd/dvd_disc.dart#_ImageVideoTs._entries':
       'file name inside the disc image',
-  '../packages/fushi_engine/lib/media/video/library/cover_backfill_ledger.dart#CoverBackfillLedger._failures':
-      'video file path',
   '../packages/fushi_engine/lib/media/video/live_transcode.dart#_workGroups':
       'transcode work key (source path + profile)',
   '../packages/fushi_engine/lib/media/video/metadata/anidb_hash_identity_service.dart#AnidbHashIdentityService._hashes':
@@ -968,7 +961,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video file path',
   '../packages/fushi_engine/lib/media/video/video_library_intake.dart#VideoContentProbe._sampled':
       'video file path',
-  '../packages/fushi_engine/lib/media/video/video_library_intake.dart#_Snapshot._fingerprints':
+  '../packages/fushi_engine/lib/media/video/video_library_intake.dart#_AdmissionBatch._fingerprints':
       'video file path',
   '../packages/fushi_engine/lib/media/video/video_source_fingerprint.dart#VideoSourceFingerprint._cache':
       'absolute file path',
@@ -1068,6 +1061,33 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'native library name',
   '../packages/fushi_ffi_view/lib/src/native_library.dart#NativeLibraryLoader._loaded':
       'native library name',
+  // 第 3 批（持久化模型重构）的表：键都不是进程内发给外部的号。
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart#_FushiDbPrefsMedia._pathPrefShapes':
+      'preference key names (registry keys declaring a path shape)',
+  '../packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart#_Parsed.videos':
+      'v182 video uid read from legacy preference rows (one-shot migration)',
+  '../packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart#_Parsed.collections':
+      'collection row id (database) read from legacy preference rows',
+  '../packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart#_Parsed.tts':
+      'v182 book key read from legacy preference rows (one-shot migration)',
+  '../packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart#_Parsed.spread':
+      'v182 book key read from legacy preference rows (one-shot migration)',
+  '../packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart#_Parsed.capture':
+      'galgame exe key read from legacy preference rows (one-shot migration)',
+  '../packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart#_Parsed.surface':
+      'galgame exe key read from legacy preference rows (one-shot migration)',
+  '../packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart#_Parsed.bookmarks':
+      'v182 book key read from legacy preference rows (one-shot migration)',
+  '../packages/fushi_core/lib/src/storage/managed_area.dart#ManagedAreaTable._byRoot':
+      'StorageRootId enum (static storage roots)',
+  '../packages/fushi_engine/lib/foundation/storage_area.dart#StorageAreaRegistry._byId':
+      'static storage area ids declared in code',
+  '../packages/fushi_engine/lib/media/source_library/source_entry_store.dart#SourceEntryIndex._entries':
+      'entry path inside the source library (persisted row key)',
+  '../packages/fushi_engine/lib/storage/storage_ledger_view.dart#StorageLedgerView._byPath':
+      'normalized file path of a ledger entry',
+  'lib/src/sync/backup_service/restore.part.dart#BackupRestoreService._snapshotRebinders':
+      'static table names of the backup snapshot',
 };
 
 /// 计数器（键：`<文件>#<所在声明>:<标识符>(<规则>)`，同一个声明里同一个计数器按同一规则
@@ -1096,8 +1116,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
   'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
       'request id pairing page requests with the source runtime, in process',
-  'lib/src/media/novel/online/lnreader_manager.dart#LnReaderManager._writeFile:_tempSeq(interpolated)':
-      'temporary file name suffix',
   // hook 事件流的序号：界面按它去重 / 排序，操作层回包不带它。
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._record:_eventId(id)':
       'sequence number of in-process hook events, not on the wire',
@@ -1293,6 +1311,9 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'crash count, printed in a diagnostic report',
   'lib/src/webview/webview_death_guard.dart#WebViewDeathGuard.rebuildKey:_epoch(interpolated)':
       'webview rebuild generation used in a Key',
+  // 解不开的路径值计数：只拼进诊断日志，不是任何对象的 id（第 3 批 StoredPath）。
+  '../packages/fushi_core/lib/src/storage/stored_path_values.dart#PathValueReadDiagnostics.record:_undecodable(interpolated)':
+      'diagnostic count in a debug log line',
 };
 
 /// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<所在声明>(length id)`，同一个声明里

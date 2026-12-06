@@ -10,7 +10,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
@@ -98,7 +97,9 @@ void main() {
     expect(row.format, 'manga');
     expect(row.coverPath, 'cover.png');
     expect(
-      File(p.join(row.extractDir, 'cover.png')).existsSync(),
+      File(
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'cover.png'),
+      ).existsSync(),
       isTrue,
       reason: '封面必须落盘，否则作品页首屏就得依赖网络',
     );
@@ -126,11 +127,12 @@ void main() {
     final EpubBookRow row = await service.add(entryFor(chapters: chapters));
 
     expect(row.coverPath, isNull);
-    final List<String> coverFiles = Directory(row.extractDir)
-        .listSync()
-        .map((FileSystemEntity e) => p.basename(e.path))
-        .where((String name) => name.startsWith('cover'))
-        .toList();
+    final List<String> coverFiles =
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir))
+            .listSync()
+            .map((FileSystemEntity e) => p.basename(e.path))
+            .where((String name) => name.startsWith('cover'))
+            .toList();
     expect(
       coverFiles,
       isEmpty,
@@ -147,7 +149,12 @@ void main() {
     final EpubBookRow row = await service.add(entryFor(chapters: chapters));
 
     expect(row.coverPath, isNull);
-    expect(File(p.join(row.extractDir, 'cover.png')).existsSync(), isFalse);
+    expect(
+      File(
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'cover.png'),
+      ).existsSync(),
+      isFalse,
+    );
   });
 
   test('互联在线漫画加入书架用实际 UID 收养主合集且重复加入幂等', () async {
@@ -408,20 +415,16 @@ void main() {
     );
   });
 
-  test('选章不再清零 reader_positions（换章不丢上一章进度）', () async {
+  test('选章不动章状态（换章不丢上一章进度）', () async {
     final EpubBookRow row = await service.add(entryFor(chapters: chapters));
-    await ReaderProgressStore(database).commit(
-      LocalProgressWrite(
-        bookUid: row.uid,
-        sectionIndex: 7,
-        normCharOffset: 0,
-        charAnchor: ReaderCharAnchor.exact(0),
-      ),
-    );
-
     final OnlineMangaLibraryEntry parsed = OnlineMangaLibraryEntry.tryParse(
       row.sourceMetadata,
     )!;
+    await database.saveMangaChapterState(
+      bookUid: row.uid,
+      chapterKey: parsed.chapters[1].key,
+      lastPage: 7,
+    );
     final OnlineMangaLibraryEntry selected = await service.selectChapter(
       bookKey: row.bookKey,
       entry: parsed,
@@ -429,11 +432,12 @@ void main() {
     );
     expect(selected.currentChapter?.name, 'Chapter 2');
 
-    final ReaderPosition? position = await ReaderProgressStore(
-      database,
-    ).findByBookUid(row.uid);
+    final MangaChapterStateRow? previous = await database.getMangaChapterState(
+      bookUid: row.uid,
+      chapterKey: parsed.chapters[1].key,
+    );
     expect(
-      position?.sectionIndex,
+      previous?.lastPage,
       7,
       reason:
           'v88 前 selectChapter 会把这一行清零，于是换章即永久丢掉上一章'
@@ -479,13 +483,20 @@ void main() {
   test('新条目直接落 <下载根>/manga/<bookKey>，带 chapters/ 与占位 manga.json', () async {
     final EpubBookRow row = await service.add(entryFor(chapters: chapters));
     expect(
-      row.extractDir,
+      rootRegistry.resolveNullable(row.extractDir),
       p.join(root.path, 'anime_downloads', 'content', 'manga', row.bookKey),
       reason: '没改过下载目录时落默认下载根 <documents>/anime_downloads/content',
     );
-    expect(Directory(p.join(row.extractDir, 'chapters')).existsSync(), isTrue);
     expect(
-      File(p.join(row.extractDir, 'manga.json')).readAsStringSync(),
+      Directory(
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'chapters'),
+      ).existsSync(),
+      isTrue,
+    );
+    expect(
+      File(
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+      ).readAsStringSync(),
       '{"pages":[]}',
     );
     expect(await service.ensureBookDirectory(row), row, reason: '已在标准位置：零改动');
@@ -498,11 +509,13 @@ void main() {
       p.join(root.path, 'library', added.bookKey),
     );
     await legacy.parent.create(recursive: true);
-    await Directory(added.extractDir).rename(legacy.path);
+    await Directory(
+      rootRegistry.localPathOrEmpty(added.extractDir),
+    ).rename(legacy.path);
     File(p.join(legacy.path, 'note.txt')).writeAsStringSync('keep me');
     await database.updateEpubBookContentPaths(
       added.bookKey,
-      extractDir: legacy.path,
+      extractDir: rootRegistry.toStored(legacy.path),
     );
     final Directory staleCache = Directory(
       p.join(root.path, 'reader-cache', 'chapters', added.bookKey, 'x'),
@@ -513,18 +526,27 @@ void main() {
     );
 
     expect(
-      migrated.extractDir,
+      rootRegistry.resolveNullable(migrated.extractDir),
       p.join(root.path, 'anime_downloads', 'content', 'manga', added.bookKey),
     );
     expect(migrated.uid, added.uid, reason: '身份不变，进度零迁移');
     expect(legacy.existsSync(), isFalse, reason: '旧目录搬走，不是复制一份');
-    expect(File(p.join(migrated.extractDir, 'cover.png')).existsSync(), isTrue);
     expect(
-      File(p.join(migrated.extractDir, 'note.txt')).readAsStringSync(),
+      File(
+        p.join(rootRegistry.localPathOrEmpty(migrated.extractDir), 'cover.png'),
+      ).existsSync(),
+      isTrue,
+    );
+    expect(
+      File(
+        p.join(rootRegistry.localPathOrEmpty(migrated.extractDir), 'note.txt'),
+      ).readAsStringSync(),
       'keep me',
     );
     expect(
-      Directory(p.join(migrated.extractDir, 'chapters')).existsSync(),
+      Directory(
+        p.join(rootRegistry.localPathOrEmpty(migrated.extractDir), 'chapters'),
+      ).existsSync(),
       isTrue,
     );
     expect(

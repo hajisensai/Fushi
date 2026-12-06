@@ -23,10 +23,12 @@ void main() {
     LocaleSettings.setLocale(AppLocale.zhCn);
     database = FushiDatabase.forTesting(NativeDatabase.memory());
     await database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('show-e1'),
         title: Value<String>('Show S01E01'),
-        videoPath: Value<String>('D:/Show/Show S01E01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/Show/Show S01E01.mkv'),
+        ),
       ),
     );
     collectionId = await database.createMediaCollection(

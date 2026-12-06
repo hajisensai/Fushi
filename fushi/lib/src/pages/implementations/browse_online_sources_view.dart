@@ -155,14 +155,16 @@ class _BrowseOnlineSourcesViewState
   /// BUG-513 同款纪律：AppModel 在 initState 捕获，async gap 之后不再 `ref.read`。
   late final AppModel _appModel = ref.read(appProvider);
 
-  /// 视频源扩展（Aniyomi）的管理器：`AppModel.animeMihonManager` 在没有 Mihon
+  /// 视频源扩展（Aniyomi）的管理器：`OnlineSourcesHost.animeMihonManager` 在没有 Mihon
   /// 宿主的平台会抛 [UnsupportedError]，所以先过门再取。
-  MihonManager? get _animeManager =>
-      OnlineSourceKind.anime.isAvailable ? _appModel.animeMihonManager : null;
+  MihonManager? get _animeManager => OnlineSourceKind.anime.isAvailable
+      ? _appModel.onlineSourcesHost.animeMihonManager
+      : null;
 
   /// 小说源（LNReader 插件）的管理器：过了合规门 + 运行时平台门才取。
-  LnReaderManager? get _novelManager =>
-      OnlineSourceKind.novel.isAvailable ? _appModel.lnReaderManager : null;
+  LnReaderManager? get _novelManager => OnlineSourceKind.novel.isAvailable
+      ? _appModel.onlineSourcesHost.lnReaderManager
+      : null;
 
   /// 点已启用的视频源进它的浏览页（与漫画源同一个页面，按 manager.kind 分派）。
   void _openAnimeSource(MangaOnlineSourceRow source) {

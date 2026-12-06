@@ -156,7 +156,7 @@ void main() {
       );
       expect(
         src,
-        contains('appModel.lowMemoryMode'),
+        contains('appModel.prefsRepo.lowMemoryMode'),
         reason: 'low-memory budget threaded into the controller',
       );
       expect(

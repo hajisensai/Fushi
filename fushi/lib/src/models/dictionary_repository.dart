@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -10,6 +9,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
 
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
     show SyncRepository, remoteDictionaryLookupHostIdsOf;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -437,7 +437,8 @@ class DictionaryRepository {
     return (order: nextDictionaryOrder, hiddenLanguages: const <String>[]);
   }
 
-  /// 「下载到本机」刚把 [hostId] 上的 [name] 装进本机之后：本机这一行接替那条目录行
+  /// 「下载到本机」刚把 [scope] 那台 host 上的 [name] 装进本机之后（键经
+  /// `SyncRepository.updateHostKeyedState` 规范化，与目录行同一口径）：本机这一行接替那条目录行
   /// 的 `order` 与开关（同 [placementForImport] 对文件导入的规则）。
   ///
   /// 下载走的是同步包导入（`SyncAssetPackageService.importDictionaryPackage`），包里
@@ -445,10 +446,11 @@ class DictionaryRepository {
   /// 另一个配置，照搬会让这本词典跳到管理页的随机位置。这里按本机目录行改写这两列
   /// （折叠 / 语言覆盖照原样写回），没有目录行（还没刷新过）就不动。返回是否改了。
   static Future<bool> adoptCatalogPlacement(
-    FushiDatabase db, {
-    required String hostId,
+    HostKeyedScope scope, {
     required String name,
   }) async {
+    final FushiDatabase db = scope.db;
+    final String hostId = scope.key;
     RemoteDictionaryMetaRow? catalogRow;
     for (final RemoteDictionaryMetaRow r
         in await db.getAllRemoteDictionaryMetadata()) {
@@ -719,9 +721,16 @@ class DictionaryRepository {
   /// 已启用且开着「用这台服务器查词典」）。随服务器词典一起装载 / 重读——主进程跟随
   /// 配对列表广播（RemoteDictionaryCatalogService），弹窗进程在
   /// [reloadMetadataIfChangedInDb] 里对账。远端查词的总闸
-  /// （`AppModel.remoteLookupEnabled`）就从这里派生，没有单独的全局开关。
+  /// （[remoteLookupEnabled]）就从这里派生，没有单独的全局开关。
   Set<String> get remoteLookupHostIds =>
       (_loadedRemoteSnapshot ?? (throw _notLoaded())).hosts;
+
+  /// 远端词典查词的总闸：**派生值**，至少一台已配对 host 开着「用这台服务器查词典」
+  /// （[remoteLookupHostIds]，即 [remoteDictionaryLookupHostIdsOf] 口径）才为 true。
+  /// 用户拍板（2026-11-09）删掉了与每台 host 开关重复的全局开关；存量偏好
+  /// `remote_lookup_enabled` 只剩一次性迁移读它
+  /// （`PreferencesRepository.settleRemoteLookupHostSwitches`），没有任何 UI 再写它。
+  bool get remoteLookupEnabled => remoteLookupHostIds.isNotEmpty;
 
   /// 读服务器词典目录行与此刻参与查词的 host（配对列表是同一个库里的偏好，见
   /// [remoteDictionaryLookupHostIdsOf]）。
@@ -730,7 +739,7 @@ class DictionaryRepository {
       await _db.getAllRemoteDictionaryMetadata(),
     )..sort(_compareRemoteRows);
     final Set<String> hosts = remoteDictionaryLookupHostIdsOf(
-      await SyncRepository(_db).getFushiClientUrls(),
+      await SyncRepository(_db).getHostIdentityBook(),
     );
     return (rows: rows, hosts: hosts);
   }
@@ -1076,6 +1085,27 @@ class DictionaryRepository {
       }
       await _commitDictionaries(updated);
     });
+  }
+
+  /// 启动期类型自愈（`AppModel._migrateDictionaryTypes`）的一次探测结论落库：不等写完
+  /// （写入经 [_writeMetadata] 串行，逐本落、不攒到最后，中途退出也不丢已探过的标记），
+  /// 失败按 [logSource] 留痕、不抛。
+  ///
+  /// [update] 用 copyWith 而不是 new：构造器漏填的用户设置列会被 `_dictionaryToCompanion`
+  /// 显式写成 NULL（不是 absent），这里只想换 type / metadata，逐字段重建会把用户手动指定的
+  /// 内容语言和改名一起抹掉。
+  void recordTypeProbe(
+    String name,
+    Dictionary Function(Dictionary current) update, {
+    required String logSource,
+  }) {
+    unawaited(
+      updateDictionaryMetadata(<String, Dictionary? Function(Dictionary)>{
+        name: update,
+      }).catchError((Object error, StackTrace stack) {
+        ErrorLogService.instance.log(logSource, error, stack);
+      }),
+    );
   }
 
   /// 管理页重排的写入：[newDictionaries] 带着新的 [Dictionary.order]；
@@ -1965,7 +1995,7 @@ Future<List<DecodedDictionaryHistoryResult>> decodeDictionaryHistoryResults(
 ) async {
   // 没有历史（新装 / 清空过）不值得起 isolate。
   if (jsons.isEmpty) return const <DecodedDictionaryHistoryResult>[];
-  return Isolate.run(() {
+  return runIsolateWithRoots(() {
     final List<DecodedDictionaryHistoryResult> out =
         <DecodedDictionaryHistoryResult>[];
     for (final String json in jsons) {
@@ -2004,7 +2034,7 @@ typedef DictionaryPopupCacheEntry = ({String popupJson, int bestLength});
 /// 连接）拖过 isolate 边界。结果经 `Isolate.exit` 回传，不再拷贝。
 Future<List<String>> encodeDictionaryHistoryResults(
   List<DictionarySearchResult> results,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => <String>[for (final DictionarySearchResult r in results) r.toJson()],
   debugName: 'fushi-dict-history-json',
 );
@@ -2118,7 +2148,7 @@ class RemoteDictionaryHostSource {
     required this.catalog,
   });
 
-  /// [remoteDictionaryHostIdOf] 口径的 host 身份。
+  /// [HostIdentity.key]（host 身份）。
   final String hostId;
 
   /// 展示名（配对记下的设备名，没有时用地址）。

@@ -66,12 +66,30 @@ void main() {
         final String source = File('$directory$file').readAsStringSync();
         expect(
           source,
-          isNot(contains('_findCueForOffset(data.normalizedOffset!')),
+          isNot(contains('MatchableOffset(data.normalizedOffset!')),
         );
-        // 音频坐标选区在两个文件里都要写：歌词分支在 lookup.part 自己写，正文
-        // 选区在 chrome.part 的共用写点里写。
-        expect(source, contains('_cacheMatchableSelection(data)'));
       }
+      // 音频坐标选区归 ReaderSelectionController：正文选区（chrome.part 的共用写点经
+      // adoptSelectionData）与歌词点词（lookup.part 经 adoptLyricsTap）都从 payload 的
+      // matchable 坐标取，不拿学习单位坐标冒充。
+      expect(
+        File('${directory}chrome.part.dart').readAsStringSync(),
+        contains('_selection.adoptSelectionData(data,'),
+      );
+      expect(
+        File('${directory}lookup.part.dart').readAsStringSync(),
+        contains('_selection.adoptLyricsTap(data);'),
+      );
+      final String selection = File(
+        '${directory}controllers/reader_selection_controller.dart',
+      ).readAsStringSync();
+      final String adoptMatchable = selection.substring(
+        selection.indexOf('  void _adoptMatchable(ReaderSelectionData data) {'),
+        selection.indexOf('  Object get imagesOwner'),
+      );
+      expect(adoptMatchable, contains('data.matchableOffset'));
+      expect(adoptMatchable, contains('data.sentenceMatchableOffset'));
+      expect(adoptMatchable, isNot(contains('normalizedOffset')));
       // 查词 / 选区操作条的 cue 回退共用 chrome.part 的 [_cueForSelectionData]；
       // 偏移域在它的函数体里钉（见下）。tap 查词经共用写点
       // `_applyLookupStateFromSelectionData` 取 cue（BUG-4824），不自己解析。
@@ -94,27 +112,25 @@ void main() {
         helperAt,
         chrome.indexOf('\n  }\n', helperAt),
       );
-      expect(
-        helper,
-        contains('_findCueForOffset(MatchableOffset(data.matchableOffset!)'),
-      );
+      expect(helper, contains('_audioCues.cueForOffset('));
+      expect(helper, contains('MatchableOffset(data.matchableOffset!)'));
       expect(helper, isNot(contains('normalizedOffset')));
       final String audio = File(
         '${directory}audiobook.part.dart',
       ).readAsStringSync();
-      final String span = audio.substring(
-        audio.indexOf('  ({int offset, int length})? _miningSpanRange()'),
-        audio.indexOf('  AudioPlaybackRange? _sentenceAudioRangeFor('),
+      final String span = selection.substring(
+        selection.indexOf('  ({int offset, int length})? get matchableSpan {'),
+        selection.indexOf('  /// 关弹窗 / 清查词结果'),
       );
-      expect(span, contains('_cachedMatchableSentenceRange'));
-      expect(span, contains('_cachedMatchableSelectionRange'));
-      expect(span, isNot(contains('_cachedSentenceRange')));
-      expect(span, isNot(contains('_cachedSelectionRange')));
+      expect(span, contains('_matchableSentenceRange'));
+      expect(span, contains('_matchableSelectionRange'));
+      expect(span, isNot(contains(' _sentenceRange')));
+      expect(span, isNot(contains(' _selectionRange')));
       final String export = audio.substring(
         audio.indexOf('  _buildAudiobookClipPlan('),
         audio.indexOf('    final String sentence = resolvedSelection.text;'),
       );
-      expect(export, contains('_cachedMatchableSelectionRange'));
+      expect(export, contains('_selection.matchableSelectionRange'));
     },
   );
 }

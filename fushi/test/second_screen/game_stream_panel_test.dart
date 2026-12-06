@@ -17,6 +17,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/real_until.dart';
 
 const SecondScreenDisplayInfo _bottomScreen = SecondScreenDisplayInfo(
   id: 2,
@@ -739,9 +740,10 @@ void main() {
               '{"searchTerm":"猫","pad":"$pad","kanjiResults":[{"strokes":"x"}]}',
         ).encode(),
       );
-      for (int i = 0; i < 200 && reported.length < 2; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () => reported.length >= 2,
+        what: 'the background-decoded failure reported',
+      );
       expect(reported, hasLength(2));
       expect(reported.last.exception, isA<FormatException>());
       expect(controller.result, isNull);

@@ -63,6 +63,15 @@ String? aggregateSnapshotDeviceOf(String name) {
 /// 快照出境（换一台设备恢复备份不得替那台设备打开历史外流）。
 const String kSyncWebHistoryPrefKey = 'sync_web_history_enabled';
 
+/// 本端上次成功上传的聚合快照内容哈希的键基名（设备本地，纯缓存：丢了最多多传一次）。
+/// 按通道分槽（BUG-1580，完整键 `SyncChannelScope.key`）；解耦前的全局键不做迁移——
+/// 纯缓存，代价上限是升级后每条通道多传一次快照，而快照写入本身是幂等的。
+///
+/// 公开只为让 app 的偏好登记表（`SyncRepository.perChannelPrefBases`）登记它：每轮
+/// 聚合上传都写一次，是不抬 `prefs_version` 的状态键。
+const String kAggregateLastPushedHashPrefBase =
+    'sync_aggregate_last_pushed_hash';
+
 /// 读 [kSyncWebHistoryPrefKey]（缺行为 false）。
 Future<bool> readWebHistorySyncEnabled(FushiDatabase db) =>
     db.getPrefTyped<bool>(kSyncWebHistoryPrefKey, false);
@@ -342,12 +351,7 @@ class AggregateSyncService {
     return body;
   }
 
-  /// 本端上次成功上传的聚合快照内容哈希（设备本地，纯缓存：丢了最多多传一次）。
-  /// 按通道分槽（BUG-1580）；解耦前的全局键不做迁移——纯缓存，代价上限是升级后
-  /// 每条通道多传一次快照，而快照写入本身是幂等的。
-  static const String _kLastPushedHashBase = 'sync_aggregate_last_pushed_hash';
-
-  String get _lastPushedHashKey => scope.key(_kLastPushedHashBase);
+  String get _lastPushedHashKey => scope.key(kAggregateLastPushedHashPrefBase);
 
   /// FNV-1a（64 位）。不是安全哈希，只用来判「内容变没变」，需要的只有确定性和零
   /// 依赖；碰撞的后果是漏传一次快照，概率 2^-64 量级。
@@ -538,7 +542,7 @@ class AggregateSyncService {
   /// client 对比弹窗：host 报文体里每本书（按标题）的阅读统计条数。解码在后台
   /// isolate，只回小表。顶层不是 object 当空快照；非法 JSON 抛 [FormatException]。
   static Future<Map<String, int>> readingStatCountsByTitle(Uint8List body) =>
-      Isolate.run<Map<String, int>>(() {
+      runIsolateWithRoots<Map<String, int>>(() {
         final AggregateSnapshot? snapshot = decodeAggregateWireSnapshot(body);
         final Map<String, int> counts = <String, int>{};
         for (final ReadingStatRecord r

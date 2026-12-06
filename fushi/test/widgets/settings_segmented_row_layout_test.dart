@@ -3,7 +3,7 @@
 // 撑满整行；任何宽度下都不出现「分段只占左边一小块、右边空着」。MD3 与 Apple
 // （玻璃）两套设计系统都钉住。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';

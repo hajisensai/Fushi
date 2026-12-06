@@ -273,7 +273,11 @@ void main() {
       expect(backend, isA<UnavailableTorrentBackend>());
       final TorrentProbeOutcome probe = await backend.probeConnection();
       expect(probe.ok, isFalse);
-      expect(await backend.listTorrents(), isEmpty);
+      // 列不出来按契约抛，不折叠成「确实没有」。
+      await expectLater(
+        backend.listTorrents(),
+        throwsA(isA<TorrentBackendUnreachable>()),
+      );
       backend.close();
     });
 

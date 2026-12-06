@@ -9,6 +9,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -39,18 +40,27 @@ import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_chrome_layer.dart'
+    show showMangaPageJumpDialog;
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import '../helpers/real_until.dart';
 
 /// 暴露内存库的测试 [AppModel]：漫画页 post-frame 的 `_loadBook` 无需真实后端即可
 /// 查询。弹窗布局 getter 照 base_source_page 系测试惯例覆写（热槽 seed 会读）。
 class _MangaTestAppModel extends AppModel {
   _MangaTestAppModel(this._db) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _MangaTestAppModelTheme();
     // 偏好与来源偏好（覆盖标题、阅读器设置）落在同一份内存库上；调用方先装载
     // `db.prefsCore`。生产里两者由初始化接好（偏好装载 + 库会话接来源）。
     wirePreferencesForTesting(PreferencesRepository(_db));
@@ -62,6 +72,24 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
+
+  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
+  @override
+  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
+      MangaControlLayout.defaults;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MangaTestAppModelPrefs
+            ? prefsRepo
+            : _MangaTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_MangaTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MangaTestAppModelPrefs extends PreferencesRepository {
+  _MangaTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get lowMemoryMode => false;
@@ -77,8 +105,6 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
 
   @override
   String get mangaSpreadPreference => 'auto';
@@ -115,11 +141,6 @@ class _MangaTestAppModel extends AppModel {
   @override
   bool get mangaChromeFloating => false;
 
-  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
-  @override
-  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
-      MangaControlLayout.defaults;
-
   @override
   bool get mangaVolumeKeyPaging => false;
 
@@ -136,6 +157,12 @@ class _MangaTestAppModel extends AppModel {
   String get mangaOcrLensLanguage => 'ja';
 }
 
+/// [_MangaTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MangaTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
 /// 进入即整卷识别（自动模式）用的 fake：触发方式默认 automatic，引擎偏好可选。
 class _AutoOcrAppModel extends _MangaTestAppModel {
   _AutoOcrAppModel(super.db, {required this.engine});
@@ -143,11 +170,26 @@ class _AutoOcrAppModel extends _MangaTestAppModel {
   final String engine;
 
   @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AutoOcrAppModelPrefs
+            ? prefsRepo
+            : _AutoOcrAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_AutoOcrAppModel] 在 [_MangaTestAppModelPrefs] 之上再覆写的成员。
+class _AutoOcrAppModelPrefs extends _MangaTestAppModelPrefs {
+  _AutoOcrAppModelPrefs(super.base, this._app);
+
+  final _AutoOcrAppModel _app;
+
+  @override
   MangaReaderPreferences get mangaReaderPreferences =>
       const MangaReaderPreferences();
 
   @override
-  String get mangaOcrEnginePreference => engine;
+  String get mangaOcrEnginePreference => _app.engine;
 }
 
 /// 系统 OCR / Lens 的「识别一页」fake：整卷编排是真的 `MangaOcrVolume`，这里记下
@@ -231,6 +273,19 @@ class _NoPlayServicesSetup implements SystemOcrModelSetup {
 /// 悬浮顶栏偏好开的 fake。
 class _FloatingChromeAppModel extends _MangaTestAppModel {
   _FloatingChromeAppModel(super.db);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FloatingChromeAppModelPrefs
+            ? prefsRepo
+            : _FloatingChromeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_FloatingChromeAppModel] 在 [_MangaTestAppModelPrefs] 之上再覆写的成员。
+class _FloatingChromeAppModelPrefs extends _MangaTestAppModelPrefs {
+  _FloatingChromeAppModelPrefs(super.base);
 
   @override
   bool get mangaChromeFloating => true;
@@ -342,7 +397,7 @@ String _mangaJson({bool recognized = false}) {
         'url': 'p001.jpg',
         'width': 100,
         'height': 150,
-        // recognized：首页带一个文字块 = 整卷流程识别过（_volumeOcrSettled）。
+        // recognized：首页带一个文字块 = 整卷流程识别过（MangaReaderOcrController.volumeSettled）。
         'blocks': <Object?>[
           if (recognized)
             <String, Object?>{
@@ -446,21 +501,21 @@ void main() {
           bookKey: bookKey,
           title: 'テスト漫画',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
           format: const Value<String>('manga'),
         ),
       );
-      // 预存进度：第 2 页（0-based sectionIndex=1，charOffset 显式 0）。
-      // v82：进度键 = epub_books.uid（insertEpubBook 自动生成，取回换算）。
+      // 预存进度：第 2 页（0-based sectionIndex=1）。本地卷的书级进度经书级进度仓落本地卷
+      // 那一章的状态（设计 §3.9）。
       await ReaderProgressStore(db).commit(
         LocalProgressWrite(
           bookUid: (await db.resolveEpubBookUid(bookKey))!,
           sectionIndex: 1,
           normCharOffset: 0,
-          charAnchor: ReaderCharAnchor.exact(0),
+          charAnchor: const ReaderCharAnchor.exact(0),
         ),
       );
 
@@ -498,6 +553,91 @@ void main() {
     );
   });
 
+  // BUG-5655 在漫画阅读器上的等价能力（合并收口）：本地卷的书级进度归书级进度仓，阅读器
+  // 开着时别的写者（互联落地 / host 收 PUT / 云同步）落进来，没翻过的阅读器跟过去，关书
+  // flush 也不把它盖回去。
+  testWidgets('本地卷开着时外部落地：没翻过就跟过去，关书不盖回', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
+    addTearDown(db.close);
+    final _MangaTestAppModel appModel = _MangaTestAppModel(db);
+    final Directory bookDir = Directory.systemTemp.createTempSync(
+      'manga_page_landing_',
+    );
+    addTearDown(() {
+      if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
+    });
+    File(p.join(bookDir.path, 'manga.json')).writeAsStringSync(_mangaJson());
+    Directory(p.join(bookDir.path, 'images')).createSync();
+    File(p.join(bookDir.path, 'images', 'p001.jpg')).writeAsBytesSync(<int>[1]);
+    File(p.join(bookDir.path, 'images', 'p002.jpg')).writeAsBytesSync(<int>[2]);
+    const String bookKey = 'landing-manga';
+    final Finder currentPage = find.byKey(
+      const ValueKey<String>('manga_slider_current_page'),
+    );
+    await tester.runAsync(() async {
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: bookKey,
+          epubPath: 'manga.json',
+          extractDir: rootRegistry.toStored(bookDir.path),
+          chapterCount: 2,
+          chaptersJson: '[]',
+          importedAt: DateTime.now().millisecondsSinceEpoch,
+          format: const Value<String>('manga'),
+        ),
+      );
+      final String uid = (await db.resolveEpubBookUid(bookKey))!;
+      final ReaderProgressStore store = ReaderProgressStore(db);
+      await store.commit(
+        LocalProgressWrite(
+          bookUid: uid,
+          sectionIndex: 1,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+        ),
+      );
+      final ReaderPosition opened = (await store.findByBookUid(uid))!;
+
+      await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
+      await _untilContentReady(tester);
+      expect(tester.widget<Text>(currentPage).data, '2');
+
+      // 另一台设备读回第 1 页，经进度仓落到本机（与阅读器同一个入口）。
+      final ReaderProgressOutcome landed = await store.commit(
+        AdoptedProgressWrite(
+          bookUid: uid,
+          sectionIndex: 0,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+          sourceStamp: opened.updatedAt + 1,
+          guard: DecidedAgainst(opened.updatedAt),
+        ),
+      );
+      expect(landed.written, isTrue);
+      await untilRealAsync(() async {
+        await tester.pump();
+        return tester.widget<Text>(currentPage).data == '1';
+      }, what: 'reader followed the external landing to page 1');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await ExitFlushRegistry.instance.flushAll();
+      expect((await store.findByBookUid(uid))?.sectionIndex, 0);
+      expect(
+        (await db.getMangaChapterState(
+          bookUid: uid,
+          chapterKey: kLocalVolumeChapterKey,
+        ))?.lastPage,
+        0,
+      );
+      expect(await db.getAllReaderPositions(), isEmpty);
+    });
+  });
+
   testWidgets(
     'card source opens the requested page without writing reading progress',
     (WidgetTester tester) async {
@@ -531,7 +671,7 @@ void main() {
             bookKey: bookKey,
             title: bookKey,
             epubPath: 'manga.json',
-            extractDir: directory.path,
+            extractDir: rootRegistry.toStored(directory.path),
             chapterCount: 2,
             chaptersJson: '[]',
             importedAt: 1,
@@ -539,13 +679,14 @@ void main() {
           ),
         );
         final String uid = (await db.resolveEpubBookUid(bookKey))!;
+        // 书级视图（单章作品 = 那一章状态的投影）经进度仓读。
         final ReaderProgressStore positions = ReaderProgressStore(db);
         await positions.commit(
           LocalProgressWrite(
             bookUid: uid,
             sectionIndex: 0,
             normCharOffset: 0,
-            charAnchor: ReaderCharAnchor.exact(0),
+            charAnchor: const ReaderCharAnchor.exact(0),
           ),
         );
         final ReaderPosition? original = await positions.findByBookUid(uid);
@@ -628,7 +769,7 @@ void main() {
           bookKey: bookKey,
           title: '整卷 OCR テスト',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -769,7 +910,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -857,7 +998,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -962,7 +1103,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1085,7 +1226,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1149,7 +1290,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 2,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1289,7 +1430,7 @@ void main() {
           bookKey: bookKey,
           title: 'ocr registry book',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1389,7 +1530,7 @@ void main() {
           bookKey: bookKey,
           title: 'ocr cancel button book',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1490,7 +1631,7 @@ void main() {
           bookKey: bookKey,
           title: 'ocr remote phase book',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: 2,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1657,32 +1798,51 @@ void main() {
     });
   });
 
-  test('webtoon 进度经 ReaderPositions 写穿：charOffset 千分比往返', () async {
+  test('webtoon 进度经书级进度仓写穿本地卷那一章：页内千分比往返', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     await db.prefsCore.load();
     addTearDown(db.close);
     const String bookKey = 'webtoon_book';
-    final ReaderProgressStore repo = ReaderProgressStore(db);
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: bookKey,
+        title: bookKey,
+        epubPath: 'manga.json',
+        extractDir: rootRegistry.toStored('/tmp/$bookKey'),
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 1,
+        format: const Value<String>('manga'),
+      ),
+    );
+    final String uid = (await db.resolveEpubBookUid(bookKey))!;
+    final ReaderProgressStore store = ReaderProgressStore(db);
 
-    // 页面的落库口径：sectionIndex=页码、normCharOffset=0、charOffset=千分比。
-    await repo.commit(
+    // 页面的落库口径：sectionIndex=页码、normCharOffset=0、charOffset=页内千分比。
+    await store.commit(
       LocalProgressWrite(
-        bookUid: bookKey,
+        bookUid: uid,
         sectionIndex: 3,
         normCharOffset: 0,
         charAnchor: ReaderCharAnchor.exact(
-          MangaFushiPage.webtoonFractionToCharOffset(0.75),
+          mangaWebtoonFractionToCharOffset(0.75),
         ),
       ),
     );
-    final ReaderPosition? restored = await repo.findByBookUid(bookKey);
+    final ReaderPosition? restored = await store.findByBookUid(uid);
     expect(restored, isNotNull);
     expect(restored!.sectionIndex, 3);
     expect(
-      MangaFushiPage.charOffsetToWebtoonFraction(restored.charOffset),
+      mangaCharOffsetToWebtoonFraction(restored.charOffset),
       0.75,
       reason: 'webtoon 页内滚动位置必须经 charOffset 千分比写穿并无损恢复',
     );
+    // 单章作品的书级进度就是它那一章的状态（设计 §3.9），reader_positions 不留漫画行。
+    final MangaChapterProgress? chapter = await MangaProgressStore(
+      db,
+    ).chapter(bookUid: uid, chapterKey: kLocalVolumeChapterKey);
+    expect(chapter?.page, 3);
+    expect(await db.getAllReaderPositions(), isEmpty);
   });
 
   group('键位经注册表解析后的上下文门控（inputActionForShortcut）', () {
@@ -1691,7 +1851,7 @@ void main() {
     // 当前上下文该不该执行」这层——它承载了本页与阅读器最关键的行为差异。
     test('查词弹窗显示时左右方向键仍翻页（关弹窗并翻页）', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: true,
           dictionaryShown: true,
@@ -1704,7 +1864,7 @@ void main() {
 
     test('Escape（mangaDismissDict）仅在弹窗可见时消费', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaDismissDict,
           crossPageStep: false,
           dictionaryShown: true,
@@ -1713,7 +1873,7 @@ void main() {
         MangaReaderInputAction.dismissDictionary,
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaDismissDict,
           crossPageStep: false,
           dictionaryShown: false,
@@ -1726,7 +1886,7 @@ void main() {
 
     test('弹窗可见时非方向键（空格等）让位给词典', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: false,
           dictionaryShown: true,
@@ -1739,7 +1899,7 @@ void main() {
 
     test('webtoon 模式：纵向键交原生竖滚，左右方向键仍翻页', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: false,
           dictionaryShown: false,
@@ -1749,7 +1909,7 @@ void main() {
         reason: 'webtoon 每页 width:100vw，纵向键属 WebView 原生滚动',
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.mangaPageForward,
           crossPageStep: true,
           dictionaryShown: false,
@@ -1762,7 +1922,7 @@ void main() {
 
     test('未绑定动作 / 非本 scope 动作不产生输入', () {
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: null,
           crossPageStep: true,
           dictionaryShown: false,
@@ -1771,7 +1931,7 @@ void main() {
         isNull,
       );
       expect(
-        MangaFushiPage.inputActionForShortcut(
+        mangaInputActionForShortcut(
           action: ShortcutAction.readerPageForward,
           crossPageStep: false,
           dictionaryShown: false,
@@ -1785,15 +1945,15 @@ void main() {
 
   test('查词弹窗外的滚轮按主轴解析前后翻页', () {
     expect(
-      MangaFushiPage.wheelInputAction(const Offset(0, 120)),
+      mangaWheelInputAction(const Offset(0, 120)),
       MangaReaderInputAction.next,
     );
     expect(
-      MangaFushiPage.wheelInputAction(const Offset(-120, 1)),
+      mangaWheelInputAction(const Offset(-120, 1)),
       MangaReaderInputAction.previous,
     );
     expect(
-      MangaFushiPage.wheelInputAction(const Offset(0, 1)),
+      mangaWheelInputAction(const Offset(0, 1)),
       isNull,
       reason: '过滤触控板噪声',
     );
@@ -1804,7 +1964,7 @@ void main() {
     // IME 组字 / 输入框」三条判据，会吞 Ctrl+方向键和词典搜索框里的方向键）。
     // JS 本身的通用不变式由 test/focus/webview_key_bridge_test.dart 守，这里只钉
     // 本页特有的接线：键表、幂等、独占、不转发长按。
-    final String script = MangaFushiPage.navigationKeyBridgeScript;
+    final String script = mangaNavigationKeyBridgeScript;
     expect(
       script,
       contains('__fushiKeyBridgeInstalled_onMangaNavigationKey'),

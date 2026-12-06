@@ -401,7 +401,7 @@ Future<void> _importDemoDictionaries(AppModel appModel) async {
   for (final File zip in zips) {
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: zip,
         progressNotifier: progress,
         onImportSuccess: () {},
@@ -411,7 +411,7 @@ Future<void> _importDemoDictionaries(AppModel appModel) async {
     }
   }
   debugPrint(
-    '[site-preview] dictionaries=${appModel.dictionaries.length}'
+    '[site-preview] dictionaries=${appModel.dictRepo.dictionaries.length}'
     ' (zips=${zips.length})',
   );
 }
@@ -501,7 +501,7 @@ Future<void> _sceneVideo(_Ctx c) async {
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(title),
-      videoPath: Value(video.absolute.path),
+      videoPath: Value(rootRegistry.toStored(video.absolute.path)),
     ),
   );
 
@@ -658,7 +658,7 @@ Future<void> _sceneAudiobook(_Ctx c) async {
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: 'srt',
-    path: audio.path,
+    path: rootRegistry.toStored(audio.path),
   );
   await repo.replaceAudio(bookKey: bookKey, audioPaths: <String>[audio.path]);
   await repo.saveCues(bookKey: bookKey, cues: audioCues);
@@ -675,7 +675,8 @@ Future<void> _sceneAudiobook(_Ctx c) async {
     timeout: const Duration(seconds: 60),
     what: '阅读器正文就绪',
   );
-  AudiobookPlayerController? ctrl() => c.appModel.audiobookSession.controller;
+  AudiobookPlayerController? ctrl() =>
+      c.appModel.audiobookHost.audiobookSession.controller;
   await _waitFor(
     tester,
     () => (ctrl()?.chapterCueCount ?? 0) > 0,
@@ -814,7 +815,7 @@ Future<void> _sceneManga(_Ctx c) async {
       bookKey: bookKey,
       title: 'ドラえもん',
       epubPath: 'manga.json',
-      extractDir: dir.path,
+      extractDir: rootRegistry.toStored(dir.path),
       chapterCount: payloadPages.length,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1121,10 +1122,10 @@ void main() {
       await launchFushiTestApp();
       expect(await waitForHome(tester), isTrue, reason: '主页应在 90s 内出现');
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setAppThemeKey('m3-baseline');
-      await appModel.setBrightnessMode('light');
-      await appModel.setOnboardingFinished(value: true);
-      await appModel.setOnboardingHomeCardDismissed(value: true);
+      await appModel.themeNotifier.setAppThemeKey('m3-baseline');
+      await appModel.themeNotifier.setBrightnessMode('light');
+      await appModel.prefsRepo.setOnboardingFinished(value: true);
+      await appModel.prefsRepo.setOnboardingHomeCardDismissed(value: true);
       // 视频库顶上「配置可选在线服务」横幅（缺 API key 的提示）不进官网截图。
       await appModel.prefsRepo.dismissVideoOnlineServicesSetup();
       await _hold(tester, const Duration(seconds: 2));

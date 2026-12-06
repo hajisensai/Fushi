@@ -39,14 +39,14 @@ import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
 import 'package:fushi/src/reader/ttu_toc_flatten.dart'
     show resolveCurrentTocEntry;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/reader/reader_panel_skin.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 /// 「信息卡固定 + tab 内容独立滚动」形态所需的最小可用高度（dp）。
@@ -355,23 +355,13 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
                 DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.all(
-                      Radius.circular(isGlassDesign(context) ? 10 : 20),
+                      Radius.circular(ReaderPanelSkin.of(context).coverRadius),
                     ),
-                    boxShadow: isGlassDesign(context)
-                        ? const <BoxShadow>[]
-                        : <BoxShadow>[
-                            BoxShadow(
-                              color: theme.colorScheme.shadow.withValues(
-                                alpha: 0.28,
-                              ),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
+                    boxShadow: ReaderPanelSkin.of(context).coverShadows,
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.all(
-                      Radius.circular(isGlassDesign(context) ? 10 : 20),
+                      Radius.circular(ReaderPanelSkin.of(context).coverRadius),
                     ),
                     // NSFW 书（祖先挂了要模糊的 [ShelfCoverNsfw]）封面打模糊。
                     child: NsfwCoverBlur(
@@ -463,7 +453,6 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     AudiobookPlayerController ctrl,
     Color fg,
   ) {
-    final bool glass = isGlassDesign(context);
     final Duration dur = ctrl.totalDuration;
     final int durMs = dur.inMilliseconds;
     final Duration pos = Duration(
@@ -485,79 +474,83 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
         (back: const <double>[], forward: const <double>[]);
     final ColorScheme scheme = theme.colorScheme;
     final ButtonStyle flat = IconButton.styleFrom(foregroundColor: fg);
+    Widget slider(SliderThemeData data, {required bool? year2023}) =>
+        SliderTheme(
+          data: data,
+          child: FushiSlider(
+            key: const ValueKey<String>('fushi_audiobook_panel_slider'),
+            value: value,
+            ticks: ticks,
+            year2023: year2023,
+            label: _formatDuration(pos),
+            onChangeStart: durMs > 0
+                ? (double v) => setState(() => _dragMs = (v * durMs).round())
+                : null,
+            onChanged: durMs > 0
+                ? (double v) => setState(() => _dragMs = (v * durMs).round())
+                : null,
+            onChangeEnd: durMs > 0
+                ? (double v) {
+                    setState(() => _dragMs = null);
+                    unawaited(ctrl.seekGlobalMs((v * durMs).round()));
+                  }
+                : null,
+          ),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         // M3E：粗轨道滑块（S 档 24，竖条把手、按下变窄、拖动时时间气泡），章节刻度
-        // 与跳转落点刻度画在同一条轨道上；Apple 保持细轨道 iOS 滑块。
-        Builder(
-          builder: (BuildContext context) {
+        // 与跳转落点刻度画在同一条轨道上；Apple 保持细轨道 iOS 滑块（year2023 跟主题）。
+        FushiSkinSwitch(
+          apple: (BuildContext context) {
             final SliderThemeData base = SliderTheme.of(context);
-            final SliderThemeData data = glass
-                ? base.copyWith(
-                    trackHeight: 3,
-                    trackShape: ReaderAudiobookChapterTrackShape(
-                      fractions: ticks,
-                      tickColor: fg.withValues(alpha: 0.55),
-                      jumpBack: jumps.back,
-                      jumpForward: jumps.forward,
-                      jumpBackColor: scheme.tertiary,
-                      jumpForwardColor: scheme.secondary,
-                      jumpHaloColor: scheme.surface,
-                    ),
-                    thumbShape: const RoundSliderThumbShape(
-                      enabledThumbRadius: 7,
-                    ),
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 14,
-                    ),
-                  )
-                : fushiSliderSizeTheme(
-                    base.copyWith(
-                      activeTrackColor: fg,
-                      inactiveTrackColor: fg.withValues(alpha: 0.22),
-                      thumbColor: fg,
-                      valueIndicatorColor: theme.colorScheme.inverseSurface,
-                      trackShape: ReaderAudiobookChapterTrackShape(
-                        fractions: ticks,
-                        tickColor: theme.colorScheme.primaryContainer
-                            .withValues(alpha: 0.9),
-                        inner: const GappedSliderTrackShape(),
-                        jumpBack: jumps.back,
-                        jumpForward: jumps.forward,
-                        jumpBackColor: scheme.tertiary,
-                        jumpForwardColor: scheme.secondary,
-                        jumpHaloColor: scheme.surface,
-                      ),
-                      thumbShape: const HandleThumbShape(),
-                      showValueIndicator: ShowValueIndicator.onDrag,
-                    ),
-                    FushiSliderSize.s,
-                  );
-            return SliderTheme(
-              data: data,
-              child: FushiSlider(
-                key: const ValueKey<String>('fushi_audiobook_panel_slider'),
-                value: value,
-                ticks: ticks,
-                year2023: glass ? null : false,
-                label: _formatDuration(pos),
-                onChangeStart: durMs > 0
-                    ? (double v) =>
-                          setState(() => _dragMs = (v * durMs).round())
-                    : null,
-                onChanged: durMs > 0
-                    ? (double v) =>
-                          setState(() => _dragMs = (v * durMs).round())
-                    : null,
-                onChangeEnd: durMs > 0
-                    ? (double v) {
-                        setState(() => _dragMs = null);
-                        unawaited(ctrl.seekGlobalMs((v * durMs).round()));
-                      }
-                    : null,
+            return slider(
+              base.copyWith(
+                trackHeight: 3,
+                trackShape: ReaderAudiobookChapterTrackShape(
+                  fractions: ticks,
+                  tickColor: fg.withValues(alpha: 0.55),
+                  jumpBack: jumps.back,
+                  jumpForward: jumps.forward,
+                  jumpBackColor: scheme.tertiary,
+                  jumpForwardColor: scheme.secondary,
+                  jumpHaloColor: scheme.surface,
+                ),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
               ),
+              year2023: null,
+            );
+          },
+          material: (BuildContext context) {
+            final SliderThemeData base = SliderTheme.of(context);
+            return slider(
+              fushiSliderSizeTheme(
+                base.copyWith(
+                  activeTrackColor: fg,
+                  inactiveTrackColor: fg.withValues(alpha: 0.22),
+                  thumbColor: fg,
+                  valueIndicatorColor: theme.colorScheme.inverseSurface,
+                  trackShape: ReaderAudiobookChapterTrackShape(
+                    fractions: ticks,
+                    tickColor: theme.colorScheme.primaryContainer.withValues(
+                      alpha: 0.9,
+                    ),
+                    inner: const GappedSliderTrackShape(),
+                    jumpBack: jumps.back,
+                    jumpForward: jumps.forward,
+                    jumpBackColor: scheme.tertiary,
+                    jumpForwardColor: scheme.secondary,
+                    jumpHaloColor: scheme.surface,
+                  ),
+                  thumbShape: const HandleThumbShape(),
+                  showValueIndicator: ShowValueIndicator.onDrag,
+                ),
+                FushiSliderSize.s,
+              ),
+              year2023: false,
             );
           },
         ),
@@ -1490,9 +1483,7 @@ class _OverviewStat extends StatelessWidget {
       context,
       ReaderPanelCardTone.neutral,
     );
-    final Color accent = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : theme.colorScheme.primary;
+    final Color accent = ReaderPanelSkin.of(context).quietAccent;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(

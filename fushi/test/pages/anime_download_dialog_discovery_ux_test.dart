@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,22 +10,34 @@ import 'package:http/testing.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
-import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show
+        FushiDatabase,
+        MediaSourceRow,
+        VideoDownloadSubtitlePin,
+        VideoSubtitlePinProvider;
+import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
+import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
+    show VideoDownloadSubscriptionService;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiOutlinedButton;
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart';
 import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/jimaku_entry_picker.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/real_until.dart';
 
 /// 番剧下载「发现」流 UX 回归：
@@ -79,85 +90,98 @@ final String _kSortHtml = nyaaSearchHtml(<NyaaHtmlRow>[
   NyaaHtmlRow(title: 'middle', infoHash: 'c' * 40, seeders: 100, size: '5 GiB'),
 ]);
 
-/// 纯内存计划存储（widget 测试不碰真实文件）。字幕暂存目录落到临时目录，
-/// 避免推送流程往仓库工作区写字幕文件。
-class _MemPlanStore extends AnimeDownloadPlanStore {
-  _MemPlanStore() : super(baseDir: Directory('unused-mem-store'));
-
-  final Directory tempRoot = Directory.systemTemp.createTempSync(
-    'fushi-subs-test',
-  );
+/// 记下交给下载管线的入队请求（选种推送的唯一出口）；其余方法本文件用不到。
+class _RecordingPipeline implements VideoDownloadPipelineService {
+  final List<VideoDownloadEnqueueRequest> enqueued =
+      <VideoDownloadEnqueueRequest>[];
 
   @override
-  Future<List<AnimeDownloadPlan>> loadAll() async =>
-      const <AnimeDownloadPlan>[];
-
-  /// 推送真正落盘的计划（断言「计划里记了什么」用）。
-  final List<AnimeDownloadPlan> saved = <AnimeDownloadPlan>[];
-
-  @override
-  Future<bool> save(AnimeDownloadPlan plan) async {
-    saved.add(plan);
-    return true;
+  Future<String> enqueue(VideoDownloadEnqueueRequest request) async {
+    enqueued.add(request);
+    return 'job-${enqueued.length}';
   }
 
   @override
-  Future<void> delete(String id) async {}
-
-  @override
-  Directory subsDirFor(String planId) =>
-      Directory('${tempRoot.path}${Platform.pathSeparator}$planId');
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// 推送必成功的假后端（真 qb 在 widget 测试里连不上，会在 snack 之前就早退）。
-class _FakeTorrentBackend
-    with TorrentBackendWithoutOptionalOps
-    implements TorrentBackend {
-  @override
-  Future<bool> addTorrent(
-    String magnetOrUrl, {
-    String? category,
-    bool sequential = false,
-    bool firstLastPiecePrio = false,
-    String? savePath,
-  }) async => true;
+const MediaSourceRow _kVideoSource = MediaSourceRow(
+  videoGroupingMode: 'series',
+  lastScanId: 0,
+  isPrivate: false,
+  autoScan: false,
+  id: 1,
+  label: 'videos',
+  mediaKind: 'video',
+  transport: 'local',
+  rootPath: r'D:\media',
+  mediaCount: 0,
+  recursive: true,
+  sortOrder: 0,
+  createdAt: 1,
+);
 
-  @override
-  Future<bool> prepareCategory(String category) async => true;
-
-  @override
-  Future<TorrentProbeOutcome> probeConnection() async =>
-      const TorrentProbeOutcome.failed();
-
-  @override
-  Future<List<TorrentSnapshot>> listTorrents({
-    String? category,
-    Set<String>? hashes,
-  }) async => const <TorrentSnapshot>[];
-
-  @override
-  Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
-      const <TorrentFileEntry>[];
-
-  @override
-  Future<TorrentStorageResult> renameFile(
-    String torrentId,
-    int fileIndex,
-    String newPath,
-  ) async => const TorrentStorageResult(ok: true);
-
-  @override
-  Future<TorrentStorageResult> moveStorage(
-    String torrentId,
-    String newSavePath,
-  ) async => const TorrentStorageResult(ok: true);
-
-  @override
-  void close() {}
-}
+const VideoDownloadBackendTarget _kTarget = VideoDownloadBackendTarget(
+  identity: VideoDownloadBackendIdentity(
+    kind: 'qbittorrent',
+    profileId: 'qb',
+    fingerprint: 'test',
+  ),
+  category: 'fushi-video',
+);
 
 class _FakeAppModel extends AppModel {
-  _FakeAppModel(this._httpHandler) : super(testPlatformServices());
+  _FakeAppModel(this._httpHandler) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  final Future<http.Response> Function(http.Request request) _httpHandler;
+  final _RecordingPipeline pipeline = _RecordingPipeline();
+
+  /// 非 null：订阅服务在场（只用到「在不在」）。
+  VideoDownloadSubscriptionService? subscriptions;
+
+  @override
+  DownloadCenterHost createDownloadCenter() => _FakeDownloadCenter(this);
+
+  @override
+  Future<http.Client> createDownloadHttpClient() async =>
+      MockClient(_httpHandler);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_FakeAppModel] 的下载中心：管线 / 默认来源 / 落点 / 订阅服务都是替身。
+class _FakeDownloadCenter extends DownloadCenterHost {
+  _FakeDownloadCenter(this._owner) : super(_owner);
+
+  final _FakeAppModel _owner;
+
+  @override
+  VideoDownloadPipelineService? get videoDownloadPipelineService =>
+      _owner.pipeline;
+
+  @override
+  Future<MediaSourceRow?> defaultVideoDownloadSource() async => _kVideoSource;
+
+  @override
+  Future<VideoDownloadBackendTarget>
+  currentVideoDownloadBackendTarget() async => _kTarget;
+
+  @override
+  VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
+      _owner.subscriptions;
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base) : super.sharing();
 
   // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
   @override
@@ -170,13 +194,6 @@ class _FakeAppModel extends AppModel {
       nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
     ),
   ];
-
-  final Future<http.Response> Function(http.Request request) _httpHandler;
-  final _MemPlanStore store = _MemPlanStore();
-
-  @override
-  RoutedTorrentBackend createTorrentBackend(QbConnectionConfig config) =>
-      RoutedTorrentBackend.single(config.backend, _FakeTorrentBackend());
 
   @override
   String get jimakuApiKey => 'key';
@@ -193,18 +210,41 @@ class _FakeAppModel extends AppModel {
   // BT 前的 P2P 说明不在这些用例的范围里。
   @override
   bool get p2pDownloadNoticeDismissed => true;
+}
 
+/// 订阅服务在场（只用到「在不在」；建订阅本身经库，见用例）。
+class _PresentSubscriptionService implements VideoDownloadSubscriptionService {
   @override
-  AnimeDownloadPlanStore? get animeDownloadPlanStore => store;
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
+/// 订阅服务在场、但库不可用：建订阅一定失败（任务已入队之后）。
+class _SubscribingAppModel extends _FakeAppModel {
+  _SubscribingAppModel(super.httpHandler) {
+    subscriptions = _PresentSubscriptionService();
+  }
+
+  // 订阅写库这一步失败（入队已成功之后）。
   @override
-  Future<http.Client> createDownloadHttpClient() async =>
-      MockClient(_httpHandler);
+  FushiDatabase get database => throw Exception('library unavailable');
 }
 
 /// 用户还没添加任何 BT 站。
 class _NoBtSiteAppModel extends _FakeAppModel {
   _NoBtSiteAppModel(super.httpHandler);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _NoBtSiteAppModelPrefs
+            ? prefsRepo
+            : _NoBtSiteAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_NoBtSiteAppModel] 在 [_FakeAppModelPrefs] 之上再覆写的成员。
+class _NoBtSiteAppModelPrefs extends _FakeAppModelPrefs {
+  _NoBtSiteAppModelPrefs(super.base);
 
   @override
   List<BtSiteConfig> get btSites => const <BtSiteConfig>[];
@@ -221,19 +261,29 @@ void main() {
     NyaaTorrent? torrent,
   }) async {
     await ensureMemoryPrefs(appModel, tester: tester);
+    final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
         child: TranslationProvider(
           child: MaterialApp(
-            home: Scaffold(
-              body: AnimeDownloadDialog(
-                embedded: true,
-                debugInitialMedia: _kMedia,
-                debugInitialTorrent: torrent,
-                // 节流按真实时钟记在静态表里，连跑多条搜索用例会越排越远。
-                debugNyaaMinRequestInterval: Duration.zero,
-              ),
+            navigatorKey: navigator,
+            home: const Scaffold(body: SizedBox.shrink()),
+          ),
+        ),
+      ),
+    );
+    // 选种页压在一条路由上（生产经弹层打开）：推送成功后它会 pop 自己。
+    unawaited(
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (BuildContext context) => Scaffold(
+            body: AnimeDownloadDialog(
+              sheet: true,
+              debugInitialMedia: _kMedia,
+              debugInitialTorrent: torrent,
+              // 节流按真实时钟记在静态表里，连跑多条搜索用例会越排越远。
+              debugNyaaMinRequestInterval: Duration.zero,
             ),
           ),
         ),
@@ -708,9 +758,9 @@ void main() {
   });
 
   // BUG-1206：推送这一刻手上只有 Nyaa 标题，包里到底有哪些文件还不知道，照标题
-  // 猜集号会静默配错季。所以字幕**不再在推送时下载**，计划只记「取哪个 Jimaku
-  // 条目」，真正的反查放到下载完成后按包内真实文件名做。
-  testWidgets('BUG-1206 推送：不预下字幕，计划落 pending 并说明时序', (
+  // 猜集号会静默配错季。所以字幕**不在推送时下载**：选种交给下载管线、字幕策略
+  // best-effort，管线的字幕阶段按包内真实文件名逐集反查。
+  testWidgets('BUG-1206 推送：不预下字幕，按 best-effort 交给下载管线并说明时序', (
     WidgetTester tester,
   ) async {
     final List<String> requested = <String>[];
@@ -765,8 +815,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Test Anime - 02.ja.srt'), findsOneWidget);
 
-    // 推送会把字幕真写盘（计划暂存目录），真实 IO 只在 runAsync 里才会完成；
-    // 推送期间按钮还是无限旋转的进度指示器，pumpAndSettle 也永远等不到静止。
+    // 推送期间按钮是无限旋转的进度指示器，pumpAndSettle 永远等不到静止。
     await tester.runAsync(() async {
       await tester.tap(find.text(t.anime_download_push));
       await untilRealAsync(
@@ -778,7 +827,9 @@ void main() {
         interval: const Duration(milliseconds: 10),
       );
     });
-    await tester.pump();
+    // 推送成功后选种页关闭（路由退场动画走完），提示留在下面那页的 snack 里。
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(AnimeDownloadDialog), findsNothing);
 
     // ① 推送期间一条字幕都没下——这是「配对推迟到 add 之后」的直接证据。
     expect(
@@ -786,17 +837,171 @@ void main() {
       isEmpty,
       reason: '推送时不得再预下字幕：那时还不知道包里有哪些文件',
     );
-    // ② 计划记的是**意图**（条目 id + pending），不是结论。
-    final AnimeDownloadPlan plan = appModel.store.saved.single;
-    expect(plan.jimakuEntryId, 7);
-    expect(plan.subtitleStatus, AnimeDownloadPlan.subtitlePending);
-    expect(plan.subtitles, isEmpty, reason: '结论要等包内真实文件名，推送时不该有任何已配字幕');
+    // ② 交给管线的是**意图**（这颗种子 + 这部番 + 字幕尽力配），不是结论。
+    final VideoDownloadEnqueueRequest request =
+        appModel.pipeline.enqueued.single;
+    expect(request.resource.title, rangePack.title);
+    expect(request.resource.infoHash, rangePack.infoHash);
+    expect(request.media.providerId, 'anilist');
+    expect(request.media.mediaId, '${_kMedia.id}');
+    expect(request.subtitlePolicy, VideoDownloadSubtitlePolicy.bestEffort);
+    expect(request.targetSourceId, _kVideoSource.id);
+    expect(request.backendTarget, same(_kTarget));
+    // 用户手动重搜过字幕（自动搜不到 / 选错时的入口）：搜到的条目就是他要的，随任务
+    // 钉进管线，否则管线按作品身份照样搜不到（design-b3-n1-jimaku-pin）。
+    expect(request.subtitlePin?.entryId, '7');
     // ③ 用户得知道字幕还在后头，不能以为字幕功能没了。
     expect(
-      find.textContaining(t.anime_download_subs_deferred),
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.textContaining(t.anime_download_subs_deferred),
+      ),
       findsOneWidget,
       reason: '推送成功必须说清字幕的时序',
     );
+  });
+
+  // 拍板台 design-b3-n1-jimaku-pin（选 a）：手选的 Jimaku 条目 / 语言作为任务的持久
+  // 意图交给下载管线，不再只是预览。
+  testWidgets('手选字幕条目后推送：条目 + 语言作为钉选随任务入队', (WidgetTester tester) async {
+    final _FakeAppModel appModel = _FakeAppModel((http.Request req) async {
+      final String url = req.url.toString();
+      if (url.contains('/entries/search')) {
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode(<Map<String, Object>>[
+              <String, Object>{'id': 11, 'name': 'Auto First Entry'},
+              <String, Object>{'id': 22, 'name': 'User Picked Entry'},
+            ]),
+          ),
+          200,
+        );
+      }
+      if (url.contains('/files')) {
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode(<Map<String, Object>>[
+              <String, Object>{
+                'name': 'Test Anime - 01.ja.srt',
+                'url': 'https://jimaku.cc/f/1.srt',
+              },
+            ]),
+          ),
+          200,
+        );
+      }
+      return http.Response('', 404);
+    });
+    await pumpDialog(tester, appModel, torrent: _kTorrent);
+    await tester.tap(find.byTooltip(t.anime_download_search).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('User Picked Entry'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Preview only'),
+      findsNothing,
+      reason: '条目 / 语言选择真的生效了，不再标「仅供预览」',
+    );
+    final String? language = tester
+        .widget<JimakuLanguagePicker>(find.byType(JimakuLanguagePicker))
+        .selectedLanguage;
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text(t.anime_download_push));
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return find.byType(SnackBar).evaluate().isNotEmpty;
+        },
+        what: 'push result SnackBar shown',
+        interval: const Duration(milliseconds: 10),
+      );
+    });
+    await tester.pump(const Duration(seconds: 1));
+
+    final VideoDownloadSubtitlePin? pin =
+        appModel.pipeline.enqueued.single.subtitlePin;
+    expect(pin?.provider, VideoSubtitlePinProvider.jimaku);
+    expect(pin?.entryId, '22');
+    expect(pin?.language, language);
+  });
+
+  group('下载并订阅：按钮可用性与实际建订阅同一判据', () {
+    FushiOutlinedButton subscribeButton(WidgetTester tester) =>
+        tester.widget<FushiOutlinedButton>(
+          find.ancestor(
+            of: find.text(t.download_subscription_download_and_create),
+            matching: find.byType(FushiOutlinedButton),
+          ),
+        );
+
+    testWidgets('标题里没有分辨率：Nyaa 严格规则建不出来，按钮不可点并说明原因', (
+      WidgetTester tester,
+    ) async {
+      final _SubscribingAppModel appModel = _SubscribingAppModel(
+        (http.Request _) async => http.Response('[]', 200),
+      );
+      const NyaaTorrent noResolution = NyaaTorrent(
+        title: '[Group] Test Anime - 01',
+        torrentUrl: '',
+        pageUrl: '',
+        infoHash: 'dddddddddddddddddddddddddddddddddddddddd',
+        seeders: 10,
+        leechers: 0,
+        downloads: 0,
+        sizeText: '1 GiB',
+        sizeBytes: null,
+        categoryId: '1_2',
+        trusted: false,
+        remake: false,
+        pubDate: null,
+      );
+      await pumpDialog(tester, appModel, torrent: noResolution);
+      expect(subscribeButton(tester).onPressed, isNull);
+      expect(
+        find.text(t.download_subscription_unavailable_hint),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('有字幕组 + 分辨率：按钮可点；建订阅失败时说清任务已入队、对话框复位可重试', (
+      WidgetTester tester,
+    ) async {
+      final _SubscribingAppModel appModel = _SubscribingAppModel(
+        (http.Request _) async => http.Response('[]', 200),
+      );
+      await pumpDialog(tester, appModel, torrent: _kTorrent);
+      expect(subscribeButton(tester).onPressed, isNotNull);
+
+      await tester.tap(find.text(t.download_subscription_download_and_create));
+      await pumpRealUntil(
+        tester,
+        () => find.byType(SnackBar).evaluate().isNotEmpty,
+        what: '建订阅失败的 SnackBar 出现',
+        realStep: const Duration(milliseconds: 10),
+      );
+      await tester.pump();
+
+      expect(appModel.pipeline.enqueued, hasLength(1), reason: '任务照常入队');
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text(t.download_subscription_create_failed_queued),
+        ),
+        findsOneWidget,
+        reason: '订阅没建成要明说，不能只说「已推送」',
+      );
+      expect(
+        find.byType(AnimeDownloadDialog),
+        findsOneWidget,
+        reason: '留在对话框里让用户再点一次补订阅',
+      );
+      expect(
+        subscribeButton(tester).onPressed,
+        isNotNull,
+        reason: '_pushing 必须复位，否则对话框卡死',
+      );
+    });
   });
 
   // PR#530 补的另一半：条目选择层的季号校验。落位层（按包内真实文件名反查）只能
@@ -1105,7 +1310,7 @@ void main() {
         startsWith('magnet:?xt=urn:btih:${'c' * 40}&dn=middle'),
       );
       expect(find.text(t.anime_download_push), findsNothing, reason: '复制不是选种');
-      expect(appModel.store.saved, isEmpty, reason: '复制不落计划、不推后端');
+      expect(appModel.pipeline.enqueued, isEmpty, reason: '复制不入队');
     });
 
     testWidgets('确认阶段：标题行的复制按钮给选中种子的磁力', (WidgetTester tester) async {
@@ -1122,7 +1327,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(clips, <String>[_kTorrent.magnet]);
-      expect(appModel.store.saved, isEmpty);
+      expect(appModel.pipeline.enqueued, isEmpty);
     });
   });
 }

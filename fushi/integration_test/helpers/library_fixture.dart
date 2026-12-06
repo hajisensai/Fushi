@@ -25,7 +25,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show filteredVideoBookUidsProvider;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 
 import 'generate_test_epub.dart' show EpubGenerator;
 import 'media_fixtures.dart';
@@ -171,7 +172,7 @@ Future<bool> seedDictionary(WidgetTester tester) async {
   final ValueNotifier<String> progress = ValueNotifier<String>('');
   bool ok = false;
   try {
-    await appModel.importDictionary(
+    await appModel.dictionaryMaintenance.importDictionary(
       file: dictFile,
       progressNotifier: progress,
       onImportSuccess: () => ok = true,
@@ -257,7 +258,7 @@ Future<File?> _findExternalDictionaryFixture() async {
 }
 
 bool _hasGeneratedDictionary(AppModel appModel) {
-  return appModel.dictionaries.any((dictionary) {
+  return appModel.dictRepo.dictionaries.any((dictionary) {
     return dictionary.name == 'FushiGeneratedTestDict' ||
         dictionary.name == 'FushiComprehensiveTestDictionary';
   });
@@ -335,7 +336,11 @@ Future<String> seedAudiobook(
 
   final AudiobookRepository repo = AudiobookRepository(appModel.database);
   // 窄写入：repository 没有「写一整行」的入口（BUG-1678），播种也按动作拆开。
-  await repo.replaceAlignment(bookKey: bookKey, format: 'srt', path: audioPath);
+  await repo.replaceAlignment(
+    bookKey: bookKey,
+    format: 'srt',
+    path: rootRegistry.toStored(audioPath),
+  );
   await repo.replaceAudio(
     bookKey: bookKey,
     audioPaths: <String>[audioFile.path],
@@ -394,7 +399,7 @@ Future<String> seedVideo(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value(videoFile.absolute.path),
+      videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
     ),
   );
 

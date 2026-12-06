@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/app_model_init_source.dart';
+
 /// The `:popup` / second-screen panel processes initialise through
 /// `AppModel.initialiseForDictionaryPopup`, not the main `initialise`. The
 /// default app theme (`system-theme`) is built from the Android wallpaper
@@ -17,15 +19,10 @@ void main() {
       'theme notifier exists', () {
     final File file = File('lib/src/models/app_model.dart');
     expect(file.existsSync(), isTrue, reason: file.absolute.path);
-    final String source = file.readAsStringSync();
-
-    final int start = source.indexOf(
-      'Future<void> initialiseForDictionaryPopup() async {',
+    final String body = appModelInitSteps(
+      file.readAsStringSync(),
+      AppModelInitEntry.dictionaryPopup,
     );
-    expect(start, isNonNegative, reason: 'initialiseForDictionaryPopup gone');
-    final int end = source.indexOf('\n  Future<', start + 1);
-    expect(end, greaterThan(start));
-    final String body = source.substring(start, end);
 
     final int notifier = body.indexOf('themeNotifier = ThemeNotifier(');
     final int palette = body.indexOf('await refreshSystemPalette();');
@@ -42,15 +39,9 @@ void main() {
 
   test('appearance (language, theme, palette) is ready right after the '
       'preferences load, before the slow part of the popup init', () {
-    final String source = File(
-      'lib/src/models/app_model.dart',
-    ).readAsStringSync();
-    final int start = source.indexOf(
-      'Future<void> initialiseForDictionaryPopup() async {',
-    );
-    final String body = source.substring(
-      start,
-      source.indexOf('\n  Future<', start + 1),
+    final String body = appModelInitSteps(
+      File('lib/src/models/app_model.dart').readAsStringSync(),
+      AppModelInitEntry.dictionaryPopup,
     );
     final int prefs = body.indexOf('await loadedPrefs.loadFromDb();');
     final int locales = body.indexOf('populateLocales();');

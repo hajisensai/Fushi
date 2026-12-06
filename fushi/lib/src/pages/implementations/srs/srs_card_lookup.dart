@@ -116,7 +116,7 @@ abstract interface class SrsCardLookupSurface {
   });
 }
 
-/// 查词结果的数据源（测试注入；生产走 [AppModel.lookup]）。
+/// 查词结果的数据源（测试注入；生产走 [DictionaryLookupService.lookup]）。
 typedef SrsCardLookupSearch =
     Future<DictionarySearchResult> Function(String term, int maximumTerms);
 
@@ -496,7 +496,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   }
 
   void _present(SrsCardLookupRequest request) {
-    _popup.lowMemory = _appModel.lowMemoryMode;
+    _popup.lowMemory = _appModel.prefsRepo.lowMemoryMode;
     _popup.seedWarmSlot();
     _sentence = request.sentence;
     _topAnchor = request.anchor;

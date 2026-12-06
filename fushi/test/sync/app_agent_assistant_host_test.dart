@@ -478,7 +478,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: url, deviceName: 'PC'),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     return (server, url);
   }
 
@@ -539,7 +539,7 @@ void main() {
       addTearDown(server.stop);
       final String u = 'http://127.0.0.1:${server.port}';
       await repo.setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(url: u, deviceName: 'PC'),
+        FushiClientUrl(url: u, deviceName: 'PC', token: 'tok'),
       ]);
       final HostAssistantTarget target = (await client().probeUrl(u))!;
       expect(target.supports(kHostAssistantFeatureAgent), isFalse);

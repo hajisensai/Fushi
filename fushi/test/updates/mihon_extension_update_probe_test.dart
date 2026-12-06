@@ -194,7 +194,7 @@ void main() {
 
     usage.markInUse(
       OnlineHostRuntime.lnReader,
-    ); // = 取了 AppModel.lnReaderManager
+    ); // = 取了 OnlineSourcesHost.lnReaderManager
     await probe(
       kind: UpdateFeedKind.novelExtension,
       autoUpdate: updaterFor(OnlineHostRuntime.lnReader),
@@ -282,13 +282,13 @@ void main() {
 
   test('调度器 dueOnStart：间隔内的扩展域在启动这一轮照查一次，之后回到间隔', () async {
     DateTime clock = DateTime.utc(2026, 10, 16, 8);
-    await prefs.setPref(
-      updateLastCheckPrefKey(UpdateFeedKind.mangaExtension),
+    await db.setUpdateFeedLastCheckedAt(
+      UpdateFeedKind.mangaExtension.dbValue,
       clock.millisecondsSinceEpoch,
     );
     int calls = 0;
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => true,
       probes: <UpdateFeedKind, UpdateProbe>{
         UpdateFeedKind.mangaExtension: () async => calls++,

@@ -147,6 +147,10 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
     return _bad(e.message);
   } on _HostNotReady {
     return _unavailable();
+  } on TorrentBackendUnreachable {
+    // host 自己的后端（例如服务端接的 qBittorrent）此刻列不出种子：对远程同样是
+    // 「引擎此刻不可用」，不把它说成「没有种子」。
+    return _unavailable();
   }
 }
 
@@ -276,17 +280,28 @@ Future<shelf.Response> _add(
     return _json(<String, Object?>{'ok': false, 'hash': hash});
   }
   final bool alreadyLeased = await leases.contains(hash);
-  // 先登记租约再加：加成功、登记还没落盘时 host 崩溃，种子会在下次剪枝时被删；
-  // 反过来最多留一条指向不存在种子的租约（无害，删除时一并清）。
-  if (!alreadyLeased) await leases.add(hash, owner: owner);
-  final bool? ok = await engine.withBackend<bool>((TorrentBackend b) async {
-    if (!alreadyLeased) {
-      // host 自己已有同一颗种子：不让远程接管（同管线「不接管已有同 hash 任务」）。
-      if (await findTorrentByHash(b, hash) != null) return false;
-    }
-    return add(b);
-  });
-  if (ok != true && !alreadyLeased) await leases.remove(hash);
+  // 租约的登记与回收对任何失败都成立：
+  // - 「host 自己是否已有同一颗种子」在登记租约之前查（同管线「不接管已有同 hash
+  //   任务」）。列不出来时 listTorrents 抛 [TorrentBackendUnreachable]，此刻什么都
+  //   还没写，异常原样上抛成 503；查到已有就回 ok:false，同样不写租约。
+  // - 查过之后、加之前登记租约：加成功、登记还没落盘时 host 崩溃，种子会在下次剪
+  //   枝时被删；反过来最多留一条指向不存在种子的租约（无害，删除时一并清）。
+  // - 这次新登记的租约，只要加的结果不是 true（含 add 抛异常）就在 finally 里回收，
+  //   不留给下一次重试当成「已租过」去跳过存在检查。
+  bool leasedNow = false;
+  bool? ok;
+  try {
+    ok = await engine.withBackend<bool>((TorrentBackend b) async {
+      if (!alreadyLeased) {
+        if (await findTorrentByHash(b, hash) != null) return false;
+        await leases.add(hash, owner: owner);
+        leasedNow = true;
+      }
+      return add(b);
+    });
+  } finally {
+    if (ok != true && leasedNow) await leases.remove(hash);
+  }
   if (ok == null) return _unavailable();
   return _json(<String, Object?>{'ok': ok, 'hash': hash});
 }

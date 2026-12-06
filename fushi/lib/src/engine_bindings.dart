@@ -35,7 +35,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/audio/flac_encoder.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider_display_name.dart';
@@ -65,22 +64,6 @@ class AppPathsEngineBridge extends EnginePaths {
   @override
   Future<Directory> hostRootDirectory(StorageRootId root) =>
       AppPaths.rootDirectory(root);
-
-  /// iOS：file_picker 把选中文件搬进 `NSTemporaryDirectory()`（容器 `tmp/`，iOS
-  /// 把 `TMPDIR` 设成它，即 `systemTempRootDirectory()`）。注意它**不是**
-  /// [tempRootDirectory]——path_provider 在 iOS 上给的是 `Library/Caches`。
-  /// 新导入的副本已在落库前挪进 [pickedVideoCopiesDirectory]（基类默认项），
-  /// `tmp/` 只为回收修复前落库的存量条目。
-  ///
-  /// iOS「文件」App 收件箱收进来的视频（`<documents>/inbox_imports`，拍板台
-  /// nLXhu0d7gV）同理：用户已经把它交给了 Fushi（收件箱随之清空），删库条目时一并回收，
-  /// 否则「删了视频还占储存」且用户在「文件」App 里也找不到它。
-  @override
-  Future<List<Directory>> pickerImportCopyDirectories() async => <Directory>[
-    if (Platform.isIOS) systemTempRootDirectory(),
-    if (Platform.isIOS) await AppPaths.inboxImportsDirectory(),
-    ...await super.pickerImportCopyDirectories(),
-  ];
 }
 
 /// 写后驱逐：与 `MediaCoverService` 历来的收口同一份双键 evict（裸 FileImage +

@@ -3,6 +3,11 @@ import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
+    show VideoDownloadBackendUnavailable;
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
+    show VideoDownloadAlreadyQueued, VideoDownloadPipelineActionRequired;
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
@@ -433,8 +438,10 @@ void main() {
         expect(obj(r)['ok'], isTrue, reason: s.name);
         expect(obj(r)['jobId'], 'j1', reason: s.name);
         expect(obj(r)['deletedFiles'], isFalse, reason: s.name);
+        expect(obj(r)['undeletedFiles'], isEmpty, reason: s.name);
         r = await s.send('DELETE', '${s.root}/j2', query: confirm);
         expect(obj(r)['deletedFiles'], isTrue, reason: s.name);
+        expect(obj(r)['undeletedFiles'], isEmpty, reason: s.name);
         r = await s.send('DELETE', '${s.root}/ghost', query: confirm);
         expect(r.status, 404, reason: s.name);
         expect(host.calls, <String>[
@@ -445,12 +452,82 @@ void main() {
     },
   );
 
+  test(
+    '删除时文件被占用（任务已删、部分文件没删掉）：三个面同一个 200 回包——'
+    'deletedFiles: false + undeletedFiles 列出没删掉的文件 + 说明；不回 500（BUG-5864）',
+    () async {
+      const List<String> locked = <String>[
+        '/downloads/Frieren/E01.mkv',
+        '/downloads/Frieren/E02.mkv',
+      ];
+      final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
+      await onEach((_Surface s) async {
+        final Map<String, String> confirm = s.name == 'app'
+            ? <String, String>{'confirm': 'true'}
+            : <String, String>{};
+        host
+          ..put('j1')
+          ..lockedFiles['j1'] = locked;
+        final _Reply r = await s.send(
+          'DELETE',
+          '${s.root}/j1',
+          query: <String, String>{...confirm, 'deleteFiles': 'true'},
+        );
+        expect(r.status, 200, reason: '${s.name} ${r.body}');
+        final Map<String, Object?> body = obj(r);
+        expect(body['ok'], isTrue, reason: s.name);
+        expect(body['jobId'], 'j1', reason: s.name);
+        expect(body['deletedFiles'], isFalse, reason: s.name);
+        expect(body['undeletedFiles'], locked, reason: s.name);
+        expect(body['message'], contains('E01.mkv'), reason: s.name);
+        expect(host.jobs, isNot(contains('j1')), reason: s.name);
+        bodies.add(<String, Object?>{
+          for (final String k in <String>[
+            'ok',
+            'jobId',
+            'deletedFiles',
+            'undeletedFiles',
+            'message',
+          ])
+            k: body[k],
+        });
+      });
+      // 三个面的删除回包逐字段一致（同一份门面结果，不各自拼）。
+      for (final Map<String, Object?> b in bodies.skip(1)) {
+        expect(b, bodies.first);
+      }
+    },
+  );
+
   test('删除的表态：app 控制通道不带 confirm → 422，host 不动', () async {
     final _Surface s = surfaces.firstWhere((_Surface s) => s.name == 'app');
     host.put('j1');
     final _Reply r = await s.send('DELETE', '${s.root}/j1');
     expect(r.status, 422);
     expect(host.jobs, contains('j1'));
+  });
+
+  test('新建碰到下载域异常：三个面同一个状态码，取自唯一一张映射表（BUG-5854）', () async {
+    for (final Exception error in <Exception>[
+      const VideoDownloadBackendUnavailable('Set the qBittorrent address.'),
+      const VideoDownloadPipelineActionRequired('no managed video source'),
+      const VideoDownloadAlreadyQueued('already queued'),
+    ]) {
+      final CtlFailure expected = downloadCtlFailure(error)!;
+      await onEach((_Surface s) async {
+        host.addError = error;
+        final _Reply r = await s.send(
+          'POST',
+          s.root,
+          body: <String, Object?>{s.target: _magnet},
+        );
+        expect(r.status, expected.status, reason: '${s.name} $error ${r.body}');
+        expect(host.jobs, isEmpty, reason: s.name);
+        if (s.name == 'interconnect') {
+          expect(obj(r)['code'], expected.code, reason: '$error');
+        }
+      });
+    }
   });
 
   test('路径里的任务 id 带 .. → 400，不碰 host', () async {
@@ -529,6 +606,18 @@ void main() {
         OpUndoStatus.superseded,
       );
       expect(host.jobs, contains('j2'));
+    });
+
+    test('新建 → 撤销时文件被占用：任务已移除，撤销报部分完成（BUG-5864）', () async {
+      final OpUndoRecord r = await run('server.download.add', <String, Object?>{
+        'magnet': _magnet,
+      });
+      host.lockedFiles['j1'] = <String>['/downloads/Frieren/E01.mkv.part'];
+      expect(
+        await revert(server, 'server.download.add', r.payload),
+        OpUndoStatus.partial,
+      );
+      expect(host.jobs, isEmpty);
     });
 
     test('暂停 → 撤销恢复；已被别处恢复 → superseded', () async {

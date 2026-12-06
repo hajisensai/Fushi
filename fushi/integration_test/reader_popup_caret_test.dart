@@ -16,12 +16,12 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'test_helpers.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// Dictionary-popup char caret — real-WebView verification of the integration
 /// that the Dart unit tests cannot reach: that the SAME char caret
@@ -75,12 +75,12 @@ void main() {
       expect(appModel.isInitialised, isTrue);
 
       // ── Ensure a term dictionary with our known word exists ──────────
-      var probe = await appModel.lookup(
+      var probe = await appModel.dictionaryLookup.lookup(
         LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
       );
       if (probe.entries.isEmpty) {
         await _importTestDictionary(tester, appModel);
-        probe = await appModel.lookup(
+        probe = await appModel.dictionaryLookup.lookup(
           LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
         );
       }
@@ -351,7 +351,7 @@ Future<void> _importTestDictionary(
   await zipFile.writeAsBytes(zipBytes, flush: true);
 
   final Completer<void> done = Completer<void>();
-  await appModel.importDictionary(
+  await appModel.dictionaryMaintenance.importDictionary(
     file: zipFile,
     progressNotifier: ValueNotifier<String>(''),
     onImportSuccess: () {

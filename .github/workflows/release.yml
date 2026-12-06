@@ -47,6 +47,10 @@ on:
       - 'tool/feedback_mark_released.sh'
       - 'tool/bump_rolling_release_tag.sh'
       - 'tool/publish_settings_catalog.sh'
+      # checks 的「Analyze the standalone packages」跑它，它再经 pub_get_standalone.sh 选 dart、
+      # 解析各自求解的包；两份脚本改了要在 develop 上重跑那一步。
+      - 'tool/analyze_standalone.sh'
+      - 'tool/pub_get_standalone.sh'
       - '.github/workflows/release.yml'
       - '.github/workflows/release-desktop.yml'
       - '.github/actions/provide-baked-secrets/**'

@@ -12,13 +12,16 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
 
 class _TestAppModel extends AppModel {
-  _TestAppModel(this._config) : super(testPlatformServices());
+  _TestAppModel(this._config) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final QbConnectionConfig _config;
 
@@ -34,7 +37,22 @@ class _TestAppModel extends AppModel {
   );
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _config;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TestAppModel _app;
+
+  @override
+  QbConnectionConfig? get qbConnectionConfig => _app._config;
 }
 
 /// 存量配置：用户在某个版本里**显式**选过内置引擎（不是 auto），

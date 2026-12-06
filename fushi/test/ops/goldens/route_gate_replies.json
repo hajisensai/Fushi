@@ -449,6 +449,14 @@
     "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
   },
+  "POST /api/admin/downloads/:id/import-early": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/downloads/:id/relocate": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
   "POST /api/admin/downloads/:id/resume": {
     "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"

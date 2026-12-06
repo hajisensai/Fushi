@@ -3,11 +3,18 @@
 // flutter_test_failures and the scheduler's own local batches all run their
 // commands under these):
 //
-//   * On Windows the run joins a Job Object (joinHeavyJob): below-normal
-//     priority (the desktop wins every contended core), a memory ceiling for
-//     the whole tree, and kill-on-close (a flutter_tester can no longer
-//     outlive its run and lock sqlite3.dll for the next one). A tool that runs
-//     several commands gives each its own nested job (HeavyStepJob).
+//   * On Windows the tool joins a Job Object (joinHeavyJob): below-normal
+//     priority (the desktop wins every contended core) and kill-on-close (a
+//     flutter_tester can no longer outlive its run and lock sqlite3.dll for
+//     the next one) -- and never a memory ceiling. The ceiling is on the
+//     work alone: every command the tool runs is created inside a nested
+//     job of its own with the run's ceiling (HeavyStepJob, through
+//     step_processes.dart StepProcesses(capMb)). A tool inside its own
+//     work's ceiling is starved by it: when the work filled the shared job,
+//     the tool's VM could not commit a new worker thread's stack and aborted
+//     (`Could not start thread DartWorker: 22`, 0xC0000409, BUG-5877) --
+//     the run then left no verdict, no peak and no history line, and the
+//     kill-on-close took the work down with it.
 //   * A run is bound to its caller and to its progress (HeavyRunGuard):
 //     whoever started it gone (HeavyCallerWatch: the console it was started
 //     from no longer exists), or its whole tree idle for kHeavyIdleLimit
@@ -81,6 +88,18 @@ int? heavyBudgetMb(MemorySnapshot? memory, [Map<String, String>? environment]) {
   if (forced != null && forced > 0) return forced;
   return memory == null ? null : defaultHeavyBudgetMb(memory.totalPhysMb);
 }
+
+/// The Job ceiling of a heavy run of a kind with ceiling [kindCapMb] on
+/// this machine, by its limit read now ([heavyLocalCeilingMb] of
+/// [heavyBudgetMb]): what every tool here holds each command it runs to, in
+/// that command's own job ([HeavyStepJob]; heavy.dart, pre_push_check.dart,
+/// flutter_test_failures.dart, the scheduler job's local batches in
+/// sched_dist_job.dart) -- never the tool itself ([joinHeavyJob]).
+int heavyLocalJobCapMb(int kindCapMb, [Map<String, String>? environment]) =>
+    heavyLocalCeilingMb(
+      kindCapMb: kindCapMb,
+      limitMb: heavyBudgetMb(readMemorySnapshot(), environment),
+    );
 
 /// This machine's memory, or null where it cannot be read (macOS: slots
 /// alone then pace the runs).
@@ -667,21 +686,19 @@ const int _kLimitKillOnJobClose = 0x2000;
 const int _kBelowNormalPriorityClass = 0x4000;
 
 /// LimitFlags of the [joinHeavyJob] job: below-normal priority and
-/// kill-on-close always, the job-wide memory ceiling only with [memoryCap].
-int heavyJobLimitFlags({required bool memoryCap}) =>
-    _kLimitPriorityClass |
-    _kLimitKillOnJobClose |
-    (memoryCap ? _kLimitJobMemory : 0);
+/// kill-on-close, never a memory ceiling -- the tool in the job is what
+/// records the run, and the ceiling belongs to the work it starts
+/// ([HeavyStepJob]; BUG-5877).
+const int kHeavyJobLimitFlags = _kLimitPriorityClass | _kLimitKillOnJobClose;
 
 /// This process's throttling Job Object (Windows x64), joined with
-/// [joinHeavyJob]; every process started afterwards is inside it.
+/// [joinHeavyJob]; every process started afterwards is inside it. It has no
+/// memory ceiling: the work is held to the run's ceiling in jobs of its own
+/// (step_processes.dart StepProcesses(capMb)), whose peaks are the run's.
 class HeavyJob {
-  HeavyJob._(this._handle, this.capMb);
+  HeavyJob._(this._handle);
 
   final int _handle;
-
-  /// The tree's memory ceiling in MB; null when the job has none.
-  final int? capMb;
 
   /// CPU time (user + kernel) the whole tree has used so far, the processes
   /// that already ended included; null when the OS does not say.
@@ -698,24 +715,6 @@ class HeavyJob {
       if (ok == 0) return null;
       final Pointer<Int64> t = info.cast<Int64>();
       return Duration(microseconds: (t[0] + t[1]) ~/ 10);
-    } finally {
-      calloc.free(info);
-    }
-  }
-
-  /// Peak committed memory of the whole tree so far, in MB.
-  int? peakMb() {
-    final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
-    try {
-      final int ok = _queryJob(
-        _handle,
-        _kExtendedLimitInformation,
-        info.cast(),
-        _kExtendedLimitSize,
-        nullptr,
-      );
-      if (ok == 0) return null;
-      return info.cast<Uint64>()[136 ~/ 8] ~/ (1024 * 1024);
     } finally {
       calloc.free(info);
     }
@@ -745,11 +744,18 @@ final int Function() _currentProcess = _kernel32
     .lookupFunction<IntPtr Function(), int Function()>('GetCurrentProcess');
 
 /// Puts this process (and so everything it starts from now on) into a job
-/// with below-normal priority, a [capMb] memory ceiling for the whole tree
-/// (none when [capMb] is null), and kill-on-close. Null where unsupported
-/// (non-Windows, 32-bit, CI, or the OS refused); the run then proceeds
-/// unthrottled and [log] says so.
-HeavyJob? joinHeavyJob(int? capMb, {void Function(String line)? log}) {
+/// with below-normal priority and kill-on-close ([kHeavyJobLimitFlags]).
+/// Null where unsupported (non-Windows, 32-bit, CI, or the OS refused); the
+/// run then proceeds unthrottled and [log] says so.
+///
+/// No memory ceiling, by construction: a tool that joined its work's
+/// ceiling died of it. 2026-12-05/06 (BUG-5877) heavy.dart's own VM aborted
+/// with `Could not start thread DartWorker: 22` (the CRT's EINVAL for a
+/// refused stack commit; 0xC0000409, a bare 127 in a shell) whenever the
+/// analysis server it ran filled the shared 48 GB job: no verdict, no peak,
+/// no history line, and its kill-on-close ended the analysis too. The
+/// ceiling is on each command's own job instead ([HeavyStepJob.open]).
+HeavyJob? joinHeavyJob({void Function(String line)? log}) {
   if (!Platform.isWindows || sizeOf<IntPtr>() != 8) return null;
   // CI and FUSHI_HEAVY=off mean "no throttling at all". (Nested holders do
   // join: their own job sits inside the parent's.)
@@ -762,9 +768,8 @@ HeavyJob? joinHeavyJob(int? capMb, {void Function(String line)? log}) {
   }
   final Pointer<Uint8> info = calloc<Uint8>(_kExtendedLimitSize);
   try {
-    info.cast<Uint32>()[16 ~/ 4] = heavyJobLimitFlags(memoryCap: capMb != null);
+    info.cast<Uint32>()[16 ~/ 4] = kHeavyJobLimitFlags;
     info.cast<Uint32>()[56 ~/ 4] = _kBelowNormalPriorityClass;
-    if (capMb != null) info.cast<Uint64>()[120 ~/ 8] = capMb * 1024 * 1024;
     if (_setJob(
               job,
               _kExtendedLimitInformation,
@@ -781,7 +786,7 @@ HeavyJob? joinHeavyJob(int? capMb, {void Function(String line)? log}) {
   }
   // The handle stays open for the life of this process: closing it (here, or
   // by exiting) kills whatever the run left behind.
-  return _joinedJob = HeavyJob._(job, capMb);
+  return _joinedJob = HeavyJob._(job);
 }
 
 /// The job this process joined ([joinHeavyJob]), or null: what a run's
@@ -796,10 +801,13 @@ final int Function(int, int) _terminateJob = _kernel32
       'TerminateJobObject',
     );
 
-/// One step's own Job Object, nested in the tool's ([joinHeavyJob]): a tool
-/// that runs several commands one after another (tool/pre_push_check.dart)
-/// gives each its kind's memory ceiling and ends whatever it left behind
-/// before the next one starts.
+/// One command's own Job Object, nested in the tool's ([joinHeavyJob]): the
+/// only place a heavy run's memory ceiling lives. Every command a tool runs
+/// (heavy.dart's run, each pre_push_check step, each flutter_test_failures
+/// batch, each local batch of a scheduler job) is created inside one, so
+/// the command is held to the run's ceiling while the tool that watches it
+/// stays outside it, and whatever it left behind is ended before the next
+/// one starts.
 ///
 /// Without it every step shared the tool's one job, sized for a test batch:
 /// a full `flutter analyze` (ceiling 16 GB, peaks of 10-15 GB) ran under the

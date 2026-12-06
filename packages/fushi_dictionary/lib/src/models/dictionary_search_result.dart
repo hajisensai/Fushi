@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
+
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import '../engine/fushidicts_models.dart' show FushiKanjiResult;
 import '../lookup/dictionary_selection.dart';
@@ -38,7 +39,7 @@ class DictionarySearchResult {
     if (json.length < isolateThreshold) {
       return DictionarySearchResult.fromJson(json);
     }
-    return Isolate.run<DictionarySearchResult>(
+    return runIsolateWithRoots<DictionarySearchResult>(
       _decodeEntry(json),
       debugName: 'decodeDictionarySearchResult',
     );

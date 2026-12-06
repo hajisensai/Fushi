@@ -10,10 +10,9 @@
 /// 整书解析在后台 isolate 里做（大书逐章解析 DOM 要几百毫秒到数秒）。
 library;
 
-import 'dart:isolate';
-
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
 
@@ -101,7 +100,7 @@ Future<TtsBookPlan> buildTtsBookPlan(
   List<TtsPronunciationRule> preSynthesis = const <TtsPronunciationRule>[],
 }) {
   final EpubBook light = EpubBook(title: book.title, chapters: book.chapters);
-  return Isolate.run(
+  return runIsolateWithRoots(
     () => buildTtsBookPlanSync(
       light,
       maxLength: maxLength,

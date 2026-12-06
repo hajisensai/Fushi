@@ -388,11 +388,11 @@ void main() {
 
     test('漫画球的上一页 / 下一页图标跟文字走，不按右→左翻页镜像（BUG-3365）', () {
       final String page = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_floating_ball_scene.dart',
       ).readAsStringSync();
       // 按语法树找带 `key: const ValueKey<String>('<key>')` 的那条调用，取它的 `icon:`。
       final DartSource source = DartSource(page);
-      final AstNode scene = source.body('_buildMangaFloatingBallScene');
+      final AstNode scene = source.body('build');
       String iconOf(String key) => source
           .namedArgumentsOfCallWith(
             scene,

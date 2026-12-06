@@ -150,7 +150,7 @@ class UpdateChecker {
     void Function(String version, String? releaseUrl)? onUpdateAvailable,
     // TODO-1024 / BUG-479：缓存优先 + 后台静默刷新。`cacheWriter` 在一次成功网络检查
     // 拿到最新 tag 后把结果写回缓存（供下次「检查更新」乐观即时反馈）。乐观读由调用方
-    // 直接读 `appModel.updateCheckCache`（不经此参数）。默认 null = 不接缓存（旧调用零变化）。
+    // 直接读 `appModel.prefsRepo.updateCheckCache`（不经此参数）。默认 null = 不接缓存（旧调用零变化）。
     UpdateCheckCacheWriter? cacheWriter,
     // TODO-898 必修2：仅测试注入 fake「拉 release」函数指针，生产恒 null。
     @visibleForTesting

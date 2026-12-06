@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
 import 'support/legacy_lookup_builders.dart';
@@ -335,7 +335,7 @@ void main() {
     );
     final String popup = document.toPopupJson();
     final List<String> entries = entryBytes(document.entries);
-    final (String, List<String>) echoed = await Isolate.run(
+    final (String, List<String>) echoed = await runIsolateWithRoots(
       () => (document.toPopupJson(), entryBytes(document.entries)),
     );
     expect(echoed.$1, popup);

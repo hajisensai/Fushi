@@ -8,10 +8,11 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_proc.dart';
 import '../../tool/sched/sched_worker_config.dart';
-import '../../tool/test_flow/dist_console.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/flutter_sdk_executables.dart';
 import '../../tool/test_flow/step_processes.dart';
+import '../../tool/test_flow/step_processes_windows.dart'
+    show processHasConsole;
 
 void main() {
   test('every ssh call turns off agent / X11 / port forwarding', () {
@@ -29,8 +30,8 @@ void main() {
 
   test('the console check sees the console flutter test runs in', () {
     // flutter_tester is started with a console of its own (or none needed
-    // off Windows); the check must not refuse a normal run.
-    expect(hasSharedConsole(), isTrue);
+    // off Windows): its inherited-stdio steps share it.
+    expect(processHasConsole(), isTrue);
   });
 
   test('test processes run without proxy variables, as on CI', () {

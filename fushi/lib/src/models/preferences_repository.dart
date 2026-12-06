@@ -6,17 +6,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show kDefaultReadingIdleTimeout, kStudyIdleTimeoutPrefKey;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
+import 'package:fushi_dictionary/fushi_dictionary.dart'
+    show DictionaryUpdateInterval, FushiDicts;
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
-    show kDesktopCloseToTrayPref;
+    show
+        kDesktopCloseToTrayPref,
+        kFloatingBallIdleOpacityPref,
+        kFloatingBallSizePref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
+import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
+    show srsInterconnectLocationIds, srsInterconnectLocationOf;
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart'
     show RemoteMiningTarget;
@@ -46,7 +52,6 @@ import 'package:fushi/src/models/preference_keys.dart'
         kAiWebSearchPageFetchDeny,
         kAiWebSearchPageFetchPref,
         kLibraryManualOrderPrefKeyPrefix,
-        kVideoOrientationPrefKeyPrefix,
         kWhatsNewCardDismissedVersionPrefKey,
         kWhatsNewSeenSeqPrefKey,
         kWhatsNewSeenVersionPrefKey;
@@ -59,6 +64,9 @@ import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
+import 'package:fushi/src/reader/reader_floating_ball.dart';
+import 'package:fushi/src/media/video/download/video_download_target_source.dart'
+    show kVideoDownloadTargetSourceIdPrefKey;
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
@@ -66,6 +74,8 @@ import 'package:fushi/src/media/listening_reminder.dart'
 import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
+import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart'
+    show AudiobookshelfTokens;
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
@@ -79,7 +89,20 @@ import 'package:fushi/src/utils/misc/toast_severity.dart'
 import 'package:fushi/src/sync/sync_repository.dart'
     show FushiClientUrl, SyncRepository;
 import 'package:fushi/src/sync/hidden_remote_book.dart'
-    show HiddenRemoteBook, decodeHiddenRemoteBooks, encodeHiddenRemoteBooks;
+    show
+        HiddenRemoteBook,
+        decodeHiddenRemoteBooks,
+        encodeHiddenRemoteBooks,
+        hiddenRemoteBookKey;
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show RemoteBookInfo;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
+import 'package:fushi/src/sync/host_keyed_scope.dart' show HostKeyedScope;
+import 'package:fushi/src/sync/host_keyed_state.dart'
+    show
+        kHiddenRemoteBooksPrefKey,
+        kSrsDisabledLocationsPrefKey,
+        kSrsLocationKeysPrefKey;
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart'
     show
         kMangaCoverCacheDefaultMaxAgeDays,
@@ -127,6 +150,22 @@ import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
+import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
+    show MusicAssRenderPreference;
+import 'package:fushi/src/models/home_dashboard_panel.dart';
+import 'package:fushi/src/models/home_widget_layout.dart'
+    show HomeWidgetLayout, decodeHomeWidgetLayout, encodeHomeWidgetLayout;
+import 'package:fushi/src/srs/srs_card_appearance.dart' show SrsCardAppearance;
+import 'package:fushi/src/srs/srs_review_gestures.dart'
+    show SrsReviewGestureMap;
+import 'package:fushi/src/srs/srs_review_layout.dart'
+    show SrsReviewImageSize, SrsReviewReplayButton;
+import 'package:fushi/src/sync/fushi_api_access_policy.dart';
+import 'package:fushi/src/updates/update_probes.dart'
+    show kMihonExtensionAutoUpdatePref;
+import 'package:fushi_engine/srs/srs_mining_target.dart'
+    show SrsMiningDestination, SrsMiningTarget;
 import 'package:fushi/src/media/video/video_playlist_order.dart';
 import 'package:fushi/src/media/video/video_lua_capability.dart';
 import 'package:fushi/src/media/video/video_clip_export_preferences.dart';
@@ -292,7 +331,17 @@ class PreferencesRepository extends ChangeNotifier
   /// [InvariantError]——视图绝不能改动 App 当前生效的偏好。
   PreferencesRepository.readOnlySnapshot(this._db, Map<String, String> prefs)
     : _readOnly = true,
-      _core = PrefsCore.fixed(prefs);
+      _core = _db.fixedPrefsCore(prefs);
+
+  /// 与 [base] 同一份偏好（同一个库、同一个 [PrefsCore]、同样的可写性）的另一个仓库对象：
+  /// 测试替身继承它、只覆写个别 getter，其余读写落到 [base] 背后那份偏好上。
+  @visibleForTesting
+  PreferencesRepository.sharing(PreferencesRepository base)
+    : _db = base._db,
+      _readOnly = base._readOnly,
+      _core = base._core {
+    _core.addSnapshotListener(_onSnapshotReplaced);
+  }
 
   /// true = [PreferencesRepository.readOnlySnapshot] 建的只读视图。
   final bool _readOnly;
@@ -559,8 +608,9 @@ class PreferencesRepository extends ChangeNotifier
   /// 作品级配置会话接管的键写进会话覆盖层（[PrefsCore] 改道），全局偏好不动。
   ///
   /// [FushiDatabase.setPref] also bumps the persisted prefs-version (TODO-855)
-  /// for any key other than the version key itself; no explicit bump needed
-  /// here. The in-memory [prefsVersion] getter intentionally does NOT track
+  /// when the key's class asks for it (F5 step 1: settings and cross-process
+  /// state do, app state does not — `PrefKeyRegistry.signalsOtherProcesses`);
+  /// no explicit bump needed here. The in-memory [prefsVersion] getter intentionally does NOT track
   /// that same-process bump — change detection is cross-process and goes
   /// through [readPrefsVersionFromDb] / a full [loadFromDb] reload.
   @override
@@ -820,12 +870,16 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 检查周期的持久化 `.name`（daily/weekly/monthly）。默认 'weekly'。
-  String get dictionaryUpdateIntervalName =>
-      prefOf<String>('dictionary_update_interval', 'weekly');
+  /// 词典自动更新的检查周期，持久化为 `.name`（daily/weekly/monthly）。默认 weekly。
+  DictionaryUpdateInterval get dictionaryUpdateInterval =>
+      DictionaryUpdateInterval.fromName(
+        prefOf<String>('dictionary_update_interval', 'weekly'),
+      );
 
-  Future<void> setDictionaryUpdateIntervalName(String name) async {
-    await setPref('dictionary_update_interval', name);
+  Future<void> setDictionaryUpdateInterval(
+    DictionaryUpdateInterval interval,
+  ) async {
+    await setPref('dictionary_update_interval', interval.name);
     notifyListeners();
   }
 
@@ -995,12 +1049,125 @@ class PreferencesRepository extends ChangeNotifier
   /// 按「来源身份 + 远端身份键」记（[HiddenRemoteBook.key]）——同名书在另一台
   /// host / 云盘上不受牵连。找回列表在 设置 › 同步 › 已从本机移除的远端书。
   /// 设备本地（`SyncRepository.deviceLocalPrefKeys`），不随备份 / 同步带到别的设备。
+  ///
+  /// 互联来源按 host 键（`HostIdentity.key`）记，属按 host 记账的状态
+  /// （`host_keyed_state.dart`）：配对列表加载 / 写入时的键归并在配对的库事务里改这一
+  /// 行，提交报告把它推进同一份偏好缓存（`PrefsCore`），这里读到的就是规范键。写口只有
+  /// [hideRemoteBook]（新增，host 键经 [HostKeyedScope]）与
+  /// [removeHiddenRemoteBooks] / [clearHiddenRemoteBooks]（只删），都在库事务里读改写，
+  /// 不与归并交错。
   List<HiddenRemoteBook> get hiddenRemoteBooks =>
-      decodeHiddenRemoteBooks(prefOrNull<String>('hidden_remote_books'));
+      decodeHiddenRemoteBooks(prefOrNull<String>(kHiddenRemoteBooksPrefKey));
 
-  Future<void> setHiddenRemoteBooks(List<HiddenRemoteBook> books) async {
-    await setPref('hidden_remote_books', encodeHiddenRemoteBooks(books));
+  /// 把来源 [sourceId] 上的远端书 [book] 记进隐藏清单（同一本已在清单里就换成新条目），
+  /// 返回记下的那一条。条目的来源 host 由这里定，调用方不传裸 host。
+  ///
+  /// 互联来源（[hostKey] 非空）属按 host 记账的状态：经
+  /// [SyncRepository.updateHostKeyedState] 在库事务里按现读的配对账本把 [hostKey] 规范化
+  /// 后再记（[_putHiddenRemoteBook]），不把会话里可能已被配对写口并走的旧键写进清单；
+  /// 这台 host 已不在配对列表里 → 不记，返回 null。[hostKey] 为 null（云盘来源、会话
+  /// 还没解析出 host 身份）→ 条目不分 host。
+  Future<HiddenRemoteBook?> hideRemoteBook({
+    required String sourceId,
+    required RemoteBookInfo book,
+    String? sourceLabel,
+    String? hostKey,
+  }) async {
+    _ensureWritable('hideRemoteBook');
+    Future<HiddenRemoteBook> put(HostKeyedScope? scope) => _putHiddenRemoteBook(
+      scope,
+      sourceId: sourceId,
+      book: book,
+      sourceLabel: sourceLabel,
+    );
+    final HiddenRemoteBook? hidden = hostKey == null
+        ? await _db.transaction(() => put(null))
+        : await SyncRepository(_db).updateHostKeyedState(hostKey, put);
     notifyListeners();
+    return hidden;
+  }
+
+  /// 隐藏清单唯一的新增口：条目的来源 host 只取 [scope] 规范化过的键（null = 不分
+  /// host）。调用方负责开库事务。
+  Future<HiddenRemoteBook> _putHiddenRemoteBook(
+    HostKeyedScope? scope, {
+    required String sourceId,
+    required RemoteBookInfo book,
+    String? sourceLabel,
+  }) async {
+    final HiddenRemoteBook hidden = HiddenRemoteBook.of(
+      sourceId: sourceId,
+      book: book,
+      sourceHost: scope?.key,
+      sourceLabel: sourceLabel,
+    );
+    await _rewriteHiddenRemoteBooks(
+      (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+        for (final HiddenRemoteBook h in current)
+          if (h.key != hidden.key) h,
+        hidden,
+      ],
+    );
+    return hidden;
+  }
+
+  /// 从隐藏清单删掉 [books]（找回列表「恢复 / 清除记录」、隐藏后的「撤销」）。
+  ///
+  /// [books] 是调用方早先拿到的条目，它的来源 host 可能已被配对写口并走（例如学到了
+  /// hostId）：在同一个库事务里按现读的配对账本把每条的 host 规范化
+  /// （[HostIdentityBook.canonicalKeyOf]，与 [hideRemoteBook] 同一口径）后再比对，
+  /// 不拿调用方手里的键直接比字符串。只删不增。
+  Future<void> removeHiddenRemoteBooks(Iterable<HiddenRemoteBook> books) async {
+    _ensureWritable('removeHiddenRemoteBooks');
+    await _db.transaction(() async {
+      final HostIdentityBook<FushiClientUrl> pairing = await SyncRepository(
+        _db,
+      ).getHostIdentityBook();
+      final Set<String> drop = <String>{};
+      for (final HiddenRemoteBook b in books) {
+        drop.add(b.key);
+        final String? host = b.sourceHost;
+        if (host == null) continue;
+        final String? canonical = pairing.canonicalKeyOf(host);
+        if (canonical == null || canonical == host) continue;
+        drop.add(
+          hiddenRemoteBookKey(
+            sourceId: b.sourceId,
+            sourceHost: canonical,
+            remoteId: b.remoteId,
+          ),
+        );
+      }
+      await _rewriteHiddenRemoteBooks(
+        (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+          for (final HiddenRemoteBook h in current)
+            if (!drop.contains(h.key)) h,
+        ],
+      );
+    });
+    notifyListeners();
+  }
+
+  /// 清空隐藏清单（找回列表「全部恢复」）。
+  Future<void> clearHiddenRemoteBooks() async {
+    _ensureWritable('clearHiddenRemoteBooks');
+    await _db.transaction(
+      () => _rewriteHiddenRemoteBooks((_) => const <HiddenRemoteBook>[]),
+    );
+    notifyListeners();
+  }
+
+  /// 隐藏清单的读改写本体：调用方负责开库事务。
+  Future<void> _rewriteHiddenRemoteBooks(
+    List<HiddenRemoteBook> Function(List<HiddenRemoteBook> current) transform,
+  ) async {
+    final List<HiddenRemoteBook> current = decodeHiddenRemoteBooks(
+      await _db.getPrefTyped<String>(kHiddenRemoteBooksPrefKey, ''),
+    );
+    await _db.setPrefTyped<String>(
+      kHiddenRemoteBooksPrefKey,
+      encodeHiddenRemoteBooks(transform(current)),
+    );
   }
 
   // ── Jellyfin / Emby 媒体服务器 ───────────────────────────────────────
@@ -1286,13 +1453,21 @@ class PreferencesRepository extends ChangeNotifier
 
   /// Fushi API「允许谁连」（[FushiApiAccessMode.wireName]）。缺省 = `lan`：改造前
   /// 服务恒绑 0.0.0.0，升级的老用户保持原样不断连（用户 2026-10-20 拍板）。
-  String get fushiApiAccessMode =>
-      prefOf<String>('fushi_api_access_mode', 'lan');
+  FushiApiAccessMode get fushiApiAccessMode => FushiApiAccessMode.fromWireName(
+    prefOf<String>('fushi_api_access_mode', 'lan'),
+  );
 
-  Future<void> setFushiApiAccessMode(String value) async {
-    await setPref('fushi_api_access_mode', value);
+  Future<void> setFushiApiAccessMode(FushiApiAccessMode value) async {
+    await setPref('fushi_api_access_mode', value.wireName);
     notifyListeners();
   }
+
+  /// 由偏好拼出的网络层访问策略。白名单写入前已在设置里校验过，这里遇到非法条目
+  /// （手改偏好 / 旧数据）只丢弃该条——丢弃只会收紧放行范围，不会放宽。
+  FushiApiAccessPolicy get fushiApiAccessPolicy => FushiApiAccessPolicy(
+    mode: fushiApiAccessMode,
+    allowedNetworks: parseFushiIpNetworks(fushiApiAllowedNetworks).networks,
+  );
 
   /// 「指定网段」模式的白名单原文（每行一个 IP / CIDR）。
   String get fushiApiAllowedNetworks =>
@@ -1423,6 +1598,33 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setFloatingBallShowLabels(bool value) async {
     await setPref('floating_ball.show_labels', value);
+    notifyListeners();
+  }
+
+  /// 应用内悬浮球球径（dp）与收起态不透明度；读出时夹进可调范围，坏值落回出厂。
+  /// 应用外原生球不读这两项（原生几何另有常量）。
+  double get floatingBallSize {
+    final double d = get(kFloatingBallSizePref);
+    if (!d.isFinite) return kReaderFloatingBallSize;
+    return d.clamp(kReaderFloatingBallMinSize, kReaderFloatingBallMaxSize);
+  }
+
+  Future<void> setFloatingBallSize(double value) async {
+    await set(kFloatingBallSizePref, value);
+    notifyListeners();
+  }
+
+  double get floatingBallIdleOpacity {
+    final double d = get(kFloatingBallIdleOpacityPref);
+    if (!d.isFinite) return kReaderFloatingBallIdleOpacity;
+    return d.clamp(
+      kReaderFloatingBallMinIdleOpacity,
+      kReaderFloatingBallMaxIdleOpacity,
+    );
+  }
+
+  Future<void> setFloatingBallIdleOpacity(double value) async {
+    await set(kFloatingBallIdleOpacityPref, value);
     notifyListeners();
   }
 
@@ -1777,7 +1979,7 @@ class PreferencesRepository extends ChangeNotifier
       (prefOf<int>('popup_dictionary_columns', 1)).clamp(1, 4);
 
   /// TODO-1357: 用户是否显式设过弹窗列数。区分「从未设→用平台默认（桌面 2 / 移动 1，
-  /// 在 [AppModel.popupDictionaryColumns] 解析）」与「显式设过→遵从其值」（三态）。
+  /// 在 `PopupDictionaryEntry.popupDictionaryColumns` 解析）」与「显式设过→遵从其值」（三态）。
   bool get hasExplicitPopupDictionaryColumns =>
       containsKey('popup_dictionary_columns');
 
@@ -2670,11 +2872,11 @@ class PreferencesRepository extends ChangeNotifier
   /// qBittorrent WebUI 连接配置（地址/账密/分类，JSON；见 [QbConnectionConfig]）。
   /// 番剧下载走外部 qb 实例，本配置为空视为功能未启用。
   QbConnectionConfig? get qbConnectionConfig =>
-      decodeQbConnectionConfig(prefOf<String>('qb_connection_config', ''));
+      decodeQbConnectionConfig(prefOf<String>(kQbConnectionConfigPrefKey, ''));
 
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     await setPref(
-      'qb_connection_config',
+      kQbConnectionConfigPrefKey,
       config == null ? '' : encodeQbConnectionConfig(config),
     );
     notifyListeners();
@@ -2783,6 +2985,33 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 用户自配的 Audiobookshelf 服务器清单（设备本地；含 base64 令牌）。
   /// 逐条容错同 [discoveryOpdsServers]。
+  /// 协议层刷新令牌后的持久化：refresh token 每次刷新都轮换，不写回的话下次冷
+  /// 启动拿的是已作废的旧值，宽限期一过就只能重新登录。
+  ///
+  /// 只落偏好、**不**重建注册表：调用方就是注册表里正在跑请求的那个源实例，
+  /// 重建会把它 close 掉。它手上已经是新令牌，不需要重建来「生效」。
+  Future<void> setDiscoveryAudiobookshelfTokens(
+    String configId,
+    AudiobookshelfTokens tokens,
+  ) => setDiscoveryAudiobookshelfServers(
+    replaceAudiobookshelfTokens(
+      discoveryAudiobookshelfServers,
+      configId,
+      tokens,
+    ),
+  );
+
+  /// OPDS 地址探测（BUG-3525）打通了另一条目录地址时的写回：只改那一台服务器
+  /// 的 `catalogUrl` 并落偏好；不重建注册表（同 [setDiscoveryAudiobookshelfTokens]
+  /// 的取舍——调用方就是正在跑请求的源实例，它已在内存里记住了打通的地址）。
+  Future<void> setDiscoveryOpdsCatalogUrl(String configId, Uri catalogUrl) =>
+      setDiscoveryOpdsServers(<OpdsServerConfig>[
+        for (final OpdsServerConfig server in discoveryOpdsServers)
+          server.id == configId
+              ? server.copyWith(catalogUrl: catalogUrl)
+              : server,
+      ]);
+
   List<AudiobookshelfServerConfig> get discoveryAudiobookshelfServers {
     final String raw = prefOf<String>('discovery_audiobookshelf_servers', '');
     if (raw.trim().isEmpty) return const <AudiobookshelfServerConfig>[];
@@ -3009,12 +3238,12 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 新任务默认使用的本机受管视频来源；0 表示尚未选择。
   int? get videoDownloadTargetSourceId {
-    final int value = prefOf<int>('video_download_target_source_id', 0);
+    final int value = prefOf<int>(kVideoDownloadTargetSourceIdPrefKey, 0);
     return value > 0 ? value : null;
   }
 
   Future<void> setVideoDownloadTargetSourceId(int? sourceId) async {
-    await setPref('video_download_target_source_id', sourceId ?? 0);
+    await setPref(kVideoDownloadTargetSourceIdPrefKey, sourceId ?? 0);
     notifyListeners();
   }
 
@@ -3022,12 +3251,12 @@ class PreferencesRepository extends ChangeNotifier
   /// 判断是否仍由同一个内置实例管理，不能被另一台机器的引擎隐式接管。
   Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
     final String existing = prefOf<String>(
-      'video_download_embedded_installation_id',
+      kVideoDownloadEmbeddedInstallationIdPrefKey,
       '',
     );
     if (existing.trim().isNotEmpty) return existing.trim();
     final String created = generateVideoDownloadInstallationId();
-    await setPref('video_download_embedded_installation_id', created);
+    await setPref(kVideoDownloadEmbeddedInstallationIdPrefKey, created);
     return created;
   }
 
@@ -3141,15 +3370,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  int? getVideoDanmakuEpisodeId(String bookUid) {
-    final int value = prefOf<int>('video_danmaku_episode/$bookUid', 0);
-    return value > 0 ? value : null;
-  }
-
-  Future<void> setVideoDanmakuEpisodeId(String bookUid, int episodeId) async {
-    await setPref('video_danmaku_episode/$bookUid', episodeId);
-  }
-
   /// 桌面视频页按视频原始比例锁定原生窗口；移动端窗口不可改尺寸，不使用此项。
   ///
   /// 默认 false（回归修复）：用户没要求时不主动把 app 窗口尺寸贴成视频宽高比，
@@ -3216,13 +3436,6 @@ class PreferencesRepository extends ChangeNotifier
     await setPref('video_remember_orientation', value);
     notifyListeners();
   }
-
-  /// 某部作品记住的方向（`landscape` / `portrait`）；没记过返回空串。
-  String videoOrientationForWork(String bookUid) =>
-      prefOf<String>('$kVideoOrientationPrefKeyPrefix$bookUid', '');
-
-  Future<void> setVideoOrientationForWork(String bookUid, String value) =>
-      setPref('$kVideoOrientationPrefKeyPrefix$bookUid', value);
 
   /// YouTube 显式画质目标高度（如 720/1080/2160）；0 = 自动（默认策略：编码优先、
   /// ≤1080p，见 pickPlaybackVideoStream）。消费方把 0 换算成 null 传解析器。
@@ -3455,13 +3668,24 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 沉浸布局（`VideoImmersiveControlLayout`）的持久化 JSON；空串 = 没改过，按普通
-  /// 布局派生。解码要用普通布局做派生基准，放在 AppModel 那一层组合。
+  /// 沉浸布局的存值（JSON）；空串 = 没改过。播放页存这份原值而不是解码结果：「没改过」
+  /// 要跟着页面上实时变化的普通布局派生（见 [videoImmersiveControlLayout]）。
   String get videoImmersiveControlLayoutJson =>
       prefOf<String>('video_immersive_control_layout', '');
 
-  Future<void> setVideoImmersiveControlLayoutJson(String json) async {
-    await setPref('video_immersive_control_layout', json);
+  /// 当前生效的沉浸布局：没改过时按当前普通布局（[videoControlLayout]）派生（锁按钮
+  /// 跟着普通布局走）。
+  VideoImmersiveControlLayout get videoImmersiveControlLayout =>
+      VideoImmersiveControlLayout.decode(
+        videoImmersiveControlLayoutJson,
+        base: videoControlLayout,
+      );
+
+  /// 落盘沉浸布局；null = 恢复默认（清空存值，回到派生）。
+  Future<void> setVideoImmersiveControlLayout(
+    VideoImmersiveControlLayout? layout,
+  ) async {
+    await setPref('video_immersive_control_layout', layout?.encode() ?? '');
     notifyListeners();
   }
 
@@ -4255,18 +4479,20 @@ class PreferencesRepository extends ChangeNotifier
   // 一次性判定）。判定还没跑过（标记缺失：升级后主进程尚未启动过的 :popup 进程、
   // 刚整层恢复了一份老备份）一律按 'anki'——宁可照旧发 Anki，也不把老用户的卡误送进
   // 复习。
-  String get srsMiningTarget {
+  SrsMiningTarget get srsMiningTarget {
     final Object? stored = getPref(srsMiningTargetKey, defaultValue: null);
-    if (stored is String) return stored;
+    if (stored is String) return SrsMiningTarget.fromWire(stored);
     final Object? installDefault = getPref(
       srsMiningTargetInstallDefaultKey,
       defaultValue: null,
     );
-    return installDefault is String ? installDefault : 'anki';
+    return SrsMiningTarget.fromWire(
+      installDefault is String ? installDefault : 'anki',
+    );
   }
 
-  Future<void> setSrsMiningTarget(String wire) async {
-    await setPref(srsMiningTargetKey, wire);
+  Future<void> setSrsMiningTarget(SrsMiningTarget target) async {
+    await setPref(srsMiningTargetKey, target.wire);
     notifyListeners();
   }
 
@@ -4291,28 +4517,32 @@ class PreferencesRepository extends ChangeNotifier
 
   // 复习页卡面手势映射（SrsReviewGestureMap.encode() 的 JSON）。默认 '' = 默认映射
   // （点空白切换顶栏，其余不绑）。
-  String get srsReviewGestures => prefOf<String>('srs_review_gestures', '');
+  SrsReviewGestureMap get srsReviewGestures =>
+      SrsReviewGestureMap.decode(prefOf<String>('srs_review_gestures', ''));
 
-  Future<void> setSrsReviewGestures(String json) async {
-    await setPref('srs_review_gestures', json);
+  Future<void> setSrsReviewGestures(SrsReviewGestureMap value) async {
+    await setPref('srs_review_gestures', value.encode());
     notifyListeners();
   }
 
   // 复习卡面图片大小（SrsReviewImageSize.wire）。默认 'original'。
-  String get srsReviewImageSize =>
-      prefOf<String>('srs_review_image_size', 'original');
+  SrsReviewImageSize get srsReviewImageSize => SrsReviewImageSize.fromWire(
+    prefOf<String>('srs_review_image_size', 'original'),
+  );
 
-  Future<void> setSrsReviewImageSize(String wire) async {
-    await setPref('srs_review_image_size', wire);
+  Future<void> setSrsReviewImageSize(SrsReviewImageSize value) async {
+    await setPref('srs_review_image_size', value.wire);
     notifyListeners();
   }
 
   // 复习页底部重播键的位置（SrsReviewReplayButton.wire）。默认 'off'。
-  String get srsReviewReplayButton =>
-      prefOf<String>('srs_review_replay_button', 'off');
+  SrsReviewReplayButton get srsReviewReplayButton =>
+      SrsReviewReplayButton.fromWire(
+        prefOf<String>('srs_review_replay_button', 'off'),
+      );
 
-  Future<void> setSrsReviewReplayButton(String wire) async {
-    await setPref('srs_review_replay_button', wire);
+  Future<void> setSrsReviewReplayButton(SrsReviewReplayButton value) async {
+    await setPref('srs_review_replay_button', value.wire);
     notifyListeners();
   }
 
@@ -4445,77 +4675,160 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 复习同步 v2 里这台设备关掉的同步通道位置（JSON 字符串数组，元素是位置身份 = `srs_directory_key.dart`）。
   /// 只管复习同步：通道本身（书 / 视频等常规同步）照常跑。设备本地：是这台设备「在不在那里同步」的选择。
-  static const String srsDisabledLocationsKey = 'srs_sync2_disabled_locations';
+  static const String srsDisabledLocationsKey = kSrsDisabledLocationsPrefKey;
 
   Set<String> get srsDisabledLocations {
     final Object? raw = getPref(srsDisabledLocationsKey, defaultValue: '');
-    if (raw is! String || raw.isEmpty) return const <String>{};
+    return raw is String ? _decodeSrsDisabledLocations(raw) : <String>{};
+  }
+
+  /// 开 / 关位置 [locationId] 的复习同步。互联位置按所连 host 的键记账，经
+  /// [_updateSrsLocation] 在库事务里按现读的配对账本规范化后再读改写。
+  Future<void> setSrsLocationEnabled(String locationId, bool enabled) async {
+    _ensureWritable('setSrsLocationEnabled');
+    await _updateSrsLocation(locationId, (String id) async {
+      final Set<String> disabled = _decodeSrsDisabledLocations(
+        await _db.getPrefTyped<String>(srsDisabledLocationsKey, ''),
+      );
+      final bool changed = enabled ? disabled.remove(id) : disabled.add(id);
+      if (!changed) return;
+      await _db.setPrefTyped<String>(
+        srsDisabledLocationsKey,
+        jsonEncode(disabled.toList()..sort()),
+      );
+    });
+    notifyListeners();
+  }
+
+  /// 复习同步位置偏好（[srsDisabledLocationsKey] / [srsLocationKeysKey]）唯一的读改写口
+  /// （批 3 B5 复审）。
+  ///
+  /// 互联位置（`interconnect:<host 键>`，可带混淆前缀）属按 host 记账的状态
+  /// （`host_keyed_state.dart` 的 srsLocationPrefs）：调用方（复习页、同步调度器隔了一次
+  /// 网络往返的回写）手里的位置身份可能已被配对写口并进了规范键。所以经
+  /// [SyncRepository.updateHostKeyedState] 在库事务里现读配对账本，把位置身份规范化
+  /// （[_srsLocationIdIn]）后交给 [write]；这台 host 已不在配对列表里 → 不写，不在已消失
+  /// 的键下造孤儿。文件夹 / 云盘位置、本机作为 host 时自己的目录（键是本机设备 id，
+  /// 不是所连 host）不按 host 记账，直接在一个库事务里读改写。[write] 收到的是要读改写
+  /// 的位置身份，读改写都在库里做（提交报告把结果推进偏好缓存）。
+  Future<void> _updateSrsLocation(
+    String locationId,
+    Future<void> Function(String id) write,
+  ) async {
+    final ({String hostKey, bool obfuscated})? at = srsInterconnectLocationOf(
+      locationId,
+    );
+    final SyncRepository sync = SyncRepository(_db);
+    if (at == null || at.hostKey == await sync.getOrCreateDeviceId()) {
+      await _db.transaction(() => write(locationId));
+      return;
+    }
+    await sync.updateHostKeyedState<void>(
+      at.hostKey,
+      (HostKeyedScope scope) =>
+          write(_srsLocationIdIn(scope, obfuscated: at.obfuscated)),
+    );
+  }
+
+  /// [scope] 那台 host 的互联位置身份（规范键；[obfuscated] = 混淆后端那一个）。
+  static String _srsLocationIdIn(
+    HostKeyedScope scope, {
+    required bool obfuscated,
+  }) => srsInterconnectLocationIds(scope.key)[obfuscated ? 1 : 0];
+
+  static Set<String> _decodeSrsDisabledLocations(String raw) {
+    if (raw.isEmpty) return <String>{};
     try {
       final Object? j = jsonDecode(raw);
-      if (j is! List) return const <String>{};
+      if (j is! List) return <String>{};
       return <String>{
         for (final Object? e in j)
           if (e is String && e.isNotEmpty) e,
       };
     } on FormatException {
-      return const <String>{};
+      return <String>{};
     }
-  }
-
-  Future<void> setSrsLocationEnabled(String locationId, bool enabled) async {
-    final Set<String> disabled = <String>{...srsDisabledLocations};
-    if (enabled) {
-      disabled.remove(locationId);
-    } else {
-      disabled.add(locationId);
-    }
-    await setPref(
-      srsDisabledLocationsKey,
-      jsonEncode(disabled.toList()..sort()),
-    );
-    notifyListeners();
   }
 
   /// 复习同步 v2 各存储位置的端到端加密密钥（JSON：位置身份 → [SrsLocationKey]）。**凭据**：设备本地，
   /// 不进备份 / 同步 / Profile 快照，不写日志。
-  static const String srsLocationKeysKey = 'srs_sync2_location_keys';
+  static const String srsLocationKeysKey = kSrsLocationKeysPrefKey;
 
   Map<String, SrsLocationKey> get srsLocationKeys {
     final Object? raw = getPref(srsLocationKeysKey, defaultValue: '');
-    if (raw is! String || raw.isEmpty) return const <String, SrsLocationKey>{};
+    return raw is String
+        ? _decodeSrsLocationKeys(raw)
+        : <String, SrsLocationKey>{};
+  }
+
+  /// 设位置 [locationId] 的密钥；[key] 为 null = 删掉。互联位置经 [_updateSrsLocation]
+  /// 按现读的配对账本规范化。
+  Future<void> setSrsLocationKey(String locationId, SrsLocationKey? key) =>
+      _rewriteSrsLocationKey(locationId, (SrsLocationKey? _) => key);
+
+  /// 同步调度器回报：位置 [locationId] 上本机刚开的加密已写进 `meta.json`，把本机那把
+  /// 密钥标成已生效。只在库里现存的密钥就是 [key] 那一把（同一份密钥材料）时才改——
+  /// 调度器在一轮开头读到 [key]，隔了网络往返才回报，期间用户可能已换了口令、或这个
+  /// 位置身份已被并进规范键而那里另有一把；不拿一把过期的密钥盖掉现存的。
+  Future<void> markSrsLocationKeyEnabled(
+    String locationId,
+    SrsLocationKey key,
+  ) => _rewriteSrsLocationKey(
+    locationId,
+    (SrsLocationKey? current) => current != null && current.keyHex == key.keyHex
+        ? current.enabled()
+        : current,
+  );
+
+  Future<void> _rewriteSrsLocationKey(
+    String locationId,
+    SrsLocationKey? Function(SrsLocationKey? current) update,
+  ) async {
+    _ensureWritable('setSrsLocationKey');
+    await _updateSrsLocation(locationId, (String id) async {
+      // 只换 [id] 这一项，别的条目（含归并冲突时留下的旧位置身份的密钥）原样写回。
+      final Map<String, Object?> all = _decodeJsonObject(
+        await _db.getPrefTyped<String>(srsLocationKeysKey, ''),
+      );
+      final SrsLocationKey? before = _srsLocationKeyOf(all[id]);
+      final SrsLocationKey? after = update(before);
+      if (identical(before, after)) return;
+      if (after == null) {
+        all.remove(id);
+      } else {
+        all[id] = after.toJson();
+      }
+      await _db.setPrefTyped<String>(srsLocationKeysKey, jsonEncode(all));
+    });
+    notifyListeners();
+  }
+
+  /// JSON 对象；空串 / 坏值 / 不是对象 → 空表。
+  static Map<String, Object?> _decodeJsonObject(String raw) {
+    if (raw.isEmpty) return <String, Object?>{};
     try {
       final Object? j = jsonDecode(raw);
-      if (j is! Map) return const <String, SrsLocationKey>{};
-      return <String, SrsLocationKey>{
-        for (final MapEntry<Object?, Object?> e in j.entries)
-          if (e.key is String && e.value is Map)
-            e.key! as String: SrsLocationKey.fromJson(
-              (e.value! as Map).cast<String, Object?>(),
-            ),
-      };
+      return j is Map ? j.cast<String, Object?>() : <String, Object?>{};
     } on FormatException {
-      return const <String, SrsLocationKey>{};
+      return <String, Object?>{};
     }
   }
 
-  /// [key] 为 null = 删掉这个位置的密钥。
-  Future<void> setSrsLocationKey(String locationId, SrsLocationKey? key) async {
-    final Map<String, SrsLocationKey> all = <String, SrsLocationKey>{
-      ...srsLocationKeys,
-    };
-    if (key == null) {
-      all.remove(locationId);
-    } else {
-      all[locationId] = key;
+  /// 逐项解码：坏的一项只丢它自己，不连累别的位置的密钥。
+  static Map<String, SrsLocationKey> _decodeSrsLocationKeys(
+    String raw,
+  ) => <String, SrsLocationKey>{
+    for (final MapEntry<String, Object?> e in _decodeJsonObject(raw).entries)
+      if (_srsLocationKeyOf(e.value) case final SrsLocationKey k) e.key: k,
+  };
+
+  static SrsLocationKey? _srsLocationKeyOf(Object? json) {
+    if (json is! Map) return null;
+    try {
+      return SrsLocationKey.fromJson(json.cast<String, Object?>());
+    } on FormatException {
+      return null;
     }
-    await setPref(
-      srsLocationKeysKey,
-      jsonEncode(<String, Object?>{
-        for (final MapEntry<String, SrsLocationKey> e in all.entries)
-          e.key: e.value.toJson(),
-      }),
-    );
-    notifyListeners();
   }
 
   /// 升级到同步 v2 后，用户确认过「首次同步把各设备的数据并到一起」（设备本地：每台设备各确认一次）。
@@ -4647,7 +4960,11 @@ class PreferencesRepository extends ChangeNotifier
 
   // 首页 dashboard 面板显示档（JSON map，见 models/home_dashboard_panel.dart）。
   // 空串 = 全部面板按各自的默认判据（auto）。
-  String get homeDashboardPanels => prefOf<String>('home_dashboard_panels', '');
+  // 只读：首页小组件网格迁移首个布局时读（`migrateHomeWidgetLayout`），不再写。
+  Map<HomeDashboardPanel, HomeDashboardPanelMode> get homeDashboardPanelModes =>
+      decodeHomeDashboardPanelModes(
+        prefOf<String>('home_dashboard_panels', ''),
+      );
 
   Future<void> setHomeDashboardPanels(String json) async {
     await setPref('home_dashboard_panels', json);
@@ -4655,10 +4972,11 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 首页小组件网格布局（JSON，见 models/home_widget_layout.dart）。空串 = 没编辑过。
-  String get homeWidgetLayout => prefOf<String>('home_widget_layout', '');
+  HomeWidgetLayout get homeWidgetLayout =>
+      decodeHomeWidgetLayout(prefOf<String>('home_widget_layout', ''));
 
-  Future<void> setHomeWidgetLayout(String json) async {
-    await setPref('home_widget_layout', json);
+  Future<void> setHomeWidgetLayout(HomeWidgetLayout layout) async {
+    await setPref('home_widget_layout', encodeHomeWidgetLayout(layout));
     notifyListeners();
   }
 
@@ -4681,10 +4999,14 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // 复习卡面外观（JSON，见 SrsCardAppearance）。空串 = 模板默认外观。
-  String get srsCardAppearance => prefOf<String>('srs_card_appearance', '');
+  // 词频聚合不是卡面自己的设置，跟随查词的「词频聚合」叠上去（见
+  // SrsCardAppearance.aggregateFrequency）。
+  SrsCardAppearance get srsCardAppearance => SrsCardAppearance.decode(
+    prefOf<String>('srs_card_appearance', ''),
+  ).copyWith(aggregateFrequency: harmonicFrequency);
 
-  Future<void> setSrsCardAppearance(String json) async {
-    await setPref('srs_card_appearance', json);
+  Future<void> setSrsCardAppearance(SrsCardAppearance appearance) async {
+    await setPref('srs_card_appearance', appearance.encode());
     notifyListeners();
   }
 
@@ -6232,12 +6554,17 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 卡拉 OK 字幕页里 ASS 歌词的默认显示：`auto`（按特效检测）/ `original`（libass 原样）/
   /// `structured`（逐字歌词）。默认 `auto`（音乐 P3，设计 §6.3）。
-  String get musicKaraokeAssRender =>
-      (prefOrNull<String>('music_karaoke_ass_render', defaultValue: 'auto')) ??
-      'auto';
+  MusicAssRenderPreference get musicKaraokeAssRender =>
+      MusicAssRenderPreference.fromPref(
+        (prefOrNull<String>(
+              'music_karaoke_ass_render',
+              defaultValue: 'auto',
+            )) ??
+            'auto',
+      );
 
-  Future<void> setMusicKaraokeAssRender(String value) async {
-    await setPref('music_karaoke_ass_render', value);
+  Future<void> setMusicKaraokeAssRender(MusicAssRenderPreference value) async {
+    await setPref('music_karaoke_ass_render', value.prefValue);
     notifyListeners();
   }
 
@@ -7365,6 +7692,14 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
+  bool get mihonExtensionAutoUpdate =>
+      getPref(kMihonExtensionAutoUpdatePref, defaultValue: false) as bool;
+
+  Future<void> setMihonExtensionAutoUpdate(bool value) async {
+    await setPref(kMihonExtensionAutoUpdatePref, value);
+  }
+
   bool get mangaPanelNavigation =>
       prefOf<bool>('manga_panel_navigation', kMangaPanelNavigationDefault);
 
@@ -7372,8 +7707,6 @@ class PreferencesRepository extends ChangeNotifier
     await setPref('manga_panel_navigation', value);
     notifyListeners();
   }
-
-  bool get mangaPanelNavigationEnabled => mangaPanelNavigation;
 
   /// 一键制卡的卡图默认裁到所在分镜（只在分镜模型可用且非条漫时生效）。
   bool get mangaMiningCropToPanel => prefOf<bool>(
@@ -7862,6 +8195,9 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 当前是否在用默认下载根（设置页据此禁用「恢复默认」）。
+  bool get downloadSaveRootIsDefault => downloadSaveRoot.trim().isEmpty;
+
   String get downloadSaveRoot => prefOf<String>('download_save_root', '');
 
   Future<void> setDownloadSaveRoot(String value) async {
@@ -7888,6 +8224,19 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setDownloadSaveRootHistory(String value) async {
     await setPref('download_save_root_history', value);
+    notifyListeners();
+  }
+
+  /// 换下载根：根与历史根一次落盘（同一事务，见 [setPrefs]）。调用方在自己的库事务里调时
+  /// （`AppModel._commitDownloadSaveRoot`：不搬内容时先改书库的行），一起提交或一起回滚。
+  Future<void> setDownloadSaveRootWithHistory({
+    required String root,
+    required String history,
+  }) async {
+    await setPrefs(<String, dynamic>{
+      'download_save_root': root,
+      'download_save_root_history': history,
+    });
     notifyListeners();
   }
 
@@ -7919,7 +8268,17 @@ class PreferencesRepository extends ChangeNotifier
 
   // ── low memory mode (raw pref only; side effect in AppModel) ─────────
 
+  /// 某媒体类型（`MediaType.uniqueKey`）上次选中的来源（`MediaSource.uniqueKey`）；没选过 = null。
+  String? currentSourceKeyFor(String mediaTypeKey) =>
+      prefOrNull<String>('current_source/$mediaTypeKey');
+
+  Future<void> setCurrentSourceKey(String mediaTypeKey, String sourceKey) =>
+      setPref('current_source/$mediaTypeKey', sourceKey);
+
   bool get lowMemoryMode => prefOf<bool>('low_memory_mode', false);
+
+  /// 查词历史最多保留几条（低内存模式下收紧）。
+  int get maximumDictionaryHistoryItems => lowMemoryMode ? 5 : 10;
 
   // ── reading goals (TODO-1046) ────────────────────────────────────────
   // Daily/weekly reading targets measured in characters. 0 = unset/off,
@@ -7938,6 +8297,9 @@ class PreferencesRepository extends ChangeNotifier
     kStudyIdleTimeoutPrefKey,
     kDefaultReadingIdleTimeout.inMinutes,
   )).clamp(readingIdleTimeoutMinutesMin, readingIdleTimeoutMinutesMax);
+
+  Duration get readingIdleTimeout =>
+      Duration(minutes: readingIdleTimeoutMinutes);
 
   Future<void> setReadingIdleTimeoutMinutes(int value) async {
     await setPref(
@@ -8115,6 +8477,59 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 追加一条目标（列表末尾）。
+  Future<void> addStudyGoal(StudyGoal goal) =>
+      setStudyGoals(<StudyGoal>[...studyGoals, goal]);
+
+  /// 按 id 整条替换；id 不在列表里时什么都不做。
+  Future<void> updateStudyGoal(StudyGoal goal) async {
+    final List<StudyGoal> goals = studyGoals;
+    final int index = goals.indexWhere((StudyGoal g) => g.id == goal.id);
+    if (index < 0) return;
+    await setStudyGoals(<StudyGoal>[...goals]..[index] = goal);
+  }
+
+  /// 按 id 删除。
+  Future<void> removeStudyGoal(String id) => setStudyGoals(<StudyGoal>[
+    for (final StudyGoal g in studyGoals)
+      if (g.id != id) g,
+  ]);
+
+  /// 把 [goal] 放回第 [index] 位（删除后「撤销」：回到原来的位置）。id 已在列表里时
+  /// 什么都不做；[index] 超出范围时夹到末尾。
+  Future<void> insertStudyGoal(StudyGoal goal, int index) async {
+    final List<StudyGoal> goals = studyGoals;
+    if (goals.any((StudyGoal g) => g.id == goal.id)) return;
+    await setStudyGoals(
+      <StudyGoal>[...goals]..insert(index.clamp(0, goals.length), goal),
+    );
+  }
+
+  /// 按 [ids] 的先后重排目标记录（设置 › 目标的组内拖动 / 上移下移）。顺序只有记录
+  /// 列表这一份真值：[ids] 里没有的记录按原先后排在末尾，不认识的 id 忽略，记录本身
+  /// 一条不增不减；顺序没变时不写偏好。
+  Future<void> reorderStudyGoals(List<String> ids) async {
+    final List<StudyGoal> goals = studyGoals;
+    final Map<String, StudyGoal> byId = <String, StudyGoal>{
+      for (final StudyGoal g in goals) g.id: g,
+    };
+    final List<StudyGoal> next = <StudyGoal>[
+      for (final String id in ids.toSet())
+        if (byId[id] case final StudyGoal g) g,
+    ];
+    final Set<String> placed = <String>{for (final StudyGoal g in next) g.id};
+    next.addAll(goals.where((StudyGoal g) => !placed.contains(g.id)));
+    bool same = true;
+    for (int i = 0; i < goals.length; i++) {
+      if (goals[i].id != next[i].id) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return;
+    await setStudyGoals(next);
+  }
+
   /// 首页「今日」格的主目标：记录 id（[StudyGoal.id]）；'' / 指不到记录 = 第一页。
   /// 只由设置「主目标」改；左右滑动不写它（滑动位置在 [homeTodayPageGoal]），所以
   /// 周 / 月主目标在「左右滑动 = 每日」时也一直留在翻页里。
@@ -8280,3 +8695,11 @@ class _PrefsMediaServerVersionMemory implements MediaServerVersionMemory {
         );
   }
 }
+
+/// [prefs] 里的复习制卡落点（牌组 / 笔记类型 / 字段映射）。
+SrsMiningDestination srsMiningDestinationIn(PreferencesRepository prefs) =>
+    SrsMiningDestination(
+      deckId: prefs.srsMiningDeckId,
+      noteTypeId: prefs.srsMiningNoteTypeId,
+      fieldMappingsByType: prefs.srsMiningFieldMappings,
+    );

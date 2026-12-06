@@ -6,7 +6,6 @@
 /// 修复前进度读写都拿本机键，host 永远回空、推上去判 missing。
 library;
 
-import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -29,36 +28,6 @@ import '../support/app_host_test_assembly.dart';
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
-/// 同步落地写章级进度时（第一次 [saveMangaChapterState]）先跑一次 [onFirstChapterWrite]，
-/// 用来把「本机阅读器翻页」/「章级写失败」钉在书级写与章级写之间（BUG-5358）。
-final class _HookedDb extends FushiDatabase {
-  _HookedDb() : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
-
-  Future<void> Function()? onFirstChapterWrite;
-
-  @override
-  Future<void> saveMangaChapterState({
-    required String bookUid,
-    required String chapterKey,
-    required int lastPage,
-    int lastFraction = -1,
-    int? pageCount,
-    int? readAt,
-  }) async {
-    final Future<void> Function()? hook = onFirstChapterWrite;
-    onFirstChapterWrite = null;
-    if (hook != null) await hook();
-    await super.saveMangaChapterState(
-      bookUid: bookUid,
-      chapterKey: chapterKey,
-      lastPage: lastPage,
-      lastFraction: lastFraction,
-      pageCount: pageCount,
-      readAt: readAt,
-    );
-  }
-}
-
 const String _peerKey = 'mihon-573c-peer-volume';
 
 Future<EpubBookRow> _seedHostVolume(FushiDatabase db) async {
@@ -67,7 +36,7 @@ Future<EpubBookRow> _seedHostVolume(FushiDatabase db) async {
       bookKey: _peerKey,
       title: 'Peer volume',
       epubPath: '',
-      extractDir: '/tmp/$_peerKey',
+      extractDir: rootRegistry.toStored('/tmp/$_peerKey'),
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,
@@ -98,7 +67,7 @@ Future<EpubBookRow> _seedClientShelfRow(
       bookKey: localKey,
       title: 'Peer volume',
       epubPath: '',
-      extractDir: '',
+      extractDir: null,
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,
@@ -109,14 +78,16 @@ Future<EpubBookRow> _seedClientShelfRow(
   return (await db.getEpubBook(localKey))!;
 }
 
+/// 书级进度写入：单卷漫画落它唯一那一章的章状态（host 本地卷 = `fushi:volume`，client
+/// 收下的互联单卷 = 对端键），没有第二份书级行（设计 §3.9）。
 Future<void> _setPage(FushiDatabase db, EpubBookRow book, int page, int at) =>
-    db.upsertReaderPosition(
-      ReaderPositionsCompanion(
-        bookUid: Value<String>(book.uid),
-        sectionIndex: Value<int>(page),
-        normCharOffset: const Value<int>(0),
-        charOffset: const Value<int>(0),
-        updatedAt: Value<int>(at),
+    db.putBookPosition(
+      BookPosition(
+        bookUid: book.uid,
+        sectionIndex: page,
+        normCharOffset: 0,
+        charOffset: 0,
+        updatedAt: at,
       ),
     );
 
@@ -125,7 +96,7 @@ void main() {
   late FushiSyncServer server;
   late FushiDatabase hostDb;
   late LocalLibraryHostService host;
-  late _HookedDb clientDb;
+  late FushiDatabase clientDb;
   late InterconnectSyncBackend backend;
   const String token = 'interconnect-manga-progress-key';
 
@@ -146,12 +117,12 @@ void main() {
       libraryService: host,
     );
     await server.start();
-    clientDb = _HookedDb();
+    clientDb = _memDb();
     final SyncRepository repo = SyncRepository(clientDb);
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );
@@ -191,8 +162,9 @@ void main() {
     );
     expect(step.action, RegisterSyncAction.applyRemote);
     expect(step.localChanged, isTrue);
-    expect((await clientDb.getReaderPosition(book.uid))!.sectionIndex, 43);
-    // 书架在线条目开章只认章级进度：唯一一章（key = 对端键）必须落到同一页。
+    expect((await clientDb.getBookPosition(book.uid))!.sectionIndex, 43);
+    // 单卷的进度只有一份：唯一一章（key = 对端键）的章状态，reader_positions 没有行。
+    expect(await clientDb.getReaderPosition(book.uid), isNull);
     final MangaChapterStateRow? chapter = await clientDb.getMangaChapterState(
       bookUid: book.uid,
       chapterKey: InterconnectMangaCatalog.chapterFor(_peerKey).key,
@@ -239,10 +211,9 @@ void main() {
     expect((await host.getBookProgress(_peerKey)).sectionIndex, 60);
   });
 
-  // BUG-5358：同步落地先比较后写书级、再写章级。两次写之间本机阅读器翻页（阅读器
-  // 同样先书级后章级），章级若照写 host 旧页，书级是新页、章级退回旧页，书架开章
-  // 只认章级 → 新页丢失。两张表的落地在一个事务里，阅读器的写只能整体排在前或后。
-  test('单卷互联漫画：同步落地夹着本机翻页 → 书级与章级都保留本机新页', () async {
+  // BUG-5358（书级行与章级行两次写之间被本机翻页插队、章级退回旧页）在单表下结构上
+  // 不再可能：单卷的书级进度就是那一章的状态，同步落地是对这一行的一次比较后写入。
+  test('单卷互联漫画：落地前本机翻了页 → 比较后写入落空，本机新页不被 host 旧页覆盖', () async {
     final int now = DateTime.now().millisecondsSinceEpoch;
     final EpubBookRow hostBook = await _seedHostVolume(hostDb);
     await _setPage(hostDb, hostBook, 43, now - 1000);
@@ -251,79 +222,25 @@ void main() {
       chaptered: false,
     );
     final String chapterKey = InterconnectMangaCatalog.chapterFor(_peerKey).key;
-
-    // 阅读器的写入协议：一个事务，先书级后章级（`MangaFushiPage._persistPosition`）。
-    // 在根 zone 里起，模拟与同步并发的另一个写者（不并进同步的事务）。
-    Future<void> readerTurnsTo60() => clientDb.transaction(() async {
-      await _setPage(clientDb, book, 60, now + 10);
-      await clientDb.saveMangaChapterState(
-        bookUid: book.uid,
-        chapterKey: chapterKey,
-        lastPage: 60,
-      );
-    });
-    Future<void>? reader;
-    clientDb.onFirstChapterWrite = () async {
-      reader = Zone.root.run(readerTurnsTo60);
-      // 并发写者能插队就让它先写完（修复前它在此刻已落盘）；被事务挡在后面时
-      // 它在事务结束前不会完成，等到上限后照常继续。
-      await Future.any(<Future<void>>[
-        reader!,
-        Future<void>.delayed(const Duration(milliseconds: 300)),
-      ]);
-    };
-
     final InterconnectBookProgressSync sync = newSync();
-    final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
-      book,
-      remote: await sync.remoteValue(book),
+    final RemoteBookProgress remote = await sync.remoteValue(book);
+    final RemoteBookProgress local = await sync.localValue(book);
+    expect(
+      await sync.decide(book, local: local, remote: remote),
+      RegisterSyncAction.applyRemote,
     );
-    expect(step.action, RegisterSyncAction.applyRemote);
-    expect(reader, isNotNull, reason: '钩子必须在同步写章级时触发');
-    await reader;
 
-    expect((await clientDb.getReaderPosition(book.uid))!.sectionIndex, 60);
-    final MangaChapterStateRow? chapter = await clientDb.getMangaChapterState(
+    // 判定与落地之间本机阅读器翻到 0 基第 60 页（写的就是那唯一一章的章状态）。
+    await clientDb.saveMangaChapterState(
       bookUid: book.uid,
       chapterKey: chapterKey,
-    );
-    expect(chapter!.lastPage, 60, reason: '章级不得被同步退回 host 旧页');
-  });
-
-  test('单卷互联漫画：章级写失败 → 书级一并回滚，不留半截、不记基线', () async {
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final EpubBookRow hostBook = await _seedHostVolume(hostDb);
-    await _setPage(hostDb, hostBook, 43, now - 1000);
-    final EpubBookRow book = await _seedClientShelfRow(
-      clientDb,
-      chaptered: false,
-    );
-    clientDb.onFirstChapterWrite = () async =>
-        throw StateError('chapter write failed');
-
-    final InterconnectBookProgressSync sync = newSync();
-    await expectLater(
-      sync.syncOne(book, remote: await sync.remoteValue(book)),
-      throwsA(isA<StateError>()),
+      lastPage: 60,
     );
 
+    expect(await sync.applyRemote(book, remote, local: local), isFalse);
+    expect((await clientDb.getBookPosition(book.uid))!.sectionIndex, 60);
     expect(await clientDb.getReaderPosition(book.uid), isNull);
-    expect(
-      await clientDb.getMangaChapterState(
-        bookUid: book.uid,
-        chapterKey: InterconnectMangaCatalog.chapterFor(_peerKey).key,
-      ),
-      isNull,
-    );
-    expect(await sync.baseline(book), isNull);
-
-    // 下一轮照常拉到两张表。
-    final RegisterSyncStep<RemoteBookProgress> retry = await sync.syncOne(
-      book,
-      remote: await sync.remoteValue(book),
-    );
-    expect(retry.action, RegisterSyncAction.applyRemote);
-    expect((await clientDb.getReaderPosition(book.uid))!.sectionIndex, 43);
+    expect(await sync.baseline(book), isNull, reason: '落空的落地不记基线');
   });
 
   test('章节式互联漫画：书级位置不带章身份，不参与书级进度同步', () async {
@@ -332,7 +249,7 @@ void main() {
       chaptered: true,
     );
     expect(InterconnectBookProgressSync.hostBookKeyOf(book), isNull);
-    expect(InterconnectBookProgressSync.syncsBookProgress(book), isFalse);
+    expect(book.progressShape.hasBookLevel, isFalse);
     expect(() => newSync().remoteValue(book), throwsA(isA<ArgumentError>()));
   });
 
@@ -342,7 +259,7 @@ void main() {
         bookKey: 'plain-book',
         title: 'plain',
         epubPath: '/tmp/plain.epub',
-        extractDir: '/tmp/plain',
+        extractDir: rootRegistry.toStored('/tmp/plain'),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 1,

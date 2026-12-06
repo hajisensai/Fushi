@@ -1,9 +1,3 @@
-// 漫画有声（成品音频）播放端端到端：手写清单 → 入库（Audiobooks + 每句一条 cue）→
-// 播放编排（句子音频 + 静音条目铺满时间表、纯听 = 去掉页时间）→ 句序驱动（位置 →
-// 高亮哪几块 / 翻到哪页、用户翻页重定位、纯听跳过页停留、占位句照常高亮）→
-// 后台入口（AudiobookSessionLauncher 遇到漫画格式走同一条编排）。
-// 翻页式（spread 两页一组）与条漫（spread 只有一页，isSameSpread 语义）各验一遍。
-import '../../../helpers/best_known_position.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -30,6 +24,13 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 import 'package:path/path.dart' as p;
+
+// 漫画有声（成品音频）播放端端到端：手写清单 → 入库（Audiobooks + 每句一条 cue）→
+// 播放编排（句子音频 + 静音条目铺满时间表、纯听 = 去掉页时间）→ 句序驱动（位置 →
+// 高亮哪几块 / 翻到哪页、用户翻页重定位、纯听跳过页停留、占位句照常高亮）→
+// 后台入口（AudiobookSessionLauncher 遇到漫画格式走同一条编排）。
+// 翻页式（spread 两页一组）与条漫（spread 只有一页，isSameSpread 语义）各验一遍。
+import '../../../helpers/best_known_position.dart';
 import '../../../helpers/memory_prefs.dart';
 
 /// 手写清单：5 页。
@@ -130,11 +131,13 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
       fromMs: pos,
     );
     final Completer<void>? gate = seekGate;
-    await _seekTracker.awaitCommand(request, () async {
+    Future<void> land() async {
       seeks.add(ms);
       if (gate != null) await gate.future;
       pos = ms;
-    });
+    }
+
+    await _seekTracker.awaitCommand(request, land);
     notifyListeners();
   }
 
@@ -671,7 +674,7 @@ void main() {
         );
       }
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey('vol'))!;
+      final Audiobook ab = (await repo.registrationForBook('vol'))!;
       expect(ab.alignmentFormat, kMangaAlignmentFormat);
       expect(ab.alignmentPath, manifestFile.absolute.path);
       expect(ab.audioPaths, <String>[
@@ -736,7 +739,7 @@ void main() {
         ..sort((AudioCue a, AudioCue b) => a.audioFileIndex - b.audioFileIndex);
       expect(cues.map((AudioCue c) => c.endMs), <int>[1200, 800, 1100, 1500]);
       expect(cues[2].text, 'filled');
-      final Audiobook ab = (await repo.findByBookKey('vol'))!;
+      final Audiobook ab = (await repo.registrationForBook('vol'))!;
       expect(ab.audioPaths![2], endsWith('p2b1_s1.wav'));
       expect(ab.audioPaths![1], endsWith('p0b3.wav'));
       expect(await repo.readPositionMs('vol'), 1200 + 800 + 1100 + 300);
@@ -894,7 +897,7 @@ void main() {
           bookKey: 'vol',
           title: 'Volume 1',
           epubPath: p.join(tmp.path, 'vol.cbz'),
-          extractDir: extract.path,
+          extractDir: rootRegistry.toStored(extract.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,

@@ -67,13 +67,16 @@ abstract final class BackupMergeDatabaseHandle {
       'AdoptedProgressWrite',
       'FavoriteSentence',
       'ReaderCharAnchor',
+      'ReaderProgressGuard',
       'SourceNewer',
     },
     'package:fushi_core/fushi_core.dart': <String>{
+      'MangaChapterStateRow',
       'MediaCollectionRow',
       'MediaKind',
       'MediaLinkKind',
       'MediaPrivacyClock',
+      'StoredPath',
       'SyncDeletionTombstoneRow',
       'SyncTombstoneKind',
       'TagHostKind',
@@ -132,6 +135,9 @@ abstract final class BackupMergeDatabaseHandle {
       'SyncKind',
       'SyncKindId',
       'kSyncKinds',
+    },
+    'package:fushi_engine/sync/local_audio_library_store.dart': <String>{
+      'kLocalAudioCopyDbName',
     },
     'package:fushi_engine/sync/media_link_sync.dart': <String>{
       'MediaLinkManifest',

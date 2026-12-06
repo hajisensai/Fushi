@@ -8,8 +8,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show ShortcutBindingScope;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSlider;
@@ -301,8 +301,10 @@ class _LibraryGridZoomState extends State<LibraryGridZoom>
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) return widget.child;
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: (_) => widget.child, apple: _buildApple);
+
+  Widget _buildApple(BuildContext context) {
     final LibraryGridZoomHub? hub = _hub;
     if (hub != null) {
       if (widget.enabled && SectionVisibility.of(context)) {

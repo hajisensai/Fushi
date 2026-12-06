@@ -27,7 +27,7 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 /// + 超时管线。`api.github.com` 列表 API 无镜像/302 逃生口（见该函数注释），纯 GFW
 /// 无代理会拿到空列表——空态给「打开发布页」逃生口。
 ///
-/// [customProxy] 由设置页透传（`appModel.updateCustomProxy`），与检查更新同源。
+/// [customProxy] 由设置页透传（`appModel.prefsRepo.updateCustomProxy`），与检查更新同源。
 class ChangelogPage extends StatefulWidget {
   const ChangelogPage({super.key, this.customProxy = '', this.initialReleases});
 

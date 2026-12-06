@@ -20,7 +20,7 @@
 - **[x] ① 已修复** — 凭据下沉到地址行：`FushiClientUrl.token`（additive wire 字段，
   `sync_hibiki_client_urls` 已在 `deviceLocalPrefKeys` 设备本地清单里，不随备份出设备）；
   新增 `interconnectTokenFor(candidate, fallbackToken)`（行内优先、回落全局）、
-  `SyncRepository.setFushiClientTokenForUrl` / `clearFushiClientUrlTokens`；
+  `SyncRepository.setFushiClientTokenForUrl` / `clearFushiClientUrlTokens`（批 3 B5 复审起并进 `overrideFushiClientToken`：全局键与清行内凭据同一次写入）；
   `resolveReachableFushiCandidate` 与 `InterconnectPostTransport.post` 改为「记下 401、
   继续问下一台，全部失败才抛 `SyncAuthError`」；`InterconnectSyncBackend` 用选中候选的
   凭据建 `WebDavOps`（新增 `_activeToken` 镜像判断换台重建）、候选 token 进

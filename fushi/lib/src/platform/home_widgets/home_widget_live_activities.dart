@@ -61,9 +61,11 @@ class HomeWidgetLiveActivities {
   Future<void> start() async {
     await channel.endAllActivities();
     if (_disposed) return;
-    _session = appModel.audiobookSession..addListener(_onAudiobookSession);
-    _music = appModel.musicSession.engine..addListener(_schedulePlayback);
-    _lyrics = appModel.musicLyricsLive
+    _session = appModel.audiobookHost.audiobookSession
+      ..addListener(_onAudiobookSession);
+    _music = appModel.musicHost.musicSession.engine
+      ..addListener(_schedulePlayback);
+    _lyrics = appModel.musicHost.musicLyricsLive
       ..addListener(_schedulePlayback)
       ..setLiveActivityWanted(true);
     if (appModel.isDatabaseReady && isAsrSupported) {

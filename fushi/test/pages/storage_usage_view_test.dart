@@ -1,10 +1,16 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show DatabaseSnapshotDeletionResult, deleteDatabaseSnapshotFiles;
+    show
+        DatabaseSnapshotDeletionResult,
+        ManagedFileOwner,
+        ManagedFileOwnerKind,
+        deleteDatabaseSnapshotFiles,
+        managedLedgerAreaIds;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage;
 import 'package:path/path.dart' as p;
@@ -167,6 +173,95 @@ void main() {
     expect(find.text(t.storage_overview_total), findsOneWidget);
     // 书籍类目 2 KB（类目行 trailing）。
     expect(find.text('2.0 KB'), findsWidgets);
+  });
+
+  testWidgets('BUG-5818：书籍类目的字节取账本；没测过的条目显示「测量中」，测量写回后页面自动重读', (
+    WidgetTester tester,
+  ) async {
+    final String bookA = p.join(docs.path, 'fushi_books', 'keyA');
+    final String bookB = p.join(docs.path, 'fushi_books', 'keyB');
+    writeFile(p.join(bookA, 'ch1.html'), 10);
+    writeFile(p.join(bookB, 'ch1.html'), 10);
+    int measureRequests = 0;
+    int? bytesB;
+    final Completer<bool> measured = Completer<bool>();
+    const ManagedFileOwner ownerA = (
+      kind: ManagedFileOwnerKind.epubBook,
+      id: 'keyA',
+    );
+    const ManagedFileOwner ownerB = (
+      kind: ManagedFileOwnerKind.epubBook,
+      id: 'keyB',
+    );
+    final StorageUsageService svc = service()
+      ..attachManagedLedger(
+        () async => StorageLedgerView(
+          areaIds: managedLedgerAreaIds(),
+          entries: <StorageLedgerEntry>[
+            StorageLedgerEntry(
+              path: bookA,
+              areaId: 'epub_books',
+              isDir: true,
+              bytes: 3072,
+              owners: const <ManagedFileOwner>{ownerA},
+            ),
+            StorageLedgerEntry(
+              path: bookB,
+              areaId: 'epub_books',
+              isDir: true,
+              bytes: bytesB,
+              owners: const <ManagedFileOwner>{ownerB},
+            ),
+          ],
+          requestMeasure: () {
+            measureRequests++;
+            return measured.future;
+          },
+        ),
+      );
+
+    await tester.pumpWidget(
+      wrap(
+        view(
+          service: svc,
+          books: () async => <StorageBookRef>[
+            StorageBookRef(
+              id: 'keyA',
+              title: 'A',
+              extractDir: bookA,
+              ledgerOwners: const <ManagedFileOwner>{ownerA},
+            ),
+            StorageBookRef(
+              id: 'keyB',
+              title: 'B',
+              extractDir: bookB,
+              ledgerOwners: const <ManagedFileOwner>{ownerB},
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 类目总量 = 账本记的 3 KB（盘上只有 20 字节：没有整树走盘）。
+    expect(find.text('3.0 KB'), findsWidgets);
+    expect(find.text(t.storage_category_measuring), findsOneWidget);
+    expect(measureRequests, greaterThanOrEqualTo(1));
+
+    // 回收器量完、写回账本：页面不用手动刷新，自己重读一次（复审 nit）。重读是第二轮
+    // 扫描，与上面删除用例同理要经 runAsync 用真实事件循环驱动。
+    bytesB = 1024;
+    measured.complete(true);
+    await pumpRealUntil(
+      tester,
+      () =>
+          find.text(t.storage_category_measuring).evaluate().isEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: '回收器量完后页面重读收尾',
+      realStep: const Duration(milliseconds: 20),
+    );
+    expect(find.text(t.storage_category_measuring), findsNothing);
+    expect(find.text('4.0 KB'), findsWidgets);
   });
 
   testWidgets('展开书籍类目并删除单条：确认后走注入回调并重扫', (WidgetTester tester) async {
@@ -822,7 +917,7 @@ void main() {
     writeFile(p.join(support.path, 'fushi.db'), 1000);
     final String syncData = p.join(
       support.path,
-      kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
+      EngineStorageArea.interconnectSyncData.relativePath,
     );
     Directory(syncData).createSync(recursive: true);
     bool pruned = false;
@@ -930,10 +1025,7 @@ void main() {
 
   testWidgets('BUG-4991：取消确认框不调清理原语', (WidgetTester tester) async {
     Directory(
-      p.join(
-        support.path,
-        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
-      ),
+      p.join(support.path, EngineStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     int pruneCalls = 0;
 
@@ -979,10 +1071,7 @@ void main() {
     WidgetTester tester,
   ) async {
     Directory(
-      p.join(
-        support.path,
-        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
-      ),
+      p.join(support.path, EngineStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     // 代替 FushiSyncServerController：同为 Listenable，起停时 notify。
     final ValueNotifier<bool> running = ValueNotifier<bool>(true);

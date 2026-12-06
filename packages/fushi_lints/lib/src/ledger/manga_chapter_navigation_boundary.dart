@@ -17,10 +17,10 @@ abstract final class MangaChapterNavigationBoundary {
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
     Allowance(
-      'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
+      'fushi/lib/src/media/manga/reader/page/manga_chapter_loader.dart',
       'outside_boundary:_loadOnlineBookFromShelf',
       2,
-      '首次打开书架条目（选章 + 开章）：失败的呈现是整页「加载失败」态（_presentLoadFailure，带重试），'
+      '首次打开书架条目（选章 + 开章）：失败的呈现是整页「加载失败」态（loaderHostPresentLoadFailure，带重试），'
           '不是导航失败的 toast；try / on Exception 记日志后进这个态',
     ),
     // ALLOWANCES-END

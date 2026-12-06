@@ -262,7 +262,7 @@ Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
     await _openSrsTextImport(context, ref, store, path);
     return;
   }
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiImportOptions? options = await showSrsImportOptionsDialog(
     context: context,
     fileName: File(path).uri.pathSegments.last,
@@ -503,7 +503,7 @@ Future<void> openSrsExport(
   final SrsMediaStore? media = await _readMedia(ref);
   final bool usesFsrs7 = await srsExportScopeUsesFsrs7(store, deckId: deckId);
   if (!context.mounted) return;
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiExportOptions? options = await showSrsExportOptionsDialog(
     context: context,
     initial: readSrsExportOptions(prefs),
@@ -607,6 +607,8 @@ Future<void> openSrsMinedHistoryImport(
       ),
       severity: ToastSeverity.success,
     );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, stack) {
     ErrorLogService.instance.log('openSrsMinedHistoryImport', e, stack);
     FushiToast.show(msg: srsActionFailedText(e), severity: ToastSeverity.error);

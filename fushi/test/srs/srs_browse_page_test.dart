@@ -8,9 +8,10 @@ import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_views.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -87,10 +88,26 @@ class _ColumnsPrefAppModel extends SrsTestAppModel {
   String columns = '';
 
   @override
-  String get srsBrowseTableColumns => columns;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ColumnsPrefAppModelPrefs
+            ? prefsRepo
+            : _ColumnsPrefAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_ColumnsPrefAppModel] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _ColumnsPrefAppModelPrefs extends SrsTestAppModelPrefs {
+  _ColumnsPrefAppModelPrefs(super.base, this._app);
+
+  final _ColumnsPrefAppModel _app;
 
   @override
-  Future<void> setSrsBrowseTableColumns(String value) async => columns = value;
+  String get srsBrowseTableColumns => _app.columns;
+
+  @override
+  Future<void> setSrsBrowseTableColumns(String value) async =>
+      _app.columns = value;
 }
 
 /// 加一条带出处的 Lapis 笔记。

@@ -337,11 +337,9 @@ void main() {
       feed = TyranoDomFeed(port: 9222, gamePid: 1234);
       controller = GalAttachedTextController(
         profileReader: (String exePath) =>
-            preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
-              exePath,
-            )],
+            preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(exePath)],
         profileWriter: (String exePath, Object? value) async {
-          final String key = GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+          final String key = GalLookupSurfaceProfileV1.storeKeyForExePath(
             exePath,
           );
           preferences[key] = value;
@@ -622,7 +620,7 @@ void main() {
           ),
         ],
       );
-      preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(
         profile.exePath,
       )] = jsonEncode(
         profile.toJson(),

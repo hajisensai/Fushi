@@ -99,19 +99,20 @@ Future<Object?> browserExtensionStatusForCli(
   Map<String, String> _,
 ) async {
   final AppModel app = c.appModel;
-  final DateTime? seen = app.browserExtensionLastSeenAt;
-  final String? bundled = app.browserExtensionBuild;
-  final String? reported = app.browserExtensionReportedBuild.value;
+  final DateTime? seen = app.browserExtensionHost.browserExtensionLastSeenAt;
+  final String? bundled = app.browserExtensionHost.browserExtensionBuild;
+  final String? reported =
+      app.browserExtensionHost.browserExtensionReportedBuild.value;
   return <String, Object?>{
-    'serverEnabled': app.fushiApiServerEnabled,
-    'port': app.fushiApiPort,
-    'hasToken': app.fushiApiKey.isNotEmpty,
+    'serverEnabled': app.prefsRepo.fushiApiServerEnabled,
+    'port': app.prefsRepo.fushiApiPort,
+    'hasToken': app.prefsRepo.fushiApiKey.isNotEmpty,
     'connected': isBrowserExtensionRecentlySeen(seen),
     'lastSeenAt': seen?.toIso8601String(),
     'bundledBuild': bundled,
     'browserBuild': reported,
     'needsReload': bundled != null && reported != null && bundled != reported,
-    'testPageUrl': app.browserExtensionTestPageUrl,
+    'testPageUrl': app.browserExtensionHost.browserExtensionTestPageUrl,
   };
 }
 
@@ -139,12 +140,13 @@ Future<Object?> _verify(SettingsContext c, Map<String, String> args) async {
   }
   final AppModel app = c.appModel;
   final bool connected = await waitForBrowserExtensionConnection(
-    lastSeen: () => app.browserExtensionLastSeenAt,
+    lastSeen: () => app.browserExtensionHost.browserExtensionLastSeenAt,
     timeout: Duration(seconds: seconds),
   );
   return <String, Object?>{
     'connected': connected,
-    'lastSeenAt': app.browserExtensionLastSeenAt?.toIso8601String(),
+    'lastSeenAt': app.browserExtensionHost.browserExtensionLastSeenAt
+        ?.toIso8601String(),
     'message': connected
         ? t.browser_extension_verify_connected
         : t.browser_extension_verify_not_detected,
@@ -153,10 +155,10 @@ Future<Object?> _verify(SettingsContext c, Map<String, String> args) async {
 
 Future<Object?> _openTestPage(SettingsContext c, Map<String, String> _) async {
   final AppModel app = c.appModel;
-  if (!app.fushiApiServerEnabled) {
+  if (!app.prefsRepo.fushiApiServerEnabled) {
     throw StateError(t.browser_extension_test_page_server_off);
   }
-  final String url = app.browserExtensionTestPageUrl;
+  final String url = app.browserExtensionHost.browserExtensionTestPageUrl;
   final bool opened = await launchUrl(
     Uri.parse(url),
     mode: LaunchMode.externalApplication,

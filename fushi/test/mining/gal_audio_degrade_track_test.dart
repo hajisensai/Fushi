@@ -263,6 +263,7 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(5);
+    // 屏障：行一上屏就看——冻结延迟 30 秒，此刻还不该有任何回取。
     await waitUntil(() => service.entries.isNotEmpty);
     expect(loopback.backMsCalls, isEmpty);
 
@@ -592,6 +593,7 @@ void main() {
 
     // 后续轮询的资源匹配必须让路，不得把用户裁决改回 game_resource。
     final int pollsBefore = engine.pollCalls;
+    // 屏障：再走几轮 poll（每轮都会跑资源匹配），用户裁决仍不得被改回。
     await waitUntil(() => engine.pollCalls > pollsBefore + 4);
     expect(service.entries.single.audioResourceId, isNull);
     expect(service.entries.single.audioBackend, 'engine_pcm');

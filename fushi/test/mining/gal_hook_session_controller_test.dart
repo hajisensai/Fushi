@@ -1850,9 +1850,11 @@ void main() {
         reason: 'retained engine helper must still accept Luna thread choices',
       );
 
+      // 等这一行的回环取音落定（取到切片 → 标 fallback → 人声检测改写 reason）：
+      // grabRecentCalls 在 grabRecent 一被调用就涨，那时行还停在 pending。
       await untilReal(
-        () => loopback.grabRecentCalls != 0,
-        what: 'loopback.grabRecentCalls != 0',
+        () => _loopbackVoiceSettled(service),
+        what: '回环语音落定到唯一一行',
       );
       expect(service.entries, hasLength(1));
       expect(service.entries.single.text, 'やめろ化け物め！');
@@ -2014,11 +2016,11 @@ void main() {
         const ExternalWindowInfo(hwnd: 7, pid: 19332, title: 'manosaba'),
       );
       expect(await controller.selectTextThread(99), isTrue);
+      // 等人声检测改写完 reason（不是等 grabRecent 被调用、再睡 5ms 猜它写完了）。
       await untilReal(
-        () => loopback.grabRecentCalls != 0,
-        what: 'loopback.grabRecentCalls != 0',
+        () => _loopbackVoiceSettled(service),
+        what: '回环语音落定到唯一一行',
       );
-      await Future<void>.delayed(const Duration(milliseconds: 5));
       expect(
         service.entries.single.fallbackReason,
         kGalLoopbackVoiceUnverifiedReason,
@@ -2189,8 +2191,8 @@ void main() {
         () => service.entries.isNotEmpty,
         what: 'service.entries.isNotEmpty',
       );
-      expect(card['audio_backend'], 'resource_audio');
       expect(service.entries.single.audioBackend, 'game_resource');
+      expect(card['audio_backend'], 'resource_audio');
       expect(
         service.entries.single.audioStatus,
         TexthookerLineAudioStatus.matched,
@@ -3298,8 +3300,8 @@ void _playTrackerLaunchWiring() {
       GalgamesCompanion.insert(
         id: 'galgame-row-42',
         name: '统一后的显示名',
-        exePath: gameExe,
-        workdir: gameDir,
+        exePath: rootRegistry.toStored(gameExe),
+        workdir: rootRegistry.toStored(gameDir),
         addedAt: 0,
       ),
     );
@@ -3714,8 +3716,8 @@ void _playTrackerAttachWiring() {
         GalgamesCompanion.insert(
           id: 'galgame-attached-7',
           name: '附着的游戏',
-          exePath: gameExe,
-          workdir: gameDir,
+          exePath: rootRegistry.toStored(gameExe),
+          workdir: rootRegistry.toStored(gameDir),
           addedAt: 0,
         ),
       );
@@ -3829,8 +3831,8 @@ void _playTrackerAttachWiring() {
       GalgamesCompanion.insert(
         id: 'galgame-launched-1',
         name: '先启动的游戏',
-        exePath: p.join(gameDir, 'launched.exe'),
-        workdir: gameDir,
+        exePath: rootRegistry.toStored(p.join(gameDir, 'launched.exe')),
+        workdir: rootRegistry.toStored(gameDir),
         addedAt: 0,
       ),
     );
@@ -5816,8 +5818,8 @@ Future<FushiDatabase> _openDbWithLibraryGame() async {
     GalgamesCompanion.insert(
       id: _kLiveGameId,
       name: _kLiveGameName,
-      exePath: _kLiveGameExe,
-      workdir: r'C:\Games\Live',
+      exePath: rootRegistry.toStored(_kLiveGameExe),
+      workdir: rootRegistry.toStored(r'C:\Games\Live'),
       addedAt: 0,
     ),
   );
@@ -6212,6 +6214,15 @@ Future<void> _until(bool Function() condition) async {
   await untilReal(condition, what: 'condition()');
 }
 
+/// 唯一一行的回环取音已落定：取到切片标成 fallback，且人声检测已把「检测中」改写成
+/// 结论（[GalHookSessionController] 的 `_classifyLoopbackLineVoice`）。
+bool _loopbackVoiceSettled(TexthookerService service) {
+  final TexthookerLineEntry? line = service.entries.singleOrNull;
+  return line != null &&
+      line.audioStatus == TexthookerLineAudioStatus.fallback &&
+      line.fallbackReason != kGalLoopbackVoiceCheckingReason;
+}
+
 void _tyranoDomSessionTests() {
   group('TyranoScript DOM source wiring', () {
     late TexthookerService service;
@@ -6435,8 +6446,9 @@ void _tyranoDomSessionTests() {
           threadId: 5,
         ),
       );
+      // 屏障：轮询串行，以 seq 2 为起点的下一轮 poll 发出时，含 seq 2 的那批已整批
+      // 消费完（_consumeTextLane 持 _pollInFlight 同步走完一批）。
       await _until(() => engine.pollCursors.contains(2));
-      await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(
         service.entries.map((TexthookerLineEntry e) => e.text),
         isNot(contains('synthetic engine line two')),
@@ -6750,6 +6762,7 @@ void _tyranoDomVoiceTests() {
       // 同一原件在同一句里重放不算第二条语音。
       dom.emitVoice(_voiceEvent('./data/sound/vo/lily/3.ogg', lineSeq: 3));
       dom.emit(_voicedFrame('synthetic three', generation: 1, lineSeq: 3));
+      // 屏障：两条语音都已落库（voice_stored ×2），两次取件必已完成。
       await _until(
         () =>
             service.entries.isNotEmpty &&
@@ -6872,6 +6885,7 @@ void _tyranoDomVoiceTests() {
       sources.single.emit(
         _voicedFrame('synthetic bad', generation: 1, lineSeq: 5),
       );
+      // 屏障：记下 voice_unpaired 诊断即这一句的配对已判定为不配。
       await _until(
         () => controller.events.any(
           (GalHookEvent e) => e.code == 'tyrano_dom.voice_unpaired',

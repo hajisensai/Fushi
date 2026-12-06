@@ -146,21 +146,14 @@ Future<DataRootMigrationPlan> planDataRootMigration({
   final String oldDocs = appModel.appDirectory.path;
   final String oldSupport = appModel.databaseDirectory.path;
 
-  // TODO-1226：判定旧 documents 根是否就是**共享的平台 Documents**（老安装的扁平布局）。
-  // 不看 data_root pref（pref 存了失效路径时 AppPaths 仍回退默认根，此时按 pref 判
-  // 会把共享 Documents 误当专属根整树搬走）——直接与平台 Documents 实路径比对。
-  // 探测失败按共享处理：宁可少搬（白名单），绝不整搬/整删共享目录。
+  // TODO-1226：旧 documents 根是否就是**共享的平台 Documents**（老安装的扁平布局）：共享
+  // 根只按白名单搬自有顶层项。判据只有一份（[AppPaths.documentsRootIsSharedPlatformDocuments]），
+  // 开库根表给 documents 根登记作用域用的也是它——「哪些文件随根走」在库与磁盘上必须一致。
   //
   // BUG-1115：这个判定必须在**校验之前**拿到——共享根下的非白名单子目录
   // （`Documents\Fushi`）是合法目标，校验要据此放行。
-  bool sharedDocumentsRoot;
-  try {
-    final Directory platformDocuments =
-        await getApplicationDocumentsDirectory();
-    sharedDocumentsRoot = p.equals(oldDocs, platformDocuments.path);
-  } catch (_) {
-    sharedDocumentsRoot = true;
-  }
+  final bool sharedDocumentsRoot =
+      await AppPaths.documentsRootIsSharedPlatformDocuments();
   // BUG-1188：把用户挑的目录解析成迁移目标。挑中默认位置（`<Documents>\Fushi` 或
   // `<Documents>\Fushi\data`；存量安装容器为 `Hibiki`）时归一化成「与全新安装同形」：
   // documents 根落 `<Documents>\Fushi\data`、DB 留在平台固定落点。旧实现无条件按
@@ -384,18 +377,15 @@ Future<DataRootMigrationPlan> planAndroidDocumentsMigration({
 }) async {
   final String oldDocs = appModel.appDirectory.path;
   final String oldSupport = appModel.databaseDirectory.path;
+  // 老 flat 布局的内部书库根就是 `app_flutter` 本身：里面还有插件与诊断文件，只能按白名单
+  // 搬 Fushi 自己的顶层项，绝不整树搬走 / 删掉。判据与开库根表的作用域同一份。
+  final bool sharedDocumentsRoot =
+      await AppPaths.documentsRootIsSharedPlatformDocuments();
   final Directory newDocs;
-  final bool sharedDocumentsRoot;
   try {
     newDocs = toExternal
         ? await AppPaths.androidExternalDocumentsRoot()
         : await AppPaths.androidInternalDocumentsRoot();
-    // 老 flat 布局的内部书库根就是 `app_flutter` 本身：里面还有插件与诊断文件，
-    // 只能按白名单搬 Fushi 自己的顶层项，绝不整树搬走 / 删掉。
-    sharedDocumentsRoot = p.equals(
-      oldDocs,
-      (await getApplicationDocumentsDirectory()).path,
-    );
   } catch (e, stack) {
     ErrorLogService.instance.logFatal(
       'DataRootMigration.androidResolveTarget',
@@ -818,14 +808,16 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     // 1) 停音频句柄（just_audio / AudiobookPlayerController；桌面经 just_audio_media_kit
     //    → libmpv 打开数据根内的音频文件，未停会锁住 rename/删源）。
     try {
-      await appModel.audiobookSession.stop().timeout(_closeResourceTimeout);
+      await appModel.audiobookHost.audiobookSession.stop().timeout(
+        _closeResourceTimeout,
+      );
     } catch (e) {
       debugPrint(
         'DataRoot migrate: audiobookSession.stop failed/timeout (best-effort): $e',
       );
     }
     try {
-      final Future<void>? stopFuture = appModel.audioHandler?.stop();
+      final Future<void>? stopFuture = appModel.audioCtrl.audioHandler?.stop();
       if (stopFuture != null) await stopFuture.timeout(_closeResourceTimeout);
     } catch (e) {
       debugPrint(
@@ -837,7 +829,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     //    关 session，迁移器随后在新根上改写 resume 里的 save_path；本进程不再懒建。
     //    **不**做 best-effort：停不下引擎就不该搬文件（抛出 → 迁移在搬任何东西前
     //    失败，旧根原样）。
-    await appModel.releaseEmbeddedTorrentForDataRootMove();
+    await appModel.downloadCenter.releaseEmbeddedTorrentForDataRootMove();
     // 1.5) TODO-1212：释放页面级媒体播放器的文件句柄（视频主播放器 / 离屏缩略图
     //    取帧 Player）。有声书会话上面 stop() 已直接 await disposeAndRelease 释放；
     //    这些视频侧 leaf 播放器是页面级、没有进程级持有者，迁移路径够不到——经

@@ -9,12 +9,13 @@ import 'package:fushi/src/mining/tyrano_dom/tyrano_dom_feed.dart';
 import 'package:fushi/src/mining/tyrano_dom/tyrano_dom_frame.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 
-/// 读一个 exe 的取词面 profile 偏好的原值（[exePath] 是规范化后的 exe 路径；键由
-/// [GalLookupSurfaceProfileV1.preferenceKeyForExePath] 在读写口里派生）。读写口只认
-/// exe、不收任意键：注入的是「这一族 profile 偏好」的读写，不是整个偏好库。
+/// 读一个 exe 的取词面 profile 存档的原值（[exePath] 是规范化后的 exe 路径；
+/// `galgame_lookup_surfaces` 表里的键由 [GalLookupSurfaceProfileV1.storeKeyForExePath]
+/// 在读写口里派生）。读写口只认 exe、不收任意键：注入的是「这一族 profile」的读写，
+/// 不是整张状态表。
 typedef GalAttachedProfileReader = Object? Function(String exePath);
 
-/// 写一个 exe 的取词面 profile 偏好（同 [GalAttachedProfileReader]）。
+/// 写一个 exe 的取词面 profile 存档（同 [GalAttachedProfileReader]）。
 typedef GalAttachedProfileWriter =
     Future<void> Function(String exePath, Object? value);
 typedef GalAttachedLayoutBuilder =
@@ -1724,8 +1725,9 @@ class GalAttachedTextController extends ChangeNotifier {
     final String? exePath = _exePath;
     final String? exeSha256 = _exeSha256;
     if (target == null || exePath == null || exeSha256 == null) return false;
-    final String preferenceKey =
-        GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath);
+    final String preferenceKey = GalLookupSurfaceProfileV1.storeKeyForExePath(
+      exePath,
+    );
     // 加固（非已复现 bug）：`_profile` 为 null 时旧实现直接新建一份 `variants: []` 的
     // profile 落盘。正常路径下 `_loadProfile()` 已经把磁盘那份读进来了，所以 null 通常
     // 意味着磁盘本来就空；但只要磁盘上存在一份**能解析**的 profile，就不该被这里新建的
@@ -2251,9 +2253,9 @@ class GalAttachedTextController extends ChangeNotifier {
     // Every mutation writes the complete profile object. Preserve invocation
     // order so a slower stale consent write cannot resurrect authorization
     // after a later mode change or clear. Sequenced per preference key (the
-    // one [GalLookupSurfaceProfileV1.preferenceKeyForExePath] derives).
+    // one [GalLookupSurfaceProfileV1.storeKeyForExePath] derives).
     final int sequence = ++_nextPreferenceWriteSequence;
-    _latestPreferenceWriteSequence[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+    _latestPreferenceWriteSequence[GalLookupSurfaceProfileV1.storeKeyForExePath(
           exePath,
         )] =
         sequence;

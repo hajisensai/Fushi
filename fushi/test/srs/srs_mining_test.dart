@@ -8,12 +8,14 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
+import 'package:fushi/src/sync/sync_host_assembly.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:drift/native.dart';
@@ -28,10 +30,10 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_new_card_positions.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
-import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 import '../helpers/memory_prefs.dart';
 
 /// 数复习库被问了几次出处候选（= [SrsMiningAnkiRepository.readSourceNote] 读了几次复习）。
@@ -1487,23 +1489,36 @@ void main() {
 class _TargetAppModel extends AppModel {
   _TargetAppModel(this._target, {bool mineToServer = false})
     : _mineToServer = mineToServer,
-      super(testPlatformServices());
+      super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final SrsMiningTarget _target;
   final bool _mineToServer;
 
   @override
-  SrsMiningTarget get srsMiningTarget => _target;
+  SyncHostAssembly createSyncHost() => _MemoryMiningClientSyncHost(this);
 
   @override
-  bool get mineToServerEnabled => _mineToServer;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TargetAppModelPrefs
+            ? prefsRepo
+            : _TargetAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TargetAppModel] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _TargetAppModelPrefs extends PreferencesRepository {
+  _TargetAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TargetAppModel _app;
 
   @override
-  FushiRemoteMiningClient createRemoteMiningClient({
-    void Function(RemoteMiningTarget? landed)? onTargetUnavailable,
-  }) => FushiRemoteMiningClient(
-    repo: SyncRepository(FushiDatabase.forTesting(NativeDatabase.memory())),
-  );
+  SrsMiningTarget get srsMiningTarget => _app._target;
+
+  @override
+  bool get mineToServer => _app._mineToServer;
 }
 
 /// 后端类型支持重排、但连着的那一端缺原生接口（新版 AnkiConnect 无
@@ -1526,4 +1541,16 @@ class _NoNativeRepositionAnki extends _FakeAnki {
     listed++;
     return const <AnkiCardInfo>[];
   }
+}
+
+/// 「制卡到服务端」的客户端发送器换成内存库上的（测试不碰真配对表）。
+class _MemoryMiningClientSyncHost extends SyncHostAssembly {
+  _MemoryMiningClientSyncHost(SyncHostContext context) : super(context);
+
+  @override
+  FushiRemoteMiningClient createRemoteMiningClient({
+    void Function(RemoteMiningTarget? landed)? onTargetUnavailable,
+  }) => FushiRemoteMiningClient(
+    repo: SyncRepository(FushiDatabase.forTesting(NativeDatabase.memory())),
+  );
 }

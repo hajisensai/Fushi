@@ -166,8 +166,8 @@ void main() {
       ).readAsStringSync();
       expect(
         src.contains('MiningMediaCompression.resolve') &&
-            src.contains('imageTier: appModel.miningImageQuality') &&
-            src.contains('audioTier: appModel.miningAudioQuality'),
+            src.contains('imageTier: appModel.prefsRepo.miningImageQuality') &&
+            src.contains('audioTier: appModel.prefsRepo.miningAudioQuality'),
         isTrue,
         reason: '视频 mining 必须据两档 resolve 选档',
       );
@@ -236,8 +236,8 @@ void main() {
       ).readAsStringSync();
       expect(
         src.contains('MiningMediaCompression.resolve') &&
-            src.contains('imageTier: appModel.miningImageQuality') &&
-            src.contains('audioTier: appModel.miningAudioQuality'),
+            src.contains('imageTier: appModel.prefsRepo.miningImageQuality') &&
+            src.contains('audioTier: appModel.prefsRepo.miningAudioQuality'),
         isTrue,
         reason: '阅读器句子音频必须据两档 resolve 选档',
       );
@@ -265,8 +265,8 @@ void main() {
         isTrue,
         reason: '音频滑块标题用 i18n key mining_audio_quality',
       );
-      expect(src.contains('appModel.setMiningImageQuality'), isTrue);
-      expect(src.contains('appModel.setMiningAudioQuality'), isTrue);
+      expect(src.contains('appModel.prefsRepo.setMiningImageQuality'), isTrue);
+      expect(src.contains('appModel.prefsRepo.setMiningAudioQuality'), isTrue);
     });
 
     // BUG-1039：两个滑块的满档过去都叫「原片 / Native」，但都名不副实——图片满档对 GIF
@@ -319,7 +319,7 @@ void main() {
       const Map<String, (String, String)> entries = <String, (String, String)>{
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart': (
           'videoMiningAnimatedFormat',
-          'appModel',
+          'appModel.prefsRepo',
         ),
         // gal 入口读的是「全局 + 本游戏覆盖」解析后的设置（反馈 3dRZdakRdJ）：
         // owner 是解析结果局部变量，其来源由下面的 gal 解析守卫锁住。
@@ -363,7 +363,7 @@ void main() {
       const Map<String, (String, String)> entries = <String, (String, String)>{
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart': (
           'videoMiningStillFormat',
-          'appModel',
+          'appModel.prefsRepo',
         ),
         'lib/src/pages/implementations/texthooker_page.dart': (
           'stillFormat',

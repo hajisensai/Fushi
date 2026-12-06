@@ -27,6 +27,7 @@ import 'package:fushi_audio/fushi_audio.dart'
         AudiobookRepository,
         SubtitleRematchCodec,
         TextLeadsPageBounds;
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/library_fixture.dart'
@@ -271,7 +272,7 @@ void main() {
           await audio.replaceAlignment(
             bookKey: bookKey,
             format: 'srt',
-            path: audioFile.path,
+            path: rootRegistry.toStored(audioFile.path),
           );
           await audio.replaceAudio(
             bookKey: bookKey,
@@ -295,7 +296,7 @@ void main() {
           for (int i = 0; i < 80; i++) {
             await tester.pump(const Duration(milliseconds: 500));
             final AudiobookPlayerController? c =
-                appModel.audiobookSession.controller;
+                appModel.audiobookHost.audiobookSession.controller;
             if (c != null && c.chapterCueCount > 0) {
               found = c;
               break;

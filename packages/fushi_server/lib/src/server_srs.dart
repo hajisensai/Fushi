@@ -16,10 +16,10 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/srs_devices.dart';
@@ -44,6 +44,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 已配对设备写进来之后，等这么久没有新写入再跑一轮（一轮客户端同步连写好几个文件，并成一次）。
 const Duration kServerSrsWriteDebounce = Duration(seconds: 3);
@@ -738,7 +739,7 @@ const Set<String> kServerSrsCryptoErrors = <String>{
 /// 后台 isolate 里对 [address] 那份 Rust 连接出快照（顶层函数：闭包里不能捎带 [ServerSrs]，它带着不可跨 isolate 的
 /// Future）。设备本地表照留。
 Future<void> _snapshotSrsCore(int address, String? libraryPath, String path) =>
-    Isolate.run<void>(
+    runIsolateWithRoots<void>(
       () => SrsCore.fromAddress(
         address,
         libraryPath: libraryPath,
@@ -773,7 +774,10 @@ class ServerSrs {
     this.migrationRetryDelay = kServerSrsMigrationRetryDelay,
     this.writeDebounce = kServerSrsWriteDebounce,
   }) : syncRoot = Directory(
-         p.join(syncData.path, 'sync-data', kSyncRootFolderName),
+         p.join(
+           EngineStorageArea.interconnectSyncData.pathUnder(syncData.path),
+           kSyncRootFolderName,
+         ),
        ),
        directoryKey = srsInterconnectDirectoryKey(hostId),
        _config = config,

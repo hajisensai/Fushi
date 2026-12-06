@@ -33,7 +33,7 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
     bookKey: _bookKey,
     title: _bookKey,
     epubPath: '/tmp/$_bookKey.epub',
-    extractDir: '/tmp/$_bookKey',
+    extractDir: rootRegistry.toStored('/tmp/$_bookKey'),
     chapterCount: 1,
     chaptersJson: '[{"characters":1000}]',
     importedAt: 1,
@@ -78,7 +78,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );

@@ -3,13 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_download_counts.dart';
+import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
@@ -20,59 +23,38 @@ import 'package:fushi_engine/utils/net/extension_store_url.dart';
 
 part 'lnreader_source_session.dart';
 
-/// LNReader 官方插件仓库地址。**不再内置**（2026-10-09 用户口径：「扩展仓库内置
-/// 仓库全部不内置」）——仓库列表与漫画 / 视频一样从空开始，由用户自己添加。
-///
-/// 这个常量只服务存量迁移：2026-09-25 ~ 2026-10-09 的版本把它当成运行时合成、
-/// 不落盘、不可删的内置项（迁移见 [migrateLegacyBuiltinLnReaderStore]）。
-const String kLnReaderLegacyOfficialStoreUrl =
-    'https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json';
-
-/// `state.json` 里「旧内置仓库迁移已做过」的标记键（持久化名，冻结）。
-const String kLnReaderLegacyStoreMigratedKey = 'legacyBuiltinStoreMigrated';
-
-/// 旧内置仓库的迁移判据（纯函数，单测直接钉）：
-///
-/// - 已迁移过（[migrated]）→ 原样返回。用户迁移后自己删掉这个仓库，下次启动
-///   不会被塞回来；
-/// - 有已装插件的来源仓库是 [legacyUrl]、而用户仓库里还没有它 → 把它补成一条
-///   **普通的**用户仓库（排第一，与旧内置位置一致），已装插件因此继续能检查更新；
-/// - 从没装过官方插件 → 不补，旧内置仓库从此不再出现。
-List<LnReaderStore> migrateLegacyBuiltinLnReaderStore({
-  required List<LnReaderStore> stores,
-  required List<LnReaderInstalledPlugin> installed,
-  required String legacyUrl,
-  required bool migrated,
-}) {
-  if (migrated) return stores;
-  if (stores.any((LnReaderStore store) => store.indexUrl == legacyUrl)) {
-    return stores;
-  }
-  final bool used = installed.any(
-    (LnReaderInstalledPlugin plugin) => plugin.storeUrl == legacyUrl,
-  );
-  if (!used) return stores;
-  return <LnReaderStore>[
-    LnReaderStore(indexUrl: legacyUrl, name: 'LNReader'),
-    ...stores,
-  ];
-}
-
 /// 小说在线源（LNReader 插件）的仓库 / 安装 / 源设置管理器。
 ///
 /// 与漫画 / 视频的 `MihonManager` 同一职责形态（仓库 → 目录 → 安装 → 在线源），
 /// 但 LNReader 一个插件就是一个源、插件是纯 JS 没有签名，所以不共用那套 APK
-/// 管线。状态不进 Drift：仓库与已装插件落 `state.json`，插件源码落
-/// `plugins/<id>.js`，插件的 `@libs/storage` 落 `storage/<id>.json`——删掉整个
-/// [rootDirectory] 就是彻底卸载，不留孤儿行，也不需要 schema 迁移。
+/// 管线。
+///
+/// 状态在 Drift（第 3 批 M2b）：仓库、已装插件、插件的 `@libs/storage` 三张
+/// `lnreader_*` 表，读写只经 [LnReaderStateStore]。仓库 / 已装插件列表是表的内存
+/// 副本、每次写后从表重读，改动是逐行 SQL——不再整份快照写盘。插件源码仍落
+/// `plugins/<安全名>.js`，Cloudflare / 登录 cookie 落 `cookies.json`（都在
+/// [rootDirectory] 下）。
+///
+/// v182 留下的 `state.json` / `storage/*.json` 由宿主步骤 `m2/lnreader_import`
+/// 导入一次（`ensureImported`，app 里接 `HostStepRunner.runStep`——与启动表同一个
+/// 执行器）。列表**只能**从 [LnReaderReady] 上取（[state] / [requireReady]）：导入
+/// 没完成时根本拿不到列表，不可能把「没读出来」当成「没有源」——UI 按 [state]
+/// 画加载 / 「状态读取失败」/ 列表，非 UI 调用方（ctl、获取后端）经 [requireReady]
+/// 拿到类型化的 [LnReaderStateUnavailable]。写入口与插件装载同样先过这道闸。
+///
+/// 宿主契约（[DirectInstallSourceHost]）的视图（[extensionStores] /
+/// [extensionCatalog] / [installedExtensions] / [extensionUpdates]）同样只由就绪态
+/// 派生：没就绪时是空列表，共用扩展 UI 按 [isLocalReady] / [loadError] 画骨架或
+/// 「状态读取失败」，不把空视图当真相。
 class LnReaderManager extends ChangeNotifier
     implements
         DirectInstallSourceHost<LnReaderRepoPlugin, LnReaderInstalledPlugin> {
   LnReaderManager({
     required this.rootDirectory,
+    required this.store,
     required LnReaderRuntime runtime,
     required HttpClient Function() httpClientFactory,
-    this.legacyBuiltinStoreUrl = kLnReaderLegacyOfficialStoreUrl,
+    required Future<void> Function() ensureImported,
     this.refreshOnInitialise = false,
     this.cloudflare,
     this.fetchDownloadCounts = false,
@@ -80,26 +62,29 @@ class LnReaderManager extends ChangeNotifier
     int Function()? clock,
   }) : _runtime = runtime,
        _httpClientFactory = httpClientFactory,
+       _ensureImported = ensureImported,
        _downloadCountsClient =
            downloadCountsClient ??
            LnReaderDownloadCountsClient(httpClientFactory: httpClientFactory),
        _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch);
 
+  /// 插件源码与 cookie jar 的目录（`<support>/lnreader`）。
   final Directory rootDirectory;
+
+  /// 三张 `lnreader_*` 表的唯一读写入口。
+  final LnReaderStateStore store;
   final LnReaderRuntime _runtime;
 
   /// 插件执行面对外的部分。取目录（热门 / 最新 / 搜索）不在这个类型上，一律经
   /// [LnReaderSourceSession]（架构重构 M3，审计 ops-reimplements-catalog）。
   LnReaderHostRuntime get runtime => _runtime;
 
+  /// 跑宿主步骤 `m2/lnreader_import`（账本已记完成时是空操作）；失败抛。
+  final Future<void> Function() _ensureImported;
+
   /// 与 [runtime] 的出站桥共用的 Cloudflare 放行状态；页面据此给出「站点验证」。
   /// null = 不支持验证（单测）。
   final LnReaderCloudflare? cloudflare;
-
-  /// 旧版本内置仓库的地址，只用于存量迁移（见
-  /// [migrateLegacyBuiltinLnReaderStore]）。生产恒为
-  /// [kLnReaderLegacyOfficialStoreUrl]；单测可指向本地服务器。
-  final String legacyBuiltinStoreUrl;
 
   /// 初始化后是否立即后台刷新目录。只有真实 app 开（见 AppModel），别改成默认
   /// true——那会让每个构造 manager 的单测都去拉真实网络索引（与
@@ -120,6 +105,12 @@ class LnReaderManager extends ChangeNotifier
   final HttpClient Function() _httpClientFactory;
   final int Function() _clock;
 
+  List<LnReaderStore> _storeRows = const <LnReaderStore>[];
+
+  /// 仓库地址 → 最近一次刷新的错误（null = 成功）。只在内存里。
+  final Map<String, String?> _storeErrors = <String, String?>{};
+
+  /// [_storeRows] 带上 [_storeErrors]（表行或错误变了就重建，见 [_syncStores]）。
   List<LnReaderStore> _stores = const <LnReaderStore>[];
   List<LnReaderRepoPlugin> _available = const <LnReaderRepoPlugin>[];
   List<LnReaderInstalledPlugin> _installed = const <LnReaderInstalledPlugin>[];
@@ -127,27 +118,69 @@ class LnReaderManager extends ChangeNotifier
   bool _loading = false;
   Future<void>? _initialising;
   bool _disposed = false;
+  Exception? _loadError;
+  StackTrace? _loadErrorStack;
 
-  /// `state.json` 已经成功读进内存。读不出来（IO 失败）时恒 false：内存里的空
-  /// 列表不是真相，任何写盘都会拿它盖掉磁盘上完好的状态。
-  bool _stateLoaded = false;
+  bool _ready = false;
+  late final LnReaderReady _readyView = LnReaderReady._(this);
 
-  /// 旧内置仓库的迁移标记还没落盘（读盘时发现缺标记，写盘还没成功）。任何一次
-  /// 成功的 [_writeState] 都带标记，所以它成功即清。
-  bool _migrationMarkerPending = false;
-  Object? _stateError;
-  StackTrace? _stateErrorStack;
+  /// 当前状态：还在导入 / 读表、导入失败、已就绪。一旦就绪就一直就绪（导入只做
+  /// 一次，此后只有本 manager 写表）。
+  LnReaderState get state {
+    if (_ready) return _readyView;
+    final Exception? error = _loadError;
+    if (error != null) {
+      return LnReaderLoadFailed._(
+        LnReaderStateUnavailable(error),
+        _loadErrorStack ?? StackTrace.empty,
+      );
+    }
+    return const LnReaderLoading._();
+  }
 
-  /// 最近一次读 `state.json` 的失败（null = 已读到，或还没读过）。此时
-  /// [installed] / [stores] 是空的占位而不是真相，所有改动都会被 [ensureReady]
-  /// 拒绝；下一次 [initialise] 重读。
+  /// 非 UI 调用方（ctl、获取后端、写入口）的唯一入口：等导入与首次读表完成，
+  /// 返回就绪视图；导入失败抛 [LnReaderStateUnavailable]（带原始栈）。每次调用
+  /// 都会在失败后重跑导入（[initialise] 不缓存失败）。
+  Future<LnReaderReady> requireReady() async {
+    await initialise();
+    return switch (state) {
+      final LnReaderReady ready => ready,
+      LnReaderLoadFailed(:final LnReaderStateUnavailable error, :final stack) =>
+        Error.throwWithStackTrace(error, stack),
+      // initialise() 返回时不是就绪就是失败。
+      LnReaderLoading() => throw StateError('LnReaderManager not initialised'),
+    };
+  }
+
+  /// 各仓库目录合并后的可装插件（同 id 后面的仓库覆盖前面，与上游 app 同口径）。
+  /// 纯内存，进程重启后要刷新仓库才有；没就绪时恒空（刷新要先就绪）。
+  List<LnReaderRepoPlugin> get available => _available;
+
   @override
-  Object? get loadError => _stateError;
+  bool get loading => _loading;
 
   // ── 宿主契约视图（OnlineSourceHost）────────────────────────────────────
 
   @override
   UpdateFeedKind get updateFeedKind => UpdateFeedKind.novelExtension;
+
+  /// 旧状态导入没完成（[LnReaderLoadFailed]）时导入抛出的原始错误；null = 正常或
+  /// 还在加载。
+  @override
+  Object? get loadError => _loadError;
+
+  /// 已就绪，或导入失败已落进 [loadError]。
+  @override
+  bool get isLocalReady => _ready || _loadError != null;
+
+  /// 本地状态就是导入 + 读表；不抛（失败落 [loadError]）。
+  @override
+  Future<void> ensureLocalReady() => initialise();
+
+  /// LNReader 的操作失败一律直接抛给调用方（仓库刷新的失败落在各仓库的
+  /// [ExtensionStoreEntry.lastError]），没有「只记下不抛」的宿主级错误。
+  @override
+  String? get error => null;
 
   late final HostViewCache<LnReaderStore, ExtensionStoreEntry> _storeView =
       HostViewCache<LnReaderStore, ExtensionStoreEntry>(
@@ -205,7 +238,8 @@ class LnReaderManager extends ChangeNotifier
       );
 
   @override
-  List<ExtensionStoreEntry> get extensionStores => _storeView.of(_stores);
+  List<ExtensionStoreEntry> get extensionStores =>
+      _storeView.of(_ready ? _stores : const <LnReaderStore>[]);
 
   @override
   List<ExtensionCatalogEntry<LnReaderRepoPlugin>> get extensionCatalog =>
@@ -213,7 +247,9 @@ class LnReaderManager extends ChangeNotifier
 
   @override
   List<InstalledExtensionEntry<LnReaderInstalledPlugin>>
-  get installedExtensions => _installedView.of(_installed);
+  get installedExtensions => _installedView.of(
+    _ready ? _installed : const <LnReaderInstalledPlugin>[],
+  );
 
   @override
   List<ExtensionCatalogEntry<LnReaderRepoPlugin>> get extensionUpdates =>
@@ -231,23 +267,17 @@ class LnReaderManager extends ChangeNotifier
           .where((ExtensionCatalogEntry<LnReaderRepoPlugin> e) => e.id == id)
           .lastOrNull;
 
-  /// 已登记的仓库。
-  List<LnReaderStore> get stores => _stores;
-
-  /// 各仓库目录合并后的可装插件（同 id 后面的仓库覆盖前面，与上游 app 同口径）。
-  /// 纯内存，进程重启后要刷新仓库才有。
-  List<LnReaderRepoPlugin> get available => _available;
-
-  /// 已装插件 = 在线源，按「置顶在前，其余按 sortOrder」排好。
-  List<LnReaderInstalledPlugin> get installed => _installed;
-
-  @override
-  bool get loading => _loading;
-
-  /// LNReader 的操作失败一律直接抛给调用方（仓库刷新的失败落在各仓库的
-  /// [ExtensionStoreEntry.lastError]），没有「只记下不抛」的宿主级错误。
-  @override
-  String? get error => null;
+  /// 目录里的版本比已装的新，且来自已装插件的来源仓库——别的仓库里同 id 的
+  /// 条目不是它的更新（插件没有签名，来源仓库是唯一的身份绑定）。没就绪时恒
+  /// false（已装列表还不是真相，同 [LnReaderReady.hasUpdate]）。
+  bool hasUpdate(LnReaderRepoPlugin plugin) {
+    final LnReaderInstalledPlugin? installed = _ready
+        ? _installedById(plugin.id)
+        : null;
+    return installed != null &&
+        plugin.storeUrl == installed.storeUrl &&
+        compareLnReaderVersions(plugin.version, installed.version) > 0;
+  }
 
   /// 测试直接给目录（widget 测试里 HttpClient 是恒 400 的模拟实现，刷不了仓库）。
   @visibleForTesting
@@ -259,244 +289,75 @@ class LnReaderManager extends ChangeNotifier
   @override
   bool isExtensionBusy(String id) => _busy.contains(id);
 
-  /// state.json 已读到，或读失败已落进 [loadError]。
-  @override
-  bool get isLocalReady => _stateLoaded || _stateError != null;
-
-  File get _stateFile => File(p.join(rootDirectory.path, 'state.json'));
-
-  File pluginFile(String pluginId) =>
-      File(p.join(rootDirectory.path, 'plugins', '${_safeName(pluginId)}.js'));
-
-  File _storageFile(String pluginId) => File(
-    p.join(rootDirectory.path, 'storage', '${_safeName(pluginId)}.json'),
+  File pluginFile(String pluginId) => File(
+    p.join(
+      rootDirectory.path,
+      'plugins',
+      '${lnReaderPluginFileStem(pluginId)}.js',
+    ),
   );
 
-  /// 插件 id 是仓库给的任意字符串；落盘文件名只留安全字符，杜绝 `../`。
-  static String _safeName(String id) =>
-      id.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_').replaceAll('..', '_');
-
-  /// 读盘；幂等，页面进来就调。随后后台刷新用户添加的仓库目录。
+  /// 确保旧状态已导入，并开始跟随两张表；幂等，页面进来就调。随后后台刷新用户
+  /// 添加的仓库目录。返回时 [stores] / [installed] 已是表的当前内容。
   ///
-  /// **不抛**：页面是 fire-and-forget 调的。读盘失败记在 [loadError] 并写错误
-  /// 日志，状态保持「未加载」，且不缓存这次失败——下一次调用重读（一次瞬时 IO
-  /// 错误不该让本次进程再也进不去）。要「读不到就失败」的调用方用 [ensureReady]。
-  ///
-  /// 重试只补没做完的那一步：盘上状态**只读一次**。读到之后内存就是真相（用户
-  /// 的改动都落在内存上），再读一遍会拿盘上的旧文件把它盖掉；所以读到之后的
-  /// 失败（迁移标记写盘）下一次只补写标记。
+  /// 导入 / 读表抛 [Exception]（IO 失败等可重试的失败）时**不抛**：页面是
+  /// fire-and-forget 调的，失败落成 [LnReaderLoadFailed] 并写错误日志，且不缓存这次
+  /// 失败——下一次调用（页面上的「重试」）从头再跑导入。[Error] 是编程错误，照常上抛。
   @override
   Future<void> initialise() => _initialising ??= _initialiseOnce();
 
-  /// 读 state.json 就是全部本地状态；不抛（读失败落 [loadError]）。
-  @override
-  Future<void> ensureLocalReady() => initialise();
-
   Future<void> _initialiseOnce() async {
     try {
-      if (!_stateLoaded) await _loadState();
-      _stateError = null;
-      _stateErrorStack = null;
-      if (_migrationMarkerPending) await _writeState();
-    } on Object catch (error, stack) {
+      await _ensureImported();
+      await _reload();
+    } on Exception catch (error, stack) {
+      // 只接 Exception（读旧文件 / 读表的 IO 失败）：可重试，显示「状态读取失败」。
+      // Error 是编程错误（如本进程没有宿主步骤执行器），照常上抛，不包装成重试按钮。
       _initialising = null;
-      // [loadError] 只表示「没读到」；读到之后的写盘失败只进错误日志。
-      if (!_stateLoaded) {
-        _stateError = error;
-        _stateErrorStack = stack;
-      }
+      _loadError = error;
+      _loadErrorStack = stack;
       ErrorLogService.instance.log('LnReaderManager.initialise', error, stack);
       _notify();
+      return;
     }
-  }
-
-  /// 状态已从盘上读到才返回；读不到就把那次读盘错误原样抛给调用方。所有会写
-  /// `state.json` 的入口先过这里：没读到真相就不许写。
-  Future<void> ensureReady() async {
-    if (_stateLoaded) return;
-    await initialise();
-    if (_stateLoaded) return;
-    Error.throwWithStackTrace(
-      _stateError ?? StateError('LNReader state not loaded'),
-      _stateErrorStack ?? StackTrace.current,
-    );
-  }
-
-  /// 把 `state.json` 读进内存。整个进程只成功一次（见 [initialise]）。
-  Future<void> _loadState() async {
-    await rootDirectory.create(recursive: true);
-    final Map<String, Object?> state = await _readJsonObject(_stateFile);
-    final List<LnReaderStore> stored = <LnReaderStore>[
-      if (state['stores'] is List)
-        for (final Object? raw in state['stores'] as List)
-          if (LnReaderStore.tryFromJson(raw) case final LnReaderStore store)
-            store,
-    ];
-    _installed = _sorted(<LnReaderInstalledPlugin>[
-      if (state['installed'] is List)
-        for (final Object? raw in state['installed'] as List)
-          if (LnReaderInstalledPlugin.tryFromJson(raw)
-              case final LnReaderInstalledPlugin plugin)
-            plugin,
-    ]);
-    final bool migrated = state[kLnReaderLegacyStoreMigratedKey] == true;
-    _stores = migrateLegacyBuiltinLnReaderStore(
-      stores: stored,
-      installed: _installed,
-      legacyUrl: legacyBuiltinStoreUrl,
-      migrated: migrated,
-    );
-    // 迁移只做一次：无论补没补仓库都落一次标记，此后用户删掉它不会被塞回来。
-    // 全新安装（没有 state.json、没装过任何插件）不写盘，等第一次真实改动时
-    // 由 [_writeState] 一并带上标记。
-    _migrationMarkerPending =
-        !migrated && (state.isNotEmpty || _stores.isNotEmpty);
-    _stateLoaded = true;
+    _loadError = null;
+    _loadErrorStack = null;
+    _ready = true;
     _notify();
     if (refreshOnInitialise) unawaited(refreshStores());
   }
 
-  /// 读一个 JSON 对象文件（`state.json` / 插件存储）。三种结果分开：
-  ///
-  /// - 文件不存在 → 空（全新安装 / 插件没写过存储）；
-  /// - **读不出来**（IO 失败：占用、权限、磁盘错误）→ 抛。文件多半完好，当空
-  ///   起的话下一次写盘就把它盖掉；
-  /// - 读出来但不是 JSON 对象（坏文件）→ 先把原文件改名留底，再按空起。坏文件
-  ///   不该让整个小说源功能进不去，但也不该被静默覆盖。留底失败同样抛。
-  Future<Map<String, Object?>> _readJsonObject(File file) async {
-    if (!await file.exists()) return <String, Object?>{};
-    final Uint8List bytes = await file.readAsBytes();
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(utf8.decode(bytes));
-    } on FormatException catch (error, stack) {
-      await _quarantine(file, error, stack);
-      return <String, Object?>{};
-    }
-    if (decoded is! Map) {
-      await _quarantine(
-        file,
-        FormatException('Not a JSON object', file.path),
-        StackTrace.current,
-      );
-      return <String, Object?>{};
-    }
-    return decoded.map(
-      (Object? key, Object? value) =>
-          MapEntry<String, Object?>(key.toString(), value),
-    );
+  /// 从表重读两份列表。只有本 manager 写这三张表（导入在 [initialise] 里先于
+  /// 首次重读完成），所以每次自己的写之后重读一次就始终与表一致，调用方
+  /// `await` 写入口返回时看到的就是写后的列表。
+  Future<void> _reload() async {
+    final List<LnReaderStore> stores = await store.readStores();
+    final List<LnReaderInstalledPlugin> plugins = await store.readPlugins();
+    // 不可变副本：[LnReaderReady] 把它们交给调用方，外部改不动 manager 的副本。
+    _storeRows = List<LnReaderStore>.unmodifiable(stores);
+    _installed = List<LnReaderInstalledPlugin>.unmodifiable(plugins);
+    _syncStores();
+    _notify();
   }
 
-  /// 坏文件留底名的前缀：`<原文件名>.corrupt-<时间戳>`。
-  static String _corruptPrefix(File file) =>
-      '${p.basename(file.path)}.corrupt-';
-
-  /// [name] 是不是 [file] 的留底：前缀之后必须是纯数字时间戳。只比前缀会命中
-  /// 别的插件的存储文件（id 为 `a.json.corrupt-x` 的插件，存储文件名正好以
-  /// 插件 `a` 的留底前缀开头）。
-  static bool _isCorruptBackupName(File file, String name) {
-    final String prefix = _corruptPrefix(file);
-    return name.startsWith(prefix) &&
-        RegExp(r'^\d+$').hasMatch(name.substring(prefix.length));
+  /// 按 [_storeRows] 与 [_storeErrors] 重建带错误的仓库列表（新实例：契约视图按
+  /// 列表身份缓存，变了才重映射）。
+  void _syncStores() {
+    _stores = List<LnReaderStore>.unmodifiable(<LnReaderStore>[
+      for (final LnReaderStore store in _storeRows)
+        store.withError(_storeErrors[store.indexUrl]),
+    ]);
   }
 
-  Future<void> _quarantine(File file, Object error, StackTrace stack) async {
-    final File backup = File(
-      p.join(file.parent.path, '${_corruptPrefix(file)}${_clock()}'),
-    );
-    await file.rename(backup.path);
-    ErrorLogService.instance.log(
-      'LnReaderManager.corruptFile',
-      '${p.basename(file.path)} -> ${p.basename(backup.path)}: $error',
-      stack,
-    );
+  /// 写入口与插件装载的唯一闸：旧状态没导入就抛 [LnReaderStateUnavailable]。
+  Future<void> _requireImported() => requireReady();
+
+  /// 已装插件（按 id，直接查表）；没装返回 null。旧状态没导入时抛
+  /// [LnReaderStateUnavailable]——不能把「没读到」报成「插件没装」。
+  Future<LnReaderInstalledPlugin?> findInstalled(String pluginId) async {
+    await _requireImported();
+    return store.plugin(pluginId);
   }
-
-  /// [file] 的坏文件留底（[_quarantine] 留下的）。
-  Future<List<File>> _corruptBackups(File file) async {
-    final Directory parent = file.parent;
-    if (!await parent.exists()) return const <File>[];
-    return <File>[
-      await for (final FileSystemEntity entity in parent.list())
-        if (entity is File &&
-            _isCorruptBackupName(file, p.basename(entity.path)))
-          entity,
-    ];
-  }
-
-  Future<void> _writeState() async {
-    if (!_stateLoaded) {
-      throw StateError('LNReader state must be loaded before it is written');
-    }
-    await rootDirectory.create(recursive: true);
-    await _writeAtomically(
-      _stateFile,
-      const JsonEncoder.withIndent('  ').convert(<String, Object?>{
-        'stores': <Object?>[
-          for (final LnReaderStore store in _stores) store.toJson(),
-        ],
-        'installed': <Object?>[
-          for (final LnReaderInstalledPlugin plugin in _installed)
-            plugin.toJson(),
-        ],
-        // 能走到写盘说明 initialise 已经跑过迁移判据。
-        kLnReaderLegacyStoreMigratedKey: true,
-      }),
-    );
-    _migrationMarkerPending = false;
-  }
-
-  /// 每个目标文件一条写入链：同一文件的写按调用顺序串行（审查 B3）。
-  ///
-  /// 插件连续 `storage.set` 几个键、用户快速连点启用 / 排序，都会并发触发整份
-  /// 快照写盘。共用一个 `.part` 时几路写互相覆盖、互相 rename，实测 50 轮里 24 轮
-  /// 落下坏 JSON——而读取把坏 JSON 当空状态，结果是所有已装插件、用户仓库或插件
-  /// 登录态整份丢失。串行后最后发起的那次写一定最后落盘。
-  final Map<String, Future<void>> _writeChains = <String, Future<void>>{};
-  int _tempSeq = 0;
-
-  Future<void> _writeAtomically(File target, String contents) {
-    final String key = target.path;
-    final Future<void> previous = _writeChains[key] ?? Future<void>.value();
-    final Future<void> next = () async {
-      try {
-        await previous;
-      } on Object {
-        // 前一次写的失败已经交给它自己的调用方；这里只保证顺序，不影响本次写。
-      }
-      await _writeFile(target, contents);
-    }();
-    _writeChains[key] = next;
-    unawaited(
-      next.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
-        if (identical(_writeChains[key], next)) _writeChains.remove(key);
-      }),
-    );
-    return next;
-  }
-
-  Future<void> _writeFile(File target, String contents) async {
-    await target.parent.create(recursive: true);
-    // 串行之外再给临时文件唯一名：即便将来有别的写入口绕过链，也不会互踩。
-    final File temp = File('${target.path}.${++_tempSeq}.part');
-    try {
-      await temp.writeAsString(contents, flush: true);
-      await temp.rename(target.path);
-    } on Object {
-      await deleteHostLeftover(temp, context: 'LnReaderManager.writeFile');
-      rethrow;
-    }
-  }
-
-  static List<LnReaderInstalledPlugin> _sorted(
-    List<LnReaderInstalledPlugin> plugins,
-  ) =>
-      List<LnReaderInstalledPlugin>.of(plugins)
-        ..sort((LnReaderInstalledPlugin a, LnReaderInstalledPlugin b) {
-          if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-          final int order = a.sortOrder.compareTo(b.sortOrder);
-          return order != 0 ? order : a.name.compareTo(b.name);
-        });
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -513,15 +374,14 @@ class LnReaderManager extends ChangeNotifier
       rawUrl,
       allowInsecure: allowInsecure,
     ).toString();
-    await ensureReady();
-    if (_stores.any((LnReaderStore store) => store.indexUrl == url)) return;
+    await _requireImported();
     _storesGeneration++;
-    _stores = <LnReaderStore>[
-      ..._stores,
-      LnReaderStore(indexUrl: url, name: lnReaderStoreDisplayName(url)),
-    ];
-    await _writeState();
-    _notify();
+    await store.addStore(
+      indexUrl: url,
+      name: lnReaderStoreDisplayName(url),
+      addedAt: _clock(),
+    );
+    await _reload();
     await refreshStores();
   }
 
@@ -536,37 +396,34 @@ class LnReaderManager extends ChangeNotifier
       rawUrl,
       allowInsecure: allowInsecure,
     ).toString();
-    await ensureReady();
+    await _requireImported();
     _storesGeneration++;
-    _stores = <LnReaderStore>[
-      for (final LnReaderStore existing in _stores)
-        if (existing.indexUrl == fromIndexUrl)
-          LnReaderStore(indexUrl: url, name: lnReaderStoreDisplayName(url))
-        else
-          existing,
-    ];
-    await _writeState();
-    _notify();
+    await store.replaceStoreUrl(
+      from: fromIndexUrl,
+      to: url,
+      name: lnReaderStoreDisplayName(url),
+    );
+    _storeErrors.remove(fromIndexUrl);
+    await _reload();
     await refreshStores();
   }
 
   @override
   Future<void> removeStore(String indexUrl) async {
-    await ensureReady();
+    await _requireImported();
     _storesGeneration++;
-    _stores = <LnReaderStore>[
-      for (final LnReaderStore existing in _stores)
-        if (existing.indexUrl != indexUrl) existing,
-    ];
+    await store.removeStore(indexUrl);
+    _storeErrors.remove(indexUrl);
     _available = <LnReaderRepoPlugin>[
       for (final LnReaderRepoPlugin plugin in _available)
         if (plugin.storeUrl != indexUrl) plugin,
     ];
-    await _writeState();
-    _notify();
+    await _reload();
   }
 
   /// 重新拉取所有仓库索引。单个仓库失败只记在该仓库上，不影响其它仓库。
+  /// 没就绪时是空操作：仓库列表还不是真相（UI 那时显示的是加载 / 读取失败，
+  /// ctl 在 [requireReady] 就已经拿到错误）。
   ///
   /// 并发调用共用在途那一轮：以前第二个调用方直接返回，「刷新完再比版本」的
   /// 调用方（更新探针、ops `repo sync`）会拿到刷新前的空目录。
@@ -575,8 +432,12 @@ class LnReaderManager extends ChangeNotifier
   /// future 里再跑一轮：等待者（如 [addStore] 末尾的 `await refreshStores()`）
   /// 拿到的一定是改动之后的目录，而不是开始那一刻的旧仓库表的结果。
   @override
-  Future<void> refreshStores() => _refreshing ??= _refreshUntilStable()
-      .whenComplete(() => _refreshing = null);
+  Future<void> refreshStores() {
+    if (!_ready) return Future<void>.value();
+    return _refreshing ??= _refreshUntilStable().whenComplete(
+      () => _refreshing = null,
+    );
+  }
 
   Future<void>? _refreshing;
 
@@ -589,6 +450,9 @@ class LnReaderManager extends ChangeNotifier
       generation = _storesGeneration;
       await _refreshStores();
     } while (generation != _storesGeneration && !_disposed);
+    // 下载量在目录出来之后后台补：统计接口在部分网络下要等到超时，不能让它
+    // 拖住加载条。
+    if (fetchDownloadCounts) unawaited(refreshDownloadCounts());
   }
 
   Future<void> _refreshStores() async {
@@ -600,29 +464,26 @@ class LnReaderManager extends ChangeNotifier
       final Map<String, String?> errors = <String, String?>{};
       final Map<String, List<LnReaderRepoPlugin>> fetched =
           <String, List<LnReaderRepoPlugin>>{};
-      for (final LnReaderStore store in List<LnReaderStore>.of(_stores)) {
+      for (final LnReaderStore repo in List<LnReaderStore>.of(_storeRows)) {
         try {
           // 解析在候选循环里跑：镜像回一页 HTML 当场判死、换下一个。
-          fetched[store.indexUrl] = await _fetch(
-            store.indexUrl,
-            (String body) => parseLnReaderIndex(body, storeUrl: store.indexUrl),
-            storeUrl: store.indexUrl,
+          fetched[repo.indexUrl] = await _fetch(
+            repo.indexUrl,
+            (String body) => parseLnReaderIndex(body, storeUrl: repo.indexUrl),
+            storeUrl: repo.indexUrl,
           );
-          errors[store.indexUrl] = null;
+          errors[repo.indexUrl] = null;
         } on Object catch (error) {
-          errors[store.indexUrl] = '$error';
+          errors[repo.indexUrl] = '$error';
         }
       }
       final Set<String> current = <String>{
-        for (final LnReaderStore store in _stores) store.indexUrl,
+        for (final LnReaderStore repo in _storeRows) repo.indexUrl,
       };
-      _stores = <LnReaderStore>[
-        for (final LnReaderStore store in _stores)
-          if (errors.containsKey(store.indexUrl))
-            store.withError(errors[store.indexUrl])
-          else
-            store,
-      ];
+      for (final MapEntry<String, String?> entry in errors.entries) {
+        if (current.contains(entry.key)) _storeErrors[entry.key] = entry.value;
+      }
+      _syncStores();
       final List<LnReaderRepoPlugin> merged = <LnReaderRepoPlugin>[
         for (final String url in current)
           if (fetched[url] case final List<LnReaderRepoPlugin> plugins)
@@ -638,7 +499,7 @@ class LnReaderManager extends ChangeNotifier
       for (final LnReaderRepoPlugin plugin in merged) {
         // 已装插件只认它来源仓库的条目：否则任意第三方仓库发一个同 id、版本号
         // 更高的条目就会顶掉它，「全部更新」静默把官方插件换成第三方代码。
-        final LnReaderInstalledPlugin? installed = installedById(plugin.id);
+        final LnReaderInstalledPlugin? installed = _installedById(plugin.id);
         final LnReaderRepoPlugin? kept = byId[plugin.id];
         if (installed != null &&
             kept != null &&
@@ -654,9 +515,6 @@ class LnReaderManager extends ChangeNotifier
       _loading = false;
       _notify();
     }
-    // 下载量在目录出来之后后台补：统计接口在部分网络下要等到超时，不能让它
-    // 拖住加载条。
-    if (fetchDownloadCounts) unawaited(refreshDownloadCounts());
   }
 
   List<LnReaderRepoPlugin> _withDownloadCounts(
@@ -752,26 +610,19 @@ class LnReaderManager extends ChangeNotifier
 
   // ── 安装 ────────────────────────────────────────────────────────────────
 
-  LnReaderInstalledPlugin? installedById(String pluginId) {
+  LnReaderInstalledPlugin? _installedById(String pluginId) {
     for (final LnReaderInstalledPlugin plugin in _installed) {
       if (plugin.id == pluginId) return plugin;
     }
     return null;
   }
 
-  /// 目录里的版本比已装的新，且来自已装插件的来源仓库——别的仓库里同 id 的
-  /// 条目不是它的更新（插件没有签名，来源仓库是唯一的身份绑定）。
-  bool hasUpdate(LnReaderRepoPlugin plugin) {
-    final LnReaderInstalledPlugin? installed = installedById(plugin.id);
-    return installed != null &&
-        plugin.storeUrl == installed.storeUrl &&
-        compareLnReaderVersions(plugin.version, installed.version) > 0;
-  }
-
-  /// 安装或更新：下载 JS → 原子落盘 → 登记（保留已有的启停 / 排序 / 置顶）。
+  /// 安装或更新：下载 JS → 原子落盘 → 登记（更新保留已有的启停 / 排序 / 置顶 /
+  /// 换行合并开关与安装时刻，新装排在最后）。整个安装期间占住这个插件；已被
+  /// 占着时抛 [ExtensionBusyException]。
   @override
   Future<void> install(LnReaderRepoPlugin plugin) async {
-    await ensureReady();
+    await _requireImported();
     _claim(plugin.id);
     try {
       final String code = await _fetch(plugin.url, (String body) {
@@ -780,26 +631,10 @@ class LnReaderManager extends ChangeNotifier
         }
         return body;
       }, storeUrl: plugin.storeUrl);
-      await _writeAtomically(pluginFile(plugin.id), code);
-      final LnReaderInstalledPlugin? existing = installedById(plugin.id);
-      final int nextOrder = _installed.isEmpty
-          ? 0
-          : _installed
-                    .map((LnReaderInstalledPlugin e) => e.sortOrder)
-                    .reduce((int a, int b) => a > b ? a : b) +
-                1;
-      _installed = _sorted(<LnReaderInstalledPlugin>[
-        for (final LnReaderInstalledPlugin other in _installed)
-          if (other.id != plugin.id) other,
-        existing?.copyWith(metadata: plugin) ??
-            LnReaderInstalledPlugin.fromRepo(
-              plugin,
-              sortOrder: nextOrder,
-              installedAt: _clock(),
-            ),
-      ]);
-      await _writeState();
+      await writeTextFileAtomically(pluginFile(plugin.id), code);
+      await store.upsertPlugin(plugin, installedAt: _clock());
       await runtime.forget(plugin.id);
+      await _reload();
     } finally {
       _busy.remove(plugin.id);
       _notify();
@@ -809,29 +644,27 @@ class LnReaderManager extends ChangeNotifier
   /// 卸载：删插件代码与登记。插件的 `@libs/storage`（登录态 / token）默认**保留**，
   /// 重装同一插件即接回——与 Mihon / Aniyomi 卸载默认保留源偏好同一口径（spec
   /// 2026-10-26 §5.2「卸载扩展：保留扩展数据，撤销即重装并接回」）。[clearData]
-  /// 为 true 时一并删存储（清数据也有独立入口 [clearData]）。
+  /// 为 true 时同一个事务里一并删存储行，并删掉盘上的旧存储副本（同 [clearData]；
+  /// 清数据也有独立入口）。整个卸载期间占住这个插件。
   @override
   Future<void> uninstallExtension(
     LnReaderInstalledPlugin plugin, {
     bool clearData = false,
   }) async {
-    await ensureReady();
+    await _requireImported();
     _claim(plugin.id);
     try {
-      _installed = <LnReaderInstalledPlugin>[
-        for (final LnReaderInstalledPlugin other in _installed)
-          if (other.id != plugin.id) other,
-      ];
-      await _writeState();
-      _notify();
+      if (clearData) {
+        await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
+      }
+      await store.deletePlugin(plugin.id, clearStorage: clearData);
+      await _reload();
       await runtime.forget(plugin.id);
-      // 状态已落盘，插件算卸掉了：删代码文件只尽力（下次装同一插件会覆盖），
-      // 删不掉也不能跳过用户要的清除数据（登录态 / token）。
+      // 登记已删，插件算卸掉了：删代码文件只尽力（下次装同一插件会覆盖）。
       await deleteHostLeftover(
         pluginFile(plugin.id),
         context: 'LnReaderManager.pluginCode',
       );
-      if (clearData) await _deleteStorage(plugin.id);
     } finally {
       _busy.remove(plugin.id);
       _notify();
@@ -865,6 +698,7 @@ class LnReaderManager extends ChangeNotifier
     ExtensionBulkProgress<LnReaderRepoPlugin>? onProgress,
     bool Function()? isCancelled,
   }) async {
+    await _requireImported();
     final List<String> installed = <String>[];
     final List<String> skipped = <String>[];
     final Map<String, String> failed = <String, String>{};
@@ -874,7 +708,7 @@ class LnReaderManager extends ChangeNotifier
       onProgress?.call(i, targets.length, plugin);
       final bool skip =
           isExtensionBusy(plugin.id) ||
-          (upgrade ? !hasUpdate(plugin) : installedById(plugin.id) != null);
+          (upgrade ? !hasUpdate(plugin) : _installedById(plugin.id) != null);
       if (skip) {
         skipped.add(plugin.id);
         continue;
@@ -900,111 +734,139 @@ class LnReaderManager extends ChangeNotifier
   Future<void> setExtensionEnabled(
     LnReaderInstalledPlugin plugin,
     bool enabled,
-  ) => _update(
-    plugin.id,
-    (LnReaderInstalledPlugin p) => p.copyWith(enabled: enabled),
-  );
+  ) => _update(() => store.setEnabled(plugin.id, enabled));
 
   Future<void> setPinned(LnReaderInstalledPlugin plugin, bool pinned) =>
-      _update(
-        plugin.id,
-        (LnReaderInstalledPlugin p) => p.copyWith(pinned: pinned),
-      );
+      _update(() => store.setPinned(plugin.id, pinned));
 
   /// 源级开关「合并段内换行」（拍板台 zCkIxtnwcV）。
   Future<void> setMergeLineBreaks(LnReaderInstalledPlugin plugin, bool merge) =>
-      _update(
-        plugin.id,
-        (LnReaderInstalledPlugin p) => p.copyWith(mergeLineBreaks: merge),
-      );
+      _update(() => store.setMergeLineBreaks(plugin.id, merge));
 
   /// 拖拽重排：按 [orderedIds] 的先后重新连续编号 `sortOrder`（置顶组与普通组
   /// 仍按置顶优先排，组内即给出的顺序）；列表里没有的插件按原相对顺序排在后面。
   Future<void> reorder(List<String> orderedIds) async {
-    await ensureReady();
-    final Map<String, LnReaderInstalledPlugin> byId =
-        <String, LnReaderInstalledPlugin>{
-          for (final LnReaderInstalledPlugin plugin in _installed)
-            plugin.id: plugin,
-        };
+    await _requireImported();
+    final Set<String> known = <String>{
+      for (final LnReaderInstalledPlugin plugin in _installed) plugin.id,
+    };
     final Set<String> listed = <String>{};
-    final List<LnReaderInstalledPlugin> reordered = <LnReaderInstalledPlugin>[
+    final List<String> ordered = <String>[
       for (final String id in orderedIds)
-        if (byId[id] case final LnReaderInstalledPlugin plugin)
-          if (listed.add(id)) plugin,
+        if (known.contains(id) && listed.add(id)) id,
       for (final LnReaderInstalledPlugin plugin in _installed)
-        if (!listed.contains(plugin.id)) plugin,
+        if (!listed.contains(plugin.id)) plugin.id,
     ];
-    _installed = _sorted(<LnReaderInstalledPlugin>[
-      for (int i = 0; i < reordered.length; i++)
-        reordered[i].copyWith(sortOrder: i),
-    ]);
-    await _writeState();
-    _notify();
+    await store.renumberPlugins(ordered);
+    await _reload();
   }
 
   /// 清掉插件的 `@libs/storage`（登录态 / 缓存的 token 等），并让运行时重新装载。
+  ///
+  /// 存储行与盘上的 v182 旧副本（导入后的 `storage.imported-v183/` 留底、坏文件
+  /// 留底、改名没成功时的原名文件）是同一份 token，一起删
+  /// （[purgeLnReaderLegacyStorageCopies]）。先删文件：删不掉就抛、行还在，用户
+  /// 重试即可，不会出现「显示已清除、盘上还有 token」。
   Future<void> clearData(LnReaderInstalledPlugin plugin) async {
-    await _deleteStorage(plugin.id);
+    await _requireImported();
+    await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
+    await store.clearStorage(plugin.id);
     await runtime.forget(plugin.id);
   }
 
-  /// 删插件存储，连同坏文件留底一起——留底里是同一份登录态 / token，「清除
-  /// 数据」不能把它剩在盘上。
-  Future<void> _deleteStorage(String pluginId) async {
-    final File file = _storageFile(pluginId);
-    for (final File target in <File>[
-      if (await file.exists()) file,
-      ...await _corruptBackups(file),
-    ]) {
-      await target.delete();
-    }
-  }
-
-  Future<void> _update(
-    String pluginId,
-    LnReaderInstalledPlugin Function(LnReaderInstalledPlugin plugin) change,
-  ) async {
-    await ensureReady();
-    _installed = _sorted(<LnReaderInstalledPlugin>[
-      for (final LnReaderInstalledPlugin plugin in _installed)
-        if (plugin.id == pluginId) change(plugin) else plugin,
-    ]);
-    await _writeState();
-    _notify();
+  Future<void> _update(Future<void> Function() write) async {
+    await _requireImported();
+    await write();
+    await _reload();
   }
 
   // ── 运行时接线 ──────────────────────────────────────────────────────────
 
   /// 装载已安装插件，返回其元数据（筛选器 / 封面请求头等）。
+  ///
+  /// 旧状态没导入时不装：插件的存储还在旧文件里，带着空存储起插件的话，它第一次
+  /// `storage.set` 就把登录态 / token 整份盖掉。
   Future<LnReaderPluginInfo> load(LnReaderInstalledPlugin plugin) =>
-      runtime.ensureLoaded(plugin.id, () async {
-        final File file = pluginFile(plugin.id);
-        if (!await file.exists()) {
+      _runtime.ensureLoaded(plugin.id, () async {
+        await _requireImported();
+        final String? code = await readAtomicallyWrittenTextFileIfExists(
+          pluginFile(plugin.id),
+        );
+        if (code == null) {
           throw LnReaderPluginException('Plugin file missing: ${plugin.id}');
         }
-        return (
-          code: await file.readAsString(),
-          // 读不出来就让这次装载失败：带着空存储起插件的话，它第一次
-          // `storage.set` 就把盘上的登录态 / token 整份盖掉。
-          storage: await _readJsonObject(_storageFile(plugin.id)),
-        );
+        return (code: code, storage: await store.readStorage(plugin.id));
       });
 
-  /// 运行时回调：插件写了 `@libs/storage`。
+  /// 运行时回调：插件写了 `@libs/storage`（整份快照），一个事务替换该插件的存储行。
   Future<void> persistStorage(
     String pluginId,
     Map<String, Object?> data,
   ) async {
-    await _writeAtomically(_storageFile(pluginId), jsonEncode(data));
+    await _requireImported();
+    await store.replaceStorage(pluginId, data, updatedAt: _clock());
   }
 
   @override
   void dispose() {
     _disposed = true;
-    unawaited(runtime.dispose());
+    unawaited(_runtime.dispose());
     super.dispose();
   }
+}
+
+/// LNReader 状态读不出来（旧状态导入 `m2/lnreader_import` 没完成）：类型化的
+/// 「状态读取失败」，不是空态。[cause] 是导入抛出的原始错误。
+final class LnReaderStateUnavailable implements Exception {
+  const LnReaderStateUnavailable(this.cause);
+
+  final Exception cause;
+
+  @override
+  String toString() => 'LNReader state unavailable: $cause';
+}
+
+/// [LnReaderManager.state] 的三种形态。仓库 / 已装插件列表只在 [LnReaderReady]
+/// 上，从类型上杜绝「导入没完成却把空列表当真相」。
+sealed class LnReaderState {
+  const LnReaderState();
+}
+
+/// 还在导入 / 首次读表。
+final class LnReaderLoading extends LnReaderState {
+  const LnReaderLoading._();
+}
+
+/// 导入失败；页面画「状态读取失败」+ 重试（[LnReaderManager.initialise] 重跑）。
+final class LnReaderLoadFailed extends LnReaderState {
+  const LnReaderLoadFailed._(this.error, this.stack);
+
+  final LnReaderStateUnavailable error;
+  final StackTrace stack;
+}
+
+/// 已就绪：列表是表的当前内容（活视图，随 manager 的每次写更新；就绪后不会再
+/// 退回别的状态）。
+final class LnReaderReady extends LnReaderState {
+  LnReaderReady._(this._manager);
+
+  final LnReaderManager _manager;
+
+  /// 产出本视图的 manager（写入口、装载、目录都在它上面）。
+  LnReaderManager get manager => _manager;
+
+  /// 已登记的仓库（按登记顺序），带最近一次刷新的错误。
+  List<LnReaderStore> get stores => _manager._stores;
+
+  /// 已装插件 = 在线源，按「置顶在前，其余按 sortOrder」排好。
+  List<LnReaderInstalledPlugin> get installed => _manager._installed;
+
+  LnReaderInstalledPlugin? installedById(String pluginId) =>
+      _manager._installedById(pluginId);
+
+  /// 目录里的版本比已装的新，且来自已装插件的来源仓库（判据见
+  /// [LnReaderManager.hasUpdate]）。
+  bool hasUpdate(LnReaderRepoPlugin plugin) => _manager.hasUpdate(plugin);
 }
 
 /// 解析仓库索引（`plugins.min.json`：顶层数组）。不是数组直接抛——那不是

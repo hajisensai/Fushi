@@ -244,7 +244,7 @@ enum CtlPlaybackTarget {
   /// 视频播放页（`videoPlaybackRemotes` 登记的最上层那页）。
   video,
 
-  /// 进程级有声书会话（`AppModel.audiobookSession`）。
+  /// 进程级有声书会话（`AudiobookSessionHost.audiobookSession`）。
   audiobook,
 }
 

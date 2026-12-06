@@ -5,6 +5,6 @@
   1. 落库：扫描辅助文件表（或 `music_tracks` 旁表）记 CUE 路径、CUE 自身 mtime / size、它覆盖的整轨路径（一对多）。
   2. Rust 游标契约：known 集合按「整轨 + 覆盖它的 CUE」的 (mtime, size) 双版本判；两者都没变时对该整轨下的全部分轨沿用已有记录、直接回 `Unchanged`，不要 CUE 字节；任一变了才要字节、重切分轨。
   3. Dart 侧：远程扫描只取「新的 / 变了的」CUE 的字节，删掉每次全量取 CUE 的分支；本地扫描同一判据。
-  4. 同一次迁移可顺带落「播放列表源文件变了就重导」要的列表文件 mtime / size（判据只改 `musicPlaylistFileNeedsAutoImport`，`fushi/lib/src/media/music/music_local_playlists.dart:143`），该项改用户可见行为，等拍板台 `design-arch-i5-playlist-reimport`。
+  4. 同一次迁移可顺带落「播放列表源文件变了就重导」要的列表文件 mtime / size——已拍板（`design-arch-i5-playlist-reimport`）并在第 7 批落地：v185 `music_playlist_file_imports` 记指纹，唯一判据 `musicPlaylistFileAutoImportAction`（`fushi/lib/src/media/music/music_local_playlists.dart`），扫描播放列表记录随之带列表文件字节数。
 - **[ ] ② 未加自动化测试** — 随 ① 加：远程扫描第二遍对未变的 CUE 零次取字节、分轨曲目不消失（`fushi/test/media/music/music_remote_scan_test.dart`），Rust 游标单测覆盖 CUE 沿用 / 变更两支。
 - **备注**：审计发现 remote-music-scan-refetch-cue-playlist（`docs/reviews/2026-11-28-architecture-audit/`，方案 I5）。播放列表那半已在 PR #4730 做完（导入过的列表不取字节）。

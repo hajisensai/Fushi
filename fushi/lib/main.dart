@@ -71,6 +71,8 @@ import 'package:fushi_engine/utils/archive/archive_passwords.dart'
     show ArchivePasswords;
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
 import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
+import 'package:fushi/src/stats/wrapped/year_wrapped_handoff.dart';
+import 'package:fushi/src/stats/wrapped/year_wrapped_link.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart'
     show InterconnectLanRelocator, installInterconnectLanRelocation;
 import 'package:fushi/src/sync/interconnect_p2p_app.dart'
@@ -86,10 +88,11 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show loadAppIconCustomSupport, restoreWindowsWindowIcon;
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi/src/utils/misc/flutter_error_log.dart';
 import 'package:fushi/src/utils/misc/present_watchdog.dart';
-import 'package:fushi/src/utils/misc/shortcut_icon_sync.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 import 'package:fushi/src/utils/rasterized_frame_size_reporter.dart';
 import 'package:fushi/src/utils/dart_heartbeat.dart';
@@ -315,6 +318,10 @@ AnkiMobileInfoReturnTrigger? _pendingAnkiMobileInfoReturn;
 /// 「在 Fushi 中打开」）。根 build 就绪后交给 `_leaderboardLinks` 队列。
 LeaderboardDeepLink? _pendingArgvLeaderboardLink;
 
+/// 桌面冷启动 argv 里的年度总结深链（`fushi://wrapped?year=&return=`，官网年度总结页
+/// 「用 Fushi 打开」）。根 build 就绪后交给 `_yearWrappedLinks` 队列。
+YearWrappedLink? _pendingArgvYearWrappedLink;
+
 /// Single source of truth for the status/navigation bar overlay style.
 ///
 /// Maps an app [brightness] to the matching system bar icon brightness while
@@ -368,34 +375,6 @@ void srsWriteHostMain() {
 /// 冷启动恢复 Windows 窗口 / 任务栏图标的在途操作；显窗前等它落定。永不以错误结束。
 Future<void>? _startupWindowIconRestore;
 
-Future<void> _restoreWindowsWindowIcon(AppIconSelection selection) async {
-  try {
-    final String? iconPath = selection.usesCustomFile
-        ? selection.customPath
-        : await exportPresetIconToFile(selection.presetKey);
-    if (iconPath != null && File(iconPath).existsSync()) {
-      final bool applied = await WindowCaptionChannel.setWindowIcon(iconPath);
-      if (applied) {
-        // TODO-901：安装器更新可能把桌面 / 开始菜单 / 任务栏固定项的
-        // IconLocation 重置回 exe；同一档图标又不能靠重新点选触发设置页同步。
-        // 冷启动成功恢复窗口图标后，用同一源文件字节重写 .lnk 以自愈。
-        // 不 await：这里还在 runApp 之前，.lnk 自愈是尽力而为、与首帧无关，
-        // 没有理由让每次启动都等它（编码 + 原生改写 + shell 通知）。
-        unawaited(() async {
-          try {
-            final Uint8List iconBytes = await File(iconPath).readAsBytes();
-            await syncWindowsShortcutIcons(iconBytes);
-          } catch (e) {
-            debugPrint('[Fushi] shortcut icon sync failed: $e');
-          }
-        }());
-      }
-    }
-  } catch (e) {
-    debugPrint('[Fushi] window icon restore failed: $e');
-  }
-}
-
 /// Application execution starts here.
 ///
 /// [args] are the Dart entrypoint arguments. On Windows the runner forwards the
@@ -440,6 +419,11 @@ void main([List<String> args = const <String>[]]) {
       );
       if (leaderboardLink != null) {
         _pendingArgvLeaderboardLink = leaderboardLink;
+        break;
+      }
+      final YearWrappedLink? wrappedLink = YearWrappedLink.tryParse(arg);
+      if (wrappedLink != null) {
+        _pendingArgvYearWrappedLink = wrappedLink;
         break;
       }
       final String? word = lookupWordFromDeepLink(arg);
@@ -569,6 +553,14 @@ void main([List<String> args = const <String>[]]) {
           debugPrint('[Fushi] Android launcher icon restore failed: $e');
         }
       }
+      // BUG-5869 / BUG-5870：「能否自定义应用图标」是进程常量，在启动装配里探一次并
+      // 发布到 [appIconCustomSupported]；图标网格、分组脚注只读它，不在 widget 生命周期
+      // 里探测（Windows 分支没有 await，挂在 initState 上会在父级 build 期同步通知）。
+      try {
+        await loadAppIconCustomSupport();
+      } catch (e) {
+        debugPrint('[Fushi] app icon custom-support probe failed: $e');
+      }
       // BUG-2462：Windows 子窗 resize 闸门的确认信号。必须在 runApp 之前挂——
       // 首帧起 runner 就在等这条上报来确认它交付的第一个尺寸。
       StartupTimeline.mark('app-icon');
@@ -628,7 +620,7 @@ void main([List<String> args = const <String>[]]) {
         // 不在这里 await：窗口此刻还藏着，图标只需在显窗前就位（[_releaseStartupFrame]
         // 显窗前等它），让导出图标文件 + 原生设置与后面的初始化并行（实测 22-30 ms）。
         if (Platform.isWindows) {
-          _startupWindowIconRestore = _restoreWindowsWindowIcon(startupAppIcon);
+          _startupWindowIconRestore = restoreWindowsWindowIcon(startupAppIcon);
         }
       }
       StartupTimeline.mark('window-icon');
@@ -894,11 +886,12 @@ void main([List<String> args = const <String>[]]) {
       // 反馈 biLEesNqWb（并入 TODO-2936 的「浏览器」媒体类型绑定）：扩展请求按哪份配置处理
       // ——扩展手动所选 > 「浏览器」绑定 > 跟随 App；都只影响扩展请求、按该配置的只读设置
       // 视图读设置，不切换 App 的激活配置。须在 initialise() 之前注入（server 在其内启动）。
-      appModel.browserExtensionProfileApi = AppExtensionProfileApi(
-        repository: () => container.read(profileRepositoryProvider),
-        database: () => appModel.database,
-        servicesForView: appModel.extensionRequestServicesForView,
-      );
+      appModel.browserExtensionHost.browserExtensionProfileApi =
+          AppExtensionProfileApi(
+            repository: () => container.read(profileRepositoryProvider),
+            database: () => appModel.database,
+            servicesForView: appModel.syncHost.extensionRequestServicesForView,
+          );
       // 扩展所选配置的挖词目标是 Fushi 复习时，卡进那份配置的复习：同一个 srs.db 句柄上按它的
       // uid 取副本（srs_profile_stores.dart），「在复习里打开」的编辑页套那份副本。
       appModel.srsProfileStoresReader = () =>
@@ -1004,8 +997,10 @@ void main([List<String> args = const <String>[]]) {
         relocationRepo,
         InterconnectLanRelocator(
           ownDeviceId: relocationRepo.getOrCreateDeviceId,
-          onBrowseStart: appModel.syncServerController.registerDiscovery,
-          onBrowseEnd: appModel.syncServerController.unregisterDiscovery,
+          onBrowseStart:
+              appModel.syncHost.syncServerController.registerDiscovery,
+          onBrowseEnd:
+              appModel.syncHost.syncServerController.unregisterDiscovery,
         ).urlsFor,
       );
       // BUG-4242：上一个进程上传途中被杀（iOS 挂起 / 内存压力）时，混淆临时目录
@@ -1037,7 +1032,7 @@ void main([List<String> args = const <String>[]]) {
       if (shouldPrewarmWebView(
         isMobile: isMobilePlatform,
         isDesktop: isDesktopPlatform,
-        lowMemory: appModel.lowMemoryMode,
+        lowMemory: appModel.prefsRepo.lowMemoryMode,
       )) {
         unawaited(
           runWebViewPrewarmWhenIdle(
@@ -1271,6 +1266,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         run: _runLeaderboardLink,
       );
 
+  /// 官网年度总结页「用 Fushi 打开」的深链（`fushi://wrapped?…`），冷启动排队同上。
+  late final YearWrappedLinkQueue _yearWrappedLinks = YearWrappedLinkQueue(
+    isActive: () => mounted,
+    run: (YearWrappedLink link) => runYearWrappedLink(link, ref),
+    exclusive: true,
+  );
+
   /// 桌面小组件的快照采集 / 推送（Android / iOS / macOS 同一份 JSON）；其余平台整个不工作。
   late final WidgetSnapshotSource _widgetSnapshots = WidgetSnapshotSource(
     ref: ref,
@@ -1492,14 +1494,19 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    FushiToast.mineNoticeFilter = ref.read(appProvider).mineNoticeFilter;
+    FushiToast.mineNoticeFilter = ref
+        .read(preferencesRepositoryProvider)
+        .mineNoticeShown;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
-      prefs: () => ref.read(appProvider).prefsRepo,
+      prefs: () => ref.read(preferencesRepositoryProvider),
     );
     installFushiApiPortConflictNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
-      conflictPort: ref.read(appProvider).fushiApiStartupPortConflict,
+      conflictPort: ref
+          .read(appProvider)
+          .browserExtensionHost
+          .fushiApiStartupPortConflict,
     );
     // 桌面 Mihon sidecar 是无头 JVM，被 Cloudflare 拦下时由宿主弹 WebView 解题；
     // Android 有自己的 CloudflareChallengeActivity，不走这条。
@@ -1671,7 +1678,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (!Platform.isAndroid) return;
     unawaited(
       ref
-          .read(appProvider)
+          .read(popupDictionaryEntryProvider)
           .reloadPopupWrittenPrefs()
           .catchError(
             (Object e, StackTrace s) => ErrorLogService.instance.log(
@@ -1684,12 +1691,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   /// 系统要内存时放掉统计事实面缓存（可随时重算的派生，见
-  /// [StatFactsService.maxEntries] 的常驻上限）。
+  /// [StatFactsService.maxEntries] 的常驻上限）。放缓存与库开没开无关，不问装载状态。
   @override
-  void didHaveMemoryPressure() {
-    final AppModel app = ref.read(appProvider);
-    if (app.isInitialised) StatFactsService.of(app.database).releaseCached();
-  }
+  void didHaveMemoryPressure() => StatFactsService.releaseAllCached();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -1844,9 +1848,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     //    依赖。过去串行 await 让各自的超时预算直接相加。
     await Future.wait(<Future<void>>[
       _guardedExitStep('sync source fast shutdown', () async {
-        await appModel.syncServerController.shutdownForExitFast().timeout(
-          _exitBonsoirStopTimeout,
-        );
+        await appModel.syncHost.syncServerController
+            .shutdownForExitFast()
+            .timeout(_exitBonsoirStopTimeout);
       }),
       // ② flush 活跃页面 pending 进度/统计（缓存值落库，不碰退出期正在拆的 WebView）。
       _guardedExitStep('exit flush', () async {
@@ -1943,7 +1947,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     AppExitCoordinator.instance.begin('lifecycleDetached');
     final AppModel appModel = ref.read(appProvider);
     try {
-      await appModel.syncServerController.shutdownForExit().timeout(
+      await appModel.syncHost.syncServerController.shutdownForExit().timeout(
         const Duration(milliseconds: 1500),
       );
     } on TimeoutException {
@@ -2036,6 +2040,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         _queueWidgetLink(link);
       case LeaderboardIncomingLink(:final LeaderboardDeepLink link):
         _queueLeaderboardLink(link);
+      case WrappedIncomingLink(:final YearWrappedLink link):
+        _queueYearWrappedLink(link);
       // iOS：快捷指令 / 其它 app 打开的 `fushi://lookup?word=` 交给应用内查词弹窗
       // （Android 的这条链接由 manifest 直接路由到 :popup 查词窗，到不了这里；
       // Windows 走 argv / WM_COPYDATA，见 [lookupWordFromDeepLink]）。
@@ -2101,7 +2107,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     final HomeTab tab = entry.homeTab!;
     void selectHomeTab(HomeTab tab) => homeShellTabNotifier.value = tab;
     // 新手引导没走完：只在引导下面切 tab，不动路由栈（与长按图标快捷方式同口径）。
-    if (!appModel.onboardingCompleted) {
+    if (!appModel.prefsRepo.onboardingCompleted) {
       selectHomeTab(tab);
       return;
     }
@@ -2139,7 +2145,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   void _onHiddenToTray() {
     unawaited(DesktopWindowPlacement.saveCurrentBoundsNow());
     if (!mounted) return;
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     if (prefs.desktopTrayHintShown) return;
     unawaited(prefs.setDesktopTrayHintShown(true));
     unawaited(
@@ -2150,8 +2156,14 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
+  /// 入站事件（快捷方式 / 排行榜 / 年度总结 / 小组件链接）能否立刻执行：根组件还挂着、
+  /// 且初始化已完成。未就绪的只入队，由 [rootShellInputsProvider] 的订阅补发。
+  /// 四个 `_queue*` 入口共用这一处判断，不各写一份。
+  bool get _inboundEventsReady =>
+      mounted && ref.read(appProvider).isInitialised;
+
   void _queueAppShortcut(AppShortcut shortcut) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队；根组件进入正常界面时 [initState] 里对 [rootShellInputsProvider]
     // 的订阅会调 [AppShortcutQueue.schedule]。
     _appShortcuts.enqueue(shortcut, ready: ready);
@@ -2162,7 +2174,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     return runAppShortcut(
       shortcut,
       visibility: appModel.moduleVisibility,
-      onboardingCompleted: appModel.onboardingCompleted,
+      onboardingCompleted: appModel.prefsRepo.onboardingCompleted,
       navigator: appModel.navigatorKey.currentState,
       selectHomeTab: (HomeTab tab) => homeShellTabNotifier.value = tab,
       // 用户点「查词」就是要打字：送进搜索框。
@@ -2171,9 +2183,15 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   void _queueLeaderboardLink(LeaderboardDeepLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队，同 [_queueAppShortcut]。
     _leaderboardLinks.enqueue(link, ready: ready);
+  }
+
+  void _queueYearWrappedLink(YearWrappedLink link) {
+    final bool ready = _inboundEventsReady;
+    // 未初始化：只入队，同 [_queueAppShortcut]。
+    _yearWrappedLinks.enqueue(link, ready: ready);
   }
 
   Future<void> _runLeaderboardLink(LeaderboardDeepLink link) {
@@ -2189,7 +2207,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   void _queueWidgetLink(WidgetLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队，同 [_queueAppShortcut]。
     _widgetLinks.enqueue(link, ready: ready);
   }
@@ -2199,7 +2217,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     return runWidgetLink(
       link,
       visibility: appModel.moduleVisibility,
-      onboardingCompleted: appModel.onboardingCompleted,
+      onboardingCompleted: appModel.prefsRepo.onboardingCompleted,
       navigator: appModel.navigatorKey.currentState,
       selectHomeTab: (HomeTab tab) => homeShellTabNotifier.value = tab,
       openContinueItem: (WidgetContinueLink target) =>
@@ -2480,6 +2498,11 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     if (leaderboardLink != null) {
       _queueLeaderboardLink(leaderboardLink);
+      return null;
+    }
+    final YearWrappedLink? wrappedLink = YearWrappedLink.tryParse(videoPath);
+    if (wrappedLink != null) {
+      _queueYearWrappedLink(wrappedLink);
       return null;
     }
     // BUG-1666：单实例转交的是「候选 argv 字符串」，不只视频路径——Anki 卡片上的
@@ -3550,8 +3573,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       executableVersion: appModel.packageInfo.version,
       channel: () => appUpdateChannelOf(ref.read(appProvider)).name,
     );
-    final ThemeData lightTheme = appModel.theme;
-    final ThemeData darkTheme = appModel.darkTheme;
+    final ThemeData lightTheme = appModel.themeNotifier.theme;
+    final ThemeData darkTheme = appModel.themeNotifier.darkTheme;
     return KeyedSubtree(
       key: ValueKey<String>('app-locale-${locale.toLanguageTag()}'),
       child: TranslationProvider(
@@ -3639,14 +3662,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             // 11 Mica via the runner, macOS NSVisualEffectView vibrancy). The
             // home shell only turns translucent once the platform reports
             // success (`systemBackdropActive`), so Win10 / others stay solid.
-            // Decoupled from the component surface material on purpose
-            // (owner decision 2026-10-13): Apple floating surfaces are solid
-            // (glass material pinned to off) but the window-level Mica /
-            // vibrancy stays — so this asks the design system + reduce
-            // transparency + high contrast, never `glassMaterialOf`.
-            // Guarded by `test/widgets/window_backdrop_decoupling_test.dart`.
-            WindowCaptionChannel.setSystemBackdrop(
-              mica: windowBackdropRequestedOf(context),
+            syncWindowSystemBackdrop(
+              context,
               dark: settled.brightness == Brightness.dark,
             );
             // Drive the status/navigation bar icon brightness from the *live*
@@ -3679,15 +3696,16 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                                   constraints.hasBoundedHeight
                               ? constraints.biggest
                               : MediaQuery.sizeOf(context);
-                          final double uiScale = appModel
+                          final double uiScale = appModel.themeNotifier
                               .resolveAppUiScaleForViewport(
                                 viewport: viewport,
                                 platform: Theme.of(context).platform,
                               );
                           Widget navigation = wrapWithGlobalNavigation(
                             navigatorKey: appModel.navigatorKey,
-                            focusNavigationEnabled:
-                                appModel.experimentalFocusNavigationEnabled,
+                            focusNavigationEnabled: appModel
+                                .prefsRepo
+                                .experimentalFocusNavigationEnabled,
                             registry: appModel.shortcutRegistry,
                             // 全局快捷键「呼出 AI 助手」（D4 ②，默认 Ctrl+J / ⌘J）：
                             // AI 模块关着时不认领。
@@ -3705,8 +3723,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                             // 零受管目标页把焦点回收到兜底节点后，Esc/全局快捷键根本
                             // 到不了全局处理器——整个全局键处理静默失效。
                             child: _wrapFocusNavigation(
-                              enabled:
-                                  appModel.experimentalFocusNavigationEnabled,
+                              enabled: appModel
+                                  .prefsRepo
+                                  .experimentalFocusNavigationEnabled,
                               // TODO-354 ①：常驻悬浮字幕查词宿主覆盖在导航之上，让书架/
                               // 首页开的悬浮字幕（无 reader）点词也能在主窗口弹查词。无
                               // 挂起请求时整层 IgnorePointer 透传，不抢任何页面的命中测试。
@@ -3786,32 +3805,21 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                                 final bool railVisible =
                                     !mediaOpen &&
                                     sizeClass != WindowSizeClass.compact;
-                                // 展开侧栏（玻璃 208 悬浮侧栏 / MD3 220 展开
-                                // rail）与收起 rail 宽度不同，标题跟着它缩进；
-                                // 展开态与首页 rail 同一判据（尺寸档 + MD3 菜单钮
-                                // 手动切换的记忆）。
-                                // Apple 宽窗口收成顶部标签栏时左边没有侧栏，
-                                // 标题不缩进。
-                                final bool appleTabBar =
-                                    adaptiveAppleTabBarMode(
+                                // 主导航占掉的宽（玻璃 208 贴边侧栏 / MD3 220
+                                // 展开 rail / 收起窄条 / Apple 顶部标签栏 0），
+                                // 标题跟着它缩进；与首页外壳同一份形态判据
+                                // （尺寸档 + 手动收展记忆）。
+                                final double railWidth =
+                                    adaptiveNavLeadingWidth(
                                       context,
-                                      sizeClass: sizeClass,
-                                      userExpanded: appModel
-                                          .navRailExpandedNotifier
-                                          .value,
-                                    );
-                                final double railWidth = appleTabBar
-                                    ? 0
-                                    : adaptiveNavRailWidthFor(
+                                      resolveAdaptiveNavLayout(
                                         context,
-                                        extended: adaptiveNavRailExtended(
-                                          context,
-                                          sizeClass: sizeClass,
-                                          userExpanded: appModel
-                                              .navRailExpandedNotifier
-                                              .value,
-                                        ),
-                                      );
+                                        sizeClass: sizeClass,
+                                        userExpanded: appModel
+                                            .navRailExpandedNotifier
+                                            .value,
+                                      ),
+                                    );
                                 return FushiDesktopTitleBar(
                                   // The native-sized frame sits outside app UI
                                   // zoom; align its title with the visually scaled
@@ -3894,6 +3902,12 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       _leaderboardLinks.enqueue(argvLeaderboardLink, ready: false);
     }
     _leaderboardLinks.schedule();
+    final YearWrappedLink? argvYearWrappedLink = _pendingArgvYearWrappedLink;
+    if (argvYearWrappedLink != null) {
+      _pendingArgvYearWrappedLink = null;
+      _yearWrappedLinks.enqueue(argvYearWrappedLink, ready: false);
+    }
+    _yearWrappedLinks.schedule();
     // 小组件快照：初始化完成后的首帧起订阅一次（只启动一次）；之后界面语言 / 模块开关
     // 变化由 [onContextChanged] 去重后触发。
     if (!_widgetSnapshotsStartScheduled && _widgetSnapshots.enabled) {
@@ -3936,7 +3950,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// The application will open to this page upon startup.
   Widget get home => _isMainIntent ? const HomePage() : const Scaffold();
 
-  ThemeMode get themeMode => appModel.themeMode;
+  ThemeMode get themeMode => appModel.themeNotifier.themeMode;
 
   /// The current app chrome locale, dependent on the display language.
   Locale get locale => appModel.appLocale;

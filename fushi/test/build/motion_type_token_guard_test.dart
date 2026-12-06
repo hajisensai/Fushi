@@ -81,7 +81,8 @@ void main() {
   test(
     'geometry exemption is limited to one exact expression in its owner',
     () {
-      const String path = 'lib/src/reader/reader_panel_kit.dart';
+      const String path =
+          'lib/src/utils/components/fushi_expressive_progress.dart';
       const String envelope =
           'Curves.easeInOut.transform(math.min(head, tail))';
       expect(_curveCount(path, envelope), 0);
@@ -1100,7 +1101,7 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
   ),
   'lib/src/pages/implementations/home_widget_grid.dart': (
     count: 1,
-    why: '编辑态抖动只在 fushiMotionEnabled 时 repeat（_syncJiggle）',
+    why: '编辑态抖动只在 fushiMotionEnabled 时 repeat（_WidgetGridSkin.driveEditJiggle）',
   ),
   'lib/src/pages/implementations/music/music_cd_detail.dart': (
     count: 1,
@@ -1192,10 +1193,10 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
 final RegExp _curvePattern = RegExp(r'\bCurves\.\w+');
 final RegExp _fontSizePattern = RegExp(r'fontSize:\s*[0-9]');
 
-/// 这两处把下载进度映射成静态波幅，并非按时间驱动动画。保留几何轮廓；
+/// 这处把进度映射成静态波幅，并非按时间驱动动画。保留几何轮廓；
 /// 豁免仅限指定文件里此完整表达式的一次调用，不放宽该文件其它曲线预算。
+/// （原第二处 `reader_panel_kit.dart` 的静止波浪进度随 BUG-5874 合并删除。）
 const Set<String> _waveEnvelopeOwners = <String>{
-  'lib/src/reader/reader_panel_kit.dart',
   'lib/src/utils/components/fushi_expressive_progress.dart',
 };
 final RegExp _waveEnvelope = RegExp(
@@ -1303,19 +1304,22 @@ const Map<String, int> _fontSizeBudget = <String, int>{
   'lib/src/media/video/video_subtitle_style.dart': 1,
   // +1 自 controls_popover.part.dart 搬来（倍速浮层读数），两文件合计不变。
   'lib/src/media/video/video_volume_overlays.dart': 3,
-  'lib/src/models/theme_notifier.dart': 12,
   'lib/src/pages/implementations/anime_download_dialog.dart': 1,
   'lib/src/pages/implementations/game_stream_page.dart': 1,
   'lib/src/pages/implementations/reader_fushi/chrome.part.dart': 5,
   'lib/src/pages/implementations/shortcut_settings/action_tile.part.dart': 1,
+  'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart': 1,
   'lib/src/pages/implementations/video_fushi/controls_theme.part.dart': 2,
   'lib/src/pages/implementations/video_fushi/episode.part.dart': 2,
   'lib/src/pages/implementations/video_fushi/subtitle.part.dart': 1,
-  'lib/src/pages/implementations/video_fushi_page.dart': 7,
+  'lib/src/pages/implementations/video_fushi_page.dart': 5,
   'lib/src/reader/illustration_zoom_viewer.dart': 2,
   'lib/src/settings/glass_settings_renderer.dart': 3,
   'lib/src/settings/settings_home_page.dart': 1,
   'lib/src/utils/adaptive/adaptive_navigation.dart': 2,
+  'lib/src/utils/adaptive/fushi_theme_factory.dart': 12,
+  // 自 fushi_toast.dart 搬来（Apple 吐司 HUD 的 15pt 字），两文件合计不变。
+  'lib/src/utils/components/fushi_apple_toast_hud.dart': 1,
   'lib/src/utils/components/fushi_bottom_action_bar.dart': 1,
   'lib/src/utils/components/fushi_design_tokens.dart': 1,
   'lib/src/utils/components/fushi_material_components.dart': 5,
@@ -1325,5 +1329,4 @@ const Map<String, int> _fontSizeBudget = <String, int>{
   'lib/src/utils/components/glass/fushi_glass_feedback.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_overlays.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_toggles.dart': 1,
-  'lib/src/utils/misc/fushi_toast.dart': 1,
 };

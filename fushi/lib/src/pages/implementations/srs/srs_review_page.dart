@@ -102,7 +102,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -120,8 +119,12 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/srs/srs_review_freshness.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/srs/srs_answer_timer.dart';
+import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 评分按钮上的间隔文案：按界面语言给单位（文案照 Anki 答题按钮：英文 m / h / d /
 /// mo / y，中文 分钟 / 小时 / 天 / 个月 / 年），不再让「1m」与「11.1mo」混着读。
@@ -225,7 +228,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final double z =
         (value.clamp(_kZoomMin, _kZoomMax) * 20).roundToDouble() / 20;
     if ((z - ref.read(srsReviewZoomProvider)).abs() < 0.001) return;
-    unawaited(ref.read(appProvider).setSrsReviewZoom(z));
+    unawaited(ref.read(preferencesRepositoryProvider).setSrsReviewZoom(z));
   }
 
   void _zoomBy(double delta) =>
@@ -296,7 +299,13 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   SrsAnswerPreview? _preview;
   SrsDayContext? _day;
   bool _showingAnswer = false;
-  final Stopwatch _answerClock = Stopwatch();
+
+  /// 这张卡的作答计时（总用时 + 翻面前用时）。切后台 / 窗口失焦 / 被别的页面或对话框盖住时停表（[_answerClockGate]），
+  /// 与漫画 / PDF 学习计时同一份判据。
+  final SrsAnswerTimer _answerClock = SrsAnswerTimer();
+  late final StudyClockRunGate _answerClockGate = StudyClockRunGate(
+    apply: _answerClock.setMayRun,
+  );
 
   int _newCount = 0;
   int _learnCount = 0;
@@ -413,6 +422,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     super.initState();
     _audio = SrsCardAudioSequencer(ref.read(srsCardAudioOutputProvider));
     WidgetsBinding.instance.addObserver(this);
+    _answerClockGate.setLifecycleStopped(
+      _lifecycleStopsAnswerClock(WidgetsBinding.instance.lifecycleState),
+    );
     _focusNode.addListener(_onPageFocusChanged);
     // 正在复习：自动优化让路（在跑的那一轮立即取消，见 srs_optimization_scheduler.dart）。
     _activeSessions = ref.read(srsActiveReviewSessionsProvider);
@@ -433,8 +445,20 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _companionRoute = ModalRoute.of(context);
+    _answerClockGate.attach(_companionRoute);
     _claimCompanion(force: true);
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // 切到别的 app / 浏览器标签页、最小化、窗口失焦：作答计时停表，回来接着走（切走的时间不算作答用时）。
+    _answerClockGate.setLifecycleStopped(_lifecycleStopsAnswerClock(state));
+  }
+
+  /// 哪些生命周期状态下作答计时不走：只有 resumed（前台且有焦点）计时；null（还没报过）按前台算。
+  static bool _lifecycleStopsAnswerClock(AppLifecycleState? state) =>
+      state != null && state != AppLifecycleState.resumed;
 
   @override
   void dispose() {
@@ -447,6 +471,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     scheduleMicrotask(() => feed.settle(resurfaced: true));
     _activeSessions.value--;
     WidgetsBinding.instance.removeObserver(this);
+    _answerClockGate.dispose();
     _focusNode.removeListener(_onPageFocusChanged);
     _lookup.dispose();
     srsRunLogged('SrsReviewPage.stopAudio', _audio.cancel);
@@ -796,9 +821,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       }
     });
     unawaited(_probeMedia(_shownGeneration));
-    _answerClock
-      ..reset()
-      ..start();
+    if (detail == null) {
+      _answerClock.finish();
+    } else {
+      _answerClock.startCard();
+    }
     _autoplayAudio();
     // 换卡后卡面先 build 完再收回（reclaimAfterFrame 自己把帧要出来，BUG-1168）。
     _focusOwnership.reclaimAfterFrame(FocusReclaimCause.contentReady);
@@ -861,6 +888,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       _showingAnswer = true;
       _lastRated = null;
     });
+    _answerClock.flip();
     _autoplayAudio();
   }
 
@@ -1091,7 +1119,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         : '';
     unawaited(
       _guarded('answer', () async {
-        _answerClock.stop();
+        _answerClock.finish();
         SrsReviewPage.debugPhase?.call('answer:begin');
         // 不把显示问题面时算的预览传进去：预览的时刻是出题那一刻，日志的发生时刻
         // 必须是现在（学习步长按分钟算，差几十秒就差一档）。
@@ -1101,8 +1129,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           out = await store.answerAndStudy(
             detail.card.id,
             rating,
-            // 记真实用时；单次封顶 60 秒只在统计聚合处做（kSrsMaxAnswerDurationMs）。
-            durationMs: _answerClock.elapsedMilliseconds,
+            // 记真实用时（切走的时间不算）；单次封顶 60 秒只在统计聚合处做（kSrsMaxAnswerDurationMs）。
+            // 另记翻面前用时：总用时与它都进日志，训练可按任一种取。
+            durationMs: _answerClock.totalMs,
+            questionMs: _answerClock.questionMs,
             studyDeckId: widget.deckId,
             custom: widget.custom,
           );
@@ -2386,7 +2416,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     // 悬浮顶栏：页头不占布局（空页头），两套设计系统都改由正文上层的悬浮胶囊栏
     // （[_buildTopBar]）承载，默认收起、点空白 / 右键唤出。
     final bool floating = ref.watch(srsReviewChromeFloatingProvider);
@@ -2419,15 +2448,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
             child: FushiPageScaffold(
               title: _title,
               masthead: false,
-              header: floating
-                  ? const SizedBox.shrink()
-                  : (apple ? null : _buildTopBar(context)),
-              actions: apple && !floating
-                  ? _buildAppleActions()
-                  : const <Widget>[],
+              header: floating ? const SizedBox.shrink() : null,
+              materialHeader: floating ? null : _buildTopBar(context),
+              actions: floating ? const <Widget>[] : _buildAppleActions(),
               headerBottom:
-                  apple &&
-                      !floating &&
+                  !floating &&
                       !_finished &&
                       ref.watch(srsReviewShowCountsProvider)
                   ? SrsCountTriple(
@@ -2951,9 +2976,16 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 「显示答案」：设计系统主按钮（MD3 = M3E 中号胶囊 + 按压变形，Apple = 强调色胶囊），
   /// 不再通栏铺满——居中、宽度封顶，与评分按钮同高，翻面时两者原地交替。
   Widget _buildShowAnswer(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     // 首张卡还在读时（卡面已先建着）不可按。
     final bool enabled = !_busy && _detail != null;
+    Widget button({ButtonStyle? style}) => FushiFilledButton.icon(
+      key: const ValueKey<String>('srs-show-answer'),
+      onPressed: enabled ? _showAnswer : null,
+      size: FushiButtonSize.m,
+      style: style,
+      icon: const FushiIcon(FushiIcons.visibility),
+      label: Text(t.srs_review_show_answer),
+    );
     return Center(
       key: const ValueKey<String>('srs-show-answer-row'),
       child: ConstrainedBox(
@@ -2966,19 +2998,16 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           // 按钮自带文字，悬停不再弹重复的文字 + 快捷键提示（用户 11-20）。
           child: SizedBox(
             width: double.infinity,
-            child: FushiFilledButton.icon(
-              key: const ValueKey<String>('srs-show-answer'),
-              onPressed: enabled ? _showAnswer : null,
-              size: FushiButtonSize.m,
-              style: apple
-                  ? const ButtonStyle(
-                      minimumSize: WidgetStatePropertyAll<Size>(
-                        Size(_kBarButtonHeightApple, _kBarButtonHeightApple),
-                      ),
-                    )
-                  : null,
-              icon: const FushiIcon(FushiIcons.visibility),
-              label: Text(t.srs_review_show_answer),
+            // Apple 版与评分按钮同高（[_kBarButtonHeightApple]）；M3E 取中号胶囊本身的高度。
+            child: FushiSkinSwitch(
+              material: (BuildContext context) => button(),
+              apple: (BuildContext context) => button(
+                style: const ButtonStyle(
+                  minimumSize: WidgetStatePropertyAll<Size>(
+                    Size(_kBarButtonHeightApple, _kBarButtonHeightApple),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -3219,12 +3248,10 @@ class SrsRatingButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final ({Color background, Color foreground}) c = srsRatingColors(
+      context,
       tone,
-      scheme,
-      apple: apple,
     );
     // MD3 禁用态（M3 规范：容器 onSurface 12%、内容 onSurface 38%）：评分色只给可点的按钮，
     // 否则禁用的按钮看起来和可点的一模一样。内容文字自带颜色，不读按钮的 foregroundColor，
@@ -3252,50 +3279,49 @@ class SrsRatingButton extends StatelessWidget {
         ),
       ],
     );
-    final Widget button = apple
-        ? FushiPlainButton(
-            onPressed: onPressed,
-            semanticLabel: label,
-            borderRadius: BorderRadius.circular(
-              _SrsReviewPageState._kBarButtonHeightApple / 2,
-            ),
-            fill: c.background,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: _SrsReviewPageState._kBarButtonHeightApple,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Center(child: content(c.foreground)),
-              ),
-            ),
-          )
-        : FushiFilledButton(
-            onPressed: onPressed,
-            size: FushiButtonSize.m,
-            style: ButtonStyle(
-              backgroundColor: WidgetStateProperty.resolveWith<Color>(
-                (Set<WidgetState> states) =>
-                    states.contains(WidgetState.disabled)
-                    ? disabledBackground
-                    : c.background,
-              ),
-              foregroundColor: WidgetStateProperty.resolveWith<Color>(
-                (Set<WidgetState> states) =>
-                    states.contains(WidgetState.disabled)
-                    ? disabledForeground
-                    : c.foreground,
-              ),
-              // 两行内容：高度至少 56，系统字号放大时随内容长高（不截断）。
-              maximumSize: const WidgetStatePropertyAll<Size>(
-                Size(double.infinity, double.infinity),
-              ),
-              padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
-                EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              ),
-            ),
-            child: content(enabled ? c.foreground : disabledForeground),
-          );
+    final Widget button = FushiSkinSwitch(
+      apple: (_) => FushiPlainButton(
+        onPressed: onPressed,
+        semanticLabel: label,
+        borderRadius: BorderRadius.circular(
+          _SrsReviewPageState._kBarButtonHeightApple / 2,
+        ),
+        fill: c.background,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: _SrsReviewPageState._kBarButtonHeightApple,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Center(child: content(c.foreground)),
+          ),
+        ),
+      ),
+      material: (_) => FushiFilledButton(
+        onPressed: onPressed,
+        size: FushiButtonSize.m,
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith<Color>(
+            (Set<WidgetState> states) => states.contains(WidgetState.disabled)
+                ? disabledBackground
+                : c.background,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith<Color>(
+            (Set<WidgetState> states) => states.contains(WidgetState.disabled)
+                ? disabledForeground
+                : c.foreground,
+          ),
+          // 两行内容：高度至少 56，系统字号放大时随内容长高（不截断）。
+          maximumSize: const WidgetStatePropertyAll<Size>(
+            Size(double.infinity, double.infinity),
+          ),
+          padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
+            EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          ),
+        ),
+        child: content(enabled ? c.foreground : disabledForeground),
+      ),
+    );
     // 按钮自带评价词，悬停不再弹重复的文字 + 快捷键提示（用户 11-20）。
     return FushiPressScale(enabled: onPressed != null, child: button);
   }
@@ -3562,9 +3588,8 @@ class _SrsRatedFeedbackChipState extends State<SrsRatedFeedbackChip> {
 
   Widget _chip(BuildContext context, SrsRatedFeedback f) {
     final ({Color background, Color foreground}) c = srsRatingColors(
+      context,
       SrsRatingTone.values[(f.rating - 1).clamp(0, 3)],
-      Theme.of(context).colorScheme,
-      apple: isGlassDesign(context),
     );
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String rating = srsRatingLabel(f.rating);
@@ -3654,11 +3679,7 @@ class _SrsSwipeHintBadgeState extends State<SrsSwipeHintBadge> {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final int? rating = h.action.rating;
     final ({Color background, Color foreground}) colors = rating != null
-        ? srsRatingColors(
-            SrsRatingTone.values[rating - 1],
-            cs,
-            apple: isGlassDesign(context),
-          )
+        ? srsRatingColors(context, SrsRatingTone.values[rating - 1])
         : (
             background: cs.secondaryContainer,
             foreground: cs.onSecondaryContainer,

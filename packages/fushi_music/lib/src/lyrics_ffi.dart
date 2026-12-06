@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import 'fushi_music_library.dart';
 import 'lyric_timeline.dart';
@@ -401,17 +401,19 @@ abstract final class FushiLyricsAsync {
     Uint8List bytes, {
     String hint = '',
     int? durationMs,
-  }) => Isolate.run(
+  }) => runIsolateWithRoots(
     () => FushiLyrics.parse(bytes, hint: hint, durationMs: durationMs),
   );
 
   static Future<List<EmbeddedLyrics>> embedded(
     String path, {
     int? durationMs,
-  }) => Isolate.run(() => FushiLyrics.embedded(path, durationMs: durationMs));
+  }) => runIsolateWithRoots(
+    () => FushiLyrics.embedded(path, durationMs: durationMs),
+  );
 
   static Future<AssRawScript> assRaw(Uint8List bytes) =>
-      Isolate.run(() => prepareAssRawScript(bytes));
+      runIsolateWithRoots(() => prepareAssRawScript(bytes));
 
   /// 一份整文件时间轴按多段区间切（[FushiLyrics.slice]），每段同时导出 TTML
   /// （[FushiLyrics.export]）：CUE 整轨的字幕切给各曲目。整批一次 isolate，结果与
@@ -419,7 +421,7 @@ abstract final class FushiLyricsAsync {
   static Future<List<({LyricTimeline timeline, Uint8List ttml})>> sliceAll(
     LyricTimeline timeline,
     List<({int startMs, int? endMs})> ranges,
-  ) => Isolate.run(() {
+  ) => runIsolateWithRoots(() {
     final List<({LyricTimeline timeline, Uint8List ttml})> out =
         <({LyricTimeline timeline, Uint8List ttml})>[];
     for (final ({int startMs, int? endMs}) r in ranges) {

@@ -6,9 +6,9 @@ import 'package:test/test.dart';
 /// host 下发的 episodes」（Phase 3 合集成员各自独立行、host 不填 episodes → 无列表无连播）。
 ///
 /// 验证三条不变量：
-///  1. 播放器 `_initRemote` 在合集模式（`_isRemoteCollection`）下用 `_remoteMembers` 建 `_episodes`。
-///  2. 播放器 `_loadRemoteEpisode` 在合集模式下换的是**成员 id**（`_remoteMembers[...]`）并把
-///     当前成员指针 `_activeRemoteMember` 切到目标成员（而非同 id 换 episodeIndex）。
+///  1. 播放器 `_initRemote` 在合集模式下用远端后端的成员列表建 `_episodes`。
+///  2. 播放器 `_openRemoteEpisode` 在合集模式下换的是**成员 id**，并把后端的当前成员
+///     切到目标成员（`RemoteVideoPlaybackBackend.activateMember`，而非同 id 换 episodeIndex）。
 ///  3. 首页合集行把有序远端成员列表（`collectionMembers` / `remoteCollectionMembers`）传进播放器。
 void main() {
   String read(String rel) {
@@ -17,49 +17,42 @@ void main() {
     return f.readAsStringSync();
   }
 
-  test('播放器 _initRemote 合集模式用成员列表建 _episodes', () {
+  test('播放器 _initRemote 合集模式用后端的成员列表建 _episodes', () {
     final String src = read(
       'lib/src/pages/implementations/video_fushi_page.dart',
     );
-    expect(
-      src.contains('bool get _isRemoteCollection'),
-      true,
-      reason: '应有合集连播模式判据 _isRemoteCollection',
-    );
-    // PR #1707（9036953d68b）起在线视频源入库集重开时成员来自 buildAnimeSourceLaunch
-    // （_resolvedStreamMembers）；widget 透传的成员仍优先，两者都无才是空列表。
+    // 成员列表由后端持有（架构重构 H7）：widget 透传的成员进调用方交进来的远端后端，
+    // 在线视频源入库集重开时成员来自 buildAnimeSourceLaunch（PR #1707）。成员判据、
+    // 当前成员跟随的行为测试见 test/media/video/backend/video_playback_backend_test.dart。
     // 压掉空白比对，format 折行不影响。
     final String flat = src.replaceAll(RegExp(r'\s+'), '');
     expect(
-      flat.contains(
-        '_remoteMembers=widget.remoteCollectionMembers??'
-        '_resolvedStreamMembers??const<RemoteVideoInfo>[];',
+      flat.contains('members:widget.remoteCollectionMembers,'),
+      true,
+      reason: '调用方交进来的远端后端应带上 widget 透传的合集成员',
+    );
+    expect(
+      flat.contains('members:launch.members,'),
+      true,
+      reason: '在线源 / 媒体服务器入库集解析出的后端应带上 launch 的合集成员',
+    );
+    expect(
+      src.contains(
+        'Future<void> _initRemote(RemoteVideoPlaybackBackend remote)',
       ),
       true,
-      reason:
-          '_initRemote 应优先从 widget 取远端合集成员列表，'
-          '其次在线源入库集重建的成员，都无才为空',
-    );
-    expect(
-      src.contains('_resolvedStreamMembers = launch.members;'),
-      true,
-      reason: '_resolvedStreamMembers 只来自在线源入库集的 launch',
+      reason: '_initRemote 按手里的远端后端起播',
     );
     // 合集模式下用成员建 _episodes（每成员一个 _PlaylistEpisodeRef）。
-    expect(
-      RegExp(
-        r'for \(final RemoteVideoInfo m in _remoteMembers\)',
-      ).hasMatch(src),
-      true,
-      reason: '合集模式应遍历 _remoteMembers 建剧集列表',
-    );
+    final int membersLoop = flat.indexOf('for(finalRemoteVideoInfominmembers)');
+    expect(membersLoop, isNonNegative, reason: '合集模式应遍历成员建剧集列表');
     // BUG-5084：远端成员的剧集面板分栏用 host 下发的生效分栏（host 的手动分栏 /
     // 手动季集指定 / 父目录季号），不留空让面板按标题现场派生。
-    final int membersLoop = flat.indexOf(
-      'for(finalRemoteVideoInfomin_remoteMembers)',
+    final int refEnd = flat.indexOf(
+      'remote.activateMember(startIndex);',
+      membersLoop,
     );
-    expect(membersLoop, isNonNegative);
-    final int refEnd = flat.indexOf('_activeRemoteMember=', membersLoop);
+    expect(refEnd, isNonNegative, reason: '建完列表把当前成员切到起播成员');
     expect(
       flat
           .substring(membersLoop, refEnd)
@@ -69,12 +62,12 @@ void main() {
     );
   });
 
-  test('播放器 _loadRemoteEpisode 合集模式换成员 id + 切当前成员指针', () {
+  test('播放器 _openRemoteEpisode 合集模式换成员 id + 切当前成员指针', () {
     final String src = read(
       'lib/src/pages/implementations/video_fushi_page.dart',
     );
     expect(
-      src.contains('_activeRemoteMember = info'),
+      src.contains('remote.activateMember(identity.listIndex);'),
       true,
       reason: '换集时应把当前成员指针切到目标成员',
     );
@@ -82,12 +75,6 @@ void main() {
       src.contains('streamEpisodeIndex'),
       true,
       reason: '合集成员各自单视频，episodeIndex 应恒 0（streamEpisodeIndex）',
-    );
-    // _effectiveRemoteInfo 优先返回可变的当前成员，使断点/字幕/上报跟随成员 id。
-    expect(
-      src.contains('_activeRemoteMember ?? widget.remoteInfo'),
-      true,
-      reason: '_effectiveRemoteInfo 应优先返回当前成员',
     );
   });
 

@@ -742,6 +742,7 @@ void main() {
                   startCompleted = true;
                 },
               );
+          // 屏障：原生分配卡在半路——start 已进入 starting、还没 started。
           await _flushUntil(tester, () => native.allocationPending);
           expect(host.starting, isTrue);
           expect(host.started, isFalse);

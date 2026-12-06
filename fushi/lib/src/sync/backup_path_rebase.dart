@@ -1,11 +1,11 @@
 import 'dart:convert';
 
 import 'package:fushi_engine/storage/path_containment.dart';
-import 'package:fushi/src/models/audio_source_config.dart';
-import 'package:fushi/src/models/local_audio_manager.dart';
 
-// 备份导入 / 数据目录迁移共用的路径改写原语（纯函数，不依赖 BackupService 本体）：
-// 存储层的 DataRootMigrator 与同步层的 BackupService 都经这里改写落库路径。
+// 路径改写原语（纯函数）。备份导入不再用它们改写库里的路径（第 3 批 D2-backup：库里是
+// 逻辑路径，换设备不改写，见 `backup_service/blob_paths.part.dart`）；剩下的用户是数据目录
+// 迁移（`DataRootMigrator`，D2-app 收走）、Profile 快照的字体路径换算与偏好值的
+// `PrefCodec` 标签拆合（合并引擎）。
 
 /// Rewrites an absolute [oldPath] that lives under [oldRoot] so it lives under
 /// [newRoot] instead, preserving the sub-path. Returns [oldPath] verbatim when
@@ -137,71 +137,3 @@ String rebaseFontCatalogJson(
 /// Re-applies the [splitPrefTag] tag to a rewritten [body].
 String joinPrefTag(String tag, String body) =>
     tag.isEmpty ? body : '$tag:$body';
-
-/// Re-homes every internal local-audio copy path (`local_audio_<ts>.db`) inside
-/// a stored `local_audio_dbs` pref value onto [newRoot] by FILENAME (see
-/// [LocalAudioManager.resolveInternalPath]), preserving the PrefCodec tag.
-///
-/// Import used to rebase by source-root prefix (TODO-941) but (a) that never ran
-/// in production: the pref is PrefCodec-tagged and the old code json-decoded the
-/// whole tagged string, always throwing -> verbatim no-op (the TODO-1171 root
-/// cause), and (b) a bare-db import carries no source root. Filename re-homing is
-/// root-independent and idempotent; each `path` points at a `local_audio_*.db`
-/// under the source device's support dir, which the backup drops flat under this
-/// device's support dir with the SAME name. External references (BUG-483, name
-/// mismatch) keep their path. A malformed value is returned verbatim so a corrupt
-/// pref never aborts import/migration.
-String normalizeLocalAudioDbsJson(String stored, String newRoot) {
-  final ({String tag, String body}) split = splitPrefTag(stored);
-  return joinPrefTag(split.tag, _rehomeLocalAudioBody(split.body, newRoot));
-}
-
-String _rehomeLocalAudioBody(String jsonBody, String newRoot) {
-  try {
-    final dynamic decoded = jsonDecode(jsonBody);
-    if (decoded is! List) return jsonBody;
-    final List<dynamic> out = decoded.map<dynamic>((dynamic e) {
-      if (e is! Map) return e;
-      final Object? path = e['path'];
-      if (path is! String) return e;
-      return <String, dynamic>{
-        ...Map<String, dynamic>.from(e),
-        'path': LocalAudioManager.resolveInternalPath(path, newRoot),
-      };
-    }).toList();
-    return jsonEncode(out);
-  } catch (_) {
-    return jsonBody; // never throw on a corrupt pref value
-  }
-}
-
-/// Same filename re-homing for the typed `audio_source_configs` pref value: only
-/// `localAudio` entries carry a re-homable `path`; every other kind passes
-/// through untouched. Kept in lock-step with [normalizeLocalAudioDbsJson] so the
-/// typed-config <-> `local_audio_dbs` join (AppModel.audioSourceConfigs matches
-/// by path) survives import — re-homing only one side would split them and
-/// silently drop the typed local source (TODO-1171).
-String normalizeAudioSourceConfigsJson(String stored, String newRoot) {
-  final ({String tag, String body}) split = splitPrefTag(stored);
-  return joinPrefTag(split.tag, _rehomeAudioConfigsBody(split.body, newRoot));
-}
-
-String _rehomeAudioConfigsBody(String jsonBody, String newRoot) {
-  try {
-    final dynamic decoded = jsonDecode(jsonBody);
-    if (decoded is! List) return jsonBody;
-    final List<dynamic> out = decoded.map<dynamic>((dynamic e) {
-      if (e is! Map) return e;
-      if (e['kind'] != AudioSourceKind.localAudio.wireName) return e;
-      final Object? path = e['path'];
-      if (path is! String) return e;
-      return <String, dynamic>{
-        ...Map<String, dynamic>.from(e),
-        'path': LocalAudioManager.resolveInternalPath(path, newRoot),
-      };
-    }).toList();
-    return jsonEncode(out);
-  } catch (_) {
-    return jsonBody; // never throw on a corrupt pref value
-  }
-}

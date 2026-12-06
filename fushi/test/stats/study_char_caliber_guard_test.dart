@@ -137,6 +137,9 @@ void main() {
         // PDF 文字层：一页文字层字素数是否达到「整页正文就是文字层」门槛
         // （kPdfTextLayerCompletePageMinChars），是覆盖判据不是学习计数。
         'packages/fushi_engine/lib/media/manga/manga_pdf_text_layer.dart': 1,
+        // 年度总结挑「最像一句话」的收藏句：按句子码点长度打分（长度适中优先），
+        // 是挑选判据不是学习计数。
+        'packages/fushi_engine/lib/stats/year_wrapped.dart': 1,
         // 全屏歌词动画（PR #4211，照 folia-major 移植）：按歌词行的码点 / 字素数排版
         // （逐字格宽、气泡与图形尺寸、单字判定、按字数分配时长），是排版几何与动画
         // 计时，不是学习计数。cappella_scene 那处是逐字排布计划的条目数。
@@ -215,7 +218,8 @@ void main() {
         // 由 UTF-16 码元折成字素、光标到句尾的字素数、扫描出的查询串字素数，都是查词
         // 选区右端的上界与步长，是导航不是记账。
         'lib/src/lookup/lookup_match_measure.dart': 1,
-        'lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart': 1,
+        'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart':
+            1,
         'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart':
             1,
         'lib/src/pages/implementations/video_fushi/controller_lookup.part.dart':

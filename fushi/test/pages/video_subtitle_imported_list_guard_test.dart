@@ -169,8 +169,8 @@ void main() {
         code,
         'void _registerImportedSubtitleSource(String path) {',
       );
-      // BUG-3984：登记**之后**远端要把本机档按集持久化（`if (_isRemote)` 包着
-      // `_persistRemoteLocalSubtitleFile`），那是登记成功后的副作用，不是前置门。
+      // BUG-3984：登记**之后**把本机档按集持久化（`_rememberLocalSubtitleFile`，
+      // 远端写偏好、本机库书不记），那是登记成功后的副作用，不是前置门。
       // 所以前置门只在「写进列表」之前那段里找。
       const String listWrite = '.importedSubtitleSources = <SubtitleSource>[';
       final int writeAt = body.indexOf(listWrite);
@@ -187,7 +187,7 @@ void main() {
       for (final String gate in <String>[
         '_subtitleMenuSourcesPath',
         '_currentVideoPath',
-        '_isRemote',
+        '_backend.remote != null',
       ]) {
         expect(
           gates.contains(gate),
@@ -197,15 +197,10 @@ void main() {
               '四种情况下它都会把用户刚下载的字幕静默丢掉（BUG-1861）',
         );
       }
-      // 远端分支只许出现在写入之后，且只做持久化（BUG-3984）。
+      // 写入之后只做按集持久化（BUG-3984），不再按后端分支。
       final String after = body.substring(writeAt);
-      if (after.contains('_isRemote')) {
-        expect(
-          after.substring(after.indexOf('_isRemote')),
-          contains('_persistRemoteLocalSubtitleFile('),
-          reason: '登记后的远端分支只做按集持久化',
-        );
-      }
+      expect(after, contains('_rememberLocalSubtitleFile('));
+      expect(after, isNot(contains('_backend.remote')));
       // 扩展名同样不得成为登记的前置条件：provider 给的 fileName 不受白名单约束，
       // `.sup` / `.smi` / `.ttml` 一样落进 video_subtitles/，被扩展名门吃掉就等于
       // 「下完之后列表里连名字都看不到」，与两个调用点「坏档也该列出来」的约定矛盾。
@@ -233,7 +228,7 @@ void main() {
         mountedGate,
         greaterThanOrEqualTo(0),
         reason:
-            '_rebuild 是裸 setState；BUG-1861 去掉 _isRemote 早退后，远端两条导入'
+            '_rebuild 是裸 setState；BUG-1861 去掉 _backend.remote != null 早退后，远端两条导入'
             '路径首次成为可达的 setState 路径，await 期间退页即 setState-after-dispose',
       );
       final int firstRebuild = body.indexOf('_rebuild(');

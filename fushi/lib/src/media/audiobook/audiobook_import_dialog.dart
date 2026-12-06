@@ -186,13 +186,17 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   // override 时 mixin 的 dispose() 即生效）。
 
   Future<void> _initExisting() async {
-    final Audiobook? existing = await widget.repo.findByBookKey(widget.bookKey);
+    final Audiobook? existing = await widget.repo.registrationForBook(
+      widget.bookKey,
+    );
     if (!mounted) return;
     setState(() {
       _existing = existing;
       _existingLoaded = true;
       if (existing != null) {
-        _healthFuture = widget.repo.resolveHealth(existing);
+        _healthFuture = Future<AudiobookHealth>.value(
+          AudiobookHealth.fromAudiobook(existing),
+        );
         if (!_existingHasAudio(existing)) {
           _patchingAudio = true;
           _alignmentPath = existing.alignmentPath;
@@ -901,6 +905,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         // mutating the stateful _alignmentPath, so a retry after a failure
         // re-reads the user-picked source rather than a stale persisted copy.
         persistedAlignment = await AudiobookStorage.persistFileWithProgress(
+          contentSink: ManagedLedgerContentSink(widget.repo.database),
           File(_alignmentPath!),
           persistDir,
         );
@@ -937,6 +942,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       // 就在目录里（换字幕模式回填的正是已持久化路径），先清就把源删了。
       String copyingName = '';
       final List<String> persistedPaths = await AudiobookStorage.syncAudioFiles(
+        contentSink: ManagedLedgerContentSink(widget.repo.database),
         persistDir,
         audioCopyFiles.map((File f) => f.path).toList(),
         copy: !referenceAudio,
@@ -1008,7 +1014,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           );
         }
         await widget.repo.saveCues(bookKey: widget.bookKey, cues: parsed.cues);
-        await widget.repo.updateHealthOverlay(
+        await widget.repo.writeHealth(
           bookKey: widget.bookKey,
           health: parsed.health,
         );
@@ -1288,15 +1294,18 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     try {
       if (decision.deleteLocalFiles) {
         // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
-        await appModel.audiobookSession.stopIfPlayingAny(<String>[
+        await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
           widget.bookKey,
         ]);
       }
-      final LocalFileDeleteReport report = await widget.repo.deleteAudiobook(
-        widget.bookKey,
-        propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
-        deleteLocalFiles: decision.deleteLocalFiles,
-      );
+      // 弹窗管的是这本正文书自己的有声书（[_existing] 即 `bk:<bookKey>` 的 audiobooks 行）：
+      // 按身份删，名下的配对行与 cue 一起走。
+      final LocalFileDeleteReport report = await widget.repo
+          .deleteAudiobookIdentity(
+            audiobookIdForBook(widget.bookKey),
+            propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
+            deleteLocalFiles: decision.deleteLocalFiles,
+          );
       if (mounted) {
         reportLocalFileDeleteFailures(
           report,
@@ -1428,7 +1437,7 @@ Future<void> commitAudiobookImportRow({
     await repo.replaceAlignment(
       bookKey: bookKey,
       format: cueFormats.contains(ext) ? ext : 'json',
-      path: alignmentPath,
+      path: rootRegistry.toStored(alignmentPath),
     );
   }
   if (audioPaths.isNotEmpty) {

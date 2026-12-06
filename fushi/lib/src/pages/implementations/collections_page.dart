@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
@@ -16,7 +15,6 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -66,6 +64,7 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 enum _CollectionType { sentence, mined, word }
 
@@ -223,7 +222,11 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
   final int episodeCount = playlistEpisodeCount(row.playlistJson);
   if (episodeCount <= 0) {
     // 单视频：直接用 videoPath（与播放器单视频路径一致）。
-    return (filePath: row.videoPath, startMs: startMs, endMs: endMs);
+    return (
+      filePath: rootRegistry.localPathOrEmpty(row.videoPath),
+      startMs: startMs,
+      endMs: endMs,
+    );
   }
 
   // 多集播放列表：按收藏的集索引取那一集的绝对路径。
@@ -231,17 +234,12 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
     0,
     episodeCount - 1,
   );
-  try {
-    final dynamic decoded = jsonDecode(row.playlistJson!);
-    if (decoded is! List) return null;
-    final PlaylistEntry entry = PlaylistEntry.fromJson(
-      decoded[episodeIndex] as Map<String, dynamic>,
-    );
-    if (entry.path.isEmpty) return null;
-    return (filePath: entry.path, startMs: startMs, endMs: endMs);
-  } catch (_) {
-    return null;
-  }
+  // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+  final String? path = rootRegistry.tryResolveElement(
+    row.playlistJson![episodeIndex].path,
+  );
+  if (path == null || path.isEmpty) return null;
+  return (filePath: path, startMs: startMs, endMs: endMs);
 }
 
 /// 用「跳回原文」所需的最小信息重建一条 [MediaItem]。
@@ -678,41 +676,19 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final cueMap = <String, List<AudioCue>>{};
     final audioFileMap = <String, List<File>>{};
 
-    final audiobookByKey = await abRepo.buildBookKeyMap();
-
+    // 每本书的有声书按单一身份取（v183 I1），cue 与音频文件与会话启动器同一条口径
+    // （[AudiobookRepository.playbackMaterial]）。
     for (final bookKey in allBookKeys) {
-      // SrtBook
-      final srtBook = await srtBookRepo.findByBookKey(bookKey);
-      if (srtBook != null) {
-        final cues = await srtBookRepo.cuesFor(srtBook.uid);
-        if (cues.isNotEmpty) {
-          final audioFiles = await _resolveAudioFiles(
-            audioPaths: srtBook.audioPaths,
-            audioRoot: srtBook.audioRoot,
-          );
-          if (audioFiles.isNotEmpty) {
-            cueMap[bookKey] = cues;
-            audioFileMap[bookKey] = audioFiles;
-            continue;
-          }
-        }
-      }
-
-      // Audiobook (Sasayaki)
-      final ab = audiobookByKey[bookKey];
-      if (ab == null) continue;
-
-      final cues = await abRepo.cuesForBook(ab.bookKey);
-      if (cues.isEmpty) continue;
-
-      final audioFiles = await _resolveAudioFiles(
-        audioPaths: ab.audioPaths,
-        audioRoot: ab.audioRoot,
+      final AudiobookSessionRecord? record = await abRepo.resolveReaderBook(
+        bookKey,
       );
-      if (audioFiles.isEmpty) continue;
-
-      cueMap[bookKey] = cues;
-      audioFileMap[bookKey] = audioFiles;
+      if (record == null) continue;
+      final AudiobookPlaybackMaterial? material = await abRepo.playbackMaterial(
+        record,
+      );
+      if (material == null) continue;
+      cueMap[bookKey] = material.cues;
+      audioFileMap[bookKey] = material.audioFiles;
     }
 
     if (mounted) {
@@ -808,33 +784,6 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     source: item.source,
     rawSnapshot: item.bookTitle,
   );
-
-  Future<List<File>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final files = <File>[];
-      for (final path in audioPaths) {
-        final f = File(path);
-        if (await f.exists()) files.add(f);
-      }
-      return files;
-    }
-    if (audioRoot != null) {
-      final dir = Directory(audioRoot);
-      if (!await dir.exists()) return [];
-      final entries = await dir.list().toList();
-      final files =
-          entries
-              .whereType<File>()
-              .where((f) => AudiobookStorage.isAudioFile(f.path))
-              .toList()
-            ..sort((a, b) => compareAudioFilePath(a.path, b.path));
-      return files;
-    }
-    return [];
-  }
 
   Future<void> _playItemAudio(_CollectionItem item) async {
     final String? bookKey = item.bookKey;
@@ -2149,11 +2098,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                   FushiIcon(
                     icon,
                     size: 20,
-                    // Apple 色板里 tertiary 是系统橙（warning），类型图标在
-                    // Apple 下走单色 secondaryLabel，不给内容行上彩。
-                    color: isGlassDesign(context)
-                        ? appleColorsOf(context).secondaryLabel
-                        : Theme.of(context).colorScheme.tertiary,
+                    color: _CollectionItemRowStyle.of(context).typeIconColor,
                   ),
                   Text(
                     typeLabel,
@@ -2212,14 +2157,10 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                       },
                     ),
                   if (canNavigate)
-                    // Apple 行尾 chevron：小号 tertiaryLabel（iOS disclosure
-                    // indicator 观感）；MD3 维持 24 号 onSurfaceVariant。
                     FushiIcon(
                       FushiIcons.chevronRight,
-                      size: isGlassDesign(context) ? 16 : null,
-                      color: isGlassDesign(context)
-                          ? appleColorsOf(context).tertiaryLabel
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                      size: _CollectionItemRowStyle.of(context).chevronSize,
+                      color: FushiRoleColors.of(context).tertiaryLabel,
                     ),
                 ],
               ),
@@ -2518,7 +2459,7 @@ class FavoriteOriginNavigator {
         originSourceId: item.originSourceId,
         originLocator: item.originLocator,
         expectedTitle: item.bookTitle ?? '',
-        sources: appModel.favoriteVideoOriginSources(
+        sources: appModel.onlineSourcesHost.favoriteVideoOriginSources(
           cache: ref.read(remoteLibraryCacheProvider),
         ),
       );
@@ -3283,4 +3224,31 @@ class _BatchMineSheetState extends State<_BatchMineSheet> {
     if (text == null || text.isEmpty) return null;
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
+}
+
+/// 合集条目行的样式契约。类型图标：MD3 tertiary；Apple 色板里 tertiary 是系统橙
+/// （warning），类型图标走单色 secondaryLabel，不给内容行上彩。行尾 chevron：Apple
+/// 小号 16（iOS disclosure indicator 观感）；MD3 维持默认 24 号。
+@immutable
+class _CollectionItemRowStyle implements FushiSkinStyle {
+  const _CollectionItemRowStyle({
+    required this.typeIconColor,
+    required this.chevronSize,
+  });
+
+  factory _CollectionItemRowStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_CollectionItemRowStyle>(
+        context,
+        material: () => _CollectionItemRowStyle(
+          typeIconColor: Theme.of(context).colorScheme.tertiary,
+          chevronSize: null,
+        ),
+        apple: () => _CollectionItemRowStyle(
+          typeIconColor: appleColorsOf(context).secondaryLabel,
+          chevronSize: 16,
+        ),
+      );
+
+  final Color typeIconColor;
+  final double? chevronSize;
 }

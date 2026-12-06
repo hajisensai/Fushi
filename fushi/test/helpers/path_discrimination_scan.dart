@@ -346,7 +346,6 @@ String _flatten(StringLiteral node) => switch (node) {
         .join(),
   AdjacentStrings(:final NodeList<StringLiteral> strings) =>
     strings.map(_flatten).join(),
-  _ => '',
 };
 
 /// 以分隔符 / 插值 / 串首尾为界的 `..` 段。

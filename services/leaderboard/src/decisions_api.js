@@ -25,8 +25,8 @@ import { isDeveloper } from './roles.js';
 import { API_KEY_LIMITS, apiKeyAccount, createApiKey, listApiKeys, revokeApiKey } from './api_keys.js';
 import {
   ADD_NOTE_SQL, CLOSE_DECISION_SQL, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS, INSERT_DECISION_SQL, SET_VERDICT_SQL,
-  cleanDecisionText, decisionFileResponse, decisionFileType, decisionStage, getDecision, insertDecisionArgs, listDecisions,
-  normalizeDecision, parseChoices, parseDecisionFiles, revokeDecisionFileShare, shareDecisionFile,
+  cleanDecisionText, decisionFileResponse, decisionFileType, decisionMigrationFields, decisionStage, getDecision,
+  insertDecisionArgs, listDecisions, normalizeDecision, parseChoices, parseDecisionFiles, revokeDecisionFileShare, shareDecisionFile,
 } from './decisions.js';
 
 export const DECISION_KEY_PREFIX = 'fdk_';
@@ -179,7 +179,8 @@ export async function addDecisions(env, list, now) {
   const rows = invalid(() => {
     const seen = new Set();
     return list.map((raw) => {
-      if (raw && typeof raw === 'object' && (raw.verdict !== undefined || raw.notes !== undefined)) {
+      const m = decisionMigrationFields(raw);
+      if (m.verdict !== null || m.notes.length) {
         throw new Error('verdict / notes 是迁移字段，只能用 wrangler 模式写入');
       }
       const d = normalizeDecision(raw);

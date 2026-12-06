@@ -40,7 +40,9 @@ void main() {
   test(
     '_initRemote maps info.episodes into _episodes (no longer always empty)',
     () {
-      final int start = pageSrc.indexOf('Future<void> _initRemote() async {');
+      final int start = pageSrc.indexOf(
+        'Future<void> _initRemote(RemoteVideoPlaybackBackend remote) async {',
+      );
       expect(start, isNonNegative);
       final int end = pageSrc.indexOf('Future<void> _loadRemoteStream(', start);
       expect(end, isNonNegative);
@@ -83,17 +85,18 @@ void main() {
         isTrue,
         reason: 'remote episode load must request stream by episodeIndex',
       );
+      // 字幕经后端的字幕来源端点按这一程的身份取（host 集序号 = identity.hostEpisodeIndex，
+      // 与取流的 streamEpisodeIndex 同一来源；见 video_subtitle_source_provider_test）。
       expect(
-        loadEp.contains('getRemoteVideoSubtitle(') &&
-            loadEp.contains('episodeIndex: streamEpisodeIndex'),
+        RegExp(r'\.downloadDefaultSubtitle\(\s*identity,').hasMatch(loadEp),
         isTrue,
-        reason: 'remote episode subtitle must also be fetched by episodeIndex',
+        reason: 'remote episode subtitle must also be fetched by this episode',
       );
       // _switchEpisode 远端分支接通 _loadRemoteEpisode。
       expect(
-        episodeSrc.contains('if (_isRemote && !_streamBookEpisodes) {') &&
+        episodeSrc.contains('Future<void> _switchRemoteEpisodeInPage(') &&
             episodeSrc.contains(
-              '_openRemoteEpisode(index, startIntent: intent, exit: exit)',
+              '_openRemoteEpisode(remote, index, startIntent: intent, exit: exit)',
             ),
         isTrue,
         reason: 'episode switch must route remote videos to _loadRemoteEpisode',

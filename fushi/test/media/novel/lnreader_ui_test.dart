@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/extension_catalog_controls.dart';
 import 'package:fushi/src/media/manga/extension_management_tile.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
@@ -11,6 +12,7 @@ import 'package:fushi/src/media/novel/online/lnreader_cloudflare_action.dart';
 import 'package:fushi/src/media/novel/online/lnreader_extensions_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
@@ -20,6 +22,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 
 import 'fake_lnreader_runtime.dart';
+import 'lnreader_test_store.dart';
 
 /// 小说源三段与浏览页的真渲染：行用的是和漫画 / 视频同一个
 /// [MangaExtensionManagementTile]、仓库不内置（旧内置仓库迁移成普通可删行、全新
@@ -29,6 +32,8 @@ void main() {
   late Directory root;
   late FakeLnReaderRuntime runtime;
   late LnReaderManager manager;
+  late FushiDatabase db;
+  late LnReaderStateStore store;
 
   const String builtin = 'https://builtin.example/plugins.min.json';
 
@@ -56,18 +61,29 @@ void main() {
         LnReaderNovelItem(name: 'Novel B', path: '/b'),
       ],
     );
-    // 预置一个已装插件（state.json + 源码文件），其余目录由 debugSetAvailable 给。
-    await File('${root.path}/state.json').writeAsString(
-      '{"stores":[],"installed":[{"id":"syosetu","name":"Syosetu",'
-      '"site":"https://syosetu.example/","lang":"日本語","version":"1.0.0",'
-      '"url":"","iconUrl":"","storeUrl":"$builtin","enabled":true,'
-      '"pinned":false,"sortOrder":0,"installedAt":0}]}',
+    // 预置一个已装插件（表 + 源码文件），其余目录由 debugSetAvailable 给。仓库表里
+    // 是导入时由旧内置仓库迁移来的那条普通记录（migrateLegacyBuiltinLnReaderStore）。
+    (:db, :store) = newLnReaderTestStore();
+    await seedLnReaderState(
+      store,
+      stores: const <LnReaderStore>[
+        LnReaderStore(indexUrl: builtin, name: 'LNReader'),
+      ],
+      plugins: <LnReaderInstalledPlugin>[
+        testInstalledLnReaderPlugin(
+          'syosetu',
+          name: 'Syosetu',
+          site: 'https://syosetu.example/',
+          storeUrl: builtin,
+        ),
+      ],
     );
     manager = LnReaderManager(
       rootDirectory: root,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
-      legacyBuiltinStoreUrl: builtin,
+      store: store,
+      ensureImported: lnReaderAlreadyImported,
     );
     await manager.initialise();
     await manager.pluginFile('syosetu').create(recursive: true);
@@ -80,6 +96,7 @@ void main() {
 
   tearDown(() async {
     manager.dispose();
+    await db.close();
     await root.delete(recursive: true);
   });
 
@@ -140,10 +157,15 @@ void main() {
 
   testWidgets('仓库段：全新安装没有任何仓库，空态说明不内置并给出添加入口', (WidgetTester tester) async {
     // 放在 setUp 的临时根下，随 tearDown 一起删。
+    final ({FushiDatabase db, LnReaderStateStore store}) fresh =
+        newLnReaderTestStore();
+    addTearDown(fresh.db.close);
     final LnReaderManager empty = LnReaderManager(
       rootDirectory: Directory('${root.path}/fresh'),
+      store: fresh.store,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
+      ensureImported: lnReaderAlreadyImported,
     );
     addTearDown(empty.dispose);
     await tester.runAsync(empty.initialise);
@@ -160,15 +182,24 @@ void main() {
     expect(find.text(t.mihon_store_add), findsNWidgets(2));
   });
 
-  /// 根目录位置上是个**文件**：`rootDirectory.create` 必抛 IO 错误 = state.json 读不出来。
-  /// 删掉它之后同一个 manager 的下一次 initialise 就能读到（全新目录）。
+  /// 旧状态导入（m2/lnreader_import）读旧文件失败的 manager：[blocker] 在就失败。
+  /// 删掉它之后同一个 manager 的下一次 initialise 就导入成功（空的新库）。
   Future<(LnReaderManager, File)> unreadableManager() async {
     final File blocker = File('${root.path}/blocked');
-    await blocker.writeAsString('not a directory');
+    await blocker.writeAsString('state.json unreadable');
+    final ({FushiDatabase db, LnReaderStateStore store}) fresh =
+        newLnReaderTestStore();
+    addTearDown(fresh.db.close);
     final LnReaderManager broken = LnReaderManager(
-      rootDirectory: Directory(blocker.path),
+      rootDirectory: Directory('${root.path}/broken'),
+      store: fresh.store,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
+      ensureImported: () async {
+        if (await blocker.exists()) {
+          throw FileSystemException('Access is denied', blocker.path);
+        }
+      },
     );
     return (broken, blocker);
   }
@@ -189,7 +220,7 @@ void main() {
   Finder stateFailed() =>
       find.byKey(const ValueKey<String>('online-host-load-failed'));
 
-  testWidgets('state.json 读不出来：已装源段说「读取失败」而不是「还没有小说源」，重试能恢复', (
+  testWidgets('旧状态导入失败：已装源段说「读取失败」而不是「还没有小说源」，重试能恢复', (
     WidgetTester tester,
   ) async {
     final (LnReaderManager broken, File blocker) = (await tester.runAsync(
@@ -211,7 +242,7 @@ void main() {
     expect(find.text(t.novel_online_sources_empty), findsNothing);
     expect(find.text(t.novel_sources_state_load_failed), findsOneWidget);
 
-    // 盘恢复后点「重试」：重读成功，错误态让位给真实（这里是全新）状态。
+    // 恢复后点「重试」：重跑导入成功，错误态让位给真实（这里是全新）状态。
     await tester.runAsync(blocker.delete);
     await tester.tap(find.text(t.retry));
     await pumpUntil(tester, () => broken.loadError == null);
@@ -220,7 +251,7 @@ void main() {
     expect(find.text(t.novel_online_sources_empty), findsOneWidget);
   });
 
-  testWidgets('state.json 读不出来：仓库段说「读取失败」而不是「还没有仓库」，同屏的扩展目录不重复', (
+  testWidgets('旧状态导入失败：仓库段说「读取失败」而不是「还没有仓库」，同屏的扩展目录不重复', (
     WidgetTester tester,
   ) async {
     final (LnReaderManager broken, File _) = (await tester.runAsync(
@@ -236,12 +267,12 @@ void main() {
       ),
     ]);
     await pumpUntil(tester, () => stateFailed().evaluate().isNotEmpty);
-    // 修复前：画「还没有仓库」+ 添加入口，添加必然被 ensureReady 拒绝。
+    // 修复前：画「还没有仓库」+ 添加入口，添加必然被拒。
     expect(find.text(t.novel_store_empty), findsNothing);
     expect(stateFailed(), findsOneWidget);
   });
 
-  testWidgets('state.json 读不出来：只显示扩展目录时也给错误态', (WidgetTester tester) async {
+  testWidgets('旧状态导入失败：只显示扩展目录时也给错误态', (WidgetTester tester) async {
     final (LnReaderManager broken, File _) = (await tester.runAsync(
       unreadableManager,
     ))!;
@@ -517,8 +548,8 @@ void main() {
     });
     await tester.pump();
     expect(
-      File('${root.path}/state.json').readAsStringSync(),
-      contains('"enabled": false'),
+      (await tester.runAsync(() => store.plugin('syosetu')))!.enabled,
+      isFalse,
     );
     await tester.tap(find.text('Syosetu'));
     expect(opened, <String>['syosetu'], reason: '停用的源不能进浏览页。');
@@ -628,7 +659,8 @@ void main() {
       rootDirectory: root,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
-      legacyBuiltinStoreUrl: builtin,
+      store: store,
+      ensureImported: lnReaderAlreadyImported,
       cloudflare: cloudflare,
     );
     addTearDown(guarded.dispose);

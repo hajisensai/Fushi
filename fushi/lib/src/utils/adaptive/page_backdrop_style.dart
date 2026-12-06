@@ -130,8 +130,7 @@ const String kPageBackdropModuleImagesPrefKey = 'page_backdrop_module_images';
 /// （[resolvePageBackdropImagePath]）。以前存绝对路径，iOS 每次安装 / 更新都换容器
 /// UUID、桌面换数据根也换 support 根，旧路径悬空，背景图静默回落默认样式。存量绝对
 /// 路径由 `ThemeNotifier` 载入时按文件名改写一次（[healPageBackdropImageRef]）。取色
-/// 缓存里的路径同样只按文件名比对。这几个键在 `kPathRebasePrefs` 里登记为非路径，守卫
-/// `path_rebase_coverage_guard_test.dart` 盯着这份清单。
+/// 缓存里的路径同样只按文件名比对。这几个键不是路径类偏好（不带 `PrefKey.pathShape`）。
 const List<String> kPageBackdropDeviceLocalPrefKeys = <String>[
   kPageBackdropLandscapeImagePrefKey,
   kPageBackdropPortraitImagePrefKey,

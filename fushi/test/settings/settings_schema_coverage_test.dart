@@ -295,6 +295,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 设置页 harness 里没有展开的悬浮球。行为由 floating_ball_labels_test 咬住。
   'floatingBall/Show button labels':
       'test/floating_ball/floating_ball_labels_test.dart',
+  // 悬浮球「大小」「不透明度」：生效点在应用内悬浮球本体，设置页 harness 里没有球。
+  // 球径 / 收起态不透明度驱动球面、偏好读写与夹值由 floating_ball_size_opacity_test 咬住。
+  'floatingBall/Ball size':
+      'test/floating_ball/floating_ball_size_opacity_test.dart',
+  'floatingBall/Ball opacity':
+      'test/floating_ball/floating_ball_size_opacity_test.dart',
   // 「跳转记录」顶栏图标开关（小说 / 漫画 / 视频三页共用，页面现读 jumpHistoryToolbar）：
   // 生效点在阅读 / 播放页顶栏，harness 设置页里没有这些页。行为由三页各自的专项测试咬住。
   'floatingBall/Jump history':
@@ -413,7 +419,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'system/Share usage statistics':
       'test/updates/usage_heartbeat_test.dart（关掉开关不发心跳、反馈不带安装 id）',
   // v92 阅读空闲门（分钟）：写 prefsRepo（changed=true），生效点是阅读器建
-  // StudyClock 时读一次 appModel.readingIdleTimeout——harness 里没有阅读器。
+  // StudyClock 时读一次 appModel.prefsRepo.readingIdleTimeout——harness 里没有阅读器。
   // 空闲门行为由 study_clock_test「阅读空闲门」用例咬住，接线由
   // statistics_write_convergence_guard_test ⑤ 咬住。
   'general/Idle timeout':
@@ -574,7 +580,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/media/manga/manga_tap_zones_test.dart（四种布局几何 + RTL 镜像）'
       ' + test/media/manga/manga_overlay_background_tap_zone_test.dart（注入表）',
   // 顶栏悬浮/固定：写 prefsRepo（changed=true），生效点是阅读器打开书时读一次
-  // appModel.mangaChromeFloating 决定栏形态与正文让位——harness 里没有阅读器。
+  // appModel.prefsRepo.mangaChromeFloating 决定栏形态与正文让位——harness 里没有阅读器。
   // 由 manga_reader_chrome_test 咬住让位/绘制两条纯函数，manga_fushi_page_test
   // 「悬浮顶栏」用例咬住偏好 → 页面形态的接线。
   'manga/Floating toolbar':
@@ -1101,14 +1107,14 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/pages/base_source_page_ai_pick_test.dart: 自动判断开着：查词后 AI 回来即换到最前 / 没指派提供商：自动开着也不发请求',
   // 持久化/焦点/写穿由 settings_flatten_anki_profile_test 覆盖；真正加标签的消费点在
   // 制卡路径 reader_fushi/mining.part.dart 与 video_fushi/lookup_mining.part.dart 的
-  // bookTitleTag（读 appModel.autoAddBookNameToTags）。原 tags_field_auto_add_book_test
+  // bookTitleTag（读 appModel.prefsRepo.autoAddBookNameToTags）。原 tags_field_auto_add_book_test
   // 测的是已删死契约 TagsField.onCreatorOpenAction，已随该契约删除。
   'cardCreation/Auto-add work title to tags':
       'test/settings/settings_flatten_anki_profile_test.dart + live consume in '
       'reader_fushi/mining.part.dart & video_fushi/lookup_mining.part.dart (bookTitleTag)',
   // 制卡位置写进 MiscInfo（反馈 MhQHXQI-sB，原「chars_12345 标签」）。写 prefsRepo
   // （changed=true），真正的消费点在制卡路径 reader_fushi/mining.part.dart 的
-  // charPositionText（读 appModel.autoAddCharPositionToTags），harness 里没有阅读器、
+  // charPositionText（读 appModel.prefsRepo.autoAddCharPositionToTags），harness 里没有阅读器、
   // 也没有 Anki，探不到「卡上 MiscInfo 真写了位置」。两端各有专项测试咬住：注入点由源码
   // 守卫钉死（开关门控 + 走 absoluteCharOffsetOf + 负数哨兵不退化成 0），落字段由
   // fushi_anki 的 charPositionTargetField / buildMinedFields 用例钉死。
@@ -1392,6 +1398,13 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // next play via applyMpvConfigToPlayer / VideoSubtitleOverlay / asb config).
   'video/Long-press speed':
       'test/media/video/video_asbplayer_config_test.dart + test/pages/video_settings_schema_guard_test.dart',
+  // 键盘长按快进键临时倍速开关：生效点在视频页 Focus.onKeyEvent 的按键状态机，
+  // harness 设置页里没有播放页（且播放页要真实 libmpv）。由纯函数状态机逐条单测 +
+  // config 往返（默认开 / 旧档回落）+ 页内接线源码守卫（开关门住按下沿、follow-up
+  // 排在主通道前、进入 / 恢复走共用临时倍速）咬住。
+  'video/Hold → for temporary speed':
+      'test/media/video/video_seek_forward_tap_hold_test.dart + '
+      'test/media/video/video_asbplayer_config_test.dart',
   'video/Seek seconds':
       'test/media/video/video_asbplayer_config_test.dart + test/media/video/video_seek_relative_test.dart',
   // 第二档「长步进」秒数：消费点是视频页 Shift+←/→ 快捷键、控制条长步进按钮与
@@ -2296,7 +2309,6 @@ void main() {
               builder: (BuildContext ctx, WidgetRef ref, Widget? _) {
                 final SettingsContext sctx = SettingsContext(
                   context: ctx,
-                  appModel: ref.read(appProvider),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -2444,7 +2456,7 @@ void main() {
       // 用 tester.runAsync 又会冲掉无关的 image-cache 真异步引出 path_provider
       // MissingPluginException）。socket 真关闭随后在真实事件循环兑现，与本断言无关。
       // 仅 Yomitan 留 Timer（texthooker/clipboard 切 ON 不留 fake Timer），故只停它。
-      unawaited(appModel.stopFushiApiServer());
+      unawaited(appModel.browserExtensionHost.stopFushiApiServer());
 
       for (final ItemVerdict v in verdicts) {
         debugPrint('[schema-coverage] ${_describe(v)}');

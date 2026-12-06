@@ -224,7 +224,7 @@ sealed class OnlineSourceHost<C, I> implements Listenable {
   /// 由 `AppModel` 早早建好）不闪一帧骨架，也不依赖一个已完成 future 的回调。
   bool get isLocalReady;
 
-  /// 本地状态没读出来（LNReader 的 state.json 读失败等）；null = 正常。非 null
+  /// 本地状态没读出来（LNReader 的旧状态导入 / 状态表读取失败等）；null = 正常。非 null
   /// 时仓库 / 已装列表是空占位，UI 必须显示错误态而不是「还没有…」空态。
   Object? get loadError;
 

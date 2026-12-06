@@ -1,7 +1,8 @@
 /// 跨设备时间戳的纪律（BUG-3367「毒戳」）：上报 / 落地的戳截到未来余量内、已存的超限
 /// 戳在比较时按 0。凡是「拿对端带来的毫秒戳做 LWW」的地方都只用这一份口径：互联 live
-/// （书 / 播放位置 / 章级）、host 写入判定、带戳偏好（`setPrefIfNewer` /
-/// `applyStampedIntPrefIfNewer`）、学习事实段与其墓碑、可移植设置、备份合并。
+/// （书 / 播放位置 / 章级）、host 写入判定、带戳偏好（`setPrefIfNewer`）、带戳状态表的
+/// 落地原语（[syncStampToLand] / [localSyncStampAfter]：有声书位置 / 调轴、视频进度、跨设备
+/// 状态表字段）、学习事实段与其墓碑、可移植设置、备份合并。
 ///
 /// 放在 fushi_core：LWW 的落库原语（DAO）就在这一层，判据必须与原语同层，引擎与 app
 /// 的调用方不再各自比较（架构重构 B7，backup-merge-reimplements-sync）。
@@ -44,6 +45,26 @@ String trustedStoredSyncStampSql(String expr, {required int nowMs}) =>
 bool syncStampNewer(int incomingAtMs, int storedAtMs, {required int nowMs}) =>
     trustedStoredSyncStamp(incomingAtMs, nowMs: nowMs) >
     trustedStoredSyncStamp(storedAtMs, nowMs: nowMs);
+
+/// 落地对端带戳值的**唯一判定**（带戳状态表的落地原语共用：有声书位置 / 调轴、视频进度、
+/// 跨设备状态表字段……）：对端戳 [incomingAtMs] 按 [syncStampNewer] 严格新于已存戳
+/// [storedAtMs] 时返回要写下的戳（[capFutureSyncStamp] 截过），否则 null（不落）。
+///
+/// 只拿到「要写的戳」才能写：调用方没有别的途径得到落地戳，比较与截断不会只做一半
+/// （BUG-3367 / BUG-5716：状态从偏好表搬进专用表后，防护曾随偏好原语一起丢掉）。纯函数。
+int? syncStampToLand(int incomingAtMs, int storedAtMs, {required int nowMs}) =>
+    syncStampNewer(incomingAtMs, storedAtMs, nowMs: nowMs)
+    ? capFutureSyncStamp(incomingAtMs, nowMs: nowMs)
+    : null;
+
+/// 本机发起的写（值真的变了）要盖的戳：`max(now, 已存戳 + 1)`——已存戳可能来自时钟略快
+/// 的对端（未来余量内），本机这次写入在因果上晚于它，必须严格更新；已存的毒戳（超出余量）
+/// 按 0 看（[trustedStoredSyncStamp]），不拿它 +1 把毒戳续下去（BUG-2328 / BUG-3367）。
+/// 纯函数。
+int localSyncStampAfter(int storedAtMs, {required int nowMs}) {
+  final int stored = trustedStoredSyncStamp(storedAtMs, nowMs: nowMs);
+  return nowMs > stored ? nowMs : stored + 1;
+}
 
 /// drift DAO 的条件写判据：已存戳列 [stored] 是否**严格旧于**对端戳 [incomingAtMs]
 /// （= `syncStampNewer(incomingAtMs, stored)`）。对端戳本身是毒戳（按 0）时恒假；否则

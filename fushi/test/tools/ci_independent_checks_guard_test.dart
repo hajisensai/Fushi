@@ -451,9 +451,9 @@ void main() {
           file: 'ci-config-gate.yml',
           text: mutate(
             'ci-config-gate.yml',
-            "      - name: Build the host test libraries (native/crates.json)\n"
+            '      - name: Build the host test libraries (native/crates.json)\n'
                 "        if: \${{ !cancelled() && steps.vendored.outcome == 'success' }}\n",
-            "      - name: Build the host test libraries (native/crates.json)\n"
+            '      - name: Build the host test libraries (native/crates.json)\n'
                 '        id: hostlibs\n'
                 r'        if: ${{ success() }}'
                 '\n',

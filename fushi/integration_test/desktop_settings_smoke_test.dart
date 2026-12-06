@@ -81,7 +81,7 @@ void main() {
           tester.element(find.byType(MaterialApp).first),
         );
         final AppModel appModel = container.read(appProvider);
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 250));
         }

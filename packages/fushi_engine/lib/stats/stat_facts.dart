@@ -525,7 +525,9 @@ Future<StatFacts> loadStatFacts(
 /// 戳在发出读取**之前**取：读取期间有新写入时，缓存条目挂在旧戳上，下一次取用就会
 /// 因戳不同而重读，不会把半新半旧的结果当成新戳的结果。
 final class StatFactsService {
-  StatFactsService._(this._db);
+  StatFactsService._(this._db) {
+    _live.add(WeakReference<StatFactsService>(this));
+  }
 
   static final Expando<StatFactsService> _ofDb = Expando<StatFactsService>(
     'StatFactsService',
@@ -535,13 +537,17 @@ final class StatFactsService {
   static StatFactsService of(FushiDatabase db) =>
       _ofDb[db] ??= StatFactsService._(db);
 
+  /// 还活着的全部服务（弱引用：不延长库实例 / 服务的寿命），供 [releaseAllCached] 遍历。
+  static final List<WeakReference<StatFactsService>> _live =
+      <WeakReference<StatFactsService>>[];
+
   /// 同一个库戳下最多留多少份不同请求的结果（统计页三个 tab + 单书 / 单视频浮层 +
   /// 首页 / 小组件 / 伴屏的几种组合，远小于此）。
   ///
   /// **常驻上限**：库空闲（没有写入）时缓存不会自己作废，最多这么多份事实面一直
   /// 留着，其中可能有全域全历史的组合（`activityLimit: 0` 的段 / 会话 / 日面）和
   /// 大 `activityLimit` 的整份活动行——量级等于「同时打开这么多统计视图」各自持有
-  /// 的那一份，没有共享时它们也会各自常驻。系统要内存时由宿主调 [releaseCached]
+  /// 的那一份，没有共享时它们也会各自常驻。系统要内存时由宿主调 [releaseAllCached]
   /// 整份放掉（app：根 widget 的 `didHaveMemoryPressure`），下一次取用重读。
   static const int maxEntries = 16;
 
@@ -550,11 +556,19 @@ final class StatFactsService {
   final Map<_StatFactsKey, _StatFactsEntry> _entries =
       <_StatFactsKey, _StatFactsEntry>{};
 
-  /// 放掉缓存的全部事实面（内存压力时调；在途的请求照常交给已在等的调用方）。之后
-  /// 每个请求重读一次。
-  void releaseCached() {
-    _entries.clear();
-    _stamp = null;
+  /// 放掉每个还活着的服务缓存的全部事实面（内存压力时调；在途的请求照常交给已在等的
+  /// 调用方）。之后每个请求重读一次。
+  ///
+  /// 不经库实例找服务：内存压力随时会来（初始化前、换库窗口、关库之后），放缓存这件事
+  /// 与库开没开无关——没有服务就没有缓存，什么也不做，调用方不用先问装载状态。
+  static void releaseAllCached() {
+    _live.removeWhere((WeakReference<StatFactsService> ref) {
+      final StatFactsService? service = ref.target;
+      if (service == null) return true;
+      service._entries.clear();
+      service._stamp = null;
+      return false;
+    });
   }
 
   /// 见 [loadStatFacts]。
@@ -749,7 +763,7 @@ final class _StatLoad {
 Future<StatFacts> _loadStatFactsInBackground(
   FushiSharedConnection connection,
   _StatLoad request,
-) => Isolate.run<StatFacts>(
+) => runIsolateWithRoots<StatFacts>(
   () => _loadStatFactsOnConnection(connection, request),
   debugName: kStatFactsIsolateDebugName,
 );

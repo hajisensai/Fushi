@@ -64,9 +64,8 @@ void main() {
       root = Directory.systemTemp.createTempSync('remote_job_link_loss_');
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       repo = SyncRepository(db);
-      await repo.setFushiClientToken('tok');
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: _host, deviceName: 'Desk PC'),
+        FushiClientUrl(url: _host, deviceName: 'Desk PC', token: 'tok'),
       ]);
     });
 
@@ -149,8 +148,8 @@ void main() {
         () => !(failuresAtDelete < 0),
         what: '!(failuresAtDelete < 0)',
       );
-      expect(wire.where((String r) => r.startsWith('DELETE ')), hasLength(1));
       expect(failuresAtDelete, 4, reason: '只在判定断连之后才清理');
+      expect(wire.where((String r) => r.startsWith('DELETE ')), hasLength(1));
     });
   });
 }

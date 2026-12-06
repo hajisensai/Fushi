@@ -4,8 +4,7 @@ import 'dart:io';
 
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
-
-import 'ctl_shelf.dart';
+import 'package:fushi_cli/src/ctl_shelf.dart';
 import 'package:fushi_cli/src/ctl_endpoint.dart';
 import 'package:fushi_cli/src/ctl_protocol.dart';
 import 'package:fushi_cli/src/ctl_routes.dart';

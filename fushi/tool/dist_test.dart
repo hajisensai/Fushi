@@ -155,7 +155,7 @@ Future<void> main(List<String> args) async {
   // (Windows); the build's own process group, ended on the way out
   // (POSIX, test_flow/step_processes.dart). Remote batches end when the
   // scheduler sees the connection close.
-  joinHeavyJob(null, log: stderr.writeln);
+  joinHeavyJob(log: stderr.writeln);
   final HeavyCallerWatch caller = HeavyCallerWatch.forThisProcess();
   final SchedEntry entry;
   try {

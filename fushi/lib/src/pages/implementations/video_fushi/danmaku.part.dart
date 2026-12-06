@@ -26,12 +26,13 @@ extension _VideoDanmaku on _VideoFushiPageState {
   ({String id, HostEpisodeIndex episodeIndex})? _remoteDanmakuTargetOf(
     VideoEpisodeSession session,
   ) {
-    final RemoteVideoInfo? info = _effectiveRemoteInfo;
-    if (info == null || _effectiveRemoteClient is! RemoteVideoDanmakuKeyFetch) {
+    final String? id = _driver.sourceItemId;
+    if (id == null ||
+        _backend.capability<RemoteVideoDanmakuKeyFetch>() == null) {
       return null;
     }
-    // host 集序号只有一处来源：这一程的身份（[_remoteEpisodeIdentity]，与取流同一份）。
-    return (id: info.id, episodeIndex: _hostEpisodeIndexOf(session));
+    // host 集序号只有一处来源：这一程的身份（[RemoteVideoPlaybackBackend.episodeIdentity]，与取流同一份）。
+    return (id: id, episodeIndex: _hostEpisodeIndexOf(session));
   }
 
   /// 弹弹play 选集记忆的键。本地沿用 [_activeBookUid]；远端按「成员 id + 集下标」
@@ -60,17 +61,16 @@ extension _VideoDanmaku on _VideoFushiPageState {
     if (mounted) {
       _rebuild(() => _applyDanmakuItems(const <VideoDanmakuItem>[]));
     }
-    if (!appModel.videoDanmakuEnabled) return;
+    if (!appModel.prefsRepo.videoDanmakuEnabled) return;
     if (videoPath == null) {
       // 远端流播：本机没有文件、没有同目录 sidecar，指纹由持有文件的 host 算
       // （BUG-3614）；之后的在线匹配与本地文件同一条链路。
       final ({String id, HostEpisodeIndex episodeIndex})? remote =
           _remoteDanmakuTarget;
-      final RemoteVideoClient? remoteClient = _effectiveRemoteClient;
-      if (remote == null || remoteClient is! RemoteVideoDanmakuKeyFetch) return;
-      if (!appModel.videoDanmakuOnlineEnabled) return;
-      final RemoteVideoDanmakuKeyFetch keyFetch =
-          remoteClient as RemoteVideoDanmakuKeyFetch;
+      final RemoteVideoDanmakuKeyFetch? keyFetch = _backend
+          .capability<RemoteVideoDanmakuKeyFetch>();
+      if (remote == null || keyFetch == null) return;
+      if (!appModel.prefsRepo.videoDanmakuOnlineEnabled) return;
       await _loadOnlineDanmaku(
         seq,
         () => keyFetch.remoteVideoDanmakuKey(
@@ -103,7 +103,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
       }
     }
 
-    if (!appModel.videoDanmakuOnlineEnabled) return;
+    if (!appModel.prefsRepo.videoDanmakuOnlineEnabled) return;
     // 弹幕指纹读的是媒体文件头 16 MiB：原盘成员（蓝光整卷 / 分集、DVD title）/ 网络流
     // 没有这样一个文件（video_member_file.dart 第 3 种问法）。async：视频可能在网络盘
     // 上，同步 stat 会冻结 UI isolate（BUG-3756）。
@@ -133,7 +133,9 @@ extension _VideoDanmaku on _VideoFushiPageState {
 
     try {
       DandanplayFetchResult result;
-      final int? savedEpisodeId = appModel.getVideoDanmakuEpisodeId(episodeUid);
+      final int? savedEpisodeId = await _playbackSettings.danmakuEpisodeId(
+        episodeUid,
+      );
       if (savedEpisodeId != null) {
         final DandanplayFetchResult cached = await client.fetchCommentsForMatch(
           DandanplayMatch(episodeId: savedEpisodeId),
@@ -153,7 +155,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
           result.items.isNotEmpty) {
         final int? episodeId = result.match?.episodeId;
         if (episodeId != null) {
-          await appModel.setVideoDanmakuEpisodeId(episodeUid, episodeId);
+          await _playbackSettings.setDanmakuEpisodeId(episodeUid, episodeId);
         }
         if (!seq.isCurrent || !mounted) return;
         _rebuild(() => _applyDanmakuItems(result.items));
@@ -184,7 +186,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
   }
 
   Future<void> _setVideoDanmakuEnabled(bool value) async {
-    await appModel.setVideoDanmakuEnabled(value);
+    await appModel.prefsRepo.setVideoDanmakuEnabled(value);
     if (!mounted) return;
     if (value) {
       unawaited(_loadDanmakuForVideo(_currentVideoPath));
@@ -194,9 +196,9 @@ extension _VideoDanmaku on _VideoFushiPageState {
   }
 
   Future<void> _setVideoDanmakuOnlineEnabled(bool value) async {
-    await appModel.setVideoDanmakuOnlineEnabled(value);
+    await appModel.prefsRepo.setVideoDanmakuOnlineEnabled(value);
     if (!mounted) return;
-    if (appModel.videoDanmakuEnabled) {
+    if (appModel.prefsRepo.videoDanmakuEnabled) {
       unawaited(_loadDanmakuForVideo(_currentVideoPath));
     } else {
       _rebuild(() {});
@@ -204,7 +206,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
   }
 
   Future<void> _setVideoDanmakuMaxActive(int value) async {
-    await appModel.setVideoDanmakuMaxActive(value);
+    await appModel.prefsRepo.setVideoDanmakuMaxActive(value);
     if (!mounted) return;
     _rebuild(() {});
   }
@@ -218,14 +220,14 @@ extension _VideoDanmaku on _VideoFushiPageState {
   /// TODO-1376：提交并持久化弹幕样式（拖动结束时）。
   Future<void> _setVideoDanmakuStyle(VideoDanmakuStyle style) async {
     final VideoDanmakuStyle normalized = style.normalized();
-    await appModel.setVideoDanmakuStyle(normalized);
+    await appModel.prefsRepo.setVideoDanmakuStyle(normalized);
     if (!mounted) return;
     _rebuild(() => _danmakuStyle = normalized);
   }
 
   /// TODO-1376：保存屏蔽规则原文并重算可见弹幕（即改即生效）。
   Future<void> _setVideoDanmakuBlockRules(String rulesText) async {
-    await appModel.setVideoDanmakuBlockRulesText(rulesText);
+    await appModel.prefsRepo.setVideoDanmakuBlockRulesText(rulesText);
     if (!mounted) return;
     _rebuild(() {
       _danmakuBlockRules = parseVideoDanmakuBlockRules(rulesText);
@@ -277,12 +279,12 @@ extension _VideoDanmaku on _VideoFushiPageState {
         );
         return;
       }
-      await appModel.setVideoDanmakuEpisodeId(
+      await _playbackSettings.setDanmakuEpisodeId(
         _danmakuEpisodeUidOf(session),
         episode.episodeId,
       );
-      if (!appModel.videoDanmakuEnabled) {
-        await appModel.setVideoDanmakuEnabled(true);
+      if (!appModel.prefsRepo.videoDanmakuEnabled) {
+        await appModel.prefsRepo.setVideoDanmakuEnabled(true);
       }
       if (!mounted) return;
       // 让任何在途的自动加载作废，避免覆盖用户手动选定的这一集。
@@ -322,12 +324,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
   String _danmakuManualMatchKeyword() {
     final String? path = _currentVideoPath;
     if (path != null) return p.basenameWithoutExtension(path);
-    final RemoteVideoInfo? info = _effectiveRemoteInfo;
-    if (info == null) return '';
-    final String? fileName = info.fileName;
-    return fileName != null && fileName.isNotEmpty
-        ? p.basenameWithoutExtension(fileName)
-        : info.title;
+    return _driver.danmakuMatchKeyword;
   }
 
   /// 手动匹配侧栏内容：以当前视频文件名为初始关键词，注入搜索/绑定回调。

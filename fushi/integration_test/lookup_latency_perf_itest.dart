@@ -11,12 +11,12 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'helpers/library_fixture.dart';
 import 'test_helpers.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-712 查词时延实测 itest —— 只产出计时数据，不做性能断言（避免机器差异假红）。
 ///
@@ -64,7 +64,7 @@ void main() {
       }
       debugPrint(
         '[perf-e2e] dictionaries: '
-        '${appModel.dictionaries.map((d) => d.name).join(" | ")} '
+        '${appModel.dictRepo.dictionaries.map((d) => d.name).join(" | ")} '
         '(real=$realDicts)',
       );
 
@@ -200,7 +200,7 @@ void main() {
       for (int pass = 0; pass < 2; pass++) {
         for (final String probe in probes) {
           final Stopwatch sw = Stopwatch()..start();
-          final result = await appModel.lookup(
+          final result = await appModel.dictionaryLookup.lookup(
             LookupQuery(rawTerm: probe, maxTerms: appModel.maximumTerms),
           );
           sw.stop();
@@ -234,9 +234,9 @@ Future<bool> _importPerfDictionaries(
   WidgetTester tester,
 ) async {
   const String testRoot = String.fromEnvironment('FUSHI_TEST_ROOT');
-  if (testRoot.isEmpty) return appModel.dictionaries.length > 1;
+  if (testRoot.isEmpty) return appModel.dictRepo.dictionaries.length > 1;
   final Directory dir = Directory('$testRoot/fixtures/perf-dicts');
-  if (!dir.existsSync()) return appModel.dictionaries.length > 1;
+  if (!dir.existsSync()) return appModel.dictRepo.dictionaries.length > 1;
 
   final List<File> zips =
       dir
@@ -245,10 +245,10 @@ Future<bool> _importPerfDictionaries(
           .where((f) => f.path.toLowerCase().endsWith('.zip'))
           .toList()
         ..sort((a, b) => a.path.compareTo(b.path));
-  if (zips.isEmpty) return appModel.dictionaries.length > 1;
+  if (zips.isEmpty) return appModel.dictRepo.dictionaries.length > 1;
 
   // 复跑复用：任何一部真实词典已在库即认为整组装过（导入是本测试最贵的一步）。
-  if (appModel.dictionaries.length >= zips.length) {
+  if (appModel.dictRepo.dictionaries.length >= zips.length) {
     debugPrint('[perf-e2e] perf-dicts already imported, reusing');
     return true;
   }
@@ -258,7 +258,7 @@ Future<bool> _importPerfDictionaries(
     final ValueNotifier<String> progress = ValueNotifier<String>('');
     bool ok = false;
     try {
-      await appModel.importDictionary(
+      await appModel.dictionaryMaintenance.importDictionary(
         file: zip,
         progressNotifier: progress,
         onImportSuccess: () => ok = true,
@@ -275,7 +275,7 @@ Future<bool> _importPerfDictionaries(
     );
     await tester.pump(const Duration(milliseconds: 300));
   }
-  return appModel.dictionaries.isNotEmpty;
+  return appModel.dictRepo.dictionaries.isNotEmpty;
 }
 
 /// 找一个可见的 "猫"（生成 EPUB 正文重复出现）返回视口坐标。

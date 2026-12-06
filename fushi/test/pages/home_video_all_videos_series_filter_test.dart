@@ -130,7 +130,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title),
-      videoPath: Value<String>('/abs/$uid.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$uid.mp4')),
       importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
     ),
   );
@@ -263,7 +263,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('audio/track'),
         title: const Value<String>('悲愴'),
-        videoPath: const Value<String>('/abs/CDs/Album/24. 悲愴.flac'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/CDs/Album/24. 悲愴.flac'),
+        ),
         importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
       ),
     );
@@ -271,8 +273,8 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/ncop'),
         title: const Value<String>('NCOP'),
-        videoPath: const Value<String>(
-          '/abs/Show/[VCB-Studio] Show [NCOP].mkv',
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/Show/[VCB-Studio] Show [NCOP].mkv'),
         ),
         importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
       ),

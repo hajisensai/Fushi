@@ -2,8 +2,8 @@
 /// 由电脑的 AI 与下载管线去办；手机只收快照、发动作。
 library;
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
-import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart'
     show AiAgentSessionSummary, parseUntrusted;
@@ -15,6 +15,8 @@ import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart'
         kHostAssistantAgentHistoryVersion,
         kHostAssistantReasonsKey;
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart'
+    show kCapabilitiesCallerPairedPeerKey;
 import 'package:http/http.dart' as http;
 
 /// 一台已配对 host 的助手能力。
@@ -38,7 +40,7 @@ class HostAssistantTarget {
   /// 请求按它选路 / 取凭据 / 钉扎，而不是按 [baseUrl] 那一条地址：会话期间同一台
   /// host 换了可达地址（LAN 断了、改走 IPv6 / 组网 / P2P）照样续得上。
   InterconnectHostRef get hostRef =>
-      host ?? InterconnectHostRef.legacyUrl(interconnectPersistedUrl(baseUrl));
+      host ?? InterconnectHostRef.anchor(baseUrl);
 
   /// 这台 host 的持久代表地址（`p2p://` 而非本次的本地转发口）。
   final String baseUrl;
@@ -214,12 +216,12 @@ class InterconnectAssistantClient {
     String url,
   ) async {
     final InterconnectHostRef? host = interconnectHostRefForUrl(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
       url,
     );
     if (host == null) {
       return InterconnectCapabilityUnavailable<HostAssistantTarget>(
-        host: InterconnectHostRef.legacyUrl(interconnectPersistedUrl(url)),
+        host: InterconnectHostRef.anchor(url),
         label: url,
         failure: InterconnectHostFailure.notPaired,
       );
@@ -232,11 +234,13 @@ class InterconnectAssistantClient {
   Future<InterconnectCapabilityOutcome<HostAssistantTarget>> probeHost(
     InterconnectHostRef host,
   ) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<FushiClientUrl> rows = book.rows;
     String? pin;
     String? rawName;
     for (final FushiClientUrl u in rows) {
-      if (!host.matches(u)) continue;
+      if (!host.matches(u, book)) continue;
       final String? fp = u.fingerprintSha256;
       if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
       final String? name = u.deviceName;
@@ -244,16 +248,15 @@ class InterconnectAssistantClient {
     }
     final String? groupPin = pin;
     final String? groupName = rawName;
-    // per-peer 口令按组内代表行判定（配对时同步给全组），不看这次碰巧走的那条。
-    final bool pairedToken =
-        (interconnectPeerRepresentativeOf(rows, host.anchorUrl)?.token ?? '')
-            .isNotEmpty;
     return probeInterconnectCapability<HostAssistantTarget>(
       _channel(host),
-      label: interconnectHostLabel(rows, host),
+      label: interconnectHostLabel(book, host),
       timeout: _probeTimeout,
       parse: (Map<String, dynamic> caps, FushiClientUrl via) {
         final String? deviceName = via.deviceName ?? groupName;
+        // 用的是不是 host 派给本机的专属口令，由 host 按这次请求的凭据回答：行上存着的
+        // 凭据本身分不出专属口令与手贴 / v1 拿到的共享口令。
+        final bool pairedToken = caps[kCapabilitiesCallerPairedPeerKey] == true;
         final Object? assistant = caps['assistant'];
         if (assistant is! Map) {
           return HostAssistantTarget(

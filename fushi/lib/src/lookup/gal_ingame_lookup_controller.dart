@@ -7,7 +7,7 @@
 //        │ onGalLookupHit(整行台词, 字符下标, 字形矩形, 视口尺寸)
 //        ▼
 //   本控制器 ── 走 app 既有查词链（GlobalLookupController.lookupText →
-//        │       AppModel.lookup → 离屏 WebView2 popup.html）
+//        │       DictionaryLookupService.lookup → 离屏 WebView2 popup.html）
 //        │ galLookupPresent(seq, anchor, card/view size)
 //        ▼
 //   runner → 透明 WebView2 composition HWND 贴住游戏客户区
@@ -1070,7 +1070,7 @@ class GalIngameLookupController {
     if (model == null) return false;
     // galgame 会话只在 AppModel 初始化完成后由界面发起，偏好已装载：直接读用户设置，
     // 不靠异常问「装载了没有」再给默认（BUG-207 一类）。
-    return model.galIngameLookupEnabled;
+    return model.prefsRepo.galIngameLookupEnabled;
   }
 
   Future<void> _syncEnabled() async {

@@ -32,6 +32,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/tests_for_changes.dart';
+import '../helpers/scan_scope_check.dart';
 import '../helpers/scan_scope_scan.dart';
 
 /// 改成「从声明派生」之前 `docs/agent/fast-workflow.md`「合并后必跑」手抄的 59 条
@@ -48,7 +49,6 @@ const List<String> _handListedMergeBatch = <String>[
   'fushi/test/ios/info_plist_media_permission_guard_test.dart',
   'fushi/test/lookup/auto_read_surface_coverage_guard_test.dart',
   'fushi/test/lookup/popup_static_revision_dedup_guard_test.dart',
-  'fushi/test/media/collections/collection_asset_reclaim_test.dart',
   'fushi/test/media/drag_drop/drag_drop_platform_guard_test.dart',
   'fushi/test/media/media_cover_write_guard_test.dart',
   'fushi/test/media/sources/book_history_split_guard_test.dart',
@@ -66,7 +66,6 @@ const List<String> _handListedMergeBatch = <String>[
   'fushi/test/shortcuts/shortcut_channel_wiring_guard_test.dart',
   'fushi/test/shortcuts/video_pointer_channel_reachability_test.dart',
   'fushi/test/stats/study_char_caliber_guard_test.dart',
-  'fushi/test/storage/path_rebase_coverage_guard_test.dart',
   'fushi/test/storage/scratch_root_guard_test.dart',
   'fushi/test/storage/storage_area_derivation_guard_test.dart',
   'fushi/test/storage/storage_owner_model_guard_test.dart',
@@ -393,31 +392,32 @@ void main() {
         reason: '仓库文件枚举塌了（实测上万），下面的 glob 校验会假绿',
       );
 
-      // 盖住本文件按模式列（glob / pathspec）的探针的 glob 也是活的：它管的是「以后出现
-      // 这类文件也选中」（如全仓 `*.psm1` 的编码守卫），眼下一个都没有不算死。
+      // 死不死与扫描面守卫同一份判据（scan_scope_check.dart 的 deadDeclarations）：盖住
+      // 本文件自己列目录的探针的 glob 是活的（如全仓 `*.psm1` 的编码守卫），眼下一个文件
+      // 都匹配不到不算死。
       final String root = fs.root.path.replaceAll(r'\', '/');
       final RepoSourceReader read = diskReader(root);
       final RepoDirProbe probe = diskDirProbe(root);
       bool isDir(String p) =>
           probe(p) && !p.split('/').any(kNonSourceDirs.contains);
+      final List<String> Function(String root) filesUnder = gitFilesUnder(root);
       final List<String> declared = <String>[];
       final List<String> dead = <String>[];
       index.forEach((RepoPath test, TestTriggerFace face) {
-        List<String>? probes;
-        for (final String glob in face.declaredGlobs) {
-          declared.add('$test: $glob');
-          final RegExp re = globToRegExp(glob);
-          if (repoFiles.any(re.hasMatch)) continue;
-          probes ??= <String>[
-            for (final DirectoryScan s in tracedScans(
-              test,
-              read: read,
-              isDir: isDir,
-            ))
-              if (s.pattern != null && s.origin == test) ...patternProbes(s),
-          ];
-          if (!probes.any(re.hasMatch)) dead.add('$test: $glob');
-        }
+        if (face.declaredGlobs.isEmpty) return;
+        declared.addAll(<String>[
+          for (final String glob in face.declaredGlobs) '$test: $glob',
+        ]);
+        dead.addAll(<String>[
+          for (final String glob in deadDeclarations(
+            test,
+            globs: face.declaredGlobs,
+            scans: () => tracedScans(test, read: read, isDir: isDir),
+            repoFiles: repoFiles,
+            filesUnder: filesUnder,
+          ))
+            '$test: $glob',
+        ]);
       });
       expect(
         declared,

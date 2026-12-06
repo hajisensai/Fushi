@@ -21,7 +21,7 @@ void main() {
       expect(
         source,
         contains(
-          '_lockWindowAspectRatio = appModel.videoLockWindowAspectRatio',
+          '_lockWindowAspectRatio = appModel.prefsRepo.videoLockWindowAspectRatio',
         ),
       );
       expect(source, contains('_syncWindowAspectRatioLock'));
@@ -34,15 +34,12 @@ void main() {
   );
 
   test('video aspect-ratio lock preference defaults off (regression)', () {
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
-    ).readAsStringSync();
     final String prefs = File(
       'lib/src/models/preferences_repository.dart',
     ).readAsStringSync();
 
-    expect(appModel, contains('bool get videoLockWindowAspectRatio'));
-    expect(appModel, contains('setVideoLockWindowAspectRatio'));
+    expect(prefs, contains('bool get videoLockWindowAspectRatio'));
+    expect(prefs, contains('setVideoLockWindowAspectRatio'));
     expect(prefs, contains("'video_lock_window_aspect_ratio'"));
     // 回归：默认不主动锁窗口比例，用户没要求时别把 app 窗口贴成视频尺寸。
     expect(emptyPrefsView().videoLockWindowAspectRatio, isFalse);

@@ -10,12 +10,16 @@ import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// P1-A / P1-D（2026-10-20，用户：查词卡手）：mixin 家族（视频页 / 首页词典 /
 /// texthooker …）的查词弹窗层直接订阅 controller（[DictionaryPopupEntryBinding]）。
@@ -25,7 +29,10 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// 两次。这里钉住：结果回填、挂起翻出、自适应高度都**不重建宿主**，弹窗层当帧拿到新
 /// 状态；以及热槽复用下慢回来的旧查词结果不覆盖新词（代次门）。
 class _SpeedAppModel extends AppModel {
-  _SpeedAppModel() : super(testPlatformServices());
+  _SpeedAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _SpeedAppModelTheme();
+  }
 
   /// 每个查询词一个 completer：测试控制返回顺序（模拟远程查词真异步）。
   final Map<String, Completer<DictionarySearchResult>> pending =
@@ -35,34 +42,23 @@ class _SpeedAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  double get popupMaxWidth => 360;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get popupMaxHeight => 360;
-
-  @override
-  bool get popupBottomDocked => false;
-
-  @override
-  double get appUiScale => 1.0;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
@@ -82,6 +78,37 @@ class _SpeedAppModel extends AppModel {
       ),
     );
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SpeedAppModelPrefs
+            ? prefsRepo
+            : _SpeedAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SpeedAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SpeedAppModelPrefs extends PreferencesRepository {
+  _SpeedAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+}
+
+/// [_SpeedAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SpeedAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 class _HostPage extends ConsumerStatefulWidget {

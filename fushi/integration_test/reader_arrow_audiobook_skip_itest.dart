@@ -65,7 +65,8 @@ Future<AudiobookPlayerController?> _waitForActiveAudiobook(
 }) async {
   for (int i = 0; i < maxPolls; i++) {
     await tester.pump(const Duration(milliseconds: 500));
-    final AudiobookPlayerController? c = appModel.audiobookSession.controller;
+    final AudiobookPlayerController? c =
+        appModel.audiobookHost.audiobookSession.controller;
     if (c != null && c.chapterCueCount > 0) {
       debugPrint(
         '[arrow-skip] audiobook active after ${i * 500}ms '
@@ -74,7 +75,7 @@ Future<AudiobookPlayerController?> _waitForActiveAudiobook(
       return c;
     }
   }
-  return appModel.audiobookSession.controller;
+  return appModel.audiobookHost.audiobookSession.controller;
 }
 
 /// 把裸 [key] 改绑成 [action]，并从同一 界面（reader+audiobook）其它 action
@@ -112,7 +113,7 @@ void main() {
 
         // 焦点驱动需要 FushiFocusRoot（默认 OFF；开关后 main.dart 重建装上壳）。
         final AppModel appModel = await readyAppModel(tester);
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 250));
         }

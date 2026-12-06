@@ -7,6 +7,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show DanmakuNative, DanmakuParseOutcome, DanmakuParseResult;
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 const List<String> _danmakuSidecarSuffixes = <String>[
   '.danmaku.xml',
@@ -77,10 +78,10 @@ Future<VideoDanmakuLoadResult> loadDanmakuSidecarFile(
     // 均可跨 isolate 传输，`_parseDanmakuContent` 是无闭包捕获的顶层纯函数。
     final String content = await readTextWithEncoding(file);
     final String ext = p.extension(file.path).toLowerCase();
-    final List<VideoDanmakuItem> items = await compute(_parseDanmakuContent, (
-      content,
-      ext == '.json',
-    ));
+    final List<VideoDanmakuItem> items = await computeWithRoots(
+      _parseDanmakuContent,
+      (content, ext == '.json'),
+    );
     return VideoDanmakuLoadResult(items: items, sourcePath: file.path);
   } on Exception catch (e) {
     return VideoDanmakuLoadResult(

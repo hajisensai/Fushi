@@ -63,7 +63,9 @@ void main() {
     final AppModel appModel = ProviderScope.containerOf(
       anyElement,
     ).read(appProvider);
-    debugPrint('[hittest-probe] appUiScale=${appModel.appUiScale}');
+    debugPrint(
+      '[hittest-probe] appUiScale=${appModel.themeNotifier.appUiScale}',
+    );
 
     final HomeDictionarySearchDebug searchDebug =
         tester.state(find.byType(HomeDictionaryPage))

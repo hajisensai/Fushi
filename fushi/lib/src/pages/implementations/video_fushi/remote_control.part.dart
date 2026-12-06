@@ -13,7 +13,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
 
   void _unregisterVideoRemote() {
     final VideoRemotePlaybackBinding? binding = _videoRemoteBinding;
-    if (binding != null) appModel.videoRemoteHost.unregister(binding);
+    if (binding != null) appModel.syncHost.videoRemoteHost.unregister(binding);
     _videoRemoteBinding = null;
   }
 
@@ -23,13 +23,12 @@ extension _VideoRemoteControl on _VideoFushiPageState {
   String _videoRemoteIdentity(VideoPlayerController controller) =>
       '$_activeBookUid|$_currentEpisode|$_currentVideoPath|'
       '${controller.miningSource}|'
-      '${controller.isWebBackend ? _webTrackSel.videoKey : ''}';
+      '${_driver.remoteIdentitySuffix}';
 
   /// 本地 / 远端 / 网页档三种片源共用这一个绑定：按片源分流的只有字幕轨、在线字幕下载
   /// 与制卡（网页档没有本地媒体，字幕按「站点视频 → 轨」管，见 [_VideoWebSource]），其余
   /// 都走 controller 与页面原有入口。
   void _registerVideoRemote(VideoPlayerController controller) {
-    final bool web = controller.isWebBackend;
     final VideoRemotePlaybackBinding binding = VideoRemotePlaybackBinding(
       // 手机遥控查词与页内查词 / 光标 / 进后台 / 对话框同一份记账。
       playbackHolds: _playbackHolds,
@@ -45,9 +44,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         'playing': controller.isPlaying,
         'speed': controller.speed,
         'controlRevision': controller.remoteControlRevision,
-        'primaryTrack': web
-            ? _webTrackSel.activeKey
-            : controller.activeSubtitleTrackId,
+        'primaryTrack': _driver.remotePrimaryTrack(controller),
         'secondaryTrack': controller.secondaryCues.isNotEmpty
             ? 'secondary'
             : null,
@@ -83,7 +80,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
             throw const VideoRemoteException(400, 'invalid_action');
         }
       },
-      mine: web ? _mineRemoteWebCue : _mineRemoteVideoCue,
+      mine: _driver.mineRemoteCue,
       // 手机试听放的是电脑会写进卡片的那段（与 [_mineRemoteVideoCue] 同一个
       // [_remoteVideoMiningWindow]，含首尾留白与调轴），不是按 cue 边界放（BUG-3350）。
       previewAudio: (VideoRemoteCue anchor, int startMs, int endMs) async {
@@ -112,16 +109,13 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       setVolume: (int volume) => _applyUserVideoVolume(volume.toDouble()),
       episodes: _remoteEpisodes,
       switchEpisode: _switchRemoteControlledEpisode,
-      subtitleTracks: web ? _remoteWebSubtitleOptions : _remoteSubtitleOptions,
-      selectSubtitleTrack: web
-          ? _selectRemoteWebSubtitleOption
-          : _selectRemoteSubtitleOption,
+      subtitleTracks: _driver.remoteSubtitleOptions,
+      selectSubtitleTrack: _driver.selectRemoteSubtitleOption,
       // 在线搜字幕：与字幕工作台「本集」同一组默认值与检索请求，下载后走同一个
       // [_applyDownloadedSubtitles]（网页档登记成站点视频的一条轨）。
       searchSubtitles: _searchRemoteOnlineSubtitles,
-      downloadSubtitle: (String id) => web
-          ? _downloadRemoteWebOnlineSubtitle(controller, id)
-          : _downloadRemoteOnlineSubtitle(controller, id),
+      downloadSubtitle: (String id) =>
+          _driver.downloadRemoteOnlineSubtitle(controller, id),
       // 手机触控板驱动的是本页的字幕选词光标（与键盘 / 手柄同一套），查词卡弹在
       // 电脑屏幕上。
       caret: (String step) => _runRemoteCaretStep(controller, step),
@@ -139,8 +133,10 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     // 先登记新的再撤旧的：先撤会让宿主回落到压在下面的播放器（浏览页等），手机闪一下。
     final VideoRemotePlaybackBinding? previous = _videoRemoteBinding;
     _videoRemoteBinding = binding;
-    appModel.videoRemoteHost.register(binding);
-    if (previous != null) appModel.videoRemoteHost.unregister(previous);
+    appModel.syncHost.videoRemoteHost.register(binding);
+    if (previous != null) {
+      appModel.syncHost.videoRemoteHost.unregister(previous);
+    }
   }
 
   /// 手机选集列表：与剧集轨道同一份 [_episodes]（单视频为空）。
@@ -315,7 +311,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         seed: seed,
         episode: _jimakuEpisodeNumber(),
         season: _jimakuSeasonNumber(),
-        videoPath: _isRemote ? null : _currentVideoPath,
+        videoPath: _driver.onlineSubtitleVideoPath,
       ),
       query: query,
       episode: episode,
@@ -338,7 +334,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     final String identity = _videoRemoteIdentity(controller);
     final String path = await _remoteOnlineSubtitles.download(
       id,
-      videoPath: _isRemote ? null : _currentVideoPath,
+      videoPath: _driver.onlineSubtitleVideoPath,
     );
     return () async {
       if (!mounted) throw const VideoRemoteException(409, 'no_video');
@@ -349,174 +345,6 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         throw const VideoRemoteException(409, 'session_changed');
       }
       await _applyDownloadedSubtitles(controller, <String>[path]);
-    };
-  }
-
-  /// 网页档的手机字幕轨列表：与设置面板网页档轨列表同一份（[_buildWebSubtitleTrackRows]）——
-  /// 已采到整轨的站点轨 / 下载的字幕，再加站点里还没采到的轨（选中后由站点下载、bridge
-  /// 截下）。图片字幕只能让站点自己画（不可查词），照样可选。
-  Future<List<VideoRemoteSubtitleOption>> _remoteWebSubtitleOptions() async =>
-      <VideoRemoteSubtitleOption>[
-        for (final WebVideoTrack track in _currentWebTracks())
-          VideoRemoteSubtitleOption(
-            id: videoRemoteSubtitleOptionId('web:${track.key}'),
-            label: _webTrackLabel(track),
-            kind: track.siteTrackId.isEmpty && !track.isLive
-                ? 'external'
-                : 'embedded',
-            selected: track.key == _webTrackSel.activeKey,
-            selectable: true,
-          ),
-        for (final WebVideoSiteTrack track in _unloadedWebSiteTracks())
-          VideoRemoteSubtitleOption(
-            id: videoRemoteSubtitleOptionId('site:${track.id}'),
-            label: track.name.isEmpty ? track.lang : track.name,
-            kind: track.imageBased ? 'graphic' : 'embedded',
-            selected: track.imageBased && track.id == _webSiteTrackCurrent,
-            selectable: true,
-          ),
-      ];
-
-  /// 网页档手机选主字幕（null = 关闭）：与设置面板网页档轨行同一入口
-  /// （[_selectWebTrack] / [_requestWebSiteTrack]）。
-  Future<void> _selectRemoteWebSubtitleOption(String? id) async {
-    if (!mounted || !_webMode) {
-      throw const VideoRemoteException(409, 'no_video');
-    }
-    if (id == null) {
-      _selectWebTrack(null);
-      return;
-    }
-    for (final WebVideoTrack track in _currentWebTracks()) {
-      if (videoRemoteSubtitleOptionId('web:${track.key}') == id) {
-        _selectWebTrack(track.key);
-        return;
-      }
-    }
-    for (final WebVideoSiteTrack track in _unloadedWebSiteTracks()) {
-      if (videoRemoteSubtitleOptionId('site:${track.id}') == id) {
-        _requestWebSiteTrack(track, byUser: true);
-        return;
-      }
-    }
-    throw const VideoRemoteException(404, 'subtitle_track_missing');
-  }
-
-  /// 网页档的在线字幕：落盘后解析成 cue，作为当前站点视频的一条轨登记进 [_webTrackSel.tracks]
-  /// 并选中。网页档的字幕都按「站点视频 → 轨」管（[_reselectWebTrack] 每次轨集变化按轨
-  /// 重灌 controller），直接 setCues 会被下一次站点轨回报覆盖；登记成轨后设置面板网页档
-  /// 轨列表同样列出它、可切回。
-  Future<VideoRemoteSubtitleApply> _downloadRemoteWebOnlineSubtitle(
-    VideoPlayerController controller,
-    String id,
-  ) async {
-    final VideoRemotePlaybackBinding? binding = _videoRemoteBinding;
-    final String identity = _videoRemoteIdentity(controller);
-    final String path = await _remoteOnlineSubtitles.download(id);
-    final List<AudioCue> cues = await loadVideoRemoteSubtitleFile(
-      path,
-      _activeBookUid,
-    );
-    return () async {
-      if (!mounted) throw const VideoRemoteException(409, 'no_video');
-      if (binding == null ||
-          !identical(_videoRemoteBinding, binding) ||
-          !identical(_controller, controller) ||
-          _videoRemoteIdentity(controller) != identity) {
-        throw const VideoRemoteException(409, 'session_changed');
-      }
-      if (cues.isEmpty) {
-        throw const VideoRemoteException(409, 'subtitle_track_unavailable');
-      }
-      _selectWebLocalSubtitleTrack(path, cues);
-    };
-  }
-
-  /// 网页档的遥控制卡：与本页网页档制卡（[_onWebMineEntry]）同一条分流——YouTube 按视频
-  /// id + 字幕时间窗从真实视频流裁音频与画面、当场出卡，裁不出来退回队列；其它站点没有可截的本地媒体，
-  /// 冻结字段与时间窗进网页制卡队列，之后切到可捕获档逐句重放落卡（手机收到「已收下」）。
-  Future<Map<String, Object?>> _mineRemoteWebCue(
-    VideoRemoteCue cue,
-    Map<String, dynamic> request,
-    VideoRemoteMineSelection selection,
-  ) async {
-    final VideoBookRow? row = _bookRow;
-    if (!mounted || !_webMode || row == null) {
-      throw const VideoRemoteException(409, 'no_video');
-    }
-    final VideoRemoteMineRequest parsed = parseVideoRemoteMineRequest(request);
-    final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
-    final WebVideoPlaybackState? state = _webSession?.lastState;
-    final String href = state != null && state.href.isNotEmpty
-        ? state.href
-        : row.videoPath;
-    final String bookUid = _activeBookUid;
-    final String videoKey = _webTrackSel.videoKey;
-    Future<void> enqueue() async {
-      await _webMineQueue.enqueue(
-        bookUid: bookUid,
-        videoKey: videoKey,
-        href: href,
-        cueStartMs: selection.startMs,
-        cueEndMs: selection.endMs,
-        sentence: sentence,
-        cueSentence: selection.cueSentence,
-        fields: parsed.fields,
-      );
-      await _refreshStagedMineCount();
-      if (mounted) {
-        _showOsd(
-          t.web_video_mine_queued(count: _stagedMineCount.value),
-          icon: FushiIcons.checklist,
-        );
-      }
-    }
-
-    final String? youtubeId = webVideoDirectMineVideoId(href);
-    if (youtubeId != null) {
-      // 与手机试听同一个窗（含首尾留白与调轴，BUG-3350）：服务端 YouTube 裁剪不再加留白。
-      final VideoPlayerController? controller = _controller;
-      if (controller == null) throw const VideoRemoteException(409, 'no_video');
-      final ({int clipStartMs, int clipEndMs}) window =
-          _remoteVideoMiningWindow(
-            controller,
-            cue,
-            selection.startMs,
-            selection.endMs,
-          );
-      // 裁不出来退回队列（[mineWebVideoCueDirectOrQueue]，与本页制卡同一条分流）。
-      final RemoteMineResult? res = await mineWebVideoCueDirectOrQueue(
-        mineDirect: () => appModel.createRemoteMiningService().mineImmersion(
-          ImmersionMinePayload(
-            fields: parsed.fields,
-            sentence: sentence,
-            cueSentence: selection.cueSentence,
-            documentTitle: row.title,
-            youtubeVideoId: youtubeId,
-            clipStartMs: window.clipStartMs,
-            clipEndMs: window.clipEndMs,
-          ),
-        ),
-        enqueue: enqueue,
-        onFallback: (String reason) => ErrorLogService.instance.log(
-          'VideoFushi.web',
-          'remote YouTube direct mine failed, queued for replay: $reason',
-        ),
-      );
-      if (res != null) {
-        return <String, Object?>{
-          'success': res.result == 'success',
-          if (res.result == 'duplicate') 'duplicate': true,
-          if (res.result != 'success' && res.result != 'duplicate')
-            'error': 'mining_failed',
-        };
-      }
-    } else {
-      await enqueue();
-    }
-    return <String, Object?>{
-      ...const MinePopupResult.queued().toJson(),
-      'success': true,
     };
   }
 
@@ -535,8 +363,8 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       cues: anchor.track == 'secondary'
           ? controller.secondaryCues
           : controller.cues,
-      headPadMs: appModel.miningAudioHeadPadMs,
-      tailPadMs: appModel.miningAudioTailPadMs,
+      headPadMs: appModel.prefsRepo.miningAudioHeadPadMs,
+      tailPadMs: appModel.prefsRepo.miningAudioTailPadMs,
     );
     return (
       clipStartMs: miningClipTimeMs(padded.startMs, anchor.delayMs),
@@ -578,6 +406,11 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       stillFrameAtMs: miningClipTimeMs(selection.startMs, cue.delayMs),
       sentence: '',
       cueSentence: null,
+      // 主 / 副字幕原文取手机冻结的合并区间（未 pad，换到播放器轴），与本机制卡同一取法。
+      subtitleTracks: controller.subtitleTrackTextsInWindow(
+        windowStartMs: miningClipTimeMs(selection.startMs, cue.delayMs),
+        windowEndMs: miningClipTimeMs(selection.endMs, cue.delayMs),
+      ),
     ), overrides);
     final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
     // 回跳锚点按句子所属那一行的时间轴记（原盘「全部播放」= 那一集，BUG-5356）。
@@ -609,6 +442,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       stillFrameAtMs: range.stillFrameAtMs,
       sentence: sentence,
       cueSentence: selection.cueSentence,
+      subtitleTracks: range.subtitleTracks,
       overrides: overrides,
       silent: true,
       forceForeground: true,
@@ -629,6 +463,36 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     };
   }
 
+  /// 远端流在本页开收藏所在的那一集（[_VideoPlaybackDriver.openFavoriteEpisodeInPage]），
+  /// 起播后再按收藏跳到锚点。
+  Future<void> _openRemoteFavoriteEpisode(
+    RemoteVideoPlaybackBackend remote,
+    FavoriteSentence favorite,
+  ) async {
+    final int episode = favorite.sectionIndex ?? 0;
+    if (episode < 0 || episode >= _episodes.length) {
+      // 收藏落在本视频已经没有的那一集上（剧集列表变短了）。
+      throw favoriteSourceUnavailableException(
+        FavoriteVideoOriginFailure.episodeMissing,
+      );
+    }
+    await _controller?.pause();
+    if (!mounted) throw const VideoRemoteException(409, 'no_video');
+    await _openRemoteEpisode(
+      remote,
+      episode,
+      startIntent: EpisodeStartIntent.explicitCue,
+      exit: _remoteEpisodeExit(remote),
+      initialPositionMsOverride: favorite.normCharOffset,
+    );
+    if (_controller == null || _failed) {
+      throw favoriteSourceUnavailableException(
+        FavoriteVideoOriginFailure.playbackFailed,
+      );
+    }
+    await _openRemoteVideoFavorite(favorite);
+  }
+
   Future<void> _openRemoteVideoFavorite(FavoriteSentence favorite) async {
     final String? uid = favorite.bookKey;
     if (uid == null || uid.isEmpty) {
@@ -636,30 +500,11 @@ extension _VideoRemoteControl on _VideoFushiPageState {
         FavoriteVideoOriginFailure.noLink,
       );
     }
+    // 收藏落在本条目的另一集上：远端单条目多集在本页开那一集再跳
+    // （[_openRemoteFavoriteEpisode]）。
     if (uid == _activeBookUid &&
-        _isRemote &&
-        (favorite.sectionIndex ?? 0) != (_favoriteSectionIndex ?? 0)) {
-      final int episode = favorite.sectionIndex ?? 0;
-      if (episode < 0 || episode >= _episodes.length) {
-        // 收藏落在本视频已经没有的那一集上（剧集列表变短了）。
-        throw favoriteSourceUnavailableException(
-          FavoriteVideoOriginFailure.episodeMissing,
-        );
-      }
-      await _controller?.pause();
-      if (!mounted) throw const VideoRemoteException(409, 'no_video');
-      await _openRemoteEpisode(
-        episode,
-        startIntent: EpisodeStartIntent.explicitCue,
-        exit: _remoteEpisodeExit(),
-        initialPositionMsOverride: favorite.normCharOffset,
-      );
-      if (_controller == null || _failed) {
-        throw favoriteSourceUnavailableException(
-          FavoriteVideoOriginFailure.playbackFailed,
-        );
-      }
-      await _openRemoteVideoFavorite(favorite);
+        (favorite.sectionIndex ?? 0) != (_favoriteSectionIndex ?? 0) &&
+        await _driver.openFavoriteEpisodeInPage(favorite)) {
       return;
     }
     // 原盘「全部播放」：收藏落在这条播放列表的某一集上（锚点是那一集的时间轴），平移
@@ -692,7 +537,9 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     // 关掉。
     RemoteVideoClient? handedOverClient;
     if (row != null) {
-      if (await isLocalVideoResourceMissing(row.videoPath)) {
+      if (await isLocalVideoResourceMissing(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         throw favoriteSourceUnavailableException(
           FavoriteVideoOriginFailure.localFileMissing,
         );
@@ -807,7 +654,7 @@ Future<RemoteFavoriteVideoPage> resolveRemoteFavoriteVideoPage({
     originSourceId: favorite.originSourceId,
     originLocator: favorite.originLocator,
     expectedTitle: favorite.bookTitle,
-    sources: appModel.favoriteVideoOriginSources(
+    sources: appModel.onlineSourcesHost.favoriteVideoOriginSources(
       cache: ref.read(remoteLibraryCacheProvider),
     ),
   );

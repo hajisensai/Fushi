@@ -9,11 +9,15 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// app 外查词窗（PopupDictionaryPage）查一个没词条的词，「未找到」叠成两份：
 /// 基础层传 `overrideFillColor: Colors.transparent`（整卡由外层 surface 画），
@@ -22,51 +26,74 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// 修复：盖板底色走 [DictionaryPopupLayer.coverFillColor]，基础层由宿主给外层卡片的
 /// 不透明色。
 class _EmptyResultAppModel extends AppModel {
-  _EmptyResultAppModel() : super(testPlatformServices());
+  _EmptyResultAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _EmptyResultAppModelTheme();
+  }
 
   @override
   bool get isInitialised => true;
 
   @override
-  bool get lowMemoryMode => false;
-
-  @override
   int get maximumTerms => 10;
-
-  @override
-  double get popupMaxWidth => 300;
 
   // 外部查词卡宽高读「app 外覆盖窗有效最大宽高」（K9YPrjtZE1），本桩没有 prefsRepo。
   @override
   LookupSize get overlayLookupEffectiveSize =>
-      LookupSize(popupMaxWidth, kLookupPopupDefaultHeight);
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => 1.0;
+      LookupSize(prefsRepo.popupMaxWidth, kLookupPopupDefaultHeight);
 
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _EmptyResultAppModelPrefs
+            ? prefsRepo
+            : _EmptyResultAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_EmptyResultAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _EmptyResultAppModelPrefs extends PreferencesRepository {
+  _EmptyResultAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get popupMaxWidth => 300;
+
+  @override
+  double get dictionaryFontSize => 16;
+}
+
+/// [_EmptyResultAppModel] 覆写的 [ThemeNotifier] 成员。
+class _EmptyResultAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 Widget _buildApp(AppModel appModel) {

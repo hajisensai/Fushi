@@ -7,11 +7,15 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 反馈 K9YPrjtZE1：Android 平板（668×1070 逻辑像素）上 app 外查词浮卡近乎全屏。
 /// 根因：`PopupDictionaryPage` 卡片高度写死 `(可用高) × 0.72` 且固定，不读「最大高度」
@@ -19,8 +23,16 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 class _SizedPopupAppModel extends AppModel {
   _SizedPopupAppModel({this.overlaySize, this.uiScale = 1.0})
     : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _SizedPopupAppModelTheme
+        ? theme
+        : (_SizedPopupAppModelTheme(theme, this)..onPreferencesLoaded()),
+  );
 
   /// 非 null 时模拟「用户设了 app 外最大宽高」；null 读偏好里的默认值。
   final LookupSize? overlaySize;
@@ -33,37 +45,61 @@ class _SizedPopupAppModel extends AppModel {
       overlaySize ?? super.overlayLookupEffectiveSize;
 
   @override
-  bool get lowMemoryMode => false;
-
-  @override
   int get maximumTerms => 10;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => uiScale;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SizedPopupAppModelPrefs
+            ? prefsRepo
+            : _SizedPopupAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SizedPopupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SizedPopupAppModelPrefs extends PreferencesRepository {
+  _SizedPopupAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get dictionaryFontSize => 16;
+}
+
+/// [_SizedPopupAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SizedPopupAppModelTheme extends ThemeNotifier {
+  _SizedPopupAppModelTheme(super.base, this._app) : super.sharing();
+
+  final _SizedPopupAppModel _app;
+
+  @override
+  double get appUiScale => _app.uiScale;
 }
 
 Widget _wrap(AppModel appModel, Widget home) {

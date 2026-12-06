@@ -119,7 +119,7 @@ void main() {
     expect(await db.delete(db.aiAgentActions).go(), 0);
     expect(db.writeGate.isGated, isTrue);
 
-    final FushiDatabase other = FushiDatabase.openExecutor(
+    final FushiDatabase other = FushiDatabase.forTesting(
       NativeDatabase.memory(),
       access: const StorageWriteAccess.exempt('用例：豁免的库'),
     );
@@ -167,10 +167,10 @@ void main() {
     addTearDown(events.close);
     final StreamIterator<Object?> replies = StreamIterator<Object?>(events);
     final Isolate isolate =
-        await Isolate.spawn<(SendPort, FushiSharedConnection)>(_remoteWriter, (
-          events.sendPort,
-          connection,
-        ));
+        await spawnJobScopedIsolate<(SendPort, FushiSharedConnection)>(
+          _remoteWriter,
+          (events.sendPort, connection),
+        );
     addTearDown(isolate.kill);
 
     expect(await replies.moveNext(), isTrue);
@@ -201,7 +201,7 @@ void main() {
   });
 
   test('豁免的库交出的连接在别的 isolate 上同样不归只读门', () async {
-    final FushiDatabase exempt = FushiDatabase.openExecutor(
+    final FushiDatabase exempt = FushiDatabase.forTesting(
       NativeDatabase.memory(),
       access: const StorageWriteAccess.exempt('用例：豁免的库'),
     );
@@ -211,10 +211,10 @@ void main() {
         .backgroundConnection();
     final ReceivePort out = ReceivePort();
     addTearDown(out.close);
-    await Isolate.spawn<(SendPort, FushiSharedConnection)>(_exemptRemote, (
-      out.sendPort,
-      connection,
-    ));
+    await spawnJobScopedIsolate<(SendPort, FushiSharedConnection)>(
+      _exemptRemote,
+      (out.sendPort, connection),
+    );
     final Object? outcome = await out.first;
     expect(outcome, 'ok');
   });

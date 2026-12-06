@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:analyzer/dart/ast/ast.dart'
-    show FieldDeclaration, VariableDeclaration;
+    show ClassDeclaration, FieldDeclaration, VariableDeclaration;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_mask.dart';
@@ -124,11 +124,14 @@ void main() {
         '偏好取值：跟随主题',
   };
 
-  /// [source] 里全部 `static const int name = <整数>;` 字段（按语法树取：注释掉的诱饵
-  /// 不算，初值必须就是一个整数字面量）。
+  /// [source] 里 `FfiStatus` 类的全部 `static const int name = <整数>;` 字段（按语法树取：
+  /// 注释掉的诱饵不算，初值必须就是一个整数字面量；同文件别的类——如 NativeCalls 的
+  /// 号段边界 `_crateRangeTop`——不是返回码，不算）。
   Map<String, int> dartStaticInts(String source) => <String, int>{
     for (final FieldDeclaration f in nodesOf<FieldDeclaration>(
-      DartSource(source).unit,
+      nodesOf<ClassDeclaration>(DartSource(source).unit).singleWhere(
+        (ClassDeclaration c) => c.namePart.typeName.lexeme == 'FfiStatus',
+      ),
     ))
       if (f.isStatic && f.fields.isConst && f.fields.type?.toSource() == 'int')
         for (final VariableDeclaration v in f.fields.variables)

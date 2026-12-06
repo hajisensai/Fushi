@@ -1,56 +1,60 @@
-import 'dart:async' show scheduleMicrotask, unawaited;
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/downloads/download_execution_target.dart'
-    show DownloadExecutionUnreachable;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        MediaSourceRow,
+        NativeLibraryUnavailableError,
+        VideoDownloadSubtitlePin,
+        VideoSubtitlePinProvider;
+import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart'
+    show
+        NyaaResourceCandidate,
+        kNyaaResourceProviderDefaultPriority,
+        kNyaaResourceProviderId;
+import 'package:fushi_engine/media/torrent/video_resource_provider.dart'
+    show VideoResourceCandidate;
+import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart'
+    show VideoMediaReference;
+import 'package:fushi_engine/media/video/download/video_discovery_selection.dart';
+import 'package:fushi_engine/media/video/download/video_discovery_submit.dart'
+    show createLocalVideoDownloadSubscription, enqueueLocalVideoDownload;
+import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
+    show VideoDownloadBackendTarget;
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
+import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
+    show VideoDownloadSubscriptionService;
+import 'package:fushi/src/media/video/airing_discovery_mapping.dart'
+    show videoMediaReferenceFromAniList;
+import 'package:fushi/src/pages/implementations/managed_video_source_prompt.dart'
+    show promptManagedVideoSourceSetup;
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/pages/implementations/download_notice.dart';
 import 'package:fushi/src/pages/implementations/bt_site_settings_route.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
-import 'package:fushi/src/media/downloads/download_task_card.dart';
 
-import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi/src/media/torrent/anime_download_fail_reason.dart';
 import 'package:fushi/src/media/torrent/anime_download_matching.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
-import 'package:fushi/src/media/torrent/anime_download_service.dart';
-import 'package:fushi/src/media/torrent/anime_download_subscription.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart'
     show kDownloadDiscoveryTimeout;
-import 'package:fushi/src/media/torrent/download_relocate_service.dart';
-import 'package:fushi/src/media/torrent/torrent_pause_control.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
-import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/media/video/anilist_failure_notice.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart';
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/jimaku_api_key_field.dart';
 import 'package:fushi/src/pages/implementations/jimaku_entry_picker.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
-import 'package:fushi_engine/media/discovery/discovery_models.dart'
-    show DiscoveryMediaKind;
 import 'package:fushi/src/pages/implementations/download_backend_setup_dialog.dart';
 import 'package:fushi/src/pages/implementations/browse_page.dart';
-import 'package:fushi/src/pages/implementations/torrent_detail_dialog.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart'
-    show showDownloadTaskDeleteConfirm;
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
@@ -63,20 +67,18 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
-import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/header_scroll_split.dart';
-import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 「番剧下载」选种对话框：搜番（AniList）→ 选种（Nyaa）→ 确认字幕（Jimaku）→
-/// 推送 qBittorrent + 落盘 [AnimeDownloadPlan]（完成后由常驻服务自动入库挂合集）。
+/// 交给下载管线（任务在下载页统一列表里；下完整理进受管视频来源并刮削入库）。
 ///
 /// 分节渐进式（同 [JimakuSubtitleDialog] 的节奏）：三个阶段互斥展示（搜番结果 /
-/// 种子列表 / 确认推送），底部常驻「下载任务」折叠区列出既有计划。所有网络操作
+/// 种子列表 / 确认推送）；任务本身只在下载页的统一任务列表里。所有网络操作
 /// 容错降级为空结果 + 节内提示，不崩对话框。
 /// 集号输入框该有多宽：**按 label 的真实测量宽度算出**，而不是写死像素。
 ///
@@ -189,95 +191,6 @@ class _TorrentSearchSnapshot {
   final bool trustedOnly;
 }
 
-/// Preserve legacy ownership while supplying comparable task metadata.
-DownloadTaskEntry animeDownloadTaskEntry({
-  required AnimeDownloadPlan plan,
-  required WidgetBuilder builder,
-  double? progress,
-  DownloadTaskStats? stats,
-  DownloadTaskActions actions = DownloadTaskActions.none,
-}) {
-  final DownloadTaskKind kind = switch (plan.contentKind) {
-    AnimeDownloadPlan.kindGame => DownloadTaskKind.game,
-    AnimeDownloadPlan.kindBook => DownloadTaskKind.novel,
-    AnimeDownloadPlan.kindAudiobook => DownloadTaskKind.audiobook,
-    _ => DownloadTaskKind.video,
-  };
-  final TorrentPhase? observed = stats?.phase;
-  final DownloadTaskStatus status = switch (plan.status) {
-    AnimeDownloadPlan.statusImported => DownloadTaskStatus.completed,
-    AnimeDownloadPlan.statusFailed => DownloadTaskStatus.attention,
-    _ => switch (observed) {
-      TorrentPhase.paused => DownloadTaskStatus.paused,
-      TorrentPhase.queued => DownloadTaskStatus.queued,
-      TorrentPhase.error => DownloadTaskStatus.attention,
-      _ => DownloadTaskStatus.active,
-    },
-  };
-  final String? collectionKey = plan.collectionId != null
-      ? 'collection:${plan.collectionId}'
-      : plan.anilistId != null
-      ? 'series:anilist:${plan.anilistId}'
-      : null;
-  return DownloadTaskEntry(
-    id: 'legacy-plan:${plan.id.trim().toLowerCase()}',
-    title: plan.seriesTitle.isEmpty ? plan.torrentTitle : plan.seriesTitle,
-    kind: kind,
-    status: status,
-    createdAt: plan.createdAtMs,
-    progress: plan.status == AnimeDownloadPlan.statusImported ? 1 : progress,
-    collectionKey: collectionKey,
-    collectionTitle: collectionKey == null ? null : plan.seriesTitle,
-    subtitle: animeDownloadPlanSubtitle(plan),
-    searchTerms: <String>[plan.torrentTitle, plan.qbCategory],
-    // 观测值与视频任务同口径投影进 Entry：做种位喂「做种」筛选，速率喂下载中心
-    // 顶部合计速度——此前只拿 stats 算状态，合计里 legacy 行恒按 0 计（反馈
-    // D8YKoitTvM）。
-    seeding: observed == TorrentPhase.seeding,
-    downRateBps: stats?.downRateBps,
-    upRateBps: stats?.upRateBps,
-    // 旧番剧计划唯一记着的作品身份是 AniList id：有它就能被「定位到这部番」精确
-    // 命中，不必退回标题兜底。
-    workIdentity: DownloadTaskWorkIdentity.maybe(
-      'anilist',
-      plan.anilistId?.toString(),
-    ),
-    actions: actions,
-    builder: builder,
-  );
-}
-
-/// 旧番剧计划卡片的副行：种子标题与作品名不同时才列（任务卡与侧栏速览同一句）。
-String? animeDownloadPlanSubtitle(AnimeDownloadPlan plan) =>
-    plan.torrentTitle == plan.seriesTitle ? null : plan.torrentTitle;
-
-/// 页外（侧栏下载速览）用的旧番剧计划快照：与下载页同一份计划表（新的在上）与
-/// 同一份映射 [animeDownloadTaskEntry]，进度 / 观测值取服务此刻的值。速览只读
-/// 条目的展示字段：不挂动作，卡片 builder 也不会被调用。
-Future<List<DownloadTaskEntry>> animeDownloadTaskSnapshot(
-  AppModel appModel,
-) async {
-  final AnimeDownloadPlanStore? store = appModel.animeDownloadPlanStore;
-  if (store == null) return const <DownloadTaskEntry>[];
-  final List<AnimeDownloadPlan> plans = await store.loadAll();
-  final AnimeDownloadService? service = appModel.animeDownloadService;
-  final Map<String, double> progress =
-      service?.downloadProgress.value ?? const <String, double>{};
-  final Map<String, DownloadTaskStats> stats =
-      service?.downloadStats.value ?? const <String, DownloadTaskStats>{};
-  return <DownloadTaskEntry>[
-    for (final AnimeDownloadPlan plan in plans.reversed)
-      animeDownloadTaskEntry(
-        plan: plan,
-        progress: progress[plan.id],
-        stats: stats[plan.id],
-        builder: _summaryOnlyTaskCard,
-      ),
-  ];
-}
-
-Widget _summaryOnlyTaskCard(BuildContext _) => const SizedBox.shrink();
-
 /// 合集名 / 关系边标题常带刮削附加的年份后缀（`FX戦士くるみちゃん (2026)`），
 /// AniList 搜索对整串字面匹配，带了后缀就 0 条（反馈 4Np5-EyJgE）。预填搜番词
 /// 前剥掉尾部的 `(YYYY)` / `（YYYY）` / `[YYYY]`；剥完为空则保持原样。
@@ -294,8 +207,6 @@ String animeSearchSeedQuery(String raw) {
 /// 全部由共享的 [adaptiveModalSheet] 决定，本函数只装配内容。
 Future<void> showAnimeDownloadDialog(
   BuildContext context, {
-  bool showTasks = true,
-  VoidCallback? onOpenSettings,
   String? initialSearchQuery,
   AniListMedia? initialMedia,
   int? initialEpisode,
@@ -304,8 +215,6 @@ Future<void> showAnimeDownloadDialog(
     context: context,
     builder: (BuildContext context) => AnimeDownloadDialog(
       sheet: true,
-      showTasks: showTasks,
-      onOpenSettings: onOpenSettings,
       initialSearchQuery: initialSearchQuery,
       initialMedia: initialMedia,
       initialEpisode: initialEpisode,
@@ -319,12 +228,6 @@ enum _TorrentPackScope { all, batch, single }
 class AnimeDownloadDialog extends ConsumerStatefulWidget {
   const AnimeDownloadDialog({
     super.key,
-    this.embedded = false,
-    this.showTasks = true,
-    this.tasksOnly = false,
-    this.tasksBuilder,
-    this.onTaskPresenceChanged,
-    this.onOpenSettings,
     this.initialSearchQuery,
     this.initialMedia,
     this.initialEpisode,
@@ -333,27 +236,6 @@ class AnimeDownloadDialog extends ConsumerStatefulWidget {
     @visibleForTesting this.debugInitialTorrent,
     @visibleForTesting this.debugNyaaMinRequestInterval,
   });
-
-  /// 内联模式：直接铺在「下载」页里（无对话框外框、无标题栏、无取消按钮），
-  /// 用户要求番剧下载直接摊在页面上而非弹窗按钮。默认 false = 独立对话框。
-  final bool embedded;
-
-  /// Whether the compact task section is shown under the discovery flow.
-  final bool showTasks;
-
-  /// Renders only the full-height task list for the Downloads page task tab.
-  final bool tasksOnly;
-
-  /// Lets the Downloads page combine all sources before sorting/grouping.
-  final DownloadTasksBuilder? tasksBuilder;
-
-  /// 旧版番剧计划是否有记录。下载中心据此只在确有旧任务时为兼容列表分配高度，
-  /// 避免它的空态与新版持久任务同时出现并遮住半屏。
-  final ValueChanged<bool>? onTaskPresenceChanged;
-
-  /// 「后端未配置」横幅上「去设置」的落点：embedded 下由下载页传入
-  /// （切到页内设置面板）；null（独立对话框，如视频页入口）则 push 下载设置页。
-  final VoidCallback? onOpenSettings;
 
   /// 初始搜番词（TODO-2485/2484 UI）：非空时预填搜索框并自动发起一次 AniList
   /// 搜索（合集详情页「去下载」等入口预填标题直达）。null = 既有入口行为零变化。
@@ -401,11 +283,6 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 供自动搜不到时手改重搜 Jimaku（BUG-896 后续：加手动入口）。
   final TextEditingController _jimakuQueryCtrl = TextEditingController();
   final TextEditingController _jimakuEpisodeCtrl = TextEditingController();
-
-  // ---- 通用下载（粘贴磁力：书/视频/任意）----
-  final TextEditingController _magnetCtrl = TextEditingController();
-  String _genericKind = AnimeDownloadPlan.kindAuto;
-  bool _pushingGeneric = false;
 
   /// Jimaku key 为空时显示输入行（`onChanged` 直接落偏好）。
   bool _showJimakuKeyField = false;
@@ -466,6 +343,12 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 下标——重搜的结果集顺序和长度都会变，下标是错的身份。换番（[_selectMedia]）
   /// 才清空：那是另一部番，旧手选没有意义。
   int? _userPickedJimakuEntryId;
+
+  /// 用户亲手动过字幕区（手选条目 / 手动重搜 / 改语言）：这时当前条目 + 语言就是他要
+  /// 的字幕，入队时作为任务的钉选交给下载管线（[_subtitlePin]，拍板台
+  /// `design-b3-n1-jimaku-pin`）。没动过就不钉，管线照全局字幕语言 + 作品身份自动
+  /// 匹配（多来源、可回退），比钉死一条自动选的条目更稳。换番（[_selectMedia]）清掉。
+  bool _jimakuChosenByUser = false;
   List<JimakuFile> _jimakuFiles = const <JimakuFile>[];
   String? _jimakuPreferredLanguage;
   int? _jimakuSearchEpisode;
@@ -486,19 +369,14 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   bool _includeSubs = true;
   bool _pushing = false;
 
-  // ---- 下载任务折叠区 ----
-  List<AnimeDownloadPlan> _plans = const <AnimeDownloadPlan>[];
-  AnimeDownloadPlanStore? _observedPlanStore;
-  int _planLoadGeneration = 0;
-
-  void _onPlanStoreChanged() => unawaited(_reloadPlans());
-
   @override
   void initState() {
     super.initState();
     final AppModel appModel = ref.read(appProvider);
-    _jimakuKeyCtrl = TextEditingController(text: appModel.jimakuApiKey);
-    _showJimakuKeyField = appModel.jimakuApiKey.trim().isEmpty;
+    _jimakuKeyCtrl = TextEditingController(
+      text: appModel.prefsRepo.jimakuApiKey,
+    );
+    _showJimakuKeyField = appModel.prefsRepo.jimakuApiKey.trim().isEmpty;
     // 语言预选沿用设置页的默认字幕语言（此前恒为「全部」，与字幕对话框的语言记忆
     // 各行其是）。用户在本对话框里改选仍只影响本次。
     _jimakuPreferredLanguage = appModel.jimakuDefaultLanguageOrNull;
@@ -536,15 +414,10 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         if (mounted) unawaited(_searchAnime());
       });
     }
-    _observedPlanStore = appModel.animeDownloadPlanStore;
-    _observedPlanStore?.revision.addListener(_onPlanStoreChanged);
-    unawaited(_reloadPlans());
   }
 
   @override
   void dispose() {
-    _planLoadGeneration++;
-    _observedPlanStore?.revision.removeListener(_onPlanStoreChanged);
     _torrentRequestGeneration++;
     _activeNyaaClient?.close();
     _activeNyaaClient = null;
@@ -553,20 +426,12 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     _jimakuKeyCtrl.dispose();
     _jimakuQueryCtrl.dispose();
     _jimakuEpisodeCtrl.dispose();
-    _magnetCtrl.dispose();
     super.dispose();
   }
 
   /// 下载后端是否就绪（推送按钮禁用条件；浏览选种不禁）。默认（auto）在桌面
   /// 走内置引擎、开箱即用；只有显式外接 qb 且没填地址才算未就绪。
   bool get _backendReady => torrentBackendReady(ref.read(appProvider));
-
-  /// 通用磁链一栏在「下载执行设备」指到互联 host 时不需要本机后端
-  /// （`pushGenericMagnet` 会整条交给 host）；番剧计划推送仍只走本机——它的
-  /// 字幕意图 / 暂停 / 计划追踪都绑在本机后端上。
-  bool get _genericPushEnabled =>
-      _backendReady ||
-      ref.read(appProvider).prefsRepo.downloadExecutionHostUrl.isNotEmpty;
 
   /// 后端未就绪（推送禁用 + 提示横幅）。
   bool get _qbMissing => !_backendReady;
@@ -698,6 +563,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       _selectedJimakuEntry = null;
       // 换番：旧番的手选条目对新番没有意义，清掉。
       _userPickedJimakuEntryId = null;
+      _jimakuChosenByUser = false;
       _jimakuFiles = const <JimakuFile>[];
       _jimakuPreferredLanguage = null;
       _jimakuSearchEpisode = null;
@@ -859,7 +725,10 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   Future<void> _searchJimakuManual() async {
     final String query = _jimakuQueryCtrl.text.trim();
     if (query.isEmpty || _jimakuLoading) return;
-    setState(() => _appliedJimakuSearch = _currentJimakuSearchInput());
+    setState(() {
+      _appliedJimakuSearch = _currentJimakuSearchInput();
+      _jimakuChosenByUser = true;
+    });
     await _runJimakuSearch(
       anilistId: null,
       queries: <String>[query],
@@ -880,7 +749,10 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     final AniListMedia? media = _selectedMedia;
     if (media == null) return;
     final int guardId = media.id;
-    final String apiKey = ref.read(appProvider).jimakuApiKey.trim();
+    final String apiKey = ref
+        .read(preferencesRepositoryProvider)
+        .jimakuApiKey
+        .trim();
     setState(() {
       _jimakuLoading = true;
       _jimakuLoaded = false;
@@ -945,6 +817,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
           _chosenSubs = _chooseSubsFor(torrent);
         }
       });
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (_) {
       if (mounted && _selectedMedia?.id == guardId) {
         setState(() => _jimakuError = true);
@@ -1034,7 +908,22 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     // 记下「用户手选过这一条」，供重搜时优先沿用、并让季号校验对它放行
     // （见 [resolveJimakuEntry]）。**只有这条路径**能置位。
     _userPickedJimakuEntryId = entry.id;
+    _jimakuChosenByUser = true;
     await _loadJimakuFilesFor(entry);
+  }
+
+  /// 入队时交给下载管线的字幕条目钉选：用户动过字幕区（[_jimakuChosenByUser]）且眼下
+  /// 有选中的条目时，钉「这个 Jimaku 条目 + 选中的语言」（选「全部」= 只钉条目，语言照
+  /// 全局字幕语言）。管线字幕阶段只在这个条目里按包内真实文件名对位，订阅派生的每一集
+  /// 也继承它。
+  VideoDownloadSubtitlePin? get _subtitlePin {
+    final JimakuEntry? entry = _selectedJimakuEntry;
+    if (!_jimakuChosenByUser || entry == null) return null;
+    return VideoDownloadSubtitlePin(
+      provider: VideoSubtitlePinProvider.jimaku,
+      entryId: '${entry.id}',
+      language: _jimakuPreferredLanguage,
+    );
   }
 
   /// 切到条目 [entry] 并拉它的文件列表 → 重建索引 → 刷新已选种子的字幕命中。
@@ -1042,7 +931,10 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   Future<void> _loadJimakuFilesFor(JimakuEntry entry) async {
     final AniListMedia? media = _selectedMedia;
     if (media == null) return;
-    final String apiKey = ref.read(appProvider).jimakuApiKey.trim();
+    final String apiKey = ref
+        .read(preferencesRepositoryProvider)
+        .jimakuApiKey
+        .trim();
     if (apiKey.isEmpty) return;
     setState(() {
       _selectedJimakuEntry = entry;
@@ -1088,6 +980,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   void _selectJimakuLanguage(String? language) {
     setState(() {
       _jimakuPreferredLanguage = language;
+      _jimakuChosenByUser = true;
       _jimakuIndex = JimakuEpisodeIndex.fromFiles(
         _jimakuFiles,
         preferredLanguage: language,
@@ -1134,7 +1027,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 选种用的站点：用户 BT 站里第一个启用、能搜动画的 Nyaa 式站点（与番剧订阅
   /// 服务 `animeSiteProvider` 同一选法）。Fushi 不内置任何 BT 站。
   BtSiteConfig? get _animeSite => ref
-      .read(appProvider)
+      .read(preferencesRepositoryProvider)
       .btSites
       .where(
         (BtSiteConfig site) =>
@@ -1206,328 +1099,175 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     });
   }
 
-  /// 推送下载：暂存字幕 → 落计划 → 推 qBittorrent（失败回滚计划）→ 催一轮 tick。
+  /// [torrent] 作为下载管线资源候选（入队与订阅判据共用这一份）。
+  VideoResourceCandidate _resourceFor(NyaaTorrent torrent) =>
+      NyaaResourceCandidate(
+        torrent,
+        _animeSite?.id ?? kNyaaResourceProviderId,
+        kNyaaResourceProviderDefaultPriority,
+      );
+
+  /// 「下载并订阅」的严格订阅规则；null = 不能订阅。按钮是否可用与 [_push] 实际建订阅
+  /// 用的是这同一个判据：合集没有下一集可追、认不出集号无从定起点、版本证据不够
+  /// （[deriveStrictVideoSubscriptionFilter]：Nyaa 要字幕组 + 分辨率）、订阅服务不在。
+  StrictVideoSubscriptionFilter? _subscriptionFilterFor(NyaaTorrent torrent) {
+    if (torrent.isBatch || torrent.episode == null) return null;
+    if (ref.read(appProvider).downloadCenter.videoDownloadSubscriptionService ==
+        null) {
+      return null;
+    }
+    return deriveStrictVideoSubscriptionFilter(_resourceFor(torrent));
+  }
+
+  /// 入队下载：选中的发布交给下载管线（与发现页资源搜索同一个
+  /// [enqueueLocalVideoDownload]，任务出现在下载页的统一任务列表里）。勾了
+  /// 「下载并订阅」时再按这条发布的版本证据建一条严格订阅（同发现页订阅）。
+  ///
+  /// 字幕**不在这一刻下载**（BUG-1206）：此刻手上只有 Nyaa 标题，包里到底有哪些
+  /// 文件要等种子元数据才知道。勾了字幕就按 best-effort 入队，管线的字幕阶段
+  /// 按包内真实视频文件名逐集反查，集号与条数是事实而非猜测。用户在本页手选过
+  /// Jimaku 条目 / 语言时，这份选择作为钉选（[_subtitlePin]）随任务与订阅落库，
+  /// 管线只在这个条目里对位；没动过就照全局字幕语言自动匹配（Jimaku 在字幕来源里）。
   Future<void> _push({bool subscribe = false}) async {
     final AppModel appModel = ref.read(appProvider);
-    // null（全新用户没进过设置）→ 默认配置（auto：桌面内置引擎，开箱即用）。
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      appModel.qbConnectionConfig,
-    );
     final NyaaTorrent? torrent = _selectedTorrent;
     final AniListMedia? media = _selectedMedia;
     if (!_backendReady) return;
     if (torrent == null || media == null || _pushing) return;
-    final AnimeDownloadPlanStore? store = appModel.animeDownloadPlanStore;
-    if (store == null) {
-      _snack(t.anime_download_store_unavailable);
+    final VideoDownloadPipelineService? pipeline =
+        appModel.downloadCenter.videoDownloadPipelineService;
+    if (pipeline == null) {
+      _snack(t.download_backend_embedded_service_unavailable);
       return;
     }
-    final String planId = torrent.infoHash.trim().toLowerCase();
-    if (planId.isEmpty) {
-      // RSS 缺 infoHash：无法与 qb 列表比对，等于计划无法追踪，直接按失败处理。
-      _snack(t.anime_download_push_failed);
+    if (torrent.infoHash.trim().isEmpty) {
+      // RSS 缺 infoHash：管线按 (后端, infohash) 判重与追踪，缺了无从下载。
+      _snack(t.download_request_failed);
       return;
     }
     // BT 是 P2P：先说明（勾过「不再提示」就跳过），取消 = 这次不下。
     if (!await confirmP2pDownloadNotice(context) || !mounted) return;
+    // 管线把视频整理进受管视频来源：没有落地文件夹就先引导建一个（BUG-1872）。
+    final MediaSourceRow? source = await _targetVideoSource(appModel);
+    if (source == null || !mounted) return;
     // 首次下载：弹一次「上传/做种」提示（默认关上传、询问是否开启+配限速/时长/
     // 分享率）。仅内置引擎相关（外接 qb 自管上传）；展示后置 flag 不再弹。
     await maybeShowTorrentUploadConsent(context, appModel);
     if (!mounted) return;
     setState(() => _pushing = true);
 
-    // ① 字幕**不在这一刻下载**（BUG-1206）。此刻手上只有 Nyaa 标题，包里到底
-    // 有哪些文件要等种子 add 之后引擎给元数据才知道；照标题猜集号会把绝对编号
-    // 条目的字幕配到错季上，还看起来「配好了」。这里只把**意图**（取哪个
-    // Jimaku 条目、优先什么语言）记进计划，真正的反查交给完成钩子
-    // （`AnimeDownloadService._resolveSubtitles` → `JimakuPlanSubtitleResolver`），
-    // 那时按包内真实视频文件名对位，集号与条数都是事实而非猜测。
-    final JimakuEntry? subsEntry = _includeSubs ? _selectedJimakuEntry : null;
-
-    // ② 落计划（先写盘再推 qb，推失败回滚删除）。
-    final AnimeDownloadPlan plan = AnimeDownloadPlan(
-      id: planId,
-      createdAtMs: DateTime.now().millisecondsSinceEpoch,
-      seriesTitle: media.displayTitle,
-      anilistId: media.id,
-      coverUrl: media.coverUrl,
-      torrentTitle: torrent.title,
-      magnet: torrent.magnet,
-      qbCategory: config.category,
-      jimakuEntryId: subsEntry?.id,
-      jimakuEntryName: subsEntry?.name,
-      jimakuLanguage: subsEntry == null ? null : _jimakuPreferredLanguage,
-      subtitleStatus: subsEntry == null
-          ? AnimeDownloadPlan.subtitleNone
-          : AnimeDownloadPlan.subtitlePending,
-    );
-    await store.save(plan);
-
-    // ③ 推种子后端（顺序下载 + 首尾块优先，支持边下边播）。按配置解析后端
-    // （默认桌面走内置 libtorrent 引擎；显式外接才走 qb）——与轮询服务同一
-    // 选择逻辑，不再硬编码 qb。
-    final TorrentBackend backend = appModel.createTorrentBackend(config);
-    bool pushed = false;
+    final VideoMediaReference reference = videoMediaReferenceFromAniList(media);
+    final VideoResourceCandidate resource = _resourceFor(torrent);
+    final VideoDiscoveryDownloadSelection selection =
+        VideoDiscoveryDownloadSelection(
+          media: reference,
+          resource: resource,
+          source: source,
+          subtitlePolicy: _includeSubs
+              ? VideoDownloadSubtitlePolicy.bestEffort
+              : VideoDownloadSubtitlePolicy.none,
+          subtitlePin: _includeSubs ? _subtitlePin : null,
+        );
+    final StrictVideoSubscriptionFilter? filter = subscribe
+        ? _subscriptionFilterFor(torrent)
+        : null;
+    final VideoDownloadBackendTarget target;
     try {
-      await backend.prepareCategory(config.category);
-      pushed = await backend.addTorrent(
-        torrent.magnet,
-        category: config.category,
-        sequential: true,
-        firstLastPiecePrio: true,
-      );
-    } finally {
-      backend.close();
-    }
-    if (!pushed) {
-      await store.delete(planId);
+      target = await appModel.downloadCenter
+          .currentVideoDownloadBackendTarget();
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log('AnimeDownloadDialog.enqueue', error, stack);
       if (mounted) {
         setState(() => _pushing = false);
-        _snack(t.anime_download_push_failed);
+        _snack(t.download_request_failed);
       }
       return;
     }
-    bool subscribed = false;
-    if (subscribe) {
-      final String? releaseGroup = torrent.releaseGroup?.trim();
-      final int? episode = torrent.episode;
-      final AnimeDownloadSubscriptionService? subscriptionService =
-          appModel.animeDownloadSubscriptionService;
-      if (releaseGroup != null &&
-          releaseGroup.isNotEmpty &&
-          episode != null &&
-          !torrent.isBatch &&
-          subscriptionService != null) {
-        await subscriptionService.subscribe(
-          AnimeDownloadSubscription.fromSelection(
-            anilistId: media.id,
-            seriesTitle: media.displayTitle,
-            coverUrl: media.coverUrl,
-            nyaaQuery: _nyaaQueryCtrl.text.trim(),
-            category: switch (_animeSite) {
-              final BtSiteConfig site => _requestCategory(site),
-              null => _category,
-            },
-            trustedOnly: _trustedOnly,
-            releaseGroup: releaseGroup,
-            resolution: torrent.resolution,
-            startAfterEpisode: episode,
-            jimakuEntryId: _includeSubs ? _selectedJimakuEntry?.id : null,
-            jimakuEntryName: _includeSubs ? _selectedJimakuEntry?.name : null,
-            jimakuLanguage: _includeSubs ? _jimakuPreferredLanguage : null,
+    try {
+      await enqueueLocalVideoDownload(
+        pipeline: pipeline,
+        coverUrl: media.coverUrl,
+        selection: selection,
+        target: target,
+      );
+    } on VideoDownloadAlreadyQueued {
+      // 这条发布已经在队列里：只下载就到此为止；要订阅的照样往下建订阅——上次可能
+      // 正是订阅没建成（下面的失败分支），用户再点一次「下载并订阅」就是在补它。
+      if (filter == null) {
+        if (mounted) {
+          setState(() => _pushing = false);
+          _snack(t.download_selection_already_queued);
+        }
+        return;
+      }
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log('AnimeDownloadDialog.enqueue', error, stack);
+      if (mounted) {
+        setState(() => _pushing = false);
+        _snack(t.download_request_failed);
+      }
+      return;
+    }
+    // 判据与按钮可用性同源（[_subscriptionFilterFor]）：按钮能点，这里就一定建。
+    final VideoDownloadSubscriptionService? subscriptionService =
+        appModel.downloadCenter.videoDownloadSubscriptionService;
+    if (filter != null && subscriptionService != null) {
+      try {
+        await createLocalVideoDownloadSubscription(
+          database: appModel.database,
+          reference: reference,
+          coverUrl: media.coverUrl,
+          selection: VideoDiscoverySubscriptionSelection(
+            download: selection,
+            filter: filter,
+            startAfterEpisode: torrent.episode,
           ),
+          target: target,
+          searchQuery: _nyaaQueryCtrl.text.trim().isEmpty
+              ? null
+              : _nyaaQueryCtrl.text.trim(),
+          checkNow: subscriptionService.checkNow,
         );
-        subscribed = true;
+      } on Exception catch (error, stack) {
+        // 任务已经入队，只是订阅没建成：说清楚，并留在对话框里让用户再点一次补订阅
+        // （再点时入队报「已在队列」，上面放行到这里）。
+        ErrorLogService.instance.log(
+          'AnimeDownloadDialog.subscribe',
+          error,
+          stack,
+        );
+        if (mounted) {
+          setState(() => _pushing = false);
+          _snack(t.download_subscription_create_failed_queued);
+        }
+        return;
       }
     }
-    unawaited(appModel.animeDownloadService?.tick());
     if (!mounted) return;
-    // 说清字幕的时序：选了条目就必然还没下，别让用户以为「推送时字幕已经拿好」。
-    final String pushedMessage = subscribed
+    // 说清字幕的时序：勾了字幕就必然还没下，别让用户以为「推送时字幕已经拿好」。
+    final String pushedMessage = filter != null
         ? t.download_subscription_created
         : t.anime_download_pushed;
     _snack(
-      subsEntry == null
-          ? pushedMessage
-          : '$pushedMessage · ${t.anime_download_subs_deferred}',
+      _includeSubs
+          ? '$pushedMessage · ${t.anime_download_subs_deferred}'
+          : pushedMessage,
     );
-    // BUG-1006：embedded（下载页内联）没有对话框可关——无条件 pop 会把宿主
-    // 路由（下载 tab 页/整个页面栈）弹掉。独立对话框才 pop；内联模式复位回
-    // 搜番初始阶段并刷新任务区（对照 [_pushGeneric] 成功后的节奏）。
-    if (!widget.embedded) {
-      Navigator.pop(context);
-      return;
-    }
-    setState(() {
-      _pushing = false;
-      _selectedTorrent = null;
-      _chosenSubs = const <(int?, JimakuFile)>[];
-      _selectedMedia = null;
-      _torrents = const <NyaaTorrent>[];
-      _torrentsLoaded = false;
-    });
-    await _reloadPlans();
+    Navigator.pop(context);
   }
 
-  // ------------------------------------------------------------ 下载任务区
-
-  Future<void> _reloadPlans() async {
-    final int generation = ++_planLoadGeneration;
-    final AnimeDownloadPlanStore? store = ref
-        .read(appProvider)
-        .animeDownloadPlanStore;
-    if (store == null) {
-      widget.onTaskPresenceChanged?.call(false);
-      return;
-    }
-    final List<AnimeDownloadPlan> plans = await store.loadAll();
-    if (!mounted || generation != _planLoadGeneration) return;
-    // loadAll 按创建时间升序；展示新的在上。
-    setState(() => _plans = plans.reversed.toList(growable: false));
-    widget.onTaskPresenceChanged?.call(plans.isNotEmpty);
-  }
-
-  Future<void> _refreshPlans() async {
-    await _reloadPlans();
-    unawaited(ref.read(appProvider).animeDownloadService?.tick());
-  }
-
-  /// 删除旧番剧计划：与 v78 任务面板同一确认框（正文 + 「同时删除已下载文件」）。
-  /// 以前这里没有确认框、也从不删文件；勾选后经后端 `removeTorrent(deleteFiles)` 删
-  /// 数据，并把已入库、指向这些文件的视频行一并清掉（否则库里留下一排打不开的壳）。
-  /// 单条删除：弹确认框问「要不要连文件一起删」，再走 [_deletePlanResolved]。
-  Future<void> _deletePlan(AnimeDownloadPlan plan) async {
-    final AppModel appModel = ref.read(appProvider);
-    if (appModel.animeDownloadPlanStore == null) return;
-    final AnimeDownloadService? service = appModel.animeDownloadService;
-    // 「同时删除已下载文件」只在真兑现得了时才摆出来：删数据只能由下载后端执行，
-    // 没有 service 或后端没配好时勾了也只会静默丢弃（与两个删除确认框里
-    // 「兑现不了就不显示」同一纪律）。
-    final bool canDeleteFiles =
-        service != null &&
-        effectiveTorrentConfig(appModel.qbConnectionConfig).isConfigured;
-    final bool? deleteFiles = await showDownloadTaskDeleteConfirm(
-      context,
-      title: plan.seriesTitle.isNotEmpty ? plan.seriesTitle : plan.torrentTitle,
-      keySuffix: plan.id,
-      offerDeleteFiles: canDeleteFiles,
-    );
-    if (deleteFiles == null || !mounted) return;
-    await _deletePlanResolved(plan, deleteFiles: deleteFiles);
-  }
-
-  /// 删除的执行体：**不弹任何确认框**，[deleteFiles] 由调用方定好。
-  /// 批量删除对一整批只问一次，之后逐条走这里。
-  Future<void> _deletePlanResolved(
-    AnimeDownloadPlan plan, {
-    required bool deleteFiles,
-  }) async {
-    final AppModel appModel = ref.read(appProvider);
-    final AnimeDownloadPlanStore? store = appModel.animeDownloadPlanStore;
-    if (store == null) return;
-    final AnimeDownloadService? service = appModel.animeDownloadService;
-    if (service == null) {
-      await store.delete(plan.id);
-    } else {
-      final AnimeDownloadPlanDeleteResult result = await service.deletePlan(
-        plan.id,
-        deleteFiles: deleteFiles,
-        onFilesDeleted: (List<String> videoAbsolutePaths) async {
-          final VideoBookRepository repo = VideoBookRepository(
-            appModel.database,
-          );
-          bool any = false;
-          // 整表只读一次建查表，不逐个文件 findByVideoPath（每次都整表读 + 逐行
-          // 归一）。同一行只删一次：不同写法的路径可能归一到同一行。
-          final VideoPathIndex index = await repo.videoPathIndex();
-          final Set<String> deleted = <String>{};
-          for (final String path in videoAbsolutePaths) {
-            final VideoBookRow? row = index.find(path);
-            if (row == null || !deleted.add(row.bookUid)) continue;
-            await repo.deleteVideoBookAndReclaimAssets(
-              row.bookUid,
-              compactDatabase: false,
-            );
-            any = true;
-          }
-          if (any) {
-            await repo.compactAfterVideoDeleteBestEffort();
-            appModel.database.notifyVideoLibraryChanged();
-          }
-        },
-      );
-      // 勾了删文件却没删成（后端离线 / 摘种子失败）必须说出来：计划行已经消失，
-      // 用户不会再有第二次机会发现盘上的数据还在。
-      if (deleteFiles && !result.filesDeleted && mounted) {
-        FushiToast.show(
-          msg: t.download_task_delete_files_failed,
-          severity: ToastSeverity.warning,
-        );
-      }
-    }
-    await _reloadPlans();
-  }
-
-  /// TODO-1961-e：改名 / 移动入口。
-  ///
-  /// 为什么必须在 app 里做：引擎按自己记的路径读盘上传，用户在资源管理器里改名
-  /// 之后 app 收不到任何通知，等下一轮轮询时文件已经不见了 —— 那种情况**永远**
-  /// 救不回来。走这里则由引擎自己改（做种不断），库路径同步迁移。
-  Future<void> _relocatePlan(AnimeDownloadPlan plan) async {
-    final AppModel appModel = ref.read(appProvider);
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      appModel.qbConnectionConfig,
-    );
-    // 先拿这个种子的当前快照（save_path + 文件列表）：改名要文件下标与旧相对
-    // 路径，移动要旧 save_path，都得从后端现问，不能猜。
-    final TorrentBackend backend = appModel.createTorrentBackend(config);
-    TorrentSnapshot? snapshot;
-    List<TorrentFileEntry> files = const <TorrentFileEntry>[];
-    try {
-      snapshot = await findTorrentByHash(
-        backend,
-        plan.id,
-        category: config.category,
-      );
-      if (snapshot != null) files = await backend.listFiles(snapshot.hash);
-    } catch (_) {
-      snapshot = null;
-    } finally {
-      backend.close();
-    }
-    if (!mounted) return;
-    if (snapshot == null || snapshot.savePath.isEmpty) {
-      _snack(t.anime_download_relocate_no_files);
-      return;
-    }
-
-    final _RelocateChoice? choice = await showAppDialog<_RelocateChoice>(
-      context: context,
-      builder: (BuildContext context) =>
-          _RelocateDialog(snapshot: snapshot!, files: files),
-    );
-    if (choice == null || !mounted) return;
-
-    final DownloadRelocateService service = appModel.downloadRelocateService;
-    final RelocateOutcome outcome = choice.isMove
-        ? await service.moveTorrent(
-            infoHash: plan.id,
-            backendSaveRoot: snapshot.savePath,
-            newLocalSaveRoot: choice.value,
-          )
-        : await service.renameFile(
-            infoHash: plan.id,
-            fileIndex: choice.fileIndex!,
-            currentRelativePath: choice.currentRelativePath!,
-            newRelativePath: choice.value,
-            backendSaveRoot: snapshot.savePath,
-          );
-    if (!mounted) return;
-    switch (outcome.status) {
-      case RelocateStatus.success:
-        _snack(t.anime_download_relocate_ok(rows: '${outcome.rowsMigrated}'));
-      case RelocateStatus.unchanged:
-        break;
-      case RelocateStatus.engineFailed:
-        _snack(
-          t.anime_download_relocate_engine_failed(reason: outcome.error ?? ''),
-        );
-      case RelocateStatus.libraryFailed:
-        _snack(
-          t.anime_download_relocate_library_failed(reason: outcome.error ?? ''),
-        );
-    }
-    await _reloadPlans();
-  }
-
-  /// 「边下边播」：不等下载完成，立即按计划入库（qb 元数据就绪即可流式播放）。
-  Future<void> _playNow(AnimeDownloadPlan plan) async {
-    final bool ok =
-        await ref.read(appProvider).animeDownloadService?.importNow(plan.id) ??
-        false;
-    if (!mounted) return;
-    _snack(ok ? t.anime_download_play_now_ok : t.anime_download_play_now_fail);
-    if (ok) await _reloadPlans();
+  /// 视频落地的受管来源（[DownloadCenterHost.defaultVideoDownloadSource]）；一个都没有时
+  /// 引导新建，仍没有就提示并返回 null。
+  Future<MediaSourceRow?> _targetVideoSource(AppModel appModel) async {
+    final MediaSourceRow? existing = await appModel.downloadCenter
+        .defaultVideoDownloadSource();
+    if (existing != null) return existing;
+    if (!mounted) return null;
+    if (!await promptManagedVideoSourceSetup(context: context)) return null;
+    final MediaSourceRow? created = await appModel.downloadCenter
+        .defaultVideoDownloadSource();
+    if (created == null && mounted) _snack(t.download_no_managed_video_source);
+    return created;
   }
 
   // ---------------------------------------------------------------- 渲染
@@ -1542,23 +1282,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     if (done && mounted) setState(() {});
   }
 
-  /// 后端没就绪时的统一出口：**先弹引导**再决定要不要继续，而不是甩一句
-  /// 「请先配置下载后端」把动作丢掉。返回 true = 现在可以继续原动作。
-  Future<bool> _ensureBackendReady() async {
-    if (torrentBackendReady(ref.read(appProvider))) return true;
-    await _openBackendSetup();
-    if (!mounted) return false;
-    return torrentBackendReady(ref.read(appProvider));
-  }
-
-  /// 「去设置」：embedded 由下载页回调切页内设置面板；独立对话框（视频页入口）
-  /// push 下载页并直落设置面板——两个入口都能一键走到配置，不再让新用户死路。
+  /// 「去设置」：push 下载页并直落设置面板，一键走到配置，不让新用户死路。
   void _openBackendSettings() {
-    final VoidCallback? onOpenSettings = widget.onOpenSettings;
-    if (onOpenSettings != null) {
-      onOpenSettings();
-      return;
-    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (BuildContext context) => const BrowseDownloadSettingsPage(),
@@ -1618,9 +1343,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
         color: neutral.background,
-        // Apple：不可交互小标签是 systemFill 灰胶囊（与 FushiTag 同口径）；
-        // M3E 小件圆角 8（corner-small）。
-        borderRadius: BorderRadius.circular(isGlassDesign(context) ? 999 : 8),
+        borderRadius: fushiNeutralTagRadius(context),
         // eink：底色随 surface 塌缩成背景色，无边即隐形——补 1px 描边。
         border: isEinkTheme(context)
             ? Border.all(color: theme.colorScheme.outline)
@@ -1645,8 +1368,6 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _buildGenericMagnetSection(theme),
-        const SizedBox(height: 8),
         Row(
           children: <Widget>[
             Expanded(
@@ -1667,160 +1388,6 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         Expanded(child: _buildAnimeResults(theme)),
       ],
     );
-  }
-
-  /// 通用下载区（折叠）：粘贴磁力链接 + 选内容类型（自动/视频/书）+ 直接下载，
-  /// 不经番剧搜索流程。可下书、视频等任意种子；完成后按类型自动入库
-  /// （视频→视频库、epub→阅读库）。
-  Widget _buildGenericMagnetSection(ThemeData theme) {
-    // M3E：独立填充卡（圆角 20，FushiCard 默认填充色；Apple 落 inset grouped
-    // 分组底），行首是形状底图标，与下面的结果分段卡同一语汇。
-    return FushiCard(
-      margin: EdgeInsets.zero,
-      padding: EdgeInsets.zero,
-      pressScale: false,
-      child: FushiExpansionTile(
-        dense: true,
-        shape: const Border(),
-        collapsedShape: const Border(),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        leading: const FushiListLeadingIcon(
-          FushiIcons.link,
-          size: 32,
-          iconSize: 18,
-        ),
-        title: Text(t.anime_download_generic_title),
-        children: <Widget>[
-          FushiTextFieldControl(
-            controller: _magnetCtrl,
-            minLines: 1,
-            maxLines: 2,
-            keyboardType: TextInputType.url,
-            decoration: InputDecoration(
-              labelText: t.anime_download_generic_hint,
-              isDense: true,
-            ),
-          ),
-          const SizedBox(height: 8),
-          _buildGenericKindRow(context),
-        ],
-      ),
-    );
-  }
-
-  /// 内容类型分段条 + 下载按钮。
-  ///
-  /// BUG-1184：原本是 `Row(Expanded(SegmentedButton 三段), 下载按钮)`。下载按钮不可
-  /// 压缩，分段条拿到的是「剩余宽/3」——360dp 上每段只剩约 48px，`自动/视频/书`
-  /// 三个标签全被裁成半个字。这里按**估算宽度**（随文案与文字缩放变化，不写死断点）
-  /// 判断放不放得下：放得下维持原来的一行；放不下就让分段条独占一行、按钮换到下一
-  /// 行右对齐，两者都保持完整可读。分段条本身走 [FushiSegmentedStrip]，即使单独
-  /// 一行仍不够宽也是横向滚动而非裁字。
-  Widget _buildGenericKindRow(BuildContext context) {
-    final List<ButtonSegment<String>> segments = <ButtonSegment<String>>[
-      ButtonSegment<String>(
-        value: AnimeDownloadPlan.kindAuto,
-        label: Text(t.anime_download_kind_auto),
-      ),
-      ButtonSegment<String>(
-        value: AnimeDownloadPlan.kindVideo,
-        label: Text(t.anime_download_kind_video),
-      ),
-      ButtonSegment<String>(
-        value: AnimeDownloadPlan.kindBook,
-        label: Text(t.anime_download_kind_book),
-      ),
-    ];
-    final Widget strip = FushiSegmentedStrip<String>(
-      segments: segments,
-      selected: _genericKind,
-      onChanged: (String kind) {
-        if (_pushingGeneric) return;
-        setState(() => _genericKind = kind);
-      },
-      style: const ButtonStyle(visualDensity: VisualDensity.compact),
-    );
-    final Widget button = FushiFilledButton.icon(
-      onPressed: (!_genericPushEnabled || _pushingGeneric)
-          ? null
-          : _pushGeneric,
-      icon: const FushiIcon(FushiIcons.download, size: 18),
-      label: Text(t.anime_download_generic_download),
-    );
-
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        // 分段条 / 按钮标签都是 labelLarge（M3 baseline 14）。
-        final double fontSize = context.fushiType.labelLarge.fontSize ?? 14.0;
-        final double textScale = MediaQuery.textScalerOf(context).scale(1);
-        final double stripWidth = estimateSegmentedStripWidth(
-          segmentLabels: segments
-              .map<String?>(
-                (ButtonSegment<String> s) =>
-                    s.label is Text ? (s.label! as Text).data : null,
-              )
-              .toList(growable: false),
-          segmentHasIcon: segmentedStripIconFlags<String>(segments),
-          fontSize: fontSize,
-          textScaleFactor: textScale,
-          metrics: SegmentedStripMetrics.of(context),
-        );
-        // 下载按钮：图标 18 + 图标/文字间距与左右内边距合计约 46，再加标签字形宽
-        // （与 estimateSegmentedStripWidth 同一套保守的 CJK 倾向估算）。
-        final double buttonWidth =
-            46 +
-            t.anime_download_generic_download.length * fontSize * textScale;
-        final bool fitsOneRow =
-            constraints.maxWidth.isFinite &&
-            stripWidth + 8 + buttonWidth <= constraints.maxWidth;
-        if (fitsOneRow) {
-          return Row(
-            children: <Widget>[
-              Expanded(child: strip),
-              const SizedBox(width: 8),
-              button,
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            strip,
-            const SizedBox(height: 8),
-            Align(alignment: Alignment.centerRight, child: button),
-          ],
-        );
-      },
-    );
-  }
-
-  /// 通用磁力推送：走共享 [pushGenericMagnet]（首用同意 → 解析 → 落计划 →
-  /// 推后端），与独立下载页同一逻辑。
-  Future<void> _pushGeneric() async {
-    if (_pushingGeneric) return;
-    final AppModel appModel = ref.read(appProvider);
-    if (!await confirmP2pDownloadNotice(context) || !mounted) return;
-    setState(() => _pushingGeneric = true);
-    DownloadExecutionUnreachable? unreachable;
-    final GenericPushOutcome outcome = await pushGenericMagnet(
-      context: context,
-      appModel: appModel,
-      magnet: _magnetCtrl.text,
-      contentKind: _genericKind,
-      // 远端按域入库只认发现页四域；「自动 / 视频」在 host 上都是视频任务。
-      discoveryKind: _genericKind == AnimeDownloadPlan.kindBook
-          ? DiscoveryMediaKind.novel
-          : null,
-      onRemoteUnreachable: (DownloadExecutionUnreachable u) => unreachable = u,
-    );
-    if (!mounted) return;
-    setState(() => _pushingGeneric = false);
-    _snack(genericPushMessage(outcome, unreachable: unreachable));
-    if (outcome.isSuccess) {
-      _magnetCtrl.clear();
-      await _reloadPlans();
-    }
   }
 
   /// 出错态：一句提示 + 重试按钮（区分「出错/超时」与「真无结果」）。
@@ -2448,13 +2015,9 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         Builder(
           builder: (BuildContext context) {
             final NyaaTorrent torrent = _selectedTorrent!;
-            final String? group = torrent.releaseGroup?.trim();
-            final bool canSubscribe =
-                !torrent.isBatch &&
-                torrent.episode != null &&
-                group != null &&
-                group.isNotEmpty &&
-                ref.read(appProvider).animeDownloadSubscriptionService != null;
+            final StrictVideoSubscriptionFilter? subscriptionFilter =
+                _subscriptionFilterFor(torrent);
+            final bool canSubscribe = subscriptionFilter != null;
             final Widget progressIcon = _pushing
                 ? const SizedBox(
                     width: 16,
@@ -2488,26 +2051,15 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  canSubscribe
+                  subscriptionFilter != null
                       ? t.download_subscription_choice_hint(
-                          group: group,
-                          resolution: torrent.resolution ?? '-',
+                          group: subscriptionFilter.releaseGroup ?? '-',
+                          resolution: subscriptionFilter.resolution ?? '-',
                         )
                       : t.download_subscription_unavailable_hint,
                   textAlign: TextAlign.end,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                if (canSubscribe && _selectedJimakuEntry != null)
-                  Text(
-                    '${t.video_jimaku_source}: '
-                    '${_selectedJimakuEntry!.name}'
-                    '${_jimakuPreferredLanguage == null ? '' : ' · '
-                              '${jimakuLanguageLabel(_jimakuPreferredLanguage!)}'}',
-                    textAlign: TextAlign.end,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
               ],
             );
           },
@@ -2725,8 +2277,8 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     // 按内容撑高（否则嵌套两层滚动，且高度不足时条目根本不构建 → 用户看不见）。
     // M3E：分段卡（首尾大圆角、行间 2）；行首集号放进 secondaryContainer 圆底。
     final ColorScheme scheme = theme.colorScheme;
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
+    final _EpisodeBadgeColors badge = _EpisodeBadgeColors.of(context);
     return FushiEntranceScope(
       replayKey: _chosenSubs,
       child: FushiGroupedList(
@@ -2747,18 +2299,14 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: glass || eink ? null : scheme.secondaryContainer,
+                        color: badge.background,
                         border: eink ? Border.all(color: scheme.outline) : null,
                       ),
                       child: Text(
                         episode == null ? '—' : '$episode',
                         textAlign: TextAlign.center,
                         style: context.fushiType.labelMediumEmphasized.tabular
-                            .copyWith(
-                              color: glass || eink
-                                  ? scheme.onSurfaceVariant
-                                  : scheme.onSecondaryContainer,
-                            ),
+                            .copyWith(color: badge.foreground),
                       ),
                     ),
                     title: Text(file.name, style: theme.textTheme.bodySmall),
@@ -2774,660 +2322,9 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     );
   }
 
-  // ---- 下载任务折叠区 ----
-
-  Widget _buildTasksSection(ThemeData theme) {
-    return FushiExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      shape: const Border(),
-      collapsedShape: const Border(),
-      leading: const FushiListLeadingIcon(
-        FushiIcons.downloading,
-        size: 32,
-        iconSize: 18,
-      ),
-      title: Text(
-        '${t.anime_download_tasks} (${_plans.length})',
-        style: theme.textTheme.titleSmall,
-      ),
-      onExpansionChanged: (bool expanded) {
-        if (expanded) unawaited(_reloadPlans());
-      },
-      children: <Widget>[
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 200),
-          child: _plans.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: FushiInlineNotice(
-                    icon: FushiIcons.downloading,
-                    message: t.anime_download_no_tasks,
-                  ),
-                )
-              : FushiEntranceScope(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: _plans.length,
-                    itemBuilder: fushiStaggeredItemBuilder(
-                      (BuildContext context, int i) => FushiGroupedListItem(
-                        key: ValueKey<String>('anime-plan:${_plans[i].id}'),
-                        index: i,
-                        count: _plans.length,
-                        // 行本身内边距 4（它也嵌在统一任务卡的详情里），进分段卡再补 8。
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: _buildPlanRow(theme, _plans[i]),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-        ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FushiTextButton.icon(
-            onPressed: _refreshPlans,
-            icon: const FushiIcon(FushiIcons.refresh, size: 18),
-            label: Text(t.anime_download_refresh),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 重试失败的计划：重推同一 magnet 走现有推送路径（prepareCategory +
-  /// addTorrent 顺序/首尾块优先），成功后计划复位 downloading（重置计时，
-  /// torrent-missing 超时从头算）。addTorrent 报失败但种子已在后端列表
-  /// （入库失败类重试的常态——重复添加被后端拒绝）也算在下，交回轮询重走完成流程。
-  /// 批量路径专用的暂停/恢复：失败**抛错**而不是弹 SnackBar。
-  ///
-  /// _togglePausePlan 在后端拒绝时只 _snack 一句就 return，对单条是合适的，但批量
-  /// 走它会变成「先排队弹 10 条『操作失败』，最后再弹一条『已处理 10 项』」——
-  /// 既刷屏又把失败计数骗成 0。抛出来交给 runDownloadTaskBatch 聚合。
-  Future<void> _batchPausePlan(
-    AnimeDownloadPlan plan, {
-    required bool pause,
-  }) async {
-    if (!await _ensureBackendReady()) {
-      throw StateError('torrent backend unavailable');
-    }
-    final AppModel appModel = ref.read(appProvider);
-    final RoutedTorrentBackend backend = appModel.createTorrentBackend(
-      effectiveTorrentConfig(appModel.qbConnectionConfig),
-    );
-    try {
-      // 闸门问种子所在的那台（auto 落点翻转后旧任务可能在另一台上）。
-      switch (await setTorrentPaused(backend, plan.id, pause: pause)) {
-        case TorrentPauseOutcome.done:
-          break;
-        case TorrentPauseOutcome.unsupported:
-          throw StateError('backend does not support pause control');
-        case TorrentPauseOutcome.rejected:
-          throw StateError('backend rejected pause/resume');
-      }
-    } finally {
-      backend.close();
-    }
-    await _reloadPlans();
-  }
-
-  /// 批量路径专用的重试：后端没准备好时抛错而不是静默 return。
-  Future<void> _batchRetryPlan(AnimeDownloadPlan plan) async {
-    if (!await _ensureBackendReady()) {
-      throw StateError('torrent backend unavailable');
-    }
-    await _retryPlan(plan);
-  }
-
-  /// 统一下载列表里一条 legacy 计划支持的批量动作。
-  ///
-  /// 四项在服务层本来就齐（pauseTorrent/resumeTorrent、_retryPlan 重新 addTorrent、
-  /// deletePlan 含 deleteFiles），此前只是 [DownloadTaskEntry] 上没有槽位可填。
-  /// 不填 setPriority：torrent 后端只有**文件级** priority，没有任务级调度优先级，
-  /// 硬凑一个只会让批量「设为高优先级」对 legacy 行静默无效。
-  DownloadTaskActions _planActions(
-    AnimeDownloadPlan plan,
-    DownloadTaskStats? stats,
-  ) {
-    final AppModel appModel = ref.read(appProvider);
-    final bool imported = plan.status == AnimeDownloadPlan.statusImported;
-    final bool failed = plan.status == AnimeDownloadPlan.statusFailed;
-    final TorrentPhase? observed = stats?.phase;
-    final bool paused = observed == TorrentPhase.paused;
-    // 后端不支持暂停控制时两个槽位都留 null——摆出来点了没反应比没有更糟。
-    final bool pauseCapable = !imported && !failed && _pauseCapableFor(plan);
-    // 计划仓库没装配（Profile 切换中 / 初始化未完成）时 _deletePlanResolved 会
-    // 静默 return，批量却会把它记成「已处理」。删不了就别填槽位。
-    final bool canDelete = appModel.animeDownloadPlanStore != null;
-    // 删磁盘数据只能由下载后端执行，判据与单条删除确认框逐字一致。
-    final bool canDeleteFiles =
-        canDelete &&
-        appModel.animeDownloadService != null &&
-        effectiveTorrentConfig(appModel.qbConnectionConfig).isConfigured;
-    return DownloadTaskActions(
-      // pause / resume 都排除 failed：卡片上的暂停/恢复只在 downloading 时渲染
-      // （见 _buildPlanRowInner），批量比卡片宽会变成「卡片上没有、批量却能做」。
-      pause: pauseCapable && !imported && !failed && !paused
-          ? () => _batchPausePlan(plan, pause: true)
-          : null,
-      resume: pauseCapable && !imported && !failed && paused
-          ? () => _batchPausePlan(plan, pause: false)
-          : null,
-      retry: failed ? () => _batchRetryPlan(plan) : null,
-      delete: canDelete
-          ? ({required bool deleteFiles}) =>
-                _deletePlanResolved(plan, deleteFiles: deleteFiles)
-          : null,
-      deletesFiles: canDeleteFiles,
-    );
-  }
-
-  Future<void> _retryPlan(AnimeDownloadPlan plan) async {
-    if (!await _ensureBackendReady()) return;
-    final AppModel appModel = ref.read(appProvider);
-    final AnimeDownloadPlanStore? store = appModel.animeDownloadPlanStore;
-    if (store == null) {
-      _snack(t.anime_download_store_unavailable);
-      return;
-    }
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      appModel.qbConnectionConfig,
-    );
-    final TorrentBackend backend = appModel.createTorrentBackend(config);
-    bool pushed = false;
-    try {
-      await backend.prepareCategory(config.category);
-      pushed = await backend.addTorrent(
-        plan.magnet,
-        category: config.category,
-        sequential: true,
-        firstLastPiecePrio: true,
-      );
-      if (!pushed) {
-        pushed =
-            await findTorrentByHash(
-              backend,
-              plan.id,
-              category: config.category,
-            ) !=
-            null;
-      }
-    } finally {
-      backend.close();
-    }
-    if (!pushed) {
-      _snack(t.anime_download_push_failed);
-      return;
-    }
-    await store.save(
-      plan.copyWith(
-        status: AnimeDownloadPlan.statusDownloading,
-        createdAtMs: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
-    unawaited(appModel.animeDownloadService?.tick());
-    _snack(t.anime_download_pushed);
-    await _reloadPlans();
-  }
-
-  /// TODO-2481：这颗种子所在的那台后端是否支持暂停/恢复（内置引擎老 DLL 缺原语时
-  /// 缺席）。问的是种子所在那台（[RoutedTorrentBackend.capabilitiesOf]），不是新任务
-  /// 落点那一台：`auto` 落点翻转后，落点是能力全齐的 qB、种子却在旧 DLL 的内置引擎上
-  /// 时，按落点放行的暂停只会被后端拒绝。不认识的种子按落点答（新任务就投在那里）。
-  ///
-  /// 能力是种子所在后端的运行期事实，对话框生命周期内按计划缓存；还没问到时先当
-  /// 不支持（不摆按钮），后台一批问完再刷新。
-  final Map<String, bool> _pauseCapableByPlan = <String, bool>{};
-  final Set<String> _pauseProbeQueued = <String>{};
-  bool _pauseProbeScheduled = false;
-
-  bool _pauseCapableFor(AnimeDownloadPlan plan) {
-    final bool? cached = _pauseCapableByPlan[plan.id];
-    if (cached != null) return cached;
-    if (!_backendReady) return false;
-    if (_pauseProbeQueued.add(plan.id) && !_pauseProbeScheduled) {
-      _pauseProbeScheduled = true;
-      // build 期间只登记，问后端放到这一帧之后，同一帧里的计划合成一批。
-      scheduleMicrotask(() => unawaited(_probePauseCapable()));
-    }
-    return false;
-  }
-
-  Future<void> _probePauseCapable() async {
-    _pauseProbeScheduled = false;
-    final List<String> ids = _pauseProbeQueued.toList(growable: false);
-    _pauseProbeQueued.clear();
-    if (ids.isEmpty || !mounted) return;
-    final AppModel appModel = ref.read(appProvider);
-    // 偏好在初始化后直接读（本页只在初始化完成后出现），不放进下面接住一切失败的 try：
-    // 那里只兜后端构造与探测本身的失败。
-    final QbConnectionConfig config = effectiveTorrentConfig(
-      appModel.qbConnectionConfig,
-    );
-    RoutedTorrentBackend? backend;
-    Map<String, bool> resolved;
-    try {
-      backend = appModel.createTorrentBackend(config);
-      resolved = await probeTorrentPauseSupport(backend, ids);
-    } on Object catch (error, stack) {
-      // 问不出来就按不支持记下（不摆按钮），不留成未处理的异步错误、也不在下一次
-      // build 里反复重问。与种子详情定不出后端时同一口径。
-      ErrorLogService.instance.log(
-        'AnimeDownloadDialog.probePauseCapable',
-        error,
-        stack,
-      );
-      resolved = <String, bool>{for (final String id in ids) id: false};
-    } finally {
-      backend?.close();
-    }
-    if (!mounted) return;
-    setState(() => _pauseCapableByPlan.addAll(resolved));
-  }
-
-  /// TODO-2481：暂停/恢复单个任务；成功即踢一轮 tick 刷新快照与状态文本。
-  Future<void> _togglePausePlan(
-    AnimeDownloadPlan plan, {
-    required bool pause,
-  }) async {
-    if (!await _ensureBackendReady()) return;
-    final AppModel appModel = ref.read(appProvider);
-    final RoutedTorrentBackend backend = appModel.createTorrentBackend(
-      effectiveTorrentConfig(appModel.qbConnectionConfig),
-    );
-    TorrentPauseOutcome outcome;
-    try {
-      // 按钮只在能暂停时才摆，但缓存的能力位可能过期：动作前按种子所在那台再过一次闸门。
-      outcome = await setTorrentPaused(backend, plan.id, pause: pause);
-    } finally {
-      backend.close();
-    }
-    if (outcome != TorrentPauseOutcome.done) {
-      _snack(t.download_task_toggle_failed);
-      return;
-    }
-    unawaited(appModel.animeDownloadService?.tick());
-  }
-
-  /// TODO-2481：显示状态 → i18n 文案；unknown 返回 null（该段不渲染）。
-  String? _torrentStatusLabel(TorrentPhase status) {
-    return switch (status) {
-      TorrentPhase.downloading => t.download_task_status_downloading,
-      TorrentPhase.seeding => t.download_task_status_seeding,
-      TorrentPhase.finished => t.download_task_status_completed,
-      TorrentPhase.paused => t.download_task_status_paused,
-      TorrentPhase.queued => t.download_task_status_queued,
-      TorrentPhase.stalled => t.download_task_status_stalled,
-      TorrentPhase.checking => t.download_task_status_checking,
-      TorrentPhase.metadata => t.download_task_status_metadata,
-      TorrentPhase.moving => t.download_task_status_moving,
-      TorrentPhase.error => t.download_task_status_error,
-      TorrentPhase.unknown => null,
-    };
-  }
-
-  /// 单条任务行（[FushiListItem] compact，自动接焦点系统）。
-  ///
-  /// - 下载中：轮询服务透传的真实进度（[AnimeDownloadService.downloadProgress]）
-  ///   渲染确定进度环 + 行内百分比；进度未知（服务未接/后端未上列表）回退
-  ///   不定进度环。eink 一律静态图标（转圈=墨水屏残影）。
-  /// - 失败：failReason 直接显示为 subtitle 第二行（error 色，触屏/键盘/手柄
-  ///   可读，不再只藏 hover Tooltip）+ trailing 重试按钮。
-  Widget _buildPlanRow(ThemeData theme, AnimeDownloadPlan plan) {
-    if (plan.status == AnimeDownloadPlan.statusDownloading) {
-      final AnimeDownloadService? service = ref
-          .read(appProvider)
-          .animeDownloadService;
-      if (service != null) {
-        // BUG-1296：百分比与确定进度环只认 [AnimeDownloadService.downloadProgress]
-        // ——它是恒发布的规范通道。BUG-1294 的速度/流量走 downloadStats，只是**增强
-        // 位**：拿不到观测值时少一截后缀即可，不能把百分比一起吞掉（`_importNowUnlocked`
-        // 那条路径就会短暂只发进度不发观测值）。
-        return ValueListenableBuilder<Map<String, double>>(
-          valueListenable: service.downloadProgress,
-          builder: (BuildContext context, Map<String, double> progress, _) =>
-              ValueListenableBuilder<Map<String, DownloadTaskStats>>(
-                valueListenable: service.downloadStats,
-                builder:
-                    (
-                      BuildContext context,
-                      Map<String, DownloadTaskStats> stats,
-                      _,
-                    ) => _buildPlanRowInner(
-                      theme,
-                      plan,
-                      progress[plan.id],
-                      stats[plan.id],
-                    ),
-              ),
-        );
-      }
-    }
-    return _buildPlanRowInner(theme, plan, null, null);
-  }
-
-  Widget _buildPlanRowInner(
-    ThemeData theme,
-    AnimeDownloadPlan plan,
-    double? progress,
-    DownloadTaskStats? stats,
-  ) {
-    final ColorScheme scheme = theme.colorScheme;
-    final bool eink = isEinkTheme(context);
-    final bool downloading = plan.status == AnimeDownloadPlan.statusDownloading;
-    final bool failed = plan.status == AnimeDownloadPlan.statusFailed;
-    // M3E 行首：状态落在形状底色块里——完成 = primary 圆、失败 = error 色块
-    // （Apple 落系统绿 / 系统红方块）；下载中是同尺寸的进度环（确定 / 不定），
-    // 墨水屏一律静态图标（转圈 = 墨水屏残影）。
-    final Widget statusIcon = switch (plan.status) {
-      AnimeDownloadPlan.statusImported => FushiListLeadingIcon(
-        FushiIcons.success,
-        size: 36,
-        iconSize: 20,
-        tone: isGlassDesign(context)
-            ? FushiCardTone.tertiary
-            : FushiCardTone.primary,
-      ),
-      AnimeDownloadPlan.statusFailed => const FushiListLeadingIcon(
-        FushiIcons.error,
-        size: 36,
-        iconSize: 20,
-        tone: FushiCardTone.error,
-        shape: FushiLeadingShape.square,
-      ),
-      _ =>
-        eink
-            ? const FushiListLeadingIcon(
-                FushiIcons.downloading,
-                size: 36,
-                iconSize: 20,
-              )
-            : SizedBox(
-                width: 36,
-                height: 36,
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: FushiCircularProgressIndicator(
-                    strokeWidth: 3,
-                    value: progress,
-                  ),
-                ),
-              ),
-    };
-    // BUG-1294：进度百分比之外补速度与累计流量（单位串是纯数字/符号，无需
-    // i18n key）。速率为 0 时仍显示（「0 B/s 卡住了」本身就是有效信息）。
-    // BUG-1296：百分比只依赖 progress；观测值缺席就只渲染百分比，不整条消失。
-    // TODO-2481：再补状态文本 / ETA / 分享率 —— 三者都是增强位，算不出
-    // （未知词 / 零速度 / 零分母）就整段不渲染，绝不把百分比一起吞掉。
-    final TorrentPhase? displayStatus = stats?.phase;
-    final String? statusLabel = displayStatus == null
-        ? null
-        : _torrentStatusLabel(displayStatus);
-    final String? etaText = stats == null
-        ? null
-        : formatTorrentEta(
-            amountLeft: stats.amountLeft,
-            downRateBps: stats.downRateBps,
-          );
-    final String? ratioText = stats == null
-        ? null
-        : formatShareRatio(
-            uploadedBytes: stats.uploadedBytes,
-            downloadedBytes: stats.downloadedBytes,
-          );
-    final String? progressText = (downloading && progress != null)
-        ? <String>[
-            '${(progress * 100).toStringAsFixed(0)}%',
-            if (statusLabel != null) statusLabel,
-            if (stats != null) ...<String>[
-              '↓ ${FushiByteFormat.speed(stats.downRateBps.toDouble())}',
-              '↑ ${FushiByteFormat.speed(stats.upRateBps.toDouble())}',
-              FushiByteFormat.bytes(stats.downloadedBytes),
-            ],
-            if (etaText != null) '${t.download_task_eta} $etaText',
-            if (ratioText != null) '${t.download_task_ratio} $ratioText',
-          ].join(' · ')
-        : null;
-    final String? failReason =
-        (failed && (plan.failReason?.isNotEmpty ?? false))
-        ? describeAnimeDownloadFailReason(plan.failReason!)
-        : null;
-    // 字幕的时序对用户是可见的（BUG-1206）：推送时不再预下字幕，所以必须在这里
-    // 说清「还没配」「没配上」，否则用户会以为字幕功能没了。
-    // resolved / none 不占行——前者字幕已经贴成 sidecar，后者用户压根没要字幕。
-    final (String, Color)? subtitleNote = switch (plan.subtitleStatus) {
-      AnimeDownloadPlan.subtitlePending => (
-        t.anime_download_subs_pending,
-        scheme.onSurfaceVariant,
-      ),
-      // BUG-1696 起 unavailable 不再是终态：还排得上 backoff 重试的说「稍后自动
-      // 重试」，重试次数用完了才说「未匹配到（可手动补）」。两种对用户是完全不同
-      // 的处境——前者什么都不用做，后者要么手动补要么改条目。
-      AnimeDownloadPlan.subtitleUnavailable => (
-        plan.subtitleRetryPossible
-            ? t.anime_download_subs_retrying
-            : t.anime_download_subs_unmatched,
-        scheme.tertiary,
-      ),
-      _ => null,
-    };
-    return FushiListItem(
-      density: FushiListDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      // TODO-2482：行点击 = 打开任务详情（四 tab）。详情对话框自己探测
-      // 后端能力并降级，这里不做前置门槛。
-      onTap: () => _openTaskDetail(plan),
-      subtitleMaxLines: plan.importedEarly ? 5 : 3,
-      // BUG-1184：番剧名 + 种子名都很长，而这一行右侧还挂着最多 3 个操作按钮，窄屏
-      // 上标题只剩百来像素。行高自由（在可滚动列表里，只有 minHeight 下限），放宽到
-      // 两行；种子名同样从死板的单行放宽到两行。
-      titleMaxLines: 2,
-      leading: statusIcon,
-      title: Text(plan.seriesTitle),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            plan.torrentTitle,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall,
-          ),
-          if (progressText != null)
-            Text(progressText, maxLines: 1, style: theme.textTheme.bodySmall),
-          if (plan.importedEarly)
-            Text(
-              t.anime_download_streaming_ready,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary),
-            ),
-          if (subtitleNote != null)
-            Text(
-              subtitleNote.$1,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: subtitleNote.$2,
-              ),
-            ),
-          if (failReason != null)
-            Text(
-              failReason,
-              // 入库被挡下的原因带补救说明（BUG-2775），两行放不下。
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-            ),
-        ],
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          // TODO-2481：暂停/恢复（仅后端具备该能力时显示）。图标随当前
-          // 状态切换；操作成功由 tick 刷出新状态，无本地乐观态。
-          if (downloading && _pauseCapableFor(plan))
-            if (displayStatus == TorrentPhase.paused)
-              FushiIconButton(
-                tooltip: t.download_task_resume,
-                icon: FushiIcons.play,
-                size: 20,
-                onTap: () => _togglePausePlan(plan, pause: false),
-              )
-            else
-              FushiIconButton(
-                tooltip: t.download_task_pause,
-                icon: FushiIcons.pause,
-                size: 20,
-                onTap: () => _togglePausePlan(plan, pause: true),
-              ),
-          if (downloading && !plan.importedEarly)
-            FushiIconButton(
-              tooltip: t.anime_download_play_now,
-              icon: FushiIcons.playCircle,
-              size: 20,
-              onTap: () => _playNow(plan),
-            ),
-          if (failed)
-            FushiIconButton(
-              tooltip: t.anime_download_retry,
-              icon: FushiIcons.refresh,
-              size: 20,
-              onTap: () => _retryPlan(plan),
-            ),
-          FushiIconButton(
-            tooltip: t.anime_download_relocate,
-            icon: FushiIcons.moveFile,
-            size: 20,
-            onTap: () => _relocatePlan(plan),
-          ),
-          FushiIconButton(
-            tooltip: t.anime_download_delete,
-            icon: FushiIcons.delete,
-            size: 20,
-            onTap: () => _deletePlan(plan),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// TODO-2482：打开任务详情对话框（入口 = 任务行点击）。
-  void _openTaskDetail(AnimeDownloadPlan plan) {
-    showAppDialog<void>(
-      context: context,
-      builder: (BuildContext context) => TorrentTaskDetailDialog(
-        plan: plan,
-        networkIssue: ref.read(appProvider).torrentNetworkIssue,
-      ),
-    );
-  }
-
-  Widget _buildTasksPage(ThemeData theme) {
-    final DownloadTasksBuilder? tasksBuilder = widget.tasksBuilder;
-    if (tasksBuilder != null) {
-      Widget buildEntries(
-        Map<String, double> progress,
-        Map<String, DownloadTaskStats> stats,
-      ) {
-        return tasksBuilder(context, <DownloadTaskEntry>[
-          for (final AnimeDownloadPlan plan in _plans)
-            animeDownloadTaskEntry(
-              plan: plan,
-              progress: progress[plan.id],
-              stats: stats[plan.id],
-              // torrent 侧四项服务层本来就有，此前只是 Entry 上没有槽位可填，
-              // 于是统一列表里的 legacy 行既进不了批量重试也进不了批量清理。
-              // 优先级不填：后端只有文件级 priority，没有任务级调度优先级。
-              actions: _planActions(plan, stats[plan.id]),
-              builder: (BuildContext context) => DownloadTaskCard(
-                key: ValueKey<String>('legacy-plan:${plan.id}'),
-                taskId: 'legacy-plan:${plan.id.trim().toLowerCase()}',
-                // 旧番剧下载计划全是 BT（Nyaa 磁力 / 通用磁力）。
-                method: DownloadTransferMethod.torrent,
-                externalSource: true,
-                title: plan.seriesTitle.isEmpty
-                    ? plan.torrentTitle
-                    : plan.seriesTitle,
-                subtitle: animeDownloadPlanSubtitle(plan),
-                status: plan.status == AnimeDownloadPlan.statusImported
-                    ? t.download_task_status_completed
-                    : plan.status == AnimeDownloadPlan.statusFailed
-                    ? t.download_task_status_error
-                    : _torrentStatusLabel(
-                            stats[plan.id]?.phase ?? TorrentPhase.unknown,
-                          ) ??
-                          t.download_task_status_downloading,
-                progress: plan.status == AnimeDownloadPlan.statusImported
-                    ? 1
-                    : progress[plan.id],
-                details: _buildPlanRow(Theme.of(context), plan),
-              ),
-            ),
-        ]);
-      }
-
-      final AnimeDownloadService? service = ref
-          .read(appProvider)
-          .animeDownloadService;
-      if (service == null) return buildEntries(const {}, const {});
-      return ValueListenableBuilder<Map<String, double>>(
-        valueListenable: service.downloadProgress,
-        builder: (BuildContext context, Map<String, double> progress, _) =>
-            ValueListenableBuilder<Map<String, DownloadTaskStats>>(
-              valueListenable: service.downloadStats,
-              builder:
-                  (
-                    BuildContext context,
-                    Map<String, DownloadTaskStats> stats,
-                    _,
-                  ) => buildEntries(progress, stats),
-            ),
-      );
-    }
-    return FushiRefreshIndicator(
-      onRefresh: _refreshPlans,
-      child: _plans.isEmpty
-          ? ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(24),
-              children: <Widget>[
-                const SizedBox(height: 72),
-                FushiPlaceholderMessage(
-                  icon: FushiIcons.downloading,
-                  message: t.anime_download_no_tasks,
-                ),
-              ],
-            )
-          : FushiEntranceScope(
-              child: ListView.builder(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                itemCount: _plans.length,
-                itemBuilder: fushiStaggeredItemBuilder(
-                  (BuildContext context, int index) => FushiGroupedListItem(
-                    key: ValueKey<String>('anime-plan:${_plans[index].id}'),
-                    index: index,
-                    count: _plans.length,
-                    // 行本身内边距 4（它也嵌在统一任务卡的详情里），进分段卡再补 8。
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: _buildPlanRow(theme, _plans[index]),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    if (widget.tasksOnly) {
-      // 统一任务列表自己按页边（spacing.page）排版，这里不再叠一层内边距。
-      return _buildTasksPage(theme);
-    }
     final String stageId;
     final Widget stage;
     if (_selectedMedia == null) {
@@ -3449,24 +2346,6 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
       child: stage,
     );
 
-    // 内联模式：直接铺进「下载」页（Scaffold body 给有界高度，Expanded 分配空间、
-    // 各阶段内部 ListView 正常滚动）。无外框、无标题（页头已有）、无取消。
-    if (widget.embedded) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (_qbMissing) _buildQbHintBanner(theme),
-            if (_showJimakuKeyField) _buildJimakuKeyField(),
-            Expanded(child: animatedStage),
-            if (widget.showTasks) const SizedBox(height: 4),
-            if (widget.showTasks) _buildTasksSection(theme),
-          ],
-        ),
-      );
-    }
-
     // 对话框 / 弹层共用同一个 M3E 外壳 [FushiModalSheetFrame]：放在
     // [FushiDialogFrame]（圆角 28）或 [adaptiveModalSheet] 宽屏浮动面板里时出
     // 居中的图标徽标（形状库饼干底）+ 标题；窄屏底部弹层出左对齐头部；Apple 设计
@@ -3484,8 +2363,6 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
           if (_qbMissing) _buildQbHintBanner(theme),
           if (_showJimakuKeyField) _buildJimakuKeyField(),
           Expanded(child: animatedStage),
-          if (widget.showTasks) const SizedBox(height: 4),
-          if (widget.showTasks) _buildTasksSection(theme),
           const SizedBox(height: 8),
         ],
       ),
@@ -3505,168 +2382,33 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   }
 }
 
-/// TODO-1961-e：用户在改名/移动对话框里做出的选择。
-class _RelocateChoice {
-  const _RelocateChoice.move(this.value)
-    : isMove = true,
-      fileIndex = null,
-      currentRelativePath = null;
+/// 字幕清单行首集号圆底的色（样式契约）：M3E secondaryContainer 圆底；Apple 与
+/// 墨水屏不铺底，只给 onSurfaceVariant 前景（墨水屏另描边）。
+@immutable
+class _EpisodeBadgeColors implements FushiSkinStyle {
+  const _EpisodeBadgeColors({
+    required this.background,
+    required this.foreground,
+  });
 
-  const _RelocateChoice.rename({
-    required this.value,
-    required int this.fileIndex,
-    required String this.currentRelativePath,
-  }) : isMove = false;
-
-  /// true = 移动整个种子到 [value]（新 save_path）；false = 把某个文件改成 [value]。
-  final bool isMove;
-
-  /// 移动 = 目标目录绝对路径；改名 = 种子内新相对路径。
-  final String value;
-
-  /// 改名时的文件下标（移动时为 null）。
-  final int? fileIndex;
-
-  /// 改名时该文件当前的种子内相对路径（移动时为 null）。
-  final String? currentRelativePath;
-}
-
-/// 改名 / 移动对话框：上半是「移动整个任务到某目录」，下半是逐文件改名。
-///
-/// 刻意**不**做成两个入口：用户想的是「整理这个下载」，移动和改名是同一件事的
-/// 两个面，放一个弹窗里他一眼能看到自己有哪些文件、现在在哪。
-class _RelocateDialog extends StatefulWidget {
-  const _RelocateDialog({required this.snapshot, required this.files});
-
-  final TorrentSnapshot snapshot;
-  final List<TorrentFileEntry> files;
-
-  @override
-  State<_RelocateDialog> createState() => _RelocateDialogState();
-}
-
-class _RelocateDialogState extends State<_RelocateDialog> {
-  /// 逐文件的改名输入框（key = 文件下标），初值 = 当前种子内相对路径。
-  late final Map<int, TextEditingController> _controllers =
-      <int, TextEditingController>{
-        for (final TorrentFileEntry f in widget.files)
-          f.index: TextEditingController(text: f.name),
-      };
-
-  @override
-  void dispose() {
-    for (final TextEditingController c in _controllers.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _pickDestination() async {
-    // 迁移目标目录长期承载下载文件，必须是真实路径（见 pickRealDirectoryPath）。
-    final String? picked = await pickRealDirectoryPath(
-      context: context,
-      appModel: ProviderScope.containerOf(
-        context,
-        listen: false,
-      ).read(appProvider),
-      dialogTitle: t.anime_download_relocate_pick_folder,
+  factory _EpisodeBadgeColors.of(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final _EpisodeBadgeColors plain = _EpisodeBadgeColors(
+      background: null,
+      foreground: scheme.onSurfaceVariant,
     );
-    if (picked == null || picked.trim().isEmpty || !mounted) return;
-    Navigator.pop(context, _RelocateChoice.move(picked.trim()));
-  }
-
-  void _submitRename(TorrentFileEntry file) {
-    final String next = _controllers[file.index]?.text.trim() ?? '';
-    if (next.isEmpty) return;
-    Navigator.pop(
+    return fushiStyleBySkin<_EpisodeBadgeColors>(
       context,
-      _RelocateChoice.rename(
-        value: next,
-        fileIndex: file.index,
-        currentRelativePath: file.name,
-      ),
+      material: () => isEinkTheme(context)
+          ? plain
+          : _EpisodeBadgeColors(
+              background: scheme.secondaryContainer,
+              foreground: scheme.onSecondaryContainer,
+            ),
+      apple: () => plain,
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    return FushiAlertDialog(
-      // M3E：图标徽标（形状库饼干底），Apple 下退成单色图标。
-      icon: const FushiIcon(FushiIcons.moveFile),
-      title: Text(t.anime_download_relocate),
-      content: SizedBox(
-        width: 520,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            // 为什么必须在 app 里改名，而不是去资源管理器 —— 说清楚，否则用户
-            // 改完再来问「怎么做种断了」。
-            Text(
-              t.anime_download_relocate_hint,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              t.anime_download_relocate_move_title,
-              style: theme.textTheme.titleSmall,
-            ),
-            const SizedBox(height: 6),
-            Text(widget.snapshot.savePath, style: theme.textTheme.bodySmall),
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FushiFilledButton.tonalIcon(
-                onPressed: _pickDestination,
-                icon: const FushiIcon(FushiIcons.folderOpen, size: 18),
-                label: Text(t.anime_download_relocate_pick_folder),
-              ),
-            ),
-            if (widget.files.isNotEmpty) ...<Widget>[
-              const FushiDividerControl(height: 28),
-              Text(
-                t.anime_download_relocate_rename_title,
-                style: theme.textTheme.titleSmall,
-              ),
-              const SizedBox(height: 6),
-              for (final TorrentFileEntry file in widget.files)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: FushiTextFieldControl(
-                          controller: _controllers[file.index],
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            border: FushiOutlinedFieldBorder(),
-                          ),
-                          onSubmitted: (_) => _submitRename(file),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FushiIconButton(
-                        tooltip: t.anime_download_relocate_rename_title,
-                        icon: FushiIcons.rename,
-                        size: 20,
-                        onTap: () => _submitRename(file),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ],
-        ),
-      ),
-      actions: <Widget>[
-        FushiTextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(t.dialog_cancel),
-        ),
-      ],
-    );
-  }
+  final Color? background;
+  final Color foreground;
 }

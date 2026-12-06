@@ -7,6 +7,7 @@ import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
 import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
@@ -29,7 +30,10 @@ import 'package:fushi_audio/fushi_audio_core.dart'
     show
         AdoptedProgressWrite,
         AudioCue,
-        AudiobookStorage,
+        AudiobookIdentity,
+        AudiobookIdentityRows,
+        AudiobookRepository,
+        BookTextBinding,
         DecidedAgainst,
         ReaderCharAnchor,
         ReaderPosition,
@@ -38,27 +42,24 @@ import 'package:fushi_audio/fushi_audio_core.dart'
         ReaderProgressOutcome,
         ReaderProgressStore,
         ReaderProgressWritten,
+        StandaloneSrtTextBinding,
+        loadAllAudiobookIdentityRows,
+        loadAudiobookIdentityRowsByWireIdentity,
         readTextWithEncoding;
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
-    show isStandaloneSubtitleBook, srtBookHasGeneratedBody;
+    show srtBookHasGeneratedBody;
 import 'package:fushi_engine/media/media_pref_keys.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
-import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
+import 'package:fushi_engine/media/video/m3u8_playlist.dart'
+    show playlistEpisodeCount;
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, isStrmPath, lacksLocalMediaFile;
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey, dandanplayFileKeyOf;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show
-        SubtitleTrackEmbedded,
-        SubtitleTrackFile,
-        SubtitleTrackFileFormat,
-        SubtitleTrackHostSidecar,
-        SubtitleTrackOff,
-        SubtitleTrackRef,
-        SubtitleTrackUnrecognized;
+    show SubtitleTrackFile, SubtitleTrackFileFormat;
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
     show VideoPendingScrapeWork, planScrapeWorksForCollection;
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
@@ -84,16 +85,12 @@ import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show videoBookDiscTitlePath, videoBookEpisodePath;
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show hasLocalMediaFile;
-import 'package:fushi_engine/media/video/series_playback_prefs.dart'
-    show
-        effectiveSeriesAudioTrackId,
-        effectiveSeriesDelayMs,
-        effectiveSeriesSecondaryDelayMs;
 import 'package:fushi_engine/sync/online_novel_book.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 import 'package:fushi_engine/sync/online_manga_host_reader.dart';
@@ -198,9 +195,10 @@ typedef LibraryExclusiveRunner =
 typedef LibraryPdfBookImporter =
     Future<String?> Function(File pdfFile, String title);
 
-/// 对端删书时清掉 DB 行以外的东西（有声书 / 配对字幕书目录、override 书名与封面）。
-typedef LibraryBookDiskCleanup =
-    Future<void> Function(EpubBookRow row, String? pairedSrtUid);
+/// 对端删书时清掉 DB 行以外、只有宿主知道放在哪的东西（override 书名与封面）。书的解压
+/// 目录、有声书 / 配对字幕书持久目录是那些行的受管文件，删行后由回收器删（BUG-5825），
+/// 不归这个钩子。
+typedef LibraryBookDiskCleanup = Future<void> Function(EpubBookRow row);
 
 /// 推送方随书带来的显示名 → 本机 override（LWW），返回是否采纳。
 typedef LibraryOverrideTitleAdopter =
@@ -979,34 +977,31 @@ mixin _LocalLibraryHostShared on _LibraryHostModule {
   ///
   /// [listBooks] 的 `hasAudiobook` 徽章、[listAudiobooks] 清单、orchestrator
   /// sweep 三处判据全部走此单一派生逻辑，确保徽章/清单/导出契约完全同源（TODO-778）。
-  Future<Set<String>> _srtBackedAudiobookKeys() async {
-    // 一趟取 SrtBooks 的 bookKey 集合（与逐条 getSrtBookByBookKey 同判据：该 bookKey
-    // 有任一 SrtBooks 行），不再按有声书逐本查。
-    final Set<String> srtBookKeys = <String>{
-      for (final SrtBookRow s in await _db.getAllSrtBooks()) s.bookKey,
-    };
-    return <String>{
-      for (final AudiobookRow r in await _db.getAllAudiobooks())
-        if (srtBookKeys.contains(r.bookKey)) r.bookKey,
-    };
-  }
+  Future<Set<String>> _srtBackedAudiobookKeys() async => <String>{
+    for (final AudiobookIdentityRows rows in await loadAllAudiobookIdentityRows(
+      _db,
+    ))
+      // 种类看身份绑定（正文书的配音），两表齐备看行级 [AudiobookIdentityRows.exists]
+      // （正文书绑定 = 有 audiobooks 行）+ 配对行。
+      if (rows.identity.binding case BookTextBinding(
+        :final String bookKey,
+      ) when rows.exists && rows.srtBook != null)
+        bookKey,
+  };
 
   /// 独立字幕书由 cue 生成的正文 EPUB 的 bookKey（BUG-4197）。[listBooks] 给这些
   /// 书标 `subtitleBookBody`：那本字幕书走有声书清单（按 uid），正文由收端按 cue
   /// 再生成，不是一本单独可下的书。
-  Future<Set<String>> _standaloneSubtitleBodyKeys() async {
-    final Set<String> audiobookKeys = <String>{
-      for (final AudiobookRow r in await _db.getAllAudiobooks()) r.bookKey,
-    };
-    return <String>{
-      for (final SrtBookRow s in await _db.getAllSrtBooks())
-        if (srtBookHasGeneratedBody(uid: s.uid, bookKey: s.bookKey) &&
-            isStandaloneSubtitleBook(
-              uid: s.uid,
-              bookKey: s.bookKey,
-              audiobookKeys: audiobookKeys,
-            ))
-          s.bookKey,
-    };
-  }
+  Future<Set<String>> _standaloneSubtitleBodyKeys() async => <String>{
+    for (final AudiobookIdentityRows rows in await loadAllAudiobookIdentityRows(
+      _db,
+    ))
+      if (rows.identity.binding is StandaloneSrtTextBinding &&
+          rows.srtBook != null &&
+          srtBookHasGeneratedBody(
+            uid: rows.srtBook!.uid,
+            bookKey: rows.srtBook!.bookKey,
+          ))
+        rows.srtBook!.bookKey,
+  };
 }

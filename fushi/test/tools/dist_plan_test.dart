@@ -247,14 +247,14 @@ void main() {
       const DistPlatform m = DistPlatform.macos;
       const DistPlatform l = DistPlatform.linux;
       // A function wrapping the check: unreadable.
-      final String wrapped =
-          "bool _onWindows() => ${_platform}isWindows;\n"
+      const String wrapped =
+          'bool _onWindows() => ${_platform}isWindows;\n'
           "test('a', () {}, skip: _onWindows() ? 'no' : null);";
       expect(distTestGates(wrapped).single.admits, isNull);
       // A getter, and a function with a block body.
       expect(
         distTestGates(
-          "bool get _win => ${_platform}isWindows;\n"
+          'bool get _win => ${_platform}isWindows;\n'
           "String? _why() { return ${_platform}isMacOS ? 'no' : null; }\n"
           "test('a', () {}, skip: _win);\n"
           "test('b', () {}, skip: _why());\n"
@@ -263,8 +263,8 @@ void main() {
         <Set<DistPlatform>?>[null, null, null],
       );
       // Variables set from variables: read through, to the end.
-      final String nested =
-          "final bool onWindows = ${_platform}isWindows;\n"
+      const String nested =
+          'final bool onWindows = ${_platform}isWindows;\n'
           "final String? why = onWindows ? 'no' : null;\n"
           "test('a', () {}, skip: why);";
       expect(distTestGates(nested).single.admits, <DistPlatform>{m, l});
@@ -272,7 +272,7 @@ void main() {
       // A name given two values, one of them by the host: unreadable.
       expect(
         distTestGates(
-          "String? why = null;\n"
+          'String? why = null;\n'
           "void f() { why = ${_platform}isWindows ? 'no' : null; }\n"
           "test('a', () {}, skip: why);",
         ).single.admits,
@@ -281,8 +281,8 @@ void main() {
       // One that names itself.
       expect(
         distTestGates(
-          "final bool a = b && ${_platform}isLinux;\n"
-          "final bool b = a;\n"
+          'final bool a = b && ${_platform}isLinux;\n'
+          'final bool b = a;\n'
           "test('a', () {}, skip: a);",
         ).single.admits,
         isNull,
