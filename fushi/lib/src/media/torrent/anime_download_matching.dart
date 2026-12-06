@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
+import 'package:fushi_engine/media/torrent/torrent_episode_scope.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart';
 import 'package:fushi/src/media/video/jimaku_matching.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_episode_matching.dart';
@@ -16,6 +17,11 @@ export 'package:fushi/src/media/video/jimaku_matching.dart'
         JimakuEpisodeMatchKind,
         chooseJimakuFileForEpisode,
         compareJimakuByLanguagePreference;
+export 'package:fushi_engine/media/torrent/torrent_episode_scope.dart'
+    show
+        TorrentEpisodeScope,
+        TorrentEpisodeScopeKind,
+        torrentEpisodeScopeOfTitle;
 
 /// 番剧下载的纯决策逻辑：Jimaku 字幕按集索引 + 种子↔字幕匹配。
 ///
@@ -30,94 +36,9 @@ export 'package:fushi/src/media/video/jimaku_matching.dart'
 ///
 /// 真正决定「下哪些字幕、贴给哪个视频」的只有后者（BUG-1206）。
 
-/// 种子「集数身份」的类别。见 [TorrentEpisodeScope]。
-enum TorrentEpisodeScopeKind {
-  /// 标题写明集号区间（`01-13`）：按区间逐集对位。
-  range,
-
-  /// 单集（`- 07` / `第07話` / `S01E07`）。
-  single,
-
-  /// 整季 / 全集包：标了季号或 batch / Complete / BD-BOX / `全13話` 这类整季
-  /// 标记，但既没有单集号也没写区间——**集号未知，但「这一包覆盖整季」是确定的**。
-  season,
-
-  /// 无集数概念（剧场版 / 单文件）。
-  unknown,
-}
-
-/// 种子的「集数身份」——字幕匹配与覆盖度徽标的**唯一判据**。
-///
-/// 此前 [chooseSubtitlesFor] 与 [jimakuCoverageFor] 各自用
-/// `episodeRange` / `episode` 两个 getter 现推语义，整季包（标题只写 `S1` /
-/// `Complete`，不写 `01-13`）在两处被推成不同结论：列表徽标算「有字幕」、
-/// 确认页却一条都不给（BUG-1189）。集数身份收敛成这一个值后，两处共用同一分支，
-/// 结论不可能再打架。
-class TorrentEpisodeScope {
-  const TorrentEpisodeScope._(this.kind, {this.range, this.episode});
-
-  /// 集号区间已知（`01-13`）。
-  const TorrentEpisodeScope.range((int, int) range)
-    : this._(TorrentEpisodeScopeKind.range, range: range);
-
-  /// 单集。
-  const TorrentEpisodeScope.single(int episode)
-    : this._(TorrentEpisodeScopeKind.single, episode: episode);
-
-  /// 整季包（集号未知）。[episodeCount] 是标题自报的包内集数（`全13話`），
-  /// 标题没写为 null。
-  const TorrentEpisodeScope.season({int? episodeCount})
-    : this._(TorrentEpisodeScopeKind.season, episode: episodeCount);
-
-  /// 无集数概念。
-  const TorrentEpisodeScope.unknown() : this._(TorrentEpisodeScopeKind.unknown);
-
-  final TorrentEpisodeScopeKind kind;
-
-  /// [TorrentEpisodeScopeKind.range] 时的集号区间，其余为 null。
-  final (int, int)? range;
-
-  /// [TorrentEpisodeScopeKind.single] 时的集号；[TorrentEpisodeScopeKind.season]
-  /// 时是标题自报的包内集数（`全13話` → 13）。其余为 null。
-  final int? episode;
-
-  /// 整季包标题自报的包内集数（`全13話` → 13）；非 season 或标题没写为 null。
-  int? get seasonEpisodeCount =>
-      kind == TorrentEpisodeScopeKind.season ? episode : null;
-}
-
-/// 整季包标记（标题里表明「这是整季/全集」但不写集号区间的写法）。
-/// 季号（`S1` / `Season 2` / `第二季`）由 [NyaaTorrent.season] 单独识别，此处
-/// 只补 batch / 完结包关键词。
-final RegExp _seasonPackMarker = RegExp(
-  r'\b(complete(\s+series)?|batch|bd-?box)\b|全\s*\d{0,3}\s*[话話集]',
-  caseSensitive: false,
-);
-
-/// 整季包标题自报的集数（`全13話` / `全 26 集` → 13 / 26）。`全話`（无数字）不算。
-/// 这是**唯一关于「这一包里有几集」的自述信息**，见 [torrentEpisodeScope]。
-final RegExp _seasonPackEpisodeCount = RegExp(r'全\s*(\d{1,3})\s*[话話集]');
-
-/// 判定种子 [t] 的集数身份。纯函数。
-///
-/// 优先级（区间 > 单集 > 整季 > 无）：合集标题常同时被解析出区间末位当「单集号」，
-/// 区间存在时它才是真相；而 `S1 [BDRip]` 这类整季包解不出集号，必须落到
-/// [TorrentEpisodeScopeKind.season] 而不是「无集数概念」，否则整季字幕全被丢弃。
-TorrentEpisodeScope torrentEpisodeScope(NyaaTorrent t) {
-  final (int, int)? range = t.episodeRange;
-  if (range != null) return TorrentEpisodeScope.range(range);
-  final int? episode = t.episode;
-  if (episode != null) return TorrentEpisodeScope.single(episode);
-  if (t.isBatch || t.season != null || _seasonPackMarker.hasMatch(t.title)) {
-    final RegExpMatch? countMatch = _seasonPackEpisodeCount.firstMatch(t.title);
-    return TorrentEpisodeScope.season(
-      episodeCount: countMatch == null
-          ? null
-          : int.tryParse(countMatch.group(1)!),
-    );
-  }
-  return const TorrentEpisodeScope.unknown();
-}
+/// 判定种子 [t] 的集数身份：判据只在 engine 的 [torrentEpisodeScopeOfTitle] 写一次
+/// （对话框筛选 / 徽标、控制通道资源过滤同用它），这里是按 [NyaaTorrent] 取的便捷入口。
+TorrentEpisodeScope torrentEpisodeScope(NyaaTorrent t) => t.episodeScope;
 
 /// 整季包该取几条字幕的上界。纯函数。
 ///
