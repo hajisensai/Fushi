@@ -182,7 +182,7 @@ class PlatformServices {
   /// 运行时后端选择，直接跟 [AnkiSettings.useAnkiConnectOnMobile] 走。
   ///
   /// 不再以「API key 非空」为前提：要不要 key 是插件配置说了算，设置页打开开关时
-  /// 已当场向插件验过（BUG-5617）；客户端自己的非空检查既挡不住没设 key 的插件，
+  /// 已当场向插件验过（BUG-5899）；客户端自己的非空检查既挡不住没设 key 的插件，
   /// 也放行填错的 key，只会逼用户随手填一串没人校验的数字。
   void setUseAnkiConnectOnMobile(bool value) {
     if (!_isMobile) return;

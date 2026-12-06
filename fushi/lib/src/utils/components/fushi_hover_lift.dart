@@ -44,7 +44,7 @@ import 'package:fushi/src/utils/components/fushi_scroll_motion.dart';
 ///   一下鼠标。所以 hover 与 scrolling 是两个正交的位。
 /// - 「在不在滚动中」交给同一 observer 下共用的 [FushiScrollMotion]：只认位移
 ///   通知，滚动全程只翻转两次。滚动带到指针底下的卡进入时就知道正在滚、不起抬升，
-///   指针底下的卡也不再逐帧整卡重建（BUG-5618）。
+///   指针底下的卡也不再逐帧整卡重建（BUG-5897）。
 class FushiHoverLift extends StatefulWidget {
   const FushiHoverLift({
     super.key,

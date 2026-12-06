@@ -186,7 +186,7 @@ const Duration kAppImageIdleTimeout = Duration(seconds: 60);
 /// 4xx 与其它结构性错误照旧一次交给 CacheManager 落到 errorBuilder。
 ///
 /// 404 时按 [fallbackUrlOf] 换一个地址再取一次（磁盘缓存仍记在原 URL 下）：YouTube 高清
-/// 缩略图（`maxresdefault`）对没高清源的视频回 404，换恒存在的 `mqdefault`（BUG-5614：音乐
+/// 缩略图（`maxresdefault`）对没高清源的视频回 404，换恒存在的 `mqdefault`（BUG-5896：音乐
 /// 封面同步给高清 URL，又不能因 404 落到无封面）。
 class AppImageFileService extends FileService {
   AppImageFileService({

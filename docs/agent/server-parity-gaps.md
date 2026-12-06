@@ -238,7 +238,7 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
 
 ## Other known gaps
 
-- **Browser extension popup appearance** (BUG-5655): the server fills the
+- **Browser extension popup appearance** (BUG-5905): the server fills the
   `extensionPopupAppearance` slot with `PrefExtensionPopupAppearance`
   (`packages/fushi_engine/lib/sync/extension_popup_appearance.dart`): lookup responses carry
   `theme` (popup box size, zoom, columns, card radius, theme identity) and `appLocale`,

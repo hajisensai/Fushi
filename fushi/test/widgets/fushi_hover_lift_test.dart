@@ -211,7 +211,7 @@ void main() {
   // 滚动永远发不出 ScrollEnd。一个「Start 置真、只靠 End 落假」的位一旦命中，
   // 整片卡的悬停放大**永久**失效。这是删除类修复，行为测试造不出那个系统级时序，
   // 源码判据是最强可落地层。
-  // 压制判据（BUG-5618 起）由同一 observer 下共用的 FushiScrollMotion 持有，悬停壳
+  // 压制判据（BUG-5897 起）由同一 observer 下共用的 FushiScrollMotion 持有，悬停壳
   // 只读它；两份源码都不许认起止通知。
   test('不得用 ScrollStart/ScrollEnd 当压制判据（它们不保证配对）', () {
     for (final String path in <String>[

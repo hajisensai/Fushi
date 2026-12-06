@@ -5,7 +5,7 @@ import 'package:fushi/src/media/video/web_video_capture_stats.dart';
 
 import '../../helpers/source_guard.dart';
 
-/// BUG-5611：「制卡优先」档截取链路的只读体检（fork 纹理桥 → Dart）。
+/// BUG-5893：「制卡优先」档截取链路的只读体检（fork 纹理桥 → Dart）。
 void main() {
   Map<String, Object?> raw({
     int frames = 120,
@@ -37,7 +37,7 @@ void main() {
     expect(s.hasVariedContent, isTrue);
   });
 
-  test('一片白 = BUG-5611 症状', () {
+  test('一片白 = BUG-5893 症状', () {
     final WebVideoCaptureStats s = parseWebVideoCaptureStats(
       raw(
         samples: List<List<int>>.generate(5, (_) => <int>[255, 255, 255, 255]),
@@ -77,24 +77,24 @@ void main() {
     );
   });
 
-  test('通道：方法名与前缀 + viewId；窗口宿主档 / 没有 viewId 回 null', () async {
-    String? seenChannel;
+  test('通道：方法名 + viewId；窗口宿主档 / 没有 viewId 回 null', () async {
+    Object? seenViewId;
     String? seenMethod;
     final WebVideoCaptureStats? s = await readWebVideoCaptureStats(
       42,
-      invoke: (String channel, String method) async {
-        seenChannel = channel;
+      invoke: (Object viewId, String method) async {
+        seenViewId = viewId;
         seenMethod = method;
         return raw();
       },
     );
     expect(s, isNotNull);
-    expect(seenChannel, 'com.pichillilorenzo/custom_platform_view_42');
+    expect(seenViewId, 42);
     expect(seenMethod, kWebVideoGetCaptureStatsMethod);
     expect(
       await readWebVideoCaptureStats(
         42,
-        invoke: (String channel, String method) async => null,
+        invoke: (Object viewId, String method) async => null,
       ),
       isNull,
     );

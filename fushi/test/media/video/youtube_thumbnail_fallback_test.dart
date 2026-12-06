@@ -1,7 +1,7 @@
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
-/// TODO-1314（C7）/ BUG-5614：多分辨率缩略图候选回退的守卫。
+/// TODO-1314（C7）/ BUG-5896：多分辨率缩略图候选回退的守卫。
 ///
 /// - [youtubeThumbnailCandidates]：maxres→mq，末位恒 mqdefault，不含 4:3 带黑边的 sd / hq；
 /// - [resolveBestThumbnailUrl]：注入假 probe，断言取首个可用者、全失败退 mqdefault；

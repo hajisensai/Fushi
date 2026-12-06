@@ -172,14 +172,14 @@ class WindowCaptionChannel {
     );
   }
 
-  /// BUG-5591：当前是否有画面声明「整个窗口客户区都是不透明像素」（引用计数，
+  /// BUG-5888：当前是否有画面声明「整个窗口客户区都是不透明像素」（引用计数，
   /// 见 [OpaqueWindowContentClaim]）。0→1 / 1→0 时才下发 runner。
   static int _opaqueContentClaims = 0;
 
   @visibleForTesting
   static int get debugOpaqueContentClaims => _opaqueContentClaims;
 
-  /// BUG-5591：一块画面开始 / 停止把整个客户区盖成不透明（本地视频页路由落定后）。
+  /// BUG-5888：一块画面开始 / 停止把整个客户区盖成不透明（本地视频页路由落定后）。
   ///
   /// runner 据此把主窗表面在 Mica 下也按不透明合成（`main_surface_composition.h`）：
   /// 内容不透明时本来就看不到材质，而不透明表面能让全屏跳变的过渡快照留在视图底下
@@ -209,7 +209,7 @@ class WindowCaptionChannel {
     <String, bool>{'opaque': opaque},
   );
 
-  /// BUG-5591：runner 记录的最近一次全屏切换时间线（`fullscreen_trace.h`），供
+  /// BUG-5888：runner 记录的最近一次全屏切换时间线（`fullscreen_trace.h`），供
   /// `integration_test/win_fullscreen_geometry_itest.dart` 断言几何序列。清单没登记
   /// 它的平台（非 Windows）为空表。
   static Future<List<Map<Object?, Object?>>> fullscreenTrace() async {

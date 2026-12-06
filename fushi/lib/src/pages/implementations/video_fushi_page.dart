@@ -1670,7 +1670,7 @@ abstract class VideoFushiTestHooks {
   /// 网页档当前的播放方式（「制卡优先」/「画质优先」）；非网页档为 null。
   WebVideoHosting? get debugWebHosting;
 
-  /// 「制卡优先」档截取链路体检（BUG-5611）：纹理桥收到的帧数与最近一帧采样像素。
+  /// 「制卡优先」档截取链路体检（BUG-5893）：纹理桥收到的帧数与最近一帧采样像素。
   Future<WebVideoCaptureStats?> debugWebCaptureStats();
 }
 
@@ -2692,7 +2692,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 裸字段：枚举在字幕面板挂载那一刻触发（[_ensureSubtitleMenuSourcesLoaded]，
   /// 侧栏滑入动画正在进行），以前开始 / 结束各一次整页 setState，侧栏整块面板与
   /// media_kit 控件层（`Video` 拿到新参数 → `VideoViewParameters` 变）各重建两遍，
-  /// 打开动画卡住大半秒（BUG-5590）。只有字幕轨区
+  /// 打开动画卡住大半秒（BUG-5887）。只有字幕轨区
   /// （[_buildSubtitleTrackSettingsSection]）监听它重建；与其它页面状态一起变的
   /// 写入点仍可放在 `_rebuild` 里（整页重建照样读到新值）。
   final ValueNotifier<({List<SubtitleSource> sources, bool loading})>

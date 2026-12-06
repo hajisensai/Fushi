@@ -22,7 +22,7 @@ namespace fushi {
 // blue fill over a red host = magenta). A see-through surface must therefore
 // be filled with black, the only colour that is transparent at alpha 0.
 //
-// BUG-5591: see-through only while something can show through. When Dart
+// BUG-5888: see-through only while something can show through. When Dart
 // declares that the view covers the client area with opaque pixels (the video
 // page and its fullscreen route), the surface is composed opaque even with
 // Mica requested: nothing of the material is visible then anyway, and an

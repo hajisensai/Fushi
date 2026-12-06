@@ -15,7 +15,7 @@ import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// BUG-5591: the runner-owned fullscreen is ONE geometry step each way, never
+/// BUG-5888: the runner-owned fullscreen is ONE geometry step each way, never
 /// passes through another window size (the old exit restored the
 /// pre-maximize normal rectangle first: a small window in the middle of the
 /// screen), and puts the window back exactly — maximized, or the same
@@ -148,7 +148,7 @@ void main() {
       before.window.size,
     ], reason: 'leaving passed through another window size');
 
-    // BUG-5591: with Mica requested, the opaque root frame keeps the surface
+    // BUG-5888: with Mica requested, the opaque root frame keeps the surface
     // opaque, so the transition snapshot stays under the view (released as
     // "opaque surface"), never cleared to the bare material.
     debugPrint(

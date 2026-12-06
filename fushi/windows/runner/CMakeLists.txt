@@ -76,7 +76,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 # dwmapi: DWM caption/text color theming for the native title bar.
 target_link_libraries(${BINARY_NAME} PRIVATE dwmapi)
-# msimg32: AlphaBlend for the opaque fullscreen transition snapshot (BUG-5591).
+# msimg32: AlphaBlend for the opaque fullscreen transition snapshot (BUG-5888).
 target_link_libraries(${BINARY_NAME} PRIVATE msimg32)
 # ole32 / shell32: IShellLink + IPersistFile + SHGetKnownFolderPath /
 # SHChangeNotify for TODO-901 (rewriting desktop/Start-menu .lnk icons on app
@@ -298,7 +298,7 @@ add_custom_target(fushi_windows_main_surface_composition_gate
 )
 add_dependencies(${BINARY_NAME} fushi_windows_main_surface_composition_gate)
 
-# BUG-5591: runner-owned fullscreen geometry. Entering / leaving must be one
+# BUG-5888: runner-owned fullscreen geometry. Entering / leaving must be one
 # SetWindowPos that keeps the show state (no DWM restore / maximize
 # animation); the client is pinned to the monitor and the exit plan only falls
 # back to WINDOWPLACEMENT when the state really changed while fullscreen.

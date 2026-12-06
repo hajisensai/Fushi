@@ -198,7 +198,7 @@ void main() {
       );
     });
 
-    // BUG-5653：英语变形标签（came → come 上的 "irregular past"）在中文界面仍显示英文——
+    // BUG-5903：英语变形标签（came → come 上的 "irregular past"）在中文界面仍显示英文——
     // 上一条守卫只遍历 ja.json 的名称，en.json / en_irregular.json 的名称从没进过译文表。
     test('英语每项变形名都有中文译名', () {
       TransformDescriptionCatalog.apply(

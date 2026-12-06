@@ -1,4 +1,4 @@
-## BUG-5617 · 移动端 AnkiConnect 强制要求 API key，却从不问插件要不要、对不对
+## BUG-5899 · 移动端 AnkiConnect 强制要求 API key，却从不问插件要不要、对不对
 - **报告**：2026-11-28（Discord：iPad 用户不想买 AnkiMobile，改连电脑上的 AnkiConnect，卡在「API key 无效」；另一用户回「随便填 1234 就行」）
 - **真实性**：✅ 真 bug。
   - 移动端开启「改用 AnkiConnect」的门槛是客户端自定的「key 非空」：`packages/fushi_anki/lib/src/anki_models.dart:468`（改前）

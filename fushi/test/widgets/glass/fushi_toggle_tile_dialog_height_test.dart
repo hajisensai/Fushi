@@ -1,4 +1,4 @@
-// BUG-5610：玻璃设计下 FushiCheckboxListTile / FushiRadioListTile /
+// BUG-5892：玻璃设计下 FushiCheckboxListTile / FushiRadioListTile /
 // FushiSwitchListTile 直接当 FushiAlertDialog 的 content 时，行内的 Align 没给
 // heightFactor，在有界高度下撑满上限，对话框被拉成几乎整窗高（网页权限请求
 // 「记住对此网站的选择」那一行）。两套设计系统下对话框都应只有内容高。
@@ -137,7 +137,7 @@ void main() {
           reason: '$ds ${entry.key}: title→actions span ${bottom - top}',
         );
 
-        await _maybeSaveShot(tester, 'BUG-5610-$ds-${entry.key}');
+        await _maybeSaveShot(tester, 'BUG-5892-$ds-${entry.key}');
       });
     }
   }

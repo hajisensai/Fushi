@@ -1,6 +1,6 @@
 // 扩展页面的语言包是异步取的（i18n.js loadLocale fetch locales/<tag>.json），用户也能在设置页
 // 直接换界面语言。applyToDocument 只重写挂 data-i18n 的静态节点；页面脚本按状态画的文案要自己
-// 订阅 fushiI18n.onChange 按新语言重画，否则停在内置英文（BUG-5656：工具栏面板，行为测试见
+// 订阅 fushiI18n.onChange 按新语言重画，否则停在内置英文（BUG-5906：工具栏面板，行为测试见
 // action-popup-i18n-rerender.test.js）。这里覆盖同类的另外两个页面（侧边字幕面板、设置页），
 // 并加一条目录枚举守卫：新增的扩展页面控制脚本漏订阅就红。
 const { test } = require('node:test');

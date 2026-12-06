@@ -12,7 +12,7 @@ import '../helpers/source_guard.dart';
 /// - 展开动画砍掉（用户确认），`::details-content` 高度过渡与 interpolate-size 不再出现；
 /// - 词典名放不下换行，不再省略号截断；
 /// - 释义里的振假名不进选区 / 复制；
-/// - 弹窗图片不经 CSS 遮罩绘制（BUG-5650：跨源 image:// 遮罩被拦，SVG 小图整类消失）；
+/// - 弹窗图片不经 CSS 遮罩绘制（BUG-5901：跨源 image:// 遮罩被拦，SVG 小图整类消失）；
 /// - 频率 / 音调挪进词头右侧的元数据列；无注音词头不留注音预留带；
 /// - 「N 本辞典」不用原生 title（WebView2 原生提示残留）；
 /// - A−/A+ 后按新布局宽度重算列数并重铺（缩放时词条横向溢出）。
@@ -68,7 +68,7 @@ void main() {
     );
   });
 
-  // BUG-5650：mask-image 按 CORS 模式取图，image:// 与弹窗文档不同源、响应不带
+  // BUG-5901：mask-image 按 CORS 模式取图，image:// 与弹窗文档不同源、响应不带
   // Access-Control-Allow-Origin，遮罩被拦；10-09 把「图标尺寸」SVG 的 <img> 设透明、
   // 改用遮罩重涂，结果整类 SVG 小图（三省堂「由来」徽标等）完全不显示。弹窗里图片颜色
   // 只听词典声明的 appearance（monochrome 走 canvas，不依赖跨源读取）。

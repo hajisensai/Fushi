@@ -128,7 +128,7 @@ function effectivePort() {
 }
 
 // 连接探测结果（null = 探测中）。文案由 renderConnectionCopy 按当前语言现算：语言包异步到货 /
-// 用户在本页换语言后要按新语言重画（见文末 fushiI18n.onChange，BUG-5656 同类）。
+// 用户在本页换语言后要按新语言重画（见文末 fushiI18n.onChange，BUG-5906 同类）。
 let connectionShown = null;
 function renderConnectionCopy() {
   const card = $('connectionCard');
@@ -693,7 +693,7 @@ refreshUpdateCard();
 
 // 语言包是异步取的（i18n.js loadLocale），用户也能在本页直接换界面语言：applyToDocument 只重写挂
 // data-i18n 的静态节点，脚本按当前状态画的文案（连接卡、自动配置占位、更新卡、性能日志摘要、配色格）
-// 要自己按新语言重画（BUG-5656 同类；字幕字体下拉在 loadSubtitleStyle 里另行订阅）。
+// 要自己按新语言重画（BUG-5906 同类；字幕字体下拉在 loadSubtitleStyle 里另行订阅）。
 if (self.fushiI18n && typeof self.fushiI18n.onChange === 'function') {
   self.fushiI18n.onChange(() => {
     applyAutoDefaultPlaceholders();

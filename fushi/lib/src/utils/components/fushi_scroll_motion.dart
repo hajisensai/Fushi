@@ -18,7 +18,7 @@ import 'package:material_ui/material_ui.dart';
 /// 起落规则：任一帧（或帧间的事件处理里）收到位移 → [moving] 立刻为 true；连续
 /// 一整帧没有再收到位移 → 落回 false。只在这两次翻转时通知监听者，所以滚动全程
 /// （根部 `SmoothWheelScrollScope` 的补间每帧一条位移）悬停方不重建；旧实现每帧
-/// 落位、下一帧又置位，指针底下那张卡逐帧整卡重建（BUG-5618）。
+/// 落位、下一帧又置位，指针底下那张卡逐帧整卡重建（BUG-5897）。
 ///
 /// 一个 observer 共用一份（[maybeOf] 按 observer 懒建，随 observer 一起回收）：
 /// 卡片进入指针时问一下 [moving] 就知道此刻是不是滚动带过来的，不必各自订阅、

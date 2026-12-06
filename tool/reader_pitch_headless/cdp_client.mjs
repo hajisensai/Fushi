@@ -423,7 +423,7 @@ export async function launchChromeDriver() {
       // process relaunches itself de-elevated through the shell and the
       // process we spawned exits 0 at once with no stderr, so the
       // "DevTools listening" line never reaches us and the relaunched
-      // browser is orphaned (BUG-5609). This flag is what Chrome appends to
+      // browser is orphaned (BUG-5891). This flag is what Chrome appends to
       // its own relaunch to stop the loop; elsewhere it is a no-op.
       '--do-not-de-elevate',
       '--disable-gpu',

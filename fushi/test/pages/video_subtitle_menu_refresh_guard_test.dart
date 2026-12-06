@@ -163,7 +163,7 @@ void main() {
     );
     final int truePoint = body.indexOf('_subtitleMenuLoading = true');
     final String afterTrue = body.substring(truePoint);
-    // BUG-5590 起复位与写入枚举结果合成一次 `_subtitleMenu.value = (..., loading: false)`
+    // BUG-5887 起复位与写入枚举结果合成一次 `_subtitleMenu.value = (..., loading: false)`
     // （只重建字幕轨区，不整页重建），复位点按 `loading: false` 计。
     expect(
       'loading: false'.allMatches(afterTrue).length,

@@ -354,7 +354,7 @@ Future<void> _deleteCollection({
   );
   final CollectionOwnedSubscriptions subscriptions =
       await CollectionOwnedSubscriptions.load(db, <int>[collection.id]);
-  // 成员只在其它设备上（本机一条都没有，BUG-5597）：删掉它会经合集同步一并删掉
+  // 成员只在其它设备上（本机一条都没有，BUG-5889）：删掉它会经合集同步一并删掉
   // 其它设备上的这个合集，确认框要写明；本机也没有可连带删的成员本体。
   final bool remoteOnly = await isCollectionRemoteOnly(db, collection.id);
   if (!context.mounted) return;

@@ -601,7 +601,7 @@ namespace flutter_inappwebview_plugin
         return result->Success(flutter::EncodableValue(ok));
       }
     }
-    // getCaptureStats（BUG-5611，只读）：{frames, width, height, samples: [[b,g,r,a] x5]}；
+    // getCaptureStats（BUG-5893，只读）：{frames, width, height, samples: [[b,g,r,a] x5]}；
     // 窗口宿主档没有截取链路 → null。
     else if (method_name.compare(kMethodGetCaptureStats) == 0) {
       if (!texture_bridge_) {

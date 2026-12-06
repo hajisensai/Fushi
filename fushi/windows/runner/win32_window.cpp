@@ -336,7 +336,7 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
       PinWindowPosSize(reinterpret_cast<WINDOWPOS*>(lparam),
                        that->test_size_pin_, IsIconic(window) != 0);
     }
-    // BUG-5591: while fullscreen the client area is the monitor, whatever the
+    // BUG-5888: while fullscreen the client area is the monitor, whatever the
     // show state. Answered here, before any plugin: window_manager's
     // hidden-title-bar WM_NCCALCSIZE would pin a zoomed window's client to
     // the work-area origin (see FullscreenClientRect).
@@ -392,7 +392,7 @@ Win32Window::MessageHandler(HWND hwnd,
       // (see UpdateFrameChrome), so a drag-resize costs one comparison per
       // WM_SIZE, not a DwmSetWindowAttribute round trip.
       UpdateFrameChrome();
-      // BUG-5591: a snapshot still waiting for the view's post-fullscreen
+      // BUG-5888: a snapshot still waiting for the view's post-fullscreen
       // frame is stale once the window is resized again outside a fullscreen
       // transition (e.g. the user drags an edge): back to the brush.
       if (transition_snapshot_ != nullptr && !fullscreen_transition_) {
@@ -586,7 +586,7 @@ void Win32Window::DeliverChildSize(ChildSize size) {
 
 void Win32Window::OnChildFrameRasterized(int32_t width, int32_t height) {
   RecordFullscreenTrace(fushi::FullscreenTraceKind::kRasterized, width, height);
-  // BUG-5591: the view now rasterized the post-fullscreen-jump size; the
+  // BUG-5888: the view now rasterized the post-fullscreen-jump size; the
   // transition snapshot under a see-through surface goes back to the
   // material. (DWM may compose that frame a little later than this report,
   // which is why opaque content keeps the surface opaque, see
@@ -702,7 +702,7 @@ void Win32Window::FillSurfaceBackdrop() {
   // over the solid brush — a raced composition then shows stretched app
   // content instead of a colour flash. Everything else (interactive resize,
   // theme pushes) has no snapshot and keeps the cheap brush fill.
-  // BUG-5591: on a see-through (Mica) surface too. Plain GDI blits write
+  // BUG-5888: on a see-through (Mica) surface too. Plain GDI blits write
   // alpha 0, which DWM composes additively — the ghost frame BUG-2964 kept
   // the snapshot off Mica for, which in turn left the bare material (RGB 243
   // in a light theme) showing for 1-3 frames of every jump. The snapshot
@@ -832,7 +832,7 @@ void Win32Window::UpdateFrameChrome() {
 
 namespace {
 
-// BUG-5591: DWM's restore / maximize animation shows the window surface, not
+// BUG-5888: DWM's restore / maximize animation shows the window surface, not
 // the Flutter view. The fullscreen show-state changes are one-step jumps to
 // their final rectangle, so they must not animate at all.
 class ScopedNoDwmTransitions {
@@ -857,7 +857,7 @@ void Win32Window::SetFullscreen(bool fullscreen) {
   if (hwnd == nullptr || fullscreen == fullscreen_) {
     return;
   }
-  // BUG-5591: one geometry step each way, straight to the final rectangle,
+  // BUG-5888: one geometry step each way, straight to the final rectangle,
   // with no DWM animation. See fullscreen_geometry.h.
   const ScopedNoDwmTransitions no_transitions(hwnd);
   fullscreen_trace_.Begin(TraceNowUs());
@@ -1094,7 +1094,7 @@ void Win32Window::CaptureTransitionSnapshot() {
   }
   // A 32 bpp top-down DIB so the alpha byte can be set: FillSurfaceBackdrop
   // AlphaBlends the snapshot, and on a see-through (Mica) surface only alpha
-  // 255 is opaque (BUG-5591; a screen BitBlt leaves the alpha byte 0).
+  // 255 is opaque (BUG-5888; a screen BitBlt leaves the alpha byte 0).
   BITMAPINFO info{};
   info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   info.bmiHeader.biWidth = width;

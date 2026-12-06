@@ -20,7 +20,7 @@ import '../helpers/source_guard.dart';
 /// BUG-1608：这个选择此前只对 Android 接线，iOS 连工厂都没传，`_isAndroid` 一票
 /// 否决 → iOS 上 Lapis 样式区永远隐藏。
 ///
-/// BUG-5617：移动端不再以「API key 非空」为开启前提，改为打开时向插件探测。
+/// BUG-5899：移动端不再以「API key 非空」为开启前提，改为打开时向插件探测。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -98,7 +98,7 @@ void main() {
       );
       expect(source, contains('t.anki_connect_use_on_mobile'));
       expect(source, contains('obscureText: true'));
-      // BUG-5617：打开开关前必须向插件探测，不能退回只查「key 非空」的客户端门槛。
+      // BUG-5899：打开开关前必须向插件探测，不能退回只查「key 非空」的客户端门槛。
       final String toggle = methodBody(
         source,
         'Future<void> _updateMobileAnkiBackend(',
@@ -189,7 +189,7 @@ void main() {
   });
 
   test(
-    'BUG-5617: persisted AnkiConnect choice survives an empty API key',
+    'BUG-5899: persisted AnkiConnect choice survives an empty API key',
     () async {
       // 插件默认不设 apiKey，此时 key 本来就该留空；启动期不能再以「key 空」为由
       // 把用户的选择改回原生后端，也不能改写存储。
@@ -215,7 +215,7 @@ void main() {
     },
   );
 
-  test('BUG-5617: switching back to the native backend needs no key', () {
+  test('BUG-5899: switching back to the native backend needs no key', () {
     final services = fakePlatformServices(
       isMobile: true,
       createAnkiRepository: AnkiRepository.new,
@@ -229,7 +229,7 @@ void main() {
     expect(services.createAnkiRepository(), isA<AnkiRepository>());
   });
 
-  group('BUG-5617 mobileAnkiConnectProbeMessage', () {
+  group('BUG-5899 mobileAnkiConnectProbeMessage', () {
     test('插件接受 → 不拦（null）', () {
       expect(mobileAnkiConnectProbeMessage(const AnkiConnectProbeOk()), isNull);
     });

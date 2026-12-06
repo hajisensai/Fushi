@@ -1,4 +1,4 @@
-## BUG-5652 · 浏览器扩展 YouTube 字幕已加载成功却弹「字幕轨 英语 加载失败」
+## BUG-5902 · 浏览器扩展 YouTube 字幕已加载成功却弹「字幕轨 英语 加载失败」
 - **报告**：2026-12-01（用户：headless Chrome for Testing 录 YouTube 演示视频时观察到；覆盖层的人工英文字幕显示正常、能查词，但每次进页面都先弹失败提示）
 - **真实性**：✅ 真 bug。根因在 `tools/browser-extension/youtube-bridge.js` 的来源仲裁与按需取轨之间没有先后约束：
   - `acquire()`（修前 `youtube-bridge.js:434-446`）逐路回退「运行态 captionTracks → Android Innertube → player response」，每一路在 `fetchAndPublish()` 里一拿到清单就先发 `'tracks'`（`youtube-bridge.js:366`），再急取头一条轨；

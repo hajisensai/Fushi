@@ -27,7 +27,7 @@
 //      Deinflector::deinflect_phrasal（动词头变形、宾语插入）。D 组覆盖；删掉
 //      deinflect_phrasal 的调用 → D 组红；C5/C6 钉住 v_phr 经 filter_by_pos 的语义。
 //
-//   4) 正字法约束（BUG-5654）：词性通配词典上 used → us、bigger → bigg / bigge 这类拼写
+//   4) 正字法约束（BUG-5904）：词性通配词典上 used → us、bigger → bigg / bigge 这类拼写
 //      上不可能的假原形。修法是 en.json 规则的 stemExclude（Deinflector::stem_admitted
 //      执行）+ 自带双写辅音的真词（add / egg / odd …）进 wholeWord 例外。E / F 组覆盖；
 //      删掉 stem_admitted 的两处调用 → E2/E5/E6/F2/F3 等红；删掉例外 → E25~E31 红。
@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
     expect_no_lemma(lk, "walked up the cat", "walk cat", "D13 object containing a phrasal word is not interposed");
   }
 
-  // ---- E) 正字法约束 stemExclude（BUG-5654）----------------------------------
+  // ---- E) 正字法约束 stemExclude（BUG-5904）----------------------------------
   // 词性通配的词典（ECDICT 这类整本无词性的词典与 MDX 同形态）没有 Yomitan 的词性兜底，
   // 剥后缀造出的假原形只要恰好是词条就会冒出来。这些假原形拼写上不可能：
   // us + ed 应拼 ussed、bigg / bigge 的双写 g 已由 gger → g 解释。

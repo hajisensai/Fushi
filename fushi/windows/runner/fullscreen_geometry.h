@@ -9,7 +9,7 @@ namespace fushi {
 // kept free of window handles so the decisions are unit-testable
 // (tests/fullscreen_geometry_test.cpp).
 //
-// BUG-5591: entering and leaving fullscreen must be ONE geometry step with no
+// BUG-5888: entering and leaving fullscreen must be ONE geometry step with no
 // DWM window animation. The previous implementation took two steps each way
 // and changed the show state on both: entering from a maximized window it
 // un-maximized onto the monitor rectangle (SetWindowPlacement SW_SHOWNORMAL)

@@ -1079,7 +1079,7 @@ void main() {
     });
   });
 
-  group('网络卷上的整文件哈希给播放让路（BUG-5598）', () {
+  group('网络卷上的整文件哈希给播放让路（BUG-5890）', () {
     tearDown(() => debugOverrideRemoteMediaVolume(null));
 
     test('有播放会话时：本机盘照算，网络卷上的等播放结束再算', () async {

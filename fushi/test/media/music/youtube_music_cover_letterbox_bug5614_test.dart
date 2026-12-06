@@ -6,7 +6,7 @@ import 'package:fushi/src/media/music/music_session.dart'
 import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
-/// BUG-5614：内置 YouTube 音源的封面曾是 4:3 的 `hqdefault`（16:9 视频上下带黑边），方形封面
+/// BUG-5896：内置 YouTube 音源的封面曾是 4:3 的 `hqdefault`（16:9 视频上下带黑边），方形封面
 /// `BoxFit.cover` 居中裁切后黑边进画面。现在给 16:9 无黑边的高清 `maxresdefault`，取字节层
 /// 404 退 `mqdefault`；系统媒体卡片没有 404 回退，直接给恒存在的 `mqdefault`。
 void main() {

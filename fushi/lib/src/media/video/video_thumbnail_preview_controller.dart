@@ -465,7 +465,7 @@ class OffscreenVideoFrameGrabber {
   /// 调度器每次 hover 仍会来问，恢复后缩略图自然回来。
   ///
   /// 视频在网络卷上（[isRemoteMediaVolume]：SMB 共享、rclone 云盘挂载…）时**始终**
-  /// 停用（BUG-5598）：每取一帧 ffmpeg 都要 seek 到新位置，挂载层随之从那里另开一路
+  /// 停用（BUG-5890）：每取一帧 ffmpeg 都要 seek 到新位置，挂载层随之从那里另开一路
   /// 下载（rclone 还带上百 MB 预读），和正在播的那条流抢同一条带宽，播放直接卡缓冲。
   /// 只显时间戳。与上面的源暂停不同，这不是卷读不动，而是读了会拖垮播放。
   bool get isUnavailable =>

@@ -1,4 +1,4 @@
-// en.json 正字法约束 `stemExclude` 数据守卫（BUG-5654）。
+// en.json 正字法约束 `stemExclude` 数据守卫（BUG-5904）。
 //
 // 词性通配的词典（整本无词性的 Yomitan 词典如 ECDICT、MDX / StarDict）没有 Yomitan 的
 // 词性兜底，剥后缀造出的假原形只要恰好是词条就会冒出来：used → us、bigger → bigg /

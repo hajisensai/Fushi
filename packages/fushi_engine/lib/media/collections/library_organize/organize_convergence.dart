@@ -78,7 +78,7 @@ class ConvergenceCollection {
       (origin == CollectionOrigin.user &&
           (organizeKey != null || impliedTitleKeys.isNotEmpty));
 
-  /// 没有分组键的用户合集按**名字**推出的标题键（BUG-5597）：名字就是系列名的用户
+  /// 没有分组键的用户合集按**名字**推出的标题键（BUG-5889）：名字就是系列名的用户
   /// 合集（「薬屋のひとりごと」）与另一端规则归组器给同一批书建的 playlist 是同一个
   /// 系列，只是用户合集从来没拿到过键。只用于和整理器合集相连（还要成员重叠过半，
   /// 见 [planOrganizeConvergenceWithProposals]），不进 [identityKeys]、不参与
@@ -229,7 +229,7 @@ ConvergencePlan planOrganizeConvergenceWithProposals(
 
   // 无键用户合集按名字推出的标题键（[ConvergenceCollection.impliedTitleKeys]）：
   // 整理器合集持有这个键、同域、成员重叠过半 → 同一个系列，整理器合集并进用户合集
-  // （BUG-5597：一端用户手建「薬屋のひとりごと」合集、另一端规则归组器给同一批书建了
+  // （BUG-5889：一端用户手建「薬屋のひとりごと」合集、另一端规则归组器给同一批书建了
   // 同名 playlist，同步后两张卡并存永不收敛）。只在用户合集与整理器合集之间连；
   // 名字碰巧是系列名但成员不重叠的用户合集不受影响。
   for (int u = 0; u < n; u++) {

@@ -1,4 +1,4 @@
-## BUG-5619 · private-torrent-tracker-injection
+## BUG-5900 · private-torrent-tracker-injection
 - **报告**：2026-11-28（用户：注册 PT 站后自查；U2 站规第 6 条「种子不得出现在其它 tracker」）
 - **真实性**：✅ 真 bug。追加 tracker 的所有入口都不看种子的 private 标志（BEP 27 `info.private=1`），私有种子会被加上订阅列表（`downloads.cli.tracker_auto_add` + `https://cf.trackerslist.com/best.txt`）和宿主附加 tracker，等于把 PT 种子 / passkey 对应的 infohash 公布到公网 tracker，PT 账号会被封。
   - 根因（修复前 develop `4d853cf791`）：

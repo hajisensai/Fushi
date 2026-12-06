@@ -793,7 +793,7 @@ class HomeDictionaryTabRequest {
 ///
 /// [TexthookerService] 是没有 ref 的进程级单例；偏好随 Profile 走，切 Profile 时
 /// [AppModel.refreshPrefCache] 只重载 [prefs] 的缓存，现读的读取器自动跟上，推进去
-/// 的副本却会停在旧值（BUG-5609）。
+/// 的副本却会停在旧值（BUG-5891）。
 void bindTexthookerPreferenceReaders(
   TexthookerService service,
   PreferencesRepository prefs,
@@ -4170,7 +4170,7 @@ class AppModel
     }
     // TexthookerService 是没有 ref 的进程级单例：接上现读偏好的读取器，不推副本。
     // 推副本要在启动 / 改开关 / 切 Profile 各补一次，漏了切 Profile 那次开关就停在
-    // 旧 Profile 的值上（BUG-5609）。
+    // 旧 Profile 的值上（BUG-5891）。
     bindTexthookerPreferenceReaders(TexthookerService.instance, loadedPrefs);
     // 代理是**进程级**网络出口配置，却只存在偏好里；同步层的单例（GoogleDriveAuth 等）
     // 拿不到 AppModel，以前就只能各自裸连——BUG-1348 的谷歌云盘登录超时正是如此。四个

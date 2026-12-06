@@ -324,7 +324,7 @@ Future<void> _traceOpen(
 /// 「页面 State / media_kit 视图参数」被 markNeedsBuild 时的调用栈（只留 fushi 帧）。
 ///
 /// 返回挂载帧之后面板祖先链上出现的「整页 / 整个控件层」脏根（[VideoFushiPage] 的
-/// State 或 media_kit 的 `VideoViewParameters`）——BUG-5590 修好后应为空。
+/// State 或 media_kit 的 `VideoViewParameters`）——BUG-5887 修好后应为空。
 Future<List<String>> _dirtyRootsOpen(
   String label,
   VideoFushiTestHooks Function() hooks,
@@ -554,7 +554,7 @@ void main() {
     expect(
       wholeTreeRebuilds,
       isEmpty,
-      reason: '打开字幕面板期间不应整页 / 整个控件层重建（BUG-5590）',
+      reason: '打开字幕面板期间不应整页 / 整个控件层重建（BUG-5887）',
     );
   });
 }

@@ -7,7 +7,7 @@ import 'package:fushi/src/utils/window_caption_channel.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// BUG-5591: the opaque-content claim may only be held while the route has
+/// BUG-5888: the opaque-content claim may only be held while the route has
 /// fully covered the window (its entrance animation completed) and must be
 /// dropped the moment the exit starts, before any translucent frame of the
 /// page below. The runner composes the Mica surface opaque while it is held.

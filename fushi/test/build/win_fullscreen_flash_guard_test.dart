@@ -104,7 +104,7 @@ void main() {
       expect(body.contains('CaptureTransitionSnapshot();'), isTrue);
     });
 
-    test('BUG-5591: one geometry step each way, no DWM animation', () {
+    test('BUG-5888: one geometry step each way, no DWM animation', () {
       // The old entry un-maximized onto the monitor (SetWindowPlacement
       // SW_SHOWNORMAL) and then oversized; the old exit restored the
       // pre-maximize normal rectangle and then re-maximized (ShowWindow
@@ -206,7 +206,7 @@ void main() {
       );
     });
 
-    test('BUG-5591: a Mica surface gets its backdrop back only after the '
+    test('BUG-5888: a Mica surface gets its backdrop back only after the '
         'view rasterized the new size', () {
       final int fnAt = cpp.indexOf('void Win32Window::SetFullscreen(');
       final int fnEnd = cpp.indexOf('\n}', fnAt);
@@ -263,7 +263,7 @@ void main() {
       );
     });
 
-    test('BUG-5591: the fullscreen client is pinned before any plugin', () {
+    test('BUG-5888: the fullscreen client is pinned before any plugin', () {
       // window_manager answers WM_NCCALCSIZE for a zoomed window by pinning
       // the client to the work-area origin; a zoomed fullscreen window needs
       // the monitor. Must run in the static WndProc, ahead of
@@ -310,7 +310,7 @@ void main() {
         body.contains('MainSurfaceSeeThrough'),
         isFalse,
         reason:
-            'BUG-5591: skipping the snapshot on Mica left the bare material '
+            'BUG-5888: skipping the snapshot on Mica left the bare material '
             '(RGB 243 in a light theme) on screen for 1-3 frames of every '
             'jump. The snapshot is opaque (alpha 255 + AlphaBlend), so it is '
             'safe on a see-through surface.',
@@ -374,7 +374,7 @@ void main() {
       expect(body.contains('ptMaxTrackSize'), isTrue);
     });
 
-    test('BUG-5591: opaque video content composes the Mica surface opaque', () {
+    test('BUG-5888: opaque video content composes the Mica surface opaque', () {
       // A see-through surface has to drop the transition snapshot back to the
       // material before DWM has composed the view's first frame at the new
       // size (the runner cannot observe that): 1-3 frames of bare Mica per
@@ -448,7 +448,7 @@ void main() {
       );
     });
 
-    test('BUG-5591: every transition is traced for the geometry itest', () {
+    test('BUG-5888: every transition is traced for the geometry itest', () {
       final int procAt = cpp.indexOf('Win32Window::WndProc(');
       final String proc = cpp.substring(procAt, cpp.indexOf('\n}', procAt));
       expect(proc.contains('message == WM_WINDOWPOSCHANGED'), isTrue);

@@ -376,7 +376,7 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
   /// 窗口与全屏复用。
   ///
   /// 返回**未定位**的子树，由挂载方定位（controls Stack 里 `Positioned.fill`，网页档露出站点
-  /// 页面时 [WebVideoSurfaceLayers] 把它放在返回条下面）。BUG-5612：原来这里自带
+  /// 页面时 [WebVideoSurfaceLayers] 把它放在返回条下面）。BUG-5894：原来这里自带
   /// `Positioned.fill`，网页档又在外面套一层 `Positioned`，两层叠在同一个 RenderObject 上。
   Widget _buildOsdOverlay() {
     return SafeArea(

@@ -5,7 +5,7 @@ import 'package:fushi/src/media/video/web_video_session.dart';
 
 import '../../helpers/source_guard.dart';
 
-/// BUG-5611：「制卡优先」档（composition 宿主 + WGC 离屏截取）的 WebView2 环境带了
+/// BUG-5893：「制卡优先」档（composition 宿主 + WGC 离屏截取）的 WebView2 环境带了
 /// `--disable-direct-composition`，WebView2 158 上浏览器进程不再往宿主 visual 出画面，播放页
 /// 视频区整片白。可捕获环境的参数必须保留 DirectComposition，只用 GPU workaround 开关关掉视频
 /// overlay（加密视频才不进 DISPLAY_ONLY 交换链、截得到）。

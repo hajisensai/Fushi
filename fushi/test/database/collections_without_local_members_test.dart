@@ -3,7 +3,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-/// BUG-5597：「本机一个成员都没有」的合集判据只看本机条目表（成员种类各自的表），
+/// BUG-5889：「本机一个成员都没有」的合集判据只看本机条目表（成员种类各自的表），
 /// 与库页的筛选 / 上锁 / 折叠归属无关。
 void main() {
   late FushiDatabase db;

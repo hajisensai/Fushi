@@ -945,7 +945,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     ];
   }
 
-  /// 本机一个成员都没有的合集（BUG-5597）：合集 id → 成员行数。
+  /// 本机一个成员都没有的合集（BUG-5889）：合集 id → 成员行数。
   ///
   /// 「本机有」按成员种类查本机条目表：epub = `epub_books`（uid，或下载落地后尚未
   /// 收敛成 uid 的透传 bookKey）、srt = `srt_books.uid`、video =
@@ -3761,7 +3761,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// 整行 upsert。它是书级落库原语 [_FushiDbContentMisc.putBookPosition] 文字书分支的
   /// 后端；产品代码里只有书级进度仓 `ReaderProgressStore`（`fushi_audio`）经那个原语落库
-  /// （BUG-5655）：裁决（比较后写入、来源时刻、会话基线）都在那里，别处直接调就绕开了
+  /// （BUG-5905）：裁决（比较后写入、来源时刻、会话基线）都在那里，别处直接调就绕开了
   /// 裁决——analyzer 规则 `fushi_reader_position_single_writer` 守着两个入口。
   Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) async {
     await _requireNonMangaPositionOwner(pos.bookUid.value);

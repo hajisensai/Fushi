@@ -188,7 +188,7 @@ class FushiSyncServerController extends ChangeNotifier {
   static const HostSlot<HostAiRelayClientFactory> _kAiRelayClientFactorySlot =
       HostNotApplicable<HostAiRelayClientFactory>('用引擎默认的 AiChatClient');
   // 浏览器扩展连的是 app 自己的扩展端口（FushiApiServer，AppModel.browserExtensionThemeColors
-  // 带成品色），不经互联 host（BUG-5655 那条路只给无头服务端）。
+  // 带成品色），不经互联 host（BUG-5905 那条路只给无头服务端）。
   static const HostSlot<ExtensionPopupAppearance>
   _kExtensionPopupAppearanceSlot = HostNotApplicable<ExtensionPopupAppearance>(
     '浏览器扩展连 app 自己的扩展端口（FushiApiServer），主题 / 语言 / 弹窗尺寸在那里下发',

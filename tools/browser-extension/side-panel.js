@@ -2089,7 +2089,7 @@
 
   // 语言包是异步取的（i18n.js loadLocale）：脚本按状态画的文案（状态行、选轨后缀、空列表提示、
   // 行 title、收藏钮、折叠钮）在到货前按内置英文画完，选轨与行只在状态变时重建，会一直停在英文。
-  // 语言一变按当前状态整体重画（与工具栏面板同一做法，BUG-5656 同类）。
+  // 语言一变按当前状态整体重画（与工具栏面板同一做法，BUG-5906 同类）。
   if (window.fushiI18n && typeof window.fushiI18n.onChange === 'function') {
     window.fushiI18n.onChange(function () {
       if (renderFoldLabels) renderFoldLabels();

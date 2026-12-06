@@ -52,7 +52,7 @@ int main() {
                         5768, 888),
                "secondary monitor with a negative origin");
 
-  // BUG-5591: the client is the monitor even when the insets were measured
+  // BUG-5888: the client is the monitor even when the insets were measured
   // in another show state (zoomed before entering, normal while fullscreen).
   ok &= Expect(SameRect(FullscreenClientRect(FullscreenWindowRect(monitor,
                                                                   zoomed),
@@ -90,7 +90,7 @@ int main() {
                         -8, -73, 3848, 2096),
                "taskbar at the top shifts workspace y by its height");
 
-  // BUG-5591: one step in. Un-zooming lands on the fullscreen rectangle,
+  // BUG-5888: one step in. Un-zooming lands on the fullscreen rectangle,
   // never on the saved pre-maximize normal rectangle (the small-window
   // detour), and is a plain restore (no restore-to-maximized flag).
   WINDOWPLACEMENT saved{};
@@ -113,7 +113,7 @@ int main() {
   ok &= Expect(SameRect(unzoom_left.rcNormalPosition, -104, -1, 3752, 2168),
                "un-zoom target converted to workspace coordinates");
 
-  // BUG-5591: one step out. A window that was normal goes back with one
+  // BUG-5888: one step out. A window that was normal goes back with one
   // SetWindowPos; one that was maximized with one SetWindowPlacement (never
   // restore-to-normal followed by a separate maximize).
   ok &= Expect(PlanFullscreenExit(false, false, false) ==
@@ -129,7 +129,7 @@ int main() {
                    FullscreenExitStep::kRestorePlacement,
                "maximized while fullscreen: placement restore");
 
-  // BUG-5591: the transition trace. Sizes seen between kBegin and kEnd,
+  // BUG-5888: the transition trace. Sizes seen between kBegin and kEnd,
   // consecutive repeats collapsed; events after kEnd do not count.
   {
     using fushi::FullscreenTrace;

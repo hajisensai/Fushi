@@ -47,7 +47,7 @@ int main() {
                "Mica extends the frame over the whole client area");
   ok &= Expect(MainSurfaceSeeThrough(mica), "Mica surface is see-through");
 
-  // BUG-5591: opaque content (video page) composes the surface opaque even
+  // BUG-5888: opaque content (video page) composes the surface opaque even
   // with Mica requested, so fullscreen jumps keep the snapshot under the view.
   ok &= Expect(!MainSurfaceSeeThrough(mica_opaque_content),
                "Mica under opaque content is not see-through");

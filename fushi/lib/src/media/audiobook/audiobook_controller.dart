@@ -1828,7 +1828,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     // 订阅播放状态流：just_audio 内部状态翻转（包括焦点丢失、播完自动暂停）
     // 都会在这里得到通知，UI 即时刷新播放/暂停图标。
     _playingSub = _player.playingStream.listen((bool playing) {
-      // 媒体播放会话（BUG-5598）：网络卷上的整文件哈希据此让路。
+      // 媒体播放会话（BUG-5890）：网络卷上的整文件哈希据此让路。
       _playbackHold.setPlaying(playing);
       notifyListeners();
     });
@@ -2259,7 +2259,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     // 计时器撤掉、按住账作废；在途 seek 作废。
     _coord.onDisposed();
     _seekTracker.dispose();
-    // 媒体播放会话（BUG-5598）：dispose 与 disposeAndRelease 两条路径都在这里结束。
+    // 媒体播放会话（BUG-5890）：dispose 与 disposeAndRelease 两条路径都在这里结束。
     _playbackHold.dispose();
     _positionSub?.cancel();
     _playingSub?.cancel();

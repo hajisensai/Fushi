@@ -1463,7 +1463,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 后端每个位置采样都会通知一次（mpv `time-pos`，播放中持续不断），而多数监听方
   /// （播放条、曲目行的「正在播放」标记）只关心曲目 / 播放态 / 队列这些状态，进度自己按
   /// [position] 定时读。它们按这个号判断「这次通知有没有它们要的变化」，不必为每个位置
-  /// 采样整块重建（BUG-5618：播放中音乐页每个采样都整条重建播放条，滚动掉帧）。
+  /// 采样整块重建（BUG-5897：播放中音乐页每个采样都整条重建播放条，滚动掉帧）。
   int get stateRevision => _stateRevision;
   int _stateRevision = 0;
 

@@ -246,7 +246,7 @@ String? youtubeVideoIdOrNull(String url) {
 /// 用 `mqdefault.jpg`（320x180）：它与 `hqdefault` 一样对**所有**视频都存在，但画布是
 /// 16:9。`hqdefault`（480x360）/ `sddefault`（640x480）是 4:3 画布，16:9 视频会被
 /// YouTube 上下补黑边（letterbox），封面框（方形 / 16:9）按 `BoxFit.cover` 居中裁切后黑边
-/// 就进了画面（BUG-5614）。`mqdefault` 上 16:9 视频满画布；4:3 老视频左右留边，但方形
+/// 就进了画面（BUG-5896）。`mqdefault` 上 16:9 视频满画布；4:3 老视频左右留边，但方形
 /// 居中裁切恰好裁掉。更清晰的版本见 [youtubeHdThumbnailUrl]（可能 404）。
 String youtubeThumbnailUrl(String videoId) =>
     'https://i.ytimg.com/vi/$videoId/mqdefault.jpg';
@@ -282,7 +282,7 @@ String? youtubeThumbnailFallbackUrl(String url) {
 /// - `maxresdefault.jpg`（1280x720，源级、无黑边）——**对未上传高清源的视频会 404**；
 /// - `mqdefault.jpg`（320x180，16:9）——**恒存在**的最终兜底。
 ///
-/// 不列 `sddefault` / `hqdefault`：二者是 4:3 画布，16:9 视频带上下黑边（BUG-5614），
+/// 不列 `sddefault` / `hqdefault`：二者是 4:3 画布，16:9 视频带上下黑边（BUG-5896），
 /// 分辨率高一点也换不回进了封面的黑条。配合 [resolveBestThumbnailUrl] 逐个探测存在性、
 /// 取首个可用者，绝不因 maxres 404 落到无封面。纯函数，便于单测。
 List<String> youtubeThumbnailCandidates(String videoId) => <String>[

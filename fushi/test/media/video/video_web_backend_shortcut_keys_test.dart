@@ -151,7 +151,7 @@ void main() {
   });
 
   // 按类：桥的键表与回传端解析同源（[ShortcutSurface.video] 的自解析层）。页面持焦时视频页
-  // 认领的任何键盘绑定，在网页持焦时都必须进桥——漏一个就是网页持焦时的死键（BUG-5613
+  // 认领的任何键盘绑定，在网页持焦时都必须进桥——漏一个就是网页持焦时的死键（BUG-5895
   // 的 F11 是其中一个；制卡键 Ctrl+Enter 同理）。
   test('视频页分派计划在键盘通道上认领的每个绑定都在桥的 token 表里', () {
     final FushiShortcutRegistry registry = FushiShortcutRegistry()

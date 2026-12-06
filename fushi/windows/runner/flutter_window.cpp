@@ -5382,7 +5382,7 @@ void FlutterWindow::WindowIsFullscreen(
 void FlutterWindow::WindowSetContentOpaque(
     const fushi_channels::WindowMethodHandler::Call& call,
     fushi_channels::WindowMethodHandler::Result result) {
-  // BUG-5591: Dart's OpaqueWindowContentClaim. Opaque content composes the
+  // BUG-5888: Dart's OpaqueWindowContentClaim. Opaque content composes the
   // surface opaque even with Mica requested (main_surface_composition.h); the
   // margins follow the new state.
   const auto* opaque_args =
@@ -5403,7 +5403,7 @@ void FlutterWindow::WindowSetContentOpaque(
 void FlutterWindow::WindowFullscreenTrace(
     const fushi_channels::WindowMethodHandler::Call& call,
     fushi_channels::WindowMethodHandler::Result result) {
-  // BUG-5591: the latest fullscreen transition's timeline
+  // BUG-5888: the latest fullscreen transition's timeline
   // (fullscreen_trace.h), for win_fullscreen_geometry_itest.dart.
   flutter::EncodableList list;
   for (const fushi::FullscreenTraceEvent& e : FullscreenTraceEvents()) {

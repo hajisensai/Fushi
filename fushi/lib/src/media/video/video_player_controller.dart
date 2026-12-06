@@ -235,7 +235,7 @@ class VideoPlayerController extends ChangeNotifier
   }
 
   /// 本控制器的播放会话（[MediaPlaybackActivity]）：建好即算、[dispose] 时结束。网络卷上
-  /// 的整文件哈希等后台读盘据此让路，不和正在播（含暂停着）的流抢带宽（BUG-5598）。
+  /// 的整文件哈希等后台读盘据此让路，不和正在播（含暂停着）的流抢带宽（BUG-5890）。
   final void Function() _endPlaybackSession = MediaPlaybackActivity.instance
       .begin();
 

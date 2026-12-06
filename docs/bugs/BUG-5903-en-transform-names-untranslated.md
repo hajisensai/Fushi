@@ -1,4 +1,4 @@
-## BUG-5653 · 查词弹窗的英语变形标签不跟界面语言翻译
+## BUG-5903 · 查词弹窗的英语变形标签不跟界面语言翻译
 - **报告**：2026-12-01（用户：用 ECDICT 英汉词典查 `came`，come / come up with 条目上的变形标签是 `irregular past`，中文界面也不翻译）
 - **真实性**：✅ 真 bug。标签走 `localizeDeinflectionTags` → `TransformDescriptionCatalog.localize`（`packages/fushi_dictionary/lib/src/language/transform_description_i18n.dart`），查表键是 `assets/transforms/<lang>.json` 的英文原文，日语靠这条路翻译。
   根因在数据：`fushi/assets/transforms/i18n/zh-CN.json` 收了所有语言的 `description` 和 ja.json 的 `name`，但 **en.json / en_irregular.json 的 25 个 `name` 一个都没有**（`plural` / `past` / `irregular past` / `comparative` …），查不到就原样回落英文。

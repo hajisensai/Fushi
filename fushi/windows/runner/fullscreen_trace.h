@@ -10,7 +10,7 @@
 
 namespace fushi {
 
-// BUG-5591: timeline of the latest runner-owned fullscreen transition
+// BUG-5888: timeline of the latest runner-owned fullscreen transition
 // (Win32Window::SetFullscreen), the objective record behind "one geometry
 // step, no intermediate window size, exact restore":
 //

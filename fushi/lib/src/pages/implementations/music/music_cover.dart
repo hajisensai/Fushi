@@ -215,7 +215,7 @@ class MusicCover extends StatelessWidget {
     } else if (embeddedFromPath != null) {
       // 按音频路径判等的图源（[MusicEmbeddedCoverImage]）：解码结果进图片缓存、按
       // 显示尺寸解码；字节缓存淘汰后滚回来仍命中同一张，不再重读文件、重解码
-      // （BUG-5618）。读到第一帧之前、或这首没有内嵌封面时画占位。
+      // （BUG-5897）。读到第一帧之前、或这首没有内嵌封面时画占位。
       child = Image(
         image: ResizeImage.resizeIfNeeded(
           size == null ? 512 : (size! * 2).round(),
@@ -325,7 +325,7 @@ bool musicHasCoverSource(String? coverPath, String? embeddedFromPath) =>
 /// 内嵌封面走按音频路径判等、缩到取色尺寸解码的 [MusicEmbeddedCoverImage]，同步给出：
 /// 旧实现先等字节（[FutureBuilder]，每张滚进视口的块先按无图建一遍、字节到了再整块
 /// 重建一遍），再拿 `MemoryImage(原图字节)` 取色——原尺寸解码整张内嵌大图，且字节缓存
-/// （64 张）一淘汰就换了 key，滚回来又重解码、重取色（BUG-5618）。
+/// （64 张）一淘汰就换了 key，滚回来又重解码、重取色（BUG-5897）。
 class MusicCoverTintSource extends StatelessWidget {
   const MusicCoverTintSource({
     required this.coverPath,

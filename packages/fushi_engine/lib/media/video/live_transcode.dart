@@ -472,7 +472,7 @@ Future<T> _runTranscodeWork<T>({
   group?.active++;
   final _TranscodeWork work = _TranscodeWork(group, isAlive);
   // 转码在 host 上读源文件、给另一台设备播：跑的期间算媒体播放会话，跑完续一个活动窗口
-  // 盖住分段之间的空隙（同一条流用同一个 key）。网络卷上的整文件哈希据此让路（BUG-5598）。
+  // 盖住分段之间的空隙（同一条流用同一个 key）。网络卷上的整文件哈希据此让路（BUG-5890）。
   final MediaPlaybackActivity playback = MediaPlaybackActivity.instance;
   final void Function() endPlayback = playback.begin();
   try {

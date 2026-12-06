@@ -1,4 +1,4 @@
-// BUG-5652 守卫：按需取轨（fetchTrack）不能在 acquire() 的来源仲裁结束前下失败结论。
+// BUG-5902 守卫：按需取轨（fetchTrack）不能在 acquire() 的来源仲裁结束前下失败结论。
 //
 // 回归形状：acquire() 逐路回退（运行态 captionTracks → Android Innertube → player response），每一路
 // 一拿到清单就先发 'tracks'。面板立刻把活动轨（占位）发 fetchTrack 来要，桥用**当时这一路**的轨去取——

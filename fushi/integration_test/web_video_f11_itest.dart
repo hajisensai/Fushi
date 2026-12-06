@@ -1,4 +1,4 @@
-// 网页档播放页的全屏键（Windows，BUG-5613）：站点流媒体书以「制卡优先」档打开、起播并静音后，
+// 网页档播放页的全屏键（Windows，BUG-5895）：站点流媒体书以「制卡优先」档打开、起播并静音后，
 // ① Flutter 持焦时按 F11（真实按键事件）进 / 出窗口全屏；② WebView2 持 OS 键盘焦点时按键只进
 // DOM——往页面派发 F11 keydown（键盘桥看到的就是这一下），同样要进 / 出窗口全屏。每一步都断言
 // 播放页还在、站点地址没变、runner 全屏态与页面的全屏标志一致。
@@ -124,7 +124,7 @@ void main() {
       IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
-  testWidgets('网页档播放页：Flutter 持焦与 WebView 持焦时 F11 都进 / 出窗口全屏，页面不退（BUG-5613）', (
+  testWidgets('网页档播放页：Flutter 持焦与 WebView 持焦时 F11 都进 / 出窗口全屏，页面不退（BUG-5895）', (
     WidgetTester tester,
   ) async {
     if (!kWebVideoPlayerEnabled || !_enabled || !Platform.isWindows) {

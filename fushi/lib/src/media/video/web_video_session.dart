@@ -84,7 +84,7 @@ String webVideoCapturableUserDataFolder() {
 /// 可捕获档（「制卡优先」）环境的浏览器参数。
 ///
 /// fork 的显示链路是 composition 宿主：WebView2 把画面交进 fork 自建的 visual，再由 WGC 从这个
-/// visual 截进 Flutter 纹理。**不能带 `--disable-direct-composition`**（BUG-5611）：在 WebView2
+/// visual 截进 Flutter 纹理。**不能带 `--disable-direct-composition`**（BUG-5893）：在 WebView2
 /// 158 运行时上（2026-11 实测），关掉 DirectComposition 后浏览器进程不再往宿主 visual 里出画面，
 /// WGC 截不到任何帧，播放页只剩纹理下面的底色（整片白），网页里的视频照常在播、字幕照常出。
 /// 2026-08 在旧运行时上实测时它还能出画面（当时用来让 Widevine 软件解密的视频不进 DComp
@@ -97,14 +97,14 @@ String webVideoCapturableUserDataFolder() {
 /// 是 GPU 驱动 workaround 的命令行开关（`gpu/config/gpu_driver_bug_list.cc`
 /// `AppendWorkaroundsFromCommandLine`，**下划线**写法；连字符的 `disable-direct-composition-video-overlays`
 /// 在 Chromium 里不存在、是空操作），置位后 `DirectCompositionOverlaysSupported()` 为 false，
-/// 视频（含加密视频）照常合成进主画面再交给宿主 visual。WebView2 158 实测（BUG-5611，
+/// 视频（含加密视频）照常合成进主画面再交给宿主 visual。WebView2 158 实测（BUG-5893，
 /// `integration_test/web_video_builtin_capture_itest.dart`）：开关传到 GPU 进程，
 /// dash.js Widevine 样例截到真画面、YouTube 不受影响；不带它时加密样例整片黑。
 const String kWebVideoCapturableBrowserArguments =
     '--autoplay-policy=no-user-gesture-required '
     '--disable_direct_composition_video_overlays';
 
-/// 集成测试换参数用（BUG-5611 回归：换回旧参数时截取体检应当失败）。只在本进程第一次建
+/// 集成测试换参数用（BUG-5893 回归：换回旧参数时截取体检应当失败）。只在本进程第一次建
 /// 可捕获环境之前设置才生效（环境是进程级单例，参数不能运行期切换）。
 @visibleForTesting
 String? debugWebVideoCapturableBrowserArgumentsOverride;
@@ -233,7 +233,7 @@ Future<void> warmWebVideoAdblock(
 ///
 /// 键表由 [ShortcutSurface.video] 的自解析层在键盘通道上的动作**派生**，不手列：回传端
 /// （`_onWebKeyToken` → `resolveDictionaryPopupInputToken(surface: video)`）按同一份层表
-/// 解析，两端天然同范围。BUG-5613：旧版手列「video 全部 + 返回」，漏了视频页从 global
+/// 解析，两端天然同范围。BUG-5895：旧版手列「video 全部 + 返回」，漏了视频页从 global
 /// 认领的全屏键（F11，BUG-2462）——网页一拿 OS 键盘焦点，F11 就只进 DOM、Flutter 收不到。
 String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
   final Set<String> tokens = <String>{};

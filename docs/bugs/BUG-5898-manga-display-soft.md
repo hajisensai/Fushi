@@ -1,4 +1,4 @@
-## BUG-5658 · 漫画页图比别的阅读器糊（缩放核 + 取整档 + WebView 二次插值）
+## BUG-5898 · 漫画页图比别的阅读器糊（缩放核 + 取整档 + WebView 二次插值）
 - **报告**：2026-12-01（用户转来的读者反馈：同一套漫画并排对比别的阅读器，Fushi 线条发软、字体尤其糊；两套漫画都这样）。所有者拍板：从根因上解决，**每个新用户的默认设置就是最清晰的**。
 - **真实性**：✅ 真 bug。页图从原图到屏幕像素被重采样了两次，第一次还用了偏柔和的核：
   1. **WebView 二次插值（主因）**：`fushi/lib/src/media/manga/manga_overlay_html.dart` `_fitWidthFor` 旧实现把宽度向上取整到 32 px 档（标准档 128），`manga_page_fit.dart` `mangaEnhancedFitTarget` 与原图差 3% 以内直接给原图——到货的图总比屏幕宽一点，WebView 再缩一遍。更要紧的是**就算宽度正好，WebView 也会再插值**：本机 Chromium（=WebView2 / Android WebView）实测，1:1 的 1 px 棋盘图在非整数 DPR（1.25 / 1.5 / 1.75 / 2.625）下细节只剩 0%～44%，DPR 2 带小数平移（阅读器 `#manga-canvas` 的 `translate(PAN)`）只剩 3%；Mac WKWebView（Apple WebKit，`ssh mac` Swift 探针）DPR 2 + 小数平移只剩 25%。`image-rendering:pixelated` 下两个引擎所有情形都是 99%～100%。

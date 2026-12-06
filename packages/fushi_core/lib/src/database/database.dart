@@ -1162,7 +1162,7 @@ void _requireOneVideoMetadataOwner({
 /// `base`：库外只能继承（测试替身靠覆写领域方法注入故障 / 计数），不能 `implements` 出一份
 /// 不经本类构造的「数据库」；子类自己也得是 `base` / `final` / `sealed`。事务入口
 /// [transaction] 是 `@nonVirtual`：交给它的 action（进度仓的落库闭包等）只由 drift 的事务
-/// 实现跑，子类覆写它把 action 截留下来是分析错误（BUG-5655 复审）。
+/// 实现跑，子类覆写它把 action 截留下来是分析错误（BUG-5905 复审）。
 @DriftDatabase(
   tables: [
     MediaOpenHistory,

@@ -236,7 +236,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   // 探测结果存成状态、文案每次现算：语言包取到后要按新语言重画（见文末 fushiI18n.onChange）。
   // 连接行三处文案（标题 / 说明 / title）只归这里写，HTML 上**不挂 data-i18n**：脚本在页面末尾、
   // 文档还在 loading，applyToDocument 要到 DOMContentLoaded 才执行并订阅语言切换，比这里晚——
-  // 挂着 data-i18n 就会在探测回来之后把标题重写回「正在检测」（BUG-5656）。
+  // 挂着 data-i18n 就会在探测回来之后把标题重写回「正在检测」（BUG-5906）。
   let connection = null; // null = 探测中
   function renderConnection() {
     if (!connection) {

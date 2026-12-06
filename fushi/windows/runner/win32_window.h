@@ -98,7 +98,7 @@ class Win32Window {
   // backdrop show through. Does not touch DWM itself; FlutterWindow owns that.
   void SetSystemBackdrop(bool enabled);
 
-  // BUG-5591: Dart declares whether the view currently covers the whole
+  // BUG-5888: Dart declares whether the view currently covers the whole
   // client area with opaque pixels (OpaqueWindowContentClaim: the local video
   // page once its route has settled). Opaque content composes the surface
   // opaque even with Mica requested (main_surface_composition.h), so the
@@ -123,7 +123,7 @@ class Win32Window {
   // does not fire for an oversized framed window); topmost is dropped while
   // the window is deactivated so other apps stay usable.
   //
-  // BUG-5591: both directions are a single geometry step straight to the
+  // BUG-5888: both directions are a single geometry step straight to the
   // final rectangle, with DWM transitions force-disabled. The old two-step
   // un-maximize / restore-then-maximize sequence made DWM animate the window
   // surface (solid Mica frames) and detour through the pre-maximize normal
@@ -136,7 +136,7 @@ class Win32Window {
   // untouched) when not fullscreen.
   bool ApplyFullscreenMinMaxInfo(MINMAXINFO* info) const;
 
-  // BUG-5591: the latest fullscreen transition's timeline (fullscreen_trace.h).
+  // BUG-5888: the latest fullscreen transition's timeline (fullscreen_trace.h).
   std::vector<fushi::FullscreenTraceEvent> FullscreenTraceEvents() const;
 
  protected:
@@ -237,10 +237,10 @@ class Win32Window {
   // True while FlutterWindow has a DWM system backdrop applied; see
   // SetSystemBackdrop.
   bool system_backdrop_ = false;
-  // BUG-5591: Dart's declaration that the view currently covers the whole
+  // BUG-5888: Dart's declaration that the view currently covers the whole
   // client area with opaque pixels (see SetContentOpaque).
   bool content_opaque_ = false;
-  // BUG-5591: geometry / child-resize / raster timeline of the latest
+  // BUG-5888: geometry / child-resize / raster timeline of the latest
   // fullscreen transition (fullscreen_trace.h), read by the integration test
   // through the window channel.
   fushi::FullscreenTrace fullscreen_trace_;
@@ -252,7 +252,7 @@ class Win32Window {
   // the revealed surface shows the previous frame's content (a barely
   // noticeable stretch) rather than a solid colour flash. A snapshot lives
   // from one SetFullscreen call until the view's first frame at the new size
-  // (BUG-5591); interactive resizing (WM_SIZE without a snapshot) keeps the
+  // (BUG-5888); interactive resizing (WM_SIZE without a snapshot) keeps the
   // cheap brush fill (BUG-1917 cadence unaffected).
   void CaptureTransitionSnapshot();
   void ReleaseTransitionSnapshot();
@@ -285,7 +285,7 @@ class Win32Window {
   bool startup_cloaked_ = false;
   bool frame_chrome_suppressed_ = false;
   WINDOWPLACEMENT placement_before_fullscreen_ = {};
-  // BUG-5591: the exact window rectangle and zoom state before entering, for
+  // BUG-5888: the exact window rectangle and zoom state before entering, for
   // the single-step SetWindowPos exit; the frame insets the fullscreen
   // geometry was computed from (the WM_NCCALCSIZE answer while fullscreen).
   RECT rect_before_fullscreen_ = {};
@@ -293,7 +293,7 @@ class Win32Window {
   fushi::FrameInsets fullscreen_insets_ = {};
   HBITMAP transition_snapshot_ = nullptr;
   SIZE transition_snapshot_size_ = {};
-  // BUG-5591: true while SetFullscreen runs. Afterwards the snapshot is kept
+  // BUG-5888: true while SetFullscreen runs. Afterwards the snapshot is kept
   // until the view reports a rasterized frame of |snapshot_release_size_|
   // (the client size the jump landed on), see OnChildFrameRasterized.
   bool fullscreen_transition_ = false;

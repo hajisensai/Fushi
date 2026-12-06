@@ -454,7 +454,7 @@ class AnkiConnectService {
   /// 用**当前这组** host / port / apiKey 发一条 `version`，问插件本身接不接受。
   ///
   /// 「要不要 API key、key 对不对」的唯一真相在插件配置（`apiKey` 为 null 时插件
-  /// 根本不校验），客户端不能自己定规矩——BUG-5617 之前移动端只查「key 非空」，
+  /// 根本不校验），客户端不能自己定规矩——BUG-5899 之前移动端只查「key 非空」，
   /// 插件没设 key 时随便填什么都能过，设了 key 时填错也照样放行。
   Future<AnkiConnectProbeResult> probe() async {
     try {

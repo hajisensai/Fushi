@@ -10,7 +10,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show youtubeThumbnailFallbackUrl;
 
 /// BUG-2450：磁盘缓存图片的文件服务层对 5xx / 连接错误退避重试。走真实 loopback HttpServer（`HttpOverrides` 置空，与
-/// app_http_image_proxy_test 同款装配）。BUG-5614：404 时按回退地址再取一次。
+/// app_http_image_proxy_test 同款装配）。BUG-5896：404 时按回退地址再取一次。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const String png =
@@ -116,7 +116,7 @@ void main() {
     expect(requests, 1);
   });
 
-  test('BUG-5614：404 且有回退地址时改取回退地址（YouTube maxres → mqdefault）', () async {
+  test('BUG-5896：404 且有回退地址时改取回退地址（YouTube maxres → mqdefault）', () async {
     final AppImageFileService service = AppImageFileService(
       retryBackoff: const <Duration>[Duration(milliseconds: 5)],
       retryWait: (Duration delay) async => fail('404 不该退避'),
@@ -132,7 +132,7 @@ void main() {
     expect(paths, <String>['/maxresdefault.png', '/mqdefault.png']);
   });
 
-  test('BUG-5614：回退地址也 404 时照旧交出 404，不无限回退', () async {
+  test('BUG-5896：回退地址也 404 时照旧交出 404，不无限回退', () async {
     final AppImageFileService service = AppImageFileService(
       retryBackoff: const <Duration>[Duration(milliseconds: 5)],
       retryWait: (Duration delay) async => fail('404 不该退避'),
@@ -147,7 +147,7 @@ void main() {
     expect(requests, 2);
   });
 
-  test('BUG-5614：200 不走回退；生产回退规则是 YouTube 缩略图回退', () async {
+  test('BUG-5896：200 不走回退；生产回退规则是 YouTube 缩略图回退', () async {
     final AppImageFileService service = AppImageFileService(
       fallbackUrlOf: (String u) => fail('200 不该查回退'),
     );

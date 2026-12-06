@@ -1,4 +1,4 @@
-## BUG-5824 · SDK 补丁脚本把启动脚本写成 LF，worker 上 flutter --version 永久死循环
+## BUG-5907 · SDK 补丁脚本把启动脚本写成 LF，worker 上 flutter --version 永久死循环
 - **报告**：2026-12-04（用户：wight-win 连不上，调度器日志一直报 `unhealthy: unreachable: no answer within 50s`）
 - **真实性**：✅ 真 bug。现场（wight-win，本机 fushitest worker）：ssh 登录都成功，shim `hello` 卡在第二行 `flutter --version`；
   `D:\fushi-worker-home\flutter\bin\flutter.bat` 与 `bin\internal\shared.bat` 是纯 LF（12-03 06:53 打 BUG-5789 补丁时写出），

@@ -1,4 +1,4 @@
-## BUG-5618 · 音乐页滚轮滚动掉帧：播放条每个位置采样整条重建、内嵌封面两段式建与原图取色、滚动中的悬停反馈
+## BUG-5897 · 音乐页滚轮滚动掉帧：播放条每个位置采样整条重建、内嵌封面两段式建与原图取色、滚动中的悬停反馈
 - **报告**：2026-11-29（用户：「音乐滚动有点卡」——Windows 桌面、200% 缩放、鼠标滚轮滚音乐页掉帧）
 - **真实性**：✅ 真 bug（沿真实代码路径定位，组件测试量化了改前改后的重建次数；本机没有带真实曲库的数据根，Windows 真窗口帧时探针排队没跑上，见备注）。滚动帧里挤进了与滚动无关、本可省掉的 UI 线程工作，四处：
   1. **播放中底部播放条每个位置采样整条重建**：mpv `time-pos` 每个采样 → `MusicPlayerEngine` 通知（`fushi/lib/src/media/music/music_player_engine.dart:1329` 位置分支无条件 `notifyListeners`）→ `MusicSession._onEngineChanged` 转发（`music_session.dart:449`）→ `MusicNowPlayingBar` 的 `ListenableBuilder` 对会话每次通知都整条重建（`music_now_playing_bar.dart:59`）：局部主题 `ThemeData.copyWith`、取色配色、封面（含同步 `existsSync`）、按钮组。进度环本来就按自己的定时器读位置，这些重建全是白做。播放条挂在首页所有 tab 上，边听歌边滚音乐页时每个采样都插一次。组件测试实测：40 次位置采样 → 播放条整条重建 40 次。

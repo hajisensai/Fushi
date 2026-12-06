@@ -456,7 +456,7 @@ class AnkiSettings {
   /// 缺键恒 false，升级不会凭空改道。
   ///
   /// 开关本身就是后端选择，与 [ankiConnectApiKey] 是否为空无关：要不要 key 由插件
-  /// 配置决定，设置页打开开关时用 `AnkiConnectService.probe` 当场问插件（BUG-5617）。
+  /// 配置决定，设置页打开开关时用 `AnkiConnectService.probe` 当场问插件（BUG-5899）。
   /// 持久化键名仍是 `useAnkiConnectOnAndroid`（存量偏好键冻结，见 fromJson/toJson）。
   final bool useAnkiConnectOnMobile;
 

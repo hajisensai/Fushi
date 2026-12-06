@@ -1,4 +1,4 @@
-/// BUG-5655：浏览器扩展直连无头服务端（互联 host `FushiSyncServer`）时，查词响应没有 `theme` /
+/// BUG-5905：浏览器扩展直连无头服务端（互联 host `FushiSyncServer`）时，查词响应没有 `theme` /
 /// `appLocale`、`/api/extension/status` 没有 `locale`、`POST /api/extension/popup-size` 405——
 /// 扩展拿不到尺寸盒（弹窗缩成内容宽 ~290px、顶栏按钮换行）、拿不到配色（M3E 视觉层都没挂上）。
 ///

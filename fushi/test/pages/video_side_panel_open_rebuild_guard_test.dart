@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'video_fushi_page_source_corpus.dart';
 
-/// BUG-5590：点开视频字幕侧栏，滑入动画卡住大半秒。
+/// BUG-5887：点开视频字幕侧栏，滑入动画卡住大半秒。
 ///
 /// 根因：面板挂载后的帧回调触发 `_ensureSubtitleMenuSourcesLoaded`，它在枚举
 /// 开始 / 结束各调一次整页 `_rebuild`（setState）——侧栏整块面板与 media_kit
@@ -32,7 +32,7 @@ void main() {
     expect(
       body.contains('_rebuild('),
       isFalse,
-      reason: '枚举在面板挂载那一刻跑，整页 _rebuild 会卡住侧栏滑入动画（BUG-5590）',
+      reason: '枚举在面板挂载那一刻跑，整页 _rebuild 会卡住侧栏滑入动画（BUG-5887）',
     );
     expect(body.contains('_subtitleMenuLoading = true;'), isTrue);
     expect(body.contains('_subtitleMenu.value = ('), isTrue);

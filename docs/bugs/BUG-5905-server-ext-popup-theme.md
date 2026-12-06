@@ -1,4 +1,4 @@
-## BUG-5655 · 连无头服务端时浏览器扩展查词弹窗没有主题 / 尺寸盒 / 语言（窄、非 M3E 配色、按钮换行），popup-size 405
+## BUG-5905 · 连无头服务端时浏览器扩展查词弹窗没有主题 / 尺寸盒 / 语言（窄、非 M3E 配色、按钮换行），popup-size 405
 - **报告**：2026-12-01（用户：录英语宣传视频时扩展接 fushi_server，弹窗与 app 内外观不一致，要求用 Material 那套）
 - **真实性**：✅ 真 bug。扩展接 Fushi app 时连的是 app 的扩展端口（`FushiApiServer`），查词响应带 `theme`（`AppModel.browserExtensionThemeColors`：`--md-*` 成品色 + `--fushi-popup-max-*` 尺寸盒 + zoom / 列数 / 圆角）与 `appLocale`，status 带 `locale`，`POST /api/extension/popup-size` 由 `FushiExtensionApiCore` 接住。接无头服务端时连的是互联 host `FushiSyncServer`：
   - `packages/fushi_engine/lib/sync/fushi_sync_server/lookup.part.dart:13`（修前）调共享的 `buildRemoteDictionaryLookupResponse` 时没传 `themeColorsProvider` / `appLocaleProvider` → 响应里没有 `theme` / `appLocale`；

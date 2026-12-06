@@ -79,17 +79,15 @@ void main() {
       ModifierKey.shift,
     };
     expect(
-      registry.resolve(
-        ShortcutSurface.appRoot,
-        KeyboardShortcutInput(LogicalKeyboardKey.keyJ, modifiers: mods),
-      ),
+      registry.resolveInLayers(const <ScopeLayer>[
+        ScopeLayer(ShortcutScope.global),
+      ], KeyboardShortcutInput(LogicalKeyboardKey.keyJ, modifiers: mods)),
       ShortcutAction.globalMarkJank,
     );
     expect(
-      registry.resolve(
-        ShortcutSurface.home,
-        KeyboardShortcutInput(LogicalKeyboardKey.keyJ, modifiers: mods),
-      ),
+      registry.resolveInLayers(const <ScopeLayer>[
+        ScopeLayer(ShortcutScope.home),
+      ], KeyboardShortcutInput(LogicalKeyboardKey.keyJ, modifiers: mods)),
       isNull,
     );
   });

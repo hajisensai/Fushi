@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/video/web_video_return_bar.dart';
 import 'package:fushi/src/media/video/web_video_surface_layers.dart';
 
-/// BUG-5612：网页档视频槽叠层。OSD 层原来自带 `Positioned.fill`、又被套一层
+/// BUG-5894：网页档视频槽叠层。OSD 层原来自带 `Positioned.fill`、又被套一层
 /// `Positioned(top: 返回条高)`，Debug 报 `Incorrect use of ParentDataWidget`。叠层改成
 /// 只收未定位子树、定位只做一次；OSD 让在返回条下面，顶部系统让位不重复让。
 void main() {

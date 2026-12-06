@@ -1809,7 +1809,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
 
   /// 移动端「改用 AnkiConnect」开关。
   ///
-  /// 打开前先用**当前填的** host / port / API key 向插件发一条探测（BUG-5617）：
+  /// 打开前先用**当前填的** host / port / API key 向插件发一条探测（BUG-5899）：
   /// 要不要 key、key 对不对，只有插件配置说了算。此前这里只查「key 非空」——插件
   /// 默认不设 `apiKey`，于是用户被逼着随手填一串没人校验的数字；插件设了 key 时
   /// 填错也照样放行，要到第一次制卡才报错。探测不过就不打开，并说清是哪种原因。

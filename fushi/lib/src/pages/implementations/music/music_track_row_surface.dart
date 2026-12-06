@@ -401,7 +401,7 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface> {
   ///
   /// 桌面滚滚轮时指针不动、行从它底下走过，每一行都会收到一对 enter / exit。
   /// 不压的话滚动全程都有行在指针底下整行重建、取色、跑铺色 / 抬起 / 偏转缓动，
-  /// 音乐曲目列表滚动掉帧（BUG-5618），铺色也总落在已经滚走的那行上。
+  /// 音乐曲目列表滚动掉帧（BUG-5897），铺色也总落在已经滚走的那行上。
   FushiScrollMotion? _motion;
 
   bool get _scrolling => _motion?.moving ?? false;

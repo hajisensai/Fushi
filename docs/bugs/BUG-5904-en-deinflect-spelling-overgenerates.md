@@ -1,4 +1,4 @@
-## BUG-5654 · 英语还原在无词性词典上造出违反拼写规则的假原形（used→us、bigger→bigg/bigge）
+## BUG-5904 · 英语还原在无词性词典上造出违反拼写规则的假原形（used→us、bigger→bigg/bigge）
 - **报告**：2026-12-01（用户：ECDICT 英汉 Yomitan 版上 `used` 多出 `us`、`bigger` 多出 `bigg`、`bigge`；正确原形排在前面，但错误候选也作为词条显示）
 - **真实性**：✅ 真 bug，clang 编的引擎 + 真 ECDICT（77 万词条，`rules` 全空）复现。
   - 规则来自 Yomitan english-transforms.js 的移植 `fushi/assets/transforms/en.json`：`past` 的 `ed → ''`、`comparative` 的 `er → ''` / `er → e` 等只按后缀剥，Yomitan 本身也没有词形条件，全靠词典词条自带的词性兜底（past 要求 `v`、comparative 要求 `adj`）。

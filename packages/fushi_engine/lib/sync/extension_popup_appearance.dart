@@ -70,10 +70,7 @@ String cssRgbOfArgb(int argb) =>
 /// 扩展弹窗的有效最大宽高（跟随 app 内共享值 / 解锁后独立），读 [prefs] 里 app 同名键；
 /// 与 `AppModel.extensionPopupEffectiveSizeIn` 同一判据。
 LookupSize readExtensionPopupEffectiveSize(PrefStore prefs) {
-  double read(String key, double fallback) {
-    final Object? v = prefs.getPref(key, defaultValue: fallback);
-    return v is num ? v.toDouble() : fallback;
-  }
+  double read(Object? v, double fallback) => v is num ? v.toDouble() : fallback;
 
   final Object? independent = prefs.getPref(
     kPrefExtensionPopupIndependentSize,
@@ -81,10 +78,31 @@ LookupSize readExtensionPopupEffectiveSize(PrefStore prefs) {
   );
   return effectiveLookupSize(
     independent: independent == true,
-    sceneWidth: read(kPrefExtensionPopupMaxWidth, kLookupPopupDefaultWidth),
-    sceneHeight: read(kPrefExtensionPopupMaxHeight, kLookupPopupDefaultHeight),
-    sharedWidth: read(kPrefPopupMaxWidth, kLookupPopupDefaultWidth),
-    sharedHeight: read(kPrefPopupMaxHeight, kLookupPopupDefaultHeight),
+    sceneWidth: read(
+      prefs.getPref(
+        kPrefExtensionPopupMaxWidth,
+        defaultValue: kLookupPopupDefaultWidth,
+      ),
+      kLookupPopupDefaultWidth,
+    ),
+    sceneHeight: read(
+      prefs.getPref(
+        kPrefExtensionPopupMaxHeight,
+        defaultValue: kLookupPopupDefaultHeight,
+      ),
+      kLookupPopupDefaultHeight,
+    ),
+    sharedWidth: read(
+      prefs.getPref(kPrefPopupMaxWidth, defaultValue: kLookupPopupDefaultWidth),
+      kLookupPopupDefaultWidth,
+    ),
+    sharedHeight: read(
+      prefs.getPref(
+        kPrefPopupMaxHeight,
+        defaultValue: kLookupPopupDefaultHeight,
+      ),
+      kLookupPopupDefaultHeight,
+    ),
   );
 }
 

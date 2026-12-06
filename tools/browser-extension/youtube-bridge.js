@@ -380,7 +380,7 @@
   // 取不到（清单里没有这条 / 请求失败 / 轨是空的）发 {__fushiStream:'cuesFailed'} 确定回执：
   // 请求方（app 的「加载中」、扩展面板）据此落成失败，而不是永远等一条不会来的 cue。
   //
-  // BUG-5652：acquire() 逐路回退（运行态 → Android Innertube → player response）时，每一路
+  // BUG-5902：acquire() 逐路回退（运行态 → Android Innertube → player response）时，每一路
   // 一拿到清单就先发 'tracks'，面板立刻把活动轨当占位轨来要。此时 pendingTracks 里还是**当前
   // 这一路**的轨——运行态 URL 在缺 PO token 的环境里回空正文，取空就发 cuesFailed、面板弹
   // 「字幕轨 X 加载失败」，而几秒后下一路（Android）取到整轨、覆盖层照常出字：失败是在来源

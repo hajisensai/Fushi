@@ -346,7 +346,7 @@ Future<int> _refreshVideoContentFingerprints(
 /// - 文件原地换过（大小 / 修改时刻与旧指纹不同）照样算：记下的是它现在的内容；
 /// - **网络卷**（[isRemoteMediaVolume]：SMB 共享、rclone 云盘挂载…）上的文件排在本机盘
 ///   之后，且只在没有视频播放会话（[MediaPlaybackActivity]）时读：整文件哈希要把整集从
-///   网上拉一遍，和正在播的流抢带宽会让播放卡缓冲（BUG-5598）。读到一半有播放开始就
+///   网上拉一遍，和正在播的流抢带宽会让播放卡缓冲（BUG-5890）。读到一半有播放开始就
 ///   经取消信号停下，等播放结束再从头算这一个。
 ///
 /// [fullHashOf]、[playback] 供测试替换。

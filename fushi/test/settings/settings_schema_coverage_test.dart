@@ -1286,6 +1286,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 一行都不进内存环、不建文件；开着时落盘并受 msg-level 过滤）直接咬住。
   'system/Video & lookup diagnostics log':
       'test/diagnostics/video_diag_log_test.dart',
+  // 卡顿黑匣子 / 深度归因：与上面的调试日志同族，落裸 SharedPreferences（不进 prefsRepo，
+  // harness 的 DB 往返探针看不到写入）；生效点是 JankBlackBox 此后记不记 / 记不记起点调用点，
+  // 由 jank_black_box_test 的开关用例直接咬住。
+  'system/Stutter black box': 'test/diagnostics/jank_black_box_test.dart',
+  'system/Deep attribution': 'test/diagnostics/jank_black_box_test.dart',
   // BUG-1980 代理模式三态（自动/直连/手动）：写 prefsRepo（changed=true），生效点是
   // app_proxy.dart 的出口裁决与 HttpClient.findProxy / authenticateProxy 装配——
   // harness 里没有真实公网出站可探。三态语义（direct 忽略 env 与已填地址、manual

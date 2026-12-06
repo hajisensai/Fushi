@@ -1,4 +1,4 @@
-// BUG-5655：浏览器扩展直连无头服务端时，查词弹窗的 `theme` 由引擎的
+// BUG-5905：浏览器扩展直连无头服务端时，查词弹窗的 `theme` 由引擎的
 // `PrefExtensionPopupAppearance` 下发（服务端没有 Flutter ColorScheme，只给主题身份 + 尺寸盒）。
 // 本测试把它与 app 自己的 `AppModel.browserExtensionThemeColors` 放在**同一份偏好**上逐键对比：
 // 服务端下发的每个键 app 都有、且值相同（成品色除外，那由扩展按同一算法派生），偏好键改名 /

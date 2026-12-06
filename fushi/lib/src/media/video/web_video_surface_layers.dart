@@ -9,7 +9,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 ///
 /// 纯布局，与设计系统无关：各层的外观由调用方传进来的子树决定。
 ///
-/// 每个入参都是**未定位**的子树，定位只在这里做一次。BUG-5612：OSD 层原来自带
+/// 每个入参都是**未定位**的子树，定位只在这里做一次。BUG-5894：OSD 层原来自带
 /// `Positioned.fill`，这里又在外面套了一层 `Positioned(top: 返回条高)`，同一个 RenderObject
 /// 叠了两层 `Positioned`，Debug 报 `Incorrect use of ParentDataWidget`，Release 里两层
 /// 谁的偏移生效取决于框架内部的应用顺序。[osd] 的顶部系统让位已被返回条吃掉，这里替它去掉

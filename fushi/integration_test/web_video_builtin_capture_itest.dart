@@ -1,9 +1,9 @@
-// 「制卡优先」档截取链路真机验证（Windows，BUG-5611）：网页站流媒体书交给原生播放器页、
+// 「制卡优先」档截取链路真机验证（Windows，BUG-5893）：网页站流媒体书交给原生播放器页、
 // 档位固定为「制卡优先」（composition 宿主 + WGC 离屏截取进 Flutter 纹理），起播后读 fork
 // 纹理桥的只读体检（[VideoFushiTestHooks.debugWebCaptureStats]：累计收到的 WGC 帧数 + 最近
 // 一帧 5 个采样点），断言纹理**持续**收到**非空、非纯白、有变化**的帧。
 //
-// BUG-5611 的症状正是「网页在播、字幕在出、纹理一帧没有 → 露出白底」，所以只看 `<video>` 在播
+// BUG-5893 的症状正是「网页在播、字幕在出、纹理一帧没有 → 露出白底」，所以只看 `<video>` 在播
 // 抓不住它，必须看纹理桥。离屏窗口即可（WGC 截的是 WebView2 的 visual，不依赖窗口上屏）。
 //
 // 依赖网络（默认 YouTube，`FUSHI_WEB_VIDEO_URL` 可换），默认 skip，仅在
@@ -16,7 +16,7 @@
 //
 // 加密视频（Widevine 软件解密）：同一会话里再把页面换到 FUSHI_WEB_VIDEO_PROBE_URL（如 dash.js
 // 的 Widevine 样例 `https://reference.dashif.org/dash.js/latest/samples/drm/widevine.html`），
-// 把 `<video>` 铺满页面，断言截到的仍是有变化的画面（BUG-5611：Chromium 默认把加密视频放进
+// 把 `<video>` 铺满页面，断言截到的仍是有变化的画面（BUG-5893：Chromium 默认把加密视频放进
 // DISPLAY_ONLY 的 overlay 交换链，WGC 只截到黑）。
 import 'dart:async';
 import 'dart:convert';
@@ -119,7 +119,7 @@ Future<WebVideoCaptureStats?> _stats(WidgetTester tester) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('「制卡优先」档：纹理持续收到有内容的帧（BUG-5611）', (WidgetTester tester) async {
+  testWidgets('「制卡优先」档：纹理持续收到有内容的帧（BUG-5893）', (WidgetTester tester) async {
     if (!kWebVideoPlayerEnabled || !_enabled || !Platform.isWindows) {
       debugPrint(
         '[builtin-capture-itest] FUSHI_WEB_VIDEO_BUILTIN_CAPTURE_ITEST != 1, skip',
@@ -213,12 +213,12 @@ void main() {
     expect(
       second!.frames - first!.frames,
       greaterThanOrEqualTo(30),
-      reason: '起播后 5 s 内纹理桥应持续收到 WGC 帧（BUG-5611：一帧都没有）',
+      reason: '起播后 5 s 内纹理桥应持续收到 WGC 帧（BUG-5893：一帧都没有）',
     );
     expect(
       second.hasNonWhiteContent,
       isTrue,
-      reason: '截到的帧不应是一片白（BUG-5611 症状）',
+      reason: '截到的帧不应是一片白（BUG-5893 症状）',
     );
     expect(
       second.hasVariedContent || first.hasVariedContent,
@@ -272,7 +272,7 @@ void main() {
     expect(
       p1.hasVariedContent && p2.hasVariedContent,
       isTrue,
-      reason: '铺满页面的加密视频应截到真画面（BUG-5611：一片黑）',
+      reason: '铺满页面的加密视频应截到真画面（BUG-5893：一片黑）',
     );
   });
 }

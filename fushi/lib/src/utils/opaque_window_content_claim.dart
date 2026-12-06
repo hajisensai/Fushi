@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/utils/window_caption_channel.dart';
 
-/// BUG-5591：声明「这层此刻把整个窗口客户区盖成不透明像素」。
+/// BUG-5888：声明「这层此刻把整个窗口客户区盖成不透明像素」。
 ///
 /// 与设计系统无关的纯状态层（不渲染任何东西）：认领期间 Windows runner 把主窗
 /// 表面在 Mica 下也按不透明合成（[WindowCaptionChannel.acquireOpaqueContent]），

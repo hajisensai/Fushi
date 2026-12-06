@@ -1,7 +1,7 @@
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-/// 「只在其它设备上」的合集（BUG-5597）：成员行都在、本机一条都没有
+/// 「只在其它设备上」的合集（BUG-5889）：成员行都在、本机一条都没有
 /// （[FushiDatabase.getCollectionsWithoutLocalMembers]）。删掉它会经合集同步一并删掉
 /// 其它设备上的这个合集，本机也没有成员本体可连带删。
 ///

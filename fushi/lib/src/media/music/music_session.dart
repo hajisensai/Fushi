@@ -54,7 +54,7 @@ Duration? musicMediaSessionDuration(
 
 /// 系统媒体卡片的封面地址：`http(s)://` 原样交给系统（audio_service 等自己下载），本地封面
 /// 是存在的文件才给。系统下载器没有 404 回退，所以可能 404 的 YouTube 高清缩略图
-/// （`maxresdefault`）换成恒存在的 `mqdefault`（[youtubeThumbnailFallbackUrl]，BUG-5614）。
+/// （`maxresdefault`）换成恒存在的 `mqdefault`（[youtubeThumbnailFallbackUrl]，BUG-5896）。
 Uri? musicMediaSessionArtUri(String? cover) {
   if (cover == null) return null;
   if (cover.startsWith('http://') || cover.startsWith('https://')) {

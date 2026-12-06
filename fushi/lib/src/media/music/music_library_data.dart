@@ -91,7 +91,7 @@ class MusicLibrarySnapshot {
   /// 某张专辑的曲目，按碟号 / 轨号排（新列表，调用方可改）。
   ///
   /// 专辑墙每建一格都要取一次：按专辑分好、排好的表在快照上只建一次，不再每格扫一遍
-  /// 全库曲目再排序（BUG-5618：曲目多的库滚专辑墙时每滚进一行就扫几遍全库）。
+  /// 全库曲目再排序（BUG-5897：曲目多的库滚专辑墙时每滚进一行就扫几遍全库）。
   List<MusicTrackRow> tracksOfAlbum(String albumUid) => List<MusicTrackRow>.of(
     _tracksByAlbum[albumUid] ?? const <MusicTrackRow>[],
   );

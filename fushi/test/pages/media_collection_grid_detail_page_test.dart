@@ -37,7 +37,7 @@ void main() {
   }
 
   /// [localBooks]：成员书在本机（`epub_books` 行，成员键 = bookKey）。不在本机的
-  /// 成员 = 只在其它设备上，删除确认会改走另一套文案（BUG-5597）。
+  /// 成员 = 只在其它设备上，删除确认会改走另一套文案（BUG-5889）。
   Future<({FushiDatabase db, MediaCollectionRow col})> seed({
     bool localBooks = false,
   }) async {
@@ -507,7 +507,7 @@ void main() {
     expect(await s.db.getMediaCollectionById(s.col.id), isNull);
   });
 
-  // BUG-5597：与库页合集菜单同一判据 / 文案（collection_remote_only.dart）。
+  // BUG-5889：与库页合集菜单同一判据 / 文案（collection_remote_only.dart）。
   testWidgets('删除合集：成员全不在本机 → 写明会同步删除其它设备上的合集，无连带删勾选', (
     WidgetTester tester,
   ) async {

@@ -172,7 +172,7 @@ void main() {
     expect(find.text(t.collection_detail_member_count(n: 0)), findsOneWidget);
   });
 
-  // BUG-5597：合集同步对本机没有的书照抄透传成员行；书架上画不出卡，管理页却和
+  // BUG-5889：合集同步对本机没有的书照抄透传成员行；书架上画不出卡，管理页却和
   // 本机的合集混在一起显示「共 0 项」。这类合集单独一组，写明本机没有。
   for (final bool apple in <bool>[false, true]) {
     testWidgets('本机一个成员都没有的合集单列「仅在其它设备上」（apple=$apple）', (

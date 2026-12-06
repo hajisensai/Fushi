@@ -125,7 +125,7 @@ void main() {
       expect(plan.single.sourceIds, <int>[1]);
     });
 
-    test('BUG-5597：无键用户合集与同名规则合集成员重叠 → 规则合集并进用户合集', () {
+    test('BUG-5889：无键用户合集与同名规则合集成员重叠 → 规则合集并进用户合集', () {
       final String key = titleOrganizeKey('books', '薬屋のひとりごと')!;
       final List<ConvergenceCollection> input = <ConvergenceCollection>[
         c(
@@ -154,7 +154,7 @@ void main() {
       }
     });
 
-    test('BUG-5597：同名但成员不重叠、重叠但不同名、两个同名用户合集都不连', () {
+    test('BUG-5889：同名但成员不重叠、重叠但不同名、两个同名用户合集都不连', () {
       final String key = titleOrganizeKey('books', 'S')!;
       final ConvergencePlan plan = planOrganizeConvergenceWithProposals(
         <ConvergenceCollection>[
@@ -523,7 +523,7 @@ void main() {
       }
     });
 
-    test('BUG-5597：一端用户手建同名合集、另一端规则归组建 playlist（成员为本机没有的书）'
+    test('BUG-5889：一端用户手建同名合集、另一端规则归组建 playlist（成员为本机没有的书）'
         '→ 同步后各端只剩用户合集', () async {
       final _Device a = device();
       final _Device b = device();

@@ -346,7 +346,7 @@ std::shared_ptr<const std::regex> Deinflector::compile_stem_pattern(const std::s
   return compiled;
 }
 
-// 规则的正字法约束（BUG-5654）。Yomitan 的英语规则只按后缀剥，词形对不对全靠词典词条
+// 规则的正字法约束（BUG-5904）。Yomitan 的英语规则只按后缀剥，词形对不对全靠词典词条
 // 自带的词性兜底（past 要求 v、comparative 要求 adj）。整本无词性的词典（ECDICT、MDX /
 // StarDict 等）被当成词性通配，这层兜底不存在，于是任何恰好是词条的剥离结果都会冒出来：
 // used → us（ed → ''）、bigger → bigg（er → ''）/ bigge（er → e）。

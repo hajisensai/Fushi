@@ -1,4 +1,4 @@
-## BUG-5598 · video-network-volume-background-reads
+## BUG-5890 · video-network-volume-background-reads
 - **报告**：2026-11-27（用户：「陰の実力者播放不动」，安装版 Windows，片源在 rclone 挂的夸克网盘 Z:）
 - **真实性**：✅ 真。`video_diag_log` 里播放几秒后 `cache=0.0s cache-speed=85 paused-for-cache=true`、`published=0`；OpenList 日志里夸克 CDN 连续 `wsarecv: forcibly closed`、32 MB 分片 5～16 s。主因在外部：夸克单连接限速 + 断连，带宽（实测单连接约 0.9～7.6 MB/s 波动）只比这片的码率（HEVC 10bit + FLAC，约 0.85 MB/s）高一点。Fushi 在同一条带宽上还额外读：
   - 进度条缩略图取帧 `OffscreenVideoFrameGrabber.grab`（`fushi/lib/src/media/video/video_thumbnail_preview_controller.dart`）：每格 ffmpeg 都 seek 到新位置，rclone 随之从那里另开一路下载并带 128 MB 预读；`error_log` 里 21:47 / 21:51 多条 `extractVideoFrameViaFfmpeg ... ffmpeg timed out`。

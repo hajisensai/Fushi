@@ -260,7 +260,7 @@ void main() {
       expect(message, contains('unauthorized'));
     });
 
-    // BUG-5617：「要不要 key、key 对不对」由插件判，probe 把插件的回答原样分类。
+    // BUG-5899：「要不要 key、key 对不对」由插件判，probe 把插件的回答原样分类。
     test('probe is Ok when the add-on accepts the request', () async {
       final issued = <http.Request>[];
       expect(

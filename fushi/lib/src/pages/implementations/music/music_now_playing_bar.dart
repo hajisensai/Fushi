@@ -76,7 +76,7 @@ class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
   );
 
   /// 会话播放中每个位置采样都通知一次；进度环自己按时钟定时读位置，整条只在状态
-  /// 指纹变了时才重建（BUG-5618：旧实现每个采样都整条重建，含局部主题、取色、
+  /// 指纹变了时才重建（BUG-5897：旧实现每个采样都整条重建，含局部主题、取色、
   /// 封面，音乐页滚动掉帧）。
   void _onChanged() {
     final AppModel? app = _app;

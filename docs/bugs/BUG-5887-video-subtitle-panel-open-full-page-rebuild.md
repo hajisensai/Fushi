@@ -1,4 +1,4 @@
-## BUG-5590 · 点开视频字幕侧栏，滑入动画卡住大半秒：字幕源枚举两次整页重建
+## BUG-5887 · 点开视频字幕侧栏，滑入动画卡住大半秒：字幕源枚举两次整页重建
 - **报告**：2026-11-27（用户：视频点出字幕侧边栏掉帧，录屏里半透明的中间帧停住约 0.8 秒后一帧跳到终态）
 - **真实性**：✅ 真 bug。根因 `fushi/lib/src/pages/implementations/video_fushi/subtitle.part.dart:855`（修前）：字幕面板挂载后的帧回调（`video_quick_settings_sheet.dart` `_notifySubtitleCategoryShownAfterFrame`）调 `_ensureSubtitleMenuSourcesLoaded`，它在枚举开始（`_rebuild(() => _subtitleMenuLoading = true)`）与结束（`:880` 写入结果）各做一次**整页 setState**。侧栏挂在整页 build 的 `ValueListenableBuilder` 里，页面一重建，builder 闭包换新，整块面板（几百个 widget）从头 build / layout 一遍；`Video` 同时拿到新参数，`VideoViewParameters` 变化，media_kit 控件层也整层重建。两次大帧正压在滑入动画中间。字幕源按视频路径缓存，所以是「每集首次点开字幕面板」必现，同一集再开不会。
   - 证据（Windows 离屏真 app，debug，2864×1766 @144 Hz，`integration_test/video_side_panel_raster_perf_itest.dart`）：首开逐帧 build 544 / 193 / 177 ms，帧间空档 572 ms；脏根探针在面板祖先链上抓到 `VideoFushiPage(_VideoFushiPageState)`（打开后约 44 ms，调用栈 `_rebuild` ← `_ensureSubtitleMenuSourcesLoaded` ← `_notifySubtitleCategoryShownAfterFrame`）与 `ValueListenableBuilder<VideoViewParameters>`。

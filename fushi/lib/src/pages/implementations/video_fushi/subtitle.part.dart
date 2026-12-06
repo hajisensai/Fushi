@@ -186,7 +186,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// / 副字幕入口）与选择逻辑与旧侧栏逐行一致，数据随视频页 `_rebuild` 重建。
   ///
   /// 字幕源枚举（[_subtitleMenu]：源列表 + 加载条）只重建本区，不经整页 `_rebuild`
-  /// （BUG-5590：枚举在面板挂载那一刻跑，整页重建会卡住侧栏滑入动画）。
+  /// （BUG-5887：枚举在面板挂载那一刻跑，整页重建会卡住侧栏滑入动画）。
   Widget _buildSubtitleTrackSettingsSection(VideoPlayerController controller) {
     return ValueListenableBuilder<
       ({List<SubtitleSource> sources, bool loading})
@@ -838,7 +838,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (_subtitleMenuSources.isNotEmpty ||
           _subtitleMenuLoading ||
           _subtitleMenuSourcesPath != null) {
-        // 只动字幕轨区的 notifier，不整页重建（BUG-5590，见 [_subtitleMenu]）。
+        // 只动字幕轨区的 notifier，不整页重建（BUG-5887，见 [_subtitleMenu]）。
         _subtitleMenu.value = (
           sources: const <SubtitleSource>[],
           loading: false,
@@ -871,7 +871,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       if (_subtitleMenuSources.isNotEmpty ||
           _subtitleMenuLoading ||
           _subtitleMenuSourcesPath != null) {
-        // 只动字幕轨区的 notifier，不整页重建（BUG-5590，见 [_subtitleMenu]）。
+        // 只动字幕轨区的 notifier，不整页重建（BUG-5887，见 [_subtitleMenu]）。
         _subtitleMenu.value = (
           sources: const <SubtitleSource>[],
           loading: false,
@@ -888,7 +888,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (_subtitleMenuSourcesPath == videoPath) return;
     if (_subtitleMenuLoading) return;
     // 不走 `_rebuild`：这里正是字幕面板挂载后的第一帧，整页重建会把侧栏与 media_kit
-    // 控件层整块重建、卡住滑入动画（BUG-5590）。加载条只在字幕轨区里，它监听
+    // 控件层整块重建、卡住滑入动画（BUG-5887）。加载条只在字幕轨区里，它监听
     // [_subtitleMenu] 自己重建。
     _subtitleMenuLoading = true;
     // 枚举失败（ffmpeg 偶发失败 / 缺失）用 null 表达，与「枚举出空列表」区分：前者不写

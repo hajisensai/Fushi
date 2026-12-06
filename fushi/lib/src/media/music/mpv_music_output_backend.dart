@@ -1162,7 +1162,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     _pendingFromDuration = null;
   }
 
-  /// 媒体播放会话（BUG-5598）：在播时持有，暂停后留一个活动窗口；网络卷上的整文件哈希据此
+  /// 媒体播放会话（BUG-5890）：在播时持有，暂停后留一个活动窗口；网络卷上的整文件哈希据此
   /// 让路，不和正在出声的曲目抢带宽。
   final MediaPlaybackHold _playbackHold = MediaPlaybackHold();
 

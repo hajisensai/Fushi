@@ -547,7 +547,7 @@ class _FushiDesktopTitleBarState extends State<FushiDesktopTitleBar>
             final Color frameColor = underlay
                 ? Colors.transparent
                 : colors.surface;
-            // BUG-5591：这层底色决定窗口内容是否整窗不透明——它盖在每个路由下面，
+            // BUG-5888：这层底色决定窗口内容是否整窗不透明——它盖在每个路由下面，
             // 不透明时任何页面（含首页 0.6 的外壳底色）都透不到主窗表面。告诉
             // Windows runner，主窗表面在 Mica 下也按不透明合成，全屏跳变的过渡
             // 快照才能留在视图底下，不露出纯色材质。底层合成时这里让开，但页面

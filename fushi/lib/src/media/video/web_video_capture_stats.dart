@@ -1,10 +1,10 @@
-// 「制卡优先」档截取链路的只读体检（BUG-5611）：fork 纹理桥累计收到的 WGC 帧数 + 最近一帧的
+// 「制卡优先」档截取链路的只读体检（BUG-5893）：fork 纹理桥累计收到的 WGC 帧数 + 最近一帧的
 // 采样像素。集成测试用它断言「网页视频交给播放页后，纹理确实持续收到有内容的帧」；产品代码
 // 不调用，fork 侧不调用就没有开销。纯数据 + 一个通道调用。
 import 'package:flutter/services.dart';
 
 import 'package:fushi/src/media/video/web_video_shaders.dart'
-    show kWebVideoPlatformViewChannelPrefix;
+    show invokeWebVideoPlatformView, webVideoPlatformViewChannelSupported;
 
 /// fork 方法名（`custom_platform_view.cc` 的 `kMethodGetCaptureStats`，守卫测试比对字面量）。
 const String kWebVideoGetCaptureStatsMethod = 'getCaptureStats';
@@ -23,7 +23,7 @@ class WebVideoCaptureStats {
   final int height;
   final List<List<int>> samples;
 
-  /// 有帧、且采样点不是一片白（BUG-5611 的症状：截不到画面时纹理是空的、露出白底；
+  /// 有帧、且采样点不是一片白（BUG-5893 的症状：截不到画面时纹理是空的、露出白底；
   /// 网页本身没画出来时截到的也是 WebView2 默认白底）。
   bool get hasNonWhiteContent =>
       width > 0 &&
@@ -82,18 +82,17 @@ WebVideoCaptureStats? parseWebVideoCaptureStats(Object? raw) {
 /// 通道不通 / 形状不对返回 null。[invoke] 可注入便于单测。
 Future<WebVideoCaptureStats?> readWebVideoCaptureStats(
   Object? viewId, {
-  Future<Object?> Function(String channel, String method)? invoke,
+  Future<Object?> Function(Object viewId, String method)? invoke,
 }) async {
   if (viewId == null) return null;
-  final String channel = '$kWebVideoPlatformViewChannelPrefix$viewId';
+  // 每视图通道只经 [invokeWebVideoPlatformView] 开（通道名拼接的唯一一处）；没有 fork
+  // 的平台直接当「通道不通」。
+  if (invoke == null && !webVideoPlatformViewChannelSupported) return null;
   try {
-    final Object? raw =
-        await (invoke ??
-            (String channel, String method) =>
-                MethodChannel(channel).invokeMethod<Object?>(method))(
-          channel,
-          kWebVideoGetCaptureStatsMethod,
-        );
+    final Object? raw = await (invoke ?? invokeWebVideoPlatformView<Object?>)(
+      viewId,
+      kWebVideoGetCaptureStatsMethod,
+    );
     return parseWebVideoCaptureStats(raw);
   } on MissingPluginException {
     return null;

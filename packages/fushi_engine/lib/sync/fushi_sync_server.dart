@@ -1914,7 +1914,7 @@ Future<shelf.Response> serveFileWithRange(
 /// [serveFileWithRange] 的 `playback`：这是在给另一台设备送**播放**字节（视频 / 音轨 /
 /// 原盘 / 音乐），送的期间算一个媒体播放会话（[MediaPlaybackActivity]），送完再续一个
 /// 活动窗口盖住 seek / 下一个 Range 之间的空隙。客户端暂停时连接通常还挂着、body 没读完，
-/// 照样算在播。网络卷上的整文件哈希据此让路（BUG-5598）。
+/// 照样算在播。网络卷上的整文件哈希据此让路（BUG-5890）。
 Stream<List<int>> _maybePlaybackBody(
   Stream<List<int>> body,
   String path,

@@ -34,7 +34,7 @@ void main() {
 
     test('uses mqdefault (always exists, 16:9) not maxres / 4:3 hq', () {
       // maxresdefault 对未上传高清源的视频会 404；hqdefault / sddefault 是 4:3 画布，
-      // 16:9 视频带上下黑边（BUG-5614）。mqdefault 恒存在且是 16:9。
+      // 16:9 视频带上下黑边（BUG-5896）。mqdefault 恒存在且是 16:9。
       expect(youtubeThumbnailUrl('abc').contains('mqdefault'), isTrue);
       expect(youtubeThumbnailUrl('abc').contains('maxresdefault'), isFalse);
       expect(youtubeThumbnailUrl('abc').contains('hqdefault'), isFalse);

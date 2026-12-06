@@ -138,7 +138,7 @@ namespace flutter_inappwebview_plugin
     // 回 true = 全部解析成功并已启用。
     virtual bool SetShaders(const std::vector<std::string>& shader_texts) { return false; }
 
-    // BUG-5611：截取链路的只读体检（集成测试用；不调用就没有任何开销）。[frames] = 取帧
+    // BUG-5893：截取链路的只读体检（集成测试用；不调用就没有任何开销）。[frames] = 取帧
     // 线程累计拷进交接箱的 WGC 帧数；[samples] = 最近一帧里 5 个采样点（中心 + 四个
     // 四分点）的 BGRA，按需从交接箱私有纹理回读，不碰交给引擎的共享纹理。
     struct CaptureStats {

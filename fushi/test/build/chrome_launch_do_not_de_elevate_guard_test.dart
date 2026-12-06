@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// BUG-5609：Windows 上从提权（管理员、UAC 拆分令牌）进程启动 Chrome 时，Chrome 会
+/// BUG-5891：Windows 上从提权（管理员、UAC 拆分令牌）进程启动 Chrome 时，Chrome 会
 /// 经 shell 降权自重启，被我们 spawn 的那个进程 ~60 ms 内 exit 0、不写 stderr，
 /// 「DevTools listening」那行永远等不到（CDP 驱动报 `chrome exited before DevTools
 /// was ready (code 0 …)`），`--dump-dom` / `--screenshot` 拿到空输出；重启出来的
@@ -39,7 +39,7 @@ void main() {
     }
   }
 
-  test('every real-Chrome launch passes --do-not-de-elevate (BUG-5609)', () {
+  test('every real-Chrome launch passes --do-not-de-elevate (BUG-5891)', () {
     final List<String> roots = <String>['test', 'tool', '../tool', '../tools'];
     final List<String> offenders = <String>[];
     int launchFiles = 0;
