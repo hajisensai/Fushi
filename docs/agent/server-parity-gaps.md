@@ -394,14 +394,14 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
 
   Until that exists, run `fushi_server transcribe`, then either use
   `audiobook align --srt …` or drop the `.srt` next to the audio and rescan.
-- **Book roots don't pair audiobooks beyond same-name sidecars**: the app's shelf folder
-  import (feedback z398R0ndAw) pairs a book with audio in a same-name subfolder (disc
-  folders `CD1` / `Disc 2` merged in), by volume number, with the only book in a folder,
-  or by EPUB `dc:title` (`book_audiobook_pairing.dart` in the engine, R2–R5). The server's
-  `kind=book` roots don't call it yet. Only the disc-folder rule
-  (`isAudiobookDiscFolderName`) is shared, by the server's `planAudiobookFolders`. The
-  server also never queues transcription for a book whose audio has no subtitle (same
-  reason as the next item).
+- **Book and audiobook roots pair audiobooks with the shelf rules**: both hosts scan
+  through the engine (`source_library_scanner.dart`), so a `kind=book` root pairs a book
+  with audio in a same-name subfolder, by volume number, with the only book in a folder,
+  or by EPUB `dc:title` (`book_audiobook_pairing.dart`, R2–R5), the same as the app. An
+  `audiobook` root runs R2–R4 for an EPUB that is not inside a book folder
+  (`planAudiobookFolders`); it skips R5, because an audiobook root does not import EPUBs
+  that are not paired. The server still never queues transcription for a book whose
+  audio has no subtitle (same reason as the item above).
 - **Audiobook roots (limits of the first version)**: audio is imported by reference
   (`copyAudio: false`). It stays in the root and is never copied into the data dir. A book
   is tracked by its folder (or by a loose audio file in the root). When a book title
@@ -412,9 +412,9 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   single-timeline subtitle get their cues split across the files by measured durations
   (ffprobe on the server, BUG-4279); if ffprobe can't read a file the cues stay on file 0
   and a diagnostic is logged. Root folders are
-  recorded in `media_sources` with `mediaKind = 'audiobook'`. This value is server-only:
-  it is not in the shared `SourceLibraryKind` enum, because adding it would touch every
-  exhaustive switch in the app.
+  recorded in `media_sources` with `mediaKind = 'audiobook'`
+  (`SourceLibraryKind.audiobook`). The app hosts the same kind as an "audiobook folder"
+  source in the books module (decision design-arch-audiobook-kind), local folders only.
 - **AI library curator** (`docs/specs/2026-11-18-ai-library-curator-design.md` §14.2): the server
   has no `ai.library_curate`. The curator runs every write through the op catalog, and the
   server catalog (`admin_ops.dart` / `ServerAgentToolbox`) only has `server.*` ops: none of

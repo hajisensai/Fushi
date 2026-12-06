@@ -32,7 +32,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// 书库「导入」视图（导入稿 v2「2. 书」）：引导首块 + 五种方式块 + 常驻来源色块。
 ///
 /// 方式按规范顺序声明：导入书（主方式）→ 导入文件夹 → 粘贴文本 → 有声书（IM15）
-/// → 网络共享（IM1：旧快速导入区把书的顺序重排反了）。来源区是 [MediaSourcesView]
+/// → 有声书文件夹（常驻来源）→ 网络共享（IM1：旧快速导入区把书的顺序重排反了）。来源区是 [MediaSourcesView]
 /// 的色块呈现，末尾带「连接服务器 ›」块（IM17：没配服务器时库页上找不到 Kavita /
 /// Audiobookshelf / OPDS 的入口）。
 ///
@@ -116,6 +116,15 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
     );
   }
 
+  /// 「有声书文件夹」：选目录登记成有声书来源并立即扫描（与「添加来源 › 有声书文件夹」
+  /// 同一个入口 [MediaSourcesViewState.addLocalFolder]）。
+  Future<void> _addAudiobookFolder() async {
+    await _viewKey.currentState?.addLocalFolder(
+      kind: SourceLibraryKind.audiobook,
+    );
+    _invalidateBookProviders();
+  }
+
   /// 「网络共享」：直接打开网络来源表单（不再先过「本地 / 网络」二选一）。
   Future<void> _addNetworkSource() async {
     await _viewKey.currentState?.addNetworkSource();
@@ -191,6 +200,18 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
           description: t.import_method_audiobook_desc,
           destination: ImportDestination.dialog,
           onTap: () => _importBook(pickAudioFirst: true),
+        ),
+        // 有声书文件夹（拍板 design-arch-audiobook-kind 选 a）：书库模块的第二种常驻
+        // 来源，来源区与书来源同列；「添加来源」里也有同一项。
+        ImportMethod(
+          id: 'book-audiobook-folder',
+          kind: ImportMethodKind.folder,
+          icon: FushiIcons.folder,
+          label: t.media_source_add_audiobook_folder,
+          description: t.media_source_add_audiobook_folder_hint,
+          destination: ImportDestination.source,
+          enabled: _viewKey.currentState?.isBusy != true,
+          onTap: _addAudiobookFolder,
         ),
         ImportMethod(
           id: 'book-network',

@@ -70,17 +70,16 @@ enum SourceLibraryKind {
   /// 或根下散放的单个音频算一本，目录里可选的 EPUB / 字幕一起入库，正文落 `epub_books`。
   /// 落库串与服务端一直写进 `media_sources` 的串逐字一致，不迁数据。
   ///
-  /// app 侧暂未接：app 的有声书仍随书源挂到 EPUB 上，独立的有声书来源（来源页、
-  /// 添加对话框、自动扫描）是用户可见的新能力，单独排期。
+  /// app 上与书来源同属书库模块（来源页同一个列表、「添加来源」多一个「有声书文件夹」），
+  /// 书来源里的有声书照旧随书配对；两边划书 / 配对是引擎同一份实现
+  /// （`audiobook_source_scan.dart`）。app 上缺失策略与书来源一致（拔掉的移动盘回来时
+  /// 行与进度都在，BUG-4055 拍板 B）。
   audiobook(
     'audiobook',
     contentMode: SourceContentMode.referencedInPlace,
     networkTransports: <String>[],
     itemStore: SourceItemStore.bookRows,
-    app: SourceKindDeferred(
-      'audiobooks are attached to book sources in the app; '
-      'standalone audiobook sources are not wired yet',
-    ),
+    app: SourceKindHosted(SourceMissingPolicy.keep),
     server: SourceKindHosted(SourceMissingPolicy.prune),
   );
 

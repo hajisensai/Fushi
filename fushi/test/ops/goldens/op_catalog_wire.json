@@ -9259,11 +9259,12 @@
           {
             "name": "kind",
             "type": "string",
-            "description": "Only sources of this kind: book, video, manga.",
+            "description": "Only sources of this kind: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         ]
@@ -9277,11 +9278,12 @@
           },
           "kind": {
             "type": "string",
-            "description": "Only sources of this kind: book, video, manga.",
+            "description": "Only sources of this kind: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         },
@@ -9307,12 +9309,13 @@
           {
             "name": "kind",
             "type": "string",
-            "description": "book, video or manga.",
+            "description": "One of: book, video, manga, audiobook.",
             "required": true,
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         ]
@@ -9326,11 +9329,12 @@
           },
           "kind": {
             "type": "string",
-            "description": "book, video or manga.",
+            "description": "One of: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         },
@@ -9352,11 +9356,12 @@
           {
             "name": "kind",
             "type": "string",
-            "description": "book, video or manga.",
+            "description": "One of: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         ]
@@ -9366,11 +9371,12 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "book, video or manga.",
+            "description": "One of: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         },
