@@ -23,7 +23,7 @@ import 'package:fushi_engine/tts/local/irodori_local_engine.dart'
 import 'package:fushi_engine/tts/local/voicevox_local_engine.dart'
     show VoicevoxLocalEngine;
 import 'package:fushi/src/media/video/video_shader_downloader.dart'
-    show anime4kInstalledBytes, deleteAnime4kShaderFiles;
+    show deleteAnime4kPresetFiles;
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show bookTagMapProvider, srtBookTagMapProvider;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -39,10 +39,8 @@ export 'package:fushi/src/settings/storage_owners.dart';
 /// `ReaderFushiSource.deleteBook`、纯字幕书 `SrtBookRepository.delete`、词典
 /// `DictionaryMaintenanceService.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
 /// 所有者（[owners]，见 `storage_owners.dart`）：扫描器向它们要条目，页面与控制通道
-/// 经条目上的所有者删除，不再按条目种类分流。
-///
-/// Anime4K 预设的删除仍是着色器类目行上的专用按钮与控制通道的
-/// `storage.cli.anime4k_delete`（改成所有者给出的聚合条目会动页面与 CLI 表面，待拍板）。
+/// 经条目上的所有者删除，不再按条目种类分流（Anime4K 预设也只是着色器类目里的一条
+/// 聚合明细，[Anime4kPresetsStorageOwner]）。
 class StorageUsageActions {
   const StorageUsageActions({
     required this.booksProvider,
@@ -55,8 +53,7 @@ class StorageUsageActions {
     this.dictionaryDisplayNamesProvider,
     this.videosProvider,
     this.deleteVideo,
-    this.anime4kBytesProvider = anime4kInstalledBytes,
-    this.anime4kDelete = deleteAnime4kShaderFiles,
+    this.deleteAnime4kPresets = deleteAnime4kPresetFiles,
     this.pruneInterconnectFileBox = pruneDeadInterconnectFileBox,
     this.measureInterconnectSyncData,
     this.interconnectHostRunning,
@@ -178,8 +175,8 @@ class StorageUsageActions {
   /// 「删除 = 删路径」的原语（没有专门所有者的磁盘子项、备份包）。
   final Future<String?> Function(List<String> paths) deleteFiles;
 
-  final Future<int> Function() anime4kBytesProvider;
-  final Future<List<String>> Function() anime4kDelete;
+  /// Anime4K 预设文件的删除原语（默认着色器模块的 [deleteAnime4kPresetFiles]）。
+  final Future<String?> Function(List<String> paths) deleteAnime4kPresets;
 
   /// 清掉互联 host 同步数据里的「旧版残留」书文件夹（BUG-4991；参数是
   /// `<sync-data>` 目录）。真实现 fushi_engine `pruneDeadInterconnectFileBox`：识别口径
@@ -293,6 +290,7 @@ class StorageUsageActions {
         const EpubImageIndexStorageOwner(),
         // 同上：在用的进程会话必须只读，没有「没接所有者」这种形态。
         const ScratchSessionsOwner(),
+        Anime4kPresetsStorageOwner(deletePresetFiles: deleteAnime4kPresets),
         ...subsystemOwners,
       ],
     );

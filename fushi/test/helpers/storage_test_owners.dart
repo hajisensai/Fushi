@@ -22,8 +22,7 @@ StorageUsageActions fakeStorageActions({
   Future<String?> Function(String bookUid)? deleteVideo,
   Future<DatabaseSnapshotDeletionResult> Function()? deleteDatabaseSnapshots,
   Future<String?> Function(List<String> paths)? deleteFiles,
-  Future<int> Function()? anime4kBytes,
-  Future<List<String>> Function()? anime4kDelete,
+  Future<String?> Function(List<String> paths)? deleteAnime4kPresets,
   Future<List<String>> Function(String syncDataDir)? pruneInterconnectFileBox,
   Future<InterconnectSyncDataUsage> Function(String syncDataDir)?
   measureInterconnectSyncData,
@@ -48,8 +47,8 @@ StorageUsageActions fakeStorageActions({
           failures: <String, String>{},
         ),
     deleteFiles: deleteFiles ?? (List<String> _) async => null,
-    anime4kBytesProvider: anime4kBytes ?? () async => 0,
-    anime4kDelete: anime4kDelete ?? () async => const <String>[],
+    deleteAnime4kPresets:
+        deleteAnime4kPresets ?? (List<String> _) async => null,
     pruneInterconnectFileBox:
         pruneInterconnectFileBox ?? (String _) async => const <String>[],
     measureInterconnectSyncData: measureInterconnectSyncData,

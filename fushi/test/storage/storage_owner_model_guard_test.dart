@@ -183,6 +183,7 @@ void main() {
         SubtitleJobsStorageOwner,
         EpubImageIndexStorageOwner,
         ScratchSessionsOwner,
+        Anime4kPresetsStorageOwner,
       },
     );
     expect(owners.files.deletesPlainFiles, isTrue);

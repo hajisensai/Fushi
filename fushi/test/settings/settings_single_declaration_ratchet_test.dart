@@ -523,7 +523,6 @@ const Map<String, List<String>> _flowOps = <String, List<String>>{
     'storage.cli.categories',
     'storage.cli.entries',
     'storage.cli.bundled',
-    'storage.cli.anime4k_delete',
   ],
   'page:mediaTracking': <String>[
     'media_tracking.cli.status',

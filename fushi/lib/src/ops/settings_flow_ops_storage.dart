@@ -12,8 +12,10 @@ import 'package:fushi/i18n/strings.g.dart';
 /// - `storage.cli.entries`（`config items … ls|rm`）：全部明细，`rm` 与页面同一条路
 ///   [deleteStorageEntry]（交给明细的所有者），只读明细拒删；
 /// - `storage.cli.bundled`（`config items … ls`）：随包组件（只读——更新会被
-///   安装器整体重写，没有删除入口，与页面一致）；
-/// - `storage.cli.anime4k_delete`（`config run --yes`）：删除 Anime4K 预设文件。
+///   安装器整体重写，没有删除入口，与页面一致）。
+///
+/// 没有按数据种类开的专用动作：Anime4K 预设等都是 `entries` 里的一条明细，经它的
+/// 所有者删（`entries rm shaders:anime4k-presets`）。
 ///
 /// 取数 / 删除原语与页面共用 [StorageUsageActions]；测试经参数注入。
 const String kCtlStorageIdPrefix = 'storage.cli.';
@@ -43,9 +45,7 @@ List<SettingsItem> storageFlowOps({
       searchTitle: t.storage_overview_section,
       cliList: SettingsCliList(
         list: (SettingsContext c) async {
-          final StorageUsageActions a = actionsOf(c);
           final List<StorageCategoryUsage> usage = await scan(c);
-          final int anime4k = await a.anime4kBytesProvider();
           return <Map<String, Object?>>[
             for (final StorageCategoryUsage u in usage)
               <String, Object?>{
@@ -57,7 +57,6 @@ List<SettingsItem> storageFlowOps({
                 'deletableEntries': u.entries
                     .where(isStorageEntryDeletable)
                     .length,
-                if (u.id == StorageCategoryId.shaders) 'anime4kBytes': anime4k,
               },
           ];
         },
@@ -117,31 +116,6 @@ List<SettingsItem> storageFlowOps({
             },
         ],
       ),
-    ),
-    SettingsActionItem(
-      id: '${kCtlStorageIdPrefix}anime4k_delete',
-      title: t.storage_shaders_delete_anime4k,
-      subtitle: t.storage_modules_anime4k_hint,
-      destructive: true,
-      cli: SettingsCliAction(
-        confirm: true,
-        run: (SettingsContext c, Map<String, String> _) async {
-          final StorageUsageActions a = actionsOf(c);
-          final int before = await a.anime4kBytesProvider();
-          final List<String> deleted = await a.anime4kDelete();
-          serviceOf().invalidateAll();
-          return <String, Object?>{
-            'deleted': deleted,
-            'freedBytes': before,
-            'freed': formatStorageBytes(before),
-          };
-        },
-      ),
-      // 页面里的删除入口带确认框；控制通道只走 cli.run（confirm=true）。
-      onTap: (SettingsContext c) async {
-        await actionsOf(c).anime4kDelete();
-        serviceOf().invalidateAll();
-      },
     ),
   ];
 }

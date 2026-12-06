@@ -31,6 +31,11 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/asr/music_asr_subtitle_sink.dart'
     show kMusicSubtitleJobTree;
+import 'package:fushi/src/media/video/video_shader_downloader.dart'
+    show
+        anime4kManifestFileNames,
+        deleteAnime4kPresetFiles,
+        isAnime4kPresetFile;
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/backup_archive_name.dart'
@@ -1138,6 +1143,74 @@ class EpubImageIndexStorageOwner extends StorageAreaOwner
       changed: result.deleted > 0,
     );
   }
+}
+
+// ── Anime4K 预设（着色器）───────────────────────────────────────────────────
+
+/// 着色器区域（`<documents>/mpv_shaders`）里 Anime4K 预设的所有者：本 app 下载的预设
+/// 文件聚成**一条**明细（[anime4kManifestFileNames] 认名字），删除走着色器模块自己的
+/// 原语 [deleteAnime4kPresetFiles]（只删清单内文件），恢复走视频设置的下载入口。
+///
+/// 用户自导入的着色器与预设同目录混放，不归它：它们照旧以区域登记的只读子项出现，
+/// 只在视频页的着色器管理里删。
+class Anime4kPresetsStorageOwner extends StorageAreaOwner
+    with StorageEntryOwner {
+  const Anime4kPresetsStorageOwner({
+    this.deletePresetFiles = deleteAnime4kPresetFiles,
+  });
+
+  /// 删除原语（默认 [deleteAnime4kPresetFiles]；返回 null = 成功）。
+  final Future<String?> Function(List<String> paths) deletePresetFiles;
+
+  /// 线上 `kind` 名（控制通道 ls，冻结）。
+  static const String kWireKind = 'anime4kPresets';
+
+  /// 聚合条目的域内主键。
+  static const String kEntryId = 'anime4k-presets';
+
+  @override
+  StorageCategoryId get category => AppStorageArea.mpvShaders.category;
+
+  @override
+  Future<List<StorageClaim>> enumerate(StorageScanContext context) async {
+    final String root = AppStorageArea.mpvShaders.pathUnder(
+      context.documents.path,
+    );
+    // 用扫描器已经列好的那份直接子项（大小一起量好了），不另做 IO。
+    final List<StorageChild> presets = <StorageChild>[
+      for (final StorageChild child in await context.childrenOf(root))
+        if (child.isFile && isAnime4kPresetFile(child.path)) child,
+    ];
+    if (presets.isEmpty) return const <StorageClaim>[];
+    return <StorageClaim>[
+      StorageClaim(
+        id: kEntryId,
+        label: '${p.basename(root)}/Anime4K_*.glsl',
+        owner: this,
+        paths: <String>[for (final StorageChild c in presets) c.path],
+        bytes: presets.fold<int>(0, (int sum, StorageChild c) => sum + c.bytes),
+        // 区域级登记是只读（混着用户导入的着色器）；预设这几个文件由所有者按条目放开。
+        deletability: StorageEntryDeletability.confirm,
+        itemCount: presets.length,
+      ),
+    ];
+  }
+
+  @override
+  String wireKindOf(StorageEntryUsage entry) => kWireKind;
+
+  @override
+  String titleOf(StorageEntryUsage entry) =>
+      t.storage_entry_anime4k_presets_label(n: entry.itemCount);
+
+  @override
+  StorageDeletePrompt promptOf(StorageEntryUsage entry) => StorageDeletePrompt(
+    body: t.storage_entry_delete_anime4k_presets_confirm_body,
+  );
+
+  @override
+  Future<StorageEntryDeleteOutcome> delete(StorageEntryUsage entry) async =>
+      StorageEntryDeleteOutcome.of(await deletePresetFiles(entry.paths));
 }
 
 // ── 本地语音合成引擎 ─────────────────────────────────────────────────────────
