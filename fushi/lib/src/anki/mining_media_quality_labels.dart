@@ -1,6 +1,7 @@
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show MiningClipFormat;
+import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
 /// 制卡图片 / GIF 清晰度各档的名字（下标 = 档位，低 → 高）。
@@ -64,3 +65,23 @@ String miningClipFormatLabel(MiningClipFormat format) => switch (format) {
   MiningClipFormat.webmAv1 => t.mining_clip_format_webm_av1,
   MiningClipFormat.mp4H264 => t.mining_clip_format_mp4_h264,
 };
+
+/// 句子音频格式选项的文案（拍板 KVaud-OVEf）。全局设置页与 ctl / CLI 设置体共用。
+String miningAudioFormatLabel(SentenceAudioFormat format) => switch (format) {
+  SentenceAudioFormat.aac => t.mining_audio_format_aac,
+  SentenceAudioFormat.mp3 => t.mining_audio_format_mp3,
+};
+
+/// 「句子音频格式」这一行此刻能不能改：本进程 ffmpeg 已探明**没有** MP3 编码器（LAME）
+/// 时为 false（整行置灰，生效格式只能是 AAC）。还没探明时为 true——没探过不等于没有，
+/// 选 MP3 时 `setMiningAudioFormat` 会先探再通知刷新。
+bool miningAudioFormatSelectable() {
+  final Set<SentenceAudioFormat>? available =
+      SentenceAudioEncoderSupport.instance.available;
+  return available == null || available.contains(SentenceAudioFormat.mp3);
+}
+
+/// 「句子音频格式」行的说明：可选时是格式取舍说明，MP3 不可用时说明原因。
+String miningAudioFormatSubtitle() => miningAudioFormatSelectable()
+    ? t.mining_audio_format_hint
+    : t.mining_audio_format_mp3_unavailable;
