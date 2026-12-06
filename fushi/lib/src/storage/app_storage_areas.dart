@@ -61,6 +61,7 @@ enum AppStorageArea implements StorageArea {
   ),
 
   /// 音乐专辑封面 `<documents>/music_covers/<发行 MBID>.jpg`（`music_albums.cover_path` 指着）。
+  /// 全是 app 生成的图，按条目放开删除由封面岛 `MusicCoverStorageOwner` 给出。
   musicCovers(
     id: 'music_covers',
     relativePath: 'music_covers',
@@ -76,8 +77,8 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
-  /// mpv 着色器 `<documents>/mpv_shaders`：Anime4K 下载与用户自导入混放（Anime4K 由
-  /// 它的拥有方原语 `deleteAnime4kShaderFiles` 按清单回收）。
+  /// mpv 着色器 `<documents>/mpv_shaders`：Anime4K 下载与用户自导入混放（Anime4K 预设由
+  /// 着色器所有者 `Anime4kPresetsStorageOwner` 聚成一条明细、按清单回收；用户导入的只读）。
   mpvShaders(
     id: 'mpv_shaders',
     relativePath: 'mpv_shaders',

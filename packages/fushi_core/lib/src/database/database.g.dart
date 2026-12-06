@@ -41158,6 +41158,15 @@ class $GalgamesTable extends Galgames
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       ).withConverter<StoredPath?>($GalgamesTable.$convertercoverPathn);
+  @override
+  late final GeneratedColumnWithTypeConverter<GalgameCoverOrigin?, String>
+  coverOrigin = GeneratedColumn<String>(
+    'cover_origin',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<GalgameCoverOrigin?>($GalgamesTable.$convertercoverOrigin);
   static const VerificationMeta _addedAtMeta = const VerificationMeta(
     'addedAt',
   );
@@ -41248,6 +41257,7 @@ class $GalgamesTable extends Galgames
     upscalingMode,
     japaneseLocaleMode,
     coverPath,
+    coverOrigin,
     addedAt,
     playStatus,
     primarySource,
@@ -41418,6 +41428,12 @@ class $GalgamesTable extends Galgames
           data['${effectivePrefix}cover_path'],
         ),
       ),
+      coverOrigin: $GalgamesTable.$convertercoverOrigin.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}cover_origin'],
+        ),
+      ),
       addedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}added_at'],
@@ -41462,6 +41478,8 @@ class $GalgamesTable extends Galgames
       const StoredPathConverter();
   static TypeConverter<StoredPath?, String?> $convertercoverPathn =
       NullAwareTypeConverter.wrap($convertercoverPath);
+  static TypeConverter<GalgameCoverOrigin?, String?> $convertercoverOrigin =
+      const GalgameCoverOriginConverter();
 }
 
 class GalgameRow extends DataClass implements Insertable<GalgameRow> {
@@ -41518,6 +41536,12 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
   /// 本地封面绝对路径；null = 用默认手柄图标。
   final StoredPath? coverPath;
 
+  /// v187（第 8 批）：[coverPath] 这张封面的来源（[GalgameCoverOrigin]）。手选与自动获取的
+  /// 封面同名混放在 `game_covers/<id>.<ext>`，盘上分不出来，来源只能跟着指针记在行上；
+  /// 存储页据此放开删除 app 生成的那些。只经 `FushiDatabase.setGalgameCover` 与指针成对写，
+  /// NULL = 没有封面，或 v187 之前写下的存量封面（来源没记录，按用户资产只读）。
+  final GalgameCoverOrigin? coverOrigin;
+
   /// 添加毫秒戳。
   final int addedAt;
 
@@ -41557,6 +41581,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     required this.upscalingMode,
     required this.japaneseLocaleMode,
     this.coverPath,
+    this.coverOrigin,
     required this.addedAt,
     required this.playStatus,
     this.primarySource,
@@ -41589,6 +41614,11 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     if (!nullToAbsent || coverPath != null) {
       map['cover_path'] = Variable<String>(
         $GalgamesTable.$convertercoverPathn.toSql(coverPath),
+      );
+    }
+    if (!nullToAbsent || coverOrigin != null) {
+      map['cover_origin'] = Variable<String>(
+        $GalgamesTable.$convertercoverOrigin.toSql(coverOrigin),
       );
     }
     map['added_at'] = Variable<int>(addedAt);
@@ -41628,6 +41658,9 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
       coverPath: coverPath == null && nullToAbsent
           ? const Value.absent()
           : Value(coverPath),
+      coverOrigin: coverOrigin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(coverOrigin),
       addedAt: Value(addedAt),
       playStatus: Value(playStatus),
       primarySource: primarySource == null && nullToAbsent
@@ -41663,6 +41696,9 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
         json['japaneseLocaleMode'],
       ),
       coverPath: serializer.fromJson<StoredPath?>(json['coverPath']),
+      coverOrigin: serializer.fromJson<GalgameCoverOrigin?>(
+        json['coverOrigin'],
+      ),
       addedAt: serializer.fromJson<int>(json['addedAt']),
       playStatus: serializer.fromJson<int>(json['playStatus']),
       primarySource: serializer.fromJson<String?>(json['primarySource']),
@@ -41685,6 +41721,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
       'upscalingMode': serializer.toJson<String>(upscalingMode),
       'japaneseLocaleMode': serializer.toJson<String>(japaneseLocaleMode),
       'coverPath': serializer.toJson<StoredPath?>(coverPath),
+      'coverOrigin': serializer.toJson<GalgameCoverOrigin?>(coverOrigin),
       'addedAt': serializer.toJson<int>(addedAt),
       'playStatus': serializer.toJson<int>(playStatus),
       'primarySource': serializer.toJson<String?>(primarySource),
@@ -41705,6 +41742,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     String? upscalingMode,
     String? japaneseLocaleMode,
     Value<StoredPath?> coverPath = const Value.absent(),
+    Value<GalgameCoverOrigin?> coverOrigin = const Value.absent(),
     int? addedAt,
     int? playStatus,
     Value<String?> primarySource = const Value.absent(),
@@ -41722,6 +41760,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     upscalingMode: upscalingMode ?? this.upscalingMode,
     japaneseLocaleMode: japaneseLocaleMode ?? this.japaneseLocaleMode,
     coverPath: coverPath.present ? coverPath.value : this.coverPath,
+    coverOrigin: coverOrigin.present ? coverOrigin.value : this.coverOrigin,
     addedAt: addedAt ?? this.addedAt,
     playStatus: playStatus ?? this.playStatus,
     primarySource: primarySource.present
@@ -41751,6 +41790,9 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
           ? data.japaneseLocaleMode.value
           : this.japaneseLocaleMode,
       coverPath: data.coverPath.present ? data.coverPath.value : this.coverPath,
+      coverOrigin: data.coverOrigin.present
+          ? data.coverOrigin.value
+          : this.coverOrigin,
       addedAt: data.addedAt.present ? data.addedAt.value : this.addedAt,
       playStatus: data.playStatus.present
           ? data.playStatus.value
@@ -41783,6 +41825,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
           ..write('upscalingMode: $upscalingMode, ')
           ..write('japaneseLocaleMode: $japaneseLocaleMode, ')
           ..write('coverPath: $coverPath, ')
+          ..write('coverOrigin: $coverOrigin, ')
           ..write('addedAt: $addedAt, ')
           ..write('playStatus: $playStatus, ')
           ..write('primarySource: $primarySource, ')
@@ -41805,6 +41848,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
     upscalingMode,
     japaneseLocaleMode,
     coverPath,
+    coverOrigin,
     addedAt,
     playStatus,
     primarySource,
@@ -41826,6 +41870,7 @@ class GalgameRow extends DataClass implements Insertable<GalgameRow> {
           other.upscalingMode == this.upscalingMode &&
           other.japaneseLocaleMode == this.japaneseLocaleMode &&
           other.coverPath == this.coverPath &&
+          other.coverOrigin == this.coverOrigin &&
           other.addedAt == this.addedAt &&
           other.playStatus == this.playStatus &&
           other.primarySource == this.primarySource &&
@@ -41845,6 +41890,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
   final Value<String> upscalingMode;
   final Value<String> japaneseLocaleMode;
   final Value<StoredPath?> coverPath;
+  final Value<GalgameCoverOrigin?> coverOrigin;
   final Value<int> addedAt;
   final Value<int> playStatus;
   final Value<String?> primarySource;
@@ -41863,6 +41909,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
     this.upscalingMode = const Value.absent(),
     this.japaneseLocaleMode = const Value.absent(),
     this.coverPath = const Value.absent(),
+    this.coverOrigin = const Value.absent(),
     this.addedAt = const Value.absent(),
     this.playStatus = const Value.absent(),
     this.primarySource = const Value.absent(),
@@ -41882,6 +41929,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
     this.upscalingMode = const Value.absent(),
     this.japaneseLocaleMode = const Value.absent(),
     this.coverPath = const Value.absent(),
+    this.coverOrigin = const Value.absent(),
     required int addedAt,
     this.playStatus = const Value.absent(),
     this.primarySource = const Value.absent(),
@@ -41905,6 +41953,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
     Expression<String>? upscalingMode,
     Expression<String>? japaneseLocaleMode,
     Expression<String>? coverPath,
+    Expression<String>? coverOrigin,
     Expression<int>? addedAt,
     Expression<int>? playStatus,
     Expression<String>? primarySource,
@@ -41925,6 +41974,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
       if (japaneseLocaleMode != null)
         'japanese_locale_mode': japaneseLocaleMode,
       if (coverPath != null) 'cover_path': coverPath,
+      if (coverOrigin != null) 'cover_origin': coverOrigin,
       if (addedAt != null) 'added_at': addedAt,
       if (playStatus != null) 'play_status': playStatus,
       if (primarySource != null) 'primary_source': primarySource,
@@ -41946,6 +41996,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
     Value<String>? upscalingMode,
     Value<String>? japaneseLocaleMode,
     Value<StoredPath?>? coverPath,
+    Value<GalgameCoverOrigin?>? coverOrigin,
     Value<int>? addedAt,
     Value<int>? playStatus,
     Value<String?>? primarySource,
@@ -41965,6 +42016,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
       upscalingMode: upscalingMode ?? this.upscalingMode,
       japaneseLocaleMode: japaneseLocaleMode ?? this.japaneseLocaleMode,
       coverPath: coverPath ?? this.coverPath,
+      coverOrigin: coverOrigin ?? this.coverOrigin,
       addedAt: addedAt ?? this.addedAt,
       playStatus: playStatus ?? this.playStatus,
       primarySource: primarySource ?? this.primarySource,
@@ -42012,6 +42064,11 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
         $GalgamesTable.$convertercoverPathn.toSql(coverPath.value),
       );
     }
+    if (coverOrigin.present) {
+      map['cover_origin'] = Variable<String>(
+        $GalgamesTable.$convertercoverOrigin.toSql(coverOrigin.value),
+      );
+    }
     if (addedAt.present) {
       map['added_at'] = Variable<int>(addedAt.value);
     }
@@ -42051,6 +42108,7 @@ class GalgamesCompanion extends UpdateCompanion<GalgameRow> {
           ..write('upscalingMode: $upscalingMode, ')
           ..write('japaneseLocaleMode: $japaneseLocaleMode, ')
           ..write('coverPath: $coverPath, ')
+          ..write('coverOrigin: $coverOrigin, ')
           ..write('addedAt: $addedAt, ')
           ..write('playStatus: $playStatus, ')
           ..write('primarySource: $primarySource, ')
@@ -127980,6 +128038,7 @@ typedef $$GalgamesTableCreateCompanionBuilder =
       Value<String> upscalingMode,
       Value<String> japaneseLocaleMode,
       Value<StoredPath?> coverPath,
+      Value<GalgameCoverOrigin?> coverOrigin,
       required int addedAt,
       Value<int> playStatus,
       Value<String?> primarySource,
@@ -128000,6 +128059,7 @@ typedef $$GalgamesTableUpdateCompanionBuilder =
       Value<String> upscalingMode,
       Value<String> japaneseLocaleMode,
       Value<StoredPath?> coverPath,
+      Value<GalgameCoverOrigin?> coverOrigin,
       Value<int> addedAt,
       Value<int> playStatus,
       Value<String?> primarySource,
@@ -128087,6 +128147,16 @@ class $$GalgamesTableFilterComposer
   ColumnWithTypeConverterFilters<StoredPath?, StoredPath, String>
   get coverPath => $composableBuilder(
     column: $table.coverPath,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    GalgameCoverOrigin?,
+    GalgameCoverOrigin,
+    String
+  >
+  get coverOrigin => $composableBuilder(
+    column: $table.coverOrigin,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
 
@@ -128205,6 +128275,11 @@ class $$GalgamesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get coverOrigin => $composableBuilder(
+    column: $table.coverOrigin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get addedAt => $composableBuilder(
     column: $table.addedAt,
     builder: (column) => ColumnOrderings(column),
@@ -128282,6 +128357,12 @@ class $$GalgamesTableAnnotationComposer
 
   GeneratedColumnWithTypeConverter<StoredPath?, String> get coverPath =>
       $composableBuilder(column: $table.coverPath, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<GalgameCoverOrigin?, String>
+  get coverOrigin => $composableBuilder(
+    column: $table.coverOrigin,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get addedAt =>
       $composableBuilder(column: $table.addedAt, builder: (column) => column);
@@ -128377,6 +128458,7 @@ class $$GalgamesTableTableManager
                 Value<String> upscalingMode = const Value.absent(),
                 Value<String> japaneseLocaleMode = const Value.absent(),
                 Value<StoredPath?> coverPath = const Value.absent(),
+                Value<GalgameCoverOrigin?> coverOrigin = const Value.absent(),
                 Value<int> addedAt = const Value.absent(),
                 Value<int> playStatus = const Value.absent(),
                 Value<String?> primarySource = const Value.absent(),
@@ -128395,6 +128477,7 @@ class $$GalgamesTableTableManager
                 upscalingMode: upscalingMode,
                 japaneseLocaleMode: japaneseLocaleMode,
                 coverPath: coverPath,
+                coverOrigin: coverOrigin,
                 addedAt: addedAt,
                 playStatus: playStatus,
                 primarySource: primarySource,
@@ -128415,6 +128498,7 @@ class $$GalgamesTableTableManager
                 Value<String> upscalingMode = const Value.absent(),
                 Value<String> japaneseLocaleMode = const Value.absent(),
                 Value<StoredPath?> coverPath = const Value.absent(),
+                Value<GalgameCoverOrigin?> coverOrigin = const Value.absent(),
                 required int addedAt,
                 Value<int> playStatus = const Value.absent(),
                 Value<String?> primarySource = const Value.absent(),
@@ -128433,6 +128517,7 @@ class $$GalgamesTableTableManager
                 upscalingMode: upscalingMode,
                 japaneseLocaleMode: japaneseLocaleMode,
                 coverPath: coverPath,
+                coverOrigin: coverOrigin,
                 addedAt: addedAt,
                 playStatus: playStatus,
                 primarySource: primarySource,

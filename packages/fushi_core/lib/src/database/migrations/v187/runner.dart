@@ -1,11 +1,16 @@
 /// v187：v183–v186 已随 develop 发到 debug 包（v186 是 BUG-5601 的
 /// `collection_member_tombstones.auto_pruned`），不再改它们；尚未发版的后续持久化变化往这里
-/// 加段，不另开台阶。每段都可重跑（列按存在性守卫），中途崩溃后下次开库从头再跑一遍即补齐：
+/// 加段，不另开台阶。各段按依赖顺序跑、都可重跑（列按存在性守卫），中途崩溃后下次开库从头再
+/// 跑一遍即补齐：
 ///
 /// 1. DDL（拍板台 `design-di6Ket2Np7-web-queue`）：`web_mine_queue.primary_subtitle` /
 ///    `secondary_subtitle`——网页档入队 / 本地「看完再制卡」暂存时冻结的主 / 副字幕原文，
 ///    落卡渲染 `{primary-subtitle}` / `{secondary-subtitle}`。存量全部 NULL（v187 之前入队的
 ///    行没录过字幕原文，两个占位符照旧渲染成空串）。
+/// 2. DDL（拍板台 `design-arch-b1-cover-anime4k`）：`galgames.cover_origin`——游戏封面的来源
+///    （[GalgameCoverOrigin]）。手选与自动获取的封面同名混放在 `game_covers/<id>.<ext>`，
+///    存储页要按来源放开删除生成的那些，来源只能记在行上。存量全部 NULL = 来源没有记录，
+///    按用户资产只读——v187 之前的封面分不清是谁定的，不猜。
 ///
 /// 新列没有新索引；台阶收尾的 `_createDeclaredIndexes` 照常按声明建齐。
 library;
@@ -13,14 +18,17 @@ library;
 import 'package:drift/drift.dart';
 
 import '../../database.dart';
+import '../../galgame_cover_origin.dart';
 
-/// 跑 v187（见库文档）。[columnExists] 是库的存在性探测（从 v93 以前升上来的库在 v93 用当前
-/// 表定义建 `web_mine_queue`，那时已经带着新列）。
+/// 跑 v187（见库文档）。[columnExists] 是库的列存在性探测：同一趟阶梯里更早的台阶按当前
+/// 表定义建过 / 重建过这张表时已带着新列（如从 v93 以前升上来的库在 v93 用当前表定义建
+/// `web_mine_queue`）。
 Future<void> runV187Upgrade({
   required FushiDatabase db,
   required Migrator migrator,
   required Future<bool> Function(String table, String column) columnExists,
 }) async {
+  // 段 1：网页档制卡队列的字幕原文列。
   if (!await columnExists('web_mine_queue', 'primary_subtitle')) {
     await migrator.addColumn(db.webMineQueue, db.webMineQueue.primarySubtitle);
   }
@@ -29,5 +37,9 @@ Future<void> runV187Upgrade({
       db.webMineQueue,
       db.webMineQueue.secondarySubtitle,
     );
+  }
+  // 段 2：游戏封面来源列。
+  if (!await columnExists('galgames', 'cover_origin')) {
+    await migrator.addColumn(db.galgames, db.galgames.coverOrigin);
   }
 }

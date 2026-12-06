@@ -223,7 +223,7 @@ void main() {
       await fresh.customStatement('ALTER TABLE $column');
     }
     await fresh.customStatement('DROP TABLE music_playlist_file_imports');
-    // v187（网页档制卡队列）加的列同理。
+    // v187 加的列同理（网页档制卡队列的字幕原文、游戏封面来源）。
     for (final String column in <String>[
       'primary_subtitle',
       'secondary_subtitle',
@@ -232,6 +232,9 @@ void main() {
         'ALTER TABLE web_mine_queue DROP COLUMN $column',
       );
     }
+    await fresh.customStatement(
+      'ALTER TABLE galgames DROP COLUMN cover_origin',
+    );
     await fresh.customStatement('PRAGMA user_version = 182');
     await fresh.close();
   }

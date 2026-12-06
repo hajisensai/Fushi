@@ -8440,6 +8440,20 @@
             }
           },
           {
+            "name": "cover_origin",
+            "getter_name": "coverOrigin",
+            "moor_type": "string",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": [],
+            "type_converter": {
+              "dart_expr": "const GalgameCoverOriginConverter()",
+              "dart_type_name": "GalgameCoverOrigin?"
+            }
+          },
+          {
             "name": "added_at",
             "getter_name": "addedAt",
             "moor_type": "int",
@@ -22759,7 +22773,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"galgames\" (\"id\" TEXT NOT NULL, \"name\" TEXT NOT NULL, \"exe_path\" TEXT NOT NULL, \"language\" TEXT NULL, \"workdir\" TEXT NOT NULL, \"launch_args\" TEXT NOT NULL DEFAULT '', \"upscaling_mode\" TEXT NOT NULL DEFAULT '', \"japanese_locale_mode\" TEXT NOT NULL DEFAULT '', \"cover_path\" TEXT NULL, \"added_at\" INTEGER NOT NULL, \"play_status\" INTEGER NOT NULL DEFAULT 0, \"primary_source\" TEXT NULL, \"release_date\" TEXT NULL, \"custom_data_json\" TEXT NULL, \"sort_order\" INTEGER NOT NULL DEFAULT 0, \"completed_at\" INTEGER NULL, PRIMARY KEY (\"id\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"galgames\" (\"id\" TEXT NOT NULL, \"name\" TEXT NOT NULL, \"exe_path\" TEXT NOT NULL, \"language\" TEXT NULL, \"workdir\" TEXT NOT NULL, \"launch_args\" TEXT NOT NULL DEFAULT '', \"upscaling_mode\" TEXT NOT NULL DEFAULT '', \"japanese_locale_mode\" TEXT NOT NULL DEFAULT '', \"cover_path\" TEXT NULL, \"cover_origin\" TEXT NULL, \"added_at\" INTEGER NOT NULL, \"play_status\" INTEGER NOT NULL DEFAULT 0, \"primary_source\" TEXT NULL, \"release_date\" TEXT NULL, \"custom_data_json\" TEXT NULL, \"sort_order\" INTEGER NOT NULL DEFAULT 0, \"completed_at\" INTEGER NULL, PRIMARY KEY (\"id\"));"
         }
       ]
     },
