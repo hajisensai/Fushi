@@ -1,3 +1,10 @@
+// tests-for-changes: fushi/lib/src/creator/**
+// tests-for-changes: fushi/lib/src/media/favorites/**
+// tests-for-changes: fushi/lib/src/media/manga/reader/**
+// tests-for-changes: fushi/lib/src/mining/**
+// tests-for-changes: fushi/lib/src/pages/implementations/music/**
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
+
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart'

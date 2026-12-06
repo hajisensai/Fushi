@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/src/settings/**
+// tests-for-changes: fushi/lib/src/utils/adaptive/**
+// tests-for-changes: fushi/lib/src/utils/components/**
+
 // 守卫（拍板台 DN2p82rNPg）：页面标题字样必须经用户的「页面标题」样式出口。
 //
 // 设置 → 外观 →「页面标题」的字号比例 / 粗细 / 颜色要对每一种页头生效（MD3 页头

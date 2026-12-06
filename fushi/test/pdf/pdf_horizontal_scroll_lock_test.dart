@@ -2,6 +2,7 @@
 //
 // tests-for-changes: fushi/lib/src/pdf/pdf_horizontal_scroll_lock.dart
 // tests-for-changes: fushi/lib/src/pages/implementations/reader_pdf_page.dart
+// tests-for-changes: fushi/lib/**
 //
 // pdfrx 的平移有三条入口（手势 panAxis / 滚轮委托 / 方向键），锁只接一条就会从另两条
 // 漏。这里既验锁派生出的三项参数，又守住 lib 里每个 `PdfViewerParams(` 都把三项一起
