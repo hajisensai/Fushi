@@ -1,4 +1,4 @@
-## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → 0，待全量重盘确认）
+## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量逐批清零（457 → 0，已全量重盘确认）
 - **报告**：2026-12-01（架构重构 prefs-core 跟进 PR #4738，BUG-5657 守卫纳入时盘出的存量）
 - **真实性**：✅ 真问题（存量）。`fushi_boundary_failures_are_exceptions` 纳入时，按「从 `on Exception` 错误边界按
   调用图可达」盘出 457 处、105 个文件（账本 `packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`）：
@@ -6,14 +6,14 @@
   存量集中在少数咽喉点（盘点时按目标计）：`AppModel.database`（`fushi/lib/src/models/app_model.dart` `_database`
   getter 没开库就抛 `StateError`）43 处、`_isCurrentRoute` 13 处、`readSrsCollection` / `requireSrsCollection` /
   `requireSrsStore` 15 处、偏好 getter（偏好核心解码处的强转）若干。
-- **[ ] ① 未修复** — 逐个咽喉点定性后按根因改，不逐个调用点改：
+- **[x] ① 已修复（2026-12-06 账本与现状同为零，分支 `fix/bug5711-boundary-ledger-zero`）** — 逐个咽喉点定性后按根因改，不逐个调用点改：
   - 表达**编程错误**（生命周期误用、参数违约，例如没开库就取 `database`）：改成一个专门的编程错误类型，进规则的
     编程错误白名单（`packages/fushi_lints/lib/src/rules/not_loaded_throws.dart` `isRuntimeError`，按类型认，不按
     名字字面量），调用点的计数随之消失；
   - 表达**运行期状态**（库不可用、对端没回、数据不符合预期）：改抛领域 `Exception`；
   - 不可信数据：收进类型化解析层（形状不符抛 `FormatException`）。
   每降一批，账本对应的数字同步调小（门只许减不许增，analyze 会在过期额度上报 `_stale_allowance`）。
-- **[ ] ② 未加自动化测试** — 规则与账本本身就是守卫（规则单测 `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart`）；
+- **[x] ② 自动化测试** — 规则与账本本身就是守卫（规则单测 `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart`）；
   每个咽喉点改完补「畸形输入 / 运行期状态抛 `Exception`」的单测。
 - **备注**：本条是 BUG-5657 的后续清理；BUG-5657 的机制（守卫 + 只减不增的账本）已关。
 - **进展（PR #4738 第二批，2026-12-01）**：app 存量 459 → 184 处（76 文件），包内 7 处沿用纳入时盘点（本机包 analyze 排队
@@ -123,3 +123,18 @@
   `anki_find` / `anki_dupes` 内核回包（经 `parseContract`）。规则接着报的是 `_prepareAll` 里按构造保证合法的定位访问
   （`out[i]`，同一函数里还有 `norms[k]`、`dupAt[i]!`、`r as _PreparedNote`）：要把「候选 → 结果」改成按位置的类型化结构
   （不靠下标对齐），之后还要重跑 analyze 看这条边界下游是否还有别的来源；不在这一轮复审的范围里，留在本条。
+- **进展（2026-12-06 收尾，拍板台 design-bug5657-typed-decode，分支 `fix/bug5711-boundary-ledger-zero`）**：在 develop
+  `837b3bf5ca` 上带 `FUSHI_LINTS_SOURCES_OUT` 本机重盘全部挂插件的包（`dart tool/heavy.dart -- dart analyze ../packages`，
+  插件在本机跑、诊断带全部来源），剩下的正是 PR #4679 复审记的 AnkiConnect `_dispatch` 一条边界，来源全部同一类：
+  **用 `List<Object>` 装「结果或错误」的并集、再靠平行表下标对齐**（`Object` 元素类型没有静态担保，`out[i]`、
+  `r as SrsNoteView` 都算不可信形状操作）。按类收口：
+  - `_prepareAll` 改成每条候选一个 `_PrepSlot`（各阶段写自己的槽位，结局在 `outcome` 一处收口），返回 sealed
+    `_Prepared`（`_PrepareAccepted` 带候选 / 规范形 / 原始笔记，`_PrepareRejected` 带错误）；`_addNotes` 不再传
+    `candidates` / `norms` 平行表、不再 `raws[i]` 取原始笔记；规范化批量条数不符抛 `InvariantError`。
+  - `_notesByNums` 返回 sealed `_NoteByNum`（`_NoteFound` / `_NoteNotFound`），`_editTags` 按模式取，不再 `as`。
+  - 下一层来源 `SrsDbStore.browseCommand` 收到非浏览会话命令的 `ArgumentError`：远程入口在
+    `srsRemoteKernelCommand` / `SrsCollectionOp.browseCommand` 解码处已按内核目录拒收，走到这里只能是本机调用方违约 →
+    `ContractError`（仍是 `ArgumentError` 子类，现有断言不变）。
+  - 收口后同一命令重盘：包侧 `fushi_boundary_failures_are_exceptions` 零条、来源转储文件没有生成（零来源）。app 侧
+    由 PR 快门的 `flutter analyze`（同一插件）逐 PR 守着，账本 `ALLOWANCES-BEGIN/END` 之间为空；合并任务的全量
+    `flutter analyze --no-pub` 照常跑一次。

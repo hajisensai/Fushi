@@ -2165,7 +2165,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Map<String, Object?> args = const <String, Object?>{},
   ]) {
     if (op.session != SrsKernelOpSession.browse) {
-      throw ArgumentError.value(op.wire, 'op', 'not a browse command');
+      throw ContractError.value(op.wire, 'op', 'not a browse command');
     }
     return _sync2Raw(op, args);
   }
