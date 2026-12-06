@@ -36,6 +36,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// [MihonExtensionsPage] 内嵌时可单独渲染的两节。
 enum MihonExtensionsSection {
@@ -278,7 +279,7 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
       context: context,
       builder: (BuildContext dialogContext) => FushiAlertDialog(
         title: Text(t.mihon_signer_trust_title),
-        content: SelectableText(
+        content: FushiSelectableText(
           '${t.mihon_extension_warning}\n\n'
           '${proposal.inspection.name} '
           '${proposal.inspection.versionName}\n'

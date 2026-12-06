@@ -44,6 +44,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_api.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_tv_auth.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 手动连接阶段 `/identity` 不通：页面按 [cause] 给出「无法连接」文案。
 class PlexConnectFailure implements Exception {
@@ -593,7 +594,7 @@ class _PlexConfigWidgetState extends State<PlexConfigWidget> {
       context: context,
       builder: (BuildContext context) => FushiAlertDialog(
         title: Text(t.plex_sign_in_failed),
-        content: SelectableText(message),
+        content: FushiSelectableText(message),
         actions: <Widget>[
           FushiTextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -856,7 +857,7 @@ class _PlexConfigWidgetState extends State<PlexConfigWidget> {
         ),
         const SizedBox(height: 4),
         Text(t.plex_pin_link_hint, style: textTheme.bodySmall),
-        SelectableText(pending, style: textTheme.bodySmall),
+        FushiSelectableText(pending, style: textTheme.bodySmall),
       ],
     );
   }

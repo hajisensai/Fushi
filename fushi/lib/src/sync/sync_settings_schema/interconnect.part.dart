@@ -133,7 +133,7 @@ class _InterconnectSecretCard extends StatelessWidget {
       tone: tone,
       pressScale: false,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: SelectableText(
+      child: FushiSelectableText(
         text,
         style: base.tabular.copyWith(fontFamily: 'monospace', color: fg),
       ),

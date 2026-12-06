@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// Compact, always-present controls for the Windows no-OCR lookup surface.
 ///
@@ -1209,7 +1210,7 @@ class _GalAttachedCalibrationDialogState
         const SizedBox(height: 6),
         FushiCard(
           padding: EdgeInsets.all(tokens.spacing.rowVertical),
-          child: SelectableText(widget.previewText),
+          child: FushiSelectableText(widget.previewText),
         ),
         const SizedBox(height: 16),
         if (_layout.cellGrid != null) ...[

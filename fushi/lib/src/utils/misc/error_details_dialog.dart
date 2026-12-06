@@ -5,6 +5,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 诊断类错误的呈现通道（BUG-1703）。
 ///
@@ -29,7 +30,7 @@ Future<void> showErrorDetails(
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
-            child: SelectableText(
+            child: FushiSelectableText(
               details,
               style: theme.textTheme.bodyMedium?.copyWith(
                 fontFamily: 'monospace',

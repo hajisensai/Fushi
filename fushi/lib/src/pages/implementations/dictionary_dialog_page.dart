@@ -75,6 +75,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // ── BUG-1493：下载/导入两阶段的可归因进度 ──────────────────────────────
 //
@@ -4699,7 +4700,7 @@ class DictionaryDownloadProgressDialog extends StatelessWidget {
                     ? const SizedBox.shrink()
                     : Padding(
                         padding: EdgeInsets.only(top: tokens.spacing.gap),
-                        child: SelectableText(
+                        child: FushiSelectableText(
                           detail,
                           style: tokens.type.listSubtitle,
                           maxLines: 6,
