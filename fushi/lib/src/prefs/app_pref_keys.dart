@@ -26,6 +26,8 @@ import 'package:fushi/src/dictionary/dict_style_rules.dart'
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
+import 'package:fushi/src/mining/untimed_sentence_audio.dart'
+    show UntimedSentenceAudioMode, kUntimedSentenceAudioWindowDefaultMs;
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kLibraryManualOrderPrefKeyPrefix,
@@ -73,6 +75,26 @@ const PrefKey<double> kFloatingBallIdleOpacityPref = PrefKey<double>(
   kind: PrefKind.setting,
 );
 
+/// 没有字幕时间时的句子音频（拍板台 lmJyeqpCaO）：无字幕轨视频（galgame 实况、硬字幕）
+/// 做画面 OCR 查词制卡时句子音频怎么截。值是 [UntimedSentenceAudioMode.wireName]
+/// （`off` 默认 = 只附静图 / `fixed_window` / `voice_detection`），未知值读回 `off`。
+/// 普通制卡设置：随 Profile、可同步。
+final PrefKey<String> kMiningUntimedAudioModePref = PrefKey<String>(
+  'mining_untimed_audio_mode',
+  defaultValue: UntimedSentenceAudioMode.off.wireName,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 上一项的固定窗口长度 / 人声检测最长上限（毫秒）。存用户拖到的值，读出时由
+/// `normalizeUntimedSentenceAudioWindowMs` 规整进 2–15 秒、按秒取整。
+const PrefKey<int> kMiningUntimedAudioWindowMsPref = PrefKey<int>(
+  'mining_untimed_audio_span_ms',
+  defaultValue: kUntimedSentenceAudioWindowDefaultMs,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// 统一更新提醒（v101）每个域一个「要不要提醒」开关，键名冻结在
 /// [UpdateFeedKind.enabledPrefKey]。按 [UpdateFeedKind.values] 穷举派生：新增一个域
 /// 自动带上类型化登记，不再往 `kKnownPreferenceKeys` 手加名字（PR #4716 给小说插件域
@@ -109,6 +131,8 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
+  kMiningUntimedAudioModePref,
+  kMiningUntimedAudioWindowMsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
   // 形状的按 profileUnsynced），只是补上形态。
