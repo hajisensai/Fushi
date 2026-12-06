@@ -94,6 +94,8 @@ constexpr char kSetSystemBackdrop[] = "setSystemBackdrop";
 constexpr char kClearTaskbarFlash[] = "clearTaskbarFlash";
 constexpr char kSetFullscreen[] = "setFullscreen";
 constexpr char kIsFullscreen[] = "isFullscreen";
+constexpr char kSetContentOpaque[] = "setContentOpaque";
+constexpr char kFullscreenTrace[] = "fullscreenTrace";
 constexpr char kReportRasterizedFrameSize[] = "reportRasterizedFrameSize";
 constexpr char kDartHeartbeat[] = "dartHeartbeat";
 constexpr char kSetWindowIcon[] = "setWindowIcon";
@@ -150,6 +152,8 @@ class WindowMethodHandler {
   virtual void WindowClearTaskbarFlash(const Call& call, Result result) = 0;
   virtual void WindowSetFullscreen(const Call& call, Result result) = 0;
   virtual void WindowIsFullscreen(const Call& call, Result result) = 0;
+  virtual void WindowSetContentOpaque(const Call& call, Result result) = 0;
+  virtual void WindowFullscreenTrace(const Call& call, Result result) = 0;
   virtual void WindowReportRasterizedFrameSize(const Call& call, Result result) = 0;
   virtual void WindowDartHeartbeat(const Call& call, Result result) = 0;
   virtual void WindowSetWindowIcon(const Call& call, Result result) = 0;
@@ -192,6 +196,14 @@ inline void DispatchWindow(WindowMethodHandler& handler,
   }
   if (method == window_methods::kIsFullscreen) {
     handler.WindowIsFullscreen(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kSetContentOpaque) {
+    handler.WindowSetContentOpaque(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kFullscreenTrace) {
+    handler.WindowFullscreenTrace(call, std::move(result));
     return;
   }
   if (method == window_methods::kReportRasterizedFrameSize) {

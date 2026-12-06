@@ -223,7 +223,7 @@ void main() {
       await fresh.customStatement('ALTER TABLE $column');
     }
     await fresh.customStatement('DROP TABLE music_playlist_file_imports');
-    // v186（第 8 批）加的列同理。
+    // v187（网页档制卡队列）加的列同理。
     for (final String column in <String>[
       'primary_subtitle',
       'secondary_subtitle',

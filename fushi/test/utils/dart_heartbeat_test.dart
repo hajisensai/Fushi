@@ -4,53 +4,54 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/feedback/feedback_gal_lookup_log.dart';
 import 'package:fushi/src/utils/dart_heartbeat.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Dart 失联检测：Dart 侧每秒心跳 + runner 看门狗据此判定的接线守卫。
 ///
 /// 现场（2026-11-24）：缩窗后 fushi 内容整片黑屏，平台线程空闲、窗口消息照常，
 /// Dart 却不回应任何本地端口——旧看门狗只量「主线程停泵」，量不到这种事故。
 void main() {
-  tearDown(resetDartHeartbeatForTest);
+  tearDown(() {
+    resetDartHeartbeatForTest();
+    debugFushiChannelPlatformOverride = null;
+  });
 
   test('Windows：每个间隔发一次心跳，重复安装不叠定时器', () {
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
     fakeAsync((FakeAsync async) {
       int beats = 0;
-      installDartHeartbeat(
-        send: () async => beats++,
-        isWindows: true,
-        isDebug: false,
-      );
-      installDartHeartbeat(
-        send: () async => beats += 100,
-        isWindows: true,
-        isDebug: false,
-      );
+      installDartHeartbeat(send: () async => beats++, isDebug: false);
+      installDartHeartbeat(send: () async => beats += 100, isDebug: false);
       async.elapse(const Duration(seconds: 5));
       expect(beats, 5);
     });
   });
 
-  test('非 Windows：不起定时器', () {
+  test('Linux：同样每秒心跳（BUG-5625 Linux runner 看门狗）', () {
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.linux;
     fakeAsync((FakeAsync async) {
       int beats = 0;
-      installDartHeartbeat(
-        send: () async => beats++,
-        isWindows: false,
-        isDebug: false,
-      );
+      installDartHeartbeat(send: () async => beats++, isDebug: false);
+      async.elapse(const Duration(seconds: 3));
+      expect(beats, 3);
+    });
+  });
+
+  test('runner 不应答心跳的平台（macOS）：不起定时器', () {
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.macos;
+    fakeAsync((FakeAsync async) {
+      int beats = 0;
+      installDartHeartbeat(send: () async => beats++, isDebug: false);
       async.elapse(const Duration(seconds: 5));
       expect(beats, 0);
     });
   });
 
   test('debug 构建：不起定时器（Dart 断点暂停不是卡死）', () {
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
     fakeAsync((FakeAsync async) {
       int beats = 0;
-      installDartHeartbeat(
-        send: () async => beats++,
-        isWindows: true,
-        isDebug: true,
-      );
+      installDartHeartbeat(send: () async => beats++, isDebug: true);
       async.elapse(const Duration(seconds: 5));
       expect(beats, 0);
     });

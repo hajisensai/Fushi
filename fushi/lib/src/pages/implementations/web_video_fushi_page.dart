@@ -1938,7 +1938,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           clipEndMs: row.cueEndMs,
           sentence: row.sentence,
           cueSentence: row.cueSentence,
-          // 入队时冻结的主 / 副字幕原文（v186 列），不按重放这一刻的字幕轨重取。
+          // 入队时冻结的主 / 副字幕原文（v187 列），不按重放这一刻的字幕轨重取。
           subtitleTracks: row.subtitleTracks,
           documentTitle: title,
           source: AnkiMiningSource.video,

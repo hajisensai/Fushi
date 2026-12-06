@@ -1,0 +1,6 @@
+## BUG-5645 · 来源页任一来源扫描时所有来源的移除 / 重命名 / 隐私全部置灰
+- **报告**：2026-11-30（用户：番剧从 NAS 搬到本地 D:\视频 后，本地来源扫 809 个文件期间想移除已空的「NAS 视频 (V:)」，「移除来源」点不动）
+- **真实性**：✅ 真 bug。根因 `fushi/lib/src/pages/implementations/media_sources_view.dart` 的页面级 `isBusy`（`_scanning.isNotEmpty || !sourceScanActivity.isIdle || _scraping.isNotEmpty || scrapeTaskController.isBusy`）被并进每一行的 `busy`，再传给 `_menuActionsFor`：任何一个来源在扫 / 在刮，所有行的重命名 / 隐私 / 保留为我的来源 / 移除都置灰，且不给原因。
+- **[x] ① 已修复** — 行菜单 mutation 改看 `_rowMutationBlockReason`（只看本来源在扫 / 在刮 / 有排队的手动重刮 / 在导出诊断，以及「自动音乐来源的 owner 视频来源在扫」）；`_remove` 在确认框前后各用 `_removalBlockReason` 再核一次（加查视频来源名下自动音乐来源是否在扫），并在 `sourceScanActivity.tryRun` 持本来源的扫描锁下执行删除。置灰项下一行写原因（`ImportSourceMenuAction.disabledReason`，Apple 编辑态删除钮 tooltip 同步）。恢复自动归组 / 导出诊断 / 批量生成字幕仍要过扫描与刮削互斥门，保持随全局忙，但也给原因。分支 `claude/source-remove-row-busy`。
+- **[x] ② 已加自动化测试** — `fushi/test/pages/media_source_row_busy_scope_test.dart`（Material / Apple 各一遍：别的来源在扫时本来源可移除且真删掉；在扫的来源自己置灰带原因；owner 视频来源在扫时自动音乐来源置灰；名下自动音乐来源在扫时移除视频来源在确认框前被拒）。
+- **备注**：跨来源并发结论——移除只在一个事务里动本来源名下的行（`deleteMediaSource` FK setNull、下载订阅 / 任务迁移、隐私标记），与别的来源的扫描 / 刮削不相交；刮削控制器同一时刻只跑一个批次，进度与手动重刮队列都带 sourceId，属于本来源的才拦。已知残留：移除一个手动音乐来源时若某视频来源恰好在扫，该次扫描的自动音乐来源规划用的是旧的音乐来源清单，下次扫描自动纠正。未在设备上肉眼复测。

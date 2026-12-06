@@ -6328,6 +6328,20 @@
             "default_dart": null,
             "default_client_dart": null,
             "dsl_features": []
+          },
+          {
+            "name": "auto_pruned",
+            "getter_name": "autoPruned",
+            "moor_type": "bool",
+            "nullable": false,
+            "customConstraints": null,
+            "defaultConstraints": "CHECK (\"auto_pruned\" IN (0, 1))",
+            "dialectAwareDefaultConstraints": {
+              "sqlite": "CHECK (\"auto_pruned\" IN (0, 1))"
+            },
+            "default_dart": "const CustomExpression('0')",
+            "default_client_dart": null,
+            "dsl_features": []
           }
         ],
         "is_virtual": false,
@@ -14745,26 +14759,6 @@
             "dsl_features": []
           },
           {
-            "name": "primary_subtitle",
-            "getter_name": "primarySubtitle",
-            "moor_type": "string",
-            "nullable": true,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          },
-          {
-            "name": "secondary_subtitle",
-            "getter_name": "secondarySubtitle",
-            "moor_type": "string",
-            "nullable": true,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          },
-          {
             "name": "fields_json",
             "getter_name": "fieldsJson",
             "moor_type": "string",
@@ -22556,7 +22550,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"collection_member_tombstones\" (\"collection_name\" TEXT NOT NULL, \"collection_type\" TEXT NOT NULL, \"media_type\" TEXT NOT NULL, \"entry_key\" TEXT NOT NULL, \"deleted_at\" INTEGER NOT NULL, \"organize_key\" TEXT NULL, \"organize_merged\" INTEGER NOT NULL DEFAULT 0 CHECK (\"organize_merged\" IN (0, 1)), \"published_at\" INTEGER NULL, PRIMARY KEY (\"collection_name\", \"collection_type\", \"media_type\", \"entry_key\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"collection_member_tombstones\" (\"collection_name\" TEXT NOT NULL, \"collection_type\" TEXT NOT NULL, \"media_type\" TEXT NOT NULL, \"entry_key\" TEXT NOT NULL, \"deleted_at\" INTEGER NOT NULL, \"organize_key\" TEXT NULL, \"organize_merged\" INTEGER NOT NULL DEFAULT 0 CHECK (\"organize_merged\" IN (0, 1)), \"published_at\" INTEGER NULL, \"auto_pruned\" INTEGER NOT NULL DEFAULT 0 CHECK (\"auto_pruned\" IN (0, 1)), PRIMARY KEY (\"collection_name\", \"collection_type\", \"media_type\", \"entry_key\"));"
         }
       ]
     },
@@ -23060,7 +23054,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"web_mine_queue\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"book_uid\" TEXT NOT NULL, \"video_key\" TEXT NOT NULL, \"href\" TEXT NOT NULL, \"cue_start_ms\" INTEGER NOT NULL, \"cue_end_ms\" INTEGER NOT NULL, \"sentence\" TEXT NOT NULL, \"cue_sentence\" TEXT NULL, \"primary_subtitle\" TEXT NULL, \"secondary_subtitle\" TEXT NULL, \"fields_json\" TEXT NOT NULL, \"status\" TEXT NOT NULL DEFAULT 'pending', \"error\" TEXT NULL, \"note_id\" INTEGER NULL, \"created_at\" INTEGER NOT NULL, \"mined_at\" INTEGER NULL);"
+          "sql": "CREATE TABLE IF NOT EXISTS \"web_mine_queue\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"book_uid\" TEXT NOT NULL, \"video_key\" TEXT NOT NULL, \"href\" TEXT NOT NULL, \"cue_start_ms\" INTEGER NOT NULL, \"cue_end_ms\" INTEGER NOT NULL, \"sentence\" TEXT NOT NULL, \"cue_sentence\" TEXT NULL, \"fields_json\" TEXT NOT NULL, \"status\" TEXT NOT NULL DEFAULT 'pending', \"error\" TEXT NULL, \"note_id\" INTEGER NULL, \"created_at\" INTEGER NOT NULL, \"mined_at\" INTEGER NULL);"
         }
       ]
     },

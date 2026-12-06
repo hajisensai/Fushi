@@ -56,7 +56,7 @@ class VideoMineQueue {
       cueEndMs: context.clipEndMs ?? 0,
       sentence: context.sentence,
       cueSentence: context.cueSentence,
-      // 主 / 副字幕原文进队列行的 v186 列（与网页档入队同一处落点），不再放 meta.json。
+      // 主 / 副字幕原文进队列行的 v187 列（与网页档入队同一处落点），不再放 meta.json。
       subtitleTracks: context.subtitleTracks,
       fields: fields,
     );

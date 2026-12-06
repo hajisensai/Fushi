@@ -6,6 +6,8 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:macos_window_utils/macos_window_utils.dart'
     show WindowManipulator;
 import 'package:window_manager/window_manager.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart'
+    show markJankFromUser;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
@@ -489,7 +491,7 @@ typedef GlobalOpenAiAssistant = bool Function();
 /// 同一个落点；测试直接注入。
 typedef GlobalOpenPendingCards = bool Function();
 
-/// app 根「直接做一件事」的 global 动作（窗口全屏、呼出 AI 助手、打开待发卡片）的唯一
+/// app 根「直接做一件事」的 global 动作（窗口全屏、呼出 AI 助手、打开待发卡片、标记刚才卡了）的唯一
 /// 执行体，键盘 / Android 手柄键事件（[_handleGlobalCommand]）、鼠标
 /// （[_executeGlobalMouseAction]）、桌面手柄（`GamepadService.runGlobalCommand`，main.dart
 /// 装上）三条入口共用。返回是否认领：执行面没装 / 不认领（AI 模块关着）时 false，调用方
@@ -510,6 +512,9 @@ bool runGlobalCommandAction(
       return openAiAssistant?.call() ?? false;
     case ShortcutAction.globalOpenPendingCards:
       return openPendingCards?.call() ?? false;
+    case ShortcutAction.globalMarkJank:
+      unawaited(markJankFromUser());
+      return true;
     default:
       return false;
   }
@@ -528,7 +533,8 @@ KeyEventResult _handleGlobalCommand(
   // 改绑成裸字母时，在输入框里打这个字母是打字，不是呼出 AI / 打开列表。
   if (keyTypesIntoFocusedTextField(event)) return KeyEventResult.ignored;
   if (action != ShortcutAction.globalOpenAiAssistant &&
-      action != ShortcutAction.globalOpenPendingCards) {
+      action != ShortcutAction.globalOpenPendingCards &&
+      action != ShortcutAction.globalMarkJank) {
     return KeyEventResult.ignored;
   }
   return runGlobalCommandAction(
@@ -688,6 +694,7 @@ bool _executeGlobalMouseAction(
       return true;
     case ShortcutAction.globalOpenAiAssistant:
     case ShortcutAction.globalOpenPendingCards:
+    case ShortcutAction.globalMarkJank:
       // 与键盘同一个执行面；不认领（AI 模块关着 / 导航还没起来）时同一按钮上其它层的
       // 绑定照常。
       return runGlobalCommandAction(

@@ -53,7 +53,7 @@ void main() {
     fields: <String, String>{'term': '六万', 'sentence': '六万年前'},
   );
 
-  // 拍板台 design-di6Ket2Np7-web-queue：入队冻结的主 / 副字幕原文进 v186 列，行上读回同形；
+  // 拍板台 design-di6Ket2Np7-web-queue：入队冻结的主 / 副字幕原文进 v187 列，行上读回同形；
   // 空串 / 缺一侧不落列，两侧都空读回 null（老行同理）。
   test('主 / 副字幕原文随入队落列、按行读回', () async {
     final int both = await enqueue(

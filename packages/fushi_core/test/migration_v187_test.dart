@@ -1,4 +1,4 @@
-// v186（第 8 批唯一台阶）：造一个 185 形状的库（新装库拆掉 v186 的列、user_version 置 185），
+// v187：造一个 186 形状的库（新装库拆掉 v187 的列、user_version 置 186），
 // 种下存量队列行，升级后核对：`web_mine_queue.primary_subtitle` / `secondary_subtitle` 补齐、
 // 存量行一个不丢且新列为 NULL；新列可写可读；重跑（列已在）不抛。
 import 'dart:io';
@@ -18,14 +18,14 @@ Future<Set<String>> _columns(FushiDatabase db, String table) async => <String>{
     row.read<String>('name'),
 };
 
-Future<void> _downgradeTo185(FushiDatabase db) async {
+Future<void> _downgradeTo186(FushiDatabase db) async {
   await db.customStatement(
     'ALTER TABLE web_mine_queue DROP COLUMN primary_subtitle',
   );
   await db.customStatement(
     'ALTER TABLE web_mine_queue DROP COLUMN secondary_subtitle',
   );
-  await db.customStatement('PRAGMA user_version = 185');
+  await db.customStatement('PRAGMA user_version = 186');
 }
 
 Future<void> _queueRow(FushiDatabase db, String sentence) => db.customStatement(
@@ -39,7 +39,7 @@ Future<void> _queueRow(FushiDatabase db, String sentence) => db.customStatement(
 void main() {
   late Directory tmp;
 
-  setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_v186_'));
+  setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_v187_'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
   test('DDL：web_mine_queue 主 / 副字幕原文列补齐，存量行不丢、新列为空；新列往返', () async {
@@ -49,7 +49,7 @@ void main() {
     );
     await _queueRow(seed, '一行目');
     await _queueRow(seed, '二行目');
-    await _downgradeTo185(seed);
+    await _downgradeTo186(seed);
     expect(
       await _columns(seed, 'web_mine_queue'),
       isNot(contains('primary_subtitle')),

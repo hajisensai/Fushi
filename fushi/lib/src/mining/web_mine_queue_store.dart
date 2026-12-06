@@ -18,7 +18,7 @@ class WebMineQueueStore {
   static const String duplicateError = 'duplicate';
 
   /// 入队一句。[subtitleTracks] 是制卡句时间窗内主 / 副字幕原文（`{primary-subtitle}` /
-  /// `{secondary-subtitle}`，v186 列），与 [fields] 一样在点下那一刻冻结——重放 / 落卡时
+  /// `{secondary-subtitle}`，v187 列），与 [fields] 一样在点下那一刻冻结——重放 / 落卡时
   /// 字幕轨可能已经换了。必填（可为 null = 这次确实没有字幕流）：每个入队口都得表态，
   /// 不会因为漏传而在网页档上悄悄出空字段（拍板台 `design-di6Ket2Np7-web-queue`）。
   Future<int> enqueue({
