@@ -11063,6 +11063,8 @@
   "srs_conflicts_bulk_held_delete": "ถูกลบฝั่งหนึ่ง เปลี่ยนอีกฝั่ง (${n}): ลบทั้งหมด",
   "srs_conflicts_bulk_held_keep": "ถูกลบฝั่งหนึ่ง เปลี่ยนอีกฝั่ง (${n}): เก็บทั้งหมด (แนะนำ)",
   "srs_conflicts_bulk_pending_adopt": "โน้ตที่รอคุณ (${n}): ใช้เวอร์ชันจาก ${device} สำหรับทุกฟิลด์ที่ขัดแย้ง",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "มีผลกับทุกรายการในส่วนนั้น อุปกรณ์ที่รอการเชื่อถือยังต้องยืนยันทีละเครื่อง",
   "srs_conflicts_bulk_settings_current": "การตั้งค่าที่ถูกแทนที่ (${n}): คงค่าปัจจุบัน",
   "srs_conflicts_bulk_settings_recommended": "การตั้งค่าที่ถูกแทนที่ (${n}): ทำตามคำแนะนำแต่ละรายการ",

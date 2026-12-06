@@ -11063,6 +11063,8 @@
   "srs_conflicts_bulk_held_delete": "حُذف على جانب وتغيّر على الآخر (${n}): حذف الكل",
   "srs_conflicts_bulk_held_keep": "حُذف على جانب وتغيّر على الآخر (${n}): الإبقاء على الكل (مُوصى به)",
   "srs_conflicts_bulk_pending_adopt": "ملاحظات بانتظارك (${n}): استخدام الإصدار من ${device} لكل حقل متعارض",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "يُطبَّق على كل عنصر في ذلك القسم. الأجهزة المنتظرة للثقة لا تزال تُؤكَّد واحدًا تلو الآخر.",
   "srs_conflicts_bulk_settings_current": "إعدادات مُستبدَلة (${n}): الإبقاء على القيم الحالية",
   "srs_conflicts_bulk_settings_recommended": "إعدادات مُستبدَلة (${n}): اتباع كل توصية",

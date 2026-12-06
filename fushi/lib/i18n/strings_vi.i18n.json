@@ -11063,6 +11063,8 @@
   "srs_conflicts_bulk_held_delete": "Bị xóa ở một bên, bị sửa ở bên kia (${n}): xóa tất cả",
   "srs_conflicts_bulk_held_keep": "Bị xóa ở một bên, bị sửa ở bên kia (${n}): giữ tất cả (khuyến nghị)",
   "srs_conflicts_bulk_pending_adopt": "Ghi chú đang chờ bạn (${n}): dùng phiên bản từ ${device} cho mọi trường xung đột",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "Áp dụng cho mọi mục trong phần đó. Các thiết bị đang chờ tin cậy vẫn được xác nhận từng cái một.",
   "srs_conflicts_bulk_settings_current": "Cài đặt bị thay thế (${n}): giữ giá trị hiện tại",
   "srs_conflicts_bulk_settings_recommended": "Cài đặt bị thay thế (${n}): theo từng khuyến nghị",

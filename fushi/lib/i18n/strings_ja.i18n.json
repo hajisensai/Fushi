@@ -11063,6 +11063,8 @@
   "srs_conflicts_bulk_held_delete": "一方で削除・他方で変更（${n} 件）: すべて削除",
   "srs_conflicts_bulk_held_keep": "一方で削除・他方で変更（${n} 件）: すべて保持（おすすめ）",
   "srs_conflicts_bulk_pending_adopt": "判断待ちのノート（${n} 件）: 競合するすべてのフィールドで ${device} のバージョンを使う",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "そのセクションのすべての項目に適用されます。信頼待ちのデバイスは引き続き 1 台ずつ確認します。",
   "srs_conflicts_bulk_settings_current": "置き換えられた設定（${n} 件）: 現在の値を保持",
   "srs_conflicts_bulk_settings_recommended": "置き換えられた設定（${n} 件）: 各おすすめに従う",

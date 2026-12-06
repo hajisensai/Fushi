@@ -11063,6 +11063,8 @@
   "srs_conflicts_bulk_held_delete": "Aan de ene kant verwijderd, aan de andere gewijzigd (${n}): alles verwijderen",
   "srs_conflicts_bulk_held_keep": "Aan de ene kant verwijderd, aan de andere gewijzigd (${n}): alles behouden (aanbevolen)",
   "srs_conflicts_bulk_pending_adopt": "Notities die op jou wachten (${n}): voor elk conflicterend veld de versie van ${device} gebruiken",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "Geldt voor elk item in die sectie. Apparaten die op vertrouwen wachten, worden nog steeds één voor één bevestigd.",
   "srs_conflicts_bulk_settings_current": "Vervangen instellingen (${n}): huidige waarden behouden",
   "srs_conflicts_bulk_settings_recommended": "Vervangen instellingen (${n}): elke aanbeveling volgen",

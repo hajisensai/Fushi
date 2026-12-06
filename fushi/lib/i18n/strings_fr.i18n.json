@@ -11063,6 +11063,8 @@
   "srs_conflicts_bulk_held_delete": "Supprimés d'un côté, modifiés de l'autre (${n}) : tout supprimer",
   "srs_conflicts_bulk_held_keep": "Supprimés d'un côté, modifiés de l'autre (${n}) : tout garder (recommandé)",
   "srs_conflicts_bulk_pending_adopt": "Notes en attente de votre décision (${n}) : utiliser la version de ${device} pour chaque champ en conflit",
+  "srs_conflicts_bulk_pending_delete_apply": "Notes waiting for you · deleted on one side, changed on the other (${n}): delete all",
+  "srs_conflicts_bulk_pending_delete_keep": "Notes waiting for you · deleted on one side, changed on the other (${n}): keep all and restore them (recommended)",
   "srs_conflicts_bulk_scope_hint": "S'applique à chaque élément de cette section. Les appareils en attente de confiance sont toujours confirmés un par un.",
   "srs_conflicts_bulk_settings_current": "Paramètres remplacés (${n}) : garder les valeurs actuelles",
   "srs_conflicts_bulk_settings_recommended": "Paramètres remplacés (${n}) : suivre chaque recommandation",
