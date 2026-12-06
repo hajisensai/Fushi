@@ -19,6 +19,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -51,7 +53,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -62,7 +64,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
 
 SyncOrchestrator _orchestrator({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required Directory tmp,
 }) => SyncOrchestrator(
   db: db,
@@ -70,13 +72,7 @@ SyncOrchestrator _orchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncVideoFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
 void main() {
@@ -92,6 +88,11 @@ void main() {
 
   setUp(() async {
     work = await Directory.systemTemp.createTemp('delete_push_');
+    // host 删有声书会回收它的持久目录（AudiobookRepository.deleteAudiobookIdentity），
+    // 与真实宿主一样要装配文档根（服务端 host_bindings / app 启动各装一次）。
+    final Directory hostDocuments = Directory(p.join(work.path, 'host_docs'))
+      ..createSync(recursive: true);
+    AudiobookStorage.documentsRootResolver = () async => hostDocuments;
     hostDb = _memDb();
     hostUploads = Directory(p.join(work.path, 'host_uploads'))
       ..createSync(recursive: true);
@@ -116,6 +117,7 @@ void main() {
   });
 
   tearDown(() async {
+    AudiobookStorage.documentsRootResolver = null;
     await server.stop();
     await hostDb.close();
     if (work.existsSync()) await work.delete(recursive: true);
@@ -127,7 +129,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
 
@@ -150,7 +152,7 @@ void main() {
       db: localDb,
       backend: backend,
       tmp: work,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
 
     // host 库里这条真的没了。
     expect(await hostDb.allVideoBooks(), isEmpty);
@@ -182,7 +184,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
 
@@ -198,11 +200,10 @@ void main() {
       base: base,
       token: token,
     );
-    await _orchestrator(
-      db: localDb,
-      backend: backend,
-      tmp: work,
-    ).syncDeletionTombstonesLiveForTest(SyncRunReport(), backend);
+    await _orchestrator(db: localDb, backend: backend, tmp: work).runKinds(
+      SyncRunReport(),
+      const <SyncKindId>{SyncKindId.deletionTombstones},
+    );
 
     // 不变量 ②：互联推送成功后，墓碑行的 remotePublishedAt 必须仍是 0。
     // 它一旦被标非 0，云通道 syncDeletionTombstones 的 `remotePublishedAt == 0` 过滤
@@ -226,7 +227,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
     final FushiDatabase localDb = _memDb();
@@ -246,7 +247,9 @@ void main() {
       tmp: work,
     );
 
-    await orch.syncDeletionTombstonesLiveForTest(SyncRunReport(), backend);
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.deletionTombstones,
+    });
     final int firstBaseline = await SyncRepository(
       localDb,
     ).getDeletionTombstonesPushBaselineMs();
@@ -258,11 +261,13 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine Again',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
     final SyncRunReport second = SyncRunReport();
-    await orch.syncDeletionTombstonesLiveForTest(second, backend);
+    await orch.runKinds(second, const <SyncKindId>{
+      SyncKindId.deletionTombstones,
+    });
     expect(
       (await hostDb.allVideoBooks()).length,
       1,
@@ -288,7 +293,7 @@ void main() {
       db: localDb,
       backend: backend,
       tmp: work,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
 
     // 聚合通道按设计不传播删除，这里如实跳过：不报错，也不为一件永远做不成的事
     // 把基线永久卡住（那会让书/视频的删除每轮无谓重推）。
@@ -332,7 +337,7 @@ void main() {
       db: localDb,
       backend: backend,
       tmp: work,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
 
     // 能力缺失如实记进 report（用户/日志可见），但不是暂时性故障，故不阻塞基线：
     // 否则书/有声书的删除会被一条永远推不成的视频删除拖着每轮重推。
@@ -387,7 +392,7 @@ void main() {
       db: localDb,
       backend: backend,
       tmp: work,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
     return report;
   }
 
@@ -401,7 +406,7 @@ void main() {
         bookKey: 'bk-1',
         title: 'Book One',
         epubPath: p.join(extractDir, 'original.epub'),
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -430,7 +435,7 @@ void main() {
         bookKey: 'bk-rev',
         title: 'Book Rev',
         epubPath: p.join(work.path, 'x.epub'),
-        extractDir: '',
+        extractDir: null,
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -471,14 +476,14 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'ab-1',
         alignmentFormat: 'srt',
-        alignmentPath: p.join(work.path, 'ab-1.srt'),
+        alignmentPath: rootRegistry.toStored(p.join(work.path, 'ab-1.srt')),
       ),
     );
     await hostDb.upsertSrtBook(
       SrtBooksCompanion.insert(
-        uid: 'srt-of-ab-1',
+        uid: 'srtbook_epub_ab-1',
         title: 'AB One',
-        srtPath: p.join(work.path, 'ab-1.srt'),
+        srtPath: rootRegistry.toStored(p.join(work.path, 'ab-1.srt')),
         importedAt: 0,
         bookKey: const Value<String>('ab-1'),
       ),
@@ -496,7 +501,7 @@ void main() {
     // 关联 SRT 书身份是 bookKey，已由 audiobook 墓碑覆盖；再写 srtbook 会让
     // 对端弹两条重复确认（srt_book_repository standalone 判据）。
     expect(
-      await hostTombstoneCount(SyncTombstoneKind.srtbook, 'srt-of-ab-1'),
+      await hostTombstoneCount(SyncTombstoneKind.srtbook, 'srtbook_epub_ab-1'),
       0,
     );
   });
@@ -506,7 +511,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-solo',
         title: 'Solo',
-        srtPath: p.join(work.path, 'solo.srt'),
+        srtPath: rootRegistry.toStored(p.join(work.path, 'solo.srt')),
         importedAt: 0,
       ),
     );

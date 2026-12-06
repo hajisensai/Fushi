@@ -22,7 +22,8 @@ import 'package:fushi_audio/fushi_audio.dart'
         EpubSection,
         SubtitleRematchCodec,
         SubtitleRematchFragment;
-import 'package:fushi_core/fushi_core.dart' show EpubBookRow, FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show EpubBookRow, FushiDatabase, rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show
@@ -364,7 +365,7 @@ function __itestGeom() {
   var r = window.fushiReader;
   if (!r) return null;
   var cont = typeof r.scrollToChapterEnd === 'function';
-  var vertical = !!(r.isVertical && r.isVertical());
+  var vertical = !!r.isVertical();
   var pos, ps, useTop;
   if (!cont && typeof r.getScrollContext === 'function') {
     var c = r.getScrollContext();
@@ -642,7 +643,7 @@ Future<_BookCtx> _importRealBook(AppModel appModel, _BookFiles files) async {
     'extractDir=${row.extractDir} in ${epubMs}ms',
   );
   expect(
-    _isUnder(row.extractDir, _kTestRoot),
+    _isUnder(rootRegistry.localPathOrEmpty(row.extractDir), _kTestRoot),
     isTrue,
     reason: 'EPUB 解压目录 ${row.extractDir} 必须在隔离根内',
   );
@@ -676,9 +677,12 @@ Future<_BookCtx> _importRealBook(AppModel appModel, _BookFiles files) async {
   }
 
   final List<EpubSection> sections = await loadEpubSectionsInBackground(
-    row.extractDir,
+    rootRegistry.localPathOrEmpty(row.extractDir),
   );
-  final _ImageTarget? image = _findMidChapterImage(row.extractDir, sections);
+  final _ImageTarget? image = _findMidChapterImage(
+    rootRegistry.localPathOrEmpty(row.extractDir),
+    sections,
+  );
   expect(
     image,
     isNotNull,
@@ -878,7 +882,8 @@ Future<_PhaseResult> _runVariant(
   AudiobookPlayerController? ctrl;
   for (int i = 0; i < 80; i++) {
     await tester.pump(const Duration(milliseconds: 500));
-    final AudiobookPlayerController? c = appModel.audiobookSession.controller;
+    final AudiobookPlayerController? c =
+        appModel.audiobookHost.audiobookSession.controller;
     if (c != null && c.chapterCueCount > 0) {
       ctrl = c;
       break;
@@ -908,7 +913,7 @@ Future<_PhaseResult> _runVariant(
       '$tag setup: 探针没找到阅读器或目标插图 $basename（$setup）——开书没落在插图所在章？',
     );
     await _closeReader(tester);
-    await appModel.audiobookSession.stop();
+    await appModel.audiobookHost.audiobookSession.stop();
     return result;
   }
   expect(
@@ -944,7 +949,7 @@ Future<_PhaseResult> _runVariant(
   }
   if (result.failures.isNotEmpty) {
     await _closeReader(tester);
-    await appModel.audiobookSession.stop();
+    await appModel.audiobookHost.audiobookSession.stop();
     return result;
   }
 
@@ -1142,7 +1147,7 @@ Future<_PhaseResult> _runVariant(
 
   await _closeReader(tester);
   // 显式停掉常驻有声书会话（否则下一变体复用同一控制器与其当前位置）。
-  await appModel.audiobookSession.stop();
+  await appModel.audiobookHost.audiobookSession.stop();
   await tester.pump(const Duration(milliseconds: 500));
   return result;
 }
@@ -1188,7 +1193,7 @@ void main() {
             }
           } finally {
             await _closeReader(tester);
-            await appModel.audiobookSession.stop();
+            await appModel.audiobookHost.audiobookSession.stop();
           }
 
           debugPrint('[$_kLabel] ===== VERDICT =====');

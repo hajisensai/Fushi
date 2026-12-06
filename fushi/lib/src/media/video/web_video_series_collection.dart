@@ -64,7 +64,7 @@ Future<int?> linkWebVideoSeriesEpisodes(
   };
   final Set<String> inLibrary = <String>{
     for (final VideoBookRow row in await (db.select(
-      db.videoBooks,
+      db.videoBookEntries,
     )..where((t) => t.bookUid.isIn(uids))).get())
       row.bookUid,
   };

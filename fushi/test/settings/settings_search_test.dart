@@ -184,12 +184,14 @@ void main() {
       late SettingsContext sctx;
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith((Ref ref) => _SearchTestAppModel()),
+          ],
           child: MaterialApp(
             home: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 sctx = SettingsContext(
                   context: context,
-                  appModel: _SearchTestAppModel(),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},

@@ -3,6 +3,8 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../../packages/fushi_core/test/support/real_schema_seed.dart';
+
 /// v83 迁移（P3 Stage 2）定向测试：shelf_entries / media_collection_items 的
 /// epub 域 entryKey 从 bookKey(=sanitize(title)) 切到 epub_books.uid，
 /// media_collections.cover_source 的 'epub|<key>' 隐藏载体同步换键，
@@ -36,53 +38,35 @@ void main() {
   /// bookKey 键形。user_version=82 → 只走 from<83 步。
   Future<FushiDatabase> openV82Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 83),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
-          rawDb.execute('''
-CREATE TABLE epub_books (
-  book_key TEXT NOT NULL PRIMARY KEY,
-  uid TEXT NOT NULL DEFAULT '',
-  title TEXT NOT NULL
-)''');
+          // v82 真实形状：五张表照 v75 定义（v76–v82 只给 epub_books 加了 uid 列与
+          // partial 唯一索引，其余没动过）。
+          seedRealV75Schema(
+            rawDb,
+            tables: <String>[
+              'epub_books',
+              'series',
+              'shelf_entries',
+              'media_collections',
+              'media_collection_items',
+            ],
+          );
+          rawDb.execute(
+            "ALTER TABLE epub_books ADD COLUMN uid TEXT NOT NULL DEFAULT ''",
+          );
           rawDb.execute(
             'CREATE UNIQUE INDEX idx_epub_books_uid '
             "ON epub_books (uid) WHERE uid != ''",
           );
-          rawDb.execute(
-            'CREATE TABLE series (id INTEGER NOT NULL PRIMARY KEY '
-            'AUTOINCREMENT, name TEXT NOT NULL)',
-          );
-          rawDb.execute('''
-CREATE TABLE shelf_entries (
-  media_type TEXT NOT NULL,
-  entry_key TEXT NOT NULL,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  series_id INTEGER REFERENCES series (id) ON DELETE SET NULL,
-  PRIMARY KEY (media_type, entry_key)
-)''');
-          rawDb.execute('''
-CREATE TABLE media_collections (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  collection_type TEXT NOT NULL DEFAULT 'collection',
-  cover_source TEXT,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL DEFAULT 0
-)''');
-          rawDb.execute('''
-CREATE TABLE media_collection_items (
-  collection_id INTEGER NOT NULL
-    REFERENCES media_collections (id) ON DELETE CASCADE,
-  media_type TEXT NOT NULL,
-  entry_key TEXT NOT NULL,
-  sort_index INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (collection_id, media_type, entry_key)
-)''');
 
           rawDb.execute(
-            'INSERT INTO epub_books (book_key, uid, title) '
-            "VALUES ('book-a', 'uid-a', '书A'), ('book-b', 'uid-b', '书B')",
+            'INSERT INTO epub_books (book_key, uid, title, epub_path, '
+            'extract_dir, chapter_count, chapters_json, imported_at) VALUES '
+            "('book-a', 'uid-a', '书A', '/a.epub', '/books/a', 1, '[]', 1), "
+            "('book-b', 'uid-b', '书B', '/b.epub', '/books/b', 1, '[]', 1)",
           );
 
           // shelf_entries：epub 命中 / epub 透传（无本地书）/ 三个非 epub 域。
@@ -143,11 +127,6 @@ CREATE TABLE media_collection_items (
         .customSelect('PRAGMA user_version')
         .getSingle();
     expect(version.read<int>('user_version'), db.schemaVersion);
-    expect(
-      db.schemaVersion,
-      kFushiDbSchemaVersion,
-      reason: 'v83 = shelf_entries / media_collection_items epub 键切 uid',
-    );
 
     // ── shelf_entries：epub 命中换 uid、透传照抄、非 epub 照抄、零丢行 ──
     expect(await count(db, 'shelf_entries'), 5, reason: 'shelf_entries 零丢行');

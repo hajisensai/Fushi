@@ -179,12 +179,14 @@ void main() {
     });
 
     test('the window channel exposes setFullscreen/isFullscreen', () {
+      // 方法名契约由通道清单生成（fushi_channels::WindowMethodHandler 纯虚函数），
+      // 这里钉的是 runner 的实现体。
       expect(
-        flutterWindow.contains('call.method_name() == "setFullscreen"'),
+        flutterWindow.contains('void FlutterWindow::WindowSetFullscreen('),
         isTrue,
       );
       expect(
-        flutterWindow.contains('call.method_name() == "isFullscreen"'),
+        flutterWindow.contains('void FlutterWindow::WindowIsFullscreen('),
         isTrue,
       );
       expect(flutterWindow.contains('SetFullscreen(enter);'), isTrue);
@@ -194,12 +196,9 @@ void main() {
         ),
         isTrue,
       );
+      expect(channelDart.contains('FushiWindowMethods.setFullscreen,'), isTrue);
       expect(
-        channelDart.contains("invokeMethod<void>('setFullscreen'"),
-        isTrue,
-      );
-      expect(
-        channelDart.contains("invokeMethod<bool>('isFullscreen')"),
+        channelDart.contains('invoke<bool>(FushiWindowMethods.isFullscreen)'),
         isTrue,
       );
     });

@@ -11,6 +11,9 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 /// 站点（`VideoResourceRegistry.resolveProvider`）。
 const String kNyaaResourceProviderId = 'nyaa';
 
+/// Nyaa 系站点作为资源来源的默认排序优先级（provider 与单条候选共用）。
+const int kNyaaResourceProviderDefaultPriority = 100;
+
 /// 一个用户 Nyaa 式 BT 站的资源 provider。
 class NyaaVideoResourceProvider
     implements LabeledVideoResourceProvider, VideoReleaseFileListingProvider {
@@ -20,7 +23,7 @@ class NyaaVideoResourceProvider
     required Map<VideoDiscoveryCategory, String> categoryByDomain,
     String? displayName,
     this.filter = '0',
-    this.priority = 100,
+    this.priority = kNyaaResourceProviderDefaultPriority,
     bool closesClient = false,
   }) : _client = client,
        _closesClient = closesClient,
@@ -95,7 +98,7 @@ class NyaaVideoResourceProvider
         candidates.addAll(
           torrents.map(
             (NyaaTorrent torrent) =>
-                _NyaaResourceCandidate(torrent, siteId, priority),
+                NyaaResourceCandidate(torrent, siteId, priority),
           ),
         );
       } on Object catch (error) {
@@ -139,7 +142,7 @@ class NyaaVideoResourceProvider
   Future<List<String>?> listReleaseFiles(
     VideoResourceCandidate candidate,
   ) async {
-    if (candidate is! _NyaaResourceCandidate) return null;
+    if (candidate is! NyaaResourceCandidate) return null;
     final String torrentUrl = candidate.torrent.torrentUrl.trim();
     if (torrentUrl.isEmpty) return null;
     final InspectedTorrentMetainfo inspected = inspectTorrentMetainfo(
@@ -153,7 +156,7 @@ class NyaaVideoResourceProvider
 
   @override
   Future<TorrentAddPayload> resolve(VideoResourceCandidate candidate) async {
-    if (candidate is! _NyaaResourceCandidate) {
+    if (candidate is! NyaaResourceCandidate) {
       throw ExternalProviderFailure(
         providerId: id,
         operation: 'resolve',
@@ -278,8 +281,11 @@ String _nyaaTitleKey(String value) => foldFullWidthAscii(
   value,
 ).trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 
-class _NyaaResourceCandidate extends VideoResourceCandidate {
-  _NyaaResourceCandidate(this.torrent, String siteId, int providerPriority)
+/// Nyaa 系站点的一条发布作为视频资源候选。[siteId] 是 `BtSiteConfig.id`
+/// （providerInstanceId）。搜索结果与「番剧下载」对话框选中的种子都用它交给
+/// 下载管线，入队形状只有这一份。
+class NyaaResourceCandidate extends VideoResourceCandidate {
+  NyaaResourceCandidate(this.torrent, String siteId, int providerPriority)
     : super(
         providerId: kNyaaResourceProviderId,
         providerInstanceId: siteId,

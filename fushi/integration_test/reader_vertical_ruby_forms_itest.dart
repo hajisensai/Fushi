@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -174,7 +175,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode('vertical-rl');
-    await settings.setViewMode('continuous');
+    await settings.setViewMode(ReaderViewMode.continuous);
 
     final Completer<void> ready = Completer<void>();
     InAppWebViewController? ctrl;

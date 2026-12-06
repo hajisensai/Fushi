@@ -63,6 +63,7 @@ void main() {
 
   setUp(() async {
     db = _testDb();
+    await db.prefsCore.load();
     n = _notifier(db);
     await Future<void>.delayed(Duration.zero);
   });

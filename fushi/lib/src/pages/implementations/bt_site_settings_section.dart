@@ -12,7 +12,7 @@
 /// passkey。地址只在编辑对话框的输入框里出现。
 ///
 /// 读写经 [BtSiteSettingsStore] 注入：生产路径是 [AppBtSiteSettingsStore]
-/// （`AppModel.setBtSites` 会重建下载流水线与发现源并唤醒暂停的订阅），widget
+/// （`DiscoveryHost.setBtSites` 会重建下载流水线与发现源并唤醒暂停的订阅），widget
 /// 测试换假 store，不碰网络。
 library;
 
@@ -73,10 +73,11 @@ class AppBtSiteSettingsStore implements BtSiteSettingsStore {
   final AppModel appModel;
 
   @override
-  List<BtSiteConfig> load() => appModel.btSites;
+  List<BtSiteConfig> load() => appModel.prefsRepo.btSites;
 
   @override
-  Future<void> save(List<BtSiteConfig> sites) => appModel.setBtSites(sites);
+  Future<void> save(List<BtSiteConfig> sites) =>
+      appModel.discoveryHost.setBtSites(sites);
 
   @override
   Future<BtSiteProbeResult> detect(
@@ -84,7 +85,7 @@ class AppBtSiteSettingsStore implements BtSiteSettingsStore {
     required bool allowInsecureHttp,
     BtSiteParserRule? parser,
     String cookie = '',
-  }) => appModel.detectBtSite(
+  }) => appModel.discoveryHost.detectBtSite(
     url,
     allowInsecureHttp: allowInsecureHttp,
     parser: parser,
@@ -92,7 +93,8 @@ class AppBtSiteSettingsStore implements BtSiteSettingsStore {
   );
 
   @override
-  Future<int?> testSearch(BtSiteConfig site) => appModel.testBtSiteSearch(site);
+  Future<int?> testSearch(BtSiteConfig site) =>
+      appModel.discoveryHost.testBtSiteSearch(site);
 }
 
 /// 媒体域的界面名。
@@ -151,18 +153,11 @@ class _BtSiteSettingsSectionState extends ConsumerState<BtSiteSettingsSection> {
   /// 行内的「重新检测 / 测试搜索」进度与结论，按站点 id。
   final Map<String, _RowStatus> _status = <String, _RowStatus>{};
 
-  BtSiteSettingsStore? _resolveStore() {
-    final BtSiteSettingsStore? injected = widget.store;
-    if (injected != null) return injected;
-    final AppModel appModel = ref.read(appProvider);
-    return appModel.isPreferencesReady
-        ? AppBtSiteSettingsStore(appModel)
-        : null;
-  }
+  BtSiteSettingsStore _resolveStore() =>
+      widget.store ?? AppBtSiteSettingsStore(ref.read(appProvider));
 
   Future<bool> _save(List<BtSiteConfig> next) async {
-    final BtSiteSettingsStore? store = _resolveStore();
-    if (store == null) return false;
+    final BtSiteSettingsStore store = _resolveStore();
     final List<BtSiteConfig> previous = _sites;
     setState(() => _sites = List<BtSiteConfig>.unmodifiable(next));
     try {
@@ -182,8 +177,7 @@ class _BtSiteSettingsSectionState extends ConsumerState<BtSiteSettingsSection> {
   }
 
   Future<void> _add() async {
-    final BtSiteSettingsStore? store = _resolveStore();
-    if (store == null) return;
+    final BtSiteSettingsStore store = _resolveStore();
     final BtSiteConfig? created = await showAppDialog<BtSiteConfig>(
       context: context,
       builder: (BuildContext context) => BtSiteEditDialog(store: store),
@@ -193,8 +187,7 @@ class _BtSiteSettingsSectionState extends ConsumerState<BtSiteSettingsSection> {
   }
 
   Future<void> _edit(BtSiteConfig site) async {
-    final BtSiteSettingsStore? store = _resolveStore();
-    if (store == null) return;
+    final BtSiteSettingsStore store = _resolveStore();
     final BtSiteConfig? edited = await showAppDialog<BtSiteConfig>(
       context: context,
       builder: (BuildContext context) =>
@@ -231,8 +224,7 @@ class _BtSiteSettingsSectionState extends ConsumerState<BtSiteSettingsSection> {
       ]);
 
   Future<void> _redetect(BtSiteConfig site) async {
-    final BtSiteSettingsStore? store = _resolveStore();
-    if (store == null) return;
+    final BtSiteSettingsStore store = _resolveStore();
     setState(() => _status[site.id] = const _RowStatus.running());
     _RowStatus result;
     try {
@@ -267,8 +259,7 @@ class _BtSiteSettingsSectionState extends ConsumerState<BtSiteSettingsSection> {
   }
 
   Future<void> _testSearch(BtSiteConfig site) async {
-    final BtSiteSettingsStore? store = _resolveStore();
-    if (store == null) return;
+    final BtSiteSettingsStore store = _resolveStore();
     setState(() => _status[site.id] = const _RowStatus.running());
     _RowStatus result;
     try {
@@ -294,14 +285,8 @@ class _BtSiteSettingsSectionState extends ConsumerState<BtSiteSettingsSection> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.store == null) {
-      // 偏好就绪前不渲染（同 AList / OPDS 设置区）；就绪后 rebuild 再读一次。
-      final AppModel appModel = ref.watch(appProvider);
-      if (!appModel.isPreferencesReady) return const SizedBox.shrink();
-    }
     if (!_loaded) {
-      final BtSiteSettingsStore? store = _resolveStore();
-      if (store == null) return const SizedBox.shrink();
+      final BtSiteSettingsStore store = _resolveStore();
       _loaded = true;
       _sites = store.load();
     }

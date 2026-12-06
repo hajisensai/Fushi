@@ -1,4 +1,3 @@
-import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -11,6 +10,7 @@ import 'package:fushi_engine/media/video/disc/disc_format.dart'
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 
 /// 2026-10-08 原盘菜单首版给菜单标题起的名字（`盘目录名 · MPLS 号`）。它绕过了盘内
 /// 标题，刮削拿它去搜什么都搜不到；遇到这个形状的存量行就改回 [blurayMenuTitleName]。
@@ -234,14 +234,14 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
   final String root = normalizeVideoPath(discRoot);
   return db.transaction(() async {
     final List<VideoBookRow> books = await repo.listAll();
-    final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{};
     final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{};
     final List<VideoBookRow> onDisc = <VideoBookRow>[];
     for (final VideoBookRow book in books) {
       byUid[book.bookUid] = book;
-      if (!_onDisc(book.videoPath, root)) continue;
+      if (!_onDisc(rootRegistry.localPathOrEmpty(book.videoPath), root)) {
+        continue;
+      }
       onDisc.add(book);
-      byPath.putIfAbsent(normalizeVideoPath(book.videoPath), () => book);
     }
     final Set<String> targets = <String>{
       for (final String path in paths) normalizeVideoPath(path),
@@ -250,48 +250,42 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
         sourceId ??
         onDisc
             .where(
-              (VideoBookRow b) =>
-                  !targets.contains(normalizeVideoPath(b.videoPath)),
+              (VideoBookRow b) => !targets.contains(
+                normalizeVideoPath(rootRegistry.localPathOrEmpty(b.videoPath)),
+              ),
             )
             .map((VideoBookRow b) => b.sourceId)
             .firstWhere((int? id) => id != null, orElse: () => null);
-    final Set<String> taken = byUid.keys.toSet();
     int? collectionId;
     bool collectionResolved = false;
 
+    String nameOf(String path) {
+      final String playlistId = p.basenameWithoutExtension(path);
+      return titleById[playlistId]?.name ??
+          blurayMenuTitleName(discName, playlistId);
+    }
+
+    // 身份（同路径复用 / 新建 + 无归属认领到 [owner]）由入库单一入口定。
+    final List<VideoAdmissionOutcome> outcomes = await VideoLibraryIntake(db)
+        .admitDiscTitles(<DiscTitleAdmission>[
+          for (final String path in paths)
+            DiscTitleAdmission(
+              path: path,
+              prepare: videoRowDraft(VideoRowDraft(title: nameOf(path))),
+            ),
+        ], sourceId: owner);
     final List<String> uids = <String>[];
-    for (final String path in paths) {
-      final String key = normalizeVideoPath(path);
+    for (int i = 0; i < paths.length; i++) {
+      final String path = paths[i];
       final String playlistId = p.basenameWithoutExtension(path);
       final BlurayTitle? title = titleById[playlistId];
-      final String name =
-          title?.name ?? blurayMenuTitleName(discName, playlistId);
-      final VideoBookRow? row = byPath[key];
-      final String uid;
-      if (row == null) {
-        uid = coreUniqueVideoBookUid(coreSingleVideoBookUid(path), taken);
-        taken.add(uid);
-        await repo.saveVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value(uid),
-            title: Value(name),
-            videoPath: Value(path),
-            importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-          ),
-          sourceId: owner,
-        );
-        // 同一批里同一路径出现两次：第二次复用这行。
-        final VideoBookRow created = (await repo.getByBookUid(uid))!;
-        byPath[key] = created;
-      } else {
-        uid = row.bookUid;
-        final int? rowOwner = row.sourceId ?? sourceId ?? owner;
-        if (row.sourceId == null && rowOwner != null) {
-          await repo.assignSourceIfNull(row.bookUid, rowOwner);
-        }
-        if (row.title == _legacyMenuTitleName(discRoot, playlistId)) {
-          await repo.updateTitle(row.bookUid, name);
-        }
+      final VideoAdmitted admitted = outcomes[i].admittedOrThrow;
+      final String uid = admitted.bookUid;
+      final VideoBookRow? row = byUid[uid];
+      if (!admitted.isNew &&
+          row != null &&
+          row.title == _legacyMenuTitleName(discRoot, playlistId)) {
+        await repo.updateTitle(row.bookUid, nameOf(path));
       }
       uids.add(uid);
       if (title == null) continue;
@@ -351,7 +345,8 @@ Future<int?> _discCollectionId(
     if (collection?.collectionType != 'playlist') continue;
     final bool allOnDisc = byCollection[id]!.every((MediaCollectionItemRow i) {
       final VideoBookRow? row = booksByUid[i.entryKey];
-      return row == null || isDiscMemberPath(row.videoPath);
+      return row == null ||
+          isDiscMemberPath(rootRegistry.localPathOrEmpty(row.videoPath));
     });
     if (allOnDisc) return id;
   }
@@ -360,7 +355,7 @@ Future<int?> _discCollectionId(
 
 /// 盘特典的删除墓碑键：盘合集自然键下的成员墓碑，entryKey 取特典的稳定基身份
 /// （[coreSingleVideoBookUid]，原盘成员 = 「盘名 - 标题号」，与合集重扫对齐
-/// [VideoBookRepository.reconcileSplitPlaylist] 同一身份口径）。一个盘合集可以收同一
+/// [VideoLibraryIntake.reconcileSplitPlaylist] 同一身份口径）。一个盘合集可以收同一
 /// 发布的几张盘，所以键必须带盘名：只取标题号时 Disc 1 删掉的 `00003` 会把 Disc 2 的
 /// `00003` 一起挡掉。
 String blurayExtraTombstoneKey(String playlistPath) =>
@@ -398,7 +393,7 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
   final List<VideoBookRow> targets = <VideoBookRow>[
     for (final VideoBookRow row in await db.getVideoBooksByBookUids(bookUids))
       // 蓝光与 DVD 的特典同一套墓碑（盘合集自然键 + 成员基身份）。
-      if (isDiscMemberPath(row.videoPath)) row,
+      if (isDiscMemberPath(rootRegistry.localPathOrEmpty(row.videoPath))) row,
   ];
   if (targets.isEmpty) return const <BlurayExtraDeletionTombstone>[];
   final List<MediaCollectionItemRow> items = await db.getAllCollectionItems();
@@ -418,7 +413,9 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
   final List<BlurayExtraDeletionTombstone> result =
       <BlurayExtraDeletionTombstone>[];
   for (final VideoBookRow row in extras) {
-    final String? discRoot = discRootForMemberPath(row.videoPath);
+    final String? discRoot = discRootForMemberPath(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     if (discRoot == null) continue;
     final String root = normalizeVideoPath(discRoot);
     if (!collectionNameByRoot.containsKey(root)) {
@@ -426,7 +423,8 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
         db,
         <String>{
           for (final VideoBookRow b in byUid.values)
-            if (_onDisc(b.videoPath, root)) b.bookUid,
+            if (_onDisc(rootRegistry.localPathOrEmpty(b.videoPath), root))
+              b.bookUid,
         },
         byUid,
         root,
@@ -440,7 +438,9 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
     result.add((
       bookUid: row.bookUid,
       collectionName: name,
-      entryKey: blurayExtraTombstoneKey(row.videoPath),
+      entryKey: blurayExtraTombstoneKey(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      ),
     ));
   }
   return result;

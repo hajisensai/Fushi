@@ -12,7 +12,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, storedSubtitleSourceOf;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
 import 'package:material_ui/material_ui.dart' show ChangeNotifier;
@@ -245,7 +246,11 @@ SubtitleFillOutcome subtitleFillOutcomeFromJson(Map<String, Object?> json) =>
         orElse: () => SubtitleFillAction.failed,
       ),
       path: json['path'] as String?,
-      previousSubtitleSource: json['previousSubtitleSource'] as String?,
+      // 库内文本；v182 写进操作记录的旧载荷是本机文本，同一入口经写入边界换算。
+      previousSubtitleSource: switch (json['previousSubtitleSource']) {
+        final String text when text.isNotEmpty => storedSubtitleSourceOf(text),
+        _ => null,
+      },
       selectionChanged: json['selectionChanged'] == true,
       extraFiles: <String>[
         for (final Object? f

@@ -16,7 +16,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart';
@@ -39,7 +38,7 @@ typedef MusicVideoNearbyCollector =
 
 Future<Map<String, MusicVideoNearbyFiles>> _collectInBackground(
   Map<String, List<MusicReleaseVideoCandidate>> dirs,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => <String, MusicVideoNearbyFiles>{
     for (final MapEntry<String, List<MusicReleaseVideoCandidate>> d
         in dirs.entries)
@@ -50,8 +49,8 @@ Future<Map<String, MusicVideoNearbyFiles>> _collectInBackground(
 /// 这首曲目参不参加后台匹配：本机文件、本身不是视频。纯函数。
 bool musicTrackWantsAutoVideoMatch(MusicTrackRow track) =>
     track.deletedAt == null &&
-    isMusicLocalFilePath(track.path) &&
-    !isVideoMediaPath(track.path);
+    isMusicLocalFilePath(rootRegistry.localPathOrEmpty(track.path)) &&
+    !isVideoMediaPath(rootRegistry.localPathOrEmpty(track.path));
 
 /// 已有的绑定还算不算数（算数就不再自动找）：用户确认过的、非本地的（在线 / 动画集）都
 /// 算；本地绑定只在文件还在时算。
@@ -134,7 +133,9 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
         <String, List<MusicTrackRow>>{};
     for (final MusicTrackRow t in await db.listMusicTracks()) {
       if (!musicTrackWantsAutoVideoMatch(t)) continue;
-      (byDir[p.dirname(t.path)] ??= <MusicTrackRow>[]).add(t);
+      (byDir[p.dirname(rootRegistry.localPathOrEmpty(t.path))] ??=
+              <MusicTrackRow>[])
+          .add(t);
     }
     if (byDir.isEmpty) return;
     final List<MusicRelease> releases = await loadMusicReleases(db);
@@ -145,7 +146,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
       },
     );
     final Set<String> withVideos = await db.musicTrackUidsWithVideos();
-    final Map<(String, String), MusicVideoMatchCheckRow> checks = await db
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
         .allMusicVideoMatchChecks();
     final MusicVideoService service = _service(db);
     for (final MapEntry<String, List<MusicTrackRow>> dir in byDir.entries) {
@@ -188,7 +189,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
     final Stopwatch watch = Stopwatch()..start();
     ErrorLogService.instance.logDiagnostic(
       'MusicVideoAutoMatcher',
-      'align start: ${track.path} <-> ${video.path}',
+      'align start: ${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}',
     );
     try {
       final bool bound = (await work.guard(
@@ -197,7 +198,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
       ErrorLogService.instance.logDiagnostic(
         'MusicVideoAutoMatcher',
         'align done in ${watch.elapsedMilliseconds} ms (bound=$bound): '
-            '${track.path} <-> ${video.path}',
+            '${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}',
       );
       return bound;
     } on DatabaseWorkCancelledException {
@@ -206,7 +207,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
       ErrorLogService.instance.log(
         'MusicVideoAutoMatcher.align',
         'Failed after ${watch.elapsedMilliseconds} ms: '
-            '${track.path} <-> ${video.path}: $e',
+            '${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}: $e',
         st,
       );
       return false;
@@ -219,7 +220,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
 List<MusicVideoFileStamp> musicVideoPairsToCheck(
   MusicVideoNearbyFiles files, {
   required MusicTrackRow track,
-  required Map<(String, String), MusicVideoMatchCheckRow> checks,
+  required Map<(String, StoredPath), MusicVideoMatchCheckRow> checks,
 }) => <MusicVideoFileStamp>[
   for (final ({MusicVideoFileStamp file, double score}) c
       in musicVideoCandidatesFor(
@@ -227,7 +228,11 @@ List<MusicVideoFileStamp> musicVideoPairsToCheck(
         title: track.title,
         artist: track.artistCredit,
       ))
-    if (!_checked(checks[(track.trackUid, c.file.path)], c.file)) c.file,
+    if (!_checked(
+      checks[(track.trackUid, rootRegistry.toStored(c.file.path))],
+      c.file,
+    ))
+      c.file,
 ];
 
 bool _checked(MusicVideoMatchCheckRow? row, MusicVideoFileStamp file) =>

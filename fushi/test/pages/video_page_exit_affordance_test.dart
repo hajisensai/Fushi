@@ -7,6 +7,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/implementations/video_work_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-2230 守卫：视频域「不用共享脚手架、直接裸 `Scaffold`」的页面，**每条渲染分支
 /// 都必须留一个可见出口**。
@@ -30,7 +31,12 @@ class _ThrowingVideoBookRepository extends VideoBookRepository {
       Future<VideoBookRow?>.error(StateError('simulated DB failure'));
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   late FushiDatabase db;
   late Directory tempDir;
 
@@ -68,12 +74,15 @@ void main() {
     'endless spinner (BUG-2230)',
     (WidgetTester tester) async {
       await tester.pumpWidget(
-        wrap(
-          VideoWorkDetailPage(
-            database: db,
-            repository: _ThrowingVideoBookRepository(db),
-            workRef: const VideoWorkRef.book('video/boom'),
-            onChanged: () {},
+        memoryHostScope(
+          _testHost,
+          wrap(
+            VideoWorkDetailPage(
+              database: db,
+              repository: _ThrowingVideoBookRepository(db),
+              workRef: const VideoWorkRef.book('video/boom'),
+              onChanged: () {},
+            ),
           ),
         ),
       );

@@ -74,104 +74,6 @@ extension _ReaderLookup on _ReaderFushiPageState {
     }
   }
 
-  /// "Pause on lookup": a lookup opened, from the in-page popup path
-  /// ([_handleTextSelected]) or on the dual-screen companion (any lookup it
-  /// shows while this page owns the context, incl. ones started on its
-  /// transcript). Pauses a playing audiobook and remembers it, so the lookup
-  /// closing resumes it ([_releaseLookupPause]). Idempotent: an already
-  /// paused audiobook is left alone and keeps its mark.
-  void _pauseForLookup() {
-    if (!ReaderFushiSource.instance.pauseOnLookup) return;
-    final AudiobookPlayerController? abc = _audiobookController;
-    if (abc != null && abc.isPlaying) {
-      abc.pause();
-      _pausedForLookup = true;
-    }
-  }
-
-  /// The in-page popup stack closed (from [onAllPopupsDismissed]). A
-  /// companion lookup still open for this page keeps the pause: its close
-  /// resumes ([_companionLookupClosed]).
-  void _clearLookupState() {
-    if (_companion.lookupOpen) return;
-    _releaseLookupPause(resume: true);
-  }
-
-  /// The companion's lookup for this page closed ([resume]: the user closed
-  /// it) or went away with it ([resume] false). An in-page popup still open
-  /// keeps the pause: its close resumes.
-  void _companionLookupClosed({required bool resume}) {
-    if (!mounted || dictionaryPopupShown) return;
-    _releaseLookupPause(resume: resume);
-  }
-
-  /// Ends the lookup's hold on the audiobook: plays it again when [resume]
-  /// (the lookup was closed), else only drops the mark and leaves it paused.
-  void _releaseLookupPause({required bool resume}) {
-    if (!_pausedForLookup) return;
-    if (!resume) {
-      _lookupRestartCue = null;
-      // The lyrics overlay reads playbackHeldForLookup: rebuild for it.
-      _rebuild(() => _pausedForLookup = false);
-      return;
-    }
-    _pausedForLookup = false;
-    final AudiobookPlayerController? ctrl = _audiobookController;
-    if (ctrl != null) {
-      // 恢复是异步的（激活链 + 等播放器真正起播）：在途期间仍算查词「按住」，
-      // 否则歌词覆盖层会在「已不按住、还没在播」的间隙里把它当成用户暂停、复位
-      // 底栏并重排（awLXfD49Ep）。播放器真的起播、或这次激活不会起播（被拒 /
-      // 已请求停止）时撤掉——不能等 `play()` 的 Future：原生后端上它挂到下一次
-      // 暂停才完成，会把恢复后的整段播放都记成「按住」（见 lookupResumeHoldReleased）。
-      _lookupResumeInFlight = true;
-      // 查词后从句首重播：页内弹窗查词记下了 [_lookupRestartCue]；副屏伴侣查词不走
-      // 选区解析，没有它，退到暂停时正在播的句子（lookupRestartCue 的 currentCue）。
-      final AudioCue? restartCue = lookupRestartCue(
-        restartEnabled: ReaderFushiSource.instance.restartSentenceAfterLookup,
-        alreadyPlaying: ctrl.isPlaying,
-        lookupCue: _lookupRestartCue,
-        currentCue: ctrl.currentCue,
-      );
-      _lookupRestartCue = null;
-      final Future<void> resumed = restartCue == null
-          ? ctrl.play()
-          : _resumeLookupFromSentence(ctrl, restartCue);
-      unawaited(
-        resumed.catchError((Object e, StackTrace stack) {
-          ErrorLogService.instance.log('ReaderFushi.lookupResume', e, stack);
-        }),
-      );
-      unawaited(
-        lookupResumeHoldReleased(
-          playback: ctrl,
-          isPlaying: () => ctrl.isPlaying,
-          resume: resumed,
-        ).then((_) {
-          if (!mounted || !_lookupResumeInFlight) return;
-          // 覆盖层读 playbackHeldForLookup：撤掉按住要重建，不靠控制器之后碰巧 notify。
-          _rebuild(() => _lookupResumeInFlight = false);
-        }),
-      );
-    }
-    // BUG-1344：DOM/CSS 选区由整栈关闭的异步收尾显式 await；不能在这里
-    // fire-and-forget 后马上 reclaim 焦点，否则 macOS WKWebView 会把失焦灰选区绘在
-    // 清理完成之前并残帧。
-  }
-
-  /// 查词后「从句首重播」：先跳到 [cue] 句首，再走与原地续播同一个 `play()`。
-  /// 不用 `playCueAndContinue`：它的 Future 在起播之前就完成，查词按住
-  /// （[lookupResumeHoldReleased]）会提前撤掉；这里返回的仍是 `play()` 的 Future。
-  /// 跳句定位失败（对齐数据无效）时 `skipToCue` 原地不动，照常原地续播。
-  Future<void> _resumeLookupFromSentence(
-    AudiobookPlayerController ctrl,
-    AudioCue cue,
-  ) async {
-    await ctrl.skipToCue(cue);
-    // await 期间用户可能退出有声书（控制器被换掉 / dispose）。
-    if (!mounted || !identical(_audiobookController, ctrl)) return;
-    await ctrl.play();
-  }
-
   /// 清除 WebView 内的选区高亮（[ReaderSelectionScripts.clearInvocation]）。
   /// 半销毁 WebView 上 evaluateJavascript 抛 MissingPluginException，就地吞掉并
   /// 记日志：调用方会 await，但平台视图销毁竞态仍应 no-op，不能阻断焦点归还。
@@ -303,8 +205,8 @@ extension _ReaderLookup on _ReaderFushiPageState {
       // Dual-screen companion: when it is up the lookup opens on the second
       // screen's Lookup tab and the page shows no popup (no popup highlight:
       // its undo is tied to the popup closing). "Pause on lookup" still
-      // applies: the companion registry runs [_pauseForLookup] when it takes
-      // the lookup and the panel's close resumes ([_companionLookupClosed]).
+      // applies: the companion registry runs [ReaderAudiobookBinding.pauseForLookup]
+      // when it takes the lookup and the panel's close releases it.
       // Same path for paginated, continuous and vn modes and the audiobook
       // view. The synchronous check keeps the single-screen path free of an
       // await.
@@ -335,7 +237,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
         // 同一查询量（走查词缓存，不弹窗不记历史），与歌词 / 视频 / 漫画同一入口。
         if (controller != null && mounted) {
           matched = await measureLookupMatchGraphemes(
-            appModel,
+            ref.read(dictionaryLookupProvider),
             query.text,
             rubySpans: query.rubySpans,
           );
@@ -343,13 +245,16 @@ extension _ReaderLookup on _ReaderFushiPageState {
         return;
       }
       if (!mounted) return;
-      _removeSelectionActionBar();
+      _selection.removeActionBar();
       // TODO-393 / BUG-缓存串味：每次新查词（换词 / 换句）都从「只制当前句」起步，丢弃
       // 上一个词的「上 N 句 / 下 N 句」上下文选择。热槽 WebView 复用使弹窗 DOM 不重载，
       // 草稿若不在此清空，上一个词攒的上下文会带到下一个词的卡（用户报「弹窗会缓存」）。
-      _miningDraft.clear();
+      _mining.draft.clear();
 
-      _pauseForLookup();
+      _audiobook.pauseForLookup(
+        PlaybackHoldReason.lookup,
+        pause: ReaderFushiSource.instance.pauseOnLookup,
+      );
 
       final Map<String, double>? rect = data.rect;
       final Rect selectionRect = rect != null
@@ -374,7 +279,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
       // 合成有声书 / 竖排空段 DOM 等模式可能回空（即便 JS 已有块级 textContent 兜底），
       // 而 data.text 由本方法开头 `if (data.text.isEmpty) return;` 守卫保证非空。空 sentence
       // 时退回选中的词，杜绝收藏读点（chrome.part.dart）误报「未选择句子」。
-      if (_lyricsMode) {
+      if (_lyrics.mode) {
         appModel.currentMediaSource?.setCurrentSentence(
           selection: FushiTextSelection(
             text: ReaderSelectionScripts.resolveCurrentSentenceText(
@@ -383,20 +288,15 @@ extension _ReaderLookup on _ReaderFushiPageState {
             ),
           ),
         );
-        _cachedSentenceOffset = data.sentenceOffset;
-        _cacheMatchableSelection(data);
-        _cachedSelectionRange = null;
-        _cachedSentenceRange = null;
-        _cachedSelectionSectionIndex = null;
-        _lookupCue = null;
         // 歌词点词不带插图：上一次正文原生选区抽出的图不属于这次查词，留着会被
-        // 片段导出渲进这张卡。
-        _resetSelectionImages();
+        // 片段导出渲进这张卡（[ReaderSelectionController.adoptLyricsTap] 一并清掉）。
+        _selection.adoptLyricsTap(data);
+        _audiobook.lookupCue = null;
         try {
           // TODO-678（BUG-005 同根因）：把歌词 cue context 的 evaluateJavascript 纳入
           // try —— 半销毁 WebView 上它抛 MissingPluginException，此前 eval 在 try 之外
           // 会让整个歌词查词分支（含 _runLookupAndHighlight）被打断、弹窗不显示。纳入后
-          // 失败则 _lookupCue 退回 currentCue fallback，查词照常继续。
+          // 失败则 _audiobook.lookupCue 退回 currentCue fallback，查词照常继续。
           // 查词卡顿：歌词文档选词时已把 `__lyricsCueContext` 同步放进 payload
           // （fireTextSelected），直接用它，省掉查词前对歌词 WebView 的一次 eval 来回。
           // payload 不带这个键（正文文档 / 旧 payload）才回去读一次，行为与旧实现一致。
@@ -404,7 +304,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
           if (data.carriesLyricsCueContext) {
             ctx = data.lyricsCueContext;
           } else {
-            final Object? ctxRaw = await _lyricsController?.evaluateJavascript(
+            final Object? ctxRaw = await _lyrics.controller?.evaluateJavascript(
               source: 'JSON.stringify(window.__lyricsCueContext || null)',
             );
             ctx = ctxRaw is String && ctxRaw != 'null'
@@ -418,33 +318,30 @@ extension _ReaderLookup on _ReaderFushiPageState {
               final SubtitleRematchFragment? frag =
                   SubtitleRematchCodec.tryDecode(fragId);
               if (frag != null) {
-                _cachedMatchableSelectionRange = (
-                  offset: frag.normCharStart,
-                  length: frag.normCharEnd - frag.normCharStart,
+                final StudySpan? studyRange = _studyRangeForAudioFragment(frag);
+                // 选区 / 句范围存的是收藏与制卡要落库的学习单位坐标（冻结口径），
+                // 在这里离开类型。BUG-492：歌词 cue 选区所属章号取自 fragment（与
+                // _lookupSectionIndex 同源）。
+                _selection.adoptLyricsFragment(
+                  audioSpan: (
+                    offset: frag.normCharStart,
+                    length: frag.normCharEnd - frag.normCharStart,
+                  ),
                   text: data.text,
+                  studySpan: studyRange == null
+                      ? null
+                      : (
+                          offset: studyRange.offset.value,
+                          length: studyRange.length,
+                        ),
+                  sectionIndex: frag.sectionIndex,
                 );
-                _cachedMatchableSentenceRange = (
-                  offset: frag.normCharStart,
-                  length: frag.normCharEnd - frag.normCharStart,
-                );
-                final ({int offset, int length})? studyRange =
-                    _studyRangeForAudioFragment(frag);
-                _cachedSelectionRange = studyRange == null
-                    ? null
-                    : (
-                        offset: studyRange.offset,
-                        length: studyRange.length,
-                        text: data.text,
-                      );
-                _cachedSentenceRange = studyRange;
-                // BUG-492：歌词 cue 选区所属章号取自 fragment（与 _lookupSectionIndex 同源）。
-                _cachedSelectionSectionIndex = frag.sectionIndex;
               }
             }
             if (cueIdx != null &&
                 cueIdx >= 0 &&
-                cueIdx < _lyricsCueList.length) {
-              _lookupCue = _lyricsCueList[cueIdx];
+                cueIdx < _lyrics.cueList.length) {
+              _audiobook.lookupCue = _lyrics.cueList[cueIdx];
             }
           }
         } catch (e, stack) {
@@ -454,8 +351,8 @@ extension _ReaderLookup on _ReaderFushiPageState {
             stack,
           );
         }
-        _lookupCue ??= _audiobookController?.currentCue;
-        if (_pausedForLookup) _lookupRestartCue = _lookupCue;
+        _audiobook.lookupCue ??= _audiobook.controller?.currentCue;
+        _audiobook.rememberLookupRestartCue();
         _syncCueSentence();
         matched = lookupMatchedGraphemes(
           query.text,
@@ -476,7 +373,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
       //    运算，对本轮修的「学习单位 / 音频 UTF-16 两套坐标混用」天然免疫；
       // ② 没有 payload 的书（DOM 里不带 cue id）退到按**音频坐标** matchableOffset
       //    在本章 cue 的 fragment 区间里反查——比原先按句子文本找精确；
-      // ③ 仍无命中再退到句子文本匹配（见下方 _findCueForSentence）。
+      // ③ 仍无命中再退到句子文本匹配（[ReaderAudioCueSet.srtCueForSentence]）。
       // 与选区操作条「从此句播放」/ 查词状态填充共用 [_cueForSelectionData]，三条路径对
       // 同一处选区永远认同一句。
       //
@@ -486,7 +383,7 @@ extension _ReaderLookup on _ReaderFushiPageState {
       // 是「新句子 + 新 cue + 旧选区范围」，连点两个词时先点那次的尾段还会在后点那次
       // 之后落下，留下与弹窗不符的范围（收藏 / 制卡 / 导出都读它）。
       _applyLookupStateFromSelectionData(data);
-      if (_pausedForLookup) _lookupRestartCue = _lookupCue;
+      _audiobook.rememberLookupRestartCue();
       _syncCueSentence();
 
       matched = lookupMatchedGraphemes(
@@ -508,19 +405,12 @@ extension _ReaderLookup on _ReaderFushiPageState {
     final String sentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
     if (sentence.isEmpty) {
-      if (_currentSentenceIsFavorited) {
-        _rebuild(() => _currentSentenceIsFavorited = false);
+      if (_mining.currentSentenceFavorited) {
+        _rebuild(() => _mining.currentSentenceFavorited = false);
       }
       return;
     }
-    final sentenceRange =
-        _cachedSentenceRange ??
-        (_cachedSelectionRange != null
-            ? (
-                offset: _cachedSelectionRange!.offset,
-                length: _cachedSelectionRange!.length,
-              )
-            : null);
+    final ({int offset, int length})? sentenceRange = _selection.studySpan;
     // BUG-494：拿匹配条目的精确 id（未收藏 → null），供 toggle 用 removeById 精确删单条。
     final String? matchedId =
         await FavoriteSentenceRepository(appModel.database).matchedFavoriteId(
@@ -530,8 +420,8 @@ extension _ReaderLookup on _ReaderFushiPageState {
           normCharOffset: sentenceRange?.offset,
         );
     final bool favorited = matchedId != null;
-    if (mounted && favorited != _currentSentenceIsFavorited) {
-      _rebuild(() => _currentSentenceIsFavorited = favorited);
+    if (mounted && favorited != _mining.currentSentenceFavorited) {
+      _rebuild(() => _mining.currentSentenceFavorited = favorited);
     }
   }
 
@@ -540,8 +430,8 @@ extension _ReaderLookup on _ReaderFushiPageState {
   /// 在覆盖层的歌词栏里（宽屏是右栏），必须加上它相对 Stack 的偏移，否则弹窗会
   /// 落到左栏封面上。RenderBox 不可用时原样返回（退化为旧行为，不崩）。
   Rect _surfaceRectToPage(Rect local) {
-    if (!_lyricsMode) return local;
-    final RenderObject? web = _lyricsWebViewKey.currentContext
+    if (!_lyrics.mode) return local;
+    final RenderObject? web = _lyrics.webViewKey.currentContext
         ?.findRenderObject();
     final RenderObject? stack = _pageStackKey.currentContext
         ?.findRenderObject();

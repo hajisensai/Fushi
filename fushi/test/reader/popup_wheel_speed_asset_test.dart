@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-1026 回归守卫：查词弹窗滚轮速度可配置。
 ///
 /// 根因：popup.js 的滚轮步长过去完全由硬编码常量决定（粗鼠标 notch 0.24 / 触控板 1.0），
@@ -74,21 +76,36 @@ void main() {
       );
       expect(
         dart,
-        contains('appModel.popupWheelSpeed'),
+        contains('appModel.prefsRepo.popupWheelSpeed'),
         reason: '注入值必须来自偏好真值，而不是写死常量',
       );
     });
 
     test('扩展 theme 通道下发 --fushi-wheel-speed', () {
-      final String dart = File(
-        'lib/src/models/app_model.dart',
+      // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915）；输入两路随 F7 第三轮
+      // （#4924）拆进 PopupDictionaryEntry，按语法树取两条方法体。
+      final String host = File(
+        'lib/src/models/browser_extension_host.dart',
       ).readAsStringSync();
       expect(
-        dart,
-        contains("'--fushi-wheel-speed'"),
+        host,
+        contains(
+          "'--fushi-wheel-speed': inputs.wheelSpeed.toStringAsFixed(3),",
+        ),
         reason: '扩展弹窗只能经查词响应 theme 拿到 app 设置',
       );
-      expect(dart, contains('popupWheelSpeed'), reason: 'theme 下发值必须来自同一个偏好真值');
+      final DartSource entry = DartSource.file(
+        'lib/src/lookup/popup_dictionary_entry.dart',
+      );
+      expect(
+        entry.bodyCode('activePopupAppearance', owner: 'PopupDictionaryEntry'),
+        contains('wheelSpeed: _prefs.popupWheelSpeed,'),
+        reason: 'theme 下发值必须来自同一个偏好真值',
+      );
+      expect(
+        entry.bodyCode('popupAppearanceForView', owner: 'PopupDictionaryEntry'),
+        contains('wheelSpeed: p.popupWheelSpeed,'),
+      );
     });
 
     for (final String path in contentCopies) {

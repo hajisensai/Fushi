@@ -1,11 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// BUG-3433：插图表算一次落盘，之后按章节文件指纹（大小 + 修改时间）读回，不再整书
 /// 解析 XHTML；章节文件换掉就重算，缓存坏了退回现算，无盘上文件的书不缓存。
@@ -165,7 +167,7 @@ void main() {
       final List<List<String>> results = await Future.wait(
         <Future<List<String>>>[
           for (int n = 0; n < 8; n++)
-            Isolate.run(() {
+            runIsolateWithRoots(() {
               final EpubBook book = EpubBook(
                 title: 'T',
                 chapters: <EpubChapter>[
@@ -276,6 +278,10 @@ void main() {
       File('${cache.path}/b.json.1.2.3.tmp').writeAsStringSync('123');
       File('${cache.path}/$kEpubImageIndexLockFileName').writeAsStringSync('');
       File('${cache.path}/stranger.bin').writeAsStringSync('1234567');
+      // 子目录里的同名后缀文件不是本缓存写的（条目只在缓存目录的第一层）。
+      File('${cache.path}/sub/c.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('99');
       expect(measureEpubImageIndexCache(cache), (count: 2, bytes: 8));
       expect(measureEpubImageIndexCache(Directory('${dir.path}/missing')), (
         count: 0,
@@ -316,7 +322,7 @@ void main() {
       ).openSync(mode: FileMode.append);
       reader.lockSync(FileLock.blockingShared);
       final String cachePath = cache.path;
-      final Future<EpubImageIndexClearResult> clearing = Isolate.run(
+      final Future<EpubImageIndexClearResult> clearing = runIsolateWithRoots(
         () => clearEpubImageIndexCache(Directory(cachePath)),
       );
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -341,7 +347,7 @@ void main() {
         '${cache.path}/$kEpubImageIndexLockFileName',
       ).openSync(mode: FileMode.append);
       lock.lockSync(FileLock.blockingShared);
-      final Future<EpubImageIndexClearResult> clearing = Isolate.run(
+      final Future<EpubImageIndexClearResult> clearing = runIsolateWithRoots(
         () => clearEpubImageIndexCache(Directory(cachePath)),
       );
       await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -353,10 +359,52 @@ void main() {
       expect(json.existsSync(), isFalse);
     });
 
+    test('读者看到文件存在、打开时已被清空删掉：按未命中现算，不报缓存失败'
+        '（POSIX 上同进程 isolate 的清空不与读者互斥）', () {
+      writeChapter(0, '<p>a</p><img src="a.png"/>');
+      final File cache = cacheFileFor();
+      loadEpubImagesWithCache(lazyBook(1), cache);
+      expect(cache.existsSync(), isTrue);
+
+      final EpubImageIndexLoad load = IOOverrides.runZoned(
+        () => loadEpubImagesWithCache(lazyBook(1), cache),
+        createFile: (String path) => path == cache.path
+            ? _VanishingFile(path)
+            : Zone.root.run(() => File(path)),
+      );
+      expect(srcs(load.images), <String>['a.png']);
+      expect(load.failures, isEmpty, reason: '被删掉的缓存 = 未命中，不是读失败');
+    });
+
     test('目录不存在时清空什么都不做（不为了加锁去建目录）', () {
       final Directory missing = Directory('${dir.path}/missing');
       expect(clearEpubImageIndexCache(missing).deleted, 0);
       expect(missing.existsSync(), isFalse);
     });
   });
+}
+
+/// `existsSync` 看得到、读的时候已经不在的文件（存在性检查与打开之间被别的 isolate
+/// 删掉）。其余操作落到磁盘上真的那一份。
+class _VanishingFile implements File {
+  _VanishingFile(this.path);
+
+  @override
+  final String path;
+
+  File get _real => Zone.root.run(() => File(path));
+
+  @override
+  bool existsSync() => true;
+
+  @override
+  String readAsStringSync({Encoding encoding = utf8}) =>
+      throw PathNotFoundException(path, const OSError('No such file', 2));
+
+  @override
+  Directory get parent => _real.parent;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('unexpected ${invocation.memberName}');
 }

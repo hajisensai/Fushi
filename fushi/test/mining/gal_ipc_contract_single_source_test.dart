@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/windows/**
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

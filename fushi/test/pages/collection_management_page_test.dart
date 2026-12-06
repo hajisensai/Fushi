@@ -8,6 +8,7 @@ import 'package:fushi/src/media/collections/collection_grouping.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 「管理合集」页（与「管理标签」对等）：只列本库页域的合集，点按打开详情，
 /// 右键带锚点、长按 / ⋯ 不带锚点交给库页的合集菜单，写库后自动重载。
@@ -46,14 +47,16 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: CollectionManagementPage(
-            database: db,
-            domain: CollectionShelfDomain.books,
-            onOpenCollection: (MediaCollectionRow c) => opened?.add(c.name),
-            onShowCollectionMenu: (MediaCollectionRow c) async =>
-                menuAnchors?.add(activeContextMenuAnchor),
-            displayCounts: displayCounts,
+        child: withShortcutScope(
+          MaterialApp(
+            home: CollectionManagementPage(
+              database: db,
+              domain: CollectionShelfDomain.books,
+              onOpenCollection: (MediaCollectionRow c) => opened?.add(c.name),
+              onShowCollectionMenu: (MediaCollectionRow c) async =>
+                  menuAnchors?.add(activeContextMenuAnchor),
+              displayCounts: displayCounts,
+            ),
           ),
         ),
       ),

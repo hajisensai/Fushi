@@ -1,11 +1,17 @@
 import 'dart:convert';
 
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/online/host/online_host_usage.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/updates/update_check_scheduler.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
@@ -44,17 +50,13 @@ void main() {
 
   /// 假安装：same 装上，resigned 以「换了签名」失败——与真 `installMany` 在
   /// `upgrade: true, trustSigner: false` 下的结局一致。
-  Future<MihonBulkInstallReport> fakeInstall(
-    List<MihonAvailableExtension> targets,
+  Future<ExtensionBulkReport> fakeInstall(
+    Set<String> targets,
     bool Function() isCancelled,
   ) async {
-    installCalls.add(<String>[
-      for (final MihonAvailableExtension t in targets) t.packageName,
-    ]);
-    final Set<String> asked = <String>{
-      for (final MihonAvailableExtension t in targets) t.packageName,
-    };
-    return MihonBulkInstallReport(
+    installCalls.add(targets.toList());
+    final Set<String> asked = targets;
+    return ExtensionBulkReport(
       installed: <String>[
         if (asked.contains('org.example.same')) 'org.example.same',
       ],
@@ -73,14 +75,17 @@ void main() {
   }
 
   Future<int> probe({
-    MihonExtensionAutoUpdater? autoUpdate,
+    ExtensionAutoUpdater? autoUpdate,
     UpdateFeedKind kind = UpdateFeedKind.mangaExtension,
-  }) => runMihonExtensionUpdateProbe(
+  }) => runExtensionUpdateProbe<MihonAvailableExtension, MangaExtensionRow>(
     feed: feed,
-    kind: kind,
-    refreshStores: () async {},
-    available: () => available,
-    installed: () => installed,
+    host: _FakeHost(kind, <ExtensionCatalogEntry<MihonAvailableExtension>>[
+      for (final MihonExtensionUpdate update in mihonExtensionUpdates(
+        available: available,
+        installed: installed,
+      ))
+        mihonCatalogEntry(update.available),
+    ]),
     autoUpdate: autoUpdate,
   );
 
@@ -95,14 +100,14 @@ void main() {
     UpdateFeedKind kind = UpdateFeedKind.mangaExtension,
   ]) => updateFeedEntryId(
     kind,
-    mangaExtensionTargetKey(packageName: pkg, versionCode: 9),
+    extensionTargetKey(extensionId: pkg, versionKey: '9'),
   );
   String outcomeId(String pkg, ExtensionAutoUpdateOutcome outcome) =>
       updateFeedEntryId(
         UpdateFeedKind.mangaExtension,
         extensionAutoUpdateTargetKey(
-          packageName: pkg,
-          versionCode: 9,
+          extensionId: pkg,
+          versionKey: '9',
           outcome: outcome,
         ),
       );
@@ -119,7 +124,7 @@ void main() {
 
   test('开着且空闲：同签名的装上并留「已自动更新」记录，换签名的进「需手动处理」', () async {
     await probe(
-      autoUpdate: MihonExtensionAutoUpdater(
+      autoUpdate: ExtensionAutoUpdater(
         isIdle: () => true,
         install: fakeInstall,
       ),
@@ -152,7 +157,7 @@ void main() {
   test('结果条目取代先前投递过的「有新版」：那条被标已读', () async {
     await probe(); // 自动更新关着时先投递过「有新版」
     await probe(
-      autoUpdate: MihonExtensionAutoUpdater(
+      autoUpdate: ExtensionAutoUpdater(
         isIdle: () => true,
         install: fakeInstall,
       ),
@@ -164,7 +169,7 @@ void main() {
 
   test('正在使用在线源（不空闲）：一个都不装，照旧投递「有新版」', () async {
     await probe(
-      autoUpdate: MihonExtensionAutoUpdater(
+      autoUpdate: ExtensionAutoUpdater(
         isIdle: () => false,
         install: fakeInstall,
       ),
@@ -177,8 +182,44 @@ void main() {
     });
   });
 
+  test('「在用」按运行时登记：取过小说宿主后小说插件自动更新推迟，漫画扩展照装', () async {
+    // 复审 high：以前「在用」是只有 Mihon getter 会写的全局布尔，只读在线小说时
+    // 周期探针照样把正在用的 LNReader 插件卸掉重装。
+    final OnlineHostUsage usage = OnlineHostUsage();
+    ExtensionAutoUpdater updaterFor(OnlineHostRuntime runtime) =>
+        ExtensionAutoUpdater(
+          isIdle: () => usage.isIdle(runtime),
+          install: fakeInstall,
+        );
+
+    usage.markInUse(
+      OnlineHostRuntime.lnReader,
+    ); // = 取了 OnlineSourcesHost.lnReaderManager
+    await probe(
+      kind: UpdateFeedKind.novelExtension,
+      autoUpdate: updaterFor(OnlineHostRuntime.lnReader),
+    );
+    expect(installCalls, isEmpty, reason: '小说插件正在用，自动更新必须推迟');
+    expect(
+      (await entriesById()).keys,
+      contains(availableId('org.example.same', UpdateFeedKind.novelExtension)),
+      reason: '推迟时照旧投递「有新版」',
+    );
+
+    await probe(autoUpdate: updaterFor(OnlineHostRuntime.mihon));
+    expect(installCalls, hasLength(1), reason: 'Mihon 运行时没被碰过，照常自动装');
+
+    usage.markInUse(OnlineHostRuntime.mihon);
+    installCalls.clear();
+    await probe(
+      kind: UpdateFeedKind.animeExtension,
+      autoUpdate: updaterFor(OnlineHostRuntime.mihon),
+    );
+    expect(installCalls, isEmpty, reason: '漫画与视频共用一个 Mihon 运行时');
+  });
+
   test('换签名失败过的同一版本，下一轮不再重下重撞', () async {
-    final MihonExtensionAutoUpdater updater = MihonExtensionAutoUpdater(
+    final ExtensionAutoUpdater updater = ExtensionAutoUpdater(
       isIdle: () => true,
       install: fakeInstall,
     );
@@ -210,15 +251,44 @@ void main() {
     });
   });
 
+  test('小说插件域：投递落 novelExtension，身份用版本号串', () async {
+    final LnReaderRepoPlugin plugin =
+        LnReaderRepoPlugin.tryParse(<String, Object?>{
+          'id': 'yomou.syosetu',
+          'name': 'Syosetu',
+          'site': 'https://yomou.syosetu.com/',
+          'lang': '日本語',
+          'version': '1.2.0',
+          'url': 'https://example.invalid/Syosetu.js',
+          'iconUrl': '',
+        }, storeUrl: 'https://example.invalid/plugins.min.json')!;
+    final int count =
+        await runExtensionUpdateProbe<LnReaderRepoPlugin, Object?>(
+          feed: feed,
+          host: _FakeNovelHost(<ExtensionCatalogEntry<LnReaderRepoPlugin>>[
+            lnReaderCatalogEntry(plugin),
+          ]),
+        );
+    expect(count, 1);
+    final Map<String, UpdateFeedEntryRow> rows = await entriesById();
+    expect(rows.keys.toSet(), <String>{
+      updateFeedEntryId(
+        UpdateFeedKind.novelExtension,
+        extensionTargetKey(extensionId: 'yomou.syosetu', versionKey: '1.2.0'),
+      ),
+    });
+    expect(rows.values.single.kind, 'novelExtension');
+  });
+
   test('调度器 dueOnStart：间隔内的扩展域在启动这一轮照查一次，之后回到间隔', () async {
     DateTime clock = DateTime.utc(2026, 10, 16, 8);
-    await prefs.setPref(
-      updateLastCheckPrefKey(UpdateFeedKind.mangaExtension),
+    await db.setUpdateFeedLastCheckedAt(
+      UpdateFeedKind.mangaExtension.dbValue,
       clock.millisecondsSinceEpoch,
     );
     int calls = 0;
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => true,
       probes: <UpdateFeedKind, UpdateProbe>{
         UpdateFeedKind.mangaExtension: () async => calls++,
@@ -266,3 +336,39 @@ MihonAvailableExtension _available(String packageName) =>
       contentWarning: 0,
       sources: const <MihonAvailableSource>[],
     );
+
+/// 只给探针用到的两样（域 + 可更新清单）；刷新是空操作。其余契约成员探针不碰。
+class _FakeHost extends ChangeNotifier
+    implements
+        DirectInstallSourceHost<MihonAvailableExtension, MangaExtensionRow> {
+  _FakeHost(this.updateFeedKind, this.extensionUpdates);
+
+  @override
+  final UpdateFeedKind updateFeedKind;
+
+  @override
+  final List<ExtensionCatalogEntry<MihonAvailableExtension>> extensionUpdates;
+
+  @override
+  Future<void> refreshStores() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeNovelHost extends ChangeNotifier
+    implements DirectInstallSourceHost<LnReaderRepoPlugin, Object?> {
+  _FakeNovelHost(this.extensionUpdates);
+
+  @override
+  UpdateFeedKind get updateFeedKind => UpdateFeedKind.novelExtension;
+
+  @override
+  final List<ExtensionCatalogEntry<LnReaderRepoPlugin>> extensionUpdates;
+
+  @override
+  Future<void> refreshStores() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

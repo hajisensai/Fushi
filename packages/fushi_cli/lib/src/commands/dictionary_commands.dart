@@ -1,7 +1,8 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_ops_commands.dart' show ankiSyncClientCommands;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
+    show ankiSyncClientCommands;
 
 /// dictionary 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_dictionary_routes.dart`）。
 ///
@@ -697,7 +698,7 @@ String _renderDictRecommended(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   final List<Object?> rows =
       (data['recommended'] as List?) ?? const <Object?>[];
-  final Object? table = <String, Object?>{
+  final Object table = <String, Object?>{
     'recommended': <Object?>[
       for (final Object? r in rows)
         r is Map
@@ -790,8 +791,9 @@ String _renderDictSearch(Object? data) {
     for (final String line in meaning.take(3)) {
       out.writeln('    $line');
     }
-    if (meaning.length > 3)
+    if (meaning.length > 3) {
       out.writeln('    …（共 ${meaning.length} 行，--json 看全文）');
+    }
   }
   if (data['truncated'] == true) out.writeln('（结果已截断，可加大 --limit）');
   return out.toString().trimRight();
@@ -1020,8 +1022,9 @@ String _renderAnkiPending(Object? data) {
 }
 
 String _flushSummary(Map<Object?, Object?> data) {
-  if (data['skipped'] == true)
+  if (data['skipped'] == true) {
     return '没有发送（卡已不在队列、已交给落地设备，或需要在 AnkiMobile 上手动确认）';
+  }
   if (data['awaitingConfirmation'] == true) {
     return '已拉起 AnkiMobile，等它加完卡回跳确认';
   }

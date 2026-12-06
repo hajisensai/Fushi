@@ -15,7 +15,7 @@
 // 两种候选各跑一遍：两台都带 hostId（按 hostId 分槽）；两台都是认不出 hostId 的老
 // 条目（按配对凭据分槽，取舍 T6）。
 //
-// 样片要 ≥ 80 秒（低于 5 秒的断点不落库，见 `_persistRemotePosition`）：
+// 样片要 ≥ 80 秒（低于 5 秒的断点不落库，见 `_recordAndReportRemoteProgress`）：
 //   .\fushi\tool\run_windows_itest.ps1 integration_test\interconnect_host_switch_baseline_itest.dart `
 //     -DartDefine @('FUSHI_ITEST_VIDEO_FILE=D:/path/clip90.mp4')
 import 'dart:async';
@@ -67,7 +67,6 @@ void main() {
           final AppModel appModel = await readyAppModel(tester);
           final SyncRepository repo = SyncRepository(appModel.database);
           final List<FushiClientUrl> oldUrls = await repo.getFushiClientUrls();
-          final String? oldToken = await repo.getFushiClientToken();
           final NavigatorState navigator = tester.state<NavigatorState>(
             find.byType(Navigator).first,
           );
@@ -102,8 +101,6 @@ void main() {
                 a.candidate(hostId: withHostIds ? 'itest-host-a' : null),
                 b.candidate(hostId: withHostIds ? 'itest-host-b' : null),
               ]);
-              // 全局凭据留空：两条地址各用各的凭据。
-              await repo.setFushiClientToken(null);
 
               Future<InterconnectSyncBackend> connectTo(_Host only) async {
                 final InterconnectSyncBackend backend =
@@ -277,7 +274,6 @@ void main() {
               await h.stop();
             }
             await repo.setFushiClientUrls(oldUrls);
-            await repo.setFushiClientToken(oldToken);
             if (await work.exists()) {
               await work.delete(recursive: true);
             }

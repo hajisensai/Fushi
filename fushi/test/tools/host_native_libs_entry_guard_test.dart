@@ -1,3 +1,12 @@
+// git pathspec 的 `*` 跨目录匹配，声明按它的实际范围写。
+// tests-for-changes: **/*.mjs
+// tests-for-changes: **/*.ps1
+// tests-for-changes: **/*.py
+// tests-for-changes: **/*.sh
+// tests-for-changes: fushi/tool/**/*.dart
+// tests-for-changes: packages/**/tool/**/*.dart
+// tests-for-changes: pubspec.yaml
+// tests-for-changes: tool/**/*.dart
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -26,6 +35,9 @@ void main() {
     'fushi/tool/dist_test/worker_run.sh':
         'dist worker：库由 worker_prepare.sh 按快照源码编',
     'tool/run_game_stream_android_qa.ps1': 'Android 真机，不加载主机 prebuilt',
+    '.github/scripts/run_windows_only_tests.sh':
+        '只在 CI 的 windows job 里跑：同一 job 前面已按本次提交的源码编好全部原生 DLL'
+        '（FUSHI_COMPUTE_LIB 等已写进环境），没有可能过期的本机 prebuilt；本机跑这些测试走 heavy.dart',
   };
 
   // A statement that starts Flutter with one of the verbs (directly, through a
@@ -43,8 +55,11 @@ void main() {
   final RegExp quotedStart = RegExp(
     r'''["']flutter(\.bat|\.cmd)?\s+(test|drive|run)\b''',
   );
-  // Dart: a process start whose argument list carries the verb.
-  final RegExp dartProcess = RegExp(r'Process\.(start|run)(Sync)?\(');
+  // Dart: a process start whose argument list carries the verb (tool/ starts
+  // its processes through test_flow/step_processes.dart: `steps.start(`).
+  final RegExp dartProcess = RegExp(
+    r'Process\.(start|run)(Sync)?\(|\bsteps\.start\(',
+  );
   final RegExp dartVerb = RegExp(
     r"""^\s*'(test|drive)',\s*$""",
     multiLine: true,
@@ -178,7 +193,7 @@ void main() {
         'tool/linux/floating_lyric_itest_in_docker.sh',
         'fushi/tool/flutter_test_failures.dart',
         'fushi/tool/pre_push_check.dart',
-        'fushi/tool/test_flow/dist_workers.dart',
+        'fushi/tool/sched/sched_local_runner.dart',
       ]),
       reason: '扫描器漏认了已知的起 Flutter 的入口',
     );

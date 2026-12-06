@@ -33,6 +33,23 @@ Widget _probe(
   );
 }
 
+/// 动效开启时两套设计系统的方案（= 未降级预设）：经唯一的公开入口
+/// `FushiMotionScheme.of` 取，lib 不另开拿预设的口子。
+Future<({FushiMotionScheme material, FushiMotionScheme apple})> _presets(
+  WidgetTester tester,
+) async {
+  late FushiMotionScheme material;
+  late FushiMotionScheme apple;
+  await tester.pumpWidget(_probe((c) => material = c.fushiMotion));
+  await tester.pumpWidget(_probe((c) => apple = c.fushiMotion, glass: true));
+  // MaterialApp 换主题走 AnimatedTheme 过渡：换主题那一帧仍是旧主题
+  // （Tween.transform(0) == begin），过渡结束后才读得到玻璃设计系统。
+  await tester.pumpAndSettle();
+  expect(material.enabled, isTrue);
+  expect(apple.enabled, isTrue);
+  return (material: material, apple: apple);
+}
+
 double _peak(Curve curve) {
   double peak = 0;
   for (int i = 0; i <= 2000; i++) {
@@ -75,10 +92,14 @@ void main() {
       near(FushiMotion.longReverse, FushiSprings.effectsSlow);
     });
 
-    test('时长随刚度单调：fast < default < slow；没有超过 500ms 的 token', () {
+    testWidgets('时长随刚度单调：fast < default < slow；没有超过 500ms 的 token', (
+      WidgetTester tester,
+    ) async {
+      final ({FushiMotionScheme material, FushiMotionScheme apple}) presets =
+          await _presets(tester);
       for (final FushiMotionScheme scheme in <FushiMotionScheme>[
-        FushiMotionScheme.expressive,
-        FushiMotionScheme.apple,
+        presets.material,
+        presets.apple,
       ]) {
         expect(
           scheme.spatialFast.duration < scheme.spatialDefault.duration,
@@ -113,17 +134,15 @@ void main() {
       }
     });
 
-    test('Apple 方案是 SwiftUI 感知时长弹簧的换算', () {
+    testWidgets('Apple 方案是 SwiftUI 感知时长弹簧的换算', (WidgetTester tester) async {
+      final FushiMotionScheme apple = (await _presets(tester)).apple;
       final FushiSpringSpec snappy = FushiSpringSpec.perceptual(
         durationSeconds: 0.5,
         bounce: 0.15,
       );
       expect(snappy.dampingRatio, closeTo(0.85, 1e-9));
-      expect(
-        FushiMotionScheme.apple.spatialDefault.stiffness,
-        closeTo(snappy.stiffness, 0.01),
-      );
-      expect(FushiMotionScheme.apple.effectsDefault.dampingRatio, 1);
+      expect(apple.spatialDefault.stiffness, closeTo(snappy.stiffness, 0.01));
+      expect(apple.effectsDefault.dampingRatio, 1);
     });
   });
 
@@ -204,7 +223,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(material.spatialDefault, FushiSprings.spatialDefault);
       expect(material.enabled, isTrue);
-      expect(apple.spatialDefault, FushiMotionScheme.apple.spatialDefault);
+      expect(apple.enabled, isTrue);
+      // Apple 方案 spatialDefault = SwiftUI .snappy（d = 0.5 s，bounce 0.15）。
+      expect(apple.spatialDefault.dampingRatio, closeTo(0.85, 1e-9));
+      expect(apple.spatialDefault, isNot(FushiSprings.spatialDefault));
     });
 
     for (final (String name, bool eink, bool reduce) in <(String, bool, bool)>[

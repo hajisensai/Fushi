@@ -1,3 +1,4 @@
+// tests-for-changes: tools/browser-extension/**
 // 对齐守卫：CI 上「每推必跑」的 job 与 tool/pre_push_check.dart 的步骤一一对账。
 //
 // 背景（2026-11-29）：#4648 合入后 develop 的 Rust format 红——rust-format.yml 的门
@@ -30,6 +31,7 @@ import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart';
 import '../../tool/test_flow/pre_push_gate_plan.dart';
+import '../../tool/test_flow/pre_push_selection.dart';
 
 void main() {
   final String repo = Directory.current.parent.path;
@@ -103,7 +105,21 @@ void main() {
         stepOf('main.yml/build', 'Run package tests').condition,
         contains('needs.plan.outputs.packages'),
       );
-      expect(stepOf('rust-format.yml/format', 'Check rustfmt').condition, null);
+      // 只带先后依赖（显式 success()，ci_step_independence 规则 1）= 没有选择条件。
+      expect(stepOf('rust-format.yml/format', 'Check rustfmt').selection, null);
+    });
+
+    test('本守卫所在的那步不因前面的主机库构建红而被跳过', () {
+      // PR #4776：guards job 的主机库构建红了，后面的守卫步骤整步跳过，它往 main.yml
+      // 新加、没登记进账本的步骤一次都没被本守卫查到，随合并进了 develop。守卫步骤
+      // 必须在前面有步骤失败时照跑（`!cancelled()`），只认 pub get / i18n 准备好了没有。
+      final String? condition = stepOf(
+        'ci-config-gate.yml/guards',
+        'Run workflow / release-script guard tests',
+      ).condition;
+      expect(condition, isNotNull);
+      expect(condition, contains('!cancelled()'));
+      expect(condition, isNot(contains('success()')));
     });
 
     test('env / defaults 的作用域：workflow < job < 步骤，后者覆盖前者', () {
@@ -464,6 +480,9 @@ jobs:
         ciCommandsOf(LocalGate.leaderboardWorkerTests, workflows),
         <String>['npm ci --no-audit --no-fund --ignore-scripts', 'npm test'],
       );
+      expect(ciCommandsOf(LocalGate.extensionMirror, workflows), <String>[
+        'node tools/browser-extension/scripts/sync-mirrors.mjs --check',
+      ]);
     });
 
     test('命令行 → 本机 argv：通配按步骤目录展开，变量只从步骤的 env 取，shell 结构不硬跑', () {
@@ -585,6 +604,29 @@ jobs:
         if (s.coverage.onlyWithout != null) {
           expect(runOf(s.coverage.gate!), GateRun.ciCommands, reason: where);
         }
+        if (s.coverage.provisionsPackageTests) {
+          // 包测试要的输入（RWKV 权重）：本机在包测试前照 workflow 的命令行取，
+          // 步骤的 if 只读 CI 的 plan，由本机选包代替。
+          expect(s.coverage.gate, LocalGate.packageTests, reason: where);
+          expect(
+            ciStepNotReproducible(s.step, conditionIsLocalSelection: true),
+            isNull,
+            reason: where,
+          );
+          expect(s.step.commands, isNotEmpty, reason: where);
+          for (final String line in s.step.commands) {
+            expect(
+              localArgvOfCiCommand(
+                line,
+                localDirOfCiStep(s.step, repo),
+                bash: () => 'bash',
+                env: localEnvOfCiStep(s.step),
+              ),
+              isNotNull,
+              reason: '$where：本机起不了「$line」',
+            );
+          }
+        }
         final String? wider = s.coverage.coveredBy;
         if (wider != null) {
           expect(
@@ -602,6 +644,43 @@ jobs:
       expect(ciJobRunsOnThisHost('ubuntu-24.04-arm', os: 'linux'), isTrue);
       expect(ciJobRunsOnThisHost(r'${{ matrix.os }}', os: 'macos'), isTrue);
       expect(ciConfigGuardPattern(workflows), isNotNull);
+      // fushi_rwkv 的端到端测试缺权重判红、不 skip：本机跑包测试前必须有取权重的步骤。
+      expect(<String>[
+        for (final CiGateStep s in all)
+          if (s.coverage.provisionsPackageTests) s.step.name,
+      ], contains(startsWith('Fetch RWKV weights')));
+    });
+
+    test('单独分析的包：本机与 CI 用同一条 --list-mounts 命令列，不手抄名单', () {
+      // CI 的步骤真的用这条命令列挂载点（本机 pre_push_check 跑的就是它）。
+      final String command = 'dart ${kListLintMountsArgs.join(' ')}';
+      final List<CiGateStep> analyze = <CiGateStep>[
+        for (final CiGateStep s in all)
+          if (s.coverage.gate == LocalGate.packageAnalyze) s,
+      ];
+      expect(analyze, isNotEmpty);
+      expect(
+        analyze.any(
+          (CiGateStep s) =>
+              s.step.commands.any((String l) => l.contains(command)),
+        ),
+        isTrue,
+        reason:
+            'packageAnalyze 的 CI 步骤不再用「$command」列挂载点：'
+            '同步改 pre_push_selection.dart 的 kListLintMountsArgs',
+      );
+      // 列表的解析：只取 packages/<名>，fushi/ 归 flutter analyze。
+      expect(
+        separatelyAnalyzedPackagesOf(
+          'fushi\npackages/fushi_core\r\npackages/fushi_rwkv\n\n',
+        ),
+        <String>{'fushi_core', 'fushi_rwkv'},
+      );
+      // 本机没有第二份手抄名单。
+      expect(
+        File('tool/test_flow/pre_push_selection.dart').readAsStringSync(),
+        isNot(contains('kSeparatelyAnalyzedPackages')),
+      );
     });
 
     test('本机门按 workflow 自己的路径过滤触发', () {
@@ -653,10 +732,25 @@ jobs:
       expect(tooling, contains(LocalGate.ciConfigGuardTests));
       expect(tooling, contains(LocalGate.claudeHookTests));
 
+      // 只改扩展真源 / 只改随包镜像：镜像一致性检查都到期（PR #4776 的尖端只改了镜像，
+      // 检查挂在被跳过的 build job 里没跑；main.yml 以前也不认 tools/**）。
+      for (final String extension in <String>[
+        'tools/browser-extension/subtitle-panel.js',
+        'fushi/assets/browser_extension/subtitle-panel.js',
+      ]) {
+        expect(
+          due(<String>[extension]),
+          contains(LocalGate.extensionMirror),
+          reason: '$extension 改了，镜像检查却不到期',
+        );
+      }
+
       // 只改文档：只剩没有路径过滤的门。
       expect(due(<String>['docs/agent/build.md']), <LocalGate>{
         LocalGate.oldHistoryGuard,
         LocalGate.shallowFetchGuard,
+        LocalGate.trackedSecretsGuard,
+        LocalGate.regexLedgerMonotonic,
       });
     });
 
@@ -930,26 +1024,29 @@ jobs:
   });
 
   // 每个带租约的步骤自己一个 job、自己的内存上限。
-  test('pre_push_check 只有一处起进程，带租约的步骤都把自己的 job 交给它', () {
+  test('pre_push_check 只有一处起进程，带租约的步骤都把自己的进程组交给它', () {
+    // 直接 Process.start 在 tool/ 里整体禁止（step_processes_guard_test.dart）；
+    // 这里管 pre_push_check 自己：起进程只走 _spawn 里那一处 steps.start。
     expect(
-      'Process.start('.allMatches(prePush).length,
+      RegExp(r'\b(?:Process|steps?)\.start\b').allMatches(prePush).length,
       1,
       reason:
-          '起进程只走 _spawn：别处直接 Process.start 的子进程不进步骤的 job，'
+          '起进程只走 _spawn：别处起的子进程不进步骤的 StepProcesses，'
           '既不受该步骤的内存上限约束，步骤结束时也不会被收掉',
     );
     final List<String> leased = prePush.split('gate.run(').skip(1).toList();
     expect(leased.length, greaterThanOrEqualTo(5));
     for (final String call in leased) {
-      // 步骤体的形参就是它的 job；形参之后要真的把它交出去（step: step / 传给
-      // _spawn），否则子进程还是只在工具的 job 里。
+      // 步骤体的形参就是它的 StepProcesses；形参之后要真的把它交出去
+      // （steps: steps / 传给 _spawn），否则子进程不归这个步骤。
       final String head = call.substring(0, call.length.clamp(0, 900));
-      final int param = head.indexOf('HeavyStepJob? step');
-      expect(param, isNonNegative, reason: '有带租约的步骤没接自己的 job：$head');
+      const String p = 'StepProcesses steps';
+      final int param = head.indexOf(p);
+      expect(param, isNonNegative, reason: '有带租约的步骤没接自己的进程组：$head');
       expect(
-        RegExp(r'\bstep\b').hasMatch(head.substring(param + 18)),
+        RegExp(r'\bsteps\b').hasMatch(head.substring(param + p.length)),
         isTrue,
-        reason: '步骤拿到了 job 却没交给子进程：$head',
+        reason: '步骤拿到了进程组却没交给子进程：$head',
       );
     }
     // 整棵树的上限装得下每一种步骤自己的上限（不再让 analyze 跑在测试的上限下）。

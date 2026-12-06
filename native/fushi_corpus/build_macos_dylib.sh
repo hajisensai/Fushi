@@ -42,7 +42,9 @@ cp -f "$built" "$tmp"
 install_name_tool -id "@rpath/libfushi_corpus.dylib" "$tmp"
 # 产物必须真能被 dyld 加载并返回 ABI 版本：符号核对（verify_abi.sh）查不出 LINKEDIT 损坏。
 if command -v python3 >/dev/null 2>&1; then
-  DYLIB_PATH="$tmp" python3 -c 'import ctypes, os; lib = ctypes.CDLL(os.environ["DYLIB_PATH"]); lib.fcorp_abi_version.restype = ctypes.c_int32; v = lib.fcorp_abi_version(); assert v == 1, v; print("dlopen ok: fcorp_abi_version =", v)'
+  abi_expected="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' "$SCRIPT_DIR/src/lib.rs")"
+  [[ -n "$abi_expected" ]] || { echo "cannot read ABI_VERSION from $SCRIPT_DIR/src/lib.rs" >&2; exit 1; }
+  DYLIB_PATH="$tmp" ABI_EXPECTED="$abi_expected" python3 -c 'import ctypes, os; lib = ctypes.CDLL(os.environ["DYLIB_PATH"]); lib.fcorp_abi_version.restype = ctypes.c_int32; v = lib.fcorp_abi_version(); assert v == int(os.environ["ABI_EXPECTED"]), v; print("dlopen ok: fcorp_abi_version =", v)'
 else
   echo "note: python3 not found; skipped the dlopen smoke check"
 fi

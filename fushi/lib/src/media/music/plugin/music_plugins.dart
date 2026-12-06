@@ -80,7 +80,7 @@ MusicPlayItem musicPluginPlayItem(
 );
 
 /// 服务器码率上限（kbps，0 = 原样）→ 插件取流音质档。只用于「在线插件音质」没单独设过时的
-/// 缺省值（[AppModel.musicPluginQuality]）：在它独立出来之前两者共用一个设置，升级后听到的不变。
+/// 缺省值（`MusicHost.musicPluginQuality`）：在它独立出来之前两者共用一个设置，升级后听到的不变。
 MusicPluginQuality musicPluginQualityForBitrate(int maxKbps) =>
     switch (maxKbps) {
       <= 0 => MusicPluginQuality.lossless,

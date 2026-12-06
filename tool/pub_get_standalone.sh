@@ -2,6 +2,8 @@
 # 解析不参加根 pub workspace 统一求解的包（各自的 pubspec.lock 入库）。
 #
 #   bash tool/pub_get_standalone.sh [dart pub get 的参数，如 --enforce-lockfile]
+#   bash tool/pub_get_standalone.sh --list         # 只把清单打到 stdout（一行一个），不解析
+#   bash tool/pub_get_standalone.sh --print-dart   # 只把选中的 dart 路径打到 stdout，不解析
 #
 # 为什么有包不进 workspace：workspace 全体成员共用一份版本求解。analyzer 插件
 # （packages/fushi_lints）要的 analyzer 大版本由分析服务器定，应用侧代码生成器
@@ -28,17 +30,43 @@ standalone_packages=(
   tool/symindex
 )
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# 与根 workspace 那次 pub get 用同一份 SDK 自带的 dart：FLUTTER_ROOT（bootstrap.ps1 / CI 的
+# flutter-action 会设）优先，其次 PATH 上 flutter 旁边的 dart，最后才是 PATH 上的 dart。
+# 这是唯一一份选择逻辑：别的脚本（tool/analyze_standalone.sh）经 --print-dart 取同一个结果，
+# 不另抄一份。
+#
+# FLUTTER_ROOT 在 Windows 上是 `C:\x\flutter` 这种反斜杠路径，先换成 Git Bash 认的正斜杠；
+# 模式与替换各自加单引号（'\' 换成 '/'），不靠数反斜杠的转义层数。POSIX 路径里没有反斜杠，
+# 原样不变。
+select_dart() {
+  if [[ -n "${FLUTTER_ROOT:-}" ]]; then
+    local flutter_root="${FLUTTER_ROOT//'\'/'/'}"
+    if [[ -x "$flutter_root/bin/dart" ]]; then
+      printf '%s\n' "$flutter_root/bin/dart"
+      return
+    fi
+  fi
+  if command -v flutter >/dev/null 2>&1; then
+    printf '%s\n' "$(dirname "$(command -v flutter)")/dart"
+    return
+  fi
+  printf '%s\n' dart
+}
 
-# 与根 workspace 那次 pub get 用同一份 SDK：FLUTTER_ROOT（bootstrap.ps1 / CI 的
-# flutter-action 会设）优先，其次 PATH 上 flutter 旁边的 dart。
-if [[ -n "${FLUTTER_ROOT:-}" && -x "${FLUTTER_ROOT//\\//}/bin/dart" ]]; then
-  dart="${FLUTTER_ROOT//\\//}/bin/dart"
-elif command -v flutter >/dev/null 2>&1; then
-  dart="$(dirname "$(command -v flutter)")/dart"
-else
-  dart=dart
-fi
+# 别的脚本要逐包做事 / 要用同一个 dart 时从这里取，不另抄一份。
+case "${1:-}" in
+  --list)
+    printf '%s\n' "${standalone_packages[@]}"
+    exit 0
+    ;;
+  --print-dart)
+    select_dart
+    exit 0
+    ;;
+esac
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+dart="$(select_dart)"
 
 for pkg in "${standalone_packages[@]}"; do
   echo "==> dart pub get $* ($pkg)" >&2

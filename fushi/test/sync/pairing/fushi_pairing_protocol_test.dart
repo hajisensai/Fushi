@@ -329,4 +329,57 @@ void main() {
       expect(rl.trackedSourceCount, lessThanOrEqualTo(8));
     });
   });
+
+  // design-b5-host-repair-evidence (b)：旧凭据挑战应答与 host 回执。
+  group('previousCredentialProof', () {
+    String proof(String credential, {required bool fromHost}) =>
+        FushiPairingProtocol.computePreviousCredentialProof(
+          credential: credential,
+          sessionId: 'sid',
+          clientNonce: 'cn',
+          hostNonce: 'hn',
+          fromHost: fromHost,
+        );
+
+    bool verify(
+      String credential,
+      String submitted, {
+      required bool fromHost,
+    }) => FushiPairingProtocol.verifyPreviousCredentialProof(
+      credential: credential,
+      sessionId: 'sid',
+      clientNonce: 'cn',
+      hostNonce: 'hn',
+      fromHost: fromHost,
+      submitted: submitted,
+    );
+
+    test('确定性 64 hex，且不含凭据明文', () {
+      final String a = proof('secret-S', fromHost: false);
+      expect(a, proof('secret-S', fromHost: false));
+      expect(a, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(a.contains('secret-S'), isFalse);
+    });
+
+    test('同一份凭据才校验得过；换凭据 / 换会话都不过', () {
+      final String a = proof('secret-S', fromHost: false);
+      expect(verify('secret-S', a, fromHost: false), isTrue);
+      expect(verify('other', a, fromHost: false), isFalse);
+      final String otherSession =
+          FushiPairingProtocol.computePreviousCredentialProof(
+            credential: 'secret-S',
+            sessionId: 'sid-2',
+            clientNonce: 'cn',
+            hostNonce: 'hn',
+            fromHost: false,
+          );
+      expect(verify('secret-S', otherSession, fromHost: false), isFalse);
+    });
+
+    test('client 应答与 host 回执分角色：回执不能拿应答原样回放', () {
+      final String fromClient = proof('secret-S', fromHost: false);
+      expect(fromClient, isNot(proof('secret-S', fromHost: true)));
+      expect(verify('secret-S', fromClient, fromHost: true), isFalse);
+    });
+  });
 }

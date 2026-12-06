@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_analyze_path.dart';
 import '../../tool/test_flow/heavy_budget.dart' show HeavyKind;
+import '../helpers/redirection_guard.dart';
 
 /// tool/heavy.dart 在本机跑 analyze 时经轻槽的固定 junction 跑（分析缓存按绝对路径记，
 /// 新 worktree 第一次跑是冷的）。改指 junction 时只能删 junction 本身，删到目标
@@ -180,6 +181,50 @@ void main() {
       Directory(link).deleteSync(recursive: true);
     });
 
+    test('RedirectionGuard 下（errno 448，BUG-5805）建出的 junction 自己走不通：'
+        '删掉它，open 退回真实路径', () async {
+      final String? sdk = Platform.environment['FLUTTER_ROOT'];
+      expect(sdk, isNotNull, reason: 'flutter test 会把 FLUTTER_ROOT 传给测试进程');
+      final String dart = '$sdk/bin/cache/dart-sdk/bin/dart.exe';
+      final File child = File('${tmp.path}/open_via.dart')
+        ..writeAsStringSync('''
+import '${File('tool/test_flow/heavy_analyze_path.dart').absolute.uri}';
+void main(List<String> a) {
+  final HeavyAnalyzeVia? v = openHeavyAnalyzeVia(
+    HeavyAnalyzeVia(link: a[0], checkout: a[1], cwd: a[0]),
+    log: print,
+  );
+  print(v == null ? 'via: none' : 'via: junction');
+}
+''');
+      final ProcessResult r = await redirectionGuarded(dart, <String>[
+        'run',
+        dart,
+        '--packages=${File('../.dart_tool/package_config.json').absolute.path}',
+        child.path,
+        link,
+        a,
+      ]);
+      if (r.exitCode == kRedirectionGuardUnavailable) {
+        markTestSkipped('this Windows has no RedirectionGuard');
+        return;
+      }
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      if ('${r.stdout}'.contains('via: junction')) {
+        // An elevated token makes trusted junctions: nothing to refuse.
+        markTestSkipped('junctions made by this (admin) token are trusted');
+        return;
+      }
+      expect('${r.stdout}', contains('via: none'));
+      expect('${r.stdout}', contains('analyzing from the real path'));
+      expect(
+        FileSystemEntity.typeSync(link, followLinks: false),
+        FileSystemEntityType.notFound,
+        reason: '走不通的 junction 不留下',
+      );
+      expect(File('$a/fushi/lib/keep.dart').readAsStringSync(), 'A');
+    });
+
     test('closeHeavyAnalyzeVia 跑完删掉 junction，目标不动', () {
       final HeavyAnalyzeVia? v = openHeavyAnalyzeVia(
         HeavyAnalyzeVia(link: link, checkout: a, cwd: '$link/fushi'),
@@ -194,4 +239,68 @@ void main() {
       expect(File('$a/fushi/lib/keep.dart').readAsStringSync(), 'A');
     });
   }, skip: Platform.isWindows ? false : 'junction 只在 Windows 上用');
+
+  group('插件按内容分 junction（BUG-5777）', () {
+    late Directory repo;
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('plugin_key_');
+      void file(String rel, String text) => File('${repo.path}/$rel')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(text);
+      file(
+        'fushi/analysis_options.yaml',
+        'analyzer:\n  exclude:\n    - build/**\nplugins:\n  fushi_lints:\n'
+            '    path: ../packages/fushi_lints  # the repo plugin\n',
+      );
+      file(
+        'packages/a/analysis_options.yaml',
+        'plugins:\n  fushi_lints:\n    path: "../fushi_lints"\n',
+      );
+      file('packages/fushi_lints/pubspec.yaml', 'name: fushi_lints\n');
+      file('packages/fushi_lints/lib/src/ledger/x.dart', 'const a = 1;\n');
+      file('packages/fushi_lints/.dart_tool/junk', 'cache');
+    });
+    tearDown(() => repo.deleteSync(recursive: true));
+
+    test('插件目录从 analysis_options.yaml 的 plugins 读；内容变了键就变，缓存目录不算', () {
+      final List<String> dirs = heavyAnalyzePluginDirs(repo.path);
+      expect(dirs, hasLength(1), reason: '两个包声明同一个插件：一个目录');
+      expect(dirs.single, endsWith('/packages/fushi_lints'));
+      final String? k1 = heavyAnalyzePluginKey(repo.path);
+      expect(k1, isNotNull);
+      File(
+        '${repo.path}/packages/fushi_lints/.dart_tool/junk',
+      ).writeAsStringSync('other cache');
+      expect(heavyAnalyzePluginKey(repo.path), k1);
+      File(
+        '${repo.path}/packages/fushi_lints/lib/src/ledger/x.dart',
+      ).writeAsStringSync('const a = 2;\n');
+      final String? k2 = heavyAnalyzePluginKey(repo.path);
+      expect(k2, isNot(k1), reason: '账本改了：另一条插件路径、另一份插件构建');
+      expect(
+        heavyAnalyzeLinkPath(r'C:\L\fushi-heavy', 100, pluginKey: k2),
+        'C:/L/fushi-heavy/analyze-100-$k2',
+      );
+      expect(
+        planHeavyAnalyzeVia(
+          kind: HeavyKind.analyze,
+          isWindows: true,
+          slot: 101,
+          checkout: r'D:\wt',
+          cwd: r'D:\wt\fushi',
+          stateDir: r'C:\L\fushi-heavy',
+          environment: const <String, String>{},
+          pluginKey: 'abc',
+        )!.cwd,
+        'C:/L/fushi-heavy/analyze-101-abc/fushi',
+      );
+    });
+
+    test('这个仓库：fushi_lints 是插件', () {
+      expect(
+        heavyAnalyzePluginDirs(Directory.current.parent.path).single,
+        endsWith('/packages/fushi_lints'),
+      );
+    });
+  });
 }

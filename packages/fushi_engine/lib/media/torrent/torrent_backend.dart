@@ -39,42 +39,15 @@ class TorrentMetainfoPayload extends TorrentAddPayload {
   final String? v2InfoHash;
 }
 
-/// Optional capability for backends which can ingest validated metainfo
-/// bytes. Existing fakes and read-only backends are not forced to implement it.
-abstract interface class TorrentMetainfoBackend implements TorrentBackend {
-  Future<bool> addTorrentMetainfo(
-    TorrentMetainfoPayload payload, {
-    required String category,
-    String? savePath,
-    bool sequential = false,
-    bool firstLastPiecePrio = false,
-  });
-}
-
-/// 能把 metainfo 任务以暂停态交给后端的可选能力。选择合集内单个文件时必须先
-/// 以暂停态添加，再写入文件优先级，避免 add→pause 窗口把整颗合集拉下来。
-abstract interface class TorrentPausedMetainfoBackend
-    implements TorrentBackend {
-  Future<bool> addTorrentMetainfoPaused(
-    TorrentMetainfoPayload payload, {
-    required String category,
-    String? savePath,
-  });
-}
-
-/// 支持给已有种子追加 Tracker 的可选能力。
-abstract interface class TorrentTrackerMutationBackend
-    implements TorrentBackend {
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls);
-}
-
 /// 某一时刻单个种子任务的快照（后端无关）。
 class TorrentSnapshot {
   const TorrentSnapshot({
     required this.hash,
     required this.name,
     required this.progress,
-    required this.state,
+    required this.phase,
+    this.downloadDone = false,
+    this.rawState = '',
     required this.savePath,
     required this.contentPath,
     required this.amountLeft,
@@ -102,8 +75,18 @@ class TorrentSnapshot {
   /// 下载进度 0.0 ~ 1.0。
   final double progress;
 
-  /// 后端状态字符串（qBittorrent：`downloading` / `uploading` / `stalledUP` 等）。
-  final String state;
+  /// 规范化后的任务阶段：各后端适配器在边界处唯一转换一次（qB 词汇、内置引擎
+  /// state_label + 暂停位、远程 wire 的 `phase` 键），上层一律对它穷尽 switch。
+  final TorrentPhase phase;
+
+  /// 后端声明下载侧已完成（qB 的 `*UP` 词、内置引擎的 `finished` /
+  /// `seeding`）。与 [phase] 正交：暂停 / 排队中的已完成种子 phase 是
+  /// paused / queued，本字段仍为 true。
+  final bool downloadDone;
+
+  /// 后端原始状态词（qBittorrent `stalledUP`、内置引擎 `seeding` 等），**只作
+  /// 诊断**（日志、未知阶段时的原文展示）；判定一律看 [phase]。
+  final String rawState;
 
   /// 保存目录。
   final String savePath;
@@ -159,55 +142,283 @@ class TorrentSnapshot {
   /// 做种总时长（秒；qb `seeding_time` / native `seeding_duration`）。
   final int seedingDurationSeconds;
 
-  /// 做种/完成类状态：数据已全部落盘，只在做种或做种停止。
-  static const Set<String> _seedingStates = <String>{
-    'uploading',
-    'stalledUP',
-    'pausedUP',
-    'stoppedUP',
-    'queuedUP',
-    'forcedUP',
+  /// 是否已下载完成：做种 / 已完成阶段直接算完成；错误阶段永不算；其余阶段
+  /// （含暂停、排队、校验）看后端是否声明下载侧已完成（[downloadDone]），再看
+  /// 进度是否打满（`progress >= 1.0` 或 `amountLeft == 0`）。
+  bool get isComplete => switch (phase) {
+    TorrentPhase.seeding || TorrentPhase.finished => true,
+    TorrentPhase.error => false,
+    TorrentPhase.metadata ||
+    TorrentPhase.checking ||
+    TorrentPhase.queued ||
+    TorrentPhase.downloading ||
+    TorrentPhase.stalled ||
+    TorrentPhase.paused ||
+    TorrentPhase.moving ||
+    TorrentPhase.unknown => downloadDone || progress >= 1.0 || amountLeft == 0,
   };
-
-  /// 错误类状态：即使进度显示 100% 也不视为可用完成态。
-  static const Set<String> _errorStates = <String>{'error', 'missingFiles'};
-
-  /// 是否已下载完成：state 属于做种类直接算完成；否则要求进度打满
-  /// （`progress >= 1.0` 或 `amountLeft == 0`）且 state 不是 error 类。
-  bool get isComplete {
-    if (_seedingStates.contains(state)) return true;
-    if (_errorStates.contains(state)) return false;
-    return progress >= 1.0 || amountLeft == 0;
-  }
 
   /// 后端已明确进入不可继续的错误态。暂停态不是失败：暂停/恢复后计划仍继续
   /// downloading，并保留实时进度。
-  bool get isFailure => _errorStates.contains(state);
+  bool get isFailure => phase == TorrentPhase.error;
 }
 
-/// 支持真实取消/删除种子的后端能力。单独拆接口，避免只读 fake 被迫伪造支持；
-/// qBittorrent 与内置引擎都实现，调用方仅在 capability 存在时触发。
-abstract interface class TorrentRemovalBackend implements TorrentBackend {
-  Future<bool> removeTorrent(String torrentId, {bool deleteFiles = false});
+/// 种子任务阶段的后端无关值域。后端词汇（qB 的 `stalledUP` / `pausedDL`、内置
+/// 引擎的 `seeding` / `finished`）只在适配器边界经 [torrentPhaseFromStateWord]
+/// 或各自的映射转换一次，消费方对本 enum 穷尽 switch，编译器保证覆盖完整。
+enum TorrentPhase {
+  /// 拉取元数据（磁力链接起步阶段；qB `metaDL` / 内置 `metadata`）。
+  metadata,
+
+  /// 校验文件 / 分配磁盘（qB `checking*` / `allocating`；内置 `checking`）。
+  checking,
+
+  /// 排队等待（下载或做种队列）。
+  queued,
+
+  /// 正在下载（含强制下载）。
+  downloading,
+
+  /// 等待资源（连不上可用 peer，qB `stalledDL`）。
+  stalled,
+
+  /// 已暂停 / 停止（qB 4.x `paused*` / 5.x `stopped*` / 内置引擎暂停位）。
+  paused,
+
+  /// 做种 / 上传中（数据已完整）。
+  seeding,
+
+  /// 已完成（下载完但未在做种；内置引擎 `finished`）。
+  finished,
+
+  /// 移动存储中（qB `moving`）。
+  moving,
+
+  /// 出错（含文件丢失）。
+  error,
+
+  /// 后端报了本版本不认识的词（新版本后端）——UI 不显示状态段。
+  unknown,
 }
 
-/// TODO-2481：支持暂停/恢复单个种子的后端能力。与 [TorrentRemovalBackend]
-/// 同姿态的可选能力接口：UI 用 `backend is TorrentPauseBackend` 探测，
-/// 只读 fake 不被迫伪造支持。
+/// 后端状态词 → [TorrentPhase]：全局唯一的词汇映射，覆盖 qBittorrent WebUI 词汇
+/// 与内置引擎 `state_label`（`metadata` / `checking` / `downloading` /
+/// `finished` / `seeding` / `error`）。qB 适配器、内置引擎适配器（未暂停时）与
+/// 远程 wire 对旧对端（缺 `phase` 键）的兜底都走这里，别处不得再写词表。
 ///
-/// qBittorrent 与内置引擎都实现；内置引擎在随包 DLL 过旧（缺
-/// `ht_pause_torrent` 符号）时 [pauseControlAvailable] 为 false ——
-/// 类型探测过了也要看这一位，否则按钮点了永远失败。
-abstract interface class TorrentPauseBackend implements TorrentBackend {
-  /// 运行时能力位：底层是否真的具备暂停/恢复原语。
-  bool get pauseControlAvailable;
+/// 一个词同时说了两件事：此刻在干什么（[TorrentPhase]）与下载侧是否已完成
+/// （qB 的 `*UP` 词、内置引擎的 `finished` / `seeding`）。两者分开成两个类型化
+/// 字段，暂停 / 排队 / 校验中的已完成种子不会被当成未完成。
+TorrentStateWord torrentStateFromWord(String state) => switch (state) {
+  'downloading' ||
+  'forcedDL' => (phase: TorrentPhase.downloading, downloadDone: false),
+  'uploading' ||
+  'forcedUP' ||
+  'stalledUP' ||
+  'seeding' => (phase: TorrentPhase.seeding, downloadDone: true),
+  'finished' => (phase: TorrentPhase.finished, downloadDone: true),
+  'pausedDL' ||
+  'stoppedDL' => (phase: TorrentPhase.paused, downloadDone: false),
+  'pausedUP' || 'stoppedUP' => (phase: TorrentPhase.paused, downloadDone: true),
+  'queuedDL' => (phase: TorrentPhase.queued, downloadDone: false),
+  'queuedUP' => (phase: TorrentPhase.queued, downloadDone: true),
+  'stalledDL' => (phase: TorrentPhase.stalled, downloadDone: false),
+  'checkingUP' => (phase: TorrentPhase.checking, downloadDone: true),
+  'checkingDL' ||
+  'checkingResumeData' ||
+  'allocating' ||
+  'checking' => (phase: TorrentPhase.checking, downloadDone: false),
+  'metaDL' ||
+  'forcedMetaDL' ||
+  'metadata' => (phase: TorrentPhase.metadata, downloadDone: false),
+  'moving' => (phase: TorrentPhase.moving, downloadDone: false),
+  'error' || 'missingFiles' => (phase: TorrentPhase.error, downloadDone: false),
+  _ => (phase: TorrentPhase.unknown, downloadDone: false),
+};
 
-  /// 暂停种子（qb：stop/pause；内置：清 auto_managed 再 pause）。
-  /// 失败（种子不存在/后端不支持）返回 false，绝不抛。
-  Future<bool> pauseTorrent(String torrentId);
+/// [torrentStateFromWord] 的结果。
+typedef TorrentStateWord = ({TorrentPhase phase, bool downloadDone});
 
-  /// 恢复种子（qb：start/resume；内置：恢复 auto_managed 并 resume）。
-  Future<bool> resumeTorrent(String torrentId);
+/// [torrentStateFromWord] 的阶段部分。
+TorrentPhase torrentPhaseFromStateWord(String state) =>
+    torrentStateFromWord(state).phase;
+
+/// 对外 wire 上的旧 `state` 词（远程引擎、ctl 输出等只认词表的旧消费方），全局
+/// 只在这里合成，保证旧键永远有值且经 [torrentStateFromWord] 读回同一阶段：
+/// - 暂停阶段换成 qB 的 `pausedDL` / `pausedUP`（旧版内置引擎本来就这样合成）；
+/// - 后端给了原词就原样发；
+/// - 没有原词（持久化详情、由阶段构造的快照）时由 [TorrentSnapshot.phase] 与
+///   下载侧是否完成合成一个词表里的词。
+///
+/// 新消费方读 [TorrentSnapshot.phase]（wire 键 `phase`）。
+String torrentLegacyStateWord(TorrentSnapshot s) {
+  final bool done = s.downloadDone || s.isComplete;
+  if (s.phase == TorrentPhase.paused) return done ? 'pausedUP' : 'pausedDL';
+  if (s.rawState.isNotEmpty) return s.rawState;
+  return switch (s.phase) {
+    TorrentPhase.metadata => 'metaDL',
+    TorrentPhase.checking => done ? 'checkingUP' : 'checkingDL',
+    TorrentPhase.queued => done ? 'queuedUP' : 'queuedDL',
+    TorrentPhase.downloading => 'downloading',
+    TorrentPhase.stalled => 'stalledDL',
+    TorrentPhase.paused => done ? 'pausedUP' : 'pausedDL',
+    TorrentPhase.seeding => 'uploading',
+    TorrentPhase.finished => 'finished',
+    TorrentPhase.moving => 'moving',
+    TorrentPhase.error => 'error',
+    TorrentPhase.unknown => 'unknown',
+  };
+}
+
+/// 后端可选能力的值域。能力是运行期事实（随包 DLL 的符号组、qB 版本、远端
+/// 宣告），所以不用静态类型表达，只由 [TorrentBackend.capabilities] 回答。
+///
+/// 枚举名就是远程引擎 wire（`capabilities.torrentEngine.features`）上的字面量，
+/// 改名即改 wire —— 只许加值，不许改名。[onWire] 为 false 的值是**本机**事实，
+/// 编码时不上 wire、解码时不认（远端借来的引擎不可能是本机会话）。
+enum TorrentEngineFeature {
+  /// 真实取消 / 删除种子（[TorrentBackend.removeTorrent]）。
+  removal(TorrentFeatureScope.holder),
+
+  /// 暂停 / 恢复单个种子（[TorrentBackend.pauseTorrent] /
+  /// [TorrentBackend.resumeTorrent]）。
+  pause(TorrentFeatureScope.holder),
+
+  /// 详情数据面（peers / trackers / 文件优先级 / 会话状态 / piece 位图）。
+  detail(TorrentFeatureScope.holder),
+
+  /// 直接摄入已校验的 metainfo 字节（[TorrentBackend.addTorrentMetainfo]）。
+  metainfo(TorrentFeatureScope.enqueue),
+
+  /// metainfo 以暂停态添加（[TorrentBackend.addTorrentMetainfoPaused]）：选合集
+  /// 内单个文件时先暂停添加、再写优先级，避免 add→pause 窗口拉下整颗合集。
+  pausedMetainfo(TorrentFeatureScope.enqueue),
+
+  /// 给已有种子追加 tracker（[TorrentBackend.addTrackers]）。
+  trackers(TorrentFeatureScope.holder),
+
+  /// 一次写多个文件优先级（[TorrentBackend.setFilePriorities]）。
+  bulkPriority(TorrentFeatureScope.holder),
+
+  /// 这个后端就是**本机**内置引擎会话：会话级网络诊断（BUG-2950，
+  /// `AppModel.torrentNetworkIssue`）适用于它。本机事实，不上 wire。
+  localSessionDiagnostics(TorrentFeatureScope.holder, onWire: false);
+
+  const TorrentEngineFeature(this.scope, {this.onWire = true});
+
+  /// 这一位由哪台后端回答（见 [TorrentFeatureScope]）。构造参数必填：新加的能力位
+  /// 必须先说清它属于投递还是属于某一颗已有种子。
+  final TorrentFeatureScope scope;
+
+  /// 是否出现在远程引擎 wire 的 `features` 里。
+  final bool onWire;
+}
+
+/// 一个能力位由哪台后端回答。只对「把几台后端合成一个视图」的
+/// `RoutedTorrentBackend` 有区别：单台后端两类都自己答。
+enum TorrentFeatureScope {
+  /// 投递新任务：问新任务落点那一台。合成视图的顶层能力位只含这一类。
+  enqueue,
+
+  /// 对某一颗已有种子的操作或读数：问种子所在那一台。合成视图的顶层能力位不含
+  /// 这一类，只能经 `RoutedTorrentBackend.capabilitiesOf` 按种子取——写错了读顶层
+  /// 最多表现为「不支持」，不会套用另一台后端的能力。
+  holder,
+}
+
+/// 某个后端此刻具备的可选能力（不可变值对象）。调用方只问
+/// `backend.capabilities.has(feature)`，不对后端做类型探测。
+class TorrentBackendCapabilities {
+  const TorrentBackendCapabilities(this.features);
+
+  /// 没有任何可选能力（只读 / 测试后端）。
+  static const TorrentBackendCapabilities none = TorrentBackendCapabilities(
+    <TorrentEngineFeature>{},
+  );
+
+  /// 全部可宣告（[TorrentEngineFeature.onWire]）的可选能力：外接 qB 与对端能力
+  /// 未知时的乐观值。本机会话类事实不在其中，只由本机内置引擎代理自己加。
+  static const TorrentBackendCapabilities all =
+      TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.removal,
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.detail,
+        TorrentEngineFeature.metainfo,
+        TorrentEngineFeature.pausedMetainfo,
+        TorrentEngineFeature.trackers,
+        TorrentEngineFeature.bulkPriority,
+      });
+
+  /// 能力全齐、只有「暂停原语」与「详情原语」两组随运行期探测结果变化的后端
+  /// （内置引擎：随包 DLL 缺符号组时对应能力缺席）。暂停态添加依赖暂停原语；
+  /// 批量写优先级与详情同一组原语。
+  factory TorrentBackendCapabilities.probed({
+    required bool pauseControl,
+    required bool detail,
+  }) => TorrentBackendCapabilities(<TorrentEngineFeature>{
+    TorrentEngineFeature.removal,
+    TorrentEngineFeature.metainfo,
+    TorrentEngineFeature.trackers,
+    if (pauseControl) ...<TorrentEngineFeature>{
+      TorrentEngineFeature.pause,
+      TorrentEngineFeature.pausedMetainfo,
+    },
+    if (detail) ...<TorrentEngineFeature>{
+      TorrentEngineFeature.detail,
+      TorrentEngineFeature.bulkPriority,
+    },
+  });
+
+  final Set<TorrentEngineFeature> features;
+
+  bool has(TorrentEngineFeature feature) => features.contains(feature);
+
+  /// 再加上 [feature]。
+  TorrentBackendCapabilities including(TorrentEngineFeature feature) =>
+      TorrentBackendCapabilities(<TorrentEngineFeature>{...features, feature});
+
+  /// 只留能上 wire 的能力（远程引擎宣告 / 解析用）。
+  TorrentBackendCapabilities get onWire =>
+      TorrentBackendCapabilities(<TorrentEngineFeature>{
+        for (final TorrentEngineFeature f in features)
+          if (f.onWire) f,
+      });
+
+  /// 只留 [scope] 这一类的能力位。
+  TorrentBackendCapabilities scoped(TorrentFeatureScope scope) =>
+      TorrentBackendCapabilities(<TorrentEngineFeature>{
+        for (final TorrentEngineFeature f in features)
+          if (f.scope == scope) f,
+      });
+
+  /// [required] 全部具备。
+  bool hasAll(Iterable<TorrentEngineFeature> required) =>
+      required.every(features.contains);
+
+  @override
+  bool operator ==(Object other) =>
+      other is TorrentBackendCapabilities &&
+      other.features.length == features.length &&
+      other.features.containsAll(features);
+
+  @override
+  int get hashCode => Object.hashAllUnordered(features);
+}
+
+/// [TorrentBackend.probeConnection] 的结果：成功 = [version] 非空；失败时
+/// [failure] 是后端给得出的可读原因（给不出 = null）。
+final class TorrentProbeOutcome {
+  const TorrentProbeOutcome.ok(String this.version) : failure = null;
+
+  const TorrentProbeOutcome.failed([this.failure]) : version = null;
+
+  /// 成功时的版本 / 标识串。
+  final String? version;
+
+  /// 失败原因；成功或原因不明时为 null。
+  final String? failure;
+
+  bool get ok => version != null;
 }
 
 /// 种子内的单个文件（后端无关）。
@@ -232,12 +443,34 @@ class TorrentFileEntry {
   final int index;
 }
 
-/// 种子下载后端接口。所有方法容错：异常/失败一律返回
-/// null / false / 空列表，绝不抛（与现有 qb 客户端契约一致）。
+/// 后端此刻列不出种子（连不上、认证失败、对端报错）：[TorrentBackend.listTorrents]
+/// 的类型化失败。[reason] 是可读原因（后端 / 客户端原文）。
+///
+/// 只有列种子需要它：「后端里有没有这颗种子」是认领、核对、释放的判据，空列表必须
+/// 只代表「连上了，确实没有」，连不上不能折叠成空——否则调用方会把离线判成丢失。
+final class TorrentBackendUnreachable implements Exception {
+  const TorrentBackendUnreachable(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'TorrentBackendUnreachable: $reason';
+}
+
+/// 种子下载后端接口：唯一的一层。所有方法都在这里，后端是否真的具备某项
+/// 可选能力只由 [capabilities] 回答（运行期事实：DLL 符号组、qB 版本、远端
+/// 宣告），调用方不对后端做类型探测。
+///
+/// 除 [listTorrents] 外所有方法容错：异常 / 失败 / 能力缺席一律返回 null / false /
+/// 空列表，绝不抛（与现有 qb 客户端契约一致）。
 abstract interface class TorrentBackend {
-  /// 连接/就绪测试。成功返回可读的版本/标识字符串（qb = WebUI 版本号），
-  /// 失败返回 null。
-  Future<String?> probeConnection();
+  /// 此刻具备的可选能力。
+  TorrentBackendCapabilities get capabilities;
+
+  /// 连接/就绪测试。成功带可读的版本/标识字符串（qb = WebUI 版本号），失败带
+  /// 后端给得出的原因（可能为空）。原因随结果一起交出，调用方不必认后端类型去读
+  /// 某个实现专有的「上次失败原因」字段。
+  Future<TorrentProbeOutcome> probeConnection();
 
   /// 确保分类/标签可用（qb = createCategory；内置引擎将来 no-op 返 true）。
   Future<bool> prepareCategory(String category);
@@ -258,8 +491,17 @@ abstract interface class TorrentBackend {
     bool firstLastPiecePrio = false,
   });
 
-  /// 列种子；[category] 非空时只列该分类。
-  Future<List<TorrentSnapshot>> listTorrents({String? category});
+  /// 列种子；[category] 非空时只列该分类；[hashes] 非 null 时只列这些 info hash
+  /// （小写；空集合 = 一个都不列）。按 hash 观察的调用方必须带 [hashes]：后端在
+  /// 自己那一侧过滤（qB `?hashes=`、内置引擎在 worker 内），不把全量列表搬过来
+  /// 再挑一颗。
+  ///
+  /// 空列表 = 连上了、确实没有；列不出来（连不上 / 认证失败 / 对端报错）抛
+  /// [TorrentBackendUnreachable]，不折叠成空列表。
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  });
 
   /// 列某个种子内的文件；[torrentId] 是 infohash。
   Future<List<TorrentFileEntry>> listFiles(String torrentId);
@@ -283,8 +525,172 @@ abstract interface class TorrentBackend {
     String newSavePath,
   );
 
+  // ── 可选能力（[capabilities] 不含对应 [TorrentEngineFeature] 时返回失败值）──
+
+  /// [TorrentEngineFeature.metainfo]：摄入已校验的 metainfo 字节。
+  Future<bool> addTorrentMetainfo(
+    TorrentMetainfoPayload payload, {
+    required String category,
+    String? savePath,
+    bool sequential = false,
+    bool firstLastPiecePrio = false,
+  });
+
+  /// [TorrentEngineFeature.pausedMetainfo]：metainfo 以暂停态添加。
+  Future<bool> addTorrentMetainfoPaused(
+    TorrentMetainfoPayload payload, {
+    required String category,
+    String? savePath,
+  });
+
+  /// [TorrentEngineFeature.trackers]：给已有种子追加 tracker。
+  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls);
+
+  /// [TorrentEngineFeature.removal]：真实取消 / 删除种子。
+  Future<bool> removeTorrent(String torrentId, {bool deleteFiles = false});
+
+  /// [TorrentEngineFeature.pause]：暂停种子（qb：stop/pause；内置：清
+  /// auto_managed 再 pause）。失败（种子不存在 / 后端不支持）返回 false。
+  Future<bool> pauseTorrent(String torrentId);
+
+  /// [TorrentEngineFeature.pause]：恢复种子（qb：start/resume；内置：恢复
+  /// auto_managed 并 resume）。
+  Future<bool> resumeTorrent(String torrentId);
+
+  /// [TorrentEngineFeature.detail]：某种子当前连接的 peer 列表。
+  Future<List<TorrentPeerDetail>?> listPeers(String torrentId);
+
+  /// [TorrentEngineFeature.detail]：某种子的 tracker 列表（含 scrape 数与错误）。
+  Future<List<TorrentTrackerDetail>?> listTrackers(String torrentId);
+
+  /// [TorrentEngineFeature.detail]：每个文件的下载优先级，按文件 index 对位
+  /// （与 [listFiles] 的 `index` 同一值域）。
+  Future<List<TorrentFilePriority>?> filePriorities(String torrentId);
+
+  /// [TorrentEngineFeature.detail]：设置单个文件的优先级
+  /// （[TorrentFilePriority.skip] = 不下载）。
+  Future<bool> setFilePriority(
+    String torrentId,
+    int fileIndex,
+    TorrentFilePriority priority,
+  );
+
+  /// [TorrentEngineFeature.bulkPriority]：一次写多个文件优先级（qB WebUI 原生
+  /// 接受 `index|index|...`，大合集走单文件接口会产生数百次往返）。
+  Future<bool> setFilePriorities(
+    String torrentId,
+    Iterable<int> fileIndexes,
+    TorrentFilePriority priority,
+  );
+
+  /// [TorrentEngineFeature.detail]：会话级协议状态（DHT/LSD/PEX/端口映射/监听
+  /// 端口/全局速率）。
+  Future<TorrentSessionStatusInfo?> sessionStatus();
+
+  /// [TorrentEngineFeature.detail]：某种子的 piece 位图（0 = 缺、1 = 下载中、
+  /// 2 = 已持有）。
+  Future<TorrentPieceStates?> pieceStates(String torrentId);
+
   /// 释放底层连接资源。
   void close();
+}
+
+/// [TorrentBackend.listTorrents] 的 hash 过滤：[hashes] 为 null 不过滤。后端
+/// 实现与不认 `hashes` 参数的旧对端兜底共用这一个判定。
+bool torrentHashSelected(Set<String>? hashes, String hash) =>
+    hashes == null || hashes.contains(hash.toLowerCase());
+
+/// 在 [backend] 里按 info hash 找一颗种子（只向后端要这一颗）；不在返回 null。
+/// 认领、在场校验、详情刷新共用这一个入口，不各自列全量再挑。[category] 非空
+/// 时只认该分类下的（空串 = 不限分类）。
+Future<TorrentSnapshot?> findTorrentByHash(
+  TorrentBackend backend,
+  String torrentId, {
+  String? category,
+}) async {
+  final String id = torrentId.trim().toLowerCase();
+  if (id.isEmpty) return null;
+  for (final TorrentSnapshot snapshot in await backend.listTorrents(
+    category: category == null || category.isEmpty ? null : category,
+    hashes: <String>{id},
+  )) {
+    if (snapshot.hash.toLowerCase() == id) return snapshot;
+  }
+  return null;
+}
+
+/// 不具备任何可选能力的后端（只读 / 测试 fake）：[TorrentBackend.capabilities]
+/// 为 [TorrentBackendCapabilities.none]，各可选方法按契约返回失败值。真实后端
+/// 不混入它——编译器逼它们逐个实现。
+mixin TorrentBackendWithoutOptionalOps implements TorrentBackend {
+  @override
+  TorrentBackendCapabilities get capabilities =>
+      TorrentBackendCapabilities.none;
+
+  @override
+  Future<bool> addTorrentMetainfo(
+    TorrentMetainfoPayload payload, {
+    required String category,
+    String? savePath,
+    bool sequential = false,
+    bool firstLastPiecePrio = false,
+  }) async => false;
+
+  @override
+  Future<bool> addTorrentMetainfoPaused(
+    TorrentMetainfoPayload payload, {
+    required String category,
+    String? savePath,
+  }) async => false;
+
+  @override
+  Future<bool> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  ) async => false;
+
+  @override
+  Future<bool> removeTorrent(
+    String torrentId, {
+    bool deleteFiles = false,
+  }) async => false;
+
+  @override
+  Future<bool> pauseTorrent(String torrentId) async => false;
+
+  @override
+  Future<bool> resumeTorrent(String torrentId) async => false;
+
+  @override
+  Future<List<TorrentPeerDetail>?> listPeers(String torrentId) async => null;
+
+  @override
+  Future<List<TorrentTrackerDetail>?> listTrackers(String torrentId) async =>
+      null;
+
+  @override
+  Future<List<TorrentFilePriority>?> filePriorities(String torrentId) async =>
+      null;
+
+  @override
+  Future<bool> setFilePriority(
+    String torrentId,
+    int fileIndex,
+    TorrentFilePriority priority,
+  ) async => false;
+
+  @override
+  Future<bool> setFilePriorities(
+    String torrentId,
+    Iterable<int> fileIndexes,
+    TorrentFilePriority priority,
+  ) async => false;
+
+  @override
+  Future<TorrentSessionStatusInfo?> sessionStatus() async => null;
+
+  @override
+  Future<TorrentPieceStates?> pieceStates(String torrentId) async => null;
 }
 
 /// 改名 / 移动的结果。失败时 [error] 必须带上可读原因（后端原文优先）。
@@ -304,54 +710,6 @@ class TorrentStorageResult {
 
   /// 失败原因。调用方**必须**反馈给用户，不得静默吞掉。
   final String? error;
-}
-
-/// TODO-2482：任务详情能力接口（qb/hayase 式四 tab 详情页的数据面）。
-///
-/// 与 [TorrentRemovalBackend] / [TorrentPauseBackend] 同姿态的可选能力：
-/// UI 用 `backend is TorrentDetailBackend` 探测，缺能力的后端不被迫伪造；
-/// 探测过了还要看 [detailAvailable]（内置引擎随包 DLL 过旧、缺详情符号时
-/// 为 false，此时各查询返回 null，UI 显示「当前后端不支持」）。
-///
-/// 所有查询方法容错：失败/种子不存在/后端拿不到一律返回 null，绝不抛
-/// （与 [TorrentBackend] 契约同姿态）。
-abstract interface class TorrentDetailBackend implements TorrentBackend {
-  /// 运行时能力位：底层是否真的具备详情查询原语。
-  bool get detailAvailable;
-
-  /// 某种子当前连接的 peer 列表；种子不存在/失败返回 null。
-  Future<List<TorrentPeerDetail>?> listPeers(String torrentId);
-
-  /// 某种子的 tracker 列表（含 scrape 数与错误信息）。
-  Future<List<TorrentTrackerDetail>?> listTrackers(String torrentId);
-
-  /// 每个文件的下载优先级，按文件 index 对位（与
-  /// [TorrentBackend.listFiles] 的 `index` 同一值域）。
-  Future<List<TorrentFilePriority>?> filePriorities(String torrentId);
-
-  /// 设置单个文件的优先级（[TorrentFilePriority.skip] = 不下载）。
-  Future<bool> setFilePriority(
-    String torrentId,
-    int fileIndex,
-    TorrentFilePriority priority,
-  );
-
-  /// 会话级协议状态（DHT/LSD/PEX/端口映射/监听端口/全局速率）。
-  Future<TorrentSessionStatusInfo?> sessionStatus();
-
-  /// 某种子的 piece 位图（0 = 缺、1 = 下载中、2 = 已持有）。
-  Future<TorrentPieceStates?> pieceStates(String torrentId);
-}
-
-/// 可一次写入多个文件优先级的可选能力。qBittorrent 的 WebUI 原生接受
-/// `index|index|...`，大合集若经单文件接口会产生数百次 HTTP 往返。
-abstract interface class TorrentBulkFilePriorityBackend
-    implements TorrentBackend {
-  Future<bool> setFilePriorities(
-    String torrentId,
-    Iterable<int> fileIndexes,
-    TorrentFilePriority priority,
-  );
 }
 
 /// 文件下载优先级的后端无关值域。

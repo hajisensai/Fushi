@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/source_guard.dart' show methodBody;
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 /// TODO-818：视频字幕「关闭」第三态。
@@ -13,7 +14,7 @@ import '../../pages/video_fushi_page_source_corpus.dart';
 /// `null` 就退「自动选默认」，导致用户明明关了字幕、重启又被自动选上。选某条具体轨
 /// 持久化为非空值（绝对路径 / `embedded:<n>`）故能记住，唯独「关闭」记不住。
 ///
-/// 修法：补全数据结构第三态——新增 [SubtitleSource.offSentinel]（`'off:'`）哨兵，复用
+/// 修法：补全数据结构第三态——新增 [SubtitleTrackOff]（编码 `'off:'`）哨兵，复用
 /// 同一 TEXT 列、零 schema 改动。写入端存哨兵；两个自动重选向量（sidecar 探测 + 内嵌轨
 /// 自动抽取）见哨兵都短路；恢复/菜单端识别哨兵=「关闭」。旧 `null` 仍按「无偏好→自动
 /// 选默认」处理（向后兼容铁律）。
@@ -21,34 +22,51 @@ import '../../pages/video_fushi_page_source_corpus.dart';
 /// media_kit 无法 headless 跑（`_loadSingle`/`controller.load` 都驱动真
 /// Player），故这里用纯函数断言哨兵语义 + 源码守卫钉两个自动向量的短路调用点。
 void main() {
-  group('SubtitleSource.offSentinel 第三态语义（纯函数）', () {
+  group('SubtitleTrackOff 第三态语义（纯函数）', () {
     test('哨兵是固定的 "off:" 字符串，与内嵌/外挂命名空间不撞', () {
-      expect(SubtitleSource.offSentinel, 'off:');
+      expect(const SubtitleTrackOff().persisted, 'off:');
       // 与内嵌前缀不同命名空间：embedded:<n> 永不等于裸 off:。
       expect(
-        SubtitleSource.offSentinel.startsWith(SubtitleSource.embeddedPrefix),
-        isFalse,
+        SubtitleTrackRef.parse(const SubtitleTrackOff().persisted),
+        const SubtitleTrackOff(),
       );
       // 没有任何真实外挂路径会恰好是裸 "off:"（无扩展名、无目录分隔）。
-      expect(SubtitleSource.offSentinel.contains('/'), isFalse);
-      expect(SubtitleSource.offSentinel.contains(r'\'), isFalse);
+      expect(const SubtitleTrackOff().persisted.contains('/'), isFalse);
+      expect(const SubtitleTrackOff().persisted.contains(r'\'), isFalse);
     });
 
     test('isOff(哨兵)=true：用户显式关闭', () {
-      expect(SubtitleSource.isOff(SubtitleSource.offSentinel), isTrue);
-      expect(SubtitleSource.isOff('off:'), isTrue);
+      expect(
+        (SubtitleTrackRef.parse(const SubtitleTrackOff().persisted)
+            is SubtitleTrackOff),
+        isTrue,
+      );
+      expect((SubtitleTrackRef.parse('off:') is SubtitleTrackOff), isTrue);
     });
 
     test('向后兼容：isOff(null)=false，旧 null 仍当「无偏好→自动选默认」', () {
-      expect(SubtitleSource.isOff(null), isFalse);
+      expect((SubtitleTrackRef.parse(null) is SubtitleTrackOff), isFalse);
     });
 
     test('isOff 不误伤具体源：外挂路径 / embedded:<n> / 空串都不是关闭', () {
-      expect(SubtitleSource.isOff(r'D:\v\a.ja.srt'), isFalse);
-      expect(SubtitleSource.isOff('/data/video_subtitles/x.srt'), isFalse);
-      expect(SubtitleSource.isOff('embedded:0'), isFalse);
-      expect(SubtitleSource.isOff('embedded:3'), isFalse);
-      expect(SubtitleSource.isOff(''), isFalse);
+      expect(
+        (SubtitleTrackRef.parse(r'D:\v\a.ja.srt') is SubtitleTrackOff),
+        isFalse,
+      );
+      expect(
+        (SubtitleTrackRef.parse('/data/video_subtitles/x.srt')
+            is SubtitleTrackOff),
+        isFalse,
+      );
+      expect(
+        (SubtitleTrackRef.parse('embedded:0') is SubtitleTrackOff),
+        isFalse,
+      );
+      expect(
+        (SubtitleTrackRef.parse('embedded:3') is SubtitleTrackOff),
+        isFalse,
+      );
+      expect((SubtitleTrackRef.parse('') is SubtitleTrackOff), isFalse);
     });
 
     test('具体源的 toPersistedValue 永远不会撞上关闭哨兵', () {
@@ -60,10 +78,24 @@ void main() {
         externalPath: r'D:\v\a.srt',
         label: 'a.srt',
       );
-      expect(embedded.toPersistedValue(), isNot(SubtitleSource.offSentinel));
-      expect(external.toPersistedValue(), isNot(SubtitleSource.offSentinel));
-      expect(SubtitleSource.isOff(embedded.toPersistedValue()), isFalse);
-      expect(SubtitleSource.isOff(external.toPersistedValue()), isFalse);
+      expect(
+        embedded.toPersistedValue(),
+        isNot(const SubtitleTrackOff().persisted),
+      );
+      expect(
+        external.toPersistedValue(),
+        isNot(const SubtitleTrackOff().persisted),
+      );
+      expect(
+        (SubtitleTrackRef.parse(embedded.toPersistedValue())
+            is SubtitleTrackOff),
+        isFalse,
+      );
+      expect(
+        (SubtitleTrackRef.parse(external.toPersistedValue())
+            is SubtitleTrackOff),
+        isFalse,
+      );
     });
   });
 
@@ -82,13 +114,13 @@ void main() {
       return src.substring(start, end);
     }
 
-    test('_selectSubtitleOff 持久化 offSentinel 而非 null', () {
+    test('_selectSubtitleOff 持久化 SubtitleTrackOff 而非 null', () {
       final String body = region(
         'Future<void> _selectSubtitleOff(',
         'Widget _subtitleJumpSidePanel(',
       );
       expect(
-        body.contains('SubtitleSource.offSentinel'),
+        body.contains('const SubtitleTrackOff().persisted'),
         isTrue,
         reason: '关字幕必须存哨兵，否则与「无偏好」null 撞、重启又自动选上',
       );
@@ -102,17 +134,17 @@ void main() {
     });
 
     test('_loadSingle 见哨兵短路：不退 sidecar 探测', () {
-      final String body = region(
-        'Future<void> _loadSingle(',
-        'Future<({String persisted, List<AudioCue> cues, int? graphicStreamIndex})?>',
-      );
+      // 按花括号配对取方法体（注释已掩掉），不靠后继方法当终点锚。
+      final String body = methodBody(src, 'Future<void> _loadSingle(');
+      // 第 3 批起行上的字幕源是类型化的 [StoredSubtitleSource]，关闭哨兵是
+      // [StoredSubtitleSource.off]（库内文本仍是 `off:`，见上面的往返用例）。
       expect(
-        body.contains('SubtitleSource.isOff(row.subtitleSource)'),
+        body.contains('row.subtitleSource == StoredSubtitleSource.off'),
         isTrue,
         reason: '单视频恢复必须先识别显式关闭哨兵',
       );
       // 哨兵分支必须先于 sidecar 探测，且 isOff 判据在 _detectSidecar 之前出现。
-      final int offIdx = body.indexOf('SubtitleSource.isOff');
+      final int offIdx = body.indexOf('== StoredSubtitleSource.off');
       final int sidecarIdx = body.indexOf('_detectSidecar');
       expect(offIdx, greaterThanOrEqualTo(0));
       expect(sidecarIdx, greaterThan(offIdx), reason: '关闭判据必须在 sidecar 探测之前短路');
@@ -128,7 +160,7 @@ void main() {
       );
       expect(
         body.contains(
-          'subtitleExplicitlyOff: SubtitleSource.isOff(externalSubtitlePath)',
+          'SubtitleTrackRef.parse(externalSubtitlePath) is SubtitleTrackOff',
         ),
         isTrue,
         reason: '显式关闭时必须告诉 controller 别后台抽内嵌文本轨成 cue',

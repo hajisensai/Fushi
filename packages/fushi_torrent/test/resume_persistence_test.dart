@@ -44,11 +44,7 @@ void main() {
   final String? explicit = _resolveLibPath();
 
   EmbeddedTorrentEngine? tryOpen() {
-    try {
-      return EmbeddedTorrentEngine.open(libraryPath: explicit);
-    } on ArgumentError {
-      return null;
-    }
+    return EmbeddedTorrentEngine.tryOpen(libraryPath: explicit);
   }
 
   final EmbeddedTorrentEngine? engine = tryOpen();

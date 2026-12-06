@@ -1,5 +1,7 @@
 # 报错日志上传到服务器 — 设计文档
 
+> **已废弃（2026-12-02）**：独立日志上传端已删除，日志改走应用内反馈（`fushi/lib/src/feedback/feedback_service.dart`，日志页按钮「附带日志提交反馈」）。
+
 - 日期：2026-06-06
 - 状态：已与用户确认，待 spec review → 实现计划
 - 关联代码：`hibiki/lib/src/pages/implementations/error_log_page.dart`、`debug_log_page.dart`、`hibiki/lib/src/utils/misc/log_exporter.dart`

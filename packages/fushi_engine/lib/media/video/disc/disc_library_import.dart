@@ -61,7 +61,9 @@ import 'package:fushi_engine/media/video/dvd/dvd_ifo.dart'
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart' show DeleteScope;
 
 /// 一张盘的合集就绪（新建或重扫对齐）后调用：盘根 + 合集 id。扫描器在这里补盘面图。
@@ -313,7 +315,9 @@ class DiscLibraryImporter {
     }
     if (!deleted) return false;
     for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
-      if (isBlurayEpisodePath(row.videoPath)) return false;
+      if (isBlurayEpisodePath(rootRegistry.localPathOrEmpty(row.videoPath))) {
+        return false;
+      }
     }
     return true;
   }
@@ -323,8 +327,8 @@ class DiscLibraryImporter {
     final String root = normalizeVideoPath(discRootPath);
     return <VideoBookRow>[
       for (final VideoBookRow row in await _videoRepo.listAll())
-        if (discRootForMemberPath(row.videoPath) case final String owner
-            when normalizeVideoPath(owner) == root)
+        if (discRootForMemberPath(rootRegistry.localPathOrEmpty(row.videoPath))
+            case final String owner when normalizeVideoPath(owner) == root)
           row,
     ];
   }
@@ -347,7 +351,10 @@ class DiscLibraryImporter {
         normalizeVideoPath(title.playlistPath): title.name,
     };
     for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
-      final String? expected = nameByPath[normalizeVideoPath(row.videoPath)];
+      final String? expected =
+          nameByPath[normalizeVideoPath(
+            rootRegistry.localPathOrEmpty(row.videoPath),
+          )];
       if (expected == null || expected == row.title) continue;
       if (!_isAutoDiscTitle(row.title, disc.name)) continue;
       await _videoRepo.updateTitle(row.bookUid, expected);
@@ -369,7 +376,7 @@ class DiscLibraryImporter {
     if (episodesBySource.isEmpty) return const <_WholeTitleCarry>[];
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath))
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final List<_WholeTitleCarry> carries = <_WholeTitleCarry>[];
     for (final MapEntry<String, List<BlurayTitle>> entry
@@ -391,7 +398,7 @@ class DiscLibraryImporter {
       if (adopted) {
         await _videoRepo.updateLocalMediaPaths(
           whole.bookUid,
-          videoPath: first.playlistPath,
+          videoPath: rootRegistry.toStored(first.playlistPath),
         );
         if (_isAutoDiscTitle(whole.title, disc.name)) {
           await _videoRepo.updateTitle(whole.bookUid, first.name);
@@ -426,7 +433,7 @@ class DiscLibraryImporter {
     if (spans.length != carry.episodePaths.length) return;
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in await _videoRepo.listAll())
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final List<VideoBookRow> episodes = <VideoBookRow>[];
     for (final String path in carry.episodePaths) {
@@ -435,9 +442,16 @@ class DiscLibraryImporter {
       if (row == null) return;
       episodes.add(row);
     }
+    final VideoProgressStore progress = VideoProgressStore.of(_db);
+    // 改形搬过去的看完标记按「戳 = 看完时刻」落（[VideoProgressStore.markCompleted]
+    // 的 `at`），与 v183 迁移给本机存量看完标记盖的戳同一约定：它是用户真实的看完事实，
+    // 照常参与互联同步；断点同理带着原时刻（[VideoProgressStore.putPosition]）。
     if (completedAt != null) {
       for (final VideoBookRow episode in episodes) {
-        await _db.markVideoCompleted(episode.bookUid, completedAt);
+        await progress.markCompleted(
+          episode.bookUid,
+          at: completedAt.millisecondsSinceEpoch,
+        );
       }
       return;
     }
@@ -460,10 +474,10 @@ class DiscLibraryImporter {
     if (index == 0) {
       // 断点就在第 1 集里：就地接管的行原样带着它；重复行的断点交给第 1 集。
       if (!carry.adopted && wholeSupersedes(episodes.first)) {
-        await _db.updateVideoBookPosition(
-          episodes.first.bookUid,
-          position,
-          playedAt: playedAt,
+        await progress.putPosition(
+          VideoProgressKey(episodes.first.bookUid),
+          positionMs: position,
+          at: playedAt,
         );
       }
       return;
@@ -472,19 +486,24 @@ class DiscLibraryImporter {
         ? DateTime.fromMillisecondsSinceEpoch(playedAt)
         : DateTime.now();
     for (int i = 0; i < index; i++) {
-      await _db.markVideoCompleted(episodes[i].bookUid, watchedAt);
+      await progress.markCompleted(
+        episodes[i].bookUid,
+        at: watchedAt.millisecondsSinceEpoch,
+      );
     }
     if (carry.adopted) {
       // 第 1 集的行还带着整卷时间轴上的断点（已超出这一集的长度），清掉。
-      await (_db.update(_db.videoBooks)
-            ..where((t) => t.bookUid.equals(episodes.first.bookUid)))
-          .write(const VideoBooksCompanion(lastPositionMs: Value<int>(0)));
+      await progress.putPosition(
+        VideoProgressKey(episodes.first.bookUid),
+        positionMs: 0,
+        at: playedAt,
+      );
     }
     if (wholeSupersedes(episodes[index])) {
-      await _db.updateVideoBookPosition(
-        episodes[index].bookUid,
-        position - startMsOf(index),
-        playedAt: playedAt,
+      await progress.putPosition(
+        VideoProgressKey(episodes[index].bookUid),
+        positionMs: position - startMsOf(index),
+        at: playedAt,
       );
     }
   }
@@ -503,9 +522,15 @@ class DiscLibraryImporter {
         playlist.id: playlist,
     };
     for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
-      final BlurayEpisodeRef? ref = parseBlurayEpisodePath(row.videoPath);
+      final BlurayEpisodeRef? ref = parseBlurayEpisodePath(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
       if (ref == null) continue;
-      if (titlePaths.contains(normalizeVideoPath(row.videoPath))) continue;
+      if (titlePaths.contains(
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+      )) {
+        continue;
+      }
       final BlurayPlaylist? backing =
           byId[p.basenameWithoutExtension(ref.playlistPath)];
       if (backing == null || !disc.hasAllClipsOf(backing)) return true;
@@ -533,12 +558,14 @@ class DiscLibraryImporter {
     final List<VideoBookRow> rows = await _rowsOnDisc(disc.rootPath);
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in rows)
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final Map<String, List<({int playItem, VideoBookRow row})>> bySource =
         <String, List<({int playItem, VideoBookRow row})>>{};
     for (final VideoBookRow row in rows) {
-      final BlurayEpisodeRef? ref = parseBlurayEpisodePath(row.videoPath);
+      final BlurayEpisodeRef? ref = parseBlurayEpisodePath(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
       if (ref == null) continue;
       final String source = p.basenameWithoutExtension(ref.playlistPath);
       if (!wholeTitles.containsKey(source)) continue;
@@ -562,7 +589,7 @@ class DiscLibraryImporter {
       if (adopted) {
         await _videoRepo.updateLocalMediaPaths(
           first.bookUid,
-          videoPath: title.playlistPath,
+          videoPath: rootRegistry.toStored(title.playlistPath),
         );
         if (_isAutoDiscTitle(first.title, disc.name)) {
           await _videoRepo.updateTitle(first.bookUid, title.name);
@@ -622,9 +649,13 @@ class DiscLibraryImporter {
       (int latest, VideoBookRow row) =>
           (row.lastPlayedAt ?? 0) > latest ? row.lastPlayedAt! : latest,
     );
+    final VideoProgressStore progress = VideoProgressStore.of(_db);
     if (rows.every((VideoBookRow row) => row.completedAt != null)) {
       if (!adopted) {
-        await _db.markVideoCompleted(target.bookUid, rows.last.completedAt!);
+        await progress.markCompleted(
+          target.bookUid,
+          at: rows.last.completedAt!.millisecondsSinceEpoch,
+        );
       }
       return;
     }
@@ -636,11 +667,7 @@ class DiscLibraryImporter {
     }
     if (adopted && rows.first.completedAt != null) {
       // 第 1 集看完 ≠ 整卷看完。
-      await (_db.update(
-        _db.videoBooks,
-      )..where((t) => t.bookUid.equals(target.bookUid))).write(
-        const VideoBooksCompanion(completedAt: Value<DateTime?>(null)),
-      );
+      await progress.reshapeCompletedAt(target.bookUid, null);
     }
     if (furthest == null) return;
     final VideoBookRow row = rows[furthest];
@@ -653,17 +680,17 @@ class DiscLibraryImporter {
       position = playlist.durationTicks * 1000 ~/ kBlurayTimeScale;
     }
     if (adopted && furthest == 0 && row.lastPositionMs > 0) return;
-    await _db.updateVideoBookPosition(
-      target.bookUid,
-      position,
-      playedAt: playedAt,
+    await progress.putPosition(
+      VideoProgressKey(target.bookUid),
+      positionMs: position,
+      at: playedAt,
     );
   }
 
   /// 反向迁移过的分集行（含改回整卷的那一行）从导入器建的合集（成员全是这个发布
   /// 目录下的原盘成员，见 [_collectionBelongsToRelease]）里移出，[keepCollectionId]
   /// （本轮这张盘对齐 / 新建的合集）除外。只解绑，不删行——与
-  /// `VideoBookRepository.reconcileSplitPlaylist` 同一约定；混了别的东西的合集不碰。
+  /// `VideoLibraryIntake.reconcileSplitPlaylist` 同一约定；混了别的东西的合集不碰。
   /// 移出经 [_retire]：用户的合集只记建议。
   Future<void> _unbindRevertedEpisodes(
     List<_RevertedEpisodes> reverted, {
@@ -722,7 +749,8 @@ class DiscLibraryImporter {
   Future<void> _reclaimStaleDiscRows(BlurayDisc disc) async {
     final List<VideoBookRow> rows = await _rowsOnDisc(disc.rootPath);
     final Set<String> present = <String>{
-      for (final VideoBookRow row in rows) normalizeVideoPath(row.videoPath),
+      for (final VideoBookRow row in rows)
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
     };
     final Set<String> keep = <String>{
       for (final BlurayTitle title in disc.titles)
@@ -747,10 +775,18 @@ class DiscLibraryImporter {
     };
     final List<String> stale = <String>[
       for (final VideoBookRow row in rows)
-        if (isBlurayPlaylistPath(row.videoPath) &&
-            !isBlurayEpisodePath(row.videoPath) &&
-            !keep.contains(normalizeVideoPath(row.videoPath)) &&
-            retired.contains(p.basenameWithoutExtension(row.videoPath)))
+        if (isBlurayPlaylistPath(
+              rootRegistry.localPathOrEmpty(row.videoPath),
+            ) &&
+            !isBlurayEpisodePath(
+              rootRegistry.localPathOrEmpty(row.videoPath),
+            ) &&
+            !keep.contains(
+              normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+            ) &&
+            retired.contains(
+              p.basenameWithoutExtension(storedPathNamingText(row.videoPath)),
+            ))
           row.bookUid,
     ];
     if (stale.isEmpty) return;
@@ -915,8 +951,8 @@ class DiscLibraryImporter {
             (await _db.getRejectedOrganizeGroups()).containsKey(organizeKey))) {
       return null;
     }
-    final SplitPlaylistImportResult result = await _videoRepo
-        .importSplitPlaylist(
+    final SplitPlaylistImportResult result = await VideoLibraryIntake(_db)
+        .admitSplitPlaylist(
           collectionName: name,
           entries: entries,
           sourceId: sourceId,
@@ -1020,8 +1056,14 @@ class DiscLibraryImporter {
         final VideoBookRow? row = byUid[item.entryKey];
         if (row == null) continue;
         videos++;
-        if (wantedPaths.contains(normalizeVideoPath(row.videoPath))) titles++;
-        final String? owner = discRootForMemberPath(row.videoPath);
+        if (wantedPaths.contains(
+          normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
+        )) {
+          titles++;
+        }
+        final String? owner = discRootForMemberPath(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+        );
         if (owner != null && owns(owner)) {
           owned++;
           roots.add(normalizeVideoPath(owner));
@@ -1142,13 +1184,13 @@ class DiscLibraryImporter {
           ? byUid[item.entryKey]
           : null;
       if (row == null) continue;
-      final String? owner = discRootForMemberPath(row.videoPath);
+      final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
+      final String? owner = discRootForMemberPath(videoPath);
       if (owner == null) {
-        final VideoNameInfo info = parseVideoPath(row.videoPath);
+        final VideoNameInfo info = parseVideoPath(videoPath);
         if (info.episode case final int episode
-            when (info.season ?? 1) == 1 &&
-                !isAudioOnlyMediaPath(row.videoPath)) {
-          loose.add((uid: row.bookUid, episode: episode, path: row.videoPath));
+            when (info.season ?? 1) == 1 && !isAudioOnlyMediaPath(videoPath)) {
+          loose.add((uid: row.bookUid, episode: episode, path: videoPath));
         }
         continue;
       }
@@ -1158,7 +1200,7 @@ class DiscLibraryImporter {
             volumeByRoot[normalizeVideoPath(owner)] ??
             discDirectoryVolumeOrder(owner),
         root: owner,
-        path: row.videoPath,
+        path: videoPath,
       ));
     }
     members.sort((a, b) {
@@ -1211,7 +1253,7 @@ class DiscLibraryImporter {
     );
   }
 
-  /// 把发布组合集的成员对齐到 [entries]。与 [VideoBookRepository.reconcileSplitPlaylist]
+  /// 把发布组合集的成员对齐到 [entries]。与 [VideoLibraryIntake.reconcileSplitPlaylist]
   /// 的区别是**按完整路径**对账：同一发布的两张盘各有一条 `00001.p01.mpls`，基身份
   /// 相同，按基身份对账会把第二张盘的各集判成「已是成员」。只移出盘根在 [discRoots]
   /// 里（本轮确实读到了）的原盘成员——没插上的那张盘的各集、用户自己加进来的普通视频
@@ -1226,13 +1268,9 @@ class DiscLibraryImporter {
     required List<_PendingRemoval> removals,
   }) async {
     final List<VideoBookRow> books = await _videoRepo.listAll();
-    final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{};
-    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{};
-    for (final VideoBookRow row in books) {
-      byUid[row.bookUid] = row;
-      byPath.putIfAbsent(normalizeVideoPath(row.videoPath), () => row);
-    }
-    final Set<String> taken = byUid.keys.toSet();
+    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
+      for (final VideoBookRow row in books) row.bookUid: row,
+    };
     final Set<String> members = <String>{
       for (final MediaCollectionItemRow item in await _db.getCollectionItems(
         collectionId,
@@ -1245,33 +1283,25 @@ class DiscLibraryImporter {
     final List<String> extras = <String>[];
     final List<String> stale = <String>[];
     await _db.transaction(() async {
-      // 先加后删：绝不让合集瞬时空掉被「移空自删」误删。
-      for (final PlaylistEntry entry in entries) {
-        final String key = normalizeVideoPath(entry.path);
-        final VideoBookRow? existing = byPath[key];
-        final String uid;
-        if (existing != null) {
-          uid = existing.bookUid;
-          if (sourceId != null && existing.sourceId == null) {
-            await _videoRepo.assignSourceIfNull(uid, sourceId);
-          }
-        } else {
-          uid = coreUniqueVideoBookUid(
-            coreSingleVideoBookUid(entry.path),
-            taken,
-          );
-          taken.add(uid);
-          await _videoRepo.saveVideoBook(
-            VideoBooksCompanion(
-              bookUid: Value<String>(uid),
-              title: Value<String>(entry.title),
-              videoPath: Value<String>(entry.path),
-              embeddedSubtitleTrack: const Value<int?>(0),
-              importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
-            ),
-            sourceId: sourceId,
-          );
-        }
+      // 先加后删：绝不让合集瞬时空掉被「移空自删」误删。条目身份（同路径复用 / 新建 +
+      // 无归属认领）由入库单一入口定。
+      final List<VideoAdmissionOutcome> admitted = await VideoLibraryIntake(_db)
+          .admitDiscTitles(<DiscTitleAdmission>[
+            for (final PlaylistEntry entry in entries)
+              DiscTitleAdmission(
+                path: entry.path,
+                prepare: videoRowDraft(
+                  VideoRowDraft(
+                    title: entry.title,
+                    fields: const VideoBooksCompanion(
+                      embeddedSubtitleTrack: Value<int?>(0),
+                    ),
+                  ),
+                ),
+              ),
+          ], sourceId: sourceId);
+      for (final VideoAdmissionOutcome outcome in admitted) {
+        final String uid = outcome.admittedOrThrow.bookUid;
         if (members.add(uid)) {
           await _db.addToCollection(
             collectionId,
@@ -1284,11 +1314,15 @@ class DiscLibraryImporter {
       for (final String uid in members) {
         final VideoBookRow? row = byUid[uid];
         if (row == null) continue;
-        final String? owner = discRootForMemberPath(row.videoPath);
+        final String? owner = discRootForMemberPath(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+        );
         if (owner == null || !discRoots.contains(normalizeVideoPath(owner))) {
           continue;
         }
-        final String path = normalizeVideoPath(row.videoPath);
+        final String path = normalizeVideoPath(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+        );
         if (wanted.contains(path)) continue;
         (extraPaths.contains(path) ? extras : stale).add(uid);
       }
@@ -1320,7 +1354,9 @@ class DiscLibraryImporter {
     )) {
       final VideoBookRow? row = await _videoRepo.getByBookUid(item.entryKey);
       if (row == null) continue;
-      final String? owner = discRootForMemberPath(row.videoPath);
+      final String? owner = discRootForMemberPath(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
       if (owner == null ||
           normalizeVideoPath(discReleaseDirectory(owner)) != parent) {
         return false;
