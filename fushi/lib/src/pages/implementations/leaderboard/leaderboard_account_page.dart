@@ -29,6 +29,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/gallery_image_picker.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 可见性线上值。
 const String kLeaderboardVisibilityPublic = 'public';
@@ -216,7 +217,7 @@ class _LeaderboardAccountPageState
                   message: t.leaderboard_recovery_export_warning,
                 ),
                 SizedBox(height: tokens.spacing.gap),
-                SelectableText(code, style: tokens.type.metadata),
+                FushiSelectableText(code, style: tokens.type.metadata),
               ],
             ),
             footer: Wrap(

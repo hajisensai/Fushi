@@ -50,6 +50,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // 确认框已迁到 media/downloads 共享层（browser 也要用它做批量删除，
 // 而 panel 自己 import 了 browser——留在这里会构成循环 import）。
@@ -1709,7 +1710,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
         ),
         if (resource != null && resource.isNotEmpty) ...<Widget>[
           const SizedBox(height: 6),
-          SelectableText(
+          FushiSelectableText(
             resource,
             maxLines: 2,
             style: context.fushiType.bodySmall.copyWith(color: secondary),
@@ -2118,7 +2119,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
                     style: theme.textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 12),
-                  SelectableText(
+                  FushiSelectableText(
                     raw,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,

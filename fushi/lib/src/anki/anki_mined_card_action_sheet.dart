@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show FushiDialogHeroIcon, FushiHeroTone;
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiListItem;
 
@@ -663,7 +664,7 @@ class _AnkiNoteField extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 2),
-        SelectableText(
+        FushiSelectableText(
           preview.isEmpty ? value : preview,
           style: theme.textTheme.bodyMedium,
         ),

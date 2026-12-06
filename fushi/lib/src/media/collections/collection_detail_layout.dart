@@ -27,6 +27,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 作品详情页的**共享布局**（2026-10 M3E 重做）：hero（fanart / 封面模糊 + 色晕
 /// scrim 大背景、2:3 封面卡、Display 级标题 / logo、原名、元信息 chip 行、主操作
@@ -836,7 +837,7 @@ class CollectionWorkDetailsSection extends StatelessWidget {
                             ),
                           ),
                           Expanded(
-                            child: SelectableText(
+                            child: FushiSelectableText(
                               value,
                               style: type.bodyMedium,
                             ),

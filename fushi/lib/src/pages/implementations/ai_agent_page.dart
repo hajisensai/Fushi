@@ -70,6 +70,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 侧栏 / 浮层判宽阈值：宽于它的窗口用靠边侧栏，窄的用底部半屏面板。
 const double kAiAgentSidePanelBreakpoint = 840;
@@ -1398,7 +1399,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     bool withImage,
   ) {
     final TextTheme theme = Theme.of(context).textTheme;
-    final Widget body = SelectableText(
+    final Widget body = FushiSelectableText(
       text,
       style: theme.bodyLarge?.copyWith(color: foreground, height: 1.35),
     );
@@ -1532,7 +1533,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
       builder: (BuildContext sheetContext) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          child: SelectableText(
+          child: FushiSelectableText(
             '${entry.toolName}\n\n'
             '${pretty.convert(entry.arguments)}'
             '${entry.resultPreview == null ? '' : '\n\n${entry.resultPreview}'}',

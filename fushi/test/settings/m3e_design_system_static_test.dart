@@ -91,11 +91,6 @@ void main() {
       'SettingsFloatingHeader',
     ],
     'lib/src/utils/components/fushi_list_tile.dart': <String>['FushiListItem'],
-    'lib/src/utils/components/fushi_text_selection_controls.dart': <String>[
-      // 选区工具条是浮层（MD3 浮层面 / Apple 玻璃胶囊），不是内容卡片。
-      'FushiPopupSurface',
-      'FushiOverflowMenu',
-    ],
     'lib/src/pages/implementations/home_dictionary_page.dart': <String>[
       'FushiPageHeader',
       'FushiSearchField',
@@ -378,10 +373,6 @@ void main() {
         'ListTile(',
         'dense: true',
         'fontSize:',
-      ],
-      'lib/src/utils/components/fushi_text_selection_controls.dart': <String>[
-        'toolbarBuilder: (context, child) => Card(',
-        'PopupMenuButton',
       ],
       'lib/src/pages/implementations/home_dictionary_page.dart': <String>[
         'TextField(',
@@ -3307,7 +3298,6 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/shortcut_settings/'
           'binding_edit_dialog.part.dart',
       'lib/src/sync/sync_compare_dialog.dart',
-      'lib/src/utils/components/fushi_text_selection_controls.dart',
     ];
 
     final String sharedMenu = File(

@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 外部 AI 等用户点头的上限：超时按拒绝处理，弹窗自行关闭（不让一个没人看的
 /// 弹窗把后面的确认全堵住）。
@@ -201,7 +202,7 @@ class _AiMcpConfirmContentState extends State<_AiMcpConfirmContent> {
               const SizedBox(height: 12),
               Text(t.ai_mcp_confirm_arguments, style: text.labelMedium),
               const SizedBox(height: 4),
-              SelectableText(
+              FushiSelectableText(
                 args,
                 style: text.bodySmall?.copyWith(fontFamily: 'monospace'),
               ),
@@ -248,7 +249,7 @@ Future<void> showAiMcpTokenIssueDialog(
       children: <Widget>[
         Text(t.ai_mcp_token_issued_body),
         const SizedBox(height: 12),
-        SelectableText(
+        FushiSelectableText(
           token,
           style: Theme.of(
             context,

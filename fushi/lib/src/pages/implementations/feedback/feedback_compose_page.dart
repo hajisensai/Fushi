@@ -49,6 +49,7 @@ import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 「问题没解决，重新提交」的原反馈：用来预填提交页（分类 / 标题 / 正文），截图可选带上。
 class FeedbackReopenSeed {
@@ -750,7 +751,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
           },
         ),
     ];
-    return AdaptiveTextSelectionToolbar.buttonItems(
+    return FushiTextContextMenu(
       anchors: state.contextMenuAnchors,
       buttonItems: items,
     );

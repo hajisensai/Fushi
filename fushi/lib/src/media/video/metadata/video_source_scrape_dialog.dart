@@ -32,6 +32,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 打开可重复进入的后台刮削任务面板。任务由应用级 controller 持有，关闭面板只
 /// 隐藏观察器，不会取消网络请求、数据库写入或 sidecar 输出。
@@ -508,7 +509,7 @@ class _VideoSourceScrapeTaskPanelState
             style: detailStyle,
           ),
         if (progress.message case final String message)
-          SelectableText(
+          FushiSelectableText(
             message,
             style: context.fushiType.bodySmall.copyWith(color: onCard),
           ),
@@ -1049,7 +1050,7 @@ class _VideoSourceScrapeTaskPanelState
               iconSize: 18,
             ),
             title: Text(videoScrapeIssueTitle(issues[index].$1)),
-            subtitle: SelectableText(
+            subtitle: FushiSelectableText(
               issues[index].$1.path == null
                   ? describeVideoScrapeIssueMessage(issues[index].$1.message)
                   : '${describeVideoScrapeIssueMessage(issues[index].$1.message)}'

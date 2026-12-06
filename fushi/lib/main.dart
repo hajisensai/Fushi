@@ -111,7 +111,6 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/fushi_text_selection_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
@@ -280,6 +279,7 @@ import 'package:fushi/src/media/discovery/download_gateway_challenge_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 Color? _savedSplashColor;
 
@@ -3206,7 +3206,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 12),
-                    SelectableText(
+                    FushiSelectableText(
                       appModel.initError!,
                       style: fallbackTheme.textTheme.bodySmall?.copyWith(
                         color: cs.onSurfaceVariant,
@@ -3343,19 +3343,40 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    SelectableText(
+                    FushiSelectableText(
                       appModel.initError!,
                       style: fallbackTheme.textTheme.bodySmall?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
                       textAlign: TextAlign.center,
-                      selectionControls: FushiTextSelectionControls(
-                        shareAction: (text) => FushiShare.shareText(text),
-                        allowCopy: true,
-                        allowCut: false,
-                        allowPaste: false,
-                        allowSelectAll: true,
-                      ),
+                      // 默认菜单项（复制 / 全选 / 查询……）之外加「分享」，
+                      // 走应用自己的分享通道。
+                      contextMenuBuilder:
+                          (
+                            BuildContext context,
+                            EditableTextState state,
+                          ) => FushiTextContextMenu(
+                            anchors: state.contextMenuAnchors,
+                            buttonItems: <ContextMenuButtonItem>[
+                              for (final ContextMenuButtonItem item
+                                  in state.contextMenuButtonItems)
+                                if (item.type != ContextMenuButtonType.share)
+                                  item,
+                              ContextMenuButtonItem(
+                                label: t.share,
+                                onPressed: () {
+                                  final TextEditingValue value =
+                                      state.textEditingValue;
+                                  state.hideToolbar();
+                                  unawaited(
+                                    FushiShare.shareText(
+                                      value.selection.textInside(value.text),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
                     ),
                     const SizedBox(height: 20),
                     Wrap(

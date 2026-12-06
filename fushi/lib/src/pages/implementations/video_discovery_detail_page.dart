@@ -37,6 +37,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 详情页标题下方可复制的拉丁字母标题：罗马音在前、英文名在后，与展示标题 /
 /// 原名重复的（忽略大小写）不再列出。
@@ -477,7 +478,7 @@ class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage> {
                           fallbackKey: item.reference.title,
                           child: MediaPosterDetailChrome(
                             title: item.reference.title,
-                            child: SelectionArea(
+                            child: FushiSelectionArea(
                               child: FushiEntranceScope(
                                 child: MediaPosterDetailLayout(
                                   key: const PageStorageKey<String>(
@@ -495,7 +496,7 @@ class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage> {
                       return Stack(
                         children: <Widget>[
                           Positioned.fill(
-                            child: SelectionArea(
+                            child: FushiSelectionArea(
                               child: FushiEntranceScope(
                                 child: MediaDetailLayout(
                                   key: const PageStorageKey<String>(

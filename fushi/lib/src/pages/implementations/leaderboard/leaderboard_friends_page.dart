@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 final RegExp _friendCodeShape = RegExp(r'^[A-Za-z0-9_-]{1,32}$');
 
@@ -210,7 +211,7 @@ class _LeaderboardFriendsPageState
                     t.leaderboard_friends_my_code,
                     style: tokens.type.metadata,
                   ),
-                  SelectableText(
+                  FushiSelectableText(
                     myCode,
                     key: const ValueKey<String>('leaderboard-friend-code'),
                     style: tokens.type.pageTitle,

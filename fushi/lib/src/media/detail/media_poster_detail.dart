@@ -69,6 +69,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // =============================================================================
 // 配色
@@ -1131,7 +1132,7 @@ class MediaPosterDetailHero extends StatelessWidget {
       child: selectableHeading
           // minLines: 1——SelectableText 只给 maxLines 时按 maxLines 行固定占高，
           // 一行标题下面空出两三行（2026-11-16 游戏详情标题与开发商之间的空白）。
-          ? SelectableText(
+          ? FushiSelectableText(
               title,
               key: titleKey,
               minLines: 1,
@@ -1172,7 +1173,7 @@ class MediaPosterDetailHero extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: selectableHeading
-                ? SelectableText(
+                ? FushiSelectableText(
                     originalTitle,
                     key: originalTitleKey,
                     minLines: 1,
