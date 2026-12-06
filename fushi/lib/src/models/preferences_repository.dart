@@ -18,7 +18,8 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kFloatingBallIdleOpacityPref,
         kFloatingBallSizePref,
         kMiningUntimedAudioModePref,
-        kMiningUntimedAudioWindowMsPref;
+        kMiningUntimedAudioWindowMsPref,
+        kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -4694,6 +4695,14 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setSrsReviewInlineEdit(bool value) async {
     await setPref('srs_review_inline_edit', value);
+    notifyListeners();
+  }
+
+  // 复习朗读（SrsReviewTts.encode() 的 JSON，[kSrsReviewTtsPref]）。默认 '' = 默认开关。
+  String get srsReviewTts => get(kSrsReviewTtsPref);
+
+  Future<void> setSrsReviewTts(String json) async {
+    await set(kSrsReviewTtsPref, json);
     notifyListeners();
   }
 

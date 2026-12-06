@@ -138,6 +138,17 @@ const PrefKey<bool> kUpdateSystemNotificationsEnabledPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 复习朗读的开关（`SrsReviewTts.encode()` 的 JSON：`{"v":1,"tags":…,"selection":…,
+/// "autoplay":…}`，默认 '' = 默认开关；拍板台 YmWT1x57XV，srs_review_tts.dart）：认模板
+/// `{{tts}}`、选中文字朗读、自动播放也念朗读键。「没有音频的字段出朗读键」是牌组选项，不在这里。
+/// 随 Profile、可同步、进备份设置类（非凭据、与设备无关）。
+const PrefKey<String> kSrsReviewTtsPref = PrefKey<String>(
+  'srs_review_tts',
+  defaultValue: '',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
@@ -155,6 +166,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ..._pathPrefKeyDefs,
   ...kUpdateFeedEnabledPrefs.values,
   kUpdateSystemNotificationsEnabledPref,
+  kSrsReviewTtsPref,
   // 可视化样式规则表（JSON，键名冻结在 [dictStyleRulesPrefKey]）与 app 自更新检查结果缓存
   // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
   // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前

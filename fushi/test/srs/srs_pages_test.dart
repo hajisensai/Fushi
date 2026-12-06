@@ -3002,7 +3002,7 @@ void main() {
       await _unmount(tester);
     });
 
-    testWidgets('牌组设置页：两个音频开关写进牌组；继承参数的子牌组只显示「继承自」', (
+    testWidgets('牌组设置页：音频开关与没有音频时朗读写进牌组；继承参数的子牌组只显示「继承自」', (
       WidgetTester tester,
     ) async {
       final SrsDbStore store = await _openStore(tester);
@@ -3059,6 +3059,19 @@ void main() {
       await tester.pump();
       await tester.tap(replay);
       await tester.pump();
+      // 没有音频时朗读（拍板台 YmWT1x57XV）：缺省一个都不选，选上例句。
+      final Finder sentence = find.descendant(
+        of: find.byKey(
+          const ValueKey<String>('srs-settings-tts-fill'),
+          skipOffstage: false,
+        ),
+        matching: find.text(t.srs_review_tts_field_sentence),
+        skipOffstage: false,
+      );
+      await Scrollable.ensureVisible(tester.element(sentence), alignment: 0.5);
+      await tester.pump();
+      await tester.tap(sentence);
+      await tester.pump();
       await srsUntilWritten(
         tester,
         () => tester.tap(
@@ -3069,6 +3082,12 @@ void main() {
       expect(tree[store.defaultDeckId]!.autoplayAudio, isFalse);
       expect(tree[store.defaultDeckId]!.replayQuestionAudio, isFalse);
       expect(tree.paramsOwner(kid).autoplayAudio, isFalse, reason: '子牌组随继承');
+      expect(tree[store.defaultDeckId]!.ttsFillFields, <String>{
+        'SentenceAudio',
+      });
+      expect(tree.paramsOwner(kid).ttsFillFields, <String>{
+        'SentenceAudio',
+      }, reason: '子牌组随继承');
       await _unmount(tester);
 
       await _pumpPage(

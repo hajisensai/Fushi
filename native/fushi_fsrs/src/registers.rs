@@ -1067,6 +1067,8 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
         "ro": as_str(ent.value("reviewOrder"), "reviewOrder")?,
         "mx": as_str(ent.value("newMix"), "newMix")?,
         "rq": *ent.value("replayQuestion") != Value::Bool(false),
+        // 没有音频就出朗读键的音频字段（Dart `SrsFieldKeys.deckTtsFill`）：原样透传，认哪些字段名由渲染方筛。
+        "tf": ent.value("ttsFill"),
         "rw": rwkv_queue,
         "npl": ent.value("newPlan"),
         // 自定义学习「提升今日上限」（`{"day", "new", "review"}`；store/study.rs `today_extension`）。
