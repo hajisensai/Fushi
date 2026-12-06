@@ -351,6 +351,12 @@ abstract class _VideoPlaybackDriver {
   int get debugVideoHeight;
   Future<String?> debugEvalJs(String js);
 
+  /// 网页档当前的播放方式（「制卡优先」/「画质优先」）；播放器档为 null。
+  WebVideoHosting? get debugWebHosting;
+
+  /// 「制卡优先」档截取链路体检（BUG-5893）；播放器档为 null。
+  Future<WebVideoCaptureStats?> debugWebCaptureStats();
+
   /// 退页收尾本 driver 持有的资源。
   void dispose();
 }
@@ -686,6 +692,12 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
 
   @override
   Future<String?> debugEvalJs(String js) async => null;
+
+  @override
+  WebVideoHosting? get debugWebHosting => null;
+
+  @override
+  Future<WebVideoCaptureStats?> debugWebCaptureStats() async => null;
 
   @override
   void dispose() {}

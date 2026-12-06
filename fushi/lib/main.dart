@@ -135,6 +135,9 @@ import 'package:fushi/src/lookup/gal_hook_overlay_theme_sync.dart';
 import 'package:fushi/src/startup/desktop_window_placement.dart';
 import 'package:fushi/src/diagnostics/native_heap_probe.dart';
 import 'package:fushi/src/diagnostics/windows_memory_probe.dart';
+import 'package:fushi/src/diagnostics/interaction_trail.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
+import 'package:fushi/src/diagnostics/slow_task_tracer.dart';
 import 'package:fushi/src/diagnostics/status_monitor.dart';
 import 'package:fushi/src/pages/implementations/status_monitor_overlay.dart';
 import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
@@ -799,12 +802,16 @@ void main([List<String> args = const <String>[]]) {
         // 浏览器拼 HTML / 注入脚本都同步读它，须在任何 WebView 宿主建起来之前装好。
         ReaderEngineAssets.preload(),
         DebugLogService.instance.init(),
-        // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时不采样、零开销。
+        // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时只剩黑匣子的轻量档。
         StatusMonitor.instance.init(),
+        // 用户 2026-11-29：卡顿黑匣子（默认开）。常驻轻量采样 + 操作轨迹，卡顿落盘到
+        // jank_log.txt 并随反馈附带（jank_black_box.dart）。
+        JankBlackBox.instance.init(),
         // 用户 2026-09-22：视频卡顿 / 查词卡的分析日志。默认关闭（开关在设置 › 诊断），
         // init 只读一次偏好 + 解析日志文件位置，关着时后续全链路零开销。
         VideoDiagLog.instance.init(),
-        // 原生证据通道（仅 Windows）：WGC 帧捕获生命周期（BUG-209）、present 楔死（BUG-772）、
+        // 原生证据通道（Windows；Linux 只有登记了缓存目录路径的看门狗，BUG-5625）：WGC 帧捕获
+        // 生命周期（BUG-209）、present 楔死（BUG-772）、
         // 主线程停泵看门狗（BUG-2588）、智能应用控制 / WDAC 拦截（BUG-5484）……上次运行
         // 留下的记录读后清、按登记表的严重度折进错误日志，随反馈上传。新增一种原生证据只在
         // `diag_channels.dart` 的 kNativeEvidenceChannels 加一项。
@@ -1159,6 +1166,9 @@ void main([List<String> args = const <String>[]]) {
       /// （TODO-607 P0-1）——这条之后进程往往就终止了，异步 append 来不及写盘。
       ErrorLogService.instance.logFatal('UncaughtZone', exception, stack);
     }),
+    // 卡顿黑匣子的深度归因（默认关）：在登记回调时记调用点、执行时计时。钩子常驻、
+    // 关着时只多一次判断；开关即时生效（slow_task_tracer.dart）。
+    zoneSpecification: SlowTaskTracer.zoneSpecification(),
   );
 }
 
@@ -3589,6 +3599,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
           // freshly-entered page (BUG-398).
           navigatorObservers: <NavigatorObserver>[
             appModel.focusHighlightObserver,
+            // 卡顿黑匣子的操作轨迹：页面 push / pop（黑匣子关着时直接返回）。
+            InteractionTrail.instance.navigatorObserver,
             floatingBallRouteObserver,
             // 反馈自动截图要等转场走完再截（BUG-3097）。
             feedbackRouteTransitions,

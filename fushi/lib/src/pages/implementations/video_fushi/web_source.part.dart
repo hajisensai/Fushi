@@ -1967,6 +1967,12 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     if (action == null) return;
     // 网页档里 Esc 归站点自己（关站内弹窗 / 菜单），不当成「退一级」。
     if (action == ShortcutAction.globalBack && !_webPlayerMode) return;
+    // 制卡属于 dictionaryPopup scope，执行体不在 videoActionCallbacks 里；与页面持焦时
+    // 键盘路径同一分流（`_handleVideoKeyEvent` 里的 popupMineEntry 分支）。
+    if (action == ShortcutAction.popupMineEntry) {
+      _state._mineFromTopPopup();
+      return;
+    }
     final VideoPlayerController? controller = _state._controller;
     if (controller == null) {
       if (action == ShortcutAction.globalBack) {
@@ -2028,25 +2034,16 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       key: _webSurfaceKey,
       session: session,
     );
-    // 网页档没有站点视频时顶部返回条的总高度（含顶部让位，见 [webVideoReturnBarExtent]）：
-    // 站点页面让在它下面，返回钮不压在 WebView 上——收输入的 WebView2 子窗口会先于
-    // Flutter 吃掉落在它矩形里的点击。
-    final double barExtent = webVideoReturnBarExtent(_state.context);
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          top: hasVideo ? 0 : barExtent,
-          child: session.underlay
-              ? surface
-              : IgnorePointer(ignoring: hasVideo, child: surface),
-        ),
-        if (hasVideo && _webAdShowing)
-          Positioned.fill(
-            child: ColoredBox(
+    // 站点页面让在顶部返回条下面（[WebVideoSurfaceLayers]），返回钮不压在 WebView 上——收输入
+    // 的 WebView2 子窗口会先于 Flutter 吃掉落在它矩形里的点击。
+    return WebVideoSurfaceLayers(
+      surface: session.underlay
+          ? surface
+          : IgnorePointer(ignoring: hasVideo, child: surface),
+      hasVideo: hasVideo,
+      video: video,
+      adCover: _webAdShowing
+          ? ColoredBox(
               key: const ValueKey<String>('video-web-ad-cover'),
               color: Colors.black,
               child: Center(
@@ -2055,33 +2052,11 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
                   style: _state._videoControlTitleStyle(),
                 ),
               ),
-            ),
-          ),
-        if (hasVideo) Positioned.fill(child: video),
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          height: barExtent,
-          child: AnimatedSwitcher(
-            duration: fushiMotionDuration(_state.context, FushiMotion.short),
-            child: hasVideo
-                ? const SizedBox.shrink(
-                    key: ValueKey<String>('video-web-return-bar-hidden'),
-                  )
-                : _buildWebReturnBar(),
-          ),
-        ),
-        // 露出站点页面时也要看得到短提示：播放器档的 OSD 层挂在控制条里，这里补一层。
-        if (!hasVideo)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            top: barExtent,
-            child: _state._buildOsdOverlay(),
-          ),
-      ],
+            )
+          : null,
+      returnBar: _buildWebReturnBar(),
+      // 露出站点页面时也要看得到短提示：播放器档的 OSD 层挂在控制条里，这里补一层。
+      osd: _state._buildOsdOverlay(),
     );
   }
 
@@ -2999,4 +2974,11 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
 
   @override
   Future<String?> debugEvalJs(String js) async => _session?.evaluateRaw(js);
+
+  @override
+  WebVideoHosting? get debugWebHosting => _webHosting;
+
+  @override
+  Future<WebVideoCaptureStats?> debugWebCaptureStats() =>
+      readWebVideoCaptureStats(_session?.platformViewId);
 }

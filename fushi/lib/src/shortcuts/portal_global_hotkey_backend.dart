@@ -240,6 +240,20 @@ class PortalGlobalHotKeyBackend implements GlobalHotKeyBackend {
             ),
           );
       }
+    } catch (e) {
+      // Outside the portal's contract (a transport error the client did not
+      // classify). The status must still say the bind failed — it stayed
+      // "idle" before, so the settings page showed nothing and the rebind
+      // button never appeared (BUG-5624). Reported once, by [_serial].
+      if (_disposing) return;
+      _setStatus(
+        GlobalHotKeyStatus(
+          kind: GlobalHotKeyBackendKind.portal,
+          problem: GlobalHotKeyProblem.portalFailed,
+          detail: '$e',
+        ),
+      );
+      rethrow;
     }
   }
 

@@ -3,7 +3,8 @@
 //
 // 每一种原生证据（WGC 帧捕获生命周期、present 楔死、主线程停泵、代码完整性拦截……）只在
 // [kNativeEvidenceChannels] 里登记一项：相对 `%LOCALAPPDATA%` 的路径（与 native 端硬钉
-// 同一确定路径）、日志 source、折入的严重度和说明头。定位、读后清、折入只有这里一份，
+// 同一确定路径；Linux runner 也写的再登记相对用户缓存目录的路径）、日志 source、折入的
+// 严重度和说明头。定位、读后清、折入只有这里一份，
 // `main.dart` 启动时调一次 [foldNativeEvidence]。新增一种原生证据只加一项，不再复制一个
 // `*Log` 类。
 //
@@ -36,6 +37,8 @@ class NativeEvidenceChannel {
     required this.source,
     required this.severity,
     required this.header,
+    this.linuxCacheRelativePath,
+    this.linuxHeader,
   });
 
   /// 登记表里的唯一名（测试 / 文档引用）。
@@ -52,22 +55,54 @@ class NativeEvidenceChannel {
   /// 折入时放在证据正文前的说明（一行，告诉读日志的人这段是什么、该看哪里）。
   final String header;
 
-  /// 证据文件（仅 Windows；非 Windows / 没有 LOCALAPPDATA 返回 null）。
-  File? resolve({required bool isWindows, required String? localAppData}) =>
-      resolveLocalAppDataFile(
+  /// Linux runner 写的同一种证据：相对用户缓存目录（native `g_get_user_cache_dir()`：
+  /// `XDG_CACHE_HOME` 非空就用它，否则 `$HOME/.cache`；Flatpak 里两边同一进程环境）的
+  /// 路径（正斜杠分隔）。null = Linux 上没有这种证据。
+  final String? linuxCacheRelativePath;
+
+  /// Linux 上折入时的说明头（证据形状与 Windows 不同时才给）；null 用 [header]。
+  final String? linuxHeader;
+
+  /// 证据文件：Windows 在 `%LOCALAPPDATA%` 下；Linux 在用户缓存目录下（只对登记了
+  /// [linuxCacheRelativePath] 的证据）。其它平台 / 所需环境变量缺失返回 null。
+  File? resolve({
+    required bool isWindows,
+    required String? localAppData,
+    bool isLinux = false,
+    String? xdgCacheHome,
+    String? home,
+  }) {
+    if (isWindows) {
+      return resolveLocalAppDataFile(
         relativePath,
-        isWindows: isWindows,
+        isWindows: true,
         localAppData: localAppData,
       );
+    }
+    final String? linuxRelative = linuxCacheRelativePath;
+    if (!isLinux || linuxRelative == null) return null;
+    final String? cache = resolveLinuxUserCacheDir(
+      xdgCacheHome: xdgCacheHome,
+      home: home,
+    );
+    return cache == null ? null : File('$cache/$linuxRelative');
+  }
 
   /// 本进程所在平台的证据文件。
-  File? resolveForPlatform() => resolve(
-    isWindows: Platform.isWindows,
-    localAppData: Platform.environment['LOCALAPPDATA'],
-  );
+  File? resolveForPlatform() {
+    final Map<String, String> env = Platform.environment;
+    return resolve(
+      isWindows: Platform.isWindows,
+      localAppData: env['LOCALAPPDATA'],
+      isLinux: Platform.isLinux,
+      xdgCacheHome: env['XDG_CACHE_HOME'],
+      home: env['HOME'],
+    );
+  }
 
-  /// 折入错误日志的正文。
-  String message(String content) => '$header\n$content';
+  /// 折入错误日志的正文（[isLinux] 时用 [linuxHeader]，没给就用 [header]）。
+  String message(String content, {bool isLinux = false}) =>
+      '${isLinux ? linuxHeader ?? header : header}\n$content';
 }
 
 /// BUG-209 / TODO-398：WGC（Windows.Graphics.Capture）帧捕获生命周期日志
@@ -92,9 +127,16 @@ const NativeEvidenceChannel presentStallChannel = NativeEvidenceChannel(
 /// BUG-2588：主线程停泵看门狗（`fushi/windows/runner/hang_watchdog.cpp`）与启动期限
 /// （`startup_stall_deadline.dart`）的记录，与 crash dump 同目录。走用户可见的错误段：
 /// 这条正是用户报「卡死」时最该复制给开发者的一行，它指向诊断区里那份可分享的 hang dump。
+///
+/// Linux runner 的同名看门狗（`fushi/linux/runner/hang_watchdog.cc`，BUG-5625）写进用户缓存
+/// 目录；Linux 没有 minidump，全线程原生栈直接写在记录里，随错误日志一起走。
 const NativeEvidenceChannel hangWatchdogChannel = NativeEvidenceChannel(
   id: 'hang_watchdog',
   relativePath: r'Fushi\crashdumps\hang_watchdog.log',
+  linuxCacheRelativePath: 'fushi/crashdumps/hang_watchdog.log',
+  linuxHeader:
+      '上次运行界面卡住过（GLib 主循环 ≥3 秒没应答，或主循环在转但 Dart 心跳静默 ≥10 秒），'
+      '看门狗当时记下了全线程原生栈（下面就是，随错误日志发送给开发者即可）：',
   source: 'MainThread.hangRecovered',
   severity: DiagSeverity.error,
   header:
@@ -134,6 +176,17 @@ File? resolveLocalAppDataFile(
   return File('$localAppData\\$relative');
 }
 
+/// Linux 用户缓存目录，与 native `g_get_user_cache_dir()` 同一判定：`XDG_CACHE_HOME`
+/// 非空就用它，否则 `$HOME/.cache`；两个都没有返回 null。
+String? resolveLinuxUserCacheDir({
+  required String? xdgCacheHome,
+  required String? home,
+}) {
+  if (xdgCacheHome != null && xdgCacheHome.isNotEmpty) return xdgCacheHome;
+  if (home != null && home.isNotEmpty) return '$home/.cache';
+  return null;
+}
+
 /// 读出并清空证据文件（滚动语义：下次启动不重复折入）。不存在 / 只有空白 / 读失败返回
 /// null；清不掉就留着（下次启动会再折入一次，可接受，不影响取证）。native 端写的可能不是
 /// 合法 UTF-8，按容错解码读。
@@ -161,19 +214,26 @@ bool foldNativeEvidenceChannel(
   required bool isWindows,
   required String? localAppData,
   required ErrorLogService sink,
+  bool isLinux = false,
+  String? xdgCacheHome,
+  String? home,
 }) {
   final File? file = channel.resolve(
     isWindows: isWindows,
     localAppData: localAppData,
+    isLinux: isLinux,
+    xdgCacheHome: xdgCacheHome,
+    home: home,
   );
   if (file == null) return false;
   final String? content = readAndClearTextFile(file);
   if (content == null) return false;
+  final String message = channel.message(content, isLinux: isLinux);
   switch (channel.severity) {
     case DiagSeverity.error:
-      sink.log(channel.source, channel.message(content));
+      sink.log(channel.source, message);
     case DiagSeverity.diagnostic:
-      sink.logDiagnostic(channel.source, channel.message(content));
+      sink.logDiagnostic(channel.source, message);
   }
   return true;
 }
@@ -182,14 +242,18 @@ bool foldNativeEvidenceChannel(
 /// 每个通道独立：一个读失败不影响其余，任何异常都不阻塞启动。
 Future<void> foldNativeEvidence() async {
   final bool isWindows = Platform.isWindows;
-  if (!isWindows) return;
-  final String? localAppData = Platform.environment['LOCALAPPDATA'];
+  final bool isLinux = Platform.isLinux;
+  if (!isWindows && !isLinux) return;
+  final Map<String, String> env = Platform.environment;
   for (final NativeEvidenceChannel channel in kNativeEvidenceChannels) {
     try {
       foldNativeEvidenceChannel(
         channel,
         isWindows: isWindows,
-        localAppData: localAppData,
+        localAppData: env['LOCALAPPDATA'],
+        isLinux: isLinux,
+        xdgCacheHome: env['XDG_CACHE_HOME'],
+        home: env['HOME'],
         sink: ErrorLogService.instance,
       );
     } catch (e) {

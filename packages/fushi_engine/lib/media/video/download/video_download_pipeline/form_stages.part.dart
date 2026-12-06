@@ -37,7 +37,7 @@ sealed class _VideoDownloadFormStages {
   /// 边下边播（[VideoDownloadPipelineService.importWhileDownloading]）：下载途中、在
   /// 下载阶段的租约里，把后端已解析出的 [files] 提前整理进最终位置并入库。不推进
   /// 阶段、不配字幕、不刮削。只有受管视频有这条路（判据
-  /// [videoDownloadJobCanImportWhileDownloading]），其余形态报需处理。
+  /// [videoDownloadJobEarlyImport]），其余形态报需处理。
   Future<void> importWhileDownloading(
     VideoDownloadJobRow job,
     VideoDownloadBackendBinding binding,

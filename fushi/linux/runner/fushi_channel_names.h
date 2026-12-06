@@ -5,6 +5,10 @@
 #ifndef RUNNER_FUSHI_CHANNEL_NAMES_LINUX_H_
 #define RUNNER_FUSHI_CHANNEL_NAMES_LINUX_H_
 
+#include <flutter_linux/flutter_linux.h>
+
+#include <cstring>
+
 // linux runner 实现的平台通道名（唯一源：通道清单）。
 namespace fushi_channels {
 
@@ -30,8 +34,31 @@ constexpr char kForegroundSelection[] = "app.fushi.reader/foreground_selection";
 // 桌面从 app 外打开视频（docs/agent/external-video-open.md）。
 constexpr char kExternalVideo[] = "app.fushi/external_video";
 
+// 桌面窗口命令（标题栏配色、背景材质、启动显示、心跳等）。
+constexpr char kWindow[] = "app.fushi/window";
+namespace window_methods {
+constexpr char kDartHeartbeat[] = "dartHeartbeat";
+}  // namespace window_methods
+
 // 集成测试：读悬浮歌词窗的原生状态。
 constexpr char kTestFloatingLyric[] = "app.fushi.test/floating_lyric";
+
+// app.fushi/window 在 linux 上的方法实现：清单登记的每个方法一个纯虚函数。
+class WindowMethodHandler {
+ public:
+  virtual ~WindowMethodHandler() = default;
+  virtual void WindowDartHeartbeat(FlMethodCall* call) = 0;
+};
+
+// 按清单分发 app.fushi/window；清单外的方法一律 NotImplemented。
+inline void DispatchWindow(WindowMethodHandler& handler, FlMethodCall* call) {
+  const gchar* method = fl_method_call_get_name(call);
+  if (std::strcmp(method, window_methods::kDartHeartbeat) == 0) {
+    handler.WindowDartHeartbeat(call);
+    return;
+  }
+  fl_method_call_respond_not_implemented(call, nullptr);
+}
 
 }  // namespace fushi_channels
 

@@ -409,7 +409,7 @@ final class _CollectionsManifestRound
   Future<CollectionManifest> mergeLocked(
     _ManifestRemote<CollectionManifest> remote,
   ) async {
-    await _db.reconcileEpubCollectionMemberKeys();
+    await _db.prepareCollectionsForManifest();
     final CollectionManifest local = await loadLocalCollectionManifest(_db);
     // 时钟回拨钳制：持久化基线晚于 now 时钳到 now，免得基线永远大于一切墓碑时戳。
     int baseline = await SyncRepository(

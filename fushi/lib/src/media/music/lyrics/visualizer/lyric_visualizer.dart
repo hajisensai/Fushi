@@ -816,6 +816,7 @@ class LyricVisualizerEntry {
     this.tunings = const <LyricVisualizerTuningSpec>[],
     this.sharedSubtitle = true,
     this.tuningPresets = const <LyricVisualizerTuningPreset>[],
+    this.prewarm,
   });
 
   final LyricVisualizerMode mode;
@@ -844,4 +845,13 @@ class LyricVisualizerEntry {
 
   /// true = 宿主在底部画共享的译文 / 下一句字幕；样式自己排译文时填 false。
   final bool sharedSubtitle;
+
+  /// 宿主在歌词页上、当前不是这个样式时调用：在后台预备切进来那一帧的重活（如绘光的字形图集），
+  /// 切过来时样式直接接手。[baseStyle] 是宿主处的 `DefaultTextStyle`。返回放掉预备物的回调；
+  /// 输入没变时再调应返回 `==` 的回调（宿主据此只放掉不再需要的）。null = 不需要预备。
+  final VoidCallback Function(
+    LyricVisualizerContext context,
+    TextStyle baseStyle,
+  )?
+  prewarm;
 }
