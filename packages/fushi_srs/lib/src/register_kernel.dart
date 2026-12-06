@@ -481,6 +481,12 @@ SrsDeckView srsDeckViewOfKernel(
       position: (v['po'] as num?)?.toDouble(),
       autoplayAudio: v['ap'] == true,
       replayQuestionAudio: v['rq'] == true,
+      // tf 是内核原样透传的库内寄存器（不是契约字段）：非字符串的项按没写过丢掉。
+      ttsFillFields: <String>{
+        if (v['tf'] case final List<Object?> fill)
+          for (final Object? f in fill)
+            if (f is String) f,
+      },
       rwkvQueue: SrsRwkvQueueSettings.fromValue(v['rw']),
       newCardOrder: SrsNewCardOrder.fromWire(v['no'] as String?),
       reviewCardOrder: SrsReviewCardOrder.fromWire(v['ro'] as String?),
