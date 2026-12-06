@@ -54,8 +54,12 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/utils/misc/ruby_markup.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show FushiEinkTheme;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
+    show FushiMotion, fushiMotionEnabled;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
 typedef GalHookPreferenceReader =
@@ -2807,10 +2811,15 @@ class GalHookTextOverlayController extends ChangeNotifier {
       // review-gal-overlay-mine-fail：记下这张卡由哪条查词路由（哪个覆盖窗）发起，结局
       // 落地时推回那里——弹窗撤掉「已加入」、就地说原因（全屏游戏里看不到主窗 toast，
       // BUG-1908）；同一弹窗再点 ✓ 的 queueOverwrite 也照这本台账如实回答。
+      final GlobalLookupRoute origin = GlobalLookupChannel.currentRoute;
       final QueuedMineTicket queued = OverlayQueuedMines.begin(
         expression: fields['expression'] ?? '',
         reading: fields['reading'] ?? '',
-        route: GlobalLookupChannel.currentRoute,
+        route: origin,
+        // 落地那一刻这张卡还在不在（关卡 / 换词都会作废这条 route）：不在就改在台词
+        // 浮窗上报失败（拍板台 pr4413-mine-fail-closed-card）。
+        originOnScreen: () =>
+            GlobalLookupController.instance.mineOriginOnScreen(origin),
       );
       unawaited(
         _landLookupMineInBackground(
@@ -2894,12 +2903,103 @@ class GalHookTextOverlayController extends ChangeNotifier {
     // 主窗 toast 在游戏全屏时看不见：同一个结局（含失败原因）推回发起它的查词卡；
     // 失败且还能重写时，卡上的 + 就是「重试」（全屏游戏里唯一看得见的重试入口）。
     unawaited(OverlayQueuedMines.settle(queued, reply, rewrite: rewrite));
+    // 拍板台 pr4413-mine-fail-closed-card（选 b）：用户挖完就关卡、继续推剧情时上面
+    // 那一推落空，失败改在台词浮窗上闪一条（游戏里唯一还在屏上的 Fushi 表面）。
+    // 失败还能重写时胶囊就是「重试」——与卡上的 + / toast 的「重试」共用同一个一次性
+    // 入口（[OverlayQueuedMines.retry]），谁先点谁生效。
+    final QueuedMineSettlement? unseen = OverlayQueuedMines.unseenFailure(
+      queued,
+      reply,
+      retryable: rewrite != null,
+    );
+    // 这次落地是不是用户在胶囊上点的重试：是就把结局（成功也算）报回胶囊，用户在
+    // 游戏里点了重试，就得在游戏里看到它成没成。
+    final bool retriedFromCaption = _captionRetryTokens.remove(queued.token);
+    if (unseen != null) {
+      unawaited(_flashMineFailureOnCaption(unseen));
+    } else if (retriedFromCaption &&
+        result.success &&
+        MineNotices.shown(MineToastStatus.added)) {
+      unawaited(
+        _flashCaptionNotice(
+          text: t.game_hook_overlay_mine_retry_added(
+            term: (fields['expression'] ?? '').trim(),
+          ),
+          tone: GalHookNoticeTone.confirm,
+          hold: FushiNoticeDwell.mineResult,
+        ),
+      );
+    }
     if (!result.success) return;
     unawaited(
       recordOverlayMinedStats(model, fields, result.outcome?.noteId, sentence),
     );
     // 弹窗手里是「已加入」：卡真正进 Anki 是现在，让还开着的应用内弹窗重问一次。
     MinedStateSignal.instance.notifyWord(fields['expression'] ?? '');
+  }
+
+  /// 用户在台词浮窗胶囊上点过「重试」、结局还没落地的后台写卡（[QueuedMineTicket.token]）。
+  /// 落地时取走：成功也回报到胶囊上（见 [_landLookupMineInBackground]）。
+  final Set<int> _captionRetryTokens = <int>{};
+
+  /// 在台词浮窗上闪一条后台写卡失败（[failure] 来自 [OverlayQueuedMines.unseenFailure]：
+  /// 发起它的查词卡已不在屏上）。还能重写时胶囊带「点按重试」，点它走
+  /// [OverlayQueuedMines.retry] 的一次性入口；否则点它只收起。
+  Future<void> _flashMineFailureOnCaption(QueuedMineSettlement failure) {
+    final String term = failure.expression.trim();
+    final String reason = failure.message ?? t.card_export_failed;
+    // 只有还能重写的失败才给重试入口（token 是那张一次性入口的凭据）。
+    final int? token = failure.retryable ? failure.token : null;
+    return _flashCaptionNotice(
+      text: token != null
+          ? t.game_hook_overlay_mine_failed_retry(term: term, reason: reason)
+          : t.game_hook_overlay_mine_failed(term: term, reason: reason),
+      tone: GalHookNoticeTone.error,
+      hold: FushiNoticeDwell.mineFailed,
+      onTap: token != null
+          ? () {
+              _captionRetryTokens.add(token);
+              // 入口已被卡上的 + / toast 的「重试」取走：那边的结局自会回报。
+              if (!OverlayQueuedMines.retry(token)) {
+                _captionRetryTokens.remove(token);
+              }
+            }
+          : null,
+    );
+  }
+
+  /// 在台词浮窗底部闪一枚提示胶囊。浮窗没开着就不闪——主窗 toast 照旧说过了。
+  Future<void> _flashCaptionNotice({
+    required String text,
+    required GalHookNoticeTone tone,
+    required Duration hold,
+    VoidCallback? onTap,
+  }) async {
+    if (!_started || !_visible) return;
+    final ThemeData? theme = _currentTheme();
+    final GalHookNoticeColors colors = galHookNoticeColors(theme, tone: tone);
+    final BuildContext? context = _appModel?.navigatorKey.currentContext;
+    // 动效降级与主窗同一判据（墨水屏 / 系统减弱动态 → 0，瞬间出现与消失）。
+    final bool motion = context != null && context.mounted
+        ? fushiMotionEnabled(context)
+        : !(theme?.extension<FushiEinkTheme>()?.einkMode ?? false);
+    try {
+      await GalHookTextOverlayChannel.flashNotice(
+        text: text,
+        backgroundColor: colors.background,
+        textColor: colors.text,
+        enterMs: motion ? FushiMotion.medium.inMilliseconds : 0,
+        holdMs: hold.inMilliseconds,
+        exitMs: motion ? FushiMotion.short.inMilliseconds : 0,
+        onTap: onTap,
+      );
+    } catch (error, stack) {
+      ErrorLogService.instance.log(
+        'GalHookTextOverlayController.flashCaptionNotice',
+        error,
+        stack,
+      );
+    }
   }
 
   /// 把一次 gal 查词制卡的结局告诉用户（toast），并返回给弹窗的回包。陪等与后台两条
