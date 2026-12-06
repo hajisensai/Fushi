@@ -2731,6 +2731,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       matchesVideoSeriesFilter(
         filter: _effectiveSeriesFilter,
         inSeries: _isCollectionMember(b.bookUid),
+        isAttachedExtra: _localExtraBookUids.contains(b.bookUid),
       ) &&
       matchesVideoWatchStatus(
         filter: _watchStatusFilter,

@@ -282,6 +282,37 @@ void main() {
     });
   });
 
+  group('matchesVideoSeriesFilter 已挂作品的特典（iq5LGY1BWp）', () {
+    test('挂到作品的花絮不进散片档、进系列内档', () {
+      expect(
+        matchesVideoSeriesFilter(
+          filter: VideoSeriesFilter.standalone,
+          inSeries: false,
+          isAttachedExtra: true,
+        ),
+        isFalse,
+      );
+      expect(
+        matchesVideoSeriesFilter(
+          filter: VideoSeriesFilter.inSeries,
+          inSeries: false,
+          isAttachedExtra: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('未挂作品的普通散片仍在散片档', () {
+      expect(
+        matchesVideoSeriesFilter(
+          filter: VideoSeriesFilter.standalone,
+          inSeries: false,
+        ),
+        isTrue,
+      );
+    });
+  });
+
   group('BUG-2835 「全部视频」筛选判据', () {
     test('系列档位偏好：脏值 / 空值退回默认「非系列」', () {
       expect(videoSeriesFilterFromName('inSeries'), VideoSeriesFilter.inSeries);
