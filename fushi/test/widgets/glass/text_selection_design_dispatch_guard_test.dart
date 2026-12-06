@@ -86,8 +86,8 @@ List<String> textSelectionOffenders(String path, String source) {
       continue;
     }
     final Map<String, String> args = <String, String>{
-      for (final Expression a in argumentList.arguments)
-        if (a is NamedExpression) a.name.label.name: a.expression.toSource(),
+      for (final Argument a in argumentList.arguments)
+        if (a is NamedArgument) a.name.lexeme: a.argumentExpression.toSource(),
     };
     final String? controls = args['selectionControls'];
     final String? magnifier = args['magnifierConfiguration'];

@@ -618,7 +618,7 @@ final Widget b = Switch.adaptive(value: v, onChanged: f);
       expect(
         _offendersIn(
           'void f() {}',
-          path: 'lib/src/utils/components/glass/fushi_glass_inputs.dart',
+          path: 'lib/src/utils/components/glass/fushi_glass_feedback.dart',
         ),
         isNotEmpty,
       );

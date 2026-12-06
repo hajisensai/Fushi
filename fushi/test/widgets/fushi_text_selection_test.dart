@@ -99,7 +99,9 @@ void main() {
         expect(find.byType(other), findsNothing, reason: '$other');
       }
       expect(find.text('Share'), findsOneWidget);
-    });
+      // Apple 菜单的形态由 SDK 的 Cupertino 自适应工具条按宿主平台
+      // （defaultTargetPlatform）选；生产里它与主题平台是同一个值，测试里两边一起设。
+    }, variant: TargetPlatformVariant.only(c.platform));
 
     testWidgets('$name：FushiSelectableText 的手柄与放大镜跟设计系统', (
       WidgetTester tester,

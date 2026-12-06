@@ -203,14 +203,16 @@ void main() {
 
   group('类别登记表', () {
     test('VideoDiagCategory 的每个类别都在 feedbackSafe 里登记', () {
-      // 按语法树取 VideoDiagCategory 的 static const String 字段初值（不拿正则抠原文，
-      // regex_declaration_body_guard_test）。
+      // 按语法树取 VideoDiagCategory 里声明类型为 String 的 static const 字段初值
+      // （feedbackSafe 这张 Map 本身不是类别；不拿正则抠原文，regex_declaration_body_guard_test）。
       final CompilationUnitMember category = DartSource.file(
         'lib/src/diagnostics/video_diag_log.dart',
       ).typeDeclaration('VideoDiagCategory');
       final List<String> declared = <String>[
         for (final FieldDeclaration f in nodesOf<FieldDeclaration>(category))
-          if (f.isStatic && f.fields.isConst)
+          if (f.isStatic &&
+              f.fields.isConst &&
+              f.fields.type?.toSource() == 'String')
             for (final VariableDeclaration v in f.fields.variables)
               if (v.initializer case final Expression init?) stringValue(init),
       ];
