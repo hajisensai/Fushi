@@ -50,32 +50,82 @@ bool musicBarVisible({
   required MediaSessionOwner owner,
 }) => musicActive && (owner == MediaSessionOwner.music || !audiobookActive);
 
-class MusicNowPlayingBar extends ConsumerWidget {
+class MusicNowPlayingBar extends ConsumerStatefulWidget {
   const MusicNowPlayingBar({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MusicNowPlayingBar> createState() => _MusicNowPlayingBarState();
+}
+
+/// 播放条读到的会话状态的指纹：会话状态修订号（曲目 / 播放态 / 队列 / 播放模式…，
+/// 不含位置）+ 听书会话在不在播 + 媒体会话归属。
+typedef _MusicBarKey = ({int music, bool audiobook, Object? owner});
+
+class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
+  AppModel? _app;
+  Listenable? _listenable;
+
+  /// 当前订阅的三个来源（[_attach] 按它们的身份判断要不要重新订阅）。
+  List<Listenable> _sources = const <Listenable>[];
+  _MusicBarKey? _built;
+
+  _MusicBarKey _keyOf(AppModel app) => (
+    music: app.musicHost.musicSession.stateRevision,
+    audiobook: app.audiobookHost.audiobookSession.isActive,
+    owner: app.audioCtrl.sessionOwner.value,
+  );
+
+  /// 会话播放中每个位置采样都通知一次；进度环自己按时钟定时读位置，整条只在状态
+  /// 指纹变了时才重建（BUG-5618：旧实现每个采样都整条重建，含局部主题、取色、
+  /// 封面，音乐页滚动掉帧）。
+  void _onChanged() {
+    final AppModel? app = _app;
+    if (app == null || !mounted) return;
+    if (_keyOf(app) != _built) setState(() {});
+  }
+
+  /// 每次 build 都按三个来源的身份核对：会话对象被换掉（宿主重建会话）时跟着换订阅，
+  /// 与旧实现每次 build 重建 `Listenable.merge` 同一口径。
+  void _attach(AppModel app) {
+    final List<Listenable> sources = <Listenable>[
+      app.musicHost.musicSession,
+      app.audioCtrl.sessionOwner,
+      app.audiobookHost.audiobookSession,
+    ];
+    _app = app;
+    if (sources.length == _sources.length &&
+        Iterable<int>.generate(
+          sources.length,
+        ).every((int i) => identical(sources[i], _sources[i]))) {
+      return;
+    }
+    _listenable?.removeListener(_onChanged);
+    _sources = sources;
+    _listenable = Listenable.merge(sources)..addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    _listenable?.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
+    _attach(appModel);
     final MusicSession session = appModel.musicHost.musicSession;
-    return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable>[
-        session,
-        appModel.audioCtrl.sessionOwner,
-        appModel.audiobookHost.audiobookSession,
-      ]),
-      builder: (BuildContext context, _) {
-        final MusicPlayItem? item = session.engine.current;
-        if (item == null ||
-            !musicBarVisible(
-              musicActive: session.isActive,
-              audiobookActive: appModel.audiobookHost.audiobookSession.isActive,
-              owner: appModel.audioCtrl.sessionOwner.value,
-            )) {
-          return const SizedBox.shrink();
-        }
-        return _musicBar(context, appModel, session, item);
-      },
-    );
+    _built = _keyOf(appModel);
+    final MusicPlayItem? item = session.engine.current;
+    if (item == null ||
+        !musicBarVisible(
+          musicActive: session.isActive,
+          audiobookActive: appModel.audiobookHost.audiobookSession.isActive,
+          owner: appModel.audioCtrl.sessionOwner.value,
+        )) {
+      return const SizedBox.shrink();
+    }
+    return _musicBar(context, appModel, session, item);
   }
 }
 

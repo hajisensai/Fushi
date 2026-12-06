@@ -211,26 +211,44 @@ void main() {
   // 滚动永远发不出 ScrollEnd。一个「Start 置真、只靠 End 落假」的位一旦命中，
   // 整片卡的悬停放大**永久**失效。这是删除类修复，行为测试造不出那个系统级时序，
   // 源码判据是最强可落地层。
+  // 压制判据（BUG-5618 起）由同一 observer 下共用的 FushiScrollMotion 持有，悬停壳
+  // 只读它；两份源码都不许认起止通知。
   test('不得用 ScrollStart/ScrollEnd 当压制判据（它们不保证配对）', () {
-    final String src = maskComments(
-      File('lib/src/utils/components/fushi_hover_lift.dart').readAsStringSync(),
-    );
-    for (final String banned in <String>[
-      'ScrollStartNotification',
-      'ScrollEndNotification',
+    for (final String path in <String>[
+      'lib/src/utils/components/fushi_hover_lift.dart',
+      'lib/src/utils/components/fushi_scroll_motion.dart',
     ]) {
-      expect(
-        src.contains(banned),
-        isFalse,
-        reason:
-            '$banned 不保证配对；压制只能认 ScrollUpdateNotification '
-            '（它同时覆盖滚轮、拖拽与 SmoothWheelScrollScope 的补间）',
-      );
+      final String src = maskComments(File(path).readAsStringSync());
+      for (final String banned in <String>[
+        'ScrollStartNotification',
+        'ScrollEndNotification',
+      ]) {
+        expect(
+          src.contains(banned),
+          isFalse,
+          reason:
+              '$path：$banned 不保证配对；压制只能认 ScrollUpdateNotification '
+              '（它同时覆盖滚轮、拖拽与 SmoothWheelScrollScope 的补间）',
+        );
+      }
     }
     expect(
-      src.contains('ScrollUpdateNotification'),
+      maskComments(
+        File(
+          'lib/src/utils/components/fushi_scroll_motion.dart',
+        ).readAsStringSync(),
+      ).contains('ScrollUpdateNotification'),
       isTrue,
       reason: '压制判据必须还在，否则滚动时悬停放大会残留在滚走的卡上',
+    );
+    expect(
+      maskComments(
+        File(
+          'lib/src/utils/components/fushi_hover_lift.dart',
+        ).readAsStringSync(),
+      ).contains('FushiScrollMotion'),
+      isTrue,
+      reason: '悬停壳必须读共用的滚动判据',
     );
   });
 }
