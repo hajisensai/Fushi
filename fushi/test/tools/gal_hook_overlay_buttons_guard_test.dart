@@ -58,11 +58,27 @@ void main() {
       'kGalHookSlotCount',
       'kGalHookSlotActions',
     );
+    final List<String> galOcrActions = tableActions(
+      'kGalOcrSlotCount',
+      'kGalOcrSlotActions',
+    );
     final List<String> audiobookActions = tableActions(
       'kAudiobookSlotCount',
       'kAudiobookSlotActions',
     );
-    final Set<String> allActions = <String>{...galActions, ...audiobookActions};
+    final Set<String> allActions = <String>{
+      ...galActions,
+      ...galOcrActions,
+      ...audiobookActions,
+    };
+    // OCR 槽表 = hook 槽表原样 + 两颗 OCR 键（同名 action 同义，hook 表的顺序不变）。
+    expect(
+      galOcrActions
+          .where((String a) => a != 'toggleOcrPause' && a != 'adjustOcrRegion')
+          .toList(),
+      galActions,
+      reason: 'OCR 游戏模式槽表必须是 hook 槽表 + OCR 两颗键，hook 键的顺序与语义不变',
+    );
 
     /// 取一个函数体（从签名到第 0 列收尾大括号）。终点必须是本函数自己的收尾，
     /// 不能拿相邻函数当分隔符 —— 相邻函数一挪位置守卫就崩在切片上，而不是报出

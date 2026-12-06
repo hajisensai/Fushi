@@ -116,6 +116,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildOnlineCtlRoutes(context),
     ...buildVideoCtlRoutes(context),
     ...buildGameCtlRoutes(context),
+    ..._routesOf(buildGameOcrOps(context)),
     ...buildGameHookCodeCtlRoutes(context),
     ...buildMusicCtlRoutes(context),
     ...buildMusicImportCtlRoutes(context),

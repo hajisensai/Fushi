@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -38,6 +37,7 @@ import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
 import 'package:fushi/src/mining/gal_ocr_recognizer.dart';
+import 'package:fushi/src/mining/gal_ocr_region_flow.dart';
 import 'package:fushi/src/mining/gal_ocr_region_picker.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
@@ -1259,52 +1259,21 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     );
   }
 
-  /// 会话中「调整识别区域」：截一帧当前画面重新框。
-  Future<void> _adjustOcrRegion() async {
-    final GalHookSessionState state = _session.state;
-    final ExternalWindowInfo? window = state.boundWindow;
-    if (!state.isOcrMode || window == null) return;
-    final GalOcrRegionChoice? choice = await _pickOcrRegion(window);
-    if (choice == null) return;
-    _session.setOcrRegion(choice.region);
-    _session.setOcrBinarize(choice.binarize);
-  }
+  /// 会话中「调整识别区域」：与游戏画面上 OCR 浮条同一个流程（[adjustGalOcrRegion]）。
+  Future<void> _adjustOcrRegion() => adjustGalOcrRegion(
+    context,
+    session: _session,
+    prefs: _appModel.prefsRepo,
+  );
 
-  /// 截 [window] 一帧，在上面框台词区域。初始值 = 本局的设置 / 这个游戏上次的设置
-  /// （按游戏记，BUG-5141 ②）/ 全局上次的框（没开过 OCR 的新游戏多半也是画面下方的
-  /// 同类台词框）/ 默认的画面下方。确认后把框记进全局「上次的框」；按游戏的记忆由会话
-  /// 控制器在开始 / 改框时写。
-  Future<GalOcrRegionChoice?> _pickOcrRegion(ExternalWindowInfo window) async {
-    final WindowCaptureResult shot = await WindowCaptureChannel.captureWindow(
-      window.hwnd,
-    );
-    final Uint8List? png = shot.pngBytes;
-    if (png == null || png.isEmpty) {
-      FushiToast.show(
-        msg: t.game_ocr_frame_failed,
-        severity: ToastSeverity.error,
+  /// 截 [window] 一帧，在上面框台词区域（[pickGalOcrRegion]）。
+  Future<GalOcrRegionChoice?> _pickOcrRegion(ExternalWindowInfo window) =>
+      pickGalOcrRegion(
+        context,
+        window: window,
+        session: _session,
+        prefs: _appModel.prefsRepo,
       );
-      return null;
-    }
-    if (!context.mounted) return null;
-    final PreferencesRepository prefs = _appModel.prefsRepo;
-    final GalOcrRememberedSettings remembered = _session
-        .rememberedOcrSettingsFor(window);
-    final GalOcrRegion initial =
-        remembered.region ??
-        GalOcrRegion.fromJsonString(prefs.galOcrRegionJson) ??
-        GalOcrRegion.defaultDialogue;
-    final GalOcrRegionChoice? choice = await showGalOcrRegionPicker(
-      context,
-      framePng: png,
-      initial: initial,
-      initialBinarize: remembered.binarize,
-    );
-    if (choice != null) {
-      unawaited(prefs.setGalOcrRegionJson(jsonEncode(choice.region.toJson())));
-    }
-    return choice;
-  }
 
   /// galgame 引擎-hook（launch 模式）：页面只发起会话；位数解析、注入器选择、窗口绑定、
   /// 音频源回退都在 [GalHookSessionController]。KiriKiriZ 仍走早注入；SiglusEngine 由
@@ -2155,6 +2124,18 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           label: t.game_ocr_region_adjust,
           focusId: const FushiFocusId('game-toolbar-ocr-region'),
           onTap: _adjustOcrRegion,
+        ),
+      // 暂停识别（菜单 / 战斗等不是台词的画面）：真开关，开关态走图标形态 + 选中态底双通道。
+      // 与游戏画面上 OCR 浮条的暂停键是同一个 [GalHookSessionController.setOcrPaused]。
+      if (state.isActive && state.isOcrMode)
+        _SessionTool(
+          id: 'game-toolbar-ocr-pause',
+          icon: state.ocrPaused
+              ? Icons.play_circle_outline
+              : Icons.pause_circle_outline,
+          label: t.game_ocr_pause,
+          selected: state.ocrPaused,
+          onTap: () => _session.setOcrPaused(!state.ocrPaused),
         ),
       // 嵌入模式的「停止监听」是状态块里的带字主操作，不在工具组里重复。
       if (state.isActive && !embedded)
@@ -4229,6 +4210,13 @@ class _SessionSummary {
       // 「为什么没有台词」唯一的线索。
       if (ocrIssue != null)
         (text: ocrIssue, maxLines: compact ? 2 : 3, emphasized: true),
+      // 用户自己暂停了识别：同样是「为什么没有新台词」的答案，窄屏也显示。
+      if (state.isOcrMode && state.ocrPaused)
+        (
+          text: t.game_ocr_paused_hint,
+          maxLines: compact ? 2 : 3,
+          emphasized: false,
+        ),
     ];
     // 语音信号的值：采样率 / 声道 / 位深只在宽屏出现，窄屏收进 tooltip。
     final String audioChipLabel = compact || format == null

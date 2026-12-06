@@ -42,13 +42,13 @@ constexpr float kControlsTopDip = 8.0f;
 constexpr float kResizeGripDip = 18.0f;
 constexpr float kMinStripWidthDip = 280.0f;
 // Hook mode draws a centred toolbar whose slot count depends on the profile
-// (gal hook 12 槽 = 12 * 32 + 11 * 4 = 428dip，有声书 6 槽更窄). The generic 280dip
-// floor would let the user drag the window narrower than its own controls,
-// clipping the leading buttons; hook mode therefore floors at the widest
-// toolbar's width plus a small margin. Bump this whenever
-// hook_toolbar::kMaxSlotCount grows — the floor is derived from that row width,
-// not from a taste-based round number（守卫按 kMaxSlotCount 复核）。
-constexpr float kHookTextMinStripWidthDip = 448.0f;
+// (gal hook 12 槽 = 12 * 32 + 11 * 4 = 428dip，OCR 14 槽 500dip，有声书 6 槽更窄).
+// The generic 280dip floor would let the user drag the window narrower than its
+// own controls, clipping the leading buttons; hook mode therefore floors at the
+// CURRENT profile's row width plus this margin (MinStripWidthDip). The floor is
+// derived from the live slot count, not a constant to bump by hand（守卫复核
+// MinStripWidthDip 按 SlotCount(toolbar_profile_) 推导）。
+constexpr float kHookTextMinStripMarginDip = 20.0f;
 // Shift-悬停查词的轮询表（只在鼠标停在浮窗里时挂着，见
 // StartHoverLookupPolling）。 60ms ≈
 // 一次按键的最短可感知延迟，且远低于用户「按下 Shift 想看词」的心理预期；
@@ -714,7 +714,50 @@ void FloatingLyricWindow::SetPlaybackState(bool playing) {
 }
 
 float FloatingLyricWindow::MinStripWidthDip() const {
-  return hook_text_mode_ ? kHookTextMinStripWidthDip : kMinStripWidthDip;
+  if (!hook_text_mode_) {
+    return kMinStripWidthDip;
+  }
+  // 下限 = **当前** profile 的真实工具条行宽 + 余量：槽数随 profile 变（hook 12 /
+  // OCR 14 / 有声书 6），按最宽那张表定死的常数会让窄表的浮窗白白拖不窄、宽表的
+  // 浮窗又能把首尾按钮拖没。
+  const int slots = hook_toolbar::SlotCount(toolbar_profile_);
+  return std::max(kMinStripWidthDip,
+                  kHookTextButtonSizeDip * slots +
+                      kHookTextButtonGapDip * (slots - 1) +
+                      kHookTextMinStripMarginDip);
+}
+
+void FloatingLyricWindow::SetToolbarProfile(hook_toolbar::Profile profile) {
+  if (toolbar_profile_ == profile) {
+    return;
+  }
+  toolbar_profile_ = profile;
+  if (hwnd_ == nullptr) {
+    // 还没建窗：Show() 按新 profile 的下限建。
+    return;
+  }
+  RECT rc;
+  if (GetWindowRect(hwnd_, &rc)) {
+    const int min_width = static_cast<int>(ScaleForDpi(MinStripWidthDip()));
+    if (rc.right - rc.left < min_width) {
+      SetWindowPos(hwnd_, topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0,
+                   min_width, rc.bottom - rc.top,
+                   SWP_NOMOVE | SWP_NOACTIVATE);
+      SyncStripSizeFromWindow();
+      ClampCurrentPositionToWindowMonitor();
+    }
+  }
+  text_layout_.Reset();
+  RequestRender();
+  ApplyToolbarVisibility();
+}
+
+void FloatingLyricWindow::SetOcrPaused(bool paused) {
+  if (ocr_paused_ == paused) {
+    return;
+  }
+  ocr_paused_ = paused;
+  RequestRender();
 }
 
 void FloatingLyricWindow::SetVoiceState(bool replaying, bool recapturing,
@@ -1114,6 +1157,7 @@ hook_toolbar::States FloatingLyricWindow::ToolbarStates() const {
   states.pass_through = pass_through_;
   states.locked = locked_;
   states.topmost = topmost_;
+  states.ocr_paused = ocr_paused_;
   return states;
 }
 
