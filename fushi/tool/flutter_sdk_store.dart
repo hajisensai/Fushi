@@ -510,7 +510,7 @@ String? sdkVersionOf(String root) {
 }
 
 /// Candidate SDK roots, in precedence order: [explicit], FUSHI_FLUTTER's SDK,
-/// the base of the checkout's recorded entry, FLUTTER_ROOT, the flutter on
+/// FLUTTER_ROOT, the base of the checkout's recorded entry, the flutter on
 /// PATH, the SDK whose dart runs this. An entry among them stands for its base.
 List<String> baseCandidates(FlutterSdkStoreEnv env, {String? explicit}) {
   final List<String> raw = <String>[
@@ -521,10 +521,10 @@ List<String> baseCandidates(FlutterSdkStoreEnv env, {String? explicit}) {
     final String? root = _sdkRootOfLauncher(override);
     if (root != null) raw.add(root);
   }
-  final String? recorded = readRecord(env.repoRoot);
-  if (recorded != null) raw.add(recorded);
   final String? flutterRoot = env.environment['FLUTTER_ROOT'];
   if (flutterRoot != null && flutterRoot.isNotEmpty) raw.add(flutterRoot);
+  final String? recorded = readRecord(env.repoRoot);
+  if (recorded != null) raw.add(recorded);
   final String? onPath = _findOnPath(env, 'flutter');
   if (onPath != null) {
     final String? root = _sdkRootOfLauncher(_resolveLinks(onPath));
@@ -724,13 +724,25 @@ Future<String> ensureEntry(
     if (_complete(entry, inputs.key)) return entry;
     env.log('flutter_sdk_store: building ${inputs.key} from ${sdk.root} ...');
     await _removeEntry(env, entry, sdk.root);
-    await _checkoutSource(env, sdk, entry);
-    applySdkPatchSet(entry, inputs.patches, log: env.log);
-    _carryToolLock(sdk.root, entry);
-    final String? seed = await ensureCacheSeed(env, sdk);
-    if (seed != null) seedEntryCache(seed, entry);
-    if (inputs.overlay != null) {
-      await _installOverlay(env, entry, inputs.overlay!);
+    final String? seed;
+    try {
+      await _checkoutSource(env, sdk, entry);
+      applySdkPatchSet(entry, inputs.patches, log: env.log);
+      _carryToolLock(sdk.root, entry);
+      seed = await ensureCacheSeed(env, sdk);
+      if (seed != null) seedEntryCache(seed, entry);
+      if (inputs.overlay != null) {
+        await _installOverlay(env, entry, inputs.overlay!);
+      }
+    } on Object {
+      // Never leave a half-built entry (nor its worktree registration in
+      // the base) behind; the manifest is what marks one complete anyway.
+      try {
+        await _removeEntry(env, entry, sdk.root);
+      } on Object {
+        // The next build of this key removes it.
+      }
+      rethrow;
     }
     final Map<String, Object?> manifest = <String, Object?>{
       'format': kStoreFormat,

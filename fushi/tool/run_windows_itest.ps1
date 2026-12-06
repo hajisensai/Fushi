@@ -379,6 +379,15 @@ Write-JsonFile $before (Join-Path $EvidenceDir "process-before.json") -AsArray
 Write-JsonFile $Paths (Join-Path $EvidenceDir "paths.json")
 
 function Resolve-FlutterExecutable {
+  # The checkout's Flutter SDK entry (fushi/tool/flutter_sdk_store.dart: the
+  # installed SDK + this checkout's framework patches and patched engine,
+  # recorded in .dart_tool/fushi_flutter_root) when the checkout has the store;
+  # the installed SDK is never patched, so any other flutter would test an
+  # unpatched framework and the stock engine.
+  if (Test-Path -LiteralPath (Join-Path $RepoRoot 'fushi/tool/flutter_sdk_store.dart')) {
+    . (Join-Path $RepoRoot 'tool/flutter_sdk_env.ps1')
+    return (Use-FushiFlutterSdk -RepoRoot $RepoRoot)
+  }
   # An explicit usable SDK wins; otherwise use the caller's selected PATH SDK.
   # Never substitute a machine-local installation with a different Dart version.
   if (-not [string]::IsNullOrWhiteSpace($env:FLUTTER_ROOT)) {

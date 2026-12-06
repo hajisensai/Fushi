@@ -24,8 +24,14 @@ fi
 echo "==> patched pub packages (fushi/tool/patched_pub.dart sync)"
 "$dart" "$ROOT_DIR/fushi/tool/patched_pub.dart" sync "--repo=$ROOT_DIR"
 
-# Flutter SDK patches (framework Dart + the SDK launchers):
-# ci/apply-flutter-sdk-patches.sh, after the patched packages above.
-bash "$SCRIPT_DIR/apply-flutter-sdk-patches.sh"
+# The Flutter SDK this checkout builds with: a content-addressed entry of a
+# machine-wide store = the installed SDK's revision + ci/patches/flutter-sdk
+# (framework Dart + the SDK launchers) + on Windows the patched engine
+# (ci/patches/flutter-engine). The installed SDK itself is never written.
+# The entry is recorded in .dart_tool/fushi_flutter_root; flows that run
+# flutter after this switch to it (tool/flutter_sdk_env.{sh,ps1}; in GitHub
+# Actions the tool exports FLUTTER_ROOT / PATH for the following steps).
+echo "==> Flutter SDK entry (fushi/tool/flutter_sdk_store.dart ensure)"
+"$dart" "$ROOT_DIR/fushi/tool/flutter_sdk_store.dart" ensure "--repo=$ROOT_DIR"
 
 echo "All patches applied."

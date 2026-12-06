@@ -118,17 +118,19 @@ git gc --auto --quiet || echo "warning: git gc --auto failed (exit $?)" >&2
 phase "flutter caches" 300 900
 bash "$WD/worker_cache.sh" flutter-caches fushi
 
-# Patched pub packages + Flutter SDK patches, every prepare and before pub
+# Patched pub packages + the Flutter SDK entry, every prepare and before pub
 # get. The root pubspec overrides the patched packages with paths under
 # .dart_tool/fushi_patched/, links fushi/tool/patched_pub.dart points at
 # content-addressed copies outside the shared pub cache (keyed by package,
 # version and patch content), so another slot's snapshot with a different
 # patch set gets its own copies instead of rewriting this one's. It also puts
 # back pub-cache packages an older snapshot's apply-patches.sh overwrote. The
-# SDK step is stamped and a no-op when the SDK is already this snapshot's
-# state (the SDK is shared by every slot on this machine).
-phase "patches (patched packages + Flutter SDK)" 300 1800
+# SDK works the same way (fushi/tool/flutter_sdk_store.dart): an entry per
+# patch set, built once per machine, never the installed SDK patched in place;
+# everything after this runs on the entry (wp_use_sdk_entry).
+phase "patches (patched packages + Flutter SDK entry)" 300 1800
 bash ci/apply-patches.sh
+wp_use_sdk_entry "$DIST_CHECKOUT" || exit 2
 
 # Dependencies: pub get + one tiny test run, which builds the native-asset
 # hooks (sqlite3, pdfium download) while prepareEnv (proxy) is still set; the
@@ -136,7 +138,8 @@ bash ci/apply-patches.sh
 # content (ci/patches) too: a patched package is a path dependency, and the
 # warmed hooks are kept per dependency set.
 pub_key=$(git ls-files -s -- ':(glob)**/pubspec.yaml' ':(glob)**/pubspec.lock' \
-  ci/patches ci/apply-patches.sh fushi/tool/patched_pub.dart | git hash-object --stdin)
+  ci/patches ci/apply-patches.sh fushi/tool/patched_pub.dart \
+  fushi/tool/flutter_sdk_store.dart | git hash-object --stdin)
 deps_changed=
 if [ "$(cat "$state/pub.key" 2>/dev/null || true)" != "$pub_key" ]; then
   phase "pub get" 300 1800

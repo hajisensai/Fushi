@@ -41,6 +41,7 @@ export DIST_CHECKOUT
 cd fushi || exit 2
 # shellcheck source=worker_proc.sh
 . "$WD/worker_proc.sh"
+wp_use_sdk_entry "$DIST_CHECKOUT" || exit 2
 state="$(cd .. && pwd)/.git/fushi-dist"
 mkdir -p "$state"
 
