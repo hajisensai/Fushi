@@ -30,6 +30,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show miningAudioFormatOf;
 import 'package:fushi_engine/srs/srs_card_tts.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart'
@@ -307,6 +309,7 @@ class SrsCardTtsAudio {
           synthesizeMiningTtsFallback(
             text: plan.text,
             choice: plan.choice,
+            audioFormat: miningAudioFormatOf(prefs),
             outputDir: outputDir,
             languageTag: plan.languageTag,
             systemTts: (String text, String outputPath, String? languageTag) =>

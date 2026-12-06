@@ -24,7 +24,12 @@ import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
-    show SentenceAudioEncoderSupport, SentenceAudioFormat;
+    show
+        SentenceAudioEncoderSupport,
+        SentenceAudioFormat,
+        kMiningAudioFormatPrefKey,
+        miningAudioFormatChoiceOf,
+        miningAudioFormatOf;
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kBangumiAccessTokenPref;
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -451,7 +456,7 @@ class PreferencesRepository extends ChangeNotifier
     ensure(
       PrefMirror(
         name: 'mining.sentenceAudioEncoders',
-        keys: const <String>{'mining_audio_format'},
+        keys: const <String>{kMiningAudioFormatPrefKey},
         causes: PrefsSnapshotCause.all,
         apply: (_) {
           if (miningAudioFormatChoice != SentenceAudioFormat.aac) {
@@ -4509,15 +4514,14 @@ class PreferencesRepository extends ChangeNotifier
   // 拍板 KVaud-OVEf：句子音频编码格式（AAC 默认 / MP3，AnkiWeb 不播 AAC·M4A）。存的是
   // 用户的**选择**；没设过 / 未知值 = AAC（[SentenceAudioFormat.fromPref]，现状零破坏）。
   SentenceAudioFormat get miningAudioFormatChoice =>
-      SentenceAudioFormat.fromPref(prefOrNull<String>('mining_audio_format'));
+      miningAudioFormatChoiceOf(this);
 
   /// 本进程**实际生效**的句子音频格式：选了 MP3 但这台设备的 ffmpeg 没有 LAME（或还没
   /// 探明）时落回 AAC（[SentenceAudioEncoderSupport.effective]）。制卡调用点只读它。
-  SentenceAudioFormat get miningAudioFormat =>
-      SentenceAudioEncoderSupport.instance.effective(miningAudioFormatChoice);
+  SentenceAudioFormat get miningAudioFormat => miningAudioFormatOf(this);
 
   void setMiningAudioFormat(SentenceAudioFormat format) async {
-    await setPref('mining_audio_format', format.prefValue);
+    await setPref(kMiningAudioFormatPrefKey, format.prefValue);
     // 选了 MP3 就探一次本机编码器（已探过直接返回缓存），结果到了再通知设置页刷新。
     if (format != SentenceAudioFormat.aac) {
       await SentenceAudioEncoderSupport.instance.ensureProbed();

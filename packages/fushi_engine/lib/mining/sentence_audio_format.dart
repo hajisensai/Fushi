@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:path/path.dart' as p;
 
@@ -106,6 +107,22 @@ Set<String> parseFfmpegEncoderNames(String output) {
   }
   return names;
 }
+
+/// 句子音频格式的偏好键（存 [SentenceAudioFormat.prefValue]；冻结名，改了已存的选择失效）。
+const String kMiningAudioFormatPrefKey = 'mining_audio_format';
+
+/// [prefs] 里用户**选**的句子音频格式（没设过 / 未知值 = [SentenceAudioFormat.aac]）。
+SentenceAudioFormat miningAudioFormatChoiceOf(PrefStore prefs) {
+  final Object? raw = prefs.getPref(kMiningAudioFormatPrefKey);
+  return SentenceAudioFormat.fromPref(raw is String ? raw : null);
+}
+
+/// [prefs] 在本进程**实际生效**的句子音频格式（[SentenceAudioEncoderSupport.effective]
+/// 落实本机编码器）。凡是产出会进卡片 / 本地缓存的音频调用点都只读它，不各自拼。
+SentenceAudioFormat miningAudioFormatOf(PrefStore prefs) =>
+    SentenceAudioEncoderSupport.instance.effective(
+      miningAudioFormatChoiceOf(prefs),
+    );
 
 /// 本进程的 ffmpeg 编得出哪些句子音频格式（实测 `ffmpeg -encoders`，不按平台猜）。
 ///
