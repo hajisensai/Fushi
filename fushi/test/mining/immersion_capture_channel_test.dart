@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/immersion_capture_channel.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
@@ -107,7 +109,7 @@ void main() {
         expect(req.providedAudioBytes, [2]);
         expect(
           req.providedAudioName,
-          'netflix_audio.${immersionMiningAudioExtension()}',
+          'netflix_audio.${SentenceAudioFormat.aac.extension}',
         );
         expect(req.requireAudio, true);
         expect(req.mediaSource, isNull);
@@ -141,7 +143,7 @@ void main() {
       expect(req.providedAudioBytes, [2]);
       expect(
         req.providedAudioName,
-        'netflix_audio.${immersionMiningAudioExtension()}',
+        'netflix_audio.${SentenceAudioFormat.aac.extension}',
       );
       expect(req.requireAudio, true);
     });

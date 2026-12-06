@@ -631,6 +631,14 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.local,
     kind: PrefKind.state,
   ),
+  // 拍板 KVaud-OVEf：制卡句子音频编码格式（'aac' 默认 / 'mp3'）。与音频质量档同属
+  // 制卡偏好：随 Profile、可同步。值域见 `SentenceAudioFormat.prefValue`。
+  PrefKey<String>(
+    'mining_audio_format',
+    defaultValue: 'aac',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
   // ── 旧的单份自定义主题（TODO-930 前的 11 个平铺键）─────────────────────────
   // 现在只读：首次读时迁成 `custom_themes` 列表里的一条，之后不再写（theme_notifier.dart
   // 「Custom theme prefs」）。随 Profile、可同步，与登记前按缺省策略生效的一致。颜色键

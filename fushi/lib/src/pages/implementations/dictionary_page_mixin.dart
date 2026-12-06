@@ -786,6 +786,7 @@ mixin DictionaryPageMixin {
     return CrossAppAudioCapture.instance.prepareSentenceAudio(
       snapshot,
       overrides: overrides,
+      audioFormat: mixinAppModel.prefsRepo.miningAudioFormat,
     );
   }
 

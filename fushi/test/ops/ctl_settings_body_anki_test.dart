@@ -179,6 +179,7 @@ void main() {
         'dedup_run',
         'mining_image_quality',
         'mining_audio_quality',
+        'mining_audio_format',
         'mining_audio_head_pad',
         'mining_audio_tail_pad',
         'mining_audio_follow_playback_speed',

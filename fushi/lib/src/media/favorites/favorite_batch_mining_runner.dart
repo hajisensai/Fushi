@@ -239,7 +239,7 @@ class FavoriteBatchMiningRunner {
         endMs: plan.endMs,
         outputPath: p.join(
           tempDir.path,
-          'sentence.${immersionMiningAudioExtension()}',
+          'sentence.${compression.audioFormat.extension}',
         ),
         audioChannels: compression.audioChannels,
         audioBitrate: compression.audioBitrate,
@@ -483,6 +483,7 @@ class FavoriteBatchMiningRunner {
   MiningMediaCompression _compression() => MiningMediaCompression.resolve(
     imageTier: appModel.prefsRepo.miningImageQuality,
     audioTier: appModel.prefsRepo.miningAudioQuality,
+    audioFormat: appModel.prefsRepo.miningAudioFormat,
     format: appModel.prefsRepo.videoMiningAnimatedFormat,
   );
 

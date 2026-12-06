@@ -150,13 +150,6 @@ extension _ReaderMining on _ReaderFushiPageState {
           sentenceAudioTempDir = createScratchTempSync(
             'fushi_mine_sentence_audio_',
           );
-          // 句子音频容器与视频制卡保持同一平台规则：iOS 用 `.m4a`，让 AnkiMobile
-          // 把 localhost URL 当作可下载音频；桌面/Android 继续用 `.aac`（adts），避免
-          // 旧桌面 ffmpeg-min 缺 mp4/ipod/m4a muxer 时 exit -22（BUG-460 / BUG-644；统一 FFmpeg 已含）。
-          final String outputPath = p.join(
-            sentenceAudioTempDir.path,
-            'sentence.${immersionMiningAudioExtension()}',
-          );
           // TODO-1650 音频质量档：默认档 0（单声道 64k=现状），更高档立体声 128k/192k。
           // TODO-970：句子音频已全平台统一走 ffmpeg（extractAudioSegment 不再有 Android
           // 原生 Transformer + AacAdtsCueAudioRewriter 特例），两端都吃这个档。
@@ -164,7 +157,15 @@ extension _ReaderMining on _ReaderFushiPageState {
               MiningMediaCompression.resolve(
                 imageTier: appModel.prefsRepo.miningImageQuality,
                 audioTier: appModel.prefsRepo.miningAudioQuality,
+                audioFormat: appModel.prefsRepo.miningAudioFormat,
               );
+          // 句子音频容器与其他制卡链同一规则（[SentenceAudioFormat]）：默认 AAC——iOS 用
+          // `.m4a`（AnkiMobile 只自动下载认得的媒体 URL，BUG-644），桌面/Android 用 `.aac`
+          // （adts，BUG-460）；用户选了 MP3 且本机 ffmpeg 有 LAME 时 `.mp3`（KVaud-OVEf）。
+          final String outputPath = p.join(
+            sentenceAudioTempDir.path,
+            'sentence.${mediaCompression.audioFormat.extension}',
+          );
           // 倍速制卡：开关开着且有声书正以非 1× 播放时，句子音频按同一倍率变速不变调
           // （`-af atempo`），卡片听感与阅读时一致。开关关 / 1× 时 tempo 为 null，走
           // 与现状逐字节相同的参数表（[buildFfmpegAtempoFilter] 对 1.0 返回 null）。

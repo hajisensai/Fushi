@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -207,7 +209,7 @@ void main() {
     expect(call.gainDb, -12.0);
     expect(
       repo.context!.sentenceAudioPath,
-      endsWith('immersion_audio_gain.${immersionMiningAudioExtension()}'),
+      endsWith('immersion_audio_final.${SentenceAudioFormat.aac.extension}'),
     );
   });
 
@@ -218,6 +220,42 @@ void main() {
       repo.context!.sentenceAudioPath,
       endsWith('immersion_audio_host.aac'),
     );
+  });
+
+  // 拍板 KVaud-OVEf：`clipaudio` 的 wire 格式固定是 ADTS `.aac`，用户选了 MP3 时本机把
+  // 成品转成 MP3 落卡（不需要增益也要转），不把 `.aac` 原样塞进卡片。
+  test('互联 host 片段 + 选了 MP3：本机转成 .mp3 落卡（无增益也转）', () async {
+    final ImmersionMiningResult res = await engine().mine(
+      hostRequest(),
+      compression: MiningMediaCompression.resolve(
+        imageTier: MiningMediaCompression.defaultImageTier,
+        audioTier: MiningMediaCompression.defaultAudioTier,
+        audioFormat: SentenceAudioFormat.mp3,
+      ),
+      tempDir: temp.path,
+      repo: repo,
+    );
+    expect(res.aborted, isFalse);
+    final _AudioCall call = calls.single;
+    expect(call.inputPath, endsWith('immersion_audio_host.aac'));
+    expect(call.outputPath, endsWith('immersion_audio_final.mp3'));
+    expect(call.gainDb, isNull);
+    expect(repo.context!.sentenceAudioPath, endsWith('.mp3'));
+  });
+
+  test('本地抽取 + 选了 MP3：句子音频直接按 .mp3 命名（编码器随扩展名）', () async {
+    await engine().mine(
+      localRequest(),
+      compression: MiningMediaCompression.resolve(
+        imageTier: MiningMediaCompression.defaultImageTier,
+        audioTier: MiningMediaCompression.defaultAudioTier,
+        audioFormat: SentenceAudioFormat.mp3,
+      ),
+      tempDir: temp.path,
+      repo: repo,
+    );
+    expect(calls.single.outputPath, endsWith('immersion_audio.mp3'));
+    expect(repo.context!.sentenceAudioPath, endsWith('immersion_audio.mp3'));
   });
 
   test('互联 host 片段补增益失败：不丢卡，用 host 原片段落卡', () async {
