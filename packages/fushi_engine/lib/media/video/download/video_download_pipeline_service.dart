@@ -111,6 +111,13 @@ class _VerifiedSubtitleBytes {
 const String videoDownloadMissingBackendTaskError =
     'torrent is not visible in the original backend';
 
+/// 边下边播提前入库过的任务，后端种子没了：不自动 / 不随重试、继续重新投递。重投会
+/// 落回暂存目录、用种子原文件名，和已改名进来源、已入库的那份拆开，下完也认领不上。
+const String videoDownloadEarlyImportedTorrentLostError =
+    'The torrent left its download backend after the task was imported early; '
+    'its files are already in the library, so it is not re-added. Delete the '
+    'task (keeping its files) and download it again to finish it';
+
 class VideoDownloadEnqueueRequest {
   const VideoDownloadEnqueueRequest({
     required this.media,
@@ -159,6 +166,30 @@ bool videoDownloadJobCanRelocate(VideoDownloadJobRow job) =>
     job.lifecycle == VideoDownloadJobLifecycle.completed &&
     (job.backendTaskId ?? job.torrentHash ?? '').trim().isNotEmpty &&
     job.organization.landsInVideoLibrary;
+
+/// 这条任务能不能「边下边播」（下载途中提前入库，拍板台
+/// `design-b3-n1-play-while-dl`，见 [VideoDownloadPipelineService.importWhileDownloading]）：
+/// - 受管视频：提前整理要改名进受管来源、按季集入库；旧计划 / 按域入库 / 仅下载的
+///   任务没有这条路；
+/// - 正在下载（active + `download` 阶段）、有后端任务 id：整理是引擎侧改名 + 挪位置；
+/// - 还没提前入库过：入过一次之后文件已在来源里，下完由整理阶段认领。
+///
+/// 面板入口、操作目录、管线本身只认这一处。
+bool videoDownloadJobCanImportWhileDownloading(VideoDownloadJobRow job) =>
+    job.organization is LibraryVideoOrganization &&
+    job.lifecycle == VideoDownloadJobLifecycle.active &&
+    job.stage == VideoDownloadJobStage.download &&
+    job.importedEarlyAt == null &&
+    (job.backendTaskId ?? job.torrentHash ?? '').trim().isNotEmpty;
+
+/// [VideoDownloadPipelineService.importWhileDownloading] 的结局。
+enum VideoDownloadEarlyImport {
+  /// 已提前整理并入库：库里能看到条目，没下到的集显示缺失，下完自然可播。
+  imported,
+
+  /// 请求轮到之前种子已经下完：不再提前入库，正常的整理 → 字幕 → 入库接手。
+  downloadFinished,
+}
 
 /// [VideoDownloadPipelineService.relocateJob] 的一次请求。
 sealed class VideoDownloadJobRelocation {
@@ -1388,6 +1419,13 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   VideoDownloadLeaseGuard? _activeLease;
   String? _activeJobId;
 
+  /// 挂着的边下边播请求（jobId → 等结局的请求方）。只在进程内：请求要有人等结果，
+  /// 进程没了也就没人等；持久的只有结果（`imported_early_at`）。由下载阶段在自己的
+  /// 租约里取走处理（[_takeEarlyImportRequest]），任务离开下载 / 被暂停 / 删除 / 管线
+  /// 停下时一律报错结算（[_failEarlyImportRequest]），不留悬空的 future。
+  final Map<String, Completer<VideoDownloadEarlyImport>> _earlyImportRequests =
+      <String, Completer<VideoDownloadEarlyImport>>{};
+
   /// 按内容形态分派的处理器（整理 / 字幕 / 入库 / 刮削与形态专属的补救）。
   /// 受管视频的处理器带本进程的特典跳过记忆，整个服务只建一份。
   late final _LibraryVideoStages _libraryStages = _LibraryVideoStages(this);
@@ -1875,6 +1913,14 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final bool rewindToEnqueue =
         job.stage == VideoDownloadJobStage.download &&
         (job.lastError ?? '').contains(videoDownloadMissingBackendTaskError);
+    if (job.stage == VideoDownloadJobStage.download &&
+        (job.lastError ?? '').contains(
+          videoDownloadEarlyImportedTorrentLostError,
+        )) {
+      throw const VideoDownloadPipelineActionRequired(
+        videoDownloadEarlyImportedTorrentLostError,
+      );
+    }
     if (job.lifecycle == VideoDownloadJobLifecycle.failed ||
         job.lifecycle == VideoDownloadJobLifecycle.needsAttention) {
       await _rebindUnusableTargetSource(job);
@@ -1980,6 +2026,11 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           }
         }
       } else if (job.stage == VideoDownloadJobStage.download) {
+        if (job.importedEarlyAt != null) {
+          throw const VideoDownloadPipelineActionRequired(
+            videoDownloadEarlyImportedTorrentLostError,
+          );
+        }
         // 用户显式「继续」，原后端上却没有这颗种子（内置引擎 fast-resume 丢失、
         // 迁到 fushi_host 前就暂停而没移植、外接 qB 里被删）：回到 enqueue 在
         // **同一个**后端上按任务原选的资源重建。上面的 _validateBackendBinding
@@ -1988,6 +2039,11 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         rewindToEnqueue = true;
       }
     } else if (job.stage == VideoDownloadJobStage.download) {
+      if (job.importedEarlyAt != null) {
+        throw const VideoDownloadPipelineActionRequired(
+          videoDownloadEarlyImportedTorrentLostError,
+        );
+      }
       rewindToEnqueue = true;
     }
 
@@ -2046,11 +2102,16 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       final VideoDownloadJobRow? current = await database.getVideoDownloadJob(
         jobId,
       );
-      if (current?.lifecycle == VideoDownloadJobLifecycle.cancelled) return;
-      throw const VideoDownloadPipelineActionRequired(
-        'The download job changed while it was being cancelled',
-      );
+      if (current?.lifecycle != VideoDownloadJobLifecycle.cancelled) {
+        throw const VideoDownloadPipelineActionRequired(
+          'The download job changed while it was being cancelled',
+        );
+      }
     }
+    _failEarlyImportRequest(
+      jobId,
+      'The download job was paused before it could be imported',
+    );
   }
 
   /// 停止一个**已完成**任务的做种（BUG-5072）：在它自己绑定的后端上把那颗
@@ -2237,6 +2298,76 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       }
     }
     return null;
+  }
+
+  /// 边下边播（拍板台 `design-b3-n1-play-while-dl`）：不等种子下完，提前把已解析出的
+  /// 文件整理进受管来源并入库，没下到的集在库里显示缺失、下完自然可播。
+  ///
+  /// 不另开租约：登记请求后把任务改成立即到期并唤醒管线，由下载阶段在它自己持有的
+  /// 租约里处理（与观察 / 整理不会并发）。任务继续停在 `download` 阶段被跟踪进度，
+  /// 下完后整理阶段认领已落位的文件、照常补字幕与刮削。同一任务并发的请求合并成一个。
+  ///
+  /// 可用判据 [videoDownloadJobCanImportWhileDownloading]，不满足、元数据还没解析出
+  /// 文件、或整理 / 入库失败时抛（[VideoDownloadPipelineActionRequired] 等）；失败不
+  /// 影响任务本身继续下载。
+  Future<VideoDownloadEarlyImport> importWhileDownloading(String jobId) async {
+    if (_disposed) {
+      throw const VideoDownloadPipelineActionRequired(
+        'The download pipeline has stopped',
+      );
+    }
+    final Completer<VideoDownloadEarlyImport>? pending =
+        _earlyImportRequests[jobId];
+    if (pending != null) return pending.future;
+    _requireCanImportWhileDownloading(
+      await database.getVideoDownloadJob(jobId),
+    );
+    final Completer<VideoDownloadEarlyImport> request =
+        _earlyImportRequests[jobId] ??= Completer<VideoDownloadEarlyImport>();
+    await database.updateVideoDownloadJob(
+      jobId,
+      VideoDownloadJobsCompanion(
+        nextAttemptAt: const Value<int?>(null),
+        updatedAt: Value<int>(_now().millisecondsSinceEpoch),
+      ),
+    );
+    // 登记之后再核一次：读与登记之间任务若被暂停 / 删除，那边的结算可能早于登记。
+    try {
+      _requireCanImportWhileDownloading(
+        await database.getVideoDownloadJob(jobId),
+      );
+    } on VideoDownloadPipelineActionRequired catch (error) {
+      _failEarlyImportRequest(jobId, error.message);
+    }
+    wake();
+    return request.future;
+  }
+
+  static void _requireCanImportWhileDownloading(VideoDownloadJobRow? job) {
+    if (job == null) {
+      throw const VideoDownloadPipelineActionRequired(
+        'The selected download job no longer exists',
+      );
+    }
+    if (!videoDownloadJobCanImportWhileDownloading(job)) {
+      throw const VideoDownloadPipelineActionRequired(
+        'Only video library tasks that are still downloading and have not '
+        'been imported yet can be played while downloading',
+      );
+    }
+  }
+
+  /// 下载阶段在租约里取走 [jobId] 挂着的边下边播请求（没有为 null）。
+  Completer<VideoDownloadEarlyImport>? _takeEarlyImportRequest(String jobId) =>
+      _earlyImportRequests.remove(jobId);
+
+  /// 以 [reason] 报错结算 [jobId] 挂着的边下边播请求（没有就什么都不做）。
+  void _failEarlyImportRequest(String jobId, String reason) {
+    final Completer<VideoDownloadEarlyImport>? request = _earlyImportRequests
+        .remove(jobId);
+    if (request != null && !request.isCompleted) {
+      request.completeError(VideoDownloadPipelineActionRequired(reason));
+    }
   }
 
   /// 改名 / 移动这条任务下好的内容（TODO-1961-c+d）：引擎侧改（做种不断），成了
@@ -2515,6 +2646,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     required bool deleteFiles,
     bool deleteBackendPayload = true,
   }) async {
+    _failEarlyImportRequest(
+      jobId,
+      'The download job was deleted before it could be imported',
+    );
     VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
     if (job == null) return;
     if (job.lifecycle != VideoDownloadJobLifecycle.completed &&
@@ -2800,6 +2935,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   Future<void> stop({Duration? drainTimeout}) async {
     _timer?.cancel();
     _timer = null;
+    for (final String jobId in _earlyImportRequests.keys.toList()) {
+      _failEarlyImportRequest(jobId, 'The download pipeline has stopped');
+    }
     final Stopwatch waited = Stopwatch()..start();
     while (_running) {
       if (drainTimeout != null && waited.elapsed >= drainTimeout) {
@@ -2859,6 +2997,13 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   }
 
   Future<void> _processWithLease(VideoDownloadJobRow job) async {
+    if (job.stage != VideoDownloadJobStage.download) {
+      // 边下边播只在下载阶段处理；任务已经往前（或退回入队）了，请求没有对象了。
+      _failEarlyImportRequest(
+        job.jobId,
+        'The download job is no longer downloading (stage ${job.stage})',
+      );
+    }
     try {
       final _VideoDownloadStage stage =
           _stageRegistry[job.stage] ??
@@ -3063,10 +3208,17 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     return magnet;
   }
 
-  Future<void> _ensureDownloadedFileRows(
+  /// 按后端文件表落 / 刷新任务的文件行（下标、种子内路径、大小）。[downloaded] = 种子
+  /// 已下完（选中的文件记 `downloaded`）；边下边播在下载途中落行时为 false，选中的
+  /// 文件记 `downloading`——文件行状态只说真话，下完那一轮再刷成 `downloaded`。
+  Future<void> _recordBackendFileRows(
     VideoDownloadJobRow job,
-    List<TorrentFileEntry> files,
-  ) async {
+    List<TorrentFileEntry> files, {
+    required bool downloaded,
+  }) async {
+    final String selectedStatus = downloaded
+        ? VideoDownloadJobFileStatus.downloaded
+        : VideoDownloadJobFileStatus.downloading;
     _ensureLeaseHeld();
     final List<VideoDownloadJobFileRow> existing = await database
         .getVideoDownloadJobFiles(job.jobId);
@@ -3090,7 +3242,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
             sizeBytes: Value<int?>(file.size),
             status: Value<String>(
               row.selected
-                  ? VideoDownloadJobFileStatus.downloaded
+                  ? selectedStatus
                   : VideoDownloadJobFileStatus.skipped,
             ),
             updatedAt: Value<int>(now),
@@ -3108,9 +3260,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
           sizeBytes: Value<int?>(file.size),
           selected: Value<bool>(!selective),
           status: Value<String>(
-            selective
-                ? VideoDownloadJobFileStatus.skipped
-                : VideoDownloadJobFileStatus.downloaded,
+            selective ? VideoDownloadJobFileStatus.skipped : selectedStatus,
           ),
           createdAt: Value<int>(now),
           updatedAt: Value<int>(now),

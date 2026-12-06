@@ -20,7 +20,7 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
 
   /// 「下载时跳过特典」：下载途中把特典文件的优先级设成 skip，并把整份文件
   /// 选择落成文件行（特典 `selected: false` + `kind: 'extra'`）。完成判定、
-  /// [VideoDownloadPipelineService._ensureDownloadedFileRows]、整理排除都按「有被跳过的行」处理它；重新
+  /// [VideoDownloadPipelineService._recordBackendFileRows]、整理排除都按「有被跳过的行」处理它；重新
   /// 投递与删除则仍当整颗 torrent（见 [_hasUserFileSelection]）。
   ///
   /// 只决定一次：任务一旦有文件行（手动选择、或上一轮已决定）就不再重判，
@@ -156,6 +156,53 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
 
   @override
   Future<void> organize(VideoDownloadJobRow job) async {
+    final List<VideoDownloadJobFileRow> rows = await _materialize(
+      job,
+      downloadFinished: true,
+    );
+    await _markFilesOrganized(rows);
+    await _advanceToSubtitle(job, rows);
+  }
+
+  /// 边下边播：下载途中把已解析出的文件提前整理进受管来源（同 [organize] 的落位，
+  /// 但文件行状态不改 organized——文件还没下完）并入库（[_OrganizedVideoImport.
+  /// admitWhileDownloading]）。不配字幕、不刮削、不推进阶段：任务留在 `download`
+  /// 阶段继续被观察，下完后 [organize] 认领已落位的文件、照常往下走。
+  @override
+  Future<void> importWhileDownloading(
+    VideoDownloadJobRow job,
+    VideoDownloadBackendBinding binding,
+    String hash,
+    List<TorrentFileEntry> files,
+  ) async {
+    await _pipeline._recordBackendFileRows(job, files, downloaded: false);
+    await _materialize(job, downloadFinished: false);
+    _pipeline._ensureLeaseHeld();
+    // 整理可能改判了任务形态（电影 ↔ 剧集）、记下了发布载荷：入库按最新的行走。
+    final VideoDownloadJobRow placed =
+        await _pipeline.database.getVideoDownloadJob(job.jobId) ??
+        (throw const VideoDownloadLeaseLost());
+    final MediaSourceRow source = await _pipeline._managedSource(placed);
+    await _pipeline._importer.admitWhileDownloading(
+      placed,
+      _OrganizedVideoImportScope.managed(source),
+    );
+  }
+
+  /// 把后端报告的文件落到受管来源里的最终位置（计划 → 落库意图 → 后端改名 +
+  /// moveStorage → 记新保存位置 → 外挂件补搬），返回落位后的文件行。
+  ///
+  /// [downloadFinished] = 整理阶段（种子已下完）；false = 边下边播在下载途中调用。
+  /// 已经落过位的不重算计划、直接认领：
+  /// - 整理阶段：计划里的文件都在最终位置且大小齐全（崩溃重放，或边下边播提前
+  ///   落过位、现在下完了）。提前入库过的任务认领不上（文件被删 / 不全）就报需处理，
+  ///   不重算计划去撞自己留下的「目标已存在」；
+  /// - 下载途中：后端里的文件名已是计划的目标名（上一次提前整理改名成功、没来得及
+  ///   写下标记）。
+  Future<List<VideoDownloadJobFileRow>> _materialize(
+    VideoDownloadJobRow job, {
+    required bool downloadFinished,
+  }) async {
     final MediaSourceRow source = await _pipeline._managedSource(job);
     final VideoDownloadBackendBinding binding = await _pipeline._binding(job);
     final String hash = job.backendTaskId ?? job.torrentHash ?? '';
@@ -164,23 +211,43 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     }
     List<VideoDownloadJobFileRow> rows = await _pipeline.database
         .getVideoDownloadJobFiles(job.jobId);
-    if (await _organizedFilesExist(rows)) {
-      // 崩溃重放：上一轮整理已经落位（moveStorage 已成），但可能没来得及记下
-      // 新的后端保存位置。来源根在本机坐标里是确定的，经映射换回后端坐标补记。
+    final bool placed = downloadFinished
+        ? await _organizedFilesExist(rows)
+        : _placedInBackend(rows, await binding.backend.listFiles(hash));
+    _pipeline._ensureLeaseHeld();
+    if (placed) {
+      // 上一轮整理已经落位，但可能没来得及记下新的后端保存位置（下载途中还可能
+      // 没来得及 moveStorage）。来源根在本机坐标里是确定的，经映射换回后端坐标补记。
       final String? remoteSourceRoot = videoDownloadLocalToRemote(
         _pipeline._effectivePathMappings(binding, sourceRoot: source.rootPath),
         source.rootPath,
       );
       if (remoteSourceRoot != null) {
+        if (!downloadFinished) {
+          // 挪到原处是空操作；改名成功、挪位置前中断的，这里补挪。
+          final TorrentStorageResult moved = await binding.backend.moveStorage(
+            hash,
+            remoteSourceRoot,
+          );
+          _pipeline._ensureLeaseHeld();
+          if (!moved.ok) {
+            throw VideoDownloadPipelineActionRequired(
+              moved.error ?? 'Backend storage move failed',
+            );
+          }
+        }
         await _pipeline._recordObservedSavePath(job, remoteSourceRoot);
       }
-      await _markFilesOrganized(rows);
       // 崩溃落在「视频已改名、外挂件还没改」之间时，重算的计划已配不上外挂件
       // （两者不在同一目录了），按整理前的位置补搬。
       await _relocateCompanionsDuringOrganize(job, binding.backend, hash);
-      rows = await _pipeline.database.getVideoDownloadJobFiles(job.jobId);
-      await _advanceToSubtitle(job, rows);
-      return;
+      return _pipeline.database.getVideoDownloadJobFiles(job.jobId);
+    }
+    if (downloadFinished && job.importedEarlyAt != null) {
+      throw const VideoDownloadPipelineActionRequired(
+        'Files placed when this task was imported early are missing or '
+        'incomplete in the video source',
+      );
     }
     final List<VideoDownloadPathMapping> mappings = _pipeline
         ._effectivePathMappings(
@@ -289,9 +356,30 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     // 打开位置都会指向一个不存在的地方（BUG-3540）。
     await _pipeline._recordObservedSavePath(job, planned.remoteSourceRoot);
     await _relocateCompanionsDuringOrganize(job, binding.backend, hash);
-    rows = await _pipeline.database.getVideoDownloadJobFiles(job.jobId);
-    await _markFilesOrganized(rows);
-    await _advanceToSubtitle(job, rows);
+    return _pipeline.database.getVideoDownloadJobFiles(job.jobId);
+  }
+
+  /// 下载途中的「已落位」判据：有落过计划的文件行，且每一行在后端里的种子内路径
+  /// 已是计划的目标名。
+  static bool _placedInBackend(
+    List<VideoDownloadJobFileRow> rows,
+    List<TorrentFileEntry> backendFiles,
+  ) {
+    final Map<int, String> nameByIndex = <int, String>{
+      for (final TorrentFileEntry file in backendFiles)
+        file.index: file.name.replaceAll(r'\', '/'),
+    };
+    bool any = false;
+    for (final VideoDownloadJobFileRow row in rows) {
+      final String? target = row.targetRelativePath;
+      final int? index = row.backendFileIndex;
+      if (target == null || row.finalAbsolutePath == null || index == null) {
+        continue;
+      }
+      any = true;
+      if (nameByIndex[index] != target.replaceAll(r'\', '/')) return false;
+    }
+    return any;
   }
 
   /// 整理阶段（持租约）里的外挂件补搬：失败只记日志，不让附属文件卡住任务。
