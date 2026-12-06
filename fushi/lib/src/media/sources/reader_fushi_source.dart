@@ -160,9 +160,19 @@ final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) async {
 /// 「继续」区判在读必须经 [classifyShelfReadStatus] 查它——阅读器落库的位置是
 /// 末页**首个可见字符**，读到最后一页 position 也永远 < duration，只看进度会把
 /// 读完的书当「在读」并显示四舍五入出的 100%。与 [bookLastReadAtProvider] 同点失效。
-final completedEpubBookKeysProvider = FutureProvider<Set<String>>((ref) async {
-  final FushiDatabase db = ref.watch(appProvider).database;
-  return db.getCompletedEpubBookKeys();
+///
+/// 订阅读完标记流（BUG-5878）：同步 / 当 host 时落地的对端标记不经任何页面的手动失效，
+/// 也要让书架角标 / 筛选与首页立即跟上；各写入点原有的 `invalidate` 仍无害（重订一次）。
+final completedEpubBookKeysProvider = FutureProvider<Set<String>>((ref) {
+  return ref.watch(_completedEpubBookKeysStreamProvider.future);
+});
+
+final _completedEpubBookKeysStreamProvider = StreamProvider<Set<String>>((ref) {
+  return ref
+      .watch(appProvider)
+      .database
+      .watchCompletedEpubBookKeys()
+      .distinct(setEquals);
 });
 
 /// bookKey → `EpubBooks.uid` 换算表（v82）。书架/首页的通货是 MediaItem

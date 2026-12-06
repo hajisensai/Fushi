@@ -1140,8 +1140,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       fushiBooksProvider(JapaneseLanguage.instance),
       (_, __) => _bumpMemberInfoRevision(),
     );
-    // 读到末尾阅读器写 completedAt、关书时该 provider 失效：同步本页的读完集，
-    // 「继续阅读」才会跳过刚读完的那本。
+    // 读完标记一变（阅读器读到末尾写 completedAt、手动标记、同步落地对端的标记——
+    // 该 provider 订阅读完标记流，BUG-5878）就同步本页的读完集：角标 / 阅读状态筛选
+    // 跟上，「继续阅读」也会跳过刚读完的那本。
     ref.listen<AsyncValue<Set<String>>>(completedEpubBookKeysProvider, (
       _,
       AsyncValue<Set<String>> next,
