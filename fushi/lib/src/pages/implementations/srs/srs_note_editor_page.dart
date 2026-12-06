@@ -421,12 +421,23 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   /// 「删除与并发修改」待裁决项的「确认删除」：与冲突中心「全部以删除为准」同一份裁决（遗留的字段冲突一并落定，
   /// 否则带字段冲突的已删笔记点了也消不掉，拍板 d6njR3G6zE）。
+  ///
+  /// 只管已删除、待裁决的笔记（[srsResolveNoteDeleteConflicts] 只动这类）；没删的笔记从顶栏删走 [_deleteNote]。
   Future<void> _confirmDelete() async {
     final SrsCollection? store = _store;
     if (store == null) return;
     await srsResolveNoteDeleteConflicts(store, <String>[
       widget.noteId!,
     ], delete: true);
+    if (!mounted) return;
+    await Navigator.of(context).maybePop();
+  }
+
+  /// 顶栏「删除」：没删的笔记直接删除（[_canDelete]）。
+  Future<void> _deleteNote() async {
+    final SrsCollection? store = _store;
+    if (store == null) return;
+    await store.deleteNote(widget.noteId!);
     if (!mounted) return;
     await Navigator.of(context).maybePop();
   }
@@ -543,7 +554,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   Future<void> _deleteWithConfirm() async {
     if (!await confirmSrsNoteDelete(context)) return;
-    await _confirmDelete();
+    await _deleteNote();
   }
 
   FushiToolbarItem? get _deleteItem => !_canDelete
