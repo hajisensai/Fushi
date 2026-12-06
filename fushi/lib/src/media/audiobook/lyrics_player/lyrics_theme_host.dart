@@ -1,11 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show rethemeFushiWithScheme;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
-    show FushiAppleDarkTier;
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_page_skin.dart';
 
 /// 歌词模式配色的**唯一注入点**：包在阅读器页面外面（路由 builder 里），歌词
 /// 模式开着时把整页（连同页面 context 弹出的菜单、侧栏、对话框、查词浮层）换成
@@ -108,28 +104,30 @@ class LyricsThemeHostState extends State<LyricsThemeHost> {
     }
   }
 
-  ThemeData _themeFor(ThemeData base) {
+  /// 整页主题按 [LyricsPageSkin.pageTheme]（MD3 封面配色 / Apple 深色档），按
+  /// (base, scheme) 缓存。
+  ThemeData _themeFor(LyricsPageSkin skin, ThemeData base) {
     if (_owner == null) return base;
     final ColorScheme? scheme = _coverScheme;
-    final bool apple = base.extension<FushiGlassTheme>()?.glassDesign == true;
-    if (!apple && scheme == null) return base;
     final ThemeData? cached = _cached;
     if (cached != null &&
         identical(base, _cacheBase) &&
         identical(scheme, _cacheScheme)) {
       return cached;
     }
+    final ThemeData? themed = skin.pageTheme(base, scheme);
+    if (themed == null) return base;
     _cacheBase = base;
     _cacheScheme = scheme;
-    // Apple 歌词页恒是深底：整页用深色档（与覆盖层控件同一份），不吃封面色。
-    return _cached = apple
-        ? FushiAppleDarkTier.darkTierOf(base)
-        : rethemeFushiWithScheme(base, scheme!);
+    return _cached = themed;
   }
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = _themeFor(Theme.of(context));
+    final ThemeData theme = _themeFor(
+      LyricsPageSkin.of(context),
+      Theme.of(context),
+    );
     _publishTheme(theme);
     return Theme(data: theme, child: widget.child);
   }

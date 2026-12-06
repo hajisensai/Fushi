@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
+
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/part_corpus_disk_guard.dart';

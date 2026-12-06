@@ -1,7 +1,11 @@
 import 'dart:ffi';
-import 'dart:io';
+
+import 'package:fushi_ffi_view/native_library.dart';
 
 import 'fushi_fsrs_bindings.dart';
+
+export 'package:fushi_ffi_view/native_library.dart'
+    show NativeLibraryUnavailableError;
 
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
 const String kFushiFsrsLibEnv = 'FUSHI_FSRS_LIB';
@@ -19,21 +23,43 @@ const String kFushiFsrsIdAuditEnv = 'FUSHI_FSRS_ID_AUDIT';
 const String kFushiFsrsIdAuditDir = 'id_audit';
 
 /// Dart 绑定期望的 C ABI 版本，与 native/fushi_fsrs/src/lib.rs 的 `ABI_VERSION` 一致。
-/// 不一致视为库不可用（不崩、不猜着调）。
+/// 不一致的库不加载（请求 / 响应形状可能已变，不猜着调），按加载失败报错。
 const int kFushiFsrsAbiVersion = 8;
 
-/// 已加载的 fushi_fsrs 原生库（fsrs-rs 的 C ABI）。
+/// fushi_fsrs 原生库的 spec（登记表 `native/crates.json`；加载规则见 [NativeLibraryLoader]）。
 ///
-/// 库缺失是**正常部署形态**（某平台没随包、CI 测试机没编），所以加载失败不抛，
-/// 而是 [tryLoad] 返回 null / [isAvailable] 为 false。与 packages/fushi_p2p 的
-/// `FushiP2p` 同一套定位规则。
+/// fushi_fsrs 是**硬依赖**（每个平台 `required: always`），五个平台 app 与无头服务端都随包，排程 / 复习库 /
+/// ID 派生都没有 Dart 回退；加载失败抛 [NativeLibraryUnavailableError]。调试构建 / 测试宿主优先加载
+/// [kFushiFsrsIdAuditDir] 下带 ID 审计的那份（[NativeDebugVariant]）。
+const NativeLibrarySpec kFushiFsrsSpec = NativeLibrarySpec.rust(
+  name: 'fushi_fsrs',
+  envVar: kFushiFsrsLibEnv,
+  abiSymbol: 'ffsrs_abi_version',
+  abiVersion: kFushiFsrsAbiVersion,
+  check: _checkBindings,
+  debugVariant: NativeDebugVariant(
+    dir: kFushiFsrsIdAuditDir,
+    optOutEnv: kFushiFsrsIdAuditEnv,
+  ),
+);
+
+/// 符号表能整份构造（缺符号抛 [ArgumentError]，加载器记成这个候选的失败原因）。
+String? _checkBindings(DynamicLibrary lib) {
+  FushiFsrsBindings(lib);
+  return null;
+}
+
+/// 已加载的 fushi_fsrs 原生库（fsrs-rs 的 C ABI）。加载经 [NativeLibraryLoader]。
 class FushiFsrs {
-  FushiFsrs._(this.bindings, this.libraryPath);
+  FushiFsrs._(LoadedNativeLibrary loaded)
+    : bindings = FushiFsrsBindings(loaded.library),
+      libraryPath = loaded.path;
 
   /// 底层 FFI 绑定（高级封装之外的逃生口）。
   final FushiFsrsBindings bindings;
 
-  /// 实际加载的路径；按系统搜索路径裸名加载时为裸名，iOS 进程内静态链接时为 null。
+  /// 实际加载的路径；按系统搜索路径裸名加载时为裸名，iOS 进程内静态链接时为 null。后台 isolate 把它交给
+  /// [load] 取回同一份库（[FushiFsrs] 不持有 `DynamicLibrary`，可随闭包发进 `Isolate.run`）。
   final String? libraryPath;
 
   /// 加载的是不是 [kFushiFsrsIdAuditDir] 下那份带 ID 审计的库（按路径判；`FUSHI_FSRS_LIB` 显式指到别处的
@@ -41,206 +67,22 @@ class FushiFsrs {
   bool get isIdAuditVariant => isIdAuditVariantPath(libraryPath);
 
   /// [path] 是不是落在 [kFushiFsrsIdAuditDir] 目录里的库文件。
-  static bool isIdAuditVariantPath(String? path) {
-    if (path == null) return false;
-    final List<String> parts = path.split(RegExp(r'[\\/]'));
-    return parts.length >= 2 && parts[parts.length - 2] == kFushiFsrsIdAuditDir;
-  }
+  static bool isIdAuditVariantPath(String? path) =>
+      NativeLibraryLoader.isVariantPath(path, kFushiFsrsSpec.debugVariant!);
 
-  /// 本进程是不是调试构建（断言开着：`flutter run` 的 debug 模式、`dart test` / `flutter test`）。profile /
-  /// release 的 AOT 产物里断言被编译掉，恒为 false。
-  static bool get isDebugBuild {
-    bool on = false;
-    assert(() {
-      on = true;
-      return true;
-    }());
-    return on;
-  }
+  /// 某个域的绑定 lookup 失败时抛的统一错误（库比绑定旧）。
+  NativeLibraryUnavailableError missingSymbols(String domain, Object error) =>
+      kFushiFsrsSpec.missingSymbols(libraryPath, domain, error);
 
-  static bool _defaultResolved = false;
   static FushiFsrs? _default;
 
-  /// 按默认规则加载一次并缓存（见 [libraryCandidates]）。
-  static FushiFsrs? get instance {
-    if (!_defaultResolved) {
-      _default = tryLoad();
-      _defaultResolved = true;
-    }
-    return _default;
-  }
+  /// 按默认规则加载一次并缓存；失败抛 [NativeLibraryUnavailableError]（之后每次访问都抛同一个）。
+  static FushiFsrs get instance =>
+      _default ??= FushiFsrs._(NativeLibraryLoader.instance(kFushiFsrsSpec));
 
-  /// 默认规则下原生库是否可用。永不抛。
-  static bool get isAvailable => instance != null;
-
-  /// 当前平台的裸库名。
-  static String defaultLibraryName() {
-    if (Platform.isWindows) return 'fushi_fsrs.dll';
-    if (Platform.isMacOS || Platform.isIOS) return 'libfushi_fsrs.dylib';
-    return 'libfushi_fsrs.so';
-  }
-
-  /// 候选路径，按优先级：
-  /// 1. 显式 [libraryPath]；
-  /// 2. 环境变量 `FUSHI_FSRS_LIB`；
-  /// 3. 仅调试构建（[debugBuild]，缺省 [isDebugBuild]）且 `FUSHI_FSRS_ID_AUDIT` 不是 `0`：本仓
-  ///    `native/fushi_fsrs/prebuilt/<平台>/id_audit/<name>`（带 ID 审计的库，[kFushiFsrsIdAuditDir]）。测试宿主从
-  ///    [currentDirectory] 向上找，调试 app 从可执行文件所在目录向上找（`flutter run` 的产物在
-  ///    `<仓库>/fushi/build/…` 里）；找不到就没有这一项，照旧用下面的普通库。发布 / profile 构建不找；
-  /// 4. 可执行文件同级（Windows / Linux 桌面包）；
-  /// 5. `bin/../lib/<name>`（无头服务端 `dart build cli` bundle）；
-  /// 6. 仅测试宿主（`dart` / `flutter_tester`，见 [isTestHost]）：从 [currentDirectory]
-  ///    向上找到的本仓 `native/fushi_fsrs/prebuilt/<平台>/<name>`（`tool/bootstrap.ps1`
-  ///    编出或复用的产物），worktree 里跑测试不必再设环境变量；
-  /// 7. 裸名（系统搜索路径）。Android 从 APK 的 native lib 目录、macOS 从
-  ///    `Contents/Frameworks`（Runner 的 `@executable_path/../Frameworks` rpath）、
-  ///    Linux 桌面从 `bundle/lib/`（`$ORIGIN/lib`）加载都走这条。
-  ///
-  /// iOS 不走候选：静态库链进主二进制，见 [tryLoad]。
-  static List<String> libraryCandidates({
-    String? libraryPath,
-    Map<String, String>? environment,
-    String? executablePath,
-    String? currentDirectory,
-    bool? debugBuild,
-  }) {
-    final String name = defaultLibraryName();
-    final Map<String, String> env = environment ?? Platform.environment;
-    final String exe = executablePath ?? Platform.resolvedExecutable;
-    final String binDir = File(exe).parent.path;
-    final String sep = Platform.pathSeparator;
-    final String? fromEnv = env[kFushiFsrsLibEnv];
-    final bool testHost = isTestHost(exe);
-    final String? prebuilt = testHost
-        ? _findRepoPrebuilt(currentDirectory ?? Directory.current.path, name)
-        : null;
-    final String? audited =
-        (debugBuild ?? isDebugBuild) && env[kFushiFsrsIdAuditEnv] != '0'
-        ? _findRepoPrebuilt(
-            testHost ? currentDirectory ?? Directory.current.path : binDir,
-            name,
-            variant: kFushiFsrsIdAuditDir,
-          )
-        : null;
-    return <String>[
-      if (libraryPath != null && libraryPath.isNotEmpty) libraryPath,
-      if (fromEnv != null && fromEnv.isNotEmpty) fromEnv,
-      if (audited != null) audited,
-      '$binDir$sep$name',
-      File('$binDir$sep..${sep}lib$sep$name').absolute.path,
-      if (prebuilt != null) prebuilt,
-      name,
-    ];
-  }
-
-  /// 进程是不是测试宿主（`dart test` / `flutter test`）。只有它才去仓库里找 prebuilt：
-  /// 正式 app 与服务端不能从当前目录的上级加载库（DLL 投毒面）。
-  static bool isTestHost(String executablePath) {
-    final String base = executablePath
-        .split(RegExp(r'[\\/]'))
-        .last
-        .toLowerCase();
-    return base == 'dart' ||
-        base == 'dart.exe' ||
-        base == 'flutter_tester' ||
-        base == 'flutter_tester.exe';
-  }
-
-  /// 从 [start] 向上找本仓的 `native/fushi_fsrs/prebuilt/<平台>/[<variant>/]<name>`。层数上限按最深的调试
-  /// 产物算：macOS 的 `fushi/build/macos/Build/Products/Debug/Fushi.app/Contents/MacOS` 离仓库根 9 层。
-  static String? _findRepoPrebuilt(
-    String start,
-    String name, {
-    String? variant,
-  }) {
-    final String? platformDir = Platform.isWindows
-        ? 'windows-x64'
-        : Platform.isMacOS
-        ? 'macos'
-        : Platform.isLinux
-        ? 'linux-x64'
-        : null;
-    if (platformDir == null) return null;
-    final String sep = Platform.pathSeparator;
-    final String leaf = variant == null ? name : '$variant$sep$name';
-    Directory dir = Directory(start).absolute;
-    for (int depth = 0; depth < 12; depth++) {
-      final File candidate = File(
-        '${dir.path}${sep}native${sep}fushi_fsrs${sep}prebuilt'
-        '$sep$platformDir$sep$leaf',
-      );
-      if (candidate.existsSync()) return candidate.path;
-      // 找到仓库根（worktree 的 `.git` 是文件）为止：本仓 worktree 嵌在主 checkout 里，
-      // 再往上找会悄悄加载主 checkout 用别的分支编出的库，掩盖「本 worktree 缺库」
-      // （原生库是硬依赖，缺了要明确失败）。
-      if (FileSystemEntity.typeSync('${dir.path}$sep.git') !=
-          FileSystemEntityType.notFound) {
-        break;
-      }
-      final Directory parent = dir.parent;
-      if (parent.path == dir.path) break;
-      dir = parent;
-    }
-    return null;
-  }
-
-  /// 按 [libraryCandidates] 顺序加载原生库；全部失败返回 null（不抛）。
-  ///
-  /// 显式给了 [libraryPath] 时**只试这一个**：调用方点名要某个文件（测试、harness），
-  /// 那个文件不能用就该报不可用，而不是悄悄换成系统里别的副本。
-  /// [environment] / [executablePath] / [currentDirectory] / [debugBuild] 仅供测试覆盖定位输入。
-  static FushiFsrs? tryLoad({
-    String? libraryPath,
-    Map<String, String>? environment,
-    String? executablePath,
-    String? currentDirectory,
-    bool? debugBuild,
-  }) {
-    try {
-      if (Platform.isIOS) {
-        // iOS 以静态库（native/fushi_ios_umbrella）链进主二进制。
-        return _bind(DynamicLibrary.process(), null);
-      }
-      final List<String> candidates =
-          libraryPath != null && libraryPath.isNotEmpty
-          ? <String>[libraryPath]
-          : libraryCandidates(
-              environment: environment,
-              executablePath: executablePath,
-              currentDirectory: currentDirectory,
-              debugBuild: debugBuild,
-            );
-      for (final String candidate in candidates) {
-        final bool isBareName =
-            !candidate.contains('/') &&
-            !candidate.contains(Platform.pathSeparator);
-        if (!isBareName && !File(candidate).existsSync()) continue;
-        final DynamicLibrary lib;
-        try {
-          lib = DynamicLibrary.open(candidate);
-        } on ArgumentError {
-          continue; // 打不开（架构不符 / 依赖缺失 / 系统路径没有）：试下一个。
-        }
-        final FushiFsrs? loaded = _bind(lib, candidate);
-        if (loaded != null) return loaded;
-      }
-      return null;
-    } on Object {
-      // 任何意外（文件系统异常等）都只意味着「不可用」，绝不抛给调用方。
-      return null;
-    }
-  }
-
-  static FushiFsrs? _bind(DynamicLibrary lib, String? path) {
-    final FushiFsrsBindings bindings;
-    try {
-      bindings = FushiFsrsBindings(lib);
-    } on ArgumentError {
-      return null; // 缺符号：不是这个库 / 版本太老。
-    }
-    if (bindings.ffsrs_abi_version() != kFushiFsrsAbiVersion) {
-      return null; // ABI 不符：请求 / 响应形状可能已变，宁可不可用。
-    }
-    return FushiFsrs._(bindings, path);
-  }
+  /// 加载原生库（[libraryPath] 显式给了就只试这一个：测试、harness、后台 isolate 取回主 isolate 那一份）；
+  /// 失败抛 [NativeLibraryUnavailableError]。
+  static FushiFsrs load({String? libraryPath}) => FushiFsrs._(
+    NativeLibraryLoader.load(kFushiFsrsSpec, libraryPath: libraryPath),
+  );
 }

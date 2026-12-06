@@ -5,16 +5,15 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_browser/web_browser_suggestions.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 联想下拉弹出的方向：顶栏往下、底栏往上。
 enum WebBrowserSuggestionsDirection { down, up }
@@ -244,7 +243,6 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar> {
     final bool up = widget.direction == WebBrowserSuggestionsDirection.up;
     final RenderObject? box = _box.currentContext?.findRenderObject();
     final double width = box is RenderBox && box.hasSize ? box.size.width : 360;
-    final ThemeData theme = Theme.of(context);
     return CompositedTransformFollower(
       link: _link,
       showWhenUnlinked: false,
@@ -258,9 +256,7 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar> {
           child: Material(
             key: const ValueKey<String>('web-browser-suggestions'),
             elevation: 3,
-            color: isGlassDesign(context)
-                ? appleColorsOf(context).secondaryGroupedBackground
-                : theme.colorScheme.surfaceContainer,
+            color: FushiRoleColors.of(context).groupedSurface,
             borderRadius: FushiBorderRadius.menu,
             clipBehavior: Clip.antiAlias,
             child: ConstrainedBox(
@@ -281,13 +277,8 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar> {
 
   Widget _buildDisplay(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final Color fill = glass
-        ? appleColorsOf(context).tertiaryFill
-        : theme.colorScheme.surfaceContainerHighest;
-    final Color dim = glass
-        ? appleColorsOf(context).secondaryLabel
-        : theme.colorScheme.onSurfaceVariant;
+    final Color fill = FushiRoleColors.of(context).inputFill;
+    final Color dim = FushiRoleColors.of(context).secondaryLabel;
     final Uri? url = widget.url;
     final TextStyle base = theme.textTheme.bodyMedium ?? const TextStyle();
     final Widget text;

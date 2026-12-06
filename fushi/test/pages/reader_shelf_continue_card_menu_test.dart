@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/shell_layout.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 class _RecordingAppModel extends AppModel {
   _RecordingAppModel() : super(testPlatformServices());
@@ -110,7 +111,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -149,11 +150,13 @@ void main() {
       selectedTagIdsProvider.overrideWith((ref) => const <int>{}),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookClientLoader: () async => null,
+            ),
           ),
         ),
       ),

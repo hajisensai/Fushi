@@ -12,6 +12,8 @@ import 'package:fushi_audio/src/audiobook/srt_book_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'managed_content_sink_fake.dart';
+
 /// BUG-1678 / BUG-1679：「只重新导入音频和字幕」之后音频不响、偶尔能响就乱跳页。
 ///
 /// 两条根因都在重新导入这一条路径上，且修法都是**改数据结构让错的用法写不出来**，
@@ -66,6 +68,7 @@ void main() {
       final File a = writeSource('01.mp3', 'AAA');
 
       final List<String> got = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[a.path],
       );
@@ -86,6 +89,7 @@ void main() {
     () async {
       final Directory dir = persistDir();
       final List<String> first = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[
           writeSource('01.mp3', 'AAA').path,
@@ -96,6 +100,7 @@ void main() {
       // 「沿用现有音频」= 把落地后的路径原样喂回来。旧的两步写法在这里会先把它们
       // 删掉，再去读已不存在的文件而抛 FileSystemException。
       final List<String> again = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         first,
       );
@@ -115,6 +120,7 @@ void main() {
     () async {
       final Directory dir = persistDir();
       final List<String> first = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[
           writeSource('01.mp3', 'AAA').path,
@@ -125,6 +131,7 @@ void main() {
 
       // 混合：留下第一个，把第二个换掉。三种情况（全换/全留/混合）同一条路径。
       final List<String> mixed = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[first.first, fresh.path],
       );
@@ -178,17 +185,17 @@ void main() {
     await repo.replaceAlignment(
       bookKey: 'Demo',
       format: 'srt',
-      path: '/persist/a.srt',
+      path: rootRegistry.toStored('/persist/a.srt'),
     );
 
     // 只换字幕（不带音频）—— 正是用户走的那条路径。
     await repo.replaceAlignment(
       bookKey: 'Demo',
       format: 'srt',
-      path: '/persist/new.srt',
+      path: rootRegistry.toStored('/persist/new.srt'),
     );
 
-    final Audiobook after = (await repo.findByBookKey('Demo'))!;
+    final Audiobook after = (await repo.registrationForBook('Demo'))!;
     expect(
       after.audioPaths,
       equals(<String>['/persist/01.mp3']),
@@ -202,14 +209,14 @@ void main() {
     await repo.replaceAlignment(
       bookKey: 'Demo',
       format: 'srt',
-      path: '/persist/a.srt',
+      path: rootRegistry.toStored('/persist/a.srt'),
     );
     await repo.replaceAudio(
       bookKey: 'Demo',
       audioPaths: <String>['/persist/01.mp3'],
     );
 
-    final Audiobook after = (await repo.findByBookKey('Demo'))!;
+    final Audiobook after = (await repo.registrationForBook('Demo'))!;
     expect(after.alignmentFormat, 'srt');
     expect(after.alignmentPath, '/persist/a.srt', reason: '换音频不得清空字幕');
   });
@@ -221,7 +228,7 @@ void main() {
       await repo.replaceAlignment(
         bookKey: 'Demo',
         format: 'srt',
-        path: '/persist/a.srt',
+        path: rootRegistry.toStored('/persist/a.srt'),
       );
       await repo.replaceAudio(
         bookKey: 'Demo',
@@ -230,7 +237,7 @@ void main() {
 
       await repo.ensureAudiobook('Demo');
 
-      final Audiobook after = (await repo.findByBookKey('Demo'))!;
+      final Audiobook after = (await repo.registrationForBook('Demo'))!;
       expect(after.alignmentPath, '/persist/a.srt');
       expect(after.audioPaths, equals(<String>['/persist/01.mp3']));
     },
@@ -294,7 +301,7 @@ void main() {
     await repo.replaceAlignment(
       bookKey: 'Demo',
       format: 'srt',
-      path: '/persist/new.srt',
+      path: rootRegistry.toStored('/persist/new.srt'),
     );
     await repo.writeHealth(
       bookKey: 'Demo',

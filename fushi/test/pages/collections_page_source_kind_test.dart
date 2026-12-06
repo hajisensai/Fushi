@@ -14,6 +14,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-1120：收藏夹页四值来源穷尽展示（widget 级）。
 ///
@@ -60,7 +61,9 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    appModel = AppModel(testPlatformServices())..wireDatabaseForTesting(db);
+    appModel = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..wirePreferencesForTesting(prefs);
   });
 
   tearDown(() async {
@@ -112,7 +115,7 @@ void main() {
   Widget buildPage() => ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
-      child: const MaterialApp(home: CollectionsPage()),
+      child: withShortcutScope(const MaterialApp(home: CollectionsPage())),
     ),
   );
 

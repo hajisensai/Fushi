@@ -17,7 +17,7 @@ MusicTrackRow _row(
   int ms = 60000,
 }) => MusicTrackRow(
   trackUid: uid,
-  path: path,
+  path: rootRegistry.toStored(path),
   title: 'Song $uid',
   discNo: disc,
   trackNo: no,

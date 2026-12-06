@@ -32,7 +32,6 @@ class _AppleSrsTip extends StatelessWidget {
     required this.icon,
     required this.body,
     this.title,
-    this.tint,
     this.actions = const <_AppleSrsTipAction>[],
   });
 
@@ -40,8 +39,6 @@ class _AppleSrsTip extends StatelessWidget {
   final String? title;
   final String body;
 
-  /// 图标色；null = 强调色（引擎不可用这类警示传 destructive）。
-  final Color? tint;
   final List<_AppleSrsTipAction> actions;
 
   @override
@@ -86,7 +83,7 @@ class _AppleSrsTip extends StatelessWidget {
             FushiIcon(
               icon,
               size: (m.desktop ? 22 : 30) * s,
-              color: tint ?? apple.accent,
+              color: apple.accent,
             ),
             Expanded(
               child: Column(
@@ -159,7 +156,6 @@ List<Widget> _appleSrsDeckBanners(
   required VoidCallback onKeepLegacyLimitCards,
   required VoidCallback onAcceptLimitAnswers,
 }) {
-  final FushiAppleColors apple = appleColorsOf(context);
   return <Widget>[
     if (showImportTasks)
       const SrsImportTasksBar(key: ValueKey<String>('srs-import-tasks')),
@@ -208,13 +204,6 @@ List<Widget> _appleSrsDeckBanners(
         key: const ValueKey<String>('srs-join-provisional'),
         icon: FushiIcons.cloudSync,
         body: t.srs_sync_join_provisional_hint,
-      ),
-    if (!data.store.canSchedule)
-      _AppleSrsTip(
-        key: const ValueKey<String>('srs-engine-missing'),
-        icon: FushiIcons.warning,
-        tint: apple.destructive,
-        body: t.srs_engine_unavailable,
       ),
     if (data.totalCards == 0)
       _AppleSrsTip(

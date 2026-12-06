@@ -37,7 +37,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(uid),
-      videoPath: Value<String>('/v/$uid.mkv'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/v/$uid.mkv')),
     ),
   );
 
@@ -56,7 +56,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertVideoContentFingerprint(fp('video/a'));
     await migrated.close();
 

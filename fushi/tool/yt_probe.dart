@@ -1,6 +1,6 @@
 // TODO-1000 诊断脚本（不入库长期用）：测 youtube_explode androidVr 解析在本机是 direct 挂死
 // 还是要走代理。分别用直连 client 和代理 client 跑 videos.get + getManifest，打印各步耗时/错误。
-// 运行：dart run tool/yt_probe.dart
+// 运行：dart tool/yt_probe.dart
 import 'dart:io';
 
 import 'package:http/io_client.dart';

@@ -4,59 +4,46 @@ import 'package:test/test.dart';
 
 /// TODO-744: 查词音频「要等一会才出来」= 真实串行 IO 叠加。这一组源码守卫钉住
 /// 三处复用优化，防止回归到「每次都重新建」的慢路径：
-///   ③ FushiRemoteLookupClient 共用单个缓存的 http.Client（复用 TLS 连接）。
+///   ③ 远端查词复用 keep-alive 连接（互联请求走通道层共享明文 client；远端发音
+///     字节走 AppModel 的单个缓存 client）。
 ///   ① Android TtsChannelHandler 复用单个 MediaPlayer（reset 而非每次 new）。
 ///   ④（行为测试见 local_audio_db_blob_skip_test）本地 blob 已存在即跳过重写。
 String _read(String path) => File(path).readAsStringSync();
 
 void main() {
-  group('③ remote lookup http.Client is cached & shared', () {
-    final String src = _read('lib/src/models/app_model.dart');
+  group('③ remote lookup connections are reused', () {
+    final String src = _read('lib/src/sync/sync_host_assembly.dart');
     final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
 
-    test('a single http.Client is lazily cached, not new per lookup', () {
+    // 互联请求（远端查词 / 查音频 URL / 制卡转发 / 服务端词典目录）的 keep-alive
+    // 复用已下沉到互联通道层：每条通道租用进程级共享的那一份明文 client，行为由
+    // test/sync/interconnect_host_channel_test.dart 的共享租约用例钉住。AppModel 这边
+    // 只剩一件事要守：它不再给这些功能 client 塞自己的 client（塞了就绕开共享出口）。
+    test('interconnect clients get no client from AppModel', () {
       expect(
-        src,
-        contains('http.Client? _remoteLookupHttpClient'),
-        reason: 'the client must be a cached field, not a local',
-      );
-      // The shared client is an IOClient over one HttpClient carrying the
-      // interconnect connect timeout (pending-mine relay work); still exactly
-      // one lazily created client.
-      expect(
-        flat,
-        contains('_remoteLookupHttpClient ??= IOClient('),
-        reason: 'lazy-init exactly one client and reuse it',
-      );
-    });
-
-    test('all remote call sites pass the shared client in', () {
-      // Every consumer that opens a keep-alive connection to a paired host must
-      // receive the cached client so it does not fall back to its own
-      // per-instance http.Client(). PR#343 added a third consumer — the
-      // 「制卡到服务端」forwarder (FushiRemoteMiningClient) — which correctly
-      // reuses the same cached client, so the count is 3, not 2. Bumping this
-      // keeps the invariant exact (one shared client, everyone reuses it): the
-      // mining client threads _remoteLookupClient in exactly like the dictionary
-      // and audio lookups, never new-ing up its own. PR#3147 added a fourth: the
-      // server-dictionary catalog's InterconnectPostTransport reuses it too.
-      final int passes = RegExp(
-        r'httpClient:\s*_remoteLookupClient',
-      ).allMatches(src).length;
-      expect(
-        passes,
-        4,
+        RegExp(r'httpClient:\s*_remote').allMatches(src),
+        isEmpty,
         reason:
-            'dictionary + audio lookups + server-mining forwarder + '
-            'server-dictionary catalog transport all reuse the one cached client',
+            'interconnect lookups / mining / catalog lease the channel-level '
+            'shared plain client; AppModel must not hand them its own',
       );
     });
 
-    test('the cached client is closed on dispose', () {
+    // 下载远端发音字节（Forvo / jpod / 远端查词解析出的 http(s) URL）不是互联请求，
+    // 仍是 AppModel 自己的一个缓存 client：进程级槽位懒建一次、全程复用，随进程
+    // 生命周期收尾（dispose 不手写 close，见 app_model_dispose_ratchet_test）。
+    test('the remote audio byte client is one process-lifetime slot', () {
       expect(
         flat,
-        contains('_remoteLookupHttpClient?.close()'),
-        reason: 'the reused client must be released on dispose',
+        contains('OwnedSlot<http.Client> _remoteAudioHttpClientSlot'),
+        reason: 'the client must be a cached slot, not a local',
+      );
+      expect(
+        flat,
+        contains(
+          '_remoteAudioHttpClientSlot.obtain( _context.processLifetime,',
+        ),
+        reason: 'lazy-init exactly one client, owned by the process lifetime',
       );
     });
   });

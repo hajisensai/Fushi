@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive.dart' as archive;
 import 'package:archive/archive_io.dart' as archive_io;
 import 'package:async_zip/async_zip.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:material_ui/material_ui.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:path/path.dart' as path;
@@ -115,14 +115,14 @@ Future<void> prepareDirectoryYomichanFormat(
   final sendPort = params.sendPort;
 
   // Try fast native FFI extraction first
-  await Isolate.run(() {
+  await runIsolateWithRoots(() {
     extractZipArchiveSync(File(filePath), Directory(dirPath));
   });
 
   // If native FFI produced nothing, fall back to Dart archive
   final extracted = Directory(dirPath).listSync();
   if (extracted.isEmpty) {
-    await Isolate.run(() {
+    await runIsolateWithRoots(() {
       final port = sendPort;
       final input = archive_io.InputFileStream(filePath);
       final zip = archive.ZipDecoder().decodeBuffer(input);

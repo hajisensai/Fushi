@@ -473,7 +473,7 @@ class SubdlClient implements VideoSubtitleProvider {
         fileName: picked.fileName,
         language: candidate.language,
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       throw _failure('download', error);
     }
   }

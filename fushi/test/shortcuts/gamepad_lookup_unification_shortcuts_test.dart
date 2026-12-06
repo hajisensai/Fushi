@@ -6,6 +6,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 2026-11-22 手柄查词统一（docs/specs/2026-11-22-gamepad-lookup-unification-design.md）
 /// 在快捷键层的后果：
@@ -101,14 +102,17 @@ void main() {
         ], reason: '${action.key}：键盘通道不动');
       }
       expect(
-        registry.resolveGamepad(
-          GamepadButton.select,
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          GamepadShortcutInput(GamepadButton.select),
         ),
         isNull,
       );
       expect(
-        registry.resolveGamepad(GamepadButton.a, scope: ShortcutScope.reader),
+        registry.resolve(
+          ShortcutSurface.reader,
+          GamepadShortcutInput(GamepadButton.a),
+        ),
         isNull,
       );
     });
@@ -124,9 +128,9 @@ void main() {
         }),
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.select,
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          GamepadShortcutInput(GamepadButton.select),
         ),
         ShortcutAction.videoTogglePlayPause,
       );
@@ -179,9 +183,9 @@ void main() {
       expect(out.containsKey(futureKey), isTrue);
       // 别的动作照常装载（F7 没被挪给任何视频动作）。
       expect(
-        registry.resolveGamepad(
-          GamepadButton.thumbRight,
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          GamepadShortcutInput(GamepadButton.thumbRight),
         ),
         isNull,
       );

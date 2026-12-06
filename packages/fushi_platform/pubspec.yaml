@@ -11,6 +11,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # 编程错误的声明类型（ContractError，BUG-5657 / BUG-5817）。
+  fushi_failures:
+    path: ../fushi_failures
 
 dev_dependencies:
   flutter_test:

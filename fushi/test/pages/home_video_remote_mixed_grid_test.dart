@@ -1,11 +1,13 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -22,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/video_header_more.dart';
@@ -32,6 +35,8 @@ import '../helpers/video_header_more.dart';
 ///  ③ 「显示远端条目」开关关闭 → 占位卡全部不渲染；
 ///  ④ 远端目录拉取失败 → 占位卡不出现，只剩本地卡（离线=只剩本地）。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -118,10 +123,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/list-1'),
         title: Value('List One'),
-        videoPath: Value('/abs/list-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/list-1.mp4')),
       ),
     );
 
@@ -150,10 +155,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     // 一本本地视频 + 一条远端占位，验证两者同网格混排。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -210,10 +215,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/dup'),
         title: Value('Local Dup'),
-        videoPath: Value('/abs/dup.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/dup.mp4')),
       ),
     );
 
@@ -249,10 +254,10 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await prefs.setShowRemoteEntries(false);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -282,10 +287,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -312,17 +317,17 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-hit'),
         title: Value('Local Sakamoto'),
-        videoPath: Value('/abs/local-hit.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-hit.mp4')),
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-miss'),
         title: Value('Local Other'),
-        videoPath: Value('/abs/local-miss.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-miss.mp4')),
       ),
     );
 
@@ -385,7 +390,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -394,7 +399,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -409,7 +414,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -417,7 +422,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }
 
@@ -433,7 +438,7 @@ class _ThrowingRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -442,7 +447,7 @@ class _ThrowingRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -457,7 +462,7 @@ class _ThrowingRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -465,6 +470,6 @@ class _ThrowingRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

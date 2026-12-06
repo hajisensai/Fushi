@@ -9,6 +9,7 @@ import 'package:fushi/src/mining/web_mine_queue_store.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 「看完再制卡」的暂存队列（在线视频，见 `VideoOnlineMiningMode.deferred`）。
 ///
@@ -28,7 +29,7 @@ class VideoMineQueue {
   /// 暂存根目录（`<support>/video_mine_queue`），每行一个 `<id>/` 子目录。
   final Directory root;
 
-  static const String dirName = 'video_mine_queue';
+  static final String dirName = AppStorageArea.videoMineQueue.relativePath;
   static const String _metaFile = 'meta.json';
 
   WebMineQueueStore get _store => WebMineQueueStore(db);
@@ -73,6 +74,7 @@ class VideoMineQueue {
         coverFile: cover,
         audioFile: audio,
         synchronizedVideo: context.synchronizedVideo,
+        subtitleTracks: context.subtitleTracks,
       );
       await File(
         p.join(dir.path, _metaFile),
@@ -229,6 +231,7 @@ class VideoMineQueue {
     final AnkiMiningContext context = AnkiMiningContext(
       sentence: row.sentence,
       cueSentence: row.cueSentence,
+      subtitleTracks: meta.subtitleTracks,
       documentTitle: meta.documentTitle,
       coverPath: coverPath,
       sentenceAudioPath: audioPath,
@@ -458,6 +461,7 @@ class VideoMineStagedMeta {
     this.bookTitleTag,
     this.collectionTag,
     this.seriesTitle,
+    this.subtitleTracks,
     this.coverFile,
     this.audioFile,
     this.synchronizedVideo = false,
@@ -488,6 +492,7 @@ class VideoMineStagedMeta {
       bookTitleTag: str('bookTitleTag'),
       collectionTag: str('collectionTag'),
       seriesTitle: str('seriesTitle'),
+      subtitleTracks: SubtitleTrackTexts.fromJson(json['subtitleTracks']),
       coverFile: str('coverFile'),
       audioFile: str('audioFile'),
       synchronizedVideo: json['synchronizedVideo'] == true,
@@ -513,6 +518,10 @@ class VideoMineStagedMeta {
   /// 出处的上一级（系列原名，[AnkiMiningContext.seriesTitle]）；旧暂存卡没有这个键 = null。
   final String? seriesTitle;
 
+  /// 制卡句时间窗内主 / 副字幕原文（[AnkiMiningContext.subtitleTracks]）；旧暂存卡没有
+  /// 这个键 = null。
+  final SubtitleTrackTexts? subtitleTracks;
+
   /// 暂存目录里的媒体文件名（null = 这张卡本来就没有这项媒体）。
   final String? coverFile;
   final String? audioFile;
@@ -535,11 +544,13 @@ class VideoMineStagedMeta {
     String? coverFile,
     String? audioFile,
     bool? synchronizedVideo,
+    SubtitleTrackTexts? subtitleTracks,
   }) => VideoMineStagedMeta(
     documentTitle: documentTitle,
     bookTitleTag: bookTitleTag,
     collectionTag: collectionTag,
     seriesTitle: seriesTitle,
+    subtitleTracks: subtitleTracks ?? this.subtitleTracks,
     coverFile: coverFile ?? this.coverFile,
     audioFile: audioFile ?? this.audioFile,
     synchronizedVideo: synchronizedVideo ?? this.synchronizedVideo,
@@ -559,6 +570,9 @@ class VideoMineStagedMeta {
     'bookTitleTag': bookTitleTag,
     'collectionTag': collectionTag,
     'seriesTitle': seriesTitle,
+    if (subtitleTracks case final SubtitleTrackTexts tracks
+        when !tracks.isEmpty)
+      'subtitleTracks': tracks.toJson(),
     'coverFile': coverFile,
     'audioFile': audioFile,
     'synchronizedVideo': synchronizedVideo,

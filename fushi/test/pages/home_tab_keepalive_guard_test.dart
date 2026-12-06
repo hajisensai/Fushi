@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_history/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -121,7 +123,7 @@ void main() {
     expect(deps, isNonNegative);
     final String depsBody = dictSrc.substring(
       deps,
-      dictSrc.indexOf('void deactivate()', deps),
+      dictSrc.indexOf('\n  }', deps),
     );
     expect(
       depsBody.contains('SectionVisibility.of(context)') &&

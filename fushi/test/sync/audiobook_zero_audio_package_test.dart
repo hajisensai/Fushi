@@ -62,19 +62,23 @@ Future<void> _seedHealthyBook(FushiDatabase db, Directory root) async {
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: 'ttu-99',
-      audioRoot: Value(root.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioRoot: Value(rootRegistry.toStored(root.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       alignmentFormat: 'srt',
-      alignmentPath: alignment.path,
+      alignmentPath: rootRegistry.toStored(alignment.path),
     ),
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
-      uid: 'srt-99',
+      uid: 'srtbook_epub_ttu-99',
       title: 'Healthy',
-      audioRoot: Value(root.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: alignment.path,
+      audioRoot: Value(rootRegistry.toStored(root.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
+      srtPath: rootRegistry.toStored(alignment.path),
       importedAt: 9,
       bookKey: const Value('ttu-99'),
     ),
@@ -109,18 +113,18 @@ Future<void> _seedFolderModeBookWithoutAudio(
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: 'ttu-88',
-      audioRoot: Value(audioRoot.path),
+      audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
       alignmentFormat: 'srt',
-      alignmentPath: alignment.path,
+      alignmentPath: rootRegistry.toStored(alignment.path),
     ),
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
-      uid: 'srt-88',
+      uid: 'srtbook_epub_ttu-88',
       title: 'Folder mode',
-      audioRoot: Value(audioRoot.path),
-      srtPath: alignment.path,
-      coverPath: Value(cover.path),
+      audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
+      srtPath: rootRegistry.toStored(alignment.path),
+      coverPath: Value(rootRegistry.toStored(cover.path)),
       importedAt: 8,
       bookKey: const Value('ttu-88'),
     ),
@@ -145,7 +149,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: db)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-88',
-            srtBookUid: 'srt-88',
+            srtBookUid: 'srtbook_epub_ttu-88',
             outputFile: File(p.join(temp.path, 'zero.fushiaudio')),
           );
 
@@ -184,7 +188,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-88',
-            srtBookUid: 'srt-88',
+            srtBookUid: 'srtbook_epub_ttu-88',
             outputFile: File(p.join(temp.path, 'zero.fushiaudio')),
           );
 
@@ -199,7 +203,7 @@ void main() {
 
       // 关键：对端绝不能只拿到字幕/对齐而把 audioPathsJson 写成 []。
       expect(await targetDb.getAllAudiobooks(), isEmpty);
-      expect(await targetDb.getSrtBookByUid('srt-88'), isNull);
+      expect(await targetDb.getSrtBookByUid('srtbook_epub_ttu-88'), isNull);
     });
 
     test('导入：纯字幕书零音频仍合法放行（standalone 本来就可以没有音频）', () async {
@@ -221,7 +225,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-text-only',
           title: 'Subtitles only',
-          srtPath: subs.path,
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 9,
           bookKey: const Value(''),
         ),
@@ -263,8 +267,8 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-lost-audio',
           title: 'Lost audio',
-          audioRoot: Value(dir.path), // 声明了，但目录里没有任何音频文件
-          srtPath: subs.path,
+          audioRoot: Value(rootRegistry.toStored(dir.path)), // 声明了，但目录里没有任何音频文件
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 9,
           bookKey: const Value(''),
         ),
@@ -298,7 +302,7 @@ void main() {
 
       expect(
         await audiobookAudioIsIntact(
-          audioPathsJson: jsonEncode(<String>[track.path]),
+          audioPathsJson: rootRegistry.toStoredAll(<String>[track.path]),
           audioRoot: null,
         ),
         isTrue,
@@ -306,7 +310,7 @@ void main() {
       track.deleteSync();
       expect(
         await audiobookAudioIsIntact(
-          audioPathsJson: jsonEncode(<String>[track.path]),
+          audioPathsJson: rootRegistry.toStoredAll(<String>[track.path]),
           audioRoot: null,
         ),
         isFalse,
@@ -320,7 +324,10 @@ void main() {
       addTearDown(() => temp.delete(recursive: true));
 
       expect(
-        await audiobookAudioIsIntact(audioPathsJson: '[]', audioRoot: null),
+        await audiobookAudioIsIntact(
+          audioPathsJson: const <StoredPath>[],
+          audioRoot: null,
+        ),
         isFalse,
         reason: '空清单曾被书架断链判据当成「没问题」，同步侧不能重复这个错',
       );
@@ -384,7 +391,7 @@ void main() {
       final File healthy = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-99',
-            srtBookUid: 'srt-99',
+            srtBookUid: 'srtbook_epub_ttu-99',
             outputFile: File(p.join(temp.path, 'healthy.fushiaudio')),
           );
 
@@ -414,7 +421,7 @@ void main() {
         reason: 'cue 写失败时 Audiobooks 行必须跟着回滚',
       );
       expect(
-        await targetDb.getSrtBookByUid('srt-99'),
+        await targetDb.getSrtBookByUid('srtbook_epub_ttu-99'),
         isNull,
         reason: 'cue 写失败时 SrtBooks 行必须跟着回滚',
       );

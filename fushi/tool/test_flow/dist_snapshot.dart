@@ -5,11 +5,14 @@
 /// stash stack (shared by every worktree) and HEAD are never touched.
 ///
 /// The secret rule (docs/specs/2026-10-24-distributed-unit-tests.md §1): the
-/// skip-worktree files (`tool/setup_worktree.ps1` copies the real OAuth / log
-/// upload secrets into them) carry no skip-worktree bit in a fresh index, so
-/// a plain `git add -A` would put the real values into the snapshot and push
-/// them to another machine. They are excluded from the add, and the finished
-/// tree is checked blob by blob against HEAD before anything leaves the box.
+/// real baked-in secrets live in gitignored `*_secret.dart` files, which
+/// `git add -A` never picks up (the worker generates empty ones from their
+/// templates, fushi/tool/baked_secrets.dart). A skip-worktree file -- the
+/// scheme those secrets used before 2026-12-02, and still possible for any
+/// other local override -- carries no skip-worktree bit in a fresh index, so a
+/// plain `git add -A` would ship its local content; skip-worktree files are
+/// excluded from the add, and the finished tree is checked blob by blob
+/// against HEAD before anything leaves the box.
 library;
 
 import 'dart:io';
@@ -45,27 +48,35 @@ class DistSnapshotError implements Exception {
   String toString() => 'DistSnapshotError: $message';
 }
 
-typedef GitRunner =
-    Future<ProcessResult> Function(
-      List<String> args, {
-      Map<String, String>? environment,
-    });
+/// A checkout's top level ([root]), running `git` there.
+///
+/// A class with a `git` method rather than a function value: every call site
+/// reads `repo.git(<String>[…])`, so the git-entry guard
+/// (fushi/test/tools/git_entry_env_test.dart) reads its argument list by name.
+/// A function value runs under whatever name it was bound to, and a call site
+/// with a name that does not say git is never scanned.
+class GitCheckout {
+  const GitCheckout(this.root);
 
-/// `git` in [repoRoot] (top level of the checkout).
-GitRunner gitIn(String repoRoot) =>
-    (List<String> args, {Map<String, String>? environment}) => Process.run(
-      'git',
-      args,
-      workingDirectory: repoRoot,
-      environment: environment,
-    );
+  final String root;
+
+  Future<ProcessResult> git(
+    List<String> args, {
+    Map<String, String>? environment,
+  }) => Process.run(
+    'git',
+    args,
+    workingDirectory: root,
+    environment: environment,
+  );
+}
 
 Future<String> _git(
-  GitRunner git,
+  GitCheckout repo,
   List<String> args, {
   Map<String, String>? environment,
 }) async {
-  final ProcessResult r = await git(args, environment: environment);
+  final ProcessResult r = await repo.git(args, environment: environment);
   if (r.exitCode != 0) {
     throw DistSnapshotError(
       'git ${args.join(' ')} failed (${r.exitCode}): '
@@ -77,8 +88,8 @@ Future<String> _git(
 
 /// Paths (repo-relative, `/`-separated) whose index entry has the
 /// skip-worktree bit (`git ls-files -v` tag `S`).
-Future<List<String>> skipWorktreePaths(GitRunner git) async {
-  final String out = await _git(git, <String>['ls-files', '-v']);
+Future<List<String>> skipWorktreePaths(GitCheckout repo) async {
+  final String out = await _git(repo, <String>['ls-files', '-v']);
   return <String>[
     for (final String line in out.split('\n'))
       if (line.startsWith('S ')) line.substring(2).trim(),
@@ -88,28 +99,33 @@ Future<List<String>> skipWorktreePaths(GitRunner git) async {
 /// Builds the snapshot. [scratchDir] holds the temporary index and is left
 /// to the caller to delete.
 Future<DistSnapshot> createDistSnapshot(
-  GitRunner git, {
+  GitCheckout repo, {
   required Directory scratchDir,
 }) async {
-  final List<String> protectedPaths = await skipWorktreePaths(git);
-  final String head = await _git(git, <String>['rev-parse', 'HEAD']);
-  final String headTree = await _git(git, <String>['rev-parse', 'HEAD^{tree}']);
+  final List<String> protectedPaths = await skipWorktreePaths(repo);
+  final String head = await _git(repo, <String>['rev-parse', 'HEAD']);
+  final String headTree = await _git(repo, <String>[
+    'rev-parse',
+    'HEAD^{tree}',
+  ]);
 
   final Map<String, String> env = <String, String>{
     'GIT_INDEX_FILE': '${scratchDir.absolute.path}/dist.index',
   };
-  await _git(git, <String>['read-tree', 'HEAD'], environment: env);
-  await _git(git, <String>[
+  await _git(repo, <String>['read-tree', 'HEAD'], environment: env);
+  await _git(repo, <String>[
     'add',
     '-A',
     '--',
     ':/',
     for (final String path in protectedPaths) ':(top,exclude,literal)$path',
   ], environment: env);
-  final String tree = await _git(git, <String>['write-tree'], environment: env);
+  final String tree = await _git(repo, <String>[
+    'write-tree',
+  ], environment: env);
 
   await verifySnapshotKeepsHeadSecrets(
-    git,
+    repo,
     tree: tree,
     protectedPaths: protectedPaths,
   );
@@ -124,7 +140,7 @@ Future<DistSnapshot> createDistSnapshot(
     );
   }
   final String commit = await _git(
-    git,
+    repo,
     <String>['commit-tree', tree, '-p', head, '-m', 'dist_test snapshot'],
     environment: <String, String>{
       // Fixed identity: the snapshot never lands on a branch, and a missing
@@ -147,18 +163,18 @@ Future<DistSnapshot> createDistSnapshot(
 /// Throws unless every [protectedPaths] entry has the same blob (or the same
 /// absence) in [tree] as in HEAD. The last gate before a push.
 Future<void> verifySnapshotKeepsHeadSecrets(
-  GitRunner git, {
+  GitCheckout repo, {
   required String tree,
   required List<String> protectedPaths,
 }) async {
   for (final String path in protectedPaths) {
-    final ProcessResult inHead = await git(<String>[
+    final ProcessResult inHead = await repo.git(<String>[
       'rev-parse',
       '--verify',
       '--quiet',
       'HEAD:$path',
     ]);
-    final ProcessResult inTree = await git(<String>[
+    final ProcessResult inTree = await repo.git(<String>[
       'rev-parse',
       '--verify',
       '--quiet',

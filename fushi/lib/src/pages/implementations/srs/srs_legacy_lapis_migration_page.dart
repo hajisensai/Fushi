@@ -22,7 +22,6 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -117,7 +116,7 @@ class _SrsLegacyLapisMigrationPageState
         _unavailable = false;
         _loading = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsLegacyLapisMigration.load', e, stack);
       // 读失败不能显示成「没有可迁移的」：同样给说明与「重试」。
       if (mounted) {
@@ -135,19 +134,12 @@ class _SrsLegacyLapisMigrationPageState
   ) async {
     if (_busy) return;
     setState(() => _busy = true);
-    // 刷新信号先取出来：写库途中用户可能已经返回（本页销毁后不能再碰 ref），写成功了其它页面
-    // （牌组列表 / 笔记类型 / 浏览）照样要重读。
-    final StateController<int> revision = ref.read(
-      srsRevisionProvider.notifier,
-    );
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsDbStore store = await requireSrsStore(ref);
       final String done = await body(store);
-      revision.state++;
       if (!mounted) return;
       FushiToast.show(msg: done, severity: ToastSeverity.success);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(where, e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -256,11 +248,10 @@ class _SrsLegacyLapisMigrationPageState
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     return FushiPageScaffold(
       title: t.srs_lapis_migration_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
+      header: _buildTopBar(context),
       body: Builder(builder: _buildBody),
     );
   }

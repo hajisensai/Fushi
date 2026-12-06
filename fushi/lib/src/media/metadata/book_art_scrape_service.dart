@@ -1322,7 +1322,7 @@ class BookArtScrapeService {
   Future<({int? area, bool unmeasured})> _localCover(EpubBookRow row) async {
     // 与书架 / 制卡同一份封面解析（声明的封面优先，大小写不敏感回退）。
     final String? path = resolveBookCoverFilePath(
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       coverPath: row.coverPath,
     );
     if (path == null) return (area: null, unmeasured: false);

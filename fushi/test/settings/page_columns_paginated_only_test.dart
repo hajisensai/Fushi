@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,12 +69,16 @@ void main() {
       late SettingsSegmentedItem<ReaderPageSpread> item;
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith(
+              (Ref ref) => AppModel(testPlatformServices()),
+            ),
+          ],
           child: MaterialApp(
             home: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 settingsContext = SettingsContext(
                   context: context,
-                  appModel: AppModel(testPlatformServices()),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -86,21 +91,21 @@ void main() {
         ),
       );
 
-      await readerSettings.setViewMode('paginated');
+      await readerSettings.setViewMode(ReaderViewMode.paginated);
       expect(
         item.isVisible(settingsContext),
         isTrue,
         reason: '翻页模式：单双页生效，必须显示',
       );
 
-      await readerSettings.setViewMode('continuous');
+      await readerSettings.setViewMode(ReaderViewMode.continuous);
       expect(
         item.isVisible(settingsContext),
         isFalse,
         reason: '连续滚动无「页」可分单双 → 该项无效 → 隐藏，避免误导',
       );
 
-      await readerSettings.setViewMode('vn');
+      await readerSettings.setViewMode(ReaderViewMode.vn);
       expect(
         item.isVisible(settingsContext),
         isFalse,
@@ -127,7 +132,7 @@ void main() {
     });
 
     test('continuous mode ignores the page spread (no column-count)', () async {
-      await settings.setViewMode('continuous');
+      await settings.setViewMode(ReaderViewMode.continuous);
       final String css = ReaderContentStyles.css(settings: settings);
       expect(
         css,
@@ -137,7 +142,7 @@ void main() {
     });
 
     test('paginated mode honors two pages (column-count: 2)', () async {
-      await settings.setViewMode('paginated');
+      await settings.setViewMode(ReaderViewMode.paginated);
       final String css = ReaderContentStyles.css(settings: settings);
       expect(
         css,

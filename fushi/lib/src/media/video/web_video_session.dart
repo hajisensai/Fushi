@@ -44,6 +44,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
@@ -59,10 +60,6 @@ const String kWebVideoJsHandler = 'fushiWebVideo';
 
 /// WebView2 持焦时截获视频快捷键交回 Dart 的桥 handler 名。
 const String kWebVideoKeyBridgeHandler = 'fushiWebVideoKeys';
-
-/// 流媒体书断点写库的最小位置（与视频页远端分支 `_persistRemotePosition` 的 BUG-996 阈值
-/// 同口径）：播放头不足 5 秒不算「看过」，不覆盖已有进度。
-const int kWebVideoMinPersistPositionMs = 5000;
 
 // ── WebView2 环境 ─────────────────────────────────────────────────────────────
 
@@ -203,23 +200,23 @@ Future<void> warmWebVideoAdblock(
 // ── 注入脚本 / cookie ───────────────────────────────────────────────────────
 
 /// WebView2 持焦期间截获视频页键盘解析认领的全部绑定（token 直接取注册表序列化形式，
-/// 用户改绑后重开页面即生效），交回 Dart 走同一份动作表（回传后的解析见
-/// `resolveWebVideoKeyToken`）。输入框里打字照常放行（登录页要能输密码，见
-/// [webViewKeyBridgeScript]）。
+/// 用户改绑后重开页面即生效），交回 Dart 按同一张分派计划（[ShortcutSurface.video]）解析。
+/// 输入框里打字照常放行（登录页要能输密码，见 [webViewKeyBridgeScript]）。
 ///
-/// 范围与页面持焦时的 press-time 解析（`resolveVideoKeyboardShortcut`）一致：video 作用域全部、
-/// 「返回上一级」，以及 global 里唯一被视频页接管的全屏键（默认 F11，BUG-2462）。全屏键漏在
-/// 表外时，网页一拿 OS 键盘焦点（点过站点页面），F11 就只进 DOM、Flutter 收不到，按了没反应。
+/// 键表由 [ShortcutSurface.video] 的自解析层在键盘通道上的动作**派生**，不手列：回传端
+/// （`_onWebKeyToken` → `resolveDictionaryPopupInputToken(surface: video)`）按同一份层表
+/// 解析，两端天然同范围。BUG-5613：旧版手列「video 全部 + 返回」，漏了视频页从 global
+/// 认领的全屏键（F11，BUG-2462）——网页一拿 OS 键盘焦点，F11 就只进 DOM、Flutter 收不到。
 String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
   final Set<String> tokens = <String>{};
-  for (final ShortcutAction action in <ShortcutAction>{
-    ...ShortcutAction.actionsForScope(ShortcutScope.video),
-    ShortcutAction.globalBack,
-    ShortcutAction.globalToggleFullscreen,
-  }) {
-    for (final InputBinding b
-        in registry.bindingsFor(action).keyboardBindings) {
-      tokens.add(b.serialize());
+  for (final ScopeLayer layer in ShortcutSurface.video.resolvedLayers) {
+    for (final ShortcutAction action in layer.actionsOn(
+      ShortcutChannel.keyboard,
+    )) {
+      for (final InputBinding b
+          in registry.bindingsFor(action).keyboardBindings) {
+        tokens.add(b.serialize());
+      }
     }
   }
   return webViewKeyBridgeScript(
@@ -904,45 +901,48 @@ class WebVideoSession {
   void _applyInputExclusions() {
     final Object? viewId = _viewId;
     if (!underlay || viewId == null || _disposed) return;
+    if (!webVideoPlatformViewChannelSupported) return;
     if (_sentExclusions != null && listEquals(_sentExclusions, _exclusions)) {
       return;
     }
     _sentExclusions = _exclusions;
     unawaited(
-      MethodChannel('$kWebVideoPlatformViewChannelPrefix$viewId')
-          .invokeMethod<bool>(
-            kWebVideoSetWindowedInputExclusionsMethod,
-            <List<double>>[
-              for (final UnderlayInputExclusion e in _exclusions)
-                <double>[
-                  e.rect.left,
-                  e.rect.top,
-                  e.rect.right,
-                  e.rect.bottom,
-                  e.radius,
-                ],
+      invokeWebVideoPlatformView<bool>(
+        viewId,
+        kWebVideoSetWindowedInputExclusionsMethod,
+        <List<double>>[
+          for (final UnderlayInputExclusion e in _exclusions)
+            <double>[
+              e.rect.left,
+              e.rect.top,
+              e.rect.right,
+              e.rect.bottom,
+              e.radius,
             ],
-          )
-          .catchError((Object e) {
-            ErrorLogService.instance.log('web_video', 'input exclusions: $e');
-            return false;
-          }),
+        ],
+      ).catchError((Object e) {
+        ErrorLogService.instance.log('web_video', 'input exclusions: $e');
+        return false;
+      }),
     );
   }
 
   void _applyInputEnabled() {
     final Object? viewId = _viewId;
     if (!underlay || viewId == null || _disposed) return;
+    if (!webVideoPlatformViewChannelSupported) return;
     final bool enabled = !_playerMode && !_covered;
     if (_inputEnabled == enabled) return;
     _inputEnabled = enabled;
     unawaited(
-      MethodChannel('$kWebVideoPlatformViewChannelPrefix$viewId')
-          .invokeMethod<bool>(kWebVideoSetWindowedInputEnabledMethod, enabled)
-          .catchError((Object e) {
-            ErrorLogService.instance.log('web_video', 'input passthrough: $e');
-            return false;
-          }),
+      invokeWebVideoPlatformView<bool>(
+        viewId,
+        kWebVideoSetWindowedInputEnabledMethod,
+        enabled,
+      ).catchError((Object e) {
+        ErrorLogService.instance.log('web_video', 'input passthrough: $e');
+        return false;
+      }),
     );
   }
 

@@ -7,7 +7,7 @@
 /// Do not hand-edit; re-vendor from the pinned tag when bumping versions.
 library;
 
-import 'fushi_card_fields.dart';
+import 'fushi_field_role.dart';
 
 /// A backend-agnostic note-type creation template (name + fields + one card).
 class AnkiNoteTypeTemplate {
@@ -33,55 +33,14 @@ class LapisNoteType {
   static const String deckName = 'Lapis';
   static const String cardName = 'Card 1';
 
-  static const List<String> fields = <String>[
-    'Expression',
-    'ExpressionFurigana',
-    'ExpressionReading',
-    'ExpressionAudio',
-    'SelectionText',
-    'MainDefinition',
-    'DefinitionPicture',
-    'Sentence',
-    'SentenceFurigana',
-    'SentenceAudio',
-    'Picture',
-    'Glossary',
-    'Hint',
-    'IsWordAndSentenceCard',
-    'IsClickCard',
-    'IsSentenceCard',
-    'IsAudioCard',
-    'PitchPosition',
-    'PitchCategories',
-    'Frequency',
-    'FreqSort',
-    'MiscInfo',
-  ];
+  /// 字段（按顺序）与默认制卡映射：由 [FushiFieldRole] 派生（[FushiFieldRole.lapisName]、
+  /// [FushiFieldRole.defaultValue]）。没有默认映射的字段（DefinitionPicture /
+  /// SentenceFurigana / Hint / IsClickCard / IsSentenceCard / IsAudioCard）故意留空：Lapis 官方
+  /// 建议 SentenceFurigana 留空，卡型选择器一次只填一个。
+  static final List<String> fields = kLapisFieldNames;
 
-  /// 字段 → Fushi 占位符默认映射。未列出的字段（DefinitionPicture /
-  /// SentenceFurigana / Hint / IsClickCard / IsSentenceCard / IsAudioCard）
-  /// 故意留空：Lapis 官方建议 SentenceFurigana 留空，卡型选择器一次只填一个。
-  static const Map<String, String> defaultFieldMappings = <String, String>{
-    'Expression': '{expression}',
-    'ExpressionFurigana': '{furigana-plain}',
-    'ExpressionReading': '{reading}',
-    'ExpressionAudio': '{audio}',
-    // 选中释义保留原词典的字体颜色与排版（拍板 RdmYdegMPJ 选 a）；只影响新建 / 重置映射。
-    'SelectionText': '{popup-selection-html}',
-    'MainDefinition': '{glossary-first}',
-    'Sentence': '{sentence}',
-    'SentenceAudio': '{sentence-audio}',
-    'Picture': '{card-image}',
-    'Glossary': '{glossary}',
-    'PitchPosition': '{pitch-accent-positions}',
-    'PitchCategories': '{pitch-accent-categories}',
-    'Frequency': '{frequencies}',
-    'FreqSort': '{frequency-harmonic-rank}',
-    // 「来源」中作品标题就是回跳链接；无定位时仍显示标题。时间轴来源保留片段时间，
-    // 不另加一个重复的 Fushi 链接。只迁移精确旧默认，用户自定义组合保持不变。
-    'MiscInfo': FushiCardFields.sourceDefaultMapping,
-    'IsWordAndSentenceCard': 'x',
-  };
+  static final Map<String, String> defaultFieldMappings =
+      kLapisDefaultFieldMappings;
 
   static const String front = r'''<div id="lapis">
     <!---------- Header ------------->
@@ -2036,7 +1995,7 @@ html.mobile .sentence, html:not(.mobile) .sentence-alt,
 }
 ''';
 
-  static const AnkiNoteTypeTemplate template = AnkiNoteTypeTemplate(
+  static final AnkiNoteTypeTemplate template = AnkiNoteTypeTemplate(
     name: modelName,
     fields: fields,
     cardName: cardName,

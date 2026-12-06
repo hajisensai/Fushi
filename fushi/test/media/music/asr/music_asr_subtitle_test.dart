@@ -116,7 +116,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'Track $uid',
           albumUid: Value<String?>(albumUid),
           trackNo: Value<int?>(trackNo),
@@ -273,7 +273,7 @@ void main() {
 
     expect(job.mirror.kind, VideoRemoteJobKind.musicSubtitleGenerate);
     expect(job.mirror.bookUid, 'music:album:alb');
-    expect(await db.select(db.videoBooks).get(), isEmpty);
+    expect(await db.select(db.videoBookEntries).get(), isEmpty);
 
     // 批量重开：已有 asr 行全部跳过；已导出的文件在面板里也算「已有」。
     final AppVideoSubtitleTarget again = await targets().forAlbum('alb');
@@ -632,7 +632,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('v1'),
         title: const Value<String>('v1'),
-        videoPath: Value<String>(video),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video)),
       ),
     );
     final AppVideoSubtitleService svc = service();

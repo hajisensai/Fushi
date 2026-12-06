@@ -41,7 +41,7 @@ void main() {
     ]) {
       expect(
         srsGuessFieldMapping(name),
-        FushiCardFields.sourceDefaultMapping,
+        kFushiSourceDefaultMapping,
         reason: name,
       );
     }

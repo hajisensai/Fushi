@@ -16,9 +16,7 @@ import androidx.annotation.Nullable;
 
 import java.io.IOException;
 
-import app.fushi.reader.constants.ChannelNames;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -76,11 +74,10 @@ public final class NfcTagWriterChannelHandler {
         this.activity = activity;
     }
 
-    public void register(@NonNull FlutterEngine engine) {
-        final MethodChannel created = new MethodChannel(
-                engine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.NFC_TAG_WRITER);
-        created.setMethodCallHandler((call, result) -> {
+    /** 拿到生成代码（FushiEngineChannels）按清单名建好的通道，交回它的 handler。 */
+    @NonNull
+    public MethodChannel.MethodCallHandler attach(@NonNull MethodChannel created) {
+        final MethodChannel.MethodCallHandler handler = (call, result) -> {
             if (METHOD_WRITE_URI.equals(call.method)) {
                 final String uri = call.argument(ARG_URI);
                 final Boolean lock = call.argument(ARG_LOCK);
@@ -88,8 +85,9 @@ public final class NfcTagWriterChannelHandler {
                 return;
             }
             result.notImplemented();
-        });
+        };
         channel = created;
+        return handler;
     }
 
     /** MainActivity 的 onDestroy 调用：收尾待决写入并断开 channel。 */

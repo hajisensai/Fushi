@@ -17,6 +17,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'helpers/media_fixtures.dart';
 import 'test_helpers.dart';
 
+import '../test/helpers/video_progress_seed.dart';
+
 /// BUG-2108 真机 E2E：观看时长只计首次覆盖——拖回重听的那段不计。
 ///
 /// 真播放器（media_kit / libmpv）播一段 30s 测试视频：先播到 ≥ 6s，拖回 3s 重听到
@@ -57,14 +59,14 @@ void main() {
       outPath: '${dir.path}${Platform.pathSeparator}coverage_probe.mp4',
       duration: const Duration(seconds: 30),
     );
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(_kBookUid),
         title: const Value('watch coverage probe'),
-        videoPath: Value(videoFile.absolute.path),
-        lastPositionMs: const Value(0),
+        videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
       ),
     );
+    await seedVideoProgress(db, _kBookUid, positionMs: 0);
     // 干净起点：上一轮残留的覆盖 / 段会让「首次覆盖」失真。
     await db.deleteVideoStatisticsForIdentity(
       title: 'watch coverage probe',
@@ -144,8 +146,9 @@ void main() {
       0,
       (int sum, StudySegmentRow s) => sum + s.durationMs,
     );
-    final String? coverageJson = await db.getPref(
-      videoWatchCoveragePrefKey(_kBookUid),
+    final String? coverageJson = await db.getMediaPlayCoverage(
+      kMediaPlayCoverageVideo,
+      _kBookUid,
     );
     final IntervalCoverage coverage = IntervalCoverage.fromJson(coverageJson);
     debugPrint(

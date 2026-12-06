@@ -1,18 +1,19 @@
-import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderCustomFontCss;
+import 'package:fushi_engine/epub/epub_book.dart'
+    show foldEpubImageKey, normalizeEpubImageKey;
 
 /// EPUB 图片防剧透遮罩「已揭开」状态的稳定归一化 key（BUG-898）。
 ///
-/// 阅读器 WebView 的 JS `__fushiImageRevealKey` 与图片库 [IllustrationsViewerPage] 的
-/// 磁盘 `File`，各自看到「同一张图」的原始标识不同：前者是 `fushi.local` 虚拟域名下的
+/// 阅读器 WebView 的 JS `__fushiImageRevealKey` 回传的是 `fushi.local` 虚拟域名下的
 /// 绝对资源 URL（`https://fushi.local/epub/OEBPS/images/foo%20bar.jpg`，macOS/iOS 为自定义
-/// scheme 变体），后者是原生磁盘绝对路径。要让两端共享同一份持久化揭开状态
-/// （Drift `revealed_images` 表），必须先把两种原始标识归一到**同一个 key**。
+/// scheme 变体）或解压根相对路径；图片库 [IllustrationsViewerPage] 与歌词插图用的是解析器
+/// 扫出来的 `EpubImageRef.revealKey`（[normalizeEpubImageKey]）。要让各端共享同一份持久化
+/// 揭开状态（Drift `revealed_images` 表），两边必须归一到**同一个 key**。
 ///
 /// 统一 key = **extractDir 相对、percent-decode、正斜杠** 的路径
 /// （如 `OEBPS/images/foo bar.jpg`），与 `EpubParser` 全程使用的 relPath、以及资源拦截器
-/// `/epub/` 之后 decode 的形态完全一致。
+/// `/epub/` 之后 decode 的形态完全一致；最后一步折叠与越界拒绝只有一份实现
+/// [foldEpubImageKey]。
 class ImageRevealKey {
   const ImageRevealKey._();
 
@@ -38,16 +39,11 @@ class ImageRevealKey {
       final int i = uri.path.indexOf(_epubPrefix);
       if (i < 0) return null;
       final String encoded = uri.path.substring(i + _epubPrefix.length);
-      return _sanitizeRel(Uri.decodeComponent(encoded));
+      return foldEpubImageKey(Uri.decodeComponent(encoded));
     }
     // 已是相对路径（Uri 解析出的 host 为空）。
-    return _sanitizeRel(raw);
+    return foldEpubImageKey(raw);
   }
-
-  /// 图片库磁盘文件路径 [filePath] → 稳定 key（相对 [extractDir]，正斜杠）。
-  /// 文件不在 [extractDir] 内（`..` 越界）返回 `null`。
-  static String? fromFile(String filePath, String extractDir) =>
-      _sanitizeRel(p.relative(filePath, from: extractDir));
 
   /// 某图当前是否应显示防剧透遮罩：有归一 [revealKey] + 未在已揭集 [revealed]，
   /// 且满足以下**任一**遮罩理由——
@@ -67,15 +63,4 @@ class ImageRevealKey {
       (blurEnabled || unreadAhead) &&
       revealKey != null &&
       !revealed.contains(revealKey);
-
-  /// 正斜杠归一 + 折叠 `.`/`..`/重复斜杠 + 去前导斜杠；越界 / 空返回 `null`。
-  static String? _sanitizeRel(String rel) {
-    if (rel.isEmpty) return null;
-    String s = p.posix.normalize(rel.replaceAll('\\', '/'));
-    while (s.startsWith('/')) {
-      s = s.substring(1);
-    }
-    if (s.isEmpty || s == '.' || s == '..' || s.startsWith('../')) return null;
-    return s;
-  }
 }

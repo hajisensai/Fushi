@@ -99,12 +99,7 @@ void main() {
         reason: 'release.yml 的 $job 必须在 job 级 if 上判暂停（push 时连 runner 都不起）',
       );
     }
-    for (final String job in <String>[
-      'web-core-linux',
-      'test-native-linux',
-      'fushidicts-linux',
-      'tests',
-    ]) {
+    for (final String job in <String>['host-test-libs', 'tests']) {
       expect(jobs.containsKey(job), isTrue, reason: 'release.yml 没有 $job job');
       expect(
         jobs[job] ?? '',

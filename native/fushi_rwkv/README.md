@@ -49,16 +49,16 @@ Fushi 的 **RWKV 排程**原生推理库，两个网络：
 
 | 符号 | 作用 |
 |---|---|
-| `int32_t frwkv_abi_version(void)` | ABI 版本（当前 6）；Dart 侧不一致即判不可用 |
+| `int32_t frwkv_abi_version(void)` | ABI 版本（当前 6）；Dart 侧不一致即抛 `NativeLibraryUnavailableError` |
 | `size_t frwkv_review_struct_size(void)` | `sizeof(FrwkvReview)`（80），核对结构体布局 |
 | `FrwkvModel* frwkv_model_load(const uint8_t* bytes, size_t len)` | 从内存里的权重文件建模型，按内容识别大 / 小模型（`ARWKVWEIGHTS1` f32 两者皆可，`ARWKVWEIGHTS8PC1` int8 逐行仅小模型）；失败 NULL |
 | `int32_t frwkv_model_kind(const FrwkvModel*)` | 1 = 大模型，2 = 小模型；空指针 `-1` |
 | `void frwkv_model_free(FrwkvModel*)` | 释放模型；已建的 runtime 各持一份引用，不受影响 |
 | `FrwkvRuntime* frwkv_runtime_new(const FrwkvModel*, int32_t precision, uint32_t threads)` | `precision`：0 = f32、8 = int8、-1 = 推荐值（int8）；4（曾经的 int4）自 ABI 7 起拒收（见「状态精度」）；`threads`：0 = 全部核心，n = 专用 n 线程池（墨水屏 / 省电传 1）。失败 NULL |
 | `void frwkv_runtime_free(FrwkvRuntime*)` | |
-| `int32_t frwkv_runtime_replay(FrwkvRuntime*, const FrwkvReview* reviews, size_t count, float* out_predictions)` | 按时间顺序追加一批已答复习。`out_predictions` 可空；非空则写 `count` 个 f32：每条有评分行**作答前**的 R，无评分行写 NaN。任一行不合法 → `-2`，整批不应用 |
+| `int32_t frwkv_runtime_replay(FrwkvRuntime*, const FrwkvReview* reviews, size_t count, float* out_predictions)` | 按时间顺序追加一批已答复习。`out_predictions` 可空；非空则写 `count` 个 f32：每条有评分行**作答前**的 R，无评分行写 NaN。任一行不合法 → `-3`，整批不应用 |
 | `int32_t frwkv_runtime_query(FrwkvRuntime*, const FrwkvReview* queries, size_t count, float* out)` | 批量查询当前 R，写 `count` 个 f32；不合法的行写 **NaN**（见下） |
-| `int32_t frwkv_runtime_append(FrwkvRuntime*, const FrwkvReview* reviews, const uint64_t* tags, const int64_t* ats, size_t count)` | 同 replay 追加（状态逐位相同），每行记一条撤销日志（标签 `tags[i]`，Fushi 用日志 id 的 hash；评分时刻 `ats[i]` 毫秒，不得早于日志里最后一条）；每行必须有评分；**仅小模型**（大模型 `-6`）。日志上限 32 MB（约 600 条），超出丢最早的 |
+| `int32_t frwkv_runtime_append(FrwkvRuntime*, const FrwkvReview* reviews, const uint64_t* tags, const int64_t* ats, size_t count)` | 同 replay 追加（状态逐位相同），每行记一条撤销日志（标签 `tags[i]`，Fushi 用日志 id 的 hash；评分时刻 `ats[i]` 毫秒，不得早于日志里最后一条）；每行必须有评分；**仅小模型**（大模型 `-302`）。日志上限 32 MB（约 600 条），超出丢最早的 |
 | `int32_t frwkv_runtime_unappend(FrwkvRuntime*, uint64_t tag)` | 撤回最近一条 append，仅当标签是 `tag`：返回 1，状态与没回放过它逐位相同（之后没有新抽 ID 编码时连编码一并收回）；不是它 / 日志被 replay·restore·reset 清空过返回 0、什么都不改 |
 | `int32_t frwkv_runtime_rewind_from(FrwkvRuntime*, int64_t at_ms, int64_t floor_ms, uint64_t* out_count)` | 退到 `at_ms` 之前：撤掉日志里时刻 ≥ `at_ms` 的全部条目，返回 1 并写撤了几条；状态与「只回放过时刻 < `at_ms` 的行」逐位相同，之后按时间顺序 append 从 `at_ms` 起的行 = 全量回放（Fushi 的「退回重放」）。`floor_ms` = 调用方保证最近一次 replay·restore·reset 之后不经日志进来的行的最晚时刻（reset 后 `INT64_MIN`，不知道 `INT64_MAX`）；它或超出容量丢掉的条目不早于 `at_ms` 时返回 0、什么都不改（调用方从检查点或全量回放重来） |
 | `int32_t frwkv_runtime_scores_clear(FrwkvRuntime*)` | 清空常驻分数表 |
@@ -69,7 +69,7 @@ Fushi 的 **RWKV 排程**原生推理库，两个网络：
 分数表：append / unappend / replay 作废同卡、同笔记的项（它们的卡 / 笔记状态变了），牌组 / 预设 / 全局
 状态被别的卡带动的变化由调用方定时 `scores_requery` 收敛；reset / restore 清空日志与表。契约测试
 `tests/journal.rs`（含「rewind_from + 按时间顺序 append == 全量回放」的逐字节对拍）。
-| `int32_t frwkv_runtime_next_intervals(FrwkvRuntime*, const FrwkvReview* answer, float target_retention, uint32_t max_interval_days, uint32_t* out_days, float* out_r)` | 作答时排程（见下）：写 4 个天数（Again / Hard / Good / Easy），`out_r` 可空；什么都不保存。曲线头没训练过的模型（Instant-Only 小模型）`-6` |
+| `int32_t frwkv_runtime_next_intervals(FrwkvRuntime*, const FrwkvReview* answer, float target_retention, uint32_t max_interval_days, uint32_t* out_days, float* out_r)` | 作答时排程（见下）：写 4 个天数（Again / Hard / Good / Easy），`out_r` 可空；什么都不保存。曲线头没训练过的模型（Instant-Only 小模型）`-302` |
 | `int32_t frwkv_runtime_snapshot(const FrwkvRuntime*, uint8_t** out_bytes, size_t* out_len)` | 导出无损快照（用 `frwkv_free_bytes` 释放） |
 | `int32_t frwkv_runtime_restore(FrwkvRuntime*, const uint8_t* bytes, size_t len)` | 用快照替换状态；precision 必须一致；失败时状态不变 |
 | `int32_t frwkv_runtime_snapshot_to_file(const FrwkvRuntime*, const uint8_t* path, size_t path_len)` | 将无损快照直接写文件并 flush / sync_all；路径为无 NUL 结尾的 UTF-8 字节；调用者负责临时文件成功后提升 |
@@ -94,9 +94,9 @@ Fushi 的 RWKV 排程**编排**（什么时候下载权重、恢复快照 / 检�
 是专门的后台 isolate `RwkvSchedWorker`）。测试 `src/sched/tests.rs`：脚本化宿主经 C ABI 驱动内核，最后一条
 用真权重与直接调 runtime 逐位对拍。
 
-返回码：`0` 成功；`-1` 调用错误（空指针、未知 precision）；`-2` 输入行不合法；`-3` 权重 /
-快照字节损坏或不匹配；`-4` 内部 panic（已接住，不越过 FFI）；`-5` runtime 在之前的 panic 后
-不可信（只接受 reset / restore / free）。`-6` 该模型不支持（撤销日志只有小模型；RWKV-Curve 只有曲线头训练过的大模型）。一个 runtime 不是线程安全的，调用方串行化；model 可共享。
+返回码（全库同一套，`native/fushi_ffi_core`；本库专属码在 `-300..=-399`）：`0` 成功；`-2` 调用错误（空指针、未知 precision）；`-3` 输入行不合法；`-300` 权重 /
+快照字节损坏或不匹配；`-100` 内部 panic（已接住，不越过 FFI）；`-301` runtime 在之前的 panic 后
+不可信（只接受 reset / restore / free）。`-302` 该模型不支持（撤销日志只有小模型；RWKV-Curve 只有曲线头训练过的大模型）。一个 runtime 不是线程安全的，调用方串行化；model 可共享。
 线程数不影响数值（大模型：上游的并行全是逐行 map，没有跨线程浮点归约，测试核对 0/1/3 线程逐位
 相同；小模型：每个实体 × 头是一条顺序任务，块边界与线程数都不改结果，测试核对块大小 1 / 7 / 333 /
 整批逐位相同）。
@@ -105,10 +105,14 @@ Fushi 的 RWKV 排程**编排**（什么时候下载权重、恢复快照 / 检�
 
 上游 kuma3 / JSchoreels 的 RWKV-Instant（`rslib/src/scheduler/rwkv.rs`、`queue/builder/gathering.rs`）：
 RWKV 牌组的复习卡**不看到期日**，每次排队以当前状态查每张复习卡此刻的即时 R（`frwkv_runtime_query`，
-一批一次），**R ≤ 牌组目标保留率**的才出，按 R 升序，每日复习上限照常；今天答过的卡还要满足间隔守卫
-（距上次作答 ≥ 30 秒且之后别的卡答过 ≥ 5 次，上游默认）。学习 / 重学 / 新卡照旧。每答一题后重查
-（上游默认刷新间隔 1）。别的卡的作答改变牌组 / 预设 / 全局状态，所以一张卡什么时候回来会随整体表现
-自动变化。上游的「每天最少复习数」默认 0，这里不做：R 都高于目标时队列为空，即模型认为都还记得。
+一批一次），**R ≤ 牌组目标保留率**的才出，按 R 升序，每日复习上限照常（牌组可开「忽略每日复习上限」）；
+今天答过的卡还要满足间隔守卫（距上次作答 ≥ 30 秒且之后共用同一套设置的牌组里别的卡答过 ≥ 5 次，上游默认，
+牌组设置「同日重复」可改）。学习 / 重学 / 新卡照旧。每答一题后重查（上游默认刷新间隔 1）。别的卡的作答改变
+牌组 / 预设 / 全局状态，所以一张卡什么时候回来会随整体表现自动变化。**每天最少复习数**（`SrsRwkvQueueSettings.minReviewsPerDay`，
+缺省 0 = 上游默认；新建牌组与 Anki 导入新建的牌组写 40，即默认每日复习上限 200 的 1/5）：共用同一套设置的牌组今天
+复习量加上合格卡仍不到这个数时，从只因 R 高于目标被挡的卡里按 R 升序补足；为 0 时 R 都高于目标则队列为空，
+即模型认为都还记得。排队规则（合格、间隔守卫、补足）的唯一实现在 `native/fushi_fsrs/src/store/study.rs`
+`instant_eligible`。
 
 存下的到期日（作答时由 FSRS-7 写）只在 RWKV 不可用时排队、导出给 Anki 时用；同步不需要它——
 RWKV 状态由同步来的复习日志在每台设备上回放出来（同一权重 + 跨平台逐位一致的算术：各设备的状态与 R 逐位相同，到期判定一致，见「跨平台逐位一致」）。统计页的未来到期 / 逾期 /
@@ -133,7 +137,7 @@ RWKV 状态由同步来的复习日志在每台设备上回放出来（同一权
 
 **只对曲线头训练过的模型（大模型）可用**：Fushi 的小模型是 Instant-Only（sm113 / sm130io，训练时 `curve_loss_weight 0.0`，
 manifest 写明 curve head "was never trained and must not schedule"），`frwkv_runtime_next_intervals` /
-`RwkvRuntime::next_intervals` / `answer_curves` 对它返回 `-6` / `RwkvError::Unsupported`（`ModelKind::has_trained_curve_head`），
+`RwkvRuntime::next_intervals` / `answer_curves` 对它返回 `-302` / `RwkvError::Unsupported`（`ModelKind::has_trained_curve_head`），
 不给垃圾间隔。app 与 `fushi_server` 没有任何调用方（Dart 绑定 `RwkvNativeRuntime.nextIntervals` /
 `RwkvWorker.nextIntervals` 只在 `packages/fushi_rwkv` 自己的测试里用）。
 
@@ -173,7 +177,7 @@ typedef struct {
 ```
 
 `present` 位：`1` note_id、`2` deck_id、`4` preset_id、`8` duration_millis、`16` card_type、
-`32` day_offset、`64` elapsed_days、`128` elapsed_seconds；其余位必须为 0（回放：整批 `-2`；查询：该行 NaN）。
+`32` day_offset、`64` elapsed_days、`128` elapsed_seconds；其余位必须为 0（回放：整批 `-3`；查询：该行 NaN）。
 
 ## 字段语义（Fushi 复习日志 → ReviewInput 的依据）
 
@@ -198,7 +202,7 @@ elapsed / preset）→ `scheduler/rwkv/history.rs:67` `historical_review`（card
   只保留最后一次这样的起点及之后的行（`:958` `retain_rwkv_rows_from_latest_learning_start`）。
   该起点行就是 `is_learning_start`。
 - 卡已删除（cards 表里找不到）的 revlog 跳过（`:807`）。
-- 本库的回放额外要求：有评分行的 `day_offset` 单调不减（跨批次也查），否则整批 `-2`。
+- 本库的回放额外要求：有评分行的 `day_offset` 单调不减（跨批次也查），否则整批 `-3`。
   `ease == 0` 的行与上游一样被直接跳过（`bulk.rs:110`），不参与校验，也不影响特征。
 
 ### 逐字段

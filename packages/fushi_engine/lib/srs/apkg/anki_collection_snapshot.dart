@@ -15,7 +15,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256FileSync;
@@ -24,6 +23,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Anki 集合文件名（桌面 Anki 2.1.x 与 AnkiDroid 相同；Anki 23.10+ 仍是这个名字，
 /// 内容是 schema 18）。
@@ -422,7 +422,7 @@ Future<AnkiCollectionSnapshot> _snapshot({
         : 0;
     final String copyPath = copy.path;
     final String verifyPath = verify.path;
-    final AnkiCollectionStats stats = await Isolate.run(() {
+    final AnkiCollectionStats stats = await runIsolateWithRoots(() {
       _checkCopiesIdentical(copyPath, verifyPath, suffixes);
       Directory(p.dirname(verifyPath)).deleteSync(recursive: true);
       return _settleCopy(File(copyPath));
@@ -520,7 +520,7 @@ class AnkiMediaFolder {
   /// 同步枚举会一次卡住若干帧；结果经 `Isolate.exit` 交回，不复制。
   Future<Map<String, String>> index() {
     final String path = directory.path;
-    return Isolate.run(() => _listMediaFolder(path));
+    return runIsolateWithRoots(() => _listMediaFolder(path));
   }
 
   static Map<String, String> _listMediaFolder(String path) {

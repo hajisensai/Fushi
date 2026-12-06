@@ -107,11 +107,10 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
     return !live.contains(book.remoteId);
   }
 
-  Future<void> _drop(Set<String> keys) =>
-      widget.prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-        for (final HiddenRemoteBook h in widget.prefs.hiddenRemoteBooks)
-          if (!keys.contains(h.key)) h,
-      ]);
+  /// 按条目删：页面打开期间配对写口可能已把条目的 host 键并走，
+  /// [PreferencesRepository.removeHiddenRemoteBooks] 在库事务里规范化后再比对。
+  Future<void> _drop(HiddenRemoteBook book) =>
+      widget.prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[book]);
 
   String _sourceTitle(List<HiddenRemoteBook> group) {
     final HiddenRemoteBook first = group.first;
@@ -185,9 +184,7 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
                     key: const ValueKey<String>(
                       'hidden_remote_books_restore_all_button',
                     ),
-                    onPressed: () => widget.prefs.setHiddenRemoteBooks(
-                      const <HiddenRemoteBook>[],
-                    ),
+                    onPressed: widget.prefs.clearHiddenRemoteBooks,
                     icon: const FushiIcon(FushiIcons.undo),
                     label: Text(t.remote_hidden_books_restore_all),
                   ),
@@ -233,12 +230,12 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
         trailing: missing
             ? FushiTextButton(
                 key: ValueKey<String>('hidden_remote_book_forget_$safe'),
-                onPressed: () => _drop(<String>{book.key}),
+                onPressed: () => _drop(book),
                 child: Text(t.remote_hidden_books_forget),
               )
             : FushiTextButton(
                 key: ValueKey<String>('hidden_remote_book_restore_$safe'),
-                onPressed: () => _drop(<String>{book.key}),
+                onPressed: () => _drop(book),
                 child: Text(t.remote_hidden_books_restore),
               ),
       ),

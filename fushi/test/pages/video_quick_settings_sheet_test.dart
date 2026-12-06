@@ -30,6 +30,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 
 import '../helpers/video_quick_settings_harness.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 // 阶段 B：VideoQuickSettingsSheet 改消费 settings schema 投影（唯一真相源
 // settings_schema_video.dart + VideoQuickSettingsHost 能力槽），旧 ~60 个构造参数
@@ -74,8 +75,8 @@ Future<VideoSheetHarness> _pumpSheet(
   // 旧 _sheet 默认 initialVideoFitMode=cover / initialImmersiveMode=lookupOnly；
   // schema 行现在从 prefs 读初值（prefs 默认 contain / fallback=shortcutAndLookup），
   // 先写穿 appModel 复现旧初值。
-  await harness.appModel.setVideoFitMode(initialVideoFitMode);
-  await harness.appModel.setVideoImmersiveMode(initialImmersiveMode);
+  await harness.appModel.prefsRepo.setVideoFitMode(initialVideoFitMode);
+  await harness.appModel.prefsRepo.setVideoImmersiveMode(initialImmersiveMode);
   final Widget sheet = buildVideoSheetUnderTest(
     harness: harness,
     host: buildTestVideoHost(
@@ -159,12 +160,13 @@ Future<void> _settleShaderListLoad(WidgetTester tester) async {
     of: find.byType(VideoShaderManagerView),
     matching: find.byType(FushiSegmentedButton<VideoShaderTier>),
   );
-  for (int i = 0; i < 100 && loaded.evaluate().isEmpty; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 10)),
-    );
-    await tester.pump(const Duration(milliseconds: 16));
-  }
+  await pumpRealUntil(
+    tester,
+    () => loaded.evaluate().isNotEmpty,
+    what: 'loaded.evaluate().isNotEmpty',
+    realStep: const Duration(milliseconds: 10),
+    pumpStep: const Duration(milliseconds: 16),
+  );
   expect(loaded, findsOneWidget, reason: 'shader list scan never completed');
 }
 
@@ -359,9 +361,11 @@ void main() {
         selectedTier = tier;
         selectedHq = hq;
         final VideoMpvConfig next = VideoMpvConfig.decode(
-          h.appModel.videoMpvConfig,
+          h.appModel.prefsRepo.videoMpvConfig,
         ).copyWith(highQuality: hq);
-        unawaited(h.appModel.setVideoMpvConfig(VideoMpvConfig.encode(next)));
+        unawaited(
+          h.appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(next)),
+        );
       },
     );
 
