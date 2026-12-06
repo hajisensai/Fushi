@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 
 use super::*;
+use crate::gen4_ids::rules;
 use crate::store::gen4::dryrun::Stop;
 use crate::store::gen4::dryrun::tests::{T0, cfg};
 use crate::store::gen4::migrate::{self, Outcome};
-use crate::store::sync2::tests::{Device, legacy_library, tempdir};
+use crate::store::sync2::tests::{Device, P, legacy_library, tempdir};
 use crate::sync2::id::Id;
 
 /// Dart 从主库导出的那份文件：9 张表、表名列名同主库、ID 是文本、JSON 是原文（主库里协议 1 的形态），按 rowid 顺序。
@@ -218,4 +219,61 @@ fn a_source_without_protocol_1_tables_is_rejected() {
     let dir = tempdir::new("p1-empty-lib");
     assert!(import(&dir.0, &file).is_err());
     assert!(listing(&dir.0).is_empty());
+}
+
+/// 协议 1 时代 Dart `ensureBuiltins` 按 uid 加盐写下的内置笔记类型（Lapis / Fushi 卡片）与挂在加盐 Lapis 上的一条笔记：
+/// 原样（加盐 ID）进协议 3 库、逐表对拍通过；换代迁移把加盐 ID 归一到规范 ID，它自己的对拍也通过。
+#[test]
+fn salted_built_in_note_types_are_imported_and_the_migration_commits() {
+    let d = Device::new("p1-salted");
+    legacy_library(&d);
+    let lapis = rules::note_type(Some(P), rules::builtin_note_type_anki_num("lapis")).text();
+    {
+        let w = d.core.writer().unwrap();
+        for key in ["lapis", "fushi_card"] {
+            let num = rules::builtin_note_type_anki_num(key);
+            let nt = rules::note_type(Some(P), num).text();
+            let payload = serde_json::json!({"createdAt": 1, "ankiNum": num, "ntKind": "standard", "builtin": key});
+            w.execute(
+                "INSERT INTO srs_entities (id, profile_uid, kind, payload_json, created_at) \
+                 VALUES (srs_id(?1), srs_id(?2), 'notetype', ?3, 1)",
+                rusqlite::params![nt, P, payload.to_string()],
+            )
+            .unwrap();
+        }
+        w.execute(
+            "INSERT INTO srs_entities (id, profile_uid, kind, payload_json, created_at) \
+             VALUES (srs_id(?1), srs_id(?2), 'note', json_object('createdAt', 3, 'guid', ?1, 'noteTypeId', ?3), 3)",
+            rusqlite::params!["0193a1b2-0000-7000-8000-00000000d001", P, lapis],
+        )
+        .unwrap();
+    }
+    let work = tempdir::new("p1-salted-export");
+    let file = work.0.join("export.db");
+    export_of(&d, &file);
+    let counts = counts_in(&file);
+    let dir = tempdir::new("p1-salted-lib");
+    let out = import(&dir.0, &file).unwrap();
+    for (t, n) in &counts {
+        assert_eq!(out["imported"][t], *n, "{t}: {out}");
+    }
+    let stop = Stop::new();
+    let outcome = migrate::run(
+        &dir.0,
+        migrate::Options {
+            cache_config: &cfg(),
+            batch: 3,
+            now_ms: T0 + 30 * 86_400_000,
+            stop: &stop,
+            progress: &mut |_, _, _| {},
+            new_device: &fixed_device,
+        },
+    )
+    .unwrap();
+    let Outcome::Committed { report } = &outcome else {
+        panic!("{outcome:?}")
+    };
+    let p = &report["profiles"][0];
+    assert_eq!(p["verdict"], "pass", "{p:#}");
+    assert_eq!(p["parity"], serde_json::json!([]));
 }

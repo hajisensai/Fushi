@@ -447,4 +447,30 @@ void main() {
     );
     expect(await errorReportAfter(null), isNull);
   });
+
+  // design-srs-proto1-main-db-import：「开始升级」先导入协议 1 主库表，再迁移；导入失败（内核对拍不过等）就停在
+  // 那里报错，不迁移（迁移面对的是没导进来的目录，会建出空库把数据藏起来）。
+  test('the protocol 1 import runs before the migration; a failed import '
+      'stops there', () async {
+    final FakeGen4Backend b = FakeGen4Backend();
+    int imports = 0;
+    final SrsGen4MigrationController c = SrsGen4MigrationController(
+      directory: 'dir',
+      onCommitted: () async {},
+      importLegacyMain: () async {
+        imports++;
+        throw StateError('gen4 proto1 import: parity check failed');
+      },
+      backend: b,
+      pollInterval: const Duration(milliseconds: 5),
+      nowMs: () => 1000,
+    );
+    addTearDown(c.dispose);
+    await c.start();
+    expect(imports, 1);
+    expect(b.runs, isEmpty);
+    expect(c.importing, isFalse);
+    expect(c.phase, SrsGen4MigrationPhase.idle);
+    expect('${c.error}', contains('parity check failed'));
+  });
 }

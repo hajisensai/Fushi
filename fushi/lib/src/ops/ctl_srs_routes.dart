@@ -99,7 +99,7 @@ Future<SrsDbStore> requireSrsCtlStore(SrsCtlDeps deps) async {
 /// - `srs_upgrading`：别的进程正在升级（拿着换代锁），等它做完（与无头服务端的同名码同义）；
 /// - `srs_sealed_old_only`：只剩封存的旧库、新库不见了——要人工恢复；
 /// - `srs_legacy_unmigrated`：新库旁边还有一份没升级过的旧库；
-/// - `srs_legacy_main_db`：主库里还有协议 1 的复习表，先用能导入它的版本打开一次；
+/// - `srs_legacy_main_db`：主库里还有没导入的协议 1 复习数据——在主窗口复习页按「开始升级」（先导入再升级）；
 /// - `srs_profile_identity_pending`：辅助进程里这个 profile 还没有本机身份，先在主窗口打开一次复习；
 /// - `srs_open_blocked`：「就绪」却打不开（内核不该这样报；不猜，按「打不开」报）。
 CtlFailure? srsCtlOpenBlockedFailure(Object error) => switch (error) {

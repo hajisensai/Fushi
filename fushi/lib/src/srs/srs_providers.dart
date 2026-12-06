@@ -1183,7 +1183,9 @@ set debugSrsActionFailureSink(SrsActionFailureSink? sink) =>
 /// [srsRunLogged] 失败提示的文案：复习库处在换代状态（旧主库待搬 / 要迁移……）时说状态本身，其余给「没成功」+ 原因
 /// 首行（完整堆栈在错误日志里）。
 String srsActionFailureMessage(Object error) {
-  if (error is SrsLegacyMainDatabasePending) return t.srs_gen4_legacy_main_db;
+  if (error is SrsLegacyMainDatabasePending) {
+    return t.srs_gen4_legacy_main_db_import;
+  }
   final String detail = '$error'.split('\n').first.trim();
   final String clipped = detail.length > 200
       ? '${detail.substring(0, 200)}…'
