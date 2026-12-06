@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "مدى قفزة النافذة بنقرة واحدة من عجلة الفأرة، كنسبة من ارتفاعها (ويتأثر أيضًا بسرعة تمرير النافذة).",
   "popup_max_height": "أقصى ارتفاع للنافذة المنبثقة",
   "popup_max_width": "أقصى عرض للنافذة المنبثقة",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "ستتم الكتابة فوقها بعد حفظها في Anki.",
   "popup_mine_retry_hint": "انقر + لإعادة المحاولة بلقطة الشاشة والصوت نفسيهما.",
   "popup_mine_retry_unavailable": "لم يعد من الممكن إعادة محاولة هذه البطاقة. ابحث عن الكلمة مرة أخرى لاستخراجها.",

@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "滚轮每格让弹窗跳动的距离，占弹窗高度的比例（再乘以弹窗滚动速度）。",
   "popup_max_height": "查词窗口最大高度",
   "popup_max_width": "查词窗口最大宽度",
+  "popup_mine_more_buttons": "更多制卡按钮",
   "popup_mine_overwrite_queued": "写入 Anki 后自动覆盖",
   "popup_mine_retry_hint": "点 + 用同一张截图和音频重试。",
   "popup_mine_retry_unavailable": "这张卡已无法重试，请重新查词制卡。",

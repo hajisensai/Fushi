@@ -1287,6 +1287,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.i18nMineFailed = ${jsonEncode(t.card_export_failed)};
     // BUG-3492：后台制卡（在线视频）还没落地时再点 ✓ 的就地提示。
     window.i18nMineStillQueued = ${jsonEncode(t.popup_mine_still_queued)};
+    window.i18nMineMoreButtons = ${jsonEncode(t.popup_mine_more_buttons)};
     // review-gal-overlay-mine-fail：app 外查词卡上后台写卡失败、宿主还能原样重写时，
     // 原因后面接的「点 + 重试」；入口已失效时的就地说明。
     window.i18nMineRetryHint = ${jsonEncode(t.popup_mine_retry_hint)};

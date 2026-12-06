@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "Quanto um clique da roda do mouse faz o pop-up saltar, como proporção da altura dele (também escalonado pela velocidade de rolagem do pop-up).",
   "popup_max_height": "Altura máxima do pop-up",
   "popup_max_width": "Largura máxima do popup",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Será sobrescrito assim que for salvo no Anki.",
   "popup_mine_retry_hint": "Clique em + para tentar novamente com a mesma captura de tela e áudio.",
   "popup_mine_retry_unavailable": "Não é mais possível tentar este cartão novamente. Consulte a palavra de novo para minerá-la.",

@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "Fare tekerleğinin bir tıkının açılır pencereyi ne kadar atlattığı, yüksekliğinin payı olarak (ayrıca açılır pencere kaydırma hızıyla ölçeklenir).",
   "popup_max_height": "Açılır pencere maksimum yüksekliği",
   "popup_max_width": "Açılır pencere maks. genişlik",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Anki'ye kaydedildiğinde üzerine yazılacak.",
   "popup_mine_retry_hint": "Aynı ekran görüntüsü ve sesle yeniden denemek için + simgesine tıklayın.",
   "popup_mine_retry_unavailable": "Bu kart artık yeniden denenemez. Kart oluşturmak için kelimeyi tekrar arayın.",

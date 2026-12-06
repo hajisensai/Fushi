@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "마우스 휠을 한 칸 돌릴 때 팝업이 이동하는 거리이며 팝업 높이에 대한 비율입니다(팝업 스크롤 속도에도 비례합니다).",
   "popup_max_height": "팝업 최대 높이",
   "popup_max_width": "팝업 최대 너비",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Anki에 저장되면 덮어씁니다.",
   "popup_mine_retry_hint": "+를 클릭하면 같은 스크린샷과 오디오로 다시 시도합니다.",
   "popup_mine_retry_unavailable": "이 카드는 더 이상 다시 시도할 수 없습니다. 단어를 다시 검색해 마이닝하세요.",

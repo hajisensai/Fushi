@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "Hoe ver één klik van het muiswiel de popup laat springen, als aandeel van de hoogte (ook geschaald door de scrollsnelheid van de popup).",
   "popup_max_height": "Maximale hoogte pop-up",
   "popup_max_width": "Maximale popup-breedte",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Wordt overschreven zodra het in Anki is opgeslagen.",
   "popup_mine_retry_hint": "Klik op + om het opnieuw te proberen met dezelfde screenshot en audio.",
   "popup_mine_retry_unavailable": "Deze kaart kan niet meer opnieuw worden geprobeerd. Zoek het woord opnieuw op om het te minen.",

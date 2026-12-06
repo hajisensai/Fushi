@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "Một nấc con lăn chuột làm cửa sổ nhảy bao xa, tính theo tỷ lệ chiều cao của nó (cũng được nhân theo tốc độ cuộn của cửa sổ).",
   "popup_max_height": "Chiều cao tối đa cửa sổ tra",
   "popup_max_width": "Chiều rộng tối đa popup",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Sẽ ghi đè khi đã lưu vào Anki.",
   "popup_mine_retry_hint": "Nhấn + để thử lại với cùng ảnh chụp màn hình và âm thanh.",
   "popup_mine_retry_unavailable": "Không thể thử lại thẻ này nữa. Hãy tra lại từ để tạo thẻ.",

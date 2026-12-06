@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "ป๊อปอัปกระโดดไปไกลเท่าใดต่อหนึ่งคลิกของล้อเมาส์ เป็นสัดส่วนของความสูง (ปรับตามความเร็วเลื่อนของป๊อปอัปด้วย)",
   "popup_max_height": "ความสูงสูงสุดของหน้าต่างค้นคำ",
   "popup_max_width": "ความกว้างสูงสุดของป๊อปอัป",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "จะเขียนทับเมื่อบันทึกลง Anki แล้ว",
   "popup_mine_retry_hint": "คลิก + เพื่อลองใหม่ด้วยภาพหน้าจอและเสียงเดิม",
   "popup_mine_retry_unavailable": "ไม่สามารถลองสร้างการ์ดนี้ใหม่ได้แล้ว ค้นหาคำนี้อีกครั้งเพื่อสร้างการ์ด",

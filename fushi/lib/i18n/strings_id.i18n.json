@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "Seberapa jauh satu putaran roda mouse melompatkan popup, sebagai bagian dari tingginya (juga diskalakan oleh kecepatan gulir popup).",
   "popup_max_height": "Tinggi maks popup",
   "popup_max_width": "Lebar maks popup",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Akan ditimpa setelah tersimpan ke Anki.",
   "popup_mine_retry_hint": "Klik + untuk mencoba lagi dengan tangkapan layar dan audio yang sama.",
   "popup_mine_retry_unavailable": "Kartu ini tidak dapat dicoba lagi. Cari kata itu lagi untuk membuat kartunya.",

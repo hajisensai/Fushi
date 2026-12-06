@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "滾輪每格讓彈窗跳動的距離，佔彈窗高度的比例（再乘以彈窗滾動速度）。",
   "popup_max_height": "查詞視窗最大高度",
   "popup_max_width": "查詞視窗最大寬度",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "寫入 Anki 後自動覆蓋",
   "popup_mine_retry_hint": "點 + 用同一張截圖和音訊重試。",
   "popup_mine_retry_unavailable": "這張卡已無法重試，請重新查詞製卡。",

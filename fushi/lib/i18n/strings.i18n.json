@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "How far one mouse-wheel notch jumps the popup, as a share of its height (also scaled by popup scroll speed).",
   "popup_max_height": "Popup max height",
   "popup_max_width": "Popup max width",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Will overwrite once saved to Anki.",
   "popup_mine_retry_hint": "Click + to retry with the same screenshot and audio.",
   "popup_mine_retry_unavailable": "This card can no longer be retried. Look the word up again to mine it.",

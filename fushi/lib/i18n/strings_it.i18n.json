@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "Di quanto salta il popup a ogni scatto della rotellina del mouse, come frazione della sua altezza (scalato anche dalla velocità di scorrimento del popup).",
   "popup_max_height": "Altezza massima del popup",
   "popup_max_width": "Larghezza massima popup",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Verrà sovrascritta una volta salvata in Anki.",
   "popup_mine_retry_hint": "Fai clic su + per riprovare con lo stesso screenshot e audio.",
   "popup_mine_retry_unavailable": "Questa carta non può più essere riprovata. Cerca di nuovo la parola per crearla.",

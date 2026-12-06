@@ -93,13 +93,15 @@ const Duration kPopupNativeSelectLongPressDuration = Duration(
 ///   - `.audio-button` / `.fushi-audio-menu`：`bindAudioSourceMenuTriggers`（手势走共享的
 ///     `bindPopupSecondaryActionTriggers`）弹选源菜单，
 ///     菜单本身吞 contextmenu；
-///   - 已制卡的 `.mine-button`：`bindMinedCardManageTriggers` 只在
+///   - 已制卡的 `.mine-button` 与制卡方案按钮 `.mine-scheme-button`（拍板台 b1JDe8McbS，
+///     每颗都是同一个 `buildMineButton` 造的）：`bindMinedCardManageTriggers` 只在
 ///     `data-mined === '1' && data-mining !== '1'` 时拦截（未制卡 + 不拦，宿主菜单照常），
 ///     选择器按同一判据收窄。
 /// popup.js 新增自管右键的元素时同步这里。
 const String kPopupOwnedContextMenuSelector =
     '.audio-button, .fushi-audio-menu, '
-    '.mine-button[data-mined="1"]:not([data-mining="1"])';
+    '.mine-button[data-mined="1"]:not([data-mining="1"]), '
+    '.mine-scheme-button[data-mined="1"]:not([data-mining="1"])';
 
 /// 在 WebView 视口 CSS px 坐标 ([dx], [dy]) 处做命中测试的脚本：命中
 /// [kPopupOwnedContextMenuSelector] 任一元素（或其后代）返回 true。

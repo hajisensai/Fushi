@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "Wie weit eine Mausrad-Raste das Popup springen lässt, als Anteil seiner Höhe (wird zusätzlich mit der Popup-Scrollgeschwindigkeit skaliert).",
   "popup_max_height": "Maximale Popup-Höhe",
   "popup_max_width": "Maximale Popup-Breite",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Wird überschrieben, sobald in Anki gespeichert.",
   "popup_mine_retry_hint": "Klicke auf +, um es mit demselben Screenshot und Audio erneut zu versuchen.",
   "popup_mine_retry_unavailable": "Diese Karte kann nicht mehr erneut versucht werden. Schlage das Wort erneut nach, um es zu minen.",

@@ -88,8 +88,15 @@ void main() {
         ).firstMatch(js)?.start ??
         -1;
     expect(scheduledCheckIdx, greaterThanOrEqualTo(0));
+    // 每颗制卡按钮（一键「+」与制卡方案按钮，拍板台 b1JDe8McbS）按自己的 dupArgs
+    // 查重：一键「+」是 { expression, reading }，方案按钮再带 overrides。
+    expect(
+      js,
+      contains('? { expression, reading, overrides: schemeOverrides }'),
+    );
+    expect(js, contains(': { expression, reading };'));
     final int duplicateBridgeIdx = js.indexOf(
-      "'duplicateCheck', { expression, reading }",
+      "'duplicateCheck', dupArgs",
       scheduledCheckIdx,
     );
     expect(

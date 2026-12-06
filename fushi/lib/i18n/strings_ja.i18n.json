@@ -9332,6 +9332,7 @@
   "popup_instant_scroll_wheel_step_hint": "マウスホイール 1 目盛りでポップアップが動く距離で、ポップアップの高さに対する割合です（ポップアップのスクロール速度も掛かります）。",
   "popup_max_height": "ポップアップの最大高さ",
   "popup_max_width": "ポップアップの最大幅",
+  "popup_mine_more_buttons": "More card buttons",
   "popup_mine_overwrite_queued": "Anki に書き込み後、自動で上書きします",
   "popup_mine_retry_hint": "+ を押すと同じスクリーンショットと音声で再試行します。",
   "popup_mine_retry_unavailable": "このカードはもう再試行できません。もう一度単語を調べて作成してください。",
