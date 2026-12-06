@@ -25,7 +25,11 @@ import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
-    show isAudiobookDiscFolderName;
+    show
+        BookAudiobookPairing,
+        BookAudiobookPairingPlan,
+        isAudiobookDiscFolderName,
+        pairBooksWithAudiobooks;
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
@@ -556,19 +560,122 @@ String _stripAsin(String raw) {
 ///   （`书名/CD1/01.mp3` + `书名/CD2/…` 是一本「书名」）；
 /// - 来源根正下方散放的音频文件各算一本，同主名的 EPUB / 字幕跟它走；
 /// - 只收音频、EPUB 与字幕（[kDiscoverySubtitleExtensions]）——`.txt` 说明文件不能被
-///   当成正文。没有音频的目录不算书。
+///   当成正文。没有音频的目录不算书；
+/// - 不在任何一本书目录里的 EPUB（书 `D/X.epub` 旁边是音频子目录 `D/X/`、`D/Vol.1/` 这类）
+///   按书架文件夹导入**同一套**配对规则（引擎 `pairBooksWithAudiobooks` 的 R2 同名子目录 /
+///   R3 卷号 / R4 独卷目录，拍板 design-arch-audiobook-kind）认领一本还没有 EPUB 的书目录，
+///   并进那本的文件清单，交给 `classifyDiscoveryDirectory` 走对齐落库。书的身份（[path]）
+///   仍是音频所在的书目录，配上 EPUB 不改身份。配对要横跨多本书目录（R4 认领根下好几个
+///   散放音频）或冲突时不配（宁可漏配，与书架同一口径）；R5（按 EPUB `dc:title`）要先导入
+///   才知道标题，有声书来源不导入没配上的 EPUB，所以不跑 R5。
 List<AudiobookFolder> planAudiobookFolders({
   required String rootPath,
   required List<String> files,
 }) {
   final String root = p.normalize(p.absolute(rootPath));
-  bool isAudio(String path) => AudiobookStorage.audioExtensions.contains(
-    p.extension(path).toLowerCase(),
+  final List<AudiobookFolder> folders = _planAudioFolders(
+    root: root,
+    files: files,
   );
-  bool isSide(String path) {
-    final String ext = p.extension(path).toLowerCase();
-    return ext == '.epub' || kDiscoverySubtitleExtensions.contains(ext);
+  return _pairLooseBooks(root: root, files: files, folders: folders);
+}
+
+/// 有声书来源里的有声书字幕 / EPUB / 音频判据（[planAudiobookFolders] 的两步共用）。
+bool _isAudiobookAudio(String path) =>
+    AudiobookStorage.audioExtensions.contains(p.extension(path).toLowerCase());
+
+bool _isAudiobookEpub(String path) =>
+    p.extension(path).toLowerCase() == '.epub';
+
+bool _isAudiobookSubtitle(String path) =>
+    kDiscoverySubtitleExtensions.contains(p.extension(path).toLowerCase());
+
+/// 把不在任何书目录里的 EPUB 按书架配对规则（R2–R4）并进还没有 EPUB 的书目录。
+List<AudiobookFolder> _pairLooseBooks({
+  required String root,
+  required List<String> files,
+  required List<AudiobookFolder> folders,
+}) {
+  final Set<String> inFolders = <String>{
+    for (final AudiobookFolder folder in folders) ...folder.files,
+  };
+  final List<String> epubs = <String>[
+    for (final String f in files)
+      if (_isAudiobookEpub(f)) p.normalize(p.absolute(f)),
+  ];
+  final List<String> looseBooks = <String>[
+    for (final String epub in epubs)
+      if (!inFolders.contains(epub)) epub,
+  ];
+  if (looseBooks.isEmpty) return folders;
+  // 只有还没有 EPUB 的书目录可被认领；已有 EPUB 的书目录里的书只参与 R4 的「这层恰好
+  // 一本书」计数（与书架 R1 已配上的书同一角色）。
+  final List<AudiobookFolder> claimable = <AudiobookFolder>[
+    for (final AudiobookFolder folder in folders)
+      if (!folder.files.any(_isAudiobookEpub)) folder,
+  ];
+  final BookAudiobookPairingPlan plan = pairBooksWithAudiobooks(
+    unpairedBookPaths: looseBooks,
+    pairedBookPaths: <String>[
+      for (final String epub in epubs)
+        if (inFolders.contains(epub)) epub,
+    ],
+    unclaimedAudioPaths: <String>[
+      for (final AudiobookFolder folder in claimable)
+        ...folder.files.where(_isAudiobookAudio),
+    ],
+    subtitlePaths: <String>[
+      for (final String f in files)
+        if (_isAudiobookSubtitle(f)) p.normalize(p.absolute(f)),
+    ],
+    // 只用配对结果里的「哪本书配哪些音频」；字幕由 `classifyDiscoveryDirectory` 按导入时
+    // 的字幕语言在书目录的清单里挑，这里不定语言。
+    subtitleLangCode: '',
+  );
+  final Map<String, AudiobookFolder> byPath = <String, AudiobookFolder>{
+    for (final AudiobookFolder folder in folders) folder.path: folder,
+  };
+  for (final BookAudiobookPairing pairing in plan.byBook.values) {
+    final Set<String> audio = pairing.audioPaths.toSet();
+    final List<AudiobookFolder> covering = <AudiobookFolder>[
+      for (final AudiobookFolder folder in claimable)
+        if (folder.files.any(audio.contains)) folder,
+    ];
+    // 恰好认领一本书目录的全部音频才并：横跨多本（身份会变）或只拿走一部分都不配。
+    if (covering.length != 1) continue;
+    final AudiobookFolder target = covering.single;
+    final Set<String> targetAudio = target.files
+        .where(_isAudiobookAudio)
+        .toSet();
+    if (targetAudio.length != audio.length || !targetAudio.containsAll(audio)) {
+      continue;
+    }
+    byPath[target.path] = AudiobookFolder(
+      path: target.path,
+      title: target.title,
+      files: <String>[
+        ...target.files,
+        pairing.bookPath,
+        // 书旁与书同主名的字幕（配对挑中的、且不在书目录里）跟书走。
+        if (pairing.subtitlePath case final String sub
+            when !target.files.contains(sub))
+          sub,
+      ],
+    );
   }
+  return <AudiobookFolder>[
+    for (final AudiobookFolder folder in folders) byPath[folder.path]!,
+  ];
+}
+
+/// [planAudiobookFolders] 第一步：按音频所在目录划书（分碟并进上一层、根下散放音频各一本）。
+List<AudiobookFolder> _planAudioFolders({
+  required String root,
+  required List<String> files,
+}) {
+  bool isAudio(String path) => _isAudiobookAudio(path);
+  bool isSide(String path) =>
+      _isAudiobookEpub(path) || _isAudiobookSubtitle(path);
 
   final List<String> kept = <String>[
     for (final String f in files)

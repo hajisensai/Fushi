@@ -1011,24 +1011,22 @@ class _LibraryCtlHandlers {
 
   // ── sources / scan ───────────────────────────────────────────────────
 
-  /// 来源库种类（`MediaSources.mediaKind`）→ 可见性模块。
-  bool _sourceKindVisible(String mediaKind) =>
-      switch (SourceLibraryKind.tryParse(mediaKind)) {
-        SourceLibraryKind.book => _kindOn(LibraryCtlKind.book),
-        SourceLibraryKind.video => _kindOn(LibraryCtlKind.video),
-        SourceLibraryKind.manga => _kindOn(LibraryCtlKind.manga),
-        // ctl 没有音乐 / 游戏库命令（见 ctl_library_manage_routes 的加来源分支），不列出；
-        // 有声书来源 app 上没接（种类登记），也不列。
-        SourceLibraryKind.music ||
-        SourceLibraryKind.game ||
-        SourceLibraryKind.audiobook ||
-        null => false,
-      };
+  /// 来源库种类（`MediaSources.mediaKind`）→ 可见性模块。ctl 不收的种类（音乐 / 游戏，
+  /// 见 [libraryCtlKindOfSource]）与未知串不列出。
+  bool _sourceKindVisible(String mediaKind) {
+    final SourceLibraryKind? kind = SourceLibraryKind.tryParse(mediaKind);
+    final LibraryCtlKind? ctl = kind == null
+        ? null
+        : libraryCtlKindOfSource(kind);
+    return ctl != null && _kindOn(ctl);
+  }
 
   Future<List<MediaSourceRow>> _sources(CtlCall call) async {
     final String? kind = call.optString('kind');
-    if (kind != null && SourceLibraryKind.tryParse(kind) == null) {
-      throw CtlFailure.badRequest('来源种类只能是 book / video / manga，收到「$kind」');
+    if (kind != null && !kCtlSourceKindWireNames.contains(kind)) {
+      throw CtlFailure.badRequest(
+        '来源种类只能是 ${kCtlSourceKindWireNames.join(' / ')}，收到「$kind」',
+      );
     }
     final List<MediaSourceRow> rows = kind == null
         ? await _db.getAllMediaSources()
@@ -1049,7 +1047,7 @@ class _LibraryCtlHandlers {
         'transport': row.transport,
         'path': row.rootPath,
         'mediaCount': row.mediaCount,
-        // 只列 [_sourceKindVisible] 放行的书 / 视频 / 漫画来源，种类必然解析得出。
+        // 只列 [_sourceKindVisible] 放行的来源（[kCtlSourceKinds]），种类必然解析得出。
         'totalCount': await _db.countMediaBySourceId(
           row.id,
           SourceLibraryKind.tryParse(row.mediaKind)!,

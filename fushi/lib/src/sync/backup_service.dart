@@ -2414,8 +2414,9 @@ class BackupService {
       if (!includeVideos) await stripForMediaType(MediaKind.video);
       // media_sources holds local library ROOT PATHS (e.g. D:/books, D:/videos)
       // — a privacy leak in a content-excluding backup and useless without the
-      // content it indexes (BUG-832). Its `media_kind` is 'book' | 'video'; drop
-      // the kind whose category is unticked. `epub_books`/`video_books.source_id
+      // content it indexes (BUG-832). Drop every source kind whose items follow
+      // an unticked category (book / manga / audiobook roots with books, video
+      // roots with videos; see [_sourceItemsFollowing]). `epub_books`/`video_books.source_id
       // → media_sources` is `onDelete: setNull` and those content rows are
       // already stripped when the category is excluded, so this is FK-safe.
       //
@@ -2426,9 +2427,17 @@ class BackupService {
       // `video_playback_settings.secondary_subtitle`、跟音乐走的 `music_videos.ref`、恒随包的
       // `srt_books`……）里不会剩下指向已删来源的值——导入侧按契约把这种值当错误
       // （[_sourcePathTranslator]）。
+      // 哪些种类的来源跟着被裁掉：按种类登记的条目落点（[SourceLibraryKind.itemStore]）
+      // 判条目随哪个类别走（[_sourceItemsFollowing]），不再手列书 / 视频——有声书来源、
+      // 漫画来源的正文同在 `epub_books`，书类不勾时它们的根一样是泄露。
       final List<SourceLibraryKind> droppedKinds = <SourceLibraryKind>[
-        if (!includeBooks) SourceLibraryKind.book,
-        if (!includeVideos) SourceLibraryKind.video,
+        for (final SourceLibraryKind kind in SourceLibraryKind.values)
+          if (switch (_sourceItemsFollowing(kind.itemStore)) {
+            _SourceItemsCategory.books => !includeBooks,
+            _SourceItemsCategory.videos => !includeVideos,
+            _SourceItemsCategory.deviceLocal => false,
+          })
+            kind,
       ];
       if (droppedKinds.isNotEmpty) {
         await db.transaction(() async {
@@ -3162,3 +3171,25 @@ class BackupService {
     return 'fushi-backup-$date.fushi.zip';
   }
 }
+
+/// 来源条目在「去掉内容类别的备份」里跟哪个类别走（[_stripOrphanUserDataTables] 据此裁
+/// `media_sources` 的根路径，BUG-832）。穷举 [SourceItemStore]：新落点不表态就编译不过。
+enum _SourceItemsCategory {
+  /// 落 `epub_books`（书 / 漫画 / 有声书正文）：「书」类不勾时行被剥掉，根一并裁掉。
+  books,
+
+  /// 落 `video_books`：「视频」类不勾时同理。
+  videos,
+
+  /// 本机重扫出来的目录（音乐曲库、游戏库）：不随内容类别裁，行为与以前一致。
+  deviceLocal,
+}
+
+_SourceItemsCategory _sourceItemsFollowing(SourceItemStore store) =>
+    switch (store) {
+      SourceItemStore.bookRows ||
+      SourceItemStore.mangaRows => _SourceItemsCategory.books,
+      SourceItemStore.videoRows => _SourceItemsCategory.videos,
+      SourceItemStore.musicTracks ||
+      SourceItemStore.galgameEntries => _SourceItemsCategory.deviceLocal,
+    };
