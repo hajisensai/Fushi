@@ -37,7 +37,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5144 条。点号进各自文件。
+> 共 5145 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -99,6 +99,7 @@
 | [BUG-5826](bugs/BUG-5826-git-program-literal-to-non-launch-callee.md) | 🚧 | 🚧 | git 登记面守卫：`'git'` 程序字面量交给非起进程的调用、shell 数组展开在命令位置，两处仍按「当场交给 git」放行 |
 | [BUG-5825](bugs/BUG-5825-audiobook-persist-dir-second-deleter.md) | ✅ | ✅ | audiobook-persist-dir-second-deleter |
 | [BUG-5824](bugs/BUG-5824-remote-graphic-subtitle-temp-handjoin.md) | 🚧 | 🚧 | remote-graphic-subtitle-temp-handjoin |
+| [BUG-5824](bugs/BUG-5824-sdk-patch-bat-lf-flutter-hang.md) | ✅ | ✅ | SDK 补丁脚本把启动脚本写成 LF，worker 上 flutter --version 永久死循环 |
 | [BUG-5823](bugs/BUG-5823-ci-linux-server-smoke-dict-ls-indented-json.md) | 🚧 | 🚧 | ci-linux-server-smoke-dict-ls-indented-json |
 | [BUG-5822](bugs/BUG-5822-native-always-rule4-instance-member-blind-spot.md) | 🚧 | ✅ | native-always-rule4-instance-member-blind-spot |
 | [BUG-5821](bugs/BUG-5821-b3-remote-graphic-subtitle-temp-name-guard.md) | 🚧 | 🚧 | integration/batch3 守卫红：video_fushi/subtitle.part.dart 的远端图形字幕临时文件名在 tempDirectory 下手拼 |
