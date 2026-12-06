@@ -32,7 +32,6 @@ class _RendererPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final SettingsContext settingsContext = SettingsContext(
       context: context,
-      appModel: appModel,
       ref: ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {},
@@ -138,6 +137,9 @@ void main() {
             GlobalKey<NavigatorState>();
         await tester.pumpWidget(
           ProviderScope(
+            overrides: <Override>[
+              appProvider.overrideWith((Ref ref) => appModel),
+            ],
             child: MaterialApp(
               navigatorKey: navigatorKey,
               home: _RendererPage(
@@ -174,11 +176,13 @@ void main() {
         SettingsSearchReveal.pendingItemId = entry.hasRevealTarget
             ? entry.item.id
             : null;
-        for (final SettingsNavigationItem hop in entry.subPagePath) {
+        for (final SettingsItem hop in entry.subPagePath) {
           navigatorKey.currentState!.push<void>(
             MaterialPageRoute<void>(
-              builder: (_) =>
-                  _RendererPage(destination: hop.child!(), appModel: appModel),
+              builder: (_) => _RendererPage(
+                destination: hop.subPage!(),
+                appModel: appModel,
+              ),
             ),
           );
           await tester.pumpAndSettle();

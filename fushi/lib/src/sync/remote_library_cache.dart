@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/media/video/media_server/media_server_user_data_changes.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -101,10 +102,10 @@ class RemoteLibraryCache {
     if (!forceRefresh) {
       final Future<Object?>? inFlight = _trustedInFlight(slot);
       if (inFlight != null) {
-        return inFlight.then((Object? value) => value as T);
+        return inFlight.then(_slotValue<T>);
       }
       if (_hasFreshValue(slot, ttl)) {
-        return Future<T>.value(slot.value as T);
+        return Future<T>.value(_slotValue<T>(slot.value));
       }
     }
 
@@ -164,7 +165,7 @@ class RemoteLibraryCache {
             slot != null &&
             slot.hasValue &&
             !_hasFreshValue(slot, ttl)
-        ? slot.value as T
+        ? _slotValue<T>(slot.value)
         : null;
     final Future<T> fresh = read<T>(
       sourceId: sourceId,
@@ -247,7 +248,7 @@ class RemoteLibraryCache {
     for (final String id in ids.toSet()) {
       final _ItemEntry? entry = slot.entries[id];
       if (entry != null && now - entry.fetchedAtMs < ttlMs) {
-        resolved[id] = entry.value as T?;
+        resolved[id] = _slotValue<T?>(entry.value);
         continue;
       }
       final _ItemBatch? batch = slot.inFlight[id];
@@ -290,7 +291,9 @@ class RemoteLibraryCache {
 
       try {
         final Map<String, Object?> mine = await future;
-        mine.forEach((String id, Object? value) => resolved[id] = value as T?);
+        mine.forEach(
+          (String id, Object? value) => resolved[id] = _slotValue<T?>(value),
+        );
       } finally {
         release();
       }
@@ -298,7 +301,7 @@ class RemoteLibraryCache {
     for (final Future<Map<String, Object?>> other in joined) {
       final Map<String, Object?> theirs = await other;
       for (final String id in ids) {
-        if (theirs.containsKey(id)) resolved[id] = theirs[id] as T?;
+        if (theirs.containsKey(id)) resolved[id] = _slotValue<T?>(theirs[id]);
       }
     }
     return <T>[
@@ -401,7 +404,7 @@ class RemoteLibraryCache {
         _nowMs() - slot.fetchedAtMs >= maxAge.inMilliseconds) {
       return null;
     }
-    return slot.value as T?;
+    return _slotValue<T?>(slot.value);
   }
 
   /// 仅供测试与诊断：[sourceId] 的 [key] 槽当前是否持有未过期的缓存值。
@@ -434,6 +437,14 @@ class RemoteLibraryRead<T extends Object> {
   /// 新值（复用在途请求或新发起的取数）；[stale] 非空时它在后台完成。
   final Future<T> fresh;
 }
+
+/// 槽里的值按调用方声明的类型取（缓存按键存异构值）：同一个键被两种类型用是调用方的编程错误，
+/// 抛 [InvariantError]，不靠 `as` 的 `TypeError`。
+T _slotValue<T>(Object? value) => value is T
+    ? value
+    : throw InvariantError(
+        'remote library cache: ${value.runtimeType} is not $T',
+      );
 
 class _CacheSlot {
   Object? value;

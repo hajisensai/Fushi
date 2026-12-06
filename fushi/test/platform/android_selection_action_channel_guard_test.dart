@@ -99,27 +99,13 @@ void main() {
     expect(lower, isNot(contains('bing.')));
   });
 
-  test('main and popup engines register the same channel seam', () {
-    final String main = File(
-      'android/app/src/main/java/app/fushi/reader/MainActivity.java',
-    ).readAsStringSync();
-    final String popup = File(
-      'android/app/src/main/java/app/fushi/reader/PopupEngineHolder.kt',
-    ).readAsStringSync();
+  test('popup engine keeps the share plugin the web-search sheet needs', () {
+    // 主引擎与 :popup 引擎都注册 selection_actions 由通道清单生成的
+    // FushiEngineChannels 绑定接口在编译期保证；这里只守副引擎的第三方插件白名单。
     final String registrant = File(
       'android/app/src/main/java/app/fushi/reader/'
       'FloatingDictPluginRegistrant.java',
     ).readAsStringSync();
-    expect(
-      main,
-      contains('SelectionActionChannel.registerWith(flutterEngine, this)'),
-    );
-    expect(
-      popup,
-      contains(
-        'SelectionActionChannel.registerWith(engine, context.applicationContext)',
-      ),
-    );
     expect(
       registrant,
       contains('new dev.fluttercommunity.plus.share.SharePlusPlugin()'),

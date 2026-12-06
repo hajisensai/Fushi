@@ -6,41 +6,9 @@
 /// on guards plus other tests; `flutter analyze` failed once in 10 days. Agents
 /// ran analyze + hand-picked targeted tests, so the guards that scan the files
 /// they touched (named by path literal in the guard) and the directory-scanning
-/// guard batch never ran before push.
+/// guards never ran before push. Directory-scanning guards are now selected by
+/// the scan scope they declare (`// tests-for-changes:`, tool/tests_for_changes.dart).
 library;
-
-/// Enumeration guards listed in docs/agent/fast-workflow.md, section
-/// "### 清单" (up to the next heading). That table is the single source of
-/// truth for the batch; parsing it keeps this tool from growing a second copy.
-List<String> parseEnumerationGuards(String fastWorkflowMarkdown) {
-  final int start = fastWorkflowMarkdown.indexOf('\n### 清单');
-  if (start < 0) return <String>[];
-  final RegExp nextHeading = RegExp(r'\n#{2,3} ');
-  final Match? end = nextHeading.firstMatch(
-    fastWorkflowMarkdown.substring(start + 1),
-  );
-  final String section = end == null
-      ? fastWorkflowMarkdown.substring(start)
-      : fastWorkflowMarkdown.substring(start, start + 1 + end.start);
-  final RegExp row = RegExp(
-    r'^\| `(test/[^`]+_test\.dart)` \|',
-    multiLine: true,
-  );
-  return row.allMatches(section).map((Match m) => m.group(1)!).toSet().toList()
-    ..sort();
-}
-
-/// Whether [changed] touches a Dart source tree the enumeration guard batch
-/// scans. When it does not (docs / workflows / native only), the batch is
-/// skipped: the few batch guards whose scan root is outside the Dart trees name
-/// that root by path literal, so tests_for_changes still selects them.
-bool touchesDartTrees(Iterable<String> changed) => changed.any(
-  (String c) =>
-      c.startsWith('fushi/lib/') ||
-      c.startsWith('fushi/test/') ||
-      c.startsWith('fushi/integration_test/') ||
-      RegExp(r'^packages/[^/]+/(lib|test)/').hasMatch(c),
-);
 
 /// Budget mode (the default) for path-literal matching: [changed] triggers
 /// [ref] only when [ref] IS that file, or a directory with at most
@@ -48,8 +16,8 @@ bool touchesDartTrees(Iterable<String> changed) => changed.any(
 /// fires on same-directory siblings and on directories of any size -- right for
 /// "which guards could care", far too wide to run locally: replaying 36
 /// regression PRs, a typical PR selected 600-1500 test files that way (3 files
-/// changed under pages/implementations selected 782). Large trees are what the
-/// enumeration batch already scans.
+/// changed under pages/implementations selected 782). A guard that enumerates a
+/// large tree declares it as its scan scope instead, which always triggers.
 bool budgetTrigger(
   String changed,
   String ref, {
@@ -94,16 +62,27 @@ const Set<String> kCiSkippedPackages = <String>{
   'fushi_torrent',
 };
 
-/// Pure-Dart packages that CI also `dart analyze`s on their own (main.yml's
-/// "Analyze packages that mount fushi_lints" step and server-gate.yml); `flutter analyze` in
-/// fushi/ does not cover them. They are exactly the scope of the analyzer rule
-/// `fushi_pure_dart_package_imports` (packages/fushi_lints), whose diagnostics
-/// only appear when these packages themselves are analyzed.
-const Set<String> kSeparatelyAnalyzedPackages = <String>{
-  'fushi_audio',
-  'fushi_core',
-  'fushi_engine',
-  'fushi_server',
+/// How CI lists the packages it also `dart analyze`s on their own (main.yml's
+/// "Analyze packages that mount fushi_lints" step, from the repository root):
+/// every package that mounts the fushi_lints analyzer plugin, whose
+/// diagnostics only appear when that package itself is analyzed (`flutter
+/// analyze` in fushi/ does not cover them). pre_push_check runs the same
+/// command instead of keeping a copy of the list (a copy of four went stale
+/// when fushi_anki / fushi_dictionary / fushi_music / fushi_rwkv mounted the
+/// plugin); the parity guard pins that the step still runs it.
+const List<String> kListLintMountsArgs = <String>[
+  'run',
+  'packages/fushi_lints/tool/gate.dart',
+  '--list-mounts',
+];
+
+/// The packages a `--list-mounts` listing ([kListLintMountsArgs]) names: its
+/// `packages/<name>` lines. `fushi` is left out, as CI's step leaves it out:
+/// `flutter analyze` already covers it.
+Set<String> separatelyAnalyzedPackagesOf(String listing) => <String>{
+  for (final String line in listing.split('\n'))
+    if (line.trim().startsWith('packages/'))
+      line.trim().substring('packages/'.length),
 };
 
 /// `package:` URIs that import the library a changed file belongs to.

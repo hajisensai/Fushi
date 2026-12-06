@@ -138,6 +138,7 @@ abstract interface class SrsCollection {
     String cardId,
     int rating, {
     int durationMs = 0,
+    int? questionMs,
     String? studyDeckId,
     SrsCustomStudy? custom,
   });

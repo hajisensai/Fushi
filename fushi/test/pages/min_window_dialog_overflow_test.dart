@@ -206,7 +206,9 @@ void main() {
             child: MaterialApp(
               theme: theme(),
               home: const Scaffold(
-                body: Center(child: MediaSourcesDialog(mediaKind: 'book')),
+                body: Center(
+                  child: MediaSourcesDialog(kind: SourceLibraryKind.book),
+                ),
               ),
             ),
           ),

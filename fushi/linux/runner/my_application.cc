@@ -16,6 +16,7 @@
 #include "floating_lyric_channel.h"
 #include "gamescope_overlay.h"
 #include "global_lookup_channel.h"
+#include "fushi_channel_names.h"
 #include "hang_watchdog.h"
 
 struct _MyApplication {
@@ -107,16 +108,25 @@ static gboolean present_main_window_with_token(MyApplication* self,
   return TRUE;
 }
 
+namespace {
+
+// `app.fushi/window` on Linux: only `dartHeartbeat` is registered for linux in
+// the channel manifest, so the generated dispatcher answers everything else
+// with NotImplemented.
+class LinuxWindowMethods final : public fushi_channels::WindowMethodHandler {
+ public:
+  void WindowDartHeartbeat(FlMethodCall* call) override {
+    fushi::hang_watchdog::NoteDartHeartbeat();
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  }
+};
+
+}  // namespace
+
 static void window_method_cb(FlMethodChannel* channel,
                              FlMethodCall* method_call, gpointer user_data) {
-  g_autoptr(FlMethodResponse) response = nullptr;
-  if (g_strcmp0(fl_method_call_get_name(method_call), "dartHeartbeat") == 0) {
-    fushi::hang_watchdog::NoteDartHeartbeat();
-    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
-  } else {
-    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
-  }
-  fl_method_call_respond(method_call, response, nullptr);
+  static LinuxWindowMethods handler;
+  fushi_channels::DispatchWindow(handler, method_call);
 }
 
 static void window_activation_method_cb(FlMethodChannel* channel,
@@ -259,18 +269,18 @@ static void my_application_activate(GApplication* application) {
   self->clipboard_image_channel = fushi_clipboard_image_channel_new(messenger);
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->external_video_channel =
-      fl_method_channel_new(messenger, "app.fushi/external_video",
+      fl_method_channel_new(messenger, fushi_channels::kExternalVideo,
                             FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->external_video_channel, external_video_method_cb, self, nullptr);
   self->window_activation_channel =
-      fl_method_channel_new(messenger, "app.fushi.reader/window_activation",
+      fl_method_channel_new(messenger, fushi_channels::kWindowActivation,
                             FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->window_activation_channel,
                                             window_activation_method_cb, self,
                                             nullptr);
-  self->window_channel = fl_method_channel_new(messenger, "app.fushi/window",
-                                               FL_METHOD_CODEC(codec));
+  self->window_channel = fl_method_channel_new(
+      messenger, fushi_channels::kWindow, FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->window_channel,
                                             window_method_cb, self, nullptr);
 #ifdef NDEBUG

@@ -1,7 +1,6 @@
 import 'dart:async';
-import 'dart:io' show Platform;
-
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:fushi_platform/fushi_channels.dart' show FushiWindowMethods;
 
 import 'package:fushi/src/utils/window_caption_channel.dart';
 
@@ -17,21 +16,19 @@ const Duration kDartHeartbeatInterval = Duration(seconds: 1);
 
 Timer? _heartbeatTimer;
 
-/// 在 `main()` 里调一次（仅 Windows / Linux 的 profile / release 生效，重复调用无效果；
-/// Linux runner 的看门狗同样只在 release / profile（`NDEBUG`）启动）。
+/// 在 `main()` 里调一次（只在 runner 应答心跳的平台——通道清单给 `dartHeartbeat` 登记的
+/// Windows / Linux——的 profile / release 生效，重复调用无效果；Linux runner 的看门狗同样
+/// 只在 release / profile（`NDEBUG`）启动）。
 /// debug 构建不发心跳：Dart 断点 / VM service 暂停会让 isolate 停住任意久，而 runner
 /// 的 `IsDebuggerPresent()` 只认原生调试器、认不出 Dart 调试器，发了就会把每次断点
-/// 都抓成 hang dump。[send]、[interval]、[isWindows]、[isLinux]、[isDebug] 供测试注入。
+/// 都抓成 hang dump。[send]、[interval]、[isDebug] 供测试注入（平台经
+/// `debugFushiChannelPlatformOverride` 钉）。
 void installDartHeartbeat({
   Future<void> Function()? send,
   Duration interval = kDartHeartbeatInterval,
-  bool? isWindows,
-  bool? isLinux,
   bool? isDebug,
 }) {
-  if (!(isWindows ?? Platform.isWindows) && !(isLinux ?? Platform.isLinux)) {
-    return;
-  }
+  if (!FushiWindowMethods.dartHeartbeat.isSupported) return;
   if (isDebug ?? kDebugMode) return;
   if (_heartbeatTimer != null) return;
   final Future<void> Function() beat =

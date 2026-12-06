@@ -11,9 +11,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(
-  path.resolve(__dirname, '../../lib/src/reader/reader_selection_scripts.dart'),
-  'utf8').replace(/\r/g, '');
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const source = engineFile('selection');
 const startMarker =
   "if (typeof window.__fushiEnsureHighlightPaintable !== 'function') {";
 const start = source.indexOf(startMarker);

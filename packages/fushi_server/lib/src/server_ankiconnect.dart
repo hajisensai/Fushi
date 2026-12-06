@@ -18,6 +18,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:shelf/shelf.dart' as shelf;
@@ -189,9 +190,7 @@ class ServerAnkiConnect {
         handler: SrsAnkiConnectHandler(
           store: () async {
             final SrsDbStore? store = _srs.storeFor(uid);
-            if (store == null) {
-              throw StateError('Fushi review is not available');
-            }
+            if (store == null) throw const SrsUnavailableException.noStore();
             return store;
           },
           instanceId: instanceId,
@@ -203,9 +202,7 @@ class ServerAnkiConnect {
           onSync: () => unawaited(_srs.syncNow(uid)),
           mediaSink: (String filename, Uint8List bytes) {
             final ServerSrsProfile? prof = _srs.profile(uid);
-            if (prof == null) {
-              throw StateError('Fushi review is not available');
-            }
+            if (prof == null) throw const SrsUnavailableException.noStore();
             return prof.storeMedia(filename, bytes);
           },
         ),

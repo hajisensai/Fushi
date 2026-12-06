@@ -16,6 +16,7 @@ import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/focus_driver.dart';
@@ -139,7 +140,7 @@ void main() {
           reason: 'home must render before seeding',
         );
         final AppModel appModel = await readyAppModel(tester);
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         for (int i = 0; i < 8; i++) {
           await tester.pump(const Duration(milliseconds: 250));
         }
@@ -168,7 +169,7 @@ void main() {
         await repo.replaceAlignment(
           bookKey: bookKey,
           format: 'srt',
-          path: audio.path,
+          path: rootRegistry.toStored(audio.path),
         );
         await repo.replaceAudio(
           bookKey: bookKey,
@@ -191,11 +192,12 @@ void main() {
         for (int i = 0; i < 80; i++) {
           await tester.pump(const Duration(milliseconds: 500));
           final AudiobookPlayerController? c =
-              appModel.audiobookSession.controller;
+              appModel.audiobookHost.audiobookSession.controller;
           if (c != null && c.chapterCueCount > 0) break;
         }
         expect(
-          appModel.audiobookSession.controller?.chapterCueCount ?? 0,
+          appModel.audiobookHost.audiobookSession.controller?.chapterCueCount ??
+              0,
           greaterThan(0),
           reason: 'audiobook controller must attach with cues',
         );

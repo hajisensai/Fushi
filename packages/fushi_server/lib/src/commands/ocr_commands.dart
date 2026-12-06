@@ -24,7 +24,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
@@ -38,20 +37,22 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
+import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
 import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart';
-import 'package:fushi_server/src/native_libs.dart' show onnxRuntimeLibraryName;
+import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/host_bindings.dart'
+    show onnxRuntimeLibraryName;
 import 'package:fushi_server/src/ocr_session_factory.dart'
     show serverOrtLibraryPath;
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -203,9 +204,7 @@ Future<void> _writeMangaJson(String path, MokuroPayload payload) async {
 }
 
 class OcrCommands extends CliModule {
-  const OcrCommands({CommandIo io = const CommandIo()}) : _io = io;
-
-  final CommandIo _io;
+  const OcrCommands();
 
   @override
   List<String> get commands => const <String>['ocr', 'manga'];
@@ -293,10 +292,11 @@ class OcrCommands extends CliModule {
   String get usage => kOcrUsage;
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final ArgResults? leaf = command.command;
     if (leaf == null) {
-      return _io.usage(
+      return io.usage(
         tr('缺少子命令', 'Missing subcommand'),
         name == 'ocr'
             ? 'ocr manga <bookKey> … | ocr models [ls|pull|rm]'
@@ -319,12 +319,13 @@ class OcrCommands extends CliModule {
 
   // ── ocr models ──────────────────────────────────────────────────────
 
-  Future<int> _models(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _models(ArgResults leaf, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     const String usageLine = 'ocr models [ls|pull|rm] [--model k] [--json]';
     final String action = leaf.rest.isEmpty ? 'ls' : leaf.rest.first;
     if (!const <String>{'ls', 'pull', 'rm'}.contains(action) ||
         leaf.rest.length > 1) {
-      return _io.usage(
+      return io.usage(
         tr(
           '未知动作 "${leaf.rest.join(' ')}"',
           'Unknown action "${leaf.rest.join(' ')}"',
@@ -334,7 +335,7 @@ class OcrCommands extends CliModule {
     }
     final String? key = leaf['model'] as String?;
     if (action == 'rm' && key == null) {
-      return _io.usage(
+      return io.usage(
         tr(
           'rm 要用 --model 点名删哪个模型',
           'rm needs --model to name the model to delete',
@@ -342,20 +343,19 @@ class OcrCommands extends CliModule {
         usageLine,
       );
     }
-    final bool json = wantsJson(leaf);
     return ctx.withRuntime((ServerRuntime rt) async {
       final Map<String, MangaOcrServiceImpl> services =
           serverOcrModelServices();
-      if (action == 'ls') return _modelsLs(services, json: json);
+      if (action == 'ls') return _modelsLs(services, io);
       final String target = key ?? kDefaultMangaOcrLocalModel.key;
       final MangaOcrServiceImpl? service = services[target];
-      if (service == null) return _unknownModel(target, services);
+      if (service == null) return _unknownModel(target, services, io);
       if (action == 'rm') {
         final int freed = await service.deleteModels();
-        if (json) {
-          _io.json(<String, Object?>{'model': target, 'freedBytes': freed});
+        if (io.json) {
+          io.writeJson(<String, Object?>{'model': target, 'freedBytes': freed});
         } else {
-          _io.out.writeln(
+          io.out.writeln(
             tr(
               '已删除 $target 模型，释放 $freed 字节',
               'Deleted the $target model, freed $freed bytes',
@@ -369,25 +369,25 @@ class OcrCommands extends CliModule {
         await for (final MangaOcrDownloadEvent e in service.downloadModels()) {
           final String line =
               '${e.fileName} ${e.receivedBytes}/${e.totalBytes}${e.done ? ' done' : ''}';
-          if (line != last) _io.err.writeln(line);
+          if (line != last) io.err.writeln(line);
           last = line;
         }
       } on Exception catch (e, stack) {
         rt.log.log('cli.ocr.models.pull($target)', e, stack);
-        _io.err.writeln(
+        return io.fail(
+          kExitUnavailable,
           tr('下载 $target 模型失败: $e', 'Failed to download the $target model: $e'),
         );
-        return kExitUnavailable;
       }
       final MangaOcrModelStatus status = await service.modelStatus();
-      if (json) {
-        _io.json(<String, Object?>{
+      if (io.json) {
+        io.writeJson(<String, Object?>{
           'model': target,
           'ready': status.allReady,
           'diskBytes': status.diskBytes,
         });
       } else {
-        _io.out.writeln(
+        io.out.writeln(
           '$target: ${status.allReady ? tr('模型已就绪', 'model ready') : tr('下载结束但模型仍不齐', 'download finished but the model is still incomplete')}',
         );
       }
@@ -395,12 +395,16 @@ class OcrCommands extends CliModule {
     });
   }
 
-  int _unknownModel(String key, Map<String, MangaOcrServiceImpl> services) {
+  ExitCode _unknownModel(
+    String key,
+    Map<String, MangaOcrServiceImpl> services,
+    CommandIo io,
+  ) {
     final bool known = MangaOcrLocalModel.builtInValues.any(
       (MangaOcrLocalModel m) => m.key == key,
     );
     if (!known) {
-      return _io.usage(
+      return io.usage(
         tr(
           '未知模型 "$key"（可用: ${services.keys.join(' / ')}）',
           'Unknown model "$key" (available: ${services.keys.join(' / ')})',
@@ -408,19 +412,19 @@ class OcrCommands extends CliModule {
         'ocr … --model <key>',
       );
     }
-    _io.err.writeln(
+    return io.fail(
+      kExitUnavailable,
       tr(
         '模型 $key 不支持本平台（${Platform.operatingSystem}）；可用: ${services.keys.join(' / ')}',
         'Model $key is not supported on this platform (${Platform.operatingSystem}); available: ${services.keys.join(' / ')}',
       ),
     );
-    return kExitUnavailable;
   }
 
-  Future<int> _modelsLs(
-    Map<String, MangaOcrServiceImpl> services, {
-    required bool json,
-  }) async {
+  Future<ExitCode> _modelsLs(
+    Map<String, MangaOcrServiceImpl> services,
+    CommandIo io,
+  ) async {
     final String? ortProblem = serverOrtProblem();
     final List<Map<String, Object?>> rows = <Map<String, Object?>>[];
     for (final MapEntry<String, MangaOcrServiceImpl> entry
@@ -435,19 +439,19 @@ class OcrCommands extends CliModule {
         'totalBytes': status.totalBytes,
       });
     }
-    if (json) {
-      _io.json(<String, Object?>{
+    if (io.json) {
+      io.writeJson(<String, Object?>{
         'runtimeAvailable': ortProblem == null,
         'runtimeProblem': ortProblem,
         'models': rows,
       });
       return kExitOk;
     }
-    if (ortProblem != null) _io.out.writeln('! $ortProblem');
+    if (ortProblem != null) io.out.writeln('! $ortProblem');
     for (final Map<String, Object?> row in rows) {
       final String prefix =
           '${'${row['key']}'.padRight(10)} ${row['ready'] == true ? 'ready  ' : 'missing'}';
-      _io.out.writeln(
+      io.out.writeln(
         tr(
           '$prefix ${row['obtainedBytes']}/${row['totalBytes']} bytes（磁盘 ${row['diskBytes']}）  ${row['name']}',
           '$prefix ${row['obtainedBytes']}/${row['totalBytes']} bytes (disk ${row['diskBytes']})  ${row['name']}',
@@ -462,18 +466,16 @@ class OcrCommands extends CliModule {
   /// 截屏识字测速（Steam Deck 游戏内识字的可行性测量）：每张截图按 [mode] 跑
   /// 「整帧文字图」和 / 或「漫画整页」两条现成管线各 `--repeat` 次，报会话建立耗时、
   /// 逐次耗时与识别出的行。整页模式每次前删掉该页的逐页缓存，保证每次都真跑推理。
-  Future<int> _screen(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _screen(ArgResults leaf, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     const String usageLine =
         'ocr screen <image…> [--mode text|page|both] [--repeat n] [--model k] [--json]';
     if (leaf.rest.isEmpty) {
-      return _io.usage(
-        tr('至少给一张截图', 'Give at least one screenshot'),
-        usageLine,
-      );
+      return io.usage(tr('至少给一张截图', 'Give at least one screenshot'), usageLine);
     }
     final int? repeat = int.tryParse(leaf['repeat'] as String);
     if (repeat == null || repeat < 1) {
-      return _io.usage(
+      return io.usage(
         tr('--repeat 要正整数', '--repeat must be a positive integer'),
         usageLine,
       );
@@ -483,33 +485,31 @@ class OcrCommands extends CliModule {
     ];
     for (final File image in images) {
       if (!image.existsSync()) {
-        _io.err.writeln(
+        return io.fail(
+          kExitNoInput,
           tr('找不到截图: ${image.path}', 'Screenshot not found: ${image.path}'),
         );
-        return kExitNoInput;
       }
     }
     final String mode = leaf['mode'] as String;
-    final bool json = wantsJson(leaf);
     return ctx.withRuntime((ServerRuntime rt) async {
       final String key = leaf['model'] as String;
       final Map<String, MangaOcrServiceImpl> services =
           serverOcrModelServices();
       final MangaOcrServiceImpl? service = services[key];
-      if (service == null) return _unknownModel(key, services);
+      if (service == null) return _unknownModel(key, services, io);
       final String? ortProblem = serverOrtProblem();
       if (ortProblem != null) {
-        _io.err.writeln(ortProblem);
-        return kExitUnavailable;
+        return io.fail(kExitUnavailable, ortProblem);
       }
       if (!(await service.modelStatus()).canRun) {
-        _io.err.writeln(
+        return io.fail(
+          kExitUnavailable,
           tr(
             '$key 模型未下载：先跑 fushi_server ocr models pull --model $key',
             'The $key model is not downloaded: run fushi_server ocr models pull --model $key first',
           ),
         );
-        return kExitUnavailable;
       }
       final List<Map<String, Object?>> reports = <Map<String, Object?>>[];
       try {
@@ -522,21 +522,20 @@ class OcrCommands extends CliModule {
       } on Object catch (e, stack) {
         // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。
         rt.log.log('cli.ocr.screen', e, stack);
-        _io.err.writeln(tr('OCR 失败: $e', 'OCR failed: $e'));
-        return kExitFailure;
+        return io.fail(kExitFailure, tr('OCR 失败: $e', 'OCR failed: $e'));
       }
-      if (json) {
-        _io.json(<String, Object?>{'model': key, 'results': reports});
+      if (io.json) {
+        io.writeJson(<String, Object?>{'model': key, 'results': reports});
         return kExitOk;
       }
       for (final Map<String, Object?> report in reports) {
-        _io.out.writeln(
+        io.out.writeln(
           '[${report['mode']}] ${p.basename('${report['image']}')} '
           '${report['width']}x${report['height']}  '
           'session ${report['sessionMs']} ms  runs ${report['runsMs']} ms',
         );
         for (final Object? line in report['lines']! as List<Object?>) {
-          _io.out.writeln('    $line');
+          io.out.writeln('    $line');
         }
       }
       return kExitOk;
@@ -607,7 +606,7 @@ class OcrCommands extends CliModule {
     return reports;
   }
 
-  /// 漫画整页管线：普通页会话 + `ocrPage`（检测器 + 补检 + 逐块识别），结果从逐页缓存读回。
+  /// 漫画整页管线：普通页会话 + `ocrPage`（检测器 + 补检 + 逐块识别），结果由会话直接交回。
   Future<List<Map<String, Object?>>> _screenPageMode(
     MangaOcrServiceImpl service,
     List<File> images,
@@ -617,38 +616,33 @@ class OcrCommands extends CliModule {
     for (final File image in images) {
       final String dir = image.parent.path;
       final String name = p.basename(image.path);
-      final String cacheDir = await service.resolvePageCacheDirPath(
-        imageDirPath: dir,
-      );
-      final File cached = File(p.join(cacheDir, ocrPageCacheFileName(name)));
+      final String signature = await service.resolveEngineSignature();
+      final List<MangaOcrPageFile> page = <MangaOcrPageFile>[
+        MangaOcrPageFile(file: image, relativeUrl: name),
+      ];
       final Stopwatch open = Stopwatch()..start();
       final MangaOcrPageSession session = await service.openPageSession(
         imageDirPath: dir,
       );
       final int sessionMs = open.elapsedMilliseconds;
       final List<int> runsMs = <int>[];
+      // `--repeat` 已校验为正整数，循环至少跑一轮，结果取最后一轮。
+      late OcrPageResult result;
       try {
         for (int i = 0; i < repeat; i++) {
-          if (await cached.exists()) await cached.delete();
+          // 每轮计时前作废这一页的缓存，走与 `--redo` 同一入口（含同源旧签名）。
+          await discardMangaOcrRedoCaches(
+            imageDirPath: dir,
+            engineSignature: signature,
+            pages: page,
+            wholeVolume: false,
+          );
           final Stopwatch run = Stopwatch()..start();
-          await session.ocrPage(name);
+          result = await session.ocrPage(name);
           runsMs.add(run.elapsedMilliseconds);
         }
       } finally {
         await session.close();
-      }
-      final OcrPageResult? result = await MangaOcrFilePageCache(
-        cacheDir: Directory(cacheDir),
-        pageNames: <String>[name],
-        pageFiles: <File>[image],
-      ).read('manga_ocr', 0);
-      if (result == null) {
-        throw StateError(
-          tr(
-            '$name 识别后没有逐页缓存',
-            '$name has no per-page cache after recognition',
-          ),
-        );
       }
       reports.add(<String, Object?>{
         'mode': 'page',
@@ -673,41 +667,41 @@ class OcrCommands extends CliModule {
 
   // ── ocr manga ───────────────────────────────────────────────────────
 
-  Future<int> _ocrManga(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _ocrManga(ArgResults leaf, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     const String usageLine =
         'ocr manga <bookKey> [--pages 1-20] [--model k] [--redo] [--ai-refine] [--json]';
     if (leaf.rest.length != 1) {
-      return _io.usage(
+      return io.usage(
         tr('要且只要一个 bookKey', 'Exactly one bookKey is required'),
         usageLine,
       );
     }
     final String bookKey = leaf.rest.single;
-    final bool json = wantsJson(leaf);
     return ctx.withRuntime((ServerRuntime rt) async {
       final EpubBookRow? row = await rt.db.getEpubBook(bookKey);
       if (row == null) {
-        _io.err.writeln(
+        return io.fail(
+          kExitNoInput,
           tr('库里没有这本书: $bookKey', 'No such book in the library: $bookKey'),
         );
-        return kExitNoInput;
       }
       if (BookFormat.parseOrEpub(row.format) != BookFormat.manga) {
-        _io.err.writeln(
+        return io.fail(
+          kExitFailure,
           tr(
             '$bookKey 不是漫画（format=${row.format}）',
             '$bookKey is not a manga (format=${row.format})',
           ),
         );
-        return kExitFailure;
       }
-      final String dir = row.extractDir;
+      final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
       final List<MangaOcrPageFile> pages = enumerateMangaPages(Directory(dir));
       if (pages.isEmpty) {
-        _io.err.writeln(
+        return io.fail(
+          kExitFailure,
           tr('书目录里没有页图: $dir', 'No page images in the book directory: $dir'),
         );
-        return kExitFailure;
       }
       List<int>? selection;
       final String? pagesSpec = leaf['pages'] as String?;
@@ -715,34 +709,34 @@ class OcrCommands extends CliModule {
         try {
           selection = parsePageSelection(pagesSpec, pages.length);
         } on FormatException catch (e) {
-          return _io.usage(e.message, usageLine);
+          return io.usage(e.message, usageLine);
         }
       }
       final String key = leaf['model'] as String;
       final Map<String, MangaOcrServiceImpl> services =
           serverOcrModelServices();
       final MangaOcrServiceImpl? service = services[key];
-      if (service == null) return _unknownModel(key, services);
+      if (service == null) return _unknownModel(key, services, io);
       final String? ortProblem = serverOrtProblem();
       if (ortProblem != null) {
-        _io.err.writeln(ortProblem);
-        return kExitUnavailable;
+        return io.fail(kExitUnavailable, ortProblem);
       }
       if (!(await service.modelStatus()).canRun) {
-        _io.err.writeln(
+        return io.fail(
+          kExitUnavailable,
           tr(
             '$key 模型未下载：先跑 fushi_server ocr models pull --model $key',
             'The $key model is not downloaded: run fushi_server ocr models pull --model $key first',
           ),
         );
-        return kExitUnavailable;
       }
       MangaAiOcrRefiner? refiner;
       AiProviderConfig? provider;
       if (leaf['ai-refine'] as bool) {
         provider = rt.config.ai?.provider();
         if (provider == null) {
-          _io.err.writeln(
+          return io.fail(
+            kExitUnavailable,
             tr(
               '--ai-refine 需要可用的 AI 提供商：在配置文件里填 ai: 段'
                   '${rt.config.ai?.problem() == null ? '' : '（当前: ${rt.config.ai!.problem()}）'}，或经 WebUI 设置',
@@ -750,7 +744,6 @@ class OcrCommands extends CliModule {
                   '${rt.config.ai?.problem() == null ? '' : ' (current: ${rt.config.ai!.problem()})'}, or set it up in the WebUI',
             ),
           );
-          return kExitUnavailable;
         }
         refiner = MangaAiOcrRefiner(
           provider: provider,
@@ -761,25 +754,17 @@ class OcrCommands extends CliModule {
           ? null
           : MangaAiOcrCache.forVolume(dir, provider);
 
-      final String cacheDir = await service.resolvePageCacheDirPath(
-        imageDirPath: dir,
-      );
       final bool redo = leaf['redo'] as bool;
       final List<MangaOcrPageFile> targets = selection == null
           ? pages
           : <MangaOcrPageFile>[for (final int i in selection) pages[i]];
       if (redo) {
-        if (selection == null) {
-          final Directory cache = Directory(cacheDir);
-          if (await cache.exists()) await cache.delete(recursive: true);
-        } else {
-          for (final MangaOcrPageFile page in targets) {
-            final File cached = File(
-              p.join(cacheDir, ocrPageCacheFileName(page.relativeUrl)),
-            );
-            if (await cached.exists()) await cached.delete();
-          }
-        }
+        await discardMangaOcrRedoCaches(
+          imageDirPath: dir,
+          engineSignature: await service.resolveEngineSignature(),
+          pages: targets,
+          wholeVolume: selection == null,
+        );
         await aiCache?.clear();
       }
 
@@ -787,23 +772,23 @@ class OcrCommands extends CliModule {
       MokuroPayload payload;
       try {
         if (selection == null) {
-          payload = await _runWholeVolume(service, dir, row.title);
+          payload = await _runWholeVolume(service, dir, row.title, io);
         } else {
           final MokuroPayload fresh = await _runPages(
             service,
             dir,
-            cacheDir,
             targets,
+            io,
           );
           final File existing = File(mangaJsonPath);
           if (!await existing.exists()) {
-            _io.err.writeln(
+            return io.fail(
+              kExitFailure,
               tr(
                 '书目录里没有 ${row.epubPath}，--pages 无处合并；去掉 --pages 跑整卷',
                 '${row.epubPath} is missing in the book directory, so --pages has nothing to merge into; drop --pages to run the whole volume',
               ),
             );
-            return kExitFailure;
           }
           final ({MokuroPayload payload, int merged}) merged =
               mergeMangaOcrPages(
@@ -811,7 +796,7 @@ class OcrCommands extends CliModule {
                 fresh,
               );
           if (merged.merged < fresh.images.length) {
-            _io.err.writeln(
+            io.err.writeln(
               tr(
                 '有 ${fresh.images.length - merged.merged} 页在 ${row.epubPath} 里对不上，未写入',
                 '${fresh.images.length - merged.merged} pages do not match ${row.epubPath} and were not written',
@@ -823,8 +808,7 @@ class OcrCommands extends CliModule {
       } on Object catch (e, stack) {
         // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。
         rt.log.log('cli.ocr.manga($bookKey)', e, stack);
-        _io.err.writeln(tr('OCR 失败: $e', 'OCR failed: $e'));
-        return kExitFailure;
+        return io.fail(kExitFailure, tr('OCR 失败: $e', 'OCR failed: $e'));
       }
 
       Map<String, Object?>? aiReport;
@@ -840,13 +824,14 @@ class OcrCommands extends CliModule {
               payload,
               processed,
               leaf['ai-mode'] as String,
+              io,
             );
         payload = refined.payload;
         aiReport = refined.report;
       }
       await _writeMangaJson(mangaJsonPath, payload);
-      if (json) {
-        _io.json(<String, Object?>{
+      if (io.json) {
+        io.writeJson(<String, Object?>{
           'bookKey': bookKey,
           'model': key,
           'pagesTotal': pages.length,
@@ -856,14 +841,14 @@ class OcrCommands extends CliModule {
           if (aiReport != null) 'ai': aiReport,
         });
       } else {
-        _io.out.writeln(
+        io.out.writeln(
           tr(
             'OCR 完成: $bookKey（${targets.length}/${pages.length} 页，模型 $key）→ $mangaJsonPath',
             'OCR done: $bookKey (${targets.length}/${pages.length} pages, model $key) -> $mangaJsonPath',
           ),
         );
         if (aiReport != null) {
-          _io.out.writeln(tr('大模型重读: $aiReport', 'LLM re-read: $aiReport'));
+          io.out.writeln(tr('大模型重读: $aiReport', 'LLM re-read: $aiReport'));
         }
       }
       return kExitOk;
@@ -875,6 +860,7 @@ class OcrCommands extends CliModule {
     MangaOcrServiceImpl service,
     String dir,
     String title,
+    CommandIo io,
   ) async {
     String? resultPath;
     await for (final MangaOcrVolumeEvent e in service.ocrFolder(
@@ -884,7 +870,7 @@ class OcrCommands extends CliModule {
       if (e.finished) {
         resultPath = e.mangaJsonPath;
       } else {
-        _io.err.writeln('page ${e.pagesDone}/${e.pagesTotal}');
+        io.err.writeln('page ${e.pagesDone}/${e.pagesTotal}');
       }
     }
     final String? path = resultPath;
@@ -899,46 +885,27 @@ class OcrCommands extends CliModule {
     return parseMangaJson(await File(path).readAsString());
   }
 
-  /// 指定页：页级会话逐页识别进逐页缓存（与阅读器「边看边 OCR」同一缓存），再按页名
-  /// 读回组装成只含这些页的 payload。
+  /// 指定页：页级会话逐页识别进逐页缓存（与阅读器「边看边 OCR」同一缓存），用会话
+  /// 交回的各页结果组装成只含这些页的 payload。
   Future<MokuroPayload> _runPages(
     MangaOcrServiceImpl service,
     String dir,
-    String cacheDir,
     List<MangaOcrPageFile> targets,
+    CommandIo io,
   ) async {
     final MangaOcrPageSession session = await service.openPageSession(
       imageDirPath: dir,
     );
+    final List<OcrPageResult> results = <OcrPageResult>[];
     try {
       for (int i = 0; i < targets.length; i++) {
-        await session.ocrPage(targets[i].relativeUrl);
-        _io.err.writeln(
+        results.add(await session.ocrPage(targets[i].relativeUrl));
+        io.err.writeln(
           'page ${i + 1}/${targets.length} ${targets[i].relativeUrl}',
         );
       }
     } finally {
       await session.close();
-    }
-    final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
-      cacheDir: Directory(cacheDir),
-      pageNames: <String>[
-        for (final MangaOcrPageFile page in targets) page.relativeUrl,
-      ],
-      pageFiles: <File>[for (final MangaOcrPageFile page in targets) page.file],
-    );
-    final List<OcrPageResult> results = <OcrPageResult>[];
-    for (int i = 0; i < targets.length; i++) {
-      final OcrPageResult? result = await cache.read('manga_ocr', i);
-      if (result == null) {
-        throw StateError(
-          tr(
-            '页 ${targets[i].relativeUrl} 识别后没有逐页缓存',
-            'Page ${targets[i].relativeUrl} has no per-page cache after recognition',
-          ),
-        );
-      }
-      results.add(result);
     }
     return buildMangaPayloadFromResults(targets, results);
   }
@@ -951,6 +918,7 @@ class OcrCommands extends CliModule {
     MokuroPayload payload,
     Set<String> processed,
     String mode,
+    CommandIo io,
   ) async {
     int candidates = 0;
     int replaced = 0;
@@ -974,7 +942,7 @@ class OcrCommands extends CliModule {
       cached += result.stats.cached;
       final String? failure = result.stats.failure;
       if (failure != null) failures.add(failure);
-      _io.err.writeln(
+      io.err.writeln(
         tr(
           'ai ${images.length}/${payload.images.length} 替换 ${result.stats.replaced}/${result.stats.candidates}',
           'ai ${images.length}/${payload.images.length} replaced ${result.stats.replaced}/${result.stats.candidates}',
@@ -995,9 +963,10 @@ class OcrCommands extends CliModule {
 
   // ── manga panels ────────────────────────────────────────────────────
 
-  Future<int> _panels(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _panels(ArgResults leaf, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     if (leaf.rest.isEmpty) {
-      return _io.usage(
+      return io.usage(
         tr('缺少图片路径', 'Missing image path'),
         'manga panels <image…> [--ltr] [--json]',
       );
@@ -1010,30 +979,30 @@ class OcrCommands extends CliModule {
         if (!File(path).existsSync()) path,
     ];
     if (missing.isNotEmpty) {
-      for (final String path in missing) {
-        _io.err.writeln(tr('找不到: $path', 'Not found: $path'));
-      }
-      return kExitNoInput;
+      return io.fail(
+        kExitNoInput,
+        missing
+            .map((String path) => tr('找不到: $path', 'Not found: $path'))
+            .join('\n'),
+      );
     }
     final PanelReadingDirection direction = leaf['ltr'] as bool
         ? PanelReadingDirection.ltr
         : PanelReadingDirection.rtl;
-    final bool json = wantsJson(leaf);
     return ctx.withRuntime((ServerRuntime rt) async {
       final File model = await _panelModelFile(rt);
       if (!await verifyMangaPanelModelFile(model)) {
-        _io.err.writeln(
+        return io.fail(
+          kExitUnavailable,
           tr(
             '分镜模型未就绪：先跑 fushi_server manga panel-model pull',
             'The panel model is not ready: run fushi_server manga panel-model pull first',
           ),
         );
-        return kExitUnavailable;
       }
       final String? ortProblem = serverOrtProblem();
       if (ortProblem != null) {
-        _io.err.writeln(ortProblem);
-        return kExitUnavailable;
+        return io.fail(kExitUnavailable, ortProblem);
       }
       final OcrSessionFactory Function()? builder = ocrSessionFactoryBuilder;
       if (builder == null) {
@@ -1059,7 +1028,8 @@ class OcrCommands extends CliModule {
           final PanelDetectionResult result = await detector.detectPrepared(
             pageKey: path,
             direction: direction,
-            prepare: () => Isolate.run(() => preprocessPanelPageBytes(bytes)),
+            prepare: () =>
+                runIsolateWithRoots(() => preprocessPanelPageBytes(bytes)),
           );
           rows.add(<String, Object?>{
             'path': path,
@@ -1086,8 +1056,8 @@ class OcrCommands extends CliModule {
             r['status'] == PanelDetectionStatus.failed.name ||
             r['status'] == PanelDetectionStatus.unavailable.name,
       );
-      if (json) {
-        _io.json(<String, Object?>{
+      if (io.json) {
+        io.writeJson(<String, Object?>{
           'direction': direction.name,
           'images': rows,
         });
@@ -1095,7 +1065,7 @@ class OcrCommands extends CliModule {
         for (final Map<String, Object?> row in rows) {
           final List<Map<String, Object?>> panels =
               (row['panels']! as List<Object?>).cast<Map<String, Object?>>();
-          _io.out.writeln(
+          io.out.writeln(
             tr(
               '${row['path']}: ${row['status']}，${panels.length} 格'
                   '${row['error'] == null ? '' : '（${row['error']}）'}',
@@ -1106,7 +1076,7 @@ class OcrCommands extends CliModule {
           for (int i = 0; i < panels.length; i++) {
             final Map<String, Object?> r = panels[i];
             String f(String k) => (r[k]! as double).toStringAsFixed(3);
-            _io.out.writeln(
+            io.out.writeln(
               '  #${i + 1} [${f('left')}, ${f('top')}, ${f('right')}, ${f('bottom')}] score ${f('score')}',
             );
           }
@@ -1125,12 +1095,13 @@ class OcrCommands extends CliModule {
     ),
   );
 
-  Future<int> _panelModel(ArgResults leaf, CliContext ctx) async {
+  Future<ExitCode> _panelModel(ArgResults leaf, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     const String usageLine = 'manga panel-model [status|pull] [--json]';
     final String action = leaf.rest.isEmpty ? 'status' : leaf.rest.first;
     if (!const <String>{'status', 'pull'}.contains(action) ||
         leaf.rest.length > 1) {
-      return _io.usage(
+      return io.usage(
         tr(
           '未知动作 "${leaf.rest.join(' ')}"',
           'Unknown action "${leaf.rest.join(' ')}"',
@@ -1138,35 +1109,34 @@ class OcrCommands extends CliModule {
         usageLine,
       );
     }
-    final bool json = wantsJson(leaf);
     return ctx.withRuntime((ServerRuntime rt) async {
       final File model = await _panelModelFile(rt);
       if (action == 'pull' && !await verifyMangaPanelModelFile(model)) {
         try {
-          await _downloadPanelModel(model);
+          await _downloadPanelModel(model, io);
         } on Exception catch (e, stack) {
           rt.log.log('cli.manga.panelModel.pull', e, stack);
-          _io.err.writeln(
+          return io.fail(
+            kExitUnavailable,
             tr('下载分镜模型失败: $e', 'Failed to download the panel model: $e'),
           );
-          return kExitUnavailable;
         }
         if (!await verifyMangaPanelModelFile(model)) {
           // 校验不过的文件留着只会让下次 status 继续报坏：删掉，下次重下。
           if (await model.exists()) await model.delete();
-          _io.err.writeln(
+          return io.fail(
+            kExitFailure,
             tr(
               '下载的分镜模型校验失败（大小 / SHA-256 与清单不符），已删除',
               'The downloaded panel model failed verification (size / SHA-256 do not match the manifest) and was deleted',
             ),
           );
-          return kExitFailure;
         }
       }
       final bool ready = await verifyMangaPanelModelFile(model);
       final int bytes = await model.exists() ? await model.length() : 0;
-      if (json) {
-        _io.json(<String, Object?>{
+      if (io.json) {
+        io.writeJson(<String, Object?>{
           'ready': ready,
           'path': model.path,
           'bytes': bytes,
@@ -1174,7 +1144,7 @@ class OcrCommands extends CliModule {
           'revision': kMangaPanelModelManifest.revision,
         });
       } else {
-        _io.out.writeln(
+        io.out.writeln(
           tr(
             '分镜模型: ${ready ? '就绪' : (bytes > 0 ? '文件损坏 / 不符' : '未下载')}  ${model.path}',
             'Panel model: ${ready ? 'ready' : (bytes > 0 ? 'corrupt / mismatched' : 'not downloaded')}  ${model.path}',
@@ -1187,7 +1157,7 @@ class OcrCommands extends CliModule {
 
   /// 走与 OCR / ASR 模型同一个共享下载器（`.part` + 续传 + 原子 rename、经全应用代理），
   /// 落盘后由调用方按清单 SHA-256 校验。
-  Future<void> _downloadPanelModel(File model) async {
+  Future<void> _downloadPanelModel(File model, CommandIo io) async {
     final ModelFileDownloader downloader = ModelFileDownloader(
       createClient: () => createAppHttpClient(),
       urlCandidates: (DownloadableModelFile file) => <String>[file.url],
@@ -1199,7 +1169,7 @@ class OcrCommands extends CliModule {
       isReady: (File file) =>
           file.existsSync() && file.lengthSync() == expected,
     )) {
-      _io.err.writeln(
+      io.err.writeln(
         '${e.fileName} ${e.receivedBytes}/${e.totalBytes}${e.done ? ' done' : ''}',
       );
     }
@@ -1217,4 +1187,33 @@ class _PanelModelFile implements DownloadableModelFile {
 
   @override
   int get expectedBytes => kMangaPanelModelManifest.bytes ?? 0;
+}
+
+/// `ocr manga --redo`（及 `ocr screen` 的逐轮计时）重新识别前作废本地 ONNX 的逐页
+/// 缓存：与 app 的重新识别同一入口（[MangaOcrVolume.discardPageCaches] /
+/// [MangaOcrVolume.discardCachedPages]），本签名加「只缺行几何」的同源旧签名一起作废
+/// ——只删本签名的话，整卷任务会拿旧目录只补几何、文字一个不重认（BUG-2813 同类）。
+///
+/// [engineSignature] 取服务直接给出的签名（`MangaOcrPageService.resolveEngineSignature`，
+/// 与页会话 / 整卷任务同源），不从路径反推；[wholeVolume] 为真时删整个签名目录，
+/// 否则只删 [pages] 各页的缓存文件。
+Future<void> discardMangaOcrRedoCaches({
+  required String imageDirPath,
+  required String engineSignature,
+  required List<MangaOcrPageFile> pages,
+  required bool wholeVolume,
+}) async {
+  final MangaOcrVolume volume = MangaOcrVolume.open(
+    engine: MangaOcrEngineId.localOnnx,
+    imageDirPath: imageDirPath,
+    engineSignature: engineSignature,
+    pages: pages,
+  );
+  if (wholeVolume) {
+    await volume.discardPageCaches();
+  } else {
+    await volume.discardCachedPages(
+      List<int>.generate(pages.length, (int i) => i),
+    );
+  }
 }

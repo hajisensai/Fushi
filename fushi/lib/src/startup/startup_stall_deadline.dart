@@ -19,7 +19,7 @@ import 'package:fushi/src/utils/misc/hang_watchdog_log.dart';
 /// 这里只在 Dart 事件循环还活着时有用（卡在 await 正是这种形态）；同步 FFI 把
 /// isolate 堵死的情形由原生启动期限（`windows/runner/startup_reveal_policy.h`，45 s：
 /// 抓全线程栈 dump + 强制显窗）兜住。两条写进同一个日志，下次启动由
-/// [HangWatchdogLog.foldIntoErrorLog] 一起折进错误日志。比原生期限早 5 s，dump 抓到
+/// `foldNativeEvidence`（`hangWatchdogChannel`）一起折进错误日志。比原生期限早 5 s，dump 抓到
 /// 的那一刻 Dart 这条已经在盘上。
 ///
 /// 只在 Windows 挂：日志路径与原生看门狗共用（`%LOCALAPPDATA%\Fushi\crashdumps`），

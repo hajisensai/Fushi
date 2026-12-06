@@ -46,12 +46,19 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
         with:
           flutter-version: '3.50.0'
           cache: true
+      # Before any pub get in the workspace: the root pubspec overrides the patched
+      # packages with links under .dart_tool/fushi_patched/ that this creates.
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
+        run: bash ci/apply-patches.sh
       # The formatter reads each package's language version from the workspace
       # package_config.json, so resolve first (no build hooks run here).
       - name: Flutter pub get
+        if: ${{ success() }}
         working-directory: fushi
         run: flutter pub get
       # Packages outside the root pub workspace (tool/pub_get_standalone.sh) have
@@ -60,6 +67,8 @@ jobs:
       # them with ITS language version instead of their own — a different style,
       # so correctly formatted files are reported as changed.
       - name: Resolve the standalone packages
+        if: ${{ success() }}
         run: bash tool/pub_get_standalone.sh --enforce-lockfile
       - name: Check dart format
+        if: ${{ success() }}
         run: bash tool/dart_format.sh check

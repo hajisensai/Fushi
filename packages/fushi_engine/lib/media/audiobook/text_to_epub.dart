@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:characters/characters.dart';
@@ -8,6 +7,7 @@ import 'package:fushi_engine/epub/epub_importer.dart' show EpubImporter;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:xml/xml.dart' as xml;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Converts plain text files (TXT, HTML, MD, etc.) into valid EPUB 3 bytes
 /// suitable for import via [EpubImporter].
@@ -67,7 +67,7 @@ class TextToEpub {
     required String title,
     String? author,
     String extension = 'txt',
-  }) => Isolate.run<Uint8List>(
+  }) => runIsolateWithRoots<Uint8List>(
     () => convertText(
       content: content,
       title: title,

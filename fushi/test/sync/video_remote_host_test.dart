@@ -9,6 +9,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 
+import '../helpers/fake_seek_backend.dart';
+
 void main() {
   late FushiDatabase db;
   late FavoriteSentenceRepository favorites;
@@ -67,6 +69,37 @@ void main() {
     expect(player.playing, false);
     expect(player.commands, <String>['pause', 'play']);
   });
+
+  test(
+    'lookupEnd with resume: false lets go of the pause without resuming',
+    () async {
+      // 手机上制卡后选「关闭弹窗、不续播」：电脑放掉这次查词的按住，但不替用户播起来；
+      // 之后的查词照常按住、照常续播（按住没有残留）。
+      final Map<String, Object?> lookup = await call(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      expect(player.commands, <String>['pause']);
+      await call('lookupEnd', <String, dynamic>{
+        'contextId': lookup['contextId'],
+        'resume': false,
+      });
+      expect(player.playing, false);
+      expect(player.commands, <String>['pause']);
+
+      player.playing = true;
+      player.notify();
+      final Map<String, Object?> next = await call(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      await call('lookupEnd', <String, dynamic>{
+        'contextId': next['contextId'],
+      });
+      expect(player.playing, true);
+      expect(player.commands, <String>['pause', 'pause', 'play']);
+    },
+  );
 
   test(
     'switching rows with replaceContextId hands the pause over without resuming',
@@ -557,10 +590,75 @@ void main() {
     expect(status['error'], 'video_extraction_unavailable');
   });
 
+  test('制卡任务 id 跨进程唯一：重启后的 host 查不到旧 id，不会撞上新任务', () async {
+    // 手机按 taskId 轮询 mineStatus。旧实现按 `mine_<序号>` 发号，重启后（新 host）
+    // 第一张卡拿到与旧进程第一张卡同一个 id，手机手里的旧 id 就读到了别的卡的结局。
+    Future<Map<String, Object?>> Function(String, Map<String, dynamic>) phone(
+      VideoRemoteHost target,
+      Map<String, Object?> state,
+    ) =>
+        (String op, Map<String, dynamic> data) =>
+            target.handle(op, <String, dynamic>{
+              'sessionId': state['sessionId'],
+              'subtitleVersion': state['subtitleVersion'],
+              'requestId': 'request_${++serial}',
+              ...data,
+            }, 'phone');
+
+    Future<String> acceptMine(
+      Future<Map<String, Object?>> Function(String, Map<String, dynamic>) on,
+    ) async {
+      final Map<String, Object?> lookup = await on(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      final Map<String, Object?> accepted = await on('mine', <String, dynamic>{
+        'contextId': lookup['contextId'],
+        'fields': <String, dynamic>{'term': '言葉'},
+      });
+      return accepted['taskId']! as String;
+    }
+
+    final String before = await acceptMine(phone(host, snapshot));
+    final _Player restartedPlayer = _Player();
+    final VideoRemoteHost restarted = VideoRemoteHost(
+      favorites: () => favorites,
+      now: () => now,
+    );
+    addTearDown(restarted.dispose);
+    restarted.register(restartedPlayer.binding);
+    final Future<Map<String, Object?>> Function(String, Map<String, dynamic>)
+    onRestarted = phone(
+      restarted,
+      await restarted.handle('snapshot', <String, dynamic>{}, 'phone'),
+    );
+    final String after = await acceptMine(onRestarted);
+    expect(after, isNot(before));
+    // 自己的新任务照常查得到（排除「什么都查不到」的假绿）。
+    expect(
+      (await onRestarted('mineStatus', <String, dynamic>{
+        'taskId': after,
+      }))['taskId'],
+      after,
+    );
+    await expectLater(
+      onRestarted('mineStatus', <String, dynamic>{'taskId': before}),
+      throwsA(
+        isA<VideoRemoteException>().having(
+          (VideoRemoteException e) => e.code,
+          'code',
+          'task_missing',
+        ),
+      ),
+    );
+  });
+
   test(
     'desktop toggle on the real player controller cancels lookup resume',
     () async {
-      final VideoPlayerController controller = VideoPlayerController();
+      // 接了会回报的 seek 后端：没有后端的控制器不登记在途 seek，相对 seek 也就
+      // 没有基准位置。
+      final VideoPlayerController controller = trackedVideoController();
       addTearDown(controller.dispose);
       player.revisionSource = () => controller.remoteControlRevision;
       player.onCommand = (String action) async {

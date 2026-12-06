@@ -14,7 +14,6 @@ import 'package:fushi/src/settings/settings_section_footer.dart';
 // 脚注件挪到了不碰 SettingsContext / AppModel 的叶子文件（守卫
 // `import_cycle_guard_test.dart`）；这里转出，原有 import 不用改。
 export 'package:fushi/src/settings/settings_section_footer.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -73,14 +72,11 @@ class SettingsSchemaSection extends StatelessWidget {
 
   Widget _buildSection(BuildContext context, SettingsSection section) {
     if (section.items.isEmpty) return const SizedBox.shrink();
-    final String? footerText = section.footer;
+    final String? footerText = section.resolveFooter(settingsContext);
     final bool hasFooter = footerText != null && footerText.isNotEmpty;
     // macOS 27 grouped form：组尾说明贴在卡下 6、再隔组间距到下一组（由分组
     // 排间距）；其余形态仍排在整个分组之后。
-    final bool attachFooter =
-        hasFooter &&
-        isGlassDesign(context) &&
-        FushiAppleMetrics.of(context).form;
+    final bool attachFooter = hasFooter && FushiAppleMetrics.of(context).form;
     final List<Widget> rows = <Widget>[
       for (final SettingsItem item in section.items)
         if (item case SettingsCustomItem(
@@ -302,9 +298,6 @@ class SettingsSchemaItem extends StatefulWidget
       settingsContext.refresh();
     }
 
-    final bool glassDesktop =
-        isGlassDesign(context) && FushiAppleMetrics.of(context).desktop;
-
     return AdaptiveSettingsRow(
       // resolveTitle / resolveSubtitle：状态文本在渲染时求值（schema 树是缓存的常量树）。
       title: status.resolveTitle(settingsContext),
@@ -314,7 +307,7 @@ class SettingsSchemaItem extends StatefulWidget
       // 「Apple」桌面（macOS 系统设置）与 MD3（Android 16 设置）：动作按钮是
       // 行右侧的胶囊，不换到标题下方；窄到放不下时行自己会堆叠。Apple 触屏
       // 维持按钮在下。
-      controlBelow: onAction != null && isGlassDesign(context) && !glassDesktop,
+      actionBelowOnTouch: onAction != null,
       onTap: onAction == null ? null : runAction,
       trailing: onAction == null
           ? null

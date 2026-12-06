@@ -4,7 +4,8 @@
 /// by line, so two branches that each add / edit / remove different keys never
 /// conflict — not even when the keys sort next to each other.
 ///
-/// Wiring (done by `tool/setup_worktree.ps1`; repo-wide git config, so one run
+/// Wiring (done by `tool/git_hooks/install.sh`, which `tool/setup_worktree.ps1`
+/// and `tool/bootstrap.sh` run; repo-wide git config, so one run
 /// covers the main checkout and every worktree):
 ///
 ///   .gitattributes:  fushi/lib/i18n/*.i18n.json merge=fushi-i18n-json

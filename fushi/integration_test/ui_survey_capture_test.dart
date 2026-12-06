@@ -17,13 +17,13 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show Navigator, NavigatorState;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomePage, HomeTab;
 import 'package:fushi/src/startup/observe_blank_detector.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart';
 import 'helpers/observe_capture.dart' show observeScreenshotDir;
 import 'test_helpers.dart';

@@ -41,7 +41,10 @@ void main() {
           child: MaterialApp(
             home: Scaffold(
               // book 域开放全部 4 个协议，最容易挤。
-              body: MediaSourcesView(key: viewKey, mediaKind: 'book'),
+              body: MediaSourcesView(
+                key: viewKey,
+                kind: SourceLibraryKind.book,
+              ),
             ),
           ),
         ),

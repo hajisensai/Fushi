@@ -1,3 +1,4 @@
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaKind;
@@ -164,10 +165,10 @@ void main() {
         positionUpdatedAtMs: 4,
         delayMs: 5,
         episodes: const <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'e0'),
-          RemoteVideoEpisode(index: 1, title: 'e1'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'e0'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'e1'),
         ],
-        currentEpisode: 1,
+        currentEpisode: HostEpisodeIndex(1),
         tags: const <String>['a'],
         tagsAddedAt: const <String, int>{'a': 1},
         tagTombstones: const <String, int>{'b': 2},
@@ -209,9 +210,9 @@ void main() {
         id: 'video/x',
         title: 'T',
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'e'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'e'),
         ],
-        currentEpisode: 0,
+        currentEpisode: HostEpisodeIndex.single,
       ).toJson();
       expect(
         single.containsKey('episodes'),
@@ -230,10 +231,10 @@ void main() {
         id: 'video/x',
         title: 'T',
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'e0'),
-          RemoteVideoEpisode(index: 1, title: 'e1'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'e0'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'e1'),
         ],
-        currentEpisode: 0,
+        currentEpisode: HostEpisodeIndex.single,
       ).toJson();
       expect(json.containsKey('episodes'), isTrue, reason: '多集必须写播放列表键（外层门已开）');
       expect(
@@ -497,7 +498,10 @@ void main() {
           what: 'RemoteLocalAudioInfo',
         );
         expectKeys(
-          const RemoteVideoEpisode(index: 0, title: 't').toJson(),
+          const RemoteVideoEpisode(
+            index: HostEpisodeIndex.single,
+            title: 't',
+          ).toJson(),
           <String>{'index', 'title'},
           what: 'RemoteVideoEpisode',
         );
@@ -530,10 +534,10 @@ void main() {
         id: 'v',
         title: 'T',
         episodes: <RemoteVideoEpisode>[
-          RemoteVideoEpisode(index: 0, title: 'a'),
-          RemoteVideoEpisode(index: 1, title: 'b'),
+          RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'a'),
+          RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'b'),
         ],
-        currentEpisode: 1,
+        currentEpisode: HostEpisodeIndex(1),
       );
       final RemoteVideoInfo back = RemoteVideoInfo.fromJson(original.toJson());
       expect(back.episodes.length, 2);
@@ -635,10 +639,10 @@ void main() {
           positionUpdatedAtMs: 4,
           delayMs: 5,
           episodes: const <RemoteVideoEpisode>[
-            RemoteVideoEpisode(index: 0, title: 'e0'),
-            RemoteVideoEpisode(index: 1, title: 'e1'),
+            RemoteVideoEpisode(index: HostEpisodeIndex.single, title: 'e0'),
+            RemoteVideoEpisode(index: HostEpisodeIndex(1), title: 'e1'),
           ],
-          currentEpisode: 1,
+          currentEpisode: HostEpisodeIndex(1),
           tags: const <String>['a'],
           tagsAddedAt: const <String, int>{'a': 1},
           tagTombstones: const <String, int>{'b': 2},
@@ -708,7 +712,10 @@ void main() {
         what: 'RemoteCollectionMembership',
       );
       expectWireTypes(
-        const RemoteVideoEpisode(index: 0, title: 't').toJson(),
+        const RemoteVideoEpisode(
+          index: HostEpisodeIndex.single,
+          title: 't',
+        ).toJson(),
         const <String, Type>{'index': int, 'title': String},
         what: 'RemoteVideoEpisode',
       );

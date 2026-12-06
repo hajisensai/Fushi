@@ -10,7 +10,7 @@ import 'package:fushi_compute/fushi_compute.dart' show AudioTextFoldNative;
 ///
 /// 实现只有一份：Rust 计算内核 `native/fushi_compute/src/parse/fold.rs`（经
 /// fushi_compute 的 [AudioTextFoldNative]，整段一次 FFI，不逐码点跨边界）。没有 Dart
-/// 回退：原生库缺失时抛 `FushiComputeUnavailableError`。逐码点口径由
+/// 回退：原生库缺失时抛 `NativeLibraryUnavailableError`。逐码点口径由
 /// `test/matching/audio_text_normalizer_native_test.dart` 钉住旧 Dart 实现的摘要。
 class AudioTextNormalizer {
   AudioTextNormalizer._();

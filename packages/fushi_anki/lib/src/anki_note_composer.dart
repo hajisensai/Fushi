@@ -8,6 +8,7 @@ import 'anki_compact_glossaries.dart';
 import 'anki_glossary_css.dart';
 import 'anki_models.dart';
 import 'fushi_card_fields.dart';
+import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'note_type_preset.dart';
 
@@ -489,7 +490,7 @@ mixin AnkiNoteComposer {
   ///   映射里没列这个字段也照写——Lapis 一定有它。
   /// - 其它笔记类型：映射里第一个 **MiscInfo 等价字段**——名字（忽略大小写）是
   ///   `MiscInfo`（Lapis 系 / Senren 的 `miscInfo`）或 `Source`（Fushi 卡片改名后的
-  ///   MiscInfo，见 [FushiCardFields.source]，也是用户自建类型里放出处的惯用名）。
+  ///   MiscInfo，见 [FushiFieldRole.source.fushiCardName]，也是用户自建类型里放出处的惯用名）。
   ///   只认映射里有的：用户没映射的字段我们不知道它是不是真在笔记类型里。
   /// - 都没有：不写。不猜一个别的字段塞进去——写进 Sentence / Glossary 会污染卡面。
   ///
@@ -503,7 +504,7 @@ mixin AnkiNoteComposer {
     Map<String, String>? fieldNames,
   }) {
     final String miscInfo = FushiCardFields.legacyNameOf(
-      FushiCardFields.source,
+      FushiFieldRole.source.fushiCardName,
     );
     String nameOf(String key) => fieldNames?[key] ?? key;
     if (noteTypeName == LapisNoteType.modelName) {
@@ -516,7 +517,7 @@ mixin AnkiNoteComposer {
     }
     final Set<String> equivalents = <String>{
       miscInfo.toLowerCase(),
-      FushiCardFields.source.toLowerCase(),
+      FushiFieldRole.source.fushiCardName.toLowerCase(),
     };
     for (final String key in mappedFields) {
       if (equivalents.contains(nameOf(key).toLowerCase())) return key;

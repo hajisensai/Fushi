@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/remote_json.dart';
+
 /// 后端命名空间下的一个条目（资产文件或子命名空间）。
 class AssetEntry {
   const AssetEntry({
@@ -135,7 +137,12 @@ abstract class SyncAssetStore {
     SyncTransferProgress? onProgress,
   });
 
-  /// 读取 [assetId] 指向的 JSON 资产；不存在或非 JSON 返回 null。
+  /// 后端的 JSON 读取**原语**：[assetId] 指向的 JSON 资产解码后的文档；不存在或非
+  /// JSON 返回 null。
+  ///
+  /// 消费方不直接调它，一律走 [SyncAssetJson.readJsonAsset]（文档只在解析回调里
+  /// 可见、形状不符定型成 [FormatException]）；直接调用只允许出现在转发它的实现里
+  /// （fushi_lints `fushi_remote_json_parse` 钉住）。
   Future<Object?> getJsonAsset(String assetId);
 
   /// 把 [assetId] 指向的小资产整份读进内存，返回**原样字节**（不解码）。
@@ -164,4 +171,19 @@ abstract class SyncAssetStore {
   ///
   /// 删除是不可逆的远端副作用，调用方必须已向用户确认。
   Future<void> deleteAsset(String id, {bool isFolder = false});
+}
+
+/// [SyncAssetStore] 的 JSON 资产取值入口：读原语 [SyncAssetStore.getJsonAsset]，把文档
+/// 交给 [parse]（经 [parseRemoteJson]：形状不符 → [FormatException]）。
+extension SyncAssetJson on SyncAssetStore {
+  /// 读 [assetId] 并按 [parse] 解析；资产不存在或不是 JSON → null。[parse] 的结果
+  /// 类型不得是原始 JSON（fushi_lints `fushi_remote_json_parse`）。
+  Future<T?> readJsonAsset<T extends Object>(
+    String assetId,
+    T Function(Object? json) parse,
+  ) async {
+    final Object? document = await getJsonAsset(assetId);
+    if (document == null) return null;
+    return parseRemoteJson(assetId, document, parse);
+  }
 }

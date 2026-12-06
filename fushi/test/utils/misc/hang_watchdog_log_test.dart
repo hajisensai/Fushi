@@ -2,13 +2,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/feedback/feedback_gal_lookup_log.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/utils/misc/hang_watchdog_log.dart';
 
 /// BUG-2588：主线程停泵看门狗记录的 Dart 侧折入。
 ///
 /// native 端（`fushi/windows/runner/hang_watchdog.cpp`）在主线程连续停泵超过阈值时
 /// 抓 `crashdumps\hang-<pid>-<tick>.dmp` 并往同目录 `hang_watchdog.log` 追加一行；
-/// [HangWatchdogLog] 下次启动读出折成 `MainThread.hangRecovered`。这里钉三件事：
+/// 下次启动 [foldNativeEvidence]（[hangWatchdogChannel]）读出折成 `MainThread.hangRecovered`。这里钉三件事：
 /// 路径与 native 硬钉一致、读后清的滚动语义、native 源码里看门狗真的接在消息循环
 /// 前后（不然 Dart 侧永远读不到东西）。
 void main() {
@@ -76,23 +77,17 @@ void main() {
     });
   });
 
-  group('HangWatchdogLog.describeRecord', () {
+  group('hangWatchdogChannel 折入说明头', () {
     test('Windows 指向 hang dump，Linux 说明栈就在正文里', () {
-      expect(
-        HangWatchdogLog.describeRecord('x', isWindows: true),
-        contains('hang-*.dmp'),
-      );
-      final String linux = HangWatchdogLog.describeRecord(
-        'x',
-        isWindows: false,
-      );
+      expect(hangWatchdogChannel.message('x'), contains('hang-*.dmp'));
+      final String linux = hangWatchdogChannel.message('x', isLinux: true);
       expect(linux, isNot(contains('hang-*.dmp')));
       expect(linux, contains('原生栈'));
       expect(linux, endsWith('\nx'));
     });
   });
 
-  group('HangWatchdogLog.readAndClear', () {
+  group('readAndClearTextFile（hang_watchdog.log）', () {
     late Directory tmp;
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('fushi_hang_watchdog_test');
@@ -111,16 +106,16 @@ void main() {
           '[2026-09-18 22:43:50] pid=123 main thread unresponsive >=10000 ms; '
           r'hang dump=C:\x\crashdumps\hang-123-1.dmp';
       f.writeAsStringSync('$line\r\n');
-      expect(HangWatchdogLog.readAndClear(f), line);
+      expect(readAndClearTextFile(f), line);
       expect(f.readAsStringSync(), isEmpty);
-      expect(HangWatchdogLog.readAndClear(f), isNull);
+      expect(readAndClearTextFile(f), isNull);
     });
 
     test('文件不存在 / 空 → null', () {
       final File missing = File('${tmp.path}/missing.log');
-      expect(HangWatchdogLog.readAndClear(missing), isNull);
+      expect(readAndClearTextFile(missing), isNull);
       final File empty = File('${tmp.path}/empty.log')..writeAsStringSync('  ');
-      expect(HangWatchdogLog.readAndClear(empty), isNull);
+      expect(readAndClearTextFile(empty), isNull);
     });
   });
 
@@ -149,7 +144,7 @@ void main() {
       expect(
         src,
         contains(r'L"\\hang_watchdog.log"'),
-        reason: '日志文件名必须与 HangWatchdogLog._relativePath 硬钉一致',
+        reason: '日志文件名必须与 hangWatchdogChannel.relativePath 硬钉一致',
       );
       // 反馈 JjjCk58rPZ：IsHungAppWindow 自带 5 s 门槛，13.7 s 的卡顿落在旧的
       // 「5 s + 10 s」门槛下没留下 dump；改为 Post 心跳 + 主窗应答计时。

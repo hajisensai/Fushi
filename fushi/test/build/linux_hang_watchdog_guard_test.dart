@@ -16,8 +16,14 @@ void main() {
   final String cmake = File('linux/runner/CMakeLists.txt').readAsStringSync();
 
   test('runner 应答 app.fushi/window 的 dartHeartbeat 并喂给看门狗', () {
-    expect(app, contains('"app.fushi/window"'));
-    expect(app, contains('"dartHeartbeat"'));
+    // 通道 / 方法名取自清单生成的常量（`fushi_channel_names.h`），分发走生成的
+    // `DispatchWindow`：清单把 dartHeartbeat 登记到 linux 才会生成这个接口。
+    expect(app, contains('fushi_channels::kWindow'));
+    expect(app, contains('fushi_channels::DispatchWindow('));
+    expect(
+      app,
+      contains('void WindowDartHeartbeat(FlMethodCall* call) override'),
+    );
     expect(app, contains('fushi::hang_watchdog::NoteDartHeartbeat();'));
   });
 

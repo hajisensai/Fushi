@@ -7,20 +7,23 @@
 /// 换了（网文追加章节会换一份新列表）或解包目录变了才重建。纯 Dart，可单测。
 library;
 
+import 'package:fushi_engine/epub/epub_extract_root.dart';
+
 class ReaderChapterPathIndex {
   ReaderChapterPathIndex._(this._source, this._count, this._dir, this._byPath);
 
-  /// 逐章取路径（[pathOf] 返回 null 的章不进表）建表。同一路径出现多次时取最小章号，
+  /// 逐章取路径（[pathOf] 返回 null 的章不进表）建表。键是 [EpubResolvedPath]：与资源服务、
+  /// 章节 LRU 同一个越界解析器（`EpubExtractRoot.resolve`）的产物。同一路径出现多次时取最小章号，
   /// 与旧的「从第 0 章起线性查找、命中即返回」结果一致。
   factory ReaderChapterPathIndex.build({
     required Object source,
     required int count,
     required String dir,
-    required String? Function(int index) pathOf,
+    required EpubResolvedPath? Function(int index) pathOf,
   }) {
-    final Map<String, int> byPath = <String, int>{};
+    final Map<EpubResolvedPath, int> byPath = <EpubResolvedPath, int>{};
     for (int i = 0; i < count; i++) {
-      final String? path = pathOf(i);
+      final EpubResolvedPath? path = pathOf(i);
       if (path != null) byPath.putIfAbsent(path, () => i);
     }
     return ReaderChapterPathIndex._(source, count, dir, byPath);
@@ -29,7 +32,7 @@ class ReaderChapterPathIndex {
   final Object _source;
   final int _count;
   final String _dir;
-  final Map<String, int> _byPath;
+  final Map<EpubResolvedPath, int> _byPath;
 
   /// 这张表是否仍描述 [source]（章节列表本身，按身份比）+ [count] 章 + 解包目录 [dir]。
   bool describes({
@@ -39,5 +42,5 @@ class ReaderChapterPathIndex {
   }) => identical(source, _source) && count == _count && dir == _dir;
 
   /// [path] 对应的章号；不是章节文档时 -1。
-  int indexOf(String path) => _byPath[path] ?? -1;
+  int indexOf(EpubResolvedPath path) => _byPath[path] ?? -1;
 }

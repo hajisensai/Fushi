@@ -11,6 +11,12 @@
 // post-merge git hooks tool/git_hooks/install.sh installs (guard:
 // fushi/test/build/strings_g_dart_untracked_guard_test.dart).
 //
+// Because it runs everywhere the app compiles, it also materializes the other
+// untracked sources the app imports: the baked-in secret files
+// (`*_secret.dart` from their tracked `*_secret.example.dart`,
+// fushi/tool/baked_secrets.dart). That step is cheap and always runs, before
+// the stamp check.
+//
 // Output is `dart run slang` + `dart format` of that one file — byte-identical
 // to what used to be committed. A stamp in fushi/.dart_tool keyed by every
 // input (slang.yaml, the json files, the lockfile that pins slang, the Dart
@@ -21,6 +27,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+
+import 'baked_secrets.dart';
+import 'test_flow/step_processes.dart';
 
 const String _stampName = 'fushi_gen_i18n.stamp';
 const String _output = 'lib/i18n/strings.g.dart';
@@ -49,6 +58,11 @@ Future<void> main(List<String> args) async {
   final RandomAccessFile lock = lockFile.openSync(mode: FileMode.append);
   lock.lockSync(FileLock.blockingExclusive);
   try {
+    for (final File f in ensureBakedSecretFiles(app)) {
+      stdout.writeln(
+        'gen_i18n: wrote ${f.path} from its template (empty defaults)',
+      );
+    }
     await _generateIfStale(app, output, stamp, inputs, force: force);
   } finally {
     lock.unlockSync();
@@ -135,13 +149,16 @@ Object? _tryDecode(String s) {
 }
 
 Future<void> _run(String exe, List<String> args, Directory cwd) async {
-  final Process p = await Process.start(
-    exe,
-    args,
-    workingDirectory: cwd.path,
-    mode: ProcessStartMode.inheritStdio,
-  );
-  final int code = await p.exitCode;
+  // Tied to all it starts (test_flow/step_processes.dart).
+  final int code = await inStepProcesses((StepProcesses steps) async {
+    final Process p = await steps.start(
+      exe,
+      args,
+      workingDirectory: cwd.path,
+      mode: ProcessStartMode.inheritStdio,
+    );
+    return p.exitCode;
+  });
   if (code != 0) {
     stderr.writeln('gen_i18n: `dart ${args.join(' ')}` failed (exit $code)');
     exit(code);

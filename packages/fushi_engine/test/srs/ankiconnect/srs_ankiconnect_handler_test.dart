@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
@@ -895,6 +898,61 @@ void main() {
       expect(sentence, contains('disabled'));
       expect(sentence, contains('[sound:a.mp3]'));
       expect(h.fetched, isEmpty);
+    });
+  });
+
+  group('复习库不可用（宿主闭包抛 SrsUnavailableException）', () {
+    SrsAnkiConnectHandler unavailable() => SrsAnkiConnectHandler(
+      store: () async =>
+          throw const SrsUnavailableException('Fushi review is not available'),
+      instanceId: 'inst-unavailable',
+      mediaSink: (String filename, Uint8List bytes) async =>
+          throw const SrsUnavailableException('Fushi review is not available'),
+    );
+
+    test('close() 静默返回，不抛也不交给 zone 的未捕获错误', () async {
+      final List<Object> uncaught = <Object>[];
+      await runZonedGuarded(
+        () => unavailable().close(),
+        (Object e, StackTrace _) => uncaught.add(e),
+      );
+      expect(uncaught, isEmpty);
+    });
+
+    test('请求回包的 error 是它的 message（app 与服务端宿主同一份）', () async {
+      final SrsAnkiConnectHandler handler = unavailable();
+      expect(
+        await handler.handle(<String, Object?>{
+          'action': 'deckNames',
+          'version': 6,
+        }),
+        <String, Object?>{
+          'result': null,
+          'error': 'Fushi review is not available',
+        },
+      );
+      expect(
+        await handler.handle(<String, Object?>{
+          'action': 'storeMediaFile',
+          'version': 6,
+          'params': <String, Object?>{
+            'filename': 'a.txt',
+            'data': base64Encode(utf8.encode('x')),
+          },
+        }),
+        <String, Object?>{
+          'result': null,
+          'error': 'Fushi review is not available',
+        },
+      );
+    });
+
+    test('别的失败照常上抛（只认 SrsUnavailableException 这一种形状）', () async {
+      final SrsAnkiConnectHandler handler = SrsAnkiConnectHandler(
+        store: () async => throw StateError('broken'),
+        instanceId: 'inst-broken',
+      );
+      await expectLater(handler.close(), throwsStateError);
     });
   });
 }

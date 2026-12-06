@@ -5,11 +5,11 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// TODO-616 A2 series folded card: one card stands for a whole series. Same
 /// slot aspect ratio as a normal book card so it mixes inline with loose books.
@@ -203,7 +203,6 @@ class SeriesFolderCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 单张成员：整封面填满（与散书卡视觉一致，never break 单成员合集）。
     if (covers.length <= 1) {
@@ -214,18 +213,11 @@ class SeriesFolderCover extends StatelessWidget {
     // 文件夹底：微着色圆角容器 + 内边距，内嵌 2x2 成员封面网格。
     // Apple：文件夹底是叠在卡面上的系统灰 secondaryFill（iOS 桌面文件夹
     // 观感），不用 MD3 色阶里最重的 surfaceContainerHighest。
-    final bool glass = isGlassDesign(context);
-    // 空槽：成员不足 4 本时补齐网格的占位底（更浅一档，视觉平衡）；Apple 下
-    // 是再浅一档的 tertiaryFill（与文件夹底同属系统灰阶）。
-    final Color emptyFill = glass
-        ? appleColorsOf(context).tertiaryFill
-        : theme.colorScheme.surfaceContainer;
+    final _FolderStyle style = _FolderStyle.of(context);
+    // 空槽：成员不足 4 本时补齐网格的占位底（更浅一档，视觉平衡）。
+    final Color emptyFill = style.emptyFill;
     return DecoratedBox(
-      decoration: BoxDecoration(
-        color: glass
-            ? appleColorsOf(context).secondaryFill
-            : theme.colorScheme.surfaceContainerHighest,
-      ),
+      decoration: BoxDecoration(color: style.folderFill),
       child: Padding(
         padding: EdgeInsets.all(pad),
         child: Column(
@@ -263,4 +255,38 @@ class SeriesFolderCover extends StatelessWidget {
       child: SizedBox.expand(child: covers[i]),
     );
   }
+}
+
+/// 系列文件夹卡的两套底色。
+@immutable
+final class _FolderStyle implements FushiSkinStyle {
+  const _FolderStyle({required this.folderFill, required this.emptyFill});
+
+  static _FolderStyle of(BuildContext context) =>
+      fushiStyleBySkin<_FolderStyle>(
+        context,
+        // M3E：色阶里最重的 surfaceContainerHighest，空槽浅一档 surfaceContainer。
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _FolderStyle(
+            folderFill: scheme.surfaceContainerHighest,
+            emptyFill: scheme.surfaceContainer,
+          );
+        },
+        // Apple：叠在卡面上的系统灰 secondaryFill（iOS 桌面文件夹观感），空槽是再浅
+        // 一档的 tertiaryFill（同属系统灰阶）。
+        apple: () {
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _FolderStyle(
+            folderFill: apple.secondaryFill,
+            emptyFill: apple.tertiaryFill,
+          );
+        },
+      );
+
+  /// 文件夹底。
+  final Color folderFill;
+
+  /// 不足 4 本时的空槽底。
+  final Color emptyFill;
 }

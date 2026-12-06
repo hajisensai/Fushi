@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show PickedFilePath;
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -28,7 +30,10 @@ void main() {
       buildApp(
         VideoImportDialog(
           repo: repo,
-          initialVideoPath: r'C:\movies\Spirited Away.mkv',
+          initialVideo: PickedFilePath(
+            path: r'C:\movies\Spirited Away.mkv',
+            isRealPath: true,
+          ),
         ),
       ),
     );

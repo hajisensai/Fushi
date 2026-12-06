@@ -8,6 +8,8 @@ import 'package:fushi_core/fushi_core.dart'
         MediaSourceRow,
         VideoMetadataWorkRow,
         VideoSourceScrapeRunRow;
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindUiOfDbValue;
 import 'package:fushi_engine/media/external_provider.dart'
     show ExternalProviderFailure, ProviderBatchResult;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
@@ -26,7 +28,7 @@ import 'package:fushi_engine/media/video/download/video_discovery_selection.dart
 import 'package:fushi_engine/media/video/download/video_discovery_submit.dart'
     show enqueueLocalVideoDownload;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
-    show VideoDownloadBackendTarget, VideoDownloadBackendUnavailable;
+    show VideoDownloadBackendTarget;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
@@ -46,6 +48,7 @@ import 'package:fushi_engine/media/video/metadata/video_series_relation_refresh.
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/sync/downloads/download_failures.dart';
 
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
@@ -75,32 +78,84 @@ import 'package:fushi/src/ops/op_context.dart';
 ///   [enqueueLocalVideoDownload]），不经 AI。
 List<CtlRoute> buildVideoCtlRoutes(OpContext context) {
   final _VideoCtl ctl = _VideoCtl(context);
+  final OpGates gates = context.gates;
+  final OpGate video = gates.video;
+  // 发现源：视频模块 + 合规门；资源搜索与入队属于下载中心，再加一道合规门与「浏览」模块。
+  final OpGate discovery = allGates(<OpGate>[
+    video,
+    gates.storeAllows(
+      StoreRestrictedCapability.externalDiscovery,
+      '本平台构建不提供发现源（商店合规）',
+      true,
+    ),
+  ]);
+  final OpGate downloads = allGates(<OpGate>[
+    discovery,
+    gates.storeAllows(
+      StoreRestrictedCapability.downloads,
+      '本平台构建不提供下载中心（商店合规）',
+      true,
+    ),
+    gates.module(ModuleId.browse, kBrowseModuleOffMessage),
+  ]);
   return <CtlRoute>[
     // ── 刮削 ──────────────────────────────────────────────────────────────
-    CtlRoute.get('/api/admin/video/works', ctl.listWorks),
-    CtlRoute.get('/api/admin/video/works/:id/candidates', ctl.searchCandidates),
-    CtlRoute.post('/api/admin/video/works/:id/identify', ctl.identifyWork),
-    CtlRoute.get('/api/admin/video/scrape', ctl.scrapeStatus),
-    CtlRoute.post('/api/admin/video/scrape', ctl.scrape),
-    CtlRoute.post('/api/admin/video/scrape/cancel', ctl.cancelScrape),
-    CtlRoute.post('/api/admin/video/relations/refresh', ctl.refreshRelations),
+    CtlRoute.get('/api/admin/video/works', ctl.listWorks, availability: video),
+    CtlRoute.get(
+      '/api/admin/video/works/:id/candidates',
+      ctl.searchCandidates,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '/api/admin/video/works/:id/identify',
+      ctl.identifyWork,
+      availability: video,
+    ),
+    CtlRoute.get(
+      '/api/admin/video/scrape',
+      ctl.scrapeStatus,
+      availability: video,
+    ),
+    CtlRoute.post('/api/admin/video/scrape', ctl.scrape, availability: video),
+    CtlRoute.post(
+      '/api/admin/video/scrape/cancel',
+      ctl.cancelScrape,
+      availability: video,
+    ),
+    CtlRoute.post(
+      '/api/admin/video/relations/refresh',
+      ctl.refreshRelations,
+      availability: video,
+    ),
     CtlRoute.get(
       '/api/admin/video/scrape/confirmation',
       ctl.pendingConfirmation,
+      availability: video,
     ),
     CtlRoute.post(
       '/api/admin/video/scrape/confirmation',
       ctl.answerConfirmation,
+      availability: video,
     ),
     // ── 整理（作品明细 / 手动季集 / 整理文件名 / 点名搬动） ───────────────────
     ...buildVideoOrganizeCtlRoutes(context),
     // ── 发现 ──────────────────────────────────────────────────────────────
-    CtlRoute.get('/api/admin/video/discovery/search', ctl.discover),
+    CtlRoute.get(
+      '/api/admin/video/discovery/search',
+      ctl.discover,
+      availability: discovery,
+    ),
     CtlRoute.get(
       '/api/admin/video/discovery/works/:id/resources',
       ctl.searchResources,
+      availability: downloads,
     ),
-    CtlRoute.post('/api/admin/video/discovery/acquire', ctl.acquire),
+    // 下载域异常按全仓唯一一张表换码（与下载任务操作同一份，[downloadCtlFailure]）。
+    CtlRoute.post(
+      '/api/admin/video/discovery/acquire',
+      ctl.acquire,
+      availability: downloads,
+    )..bindFailureTranslator(downloadCtlFailure),
     // ── 播放页（音量 / 音轨 / 字幕 / 字幕生成 / 制卡 / 片段 / 暂存队列） ──────
     ...buildVideoPlayerCtlRoutes(context),
     // ── 生成日语字幕（ASR + AI 校对管线，不依赖视频页） ──────────────────
@@ -195,35 +250,10 @@ class _VideoCtl {
 
   // ── 门控 ────────────────────────────────────────────────────────────────
 
-  void _requireVideoModule() {
-    if (!appModel.moduleVisibility.isEnabled(ModuleId.video)) {
-      throw const CtlFailure.rejected('「视频」模块已关闭（设置 › 功能模块）');
-    }
-  }
-
   /// HomePage 登记的刮削运行时；没有 HomePage（主窗口还没进首页）时 409。
   VideoScrapeRuntime _runtime() {
-    _requireVideoModule();
     return appModel.videoScrapeRuntime ??
         (throw const CtlFailure.conflict('主窗口首页尚未就绪，稍后再试'));
-  }
-
-  void _requireDiscovery() {
-    _requireVideoModule();
-    if (!StoreRestrictedCapability.externalDiscovery.isAvailable) {
-      throw const CtlFailure.rejected('本平台构建不提供发现源（商店合规）');
-    }
-  }
-
-  /// 资源搜索与入队属于下载中心：与 `dl` 命令同一组门（合规 + 「浏览」模块）。
-  void _requireDownloads() {
-    _requireDiscovery();
-    if (!StoreRestrictedCapability.downloads.isAvailable) {
-      throw const CtlFailure.rejected('本平台构建不提供下载中心（商店合规）');
-    }
-    if (!appModel.moduleVisibility.isEnabled(ModuleId.browse)) {
-      throw const CtlFailure.rejected('「浏览」模块已关闭（设置 › 功能模块）');
-    }
   }
 
   void _requireConfirm(CtlCall call, String what) {
@@ -314,7 +344,6 @@ class _VideoCtl {
         ],
       };
     }
-    _requireVideoModule();
     // 上锁（未解锁）的视频 / 合集不给控制通道 / AI 看（[MediaVisibility] 唯一入口）。
     final MediaVisibility visibility = await MediaVisibility.load(_db);
     final List<Map<String, Object?>> works = <Map<String, Object?>>[];
@@ -487,7 +516,8 @@ class _VideoCtl {
       case CtlVideoSourceTarget(:final int sourceId):
         final SourceLibraryRow? source = await _db.getMediaSourceById(sourceId);
         if (source == null) throw CtlFailure.notFound('没有这个来源：$sourceId');
-        if (source.mediaKind != 'video' || source.transport != 'local') {
+        if (sourceKindUiOfDbValue(source.mediaKind)?.videoScrape != true ||
+            source.transport != 'local') {
           throw CtlFailure.rejected('来源 $sourceId 不是本机视频来源');
         }
         final bool allowOverwrite = call.optBool('allowOverwrite') == true;
@@ -629,7 +659,6 @@ class _VideoCtl {
   /// 各请求一次写回快照，再跑不联网的存量补填；只补系列关系，不改作品资料。
   /// 关系网 / 作品图缓存随 `collection_relations` 表变更失效，这里不另行通知。
   Future<Object?> refreshRelations(CtlCall call) async {
-    _requireVideoModule();
     final VideoSeriesRelationRefreshResult r =
         await refreshVideoSeriesRelations(
           _db,
@@ -705,7 +734,6 @@ class _VideoCtl {
 
   /// `video discover <q>`：发现页搜索框同一个 [VideoDiscoveryService.load]。
   Future<Object?> discover(CtlCall call) async {
-    _requireDiscovery();
     final String query = call.requireString('q');
     final VideoDiscoveryCategory? category = parseCtlVideoDiscoveryCategory(
       call.optString('category'),
@@ -756,14 +784,13 @@ class _VideoCtl {
   /// 作品缺拉丁标题时先按详情补齐别名（BUG-2794，与资源搜索页同一条
   /// `loadDetails` → `withWorkLatinTitles`），默认检索词与搜索框首选词同一函数。
   Future<Object?> searchResources(CtlCall call) async {
-    _requireDownloads();
     final String id = call.params['id']!;
     final VideoDiscoveryItem? found = _discoveredWorks[id];
     if (found == null) {
       throw CtlFailure.notFound('没有作品 $id（结果只在本次 app 运行内有效，先 video discover）');
     }
     final VideoResourceRegistry registry =
-        appModel.videoResourceRegistry ??
+        appModel.downloadCenter.videoResourceRegistry ??
         (throw const CtlFailure.rejected('资源索引还没就绪（浏览 › 下载 里配置下载后端）'));
     VideoDiscoveryItem item = found;
     // 详情同时给出作品原语言（判硬字幕 / 配音用，与资源搜索页同一个
@@ -832,21 +859,25 @@ class _VideoCtl {
 
   /// `video get <resourceId>`：资源搜索页「下载」提交同一个
   /// [enqueueLocalVideoDownload]（后端目标在提交那一刻取，PR #1021），返回任务 id，
-  /// 之后用 `dl get <jobId>` 查进度。
+  /// 之后用 `dl get <jobId>` 查进度。后端没配好 / 要用户先处理、已在队列、参数不合格由
+  /// 路由上接的下载域映射表换码（[downloadCtlFailure]，与 `dl add` 同一套错误码）。
   Future<Object?> acquire(CtlCall call) async {
-    _requireDownloads();
     final String id = call.requireString('id');
     final _ResourceEntry? entry = _discoveredResources[id];
     if (entry == null) {
       throw CtlFailure.notFound('没有资源 $id（结果只在本次 app 运行内有效，先 video resources）');
     }
     final VideoDownloadPipelineService pipeline =
-        appModel.videoDownloadPipelineService ??
-        (throw const CtlFailure.rejected('本机下载后端没有配好（浏览 › 下载 里配置）'));
-    final List<MediaSourceRow> sources = await appModel
+        appModel.downloadCenter.videoDownloadPipelineService ??
+        (throw const VideoDownloadPipelineActionRequired(
+          '本机下载后端没有配好（浏览 › 下载 里配置）',
+        ));
+    final List<MediaSourceRow> sources = await appModel.downloadCenter
         .getManagedVideoDownloadSources();
     if (sources.isEmpty) {
-      throw const CtlFailure.rejected('没有可用的受管视频来源（先在视频库添加一个本机来源）');
+      throw const VideoDownloadPipelineActionRequired(
+        '没有可用的受管视频来源（先在视频库添加一个本机来源）',
+      );
     }
     // 落地来源缺省与资源搜索页初值同一规则：偏好里的默认来源，否则第一个。
     final int? requested =
@@ -861,30 +892,19 @@ class _VideoCtl {
             : sources.first);
     final VideoDownloadSubtitlePolicy subtitlePolicy =
         parseCtlVideoSubtitlePolicy(call.optString('subtitles'));
-    final String jobId;
-    try {
-      final VideoDownloadBackendTarget backend = await appModel
-          .currentVideoDownloadBackendTarget();
-      jobId = await enqueueLocalVideoDownload(
-        pipeline: pipeline,
-        coverUrl: entry.coverUrl,
-        selection: VideoDiscoveryDownloadSelection(
-          media: entry.media,
-          resource: entry.resource,
-          source: source,
-          subtitlePolicy: subtitlePolicy,
-        ),
-        target: backend,
-      );
-    } on VideoDownloadBackendUnavailable catch (e) {
-      throw CtlFailure.rejected(e.message);
-    } on VideoDownloadAlreadyQueued catch (e) {
-      throw CtlFailure.conflict(e.message);
-    } on VideoDownloadPipelineActionRequired catch (e) {
-      throw CtlFailure.rejected(e.message);
-    } on ArgumentError {
-      throw const CtlFailure.rejected('下载后端没有配好（浏览 › 下载 里配置）');
-    }
+    final VideoDownloadBackendTarget backend = await appModel.downloadCenter
+        .currentVideoDownloadBackendTarget();
+    final String jobId = await enqueueLocalVideoDownload(
+      pipeline: pipeline,
+      coverUrl: entry.coverUrl,
+      selection: VideoDiscoveryDownloadSelection(
+        media: entry.media,
+        resource: entry.resource,
+        source: source,
+        subtitlePolicy: subtitlePolicy,
+      ),
+      target: backend,
+    );
     return <String, Object?>{
       'jobId': jobId,
       'title': entry.resource.title,

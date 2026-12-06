@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,7 +18,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/test_music_host.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 决定台 2Z0ogo7v-Q（asmr.one 插件作者的反馈）：插件原生浏览——可点标签、带条件且按
 /// hasMore 续载的列表（下一批失败保留已有结果、可重试）、条件栏增删条件 / 开关、推荐段
@@ -168,6 +171,7 @@ class _Source extends MusicPluginSource {
 class _Manager extends MusicPluginManager {
   _Manager(Directory root)
     : super(
+        ensureWritable: (String _) {},
         rootDir: root,
         httpClientFactory: HttpClient.new,
         log: (String _, String __, String ___) {},
@@ -251,17 +255,18 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: () => backend),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
     favorites: favorites,
   );
 
   @override
-  MusicSession get musicSession => _session;
-
-  @override
-  MusicPluginManager get musicPluginManager => manager;
+  MusicHost createMusicHost() => TestMusicHost(
+    this,
+    session: () => _session,
+    pluginManager: () => manager,
+  );
 }
 
 void main() {
@@ -294,13 +299,15 @@ void main() {
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
         child: TranslationProvider(
-          child: MaterialApp(
-            theme: ThemeData(useMaterial3: true),
-            builder: (BuildContext context, Widget? child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: child!,
+          child: withShortcutScope(
+            MaterialApp(
+              theme: ThemeData(useMaterial3: true),
+              builder: (BuildContext context, Widget? child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                child: child!,
+              ),
+              home: Scaffold(body: home),
             ),
-            home: Scaffold(body: home),
           ),
         ),
       ),

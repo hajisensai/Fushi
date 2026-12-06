@@ -3,7 +3,7 @@
 // 用户卡片（AnkiDroid 截图）释义里「［参考］」「［参照］」压住正文——外字退化成 alt 文本
 // 的两层根因：
 //   ① 扩展 content.js 从不设 `window.embedMedia`，popup.js 只能把外字导出成 alt 文本；
-//   ② 就算导出了 `<img src="fushi_dict_N.ext">`，服务端 `_AppModelRemoteLookupService`
+//   ② 就算导出了 `<img src="fushi_dict_N.ext">`，服务端 `_HostRemoteLookupService`
 //      的 mineEntry / mineImmersion 也从不 `writeDictionaryMediaCache`，repo 读不到字节。
 // 两端任一漏掉，卡片上就没有外字。app 内入口（dictionary_popup_webview /
 // overlay_bridge_handlers）都是「制卡前先落缓存」，远程入口必须同一步骤。
@@ -13,9 +13,11 @@ import 'package:test/test.dart';
 
 void main() {
   test('远程 mineEntry / mineImmersion 制卡前先落词典媒体缓存（BUG-2190）', () {
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
-    final int cls = src.indexOf('class _AppModelRemoteLookupService');
-    expect(cls, greaterThan(0), reason: '远程查词/制卡 service 类应仍在 app_model.dart');
+    final String src = File(
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+    ).readAsStringSync();
+    final int cls = src.indexOf('class _HostRemoteLookupService');
+    expect(cls, greaterThan(0), reason: '远程查词/制卡 service 类应在互联域装配的 part 里');
     final String body = src.substring(cls);
 
     final int mineEntry = body.indexOf('Future<RemoteMineResult> mineEntry({');
@@ -43,7 +45,7 @@ void main() {
       reason: 'mineImmersion 三条沉浸分支最终都走 repo 渲染，同样要先落缓存',
     );
     // 落缓存必须在拿 repo / 制卡之前（顺序守卫：缓存在前，repo 才读得到）。
-    // #2477 起远程制卡改走 `_appModel.hostMiningAnkiRepository`（遵守本机挖词目标），
+    // #2477 起远程制卡改走宿主的 `hostMiningAnkiRepository`（遵守本机挖词目标），
     // 不再直接 `createAnkiRepository()`；锚点随之换，并先断言锚点存在，免得 -1
     // 让顺序比较失去意义。
     // 反馈 biLEesNqWb：再改走 `_miningRepository`——无配置视图时就是
@@ -51,7 +53,7 @@ void main() {
     expect(
       RegExp(
         r'BaseAnkiRepository get _miningRepository \{[^}]*'
-        r'_appModel\.hostMiningAnkiRepository',
+        r'_host\.hostMiningAnkiRepository',
       ).hasMatch(body),
       isTrue,
       reason: '无配置视图时制卡仓库仍须是 hostMiningAnkiRepository',
