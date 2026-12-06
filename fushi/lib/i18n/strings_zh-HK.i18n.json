@@ -13790,7 +13790,7 @@
   "video_disc_popup_menu": "彈出選單",
   "video_disc_remote_buffering_dont_show_again": "不再提示",
   "video_disc_remote_buffering_download": "下載到本機",
-  "video_disc_remote_buffering_hint": "這張盤經網絡播放反覆緩衝，下載到本機可以流暢播放。",
+  "video_disc_remote_buffering_hint": "這張盤透過網絡播放時總是卡住等資料，下載到本機後就能流暢播放。",
   "video_disc_remote_download_unsupported": "配對裝置上的 Fushi 版本較舊，不支援下載整張盤",
   "video_disc_runtime_description": "這張盤使用 Java 選單，需要為 Fushi 下載約 40 MB 組件。組件僅供 Fushi 使用，不修改系統 Java。",
   "video_disc_runtime_install": "安裝原盤選單組件",
