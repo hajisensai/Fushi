@@ -23,7 +23,7 @@ import 'package:fushi_engine/srs/srs_store_background.dart';
 const String srsDonationFormat = 'fushi-srs-donation';
 
 /// `fushi_donation_meta.version`。
-const int srsDonationVersion = 1;
+const int srsDonationVersion = 2;
 
 /// 一条会保留词头的笔记（预览词表的一行）。
 class SrsDonationWord {
