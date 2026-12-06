@@ -173,7 +173,11 @@ void main() {
     ).readAsStringSync();
     expect(src, contains('VideoLibraryProjection.of('));
     expect(src, contains('.watch().listen(_onLibrarySnapshot'));
-    expect(src, contains('_librarySub?.cancel()'));
+    // 订阅经 StateResourceScope 登记（BUG-5604）：dispose 与挂载失败共用撤销。
+    expect(
+      RegExp(r'ownSubscription\(\s*VideoLibraryProjection\.of\(').hasMatch(src),
+      isTrue,
+    );
     // 后台维护（缺封面回填 / 内容指纹补算）不挂在页面上。
     expect(src, isNot(contains('CoverBackfillLedger')));
     expect(src, isNot(contains('backfillContentFingerprintsOncePerProcess')));

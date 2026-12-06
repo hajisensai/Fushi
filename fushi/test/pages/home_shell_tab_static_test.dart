@@ -26,7 +26,7 @@ void main() {
     );
     expect(
       home,
-      contains('homeShellTabNotifier.addListener(_onShellTabRequested)'),
+      contains('listenTo(homeShellTabNotifier, _onShellTabRequested)'),
       reason:
           'HomePage listens so external writers route selection through '
           'the same _selectTab path (preserving _previousTab / focus reset).',

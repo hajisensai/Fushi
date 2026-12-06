@@ -169,7 +169,8 @@ void main() {
       'lib/src/floating_ball/app_floating_ball_host.dart',
     ).readAsStringSync();
     expect(host, contains('feedbackWindowCaptureActive.value ||'));
-    expect(host, contains('feedbackWindowCaptureActive.addListener('));
+    // 经 StateResourceScope 登记（BUG-5604），dispose / 挂载失败共用撤销。
+    expect(host, contains('listenTo(feedbackWindowCaptureActive,'));
     final String android = File(
       'android/app/src/main/java/app/fushi/reader/FloatingBallChannel.java',
     ).readAsStringSync();

@@ -38,7 +38,6 @@ import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent, GamepadLongPressActions;
 import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
-import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart'
@@ -144,6 +143,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_divider.dart';
 import 'package:fushi/src/utils/components/fushi_primary_action.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/misc/engine_listenable.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable, WindowSizeClass;
 
@@ -290,10 +290,10 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     // 详情页编辑等）本页都能自动刷新，不再依赖「写操作都发生在本页」的隐含假设。
     listenTo(_repo, _refresh);
     // BUG-1911：下载中的游戏要在库页占位，所以也得跟着下载队列刷新。
-    final DiscoveryDownloadQueue downloadQueue =
-        _appModel.discoveryHost.discoveryDownloadQueue;
-    downloadQueue.addListener(_refresh);
-    onTeardown(() => downloadQueue.removeListener(_refresh));
+    listenTo(
+      EngineListenable(_appModel.discoveryHost.discoveryDownloadQueue),
+      _refresh,
+    );
     // 游戏首页「全部 ›」/「游玩状态」图例带着视图跳过来：本页常驻 IndexedStack、
     // 不会重读偏好，所以经这条 notifier 就地换视图（挂载前就发出的请求，偏好里
     // 已是新视图，这里消费掉即可）。

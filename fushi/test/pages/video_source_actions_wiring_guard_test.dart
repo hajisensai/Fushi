@@ -173,8 +173,16 @@ void main() {
     final String video = File(
       'lib/src/pages/implementations/home_video_page.dart',
     ).readAsStringSync();
-    expect(video, contains('libraryRefreshSignal?.addListener'));
-    expect(video, contains('libraryRefreshSignal?.removeListener'));
+    // 经 StateResourceScope 的同一槽位挂（BUG-5604）：didUpdateWidget 换信号时
+    // 重挂即先摘旧的，dispose / 挂载失败由撤销清单摘。
+    final RegExp bind = RegExp(
+      r'listenTo\(\s*widget\.libraryRefreshSignal,\s*_onLibraryRefreshRequested,\s*slot: #libraryRefreshSignal,',
+    );
+    expect(
+      bind.allMatches(video).length,
+      2,
+      reason: 'initState 挂一次、didUpdateWidget 换绑一次',
+    );
     expect(video, contains('void didUpdateWidget(covariant HomeVideoPage'));
     expect(video, contains('void _onLibraryRefreshRequested()'));
     expect(video, contains('if (mounted) _refresh();'));
