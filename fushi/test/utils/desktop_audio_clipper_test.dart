@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart' as ffmpeg;
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
@@ -164,7 +166,7 @@ void main() {
 
     test('always drops the source chapters (BUG-2011)', () {
       // 桌面/Android 的句子音频落 `.aac`（裸 ADTS，无容器，本就不受影响），但
-      // **iOS 走 `.m4a`**（immersionMiningAudioExtensionFor）——那条链路上不丢章节，
+      // **iOS 走 `.m4a`**（SentenceAudioFormat.extensionFor）——那条链路上不丢章节，
       // mp4 muxer 会建一条与源最后一个章节等长的 chapter text track，把
       // mvhd.duration 拉满：一段 3 秒的句子音频，容器头写着整集的 21 分钟。
       // 实测 `.aac` 加与不加这两个参数产出的字节数完全一致，所以无条件给，
@@ -1698,6 +1700,7 @@ void main() {
       final MiningMediaCompression r = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.defaultImageTier,
         audioTier: MiningMediaCompression.defaultAudioTier,
+        audioFormat: SentenceAudioFormat.aac,
       );
       const MiningMediaCompression c = MiningMediaCompression.compressed;
       expect(r.gifFps, c.gifFps);
@@ -1712,6 +1715,7 @@ void main() {
       final MiningMediaCompression r = MiningMediaCompression.resolve(
         imageTier: 2,
         audioTier: 1,
+        audioFormat: SentenceAudioFormat.aac,
       );
       const MiningMediaCompression h = MiningMediaCompression.highFidelity;
       expect(r.gifFps, h.gifFps);
@@ -1726,6 +1730,7 @@ void main() {
       final MiningMediaCompression r = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: MiningMediaCompression.audioTierCount - 1,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(r.screenshotMaxLongEdge, 0, reason: '0 = 不缩放（截图原图直通，语义不变）');
       expect(r.gifFps, MiningMediaCompression.gifMaxTierFps);
@@ -1742,6 +1747,7 @@ void main() {
         final MiningMediaCompression c = MiningMediaCompression.resolve(
           imageTier: t,
           audioTier: 0,
+          audioFormat: SentenceAudioFormat.aac,
         );
         expect(c.gifFps, greaterThan(0), reason: '档 $t 的 gifFps 不得为 0（源帧率）');
         expect(
@@ -1759,10 +1765,12 @@ void main() {
         final MiningMediaCompression lo = MiningMediaCompression.resolve(
           imageTier: t - 1,
           audioTier: 0,
+          audioFormat: SentenceAudioFormat.aac,
         );
         final MiningMediaCompression hi = MiningMediaCompression.resolve(
           imageTier: t,
           audioTier: 0,
+          audioFormat: SentenceAudioFormat.aac,
         );
         if (t < MiningMediaCompression.imageTierMax) {
           expect(
@@ -1779,10 +1787,12 @@ void main() {
       final MiningMediaCompression under = MiningMediaCompression.resolve(
         imageTier: -5,
         audioTier: -3,
+        audioFormat: SentenceAudioFormat.aac,
       );
       final MiningMediaCompression zero = MiningMediaCompression.resolve(
         imageTier: 0,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(under.gifWidth, zero.gifWidth);
       expect(under.audioBitrate, zero.audioBitrate);
@@ -1790,10 +1800,12 @@ void main() {
       final MiningMediaCompression over = MiningMediaCompression.resolve(
         imageTier: 99,
         audioTier: 99,
+        audioFormat: SentenceAudioFormat.aac,
       );
       final MiningMediaCompression top = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: MiningMediaCompression.audioTierCount - 1,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(over.screenshotMaxLongEdge, top.screenshotMaxLongEdge);
       expect(over.audioBitrate, top.audioBitrate);

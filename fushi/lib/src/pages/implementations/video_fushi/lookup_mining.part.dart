@@ -708,6 +708,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         MiningMediaCompression.resolve(
           imageTier: appModel.prefsRepo.miningImageQuality,
           audioTier: appModel.prefsRepo.miningAudioQuality,
+          audioFormat: appModel.prefsRepo.miningAudioFormat,
           // 顶格档的动图参数随格式变（AVIF 源直通 / WebP·GIF 封顶），故必须把格式一并传进来
           // 解析——否则顶格档会拿到 GIF 的封顶值，用户选了 AVIF 也享受不到原图档。
           format: appModel.prefsRepo.videoMiningAnimatedFormat,

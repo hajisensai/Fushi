@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/video_clip_exporter.dart'
     show resolveAudioMapIndex;
 // 动图格式枚举与 VideoMiningImageMode 同住 mining 侧（两者都是「制卡封面怎么取」的
 // 取值域）。本文件只消费它选编码器参数，不反向依赖 mining 逻辑，无环。
+import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show MiningAnimatedFormat;
 import 'package:http/http.dart' as http;
@@ -620,7 +621,13 @@ class MiningMediaCompression {
     required this.gifWidth,
     required this.screenshotMaxLongEdge,
     required this.screenshotQuality,
+    this.audioFormat = SentenceAudioFormat.aac,
   });
+
+  /// 句子音频编码格式（拍板 KVaud-OVEf）。调用点经 [resolve] 传入**本进程实际生效**的
+  /// 格式（`SentenceAudioEncoderSupport.effective`），文件名扩展名一律取
+  /// `audioFormat.extension`，编码器由扩展名决定（[sentenceAudioCodecArgs]）。
+  final SentenceAudioFormat audioFormat;
 
   /// 音频下混声道数（`-ac`）。
   final int audioChannels;
@@ -750,9 +757,13 @@ class MiningMediaCompression {
   /// 滑块位置在不同格式下含义漂开。截图侧的原图直通语义自始至终没变。
   ///
   /// 默认 [MiningAnimatedFormat.gif] 让未传 format 的既有调用点/测试逐字节等价。
+  ///
+  /// [audioFormat] 必填：每个制卡调用点都要表态用哪种句子音频格式，漏传就编不过——
+  /// 不留「忘了传就静默用 AAC」的默认值。
   static MiningMediaCompression resolve({
     required int imageTier,
     required int audioTier,
+    required SentenceAudioFormat audioFormat,
     MiningAnimatedFormat format = MiningAnimatedFormat.gif,
   }) {
     final int tier = _clampImageTier(imageTier);
@@ -762,6 +773,7 @@ class MiningMediaCompression {
         audioTiers[_clampAudioTier(audioTier)];
     final bool topTier = tier == imageTierMax;
     return MiningMediaCompression(
+      audioFormat: audioFormat,
       audioChannels: aud.channels,
       audioBitrate: aud.bitrate,
       gifFps: topTier ? format.maxTierFps : img.gifFps,
@@ -940,7 +952,7 @@ List<String> buildFfmpegClipArgs({
     // 会写着整集的 21 分钟，播放器据此画进度条。
     //
     // 桌面/Android 的输出是 `.aac`（裸 ADTS，无容器，本就不受影响），但 **iOS 走
-    // `.m4a`**（[immersionMiningAudioExtensionFor]），那条链路是真中招的。这里无
+    // `.m4a`**（[SentenceAudioFormat.extensionFor]），那条链路是真中招的。这里无
     // 条件给而不按扩展名分支：实测 `.aac` 加与不加产出的字节数完全一致，多一个
     // 分支只会多一处能写错的地方。
     '-map_chapters',
@@ -953,19 +965,18 @@ List<String> buildFfmpegClipArgs({
     // 有声书倍速制卡：滤镜放在编码器之前，对裁出的片段整体变速。桌面统一 FFmpeg
     // 与移动端 ffmpeg_kit_next_flutter 都带 atempo（旧 ffmpeg-min 自配方编入 atempo 起即可用）。
     if (tempoFilter != null) ...<String>['-af', tempoFilter],
-    '-c:a',
-    'aac',
+    // 编码器跟着 [outputPath] 的扩展名走（`.aac` / `.m4a` → AAC，`.mp3` → LAME，
+    // 拍板 KVaud-OVEf），见 [sentenceAudioCodecArgs]。
     // TODO-646 近无损压缩 + TODO-757 压缩开关：句子音频是人声短片段，压缩档单声道
-    // 64k AAC 听感接近透明、比默认（立体声 ~128k）省一半以上体积。`-ac` 下混声道、
+    // 64k 听感接近透明、比默认（立体声 ~128k）省一半以上体积。`-ac` 下混声道、
     // `-b:a` 钉比特率，由 [audioChannels]/[audioBitrate] 决定（压缩档 1/64k=现状，
-    // 高保真档 2/128k）。桌面句子音频与视频 cue 音频共用本函数，两条链路同时受益；
-    // Android 原生 AacAdtsCueAudioRewriter 是无损 re-mux（跟源、不重编码），不经此
-    // 路径、不受压缩开关影响。
-    '-ac',
-    // 中置声道已是单声道：`-ac 2` 只会把同一路复制成两路，白占一倍体积。
-    frontCenterOnly ? '1' : '$audioChannels',
-    '-b:a',
-    audioBitrate,
+    // 高保真档 2/128k）。桌面句子音频与视频 cue 音频共用本函数，两条链路同时受益。
+    ...sentenceAudioCodecArgs(
+      outputPath: outputPath,
+      // 中置声道已是单声道：`-ac 2` 只会把同一路复制成两路，白占一倍体积。
+      channels: frontCenterOnly ? 1 : audioChannels,
+      bitrate: audioBitrate,
+    ),
     outputPath,
   ];
 }
@@ -1119,13 +1130,13 @@ String? buildFfmpegAtempoFilter(double? tempo) {
 }
 
 /// Builds the ffmpeg argument list that time-stretches the whole of
-/// [inputPath] by [tempo] (pitch preserved, `-af atempo=…`) and re-encodes it to
-/// AAC at [outputPath]. Returns null when [tempo] needs no filter (see
+/// [inputPath] by [tempo] (pitch preserved, `-af atempo=…`) and re-encodes it at
+/// [outputPath] with the encoder its extension names ([sentenceAudioCodecArgs]). Returns null when [tempo] needs no filter (see
 /// [buildFfmpegAtempoFilter]) — callers then keep the original file. Pure (no
 /// IO) so it is unit-testable.
 ///
 /// TTS 倍速（查词 / 制卡的 TTS 兜底发音）：合成出的整段短音频按用户设定的倍速
-/// 变速不变调。编码参数与句子音频同一压缩档（单声道 64k AAC）。
+/// 变速不变调。编码参数与句子音频同一压缩档（单声道 64k），格式随输出扩展名。
 List<String>? buildFfmpegRetempoArgs({
   required String inputPath,
   required String outputPath,
@@ -1144,12 +1155,11 @@ List<String>? buildFfmpegRetempoArgs({
     '-1',
     '-af',
     tempoFilter,
-    '-c:a',
-    'aac',
-    '-ac',
-    '$audioChannels',
-    '-b:a',
-    audioBitrate,
+    ...sentenceAudioCodecArgs(
+      outputPath: outputPath,
+      channels: audioChannels,
+      bitrate: audioBitrate,
+    ),
     outputPath,
   ];
 }

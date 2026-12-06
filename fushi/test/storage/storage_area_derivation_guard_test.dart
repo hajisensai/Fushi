@@ -1328,8 +1328,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
     'ImmersionMiningEngine._resolveAudioPath（固定名 immersion_audio_src）': 1,
     'ImmersionMiningEngine._resolveAudioPath（拼名 immersion_audio.…）': 1,
     'ImmersionMiningEngine._resolveFrontCenterAudio（拼名 immersion_audio.…）': 1,
-    'ImmersionMiningEngine._applyAudioGainToLocalClip（拼名 immersion_audio_gain.…）':
-        1,
+    'ImmersionMiningEngine._finalizeLocalClip（拼名 immersion_audio_final.…）': 1,
     'ImmersionMiningEngine._writeBytes（拼名）': 1,
   },
   'lib/src/media/video/cover_ui/video_frame_cover_picker.dart': <String, int>{

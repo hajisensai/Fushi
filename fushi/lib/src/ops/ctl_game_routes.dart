@@ -1052,6 +1052,7 @@ class _AppGameCtlHost implements GameCtlHost {
       compression: MiningMediaCompression.resolve(
         imageTier: model.prefsRepo.miningImageQuality,
         audioTier: model.prefsRepo.miningAudioQuality,
+        audioFormat: model.prefsRepo.miningAudioFormat,
         format: mining.animatedFormat,
       ),
       repo: model.miningAnkiRepository,

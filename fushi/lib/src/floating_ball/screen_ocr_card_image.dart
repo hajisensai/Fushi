@@ -33,6 +33,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show MiningImageCrop, MiningMosaicRegion, MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi_engine/media/manga/manga_page_crop.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression;
@@ -291,6 +293,8 @@ Future<({String path, Directory dir})?> writeScreenOcrCardImage(
     final MiningMediaCompression compression = MiningMediaCompression.resolve(
       imageTier: imageTier,
       audioTier: 0,
+      // 只取图片档（框选截图卡没有句子音频），音频格式不参与。
+      audioFormat: SentenceAudioFormat.aac,
     );
     final MangaPageCropResult? cropped = await cropMangaPageAsync(
       bytes,

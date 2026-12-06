@@ -9,6 +9,8 @@
 
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
@@ -136,6 +138,7 @@ void main() {
         final MiningMediaCompression r = MiningMediaCompression.resolve(
           imageTier: MiningMediaCompression.imageTierMax,
           audioTier: 0,
+          audioFormat: SentenceAudioFormat.aac,
           format: f,
         );
         expect(r.gifFps, f.maxTierFps, reason: '$f 顶格档帧率必须取自格式自己的声明');
@@ -147,11 +150,13 @@ void main() {
       final MiningMediaCompression avif = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.avif,
       );
       final MiningMediaCompression gif = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.gif,
       );
       expect(avif.gifFps, greaterThan(gif.gifFps));
@@ -191,6 +196,7 @@ void main() {
               (MiningAnimatedFormat f) => MiningMediaCompression.resolve(
                 imageTier: tier,
                 audioTier: 0,
+                audioFormat: SentenceAudioFormat.aac,
                 format: f,
               ),
             )
@@ -213,6 +219,7 @@ void main() {
       final MiningMediaCompression legacy = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(legacy.gifFps, MiningMediaCompression.gifMaxTierFps);
       expect(legacy.gifWidth, MiningMediaCompression.gifMaxTierWidth);
@@ -446,6 +453,7 @@ void main() {
       final MiningMediaCompression top = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.avif,
       );
       expect(top.gifFps, MiningAnimatedFormat.avif.maxTierFps);
@@ -499,6 +507,7 @@ void main() {
       final MiningMediaCompression std = MiningMediaCompression.resolve(
         imageTier: 1,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.avif,
       );
       await ImmersionMiningEngine(

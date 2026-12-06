@@ -164,6 +164,7 @@ Future<String?> _synthesizeLookupTtsFallback(
     final File? file = await synthesizeMiningTtsFallback(
       text: text,
       choice: choice,
+      audioFormat: prefs.miningAudioFormat,
       // 系统语音念哪种语言（BUG-3669，判据见 [resolveSystemTtsLanguageTag]）：
       // 查词播放不知道词条出自哪本词典，只看文字（词头 + 读音，日语汉字词的
       // 假名在读音里）与已装词典声明的词头语言。

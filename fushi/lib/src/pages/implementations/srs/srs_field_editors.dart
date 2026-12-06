@@ -208,6 +208,7 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
     final File? file = await synthesizeMiningTtsFallback(
       text: text,
       choice: choice,
+      audioFormat: appModel.prefsRepo.miningAudioFormat,
       // 系统语音念哪种语言：编辑器不知道词条出自哪本词典，只看文字本身与已装词典
       // 声明的词头语言（判据见 [resolveSystemTtsLanguageTag]）。
       languageTag: resolveSystemTtsLanguageTag(
