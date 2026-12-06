@@ -5,6 +5,7 @@ import 'package:fushi_cli/src/commands/feedback_commands.dart';
 import 'package:fushi_cli/src/commands/dictionary_commands.dart';
 import 'package:fushi_cli/src/commands/game_commands.dart';
 import 'package:fushi_cli/src/commands/leaderboard_commands.dart';
+import 'package:fushi_cli/src/commands/remote_debug_commands.dart';
 import 'package:fushi_cli/src/commands/library_commands.dart';
 import 'package:fushi_cli/src/commands/media_links_commands.dart';
 import 'package:fushi_cli/src/commands/music_commands.dart';
@@ -38,4 +39,5 @@ const List<CtlCommandGroup> kCtlCommandGroups = <CtlCommandGroup>[
   ...webCommandGroups,
   ...feedbackCommandGroups,
   ...leaderboardCommandGroups,
+  ...remoteDebugCommandGroups,
 ];

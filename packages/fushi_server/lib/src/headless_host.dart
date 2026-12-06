@@ -75,6 +75,8 @@ import 'package:fushi_engine/sync/online_library_sync.dart'
 import 'package:fushi_engine/sync/online_manga_host_reader.dart'
     show OnlineMangaHostReader;
 import 'package:fushi_engine/sync/override_title_db.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart'
+    show RemoteDebugHost;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
@@ -769,6 +771,11 @@ class HeadlessHost {
         (String path) => unawaited(srs.onClientWrite(path)),
       ),
       onClientUpload: HostProvided<HostClientUpload>(_onClientUpload),
+      // 限时远程调试（拍板台 Q-VhIhw-1v）是给「用户手里的设备」开的：无头服务端的日志走
+      // stderr + 滚动文件，管理员本来就能经 admin API / SSH 看，不开这个口。
+      remoteDebug: const HostNotApplicable<RemoteDebugHost>(
+        '无头服务端的日志走 stderr + 滚动文件与 admin API，不开限时调试窗',
+      ),
       modules: const <InterconnectHostModule>[],
     );
     final FushiSyncServer server = FushiSyncServer(

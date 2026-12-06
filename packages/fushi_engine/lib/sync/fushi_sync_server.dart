@@ -78,6 +78,7 @@ import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/library_media_relay.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/music_library_host_module.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
@@ -675,6 +676,7 @@ class FushiSyncServer {
          HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
          HostAssistantInterconnectModule(host.assistant.valueOrNull),
          MusicLibraryHostModule(host.musicLibrary.valueOrNull),
+         RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
          ...host.modules,
          // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
          // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。

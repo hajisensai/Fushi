@@ -31,6 +31,9 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/sync/remote_debug_service.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart'
+    show RemoteDebugHost;
 import 'package:fushi/src/sync/sync_root_migration.dart';
 import 'package:fushi/src/sync/sync_utils.dart' show kSyncRootFolderName;
 import 'package:path/path.dart' as p;
@@ -903,6 +906,11 @@ class FushiSyncServerController extends ChangeNotifier {
       // 远程更新本机（反馈 Pp8XPyve0N）：开关 / 平台门在实现里按请求实时判。
       hostSelfUpdater: services.hostSelfUpdater.map(
         (HostSelfUpdater Function() make) => make(),
+      ),
+      // 限时远程调试（拍板台 Q-VhIhw-1v）：窗口是进程级的（跨互联服务重启存活，用户开一次
+      // 管到点），开没开由窗口自己判，端点表据此 404。
+      remoteDebug: HostProvided<RemoteDebugHost>(
+        AppRemoteDebugService.instance,
       ),
       // 已配对设备跟随本机账户自动登录（开关在实现里按请求实时读）。
       leaderboardLinkHost: services.leaderboardLinkHost.map(
