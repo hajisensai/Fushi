@@ -2156,8 +2156,14 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
   }
 
+  /// 入站事件（快捷方式 / 排行榜 / 年度总结 / 小组件链接）能否立刻执行：根组件还挂着、
+  /// 且初始化已完成。未就绪的只入队，由 [rootShellInputsProvider] 的订阅补发。
+  /// 四个 `_queue*` 入口共用这一处判断，不各写一份。
+  bool get _inboundEventsReady =>
+      mounted && ref.read(appProvider).isInitialised;
+
   void _queueAppShortcut(AppShortcut shortcut) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队；根组件进入正常界面时 [initState] 里对 [rootShellInputsProvider]
     // 的订阅会调 [AppShortcutQueue.schedule]。
     _appShortcuts.enqueue(shortcut, ready: ready);
@@ -2177,13 +2183,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   void _queueLeaderboardLink(LeaderboardDeepLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队，同 [_queueAppShortcut]。
     _leaderboardLinks.enqueue(link, ready: ready);
   }
 
   void _queueYearWrappedLink(YearWrappedLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队，同 [_queueAppShortcut]。
     _yearWrappedLinks.enqueue(link, ready: ready);
   }
@@ -2201,7 +2207,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   }
 
   void _queueWidgetLink(WidgetLink link) {
-    final bool ready = mounted && ref.read(appProvider).isInitialised;
+    final bool ready = _inboundEventsReady;
     // 未初始化：只入队，同 [_queueAppShortcut]。
     _widgetLinks.enqueue(link, ready: ready);
   }
