@@ -85,6 +85,7 @@ void main() {
     );
     final OverlayEntry barrierEntry = OverlayEntry(
       builder: (BuildContext context) => LookupDismissBarrier(
+        shortcutSurface: null,
         onTapDismiss: (Offset _) {},
         onSwipeDismiss: () {},
         swipeEnabled: false,

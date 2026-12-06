@@ -2374,6 +2374,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             touchSwipeEnabled:
                 ReaderFushiSource.instance.enableTouchSwipeToClose,
             sensitivity: ReaderFushiSource.instance.dismissSwipeSensitivity,
+            shortcutSurface: dictionaryPopupInputSurface,
             // 弹窗可见时 barrier 吃掉全部指针，页面根收不到——「浮窗矩形
             // 之外」按鼠标非主键这半边只能在这里接（见钩子文档）。
             onNonPrimaryButtonDown: onDismissBarrierNonPrimaryButton,

@@ -559,7 +559,8 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
           icon: FushiIcons.info,
           showIcon: true,
         ),
-      // 纯弹窗内滚轮触发，用户看不到「在哪儿按」时会以为没生效，故给一行说明。
+      // 查词弹窗：讲清「弹窗开着时生效、指针不必在弹窗上」，否则用户会以为要先把
+      // 鼠标挪进弹窗才能按。
       // 手柄查词模式：键只在模式开启时生效，进入方式在通用设置里选，讲清楚在哪儿按。
       if (scope == ShortcutScope.controllerLookup)
         AdaptiveSettingsRow(
@@ -569,7 +570,7 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
         ),
       if (scope == ShortcutScope.dictionaryPopup)
         AdaptiveSettingsRow(
-          title: t.shortcut_scope_dictionary_popup_note,
+          title: t.shortcut_scope_dictionary_popup_open_note,
           icon: FushiIcons.info,
           showIcon: true,
         ),

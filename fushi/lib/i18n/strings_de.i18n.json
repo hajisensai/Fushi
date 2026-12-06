@@ -10644,7 +10644,7 @@
   "shortcut_scope_controller_lookup": "Controller-Nachschlagemodus",
   "shortcut_scope_controller_lookup_note": "Funktioniert, solange der Nachschlagemodus aktiv ist (L1 halten oder Select drücken; Auswahl unter Allgemein › Tastatur & Controller)",
   "shortcut_scope_dictionary_popup": "Wörterbuch-Popup",
-  "shortcut_scope_dictionary_popup_note": "Funktioniert, wenn der Mauszeiger über einem Wörterbuch-Popup ist",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Fokusnavigation",
   "shortcut_scope_global": "Global",
   "shortcut_scope_global_external": "Global (app-extern)",

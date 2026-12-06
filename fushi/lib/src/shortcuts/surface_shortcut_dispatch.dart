@@ -19,6 +19,10 @@
 ///     「解析结果还要再经方向校正 / 长按判定才执行」的页面（阅读器、视频页）。
 ///   * [tryDictionaryPopupShortcut]：没有页面处理器的地方（app 根兜底、texthooker 的
 ///     硬件键处理器）只问弹窗覆盖层。
+///   * [resolveDictionaryPopupWheelAction]：指针在弹窗矩形之外（落在
+///     `LookupDismissBarrier` 上）的滚轮。弹窗开着时 barrier 盖住整个宿主页面，这是
+///     每个宿主共用的唯一入口；按宿主界面的计划解析（没有界面就只问弹窗界面），只认
+///     弹窗动作。
 library;
 
 import 'dart:async' show unawaited;
@@ -76,6 +80,34 @@ SurfaceShortcutHit? resolveSurfaceShortcut(
     );
   }
   return (action: action, ranOnPopup: runDictionaryPopupShortcut(action));
+}
+
+/// 指针在查词弹窗矩形**之外**的一次滚轮命中的弹窗动作（纯函数，不执行；执行体经
+/// [runDictionaryPopupShortcut]）。没有可见弹窗、没命中、或命中的不是弹窗动作时返回 null，
+/// 调用方照旧按自己的滚轮语义处理（阅读器滚动关窗、漫画关窗翻页……）。
+///
+/// 弹窗开着时宿主页面被 `LookupDismissBarrier` 整个盖住，页面自己的滚轮处理（视频页
+/// 画面调音量、阅读器正文滚动 / 翻页）一个事件都收不到，所以 barrier 是弹窗矩形之外
+/// 滚轮的唯一落点，每个宿主共用。弹窗矩形之内的滚轮先到弹窗 WebView，由 popup.js 按
+/// 注入的绑定判定，两处按命中测试互斥，一次滚动只会走其中一处。
+///
+/// [hostSurface] 非 null 时按该界面弹窗可见时的层序解析：覆盖层在计划里的位置决定与
+/// 页面绑定撞键时谁赢（阅读器 / 视频页弹窗层在前，其余界面页面层在前）。页面层的滚轮命中不归
+/// 这里执行（barrier 不是页面滚轮的派发点），一律返回 null。没有界面的宿主只问
+/// [ShortcutSurface.dictionaryPopup]。
+ShortcutAction? resolveDictionaryPopupWheelAction(
+  FushiShortcutRegistry registry,
+  ShortcutSurface? hostSurface,
+  WheelShortcutInput input,
+) {
+  if (DictionaryPopupGamepadRegistry.current == null) return null;
+  final ShortcutAction? action = hostSurface == null
+      ? registry.resolve(ShortcutSurface.dictionaryPopup, input)
+      : resolveSurfaceShortcutAction(registry, hostSurface, input);
+  if (action == null || action.scope != ShortcutScope.dictionaryPopup) {
+    return null;
+  }
+  return action;
 }
 
 /// 只问查词弹窗覆盖层（[ShortcutSurface.dictionaryPopup]）：有可见弹窗且 [input] 命中

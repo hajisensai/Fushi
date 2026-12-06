@@ -1046,6 +1046,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                             ReaderFushiSource.instance.enableTouchSwipeToClose,
                         sensitivity:
                             ReaderFushiSource.instance.dismissSwipeSensitivity,
+                        shortcutSurface: dictionaryPopupInputSurface,
                         onPointerHover: onDismissBarrierHover,
                         onPointerSignal: onDismissBarrierPointerSignal,
                         // 弹窗可见时唯一还能接到指针的地方（barrier 命中行为

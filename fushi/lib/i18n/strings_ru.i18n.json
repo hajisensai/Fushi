@@ -10644,7 +10644,7 @@
   "shortcut_scope_controller_lookup": "Режим поиска с контроллера",
   "shortcut_scope_controller_lookup_note": "Работает, пока включён режим поиска (удерживайте L1 или нажмите Select; выбирается в разделе Общие › Клавиатура и контроллер)",
   "shortcut_scope_dictionary_popup": "Словарный попап",
-  "shortcut_scope_dictionary_popup_note": "Работает, когда курсор наведён на словарный попап",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Навигация фокусом",
   "shortcut_scope_global": "Глобальные",
   "shortcut_scope_global_external": "Глобальные (вне приложения)",

@@ -9650,6 +9650,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                             sensitivity: ReaderFushiSource
                                 .instance
                                 .dismissSwipeSensitivity,
+                            shortcutSurface: dictionaryPopupInputSurface,
                             onPointerHover: _onDismissBarrierHover,
                             // BUG-1995：指针在**浮窗之外**按侧键时唯一还能接到事件的
                             // 地方（barrier 命中行为 opaque，页面根 Listener 收不到）。

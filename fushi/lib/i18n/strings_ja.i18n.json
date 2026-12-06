@@ -10644,7 +10644,7 @@
   "shortcut_scope_controller_lookup": "コントローラー辞書検索モード",
   "shortcut_scope_controller_lookup_note": "辞書検索モード中に動作します（L1 を長押しまたは Select を押す。「一般 › キーボードとコントローラー」で選択）",
   "shortcut_scope_dictionary_popup": "辞書ポップアップ",
-  "shortcut_scope_dictionary_popup_note": "ポインターが辞書ポップアップ上にあるときに動作します",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "フォーカス移動",
   "shortcut_scope_global": "グローバル",
   "shortcut_scope_global_external": "グローバル（アプリ外）",

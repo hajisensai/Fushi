@@ -10644,7 +10644,7 @@
   "shortcut_scope_controller_lookup": "컨트롤러 조회 모드",
   "shortcut_scope_controller_lookup_note": "조회 모드가 켜져 있을 때 작동합니다(L1을 누른 채 있거나 Select를 누름. 일반 › 키보드 및 컨트롤러에서 선택)",
   "shortcut_scope_dictionary_popup": "사전 팝업",
-  "shortcut_scope_dictionary_popup_note": "포인터가 사전 팝업 위에 있을 때 작동합니다",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "포커스 탐색",
   "shortcut_scope_global": "전역",
   "shortcut_scope_global_external": "글로벌 (앱 외부)",

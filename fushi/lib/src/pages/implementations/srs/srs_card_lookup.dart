@@ -642,6 +642,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
             touchSwipeEnabled:
                 ReaderFushiSource.instance.enableTouchSwipeToClose,
             sensitivity: ReaderFushiSource.instance.dismissSwipeSensitivity,
+            shortcutSurface: dictionaryPopupInputSurface,
             onPointerHover: _onBarrierHover,
             onNonPrimaryButtonDown: onDismissBarrierNonPrimaryButton,
           ),

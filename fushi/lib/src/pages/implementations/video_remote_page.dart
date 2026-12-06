@@ -1742,6 +1742,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
                             ReaderFushiSource.instance.enableTouchSwipeToClose,
                         sensitivity:
                             ReaderFushiSource.instance.dismissSwipeSensitivity,
+                        shortcutSurface: dictionaryPopupInputSurface,
                         onNonPrimaryButtonDown:
                             onDismissBarrierNonPrimaryButton,
                       ),

@@ -10644,7 +10644,7 @@
   "shortcut_scope_controller_lookup": "Chế độ tra từ bằng tay cầm",
   "shortcut_scope_controller_lookup_note": "Hoạt động khi chế độ tra từ đang bật (giữ L1 hoặc nhấn Select; chọn trong Chung › Bàn phím & tay cầm)",
   "shortcut_scope_dictionary_popup": "Popup từ điển",
-  "shortcut_scope_dictionary_popup_note": "Hoạt động khi con trỏ ở trên popup từ điển",
+  "shortcut_scope_dictionary_popup_open_note": "Works while a dictionary popup is open, wherever the pointer is",
   "shortcut_scope_focus_navigation": "Điều hướng tiêu điểm",
   "shortcut_scope_global": "Toàn cục",
   "shortcut_scope_global_external": "Toàn cục (ngoài ứng dụng)",

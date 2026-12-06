@@ -97,6 +97,27 @@ final class MouseShortcutInput extends ShortcutInput {
   List<Object> get probes => <Object>[MouseBinding(button)];
 }
 
+/// 滚轮输入：一次滚动的方向 + 此刻按住的修饰键（与 [WheelBinding] 同形）。
+///
+/// 滚轮没有按下 / 抬起，一次 `PointerScrollEvent` 就是一次输入；方向一律经
+/// [WheelDirection.fromScrollDy] 折叠（设置页录制同一个函数）。目前只有查词弹窗矩形
+/// 之外的滚轮（`LookupDismissBarrier`）在 Dart 侧解析它：弹窗矩形之内的滚轮先到弹窗
+/// WebView，由 popup.js 按注入的绑定自己判定。
+final class WheelShortcutInput extends ShortcutInput {
+  const WheelShortcutInput(this.direction, {required this.modifiers});
+
+  final WheelDirection direction;
+  final Set<ModifierKey> modifiers;
+
+  @override
+  ShortcutChannel get channel => ShortcutChannel.wheel;
+
+  @override
+  List<Object> get probes => <Object>[
+    WheelBinding(direction, modifiers: modifiers),
+  ];
+}
+
 /// 一条绑定（[InputBinding] / [GamepadBinding] / [MouseBinding] / [WheelBinding]）
 /// 落在哪条通道；不是绑定值时抛 [ArgumentError]。设置页、操作目录与注册表共用这一份。
 ShortcutChannel shortcutBindingChannel(Object binding) => switch (binding) {
@@ -160,8 +181,10 @@ enum ShortcutLayerDispatch {
   surface,
 
   /// 条件覆盖层：只在某个浮层可见时生效的层。目前只有查词弹窗层（弹窗可见时按
-  /// dictionaryPopup scope 解析词条导航 / 制卡 / 发音，键盘与手柄两条通道；滚轮由弹窗
-  /// WebView 自己的 JS 消费，不在 Dart 侧解析）。它在计划里的**位置**
+  /// dictionaryPopup scope 解析词条导航 / 制卡 / 发音，覆盖该 scope 开放的全部通道：
+  /// 键盘、手柄，以及指针在弹窗矩形之外时的滚轮——`LookupDismissBarrier` 经
+  /// `resolveDictionaryPopupWheelAction` 按本计划解析；弹窗矩形之内的滚轮先到弹窗
+  /// WebView，由 popup.js 自己判定）。它在计划里的**位置**
   /// 由每个界面在自己的层表里写明（阅读器 / 视频页排在页面层**之前**：页面手柄键位
   /// 已占满 dpad 上下 / X / Y，弹窗不先拿键，P2 的默认绑定就结构性不可达；其余界面
   /// 排在页面层**之后**）。运行时不论位置、不论键盘还是手柄都同一条派发：页面处理器
@@ -308,19 +331,17 @@ const String _pageOverPopupGamepad = '手柄重设计 P2：弹窗层排在页面
 /// 默认绑定在弹窗开着时永远触发不到；弹窗关着时覆盖层不生效，键照旧归页面。
 const String _popupOverPageGamepad = '手柄重设计 P2 可达性：弹窗可见时弹窗绑定优先';
 
-/// 查词弹窗覆盖层生效的通道：键盘与手柄。滚轮不在 Dart 侧解析（popup.js 的 wheel 监听
-/// 消费注入的绑定）。键盘曾经不在这里，于是除视频页手接的制卡外，弹窗的键盘绑定在每个
-/// app 内宿主上都按了没反应（BUG-5872）。
-const Set<ShortcutChannel> _popupOverlayChannels = <ShortcutChannel>{
-  ShortcutChannel.keyboard,
-  ShortcutChannel.gamepad,
-};
-
 /// 查词弹窗可见时的条件覆盖层（见 [ShortcutLayerDispatch.overlay]），排在页面层
 /// 之后的界面共用这一份；排在页面层之前的界面（阅读器 / 视频页）各自带遮蔽登记。
+///
+/// 覆盖层**不收窄通道**：它覆盖 dictionaryPopup scope 开放的每一条通道
+/// （`ShortcutScope.channels`），scope 开一条通道就自动进覆盖层，不再另列一份通道表。
+/// 此前另列过一份：键盘曾经不在表里，于是除视频页手接的制卡外，弹窗的键盘绑定在每个
+/// app 内宿主上都按了没反应（BUG-5872）；滚轮不在表里，弹窗开着时指针在字幕 / 正文上
+/// 的 Alt+滚轮解析不到弹窗动作。scope 开放的通道在每个宿主上都必须真有派发点
+/// （`shortcut_channel_wiring_guard_test` 与 `popup_wheel_over_page_test` 守着）。
 const ScopeLayer _dictionaryPopupOverlay = ScopeLayer(
   ShortcutScope.dictionaryPopup,
-  channels: _popupOverlayChannels,
   dispatch: ShortcutLayerDispatch.overlay,
 );
 
@@ -364,9 +385,11 @@ enum ShortcutSurface {
   /// 手柄查词模式（`ControllerLookupMode` 在页面派发之前截键，模式期间独占）。
   controllerLookup,
 
-  /// 查词弹窗：键盘 / 滚轮绑定注入弹窗 WebView 的 JS 消费（弹窗 WebView 有焦点时
-  /// 独占）。手柄不是独立界面的输入：它作为条件覆盖层（[ShortcutLayerDispatch.overlay]）
-  /// 写进每个冒泡到 app 根的界面的层表，位置由各界面自己声明。
+  /// 查词弹窗：app 外的裸弹窗表面上键盘 / 滚轮绑定注入弹窗 WebView 的 JS 消费；app 内
+  /// 指针在弹窗矩形之内的滚轮同样由 JS 消费。app 内的其余输入（键盘、手柄、指针在弹窗
+  /// 矩形之外的滚轮）不是独立界面的输入：弹窗作为条件覆盖层
+  /// （[ShortcutLayerDispatch.overlay]）写进每个冒泡到 app 根的界面的层表，位置由各界面
+  /// 自己声明；没声明界面的宿主只问本界面（`resolveDictionaryPopupWheelAction`）。
   dictionaryPopup,
 
   /// app 外全局查词：键盘走 OS 级热键，手柄由 `GamepadService` 在页面之前解析。
@@ -413,7 +436,6 @@ enum ShortcutSurface {
     ShortcutSurface.reader => const <ScopeLayer>[
       ScopeLayer(
         ShortcutScope.dictionaryPopup,
-        channels: _popupOverlayChannels,
         dispatch: ShortcutLayerDispatch.overlay,
         intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
           ShortcutAction.popupPlayAudio: <IntentionalShadow>[
@@ -526,7 +548,6 @@ enum ShortcutSurface {
     ShortcutSurface.video => const <ScopeLayer>[
       ScopeLayer(
         ShortcutScope.dictionaryPopup,
-        channels: _popupOverlayChannels,
         dispatch: ShortcutLayerDispatch.overlay,
         intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
           ShortcutAction.popupMineEntry: <IntentionalShadow>[

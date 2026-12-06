@@ -795,8 +795,9 @@ class ShortcutDefaults {
         const ShortcutBindingSet(),
     // 查词弹窗「上/下一个词条」：默认 Alt+滚轮（Yomitan 的 Next/Previous entry 同款
     // 手感）。裸滚轮永远滚动弹窗内容，故必须带修饰键；Alt 在 WebView 里没有默认滚轮
-    // 语义（Ctrl+滚轮是缩放、Shift+滚轮是横向滚动，都不能占）。dictionaryPopup 是独立
-    // 界面，与任何页面键位不冲突。
+    // 语义（Ctrl+滚轮是缩放、Shift+滚轮是横向滚动，都不能占）。只有 dictionaryPopup 开
+    // 滚轮通道，弹窗覆盖层在任何界面上都不与页面键位撞滚轮；弹窗开着时指针在弹窗外
+    // （字幕 / 正文上）同样生效（LookupDismissBarrier 按计划解析）。
     // 手柄默认（P2）：dpad 下/上 = 下/上一个词条。执行链有两条，缺一不可：
     //   * GamepadService 的弹窗兜底（页面 Actions 未消费 → resolve
     //     (dictionaryPopup) → 钩子调 JS），管的是页面**没绑**这个键的场合；
