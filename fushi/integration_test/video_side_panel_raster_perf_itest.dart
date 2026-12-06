@@ -34,7 +34,8 @@ import 'package:fushi/src/pages/implementations/home_video_page.dart'
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -94,11 +95,11 @@ Future<String> _seedVideo(VideoBookRepository repo) async {
     if (!r.isSuccess) fail('ffmpeg 生成素材失败: ${r.failureSummary}');
   }
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: const Value('panel-perf'),
-      videoPath: Value(File(videoPath).absolute.path),
+      videoPath: Value(rootRegistry.toStored(File(videoPath).absolute.path)),
     ),
   );
   return bookUid;
@@ -519,7 +520,7 @@ void main() {
         FushiGlassMaterial.minimal,
         FushiGlassMaterial.premium,
       ]) {
-        await appModel.setGlassMaterial(m);
+        await appModel.themeNotifier.designSystemPreference.setGlassMaterial(m);
         await _wait(1000);
         await _measureOpen('opening ${m.name}', budgetMs, hooks);
       }
@@ -534,7 +535,7 @@ void main() {
         FushiGlassMaterial.minimal,
         FushiGlassMaterial.premium,
       ]) {
-        await appModel.setGlassMaterial(m);
+        await appModel.themeNotifier.designSystemPreference.setGlassMaterial(m);
         await _wait(1500);
         await _measure('open ${m.name}', budgetMs);
       }

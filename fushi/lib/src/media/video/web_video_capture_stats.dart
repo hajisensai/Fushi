@@ -34,12 +34,12 @@ class WebVideoCaptureStats {
   /// 采样点之间有明显差异（真画面，不是纯色底）。
   bool get hasVariedContent {
     if (samples.length < 2) return false;
+    // 逐通道落进不同的亮度档（高 4 位）就算不同：判的是「不是同一块纯色」，
+    // 不是两个数相差多远。
     for (int i = 1; i < samples.length; i++) {
-      int diff = 0;
       for (int c = 0; c < 3; c++) {
-        diff += (samples[i][c] - samples[0][c]).abs();
+        if (samples[i][c] >> 4 != samples[0][c] >> 4) return true;
       }
-      if (diff > 24) return true;
     }
     return false;
   }

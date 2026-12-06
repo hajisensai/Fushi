@@ -233,8 +233,10 @@ Future<void> _sceneUvApple(_Ctx c) async {
     await _hold(tester, const Duration(milliseconds: 2800));
     // 切换时整棵树按新设计系统重建：等到画面稳定的这段剪掉。
     final int switchFrom = _sinceStart(rec);
-    await theme.setGlassMaterial(FushiGlassMaterial.premium);
-    await theme.setDesignSystem('glass');
+    await theme.designSystemPreference.setGlassMaterial(
+      FushiGlassMaterial.premium,
+    );
+    await theme.designSystemPreference.setDesignSystem('glass');
     await _hold(tester, const Duration(milliseconds: 2500));
     tl.cut(switchFrom + 200, _sinceStart(rec) - 300);
     await _hold(tester, const Duration(milliseconds: 2500));
@@ -249,7 +251,7 @@ Future<void> _sceneUvApple(_Ctx c) async {
       outSize: _kUvSceneSize,
     );
   } finally {
-    await theme.setDesignSystem('material');
+    await theme.designSystemPreference.setDesignSystem('material');
     HomePage.debugSelectTab!(HomeTab.home);
     await _hold(tester, const Duration(milliseconds: 1500));
   }

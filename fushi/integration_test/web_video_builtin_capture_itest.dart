@@ -146,11 +146,11 @@ void main() {
     final AppModel appModel = container.read(appProvider);
     final VideoBookRepository repo = VideoBookRepository(appModel.database);
     final String uid = streamVideoBookUid(_url);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: const Value('Builtin capture itest'),
-        videoPath: Value(_url),
+        videoPath: Value(rootRegistry.toStored(_url)),
       ),
     );
     container.invalidate(filteredVideoBookUidsProvider);

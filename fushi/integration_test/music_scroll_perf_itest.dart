@@ -52,7 +52,6 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
-import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -450,8 +449,9 @@ void main() {
       await appModel.musicHost.musicSession.engine.playQueue(items);
       for (int i = 0; i < 40; i++) {
         await tester.pump(const Duration(milliseconds: 250));
-        if (appModel.musicHost.musicSession.engine.position > Duration.zero)
+        if (appModel.musicHost.musicSession.engine.position > Duration.zero) {
           break;
+        }
       }
       playing =
           appModel.musicHost.musicSession.engine.isPlaying &&

@@ -5,6 +5,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 卡顿黑匣子「标记刚才卡了」（用户 2026-11-29）：global scope、桌面 Ctrl+Shift+J /
 /// macOS ⌘⇧J、手柄留空；app 根执行体总是认领。
@@ -78,18 +79,16 @@ void main() {
       ModifierKey.shift,
     };
     expect(
-      registry.resolveKeyboard(
-        LogicalKeyboardKey.keyJ,
-        modifiers: mods,
-        scope: ShortcutScope.global,
+      registry.resolve(
+        ShortcutSurface.appRoot,
+        KeyboardShortcutInput(LogicalKeyboardKey.keyJ, modifiers: mods),
       ),
       ShortcutAction.globalMarkJank,
     );
     expect(
-      registry.resolveKeyboard(
-        LogicalKeyboardKey.keyJ,
-        modifiers: mods,
-        scope: ShortcutScope.home,
+      registry.resolve(
+        ShortcutSurface.home,
+        KeyboardShortcutInput(LogicalKeyboardKey.keyJ, modifiers: mods),
       ),
       isNull,
     );
