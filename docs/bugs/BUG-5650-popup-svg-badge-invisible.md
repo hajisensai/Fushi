@@ -1,0 +1,6 @@
+## BUG-5650 · popup-svg-badge-invisible
+- **报告**：2026-11-30（用户：查词弹窗里三省堂第八版「うたた寝」的「由来」徽标完全不显示，鼠标悬停只出 title 提示，点开预览却能看到图）
+- **真实性**：✅ 真 bug。根因 `fushi/assets/popup/popup.js` createDefinitionImage 非导出分支（10-09 的 `data-fushi-svg-icon`）+ `popup.css` / 扩展 `content.css` 的 `.fushi-dict-unified … [data-fushi-svg-icon]` 两条规则：凡「图标尺寸」SVG（无尺寸外字，或 ≤3em 的 em 单位 SVG）都把 `<img>` 设成 `opacity:0`，改由 `.gloss-image-background` 以 `mask-image: url(image://…)` + `currentColor` 重涂。`mask-image` 按 CORS 模式取图，`image://` 与弹窗文档不同源且响应不带 `Access-Control-Allow-Origin`，遮罩被拦 → 整类 SVG 小图一张都不画（headless Edge 实测：跨源无 CORS 头的 mask 空白、同源 mask 只剩实心色块、`<img>` 正常）。即使取到，单色遮罩也会把多色徽标（`sankoku8/svg-logo/由来.svg` 红底圆角矩形 + 白字，词典声明 `appearance:"auto"`）压成一块色块。点开预览走普通 `<img>`，不受影响。
+- **[x] ① 已修复** — 删掉遮罩重涂整条机制（JS 标记 + 两条 CSS 规则，含 vendor / tools 镜像共 8 份），图片颜色只听词典声明的 `appearance`（Yomitan 契约：`auto` 原样，`monochrome` 走已有 canvas `source-in` 着色，canvas 不读像素、跨源无碍）。弹窗里依赖跨源 `image://` 的 mask 只有这一处，已清空。
+- **[x] ② 已加自动化测试** — `fushi/test/pages/popup_dict_style_1009_guard_test.dart`：弹窗 / 扩展样式表里不得出现任何 `mask-image`，createDefinitionImage 的弹窗（非导出）分支不得出现 mask / opacity 隐藏图片。
+- **备注**：10-09「SVG 小图标按 currentColor 着色」原意（深色主题下黑色单色外字看不清）在弹窗里从未真正生效过；要做对需宿主侧判定 SVG 是否单色并重涂（跨 in-app / Windows 浮窗 / Linux / 扩展 / 远端媒体全部取图面），已登记拍板台。
