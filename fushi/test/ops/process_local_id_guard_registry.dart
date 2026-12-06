@@ -961,7 +961,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video file path',
   '../packages/fushi_engine/lib/media/video/video_library_intake.dart#VideoContentProbe._sampled':
       'video file path',
-  '../packages/fushi_engine/lib/media/video/video_library_intake.dart#_Snapshot._fingerprints':
+  '../packages/fushi_engine/lib/media/video/video_library_intake.dart#_AdmissionBatch._fingerprints':
       'video file path',
   '../packages/fushi_engine/lib/media/video/video_source_fingerprint.dart#VideoSourceFingerprint._cache':
       'absolute file path',

@@ -49,6 +49,8 @@ import 'package:fushi/src/sync/desktop_oauth_wait_dialog.dart';
 import 'package:fushi/src/sync/dropbox_sync_backend.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/interconnect_host_update_tile.dart';
+import 'package:fushi/src/sync/interconnect_host_channel.dart'
+    show InterconnectRoute, probeInterconnectRouteCredential;
 import 'package:fushi/src/updates/host_self_update_service.dart'
     show hostRemoteUpdatePlatformSupported;
 import 'package:fushi/src/sync/interconnect_source_share_items.dart';

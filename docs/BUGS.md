@@ -163,7 +163,7 @@
 | [BUG-5761](bugs/BUG-5761-bug-index-concurrent-reindex-windows.md) | 🚧 | 🚧 | 并行 bug.dart new 在 Windows 上偶发读不到 docs/BUGS.md（writeIndex 与另一进程的改名覆盖交错） |
 | [BUG-5760](bugs/BUG-5760-non-dart-regex-body-guards.md) | 🚧 | 🚧 | 非 Dart 语料（C++/TS/JS/Rust/Java/pbxproj/CSS）的源码守卫仍用正则从原文抓块体 / 常量初值 |
 | [BUG-5759](bugs/BUG-5759-test-fixed-round-real-drains.md) | 🚧 | 🚧 | test/ 下约 100 处按固定轮数排空真实异步再断言（无条件封顶的 drain） |
-| [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | 🚧 | ✅ | host-repair-legacy-rows-revoked |
+| [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | ✅ | ✅ | host-repair-legacy-rows-revoked |
 | [BUG-5757](bugs/BUG-5757-ffi-verify-abi-error-label-literals.md) | 🚧 | 🚧 | fushi_compute verify_abi.sh 把 NativeCalls 错误标签字面量当成要导出的符号，host-test-libs / server 恒红 |
 | [BUG-5756](bugs/BUG-5756-pdf-companion-lookup-no-pause.md) | 🚧 | 🚧 | PDF 阅读器有声书伴读不接「查词时暂停」 |
 | [BUG-5755](bugs/BUG-5755-remote-disc-playback-prefs.md) | ✅ | ✅ | 远端光盘起播不读按条目记的音量 / 倍速；各起播入口各抄一段页面偏好读取、各漏一块 |

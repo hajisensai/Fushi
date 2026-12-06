@@ -1,10 +1,9 @@
-// tests-for-changes: fushi/lib/src/media/import/**
-// tests-for-changes: fushi/lib/src/media/video/**
-// tests-for-changes: fushi/lib/src/pages/implementations/media_sources_view.dart
-// tests-for-changes: fushi/lib/src/storage/**
-// tests-for-changes: packages/fushi_core/lib/src/database/stored_path_inventory.dart
-// tests-for-changes: packages/fushi_engine/lib/foundation/**
-// tests-for-changes: packages/fushi_engine/lib/media/video/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_engine/test/**
+// tests-for-changes: packages/fushi_server/lib/**
 
 import 'dart:io';
 
@@ -12,6 +11,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/source_guard.dart';
 
 /// 拍板台 `design-b3-d3-playlist-ledger` 守卫：选择器副本（导入链：选择器 / iOS 收件箱）的
 /// 落点只能是受管区域，副本只由受管文件账本（`ManagedFileKeeper`）回收。
@@ -151,13 +152,9 @@ Iterable<File> _dartUnder(String root) sync* {
 }
 
 /// 去掉 `//` 注释后的源码（守卫只看代码，文档里提到旧名不算）。
-String _code(File f) => f
-    .readAsLinesSync()
-    .map((String line) {
-      final int i = line.indexOf('//');
-      return i < 0 ? line : line.substring(0, i);
-    })
-    .join('\n');
+///
+/// 块注释与行尾注释一并掩掉，字符串里的 `//` 不误伤（共用 helpers 的掩码，不手写）。
+String _code(File f) => maskComments(f.readAsStringSync());
 
 /// cwd 是 `fushi/`：`../packages/...` 去掉 `../`，本包的加上 `fushi/`。
 String _rel(File f) {

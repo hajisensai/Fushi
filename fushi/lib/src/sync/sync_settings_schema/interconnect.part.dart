@@ -2408,19 +2408,12 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
         baseUrl,
         reassignOwner: owner.reassign,
       );
-      final http.Client probeClient = http.Client();
-      final bool proven;
-      try {
-        proven =
-            previous != null &&
-            await probeInterconnectCredential(
-              client: probeClient,
-              baseUrl: baseUrl,
-              credential: previous,
-            );
-      } finally {
-        probeClient.close();
-      }
+      // v1 只走明文：没有钉扎指纹。
+      final bool proven =
+          previous != null &&
+          await probeInterconnectRouteCredential(
+            InterconnectRoute(baseUrl: baseUrl, token: previous),
+          );
       final http.Response resp = await http
           .post(
             Uri.parse('$baseUrl/api/pair'),

@@ -596,8 +596,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     VideoDownloadJobRow job,
   ) async {
     final VideoDownloadPipelineService? pipeline = ref
-        .read(appProvider)
-        .downloadCenter
+        .read(downloadCenterProvider)
         .videoDownloadPipelineService;
     if (pipeline == null) return;
     final VideoDownloadEarlyImport outcome = await pipeline

@@ -39,6 +39,8 @@ import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
+import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart'
+    show probeInterconnectCredential;
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -1639,5 +1641,29 @@ Future<void> testInterconnectRoute(
   } finally {
     // force：普通 close 不会取消卡在 connect 上的 socket。
     client.close(force: true);
+  }
+}
+
+/// 配对签发前取证（拍板台 `design-b5-host-repair-evidence` a，v1 老 host 路径）：在
+/// [route] 这一条地址上用它的凭据问一次（[probeInterconnectCredential]），host 接受
+/// 即证明它是这份凭据的签发者。此时新凭据还没签发、建不了通道，所以和「测试连接」
+/// 一样走单地址数据面：client 由 [InterconnectRoute.openClient] 建（钉了指纹走钉扎
+/// client），用完即关。
+Future<bool> probeInterconnectRouteCredential(
+  InterconnectRoute route, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  final http.Client client = IOClient(
+    route.openClient(connectionTimeout: timeout),
+  );
+  try {
+    return await probeInterconnectCredential(
+      client: client,
+      baseUrl: route.baseUrl,
+      credential: route.token,
+      timeout: timeout,
+    );
+  } finally {
+    client.close();
   }
 }

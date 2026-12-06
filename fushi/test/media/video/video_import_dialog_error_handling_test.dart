@@ -18,8 +18,8 @@ import '../../helpers/glass_unwrap.dart';
 /// 模板（审计 §1-K），四个方法全部改走模板，行为不变。
 ///
 /// 两层守卫：
-/// 1) **widget 行为层**：注入读视频行快照必抛的数据库（导入都经入库单一入口
-///    `VideoLibraryIntake`，它第一步读 `allVideoBooks()` 快照，在进 ffmpeg 前
+/// 1) **widget 行为层**：注入按 uid 读视频行必抛的数据库（导入都经入库单一入口
+///    `VideoLibraryIntake`，流 URL 按身份 uid 先查已有行，在进 ffmpeg 前
 ///    确定性触发 catch），断言
 ///    异常不再逃逸 zone（`takeException() == null`，修复前此断言红）且 `importing`
 ///    已复位（确认按钮恢复可用、spinner 消失）。
@@ -219,12 +219,13 @@ void main() {
   });
 }
 
-/// 导入都经入库单一入口 `VideoLibraryIntake`，它在任何 prepare（封面 ffmpeg、字幕
-/// 解析）之前先读 `allVideoBooks()` 快照——让它抛错即可在进外部进程前确定性触发
-/// catch 路径。
+/// 导入都经入库单一入口 `VideoLibraryIntake`；流 URL 带身份 uid，它在任何 prepare
+/// （封面 ffmpeg、字幕解析）之前先按 uid 查已有行（`getVideoBookByBookUid`，BUG-5785
+/// 起入库按需查库、不再整表读）——让它抛错即可在进外部进程前确定性触发 catch 路径。
 final class _ThrowingSnapshotDb extends FushiDatabase {
   _ThrowingSnapshotDb() : super.forTesting(NativeDatabase.memory());
 
   @override
-  Future<List<VideoBookRow>> allVideoBooks() async => throw StateError('boom');
+  Future<VideoBookRow?> getVideoBookByBookUid(String bookUid) async =>
+      throw StateError('boom');
 }
