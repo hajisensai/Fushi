@@ -18,6 +18,7 @@ import 'package:fushi/src/pages/implementations/media_sources_view.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 
 void main() {
@@ -48,16 +49,20 @@ void main() {
     ),
   );
 
-  Future<void> pumpView(WidgetTester tester, String mediaKind) async {
+  Future<void> pumpView(WidgetTester tester, SourceLibraryKind kind) async {
     // 菜单项多（视频行有 7 项），默认 800x600 的测试画布放不下整张弹出菜单。
     tester.view.physicalSize = const Size(420, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     // 移除来源会顺带修正「默认下载来源」偏好（BUG-2755），所以装配真实偏好仓库。
+    final PreferencesRepository prefs = await openMemoryPrefs(
+      tester: tester,
+      db: db,
+    );
     final AppModel appModel = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(
-        prefsRepo: PreferencesRepository(db),
+        prefsRepo: prefs,
         databaseDirectory: Directory.systemTemp,
       );
     await tester.pumpWidget(
@@ -67,9 +72,7 @@ void main() {
           home: MediaQuery(
             data: const MediaQueryData(size: Size(420, 1200)),
             child: Scaffold(
-              body: SingleChildScrollView(
-                child: MediaSourcesView(mediaKind: mediaKind),
-              ),
+              body: SingleChildScrollView(child: MediaSourcesView(kind: kind)),
             ),
           ),
         ),
@@ -135,7 +138,7 @@ void main() {
   ) async {
     final int scanningLocal = await insertSource('Local', 'video', 'D:/视频');
     final int emptyNas = await insertSource('NAS', 'video', 'V:/');
-    await pumpView(tester, 'video');
+    await pumpView(tester, SourceLibraryKind.video);
     final Future<void> Function() release = holdScan(scanningLocal);
     await settle(tester);
 
@@ -228,7 +231,7 @@ void main() {
       autoOwner: video,
     );
     final int manual = await insertSource('Songs', 'music', 'D:/Songs');
-    await pumpView(tester, 'music');
+    await pumpView(tester, SourceLibraryKind.music);
     final Future<void> Function() release = holdScan(video);
     await settle(tester);
 
@@ -264,7 +267,7 @@ void main() {
       'D:/Anime/Drama',
       autoOwner: video,
     );
-    await pumpView(tester, 'video');
+    await pumpView(tester, SourceLibraryKind.video);
     final Future<void> Function() release = holdScan(auto);
     await settle(tester);
 
