@@ -1005,6 +1005,14 @@ assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=2019&fq=1');
 ZOOM=1.5;
 _refitPage(page);
 assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=3029&fq=1');
+// 超过预放大上限（2 倍、16 Mpx：floor(sqrt(16777216 × 3840 / 5400)) = 3454）就按上限要图：
+// 内核也只出这么大，ZOOM 再变不换 URL、不重转。
+ZOOM=8;
+_refitPage(page);
+assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=3454&fq=1');
+ZOOM=6;
+_refitPage(page);
+assert.equal(img.a.src, 'https://manga.local/img/p0.jpg?v=1&fit=3454&fq=1', '封顶后放大倍数变了也是同一张图');
 // 点对点上屏：图到货且与屏幕物理像素 1:1（5400 × 0.2003 × 2.625 = 2839.3）→ data-crisp。
 ZOOM=1;
 img.complete=true; img.naturalWidth=2019; img.naturalHeight=2839;

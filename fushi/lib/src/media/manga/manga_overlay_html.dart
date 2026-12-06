@@ -13,6 +13,8 @@ import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
     show
         MangaFitQuality,
+        kMangaEnhancedMaxPixels,
+        kMangaEnhancedMaxUpscale,
         kMangaFitEnhancedQueryParam,
         kMangaFitQueryParam,
         kMangaFitTextBoxQueryParam,
@@ -1426,6 +1428,10 @@ String _mangaGestureJs({
   // URL 上带画质档（`fq=1` / `fq=g`）——响应由 URL 完全决定，切开关后 WebView 的 max-age 缓存
   // 不会把另一种缩放的图端回来。
   var FIT_EXACT = ${preferences.enhancedScaling};
+  // 画质档预放大的上限（与 mangaEnhancedFitTarget 同一组常量）：超过它内核也只出封顶的图，
+  // 放大到不同 ZOOM 不该各要一份内容相同、URL 不同的图（各转一遍、各占一格 LRU）。
+  var FIT_MAX_UPSCALE = $kMangaEnhancedMaxUpscale;
+  var FIT_MAX_PIXELS = $kMangaEnhancedMaxPixels;
   var FIT_STEP = 128;
   var FIT_HQ = '${_fitQualityQuery(preferences)}';
   // 文字感知 Gamma 校正：转码要用本页 OCR 文字框，URL 带上框签名（data-tb）。
@@ -1446,7 +1452,11 @@ String _mangaGestureJs({
     if (FIT_EXACT) {
       var sw = page.__srcScaleW || scale;
       var z = _pageOnScreen(page) && ZOOM > 0 ? ZOOM : 1;
-      return Math.max(1, Math.round(pw * sw * (window.devicePixelRatio || 1) * z));
+      var exact = Math.round(pw * sw * (window.devicePixelRatio || 1) * z);
+      var ph = Number(page.dataset.ph) || 0;
+      var cap = pw * FIT_MAX_UPSCALE;
+      if (ph > 0) cap = Math.min(cap, Math.floor(Math.sqrt(FIT_MAX_PIXELS * pw / ph)));
+      return Math.max(1, Math.min(exact, cap));
     }
     var tier = _pageOnScreen(page) ? _zoomTier() : 1;
     var need = pw * scale * (window.devicePixelRatio || 1) * tier;
