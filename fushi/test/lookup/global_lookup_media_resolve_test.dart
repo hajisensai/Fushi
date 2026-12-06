@@ -4,6 +4,8 @@ import 'package:analyzer/dart/ast/ast.dart'
     show Expression, ListLiteral, SimpleStringLiteral;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
+import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
+    show DictionaryMediaRequest;
 import '../helpers/dart_decl_ast.dart';
 
 /// TODO-867 P1 — app-external global lookup must resolve dictionary media for
@@ -104,7 +106,7 @@ void main() {
 
   group('TODO-867 P1 resolveGlobalLookupMedia (pure parse)', () {
     test('image:// — dictionary+path from query, MIME by extension', () {
-      final GlobalLookupMediaRequest? r = resolveGlobalLookupMedia(
+      final DictionaryMediaRequest? r = resolveGlobalLookupMedia(
         'image://?dictionary=My%20Dict&path=sub%2Fpic.png',
       );
       expect(r, isNotNull);
@@ -126,7 +128,7 @@ void main() {
     });
 
     test('dictmedia:// — path from HOST, dictionary from query, text/css', () {
-      final GlobalLookupMediaRequest? r = resolveGlobalLookupMedia(
+      final DictionaryMediaRequest? r = resolveGlobalLookupMedia(
         'dictmedia://style.css?dictionary=My%20Dict',
       );
       expect(r, isNotNull);
@@ -136,7 +138,7 @@ void main() {
     });
 
     test('dictmedia:// — percent-encoded nested host path is decoded', () {
-      final GlobalLookupMediaRequest? r = resolveGlobalLookupMedia(
+      final DictionaryMediaRequest? r = resolveGlobalLookupMedia(
         'dictmedia://${Uri.encodeComponent('css/main.css')}?dictionary=d',
       );
       expect(r, isNotNull);

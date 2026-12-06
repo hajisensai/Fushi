@@ -24,7 +24,7 @@ import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionaryEntry, FushiDicts;
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
-    show normalizeDictionaryMediaPath;
+    show DictionaryMediaRequest, parseDictionaryMediaUrl;
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 
@@ -526,14 +526,14 @@ Future<(Uint8List, String)?> _decodeWordAudioPayload(
     // `image://?dictionary=<enc>&path=<enc>`，与 scheme 拦截器同一解析口径。
     final Uri? uri = Uri.tryParse(url);
     if (uri == null) return null;
-    final String dictionary = uri.queryParameters['dictionary'] ?? '';
-    final String path = normalizeDictionaryMediaPath(
-      uri.queryParameters['path'] ?? '',
+    final DictionaryMediaRequest? request = parseDictionaryMediaUrl(uri);
+    if (request == null || request.isStylesheet) return null;
+    final Uint8List? bytes = await loadDictionaryMedia(
+      request.dictionary,
+      request.path,
     );
-    if (dictionary.isEmpty || path.isEmpty) return null;
-    final Uint8List? bytes = await loadDictionaryMedia(dictionary, path);
     if (bytes == null || bytes.isEmpty) return null;
-    return (bytes, _audioExtensionForMediaPath(path));
+    return (bytes, _audioExtensionForMediaPath(request.path));
   }
   return null;
 }
