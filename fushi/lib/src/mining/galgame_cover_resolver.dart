@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi/src/media/media_cover_service.dart';
@@ -8,6 +7,7 @@ import 'package:fushi/src/mining/galgame_exe_icon.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 游戏库「自动获取封面」的解析器：给一条 [GalgameEntry] 的 exe / 工作目录，
 /// 按**离线级联**挑一张封面并落盘到 `<documents>/game_covers/<id>.<ext>`。
@@ -207,7 +207,7 @@ const int kGameExeIconMaxBytes = 128 * 1024 * 1024;
 /// 图标解码也是纯 CPU，跑在 UI isolate 上会直接掉帧。
 Future<Uint8List?> extractExeIconPng(String exePath) async {
   try {
-    return await Isolate.run(() => _readExeIconSync(exePath));
+    return await runIsolateWithRoots(() => _readExeIconSync(exePath));
   } catch (_) {
     return null;
   }

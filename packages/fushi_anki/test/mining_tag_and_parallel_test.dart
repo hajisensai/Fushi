@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // TODO-062 / BUG-166:
 //  (1) Every Fushi-mined card must carry the `fushi` tag, appended to the
@@ -159,7 +160,7 @@ void main() {
 
     test('AnkiDroid backend appends fushi identically', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
-      const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+      const MethodChannel channel = FushiChannels.anki;
       final List<List<String>> addedTags = <List<String>>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -218,7 +219,7 @@ void main() {
         AnkiMiningSource? source,
       }) async {
         TestWidgetsFlutterBinding.ensureInitialized();
-        const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+        const MethodChannel channel = FushiChannels.anki;
         final List<List<String>> addedTags = <List<String>>[];
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -391,7 +392,7 @@ void main() {
         bool includeCategory = true,
       }) async {
         TestWidgetsFlutterBinding.ensureInitialized();
-        const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+        const MethodChannel channel = FushiChannels.anki;
         final List<List<String>> addedTags = <List<String>>[];
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -548,7 +549,7 @@ void main() {
         String? bookTitleTag,
       }) async {
         TestWidgetsFlutterBinding.ensureInitialized();
-        const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+        const MethodChannel channel = FushiChannels.anki;
         final List<List<String>> addedTags = <List<String>>[];
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(channel, (MethodCall call) async {

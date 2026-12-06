@@ -22,20 +22,18 @@ void main() {
     expect(
       body('  void initState() {'),
       contains(
-        '_studyClockStartGate = ReaderStudyClockStartGate(\n'
-        '      appModelNoUpdate.readerStudyClockStartMode,',
+        'startMode: appModelNoUpdate.prefsRepo.readerStudyClockStartMode,',
       ),
     );
     expect(
       corpus,
-      contains(
-        'bool get _studyClockManualPause => _studyClockStartGate.manualPause;',
-      ),
+      contains('startGate = ReaderStudyClockStartGate(startMode)'),
     );
+    expect(corpus, contains('bool get manualPause => startGate.manualPause;'));
     expect(
       corpus,
-      isNot(contains(RegExp(r'_studyClockManualPause\s*=(?![=>])'))),
-      reason: '暂停旗只有门一个持有者，页面不许再自己写一份',
+      isNot(contains(RegExp(r'manualPause\s*=(?![=>])'))),
+      reason: '暂停旗只有门一个持有者，页面 / controller 不许再自己写一份',
     );
   });
 
@@ -43,7 +41,8 @@ void main() {
     final String refresh = body('  Future<void> _refreshProgress() async {');
     expect(refresh, contains('arriveReadUnitThroughStartGate('));
     expect(refresh, contains('ledger: _readLedger,'));
-    expect(refresh, contains('gate: _studyClockStartGate,'));
+    expect(refresh, contains('gate: _studyClock.startGate,'));
+    expect(refresh, contains('onAutoStart: _studyClock.autoStartOnTurn,'));
     expect(
       refresh,
       isNot(contains('_readLedger.arrive(unitStart, unitEnd);')),
@@ -52,24 +51,21 @@ void main() {
   });
 
   test('喂门的两处只在门放行后经统一判据起表', () {
+    expect(body('  void autoStartOnTurn() {'), contains('_startFromGate();'));
     expect(
-      body('  void _onStudyClockAutoStartOnTurn() {'),
-      contains('_startStudyClockFromGate();'),
+      body('  void noteAudiobookPlaying(bool playing) {'),
+      contains('startGate.noteAudiobookPlaying(playing)'),
     );
-    expect(
-      body('  void _noteAudiobookPlayingForStudyClock(bool playing) {'),
-      contains('_studyClockStartGate.noteAudiobookPlaying(playing)'),
-    );
-    final String start = body('  void _startStudyClockFromGate() {');
-    expect(start, contains('_ensureStudyClock();'));
-    expect(start, contains('_syncStudyClockRunState();'));
+    final String start = body('  void _startFromGate() {');
+    expect(start, contains('ensure();'));
+    expect(start, contains('sync();'));
     expect(start, isNot(contains('.start()')));
   });
 
   test('手动停 / 续经门翻旗', () {
     expect(
-      body('  void _toggleStudyClockManualPause() {'),
-      contains('_studyClockStartGate.toggleManualPause()'),
+      body('  void toggleManualPause() {'),
+      contains('startGate.toggleManualPause()'),
     );
   });
 

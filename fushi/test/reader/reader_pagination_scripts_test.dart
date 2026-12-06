@@ -1,12 +1,15 @@
 // 覆盖边界（勿误读）：本文件只验 reader 侧 JS 载荷的**语义**——生成函数返回的那个字符串
 // 里有什么、行为契约对不对。它证明不了这个载荷真的被拼进最终注入 WebView 的 setup 脚本。
-// 「装配完整性」（每个子载荷都被拼进去、压缩后还在）由
-// test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
-// 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
+// 「装配完整性」（每个引擎文件都按 manifest.json 装进该 view mode 的注入脚本）由
+// test/reader/reader_engine_bundle_test.dart 集中守——清单与磁盘不一致、某个 mode
+// 少装 / 多装一个模块都会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
-import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   group('ReaderPaginationScripts.didScroll', () {
@@ -83,7 +86,7 @@ void main() {
       expect(
         ReaderPaginationScripts.stableProgressInvocation(),
         'window.fushiReader && !window.fushiReader._reanchorPending '
-        '&& !(window.fushiReader.pageTurnBusy && window.fushiReader.pageTurnBusy()) '
+        '&& !window.fushiReader.pageTurnBusy() '
         '&& window.fushiProgressDetails ? window.fushiProgressDetails() : null',
       );
     });
@@ -113,14 +116,10 @@ void main() {
       final String result =
           ReaderPaginationScripts.clearSearchHighlightInvocation();
       expect(result, contains('window.fushiReader.clearSearchHighlight()'));
-      // BUG-1743：同款存在性守卫（VN 的 clearSearchHighlight 由 shim 提供，
-      // 但任何未实现的 shell 都不该因此抛异常）。
-      expect(
-        result,
-        contains(
-          'typeof window.fushiReader.clearSearchHighlight === "function"',
-        ),
-      );
+      // BUG-1743：方法是宿主契约（core 的 R.INTERFACE，boot 前核对），调用串只判
+      // 正文引擎在不在。
+      expect(result, startsWith('window.fushiReader ?'));
+      expect(result, isNot(contains('typeof')));
     });
   });
 
@@ -163,19 +162,17 @@ void main() {
 
   group('ReaderPaginationScripts.shellScript contract', () {
     test('paginated mode contains fushiReader object', () {
-      final String script = ReaderPaginationScripts.paginatedShellSource();
-      expect(script, contains('<script>'));
-      expect(script, contains('</script>'));
+      final String script = readerEngineModeJs(ReaderViewMode.paginated);
       expect(script, contains('window.fushiReader'));
     });
 
     test('continuous mode contains fushiReader object', () {
-      final String script = ReaderPaginationScripts.continuousShellSource();
+      final String script = readerEngineModeJs(ReaderViewMode.continuous);
       expect(script, contains('window.fushiReader'));
     });
 
     test('paginated mode defines paginate method', () {
-      final String script = ReaderPaginationScripts.paginatedShellSource();
+      final String script = readerEngineModeJs(ReaderViewMode.paginated);
       expect(script, contains('paginate'));
       expect(script, contains('calculateProgress'));
     });
@@ -183,7 +180,7 @@ void main() {
     // BUG-1140 第二阶段①：恢复锚与 cue 不再插进源码，改由运行时读 config。
     // 判据（fragment > charOffset > progress 的优先级）必须原样保留。
     test('initial progress / char offset / fragment are read from config', () {
-      final String script = ReaderPaginationScripts.paginatedShellSource();
+      final String script = readerEngineModeJs(ReaderViewMode.paginated);
       expect(
         script,
         contains('window.fushiReader.restoreProgress(C.initialProgress)'),
@@ -204,7 +201,7 @@ void main() {
     });
 
     test('sentenceAudioHighlight cues are read from config when present', () {
-      final String script = ReaderPaginationScripts.paginatedShellSource();
+      final String script = readerEngineModeJs(ReaderViewMode.paginated);
       expect(
         script,
         contains(
@@ -215,24 +212,24 @@ void main() {
     });
 
     test('defines onRestoreComplete callback', () {
-      final String script = ReaderPaginationScripts.paginatedShellSource();
+      final String script = readerEngineModeJs(ReaderViewMode.paginated);
       expect(script, contains('onRestoreComplete'));
     });
 
     test('defines updatePageSize method', () {
-      final String script = ReaderPaginationScripts.paginatedShellSource();
+      final String script = readerEngineModeJs(ReaderViewMode.paginated);
       expect(script, contains('updatePageSize'));
     });
 
     test('defines initialize function', () {
-      final String script = ReaderPaginationScripts.paginatedShellSource();
+      final String script = readerEngineModeJs(ReaderViewMode.paginated);
       expect(script, contains('initialize'));
       expect(script, contains('addEventListener'));
     });
   });
 
   group('ReaderPaginationScripts continuous vertical position contract', () {
-    final String continuous = ReaderPaginationScripts.continuousShellSource();
+    final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
 
     test('continuous paginate actually scrolls before reporting scrolled', () {
       final String body = _between(
@@ -294,14 +291,9 @@ void main() {
         contains('window.fushiReader.scrollToSearchMatch("a\\"b", 7)'),
       );
       expect(result, isNot(contains('"a"b"')));
-      // BUG-1743：调用必须带存在性守卫——VN 等 shell 未实现时裸调会抛
-      // TypeError，中断同一次 evaluate 里的后续语句且 Dart 侧抓不到。
-      expect(
-        result,
-        contains(
-          'typeof window.fushiReader.scrollToSearchMatch === "function"',
-        ),
-      );
+      // BUG-1743：缺方法在 boot 时就失败（R.INTERFACE），调用串只判正文引擎在不在。
+      expect(result, startsWith('window.fushiReader ?'));
+      expect(result, isNot(contains('typeof')));
     });
 
     test('scrollToSearchMatchInvocation escapes backslash and newline', () {
@@ -367,8 +359,8 @@ void main() {
   // char-precise + settle-aware）。本 group 只留与样式重锚无关的分页 metrics 预热守卫
   // （warmPaginationMetrics）；旧单函数 reanchorAfterStyleChange 已作死代码删除。
   group('ReaderPaginationScripts pagination metrics warm (BUG-023)', () {
-    final String paginated = ReaderPaginationScripts.paginatedShellSource();
-    final String continuous = ReaderPaginationScripts.continuousShellSource();
+    final String paginated = readerEngineModeJs(ReaderViewMode.paginated);
+    final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
 
     test(
       'paginated restore completion warms pagination metrics during idle',
@@ -379,10 +371,6 @@ void main() {
           reason:
               'Hoshi Android 在 restore 完成后 idle 预热分页 metrics，避免下次翻页才同步扫 DOM',
         );
-        expect(
-          paginated,
-          contains("typeof this.warmPaginationMetrics === 'function'"),
-        );
         expect(paginated, contains('this.warmPaginationMetrics();'));
         expect(
           paginated,
@@ -392,9 +380,8 @@ void main() {
         expect(paginated, contains('this.buildPaginationMetrics();'));
         expect(
           continuous,
-          contains("typeof this.warmPaginationMetrics === 'function'"),
-          reason:
-              'notifyRestoreComplete 是 shared JS，连续模式必须安全跳过 paginated-only warm',
+          contains('warmPaginationMetrics: function() {},'),
+          reason: 'notifyRestoreComplete 是共用实现，连续 / VN 用 core 的空实现（只有分页覆盖）',
         );
       },
     );

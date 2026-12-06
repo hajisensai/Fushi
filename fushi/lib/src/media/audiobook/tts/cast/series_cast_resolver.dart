@@ -14,8 +14,8 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
-import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 合集推断出的系列身份前缀。
 const String kSeriesKeyCollectionPrefix = 'collection:';
@@ -26,7 +26,9 @@ const String kSeriesKeyStandalone = 'standalone:';
 /// 系列档案存储：`<db>/tts_cast/`。
 SeriesCastStore seriesCastStoreFor(AudioProductionHost appModel) =>
     SeriesCastStore(
-      Directory(p.join(appModel.databaseDirectory.path, 'tts_cast')),
+      Directory(
+        AppStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
+      ),
     );
 
 /// [bookKey] 所属的系列身份；null = 不属于任何系列。

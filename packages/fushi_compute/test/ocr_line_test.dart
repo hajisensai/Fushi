@@ -57,8 +57,9 @@ void main() {
       throwsFormatException,
     );
     expect(
+      // 区域与帧不相交是运行期数据（窗口变了），不是调用方违约。
       () => tracker.feedPng(_png(10, 10), left: 2, top: 2, width: 1, height: 1),
-      throwsArgumentError,
+      throwsFormatException,
     );
   });
 

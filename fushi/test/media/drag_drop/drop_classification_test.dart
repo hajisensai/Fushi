@@ -1,8 +1,16 @@
+// tests-for-changes: fushi/lib/**
+
+import 'dart:io';
+
 import 'package:test/test.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:path/path.dart' as p;
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+
+import '../../helpers/dart_decl_ast.dart' show nodesOf;
 
 void main() {
   group('classifyDroppedFiles', () {
@@ -191,38 +199,61 @@ void main() {
     });
   });
 
-  test(
-    'kDragVideoExtensions stays in sync with kVideoExtensions (folder scan)',
-    () {
-      // 文件夹扫描用 kVideoExtensions（带点），拖放用 kDragVideoExtensions（不带点）。
-      // 两者漂移会导致「文件夹按钮能扫到、拖放却识别不出」同一个视频（TODO-558）。
-      final Set<String> scan = kVideoExtensions
-          .map((String e) => e.replaceFirst('.', ''))
-          .toSet();
-      expect(
-        kDragVideoExtensions,
-        equals(scan),
-        reason:
-            '视频扩展名漂移：更新 kDragVideoExtensions 与 kVideoExtensions（media_extensions.dart）保持一致',
-      );
-    },
-  );
+  test('拖放的视频 / 清单 / 音频扩展名就是引擎那几份的不带点视图（BUG-5659）', () {
+    Set<String> bare(Iterable<String> dotted) => <String>{
+      for (final String e in dotted) e.replaceFirst('.', ''),
+    };
+    expect(kDragVideoExtensions, bare(kVideoExtensions));
+    expect(kDragPlaylistExtensions, bare(kPlaylistManifestExtensions));
+    expect(kDragAudioExtensions, bare(AudiobookStorage.audioExtensions));
+  });
 
-  test(
-    'kDragAudioExtensions stays in sync with AudiobookStorage.audioExtensions',
-    () {
-      // AudiobookStorage 用带点小写扩展名；本表不带点。规整后比较。
-      final Set<String> storage = AudiobookStorage.audioExtensions
-          .map((String e) => e.replaceFirst('.', ''))
-          .toSet();
-      expect(
-        kDragAudioExtensions,
-        equals(storage),
-        reason:
-            '音频扩展名漂移：更新 kDragAudioExtensions 与 AudiobookStorage.audioExtensions 保持一致',
-      );
-    },
-  );
+  test('fushi/lib 不再手抄引擎的扩展名表（同内容的字面量集合就是第二份，BUG-5659）', () {
+    Set<String> bare(Iterable<String> dotted) => <String>{
+      for (final String e in dotted) e.replaceFirst('.', '').toLowerCase(),
+    };
+    final Map<String, Set<String>> engineTables = <String, Set<String>>{
+      'kVideoExtensions': bare(kVideoExtensions),
+      'kPlaylistManifestExtensions': bare(kPlaylistManifestExtensions),
+      'AudiobookStorage.audioExtensions': bare(
+        AudiobookStorage.audioExtensions,
+      ),
+    };
+    final List<String> hits = <String>[];
+    for (final FileSystemEntity f in Directory(
+      'lib',
+    ).listSync(recursive: true, followLinks: false)) {
+      if (f is! File || !f.path.endsWith('.dart')) continue;
+      // 集合字面量按语法树取：注释不是 AST 节点，注释里的旧表不算；字符串里的花括号、
+      // 不写类型实参的 `{'a', 'b'}`、双引号元素也都按真实结构认。
+      final CompilationUnit unit = parseString(
+        content: f.readAsStringSync(),
+        throwIfDiagnostics: false,
+      ).unit;
+      for (final SetOrMapLiteral literal in nodesOf<SetOrMapLiteral>(unit)) {
+        final List<TypeAnnotation>? types = literal.typeArguments?.arguments;
+        if (types != null &&
+            (types.length != 1 || types.single.toSource() != 'String')) {
+          continue;
+        }
+        // 只看纯字面量集合（没有展开 / 变量 / 插值）。
+        final List<String> items = <String>[
+          for (final CollectionElement e in literal.elements)
+            if (e is SimpleStringLiteral) e.value,
+        ];
+        if (items.length < 2 || items.length != literal.elements.length) {
+          continue;
+        }
+        final Set<String> values = bare(items);
+        engineTables.forEach((String name, Set<String> table) {
+          if (values.length == table.length && values.containsAll(table)) {
+            hits.add('${f.path}: 与 $name 同内容');
+          }
+        });
+      }
+    }
+    expect(hits, isEmpty, reason: hits.join('\n'));
+  });
 
   group('Blu-ray discs (drag a disc in, not a fragment)', () {
     // 按宿主平台拼路径：盘根判据走 package:path，Linux CI 与 Windows 本机都要成立。

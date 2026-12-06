@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // FushiAlertDialog 的内容区默认由 FushiDialogContentScroll 负责「装不下就滚」，
 // 调用点不再手包 SingleChildScrollView——包括外面先套一层 SizedBox /
 // ConstrainedBox 定宽、里面再手包滚动的写法（那会变成外壳一层 + 手包一层的嵌套

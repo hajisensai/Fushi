@@ -21,6 +21,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 设置项目录导出器（给官网 fushi.moe/settings.md、settings.json 用，读者是 AI）。
 ///
@@ -399,13 +400,17 @@ Future<SettingsContext> _freshInstallSettings(
   late SettingsContext settings;
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [platformServicesProvider.overrideWithValue(services)],
+      // 生产里 SettingsContext 的 appModel 就是作用域里的 appProvider（经 Provider 读域服务的
+      // 设置项与经 appModel 读的落在同一份偏好上）。
+      overrides: [
+        platformServicesProvider.overrideWithValue(services),
+        appProvider.overrideWith((ref) => appModel),
+      ],
       child: MaterialApp(
         home: Consumer(
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             settings = SettingsContext(
               context: context,
-              appModel: appModel,
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

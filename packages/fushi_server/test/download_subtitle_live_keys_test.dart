@@ -66,8 +66,7 @@ void main() {
     current = config;
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
-    prefs = ServerPrefs(db);
-    await prefs.warmUp();
+    prefs = await ServerPrefs.open(db);
     final Directory videos = Directory(p.join(tmp.path, 'videos'))
       ..createSync(recursive: true);
     sourceId = await db.insertMediaSource(
@@ -152,7 +151,9 @@ void main() {
         originalRelativePath: p.basename(video.path),
         currentRelativePath: p.basename(video.path),
         targetRelativePath: Value<String?>(p.basename(video.path)),
-        finalAbsolutePath: Value<String?>(video.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(video.path),
+        ),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(2),
@@ -181,6 +182,8 @@ void main() {
         subtitlePolicy: const Value<String>('bestEffort'),
         lifecycle: const Value<String>(VideoDownloadJobLifecycle.active),
         stage: const Value<String>(VideoDownloadJobStage.subtitle),
+        // 整理阶段落库的发布载荷（v184）：散装。
+        releasePayload: const Value<String?>('loose'),
         createdAt: now,
         updatedAt: now,
       ),
@@ -425,7 +428,9 @@ class _Candidate extends VideoSubtitleCandidate {
 }
 
 /// 字幕阶段用不到后端；只让管线认为后端已配好。
-class _IdleTorrentBackend implements TorrentBackend {
+class _IdleTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   @override
   Future<bool> addTorrent(
     String magnetOrUrl, {
@@ -436,8 +441,10 @@ class _IdleTorrentBackend implements TorrentBackend {
   }) async => true;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -447,7 +454,8 @@ class _IdleTorrentBackend implements TorrentBackend {
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<TorrentStorageResult> renameFile(

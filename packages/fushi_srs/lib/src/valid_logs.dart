@@ -216,10 +216,7 @@ SrsMemoryInput srsCollectMemoryInput(
   required SrsDayContext day,
   FushiFsrs? library,
 }) {
-  final FushiFsrs lib =
-      library ??
-      FushiFsrs.instance ??
-      (throw SrsHistoryKernelUnavailableError());
+  final FushiFsrs lib = library ?? FushiFsrs.instance;
   final List<SrsReviewLog> eff = history.effective;
   final int n = eff.length;
   final Pointer<Int64> ints = malloc<Int64>(
@@ -260,7 +257,7 @@ SrsMemoryInput srsCollectMemoryInput(
       c[b + 12] = m == null ? 0 : f64(m.stabilityFast);
       c[b + 13] = _memAlgCode(l.extra['memAlg']);
     }
-    final Pointer<Uint8> out = lib.bindings.ffsrs_memory_input(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_memory_input.fn(
       ints,
       n,
       _algorithmCode(algorithm),
@@ -274,7 +271,7 @@ SrsMemoryInput srsCollectMemoryInput(
     try {
       return _decodeMemoryInput(out.asTypedListOutOfLine(len));
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc.free(ints);
@@ -358,6 +355,6 @@ String _takeError(FushiFsrs lib, Pointer<Pointer<Char>> error) {
   try {
     return p.cast<Utf8>().toDartString();
   } finally {
-    lib.bindings.ffsrs_free_string(p);
+    lib.bindings.ffsrs_free_string.fn(p);
   }
 }

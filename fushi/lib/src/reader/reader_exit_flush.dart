@@ -41,7 +41,7 @@ const Duration kReaderExitProbeBudget = Duration(milliseconds: 600);
 /// [persist] 在探针超时**和**探针抛异常时都照常执行，永不跳过：控制流本身就保证了
 /// 「退出后进度不丢」，不依赖调用方自觉。探针抛异常那一路尤其重要——旧形态里
 /// 探针的异常会沿 `_syncAndFlushPosition` → `onSourcePagePop` 一路逃逸，把它后面的
-/// `_flushPosition()` **和** `_flushReadingStats()` 一起跳过，那才是真的丢进度丢统计。
+/// `_flushPosition()` **和** `_studyClock.flush()` 一起跳过，那才是真的丢进度丢统计。
 ///
 /// 超时不取消 [probe]：`Future.timeout` 只是不再等它，底层求值继续跑完并照常写它的
 /// 内存字段（调用方自带 `mounted` 守卫）。这里要的是「不再阻塞用户」，不是「中止求值」。

@@ -17,6 +17,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_core_workers.dart';
+import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 
 /// 一次读命令的结果：回包 JSON（只有一两个数的查询直接放在这里）+ 列式表（单表查询的表名是 `t`）。
@@ -44,9 +45,8 @@ Future<SrsReadResult> srsRead(
   String profile,
   String q, [
   Map<String, Object?> args = const <String, Object?>{},
-]) => _run(core, <String, Object?>{
+]) => _run(core, SrsKernelOp.read, <String, Object?>{
   ...args,
-  'op': 'read',
   'q': q,
   'profile': profile,
 });
@@ -56,11 +56,15 @@ Future<SrsReadResult> srsReadLib(
   SrsCore core,
   String q, [
   Map<String, Object?> args = const <String, Object?>{},
-]) => _run(core, <String, Object?>{...args, 'op': 'read_lib', 'q': q});
+]) => _run(core, SrsKernelOp.readLib, <String, Object?>{...args, 'q': q});
 
-Future<SrsReadResult> _run(SrsCore core, Map<String, Object?> request) async {
+Future<SrsReadResult> _run(
+  SrsCore core,
+  SrsKernelOp op,
+  Map<String, Object?> request,
+) async {
   srsDebugReadCommands++;
-  final int token = SrsOpLedger.begin('core:${request['op']}:${request['q']}');
+  final int token = SrsOpLedger.begin('core:${op.wire}:${request['q']}');
   final Stopwatch sw = Stopwatch()..start();
   int bytes = 0;
   int rows = 0;
@@ -70,7 +74,7 @@ Future<SrsReadResult> _run(SrsCore core, Map<String, Object?> request) async {
       Map<String, TransferableTypedData> files,
     ) = await SrsCoreWorkers.of(
       core.libraryPath,
-    ).run(core.address, _readJob(request), lane: SrsCoreLane.query);
+    ).run(core.address, _readJob(op, request), lane: op.policy.lane);
     final Map<String, SrsColumns> tables = <String, SrsColumns>{};
     for (final MapEntry<String, TransferableTypedData> f in files.entries) {
       final Uint8List b = f.value.materialize().asUint8List();
@@ -96,9 +100,10 @@ Future<SrsReadResult> _run(SrsCore core, Map<String, Object?> request) async {
 
 /// 在 worker 里跑一条读命令。顶层函数造闭包：只捕获 [request]（见 srs_core_workers.dart「发送」）。
 SrsCoreJob<(Object?, Map<String, TransferableTypedData>)> _readJob(
+  SrsKernelOp op,
   Map<String, Object?> request,
 ) => (SrsCore c) {
-  final SrsSync2Result r = c.sync2(request);
+  final SrsSync2Result r = c.sync2(op, request);
   return (
     r.json,
     <String, TransferableTypedData>{

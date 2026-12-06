@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
@@ -22,7 +22,7 @@ class LibraryOnlineSourcesView extends StatelessWidget {
     super.key,
   }) : assert(section != OnlineSourcesSection.stores, '仓库是「扩展」目录里的动作，不是子标签');
 
-  final OnlineSourcesDomain domain;
+  final OnlineSourceKind domain;
   final OnlineSourcesSection section;
 
   /// 库页壳交来的分段条，作为页头主位。
@@ -39,8 +39,7 @@ class LibraryOnlineSourcesView extends StatelessWidget {
       kind: DesktopContentKind.readerShelf,
       child: Column(
         children: <Widget>[
-          if (!isCupertinoPlatform(context))
-            FushiPageHeader.customTitle(title: navigation),
+          FushiPageHeader.customTitle(title: navigation),
           Expanded(child: body),
         ],
       ),

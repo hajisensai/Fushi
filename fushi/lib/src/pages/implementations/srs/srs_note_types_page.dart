@@ -28,7 +28,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -118,7 +117,7 @@ class _SrsNoteTypesPageState extends ConsumerState<SrsNoteTypesPage> {
   Future<void> _reload() async {
     try {
       await _load();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteTypesPage.reload', e, stack);
       if (mounted) {
         setState(() {
@@ -167,7 +166,6 @@ class _SrsNoteTypesPageState extends ConsumerState<SrsNoteTypesPage> {
   }
 
   Future<void> _afterWrite() async {
-    bumpSrsRevision(ref);
     await _reload();
   }
 
@@ -337,13 +335,12 @@ class _SrsNoteTypesPageState extends ConsumerState<SrsNoteTypesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_note_types_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               FushiIconButton(
                 key: _addItem.key,

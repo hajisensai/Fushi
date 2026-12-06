@@ -29,7 +29,7 @@ void main() {
         MediaSource.setDatabase(db);
 
         final source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         // 默认 true = 现状（始终显示 cue）。
         expect(source.showBottomBarCue, isTrue);
@@ -52,7 +52,7 @@ void main() {
         MediaSource.setDatabase(db);
 
         final source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         final ReaderSettings perBook = ReaderSettings(db);
         await perBook.refreshFromDb();
@@ -114,7 +114,7 @@ void main() {
         MediaSource.setDatabase(db);
 
         final source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         expect(source.topProgressPosition, 'center');
 
@@ -134,9 +134,9 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
       await db.setPref('src:reader_fushi:top_progress_position', 's:bottom');
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
       expect(source.topProgressPosition, 'center');
     });
 
@@ -148,7 +148,7 @@ void main() {
         MediaSource.setDatabase(db);
 
         final source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         final ReaderSettings perBook = ReaderSettings(db);
         await perBook.refreshFromDb();
@@ -207,7 +207,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final ReaderFushiSource source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       expect(source.showSessionChars, isFalse);
       expect(source.showCharsPerHour, isFalse);
@@ -234,7 +234,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final ReaderFushiSource source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       final ReaderSettings perBook = ReaderSettings(db);
       await perBook.refreshFromDb();

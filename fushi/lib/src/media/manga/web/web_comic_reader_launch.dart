@@ -47,9 +47,8 @@ Future<void> openWebComicScanInReader({
     prevLabel: t.manga_web_chapter_prev,
   );
   final String currentKey = webComicChapterKey(scan.pageUrl, rule: rule);
-  final OnlineMangaLibraryService service = appModel.onlineMangaLibraryService(
-    OnlineMangaRuntimeKind.web,
-  );
+  final OnlineMangaLibraryService service = appModel.onlineSourcesHost
+      .onlineMangaLibraryService(OnlineMangaRuntimeKind.web);
   final EpubBookRow? existingRow = await service.find(entry);
   final OnlineMangaLibraryEntry? existing = existingRow == null
       ? null

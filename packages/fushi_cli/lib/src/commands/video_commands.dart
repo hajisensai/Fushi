@@ -1,11 +1,13 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_ops_commands.dart' show videoSettingsOpsCommands;
-import 'video_organize_commands.dart';
-import 'video_player_commands.dart';
-import 'video_subtitle_commands.dart';
-import 'video_subtitle_fetch_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
+    show videoSettingsOpsCommands;
+import 'package:fushi_cli/src/commands/video_organize_commands.dart';
+import 'package:fushi_cli/src/commands/video_player_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_fetch_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_fill_commands.dart';
 
 /// video 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_video_routes.dart`）：
 /// 视频库刮削（作品列表 / 重刮 / 回答待确认 / 手动候选 / 手动指定身份）、视频发现
@@ -101,6 +103,7 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
       ...videoPlayerCommands,
       ...videoSubtitleCommands,
       ...videoSubtitleFetchCommands,
+      ...videoSubtitleFillCommands,
       ...videoSettingsOpsCommands,
     ],
   ),
@@ -126,8 +129,9 @@ String _workId(CtlCommandContext context) {
 }
 
 String _provider(String? raw) {
-  if (raw == null)
+  if (raw == null) {
     throw const CtlUsageError('缺少 --provider（anidb | mal | tmdb）');
+  }
   final String name = raw.toLowerCase();
   if (!_providers.contains(name)) {
     throw CtlUsageError('不支持的资料源：$raw（anidb | mal | tmdb）');
@@ -360,7 +364,7 @@ void _configureConfirm(ArgParser parser) {
     ..addOption('id', help: '手动指定身份：该资料源上的作品 id（正整数）')
     ..addOption('type', help: 'tv | movie（TMDB 的剧集 / 电影是两个 id 空间）')
     ..addFlag('skip', negatable: false, help: '跳过这部作品（留在待确认清单里）')
-    ..addOption('expect', help: '只在当前待确认项仍是这个 id（video confirm 显示的 sc<N>）时作答')
+    ..addOption('expect', help: '只在当前待确认项仍是这个 id（video confirm 显示的那个）时作答')
     ..addFlag('wait', negatable: false, help: '没有待确认项时等到出现或批次结束')
     ..addOption('timeout', help: '--wait 最多等多少秒（缺省 60，上限 600）');
 }

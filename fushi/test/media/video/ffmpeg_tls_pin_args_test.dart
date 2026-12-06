@@ -1,3 +1,5 @@
+// tests-for-changes: tool/ffmpeg-unified/patches/ffmpeg/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

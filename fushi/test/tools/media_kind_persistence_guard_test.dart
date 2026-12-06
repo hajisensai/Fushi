@@ -1,3 +1,12 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_torrent/lib/**
 // 守卫（P5 MediaKind 地基）：合集/书架媒体种类的**持久化形态**只允许经
 // `MediaKind` 派生，不得手写。
 //
@@ -129,8 +138,11 @@ const int kFrozenMigrationMarkerWindow = 12;
 /// 光写个 `// frozen-migration-literal` 不算登记——登记的价值全在那句理由上。
 const int kFrozenMigrationReasonChars = 40;
 
-/// 迁移阶梯步的形态：`if (from < 83 …)`。
-final RegExp _migrationStepGate = RegExp(r'\bfrom\s*<\s*\d+');
+/// 迁移阶梯步的形态：`if (due(83) …)`。台阶头只有这一种合法写法——`due(N)` =
+/// `from < N && N <= to`（测试可把阶梯停在旧版，BUG-5790），裸 `if (from < N` 由
+/// `schema_doc_version_matches_migration_guard_test.dart` 报红；这里不认裸形态，免得
+/// 豁免挂在一个那条守卫不认的台阶上。
+final RegExp _migrationStepGate = RegExp(r'\bdue\(\s*\d+\s*\)');
 
 /// `onUpgrade` 之外的迁移回调。从违规行往上找阶梯步时先撞见它，说明这行压根
 /// 不在升级阶梯里（`onCreate` 建的是当前版本的库，没有「历史串」一说）。
@@ -316,7 +328,7 @@ const String _kRuntimePath =
 /// 合成一段「迁移体里写着 `'epub|'` 前缀」的源码。
 ///
 /// [comment] 是插在 `customStatement(` 之上的注释行；[insideStep] 为 false 时
-/// 去掉 `if (from < 83)` 这层版本门（模拟「标记贴在非迁移代码上」）。
+/// 去掉 `if (due(83))` 这层版本门（模拟「标记贴在非迁移代码上」）。
 String _migrationCorpus({
   required List<String> comment,
   bool insideStep = true,
@@ -324,7 +336,7 @@ String _migrationCorpus({
   final List<String> lines = <String>[
     'MigrationStrategy get migration => MigrationStrategy(',
     '      onUpgrade: (m, from, to) async {',
-    if (insideStep) '        if (from < 83) {',
+    if (insideStep) '        if (due(83)) {',
     ...comment,
     '          await customStatement($_q3',
     "          UPDATE media_collections SET cover_source = 'epub|' ||",

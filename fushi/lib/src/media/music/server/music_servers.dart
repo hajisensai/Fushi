@@ -16,7 +16,6 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart';
 import 'package:fushi_engine/media/music/apple_music/apple_music_library_client.dart';
 import 'package:fushi_engine/media/music/apple_music/apple_music_personal_client.dart';
-import 'package:fushi_engine/media/music/apple_music/apple_music_token_source.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/subsonic_music_client.dart';
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
@@ -28,6 +27,7 @@ import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show MusicServerBinding;
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -36,9 +36,6 @@ import 'package:fushi/src/models/store_compliance.dart'
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinServerConfig;
 import 'package:fushi/src/sync/sync_repository.dart';
-
-/// app 内共享的 developer token 来源：浏览器实例每次新建，token 缓存要跨实例复用。
-final AppleMusicTokenSource appleMusicTokenSource = AppleMusicTokenSource();
 
 /// 本机配置的全部音乐服务器（每次调用新建浏览器，不缓存实例：设置页登入 / 登出立即反映）。
 Future<List<MusicServerBrowser>> loadMusicServerBrowsers(AppModel app) async {
@@ -50,39 +47,36 @@ Future<List<MusicServerBrowser>> loadMusicServerBrowsers(AppModel app) async {
       if (c is JellyfinServerConfig) out.add(JellyfinMusicClient(c));
     }
   }
-  // 偏好还没装好（测试替身 / 独立 entry point）时没有自配服务器，不抛。
-  if (app.isPreferencesReady) {
-    for (final SubsonicServerConfig c in app.prefsRepo.musicSubsonicServers) {
-      if (c.enabled) out.add(SubsonicMusicClient(c));
-    }
-    if (app.prefsRepo.musicAppleMusicEnabled) {
-      final AppleMusicAccount account = app.appleMusicAccount;
-      // 没连接时不碰桥（网页桥读状态要起隐藏 WebView）；连接了读一次（有缓存）。
-      if (account.connected) await account.refresh();
-      final bool full = account.canPlayFullTracks;
+  for (final SubsonicServerConfig c in app.prefsRepo.musicSubsonicServers) {
+    if (c.enabled) out.add(SubsonicMusicClient(c));
+  }
+  if (app.prefsRepo.musicAppleMusicEnabled) {
+    final AppleMusicAccount account = app.musicHost.appleMusicAccount;
+    // 没连接时不碰桥（网页桥读状态要起隐藏 WebView）；连接了读一次（有缓存）。
+    if (account.connected) await account.refresh();
+    final bool full = account.canPlayFullTracks;
+    out.add(
+      AppleMusicCatalogClient(
+        tokens: appleMusicTokenSource,
+        // 整曲时按账号所在地区浏览：别区的曲目账号放不了。
+        storefront: full
+            ? (account.state.storefront ??
+                  app.prefsRepo.musicAppleMusicStorefront)
+            : app.prefsRepo.musicAppleMusicStorefront,
+        fullTracks: full,
+      ),
+    );
+    if (full) {
       out.add(
-        AppleMusicCatalogClient(
-          tokens: appleMusicTokenSource,
-          // 整曲时按账号所在地区浏览：别区的曲目账号放不了。
-          storefront: full
-              ? (account.state.storefront ??
-                    app.prefsRepo.musicAppleMusicStorefront)
-              : app.prefsRepo.musicAppleMusicStorefront,
-          fullTracks: full,
+        AppleMusicLibraryClient(
+          credentials: account.userCredentials,
+          displayName: t.music_apple_music_library_name,
         ),
       );
-      if (full) {
-        out.add(
-          AppleMusicLibraryClient(
-            credentials: account.userCredentials,
-            displayName: t.music_apple_music_library_name,
-          ),
-        );
-      }
     }
-    if (isYoutubeMusicSourceAvailable && app.prefsRepo.musicYoutubeEnabled) {
-      out.add(YoutubeMusicClient(displayName: 'YouTube'));
-    }
+  }
+  if (isYoutubeMusicSourceAvailable && app.prefsRepo.musicYoutubeEnabled) {
+    out.add(YoutubeMusicClient(displayName: 'YouTube'));
   }
   // 已配对、提供音乐库的互联 host（design-imusic-q2：与视频库 / 书库同级，跟着互联总开关走）。
   final InterconnectMusicHosts? hosts = InterconnectMusicHosts.instance;
@@ -106,7 +100,7 @@ Future<Map<String, MusicServerBinding>> loadMusicServerBindings(
   AppModel app,
 ) async {
   final int? limit = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   final Map<String, MusicServerBinding> out = <String, MusicServerBinding>{};
   void add(MusicServerBrowser b) =>
@@ -118,10 +112,8 @@ Future<Map<String, MusicServerBinding>> loadMusicServerBindings(
       if (c is JellyfinServerConfig) add(JellyfinMusicClient(c));
     }
   }
-  if (app.isPreferencesReady) {
-    for (final SubsonicServerConfig c in app.prefsRepo.musicSubsonicServers) {
-      if (c.enabled) add(SubsonicMusicClient(c));
-    }
+  for (final SubsonicServerConfig c in app.prefsRepo.musicSubsonicServers) {
+    if (c.enabled) add(SubsonicMusicClient(c));
   }
   return out;
 }
@@ -170,10 +162,8 @@ AppleMusicLinkedSources? appleMusicLinkedSourcesFor(
   AppModel app,
   MusicServerBrowser browser,
 ) {
-  if (browser.kind != MusicServerKind.appleMusic || !app.isPreferencesReady) {
-    return null;
-  }
-  final AppleMusicAccount account = app.appleMusicAccount;
+  if (browser.kind != MusicServerKind.appleMusic) return null;
+  final AppleMusicAccount account = app.musicHost.appleMusicAccount;
   final bool full = account.canPlayFullTracks;
   final AppleMusicCatalogClient catalog = switch (browser) {
     AppleMusicCatalogClient() => browser,
@@ -237,13 +227,6 @@ String musicServerSubtitle(MusicServerBrowser server) => switch (server) {
   },
 };
 
-/// 设置里可选的转码码率上限（kbps）；0（原样直出）另列。
-const List<int> kMusicServerBitrateChoices = <int>[320, 192, 128];
-
-/// 服务器码率上限（设置）→ [MusicServerBrowser.streamFor] 的参数：0 = 原样直出。
-int? musicServerBitrateLimit(int settingKbps) =>
-    settingKbps <= 0 ? null : settingKbps;
-
 /// 混排进曲库的一张服务器专辑（专辑网格里与本地专辑并列）。
 class MusicServerAlbumRef {
   const MusicServerAlbumRef({required this.browser, required this.album});
@@ -262,7 +245,6 @@ Future<List<MusicServerAlbumRef>> loadMixedServerAlbums(
   AppModel app, {
   Map<String, Object>? failures,
 }) async {
-  if (!app.isPreferencesReady) return const <MusicServerAlbumRef>[];
   final Set<String> mix = app.prefsRepo.musicServerLibraryMix;
   if (mix.isEmpty) return const <MusicServerAlbumRef>[];
   final List<MusicServerAlbumRef> out = <MusicServerAlbumRef>[];

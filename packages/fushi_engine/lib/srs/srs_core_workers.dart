@@ -16,6 +16,9 @@
 ///   `SrsDbStore`（它带着 Future 等不可发送的对象）。
 /// - worker 意外退出（原生崩溃以外的致命错误）：在途命令报错，那个 worker 丢弃，之后按需再起。起 worker 失败：
 ///   那条命令报错，排着的下一条接着去起（全都起不来时排队的命令逐条报错，不会永远挂着）。
+/// - 寿命：池子按 isolate 各一份、没有关闭入口，worker 随起池的 isolate 一起退出（[spawnOwnedIsolate]）。以前
+///   worker 与起池的 isolate 互相独立：`dart test` 每个测试文件一个 isolate、跑完 kill，文件里起过的 worker 连同
+///   整个 isolate 组都留在进程里，fushi_engine 全包从约 1 GB 涨到 12 GB 封顶崩溃（2026-11-30）。
 /// - 句柄关闭（[SrsStorage.close] 调 [SrsCoreWorkers.forget]）：各 worker 丢掉为它包的 [SrsCore]，换 profile /
 ///   覆盖恢复反复开关库时不再越攒越多。
 /// - 调度不经调用方的 zone：取 worker、发命令、收回执、归还 worker、把下一条排队命令发出去，全在回执端口
@@ -29,6 +32,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -80,6 +85,18 @@ final class SrsCoreWorkers {
   static SrsCoreWorkers of(String? libraryPath) =>
       _pools.putIfAbsent(libraryPath, () => SrsCoreWorkers._(libraryPath));
 
+  /// 本 isolate 的内核命令一律就地同步执行、不起 worker（静态量按 isolate 各一份，只影响调用它的这个 isolate）。
+  ///
+  /// 给一次性的专用后台 isolate 用（srs_store_background.dart：导出 .apkg / 捐赠包）：那里本来就不是 UI isolate，
+  /// 再起一池 worker 只多付起 isolate + 解析符号的开销（worker 会随那个 isolate 退出，见库注释「寿命」）。只能在这种
+  /// isolate 一开头调，调了不能撤销。
+  static void runInlineInThisIsolate() => _inline = true;
+
+  static bool _inline = false;
+
+  /// [runInlineInThisIsolate] 之后为各句柄包的 [SrsCore]（不拥有，isolate 结束即丢）。
+  static final Map<int, SrsCore> _inlineCores = <int, SrsCore>{};
+
   /// [SrsCoreLane.bulk] 同时在途的命令数上限（超过排队）。
   static const int maxWorkers = 4;
 
@@ -127,20 +144,24 @@ final class SrsCoreWorkers {
     SrsCoreJob<T> job, {
     SrsCoreLane lane = SrsCoreLane.bulk,
   }) {
+    if (_inline) {
+      return Future<T>.sync(
+        () => job(
+          _inlineCores[address] ??= SrsCore.fromAddress(
+            address,
+            libraryPath: libraryPath,
+          ),
+        ),
+      );
+    }
     final Completer<T> done = Completer<T>();
-    _lanes[lane]!.submit(
-      _Job<Object?>(
-        address,
-        job,
-        (Object? value) => done.complete(value as T),
-        (Object error, StackTrace stack) => done.completeError(error, stack),
-      ),
-    );
+    _lanes[lane]!.submit(_Job<Object?>(address, job, done));
     return done.future;
   }
 
   /// 句柄 [address] 已关闭：各道全部 worker 丢掉为它包的 [SrsCore]（在途的命令跑完后处理，按发送顺序）。
   void forget(int address) {
+    _inlineCores.remove(address);
     for (final _Lane l in _lanes.values) {
       l.forget(address);
     }
@@ -249,7 +270,7 @@ final class _Lane {
                 },
                 onError: (Object e, StackTrace s) {
                   _live--;
-                  j.fail(e, s);
+                  j.done.completeError(e, s);
                   if (_waiting.isNotEmpty && _live < max) {
                     _spawnFor(_waiting.removeFirst());
                   }
@@ -268,9 +289,9 @@ final class _Lane {
       // 先归还（并发出下一条排队命令），再把结果交给调用方。
       _release(w, healthy: healthy);
       if (error == null) {
-        j.ok(value);
+        j.done.complete(value);
       } else {
-        j.fail(error, stack ?? StackTrace.empty);
+        j.done.completeError(error, stack ?? StackTrace.empty);
       }
     });
   }
@@ -292,21 +313,16 @@ final class _Lane {
   }
 }
 
-/// 一条排队 / 在途的命令：结果经 [ok] / [fail] 交回调用方的 Completer。
+/// 一条排队 / 在途的命令：结果 / 失败直接交给调用方的 [done]（失败是原错误对象，起不来 worker
+/// 时是 spawn 的错误）。
 final class _Job<T> {
-  _Job(this.address, this.job, this.ok, this.fail);
+  _Job(this.address, this.job, this.done);
 
   final int address;
   final SrsCoreJob<T> job;
-  final void Function(Object? value) ok;
-  final void Function(Object error, StackTrace stack) fail;
-}
 
-final class _WorkerDied implements Exception {
-  const _WorkerDied();
-
-  @override
-  String toString() => 'SrsCoreWorkers: worker isolate exited mid-command';
+  /// 调用方在等的那个 Completer（运行期类型是 `Completer<调用方的 T>`，结果由 [job] 产出、类型对得上）。
+  final Completer<T> done;
 }
 
 /// 一条在途命令的回执标记（worker 退出时的 onExit 消息）。
@@ -329,10 +345,12 @@ final class _Worker {
 
   static Future<_Worker> spawn(String? libraryPath) async {
     final ReceivePort ready = ReceivePort();
-    final Isolate iso = await Isolate.spawn<(SendPort, String?)>(_workerMain, (
-      ready.sendPort,
-      libraryPath,
-    ), debugName: 'srs-core-worker');
+    // 池子没有关闭入口：worker 常驻到所有者（起池的 isolate）退出为止。
+    final Isolate iso = await spawnOwnedIsolate<(SendPort, String?)>(
+      _workerMain,
+      (ready.sendPort, libraryPath),
+      debugName: 'srs-core-worker',
+    );
     final SendPort inbox = await ready.first as SendPort;
     return _Worker._(iso, inbox);
   }
@@ -344,20 +362,22 @@ final class _Worker {
       reply.close();
       _isolate.removeOnExitListener(reply.sendPort);
       if (m == _kExited) {
-        onReply(false, null, const _WorkerDied(), null);
+        // worker 死在命令中途：与共享信封的 worker 死亡同一口径（RemoteError，归 Error）。
+        onReply(
+          false,
+          null,
+          isolateDeath(null, 'srs-core-worker (mid-command)'),
+          null,
+        );
         return;
       }
-      final (bool ok, Object? value, String? stack) =
-          m! as (bool, Object?, String?);
-      if (ok) {
-        onReply(true, value, null, null);
+      // 共享回信信封：失败带回 worker 里的原错误对象（发不过去时退成 RemoteError）。
+      final IsolateSoleReply r = m! as IsolateSoleReply;
+      if (r.ok) {
+        onReply(true, r.payload, null, null);
       } else {
-        onReply(
-          true,
-          null,
-          value!,
-          stack == null ? StackTrace.empty : StackTrace.fromString(stack),
-        );
+        final (Object error, StackTrace stack) = r.failure;
+        onReply(true, null, error, stack);
       }
     };
     _isolate.addOnExitListener(reply.sendPort, response: _kExited);
@@ -396,14 +416,10 @@ void _workerMain((SendPort, String?) init) {
         address,
         libraryPath: libraryPath,
       );
-      reply.send((true, job(core), null));
+      // 每条命令自带一次性回执端口：端口就是这条请求，回信不带编号。
+      IsolateSoleReply.sendValue(reply, job(core));
     } catch (e, st) {
-      try {
-        reply.send((false, e, st.toString()));
-      } on ArgumentError {
-        // 错误对象不可发送：交回它的文字。
-        reply.send((false, StateError(e.toString()), st.toString()));
-      }
+      IsolateSoleReply.sendError(reply, e, st);
     }
   });
 }

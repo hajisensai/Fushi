@@ -12,8 +12,8 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_cli/cli_output.dart' show commandChainWantsJson;
 import 'package:fushi_server/src/commands/import_commands.dart';
-import 'package:fushi_server/src/json_stdout_isolation.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -71,7 +71,7 @@ void main() {
       final String epub = p.join(h.tmp.path, 'book.epub');
       writeTestEpub(epub, 'Neko', body: '吾輩は猫である。名前はまだ無い。');
       expect(
-        await h.run(ImportCommands(io: h.io), <String>['import', 'epub', epub]),
+        await h.run(ImportCommands(), <String>['import', 'epub', epub]),
         0,
         reason: '${h.err}',
       );

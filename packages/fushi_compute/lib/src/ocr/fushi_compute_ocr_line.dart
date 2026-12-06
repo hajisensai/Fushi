@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -177,35 +178,50 @@ final class FfcOcrLineText {
 
 final class _OcrLineBindings {
   _OcrLineBindings(FushiCompute lib)
-    : create = lib.library.lookupFunction<_NewC, _NewDart>('ffc_ocrline_new'),
-      free = lib.library.lookupFunction<_FreeC, _FreeDart>('ffc_ocrline_free'),
-      reset = lib.library.lookupFunction<_ResetC, _ResetDart>(
+    : create = NativeFn(
+        'ffc_ocrline_new',
+        (String s) => lib.library.lookupFunction<_NewC, _NewDart>(s),
+      ),
+      free = NativeFn(
+        'ffc_ocrline_free',
+        (String s) => lib.library.lookupFunction<_FreeC, _FreeDart>(s),
+      ),
+      reset = NativeFn(
         'ffc_ocrline_reset',
+        (String s) => lib.library.lookupFunction<_ResetC, _ResetDart>(s),
       ),
-      forgetFrame = lib.library.lookupFunction<_ResetC, _ResetDart>(
+      forgetFrame = NativeFn(
         'ffc_ocrline_forget_frame',
+        (String s) => lib.library.lookupFunction<_ResetC, _ResetDart>(s),
       ),
-      configure = lib.library.lookupFunction<_ConfigureC, _ConfigureDart>(
+      configure = NativeFn(
         'ffc_ocrline_configure',
+        (String s) =>
+            lib.library.lookupFunction<_ConfigureC, _ConfigureDart>(s),
       ),
-      feedPng = lib.library.lookupFunction<_FeedPngC, _FeedPngDart>(
+      feedPng = NativeFn(
         'ffc_ocrline_feed_png',
+        (String s) => lib.library.lookupFunction<_FeedPngC, _FeedPngDart>(s),
       ),
-      feedText = lib.library.lookupFunction<_FeedTextC, _FeedTextDart>(
+      feedText = NativeFn(
         'ffc_ocrline_feed_text_geometry',
+        (String s) => lib.library.lookupFunction<_FeedTextC, _FeedTextDart>(s),
       ),
       finalizer = NativeFinalizer(
-        lib.library.lookup<NativeFunction<_FreeC>>('ffc_ocrline_free').cast(),
+        NativeFn(
+          'ffc_ocrline_free',
+          (String s) => lib.library.lookup<NativeFunction<_FreeC>>(s),
+        ).fn.cast(),
       ),
       lib = lib;
 
-  final _NewDart create;
-  final _FreeDart free;
-  final _ResetDart reset;
-  final _ResetDart forgetFrame;
-  final _ConfigureDart configure;
-  final _FeedPngDart feedPng;
-  final _FeedTextDart feedText;
+  final NativeFn<_NewDart> create;
+  final NativeFn<_FreeDart> free;
+  final NativeFn<_ResetDart> reset;
+  final NativeFn<_ResetDart> forgetFrame;
+  final NativeFn<_ConfigureDart> configure;
+  final NativeFn<_FeedPngDart> feedPng;
+  final NativeFn<_FeedTextDart> feedText;
   final NativeFinalizer finalizer;
   final FushiCompute lib;
 
@@ -236,12 +252,12 @@ final class FfcOcrLineTracker implements Finalizable {
     _b.finalizer.attach(this, _handle, detach: this);
   }
 
-  /// 新建 tracker。原生库缺失或缺符号抛 [FushiComputeUnavailableError]。
+  /// 新建 tracker。原生库缺失或缺符号抛 [NativeLibraryUnavailableError]。
   factory FfcOcrLineTracker() {
     final _OcrLineBindings b = _OcrLineBindings.instance;
     final Pointer<Pointer<Void>> out = malloc<Pointer<Void>>();
     try {
-      _check('ffc_ocrline_new', b.create(out));
+      _check(b.create, (f) => f(out));
       return FfcOcrLineTracker._(b, out.value);
     } finally {
       malloc.free(out);
@@ -275,7 +291,7 @@ final class FfcOcrLineTracker implements Finalizable {
   );
 
   /// 喂一帧整窗 PNG，区域是客户区归一化坐标（0～1）。静态、按地址调用：在后台 isolate 里跑
-  /// （那边自己 lookup 符号）。PNG 坏或区域与图没有交集抛 [FormatException] / [ArgumentError]。
+  /// （那边自己 lookup 符号）。PNG 坏或区域与图没有交集抛 [FormatException]（都是运行期数据）。
   static FfcOcrLineFrame feedPngAt(
     int address,
     Uint8List png, {
@@ -296,22 +312,34 @@ final class FfcOcrLineTracker implements Finalizable {
       region[1] = top;
       region[2] = width;
       region[3] = height;
-      final int status = b.feedPng(
-        Pointer<Void>.fromAddress(address),
-        src,
-        png.length,
-        region,
-        outPtr,
-        outLen,
-        meta,
+      // 帧是截图、识别区是用户框的（运行期）：不是 PNG、识别区和帧不相交（invalidArgument）都是
+      // 输入被拒收，不是绑定契约被破坏。
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        b.feedPng,
+        (f) => f(
+          Pointer<Void>.fromAddress(address),
+          src,
+          png.length,
+          region,
+          outPtr,
+          outLen,
+          meta,
+        ),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
-      if (status == FfcStatus.badInput) {
-        throw const FormatException('ffc_ocrline_feed_png: not a PNG');
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) {
+          throw FormatException(
+            failed.explain('ffc_ocrline_feed_png: undecodable PNG'),
+          );
+        }
+        if (failed is NativeInputRejected) {
+          throw FormatException(
+            failed.explain('OCR region does not intersect the frame'),
+          );
+        }
+        throw failed;
       }
-      if (status == FfcStatus.invalidArgument) {
-        throw ArgumentError('OCR region does not intersect the frame');
-      }
-      _check('ffc_ocrline_feed_png', status);
       final FfcOcrLineFrameAction action =
           FfcOcrLineFrameAction.values[meta[0]];
       if (action != FfcOcrLineFrameAction.ocr) return FfcOcrLineFrame(action);
@@ -359,24 +387,22 @@ final class FfcOcrLineTracker implements Finalizable {
     final Pointer<Uint32> meta = malloc<Uint32>(4);
     try {
       if (boxFloats != 0) boxes.asTypedList(boxFloats).setAll(0, charBoxes!);
-      final int status = _b.feedText(
-        _handle,
-        src,
-        bytes.length,
-        boxes,
-        boxFloats,
-        outText,
-        outTextLen,
-        outGlyphs,
-        outGlyphsLen,
-        meta,
+      // 框数不是「每个 rune 4 个 float」时内核回 invalidArgument → ContractError（ArgumentError）。
+      _check(
+        _b.feedText,
+        (f) => f(
+          _handle,
+          src,
+          bytes.length,
+          boxes,
+          boxFloats,
+          outText,
+          outTextLen,
+          outGlyphs,
+          outGlyphsLen,
+          meta,
+        ),
       );
-      if (status == FfcStatus.invalidArgument) {
-        throw ArgumentError(
-          'charBoxes must hold 4 floats per rune of the OCR text',
-        );
-      }
-      _check('ffc_ocrline_feed_text_geometry', status);
       final FfcOcrLineTextKind k = FfcOcrLineTextKind.values[meta[0]];
       final String line = _takeUtf8(outText.value, outTextLen.value);
       final List<FfcOcrLineGlyph>? glyphs = _takeGlyphs(
@@ -444,24 +470,21 @@ final class FfcOcrLineTracker implements Finalizable {
   /// 忘掉全部帧状态与上一句（换识别区域时）。
   void reset() {
     _ensureOpen();
-    _check('ffc_ocrline_reset', _b.reset(_handle));
+    _check(_b.reset, (f) => f(_handle));
   }
 
   /// 上一次交出的 OCR 帧没能识别（识别器单次报错）：同一画面稳定时会再交出一次，
   /// 上一句保留。
   void forgetFrame() {
     _ensureOpen();
-    _check('ffc_ocrline_forget_frame', _b.forgetFrame(_handle));
+    _check(_b.forgetFrame, (f) => f(_handle));
   }
 
   /// 送 OCR 前的预处理选项（ocrline.rs `flags`）。小字放大总是开着；[binarize] = 按 Otsu
   /// 阈值二值化成白底黑字（低对比 / 描边字）。选项变了时同一画面会按新选项再交出一次。
   void configure({required bool binarize}) {
     _ensureOpen();
-    _check(
-      'ffc_ocrline_configure',
-      _b.configure(_handle, binarize ? _kFlagBinarize : 0),
-    );
+    _check(_b.configure, (f) => f(_handle, binarize ? _kFlagBinarize : 0));
   }
 
   static const int _kFlagBinarize = 1;
@@ -471,16 +494,17 @@ final class FfcOcrLineTracker implements Finalizable {
     if (_closed) return;
     _closed = true;
     _b.finalizer.detach(this);
-    _b.free(_handle);
+    _b.free.fn(_handle);
   }
 
   void _ensureOpen() {
-    if (_closed) throw StateError('FfcOcrLineTracker is closed');
+    if (_closed) throw InvariantError('FfcOcrLineTracker is closed');
   }
 
-  static void _check(String symbol, int status) {
-    if (status != FfcStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: $status');
-    }
+  static void _check<F extends Object>(
+    NativeFn<F> fn,
+    int Function(F f) invoke,
+  ) {
+    FushiCompute.require().calls.check(fn, invoke);
   }
 }

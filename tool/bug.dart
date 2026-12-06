@@ -1,3 +1,5 @@
+// tests-for-changes: docs/bugs/*
+// tests-for-changes: fushi/**
 // Bug 跟踪工具：一 bug 一文件 + 生成式索引。
 //
 // 背景：旧的单文件 `docs/BUGS.md` + 全局递增 BUG-NNN，对并发 agent 有敌意——
@@ -39,6 +41,8 @@
 //                                                     # 改号：文件名 + 正文 H2 + 代码/测试引用一把改，
 //                                                     #      改完自动 reindex 并自校验零残留
 //   dart run tool/bug.dart reindex                     # 扫 docs/bugs/*.md 重建 docs/BUGS.md 索引
+//   dart tool/bug.dart merge-index %O %A %B           # git 合并驱动（`.gitattributes` 的
+//                                                     # merge=fushi-bugs-index，注册在 tool/git_hooks/install.sh）
 //   dart run tool/bug.dart migrate                     # 一次性：把旧单文件 BUGS.md 拆成 per-file
 //   dart run tool/bug.dart check [--scan] [--strict]  # 守卫：per-file 不变式 + 索引同步
 //
@@ -242,6 +246,9 @@ const String headerTemplate = '''# Bug 跟踪
 > 手动改号用 `dart run tool/bug.dart renumber <old> <new>`
 > （文件名 + 正文 H2 + 代码/测试引用一把改 + 自校验；别手改——只改文件名不改正文 H2 会让 `bugs_per_file_guard_test` 变红）。
 > 改完某条 bug 文件后：`dart run tool/bug.dart reindex` 重建下面的索引表。
+> **自动进反馈**：develop 收到 push 时 `bug-feedback-sync.yml`（`tool/bug_feedback_sync.mjs`）把「① 未修复」的条目按 BUG 号
+> 幂等同步成应用内反馈里的一条（开发者处理台可见）；勾上 `[x] ①` 自动标已修复，文件删掉 / 改号 / 标 ❌ 未复现自动结案。
+> 不用再为仓库 BUG 手动 `fushi_cli feedback submit`（细节见 `docs/agent/build.md`「仓库 BUG 同步进反馈」）。
 >
 > 每条 bug 文件里：
 > - **是真 bug** → 记报告日期、根因 `file:line`，然后：
@@ -307,6 +314,11 @@ String padNum(int n) => n.toString().padLeft(3, '0');
 
 /// 根据正文里的 `[x]/[ ] ①` `[x]/[ ] ②` 勾选状态决定索引图标。
 /// 既无 ① 也无 ② → 视为「未复现/仅记录」，两列都用 —。
+/// 一条 BUG 可以分几行记 ①（如「已修部分」「余项」）：**只要还有一行 `[ ] ①` 就不算修完**，
+/// 免得一行 `[x] ①` 把没修的余项一起标成已修复、从待办与应用内反馈里消失（BUG-5768 曾如此）。
+/// 与 `tool/bug_feedback_sync.mjs` 的 `parseBugFile` 同一口径；两边各跑同一份样本
+/// `tool/bug_status_samples.json`（`fushi/test/tools/bug_status_parity_test.dart` 与
+/// leaderboard 的 `feedback_repo_bugs.test.js`），改口径先改样本。
 (String, String) statusIcons(String body) {
   final hasFixMark = body.contains('① ') || body.contains('①未');
   final hasTestMark = body.contains('② ') || body.contains('②未');
@@ -315,8 +327,10 @@ String padNum(int n) => n.toString().padLeft(3, '0');
     return done ? '✅' : '🚧';
   }
 
-  final fixDone = body.contains('[x] ①');
-  final testDone = body.contains('[x] ②');
+  bool allChecked(String mark) =>
+      body.contains('[x] $mark') && !body.contains('[ ] $mark');
+  final fixDone = allChecked('①');
+  final testDone = allChecked('②');
   return (icon(hasFixMark, fixDone), icon(hasTestMark, testDone));
 }
 
@@ -381,24 +395,274 @@ List<BugEntry> scanBugs() {
       ),
     );
   }
-  entries.sort((a, b) => b.number.compareTo(a.number));
+  entries.sort(compareIndexOrder);
   return entries;
 }
 
+/// 索引行序：号降序，同号（撞号还没收口）按文件名升序。reindex 与合并驱动
+/// （[mergeBugIndex]）排同一个顺序，两者对同一组文件写出的索引逐字节相同。
+int compareIndexOrder(BugEntry a, BugEntry b) =>
+    compareIndexKeys(a.number, a.fileName, b.number, b.fileName);
+
+/// [compareIndexOrder] 的键版本（合并驱动手里只有索引行，没有 [BugEntry]）。
+int compareIndexKeys(int numberA, String fileA, int numberB, String fileB) {
+  final int byNumber = numberB.compareTo(numberA);
+  return byNumber != 0 ? byNumber : fileA.compareTo(fileB);
+}
+
 /// 生成索引表 markdown（不含 marker）。
-String buildIndexTable(List<BugEntry> entries) {
+String buildIndexTable(List<BugEntry> entries) => renderIndexTable(<String>[
+  for (final e in entries)
+    '| [BUG-${e.paddedNum}]($linkDir/${e.fileName}) | ${e.fixIcon} | '
+        '${e.testIcon} | ${e.title.replaceAll('|', r'\|')} |',
+]);
+
+/// 索引表版式：计数行 + 表头 + [rows]。reindex 与合并驱动共用这一份，计数行永远
+/// 由行数算出，不从任何一边抄。
+String renderIndexTable(List<String> rows) {
   final sb = StringBuffer();
-  sb.writeln('> 共 ${entries.length} 条。点号进各自文件。');
+  sb.writeln('> 共 ${rows.length} 条。点号进各自文件。');
   sb.writeln();
   sb.writeln('| BUG | 修复 | 测试 | 标题 |');
   sb.writeln('|---|:--:|:--:|---|');
-  for (final e in entries) {
-    final title = e.title.replaceAll('|', r'\|');
-    sb.writeln(
-      '| [BUG-${e.paddedNum}]($linkDir/${e.fileName}) | ${e.fixIcon} | ${e.testIcon} | $title |',
-    );
+  for (final String row in rows) {
+    sb.writeln(row);
   }
   return sb.toString().trimRight();
+}
+
+/// marker 之前（含 BEGIN 那一行及其换行）+ 索引表 + marker 之后（END 那一行起）。
+String assembleIndexDocument(String before, String table, String after) =>
+    '$before\n$table\n\n$after';
+
+/// 索引表的一行：`| [BUG-NNN](bugs/<文件名>) | …`。键是文件名（同号撞号的两份是
+/// 两个键；改号 = 删旧键 + 加新键）。
+final RegExp _indexRowRe = RegExp(
+  '^\\| \\[BUG-(\\d+)\\]\\($linkDir/([^)\\s]+\\.md)\\) \\|.*\$',
+);
+
+/// 行首的 git 冲突标记（`<<<<<<< ` / `=======` / `>>>>>>> `）。
+final RegExp _conflictMarkerRe = RegExp(
+  r'^(?:<{7}(?: |$)|={7}$|>{7}(?: |$))',
+  multiLine: true,
+);
+
+/// docs/BUGS.md 拆开的样子：marker 之外的原文 + 按文件名索引的表行。
+final class BugIndexDocument {
+  BugIndexDocument._(this.before, this.after, this.rows);
+
+  /// 开头到 BEGIN 那一行（含换行）。
+  final String before;
+
+  /// END 那一行起到结尾。
+  final String after;
+
+  /// 文件名 → 整行。marker 之间不是表行的东西（计数行、表头、空行）不收：它们都由
+  /// [renderIndexTable] 重新生成。
+  final Map<String, String> rows;
+
+  /// 拆不开（缺 marker、或已经带着冲突标记）为 null。行尾统一成 `\n`。
+  static BugIndexDocument? parse(String text) {
+    final String content = text.replaceAll('\r\n', '\n');
+    if (_conflictMarkerRe.hasMatch(content)) return null;
+    final int beginIdx = content.indexOf('BUGS-INDEX:BEGIN');
+    final int endIdx = content.indexOf('BUGS-INDEX:END');
+    if (beginIdx < 0 || endIdx < beginIdx) return null;
+    final int beginLineEnd = content.indexOf('\n', beginIdx);
+    if (beginLineEnd < 0 || beginLineEnd > endIdx) return null;
+    final int endLineStart = content.lastIndexOf('\n', endIdx) + 1;
+    final Map<String, String> rows = <String, String>{};
+    for (final String line
+        in content.substring(beginLineEnd + 1, endLineStart).split('\n')) {
+      final RegExpMatch? m = _indexRowRe.firstMatch(line);
+      if (m != null) rows[m.group(2)!] = line;
+    }
+    return BugIndexDocument._(
+      content.substring(0, beginLineEnd + 1),
+      content.substring(endLineStart),
+      rows,
+    );
+  }
+}
+
+/// 一段文本的三方合并结果（marker 之外的部分交给 `git merge-file`）。
+typedef TextMergeResult = ({String text, bool conflicted});
+
+/// [base] / [ours] / [theirs] 三方合并成一段文本。
+typedef TextMerge =
+    TextMergeResult Function(String base, String ours, String theirs);
+
+/// [mergeBugIndex] 的结果：[conflicts] 是两边改得不一样的索引行（文件名），
+/// [outsideConflicted] 表示 marker 之外的头部约定两边都改了且合不拢。
+typedef BugIndexMergeResult = ({
+  String text,
+  List<String> conflicts,
+  bool outsideConflicted,
+});
+
+/// marker 之外合并时占住索引表位置的那一行。
+const String _indexTablePlaceholder = '<!-- BUGS-INDEX:TABLE -->\n';
+
+/// docs/BUGS.md 的三方合并（git 合并驱动 `fushi-bugs-index` 的核心）。
+///
+/// 索引是生成物，按行合并（以前的 `merge=union`）必然写坏它：两边各加一条时计数行
+/// 两边都留（develop 上一度攒到 16 行「共 N 条」），两边都带进同一条时那一行重复
+/// （BUG-5653 出现两次）。这里按**索引行的键（文件名）**三方合并：一边改、一边没动取
+/// 改的那边；两边改成一样取其一；两边改得不一样（含一删一改）记冲突、两边都留在
+/// `<<<<<<< ours` / `=======` / `>>>>>>> theirs` 块里。行序与计数行按 [renderIndexTable]
+/// 重新生成，与 reindex 同序同版式。marker 之外的头部约定交给 [mergeText]（三方
+/// 文本合并）。
+///
+/// ours / theirs 任一边拆不开（缺 marker，或已经带着冲突标记）返回 null，调用方退回
+/// 按行合并。base 拆不开（两边各自新建的文件）按「没有行、头部同 ours」算。
+BugIndexMergeResult? mergeBugIndex(
+  String base,
+  String ours,
+  String theirs, {
+  required TextMerge mergeText,
+}) {
+  final BugIndexDocument? a = BugIndexDocument.parse(ours);
+  final BugIndexDocument? b = BugIndexDocument.parse(theirs);
+  if (a == null || b == null) return null;
+  final BugIndexDocument? parsedBase = BugIndexDocument.parse(base);
+  final Map<String, String> o = parsedBase?.rows ?? const <String, String>{};
+
+  final Map<String, (int, String)> merged = <String, (int, String)>{};
+  final List<String> conflicts = <String>[];
+  for (final String key in <String>{
+    ...o.keys,
+    ...a.rows.keys,
+    ...b.rows.keys,
+  }) {
+    final String? baseRow = o[key];
+    final String? ourRow = a.rows[key];
+    final String? theirRow = b.rows[key];
+    final String? row;
+    if (ourRow == theirRow) {
+      row = ourRow;
+    } else if (ourRow == baseRow) {
+      row = theirRow;
+    } else if (theirRow == baseRow) {
+      row = ourRow;
+    } else {
+      conflicts.add(key);
+      row =
+          '<<<<<<< ours\n'
+          '${ourRow == null ? '' : '$ourRow\n'}'
+          '=======\n'
+          '${theirRow == null ? '' : '$theirRow\n'}'
+          '>>>>>>> theirs';
+    }
+    if (row == null) continue;
+    final String numbered = ourRow ?? theirRow ?? baseRow!;
+    merged[key] = (int.parse(_indexRowRe.firstMatch(numbered)!.group(1)!), row);
+  }
+  final List<String> keys = merged.keys.toList()
+    ..sort(
+      (String x, String y) =>
+          compareIndexKeys(merged[x]!.$1, x, merged[y]!.$1, y),
+    );
+
+  String outside(BugIndexDocument d) =>
+      '${d.before}$_indexTablePlaceholder${d.after}';
+  final String outA = outside(a);
+  final String outB = outside(b);
+  final String outO = parsedBase == null ? outA : outside(parsedBase);
+  final TextMergeResult out;
+  if (outA == outB || outO == outB) {
+    out = (text: outA, conflicted: false);
+  } else if (outO == outA) {
+    out = (text: outB, conflicted: false);
+  } else {
+    out = mergeText(outO, outA, outB);
+  }
+  final List<String> halves = out.text.split(_indexTablePlaceholder);
+  if (halves.length != 2) return null;
+
+  conflicts.sort();
+  return (
+    text: assembleIndexDocument(
+      halves[0],
+      renderIndexTable(<String>[for (final String k in keys) merged[k]!.$2]),
+      halves[1],
+    ),
+    conflicts: conflicts,
+    outsideConflicted: out.conflicted,
+  );
+}
+
+/// 用 `git merge-file` 三方合并两段文本（临时文件，不碰仓库）。
+TextMergeResult gitMergeFileText(String base, String ours, String theirs) {
+  final Directory tmp = Directory.systemTemp.createTempSync('bug_index_merge_');
+  try {
+    final File o = File('${tmp.path}/base')..writeAsStringSync(base);
+    final File a = File('${tmp.path}/ours')..writeAsStringSync(ours);
+    final File b = File('${tmp.path}/theirs')..writeAsStringSync(theirs);
+    final ProcessResult r = Process.runSync('git', <String>[
+      'merge-file',
+      '-L',
+      'ours',
+      '-L',
+      'base',
+      '-L',
+      'theirs',
+      a.path,
+      o.path,
+      b.path,
+    ]);
+    if (r.exitCode < 0) {
+      throw BugToolError('git merge-file 失败：${r.stderr}');
+    }
+    return (text: a.readAsStringSync(), conflicted: r.exitCode != 0);
+  } finally {
+    tmp.deleteSync(recursive: true);
+  }
+}
+
+/// `merge-index <base %O> <ours %A> <theirs %B>`：git 合并驱动入口（注册见
+/// `tool/git_hooks/install.sh`，`.gitattributes` 里 `docs/BUGS.md merge=fushi-bugs-index`）。
+/// 结果写回 ours；退出码 0 = 合好，1 = 有冲突（冲突行列在 stderr，两边都留在文件里）。
+int cmdMergeIndex(List<String> args) {
+  if (args.length != 3) {
+    logWarn('用法：dart tool/bug.dart merge-index <base> <ours> <theirs>');
+    return 2;
+  }
+  final File baseFile = File(args[0]);
+  final File oursFile = File(args[1]);
+  final File theirsFile = File(args[2]);
+  final String ours = oursFile.readAsStringSync();
+  final BugIndexMergeResult? result = mergeBugIndex(
+    baseFile.existsSync() ? baseFile.readAsStringSync() : '',
+    ours,
+    theirsFile.readAsStringSync(),
+    mergeText: gitMergeFileText,
+  );
+  if (result == null) {
+    logWarn('bug 索引合并：有一边拆不开（缺 marker / 已带冲突标记），退回按行合并');
+    final ProcessResult r = Process.runSync('git', <String>[
+      'merge-file',
+      '-L',
+      'ours',
+      '-L',
+      'base',
+      '-L',
+      'theirs',
+      args[1],
+      args[0],
+      args[2],
+    ]);
+    return r.exitCode == 0 ? 0 : 1;
+  }
+  final String eol = ours.contains('\r\n') ? '\r\n' : '\n';
+  oursFile.writeAsStringSync(result.text.replaceAll('\n', eol));
+  if (result.conflicts.isNotEmpty || result.outsideConflicted) {
+    logWarn(
+      'bug 索引合并有冲突：${result.conflicts.isEmpty ? '头部约定' : result.conflicts.join(', ')}'
+      '——先解决 docs/bugs/ 里对应文件，再跑 `dart run tool/bug.dart reindex`',
+    );
+    return 1;
+  }
+  return 0;
 }
 
 /// 把重建好的索引表写回 docs/BUGS.md 的 marker 之间。
@@ -415,8 +679,10 @@ void writeIndex(List<BugEntry> entries) {
   final endLineStart = content.lastIndexOf('\n', endIdx) + 1;
   final before = content.substring(0, beginLineEnd + 1);
   final after = content.substring(endLineStart);
-  final table = buildIndexTable(entries);
-  writeFileAtomically(file, '$before\n$table\n\n$after');
+  writeFileAtomically(
+    file,
+    assembleIndexDocument(before, buildIndexTable(entries), after),
+  );
 }
 
 /// 先写同目录临时文件再改名覆盖：读者只会看到完整的旧内容或完整的新内容。
@@ -2683,7 +2949,8 @@ const String usage =
     '                                       改号：文件名 / 正文 H2 / 代码引用 / 测试名 /\n'
     '                                       测试文件名内嵌号 五类一把改 + reindex + 自校验\n'
     '  reindex                              重建 docs/BUGS.md 索引\n'
-    '  migrate                              一次性：旧单文件拆 per-file\n'
+    '  merge-index <base> <ours> <theirs>   git 合并驱动 fushi-bugs-index：按索引行三方合并\n'
+    '  migrate                             一次性：旧单文件拆 per-file\n'
     '  check [--scan] [--strict]            守卫：号唯一 / 文件名与 H2 一致 / 索引同步；\n'
     '                                       --scan 另做跨分支+工作区占用复核，--strict 隐含 --scan\n'
     '                                       且让跨源撞号退非 0\n'
@@ -2716,6 +2983,8 @@ Future<void> main(List<String> args) async {
         cmdMigrate();
       case 'check':
         exit(await cmdCheckAll(args.sublist(1)));
+      case 'merge-index':
+        exit(cmdMergeIndex(args.sublist(1)));
       default:
         logWarn('未知子命令：${args.first}\n$usage');
         exit(2);

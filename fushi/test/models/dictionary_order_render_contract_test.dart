@@ -36,11 +36,13 @@ void main() {
   ];
 
   test('full result follows managed dictionary order', () {
-    final DictionarySearchResult result = buildResultFromLookup(
+    final DictionarySearchResult result = DictionarySearchResult.ofDocument(
       searchTerm: 'sorry',
-      results: nativeOldOrder,
-      maximumTerms: 10,
-      dictionaryOrder: managedOrder,
+      document: buildLookupDocument(
+        results: nativeOldOrder,
+        maximumTerms: 10,
+        dictionaryOrder: managedOrder,
+      ),
     );
 
     expect(
@@ -52,12 +54,11 @@ void main() {
   test('popup JSON follows managed dictionary order', () {
     final List<dynamic> decoded =
         jsonDecode(
-              buildPopupJsonFromLookup(
+              buildLookupDocument(
                 results: nativeOldOrder,
                 maximumTerms: 10,
-                hiddenDictionaries: const <String>{},
                 dictionaryOrder: managedOrder,
-              ),
+              ).toPopupJson(),
             )
             as List<dynamic>;
     final List<dynamic> glossaries =
@@ -127,11 +128,13 @@ void main() {
     ];
 
     test('full result keeps MDX where the management page put it', () {
-      final DictionarySearchResult result = buildResultFromLookup(
+      final DictionarySearchResult result = DictionarySearchResult.ofDocument(
         searchTerm: 'しんどい',
-        results: rows,
-        maximumTerms: 10,
-        dictionaryOrder: mixedOrder,
+        document: buildLookupDocument(
+          results: rows,
+          maximumTerms: 10,
+          dictionaryOrder: mixedOrder,
+        ),
       );
 
       expect(
@@ -149,12 +152,11 @@ void main() {
     test('popup JSON keeps MDX where the management page put it', () {
       final List<dynamic> decoded =
           jsonDecode(
-                buildPopupJsonFromLookup(
+                buildLookupDocument(
                   results: rows,
                   maximumTerms: 10,
-                  hiddenDictionaries: const <String>{},
                   dictionaryOrder: mixedOrder,
-                ),
+                ).toPopupJson(),
               )
               as List<dynamic>;
 

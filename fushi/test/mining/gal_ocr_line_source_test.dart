@@ -10,6 +10,7 @@ import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:image/image.dart' as img;
+import '../helpers/real_until.dart';
 
 /// OCR 游戏模式的泵（拍板台 v5GSgDau9u / BUG-5083）：真 Rust 判定核心 + 合成截图 + 假截窗 /
 /// 假 OCR，验「画面变了且稳定才 OCR、文本去重 / 续写、换区域重置、识别器不可用即停」。
@@ -200,9 +201,7 @@ void main() {
       onLine: (_) {},
       onIssue: (GalOcrSourceIssue issue, Object? _) => issues.add(issue),
     )..start();
-    for (int i = 0; i < 200 && source.isRunning; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(() => !(source.isRunning), what: '!(source.isRunning)');
     expect(source.isRunning, isFalse);
     final int capturesAtHalt = captures;
     await Future<void>.delayed(const Duration(milliseconds: 30));

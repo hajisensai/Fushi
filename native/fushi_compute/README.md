@@ -8,7 +8,7 @@ Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 
 
 - 五个平台 app 与无头服务端的构建都必须产出并随包本库，缺产物**构建失败**（CMake /
   Gradle / Xcode 构建阶段都会报出要先跑哪个脚本），不是静默跳过；
-- Dart 侧加载失败抛 `FushiComputeUnavailableError`（逐个候选路径的失败原因：不存在 / 打不开 /
+- Dart 侧加载失败抛 `NativeLibraryUnavailableError`（逐个候选路径的失败原因：不存在 / 打不开 /
   ABI 不符 / 缺公共符号），某个域的符号缺失（库比绑定旧）同样抛；不返回 null；
 - 从 Dart 迁过来的内核，删 Dart 实现之前先用旧实现冻结「确定性输入 → 输出」向量做回归测试。
 
@@ -38,9 +38,10 @@ Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 
 | `ffc_hash_pow_check(const u8* prefix, usize, const u8* nonce, usize, u32 bits) -> i32` | 校验：1 满足 / 0 不满足 / 负数参数错 |
 | `ffc_hash_bytes_equal(const u8*, usize, const u8*, usize) -> i32` | 两段字节是否相同：1 / 0 / 负数 |
 
-`finish` 之后再 `update` / `finish` 返回 -2（INVALID_ARGUMENT）。Dart 侧 lookup 名都写成字符串
-字面量，`verify_abi.sh` 递归抓 `packages/fushi_compute/lib/` 下所有 `'ffc_*'` 作期望符号集，
-新增域自动跟上。
+`finish` 之后再 `update` / `finish` 返回 -2（INVALID_ARGUMENT）。Dart 侧每个函数经 `NativeFn('<符号>', …)`
+声明（符号名写成字面量，报错标签只取自它），`verify_abi.sh` 把产物导出表交给 `python tool/native_crates.py abi-verify
+fushi_compute` 按集合求差（期望集同 `abi-expected`：`lib/` 下所有 `NativeFn('ffc_…')` 声明与 `abiSymbol` ∪ NativeCalls 公共导出 ∪ 登记的 `fcp_*`），新增域自动跟上；
+`native_crates.py check` 在每个 PR 的 guards 里拿同一个集合核对 Rust 源码。
 
 ## 哈希域
 
@@ -585,10 +586,10 @@ crate 的 AES 指令，跳过）。
 | 平台 | 命令 | 产物 | 怎么进包（缺产物 = 构建失败） | 体积（2026-10-19 实测，含 parse 域） |
 |---|---|---|---|---|
 | Windows x64 | `powershell -ExecutionPolicy Bypass -File native/fushi_compute/build_windows_dll.ps1` | `prebuilt/windows-x64/fushi_compute.dll` | `fushi/windows/CMakeLists.txt` 拷到 exe 同级（缺则配置期 `FATAL_ERROR`）；服务端放 `bundle/lib/` | 1,888,256 B（依赖只有 KERNEL32 / VCRUNTIME140 / api-ms-win-crt） |
-| Android | `build_android_so.ps1 [-NdkRoot …] [-Abis …]` / `build_android_so.sh <ndk-root> [abi…]`（cargo-ndk，API 24） | `prebuilt/android/<abi>/libfushi_compute.so` | `fushi/android/app/build.gradle` 的 `jniLibs.srcDirs`；`preBuild` 上的 `checkFushiComputeNative` 按 Flutter 的 target-platform 逐 ABI 检查 | arm64-v8a 2,062,568 B / x86_64 2,291,104 B（NDK 28.2；armeabi-v7a 未重测；NEEDED 只有 libc / libdl） |
+| Android | `build_android_so.ps1 [-NdkRoot …] [-Abis …]` / `build_android_so.sh <ndk-root> [abi…]`（cargo-ndk，API 24） | `prebuilt/android/<abi>/libfushi_compute.so` | `fushi/android/app/build.gradle` 的 `jniLibs.srcDirs`；挂在每个变体 `merge<Variant>JniLibFolders` 上的 `checkFushiNativeLibs` 按 Flutter 的 target-platform 逐 ABI 检查 | arm64-v8a 2,062,568 B / x86_64 2,291,104 B（NDK 28.2；armeabi-v7a 未重测；NEEDED 只有 libc / libdl） |
 | Linux x64 | `build_linux_so.sh` | `prebuilt/linux-x64/libfushi_compute.so` | `fushi/linux/CMakeLists.txt` 装进 `bundle/lib/`（缺则 `FATAL_ERROR`）；服务端放 `bundle/lib/` | 本机无 Linux，CI 出 |
-| macOS | `build_macos_dylib.sh`（只出 arm64，部署目标 13.4） | `prebuilt/macos/libfushi_compute.dylib`（install name `@rpath/…`） | Runner 构建阶段（`fushi/macos/bundle_fushi_compute.sh`）拷进 `Contents/Frameworks`，缺则 `exit 1` | 1,725,464 B |
-| iOS | `native/fushi_ios_umbrella/build_ios_staticlib.sh [device\|simulator\|all]` | 伞形 `libfushi_ios_umbrella.a`（fushi_p2p + fushi_fsrs + fushi_compute） | `-force_load` 链进 Runner；Runner 构建阶段 `fushi/ios/check_fushi_compute.sh` 在缺 `.a` / `FUSHI_IOS_NATIVE_LDFLAGS` 为空 / `.a` 不导出 `ffc_abi_version` 时失败 | device `.a` 16,526,192 B（三合一，2026-10-18 测、未含 parse 域） |
+| macOS | `build_macos_dylib.sh`（只出 arm64，部署目标 13.4） | `prebuilt/macos/libfushi_compute.dylib`（install name `@rpath/…`） | Runner 构建阶段（`fushi/macos/bundle_native_libs.sh`）拷进 `Contents/Frameworks`，缺则 `exit 1` | 1,725,464 B |
+| iOS | `native/fushi_ios_umbrella/build_ios_staticlib.sh [device\|simulator\|all]` | 伞形 `libfushi_ios_umbrella.a`（fushi_p2p + fushi_fsrs + fushi_compute） | `-force_load` 链进 Runner；Runner 构建阶段 `fushi/ios/check_native_libs.sh` 在缺 `.a` / `FUSHI_IOS_NATIVE_LDFLAGS` 为空 / `.a` 不导出 `ffc_abi_version` 时失败 | device `.a` 16,526,192 B（三合一，2026-10-18 测、未含 parse 域） |
 
 - macOS 坑（2026-10-24 定根因）：macOS 27 的 dyld（dyld-27102）对链接 SDK ≥ 27 的 Mach-O 要求 LINKEDIT
   字符串表起点 8 字节对齐，否则 dlopen 报 `mis-aligned LINKEDIT string pool`。Apple ld 的输出是对齐的；
@@ -611,14 +612,16 @@ crate 的 AES 指令，跳过）。
 |---|---|
 | `native-compute-gate.yml`（PR，paths） | Android 三 ABI cargo-ndk + ELF 架构 + 符号；ubuntu `cargo test --release --locked` |
 | `build-multiplatform.yml` windows / linux-server / macos / ios | 编库 + `verify_abi.sh`；Windows / linux-server 跑 `packages/fushi_compute` 整个 `dart test`；出包后硬核对 bundle / Frameworks（install name、架构、ctypes 冒烟）/ iOS Runner 符号；路径门 `app_common` / `server_only` 收 `native/fushi_compute/`、`packages/fushi_compute/` |
-| `release.yml` build / tests | 三 ABI 编 + 核对、逐 APK 逐 ABI 核对 `libfushi_compute.so`；单测门先编 Linux .so 并设 `FUSHI_COMPUTE_LIB` |
+| `release.yml` build / tests | 三 ABI 编 + 核对、逐 APK 逐 ABI 核对 `libfushi_compute.so`；单测门经 `.github/actions/host-test-libs` 备库 |
 | `release-desktop.yml` windows / macos / ios | 编、出包后硬核对 |
 | `release-server.yml` linux / windows | 编、硬拷进 bundle、拿 bundle 里那份跑真 FFI 测试 |
-| `main.yml` build / unit-tests、`server-gate.yml`、`golden-tests.yml` | 经 `.github/actions/setup-fushi-compute` 先编库并导出 `FUSHI_COMPUTE_LIB` |
+| `main.yml` build / unit-tests / affected-tests、`release.yml` tests、`server-gate.yml`、`golden-tests.yml`、`ci-config-gate.yml` | 经 `.github/actions/host-test-libs` 备库并导出 `FUSHI_COMPUTE_LIB`（与其它主机测试库一起，清单读登记表） |
 
-`.github/actions/setup-fushi-compute`：Rust / cargo-ndk 版本取 `native-store-names/names.sh` 的
-`P2P_RUST` / `CARGO_NDK`，按 runner 平台编库并把 `FUSHI_COMPUTE_LIB` 写进后续步骤（可选同时编
-Android ABI）。守卫 `fushi/test/build/fushi_compute_hard_dependency_guard_test.dart`。
+`.github/actions/host-test-libs`：跑 `flutter test` 的 job 统一用它。读登记表 `native/crates.json` 的
+`host_test_lib`（服务端 job 带 `server: 'true'`），按 runner 平台逐个编出并导出 `<CRATE>_LIB`；Rust 版本取
+`native-store-names/names.sh` 的 `P2P_RUST`。Android 的 `.so` 由 `.github/actions/android-native-libs` 备。
+`.github/actions/setup-fushi-compute` 只剩本 crate 自己的门（`native-compute-gate.yml` 的 arm64 字幕逐位
+一致性 job）在用。守卫 `fushi/test/build/native_crate_registry_guard_test.dart`。
 
 ## 本地开发前提
 

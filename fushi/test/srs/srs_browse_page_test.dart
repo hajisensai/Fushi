@@ -8,9 +8,10 @@ import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_views.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -39,12 +40,13 @@ import 'package:fushi_srs/fushi_srs.dart'
         SrsCustomStudyState,
         SrsDeckTree,
         SrsSourceRef,
-        SrsTemplateDef,
-        kFushiFsrsLibEnv;
+        SrsTemplateDef;
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 每个测试一个可拨的时钟：笔记的新建时间确定、互不相同（默认排序按它）。
 SrsTestClock _clock = SrsTestClock();
@@ -86,10 +88,26 @@ class _ColumnsPrefAppModel extends SrsTestAppModel {
   String columns = '';
 
   @override
-  String get srsBrowseTableColumns => columns;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ColumnsPrefAppModelPrefs
+            ? prefsRepo
+            : _ColumnsPrefAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_ColumnsPrefAppModel] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _ColumnsPrefAppModelPrefs extends SrsTestAppModelPrefs {
+  _ColumnsPrefAppModelPrefs(super.base, this._app);
+
+  final _ColumnsPrefAppModel _app;
 
   @override
-  Future<void> setSrsBrowseTableColumns(String value) async => columns = value;
+  String get srsBrowseTableColumns => _app.columns;
+
+  @override
+  Future<void> setSrsBrowseTableColumns(String value) async =>
+      _app.columns = value;
 }
 
 /// 加一条带出处的 Lapis 笔记。
@@ -144,10 +162,12 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel appModel = app ?? SrsTestAppModel();
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => appModel),
+        ...srsTestDonationOverrides,
         srsStoreProvider.overrideWith((Ref ref) async => store),
         ...overrides,
         srsCardFaceBuilderProvider.overrideWithValue(
@@ -156,19 +176,18 @@ Future<void> _pump(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
-            glass: FushiGlassMaterial.off,
-            glassDesign: apple,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: apple,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: page,
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: page,
         ),
       ),
     ),
@@ -228,13 +247,7 @@ Future<String> _addIn(
   return id;
 }
 
-void _expectNativeSearch() => expect(
-  FushiFsrs.isAvailable,
-  isTrue,
-  reason:
-      'fushi_fsrs native library not loadable: build it with '
-      'native/fushi_fsrs/build_*.{ps1,sh} and set $kFushiFsrsLibEnv',
-);
+void _expectNativeSearch() => FushiFsrs.instance;
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -248,13 +261,7 @@ void main() {
       WidgetTester tester,
     ) async {
       // 搜索求值只有 Rust 实现（native/fushi_fsrs/src/search.rs）：库缺失直接判红，不 skip。
-      expect(
-        FushiFsrs.isAvailable,
-        isTrue,
-        reason:
-            'fushi_fsrs native library not loadable: build it with '
-            'native/fushi_fsrs/build_*.{ps1,sh} and set $kFushiFsrsLibEnv',
-      );
+      FushiFsrs.instance;
       final SrsDbStore store = await _openStore(tester);
       await _add(tester, store, '食べる', 'to eat');
       await _add(tester, store, '飲む', 'to drink');

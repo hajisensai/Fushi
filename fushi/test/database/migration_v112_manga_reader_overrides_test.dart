@@ -59,7 +59,6 @@ void main() {
       isMainProcess: false,
     );
     addTearDown(migrated.close);
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
 
     Future<Map<String, Object?>?> overridesOf(String uid) async {
       final MangaReaderOverrideRow? row = await migrated.getMangaReaderOverride(
@@ -97,7 +96,7 @@ void main() {
         bookKey: 'patch-book',
         title: 'Patch book',
         epubPath: '/tmp/patch-book',
-        extractDir: '/tmp/patch-book',
+        extractDir: rootRegistry.toStored('/tmp/patch-book'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,

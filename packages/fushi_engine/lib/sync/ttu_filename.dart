@@ -154,6 +154,14 @@ int? parseProgressTimestamp(String fileName) {
   return int.tryParse(parts[3]);
 }
 
+/// 统计文件名（[statisticsFileName]）里的时间戳：文件内各行 `lastStatisticModified` 取大。
+int? parseStatisticsTimestamp(String fileName) {
+  if (!fileName.startsWith('statistics_')) return null;
+  final List<String> parts = fileName.split('_');
+  if (parts.length < 5) return null;
+  return int.tryParse(parts[3]);
+}
+
 /// 从封面文件字节的 magic bytes 推断 MIME type 和扩展名。
 ({String mimeType, String extension}) detectCoverFormat(List<int> bytes) {
   if (bytes.length >= 4) {

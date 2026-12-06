@@ -14,6 +14,7 @@ import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart'
     show galAttachedMeasuredSourceScreenOcr;
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 /// OCR 游戏模式的会话集成（拍板台 v5GSgDau9u / BUG-5083）：不注入、音频走系统回录且不算
 /// 降级、OCR 行以 screenOcr 来源进台词流并参与渐进折叠、停止监听停泵并退出 OCR 模式。
@@ -333,9 +334,8 @@ void main() {
     );
     final GalOcrLineSource ocr = source;
     unawaited(controller.startAttachedCapture(window));
-    for (int i = 0; i < 200 && injections.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    // 屏障：切到附着捕获先停 OCR 泵、退出 OCR 模式，之后才注入。
+    await untilReal(() => injections.isNotEmpty, what: 'injections.isNotEmpty');
     expect(ocr.isRunning, isFalse);
     expect(controller.state.isOcrMode, isFalse);
     await controller.stopCapture();

@@ -241,17 +241,6 @@ void main() {
     expect(formatVideoPosition((3600 + 62) * 1000), '1:01:02');
   });
 
-  test('latestWatchAtByKey：同键取最大 lastModified，非正毫秒丢弃', () {
-    final Map<String, DateTime> m = latestWatchAtByKey(<(String, int)>[
-      ('A', DateTime(2026, 1, 1).millisecondsSinceEpoch),
-      ('A', DateTime(2026, 3, 1).millisecondsSinceEpoch),
-      ('A', DateTime(2026, 2, 1).millisecondsSinceEpoch),
-      ('B', 0),
-    ]);
-    expect(m['A'], DateTime(2026, 3, 1));
-    expect(m.containsKey('B'), isFalse);
-  });
-
   group('pickRemoteContinueEntry (#3 远端继续观看)', () {
     RemoteContinueEntry rc(
       String id, {

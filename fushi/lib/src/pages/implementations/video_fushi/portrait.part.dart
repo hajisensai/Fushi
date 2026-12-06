@@ -13,10 +13,20 @@ part of '../video_fushi_page.dart';
 extension _VideoPortrait on _VideoFushiPageState {
   /// 「记住每部作品的方向」恢复出来的方向；开关关着 / 没记过时 null。
   VideoOrientationLock? get _rememberedOrientation {
-    if (!appModel.videoRememberOrientation) return null;
-    return VideoOrientationLock.fromRemembered(
-      appModel.videoOrientationForWork(_activeBookUid),
+    if (!appModel.prefsRepo.videoRememberOrientation) return null;
+    return _rememberedOrientationLock;
+  }
+
+  /// 读这部作品记住的方向（逐条播放设置表）并重新锁方向。视频就绪时调：作品 uid
+  /// 此时已定（换集也走这里）。
+  Future<void> _refreshRememberedOrientation() async {
+    final String bookUid = _activeBookUid;
+    final String? stored = await _playbackSettings.orientation(bookUid);
+    if (!mounted || bookUid != _activeBookUid) return;
+    _rememberedOrientationLock = VideoOrientationLock.fromRemembered(
+      stored ?? '',
     );
+    await _applyVideoOrientationLock();
   }
 
   /// 视频尺寸出来 / 变了（换集、换源）时记下宽高比：竖屏版式据此判断竖版视频，
@@ -38,7 +48,7 @@ extension _VideoPortrait on _VideoFushiPageState {
   /// 偏好仓库通知：只在「竖屏时显示字幕列表」真变了时重建（仓库任何键变都会通知）。
   void _onPortraitPrefsChanged() {
     if (!mounted) return;
-    final bool value = appModel.videoPortraitSubtitleList;
+    final bool value = appModel.prefsRepo.videoPortraitSubtitleList;
     if (value == _portraitSubtitleListPref) return;
     _rebuild(() => _portraitSubtitleListPref = value);
   }
@@ -57,12 +67,10 @@ extension _VideoPortrait on _VideoFushiPageState {
       screenIsPortrait: _screenIsPortrait(context),
     );
     _orientationOverride = target;
-    if (appModel.videoRememberOrientation) {
+    if (appModel.prefsRepo.videoRememberOrientation) {
+      _rememberedOrientationLock = target;
       unawaited(
-        appModel.setVideoOrientationForWork(
-          _activeBookUid,
-          target.storageValue,
-        ),
+        _playbackSettings.setOrientation(_activeBookUid, target.storageValue),
       );
     }
     _pokeControlsVisible();
@@ -110,7 +118,7 @@ extension _VideoPortrait on _VideoFushiPageState {
       key: const ValueKey<String>('video-portrait-layout'),
       kind: kind,
       videoAspectRatio: _videoAspectRatio,
-      video: _webMode ? _wrapWebVideoSurface(video) : video,
+      video: _driver.wrapVideoSurface(video),
       currentCue: VideoPortraitCurrentCue(
         listenable: controller,
         currentCue: () => controller.currentCue,

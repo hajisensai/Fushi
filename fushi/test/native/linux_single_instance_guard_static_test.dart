@@ -51,7 +51,7 @@ void main() {
         'my_application_command_line;',
       ),
     );
-    expect(app, contains('"app.fushi/external_video"'));
+    expect(app, contains('fushi_channels::kExternalVideo'));
     expect(app, contains('"openExternalVideo"'));
     expect(app, contains('gtk_window_present(self->window);'));
     expect(

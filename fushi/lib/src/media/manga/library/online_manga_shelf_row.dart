@@ -94,7 +94,7 @@ Future<EpubBookRow> insertOnlineMangaShelfRow(
       author: Value<String?>(author),
       coverPath: Value<String?>(coverPath),
       epubPath: epubPath,
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: entry.chapters.length,
       chaptersJson: onlineMangaChaptersJson(entry.chapters),
       sourceMetadata: Value<String?>(sourceMetadata ?? entry.encode()),

@@ -21,7 +21,6 @@ import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -29,10 +28,9 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-/// MD3 底部让给悬浮新建按钮的高度：常规 FAB 56dp + Scaffold 的 FAB 外边距
-/// （上下各一份 [kFloatingActionButtonMargin]），末行才不被悬浮按钮压住。
-/// FAB 几何是组件尺寸而非间距令牌，集中在这一处具名常量里。
-const double _kMd3FabClearance = 56 + kFloatingActionButtonMargin * 2;
+import 'package:fushi/src/utils/components/fushi_primary_action.dart';
+import 'package:fushi/src/utils/components/fushi_manage_list.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 const List<int> kTagPresetColors = [
   0xFFEF5350, // red
@@ -305,10 +303,16 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    // 行首标签徽记的占位宽：M3E 40 的彩色圆角方，Apple 与行首图标同宽的色点列。
-    final double leadingWidth = apple ? metrics.leadingIconSize : 40;
+    final FushiManageRowMetrics rowStyle = FushiManageRowMetrics.of(context);
+    final double leadingWidth = rowStyle.leadingWidth;
+    final FushiPrimaryAction create = FushiPrimaryAction(
+      icon: FushiIcons.add,
+      label: t.tag_new,
+      tooltip: t.tag_new,
+      navBarKey: const ValueKey<String>('tag-management-create'),
+      onPressed: _createTag,
+    );
     final String query = _search.text;
     // 搜索态不能拖排（可见序 ≠ 全表序），只列匹配项。
     final bool searching = query.trim().isNotEmpty;
@@ -369,7 +373,7 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
                 onLongPressStart: (LongPressStartDetails d) =>
                     _showTagMenu(tag, d.globalPosition),
                 child: FushiListItem(
-                  minHeight: apple ? null : 64,
+                  minHeight: rowStyle.minHeight,
                   leading: SizedBox(
                     width: leadingWidth,
                     child: Center(
@@ -433,9 +437,12 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _TagSummaryCard(
+          FushiCountSummaryBlock(
             count: _tags.length,
-            tagged: _bookCounts.values.fold<int>(0, (int a, int b) => a + b),
+            title: t.tag_manage_count(n: _tags.length),
+            subtitle:
+                '${t.tag_book_count(count: _bookCounts.values.fold<int>(0, (int a, int b) => a + b))} · '
+                '${t.tag_manage_reorder_hint}',
           ),
           SizedBox(height: tokens.spacing.gap * 1.5),
           FushiSearchField(
@@ -458,8 +465,8 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
         tokens.spacing.page,
         MediaQuery.paddingOf(context).top,
         tokens.spacing.page,
-        // MD3 底部留出 FAB 的位置；Apple 新建在页头，不必留。
-        tokens.spacing.gap + (apple ? 0 : _kMd3FabClearance),
+        // 底部给主操作 FAB 让位（Apple 新建在页头，不必留）。
+        tokens.spacing.gap + create.bottomClearance(context),
       );
 
       if (!_loaded) {
@@ -530,100 +537,10 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
 
     return FushiPageScaffold(
       title: t.tag_manage_title,
-      actions: <Widget>[
-        // 新建入口按设计系统各取原生位置：Apple = 页头右上角「+」玻璃圆钮
-        // （iOS / macOS 列表页的添加动作在导航栏），MD3 = 右下 FAB。
-        if (apple)
-          FushiIconButtonControl(
-            key: const ValueKey<String>('tag-management-create'),
-            icon: const FushiIcon(FushiIcons.add),
-            tooltip: t.tag_new,
-            onPressed: _createTag,
-          ),
-      ],
-      floatingActionButton: apple
-          ? null
-          : FushiFab(
-              // M3E：扩展 FAB（图标 + 文字），主操作一眼可见。
-              onPressed: _createTag,
-              tooltip: t.tag_new,
-              icon: const FushiIcon(FushiIcons.add),
-              label: Text(t.tag_new),
-            ),
+      // 新建是本页主操作：按设计系统各取原生位置（[FushiPrimaryAction]）。
+      actions: create.navBarActions(context),
+      floatingActionButton: create.fab(context),
       body: Builder(builder: buildBody),
-    );
-  }
-}
-
-/// 页首摘要色块（M3E）：饱和 primaryContainer 大色块 + Display 级大号数字（标签
-/// 数）+ 已打标签条目数与拖排提示。Apple 不铺色块，只留文字层级。
-class _TagSummaryCard extends StatelessWidget {
-  const _TagSummaryCard({required this.count, required this.tagged});
-
-  final int count;
-  final int tagged;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
-    final bool eink = isEinkTheme(context);
-    final bool plain = apple || eink;
-    final Color fill = plain
-        ? Colors.transparent
-        : theme.colorScheme.primaryContainer;
-    final Color fg = plain
-        ? theme.colorScheme.onSurface
-        : theme.colorScheme.onPrimaryContainer;
-    return Container(
-      padding: EdgeInsets.all(apple ? tokens.spacing.gap : tokens.spacing.card),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: FushiM3eShape.containerLargeRadius,
-        border: eink ? Border.all(color: theme.colorScheme.outline) : null,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          Text(
-            '$count',
-            style:
-                (apple
-                        ? theme.textTheme.headlineMedium
-                        : theme.textTheme.displayMedium)
-                    ?.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w800,
-                      height: 1,
-                    ),
-          ),
-          SizedBox(width: tokens.spacing.gap * 1.5),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  t.tag_manage_count(n: count),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  '${t.tag_book_count(count: tagged)} · '
-                  '${t.tag_manage_reorder_hint}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: tokens.type.listSubtitle.copyWith(
-                    color: fg.withValues(alpha: 0.78),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -716,15 +633,21 @@ class _TagBadge extends StatelessWidget {
     final Color edge = Theme.of(
       context,
     ).colorScheme.onSurface.withValues(alpha: 0.12);
-    if (isGlassDesign(context) || isEinkTheme(context)) {
-      // 共享色块原语的圆点形态（不可点，没有水波 / 焦点）。
-      return FushiColorSwatch(
-        color: color,
-        size: 12,
-        shape: FushiColorSwatchShape.dot,
-        borderColor: edge,
-      );
-    }
+    // 共享色块原语的圆点形态（不可点，没有水波 / 焦点）：Apple 与墨水屏。
+    final Widget dot = FushiColorSwatch(
+      color: color,
+      size: 12,
+      shape: FushiColorSwatchShape.dot,
+      borderColor: edge,
+    );
+    return FushiSkinSwitch(
+      apple: (_) => dot,
+      material: (BuildContext context) =>
+          isEinkTheme(context) ? dot : _buildSquare(context, edge),
+    );
+  }
+
+  Widget _buildSquare(BuildContext context, Color edge) {
     final String trimmed = name.trim();
     final String initial = trimmed.isEmpty
         ? '#'
@@ -755,29 +678,31 @@ class TagDeleteConfirmationDialog extends StatelessWidget {
   final String tagName;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
     // Apple 设计系统（isGlassDesign）：纯文字确认 = iOS / macOS alert（标题与
     // 正文居中、底部两枚等宽填充胶囊，取消中性灰、删除红字），走
     // [FushiAlertDialog] 的 alert 形态；M3E 保持原来的表单式对话框不变。
-    if (isGlassDesign(context)) {
-      return FushiAlertDialog(
-        title: Text(t.dialog_delete),
-        content: Text(t.tag_delete_confirm(name: tagName)),
-        actions: <Widget>[
-          adaptiveDialogAction(
-            context: context,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(t.dialog_cancel),
-          ),
-          adaptiveDialogAction(
-            context: context,
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(t.dialog_delete),
-          ),
-        ],
-      );
-    }
+    apple: (BuildContext context) => FushiAlertDialog(
+      title: Text(t.dialog_delete),
+      content: Text(t.tag_delete_confirm(name: tagName)),
+      actions: <Widget>[
+        adaptiveDialogAction(
+          context: context,
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(t.dialog_cancel),
+        ),
+        adaptiveDialogAction(
+          context: context,
+          isDestructiveAction: true,
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(t.dialog_delete),
+        ),
+      ],
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 
     return FushiDialogFrame(

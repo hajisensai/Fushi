@@ -20,8 +20,7 @@ import 'package:fushi/src/sync/fushi_api_server.dart';
 import 'package:fushi/src/sync/yomitan_tokenize_adapter.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
-class _FakeLookup
-    implements FushiRemoteLookupService, FushiRemotePopupLookupService {
+class _FakeLookup implements FushiRemoteLookupService {
   String? lastTerm;
   int fullLookupCount = 0;
   int popupLookupCount = 0;
@@ -32,6 +31,22 @@ class _FakeLookup
   /// true = 查不到任何词条（两条查词路径都回 null）。
   bool noMatch = false;
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async => query.popupOnly
+      ? LookupOutcome(
+          popup: await searchDictionaryPopup(
+            term: query.rawTerm,
+            wildcards: query.wildcards,
+            maximumTerms: query.maxTerms,
+          ),
+        )
+      : LookupOutcome.ofResult(
+          await searchDictionary(
+            term: query.rawTerm,
+            wildcards: query.wildcards,
+            maximumTerms: query.maxTerms,
+          ),
+        );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -40,12 +55,12 @@ class _FakeLookup
     fullLookupCount++;
     lastTerm = term;
     if (noMatch) return null;
-    final DictionarySearchResult r = DictionarySearchResult(searchTerm: term);
-    r.popupJson = '{"html":"<b>$term</b>"}';
-    return r;
+    return DictionarySearchResult(
+      searchTerm: term,
+      entries: <DictionaryEntry>[DictionaryEntry(word: term, meaning: 'm')],
+    );
   }
 
-  @override
   Future<RemoteDictionaryPopupLookup?> searchDictionaryPopup({
     required String term,
     required bool wildcards,
@@ -218,13 +233,14 @@ void main() {
       BrowserVideoStudyActivitySink? onExtensionStudyActivity,
       ExtensionFavoriteHandler? onExtensionFavorite,
       ExtensionVideoFavoriteHandler? onExtensionVideoFavorite,
+      bool withMining = true,
     }) async {
       lookup = _FakeLookup();
       mining = _FakeMining();
       server = FushiApiServer(
         port: 0, // ephemeral
         lookupService: lookup,
-        miningService: mining,
+        miningService: withMining ? mining : null,
         tokenizer: tok,
         themeColorsProvider: themeColorsProvider,
         audioSourcesProvider: audioSourcesProvider,
@@ -908,6 +924,31 @@ void main() {
       expect((await _json(resp))['url'], isNull);
       expect(lookup.lastAudioExpression, isNull);
     });
+
+    // 本服务器没有端点表：「制卡没接」由它自己的分发判一遍（共享正文 RemoteLookupRoutes 只收非空
+    // service）。回包是扩展协议既有的 404 文本，先于读请求体。
+    test(
+      '制卡没接：/api/mine、/api/mine/forward、/api/anki/note-type/* → 404 Mining off',
+      () async {
+        await startServer(apiKey: 'k123', withMining: false);
+        for (final String path in <String>[
+          '/api/mine',
+          '/api/mine/forward',
+          '/api/anki/note-type/read',
+          '/api/anki/note-type/styling',
+          '/api/anki/note-type/templates',
+        ]) {
+          final HttpClientResponse resp = await _post(
+            server.port,
+            path,
+            <String, dynamic>{},
+            auth: _basic('k123'),
+          );
+          expect(resp.statusCode, 404, reason: path);
+          expect(await resp.transform(utf8.decoder).join(), 'Mining off');
+        }
+      },
+    );
 
     test('/api/lookup/audio/file 未知 id → 404', () async {
       await startServer(apiKey: 'k123');

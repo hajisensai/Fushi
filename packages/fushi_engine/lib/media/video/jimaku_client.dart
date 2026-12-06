@@ -279,6 +279,48 @@ int? parseSubtitleEpisode(String fileName) {
   return parseVideoFilename(stem).episode;
 }
 
+/// 一个 entry 对象 → [JimakuEntry]；没有整数 id 为 null。列表响应与单条目响应
+/// （[parseJimakuEntry]）共用这一份字段口径。
+JimakuEntry? _jimakuEntryFromJson(Map<dynamic, dynamic> e) {
+  final dynamic id = e['id'];
+  if (id is! int) return null;
+  final String primaryName = (e['name'] as String?)?.trim() ?? '';
+  final String englishName = (e['english_name'] as String?)?.trim() ?? '';
+  final String japaneseName = (e['japanese_name'] as String?)?.trim() ?? '';
+  final String tmdbId = (e['tmdb_id'] as String?)?.trim() ?? '';
+  return JimakuEntry(
+    id: id,
+    name: primaryName.isNotEmpty
+        ? primaryName
+        : englishName.isNotEmpty
+        ? englishName
+        : japaneseName.isNotEmpty
+        ? japaneseName
+        : '#$id',
+    anilistId: e['anilist_id'] as int?,
+    tmdbId: tmdbId.isEmpty ? null : tmdbId,
+    japaneseName: japaneseName.isEmpty ? null : japaneseName,
+    englishName: englishName.isEmpty ? null : englishName,
+    flags: parseJimakuEntryFlags(e['flags']),
+  );
+}
+
+/// 解析 `/entries/<id>` 的单条目响应（JSON 对象）。形态不对抛
+/// [JimakuRequestException]（只给 [JimakuClient.getEntry] 的严格路径用）。
+JimakuEntry parseJimakuEntry(String body) {
+  final Object? json;
+  try {
+    json = jsonDecode(body);
+  } on FormatException {
+    throw const JimakuRequestException('invalid entry response');
+  }
+  final JimakuEntry? entry = json is Map ? _jimakuEntryFromJson(json) : null;
+  if (entry == null) {
+    throw const JimakuRequestException('invalid entry response');
+  }
+  return entry;
+}
+
 /// 解析 Jimaku entries 响应（JSON 数组）为 [JimakuEntry] 列表。
 /// 默认保留历史 fail-open 语义；provider 聚合层用 [strict] 区分「合法空数组」
 /// 与损坏响应。
@@ -299,8 +341,8 @@ List<JimakuEntry> parseJimakuEntries(String body, {bool strict = false}) {
         }
         continue;
       }
-      final dynamic id = e['id'];
-      if (id is! int) {
+      final JimakuEntry? entry = _jimakuEntryFromJson(e);
+      if (entry == null) {
         if (strict) {
           throw FormatException(
             'Jimaku entry at index $index has no integer id',
@@ -308,27 +350,7 @@ List<JimakuEntry> parseJimakuEntries(String body, {bool strict = false}) {
         }
         continue;
       }
-      final String primaryName = (e['name'] as String?)?.trim() ?? '';
-      final String englishName = (e['english_name'] as String?)?.trim() ?? '';
-      final String japaneseName = (e['japanese_name'] as String?)?.trim() ?? '';
-      final String tmdbId = (e['tmdb_id'] as String?)?.trim() ?? '';
-      out.add(
-        JimakuEntry(
-          id: id,
-          name: primaryName.isNotEmpty
-              ? primaryName
-              : englishName.isNotEmpty
-              ? englishName
-              : japaneseName.isNotEmpty
-              ? japaneseName
-              : '#$id',
-          anilistId: e['anilist_id'] as int?,
-          tmdbId: tmdbId.isEmpty ? null : tmdbId,
-          japaneseName: japaneseName.isEmpty ? null : japaneseName,
-          englishName: englishName.isEmpty ? null : englishName,
-          flags: parseJimakuEntryFlags(e['flags']),
-        ),
-      );
+      out.add(entry);
     }
     return out;
   } catch (e, stack) {
@@ -752,6 +774,22 @@ class JimakuClient {
       if (throwOnError) Error.throwWithStackTrace(e, stack);
       return const <JimakuEntry>[];
     }
+  }
+
+  /// 按 id 直取一个条目（`/entries/<id>`）：钉选条目（拍板台 `design-b3-n1-jimaku-pin`）
+  /// 不再按作品身份 / 标题搜，直接认这个条目。条目不存在（404）返回 null；其余失败与
+  /// 损坏响应抛 [JimakuRequestException]（调用方是要区分「没有」与「没问到」的字幕
+  /// 阶段，没有 fail-open 形态）。
+  Future<JimakuEntry?> getEntry(int entryId) async {
+    final http.Response res = await _get(Uri.parse('$_base/entries/$entryId'));
+    if (res.statusCode == 404) return null;
+    if (res.statusCode != 200) {
+      throw JimakuRequestException(
+        'get entry $entryId failed',
+        statusCode: res.statusCode,
+      );
+    }
+    return parseJimakuEntry(utf8.decode(res.bodyBytes, allowMalformed: true));
   }
 
   /// 列某条目下的字幕文件。

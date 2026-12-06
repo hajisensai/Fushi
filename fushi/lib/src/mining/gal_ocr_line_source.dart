@@ -13,7 +13,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -23,6 +22,7 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart'
     show galAttachedMeasuredSourceScreenOcr;
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 台词框在游戏窗口**客户区**里的位置，归一化到 0～1（窗口缩放 / 换分辨率后仍对得上）。
 @immutable
@@ -621,7 +621,7 @@ class GalOcrLineSource {
     int address,
     Uint8List png,
     GalOcrRegion region,
-  ) => Isolate.run(
+  ) => runIsolateWithRoots(
     () => FfcOcrLineTracker.feedPngAt(
       address,
       png,

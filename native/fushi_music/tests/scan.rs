@@ -40,7 +40,8 @@ fn scan_root(root: &str, max: u32, known: Option<Vec<u8>>) -> Vec<(bool, Vec<Rec
             status::OK
         );
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        ffm_free_bytes(ptr, len);
+        // Safety: ptr / len 原样来自本库刚交出的缓冲区，只释放这一次。
+        unsafe { ffm_free_bytes(ptr, len) };
         let (done, records) = wire::decode_batch(&bytes).expect("batch decodes");
         batches.push((done, records));
         if done {
@@ -120,9 +121,10 @@ fn tracks(batches: &[(bool, Vec<Record>)]) -> Vec<TrackRecord> {
 }
 
 #[test]
-fn abi_version_is_three() {
-    // 3：批次格式加了播放列表记录（kind 4）与 ffm_playlist_parse（2：远程封面记录与远程扫描游标）。
-    assert_eq!(ffm_abi_version(), 3);
+fn abi_version_is_four() {
+    // 4：状态码并进全库同一套（专属码挪进 -200..=-299）；3：批次格式加了播放列表记录（kind 4）与
+    // ffm_playlist_parse（2：远程封面记录与远程扫描游标）。
+    assert_eq!(ffm_abi_version(), 5);
 }
 
 #[test]
@@ -436,11 +438,9 @@ fn playlist_files_come_out_as_playlist_records_with_resolved_entries() {
         std::fs::copy(Path::new(ROOT).join("Album A").join(name), album.join(name)).unwrap();
     }
     std::fs::create_dir_all(dir.join("Lists")).unwrap();
-    std::fs::write(
-        dir.join("Lists").join("mix.m3u8"),
-        "#EXTM3U\n#PLAYLIST:Mix\n../Album A/02 Second Song.mp3\n../Album A/01 First Song.flac\n",
-    )
-    .unwrap();
+    let list_text =
+        "#EXTM3U\n#PLAYLIST:Mix\n../Album A/02 Second Song.mp3\n../Album A/01 First Song.flac\n";
+    std::fs::write(dir.join("Lists").join("mix.m3u8"), list_text).unwrap();
 
     let root = dir.to_string_lossy().into_owned();
     let records: Vec<Record> = scan_root(&root, 256, None)
@@ -458,7 +458,16 @@ fn playlist_files_come_out_as_playlist_records_with_resolved_entries() {
     let playlists: Vec<_> = records
         .iter()
         .filter_map(|r| match r {
-            Record::Playlist { path, playlist, .. } => Some((path.clone(), playlist.clone())),
+            Record::Playlist {
+                path,
+                size,
+                playlist,
+                ..
+            } => {
+                // 列表文件字节数随记录报回（app 自动导入歌单判「文件变了没」的指纹）。
+                assert_eq!(*size, list_text.len() as i64);
+                Some((path.clone(), playlist.clone()))
+            }
             _ => None,
         })
         .collect();
