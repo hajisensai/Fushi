@@ -226,6 +226,7 @@ class _SrsKanjiStrokeTilesState extends ConsumerState<SrsKanjiStrokeTiles>
                 ),
                 onActivate: () => _replay(i),
                 child: AnimatedBuilder(
+                  key: ValueKey<String>('srs-kanji-stroke-anim-$i'),
                   animation: _controllers[i],
                   builder: (BuildContext context, Widget? _) => CustomPaint(
                     size: Size.square(s.size),
