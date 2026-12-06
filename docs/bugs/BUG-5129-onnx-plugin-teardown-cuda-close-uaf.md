@@ -12,3 +12,5 @@
   - 原生测试由 `.github/workflows/native-onnx-plugin-gate.yml` 在 PR 上跑（改 `windows/src/async_dispatch.*` 或 `windows/test/**` 时触发；MSVC x64 `/W4 /WX`，修后版必须绿、`/DFUSHI_TEARDOWN_LEGACY` 版必须红，防止测试退化成永远绿）。Impl 本身依赖 Flutter wrapper 与 ORT 头，不能在测试里直接实例化，所以原生测试测的是复刻的接线 + 真原语。
   - 排空语义沿用原状：退出时已排队的推理 / 关会话任务会跑完再退出；投回平台线程的回复在消息窗口销毁后被丢弃（不调用），与修前一致。
   - 真机（引擎退出瞬间恰有 CUDA 关会话在途）未复测。
+
+- **2026-12 后续（BUG-5667 / 拍板台 design-arch-L3）**：桌面三端 ONNX 已切到 dart:ffi 后端 `fushi_asr_onnx_ffi`，vendored `flutter_onnxruntime` 的 Windows / Linux / macOS 原生树与对应 delta、本条引用的插件源码守卫 / 原生门已删；同一能力在上游 `packages/asr_onnx_ffi` 由等价单测覆盖，桌面后端不变式见 `fushi/test/onnx/onnx_desktop_ffi_backend_guard_test.dart`。

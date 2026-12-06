@@ -17,7 +17,7 @@ import 'dart:typed_data';
 
 import 'package:fushi/src/mining/galgame_audio_encode.dart' show PcmFormat;
 import 'package:fushi/src/mining/galgame_audio_source.dart' show GalAudioSlice;
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
+import 'package:fushi/src/onnx/onnx_backend.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
 import 'package:path/path.dart' as p;
@@ -160,7 +160,7 @@ class SileroGalLoopbackVadScorers {
 
   Future<asr.OnnxSession> _createSession() async {
     final File model = await _ensureModel();
-    return OrtOnnxSessionFactory().createSession(
+    return buildAppOnnxSessionFactory().createSession(
       model.path,
       providers: const <asr.OnnxExecutionProvider>[
         asr.OnnxExecutionProvider.cpu,

@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart' show CudaDevice;
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
 import 'package:fushi/src/model_assets/app_model_assets.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';

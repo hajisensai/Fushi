@@ -1,5 +1,10 @@
-// 守卫：flutter_onnxruntime vendored fork 必须在 **五端**（含 Apple）都接上
-// native，且 Apple 端走 CocoaPods、部署目标与 podspec 下限严格对齐。
+// 守卫：flutter_onnxruntime vendored fork 只服务**移动端**（android / ios），
+// iOS 走 CocoaPods；macOS 不再经插件，而由 app 的 FFI 后端（fushi_asr_onnx_ffi）
+// 绑定 Podfile 直接拉的 onnxruntime-c pod。Apple 部署目标与 pod 下限严格对齐。
+//
+// 2026-12（拍板台 design-arch-L3 / BUG-5667）：桌面三端 ONNX 切到 dart:ffi 后端，
+// fork 删掉 windows / linux / macos 三个插件平台；桌面侧的不变式在
+// fushi/test/onnx/onnx_desktop_ffi_backend_guard_test.dart。
 //
 // 背景（本守卫 2026-08-14 整个反转）：
 //
@@ -106,21 +111,15 @@ void main() {
   final forkDir = Directory('${root.path}/third_party/flutter_onnxruntime');
   final forkPubspec = File('${forkDir.path}/pubspec.yaml');
 
-  group('flutter_onnxruntime fork 在五端（含 Apple）都接上 native', () {
-    test('vendored pubspec 声明 android/ios/linux/macos/windows 全部五端', () {
+  group('flutter_onnxruntime fork 只声明移动端（android / ios）', () {
+    test('vendored pubspec 恰好声明 android/ios，没有任何桌面平台', () {
       final text = forkPubspec.readAsStringSync();
       // 只截取 flutter.plugin.platforms 段，避免注释里出现 "macos" 造成误判。
       final idx = text.indexOf('platforms:');
       expect(idx, greaterThan(0), reason: 'pubspec 缺 plugin.platforms 段');
       final platformsSection = text.substring(idx);
 
-      for (final name in const <String>[
-        'android',
-        'ios',
-        'linux',
-        'macos',
-        'windows',
-      ]) {
+      for (final name in const <String>['android', 'ios']) {
         expect(
           _declaresPlatform(platformsSection, name),
           isTrue,
@@ -129,38 +128,44 @@ void main() {
               'MissingPluginException',
         );
       }
-    });
-
-    test('Apple 原生源码树存在（ios/ 与 macos/ 的 Swift 插件实现）', () {
-      for (final platform in const <String>['ios', 'macos']) {
-        final plugin = File(
-          '${forkDir.path}/$platform/flutter_onnxruntime/'
-          'Sources/flutter_onnxruntime/FlutterOnnxruntimePlugin.swift',
-        );
+      for (final name in const <String>['linux', 'macos', 'windows']) {
         expect(
-          plugin.existsSync(),
-          isTrue,
-          reason: '$platform 插件 Swift 实现缺失：${plugin.path}',
-        );
-      }
-    });
-
-    test('Apple 两端都没有 Package.swift —— 必须走 CocoaPods 而不是 SwiftPM', () {
-      // 这是整个方案的支点。一旦 re-vendor 把上游的 Package.swift 抄回来，
-      // Flutter 会改走 SwiftPM，onnxruntime-swift-package-manager 的
-      // `.macOS(.v14)` 会把整个 app 拖到 macOS 14，构建当场失败。
-      for (final platform in const <String>['ios', 'macos']) {
-        final manifest = File(
-          '${forkDir.path}/$platform/flutter_onnxruntime/Package.swift',
-        );
-        expect(
-          manifest.existsSync(),
+          _declaresPlatform(platformsSection, name),
           isFalse,
           reason:
-              '$platform/flutter_onnxruntime/Package.swift 必须删除，'
-              '否则 SwiftPM 会把部署目标拖到 macOS 14 / iOS 15',
+              '$name 走 fushi_asr_onnx_ffi（dart:ffi），插件不得再声明桌面平台'
+              '（否则两个后端并存、插件的 native 会话管理器重新被编进桌面包）',
         );
       }
+    });
+
+    test('iOS 原生源码树存在、桌面原生树已删', () {
+      final plugin = File(
+        '${forkDir.path}/ios/flutter_onnxruntime/'
+        'Sources/flutter_onnxruntime/FlutterOnnxruntimePlugin.swift',
+      );
+      expect(plugin.existsSync(), isTrue, reason: 'iOS 插件 Swift 实现缺失');
+      for (final platform in const <String>['linux', 'macos', 'windows']) {
+        expect(
+          Directory('${forkDir.path}/$platform').existsSync(),
+          isFalse,
+          reason: 'third_party/flutter_onnxruntime/$platform 必须删除',
+        );
+      }
+    });
+
+    test('iOS 没有 Package.swift —— 必须走 CocoaPods 而不是 SwiftPM', () {
+      // 这是整个方案的支点。一旦 re-vendor 把上游的 Package.swift 抄回来，
+      // Flutter 会改走 SwiftPM，onnxruntime-swift-package-manager 的
+      // 平台下限会把整个 app 的部署目标拖高，构建当场失败。
+      final manifest = File(
+        '${forkDir.path}/ios/flutter_onnxruntime/Package.swift',
+      );
+      expect(
+        manifest.existsSync(),
+        isFalse,
+        reason: 'ios/flutter_onnxruntime/Package.swift 必须删除',
+      );
     });
 
     test('workspace 根 pubspec 把 flutter_onnxruntime 接到 vendored fork', () {
@@ -184,41 +189,52 @@ void main() {
     const String kIosFloor = '15.1';
     const String kMacosFloor = '13.4';
 
-    test('fork 的 Apple podspec 声明 iOS $kIosFloor / macOS $kMacosFloor', () {
-      final ios = File(
-        '${forkDir.path}/ios/flutter_onnxruntime.podspec',
-      ).readAsStringSync();
-      expect(
-        ios,
-        contains("s.platform = :ios, '$kIosFloor'"),
-        reason: 'iOS podspec 下限漂移；onnxruntime-objc 1.23.0 要求 15.1',
-      );
+    test(
+      'iOS 插件 podspec 声明 iOS $kIosFloor；onnxruntime-c pod 声明 iOS / macOS 下限',
+      () {
+        final ios = File(
+          '${forkDir.path}/ios/flutter_onnxruntime.podspec',
+        ).readAsStringSync();
+        expect(
+          ios,
+          contains("s.platform = :ios, '$kIosFloor'"),
+          reason: 'iOS podspec 下限漂移；onnxruntime-objc 1.23.0 要求 15.1',
+        );
 
-      final macos = File(
-        '${forkDir.path}/macos/flutter_onnxruntime.podspec',
-      ).readAsStringSync();
-      expect(
-        macos,
-        contains("s.platform = :osx, '$kMacosFloor'"),
-        reason: 'macOS podspec 下限漂移；onnxruntime-objc 1.23.0 要求 13.4',
-      );
-    });
+        // macOS 的 ORT 来自 Podfile 直接拉的 onnxruntime-c pod（FFI 后端经本进程
+        // 符号绑定），它的下限就是 macOS 的下限。
+        final ortC = File(
+          '${root.path}/third_party/onnxruntime_pods/onnxruntime-c.podspec.json',
+        ).readAsStringSync();
+        expect(ortC, contains('"ios": "$kIosFloor"'));
+        expect(ortC, contains('"osx": "$kMacosFloor"'));
+      },
+    );
 
-    test('Apple podspec 都标 static_framework（use_frameworks! 下的硬要求）', () {
+    test('iOS 插件 podspec 标 static_framework（use_frameworks! 下的硬要求）', () {
       // onnxruntime-c / onnxruntime-objc 是静态二进制；不标 static_framework，
       // CocoaPods 会以 "transitive dependencies that include statically linked
       // binaries" 中止安装。上游没踩到是因为他们的 example 只走 SwiftPM。
-      for (final platform in const <String>['ios', 'macos']) {
-        final spec = File(
-          '${forkDir.path}/$platform/flutter_onnxruntime.podspec',
-        ).readAsStringSync();
-        expect(
-          spec,
-          contains('s.static_framework = true'),
-          reason: '$platform podspec 缺 static_framework，pod install 会中止',
-        );
-      }
+      final spec = File(
+        '${forkDir.path}/ios/flutter_onnxruntime.podspec',
+      ).readAsStringSync();
+      expect(
+        spec,
+        contains('s.static_framework = true'),
+        reason: 'ios podspec 缺 static_framework，pod install 会中止',
+      );
     });
+
+    test(
+      'macOS Podfile 直接拉 onnxruntime-c / onnxruntime-objc（FFI 后端的 ORT 来源）',
+      () {
+        final macosPodfile = File(
+          '${root.path}/fushi/macos/Podfile',
+        ).readAsStringSync();
+        expect(macosPodfile, contains("pod 'onnxruntime-c'"));
+        expect(macosPodfile, contains("pod 'onnxruntime-objc'"));
+      },
+    );
 
     test('Podfile 平台声明与 podspec 下限一致', () {
       final iosPodfile = File(
