@@ -1166,6 +1166,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/settings/mining_media_quality_guard_test.dart + test/utils/desktop_audio_clipper_test.dart',
   'cardCreation/Audio quality':
       'test/settings/mining_media_quality_guard_test.dart + test/utils/desktop_audio_clipper_test.dart',
+  // 拍板 KVaud-OVEf：句子音频编码格式（AAC / MP3）。写 prefsRepo（changed / persisted
+  // 可见），生效点是制卡时 ffmpeg 的编码器与产物扩展名（miningAudioFormat →
+  // sentenceAudioCodecArgs / extension），harness 里没有制卡链可探；格式 ↔ 编码器 ↔ 扩展名、
+  // 本机编码器探测落回 AAC、各制卡调用点只读同一出口都在专项测试里。
+  'cardCreation/Sentence audio format':
+      'test/mining/sentence_audio_format_test.dart + test/settings/mining_media_quality_guard_test.dart + test/utils/misc/sentence_audio_ffmpeg_routing_guard_test.dart',
   // 句子音频头/尾 padding：效果在裁剪区间（padSentenceRange），纯函数 + 偏好写穿 +
   // 两条制卡链调用点源码守卫都在专项测试里。
   // 在线视频制卡方式（后台 / 看完再制卡）：写 prefsRepo，生效点是视频页
@@ -1328,7 +1334,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // AppModel 起来前读到），故 harness 的 DB 往返探针看不到它的写入。生效点是
   // 「此后每一条埋点记不记」——由 video_diag_log_test 的门控用例（关着时 add
   // 一行都不进内存环、不建文件；开着时落盘并受 msg-level 过滤）直接咬住。
-  'system/Video & lookup diagnostics log':
+  'system/Video, manga OCR & lookup diagnostics log':
       'test/diagnostics/video_diag_log_test.dart',
   // 卡顿黑匣子 / 深度归因：与上面的调试日志同族，落裸 SharedPreferences（不进 prefsRepo，
   // harness 的 DB 往返探针看不到写入）；生效点是 JankBlackBox 此后记不记 / 记不记起点调用点，

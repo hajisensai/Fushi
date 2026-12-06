@@ -791,6 +791,16 @@ class AnotherPopupPart {
           'Native HTML card face: every fontSize: is the computed CSS font-size of the note\'s own card HTML (times the card zoom), and the <details> marker is 0.7x its summary\'s computed size; card content typography, not page chrome (same class as srs_fushi_card_view).',
       'lib/src/pages/implementations/srs/srs_html_layout_editor.dart':
           'Layout editor renders note content at the per-field user size scale (look.scale x body size); content typography, not page chrome.',
+      'lib/src/pages/implementations/srs/srs_kanji_stroke_tiles.dart':
+          'Kanji stroke-order tiles (PR #4988): the stroke numerals are painted '
+          'onto the tile canvas in KanjiVG viewBox units (109-unit grid, '
+          'scaled with the tile) — glyph content of the diagram, not page '
+          'chrome.',
+      'lib/src/utils/adaptive/page_title_style.dart':
+          'Page title style exit itself (PR #4460, FushiPageTitleStyle.applyTo): '
+          'it does not pick a size, it rescales the incoming factory '
+          'fontSize by the user page-title scale — the shared token every '
+          'page title routes through, same class as fushi_theme_factory.',
       'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
           'Review gesture diagram: the phone outline and the unbound-gesture '
           'chip are diagram content painted from the theme ColorScheme (the '
@@ -1577,6 +1587,10 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/srs/srs_html_layout_editor.dart': <String>{
         'fontSize:',
       },
+      'lib/src/pages/implementations/srs/srs_kanji_stroke_tiles.dart': <String>{
+        'fontSize:',
+      },
+      'lib/src/utils/adaptive/page_title_style.dart': <String>{'fontSize:'},
       'lib/src/media/music/lyrics/karaoke/karaoke_appearance.dart': <String>{
         'fontSize:',
       },
