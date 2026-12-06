@@ -1225,6 +1225,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
         (appModel.overrideDictionaryTheme ?? Theme.of(context)).brightness ==
         Brightness.dark;
     final Widget layer = DictionaryPopupLayer(
+      // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
+      shortcutRouting: DictionaryPopupShortcutRouting.stack,
+      // 弹窗持焦时它自己四个动作的键经回传桥交回 Dart（app 内 popup.js 的键盘判定是关的，
+      // BUG-5872），与本 mixin 建的嵌套层同一个入口（含对话框期间不落地的门）。
+      inputSpec: dictionaryPopupInputSpec,
+      onHostInputToken: routeDictionaryPopupHostInputToken,
       // TODO-1065：独立查词窗（popup_main 宿主 / 悬浮字幕外部弹窗）跑在透明浮动窗里，
       // 圆角卡由 Flutter FushiPopupSurface 画；令弹窗 WebView `<html>` 透明，消除
       // documentElement 不透明填充铺满整窗的泛白（in-app 与桌面 global-lookup 不受影响）。

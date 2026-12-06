@@ -6,12 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
 import 'package:fushi/src/media/video/web_video_session.dart'
-    show webVideoKeyBridgeScript;
+    show webVideoKeyBridgeScript, webVideoKeyBridgeTokens;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show kLyricsBridgedActions, kSpreadBridgedActions;
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart'
-    show srsReviewBridgeTokens;
+    show srsReviewBridgeTokens, srsReviewPopupBridgeTokens;
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
@@ -286,18 +286,32 @@ void main() {
     });
   });
 
-  group('正文 / 卡面键桥把弹窗的键交回 Dart', () {
-    final Set<ShortcutAction> popupActions = ShortcutAction.actionsForScope(
-      ShortcutScope.dictionaryPopup,
-    ).toSet();
+  group('正文 / 卡面键桥把弹窗的键交回 Dart（只在弹窗可见时截获）', () {
+    // 弹窗动作的键走各键桥的 `popupKeys`（只在有可见弹窗时截获），恒截获表里不许有：
+    // 平时截走就是从文档手里抢键。逐桥的拆分与开关推送在 popup_web_key_bridge_test。
+    final List<String> popupTokens = <String>[
+      keyN.serialize(),
+      keyP.serialize(),
+      keyR.serialize(),
+      ctrlEnter.serialize(),
+    ];
 
-    test('阅读器正文、歌词文档、漫画命令键桥的动作表含全部弹窗动作', () {
-      expect(kSpreadBridgedActions, containsAll(popupActions));
-      expect(kLyricsBridgedActions, containsAll(popupActions));
-      expect(kMangaCommandKeyActions, containsAll(popupActions));
+    test('阅读器正文、歌词文档、漫画命令键的恒截获动作表不含弹窗动作', () {
+      final Set<ShortcutAction> popupActions = ShortcutAction.actionsForScope(
+        ShortcutScope.dictionaryPopup,
+      ).toSet();
+      expect(kSpreadBridgedActions.toSet().intersection(popupActions), isEmpty);
+      expect(kLyricsBridgedActions.toSet().intersection(popupActions), isEmpty);
+      expect(
+        kMangaCommandKeyActions.toSet().intersection(popupActions),
+        isEmpty,
+      );
     });
 
     test('漫画：弹窗动作与输入动作一一对应', () {
+      final Set<ShortcutAction> popupActions = ShortcutAction.actionsForScope(
+        ShortcutScope.dictionaryPopup,
+      ).toSet();
       expect(kMangaPopupInputActions.keys.toSet(), popupActions);
       expect(
         kMangaPopupInputActions.values.toSet().length,
@@ -305,16 +319,28 @@ void main() {
       );
     });
 
-    test('网页视频页面键桥导出弹窗动作的键', () {
+    test('网页视频页面键桥：弹窗动作的键只在 popupKeys 里', () {
+      final ({List<String> keys, List<String> popupKeys}) t =
+          webVideoKeyBridgeTokens(userRegistry());
+      expect(t.popupKeys, containsAll(popupTokens));
+      expect(t.keys.toSet().intersection(popupTokens.toSet()), isEmpty);
       final String script = webVideoKeyBridgeScript(userRegistry());
       expect(script, contains(keyN.serialize()));
-      expect(script, contains(ctrlEnter.serialize()));
+      expect(script, contains('__fushiKeyBridgePopupKeys_'));
     });
 
-    test('复习页卡面键桥导出弹窗动作的键', () {
+    test('复习页卡面键桥：弹窗动作的键只在 popupKeys 里', () {
+      final FushiShortcutRegistry registry = userRegistry();
       expect(
-        srsReviewBridgeTokens(userRegistry()),
+        srsReviewPopupBridgeTokens(registry),
         containsAll(<String>[keyN.bridgeToken, ctrlEnter.bridgeToken]),
+      );
+      expect(
+        srsReviewBridgeTokens(registry).toSet().intersection(<String>{
+          keyN.bridgeToken,
+          ctrlEnter.bridgeToken,
+        }),
+        isEmpty,
       );
     });
   });

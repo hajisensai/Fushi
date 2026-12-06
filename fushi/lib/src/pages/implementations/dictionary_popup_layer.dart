@@ -810,6 +810,9 @@ Widget parkedRealmPopupLayer({
     child: DictionaryPopupLayer(
       result: kPopupSearchingPlaceholderResult,
       webViewKey: webViewKey,
+      // 停驻 realm 属于 controller 的栈：接管它的嵌套层同样是 stack，GlobalKey 搬家时
+      // 路由不变，不会在登记处进出一次。
+      shortcutRouting: DictionaryPopupShortcutRouting.stack,
       keepWebViewWarm: true,
       isDark: isDark,
       overrideFillColor: overrideFillColor,
@@ -1461,10 +1464,15 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onRefineQuery,
     this.refineSource = '',
     this.refineTokenizer = defaultLookupRefineTokenizer,
+    this.shortcutRouting = DictionaryPopupShortcutRouting.webView,
     super.key,
   });
 
   final DictionarySearchResult? result;
+
+  /// 透传给 [DictionaryPopupWebView.shortcutRouting]：谁把这层登记为查词弹窗动作的执行体。
+  /// controller 管的层传 [DictionaryPopupShortcutRouting.stack]。
+  final DictionaryPopupShortcutRouting shortcutRouting;
   final bool isSearching;
 
   /// 拍板台 Um72dWD9Cz（方案 B）：「查不到」时的词块 / 修改框换词入口
@@ -2298,8 +2306,9 @@ class DictionaryPopupLayer extends StatelessWidget {
       // 页面的 `window.lookupPending`：查询状态（宿主传入的 isSearching = 控制器条目
       // 状态）× 本层此刻是否在屏上。停驻 / seed / 复位 ⇒ false，页面不起循环加载动画；
       // 复用热槽激活查词 ⇒ true（占位单例不变也会推，见 DictionaryPopupWebView）。
+      final bool layerOnScreen = _PopupLayerVisibility.of(context);
       final bool lookupPending = popupLookupPending(
-        layerVisible: _PopupLayerVisibility.of(context),
+        layerVisible: layerOnScreen,
         isSearching: isSearching,
         result: result,
       );
@@ -2345,6 +2354,8 @@ class DictionaryPopupLayer extends StatelessWidget {
               onRenderError: onRenderError,
               inputSpec: inputSpec,
               onHostInputToken: onHostInputToken,
+              shortcutRouting: shortcutRouting,
+              layerOnScreen: layerOnScreen,
             ),
           ),
           // 搜索期且还没有词条时，用一层不透明主题色盖板（带进度条）盖住 WebView。

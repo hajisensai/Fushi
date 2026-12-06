@@ -1052,12 +1052,23 @@ const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
   // 「返回上一级」统一成 universal scope 的一个动作后，退书走的就是它；解析走阅读器
   // 分派计划，reader 排在 universal 之前 → 页面专属键优先。
   ShortcutAction.globalBack,
-  // 查词弹窗自己的四个动作（BUG-5872）：正文 / 歌词文档持焦时弹窗的键也要回到 Dart，
-  // 解析走阅读器计划，弹窗可见时覆盖层先命中（[_executeShortcutAction] 在弹窗上执行）。
-  ShortcutAction.popupNextEntry,
-  ShortcutAction.popupPrevEntry,
-  ShortcutAction.popupMineEntry,
-  ShortcutAction.popupPlayAudio,
+];
+
+/// spread / 歌词文档键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5872：文档持焦时
+/// 弹窗的键也要回到 Dart，解析走阅读器计划，弹窗可见时覆盖层先命中，
+/// [_executeShortcutAction] 在弹窗上执行）。**只在有可见弹窗时**截获（页面用
+/// [DictionaryPopupKeyBridgeSync] 推开关）：平时这些键只对弹窗有意义，截走就是白白吞掉
+/// 文档的按键。导出规则同 [spreadKeyBridgeTokens]（裸 Space 恒排除），已在同一座桥
+/// 恒截获表 [alwaysTokens] 里的不重复。
+List<String> readerPopupKeyBridgeTokens(
+  FushiShortcutRegistry registry, {
+  required List<String> alwaysTokens,
+}) => <String>[
+  for (final String token in spreadKeyBridgeTokens(
+    registry,
+    actions: ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
+  ))
+    if (!alwaysTokens.contains(token)) token,
 ];
 
 /// 把 `onSpreadKey` / `onLyricsKey` 回传的 [binding] 解析成动作：与 Flutter 焦点路径
@@ -1483,6 +1494,22 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     with WidgetsBindingObserver
     implements ReaderAudiobookView, DictionaryCaretHost {
   InAppWebViewController? _controller;
+
+  /// spread / 歌词文档键桥里弹窗动作的键只在有可见查词弹窗时截获
+  /// （[readerPopupKeyBridgeTokens]）：开关跟随登记处推进两个 WebView 的当前文档，
+  /// 新文档就绪时补推（`_onSpreadReady` / `_onLyricsDocumentReady`）。
+  late final DictionaryPopupKeyBridgeSync _popupKeySync =
+      DictionaryPopupKeyBridgeSync(
+        evaluate: (String source) async {
+          for (final InAppWebViewController? c in <InAppWebViewController?>[
+            _controller,
+            _lyrics.controller,
+          ]) {
+            await c?.evaluateJavascript(source: source);
+          }
+          return null;
+        },
+      );
 
   /// 查词弹窗下的正文：歌词模式时是盖在书上的歌词 WebView，否则是书页 WebView。
   @override
@@ -3203,6 +3230,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   @override
   void dispose() {
+    _popupKeySync.dispose();
     // 关书：进度会话关掉；排队中还没开始的取章 / 后台预取不再发起（在取的那一章
     // 照常写盘）。
     _session.dispose();

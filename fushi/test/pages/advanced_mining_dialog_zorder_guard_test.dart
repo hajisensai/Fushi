@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-797 / BUG-1040 守卫：任何盖在查词弹窗之上的 Flutter 对话框（「制卡·选择句子
 /// 上下文」→「高级制卡」对话框 `AdvancedMiningDialog`、「卡片已在 Anki 中」动作对话框、「打开卡片」多卡
 /// 选择框）打开期间，必须把查词弹窗 WebView 停靠屏外，否则**原生平台视图**（桌面
@@ -171,8 +173,16 @@ void main() {
   void assertInputTokenGated(String src, String gate, String label) {
     final int at = src.indexOf('onHostInputToken:');
     expect(at, greaterThan(0), reason: '$label 必须接 onHostInputToken');
-    // 取接线点之后的一小段：门必须就写在这条接线里，而不是散落在别处。
-    final String wiring = src.substring(at, at + 420);
+    // 取接线点之后的一小段：门必须就写在这条接线里，而不是散落在别处。接线是方法
+    // 撕取（`onHostInputToken: routeXxx,`，几个弹窗层共用一个落地入口）时，门写在那个
+    // 方法体里。
+    String wiring = src.substring(at, at + 420);
+    final RegExpMatch? tearOff = RegExp(
+      r'^onHostInputToken:\s*([A-Za-z_]\w*)\s*,',
+    ).firstMatch(wiring);
+    if (tearOff != null) {
+      wiring = methodBody(src, '  void ${tearOff.group(1)}(String token)');
+    }
     expect(
       wiring.contains(gate),
       isTrue,
