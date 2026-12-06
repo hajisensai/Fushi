@@ -11,6 +11,10 @@ import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../support/peak_rss_subprocess.dart';
+
+const String _kWorkerScript = 'test/epub/epub_archive_corrupt_worker.dart';
+
 Uint8List _validEpubBytes() {
   final Archive archive = Archive();
   void add(String name, String text) {
@@ -110,35 +114,38 @@ void main() {
         );
     });
 
-    void expectBoundedPeak(int rssBefore, int peakBefore) {
-      final int peakAfter = ProcessInfo.maxRss;
-      expect(
-        peakAfter <= peakBefore || peakAfter - rssBefore < 128 * 1024 * 1024,
-        isTrue,
-        reason:
-            'peak RSS grew from $rssBefore to $peakAfter (previous peak '
-            '$peakBefore)',
-      );
-    }
+    // 峰值在全新子进程里量（见 support/peak_rss_subprocess.dart）：测试进程里
+    // 别的文件的分配会推高 maxRss，量出来的不是这次解析的。
+    const int budget = 128 * 1024 * 1024;
 
-    test('parseSyncFromPath streams entries to disk', () {
-      final int rssBefore = ProcessInfo.currentRss;
-      final int peakBefore = ProcessInfo.maxRss;
+    test('parseSyncFromPath streams entries to disk', () async {
       final String out = p.join(tmp.path, 'out_big');
 
-      EpubParser.parseSyncFromPath(big.path, out);
+      final PeakRssReport report = await runPeakRssWorker(
+        _kWorkerScript,
+        <String>['parse', big.path, out],
+      );
 
-      expectBoundedPeak(rssBefore, peakBefore);
+      expect(
+        report.growth,
+        lessThan(budget),
+        reason: 'peak RSS ${report.baseline} -> ${report.peak}',
+      );
       expect(File(p.join(out, 'images', 'big.png')).lengthSync(), bigBytes);
     });
 
-    test('readTitleSync only inflates container.xml and the OPF', () {
-      final int rssBefore = ProcessInfo.currentRss;
-      final int peakBefore = ProcessInfo.maxRss;
+    test('readTitleSync only inflates container.xml and the OPF', () async {
+      final PeakRssReport report = await runPeakRssWorker(
+        _kWorkerScript,
+        <String>['title', big.path],
+      );
 
-      expect(EpubParser.readTitleSync(big.path), 't');
-
-      expectBoundedPeak(rssBefore, peakBefore);
+      expect(report.extra['title'], 't');
+      expect(
+        report.growth,
+        lessThan(budget),
+        reason: 'peak RSS ${report.baseline} -> ${report.peak}',
+      );
     });
   });
 
