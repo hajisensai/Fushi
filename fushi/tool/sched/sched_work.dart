@@ -118,39 +118,20 @@ class SchedAnalyzeWork extends SchedWork {
     this.dir = kDistAppPackage,
     required this.options,
     required this.paths,
-    this.legacy = false,
   });
 
   SchedAnalyzeWork.of(DistAnalyze a)
     : tool = a.tool,
       dir = a.dir,
       options = a.options,
-      paths = a.paths,
-      legacy = false;
+      paths = a.paths;
 
-  /// A generation-11 client's request (no `tool` / `dir`: `flutter analyze`
-  /// in fushi/, paths relative to fushi/) reads as the same job, paths made
-  /// checkout-relative, marked [legacy]: that client's snapshot has the
-  /// worker_analyze.sh of then, which reads only the old stdin.
-  factory SchedAnalyzeWork.fromJson(Map<String, Object?> j) {
-    final List<String> options = (j['options']! as List<Object?>)
-        .cast<String>();
-    final List<String> paths = (j['paths']! as List<Object?>).cast<String>();
-    final String? dir = j['dir'] as String?;
-    if (dir == null) {
-      return SchedAnalyzeWork(
-        options: options,
-        paths: <String>[for (final String p in paths) '$kDistAppPackage/$p'],
-        legacy: true,
-      );
-    }
-    return SchedAnalyzeWork(
-      tool: j['tool']! as String,
-      dir: dir,
-      options: options,
-      paths: paths,
-    );
-  }
+  factory SchedAnalyzeWork.fromJson(Map<String, Object?> j) => SchedAnalyzeWork(
+    tool: j['tool']! as String,
+    dir: j['dir']! as String,
+    options: (j['options']! as List<Object?>).cast<String>(),
+    paths: (j['paths']! as List<Object?>).cast<String>(),
+  );
 
   /// `flutter` or `dart`.
   final String tool;
@@ -161,13 +142,6 @@ class SchedAnalyzeWork extends SchedWork {
 
   /// Relative to the checkout root.
   final List<String> paths;
-
-  /// From a generation-11 client: sent to the worker in that generation's
-  /// form (sched_remote_ssh.dart); the daemon journals each such task with
-  /// the client's generation (tasks.jsonl `legacyAnalyzeFrom`). A registered
-  /// compatibility layer (docs/bugs/BUG-5737): dropped with
-  /// kDistAnalyzePathPattern once no such line came for 7 days in a row.
-  final bool legacy;
 
   DistAnalyze get analyze =>
       DistAnalyze(tool: tool, dir: dir, options: options, paths: paths);
@@ -182,14 +156,10 @@ class SchedAnalyzeWork extends SchedWork {
   @override
   Map<String, Object?> toJson() => <String, Object?>{
     'type': 'analyze',
-    if (!legacy) ...<String, Object?>{'tool': tool, 'dir': dir},
+    'tool': tool,
+    'dir': dir,
     'options': options,
-    'paths': legacy
-        ? <String>[
-            for (final String p in paths)
-              p.substring(kDistAppPackage.length + 1),
-          ]
-        : paths,
+    'paths': paths,
   };
 }
 

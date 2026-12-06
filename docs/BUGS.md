@@ -184,7 +184,7 @@
 | [BUG-5740](bugs/BUG-5740-pref-key-forwarder-scan-gap.md) | 🚧 | 🚧 | 偏好键守卫看不见带键形参的转发包装与 containsKey 的字面量键 |
 | [BUG-5739](bugs/BUG-5739-reader-dom-coordinates-shift-where-rtc-has-direct-text.md) | 🚧 | 🚧 | 「rtc 不算正文」是一次性口径变更：含 rtc 直接文字的章节里，存量 DOM 坐标会偏移 |
 | [BUG-5738](bugs/BUG-5738-galgame-session-duration-cross-reset-split.md) | 🚧 | 🚧 | 跨重置整点的一局游玩时长整局落在结束日、字数按段分两天 |
-| [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | 🚧 | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
+| [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | ✅ | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
 | [BUG-5736](bugs/BUG-5736-chapter-char-count-caliber-differs-from-text-map.md) | 🚧 | 🚧 | 章字数 / 目录锚点（章节纯文本口径）与映射表学习单位在跨节点拉丁词处不同 |
 | [BUG-5735](bugs/BUG-5735-reader-progress-landing-broadcast-before-outer-commit.md) | 🚧 | 🚧 | 进度仓的落地广播在调用方的外层事务提交前就发出 |
 | [BUG-5734](bugs/BUG-5734-valid-regexps-extended-pictographic.md) | 🚧 | 🚧 | fushi_server dictionary_host.dart 的 \p{Extended_Pictographic} 被 valid_regexps 误报 |
