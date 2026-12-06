@@ -79,6 +79,15 @@ abstract final class ServerOps {
         'List the library roots the server scans (id, path, kind, whether the folder exists).',
   );
 
+  static const OpSpec libraryContents = OpSpec(
+    id: 'server.library.contents',
+    method: 'GET',
+    pattern: '/api/admin/library/contents',
+    paths: CtlPathStyle.span,
+    summary:
+        'List everything the server serves to paired devices: books, manga, PDFs, subtitle books and videos, each with its source (root = scanned from a library root, downloads = fetched by the server, removedRoot = from a root no longer configured, device = sent from a paired device or imported by command), format, progress and whether it can be deleted here.',
+  );
+
   static const OpSpec scrapePending = OpSpec(
     id: 'server.scrape.pending',
     method: 'GET',
@@ -454,6 +463,31 @@ abstract final class AdminEndpoints {
     description: 'Name (path segment).',
     required: true,
     inPath: true,
+  );
+
+  // ── 库内容 ──
+  // 删除一条设备推送的内容。会写同步删除墓碑、其它已配对设备随之删除，不可撤销，
+  // 所以不进操作目录（远端 AI 不碰）。书与视频各一条（路由按字面匹配，一条模式只许一个
+  // `:段`）。
+  static const OpSpec libraryContentBookDelete = OpSpec(
+    id: 'server.admin.library.content.book.delete',
+    method: 'DELETE',
+    pattern: '/api/admin/library/contents/books/:id',
+    paths: CtlPathStyle.span,
+    summary:
+        'Delete one book, manga, PDF or subtitle book that a paired device sent (id = bookKey from server.library.contents). Paired devices delete it too on their next sync. Items from library roots or downloads answer 409.',
+    params: <OpParam>[_id],
+    exposeToAgent: false,
+  );
+  static const OpSpec libraryContentVideoDelete = OpSpec(
+    id: 'server.admin.library.content.video.delete',
+    method: 'DELETE',
+    pattern: '/api/admin/library/contents/videos/:id',
+    paths: CtlPathStyle.span,
+    summary:
+        'Delete one video that a paired device sent (id from server.library.contents). Paired devices delete it too on their next sync. Items from library roots or downloads answer 409.',
+    params: <OpParam>[_id],
+    exposeToAgent: false,
   );
 
   // ── 日志 / AI 会话 / 任务 / p2p ──

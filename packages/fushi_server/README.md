@@ -15,7 +15,7 @@ Fushi 通过「互联」配对后，把这些活丢给它：
 | 内容订阅 | `/api/subscriptions` | 订阅在 host 上创建、由 host 周期检查（用户添加的 BT 站 / Torznab）并投进自己的下载管线；客户端发现页可选「运行在 host」 |
 | 配置文件（Profile）寄存 | `/api/interconnect/profile`（GET / PUT，仅 TLS） | 设备「互联 → 上传配置」把配置方案推到服务端寄存，另一台设备「下载配置」拉走；服务端只寄存不应用。默认关（`profile_transfer`） |
 | 跟随已配对设备登录 Fushi 账户 | `/api/interconnect/leaderboard-link`（POST，仅 TLS） | 标为「我的设备」的已配对设备在本机没有账户时，跟随服务端当前 Profile 的排行榜账户自动登录（服务端代绑对端公钥）。总闸 `leaderboard_link` 默认开，但配对从不自动标「我的设备」，要管理员手动标 |
-| WebUI / admin API | `http(s)://<host>:38780/` | 状态、配对 PIN、库根管理、上传、任务、下载、模型、设置、日志 |
+| WebUI / admin API | `http(s)://<host>:38780/` | 状态、配对 PIN、库内容（设备推送 / 扫描根 / 代下载的全部条目）与库根管理、上传、任务、下载、模型、设置、日志 |
 
 设计文档：[`docs/specs/2026-09-08-fushi-server-headless-design.md`](../../docs/specs/2026-09-08-fushi-server-headless-design.md)。
 
@@ -351,6 +351,7 @@ fushi_server ctl status | logs | p2p
 fushi_server ctl pairing [ls] | revoke <peerId> | owner <peerId> on|off   已配对设备 / 标记「我的设备」
 fushi_server ctl pairing link                                         出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
 fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
+fushi_server ctl lib contents [ls] | contents rm book|video <id>   服务端提供给配对设备的全部内容与来源；只能删设备推送的
 fushi_server ctl scan [--prune|--no-prune]                             后台扫描，回包带 taskId
 fushi_server ctl tasks [ls] | get <taskId>                            后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态与终态；只在进程内，重启后清空
   终态口径（四个动作同一张表，按结果对象判、不只看有没有抛）：被取消 → failed `cancelled`；有出错 / 被跳过没真正跑、
@@ -465,6 +466,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET pairing` / `DELETE pairing/peers/<id>` | 待输入 PIN + 已配对列表（每台带 `deviceKeyVerified` / `ownerDevice`，另有 `leaderboardLink` 开关状态）/ 吊销（同时清掉「我的设备」标记与设备钥匙指纹） |
 | `PUT pairing/peers/<id>/owner {owner}` | 标记 / 取消「我的设备」；配对时没证明设备钥匙的 peer 回 409 `device_key_unverified`，不存在的 peer 404 |
 | `GET|POST libraries` / `DELETE libraries/<id>` / `POST scan` | 库根管理（写回 yaml）/ 触发扫描（单飞） |
+| `GET library/contents` / `DELETE library/contents/books/<id>` / `DELETE library/contents/videos/<id>` | 库内容（WebUI「库 → 内容」）：服务端提供给配对设备的全部书 / 漫画 / PDF / 字幕书 / 视频，每条带 `source`（`root` 扫描根 + `libraryId` / `downloads` 代下载 / `removedRoot` 已移出配置的库根 / `device` 设备推送或 `import` 命令导入）、格式、进度、`deletable`。删除只收 `device` 来源（其余回 409 `not_device_content`：删了下次扫描会按源文件建回来），与 app 里「同时从 host 删除」同一份实现，写同步删除墓碑，其它已配对设备下次同步也会删除 |
 | `GET jobs` / `DELETE jobs/<id>` | 互联任务（ASR 等） |
 | `GET|POST downloads` / `POST downloads/<id>/cancel|retry` / `DELETE downloads/<id>` | 代下载 |
 | `GET|POST subscriptions` / `POST subscriptions/check` / `POST subscriptions/<id>/enable|check` / `DELETE subscriptions/<id>` | 内容订阅（WebUI 只按搜索词建；客户端发现页建的带完整作品身份） |

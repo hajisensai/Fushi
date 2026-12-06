@@ -130,6 +130,18 @@ void main() {
             '/api/admin/pairing/peers/peer%201/owner',
           ),
           <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
+          <String>['libraries', 'contents']: (
+            'GET',
+            '/api/admin/library/contents',
+          ),
+          <String>['libraries', 'contents', 'rm', 'book', 'Some Book']: (
+            'DELETE',
+            '/api/admin/library/contents/books/Some%20Book',
+          ),
+          <String>['libraries', 'contents', 'rm', 'video', 'video/a.mkv']: (
+            'DELETE',
+            '/api/admin/library/contents/videos/video%2Fa.mkv',
+          ),
           <String>['jobs', 'rm', 'j1']: ('DELETE', '/api/admin/jobs/j1'),
           <String>['tasks']: ('GET', '/api/admin/tasks'),
           <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
@@ -200,6 +212,15 @@ void main() {
         'kind': 'book',
         'id': 'b1',
       });
+    });
+
+    test('libraries contents rm 只收 book / video，其它种类报用法', () async {
+      expect(
+        await ctl(<String>['libraries', 'contents', 'rm', 'game', 'x']),
+        64,
+      );
+      expect(await ctl(<String>['libraries', 'contents', 'rm', 'book']), 64);
+      expect(admin.seen, isEmpty);
     });
 
     test('libraries rm --purge 走 query', () async {

@@ -48,6 +48,7 @@ import 'package:fushi_server/src/admin/admin_task_outcomes.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_dictionaries.dart';
+import 'package:fushi_server/src/admin/admin_library_contents.dart';
 import 'package:fushi_server/src/admin/resource_indexer_settings.dart';
 import 'package:fushi_server/src/admin/subtitle_provider_settings.dart';
 import 'package:fushi_server/src/anki_landing.dart';
@@ -164,6 +165,9 @@ class AdminApi {
   /// admin_srs_ctl.dart）：与 app 同一份 engine 路由，按 `profile` 点名哪一份库。
   late final AdminSrsCtl srsCtl = AdminSrsCtl(() => ctx.host.srs);
 
+  /// 库内容端点（`/api/admin/library/contents*`，见 admin_library_contents.dart）。
+  late final AdminLibraryContents libraryContents = AdminLibraryContents(ctx);
+
   /// 词典端点（`/api/admin/dictionaries*`，见 admin_dictionaries.dart）。
   late final AdminDictionaries dictionaries = AdminDictionaries(
     ctx,
@@ -198,6 +202,7 @@ class AdminApi {
       ),
     );
     dictionaries.register(t);
+    libraryContents.register(t);
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;
     String id(CtlCall c) => c.params['id']!;
