@@ -503,12 +503,21 @@ void main() {
     test('自动导入：来源报不出指纹（-1）时按内容判，不当没变', () async {
       await insertTracks(<String>['a', 'b', 'c']);
       await auto(fileV1, mtimeMs: -1, sizeBytes: -1, now: 1);
+      // 不全的指纹整份记成未知（file_size 列要求非负）。
+      final MusicPlaylistFileImportRow record = (await db
+          .getMusicPlaylistFileImport(listUid))!;
+      expect((record.fileMtimeMs, record.fileSize), (-1, 0));
       expect(
         await auto(fileV1, mtimeMs: -1, sizeBytes: -1, now: 2),
         MusicPlaylistAutoImportOutcome.unchanged,
       );
+      // 只报了修改时刻、没报大小：同样按内容判。
       expect(
-        await auto(fileV2, mtimeMs: -1, sizeBytes: -1, now: 3),
+        await auto(fileV1, mtimeMs: 4, sizeBytes: -1, now: 3),
+        MusicPlaylistAutoImportOutcome.unchanged,
+      );
+      expect(
+        await auto(fileV2, mtimeMs: -1, sizeBytes: -1, now: 4),
         MusicPlaylistAutoImportOutcome.updated,
       );
       expect(await trackUidsOf(listUid), <String>['c', 'a']);

@@ -144,9 +144,16 @@ enum MusicPlaylistFileAutoImportAction {
   update,
 }
 
+bool _stampKnown(MusicPlaylistFileStamp s) =>
+    s.mtimeMs >= 0 && s.sizeBytes >= 0;
+
+/// 落库的指纹：不全的整份记成未知（修改时刻 -1、大小 0；`file_size` 列要求非负）。修改
+/// 时刻 -1 的记录与任何报全了的指纹都不相等，所以未知的那次之后总是取内容比对。
+MusicPlaylistFileStamp _storedStamp(MusicPlaylistFileStamp s) =>
+    _stampKnown(s) ? s : (mtimeMs: -1, sizeBytes: 0);
+
 bool _sameStamp(MusicPlaylistFileImportRow record, MusicPlaylistFileStamp s) =>
-    s.mtimeMs >= 0 &&
-    s.sizeBytes >= 0 &&
+    _stampKnown(s) &&
     record.fileMtimeMs == s.mtimeMs &&
     record.fileSize == s.sizeBytes;
 
@@ -246,10 +253,11 @@ autoImportMusicPlaylistFile(
     return result(MusicPlaylistAutoImportOutcome.skipped);
   }
   final String fileDigest = _musicPlaylistFileDigest(file);
+  final MusicPlaylistFileStamp stored = _storedStamp(stamp);
   Future<void> record(String entriesDigest) => db.recordMusicPlaylistFileImport(
     playlistUid: uid,
-    fileMtimeMs: stamp.mtimeMs,
-    fileSize: stamp.sizeBytes,
+    fileMtimeMs: stored.mtimeMs,
+    fileSize: stored.sizeBytes,
     fileDigest: fileDigest,
     entriesDigest: entriesDigest,
     at: now,
