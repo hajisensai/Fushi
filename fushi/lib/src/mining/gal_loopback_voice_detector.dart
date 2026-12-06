@@ -11,17 +11,13 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fushi/src/mining/galgame_audio_encode.dart' show PcmFormat;
 import 'package:fushi/src/mining/galgame_audio_source.dart' show GalAudioSlice;
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
-import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/asr_host/silero_vad_session.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
-import 'package:path/path.dart' as p;
-import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 切片人声检测器（可替换，测试注入）。
@@ -134,72 +130,18 @@ class VadGalLoopbackVoiceDetector implements GalLoopbackVoiceDetector {
   }
 }
 
-/// silero-vad 模型的独立存放目录 `<support>/asr_models/<本目录>/`（已下过任一语音
-/// 识别包时直接借用包里那份，不重复下载）。
-const String kGalLoopbackVadModelDirName = 'silero_vad';
-
-/// 生产打分器工厂：ONNX 不可用返回 null；会话建一次后复用，失败不缓存（下次重试）。
+/// 生产打分器工厂：ONNX 不可用返回 null；模型与会话走全应用共用的
+/// [SileroVadSessions]（模型经 `SileroVadModelAsset` 单飞装，BUG-5696），失败不缓存
+/// （下次重试）。
 class SileroGalLoopbackVadScorers {
   SileroGalLoopbackVadScorers._();
 
   static final SileroGalLoopbackVadScorers shared =
       SileroGalLoopbackVadScorers._();
 
-  Future<asr.OnnxSession>? _session;
-
   Future<asr.AsrVadScorer?> create() async {
     if (!asr.isLocalOnnxRuntimeAvailable) return null;
-    final Future<asr.OnnxSession> pending = _session ??= _createSession();
-    try {
-      return asr.SileroVadScorer(await pending);
-    } on Object {
-      if (identical(_session, pending)) _session = null;
-      rethrow;
-    }
-  }
-
-  Future<asr.OnnxSession> _createSession() async {
-    final File model = await _ensureModel();
-    return OrtOnnxSessionFactory().createSession(
-      model.path,
-      providers: const <asr.OnnxExecutionProvider>[
-        asr.OnnxExecutionProvider.cpu,
-      ],
-      intraOpNumThreads: 1,
-    );
-  }
-
-  Future<File> _ensureModel() async {
-    final Directory support = await AppPaths.supportRootDirectory();
-    final Directory models = Directory(
-      AppStorageArea.asrModels.pathUnder(support.path),
-    );
-    bool ready(File file) =>
-        file.existsSync() && file.lengthSync() == asr.kAsrVadFile.expectedBytes;
-    if (await models.exists()) {
-      await for (final FileSystemEntity entity in models.list()) {
-        if (entity is! Directory) continue;
-        final File candidate = File(
-          p.join(entity.path, asr.kAsrVadFile.fileName),
-        );
-        if (ready(candidate)) return candidate;
-      }
-    }
-    final Directory target = Directory(
-      p.join(models.path, kGalLoopbackVadModelDirName),
-    );
-    await asr.ModelFileDownloader()
-        .downloadAll(
-          files: const <asr.DownloadableModelFile>[asr.kAsrVadFile],
-          targetDir: target,
-          isReady: ready,
-        )
-        .drain<void>();
-    final File file = File(p.join(target.path, asr.kAsrVadFile.fileName));
-    if (!ready(file)) {
-      throw StateError('silero_vad.onnx missing after download');
-    }
-    return file;
+    return asr.SileroVadScorer(await SileroVadSessions.shared.open());
   }
 }
 

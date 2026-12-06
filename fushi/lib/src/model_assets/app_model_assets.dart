@@ -9,7 +9,8 @@
 /// 的 `MossModelAsset`、`manga_ocr_model_downloads.dart` 的 `MangaOcrModelAsset`、
 /// `music_audio_analysis_service.dart` 的 `MusicAnalysisModelsAsset`、
 /// `manga_panel_model_service.dart` 的 `MangaPanelModelAsset`、
-/// `manga_upscale_controller.dart` 的 `MangaUpscaleModelAsset`）。新的本机模型下载
+/// `manga_upscale_controller.dart` 的 `MangaUpscaleModelAsset`、
+/// `silero_vad_model_asset.dart` 的 `SileroVadModelAsset`）。新的本机模型下载
 /// 一律写成 provider（守卫 `model_asset_provisioning_guard_test.dart`）。
 /// 要 Flutter `Listenable` 时用 `EngineListenable(modelAssets)` 或按包 / 按模型的
 /// 视图（`AsrModelDownloads` / `MangaOcrModelDownloads`）。

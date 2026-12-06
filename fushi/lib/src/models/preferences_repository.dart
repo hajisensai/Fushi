@@ -10,12 +10,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionaryUpdateInterval, FushiDicts;
 import 'package:fushi/src/mining/gal_mining_settings.dart';
+import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
         kDesktopCloseToTrayPref,
         kFloatingBallIdleOpacityPref,
-        kFloatingBallSizePref;
+        kFloatingBallSizePref,
+        kMiningUntimedAudioModePref,
+        kMiningUntimedAudioWindowMsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -5538,6 +5541,29 @@ class PreferencesRepository extends ChangeNotifier
 
   void setMiningAudioTailPadMs(int ms) async {
     await setPref('mining_audio_tail_pad_ms', ms.clamp(0, kMiningPadMaxMs));
+    notifyListeners();
+  }
+
+  /// 没有字幕时间时的句子音频（拍板台 lmJyeqpCaO）：无字幕轨视频做画面 OCR 查词制卡
+  /// 时怎么截句子音频。默认 [UntimedSentenceAudioMode.off]（= 只附静图，与以前一样）。
+  UntimedSentenceAudioMode get miningUntimedAudioMode =>
+      UntimedSentenceAudioMode.fromWireName(get(kMiningUntimedAudioModePref));
+
+  Future<void> setMiningUntimedAudioMode(UntimedSentenceAudioMode mode) async {
+    await set(kMiningUntimedAudioModePref, mode.wireName);
+    notifyListeners();
+  }
+
+  /// 上一项的固定窗口长度 / 人声检测最长上限（毫秒，2–15 秒，默认 6 秒）。
+  int get miningUntimedAudioWindowMs => normalizeUntimedSentenceAudioWindowMs(
+    get(kMiningUntimedAudioWindowMsPref),
+  );
+
+  Future<void> setMiningUntimedAudioWindowMs(int ms) async {
+    await set(
+      kMiningUntimedAudioWindowMsPref,
+      normalizeUntimedSentenceAudioWindowMs(ms),
+    );
     notifyListeners();
   }
 
