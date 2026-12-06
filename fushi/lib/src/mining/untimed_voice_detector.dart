@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:fushi/src/asr_host/silero_vad_session.dart';
 import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:path/path.dart' as p;
 
@@ -100,9 +101,7 @@ class SileroUntimedVoiceSegmentDetector implements UntimedVoiceSegmentDetector {
     required Map<String, String> httpHeaders,
     required String? tlsPinSha256,
   }) async {
-    final Directory work = await Directory.systemTemp.createTemp(
-      'fushi_untimed_vad_',
-    );
+    final Directory work = await createScratchTemp('fushi_untimed_vad_');
     try {
       final File out = File(p.join(work.path, 'window.wav'));
       final FfmpegRunResult result = await _backend().run(
