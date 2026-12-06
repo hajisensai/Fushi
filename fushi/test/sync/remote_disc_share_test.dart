@@ -768,6 +768,15 @@ void main() {
     );
     expect(monitor.update(buffering: true, now: at(101)), isFalse);
     expect(monitor.update(buffering: false, now: at(102)), isFalse);
+    // A long pause emits no notifications in between (position is frozen):
+    // grace runs from the resume, not from the moment pause was pressed.
+    expect(
+      monitor.update(buffering: false, now: at(103), playing: false),
+      isFalse,
+    );
+    expect(monitor.update(buffering: false, now: at(113)), isFalse);
+    expect(monitor.update(buffering: true, now: at(114)), isFalse);
+    expect(monitor.update(buffering: false, now: at(115)), isFalse);
     // Seek lands during a stall: that stall is discarded.
     expect(monitor.update(buffering: true, now: at(120)), isFalse);
     expect(

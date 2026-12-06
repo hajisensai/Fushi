@@ -305,6 +305,13 @@ class RemoteDiscBufferingMonitor {
   bool _buffering = false;
   bool _currentCounted = false;
   bool _suggested = false;
+
+  /// 上一次喂入时是否处于扰动（暂停 / 菜单 / seek 在途）。
+  bool _disturbed = false;
+
+  /// 扰动最后一次被看到的时刻，含扰动**结束**那一刻：暂停期间 controller 不发通知
+  /// （位置冻结），只记「看到暂停」会让宽限从按下暂停算起，暂停超过 [grace] 再恢复时
+  /// 恢复瞬间的缓冲就漏判成停顿；所以由扰动转回正常播放的第一次喂入也盖一次章。
   DateTime? _lastDisturbedAt;
 
   /// 喂一次状态；返回 true = 现在该提示。[playing] = 播放器处于播放态（非暂停 /
@@ -316,8 +323,9 @@ class RemoteDiscBufferingMonitor {
     bool seeking = false,
   }) {
     final bool disturbed = !playing || seeking;
+    if (disturbed || _disturbed) _lastDisturbedAt = now;
+    _disturbed = disturbed;
     if (disturbed) {
-      _lastDisturbedAt = now;
       if (_buffering && _currentCounted && _stalls.isNotEmpty) {
         _stalls.removeLast();
         _currentCounted = false;
