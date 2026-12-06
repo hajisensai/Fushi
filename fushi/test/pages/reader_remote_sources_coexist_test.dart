@@ -169,10 +169,20 @@ void main() {
     await tester.pumpWidget(buildApp(<RemoteBookClient>[h, c]));
     await tester.pumpAndSettle();
 
+    // 下载链有真文件 IO 与进度动画：真异步与假时钟交替推进，不用 pumpAndSettle。
+    Future<void> settle() async {
+      for (int i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
     await tester.tap(card('Cloud Book'));
-    await tester.pumpAndSettle();
+    await settle();
     await tester.tap(card('Shared Book'));
-    await tester.pumpAndSettle();
+    await settle();
 
     expect(c.downloaded, <String>['folder-2']);
     expect(h.downloaded, <String>['shared']);
