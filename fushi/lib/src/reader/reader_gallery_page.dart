@@ -2,11 +2,11 @@
 /// 页面只负责提供图片列表 / 文件解析 / 揭开写回 / 跳章回调。
 library;
 
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';

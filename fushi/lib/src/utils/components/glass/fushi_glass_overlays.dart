@@ -1,7 +1,7 @@
 import 'dart:math' as math;
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:ui' show SemanticsRole, lerpDouble;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';

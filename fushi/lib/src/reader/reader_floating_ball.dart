@@ -1,6 +1,6 @@
-import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
