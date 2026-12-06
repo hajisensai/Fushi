@@ -3373,6 +3373,7 @@
   "feedback_category_other": "Altro",
   "feedback_category_suggestion": "Suggerimento",
   "feedback_center_empty": "Non hai ancora inviato alcun feedback.",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "Aggiungi file",
   "feedback_compose_add_image": "Aggiungi immagine",
   "feedback_compose_add_video": "Aggiungi video",

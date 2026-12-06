@@ -3373,6 +3373,7 @@
   "feedback_category_other": "Lainnya",
   "feedback_category_suggestion": "Saran",
   "feedback_center_empty": "Anda belum mengirim masukan apa pun.",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "Tambahkan file",
   "feedback_compose_add_image": "Tambah gambar",
   "feedback_compose_add_video": "Tambah video",

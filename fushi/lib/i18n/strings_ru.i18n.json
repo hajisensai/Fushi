@@ -3373,6 +3373,7 @@
   "feedback_category_other": "Другое",
   "feedback_category_suggestion": "Предложение",
   "feedback_center_empty": "Вы ещё не отправляли отзывов.",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "Добавить файлы",
   "feedback_compose_add_image": "Добавить изображение",
   "feedback_compose_add_video": "Добавить видео",

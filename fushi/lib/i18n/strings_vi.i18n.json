@@ -3373,6 +3373,7 @@
   "feedback_category_other": "Khác",
   "feedback_category_suggestion": "Góp ý",
   "feedback_center_empty": "Bạn chưa gửi phản hồi nào.",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "Thêm tệp",
   "feedback_compose_add_image": "Thêm ảnh",
   "feedback_compose_add_video": "Thêm video",

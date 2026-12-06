@@ -3373,6 +3373,7 @@
   "feedback_category_other": "Diğer",
   "feedback_category_suggestion": "Öneri",
   "feedback_center_empty": "Henüz hiç geri bildirim göndermediniz.",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "Dosya ekle",
   "feedback_compose_add_image": "Görsel ekle",
   "feedback_compose_add_video": "Video ekle",

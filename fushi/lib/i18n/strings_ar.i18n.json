@@ -3373,6 +3373,7 @@
   "feedback_category_other": "أخرى",
   "feedback_category_suggestion": "اقتراح",
   "feedback_center_empty": "لم ترسل أي ملاحظات بعد.",
+  "feedback_center_login_hint": "Feedback sent while signed out is saved only on this device. Log in to your account to see your feedback on every device.",
   "feedback_compose_add_files": "إضافة ملفات",
   "feedback_compose_add_image": "إضافة صورة",
   "feedback_compose_add_video": "إضافة فيديو",
