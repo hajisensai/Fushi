@@ -48,6 +48,8 @@ const Set<String> kEngineImportAllowlist = <String>{
 const Set<String> kViewerAllowlist = <String>{
   'fushi/lib/src/pages/implementations/reader_pdf_page.dart',
   'fushi/lib/src/pdf/pdf_engine.dart',
+  // viewer 的视口参数（锁定横向滚动），不渲染、不读文本层。
+  'fushi/lib/src/pdf/pdf_horizontal_scroll_lock.dart',
   'fushi/lib/src/pdf/pdf_page_ready.dart',
   'fushi/lib/src/pdf/pdf_text_search.dart',
 };

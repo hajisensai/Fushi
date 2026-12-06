@@ -73,6 +73,16 @@ const PrefKey<double> kFloatingBallIdleOpacityPref = PrefKey<double>(
   kind: PrefKind.setting,
 );
 
+/// PDF 阅读器「锁定横向滚动」（拍板台 bL6GJbaxsI）：放大后只许上下滚。阅读习惯类设置，
+/// 跨书生效（横屏放大读一本，下一本照样想锁）；随 Profile、可同步。视口参数怎么从它
+/// 派生见 `pdf_horizontal_scroll_lock.dart`。
+const PrefKey<bool> kPdfLockHorizontalScrollPref = PrefKey<bool>(
+  'pdf_lock_horizontal_scroll',
+  defaultValue: false,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// 统一更新提醒（v101）每个域一个「要不要提醒」开关，键名冻结在
 /// [UpdateFeedKind.enabledPrefKey]。按 [UpdateFeedKind.values] 穷举派生：新增一个域
 /// 自动带上类型化登记，不再往 `kKnownPreferenceKeys` 手加名字（PR #4716 给小说插件域
@@ -109,6 +119,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
+  kPdfLockHorizontalScrollPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
   // 形状的按 profileUnsynced），只是补上形态。

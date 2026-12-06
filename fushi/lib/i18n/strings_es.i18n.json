@@ -9124,6 +9124,7 @@
   "pdf_bookmark_added": "Marcador añadido",
   "pdf_bookmarks": "Marcadores",
   "pdf_bookmarks_empty": "Aún no hay marcadores.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "Este PDF no tiene capa de texto (imagen escaneada), por lo que la búsqueda no está disponible.",
   "pdf_outline": "Contenidos",
   "pdf_outline_empty": "Este PDF no tiene tabla de contenidos.",

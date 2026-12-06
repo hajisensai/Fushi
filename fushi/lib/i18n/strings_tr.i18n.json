@@ -9124,6 +9124,7 @@
   "pdf_bookmark_added": "Yer imi eklendi",
   "pdf_bookmarks": "Yer imleri",
   "pdf_bookmarks_empty": "Henüz yer imi yok.",
+  "pdf_horizontal_scroll_lock": "Lock horizontal scrolling",
   "pdf_no_text_layer": "Bu PDF'de metin katmanı yok (taranmış görüntü), bu yüzden arama yapılamaz.",
   "pdf_outline": "İçindekiler",
   "pdf_outline_empty": "Bu PDF'de içindekiler yok.",
