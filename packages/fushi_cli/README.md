@@ -36,7 +36,6 @@ fushi_cli mcp               # MCP server（stdio）：让外部 AI 客户端调�
 | `music` | 音乐库读取、刮削、来源、播放遥控；导入音频文件（`music import <路径>…`）、碟片（`disc-add` / `disc-rm --yes` / `disc-titles` / `disc-chapters --title …`）、歌词 / 元数据插件（`plugins` / `plugin-inspect` / `plugin-install --yes [--digest]` / `plugin-enable` / `plugin-disable` / `plugin-rm --yes`）、歌词导出到音频旁（`lyrics-export <uid> [--format ttml\|lrc] [--overwrite]`）、音频 CD 抓轨导入（`audio-cd [目录]` / `audio-cd-status` / `audio-cd-cancel`） |
 | `srs` | 复习库读写；制卡历史一键导入复习库（`srs import-mined --yes`，已导入的跳过） |
 | `leaderboard` | 排行榜状态；恢复码导入（`leaderboard recovery-import --from-env <变量> [--consent]`，不带 `--from-env` 时从 stdin 读；AI 助手 / MCP 调用一律拒绝） |
-| `anime` | 动画下载计划列表、元数据就绪后立即导入边下边播（`anime import-now <计划 id>`） |
 
 app 侧路由在 `fushi/lib/src/ops/ctl_*.dart`，CLI 侧命令在 `lib/src/commands/*_commands.dart`；
 每条路由都调用 app 里 UI 按钮背后的同一个方法，不另写业务逻辑。破坏性操作（删除、恢复备份、覆盖）必须加
@@ -53,8 +52,11 @@ app 侧路由在 `fushi/lib/src/ops/ctl_*.dart`，CLI 侧命令在 `lib/src/comm
 `--no-launch`。
 
 退出码与 `fushi_server ctl` 同一套 sysexits 约定：0 成功 / 1 app 拒绝或请求失败 /
-64 用法错误 / 69 app 未运行、找不到或起不来 / 75 等待就绪超时（稍后重试）/
-77 鉴权失败 / 78 控制通道目录解析不出。
+64 用法错误 / 69 app 未运行、找不到或起不来 / 75 等待就绪超时（稍后重试；`ai ask`
+的那句话没送进对话也是它）/ 76 app 的回复不合约定（缺字段、形状不对）/ 77 鉴权失败 /
+78 控制通道目录解析不出。退出码只取 `lib/src/cli_output.dart` 的那张表。`--json` 时失败
+（含用法错误）在 stdout 给 `{"ok":false,"exitCode":…,"error":…}`，原因同时写 stderr；
+参数本身解析不出来时认不出 `--json`，只写 stderr。
 
 ## 控制通道
 

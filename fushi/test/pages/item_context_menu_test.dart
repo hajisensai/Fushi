@@ -5,7 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
@@ -277,7 +277,7 @@ void main() {
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
             textTheme: Typography.material2021().black,
-            glass: apple ? FushiGlassMaterial.liquid : FushiGlassMaterial.off,
+            glass: apple ? FushiGlassMaterial.premium : FushiGlassMaterial.off,
             glassDesign: apple,
           ),
           home: FushiGlassScope(

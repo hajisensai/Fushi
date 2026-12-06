@@ -18,6 +18,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
+import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/utils/net/app_http.dart'
     show createAppHttpIoClient;
 import 'package:http/http.dart' as http;
@@ -37,16 +38,6 @@ typedef ServerPackageDownloader =
       required void Function(double progress) onProgress,
       int? expectedSize,
     });
-
-/// 服务端退出码：装好了新版（或启动收尾把中断的换包还原了），等服务管理器重启。
-///
-/// 专用码，不与任何别的退出码共用：75（EX_TEMPFAIL）是冲突（数据目录被占、端口被占、
-/// ctl 409……，见 `command_io.dart` 的 `kExitConflict`），服务单元要能「75 不重启、
-/// 这个码重启」——两者共用一个码时，数据目录被另一个实例占着的服务端会被服务管理器
-/// 无限重启。选 10：非零（systemd `Restart=on-failure`、NSSM 默认都会拉起），不在
-/// LSB（1–7）、sysexits（64–78）、shell（≥126）与 systemd 自用（200+）的有含义区间里。
-/// 契约钉在 `cli_exit_code_test.dart`。
-const int kExitSelfUpdated = 10;
 
 class ServerSelfUpdater implements HostSelfUpdater {
   ServerSelfUpdater({
@@ -258,8 +249,17 @@ class ServerSelfUpdater implements HostSelfUpdater {
                 'api.github.com',
                 '/repos/$kServerReleaseRepo/releases/latest',
               );
+        final Object? listed = await _fetch(url);
+        // 滚动 debug release 建得早，按创建时间排在列表后面，迟早掉出前 20 条：
+        // debug 装机单独按 tag 取一次（取不到不影响列表里的 beta / formal）。
+        final Object? releasesJson = info.isDebug
+            ? <Object?>[
+                ...(listed is List ? listed : <Object?>[listed]),
+                await _fetchDebugRolling(),
+              ]
+            : listed;
         _latest = pickServerUpdate(
-          releasesJson: await _fetch(url),
+          releasesJson: releasesJson,
           current: info,
           assetSuffix: assetSuffix!,
         );
@@ -270,6 +270,21 @@ class ServerSelfUpdater implements HostSelfUpdater {
         _resolving = null;
       }
     }();
+  }
+
+  /// 滚动 debug release；还没发过 / 取失败 → null（只留痕）。
+  Future<Object?> _fetchDebugRolling() async {
+    try {
+      return await _fetch(
+        Uri.https(
+          'api.github.com',
+          '/repos/$kServerReleaseRepo/releases/tags/$kServerDebugRollingTag',
+        ),
+      );
+    } catch (e, stack) {
+      engineLog.log('ServerSelfUpdate.debugRolling', e, stack);
+      return null;
+    }
   }
 
   HostUpdateStatus _snapshot(bool allowed) => HostUpdateStatus(
@@ -306,13 +321,15 @@ Future<Object?> fetchGitHubJson(Uri url) async {
   }
 }
 
-/// 流式下载到 [into]，按 [expectedSize]（或 Content-Length）报进度。
+/// 下载到 [into]，按 [expectedSize]（或 Content-Length）报进度。传输交给通用下载引擎
+/// [ResumableDownloader]（与 app 自更新、推荐包同一套：首字节超时会接管晚到的响应、
+/// 正文按两块数据之间的空档判卡死、按响应声明校验体积）。这里只把引擎的失败翻成
+/// 服务端自更新的错误码。
 ///
 /// 两道超时：[headerTimeout] 等响应头；[idleTimeout] 是读正文时两块数据之间的最长
-/// 空档（不是总时长——慢而不断的下载照常完成）。连接卡死不报错也不关时，没有这道
-/// 空闲超时 `await for` 会永远等下去，更新永远停在 downloading、再也触发不了。
-/// 超时抛 [ServerUpdateException]（`download_timeout` / `download_stalled`），由
-/// [ServerSelfUpdater] 转成失败态并清掉暂存。[client] 是测试缝（传入的不负责关）。
+/// 空档（不是总时长——慢而不断的下载照常完成）。超时抛 [ServerUpdateException]
+/// （`download_timeout` / `download_stalled`），正文短于声明抛 `download_incomplete`，
+/// 由 [ServerSelfUpdater] 转成失败态并清掉暂存。[client] 是测试缝（传入的不负责关）。
 Future<void> downloadServerPackage(
   Uri url,
   File into, {
@@ -323,47 +340,58 @@ Future<void> downloadServerPackage(
   Duration idleTimeout = const Duration(seconds: 60),
 }) async {
   final http.Client httpClient = client ?? createAppHttpIoClient();
+  // 引擎过了状态码检查才回调 onMeta：之后的超时是正文卡死、之后的 HttpException 是
+  // 正文提前结束；之前的超时是响应头没来。
+  bool bodyStarted = false;
+  int received = 0;
   try {
-    final http.Request req = http.Request('GET', url)
-      ..headers['User-Agent'] = 'fushi_server';
-    final http.StreamedResponse res;
-    try {
-      res = await httpClient.send(req).timeout(headerTimeout);
-    } on TimeoutException {
+    await ResumableDownloader(
+      url: url.toString(),
+      destination: into,
+      partFile: File('${into.path}.part'),
+      open: (Uri uri, Map<String, String> headers) async {
+        final http.Request req = http.Request('GET', uri)
+          ..headers['User-Agent'] = 'fushi_server'
+          ..headers.addAll(headers);
+        final http.StreamedResponse res = await httpClient.send(req);
+        final int? length = res.contentLength;
+        return ResumableDownloadResponse(
+          statusCode: res.statusCode,
+          headers: <String, String>{
+            if (length != null) HttpHeaders.contentLengthHeader: '$length',
+            ...res.headers,
+          },
+          stream: res.stream,
+        );
+      },
+      expectedSize: expectedSize,
+      verifyResponseIntegrity: true,
+      firstByteTimeout: headerTimeout,
+      bodyTimeout: idleTimeout,
+      onMeta: (ResumableDownloadMetaInfo _) => bodyStarted = true,
+      onProgress: (int got, int? total) {
+        received = got;
+        if (total != null && total > 0) {
+          onProgress((got / total).clamp(0, 1).toDouble());
+        }
+      },
+    ).download();
+  } on TimeoutException {
+    if (!bodyStarted) {
       throw ServerUpdateException(
         'download_timeout',
         'no response headers in ${headerTimeout.inSeconds}s',
       );
     }
-    if (res.statusCode != 200) {
-      throw HttpException('download ${res.statusCode}', uri: url);
-    }
-    final int? total = expectedSize ?? res.contentLength;
-    final IOSink sink = into.openWrite();
-    int received = 0;
-    try {
-      // 退出 await for（含超时抛出）会取消订阅，底层连接随之断开。
-      await for (final List<int> chunk in res.stream.timeout(idleTimeout)) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total != null && total > 0) {
-          onProgress((received / total).clamp(0, 1).toDouble());
-        }
-      }
-    } on TimeoutException {
-      throw ServerUpdateException(
-        'download_stalled',
-        'no data for ${idleTimeout.inMilliseconds}ms after $received bytes',
-      );
-    } finally {
-      await sink.close();
-    }
-    if (total != null && received != total) {
-      throw ServerUpdateException(
-        'download_incomplete',
-        '$received of $total bytes',
-      );
-    }
+    throw ServerUpdateException(
+      'download_stalled',
+      'no data for ${idleTimeout.inMilliseconds}ms after $received bytes',
+    );
+  } on ResumableDownloadIntegrityException catch (e) {
+    throw ServerUpdateException('download_incomplete', e.message);
+  } on HttpException catch (e) {
+    if (!bodyStarted) rethrow;
+    throw ServerUpdateException('download_incomplete', e.message);
   } finally {
     if (client == null) httpClient.close();
   }

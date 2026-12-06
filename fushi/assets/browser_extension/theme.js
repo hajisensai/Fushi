@@ -75,7 +75,7 @@
     return typeof v === 'string' && VALID_STYLE[v] === true ? v : DEFAULT_STYLE;
   }
 
-  // 当前风格是否液态玻璃（查词弹窗 / 嵌套层决定要不要上模糊与半透明填充）。
+  // 当前风格是否 Cupertino（存储值 'glass'；查词弹窗 / 嵌套层决定要不要上模糊与半透明填充）。
   function usesGlass() {
     return style === 'glass';
   }
@@ -104,7 +104,14 @@
     try { eink = eink || container.classList.contains('eink'); } catch (_) {}
     try {
       container.classList.toggle('fushi-m3e', style === 'm3e' && !eink);
+      // Cupertino（存储值仍是 'glass'，冻结不改）= popup.css 的 Apple 设计系统视觉层：generate-content-css.mjs
+      // 把 html.fushi-apple:not(.eink) 重根成 :where(#entries-container).fushi-apple:not(.eink)，与 app 内
+      // 弹窗 / 桌面全局查词窗同一层。popup.js 据 fushi-apple 出 SF 风格字形；翻转时重盖已渲染按钮。
+      var apple = style === 'glass' && !eink;
+      var wasApple = container.classList.contains('fushi-apple');
+      container.classList.toggle('fushi-apple', apple);
       container.classList.toggle('fushi-reduced-motion', reducedMotion());
+      if (wasApple !== apple && typeof window.__fushiRefreshIcons === 'function') window.__fushiRefreshIcons();
     } catch (_) {}
   }
 
@@ -192,17 +199,33 @@
     return false;
   }
 
-  // 查词弹窗要覆盖的 app 下发变量（键名同 browserExtensionThemeColors）。'app'（跟随 Fushi）下为
-  // null——弹窗本来就吃 app 下发的配色，与扩展页面的 app 镜像同源。
-  function popupVars(scheme) {
-    if (!palette || paletteId === 'app') return null;
+  // 查词弹窗要覆盖的 app 下发变量（键名同 browserExtensionThemeColors）。'app'（跟随 Fushi）下
+  // 弹窗本来就吃 host 下发的配色，与扩展页面的 app 镜像同源，返回 null——只有一种例外：host 的
+  // theme 只带了主题身份（种子 / 变体 / 纯黑，见 hostSpecPopupVars）、没带成品色。
+  function popupVars(scheme, hostTheme) {
+    if (!palette) return null;
     var s = (scheme === 'light' || scheme === 'dark') ? scheme : resolve();
+    if (paletteId === 'app') return hostSpecPopupVars(hostTheme, s);
     return palette.popupVarsFromTokens(tokens(s));
   }
 
+  // 无头服务端（fushi_server）没有 Flutter ColorScheme，查词响应的 theme 只下发主题身份
+  // （--fushi-theme-seed / -variant / -neutral / --fushi-pure-black，fushi_engine
+  // extension_popup_appearance.dart），不下发 --md-* 成品色。此时按与 app 同一套算法
+  // （theme-palette.js derive）由身份派生弹窗配色；带成品色的 theme（app 下发）原样不动。
+  function hostSpecPopupVars(hostTheme, scheme) {
+    if (!palette.available || !hostTheme || typeof hostTheme !== 'object') return null;
+    if (hostTheme['--background-color'] || hostTheme['--md-primary']) return null;
+    if (!hostTheme['--fushi-theme-seed']) return null;
+    var spec = palette.specFromAppTheme(hostTheme);
+    if (!spec) return null;
+    return palette.popupVarsFromTokens(palette.derive(spec.spec, scheme, { pureBlack: spec.pureBlack }));
+  }
+
   // 把弹窗覆盖变量套到弹窗容器上（content.js / side-panel.js / nested-popup.js 三处共用）。
-  function applyPopupPalette(container, scheme) {
-    var vars = popupVars(scheme);
+  // hostTheme = 这次查词响应的 theme（只用于「跟随 Fushi」下 host 只给主题身份的情形）。
+  function applyPopupPalette(container, scheme, hostTheme) {
+    var vars = popupVars(scheme, hostTheme);
     if (!vars || !container || !container.style) return false;
     for (var k in vars) {
       try { container.style.setProperty(k, vars[k]); } catch (_) {}

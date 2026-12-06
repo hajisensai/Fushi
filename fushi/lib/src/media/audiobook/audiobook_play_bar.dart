@@ -3,11 +3,11 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
+    show fushiPlayKeyStyle;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
-    show fushiPlayButtonBorder;
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show FushiJumpProgressMarks;
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
@@ -23,6 +23,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart'
+    show FushiApplePlayPauseButton;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 有声书播放控制条（紧凑型，固定于阅读器底部）。
 ///
@@ -109,27 +112,7 @@ class AudiobookPlayBar extends StatelessWidget {
     //
     // MD3 外形是统一的主播放键多边形（[fushiPlayButtonBorder]），固定形状、不再
     // 随按压形变；Apple 不变。
-    final bool glass = isGlassDesign(context);
-    final ButtonStyle? playStyle = fg == null
-        ? (glass
-              ? null
-              : ButtonStyle(
-                  shape: WidgetStatePropertyAll<OutlinedBorder>(
-                    fushiPlayButtonBorder(),
-                  ),
-                ))
-        : glass
-        ? ButtonStyle(
-            backgroundColor: WidgetStatePropertyAll<Color>(fg),
-            foregroundColor: WidgetStatePropertyAll<Color>(
-              appleOnAccent(fg.withValues(alpha: 1)),
-            ),
-          )
-        : IconButton.styleFrom(
-            backgroundColor: fg.withValues(alpha: 0.12),
-            foregroundColor: fg,
-            shape: fushiPlayButtonBorder(),
-          );
+    final ButtonStyle? playStyle = fushiPlayKeyStyle(context, fg);
     // 上一句/下一句、设置齿轮按旧版是无框原生 [IconButton]（仅图标），纸张主题
     // 前景色经 [IconButton.styleFrom] 的 foregroundColor 注入。
     final ButtonStyle? flatStyle = fg != null
@@ -693,7 +676,8 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
         _key(forward: !widget.invertSkip);
     final int totalMs = c.totalDuration.inMilliseconds;
     final double fraction = totalMs > 0
-        ? (c.globalPosition.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        // 汇点：播放条进度显示。
+        ? (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0)
         : 0.0;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
@@ -858,13 +842,44 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!isGlassDesign(context) && !isEinkTheme(context)) {
-      return _buildExpressive(context);
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) =>
+        _buildCompact(context, progressBar: _appleProgress),
+    material: (BuildContext context) => isEinkTheme(context)
+        ? _buildCompact(context, progressBar: _einkProgress)
+        : _buildExpressive(context),
+  );
+
+  /// Apple：系统细进度条（[FushiLinearProgressIndicator] 的 Apple 分支，全圆角
+  /// 强调色细轨、值变化平滑过渡）。
+  Widget _appleProgress(BuildContext context, double fraction, Color fg) =>
+      FushiLinearProgressIndicator(
+        value: fraction,
+        minHeight: 3,
+        color: appleColorsOf(context).accent,
+        backgroundColor: fg.withValues(alpha: 0.16),
+      );
+
+  /// 墨水屏：无动画的 Material 细条。
+  Widget _einkProgress(BuildContext context, double fraction, Color fg) =>
+      ClipRRect(
+        borderRadius: const BorderRadius.all(Radius.circular(2)),
+        child: LinearProgressIndicator(
+          value: fraction,
+          minHeight: 3,
+          color: fg,
+          backgroundColor: fg.withValues(alpha: 0.16),
+        ),
+      );
+
+  /// Apple 与墨水屏共用的紧凑迷你播放条，只有进度条 [progressBar] 各取一套。
+  Widget _buildCompact(
+    BuildContext context, {
+    required Widget Function(BuildContext context, double fraction, Color fg)
+    progressBar,
+  }) {
     final AudiobookPlayerController c = widget.controller;
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final ({
       Color container,
       Color foreground,
@@ -881,39 +896,12 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
         _key(forward: !widget.invertSkip);
     final int totalMs = c.totalDuration.inMilliseconds;
     final double fraction = totalMs > 0
-        ? (c.globalPosition.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        // 汇点：播放条进度显示。
+        ? (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0)
         : 0.0;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
-    // Apple：系统细进度条（[FushiLinearProgressIndicator] 的 Apple 分支，全圆角
-    // 强调色细轨、值变化平滑过渡）；墨水屏：无动画的 Material 细条。
-    final Widget progress = _withJumpMarks(
-      glass
-          ? FushiLinearProgressIndicator(
-              value: fraction,
-              minHeight: 3,
-              color: appleColorsOf(context).accent,
-              backgroundColor: fg.withValues(alpha: 0.16),
-            )
-          : isEinkTheme(context)
-          ? ClipRRect(
-              borderRadius: const BorderRadius.all(Radius.circular(2)),
-              child: LinearProgressIndicator(
-                value: fraction,
-                minHeight: 3,
-                color: fg,
-                backgroundColor: fg.withValues(alpha: 0.16),
-              ),
-            )
-          : FushiWavyLinearProgress(
-              key: const ValueKey<String>('audiobook_mini_player_progress'),
-              value: fraction,
-              waving: c.isPlaying,
-              strokeWidth: 3,
-              color: theme.colorScheme.primary,
-              trackColor: fg.withValues(alpha: 0.16),
-            ),
-    );
+    final Widget progress = _withJumpMarks(progressBar(context, fraction, fg));
     final Widget info = Expanded(
       child: Semantics(
         button: widget.onOpenPanel != null,
@@ -997,9 +985,10 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   }
 }
 
-/// 有声书播放键 FAB（[FushiToolbarFab] playButton：MD3 = 统一播放键多边形，
-/// 播放中转半瓣；Apple = 强调色圆钮），悬浮工具栏 / 迷你播放条旁共用。只随控制器
-/// 重建。
+/// 有声书播放键（MD3 = [FushiToolbarFab] playButton 的统一播放键多边形，播放中
+/// 转半瓣；Apple = Apple Music 式裸字形 [FushiApplePlayPauseButton]：无底、无着色、
+/// label 色实心 play / pause，命中区沿用 [size]），悬浮工具栏 / 迷你播放条旁共用。
+/// 只随控制器重建。
 class AudiobookPlayFab extends StatelessWidget {
   const AudiobookPlayFab({required this.controller, this.size = 56, super.key});
 
@@ -1012,18 +1001,35 @@ class AudiobookPlayFab extends StatelessWidget {
       listenable: controller,
       builder: (BuildContext context, Widget? _) {
         final bool playing = controller.isPlaying;
-        return FushiFocusTarget(
-          id: const FushiFocusId('audiobook_play'),
-          child: FushiToolbarFab(
-            key: const ValueKey<String>('audiobook_play_fab'),
-            icon: playing ? FushiIcons.pause : FushiIcons.play,
-            tooltip: playing ? t.pause : t.play,
-            morphing: true,
-            playButton: true,
-            rounded: playing,
-            size: size,
-            semanticsId: 'fushi.reader.audiobook.play_fab',
-            onPressed: () => controller.togglePlayPause(),
+        return FushiSkinSwitch(
+          apple: (BuildContext context) => FushiFocusTarget(
+            id: const FushiFocusId('audiobook_play'),
+            child: Semantics(
+              identifier: 'fushi.reader.audiobook.play_fab',
+              container: true,
+              child: FushiApplePlayPauseButton(
+                key: const ValueKey<String>('audiobook_play_fab'),
+                isPlaying: playing,
+                tooltip: playing ? t.pause : t.play,
+                glyphSize: size * 0.55,
+                extent: math.max(size, 48),
+                onPressed: () => controller.togglePlayPause(),
+              ),
+            ),
+          ),
+          material: (BuildContext context) => FushiFocusTarget(
+            id: const FushiFocusId('audiobook_play'),
+            child: FushiToolbarFab(
+              key: const ValueKey<String>('audiobook_play_fab'),
+              icon: playing ? FushiIcons.pause : FushiIcons.play,
+              tooltip: playing ? t.pause : t.play,
+              morphing: true,
+              playButton: true,
+              rounded: playing,
+              size: size,
+              semanticsId: 'fushi.reader.audiobook.play_fab',
+              onPressed: () => controller.togglePlayPause(),
+            ),
           ),
         );
       },

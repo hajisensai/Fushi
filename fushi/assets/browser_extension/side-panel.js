@@ -69,14 +69,18 @@
   if (EMBED) document.documentElement.classList.add('fushi-embed');
   // 嵌入（手机抽屉）模式头部原本叠了标题+工具排+选轨+时轴偏移三四行，把列表挤得没法看。
   // 加一个折叠钮：折叠后只留工具排（＋J A− A＋ AS ⚙），列表近乎占满；再点恢复。
+  var renderFoldLabels = null; // 折叠钮的 title / aria-label（只有 embed 有），换语言时重画
   if (EMBED) {
     var foldTitleRow = document.querySelector('.title-row');
     if (foldTitleRow) {
       var foldBtn = document.createElement('button');
       foldBtn.type = 'button';
       foldBtn.className = 'hdr-fold';
-      foldBtn.title = tr('sp_fold_title');
-      foldBtn.setAttribute('aria-label', tr('sp_fold_aria_label'));
+      renderFoldLabels = function () {
+        foldBtn.title = tr('sp_fold_title');
+        foldBtn.setAttribute('aria-label', tr('sp_fold_aria_label'));
+      };
+      renderFoldLabels();
       // 折叠钮字形：Material Symbols Rounded（icons.js 先于本文件装入）；拿不到时退回文字三角。
       var setFoldGlyph = function (folded) {
         var glyph = typeof window.fushiIcon === 'function'
@@ -144,21 +148,21 @@
   // 弹窗永远只能有面板那么宽——DOM 画不出面板边界，这是浏览器边界不是落点逻辑。开启后侧栏
   // 点词把词交给宿主页，用页面弹窗渲染（详见 content.js 的 fushiShowLookupFromSidePanel）；
   // 关掉、或宿主页没有内容脚本时，回落到面板内渲染（下面 lookupTerm 的两条路径）。
-  var lookupOnPage = true;
+  var lookupOnPage = globalThis.FUSHI_SETTINGS_MANIFEST.toggleDefault('subtitleLookupOnPage');
   // 侧栏交出去的那轮页面弹窗是否还开着。用于扫词去重：弹窗还在就别对同一个字重复发请求，
   // 弹窗没了（页面点空白/Esc/手动播放，content.js 回 fushiSidePanelLookupGone）就得放行。
   var pageLookupOpen = false;
   try {
     chrome.storage.local.get('subtitleLookupOnPage', function (saved) {
       try { if (chrome.runtime.lastError) return; } catch (_) { return; }
-      if (saved && typeof saved.subtitleLookupOnPage === 'boolean') {
-        lookupOnPage = saved.subtitleLookupOnPage;
-      }
+      lookupOnPage = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(saved, 'subtitleLookupOnPage');
     });
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local' || !changes || !changes.subtitleLookupOnPage) return;
-      var next = changes.subtitleLookupOnPage.newValue;
-      lookupOnPage = typeof next === 'boolean' ? next : true;
+      lookupOnPage = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(
+        { subtitleLookupOnPage: changes.subtitleLookupOnPage.newValue },
+        'subtitleLookupOnPage'
+      );
       // 切换即收拾另一侧的残留：切到页面渲染时关面板内弹窗，切回面板时关页面上那份。
       if (lookupOnPage) closeLookup();
       else closePageLookup();
@@ -166,7 +170,7 @@
   } catch (_) { /* storage 不可用：按默认（页面渲染）走 */ }
   // 「按住 Shift 悬停查词」总开关（与 content.js 同一个 storage.shiftHoverLookup，默认开）。
   // 关掉后字幕行上的 Shift 悬停与「按下 Shift 立即查」都不再触发；点击查词不受影响。
-  var shiftHoverLookup = true;
+  var shiftHoverLookup = globalThis.FUSHI_SETTINGS_MANIFEST.toggleDefault('shiftHoverLookup');
   // 触发键（反馈 ulS75hVkAK）：与 content.js 同一个 storage.scanModifier。下面三个函数是
   // content.js 同名函数的副本（扩展页不装 content.js），scan-modifier.test.js 逐例交叉比对。
   var scanModifier = 'shift';
@@ -219,9 +223,7 @@
   try {
     chrome.storage.local.get(['shiftHoverLookup', 'scanModifier', 'scanDelay'], function (saved) {
       try { if (chrome.runtime.lastError) return; } catch (_) { return; }
-      if (saved && typeof saved.shiftHoverLookup === 'boolean') {
-        shiftHoverLookup = saved.shiftHoverLookup;
-      }
+      shiftHoverLookup = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(saved, 'shiftHoverLookup');
       if (saved && typeof saved.scanModifier === 'string') {
         scanModifier = fushiNormalizeScanModifier(saved.scanModifier);
       }
@@ -231,7 +233,12 @@
     });
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local' || !changes) return;
-      if (changes.shiftHoverLookup) shiftHoverLookup = changes.shiftHoverLookup.newValue !== false;
+      if (changes.shiftHoverLookup) {
+        shiftHoverLookup = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(
+          { shiftHoverLookup: changes.shiftHoverLookup.newValue },
+          'shiftHoverLookup'
+        );
+      }
       if (changes.scanModifier) scanModifier = fushiNormalizeScanModifier(changes.scanModifier.newValue);
       if (changes.scanDelay) scanDelayMs = fushiNormalizeScanDelay(changes.scanDelay.newValue);
       if (changes.scanModifier || changes.scanDelay) cancelScanDelay();
@@ -416,7 +423,7 @@
     if (scheme === 'dark' || scheme === 'light') lookupContainer.setAttribute('data-theme', scheme);
     // 预设 / 自定义调色板下弹窗颜色项按扩展主题覆盖（见 content.js fushiApplyTheme）。
     if (window.fushiTheme && typeof window.fushiTheme.applyPopupPalette === 'function') {
-      window.fushiTheme.applyPopupPalette(lookupContainer, scheme);
+      window.fushiTheme.applyPopupPalette(lookupContainer, scheme, theme);
     }
     // M3E 视觉层（与页面弹窗同一开关，见 theme.js applyPopupStyle）。
     if (window.fushiTheme && typeof window.fushiTheme.applyPopupStyle === 'function') {
@@ -2078,6 +2085,21 @@
       } catch (_) { embedVerifyBusy = false; /* 保持哨兵 + 空 tab = fail-closed */ }
     };
     requestEmbedAttestation();
+  }
+
+  // 语言包是异步取的（i18n.js loadLocale）：脚本按状态画的文案（状态行、选轨后缀、空列表提示、
+  // 行 title、收藏钮、折叠钮）在到货前按内置英文画完，选轨与行只在状态变时重建，会一直停在英文。
+  // 语言一变按当前状态整体重画（与工具栏面板同一做法，BUG-5906 同类）。
+  if (window.fushiI18n && typeof window.fushiI18n.onChange === 'function') {
+    window.fushiI18n.onChange(function () {
+      if (renderFoldLabels) renderFoldLabels();
+      paintVideoFavorite();
+      renderCues();
+      if (!currentState) return;
+      trackSig = '~'; // 选轨指纹不含语言：清掉才会按新语言重建 option
+      favoriteRev = -1; // 行重建后按最新快照重画星与收藏钮
+      applyState(currentState, false);
+    });
   }
 
   refresh(true);

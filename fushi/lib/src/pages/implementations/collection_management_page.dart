@@ -11,13 +11,15 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_manage_list.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsSectionHeader;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 「管理合集」页：与「管理标签」对等，一处列出本库页域（书架 / 漫画 / 视频 /
@@ -33,6 +35,13 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// EPUB 各一行（库页只显示一张卡）、已删条目的悬空行、以及折叠归属被更小 id 合集
 /// 抢走的成员——照原始行数会和库页合集卡的「N 卷 / N 项」对不上。本页只读库页
 /// 折叠结果发布的 [displayCounts]（与卡片同一份 [groupByCollections] 输出）。
+///
+/// 本机一个成员都没有的合集（成员只在别的设备上，合集同步照抄透传落的行，
+/// [FushiDatabase.getCollectionsWithoutLocalMembers]）单独列在「仅在其它设备上」
+/// 一组，副标题写明本机没有、其它设备上有几项（BUG-5889）。媒体服务器 / 在线视频源
+/// 收养进来的视频合集不算（条目在服务器上，不是别的设备的文件）。判据只看本机条目表，
+/// 与库页的标签筛选、上锁、折叠归属无关——被筛掉 / 上锁 / 成员全被别的合集折走的
+/// 合集仍在上面一组。
 class CollectionManagementPage extends StatefulWidget {
   const CollectionManagementPage({
     required this.database,
@@ -67,6 +76,9 @@ class CollectionManagementPage extends StatefulWidget {
 
 class _CollectionManagementPageState extends State<CollectionManagementPage> {
   List<MediaCollectionRow> _collections = const <MediaCollectionRow>[];
+
+  /// 本机一个成员都没有的合集 → 成员行数（只在其它设备上）。
+  Map<int, int> _remoteOnly = const <int, int>{};
   final TextEditingController _search = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   StreamSubscription<void>? _changes;
@@ -93,9 +105,15 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
     final FushiDatabase db = widget.database;
     final List<MediaCollectionRow> collections = await db
         .getMediaCollectionsInDomain(widget.domain);
+    final Map<int, int> remoteOnly = await db.getCollectionsWithoutLocalMembers(
+      collectionIds: <int>[
+        for (final MediaCollectionRow c in collections) c.id,
+      ],
+    );
     if (!mounted) return;
     setState(() {
       _collections = collections;
+      _remoteOnly = remoteOnly;
       _loaded = true;
     });
   }
@@ -105,11 +123,10 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final double leadingWidth = apple ? metrics.leadingIconSize : 40;
+    final FushiManageRowMetrics rowMetrics = FushiManageRowMetrics.of(context);
+    final double leadingWidth = rowMetrics.leadingWidth;
     // 上锁（未解锁）的合集不列（[MediaVisibility]，唯一的上锁过滤入口）。
     // 顶部合集总数与空态也只按可见的算——数上锁合集等于告诉人「这里藏了东西」。
     final MediaVisibility lockVisibility = MediaVisibility.of(context);
@@ -125,7 +142,17 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
       (MediaCollectionRow c) => <String>[c.name],
     );
 
+    final List<MediaCollectionRow> local = <MediaCollectionRow>[
+      for (final MediaCollectionRow c in visible)
+        if (!_remoteOnly.containsKey(c.id)) c,
+    ];
+    final List<MediaCollectionRow> remoteOnly = <MediaCollectionRow>[
+      for (final MediaCollectionRow c in visible)
+        if (_remoteOnly.containsKey(c.id)) c,
+    ];
+
     Widget row(MediaCollectionRow collection, int index, int count) {
+      final int? remoteMembers = _remoteOnly[collection.id];
       return FushiGroupedListItem(
         key: ValueKey<String>('collection-manage-row-${collection.id}'),
         index: index,
@@ -140,28 +167,11 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
             behavior: HitTestBehavior.translucent,
             onLongPress: () => _showMenu(collection),
             child: FushiListItem(
-              minHeight: apple ? null : 64,
+              minHeight: rowMetrics.minHeight,
               leading: SizedBox(
                 width: leadingWidth,
-                child: Center(
-                  child: apple
-                      ? FushiIcon(
-                          FushiIcons.collection,
-                          color: theme.colorScheme.primary,
-                        )
-                      : Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.secondaryContainer,
-                            borderRadius: FushiM3eShape.smallRadius,
-                          ),
-                          child: FushiIcon(
-                            FushiIcons.collection,
-                            size: 20,
-                            color: theme.colorScheme.onSecondaryContainer,
-                          ),
-                        ),
+                child: const Center(
+                  child: FushiManageRowGlyph(icon: FushiIcons.collection),
                 ),
               ),
               title: Text(
@@ -169,15 +179,22 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-              subtitle: ValueListenableBuilder<Map<int, int>>(
-                valueListenable: widget.displayCounts,
-                builder: (BuildContext context, Map<int, int> counts, _) =>
-                    Text(
-                      t.collection_detail_member_count(
-                        n: counts[collection.id] ?? 0,
+              subtitle: remoteMembers != null
+                  ? Text(
+                      t.collection_manage_remote_only_subtitle(
+                        n: remoteMembers,
                       ),
+                    )
+                  : ValueListenableBuilder<Map<int, int>>(
+                      valueListenable: widget.displayCounts,
+                      builder:
+                          (BuildContext context, Map<int, int> counts, _) =>
+                              Text(
+                                t.collection_detail_member_count(
+                                  n: counts[collection.id] ?? 0,
+                                ),
+                              ),
                     ),
-              ),
               trailing: FushiIconButtonControl(
                 tooltip: t.shelf_toolbar_more,
                 icon: const FushiIcon(FushiIcons.more),
@@ -200,7 +217,11 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _CollectionSummaryCard(count: unlocked.length),
+          FushiCountSummaryBlock(
+            count: unlocked.length,
+            title: t.collection_manage_count(n: unlocked.length),
+            subtitle: t.collection_manage_menu_hint,
+          ),
           SizedBox(height: tokens.spacing.gap * 1.5),
           FushiSearchField(
             fieldKey: const ValueKey<String>('collection_management_search'),
@@ -235,6 +256,19 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
           ),
         );
       }
+      // 列表项：本机有的合集一组；只在其它设备上的另起一组（组标题 + 各自的
+      // 分组圆角 / 分隔线序号），两组同一条错峰入场序列。
+      final List<Widget Function()> entries = <Widget Function()>[
+        for (int k = 0; k < local.length; k++)
+          () => row(local[k], k, local.length),
+        if (remoteOnly.isNotEmpty)
+          () => SettingsSectionHeader(
+            t.collection_manage_remote_only_section,
+            key: const ValueKey<String>('collection-manage-remote-only-header'),
+          ),
+        for (int k = 0; k < remoteOnly.length; k++)
+          () => row(remoteOnly[k], k, remoteOnly.length),
+      ];
       return FushiEntranceScope(
         child: ListView.builder(
           padding: EdgeInsets.fromLTRB(
@@ -243,12 +277,12 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
             tokens.spacing.page,
             tokens.spacing.gap + MediaQuery.paddingOf(context).bottom,
           ),
-          itemCount: visible.length + 1,
+          itemCount: entries.length + 1,
           itemBuilder: (BuildContext context, int i) {
             if (i == 0) return header;
             return FushiStaggeredEntrance(
               index: i - 1,
-              child: row(visible[i - 1], i - 1, visible.length),
+              child: entries[i - 1](),
             );
           },
         ),
@@ -258,76 +292,6 @@ class _CollectionManagementPageState extends State<CollectionManagementPage> {
     return FushiPageScaffold(
       title: t.collection_manage_title,
       body: Builder(builder: buildBody),
-    );
-  }
-}
-
-/// 页首摘要色块（与标签管理页同一形态）：M3E 饱和 primaryContainer 大色块 +
-/// Display 级合集数 + 操作提示；Apple / 墨水屏不铺色块，只留文字层级。
-class _CollectionSummaryCard extends StatelessWidget {
-  const _CollectionSummaryCard({required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
-    final bool eink = isEinkTheme(context);
-    final bool plain = apple || eink;
-    final Color fill = plain
-        ? Colors.transparent
-        : theme.colorScheme.primaryContainer;
-    final Color fg = plain
-        ? theme.colorScheme.onSurface
-        : theme.colorScheme.onPrimaryContainer;
-    return Container(
-      padding: EdgeInsets.all(apple ? tokens.spacing.gap : tokens.spacing.card),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: FushiM3eShape.containerLargeRadius,
-        border: eink ? Border.all(color: theme.colorScheme.outline) : null,
-      ),
-      child: Row(
-        children: <Widget>[
-          Text(
-            '$count',
-            style:
-                (apple
-                        ? theme.textTheme.headlineMedium
-                        : theme.textTheme.displayMedium)
-                    ?.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w800,
-                      height: 1,
-                    ),
-          ),
-          SizedBox(width: tokens.spacing.gap * 1.5),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  t.collection_manage_count(n: count),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  t.collection_manage_menu_hint,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: tokens.type.listSubtitle.copyWith(
-                    color: fg.withValues(alpha: 0.78),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

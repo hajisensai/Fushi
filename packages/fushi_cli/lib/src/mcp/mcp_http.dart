@@ -12,7 +12,7 @@ import 'dart:convert';
 
 import 'package:shelf/shelf.dart' as shelf;
 
-import 'mcp_server.dart';
+import 'package:fushi_cli/src/mcp/mcp_server.dart';
 
 /// 控制通道上的挂载路径。
 const String kMcpHttpPath = '/mcp';

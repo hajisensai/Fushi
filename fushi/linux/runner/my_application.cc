@@ -16,6 +16,8 @@
 #include "floating_lyric_channel.h"
 #include "gamescope_overlay.h"
 #include "global_lookup_channel.h"
+#include "fushi_channel_names.h"
+#include "hang_watchdog.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -30,6 +32,10 @@ struct _MyApplication {
   // `app.fushi.reader/window_activation`: raise the main window with a Wayland
   // activation token (Dart: linux_window_activation_channel.dart).
   FlMethodChannel* window_activation_channel;
+  // `app.fushi/window` (Dart: window_caption_channel.dart). On Linux only
+  // `dartHeartbeat` (dart_heartbeat.dart), which feeds the hang watchdog;
+  // everything else is not implemented here.
+  FlMethodChannel* window_channel;
   // Desktop system floating ball (`app.fushi.reader/floating_ball`).
   FushiFloatingBall* floating_ball;
   // Floating subtitles / desktop lyrics (`app.fushi.reader/floating_lyric`).
@@ -100,6 +106,27 @@ static gboolean present_main_window_with_token(MyApplication* self,
 #endif
   gtk_window_present(self->window);
   return TRUE;
+}
+
+namespace {
+
+// `app.fushi/window` on Linux: only `dartHeartbeat` is registered for linux in
+// the channel manifest, so the generated dispatcher answers everything else
+// with NotImplemented.
+class LinuxWindowMethods final : public fushi_channels::WindowMethodHandler {
+ public:
+  void WindowDartHeartbeat(FlMethodCall* call) override {
+    fushi::hang_watchdog::NoteDartHeartbeat();
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  }
+};
+
+}  // namespace
+
+static void window_method_cb(FlMethodChannel* channel,
+                             FlMethodCall* method_call, gpointer user_data) {
+  static LinuxWindowMethods handler;
+  fushi_channels::DispatchWindow(handler, method_call);
 }
 
 static void window_activation_method_cb(FlMethodChannel* channel,
@@ -242,16 +269,28 @@ static void my_application_activate(GApplication* application) {
   self->clipboard_image_channel = fushi_clipboard_image_channel_new(messenger);
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->external_video_channel =
-      fl_method_channel_new(messenger, "app.fushi/external_video",
+      fl_method_channel_new(messenger, fushi_channels::kExternalVideo,
                             FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->external_video_channel, external_video_method_cb, self, nullptr);
   self->window_activation_channel =
-      fl_method_channel_new(messenger, "app.fushi.reader/window_activation",
+      fl_method_channel_new(messenger, fushi_channels::kWindowActivation,
                             FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->window_activation_channel,
                                             window_activation_method_cb, self,
                                             nullptr);
+  self->window_channel = fl_method_channel_new(
+      messenger, fushi_channels::kWindow, FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->window_channel,
+                                            window_method_cb, self, nullptr);
+#ifdef NDEBUG
+  // Records where the main loop / Dart was stuck when the UI freezes; the next
+  // start folds it into the error log (BUG-5625, hang_watchdog.h). Release and
+  // profile only, like the Dart heartbeat that feeds it.
+  fushi::hang_watchdog::Options watchdog_options;
+  watchdog_options.log_path = fushi::hang_watchdog::DefaultLogPath();
+  fushi::hang_watchdog::Start(watchdog_options);
+#endif
   self->floating_ball = fushi_floating_ball_new(messenger, window);
   self->floating_lyric = fushi_floating_lyric_new(messenger, window);
   self->global_lookup = fushi_global_lookup_new(messenger);
@@ -320,9 +359,8 @@ static void my_application_startup(GApplication* application) {
 
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
+  // The main loop is done: nothing will answer the watchdog's heartbeat now.
+  fushi::hang_watchdog::Stop();
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
@@ -334,6 +372,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_object(&self->clipboard_image_channel);
   g_clear_object(&self->external_video_channel);
   g_clear_object(&self->window_activation_channel);
+  g_clear_object(&self->window_channel);
   g_clear_pointer(&self->floating_ball, fushi_floating_ball_free);
   g_clear_pointer(&self->floating_lyric, fushi_floating_lyric_free);
   g_clear_pointer(&self->global_lookup, fushi_global_lookup_free);

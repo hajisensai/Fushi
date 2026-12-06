@@ -148,16 +148,22 @@
 
 实现落点：规划是引擎纯函数 `packages/fushi_engine/lib/profile/combo/combo_migration.dart`
 （`planComboMigration` + `ComboMigrationReport`）；落库在 `ProfileRepository.normalizeCombos`
-（`ensureDefaultProfile` 末尾调，只在主进程）；报告提示 `combo_migration_report_dialog.dart`（首页首帧
+（`ensureDefaultProfile` 末尾调，只在主进程：进程角色由开库宿主给——`AppModel.isAuxiliaryProcess` →
+`ProfileRepository(normalizesCombos:)`，库本身不记谁开的）；报告提示 `combo_migration_report_dialog.dart`（首页首帧
 串行弹框之一 + 配置管理页「组合迁移报告」行）。与下面原设计的差异：
 
 - 不挂在 Drift schema 升级里（那里拿不到 Anki 设置 / 复习库），而是**幂等的归一**：检测到「没有
   默认组合」「有存量快照」「多于一份默认组合」任一种就跑，所以旧备份恢复、合并导入带进来的存量
   快照 / 第二份默认组合下次启动（或进配置页）也会收敛。多余的默认组合降级成差异，它的共享库不是
   留下那份的共享库时拆成 `srs.library = own`。`role` 值不认识（更新版本写的）的 Profile 一行不碰。
-- 迁移备份：原行（剔凭据 / 设备本地偏好）整份写 `<support>/combo_migration_backups/combo_<ms>.json`，
-  写不了就整个不迁；落库在一个事务里。
-- 报告存本机偏好 `combo_migration_report`（JSON）+ `combo_migration_notice_pending`，两键不进快照。
+- 迁移备份：原行（剔凭据 / 设备本地偏好）整份写 `<support>/combo_migration_backups/combo_<ms>.json`
+  （受管存储区域 `AppStorageArea.comboMigrationBackups`，用户数据、不可从存储页删），写不了就整个不迁；
+  落库在一个事务里。
+- 报告存本机偏好 `combo_migration_report`（JSON）+ `combo_migration_notice_pending`，两键在偏好键登记表
+  里登记成设备本地状态（`PrefPolicy.local`）：不进快照 / 分享 / 备份 / 同步。
+- 与「只迁移一次」（架构重构 §4）的关系：这一步不是 schema 台阶，而是每次启动都收敛的归一（旧备份
+  恢复、合并导入随时可能带回存量快照），所以不并进 v185；它在本发版周期内落地，旧格式兼容只覆盖
+  「上一个正式版 → 本版」。降级到组合之前的版本会把组合的差异行当整份快照读（只回退不支持）。
 - 复习库判据用 `srsProfileHasUserData`（铁律 E 的「有数据」：笔记、自建牌组、改过的预设 / 内置
   笔记类型、复习日志都算），比原文「有用户笔记」宽——只建了牌组的 Profile 不会被当成空的并进
   共享库。复习库此刻打不开（换代中），或本机没有复习库文件、主库里却还留着没搬过的协议 1
@@ -239,11 +245,16 @@
 
 - 解析规则只写一次：引擎 `packages/fushi_engine/lib/profile/combo/combo_srs_library.dart`
   （`ComboSrsLibraries`，纯函数）；app 读口 `fushi/lib/src/profile/combo/srs_library_resolver.dart`
-  （`loadComboSrsLibraries` / `resolveSrsLibraryUid`），消费方不再拿「激活配置的 uid」当集合身份。
+  （`loadComboSrsLibraries` / `resolveSrsLibraryUid` / 待定时的 `undecidedProfileSrsLibraries`），消费方
+  不再拿「激活配置的 uid」当集合身份。守卫 `fushi/test/profile/srs_library_identity_guard_test.dart`
+  按语法树查 `profileUidOf` / `resolveActiveProfileUid` 的调用点：只许出现在登记过的「配置身份」用途
+  （AI 会话归属、背景图停放、配置分享 / 迁移、采用对端 uid）里，复习库漏走解析器的写法写不出来。
 - 「待定」（还没有默认组合，或默认组合没写 `srs_shared_uid`）时取激活配置自己的 uid（迁移前语义），
   不在没定的时候把卡写进可能被判成别人独立库的集合。
 - 制卡：本机制卡（`_readSrsMiner`）按 作品会话绑定层 + 激活配置 解析；替对端 / 浏览器扩展制卡按
-  所选配置解析（`_hostProfileMiningMiner`）；互联主机的「复习库」目录列共享库 + 独立库。
+  所选配置解析（`SyncHostAssembly.extensionSrsMinerForView`）；互联主机的「复习库」目录列共享库 + 独立库，
+  主机默认落点 / 日界 / 远程复习默认库同口径（develop 的架构重构把这些从 `AppModel` 挪进了
+  `fushi/lib/src/sync/sync_host_assembly.dart`）。
 - 复习页 / .apkg 导入：`srsStoreProvider` 打开 `SrsLibraries.viewedUid`（默认 = 激活配置解析出的库）；
   导入落复习页正看的那份库，所以没拆 `srs.library` 的组合导入同一份 .apkg 落同一个集合，
   `otherProfileNoteType` 冲突只在独立库之间出现。存在独立库时牌组列表顶部出库切换
@@ -267,12 +278,21 @@
   默认保留共享库；选了独立库那份的，事务里以本机新写（`chg`）重新写回，随同步发布。「哪边改得更晚」只作提示。
 - 没有进度事件：整个合并是一个写事务（失败全部回滚），UI 显示不定进度条。
 - 墓碑：内核在同一事务里写 `srs_meta` 的 `collection_merged/<from>`；app 把该组合 `srs.library` 恢复继承后
-  `collection_merge_done` 删掉。中途中断时，进配置管理页会补做（`SrsLibraryMerger.finishPending`）。
+  `collection_merge_done` 删掉。中途中断时，主进程的配置视图模型装载完（以及进配置管理页）会补做
+  （`SrsLibraryMerger.finishPending`）；补做之前墓碑让内核 `identity` 拒绝给被并掉的独立库 uid 另建空集合，
+  经它的打开 / 制卡明确失败，不会把新卡写进收尾后看不见的孤儿集合。
   独立库的媒体目录合并前拷进共享库（不覆盖同名），收尾后删掉原目录与 RWKV 快照。
 - 入口暂放在配置管理页的配置行（「合并进共享复习库」按钮，只对拆了独立库的组合显示）；组合编辑页属阶段 6，
   届时挪到 `srs.library` 叶子。
-- 未做：别的设备上还持有独立库集合时不会自动跟随合并（那边重放 `Join` 后数据已在共享库，但组合仍指向独立库，
-  需在那台设备上也点一次合并，已无冲突）。
+- 别的设备上跟随（2026-12-06 重叠到 develop 时补上）：设备 2 收到共享库里受信的 `Join{独立库的集合}` 而本机还单独
+  绑着那个独立库时，`collection_merges` 的 `joined` 列出它；主进程在补做墓碑收尾的同一时机（配置视图模型装载完、进配置
+  管理页）对「本机组合仍拆着它、共享库就是并它的那份」的发 `collection_merge {follow: true}`：只做操作并集，不算冲突、
+  不写回（裁决已在设备 1 作为共享库里的修改发布，寄存器按 HLC 收敛），之后恢复继承、删媒体目录与 RWKV 快照，不弹框。
+- 冲突确认框：两条以上冲突时多一行「全部保留共享库 / 全部保留这个库」，之后仍可逐条改。
+- 合并编排（`srs_library_merge.dart`）只收注入的依赖，读 AppModel 的装配在 `profile_view_model.dart`（BUG-5423）。
+- **未解决（阻塞合入）**：BUG-5908——并入的独立库操作作为外来作者的操作进共享库，不发布到共享库的位置；只同步共享库的
+  设备收不到它们，合并时的写回与合并设备此后在共享库里的全部操作都在那些设备上被扣住。根本方案待拍板（拍板台
+  `design-srs-shared-library` 2026-12-06 留言）。
 
 ## 5. UI（阶段 6）
 

@@ -81,7 +81,7 @@ typedef _SeriesCard = ({
 /// ([TrackingProviderPrefKeys.seriesMergeDeclined],
 /// `media_tracking_<site>_book_series_merge_declined_v1`). The value holds
 /// this device's series card ids, so the key is device-local state: the app
-/// registers this ending in `PrefRedactionPolicy.deviceLocalKeySuffixes` (not
+/// registers this ending in 偏好键登记表的设备本地后缀键族 (not
 /// in backups, Profile snapshots or settings sync — on another device the ids
 /// name other cards).
 const String kTrackingSeriesMergeDeclinedPrefSuffix =
@@ -824,6 +824,7 @@ class MediaTrackingService {
   bool _isRegistered(TrackingProvider provider) =>
       identical(_registry.byId(provider.id), provider);
 
+  @rawPrefAccess
   bool _boolPref(String key, {required bool defaultValue}) {
     final Object? stored = _preferences.getPref(
       key,
@@ -963,9 +964,7 @@ class MediaTrackingService {
   void notifyStatusChanged() => _statusRevision.value++;
 
   String get accessToken =>
-      (_preferences.getPref(kBangumiAccessTokenPref, defaultValue: '')
-              as String)
-          .trim();
+      (_preferences.prefOf<String>(kBangumiAccessTokenPref, '')).trim();
 
   /// The provider serving `bangumi` has credentials (built-in: a token in
   /// preferences; bundled plugin: signed in). False while no provider serves
@@ -1227,11 +1226,13 @@ class MediaTrackingService {
         ),
   ];
 
+  @rawPrefAccess
   String _stringPref(String key) {
     final Object? stored = _preferences.getPref(key, defaultValue: '');
     return stored is String ? stored.trim() : '';
   }
 
+  @rawPrefAccess
   int _intPref(String key) {
     final Object? stored = _preferences.getPref(key, defaultValue: 0);
     return stored is int ? stored : int.tryParse('$stored') ?? 0;
@@ -3276,6 +3277,8 @@ class MediaTrackingService {
         } else {
           _bookLinkMissAt[missKey] = DateTime.now().millisecondsSinceEpoch;
         }
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } catch (error, stackTrace) {
         _bookLinkMissAt[missKey] = DateTime.now().millisecondsSinceEpoch;
         engineLog.log('MediaTrackingService.linkBook', error, stackTrace);
@@ -4364,7 +4367,7 @@ class MediaTrackingService {
       );
       _requestSync();
       return true;
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       engineLog.log('MediaTrackingService.enqueue', error, stackTrace);
       return false;
     }
@@ -4586,6 +4589,7 @@ class MediaTrackingService {
         '${mapping.mediaType}:${mapping.mediaKey}': mapping,
   };
 
+  @rawPrefAccess
   int _watermark(String key) {
     final Object? stored = _preferences.getPref(key, defaultValue: 0);
     return stored is int ? stored : int.tryParse('$stored') ?? 0;

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,7 +27,7 @@ class _Clock implements LyricsPlayerClock {
 ThemeData _appleTheme() => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
   textTheme: Typography.material2021().black,
-  glass: FushiGlassMaterial.frosted,
+  glass: FushiGlassMaterial.minimal,
   glassDesign: true,
 ).copyWith(platform: TargetPlatform.windows);
 

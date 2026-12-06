@@ -20,7 +20,12 @@ enum CollectionOrigin {
   folder('folder', 2),
 
   /// 用户建的，或用户编辑过的，或其它非整理器路径（下载、IPTV、刮削拆分…）建的。
-  /// 整理器永不改它的成员、名字，也不把它合并掉；只可能往里**加**散条目。
+  /// 整理器 / 导入器只可能直接往里**加**散条目；要移出它的成员、把它合并掉（收敛）
+  /// 或改它的名字，一律记成待确认建议，等用户逐条「同意 / 这次不 / 永远不」
+  /// （`library_organize_apply.dart`）。用户 2026-11-24 拍板取消原「永不移出 / 永不
+  /// 并掉」的硬禁令：「用户的合集整理器永远不能往外移成员 取消这个设定吧，我觉得让
+  /// 用户显式同意就行了吧，用户可以永远拒绝」。「永远不」= 钉住相关成员
+  /// （`pinned_by_user`），随同步各端生效。
   user('user', 3);
 
   const CollectionOrigin(this.dbValue, this.rank);
@@ -64,6 +69,24 @@ Set<String> decodeOrganizeAliases(String? raw) {
       if (a.trim().isNotEmpty) a.trim(),
   };
 }
+
+/// 媒体服务器剧名派生分组（BUG-5601）在 [MediaCollections.organizeAliases] 里的别名：
+/// `series:<collectionType>:<剧名>`。
+///
+/// 懒收养下，媒体服务器的剧在用户第一次写它时才物化成真合集。物化时把**目录里的
+/// 原剧名**记成真合集吸收过的分组键：之后用户改了名、移出了集，视频库的叠加仍按这个
+/// 别名把同一部剧的集挂到这个真合集上（新集归进来，移出的集按它的成员墓碑判），不会
+/// 以旧剧名另起一组；按原剧名物化（「加入媒体库」、下载落地）也落到它上面，不另建。
+/// 别名列跨端按并集同步，所以重启、换设备后同样成立。
+///
+/// 与整理器的分组键同列而不冲突：整理键只有外部 id（`anilist:` 等）与标题键（`t:`）
+/// 两种，`series:` 前缀不会撞上；别名永远不会被选成主键（[mergeOrganizeIdentity] 只从
+/// 主键里挑），用户合集（`organizeKey` 为空）也不参与整理收敛。
+String derivedSeriesOrganizeAlias(String name, String collectionType) =>
+    'series:$collectionType:${name.trim()}';
+
+/// [alias] 是不是 [derivedSeriesOrganizeAlias] 写的别名。
+bool isDerivedSeriesOrganizeAlias(String alias) => alias.startsWith('series:');
 
 /// 两端各自认为的分组键合并成一个（同一自然键两端键不同时）：取字典序最小者为
 /// 主键，其余并进别名。外部 id 键（不以 `t:` 开头）优先于标题键——两端独立算出的

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/local_audio_display_name.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
@@ -9,7 +10,7 @@ import 'package:fushi/src/pages/implementations/dictionary_settings_dialog_page.
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/local_audio_sources_dialog.dart';
 import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show
         kLookupPopupDefaultHeight,
         kLookupPopupDefaultWidth,
@@ -32,6 +33,7 @@ import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
 import 'package:fushi/src/settings/audio_sources_cli.dart'
     show listAudioSourcesForCli;
 import 'package:fushi/src/settings/settings_actions.dart';
+import 'package:fushi/src/settings/content_language_cli.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -51,6 +53,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 void _showSettingsSnackBar(SettingsContext settingsContext, String message) {
   final BuildContext ctx = settingsContext.context;
@@ -193,9 +196,12 @@ SettingsSwitchItem _popupBottomDockedModuleSwitch(ModuleId module) {
     visible: (SettingsContext settingsContext) =>
         settingsContext.appModel.moduleVisibility.isEnabled(module),
     value: (SettingsContext settingsContext) =>
-        settingsContext.appModel.popupBottomDockedIn(module),
+        settingsContext.appModel.prefsRepo.popupBottomDockedIn(module),
     onChanged: (SettingsContext settingsContext, bool value) async {
-      await settingsContext.appModel.setPopupBottomDockedIn(module, value);
+      await settingsContext.appModel.prefsRepo.setPopupBottomDockedIn(
+        module,
+        value,
+      );
       settingsContext.refresh();
     },
     defaultValue: false,
@@ -232,10 +238,10 @@ SettingsDestination _buildLookupPopupDestination() {
             max: kLookupPopupMaxWidth,
             divisions: 175,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupMaxWidth,
+                settingsContext.appModel.prefsRepo.popupMaxWidth,
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setPopupMaxWidth(value);
+              settingsContext.appModel.prefsRepo.setPopupMaxWidth(value);
               settingsContext.refresh();
             },
             defaultValue: kLookupPopupDefaultWidth,
@@ -253,10 +259,10 @@ SettingsDestination _buildLookupPopupDestination() {
             max: kLookupPopupMaxHeight,
             divisions: 140,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupMaxHeight,
+                settingsContext.appModel.prefsRepo.popupMaxHeight,
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setPopupMaxHeight(value);
+              settingsContext.appModel.prefsRepo.setPopupMaxHeight(value);
               settingsContext.refresh();
             },
             defaultValue: kLookupPopupDefaultHeight,
@@ -269,11 +275,11 @@ SettingsDestination _buildLookupPopupDestination() {
             builder: (SettingsContext settingsContext) =>
                 LookupPopupSizePreview(
                   maxWidth:
-                      settingsContext.appModel.popupMaxWidth *
-                      settingsContext.appModel.appUiScale,
+                      settingsContext.appModel.prefsRepo.popupMaxWidth *
+                      settingsContext.appModel.themeNotifier.appUiScale,
                   maxHeight:
-                      settingsContext.appModel.popupMaxHeight *
-                      settingsContext.appModel.appUiScale,
+                      settingsContext.appModel.prefsRepo.popupMaxHeight *
+                      settingsContext.appModel.themeNotifier.appUiScale,
                   bottomDocked: settingsContext.appModel.popupBottomDockedFor(
                     ModuleId.books,
                   ),
@@ -290,12 +296,13 @@ SettingsDestination _buildLookupPopupDestination() {
             title: t.extension_popup_independent_size,
             subtitle: t.extension_popup_independent_size_hint,
             icon: Icons.extension_outlined,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.extensionPopupIndependentSize,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .extensionPopupIndependentSize,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setExtensionPopupIndependentSize(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setExtensionPopupIndependentSize(value);
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -308,13 +315,17 @@ SettingsDestination _buildLookupPopupDestination() {
             min: 250,
             max: 2000,
             divisions: 175,
-            visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.extensionPopupIndependentSize,
+            visible: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .extensionPopupIndependentSize,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.extensionPopupMaxWidth,
+                settingsContext.appModel.prefsRepo.extensionPopupMaxWidth,
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setExtensionPopupMaxWidth(value);
+              settingsContext.appModel.prefsRepo.setExtensionPopupMaxWidth(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: kLookupPopupDefaultWidth,
@@ -327,13 +338,17 @@ SettingsDestination _buildLookupPopupDestination() {
             min: 200,
             max: 1600,
             divisions: 140,
-            visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.extensionPopupIndependentSize,
+            visible: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .extensionPopupIndependentSize,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.extensionPopupMaxHeight,
+                settingsContext.appModel.prefsRepo.extensionPopupMaxHeight,
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setExtensionPopupMaxHeight(value);
+              settingsContext.appModel.prefsRepo.setExtensionPopupMaxHeight(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: kLookupPopupDefaultHeight,
@@ -355,9 +370,11 @@ SettingsDestination _buildLookupPopupDestination() {
             title: t.popup_bottom_docked_other,
             icon: Icons.vertical_align_bottom_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupBottomDocked,
+                settingsContext.appModel.prefsRepo.popupBottomDocked,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setPopupBottomDocked(value);
+              await settingsContext.appModel.prefsRepo.setPopupBottomDocked(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -381,10 +398,10 @@ SettingsDestination _buildLookupPopupDestination() {
             divisions: 9,
             titleReadout: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupWheelSpeed,
+                settingsContext.appModel.prefsRepo.popupWheelSpeed,
             label: (double value) => '${value.toStringAsFixed(1)}×',
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setPopupWheelSpeed(value);
+              settingsContext.appModel.prefsRepo.setPopupWheelSpeed(value);
               settingsContext.refresh();
             },
             defaultValue: 1.0,
@@ -400,9 +417,11 @@ SettingsDestination _buildLookupPopupDestination() {
             icon: Icons.animation_outlined,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 17),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupInstantScroll,
+                settingsContext.appModel.prefsRepo.popupInstantScroll,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setPopupInstantScroll(value);
+              await settingsContext.appModel.prefsRepo.setPopupInstantScroll(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -421,12 +440,14 @@ SettingsDestination _buildLookupPopupDestination() {
             commitOnRelease: true,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 18),
             visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupInstantScroll,
+                settingsContext.appModel.prefsRepo.popupInstantScroll,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupInstantScrollWheelStep,
+                settingsContext.appModel.prefsRepo.popupInstantScrollWheelStep,
             label: (double value) => '${(value * 100).round()}%',
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setPopupInstantScrollWheelStep(value);
+              settingsContext.appModel.prefsRepo.setPopupInstantScrollWheelStep(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue:
@@ -446,12 +467,14 @@ SettingsDestination _buildLookupPopupDestination() {
             commitOnRelease: true,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 19),
             visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupInstantScroll,
+                settingsContext.appModel.prefsRepo.popupInstantScroll,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupInstantScrollTouchStep,
+                settingsContext.appModel.prefsRepo.popupInstantScrollTouchStep,
             label: (double value) => '${(value * 100).round()}%',
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setPopupInstantScrollTouchStep(value);
+              settingsContext.appModel.prefsRepo.setPopupInstantScrollTouchStep(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue:
@@ -517,7 +540,8 @@ SettingsDestination _buildLookupPopupDestination() {
             subtitle: t.reader_popup_scroll_dismiss_hint,
             icon: Icons.swap_vert_outlined,
             visible: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.readerViewMode == 'continuous',
+                settingsContext.readerSource.readerViewMode ==
+                ReaderViewMode.continuous,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 20),
             value: (SettingsContext settingsContext) =>
                 settingsContext.readerSource.dismissPopupOnScroll,
@@ -589,16 +613,19 @@ SettingsDestination buildLookupDestination() {
                 final String? css = args['value'];
                 if (css != null) {
                   if (global) {
-                    await c.appModel.setGlobalDictCSS(css);
+                    await c.appModel.prefsRepo.setGlobalDictCSS(css);
                   } else {
-                    await c.appModel.setCustomCSSForDict(dictionary, css);
+                    await c.appModel.prefsRepo.setCustomCSSForDict(
+                      dictionary,
+                      css,
+                    );
                   }
                 }
                 return <String, Object?>{
                   'dictionary': global ? null : dictionary,
                   'css': global
-                      ? c.appModel.globalDictCSS
-                      : c.appModel.getCustomCSSForDict(dictionary),
+                      ? c.appModel.prefsRepo.globalDictCSS
+                      : c.appModel.prefsRepo.getCustomCSSForDict(dictionary),
                   'written': css != null,
                 };
               },
@@ -619,9 +646,9 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.lookup_dictionary_unified_style_hint,
             icon: FushiIcons.appearance,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.dictionaryUnifiedStyle,
+                settingsContext.appModel.prefsRepo.dictionaryUnifiedStyle,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.toggleDictionaryUnifiedStyle();
+              settingsContext.appModel.prefsRepo.toggleDictionaryUnifiedStyle();
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -634,11 +661,10 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.lookup_chinese_script_variants_hint,
             icon: FushiIcons.language,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.lookupChineseScriptVariants,
+                settingsContext.appModel.prefsRepo.lookupChineseScriptVariants,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setLookupChineseScriptVariants(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setLookupChineseScriptVariants(value);
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -660,9 +686,9 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.settings_lookup_auto_search_hint,
             icon: Icons.manage_search_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.autoSearchEnabled,
+                settingsContext.appModel.prefsRepo.autoSearchEnabled,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.toggleAutoSearchEnabled();
+              settingsContext.appModel.prefsRepo.toggleAutoSearchEnabled();
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -678,11 +704,13 @@ SettingsDestination buildLookupDestination() {
             min: 0,
             suffixText: t.unit_milliseconds,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.searchDebounceDelay,
+                settingsContext.appModel.prefsRepo.searchDebounceDelay,
             resetValue: (SettingsContext settingsContext) =>
-                settingsContext.appModel.defaultSearchDebounceDelay,
+                settingsContext.appModel.prefsRepo.defaultSearchDebounceDelay,
             onChanged: (SettingsContext settingsContext, num value) {
-              settingsContext.appModel.setSearchDebounceDelay(value.toInt());
+              settingsContext.appModel.prefsRepo.setSearchDebounceDelay(
+                value.toInt(),
+              );
               settingsContext.refresh();
             },
           ),
@@ -695,11 +723,10 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.lookup_page_auto_show_keyboard_hint,
             icon: FushiIcons.keyboard,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.lookupPageAutoShowKeyboard,
+                settingsContext.appModel.prefsRepo.lookupPageAutoShowKeyboard,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setLookupPageAutoShowKeyboard(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setLookupPageAutoShowKeyboard(value);
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -712,9 +739,11 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.lookup_page_pull_to_clear_hint,
             icon: FushiIcons.arrowDown,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.lookupPagePullToClear,
+                settingsContext.appModel.prefsRepo.lookupPagePullToClear,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setLookupPagePullToClear(value);
+              await settingsContext.appModel.prefsRepo.setLookupPagePullToClear(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -731,8 +760,8 @@ SettingsDestination buildLookupDestination() {
             resetValue: (SettingsContext settingsContext) =>
                 settingsContext.appModel.defaultMaximumDictionaryTermsInResult,
             onChanged: (SettingsContext settingsContext, num value) {
-              settingsContext.appModel.setMaximumTerms(value.toInt());
-              settingsContext.appModel.clearDictionaryResultsCache();
+              settingsContext.appModel.prefsRepo.setMaximumTerms(value.toInt());
+              settingsContext.appModel.dictRepo.clearDictionaryResultsCache();
               settingsContext.refresh();
             },
           ),
@@ -748,12 +777,14 @@ SettingsDestination buildLookupDestination() {
             min: FushiDicts.minScanLength,
             max: FushiDicts.maxScanLength,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.lookupScanLength,
+                settingsContext.appModel.prefsRepo.lookupScanLength,
             resetValue: (SettingsContext settingsContext) =>
                 FushiDicts.defaultScanLength,
             onChanged: (SettingsContext settingsContext, num value) async {
-              await settingsContext.appModel.setLookupScanLength(value.toInt());
-              settingsContext.appModel.clearDictionaryResultsCache();
+              await settingsContext.appModel.prefsRepo.setLookupScanLength(
+                value.toInt(),
+              );
+              settingsContext.appModel.dictRepo.clearDictionaryResultsCache();
               settingsContext.refresh();
             },
           ),
@@ -791,13 +822,7 @@ SettingsDestination buildLookupDestination() {
                 autoDetected: '',
                 autoLabel: t.settings_lookup_ime_language_unset,
                 onSelected: (String? tag) async {
-                  await settingsContext.appModel.prefsRepo.setLookupImeLanguage(
-                    tag ?? '',
-                  );
-                  // 原生查词界面（Android 悬浮 / 弹窗词典的 EditText）读的是这份
-                  // 持久化值，它们可能在任何 Flutter 查词页面打开之前就被拉起。
-                  await LookupImeChannel.persistForNativeSurfaces(tag);
-                  settingsContext.refresh();
+                  await _setLookupImeLanguage(settingsContext, tag ?? '');
                   // 选了系统里没装的输入法时说一声。否则用户设完发现「没反应」，
                   // 而真正的原因（系统里根本没这个输入法）他无从知道——我们又不该
                   // 替他往系统里装一个。
@@ -811,6 +836,12 @@ SettingsDestination buildLookupDestination() {
                 },
               );
             },
+            cliValue: SettingsCliValue.coded(
+              codec: ctlContentLanguageCodec,
+              read: (SettingsContext c) =>
+                  c.ref.read(preferencesRepositoryProvider).lookupImeLanguage,
+              write: _setLookupImeLanguage,
+            ),
           ),
         ],
       ),
@@ -831,9 +862,11 @@ SettingsDestination buildLookupDestination() {
             // 已经 live 推到开着的阅读器（见上），读小说时遇到夹杂英文的段落就近切。
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 21),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.scanNonJapaneseText,
+                settingsContext.appModel.prefsRepo.scanNonJapaneseText,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setScanNonJapaneseText(value);
+              await settingsContext.appModel.prefsRepo.setScanNonJapaneseText(
+                value,
+              );
               notifyReaderSettingsChanged(settingsContext);
             },
             defaultValue: true,
@@ -930,9 +963,9 @@ SettingsDestination buildLookupDestination() {
             // 手机上弹窗调小后，内容密度是同一个取舍，不该退出阅读器去翻全局设置。
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 22),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.collapseDictionaries,
+                settingsContext.appModel.prefsRepo.collapseDictionaries,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.toggleCollapseDictionaries();
+              settingsContext.appModel.prefsRepo.toggleCollapseDictionaries();
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -952,17 +985,20 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.popup_auto_expand_dictionaries_hint,
             icon: Icons.unfold_more_outlined,
             visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.collapseDictionaries,
+                settingsContext.appModel.prefsRepo.collapseDictionaries,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 23),
             min: 0,
             max: 6,
             divisions: 6,
             titleReadout: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupAutoExpandDictionaries.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .popupDictionary
+                .popupAutoExpandDictionaries
+                .toDouble(),
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setPopupAutoExpandDictionaries(
+              settingsContext.appModel.prefsRepo.setPopupAutoExpandDictionaries(
                 value.round(),
               );
               settingsContext.refresh();
@@ -982,11 +1018,16 @@ SettingsDestination buildLookupDestination() {
             max: 4,
             divisions: 3,
             titleReadout: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupDictionaryColumns.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .popupDictionary
+                .popupDictionaryColumns
+                .toDouble(),
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setPopupDictionaryColumns(value.round());
+              settingsContext.appModel.prefsRepo.setPopupDictionaryColumns(
+                value.round(),
+              );
               settingsContext.refresh();
             },
           ),
@@ -996,9 +1037,9 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.settings_lookup_expression_tags_hint,
             icon: Icons.sell_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.showExpressionTags,
+                settingsContext.appModel.prefsRepo.showExpressionTags,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.toggleShowExpressionTags();
+              settingsContext.appModel.prefsRepo.toggleShowExpressionTags();
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -1009,9 +1050,10 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.settings_lookup_dedup_pitch_hint,
             icon: Icons.filter_alt_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.deduplicatePitchAccents,
+                settingsContext.appModel.prefsRepo.deduplicatePitchAccents,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.toggleDeduplicatePitchAccents();
+              settingsContext.appModel.prefsRepo
+                  .toggleDeduplicatePitchAccents();
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -1022,9 +1064,9 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.settings_lookup_harmonic_frequency_hint,
             icon: Icons.bar_chart_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.harmonicFrequency,
+                settingsContext.appModel.prefsRepo.harmonicFrequency,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.toggleHarmonicFrequency();
+              settingsContext.appModel.prefsRepo.toggleHarmonicFrequency();
               settingsContext.refresh();
             },
             defaultValue: true,
@@ -1039,9 +1081,9 @@ SettingsDestination buildLookupDestination() {
             icon: Icons.compress,
             reader: const ReaderPlacement(group: ReaderGroup.lookup, order: 24),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.compactGlossaries,
+                settingsContext.appModel.prefsRepo.compactGlossaries,
             onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.appModel.toggleCompactGlossaries();
+              settingsContext.appModel.prefsRepo.toggleCompactGlossaries();
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -1075,11 +1117,13 @@ SettingsDestination buildLookupDestination() {
             min: 0,
             suffixText: t.unit_pixels,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.dictionaryFontSize,
+                settingsContext.appModel.prefsRepo.dictionaryFontSize,
             resetValue: (SettingsContext settingsContext) =>
-                settingsContext.appModel.defaultDictionaryFontSize,
+                settingsContext.appModel.prefsRepo.defaultDictionaryFontSize,
             onChanged: (SettingsContext settingsContext, num value) {
-              settingsContext.appModel.setDictionaryFontSize(value.toDouble());
+              settingsContext.appModel.prefsRepo.setDictionaryFontSize(
+                value.toDouble(),
+              );
               settingsContext.refresh();
             },
           ),
@@ -1101,9 +1145,9 @@ SettingsDestination buildLookupDestination() {
             commitOnRelease: true,
             defaultValue: kPopupUiScaleDefault,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.popupUiScaleFactor,
+                settingsContext.appModel.prefsRepo.popupUiScale,
             onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.setPopupUiScaleFactor(value);
+              await settingsContext.appModel.prefsRepo.setPopupUiScale(value);
               settingsContext.refresh();
             },
           ),
@@ -1229,11 +1273,10 @@ SettingsDestination buildLookupDestination() {
             visible: (SettingsContext settingsContext) =>
                 DesktopLookupService.isDesktop,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.globalContextCaptureEnabled,
+                settingsContext.appModel.prefsRepo.globalContextCaptureEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setGlobalContextCaptureEnabled(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setGlobalContextCaptureEnabled(value);
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -1274,11 +1317,10 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.overlay_lookup_independent_size_hint,
             icon: Icons.open_in_new_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.overlayLookupIndependentSize,
+                settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setOverlayLookupIndependentSize(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setOverlayLookupIndependentSize(value);
               settingsContext.refresh();
             },
             defaultValue: false,
@@ -1292,12 +1334,14 @@ SettingsDestination buildLookupDestination() {
             max: 2000,
             divisions: 175,
             visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.overlayLookupIndependentSize,
+                settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.overlayLookupMaxWidth,
+                settingsContext.appModel.prefsRepo.overlayLookupMaxWidth,
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setOverlayLookupMaxWidth(value);
+              settingsContext.appModel.prefsRepo.setOverlayLookupMaxWidth(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: kLookupPopupDefaultWidth,
@@ -1311,12 +1355,14 @@ SettingsDestination buildLookupDestination() {
             max: 1600,
             divisions: 140,
             visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.overlayLookupIndependentSize,
+                settingsContext.appModel.prefsRepo.overlayLookupIndependentSize,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.overlayLookupMaxHeight,
+                settingsContext.appModel.prefsRepo.overlayLookupMaxHeight,
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setOverlayLookupMaxHeight(value);
+              settingsContext.appModel.prefsRepo.setOverlayLookupMaxHeight(
+                value,
+              );
               settingsContext.refresh();
             },
             defaultValue: kLookupPopupDefaultHeight,
@@ -1335,9 +1381,11 @@ SettingsDestination buildLookupDestination() {
             visible: (SettingsContext settingsContext) =>
                 GlobalLookupController.canBlockCapture,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.lookupBlockCapture,
+                settingsContext.appModel.prefsRepo.lookupBlockCapture,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setLookupBlockCapture(value);
+              await settingsContext.appModel.prefsRepo.setLookupBlockCapture(
+                value,
+              );
               await GlobalLookupController.instance.applyBlockCapture(value);
               settingsContext.refresh();
             },
@@ -1357,12 +1405,14 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.texthooker_enabled_hint,
             icon: Icons.sensors_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.texthookerEnabled,
+                settingsContext.appModel.prefsRepo.texthookerEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setTexthookerEnabled(value);
+              await settingsContext.appModel.prefsRepo.setTexthookerEnabled(
+                value,
+              );
               if (value) {
                 TexthookerWsClientManager.instance.start(
-                  settingsContext.appModel.texthookerUrls,
+                  settingsContext.appModel.prefsRepo.texthookerUrls,
                 );
               } else {
                 await TexthookerWsClientManager.instance.stop();
@@ -1381,14 +1431,14 @@ SettingsDestination buildLookupDestination() {
             keyboardType: TextInputType.url,
             debounce: const Duration(milliseconds: 800),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.texthookerUrls.join(', '),
+                settingsContext.appModel.prefsRepo.texthookerUrls.join(', '),
             resetValue: (SettingsContext settingsContext) =>
                 TexthookerWsClient.defaultUrls.join(', '),
             onChanged: (SettingsContext settingsContext, String value) async {
               final List<String> urls = parseTexthookerEndpointInput(value);
-              await settingsContext.appModel.setTexthookerUrls(urls);
+              await settingsContext.appModel.prefsRepo.setTexthookerUrls(urls);
               // 开着时按新列表重连；关着时只落盘，下次打开开关自然用新列表。
-              if (settingsContext.appModel.texthookerEnabled) {
+              if (settingsContext.appModel.prefsRepo.texthookerEnabled) {
                 await TexthookerWsClientManager.instance.restart(urls);
               }
               settingsContext.refresh();
@@ -1417,7 +1467,7 @@ SettingsItem buildManageAudioSourcesItem() {
     icon: Icons.volume_up_outlined,
     // 对话框的主视图 = 当前来源列表；增删改 / 启停 / 排序走
     // `config items lookup.audio_sources.items`，重置 / 本地子来源见
-    // ctl_settings_body_audio_sources.dart（同一套 audio_sources_cli.dart）。
+    // ops/settings_flow_ops_dialogs.dart（同一套 audio_sources_cli.dart）。
     cli: SettingsCliAction(
       run: (SettingsContext c, Map<String, String> _) async =>
           <String, Object?>{'sources': listAudioSourcesForCli(c.appModel)},
@@ -1441,6 +1491,10 @@ Future<void> showAudioSourcesManagerDialog({
   required AppModel appModel,
   VoidCallback? onLocalSourcesEdited,
 }) {
+  final LocalAudioManager localAudio = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(localAudioProvider);
   final Map<String, List<LocalAudioSourcePref>> replacementPrefs =
       <String, List<LocalAudioSourcePref>>{};
   Future<AudioSourceConfig?> pickLocalDb(bool reference) async {
@@ -1483,7 +1537,7 @@ Future<void> showAudioSourcesManagerDialog({
         FushiSnackBar(content: Text(t.local_audio_reference_unavailable)),
       );
     }
-    final LocalAudioDbEntry entry = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry entry = await localAudio.importFile(
       picked.path,
       displayName: await suggestLocalAudioDisplayName(picked.path),
       reference: reference && canReference,
@@ -1507,14 +1561,12 @@ Future<void> showAudioSourcesManagerDialog({
         sourcesByPath: replacementPrefs,
         scope: DeleteScope.syncEverywhere,
       ),
-      isLocalDbAvailable: appModel.isLocalAudioDbAvailable,
+      isLocalDbAvailable: localAudio.isAvailable,
       onPickLocalDb: pickLocalDb,
       onReplaceLocalDb: (String oldPath) async {
         final AudioSourceConfig? replacement = await pickLocalDb(false);
         if (replacement != null) {
-          replacementPrefs[replacement.path!] = appModel.sourcePrefsForLocalDb(
-            oldPath,
-          );
+          replacementPrefs[replacement.path!] = localAudio.sourcesFor(oldPath);
         }
         return replacement;
       },
@@ -1523,8 +1575,8 @@ Future<void> showAudioSourcesManagerDialog({
           context: context,
           builder: (_) => LocalAudioSourcesDialog(
             dbPath: path,
-            savedPrefs: appModel.sourcePrefsForLocalDb(path),
-            listSources: () => appModel.listLocalAudioSources(path),
+            savedPrefs: localAudio.sourcesFor(path),
+            listSources: () => localAudio.listSources(path),
             onApply: (List<LocalAudioSourcePref> prefs) =>
                 appModel.setLocalAudioDbSources(path, prefs),
           ),
@@ -1564,4 +1616,19 @@ SettingsItem buildRemoteDictionaryLookupItem() {
       settingsContext.refresh();
     },
   );
+}
+
+/// 查词输入法语言的唯一写入（[tag] 空串 = 未设置）：选择器与控制通道（`config
+/// set lookup.ime_language`）都调它。原生查词界面（Android 悬浮 / 弹窗词典的
+/// EditText）读的是这份持久化值，它们可能在任何 Flutter 查词页面打开之前就被
+/// 拉起，所以同步持久化给原生侧。
+Future<void> _setLookupImeLanguage(
+  SettingsContext settingsContext,
+  String tag,
+) async {
+  await settingsContext.ref
+      .read(preferencesRepositoryProvider)
+      .setLookupImeLanguage(tag);
+  await LookupImeChannel.persistForNativeSurfaces(tag.isEmpty ? null : tag);
+  settingsContext.refresh();
 }

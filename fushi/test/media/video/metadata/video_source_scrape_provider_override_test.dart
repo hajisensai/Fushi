@@ -237,7 +237,7 @@ void main() {
           title: const Value<String>(
             '[Fabre-RAW] Doraemon Movie 01 (1980) [1080p]',
           ),
-          videoPath: Value<String>(file.path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
           sourceId: Value<int?>(sourceId),
         ),
       );

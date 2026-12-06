@@ -14,6 +14,9 @@ import 'package:flutter/foundation.dart'
         kIsWeb,
         visibleForTesting;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/updates/update_notifier.dart';
@@ -399,8 +402,8 @@ class LocalUpdateNotifier implements UpdateNotifier {
   static Future<String?> _copyForAttachment(String? image) async {
     if (image == null) return null;
     try {
-      final Directory dir = Directory(
-        p.join(Directory.systemTemp.path, 'fushi_notification_attachments'),
+      final Directory dir = appScratchDirectory(
+        AppStorageArea.notificationAttachmentsTemp,
       );
       await dir.create(recursive: true);
       final String target = p.join(

@@ -124,7 +124,7 @@ class ThemeSongSong {
   factory ThemeSongSong.fromRow(MusicTrackRow row) => ThemeSongSong(
     trackUid: row.trackUid,
     title: row.title,
-    path: row.path,
+    path: rootRegistry.localPathOrEmpty(row.path),
     cueStartMs: row.cueStartMs,
     cueEndMs: row.cueEndMs,
     durationMs: row.durationMs,

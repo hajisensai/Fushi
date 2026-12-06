@@ -9,6 +9,8 @@ import 'dart:io';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
+    show youtubeThumbnailFallbackUrl;
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
@@ -30,6 +32,7 @@ import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 /// 一首播完算「听完」的容差。
@@ -48,6 +51,17 @@ Duration? musicMediaSessionDuration(
   MusicPlayItem item,
   Duration? engineDuration,
 ) => item.isPreview ? engineDuration : item.playbackDuration;
+
+/// 系统媒体卡片的封面地址：`http(s)://` 原样交给系统（audio_service 等自己下载），本地封面
+/// 是存在的文件才给。系统下载器没有 404 回退，所以可能 404 的 YouTube 高清缩略图
+/// （`maxresdefault`）换成恒存在的 `mqdefault`（[youtubeThumbnailFallbackUrl]，BUG-5896）。
+Uri? musicMediaSessionArtUri(String? cover) {
+  if (cover == null) return null;
+  if (cover.startsWith('http://') || cover.startsWith('https://')) {
+    return Uri.parse(youtubeThumbnailFallbackUrl(cover) ?? cover);
+  }
+  return File(cover).existsSync() ? Uri.file(cover) : null;
+}
 
 /// 播放失败的提示文字。
 String musicPlaybackFailureText(MusicBackendFailed failure) =>
@@ -77,8 +91,10 @@ bool musicMediaSessionArtHidden({
   if (!blur) return false;
   final String? albumUid = item.albumUid;
   if (snapshot == null) return albumUid != null;
-  return (albumUid != null && snapshot.isMusicAlbumNsfw(albumUid)) ||
-      snapshot.isMusicCoverNsfw(coverPath: item.coverPath);
+  return snapshot.isMusicItemNsfw(
+    albumUid: albumUid,
+    coverPath: item.coverPath,
+  );
 }
 
 class MusicSession extends ChangeNotifier {
@@ -263,7 +279,19 @@ class MusicSession extends ChangeNotifier {
   }
 
   bool _audioSessionSubscribed = false;
-  bool _resumeAfterInterruption = false;
+
+  /// 音乐全部「临时按住播放」的唯一记账：系统音频打断、歌词页查词 / 副屏查词 /
+  /// 对话框、桌面歌词查词共用这一份。按住期间用户自己播起来（观察到的「停 → 播」）
+  /// 就不再欠续播，之后用户再暂停，最后一个持有者放手也不替用户续播。
+  late final PlaybackHoldSet holds = PlaybackHoldSet(
+    CallbackPlaybackHoldTarget(
+      // 按住看播放意图：取流中的打开（停着时点开新曲）也要按住、欠续播，否则落定后照样出声。
+      isPlaying: () => engine.playIntent,
+      pause: () => engine.pause().ignore(),
+      resume: () => engine.play().ignore(),
+    ),
+    playback: engine,
+  );
 
   int? _playEventId;
   MusicPlayItem? _playEventItem;
@@ -317,33 +345,14 @@ class MusicSession extends ChangeNotifier {
     _subs.add(
       session.becomingNoisyEventStream.listen((_) {
         // 耳机拔出 / 蓝牙断开：立即暂停，不外放。
-        if (engine.isPlaying) unawaited(engine.pause());
+        if (engine.playIntent) unawaited(engine.pause());
       }),
     );
     _subs.add(session.interruptionEventStream.listen(_onInterruption));
   }
 
-  void _onInterruption(AudioInterruptionEvent event) {
-    if (event.begin) {
-      switch (event.type) {
-        case AudioInterruptionType.duck:
-          return;
-        case AudioInterruptionType.pause:
-        case AudioInterruptionType.unknown:
-          if (engine.isPlaying) {
-            _resumeAfterInterruption =
-                event.type == AudioInterruptionType.pause;
-            unawaited(engine.pause());
-          }
-      }
-      return;
-    }
-    // 打断结束：只有系统表示可以恢复（暂时性打断，如来电挂断）才自动续播。
-    if (event.type == AudioInterruptionType.pause && _resumeAfterInterruption) {
-      unawaited(engine.play());
-    }
-    _resumeAfterInterruption = false;
-  }
+  void _onInterruption(AudioInterruptionEvent event) =>
+      applyAudioInterruption(holds, event);
 
   /// 音乐要开始出声：认领媒体会话，正在放的有声书暂停（不停会话，回去还能接着听）。
   void _onWillPlay() {
@@ -368,7 +377,7 @@ class MusicSession extends ChangeNotifier {
 
   /// 媒体会话被另一方认领（[AudioController.claimSession]）：音乐暂停。
   void _onMediaSessionPreempted() {
-    if (engine.isPlaying) unawaited(engine.pause());
+    if (engine.playIntent) unawaited(engine.pause());
   }
 
   /// 有声书开始出声：把会话让回去，音乐暂停。
@@ -378,7 +387,7 @@ class MusicSession extends ChangeNotifier {
     if (_audio.sessionOwner.value != MediaSessionOwner.audiobook) {
       _audio.claimSession(MediaSessionOwner.audiobook);
     }
-    if (engine.isPlaying) unawaited(engine.pause());
+    if (engine.playIntent) unawaited(engine.pause());
   }
 
   void _onTrackStarted(MusicPlayItem item) {
@@ -444,7 +453,28 @@ class MusicSession extends ChangeNotifier {
     serverReporting?.engineChanged();
     _publishMediaSession();
     _maybeWriteResumePoint();
+    // 引擎只是位置往前走了（[MusicPlayerEngine.stateRevision] 没变）：照常转发通知，
+    // 不升本会话的状态修订号。
+    final int engineRevision = engine.stateRevision;
+    if (engineRevision == _engineRevisionSeen) {
+      super.notifyListeners();
+      return;
+    }
+    _engineRevisionSeen = engineRevision;
     notifyListeners();
+  }
+
+  /// 状态修订号：除「引擎只是位置往前走了」之外的每次通知都 +1（口径同
+  /// [MusicPlayerEngine.stateRevision]）。只关心曲目 / 播放态 / 是否在播的监听方
+  /// （底部播放条）按它跳过位置采样带来的通知。
+  int get stateRevision => _stateRevision;
+  int _stateRevision = 0;
+  int _engineRevisionSeen = -1;
+
+  @override
+  void notifyListeners() {
+    _stateRevision++;
+    super.notifyListeners();
   }
 
   // ── 逐曲断点续播（music_resume.dart）──
@@ -670,11 +700,7 @@ class MusicSession extends ChangeNotifier {
       artist: item.artist,
       duration: musicMediaSessionDuration(item, engine.duration),
       // 服务器曲库的封面是 http(s) 地址（audio_service 自己下载），本地封面是文件。
-      artUri: cover == null
-          ? null
-          : (cover.startsWith('http://') || cover.startsWith('https://'))
-          ? Uri.parse(cover)
-          : (File(cover).existsSync() ? Uri.file(cover) : null),
+      artUri: musicMediaSessionArtUri(cover),
       subtitle: mediaSessionLyricLine?.call(),
     );
     handler.updatePlaybackState(
@@ -712,6 +738,7 @@ class MusicSession extends ChangeNotifier {
     appleMusicFavorites?.removeListener(notifyListeners);
     appleMusicFavorites?.dispose();
     engine.removeListener(_onEngineChanged);
+    holds.dispose();
     unawaited(_resumeChanges.close());
     queueFeeds.dispose();
     engine.dispose();

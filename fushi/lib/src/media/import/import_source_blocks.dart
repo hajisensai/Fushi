@@ -37,6 +37,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 来源「⋯」菜单里的一项（重命名 / 恢复自动分组 / 导出诊断包 / 生成字幕 /
 /// 打开文件夹 / 隐私 / 保留为我的来源 / 移除来源）。`MediaSourcesView` 的列表
@@ -49,6 +50,7 @@ class ImportSourceMenuAction {
     required this.onTap,
     this.key,
     this.destructive = false,
+    this.disabledReason,
   });
 
   final Key? key;
@@ -60,6 +62,63 @@ class ImportSourceMenuAction {
 
   /// 破坏性动作（移除）：菜单里用 error 色；确认框由动作自己弹。
   final bool destructive;
+
+  /// 置灰时告诉用户为什么（菜单项标题下一行小字）；可用时忽略。
+  final String? disabledReason;
+
+  /// 当前置灰且有原因可说。
+  String? get visibleDisabledReason => onTap == null ? disabledReason : null;
+}
+
+/// 「⋯」菜单项的内容：图标 + 标签，置灰且有原因时标签下多一行原因。来源页列表行
+/// 与色块的两份弹出菜单共用，免得一处加了原因另一处没有。
+class ImportSourceMenuItemContent extends StatelessWidget {
+  const ImportSourceMenuItemContent({required this.action, super.key});
+
+  final ImportSourceMenuAction action;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme cs = theme.colorScheme;
+    final String? reason = action.visibleDisabledReason;
+    final Text label = Text(
+      action.label,
+      style: action.destructive ? TextStyle(color: cs.error) : null,
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiIcon(
+          action.icon,
+          size: 20,
+          color: action.destructive ? cs.error : null,
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: reason == null
+              ? label
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    label,
+                    Text(
+                      reason,
+                      key: action.key is ValueKey<String>
+                          ? ValueKey<String>(
+                              '${(action.key! as ValueKey<String>).value}'
+                              '_disabled_reason',
+                            )
+                          : null,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
 }
 
 /// 来源块底部的圆钮动作（重新扫描之外的：视频的刮削 / 刮削设置）。
@@ -96,6 +155,7 @@ class ImportSourceBlockData {
     required this.menu,
     this.lastScanText,
     this.isPrivate = false,
+    this.remote = false,
     this.autoOwnerText,
     this.scanError = false,
     this.working = false,
@@ -123,6 +183,9 @@ class ImportSourceBlockData {
   /// 「上次扫描 …」；null = 从未扫描。
   final String? lastScanText;
   final bool isPrivate;
+
+  /// 网络来源（非本地文件夹）：Apple 导入页行首画云而不是文件夹。
+  final bool remote;
 
   /// 「由视频来源「X」自动添加」副行。
   final String? autoOwnerText;
@@ -196,7 +259,6 @@ class ImportSourceMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
     return FushiPopupMenuButton<ImportSourceMenuAction>(
       tooltip: t.common_more_actions,
       icon: FushiIcon(FushiIcons.more, size: 20, color: color),
@@ -208,25 +270,7 @@ class ImportSourceMenuButton extends StatelessWidget {
                 key: action.key,
                 value: action,
                 enabled: action.onTap != null,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    FushiIcon(
-                      action.icon,
-                      size: 20,
-                      color: action.destructive ? cs.error : null,
-                    ),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Text(
-                        action.label,
-                        style: action.destructive
-                            ? TextStyle(color: cs.error)
-                            : null,
-                      ),
-                    ),
-                  ],
-                ),
+                child: ImportSourceMenuItemContent(action: action),
               ),
           ],
     );
@@ -1082,9 +1126,7 @@ class _ImportSourceDragHandle extends StatelessWidget {
       dimension: 48,
       child: Center(
         child: FushiIcon(
-          isGlassDesign(context)
-              ? FushiIcons.dragHandle
-              : FushiIcons.dragIndicator,
+          FushiRoleIcons.of(context).dragHandle,
           size: 20,
           color: color.withValues(alpha: 0.75),
         ),

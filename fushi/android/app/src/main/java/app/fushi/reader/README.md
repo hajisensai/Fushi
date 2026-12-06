@@ -17,9 +17,10 @@ other reasons.
 
 Shared constants are centralized here:
 
-- `ChannelNames.java` — MethodChannel name constants. Has a Dart counterpart
-  that MUST stay in sync: `lib/src/utils/misc/channel_constants.dart`
-  (`FushiChannels`).
+- `ChannelNames.java` / `FushiEngineChannels.java` — GENERATED from the channel
+  manifest `fushi/tool/platform_channels/manifest.dart` (`dart tool/gen_platform_channels.dart`),
+  together with the Dart counterpart `packages/fushi_platform/lib/src/channels/channel_constants.dart`
+  (`FushiChannels`, imported as `package:fushi_platform/fushi_channels.dart`). Never edit by hand.
 - `PreferenceKeys.java` — SharedPreferences key strings. These name the same
   keys the Flutter side persists, so renames must be coordinated.
 - `FloatingColors.java` — ARGB color values for the floating overlay services
@@ -51,4 +52,4 @@ When changing any of the following, update both sides in the same change:
 
 | Native (this dir)        | Dart / Drift counterpart                         |
 |--------------------------|--------------------------------------------------|
-| `ChannelNames.java`      | `channel_constants.dart` (`FushiChannels`)      |
+| `ChannelNames.java`      | generated with `FushiChannels` (fushi_platform) |

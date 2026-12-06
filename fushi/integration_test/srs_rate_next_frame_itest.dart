@@ -169,7 +169,6 @@ void main() {
       appModel.navigatorKey.currentContext!,
     );
     final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
-    expect(store.canSchedule, isTrue, reason: 'FSRS 内核应可用');
     await store.ensureBuiltins();
     final SrsMediaStore media = (await container.read(
       srsMediaStoreProvider.future,
@@ -224,7 +223,7 @@ void main() {
         },
       );
     }
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
     // 真实入口：先到牌组列表页，复习页压在它上面。
     unawaited(

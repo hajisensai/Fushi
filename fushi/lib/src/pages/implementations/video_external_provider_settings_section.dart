@@ -145,7 +145,7 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
         ? storedTarget
         : null;
     final QbConnectionConfig torrentConfig = effectiveTorrentConfig(
-      appModel.qbConnectionConfig,
+      appModel.prefsRepo.qbConnectionConfig,
     );
     String suggestedBackendProfileId = '';
     try {
@@ -158,21 +158,21 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
             : QbConnectionConfig.backendQbittorrent,
         embeddedInstallationId: '',
       ).profileId;
-    } on ArgumentError {
-      // An unconfigured remote backend has no stable profile identity yet.
+    } on VideoDownloadBackendUnavailable {
+      // 远端后端还没配好（没选下载设备 / 没填 qB 地址）：还没有稳定的实例身份。
     }
     return VideoExternalSettingsSnapshot(
       torznabConfigs: appModel.prefsRepo.videoResourceTorznabConfigs,
       openSubtitlesConfig: appModel.prefsRepo.videoSubtitleOpenSubtitlesConfig,
-      jimakuApiKey: appModel.jimakuApiKey,
-      jimakuEnabled: appModel.jimakuEnabled,
-      subdlApiKey: appModel.videoSubtitleSubdlApiKey,
-      subdlEnabled: appModel.videoSubtitleSubdlEnabled,
-      ajattEnabled: appModel.videoSubtitleAjattEnabled,
+      jimakuApiKey: appModel.prefsRepo.jimakuApiKey,
+      jimakuEnabled: appModel.prefsRepo.jimakuEnabled,
+      subdlApiKey: appModel.prefsRepo.videoSubtitleSubdlApiKey,
+      subdlEnabled: appModel.prefsRepo.videoSubtitleSubdlEnabled,
+      ajattEnabled: appModel.prefsRepo.videoSubtitleAjattEnabled,
       pathMappings: appModel.prefsRepo.videoDownloadBackendPathMappings,
       managedVideoSources: sources,
       targetSourceId: target,
-      preferredSubtitleLanguage: appModel.jimakuDefaultLanguage,
+      preferredSubtitleLanguage: appModel.prefsRepo.jimakuDefaultLanguage,
       suggestedBackendProfileId: suggestedBackendProfileId,
     );
   }
@@ -180,13 +180,13 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
   @override
   Future<void> saveTorznabConfigs(List<TorznabIndexerConfig> configs) async {
     await appModel.prefsRepo.setVideoResourceTorznabConfigs(configs);
-    await appModel.reloadVideoDownloadPipelineRuntime();
+    await appModel.downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   @override
   Future<void> saveOpenSubtitlesConfig(OpenSubtitlesConfig config) async {
     await appModel.prefsRepo.setVideoSubtitleOpenSubtitlesConfig(config);
-    await appModel.reloadVideoDownloadPipelineRuntime();
+    await appModel.downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   @override
@@ -334,17 +334,10 @@ class _VideoExternalProviderSettingsSectionState
   }
 
   Future<void> _load() async {
-    final VideoExternalSettingsStore? injected = widget.store;
-    final AppModel? appModel = injected == null ? ref.read(appProvider) : null;
-    final VideoExternalSettingsStore? store =
-        injected ??
-        (appModel!.isPreferencesReady && appModel.isDatabaseReady
-            ? AppVideoExternalSettingsStore(appModel)
-            : null);
-    if (store == null) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
+    // 注入的存储（测试）或 app 的存储：设置页只在初始化完成后出现，不按「库开着没有」
+    // 改道成空白页。
+    final VideoExternalSettingsStore store =
+        widget.store ?? AppVideoExternalSettingsStore(ref.read(appProvider));
     _store = store;
     try {
       final VideoExternalSettingsSnapshot snapshot = await store.load();
@@ -569,7 +562,7 @@ class _VideoExternalProviderSettingsSectionState
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: FushiSwitchListTile.adaptive(
+                child: FushiSwitchListTile(
                   key: ValueKey<String>('video-torznab-$index-enabled'),
                   contentPadding: EdgeInsets.zero,
                   dense: true,
@@ -653,7 +646,7 @@ class _VideoExternalProviderSettingsSectionState
               ),
             ],
           ),
-          FushiSwitchListTile.adaptive(
+          FushiSwitchListTile(
             key: ValueKey<String>('video-torznab-$index-insecure-http'),
             contentPadding: EdgeInsets.zero,
             dense: true,
@@ -673,7 +666,7 @@ class _VideoExternalProviderSettingsSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        FushiSwitchListTile.adaptive(
+        FushiSwitchListTile(
           key: const ValueKey<String>('video-opensubtitles-enabled'),
           contentPadding: EdgeInsets.zero,
           dense: true,
@@ -746,7 +739,7 @@ class _VideoExternalProviderSettingsSectionState
           onChanged: (String value) =>
               _updateOpenSubtitles(draft.copyWith(userAgent: value)),
         ),
-        FushiSwitchListTile.adaptive(
+        FushiSwitchListTile(
           key: const ValueKey<String>('video-opensubtitles-insecure-http'),
           contentPadding: EdgeInsets.zero,
           dense: true,
@@ -771,7 +764,7 @@ class _VideoExternalProviderSettingsSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        FushiSwitchListTile.adaptive(
+        FushiSwitchListTile(
           key: const ValueKey<String>('video-jimaku-enabled'),
           contentPadding: EdgeInsets.zero,
           dense: true,
@@ -803,7 +796,7 @@ class _VideoExternalProviderSettingsSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        FushiSwitchListTile.adaptive(
+        FushiSwitchListTile(
           key: const ValueKey<String>('video-subdl-enabled'),
           contentPadding: EdgeInsets.zero,
           dense: true,
@@ -930,7 +923,7 @@ class _VideoExternalProviderSettingsSectionState
 
   /// AJATT 只有一个开关：零配置、无 key、无配额（见 `ajatt_catalog.dart` 文件头）。
   Widget _ajattFields() {
-    return FushiSwitchListTile.adaptive(
+    return FushiSwitchListTile(
       key: const ValueKey<String>('video-ajatt-enabled'),
       contentPadding: EdgeInsets.zero,
       dense: true,

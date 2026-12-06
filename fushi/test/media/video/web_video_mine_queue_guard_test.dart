@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 /// 网页视频制卡队列的接线守卫。页面（`web_video_fushi_page.dart`）与会话
 /// （`web_video_session.dart`）都要真 WebView2 才跑得起来，行为规则已抽到
@@ -45,15 +46,24 @@ void main() {
       );
     });
 
-    test('内置档页的回抄只在非窗口档时发起', () {
+    test('回抄只在可捕获档的页关页时发起（窗口宿主档住在共享罐里，不抄）', () {
+      // 重放宿主页恒为可捕获档：关页无条件回抄一次。
       final String code = maskComments(page);
+      expect(
+        RegExp(r'syncWebVideoLoginToBrowser\(').allMatches(code),
+        hasLength(1),
+      );
+      // 原生播放器页：只有「制卡优先」档（非底层合成 = 可捕获档）回抄。
+      final String native = maskComments(readWebVideoControllerSource());
       final Iterable<RegExpMatch> calls = RegExp(
         r'syncWebVideoLoginToBrowser\(',
-      ).allMatches(code);
+      ).allMatches(native);
       expect(calls, hasLength(1));
-      final int at = calls.single.start;
-      final String line = code.substring(code.lastIndexOf('\n', at) + 1, at);
-      expect(line, contains('!_windowed'));
+      final String before = native.substring(
+        calls.single.start - 400,
+        calls.single.start,
+      );
+      expect(before, contains('!session.underlay'));
     });
 
     test('复制 cookie 不再预读目标罐、不回报新增数（没有调用方用）', () {
@@ -170,16 +180,18 @@ void main() {
       );
     });
 
-    test('续播点写库只有 _persistPosition 一个出口，且先过判据', () {
+    test('续播点写库只有 _recordProgress 一个出口，且先过判据', () {
       final String code = maskComments(page);
-      expect(RegExp(r'\.updatePosition\(').allMatches(code), hasLength(1));
+      expect(RegExp(r'\.record\(').allMatches(code), hasLength(1));
       final String persist = maskComments(
-        methodBody(page, 'Future<void> _persistPosition(int posMs) async'),
+        methodBody(page, 'Future<void> _recordProgress(int posMs) async'),
       );
-      expect(persist, contains('.updatePosition('));
-      final int gate = persist.indexOf('if (!_playheadIsUsers) return;');
+      expect(persist, contains('.record('));
+      final int gate = persist.indexOf(
+        'if (!_playheadIsUsers || _row == null) return;',
+      );
       expect(gate, greaterThanOrEqualTo(0));
-      expect(gate, lessThan(persist.indexOf('setPref(')));
+      expect(gate, lessThan(persist.indexOf('.record(')));
     });
 
     test('观看采样只在判据成立时起', () {

@@ -105,12 +105,16 @@ const Duration kSrsRwkvRequeryAfter = Duration(minutes: 30);
 
 /// 一条在途命令：等它的结果，连同取数时要用的请求上下文。
 class _Call {
-  _Call(this.cards);
+  _Call(this.cards, {required this.scoring});
 
   final Completer<RwkvSchedReader?> done = Completer<RwkvSchedReader?>();
 
   /// 打分命令的候选卡（内核只知道张数，按下标要它们的输入与查询行）。
   final List<SrsRwkvCandidate> cards;
+
+  /// 打分命令（[SrsRwkvService.instantRetrievability] / [SrsRwkvService.currentRetrievability]）：
+  /// 内核不可用时回 null、不抛（原因在状态事件里）。
+  final bool scoring;
 
   /// 排队打分时取「打分输入」那一刻的牌组树与日界：之后建查询行用同一份。
   SrsDeckTree? tree;
@@ -126,6 +130,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     this.requeryAfter = kSrsRwkvRequeryAfter,
     this.journalSeed = kSrsRwkvJournalSeed,
     Future<SrsRwkvBackend> Function(File weights)? openBackend,
+    this.libraryPath,
     void Function(String message)? log,
   }) : _open = openBackend,
        _log = log ?? ((String _) {}) {
@@ -177,6 +182,9 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
   /// 整块回放（全量重建 / 检查点 / 退回重放）时最后这么多条 append 进撤销日志，其余整块 replay。
   final int journalSeed;
 
+  /// fushi_rwkv 原生库的位置；null = 默认定位规则（[RwkvSchedWorker.spawn]）。
+  final String? libraryPath;
+
   /// 测试接缝（[SrsRwkvBackend]）；null = 内核自己持有 runtime。
   final Future<SrsRwkvBackend> Function(File weights)? _open;
   final void Function(String message) _log;
@@ -185,8 +193,9 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
   @visibleForTesting
   Future<void> Function()? debugAfterRebuildFingerprint;
 
-  /// 排程用的状态精度（卡 / 笔记状态 int4，牌组 / 预设 / 全局 f32，见 native/fushi_rwkv）。校准图的临时回放用同一个。
-  static const RwkvPrecision precision = RwkvPrecision.int4;
+  /// 排程用的状态精度（卡 / 笔记状态 int8，牌组 / 预设 / 全局 f32，见 native/fushi_rwkv）。校准图的临时回放用同一个。
+  /// int4 已删（超长历史上状态发散，BUG-5594）。
+  static const RwkvPrecision precision = RwkvPrecision.int8;
 
   /// 有未存的追加 / 撤回时，空闲这么久后存一次快照。
   static const Duration _snapshotIdle = Duration(minutes: 2);
@@ -297,6 +306,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
           snapshotIdle: _snapshotIdle,
           retryAfter: _retryAfter,
         ),
+        libraryPath: libraryPath,
       );
       _outputs = worker.outputs.listen(
         _onOutput,
@@ -305,26 +315,37 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
       );
       return _kernel = worker;
     } on Object catch (error, stack) {
-      // 原生库是硬依赖：走到这里是部署坏了。RWKV 牌组的复习卡不出，界面给错误与「重试」。
-      _log('RWKV kernel unavailable: $error\n$stack');
-      _unavailable = true;
-      if (!_closed) {
-        _set(
-          SrsRwkvStatus(SrsRwkvPhase.failed, error: error),
-          phaseChanged: _current.phase != SrsRwkvPhase.failed,
-        );
-      }
+      // 起不来内核（原生库加载失败 [NativeLibraryUnavailableError]、后台 isolate 起不来、快照目录
+      // 不可用）只有一种失败形态：原异常经状态事件通道报出（[_spawnFailed] → [_set] →
+      // [statusChanges]，`failed` + 原异常对象），这一次及之后的命令都回 null（「这次没有内核」），
+      // 直到「重试」（[start] 的 force / [rebuild]）。状态流就是这个子系统的事件通道：界面
+      // 听它显示原因与「重试」；命令的返回值不是失败通道，不让第一批命令另拿一份异常。
+      _spawnFailed(error, stack);
       return null;
     }
   }
 
-  /// 递一条命令并等结果（成功时是结果正文）。null = 这一次没有内核可问：已关闭、内核起不来，或
-  /// [spawn] 为 false 而内核还没起过（没启动过的服务不为一次对齐 / 清除去起后台 isolate）。
-  /// 命令失败时抛出原因（宿主取数抛的原异常，或 [SrsRwkvKernelError]）。
+  /// 起内核失败：转「出错」并把原异常交给状态事件通道。
+  void _spawnFailed(Object error, StackTrace stack) {
+    _log('RWKV kernel unavailable: $error\n$stack');
+    _unavailable = true;
+    if (!_closed) {
+      _set(
+        SrsRwkvStatus(SrsRwkvPhase.failed, error: error),
+        phaseChanged: _current.phase != SrsRwkvPhase.failed,
+      );
+    }
+  }
+
+  /// 递一条命令并等结果（成功时是结果正文）。null = 这一次没有内核可问：已关闭、内核起不来（原因已
+  /// 经状态事件报出，见 [_spawn]），或 [spawn] 为 false 而内核还没起过（没启动过的服务不为一次对齐 /
+  /// 清除去起后台 isolate）。命令失败时抛出原因（宿主取数抛的原异常，或 [SrsRwkvKernelError]）；
+  /// [scoring] 命令在内核中途出错时也回 null（见 [_finishCalls]）。
   Future<RwkvSchedReader?> _run(
     int command, {
     void Function(RwkvSchedWriter w)? args,
     List<SrsRwkvCandidate> cards = const <SrsRwkvCandidate>[],
+    bool scoring = false,
     bool spawn = false,
     bool retry = false,
     bool closing = false,
@@ -349,7 +370,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
       return null;
     }
     final int op = _nextOp++;
-    final _Call call = _calls[op] = _Call(cards);
+    final _Call call = _calls[op] = _Call(cards, scoring: scoring);
     final RwkvSchedWriter w = RwkvSchedWriter()
       ..u8(RwkvSchedWire.inCommand)
       ..u32(op)
@@ -487,7 +508,9 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     final List<_Call> calls = List<_Call>.of(_calls.values);
     _calls.clear();
     for (final _Call call in calls) {
-      if (error == null) {
+      // 打分命令的失败通道是状态事件（[_score]：内核转「出错」时回 null、不出卡），内核中途出错
+      // 时同样回 null，与起不来内核同一形态；其余命令带着原因结束。
+      if (error == null || call.scoring) {
         call.done.complete(null);
       } else {
         call.done.completeError(error);
@@ -567,6 +590,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
           ..str(models.weightsFile.path);
       case RwkvSchedWire.fxDeleteRetired:
         await models.deleteRetired();
+        await models.deleteOrphanedStates(snapshotDir);
       case RwkvSchedWire.fxRebuildHook:
         await debugAfterRebuildFingerprint?.call();
       case RwkvSchedWire.fxOpenBackend:
@@ -575,13 +599,14 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
       case RwkvSchedWire.fxBackend:
         await _backendCall(r, w);
       default:
-        throw StateError('unknown RWKV kernel effect $kind');
+        throw InvariantError('unknown RWKV kernel effect $kind');
     }
     return null;
   }
 
   _Call _callOf(int op) =>
-      _calls[op] ?? (throw StateError('RWKV kernel asked about command $op'));
+      _calls[op] ??
+      (throw InvariantError('RWKV kernel asked about command $op'));
 
   /// 取消一个下载并记账，直到它真正停下（[SrsRwkvModels.download] 的 cancel future 等连接断开、收尾结束）。
   /// 停的过程中冒出的意外错误进诊断日志（没有人在 await 这一步，不能让它落到 zone）。
@@ -816,7 +841,10 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
       ..i64s(q.anchors);
   }
 
-  /// [cards] 在时刻 [atMs] 的查询行（读每张卡最后一条保留评分）与锚点（那条评分的时刻；没有 = -1）。
+  /// [cards] 在时刻 [atMs] 的查询行（每张卡最后一条保留评分）与锚点（那条评分的时刻；没有 = -1）。
+  ///
+  /// 最后一条保留评分读缓存层物化好的表（[SrsDbStore.rwkvLastRatings]，一次表读）：冷启动分数表是空的、统计又
+  /// 整表重查，原先逐卡重放全部历史，1.5 万张卡要 26～36 秒（BUG-5525）。
   Future<({RwkvRows rows, Int64List anchors})> _queryRows(
     List<SrsRwkvCandidate> cards,
     SrsDeckTree tree,
@@ -824,38 +852,29 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     int atMs,
   ) async {
     final Int64List anchors = Int64List(cards.length);
+    final List<SrsRwkvLastRating?> lasts = await store.rwkvLastRatings(<String>[
+      for (final SrsRwkvCandidate c in cards) c.id,
+    ]);
+    final List<int> numeric = SrsIds.ankiNumericIds(<String>[
+      for (final SrsRwkvCandidate c in cards) ...<String>[
+        c.id,
+        c.noteId,
+        c.deckId,
+        _presetOf(tree, c.deckId),
+      ],
+    ]);
     final List<SrsRwkvNowCard> now = <SrsRwkvNowCard>[];
-    for (int at = 0; at < cards.length; at += 500) {
-      final List<SrsRwkvCandidate> chunk = cards.sublist(
-        at,
-        min(at + 500, cards.length),
-      );
-      final List<int> numeric = SrsIds.ankiNumericIds(<String>[
-        for (final SrsRwkvCandidate c in chunk) ...<String>[
-          c.id,
-          c.noteId,
-          c.deckId,
-          _presetOf(tree, c.deckId),
-        ],
-      ]);
-      // 最后一条保留评分由 Rust 从日志直读（一块一次）。
-      final List<SrsRwkvCardRows> kept = await store.rwkvCardRows(
-        <String>[for (final SrsRwkvCandidate c in chunk) c.id],
-        numeric,
-        day,
-      );
-      for (int i = 0; i < chunk.length; i++) {
-        final SrsRwkvLastRating? last = kept[i].last;
-        anchors[at + i] = last?.at ?? -1;
-        now.add((
-          cardId: numeric[4 * i],
-          noteId: numeric[4 * i + 1],
-          deckId: numeric[4 * i + 2],
-          presetId: numeric[4 * i + 3],
-          last: last,
-          queue: SrsQueue.review,
-        ));
-      }
+    for (int i = 0; i < cards.length; i++) {
+      final SrsRwkvLastRating? last = lasts[i];
+      anchors[i] = last?.at ?? -1;
+      now.add((
+        cardId: numeric[4 * i],
+        noteId: numeric[4 * i + 1],
+        deckId: numeric[4 * i + 2],
+        presetId: numeric[4 * i + 3],
+        last: last,
+        queue: SrsQueue.review,
+      ));
     }
     return (rows: srsRwkvNowRows(now, nowMs: atMs, day: day), anchors: anchors);
   }
@@ -884,7 +903,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     final int id = r.u32();
     final int call = r.u8();
     final SrsRwkvBackend backend =
-        _backends[id] ?? (throw StateError('RWKV backend $id is not open'));
+        _backends[id] ?? (throw InvariantError('RWKV backend $id is not open'));
     RwkvRows rows() => RwkvRows.fromBytes(r.bytes());
     Int64List words(Uint8List bytes) {
       final ByteData d = ByteData.sublistView(bytes);
@@ -934,7 +953,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
         _backends.remove(id);
         await backend.close();
       default:
-        throw StateError('unknown RWKV backend call $call');
+        throw InvariantError('unknown RWKV backend call $call');
     }
   }
 
@@ -991,6 +1010,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
         ..u32(cards.length)
         ..i64(atMs),
       cards: cards,
+      scoring: true,
       spawn: true,
     );
     if (r == null || !r.boolean()) return null;

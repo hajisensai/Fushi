@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/web_mine_return_state.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 /// 制卡队列重放前后的播放状态（集 / 站点字幕轨 / 音轨 / 位置）必须原样还给用户：
 /// 用户实测重放后字幕轨变了、停在内置档不回原档（2026-10-27）。根因是每次换档都是站点
@@ -154,9 +155,7 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/web_video_fushi_page.dart',
     ).readAsStringSync();
-    final String webSource = File(
-      'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-    ).readAsStringSync();
+    final String webSource = readWebVideoControllerSource();
     final String glue = File(
       'assets/web_video/web_video_glue.js',
     ).readAsStringSync();
@@ -211,22 +210,14 @@ void main() {
       expect(fin, contains('_beginRestore(_replayOrigin)'));
     });
 
-    test('both handoff paths come back to the original hosting', () {
-      final String manualWindowed = body(
-        page,
-        'void _openBuiltinForMining()',
-        ');',
-      );
-      expect(manualWindowed, contains('returnHostingAfterMining'));
+    test('mining handoff comes back to the original hosting', () {
+      // 原生播放器页两档（制卡优先 / 画质优先）都交接到重放宿主，跑完换回交接前那一档。
       final String nativeHandoff = body(
         webSource,
         'Future<void> _runWebMineQueue(',
         'void _applyWebPendingRestore(',
       );
-      expect(
-        nativeHandoff,
-        contains('returnHostingAfterMining: WebVideoHosting.windowed'),
-      );
+      expect(nativeHandoff, contains('returnHostingAfterMining: _webHosting'));
       expect(nativeHandoff, contains('mineReturnState:'));
       final String finish = body(
         page,
@@ -243,6 +234,14 @@ void main() {
         finish,
         contains('mineReturnState: auto ? origin?.paused() : origin'),
       );
+      expect(finish, contains('_returnToPlayer('));
+      final String back = body(
+        page,
+        'Future<void> _returnToPlayer(',
+        '// ── 超分档',
+      );
+      expect(back, contains('VideoFushiPage.neutralized('));
+      expect(back, contains('webHosting: hosting'));
     });
 
     // 拍板 design-nmv-webmine-rebuild-paused：空闲自动制卡途中 WebView 进程死掉，重建出的
@@ -308,7 +307,7 @@ void main() {
         'void _onSurfaceCreated(InAppWebViewController _) {',
         'unawaited(_applyShaderTier());',
       );
-      expect(created, contains('if (_isMiningHost && !_windowed'));
+      expect(created, contains('if (_isMiningHost && Platform.isWindows)'));
       expect(created, contains('_preStartSilentAudio()'));
       // 「会话音量残留还原」只给用户自己的页：后台制卡页开播时做它会把刚压低的会话放出声。
       final String onState = body(page, 'void _onState(', 'void _onKeyToken(');
@@ -355,24 +354,24 @@ void main() {
       );
       final String onState = body(page, 'void _onState(', 'void _onKeyToken(');
       expect(onState, contains('if (_playheadIsUsers) {'));
-      // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_persistPosition]，门在它开头。
+      // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_recordProgress]，门在它开头。
       final String persist = body(
         page,
-        'Future<void> _persistPosition(int posMs) async {',
+        'Future<void> _recordProgress(int posMs) async {',
         'Future<void> _flushPosition() async {',
       );
-      final int gate = persist.indexOf('if (!_playheadIsUsers) return;');
+      final int gate = persist.indexOf(
+        'if (!_playheadIsUsers || _row == null) return;',
+      );
       expect(gate, greaterThanOrEqualTo(0));
-      expect(gate, lessThan(persist.indexOf('setPref(')));
-      expect(gate, lessThan(persist.indexOf('updatePosition(')));
+      expect(gate, lessThan(persist.indexOf('.record(')));
       final String flush = body(
         page,
         'Future<void> _flushPosition() async {',
         '/// 每条站点播放快照都过一次',
       );
-      expect(flush, contains('await _persistPosition(pos);'));
-      expect(flush, isNot(contains('setPref(')));
-      expect(flush, isNot(contains('updatePosition(')));
+      expect(flush, contains('await _recordProgress(pos);'));
+      expect(flush, isNot(contains('.record(')));
     });
 
     test('background mining page closes its own route', () {

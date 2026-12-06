@@ -10,11 +10,13 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart'
     show RemoteDictionaryProfileColumns, activeProfileRemoteDictionaryColumns;
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/profile/profile_document.dart'
     show kProfileSettingCategoryRemoteDictionaryMeta;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 
@@ -64,10 +66,11 @@ void main() {
     await repo.ensureDefaultProfile();
     profileA = await repo.getActiveProfileId();
     profileB = await repo.createProfile('B');
-    // 老 host（没有 hostId）用地址充当身份：带 `/`，快照 key 按最后一个 `/` 切。
+    // 学不到 hostId 的老 host（凭据作用域）身份键是它的地址：带 `/`，快照 key 按最后
+    // 一个 `/` 切。
     await SyncRepository(db).setFushiClientUrls(const <FushiClientUrl>[
       FushiClientUrl(url: 'http://h1:1', hostId: 'h1'),
-      FushiClientUrl(url: 'http://old-host:8765'),
+      FushiClientUrl(url: 'http://old-host:8765', token: 'tk-old'),
     ]);
     await catalog('h1', 'Daijirin', 0);
     await catalog('h1', 'Meikyo', 1);
@@ -193,7 +196,7 @@ void main() {
   test('视图只合成参与查词的 host（关掉「用它查词典」的 host 不进来）', () async {
     await SyncRepository(db).setFushiClientUrls(const <FushiClientUrl>[
       FushiClientUrl(url: 'http://h1:1', hostId: 'h1', lookupEnabled: false),
-      FushiClientUrl(url: 'http://old-host:8765'),
+      FushiClientUrl(url: 'http://old-host:8765', token: 'tk-old'),
     ]);
     final ProfileSettingsView view = (await repo.loadSettingsView(profileA))!;
     expect(
@@ -272,8 +275,7 @@ void main() {
 
     // 目录随后到：h1 默认关掉明镜、默认开着大辞林——配置的选择压过 host 默认。
     await RemoteDictionaryCatalogService.reconcileHost(
-      db,
-      hostId: 'h1',
+      HostKeyedScope.forTesting(db, 'h1'),
       infos: const <RemoteDictionaryInfo>[
         RemoteDictionaryInfo(name: 'Daijirin', type: 'term'),
         RemoteDictionaryInfo(
@@ -337,11 +339,11 @@ void main() {
     expect(inherited['Daijirin']!.hidden, isTrue);
   });
 
-  test('isRemoteDictionaryPseudoHostId：只有地址形的 id 算伪 id', () {
-    expect(isRemoteDictionaryPseudoHostId('http://old-host:8765'), isTrue);
-    expect(isRemoteDictionaryPseudoHostId('https://h.example/x'), isTrue);
-    expect(isRemoteDictionaryPseudoHostId('h1'), isFalse);
-    expect(isRemoteDictionaryPseudoHostId('3f2a-device-id'), isFalse);
+  test('HostIdentity.isAddressDerivedKey：只有地址形的 id 算伪 id', () {
+    expect(HostIdentity.isAddressDerivedKey('http://old-host:8765'), isTrue);
+    expect(HostIdentity.isAddressDerivedKey('https://h.example/x'), isTrue);
+    expect(HostIdentity.isAddressDerivedKey('h1'), isFalse);
+    expect(HostIdentity.isAddressDerivedKey('3f2a-device-id'), isFalse);
     expect(
       remoteDictionaryHostIdOfProfileKey('http://old-host:8765/Kojien'),
       'http://old-host:8765',

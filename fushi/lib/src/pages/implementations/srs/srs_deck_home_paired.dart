@@ -29,8 +29,9 @@ part of 'srs_deck_list_page.dart';
 /// 不必点「立即同步」。没进分区的主机（新配对 / 上次没应答）不受它限制，每次进页面都探。
 const Duration kSrsPairedProbeTtl = Duration(minutes: 15);
 
-/// 首页缓存落盘格式的版本（[kSrsHomePairedCachePrefKey]）；对不上的整份不读。2 = 远程复习 V2：牌组树按视图存（G10-2）。
-const int _kPairedCacheVersion = 2;
+/// 首页缓存落盘格式的版本（[kSrsHomePairedCachePrefKey]）；对不上的整份不读（只是首页先画上次数字的缓存，
+/// 丢了就等握手重读）。3 = 线格式第 5 代：牌组树按内核视图存（`SrsKernelView`，架构重构 K3）。
+const int _kPairedCacheVersion = 3;
 
 /// 进行中的加载被代际判定作废（[_PairedHost.epoch] 变了）。
 class _SrsPairedLoadStale implements Exception {
@@ -271,8 +272,7 @@ class _SrsPairedHosts extends ChangeNotifier {
   /// 冷启动第一次对账时：落盘缓存里、配置里还有、内存里还没有的主机恢复成上次的样子（没有会话）。
   Map<String, _PairedHost> _restore(List<InterconnectHostTarget> configured) {
     if (_restored) return const <String, _PairedHost>{};
-    final String? raw = connector.readHomeCache();
-    if (raw == null) return const <String, _PairedHost>{};
+    final String raw = connector.readHomeCache();
     _restored = true;
     _persisted = raw;
     if (raw.isEmpty) return const <String, _PairedHost>{};
@@ -680,9 +680,7 @@ class _SrsPairedDeviceGroup extends StatelessWidget {
             child: Text(
               t.srs_remote_review_hint,
               style: context.fushiType.bodySmall.copyWith(
-                color: isGlassDesign(context)
-                    ? appleColorsOf(context).secondaryLabel
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
+                color: FushiRoleColors.of(context).secondaryLabel,
               ),
             ),
           ),
@@ -743,6 +741,30 @@ String _srsPairedUpdatedText(BuildContext context, DateTime at) {
   return t.srs_home_paired_updated(time: when);
 }
 
+/// 组头副标题：没有缓存时「连接中 / 错误」；有缓存时「N 张 · 更新于 … · 刷新中 / 错误」。
+/// M3E 组头与 Apple 组头（srs/apple/）共用这一份口径。
+String _srsPairedStatus(
+  BuildContext context,
+  _PairedHost host,
+  _SrsPairedHosts paired,
+  _PairedDeckTotals? totals,
+  String? error,
+) {
+  final String? upgrade = host.upgradeNotice;
+  if (upgrade != null) return upgrade;
+  final DateTime? at = host.updatedAt;
+  final bool loading = host.loading || paired.reconciling;
+  if (totals == null || at == null) {
+    return loading ? t.srs_home_paired_connecting : error ?? '';
+  }
+  return <String>[
+    t.srs_home_deck_cards(n: totals.cards),
+    _srsPairedUpdatedText(context, at),
+    if (loading) t.srs_home_paired_refreshing,
+    ?error,
+  ].join(' · ');
+}
+
 /// 组头：设备图标、名字、状态（连接中 / 出错 / N 张）、三色计数、菜单与展开箭头。点组头展开 / 收起；出错时
 /// 点组头重试。
 class _SrsPairedDeviceHeader extends StatelessWidget {
@@ -762,26 +784,11 @@ class _SrsPairedDeviceHeader extends StatelessWidget {
 
   void _retry() => srsRunLogged('SrsPairedHosts.load', () => paired.load(host));
 
-  /// 副标题：没有缓存时「连接中 / 错误」；有缓存时「N 张 · 更新于 … · 刷新中 / 错误」。
   String _status(
     BuildContext context,
     _PairedDeckTotals? totals,
     String? error,
-  ) {
-    final String? upgrade = host.upgradeNotice;
-    if (upgrade != null) return upgrade;
-    final DateTime? at = host.updatedAt;
-    final bool loading = host.loading || paired.reconciling;
-    if (totals == null || at == null) {
-      return loading ? t.srs_home_paired_connecting : error ?? '';
-    }
-    return <String>[
-      t.srs_home_deck_cards(n: totals.cards),
-      _srsPairedUpdatedText(context, at),
-      if (loading) t.srs_home_paired_refreshing,
-      ?error,
-    ].join(' · ');
-  }
+  ) => _srsPairedStatus(context, host, paired, totals, error);
 
   @override
   Widget build(BuildContext context) {

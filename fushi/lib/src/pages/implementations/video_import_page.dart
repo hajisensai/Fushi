@@ -1,5 +1,5 @@
 /// 视频库「导入」视图（导入稿 v2「3. 视频」）：本域内容入库的唯一入口页，套
-/// 共用的 [ImportCollagePage]（引导首块 + 方式块 + 常驻来源色块区）。
+/// 共用的 [ImportPageLayout]（引导首块 + 方式块 + 常驻来源色块区）。
 ///
 /// - 方式按规范顺序：导入视频 → 导入文件夹 → IPTV 频道列表 → 网络共享（R8）；
 ///   网络说明从 [importNetworkTransportsSummary] 派生（BUG-4858 / IM10）；
@@ -15,9 +15,9 @@ library;
 
 import 'dart:async' show unawaited;
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audio_cd/audio_cd_import.dart'
     show audioCdRipAvailableOnHost;
@@ -25,15 +25,16 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart'
     show kDragPlaylistExtensions;
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart'
     show FileDropCallback;
-import 'package:fushi/src/media/import/import_collage_page.dart';
+import 'package:fushi/src/media/import/import_page_layout.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show PickedFilePath;
 import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/media_sources_view.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -43,6 +44,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/media_extensions.dart' show kVideoExtensions;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
@@ -96,7 +98,7 @@ ImportSurfaceSpec buildVideoImportSpec({
         icon: FushiIcons.folderOpen,
         label: t.media_import_inbox,
         description: importInboxHintText(
-          folder: ImportInbox.folderNameFor('video') ?? '',
+          folder: ImportInbox.folderNameFor(SourceLibraryKind.video) ?? '',
         ),
         destination: ImportDestination.dialog,
         enabled: !busy,
@@ -117,7 +119,7 @@ ImportSurfaceSpec buildVideoImportSpec({
       icon: FushiIcons.cloud,
       label: t.media_source_add_network,
       description: t.import_method_video_network_desc(
-        transports: importNetworkTransportsSummary('video'),
+        transports: importNetworkTransportsSummary(SourceLibraryKind.video),
       ),
       destination: ImportDestination.source,
       enabled: !busy,
@@ -295,14 +297,14 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
         widget.onLibraryChanged?.call();
       case IptvPlaylistIsHlsStream(
         :final String? url,
-        :final String? localPath,
+        :final PickedFilePath? localFile,
       ):
         final String? bookUid = await showAppDialog<String>(
           context: context,
           builder: (_) => VideoImportDialog(
             repo: repo,
             initialStreamUrl: url,
-            initialVideoPath: localPath,
+            initialVideo: localFile,
           ),
         );
         if (bookUid != null && mounted) widget.onLibraryChanged?.call();
@@ -330,7 +332,7 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
           // 浮动顶栏（IM18：此前 Cupertino 下整个页头不建，iOS 看不到刮削入口）。
           _buildHeader(busy),
           Expanded(
-            child: ImportCollagePage(
+            child: ImportPageLayout(
               spec: spec,
               onAddSource: () {
                 if (!_busy) unawaited(_viewKey.currentState?.addSource());
@@ -338,7 +340,7 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
               addSourceEnabled: !busy,
               sources: MediaSourcesView(
                 key: _viewKey,
-                mediaKind: 'video',
+                kind: SourceLibraryKind.video,
                 presentation: MediaSourcesPresentation.blocks,
                 entranceIndexOffset: spec.sourceEntranceIndex,
                 onScrapeSource: widget.onScrapeSource,
@@ -355,7 +357,13 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
 
   /// 刮削三件套（IM18）。Material：平铺「整库刮削」「后台任务」，「清空刮削
   /// 记录」进 ⋯（放不下时浮动顶栏自适应收纳再收）；Apple：三项都进大标题行的 ⋯。
-  Widget _buildHeader(bool busy) {
+  Widget _buildHeader(bool busy) => FushiSkinSwitch(
+    material: (_) => _header(busy, scrapeInMenu: false),
+    apple: (_) => _header(busy, scrapeInMenu: true),
+  );
+
+  /// [scrapeInMenu]：「整库刮削」「后台任务」也收进 ⋯（Apple 大标题行），否则平铺。
+  Widget _header(bool busy, {required bool scrapeInMenu}) {
     final Future<void> Function()? scrapeAll = widget.onScrapeAll;
     final VoidCallback? openTasks = widget.onOpenScrapeTasks;
     final bool canClear = widget.onClearAllScrapeRecords != null;
@@ -384,14 +392,13 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
       enabled: !busy,
       onSelected: _clearAllScrapeRecords,
     );
-    final bool apple = isCupertinoPlatform(context);
     final List<FushiHeaderMoreEntry> moreEntries = <FushiHeaderMoreEntry>[
-      if (apple && scrapeAll != null) scrapeAllEntry,
-      if (apple && openTasks != null) tasksEntry,
+      if (scrapeInMenu && scrapeAll != null) scrapeAllEntry,
+      if (scrapeInMenu && openTasks != null) tasksEntry,
       if (canClear) clearEntry,
     ];
     final List<Widget> actions = <Widget>[
-      if (!apple && scrapeAll != null)
+      if (!scrapeInMenu && scrapeAll != null)
         FushiIconButton(
           key: const ValueKey<String>('video-import-scrape-all'),
           tooltip: t.scrape_all,
@@ -402,7 +409,7 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
             if (!_busy) unawaited(scrapeAll());
           },
         ),
-      if (!apple && openTasks != null)
+      if (!scrapeInMenu && openTasks != null)
         FushiIconButton(
           key: const ValueKey<String>('video-import-scrape-tasks'),
           tooltip: t.video_source_scrape_tasks_open,

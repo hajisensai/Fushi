@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dbus/dbus.dart';
 import 'package:fushi/src/shortcuts/global_shortcuts_portal.dart';
@@ -290,6 +291,108 @@ void main() {
     expect(fake.calls, contains('ConfigureShortcuts(tok)'));
     expect(fake.calls, contains('Close($session)'));
   });
+
+  // BUG-5624 — the Flatpak's session bus is xdg-dbus-proxy `--filter`, which
+  // answers org.freedesktop.DBus.Peer on the bus driver with AccessDenied. The
+  // request barrier used Peer.Ping, so every CreateSession failed there. Run
+  // the round trip through the real proxy with the Flatpak's own rules.
+  test(
+    'Flatpak bus filter (real xdg-dbus-proxy): CreateSession + BindShortcuts '
+    'round-trip (BUG-5624)',
+    () async {
+      // A real dbus-daemon upstream: xdg-dbus-proxy does not get past the
+      // handshake with package:dbus's in-process DBusServer.
+      final Directory dir = await Directory.systemTemp.createTemp('fushi_bus');
+      final String busPath = '${dir.path}/bus';
+      final Process daemon = await Process.start('dbus-daemon', <String>[
+        '--session',
+        '--nofork',
+        '--address=unix:path=$busPath',
+      ]);
+      final String proxied = '${dir.path}/proxy';
+      Process? proxy;
+      DBusGlobalShortcutsPortal? client;
+      addTearDown(() async {
+        await client?.close();
+        await portalSide.close();
+        proxy?.kill();
+        await proxy?.exitCode;
+        daemon.kill();
+        await daemon.exitCode;
+        await dir.delete(recursive: true);
+      });
+      Future<void> waitFor(String path) async {
+        for (int i = 0; i < 250 && !File(path).existsSync(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+
+      await waitFor(busPath);
+      final DBusAddress upstream = DBusAddress.unix(path: busPath);
+      portalSide = DBusClient(upstream);
+      fake = _FakeDesktopPortal(hasGlobalShortcuts: true);
+      await portalSide.requestName(kPortalBusName);
+      await portalSide.registerObject(fake);
+
+      // The Flatpak's own session-bus rules for this app (finish-args add
+      // no --talk-name; the portal is always talkable).
+      proxy = await Process.start('xdg-dbus-proxy', <String>[
+        upstream.value,
+        proxied,
+        '--filter',
+        '--own=app.fushi.reader',
+        '--own=app.fushi.reader.*',
+        '--talk=org.freedesktop.portal.*',
+      ]);
+      await waitFor(proxied);
+      final DBusAddress sandboxBus = DBusAddress.unix(path: proxied);
+
+      // The filter is really in place: Peer on the bus driver is refused.
+      final DBusClient probe = DBusClient(sandboxBus);
+      await expectLater(
+        probe.ping(),
+        throwsA(
+          isA<DBusMethodResponseException>().having(
+            (DBusMethodResponseException e) => e.errorName,
+            'errorName',
+            'org.freedesktop.DBus.Error.AccessDenied',
+          ),
+        ),
+      );
+      await probe.close();
+
+      final DBusGlobalShortcutsPortal sandboxed = client =
+          DBusGlobalShortcutsPortal(
+            connect: () => DBusClient(sandboxBus),
+            sandboxed: true,
+          );
+      expect(await sandboxed.open(appId: 'app.fushi.reader'), 2);
+      fake.triggers = <String, String>{'lookup': 'Ctrl+Alt+D'};
+      final String session = await sandboxed.createSession();
+      final List<PortalBoundShortcut> bound = await sandboxed.bindShortcuts(
+        session,
+        const <PortalShortcut>[
+          PortalShortcut(id: 'lookup', description: 'Look up selection'),
+        ],
+      );
+      expect(
+        bound.map((PortalBoundShortcut b) => '${b.id}=${b.triggerDescription}'),
+        <String>['lookup=Ctrl+Alt+D'],
+      );
+    },
+    skip: _hasSandboxBusTools()
+        ? false
+        : 'xdg-dbus-proxy / dbus-daemon not installed',
+  );
+}
+
+bool _hasSandboxBusTools() {
+  if (!Platform.isLinux) return false;
+  return Process.runSync('sh', <String>[
+        '-c',
+        'command -v xdg-dbus-proxy && command -v dbus-daemon',
+      ]).exitCode ==
+      0;
 }
 
 /// Lets queued signals reach the client under test: a ping round trip through

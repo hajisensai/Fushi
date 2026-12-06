@@ -42,6 +42,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi_engine/media/music/disc/music_disc_media.dart';
 import 'package:fushi_engine/media/music/server/music_server_loudness.dart'
     show MusicServerLoudness;
@@ -64,6 +65,7 @@ import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_loudness_resolver.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart'
     show setMpvPropertiesInOrder;
 
@@ -392,6 +394,12 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   /// 预排的插件下一首在流地址过期前重取（[_scheduleNextRefresh]）。
   Timer? _nextRefreshTimer;
 
+  /// 已交给 mpv 排在当前曲后面的联网取流下一首（[_attachNext] / [_refreshQueuedNext]
+  /// 取到并排进去的那份源）。用户手动切到它（「下一首」= [openPair] 打开它）时 [_open]
+  /// 直接复用，不再向插件重新取流 + 探测一遍（BUG：切歌要多等一整轮插件取流）。只在
+  /// 记下它的那一代「下一首」（[_nextGen]）里有效；换下一首、停止、自然推进、原位重取都作废。
+  ({MusicPlayItem item, Media media, int nextGen})? _queuedStream;
+
   /// 自上次把文件交给 mpv 以来见过 HTTP 403 / 410（插件流地址过期）。
   bool _httpRejected = false;
 
@@ -444,6 +452,9 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   List<MusicPlayItem> _mpvItems = <MusicPlayItem>[];
 
   Timer? _advanceTimer;
+
+  /// mpv 报的播放态（`stream.playing`）。
+  @playIntentState
   bool _playing = false;
 
   /// 切换期前一首的时长（把下一首的负 `audio-pts` 折算成前一首位置用）。
@@ -761,8 +772,9 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   Future<bool> _open(
     MusicPlayItem current,
     MusicPlayItem? next, {
-    required bool play,
+    @playbackGate required bool play,
   }) async {
+    final Media? reuse = _takeQueuedStream(current);
     final int gen = ++_openGen;
     _nextGen++;
     _cancelNextRefresh();
@@ -792,7 +804,9 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     final bool continues = next != null && musicCddaContinues(current, next);
     final Media first;
     try {
-      first = await _mediaFor(current, playThrough: continues ? next : null);
+      first =
+          reuse ??
+          await _mediaFor(current, playThrough: continues ? next : null);
     } on MusicPluginStreamUnavailable catch (e) {
       if (gen != _openGen) return false;
       throw MusicTrackOpenException(_unavailable(e.message, current));
@@ -840,6 +854,27 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     return gen == _openGen;
   }
 
+  /// 取走预排下一首的现成源（[_queuedStream]）：[item] 正是那一首、仍是同一代「下一首」、
+  /// 流地址没到重取余量才返回它。不论取没取到都清空——它只能用一次。
+  Media? _takeQueuedStream(MusicPlayItem item) {
+    final ({MusicPlayItem item, Media media, int nextGen})? q = _queuedStream;
+    _queuedStream = null;
+    if (q == null ||
+        q.nextGen != _nextGen ||
+        q.item.trackUid != item.trackUid ||
+        q.item.path != item.path ||
+        !identical(_next, q.item)) {
+      return null;
+    }
+    final int? expiresAt = _streamExpiresAt[item.trackUid];
+    if (expiresAt != null &&
+        expiresAt - kMusicPluginStreamRefreshMargin.inMilliseconds <=
+            _nowMs()) {
+      return null;
+    }
+    return q.media;
+  }
+
   /// 卸掉正在放的文件（不交还设备），清空出声 / 预排状态。
   Future<void> _unload() async {
     _cancelPending();
@@ -871,6 +906,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     try {
       await _player.add(media);
       _mpvItems = <MusicPlayItem>[..._mpvItems, item];
+      _queuedStream = (item: item, media: media, nextGen: nextGen);
     } finally {
       _rewiring = false;
     }
@@ -921,9 +957,11 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
       }
       _lastIndex = _player.state.playlist.index;
       _mpvItems = <MusicPlayItem>[_mpvItems.first];
+      _queuedStream = null;
       if (media != null) {
         await _player.add(media);
         _mpvItems = <MusicPlayItem>[..._mpvItems, item];
+        _queuedStream = (item: item, media: media, nextGen: nextGen);
       }
     } finally {
       _rewiring = false;
@@ -1111,6 +1149,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     if (pending == null) return;
     _pending = null;
     _pendingFromDuration = null;
+    _queuedStream = null;
     _audible = pending;
     _emit(MusicBackendAdvanced(pending.trackUid));
     await _applyGain(pending);
@@ -1123,8 +1162,13 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     _pendingFromDuration = null;
   }
 
+  /// 媒体播放会话（BUG-5890）：在播时持有，暂停后留一个活动窗口；网络卷上的整文件哈希据此
+  /// 让路，不和正在出声的曲目抢带宽。
+  final MediaPlaybackHold _playbackHold = MediaPlaybackHold();
+
   void _onPlaying(bool playing) {
     _playing = playing;
+    _playbackHold.setPlaying(playing);
     // 暂停时设备停止消耗缓冲，越过时刻要等恢复后的下一个 audio-pts 重新算。
     if (!playing) _advanceTimer?.cancel();
     _emit(MusicBackendPlaying(playing));
@@ -1253,6 +1297,8 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
 
   Future<void> _refetchInPlaceOnce(MusicPlayItem item) async {
     _httpRejected = false;
+    // 被拒的正是那份现成源：必须重新取流。
+    _queuedStream = null;
     if (!_refetched.add(item.trackUid)) {
       _next = null;
       await _releaseAudioDevice();
@@ -1675,6 +1721,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _playbackHold.dispose();
     _openGen++;
     _nextGen++;
     _cancelNextRefresh();

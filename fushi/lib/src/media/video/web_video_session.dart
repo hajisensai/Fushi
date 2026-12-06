@@ -1,10 +1,11 @@
 // 网页站点视频的宿主会话（Windows WebView2）：两个宿主页共用的那一层。
 //
-// · 原生播放器页（VideoFushiPage 的网页档）：底层合成下的窗口宿主档——WebView2 子窗口垫在
-//   Flutter 下面，硬件 PlayReady（Netflix 4K），播放控件 / 字幕 / 查词全是原生页自己的；
-//   本会话只负责环境、注入脚本、登录 cookie、JS 消息分派、页面命令与输入归属。
-// · 内置网页播放器（WebVideoFushiPage）：可捕获的 1080p 内置档（制卡队列重放的宿主）或
-//   原版引擎上的窗口档；Flutter 叠层画在 WebView 上面，WebView 照常收输入。
+// · 原生播放器页（VideoFushiPage 的网页档，用户看到的唯一网页视频播放器）：两档同一套播放器
+//   外观与控件——「画质优先」是底层合成下的窗口宿主档（WebView2 子窗口垫在 Flutter 下面，硬件
+//   PlayReady，Netflix 4K）；「制卡优先」是可捕获档（离屏纹理画在 Flutter 树里，软件 DRM ≤1080p，
+//   帧可截）。本会话只负责环境、注入脚本、登录 cookie、JS 消息分派、页面命令与输入归属。
+// · 内置网页播放器（WebVideoFushiPage）：只当制卡队列重放的后台宿主（可捕获档），不再给用户
+//   当播放器打开；Flutter 叠层画在 WebView 上面，WebView 照常收输入。
 //
 // 两个宿主页用同一个 [WebVideoSession] + [WebVideoSurface]（gap-webvideo-11）：环境与登录
 // cookie、注入脚本、WebView 设置（播放器必需项 + 浏览器广告拦截 / 网站设置权限 / 页内样式）、
@@ -20,7 +21,7 @@ import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, listEquals;
+    show TargetPlatform, defaultTargetPlatform, listEquals, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +44,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
@@ -59,17 +61,12 @@ const String kWebVideoJsHandler = 'fushiWebVideo';
 /// WebView2 持焦时截获视频快捷键交回 Dart 的桥 handler 名。
 const String kWebVideoKeyBridgeHandler = 'fushiWebVideoKeys';
 
-/// 流媒体书断点写库的最小位置（与视频页远端分支 `_persistRemotePosition` 的 BUG-996 阈值
-/// 同口径）：播放头不足 5 秒不算「看过」，不覆盖已有进度。
-const int kWebVideoMinPersistPositionMs = 5000;
-
 // ── WebView2 环境 ─────────────────────────────────────────────────────────────
 
-/// 可捕获 WebView2 环境单例：`--disable-direct-composition`。fork 的显示链路本身就是 WGC 捕获，
-/// Chromium 把 DRM 视频放进 DComp overlay 时纹理里是黑的（真机：默认环境视频区纯黑、加该参数
-/// 清晰可见）。environment 级参数不能运行期切换，且同 user data folder 的多个 env 参数必须逐字
-/// 一致，故用独立目录（独立 cookie 罐）：登录态开页时从共享罐按需抄
-/// （[copyWebVideoLoginCookies]），页面关掉时抄回（[syncWebVideoLoginToBrowser]）。
+/// 可捕获 WebView2 环境单例（参数见 [kWebVideoCapturableBrowserArguments]）。environment 级参数
+/// 不能运行期切换，且同 user data folder 的多个 env 参数必须逐字一致，故用独立目录（独立 cookie
+/// 罐）：登录态开页时从共享罐按需抄（[copyWebVideoLoginCookies]），页面关掉时抄回
+/// （[syncWebVideoLoginToBrowser]）。
 Future<WebViewEnvironment>? _capturableEnv;
 
 /// 目录：测试 runner 给了 `FUSHI_WEBVIEW2_USER_DATA_FOLDER` 就放它旁边（隔离），否则
@@ -84,12 +81,41 @@ String webVideoCapturableUserDataFolder() {
   return '$base\\Fushi\\WebVideoWebView2';
 }
 
+/// 可捕获档（「制卡优先」）环境的浏览器参数。
+///
+/// fork 的显示链路是 composition 宿主：WebView2 把画面交进 fork 自建的 visual，再由 WGC 从这个
+/// visual 截进 Flutter 纹理。**不能带 `--disable-direct-composition`**（BUG-5893）：在 WebView2
+/// 158 运行时上（2026-11 实测），关掉 DirectComposition 后浏览器进程不再往宿主 visual 里出画面，
+/// WGC 截不到任何帧，播放页只剩纹理下面的底色（整片白），网页里的视频照常在播、字幕照常出。
+/// 2026-08 在旧运行时上实测时它还能出画面（当时用来让 Widevine 软件解密的视频不进 DComp
+/// overlay、可被截取，见 `docs/plans/2026-08-29-web-video-player-anime4k.md` §5）。
+///
+/// 加密视频要另关「视频 overlay」：Chromium 把受保护视频（含 Widevine 软件解密）一律放进
+/// DirectComposition overlay（`components/viz/service/display/dc_layer_overlay.cc`
+/// `IsOverlayRequiredForQuad`），这类 overlay 的交换链带 `DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY`
+/// （`ui/gl/swap_chain_presenter.cc`），WGC 只截到黑。`--disable_direct_composition_video_overlays`
+/// 是 GPU 驱动 workaround 的命令行开关（`gpu/config/gpu_driver_bug_list.cc`
+/// `AppendWorkaroundsFromCommandLine`，**下划线**写法；连字符的 `disable-direct-composition-video-overlays`
+/// 在 Chromium 里不存在、是空操作），置位后 `DirectCompositionOverlaysSupported()` 为 false，
+/// 视频（含加密视频）照常合成进主画面再交给宿主 visual。WebView2 158 实测（BUG-5893，
+/// `integration_test/web_video_builtin_capture_itest.dart`）：开关传到 GPU 进程，
+/// dash.js Widevine 样例截到真画面、YouTube 不受影响；不带它时加密样例整片黑。
+const String kWebVideoCapturableBrowserArguments =
+    '--autoplay-policy=no-user-gesture-required '
+    '--disable_direct_composition_video_overlays';
+
+/// 集成测试换参数用（BUG-5893 回归：换回旧参数时截取体检应当失败）。只在本进程第一次建
+/// 可捕获环境之前设置才生效（环境是进程级单例，参数不能运行期切换）。
+@visibleForTesting
+String? debugWebVideoCapturableBrowserArgumentsOverride;
+
 Future<WebViewEnvironment> webVideoCapturableEnvironment() {
   return _capturableEnv ??= WebViewEnvironment.create(
     settings: WebViewEnvironmentSettings(
       userDataFolder: webVideoCapturableUserDataFolder(),
       additionalBrowserArguments:
-          '--autoplay-policy=no-user-gesture-required --disable-direct-composition',
+          debugWebVideoCapturableBrowserArgumentsOverride ??
+          kWebVideoCapturableBrowserArguments,
     ),
   );
 }
@@ -154,8 +180,8 @@ bool webVideoTrackUpdateNeedsReload({
   required String? nextActiveKey,
 }) => nextActiveKey != previousActiveKey || updatedKey == nextActiveKey;
 
-/// 窗口宿主档（4K）环境：**不带** `--disable-direct-composition`（硬件 PlayReady 的受保护输出
-/// 要走 DComp overlay），带 fork 的窗口宿主哨兵。与 app 内浏览器**同一 user data folder、同一
+/// 窗口宿主档（4K）环境：不关 DirectComposition（硬件 PlayReady 的受保护输出要走 DComp
+/// overlay），带 fork 的窗口宿主哨兵。与 app 内浏览器**同一 user data folder、同一
 /// 套 Chromium 参数**（fork 把哨兵剥掉再交给 WebView2），所以是同一个 cookie 罐：浏览器里登录
 /// 的站点播放页直接是登录态，反之亦然。环境由 [MangaWebViewEnvironment.obtainWindowedHosting]
 /// 统一提供（代理设置变化时随浏览器环境一起换）。
@@ -201,18 +227,24 @@ Future<void> warmWebVideoAdblock(
 
 // ── 注入脚本 / cookie ───────────────────────────────────────────────────────
 
-/// WebView2 持焦期间截获视频作用域全部键盘绑定（token 直接取注册表序列化形式，
-/// 用户改绑后重开页面即生效），交回 Dart 走同一份动作表。输入框里打字照常放行
-/// （登录页要能输密码，见 [webViewKeyBridgeScript]）。
+/// WebView2 持焦期间截获视频页键盘解析认领的全部绑定（token 直接取注册表序列化形式，
+/// 用户改绑后重开页面即生效），交回 Dart 按同一张分派计划（[ShortcutSurface.video]）解析。
+/// 输入框里打字照常放行（登录页要能输密码，见 [webViewKeyBridgeScript]）。
+///
+/// 键表由 [ShortcutSurface.video] 的自解析层在键盘通道上的动作**派生**，不手列：回传端
+/// （`_onWebKeyToken` → `resolveDictionaryPopupInputToken(surface: video)`）按同一份层表
+/// 解析，两端天然同范围。BUG-5895：旧版手列「video 全部 + 返回」，漏了视频页从 global
+/// 认领的全屏键（F11，BUG-2462）——网页一拿 OS 键盘焦点，F11 就只进 DOM、Flutter 收不到。
 String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
   final Set<String> tokens = <String>{};
-  for (final ShortcutAction action in <ShortcutAction>{
-    ...ShortcutAction.actionsForScope(ShortcutScope.video),
-    ShortcutAction.globalBack,
-  }) {
-    for (final InputBinding b
-        in registry.bindingsFor(action).keyboardBindings) {
-      tokens.add(b.serialize());
+  for (final ScopeLayer layer in ShortcutSurface.video.resolvedLayers) {
+    for (final ShortcutAction action in layer.actionsOn(
+      ShortcutChannel.keyboard,
+    )) {
+      for (final InputBinding b
+          in registry.bindingsFor(action).keyboardBindings) {
+        tokens.add(b.serialize());
+      }
     }
   }
   return webViewKeyBridgeScript(
@@ -225,11 +257,10 @@ String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
 
 /// document-start 注入脚本：垫片（可选）→ 全部站点 bridge（各自按当前文档 host 自判，见
 /// [webVideoHostGuardedBridgeSource]：document-start 脚本建 WebView 时就定死，按起始页选 bridge
-/// 的话换站后就没有 bridge）→ adapters → providers →（可选）原生字幕开关 → glue →（可选）DOM
-/// 字幕层 → 键盘桥。资产读取失败直接抛（调用方落失败态）。
+/// 的话换站后就没有 bridge）→ adapters → providers →（可选）原生字幕开关 → glue →（可选）悬停
+/// 查词 → 键盘桥。资产读取失败直接抛（调用方落失败态）。
 Future<UnmodifiableListView<UserScript>> loadWebVideoUserScripts({
   required bool softwareDrm,
-  required bool domOverlay,
   required String keyBridgeScript,
   bool pageLookup = false,
   bool hideNativeSubtitles = false,
@@ -247,7 +278,6 @@ Future<UnmodifiableListView<UserScript>> loadWebVideoUserScripts({
     // 站点字幕在页面第一帧之前就藏（glue 装载即读这个开关），不等 onLoadStop。
     if (hideNativeSubtitles) kWebVideoHideNativeSubtitlesPrelude,
     await rootBundle.loadString(kWebVideoGlueAsset),
-    if (domOverlay) await rootBundle.loadString(kWebVideoDomSubtitlesAsset),
     if (pageLookup) await rootBundle.loadString(kWebVideoPageLookupAsset),
     keyBridgeScript,
   ];
@@ -266,8 +296,8 @@ Future<UnmodifiableListView<UserScript>> loadWebVideoUserScripts({
 const List<Future<WebViewEnvironment?> Function()> kWebVideoLoginCookieSources =
     <Future<WebViewEnvironment?> Function()>[MangaWebViewEnvironment.obtain];
 
-/// 可捕获档是独立 cookie 罐（`--disable-direct-composition` 与共享罐参数不同 → 独立 user data
-/// folder）：把 [sources]（默认 [kWebVideoLoginCookieSources]）里已登录的站点 cookie 复制到
+/// 可捕获档是独立 cookie 罐（[kWebVideoCapturableBrowserArguments] 与共享罐参数不同 → 独立 user
+/// data folder）：把 [sources]（默认 [kWebVideoLoginCookieSources]）里已登录的站点 cookie 复制到
 /// [to]，用户不用登录两次。目标是共享罐（浏览器 / 窗口宿主档）时不要调——同一个罐。
 /// 尽力而为：单个来源失败只记日志、不挡其它来源（最坏是站点要求登录）。不回报「新加了几条」：
 /// 没有调用方用得上（浏览器侧自己比 cookie 名集合，见 [webBrowserSiteCookieNames]），为它预读
@@ -412,9 +442,10 @@ bool webVideoIsWatchPage(String href) {
   return true;
 }
 
-// ── 会话（原生播放器页的网页档）──────────────────────────────────────────────
+// ── 会话 ───────────────────────────────────────────────────────────────────
 
-/// 一本网页站流媒体书在原生播放器页里的宿主会话：窗口宿主档 + 底层合成。
+/// 一本网页站流媒体书的宿主会话：原生播放器页的「画质优先」（窗口宿主档 + 底层合成）/
+/// 「制卡优先」（可捕获档离屏纹理），以及制卡重放宿主（内置网页播放器页，可捕获档）。
 ///
 /// 生命周期：页面 [prepare] 成功后把 [WebVideoSurface] 挂进视频区最底层（同一棵子树、
 /// 稳定 key，加载 / 就绪切换不重建），页面 dispose 时 [dispose]。WebView 自身随 widget 销毁。
@@ -425,7 +456,6 @@ class WebVideoSession {
     this.hosting = WebVideoHosting.windowed,
     this.softwareDrm = false,
     this.underlay = true,
-    this.domOverlay = false,
     this.pageLookup = true,
     this.hideNativeSubtitles = true,
     this.onTrack,
@@ -441,7 +471,6 @@ class WebVideoSession {
     this.browserPrefs,
     this.onSurfaceCreated,
     this.onDocumentReady,
-    this.onDomLookup,
     this.onProcessGone,
   });
 
@@ -452,14 +481,12 @@ class WebVideoSession {
   /// 软件 DRM 垫片 + 去掉 Edg/ 的 UA（只在可捕获的内置档有意义，见 [kWebVideoChromeUserAgent]）。
   final bool softwareDrm;
 
-  /// 底层合成宿主（原生播放器页的网页档）：WebView2 子窗口垫在 Flutter 下面，输入归属 /
+  /// 底层合成宿主（原生播放器页的「画质优先」档）：WebView2 子窗口垫在 Flutter 下面，输入归属 /
   /// 挖洞 / 被盖住时停收输入都由本会话下发（[syncInput] / [setCovered] /
-  /// [setInputExclusions]），网页深色只在网页档生效。内置网页播放器为 false：WebView 照常
-  /// 收输入，整页始终是播放页，不套网页深色。
+  /// [setInputExclusions]），网页深色只在网页档生效。离屏纹理宿主（原生播放器页的「制卡优先」档、
+  /// 内置网页播放器）为 false：WebView 是 Flutter 树里的纹理，输入由宿主页的命中测试管，不套
+  /// 网页深色。
   final bool underlay;
-
-  /// 页面 DOM 字幕层（Flutter 叠层画不到 WebView 上面的窗口档用，[kWebVideoDomSubtitlesAsset]）。
-  final bool domOverlay;
 
   /// 网页档里按住修饰键悬停查站点任意文字（[kWebVideoPageLookupAsset]）。
   final bool pageLookup;
@@ -474,9 +501,6 @@ class WebVideoSession {
   /// 每个文档加载完、本会话自己的重挂（悬停查词键、整轨重投、页面模式）做完之后：宿主页把属于
   /// 当前文档、整页导航会丢的页面状态（DOM 字幕层样式、chrome 隐藏……）重挂一遍。
   void Function()? onDocumentReady;
-
-  /// DOM 字幕层上的查词点击（`type: 'lookup'`，[kWebVideoDomSubtitlesAsset]）。
-  void Function(Map<dynamic, dynamic> msg)? onDomLookup;
 
   /// 进程死亡、本会话已作废死表面（在途 JS 调用以 null 结束、控制器置空、[surfaceGeneration]
   /// 前进）之后、换环境之前：宿主页作废自己绑在死表面上的状态。抛出由 death guard 记录，
@@ -643,7 +667,6 @@ class WebVideoSession {
         await loadWebVideoUserScripts(
           // 软件 DRM 垫片只在可捕获档有意义；窗口宿主档就是为硬件 DRM 开的。
           softwareDrm: softwareDrm && hosting == WebVideoHosting.builtin,
-          domOverlay: domOverlay,
           keyBridgeScript: webVideoKeyBridgeScript(shortcuts),
           pageLookup: pageLookup,
           // 站点自己的字幕从第一帧起就藏（visibility，DOM 采样 live 轨照读）。
@@ -805,6 +828,30 @@ class WebVideoSession {
     ]);
   }
 
+  /// 截整个 WebView 表面（CDP 截图）。只对可捕获档（[WebVideoHosting.builtin]）有意义：窗口宿主档
+  /// 的硬件 DRM 画面截出来是黑的。播放器档的页面只留铺满的 `<video>`，截表面就是截画面。没有
+  /// 表面 / 超时 / 失败返回 null（失败记诊断日志）。
+  Future<Uint8List?> captureSurface({required bool png}) async {
+    final InAppWebViewController? web = _web;
+    if (web == null || _disposed) return null;
+    try {
+      return await web
+          .takeScreenshot(
+            screenshotConfiguration: ScreenshotConfiguration(
+              compressFormat: png ? CompressFormat.PNG : CompressFormat.JPEG,
+              quality: 90,
+            ),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (e) {
+      ErrorLogService.instance.logDiagnostic(
+        'web_video',
+        'surface capture: $e',
+      );
+      return null;
+    }
+  }
+
   /// 原样求值（诊断 / 集成测试读页面状态），返回结果的字符串形式。
   Future<String?> evaluateRaw(String source) async {
     final InAppWebViewController? web = _web;
@@ -882,45 +929,48 @@ class WebVideoSession {
   void _applyInputExclusions() {
     final Object? viewId = _viewId;
     if (!underlay || viewId == null || _disposed) return;
+    if (!webVideoPlatformViewChannelSupported) return;
     if (_sentExclusions != null && listEquals(_sentExclusions, _exclusions)) {
       return;
     }
     _sentExclusions = _exclusions;
     unawaited(
-      MethodChannel('$kWebVideoPlatformViewChannelPrefix$viewId')
-          .invokeMethod<bool>(
-            kWebVideoSetWindowedInputExclusionsMethod,
-            <List<double>>[
-              for (final UnderlayInputExclusion e in _exclusions)
-                <double>[
-                  e.rect.left,
-                  e.rect.top,
-                  e.rect.right,
-                  e.rect.bottom,
-                  e.radius,
-                ],
+      invokeWebVideoPlatformView<bool>(
+        viewId,
+        kWebVideoSetWindowedInputExclusionsMethod,
+        <List<double>>[
+          for (final UnderlayInputExclusion e in _exclusions)
+            <double>[
+              e.rect.left,
+              e.rect.top,
+              e.rect.right,
+              e.rect.bottom,
+              e.radius,
             ],
-          )
-          .catchError((Object e) {
-            ErrorLogService.instance.log('web_video', 'input exclusions: $e');
-            return false;
-          }),
+        ],
+      ).catchError((Object e) {
+        ErrorLogService.instance.log('web_video', 'input exclusions: $e');
+        return false;
+      }),
     );
   }
 
   void _applyInputEnabled() {
     final Object? viewId = _viewId;
     if (!underlay || viewId == null || _disposed) return;
+    if (!webVideoPlatformViewChannelSupported) return;
     final bool enabled = !_playerMode && !_covered;
     if (_inputEnabled == enabled) return;
     _inputEnabled = enabled;
     unawaited(
-      MethodChannel('$kWebVideoPlatformViewChannelPrefix$viewId')
-          .invokeMethod<bool>(kWebVideoSetWindowedInputEnabledMethod, enabled)
-          .catchError((Object e) {
-            ErrorLogService.instance.log('web_video', 'input passthrough: $e');
-            return false;
-          }),
+      invokeWebVideoPlatformView<bool>(
+        viewId,
+        kWebVideoSetWindowedInputEnabledMethod,
+        enabled,
+      ).catchError((Object e) {
+        ErrorLogService.instance.log('web_video', 'input passthrough: $e');
+        return false;
+      }),
     );
   }
 
@@ -987,8 +1037,6 @@ class WebVideoSession {
           bookUid: bookUid,
         );
         if (track != null) onTrack?.call(track);
-      case 'lookup':
-        onDomLookup?.call(msg);
       case 'pageLookup':
         final WebVideoLookupRequest? request = parseWebVideoLookupPayload(msg);
         if (request != null) onPageLookup?.call(request);
@@ -1049,7 +1097,6 @@ class WebVideoSession {
     _viewId = null;
     onSurfaceCreated = null;
     onDocumentReady = null;
-    onDomLookup = null;
     onProcessGone = null;
     onTrack = null;
     onState = null;

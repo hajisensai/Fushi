@@ -1,46 +1,58 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:macos_ui/macos_ui.dart'
+import 'package:fushi_platform/fushi_channels.dart';
+import 'package:macos_window_utils/macos_window_utils.dart'
     show NSVisualEffectViewMaterial, WindowManipulator;
 
-/// 把标题栏配色推给 Windows 原生 runner（DWM caption / text color）。
+/// 桌面 runner 的窗口命令（`app.fushi/window`，方法级契约见通道清单）。
 ///
-/// 仅 Windows 生效，其它平台直接 no-op。显式设置 caption color 后，
-/// Windows 在窗口失焦时也不会再把标题栏灰化，所以失焦态同样跟随主题色。
+/// 每个方法只在清单登记了它的平台发调用（[FushiChannelMethod.isSupported]），
+/// 其它平台直接 no-op / 返回默认值；runner 侧的分发由清单生成，不会出现「旧 runner
+/// 没这个方法」，所以这里不再兜 `MissingPluginException`。
 class WindowCaptionChannel {
   WindowCaptionChannel._();
 
-  static const MethodChannel _channel = MethodChannel('app.fushi/window');
+  static const FushiContractChannel<FushiWindowMethod> _channel =
+      FushiChannels.window;
 
   static int? _lastCaption;
   static int? _lastText;
 
-  /// macOS 启动时先隐藏 nib 自动显示的主窗口，首帧就绪后再显示。
+  /// 首帧就绪后的启动显窗点。macOS：启动时先隐藏 nib 自动显示的主窗口，这里再显示。
+  /// Windows（BUG-5521）：撤掉主窗从建窗起挂着的 DWM 隐身（恢复最大化的
+  /// SC_MAXIMIZE 会把隐藏主窗提前显出来，隐身让它在首帧前什么也不呈现），并显示 +
+  /// 前置主窗——一次往返代替 `windowManager.show()`。
   static Future<void> showStartupWindow() async {
-    if (!Platform.isMacOS) return;
-    await _channel.invokeMethod<void>('showStartupWindow');
+    if (!FushiWindowMethods.showStartupWindow.isSupported) return;
+    await _channel.invoke<void>(FushiWindowMethods.showStartupWindow);
   }
 
   /// Windows 启动时暂缓向 Flutter 子窗口交付中间尺寸。
   /// 调用方必须在 finally 中结束准备，最终尺寸仍经过原生 resize gate。
   static Future<void> beginStartupWindowPreparation() async {
-    if (!Platform.isWindows) return;
-    await _channel.invokeMethod<void>('beginStartupWindowPreparation');
+    if (!FushiWindowMethods.beginStartupWindowPreparation.isSupported) return;
+    await _channel.invoke<void>(
+      FushiWindowMethods.beginStartupWindowPreparation,
+    );
   }
 
   static Future<void> endStartupWindowPreparation() async {
-    if (!Platform.isWindows) return;
-    await _channel.invokeMethod<void>('endStartupWindowPreparation');
+    if (!FushiWindowMethods.endStartupWindowPreparation.isSupported) return;
+    await _channel.invoke<void>(FushiWindowMethods.endStartupWindowPreparation);
   }
 
-  /// 设置标题栏背景色与文字色。同值不重复下发，避免每次 rebuild 都刷 channel。
+  /// 设置标题栏背景色与文字色（Windows DWM caption / text color）。显式设置后
+  /// Windows 在窗口失焦时也不再把标题栏灰化，失焦态同样跟随主题色。同值不重复下发，
+  /// 避免每次 rebuild 都刷 channel。旧 Windows（< Win11 build 22000）不支持
+  /// DWMWA_CAPTION_COLOR 时 runner 静默不生效，标题栏维持系统默认绘制。
   static Future<void> setCaptionColors({
     required Color caption,
     required Color text,
   }) async {
-    if (!Platform.isWindows) {
+    if (!FushiWindowMethods.setCaptionColors.isSupported) {
       return;
     }
     final int captionArgb = caption.toARGB32();
@@ -50,15 +62,10 @@ class WindowCaptionChannel {
     }
     _lastCaption = captionArgb;
     _lastText = textArgb;
-    try {
-      await _channel.invokeMethod<void>('setCaptionColors', <String, int>{
-        'caption': captionArgb,
-        'text': textArgb,
-      });
-    } on PlatformException {
-      // 旧 Windows（< Win11 build 22000）不支持 DWMWA_CAPTION_COLOR，
-      // 原生侧静默失败即可，标题栏维持系统默认绘制。
-    }
+    await _channel.invoke<void>(
+      FushiWindowMethods.setCaptionColors,
+      <String, int>{'caption': captionArgb, 'text': textArgb},
+    );
   }
 
   /// 系统窗口材质（Windows 11 Mica / macOS NSVisualEffectView vibrancy）是否
@@ -80,7 +87,10 @@ class WindowCaptionChannel {
     required bool mica,
     required bool dark,
   }) async {
-    if (!Platform.isWindows && !Platform.isMacOS) {
+    // macOS 走第三方插件 macos_window_utils（不是 app 通道）；Windows 走 runner 的
+    // setSystemBackdrop。
+    if (!Platform.isMacOS &&
+        !FushiWindowMethods.setSystemBackdrop.isSupported) {
       return;
     }
     if (mica == _lastMica && dark == _lastDark) {
@@ -95,20 +105,12 @@ class WindowCaptionChannel {
       );
       return;
     }
-    bool active = false;
-    try {
-      active =
-          await _channel.invokeMethod<bool>('setSystemBackdrop', <String, bool>{
-            'mica': mica,
-            'dark': dark,
-          }) ??
-          false;
-    } on PlatformException {
-      active = false;
-    } on MissingPluginException {
-      active = false;
-    }
-    systemBackdropActive.value = active;
+    systemBackdropActive.value =
+        await _channel.invoke<bool>(
+          FushiWindowMethods.setSystemBackdrop,
+          <String, bool>{'mica': mica, 'dark': dark},
+        ) ??
+        false;
   }
 
   static Future<bool> _setMacOSBackdrop({
@@ -141,19 +143,12 @@ class WindowCaptionChannel {
   /// 判据抖动时仍可能漏判而留下残留高亮，所以唤前台路径无论如何在尾部主动 clear
   /// 一次：FLASHW_STOP 对一个本就没有 flash 的窗口是 no-op，纯幂等清除。
   ///
-  /// 仅 Windows 生效，其它平台直接 no-op。原生侧失败（旧主机/缺通道）静默吞掉，
-  /// 不让一次窗口装饰调用拖垮查词生命周期。
+  /// 只在清单登记了它的平台（Windows）发，其它平台 no-op。
   static Future<void> clearTaskbarFlash() async {
-    if (!Platform.isWindows) {
+    if (!FushiWindowMethods.clearTaskbarFlash.isSupported) {
       return;
     }
-    try {
-      await _channel.invokeMethod<void>('clearTaskbarFlash');
-    } on PlatformException {
-      // 主机不实现该方法（旧 runner / 测试桩）时静默忽略。
-    } on MissingPluginException {
-      // 通道未注册（widget 测试 / 非 window runner 宿主）时静默忽略。
-    }
+    await _channel.invoke<void>(FushiWindowMethods.clearTaskbarFlash);
   }
 
   /// BUG-1933：Windows 全屏切换（runner 自有实现，替代 window_manager /
@@ -168,18 +163,66 @@ class WindowCaptionChannel {
   /// 快照垫进表面兜底。仅 Windows 生效，其它平台 no-op（macOS 走
   /// WindowManipulator、Linux 仍走 window_manager）。
   static Future<void> setFullscreen(bool fullscreen) async {
-    if (!Platform.isWindows) {
+    if (!FushiWindowMethods.setFullscreen.isSupported) {
       return;
     }
-    try {
-      await _channel.invokeMethod<void>('setFullscreen', <String, bool>{
-        'fullscreen': fullscreen,
-      });
-    } on PlatformException {
-      // 旧 runner 不实现该方法时静默忽略（调用方各有回退语义）。
-    } on MissingPluginException {
-      // 通道未注册（widget 测试 / 非 window runner 宿主）时静默忽略。
+    await _channel.invoke<void>(
+      FushiWindowMethods.setFullscreen,
+      <String, bool>{'fullscreen': fullscreen},
+    );
+  }
+
+  /// BUG-5888：当前是否有画面声明「整个窗口客户区都是不透明像素」（引用计数，
+  /// 见 [OpaqueWindowContentClaim]）。0→1 / 1→0 时才下发 runner。
+  static int _opaqueContentClaims = 0;
+
+  @visibleForTesting
+  static int get debugOpaqueContentClaims => _opaqueContentClaims;
+
+  /// BUG-5888：一块画面开始 / 停止把整个客户区盖成不透明（本地视频页路由落定后）。
+  ///
+  /// runner 据此把主窗表面在 Mica 下也按不透明合成（`main_surface_composition.h`）：
+  /// 内容不透明时本来就看不到材质，而不透明表面能让全屏跳变的过渡快照留在视图底下
+  /// ——透底表面只能在视图新尺寸首帧光栅化后把快照撤回材质，DWM 真正合成那一帧
+  /// 还要晚 1–3 帧（runner 观测不到），中间露出整窗纯色材质。
+  ///
+  /// 只能在画面确实盖满、且不在缩放过程中时切换（[OpaqueWindowContentClaim] 只在
+  /// 路由入场动画完成后认领、退场动画开始时放手），runner 侧的重绘因此不可见。
+  /// 清单没登记它的平台（非 Windows）不记账、不发。
+  static void acquireOpaqueContent() {
+    if (!FushiWindowMethods.setContentOpaque.isSupported) return;
+    _opaqueContentClaims++;
+    if (_opaqueContentClaims == 1) unawaited(_sendContentOpaque(true));
+  }
+
+  static void releaseOpaqueContent() {
+    if (!FushiWindowMethods.setContentOpaque.isSupported ||
+        _opaqueContentClaims == 0) {
+      return;
     }
+    _opaqueContentClaims--;
+    if (_opaqueContentClaims == 0) unawaited(_sendContentOpaque(false));
+  }
+
+  static Future<void> _sendContentOpaque(bool opaque) => _channel.invoke<void>(
+    FushiWindowMethods.setContentOpaque,
+    <String, bool>{'opaque': opaque},
+  );
+
+  /// BUG-5888：runner 记录的最近一次全屏切换时间线（`fullscreen_trace.h`），供
+  /// `integration_test/win_fullscreen_geometry_itest.dart` 断言几何序列。清单没登记
+  /// 它的平台（非 Windows）为空表。
+  static Future<List<Map<Object?, Object?>>> fullscreenTrace() async {
+    if (!FushiWindowMethods.fullscreenTrace.isSupported) {
+      return const <Map<Object?, Object?>>[];
+    }
+    final List<Object?>? raw = await _channel.invoke<List<Object?>>(
+      FushiWindowMethods.fullscreenTrace,
+    );
+    return <Map<Object?, Object?>>[
+      for (final Object? e in raw ?? const <Object?>[])
+        if (e is Map<Object?, Object?>) e,
+    ];
   }
 
   /// macOS 应用自有的无边框全屏（原盘会话）：窗口去掉标题栏与边框、铺满当前屏幕、
@@ -188,95 +231,73 @@ class WindowCaptionChannel {
   /// （呼出控制栏 / 退出原盘）到不了 Flutter。实现见
   /// `macos/Runner/MainFlutterWindow.swift` 的 `setBorderlessFullscreen`。
   ///
-  /// 返回 runner 是否照做（已处在系统原生全屏、或没有屏幕可铺时为 false）。非 macOS
-  /// 恒 false；通道未注册（widget 测试）同样 false。平台侧的真实错误照常抛出。
+  /// 返回 runner 是否照做（已处在系统原生全屏、或没有屏幕可铺时为 false）。清单
+  /// 没登记它的平台（非 macOS）恒 false。平台侧的真实错误照常抛出。
   static Future<bool> setBorderlessFullscreen(bool fullscreen) async {
-    if (!Platform.isMacOS) return false;
-    try {
-      return await _channel.invokeMethod<bool>(
-            'setBorderlessFullscreen',
-            <String, bool>{'fullscreen': fullscreen},
-          ) ??
-          false;
-    } on MissingPluginException {
-      return false;
-    }
+    if (!FushiWindowMethods.setBorderlessFullscreen.isSupported) return false;
+    return await _channel.invoke<bool>(
+          FushiWindowMethods.setBorderlessFullscreen,
+          <String, bool>{'fullscreen': fullscreen},
+        ) ??
+        false;
   }
 
   /// BUG-2462：告诉 runner「引擎刚光栅化了一帧、视图物理尺寸是这个」。
   ///
   /// runner 的子窗 resize 闸门（`child_resize_gate.h`）以此确认它交付的尺寸已被
   /// 引擎 surface 采用；发送方是 `rasterized_frame_size_reporter.dart`，只在尺寸
-  /// 变化时调。旧 runner / 非 window 宿主静默忽略。
+  /// 变化时调。清单没登记它的平台不发。
   static Future<void> reportRasterizedFrameSize({
     required int width,
     required int height,
   }) async {
-    if (!Platform.isWindows) {
+    if (!FushiWindowMethods.reportRasterizedFrameSize.isSupported) {
       return;
     }
-    try {
-      await _channel.invokeMethod<void>(
-        'reportRasterizedFrameSize',
-        <String, int>{'width': width, 'height': height},
-      );
-    } on PlatformException {
-      // 旧 runner 不实现该方法：闸门不存在，也就没有要确认的东西。
-    } on MissingPluginException {
-      // 通道未注册（widget 测试 / 非 window runner 宿主）时静默忽略。
-    }
+    await _channel.invoke<void>(
+      FushiWindowMethods.reportRasterizedFrameSize,
+      <String, int>{'width': width, 'height': height},
+    );
   }
 
   /// Dart 存活心跳：runner 的看门狗（`hang_watchdog.h`）据此判断「Dart 失联」——
   /// 主线程还在泵消息、本心跳却连续静默 ≥10 s 时抓 hang dump。发送方是
-  /// `dart_heartbeat.dart`（每秒一次）。旧 runner / 非 window 宿主静默忽略。
+  /// `dart_heartbeat.dart`（每秒一次）。Windows 与 Linux runner 应答（Linux 的
+  /// `app.fushi/window` 只实现这一个方法，`my_application.cc`）；清单没登记它的平台不发。
   static Future<void> dartHeartbeat() async {
-    if (!Platform.isWindows) {
+    if (!FushiWindowMethods.dartHeartbeat.isSupported) {
       return;
     }
-    try {
-      await _channel.invokeMethod<void>('dartHeartbeat');
-    } on PlatformException {
-      // 旧 runner 不实现该方法。
-    } on MissingPluginException {
-      // 通道未注册（widget 测试 / 非 window runner 宿主）时静默忽略。
-    }
+    await _channel.invoke<void>(FushiWindowMethods.dartHeartbeat);
   }
 
-  /// BUG-1933：当前是否处于 runner 自有实现的全屏态。非 Windows / 通道不可用
-  /// 恒 false（window_manager 在 Windows 上不再进入全屏，其 isFullScreen 也
-  /// 恒 false，两边不会都为 true）。
+  /// BUG-1933：当前是否处于 runner 自有实现的全屏态。清单没登记它的平台恒 false
+  /// （window_manager 在 Windows 上不再进入全屏，其 isFullScreen 也恒 false，两边
+  /// 不会都为 true）。
   static Future<bool> isFullscreen() async {
-    if (!Platform.isWindows) {
+    if (!FushiWindowMethods.isFullscreen.isSupported) {
       return false;
     }
-    try {
-      return await _channel.invokeMethod<bool>('isFullscreen') ?? false;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
-      return false;
-    }
+    return await _channel.invoke<bool>(FushiWindowMethods.isFullscreen) ??
+        false;
   }
 
   /// 把窗口/任务栏图标设为 [path] 指向的本地图片（仅 Windows）。
   ///
   /// 原生侧用 WIC 解码图片成 big/small HICON 后 WM_SETICON。运行时只改当前
-  /// 窗口图标，改不了 exe 文件本身（文件图标是嵌入资源）。其它平台直接返回
-  /// false 不触达 channel。成功返回 true。
+  /// 窗口图标，改不了 exe 文件本身（文件图标是嵌入资源）。清单没登记它的平台直接
+  /// 返回 false 不触达 channel。成功返回 true；runner 拒收空路径（bad_args）时 false。
   static Future<bool> setWindowIcon(String path) async {
-    if (!Platform.isWindows) {
+    if (!FushiWindowMethods.setWindowIcon.isSupported) {
       return false;
     }
     try {
-      final bool? ok = await _channel.invokeMethod<bool>(
-        'setWindowIcon',
+      final bool? ok = await _channel.invoke<bool>(
+        FushiWindowMethods.setWindowIcon,
         <String, String>{'path': path},
       );
       return ok ?? false;
     } on PlatformException {
-      return false;
-    } on MissingPluginException {
       return false;
     }
   }
@@ -307,9 +328,12 @@ class WindowCaptionChannel {
   static void _ensureNativeHandler() {
     if (_nativeHandlerInstalled) return;
     _nativeHandlerInstalled = true;
-    _channel.setMethodCallHandler((MethodCall call) async {
-      if (call.method != 'onCaptionMaxButton') return null;
-      switch (call.arguments) {
+    _channel.setNativeCallHandler((
+      FushiWindowMethod method,
+      Object? arguments,
+    ) async {
+      if (method != FushiWindowMethods.onCaptionMaxButton) return null;
+      switch (arguments) {
         case 'hover':
           captionMaxButtonHovered.value = true;
         case 'leave':
@@ -329,7 +353,7 @@ class WindowCaptionChannel {
   /// 上报最大化按钮在 Flutter 视图里的矩形（**物理像素**）；null = 撤销命中区
   /// （按钮卸载 / 顶栏收起）。仅 Windows，同值不重复下发。
   static Future<void> setCaptionMaxButtonRect(Rect? physical) async {
-    if (!Platform.isWindows) return;
+    if (!FushiWindowMethods.setCaptionMaxButtonRect.isSupported) return;
     final Rect? rounded = physical == null || physical.isEmpty
         ? null
         : Rect.fromLTRB(
@@ -345,18 +369,12 @@ class WindowCaptionChannel {
       captionMaxButtonPressed.value = false;
     }
     _ensureNativeHandler();
-    try {
-      await _channel
-          .invokeMethod<void>('setCaptionMaxButtonRect', <String, int>{
-            'left': rounded?.left.toInt() ?? 0,
-            'top': rounded?.top.toInt() ?? 0,
-            'right': rounded?.right.toInt() ?? 0,
-            'bottom': rounded?.bottom.toInt() ?? 0,
-          });
-    } on PlatformException {
-      // 旧 runner 没有这条方法：没有贴靠布局，按钮照常由 Flutter 处理。
-    } on MissingPluginException {
-      // 同上。
-    }
+    await _channel
+        .invoke<void>(FushiWindowMethods.setCaptionMaxButtonRect, <String, int>{
+          'left': rounded?.left.toInt() ?? 0,
+          'top': rounded?.top.toInt() ?? 0,
+          'right': rounded?.right.toInt() ?? 0,
+          'bottom': rounded?.bottom.toInt() ?? 0,
+        });
   }
 }

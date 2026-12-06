@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_asr_core/asr_core.dart';
@@ -185,13 +186,17 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   // override 时 mixin 的 dispose() 即生效）。
 
   Future<void> _initExisting() async {
-    final Audiobook? existing = await widget.repo.findByBookKey(widget.bookKey);
+    final Audiobook? existing = await widget.repo.registrationForBook(
+      widget.bookKey,
+    );
     if (!mounted) return;
     setState(() {
       _existing = existing;
       _existingLoaded = true;
       if (existing != null) {
-        _healthFuture = widget.repo.resolveHealth(existing);
+        _healthFuture = Future<AudiobookHealth>.value(
+          AudiobookHealth.fromAudiobook(existing),
+        );
         if (!_existingHasAudio(existing)) {
           _patchingAudio = true;
           _alignmentPath = existing.alignmentPath;
@@ -292,25 +297,31 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
               buildImportAction(context, onImport: _doImport),
             ]
           : [
-              adaptiveDialogAction(
-                context: context,
-                onPressed: importing ? null : () => Navigator.pop(context),
-                child: Text(t.dialog_close),
+              FushiSheetAction.cancel(
+                child: adaptiveDialogAction(
+                  context: context,
+                  onPressed: importing ? null : () => Navigator.pop(context),
+                  child: Text(t.dialog_close),
+                ),
               ),
-              adaptiveDialogAction(
-                context: context,
-                onPressed: importing || _exporting
-                    ? null
-                    : () => _enterReplaceSubtitleMode(existing),
-                child: Text(t.audio_panel_pick_new_subtitle),
+              FushiSheetAction.other(
+                child: adaptiveDialogAction(
+                  context: context,
+                  onPressed: importing || _exporting
+                      ? null
+                      : () => _enterReplaceSubtitleMode(existing),
+                  child: Text(t.audio_panel_pick_new_subtitle),
+                ),
               ),
-              adaptiveDialogAction(
-                context: context,
-                isDestructiveAction: true,
-                onPressed: importing || _exporting
-                    ? null
-                    : () => _removeAudiobook(existing),
-                child: Text(t.audiobook_delete),
+              FushiSheetAction.other(
+                child: adaptiveDialogAction(
+                  context: context,
+                  isDestructiveAction: true,
+                  onPressed: importing || _exporting
+                      ? null
+                      : () => _removeAudiobook(existing),
+                  child: Text(t.audiobook_delete),
+                ),
               ),
             ],
     );
@@ -334,6 +345,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ImportPickTileGrid(
+              groupTitle: t.import_group_files,
               children: [
                 ImportPickTile(
                   tone: ImportTone.rose,
@@ -533,7 +545,12 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           stagger(_audioSourceRow()),
           if (!widget.audioOnly) ...[
             SizedBox(height: tokens.spacing.gap * 1.5),
-            stagger(ImportPickTileGrid(children: [_alignmentRow()])),
+            stagger(
+              ImportPickTileGrid(
+                groupTitle: t.import_format_group_subtitles,
+                children: [_alignmentRow()],
+              ),
+            ),
           ],
           if (isDesktopPlatform) ...[
             SizedBox(height: tokens.spacing.gap),
@@ -588,6 +605,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   /// 由用户明确挑文件而非盲目吞整个目录 —— 多段有声书语义完好保留。
   Widget _audioSourceRow() {
     return ImportPickBlock(
+      groupTitle: t.import_format_group_audio,
       tone: ImportTone.rose,
       icon: FushiIcons.audio,
       title: _hasAudioSource
@@ -804,7 +822,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       // 按书的 format 取正文：EPUB 逐章、PDF 逐页文本层（PDF 行的 extractDir 里
       // 只有 document.pdf，不能当 EPUB 目录解析）。
       return await loadBookTextSections(widget.repo.database, widget.bookKey);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookImport.loadSections', e, stack);
       debugPrint('[fushi-audiobook] probe loadSections failed: $e');
       return const <EpubSection>[];
@@ -823,7 +841,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     }
     try {
       return await parseCuesForFormat(File(path), widget.bookKey, 0);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookImport.parseCues', e, stack);
       debugPrint('[fushi-audiobook] probe parseCues failed: $e');
       return const <AudioCue>[];
@@ -887,6 +905,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         // mutating the stateful _alignmentPath, so a retry after a failure
         // re-reads the user-picked source rather than a stale persisted copy.
         persistedAlignment = await AudiobookStorage.persistFileWithProgress(
+          contentSink: ManagedLedgerContentSink(widget.repo.database),
           File(_alignmentPath!),
           persistDir,
         );
@@ -923,6 +942,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       // 就在目录里（换字幕模式回填的正是已持久化路径），先清就把源删了。
       String copyingName = '';
       final List<String> persistedPaths = await AudiobookStorage.syncAudioFiles(
+        contentSink: ManagedLedgerContentSink(widget.repo.database),
         persistDir,
         audioCopyFiles.map((File f) => f.path).toList(),
         copy: !referenceAudio,
@@ -994,7 +1014,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           );
         }
         await widget.repo.saveCues(bookKey: widget.bookKey, cues: parsed.cues);
-        await widget.repo.updateHealthOverlay(
+        await widget.repo.writeHealth(
           bookKey: widget.bookKey,
           health: parsed.health,
         );
@@ -1033,7 +1053,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           );
         }
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookImport.doImport', e, stack);
       debugPrint('AudiobookImportDialog import error: $e');
       if (mounted) {
@@ -1137,7 +1157,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
             '${result.matchedCues}/${result.totalCues} cues matched '
             '(window=$_searchWindow threshold=$_similarityThreshold)',
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookImport.epubCueMatcher', e, stack);
       debugPrint('EpubCueMatcher failed: $e');
       return AudiobookHealth.failed(reason: 'matcher threw: $e');
@@ -1274,15 +1294,18 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     try {
       if (decision.deleteLocalFiles) {
         // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
-        await appModel.audiobookSession.stopIfPlayingAny(<String>[
+        await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
           widget.bookKey,
         ]);
       }
-      final LocalFileDeleteReport report = await widget.repo.deleteAudiobook(
-        widget.bookKey,
-        propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
-        deleteLocalFiles: decision.deleteLocalFiles,
-      );
+      // 弹窗管的是这本正文书自己的有声书（[_existing] 即 `bk:<bookKey>` 的 audiobooks 行）：
+      // 按身份删，名下的配对行与 cue 一起走。
+      final LocalFileDeleteReport report = await widget.repo
+          .deleteAudiobookIdentity(
+            audiobookIdForBook(widget.bookKey),
+            propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
+            deleteLocalFiles: decision.deleteLocalFiles,
+          );
       if (mounted) {
         reportLocalFileDeleteFailures(
           report,
@@ -1414,7 +1437,7 @@ Future<void> commitAudiobookImportRow({
     await repo.replaceAlignment(
       bookKey: bookKey,
       format: cueFormats.contains(ext) ? ext : 'json',
-      path: alignmentPath,
+      path: rootRegistry.toStored(alignmentPath),
     );
   }
   if (audioPaths.isNotEmpty) {

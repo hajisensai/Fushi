@@ -2,7 +2,9 @@
 /// 真实低清卷（带 OCR）开书，量当前页的页图 URL / 实际像素宽，抓 WebView 真像素，再在
 /// 一个 OCR 块的首字上模拟点击，命中的必须是那个字（换了缩放后的图，OCR 仍在原图坐标系）。
 /// 放大到 250% 后再抓一张、再点一次（画质档预放大低清源的路径）。
-/// 画质档默认带文字感知 Gamma 校正（OCR 框外线性光、框内 sRGB），URL 带 `fq=g&tb=<框签名>`。
+/// 画质档默认不带 Gamma 校正（2026-12-01 起默认关，URL 带 `fq=1`）；页图按屏上精确物理像素宽
+/// 要来，与屏幕 1:1 时 `<img>` 带 `data-crisp`（`image-rendering:pixelated` 点对点上屏）。
+/// 静止时另抓一张摘掉 `data-crisp` 的对照（同一张图交 WebView 双线性），量两张的边缘锐度。
 ///
 /// 需要本机私有素材（版权页图不入库）：
 ///
@@ -33,7 +35,8 @@ import 'package:fushi/src/onnx/onnx_inference_ort.dart'
     show OrtRuntimeSelection, selectOrtRuntime;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -166,7 +169,7 @@ void main() {
           bookKey: key,
           title: 'Enhanced scaling fixture',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: pages.length,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -184,16 +187,21 @@ void main() {
             'enhancedScaling': _enhanced,
             'aiUpscale': _aiUpscale,
           });
-      await ReaderPositionRepository(
-        appModel.database,
-      ).save(bookUid: book.uid, sectionIndex: _probePage, normCharOffset: 0);
+      await ReaderProgressStore(appModel.database).commit(
+        LocalProgressWrite(
+          bookUid: book.uid,
+          sectionIndex: _probePage,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.unmeasured,
+        ),
+      );
 
-      final String spreadBefore = appModel.mangaSpreadPreference;
-      final bool floatingBefore = appModel.mangaChromeFloating;
+      final String spreadBefore = appModel.prefsRepo.mangaSpreadPreference;
+      final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
       final NavigatorState navigator = appModel.navigatorKey.currentState!;
       try {
-        await appModel.setMangaSpreadPreference('single');
-        await appModel.setMangaChromeFloating(true);
+        await appModel.prefsRepo.setMangaSpreadPreference('single');
+        await appModel.prefsRepo.setMangaChromeFloating(true);
         final BuildContext context = navigator.context;
         if (!context.mounted) fail('navigator unmounted');
         unawaited(
@@ -222,10 +230,14 @@ void main() {
   if (!page) return JSON.stringify({error: 'page not in window'});
   var im = page.querySelector('img');
   var r = page.getBoundingClientRect();
+  var ir = im.getBoundingClientRect();
   return JSON.stringify({src: (im.getAttribute('src') || '').split('/img/').pop(),
     dataSrc: (im.getAttribute('data-src') || '').split('/img/').pop(),
     complete: im.complete, naturalWidth: im.naturalWidth,
-    cssWidth: r.width, dpr: window.devicePixelRatio});
+    cssWidth: r.width, imgPhysWidth: ir.width * window.devicePixelRatio,
+    crisp: im.getAttribute('data-crisp'),
+    rendering: getComputedStyle(im).imageRendering,
+    dpr: window.devicePixelRatio});
 })()
 ''');
           if (raw is! String) return <String, Object?>{'js': 'not-ready'};
@@ -323,12 +335,25 @@ void main() {
         expect(loaded(rest), isTrue);
         final String src = rest['src']! as String;
         expect(src, contains('fit='));
-        // 画质缩放默认带文字感知 Gamma 校正（fq=g）：URL 上挂本页 OCR 文字框签名，框数 > 0。
-        expect(src.contains('fq=g'), _enhanced);
+        // 画质缩放默认不带 Gamma 校正（fq=1、不挂 tb=）。
+        expect(src.contains('fq=1'), _enhanced);
+        expect(src.contains('tb='), isFalse);
         if (_enhanced) {
-          expect(src, matches(RegExp(r'[?&]tb=[1-9][0-9]*-[0-9a-f]+')));
+          // 按精确物理像素宽要图，与屏幕 1:1 → 点对点上屏。
+          final num natural = rest['naturalWidth']! as num;
+          final num phys = rest['imgPhysWidth']! as num;
+          expect((natural - phys).abs(), lessThanOrEqualTo(1.0));
+          expect(rest['crisp'], '1');
+          expect(rest['rendering'], 'pixelated');
         }
         await shoot('rest');
+        // 对照：同一张图摘掉 data-crisp，交给 WebView 平滑缩放。
+        await reader.debugEvaluateJavascript(
+          "document.querySelector('.manga-page[data-page=\"$_probePage\"] img')"
+          ".removeAttribute('data-crisp');",
+        );
+        await _pumpFor(tester, const Duration(seconds: 1));
+        await shoot('rest-smooth');
         expect(await tapProbe(), firstLine.characters.first);
 
         await reader.debugEvaluateJavascript('window.__mangaSetZoom(250);');
@@ -346,6 +371,15 @@ void main() {
           expect(natural, greaterThan(pageWidth));
           expect(natural, lessThanOrEqualTo(pageWidth * 2));
         }
+        if (_enhanced) {
+          // 放大后按 ZOOM 精确要图（未超预放大上限时）仍是 1:1。
+          final num natural = zoomed['naturalWidth']! as num;
+          final num phys = zoomed['imgPhysWidth']! as num;
+          if (natural < pageWidth * 2) {
+            expect((natural - phys).abs(), lessThanOrEqualTo(1.0));
+            expect(zoomed['crisp'], '1');
+          }
+        }
         await shoot('zoom250');
         expect(await tapProbe(), firstLine.characters.first);
         expect(
@@ -355,8 +389,8 @@ void main() {
       } finally {
         navigator.popUntil((Route<dynamic> route) => route.isFirst);
         await tester.pump(const Duration(seconds: 1));
-        await appModel.setMangaSpreadPreference(spreadBefore);
-        await appModel.setMangaChromeFloating(floatingBefore);
+        await appModel.prefsRepo.setMangaSpreadPreference(spreadBefore);
+        await appModel.prefsRepo.setMangaChromeFloating(floatingBefore);
         if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
       }
     },

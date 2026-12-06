@@ -141,6 +141,14 @@ class SrsParamSet {
     if (logLoss != null) 'logLoss': logLoss,
   };
 
+  /// 牌组视图（`ffsrs` deck 视图的 `f6` / `f7`）里的参数组寄存器。
+  ///
+  /// 这两项**不是内核校验过的契约字段**：内核物化时把库里的 `fsrs6Params` /
+  /// `fsrs7Params` 寄存器原样透传（`native/fushi_fsrs/src/registers.rs` 的 `"f6"` / `"f7"`），
+  /// 值可能是别的设备、旧版本或同步对端写下的，属于库内数据。所以按库内数据容错读，与内核
+  /// 自己读同一份寄存器的口径一致（`params` 里非数字项丢弃）：不是对象 → null；`params`
+  /// 不是数组 → 空参数；`rev` / `at` / `n` / `logLoss` 类型不符 → 当没写。一份坏寄存器
+  /// 不会让整棵牌组树的物化失败。
   static SrsParamSet? fromValue(Object? v) {
     if (v is! Map) return null;
     final Object? p = v['params'];
@@ -148,10 +156,22 @@ class SrsParamSet {
       params: p is List
           ? p.whereType<num>().map((num x) => x.toDouble()).toList()
           : const <double>[],
-      algorithmRev: v['rev'] as String?,
-      optimizedAt: v['at'] as int?,
-      trainCount: (v['n'] as int?) ?? 0,
-      logLoss: (v['logLoss'] as num?)?.toDouble(),
+      algorithmRev: switch (v['rev']) {
+        final String rev => rev,
+        _ => null,
+      },
+      optimizedAt: switch (v['at']) {
+        final int at => at,
+        _ => null,
+      },
+      trainCount: switch (v['n']) {
+        final int n => n,
+        _ => 0,
+      },
+      logLoss: switch (v['logLoss']) {
+        final num loss => loss.toDouble(),
+        _ => null,
+      },
     );
   }
 }
@@ -526,9 +546,10 @@ class SrsDeckView {
   final bool learnStepsSet;
   final bool relearnStepsSet;
 
-  /// 按 [algorithm]（参数归属的 own 祖先的算法）实际用的学习步长：没写过步长的 RWKV 牌组
+  /// 按 [algorithm]（本牌组的算法）在本牌组上写的学习步长：没写过步长的 RWKV 牌组
   /// 不用步长（上游 RWKV 推荐设置：答错 / 新卡直接进复习队列，由 RWKV 按 R 决定何时再出）。
-  /// Rust 侧同一条规则在 `sync2/config.rs` `DeckTree::config`。
+  /// 步长随参数继承：只对 own 牌组（参数归属牌组）有意义，「继承上级」的牌组实际用的是 own 祖先的
+  /// （[SrsDeckTree.schedulingConfig]）。Rust 侧同一条规则在 `sync2/config.rs` `DeckTree::config`。
   List<double> learnStepsFor(SrsAlgorithm algorithm) =>
       !learnStepsSet && algorithm.usesRwkv ? const <double>[] : learnSteps;
 
@@ -709,7 +730,8 @@ class SrsDeckTree {
     return out;
   }
 
-  /// 某牌组复习时实际用的排程配置：步长 / 上限是自己的，算法 / 参数 / 记忆率来自 own 祖先。
+  /// 某牌组复习时实际用的排程配置：上限 / 最大间隔是自己的，算法 / 参数 / 记忆率 / 学习与重学步长来自 own 祖先
+  /// （步长随参数继承，拍板 design-subdeck-steps-inherit；Rust 侧同一条规则在 `sync2/config.rs` `DeckTree::config`）。
   SrsSchedulingConfig schedulingConfig(
     String id, {
     List<double> Function(SrsAlgorithm algorithm)? defaultsOf,
@@ -723,8 +745,8 @@ class SrsDeckTree {
         ? set.params
         : (defaultsOf?.call(alg.memoryAlgorithm) ?? const <double>[]);
     return SrsSchedulingConfig(
-      learnStepsMinutes: self.learnStepsFor(alg),
-      relearnStepsMinutes: self.relearnStepsFor(alg),
+      learnStepsMinutes: owner.learnStepsFor(alg),
+      relearnStepsMinutes: owner.relearnStepsFor(alg),
       desiredRetention: owner.desiredRetention,
       maxIntervalDays: self.maxIntervalDays,
       algorithm: alg,

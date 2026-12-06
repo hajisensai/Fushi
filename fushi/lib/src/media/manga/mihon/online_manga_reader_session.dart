@@ -5,19 +5,22 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/mihon/manga_page_files.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 在线直读页缓存的根目录名（在 app 临时目录下）。
 ///
 /// 刻意**不**放进章下载目录 `chapters/<digest>/`：那里的「已下载」判据
 /// （`isChapterDownloaded`）只认下载服务写完的完整章，直读的零散页混进去会让判据
 /// 与下载 worker 的续跑逻辑互相踩。
-const String kMangaStreamCacheDirName = 'manga_stream_cache';
+final String kMangaStreamCacheDirName =
+    AppStorageArea.mangaStreamCacheTemp.relativePath;
 
 /// 同时在飞的取页请求上限（前台 + 预取共用）。
 ///
@@ -167,6 +170,10 @@ class OnlineMangaReaderSession implements MangaReaderSession {
 
   bool get isClosed => _closed;
 
+  /// 第 [index] 页的真实像素尺寸是否已测出（取到过页字节并解出了尺寸）。没测出的页在
+  /// 阅读器 payload 里是占位尺寸，页面先挂原图、回填尺寸后再换降采样图。
+  bool hasMeasuredDimensions(int index) => _dimensions.containsKey(index);
+
   @override
   int get pageCount => _pageIdentities.length;
 
@@ -255,7 +262,11 @@ class OnlineMangaReaderSession implements MangaReaderSession {
   @override
   String cacheIdentity(int index) {
     if (index < 0 || index >= _pageIdentities.length) {
-      throw RangeError.index(index, _pageIdentities, 'index');
+      throw ContractError.value(
+        index,
+        'index',
+        'out of range for ${_pageIdentities.length} pages',
+      );
     }
     return _pageIdentities[index];
   }
@@ -371,7 +382,11 @@ class OnlineMangaReaderSession implements MangaReaderSession {
   void _validateIndex(int index) {
     _throwIfClosed();
     if (index < 0 || index >= _pageIdentities.length) {
-      throw RangeError.index(index, _pageIdentities, 'index');
+      throw ContractError.value(
+        index,
+        'index',
+        'out of range for ${_pageIdentities.length} pages',
+      );
     }
   }
 

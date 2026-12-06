@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_scroll_motion.dart';
 
 /// 卡片悬浮抬升：鼠标移入时轻微放大，并把 hover 态交给 [builder]，由调用方决定
 /// 还要不要顺带加深阴影/描边。
@@ -41,9 +42,9 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 /// - **不能**顺手把 [_hovering] 清掉：`MouseRegion` 只在命中集真的变化时才发事件，
 ///   指针没动的话滚动停止后不会补一个 `onEnter`，清了就再也涨不回来，直到用户挪
 ///   一下鼠标。所以 hover 与 scrolling 是两个正交的位。
-/// - 压制要同时认「`ScrollStart..ScrollEnd` 之间」和「本帧发生过位移」两个位：
-///   桌面粗滚轮经 根部 `SmoothWheelScrollScope` 的补间动画跨十几帧，靠前者；而 Flutter
-///   默认的滚轮路径在同一次事件处理里就把 start/update/end 全发完，只能靠后者。
+/// - 「在不在滚动中」交给同一 observer 下共用的 [FushiScrollMotion]：只认位移
+///   通知，滚动全程只翻转两次。滚动带到指针底下的卡进入时就知道正在滚、不起抬升，
+///   指针底下的卡也不再逐帧整卡重建（BUG-5897）。
 class FushiHoverLift extends StatefulWidget {
   const FushiHoverLift({
     super.key,
@@ -246,14 +247,11 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
   /// 靠它。
   ValueListenable<Offset?>? _hostPointer;
 
-  /// 本帧发生过滚动位移。**这是唯一的压制位**——覆盖三条路径：Flutter 默认滚轮
-  /// （同一次事件处理里把 Start/Update/End 全发完）、拖拽滚动、以及
-  /// `SmoothWheelScrollScope` 的 140ms 补间（走 `DrivenScrollActivity`，每帧一条
-  /// ScrollUpdate）。
-  ///
-  /// 置位与落位写在同一处（[_onScrollNotification]）：落位若挂在 build 里，
-  /// `!enabled` 那条提前 return 就会让它永远注册不上、这一位永久为真。
-  bool _moved = false;
+  /// 同一 observer 下共用的滚动判据（[FushiScrollMotion.moving] 是唯一的压制位）。
+  /// 只在「开始滚 / 停稳」两次翻转时通知本卡，滚动全程不逐帧重建。
+  FushiScrollMotion? _motion;
+
+  bool get _moved => _motion?.moving ?? false;
 
   /// 缩放动效是否开启（墨水屏 / 减弱动态效果两处降级）。依赖 InheritedWidget，
   /// 在 [didChangeDependencies] 里算好缓存，供事件回调同步取用。
@@ -286,15 +284,8 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
     _curved = CurvedAnimation(parent: _lift, curve: FushiSpringCurve.effects);
   }
 
-  /// 抬升的唯一判据：指针在这张卡上，且**这一帧刚滚过**（BUG-2124）。
-  ///
-  /// **刻意不看 ScrollStart/End 那对通知**：Flutter 不保证它们配对——
-  /// `ScrollPosition.dispose()` 不调 `didEndScroll()`，而首页各 tab 的卡挂在同一个
-  /// Scaffold 的 observer 下、被 `TickerMode` 冻住的惯性滚动永远发不出 ScrollEnd。
-  /// 拿一个「开始了就置 true、只靠 End 落下」的位当判据，命中即整片卡的悬停放大**永久**
-  /// 失效。而按帧位判本来就更准：ScrollStart 那一刻还没有任何位移，第一条 ScrollUpdate
-  /// 才是真的滚起来了；`SmoothWheelScrollScope` 的 140ms 补间走 `DrivenScrollActivity`，
-  /// 每帧都发 ScrollUpdate，同样被这一位盖住。
+  /// 抬升的唯一判据：指针在这张卡上，且没在滚动中（BUG-2124）。滚动判据见
+  /// [FushiScrollMotion]：只认位移通知，不认不保证配对的起止通知。
   bool get _lifted =>
       widget.enabled && (widget.forceLifted || (_pointerOver && !_moved));
 
@@ -353,34 +344,27 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
 
   void _setHover(bool value) {
     if (_hovering == value) return;
-    setState(() => _hovering = value);
+    final bool wasLifted = _lifted;
+    _hovering = value;
+    // 抬升态没变（滚动中被带到指针底下 / 带离指针）就不重建：builder 与
+    // [_FushiHoverLiftScope] 只看抬升态，滚动全程逐卡进出指针时不整卡重建。
+    if (_lifted != wasLifted) setState(() {});
     _syncLift();
   }
 
+  /// 触屏按住后拖动 = 在滚列表，不是在掰卡片：收到位移就停止跟随手指。
   void _onScrollNotification(ScrollNotification notification) {
-    // depth 不过滤：横滚行卡在纵向页里滚动时通知来自更外层的 Scrollable，
-    // 同样必须压制抬升。
-    //
-    // 只认 ScrollUpdate：它是「真的滚了」的唯一可靠信号，且不依赖任何配对通知。
-    if (notification is! ScrollUpdateNotification) return;
-    // 触屏按住后拖动 = 在滚列表，不是在掰卡片。
-    if (_touching) {
-      _touching = false;
+    if (notification is! ScrollUpdateNotification || !_touching) return;
+    _touching = false;
+    _syncTilt();
+  }
+
+  /// [FushiScrollMotion] 翻转：只有指针正停在这张卡上时抬升态才会变。
+  void _onMotionChanged() {
+    if (!_pointerOver) {
       _syncTilt();
+      return;
     }
-    // 本帧位只在正悬停时才置：没悬停的卡抬升本来就是 0，这一位对它毫无意义，
-    // 而置了却不重建就会一直挂着。
-    if (!_pointerOver || _moved) return;
-    _moved = true;
-    // 落下这一位的 post-frame **在这里挂**，不在 build 里挂：build 有 `!enabled`
-    // 的提前 return 分支（长按进多选正好会在指针停在卡上时把 enabled 翻假），
-    // 从那条分支走过去就永远注册不上，`_moved` 永久为真、之后再也不抬升。
-    // 置位与落位是同一件事的两半，必须写在一起。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_moved) return;
-      setState(() => _moved = false);
-      _syncLift();
-    });
     setState(() {});
     // 压制必须同帧落位；解除则走正常缓动涨回来。
     _syncLift(immediate: !_lifted);
@@ -389,8 +373,7 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final bool reduceMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bool reduceMotion = !fushiMotionEnabled(context);
     final bool hostHovering = FushiHoverLiftHost.hoveringOf(context);
     final ValueListenable<Offset?>? hostPointer = FushiHoverLiftHost.pointerOf(
       context,
@@ -408,6 +391,12 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
     if (animate != _animate) {
       _animate = animate;
       _syncLift(immediate: true);
+    }
+    final FushiScrollMotion? motion = FushiScrollMotion.maybeOf(context);
+    if (!identical(motion, _motion)) {
+      _motion?.removeListener(_onMotionChanged);
+      _motion = motion;
+      _motion?.addListener(_onMotionChanged);
     }
     final ScrollNotificationObserverState? next =
         ScrollNotificationObserver.maybeOf(context);
@@ -432,6 +421,8 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
   void dispose() {
     _scrollObserver?.removeListener(_onScrollNotification);
     _scrollObserver = null;
+    _motion?.removeListener(_onMotionChanged);
+    _motion = null;
     _hostPointer?.removeListener(_onHostPointer);
     _hostPointer = null;
     _tilt.dispose();
@@ -622,7 +613,11 @@ class _FushiTiltGroupScope extends InheritedWidget {
 /// 倾斜时跟着指针走的镜面高光：一团径向柔光落在指针位置，越靠边越亮一点，
 /// 读作「光面封面在灯下转动」。画在封面裁切区内、点击穿透。
 class FushiTiltGlare extends StatelessWidget {
-  const FushiTiltGlare({super.key, this.clipRadius});
+  const FushiTiltGlare({super.key, this.clipRadius, this.clipShape})
+    : assert(
+        clipRadius == null || clipShape == null,
+        'clipRadius 与 clipShape 只给一个',
+      );
 
   /// 非空 = 高光自己按这个圆角裁切，且**只在可见时**裁切。
   ///
@@ -631,12 +626,16 @@ class FushiTiltGlare extends StatelessWidget {
   /// 按卡数线性的白开销。裁切放在 [AnimatedOpacity] 里面，透明度为 0 时整段不画。
   final BorderRadius? clipRadius;
 
+  /// 非空 = 按这个外形裁切（连续曲率等非圆弧角的封面），同样只在可见时裁切。
+  final ShapeBorder? clipShape;
+
   @override
   Widget build(BuildContext context) {
     final ValueListenable<Offset?>? tilt = FushiHoverLift.tiltOf(context);
     if (tilt == null) return const SizedBox.shrink();
     final bool dark = Theme.of(context).brightness == Brightness.dark;
     final BorderRadius? radius = clipRadius;
+    final ShapeBorder? shape = clipShape;
     return IgnorePointer(
       child: ValueListenableBuilder<Offset?>(
         valueListenable: tilt,
@@ -667,7 +666,12 @@ class FushiTiltGlare extends StatelessWidget {
               return AnimatedOpacity(
                 opacity: p == null ? 0 : 1,
                 duration: fushiTiltEaseDuration(context, p),
-                child: radius == null
+                child: shape != null
+                    ? ClipPath(
+                        clipper: ShapeBorderClipper(shape: shape),
+                        child: glow,
+                      )
+                    : radius == null
                     ? glow
                     : ClipRRect(borderRadius: radius, child: glow),
               );

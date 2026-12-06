@@ -6,7 +6,7 @@ import 'package:fushi/src/profile/combo/combo_repository.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart'
+import 'package:fushi/src/sync/backup_srs_merge.dart'
     show insertSrsRestoredProfile;
 import 'package:fushi_core/fushi_core.dart';
 

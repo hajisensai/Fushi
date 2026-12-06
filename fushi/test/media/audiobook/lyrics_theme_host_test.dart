@@ -5,8 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_theme.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
@@ -34,7 +34,7 @@ class _Clock implements LyricsPlayerClock {
 ThemeData _rootTheme({required bool apple}) => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1E3A8A)),
   textTheme: Typography.material2021().black,
-  glass: apple ? FushiGlassMaterial.frosted : FushiGlassMaterial.off,
+  glass: apple ? FushiGlassMaterial.minimal : FushiGlassMaterial.off,
   glassDesign: apple,
 ).copyWith(platform: TargetPlatform.windows);
 
@@ -296,8 +296,10 @@ void main() {
           readerDark: false,
           buildColorScheme: (Brightness b) => root.colorScheme,
           textTheme: root.textTheme,
-          glassDesign: true,
-          glass: FushiGlassMaterial.frosted,
+          designSystemInputs: FushiDesignSystemInputs(
+            glassDesign: true,
+            glass: FushiGlassMaterial.minimal,
+          ),
           lyricsMode: lyricsMode,
         );
     final DictionaryPopupTheme original = resolve(lyricsMode: false);

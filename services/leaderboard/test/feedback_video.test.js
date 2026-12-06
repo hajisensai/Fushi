@@ -1,11 +1,10 @@
 // 反馈视频附件（槽位 v0）：流式写 R2、魔数嗅探、长度封口、开发者 Range 播放 / 下载、到期清理。
-import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import worker from '../src/worker.js';
 import { BASE, call, lastCode, makeEnv, nextIp, pngHeader, registerUser } from './harness.js';
 import { FEEDBACK_LIMITS, purgeFeedbackAttachments, purgeFeedbackVideos } from '../src/feedback.js';
-import { mediaQuota, poolQuota, videoQuota } from '../src/budget.js';
+import { donationQuota, mediaQuota, poolQuota, videoQuota } from '../src/budget.js';
 
 const NOW = Date.UTC(2026, 9, 12, 12);
 const DAY = 24 * 3600 * 1000;
@@ -98,10 +97,8 @@ describe('视频上传', () => {
   });
 
   it('上限 100 MB（1e8 字节，压在 Cloudflare Free / Pro 的 100 MB 请求体上限内），与客户端常量同值', async () => {
+    // 与客户端同值由唯一来源 contract/feedback_wire.js 保证（app 侧生成，wire_contract.test.js 核对）。
     expect(FEEDBACK_LIMITS.videoMaxBytes).toBe(100 * 1000 * 1000);
-    // 客户端 FeedbackLimits.videoMaxBytes 必须同值：客户端按它决定原样上传还是压缩，不一致就会把服务端拒收的原件传上来。
-    const dart = readFileSync(new URL('../../../packages/fushi_engine/lib/feedback/feedback_models.dart', import.meta.url), 'utf8');
-    expect(dart).toMatch(/static const int videoMaxBytes = 100 \* 1000 \* 1000;/);
     // 恰好等于上限的声明长度过了读体前的检查（实际只发 64 字节，所以是封口失败 400，不是 413）。
     const env = makeEnv();
     const f = (await submit(env)).data;
@@ -200,13 +197,16 @@ describe('视频上传', () => {
 // ---- 视频配额池 ----
 
 describe('视频配额池', () => {
-  it('视频池默认 1 GiB、最多切走总配额一半；两池之和等于总配额', () => {
+  it('视频池默认 1 GiB、最多切走总配额一半；捐赠池默认 2 GiB、最多四分之一；三池之和等于总配额', () => {
     const def = {};
     expect(videoQuota(def)).toBe(1024 * 1024 * 1024);
-    expect(poolQuota(def, 'video') + poolQuota(def, 'media')).toBe(mediaQuota(def));
-    const small = { MEDIA_QUOTA_BYTES: '1000', VIDEO_QUOTA_BYTES: '900' };
+    expect(donationQuota(def)).toBe(2 * 1024 * 1024 * 1024);
+    expect(poolQuota(def, 'media')).toBe(5 * 1024 * 1024 * 1024);
+    expect(poolQuota(def, 'video') + poolQuota(def, 'donation') + poolQuota(def, 'media')).toBe(mediaQuota(def));
+    const small = { MEDIA_QUOTA_BYTES: '1000', VIDEO_QUOTA_BYTES: '900', DONATION_QUOTA_BYTES: '900' };
     expect(videoQuota(small)).toBe(500);
-    expect(poolQuota(small, 'media')).toBe(500);
+    expect(donationQuota(small)).toBe(250);
+    expect(poolQuota(small, 'media')).toBe(250);
   });
 
   it('视频池满了：视频 507 video_quota、不留对象；截图 / 头像那份照常可传', async () => {

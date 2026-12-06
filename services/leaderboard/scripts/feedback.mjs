@@ -45,6 +45,7 @@ import {
   devReplyStatements, devUpdateStatements, feedbackInsertStatement, markFixedArgs, normalizeSubmission, ticketHash,
 } from '../src/feedback.js';
 import { randomId } from '../src/util.js';
+import { DEVELOPER_ROLES_SQL } from '../src/roles.js';
 import { LOG_UNTRUSTED_HEADER } from '../src/feedback_guard.js';
 
 const SERVICE_DIR = fileURLToPath(new URL('..', import.meta.url));
@@ -99,7 +100,7 @@ export function listSql({ status = 'active', needSummary = false, limit } = {}) 
   // dev_reporter：开发者账户提的反馈带上昵称（非开发者 / 匿名为 ''，同 showSql 的 COALESCE 口径）。
   return 'SELECT id, status, category, title, created_at, ai_summary IS NOT NULL AS summarized, '
     + 'dev_note IS NOT NULL AS noted, '
-    + "COALESCE((SELECT a.nickname FROM accounts a WHERE a.id = feedback.account_id AND a.role = 'dev'), '') AS dev_reporter "
+    + `COALESCE((SELECT a.nickname FROM accounts a WHERE a.id = feedback.account_id AND a.role IN ${DEVELOPER_ROLES_SQL}), '') AS dev_reporter `
     + `FROM feedback ${cond} ORDER BY created_at DESC${listLimitClause(limit)}`;
 }
 
@@ -119,7 +120,7 @@ export function showSql(id) {
       + "attachments, created_at, updated_at, COALESCE(ai_summary, '') AS ai_summary, "
       + "COALESCE(ai_summary_at, 0) AS ai_summary_at, COALESCE(dev_note, '') AS dev_note, "
       + "COALESCE(dev_note_at, 0) AS dev_note_at, COALESCE(fix_sha, '') AS fix_sha, COALESCE(fix_scope, '') AS fix_scope, "
-      + "COALESCE((SELECT a.nickname FROM accounts a WHERE a.id = feedback.account_id AND a.role = 'dev'), '') AS dev_reporter, "
+      + `COALESCE((SELECT a.nickname FROM accounts a WHERE a.id = feedback.account_id AND a.role IN ${DEVELOPER_ROLES_SQL}), '') AS dev_reporter, `
       + `fixed_in FROM feedback WHERE id = ${q}`,
     "SELECT author, COALESCE(body, '') AS body, COALESCE(status, '') AS status, created_at "
       + `FROM feedback_messages WHERE feedback_id = ${q} ORDER BY id`,
@@ -168,7 +169,7 @@ export function fixedSql(id, sha, scope, now) {
 export function devAccountSql(who) {
   if (typeof who !== 'string' || !who.trim()) throw new Error('需要 --as <开发者账户 id 或昵称>');
   const w = sqlText(who.trim());
-  return `SELECT id, nickname, discriminator FROM accounts WHERE role = 'dev' AND (id = ${w} OR nickname = ${w})`;
+  return `SELECT id, nickname, discriminator FROM accounts WHERE role IN ${DEVELOPER_ROLES_SQL} AND (id = ${w} OR nickname = ${w})`;
 }
 
 /** 唯一的开发者账户；查不到 / 有重名时报错（回复署名不能猜）。 */

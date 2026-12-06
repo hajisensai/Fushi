@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-776「查词弹窗配置一行显示 N 个词典（实验性）」。一个词条内多词典块原本是
 /// 纵向单列；新功能改为同一词条内每行并排 N 个（N=1 退化为现状单列）。列数由
@@ -45,7 +46,7 @@ void main() {
   }
 
   /// 轻量 AppModel：不跑 initialise()，但用真实 PreferencesRepository 接上
-  /// prefsRepo，让 appModel.popupDictionaryColumns 读到真实偏好。TODO-1357 起未设过
+  /// prefsRepo，让 appModel.popupDictionary.popupDictionaryColumns 读到真实偏好。TODO-1357 起未设过
   /// 时按平台三态解析——flutter test 跑在桌面 host（isDesktopPlatform=true），故默认 2。
   Future<AppModel> prefsBackedAppModel(FushiDatabase db) async {
     final PreferencesRepository prefsRepo = PreferencesRepository(db);
@@ -91,11 +92,16 @@ void main() {
   Widget buildHarness(AppModel appModel) {
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     return ProviderScope(
+      overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
       child: MaterialApp(
         navigatorKey: navKey,
         theme: ThemeData.light(useMaterial3: true),
         builder: (BuildContext context, Widget? child) =>
-            wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+            wrapWithGlobalNavigation(
+              registry: defaultShortcutRegistry(),
+              navigatorKey: navKey,
+              child: child!,
+            ),
         home: Scaffold(
           body: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
@@ -103,7 +109,6 @@ void main() {
                 builder: (BuildContext context, StateSetter setState) {
                   final SettingsContext live = SettingsContext(
                     context: context,
-                    appModel: appModel,
                     ref: ref,
                     readerSource: ReaderFushiSource.instance,
                     refresh: () => setState(() {}),
@@ -178,12 +183,14 @@ void main() {
         late SettingsContext probe;
         await tester.pumpWidget(
           ProviderScope(
+            overrides: <Override>[
+              appProvider.overrideWith((Ref ref) => appModel),
+            ],
             child: MaterialApp(
               home: Consumer(
                 builder: (BuildContext context, WidgetRef ref, _) {
                   probe = SettingsContext(
                     context: context,
-                    appModel: appModel,
                     ref: ref,
                     readerSource: ReaderFushiSource.instance,
                     refresh: () {},
@@ -203,7 +210,10 @@ void main() {
         expect(item.titleReadout, isTrue);
         expect(item.label?.call(2), '2');
         // value bridges the int preference into the slider's double space.
-        expect(item.value(probe), appModel.popupDictionaryColumns.toDouble());
+        expect(
+          item.value(probe),
+          appModel.popupDictionary.popupDictionaryColumns.toDouble(),
+        );
       },
     );
   });

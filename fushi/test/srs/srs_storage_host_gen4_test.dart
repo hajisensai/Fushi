@@ -212,12 +212,32 @@ void main() {
       expect(calls, isEmpty);
     });
 
-    test('没有复习库文件但主库里还有没搬过的协议 1 复习表：判断不了（null），不当成「都没有」', () async {
-      await db.customStatement('CREATE TABLE srs_entities (id TEXT)');
+    test('没有复习库文件但主库里还有没搬过的协议 1 复习数据：判断不了（null），不当成「都没有」', () async {
+      await db.customStatement(
+        'CREATE TABLE srs_entities (id TEXT, kind TEXT)',
+      );
+      await db.customStatement(
+        "INSERT INTO srs_entities (id, kind) VALUES ('n1', 'note')",
+      );
       final List<_Call> calls = <_Call>[];
       expect(
         await probeHost(calls).profileUidsWithUserData(<String>['a']),
         isNull,
+      );
+      expect(calls, isEmpty);
+    });
+
+    test('主库里的协议 1 复习表只剩非用户数据：谁都没有（空集），不开库', () async {
+      await db.customStatement(
+        'CREATE TABLE srs_entities (id TEXT, kind TEXT)',
+      );
+      await db.customStatement(
+        "INSERT INTO srs_entities (id, kind) VALUES ('p1', 'preset')",
+      );
+      final List<_Call> calls = <_Call>[];
+      expect(
+        await probeHost(calls).profileUidsWithUserData(<String>['a']),
+        isEmpty,
       );
       expect(calls, isEmpty);
     });

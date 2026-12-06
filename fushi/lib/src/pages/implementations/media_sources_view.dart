@@ -31,6 +31,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/alist/alist_api_client.dart';
 import 'package:fushi/src/media/audio_cd/audio_cd_import.dart';
@@ -38,12 +39,11 @@ import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/media/source_library/game_source_scanner.dart'
-    show countGamesOfSource;
 import 'package:fushi/src/media/alist/alist_source_url.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_credential_store.dart';
 import 'package:fushi/src/media/source_library/source_auto_scan.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi/src/media/source_library/source_library_privacy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/media/source_library/source_library_removal.dart';
@@ -96,6 +96,7 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/media/import/apple/apple_import_sources.dart';
 import 'package:fushi/src/media/import/import_choice_dialog.dart';
 import 'package:fushi/src/media/import/import_dialog_blocks.dart';
 import 'package:fushi/src/media/import/import_dialog_frame.dart';
@@ -103,8 +104,8 @@ import 'package:fushi/src/media/import/import_source_blocks.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// [MediaSourcesView] 的两种呈现：同一份状态与动作，只换画法。
@@ -114,7 +115,7 @@ enum MediaSourcesPresentation {
 
   /// 导入面拼贴的色块（导入稿 v2）：互联块 → 常驻来源块（拖动手柄重排）→
   /// 「添加来源」末块（兼空状态）→ 可选「连接服务器 ›」块。外层是
-  /// `ImportCollagePage`，它负责区头与模块色（`ImportToneScope`）。
+  /// `ImportPageLayout`，它负责区头与模块色（`ImportToneScope`）。
   blocks,
 }
 
@@ -123,9 +124,10 @@ enum MediaSourcesPresentation {
 /// 「添加来源」按钮**不在**本视图里——它由外层提供（对话框放页脚、页面放页头动作），
 /// 经 `GlobalKey<MediaSourcesViewState>` 调 [MediaSourcesViewState.addSource]。这样
 /// 两种语境各自遵守自己的 chrome 约定，而行为只有一份。
-class MediaSourcesView extends ConsumerStatefulWidget {
+class MediaSourcesView extends ConsumerStatefulWidget
+    implements AppleImportSourcesComposer {
   const MediaSourcesView({
-    required this.mediaKind,
+    required this.kind,
     super.key,
     this.scrollable = false,
     this.onScrapeSource,
@@ -144,6 +146,12 @@ class MediaSourcesView extends ConsumerStatefulWidget {
 
   /// 画法（见 [MediaSourcesPresentation]），默认列表。
   final MediaSourcesPresentation presentation;
+
+  /// 色块呈现在 Cupertino 主题下不画色块，改把数据交给 Apple 导入布局
+  /// （[AppleImportScope]，2026-11-24 方案 A）。
+  @override
+  bool get composesAppleImport =>
+      presentation == MediaSourcesPresentation.blocks;
 
   /// 色块呈现下第一个块的错峰序号（`ImportSurfaceSpec.sourceEntranceIndex`）。
   final int entranceIndexOffset;
@@ -165,8 +173,9 @@ class MediaSourcesView extends ConsumerStatefulWidget {
   /// `media_source_list_empty`。
   final String? addSourceHint;
 
-  /// 'video' | 'book' | 'manga' | 'music' | 'game' —— 决定统计文案与 mediaKind 过滤。
-  final String mediaKind;
+  /// 本视图管的来源种类：过滤来源行，UI 能力取自 [sourceKindUiOf]（app 上没接的种类
+  /// 不该走到这里，构造时断言）。
+  final SourceLibraryKind kind;
 
   /// true = 自带纵向滚动（页面语境，外层给的是 Expanded 无界高度）；
   /// false = 返回裸内容（对话框语境，由外层 ConstrainedBox + SingleChildScrollView
@@ -249,18 +258,22 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 音乐与视频同一组（反馈 QAondMh4M5）：远程扫描按区间读标签、起播期取流，FTP 读不了区间。
   /// 真相源是 [importNetworkTransports]（网络共享块与「添加来源 › 网络」的说明
   /// 也从它派生，IM10）。
-  List<String> get _networkTransports =>
-      importNetworkTransports(widget.mediaKind);
+  List<String> get _networkTransports => widget.kind.networkTransports;
 
-  /// 页面页头与所有行级 mutation 共用的忙状态。来源自动扫描（首页调度，
-  /// [sourceScanActivity]）在扫时也算忙：扫描期间不重命名 / 移除 / 改分组。
+  /// 本种类在 app 上的 UI 能力（种类登记派生的能力表）。
+  SourceKindUi get _ui => sourceKindUiOf(widget.kind)!;
+
+  /// 页面级忙状态：页头「添加来源」、重新扫描 / 刮削 / 改分组这些要过扫描与刮削
+  /// 互斥门的入口共用。来源自动扫描（首页调度，[sourceScanActivity]）在扫时也算忙。
+  ///
+  /// 行菜单里只动本来源的 mutation（重命名 / 隐私 / 保留为我的来源 / 移除）**不看**
+  /// 它，只看 [_rowMutationBlockReason]：一个来源长扫描时别的来源照样能移除。
   bool get isBusy =>
       _inboxImporting ||
       _scanning.isNotEmpty ||
       !sourceScanActivity.isIdle ||
       _scraping.isNotEmpty ||
-      (widget.mediaKind == 'video' &&
-          widget.scrapeTaskController?.isBusy == true);
+      (_ui.videoScrape && widget.scrapeTaskController?.isBusy == true);
 
   @override
   void initState() {
@@ -269,7 +282,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     _db = _appModel.database;
     _withdrawFromLeaderboard = ref.read(leaderboardPrivacyWithdrawProvider);
     widget.scrapeTaskController?.addListener(_onScrapeTaskChanged);
-    if (widget.mediaKind == 'video') {
+    if (_ui.videoScrape) {
       videoScrapeCleanupRevision.addListener(_onVideoScrapeCleanupChanged);
     }
     // BUG-1560：互联总开关的另一个写入口是同步设置页；不订阅这条广播，本视图的
@@ -363,7 +376,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       _onSourceScanProgressChanged,
     );
     widget.scrapeTaskController?.removeListener(_onScrapeTaskChanged);
-    if (widget.mediaKind == 'video') {
+    if (_ui.videoScrape) {
       videoScrapeCleanupRevision.removeListener(_onVideoScrapeCleanupChanged);
     }
     SyncRepository.interconnectEnabledRevision.removeListener(
@@ -389,7 +402,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
 
   Future<void> _load() async {
     final List<SourceLibraryRow> rows = await _db.getMediaSourcesByKind(
-      widget.mediaKind,
+      widget.kind.dbValue,
     );
     final bool interconnectEnabled = await SyncRepository(
       _db,
@@ -423,7 +436,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   Future<Map<int, VideoSourceScrapeRunRow>> _loadLatestScrapeRuns(
     List<SourceLibraryRow> rows,
   ) async {
-    if (widget.mediaKind != 'video') {
+    if (!_ui.videoScrape) {
       return const <int, VideoSourceScrapeRunRow>{};
     }
     final Map<int, VideoSourceScrapeRunRow> result =
@@ -481,12 +494,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     return counts;
   }
 
-  /// 来源 [sourceId] 累计拥有的条目数。游戏行不挂来源外键，归属记在来源扫描索引里
-  /// （`game_source_scanner.dart`），走 [countGamesOfSource]；其余按 mediaKind 选表。
+  /// 来源 [sourceId] 累计拥有的条目数（按种类登记的条目落点，见
+  /// [FushiDatabase.countMediaBySourceId]）。
   Future<int> _countOwnedMedia(int sourceId) =>
-      widget.mediaKind == SourceLibraryKind.game.dbValue
-      ? countGamesOfSource(_db, sourceId)
-      : _db.countMediaBySourceId(sourceId, widget.mediaKind);
+      _db.countMediaBySourceId(sourceId, widget.kind);
 
   /// 重读单个来源的累计计数（重新扫描后刷新该行用）。
   Future<void> _refreshCount(int sourceId) async {
@@ -499,7 +510,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget body = widget.presentation == MediaSourcesPresentation.blocks
-        ? _buildBlocks()
+        ? FushiSkinSwitch(
+            apple: _buildApple,
+            material: (BuildContext context) => _buildBlocks(),
+          )
         : _buildBody(tokens);
     return widget.scrollable ? SingleChildScrollView(child: body) : body;
   }
@@ -608,23 +622,69 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     );
   }
 
+  /// Cupertino 主题下的导入页来源区（方案 A）：与色块同一份 [_blockDataFor]、同一组
+  /// 动作，只交出数据，由外层 Apple 导入布局经 [AppleImportScope] 决定组放在哪一栏
+  /// （macOS 档宽窗双栏）；没有外层布局时按单栏自己画。
+  Widget _buildApple(BuildContext context) {
+    final List<SourceLibraryRow>? rows = _rows;
+    final bool? interconnectEnabled = _interconnectEnabled;
+    final bool loaded = rows != null && interconnectEnabled != null;
+    final bool busy = isBusy;
+    final AppleImportSourcesData data = AppleImportSourcesData(
+      sources: loaded
+          ? <ImportSourceBlockData>[
+              for (final SourceLibraryRow row in rows) _blockDataFor(row),
+            ]
+          : null,
+      interconnectEnabled: interconnectEnabled,
+      onInterconnectChanged: (bool value) =>
+          unawaited(_setInterconnectEnabled(value)),
+      onReorder: (int from, int to) {
+        final List<SourceLibraryRow>? current = _rows;
+        if (current == null) return;
+        setState(() {
+          final SourceLibraryRow item = current.removeAt(from);
+          current.insert(to, item);
+        });
+        _persistOrder();
+      },
+      onAddSource: busy ? null : () => unawaited(addSource()),
+      addSourceHint: rows == null || rows.isEmpty
+          ? t.media_source_list_empty
+          : (widget.addSourceHint ??
+                '${t.media_source_add_local_folder} · '
+                    '${t.media_source_add_network}'),
+      onBrowseInterconnect: widget.onBrowseInterconnect,
+      browseLabel: widget.interconnectBrowseLabel,
+      browseDisabledHint: widget.interconnectBrowseDisabledHint,
+      onConnectServer: widget.onConnectServer,
+      connectServerHint: widget.connectServerHint,
+    );
+    final AppleImportScope? scope = AppleImportScope.maybeOf(context);
+    if (scope != null) return scope.compose(context, data);
+    final List<Widget> network = appleImportNetworkRows(context, data);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (network.isNotEmpty) AdaptiveSettingsSection(children: network),
+        AppleImportSourcesSection(data: data),
+      ],
+    );
+  }
+
   /// 一个扫描根在色块上的数据：与列表行（[_buildRow] / [_buildStatusLine]）
   /// 同一批字段、同一组动作。
   ImportSourceBlockData _blockDataFor(SourceLibraryRow row) {
-    final bool isVideo = widget.mediaKind == 'video';
+    final bool isVideo = _ui.videoScrape;
     final bool scanning =
         _scanning.contains(row.id) || sourceScanActivity.isScanning(row.id);
     final bool scraping = _isScrapingSource(row.id);
     final bool exporting = _exportingDiagnostics.contains(row.id);
     final bool busy = scanning || scraping || exporting || isBusy;
+    final String? rowBlockedReason = _rowMutationBlockReason(row);
     final int total = _cumulativeCount[row.id] ?? row.mediaCount;
-    final String count = switch (widget.mediaKind) {
-      'book' => t.media_source_count_book(n: total),
-      'manga' => t.media_source_count_manga(n: total),
-      'music' => t.media_source_count_music(n: total),
-      'game' => t.media_source_count_game(n: total),
-      _ => t.media_source_count_video(n: total),
-    };
+    final String count = _ui.countLabel(total);
     final DateTime? scannedAt = row.lastScannedAt;
     final VideoSourceScrapeProgress? active = _scrapeProgressFor(row.id);
     String? progressText;
@@ -654,6 +714,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           ? null
           : t.media_source_last_scan(time: _formatTime(scannedAt)),
       isPrivate: row.isPrivate,
+      remote: row.transport != 'local',
       autoOwnerText: owner == null
           ? null
           : t.media_source_auto_added_from(source: owner),
@@ -694,7 +755,11 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
             onTap: busy ? null : () => _openVideoScrapeSettings(row),
           ),
       ],
-      menu: _menuActionsFor(row, busy: busy),
+      menu: _menuActionsFor(
+        row,
+        globalBusy: busy,
+        rowBlockedReason: rowBlockedReason,
+      ),
     );
   }
 
@@ -802,7 +867,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       color: cs.onSurfaceVariant,
     );
     final bool isLocal = row.transport == 'local';
-    final bool isVideo = widget.mediaKind == 'video';
+    final bool isVideo = _ui.videoScrape;
     final bool scanning =
         _scanning.contains(row.id) || sourceScanActivity.isScanning(row.id);
     final bool scraping = _isScrapingSource(row.id);
@@ -810,7 +875,11 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final bool busy = scanning || scraping || exporting || isBusy;
     final bool working = scanning || scraping || exporting;
     final FushiMotionScheme motion = context.fushiMotion;
-    final List<_SourceRowMenuAction> menu = _menuActionsFor(row, busy: busy);
+    final List<_SourceRowMenuAction> menu = _menuActionsFor(
+      row,
+      globalBusy: busy,
+      rowBlockedReason: _rowMutationBlockReason(row),
+    );
     return Padding(
       padding: EdgeInsetsDirectional.fromSTEB(
         tokens.spacing.rowHorizontal,
@@ -958,25 +1027,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
                           key: action.key,
                           value: action,
                           enabled: action.onTap != null,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              FushiIcon(
-                                action.icon,
-                                size: 20,
-                                color: action.destructive ? cs.error : null,
-                              ),
-                              const SizedBox(width: 12),
-                              Flexible(
-                                child: Text(
-                                  action.label,
-                                  style: action.destructive
-                                      ? TextStyle(color: cs.error)
-                                      : null,
-                                ),
-                              ),
-                            ],
-                          ),
+                          child: ImportSourceMenuItemContent(action: action),
                         ),
                     ],
               ),
@@ -1006,20 +1057,97 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     );
   }
 
+  /// 这一行（扫描根）此刻不能重命名 / 改隐私 / 转成自己的来源 / 移除的原因；null =
+  /// 可以。
+  ///
+  /// 只看**会碰到本来源数据**的工作，不看页面级 [isBusy]：别的来源在扫 / 在刮只动它
+  /// 自己名下的行，移除本来源也只在一个事务里动本来源名下的行
+  /// （`removeSourceLibrary` / `deleteMediaSource`），两边不相交。会碰到本来源的：
+  /// - 本来源在扫（本页发起、别处发起、或刮削控制器的扫描门占着它）；
+  /// - 本来源在刮，或刮削控制器里还有本来源的手动重刮请求在排队——移除后它们会对着
+  ///   已删的来源跑；
+  /// - 本来源在导出刮削诊断；
+  /// - 本来源是视频来源自动登记的音乐来源，而 owner 视频来源在扫：扫描会对账它名下
+  ///   的自动音乐来源（新建 / 撤销 / 改挂曲目）。
+  ///
+  /// 反过来「视频来源名下的自动音乐来源在扫」要查库才知道，由 [_removalBlockReason]
+  /// 在移除时核对。
+  String? _rowMutationBlockReason(SourceLibraryRow row) {
+    final VideoSourceScrapeTaskController? scrape = widget.scrapeTaskController;
+    if (_scanning.contains(row.id) ||
+        sourceScanActivity.isScanning(row.id) ||
+        scrape?.scanningSourceId == row.id) {
+      return t.media_source_action_blocked_scanning;
+    }
+    if (_isScrapingSource(row.id) ||
+        scrape?.activeManualRequest?.source.id == row.id ||
+        scrape?.queuedManualRequests.any(
+              (VideoSourceScrapeManualRequest r) => r.source.id == row.id,
+            ) ==
+            true) {
+      return t.media_source_action_blocked_scraping;
+    }
+    if (_exportingDiagnostics.contains(row.id)) {
+      return t.media_source_action_blocked_busy;
+    }
+    final int? owner = row.autoOwnerSourceId;
+    if (owner != null && sourceScanActivity.isScanning(owner)) {
+      return t.media_source_action_blocked_owner_scanning;
+    }
+    return null;
+  }
+
+  /// 移除前的完整核对：[_rowMutationBlockReason] + 视频来源名下自动登记的音乐来源
+  /// 是否在扫（移除视频来源会把它们一并撤掉）。确认框打开前、用户确认后各查一次——
+  /// 确认框开着的期间扫描可能已经开始。
+  Future<String?> _removalBlockReason(SourceLibraryRow row) async {
+    final String? own = _rowMutationBlockReason(row);
+    if (own != null) return own;
+    if (row.mediaKind == 'video') {
+      final List<SourceLibraryRow> owned = await _db.listAutoMusicSourcesOf(
+        row.id,
+      );
+      if (owned.any(
+        (SourceLibraryRow s) => sourceScanActivity.isScanning(s.id),
+      )) {
+        return t.media_source_remove_blocked_auto_music_scanning;
+      }
+    }
+    return null;
+  }
+
+  void _showBlocked(String reason) {
+    FushiToast.show(msg: reason, severity: ToastSeverity.warning);
+  }
+
   /// 一个扫描根的「⋯」菜单清单：列表行（[_buildRow]）与色块（[_blockDataFor]）
   /// 共用这一份，菜单项与可用条件只写一次。
+  ///
+  /// 两类可用条件：
+  /// - 只动本来源的 mutation（重命名 / 隐私 / 保留为我的来源 / 移除）只看
+  ///   [rowBlockedReason]（[_rowMutationBlockReason]）；
+  /// - 要过扫描 / 刮削互斥门的动作（恢复自动归组会重扫、导出诊断、批量生成字幕）
+  ///   仍随 [globalBusy]（本行忙或页面级 [isBusy]）。
+  /// 置灰时都带上原因（菜单项下一行小字），不让用户以为按钮坏了。
   List<_SourceRowMenuAction> _menuActionsFor(
     SourceLibraryRow row, {
-    required bool busy,
+    required bool globalBusy,
+    required String? rowBlockedReason,
   }) {
     final bool isLocal = row.transport == 'local';
-    final bool isVideo = widget.mediaKind == 'video';
+    final bool isVideo = _ui.videoScrape;
+    final bool rowBlocked = rowBlockedReason != null;
+    final bool busy = globalBusy;
+    final String? globalBlockedReason = !busy
+        ? null
+        : rowBlockedReason ?? t.media_source_action_blocked_global;
     return <_SourceRowMenuAction>[
       _SourceRowMenuAction(
         key: ValueKey<String>('media_source_rename_${row.id}'),
         label: t.media_source_rename,
         icon: FushiIcons.rename,
-        onTap: busy ? null : () => _rename(row),
+        onTap: rowBlocked ? null : () => _rename(row),
+        disabledReason: rowBlockedReason,
       ),
       if (isVideo)
         _SourceRowMenuAction(
@@ -1027,6 +1155,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           label: t.video_source_restore_grouping_action,
           icon: FushiIcons.collections,
           onTap: busy ? null : () => _restoreAutomaticGrouping(row),
+          disabledReason: globalBlockedReason,
         ),
       if (isVideo && isLocal)
         _SourceRowMenuAction(
@@ -1034,9 +1163,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           label: t.video_scrape_diagnostic_export,
           icon: FushiIcons.backup,
           onTap: busy ? null : () => _exportVideoScrapeDiagnostics(row),
+          disabledReason: globalBlockedReason,
         ),
       // 音乐本地来源：整个来源批量生成日语字幕（已有生成字幕的曲目跳过）。
-      if (widget.mediaKind == 'music' &&
+      if (_ui.musicSubtitleGeneration &&
           isLocal &&
           musicSubtitleGenerationSupported())
         _SourceRowMenuAction(
@@ -1052,6 +1182,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
                     resolve: (targets) => targets.forSource(row.id, row.label),
                   ),
                 ),
+          disabledReason: globalBlockedReason,
         ),
       // 自动扫描（v157）：启动 / 回前台时按节流自动重扫，全部来源种类都有。
       _SourceRowMenuAction(
@@ -1075,12 +1206,13 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       // 隐私开关（v140）：只对会进排行榜 / Bangumi 的书、漫画、视频来源有意义；
       // 音乐不上传任何公开路径，不给入口。游戏行不挂来源外键，来源级私密
       // （`MediaPrivacySnapshot` 按 source_id 判）管不到它们，给了入口也是空开关。
-      if (widget.mediaKind != 'music' && widget.mediaKind != 'game')
+      if (_ui.privacy)
         _SourceRowMenuAction(
           key: ValueKey<String>('media_source_privacy_${row.id}'),
           label: t.media_source_privacy_action,
           icon: row.isPrivate ? FushiIcons.lock : FushiIcons.lockOpen,
-          onTap: busy ? null : () => _openPrivacy(row),
+          onTap: rowBlocked ? null : () => _openPrivacy(row),
+          disabledReason: rowBlockedReason,
         ),
       // 视频来源自动登记的音乐来源：转成手动来源后，删视频来源时它也留着。
       if (row.autoOwnerSourceId != null)
@@ -1088,14 +1220,16 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           key: ValueKey<String>('media_source_keep_as_own_${row.id}'),
           label: t.media_source_keep_as_own,
           icon: FushiIcons.folder,
-          onTap: busy ? null : () => _keepAsOwnSource(row),
+          onTap: rowBlocked ? null : () => _keepAsOwnSource(row),
+          disabledReason: rowBlockedReason,
         ),
       _SourceRowMenuAction(
         key: ValueKey<String>('media_source_remove_${row.id}'),
         label: t.media_source_remove,
         icon: FushiIcons.delete,
         destructive: true,
-        onTap: busy ? null : () => _remove(row),
+        onTap: rowBlocked ? null : () => _remove(row),
+        disabledReason: rowBlockedReason,
       ),
     ];
   }
@@ -1105,9 +1239,9 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     if (row.transport == 'local') {
       return row.rootPath;
     }
-    final Map<String, Object?> config = decodeSourceConfig(row.configJson);
-    final String host = (config['host'] as String?) ?? '';
-    final String user = (config['username'] as String?) ?? '';
+    final SourceConfig config = decodeSourceConfig(row.configJson);
+    final String host = config.string('host') ?? '';
+    final String user = config.string('username') ?? '';
     final String prefix = row.transport.toUpperCase();
     final String authority = user.isEmpty
         ? host
@@ -1155,7 +1289,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       );
     }
     final VideoSourceScrapeRunRow? latest = _latestScrapeRuns[row.id];
-    if (widget.mediaKind == 'video' && latest != null) {
+    if (_ui.videoScrape && latest != null) {
       // 「待确认 N，失败 N」必须是可点的：这两个数字背后是逐条作品级事实，
       // 用户唯一想做的事就是点进去处理它们（BUG-1720）。
       return InkWell(
@@ -1179,13 +1313,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     // TODO-1036：显示该来源**累计拥有**的条目数（不是上次扫描新增数 mediaCount，
     // 后者在重扫已全部导入的来源时会因去重跳过而显示 0）。
     final int total = _cumulativeCount[row.id] ?? row.mediaCount;
-    final String count = switch (widget.mediaKind) {
-      'book' => t.media_source_count_book(n: total),
-      'manga' => t.media_source_count_manga(n: total),
-      'music' => t.media_source_count_music(n: total),
-      'game' => t.media_source_count_game(n: total),
-      _ => t.media_source_count_video(n: total),
-    };
+    final String count = _ui.countLabel(total);
     final DateTime? scannedAt = row.lastScannedAt;
     final String text = scannedAt == null
         ? count
@@ -1273,7 +1401,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   Future<void> addSource() async {
     if (isBusy) return;
     // 游戏来源只收本地文件夹（exe 要在本机拉起），不给本地 / 网络二选一。
-    if (widget.mediaKind == SourceLibraryKind.game.dbValue) {
+    if (_networkTransports.isEmpty) {
       await addLocalFolder();
       return;
     }
@@ -1295,7 +1423,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
               value: _AddSourceChoice.network,
               icon: FushiIcons.cloud,
               title: t.media_source_add_network,
-              hint: importNetworkTransportsSummary(widget.mediaKind),
+              hint: importNetworkTransportsSummary(widget.kind),
             ),
           ],
         );
@@ -1313,11 +1441,9 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 对话框，仅「设为常驻来源」的提示语按 [MediaSourcesView.mediaKind] 说本域的话。
   Future<void> importFolder() async {
     if (isBusy) return;
-    final String asSourceHint = switch (widget.mediaKind) {
-      'video' => t.video_import_folder_as_source_hint,
-      'manga' => t.manga_import_folder_as_source_hint,
-      _ => t.book_import_folder_as_source_hint,
-    };
+    final String asSourceHint =
+        (_ui.folderImportAsSourceHint ??
+        () => t.book_import_folder_as_source_hint)();
     final _FolderImportChoice? choice =
         await showImportChoiceDialog<_FolderImportChoice>(
           context: context,
@@ -1350,7 +1476,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 视频域选中的若是音频 CD（只有 `.cda` 快捷方式），抓轨后按「仅此一次」导入，
   /// 不登记常驻来源（BUG-3312）。返回 true 表示已接管，调用方就此结束。
   Future<bool> _importedAsAudioCd(String picked) async {
-    if (widget.mediaKind != SourceLibraryKind.video.dbValue) return false;
+    if (!_ui.audioCdImport) return false;
     final bool handled = await _whileTempSourceScans(
       (void Function(int sourceId) onScanning) => importAudioCdIfPresent(
         context,
@@ -1407,7 +1533,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     // addLocalFolderAsSource 同一个函数，去重判据也同一个）。
     await claimLocalSourceRootAsManual(
       _db,
-      widget.mediaKind,
+      widget.kind,
       norm,
       existing
           .where((SourceLibraryRow r) => sameLocalSourceRoot(r, norm))
@@ -1433,7 +1559,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final int newId = await _db.insertMediaSource(
       MediaSourcesCompanion(
         label: Value(defaultLabelFromRoot(norm, transport: 'local')),
-        mediaKind: Value(widget.mediaKind),
+        mediaKind: Value(widget.kind.dbValue),
         transport: const Value('local'),
         rootPath: Value(norm),
         // iOS：安全作用域书签，扫描 / 播放前据此重新取得访问权（BUG-3697）。
@@ -1506,7 +1632,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       summary = await _whileTempSourceScans(
         (void Function(int sourceId) onScanning) => importLocalFolderOnceAt(
           db: _db,
-          mediaKind: widget.mediaKind,
+          kind: widget.kind,
           path: path,
           videoGroupingMode: groupingMode,
           bookmark: bookmark,
@@ -1524,21 +1650,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
             FushiToast.show(msg: error, severity: ToastSeverity.error);
           } else {
             FushiToast.show(
-              msg: switch (widget.mediaKind) {
-                'book' => t.media_source_count_book(
-                  n: summary.importedMediaCount,
-                ),
-                'manga' => t.media_source_count_manga(
-                  n: summary.importedMediaCount,
-                ),
-                'music' => t.media_source_count_music(
-                  n: summary.importedMediaCount,
-                ),
-                'game' => t.media_source_count_game(
-                  n: summary.importedMediaCount,
-                ),
-                _ => t.media_source_count_video(n: summary.importedMediaCount),
-              },
+              msg: _ui.countLabel(summary.importedMediaCount),
               severity: ToastSeverity.success,
             );
             _showBookAudiobookSummary(summary);
@@ -1559,13 +1671,13 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   Future<void> importFromInbox() async {
     // 同步检查并置忙（中间没有 await），重入被挡在这里。
     if (isBusy) return;
-    final String? folder = ImportInbox.folderNameFor(widget.mediaKind);
+    final String? folder = ImportInbox.folderNameFor(widget.kind);
     if (folder == null) return;
     setState(() => _inboxImporting = true);
     try {
       await _offerInboxRootFiles(folder);
       if (!mounted) return;
-      if (ImportInbox.movesIntoDataRoot(widget.mediaKind)) {
+      if (ImportInbox.movesIntoDataRoot(widget.kind)) {
         await _importInboxIntoDataRoot(folder);
       } else {
         await _importInboxInPlace(folder);
@@ -1596,7 +1708,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final Directory inbox = await AppPaths.importInboxDirectory();
     final List<File> rootFiles = await ImportInbox.pendingRootFiles(
       inbox: inbox,
-      mediaKind: widget.mediaKind,
+      mediaKind: widget.kind,
     );
     if (rootFiles.isEmpty || !mounted) return;
     final List<String> names = <String>[
@@ -1617,7 +1729,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     if (!adopt || !mounted) return;
     final List<String> failures = await ImportInbox.adoptRootFiles(
       inbox: inbox,
-      mediaKind: widget.mediaKind,
+      mediaKind: widget.kind,
       files: rootFiles,
     );
     if (failures.isEmpty) return;
@@ -1637,7 +1749,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     await ImportInbox.ensureKindFolders(inbox);
     final List<FileSystemEntity> pending = await ImportInbox.pendingEntries(
       inbox: inbox,
-      mediaKind: widget.mediaKind,
+      mediaKind: widget.kind,
     );
     if (!mounted) return;
     if (pending.isEmpty) {
@@ -1647,7 +1759,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final String? groupingMode = await _pickVideoGroupingMode();
     if (!mounted || groupingMode == null) return;
     await _runOneShotFolderImport(
-      path: ImportInbox.kindFolder(inbox, widget.mediaKind)!.path,
+      path: ImportInbox.kindFolder(inbox, widget.kind)!.path,
       bookmark: null,
       groupingMode: groupingMode,
     );
@@ -1663,12 +1775,12 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final List<Directory> batches = <Directory>[
       ...await ImportInbox.unfinishedBatches(
         stagingRoot: stagingRoot,
-        mediaKind: widget.mediaKind,
+        mediaKind: widget.kind,
       ),
     ];
     final List<FileSystemEntity> pending = await ImportInbox.pendingEntries(
       inbox: inbox,
-      mediaKind: widget.mediaKind,
+      mediaKind: widget.kind,
     );
     if (!mounted) return;
     if (pending.isEmpty && batches.isEmpty) {
@@ -1682,7 +1794,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       final ImportInboxBatch? batch = await ImportInbox.takeBatch(
         inbox: inbox,
         stagingRoot: stagingRoot,
-        mediaKind: widget.mediaKind,
+        mediaKind: widget.kind,
       );
       if (batch != null) {
         if (batch.failures.isNotEmpty) {
@@ -1714,13 +1826,13 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 书籍来源扫描的转录端口（反馈 z398R0ndAw）：书配上了有声书音频却没有字幕时排
   /// 转录。只有书籍来源要，其余种类显式 null。
   BookAudiobookTranscribePort? get _bookTranscribePort =>
-      widget.mediaKind == 'book' ? _appModel.folderImportTranscribePort : null;
+      _ui.bookAudiobooks ? _appModel.folderImportTranscribePort : null;
 
   /// 书籍来源扫描的有声书摘要：新挂上几本、排了几本转录、几本有音频没字幕、几本
   /// 因音频归属不清被跳过。「导入文件夹（仅此一次）」、常驻来源重扫与「添加本地
   /// 文件夹」（经 [_rescan]）三处共用；全为零时不打扰。
   void _showBookAudiobookSummary(SourceScanSummary summary) {
-    if (widget.mediaKind != 'book' || !mounted) return;
+    if (!_ui.bookAudiobooks || !mounted) return;
     final List<String> lines = <String>[
       if (summary.attachedAudiobookCount > 0)
         t.media_source_audiobook_attached(n: summary.attachedAudiobookCount),
@@ -1831,8 +1943,8 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     // （BUG-2368）：说明原因 + 重扫已有行，而不是播一条裸路径 toast 就 return。
     for (final SourceLibraryRow row in existing) {
       if (row.transport != result.transport || row.rootPath != norm) continue;
-      final Map<String, Object?> cfg = decodeSourceConfig(row.configJson);
-      if ((cfg['host'] as String?) != result.host) continue;
+      final SourceConfig cfg = decodeSourceConfig(row.configJson);
+      if (cfg.string('host') != result.host) continue;
       FushiToast.show(
         msg: t.media_source_root_already_added(path: norm),
         severity: ToastSeverity.warning,
@@ -1857,7 +1969,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final int newId = await _db.insertMediaSource(
       MediaSourcesCompanion(
         label: Value(label),
-        mediaKind: Value(widget.mediaKind),
+        mediaKind: Value(widget.kind.dbValue),
         transport: Value(result.transport),
         rootPath: Value(norm),
         configJson: Value(configJson),
@@ -1923,8 +2035,9 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
             _db,
             transcribeAudiobook: _bookTranscribePort,
           ).scan(row, restoreDissolvedGroups: restoreDissolvedGroups);
-          final VideoSourceScrapeTaskController? controller =
-              widget.mediaKind == 'video' ? widget.scrapeTaskController : null;
+          final VideoSourceScrapeTaskController? controller = _ui.videoScrape
+              ? widget.scrapeTaskController
+              : null;
           summary = controller == null
               ? await scan()
               : await controller.runSourceScan(row.id, scan);
@@ -1936,7 +2049,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
               row.id,
             );
             final SourceScanSummary? scanned = summary;
-            if (row.mediaKind == 'video' &&
+            if (_ui.videoScrape &&
                 scanned != null &&
                 onVideoScanCompleted != null) {
               // 回调属于 HomePage，页面在扫描期间被切走也要继续执行。
@@ -2028,7 +2141,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }
 
   Future<void> _openVideoScrapeSettings(SourceLibraryRow row) async {
-    if (widget.mediaKind != 'video' || isBusy) {
+    if (!_ui.videoScrape || isBusy) {
       return;
     }
     final VideoSourceScrapeSettingRow? existing = await _db
@@ -2089,7 +2202,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     SourceLibraryRow row,
     String groupingMode,
   ) async {
-    if (row.mediaKind != 'video' || row.videoGroupingMode == groupingMode) {
+    if (!_ui.videoGrouping || row.videoGroupingMode == groupingMode) {
       return;
     }
     if (!mounted) return;
@@ -2108,7 +2221,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }
 
   Future<String?> _pickVideoGroupingMode() async {
-    if (widget.mediaKind != 'video') return 'series';
+    if (!_ui.videoGrouping) return 'series';
     return await showAppDialog<String>(
       context: context,
       builder: (BuildContext context) => FushiSimpleDialog(
@@ -2161,7 +2274,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 包内只有相对目录树、原始 NFO 和结构化刮削摘要；绝不复制媒体、配置、数据库或
   /// 绝对路径。原始 NFO 与文件名仍可能含个人信息，因此分享前必须二次确认。
   Future<void> _exportVideoScrapeDiagnostics(SourceLibraryRow row) async {
-    if (row.transport != 'local' || row.mediaKind != 'video') return;
+    if (row.transport != 'local' || !_ui.videoScrape) return;
     final bool confirmed = await showFushiConfirmDialog(
       context: context,
       title: t.video_scrape_diagnostic_confirm_title,
@@ -2179,7 +2292,8 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       final List<VideoBookRow> allBooks = await _db.allVideoBooks();
       final List<VideoScrapeMetaRow> allMetadata = await _db
           .getAllVideoScrapeMeta();
-      final Directory temporaryDirectory = await getTemporaryDirectory();
+      final Directory temporaryDirectory =
+          await AppPaths.sessionTempDirectory();
       final DateTime now = DateTime.now();
       final String timestamp =
           '${now.year.toString().padLeft(4, '0')}'
@@ -2271,19 +2385,26 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   }
 
   Future<void> _remove(SourceLibraryRow row) async {
+    // 只拦会碰到本来源数据的工作（[_removalBlockReason]）；别的来源在扫 / 在刮不拦。
+    final String? blocked = await _removalBlockReason(row);
+    if (!mounted) return;
+    if (blocked != null) {
+      _showBlocked(blocked);
+      return;
+    }
     // BUG-2755：视频来源可能还挂着下载订阅 / 未整理完的下载任务。FK 删来源时只会
     // 把它们的目标来源静默清空，订阅从此每轮失败、在途任务整理时报来源不存在，
     // 所以有引用时让用户在同一个确认框里选迁移目标（或不迁移、暂停订阅）。
-    final ({int subscriptions, int pendingJobs}) refs = row.mediaKind == 'video'
+    final ({int subscriptions, int pendingJobs}) refs = _ui.videoDownloadTarget
         ? await _db.countVideoDownloadReferencesToSource(row.id)
         : (subscriptions: 0, pendingJobs: 0);
     final bool hasDownloadRefs = refs.subscriptions > 0 || refs.pendingJobs > 0;
     // v145：视频来源自动登记的音乐来源会一并移除，确认框里说清有几个、几首。
-    final ({int sources, int tracks}) autoMusic = row.mediaKind == 'video'
+    final ({int sources, int tracks}) autoMusic = _ui.pureAudioToMusic
         ? await autoMusicSourcesRemovalPreview(_db, row.id)
         : (sources: 0, tracks: 0);
     final List<MediaSourceRow> targets = hasDownloadRefs
-        ? (await _appModel.getManagedVideoDownloadSources())
+        ? (await _appModel.downloadCenter.getManagedVideoDownloadSources())
               .where((MediaSourceRow source) => source.id != row.id)
               .toList(growable: false)
         : const <MediaSourceRow>[];
@@ -2301,15 +2422,32 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
           ),
         );
     if (!mounted || choice == null) return;
-    await removeSourceLibrary(
-      database: _db,
-      prefs: _appModel.prefsRepo,
-      sourceId: row.id,
-      migrateVideoDownloadsTo: choice.migrateVideoDownloadsTo,
-      disableVideoDownloadSubscriptions:
-          hasDownloadRefs && choice.migrateVideoDownloadsTo == null,
-      videoDownloadPipeline: _appModel.videoDownloadPipelineService,
+    final String? blockedNow = await _removalBlockReason(row);
+    if (!mounted) return;
+    if (blockedNow != null) {
+      _showBlocked(blockedNow);
+      return;
+    }
+    // 持本来源的扫描锁删（判定与占锁之间没有 await）：删到一半不会有自动扫描或别处
+    // 的重扫对着它开扫；拿不到锁说明刚好有人开始扫它，留给用户扫完再删。
+    final Future<void>? removal = sourceScanActivity.tryRun<void>(
+      row.id,
+      () => removeSourceLibrary(
+        database: _db,
+        prefs: _appModel.prefsRepo,
+        sourceId: row.id,
+        migrateVideoDownloadsTo: choice.migrateVideoDownloadsTo,
+        disableVideoDownloadSubscriptions:
+            hasDownloadRefs && choice.migrateVideoDownloadsTo == null,
+        videoDownloadPipeline:
+            _appModel.downloadCenter.videoDownloadPipelineService,
+      ),
     );
+    if (removal == null) {
+      _showBlocked(t.media_source_action_blocked_scanning);
+      return;
+    }
+    await removal;
     await _load();
   }
 }
@@ -2356,7 +2494,7 @@ class _SourceRemovalDialogState extends State<_SourceRemovalDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return FushiAlertDialog.adaptive(
+    return FushiAlertDialog(
       title: Text(t.media_source_remove),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -3113,16 +3251,20 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
         ),
       ],
       actions: <Widget>[
-        adaptiveDialogAction(
-          context: context,
-          onPressed: () => Navigator.pop(context),
-          child: Text(t.dialog_cancel),
+        FushiSheetAction.cancel(
+          child: adaptiveDialogAction(
+            context: context,
+            onPressed: () => Navigator.pop(context),
+            child: Text(t.dialog_cancel),
+          ),
         ),
-        adaptiveDialogAction(
-          context: context,
-          isDefaultAction: true,
-          onPressed: _submit,
-          child: Text(t.media_source_add),
+        FushiSheetAction.confirm(
+          child: adaptiveDialogAction(
+            context: context,
+            isDefaultAction: true,
+            onPressed: _submit,
+            child: Text(t.media_source_add),
+          ),
         ),
       ],
     );

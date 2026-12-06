@@ -1,7 +1,8 @@
 /// 「合并进共享复习库」的确认框（拍板台 design-srs-shared-library 方案 a，组合阶段 5；设计 §4.3）。
 ///
 /// 内核在两边都还在的时候算好冲突（同 guid 的笔记里字段 / 笔记类型 / 删除状态不同的，`SrsLibraryMergePlan.preview`），
-/// 这里只呈现：规模摘要、冲突表（每条逐个选保留共享库还是这个库，默认共享库；「改得更晚」只是提示），确认后在框里跑
+/// 这里只呈现：规模摘要、冲突表（每条逐个选保留共享库还是这个库，默认共享库；「改得更晚」只是提示；两条以上冲突时
+/// 表头多一行「全部保留共享库 / 全部保留这个库」一次改完所有条，之后仍可逐条改），确认后在框里跑
 /// 合并（内核一个事务，没有逐步进度，显示不定进度条），成功关框、交回结果；失败框里报错、什么都没改。
 library;
 
@@ -78,6 +79,16 @@ class _SrsLibraryMergeDialogState extends State<SrsLibraryMergeDialog> {
     }
   }
 
+  /// 把所有冲突一次改成保留 [choice] 那一边（[_choices] 只记非默认的选择）。
+  void _chooseAll(List<SrsMergeConflict> conflicts, SrsMergeChoice choice) =>
+      setState(() {
+        _choices.clear();
+        if (choice == SrsMergeChoice.shared) return;
+        for (final SrsMergeConflict c in conflicts) {
+          _choices[c.note] = choice;
+        }
+      });
+
   @override
   Widget build(BuildContext context) {
     final SrsMergePreview p = widget.plan.preview;
@@ -121,6 +132,39 @@ class _SrsLibraryMergeDialogState extends State<SrsLibraryMergeDialog> {
                     style: text.titleSmall,
                   ),
                 ),
+                if (conflicts.length > 1)
+                  FushiStaggeredEntrance(
+                    index: 2,
+                    child: Wrap(
+                      spacing: tokens.spacing.gap,
+                      children: <Widget>[
+                        FushiTextButton(
+                          key: const ValueKey<String>(
+                            'srs_library_merge_all_shared',
+                          ),
+                          onPressed: _running
+                              ? null
+                              : () => _chooseAll(
+                                  conflicts,
+                                  SrsMergeChoice.shared,
+                                ),
+                          child: Text(t.srs_library_merge_keep_all_shared),
+                        ),
+                        FushiTextButton(
+                          key: const ValueKey<String>(
+                            'srs_library_merge_all_merged',
+                          ),
+                          onPressed: _running
+                              ? null
+                              : () => _chooseAll(
+                                  conflicts,
+                                  SrsMergeChoice.merged,
+                                ),
+                          child: Text(t.srs_library_merge_keep_all_merged),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (conflicts.isNotEmpty)
                   Flexible(
                     child: ListView.builder(

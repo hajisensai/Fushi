@@ -12,7 +12,10 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
@@ -207,12 +210,11 @@ Future<String?> musicImportPlaylistFile({
       String playlistUid,
       int matched,
     })
-    r = await importMusicPlaylistFile(
+    r = await importMusicPlaylistFileManually(
       db,
       path: path,
       file: file,
       now: _now(),
-      forceNewCopy: true,
     );
     final String name = musicPlaylistFileTitle(path, file);
     switch (r.outcome) {
@@ -239,7 +241,10 @@ Future<String?> musicImportPlaylistFile({
         );
         return null;
     }
-  } on Object catch (e) {
+  } on Exception catch (e) {
+    // 读文件（FileSystemException）、解析（MusicScanWireError / FormatException）、入库
+    // （数据库异常）的失败给提示。`fushi_music` 是硬依赖，加载失败
+    // （NativeLibraryUnavailableError，是 Error）不在这里换成提示。
     FushiToast.show(
       msg: musicPlaylistErrorText(e),
       severity: ToastSeverity.error,
@@ -294,8 +299,8 @@ Future<void> musicExportPlaylistM3u8({
         severity: ToastSeverity.success,
       );
     } else {
-      final Directory dir = await Directory(
-        p.join(Directory.systemTemp.path, 'fushi_playlist_export'),
+      final Directory dir = await appScratchDirectory(
+        AppStorageArea.playlistExportTemp,
       ).create(recursive: true);
       final String out = p.join(dir.path, fileName);
       await File(out).writeAsString(

@@ -15,7 +15,7 @@ const W = 1000;
 const H = 800;
 const PARAGRAPHS = 300;
 const CONFIG = {
-  vnMode: false, continuousMode: true, perfTraceEnabled: false,
+  viewMode: 'continuous', perfTraceEnabled: false,
   chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: W, dartPageHeight: H,
   initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
 };

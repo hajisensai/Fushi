@@ -16,15 +16,22 @@ import 'package:fushi/src/profile/combo/combo_repository.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
     show FushiComboNode;
 import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
+import 'package:fushi/src/profile/profile_repository.dart';
+import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_library_merge.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;
 import 'package:fushi_engine/srs/srs_collection_merge.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:fushi_engine/srs/srs_profile_data.dart'
+    show srsRunLibraryCommand;
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_engine/srs/sync2/srs_fushisrs.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/fake_anki_repository.dart';
 import 'srs_test_support.dart';
 
 void main() {
@@ -67,7 +74,10 @@ void main() {
         guid: guid,
       );
 
-  SrsLibraryMerger merger({required SrsDbStore? active}) => SrsLibraryMerger(
+  SrsLibraryMerger merger({
+    required SrsDbStore? active,
+    bool mainProcess = true,
+  }) => SrsLibraryMerger(
     SrsLibraryMergeDeps(
       storage: () async => storage,
       activeStore: () async => active,
@@ -75,6 +85,7 @@ void main() {
       supportRoot: () async => support,
       libraries: () => loadComboSrsLibraries(db),
       profiles: db.getAllProfiles,
+      isMainProcess: () => mainProcess,
     ),
   );
 
@@ -180,7 +191,7 @@ void main() {
       SrsLibraryMerger.endpointsOf(await loadComboSrsLibraries(db), mangaId),
       isNull,
     );
-    expect(await srsPendingCollectionMerges(storage.core), isEmpty);
+    expect((await srsCollectionMergeState(storage.core)).isEmpty, isTrue);
   });
 
   test('复习页正看着独立库：在它的独占区里并、之后它作废；选了独立库就取它的值', () async {
@@ -210,14 +221,35 @@ void main() {
     expect(await shared.note(shared.kernelIds.note('g-own')), isNull);
   });
 
-  test('内核并完、组合还没恢复继承就中断：进配置管理页时补做', () async {
+  test('内核并完、组合还没恢复继承就中断：收尾前独立库打不开，主进程补做', () async {
     await srsCollectionMerge(
       storage.core,
       from: ownUid,
       into: sharedUid,
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
-    expect(await srsPendingCollectionMerges(storage.core), hasLength(1));
+    expect((await srsCollectionMergeState(storage.core)).merges, hasLength(1));
+    // 收尾之前：组合仍指向独立库，经它的 uid 打开被内核拒绝，不会悄悄另建一个空集合。
+    await expectLater(
+      srsRunLibraryCommand(
+        storage.core,
+        SrsKernelOp.identity,
+        <String, Object?>{
+          'profile': ownUid,
+          'now': DateTime.now().millisecondsSinceEpoch,
+        },
+      ),
+      throwsA(anything),
+    );
+    // 只读的辅助进程不补做：墓碑原样留着。
+    expect(
+      await merger(active: shared, mainProcess: false).finishPending(
+        restoreInheritance: (int id) async =>
+            fail('secondary must not restore'),
+      ),
+      0,
+    );
+    expect((await srsCollectionMergeState(storage.core)).merges, hasLength(1));
     final List<int> restored = <int>[];
     final int n = await merger(active: shared).finishPending(
       restoreInheritance: (int id) async {
@@ -227,12 +259,135 @@ void main() {
     );
     expect(n, 1);
     expect(restored, <int>[mangaId]);
-    expect(await srsPendingCollectionMerges(storage.core), isEmpty);
+    expect((await srsCollectionMergeState(storage.core)).isEmpty, isTrue);
     expect(
       SrsLibraryMerger.endpointsOf(await loadComboSrsLibraries(db), mangaId),
       isNull,
     );
     expect(await resolveSrsLibraryUid(db, baseProfileId: mangaId), sharedUid);
+  });
+
+  test('主进程的配置视图模型装载完就补做收尾，不等进配置管理页', () async {
+    await srsCollectionMerge(
+      storage.core,
+      from: ownUid,
+      into: sharedUid,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    expect((await srsCollectionMergeState(storage.core)).merges, hasLength(1));
+    final ProfileViewModel vm = ProfileViewModel(
+      ProfileRepository(db, FakeAnkiRepository()),
+      () async {},
+      ProfileDraftCoordinator(),
+      libraryMerger: merger(active: shared),
+    );
+    addTearDown(vm.dispose);
+    await vm.loaded;
+    for (int i = 0; i < 200; i++) {
+      if ((await srsCollectionMergeState(storage.core)).isEmpty) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect((await srsCollectionMergeState(storage.core)).isEmpty, isTrue);
+    expect(await resolveSrsLibraryUid(db, baseProfileId: mangaId), sharedUid);
+  });
+
+  test('别的设备上已经合并：收到共享库的 Join 后主进程自动跟随，不再问冲突', () async {
+    // 设备 2：另一份 srs.db，经 `.fushisrs` 收下设备 1 的两份集合（同一个共享库、同一个独立库），组合同样拆着独立库
+    // （本测试的主库 db 代表设备 2 的主库：设备 1 只在内核里合并，不碰它）。
+    final SrsStorage storage2 = await openSrsTestStorage();
+    Future<SrsDbStore> open2(String uid) => SrsDbStore.open(
+      core: storage2.core,
+      profileUid: uid,
+      deviceId: 'dev2',
+      engine: const SrsTestEngine(),
+    );
+    final SrsDbStore shared2 = await open2(sharedUid);
+    final SrsDbStore own2 = await open2(ownUid);
+    final Directory files = Directory.systemTemp.createTempSync(
+      'fushi_srs_follow_',
+    );
+    addTearDown(() {
+      try {
+        files.deleteSync(recursive: true);
+      } on FileSystemException {
+        // 句柄滞后。
+      }
+    });
+    int carried = 0;
+    Future<void> carry(SrsDbStore from, SrsDbStore to) async {
+      final File f = File('${files.path}/${carried++}.fushisrs');
+      await srsExportFushiSrs(from, f, withMedia: false);
+      final SrsFushiSrsImport r = await srsImportFushiSrs(
+        to,
+        f,
+        confirmForeign: (SrsFushiSrsForeign _) async => true,
+      );
+      expect(r.declined, isFalse);
+    }
+
+    await carry(shared, shared2);
+    await carry(own, own2);
+    SrsLibraryMerger merger2() => SrsLibraryMerger(
+      SrsLibraryMergeDeps(
+        storage: () async => storage2,
+        activeStore: () async => shared2,
+        releaseForeign: (String uid) async => released.add(uid),
+        supportRoot: () async => support,
+        libraries: () => loadComboSrsLibraries(db),
+        profiles: db.getAllProfiles,
+        isMainProcess: () => true,
+      ),
+    );
+    Future<void> restoreOnDevice2(int id) =>
+        combos.restoreInheritanceOf(id, FushiComboNode.srsLibrary);
+    // 还没有谁合并：什么都不做。
+    expect(
+      await merger2().finishPending(restoreInheritance: restoreOnDevice2),
+      0,
+    );
+
+    // 设备 1 合并（默认保留共享库），共享库的新内容（Join、并进来的操作、写回）到了设备 2。
+    await srsCollectionMerge(
+      storage.core,
+      from: ownUid,
+      into: sharedUid,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    final SrsDbStore shared1 = await SrsDbStore.open(
+      core: storage.core,
+      profileUid: sharedUid,
+      deviceId: 'dev',
+      engine: const SrsTestEngine(),
+    );
+    await carry(shared1, shared2);
+    final SrsCollectionMergeState before = await srsCollectionMergeState(
+      storage2.core,
+    );
+    expect(before.merges, isEmpty);
+    expect(before.joined.single.from, ownUid);
+    expect(before.joined.single.into, sharedUid);
+
+    final List<int> restored = <int>[];
+    final int n = await merger2().finishPending(
+      restoreInheritance: (int id) async {
+        restored.add(id);
+        await restoreOnDevice2(id);
+      },
+    );
+    expect(n, 1);
+    expect(restored, <int>[mangaId]);
+    expect((await srsCollectionMergeState(storage2.core)).isEmpty, isTrue);
+    expect(
+      SrsLibraryMerger.endpointsOf(await loadComboSrsLibraries(db), mangaId),
+      isNull,
+    );
+    expect(await shared2.note(shared2.kernelIds.note('g-own')), isNotNull);
+    // 设备 1 的裁决（保留共享库的「鳥」）在设备 2 上照样胜出，没有再问一遍。
+    expect(
+      (await shared2.note(shared2.kernelIds.note('g-shared')))!.fields.values,
+      contains('鳥'),
+    );
+    expect(SrsMediaStore.directoryFor(support, ownUid).existsSync(), isFalse);
   });
 
   group('确认框', () {
@@ -321,6 +476,102 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(got, <String, SrsMergeChoice>{'n1': SrsMergeChoice.merged});
+    });
+
+    testWidgets('多条冲突：一键全选这个库 / 全选共享库，之后仍可逐条改；只有一条时不出这一行', (
+      WidgetTester tester,
+    ) async {
+      final Map<String, Object?> raw = <String, Object?>{
+        'bound': true,
+        'from': <String, Object?>{'notes': 3, 'cards': 3, 'reviews': 3},
+        'shared': 2,
+        'added': 1,
+        'conflicts': <Object?>[
+          for (final String n in <String>['n1', 'n2'])
+            <String, Object?>{
+              'note': n,
+              'guid': 'g-$n',
+              'newer': 'into',
+              'typeDiffers': false,
+              'deletedDiffers': false,
+              'into': <String, Object?>{
+                'type': 't',
+                'deleted': false,
+                'sort': '鳥$n',
+                'updated': 2,
+              },
+              'from': <String, Object?>{
+                'type': 't',
+                'deleted': false,
+                'sort': '鯨$n',
+                'updated': 1,
+              },
+              'fields': <Object?>[
+                <String, Object?>{
+                  'field': 'f',
+                  'name': 'Expression',
+                  'into': '鳥$n',
+                  'from': '鯨$n',
+                },
+              ],
+            },
+        ],
+      };
+      final List<Map<String, SrsMergeChoice>> calls =
+          <Map<String, SrsMergeChoice>>[];
+      await pump(
+        tester,
+        SrsLibraryMergeDialog(
+          plan: planOf(SrsMergePreview.fromJson(raw)),
+          run: (Map<String, SrsMergeChoice> r) async {
+            calls.add(r);
+            throw StateError('again');
+          },
+          errorText: (Object e) => '$e',
+        ),
+      );
+      Future<void> press(String key) async {
+        final Finder f = find.byKey(ValueKey<String>(key));
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await press('srs_library_merge_all_merged');
+      await press('srs_library_merge_confirm');
+      expect(calls.last, <String, SrsMergeChoice>{
+        'n1': SrsMergeChoice.merged,
+        'n2': SrsMergeChoice.merged,
+      });
+      // 全选之后逐条改回一条。
+      final Finder sharedSegment = find.text(
+        t.srs_library_merge_side_newer(side: t.srs_library_merge_keep_shared),
+      );
+      await tester.ensureVisible(sharedSegment.first);
+      await tester.pumpAndSettle();
+      await tester.tap(sharedSegment.first);
+      await tester.pumpAndSettle();
+      await press('srs_library_merge_confirm');
+      expect(calls.last, hasLength(1));
+      await press('srs_library_merge_all_shared');
+      await press('srs_library_merge_confirm');
+      expect(calls.last, isEmpty);
+
+      await pump(
+        tester,
+        SrsLibraryMergeDialog(
+          key: const ValueKey<String>('single'),
+          plan: planOf(preview),
+          run: (Map<String, SrsMergeChoice> r) async =>
+              throw StateError('unused'),
+          errorText: (Object e) => '$e',
+        ),
+      );
+      expect(
+        find.byKey(const ValueKey<String>('srs_library_merge_all_merged')),
+        findsNothing,
+      );
     });
 
     testWidgets('不改选直接确认：选择为空（全保留共享库）；失败在框里报错', (WidgetTester tester) async {

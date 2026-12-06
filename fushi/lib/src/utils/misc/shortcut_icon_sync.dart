@@ -1,14 +1,14 @@
 import 'dart:convert' show utf8;
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show Uint8List, debugPrint;
-import 'package:flutter/services.dart'
-    show MethodChannel, MissingPluginException, PlatformException;
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:image/image.dart' as img;
-import 'package:path_provider/path_provider.dart';
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// TODO-901：Windows 桌面换图标后，把桌面 / 开始菜单的快捷方式（.lnk）图标同步成
 /// 用户当前选的图。纯 Dart 侧负责 PNG → 多尺寸 .ico 编码 + 落盘（带内容哈希文件
@@ -113,11 +113,11 @@ String shortcutIcoFileName(Uint8List sourceBytes) {
 /// 写新文件前清理目录里其它 `shortcut_icon_*.ico` 旧版（哈希命名会留旧文件，避免
 /// app support 目录膨胀）。
 Future<String?> ensureShortcutIcoFile(Uint8List sourceBytes) async {
-  final Directory dir = await getApplicationSupportDirectory();
+  final Directory dir = await AppPaths.platformSupportRootDirectory();
   final String name = shortcutIcoFileName(sourceBytes);
   final File dest = File('${dir.path}${Platform.pathSeparator}$name');
   if (await dest.exists() && await dest.length() > 0) return dest.path;
-  final Uint8List? icoBytes = await Isolate.run(
+  final Uint8List? icoBytes = await runIsolateWithRoots(
     () => buildMultiSizeIco(sourceBytes),
   );
   if (icoBytes == null) return null;
@@ -147,7 +147,8 @@ Future<String?> ensureShortcutIcoFile(Uint8List sourceBytes) async {
   return dest.path;
 }
 
-const MethodChannel _windowChannel = MethodChannel('app.fushi/window');
+const FushiContractChannel<FushiWindowMethod> _windowChannel =
+    FushiChannels.window;
 
 /// 换图标后同步桌面 / 开始菜单快捷方式图标（仅 Windows，其它平台 no-op）。
 ///
@@ -157,7 +158,7 @@ const MethodChannel _windowChannel = MethodChannel('app.fushi/window');
 ///
 /// 任一步失败只 debugPrint 降级，不抛错（与现有「换图标」体感一致，不弹错误 toast）。
 Future<void> syncWindowsShortcutIcons(Uint8List sourceBytes) async {
-  if (!Platform.isWindows) {
+  if (!FushiWindowMethods.setShortcutIcon.isSupported) {
     return;
   }
   try {
@@ -167,14 +168,12 @@ Future<void> syncWindowsShortcutIcons(Uint8List sourceBytes) async {
       return;
     }
     // 注意：入参 key 是 'iconPath'（与 setWindowIcon 的 'path' 不同，别混）。
-    await _windowChannel.invokeMethod<dynamic>(
-      'setShortcutIcon',
+    await _windowChannel.invoke<bool>(
+      FushiWindowMethods.setShortcutIcon,
       <String, String>{'iconPath': icoPath},
     );
   } on PlatformException catch (e) {
     debugPrint('syncWindowsShortcutIcons: 原生改 .lnk 失败：$e');
-  } on MissingPluginException catch (e) {
-    debugPrint('syncWindowsShortcutIcons: setShortcutIcon 未实现：$e');
   } catch (e) {
     debugPrint('syncWindowsShortcutIcons: 同步快捷方式图标异常：$e');
   }

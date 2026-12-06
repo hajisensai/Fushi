@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -34,7 +35,7 @@ Future<String> _readerCss({
   final ReaderSettings settings = ReaderSettings(db);
   await settings.refreshFromDb();
   await settings.setWritingMode(writingMode);
-  await settings.setViewMode(viewMode);
+  await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
   if (lineHeight != null) await settings.setLineHeight(lineHeight);
   return ReaderContentStyles.css(settings: settings);
 }

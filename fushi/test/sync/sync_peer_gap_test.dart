@@ -21,12 +21,16 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/sync_peer_gap_ui.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -46,7 +50,7 @@ Future<InterconnectSyncBackend> _client(String base) async {
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken('tok');
+  await repo.applyManualFushiClientToken('tok');
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -55,20 +59,14 @@ Future<InterconnectSyncBackend> _client(String base) async {
   return backend;
 }
 
-SyncOrchestrator _orchestrator(FushiDatabase db, SyncBackend backend) =>
+SyncOrchestrator _orchestrator(FushiDatabase db, SyncRemote backend) =>
     SyncOrchestrator(
       db: db,
       backend: backend,
       dictionaryResourceRoot: Directory.systemTemp,
       audioDatabaseRoot: Directory.systemTemp,
       tempDir: Directory.systemTemp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncVideoFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
 
 /// 跑一遍会撞到「对端缺能力」的几个 live 维度（含一条待推的视频删除墓碑）。
@@ -77,44 +75,45 @@ Future<void> _runGapDimensions(
   SyncRunReport report,
   InterconnectSyncBackend backend,
 ) async {
-  await orch.syncTagsLiveForTest(report, backend);
-  await orch.syncMediaLinksLiveForTest(report, backend);
-  await orch.syncVideoMetadataLiveForTest(report, backend);
-  await orch.syncDeletionTombstonesLiveForTest(report, backend);
+  await orch.runKinds(report, const <SyncKindId>{SyncKindId.tags});
+  await orch.runKinds(report, const <SyncKindId>{SyncKindId.mediaLinks});
+  await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoMetadata});
+  await orch.runKinds(report, const <SyncKindId>{
+    SyncKindId.deletionTombstones,
+  });
 }
 
 void main() {
-  group('liveLibraryCapabilityState', () {
+  group('HostCapabilities.stateOf', () {
     test(
       'true → supported；键在非 true → declaredOff；缺键 / 缺段 / 非表 → undeclared',
       () {
-        const String k = 'tags';
+        const HostCapability k = HostCapability.tags;
+        HostCapabilityState state(Object? decoded) =>
+            HostCapabilities.fromDecoded(decoded).stateOf(k);
         expect(
-          liveLibraryCapabilityState(<String, Object?>{
-            'liveLibrary': <String, Object?>{k: true},
-          }, k),
-          LiveLibraryCapabilityState.supported,
+          state(<String, Object?>{
+            'liveLibrary': <String, Object?>{k.wireKey: true},
+          }),
+          HostCapabilityState.supported,
         );
         expect(
-          liveLibraryCapabilityState(<String, Object?>{
-            'liveLibrary': <String, Object?>{k: false},
-          }, k),
-          LiveLibraryCapabilityState.declaredOff,
+          state(<String, Object?>{
+            'liveLibrary': <String, Object?>{k.wireKey: false},
+          }),
+          HostCapabilityState.declaredOff,
         );
         expect(
-          liveLibraryCapabilityState(<String, Object?>{
+          state(<String, Object?>{
             'liveLibrary': <String, Object?>{'other': true},
-          }, k),
-          LiveLibraryCapabilityState.undeclared,
+          }),
+          HostCapabilityState.undeclared,
         );
         expect(
-          liveLibraryCapabilityState(<String, Object?>{'tls': true}, k),
-          LiveLibraryCapabilityState.undeclared,
+          state(<String, Object?>{'tls': true}),
+          HostCapabilityState.undeclared,
         );
-        expect(
-          liveLibraryCapabilityState(null, k),
-          LiveLibraryCapabilityState.undeclared,
-        );
+        expect(state(null), HostCapabilityState.undeclared);
       },
     );
   });
@@ -122,10 +121,11 @@ void main() {
   group('SyncRunReport.notePeerGap', () {
     test('每维度至多一条；日志行与类型并存；mergeFrom 不重复类型', () {
       final List<String> observed = <String>[];
-      final SyncRunReport r = SyncRunReport(onError: observed.add)
-        ..notePeerGap(SyncPeerGapDimension.tags, outdated: true)
-        ..notePeerGap(SyncPeerGapDimension.tags, outdated: true)
-        ..notePeerGap(SyncPeerGapDimension.pdfBooks, outdated: false);
+      final SyncRunReport r =
+          SyncRunReport(onError: (SyncFailure f) => observed.add(f.message))
+            ..notePeerGap(SyncPeerGapDimension.tags, outdated: true)
+            ..notePeerGap(SyncPeerGapDimension.tags, outdated: true)
+            ..notePeerGap(SyncPeerGapDimension.pdfBooks, outdated: false);
       expect(r.peerGaps.map((SyncPeerGap g) => g.dimension), <Object>[
         SyncPeerGapDimension.tags,
         SyncPeerGapDimension.pdfBooks,
@@ -192,7 +192,7 @@ void main() {
       );
 
       final SyncRunReport second = SyncRunReport();
-      await orch.syncTagsLiveForTest(second, backend);
+      await orch.runKinds(second, const <SyncKindId>{SyncKindId.tags});
       expect(second.hasPeerGap(SyncPeerGapDimension.tags), isTrue);
       expect(capabilityReads(), 2, reason: 'host 可能换版本，下一轮必须重新读');
     });
@@ -205,7 +205,7 @@ void main() {
       await _orchestrator(
         db,
         backend,
-      ).syncServiceConfigLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.serviceConfig});
 
       expect(paths, isEmpty, reason: '存量默认就是明文，正常轮次不能为它多发请求');
       expect(report.peerGaps, isEmpty);
@@ -253,7 +253,7 @@ void main() {
       await _orchestrator(
         _memDb(),
         backend,
-      ).syncTagsLiveForTest(report, backend);
+      ).runKinds(report, const <SyncKindId>{SyncKindId.tags});
       final String s = summarizeSyncReport(report);
       expect(s, contains(t.sync_now_peer_outdated(count: 1)));
     });
@@ -293,7 +293,7 @@ void main() {
     await _orchestrator(
       db,
       backend,
-    ).syncDeletionTombstonesLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
 
     expect(
       paths.where((String p) => p.startsWith('/api/library/videos/')),
@@ -359,7 +359,7 @@ void main() {
   test('现版本 host 只是没接这些实现（能力位为 false）：不叫用户升级', () async {
     final Directory work = Directory.systemTemp.createTempSync('peer_gap_');
     addTearDown(() => work.deleteSync(recursive: true));
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(work.path, 'server_data'),
       port: 0,
       token: 'tok',
@@ -392,5 +392,26 @@ void main() {
       reason: '${report.errors}',
     );
     expect(report.errors, <String>[report.peerGaps.single.message]);
+  });
+
+  test('报告原句可精确还原成维度，面板据此换成本地化说明；别的行不误认', () {
+    final Set<String> lines = <String>{};
+    for (final SyncPeerGapDimension d in SyncPeerGapDimension.values) {
+      for (final bool outdated in const <bool>[true, false]) {
+        final SyncPeerGap gap = SyncPeerGap(dimension: d, outdated: outdated);
+        final SyncPeerGap? back = SyncPeerGap.fromMessage(gap.message);
+        expect(back?.dimension, d);
+        expect(back?.outdated, outdated);
+        final String line = localizedSyncTaskError(gap.message);
+        expect(line, isNot(gap.message), reason: '$d/$outdated 没换成本地化文案');
+        lines.add(line);
+      }
+    }
+    expect(lines, hasLength(SyncPeerGapDimension.values.length * 2));
+    expect(SyncPeerGap.fromMessage('online library live sync: boom'), isNull);
+    expect(
+      localizedSyncTaskError('online library live sync: boom'),
+      'online library live sync: boom',
+    );
   });
 }

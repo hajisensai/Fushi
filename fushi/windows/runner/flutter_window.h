@@ -2,6 +2,7 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include "caption_snap_button.h"
+#include "fushi_channel_names.h"
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
@@ -21,12 +22,23 @@
 #include "ime_language_switch.h"
 #include "screen_ocr_overlay.h"
 #include "system_ocr_channel_host.h"
+#include "tray_icon.h"
 #include "win32_window.h"
 #include "window_capture_reply_queue.h"
 
 // A window that does nothing but host a Flutter view.
-class FlutterWindow : public Win32Window {
+//
+// 主引擎上登记了方法级契约的 app 通道（window / windows_ime_guard / lookup_ime）由
+// 本类实现生成的分发接口（fushi_channel_names.h）：清单加了方法而这里没实现就编译不过。
+class FlutterWindow : public Win32Window,
+                      public fushi_channels::WindowMethodHandler,
+                      public fushi_channels::WindowsImeGuardMethodHandler,
+                      public fushi_channels::LookupImeMethodHandler {
  public:
+  // 三个接口的 Call / Result 是同一对类型。
+  using Call = fushi_channels::WindowMethodHandler::Call;
+  using Result = fushi_channels::WindowMethodHandler::Result;
+
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
@@ -40,6 +52,32 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // fushi_channels::WindowMethodHandler（app.fushi/window）。
+  void WindowSetCaptionColors(const Call& call, Result result) override;
+  void WindowSetSystemBackdrop(const Call& call, Result result) override;
+  void WindowBeginStartupWindowPreparation(const Call& call, Result result) override;
+  void WindowEndStartupWindowPreparation(const Call& call, Result result) override;
+  void WindowShowStartupWindow(const Call& call, Result result) override;
+  void WindowSetCaptionMaxButtonRect(const Call& call, Result result) override;
+  void WindowClearTaskbarFlash(const Call& call, Result result) override;
+  void WindowSetFullscreen(const Call& call, Result result) override;
+  void WindowIsFullscreen(const Call& call, Result result) override;
+  void WindowSetContentOpaque(const Call& call, Result result) override;
+  void WindowFullscreenTrace(const Call& call, Result result) override;
+  void WindowDartHeartbeat(const Call& call, Result result) override;
+  void WindowReportRasterizedFrameSize(const Call& call, Result result) override;
+  void WindowSetWindowIcon(const Call& call, Result result) override;
+  void WindowSetShortcutIcon(const Call& call, Result result) override;
+
+  // fushi_channels::WindowsImeGuardMethodHandler。
+  void WindowsImeGuardSetImeEnabled(const Call& call, Result result) override;
+
+  // fushi_channels::LookupImeMethodHandler。
+  void LookupImeSetLanguage(const Call& call, Result result) override;
+  void LookupImeProbe(const Call& call, Result result) override;
+  // 输入语言请求的目标窗口：Flutter view 子窗口，拆窗期间回退到顶层框架。
+  HWND LookupImeTargetWindow();
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -261,6 +299,18 @@ class FlutterWindow : public Win32Window {
   // Owned window icons set via ApplyWindowIcon. nullptr until first applied.
   HICON icon_big_ = nullptr;
   HICON icon_small_ = nullptr;
+
+  // System tray icon + menu (app.fushi/tray). Created when Dart first
+  // configures it; menu labels / entries / close-to-tray come from Dart.
+  void RegisterTrayChannel();
+  // Hides the main window into the tray (close button / Alt+F4 while
+  // close-to-tray is on) and tells Dart. Returns false when the tray icon is
+  // not showing (then the close goes on as a normal close).
+  bool HideToTray();
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      tray_channel_;
+  std::unique_ptr<fushi::TrayIcon> tray_;
+  bool close_to_tray_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

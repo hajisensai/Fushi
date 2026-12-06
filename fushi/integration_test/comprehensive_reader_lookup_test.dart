@@ -4,10 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import 'support/test_app_launcher.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
-
 import 'helpers/library_fixture.dart';
 import 'helpers/pagination_test_harness.dart';
 import 'test_helpers.dart';
@@ -34,7 +34,7 @@ void main() {
 
       // 书架是惰性构建的保活 tab，冷启动落在 dashboard；不先切过去，
       // `book_entry_*` 书卡不在树中，seedReaderBook 的可见性轮询必然超时
-      // （与 macos_reader_screenshot / macos_todo1375 同根因同修法）。
+      // （与 macos_reader_screenshot 同根因同修法）。
       await showBooksTab(tester);
 
       final String bookKey = await seedReaderBook(tester);
@@ -83,11 +83,11 @@ void main() {
       nav.pop();
       await tester.pump(const Duration(seconds: 2));
 
-      final lookup = await (await readyAppModel(tester)).searchDictionary(
-        searchTerm: 'testword',
-        searchWithWildcards: false,
-        allowRemoteLookup: false,
+      final lookupModel = await readyAppModel(tester);
+      final lookup = await lookupModel.dictionaryLookup.lookup(
+        LookupQuery(rawTerm: 'testword', maxTerms: lookupModel.maximumTerms),
         useCache: false,
+        allowRemoteLookup: false,
       );
       expect(
         lookup.entries,

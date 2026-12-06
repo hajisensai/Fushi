@@ -1,4 +1,4 @@
-# Runs a Fushi Windows integration test in an isolated background runner.
+﻿# Runs a Fushi Windows integration test in an isolated background runner.
 #
 # The script never touches user-owned Fushi instances (e.g.
 # D:\APP\Fushi\fushi.exe) or IDE dart/flutter processes: those are only recorded
@@ -14,6 +14,7 @@
 #   .\tool\run_windows_itest.ps1 integration_test\app_smoke_test.dart
 #   .\tool\run_windows_itest.ps1 -DryRun integration_test\app_smoke_test.dart
 #   .\tool\run_windows_itest.ps1 -Visible integration_test\app_smoke_test.dart
+#   .\tool\run_windows_itest.ps1 -Mode profile integration_test\music_scroll_perf_itest.dart
 #   .\tool\run_windows_itest.ps1 -Proxy http://<host>:<port> integration_test\app_smoke_test.dart
 #
 # FFI / native-assets: `flutter test -d windows` runs native build hooks
@@ -58,7 +59,12 @@ param(
   [string]$ApplicationBinary = "",
   # With -ApplicationBinary: the test file of the generated entry this launch
   # runs (FUSHI_DIST_ITEST, see tool/dist_test/itest_entry.sh).
-  [string]$DistItest = ""
+  [string]$DistItest = "",
+  # Build mode of the app under test. `debug` (default) runs `flutter test -d
+  # windows`; `profile` runs `flutter drive --profile` with the same isolation,
+  # for frame-time probes whose build-phase numbers are only meaningful AOT.
+  [ValidateSet("debug", "profile")]
+  [string]$Mode = "debug"
 )
 
 $ErrorActionPreference = "Stop"
@@ -351,7 +357,11 @@ $Paths = [ordered]@{
   nativeLogs = Join-Path $IsolatedRoot "logs\native"
   webView2Profile = Join-Path $IsolatedRoot "webview2-profile"
   screenshotDir = Join-Path $EvidenceDir "screenshots"
-  expectedRunnerPath = Join-Path $AppRoot "build\windows\x64\runner\Debug\fushi.exe"
+  expectedRunnerPath = $(if ($Mode -eq "profile") {
+      Join-Path $AppRoot "build\windows\x64\runner\Profile\fushi.exe"
+    } else {
+      Join-Path $AppRoot "build\windows\x64\runner\Debug\fushi.exe"
+    })
 }
 
 foreach ($path in @(
@@ -405,6 +415,19 @@ $flutterArgs = @(
   "--dart-define=FUSHI_TEST_ROOT=$($Paths.isolatedRoot)",
   "--dart-define=FUSHI_TEST_RUN_ID=$RunId"
 )
+if ($Mode -eq "profile") {
+  $flutterArgs = @(
+    "drive",
+    "--profile",
+    "--no-pub",
+    "-d",
+    "windows",
+    "--driver=test_driver/integration_test.dart",
+    "--target=$Target",
+    "--dart-define=FUSHI_TEST_ROOT=$($Paths.isolatedRoot)",
+    "--dart-define=FUSHI_TEST_RUN_ID=$RunId"
+  )
+}
 foreach ($d in $DartDefine) { $flutterArgs += "--dart-define=$d" }
 if (-not [string]::IsNullOrWhiteSpace($ApplicationBinary)) {
   $flutterArgs = @(
@@ -418,7 +441,33 @@ if (-not [string]::IsNullOrWhiteSpace($ApplicationBinary)) {
     "--use-application-binary=$ApplicationBinary"
   )
 }
-$commandLine = "$FlutterExe $((@($flutterArgs) | ForEach-Object { ConvertTo-CommandArgument $_ }) -join ' ')"
+# The run loads (and bundles) the prebuilt native libraries: Flutter starts
+# through fushi/tool/ensure_native_libs.dart, which makes them match this
+# source (preparing them when not; exit 69 when it cannot) and runs Flutter
+# under the same hold of this checkout's worktree lock
+# (test_flow/host_native_libs.dart runWithHostNativeLibs). The app's isolated
+# user directories go to Flutter alone (--env): the check and a build keep
+# this user's, where cargo / rustup find their toolchain.
+$isolatedUserDirs = [ordered]@{ APPDATA = $Paths.appData }
+if (-not $KeepUserDirs) {
+  $isolatedUserDirs["LOCALAPPDATA"] = $Paths.localAppData
+  $isolatedUserDirs["TEMP"] = $Paths.temp
+  $isolatedUserDirs["TMP"] = $Paths.temp
+  $isolatedUserDirs["USERPROFILE"] = $Paths.userProfile
+}
+# No cmd.exe of our own in front of the arguments (--dart-define values with %
+# or ^): dart.exe is started directly (no cmd /c, not dart.bat), so they get
+# only what Windows gives flutter.bat when Dart starts it, the same as when a
+# user types `flutter test ...` themselves.
+$DartExe = Join-Path (Split-Path -Parent $FlutterExe) "cache\dart-sdk\bin\dart.exe"
+if (-not (Test-Path -LiteralPath $DartExe -PathType Leaf)) {
+  throw "Dart SDK of $FlutterExe not found at $DartExe (run '$FlutterExe --version' once to fetch it)."
+}
+$launchArgs = @((Join-Path $AppRoot "tool\ensure_native_libs.dart")) +
+  @($isolatedUserDirs.GetEnumerator() | ForEach-Object { "--env=$($_.Key)=$($_.Value)" }) +
+  @("--", $FlutterExe) + @($flutterArgs)
+$launchArgLine = (@($launchArgs) | ForEach-Object { ConvertTo-CommandArgument $_ }) -join ' '
+$commandLine = "$(ConvertTo-CommandArgument $DartExe) $launchArgLine"
 $commandLog = Join-Path $EvidenceDir "command.log"
 $runnerInfoPath = Join-Path $EvidenceDir "runner-info.json"
 
@@ -430,6 +479,7 @@ $runnerInfoPath = Join-Path $EvidenceDir "runner-info.json"
   "[itest] command=$commandLine",
   "[itest] pubCache=$RealPubCache",
   "[itest] proxy=$(if ([string]::IsNullOrWhiteSpace($EffectiveProxy)) { '(none)' } else { $EffectiveProxy })",
+  "[itest] mode=$Mode",
   "[itest] dryRun=$($DryRun.IsPresent)",
   "[itest] visible=$($Visible.IsPresent)",
   "[itest] keepUserDirs=$($KeepUserDirs.IsPresent)"
@@ -504,9 +554,8 @@ if ($DryRun) {
     }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $cmdExe = if ($env:ComSpec) { $env:ComSpec } else { "cmd.exe" }
-    $psi.FileName = $cmdExe
-    $psi.Arguments = "/d /c $(ConvertTo-CommandArgument $commandLine)"
+    $psi.FileName = $DartExe
+    $psi.Arguments = $launchArgLine
     $psi.WorkingDirectory = $AppRoot
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
@@ -525,12 +574,19 @@ if ($DryRun) {
     }
     $psi.EnvironmentVariables["FUSHI_WEBVIEW2_USER_DATA_FOLDER"] =
       $Paths.webView2Profile
-    $psi.EnvironmentVariables["APPDATA"] = $Paths.appData
-    if (-not $KeepUserDirs) {
-      $psi.EnvironmentVariables["LOCALAPPDATA"] = $Paths.localAppData
-      $psi.EnvironmentVariables["TEMP"] = $Paths.temp
-      $psi.EnvironmentVariables["TMP"] = $Paths.temp
-      $psi.EnvironmentVariables["USERPROFILE"] = $Paths.userProfile
+    # The isolated user directories reach Flutter through ensure_native_libs'
+    # --env (see $launch); the launcher itself keeps this user's (this
+    # process has them redirected above, and ProcessStartInfo copies it).
+    $realUserDirs = @{
+      APPDATA = $oldAppData; LOCALAPPDATA = $oldLocalAppData; TEMP = $oldTemp
+      TMP = $oldTmp; USERPROFILE = $oldUserProfile
+    }
+    foreach ($name in $isolatedUserDirs.Keys) {
+      if ($null -ne $realUserDirs[$name]) {
+        $psi.EnvironmentVariables[$name] = $realUserDirs[$name]
+      } elseif ($psi.EnvironmentVariables.ContainsKey($name)) {
+        [void]$psi.EnvironmentVariables.Remove($name)
+      }
     }
     # Pin pub cache so native-assets build hooks resolve packages from the real
     # (populated) cache instead of the empty isolated LOCALAPPDATA.

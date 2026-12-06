@@ -3,41 +3,10 @@ part of '../fushi_sync_server.dart';
 /// 远程查词域（B3 按域拆出）：/api/lookup 分发、词典查询、词典媒体、Anki 媒体去重。
 /// 查词音频 / 制卡六条路由在共享的 [RemoteLookupRoutes]；方法逐字搬自 FushiSyncServer。
 extension _FushiSyncServerLookup on FushiSyncServer {
-  Future<shelf.Response> _handleLookupApi(
+  Future<shelf.Response> _handleDictionaryLookup(
     shelf.Request request,
-    String method,
-    String reqPath,
+    FushiRemoteLookupService service,
   ) async {
-    if (reqPath == '/api/lookup/dictionary') {
-      if (method != 'POST') return shelf.Response(405);
-      return _handleDictionaryLookup(request);
-    }
-    if (reqPath == '/api/lookup/dictionary/styles') {
-      if (method != 'POST') return shelf.Response(405);
-      return _handleRemoteDictionaryStyles(request);
-    }
-    if (reqPath == '/api/lookup/dictionary/media') {
-      if (method != 'POST') return shelf.Response(405);
-      return _handleRemoteDictionaryMedia(request);
-    }
-    if (reqPath == '/api/lookup/audio') {
-      if (method != 'POST') return shelf.Response(405);
-      return _lookupRoutes.handleAudioLookup(request);
-    }
-    if (reqPath == '/api/lookup/audio/list') {
-      if (method != 'POST') return shelf.Response(405);
-      return _lookupRoutes.handleAudioList(request);
-    }
-    if (reqPath == '/api/lookup/audio/file') {
-      if (method != 'GET' && method != 'HEAD') return shelf.Response(405);
-      return _lookupRoutes.handleAudioFile(request, headOnly: method == 'HEAD');
-    }
-    return shelf.Response.notFound('Not found');
-  }
-
-  Future<shelf.Response> _handleDictionaryLookup(shelf.Request request) async {
-    final FushiRemoteLookupService? service = _remoteLookupService;
-    if (service == null) return shelf.Response.notFound('Remote lookup off');
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     // 契约与 FushiApiServer 共享（BUG-530，单一真相源）。
@@ -52,6 +21,12 @@ extension _FushiSyncServerLookup on FushiSyncServer {
         popupDictionaryCssProvider: _dictionaryStylesProvider == null
             ? null
             : _peerDictionaryCss,
+        // 浏览器扩展直连本 host（无头服务端）：与 app 的 FushiApiServer 同一契约下发弹窗
+        // 主题 / 尺寸盒与 UI 语言，弹窗不再退回 CSS 兜底（窄盒 + 非 M3E 配色）。
+        themeColorsProvider: _extensionPopupAppearance?.themeVars,
+        appLocaleProvider: _extensionPopupAppearance == null
+            ? null
+            : () => _extensionPopupAppearance!.appLocale,
       ),
     );
   }
@@ -81,9 +56,8 @@ extension _FushiSyncServerLookup on FushiSyncServer {
   /// 鉴权走上方中间件（无豁免）。
   Future<shelf.Response> _handleRemoteDictionaryStyles(
     shelf.Request request,
+    Map<String, String> Function() provider,
   ) async {
-    final Map<String, String> Function()? provider = _dictionaryStylesProvider;
-    if (provider == null) return shelf.Response.notFound('Styles off');
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     final Object? names = body['dictionaries'];
@@ -122,10 +96,8 @@ extension _FushiSyncServerLookup on FushiSyncServer {
   ///  * Content-Type 由服务端按扩展名判定（[dictionaryMediaMimeType]），不信客户端。
   Future<shelf.Response> _handleRemoteDictionaryMedia(
     shelf.Request request,
+    FutureOr<Uint8List?> Function(String, String) provider,
   ) async {
-    final Uint8List? Function(String, String)? provider =
-        _dictionaryMediaProvider;
-    if (provider == null) return shelf.Response.notFound('Media off');
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     final Object? dictionary = body['dictionary'];
@@ -138,7 +110,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     }
     final String? path = safeDictionaryMediaPath(rawPath);
     if (path == null) return shelf.Response(400, body: 'Invalid media path');
-    final Uint8List? bytes = provider(dictionary, path);
+    final Uint8List? bytes = await provider(dictionary, path);
     if (bytes == null || bytes.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
@@ -169,7 +141,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
         try {
           keys = (await _credentialSnapshot()).dictionaryMediaKeys;
         } catch (_) {
-          // 凭据快照读不出来：与 `_validateAuth` 同样按不认处理，落到下方 Basic。
+          // 凭据快照读不出来：与 Basic 认人（`authenticate`）同样按不认处理，落到下方 Basic。
           return false;
         }
         bool match = false;
@@ -193,12 +165,13 @@ extension _FushiSyncServerLookup on FushiSyncServer {
   /// extension popup rewrites a term's <img src> from the in-app image:// URL
   /// to this endpoint (a real browser has no image:// handler). Bytes are
   /// resolved by the injected [_dictionaryMediaProvider] (bridged to
-  /// FushiDicts.getMediaFile in-app); the MIME reuses the same
+  /// the FushiDicts.mediaFiles engine command in-app); the MIME reuses the same
   /// [dictionaryMediaMimeType] as the app scheme handler.
-  shelf.Response _handleDictionaryMedia(shelf.Request request, bool headOnly) {
-    final Uint8List? Function(String, String)? provider =
-        _dictionaryMediaProvider;
-    if (provider == null) return shelf.Response.notFound('Media off');
+  Future<shelf.Response> _handleDictionaryMedia(
+    shelf.Request request,
+    FutureOr<Uint8List?> Function(String, String) provider, {
+    required bool headOnly,
+  }) async {
     final String dictionary = request.url.queryParameters['dictionary'] ?? '';
     final String path = normalizeDictionaryMediaPath(
       request.url.queryParameters['path'] ?? '',
@@ -206,7 +179,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     if (dictionary.isEmpty || path.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
-    final Uint8List? bytes = provider(dictionary, path);
+    final Uint8List? bytes = await provider(dictionary, path);
     if (bytes == null || bytes.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
@@ -233,16 +206,13 @@ extension _FushiSyncServerLookup on FushiSyncServer {
 
   /// 互联媒体存储优化：客户端（手机）经互联对**主机端** collection.media 做字节级
   /// 去重——卡片落在主机的 Anki 上，重复媒体也堆在主机，客户端本机根本没有那个
-  /// 目录。未注入挖词 service → 404（旧版主机对新客户端同样 404 → 客户端按
+  /// 目录。未注入挖词 service → 端点表回「没装」的 404（旧版主机对新客户端同样 404 → 客户端按
   /// 「不支持」隐藏区块）；dryRun 类型错 → 400。
   Future<shelf.Response> _handleAnkiMediaDedup(
     shelf.Request request,
+    FushiRemoteMiningService svc,
     String path,
   ) async {
-    final FushiRemoteMiningService? svc = activeRemoteMiningService(
-      _miningService,
-    );
-    if (svc == null) return shelf.Response.notFound('Mining off');
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
     try {

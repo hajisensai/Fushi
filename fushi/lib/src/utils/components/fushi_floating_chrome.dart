@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart'
 import 'package:fushi/src/utils/components/fushi_toolbar.dart'
     show FushiToolbar;
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
     show
         FushiPageChromeTitle,
@@ -59,7 +60,7 @@ import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
 // - [FushiFloatingActionsPill]：把页头登记进 [FushiShellActionsSlot] 的动作画成
 //   悬浮动作组；动作集合变了（如进入多选）按 M3E 上下文切换做形变交叉切换。
 //
-// 墨水屏与系统「减弱动态效果」下不做任何位移 / 形变（[fushiExpressiveMotionEnabled]），
+// 墨水屏与系统「减弱动态效果」下不做任何位移 / 形变（[fushiMotionEnabled]），
 // 显隐直接切换。
 //
 // Apple 设计系统（[isGlassDesign]）：显隐 / 换组改走 `context.fushiMotion` 的 Apple
@@ -116,8 +117,21 @@ class FushiFloatingChromeController extends ChangeNotifier {
     super.dispose();
   }
 
-  /// 工具栏此刻应当显示。
-  bool get visible => _visible;
+  /// 工具栏此刻应当显示。钉住（[pinned]）时恒为 true。
+  bool get visible => _visible || _pinned;
+
+  /// 钉住：工具栏常驻、不随滚动收起（Apple（玻璃）设计系统：iOS 大标题
+  /// 导航栏与 macOS 工具栏都不下滑隐藏，2026-11 用户拍板）。由
+  /// [FushiFloatingChromeOverlay] 按设计系统在依赖变化时写入；写入不通知
+  /// （发生在 build 期），[visible] 读取时立即生效。
+  bool get pinned => _pinned;
+  bool _pinned = false;
+  set pinned(bool value) {
+    if (_pinned == value) return;
+    _pinned = value;
+    _accumulated = 0;
+    if (value) _visible = true;
+  }
 
   void show() => _set(true);
 
@@ -361,10 +375,11 @@ bool fushiRevealBelowFloatingChrome(
     position.minScrollExtent,
     position.maxScrollExtent,
   );
-  if (duration == Duration.zero) {
+  final Duration gated = fushiMotionDuration(target, duration);
+  if (gated == Duration.zero) {
     position.jumpTo(to);
   } else {
-    position.animateTo(to, duration: duration, curve: FushiMotion.standard);
+    position.animateTo(to, duration: gated, curve: FushiMotion.standard);
   }
   return true;
 }
@@ -753,6 +768,7 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
         FushiFloatingChromeScope.maybeOf(context);
     _controller = controller;
     if (controller == null) return;
+    controller.pinned = isGlassDesign(context);
     final FushiSpring? spring = _shown;
     if (spring == null) {
       final FushiSpring created = FushiSpring(
@@ -768,7 +784,7 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
         spring: fushiChromeRevealFadeSpring(context),
       );
     } else {
-      final bool animate = fushiExpressiveMotionEnabled(context);
+      final bool animate = fushiMotionEnabled(context);
       spring.animateTo(controller.visible ? 1 : 0, animate: animate);
       _fade?.animateTo(controller.visible ? 1 : 0, animate: animate);
     }
@@ -827,12 +843,20 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
     // 桌面自绘标题行：页头大字的页面把内容层向上铺到窗口上沿——滚动内容从
     // 窗口按钮底下穿过去，标题行那一条不再是一道裁掉内容的实色边（2026-11-12
     // 用户：「顶部白边改透明，右上角三个按钮直接悬浮」）。内容层上移、让位同步
-    // 加这么多，静止时版面不变。手机状态栏那段不铺（状态栏图标不随内容变色）。
+    // 加这么多，静止时版面不变。
+    //
+    // Apple（iOS 27 导航栏 scroll edge）手机状态栏那段同样铺：scroll edge 底
+    // （[FushiAppleScrollEdgeBackdrop]）从窗口顶到最深一行吸顶工具下沿是**一整块**
+    // 模糊 + 压暗，状态栏底下若没有内容，那一段只能模糊到纯页面底色，下面一段
+    // 模糊的却是内容——两种底在状态栏下沿接成一条分界线（2026-11-25 用户 iPhone
+    // 截图，库页音乐页）。内容滚进状态栏之前底已经淡入完（头
+    // [kFushiAppleScrollEdgeDistance] 内），状态栏图标始终压在这块底上。MD3 手机
+    // 状态栏那段仍不铺（MD3 底板不保证状态栏图标的对比度）。
     final double contentBleed =
         _parent == null &&
             widget.masthead &&
             shellRedesignActive(context) &&
-            FushiDesktopTitleBar.isEnabled
+            (FushiDesktopTitleBar.isEnabled || isGlassDesign(context))
         ? shellStageTopBleedOf(context)
         : 0;
     if (_parent == null) _contentBleed = contentBleed;
@@ -945,13 +969,24 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
                 : null;
             // 底板渐入只认真实滚动；大字行收缩认生效进度（钉在收起态时恒为
             // 1，版面本就是收起态，collapse 归零）。
+            // Apple 宽窗是常驻工具栏（不收缩，进度钉 0）；Apple 的底板按「内容
+            // 是否滚到栏下」在头 24 px 内渐入（scroll edge），停在顶部时栏完全
+            // 透明。
+            final bool appleBar = geometry?.apple ?? false;
             final double scrollProgress = geometry == null
+                ? 0
+                : appleBar && !geometry.compact
                 ? 0
                 : fushiMastheadProgressOf(
                     compact: geometry.compact,
-                    motionEnabled: fushiExpressiveMotionEnabled(context),
+                    motionEnabled: fushiMotionEnabled(context),
                     offset: controller.mastheadScrollOffset.value,
                   );
+            final double panelProgress = appleBar
+                ? (controller.mastheadScrollOffset.value /
+                          kFushiAppleScrollEdgeDistance)
+                      .clamp(0.0, 1.0)
+                : scrollProgress;
             final double collapse = geometry?.collapseAt(scrollProgress) ?? 0;
             // 页头底板向上铺进外壳吃掉的顶部安全区（桌面自绘标题行 / 手机
             // 状态栏），一直铺到窗口上沿：只扩绘制，不改版面与让位。
@@ -987,6 +1022,13 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
             // 0.72 薄纱上合成成一条比上下都深的横线（BUG-3338）。
             final bool continuesBelow =
                 _nestedReach.value > outer + shown * _chromeHeight + 0.5;
+            // 页头大字随滚动收短了 [collapse]：嵌套层自己画的工具行（浏览页的
+            // 内容域页签、库页的标签行）跟着上移同样多，贴在收短后的页头底下——
+            // 底板已经按 `scrimTop` 上移，工具行留在原位就是悬在列表中间、和
+            // 页头之间空出一截。Apple 页头大字外壳里的嵌套工具行改为随内容滚走
+            // （[appleScrollAway]）。
+            final bool appleScrollAway = nested && appleBar && !widget.masthead;
+            final double nestedCollapse = nested ? collapse : 0;
             return Stack(
               clipBehavior: Clip.none,
               children: <Widget>[
@@ -1023,7 +1065,13 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
                   // 没有任何可见工具（MD3 库页的外壳标题条是收起态），这条纯色带
                   // 只会盖住页面背景装饰，成了「下滑后顶部一条白边」（2026-11
                   // 用户截图，反馈 03cff3908u / Sb7jHbNO43）。
-                  child: shown <= 0.001 || (nested && _chromeHeight <= 0)
+                  child:
+                      shown <= 0.001 ||
+                          (nested && _chromeHeight <= 0) ||
+                          // Apple：整摞只有最外层一条 scroll edge，从窗口顶一直
+                          // 渐隐到最深一行吸顶工具下沿再过缓冲；嵌套工具行（标签
+                          // 行等）背后透明，不再垫各自的底色条。
+                          (nested && appleBar)
                       ? const SizedBox.shrink()
                       : mastheadStack
                       // 页头大字：90% 页面底色 + 高斯模糊，按滚动进度渐入；
@@ -1031,8 +1079,11 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
                       ? Opacity(
                           opacity: nested ? 1 : shown,
                           child: FushiMastheadPanel(
+                            // Apple：底从窗口顶铺到页头（含一级 / 二级分段）
+                            // 下沿，发丝线落在这里；页面自己的嵌套工具行（搜索
+                            // 框、标签行）随内容滚走，不在底里。
                             height: scrimSeam - scrimTop + bleed,
-                            progress: scrollProgress,
+                            progress: panelProgress,
                             // 页头与嵌套工具行（标签条）是同一块吸顶面（设计稿
                             // V3）：只有根层开背景模糊，嵌套层画不透明同色填充
                             // 接在下面，两块磨砂不在接缝处叠出分隔线。
@@ -1069,30 +1120,50 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
                           ),
                         ),
                 ),
+                // BUG-5544（反馈 ki-PPMWRKt）：位移拆成两段，
+                // 命中盒跟着工具行的「可见槽位」走。
+                // - 外段 [Transform.translate]（Positioned 的直接子节点）：页头
+                //   大字收短的 [collapse]。嵌套工具行整行贴在收短后的页头底下、
+                //   整行都看得见，命中盒必须一起上移。曾经它和下面的位移一起
+                //   包在 ExcludeSemantics / IgnorePointer / 淡出里面：这几层按
+                //   自己（仍在 `outer` 原位）的 size 判命中，[RenderTransform]
+                //   只平移绘制，桌面宽窗 collapse ≈ 62 px 超过整行高度，滚下去
+                //   后标签栏整行点不动（窄窗上半截死区），只有滚回顶部才恢复。
+                // - 内段：弹簧收起滑出 + Apple 外壳里随内容滚到导航栏背后的那段。
+                //   这两段里工具行确实被上面一层盖住，命中盒留在槽位里，等于只有
+                //   槽位内露出的部分可点，藏在导航栏背后的那截不被穿透误点。
+                // 两段都只改绘制与命中变换，滚动期间不重排。
                 Positioned(
                   top: outer,
                   left: 0,
                   right: 0,
-                  child: ExcludeSemantics(
-                    excluding: hidden,
-                    child: IgnorePointer(
-                      // 收起途中就不再接指针（正在离开的工具栏不该还能被点到）。
-                      ignoring: hidden || !controller.visible,
-                      child: Opacity(
-                        opacity: hidden ? 0 : opacity,
-                        child: Transform.translate(
-                          // 用未截断的弹簧值：MD3 的轻微回弹体现在位置上
-                          // （Apple 弹簧临界阻尼，本就不越界）。
-                          // 页头大字随滚动收短了 [collapse]：嵌套层自己画的工具行
-                          // （浏览页的内容域页签）跟着上移同样多，贴在收短后的
-                          // 页头底下——底板已经按 `scrimTop` 上移，工具行留在
-                          // 原位就是悬在列表中间、和页头之间空出一截。
-                          offset: Offset(
-                            0,
-                            -(1 - value) * (travel - selfFloor) -
-                                (nested ? collapse : 0),
+                  child: Transform.translate(
+                    offset: Offset(0, appleScrollAway ? 0 : -nestedCollapse),
+                    child: ExcludeSemantics(
+                      excluding: hidden,
+                      child: IgnorePointer(
+                        // 收起途中就不再接指针（正在离开的工具栏不该还能被点到）。
+                        ignoring: hidden || !controller.visible,
+                        // 玻璃安全的淡出（[fushiChromeFade]）：Apple 的玻璃栏
+                        // 不能压在 Opacity 下，否则采不到背景、淡出时成灰团。
+                        child: fushiChromeFade(
+                          context,
+                          hidden ? 0 : opacity,
+                          Transform.translate(
+                            // 用未截断的弹簧值：MD3 的轻微回弹体现在位置上
+                            // （Apple 弹簧临界阻尼，本就不越界）。
+                            // Apple 页头大字外壳里，页面自己的嵌套工具行（搜索
+                            // 框、标签行）不吸顶：跟内容一起滚走（iOS 27 图书：
+                            // 只有导航栏与分段吸顶），滚进页头底下被背板盖住。
+                            offset: Offset(
+                              0,
+                              -(1 - value) * (travel - selfFloor) -
+                                  (appleScrollAway
+                                      ? controller.mastheadScrollOffset.value
+                                      : 0),
+                            ),
+                            child: chrome,
                           ),
-                          child: chrome,
                         ),
                       ),
                     ),
@@ -1334,7 +1405,7 @@ class _FushiSpringRevealState extends State<FushiSpringReveal>
   void didUpdateWidget(covariant FushiSpringReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible != widget.visible) {
-      final bool animate = fushiExpressiveMotionEnabled(context);
+      final bool animate = fushiMotionEnabled(context);
       _spring.animateTo(widget.visible ? 1 : 0, animate: animate);
       _fade.animateTo(widget.visible ? 1 : 0, animate: animate);
     }
@@ -1382,12 +1453,11 @@ class _FushiSpringRevealState extends State<FushiSpringReveal>
                     ? Alignment.bottomCenter
                     : Alignment.topCenter,
                 heightFactor: extent,
-                child: Opacity(
-                  opacity: hidden ? 0 : opacity,
-                  child: Transform.translate(
-                    offset: Offset(0, slide),
-                    child: child,
-                  ),
+                // 玻璃安全的淡出（[fushiChromeFade]）。
+                child: fushiChromeFade(
+                  context,
+                  hidden ? 0 : opacity,
+                  Transform.translate(offset: Offset(0, slide), child: child),
                 ),
               ),
             ),
@@ -1476,10 +1546,13 @@ class FushiFloatingActionsPill extends StatelessWidget {
   final FushiShellActionsSlot slot;
 
   /// 动作集合的身份：按 key（没有就按类型）逐个取，数量或成员变了才算换组。
-  static Object _signatureOf(Widget actions) {
+  /// 取的是 [FushiShellHeaderActions.resolvedActions]——与排版同一份列表，
+  /// Apple macOS 档的 `appleDesktopActions` 增减同样算换组。
+  static Object _signatureOf(BuildContext context, Widget actions) {
     if (actions is! FushiShellHeaderActions) return actions.runtimeType;
     return Object.hashAll(<Object>[
-      for (final Widget item in actions.actions) item.key ?? item.runtimeType,
+      for (final Widget item in actions.resolvedActions(context))
+        item.key ?? item.runtimeType,
     ]);
   }
 
@@ -1489,27 +1562,22 @@ class FushiFloatingActionsPill extends StatelessWidget {
       listenable: slot,
       builder: (BuildContext context, Widget? _) {
         final Widget? actions = slot.actions;
-        final bool motion = fushiExpressiveMotionEnabled(context);
         final bool apple = isGlassDesign(context);
         final Widget pill = actions == null
             ? const SizedBox.shrink(key: ValueKey<String>('empty'))
             : KeyedSubtree(
-                key: ValueKey<Object>(_signatureOf(actions)),
+                key: ValueKey<Object>(_signatureOf(context, actions)),
                 child: _FloatingActionsBody(actions: actions),
               );
         if (apple) return _appleSwitcher(context, pill);
         return FushiAnimatedSize(
-          duration: motion ? const Duration(milliseconds: 420) : Duration.zero,
+          duration: fushiMotionDuration(context, _kOverflowResize),
           curve: const FushiSpringCurve(),
           alignment: AlignmentDirectional.centerEnd,
           clipBehavior: Clip.none,
           child: AnimatedSwitcher(
-            duration: motion
-                ? const Duration(milliseconds: 360)
-                : Duration.zero,
-            reverseDuration: motion
-                ? const Duration(milliseconds: 160)
-                : Duration.zero,
+            duration: fushiMotionDuration(context, _kOverflowSwitchIn),
+            reverseDuration: fushiMotionDuration(context, _kOverflowSwitchOut),
             // 曲线放进 transitionBuilder 里分属性施加（缩放 spatial、透明度
             // effects），这里交出线性进度。
             layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
@@ -1547,7 +1615,7 @@ class FushiFloatingActionsPill extends StatelessWidget {
     final FushiMotionScheme motion = context.fushiMotion;
     final FushiSpringSpec size = fushiAppleChromeSpatial(context);
     return FushiAnimatedSize(
-      duration: size.duration,
+      duration: fushiMotionDuration(context, size.duration),
       curve: size.curve,
       alignment: AlignmentDirectional.centerEnd,
       clipBehavior: Clip.none,
@@ -1556,6 +1624,10 @@ class FushiFloatingActionsPill extends StatelessWidget {
         reverseDuration: motion.effectsFast.duration,
         switchInCurve: motion.effectsSlow.curve,
         switchOutCurve: motion.effectsFast.curve,
+        // 默认的 FadeTransition 会把 Opacity 压在玻璃胶囊上（采不到背景、交叉
+        // 淡变时一团灰），换玻璃安全版。
+        transitionBuilder: (Widget child, Animation<double> animation) =>
+            FushiChromeFadeTransition(opacity: animation, child: child),
         layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
           alignment: AlignmentDirectional.centerEnd,
           clipBehavior: Clip.none,
@@ -1592,6 +1664,7 @@ class _FloatingActionsBody extends StatelessWidget {
           actions as FushiShellHeaderActions;
       return FushiShellHeaderActions(
         actions: shellActions.actions,
+        appleDesktopActions: shellActions.appleDesktopActions,
         appleFloating: true,
         search: shellActions.search,
         menuAnchor: shellActions.menuAnchor,
@@ -1723,11 +1796,18 @@ class FushiFloatingChromeBar extends StatefulWidget {
     this.leading,
     this.trailing,
     this.secondary,
+    this.titleWrapper,
     super.key,
   });
 
   final Widget tabs;
   final FushiShellActionsSlot slot;
+
+  /// 页头大字行里给页名包一层（Apple 库页的标题下拉菜单，见
+  /// `AppleLibraryTitleMenu`）：收到已按字阶画好的页名与字阶，返回替换它的
+  /// 控件（随大标题收起一起缩放）。null = 页名原样画。只在页头大字顶栏里生效。
+  final Widget Function(BuildContext context, Widget title, TextStyle style)?
+  titleWrapper;
 
   /// 二级页签（库页壳当前组的 [LibrarySectionTabs]，不带外层页边 / 对齐）。
   /// 只在页头大字顶栏里用：宽窗放得下时与页名同一行，否则排在大字行下方；
@@ -1798,6 +1878,9 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
         .dependOnInheritedWidgetOfExactType<_FushiMastheadHost>();
     _host = host;
     final bool compact = fushiMastheadCompact(context);
+    // Apple（Cupertino）：iOS 大标题导航栏 / macOS 常驻工具栏（见
+    // [FushiMastheadGeometry.apple]）。页名恒在、一级切换是分段控件，不顶替页名。
+    final bool apple = isGlassDesign(context);
     final Widget? leading = widget.leading;
     final String? shellTitle = leading == null
         ? FushiShellTitleScope.maybeTitleOf(context)
@@ -1809,16 +1892,15 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
     // 词念两遍还挤掉动作按钮的位置（2026-11-12 用户）；一级切换顶上来当这一行
     // 的标题（宽窗字号）。有没有切换看它上报的自然宽（[_onTabsWidthReported]）。
     final bool switchHeadline =
-        compact && !soloTabs && (_tabsNaturalWidth ?? 0) > 0;
+        !apple && compact && !soloTabs && (_tabsNaturalWidth ?? 0) > 0;
     final String? title =
         shellTitle != null && shellTitle.isNotEmpty && !switchHeadline
         ? shellTitle
         : null;
     final double page = FushiDesignTokens.of(context).spacing.page;
-    final TextStyle titleStyle = fushiMastheadTitleStyle(
-      context,
-      compact: compact,
-    );
+    final TextStyle titleStyle = apple
+        ? fushiAppleNavTitleStyle(context, compact: compact)
+        : fushiMastheadTitleStyle(context, compact: compact);
     // 标题形态的一级切换：盒高与基线由选中项（最大的那一项）决定。
     final TextStyle switchStyle = switchHeadline
         ? titleStyle
@@ -1831,15 +1913,16 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
         ? _tabsNaturalWidth ?? 0
         : 0;
     final String probe = title ?? 'A';
-    final double titleBaseline = fushiMastheadBaselineFromBottom(
+    final FushiMastheadLineMetrics titleLine = fushiMastheadLineMetrics(
       context,
       probe,
       titleStyle,
     );
+    final double titleBaseline = titleLine.baseline;
     final double switchBaseline = soloTabs
         ? titleBaseline
         : fushiMastheadBaselineFromBottom(context, probe, switchStyle);
-    final RoundedPolygon? badgeShape = title == null
+    final RoundedPolygon? badgeShape = title == null || apple
         ? null
         : FushiMastheadBadgeScope.maybeOf(context);
     final Widget? secondary = widget.secondary;
@@ -1856,7 +1939,9 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
           return ListenableBuilder(
             listenable: search ?? _noSearch,
             builder: (BuildContext context, Widget? _) {
-              final bool expanded = search?.expanded ?? false;
+              // Apple：搜索是大标题下常驻的整宽搜索框（随内容滚动，见
+              // [FushiPageHeader]），动作行不换成搜索栏。
+              final bool expanded = !apple && (search?.expanded ?? false);
               // 展开的搜索栏占动作组的位置（设计稿 `.tb .sr.open`），页名与
               // 页签照常可用；高度与动作组一致，版面不跳。
               final Widget actions = AnimatedSwitcher(
@@ -1904,11 +1989,14 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                           : kFushiMastheadActionExtent,
                       textDirection: Directionality.of(context),
                       titleBaseline: titleBaseline,
+                      titleInkCenter: titleLine.inkCenter,
+                      titleLineHeight: titleLine.height,
                       switchBaseline: switchBaseline,
                       headlineNatural: headlineNatural,
                       scrollOffset: host?.scrollOffset,
-                      motionEnabled: fushiExpressiveMotionEnabled(context),
+                      motionEnabled: fushiMotionEnabled(context),
                       onGeometry: host == null ? null : _onMastheadGeometry,
+                      apple: apple,
                       children: <Widget>[
                         leading ?? const SizedBox.shrink(),
                         if (title != null)
@@ -1916,9 +2004,14 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                             key: const ValueKey<String>(
                               'floating-chrome-shell-title',
                             ),
-                            child: FushiMastheadTitle(
-                              title: title,
-                              compact: compact,
+                            child: _wrapTitle(
+                              context,
+                              FushiMastheadTitle(
+                                title: title,
+                                compact: compact,
+                                style: apple ? titleStyle : null,
+                              ),
+                              titleStyle,
                             ),
                           )
                         else
@@ -1964,6 +2057,12 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
         },
       ),
     );
+  }
+
+  Widget _wrapTitle(BuildContext context, Widget title, TextStyle style) {
+    final Widget Function(BuildContext, Widget, TextStyle)? wrapper =
+        widget.titleWrapper;
+    return wrapper == null ? title : wrapper(context, title, style);
   }
 
   Widget _buildChrome(BuildContext context) {
@@ -2100,7 +2199,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
               switchInCurve: FushiMotion.standard,
               switchOutCurve: FushiMotion.standard,
               transitionBuilder: (Widget child, Animation<double> animation) =>
-                  FadeTransition(
+                  FushiChromeFadeTransition(
                     opacity: animation,
                     child: ScaleTransition(
                       scale: Tween<double>(
@@ -2148,20 +2247,31 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
     required this.minActionsExtent,
     required this.textDirection,
     required this.titleBaseline,
+    required this.titleInkCenter,
+    required this.titleLineHeight,
     required this.switchBaseline,
     required this.headlineNatural,
     required this.scrollOffset,
     required this.motionEnabled,
     required this.onGeometry,
+    this.apple = false,
     required super.children,
   }) : assert(children.length == _kMastheadSlots);
 
   final bool compact;
 
+  /// Apple（Cupertino）导航栏形态（见 [FushiMastheadGeometry.apple]）。
+  final bool apple;
+
   /// 第一行挤的时候动作槽至少要留的宽（有这么多就给这么多）。
   final double minActionsExtent;
   final TextDirection textDirection;
   final double titleBaseline;
+
+  /// 主标题的字面中心到行盒底边的距离与行盒高（见
+  /// [FushiMastheadGeometry.titleInkCenter]）。
+  final double titleInkCenter;
+  final double titleLineHeight;
   final double switchBaseline;
 
   /// 主标题（页名或标题形态的一级切换）的自然宽；0 = 没有主标题。
@@ -2178,11 +2288,14 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
         minActionsExtent: minActionsExtent,
         textDirection: textDirection,
         titleBaseline: titleBaseline,
+        titleInkCenter: titleInkCenter,
+        titleLineHeight: titleLineHeight,
         switchBaseline: switchBaseline,
         headlineNatural: headlineNatural,
         scrollOffset: scrollOffset,
         motionEnabled: motionEnabled,
         onGeometry: onGeometry,
+        apple: apple,
       );
 
   @override
@@ -2195,11 +2308,14 @@ class _MastheadLayout extends MultiChildRenderObjectWidget {
       ..minActionsExtent = minActionsExtent
       ..textDirection = textDirection
       ..titleBaseline = titleBaseline
+      ..titleInkCenter = titleInkCenter
+      ..titleLineHeight = titleLineHeight
       ..switchBaseline = switchBaseline
       ..headlineNatural = headlineNatural
       ..scrollOffset = scrollOffset
       ..motionEnabled = motionEnabled
-      ..onGeometry = onGeometry;
+      ..onGeometry = onGeometry
+      ..apple = apple;
   }
 }
 
@@ -2229,21 +2345,45 @@ class _RenderMastheadLayout extends RenderBox
     required double minActionsExtent,
     required TextDirection textDirection,
     required double titleBaseline,
+    required double titleInkCenter,
+    required double titleLineHeight,
     required double switchBaseline,
     required double headlineNatural,
     required ValueListenable<double>? scrollOffset,
     required bool motionEnabled,
     required this.onGeometry,
-  }) : _compact = compact,
+    bool apple = false,
+  }) : _apple = apple,
+       _compact = compact,
        _minActionsExtent = minActionsExtent,
        _textDirection = textDirection,
        _titleBaseline = titleBaseline,
+       _titleInkCenter = titleInkCenter,
+       _titleLineHeight = titleLineHeight,
        _switchBaseline = switchBaseline,
        _headlineNatural = headlineNatural,
        _scrollOffset = scrollOffset,
        _motionEnabled = motionEnabled;
 
   ValueChanged<FushiMastheadGeometry>? onGeometry;
+
+  bool get apple => _apple;
+  bool _apple;
+  set apple(bool value) {
+    if (value == _apple) return;
+    _apple = value;
+    markNeedsLayout();
+  }
+
+  /// Apple 窄窗：上次版面按收起态（小标题居中）分配了动作组的宽。
+  bool _appleLaidOutCollapsed = false;
+
+  /// Apple 窄窗一级分段随标题行滚走时的淡出层。
+  final LayerHandle<OpacityLayer> _switchOpacity = LayerHandle<OpacityLayer>();
+
+  /// Apple 窄窗一级分段此刻的不透明度（随标题行收起淡出）。
+  double _appleSwitchAlpha(double p) =>
+      _apple && _compact ? (1 - 2 * p).clamp(0.0, 1.0) : 1;
 
   bool get compact => _compact;
   bool _compact;
@@ -2275,6 +2415,22 @@ class _RenderMastheadLayout extends RenderBox
   set titleBaseline(double value) {
     if (value == _titleBaseline) return;
     _titleBaseline = value;
+    markNeedsLayout();
+  }
+
+  double get titleInkCenter => _titleInkCenter;
+  double _titleInkCenter;
+  set titleInkCenter(double value) {
+    if (value == _titleInkCenter) return;
+    _titleInkCenter = value;
+    markNeedsLayout();
+  }
+
+  double get titleLineHeight => _titleLineHeight;
+  double _titleLineHeight;
+  set titleLineHeight(double value) {
+    if (value == _titleLineHeight) return;
+    _titleLineHeight = value;
     markNeedsLayout();
   }
 
@@ -2327,6 +2483,8 @@ class _RenderMastheadLayout extends RenderBox
   double get _progress {
     final ValueListenable<double>? offset = _scrollOffset;
     if (offset == null) return 0;
+    // Apple 宽窗是常驻工具栏，不随滚动收缩。
+    if (_apple && !_compact) return 0;
     return fushiMastheadProgressOf(
       compact: _compact,
       motionEnabled: _motionEnabled,
@@ -2337,6 +2495,11 @@ class _RenderMastheadLayout extends RenderBox
   void _onScroll() {
     final double p = _progress;
     if (p == _paintedProgress) return;
+    // Apple 窄窗：收起后小标题占中间，动作组只剩右半边——跨过半程时按新的宽
+    // 重排一次（放不下的收进「⋯」），其余帧只重绘。
+    if (_apple && _compact && (p >= 0.5) != _appleLaidOutCollapsed) {
+      markNeedsLayout();
+    }
     markNeedsPaint();
     // 语义框只在收缩到两端时刷新（逐帧刷新整棵语义树太贵）。
     if (p == 0 || p == 1) markNeedsSemanticsUpdate();
@@ -2366,6 +2529,7 @@ class _RenderMastheadLayout extends RenderBox
     for (final LayerHandle<TransformLayer> layer in _layers) {
       layer.layer = null;
     }
+    _switchOpacity.layer = null;
     super.dispose();
   }
 
@@ -2407,6 +2571,10 @@ class _RenderMastheadLayout extends RenderBox
       _kSlotSecondary,
     ]) {
       c[slot].layout(loose, parentUsesSize: true);
+    }
+    if (_apple) {
+      _layoutApple(c, w);
+      return;
     }
     final FushiMastheadGeometry probe = _geometryFor(c, w);
     final Size lead = c[_kSlotLeading].size;
@@ -2539,6 +2707,72 @@ class _RenderMastheadLayout extends RenderBox
     _finishLayout(c, w);
   }
 
+  /// Apple 导航栏版面（见 [FushiMastheadGeometry.apple]）。
+  void _layoutApple(List<RenderBox> c, double w) {
+    const double gap = 8;
+    final Size lead = c[_kSlotLeading].size;
+    final Size primary = c[_kSlotPrimary].size;
+    final double leadSpace = lead.width > 0 ? lead.width + gap : 0;
+    final double primarySpace = primary.width > 0 ? primary.width + gap : 0;
+    final double switchW = c[_kSlotSwitch].size.width;
+    if (_compact) {
+      // 窄窗：第一行只有前导 / 动作组 / 主按钮；标题行是大标题 + 右侧一级分段。
+      _stacked = true;
+      final double switchSpace = switchW > 0 ? switchW + 12 : 0;
+      if (c[_kSlotTitle].size.width > w - switchSpace) {
+        c[_kSlotTitle].layout(
+          BoxConstraints(maxWidth: math.max(0.0, w - switchSpace)),
+          parentUsesSize: true,
+        );
+      }
+      double room = w - leadSpace - primarySpace;
+      final bool collapsed = _progress >= 0.5;
+      _appleLaidOutCollapsed = collapsed;
+      if (collapsed) {
+        // 收起态：小标题居中，动作组只用它右边的那半行。
+        final double inlineHalf =
+            c[_kSlotTitle].size.width *
+                FushiMastheadGeometry.appleInlineTitleFont /
+                FushiMastheadGeometry.appleLargeTitleFont /
+                2 +
+            gap;
+        room = math.min(room, w / 2 - inlineHalf - primarySpace);
+      }
+      c[_kSlotActions].layout(
+        BoxConstraints(maxWidth: math.max(_minActionsExtent, room)),
+        parentUsesSize: true,
+      );
+    } else {
+      // 宽窗：前导 / 标题 / 一级分段 / … / 动作组 / 主按钮同一行。
+      _stacked = false;
+      final double titleW = c[_kSlotTitle].size.width;
+      final double switchGap = titleW > 0 ? 18 : 0;
+      double room =
+          w -
+          leadSpace -
+          titleW -
+          (switchW > 0 ? switchGap + switchW : 0) -
+          16 -
+          primarySpace;
+      if (room < _minActionsExtent && switchW > 0) {
+        final double switchMax = math.max(
+          0.0,
+          switchW - (_minActionsExtent - room),
+        );
+        c[_kSlotSwitch].layout(
+          BoxConstraints(maxWidth: switchMax),
+          parentUsesSize: true,
+        );
+        room = _minActionsExtent;
+      }
+      c[_kSlotActions].layout(
+        BoxConstraints(maxWidth: math.max(0.0, room)),
+        parentUsesSize: true,
+      );
+    }
+    _finishLayout(c, w);
+  }
+
   void _finishLayout(List<RenderBox> c, double w) {
     final FushiMastheadGeometry geometry = _geometryFor(c, w);
     _geometry = geometry;
@@ -2562,12 +2796,15 @@ class _RenderMastheadLayout extends RenderBox
         leading: c[_kSlotLeading].size,
         title: c[_kSlotTitle].size,
         titleBaseline: _titleBaseline,
+        titleInkCenter: _titleInkCenter,
+        titleLineHeight: _titleLineHeight,
         badge: c[_kSlotBadge].size,
         switcher: c[_kSlotSwitch].size,
         switchBaseline: _switchBaseline,
         actions: c[_kSlotActions].hasSize ? c[_kSlotActions].size : Size.zero,
         primary: c[_kSlotPrimary].size,
         secondary: c[_kSlotSecondary].size,
+        apple: _apple,
       );
 
   /// 进度 [p] 下每段的绘制变换（平移到位 + 以左上角缩放），按槽位排。
@@ -2606,11 +2843,19 @@ class _RenderMastheadLayout extends RenderBox
       );
     }
 
+    if (g.apple) {
+      _appleTransforms(g, p, w, place);
+      return out;
+    }
     final double rowBottom = g.topPadAt(p) + g.firstRowHeightAt(p);
-    final double actionBottom = g.actionBottomAt(p);
+    // 前导 / 动作组 / 主按钮各按自己的高度以同一条中线垂直居中（有主标题时
+    // 是它的字面中心，见 [FushiMastheadGeometry.actionCenterLiftAt]）。
+    final double actionCenter = g.actionCenterAt(p);
+    double onCenter(Size s, double scale) =>
+        actionCenter + s.height * scale / 2;
     double cursor = 0;
     if (g.leading.width > 0) {
-      place(_kSlotLeading, 0, actionBottom, 1);
+      place(_kSlotLeading, 0, onCenter(g.leading, 1), 1);
       // 主标题单独一行时前导留在动作行，标题行从起始边排。
       if (!g.stacked) {
         cursor = g.leading.width + FushiMastheadGeometry.leadingGap;
@@ -2634,7 +2879,7 @@ class _RenderMastheadLayout extends RenderBox
     );
     final double sP = g.primaryScaleAt(p);
     final double primaryX = w - g.primary.width * sP;
-    place(_kSlotPrimary, primaryX, actionBottom, sP);
+    place(_kSlotPrimary, primaryX, onCenter(g.primary, sP), sP);
     place(
       _kSlotActions,
       primaryX -
@@ -2642,11 +2887,64 @@ class _RenderMastheadLayout extends RenderBox
               ? g.actionsPrimaryGap
               : 0) -
           g.actions.width,
-      actionBottom,
+      onCenter(g.actions, 1),
       1,
     );
     place(_kSlotSecondary, 0, g.secondaryTopAt(p) + g.secondary.height, 1);
     return out;
+  }
+
+  /// Apple 导航栏各段的位置（[place] 同 [_transformsAt] 里的摆放）：动作行
+  /// 各段在第一行垂直居中；窄窗标题行随进度收起，大标题插值到动作行正中的
+  /// 17pt 小标题，一级分段随标题行上移（淡出在 [paint]）。
+  void _appleTransforms(
+    FushiMastheadGeometry g,
+    double p,
+    double w,
+    void Function(int slot, double x, double bottom, double scale) place,
+  ) {
+    const double gap = 8;
+    final double rowTop = g.topPadAt(p);
+    final double rowH = g.actionRowHeightAt(p);
+    double centered(Size s, double scale) =>
+        rowTop + (rowH + s.height * scale) / 2;
+    if (g.leading.width > 0) {
+      place(_kSlotLeading, 0, centered(g.leading, 1), 1);
+    }
+    final double primaryX = w - g.primary.width;
+    place(_kSlotPrimary, primaryX, centered(g.primary, 1), 1);
+    place(
+      _kSlotActions,
+      primaryX -
+          (g.primary.width > 0 && g.actions.width > 0 ? gap : 0) -
+          g.actions.width,
+      centered(g.actions, 1),
+      1,
+    );
+    if (g.compact) {
+      final double sT = g.titleScaleAt(p);
+      final double extent = g.appleTitleRowExtent;
+      final double rowBottom =
+          rowTop + rowH + (FushiMastheadGeometry.stackGap + extent) * (1 - p);
+      final double endX = (w - g.title.width * sT) / 2;
+      final double endBottom = centered(g.title, sT);
+      place(_kSlotTitle, endX * p, rowBottom + (endBottom - rowBottom) * p, sT);
+      place(
+        _kSlotSwitch,
+        w - g.switcher.width,
+        rowBottom - (extent - g.switcher.height) / 2,
+        1,
+      );
+    } else {
+      double x = g.leading.width > 0 ? g.leading.width + gap : 0;
+      place(_kSlotTitle, x, centered(g.title, 1), 1);
+      x += g.title.width;
+      if (g.switcher.width > 0) {
+        if (g.title.width > 0) x += 18;
+        place(_kSlotSwitch, x, centered(g.switcher, 1), 1);
+      }
+    }
+    place(_kSlotSecondary, 0, g.secondaryTopAt(p) + g.secondary.height, 1);
   }
 
   @override
@@ -2656,6 +2954,7 @@ class _RenderMastheadLayout extends RenderBox
     _paintedProgress = p;
     final List<Matrix4> transforms = _transformsAt(p);
     final List<RenderBox> c = _slots;
+    final double switchAlpha = _appleSwitchAlpha(p);
     for (int i = 0; i < _kMastheadSlots; i++) {
       final RenderBox child = c[i];
       if (child.size.isEmpty) {
@@ -2663,21 +2962,41 @@ class _RenderMastheadLayout extends RenderBox
         continue;
       }
       final Matrix4 m = transforms[i];
-      if (m.storage[0] == 1) {
-        _layers[i].layer = null;
-        context.paintChild(
-          child,
-          offset + Offset(m.storage[12], m.storage[13]),
+      final int index = i;
+      void paintSlot(PaintingContext context, Offset offset) {
+        if (m.storage[0] == 1) {
+          _layers[index].layer = null;
+          context.paintChild(
+            child,
+            offset + Offset(m.storage[12], m.storage[13]),
+          );
+        } else {
+          _layers[index].layer = context.pushTransform(
+            needsCompositing,
+            offset,
+            m,
+            (PaintingContext context, Offset offset) =>
+                context.paintChild(child, offset),
+            oldLayer: _layers[index].layer,
+          );
+        }
+      }
+
+      if (i == _kSlotSwitch && switchAlpha < 1) {
+        if (switchAlpha <= 0) {
+          _layers[i].layer = null;
+          _switchOpacity.layer = null;
+          continue;
+        }
+        _switchOpacity.layer = context.pushOpacity(
+          offset,
+          (switchAlpha * 255).round(),
+          paintSlot,
+          oldLayer: _switchOpacity.layer,
         );
       } else {
-        _layers[i].layer = context.pushTransform(
-          needsCompositing,
-          offset,
-          m,
-          (PaintingContext context, Offset offset) =>
-              context.paintChild(child, offset),
-          oldLayer: _layers[i].layer,
-        );
+        if (i == _kSlotSwitch) _switchOpacity.layer = null;
+        paintSlot(context, offset);
       }
     }
   }
@@ -2687,9 +3006,12 @@ class _RenderMastheadLayout extends RenderBox
     if (_geometry == null) return false;
     final List<Matrix4> transforms = _transformsAt(_progress);
     final List<RenderBox> c = _slots;
+    final double switchAlpha = _appleSwitchAlpha(_progress);
     for (int i = _kMastheadSlots - 1; i >= 0; i--) {
       final RenderBox child = c[i];
       if (child.size.isEmpty) continue;
+      // 已随标题行滚走淡出的一级分段不再接指针。
+      if (i == _kSlotSwitch && switchAlpha < 0.5) continue;
       final bool hit = result.addWithPaintTransform(
         transform: transforms[i],
         position: position,
@@ -2727,3 +3049,93 @@ class _FushiMastheadHost extends InheritedWidget {
       !identical(overlay, oldWidget.overlay) ||
       !identical(scrollOffset, oldWidget.scrollOffset);
 }
+
+/// 页头大字主按钮位 / 动作组里的**次要**部件：Apple 窄窗页头收成导航栏小标题
+/// 时（与 `_RenderMasthead._layoutApple` 同一判据：进度 ≥ 0.5）折叠让位，
+/// 滚回顶部再展开。
+///
+/// 收起态小标题居中，右侧只剩半行：主按钮位不让，动作组再怎么收进「⋯」也会
+/// 把小标题压在按钮底下（2026-11-26 用户 iPhone 录屏：首页「首页」被 ⋯ /
+/// 头像 /「Default」配置胶囊盖住）。不在页头大字宿主里、M3E、宽窗时原样画
+/// [child]。
+///
+/// @design dual（只管让位，外观由 [child] 自己按设计系统画）
+class FushiMastheadCollapseAway extends StatefulWidget {
+  const FushiMastheadCollapseAway({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  State<FushiMastheadCollapseAway> createState() =>
+      _FushiMastheadCollapseAwayState();
+}
+
+class _FushiMastheadCollapseAwayState extends State<FushiMastheadCollapseAway> {
+  ValueListenable<double>? _offset;
+  bool _compact = false;
+  bool _motion = true;
+  bool _collapsed = false;
+
+  bool _computeCollapsed() {
+    final ValueListenable<double>? offset = _offset;
+    if (offset == null || !_compact) return false;
+    return fushiMastheadProgressOf(
+          compact: true,
+          motionEnabled: _motion,
+          offset: offset.value,
+        ) >=
+        0.5;
+  }
+
+  void _onOffset() {
+    final bool next = _computeCollapsed();
+    if (next != _collapsed) setState(() => _collapsed = next);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final _FushiMastheadHost? host = context
+        .dependOnInheritedWidgetOfExactType<_FushiMastheadHost>();
+    final ValueListenable<double>? offset =
+        host != null && isGlassDesign(context) ? host.scrollOffset : null;
+    if (!identical(offset, _offset)) {
+      _offset?.removeListener(_onOffset);
+      _offset = offset;
+      _offset?.addListener(_onOffset);
+    }
+    _compact = fushiMastheadCompact(context);
+    _motion = fushiMotionEnabled(context);
+    _collapsed = _computeCollapsed();
+  }
+
+  @override
+  void dispose() {
+    _offset?.removeListener(_onOffset);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FushiAnimatedSize(
+      duration: fushiMotionDuration(context, FushiMotion.short),
+      curve: FushiMotion.standard,
+      alignment: AlignmentDirectional.centerStart,
+      clipBehavior: Clip.hardEdge,
+      // Offstage 而不是换成空盒：子树状态（配置胶囊的库订阅等）收起时保留。
+      child: ExcludeFocus(
+        excluding: _collapsed,
+        child: Offstage(offstage: _collapsed, child: widget.child),
+      ),
+    );
+  }
+}
+
+/// 浮动动作条换组时的尺寸补间（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowResize = Duration(milliseconds: 420);
+
+/// 浮动动作条换组时新组进场（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowSwitchIn = Duration(milliseconds: 360);
+
+/// 浮动动作条换组时旧组退场（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowSwitchOut = Duration(milliseconds: 160);

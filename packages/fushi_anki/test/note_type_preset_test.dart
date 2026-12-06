@@ -159,12 +159,12 @@ void main() {
   });
 
   group('Fushi 卡片（2026-10-29 改名后导出到 Anki）', () {
-    const AnkiNoteType fushiCard = AnkiNoteType(
+    final AnkiNoteType fushiCard = AnkiNoteType(
       id: 11,
       name: 'Fushi Card',
       fields: FushiCardNoteType.fields,
     );
-    const AnkiNoteType renamedCopy = AnkiNoteType(
+    final AnkiNoteType renamedCopy = AnkiNoteType(
       id: 12,
       name: 'My mining',
       fields: FushiCardNoteType.fields,

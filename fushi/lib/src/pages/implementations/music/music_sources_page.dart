@@ -23,6 +23,8 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
@@ -38,6 +40,9 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart'
     show buildMusicServersDestination;
+import 'package:fushi/src/pages/implementations/music/apple/apple_music_sources_layout.dart';
+import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart'
+    show appleMusicListPagePadding;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -61,7 +66,8 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 Future<List<MusicOnlineSource>> loadMusicOnlineSources(AppModel app) async {
   final List<MusicOnlineSource> out = <MusicOnlineSource>[];
   if (isMusicPluginSourcesUsable) {
-    for (final InstalledMusicPlugin p in await app.musicPluginManager.list()) {
+    for (final InstalledMusicPlugin p
+        in await app.musicHost.musicPluginManager.list()) {
       if (p.isMusicSource) out.add(MusicPluginOnlineSource(p.info!.manifest));
     }
   }
@@ -78,9 +84,7 @@ Future<List<MusicOrderedSource>> loadOrderedMusicOnlineSources(
   final List<MusicOnlineSource> sources = await loadMusicOnlineSources(app);
   return orderMusicOnlineSources(
     sources,
-    app.isPreferencesReady
-        ? parseLyricsProviders(app.prefsRepo.musicOnlineSourcesRaw)
-        : const <LyricsProviderEntry>[],
+    parseLyricsProviders(app.prefsRepo.musicOnlineSourcesRaw),
   );
 }
 
@@ -145,7 +149,7 @@ class _MusicOnlineSourcesViewState
   @override
   void initState() {
     super.initState();
-    _pluginChanges = _app.musicPluginManager.changes.listen(
+    _pluginChanges = _app.musicHost.musicPluginManager.changes.listen(
       (_) => unawaited(_load()),
     );
     unawaited(_load());
@@ -418,66 +422,117 @@ class _MusicOnlineSourcesViewState
     );
   }
 
+  /// Cupertino：与曲库「歌单」同一套 Apple Music 资料库式分组列表
+  /// （[AppleMusicSourcesLayout]）；状态、写回、添加菜单与 M3E 同一份。
+  Widget _buildApple(
+    BuildContext context,
+    List<MusicOrderedSource>? rows,
+    String storefront,
+  ) => AppleMusicSourcesLayout(
+    rows: rows == null
+        ? null
+        : <AppleMusicSourceRowData>[
+            for (final MusicOrderedSource r in rows)
+              (
+                key: r.source.key,
+                title: r.source.key == kAppleMusicSourceKey
+                    ? 'Apple Music'
+                    : r.source.name,
+                subtitle: _subtitleOf(r.source),
+                icon: _iconOf(r.source),
+                on: _isOn(r),
+                appleMusic: r.source.key == kAppleMusicSourceKey,
+              ),
+          ],
+    storefront: storefront,
+    storefronts: kAppleMusicStorefrontChoices,
+    onToggle: (int i, bool on) {
+      final List<MusicOrderedSource>? current = _rows;
+      if (current == null || i >= current.length) return;
+      unawaited(_toggle(current[i], on));
+    },
+    onReorder: _move,
+    onStorefront: (String v) => unawaited(_setStorefront(v)),
+    addKey: _addAnchor,
+    onAdd: () => unawaited(_openAddMenu()),
+    // 曲库「在线 › 来源」排在大字页头下面：页头已给让位 + 一档间距，不再叠
+    // musicBrowsePagePadding 的顶距（那是给滚到大字底下的推荐页用的）。
+    padding: appleMusicListPagePadding(context),
+    lyrics: isMusicPluginSourcesUsable
+        ? MusicLyricsProvidersBody(
+            appModel: _app,
+            canInstall: isMusicPluginSourcesAvailable,
+            sectionTitle: t.music_lyrics_providers_title,
+          )
+        : null,
+  );
+
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<MusicOrderedSource>? rows = _rows;
     final String storefront = _app.prefsRepo.musicAppleMusicStorefront;
-    final Widget body = SingleChildScrollView(
-      key: const ValueKey<String>('music-online-sources-view'),
-      padding: musicBrowsePagePadding(context),
-      child: FushiEntranceScope(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: tokens.spacing.gap,
-          children: <Widget>[
-            FushiStaggeredEntrance(
-              index: 0,
-              child: Text(
-                t.music_sources_online_hint,
-                style: context.fushiType.bodySmall,
-              ),
-            ),
-            if (rows == null)
-              const FushiLinearProgressIndicator()
-            else
-              FushiReorderableColumn(
-                itemCount: rows.length,
-                spacing: tokens.spacing.gap,
-                keyForIndex: (int i) =>
-                    ValueKey<String>('music-source-${rows[i].source.key}'),
-                onReorder: _move,
-                itemBuilder: (BuildContext context, int i) =>
-                    _sourceRow(context, rows, i, storefront),
-              ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FushiPressScale(
-                child: FushiOutlinedButton.icon(
-                  key: _addAnchor,
-                  onPressed: () => unawaited(_openAddMenu()),
-                  icon: const FushiIcon(FushiIcons.add),
-                  label: Text(t.music_sources_add),
+    final Widget body = FushiSkinSwitch(
+      apple: (BuildContext context) => _buildApple(context, rows, storefront),
+      material: (BuildContext context) => SingleChildScrollView(
+        key: const ValueKey<String>('music-online-sources-view'),
+        padding: musicBrowsePagePadding(context),
+        child: FushiEntranceScope(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: tokens.spacing.gap,
+            children: <Widget>[
+              FushiStaggeredEntrance(
+                index: 0,
+                child: Text(
+                  t.music_sources_online_hint,
+                  style: context.fushiType.bodySmall,
                 ),
               ),
-            ),
-            // 歌词来源是歌词插件（与 设置 › 音乐 › 歌词来源 同一份、同一道门）。
-            if (isMusicPluginSourcesUsable) ...<Widget>[
-              SettingsSectionHeader(
-                t.music_lyrics_providers_title,
-                key: const ValueKey<String>('music-sources-lyrics-header'),
+              if (rows == null)
+                const FushiLinearProgressIndicator()
+              else
+                FushiReorderableColumn(
+                  itemCount: rows.length,
+                  spacing: tokens.spacing.gap,
+                  keyForIndex: (int i) =>
+                      ValueKey<String>('music-source-${rows[i].source.key}'),
+                  onReorder: _move,
+                  itemBuilder: (BuildContext context, int i) =>
+                      _sourceRow(context, rows, i, storefront),
+                ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FushiPressScale(
+                  child: FushiOutlinedButton.icon(
+                    key: _addAnchor,
+                    onPressed: () => unawaited(_openAddMenu()),
+                    icon: const FushiIcon(FushiIcons.add),
+                    label: Text(t.music_sources_add),
+                  ),
+                ),
               ),
-              MusicLyricsProvidersBody(
-                appModel: _app,
-                canInstall: isMusicPluginSourcesAvailable,
-              ),
+              // 歌词来源是歌词插件（与 设置 › 音乐 › 歌词来源 同一份、同一道门）。
+              if (isMusicPluginSourcesUsable) ...<Widget>[
+                SettingsSectionHeader(
+                  t.music_lyrics_providers_title,
+                  key: const ValueKey<String>('music-sources-lyrics-header'),
+                ),
+                MusicLyricsProvidersBody(
+                  appModel: _app,
+                  canInstall: isMusicPluginSourcesAvailable,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
     if (!isMusicPluginSourcesAvailable) return body;
-    return MusicPluginDropTarget(manager: _app.musicPluginManager, child: body);
+    return MusicPluginDropTarget(
+      manager: _app.musicHost.musicPluginManager,
+      child: body,
+    );
   }
 }
 
@@ -490,17 +545,25 @@ class MusicPluginsView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel app = ref.read(appProvider);
-    return MusicPluginDropTarget(
-      manager: app.musicPluginManager,
-      child: SingleChildScrollView(
-        key: const ValueKey<String>('music-plugins-view'),
-        padding: musicBrowsePagePadding(context),
-        child: FushiEntranceScope(
-          child: FushiStaggeredEntrance(
-            index: 0,
-            child: MusicPluginSettingsBody(appModel: app),
-          ),
+    Widget view(EdgeInsetsGeometry padding) => SingleChildScrollView(
+      key: const ValueKey<String>('music-plugins-view'),
+      padding: padding,
+      child: FushiEntranceScope(
+        child: FushiStaggeredEntrance(
+          index: 0,
+          child: MusicPluginSettingsBody(appModel: app),
         ),
+      ),
+    );
+    return MusicPluginDropTarget(
+      manager: app.musicHost.musicPluginManager,
+      child: FushiSkinSwitch(
+        // Apple：排在大字页头下面，页头已给顶部间距，列表不再叠一份（与歌单 / 来源
+        // 同一处 [appleMusicListPagePadding]）。M3E 照旧。
+        apple: (BuildContext context) =>
+            view(appleMusicListPagePadding(context)),
+        material: (BuildContext context) =>
+            view(musicBrowsePagePadding(context)),
       ),
     );
   }

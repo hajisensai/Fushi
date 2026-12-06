@@ -14,7 +14,7 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart'
         ReaderSideSheetSectionLabel,
         ReaderSideSheetSide,
         showReaderSideSheet;
-import 'package:fushi/src/reader/reader_panel_kit.dart'
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
     show ReaderPanelTab, ReaderPanelTabs;
 import 'package:fushi/src/settings/settings_kit_core.dart'
     show SettingsModifiedRow;
@@ -24,7 +24,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -34,6 +33,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 enum MangaReaderPreferenceKind { choice, toggle, integer }
 
@@ -1501,23 +1501,27 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
   }
 
   Widget _tabsBar() {
-    final List<ReaderPanelTab> tabs = <ReaderPanelTab>[
-      ReaderPanelTab(
+    final List<ReaderPanelTab<int>> tabs = <ReaderPanelTab<int>>[
+      ReaderPanelTab<int>(
+        value: 0,
         label: t.manga_reader_tab_mode,
         icon: FushiIcons.readingMode,
         key: const ValueKey<String>('manga_settings_tab_label_0'),
       ),
-      ReaderPanelTab(
+      ReaderPanelTab<int>(
+        value: 1,
         label: t.manga_reader_general,
         icon: FushiIcons.settings,
         key: const ValueKey<String>('manga_settings_tab_label_1'),
       ),
-      ReaderPanelTab(
+      ReaderPanelTab<int>(
+        value: 2,
         label: t.manga_reader_tab_filters,
         icon: FushiIcons.filter,
         key: const ValueKey<String>('manga_settings_tab_label_2'),
       ),
-      ReaderPanelTab(
+      ReaderPanelTab<int>(
+        value: 3,
         label: t.manga_reader_tab_ocr,
         icon: FushiIcons.ocr,
         key: const ValueKey<String>('manga_settings_tab_label_3'),
@@ -1529,7 +1533,18 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
-          final Widget bar = ReaderPanelTabs(controller: _tabs, tabs: tabs);
+          // 页签按值受控：选中段跟随 TabController（横滑翻页回写），点段 animateTo。
+          // 四段都带图标——放不下时整排横滑（下方），所以强制 showIcons。
+          final Widget bar = ListenableBuilder(
+            listenable: _tabs,
+            builder: (BuildContext context, _) => ReaderPanelTabs<int>(
+              tabs: tabs,
+              selected: _tabs.index,
+              onChanged: _tabs.animateTo,
+              padding: EdgeInsets.zero,
+              showIcons: true,
+            ),
+          );
           if (constraints.maxWidth >= minWidth) return bar;
           return HorizontalDragScrollable(
             child: SingleChildScrollView(
@@ -1544,23 +1559,23 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
 
   /// 底部悬浮的作用域胶囊：「当前作品 / 全局」连接式分段 + 恢复默认（tonal）。
   Widget _scopeBar(BuildContext context) {
-    final bool glass = isGlassDesign(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     // Apple：透明液态玻璃胶囊（[FushiFloatingPill] 的 Apple 形态，与阅读器
     // 悬浮工具栏同一材质 + 柔和投影）；MD3：实色浮起胶囊。
-    Widget pill(Widget child) => glass
-        ? FushiFloatingPill(
-            color: scheme.surfaceContainerHigh,
-            padding: const EdgeInsets.all(6),
-            child: child,
-          )
-        : DecoratedBox(
-            decoration: fushiFloatingPillDecoration(
-              context,
-              color: scheme.surfaceContainerHigh,
-            ),
-            child: Padding(padding: const EdgeInsets.all(6), child: child),
-          );
+    Widget pill(Widget child) => FushiSkinSwitch(
+      apple: (BuildContext context) => FushiFloatingPill(
+        color: scheme.surfaceContainerHigh,
+        padding: const EdgeInsets.all(6),
+        child: child,
+      ),
+      material: (BuildContext context) => DecoratedBox(
+        decoration: fushiFloatingPillDecoration(
+          context,
+          color: scheme.surfaceContainerHigh,
+        ),
+        child: Padding(padding: const EdgeInsets.all(6), child: child),
+      ),
+    );
     final Widget bar = pill(
       Row(
         mainAxisSize: MainAxisSize.min,
@@ -1613,8 +1628,7 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: fushiMotionDuration(context, FushiMotion.long),
-      // Apple 落位不过冲（iOS 无 Expressive 回弹）；MD3 走 spatial 弹簧形状。
-      curve: glass ? FushiMotion.enter : FushiMotion.release,
+      curve: fushiLandingCurve(context),
       builder: (BuildContext context, double v, Widget? child) =>
           Transform.translate(
             offset: Offset(0, (1 - v) * 56),
@@ -1705,6 +1719,7 @@ class _MotionSize extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Duration duration = fushiMotionDuration(context, this.duration);
     if (duration == Duration.zero) return child;
     return AnimatedSize(duration: duration, curve: curve, child: child);
   }

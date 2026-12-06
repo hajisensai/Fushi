@@ -82,7 +82,7 @@ function transformSelector(raw) {
   if (p === '') return null;
   // App-external-window-only modes: the extension host #entries-container never
   // carries these classes, so drop them entirely (dead weight otherwise).
-  // html.fushi-glass-host 同理：app 内 Apple 设计系统的透明文档宿主（Flutter 画玻璃卡面），
+  // html.fushi-glass-host 同理：app 内弹窗的透明文档宿主（Flutter 画玻璃卡面），
   // 扩展的玻璃走 content-css-overlay.css 的 :host([data-fushi-glass]) / .fushi-glass。
   if (p.startsWith('html.global-lookup') || p.startsWith('html.mobile-external') ||
       p.startsWith('html.fushi-glass-host')) {

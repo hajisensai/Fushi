@@ -62,8 +62,6 @@ class _HostNotReady implements Exception {
 Future<PeerTorrentLeaseStore> _leasesOf(HostTorrentEngine engine) async =>
     await engine.leases() ?? (throw const _HostNotReady());
 
-final RegExp _hashPattern = RegExp(r'^[0-9a-f]{40}$|^[0-9a-f]{64}$');
-
 Future<Map<Object?, Object?>> _body(
   shelf.Request request, {
   int maxBytes = 1024 * 1024,
@@ -103,12 +101,12 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
       case 'probe':
         if (method != 'GET' || seg.length != 1) return shelf.Response(405);
         final Object? version = await engine.withBackend<String?>(
-          (TorrentBackend b) => b.probeConnection(),
+          (TorrentBackend b) async => (await b.probeConnection()).version,
         );
         return _json(<String, Object?>{'version': version});
       case 'session':
         if (method != 'GET' || seg.length != 1) return shelf.Response(405);
-        return await _withDetail(engine, (TorrentDetailBackend b) async {
+        return await _withDetail(engine, (TorrentBackend b) async {
           final TorrentSessionStatusInfo? s = await b.sessionStatus();
           return <String, Object?>{
             'session': s == null ? null : torrentSessionStatusToWire(s),
@@ -136,7 +134,7 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
           return shelf.Response(405);
         }
         final String hash = seg[1].toLowerCase();
-        if (!_hashPattern.hasMatch(hash)) return _bad('malformed torrent id');
+        if (!isTorrentInfoHashHex(hash)) return _bad('malformed torrent id');
         // 租约归属是远程可见性的唯一判据：host 自己的种子、别的已配对设备交来
         // 的种子，对这台设备都「不存在」（同样回 404，不泄露是否有人在下）。
         if (!await (await _leasesOf(engine)).ownedBy(hash, owner)) {
@@ -149,18 +147,20 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
     return _bad(e.message);
   } on _HostNotReady {
     return _unavailable();
+  } on TorrentBackendUnreachable {
+    // host 自己的后端（例如服务端接的 qBittorrent）此刻列不出种子：对远程同样是
+    // 「引擎此刻不可用」，不把它说成「没有种子」。
+    return _unavailable();
   }
 }
 
 Future<shelf.Response> _withDetail(
   HostTorrentEngine engine,
-  Future<Map<String, Object?>> Function(TorrentDetailBackend backend) action,
+  Future<Map<String, Object?>> Function(TorrentBackend backend) action,
 ) async {
+  // 详情能力缺席时各查询按契约回 null，原样上 wire（对端显示「不支持」）。
   final Map<String, Object?>? body = await engine
-      .withBackend<Map<String, Object?>>((TorrentBackend b) async {
-        if (b is! TorrentDetailBackend) return const <String, Object?>{};
-        return action(b);
-      });
+      .withBackend<Map<String, Object?>>(action);
   if (body == null) return _unavailable();
   return _json(body);
 }
@@ -171,13 +171,23 @@ Future<shelf.Response> _list(
   required String owner,
 }) async {
   final String? category = request.url.queryParameters['category'];
+  final String? rawHashes = request.url.queryParameters['hashes'];
   final Set<String> leased = await (await _leasesOf(
     engine,
   )).hashesOwnedBy(owner);
+  // 只向后端要这台设备租着的（再与对端点名的 `hashes` 取交）：后端在自己那一侧
+  // 过滤，不把 host 的全量种子搬过来再挑。
+  final Set<String> wanted = rawHashes == null || rawHashes.isEmpty
+      ? leased
+      : <String>{
+          for (final String h in rawHashes.split('|'))
+            if (leased.contains(h.trim().toLowerCase())) h.trim().toLowerCase(),
+        };
   final List<TorrentSnapshot>? all = await engine
       .withBackend<List<TorrentSnapshot>>(
         (TorrentBackend b) => b.listTorrents(
           category: category == null || category.isEmpty ? null : category,
+          hashes: wanted,
         ),
       );
   if (all == null) return _unavailable();
@@ -248,21 +258,19 @@ Future<shelf.Response> _add(
     );
     add = (TorrentBackend b) async {
       if (paused) {
-        return b is TorrentPausedMetainfoBackend &&
-            await b.addTorrentMetainfoPaused(
-              payload,
-              category: category,
-              savePath: savePath,
-            );
+        return b.addTorrentMetainfoPaused(
+          payload,
+          category: category,
+          savePath: savePath,
+        );
       }
-      return b is TorrentMetainfoBackend &&
-          await b.addTorrentMetainfo(
-            payload,
-            category: category,
-            savePath: savePath,
-            sequential: sequential,
-            firstLastPiecePrio: firstLast,
-          );
+      return b.addTorrentMetainfo(
+        payload,
+        category: category,
+        savePath: savePath,
+        sequential: sequential,
+        firstLastPiecePrio: firstLast,
+      );
     };
   }
 
@@ -272,20 +280,28 @@ Future<shelf.Response> _add(
     return _json(<String, Object?>{'ok': false, 'hash': hash});
   }
   final bool alreadyLeased = await leases.contains(hash);
-  // 先登记租约再加：加成功、登记还没落盘时 host 崩溃，种子会在下次剪枝时被删；
-  // 反过来最多留一条指向不存在种子的租约（无害，删除时一并清）。
-  if (!alreadyLeased) await leases.add(hash, owner: owner);
-  final bool? ok = await engine.withBackend<bool>((TorrentBackend b) async {
-    if (!alreadyLeased) {
-      // host 自己已有同一颗种子：不让远程接管（同管线「不接管已有同 hash 任务」）。
-      final List<TorrentSnapshot> present = await b.listTorrents();
-      if (present.any((TorrentSnapshot s) => s.hash.toLowerCase() == hash)) {
-        return false;
+  // 租约的登记与回收对任何失败都成立：
+  // - 「host 自己是否已有同一颗种子」在登记租约之前查（同管线「不接管已有同 hash
+  //   任务」）。列不出来时 listTorrents 抛 [TorrentBackendUnreachable]，此刻什么都
+  //   还没写，异常原样上抛成 503；查到已有就回 ok:false，同样不写租约。
+  // - 查过之后、加之前登记租约：加成功、登记还没落盘时 host 崩溃，种子会在下次剪
+  //   枝时被删；反过来最多留一条指向不存在种子的租约（无害，删除时一并清）。
+  // - 这次新登记的租约，只要加的结果不是 true（含 add 抛异常）就在 finally 里回收，
+  //   不留给下一次重试当成「已租过」去跳过存在检查。
+  bool leasedNow = false;
+  bool? ok;
+  try {
+    ok = await engine.withBackend<bool>((TorrentBackend b) async {
+      if (!alreadyLeased) {
+        if (await findTorrentByHash(b, hash) != null) return false;
+        await leases.add(hash, owner: owner);
+        leasedNow = true;
       }
-    }
-    return add(b);
-  });
-  if (ok != true && !alreadyLeased) await leases.remove(hash);
+      return add(b);
+    });
+  } finally {
+    if (ok != true && leasedNow) await leases.remove(hash);
+  }
   if (ok == null) return _unavailable();
   return _json(<String, Object?>{'ok': ok, 'hash': hash});
 }
@@ -302,9 +318,7 @@ Future<shelf.Response> _onTorrent(
     final String? raw = request.url.queryParameters['deleteFiles'];
     final bool deleteFiles = raw == 'true' || raw == '1';
     final bool? ok = await engine.withBackend<bool>(
-      (TorrentBackend b) async =>
-          b is TorrentRemovalBackend &&
-          await b.removeTorrent(hash, deleteFiles: deleteFiles),
+      (TorrentBackend b) => b.removeTorrent(hash, deleteFiles: deleteFiles),
     );
     if (ok == null) return _unavailable();
     if (ok) await (await _leasesOf(engine)).remove(hash);
@@ -324,14 +338,14 @@ Future<shelf.Response> _onTorrent(
           'files': files.map(torrentFileEntryToWire).toList(growable: false),
         });
       case 'peers':
-        return _withDetail(engine, (TorrentDetailBackend b) async {
+        return _withDetail(engine, (TorrentBackend b) async {
           final List<TorrentPeerDetail>? rows = await b.listPeers(hash);
           return <String, Object?>{
             'peers': rows?.map(torrentPeerDetailToWire).toList(growable: false),
           };
         });
       case 'trackers':
-        return _withDetail(engine, (TorrentDetailBackend b) async {
+        return _withDetail(engine, (TorrentBackend b) async {
           final List<TorrentTrackerDetail>? rows = await b.listTrackers(hash);
           return <String, Object?>{
             'trackers': rows
@@ -340,7 +354,7 @@ Future<shelf.Response> _onTorrent(
           };
         });
       case 'priorities':
-        return _withDetail(engine, (TorrentDetailBackend b) async {
+        return _withDetail(engine, (TorrentBackend b) async {
           final List<TorrentFilePriority>? rows = await b.filePriorities(hash);
           return <String, Object?>{
             'priorities': rows
@@ -349,7 +363,7 @@ Future<shelf.Response> _onTorrent(
           };
         });
       case 'pieces':
-        return _withDetail(engine, (TorrentDetailBackend b) async {
+        return _withDetail(engine, (TorrentBackend b) async {
           final TorrentPieceStates? pieces = await b.pieceStates(hash);
           return <String, Object?>{'pieces': pieces?.states};
         });
@@ -360,10 +374,10 @@ Future<shelf.Response> _onTorrent(
   switch (action) {
     case 'pause':
     case 'resume':
-      final bool? ok = await engine.withBackend<bool>((TorrentBackend b) async {
-        if (b is! TorrentPauseBackend) return false;
-        return action == 'pause' ? b.pauseTorrent(hash) : b.resumeTorrent(hash);
-      });
+      final bool? ok = await engine.withBackend<bool>(
+        (TorrentBackend b) =>
+            action == 'pause' ? b.pauseTorrent(hash) : b.resumeTorrent(hash),
+      );
       if (ok == null) return _unavailable();
       return _json(<String, Object?>{'ok': ok});
     case 'rename':
@@ -401,13 +415,17 @@ Future<shelf.Response> _onTorrent(
         for (final Object? u in urls)
           if ('$u'.trim().isNotEmpty) '$u'.trim(),
       ];
-      final bool? ok = await engine.withBackend<bool>(
-        (TorrentBackend b) async =>
-            b is TorrentTrackerMutationBackend &&
-            await b.addTrackers(hash, list),
-      );
-      if (ok == null) return _unavailable();
-      return _json(<String, Object?>{'ok': ok});
+      // 私有种子的拒绝由后端（内置引擎原生 ht_add_trackers / qB 读 properties）
+      // 给出，原样回传原因，调用方据此提示；`ok` 只在真加上时为 true。
+      final TorrentTrackerAddResult? result = await engine
+          .withBackend<TorrentTrackerAddResult>(
+            (TorrentBackend b) => b.addTrackers(hash, list),
+          );
+      if (result == null) return _unavailable();
+      return _json(<String, Object?>{
+        'ok': result == TorrentTrackerAddResult.added,
+        'result': result.toWire(),
+      });
     case 'priorities':
       final Map<Object?, Object?> body = await _body(request);
       final TorrentFilePriority? priority = torrentFilePriorityFromWire(
@@ -424,10 +442,9 @@ Future<shelf.Response> _onTorrent(
         idx.add(i);
       }
       final bool? ok = await engine.withBackend<bool>((TorrentBackend b) async {
-        if (b is TorrentBulkFilePriorityBackend) {
+        if (b.capabilities.has(TorrentEngineFeature.bulkPriority)) {
           return b.setFilePriorities(hash, idx, priority);
         }
-        if (b is! TorrentDetailBackend) return false;
         for (final int i in idx) {
           if (!await b.setFilePriority(hash, i, priority)) {
             return false;
@@ -449,34 +466,46 @@ class HostTorrentEngineInterconnectModule extends InterconnectHostModule {
   final HostTorrentEngine? engine;
 
   @override
-  String get capabilityKey => kTorrentEngineCapability;
+  String get name => kTorrentEngineCapability;
 
   @override
+  List<InterconnectCapability> get capabilities => <InterconnectCapability>[
+    InterconnectCapability(kTorrentEngineCapability, capability),
+  ];
+
+  /// 能力值；null = 本 host 此刻不提供（键不出现）。
   Future<Object?> capability() async => (await engine?.capability())?.toJson();
 
   @override
-  List<String> get routePrefixes => const <String>[kTorrentEngineRoutePrefix];
+  List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    // 操纵 host 的下载引擎与磁盘：只认已配对设备自己的凭据，共享 token / legacy 行都不行（与视频遥控
+    // 同一种门）。
+    InterconnectRoute.on<InterconnectPairedCaller, HostTorrentEngine>(
+      const InterconnectPath.subtree(kTorrentEngineRoutePrefix),
+      feature: feature,
+      gate: InterconnectGate.pairedPeer(),
+      handler: handle,
+    ),
+  ];
 
-  @override
-  Future<shelf.Response> handle(InterconnectRequest request) async {
-    final HostTorrentEngine? e = engine;
-    if (e == null) return shelf.Response.notFound('Host torrent engine off');
-    // 操纵 host 的下载引擎与磁盘：只认已配对设备自己的凭据，共享 token / legacy 行都不行（与 AI
-    // 中继、视频遥控同一道门）。
-    final String? owner = request.credentialFingerprint;
-    if (owner == null || !await request.isPairedPeer()) {
-      return shelf.Response(
-        403,
-        body: '{"error":"paired_peer_required"}',
-        headers: <String, String>{'content-type': 'application/json'},
+  /// 「装没装」只在这里声明一遍：没装由端点表回 404，[handle] 收到的引擎恒非空。
+  late final InterconnectFeature<HostTorrentEngine> feature =
+      InterconnectFeature<HostTorrentEngine>(
+        kTorrentEngineCapability,
+        () => engine,
       );
-    }
+
+  Future<shelf.Response> handle(
+    InterconnectRequest request,
+    InterconnectPairedCaller caller,
+    HostTorrentEngine e,
+  ) async {
     return handleHostTorrentEngineRequest(
       e,
       request.raw,
       request.method.toUpperCase(),
       request.path,
-      owner: owner,
+      owner: caller.peerIdentity,
     );
   }
 }

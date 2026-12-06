@@ -3,11 +3,12 @@
 # Renders docs/assets/dev-activity.svg: weekly commit volume on `develop` plus
 # the release cadence of the three update channels (debug / beta / stable).
 #
-# Why the branch handling matters: this workflow runs on `main` (scheduled
-# workflows only ever run from the default branch) but all development happens
-# on `develop`. The checkout therefore uses fetch-depth: 0 and the ref is passed
-# to the generator explicitly, so the SVG committed to `main` charts `develop`'s
-# activity. The generator hard-fails when the ref does not resolve rather than
+# Branch handling: scheduled workflows run on the default branch, which is
+# `develop` since 2026-11-25 (it used to be `main`, so the SVG landed on main while
+# charting develop). The chart is committed to develop, the branch whose README
+# GitHub shows. The ref is still passed to the generator explicitly
+# (origin/develop) so a manual dispatch from another branch charts the same
+# history. The generator hard-fails when the ref does not resolve rather than
 # emitting an empty chart that would read as "no development happened".
 #
 # Release-channel safety: this workflow ONLY commits docs/assets/dev-activity.svg.
@@ -19,7 +20,7 @@ name: Update Dev Activity Chart
 on:
   schedule:
     # Daily at 03:47 UTC, deliberately offset from the star-history workflow
-    # (03:17) so the two bots do not race each other's push to main.
+    # (03:17) so the two bots do not race each other's push to develop.
     - cron: '47 3 * * *'
   workflow_dispatch:
 
@@ -40,12 +41,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
           # Full history for every branch: the generator reads origin/develop.
           fetch-depth: 0
 
       - name: Ensure the development branch is present
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: bash
         run: |
           set -euo pipefail
@@ -53,10 +61,13 @@ jobs:
           git rev-parse --verify 'origin/develop^{commit}'
 
       - name: Unit tests
+        if: ${{ success() }}
         run: python3 tool/gen_dev_activity_svg_test.py
 
       - name: Generate development activity SVG
+        if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: read
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 tool/gen_dev_activity_svg.py \
@@ -65,6 +76,11 @@ jobs:
             --out docs/assets/dev-activity.svg
 
       - name: Commit refreshed chart
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: publish
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         shell: bash
         run: |
           # Capture git status into a variable before testing it. Inlining the
@@ -82,12 +98,14 @@ jobs:
           git add docs/assets/dev-activity.svg
           git commit -m 'chore(readme): refresh development activity chart [skip ci]'
           branch="$(git rev-parse --abbrev-ref HEAD)"
+          # checkout 不留 token（persist-credentials: false），只有这一步拿它推送。
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
           for attempt in 1 2 3; do
-            if git push origin "HEAD:$branch"; then
+            if git push "$remote" "HEAD:$branch"; then
               exit 0
             fi
             echo "push rejected (attempt $attempt); rebasing onto origin/$branch"
-            git pull --rebase --autostash origin "$branch"
+            git pull --rebase --autostash "$remote" "$branch"
           done
           echo "could not push the refreshed chart after 3 attempts" >&2
           exit 1

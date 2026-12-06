@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -28,7 +28,7 @@ void main() {
   }) => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
-    glass: glass ? FushiGlassMaterial.liquid : FushiGlassMaterial.off,
+    glass: glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off,
     glassDesign: glass,
   ).copyWith(platform: platform);
 
@@ -272,10 +272,10 @@ void main() {
       );
     });
 
-    test('强调色段同时覆盖 app 宿主与扩展 .fushi-glass', () {
+    test('强调色段同时覆盖 app 内 Apple 设计系统与扩展 .fushi-glass', () {
       expect(
         popupCss.contains(
-          ':where(html.fushi-glass-host, .fushi-glass) .frequency-dict-label',
+          ':where(html.fushi-apple, .fushi-glass) .frequency-dict-label',
         ),
         isTrue,
       );
@@ -296,7 +296,7 @@ void main() {
         );
         expect(
           content.contains(
-            ':where(html.fushi-glass-host, .fushi-glass) .frequency-dict-label',
+            ':where(html.fushi-apple, .fushi-glass) .frequency-dict-label',
           ),
           isTrue,
           reason: '扩展玻璃弹窗与 app 同一套强调色淡染',

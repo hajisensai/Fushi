@@ -21,7 +21,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
@@ -32,6 +31,7 @@ import 'package:fushi_engine/media/video/bitmap_subtitle/pgs_subtitle_parser.dar
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 这条图形字幕轨能不能整轨解码（转文字 / 逐句时间表 / 按位图模糊）：PGS
 /// （`hdmv_pgs_subtitle`）、VobSub（`dvd_subtitle`）、DVB（`dvb_subtitle`）。
@@ -322,7 +322,7 @@ Future<bool> extractGraphicSubtitleTrackToSup({
 /// 在后台 isolate 渲染一条 cue 的像素（解 RLE + 合成是纯 CPU 活，不放 UI 线程）。
 Future<BitmapSubtitleImage> renderGraphicSubtitleCueInBackground(
   BitmapSubtitleCue cue,
-) => Isolate.run(cue.renderRgba);
+) => runIsolateWithRoots(cue.renderRgba);
 
 /// 读抽轨载荷 [payloadPath] 的头文件；没有头文件时按内容认（`PG` 开头 = 旧式 `.sup`）。
 /// 认不出返回 null。
@@ -380,7 +380,7 @@ Future<List<BitmapSubtitleCue>> readGraphicSubtitleTrackInBackground(
       payloadPath,
       complete: complete,
     );
-    return await Isolate.run(
+    return await runIsolateWithRoots(
       () => decodeBitmapSubtitlePackets(packets, header),
     );
   } on FileSystemException {
@@ -509,7 +509,7 @@ Future<List<BitmapSubtitleCue>> _readPgsCues(
       _retireSession(path, current);
       return _readPgsCues(path, complete: complete);
     }
-    await session.addWith(chunk, Isolate.run<PgsParsedChunk>);
+    await session.addWith(chunk, runIsolateWithRoots<PgsParsedChunk>);
     final List<BitmapSubtitleCue> cues = session.cues;
     if (complete) _retireSession(path, current);
     return cues;
@@ -532,7 +532,7 @@ Future<List<BitmapSubtitlePacket>> _readTsPackets(
     }
     try {
       await current.session.readMore(path, complete: complete);
-    } on StateError {
+    } on TsPayloadShrankException {
       // 文件比已解析的位置还短：抽轨重来了，换新会话从头解。
       _retireSession(path, current);
       return _readTsPackets(path, complete: complete);

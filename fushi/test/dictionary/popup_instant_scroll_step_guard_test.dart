@@ -13,6 +13,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   const List<String> popupCopies = <String>[
     'assets/popup/popup.js', // in-app 渲染器（真源）
@@ -113,14 +115,14 @@ void main() {
         dart,
         contains(
           r'window.__fushiPopupInstantScrollWheelStep = '
-          r'${appModel.popupInstantScrollWheelStep};',
+          r'${appModel.prefsRepo.popupInstantScrollWheelStep};',
         ),
       );
       expect(
         dart,
         contains(
           r'window.__fushiPopupInstantScrollTouchStep = '
-          r'${appModel.popupInstantScrollTouchStep};',
+          r'${appModel.prefsRepo.popupInstantScrollTouchStep};',
         ),
       );
       // BUG-717 ③：静态段有 memo，改设置必须让缓存失效，否则拖完滑杆弹窗不跟。
@@ -128,27 +130,40 @@ void main() {
         dart,
         contains(
           'cached.popupInstantScrollWheelStep ==\n'
-          '          appModel.popupInstantScrollWheelStep &&',
+          '          appModel.prefsRepo.popupInstantScrollWheelStep &&',
         ),
       );
       expect(
         dart,
         contains(
           'cached.popupInstantScrollTouchStep ==\n'
-          '          appModel.popupInstantScrollTouchStep &&',
+          '          appModel.prefsRepo.popupInstantScrollTouchStep &&',
         ),
       );
     });
 
     test('扩展 theme 通道下发滚轮步长，content.js / side-panel.js 设同名全局', () {
-      final String appModel = File(
-        'lib/src/models/app_model.dart',
+      // theme 表本体随 F7 第二轮拆进 BrowserExtensionHost（#4915）；输入两路随 F7 第三轮
+      // （#4924）拆进 PopupDictionaryEntry，按语法树取两条方法体。
+      final DartSource entry = DartSource.file(
+        'lib/src/lookup/popup_dictionary_entry.dart',
+      );
+      final String active = entry.bodyCode(
+        'activePopupAppearance',
+        owner: 'PopupDictionaryEntry',
+      );
+      final String forView = entry.bodyCode(
+        'popupAppearanceForView',
+        owner: 'PopupDictionaryEntry',
+      );
+      final String extensionHost = File(
+        'lib/src/models/browser_extension_host.dart',
       ).readAsStringSync();
       // 只钉「键 → 值表达式」这对映射，不钉折行位置：#2472 的合并解冲突重排了
-      // app_model.dart，该行被折成 `…WheelStep` / `.toStringAsFixed(3)` 两行，下发
+      // 源文件，该行被折成 `…WheelStep` / `.toStringAsFixed(3)` 两行，下发
       // 内容未变，原逐字字面量却红了。
       expect(
-        appModel,
+        extensionHost,
         matches(
           RegExp(
             r"'--fushi-instant-scroll-wheel-step':\s*"
@@ -160,11 +175,11 @@ void main() {
       // 反馈 biLEesNqWb：theme 表由 App 当前设置与扩展所选配置的只读视图共用，输入
       // 两路都必须接到同一项偏好上。
       expect(
-        appModel,
-        contains('instantScrollWheelStep: popupInstantScrollWheelStep,'),
+        active,
+        contains('instantScrollWheelStep: _prefs.popupInstantScrollWheelStep,'),
       );
       expect(
-        appModel,
+        forView,
         contains('instantScrollWheelStep: p.popupInstantScrollWheelStep,'),
       );
       for (final String path in <String>[
@@ -238,7 +253,7 @@ void main() {
           body,
           contains(
             'visible: (SettingsContext settingsContext) =>\n'
-            '                settingsContext.appModel.popupInstantScroll,',
+            '                settingsContext.appModel.prefsRepo.popupInstantScroll,',
           ),
           reason: '开关关着时步长无意义，不展示',
         );
@@ -251,8 +266,15 @@ void main() {
           contains('max: PreferencesRepository.kPopupInstantScrollStepMax'),
         );
       }
-      expect(wheelBody, contains('setPopupInstantScrollWheelStep(value)'));
-      expect(touchBody, contains('setPopupInstantScrollTouchStep(value)'));
+      // 容忍 dart format 把实参折到下一行（`(\n  value,\n)`）。
+      expect(
+        wheelBody,
+        matches(RegExp(r'setPopupInstantScrollWheelStep\(\s*value\s*,?\s*\)')),
+      );
+      expect(
+        touchBody,
+        matches(RegExp(r'setPopupInstantScrollTouchStep\(\s*value\s*,?\s*\)')),
+      );
     });
   });
 }

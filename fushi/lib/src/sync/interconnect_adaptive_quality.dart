@@ -69,15 +69,18 @@ const int kAdaptiveHeadroomQuietTicks = 90;
 /// 判断富余会永远判不出来。缓冲深度才如实反映「拉得比放得快」。
 const double kAdaptiveHeadroomCacheSeconds = 25;
 
-/// 用户 seek 之后最多这么多拍的缓冲**不算卡顿**（BUG-2731）。
+/// 一次 seek **在途期间**最多这么多拍的缓冲不算卡顿（BUG-2731）：seek 代价的预算。
 ///
 /// seek 在远端流上要断开旧连接、重新发 Range 请求，平板实测一次就缓冲 3～4 秒——
 /// 正好越过 [kAdaptiveStallTicksToDrop]，于是局域网原画直传被当成「撑不住」降成
 /// 转码，再按 seek 之前的旧位置重开，用户看到的就是「滑一下又回去了」。这段缓冲
 /// 反映的是 seek 的代价，不是网况。
 ///
-/// 宽限是**有上限**的：seek 之后一直缓冲超过 10 秒，那就是真的跟不上了，照常计入。
-/// 一出现不缓冲的一拍（seek 已落地起播）宽限立即结束。
+/// 「seek 还在途」不靠拍数去猜，由播放后端的 seek 落地事件说了算
+/// （[AdaptiveQualityController.tick] 的 `seekInFlight`，来自 `SeekTracker`）：后端一说
+/// 落地（新位置的帧已显示），宽限立即结束，之后的缓冲就是网况——哪怕落地与下一次
+/// 采样之间只起播了零点几秒。本值只是预算：一次 seek 在途缓冲超过 10 拍，那就是真的
+/// 跟不上了，超出的拍照常计入。
 ///
 /// 频繁 seek（句子循环、反复拖动）时宽限不能每次无条件续命，否则差网上缓冲永远不入
 /// 卡顿窗口、永不降档。但 seek 本身有与网况无关的固定代价（局域网平板 3～4 拍），
@@ -108,10 +111,6 @@ const double kAdaptiveHeadroomCacheSeconds = 25;
 /// 起播后不足两拍播放（拿不到深度走向）时退回上面的平均代价判据。
 ///
 /// 已知盲区（审查记录，未修，改判据前先读）：
-/// - **1 Hz 采样的空档**：宽限靠「采到一拍不缓冲」结束。seek 落地后若是「短暂起播
-///   零点几秒又卡住」，这段起播可能正好落在两次采样之间，采样看到的仍是连续缓冲，
-///   宽限一直延续到 10 拍上限——真卡顿被多吞最多 10 秒才开始计入；反过来若起播恰好
-///   被采到，宽限立即结束、紧随其后的卡顿照常计入，行为取决于采样相位。
 /// - **HLS 分段粒度**：转码档的缓冲深度按分段（6 秒级）跳增，两个分段之间只看到下降。
 ///   深度掉到见底线以下才计入，所以只有「下一个分段快赶不上了」的那段下降会被当成
 ///   跟不上——这时 seek 的缓冲本身就在等分段下载（吞吐受限），降一档能缩短它；局域网
@@ -252,9 +251,6 @@ class AdaptiveQualityController {
   /// 距上次换档的拍数；初值给足冷却，避免起播头 30 秒就急着动。
   int _ticksSinceSwitch = 0;
 
-  /// seek 宽限剩余拍数（见 [kAdaptiveSeekGraceTicks]）。
-  int _seekGraceTicksLeft = 0;
-
   /// 每次「seek 后缓冲过」的 seek 起播之后，相邻两拍播放之间缓冲深度变化的累计
   /// （秒；key 是 seek 的登记序号）。有 key 即至少有一对读数。见
   /// [kAdaptiveSeekGraceTicks] 的「吞吐 vs 延迟」说明。
@@ -277,7 +273,6 @@ class AdaptiveQualityController {
     _quietTicks = 0;
     _healthyCacheTicks = 0;
     _ticksSinceSwitch = 0;
-    _seekGraceTicksLeft = 0;
     _clearRefillTracking();
   }
 
@@ -288,9 +283,9 @@ class AdaptiveQualityController {
     _prevPlayingCacheSeconds = null;
   }
 
-  /// 用户发起了一次 seek：随后的缓冲先按 seek 代价处理（见 [kAdaptiveSeekGraceTicks]）。
+  /// 用户发起了一次 seek：它在途期间的缓冲先按 seek 代价处理（见
+  /// [kAdaptiveSeekGraceTicks]）。
   void noteSeek() {
-    _seekGraceTicksLeft = kAdaptiveSeekGraceTicks;
     _graceSeekSerial = _tickSerial;
     _seekSerials.add(_tickSerial);
     _refillSeekSerial = _tickSerial;
@@ -308,7 +303,8 @@ class AdaptiveQualityController {
   ///
   /// [currentIndex] 是当前生效档（-1 = 原画直传）；[buffering] 是这一拍播放器是否在
   /// 缓冲；[cacheSeconds] 是缓冲深度（拿不到时传 null，升档判据就不成立）；
-  /// [cacheReachesEnd] 是缓冲是否已经铺到片尾（之后深度只会随播放减少，不反映吞吐）。
+  /// [cacheReachesEnd] 是缓冲是否已经铺到片尾（之后深度只会随播放减少，不反映吞吐）；
+  /// [seekInFlight] 是此刻播放后端是否还有一次 seek 没落地（后端的 seek 落地事件说了算）。
   ///
   /// 返回 null 表示保持不动。
   AdaptiveQualityDecision? tick({
@@ -316,19 +312,22 @@ class AdaptiveQualityController {
     required bool buffering,
     double? cacheSeconds,
     bool cacheReachesEnd = false,
+    bool seekInFlight = false,
   }) {
     _ticksSinceSwitch++;
     _tickSerial++;
 
-    // seek 引起的缓冲先按 seek 代价豁免；一旦起播（不缓冲）宽限立即结束。
+    // seek 在途期间的缓冲先按 seek 代价豁免（预算 [kAdaptiveSeekGraceTicks]）；后端一说
+    // 落地，宽限立即结束。
+    final int? graceOwner = _graceSeekSerial;
     final _WindowTick sample;
     if (!buffering) {
-      _seekGraceTicksLeft = 0;
       sample = const _WindowTick(_TickKind.clear, null);
       _recordRefillDrift(cacheReachesEnd ? null : cacheSeconds);
-    } else if (_seekGraceTicksLeft > 0) {
-      _seekGraceTicksLeft--;
-      sample = _WindowTick(_TickKind.graced, _graceSeekSerial);
+    } else if (seekInFlight &&
+        graceOwner != null &&
+        _gracedTicksOf(graceOwner) < kAdaptiveSeekGraceTicks) {
+      sample = _WindowTick(_TickKind.graced, graceOwner);
       _refillArmed = true;
       _prevPlayingCacheSeconds = null;
     } else {
@@ -401,6 +400,14 @@ class AdaptiveQualityController {
       ifAbsent: () => drift,
     );
   }
+
+  /// 窗口里已经按 [owner] 那次 seek 的代价豁免掉的拍数（它的预算用掉了多少）。
+  int _gracedTicksOf(int owner) => _window
+      .where(
+        (_WindowTick t) =>
+            t.kind == _TickKind.graced && t.graceSeekSerial == owner,
+      )
+      .length;
 
   /// 仍参与判据的 seek：登记在窗口内的，加上豁免拍仍在窗口内的（seek 本身已滑出
   /// 窗口、它的缓冲还在窗口里时，不能只算缓冲不算 seek）。
