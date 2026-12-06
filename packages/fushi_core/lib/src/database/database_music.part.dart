@@ -798,6 +798,45 @@ mixin _FushiDbMusic on _$FushiDatabase {
   // 墓碑行（[deleteMusicPlaylist]），所以「uid 已被占用」要连墓碑一起算：下次扫描不会把
   // 用户删掉的歌单再导回来。
 
+  /// 自动导入歌单 [playlistUid] 的列表文件指纹（v185 `music_playlist_file_imports`）；没有
+  /// 记录（v185 之前导入、或不是自动导入的歌单）为 null。
+  Future<MusicPlaylistFileImportRow?> getMusicPlaylistFileImport(
+    String playlistUid,
+  ) =>
+      (select(musicPlaylistFileImports)..where(
+            ($MusicPlaylistFileImportsTable t) =>
+                t.playlistUid.equals(playlistUid),
+          ))
+          .getSingleOrNull();
+
+  /// 写下（覆盖）自动导入歌单 [playlistUid] 的列表文件指纹与此刻的歌单内容摘要：导入时、
+  /// 按文件原地更新后在同一事务里调。
+  Future<void> recordMusicPlaylistFileImport({
+    required String playlistUid,
+    required int fileMtimeMs,
+    required int fileSize,
+    required String fileDigest,
+    required String entriesDigest,
+    required int at,
+  }) => into(musicPlaylistFileImports).insertOnConflictUpdate(
+    MusicPlaylistFileImportsCompanion.insert(
+      playlistUid: playlistUid,
+      fileMtimeMs: fileMtimeMs,
+      fileSize: fileSize,
+      fileDigest: fileDigest,
+      entriesDigest: entriesDigest,
+      recordedAt: at,
+    ),
+  );
+
+  /// 删掉 [playlistUid] 的列表文件指纹（歌单不再按文件跟随时）。返回删掉的行数。
+  Future<int> deleteMusicPlaylistFileImport(String playlistUid) =>
+      (delete(musicPlaylistFileImports)..where(
+            ($MusicPlaylistFileImportsTable t) =>
+                t.playlistUid.equals(playlistUid),
+          ))
+          .go();
+
   /// [playlistUid] 是否已有歌单行（含已软删的墓碑）。
   Future<bool> musicPlaylistUidTaken(String playlistUid) async =>
       await (select(musicPlaylists)..where(

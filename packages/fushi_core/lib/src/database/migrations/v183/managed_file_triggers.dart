@@ -45,6 +45,11 @@ import '../../stored_path_inventory.dart';
 /// 有声书 / 字幕书持久目录所在的区域（`StorageArea.id`，冻结的落库值）。
 const String kAudiobookPersistArea = 'audiobooks';
 
+/// 选择器副本的受管区域（`StorageArea.id`，冻结的落库值）：`<support>/imported_videos`。
+/// 视频行的 `video_path` 与 `playlist_json` 成员落在这里的是 app 从选择器临时副本收进来的
+/// 副本（不是用户原件），归属主视频行（v185，拍板台 `design-b3-d3-playlist-ledger`）。
+const String kPickedVideoCopiesArea = 'imported_videos';
+
 /// 有声书 / 字幕书持久目录在 `audiobooks` 区域下的目录名：书键（`audiobooks.book_key` /
 /// `srt_books.uid`）的 FNV-1a 32 位（UTF-8）十六进制。导入落盘（fushi_audio
 /// `AudiobookStorage.persistDirPathUnder`）与账本登记（[ManagedDerivedDir]）共用这一个
@@ -223,11 +228,15 @@ const String _kRefPathSql =
     'managed_file_refs.rel_path';
 
 /// [column] 的新值里还出现引用行那个文件的条件（见库文档：保守判据）。
+///
+/// 结果恒为 0 / 1、不为 NULL：几列的条件按 `OR` 拼起来再取 `NOT`，任何一列给出 NULL
+/// （JSON 列为 NULL 时 `instr` 是 NULL）都会让整个判据变成 NULL、该释放的引用不释放——
+/// 同一张表上有可空 JSON 账本列（`video_books.playlist_json`，v185）时就会发生。
 String _stillNamedSql(StoredPathColumn column, FushiDatabase db) {
   final String value = 'NEW."${column.of(db).name}"';
   return switch (column.shape) {
     BarePathShape() || SubtitleSourceShape() => '$value IS $_kRefPathSql',
-    _ => '(instr($value, json_quote($_kRefPathSql)) > 0)',
+    _ => '(coalesce(instr($value, json_quote($_kRefPathSql)), 0) > 0)',
   };
 }
 
@@ -452,6 +461,16 @@ List<Trigger> managedFileTriggers(FushiDatabase db) => <Trigger>[
 /// 建全部受管文件触发器（`onCreate` 与 `s01/ddl` 共用）。
 Future<void> createManagedFileTriggers(FushiDatabase db, Migrator m) async {
   for (final Trigger trigger in managedFileTriggers(db)) {
+    await m.createTrigger(trigger);
+  }
+}
+
+/// 按当前账本声明重建全部受管文件触发器（同名先删再建）。账本声明变了的台阶调它
+/// （v185：`video_books.video_path` / `playlist_json` 加了账本声明），升级库与新装库因此
+/// 是同一组触发器。幂等。
+Future<void> recreateManagedFileTriggers(FushiDatabase db, Migrator m) async {
+  for (final Trigger trigger in managedFileTriggers(db)) {
+    await db.customStatement('DROP TRIGGER IF EXISTS "${trigger.entityName}"');
     await m.createTrigger(trigger);
   }
 }
