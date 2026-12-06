@@ -1392,6 +1392,13 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // next play via applyMpvConfigToPlayer / VideoSubtitleOverlay / asb config).
   'video/Long-press speed':
       'test/media/video/video_asbplayer_config_test.dart + test/pages/video_settings_schema_guard_test.dart',
+  // 键盘长按快进键临时倍速开关：生效点在视频页 Focus.onKeyEvent 的按键状态机，
+  // harness 设置页里没有播放页（且播放页要真实 libmpv）。由纯函数状态机逐条单测 +
+  // config 往返（默认开 / 旧档回落）+ 页内接线源码守卫（开关门住按下沿、follow-up
+  // 排在主通道前、进入 / 恢复走共用临时倍速）咬住。
+  'video/Hold → for temporary speed':
+      'test/media/video/video_seek_forward_tap_hold_test.dart + '
+      'test/media/video/video_asbplayer_config_test.dart',
   'video/Seek seconds':
       'test/media/video/video_asbplayer_config_test.dart + test/media/video/video_seek_relative_test.dart',
   // 第二档「长步进」秒数：消费点是视频页 Shift+←/→ 快捷键、控制条长步进按钮与
