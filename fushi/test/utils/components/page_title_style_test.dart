@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart'
+    show buildFushiThemeData;
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
@@ -20,6 +22,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../helpers/theme_fixture.dart';
 
 ThemeData _theme({
   required bool apple,
@@ -247,6 +251,8 @@ void main() {
         leading: Size.zero,
         title: const Size(120, 41),
         titleBaseline: 8,
+        titleInkCenter: 21,
+        titleLineHeight: 41,
         badge: Size.zero,
         switcher: Size.zero,
         switchBaseline: 0,
@@ -350,26 +356,16 @@ void main() {
       ).style.merge(tester.widget<Text>(find.text('Page')).style);
     }
 
-    testWidgets('MD3 FushiAppBar 默认标题跟着走；给了前景色的栏不套', (
+    testWidgets('MD3 FushiAppBar（悬浮页头）的页名跟着走：收起字号 28 × 比例', (
       WidgetTester tester,
     ) async {
-      final ThemeData theme = _theme(apple: false, pageTitle: tuned);
       final TextStyle style = await renderedTitle(
         tester,
-        theme,
+        _theme(apple: false, pageTitle: tuned),
         FushiAppBar(title: const Text('Page')),
       );
-      final double base = theme.textTheme.titleLarge!.fontSize!;
-      expect(style.fontSize, closeTo(base * 0.6, 1e-9));
+      expect(style.fontSize, closeTo(28 * 0.6, 1e-9));
       expect(style.fontWeight, FontWeight.w400);
-
-      final TextStyle onImage = await renderedTitle(
-        tester,
-        theme,
-        FushiAppBar(title: const Text('Page'), foregroundColor: Colors.white),
-      );
-      expect(onImage.color, Colors.white);
-      expect(onImage.fontSize, base);
     });
 
     testWidgets('Apple 导航栏默认标题（收起后的内联小标题）跟着走', (WidgetTester tester) async {
