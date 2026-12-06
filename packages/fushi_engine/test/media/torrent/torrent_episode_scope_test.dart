@@ -17,6 +17,7 @@ NyaaTorrent _torrent(String title) => NyaaTorrent(
   categoryId: '',
   trusted: false,
   remake: false,
+  pubDate: null,
 );
 
 void main() {
