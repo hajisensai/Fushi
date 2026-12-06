@@ -33,7 +33,7 @@ import 'package:fushi/src/reader/highlight_stroke_preview.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/reader_bookmark_logic.dart';
 import 'package:fushi/src/reader/reader_navigation_widgets.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
 import 'package:fushi/src/reader/reader_settings_preview.dart';
 import 'package:fushi/src/reader/reader_settings_side_dialog.dart';
@@ -886,21 +886,30 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                     tokens.spacing.page,
                     tokens.spacing.gap / 2,
                   ),
-                  child: ReaderPanelTabs(
-                    key: const ValueKey<String>('fushi_nav_tabs'),
-                    controller: controller,
-                    tabs: <ReaderPanelTab>[
-                      for (final _ReaderNavTab tab in _navTabs)
-                        ReaderPanelTab(
-                          key: ValueKey<String>('reader-nav-tab-${tab.name}'),
-                          label: _navTabLabel(tab),
-                          icon: switch (tab) {
-                            _ReaderNavTab.contents => FushiIcons.toc,
-                            _ReaderNavTab.favorites => FushiIcons.star,
-                            _ReaderNavTab.search => FushiIcons.search,
-                          },
-                        ),
-                    ],
+                  // 页签按值受控（值 = 页序号）：选中段跟随 TabController（横滑
+                  // 翻页回写），点段 animateTo，页面仍由下方 TabBarView 跟手切换。
+                  child: ListenableBuilder(
+                    listenable: controller,
+                    builder: (BuildContext context, _) => ReaderPanelTabs<int>(
+                      key: const ValueKey<String>('fushi_nav_tabs'),
+                      padding: EdgeInsets.zero,
+                      selected: controller.index,
+                      onChanged: controller.animateTo,
+                      tabs: <ReaderPanelTab<int>>[
+                        for (final (int i, _ReaderNavTab tab)
+                            in _navTabs.indexed)
+                          ReaderPanelTab<int>(
+                            value: i,
+                            key: ValueKey<String>('reader-nav-tab-${tab.name}'),
+                            label: _navTabLabel(tab),
+                            icon: switch (tab) {
+                              _ReaderNavTab.contents => FushiIcons.toc,
+                              _ReaderNavTab.favorites => FushiIcons.star,
+                              _ReaderNavTab.search => FushiIcons.search,
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
             ],
@@ -2005,7 +2014,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
           SizedBox(height: tokens.spacing.gap * 2),
           ReaderPanelSectionLabel(
             t.book_search_results(n: _searchResults.length),
-            trailing: '「$_searchResultsQuery」',
+            trailing: Text('「$_searchResultsQuery」'),
           ),
           ConstrainedBox(
             // 导航侧板的「搜索」是独立分页，结果直接随页滚动；窄窗 sheet 里搜索与
@@ -2094,7 +2103,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       SizedBox(height: tokens.spacing.gap * 2),
       ReaderPanelSectionLabel(
         t.book_search_results(n: found.total),
-        trailing: '「$_searchResultsQuery」',
+        trailing: Text('「$_searchResultsQuery」'),
       ),
       if (found.truncated)
         Padding(
@@ -2161,9 +2170,11 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
           ReaderPanelSectionLabel(
             t.jump_to_char,
             trailing: hasProgress
-                ? t.reader_nav_progress_chars(
-                    current: count.format(current),
-                    total: count.format(total),
+                ? Text(
+                    t.reader_nav_progress_chars(
+                      current: count.format(current),
+                      total: count.format(total),
+                    ),
                   )
                 : null,
           )
@@ -3384,21 +3395,14 @@ class _InBookSearchResultRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 引文卡：上标章名、正文命中词高亮（[readerHighlightSpans]），整卡可点、
+    // 引文卡：上标章名、正文命中词高亮（[ReaderQuoteCard.highlight]），整卡可点、
     // 焦点可遍历（登记为 reader-search-result 可激活目标）。
     return ReaderQuoteCard(
       overline: chapterLabel,
-      quote: Text.rich(
-        readerHighlightSpans(
-          context,
-          text: text,
-          start: matchStart,
-          end: matchEnd,
-        ),
-        key: const ValueKey<String>('reader_search_result_text'),
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-      ),
+      text: text,
+      highlight: TextRange(start: matchStart, end: matchEnd),
+      textKey: const ValueKey<String>('reader_search_result_text'),
+      maxLines: 3,
       onTap: onTap,
       focusIdPrefix: 'reader-search-result',
     );
@@ -3478,8 +3482,9 @@ class _InBookFavoriteRow extends StatelessWidget {
     // 重复，已移除）；右下 播放 / 复制 / 删除。
     return ReaderQuoteCard(
       key: ValueKey<String>('in_book_favorite_${favorite.id}'),
-      accent: color,
-      quote: Text(favorite.text, maxLines: 6, overflow: TextOverflow.ellipsis),
+      railColor: color,
+      text: favorite.text,
+      maxLines: 6,
       meta: metaLabel,
       onTap: onJump,
       focusIdPrefix: 'reader-favorite',
@@ -3562,7 +3567,8 @@ class _InBookBookmarkRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ReaderQuoteCard(
-      quote: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      text: title,
+      maxLines: 2,
       meta: meta,
       onTap: onJump,
       focusIdPrefix: 'reader-bookmark',

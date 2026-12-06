@@ -10,7 +10,7 @@ import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -103,7 +103,7 @@ void main() {
         .widget<ReaderQuoteCard>(
           find.byKey(const ValueKey<String>('in_book_favorite_hl_recolor')),
         )
-        .accent!;
+        .railColor!;
     expect(accent(), isNot(const Color(0xFFFF4081)));
 
     final Finder pink = find.byKey(

@@ -64,8 +64,8 @@ import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart'
-    show ReaderQuoteCard, readerHighlightSpans;
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
+    show ReaderQuoteCard;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -1592,16 +1592,11 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
       child: ReaderQuoteCard(
         key: ValueKey<String>('music-search-lyric-hit-$i'),
         overline: '${hit.title} · ${_clockOf(hit.pos)}',
-        quote: Text.rich(
-          readerHighlightSpans(
-            context,
-            text: hit.text,
-            start: h?.start ?? 0,
-            end: h == null ? 0 : h.start + h.length,
-          ),
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
+        text: hit.text,
+        highlight: h == null
+            ? null
+            : TextRange(start: h.start, end: h.start + h.length),
+        maxLines: 3,
         focusIdPrefix: 'music-search-lyric-hit',
         onTap: widget.onLyricHit == null
             ? null

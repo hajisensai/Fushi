@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_subtitle_list_layout.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart'
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
     show ReaderBadgeShape, ReaderShapeBadge;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
