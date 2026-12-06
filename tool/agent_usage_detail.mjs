@@ -365,7 +365,7 @@ export function aggregateDetail(dirs, days, now = Date.now(), { showProjects = D
   }
   const top = (m) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
   const out = [];
-  for (const day of [...rowsByDay.keys()].sort()) {
+  for (const day of [...rowsByDay.keys()].sort((a, b) => a.localeCompare(b))) {
     let rows = [...rowsByDay.get(day).values()];
     if (rows.length > MAX_DETAIL_ROWS) {
       // 行数超限：留新计算最多的，其余按 harness × 模型 × 身份并到项目「(其它)」。

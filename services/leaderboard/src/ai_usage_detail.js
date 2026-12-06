@@ -13,7 +13,7 @@
 // 身份（agent，迁移 0031）：main 主会话；子代理是它的类型（scout / worker / reviewer …），workflow 里的带 wf: 前缀；
 //   unknown 子任务但不知道类型；* 是 0031 之前上传的会话行（主 / 子混在一行，重传后消失）。
 
-import { HttpError, utcDateKey } from './util.js';
+import { HttpError, compareText, utcDateKey } from './util.js';
 import { spend } from './budget.js';
 import { MODEL_RE } from './ai_usage.js';
 import { esc } from './pages.js';
@@ -397,10 +397,9 @@ const SORT_VALUE = {
 
 /** 身份排序：主会话在前，其余按显示名（同类型的普通版和 workflow 版挨着）。 */
 const agentOrder = (a, b) => {
-  if (a === 'main' || b === 'main') return a === b ? 0 : a === 'main' ? -1 : 1;
-  const x = agentLabel(a);
-  const y = agentLabel(b);
-  return x < y ? -1 : x > y ? 1 : 0;
+  if (a === b) return 0;
+  if (a === 'main' || b === 'main') return a === 'main' ? -1 : 1;
+  return compareText(agentLabel(a), agentLabel(b));
 };
 
 /**
@@ -412,10 +411,10 @@ const agentOrder = (a, b) => {
  */
 export function buildUsageView(allRows, allSessions, prices, q) {
   const options = {
-    src: [...new Set(allRows.map((r) => r.source))].sort(),
-    h: [...new Set(allRows.map((r) => r.harness))].sort(),
-    p: [...new Set(allRows.map((r) => r.project))].sort(),
-    m: [...new Set(allRows.map((r) => r.model))].sort(),
+    src: [...new Set(allRows.map((r) => r.source))].sort(compareText),
+    h: [...new Set(allRows.map((r) => r.harness))].sort(compareText),
+    p: [...new Set(allRows.map((r) => r.project))].sort(compareText),
+    m: [...new Set(allRows.map((r) => r.model))].sort(compareText),
     a: [...new Set(allRows.map((r) => r.agent))].sort(agentOrder),
   };
   const match = (r, kind) => (!q.src || r.source === q.src) && (!q.h || r.harness === q.h)
@@ -463,7 +462,7 @@ export function buildUsageView(allRows, allSessions, prices, q) {
     series = TOKEN_PARTS.filter((k) => (trend.get(k)?.total || 0) > 0)
       .map((key) => ({ key, color: TOKEN_PARTS.indexOf(key), total: trend.get(key).total, values: days.map((d) => trend.get(key).days.get(d) || 0) }));
   } else {
-    const ranked = [...trend.entries()].sort((a, b) => b[1].total - a[1].total || (a[0] < b[0] ? -1 : 1));
+    const ranked = [...trend.entries()].sort((a, b) => b[1].total - a[1].total || compareText(a[0], b[0]));
     const head = ranked.slice(0, DETAIL_LIMITS.trendSeries);
     const tail = ranked.slice(DETAIL_LIMITS.trendSeries);
     series = head.map(([key, t], i) => ({ key, color: i, total: t.total, values: days.map((d) => t.days.get(d) || 0) }));
@@ -540,8 +539,8 @@ export function buildUsageView(allRows, allSessions, prices, q) {
   const sortBy = SORT_VALUE[q.sort];
   const sign = q.dir === 'asc' ? -1 : 1;
   const table = [...dims.entries()].map(([key, a]) => ({ key, ...a, hitRate: hitRate(a) }))
-    .sort((a, b) => sign * (sortBy(b) - sortBy(a)) || b.fresh - a.fresh || (a.key < b.key ? -1 : 1));
-  const models = [...new Set(rows.map((r) => r.model))].sort();
+    .sort((a, b) => sign * (sortBy(b) - sortBy(a)) || b.fresh - a.fresh || compareText(a.key, b.key));
+  const models = [...new Set(rows.map((r) => r.model))].sort(compareText);
   return {
     q, options, days, series, table, cold, fat, lastUpload,
     sessions: sessionList, sessionCount: sess.length, sessionCost: sess.reduce((t, x) => t + x.cost, 0),
