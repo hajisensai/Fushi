@@ -248,7 +248,7 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
 
   /// 本帧发生过滚动位移。**这是唯一的压制位**——覆盖三条路径：Flutter 默认滚轮
   /// （同一次事件处理里把 Start/Update/End 全发完）、拖拽滚动、以及
-  /// `SmoothWheelScrollScope` 的 140ms 补间（走 `DrivenScrollActivity`，每帧一条
+  /// `SmoothWheelScrollScope` 的滑行补间（kDesktopWheelScrollDuration）（走 `DrivenScrollActivity`，每帧一条
   /// ScrollUpdate）。
   ///
   /// 置位与落位写在同一处（[_onScrollNotification]）：落位若挂在 build 里，
@@ -293,7 +293,7 @@ class _FushiHoverLiftState extends State<FushiHoverLift>
   /// Scaffold 的 observer 下、被 `TickerMode` 冻住的惯性滚动永远发不出 ScrollEnd。
   /// 拿一个「开始了就置 true、只靠 End 落下」的位当判据，命中即整片卡的悬停放大**永久**
   /// 失效。而按帧位判本来就更准：ScrollStart 那一刻还没有任何位移，第一条 ScrollUpdate
-  /// 才是真的滚起来了；`SmoothWheelScrollScope` 的 140ms 补间走 `DrivenScrollActivity`，
+  /// 才是真的滚起来了；`SmoothWheelScrollScope` 的滑行补间（kDesktopWheelScrollDuration）走 `DrivenScrollActivity`，
   /// 每帧都发 ScrollUpdate，同样被这一位盖住。
   bool get _lifted =>
       widget.enabled && (widget.forceLifted || (_pointerOver && !_moved));
