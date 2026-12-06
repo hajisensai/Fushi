@@ -3,7 +3,7 @@ function normalizeDictMediaPath(raw) {
 }
 
 /* 拍板台 design-popup-svg-mono-tint：词典单色 SVG 外字按当前文字色着色。<img> 里的 SVG 改不了
-   fill，CSS mask-image 又会因 image:// 跨源被拦（BUG-5650），所以着色交给宿主：页面在 .svg 的
+   fill，CSS mask-image 又会因 image:// 跨源被拦（BUG-5901），所以着色交给宿主：页面在 .svg 的
    媒体 URL 上带 ink=<rrggbb>，宿主取字节时判定 SVG 是否单色，单色的换成 ink，多色的原样返回
    （Dart 单一出口 DictionaryMediaRequest.finish / 扩展端点同一个 inkDictionaryMedia）。
    ink 取弹窗词条容器的计算文字色，每次渲染算一次（renderPopup / updatePopupIncremental 清缓存）：
