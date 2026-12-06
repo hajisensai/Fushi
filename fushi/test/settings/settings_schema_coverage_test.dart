@@ -295,6 +295,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 设置页 harness 里没有展开的悬浮球。行为由 floating_ball_labels_test 咬住。
   'floatingBall/Show button labels':
       'test/floating_ball/floating_ball_labels_test.dart',
+  // 悬浮球「大小」「不透明度」：生效点在应用内悬浮球本体，设置页 harness 里没有球。
+  // 球径 / 收起态不透明度驱动球面、偏好读写与夹值由 floating_ball_size_opacity_test 咬住。
+  'floatingBall/Ball size':
+      'test/floating_ball/floating_ball_size_opacity_test.dart',
+  'floatingBall/Ball opacity':
+      'test/floating_ball/floating_ball_size_opacity_test.dart',
   // 「跳转记录」顶栏图标开关（小说 / 漫画 / 视频三页共用，页面现读 jumpHistoryToolbar）：
   // 生效点在阅读 / 播放页顶栏，harness 设置页里没有这些页。行为由三页各自的专项测试咬住。
   'floatingBall/Jump history':
