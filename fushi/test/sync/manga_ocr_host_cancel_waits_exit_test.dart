@@ -18,6 +18,7 @@ import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 每次 [ocrFolder] 起一个挂着不结束的任务；取消订阅的 Future 等 [exit] 才完成
 /// （生产实现里是整卷 isolate 退出）。
@@ -458,7 +459,7 @@ void main() {
         service: service,
         jobRoot: Directory(p.join(tmpRoot.path, 'jobs')),
       );
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: Directory(p.join(tmpRoot.path, 'sync')).path,
         port: 0,
         token: 'tok',

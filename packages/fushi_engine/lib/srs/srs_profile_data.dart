@@ -6,10 +6,11 @@
 /// 都是不针对单个副本的库级命令。
 library;
 
-import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
+import 'package:fushi_core/fushi_core.dart' show parseContract;
+import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一个 profile 在本机 srs.db 里的规模。
 class SrsProfileFootprint {
@@ -69,16 +70,17 @@ typedef SrsStoredProfiles = ({List<String> uids, int? orphanSweptAt});
 
 Future<Map<String, Object?>> _run(
   SrsCore core,
-  Map<String, Object?> request, {
+  SrsKernelOp op, [
+  Map<String, Object?> args = const <String, Object?>{},
   List<Uint8List> blobs = const <Uint8List>[],
-}) {
+]) {
   final int address = core.address;
   final String? libraryPath = core.libraryPath;
-  return Isolate.run<Map<String, Object?>>(
+  return runIsolateWithRoots<Map<String, Object?>>(
     () => SrsCore.fromAddress(
       address,
       libraryPath: libraryPath,
-    ).sync2(request, blobs: blobs).map,
+    ).sync2(op, args, blobs).map,
   );
 }
 
@@ -87,8 +89,7 @@ Future<SrsProfileFootprint> srsProfileFootprint(
   SrsCore core,
   String profileUid,
 ) async => SrsProfileFootprint.fromJson(
-  await _run(core, <String, Object?>{
-    'op': 'profile_footprint',
+  await _run(core, SrsKernelOp.profileFootprint, <String, Object?>{
     'profile': profileUid,
   }),
 );
@@ -104,8 +105,7 @@ Future<SrsProfileFootprint> srsPurgeProfileRows(
   String profileUid, {
   String? collection,
 }) async => SrsProfileFootprint.fromJson(
-  await _run(core, <String, Object?>{
-    'op': 'profile_purge',
+  await _run(core, SrsKernelOp.profilePurge, <String, Object?>{
     'profile': profileUid,
     'collection': ?collection,
   }),
@@ -113,9 +113,11 @@ Future<SrsProfileFootprint> srsPurgeProfileRows(
 
 /// srs.db 里出现过数据的全部 uid（找无主数据用）。
 Future<SrsStoredProfiles> srsStoredProfiles(SrsCore core) async {
-  final Map<String, Object?> m = await _run(core, const <String, Object?>{
-    'op': 'profile_uids',
-  });
+  final Map<String, Object?> m = await _run(
+    core,
+    SrsKernelOp.profileUids,
+    const <String, Object?>{},
+  );
   return (
     uids: <String>[
       for (final Object? u
@@ -142,12 +144,11 @@ Future<SrsOrphanSweepRest> srsFinishOrphanSweep(
   required Iterable<String> keep,
   required bool mark,
 }) async {
-  final Map<String, Object?> m = await _run(core, <String, Object?>{
-    'op': 'orphan_sweep_done',
-    'now': nowMs,
-    'keep': keep.toList(),
-    'mark': mark,
-  });
+  final Map<String, Object?> m = await _run(
+    core,
+    SrsKernelOp.orphanSweepDone,
+    <String, Object?>{'now': nowMs, 'keep': keep.toList(), 'mark': mark},
+  );
   return (
     metaUids: <String>[
       for (final Object? u
@@ -174,13 +175,11 @@ Future<SrsProfileMergeFinish> srsFinishProfileMerge(
   required String to,
   required int nowMs,
 }) async {
-  final Map<String, Object?> r = await _run(core, <String, Object?>{
-    'op': 'profile_merge_commit',
-    'profile': to,
-    'from': from,
-    'to': to,
-    'now': nowMs,
-  });
+  final Map<String, Object?> r = await _run(
+    core,
+    SrsKernelOp.profileMergeCommit,
+    <String, Object?>{'profile': to, 'from': from, 'to': to, 'now': nowMs},
+  );
   return (folded: r['folded'] == true, outcome: r['outcome'] as String?);
 }
 
@@ -206,15 +205,18 @@ Future<Set<String>> srsEditMetaSet(
   String? add,
   String? remove,
 }) async {
-  final Map<String, Object?> r = await _run(core, <String, Object?>{
-    'op': 'meta_set_edit',
-    'set': set.wire,
-    'add': ?add,
-    'remove': ?remove,
-  });
-  return <String>{
-    for (final Object? v
-        in (r['values'] as List<Object?>?) ?? const <Object?>[])
-      v! as String,
-  };
+  final Map<String, Object?> r = await _run(
+    core,
+    SrsKernelOp.metaSetEdit,
+    <String, Object?>{'set': set.wire, 'add': ?add, 'remove': ?remove},
+  );
+  return parseContract(
+    'meta_set_edit',
+    r,
+    (reply) => <String>{
+      for (final Object? v
+          in (reply['values'] as List<Object?>?) ?? const <Object?>[])
+        v! as String,
+    },
+  );
 }

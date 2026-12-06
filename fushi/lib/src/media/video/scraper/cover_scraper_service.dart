@@ -20,7 +20,11 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show DatabaseWorkCancelledException, DatabaseWorkToken, VideoBookRow;
+    show
+        DatabaseWorkCancelledException,
+        DatabaseWorkToken,
+        VideoBookRow,
+        rootRegistry;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
@@ -119,7 +123,7 @@ class CoverScraperService {
     VideoBookRow book, {
     required bool requireBatchEligibility,
   }) async {
-    final String path = book.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(book.videoPath);
     if (path.isEmpty || _isRemotePath(path)) {
       return const ScrapeNotEligible('remote-or-empty-path');
     }
@@ -139,7 +143,10 @@ class CoverScraperService {
             (await _coverMeta.getFresh(book.bookUid))?.origin ??
             CoverOrigin.autoFrame;
         final bool becameCollectionMember =
-            (await _repo.multiMemberCollectionIds())[book.bookUid] != null;
+            (await _repo.multiMemberCollectionIds(
+              forVideos: <String>[book.bookUid],
+            ))[book.bookUid] !=
+            null;
         if (origin != CoverOrigin.autoFrame || becameCollectionMember) {
           return ScrapeSkippedProtected(origin);
         }
@@ -151,7 +158,7 @@ class CoverScraperService {
         const CoverMeta(origin: CoverOrigin.sidecar),
       );
       final String coverPath = await _copySidecarCover(poster, book.bookUid);
-      await _repo.updateCover(book.bookUid, coverPath);
+      await _repo.updateCover(book.bookUid, rootRegistry.toStored(coverPath));
       return ScrapeApplied(coverPath: coverPath);
     });
   }
@@ -160,12 +167,15 @@ class CoverScraperService {
   /// 多成员合集中的子篇均保持不动。
   Stream<BatchScrapeProgress> scrapeLibrary(List<VideoBookRow> books) async* {
     final Map<String, int> memberCollectionIds = await _repo
-        .multiMemberCollectionIds();
+        .multiMemberCollectionIds(
+          forVideos: books.map((VideoBookRow b) => b.bookUid),
+        );
     for (int index = 0; index < books.length; index++) {
       final VideoBookRow book = books[index];
       ScrapeOutcome outcome;
       try {
-        if (book.videoPath.isEmpty || _isRemotePath(book.videoPath)) {
+        if (rootRegistry.localPathOrEmpty(book.videoPath).isEmpty ||
+            _isRemotePath(rootRegistry.localPathOrEmpty(book.videoPath))) {
           outcome = const ScrapeNotEligible('remote-or-empty-path');
         } else {
           final CoverMeta? meta = await _coverMeta.get(book.bookUid);

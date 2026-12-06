@@ -10,6 +10,7 @@ import 'package:fushi/src/mining/galgame_library.dart' show GalgameEntry;
 import 'package:fushi/src/pages/implementations/games_library_page.dart'
     show isGameCollectionMemberVisible;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
@@ -32,7 +33,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/tmp/$key.epub',
-          extractDir: '/tmp',
+          extractDir: rootRegistry.toStored('/tmp'),
           chapterCount: 1,
           chaptersJson: '["a"]',
           importedAt: 0,
@@ -176,7 +177,9 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>('video/local$ep'),
             title: Value<String>('Frieren - 0$ep'),
-            videoPath: Value<String>('/anime/Frieren/Frieren - 0$ep.mkv'),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored('/anime/Frieren/Frieren - 0$ep.mkv'),
+            ),
           ),
         );
       }
@@ -196,7 +199,9 @@ void main() {
     tearDown(() => db.close());
 
     Future<int> visibleCount({required bool online}) async {
-      final List<VideoBookRow> local = await repo.listForShelf();
+      final List<VideoBookRow> local = await VideoLibraryProjection.of(
+        db,
+      ).rows();
       final List<RemoteVideoInfo> remote = online
           ? remoteList
           : const <RemoteVideoInfo>[];
@@ -229,7 +234,7 @@ void main() {
           await loadCollectionEpisodeSlots(
             repository: repo,
             collectionId: col,
-            loadRemoteVideos: () async => remoteList,
+            loadRemoteMembers: (List<String> ids) async => remoteList,
           );
       expect(slots.length, 3);
       expect(await visibleCount(online: true), slots.length);

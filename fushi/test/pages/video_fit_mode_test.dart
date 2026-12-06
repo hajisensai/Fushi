@@ -105,7 +105,7 @@ void main() {
       reason: 'windowed fit must no longer be hard-coded to cover',
     );
     // Pref read on init + setter for the picker callback.
-    expect(src, contains('appModel.videoFitMode'));
+    expect(src, contains('appModel.prefsRepo.videoFitMode'));
     expect(src, contains('_setVideoFitMode'));
   });
 }

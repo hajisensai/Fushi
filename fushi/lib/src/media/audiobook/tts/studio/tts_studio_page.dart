@@ -52,8 +52,6 @@ import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
@@ -63,7 +61,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -71,11 +68,11 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 export 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 
@@ -278,7 +275,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     );
     final Audiobook? existing = await AudiobookRepository(
       db,
-    ).findByBookKey(widget.bookKey);
+    ).registrationForBook(widget.bookKey);
     final TtsCastBundle bundle = await _loadCastBundle();
     final int unvoiced = await _loadUnvoicedCount();
     if (!mounted) return;
@@ -320,7 +317,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             : sections;
         _planning = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.buildPlan', e, stack);
       if (!mounted || generation != _planGeneration) return;
       setState(() {
@@ -362,22 +359,36 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     );
   }
 
-  Future<void> _pickPreset() async {
-    final String? picked = await showFushiChoiceDialog<String>(
-      context: context,
-      title: t.audiobook_studio_voice,
-      icon: FushiIcons.voice,
-      selected: _presetId,
-      options: <FushiChoiceOption<String>>[
+  /// 声音选择弹窗的候选（声音预设 + 声音包）。
+  List<FushiChoiceOption<String>> get _voiceOptions =>
+      <FushiChoiceOption<String>>[
         for (final TtsVoicePreset p in _presets)
           FushiChoiceOption<String>(
             value: p.id,
             label: _presetName(p),
             subtitle: ttsProviderLabel(p.providerId),
           ),
-      ],
+      ];
+
+  /// 声音选择弹窗里的「添加声音」：加完重读清单，返回仍在清单里的新声音 id。
+  Future<String?> _addVoice() async {
+    final String? id = await addTtsVoiceFromPicker(context, _tts);
+    if (!mounted) return null;
+    setState(_reloadPresets);
+    return id != null && _presets.any((TtsVoicePreset p) => p.id == id)
+        ? id
+        : null;
+  }
+
+  Future<void> _pickPreset() async {
+    final String? picked = await showTtsVoicePickDialog(
+      context: context,
+      title: t.audiobook_studio_voice,
+      selected: _presetId,
+      options: _voiceOptions,
+      onAdd: _addVoice,
     );
-    if (picked == null || picked == _presetId || !mounted) return;
+    if (picked == null || !mounted) return;
     setState(() => _presetId = picked);
   }
 
@@ -628,7 +639,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     } on TtsCastAnnotateFailure catch (failure) {
       _annotateFailureCode = failure.code;
       _annotateFailureText = ttsCastAnnotateFailureText(failure);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.annotate', e, stack);
       _annotateFailureCode = 'internal';
       _annotateFailureText = t.audiobook_studio_cast_failed(
@@ -666,10 +677,10 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   }
 
   Future<void> _pickCastVoice(String speaker) async {
-    final String? picked = await showFushiChoiceDialog<String>(
+    final String? picked = await showTtsVoicePickDialog(
       context: context,
       title: ttsCastSpeakerLabel(speaker),
-      icon: FushiIcons.voice,
+      onAdd: _addVoice,
       message: _series == null
           ? null
           : '${t.audiobook_studio_voice_scope}: ${_voiceScope == TtsVoiceScope.series ? t.audiobook_studio_voice_scope_series : t.audiobook_studio_voice_scope_book}',
@@ -680,12 +691,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
           label: t.audiobook_studio_cast_default_voice,
           subtitle: _preset == null ? null : _presetName(_preset!),
         ),
-        for (final TtsVoicePreset p in _presets)
-          FushiChoiceOption<String>(
-            value: p.id,
-            label: _presetName(p),
-            subtitle: ttsProviderLabel(p.providerId),
-          ),
+        ..._voiceOptions,
       ],
     );
     if (picked == null || !mounted || _castLocked) return;
@@ -796,14 +802,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       title: t.audiobook_studio_retry_voices,
       message: t.audiobook_studio_retry_voices_hint,
       initial: current.toSet(),
-      options: <FushiChoiceOption<String>>[
-        for (final TtsVoicePreset p in _presets)
-          FushiChoiceOption<String>(
-            value: p.id,
-            label: _presetName(p),
-            subtitle: ttsProviderLabel(p.providerId),
-          ),
-      ],
+      options: _voiceOptions,
     );
     if (picked == null || !mounted) return;
     // 已有的保持原顺序，新勾的按声音列表顺序接在后面。
@@ -960,7 +959,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             ? t.audiobook_studio_no_voice
             : ttsRenderFailureText(e.code),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.backfill', e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
     }
@@ -979,14 +978,8 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
         builder: (_) => TtsUnvoicedPage(
           load: _unvoicedViews,
           backfill: _backfill,
-          voiceOptions: () => <FushiChoiceOption<String>>[
-            for (final TtsVoicePreset p in _presets)
-              FushiChoiceOption<String>(
-                value: p.id,
-                label: _presetName(p),
-                subtitle: ttsProviderLabel(p.providerId),
-              ),
-          ],
+          voiceOptions: () => _voiceOptions,
+          onAddVoice: _addVoice,
           retryVoicesSummary: () => _retryVoicesSummary,
           onEditRetryVoices: _editRetryVoices,
         ),
@@ -1211,7 +1204,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       if (failure.code != TtsFailureCode.cancelled) {
         FushiToast.show(msg: ttsFailureText(failure));
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.preview', e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
     } finally {
@@ -1380,9 +1373,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-        final double inset = isGlassDesign(context)
-            ? GlassSettingsRenderer.detailHorizontalInset(context)
-            : tokens.spacing.page;
+        final double inset = settingsDetailHorizontalInset(context);
         final bool roomy = constraints.maxWidth >= 600;
         final List<Widget> slivers = switch (_step) {
           TtsStudioStep.content => _contentSlivers(context),
@@ -1627,9 +1618,8 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
               subtitle: _voiceUsable
                   ? ttsProviderLabel(preset.providerId)
                   : t.audiobook_tts_voice_incomplete,
-              onTap: _presets.length > 1
-                  ? () => unawaited(_pickPreset())
-                  : null,
+              // 只有一个声音时也能点开：弹窗末尾有「添加声音」。
+              onTap: () => unawaited(_pickPreset()),
             ),
           AdaptiveSettingsRow(
             key: const ValueKey<String>('tts-studio-voice-settings'),
@@ -1637,7 +1627,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             showIcon: true,
             title: t.audiobook_tts_voice_settings,
             onTap: () => unawaited(_openVoiceSettings()),
-            trailing: _chevron(context),
+            trailing: const FushiRowChevron(),
           ),
         ],
       ),
@@ -1717,14 +1707,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     onSelectedChaptersOnly: _revealChapters,
   );
 
-  Widget _chevron(BuildContext context) => isGlassDesign(context)
-      ? const FushiAppleChevron()
-      : FushiIcon(
-          FushiIcons.chevronRight,
-          size: 20,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        );
-
   // ② 角色与配音：标注控制 + 旁白 / 不明 / 待复核入口 + 角色表。
 
   List<Widget> _castSlivers(BuildContext context, {required bool table}) {
@@ -1744,7 +1726,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       speakers,
     );
     final int reviewCount = _cast.reviewCount;
-    final Widget chevron = _chevron(context);
+    const Widget chevron = FushiRowChevron();
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return <Widget>[
       _box(_seriesSection(context)),
@@ -1944,7 +1926,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
           title: series == null ? t.audiobook_studio_series_none : series.title,
           subtitle: t.audiobook_studio_series_link,
           onTap: _castLocked ? null : () => unawaited(_linkSeries()),
-          trailing: _chevron(context),
+          trailing: const FushiRowChevron(),
         ),
         if (series != null)
           AdaptiveSettingsSegmentedRow<TtsVoiceScope>(
@@ -1979,7 +1961,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             title: t.tts_substitutions_title,
             subtitle: castSubstitutionsSummary(series.substitutions),
             onTap: _castLocked ? null : () => unawaited(_editSubstitutions()),
-            trailing: _chevron(context),
+            trailing: const FushiRowChevron(),
           ),
         if (series != null)
           AdaptiveSettingsRow(
@@ -2188,7 +2170,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   List<Widget> _generateSlivers(BuildContext context) {
     final TtsVoicePreset? preset = _preset;
     final ({int sentences, int chars}) totals = _selectedTotals;
-    final Widget chevron = _chevron(context);
+    const Widget chevron = FushiRowChevron();
     return <Widget>[
       _box(
         AdaptiveSettingsSection(
@@ -2322,7 +2304,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
                 title: t.audiobook_studio_unvoiced_count(n: _unvoicedCount),
                 subtitle: t.audiobook_studio_unvoiced_hint,
                 onTap: () => unawaited(_openUnvoiced()),
-                trailing: _chevron(context),
+                trailing: const FushiRowChevron(),
               ),
             ],
           ),

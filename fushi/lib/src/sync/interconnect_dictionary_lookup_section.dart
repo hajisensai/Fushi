@@ -6,6 +6,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:material_ui/material_ui.dart';
 
 // 「配对与设备」里每台已配对 host 的「用这台服务器查词典」行（设计稿 3）：开关 +
@@ -13,25 +14,38 @@ import 'package:material_ui/material_ui.dart';
 // （[FushiClientUrl.lookupEnabled]），同一台 host 的全部地址一起改；只影响远端查词
 // 与服务器词典目录，同步 / 配置传输等互联用途不受影响。
 
-/// 把 [hostId]（[remoteDictionaryHostIdOf] 口径）这台 host 的**全部地址**的
+/// 把 [hostId]（[HostIdentity.key]）这台 host 的**全部地址**的
 /// 「用它查词典」改成 [enabled]，其余地址原样（经 `copyWith`，指纹 / 令牌 / 学习标记
-/// 都保留）。没有变化时原样返回 [urls]。
+/// 都保留）。没有变化时原样返回 [urls]。地址按 [HostIdentity.of] 归到 host。
 List<FushiClientUrl> withInterconnectHostLookupEnabled(
   List<FushiClientUrl> urls,
   String hostId,
   bool enabled,
 ) {
+  final HostIdentityBook<FushiClientUrl> book =
+      HostIdentityBook<FushiClientUrl>(urls);
+  bool ofHost(FushiClientUrl u) => book.identityOf(u)?.key == hostId;
   if (!urls.any(
-    (FushiClientUrl u) =>
-        remoteDictionaryHostIdOf(u) == hostId && u.lookupEnabled != enabled,
+    (FushiClientUrl u) => ofHost(u) && u.lookupEnabled != enabled,
   )) {
     return urls;
   }
   return <FushiClientUrl>[
     for (final FushiClientUrl u in urls)
-      remoteDictionaryHostIdOf(u) == hostId
-          ? u.copyWith(lookupEnabled: enabled)
-          : u,
+      ofHost(u) ? u.copyWith(lookupEnabled: enabled) : u,
+  ];
+}
+
+/// 每台 host（[HostIdentity.of]）一个代表地址，按配对列表里首次出现的顺序
+/// （[interconnectPeerRepresentatives] 的组首）；认不出身份（没有凭据）的地址不列。
+List<FushiClientUrl> interconnectIdentifiedHosts(
+  HostIdentityBook<FushiClientUrl> book,
+) {
+  final Set<HostIdentity> seen = <HostIdentity>{};
+  return <FushiClientUrl>[
+    for (final FushiClientUrl rep in interconnectPeerRepresentatives(book))
+      if (book.identityOf(rep) case final HostIdentity id when seen.add(id))
+        rep,
   ];
 }
 
@@ -56,12 +70,12 @@ Future<void> applyInterconnectHostLookupIntent({
 /// 一台都没在用时，有配对就只说没在用，没配对就提示去配对一台 Fushi 服务器。
 /// 「在用」与查词闸门同一口径（[remoteDictionaryLookupHostIdsOf]），名字与配对页
 /// 「已添加的设备」同一口径（[interconnectPeerRowLabels]）。
-String remoteDictionaryServersSummary(List<FushiClientUrl> urls) {
-  final List<FushiClientUrl> hosts = interconnectPeerRepresentatives(urls);
-  final Set<String> inUse = remoteDictionaryLookupHostIdsOf(urls);
+String remoteDictionaryServersSummary(HostIdentityBook<FushiClientUrl> book) {
+  final List<FushiClientUrl> hosts = interconnectIdentifiedHosts(book);
+  final Set<String> inUse = remoteDictionaryLookupHostIdsOf(book);
   final List<String> names = <String>[
     for (final FushiClientUrl host in hosts)
-      if (inUse.contains(remoteDictionaryHostIdOf(host)))
+      if (inUse.contains(book.identityOf(host)?.key))
         interconnectPeerRowLabels(host).title,
   ];
   if (names.length == 1) {
@@ -88,11 +102,11 @@ String remoteDictionaryServersSummary(List<FushiClientUrl> urls) {
 /// 走什么网络、是否由 host 公布自动学到——同一设备名的几行才认得出是同一台机器的
 /// 不同路径，而不是重复配对（BUG-4691）。只有一条地址 → null（不加行）。
 String? interconnectPeerAddressNote(
-  List<FushiClientUrl> urls,
+  HostIdentityBook<FushiClientUrl> book,
   FushiClientUrl peer,
 ) {
   final InterconnectPeerAddressSlot? slot = interconnectPeerAddressSlotOf(
-    urls,
+    book,
     peer,
   );
   if (slot == null) return null;
@@ -113,11 +127,12 @@ String? interconnectPeerAddressNote(
 
 /// [hostId] 这台 host 此刻是否参与查词：任一地址开着即算开（设置页总是整组写，
 /// 混合态只来自升级前的手改数据，宁可显示为开、让用户能一键关掉）。
-bool interconnectHostLookupEnabled(List<FushiClientUrl> urls, String hostId) =>
-    urls.any(
-      (FushiClientUrl u) =>
-          remoteDictionaryHostIdOf(u) == hostId && u.lookupEnabled,
-    );
+bool interconnectHostLookupEnabled(
+  HostIdentityBook<FushiClientUrl> book,
+  String hostId,
+) => book.rows.any(
+  (FushiClientUrl u) => book.identityOf(u)?.key == hostId && u.lookupEnabled,
+);
 
 /// 一台 host 的服务器词典目录摘要。
 @immutable
@@ -164,7 +179,7 @@ loadInterconnectHostDictionarySummaries(FushiDatabase db) async =>
 /// 每台已配对 host 一组：「用这台服务器查词典」开关 + 可用词典 / 上次刷新 + 刷新。
 class InterconnectDictionaryLookupSection extends StatelessWidget {
   const InterconnectDictionaryLookupSection({
-    required this.urls,
+    required this.book,
     required this.summaries,
     required this.refreshingHosts,
     required this.onLookupChanged,
@@ -172,8 +187,8 @@ class InterconnectDictionaryLookupSection extends StatelessWidget {
     super.key,
   });
 
-  /// 配对列表（全部地址）。按 host 归组后每台一组。
-  final List<FushiClientUrl> urls;
+  /// 配对列表（全部地址行，凭据在行上）。按 host（[HostIdentity.of]）归组后每台一组。
+  final HostIdentityBook<FushiClientUrl> book;
   final Map<String, InterconnectHostDictionarySummary> summaries;
 
   /// 正在刷新目录的 host（刷新钮置灰）。
@@ -186,7 +201,7 @@ class InterconnectDictionaryLookupSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double gap = FushiDesignTokens.of(context).spacing.gap;
-    final List<FushiClientUrl> hosts = interconnectPeerRepresentatives(urls);
+    final List<FushiClientUrl> hosts = interconnectIdentifiedHosts(book);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -201,7 +216,7 @@ class InterconnectDictionaryLookupSection extends StatelessWidget {
   }
 
   Widget _buildHost(BuildContext context, FushiClientUrl host) {
-    final String hostId = remoteDictionaryHostIdOf(host);
+    final String hostId = book.identityOf(host)!.key;
     final String name = (host.deviceName?.trim().isNotEmpty ?? false)
         ? host.deviceName!.trim()
         : host.url;
@@ -223,7 +238,7 @@ class InterconnectDictionaryLookupSection extends StatelessWidget {
           subtitle: t.interconnect_lookup_use_server_desc,
           icon: FushiIcons.dictionary,
           showIcon: true,
-          value: interconnectHostLookupEnabled(urls, hostId),
+          value: interconnectHostLookupEnabled(book, hostId),
           onChanged: (bool value) => onLookupChanged(hostId, value),
         ),
         AdaptiveSettingsRow(

@@ -10,7 +10,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// 自由滚动被 snapScroll 列对齐回去、无净滚动，回传链是 no-op）、用旧版，或连续模式
 /// 某一链断。为便于下次真机 run 定位是哪一链断，在链路三点加诊断日志：
 ///   ① JS `_reportReaderScroll`：console.log 输出 reanchorPending / hasBridge；
-///   ② Dart `_handleReaderScroll`：记四个门控条件各自真值 + 是否实际调 _refreshProgress；
+///   ② Dart `_handleReaderScroll`：记四个门控条件各自真值 + 阅读位置机的判决（是否采样）；
 ///   ③ Dart `_refreshProgress`：记重算后 _progressCurrentChars / _progressTotalChars。
 ///
 /// 三点诊断默认 off：Dart 侧 `DebugLogService.instance.enabled` 门控（ship off，
@@ -69,7 +69,7 @@ void main() {
       );
     });
 
-    test('② Dart _handleReaderScroll 受门控记四门控真值 + 是否刷新', () {
+    test('② Dart _handleReaderScroll 受门控记四门控真值 + 位置机判决', () {
       // 窗口由花括号配对给出（methodBody），不再是定长字符窗口：2026-09-06 tall 格式
       // 迁移把 `debugPrint('[ReaderDiag] …'` 拆成两行、函数体也随 B-3 / ReadUnitLedger
       // 改动伸缩，定长窗口 + 单行字面量两条假设同时塌掉（本组曾因此在 develop 上
@@ -85,11 +85,10 @@ void main() {
       // 四个门控条件各自真值都要落进诊断。
       expect(body.contains(r'readerContentReady=$_readerContentReady'), isTrue);
       expect(body.contains(r'restoreInFlight=$_restoreInFlight'), isTrue);
-      expect(body.contains(r'lyricsMode=$_lyricsMode'), isTrue);
+      expect(body.contains(r'lyricsMode=${_lyrics.mode}'), isTrue);
       expect(body.contains('controllerAvailable='), isTrue);
-      // 是否实际调 _refreshProgress。
-      expect(body.contains(r'allowed=$allowed'), isTrue);
-      expect(body.contains('refresh='), isTrue);
+      // 位置机对这次回传的判决（采 / 合并 / 节流 / settle 窗丢弃 / 忽略）。
+      expect(body.contains(r'effects=$effects'), isTrue);
     });
 
     test('③ Dart _refreshProgress 受门控记 progressCurrentChars / Total', () {

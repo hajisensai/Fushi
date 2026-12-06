@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart' show updateFeedEnabledPref;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/update_notifier.dart';
@@ -82,7 +83,7 @@ void main() {
 
   test('关掉的域整批丢弃：不投递、不出红点、不通知', () async {
     final UpdateFeedService service = await makeService();
-    await service.setKindEnabled(UpdateFeedKind.mangaChapter, false);
+    await prefs.set(updateFeedEnabledPref(UpdateFeedKind.mangaChapter), false);
 
     final UpdateFeedPublishResult result = await service
         .publishBatch(UpdateFeedKind.mangaChapter, <UpdateFeedDraft>[

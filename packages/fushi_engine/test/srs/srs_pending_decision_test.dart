@@ -23,8 +23,12 @@ void main() {
     st = await openTestSrsStorage();
   });
 
-  Future<SrsDbStore> open() =>
-      SrsDbStore.open(core: st.core, profileUid: kProfile, deviceId: 'dev');
+  Future<SrsDbStore> open() => SrsDbStore.open(
+    core: st.core,
+    profileUid: kProfile,
+    deviceId: 'dev',
+    engine: FfiFsrsEngine.create(),
+  );
 
   String lapis(String key) => srsLapisFieldId(kProfile, key);
 

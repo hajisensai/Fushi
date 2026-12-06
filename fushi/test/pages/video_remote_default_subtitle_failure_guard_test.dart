@@ -28,7 +28,7 @@ void main() {
     expect(start, greaterThan(-1), reason: '应保留 host 默认字幕分支');
     // 分支之后紧跟换集守卫 + _applyLoad；切到守卫为止即整个分支体。
     final int end = src.indexOf(
-      'if (seq != _episodeLoadSeq || !mounted) return;',
+      'if (!seq.isCurrent || !mounted) return;',
       start,
     );
     expect(end, greaterThan(start), reason: '分支后应保留换集序号守卫');
@@ -38,17 +38,19 @@ void main() {
   test('默认字幕下载包在局部 try/catch 里，失败只 debugPrint', () {
     expect(branch.contains('try {'), isTrue, reason: '默认字幕分支应有局部 try');
     expect(
-      branch.contains('_downloadRemoteBackendDefaultSubtitle('),
+      branch.contains('.downloadDefaultSubtitle('),
       isTrue,
       reason: '下载调用应在该分支内',
     );
     expect(
-      branch.indexOf('_downloadRemoteBackendDefaultSubtitle('),
+      branch.indexOf('.downloadDefaultSubtitle('),
       greaterThan(branch.indexOf('try {')),
       reason: '下载调用必须落在 try 块内',
     );
+    // 全仓兜底已收窄成 `on Exception catch`（0b89b8f942，Error 是 bug 要上抛）；
+    // 字幕下载 / 解析失败都以 Exception 抛出，两种写法都接得住。
     expect(
-      RegExp(r'\} catch \(\w+\) \{').hasMatch(branch),
+      RegExp(r'\} (?:on Exception )?catch \(\w+\) \{').hasMatch(branch),
       isTrue,
       reason: '应有局部 catch 吸收字幕下载异常',
     );
@@ -71,7 +73,19 @@ void main() {
       'cues = await _loadExternalSubtitleCues(',
     );
     final int extAt = branch.indexOf('externalSub = subtitle.path;');
-    final int pathAt = branch.indexOf('_remoteSubtitlePath = subtitle.path;');
+    // 本集状态（H2 起）经这一程的 `seq.state` 读写：取流在 await 之后才写，写的必须是
+    // 发起这次取流的那一程。写 `_episode`（= 此刻的当前程）在换集后就落到别的集上，
+    // 所以持有者钉成 `seq.state`。
+    final int pathAt =
+        RegExp(
+          r'(?<![A-Za-z0-9_$.])seq\.state\.remoteSubtitlePath\s*=\s*subtitle\.path;',
+        ).firstMatch(branch)?.start ??
+        -1;
+    expect(
+      pathAt,
+      isNonNegative,
+      reason: '默认字幕成功时要记下这一集（seq.state，不是 _episode）的字幕路径',
+    );
     expect(cuesAt, greaterThan(-1));
     expect(extAt, greaterThan(cuesAt), reason: 'externalSub 应在 cue 解析成功后才赋值');
     expect(
@@ -83,7 +97,7 @@ void main() {
 
   test('分支之后仍走换集守卫 → _applyLoad 起播（字幕失败视频照放）', () {
     final int guardAt = src.indexOf(
-      'if (seq != _episodeLoadSeq || !mounted) return;',
+      'if (!seq.isCurrent || !mounted) return;',
       src.indexOf(
         '} else if (backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.apply) {',
       ),

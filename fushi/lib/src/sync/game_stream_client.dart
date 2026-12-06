@@ -5,14 +5,13 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
-    show RemoteLookupDictionaryConfig;
 import 'package:fushi_engine/sync/game_stream/game_stream_library.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:http/http.dart' as http;
 import 'package:fushi/src/sync/game_stream_virtual_button.dart';
 
@@ -69,13 +68,13 @@ class InterconnectGameStreamTransport implements GameStreamTransport {
     required SyncRepository repo,
     http.Client? httpClient,
     http.Client Function(String expectedFingerprint)? pinnedClientFactory,
-  }) : _transport = InterconnectPostTransport(
+  }) : _transport = InterconnectHostFanout(
          repo: repo,
          httpClient: httpClient,
          pinnedClientFactory: pinnedClientFactory,
        );
 
-  final InterconnectPostTransport _transport;
+  final InterconnectHostFanout _transport;
   FushiClientUrl? _boundPeer;
 
   FushiClientUrl? get boundPeer => _boundPeer;
@@ -96,6 +95,8 @@ class InterconnectGameStreamTransport implements GameStreamTransport {
       body: body,
       timeout: timeout,
       authErrorMessage: 'Fushi server rejected game-stream token',
+      // 串流的加入 / 信令 / 启停都改主机状态，不在同一台主机的另一条地址上重发。
+      idempotent: false,
       onlyCandidate: _boundPeer,
       onRejectedResponse: (int status, Map<String, dynamic>? json) {
         const Set<String> codes = <String>{
@@ -111,16 +112,20 @@ class InterconnectGameStreamTransport implements GameStreamTransport {
           GameStreamLaunchFailure.busy,
         };
         final Object? code = json?['code'];
+        // 准入拒绝由 host 端点表按互联统一格式回（`{error, message}`）；游戏串流自己的错误体带
+        // `version` + `code`（旧版 host 的准入拒绝也是这个形状）。
+        final InterconnectDenial? denial = InterconnectDenial.fromJson(json);
         rejection = GameStreamRequestError(
           statusCode: status,
           code:
-              json?['version'] == kGameStreamWireVersion &&
-                  code is String &&
-                  codes.contains(code)
-              ? code
-              : (status >= 200 && status < 300
-                    ? 'invalid_response'
-                    : 'http_rejected'),
+              (denial == null ? null : GameStreamRejection.ofDenial(denial)) ??
+              (json?['version'] == kGameStreamWireVersion &&
+                      code is String &&
+                      codes.contains(code)
+                  ? code
+                  : (status >= 200 && status < 300
+                        ? 'invalid_response'
+                        : 'http_rejected')),
         );
       },
     );
@@ -409,8 +414,7 @@ class InterconnectGameStreamDictionaryLookup
     http.Client? httpClient,
     http.Client Function(String expectedFingerprint)? pinnedClientFactory,
     Duration timeout = const Duration(seconds: 3),
-    RemoteLookupDictionaryConfig? Function(FushiClientUrl candidate)?
-    dictionaryConfigFor,
+    RemoteLookupDictionaryConfigFor? dictionaryConfigFor,
   }) : _dictionaryConfigFor = dictionaryConfigFor,
        _lookup = FushiRemoteLookupClient(
          repo: repo,
@@ -424,11 +428,10 @@ class InterconnectGameStreamDictionaryLookup
 
   final FushiRemoteLookupClient _lookup;
 
-  /// 接收端生效配置对这台 host 的词典选择（`AppModel.remoteLookupDictionaryConfigFor`）。
+  /// 接收端生效配置对这台 host 的词典选择（`DictionaryLookupService.remoteLookupDictionaryConfigFor`）。
   /// 串流查词虽在 host 上执行，词典的隐藏与排序按接收端在词典管理里对这台 host 的设置
   /// （拍板台 pr3602）；null = 不发 `dictionaries` 字段，host 用它自己的配置。
-  final RemoteLookupDictionaryConfig? Function(FushiClientUrl candidate)?
-  _dictionaryConfigFor;
+  final RemoteLookupDictionaryConfigFor? _dictionaryConfigFor;
 
   /// BUG-3425：查词与写卡都由 host 完成，但弹窗在本机渲染、Glossary 也在本机
   /// 导出——本机（iPad）往往一部词典都没有，`window.dictionaryStyles` 必须是

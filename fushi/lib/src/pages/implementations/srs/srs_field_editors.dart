@@ -18,9 +18,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -60,6 +60,8 @@ import 'package:fushi/src/utils/misc/system_tts.dart'
     show resolveSystemTtsLanguageTag;
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// 一个字段的当前值。编辑器改值走 [edit]；页面整体换值（重读笔记、连续添加后清空、
 /// 冲突裁决）走 [reset]，编辑器据 [generation] 重建内部状态。
@@ -170,10 +172,8 @@ Future<SrsPickedMedia?> _pasteClipboardImage() async {
 }
 
 Future<SrsPickedMedia?> _recordAudio(BuildContext context) async {
-  final Directory tmp = await getTemporaryDirectory();
   final String path = p.join(
-    tmp.path,
-    'srs_record',
+    appScratchPath(AppStorageArea.srsRecordTemp),
     '${DateTime.now().millisecondsSinceEpoch}',
     'recording.m4a',
   );
@@ -215,9 +215,7 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
         installedDictionaryLanguages:
             appModel.installedDictionarySourceLanguages,
       ),
-      outputDir: Directory(
-        p.join((await getTemporaryDirectory()).path, 'fushi_srs_tts'),
-      ),
+      outputDir: await AppPaths.areaDirectory(AppStorageArea.srsTtsTemp),
       systemTts: (String text, String outputPath, String? languageTag) =>
           TtsChannel.instance.ttsToFile(
             text,
@@ -480,7 +478,9 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
 
   Future<SrsMediaStore> _mediaStore() async {
     final SrsMediaStore? store = await ref.read(srsMediaStoreProvider.future);
-    if (store == null) throw StateError('srs media store unavailable');
+    if (store == null) {
+      throw const SrsUnavailableException('srs media store unavailable');
+    }
     return store;
   }
 
@@ -504,7 +504,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
         media.bytes,
       );
       _model.edit(apply(_model.value, name));
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldEditor.$what', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -526,7 +526,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor> {
         return;
       }
       await ref.read(srsSoundPlayerProvider)(file.path);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldEditor.play', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),

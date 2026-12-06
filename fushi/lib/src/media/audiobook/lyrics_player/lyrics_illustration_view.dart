@@ -16,19 +16,20 @@ import 'package:fushi/src/reader/image_actions_sheet.dart'
 import 'package:fushi/src/reader/masked_illustration_cover.dart'
     show maskedIllustrationCover;
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
-    show ContextMenuTrigger, kReaderMouseLadder;
+    show ContextMenuTrigger;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show isWindowsPlatform;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 歌词模式插图的画法（两套设计系统共用；逻辑见 lyrics_illustrations.dart）。
 //
@@ -355,7 +356,6 @@ class _IllustrationCardState extends State<_IllustrationCard> {
   Widget build(BuildContext context) {
     final LyricsIllustrationController c = widget.controller;
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final double boxW = widget.width;
     final double boxH = widget.height;
     // contain：宽高比比框更宽就贴宽，否则贴高。
@@ -391,9 +391,9 @@ class _IllustrationCardState extends State<_IllustrationCard> {
             borderRadius: widget.borderRadius,
             boxShadow: <BoxShadow>[
               BoxShadow(
-                color: (glass ? Colors.black : cs.shadow).withValues(
-                  alpha: 0.28,
-                ),
+                color: FushiRoleColors.of(
+                  context,
+                ).shadow.withValues(alpha: 0.28),
                 blurRadius: 24,
                 offset: const Offset(0, 12),
               ),
@@ -1238,23 +1238,15 @@ Widget _illustrationContextMenu(
             ),
           )
         : null,
-    ladder: kReaderMouseLadder,
+    surface: ShortcutSurface.reader,
     child: child,
   );
 }
 
-/// 插图工具按钮的悬浮面底色：悬浮面实色，不再半透明（Apple 2026-10-13 拍板：
-/// 系统材质实色；MD3：不透明 secondaryContainer）。
-Color _illustrationControlBg(BuildContext context) {
-  if (isGlassDesign(context)) return fushiGlassPlatformViewFallback(context);
-  return Theme.of(context).colorScheme.secondaryContainer;
-}
+/// 插图工具按钮的悬浮面底色（见 [fushiPlatformViewControlColors]）。
+Color _illustrationControlBg(BuildContext context) =>
+    fushiPlatformViewControlColors(context).background;
 
 /// 与 [_illustrationControlBg] 配对的前景色。
-Color _illustrationControlFg(BuildContext context) {
-  final ColorScheme cs = Theme.of(context).colorScheme;
-  if (isGlassDesign(context)) {
-    return cs.brightness == Brightness.dark ? Colors.white : Colors.black87;
-  }
-  return cs.onSecondaryContainer;
-}
+Color _illustrationControlFg(BuildContext context) =>
+    fushiPlatformViewControlColors(context).foreground;

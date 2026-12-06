@@ -130,12 +130,6 @@ void main() {
       'SettingsSchemaSection',
       'FushiPageScaffold',
     ],
-    'lib/src/settings/cupertino_settings_renderer.dart': <String>[
-      'class CupertinoSettingsRenderer',
-      'CupertinoPageScaffold',
-      'CupertinoSliverNavigationBar',
-      'SettingsSchemaSection',
-    ],
     'lib/src/settings/settings_schema_widgets.dart': <String>[
       'class SettingsSchemaSection',
       'class SettingsSchemaItem',
@@ -147,11 +141,10 @@ void main() {
     'lib/src/settings/settings_section_container.dart': <String>[
       'class SettingsSectionContainer',
       'AdaptiveSettingsSection',
-      'SettingsSectionTitlePlacement.inside',
+      'SettingsSectionTitlePlacement.adaptive',
     ],
     'lib/src/settings/settings_home_page.dart': <String>[
       'class SettingsHomePage',
-      'DesktopContentKind.settings',
       // 旧锚点是散文词 'master-detail'，它在本文件里**只出现在一条注释**里
       // （`false, // master-detail keeps selection in-pane.`）——掩掉注释后当场
       // 露馅。主从布局的真实结构证据是它会把 destination 推进详情页。
@@ -240,22 +233,14 @@ void main() {
     final String materialSource = readNormalizedSource(
       'lib/src/settings/material_settings_renderer.dart',
     );
-    final String cupertinoSource = readNormalizedSource(
-      'lib/src/settings/cupertino_settings_renderer.dart',
-    );
 
     expect(containsIdentifierCall(materialSource, 'FushiDesignTokens'), isTrue);
-    expect(
-      containsIdentifierCall(cupertinoSource, 'FushiDesignTokens'),
-      isTrue,
-    );
 
     // 旧写法是 9 条 `isNot(contains('const EdgeInsets.fromLTRB(16, 8, 16, 16)'))`
     // 这样的**逐条拼写**禁令：只堵住被枚举到的那几种，16 改 20、换个构造器、
     // 换行重排全都静默放行。改成结构判据——渲染器里任何 EdgeInsets / SizedBox
     // 构造都不得带非零裸数字实参。
     expectTokenDerivedSpacing(materialSource, 'Material 设置渲染器');
-    expectTokenDerivedSpacing(cupertinoSource, 'Cupertino 设置渲染器');
   });
 
   test('legacy adaptive alert factory is removed', () {
@@ -267,7 +252,7 @@ void main() {
     expect(containsIdentifierCall(source, 'CupertinoAlertDialog'), isFalse);
     // 裸子串 'AlertDialog(' 有两个毛病：① 它同时被上面两个更长的名字包含，把两条
     // 断言变成冗余；② 它匹配不到 `AlertDialog.adaptive(`（本仓真实在用的写法，
-    // 见 media_sources_view.dart / log_uploader.dart），旧工厂以命名构造器形式
+    // 见 media_sources_view.dart），旧工厂以命名构造器形式
     // 复活就完全绕过。带标识符边界 + 吃命名构造器的匹配同时解决两点。
     expect(
       containsIdentifierCall(source, 'AlertDialog'),
@@ -556,7 +541,11 @@ void main() {
     expect(_yamlDeclares(pubspec, 'cupertino_icons:'), isTrue);
   });
 
-  test('profile switching waits for reader settings refresh', () {
+  test('profile switching waits for the prefs snapshot replay', () {
+    // 阅读器设置是偏好缓存上的视图：切配置不点名刷新它，等的是「偏好快照替换」那一次
+    // 重放（缓存整份重读 + 各登记镜像跑完）。行为由
+    // test/prefs/prefs_single_cache_guard_test.dart 的「切配置后字体目录」用例盯。
+    // 入口是偏好仓库自己的 refreshFromDb（AppModel.refreshPrefCache 转发已删）。
     final String source = readNormalizedSource(
       'lib/src/profile/profile_view_model.dart',
     );
@@ -564,10 +553,11 @@ void main() {
     expect(
       containsCodeLine(
         source,
-        'await ReaderFushiSource.readerSettings?.refreshFromDb()',
+        '.refreshFromDb(PrefsSnapshotCause.profileSwitch);',
       ),
       isTrue,
     );
+    expect(source.contains('readerSettings?.refreshFromDb'), isFalse);
   });
 
   test(
@@ -678,19 +668,25 @@ void main() {
       reason: 'the shared disclosure must still render the adaptive surface',
     );
     // 「玻璃」设计系统下不可折叠分组的标题按 Apple inset grouped 放到卡片上方
-    // （有意设计变化）；MD3 / 可折叠分组仍把标题放在分组面里。
+    // （有意设计变化）；MD3 / 可折叠分组仍把标题放在分组面里。按设计系统取位置
+    // 收在组件里（`SettingsSectionTitlePlacement.adaptive`），容器不读皮肤。
     final String placement = namedArgumentValues(
       container,
       'titlePlacement',
     ).join(' ');
     expect(
       placement,
-      contains('SettingsSectionTitlePlacement.inside'),
+      contains('SettingsSectionTitlePlacement.adaptive'),
       reason: 'detail section titles must remain inside the section surface',
     );
     expect(
-      placement,
-      contains('isGlassDesign(context)'),
+      shared,
+      contains('SettingsSectionTitlePlacement.adaptive =>'),
+      reason: 'the shared section resolves the adaptive title placement',
+    );
+    expect(
+      shared,
+      contains('!glassDesign || widget.collapsible'),
       reason:
           'only the glass design system may move titles outside the surface',
     );
@@ -802,14 +798,8 @@ void main() {
     expect(shared, contains('kSettingsPickerDefaultWidth'));
     expect(shared, contains('kSettingsPickerMinInlineWidth'));
     // 紧凑档（SettingsCompactRowsScope）的「值 ▾」是自尺寸控件，不参与 flex。
-    expect(
-      shared,
-      contains('final bool below = !cupertino && controlBelow && !compact;'),
-    );
-    expect(
-      shared,
-      contains('trailingFlexible: !cupertino && !below && !compact'),
-    );
+    expect(shared, contains('final bool below = controlBelow && !compact;'));
+    expect(shared, contains('trailingFlexible: !below && !compact'));
     expect(
       containsIdentifierCall(shared, 'LayoutBuilder'),
       isTrue,
@@ -859,10 +849,10 @@ void main() {
     // must route through that one shell — NOT its own bespoke scaffold — so the
     // user never sees a style jump between the detail pane and what it opens.
     // (Anki / Profile are projected as destination bodies and so are covered by
-    // the renderer directly; these two are pushed sub-pages.)
+    // the renderer directly; the app-icon page is a schema sub-page now
+    // (buildAppIconSettingsDestination); this one is a pushed sub-page.)
     for (final String path in <String>[
       'lib/src/pages/implementations/shortcut_settings_page.dart',
-      'lib/src/pages/implementations/miscellaneous_settings_page.dart',
     ]) {
       final String source =
           readNormalizedSource(path) +
@@ -877,9 +867,9 @@ void main() {
         reason: '$path must render through the unified settings detail shell',
       );
       // No parallel page-shell vocabulary: the converged pages do not stand up
-      // their own AdaptiveSettingsScaffold or hand-rolled FushiPageScaffold.
+      // their own SettingsKitScaffold or hand-rolled FushiPageScaffold.
       expect(
-        containsIdentifierCall(source, 'AdaptiveSettingsScaffold'),
+        containsIdentifierCall(source, 'SettingsKitScaffold'),
         isFalse,
         reason: '$path must not reintroduce its own settings scaffold',
       );

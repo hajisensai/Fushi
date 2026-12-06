@@ -6,13 +6,12 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 歌词模式倍速面板（2026-10-05，用户：「倍数可以设成跟普通的阅读模式一样，直接
 // 拖动拉条，自己调更好些」）。
@@ -103,8 +102,6 @@ Future<void> showLyricsAnchoredPanel({
       barrierLabel: MaterialLocalizations.of(
         anchorContext,
       ).modalBarrierDismissLabel,
-      enterDuration: fushiMotionDuration(anchorContext, FushiMotion.medium),
-      exitDuration: fushiMotionDuration(anchorContext, FushiMotion.short),
     ),
   );
 }
@@ -115,15 +112,11 @@ class _LyricsSpeedPanelRoute extends PopupRoute<void> {
     required this.themes,
     required this.builder,
     required this.barrierLabel,
-    required this.enterDuration,
-    required this.exitDuration,
   });
 
   final Rect anchor;
   final CapturedThemes themes;
   final WidgetBuilder builder;
-  final Duration enterDuration;
-  final Duration exitDuration;
 
   @override
   final String barrierLabel;
@@ -135,10 +128,12 @@ class _LyricsSpeedPanelRoute extends PopupRoute<void> {
   bool get barrierDismissible => true;
 
   @override
-  Duration get transitionDuration => enterDuration;
+  Duration get transitionDuration =>
+      fushiRouteMotionDuration(this, FushiMotion.medium);
 
   @override
-  Duration get reverseTransitionDuration => exitDuration;
+  Duration get reverseTransitionDuration =>
+      fushiRouteMotionDuration(this, FushiMotion.short);
 
   @override
   Widget buildPage(
@@ -267,17 +262,10 @@ class _LyricsSpeedPanelState extends State<LyricsSpeedPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final ThemeData theme = Theme.of(context);
-    final ColorScheme cs = theme.colorScheme;
-    final FushiAppleColors? appleColors = apple ? appleColorsOf(context) : null;
-    final Color labelColor = appleColors?.label ?? cs.onSurface;
-    final Color secondaryColor =
-        appleColors?.secondaryLabel ?? cs.onSurfaceVariant;
-    final Color readoutColor = appleColors?.label ?? cs.primary;
-    final BorderRadius radius = apple
-        ? const BorderRadius.all(Radius.circular(26))
-        : FushiBorderRadius.dialog;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color labelColor = roles.label;
+    final Color secondaryColor = roles.secondaryLabel;
     const List<FontFeature> tabular = <FontFeature>[
       FontFeature.tabularFigures(),
     ];
@@ -295,7 +283,7 @@ class _LyricsSpeedPanelState extends State<LyricsSpeedPanel> {
           Row(
             children: <Widget>[
               Icon(
-                apple ? CupertinoIcons.speedometer : Icons.speed_rounded,
+                FushiRoleIcons.of(context).speed,
                 size: 20,
                 color: secondaryColor,
               ),
@@ -309,17 +297,24 @@ class _LyricsSpeedPanelState extends State<LyricsSpeedPanel> {
                   ),
                 ),
               ),
-              Text(
-                formatLyricsSpeed(_speed),
-                style:
-                    (apple
-                            ? theme.textTheme.titleLarge
-                            : theme.textTheme.headlineSmall)
-                        ?.copyWith(
-                          color: readoutColor,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: tabular,
-                        ),
+              // 读数：Apple 是 label 色 titleLarge；M3E 是强调色 headlineSmall。
+              FushiSkinSwitch(
+                apple: (BuildContext context) => Text(
+                  formatLyricsSpeed(_speed),
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    color: labelColor,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: tabular,
+                  ),
+                ),
+                material: (BuildContext context) => Text(
+                  formatLyricsSpeed(_speed),
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: tabular,
+                  ),
+                ),
               ),
             ],
           ),
@@ -338,7 +333,6 @@ class _LyricsSpeedPanelState extends State<LyricsSpeedPanel> {
               ),
               const Spacer(),
               _ResetButton(
-                apple: apple,
                 enabled: (_speed - 1.0).abs() >= 0.001,
                 onPressed: () => _set(1),
               ),
@@ -358,23 +352,8 @@ class _LyricsSpeedPanelState extends State<LyricsSpeedPanel> {
       namesRoute: true,
       explicitChildNodes: true,
       label: t.playback_speed,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: Colors.black.withValues(alpha: apple ? 0.32 : 0.18),
-              blurRadius: apple ? 28 : 16,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: FushiGlassSurface(
-          borderRadius: radius,
-          // MD3 取令牌默认面（M3 对话框色阶）；Apple 取深色档分组底。
-          baseColor: appleColors?.secondaryGroupedBackground,
-          child: Material(type: MaterialType.transparency, child: body),
-        ),
+      child: FushiFloatingPanelSurface.elevated(
+        child: Material(type: MaterialType.transparency, child: body),
       ),
     );
   }
@@ -382,61 +361,57 @@ class _LyricsSpeedPanelState extends State<LyricsSpeedPanel> {
 
 /// 复位到 1.0×：MD3 tonal 键 / Apple 无底胶囊键，两套都带按压缩放。
 class _ResetButton extends StatelessWidget {
-  const _ResetButton({
-    required this.apple,
-    required this.enabled,
-    required this.onPressed,
-  });
+  const _ResetButton({required this.enabled, required this.onPressed});
 
-  final bool apple;
   final bool enabled;
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiPressScale(
+    enabled: enabled,
+    child: FushiSkinSwitch(apple: _buildApple, material: _buildMaterial),
+  );
+
+  Widget _buildApple(BuildContext context) {
     final String label = formatLyricsSpeed(1);
-    final Widget button;
-    if (apple) {
-      final FushiAppleColors colors = appleColorsOf(context);
-      button = FushiPlainButton(
-        key: kLyricsSpeedPanelResetKey,
-        semanticLabel: '${t.av_sync_reset} $label',
-        borderRadius: const BorderRadius.all(Radius.circular(15)),
-        fill: colors.tertiaryFill,
-        onPressed: enabled ? onPressed : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 4,
-            children: <Widget>[
-              Icon(
-                CupertinoIcons.arrow_counterclockwise,
-                size: 15,
-                color: enabled ? colors.accent : colors.tertiaryLabel,
+    final FushiAppleColors colors = appleColorsOf(context);
+    return FushiPlainButton(
+      key: kLyricsSpeedPanelResetKey,
+      semanticLabel: '${t.av_sync_reset} $label',
+      borderRadius: const BorderRadius.all(Radius.circular(15)),
+      fill: colors.tertiaryFill,
+      onPressed: enabled ? onPressed : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: <Widget>[
+            Icon(
+              CupertinoIcons.arrow_counterclockwise,
+              size: 15,
+              color: enabled ? colors.accent : colors.tertiaryLabel,
+            ),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: enabled ? colors.label : colors.tertiaryLabel,
               ),
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: enabled ? colors.label : colors.tertiaryLabel,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
-      );
-    } else {
-      button = FushiTooltip(
-        message: t.av_sync_reset,
-        child: FushiFilledButton.tonalIcon(
-          key: kLyricsSpeedPanelResetKey,
-          onPressed: enabled ? onPressed : null,
-          icon: const Icon(Icons.restart_alt_rounded, size: 18),
-          label: Text(label),
-        ),
-      );
-    }
-    return FushiPressScale(enabled: enabled, child: button);
+      ),
+    );
   }
+
+  Widget _buildMaterial(BuildContext context) => FushiTooltip(
+    message: t.av_sync_reset,
+    child: FushiFilledButton.tonalIcon(
+      key: kLyricsSpeedPanelResetKey,
+      onPressed: enabled ? onPressed : null,
+      icon: const Icon(Icons.restart_alt_rounded, size: 18),
+      label: Text(formatLyricsSpeed(1)),
+    ),
+  );
 }

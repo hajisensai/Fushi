@@ -34,7 +34,6 @@ void main() {
       deviceId: 'server-device',
       hostId: 'host',
       config: () => srsConfig,
-      engine: () => null,
     );
     ac = ServerAnkiConnect(srs: srs, config: () => acConfig);
     await srs.start();

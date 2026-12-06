@@ -180,7 +180,7 @@ void main() {
     );
 
     expect(
-      dart.contains('appModel.popupAutoExpandDictionaries'),
+      dart.contains('appModel.popupDictionary.popupAutoExpandDictionaries'),
       isTrue,
       reason:
           'injected value must come from the appModel proxy '

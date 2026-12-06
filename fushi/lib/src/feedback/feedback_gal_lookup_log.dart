@@ -11,6 +11,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/utils/misc/capped_log_file.dart';
+
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 
 /// 读文件末尾的字节上限。
@@ -36,6 +38,9 @@ const List<String> kFeedbackGalLookupLogPrefixes = <String>[
   'main-thread stall:',
   // Dart 失联计量（同文件，BUG-5374）：只含毫秒数与 dump 文件名。
   'dart-silence:',
+  // 游戏台词自动朗读的裁决（`gal_line_tts_player.dart`，反馈 T3n0B8tO7F）：只含行 id、
+  // 跳过原因、配对状态名与错误码，不含台词正文。
+  'galtts:',
 ];
 
 /// 从 [raw]（hibiki_glookup.log 的一段文本）里摘白名单诊断行，保留最近
@@ -66,24 +71,7 @@ List<String> readGalLookupDiagnosticLines({
   int tailBytes = kFeedbackGalLookupLogTailBytes,
 }) {
   final File source = file ?? glookupLogFile();
-  RandomAccessFile? handle;
-  try {
-    if (!source.existsSync()) return const <String>[];
-    handle = source.openSync();
-    final int length = handle.lengthSync();
-    final int start = length > tailBytes ? length - tailBytes : 0;
-    handle.setPositionSync(start);
-    final List<int> bytes = handle.readSync(length - start);
-    String text = utf8.decode(bytes, allowMalformed: true);
-    if (start > 0) {
-      // 从中间截开的首行不完整，丢掉。
-      final int firstBreak = text.indexOf('\n');
-      text = firstBreak < 0 ? '' : text.substring(firstBreak + 1);
-    }
-    return galLookupDiagnosticLines(text);
-  } on FileSystemException {
-    return const <String>[];
-  } finally {
-    handle?.closeSync();
-  }
+  return galLookupDiagnosticLines(
+    readLogTailSync(source, tailBytes: tailBytes),
+  );
 }

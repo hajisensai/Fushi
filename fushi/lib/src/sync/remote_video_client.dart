@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
@@ -8,6 +9,7 @@ import 'package:fushi_engine/media/tracking/remote_anime_link.dart'
     show RemoteAnimeEpisode;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/sync/remote_library_source.dart';
+import 'package:fushi/src/sync/server_url_credentials.dart';
 
 /// **任何**远端视频来源都具备的能力：列清单 + 按 id 把整片下载到本地。
 ///
@@ -51,6 +53,43 @@ abstract class RemoteVideoSource implements RemoteLibrarySource {
   });
 }
 
+/// 「按 id 直接查远端视频」的可选能力：不枚举整库，只问这几条。
+///
+/// 合集成员行的 `entryKey` 就是远端视频 id（`CollectionEpisodeSlot.entryKey`），
+/// 所以只知道合集、手上没有整份远端清单的地方（「同一作品」卡片的海报）可以只问
+/// 那几个成员；媒体服务器大库的整库枚举要几十秒，不能为一张卡去拉。
+///
+/// 只有能按 id 批量查询的来源实现（Jellyfin / Emby 的 `Ids` 查询）；互联 host
+/// 与云盘目录没有这种端点，不实现，调用方按「没有」处理。
+abstract interface class RemoteVideoLookup {
+  /// 查 [ids] 对应的远端视频，按 [ids] 的顺序返回；服务器上已不存在、或不是可播
+  /// 视频的 id 直接略去（不抛错）。网络 / 鉴权失败照常抛出。
+  Future<List<RemoteVideoInfo>> remoteVideosByIds(List<String> ids);
+}
+
+/// 清单能落盘、能廉价地问「库变了没」的远端视频来源（Jellyfin / Emby）。
+///
+/// 只有媒体服务器实现：它的整库枚举是几十个分页重查询（BUG-1891），冷启动 / TTL
+/// 过期时让用户干等它是视频页最慢的一步。互联 host 与云盘目录的清单是一次性下发
+/// 的单个请求，不需要也不实现。
+abstract interface class PersistableRemoteVideoSource
+    implements RemoteVideoSource {
+  /// 清单内容的作用域：同一来源（服务器 + 账号）下决定「枚举的是哪些库」的设置。
+  /// 落盘清单只在作用域相同时才拿出来用（改了媒体库勾选，旧清单作废）。不得含凭据。
+  String get remoteVideoListScope;
+
+  /// 此刻的线路 + 令牌。落盘前用它把清单里的地址去掉凭据，读回来再补上。
+  ServerUrlCredentials get remoteVideoUrlCredentials;
+
+  /// 在整库枚举**之前**取一个库变更戳（不透明字符串，可落盘，不含凭据）；拿不到
+  /// 可信的戳时返回 null（之后每次都整库枚举）。
+  Future<String?> takeRemoteLibraryStamp();
+
+  /// 自 [stamp] 取得以来，服务器上这份清单是否一条都没变（增 / 删 / 元数据 /
+  /// 已播放与断点）。判不准一律回 false。网络失败照常抛出。
+  Future<bool> remoteLibraryUnchangedSince(String stamp);
+}
+
 /// [RemoteVideoSource.downloadRemoteVideo] 被 `cancelSignal` 取消。
 ///
 /// 与失败区分开：调用方据此不报错、不清断点（互联源的 `.part` 仍在，下次同一
@@ -85,14 +124,14 @@ abstract class RemoteVideoClient extends RemoteVideoSource {
   /// 播放列表的某一集。
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 
   Future<void> getRemoteVideoSubtitle(
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   });
 
@@ -101,7 +140,7 @@ abstract class RemoteVideoClient extends RemoteVideoSource {
   /// [episodeIndex]>0（TODO-885）按集读断点。
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 
   /// 向 host 上报视频 [id] 的本端播放断点（TODO-653）。host 端「取较新时间戳」决定
@@ -110,7 +149,7 @@ abstract class RemoteVideoClient extends RemoteVideoSource {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 }
 
@@ -179,7 +218,7 @@ abstract interface class RemoteVideoGraphicSubtitleTrackFetch {
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 
   /// 同一条轨的轨头（JSON：编码 + 载荷里没有的 extradata，如 VobSub 调色板 / DVB
@@ -189,7 +228,7 @@ abstract interface class RemoteVideoGraphicSubtitleTrackFetch {
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 }
 
@@ -206,7 +245,7 @@ abstract interface class RemoteVideoSidecarSubtitleFetch {
     String id,
     File dest, {
     required String fileName,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   });
 }
@@ -461,7 +500,7 @@ abstract interface class RemoteVideoFingerprintSource {
   /// 下次回跳就能核验。制卡要把真指纹写进卡片，用默认的 `wait: true`。
   Future<String?> fetchRemoteVideoFingerprint(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     bool wait = true,
   });
 }
@@ -538,7 +577,7 @@ abstract interface class RemoteVideoDanmakuKeyFetch {
   /// 本地文件返回 null（调用方当作没有弹幕来源，与改动前相同）。
   Future<DandanplayFileKey?> remoteVideoDanmakuKey(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   });
 }
 

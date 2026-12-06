@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_ed2k.dart';
@@ -265,7 +266,10 @@ void main() {
       expect(online.status, AnidbHashIdentityStatus.matched);
       expect(online.fromStore, isFalse);
       expect(store.records.single.identity?.fileId, 1);
-      expect(store.records.single.filePath, File(file.path).absolute.path);
+      expect(
+        store.records.single.filePath,
+        rootRegistry.toStored(File(file.path).absolute.path),
+      );
 
       // 新的服务实例（新进程 / 新协调器）：只查表，不哈希不发 FILE。
       final AnidbHashIdentityService second = service(
@@ -311,7 +315,7 @@ void main() {
       expect(lookups, 1);
       expect(
         store.records.single.filePath,
-        File(moved.path).absolute.path,
+        rootRegistry.toStored(File(moved.path).absolute.path),
         reason: '路径提示跟着搬家',
       );
     });
@@ -772,7 +776,7 @@ class _MemoryStore implements AnidbFileIdentityStore {
   }) async => records
       .where(
         (r) =>
-            r.filePath == filePath &&
+            r.filePath == rootRegistry.toStored(filePath) &&
             r.size == size &&
             r.fileModifiedAt == modifiedAt,
       )

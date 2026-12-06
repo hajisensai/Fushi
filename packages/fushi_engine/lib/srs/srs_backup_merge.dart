@@ -456,8 +456,7 @@ Future<SrsLocalProfile?> _boundToUnit(
     if (uid == null || uid.isEmpty) continue;
     final Map<String, Object?> info;
     try {
-      info = core.sync2(<String, Object?>{
-        'op': 'collection_info',
+      info = core.sync2(SrsKernelOp.collectionInfo, <String, Object?>{
         'profile': uid,
       }).map;
     } on SrsProfileUnboundException {
@@ -491,8 +490,7 @@ Future<bool> _canAdoptUid(SrsCore core, String? uid) async {
   try {
     if (await srsProfileHasUserData(core, uid)) return false;
     // 同步 v2：传到过任何位置就算发布过（别的设备可能已经拿到这个身份下的操作）。只读判断。
-    locations = core.sync2(<String, Object?>{
-      'op': 'status',
+    locations = core.sync2(SrsKernelOp.status, <String, Object?>{
       'profile': uid,
     }).map['locations'];
   } on SrsProfileUnboundException {

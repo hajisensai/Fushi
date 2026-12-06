@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/real_until.dart';
 
 /// BUG-3430：开书慢时用户按播放早于「恢复上次播放位置」落定。旧实现 `play()`
 /// 不等载入：just_audio 先记下播放请求，随后 `setAudioSource` 按**当时位置 0**
@@ -80,13 +81,10 @@ void main() {
 
       configureGate.complete();
       await loading;
-      for (
-        int i = 0;
-        i < 100 && (platform.player?.playPositionsMs.isEmpty ?? true);
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () => !(platform.player?.playPositionsMs.isEmpty ?? true),
+        what: '!(platform.player?.playPositionsMs.isEmpty ?? true)',
+      );
       expect(platform.player!.playPositionsMs, <int>[65000]);
       await playing.timeout(const Duration(seconds: 10));
     },

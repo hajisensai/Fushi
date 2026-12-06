@@ -13,10 +13,7 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
     if (deviceId.isEmpty) return null;
     final String storageDimension;
     try {
-      storageDimension = (await progressBaselineStorageFor(
-        _db,
-        _backend,
-      )).storageDimension;
+      storageDimension = await progressBaselineStorageFor(_db, _fileStore);
     } on SyncRemoteIdentityUnavailableError {
       // 书阶段自己会把这条错误整段报一次（SyncBooksIncompleteError），这里只是不筛。
       return null;
@@ -60,41 +57,27 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
       final String ns = await _backend.ensureNamespace(
         kSyncBookManifestNamespace,
       );
-      final List<AssetEntry> manifests = <AssetEntry>[
-        for (final AssetEntry e in await _backend.listChildren(ns))
-          if (!e.isFolder && bookManifestDeviceOf(e.name) != null) e,
-      ];
-      await _retainManifestMirror(
-        SyncOrchestrator._kBookManifestMirror,
-        manifests,
-      );
-      String? ownHash;
-      for (final AssetEntry e in manifests) {
-        final String device = bookManifestDeviceOf(e.name)!;
-        try {
-          final Object? json = await _readManifestJson(
-            SyncOrchestrator._kBookManifestMirror,
-            e,
+      // 与清单类种类同一个逐设备文件读取原语（manifest_sync.part.dart）。本机那份坏了
+      // 也如实记一条（本轮该维度显示 partial）：收尾时强制重发自愈，本轮全扫；别的设备
+      // 那份读不出同样本轮全扫。
+      final _PerDeviceFiles<BookChangeManifest> read =
+          await _readPerDeviceFiles<BookChangeManifest>(
+            report,
+            namespaceId: ns,
+            family: SyncOrchestrator._kBookManifestMirror,
+            matches: (String name) => bookManifestDeviceOf(name) != null,
+            ownName: bookManifestNameFor(deviceId),
+            decode: BookChangeManifest.fromJson,
+            describe: 'book manifest',
+            ownConsequence: 'republishing, full sweep this run',
+            peerConsequence: 'full sweep this run',
           );
-          final BookChangeManifest m = BookChangeManifest.fromJson(json);
-          if (device == deviceId) {
-            ownHash = m.contentHash();
-          } else {
-            peers.add(m);
-          }
-        } catch (err) {
-          if (device == deviceId) {
-            // 本机那份坏了：收尾时强制重发即可自愈，本轮全扫。
-            ownStale = true;
-          } else {
-            report.noteError(
-              'peer book manifest "${e.name}" unreadable; full sweep this run',
-              err,
-            );
-          }
-          reasons.add('unreadable manifest ${e.name}');
-        }
+      peers.addAll(read.peers);
+      if (read.ownCorrupt) ownStale = true;
+      for (final AssetEntry e in read.unreadable) {
+        reasons.add('unreadable manifest ${e.name}');
       }
+      final String? ownHash = read.own?.contentHash();
       if (ownHash == null || ownHash != state.publishedHash) {
         ownStale = true;
         reasons.add('own manifest absent or differs');
@@ -126,10 +109,8 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
           reasons.add('legacy writer $device active');
         }
       }
-    } on SyncAuthError {
-      rethrow;
     } catch (e) {
-      report.noteError('book manifests', e);
+      _noteDimensionError(report, 'book manifests', e);
       reasons.add('manifest read failed');
     }
 
@@ -187,15 +168,13 @@ extension _SyncOrchestratorBookChange on SyncOrchestrator {
     try {
       await publishOwnBookManifest(
         db: _db,
-        backend: _backend,
+        backend: _fileStore,
         deviceId: deviceId,
         storageDimension: gate.storageDimension,
         force: gate.ownManifestStale,
       );
-    } on SyncAuthError {
-      rethrow;
     } catch (e) {
-      report.noteError('publish book manifest', e);
+      _noteDimensionError(report, 'publish book manifest', e);
     }
   }
 }

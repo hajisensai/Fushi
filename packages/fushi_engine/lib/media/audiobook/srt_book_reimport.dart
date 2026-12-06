@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show
-        deletePersistedSubtitleCopy,
+        discardPersistedSubtitleCopy,
         parseCuesForFormat,
         throwIfAlignmentCancelled;
 import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart';
@@ -208,6 +208,7 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
     final Directory persistDir = await AudiobookStorage.ensurePersistDir(uid);
     final String previousSrt = book.srtPath;
     final String persistedSrt = await AudiobookStorage.persistFileWithProgress(
+      contentSink: ManagedLedgerContentSink(db),
       File(subtitlePath),
       persistDir,
       onProgress: (int copied, int total) =>
@@ -231,8 +232,13 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       report(0.8, messages.saving);
       await db.transaction(() async {
         await repo.saveCues(uid: uid, cues: cues);
+        // 只改字幕路径列（[SrtBookRepository.patchByUid]）：整行覆盖会把读出的本机路径
+        // 再写回其余路径列，本机解析不了的值（空串）就被抹掉。
+        await repo.patchByUid(
+          uid,
+          srtPath: rootRegistry.toStored(persistedSrt),
+        );
         book.srtPath = persistedSrt;
-        await repo.save(book);
         if (binding != null) {
           await bindings.save(
             binding.copyWith(
@@ -248,7 +254,8 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
       // 持久目录里那份旧副本时 `persistFileWithProgress` 返回的是它自己，不能删）。
       book.srtPath = previousSrt;
       if (!p.equals(persistedSrt, subtitlePath)) {
-        await deletePersistedSubtitleCopy(
+        await discardPersistedSubtitleCopy(
+          db: db,
           persistDir: persistDir,
           oldPath: persistedSrt,
           keepPath: previousSrt,
@@ -259,7 +266,8 @@ Future<SrtBookReimportOutcome> reimportSrtBook({
 
     // ④ 旧副本已没有行指着它，删掉。keepPath：新字幕就是那份旧副本（重新喂回
     // 自己）时不删。只删持久目录里的（引用的原件不碰）。
-    await deletePersistedSubtitleCopy(
+    await discardPersistedSubtitleCopy(
+      db: db,
       persistDir: persistDir,
       oldPath: previousSrt,
       keepPath: persistedSrt,

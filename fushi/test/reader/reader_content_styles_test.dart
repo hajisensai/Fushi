@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
@@ -198,7 +199,7 @@ void main() {
       addTearDown(db.close);
       final ReaderSettings settings = ReaderSettings(db);
       await settings.refreshFromDb();
-      await settings.setViewMode('continuous');
+      await settings.setViewMode(ReaderViewMode.continuous);
 
       final String css = ReaderContentStyles.css(settings: settings);
       expect(css, contains('overflow'));
@@ -756,7 +757,7 @@ void main() {
         await settings.setMarginLeft(3.1);
         await settings.setMarginRight(4.2);
 
-        for (final String mode in <String>['paginated', 'continuous', 'vn']) {
+        for (final ReaderViewMode mode in ReaderViewMode.values) {
           await settings.setViewMode(mode);
           final String css = ReaderContentStyles.css(settings: settings);
           expect(
@@ -836,7 +837,7 @@ void main() {
         addTearDown(db.close);
         final ReaderSettings settings = ReaderSettings(db);
         await settings.refreshFromDb();
-        await settings.setViewMode('continuous');
+        await settings.setViewMode(ReaderViewMode.continuous);
 
         final String css = ReaderContentStyles.css(settings: settings);
         expect(css, contains('--chrome-top-inset'));
@@ -853,7 +854,7 @@ void main() {
         addTearDown(db.close);
         final ReaderSettings settings = ReaderSettings(db);
         await settings.refreshFromDb();
-        await settings.setViewMode('continuous');
+        await settings.setViewMode(ReaderViewMode.continuous);
 
         final String css = ReaderContentStyles.css(settings: settings);
         expect(css, contains('--chrome-bottom-inset'));
@@ -874,7 +875,7 @@ void main() {
         addTearDown(db.close);
         final ReaderSettings settings = ReaderSettings(db);
         await settings.refreshFromDb();
-        await settings.setViewMode('continuous');
+        await settings.setViewMode(ReaderViewMode.continuous);
 
         final String css = ReaderContentStyles.css(settings: settings);
         expect(
@@ -1238,7 +1239,7 @@ void main() {
       final ReaderSettings settings = ReaderSettings(db);
       await settings.refreshFromDb();
       await settings.setWritingMode('horizontal-tb');
-      await settings.setViewMode('continuous');
+      await settings.setViewMode(ReaderViewMode.continuous);
       final String css = ReaderContentStyles.css(settings: settings);
       expect(
         css,
@@ -1693,7 +1694,7 @@ void main() {
         addTearDown(db.close);
         final ReaderSettings settings = ReaderSettings(db);
         await settings.refreshFromDb();
-        await settings.setViewMode('continuous');
+        await settings.setViewMode(ReaderViewMode.continuous);
 
         final String css = ReaderContentStyles.css(settings: settings);
         expect(
@@ -1737,7 +1738,7 @@ void main() {
       addTearDown(db.close);
       final ReaderSettings settings = ReaderSettings(db);
       await settings.refreshFromDb();
-      await settings.setViewMode('continuous');
+      await settings.setViewMode(ReaderViewMode.continuous);
       await settings.setWritingMode(writingMode);
       return ReaderContentStyles.css(settings: settings);
     }
@@ -1775,12 +1776,12 @@ void main() {
     test('横排沿 block 轴预留 36vh，分页模式不注入', () async {
       final ReaderSettings settings = await _defaultSettings();
       await settings.setWritingMode('horizontal-tb');
-      await settings.setViewMode('continuous');
+      await settings.setViewMode(ReaderViewMode.continuous);
       final String continuous = ReaderContentStyles.css(settings: settings);
       expect(continuous, contains('body::after {'));
       expect(continuous, contains('block-size: 36vh !important;'));
 
-      await settings.setViewMode('paginated');
+      await settings.setViewMode(ReaderViewMode.paginated);
       final String paginated = ReaderContentStyles.css(settings: settings);
       expect(paginated, isNot(contains('body::after {')));
     });
@@ -1788,7 +1789,7 @@ void main() {
     test('竖排沿 block 轴预留 36vw', () async {
       final ReaderSettings settings = await _defaultSettings();
       await settings.setWritingMode('vertical-rl');
-      await settings.setViewMode('continuous');
+      await settings.setViewMode(ReaderViewMode.continuous);
       final String css = ReaderContentStyles.css(settings: settings);
       expect(css, contains('block-size: 36vw !important;'));
       expect(css, contains('inline-size: 100% !important;'));

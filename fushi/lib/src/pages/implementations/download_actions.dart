@@ -1,10 +1,7 @@
-import 'dart:async' show unawaited;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi_engine/media/torrent/magnet_utils.dart';
-import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -25,7 +22,9 @@ import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.da
 enum GenericPushOutcome {
   ok,
   invalidMagnet,
-  storeUnavailable,
+
+  /// 本机下载管线没在跑（浏览模块关着 / 下载中心还没起）。
+  pipelineUnavailable,
   notReady,
   pushFailed,
 
@@ -57,7 +56,7 @@ enum GenericPushOutcome {
 /// 它当「未配置」再弹一次配置引导，字段原样、无错误提示，用户出不去。所以两处
 /// 必须是同一个函数，而不是各判各的。
 bool torrentBackendReady(AppModel appModel) =>
-    appModel.readyVideoDownloadBackend != null;
+    appModel.downloadCenter.readyVideoDownloadBackend != null;
 
 /// 首次下载弹「上传/做种」一次性提示（默认关上传、询问开启、可配限速/时长/
 /// 分享率）；确认后落偏好（即时应用到内置引擎）并置首用 flag。仅内置引擎相关。
@@ -66,10 +65,10 @@ Future<void> maybeShowTorrentUploadConsent(
   AppModel appModel,
 ) async {
   final QbConnectionConfig config = effectiveTorrentConfig(
-    appModel.qbConnectionConfig,
+    appModel.prefsRepo.qbConnectionConfig,
   );
-  if (appModel.torrentUploadIntroShown ||
-      !appModel.isEmbeddedTorrentReady ||
+  if (appModel.prefsRepo.torrentUploadIntroShown ||
+      !appModel.downloadCenter.isEmbeddedTorrentReady ||
       config.backend == QbConnectionConfig.backendQbittorrent ||
       // 借互联设备的引擎：上传 / 做种由那台设备自己的设置管，本机这份不下发。
       config.backend == QbConnectionConfig.backendFushiHost) {
@@ -81,38 +80,39 @@ Future<void> maybeShowTorrentUploadConsent(
     builder: (BuildContext ctx) => TorrentUploadConsentDialog(
       initialConfig: config,
       onApply: (QbConnectionConfig next) async {
-        await appModel.setQbConnectionConfig(next);
-        await appModel.setTorrentUploadIntroShown();
+        await appModel.downloadCenter.setQbConnectionConfig(next);
+        await appModel.prefsRepo.setTorrentUploadIntroShown();
       },
     ),
   );
 }
 
-/// 通用磁力推送：首用同意 → 解析 infoHash → 落通用计划（带 [contentKind]）→ 推
-/// 后端（顺序 + 首尾块优先，支持边下边播）。失败回滚计划。下载对话框与下载页
-/// 共用这一逻辑（单一真相源）。返回 [GenericPushOutcome] 供调用方弹提示。
+/// 发现资源的整颗磁链下载：「下载执行设备」指到互联 host 时整条交给它；否则首用
+/// 同意 → 交给本机下载管线的手动任务（[VideoDownloadManualEnqueueRequest]），
+/// 下完按 [discoveryKind] 整包交给发现导入执行器入库。返回 [GenericPushOutcome]
+/// 供调用方弹提示。
 Future<GenericPushOutcome> pushGenericMagnet({
   required BuildContext context,
   required AppModel appModel,
   required String magnet,
-  required String contentKind,
-  DiscoveryMediaKind? discoveryKind,
+  required DiscoveryMediaKind discoveryKind,
+  String? title,
+  String? coverUrl,
+  String? metadataProvider,
+  String? externalId,
   void Function(DownloadExecutionUnreachable unreachable)? onRemoteUnreachable,
 }) async {
-  // 「下载执行设备」指到互联 host 时整条磁链交给它，本机不碰下载后端。
-  // [discoveryKind] 是远端按域入库用的内容域（null = 视频）；本机路径仍按
-  // [contentKind] 走旧计划。
+  final String trimmed = magnet.trim();
   final DownloadExecutionResolution execution = await resolveDownloadExecution(
     appModel,
   );
   switch (execution) {
     case DownloadExecutionRemote(target: final target, client: final client):
       try {
-        final String? kindName = discoveryKind?.name;
+        final String kindName = discoveryKind.name;
         if (!target.supportsKind(kindName)) {
           return GenericPushOutcome.remoteKindUnsupported;
         }
-        final String trimmed = magnet.trim();
         if (parseMagnetInfoHash(trimmed) == null) {
           return GenericPushOutcome.invalidMagnet;
         }
@@ -143,52 +143,44 @@ Future<GenericPushOutcome> pushGenericMagnet({
   // 已经关了：同意弹窗要 context，没有宿主就别推。
   if (!context.mounted) return GenericPushOutcome.pushFailed;
   if (!torrentBackendReady(appModel)) return GenericPushOutcome.notReady;
-  final QbConnectionConfig config = effectiveTorrentConfig(
-    appModel.qbConnectionConfig,
-  );
-  final String? infoHash = parseMagnetInfoHash(magnet.trim());
-  if (infoHash == null) return GenericPushOutcome.invalidMagnet;
-  final AnimeDownloadPlanStore? store = appModel.animeDownloadPlanStore;
-  if (store == null) return GenericPushOutcome.storeUnavailable;
+  if (parseMagnetInfoHash(trimmed) == null) {
+    return GenericPushOutcome.invalidMagnet;
+  }
+  final VideoDownloadPipelineService? pipeline =
+      appModel.downloadCenter.videoDownloadPipelineService;
+  if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
 
   await maybeShowTorrentUploadConsent(context, appModel);
 
-  final String title = parseMagnetDisplayName(magnet) ?? magnet.trim();
-  final AnimeDownloadPlan plan = AnimeDownloadPlan(
-    id: infoHash,
-    createdAtMs: DateTime.now().millisecondsSinceEpoch,
-    seriesTitle: title,
-    torrentTitle: title,
-    magnet: magnet.trim(),
-    qbCategory: config.category,
-    contentKind: contentKind,
-  );
-  await store.save(plan);
-
-  final TorrentBackend backend = appModel.createTorrentBackend(config);
-  bool pushed = false;
+  final String displayName = parseMagnetDisplayName(trimmed) ?? trimmed;
   try {
-    await backend.prepareCategory(config.category);
-    pushed = await backend.addTorrent(
-      magnet.trim(),
-      category: config.category,
-      sequential: true,
-      firstLastPiecePrio: true,
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter
+        .currentVideoDownloadBackendTarget();
+    await pipeline.enqueueManual(
+      VideoDownloadManualEnqueueRequest(
+        title: (title?.trim().isNotEmpty ?? false)
+            ? title!.trim()
+            : displayName,
+        resourceTitle: displayName,
+        backendTarget: target,
+        magnetUri: trimmed,
+        discoveryKind: discoveryKind,
+        coverUrl: coverUrl,
+        metadataProvider: metadataProvider,
+        externalId: externalId,
+      ),
     );
-  } finally {
-    backend.close();
-  }
-  if (!pushed) {
-    await store.delete(infoHash);
+    return GenericPushOutcome.ok;
+  } on VideoDownloadAlreadyQueued {
+    return GenericPushOutcome.alreadyQueued;
+  } on Exception catch (error, stack) {
+    ErrorLogService.instance.log('GenericMagnet.enqueue', error, stack);
     return GenericPushOutcome.pushFailed;
   }
-  unawaited(appModel.animeDownloadService?.tick());
-  return GenericPushOutcome.ok;
 }
 
-/// 把已经解析出单文件选择的 `.torrent` 放进 schema-v78 durable 管线。
-/// CoreAudio/TMW 不能走旧 [pushGenericMagnet]，因为后者只保存 infoHash，会丢掉
-/// “只下载这一卷”的选择意图。
+/// 把已经解析出单文件选择的 `.torrent` 放进下载管线（选择清单随任务落库，
+/// 「只下载这一卷」的意图在崩溃恢复后仍在）。
 Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
   required BuildContext context,
   required AppModel appModel,
@@ -210,11 +202,11 @@ Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
         : GenericPushOutcome.notReady;
   }
   final VideoDownloadPipelineService? pipeline =
-      appModel.videoDownloadPipelineService;
-  if (pipeline == null) return GenericPushOutcome.storeUnavailable;
+      appModel.downloadCenter.videoDownloadPipelineService;
+  if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
   await maybeShowTorrentUploadConsent(context, appModel);
   try {
-    final VideoDownloadBackendTarget target = await appModel
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter
         .currentVideoDownloadBackendTarget();
     await pipeline.enqueueManual(
       VideoDownloadManualEnqueueRequest(
@@ -233,7 +225,7 @@ Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
     return GenericPushOutcome.ok;
   } on VideoDownloadAlreadyQueued {
     return GenericPushOutcome.alreadyQueued;
-  } on Object catch (error, stack) {
+  } on Exception catch (error, stack) {
     ErrorLogService.instance.log('DiscoveryTorrent.enqueue', error, stack);
     return GenericPushOutcome.pushFailed;
   }
@@ -250,8 +242,8 @@ String genericPushMessage(
       return t.discovery_download_queued;
     case GenericPushOutcome.invalidMagnet:
       return t.anime_download_magnet_invalid;
-    case GenericPushOutcome.storeUnavailable:
-      return t.anime_download_store_unavailable;
+    case GenericPushOutcome.pipelineUnavailable:
+      return t.download_backend_embedded_service_unavailable;
     case GenericPushOutcome.notReady:
       return t.download_backend_not_configured;
     case GenericPushOutcome.pushFailed:
@@ -300,7 +292,7 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
   // 先给一次风险说明（勾过「不再提示」就跳过），取消 = 这次不下。
   if (item.kind == DiscoveryMediaKind.game &&
       isExternalDiscoverySource(
-        appModel.mediaDiscoveryService,
+        appModel.discoveryHost.mediaDiscoveryService,
         item.sourceId,
       )) {
     if (!await confirmDownloadNotice(
@@ -320,7 +312,9 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
       }
       bool resolving = true;
       try {
-        final MediaDiscoverySource? source = appModel.mediaDiscoveryService
+        final MediaDiscoverySource? source = appModel
+            .discoveryHost
+            .mediaDiscoveryService
             .sourceById(item.sourceId);
         if (source == null) {
           return DownloadStartResult.declined('发现源 ${item.sourceId} 已不可用');
@@ -339,14 +333,12 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
             appModel: appModel,
             magnet: payload.magnetUri,
             discoveryKind: item.kind,
+            title: item.title,
+            coverUrl: item.coverUrl,
+            metadataProvider: item.sourceId,
+            externalId: item.id,
             onRemoteUnreachable: (DownloadExecutionUnreachable u) =>
                 unreachable = u,
-            contentKind: switch (item.kind) {
-              DiscoveryMediaKind.novel => AnimeDownloadPlan.kindBook,
-              DiscoveryMediaKind.audiobook => AnimeDownloadPlan.kindAudiobook,
-              DiscoveryMediaKind.game => AnimeDownloadPlan.kindGame,
-              DiscoveryMediaKind.manga => AnimeDownloadPlan.kindAuto,
-            },
           );
         } else if (payload is DiscoverySelectedTorrentPayload) {
           outcome = await enqueueSelectedDiscoveryTorrent(
@@ -380,7 +372,7 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
             ),
           ],
         );
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
         ErrorLogService.instance.log(
           'DiscoveryTorrent.${resolving ? 'resolve' : 'enqueue'}.${item.sourceId}',
           error,
@@ -395,9 +387,11 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
         ]);
       }
     case DiscoveryPayloadKind.httpFile:
-      final bool added = appModel.discoveryDownloadQueue.enqueue(
+      final bool added = appModel.discoveryHost.discoveryDownloadQueue.enqueue(
         item,
-        destinationDir: await appModel.discoveryDownloadDirFor(item.kind),
+        destinationDir: await appModel.discoveryHost.discoveryDownloadDirFor(
+          item.kind,
+        ),
       );
       return added
           ? DownloadStartResult.started(<DownloadStartNotice>[

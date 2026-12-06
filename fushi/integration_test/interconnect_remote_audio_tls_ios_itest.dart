@@ -4,8 +4,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
@@ -17,10 +15,12 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart'
 import 'package:fushi/src/utils/misc/tts_channel.dart' show TtsChannel;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart' show readyAppModel;
 import 'helpers/media_fixtures.dart' show generateSilentAudio;
 import 'support/itest_startup_guard.dart';
 import 'test_helpers.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 const String _token = 'ios-device-audio-test-token';
 
@@ -42,7 +42,6 @@ void main() {
           final AppModel appModel = await readyAppModel(tester);
           final SyncRepository repo = SyncRepository(appModel.database);
           final List<FushiClientUrl> oldUrls = await repo.getFushiClientUrls();
-          final String? oldToken = await repo.getFushiClientToken();
           final Directory hostRoot = await Directory.systemTemp.createTemp(
             'fushi_tls_audio_itest_',
           );
@@ -60,7 +59,7 @@ void main() {
             final SecurityContext context = SecurityContext()
               ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
               ..usePrivateKeyBytes(utf8.encode(identity.privateKeyPem));
-            server = FushiSyncServer(
+            server = partialSyncServer(
               syncDataDir: hostRoot.path,
               port: 0,
               token: _token,
@@ -77,7 +76,6 @@ void main() {
                 token: _token,
               ),
             ]);
-            await repo.setFushiClientToken(_token);
 
             final String? ref = await FushiRemoteLookupClient(
               repo: repo,
@@ -121,7 +119,6 @@ void main() {
             await TtsChannel.instance.stop();
             await server?.stop();
             await repo.setFushiClientUrls(oldUrls);
-            await repo.setFushiClientToken(oldToken);
             if (cachedAudio != null && await cachedAudio.exists()) {
               await cachedAudio.delete();
             }
@@ -141,6 +138,15 @@ class _FixtureAudioLookup implements FushiRemoteLookupService {
   final Uint8List bytes;
 
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,

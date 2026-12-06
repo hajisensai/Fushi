@@ -19,12 +19,12 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 
 /// 原生卡面直接画的图片字段。
-const String kSrsFushiNativePictureField = FushiCardFields.media;
+final String kSrsFushiNativePictureField = FushiFieldRole.media.fushiCardName;
 
 /// 原生卡面按 `[sound:]` 出播放按钮的音频字段。
-const List<String> kSrsFushiNativeAudioFields = <String>[
-  FushiCardFields.termAudio,
-  'SentenceAudio',
+final List<String> kSrsFushiNativeAudioFields = <String>[
+  FushiFieldRole.termAudio.fushiCardName,
+  FushiFieldRole.sentenceAudio.fushiCardName,
 ];
 
 final RegExp _img = RegExp(r'<img\b[^>]*>', caseSensitive: false);

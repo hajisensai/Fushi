@@ -77,8 +77,8 @@ class DiscoveryImportExecutor {
           ...task.companionPaths,
         ]);
 
-  /// torrent 整包入口：对一组已就位的绝对路径分类入库（torrent 下载完成后
-  /// `AnimeDownloadService` 调这里）。
+  /// torrent 整包入口：对一组已就位的绝对路径分类入库（下载管线的发现类任务
+  /// 完成后调这里）。
   ///
   /// 目录树直接分类不出、但包里有压缩包时（gal 种子常见形态：文件夹里一个
   /// rar），取最大的压缩包解开并把解出的文件并入清单重新分类。

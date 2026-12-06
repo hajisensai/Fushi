@@ -17,7 +17,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -62,7 +61,8 @@ typedef MusicHostNetworkSource =
 typedef MusicHostCover = ({File? file, Uint8List? bytes});
 
 /// host 上的 MV 匹配器（design-imusic-q9：客户端请 host 重新匹配 / 手动绑定）。匹配要解码、算声纹，
-/// 只在 host 本机对 host 文件跑；实现由 app 注入（`MusicVideoService`），无头服务端没有（路由回 501）。
+/// 只在 host 本机对 host 文件跑；实现由 app 注入（`MusicVideoService`），无头服务端没有（这组路由没装，
+/// 端点表回 404，见 [EngineMusicLibraryHost.videoMatching]）。
 abstract interface class MusicHostVideoMatcher {
   /// 重新找本机 MV（文件名预筛 + 声纹对齐，过门自动绑定）。回这次绑上的个数。
   Future<int> rematch(String trackUid);
@@ -116,6 +116,13 @@ class EngineMusicLibraryHost {
 
   /// MV 匹配器（null = 这台 host 不接受远程匹配 / 绑定）。
   final MusicHostVideoMatcher? videoMatcher;
+
+  /// 远程 MV 匹配 / 绑定这一组操作；没装匹配器为 null。「装没装」只有这一个出口：互联模块的功能声明
+  /// 读它（能力位 `videoMatch` 与那三条路由同源），拿到的对象上没有「再判一次」的位置。
+  late final MusicHostVideoMatching? videoMatching = switch (videoMatcher) {
+    final MusicHostVideoMatcher m => MusicHostVideoMatching._(this, m),
+    null => null,
+  };
 
   /// CDDA 能不能截：只有 Windows 有按扇区读光驱的实现（macOS 的 CD 挂成 AIFF 文件，入库就是本机文件）。
   final bool _cddaSupported;
@@ -402,7 +409,7 @@ class EngineMusicLibraryHost {
 
     switch (musicHostTrackOrigin(row)) {
       case MusicHostTrackOrigin.localFile:
-        final File f = File(row.path);
+        final File f = File(rootRegistry.localPathOrEmpty(row.path));
         if (!await f.exists()) return null;
         // 下载要整首（CUE 虚拟曲目也截成单独的文件）；播放时整文件 + client 拼 EDL 段即可。
         final bool wantSegment =
@@ -438,13 +445,15 @@ class EngineMusicLibraryHost {
           ),
         );
       case MusicHostTrackOrigin.discTitle:
-        final String? input = _discTitleInput(row.path);
+        final String? input = _discTitleInput(
+          rootRegistry.localPathOrEmpty(row.path),
+        );
         if (input == null) return null;
         return cut(MusicFfmpegInput(input, version: version));
       case MusicHostTrackOrigin.cdda:
         return cut(
           MusicCddaInput(
-            row.path.substring('cdda://'.length),
+            rootRegistry.localPathOrEmpty(row.path).substring('cdda://'.length),
             discId: row.albumUid ?? row.trackUid,
           ),
         );
@@ -543,7 +552,7 @@ class EngineMusicLibraryHost {
       )) {
         if (t.hasEmbeddedCover &&
             musicHostTrackOrigin(t) == MusicHostTrackOrigin.localFile) {
-          embeddedPath = t.path;
+          embeddedPath = rootRegistry.localPathOrEmpty(t.path);
           break;
         }
       }
@@ -596,7 +605,7 @@ class EngineMusicLibraryHost {
     }
     // 与 app 本机播放同一个本地歌词层：sidecar（含 UltraStar 头部识别）→ 文件内嵌。
     final LyricSidecarFile? side = (await _localLyrics.sidecars(
-      track.path,
+      rootRegistry.localPathOrEmpty(track.path),
     )).primary;
     if (side != null) {
       try {
@@ -613,7 +622,7 @@ class EngineMusicLibraryHost {
     final EmbeddedLyrics? emb;
     try {
       emb = await _localLyrics.bestEmbedded(
-        track.path,
+        rootRegistry.localPathOrEmpty(track.path),
         durationMs: track.durationMs,
       );
     } on Object {
@@ -720,52 +729,12 @@ class EngineMusicLibraryHost {
         updatedAt: row.updatedAt,
       );
 
-  MusicHostVideoMatcher _matcher() {
-    final MusicHostVideoMatcher? m = videoMatcher;
-    if (m == null) {
-      throw const MusicHostWriteError(501, 'MV matching not available');
-    }
-    return m;
-  }
-
   Future<MusicTrackRow> _liveTrack(String trackUid) async {
     final MusicTrackRow? t = await _db.getMusicTrack(trackUid);
     if (t == null || t.deletedAt != null) {
       throw const MusicHostWriteError(404, 'Track not found');
     }
     return t;
-  }
-
-  /// 请 host 重新找本机 MV（design-imusic-q9）。回这次绑上的个数。
-  Future<int> rematchVideos(String trackUid) async {
-    final MusicHostVideoMatcher m = _matcher();
-    await _liveTrack(trackUid);
-    return m.rematch(trackUid);
-  }
-
-  /// host 给的待确认 MV 候选（design-imusic-q9）。
-  Future<List<RemoteMusicVideoCandidate>> videoCandidates(
-    String trackUid,
-    String source,
-  ) async {
-    final MusicHostVideoMatcher m = _matcher();
-    if (source != RemoteMusicVideoCandidateSource.anime &&
-        source != RemoteMusicVideoCandidateSource.online) {
-      throw const MusicHostWriteError(400, 'Unknown candidate source');
-    }
-    await _liveTrack(trackUid);
-    return m.candidates(trackUid, source);
-  }
-
-  /// 客户端选定的候选绑到这首（用户确认绑定，design-imusic-q9）。回绑定后的列表。
-  Future<List<RemoteMusicVideo>> bindVideo(
-    String trackUid,
-    RemoteMusicVideoCandidate candidate,
-  ) async {
-    final MusicHostVideoMatcher m = _matcher();
-    await _liveTrack(trackUid);
-    await m.bind(trackUid, candidate);
-    return videos(trackUid);
   }
 
   /// 解绑这首的一条 MV（只认属于 [trackUid] 的绑定）。绑定不存在回 false。
@@ -943,7 +912,10 @@ class EngineMusicLibraryHost {
     MusicAlbumRow? album, {
     required bool hasVideos,
   }) {
-    final String ext = p.extension(t.path).replaceFirst('.', '').toLowerCase();
+    final String ext = p
+        .extension(rootRegistry.localPathOrEmpty(t.path))
+        .replaceFirst('.', '')
+        .toLowerCase();
     return RemoteMusicTrack(
       id: t.trackUid,
       title: t.title,
@@ -1153,9 +1125,11 @@ enum MusicHostTrackOrigin { localFile, networkSource, discTitle, cdda }
 
 /// 按路径判曲目来源：`cdda://` 整盘、光盘 title 身份路径、网络来源（有 sourceId 的远程地址）、本机文件。
 MusicHostTrackOrigin musicHostTrackOrigin(MusicTrackRow t) {
-  final String lower = t.path.toLowerCase();
+  final String lower = rootRegistry.localPathOrEmpty(t.path).toLowerCase();
   if (lower.startsWith('cdda://')) return MusicHostTrackOrigin.cdda;
-  if (isMusicDiscTitlePath(t.path)) return MusicHostTrackOrigin.discTitle;
+  if (isMusicDiscTitlePath(rootRegistry.localPathOrEmpty(t.path))) {
+    return MusicHostTrackOrigin.discTitle;
+  }
   if (t.sourceId != null &&
       (lower.startsWith('sftp://') ||
           lower.startsWith('https://') ||
@@ -1165,12 +1139,45 @@ MusicHostTrackOrigin musicHostTrackOrigin(MusicTrackRow t) {
   return MusicHostTrackOrigin.localFile;
 }
 
-/// 内嵌封面（读整个文件头里的图片块，放后台 isolate）。`fushi_music` 原生库不在（未随包的服务端）
-/// 时没有内嵌封面，只出目录封面。
-Future<Uint8List?> _readEmbeddedCover(String audioPath) async {
-  try {
-    return await Isolate.run(() => readMusicEmbeddedCover(audioPath));
-  } on Object {
-    return null;
+/// 内嵌封面（读整个文件头里的图片块，放后台 isolate）。没有封面 / 读不出来时
+/// [readMusicEmbeddedCover] 回 null；`fushi_music` 是硬依赖，加载失败照样抛给调用方。
+Future<Uint8List?> _readEmbeddedCover(String audioPath) =>
+    runIsolateWithRoots(() => readMusicEmbeddedCover(audioPath));
+
+/// 远程 MV 匹配 / 绑定（design-imusic-q9）：只有装了匹配器的 host 才有这个对象
+/// （[EngineMusicLibraryHost.videoMatching]）。
+final class MusicHostVideoMatching {
+  MusicHostVideoMatching._(this._host, this._matcher);
+
+  final EngineMusicLibraryHost _host;
+  final MusicHostVideoMatcher _matcher;
+
+  /// 请 host 重新找本机 MV。回这次绑上的个数。
+  Future<int> rematch(String trackUid) async {
+    await _host._liveTrack(trackUid);
+    return _matcher.rematch(trackUid);
+  }
+
+  /// host 给的待确认 MV 候选。
+  Future<List<RemoteMusicVideoCandidate>> candidates(
+    String trackUid,
+    String source,
+  ) async {
+    if (source != RemoteMusicVideoCandidateSource.anime &&
+        source != RemoteMusicVideoCandidateSource.online) {
+      throw const MusicHostWriteError(400, 'Unknown candidate source');
+    }
+    await _host._liveTrack(trackUid);
+    return _matcher.candidates(trackUid, source);
+  }
+
+  /// 客户端选定的候选绑到这首（用户确认绑定）。回绑定后的列表。
+  Future<List<RemoteMusicVideo>> bind(
+    String trackUid,
+    RemoteMusicVideoCandidate candidate,
+  ) async {
+    await _host._liveTrack(trackUid);
+    await _matcher.bind(trackUid, candidate);
+    return _host.videos(trackUid);
   }
 }

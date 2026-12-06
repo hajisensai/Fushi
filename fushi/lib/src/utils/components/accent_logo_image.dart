@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/misc/logo_accent_tint.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// [asset] 按 [accent]（当前 ColorScheme 的 primary）换色后的图片源。
 ///
@@ -131,7 +132,7 @@ Future<ui.Image> tintLogoImage(ui.Image source, LogoAccentTint tint) async {
   if (raw == null) {
     throw StateError('logo 像素读取失败');
   }
-  final Uint8List tinted = await compute(_tintLogoRgbaEntry, (
+  final Uint8List tinted = await computeWithRoots(_tintLogoRgbaEntry, (
     raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
     tint,
   ));

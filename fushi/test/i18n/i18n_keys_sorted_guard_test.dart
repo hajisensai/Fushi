@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/i18n/**
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -60,11 +62,13 @@ void main() {
       attributes,
       contains('fushi/lib/i18n/*.i18n.json merge=fushi-i18n-json'),
     );
-    final String setup = File('../tool/setup_worktree.ps1').readAsStringSync();
+    final String install = File(
+      '../tool/git_hooks/install.sh',
+    ).readAsStringSync();
     expect(
-      setup,
+      install,
       contains(
-        'merge.fushi-i18n-json.driver "dart fushi/tool/i18n_merge_driver.dart %O %A %B"',
+        'merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"',
       ),
     );
   });

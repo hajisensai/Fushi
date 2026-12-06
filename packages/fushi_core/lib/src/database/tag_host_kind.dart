@@ -1,3 +1,5 @@
+import 'sync_stamp.dart';
+
 /// 标签宿主种类值域（v77 五张标签映射表合一后 [TagAssignments].mediaKind 的
 /// 唯一真相源）。与合集/书架域的 `MediaKind` 刻意分开：那个域没有
 /// `collection`（合集是容器不是媒体），跨域换算走显式映射（media_kind_mappings
@@ -35,75 +37,126 @@ typedef TagClockSet = ({Map<String, int> addedAt, Map<String, int> tombstones});
 /// `privacy` 载荷）。两只戳都为 null = 从没标过。
 typedef MediaPrivacyClock = ({int? privateAt, int? clearedAt});
 
-/// 私密 ⇔ 设为私密的戳比取消的戳新（相等取消胜，与标签墓碑同口径）。
-bool isPrivateByClock(MediaPrivacyClock clock) {
+/// 私密 ⇔ 设为私密的戳比取消的戳新（相等取消胜，与标签墓碑同口径）。「新」按
+/// [compareSyncStamps]（毒戳按 0，BUG-3367）：本机已存的超限毒戳不会压住之后真实的
+/// 反向操作；[nowMs] 是判毒戳用的当前时刻。
+bool isPrivateByClock(MediaPrivacyClock clock, {required int nowMs}) {
   final int? set = clock.privateAt;
   if (set == null) return false;
   final int? cleared = clock.clearedAt;
-  return cleared == null || set > cleared;
+  return cleared == null || compareSyncStamps(set, cleared, nowMs: nowMs) > 0;
 }
 
 /// 一个宿主的「NSFW」标记时钟（[MediaNsfwFlags] 一行；互联标签同步清单条目上的
 /// `nsfw` 载荷）。两只戳都为 null = 从没标过。语义与 [MediaPrivacyClock] 相同。
 typedef MediaNsfwClock = ({int? nsfwAt, int? clearedAt});
 
-/// NSFW ⇔ 标 NSFW 的戳比取消的戳新（相等取消胜）。
-bool isNsfwByClock(MediaNsfwClock clock) {
+/// NSFW ⇔ 标 NSFW 的戳比取消的戳新（相等取消胜；「新」与毒戳纪律同 [isPrivateByClock]）。
+bool isNsfwByClock(MediaNsfwClock clock, {required int nowMs}) {
   final int? set = clock.nsfwAt;
   if (set == null) return false;
   final int? cleared = clock.clearedAt;
-  return cleared == null || set > cleared;
+  return cleared == null || compareSyncStamps(set, cleared, nowMs: nowMs) > 0;
 }
 
-/// 两只 NSFW 时钟逐戳取大（LWW 合并；重放幂等、与顺序无关）。
-MediaNsfwClock mergeNsfwClocks(MediaNsfwClock a, MediaNsfwClock b) {
-  int? maxOf(int? x, int? y) => x == null ? y : (y == null || x >= y ? x : y);
-  return (
-    nsfwAt: maxOf(a.nsfwAt, b.nsfwAt),
-    clearedAt: maxOf(a.clearedAt, b.clearedAt),
-  );
-}
+/// 本机已存的 NSFW 时钟 [stored] 并入对端的 [incoming]：逐戳取新（LWW 合并；重放幂等、
+/// 与顺序无关）。「新」与落地值按 [mergeSyncClockStamps]：毒戳按 0 比、落成 0
+/// （BUG-3367）——时钟走快的设备写下的设 / 取消不会压住别的设备真实的反向操作。
+MediaNsfwClock mergeNsfwClocks(
+  MediaNsfwClock stored,
+  MediaNsfwClock incoming, {
+  required int nowMs,
+}) => (
+  nsfwAt: mergeSyncClockStamps(stored.nsfwAt, incoming.nsfwAt, nowMs: nowMs),
+  clearedAt: mergeSyncClockStamps(
+    stored.clearedAt,
+    incoming.clearedAt,
+    nowMs: nowMs,
+  ),
+);
 
-/// 两只私密时钟逐戳取大（LWW 合并；重放幂等、与顺序无关）。
-MediaPrivacyClock mergePrivacyClocks(MediaPrivacyClock a, MediaPrivacyClock b) {
-  int? maxOf(int? x, int? y) => x == null ? y : (y == null || x >= y ? x : y);
-  return (
-    privateAt: maxOf(a.privateAt, b.privateAt),
-    clearedAt: maxOf(a.clearedAt, b.clearedAt),
-  );
-}
+/// 本机已存的私密时钟 [stored] 并入对端的 [incoming]：逐戳取新（毒戳纪律同
+/// [mergeNsfwClocks]）。
+MediaPrivacyClock mergePrivacyClocks(
+  MediaPrivacyClock stored,
+  MediaPrivacyClock incoming, {
+  required int nowMs,
+}) => (
+  privateAt: mergeSyncClockStamps(
+    stored.privateAt,
+    incoming.privateAt,
+    nowMs: nowMs,
+  ),
+  clearedAt: mergeSyncClockStamps(
+    stored.clearedAt,
+    incoming.clearedAt,
+    nowMs: nowMs,
+  ),
+);
 
 /// 一个宿主的「上锁」标记时钟（[MediaLockedFlags] 一行；互联标签同步清单条目上的
 /// `locked` 载荷）。两只戳都为 null = 从没上过锁。语义与 [MediaPrivacyClock] 相同。
 typedef MediaLockClock = ({int? lockedAt, int? clearedAt});
 
-/// 上锁 ⇔ 上锁的戳比解除的戳新（相等解除胜）。
-bool isLockedByClock(MediaLockClock clock) {
+/// 上锁 ⇔ 上锁的戳比解除的戳新（相等解除胜；「新」与毒戳纪律同 [isPrivateByClock]）。
+bool isLockedByClock(MediaLockClock clock, {required int nowMs}) {
   final int? set = clock.lockedAt;
   if (set == null) return false;
   final int? cleared = clock.clearedAt;
-  return cleared == null || set > cleared;
+  return cleared == null || compareSyncStamps(set, cleared, nowMs: nowMs) > 0;
 }
 
 /// 解锁口令摘要的一份记录（[MediaLockCredentials] 那一行；互联标签清单顶层的
 /// `lockCredential`）。[verifier] 为 null = 口令已删除。
 typedef MediaLockCredential = ({String? verifier, int updatedAt});
 
-/// 两份口令记录的 LWW 合并：[MediaLockCredential.updatedAt] 大的胜，相等时按
-/// verifier 文本取大（null 视为空串），与顺序无关、重放幂等。
-MediaLockCredential mergeLockCredentials(
+/// 两份口令记录的 LWW 全序（正 = [a] 胜）：[MediaLockCredential.updatedAt] 按
+/// [compareSyncStamps] 比（毒戳按 0，BUG-3367），相等时按 verifier 文本取大（null 视为
+/// 空串）。
+int compareLockCredentials(
   MediaLockCredential a,
-  MediaLockCredential b,
-) {
-  if (a.updatedAt != b.updatedAt) return a.updatedAt > b.updatedAt ? a : b;
-  return (a.verifier ?? '').compareTo(b.verifier ?? '') >= 0 ? a : b;
+  MediaLockCredential b, {
+  required int nowMs,
+}) {
+  final int byStamp = compareSyncStamps(a.updatedAt, b.updatedAt, nowMs: nowMs);
+  if (byStamp != 0) return byStamp;
+  return (a.verifier ?? '').compareTo(b.verifier ?? '');
 }
 
-/// 两只上锁时钟逐戳取大（LWW 合并；重放幂等、与顺序无关）。
-MediaLockClock mergeLockClocks(MediaLockClock a, MediaLockClock b) {
-  int? maxOf(int? x, int? y) => x == null ? y : (y == null || x >= y ? x : y);
+/// 本机已存的口令记录 [stored] 并入对端的 [incoming]（单值 LWW）：按
+/// [compareLockCredentials] 取胜者（胜负与顺序无关、重放幂等），落地戳截到
+/// [capFutureSyncStamp]——时钟走快的设备设下的口令不会永远替换别的设备之后改的口令，
+/// 本机已存的毒戳口令也会被下一次正常的修改盖掉（BUG-3367）。
+MediaLockCredential mergeLockCredentials(
+  MediaLockCredential stored,
+  MediaLockCredential incoming, {
+  required int nowMs,
+}) {
+  final MediaLockCredential w =
+      compareLockCredentials(incoming, stored, nowMs: nowMs) > 0
+      ? incoming
+      : stored;
   return (
-    lockedAt: maxOf(a.lockedAt, b.lockedAt),
-    clearedAt: maxOf(a.clearedAt, b.clearedAt),
+    verifier: w.verifier,
+    updatedAt: capFutureSyncStamp(w.updatedAt, nowMs: nowMs),
   );
 }
+
+/// 本机已存的上锁时钟 [stored] 并入对端的 [incoming]：逐戳取新（毒戳纪律同
+/// [mergeNsfwClocks]）。
+MediaLockClock mergeLockClocks(
+  MediaLockClock stored,
+  MediaLockClock incoming, {
+  required int nowMs,
+}) => (
+  lockedAt: mergeSyncClockStamps(
+    stored.lockedAt,
+    incoming.lockedAt,
+    nowMs: nowMs,
+  ),
+  clearedAt: mergeSyncClockStamps(
+    stored.clearedAt,
+    incoming.clearedAt,
+    nowMs: nowMs,
+  ),
+);

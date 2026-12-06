@@ -16,7 +16,6 @@ import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
 import 'package:fushi_engine/srs/srs_builtin_template_restore.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart';
-import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -39,7 +38,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -168,7 +166,7 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
   bool get _sampleNative => _sampleFallback == null;
 
   /// 读到的库与 Fushi 卡片笔记类型（「恢复内置模板」入口用）。
-  SrsDbStore? _store;
+  SrsCollection? _store;
   SrsNoteTypeView? _fushiType;
   final String _sampleDefinitions =
       _renderSample(
@@ -205,7 +203,7 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
   /// 用户当前的 Fushi 卡片模板（可能改过 CSS / 模板）渲染样例，再找一张用户自己的卡。
   Future<void> _loadCards() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
+      final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return;
       final SrsNoteTypeView? type = await store.noteType(
         store.fushiCardNoteTypeId,
@@ -243,7 +241,7 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
         if (mine != null) break;
       }
       if (mounted && mine != null) setState(() => _mine = mine);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsCardAppearance.load', e, stack);
     }
   }
@@ -285,7 +283,10 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
 
   void _set(SrsCardAppearance a) {
     final AppModel app = ref.read(appProvider);
-    srsRunLogged('SrsCardAppearance.save', () => app.setSrsCardAppearance(a));
+    srsRunLogged(
+      'SrsCardAppearance.save',
+      () => app.prefsRepo.setSrsCardAppearance(a),
+    );
   }
 
   // ---------------------------------------------------------------- 字体
@@ -312,13 +313,12 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_card_appearance_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               FushiIconButton(
                 key: _resetItem.key,
@@ -671,7 +671,7 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
   /// 能恢复时给出「恢复内置模板」（以前只悄悄切了预览，用户调开关看不到任何变化）。
   Widget _nativeOffNotice(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsNoteTypeView? type = _fushiType;
     final SrsCardNativeFallback? fallback = _sampleFallback;
     // 样式 / 模板类原因才给「恢复内置模板」（媒体、区块的原因恢复模板解决不了）。
@@ -1210,10 +1210,7 @@ class _Swatch extends StatelessWidget {
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: AnimatedContainer(
-            duration: fushiMotionDuration(
-              context,
-              const Duration(milliseconds: 180),
-            ),
+            duration: fushiMotionDuration(context, FushiMotion.short),
             width: 48,
             height: 48,
             padding: const EdgeInsets.all(4),

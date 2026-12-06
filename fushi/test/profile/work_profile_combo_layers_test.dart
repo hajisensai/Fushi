@@ -136,9 +136,9 @@ void main() {
       ComboScope.mediaType: mediaId,
       ComboScope.language: langId,
     });
-    expect(scope.scopedRaw(theme), PrefCodec.encode('glass'));
-    expect(scope.scopedRaw(font), PrefCodec.encode('["Mincho"]'));
-    expect(scope.scopedRaw(fontSize), PrefCodec.encode(18));
+    expect(scope.overlayRaw(theme), PrefCodec.encode('glass'));
+    expect(scope.overlayRaw(font), PrefCodec.encode('["Mincho"]'));
+    expect(scope.overlayRaw(fontSize), PrefCodec.encode(18));
     expect(session.sourceProfileIdOf(FushiComboNode.appearanceTheme), mediaId);
     expect(session.sourceProfileIdOf(FushiComboNode.appearanceFonts), langId);
     expect(session.sourceProfileIdOf(FushiComboNode.appearanceSubtitles), null);
@@ -153,8 +153,8 @@ void main() {
       languageTag: 'ja',
       mediaType: ProfileMediaKind.epub,
     );
-    expect(scope.scopedRaw(theme), PrefCodec.encode('cupertino'));
-    expect(scope.scopedRaw(font), PrefCodec.encode('["Mincho"]'));
+    expect(scope.overlayRaw(theme), PrefCodec.encode('cupertino'));
+    expect(scope.overlayRaw(font), PrefCodec.encode('["Mincho"]'));
   });
 
   test('写入路由：来源层改来源层；继承中的叶子拆进最高层；全局不动', () async {
@@ -191,8 +191,8 @@ void main() {
     // 重新进入：解析结果反映刚才的写入。
     vm.leaveWorkSession(reader);
     await openManga();
-    expect(scope.scopedRaw(font), PrefCodec.encode('["Gothic"]'));
-    expect(scope.scopedRaw(subtitle), PrefCodec.encode('{"m":1}'));
+    expect(scope.overlayRaw(font), PrefCodec.encode('["Gothic"]'));
+    expect(scope.overlayRaw(subtitle), PrefCodec.encode('{"m":1}'));
   });
 
   test('Anki：只写改了的字段，按叶子来源落库', () async {
@@ -297,8 +297,8 @@ void main() {
       published: published,
       repository: repo,
     );
-    expect(scope.scopedRaw(theme), PrefCodec.encode('glass'));
-    expect(scope.scopedRaw(font), PrefCodec.encode('["Mincho"]'));
+    expect(scope.overlayRaw(theme), PrefCodec.encode('glass'));
+    expect(scope.overlayRaw(font), PrefCodec.encode('["Mincho"]'));
     scope.leave(popup);
   });
 

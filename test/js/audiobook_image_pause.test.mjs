@@ -57,10 +57,12 @@ function detects(bodyHtml) {
 /** 去遮罩：__fushiRevealBlurredBetween 是否把 img.blurred 的 blurred 类去掉 */
 function reveals(bodyHtml) {
   // __fushiRevealBlurredBetween 早返回若 __fushiImageRevealKey 不是函数（bridge:85），
-  // 并用 key 决定是否揭开；这里提供返回稳定 key 的 stub + no-op 标记函数。
+  // 并用 key 决定是否揭开；这里提供返回稳定 key 的 stub + no-op 标记函数，以及宿主事件发送口
+  // window.fushiBridge 的替身（生产里装章注入批的第一段装它）。
   const stubs = `
     window.__fushiImageRevealKey = function(m){ return (m && m.getAttribute && m.getAttribute('src')) || 'key'; };
     window.__fushiMarkImageRevealed = function(){};
+    window.fushiBridge = { emit: function(){ return Promise.resolve(null); } };
   `;
   const out = runInDom(bodyHtml, stubs + revealBlurredSrc, `
     var prev = document.getElementById('cueA');
@@ -114,6 +116,7 @@ function revealsAll(bodyHtml) {
   const stubs = `
     window.__fushiImageRevealKey = function(m){ return (m && m.getAttribute && m.getAttribute('src')) || 'key'; };
     window.__fushiMarkImageRevealed = function(){};
+    window.fushiBridge = { emit: function(){ return Promise.resolve(null); } };
   `;
   return runInDom(bodyHtml, stubs + revealAllSrc, `
     var n = window.__fushiRevealAllBlurred();

@@ -16,6 +16,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
@@ -47,12 +48,7 @@ void main() {
     dictionaryResourceRoot: tmp,
     audioDatabaseRoot: tmp,
     tempDir: tmp,
-    syncStats: false,
-    syncAudioBookPosition: false,
-    syncContent: false,
-    syncMangaContent: false,
-    syncAudioBookFiles: false,
-    syncDictionary: false,
+    enabled: const <SyncToggle>{SyncToggle.favorites},
   );
 
   final String kind = SyncTombstoneKind.srtbook.dbValue;
@@ -61,7 +57,7 @@ void main() {
     SrtBooksCompanion.insert(
       uid: uid,
       title: uid,
-      srtPath: '/tmp/$uid.srt',
+      srtPath: rootRegistry.toStored('/tmp/$uid.srt'),
       importedAt: 0,
       // 墓碑仲裁读本机拥有时刻（v118）：0 = 一直都在，任何墓碑都管得着它。
       localAddedAt: const Value<int?>(0),

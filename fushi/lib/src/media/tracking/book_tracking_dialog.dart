@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/tracking/media_tracking_labels.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_opener.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveSegmentedButton;
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
@@ -871,22 +870,6 @@ class TrackingSubjectTile extends StatelessWidget {
     '#${subject.subjectId}',
   ].join(' · ');
 
-  /// The score is a still value, not progress: no moving wave.
-  Widget _meter(BuildContext context, double value) {
-    if (isGlassDesign(context) || isEinkTheme(context)) {
-      return FushiLinearProgressIndicator(value: value);
-    }
-    final ThemeData theme = Theme.of(context);
-    return FushiWavyLinearProgress(
-      value: value,
-      color: theme.progressIndicatorTheme.color ?? theme.colorScheme.primary,
-      trackColor:
-          theme.progressIndicatorTheme.linearTrackColor ??
-          theme.colorScheme.secondaryContainer,
-      waving: false,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final FushiTypography type = context.fushiType;
@@ -928,7 +911,7 @@ class TrackingSubjectTile extends StatelessWidget {
                     style: type.labelMedium,
                   ),
                   const SizedBox(height: 4),
-                  _meter(context, score.clamp(0, 1).toDouble()),
+                  FushiStillMeter(value: score.clamp(0, 1).toDouble()),
                 ],
                 const SizedBox(height: 4),
                 Wrap(
