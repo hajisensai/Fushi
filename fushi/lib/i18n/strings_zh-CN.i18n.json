@@ -3250,6 +3250,7 @@
   "download_task_no_match": "没有匹配的任务",
   "download_task_open_location": "打开文件位置",
   "download_task_pause": "暂停",
+  "download_task_placed_in_source": "已放进视频来源",
   "download_task_priority": "排队优先级",
   "download_task_priority_high": "高",
   "download_task_priority_low": "低",

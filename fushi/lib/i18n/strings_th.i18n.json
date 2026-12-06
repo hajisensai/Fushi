@@ -3250,6 +3250,7 @@
   "download_task_no_match": "ไม่มีงานที่ตรงกัน",
   "download_task_open_location": "แสดงในโฟลเดอร์",
   "download_task_pause": "หยุดชั่วคราว",
+  "download_task_placed_in_source": "Placed in the video source",
   "download_task_priority": "ลำดับความสำคัญในคิว",
   "download_task_priority_high": "สูง",
   "download_task_priority_low": "ต่ำ",

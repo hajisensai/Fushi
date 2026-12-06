@@ -3250,6 +3250,7 @@
   "download_task_no_match": "Aucune tâche correspondante",
   "download_task_open_location": "Afficher dans le dossier",
   "download_task_pause": "Pause",
+  "download_task_placed_in_source": "Placed in the video source",
   "download_task_priority": "Priorité de la file",
   "download_task_priority_high": "Haute",
   "download_task_priority_low": "Basse",
