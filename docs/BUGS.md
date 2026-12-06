@@ -37,12 +37,10 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4902 条。点号进各自文件。
-> 共 5143 条。点号进各自文件。
+> 共 5144 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5652](bugs/BUG-5652-ext-youtube-lazy-track-false-fail.md) | ✅ | ✅ | 浏览器扩展 YouTube 字幕已加载成功却弹「字幕轨 英语 加载失败」 |
 | [BUG-5883](bugs/BUG-5883-early-import-lost-torrent-readd.md) | 🚧 | 🚧 | early-import-lost-torrent-readd |
 | [BUG-5882](bugs/BUG-5882-inbox-batch-sidecar-orphans.md) | 🚧 | 🚧 | inbox-batch-sidecar-orphans |
 | [BUG-5881](bugs/BUG-5881-srs-deleted-note-field-conflict-stuck.md) | ✅ | ✅ | 带字段冲突的已删笔记点「确认删除」消不掉 |
@@ -271,6 +269,7 @@
 | [BUG-5655](bugs/BUG-5655-reader-position-db-writers-not-unified.md) | ✅ | ✅ | reader_positions 的 DB 层写者（同步 / 互联 / Kavita / 重置 / 导入）各写各的，没有单一进度仓 |
 | [BUG-5654](bugs/BUG-5654-reader-settle-window-needs-reanchor-seq.md) | 🚧 | 🚧 | 阅读器 settle 时间窗仍是 250ms 时钟判据，待 G3 信封带 reanchorSeq 后改为序号判据 |
 | [BUG-5653](bugs/BUG-5653-video-move-identity-only-in-app-scanner.md) | ✅ | ✅ | 视频搬家身份只在 app 来源扫描一个入口上认，其余入库路径照样另建 X 2 |
+| [BUG-5652](bugs/BUG-5652-ext-youtube-lazy-track-false-fail.md) | ✅ | ✅ | 浏览器扩展 YouTube 字幕已加载成功却弹「字幕轨 英语 加载失败」 |
 | [BUG-5652](bugs/BUG-5652-popup-node-harness-families-outside-pages.md) | 🚧 | 🚧 | test/pages 之外的 popup.js node 测试各自另建 vm 宿主 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
