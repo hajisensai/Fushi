@@ -114,25 +114,14 @@ void main() {
             'needs the mp3 muxer (KVaud-OVEf).',
       );
       expect(floor('encoders'), contains('aac'));
-      // libmp3lame is in the floor, or staged while the vendored artifacts are
-      // re-vendored with LAME (the staged section's promotion rule).
-      final Map<String, dynamic> staged =
-          caps['staged'] as Map<String, dynamic>;
-      final Set<String> stagedEncoders =
-          ((staged['encoders'] as List<dynamic>?) ?? const <dynamic>[])
-              .cast<String>()
-              .toSet();
-      expect(
-        floor('encoders').contains('libmp3lame') ||
-            stagedEncoders.contains('libmp3lame'),
-        isTrue,
-        reason: 'MP3 sentence audio needs the LAME encoder on every platform.',
-      );
+      // Every platform's vendored artifact carries LAME (ffmpeg-unified-mobile
+      // run 47649066183 + the Windows libmpv bundle), so it is in the floor:
+      // verify_ffmpeg_capabilities.py / verify_mobile_outputs.py fail a build
+      // without it.
       for (final SentenceAudioFormat f in SentenceAudioFormat.values) {
         expect(
-          floor('encoders').contains(f.ffmpegEncoder) ||
-              stagedEncoders.contains(f.ffmpegEncoder),
-          isTrue,
+          floor('encoders'),
+          contains(f.ffmpegEncoder),
           reason: '${f.name} uses ${f.ffmpegEncoder}; the build must carry it.',
         );
       }
