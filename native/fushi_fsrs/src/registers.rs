@@ -524,9 +524,18 @@ impl<'e, 'a> Entity<'e, 'a> {
     }
 
     /// 内容类待裁决（Dart `SrsNoteView.hasPendingDecision`）。
+    ///
+    /// 已删除的实体只看「与删除并发的修改」：删除是这条记录上最后的决定，被删的内容既看不见也没法编辑，上面遗留的字段
+    /// 冲突此刻没有要用户决定的事（BUG-5881：两台设备各改过同一字段、之后一台删掉，「确认删除」只再写一次删除，
+    /// 字段冲突那一半判据不受删除影响，行一直挂在「等你决定的笔记」里）。恢复（删除寄存器回到 null）后字段冲突照旧
+    /// 算待裁决——寄存器本身没动，恢复写的是删除键，实体照常重算。改这里的判据要同时升两代缓存的修订号
+    /// （新代 `store/gen4/cache.rs` `CACHE_RULES`，协议 3 `store/cache_rev.rs` `CACHE_REVISION`）。
     fn pending_decision(&self, concurrent: &[usize]) -> bool {
-        self.regs.iter().any(|r| r.conflicted)
-            || (self.deleted_at().is_some() && !concurrent.is_empty())
+        if self.deleted_at().is_some() {
+            !concurrent.is_empty()
+        } else {
+            self.regs.iter().any(|r| r.conflicted)
+        }
     }
 
     fn registers_json(&self) -> Value {
