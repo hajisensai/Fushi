@@ -2910,7 +2910,11 @@ function renderDefinitionImageToCanvas(canvas, image, usedWidth, invAspectRatio,
     
     if (appearance === 'monochrome') {
         context.globalCompositeOperation = 'source-in';
-        context.fillStyle = (__fushiContainer() || document.documentElement).getAttribute('data-theme') === 'dark' ? '#ffffff' : '#000000';
+        // 与宿主重涂单色 SVG 同一个色值（dict-media.js fushiDictMediaInk = 词条容器的文字色）；
+        // 取不到时退回按主题黑 / 白。
+        const ink = typeof fushiDictMediaInk === 'function' ? fushiDictMediaInk() : '';
+        context.fillStyle = ink ? `#${ink}` :
+            ((__fushiContainer() || document.documentElement).getAttribute('data-theme') === 'dark' ? '#ffffff' : '#000000');
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.globalCompositeOperation = 'source-over';
     }
@@ -10273,6 +10277,8 @@ window.renderPopup = function() {
     // returned before advancing this generation, so an old multi-entry timer
     // could append stale cards into the freshly-rendered empty state.
     const gen = ++window._renderGeneration;
+    // 单色 SVG 外字的着色色值（dict-media.js fushiDictMediaInk）按本轮主题重新取。
+    if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
     // 换词重渲染：上一个词的音频源菜单随旧 DOM 作废。
     if (typeof closeAudioSourceMenu === 'function') closeAudioSourceMenu(false);
     // 灯箱挂在 __fushiOverlayParent()（词条容器之外），换 innerHTML 摘不掉它：上一个词的
@@ -10567,6 +10573,7 @@ window.renderPopup = function() {
 window.updatePopupIncremental = function() {
     const container = __fushiContainer();
     if (!container || !window.lookupEntries?.length) return;
+    if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
 
     // 首发 popupRendered 后、尾批完成前的窗口：counts/domIndex 是仅含首词条的
     // 临时值，增量 diff 不可靠（else 分支会把尾批在建的词条当新增追加成重复

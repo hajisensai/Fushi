@@ -154,7 +154,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     return false;
   }
 
-  /// TODO-1215: GET /api/media/dictionary?dictionary=<name>&path=<rel>&token=<t>
+  /// TODO-1215: GET /api/media/dictionary?dictionary=<name>&path=<rel>&token=<t>[&ink=<rrggbb>]
   /// -- dictionary gaiji / pitch-accent SVG (etc.) media bytes. The browser
   /// extension popup rewrites a term's <img src> from the in-app image:// URL
   /// to this endpoint (a real browser has no image:// handler). Bytes are
@@ -173,10 +173,19 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     if (dictionary.isEmpty || path.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
-    final Uint8List? bytes = await provider(dictionary, path);
-    if (bytes == null || bytes.isEmpty) {
+    final Uint8List? raw = await provider(dictionary, path);
+    if (raw == null || raw.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
+    // 与 app 内 image:// 同一个出口：扩展弹窗把 image:// 改写成本端点时带上同一个
+    // ink（拍板台 design-popup-svg-mono-tint），单色 SVG 在这里重涂。
+    final Uint8List bytes = inkDictionaryMedia(
+      raw,
+      path,
+      parseDictionaryMediaInk(
+        request.url.queryParameters[kDictionaryMediaInkParam],
+      ),
+    );
     final String mime = dictionaryMediaMimeType(path);
     return shelf.Response.ok(
       headOnly ? null : bytes,
