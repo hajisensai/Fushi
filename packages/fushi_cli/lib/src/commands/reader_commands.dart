@@ -1,7 +1,8 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'library_commands.dart' show libraryItemPath;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/library_commands.dart'
+    show libraryItemPath;
 
 /// 阅读会话遥控、有声书、漫画 OCR 命令组（app 侧路由见
 /// `fushi/lib/src/ops/ctl_reader_routes.dart` /
@@ -159,7 +160,11 @@ const String _jobsPath = '/api/admin/library/audiobook/jobs';
 const String _tasksPath = '/api/admin/library/audiobook/tasks';
 const String _ocrPath = '/api/admin/library/ocr';
 
-/// `ocr start --engine` 的值域（与 app 设置里的 OCR 引擎偏好键同名，不含 auto）。
+/// `ocr start --engine` 的值域（不含 auto）。
+///
+/// 本包不依赖 fushi_engine，拿不到引擎登记源 `MangaOcrEngineId`；两边逐项对齐由
+/// `packages/fushi_engine/test/ocr/manga_ocr_engine_id_test.dart` 守着，登记源新增 /
+/// 改名引擎而这里没跟上就红。
 const List<String> kOcrEngineKeys = <String>[
   'local_onnx',
   'system_ocr',

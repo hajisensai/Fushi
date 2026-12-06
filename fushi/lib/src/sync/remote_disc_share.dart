@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:fushi_engine/media/video/disc/disc_share_manifest.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteDownloadCancelled;
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:path/path.dart' as p;
 
 /// 远端原盘（第二期）client 侧：host 签发的一次盘目录共享会话
@@ -41,6 +42,7 @@ class RemoteDiscShare {
       : baseUrl.toString();
 
   /// 严格解析签发响应；任一部分不合法返回 null。
+  @remoteJsonParser
   static RemoteDiscShare? fromJson(Object? json) {
     if (json is! Map) return null;
     final Object? rawBase = json['baseUrl'];

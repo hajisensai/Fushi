@@ -174,7 +174,7 @@ class _MiningMosaicImageState extends State<MiningMosaicImage> {
         image.dispose();
         await _render();
       }
-    } catch (_) {
+    } on Exception {
       _setShown(null, gen);
     } finally {
       codec?.dispose();

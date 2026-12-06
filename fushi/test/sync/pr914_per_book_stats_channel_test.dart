@@ -6,11 +6,11 @@ import 'package:test/test.dart';
 /// 一样分通道。
 ///
 /// 统计有两条互相独立的通道：聚合快照（sweep，PR#914 已裁）+ per-book
-/// `statistics_*.json`（PR#914 没管）。互联后端**真的实现了**后者
-/// （`InterconnectSyncBackend.updateStatsFile` / `syncFileTrioFromFiles` 里的
-/// `findSyncFileByPrefix(files, 'statistics_')`），所以「关掉共享统计后 sweep 停了，可每次退出一本书仍把该书统计
-/// PUT 给互联 host 再 merge 回本地」是真实可达的失败路径，且与 sweep 互相打架
-/// （同一份 per-book 统计，sweep 听互联键、退出书听云键）。
+/// `statistics_*.json`（PR#914 没管）。互联后端当时**真的实现了**后者
+/// （`InterconnectSyncBackend.updateStatsFile`），所以「关掉共享统计后 sweep 停了，可每次
+/// 退出一本书仍把该书统计 PUT 给互联 host 再 merge 回本地」是真实可达的失败路径，且与
+/// sweep 互相打架（同一份 per-book 统计，sweep 听互联键、退出书听云键）。架构重构 B1
+/// 之后互联后端只是 `SyncRemote`，类型上就没有这条文件通道；per-book 统计只剩文件箱。
 ///
 /// 修法与 BUG-1566 的 `interconnect_channel_consumers_test` 同源：消费方一律走
 /// [resolveChannelSyncFlags]，不再各自读单个 `repo.isXxxEnabled()`。本文件用源码扫描
@@ -26,7 +26,8 @@ void main() {
     test('退出书同步（syncExitedBookOnChannel）按通道解析统计开关', () {
       // 反馈 kM-Gb_Xnu-：逐通道的单本同步从 _runAutoSync 抽成
       // syncExitedBookOnChannel。互联通道在里面直接走 live 进度、不再写 per-book
-      // 统计文件（host 从不读回）；云通道的门控断言跟着落到这个函数上。
+      // 统计文件（host 从不读回）；云通道的门控断言跟着落到这个函数上。通道分叉是
+      // 对 SyncRemoteChannel 的穷尽 switch（架构重构 B1），互联分支是 LiveHostChannel。
       final String body = _functionSource(
         _readSource('lib/src/sync/sync_auto_trigger.dart'),
         'Future<SyncConflict?> syncExitedBookOnChannel({',
@@ -34,7 +35,7 @@ void main() {
       );
       final String interconnectBranch = _functionSource(
         body,
-        'if (backend is InterconnectSyncBackend) {',
+        'case LiveHostChannel(',
         'final ChannelSyncFlags flags',
       );
       expect(
@@ -110,26 +111,27 @@ void main() {
       );
     });
 
-    test('互联后端确有 per-book 统计通道（否则本守卫在守一个不存在的路径）', () {
+    test('per-book 统计文件通道只在文件箱上：互联后端类型上没有它', () {
+      // 架构重构 B1：互联后端只到 SyncRemote（鉴权 + 资产层），不是文件箱
+      // SyncBackend，类型上就没有 updateStatsFile / listSyncFiles——「关掉共享统计后
+      // 退出书仍把 per-book 统计 PUT 给互联 host」这条路径不再可写（逐项禁用的文件箱
+      // 操作名由 sync_remote_channel_guard_test 钉住）。这里钉两半：文件箱接口确有这条
+      // 通道（否则上面两条守卫在守一个不存在的路径），互联会话不是文件箱。
+      final String syncBackend = _readSource('lib/src/sync/sync_backend.dart');
+      final String fileBox = _functionSource(
+        syncBackend,
+        'abstract class SyncBackend extends SyncRemote {',
+        '\n}\n',
+      );
+      expect(fileBox, contains('Future<void> updateStatsFile({'));
+      expect(fileBox, contains('Future<SyncFileTrio> listSyncFiles('));
       final String backend = _readSource(
         'lib/src/sync/interconnect_sync_backend.dart',
       );
-      expect(backend, contains('updateStatsFile'));
-
-      // `statistics_` 前缀的解析在 A2 之后搬进了 WebDavPathBackendMixin（WebDAV 与
-      // 互联 client 共用的三件套）。通道还在，只是不再由单个文件独占——所以断言得
-      // 跟到组合面上，而不是继续扫一个已经不含该字面量的文件。两半都要：后端不
-      // mix in 它就没有这条通道，mixin 不解这个前缀则通道是空的。
-      final int classAt = backend.indexOf('class InterconnectSyncBackend ');
-      expect(classAt, isNonNegative, reason: '类改名了，守卫需更新');
-      final int braceAt = backend.indexOf('{', classAt);
-      expect(braceAt, greaterThan(classAt), reason: '扫不到类头结尾，守卫需更新');
       expect(
-        backend.substring(classAt, braceAt),
-        contains('WebDavPathBackendMixin'),
-        reason:
-            'per-book 统计的文件解析由该 mixin 提供，'
-            '后端的 with 列表里没有它 = 这条通道根本不存在',
+        backend,
+        contains('abstract class _InterconnectSession extends SyncRemote'),
+        reason: '互联会话只是 SyncRemote；改成 SyncBackend 就把 per-book 统计文件通道带回来了',
       );
 
       // BUG-4004 之后三件套装配收敛到 sync_utils 的 syncFileTrioFromFiles（各后端

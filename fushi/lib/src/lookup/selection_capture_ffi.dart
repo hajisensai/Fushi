@@ -20,6 +20,7 @@ import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/linux_atspi_context.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 typedef _KeybdEventNative =
     Void Function(Uint8 bVk, Uint8 bScan, Uint32 dwFlags, IntPtr dwExtraInfo);
@@ -47,9 +48,8 @@ abstract final class SelectionCapture {
   // macOS: AppDelegate.swift foreground_selection channel). A
   // MissingPluginException / any failure falls back to the clipboard capture
   // below.
-  static const MethodChannel _foregroundSelectionChannel = MethodChannel(
-    'app.fushi.reader/foreground_selection',
-  );
+  static const MethodChannel _foregroundSelectionChannel =
+      FushiChannels.foregroundSelection;
 
   /// 剪贴板捕获的进程内串行闸门（TODO-1066 手柄/鼠标触发）。
   ///

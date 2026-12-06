@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
+import '../../../helpers/real_until.dart';
 
 const int _nowAt = 1000;
 
@@ -1059,7 +1060,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/mushoku-iii-s03e02'),
           title: const Value<String>('Mushoku Tensei III - S03E02'),
-          videoPath: const Value<String>(r'D:\Videos\Mushoku.S03E02.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(r'D:\Videos\Mushoku.S03E02.mkv'),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -1769,12 +1772,14 @@ void main() {
     );
 
     service.start();
-    for (int attempt = 0; attempt < 20; attempt++) {
-      final VideoDownloadSubscriptionRow row = (await database
-          .getVideoDownloadSubscription('startup'))!;
-      if (row.fulfilledAt != null) break;
-      await pumpEventQueue();
-    }
+    await untilRealAsync(
+      () async =>
+          (await database.getVideoDownloadSubscription(
+            'startup',
+          ))!.fulfilledAt !=
+          null,
+      what: '启动后的订阅被兑现（fulfilledAt 落库）',
+    );
 
     final VideoDownloadSubscriptionRow row = (await database
         .getVideoDownloadSubscription('startup'))!;

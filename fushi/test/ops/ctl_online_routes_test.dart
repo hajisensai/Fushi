@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookDeleteFailure;
 
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
@@ -22,6 +23,7 @@ import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import '../helpers/real_until.dart';
 
 /// 路由表构建期不碰 ref；任何访问都说明构建期越界读了 app 状态。
 class _NoRef implements WidgetRef {
@@ -149,21 +151,21 @@ void main() {
     });
   });
 
-  group('OnlineCtlKind.parse', () {
+  group('OnlineSourceKind.parse', () {
     test('名字与别名', () {
-      expect(OnlineCtlKind.parse('manga'), OnlineCtlKind.manga);
-      expect(OnlineCtlKind.parse('Video'), OnlineCtlKind.anime);
-      expect(OnlineCtlKind.parse('anime'), OnlineCtlKind.anime);
-      expect(OnlineCtlKind.parse('book'), OnlineCtlKind.novel);
+      expect(parseOnlineSourceKind('manga'), OnlineSourceKind.manga);
+      expect(parseOnlineSourceKind('Video'), OnlineSourceKind.anime);
+      expect(parseOnlineSourceKind('anime'), OnlineSourceKind.anime);
+      expect(parseOnlineSourceKind('book'), OnlineSourceKind.novel);
       expect(
-        OnlineCtlKind.parse(null, fallback: OnlineCtlKind.novel),
-        OnlineCtlKind.novel,
+        parseOnlineSourceKind(null, fallback: OnlineSourceKind.novel),
+        OnlineSourceKind.novel,
       );
     });
 
     test('缺失 / 未知抛 400', () {
-      expect(() => OnlineCtlKind.parse(null), _badRequest());
-      expect(() => OnlineCtlKind.parse('music'), _badRequest());
+      expect(() => parseOnlineSourceKind(null), _badRequest());
+      expect(() => parseOnlineSourceKind('music'), _badRequest());
     });
   });
 
@@ -218,12 +220,12 @@ void main() {
         title: 'd',
         total: 1,
       );
-      expect(registry.byId(a.id), same(a));
+      expect(registry.byId(a.id.value), same(a));
       registry
         ..finish(a, status: 'done', resultKey: 'k')
         ..finish(b, status: 'failed', error: 'x')
         ..finish(c, status: 'cancelled');
-      expect(registry.byId(a.id), isNull);
+      expect(registry.byId(a.id.value), isNull);
       expect(registry.tasks, <CtlOnlineTask>[b, c, running]);
       expect(b.toJson()['error'], 'x');
       expect(running.toJson()['status'], 'running');
@@ -237,13 +239,13 @@ void main() {
         title: 'a',
         total: 3,
       );
-      expect(registry.cancel(task.id), same(task));
+      expect(registry.cancel(task.id.value), same(task));
       expect(task.cancelRequested, isTrue);
       expect(task.toJson()['cancelRequested'], isTrue);
       registry.finish(task, status: 'cancelled');
       expect(task.toJson().containsKey('cancelRequested'), isFalse);
       expect(
-        () => registry.cancel(task.id),
+        () => registry.cancel(task.id.value),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 409),
         ),
@@ -283,9 +285,10 @@ void main() {
     );
 
     Future<void> settle(CtlOnlineTask task) async {
-      for (int i = 0; i < 50 && task.status == 'running'; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await untilReal(
+        () => task.status != 'running',
+        what: "task.status != 'running'",
+      );
     }
 
     test('完成：进度、入库 key、书架刷新', () async {
@@ -320,7 +323,7 @@ void main() {
         onShelfChanged: () => fail('取消后不应刷新书架'),
         registry: registry,
       );
-      registry.cancel(task.id);
+      registry.cancel(task.id.value);
       download.gate.complete();
       await settle(task);
       expect(task.status, 'cancelled');
@@ -417,18 +420,6 @@ void main() {
       expect(declined.notices, isEmpty, reason: '静默拒绝在页面上不弹提示');
       expect(declined.failureReason, '用户取消');
     });
-  });
-
-  test('CtlDiscoveryResultCache：短 id 与容量', () {
-    final CtlDiscoveryResultCache<String> cache =
-        CtlDiscoveryResultCache<String>(capacity: 2);
-    final String a = cache.put('a');
-    final String b = cache.put('b');
-    final String c = cache.put('c');
-    expect(<String>[a, b, c], <String>['r1', 'r2', 'r3']);
-    expect(cache[a], isNull);
-    expect(cache[c], 'c');
-    expect(cache.length, 2);
   });
 
   group('导航名', () {

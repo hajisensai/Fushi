@@ -13,6 +13,8 @@ import 'dart:async';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiMenuAnchor;
 
@@ -35,7 +37,6 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -63,11 +64,14 @@ typedef _MusicBarKey = ({int music, bool audiobook, Object? owner});
 class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
   AppModel? _app;
   Listenable? _listenable;
+
+  /// 当前订阅的三个来源（[_attach] 按它们的身份判断要不要重新订阅）。
+  List<Listenable> _sources = const <Listenable>[];
   _MusicBarKey? _built;
 
   _MusicBarKey _keyOf(AppModel app) => (
-    music: app.musicSession.stateRevision,
-    audiobook: app.audiobookSession.isActive,
+    music: app.musicHost.musicSession.stateRevision,
+    audiobook: app.audiobookHost.audiobookSession.isActive,
     owner: app.audioCtrl.sessionOwner.value,
   );
 
@@ -80,15 +84,24 @@ class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
     if (_keyOf(app) != _built) setState(() {});
   }
 
+  /// 每次 build 都按三个来源的身份核对：会话对象被换掉（宿主重建会话）时跟着换订阅，
+  /// 与旧实现每次 build 重建 `Listenable.merge` 同一口径。
   void _attach(AppModel app) {
-    if (identical(app, _app)) return;
-    _listenable?.removeListener(_onChanged);
-    _app = app;
-    _listenable = Listenable.merge(<Listenable>[
-      app.musicSession,
+    final List<Listenable> sources = <Listenable>[
+      app.musicHost.musicSession,
       app.audioCtrl.sessionOwner,
-      app.audiobookSession,
-    ])..addListener(_onChanged);
+      app.audiobookHost.audiobookSession,
+    ];
+    _app = app;
+    if (sources.length == _sources.length &&
+        Iterable<int>.generate(
+          sources.length,
+        ).every((int i) => identical(sources[i], _sources[i]))) {
+      return;
+    }
+    _listenable?.removeListener(_onChanged);
+    _sources = sources;
+    _listenable = Listenable.merge(sources)..addListener(_onChanged);
   }
 
   @override
@@ -101,13 +114,13 @@ class _MusicNowPlayingBarState extends ConsumerState<MusicNowPlayingBar> {
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _attach(appModel);
-    final MusicSession session = appModel.musicSession;
+    final MusicSession session = appModel.musicHost.musicSession;
     _built = _keyOf(appModel);
     final MusicPlayItem? item = session.engine.current;
     if (item == null ||
         !musicBarVisible(
           musicActive: session.isActive,
-          audiobookActive: appModel.audiobookSession.isActive,
+          audiobookActive: appModel.audiobookHost.audiobookSession.isActive,
           owner: appModel.audioCtrl.sessionOwner.value,
         )) {
       return const SizedBox.shrink();
@@ -215,12 +228,14 @@ Future<void> _musicBarMoreMenu(
               title: Text(t.music_quality_title),
               subtitle: Text(
                 musicPluginQualityLabel(
-                  appModel.musicPluginQualityFor(session.engine.current!.path),
+                  appModel.musicHost.musicPluginQualityFor(
+                    session.engine.current!.path,
+                  ),
                 ),
               ),
               onTap: () {
                 Navigator.of(sheet).pop();
-                unawaited(showMusicQualitySheet(context, appModel));
+                unawaited(showMusicQualitySheet(context, appModel.musicHost));
               },
             ),
           FushiListTileControl(
@@ -248,7 +263,9 @@ Future<void> _musicBarMoreMenu(
               title: Text(t.music_effects_title),
               onTap: () {
                 Navigator.of(sheet).pop();
-                unawaited(showMusicAudioEffectsPanel(context, appModel));
+                unawaited(
+                  showMusicAudioEffectsPanel(context, appModel.musicHost),
+                );
               },
             ),
           FushiListTileControl(
@@ -374,7 +391,7 @@ class _MusicBarReserveState extends ConsumerState<MusicBarReserve> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final MusicSession session = ref.read(appProvider).musicSession;
+    final MusicSession session = ref.read(musicHostProvider).musicSession;
     if (!identical(session, _session)) {
       _session?.removeListener(_onSession);
       _session = session..addListener(_onSession);
@@ -466,70 +483,76 @@ Widget musicPlayModeButton(
 
   // Apple：Apple Music 式裸字形，开着时实心 + label 色，关着 secondaryLabel 描边，
   // 不再画玻璃选中圆钮（[appleExtent] = 命中区直径，null 取 bar button 口径）。
-  if (isGlassDesign(context)) {
-    return FushiAppleGlyphButton(
-      key: const ValueKey<String>('music_lyrics_play_mode'),
-      icon: glyph,
-      tooltip: tip,
-      selected: on,
-      glyphSize: iconSize,
-      extent: appleExtent,
-      onPressed: engine.canShuffleOrRepeat ? () => unawaited(cycle()) : null,
-    );
-  }
-  return FushiIconButtonControl(
-    key: const ValueKey<String>('music_lyrics_play_mode'),
-    iconSize: iconSize,
-    isSelected: on,
-    tooltip: tip,
-    // 电台由 MusicKit 排队，随机 / 循环无意义。
-    onPressed: engine.canShuffleOrRepeat ? () => unawaited(cycle()) : null,
-    icon: AnimatedSwitcher(
-      duration: fushiMotionDuration(context, FushiMotion.short),
-      child: FushiIcon(glyph, key: ValueKey<IconData>(glyph)),
-    ),
+  return FushiSkinSwitch(
+    apple: (BuildContext context) {
+      return FushiAppleGlyphButton(
+        key: const ValueKey<String>('music_lyrics_play_mode'),
+        icon: glyph,
+        tooltip: tip,
+        selected: on,
+        glyphSize: iconSize,
+        extent: appleExtent,
+        onPressed: engine.canShuffleOrRepeat ? () => unawaited(cycle()) : null,
+      );
+    },
+    material: (BuildContext context) {
+      return FushiIconButtonControl(
+        key: const ValueKey<String>('music_lyrics_play_mode'),
+        iconSize: iconSize,
+        isSelected: on,
+        tooltip: tip,
+        // 电台由 MusicKit 排队，随机 / 循环无意义。
+        onPressed: engine.canShuffleOrRepeat ? () => unawaited(cycle()) : null,
+        icon: AnimatedSwitcher(
+          duration: fushiMotionDuration(context, FushiMotion.short),
+          child: FushiIcon(glyph, key: ValueKey<IconData>(glyph)),
+        ),
+      );
+    },
   );
 }
 
 /// 播放队列按钮（迷你条 / 停靠条，纯图标）：窄屏弹底部弹层、宽屏从右侧滑出侧栏
 /// （[showMusicQueue]）。Apple 下是 label 色裸字形（Apple Music 迷你播放器）。
 Widget musicQueueButton(BuildContext context, MusicPlayerEngine engine) =>
-    isGlassDesign(context)
-    ? FushiAppleGlyphButton(
+    FushiSkinSwitch(
+      apple: (BuildContext context) => FushiAppleGlyphButton(
         key: const ValueKey<String>('music_bar_queue'),
         icon: FushiIcons.playlist,
         tooltip: t.music_queue_title,
         secondary: false,
         extent: kFushiNowPlayingAppleGlyphExtent,
         onPressed: () => unawaited(showMusicQueue(context, engine)),
-      )
-    : FushiPressScale(
+      ),
+      material: (BuildContext context) => FushiPressScale(
         child: FushiIconButtonControl(
           key: const ValueKey<String>('music_bar_queue'),
           tooltip: t.music_queue_title,
           onPressed: () => unawaited(showMusicQueue(context, engine)),
           icon: const FushiIcon(FushiIcons.playlist),
         ),
-      );
+      ),
+    );
 
 /// 音量：点开一条横向滑杆（0–100，写偏好并即时下发给后端）。
 /// 关闭迷你条：停止音乐并释放媒体会话（条随之消失）。用户 2026-10-30「底部栏
 /// 提供个按钮关闭」——原来只藏在长按菜单的「停止音乐」里。
 Widget _musicBarCloseButton(BuildContext context, MusicSession session) =>
-    isGlassDesign(context)
-    ? FushiAppleGlyphButton(
+    FushiSkinSwitch(
+      apple: (BuildContext context) => FushiAppleGlyphButton(
         key: const ValueKey<String>('music_bar_close'),
         icon: FushiIcons.close,
         tooltip: t.music_stop,
         extent: kFushiNowPlayingAppleGlyphExtent,
         onPressed: () => unawaited(session.stop()),
-      )
-    : FushiIconButtonControl(
+      ),
+      material: (BuildContext context) => FushiIconButtonControl(
         key: const ValueKey<String>('music_bar_close'),
         tooltip: t.music_stop,
         onPressed: () => unawaited(session.stop()),
         icon: const FushiIcon(FushiIcons.close),
-      );
+      ),
+    );
 
 /// 音量按钮：点开弹出音量滑杆（迷你条与播放页共用，读写 [AppModel.musicVolume]）。
 class MusicVolumeButton extends StatefulWidget {
@@ -566,7 +589,7 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
     final AppModel appModel = ProviderScope.containerOf(
       context,
     ).read(appProvider);
-    final double volume = _dragging ?? appModel.musicVolume;
+    final double volume = _dragging ?? appModel.prefsRepo.musicVolume;
     return FushiMenuAnchor(
       controller: _menu,
       alignmentOffset: const Offset(-96, 8),
@@ -575,7 +598,7 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
       menuChildren: <Widget>[
         StatefulBuilder(
           builder: (BuildContext context, StateSetter setInner) {
-            final double v = _dragging ?? appModel.musicVolume;
+            final double v = _dragging ?? appModel.prefsRepo.musicVolume;
             return SizedBox(
               width: 240,
               child: Row(
@@ -593,7 +616,7 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
                       onChanged: (double next) {
                         setInner(() => _dragging = next);
                         setState(() {});
-                        unawaited(appModel.setMusicVolume(next));
+                        unawaited(appModel.musicHost.setMusicVolume(next));
                       },
                       onChangeEnd: (_) => setState(() => _dragging = null),
                     ),
@@ -605,9 +628,9 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
         ),
       ],
       builder: (BuildContext context, MenuController menu, Widget? _) =>
-          isGlassDesign(context)
-          // Apple：裸字形，滑杆展开时实心 + label 色，不画玻璃选中圆钮。
-          ? FushiAppleGlyphButton(
+          FushiSkinSwitch(
+            // Apple：裸字形，滑杆展开时实心 + label 色，不画玻璃选中圆钮。
+            apple: (BuildContext context) => FushiAppleGlyphButton(
               key: const ValueKey<String>('music_bar_volume'),
               icon: volume <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
               tooltip: t.music_volume_title,
@@ -616,8 +639,8 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
               glyphSize: widget.iconSize,
               extent: widget.appleExtent,
               onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-            )
-          : FushiIconButtonControl(
+            ),
+            material: (BuildContext context) => FushiIconButtonControl(
               key: const ValueKey<String>('music_bar_volume'),
               tooltip: t.music_volume_title,
               isSelected: menu.isOpen,
@@ -627,6 +650,7 @@ class _MusicVolumeButtonState extends State<MusicVolumeButton> {
                 volume <= 0 ? FushiIcons.volumeOff : FushiIcons.volumeUp,
               ),
             ),
+          ),
     );
   }
 }

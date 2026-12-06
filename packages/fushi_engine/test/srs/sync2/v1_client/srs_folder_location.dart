@@ -16,12 +16,14 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:path/path.dart' as p;
+
 import 'srs_media_sync.dart';
 import 'srs_location_crypto.dart';
 import 'srs_location_store.dart';
 import 'srs_sync2_round.dart';
-import 'package:path/path.dart' as p;
 
 /// 一个文件夹位置的配置（设备本地：路径只在这台设备上有意义）。
 class SrsFolderLocation {
@@ -133,10 +135,10 @@ Future<SrsFolderSyncReport> srsSyncFolderLocation({
     final SrsLocationHandshake h = await srsLocationHandshake(
       root,
       key: key,
-      collection: (await store.sync2Command(<String, Object?>{
-        'op': 'identity',
-        'now': store.now().$1,
-      })).map['collection'],
+      collection: (await store.sync2Command(
+        SrsKernelOp.identity,
+        <String, Object?>{'now': store.now().$1},
+      )).map['collection'],
       nowMs: store.now().$1,
       protocol: kSrsSync2Protocol,
       minReader: kSrsSync2MinReader,

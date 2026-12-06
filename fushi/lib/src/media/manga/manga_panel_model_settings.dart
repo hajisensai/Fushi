@@ -10,6 +10,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetCancelled;
 
 class MangaPanelModelSettings extends StatefulWidget {
   const MangaPanelModelSettings({super.key});
@@ -29,10 +31,17 @@ class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings> {
   void initState() {
     super.initState();
     unawaited(_refresh());
+    // 下载归进程（`modelAssets`）不归页面：回到设置页时接回进行中的那次。
+    final Stream<int>? running = attachMangaPanelModelDownload();
+    if (running != null) {
+      _busy = true;
+      _listen(running);
+    }
   }
 
   @override
   void dispose() {
+    // 只摘监听：离开设置页下载照跑（要停用「取消」）。
     unawaited(_download?.cancel());
     super.dispose();
   }
@@ -48,13 +57,19 @@ class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings> {
       _busy = true;
       _received = 0;
     });
-    _download = downloadMangaPanelModel().listen(
+    _listen(downloadMangaPanelModel());
+  }
+
+  void _listen(Stream<int> progress) {
+    _download = progress.listen(
       (int value) {
         if (mounted) setState(() => _received = value);
       },
       onError: (Object error) {
         if (!mounted) return;
         setState(() => _busy = false);
+        // 用户点的「取消」：不当失败提示。
+        if (error is ModelAssetCancelled) return;
         final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
         messenger.showSnackBar(
           FushiSnackBar(
@@ -109,6 +124,11 @@ class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings> {
                   tooltip: t.manga_panel_model_delete,
                   onPressed: _busy ? null : _deleteModel,
                   icon: const FushiIcon(Icons.delete_outline),
+                ),
+              if (_busy)
+                FushiTextButton(
+                  onPressed: () => unawaited(cancelMangaPanelModelDownload()),
+                  child: Text(t.dialog_cancel),
                 ),
               FushiFilledButton(
                 onPressed: _busy || verified ? null : _downloadModel,

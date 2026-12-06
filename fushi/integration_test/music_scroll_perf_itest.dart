@@ -190,7 +190,7 @@ Future<_RoundStats> _round(
   final _RoundStats s = _RoundStats(label);
   int notifies = 0;
   void onEngine() => notifies++;
-  final MusicPlayerEngine engine = appModel.musicSession.engine;
+  final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
   engine.addListener(onEngine);
   int db = 0;
   final StreamSubscription<Set<TableUpdate>> dbSub = appModel.database
@@ -419,9 +419,7 @@ void main() {
         .listMusicAlbums();
     final int embeddedOnly = albums
         .where(
-          (MusicAlbumRow a) =>
-              (a.coverPath == null || a.coverPath!.isEmpty) &&
-              a.coverTrackUid != null,
+          (MusicAlbumRow a) => a.coverPath == null && a.coverTrackUid != null,
         )
         .length;
     _log(
@@ -449,17 +447,18 @@ void main() {
       final List<MusicPlayItem> items = <MusicPlayItem>[
         for (final MusicTrackRow t in tracks) musicPlayItemOf(t, album: album),
       ];
-      await appModel.musicSession.engine.playQueue(items);
+      await appModel.musicHost.musicSession.engine.playQueue(items);
       for (int i = 0; i < 40; i++) {
         await tester.pump(const Duration(milliseconds: 250));
-        if (appModel.musicSession.engine.position > Duration.zero) break;
+        if (appModel.musicHost.musicSession.engine.position > Duration.zero)
+          break;
       }
       playing =
-          appModel.musicSession.engine.isPlaying &&
-          appModel.musicSession.engine.position > Duration.zero;
+          appModel.musicHost.musicSession.engine.isPlaying &&
+          appModel.musicHost.musicSession.engine.position > Duration.zero;
       _log(
-        'playing=$playing track=${appModel.musicSession.engine.current?.title} '
-        'pos=${appModel.musicSession.engine.position.inMilliseconds}ms',
+        'playing=$playing track=${appModel.musicHost.musicSession.engine.current?.title} '
+        'pos=${appModel.musicHost.musicSession.engine.position.inMilliseconds}ms',
       );
     }
 
@@ -530,7 +529,7 @@ void main() {
       _log('shot mid=${mid.path} nonBlank=${mid.nonBlank}');
     }
     SchedulerBinding.instance.removeTimingsCallback(_timings.addAll);
-    await appModel.musicSession.engine.pause();
+    await appModel.musicHost.musicSession.engine.pause();
 
     _log('summary (ms; over = build or raster > budget):');
     _log(

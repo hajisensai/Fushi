@@ -183,9 +183,9 @@ endforeach()
 # === Rust 原生库（登记表 native/crates.json 里 Windows 上 bundled_by=app 的 crate）===
 # 每个 crate 的 build_windows_dll.ps1 产出 native/<crate>/prebuilt/windows-x64/<产物>，随包到 exe 同级（Dart 侧
 # 各绑定包按 exe 同级定位）。缺库时怎么办由登记表的 required 决定（native/fushi_native_libs.cmake 头部）：
-# always 配置期 FATAL_ERROR（fushi_compute / fushi_rwkv / fushi_music / fushi_corpus：没有 Dart 回退，Debug 也不例外）；
-# release 只挡 Profile/Release（fushi_web_core）；optional 有则随包（fushi_p2p / fushi_fsrs：能力判不可用，
-# docs/agent/build.md）。发布包的保证在流水线侧：release-desktop.yml 先跑构建脚本（失败即红），出包后再核对。
+# always 配置期 FATAL_ERROR（带 Dart 绑定包的 Rust 库全部在这一档：没有 Dart 回退，Debug 也不例外）；
+# release 只挡 Profile/Release；optional 有则随包。哪个库在哪一档只写在登记表里（docs/agent/build.md
+# 「原生库登记表」）。发布包另由流水线核对：release-desktop.yml 先跑构建脚本（失败即红），出包后再核对。
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../native/fushi_native_libs.cmake")
 fushi_install_native_libs(windows windows-x64 "powershell -ExecutionPolicy Bypass -File")
 

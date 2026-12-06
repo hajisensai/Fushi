@@ -418,9 +418,9 @@ void main() {
       expect(source.existsSync(), isTrue, reason: '源文件应存在: ${source.path}');
       final String src = source.readAsStringSync();
       expect(
-        src.contains('await compute('),
+        src.contains('await computeWithRoots('),
         isTrue,
-        reason: 'loadDanmakuSidecarFile 必须用 compute 把解析搬到后台 isolate',
+        reason: 'loadDanmakuSidecarFile 必须用 computeWithRoots 把解析搬到后台 isolate',
       );
       expect(
         src.contains('_parseDanmakuContent'),

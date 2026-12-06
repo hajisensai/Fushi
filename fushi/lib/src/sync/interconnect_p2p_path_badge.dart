@@ -9,7 +9,7 @@ import 'package:fushi_engine/sync/interconnect_p2p.dart';
 /// 已配对 host 的 `p2p://` 地址行下方：当前隧道路径（直连 / 中继 + RTT），
 /// 持续走中继时说明原因与处理办法（docs/specs/2026-09-28-interconnect-remote-reach.md §9）。
 ///
-/// 没有 P2P 运行时（原生库不可用 / 未建过隧道）或尚未连上时什么都不画。
+/// 没有 P2P 运行时（未建过隧道）或尚未连上时什么都不画。
 class InterconnectP2pPathBadge extends StatefulWidget {
   const InterconnectP2pPathBadge({super.key, required this.url});
 

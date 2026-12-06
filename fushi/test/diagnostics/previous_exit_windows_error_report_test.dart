@@ -89,7 +89,7 @@ void main() {
       String? xml,
       List<String> asked,
     ) => PreviousExitLog.collect(
-      appDir: tmp,
+      diagnosticsDir: tmp,
       version: 'v',
       isAndroid: false,
       isWindows: true,

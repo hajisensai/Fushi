@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/shortcut_scope.dart';
 
 AudioCue _cue(int i, int s, int e, String text) => AudioCue()
   ..bookKey = 'video/1'
@@ -35,28 +36,30 @@ void main() {
       int? lookedUpIndex;
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Stack(
-              children: <Widget>[
-                VideoSubtitleJumpPanel(
-                  layout: VideoSubtitleListLayout.m3e,
-                  controller: controller,
-                  onTapCue: (_) {},
-                  onLookupCue: (AudioCue c, int i, Rect _) {
-                    lookedUp = c;
-                    lookedUpIndex = i;
-                  },
-                  onCopyCue: (_) => true,
-                  onFavoriteCue: (_) async {},
-                  isCueFavorited: (_) => false,
-                  onClose: () {},
-                  colorScheme: const ColorScheme.dark(),
-                  title: 'Subtitle list',
-                  emptyHint: 'empty',
-                  width: width,
-                ),
-              ],
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: <Widget>[
+                  VideoSubtitleJumpPanel(
+                    layout: VideoSubtitleListLayout.m3e,
+                    controller: controller,
+                    onTapCue: (_) {},
+                    onLookupCue: (AudioCue c, int i, Rect _) {
+                      lookedUp = c;
+                      lookedUpIndex = i;
+                    },
+                    onCopyCue: (_) => true,
+                    onFavoriteCue: (_) async {},
+                    isCueFavorited: (_) => false,
+                    onClose: () {},
+                    colorScheme: const ColorScheme.dark(),
+                    title: 'Subtitle list',
+                    emptyHint: 'empty',
+                    width: width,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

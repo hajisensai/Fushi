@@ -25,7 +25,7 @@ import { deleteMedia } from './budget.js';
 import { recountStatement, settleStatements, workCoverCandidates } from './cover_votes.js';
 import { refreshSnapshots } from './snapshots.js';
 import { handleNoticesAdmin } from './notices.js';
-import { ACCOUNT_ROLES } from './feedback.js';
+import { ACCOUNT_ROLES } from './roles.js';
 
 /**
  * 管理操作改了作品归属后的精确重算语句（放进同一个事务）：作品读者数与周期读者数现场 COUNT，
@@ -229,8 +229,8 @@ export async function setAccountHidden(env, accountId, hidden, now) {
   await refreshSnapshots(env, now);
 }
 
+/** /admin/api/** 的处理（HTTP Basic 由路由表声明、分发器先验，见 routes.js）。 */
 export async function handleAdmin(env, request, path, body, now) {
-  checkBasicAuth(request, env);
   if (path.startsWith('/admin/api/notices/')) return handleNoticesAdmin(env, request, path, body, now);
   const m = (re) => re.exec(path);
   let r;

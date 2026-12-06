@@ -1,24 +1,26 @@
 {
   "schema": 1,
   "generatedBy": "fushi/tool/native_licenses.dart",
-  "regenerate": "cd fushi && dart run tool/native_licenses.dart",
+  "regenerate": "cd fushi && dart tool/native_licenses.dart",
   "inputs": {
     "native/fushi_anki_sync/Cargo.lock": "0423cf9ecbaa664832285f4f5230d9b0c691ea29c8c035b847a970ba077d398f",
     "native/fushi_anki_sync/Cargo.toml": "5e2fab544da4eb3ff0b9481130104a95c8ed094d7c54da1fe8959d3b1e22aecb",
-    "native/fushi_compute/Cargo.lock": "f95bfe6870167a12ce5b24da467eb51b15b0d31aaf821fc8e1edf47d66b3e879",
-    "native/fushi_compute/Cargo.toml": "d56aea1dd8eb5762ee311c941c4dfa0eecc429e1d6971b7a8a2584ca8da46d1a",
-    "native/fushi_corpus/Cargo.lock": "4695a11421e561835f0a2dd874cef58caff88b3ddee493b8a7287c8836c309cf",
-    "native/fushi_corpus/Cargo.toml": "1c892a3a2775a105af6922d82ae6528ce2974fa4dd36b493753daa2dae690cb7",
+    "native/fushi_compute/Cargo.lock": "e8eabe6dfc31d556d949d4e947f4e0846e5e1f816986688066e7d7532eb08f21",
+    "native/fushi_compute/Cargo.toml": "d5c90144a6070309719a1a6b3da89bc7f646e595888bb18c9402b210c05aabb3",
+    "native/fushi_corpus/Cargo.lock": "05c524f4af891d942678fc8f5dffaf2c8cc1ebc9202757bfe7d34eaf8113bf21",
+    "native/fushi_corpus/Cargo.toml": "6f3dd0283cce59a9c3f469c21cf9f00cb6ec76d01fd773224f84f29a07c84cf2",
+    "native/fushi_ffi_core/Cargo.lock": "698ac7e5725df52ea85bf7c487541e0c01ed7b44125ce50a2cf0849b30656586",
+    "native/fushi_ffi_core/Cargo.toml": "9ce190af4d932c3923b25f4f53631ab077e756f6e624b8d6a98a6e38fc9ac0ed",
     "native/fushi_fsrs/Cargo.lock": "a41cf85bae681992d6378ef97de8684a8ed029a29a1a5aa1f397b9b7a8720dab",
     "native/fushi_fsrs/Cargo.toml": "c20a5a4442458761e924c29083b4aaf1bc57cb74cc4266763295adcc56f07b2b",
-    "native/fushi_ios_umbrella/Cargo.lock": "1da95ba2afc6ded1a3bc1e8af0d153caf1fb82fb4d8b11dc97c62f1b733dd214",
+    "native/fushi_ios_umbrella/Cargo.lock": "e92304455616af2a545600a6a67990eaf6c757d46bda2eff670cc70a23b5397f",
     "native/fushi_ios_umbrella/Cargo.toml": "4ed339300c28218efbd798edb160922a79d1b77b2069937ae85c9a4455e1e9c7",
-    "native/fushi_music/Cargo.lock": "75a053345ab749fb1ffbeb67d1f8abf6440ff6e8df22401fa455c3d259314679",
-    "native/fushi_music/Cargo.toml": "98833bb05bc0dc5553a334229348460c99b7c3da329c619130ab4b4c1281a088",
+    "native/fushi_music/Cargo.lock": "9e4b648e94c06379eb0abda1555172b0959ebe5d8cc43f187a6f089df5aeb1d6",
+    "native/fushi_music/Cargo.toml": "01a89ffe930b4a5fa854dc056b134301029e278e1e460abf686d220254604616",
     "native/fushi_p2p/Cargo.lock": "e50e51d44154f56bc3771a7278dbae39ba260f5d884fa68f9e98d0dd501be4e4",
     "native/fushi_p2p/Cargo.toml": "4c1cd272cf7d1ebbaa774a8cf9f17ae771bd6f36d2607fb3a4590447178d68a2",
-    "native/fushi_rwkv/Cargo.lock": "ce1a9dad3dbd707abb5adaeb9ca69dbc0cc6825cc4af7e881ca95f973fd2eccf",
-    "native/fushi_rwkv/Cargo.toml": "388876641dcaee1d98cc5bb12bd1388becbcede4c738d1184a0fd9baa5405102",
+    "native/fushi_rwkv/Cargo.lock": "beb27d2cca7ac869f349d40290e14abf4ba65d8d9a3b49afd043d656561d557a",
+    "native/fushi_rwkv/Cargo.toml": "e83b8ab4fac4b22c3bf9a8271556cb69010a6c673eac1ab2b04cf3b448f3933b",
     "native/fushi_shell_thumbs/Cargo.lock": "8ad693ab716b9423318e8770e1cf757eb734e67b52f8f81681d77520142df231",
     "native/fushi_shell_thumbs/Cargo.toml": "5eacbca565465ebc55c4e186f52f0d23a44ccb6350f3cbe196c307df25189315",
     "native/fushi_web_core/Cargo.lock": "e30d43026fc6eb9659c25154abe52a012c4123a61a03263c1ba43c66d0d46064",
@@ -14685,6 +14687,7 @@
       "license": "Zlib OR Apache-2.0 OR MIT",
       "origin": [
         "fushi_anki_sync",
+        "fushi_compute",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -15129,6 +15132,21 @@
       "texts": [
         "143368af9701a24e.txt",
         "df1f99b244a610d4.txt"
+      ]
+    },
+    {
+      "name": "unicode-normalization",
+      "version": "0.1.22",
+      "license": "MIT/Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "23860c2a7b5d96b2.txt",
+        "143368af9701a24e.txt",
+        "7b63ecd5f1902af1.txt"
       ]
     },
     {

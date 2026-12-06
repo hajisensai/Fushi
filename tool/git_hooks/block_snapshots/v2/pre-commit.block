@@ -1,0 +1,6 @@
+# >>> fushi secret guard (tool/git_hooks/install.sh rewrites this block) >>>
+_fushi_secret_guard="$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/secret_guard.sh"
+if [ -f "$_fushi_secret_guard" ]; then
+  bash "$_fushi_secret_guard" staged || exit 1
+fi
+# <<< fushi secret guard <<<

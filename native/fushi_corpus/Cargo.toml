@@ -11,6 +11,8 @@ license = "GPL-3.0-only"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+# 全库共用的 C ABI 约定（状态码、panic 隔离、缓冲区所有权、ABI 握手导出）。
+fushi_ffi_core = { path = "../fushi_ffi_core" }
 
 [profile.release]
 opt-level = 3

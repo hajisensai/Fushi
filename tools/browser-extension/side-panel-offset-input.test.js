@@ -75,6 +75,8 @@ function loadPanel() {
     },
   };
   vm.createContext(sandbox);
+  // manifest.json 首个装入 settings-manifest.js：开关缺省值只在那里（subtitle-panel.js 经它读开关）。
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'settings-manifest.js'), 'utf8'), sandbox, { filename: 'settings-manifest.js' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'subtitle-adapters.js'), 'utf8'), sandbox, { filename: 'subtitle-adapters.js' }); // manifest：先于 subtitle-panel.js（共享轨判据）
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'subtitle-panel.js'), 'utf8'), sandbox);
   return {

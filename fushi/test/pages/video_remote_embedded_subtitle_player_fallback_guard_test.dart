@@ -49,7 +49,7 @@ void main() {
         ),
       );
       expect(
-        body.contains('_remoteStreamIsOriginalContainer'),
+        body.contains('.remoteStreamIsOriginalContainer'),
         isTrue,
         reason: '转码 HLS 不带容器内字幕轨',
       );
@@ -81,7 +81,7 @@ void main() {
         reason: 'BUG-2648：文本轨不能再走图形自绘（字画进画面、不可查词）',
       );
       expect(
-        body.contains('_rememberRemoteSubtitleSource('),
+        body.contains('_rememberPrimarySubtitle('),
         isTrue,
         reason: '回落选中也要持久化，重进才能恢复',
       );
@@ -94,7 +94,7 @@ void main() {
 
     test('起播恢复 embedded:<n>：下载失败回落', () {
       final String body = maskComments(
-        methodBody(readVideoFushiSource(), 'Future<void> _loadRemoteEpisode('),
+        methodBody(readVideoFushiSource(), 'Future<void> _loadRemoteStream('),
       );
       expect(
         body.contains('playerRenderedTrack = track'),
@@ -112,9 +112,12 @@ void main() {
         reason: '恢复路径：内嵌轨只在原始容器上回落，不能按流号去选容器里不相干的轨',
       );
       expect(body.contains('_showRemoteEmbeddedTrackViaPlayer('), isTrue);
+      // 按去空白比：写进那一程的 `seq.state.` 后 dart format 会把赋值折成两行。
       expect(
-        body.contains(
-          '_remoteStreamIsOriginalContainer = urls.streamIsOriginalContainer',
+        compactCode(body).contains(
+          compactCode(
+            '.remoteStreamIsOriginalContainer = urls.streamIsOriginalContainer',
+          ),
         ),
         isTrue,
       );
@@ -136,7 +139,7 @@ void main() {
         reason: '手选路径 onEmptyCues 要交本地文件：\n$manual',
       );
       final String restore = maskComments(
-        methodBody(readVideoFushiSource(), 'Future<void> _loadRemoteEpisode('),
+        methodBody(readVideoFushiSource(), 'Future<void> _loadRemoteStream('),
       );
       expect(
         restore.contains(
@@ -145,10 +148,19 @@ void main() {
         isTrue,
         reason: '恢复路径解析为空同样交本地文件',
       );
+      // 落地名由字幕来源端点（VideoSubtitleSourceProvider.extractEmbeddedTrack）按轨自带
+      // 的文件名取，没有时才落 `embedded_<n>.srt`。
       expect(
-        restore.contains("track?.fileName ?? 'embedded_\$streamIndex.srt'"),
+        restore.contains('fileName: track?.fileName,'),
         isTrue,
         reason: '恢复路径落地名要随轨的原格式扩展名',
+      );
+      expect(
+        File('lib/src/media/video/backend/video_subtitle_source_provider.dart')
+            .readAsStringSync()
+            .contains("fileName ?? 'embedded_\$streamIndex.srt'"),
+        isTrue,
+        reason: '没有轨文件名时才按 embedded_<n>.srt 落地',
       );
     });
 
@@ -180,7 +192,7 @@ void main() {
           'Future<bool> _showRemoteEmbeddedSecondaryTrackViaPlayer(',
         ),
       );
-      expect(body.contains('_remoteStreamIsOriginalContainer'), isTrue);
+      expect(body.contains('.remoteStreamIsOriginalContainer'), isTrue);
       expect(body.contains('track.isExternalFile'), isTrue);
       expect(
         body.contains('track.containerTrackOrdinal ?? track.streamIndex'),
@@ -197,7 +209,7 @@ void main() {
         reason: '走主槽会把用户的主字幕顶掉',
       );
       expect(
-        body.contains('videoRemoteSecondarySubtitlePrefKey('),
+        body.contains('_rememberSecondarySubtitle('),
         isTrue,
         reason: '回落选中也要持久化，重进才能恢复',
       );
@@ -216,7 +228,7 @@ void main() {
         isTrue,
         reason: '恢复路径的下载失败不能再静默落回无副字幕',
       );
-      expect(body.contains('_remoteStreamIsOriginalContainer'), isTrue);
+      expect(body.contains('.remoteStreamIsOriginalContainer'), isTrue);
       expect(body.contains('track.isExternalFile'), isTrue);
     });
 

@@ -15,12 +15,14 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart';
 import 'package:fushi/src/utils/components/fushi_now_playing_bar.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/test_music_host.dart';
 import '../../helpers/test_platform_services.dart';
 
 class _Backend implements MusicOutputBackend {
@@ -97,13 +99,13 @@ class _BarAppModel extends AppModel {
     engine: _engine,
     audio: audioCtrl,
     hasSystemMediaSession: false,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => _db,
     showMediaNotification: () => false,
   );
 
   @override
-  MusicSession get musicSession => _session;
+  MusicHost createMusicHost() => TestMusicHost(this, session: () => _session);
 }
 
 void main() {
@@ -138,22 +140,22 @@ void main() {
   );
 
   test('位置采样不升引擎 / 会话的状态修订号，但照常通知；播放态变了才升', () async {
-    final MusicPlayerEngine engine = app.musicSession.engine;
+    final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
     await engine.playQueue(<MusicPlayItem>[item()]);
     backend.controller.add(
       const MusicBackendPosition(Duration(seconds: 1), Duration(minutes: 4)),
     );
     final int engineRev = engine.stateRevision;
-    final int sessionRev = app.musicSession.stateRevision;
+    final int sessionRev = app.musicHost.musicSession.stateRevision;
     int engineTicks = 0;
     int sessionTicks = 0;
     void onEngine() => engineTicks++;
     void onSession() => sessionTicks++;
     engine.addListener(onEngine);
-    app.musicSession.addListener(onSession);
+    app.musicHost.musicSession.addListener(onSession);
     addTearDown(() {
       engine.removeListener(onEngine);
-      app.musicSession.removeListener(onSession);
+      app.musicHost.musicSession.removeListener(onSession);
     });
 
     for (int i = 2; i < 30; i++) {
@@ -165,11 +167,11 @@ void main() {
     expect(engineTicks, 28, reason: '位置采样仍要通知（歌词、进度类监听方要它）');
     expect(sessionTicks, 28);
     expect(engine.stateRevision, engineRev, reason: '只是位置往前走，不是状态变化');
-    expect(app.musicSession.stateRevision, sessionRev);
+    expect(app.musicHost.musicSession.stateRevision, sessionRev);
 
     backend.controller.add(const MusicBackendPlaying(false));
     expect(engine.stateRevision, greaterThan(engineRev));
-    expect(app.musicSession.stateRevision, greaterThan(sessionRev));
+    expect(app.musicHost.musicSession.stateRevision, greaterThan(sessionRev));
 
     final int beforeDuration = engine.stateRevision;
     backend.controller.add(
@@ -186,7 +188,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1400, 900);
     addTearDown(tester.view.reset);
-    await app.musicSession.engine.playQueue(<MusicPlayItem>[item()]);
+    await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[item()]);
     backend.controller.add(const MusicBackendPlaying(true));
     LocaleSettings.setLocale(AppLocale.en);
     await tester.pumpWidget(

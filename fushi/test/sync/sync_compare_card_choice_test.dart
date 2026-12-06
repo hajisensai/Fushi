@@ -1,8 +1,8 @@
 // 同步对比弹窗：人工裁决条目里「本地 / 远端」两张大卡本身就是选择控件（反馈 ZqCPfu8-of：以前卡片
 // 只能看、下面的三段按钮条才能点，同一个状态画了两遍）。非人工条目的卡片只做展示、没有 button 语义。
-import 'package:drift/drift.dart';
 import 'dart:ui' show Tristate;
 
+import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';

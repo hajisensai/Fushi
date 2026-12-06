@@ -63,6 +63,7 @@ void main() {
     'header_encrypted.7z',
   ]) {
     test('$name：无口令 → 要口令；错口令 → 口令错；对口令 → 解出', () {
+      NativeError? error;
       FfcArchiveFailure failureOf(String? password) {
         try {
           ffcArchiveExtractSync(
@@ -71,13 +72,17 @@ void main() {
             password: password,
           );
         } on FfcArchiveException catch (e) {
+          error = e.error;
           return e.failure;
         }
         fail('$name 应当失败');
       }
 
       expect(failureOf(null), FfcArchiveFailure.passwordRequired);
+      expect(error?.kind, 'archive_password_required');
       expect(failureOf('not-it'), FfcArchiveFailure.wrongPassword);
+      // 失败原因经 ffc_last_error 带回来：kind 由码派生，同一个码永远是同一个 kind。
+      expect(error?.kind, 'archive_wrong_password');
 
       final String out = p.join(tmp.path, 'ok');
       final FfcArchiveExtractStats stats = ffcArchiveExtractSync(
@@ -94,6 +99,35 @@ void main() {
       expect(File(p.join(out, '卷1', '读我.txt')).existsSync(), isFalse);
     });
   }
+
+  test('条目表坏的 7z：corrupt，原因里带 7z 解析器的原文', () {
+    final File bad = File(p.join(tmp.path, 'broken.7z'))
+      ..writeAsBytesSync(<int>[
+        0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04, //
+        ...List<int>.filled(56, 0x5A),
+      ]);
+    expect(
+      () => ffcArchiveProbeSync(bad.path),
+      throwsA(
+        isA<FfcArchiveException>()
+            .having(
+              (FfcArchiveException e) => e.failure,
+              'failure',
+              FfcArchiveFailure.corrupt,
+            )
+            .having(
+              (FfcArchiveException e) => e.error?.kind,
+              'error.kind',
+              'bad_input',
+            )
+            .having(
+              (FfcArchiveException e) => e.error?.message,
+              'error.message',
+              startsWith('7z: '),
+            ),
+      ),
+    );
+  });
 
   test('上限按实际写出量强制', () {
     expect(

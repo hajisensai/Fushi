@@ -43,11 +43,11 @@ void main() {
       expect(
         src,
         contains(
-          '.setMethodCallHandler((call, rawResult) -> '
+          'return (call, rawResult) -> '
           'dispatch(call, rawResult, result ->',
         ),
       );
-      expect(src, isNot(contains('setMethodCallHandler((call, result)')));
+      expect(src, isNot(contains('return (call, result) ->')));
     },
   );
 
@@ -85,7 +85,9 @@ void main() {
   });
 
   test('method switch never re-posts provider work onto the main looper', () {
-    final String body = methodBody('public void register(');
+    final String body = methodBody(
+      'public MethodChannel.MethodCallHandler handler(',
+    );
     expect(body, contains('case "checkForDuplicates":'));
     expect(body, contains('case "findNotesByContent":'));
     expect(body, isNot(contains('Looper.getMainLooper()')));

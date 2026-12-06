@@ -16,7 +16,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 class VideoScrapeSweepLedger {
   /// [file] 为 null = 纯内存（测试 / 未装配存储）。
@@ -33,9 +33,8 @@ class VideoScrapeSweepLedger {
     this.transientRetryAfter = const Duration(hours: 1),
   }) : _file = null,
        _resolveFile = (() async => File(
-         p.join(
+         EngineStorageArea.videoScrapeSweepLedger.pathUnder(
            (await enginePaths.supportRootDirectory()).path,
-           'video_scrape_sweep_ledger.json',
          ),
        ));
 

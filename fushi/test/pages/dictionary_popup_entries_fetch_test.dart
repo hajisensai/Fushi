@@ -15,7 +15,10 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// ②③ 用 node 真执行生成的脚本（无 node 时 skip）。
 void main() {
   DictionarySearchResult resultWithMarker(String marker) =>
-      DictionarySearchResult(searchTerm: 'x')..popupJson = '[{"w":"$marker"}]';
+      DictionarySearchResult(
+        searchTerm: 'x',
+        entries: <DictionaryEntry>[DictionaryEntry(word: marker, meaning: 'm')],
+      );
 
   String script({
     required int token,
@@ -55,10 +58,13 @@ void main() {
 
   test('字面量路径（小结果 / Linux / 回退）仍内联且与取回路径同一份元数据', () {
     final DictionarySearchResult r = resultWithMarker('INLINE_MARKER');
-    final String literal = buildPopupEntriesJs(r, pending: true);
+    final String literal = buildPopupEntriesJs(
+      r,
+      selection: _allVisible,
+      pending: true,
+    );
     expect(literal, contains('INLINE_MARKER'));
     expect(literal, contains('window.lookupPending = true;'));
-    expect(popupEntriesJsonOf(r), r.popupJson);
     expect(kPopupEntriesFetchMinChars, greaterThan(0));
   });
 
@@ -178,3 +184,9 @@ String? _resolveNode() {
   }
   return null;
 }
+
+/// 不关任何词典的选择。
+const DictionarySelection _allVisible = DictionarySelection(
+  hiddenDictionaryNames: <String>{},
+  termDictionaryOrder: <String>[],
+);

@@ -43,6 +43,36 @@ void main() {
     );
   });
 
+  testWidgets('BUG-5663 减弱动态效果下横幅动画零时长', (WidgetTester tester) async {
+    await makeService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (BuildContext context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: Scaffold(body: UpdatesDashboardBanner(service: service)),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final AnimatedSize size = tester.widget<AnimatedSize>(
+      find.descendant(
+        of: find.byType(UpdatesDashboardBanner),
+        matching: find.byType(AnimatedSize),
+      ),
+    );
+    final AnimatedSwitcher switcher = tester.widget<AnimatedSwitcher>(
+      find.descendant(
+        of: find.byType(UpdatesDashboardBanner),
+        matching: find.byType(AnimatedSwitcher),
+      ),
+    );
+    expect(size.duration, Duration.zero, reason: '系统减弱动态效果时尺寸过渡必须瞬时');
+    expect(switcher.duration, Duration.zero, reason: '系统减弱动态效果时淡入淡出必须瞬时');
+  });
+
   testWidgets('有未读：显示总数与按域明细', (WidgetTester tester) async {
     await makeService();
     await service.publishBatch(UpdateFeedKind.videoEpisode, <UpdateFeedDraft>[

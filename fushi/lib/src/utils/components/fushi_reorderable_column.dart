@@ -72,7 +72,7 @@ class FushiReorderDragProxy extends StatelessWidget {
     final double liftScale = !animate ? 1.0 : (apple ? 1.02 : 1.03);
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: animate ? 1.0 : liftScale, end: liftScale),
-      duration: animate ? const Duration(milliseconds: 350) : Duration.zero,
+      duration: fushiMotionDuration(context, Durations.medium3),
       // MD3：expressive fast spatial（带过冲）；Apple：平滑无过冲。
       curve: apple
           ? context.fushiMotion.effectsDefault.curve

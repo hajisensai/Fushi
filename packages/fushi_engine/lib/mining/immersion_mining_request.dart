@@ -7,7 +7,8 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         AnkiMiningContext,
         CardSourceLink,
         MineOutcome,
-        MiningMosaicRegion;
+        MiningMosaicRegion,
+        SubtitleTrackTexts;
 
 /// 沉浸制卡片段音频的容器扩展名，按平台分（TODO-1217 / BUG-460）：
 /// - iOS：`m4a`——AnkiMobile 只自动下载它识别为媒体的 localhost URL，`.aac` 裸流会被当成
@@ -390,6 +391,7 @@ class ImmersionMiningRequest {
     this.mediaSource,
     this.audioSource,
     this.cueSentence,
+    this.subtitleTracks,
     this.documentTitle,
     this.audioStreamIndex,
     this.audioStreamCount,
@@ -451,6 +453,10 @@ class ImmersionMiningRequest {
   /// YouTube 分离流时 = audio-only 流 URL（视频流无音轨，音频得从这里裁）。
   final String? audioSource;
   final String? cueSentence;
+
+  /// 制卡句时间窗内主 / 副字幕流的原文（`{primary-subtitle}` / `{secondary-subtitle}`），
+  /// 原样进 [AnkiMiningContext.subtitleTracks]。只有带字幕流的来源（视频页）给。
+  final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final int? audioStreamIndex;
   final int? audioStreamCount;
@@ -640,6 +646,7 @@ class ImmersionMiningRequest {
         sentence: sentence,
         mediaSource: snapshot.path,
         cueSentence: cueSentence,
+        subtitleTracks: subtitleTracks,
         documentTitle: documentTitle,
         // 副本里只有正在播放的那一条轨，中置模式取的正是它（调用方对「指定另一条轨」
         // 不落副本，见 `SentenceAudioSourcePlan.differsFromPlaying`）：中置取音照旧。
@@ -706,6 +713,7 @@ class ImmersionMiningRequest {
     mediaSource: mediaSource,
     audioSource: audioSource,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     audioStreamIndex: audioStreamIndex,
     audioStreamCount: audioStreamCount,

@@ -50,13 +50,11 @@ final userMediaServersAvailableProvider =
     Provider.family<bool, UserMediaServersDomain>(
       (Ref ref, UserMediaServersDomain domain) => ref.watch(
         appProvider.select(
-          (AppModel app) =>
-              app.isPreferencesReady &&
-              hasUserMediaServers(
-                domain,
-                kavita: app.prefsRepo.kavitaServers,
-                audiobookshelf: app.prefsRepo.discoveryAudiobookshelfServers,
-              ),
+          (AppModel app) => hasUserMediaServers(
+            domain,
+            kavita: app.prefsRepo.kavitaServers,
+            audiobookshelf: app.prefsRepo.discoveryAudiobookshelfServers,
+          ),
         ),
       ),
     );
@@ -181,7 +179,7 @@ class _UserMediaServersViewState extends ConsumerState<UserMediaServersView> {
       kavita: _appModel.prefsRepo.kavitaServers,
       audiobookshelf: _appModel.prefsRepo.discoveryAudiobookshelfServers,
       apiFor: (AudiobookshelfServerConfig server) =>
-          _appModel.audiobookshelfApis.apiFor(server),
+          _appModel.discoveryHost.audiobookshelfApis.apiFor(server),
     );
     return MediaServerBodyInset(
       builder: (BuildContext context, double top) => rows.isEmpty

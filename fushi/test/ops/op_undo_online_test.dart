@@ -3,14 +3,14 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
-import 'package:fushi/src/pages/implementations/video_download_subscription_edit_dialog.dart'
-    show editVideoSubscriptionFilterJson, videoSubscriptionFilterValues;
+import 'package:fushi/src/models/preferences_repository.dart';
+
+import '../helpers/memory_prefs.dart';
 
 /// 在线源 / 下载域撤销往返（spec §11）：真实描述 + 真实目录装配，路由 handler 换成
 /// 内存替身（同 METHOD + pattern），验证「执行 → 撤销 → 回到执行前」与
@@ -18,11 +18,19 @@ import 'package:fushi/src/pages/implementations/video_download_subscription_edit
 
 class _FakeApp implements AppModel {
   @override
-  bool moduleEnabled(ModuleId module) => true;
-
-  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('撤销测试不应访问 AppModel.${invocation.memberName}');
+
+  @override
+  late final PreferencesRepository prefsRepo = _FakeAppPrefs(fixedTestPrefs());
+}
+
+/// [_FakeApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppPrefs extends PreferencesRepository {
+  _FakeAppPrefs(super.base) : super.sharing();
+
+  @override
+  bool moduleEnabled(ModuleId module) => true;
 }
 
 class _FakeRef implements WidgetRef {
@@ -86,15 +94,6 @@ class _World {
       <String, Map<String, Object?>>{};
   final Map<String, Map<String, Object?>> episodes =
       <String, Map<String, Object?>>{};
-  Map<String, Object?> subscription = <String, Object?>{
-    'subscriptionId': 's1',
-    'searchQuery': 'frieren',
-    'startAfterEpisode': null,
-    'subtitlePolicy': 'auto',
-    'targetSourceId': 3,
-    'enabled': true,
-    'filterJson': '{"releaseGroup":["SubsPlease"]}',
-  };
   Map<String, Object?> playback = <String, Object?>{
     'active': true,
     'kind': 'video',
@@ -189,15 +188,22 @@ class _World {
     },
     'POST /api/admin/sources/:sourceId/downloads': (CtlCall c) async {
       shelf['book:m1'] = <String, Object?>{'key': 'book:m1', 'percent': 0};
+      final List<String> jobIds = <String>[];
       for (int i = 0; i < 2; i++) {
         final String id = 'j${++_nextJob}';
+        jobIds.add(id);
         mangaJobs[id] = <String, Object?>{
           'id': id,
           'bookKey': 'm1',
           'status': 'queued',
         };
       }
-      return <String, Object?>{'bookKey': 'm1', 'title': 'Manga', 'queued': 2};
+      return <String, Object?>{
+        'bookKey': 'm1',
+        'title': 'Manga',
+        'queued': 2,
+        'jobIds': jobIds,
+      };
     },
     'GET /api/admin/library/items': (CtlCall c) async => <String, Object?>{
       'items': shelf.values.toList(),
@@ -276,48 +282,6 @@ class _World {
       if (task['status'] != 'paused') throw const CtlFailure.conflict('no');
       task['status'] = 'running';
       return task;
-    },
-    'GET /api/admin/subscriptions/:id': (CtlCall c) async =>
-        c.params['id'] == 's1' ? subscription : _missing('sub'),
-    'POST /api/admin/subscriptions/:id/enable': (CtlCall c) async {
-      subscription = <String, Object?>{
-        ...subscription,
-        'enabled': c.optBool('enabled'),
-      };
-      return subscription;
-    },
-    'PUT /api/admin/subscriptions/:id': (CtlCall c) async {
-      final Map<String, Object?> next = <String, Object?>{...subscription};
-      for (final String key in <String>['searchQuery', 'subtitlePolicy']) {
-        if (c.body.containsKey(key)) next[key] = c.body[key];
-      }
-      if (c.body.containsKey('startAfterEpisode')) {
-        next['startAfterEpisode'] = c.optInt('startAfterEpisode');
-      }
-      if (c.body.containsKey('source')) {
-        next['targetSourceId'] = c.optInt('source');
-      }
-      const List<String> rules = <String>[
-        'releaseGroups',
-        'resolutions',
-        'titleIncludes',
-        'titleExcludes',
-      ];
-      if (rules.any(c.body.containsKey)) {
-        final String old = '${subscription['filterJson']}';
-        List<String> rule(String body, String key) => c.body.containsKey(body)
-            ? c.stringList(body)
-            : videoSubscriptionFilterValues(old, key);
-        next['filterJson'] = editVideoSubscriptionFilterJson(
-          old,
-          releaseGroups: rule('releaseGroups', 'releaseGroup'),
-          resolutions: rule('resolutions', 'resolution'),
-          titleIncludes: rule('titleIncludes', 'titleInclude'),
-          titleExcludes: rule('titleExcludes', 'titleExclude'),
-        );
-      }
-      subscription = next;
-      return subscription;
     },
     'GET /api/admin/playback': (CtlCall c) async => playback,
     'POST /api/admin/playback/seek': (CtlCall c) async {
@@ -700,6 +664,35 @@ void main() {
       expect(world.shelf, isEmpty);
     });
 
+    test('漫画下载 → 撤销只动这一批：同一本书后来再入队的批次不取消、不删', () async {
+      world.shelf['book:m1'] = <String, Object?>{'key': 'book:m1'};
+      final OpUndoRecord first = await run(
+        'online.source.download',
+        <String, Object?>{'kind': 'manga', 'sourceId': '42', 'url': '/m/1'},
+      );
+      final List<String> firstBatch = world.mangaJobs.keys.toList();
+      // 第二批（另一场对话 / 用户在作品页点的）：同一本书、不在第一批的回包里。
+      await run('online.source.download', <String, Object?>{
+        'kind': 'manga',
+        'sourceId': '42',
+        'url': '/m/1',
+      });
+      final List<String> secondBatch = <String>[
+        for (final String id in world.mangaJobs.keys)
+          if (!firstBatch.contains(id)) id,
+      ];
+      expect(secondBatch, hasLength(2));
+      expect(
+        (await revert('online.source.download', first)).status,
+        OpUndoStatus.done,
+      );
+      expect(world.mangaJobs.keys, secondBatch);
+      expect(
+        world.mangaJobs.values.map((Map<String, Object?> j) => j['status']),
+        everyElement('queued'),
+      );
+    });
+
     test('anime 加入媒体库不可追踪 → 撤销如实失败', () async {
       final OpUndoRecord r = await run('online.source.add', <String, Object?>{
         'kind': 'anime',
@@ -788,86 +781,6 @@ void main() {
         OpUndoStatus.done,
       );
       expect(world.episodes['e']!['status'], 'paused');
-    });
-  });
-
-  group('订阅', () {
-    test('启停 → 撤销恢复；被手动改过 → superseded', () async {
-      OpUndoRecord r = await run(
-        'downloads.subscription.set-enabled',
-        <String, Object?>{'id': 's1', 'enabled': false},
-      );
-      expect(world.subscription['enabled'], isFalse);
-      expect(
-        (await revert('downloads.subscription.set-enabled', r)).status,
-        OpUndoStatus.done,
-      );
-      expect(world.subscription['enabled'], isTrue);
-
-      r = await run('downloads.subscription.set-enabled', <String, Object?>{
-        'id': 's1',
-        'enabled': false,
-      });
-      world.subscription = <String, Object?>{
-        ...world.subscription,
-        'enabled': true,
-      };
-      expect(
-        (await revert('downloads.subscription.set-enabled', r)).status,
-        OpUndoStatus.superseded,
-      );
-      expect(world.subscription['enabled'], isTrue);
-    });
-
-    test('编辑查询词与字幕组 → 撤销只写回改过的列', () async {
-      final Map<String, Object?> before = <String, Object?>{
-        ...world.subscription,
-      };
-      final OpUndoRecord r = await run(
-        'downloads.subscription.edit',
-        <String, Object?>{
-          'id': 's1',
-          'searchQuery': 'sousou no frieren',
-          'releaseGroups': <String>['Erai'],
-        },
-      );
-      expect(world.subscription['searchQuery'], 'sousou no frieren');
-      expect(
-        videoSubscriptionFilterValues(
-          '${world.subscription['filterJson']}',
-          'releaseGroup',
-        ),
-        <String>['Erai'],
-      );
-      expect(
-        (await revert('downloads.subscription.edit', r)).status,
-        OpUndoStatus.done,
-      );
-      expect(world.subscription['searchQuery'], before['searchQuery']);
-      expect(
-        videoSubscriptionFilterValues(
-          '${world.subscription['filterJson']}',
-          'releaseGroup',
-        ),
-        <String>['SubsPlease'],
-      );
-      expect(world.subscription['subtitlePolicy'], before['subtitlePolicy']);
-    });
-
-    test('编辑后用户又改了查询词 → superseded 不覆盖', () async {
-      final OpUndoRecord r = await run(
-        'downloads.subscription.edit',
-        <String, Object?>{'id': 's1', 'searchQuery': 'a'},
-      );
-      world.subscription = <String, Object?>{
-        ...world.subscription,
-        'searchQuery': 'b',
-      };
-      expect(
-        (await revert('downloads.subscription.edit', r)).status,
-        OpUndoStatus.superseded,
-      );
-      expect(world.subscription['searchQuery'], 'b');
     });
   });
 

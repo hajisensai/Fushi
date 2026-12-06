@@ -37,6 +37,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 来源「⋯」菜单里的一项（重命名 / 恢复自动分组 / 导出诊断包 / 生成字幕 /
 /// 打开文件夹 / 隐私 / 保留为我的来源 / 移除来源）。`MediaSourcesView` 的列表
@@ -1086,9 +1087,7 @@ class _ImportSourceDragHandle extends StatelessWidget {
       dimension: 48,
       child: Center(
         child: FushiIcon(
-          isGlassDesign(context)
-              ? FushiIcons.dragHandle
-              : FushiIcons.dragIndicator,
+          FushiRoleIcons.of(context).dragHandle,
           size: 20,
           color: color.withValues(alpha: 0.75),
         ),

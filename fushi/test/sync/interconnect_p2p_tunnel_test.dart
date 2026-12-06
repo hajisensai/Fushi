@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:http/http.dart' as http;
 
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// P2P 隧道（docs/specs/2026-09-28-interconnect-remote-reach.md §5）。
 ///
@@ -23,23 +24,29 @@ void main() {
   late Directory dir;
   late FushiSyncServer server;
   final List<String?> approvalRemotes = <String?>[];
+  // 隧道另一头公布的地址：server 构造时接的闭包每次现读它（真隧道那组在节点起来后才填）。
+  HostExtraAddresses? extraAddresses;
+  String? noPeer(int _) => null;
 
   Future<void> startHost() async {
     dir = await Directory.systemTemp.createTemp('fushi_p2p_tunnel_test');
-    server =
-        FushiSyncServer(
-            syncDataDir: dir.path,
-            port: 0,
-            token: 'shared-token',
-            allowLan: true,
-          )
-          ..hostId = 'HOST-P2P'
-          ..onPairRequest = ((FushiPairRequest r) async {
-            approvalRemotes.add(r.remoteAddress);
-            return true;
-          })
-          ..lanRequiresPinProvider = (() async => false)
-          ..interfaceLister = (() async => <NetworkInterface>[]);
+    extraAddresses = null;
+    server = partialSyncServer(
+      syncDataDir: dir.path,
+      port: 0,
+      token: 'shared-token',
+      allowLan: true,
+
+      hostId: 'HOST-P2P',
+      onPairRequest: ((FushiPairRequest r) async {
+        approvalRemotes.add(r.remoteAddress);
+        return true;
+      }),
+      lanRequiresPinProvider: (() async => false),
+      extraAddressesProvider: () =>
+          extraAddresses?.call() ?? const <InterconnectHostAddress>[],
+      interfaceLister: () async => <NetworkInterface>[],
+    );
     await server.start();
   }
 
@@ -97,20 +104,27 @@ void main() {
         isFalse,
         reason: '对照：主监听口的 127.0.0.1 仍按本机免 PIN',
       );
-      final int tunnelPort = await server.startP2pListener();
+      final int tunnelPort = await server.startP2pListener(
+        peerResolver: noPeer,
+      );
       approvalRemotes.clear();
       expect(await pinRequiredVia(tunnelPort), isTrue);
       expect(approvalRemotes, <String?>[
         kFushiP2pRemoteAddress,
       ], reason: '审批框里如实标成隧道，而不是看似本机的 127.0.0.1');
-      expect(await server.startP2pListener(), tunnelPort, reason: '幂等');
+      expect(
+        await server.startP2pListener(peerResolver: noPeer),
+        tunnelPort,
+        reason: '幂等',
+      );
       await server.stopP2pListener();
     });
 
     test('隧道对端按 NodeId 分桶限流：一个人撞 PIN 不会把别人锁在外面', () async {
       String? peer = 'NODE-A';
-      server.p2pPeerResolver = (int _) => peer;
-      final int tunnelPort = await server.startP2pListener();
+      final int tunnelPort = await server.startP2pListener(
+        peerResolver: (int _) => peer,
+      );
       final List<int> a = <int>[
         for (int i = 0; i < 5; i++)
           await wrongPinVia(tunnelPort, 'a$i', deviceId: 'victim-device'),
@@ -127,7 +141,9 @@ void main() {
     test('查不到隧道对端身份时不按共用键 p2p:? 锁来源，由隧道类别预算兜底', () async {
       // 评审 correctness-1：`p2p:?` 背后是所有查不到 NodeId 的隧道对端，按它锁会让
       // 一个人把全体锁在外面；它只计入隧道类别的失败预算（10 次锁整个类别）。
-      final int tunnelPort = await server.startP2pListener();
+      final int tunnelPort = await server.startP2pListener(
+        peerResolver: noPeer,
+      );
       for (int i = 0; i < 9; i++) {
         expect(
           await wrongPinVia(tunnelPort, 'x$i', deviceId: 'dev-$i'),
@@ -141,7 +157,10 @@ void main() {
 
     test('主机停了就不再开隧道监听口（不留孤儿口）', () async {
       await server.stop();
-      await expectLater(server.startP2pListener(), throwsStateError);
+      await expectLater(
+        server.startP2pListener(peerResolver: noPeer),
+        throwsStateError,
+      );
     });
 
     test('直连提示剔除 TUN / fake-ip、回环、链路本地与未指定地址', () {
@@ -224,14 +243,12 @@ void main() {
   });
 
   group('真隧道端到端', () {
-    final bool available = InterconnectP2pRuntime.isAvailable;
     late InterconnectP2pRuntime hostRuntime;
     late FushiDatabase db;
     late SyncRepository repo;
     final List<String?> resolvedPeers = <String?>[];
 
     setUp(() async {
-      if (!available) return;
       resolvedPeers.clear();
       resetInterconnectRaceCache();
       await startHost();
@@ -242,22 +259,21 @@ void main() {
         loadRelayUrls: () async => const <String>[],
       );
       final InterconnectP2pNode node = (await hostRuntime.ensure())!;
-      final int tunnelPort = await server.startP2pListener();
-      server.p2pPeerResolver = (int p) {
-        final String? id = hostRuntime.current?.hostPeer(p);
-        resolvedPeers.add(id);
-        return id;
-      };
+      final int tunnelPort = await server.startP2pListener(
+        peerResolver: (int p) {
+          final String? id = hostRuntime.current?.hostPeer(p);
+          resolvedPeers.add(id);
+          return id;
+        },
+      );
       node.hostListen(tunnelPort);
-      server.extraAddressesProvider = () =>
-          hostRuntime.hostAddresses(tls: false);
+      extraAddresses = () => hostRuntime.hostAddresses(tls: false);
       db = FushiDatabase(dir.path);
       repo = SyncRepository(db);
       installInterconnectP2pClient(repo);
     });
 
     tearDown(() async {
-      if (!available) return;
       await currentAppInterconnectP2pRuntime?.dispose();
       await hostRuntime.dispose();
       await server.stop();
@@ -297,7 +313,7 @@ void main() {
         currentAppInterconnectP2pRuntime!.current!.nodeId,
         reason: 'host 从连接源端口查出的对端就是客户端端点的 NodeId',
       );
-    }, skip: available ? false : 'fushi_p2p 原生库不可用');
+    });
 
     test('host 地址集经鉴权端点公布 p2p 地址', () async {
       final http.Response resp = await http.get(
@@ -319,7 +335,7 @@ void main() {
         ),
         isTrue,
       );
-    }, skip: available ? false : 'fushi_p2p 原生库不可用');
+    });
   });
 }
 

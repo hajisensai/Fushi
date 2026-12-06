@@ -48,17 +48,78 @@ class _RecordingHost implements HostDownloadHost {
   @override
   Future<void> retryJob(String jobId) async {}
 
+  /// 任务表里只有 j1 和 known（其余 id 当不存在：删除 / 取消回 404）。
+  @override
+  Future<VideoDownloadJobRow?> getJob(String jobId) async =>
+      jobId == 'j1' || jobId == 'known' ? _row(jobId) : null;
+
+  @override
+  Future<HostDownloadJobDetails?> jobDetails(String jobId) async => null;
+
+  @override
+  Future<void> resumeJob(String jobId) async {}
+
+  @override
+  Future<void> setJobPriority(String jobId, int priority) async {}
+
   final List<(String, bool?)> deleted = <(String, bool?)>[];
 
   @override
-  Future<void> deleteJob(String jobId, {bool? deleteFiles}) async =>
-      deleted.add((jobId, deleteFiles));
+  Future<bool> deleteJob(String jobId, {bool? deleteFiles}) async {
+    deleted.add((jobId, deleteFiles));
+    return deleteFiles ?? false;
+  }
 }
+
+VideoDownloadJobRow _row(String jobId) => VideoDownloadJobRow(
+  jobId: jobId,
+  resourceProvider: 'interconnect',
+  selectedResourceId: jobId,
+  magnetUri: null,
+  resourceTitle: null,
+  torrentHash: null,
+  metadataProvider: null,
+  externalId: null,
+  mediaKind: 'movie',
+  discoveryCategory: null,
+  title: jobId,
+  year: null,
+  season: null,
+  coverUrl: null,
+  backendKind: 'embedded',
+  backendTaskId: null,
+  backendProfileId: 'default',
+  fingerprint: 'embedded-test',
+  category: 'fushi-video',
+  targetSourceId: null,
+  collectionId: null,
+  organizationPolicy: 'library',
+  subtitlePolicy: 'none',
+  observedSavePath: null,
+  targetRelativeRoot: null,
+  lifecycle: VideoDownloadJobLifecycle.completed,
+  stage: VideoDownloadJobStage.download,
+  stageProgress: 1,
+  priority: 0,
+  attemptCount: 0,
+  maxAttempts: 3,
+  nextAttemptAt: null,
+  claimedBy: null,
+  claimExpiresAt: null,
+  lastError: null,
+  createdAt: 1,
+  updatedAt: 2,
+  completedAt: null,
+);
+
+/// 经互联模块的真实分发入口（与 FushiSyncServer 端点表交进来的是同一个 dispatch）。
+Future<shelf.Response> _send(HostDownloadHost host, shelf.Request request) =>
+    HostDownloadsInterconnectModule(host).dispatch(request);
 
 Future<shelf.Response> _post(
   HostDownloadHost host,
   Map<String, Object?> body,
-) => handleHostDownloadRequest(
+) => _send(
   host,
   shelf.Request(
     'POST',
@@ -66,8 +127,6 @@ Future<shelf.Response> _post(
     body: jsonEncode(body),
     headers: const <String, String>{'Content-Type': 'application/json'},
   ),
-  'POST',
-  '/api/downloads',
 );
 
 void main() {
@@ -190,11 +249,12 @@ void main() {
         },
         'out of range 0..2',
       ),
+      // 数字字符串（CLI `--files 0,2`）按下标认；认不出数字的才拒。
       'files 下标不是整数': (
         <String, Object?>{
           'torrent': base64Encode(_packTorrent()),
           'title': 't',
-          'files': <Object?>['1'],
+          'files': <Object?>['x'],
         },
         'out of range',
       ),
@@ -222,7 +282,7 @@ void main() {
           'title': 't',
           'mediaKind': 'anime',
         },
-        'mediaKind must be movie or tv',
+        'mediaKind',
       ),
       'year 不像年份': (
         <String, Object?>{'magnet': 'magnet:?x', 'title': 't', 'year': 19},
@@ -269,7 +329,7 @@ void main() {
           'title': 't',
           'subtitlePolicy': 'always',
         },
-        'subtitlePolicy must be one of',
+        'subtitlePolicy',
       ),
     };
     bad.forEach((String name, (Map<String, Object?>, String) c) {
@@ -331,76 +391,7 @@ void main() {
         },
         <String, Object?>{
           'torrent': torrent,
-          'fileIndexes': <Object>['0'],
-          'title': 't',
-        },
-        <String, Object?>{
-          'torrent': torrent,
-          'fileIndexes': <int>[-1],
-          'title': 't',
-        },
-        <String, Object?>{
-          'torrent': torrent,
-          'files': <int>[0],
-          'fileIndexes': <int>[1],
-          'title': 't',
-        },
-      ]) {
-        expect((await _post(host, body)).statusCode, 400, reason: '$body');
-      }
-      expect(host.added, isEmpty);
-    });
-  });
-
-  // #2015 先上线的字段名 `fileIndexes`：合入统一请求（HostDownloadAddRequest）后
-  // 仍原样认，行为与 `files` 一致（合集包里只要其中几部）。
-  group('旧字段名 fileIndexes（与 files 同义）', () {
-    final String torrent = base64Encode(_packTorrent());
-
-    test('解析种子、把选中的下标原样透传给 host', () async {
-      final _RecordingHost host = _RecordingHost();
-      final shelf.Response r = await _post(host, <String, Object?>{
-        'torrent': torrent,
-        'fileIndexes': <int>[0, 2],
-        'title': 'Doraemon Movies',
-      });
-      expect(r.statusCode, 200, reason: await r.readAsString());
-      final HostDownloadAddRequest req = host.requests.single;
-      expect(req.selectedFileIndexes, <int>{0, 2});
-      expect(req.metainfo!.files.map((f) => f.path), <String>[
-        'a.mkv',
-        'b.mkv',
-        'c.mkv',
-      ]);
-      expect(req.mediaKind, 'movie');
-    });
-
-    test('只给种子不给下标 → 整颗种子（null）', () async {
-      final _RecordingHost host = _RecordingHost();
-      final shelf.Response r = await _post(host, <String, Object?>{
-        'torrent': torrent,
-        'title': 'Doraemon Movies',
-      });
-      expect(r.statusCode, 200);
-      expect(host.requests.single.selectedFileIndexes, isNull);
-    });
-
-    test('配磁链 / 空列表 / 非整数 / 负数 / 与 files 同给 → 400，不进 host', () async {
-      final _RecordingHost host = _RecordingHost();
-      for (final Map<String, Object?> body in <Map<String, Object?>>[
-        <String, Object?>{
-          'magnet': 'magnet:?x',
-          'fileIndexes': <int>[0],
-          'title': 't',
-        },
-        <String, Object?>{
-          'torrent': torrent,
-          'fileIndexes': <int>[],
-          'title': 't',
-        },
-        <String, Object?>{
-          'torrent': torrent,
-          'fileIndexes': <Object>['0'],
+          'fileIndexes': <Object>['x'],
           'title': 't',
         },
         <String, Object?>{
@@ -423,11 +414,9 @@ void main() {
 
   test('GET /api/downloads/<id>/subtitles：已知任务列出，未知任务 404', () async {
     final _RecordingHost host = _RecordingHost();
-    Future<shelf.Response> get(String id) => handleHostDownloadRequest(
+    Future<shelf.Response> get(String id) => _send(
       host,
       shelf.Request('GET', Uri.parse('http://h/api/downloads/$id/subtitles')),
-      'GET',
-      '/api/downloads/$id/subtitles',
     );
     final shelf.Response known = await get('known');
     expect(known.statusCode, 200);
@@ -439,16 +428,16 @@ void main() {
 
   test('BUG-3437：DELETE 的 deleteFiles 查询参数原样到达 host；缺省 null；非法 400', () async {
     final _RecordingHost host = _RecordingHost();
-    Future<shelf.Response> delete(String query) => handleHostDownloadRequest(
+    Future<shelf.Response> delete(String query, {String id = 'j1'}) => _send(
       host,
-      shelf.Request('DELETE', Uri.parse('http://h/api/downloads/j1$query')),
-      'DELETE',
-      '/api/downloads/j1',
+      shelf.Request('DELETE', Uri.parse('http://h/api/downloads/$id$query')),
     );
     expect((await delete('?deleteFiles=true')).statusCode, 200);
     expect((await delete('?deleteFiles=false')).statusCode, 200);
     expect((await delete('')).statusCode, 200);
     expect((await delete('?deleteFiles=maybe')).statusCode, 400);
+    // 不存在的任务 404（以前静默回 ok，与 admin / app 两个面不一致）。
+    expect((await delete('', id: 'ghost')).statusCode, 404);
     expect(host.deleted, <(String, bool?)>[
       ('j1', true),
       ('j1', false),

@@ -1,15 +1,15 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedReaderBook;
 import 'helpers/observe_capture.dart';
@@ -374,7 +374,7 @@ void main() {
           await tester.pump(const Duration(seconds: 2));
           await readyAppModel(tester);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String baseViewMode = source.readerViewMode;
+          final ReaderViewMode baseViewMode = source.readerViewMode;
           final String baseWritingMode = source.readerWritingMode;
           final List<String> failures = <String>[];
           // macOS 的 MediaQuery.viewPadding 恒为 0，只有挤压（非悬浮）chrome 才产生
@@ -388,7 +388,7 @@ void main() {
             if (source.tapEmptyToHideChrome) {
               source.toggleTapEmptyToHideChrome();
             }
-            await source.setReaderViewMode('vn');
+            await source.setReaderViewMode(ReaderViewMode.vn);
             await _pumpForPref(tester);
             final String bookKey = await seedReaderBook(
               tester,

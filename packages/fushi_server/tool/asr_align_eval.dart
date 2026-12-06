@@ -2,7 +2,7 @@
 // state.json）喂进与 app 落库前完全相同的对齐收尾链（probe → match →
 // finalizeAlignedCues），输出 transcript.aligned.srt。不碰数据库。
 //
-//   dart run tool/asr_align_eval.dart <epub> <作业目录> [extractDir]
+//   dart tool/asr_align_eval.dart <epub> <作业目录> [extractDir]
 import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio_core.dart';

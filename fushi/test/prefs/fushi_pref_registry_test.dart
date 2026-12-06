@@ -38,7 +38,8 @@ void main() {
               selection.families.any(
                 (PrefKeyFamily<Object?> f) => f.matches(key),
               ) ||
-              selection.shapes.any((PrefShapeRule r) => r.matches(key)) ||
+              (!kFushiPrefRegistry.isDeclared(key) &&
+                  selection.shapes.any((PrefShapeRule r) => r.matches(key))) ||
               (selection.coversUnregistered &&
                   kFushiPrefRegistry.lookup(key) == null);
           expect(
@@ -83,10 +84,132 @@ void main() {
       expect(p.redacted, isFalse);
     });
 
+    // BUG-5618：形状兜底以前不看登记，键族的运行时段（书的标识、书名、视频名）撞上
+    // secret / token / password 就被当成凭据，导出备份时整行剔掉、ctl 读值打码。
+    group('已声明键族的运行时段不按形状猜（BUG-5618）', () {
+      const List<String> ids = <String>[
+        'The Secret Garden',
+        'reader_ttu/hoshi://book/token-ring',
+        'video/Password Recovery 101 - S01E01',
+        '秘密 my_credential 物語',
+        'private_key_primer',
+        'api_key_cookbook',
+        // 不可移植形状的切词：视频 / 书名里的普通词。
+        'video/Windows Server path guide',
+        'video/Device Monitor - S01E02',
+      ];
+
+      /// 每个内容键族拿 [id] 当运行时段造出的键。
+      List<String> contentKeysOf(String id) => <String>[
+        for (final PrefKeyFamily<Object?> f in kFushiPrefRegistry.families)
+          if (!f.isOpenNamespace)
+            f.marker.isEmpty
+                ? f.keyFor(id)
+                : 'src:reader_fushi:${f.marker}fushi://book/$id',
+      ];
+
+      test('每个键族的策略只看声明，运行时段带什么字样都不变', () {
+        for (final String id in ids) {
+          for (final String key in contentKeysOf(id)) {
+            expect(kFushiPrefRegistry.isDeclared(key), isTrue, reason: key);
+            PrefPolicy declared = PrefPolicy.profile;
+            for (final PrefKeyFamily<Object?> f
+                in kFushiPrefRegistry.families) {
+              if (f.matches(key)) declared = declared.merge(f.policy);
+            }
+            expect(kFushiPrefRegistry.policyOf(key), declared, reason: key);
+          }
+        }
+      });
+
+      test('改名键等内容键族：进备份、不打码、类别不变', () {
+        for (final String id in ids) {
+          final String rename =
+              'src:reader_fushi:override_title://fushi://book/$id';
+          expect(
+            kFushiPrefRegistry.policyOf(rename),
+            PrefPolicy.content,
+            reason: rename,
+          );
+          expect(
+            kFushiPrefRegistry.has(rename, PrefTrait.notBackedUp),
+            isFalse,
+            reason: '$rename 应进备份',
+          );
+          expect(
+            PrefRedactionPolicy.isDeviceLocalOrCredential(rename),
+            isFalse,
+            reason: '$rename 不该打码',
+          );
+        }
+      });
+
+      test('v183 I1 退役的 srt_book_* 两族：按设备本地登记、不出境', () {
+        for (final String key in <String>[
+          'srt_book_audio_missing_dismissed_book-1',
+          'srt_book_detached_audio_paths_book-1',
+        ]) {
+          expect(isV183RetiredPrefKey(key), isTrue, reason: key);
+          expect(
+            kFushiPrefRegistry.policyOf(key),
+            PrefPolicy.local,
+            reason: key,
+          );
+          expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
+        }
+      });
+
+      test('真凭据键族仍是凭据；开放命名空间与未登记键的形状兜底不变', () {
+        expect(
+          kFushiPrefRegistry.policyOf('media_source_secret_42'),
+          PrefPolicy.credentialOnly,
+        );
+        // `src:<来源>:<设置名>`：末段是键名，没有逐个声明。
+        for (final String key in <String>[
+          'src:some_source:api_token',
+          'src:some_source:login_password',
+          'some_future_api_key',
+          'sync_new_backend_token',
+        ]) {
+          expect(kFushiPrefRegistry.isDeclared(key), isFalse, reason: key);
+          expect(
+            kFushiPrefRegistry.has(key, PrefTrait.credential),
+            isTrue,
+            reason: key,
+          );
+          expect(
+            kFushiPrefRegistry.has(key, PrefTrait.notBackedUp),
+            isTrue,
+            reason: key,
+          );
+        }
+        expect(
+          PortableSettingsPolicy.isPortable('src:some_source:cache_dir'),
+          isFalse,
+        );
+        expect(
+          PortableSettingsPolicy.isPortable('src:reader_fushi:font_size'),
+          isTrue,
+        );
+      });
+
+      test('开放命名空间只减不增：只有 src:', () {
+        expect(
+          kFushiPrefRegistry.families
+              .where((PrefKeyFamily<Object?> f) => f.isOpenNamespace)
+              .map((PrefKeyFamily<Object?> f) => f.pattern),
+          <String>['src:*'],
+          reason:
+              '开放命名空间的成员仍按名字形状兜底猜。新的动态键登记成普通键族'
+              '（运行时段是内容标识）或逐个登记成 PrefKey，不要再开命名空间。',
+        );
+      });
+    });
+
     test('备份 SQL 条件由登记表拼出，文本与迁移前逐字一致（持久化行为不变）', () {
       expect(
         settingsPrefPredicate,
-        "key NOT LIKE 'audiobook_pos_%' AND key NOT IN ("
+        'key NOT IN ('
         "'favorite_sentences', 'local_audio_dbs', 'audio_source_configs', "
         "'src:reader_fushi:font_catalog', 'src:reader_fushi:custom_fonts', "
         "'src:reader_fushi:app_ui_fonts', 'src:reader_fushi:dict_fonts', "
@@ -96,18 +219,17 @@ void main() {
         "'src:reader_fushi:srs_card_fonts') "
         "AND instr(key, 'override_title://') = 0",
       );
-      expect(progressPrefPredicate, "key LIKE 'audiobook_pos_%'");
     });
   });
 
   group('prefSelectionSql（合成登记表）', () {
     PrefKeyRegistry build(List<PrefKeyDef> defs) => PrefKeyRegistry(defs);
 
-    test('进度类固定键：排除出设置类别，并归进度类处理', () {
+    test('内容类固定键：排除出设置类别', () {
       final PrefKeyRegistry r = build(<PrefKeyDef>[
         PrefKey.untyped(
           'reading_streak_position',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKey.untyped(
@@ -117,7 +239,7 @@ void main() {
         ),
         PrefKeyFamily.untyped(
           prefix: 'pos_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
       ]);
@@ -130,8 +252,12 @@ void main() {
         "('reading_streak_position', 'favorite_things')",
       );
       expect(
-        prefSelectionSql(r.select(PrefTrait.progressBackup), matching: true),
-        "key LIKE 'pos_%' OR key IN ('reading_streak_position')",
+        prefSelectionSql(
+          r.select(PrefTrait.outsideSettingsBackup),
+          matching: true,
+        ),
+        "key LIKE 'pos_%' OR key IN "
+        "('reading_streak_position', 'favorite_things')",
       );
       expect(
         r.has('reading_streak_position', PrefTrait.outsideSettingsBackup),
@@ -143,12 +269,12 @@ void main() {
       final PrefKeyRegistry r = build(<PrefKeyDef>[
         PrefKeyFamily.untyped(
           prefix: 'pos_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKeyFamily.untyped(
           prefix: 'pos_at_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKeyFamily.untyped(
@@ -176,7 +302,7 @@ void main() {
     test('空选择：matching 恒假 / 取反恒真', () {
       final PrefKeySelection none = build(
         <PrefKeyDef>[],
-      ).select(PrefTrait.progressBackup);
+      ).select(PrefTrait.outsideSettingsBackup);
       expect(prefSelectionSql(none, matching: true), '0');
       expect(prefSelectionSql(none, matching: false), '1');
     });
@@ -189,13 +315,13 @@ void main() {
             PrefKeyFamily.untyped(
               prefix: 'a_',
               suffix: '_pos',
-              policy: PrefPolicy.progress,
+              policy: PrefPolicy.content,
               kind: PrefKind.state,
             ),
-          ]).select(PrefTrait.progressBackup),
+          ]).select(PrefTrait.outsideSettingsBackup),
           matching: true,
         ),
-        throwsStateError,
+        throwsA(isA<ContractError>()),
       );
       // 带形状兜底的性质（凭据）枚举不完。
       expect(
@@ -203,7 +329,7 @@ void main() {
           build(<PrefKeyDef>[]).select(PrefTrait.redacted),
           matching: true,
         ),
-        throwsStateError,
+        throwsA(isA<ContractError>()),
       );
     });
 

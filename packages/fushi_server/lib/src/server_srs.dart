@@ -16,11 +16,12 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/srs_devices.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
@@ -43,6 +44,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 已配对设备写进来之后，等这么久没有新写入再跑一轮（一轮客户端同步连写好几个文件，并成一次）。
 const Duration kServerSrsWriteDebounce = Duration(seconds: 3);
@@ -308,11 +310,6 @@ final class ServerSrsGeneration {
         'This fushi_server version cannot upgrade this review library yet (see the reason). srs.db is untouched. '
             'Running the upgrade again gives the same result: update fushi_server, or contact support with the '
             'reason and the server log.',
-      'missingCacheConfig' =>
-        'The upgrade needs the settings of a profile that is in srs.db but was not handed to it (see the reason '
-            'for the profile). srs.db is untouched. Look in the server log for an error while listing the '
-            'profiles of srs.db: if there is one, fix it (disk / permissions) and run `ctl srs migration start`; '
-            'if there is none, update fushi_server or contact support with the server log.',
       'noLibrary' =>
         'srs.db was no longer in the data directory when the upgrade started (moved or removed meanwhile). '
             'Nothing was changed. If it was moved by mistake, put it back before the next pass of the server '
@@ -416,6 +413,10 @@ class ServerSrsProfile {
   int noteCount = 0;
 
   Timer? _debounce;
+
+  /// 这份库自己的写入（[SrsDbStore.changes] 里要推送的那些）→ 去抖后发出去。库一打开就订上（[_watchWrites]），
+  /// 所以写入方——远程复习、AnkiConnect、互联制卡、admin / ctl 的内容操作——都不用「记得通知」。
+  StreamSubscription<SrsStoreChange>? _writes;
   Future<void>? _running;
   bool _again = false;
   bool _closed = false;
@@ -462,12 +463,38 @@ class ServerSrsProfile {
     _owner._onChanged(uid);
   }
 
-  /// 去抖后跑一轮（已配对设备写了文件 / 服务端自己写了库）。
-  void scheduleSync({Duration delay = kServerSrsWriteDebounce}) {
+  /// 订阅 [s] 的变更流：本机写入（[SrsStoreChange.needsPush]）去抖后发出去。同步一轮自己拉进来的变化
+  /// （来源 pulled）不在其中，一轮不会唤醒下一轮。
+  void _watchWrites(SrsDbStore s) {
+    _writes = s.changes
+        .where((SrsStoreChange c) => c.needsPush)
+        .listen((_) => scheduleSync());
+  }
+
+  /// 去抖后跑一轮（已配对设备写了文件 / 服务端自己写了库 / 媒体落了盘）。
+  void scheduleSync({Duration? delay}) {
     if (_closed) return;
     _debounce?.cancel();
-    _debounce = Timer(delay, () => unawaited(syncNow()));
+    _debounce = Timer(
+      delay ?? _owner.writeDebounce,
+      () => unawaited(syncNow()),
+    );
   }
+
+  /// 把一个媒体文件存进这份 profile 的媒体目录并排一轮同步，交回存下的文件名。媒体落盘不经复习库（没有库事件），
+  /// 所以单有这个入口：不写库只存媒体的调用方（AnkiConnect 的 `storeMediaFile`）走它，别的设备才收得到文件。
+  Future<String> storeMedia(String filename, Uint8List bytes) async {
+    final SrsMediaStore? m = media;
+    if (m == null) {
+      throw const SrsUnavailableException('srs media store unavailable');
+    }
+    final String stored = await m.store(filename, bytes);
+    scheduleSync();
+    return stored;
+  }
+
+  /// 正在跑的那一轮（含它排着的下一次）跑完；没有在跑的立刻完成。不触发新的一轮。
+  Future<void> get settled => _running ?? Future<void>.value();
 
   /// 立刻跑一轮；在跑时排一轮，跑完再来一次（多次请求合成一次）。
   Future<void> syncNow() {
@@ -651,6 +678,8 @@ class ServerSrsProfile {
   Future<void> _close() async {
     _closed = true;
     _debounce?.cancel();
+    await _writes?.cancel();
+    _writes = null;
     await _running;
     // 先关 RWKV（存快照、等在途的回放取数结束、关后台 runtime），再退役库：反过来的话它在已关的库上取数。
     // 关了的服务永远「没就绪」，退役完成之前到来的排队不出 RWKV 牌组的复习卡（不会落到 FSRS-7 的到期日上）。
@@ -710,7 +739,7 @@ const Set<String> kServerSrsCryptoErrors = <String>{
 /// 后台 isolate 里对 [address] 那份 Rust 连接出快照（顶层函数：闭包里不能捎带 [ServerSrs]，它带着不可跨 isolate 的
 /// Future）。设备本地表照留。
 Future<void> _snapshotSrsCore(int address, String? libraryPath, String path) =>
-    Isolate.run<void>(
+    runIsolateWithRoots<void>(
       () => SrsCore.fromAddress(
         address,
         libraryPath: libraryPath,
@@ -735,7 +764,7 @@ class ServerSrs {
     required this.deviceId,
     required String hostId,
     required ServerSrsConfig Function() config,
-    FsrsEngine? Function()? engine,
+    FsrsEngine Function()? engine,
     void Function()? onPublished,
     String Function()? deviceName,
     HttpClient Function()? rwkvHttpClient,
@@ -743,12 +772,16 @@ class ServerSrs {
     SrsGen4MigrationBackend migration = const SrsNativeGen4MigrationBackend(),
     this.migrationPollInterval = kServerSrsMigrationPollInterval,
     this.migrationRetryDelay = kServerSrsMigrationRetryDelay,
+    this.writeDebounce = kServerSrsWriteDebounce,
   }) : syncRoot = Directory(
-         p.join(syncData.path, 'sync-data', kSyncRootFolderName),
+         p.join(
+           EngineStorageArea.interconnectSyncData.pathUnder(syncData.path),
+           kSyncRootFolderName,
+         ),
        ),
        directoryKey = srsInterconnectDirectoryKey(hostId),
        _config = config,
-       _engineFactory = engine ?? FfiFsrsEngine.tryCreate,
+       _engineFactory = engine ?? FfiFsrsEngine.create,
        _onPublishedCb = onPublished,
        _deviceName = deviceName,
        _rwkvHttpClient = rwkvHttpClient ?? createAppHttpClient,
@@ -765,7 +798,7 @@ class ServerSrs {
   final String directoryKey;
   final String deviceId;
   final ServerSrsConfig Function() _config;
-  final FsrsEngine? Function() _engineFactory;
+  final FsrsEngine Function() _engineFactory;
   final void Function()? _onPublishedCb;
 
   /// 服务端的设备名（`fushi_server.yaml` 的 `device_name`）：交给内核当型号，随 head 发布，别的设备的设备列表与
@@ -786,6 +819,9 @@ class ServerSrs {
 
   /// 「等一会再来」类结论之后自动重试前至少隔的时间（[kServerSrsMigrationRetryDelay]）。
   final Duration migrationRetryDelay;
+
+  /// 服务端自己写库 / 媒体落盘 / 设备写了文件之后隔多久跑一轮（[ServerSrsProfile.scheduleSync]）。
+  final Duration writeDebounce;
 
   ServerSrsGeneration _generation = ServerSrsGeneration.initial;
 
@@ -926,7 +962,6 @@ class ServerSrs {
         ),
     ],
     readMedia: _readMedia,
-    onWrite: (String uid) => _profiles[uid]?.scheduleSync(),
   );
 
   /// 提供中的 profile（按配置顺序）。
@@ -939,8 +974,6 @@ class ServerSrs {
     for (final ServerSrsProfile prof in profiles)
       if (prof.store != null) prof,
   ];
-
-  bool get schedulerAvailable => _engine != null;
 
   /// 实际的默认 profile：配置的默认可用就是它，否则第一份可用的。
   ServerSrsProfile? get defaultProfile {
@@ -1037,7 +1070,7 @@ class ServerSrs {
     }
     final SrsStorage? storage = await _openStorage(wanted);
     if (storage == null) return;
-    _engine ??= _engineFactory();
+    final FsrsEngine engine = _engine ??= _engineFactory();
     // 档位每次对齐都重读（不是只在挂载时读一次）：WebUI 改了、或有人手改了设置文件，已打开的库在这里换过去。
     final SrsRwkvModelSize rwkvSize = rwkvModelSize;
     final Map<String, SrsRemoteProfile> found = await _discover();
@@ -1071,11 +1104,12 @@ class ServerSrs {
           core: storage.core,
           profileUid: uid,
           deviceId: deviceId,
-          engine: _engine,
+          engine: engine,
           fallbackRolloverHour: () => _config().rolloverHour,
           styles: SrsStyleStore(SrsStyleStore.directoryFor(support, uid)),
         );
         prof._media = SrsMediaStore(SrsMediaStore.directoryFor(support, uid));
+        prof._watchWrites(prof._store!);
         // 库交出去之前就挂上：没挂 RWKV 的库会把 RWKV 牌组按 FSRS-7 的到期日排（见 srs_rwkv_attach.dart 文件头）。
         prof._rwkv = _attachRwkv(prof._store!, rwkvSize);
       } catch (e, stack) {
@@ -1206,8 +1240,9 @@ class ServerSrs {
           _openFailed(wanted, e);
       }
       return null;
-    } catch (e, stack) {
-      // 原生库 libfushi_fsrs 不在 / srs.db 打不开：各份标成出错，服务照常起（其余功能不受影响），兜底定时器再试。
+    } on Exception catch (e, stack) {
+      // srs.db 打不开：各份标成出错，服务照常起（其余功能不受影响），兜底定时器再试。原生库
+      // libfushi_fsrs 加载失败是硬依赖缺失（Error），不在此列：原样上抛到服务的失败出口（BUG-5813）。
       engineLog.log('ServerSrs.storage', e, stack);
       _openFailed(wanted, e);
       return null;
@@ -1371,12 +1406,10 @@ class ServerSrs {
     ServerSrsGeneration result;
     final DateTime? started = _generation.startedAt;
     try {
-      final Map<String, Map<String, Object?>> caches = await _migrationCaches(
-        dir,
-      );
+      // 缓存配置全库一份（不依赖 profile）：旧库里每个 profile（含孤儿 uid）都用它，不用先列 profile。
       final SrsGen4MigrationOutcome o = await _migrationBackend.run(
         dir,
-        caches: caches,
+        cacheConfig: srsCacheConfig(),
         nowMs: DateTime.now().millisecondsSinceEpoch,
         runId: runId,
       );
@@ -1401,22 +1434,6 @@ class ServerSrs {
           '${result.reportPath == null ? '' : ', report ${result.reportPath}'}',
     );
     _setGeneration(result);
-  }
-
-  /// 迁移要的缓存配置：旧库里全部有数据的 profile（内核列，含孤儿 uid）∪ 配置里提供的 ∪ 同步目录里看得到的，每个按
-  /// [srsCacheConfigFor] 交一份（只取决于 uid；多给的内核不用）。列表读不到只记日志：真缺了哪个，内核拦下并点名
-  /// （`missingCacheConfig`），旧库不动。
-  Future<Map<String, Map<String, Object?>>> _migrationCaches(String dir) async {
-    final Set<String> uids = <String>{..._config().profiles};
-    try {
-      uids.addAll(await _migrationBackend.legacyProfiles(dir));
-    } catch (e, stack) {
-      engineLog.log('ServerSrs.migrate.profiles', e, stack);
-    }
-    uids.addAll((await _discover()).keys);
-    return <String, Map<String, Object?>>{
-      for (final String uid in uids) uid: srsCacheConfigFor(uid),
-    };
   }
 
   static ServerSrsGeneration _generationOf(
@@ -1589,7 +1606,7 @@ class ServerSrs {
       return <String, SrsRemoteProfile>{
         for (final SrsRemoteProfile r in list) r.uid: r,
       };
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('ServerSrs.discover', e, stack);
       return const <String, SrsRemoteProfile>{};
     }
@@ -1621,7 +1638,7 @@ class ServerSrs {
     } on SrsCoreException catch (e) {
       engineLog.logDiagnostic('ServerSrs.hostDir', 'refused $dir: $e');
       return const <String>[];
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 库目录正被关 / 后台 isolate 起不来：这次写入只是没叫醒同步，兜底定时器那一轮照样会同步；记日志带原栈。
       engineLog.log('ServerSrs.hostDir', e, stack);
       return const <String>[];
@@ -1689,9 +1706,6 @@ class ServerSrs {
     return view;
   }
 
-  /// 服务端自己写了 [uid] 的库（AnkiConnect / 互联制卡）：去抖后发出去。
-  void notifyWrite(String uid) => _profiles[uid]?.scheduleSync();
-
   Future<Uint8List?> _readMedia(String name) async {
     // 媒体名是内容哈希：同名即同内容，哪份 profile 有就给哪份的。
     for (final ServerSrsProfile prof in readyProfiles) {
@@ -1713,7 +1727,6 @@ class ServerSrs {
     final String? def = defaultProfile?.uid ?? cfg.effectiveDefault;
     return <String, Object?>{
       'enabled': cfg.enabled,
-      'scheduler': _engine != null,
       'defaultProfile': def,
       'miningTarget': cfg.miningTarget.wire,
       // 库目录的代际状态（换代迁移，G10-3）：状态、迁移进度、上次结论与处置说明。
