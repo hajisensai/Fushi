@@ -794,7 +794,7 @@ void main() {
           );
 
           // 注音颜色行（两套设计系统都在）：自定义时副标题标明；取色框里「跟随」改回默认。
-          await app.setSrsCardAppearance(
+          await app.prefsRepo.setSrsCardAppearance(
             app.value.copyWith(rubyColor: 0xFFB3261E),
           );
           await tester.pump(const Duration(milliseconds: 300));
