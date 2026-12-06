@@ -97,6 +97,7 @@ function load(options = {}) {
   if (options.clip !== undefined) sandbox.fushiClipSource = () => options.clip;
   if (options.site) sandbox.fushiSite = () => options.site;
   if (options.frame !== undefined) sandbox.fushiCaptureVideoFrame = () => options.frame;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'subtitle-adapters.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'subtitle-panel.js'), 'utf8'), sandbox);

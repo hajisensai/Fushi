@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show kChapterCharCountCaliber;
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show chaptersJsonCharCaliberIsCurrent;
+import 'package:fushi_engine/epub/opened_epub_book.dart'
+    show storedChapterCharCaliberIsCurrent;
 
 /// TODO-1192：锁定「计数口径版本判定」纯逻辑。（原本还钉着标量水位
 /// `sessionWatermarkAfterRestore` / `computeCharWatermark`，2026-09-06 字数统计改走
@@ -21,18 +21,18 @@ void main() {
         if (caliber != null) 'charCaliber': caliber,
       };
 
-  group('chaptersJsonCharCaliberIsCurrent', () {
+  group('storedChapterCharCaliberIsCurrent', () {
     test('每章都带当前口径版本 → true', () {
       final String s = jsonFor(<Map<String, Object?>>[
         chapter(caliber: kChapterCharCountCaliber),
         chapter(caliber: kChapterCharCountCaliber),
       ]);
-      expect(chaptersJsonCharCaliberIsCurrent(s, 2), isTrue);
+      expect(storedChapterCharCaliberIsCurrent(s, 2), isTrue);
     });
 
     test('旧书无 charCaliber 标记 → false（触发后台重算并回写）', () {
       final String s = jsonFor(<Map<String, Object?>>[chapter(), chapter()]);
-      expect(chaptersJsonCharCaliberIsCurrent(s, 2), isFalse);
+      expect(storedChapterCharCaliberIsCurrent(s, 2), isFalse);
     });
 
     test('任一章口径版本不符（旧 v1）→ false', () {
@@ -40,19 +40,19 @@ void main() {
         chapter(caliber: kChapterCharCountCaliber),
         chapter(caliber: 1),
       ]);
-      expect(chaptersJsonCharCaliberIsCurrent(s, 2), isFalse);
+      expect(storedChapterCharCaliberIsCurrent(s, 2), isFalse);
     });
 
     test('章节数不符 → false', () {
       final String s = jsonFor(<Map<String, Object?>>[
         chapter(caliber: kChapterCharCountCaliber),
       ]);
-      expect(chaptersJsonCharCaliberIsCurrent(s, 2), isFalse);
+      expect(storedChapterCharCaliberIsCurrent(s, 2), isFalse);
     });
 
     test('非法 JSON / 空 → false', () {
-      expect(chaptersJsonCharCaliberIsCurrent('not json', 2), isFalse);
-      expect(chaptersJsonCharCaliberIsCurrent('[]', 0), isFalse);
+      expect(storedChapterCharCaliberIsCurrent('not json', 2), isFalse);
+      expect(storedChapterCharCaliberIsCurrent('[]', 0), isFalse);
     });
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,7 +61,6 @@ void main() {
       builder: (BuildContext context, WidgetRef ref, _) {
         final SettingsContext c = SettingsContext(
           context: context,
-          appModel: AppModel(testPlatformServices()),
           ref: ref,
           readerSource: ReaderFushiSource.instance,
           refresh: () {},
@@ -73,6 +73,11 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith(
+            (Ref ref) => AppModel(testPlatformServices()),
+          ),
+        ],
         child: MaterialApp(
           home: Builder(
             builder: (BuildContext context) {
@@ -100,7 +105,7 @@ void main() {
       ),
     );
 
-    await readerSettings.setViewMode('paginated');
+    await readerSettings.setViewMode(ReaderViewMode.paginated);
     await readerSettings.setWritingMode('horizontal-tb');
 
     await readerSettings.setPageSpread(ReaderPageSpread.double);
@@ -130,7 +135,10 @@ void main() {
 
     await readerSettings.setPageSpread(ReaderPageSpread.double);
     expect(item.isVisible(flat), isTrue, reason: '竖排双页 = 对开，有「两页之间」');
-    for (final String mode in <String>['continuous', 'vn']) {
+    for (final ReaderViewMode mode in <ReaderViewMode>[
+      ReaderViewMode.continuous,
+      ReaderViewMode.vn,
+    ]) {
       await readerSettings.setViewMode(mode);
       expect(item.isVisible(flat), isFalse, reason: '$mode 模式不经多列');
       expect(item.isVisible(book), isFalse, reason: '$mode 模式不经多列');

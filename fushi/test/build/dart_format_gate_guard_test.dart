@@ -17,6 +17,12 @@ void main() {
     final int check = wf.indexOf('bash tool/dart_format.sh check');
     expect(pubGet, isNonNegative);
     expect(check, greaterThan(pubGet));
+    // Packages outside the root workspace need their own package_config.json
+    // before the check, or the formatter applies the root package's language
+    // version to them (a different style than a bootstrapped checkout gets).
+    final int standalone = wf.indexOf('bash tool/pub_get_standalone.sh');
+    expect(standalone, greaterThan(pubGet));
+    expect(check, greaterThan(standalone));
     // Both triggers (pull_request and push) watch all Dart files and the script.
     expect(RegExp(r"- '\*\*\.dart'").allMatches(wf).length, 2);
     expect(RegExp(r"- 'tool/dart_format\.sh'").allMatches(wf).length, 2);
@@ -35,6 +41,12 @@ void main() {
       expect(sh, contains(excluded), reason: excluded);
     }
     expect(sh, contains('--set-exit-if-changed'));
+    // The self-check (every package in scope resolved, else exit 2) comes
+    // before any file is handed to the formatter; its behaviour is exercised
+    // in standalone_packages_guard_test.dart.
+    final int selfCheck = sh.indexOf('dart_format: package not resolved');
+    expect(selfCheck, isNonNegative);
+    expect(sh.indexOf('xargs -0 -s 7000 dart format'), greaterThan(selfCheck));
     // dart.bat goes through cmd.exe (8191-char command line): bounded batches.
     expect(sh, contains('xargs -0 -s 7000 dart format'));
   });

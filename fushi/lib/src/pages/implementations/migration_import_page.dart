@@ -8,6 +8,7 @@ import 'package:fushi/src/migration/migration_exporter.dart';
 import 'package:fushi/src/migration/migration_importer.dart';
 import 'package:fushi/src/migration/migration_readonly.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show backupImportRestart;
@@ -30,7 +31,6 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
-        fushiDatabaseFileName,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
@@ -58,7 +58,7 @@ class MigrationImportPage extends StatefulWidget {
 }
 
 /// Fushi 侧「迁移导入已完成」标志（触发卸载引导 banner；与老包的只读标志
-/// [kMigrationReadonlyPrefKey] 相互独立）。
+/// [MigrationReadonlyPref] 相互独立）。
 const String kMigrationImportDonePrefKey = 'migration_import_done_v1';
 
 /// 老包中转目录（`<共享 Documents>/Hibiki/migration`；与导出侧同一约定）。
@@ -215,23 +215,9 @@ class _MigrationImportPageState extends State<MigrationImportPage>
       appModel.beginBackupImport();
       await WidgetsBinding.instance.endOfFrame;
       await appModel.closeDatabase();
-      final String booksRoot = p.join(
-        appModel.appDirectory.path,
-        'fushi_books',
-      );
-      final String audiobooksRoot = p.join(
-        appModel.appDirectory.path,
-        'audiobooks',
-      );
-      final String fontsRoot = p.join(
-        appModel.appDirectory.path,
-        'custom_fonts',
-      );
-      final String videosRoot = p.join(appModel.appDirectory.path, 'videos');
-      final String gameCoversRoot = p.join(
-        appModel.appDirectory.path,
-        'game_covers',
-      );
+      // 每批合并源（迁到当前 schema 的包内库副本）的行数：合并后校验的下限从这里来，
+      // 不从清单来（清单是导出方按旧 schema 数的，见 aggregateExpectedCounts）。
+      final List<Map<String, int>> mergeSourceCounts = <Map<String, int>>[];
       for (final MigrationImportBatch batch in scan.ready) {
         // **不能裸调 setState**：beginBackupImport() 上的是全屏遮罩，本页已被
         // 移出 widget 树（State 进入 defunct）。循环第一句就会抛
@@ -250,13 +236,6 @@ class _MigrationImportPageState extends State<MigrationImportPage>
         await BackupRestoreService.mergeRestoreBackup(
           dbDirectory: appModel.databaseDirectory.path,
           zipPath: batch.archivePath,
-          dictionaryResourceDirectory:
-              appModel.dictionaryResourceDirectory.path,
-          booksRootDirectory: booksRoot,
-          audiobooksRootDirectory: audiobooksRoot,
-          fontsRootDirectory: fontsRoot,
-          videosRootDirectory: videosRoot,
-          gameCoversRootDirectory: gameCoversRoot,
           onProgress: appModel.reportBackupImportProgress,
           // 同机换包名：用户期望「一切原样搬过来」，而 merge 默认只搬内容、
           // 不搬设置（那是给「另一台设备的备份」用的语义）。不开这个开关，
@@ -265,17 +244,18 @@ class _MigrationImportPageState extends State<MigrationImportPage>
           // 复习数据同理：同机换包名就是要把旧包的复习库整份搬过来（另一个复习库的认领 / 旧档案标识都是本人的），
           // 不确认的话内核对还没绑定的 profile 回「要确认」、复习数据一份都不落，用户却看到迁移成功。
           srsConfirmed: true,
+          onSourceMigrated: (String migratedSourceDbPath) => mergeSourceCounts
+              .add(MigrationImporter.countMergeSource(migratedSourceDbPath)),
         );
       }
-      // 合并后聚合校验：逐表行数不得低于各批清单最大值。
+      // 合并后聚合校验：逐表行数不得低于各批合并源的最大值。
       final Map<String, int> expected =
-          MigrationImporter.aggregateExpectedCounts(scan.ready);
+          MigrationImporter.aggregateExpectedCounts(mergeSourceCounts);
       // 合并导入落到的是活库 fushi.db。改名前的 legacy hibiki.db 已不再被改名：
       // 门槛以下的库（含目录里只有 hibiki.db 的情形）在 mergeRestoreBackup 开库前
       // 就以 UnsupportedLegacySchemaException 拒绝，走不到这里。
-      final String dbPath = p.join(
+      final String dbPath = AppStorageArea.mainDatabase.pathUnder(
         appModel.databaseDirectory.path,
-        fushiDatabaseFileName,
       );
       final List<String> countProblems = MigrationImporter.verifyImportedCounts(
         dbPath: dbPath,
@@ -317,7 +297,7 @@ class _MigrationImportPageState extends State<MigrationImportPage>
         encodedValues: <String, String>{
           kMigrationImportDonePrefKey: PrefCodec.encode(true),
           // 清掉随迁移带来的老包只读标志（包名门已挡，这里是 belt+suspenders）。
-          kMigrationReadonlyPrefKey: PrefCodec.encode(false),
+          ...MigrationReadonlyPref.clearedForDirectWrite(),
         },
       );
       // 标志已落盘：现在删已导入批文件；问题批保留（重传通道）。

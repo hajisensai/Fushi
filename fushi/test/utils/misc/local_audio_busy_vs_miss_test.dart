@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/misc/local_audio_db.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 
 /// BUG-1413（BUG-1365 同族的残留边界）：本地音频库「这次没答上」曾与「库里真没
 /// 这个词」压成同一个 `null`。
@@ -40,10 +41,10 @@ void _holdExclusiveLock(List<Object?> args) {
 /// 在另一个 isolate 上持有 [dbPath] 的独占锁，直到调用返回的释放回调。
 Future<Future<void> Function()> _lockExclusively(String dbPath) async {
   final ReceivePort ready = ReceivePort();
-  final Isolate isolate = await Isolate.spawn(_holdExclusiveLock, <Object?>[
-    dbPath,
-    ready.sendPort,
-  ]);
+  final Isolate isolate = await spawnJobScopedIsolate(
+    _holdExclusiveLock,
+    <Object?>[dbPath, ready.sendPort],
+  );
   final SendPort release = await ready.first as SendPort;
   ready.close();
   return () async {
@@ -158,37 +159,41 @@ void main() {
       );
     }, timeout: const Timeout(Duration(seconds: 120)));
 
-    test('TtsChannel.queryLocalAudio 把 busy 穿透 Isolate.run 边界', () async {
-      await TtsChannel.instance.setLocalAudioDbs(<LocalAudioDbConfig>[
-        LocalAudioDbConfig(path: dbPath),
-      ]);
-      // 先让绑定期的建索引跑完，再上锁：这样测的是**查询**撞锁，而不是建索引撞锁。
-      await LocalAudioDb.waitForPendingIndexing();
-      expect(
-        await TtsChannel.instance.queryLocalAudio('勉強', 'べんきょう'),
-        isNotNull,
-      );
-      expect(
-        await TtsChannel.instance.queryLocalAudio('ないよ', ''),
-        isNull,
-        reason: '真·未命中仍是 null',
-      );
+    test(
+      'TtsChannel.queryLocalAudio 把 busy 穿透 runIsolateWithRoots 边界',
+      () async {
+        await TtsChannel.instance.setLocalAudioDbs(<LocalAudioDbConfig>[
+          LocalAudioDbConfig(path: dbPath),
+        ]);
+        // 先让绑定期的建索引跑完，再上锁：这样测的是**查询**撞锁，而不是建索引撞锁。
+        await LocalAudioDb.waitForPendingIndexing();
+        expect(
+          await TtsChannel.instance.queryLocalAudio('勉強', 'べんきょう'),
+          isNotNull,
+        );
+        expect(
+          await TtsChannel.instance.queryLocalAudio('ないよ', ''),
+          isNull,
+          reason: '真·未命中仍是 null',
+        );
 
-      final Future<void> Function() unlock = await _lockExclusively(dbPath);
-      try {
-        // 修复前：TtsChannel 的 catch-all 会把它记一条日志后 `return null`，
-        // 与上一行的真·未命中同形。
-        await expectLater(
-          TtsChannel.instance.queryLocalAudio('勉強', 'べんきょう'),
-          throwsA(isA<LocalAudioUnavailableError>()),
-        );
-      } finally {
-        await unlock();
-        await TtsChannel.instance.setLocalAudioDbs(
-          const <LocalAudioDbConfig>[],
-        );
-      }
-    }, timeout: const Timeout(Duration(seconds: 120)));
+        final Future<void> Function() unlock = await _lockExclusively(dbPath);
+        try {
+          // 修复前：TtsChannel 的 catch-all 会把它记一条日志后 `return null`，
+          // 与上一行的真·未命中同形。
+          await expectLater(
+            TtsChannel.instance.queryLocalAudio('勉強', 'べんきょう'),
+            throwsA(isA<LocalAudioUnavailableError>()),
+          );
+        } finally {
+          await unlock();
+          await TtsChannel.instance.setLocalAudioDbs(
+            const <LocalAudioDbConfig>[],
+          );
+        }
+      },
+      timeout: const Timeout(Duration(seconds: 120)),
+    );
   });
 
   group('BUG-1413: WordAudioResolver 分开处置「没答上」与「没有这个词」', () {

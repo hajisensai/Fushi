@@ -1,3 +1,4 @@
+// tests-for-changes: .github/workflows/**
 // BUG-1217：随主包发行精简版 Magpie，超分首次使用不再下载 10.79 MB。
 //
 // 这组测试钉住三件事，每一件都对应一个「不测就会静默坏掉」的点：

@@ -133,7 +133,7 @@ void main() {
       final AppModel appModel = await readyAppModel(tester);
       final Map<ModuleId, bool> original = <ModuleId, bool>{
         for (final ModuleId module in ModuleId.values)
-          module: appModel.moduleEnabled(module),
+          module: appModel.prefsRepo.moduleEnabled(module),
       };
       final Map<SettingsDestinationId, String> titles = destinationTitles();
 

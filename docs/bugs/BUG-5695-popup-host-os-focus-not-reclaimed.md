@@ -1,0 +1,6 @@
+## BUG-5695 · 非持焦的查词弹窗宿主页关掉弹窗后，OS 键盘焦点可能留在已隐藏的 WebView
+- **报告**：2026-12-01（架构重构 PR #4719 复审：原生表面宿主按传递闭包归类后暴露）
+- **真实性**：⚠️ 待真机验证（代码路径确认存在缺口，未在 Windows 真机复现）。查词弹窗是原生 WebView（`lib/src/pages/implementations/dictionary_popup_webview.dart`），在指针手势上捕获 **OS** 键盘焦点；持 `PageFocusOwnership` 的页面在 `popupRendered` / `popupDismissed` 上经 `NativeSurfaceFocusArbiter.reclaimViewFocus` 把 OS 焦点交回 FlutterView，而下列经 `DictionaryPopupLayer` / `DictionaryPageMixin` / `BaseSourcePageState` / `SrsCardLookupHost` 挂弹窗、又有页面级键盘处理的宿主没有这一步：`game_stream_page.dart`（硬件键转发给游戏，`_onHardwareKey`）、`home_dictionary_page.dart`（`_handleLookupPageKey`）、`music/music_lyrics_page.dart:1018`（`onAllPopupsDismissed` 只清状态，`handleMusicShortcutKey` 收不到键）、`reader_pdf_page.dart`、`texthooker_page.dart`、`popup_dictionary_page.dart`。点过弹窗再关掉后，按键可能仍发给已隐藏的 WebView，直到用户再点一次 Flutter 区域。
+- **[ ] ① 未修复** — 根本方案：这些页按 `native_surface_focus_guard_test.dart` 的归类改接 `PageFocusOwnership`（判据按 `FocusReclaimCause.popupDismissed` / `popupRendered` 分流），或把「弹窗栈全部关闭 → OS 视图焦点交回」收进 `BaseSourcePageState` / `DictionaryPageMixin` 的关栈汇聚点一处。守卫 `_nonOwnerSurfaceHosts` 里这几页的登记理由引用本号，修好后删登记。
+- **[ ] ② 未加自动化测试** — 修复时为每页补「弹窗关闭后 `NativeSurfaceFocusArbiter.requestViewFocus` 被调用」的 widget 测试（参照 `test/focus/page_focus_ownership_test.dart`）。
+- **备注**：同类已修的持焦页：视频 / 阅读器 / 漫画 / 网页视频 / 复习 / 浏览。

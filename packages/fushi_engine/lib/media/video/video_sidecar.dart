@@ -1,8 +1,15 @@
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:fushi_audio/fushi_audio_core.dart' show readTextWithEncoding;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        UnicodeTextEncoding,
+        decodeTextBytes,
+        detectBomlessUtf16,
+        detectEncodingFromBom;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show kAudioExtensions, kVideoExtensions;
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
@@ -387,40 +394,68 @@ Future<String?> findSidecarSubtitle(
 
   final List<String> mine = listSidecarSubtitles(baseNameNoExt, dirFiles);
   if (mine.isEmpty) return null;
-  final String? picked = await _pickSidecarWithSniff(
-    dir,
+  Future<Uint8List> readLocal(String name) =>
+      File(p.join(dir, name)).readAsBytes();
+  final String? picked = await pickSidecarWithScriptSniff(
     baseNameNoExt,
     mine,
-    langCode,
+    langCode: langCode,
+    readCandidate: readLocal,
   );
   if (picked != null) return p.normalize(p.join(dir, picked));
   if (langCode.trim().isNotEmpty || fallbackLanguage == null) return null;
   final String fallback = (await fallbackLanguage()).trim();
   if (fallback.isEmpty) return null;
-  final String? byFallback = await _pickSidecarWithSniff(
-    dir,
+  final String? byFallback = await pickSidecarWithScriptSniff(
     baseNameNoExt,
     mine,
-    fallback,
+    langCode: fallback,
+    readCandidate: readLocal,
   );
   return byFallback == null ? null : p.normalize(p.join(dir, byFallback));
 }
 
-Future<String?> _pickSidecarWithSniff(
-  String dir,
+/// 远端来源判繁简只读字幕开头这么多字节（`readSourceFileHead`）：流播来源本来零下载，
+/// 不为判繁简把候选整份拉下来。256 KiB 远超常见 SRT / ASS 的对话量；把附件字体塞在
+/// 对话前面的大 ASS 读不到对话时判不出，按「书写系统未知」排（与读不出同一档）。
+const int kSubtitleScriptSniffRemoteBytes = 256 * 1024;
+
+/// [pickSidecar] 的读正文版：[mine] 是已认给这个视频的外挂字幕原名（[listSidecarSubtitles]
+/// 的结果），目标是带书写系统的中文而标记分不出繁简时，对
+/// [sidecarSubtitlesNeedingScriptSniff] 列出的那几份读正文判繁简，再交给
+/// [rankSidecarSubtitles] 排。播放器（[findSidecarSubtitle]，读本地整份）与来源扫描
+/// （本地读整份、远端经 `readSourceFileHead` 只读开头一段）共用这一份，不各写一套。
+///
+/// [readCandidate] 交回一份候选的正文字节，可以只是开头一段（截断处的半个字符在这里
+/// 剥掉）。**一份候选从取字节到解码判定，哪一步抛 [Exception]（本地 IO、SFTP / WebDAV
+/// / 网络错误、传输不支持区间读……）都只让这一份按「书写系统未知」排并记一条诊断日志**，
+/// 不让一份读不出的字幕拖垮挑选，更不让它连累视频入库。程序错误（[Error]）照常抛。
+Future<String?> pickSidecarWithScriptSniff(
   String baseNameNoExt,
-  List<String> mine,
-  String langCode,
-) async {
+  List<String> mine, {
+  required String langCode,
+  required Future<Uint8List> Function(String name) readCandidate,
+}) async {
   final Map<String, ChineseScript> contentScripts = <String, ChineseScript>{};
   for (final String name in sidecarSubtitlesNeedingScriptSniff(
     baseNameNoExt,
     mine,
     langCode: langCode,
   )) {
-    final ChineseScript? script = await _sniffChineseScript(
-      File(p.join(dir, name)),
-    );
+    final ChineseScript? script;
+    try {
+      script = chineseScriptOfSubtitleText(
+        await decodeTextBytes(
+          trimPartialTrailingCharacter(await readCandidate(name)),
+        ),
+      );
+    } on Exception catch (e) {
+      engineLog.logDiagnostic(
+        'SidecarSubtitle',
+        'script sniff skipped for $name (ranked as unknown script): $e',
+      );
+      continue;
+    }
     if (script != null) contentScripts[name] = script;
   }
   final List<String> ranked = rankSidecarSubtitles(
@@ -432,20 +467,51 @@ Future<String?> _pickSidecarWithSniff(
   return ranked.isEmpty ? null : ranked.first;
 }
 
-/// 读一份字幕的正文判繁 / 简（[detectSubtitleContentLanguage]）；不是单一书写系统
-/// 的中文、或读不出时返回 null。
-Future<ChineseScript?> _sniffChineseScript(File file) async {
-  try {
-    return switch (detectSubtitleContentLanguage(
-      await readTextWithEncoding(file),
-    )) {
+/// **纯函数**：字幕正文 [text] 的中文书写系统（[detectSubtitleContentLanguage]）；不是
+/// 单一书写系统的中文时返回 null。
+ChineseScript? chineseScriptOfSubtitleText(String text) =>
+    switch (detectSubtitleContentLanguage(text)) {
       SubtitleContentLanguage.simplifiedChinese => ChineseScript.simplified,
       SubtitleContentLanguage.traditionalChinese => ChineseScript.traditional,
       _ => null,
     };
-  } on FileSystemException {
-    return null;
+
+/// **纯函数**：剥掉 [bytes] 末尾被截断的半个字符，让「只读开头一段」的字节照样能按
+/// UTF-8 严格解码（否则会掉进字符集猜测）。带 BOM / 无 BOM 的 UTF-16 对齐到 2 字节、
+/// UTF-32 对齐到 4 字节；其余按 UTF-8 剥掉末尾不完整的多字节序列。完整的文件不受影响
+/// （末尾没有半个字符时原样交回）。
+Uint8List trimPartialTrailingCharacter(Uint8List bytes) {
+  final int unit = switch (detectEncodingFromBom(bytes) ??
+      detectBomlessUtf16(bytes)) {
+    null || UnicodeTextEncoding.utf8Bom => 0,
+    UnicodeTextEncoding.utf16leBom ||
+    UnicodeTextEncoding.utf16beBom ||
+    UnicodeTextEncoding.utf16leBomless ||
+    UnicodeTextEncoding.utf16beBomless => 2,
+    UnicodeTextEncoding.utf32leBom || UnicodeTextEncoding.utf32beBom => 4,
+  };
+  if (unit > 0) {
+    final int keep = bytes.length - bytes.length % unit;
+    return keep == bytes.length ? bytes : Uint8List.sublistView(bytes, 0, keep);
   }
+  int lead = bytes.length - 1;
+  while (lead >= 0 &&
+      bytes.length - lead <= 4 &&
+      (bytes[lead] & 0xC0) == 0x80) {
+    lead--;
+  }
+  if (lead < 0 || bytes.length - lead > 4) return bytes;
+  final int b = bytes[lead];
+  final int need = b >= 0xF0
+      ? 4
+      : b >= 0xE0
+      ? 3
+      : b >= 0xC0
+      ? 2
+      : 1;
+  return bytes.length - lead < need
+      ? Uint8List.sublistView(bytes, 0, lead)
+      : bytes;
 }
 
 /// 外挂音轨的扩展名（小写、带点）：纯音频扩展名（[kAudioExtensions]，`.mka` / `.flac`
@@ -573,4 +639,75 @@ List<SidecarAudioTrack> listSidecarAudioTracks(
         ? first.toLowerCase()
         : null,
   );
+}
+
+/// 视频旁一条外挂音轨的落地结果（[discoverSidecarAudioTrackFiles] 的产物）：绝对
+/// 路径 + 给人看的名字 / 语言码（[sidecarAudioLabel]）。
+typedef SidecarAudioTrackFile = ({String path, String label, String? language});
+
+/// 列 [dir] 的直接条目：文件名清单 + 子目录路径清单。读不了返回 null。
+Future<({List<String> files, List<String> dirs})?> _listSidecarAudioDir(
+  String dir,
+) async {
+  final List<String> files = <String>[];
+  final List<String> dirs = <String>[];
+  try {
+    await for (final FileSystemEntity e in Directory(
+      dir,
+    ).list(followLinks: false)) {
+      if (e is File) {
+        files.add(p.basename(e.path));
+      } else if (e is Directory) {
+        dirs.add(e.path);
+      }
+    }
+  } on FileSystemException {
+    return null;
+  }
+  return (files: files, dirs: dirs);
+}
+
+/// 本机视频文件 [videoPath] 旁的全部外挂音轨（同目录 + 直接子目录，判据见
+/// [listSidecarAudioTracks]），按发现顺序给出绝对路径与标签。本机播放器起播挂音轨、
+/// 互联 host 给远端下发音轨（`/streamurl` 的 `externalAudioTracks`）共用这一份，
+/// 两边认出的音轨不会不一样。目录读不了 / 没有时返回空表。
+Future<List<SidecarAudioTrackFile>> discoverSidecarAudioTrackFiles(
+  String videoPath,
+) async {
+  final String dir = p.dirname(videoPath);
+  final ({List<String> files, List<String> dirs})? top =
+      await _listSidecarAudioDir(dir);
+  if (top == null) return const <SidecarAudioTrackFile>[];
+  final String stem = p.basenameWithoutExtension(videoPath);
+  final String stemLower = stem.toLowerCase();
+  // 子目录只为找外挂音轨而读：只读一层、只读文件名，代价是几个 readdir。
+  final Map<String, List<String>> children = <String, List<String>>{};
+  for (final String child in top.dirs) {
+    final ({List<String> files, List<String> dirs})? listed =
+        await _listSidecarAudioDir(child);
+    if (listed == null) continue;
+    final List<String> hits = <String>[
+      for (final String name in listed.files)
+        if (name.toLowerCase().startsWith(stemLower)) name,
+    ];
+    if (hits.isNotEmpty) children[p.basename(child)] = hits;
+  }
+  return <SidecarAudioTrackFile>[
+    for (final SidecarAudioTrack t in listSidecarAudioTracks(
+      stem,
+      top.files,
+      childDirFiles: children,
+    ))
+      if (sidecarAudioLabel(t.tag, p.posix.basename(t.relativePath)) case (
+        label: final String label,
+        language: final String? language,
+      ))
+        (
+          path: p.normalize(
+            p.joinAll(<String>[dir, ...t.relativePath.split('/')]),
+          ),
+          label: label,
+          language: language,
+        ),
+  ];
 }

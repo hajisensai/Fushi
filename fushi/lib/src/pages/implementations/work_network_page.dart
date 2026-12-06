@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/links/media_link_editor_dialog.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart';
+import 'package:fushi/src/media/links/media_link_removal_notice.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart'
     show ThemeSongRole;
 import 'package:fushi/src/media/links/work_graph_store.dart';
@@ -340,8 +341,11 @@ class _WorkNetworkPageState extends State<WorkNetworkPage> {
             rows: data.edgeRows[i],
             onConfirm: () =>
                 confirmMediaLinks(widget.database, data.plan.edges[i].ids),
-            onReject: () =>
-                rejectMediaLinks(widget.database, data.plan.edges[i].ids),
+            onReject: () => removeMediaLinksWithUndo(
+              context,
+              widget.database,
+              data.plan.edges[i].ids,
+            ),
           ),
         ),
     ];
@@ -607,7 +611,8 @@ class _NetworkNode extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               entry.title,
-              maxLines: 2,
+              // 三行：前編 / 後編、第 2 期这类区别常在标题末尾（布局按三行留了高）。
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontWeight: FontWeight.w600,
@@ -835,7 +840,7 @@ class _WebNode extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   title,
-                  maxLines: 2,
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,

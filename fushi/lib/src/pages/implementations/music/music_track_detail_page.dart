@@ -41,7 +41,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -57,6 +56,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 角色在「出现在」里的短标签（OP / ED / 插入曲 / 主题曲）；没写角色返回 null。
 String? themeSongRoleLabel(ThemeSongRole? role) => switch (role) {
@@ -230,14 +231,18 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
   }
 
   /// 有没听完的断点（「播放」会接着放）时平铺的两个动作，见 [_TrackResumeActions]。
-  List<Widget> _resumeActions(MusicTrackRow track, MusicAlbumRow? album) =>
-      <Widget>[
-        _TrackResumeActions(
-          key: ValueKey<String>('music-track-resume-actions-${track.trackUid}'),
-          track: track,
-          album: album,
-        ),
-      ];
+  List<Widget> _resumeActions(
+    MusicTrackRow track,
+    MusicAlbumRow? album,
+    String? coverTrackPath,
+  ) => <Widget>[
+    _TrackResumeActions(
+      key: ValueKey<String>('music-track-resume-actions-${track.trackUid}'),
+      track: track,
+      album: album,
+      coverTrackPath: coverTrackPath,
+    ),
+  ];
 
   Widget _body(
     BuildContext context,
@@ -246,12 +251,16 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
     MusicAlbumRow? album,
     String? embeddedCover,
   ) {
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     final String meta = <String>[
       track.artistCredit ?? album?.albumArtistCredit ?? t.music_artist_unknown,
       if (album != null) album.title,
     ].join(' · ');
-    final String embedded = embeddedCover ?? track.path;
+    final String embedded =
+        embeddedCover ?? rootRegistry.localPathOrEmpty(track.path);
     final List<Widget> actions = <Widget>[
       FushiPressScale(
         child: FushiFilledButton.icon(
@@ -259,14 +268,18 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
           key: const ValueKey<String>('music_track_play'),
           onPressed: () => unawaited(
             engine.playQueue(<MusicPlayItem>[
-              musicPlayItemOf(track, album: album),
+              musicPlayItemOf(
+                track,
+                album: album,
+                trackPathOf: (_) => embeddedCover,
+              ),
             ], context: MusicQueueContext.mixed),
           ),
           icon: const FushiIcon(FushiIcons.play),
           label: Text(t.music_play_all),
         ),
       ),
-      ..._resumeActions(track, album),
+      ..._resumeActions(track, album, embeddedCover),
       FushiPressScale(
         child: FushiFilledButton.tonalIcon(
           size: FushiButtonSize.m,
@@ -291,7 +304,9 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
           ),
         ),
       ),
-      if (musicSubtitleGenerationAvailable(track.path))
+      if (musicSubtitleGenerationAvailable(
+        rootRegistry.localPathOrEmpty(track.path),
+      ))
         FushiPressScale(
           child: FushiFilledButton.tonalIcon(
             size: FushiButtonSize.m,
@@ -312,7 +327,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
     final List<Widget> children = <Widget>[
       MusicDetailHero(
         title: track.title,
-        coverPath: album?.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
         embeddedFromPath: embedded,
         eyebrow: t.music_section_songs,
         meta: meta,
@@ -324,7 +339,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
           children: <Widget>[
             musicMaterialCover(
               MusicCover(
-                coverPath: album?.coverPath,
+                coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
                 embeddedFromPath: embedded,
                 size: 160,
               ),
@@ -387,7 +402,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
       MusicTrackIdentificationSection(
         database: _db,
         track: track,
-        service: ref.read(appProvider).musicScrape,
+        service: ref.read(musicHostProvider).musicScrape,
         onChanged: () => setState(() {
           _versions = _loadVersions();
         }),
@@ -427,7 +442,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
       // 署名（作品图谱 L5）：点演唱者 / 艺人进人物聚合页；没有署名数据时不渲染。
       MusicTrackPeopleSection(database: _db, trackUid: track.trackUid),
       MediaLinksSection(
-        remoteVideoSource: mediaLinkRemoteVideoSource(ref: ref),
+        remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
         database: _db,
         self: (kind: MediaLinkKind.musicTrack, key: track.trackUid),
         onOpen: (MediaLinkEntry e) =>
@@ -550,13 +565,19 @@ class _EpisodeChip extends StatelessWidget {
   final String tooltip;
   final VoidCallback onTap;
 
+  /// 外形两套设计系统不成对：Apple 小圆角矩形 / M3E 胶囊。
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) =>
+        _buildChip(context, const StadiumBorder()),
+    apple: (BuildContext context) => _buildChip(
+      context,
+      const RoundedRectangleBorder(borderRadius: FushiM3eShape.smallRadius),
+    ),
+  );
+
+  Widget _buildChip(BuildContext context, ShapeBorder shape) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final ShapeBorder shape = apple
-        ? const RoundedRectangleBorder(borderRadius: FushiM3eShape.smallRadius)
-        : const StadiumBorder();
     return FushiTooltip(
       message: tooltip,
       child: FushiHoverLift(
@@ -598,10 +619,14 @@ class _TrackResumeActions extends ConsumerStatefulWidget {
     super.key,
     required this.track,
     required this.album,
+    required this.coverTrackPath,
   });
 
   final MusicTrackRow track;
   final MusicAlbumRow? album;
+
+  /// 专辑选定的内嵌封面曲目的路径（播放项封面，见 [musicPlayItemOf]）。
+  final String? coverTrackPath;
 
   @override
   ConsumerState<_TrackResumeActions> createState() =>
@@ -609,7 +634,7 @@ class _TrackResumeActions extends ConsumerStatefulWidget {
 }
 
 class _TrackResumeActionsState extends ConsumerState<_TrackResumeActions> {
-  late final MusicSession session = ref.read(appProvider).musicSession;
+  late final MusicSession session = ref.read(musicHostProvider).musicSession;
   late final MusicResumePointsWatch _resume;
 
   @override
@@ -662,7 +687,13 @@ class _TrackResumeActionsState extends ConsumerState<_TrackResumeActions> {
               key: const ValueKey<String>('music_track_play_from_start'),
               onPressed: () => unawaited(
                 session.engine.playQueue(
-                  <MusicPlayItem>[musicPlayItemOf(track, album: album)],
+                  <MusicPlayItem>[
+                    musicPlayItemOf(
+                      track,
+                      album: album,
+                      trackPathOf: (_) => widget.coverTrackPath,
+                    ),
+                  ],
                   context: MusicQueueContext.mixed,
                   resume: false,
                 ),

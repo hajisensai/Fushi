@@ -97,8 +97,8 @@ class _AnkiVideoTemplatePageState extends State<AnkiVideoTemplatePage> {
           }
         }
         // Fushi 卡片的画面字段叫 Media（旧名 Picture，Lapis 仍叫 Picture）。
-        field ??= definition.fields.contains(FushiCardFields.media)
-            ? FushiCardFields.media
+        field ??= definition.fields.contains(FushiFieldRole.media.fushiCardName)
+            ? FushiFieldRole.media.fushiCardName
             : definition.fields.contains('Picture')
             ? 'Picture'
             : definition.fields.firstOrNull;

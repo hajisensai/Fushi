@@ -9,7 +9,9 @@ import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/episode_near_end.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
-import 'package:fushi_engine/media/video/video_duration_pref.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoSeasonToken;
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -322,7 +324,7 @@ final class MultiSeasonCollectionLinkError extends StateError {
 /// `video_collection` identity of its own, so it is never listed, linked or
 /// sent twice (T1 F3).
 bool isTrackedThroughMediaServer(VideoBookRow video) =>
-    isMediaServerVideoPath(video.videoPath);
+    isMediaServerVideoPath(rootRegistry.tryResolveNullable(video.videoPath));
 
 /// A hand link of a library row added from a media server, or of its
 /// collection, whose server identity is not known yet: no episode of it was
@@ -548,13 +550,15 @@ final class TrackingSeriesIndex {
   }
 }
 
-/// "Frieren S1" for a remembered media server episode's season (the
-/// episode's own title when the server named no series).
+/// "Frieren S01" for a remembered media server episode's season (the
+/// episode's own title when the server named no series). The season code is
+/// the shared [videoSeasonToken], same family as the episode titles'
+/// `S01E03`.
 String remoteSeasonTitle(MediaTrackingRemoteEpisodeRow row) {
   final String series = row.seriesTitle.trim();
   if (series.isEmpty) return row.title;
   final int? season = row.seasonNumber;
-  return season == null ? series : '$series S$season';
+  return season == null ? series : '$series ${videoSeasonToken(season)}';
 }
 
 /// Collection member types that are not books.
@@ -907,7 +911,7 @@ class MediaTrackingRepository {
   ], mangaProgress: mangaProgress))[book.bookKey]!;
 
   /// [loadBookReadState] of every book in [books]: book key -> its state.
-  /// Reader positions come in one query per [_kInChunk] books; only online
+  /// Book positions come in one bulk read; only online
   /// manga ask [mangaProgress] one by one.
   Future<Map<String, ({bool started, bool finished, int evidenceAt})>>
   loadBookReadStates(
@@ -918,18 +922,17 @@ class MediaTrackingRepository {
       for (final EpubBookRow book in books)
         if (book.uid.isNotEmpty) book.uid,
     }.toList();
-    final Map<String, ReaderPositionRow> positions =
-        <String, ReaderPositionRow>{
-          for (final List<String> chunk in _chunks(uids))
-            for (final ReaderPositionRow row in await (_db.select(
-              _db.readerPositions,
-            )..where((t) => t.bookUid.isIn(chunk))).get())
-              row.bookUid: row,
-        };
+    // 书级进度（单卷漫画是它那一章状态的投影，设计 §3.9）一次读齐。
+    final Map<String, BookPosition> allPositions = await _db
+        .getAllBookPositions();
+    final Map<String, BookPosition> positions = <String, BookPosition>{
+      for (final String uid in uids)
+        if (allPositions[uid] case final BookPosition p) uid: p,
+    };
     final Map<String, ({bool started, bool finished, int evidenceAt})> out =
         <String, ({bool started, bool finished, int evidenceAt})>{};
     for (final EpubBookRow book in books) {
-      final ReaderPositionRow? position = book.uid.isEmpty
+      final BookPosition? position = book.uid.isEmpty
           ? null
           : positions[book.uid];
       final MangaReadProgress? manga =
@@ -1166,17 +1169,21 @@ class MediaTrackingRepository {
         (type == TrackingMediaType.book && seriesBooks.contains(key));
 
     final List<VideoBookRow> videos = await _db.allVideoBooks();
-    final Map<String, int> durations = await loadKnownVideoDurationsMs(_db);
+    final Map<String, int> durations = await VideoProgressStore.of(
+      _db,
+    ).knownDurationsMs();
     final Map<String, VideoBookRow> videosByUid = <String, VideoBookRow>{
       for (final VideoBookRow video in videos) video.bookUid: video,
     };
     // 分栏与合集详情页同一入口（手动分栏 / 手动季集指定优先）。
     final Map<String, String> sectionKeys =
         await loadCollectionGroupKeysForVideos(_db, videos);
+    // 下面只认库内视频（videosByUid）：不含库内视频的合集（媒体服务器镜像的
+    // 播放列表可达数万成员）一条也贡献不了，不读进来。
     final List<MediaCollectionRow> collections = await _db
-        .getAllMediaCollections();
+        .getCollectionsOfLibraryVideos();
     final List<MediaCollectionItemRow> members = await _db
-        .getAllCollectionItems();
+        .getCollectionItemsOfLibraryVideos();
     final Map<int, List<MediaCollectionItemRow>> videoMembersByCollection =
         <int, List<MediaCollectionItemRow>>{};
     for (final MediaCollectionItemRow member in members) {
@@ -1250,7 +1257,9 @@ class MediaTrackingRepository {
             for (final MediaCollectionItemRow member in collectionMembers)
               if (videosByUid[member.entryKey] case final VideoBookRow video)
                 sectionKeys[video.bookUid] ??
-                    collectionGroupKeyForFilename(video.videoPath),
+                    collectionGroupKeyForFilename(
+                      rootRegistry.localPathOrEmpty(video.videoPath),
+                    ),
           ]),
         ),
       );
@@ -1276,15 +1285,11 @@ class MediaTrackingRepository {
       );
     }
 
-    // v82：reader_positions 键 = 书 uid，按行 uid 直查（空 uid 视同无阅读记录）。
-    final Map<String, ReaderPositionRow> positions =
-        <String, ReaderPositionRow>{
-          for (final ReaderPositionRow position
-              in await _db.getAllReaderPositions())
-            position.bookUid: position,
-        };
+    // v82：进度键 = 书 uid，按行 uid 直查（空 uid 视同无阅读记录）；单卷漫画的书级
+    // 进度是它那一章状态的投影（设计 §3.9）。
+    final Map<String, BookPosition> positions = await _db.getAllBookPositions();
     for (final EpubBookMeta book in await _db.getEpubBookMetas()) {
-      final ReaderPositionRow? position = book.uid.isEmpty
+      final BookPosition? position = book.uid.isEmpty
           ? null
           : positions[book.uid];
       final DateTime? completedAt = book.completedAt;
@@ -1678,7 +1683,9 @@ class MediaTrackingRepository {
     return <String>[
       for (final VideoBookRow video in videos)
         sectionKeys[video.bookUid] ??
-            collectionGroupKeyForFilename(video.videoPath),
+            collectionGroupKeyForFilename(
+              rootRegistry.localPathOrEmpty(video.videoPath),
+            ),
     ];
   }
 
@@ -2229,9 +2236,9 @@ class MediaTrackingRepository {
       return (format: format, chapterProgress: null);
     }
     // v82：位置键 = 书 uid（行在手直接取；空 uid 视同无阅读记录）。
-    final ReaderPositionRow? position = book.uid.isEmpty
+    final BookPosition? position = book.uid.isEmpty
         ? null
-        : await _db.getReaderPosition(book.uid);
+        : await _db.getBookPosition(book.uid);
     if (position == null) {
       return (format: format, chapterProgress: math.max(0, fallbackProgress));
     }
@@ -2287,7 +2294,9 @@ class MediaTrackingRepository {
     )) {
       return result;
     }
-    final Map<String, int> durations = await loadKnownVideoDurationsMs(_db);
+    final Map<String, int> durations = await VideoProgressStore.of(
+      _db,
+    ).knownDurationsMs();
 
     for (final MediaTrackingMappingRow mapping in mappings) {
       if (mapping.progressMode != TrackingProgressMode.episode.value) {
@@ -2352,7 +2361,9 @@ class MediaTrackingRepository {
         for (final VideoBookRow? video in videos)
           if (video != null)
             sectionKeys[video.bookUid] ??
-                collectionGroupKeyForFilename(video.videoPath),
+                collectionGroupKeyForFilename(
+                  rootRegistry.localPathOrEmpty(video.videoPath),
+                ),
       ])) {
         continue;
       }
@@ -2432,9 +2443,9 @@ class MediaTrackingRepository {
       if (book == null) continue;
       // v82：mapping.mediaKey 是 bookKey（映射面貌冻结）；位置键 = 书 uid，
       // 从刚查到的行取（空 uid 视同无阅读记录）。
-      final ReaderPositionRow? position = book.uid.isEmpty
+      final BookPosition? position = book.uid.isEmpty
           ? null
-          : await _db.getReaderPosition(book.uid);
+          : await _db.getBookPosition(book.uid);
       final MangaReadProgress? manga =
           BookFormat.parseOrEpub(book.format) == BookFormat.manga
           ? await mangaProgress?.call(book)

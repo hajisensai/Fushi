@@ -12,7 +12,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_asr_subtitles/asr_subtitles.dart';
@@ -184,7 +183,7 @@ Future<List<SubtitleReferenceTrack>> loadEmbeddedReferenceTracks(
       SubtitleReferenceTrack(
         label: referenceTrackLabel(track),
         // 整轨扫描是纯 CPU（大 ASS 几万行），放后台 isolate，别卡调用方的 UI 帧。
-        starts: await Isolate.run(
+        starts: await runIsolateWithRoots(
           () => uniqueCueStarts(alignableCueStartSeconds(trackBytes)),
         ),
       ),
@@ -216,7 +215,7 @@ Future<EmbeddedReferenceSyncResult> syncSubtitleToEmbeddedReferences({
         : videoDurationMs / 1000.0;
     // 判定（逐轨相关 + 断点搜索）与改写都是纯 CPU：手动入口从播放页调，放后台
     // isolate，别让播放页掉帧。
-    final EmbeddedReferenceSyncResult computed = await Isolate.run(
+    final EmbeddedReferenceSyncResult computed = await runIsolateWithRoots(
       () => syncSubtitleBytesToReferences(
         subtitleBytes: subtitleBytes,
         references: references,
@@ -272,7 +271,12 @@ Future<Uint8List> alignSubtitleForAutomaticPath(
   SubtitleReferenceTrackLoader loadReferences = loadEmbeddedReferenceTracks,
   Future<int?> Function(String videoPath) probeDurationMs = _probeDurationMs,
 }) async {
-  if (!hasLocalMediaFileSync(videoPath)) return subtitleBytes;
+  // BUG-5605：自动对轴在播放页挂字幕时跑在 UI isolate 上，不能同步 stat。这是自动下载
+  // / 批量配字幕的必达路径：网络盘卡住时等卷恢复再判（[awaitLocalMediaFileExists]），
+  // 不因冷挂载首个 stat 慢就整批静默不对轴。
+  if (!await awaitLocalMediaFileExists(videoPath)) {
+    return subtitleBytes;
+  }
   final EmbeddedReferenceSyncResult result =
       await syncSubtitleToEmbeddedReferences(
         subtitleBytes: subtitleBytes,

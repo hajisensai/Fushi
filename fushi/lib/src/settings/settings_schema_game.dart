@@ -7,6 +7,7 @@ import 'package:fushi/src/lookup/gal_ingame_lookup_controller.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart'
     show kLookupPopupDefaultHeight, kLookupPopupDefaultWidth;
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
+import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart';
 import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
 import 'package:fushi/src/lookup/gal_line_tts.dart';
 import 'package:fushi/src/lookup/gal_line_tts_settings_page.dart';
@@ -138,9 +139,10 @@ SettingsDestination buildGameDestination() {
             defaultValue: PreferencesRepository.galIngameLookupEnabledDefault,
             visible: (_) => hostPlatform.isWindows,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galIngameLookupEnabled,
+                settingsContext.appModel.prefsRepo.galIngameLookupEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setGalIngameLookupEnabled(value);
+              await settingsContext.appModel.prefsRepo
+                  .setGalIngameLookupEnabled(value);
               // 与台词浮窗字号同款纪律：写完 pref 立刻推给编排器，否则开关只落了盘，
               // 本局游戏里不生效（要退出重进一局）。
               await GalHookTextOverlayController.instance
@@ -204,11 +206,10 @@ SettingsDestination buildGameDestination() {
             defaultValue: false,
             visible: (_) => hostPlatform.isWindows,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galCardLookupIndependentSize,
+                settingsContext.appModel.prefsRepo.galCardLookupIndependentSize,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setGalCardLookupIndependentSize(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setGalCardLookupIndependentSize(value);
               settingsContext.refresh();
             },
           ),
@@ -224,12 +225,14 @@ SettingsDestination buildGameDestination() {
             divisions: 175,
             visible: (SettingsContext settingsContext) =>
                 hostPlatform.isWindows &&
-                settingsContext.appModel.galCardLookupIndependentSize,
+                settingsContext.appModel.prefsRepo.galCardLookupIndependentSize,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galCardLookupMaxWidth,
+                settingsContext.appModel.prefsRepo.galCardLookupMaxWidth,
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setGalCardLookupMaxWidth(value);
+              settingsContext.appModel.prefsRepo.setGalCardLookupMaxWidth(
+                value,
+              );
               settingsContext.refresh();
             },
           ),
@@ -245,12 +248,14 @@ SettingsDestination buildGameDestination() {
             divisions: 140,
             visible: (SettingsContext settingsContext) =>
                 hostPlatform.isWindows &&
-                settingsContext.appModel.galCardLookupIndependentSize,
+                settingsContext.appModel.prefsRepo.galCardLookupIndependentSize,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galCardLookupMaxHeight,
+                settingsContext.appModel.prefsRepo.galCardLookupMaxHeight,
             label: (double value) => value.round().toString(),
             onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.appModel.setGalCardLookupMaxHeight(value);
+              settingsContext.appModel.prefsRepo.setGalCardLookupMaxHeight(
+                value,
+              );
               settingsContext.refresh();
             },
           ),
@@ -271,9 +276,11 @@ SettingsDestination buildGameDestination() {
             defaultValue: PreferencesRepository.galHookClickLookupDefault,
             visible: (_) => hostPlatform.isWindows,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookClickLookup,
+                settingsContext.appModel.prefsRepo.galHookClickLookup,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setGalHookClickLookup(value);
+              await settingsContext.appModel.prefsRepo.setGalHookClickLookup(
+                value,
+              );
               await GalHookTextOverlayChannel.setClickLookupEnabled(value);
               settingsContext.refresh();
             },
@@ -301,9 +308,11 @@ SettingsDestination buildGameDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookLookupTrigger,
+                settingsContext.appModel.prefsRepo.galHookLookupTrigger,
             onChanged: (SettingsContext settingsContext, int value) async {
-              await settingsContext.appModel.setGalHookLookupTrigger(value);
+              await settingsContext.appModel.prefsRepo.setGalHookLookupTrigger(
+                value,
+              );
               await GalHookTextOverlayChannel.setLookupTrigger(value);
               settingsContext.refresh();
             },
@@ -316,12 +325,13 @@ SettingsDestination buildGameDestination() {
             defaultValue:
                 PreferencesRepository.galHookPassThroughBlocksMouseDefault,
             visible: (_) => hostPlatform.isWindows,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookPassThroughBlocksMouse,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .galHookPassThroughBlocksMouse,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setGalHookPassThroughBlocksMouse(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setGalHookPassThroughBlocksMouse(value);
               await GalHookTextOverlayChannel.setPassThroughBlocksMouse(value);
               settingsContext.refresh();
             },
@@ -334,9 +344,10 @@ SettingsDestination buildGameDestination() {
             defaultValue: PreferencesRepository.galHookToolbarAutoHideDefault,
             visible: (_) => hostPlatform.isWindows,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookToolbarAutoHide,
+                settingsContext.appModel.prefsRepo.galHookToolbarAutoHide,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setGalHookToolbarAutoHide(value);
+              await settingsContext.appModel.prefsRepo
+                  .setGalHookToolbarAutoHide(value);
               await GalHookTextOverlayChannel.setToolbarAutoHide(value);
               settingsContext.refresh();
             },
@@ -349,9 +360,11 @@ SettingsDestination buildGameDestination() {
             defaultValue: PreferencesRepository.galHookToolbarLabelsDefault,
             visible: (_) => hostPlatform.isWindows,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookToolbarLabels,
+                settingsContext.appModel.prefsRepo.galHookToolbarLabels,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setGalHookToolbarLabels(value);
+              await settingsContext.appModel.prefsRepo.setGalHookToolbarLabels(
+                value,
+              );
               await GalHookTextOverlayChannel.setToolbarLabels(value);
               settingsContext.refresh();
             },
@@ -371,11 +384,10 @@ SettingsDestination buildGameDestination() {
             // 在其他平台露出来只会让用户对着一个永远不生效的开关。
             visible: (_) => hostPlatform.isWindows,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookFoldProgressiveLines,
+                settingsContext.appModel.prefsRepo.galHookFoldProgressiveLines,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setGalHookFoldProgressiveLines(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setGalHookFoldProgressiveLines(value);
               settingsContext.refresh();
             },
           ),
@@ -412,12 +424,13 @@ SettingsDestination buildGameDestination() {
             max: PreferencesRepository.galHookTextFontSizeMax,
             step: 1,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookTextFontSize,
+                settingsContext.appModel.prefsRepo.galHookTextFontSize,
             format: (double value) => '${value.round()} px',
             onChanged: (SettingsContext settingsContext, double value) =>
                 _commitGalHookAppearance(
                   settingsContext,
-                  () => settingsContext.appModel.setGalHookTextFontSize(value),
+                  () => settingsContext.appModel.prefsRepo
+                      .setGalHookTextFontSize(value),
                 ),
           ),
           SettingsSliderItem(
@@ -433,13 +446,12 @@ SettingsDestination buildGameDestination() {
             titleReadout: true,
             label: (double value) => '${value.toStringAsFixed(1)} px',
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookTextLetterSpacing,
+                settingsContext.appModel.prefsRepo.galHookTextLetterSpacing,
             onChanged: (SettingsContext settingsContext, double value) =>
                 _commitGalHookAppearance(
                   settingsContext,
-                  () => settingsContext.appModel.setGalHookTextLetterSpacing(
-                    value,
-                  ),
+                  () => settingsContext.appModel.prefsRepo
+                      .setGalHookTextLetterSpacing(value),
                 ),
           ),
           SettingsSliderItem(
@@ -455,12 +467,12 @@ SettingsDestination buildGameDestination() {
             titleReadout: true,
             label: (double value) => '${value.toStringAsFixed(2)}×',
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookTextLineHeight,
+                settingsContext.appModel.prefsRepo.galHookTextLineHeight,
             onChanged: (SettingsContext settingsContext, double value) =>
                 _commitGalHookAppearance(
                   settingsContext,
-                  () =>
-                      settingsContext.appModel.setGalHookTextLineHeight(value),
+                  () => settingsContext.appModel.prefsRepo
+                      .setGalHookTextLineHeight(value),
                 ),
           ),
           SettingsSwitchItem(
@@ -471,11 +483,13 @@ SettingsDestination buildGameDestination() {
             // 与 PreferencesRepository.galHookTextBold 的读取默认一致。
             defaultValue: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookTextBold,
+                settingsContext.appModel.prefsRepo.galHookTextBold,
             onChanged: (SettingsContext settingsContext, bool value) =>
                 _commitGalHookAppearance(
                   settingsContext,
-                  () => settingsContext.appModel.setGalHookTextBold(value),
+                  () => settingsContext.appModel.prefsRepo.setGalHookTextBold(
+                    value,
+                  ),
                 ),
           ),
           SettingsSegmentedItem<String>(
@@ -494,11 +508,12 @@ SettingsDestination buildGameDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookTextAlignment,
+                settingsContext.appModel.prefsRepo.galHookTextAlignment,
             onChanged: (SettingsContext settingsContext, String value) =>
                 _commitGalHookAppearance(
                   settingsContext,
-                  () => settingsContext.appModel.setGalHookTextAlignment(value),
+                  () => settingsContext.appModel.prefsRepo
+                      .setGalHookTextAlignment(value),
                 ),
           ),
           // BUG-1890：垂直对齐单列一项，不与水平对齐合成三选一——两者是正交的两个
@@ -519,11 +534,11 @@ SettingsDestination buildGameDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.galHookTextVerticalAlignment,
+                settingsContext.appModel.prefsRepo.galHookTextVerticalAlignment,
             onChanged: (SettingsContext settingsContext, String value) =>
                 _commitGalHookAppearance(
                   settingsContext,
-                  () => settingsContext.appModel
+                  () => settingsContext.appModel.prefsRepo
                       .setGalHookTextVerticalAlignment(value),
                 ),
           ),
@@ -541,9 +556,9 @@ SettingsDestination buildGameDestination() {
             icon: Icons.format_color_text,
             defaultColor: PreferencesRepository.galHookTextColorDefault,
             value: (SettingsContext context) =>
-                context.appModel.galHookTextColor,
+                context.appModel.prefsRepo.galHookTextColor,
             onChanged: (SettingsContext context, int value) =>
-                context.appModel.setGalHookTextColor(value),
+                context.appModel.prefsRepo.setGalHookTextColor(value),
             themedColor: (GalHookCaptionColors themed) => themed.text,
           ),
           _galHookColorItem(
@@ -553,9 +568,9 @@ SettingsDestination buildGameDestination() {
             defaultColor:
                 PreferencesRepository.galHookTextBackgroundColorDefault,
             value: (SettingsContext context) =>
-                context.appModel.galHookTextBackgroundColor,
+                context.appModel.prefsRepo.galHookTextBackgroundColor,
             onChanged: (SettingsContext context, int value) =>
-                context.appModel.setGalHookTextBackgroundColor(value),
+                context.appModel.prefsRepo.setGalHookTextBackgroundColor(value),
             themedColor: (GalHookCaptionColors themed) => themed.background,
           ),
           SettingsSliderItem(
@@ -572,11 +587,12 @@ SettingsDestination buildGameDestination() {
             titleReadout: true,
             label: (double value) => '${(value * 100).round()}%',
             value: (SettingsContext context) =>
-                context.appModel.galHookTextBackgroundOpacity,
+                context.appModel.prefsRepo.galHookTextBackgroundOpacity,
             onChanged: (SettingsContext context, double value) =>
                 _commitGalHookAppearance(
                   context,
-                  () => context.appModel.setGalHookTextBackgroundOpacity(value),
+                  () => context.appModel.prefsRepo
+                      .setGalHookTextBackgroundOpacity(value),
                 ),
           ),
           _galHookColorItem(
@@ -586,9 +602,9 @@ SettingsDestination buildGameDestination() {
             defaultColor: PreferencesRepository.galHookTextOutlineColorDefault,
             enableAlpha: true,
             value: (SettingsContext context) =>
-                context.appModel.galHookTextOutlineColor,
+                context.appModel.prefsRepo.galHookTextOutlineColor,
             onChanged: (SettingsContext context, int value) =>
-                context.appModel.setGalHookTextOutlineColor(value),
+                context.appModel.prefsRepo.setGalHookTextOutlineColor(value),
             themedColor: (GalHookCaptionColors themed) => themed.outline,
           ),
           SettingsSliderItem(
@@ -604,11 +620,13 @@ SettingsDestination buildGameDestination() {
             titleReadout: true,
             label: (double value) => '${value.toStringAsFixed(2)} px',
             value: (SettingsContext context) =>
-                context.appModel.galHookTextOutlineWidth,
+                context.appModel.prefsRepo.galHookTextOutlineWidth,
             onChanged: (SettingsContext context, double value) =>
                 _commitGalHookAppearance(
                   context,
-                  () => context.appModel.setGalHookTextOutlineWidth(value),
+                  () => context.appModel.prefsRepo.setGalHookTextOutlineWidth(
+                    value,
+                  ),
                 ),
           ),
           SettingsSliderItem(
@@ -624,11 +642,11 @@ SettingsDestination buildGameDestination() {
             titleReadout: true,
             label: (double value) => '${value.round()} px',
             value: (SettingsContext context) =>
-                context.appModel.galHookTextPadding,
+                context.appModel.prefsRepo.galHookTextPadding,
             onChanged: (SettingsContext context, double value) =>
                 _commitGalHookAppearance(
                   context,
-                  () => context.appModel.setGalHookTextPadding(value),
+                  () => context.appModel.prefsRepo.setGalHookTextPadding(value),
                 ),
           ),
           SettingsSliderItem(
@@ -644,11 +662,13 @@ SettingsDestination buildGameDestination() {
             titleReadout: true,
             label: (double value) => '${value.round()} px',
             value: (SettingsContext context) =>
-                context.appModel.galHookTextCornerRadius,
+                context.appModel.prefsRepo.galHookTextCornerRadius,
             onChanged: (SettingsContext context, double value) =>
                 _commitGalHookAppearance(
                   context,
-                  () => context.appModel.setGalHookTextCornerRadius(value),
+                  () => context.appModel.prefsRepo.setGalHookTextCornerRadius(
+                    value,
+                  ),
                 ),
           ),
         ],

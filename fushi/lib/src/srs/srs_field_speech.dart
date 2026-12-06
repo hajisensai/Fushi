@@ -4,7 +4,8 @@
 /// （BUG-172：自动塞 TTS 会掩盖真实旁白抽段失败）。
 library;
 
-import 'package:fushi_anki/fushi_anki_core.dart' show FushiCardFields;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show FushiCardFields, FushiFieldRole;
 
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart'
     show srsDecodeEntities;
@@ -13,16 +14,18 @@ import 'package:fushi/src/srs/srs_sound_tag.dart' show srsSoundTagPattern;
 /// 音频字段 [audioFieldName] 的朗读来源字段名（按优先级，取第一个非空的）；
 /// 空表 = 这个音频字段没有已知的文字来源，不提供 TTS。
 ///
-/// 按字段名匹配（旧 Lapis 名经 [FushiCardFields.canonical] 认成新名），不限于内置
+/// 按字段角色匹配（Lapis 名与 Fushi 卡片名都认，[FushiFieldRole.ofFieldName]），不限于内置
 /// 笔记类型：从 Anki 导入的 Lapis 牌组同样适用。单词音频优先念读音、没有读音才念
 /// 词头，与制卡单词音频兜底同一口径（`wordAudioTtsText`）。
 List<String> srsSpeechSourceFieldNames(String audioFieldName) =>
-    switch (FushiCardFields.canonical(audioFieldName)) {
-      FushiCardFields.termAudio => const <String>[
-        FushiCardFields.termReading,
-        FushiCardFields.term,
+    switch (FushiFieldRole.ofFieldName(audioFieldName)) {
+      FushiFieldRole.termAudio => <String>[
+        FushiFieldRole.termReading.fushiCardName,
+        FushiFieldRole.term.fushiCardName,
       ],
-      'SentenceAudio' => const <String>['Sentence'],
+      FushiFieldRole.sentenceAudio => <String>[
+        FushiFieldRole.sentence.fushiCardName,
+      ],
       _ => const <String>[],
     };
 

@@ -5,6 +5,10 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, IntegerLiteral, VariableDeclaration;
+
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// BUG-713 守卫：有声书导出片段「逐句高亮进度慢了」的根因是**帧量化残差**——
@@ -145,10 +149,14 @@ void main() {
             '不得回到裸字面量。改名 clipExportFps 请同步本守卫与上面的行为断言',
       );
       // 禁止型判据：允许零命中（当前实现就是零），一旦命中就必须 ≥24。
-      final RegExp literalFps = RegExp(r'\bint\s+fps\s*=\s*(\d+)\s*;');
-      for (final RegExpMatch m in literalFps.allMatches(body)) {
+      // 按语法树找 `fps = <整数字面量>` 的声明（注释掉的诱饵不算）。
+      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+        DartSource(src).body('_synthDynamicClipVideo'),
+      )) {
+        final Expression? init = v.initializer;
+        if (v.name.lexeme != 'fps' || init is! IntegerLiteral) continue;
         expect(
-          int.parse(m.group(1)!),
+          init.value,
           greaterThanOrEqualTo(24),
           reason:
               'BUG-713：导出 fps 必须 ≥24 以把逐句高亮滞后压到 ≤Δ/2≈21ms；'

@@ -690,7 +690,7 @@ void main() {
         bookKey: 'spice',
         title: 'Ookami to Koushinryou',
         epubPath: '/tmp/spice.epub',
-        extractDir: '/tmp/spice',
+        extractDir: rootRegistry.toStored('/tmp/spice'),
         chapterCount: 1,
         chaptersJson: '["ch1"]',
         importedAt: 0,

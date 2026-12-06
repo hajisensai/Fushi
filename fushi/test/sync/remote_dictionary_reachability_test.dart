@@ -178,7 +178,7 @@ void main() {
         FushiClientUrl(url: 'http://down:8765', hostId: 'host-down'),
         FushiClientUrl(url: 'http://up:8765', hostId: 'host-up'),
       ]);
-      await repo.setFushiClientToken('tok');
+      await repo.applyManualFushiClientToken('tok');
     });
     tearDown(() async {
       debugInterconnectAddressProbeOverride = null;

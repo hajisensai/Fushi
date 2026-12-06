@@ -308,14 +308,8 @@ const BRIDGE_JS = `'use strict';
 })();
 `;
 
-/**
- * 是否 MusicKit 托管页路径。
- * @param {string} path
- * @returns {boolean}
- */
-export function isMusicKitPagePath(path) {
-  return path === '/musickit' || path === '/musickit/' || path === '/musickit/bridge.js';
-}
+/** MusicKit 托管页路径（/musickit、/musickit/、/musickit/bridge.js）。 */
+export const MUSICKIT_PAGE_RE = /^\/musickit(\/|\/bridge\.js)?$/;
 
 /**
  * @param {string} path

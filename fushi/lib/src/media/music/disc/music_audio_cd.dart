@@ -17,8 +17,6 @@
 /// 没有光驱。
 library;
 
-import 'dart:isolate';
-
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/disc/music_disc.dart';
@@ -59,7 +57,7 @@ enum MusicCdDiscCheck {
 /// 读光驱里的盘的 Disc ID（后台 isolate；读不到抛异常）。
 typedef MusicCdDiscIdReader = Future<String?> Function(String device);
 
-Future<String?> _discIdInBackground(String device) => Isolate.run(
+Future<String?> _discIdInBackground(String device) => runIsolateWithRoots(
   () => AudioCdReader.instance.read(device).discId,
   debugName: 'music-cd-identity',
 );
@@ -76,7 +74,7 @@ Future<MusicCdDiscCheck> musicCdCheckDisc({
   try {
     discId = await (readDiscId ?? _discIdInBackground)(device);
   } on AudioCdReadException {
-    // 没盘 / 托盘开着 / 设备打不开（Isolate.run 原样转回这个异常）。
+    // 没盘 / 托盘开着 / 设备打不开（runIsolateWithRoots 原样转回这个异常）。
     return MusicCdDiscCheck.noDisc;
   }
   if (discId == null) return MusicCdDiscCheck.noDisc;
@@ -149,7 +147,7 @@ MusicAudioCdRows musicAudioCdRows(
       MusicTracksCompanion.insert(
         trackUid: musicCdTrackUid(discId, t.number),
         sourceId: const Value<int?>(null),
-        path: musicCddaPath(device),
+        path: rootRegistry.toStored(musicCddaPath(device)),
         cueStartMs: Value<int?>(startMs),
         // 末轨播到盘尾（与 CUE 最后一轨同理）。
         cueEndMs: Value<int?>(last ? null : startMs + t.durationMs),
@@ -201,7 +199,7 @@ MusicAudioCdRows musicAudioCdRows(
     ),
     disc: MusicDiscSourcesCompanion.insert(
       discUid: discUid,
-      path: device,
+      path: rootRegistry.toStored(device),
       kind: MusicDiscKind.cdda.wire,
       volumeId: Value<String?>(discId),
       titleMapJson: Value<String?>(
@@ -238,12 +236,12 @@ class MusicAudioCdNotAudioException implements Exception {
 typedef MusicAudioCdDriveLister = Future<List<String>> Function();
 typedef MusicAudioCdDiscReader = Future<AudioCdInfo> Function(String device);
 
-Future<List<String>> _listDrivesInBackground() => Isolate.run(
+Future<List<String>> _listDrivesInBackground() => runIsolateWithRoots(
   () => AudioCdReader.instance.listDrives(),
   debugName: 'music-cd-drives',
 );
 
-Future<AudioCdInfo> _readInBackground(String device) => Isolate.run(
+Future<AudioCdInfo> _readInBackground(String device) => runIsolateWithRoots(
   () => AudioCdReader.instance.read(device),
   debugName: 'music-cd-read',
 );

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/utils/misc/capped_log_file.dart';
 
 /// 学习统计诊断日志（用户 2026-09-12：「要有个导出日志的方式用于排查阅读速度异常」）。
 ///
@@ -38,6 +39,9 @@ class StudyDiagLog {
 
   final List<String> _lines = <String>[];
   File? _file;
+
+  /// [_file] 的追加 / 保尾（BUG-5571）。
+  CappedLogFile? _log;
   Future<void> _chain = Future<void>.value();
 
   /// 本次运行内存流水（只读快照，最旧在前）。
@@ -51,8 +55,11 @@ class StudyDiagLog {
     try {
       final Directory dir =
           directoryOverride ?? await AppPaths.diagnosticsDirectory();
-      _file = File('${dir.path}/$fileName');
-      await _trimFile();
+      final File file = File('${dir.path}/$fileName');
+      _file = file;
+      final CappedLogFile log = CappedLogFile(file, maxBytes: maxFileBytes);
+      _log = log;
+      await log.trimIfOver();
     } catch (e) {
       debugPrint('[StudyDiagLog] init failed: $e');
     }
@@ -65,9 +72,9 @@ class StudyDiagLog {
     final String line = formatLine(DateTime.now(), source, message);
     _lines.add(line);
     if (_lines.length > maxEntries) _lines.removeAt(0);
-    final File? file = _file;
-    if (file == null) return;
-    _chain = _chain.then((_) => _append(file, line)).catchError((Object e) {
+    final CappedLogFile? log = _log;
+    if (log == null) return;
+    _chain = _chain.then((_) => log.append('$line\n')).catchError((Object e) {
       debugPrint('[StudyDiagLog] append failed: $e');
     });
   }
@@ -79,32 +86,28 @@ class StudyDiagLog {
     return '$ts [$source] $flat';
   }
 
-  Future<void> _append(File file, String line) async {
-    await file.writeAsString('$line\n', mode: FileMode.append);
-    if (await file.length() > maxFileBytes) await _trimFile();
-  }
+  /// 反馈日志附件里「study diagnostics」一节读的末尾字节数（整份上限 1 MB，反馈只带最近一段）。
+  static const int feedbackTailBytes = 256 * 1024;
 
-  /// 超限保尾：截到 [maxFileBytes] 再丢掉第一段残行。
-  Future<void> _trimFile() async {
+  /// 反馈日志汇总点（`collectFeedbackLogText`，同步）用：落盘文件末尾 [tailBytes]
+  /// 字节（对齐到行首，含此前运行）；没有落盘文件（init 没跑、或首批落盘还在途）或读出
+  /// 空串时退回本次运行的内存流水。读失败同样退回内存流水——这一节只是锦上添花，不能让
+  /// 反馈提交失败。不等在途落盘（同步汇总点等不了），最后几行可能还在内存里没写进文件。
+  String readFeedbackTailSync({int tailBytes = feedbackTailBytes}) {
     final File? file = _file;
-    if (file == null || !await file.exists()) return;
-    if (await file.length() <= maxFileBytes) return;
-    final List<int> bytes = await file.readAsBytes();
-    await file.writeAsString(trimTail(bytes));
-  }
-
-  /// 纯函数：保尾到 [maxFileBytes] 并对齐到行首（第一段残行丢弃）。
-  static String trimTail(List<int> bytes, {int maxBytes = maxFileBytes}) {
-    if (bytes.length <= maxBytes) {
-      return utf8.decode(bytes, allowMalformed: true);
+    final String persisted = file == null
+        ? ''
+        : readLogTailSync(file, tailBytes: tailBytes);
+    if (persisted.isNotEmpty) return persisted;
+    // 内存流水同样只取末尾 [tailBytes] 字节内的整行。
+    final List<String> tail = <String>[];
+    int bytes = 0;
+    for (int i = _lines.length - 1; i >= 0; i--) {
+      bytes += utf8.encode(_lines[i]).length + 1;
+      if (bytes > tailBytes) break;
+      tail.add(_lines[i]);
     }
-    final String content = utf8.decode(
-      bytes.sublist(bytes.length - maxBytes),
-      allowMalformed: true,
-    );
-    final int nl = content.indexOf('\n');
-    if (nl < 0 || nl + 1 >= content.length) return content;
-    return content.substring(nl + 1);
+    return tail.isEmpty ? '' : '${tail.reversed.join('\n')}\n';
   }
 
   /// 等在途落盘写完（导出 / 退出前）。
@@ -129,6 +132,7 @@ class StudyDiagLog {
     await flush();
     try {
       await _file?.writeAsString('');
+      _log?.forgetSize();
     } catch (e) {
       debugPrint('[StudyDiagLog] clear failed: $e');
     }

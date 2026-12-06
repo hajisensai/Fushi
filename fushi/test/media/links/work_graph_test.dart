@@ -487,7 +487,7 @@ void main() {
           bookKey: 'bk:$title',
           title: title,
           epubPath: '/b/$title',
-          extractDir: '/b/$title',
+          extractDir: rootRegistry.toStored('/b/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -554,7 +554,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt_paired',
           title: '志乃と恋 2',
-          srtPath: '/s/a.srt',
+          srtPath: rootRegistry.toStored('/s/a.srt'),
           importedAt: 1000,
           bookKey: const Value<String>('bk:志乃と恋 2'),
         ),
@@ -563,7 +563,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt_lonely',
           title: 'lonely',
-          srtPath: '/s/b.srt',
+          srtPath: rootRegistry.toStored('/s/b.srt'),
           importedAt: 1000,
         ),
       );
@@ -637,6 +637,34 @@ void main() {
         isFalse,
         reason: '只含书的目录合集只是磁盘目录',
       );
+      expect(
+        isWorkSeriesCollection(
+          collectionType: 'playlist',
+          sourceFolderPath: null,
+          origin: CollectionOrigin.user,
+          organizeKey: null,
+          hasVideo: true,
+          hasWorkIdentity: false,
+          memberCount: 1,
+          bookTitles: const <String>[],
+        ),
+        isTrue,
+        reason: '只装一个视频的用户合集就是那个视频的外壳，与它折成一个节点',
+      );
+      expect(
+        isWorkSeriesCollection(
+          collectionType: 'playlist',
+          sourceFolderPath: null,
+          origin: CollectionOrigin.user,
+          organizeKey: null,
+          hasVideo: true,
+          hasWorkIdentity: false,
+          memberCount: 2,
+          bookTitles: const <String>[],
+        ),
+        isFalse,
+        reason: '两个以上视频的用户合集仍要作品身份才算系列',
+      );
     });
 
     test('视频合集端点的连接把整个合集的集带进作品；主题曲是卫星', () async {
@@ -667,7 +695,9 @@ void main() {
           db.mediaCollections,
         )..where(($MediaCollectionsTable t) => t.id.equals(id))).write(
           MediaCollectionsCompanion(
-            sourceFolderPath: Value<String?>('/lib/$id'),
+            sourceFolderPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable('/lib/$id'),
+            ),
             origin: Value<String>(CollectionOrigin.folder.dbValue),
           ),
         );

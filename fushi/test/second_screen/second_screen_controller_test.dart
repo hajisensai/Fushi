@@ -3,6 +3,7 @@ import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 
 import 'fake_second_screen_platform.dart';
+import '../helpers/memory_pref_store.dart';
 
 void main() {
   late Map<String, Object?> prefs;
@@ -11,8 +12,7 @@ void main() {
 
   SecondScreenController build({SecondScreenHost? withHost}) =>
       SecondScreenController(
-        readPref: (String k) => prefs[k],
-        writePref: (String k, Object? v) async => prefs[k] = v,
+        prefs: () => MemoryPrefStore(prefs),
         host: withHost ?? host,
       );
 
@@ -28,8 +28,7 @@ void main() {
 
   test('unsupported platform: inactive, no prompt, no setting row', () async {
     final SecondScreenController c = SecondScreenController(
-      readPref: (String k) => prefs[k],
-      writePref: (String k, Object? v) async => prefs[k] = v,
+      prefs: () => MemoryPrefStore(prefs),
       host: null,
     );
     await c.start();

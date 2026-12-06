@@ -236,7 +236,7 @@ void main() {
       expect(SrsCardHistory(logs.reversed).lastEffective!.id, first);
     });
 
-    test('同一事件的副本按别名归一前的原值日志 ID 选代表，与内核排程同一份（BUG-5455）', () {
+    test('同一事件的副本按别名归一前的原值日志 ID 选代表，与内核排程同一份（BUG-5476）', () {
       // 新代 `read logs` 交回规范 ID；两份同次 Anki 复习的副本带不同排程结果，规范 ID 与原值的先后相反。
       SrsReviewLog copy(String id, int dueDay) =>
           SrsReviewLog.fromJson(<String, Object?>{
@@ -289,6 +289,29 @@ void main() {
         'newField': 'kept',
       });
       expect(round.toJson()['newField'], 'kept');
+    });
+
+    test('翻面前用时 qdur：一等字段往返，不进 extra；没记就不写', () {
+      final Map<String, Object?> json = <String, Object?>{
+        ..._log(
+          card: 'c',
+          kind: SrsLogKind.review,
+          at: kT0,
+          rating: 3,
+        ).toJson(),
+        'dur': 5000,
+        'qdur': 3200,
+      };
+      final SrsReviewLog withQ = SrsReviewLog.fromJson(json);
+      expect(withQ.durationMs, 5000);
+      expect(withQ.questionMs, 3200);
+      expect(withQ.extra, isNot(contains('qdur')));
+      expect(withQ.toJson()['qdur'], 3200);
+      final SrsReviewLog without = SrsReviewLog.fromJson(
+        <String, Object?>{...json}..remove('qdur'),
+      );
+      expect(without.questionMs, isNull);
+      expect(without.toJson(), isNot(contains('qdur')));
     });
 
     test('导入复习与原生复习等价：1 秒内、同卡同评分；只比评分类', () {

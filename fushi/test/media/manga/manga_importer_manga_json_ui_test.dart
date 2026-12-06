@@ -89,13 +89,30 @@ void main() {
       expect(row.chapterCount, 2);
       expect(row.epubPath, 'manga.json');
       expect(row.coverPath, 'images/p001.png');
-      expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
       expect(
-        File(p.join(row.extractDir, 'images', 'p001.png')).existsSync(),
+        File(
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
         isTrue,
       );
       expect(
-        File(p.join(row.extractDir, 'images', 'p002.png')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'images',
+            'p001.png',
+          ),
+        ).existsSync(),
+        isTrue,
+      );
+      expect(
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'images',
+            'p002.png',
+          ),
+        ).existsSync(),
         isTrue,
       );
     },
@@ -158,7 +175,13 @@ void main() {
       expect(row, isNotNull);
       expect(row!.format, 'manga');
       expect(
-        File(p.join(row.extractDir, 'images', 'p001.png')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'images',
+            'p001.png',
+          ),
+        ).existsSync(),
         isTrue,
       );
     },

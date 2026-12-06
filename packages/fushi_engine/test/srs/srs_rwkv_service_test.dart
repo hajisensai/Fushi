@@ -22,12 +22,12 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:test/test.dart' as package_test;
+import 'package:fushi_engine/srs/srs_storage.dart';
 
 import 'support/srs_fake_engine.dart';
 import 'support/srs_rwkv_transcript.dart';
 import 'support/srs_stats_rows.dart';
 import 'support/srs_test_storage.dart';
-import 'package:fushi_engine/srs/srs_storage.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000000aa';
 const int kDay = 86400000;
@@ -621,10 +621,8 @@ class _Fixture {
     );
     if (ready) {
       final File weights = models.weightsFile
-        ..writeAsBytesSync(Uint8List(kSrsRwkvSmallWeightsBytes));
-      File(
-        '${weights.path}.verified',
-      ).writeAsStringSync(kSrsRwkvSmallWeightsSha256);
+        ..writeAsBytesSync(Uint8List(models.model.expectedBytes));
+      File('${weights.path}.verified').writeAsStringSync(models.model.sha256);
     }
     return models;
   }
@@ -723,10 +721,15 @@ void main() {
     expect(kSrsRwkvRetiredWeightsNames, contains('sm56-package.zip'));
     // 2026-11-15 换成 Instant-Only 的 sm98：sm72e25 的权重也要清掉。
     expect(kSrsRwkvRetiredWeightsNames, contains('sm72e25_weights.int8.bin'));
-    expect(
-      kSrsRwkvRetiredWeightsNames,
-      isNot(contains(kSrsRwkvSmallWeightsName)),
-    );
+    // 2026-11-27 换成 sm113 / 六层 sm130io：sm98 / sm101 的权重也要清掉。
+    expect(kSrsRwkvRetiredWeightsNames, contains('sm98_weights.int8.bin'));
+    expect(kSrsRwkvRetiredWeightsNames, contains('sm101_weights.int8.bin'));
+    for (final SrsRwkvModelSize size in SrsRwkvModelSize.values) {
+      expect(
+        kSrsRwkvRetiredWeightsNames,
+        isNot(contains(size.weights.fileName)),
+      );
+    }
     models.weightsFile.writeAsStringSync('current');
 
     await models.deleteRetired();
@@ -817,10 +820,79 @@ void main() {
       )).single;
       expect(undone.keptIds, hasLength(2));
       expect(undone.appendRows(<String>[last]), isNull);
+
+      // 末条（缓存层物化的 rwkv_last，BUG-5525）与逐卡重放的 last 是同一条：撤销前后、没有评分的卡都一致。
+      final List<SrsRwkvLastRating?> lasts = await f.store.rwkvLastRatings(
+        cards,
+      );
+      final List<SrsRwkvCardRows> replayed = await f.store.rwkvCardRows(
+        cards,
+        <int>[for (int i = 0; i < cards.length; i++) ...ids(i)],
+        day,
+      );
+      expect(lasts, hasLength(cards.length));
+      for (int i = 0; i < cards.length; i++) {
+        final SrsRwkvLastRating? want = replayed[i].last;
+        expect(lasts[i]?.at, want?.at, reason: 'card $i at');
+        expect(lasts[i]?.rating, want?.rating, reason: 'card $i rating');
+        expect(lasts[i]?.reviewType, want?.reviewType, reason: 'card $i type');
+      }
+      expect(lasts[0]?.at, undone.last?.at);
+      expect(lasts[0]?.at, isNot(card0.last?.at));
+      expect(
+        (await f.store.rwkvLastRatings(<String>[cards[0]])).single?.at,
+        undone.last?.at,
+      );
     });
   });
 
   group('服务', () {
+    test('原生库加载失败：原异常经状态事件报出，这一次与之后的命令都回 null，不漏进 zone', () async {
+      final _Fixture f = await _Fixture.create();
+      final List<Object> leaked = <Object>[];
+      await runZonedGuarded(() async {
+        final SrsRwkvService service = SrsRwkvService(
+          store: f.store,
+          models: f.models(),
+          snapshotDir: Directory('${f.dir.path}/state-no-library'),
+          // 注入加载失败：只试这一个不存在的文件。
+          libraryPath: p.join(f.dir.path, 'missing', 'fushi_rwkv_lib'),
+        );
+        try {
+          final Future<SrsRwkvStatus> failed = service.statusChanges.firstWhere(
+            (SrsRwkvStatus s) => s.phase == SrsRwkvPhase.failed,
+          );
+          // 第一批：在起内核上等着的命令。
+          final List<List<double>?>
+          first = await Future.wait(<Future<List<double>?>>[
+            service.instantRetrievability(const <SrsRwkvCandidate>[], atMs: 0),
+            service.currentRetrievability(const <SrsRwkvCandidate>[], nowMs: 0),
+          ]);
+          expect(first, <List<double>?>[null, null]);
+          final SrsRwkvStatus status = await failed;
+          expect(status.error, isA<NativeLibraryUnavailableError>());
+          expect(service.status.error, same(status.error));
+          // 之后的命令：同一种形态，不另起内核、不换成别的错误。
+          expect(
+            await service.instantRetrievability(
+              const <SrsRwkvCandidate>[],
+              atMs: 0,
+            ),
+            isNull,
+          );
+          expect(await service.refresh(), isFalse);
+          // 只为触发准备、不等结果（srs_db_store 排队里的那一处）。
+          unawaited(
+            service.instantRetrievability(const <SrsRwkvCandidate>[], atMs: 0),
+          );
+          await pumpEventQueue();
+        } finally {
+          await service.close();
+        }
+      }, (Object error, StackTrace stack) => leaked.add(error));
+      expect(leaked, isEmpty);
+    });
+
     test('流式保存失败保留旧快照和元数据，关闭后仍能恢复并追加新日志', () async {
       final _Fixture f = await _Fixture.create();
       final List<String> cards = await f.cards(2);

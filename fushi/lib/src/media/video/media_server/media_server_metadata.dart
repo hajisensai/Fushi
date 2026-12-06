@@ -1,4 +1,4 @@
-/// 媒体服务器入库作品的资料（BUG-5455）：从 Jellyfin / Emby / 飞牛 / Plex「加入
+/// 媒体服务器入库作品的资料（BUG-5477）：从 Jellyfin / Emby / 飞牛 / Plex「加入
 /// 媒体库」的剧 / 电影，用**服务器自己的**简介 / 原名 / 年份 / 评分 / 类型 / 海报 /
 /// 背景 / logo / 分集名 / 分集简介 / 分集剧照，落进与刮削同一套规范资料表
 /// （`video_metadata_*`，经 [VideoMetadataDatabaseStore.apply]），库里的合集详情页、
@@ -27,6 +27,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
@@ -459,7 +460,7 @@ Future<void> deleteMediaServerImageFiles(
   }
 }
 
-/// 把服务器上的观看状态补进本机入库行（BUG-5455）：服务器标了已看、本机还没
+/// 把服务器上的观看状态补进本机入库行（BUG-5477）：服务器标了已看、本机还没
 /// 看完 → 记看完（时刻用服务器的最近播放时刻）；服务器断点比本机新 → 采用服务器
 /// 断点。只补不撤：本机已看完的不因服务器未看而取消（本机标记会经
 /// `video_watched_marks` 回写服务器，两边最终一致）。互联同款口径：时刻用对端的，
@@ -468,6 +469,7 @@ Future<void> importMediaServerProgress(
   FushiDatabase database,
   List<MediaServerLeafRow> leaves,
 ) async {
+  final VideoProgressStore store = VideoProgressStore.of(database);
   for (final MediaServerLeafRow leaf in leaves) {
     final VideoBookRow? row = await database.getVideoBookByBookUid(
       leaf.bookUid,
@@ -475,31 +477,27 @@ Future<void> importMediaServerProgress(
     if (row == null) continue;
     final MediaServerItem item = leaf.item;
     final int serverAt = item.lastPlayedAtMs;
-    final bool serverNewer = serverAt > 0 && serverAt > (row.lastPlayedAt ?? 0);
+    final VideoProgressKey key = VideoProgressKey(row.bookUid);
     if (item.played) {
-      if (row.completedAt == null) {
-        await database.setVideoBooksWatched(
-          <String>[row.bookUid],
-          serverAt > 0
-              ? DateTime.fromMillisecondsSinceEpoch(serverAt)
-              : DateTime.now(),
-        );
+      // 服务器的最近播放较新：断点归零并记下那次播放的时刻（播放时刻随断点落地，合集
+      // 续播锚点认它）；再补看完标记（标记不动播放时刻）。
+      if (serverAt > 0) {
+        await store.mergePosition(key, (positionMs: 0, updatedAtMs: serverAt));
       }
-      if (serverNewer) {
-        await database.updateVideoBookPosition(
-          row.bookUid,
-          0,
-          playedAt: serverAt,
+      if (row.completedAt == null) {
+        await store.setWatched(
+          <String>[row.bookUid],
+          watched: true,
+          at: serverAt > 0 ? serverAt : null,
         );
       }
       continue;
     }
-    if (item.positionMs > 0 && serverNewer) {
-      await database.updateVideoBookPosition(
-        row.bookUid,
-        item.positionMs,
-        playedAt: serverAt,
-      );
+    if (item.positionMs > 0 && serverAt > 0) {
+      await store.mergePosition(key, (
+        positionMs: item.positionMs,
+        updatedAtMs: serverAt,
+      ));
     }
   }
 }

@@ -130,7 +130,7 @@ extension _VideoLayout on _VideoFushiPageState {
               //     恰好只有一个抢到 `state.playing == true` 才不打架；
               //  ② 恢复必须排在 [_refreshDecodeAfterResumeIfNeeded] 的重建 seek **之后**
               //     （BUG-1863），而第三方 observer 的通知顺序不是本页能定的；
-              //  ③ 查词浮层那条暂停（[_pausedForLookup]）是本页的「单一恢复真相源」，
+              //  ③ 查词浮层那条暂停与后台暂停记在同一个 [PlaybackHoldSet] 里，
               //     后台恢复必须和它互斥，判据得在本页可读、可测。
               // 接管后的实现见 [_VideoFushiPageState.didChangeAppLifecycleState] 的
               // `paused` 分支与 [_resumeAfterBackgroundIfNeeded]。
@@ -169,7 +169,9 @@ extension _VideoLayout on _VideoFushiPageState {
               // 视频解码前 / 极端比例残留边缘仍按播放器惯例用黑底，不跟随主题 surface。
               // 网页档透明：站点画面在下面的 WebView2 子窗口里（底层合成），页面自己铺黑边
               // （glue 的 video-only 样式给 <video> 垫黑底）。
-              fill: _webMode ? Colors.transparent : Colors.black,
+              fill: _driver.videoShowsThroughPage
+                  ? Colors.transparent
+                  : Colors.black,
               // 字幕 overlay + 拖拽挂载都包进 controls builder：media_kit 全屏推独立 root
               // 路由并复用同一 controls，故 overlay 随全屏一起进路由，全屏时字幕仍显示且
               // 可点查词、拖字幕也能挂载（见 [_buildVideoControls]）。
@@ -252,7 +254,9 @@ extension _VideoLayout on _VideoFushiPageState {
       listenable: controller,
       builder: (BuildContext context, Widget? _) {
         if (controller.hasFirstFrame) return const SizedBox.shrink();
-        final String? cover = _bookRow?.coverPath;
+        final String? cover = rootRegistry.tryResolveNullable(
+          _bookRow?.coverPath,
+        );
         final Widget placeholder = FushiIcon(
           Icons.music_note_rounded,
           size: 96,
@@ -315,14 +319,16 @@ extension _VideoLayout on _VideoFushiPageState {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
         final PhysicalKeyboardKey? imeFallbackPhysicalKey =
             focusedEditableText() == null ? event.physicalKey : null;
-        final ShortcutAction? action = appModel.shortcutRegistry
-            .resolveKeyboard(
-              event.logicalKey,
-              modifiers: activeModifierKeys(),
-              scope: ShortcutScope.universal,
-              physicalKey: imeFallbackPhysicalKey,
-            );
-        if (action != ShortcutAction.globalBack) return KeyEventResult.ignored;
+        if (!appModel.shortcutRegistry.triggers(
+          ShortcutAction.globalBack,
+          KeyboardShortcutInput(
+            event.logicalKey,
+            modifiers: activeModifierKeys(),
+            physicalKey: imeFallbackPhysicalKey,
+          ),
+        )) {
+          return KeyEventResult.ignored;
+        }
         return _dismissTopForegroundLayer()
             ? KeyEventResult.handled
             : KeyEventResult.ignored;
@@ -487,7 +493,7 @@ extension _VideoLayout on _VideoFushiPageState {
                 child: ContextMenuTrigger(
                   // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
                   onInvoke: (Offset position) => _handleSecondaryTap(position),
-                  ladder: _VideoFushiPageState.kVideoMouseLadder,
+                  surface: ShortcutSurface.video,
                   // 3sDHeyPQ-I：长按临时倍速的会话绑到发起它的指针上，抬起 / 取消 /
                   // 识别器重置 / 卸载都恰好收尾一次（识别器在长按被接受后遇到取消
                   // 不回调任何东西，只接 onLongPressEnd 会让徽章与倍速卡住）。
@@ -503,7 +509,7 @@ extension _VideoLayout on _VideoFushiPageState {
                         Positioned.fill(
                           child: ValueListenableBuilder<VideoSubtitleMaskConfig>(
                             valueListenable:
-                                appModel.videoSubtitleMaskListenable,
+                                appModel.prefsRepo.videoSubtitleMaskListenable,
                             builder:
                                 (
                                   BuildContext context,
@@ -547,17 +553,7 @@ extension _VideoLayout on _VideoFushiPageState {
                         Positioned.fill(
                           child: Padding(
                             padding: _videoControlsChromeInsets(),
-                            child: VideoAppleChromeBackdrop(
-                              enabled: _appleChrome,
-                              visible: _videoControlsVisible,
-                              duration: _videoControlsTransitionDuration,
-                              // 方案 C：底部玻璃挂在控制条子树里（与按钮同一条
-                              // 淡入淡出进度），这一层只剩很淡的顶 / 底暗化。
-                              capsule: null,
-                              showTopScrim: _controlsDensity.showTopBar,
-                              showBottomScrim:
-                                  _controlsDensity.showBottomButtonBar,
-                            ),
+                            child: _chromeSkin.chromeBackdrop(this),
                           ),
                         ),
                         // M3E：控件显示时画面最下方一条很矮的暗角（同样排在控制条之前、
@@ -624,7 +620,10 @@ extension _VideoLayout on _VideoFushiPageState {
                         ),
                         // 进度条章节刻度层（TODO-432）：叠在 seek bar 同一几何上画每章一条竖线。
                         // IgnorePointer 纯视觉、不拦 seek bar 拖动；随控制条显隐、仅有章节时画。
-                        _buildChapterMarkersOverlay(controller),
+                        _chromeSkin.onStandaloneSeekBar(
+                          this,
+                          () => _buildChapterMarkersOverlay(controller),
+                        ),
                         // 视频最下方那条主题色细进度条（开关 + 小窗档的唯一进度
                         // 指示）。排在控制条之后 = 画在 scrim 之上；纯装饰、
                         // IgnorePointer，不抢 seek bar 的命中区。
@@ -645,9 +644,11 @@ extension _VideoLayout on _VideoFushiPageState {
                             VideoDanmakuOverlay(
                               // TODO-1376：送屏蔽过滤后的可见弹幕 + 当前样式（字号/透明度/速度/区域）。
                               items: _danmakuVisibleItems,
-                              enabled: appModel.videoDanmakuEnabled,
-                              maxActive: appModel.videoDanmakuMaxActive,
-                              positionMs: () => controller.subtitleClockMs ?? 0,
+                              enabled: appModel.prefsRepo.videoDanmakuEnabled,
+                              maxActive:
+                                  appModel.prefsRepo.videoDanmakuMaxActive,
+                              positionMs: () =>
+                                  controller.subtitleClockMs?.sinkMs ?? 0,
                               // 播放器时钟 ~200ms 才更新，overlay 内按帧插值需知道是否在播放
                               // 与当前速率，才能平滑外推且暂停时冻结、倍速时同步。
                               isPlaying: () => controller.isPlaying,
@@ -659,157 +660,174 @@ extension _VideoLayout on _VideoFushiPageState {
                         Positioned.fill(
                           // 竖屏学习版式的视频条也照常画主 + 副字幕（拍板台 jJt0PSb1LO
                           // 设计图 A：与横屏同一套字幕样式；此前竖屏整层 Offstage，副字幕
-                          // 在视频条上和当前句区都看不到）。
-                          child: _hdrGraphicsWhiteLevel(
-                            controller,
-                            // video-36f：字幕样式是 notifier，滑条拖动只重建这一层。
-                            ValueListenableBuilder<VideoSubtitleStyle>(
-                              valueListenable: _subtitleStyleNotifier,
-                              builder:
-                                  (
-                                    BuildContext context,
-                                    VideoSubtitleStyle style,
-                                    Widget? _,
-                                  ) => VideoSubtitleOverlay(
-                                    controller: controller,
-                                    // 字幕字体链的语言：用户对本视频手动指定 > 当前字幕轨
-                                    // 声明的 language > 全局默认内容语言。三档全空时字幕层
-                                    // 退回历史兜底链，渲染逐像素不变。
-                                    contentLanguage: _resolveSubtitleLanguage(
-                                      controller,
-                                    ),
-                                    onCharTap: _handleSubtitleLookupTap,
-                                    // TODO-756a 桌面 Shift-鼠标悬停查词：走去重入口 [_handleSubtitleHoverLookup]
-                                    // →（[_handleSubtitleLookupTap] → [_lookupAt]，内部已 _immersiveAllowsLookup
-                                    // 门控），故按住 Shift 悬停字幕字符与点击该字符行为一致。移动端无 hover、
-                                    // 自然不触发；节流由 VideoSubtitleOverlay 内部承载。BUG-861：与浮层 barrier
-                                    // hover（[_onDismissBarrierHover]）共用同一「同句同 grapheme」去重键，避免
-                                    // 字符未被浮层遮住时两条 hover 路径同时命中导致同词双查闪烁。
-                                    onCharHover: _handleSubtitleHoverLookup,
-                                    // TODO-756b：开了“悬停即查词”则纯悬停（无需 Shift）即查词；
-                                    // 关闭退回 756a 的 Shift+悬停。视频与阅读器共享 instance。
-                                    hoverAutoLookupEnabled: ReaderFushiSource
-                                        .instance
-                                        .hoverAutoLookup,
-                                    hoverLookupModifier: ReaderFushiSource
-                                        .instance
-                                        .hoverLookupModifier,
-                                    onHoverChanged: _handleSubtitleHover,
-                                    hitTester: _subtitleHitTester,
-                                    // 沉浸锁定态点画面显示 / 遮回当前句
-                                    // （[_maybeToggleImmersiveSubtitleReveal]）。
-                                    revealHandle: _subtitleRevealHandle,
-                                    // 字级选词光标环（videoEnterCaret，手柄/键盘查词）。
-                                    caretEntryIndex: _subtitleCaretEntry,
-                                    // BUG-2091：被查词在字幕上垫底色高亮（与阅读器正文查词
-                                    // 高亮同语义），弹窗栈全关即 null（派生值，不靠关栈路径复位）。
-                                    lookupHighlight:
-                                        _activeSubtitleLookupHighlight,
-                                    // 当前句已收藏时在字幕盒角标实心星（TODO-301）。读同一收藏缓存
-                                    // [_favoritedVideoSentences]（[_isCueFavorited]）；收藏 / 取消收藏
-                                    // 后 setState 触发本 builder 重建，标记即时更新。
-                                    isCueFavorited: _isCueFavorited,
-                                    // TODO-840 Part B：字幕遮蔽模式三态映射成 overlay 的两个
-                                    // 正交标志——模糊态走 blurEnabled、隐藏态走 subtitleHidden
-                                    // （互斥，至多一个为 true）。不遮蔽时两者皆 false（历史外观）。
-                                    blurEnabled:
-                                        appModel.videoSubtitleObscureMode ==
-                                        VideoSubtitleObscureMode.blur,
-                                    subtitleHidden:
-                                        appModel.videoSubtitleObscureMode ==
-                                        VideoSubtitleObscureMode.hide,
-                                    // TODO-1382：副字幕遮蔽三态同样映射成两正交标志（独立于主字幕）。
-                                    secondaryBlurEnabled:
-                                        appModel
-                                            .videoSecondarySubtitleObscureMode ==
-                                        VideoSubtitleObscureMode.blur,
-                                    secondaryHidden:
-                                        appModel
-                                            .videoSecondarySubtitleObscureMode ==
-                                        VideoSubtitleObscureMode.hide,
-                                    // 遮蔽态「悬停 / 点击显形」总闸（默认开）：关掉后模糊 /
-                                    // 隐藏不再被悬停或点击临时揭开。主 / 副字幕分开配置。
-                                    obscureRevealOnInteraction:
-                                        appModel.videoSubtitleObscureReveal,
-                                    secondaryObscureRevealOnInteraction: appModel
-                                        .videoSecondarySubtitleObscureReveal,
-                                    // BUG-2235：查词浮层还开着就算「用户在看」，遮蔽让位到
-                                    // 关栈为止——否则浮层顶栏「重播本句」一起播，刚让位的
-                                    // 字幕在重播那几秒又被遮回去（用户正对着浮层核对原句）。
-                                    lookupPopupVisible: _hasVisiblePopup,
-                                    // aJqIVUPxnd：移动端点开控制条（进度条）= 想看一眼这句，
-                                    // 遮蔽让位；桌面鼠标一动控制条就出来，不计入（另有悬停显形）。
-                                    revealWhileControlsVisible:
-                                        !_isDesktopVideoControls,
-                                    // TODO-1199：字幕字号=用户基准 × 屏幕自适应因子。用户设置的
-                                    // fontSize 仍是基准（手动可调、不被改写），渲染时乘按视口短边
-                                    // 算出的 [subtitleScreenScaleFactor]，使字幕占屏比例在小屏手机 /
-                                    // 大屏平板 / 桌面上物理观感一致（自动缩放恒开、叠加在基准之上）。
-                                    // MediaQuery.sizeOf 建立尺寸依赖：横竖屏切换 / 窗口缩放会重建本
-                                    // builder 重算因子。
-                                    // CcT_7VQIQr：实际字号再夹到随视口变化的上限
-                                    // （videoSubtitleEffectiveFontSize），与设置滑条上限同源。
-                                    fontSize: videoSubtitleEffectiveFontSize(
-                                      style.fontSize,
-                                      MediaQuery.sizeOf(context),
-                                    ),
-                                    textColor: style.resolveTextColor(),
-                                    fontWeight: style.resolveFontWeight(
-                                      _videoUiScale,
-                                    ),
-                                    shadowColor: style.resolveShadowColor(
-                                      _subtitleShadowColor(
-                                        _videoChromeColorScheme(context),
+                          // 在视频条上和当前句区都看不到）。字号按这一层自己的画面区域缩放
+                          // （[videoSubtitleEffectiveFontSize] 的 surface），竖屏视频条上
+                          // 字幕占画面的比例与横屏全屏一致，不按整屏放大挤满视频条。
+                          child: LayoutBuilder(
+                            builder: (BuildContext context, BoxConstraints surfaceBox) => _hdrGraphicsWhiteLevel(
+                              controller,
+                              // video-36f：字幕样式是 notifier，滑条拖动只重建这一层。
+                              ValueListenableBuilder<VideoSubtitleStyle>(
+                                valueListenable: _subtitleStyleNotifier,
+                                builder:
+                                    (
+                                      BuildContext context,
+                                      VideoSubtitleStyle style,
+                                      Widget? _,
+                                    ) => VideoSubtitleOverlay(
+                                      controller: controller,
+                                      // 字幕字体链的语言：用户对本视频手动指定 > 当前字幕轨
+                                      // 声明的 language > 全局默认内容语言。三档全空时字幕层
+                                      // 退回历史兜底链，渲染逐像素不变。
+                                      contentLanguage: _resolveSubtitleLanguage(
+                                        controller,
                                       ),
-                                    ),
-                                    shadowThickness: style
-                                        .resolveShadowThickness(_videoUiScale),
-                                    outlineColor: style.resolveOutlineColor(),
-                                    outlineThickness: style.outlineThickness,
-                                    backgroundColor: style
-                                        .resolveBackgroundColor(
-                                          _subtitleBackgroundColor(
-                                            _videoChromeColorScheme(context),
-                                          ),
+                                      onCharTap: _handleSubtitleLookupTap,
+                                      // TODO-756a 桌面 Shift-鼠标悬停查词：走去重入口 [_handleSubtitleHoverLookup]
+                                      // →（[_handleSubtitleLookupTap] → [_lookupAt]，内部已 _immersiveAllowsLookup
+                                      // 门控），故按住 Shift 悬停字幕字符与点击该字符行为一致。移动端无 hover、
+                                      // 自然不触发；节流由 VideoSubtitleOverlay 内部承载。BUG-861：与浮层 barrier
+                                      // hover（[_onDismissBarrierHover]）共用同一「同句同 grapheme」去重键，避免
+                                      // 字符未被浮层遮住时两条 hover 路径同时命中导致同词双查闪烁。
+                                      onCharHover: _handleSubtitleHoverLookup,
+                                      // TODO-756b：开了“悬停即查词”则纯悬停（无需 Shift）即查词；
+                                      // 关闭退回 756a 的 Shift+悬停。视频与阅读器共享 instance。
+                                      hoverAutoLookupEnabled: ReaderFushiSource
+                                          .instance
+                                          .hoverAutoLookup,
+                                      hoverLookupModifier: ReaderFushiSource
+                                          .instance
+                                          .hoverLookupModifier,
+                                      onHoverChanged: _handleSubtitleHover,
+                                      hitTester: _subtitleHitTester,
+                                      // 沉浸锁定态点画面显示 / 遮回当前句
+                                      // （[_maybeToggleImmersiveSubtitleReveal]）。
+                                      revealHandle: _subtitleRevealHandle,
+                                      // 字级选词光标环（videoEnterCaret，手柄/键盘查词）。
+                                      caretEntryIndex: _subtitleCaretEntry,
+                                      // BUG-2091：被查词在字幕上垫底色高亮（与阅读器正文查词
+                                      // 高亮同语义），弹窗栈全关即 null（派生值，不靠关栈路径复位）。
+                                      lookupHighlight:
+                                          _activeSubtitleLookupHighlight,
+                                      // 当前句已收藏时在字幕盒角标实心星（TODO-301）。读同一收藏缓存
+                                      // [_favoritedVideoSentences]（[_isCueFavorited]）；收藏 / 取消收藏
+                                      // 后 setState 触发本 builder 重建，标记即时更新。
+                                      isCueFavorited: _isCueFavorited,
+                                      // TODO-840 Part B：字幕遮蔽模式三态映射成 overlay 的两个
+                                      // 正交标志——模糊态走 blurEnabled、隐藏态走 subtitleHidden
+                                      // （互斥，至多一个为 true）。不遮蔽时两者皆 false（历史外观）。
+                                      blurEnabled:
+                                          appModel
+                                              .prefsRepo
+                                              .videoSubtitleObscureMode ==
+                                          VideoSubtitleObscureMode.blur,
+                                      subtitleHidden:
+                                          appModel
+                                              .prefsRepo
+                                              .videoSubtitleObscureMode ==
+                                          VideoSubtitleObscureMode.hide,
+                                      // TODO-1382：副字幕遮蔽三态同样映射成两正交标志（独立于主字幕）。
+                                      secondaryBlurEnabled:
+                                          appModel
+                                              .prefsRepo
+                                              .videoSecondarySubtitleObscureMode ==
+                                          VideoSubtitleObscureMode.blur,
+                                      secondaryHidden:
+                                          appModel
+                                              .prefsRepo
+                                              .videoSecondarySubtitleObscureMode ==
+                                          VideoSubtitleObscureMode.hide,
+                                      // 遮蔽态「悬停 / 点击显形」总闸（默认开）：关掉后模糊 /
+                                      // 隐藏不再被悬停或点击临时揭开。主 / 副字幕分开配置。
+                                      obscureRevealOnInteraction: appModel
+                                          .prefsRepo
+                                          .videoSubtitleObscureReveal,
+                                      secondaryObscureRevealOnInteraction: appModel
+                                          .prefsRepo
+                                          .videoSecondarySubtitleObscureReveal,
+                                      // BUG-2235：查词浮层还开着就算「用户在看」，遮蔽让位到
+                                      // 关栈为止——否则浮层顶栏「重播本句」一起播，刚让位的
+                                      // 字幕在重播那几秒又被遮回去（用户正对着浮层核对原句）。
+                                      lookupPopupVisible: _hasVisiblePopup,
+                                      // aJqIVUPxnd：移动端点开控制条（进度条）= 想看一眼这句，
+                                      // 遮蔽让位；桌面鼠标一动控制条就出来，不计入（另有悬停显形）。
+                                      revealWhileControlsVisible:
+                                          !_isDesktopVideoControls,
+                                      // TODO-1199：字幕字号=用户基准 × 屏幕自适应因子。用户设置的
+                                      // fontSize 仍是基准（手动可调、不被改写），渲染时乘按视口短边
+                                      // 算出的 [subtitleScreenScaleFactor]，使字幕占屏比例在小屏手机 /
+                                      // 大屏平板 / 桌面上物理观感一致（自动缩放恒开、叠加在基准之上）。
+                                      // MediaQuery.sizeOf 建立尺寸依赖：横竖屏切换 / 窗口缩放会重建本
+                                      // builder 重算因子。
+                                      // CcT_7VQIQr：实际字号再夹到随视口变化的上限
+                                      // （videoSubtitleEffectiveFontSize），与设置滑条上限同源。
+                                      fontSize: videoSubtitleEffectiveFontSize(
+                                        style.fontSize,
+                                        MediaQuery.sizeOf(context),
+                                        surface: surfaceBox.biggest,
+                                      ),
+                                      textColor: style.resolveTextColor(),
+                                      fontWeight: style.resolveFontWeight(
+                                        _videoUiScale,
+                                      ),
+                                      shadowColor: style.resolveShadowColor(
+                                        _subtitleShadowColor(
+                                          _videoChromeColorScheme(context),
                                         ),
-                                    backgroundOpacity: style.backgroundOpacity,
-                                    bottomPadding: style.bottomPadding,
-                                    // 副字幕独立位置：null = 用户没单独调过，overlay 内回落到
-                                    // bottomPadding（历史行为）。非 null 时副字幕层用自己的基线，
-                                    // 主字幕位置滑杆不再把副字幕一起挪走。
-                                    secondaryBottomPadding:
-                                        style.secondaryBottomPadding,
-                                    // TODO-2838：主/副字幕用户垂直锚定（底/顶）+ 拖拽调整模式。
-                                    // 拖拽松手把落点锚定 + 距边距离写回 style 偏好并持久化。
-                                    mainAnchor: style.mainAnchor,
-                                    secondaryAnchor: style.secondaryAnchor,
-                                    dragAdjustEnabled:
-                                        _subtitleDragAdjustActive,
-                                    onDragAdjustEnd:
-                                        _handleSubtitleDragAdjustEnd,
-                                    // 控制条可见性驱动动态避让（TODO-129）：进度条出现时字幕底缘对
-                                    // 进度条上缘取下限（max，非加法——BUG-226 防顶飞）、隐藏落回。全屏
-                                    // 复用同一 builder + ValueNotifier，故窗口与全屏都跟随（BUG-120 同源）。
-                                    controlsVisible: _videoControlsVisible,
-                                    // 进度条上缘距视频底边的真实高度（按平台控制条几何加总 + 随界面
-                                    // 缩放，BUG-238）。旧默认常量 56 既不随缩放、又低于默认基线 75 →
-                                    // 移动端 `max(75, 56)=75` 把字幕留在被抬高的进度条下面被遮（用户报
-                                    // 「只动一点点」）。显式传入真实几何让移动端真正抬升盖过进度条；
-                                    // 桌面仍只让一个按钮行高（保 BUG-228 观感）。TODO-568：移动端改抬到
-                                    // **可见轨道上缘 + 呼吸间距**（≈101×缩放，而非旧的整段热区高 140），
-                                    // 字幕骑进度条上方一点点、不顶飞 ~47×缩放 的透明命中区空白。
-                                    controlsBottomReserve:
-                                        _subtitleControlsBottomReserve(),
-                                    // BUG-1069：顶部锚字幕在控制条可见时同样避让顶栏（标题栏 +
-                                    // 右上角菜单），整体下移到顶栏下方 → UI 赢重叠、不被字幕盖住。
-                                    controlsTopReserve:
-                                        _subtitleControlsTopReserve(),
-                                    fontFamily: appModel.subtitleFontFamily,
-                                    // TODO-1105：尊重 .ass 自带样式（字体/主色/描边/阴影）。开关默认开；
-                                    // 关时 overlay 全走上面的统一样式，外观与历史像素级一致。
-                                    respectAssStyle:
-                                        appModel.videoRespectAssStyle,
-                                  ),
+                                      ),
+                                      shadowThickness: style
+                                          .resolveShadowThickness(
+                                            _videoUiScale,
+                                          ),
+                                      outlineColor: style.resolveOutlineColor(),
+                                      outlineThickness: style.outlineThickness,
+                                      backgroundColor: style
+                                          .resolveBackgroundColor(
+                                            _subtitleBackgroundColor(
+                                              _videoChromeColorScheme(context),
+                                            ),
+                                          ),
+                                      backgroundOpacity:
+                                          style.backgroundOpacity,
+                                      bottomPadding: style.bottomPadding,
+                                      // 副字幕独立位置：null = 用户没单独调过，overlay 内回落到
+                                      // bottomPadding（历史行为）。非 null 时副字幕层用自己的基线，
+                                      // 主字幕位置滑杆不再把副字幕一起挪走。
+                                      secondaryBottomPadding:
+                                          style.secondaryBottomPadding,
+                                      // TODO-2838：主/副字幕用户垂直锚定（底/顶）+ 拖拽调整模式。
+                                      // 拖拽松手把落点锚定 + 距边距离写回 style 偏好并持久化。
+                                      mainAnchor: style.mainAnchor,
+                                      secondaryAnchor: style.secondaryAnchor,
+                                      dragAdjustEnabled:
+                                          _subtitleDragAdjustActive,
+                                      onDragAdjustEnd:
+                                          _handleSubtitleDragAdjustEnd,
+                                      // 控制条可见性驱动动态避让（TODO-129）：进度条出现时字幕底缘对
+                                      // 进度条上缘取下限（max，非加法——BUG-226 防顶飞）、隐藏落回。全屏
+                                      // 复用同一 builder + ValueNotifier，故窗口与全屏都跟随（BUG-120 同源）。
+                                      controlsVisible: _videoControlsVisible,
+                                      // 进度条上缘距视频底边的真实高度（按平台控制条几何加总 + 随界面
+                                      // 缩放，BUG-238）。旧默认常量 56 既不随缩放、又低于默认基线 75 →
+                                      // 移动端 `max(75, 56)=75` 把字幕留在被抬高的进度条下面被遮（用户报
+                                      // 「只动一点点」）。显式传入真实几何让移动端真正抬升盖过进度条；
+                                      // 桌面仍只让一个按钮行高（保 BUG-228 观感）。TODO-568：移动端改抬到
+                                      // **可见轨道上缘 + 呼吸间距**（≈101×缩放，而非旧的整段热区高 140），
+                                      // 字幕骑进度条上方一点点、不顶飞 ~47×缩放 的透明命中区空白。
+                                      controlsBottomReserve:
+                                          _subtitleControlsBottomReserve(),
+                                      // BUG-1069：顶部锚字幕在控制条可见时同样避让顶栏（标题栏 +
+                                      // 右上角菜单），整体下移到顶栏下方 → UI 赢重叠、不被字幕盖住。
+                                      controlsTopReserve:
+                                          _subtitleControlsTopReserve(),
+                                      fontFamily: appModel.subtitleFontFamily,
+                                      // TODO-1105：尊重 .ass 自带样式（字体/主色/描边/阴影）。开关默认开；
+                                      // 关时 overlay 全走上面的统一样式，外观与历史像素级一致。
+                                      respectAssStyle: appModel
+                                          .prefsRepo
+                                          .videoRespectAssStyle,
+                                    ),
+                              ),
                             ),
                           ),
                         ),
@@ -819,17 +837,18 @@ extension _VideoLayout on _VideoFushiPageState {
                           child: VideoGraphicSubtitleObscureLayer(
                             controller: controller,
                             fit: videoFitModeToBoxFit(_videoFitMode),
-                            obscure:
-                                switch (appModel.videoSubtitleObscureMode) {
-                                  VideoSubtitleObscureMode.none =>
-                                    GraphicSubtitleObscure.none,
-                                  VideoSubtitleObscureMode.blur =>
-                                    GraphicSubtitleObscure.blur,
-                                  VideoSubtitleObscureMode.hide =>
-                                    GraphicSubtitleObscure.hide,
-                                },
+                            obscure: switch (appModel
+                                .prefsRepo
+                                .videoSubtitleObscureMode) {
+                              VideoSubtitleObscureMode.none =>
+                                GraphicSubtitleObscure.none,
+                              VideoSubtitleObscureMode.blur =>
+                                GraphicSubtitleObscure.blur,
+                              VideoSubtitleObscureMode.hide =>
+                                GraphicSubtitleObscure.hide,
+                            },
                             revealOnInteraction:
-                                appModel.videoSubtitleObscureReveal,
+                                appModel.prefsRepo.videoSubtitleObscureReveal,
                             lookupPopupVisible: _hasVisiblePopup,
                             // aJqIVUPxnd：与文本字幕同一条门（仅移动端控制条）。
                             touchControlsVisible: _isDesktopVideoControls
@@ -858,7 +877,10 @@ extension _VideoLayout on _VideoFushiPageState {
                         // 用户正在 hover 进度条找画面，预览是此刻的焦点；排在字幕前面时
                         // 底部字幕（控制条可见时恰好抬到进度条上方）把缩略图压在下面。
                         // IgnorePointer，挪层不改任何命中。
-                        _buildThumbnailPreviewOverlay(controller),
+                        _chromeSkin.onStandaloneSeekBar(
+                          this,
+                          () => _buildThumbnailPreviewOverlay(controller),
+                        ),
                         _buildOsdOverlay(),
                         // 在线视频后台制卡 / 看完再制卡的右上角角标（无任务时零尺寸）。
                         _buildMineQueueBadgeOverlay(),
@@ -874,7 +896,7 @@ extension _VideoLayout on _VideoFushiPageState {
                         // level HUD 之前，与其它 chrome overlay 同源。
                         _buildBlackFlickerNoticeOverlay(),
                         // 远端原盘反复缓冲时的非强制提示（建议下载到本机）。
-                        _buildRemoteDiscBufferingNoticeOverlay(),
+                        _driver.bufferingNoticeOverlay(),
                         // TODO-2838：拖拽调整字幕位置模式的顶部横幅（提示 + 「完成」退出）。
                         // 非模式态零尺寸。
                         _buildSubtitleDragAdjustBanner(),
@@ -1120,15 +1142,8 @@ extension _VideoLayout on _VideoFushiPageState {
     // transport keys here never collides / doubles with the bottom bar.
     // 沉浸锁定态由调用方传入沉浸布局的按钮（[items]），不读普通布局。
     // Apple（方案 C）：被挪进底部条 / 右上胶囊的出厂项（字幕列表）不在侧栏重复画。
-    final Set<VideoControlItem> appleMoved = _appleChrome && items == null
-        ? _appleChromePlan(_controlLayout).railsExclude
-        : const <VideoControlItem>{};
     final List<VideoControlItem> railItems =
-        items ??
-        <VideoControlItem>[
-          for (final VideoControlItem item in _slotChipItems(slot))
-            if (!appleMoved.contains(item)) item,
-        ];
+        items ?? _chromeSkin.railItems(this, slot);
     if (railItems.isEmpty) return const SizedBox.shrink();
 
     Widget buttonFor(VideoControlItem item) {
@@ -1146,8 +1161,7 @@ extension _VideoLayout on _VideoFushiPageState {
       // cs.primary + iconSize 走 _videoControlIconSize（吃 appUiScale，TODO-388/604 不变）。
       // Apple：浮在画面上的单钮是一枚透明液态玻璃圆钮（iOS 26 悬浮控件），
       // 玻璃垫在按钮背后；MD3 下玻璃层为空，仍是 TODO-635 的裸图标。
-      final Widget button = VideoGlassSurface(
-        enabled: _appleChrome,
+      final Widget button = _chromeSkin.glassSurface(
         child: FushiIconButtonControl(
           tooltip: _videoControlItemTooltip(item),
           iconSize: _videoControlIconSize,
@@ -1243,6 +1257,8 @@ extension _VideoLayout on _VideoFushiPageState {
       },
       onSeekRelative: (int seconds) =>
           unawaited(controller.seekRelative(seconds * 1000)),
+      seekSeconds: _asbConfig.seekSeconds,
+      longSeekSeconds: _asbConfig.longSeekSeconds,
     );
   }
 
@@ -1320,7 +1336,7 @@ extension _VideoLayout on _VideoFushiPageState {
                 _liveChatVisible.value,
                 // 网页档：站点 WebView 垫在画面槽最底层（随字幕列表挤窄），
                 // 见 web_source.part.dart。
-                _webMode ? _wrapWebVideoSurface(video) : video,
+                _driver.wrapVideoSurface(video),
               ),
             ),
             // BUG-1501：选集横轨打开时，底部面板之外的视频区域就是点外关闭面。
@@ -1365,6 +1381,21 @@ extension _VideoLayout on _VideoFushiPageState {
     );
   }
 
+  /// 控制条背后的顶 / 底暗化层（[_VideoChromeSkin.chromeBackdrop]）：[dimmed] =
+  /// 很淡的顶 / 底暗化（Apple）；否则是零尺寸盒（MD3 / 墨水屏）。显隐跟控制条同一个
+  /// notifier、同速淡入淡出。
+  Widget _videoChromeBackdrop({required bool dimmed}) =>
+      VideoAppleChromeBackdrop(
+        enabled: dimmed,
+        visible: _videoControlsVisible,
+        duration: _videoControlsTransitionDuration,
+        // 方案 C：底部玻璃挂在控制条子树里（与按钮同一条淡入淡出进度），这一层只剩
+        // 很淡的顶 / 底暗化。
+        capsule: null,
+        showTopScrim: _controlsDensity.showTopBar,
+        showBottomScrim: _controlsDensity.showBottomButtonBar,
+      );
+
   /// 锁 / 解锁按钮本体（带圆底，TODO-126 起的侧边锁样式）。沉浸锁定态侧栏里的锁按钮
   /// 走这里（[_buildVideoSideRailFor]）——它是沉浸态唯一常驻可点的退出口，比裸图标醒目。
   ///
@@ -1378,24 +1409,20 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 已钉）——故淡出不会让用户失去退出口。
   Widget _buildLockToggleButton({required bool locked}) {
     final ColorScheme cs = _videoChromeColorScheme(context);
-    final bool apple = _appleChrome;
+    final _VideoChromeSkin skin = _chromeSkin;
     // Apple：锁钮是一枚透明液态玻璃圆钮 + 白色字形（玻璃垫在背后，Material 圆底换成
-    // 透明只留裁切）；MD3 不变。
-    return VideoGlassSurface(
-      enabled: apple,
+    // 透明只留裁切）；MD3 带自有 surface 圆底（[_VideoChromeSkin.lockButtonColors]）。
+    final ({Color fill, Color glyph}) colors = skin.lockButtonColors(cs);
+    return skin.glassSurface(
       child: Material(
-        // 锁按钮带自有 surface 圆底（非裸压 scrim），底色 / 图标仍按主题自配对；alpha
-        // 收敛进两档制的半透明档（UI 巡检 PR-4，此前 0.55 独立一档）。
-        color: apple
-            ? Colors.transparent
-            : cs.surface.withValues(alpha: kVideoOverlayTranslucentAlpha),
+        color: colors.fill,
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: FushiIconButtonControl(
           tooltip: locked ? t.video_immersive_unlock : t.video_menu_lock,
           iconSize: _videoControlIconSize,
           // TODO-604：与左 / 右侧浮条按钮、底 / 顶栏按钮统一用主题强调色 cs.primary。
-          color: apple ? videoChromeNeutralForeground : cs.primary,
+          color: colors.glyph,
           // 状态语义（TODO-153/BUG-216）：锁住=闭锁图标、未锁=开锁图标。
           icon: FushiIcon(
             locked ? Icons.lock_outline : Icons.lock_open_outlined,
@@ -1462,7 +1489,7 @@ extension _VideoLayout on _VideoFushiPageState {
   /// 打开编辑框。开关是关的也照样显示遮布，方便先摆好再开。
   void _enterSubtitleMaskEdit() {
     _hideVideoSidePanel();
-    _subtitleMaskDraft.value = appModel.videoSubtitleMask.rect;
+    _subtitleMaskDraft.value = appModel.prefsRepo.videoSubtitleMask.rect;
     _rebuild(() => _subtitleMaskEditing = true);
   }
 
@@ -1473,8 +1500,8 @@ extension _VideoLayout on _VideoFushiPageState {
 
   void _commitSubtitleMaskRect(Rect rect) {
     unawaited(
-      appModel.setVideoSubtitleMask(
-        appModel.videoSubtitleMask.copyWith(rect: rect),
+      appModel.prefsRepo.setVideoSubtitleMask(
+        appModel.prefsRepo.videoSubtitleMask.copyWith(rect: rect),
       ),
     );
   }
@@ -1493,7 +1520,7 @@ extension _VideoLayout on _VideoFushiPageState {
         child: Theme(
           data: Theme.of(context).copyWith(colorScheme: cs),
           child: ValueListenableBuilder<VideoSubtitleMaskConfig>(
-            valueListenable: appModel.videoSubtitleMaskListenable,
+            valueListenable: appModel.prefsRepo.videoSubtitleMaskListenable,
             builder:
                 (
                   BuildContext context,
@@ -1537,7 +1564,7 @@ extension _VideoLayout on _VideoFushiPageState {
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          appModel.videoSubtitleMask.mode ==
+                          appModel.prefsRepo.videoSubtitleMask.mode ==
                                   VideoSubtitleMaskMode.smart
                               ? t.video_subtitle_mask_smart_edit_hint
                               : t.video_subtitle_mask_edit_hint,

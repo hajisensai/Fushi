@@ -45,7 +45,7 @@ void main() {
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(adminToken: 'tok');
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -56,7 +56,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     return AdminApi(
       AdminContext(

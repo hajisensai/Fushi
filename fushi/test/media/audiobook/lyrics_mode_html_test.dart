@@ -10,6 +10,7 @@ void main() {
   group('LyricsModeHtml', () {
     test('ready bridge reports the document load generation', () {
       final String html = LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[_cue(0)],
         currentIndex: 0,
         backgroundColor: 'rgba(255,255,255,1.00)',
@@ -19,7 +20,7 @@ void main() {
       );
 
       expect(html, contains('window.__fushiLyricsLoadGeneration = 0;'));
-      expect(html, contains("callHandler('onLyricsReady', 0)"));
+      expect(html, contains("fushiBridge.emit('onLyricsReady', 0)"));
     });
 
     // BUG-1815/1809: generation token 是「这份文档是不是我刚发的那一份」的唯一
@@ -30,6 +31,7 @@ void main() {
       'load generation is interpolated, not hard-coded to the default 0',
       () {
         final String html = LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0)],
           currentIndex: 0,
           loadGeneration: 7,
@@ -40,13 +42,13 @@ void main() {
         );
 
         expect(html, contains('window.__fushiLyricsLoadGeneration = 7;'));
-        expect(html, contains("callHandler('onLyricsReady', 7)"));
+        expect(html, contains("fushiBridge.emit('onLyricsReady', 7)"));
         // 两处都不得残留默认值（写死成 0 的复发形态）。
         expect(
           html,
           isNot(contains('window.__fushiLyricsLoadGeneration = 0;')),
         );
-        expect(html, isNot(contains("callHandler('onLyricsReady', 0)")));
+        expect(html, isNot(contains("fushiBridge.emit('onLyricsReady', 0)")));
       },
     );
 
@@ -54,6 +56,7 @@ void main() {
       'includes reader selection highlight styles in the standalone page',
       () {
         final String html = LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0)],
           currentIndex: 0,
           backgroundColor: 'rgba(255,255,255,1.00)',
@@ -69,6 +72,7 @@ void main() {
 
     test('current cue tap uses selection without disabling native selection', () {
       final String html = LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[_cue(0)],
         currentIndex: 0,
         backgroundColor: 'rgba(255,255,255,1.00)',
@@ -95,6 +99,7 @@ void main() {
       'lyrics tap uses raw pointer/touch (not synthesized click) for lookup',
       () {
         final String html = LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0), _cue(1)],
           currentIndex: 0,
           backgroundColor: 'rgba(255,255,255,1.00)',
@@ -126,6 +131,7 @@ void main() {
       'active cue width reserves headroom for its scale (no edge clipping)',
       () {
         final String html = LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0)],
           currentIndex: 0,
           backgroundColor: 'rgba(255,255,255,1.00)',
@@ -158,6 +164,7 @@ void main() {
       'scrollbar is themed to the cue text colour with a transparent track',
       () {
         final String html = LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0), _cue(1)],
           currentIndex: 0,
           backgroundColor: 'rgba(18,18,18,1.00)',
@@ -186,6 +193,7 @@ void main() {
       'live style update repaints the scrollbar thumb to the new text colour',
       () {
         final String html = LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0)],
           currentIndex: 0,
           backgroundColor: 'rgba(255,255,255,1.00)',
@@ -210,6 +218,7 @@ void main() {
     // carry the vertical writing-mode; vertical output must.
     test('default (horizontal) page has no vertical writing-mode', () {
       final String html = LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[_cue(0)],
         currentIndex: 0,
         backgroundColor: 'rgba(255,255,255,1.00)',
@@ -226,6 +235,7 @@ void main() {
 
     test('vertical mode emits vertical-rl writing-mode and horizontal scroll', () {
       final String html = LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[_cue(0), _cue(1)],
         currentIndex: 0,
         backgroundColor: 'rgba(255,255,255,1.00)',
@@ -264,6 +274,7 @@ void main() {
     group('vertical cue geometry', () {
       String build({required bool vertical, LyricsHtmlTheme? theme}) {
         return LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0), _cue(1)],
           currentIndex: 0,
           backgroundColor: 'rgba(255,255,255,1.00)',
@@ -401,6 +412,7 @@ void main() {
           return;
         }
         final String html = LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0)],
           currentIndex: 0,
           backgroundColor: 'rgba(255,255,255,1.00)',
@@ -433,6 +445,7 @@ void main() {
     group('over-long cue auto-shrink (TODO-1080)', () {
       String buildHtml({bool vertical = false, double fontSize = 24}) {
         return LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0), _cue(1)],
           currentIndex: 0,
           backgroundColor: 'rgba(255,255,255,1.00)',
@@ -557,6 +570,7 @@ void main() {
     group('shift / auto hover lookup parity (BUG-844)', () {
       String buildHtml() {
         return LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0), _cue(1)],
           currentIndex: 0,
           backgroundColor: 'rgba(255,255,255,1.00)',
@@ -571,10 +585,7 @@ void main() {
         // Hover lookup must live in the lyrics document itself (the reader setup
         // script is not injected here), mirroring webview.part.dart's listener.
         expect(html, contains("document.addEventListener('mousemove'"));
-        expect(
-          html,
-          contains("window.flutter_inappwebview.callHandler('onShiftHover'"),
-        );
+        expect(html, contains("window.fushiBridge.emit('onShiftHover'"));
       });
 
       test(
@@ -628,6 +639,7 @@ void main() {
     // 逐句 hover / 点击（.revealed）才显形，与视频字幕整篇遮罩语义一致。
     group('BUG-852 listening blur hides all cues (not just current)', () {
       String buildBlurHtml() => LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[_cue(0), _cue(1), _cue(2), _cue(3), _cue(4)],
         currentIndex: 2,
         backgroundColor: 'rgba(255,255,255,1.00)',

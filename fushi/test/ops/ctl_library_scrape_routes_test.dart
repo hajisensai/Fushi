@@ -63,7 +63,7 @@ void main() {
               .singleWhere(
                 (CtlRoute r) => r.method == method && r.pattern == pattern,
               )
-              .handler(
+              .invoke(
                 CtlCall(
                   method: method,
                   path: pattern,
@@ -139,13 +139,13 @@ void main() {
     expect(undone['lockedFields'], <String>['summary']);
   });
 
-  test('游戏键；clear 删行和文件；undo 快照恢复执行前状态', () async {
+  test('游戏键；clear 删行（文件归受管文件账本回收）；undo 快照恢复执行前状态', () async {
     await db.upsertGalgame(
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'G',
-        exePath: '/g/1.exe',
-        workdir: '/g',
+        exePath: rootRegistry.toStored('/g/1.exe'),
+        workdir: rootRegistry.toStored('/g'),
         addedAt: 0,
       ),
     );
@@ -171,7 +171,9 @@ void main() {
     final Map<String, Object?> cleared = await call('DELETE', 'game:g1');
     expect(cleared['cleared'], isTrue);
     expect(await db.getAllItemImages(), isEmpty);
-    expect(images.listSync().whereType<File>(), isEmpty, reason: '清除后图片文件回收');
+    // `files` 只增不改地保留（旧 CLI / AI 客户端读它）；文件由后台回收器删。
+    expect(cleared['files'], isA<int>());
+    expect(cleared['filesReclaimedAsync'], isTrue);
   });
 
   test('拒绝：视频 422、条目不存在 404、坏评分 / 坏日期 400、相对路径 400、坏图 422', () async {

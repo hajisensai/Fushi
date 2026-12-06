@@ -1,6 +1,6 @@
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +12,8 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../support/app_host_test_assembly.dart';
 
 // ── fake 库服务（与 fushi_sync_server_library_test 同款）─────────────────
 
@@ -122,10 +124,14 @@ class _FakeLibraryService implements FushiLibraryHostService {
   ) async {
     final RemoteBookProgress current =
         bookProgress[bookKey] ?? RemoteBookProgress.empty;
-    bookProgress[bookKey] = resolveBookProgressSync(
-      local: current,
-      remote: progress,
-    );
+    // 与真 host 同一判定（`putBookProgress` 即无前置条件的 `resolveRegisterWrite`）。
+    bookProgress[bookKey] = resolveRegisterWrite(
+      kBookProgressRegister,
+      current: current,
+      incoming: progress,
+      expected: null,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    ).next;
   }
 
   // ── local audio stubs ──────────────────────────────────────────────────────
@@ -240,7 +246,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
 
   // fake probe：直接返回 true，不做真实探测（server 已在运行）。
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
@@ -259,7 +265,7 @@ void main() {
 
   setUp(() async {
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_live_srv').path,
       port: 0,
       token: token,
@@ -348,7 +354,7 @@ void main() {
         FushiClientUrl(url: base, enabled: true),
       ]);
       // 故意用错误 token。
-      await repo.setFushiClientToken('wrong-token');
+      await repo.applyManualFushiClientToken('wrong-token');
 
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String u, String t) async => true,

@@ -51,7 +51,8 @@ import 'package:fushi/src/pages/implementations/home_video_page.dart'
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
-import 'package:fushi_core/fushi_core.dart' show MediaKind, VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, VideoBooksCompanion, localSubtitleSourceText, rootRegistry;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -178,11 +179,11 @@ Future<String> _seedEpisode(
     throw StateError('ffmpeg 生成 $episode 失败: ${r.failureSummary}');
   }
   final String bookUid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value('Series - $episode'),
-      videoPath: Value(videoPath),
+      videoPath: Value(rootRegistry.toStored(videoPath)),
     ),
   );
   return bookUid;
@@ -278,7 +279,7 @@ Future<T> _pumpFuture<T>(
 }
 
 Future<String?> _rowSubtitle(VideoBookRepository repo, String uid) async =>
-    (await repo.getByBookUid(uid))?.subtitleSource;
+    localSubtitleSourceText((await repo.getByBookUid(uid))?.subtitleSource);
 
 /// 焦点落进画面后按 Escape 退出播放页（逐级关前台浮层，最多 4 次）。
 Future<bool> _exitPage(WidgetTester tester) async {
@@ -328,7 +329,7 @@ void main() {
       if (!homeShown) throw StateError('主页 90s 内未出现');
       await tester.pump(const Duration(seconds: 2));
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setVideoAutoPlayNext(true);
+      await appModel.prefsRepo.setVideoAutoPlayNext(true);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory dir = _kTestRoot.isEmpty
           ? await Directory.systemTemp.createTemp('fushi_subinherit_')

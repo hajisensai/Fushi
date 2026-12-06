@@ -28,8 +28,7 @@ import 'package:fushi/src/media/video/metadata/video_local_index_rebuild.dart';
 /// - [AddLocalFolderOutcome.duplicate]：同 transport+路径的来源已存在（[sourceId] 是那一
 ///   行），没有新插入；手动添加撞上自动来源时只把它转成手动来源。
 ///
-/// [mediaKind] 取 `SourceLibraryKind` 的字符串值（`book` / `video` / `manga` /
-/// `music`）——由**当前打开的页面**决定，不从文件内容猜；唯一例外是视频来源里扫到的
+/// [kind]（`book` / `video` / `manga` / `music` 等登记种类）由**当前打开的页面**决定，不从文件内容猜；唯一例外是视频来源里扫到的
 /// 纯音频交给音乐库（`music_audio_intake.dart`，反馈 QAondMh4M5），那里登记 `music`。
 ///
 /// [recursive]：来源行的「含子文件夹」。拖放 / 来源页默认递归；音乐库收视频来源里的
@@ -51,7 +50,7 @@ import 'package:fushi/src/media/video/metadata/video_local_index_rebuild.dart';
 Future<AddLocalFolderResult> addLocalFolderAsSource({
   required FushiDatabase db,
   required BookAudiobookTranscribePort? transcribeAudiobook,
-  required String mediaKind,
+  required SourceLibraryKind kind,
   required String path,
   String videoGroupingMode = 'series',
   String? bookmark,
@@ -60,13 +59,13 @@ Future<AddLocalFolderResult> addLocalFolderAsSource({
 }) async {
   final String norm = normalizeSourceRootPath(path, transport: 'local');
   final List<MediaSourceRow> existing = await db.getMediaSourcesByKind(
-    mediaKind,
+    kind.dbValue,
   );
   final MediaSourceRow? duplicate = existing
       .where((MediaSourceRow r) => sameLocalSourceRoot(r, norm))
       .firstOrNull;
   if (autoOwnerSourceId == null) {
-    await claimLocalSourceRootAsManual(db, mediaKind, norm, duplicate);
+    await claimLocalSourceRootAsManual(db, kind, norm, duplicate);
   }
   if (duplicate != null) {
     return AddLocalFolderResult(
@@ -79,7 +78,7 @@ Future<AddLocalFolderResult> addLocalFolderAsSource({
   final int newId = await db.insertMediaSource(
     MediaSourcesCompanion(
       label: Value(defaultLabelFromRoot(norm, transport: 'local')),
-      mediaKind: Value(mediaKind),
+      mediaKind: Value(kind.dbValue),
       transport: const Value('local'),
       rootPath: Value(norm),
       configJson: sourceConfigValueForBookmark(bookmark),
@@ -116,11 +115,11 @@ bool sameLocalSourceRoot(MediaSourceRow row, String normalizedRoot) =>
 /// 都调这一个函数。只对音乐来源有意义，其余种类是空操作。
 Future<void> claimLocalSourceRootAsManual(
   FushiDatabase db,
-  String mediaKind,
+  SourceLibraryKind kind,
   String normalizedRoot,
   MediaSourceRow? duplicate,
 ) async {
-  if (mediaKind != SourceLibraryKind.music.dbValue) return;
+  if (kind != SourceLibraryKind.music) return;
   if (duplicate != null && duplicate.autoOwnerSourceId != null) {
     await db.setMediaSourceAutoOwner(duplicate.id, null);
   }
@@ -142,7 +141,7 @@ int _nextSortOrder(List<MediaSourceRow> existing) => existing.isEmpty
 /// 内，而 `MediaSources.rootPath` 的契约是「数据根之外的外部目录，迁移不改写」，所以它
 /// 只能走这里、不能登记成常驻来源。
 ///
-/// 音乐库的单文件导入也走这里：[mediaKind] = `music` 时 [path] 可以是**单个音频文件**
+/// 音乐库的单文件导入也走这里：[kind] = [SourceLibraryKind.music] 时 [path] 可以是**单个音频文件**
 /// （Rust 扫描器接受文件根，只收这一个文件；`music_audio_intake.dart`）。曲目行不挂
 /// 来源外键，临时行删掉后曲目照常留在曲库。
 ///
@@ -157,7 +156,7 @@ int _nextSortOrder(List<MediaSourceRow> existing) => existing.isEmpty
 Future<SourceScanSummary?> importLocalFolderOnceAt({
   required FushiDatabase db,
   required BookAudiobookTranscribePort? transcribeAudiobook,
-  required String mediaKind,
+  required SourceLibraryKind kind,
   required String path,
   String videoGroupingMode = 'series',
   String? bookmark,
@@ -166,12 +165,12 @@ Future<SourceScanSummary?> importLocalFolderOnceAt({
 }) async {
   final String norm = normalizeSourceRootPath(path, transport: 'local');
   final int sortOrder = _nextSortOrder(
-    await db.getMediaSourcesByKind(mediaKind),
+    await db.getMediaSourcesByKind(kind.dbValue),
   );
   final int tempId = await db.insertMediaSource(
     MediaSourcesCompanion(
       label: Value(defaultLabelFromRoot(norm, transport: 'local')),
-      mediaKind: Value(mediaKind),
+      mediaKind: Value(kind.dbValue),
       transport: const Value('local'),
       rootPath: Value(norm),
       // 带「临时行」标记：进程在扫描中途被杀时 finally 跑不到，下一次进程靠这个
@@ -205,7 +204,7 @@ Future<SourceScanSummary?> importLocalFolderOnceAt({
   // 不立项（[VideoSourceMetadataIndexer.index]），这里对无来源范围补上：建本地作品、
   // 把 `SPs` / `Menus` 里的 NCOP / PV / CM / Menu 挂到正片作品下。修前一次性导入的
   // 视频永远没有特典绑定，在系列墙上各自成卡（BUG-5418）。
-  if (mediaKind == SourceLibraryKind.video.dbValue) {
+  if (kind == SourceLibraryKind.video) {
     await indexLocalVideoScope(
       db,
       sourcelessLocalVideoScrapeScope,
