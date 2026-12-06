@@ -815,6 +815,51 @@ void main() {
       },
     );
 
+    for (final bool webtoon in <bool>[false, true]) {
+      test(
+        'a rotation re-requests only pages near the view (webtoon=$webtoon)',
+        () async {
+          // BUG-5910 同族：浏览器对显示过的页图不再懒加载，转屏 / 改窗口大小后给每张读过的页
+          // 换档，等于读过几页就立刻发几张新档图。窗口外的页只记过期，回到窗口里再换。
+          final String document = doc(fit: true);
+          final int from = document.indexOf('  var FIT_IMAGES = ');
+          final int to = document.indexOf('  function _layoutSource(page){');
+          expect(from, greaterThan(0));
+          expect(to, greaterThan(from));
+          final String section = document.substring(from, to);
+          final String script = _staleHarness
+              .replaceFirst('/*WEBTOON*/', '$webtoon')
+              .replaceFirst('/*SECTION*/', section);
+          final Directory dir = Directory.systemTemp.createTempSync(
+            'manga-fit-',
+          );
+          try {
+            final File file = File('${dir.path}/verify.js')
+              ..writeAsStringSync(script);
+            final ProcessResult result = await Process.run('node', <String>[
+              file.path,
+            ], runInShell: Platform.isWindows);
+            expect(
+              result.exitCode,
+              0,
+              reason: '${result.stdout}\n${result.stderr}',
+            );
+          } finally {
+            dir.deleteSync(recursive: true);
+          }
+        },
+      );
+    }
+
+    test('long-strip scrolling refits pages left stale by a rotation', () {
+      // 长条模式没有翻页落位（_warmNeighbours），过期页只能靠滚动停下后的 _scheduleRefit 换档；
+      // 旧条件只在放大时才排。
+      expect(
+        doc(fit: true),
+        contains('if (ZOOM > 1.01 || _staleFitPages > 0) _scheduleRefit();'),
+      );
+    });
+
     group('online pages with placeholder geometry', () {
       // 在线直读章没取到的页，payload 里是占位尺寸：按它算的 `fit=` 档与宽高比校验都是错的。
       // 这类页先挂原图，原图到了回填真实尺寸后才换降采样图；已测出尺寸的页照常直接降采样。
@@ -1071,6 +1116,69 @@ const tick=()=>new Promise(r=>setImmediate(r));
   ZOOM=1; _refitPage(page);
   decodes[4].resolve(); await tick();
   assert.equal(img.a.src, base+'&fit=2048','回到当前档后挂起的换图作废');
+})().catch(e=>{ console.error(e); process.exit(1); });
+''';
+
+const String _staleHarness = r'''
+const assert=require('node:assert/strict');
+var ZOOM=1, CURRENT=0, IS_WEBTOON=/*WEBTOON*/;
+const window={innerWidth:800,innerHeight:1200,devicePixelRatio:2};
+const decodes=[];
+class Image {
+  constructor(){ this.src=''; }
+  decode(){ return new Promise((resolve)=>{ decodes.push({src:this.src,resolve}); }); }
+}
+function makePage(spread, top){
+  const base='https://manga.local/img/p'+spread+'.jpg?v=1';
+  const img={a:{'data-src':base}, sets:0, complete:false, naturalWidth:0, decoding:'async',
+    getAttribute(k){ return k in this.a ? this.a[k] : null; },
+    setAttribute(k,v){ this.a[k]=String(v); this.sets++; }};
+  return {base, img, top, dataset:{pw:'1000'}, __fitScale:0.4,
+    getAttribute(k){ return k==='data-spread' ? String(spread) : null; },
+    querySelector(){ return img; },
+    getBoundingClientRect(){ return {top:this.top,bottom:this.top+1000}; }};
+}
+// 分页：当前跨页 0，跨页 9 在窗口外。长条：near 在视口里，far 在下方五屏外。
+const near=makePage(0, 0), far=makePage(9, 6000);
+const document={querySelectorAll(){ return [near, far]; }};
+/*SECTION*/
+const tick=()=>new Promise(r=>setImmediate(r));
+(async()=>{
+  // 窗口外、还没有画面的页照常挂 src（交给懒加载），不算过期。
+  _refitPage(near); _refitPage(far);
+  assert.equal(near.img.a.src, near.base+'&fit=896');
+  assert.equal(far.img.a.src, far.base+'&fit=896','没有画面的页直接挂 src');
+  assert.equal(_staleFitPages, 0);
+  for (const p of [near, far]) { p.img.complete=true; p.img.naturalWidth=896; }
+  // 转屏：排版缩放变了。
+  near.__fitScale=0.8; far.__fitScale=0.8;
+  _refitPage(near); _refitPage(far);
+  assert.equal(decodes.length, 1, '只有窗口内的页预取新档');
+  assert.equal(decodes[0].src, near.base+'&fit=1664');
+  assert.equal(far.img.a.src, far.base+'&fit=896', '窗口外已有画面的页不换档');
+  assert.equal(far.img.sets, 1);
+  assert.equal(far.__fitStale, true);
+  assert.equal(_staleFitPages, 1);
+  _refitPage(far);
+  assert.equal(_staleFitPages, 1, '重复排换档不重复计数');
+  decodes[0].resolve(); await tick();
+  assert.equal(near.img.a.src, near.base+'&fit=1664');
+  // 过期页回到窗口里：换成新档（预取解码后再换），计数清零。
+  if (IS_WEBTOON) far.top=600; else CURRENT=9;
+  _refitPage(far);
+  assert.equal(decodes.length, 2);
+  assert.equal(decodes[1].src, far.base+'&fit=1664');
+  assert.equal(far.__fitStale, false);
+  assert.equal(_staleFitPages, 0);
+  decodes[1].resolve(); await tick();
+  assert.equal(far.img.a.src, far.base+'&fit=1664');
+  // 窗口外的页缩回原档（又转回来）同样只记过期；档位恰好回到在屏那张时不算过期。
+  if (IS_WEBTOON) far.top=6000; else CURRENT=0;
+  far.__fitScale=0.4; _refitPage(far);
+  assert.equal(_staleFitPages, 1);
+  far.__fitScale=0.8; _refitPage(far);
+  assert.equal(far.__fitStale, false, '想要的档就是在屏那张：不过期');
+  assert.equal(_staleFitPages, 0);
 })().catch(e=>{ console.error(e); process.exit(1); });
 ''';
 

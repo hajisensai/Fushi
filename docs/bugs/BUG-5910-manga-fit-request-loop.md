@@ -18,13 +18,18 @@
   `_layoutSourceBox` / `_refitPage` 都先过这道门；初次布局改为 `_layoutPagesWhenReady()`，0×0 时延后到第一次真实 resize 再做；
   页图在 HTML 里一律只写 `data-src`、从不写 `src`（流式页也一样），由脚本在有尺寸后决定挂原图还是降采样图；
   `_fitWidthFor` 算不出正宽度时不再退回原图，而是等下一次布局。
+  同族（转屏 / 改窗口大小）：浏览器对显示过的页图不再懒加载，改 `src` 立刻去取，旧实现转屏时给每张读过的页各发一张
+  新档图（读 40 跨页后转屏 48 张）。现在预热窗口（分页 ±2 跨页、长条视口上下各一屏，`_pageInWarmWindow`）外已有
+  画面的页不换档，记成过期（`__fitStale` / `_staleFitPages`），翻页落位或长条滚动停下时回到窗口再换（同场景转屏 5 张，
+  翻回去的页按新尺寸重取）。
 - **[x] ② 已加自动化测试** — `fushi/test/media/manga/manga_page_fit_test.dart`：
   「a document parsed at 0×0 requests nothing until the real size」（enhanced 开 / 关两组）与
   「the zero-viewport gate also covers the no-downscale document」：0×0 下不挂任何页图、计时器不换图；resize 到真实尺寸后每页只请求一次
   降采样图；再 0×0 → 原尺寸不重复请求。旧脚本在「0×0 下不挂任何页图」处红，新脚本绿。另改了 pending 页 / 未知比例页 / 无尺寸页断言，
   `manga_overlay_html_test.dart` 断言 HTML 里没有 `<img src=`。
+  转屏同族：「a rotation re-requests only pages near the view」（分页 / 长条两组）与
+  「long-strip scrolling refits pages left stale by a rotation」，旧脚本上红。
 - **备注**：修复后在真机（develop + 本修复的调试包）上开阅读器 9 次 + 切换画质增强：0 张原图，每次 6～10 张降采样图，Java 堆 ≤ 32 MB，
   无崩溃；剩下的几秒黑屏是调试包 JIT 生成 0.5 MB 文档本身慢（release 约 1 s）。
   同提交系列另加了崩溃报告内存采样里的 Java 堆指标（`java_heap_probe.dart`），以后此类 OOM 能在报告里直接看到 Java 堆。
-  同族未做：旋转 / resize 时 `_scheduleRefit` 会给所有已加载页（非 lazy 的 `new Image()` 预取）各请求一张新尺寸图，读过很多页后旋转
-  会有一波集中请求，另行提议。
+  转屏同族的修复只在无头 Edge（Chromium，读 40 跨页后转屏、再翻回 10 跨页）上验过，没有上真机。

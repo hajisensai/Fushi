@@ -1467,6 +1467,20 @@ String _mangaGestureJs({
     var r = page.getBoundingClientRect();
     return r.bottom > 0 && r.top < window.innerHeight;
   }
+  // 预热窗口（BUG-5910 同族）：分页模式下当前跨页 ±WARM_RADIUS（_warmNeighbours 提成
+  // eager 的那几页），长条模式下视口上下各一屏。窗口外已有画面的页转屏 / 改窗口大小后不换档，
+  // 记成过期（__fitStale，计数 _staleFitPages），回到窗口里再换——不然转屏时
+  // _scheduleRefit 给每张读过的页各发一张新档图，又是一波在途回复堆在 Java 堆里。
+  var WARM_RADIUS = 2;
+  var _staleFitPages = 0;
+  function _pageInWarmWindow(page){
+    if (IS_WEBTOON) {
+      var r = page.getBoundingClientRect();
+      var h = window.innerHeight;
+      return r.bottom > -h && r.top < 2 * h;
+    }
+    return Math.abs(Number(page.getAttribute('data-spread')) - CURRENT) <= WARM_RADIUS;
+  }
   function _fitWidthFor(page){
     var pw = Number(page.dataset.pw) || 0;
     var scale = page.__fitScale || 0;
@@ -1533,6 +1547,16 @@ String _mangaGestureJs({
       next = base + (base.indexOf('?') < 0 ? '?' : '&') + '$kMangaFitQueryParam=' + width + FIT_HQ +
           (FIT_TEXT_GAMMA ? '&$kMangaFitTextBoxQueryParam=' + (page.getAttribute('data-tb') || '0') : '');
     }
+    // 预热窗口外、已经有画面的页不换档（BUG-5910 同族）：只记一笔过期，等它回到窗口里
+    // （翻页的 _warmNeighbours / 长条滚动）再换。浏览器对显示过的页图不再懒加载，改它的
+    // src 会立刻去取：读过一百页后转屏，每张读过的页都会各取一张新档图。
+    var stale = !_pageInWarmWindow(page) && img.naturalWidth > 0 &&
+        !!img.getAttribute('src') && img.getAttribute('src') !== next;
+    if (stale !== !!page.__fitStale) {
+      page.__fitStale = stale;
+      _staleFitPages += stale ? 1 : -1;
+    }
+    if (stale) return;
     _swapPageSrc(img, next);
   }
   // 换掉正在显示的页图（BUG-5351）：缩放档变了（双击放大 / 缩回后 200ms 的 _scheduleRefit）
@@ -2142,9 +2166,10 @@ String _mangaGestureJs({
   // 一块空白，松手动画里再补解码掉帧。每次落位都把 ±2 跨页提成 eager 并请求
   // 异步解码（decode() 只排队、不阻塞主线程）。
   function _warmNeighbours(target){
-    // 落到新跨页：旧的当前页退回 1 档，新的当前页按缩放档取图。
+    // 落到新跨页：旧的当前页退回 1 档，新的当前页按缩放档取图；转屏后积下的
+    // 过期页（_refitPage 的 __fitStale）进了预热窗口也在这一轮换档。
     _scheduleRefit();
-    for (var d = -2; d <= 2; d++) {
+    for (var d = -WARM_RADIUS; d <= WARM_RADIUS; d++) {
       var imgs = document.querySelectorAll(
         '.manga-page[data-spread="'+(target + d)+'"] img');
       for (var i = 0; i < imgs.length; i++) {
@@ -4072,8 +4097,9 @@ String _mangaGestureJs({
               LAST_VISIBLE_PAGES.indexOf(index) < 0;
         });
         LAST_VISIBLE_PAGES = visiblePages;
-        // 放大状态下滚进视口的页换缩放档、滚出去的退回 1 档（BUG-4704）。
-        if (ZOOM > 1.01) _scheduleRefit();
+        // 放大状态下滚进视口的页换缩放档、滚出去的退回 1 档（BUG-4704）；转屏后积下的
+        // 过期页滚回预热窗口时换成新档（BUG-5910 同族）。
+        if (ZOOM > 1.01 || _staleFitPages > 0) _scheduleRefit();
         b.callHandler('onMangaScroll', JSON.stringify({ fraction: fraction, topPage: topPage, visiblePages: visiblePages }));
       }, 120);
     }, {passive: true});
