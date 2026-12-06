@@ -25,6 +25,8 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
+    show videoDiscoveryScrapeConfig;
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
