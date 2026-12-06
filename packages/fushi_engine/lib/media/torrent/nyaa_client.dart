@@ -11,6 +11,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/anime_release_descriptor.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';
+import 'package:fushi_engine/media/torrent/torrent_episode_scope.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 
@@ -147,10 +148,12 @@ class NyaaTorrent {
   /// 合集集号区间（如 `01-12` → `(1, 12)`）；非合集为 null。见 [parseNyaaEpisodeRange]。
   (int, int)? get episodeRange => parseNyaaEpisodeRange(title);
 
-  /// 是否合集（batch）：识别出集号区间，或标题含 `batch` 且无单集号。
-  bool get isBatch =>
-      episodeRange != null ||
-      (title.toLowerCase().contains('batch') && episode == null);
+  /// 标题的集数身份（单集 / 区间 / 整季包 / 无集数），全仓唯一判据见
+  /// [torrentEpisodeScopeOfTitle]。
+  TorrentEpisodeScope get episodeScope => torrentEpisodeScopeOfTitle(title);
+
+  /// 是否合集：集号区间或整季包（[TorrentEpisodeScope.isPack]）。
+  bool get isBatch => episodeScope.isPack;
 
   /// 标题的结构化资源规格；每次访问都由纯函数解析，不持有额外状态。
   AnimeReleaseDescriptor get releaseDescriptor =>

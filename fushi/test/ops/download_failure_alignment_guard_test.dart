@@ -18,8 +18,9 @@ import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
 
 import 'package:fushi/src/ops/ctl_download_job_routes.dart';
-import 'package:fushi/src/ops/ctl_video_routes.dart';
+import 'package:fushi/src/ops/ctl_video_discovery_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 
 import '../helpers/dart_decl_ast.dart';
 
@@ -160,15 +161,10 @@ void main() {
       for (final FushiOp op in pipelineOps) {
         expect(mapsDownloadFailures(op.route), isTrue, reason: op.id);
       }
-      final CtlRoute acquire =
-          buildVideoCtlRoutes(
-            OpContext(ref: _NoRef(), focusMainWindow: () async {}),
-          ).singleWhere(
-            (CtlRoute r) =>
-                r.method == 'POST' &&
-                r.pattern == '/api/admin/video/discovery/acquire',
-          );
-      expect(mapsDownloadFailures(acquire), isTrue);
+      final FushiOp acquire = buildVideoDiscoveryOps(
+        OpDescribeKit(OpContext(ref: _NoRef(), focusMainWindow: () async {})),
+      ).singleWhere((FushiOp op) => op.decl == VideoDiscoveryOps.acquire);
+      expect(mapsDownloadFailures(acquire.route), isTrue);
     });
   });
 
