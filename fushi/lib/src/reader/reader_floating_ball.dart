@@ -65,6 +65,15 @@ const double kReaderFloatingBallMinTouchTarget = 48;
 /// 洞里没有网页像素，半透明的球透出的是黑底，所以那一档收起态也画成不透明。
 const double kReaderFloatingBallIdleOpacity = 0.42;
 
+/// 用户可调的球径范围（dp，设置 → 悬浮球 → 大小；出厂 [kReaderFloatingBallSize]）。
+/// 下限 40：再小命中区低于可点最小尺寸的八成，手指够不着。
+const double kReaderFloatingBallMinSize = 40;
+const double kReaderFloatingBallMaxSize = 80;
+
+/// 用户可调的收起态不透明度范围（出厂 [kReaderFloatingBallIdleOpacity]）。
+const double kReaderFloatingBallMinIdleOpacity = 0.2;
+const double kReaderFloatingBallMaxIdleOpacity = 1.0;
+
 /// 动作按钮登记挖洞时的内收量：抗锯齿边 + 按下缩放（[FushiMotion.pressScale]）让出的
 /// 半圈，洞始终落在按下后仍不透明的圆面里。
 const double kReaderFloatingBallButtonRegionInset =
@@ -281,8 +290,16 @@ class ReaderFloatingBall extends StatefulWidget {
     this.foregroundColor,
     this.animate = true,
     this.showLabels = true,
+    this.ballSize = kReaderFloatingBallSize,
+    this.idleOpacity = kReaderFloatingBallIdleOpacity,
     super.key,
   });
+
+  /// 球径（dp）；展开按钮的大小不随它变。
+  final double ballSize;
+
+  /// 收起态不透明度；展开 / 拖动 / 底层合成时仍是 1。
+  final double idleOpacity;
 
   /// 阅读正文视口在 Stack 坐标系里的矩形（扣掉 chrome / 系统 inset）。
   final Rect viewport;
@@ -433,6 +450,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
     dock: _dock,
     verticalFraction: _fraction,
     actionCount: widget.actions.length,
+    ballSize: widget.ballSize,
     labelReach: _labelWidths.isEmpty
         ? 0
         : _labelWidths.reduce((double a, double b) => math.max(a, b)),
@@ -517,6 +535,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
       dock: _dock,
       verticalFraction: _fraction,
       actionCount: n,
+      ballSize: widget.ballSize,
     );
     if (bare.columnCount != 1) return const <double>[];
     final double available =
@@ -785,8 +804,7 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
   }) {
     final double opacity = dragging || underlay
         ? 1
-        : kReaderFloatingBallIdleOpacity +
-              (1 - kReaderFloatingBallIdleOpacity) * progress;
+        : widget.idleOpacity + (1 - widget.idleOpacity) * progress;
     return Opacity(
       opacity: opacity,
       // container：球必须自成一个语义节点。不设时这条标注会往上冒、并进包住整个

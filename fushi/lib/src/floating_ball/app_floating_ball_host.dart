@@ -2095,6 +2095,8 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
               verticalFraction: prefs.floatingBallVerticalFraction,
               animate: !appModel.themeNotifier.einkMode,
               showLabels: prefs.floatingBallShowLabels,
+              ballSize: prefs.floatingBallSize,
+              idleOpacity: prefs.floatingBallIdleOpacity,
               onDockChanged: (ReaderFloatingBallDock dock, double fraction) {
                 unawaited(prefs.setFloatingBallPosition(dock.id, fraction));
               },
