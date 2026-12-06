@@ -63,6 +63,139 @@ final class _OrganizedVideoImport {
     final MediaSourceRow? source = scope.source;
     final List<VideoDownloadJobFileRow> allRows = await _pipeline.database
         .getVideoDownloadJobFiles(job.jobId);
+    // 发布载荷形态由整理阶段认定（[ReleasePayload]），这里只按它分流。
+    final ReleasePayload payload = _pipeline._releasePayloadOf(job);
+    // 整盘落位的原盘（BUG-4245）：按盘入库，不当散装视频逐文件建条目。
+    final List<VideoDownloadJobDisc> discs = scope.importsDiscs
+        ? videoDownloadJobDiscs(allRows)
+        : const <VideoDownloadJobDisc>[];
+    final ({
+      List<VideoDownloadJobFileRow> files,
+      int? collectionId,
+      Set<String> bookUids,
+    })
+    loose = await _admitLooseVideos(
+      job,
+      scope,
+      allRows,
+      payload,
+      hasDiscs: discs.isNotEmpty,
+    );
+    final List<VideoDownloadJobFileRow> files = loose.files;
+    final int? collectionId = loose.collectionId;
+    if (job.importedEarlyAt != null) {
+      await _recheckEarlyImportedFingerprints(job, loose.bookUids);
+    }
+    final _DiscImportOutcome discOutcome = await _importDiscs(discs, source);
+    _pipeline._ensureLeaseHeld();
+    final int now = _pipeline._now().millisecondsSinceEpoch;
+    for (final int fileId in <int>{
+      for (final VideoDownloadJobFileRow file in files) file.id,
+      for (final VideoDownloadJobDisc disc in discs) ...disc.fileIds,
+    }) {
+      await _pipeline.database.updateVideoDownloadJobFile(
+        fileId,
+        VideoDownloadJobFilesCompanion(
+          status: const Value<String>(VideoDownloadJobFileStatus.imported),
+          updatedAt: Value<int>(now),
+        ),
+      );
+    }
+    if (discOutcome.failed.isNotEmpty) {
+      // IFO 两份都坏的 DVD：盘已原样落位，但读不出标题、进不了库。显式报出来，
+      // 不当成完成（其余盘与散装视频已入库，重放时幂等）。
+      throw VideoDownloadPipelineActionRequired(
+        'Downloaded DVD could not be read: ${discOutcome.failed.join('; ')}',
+      );
+    }
+    if (collectionId != null) {
+      await _pipeline.database.updateVideoDownloadJob(
+        job.jobId,
+        VideoDownloadJobsCompanion(
+          collectionId: Value<int?>(collectionId),
+          updatedAt: Value<int>(now),
+        ),
+      );
+    }
+    _pipeline.database.notifyVideoLibraryChanged();
+    if (source != null) await _handOffReleaseAudio(source, allRows, job.jobId);
+    // 已确认的 MAL/TMDB 身份直接刮削；无身份作品留给媒体库自动识别或人工确认。
+    // 什么都没进库（只有 BD 镜像 / 读不出标题的半张盘：文件原样落位、不入库，
+    // BUG-4245）时也没有可刮的作品，任务按「已落位、未入库」完成。
+    if (!scope.continuesToScrape ||
+        videoDownloadJobConfirmedLookup(job) == null ||
+        (!payload.hasLooseVideos && !discOutcome.anyImported)) {
+      if (!payload.hasLooseVideos && !discOutcome.anyImported) {
+        engineLog.log(
+          'VideoDownloadPipeline',
+          'Job ${job.jobId}: disc payload placed but not imported '
+              '(${discOutcome.unreadable.join(', ')})',
+        );
+      }
+      await _pipeline._cleanup.complete(job, completedAt: now);
+      return;
+    }
+    await _pipeline._advance(job, VideoDownloadJobStage.scrape, nowAt: now);
+  }
+
+  /// 边下边播（[_LibraryVideoStages.importWhileDownloading]）：下载途中把已落位的散装
+  /// 视频提前入库（散装剧集 → 任务合集、并列作品 → 按目录合集、电影 → 单本）。没下到
+  /// 的集在库里显示缺失、下完自然可播。
+  ///
+  /// 与下完后的 [importOrganizedVideos] 共用入库主体（[_admitLooseVideos]，同路径复用，
+  /// 下完那次幂等），但这里只建条目：原盘没下完读不出标题（只有原盘的载荷在整理落位
+  /// 之前就被拒绝，见 [_LibraryVideoStages._materialize]；混在散装里的盘留到下完再入）、
+  /// 发布音频不交接、文件行不写 imported、不推进阶段。
+  Future<void> admitWhileDownloading(
+    VideoDownloadJobRow job,
+    _OrganizedVideoImportScope scope,
+  ) async {
+    final ReleasePayload payload = _pipeline._releasePayloadOf(job);
+    final ({
+      List<VideoDownloadJobFileRow> files,
+      int? collectionId,
+      Set<String> bookUids,
+    })
+    loose = await _admitLooseVideos(
+      job,
+      scope,
+      await _pipeline.database.getVideoDownloadJobFiles(job.jobId),
+      payload,
+      hasDiscs: false,
+    );
+    _pipeline._ensureLeaseHeld();
+    final int? collectionId = loose.collectionId;
+    if (collectionId != null) {
+      await _pipeline.database.updateVideoDownloadJob(
+        job.jobId,
+        VideoDownloadJobsCompanion(
+          collectionId: Value<int?>(collectionId),
+          updatedAt: Value<int>(_pipeline._now().millisecondsSinceEpoch),
+        ),
+      );
+    }
+    _pipeline.database.notifyVideoLibraryChanged();
+  }
+
+  /// 入库主体：已落位的散装视频（`kind: 'video'` 且有最终路径）建 / 复用条目与合集，
+  /// 再把已装好的字幕挂上。返回参与入库的文件行、任务合集 id 与落成的条目 uid（含同包
+  /// 并列作品）。没有可入的（载荷说有散装却一个都没落位，或只有原盘而 [hasDiscs] 为
+  /// false）时报需处理。
+  Future<
+    ({
+      List<VideoDownloadJobFileRow> files,
+      int? collectionId,
+      Set<String> bookUids,
+    })
+  >
+  _admitLooseVideos(
+    VideoDownloadJobRow job,
+    _OrganizedVideoImportScope scope,
+    List<VideoDownloadJobFileRow> allRows,
+    ReleasePayload payload, {
+    required bool hasDiscs,
+  }) async {
+    final MediaSourceRow? source = scope.source;
     final List<VideoDownloadJobFileRow> files =
         allRows
             .where(
@@ -71,18 +204,13 @@ final class _OrganizedVideoImport {
             )
             .toList()
           ..sort(VideoDownloadPipelineService._compareJobFiles);
-    // 发布载荷形态由整理阶段认定（[ReleasePayload]），这里只按它分流。
-    final ReleasePayload payload = _pipeline._releasePayloadOf(job);
-    // 整盘落位的原盘（BUG-4245）：按盘入库，不当散装视频逐文件建条目。
-    final List<VideoDownloadJobDisc> discs = scope.importsDiscs
-        ? videoDownloadJobDiscs(allRows)
-        : const <VideoDownloadJobDisc>[];
-    if (payload.hasLooseVideos ? files.isEmpty : discs.isEmpty) {
+    if (payload.hasLooseVideos ? files.isEmpty : !hasDiscs) {
       throw const VideoDownloadPipelineActionRequired(
         'No organized video files are available for import',
       );
     }
     final Map<int, String> bookUidByFileId = <int, String>{};
+    List<String> siblingUids = const <String>[];
     int? collectionId;
     if (!payload.hasLooseVideos) {
       // 只有原盘：没有散装视频要建条目、也没有任务合集。
@@ -132,7 +260,7 @@ final class _OrganizedVideoImport {
           result: result,
         );
       }
-      await _importSiblingWorks(<VideoDownloadJobFileRow>[
+      siblingUids = await _importSiblingWorks(<VideoDownloadJobFileRow>[
         for (final VideoDownloadJobFileRow file in files)
           if (payload.isSiblingWork(file)) file,
       ], source);
@@ -206,56 +334,35 @@ final class _OrganizedVideoImport {
         );
       }
     }
-    final _DiscImportOutcome discOutcome = await _importDiscs(discs, source);
+    return (
+      files: files,
+      collectionId: collectionId,
+      bookUids: <String>{...bookUidByFileId.values, ...siblingUids},
+    );
+  }
+
+  /// 提前入库（边下边播）过的任务下完入库后，按完整文件改正这些条目的内容指纹
+  /// （[recheckVideoContentFingerprints]）：提前入库新建条目时文件还没下完，记下的是半截
+  /// 内容与当时的大小 / 修改时刻，下完这次同路径复用、入库本身不重算。指纹只是搬家
+  /// 证据，失败只记日志、不让任务卡住。
+  Future<void> _recheckEarlyImportedFingerprints(
+    VideoDownloadJobRow job,
+    Set<String> bookUids,
+  ) async {
+    if (bookUids.isEmpty) return;
+    try {
+      await recheckVideoContentFingerprints(_pipeline.database, bookUids);
+    } on DatabaseWorkCancelledException {
+      rethrow;
+    } on Object catch (error, stack) {
+      engineLog.log(
+        'VideoDownloadPipeline',
+        'Job ${job.jobId}: content fingerprint recheck after early import '
+            'failed: $error',
+        stack,
+      );
+    }
     _pipeline._ensureLeaseHeld();
-    final int now = _pipeline._now().millisecondsSinceEpoch;
-    for (final int fileId in <int>{
-      for (final VideoDownloadJobFileRow file in files) file.id,
-      for (final VideoDownloadJobDisc disc in discs) ...disc.fileIds,
-    }) {
-      await _pipeline.database.updateVideoDownloadJobFile(
-        fileId,
-        VideoDownloadJobFilesCompanion(
-          status: const Value<String>(VideoDownloadJobFileStatus.imported),
-          updatedAt: Value<int>(now),
-        ),
-      );
-    }
-    if (discOutcome.failed.isNotEmpty) {
-      // IFO 两份都坏的 DVD：盘已原样落位，但读不出标题、进不了库。显式报出来，
-      // 不当成完成（其余盘与散装视频已入库，重放时幂等）。
-      throw VideoDownloadPipelineActionRequired(
-        'Downloaded DVD could not be read: ${discOutcome.failed.join('; ')}',
-      );
-    }
-    if (collectionId != null) {
-      await _pipeline.database.updateVideoDownloadJob(
-        job.jobId,
-        VideoDownloadJobsCompanion(
-          collectionId: Value<int?>(collectionId),
-          updatedAt: Value<int>(now),
-        ),
-      );
-    }
-    _pipeline.database.notifyVideoLibraryChanged();
-    if (source != null) await _handOffReleaseAudio(source, allRows, job.jobId);
-    // 已确认的 MAL/TMDB 身份直接刮削；无身份作品留给媒体库自动识别或人工确认。
-    // 什么都没进库（只有 BD 镜像 / 读不出标题的半张盘：文件原样落位、不入库，
-    // BUG-4245）时也没有可刮的作品，任务按「已落位、未入库」完成。
-    if (!scope.continuesToScrape ||
-        videoDownloadJobConfirmedLookup(job) == null ||
-        (!payload.hasLooseVideos && !discOutcome.anyImported)) {
-      if (!payload.hasLooseVideos && !discOutcome.anyImported) {
-        engineLog.log(
-          'VideoDownloadPipeline',
-          'Job ${job.jobId}: disc payload placed but not imported '
-              '(${discOutcome.unreadable.join(', ')})',
-        );
-      }
-      await _pipeline._cleanup.complete(job, completedAt: now);
-      return;
-    }
-    await _pipeline._advance(job, VideoDownloadJobStage.scrape, nowAt: now);
   }
 
   /// 任务落位的原盘入库（BUG-4245）：与来源扫描器同一个 [DiscLibraryImporter]，
@@ -301,11 +408,12 @@ final class _OrganizedVideoImport {
   /// 重命名」同口径），**不进**任务作品的合集，也不挂任务身份——它们的规范身份
   /// 留给媒体库的自动识别 / 人工确认，任务的刮削只认任务合集。行状态由调用方
   /// 与本作分集一起标 imported。
-  Future<void> _importSiblingWorks(
+  Future<List<String>> _importSiblingWorks(
     List<VideoDownloadJobFileRow> siblings,
     MediaSourceRow? source,
   ) async {
-    if (siblings.isEmpty) return;
+    if (siblings.isEmpty) return const <String>[];
+    final List<String> uids = <String>[];
     final Map<String, List<VideoDownloadJobFileRow>> byDirectory =
         <String, List<VideoDownloadJobFileRow>>{};
     for (final VideoDownloadJobFileRow row in siblings) {
@@ -326,21 +434,24 @@ final class _OrganizedVideoImport {
                 p.basename(storedPathNamingText(b.finalAbsolutePath!)),
               ),
         );
-      await VideoLibraryIntake(_pipeline.database).admitSplitPlaylist(
-        collectionName: p.basename(group.key),
-        entries: <PlaylistEntry>[
-          for (final VideoDownloadJobFileRow row in rows)
-            PlaylistEntry(
-              title: p.basenameWithoutExtension(
-                storedPathNamingText(row.finalAbsolutePath!),
-              ),
-              path: rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
-            ),
-        ],
-        sourceId: source?.id,
-        reuseExistingPaths: true,
-      );
+      final SplitPlaylistImportResult result =
+          await VideoLibraryIntake(_pipeline.database).admitSplitPlaylist(
+            collectionName: p.basename(group.key),
+            entries: <PlaylistEntry>[
+              for (final VideoDownloadJobFileRow row in rows)
+                PlaylistEntry(
+                  title: p.basenameWithoutExtension(
+                    storedPathNamingText(row.finalAbsolutePath!),
+                  ),
+                  path: rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+                ),
+            ],
+            sourceId: source?.id,
+            reuseExistingPaths: true,
+          );
+      uids.addAll(result.episodeUids);
     }
+    return uids;
   }
 
   /// 把一条任务随发布的纯音频交给音乐库（[VideoDownloadPipelineHooks.releaseAudio]）。没有钩子 / 没有

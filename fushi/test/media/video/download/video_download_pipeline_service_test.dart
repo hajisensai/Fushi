@@ -46,6 +46,7 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
+import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
@@ -5630,6 +5631,403 @@ void main() {
       expect(
         (await environment.database.getVideoDownloadJobFiles(jobId)).length,
         4,
+      );
+    });
+  });
+
+  group('importWhileDownloading（边下边播，design-b3-n1-play-while-dl）', () {
+    List<TorrentFileEntry> episodeFiles() => <TorrentFileEntry>[
+      const TorrentFileEntry(
+        name: 'Show/EP01.mkv',
+        size: 4,
+        progress: 1,
+        index: 0,
+      ),
+      const TorrentFileEntry(
+        name: 'Show/EP02.mkv',
+        size: 4,
+        progress: 0.2,
+        index: 1,
+      ),
+    ];
+
+    Future<_PipelineEnvironment> createEnvironment(
+      _FakeDetailTorrentBackend backend,
+    ) async {
+      late _PipelineEnvironment environment;
+      late Directory downloadDirectory;
+      environment = await _PipelineEnvironment.create(
+        backend: backend,
+        backendResolver: (_) async => VideoDownloadBackendBinding(
+          backend: backend,
+          identity: _expectedIdentity,
+          pathMappings: <VideoDownloadPathMapping>[
+            VideoDownloadPathMapping(
+              remoteRoot: '/downloads',
+              localRoot: downloadDirectory.path,
+            ),
+            VideoDownloadPathMapping(
+              remoteRoot: '/media',
+              localRoot: environment.root.path,
+            ),
+          ],
+        ),
+      );
+      downloadDirectory = Directory(p.join(environment.root.path, 'incoming'));
+      await downloadDirectory.create(recursive: true);
+      return environment;
+    }
+
+    test('下载途中整理 + 入库并写标记，任务留在下载阶段；下完认领已落位文件、照常走完', () async {
+      final _FakeDetailTorrentBackend backend = _FakeDetailTorrentBackend(
+        snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.6)],
+        files: episodeFiles(),
+      );
+      final _PipelineEnvironment environment = await createEnvironment(backend);
+      addTearDown(environment.close);
+      const String jobId = 'early-job';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.download,
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+      final VideoDownloadJobRow before = (await environment.database
+          .getVideoDownloadJob(jobId))!;
+      expect(videoDownloadJobCanImportWhileDownloading(before), isTrue);
+
+      expect(
+        await environment.service.importWhileDownloading(jobId),
+        VideoDownloadEarlyImport.imported,
+      );
+
+      // 请求在下载阶段的租约里处理完，本轮照常释放、等下一轮观察。
+      final VideoDownloadJobRow early = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.claimedBy == null && row.nextAttemptAt != null,
+      );
+      expect(early.importedEarlyAt, isNotNull);
+      expect(early.stage, VideoDownloadJobStage.download);
+      expect(early.lifecycle, VideoDownloadJobLifecycle.active);
+      expect(
+        videoDownloadJobCanImportWhileDownloading(early),
+        isFalse,
+        reason: '入过一次之后不再提供入口',
+      );
+      expect(backend.renamedIndexes..sort(), <int>[0, 1]);
+      final List<VideoDownloadJobFileRow> placed = await environment.database
+          .getVideoDownloadJobFiles(jobId);
+      expect(placed, hasLength(2));
+      for (final VideoDownloadJobFileRow row in placed) {
+        expect(row.kind, 'video');
+        expect(row.finalAbsolutePath, isNotNull);
+        expect(
+          row.status,
+          VideoDownloadJobFileStatus.downloading,
+          reason: '文件还没下完，状态不提前写成已整理 / 已入库',
+        );
+      }
+      expect(
+        (await environment.database.allVideoBooks()).length,
+        2,
+        reason: '没下完的集也先入库（库里显示缺失）',
+      );
+
+      // 下载途中文件只有半截：来源扫描的补算（或提前入库当场）记下的是半截内容的指纹。
+      final DateTime halfWrittenAt = DateTime(2026, 1, 1);
+      for (final VideoDownloadJobFileRow row in placed) {
+        final File file = File(
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+        );
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(<int>[1, 2]);
+        await file.setLastModified(halfWrittenAt);
+      }
+      await backfillVideoContentFingerprints(environment.database);
+      for (final VideoBookRow book
+          in await environment.database.allVideoBooks()) {
+        expect(
+          (await environment.database.videoContentFingerprintOf(
+            book.bookUid,
+          ))?.fileSizeBytes,
+          2,
+        );
+      }
+
+      // 后端下完：文件已在提前整理落的位置（真实后端里种子一直写在那儿）。
+      for (final VideoDownloadJobFileRow row in placed) {
+        final File file = File(
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+        );
+        await file.writeAsBytes(<int>[1, 2, 3, 4]);
+        await file.setLastModified(DateTime(2026, 1, 2));
+      }
+      backend.snapshots[0] = _completeSnapshot();
+      final int renamesBefore = backend.renamedIndexes.length;
+      await environment.database.updateVideoDownloadJob(
+        jobId,
+        const VideoDownloadJobsCompanion(nextAttemptAt: Value<int?>(null)),
+      );
+      environment.service.wake();
+      final VideoDownloadJobRow done = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.lifecycle != VideoDownloadJobLifecycle.active,
+      );
+      expect(
+        done.lifecycle,
+        VideoDownloadJobLifecycle.completed,
+        reason: '${done.lastError}',
+      );
+      expect(
+        backend.renamedIndexes.length,
+        renamesBefore,
+        reason: '整理阶段认领已落位文件，不重算计划再改名',
+      );
+      expect(
+        (await environment.database.allVideoBooks()).length,
+        2,
+        reason: '下完那次入库同路径复用，不重复建条目',
+      );
+      for (final VideoDownloadJobFileRow row
+          in await environment.database.getVideoDownloadJobFiles(jobId)) {
+        expect(row.status, VideoDownloadJobFileStatus.imported);
+      }
+      for (final VideoBookRow book
+          in await environment.database.allVideoBooks()) {
+        final VideoContentFingerprintRow? fingerprint = await environment
+            .database
+            .videoContentFingerprintOf(book.bookUid);
+        expect(
+          fingerprint?.fileSizeBytes,
+          4,
+          reason: '下完那次入库按完整文件改正提前入库时的半截指纹',
+        );
+        expect(
+          fingerprint?.fingerprint,
+          (await computeVideoContentFingerprint(
+            rootRegistry.localPathOrEmpty(book.videoPath),
+          ))?.value,
+        );
+      }
+    });
+
+    test('只有原盘的载荷：落位之前就拒绝，后端不改名不挪位置、标记为空', () async {
+      final _FakeDetailTorrentBackend backend = _FakeDetailTorrentBackend(
+        snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.4)],
+        files: <TorrentFileEntry>[
+          for (final (int i, String name) in <String>[
+            'Movie BD/BDMV/index.bdmv',
+            'Movie BD/BDMV/MovieObject.bdmv',
+            'Movie BD/BDMV/PLAYLIST/00001.mpls',
+            'Movie BD/BDMV/CLIPINF/00001.clpi',
+            'Movie BD/BDMV/STREAM/00001.m2ts',
+          ].indexed)
+            TorrentFileEntry(name: name, size: 4, progress: 0.4, index: i),
+        ],
+      );
+      final _PipelineEnvironment environment = await createEnvironment(backend);
+      addTearDown(environment.close);
+      const String jobId = 'early-disc';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.download,
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+
+      await expectLater(
+        environment.service.importWhileDownloading(jobId),
+        throwsA(
+          isA<VideoDownloadPipelineActionRequired>().having(
+            (VideoDownloadPipelineActionRequired e) => e.toString(),
+            'message',
+            contains('Disc releases'),
+          ),
+        ),
+      );
+      final VideoDownloadJobRow after = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.claimedBy == null && row.nextAttemptAt != null,
+      );
+      expect(backend.renamedIndexes, isEmpty);
+      expect(backend.moveStorageCalls, 0);
+      expect(after.importedEarlyAt, isNull);
+      expect(after.filesOutsideManagedSource, isTrue);
+      expect(after.stage, VideoDownloadJobStage.download);
+      expect(after.lifecycle, VideoDownloadJobLifecycle.active);
+      expect(await environment.database.allVideoBooks(), isEmpty);
+    });
+
+    test('落位之后入库失败：标记已写（文件已在来源里），下完由整理认领并照常入库', () async {
+      final _FakeDetailTorrentBackend backend = _FakeDetailTorrentBackend(
+        snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.6)],
+        files: episodeFiles(),
+      );
+      final _PipelineEnvironment environment = await createEnvironment(backend);
+      addTearDown(environment.close);
+      const String jobId = 'early-admit-fails';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.download,
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+      // 入库那一步失败（写视频行被数据库拒绝）。
+      await environment.database.customStatement(
+        'CREATE TEMP TRIGGER reject_video_books BEFORE INSERT ON video_books '
+        "BEGIN SELECT RAISE(ABORT, 'admission rejected'); END",
+      );
+
+      await expectLater(
+        environment.service.importWhileDownloading(jobId),
+        throwsA(anything),
+      );
+      final VideoDownloadJobRow early = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.claimedBy == null && row.nextAttemptAt != null,
+      );
+      expect(backend.moveStorageCalls, 1, reason: '种子已挪进来源');
+      expect(early.importedEarlyAt, isNotNull, reason: '文件已在来源里，标记必须跟着成立');
+      expect(early.filesOutsideManagedSource, isFalse);
+      expect(early.targetSourceRebindable, isFalse);
+      expect(early.stage, VideoDownloadJobStage.download);
+      expect(early.lifecycle, VideoDownloadJobLifecycle.active);
+      expect(await environment.database.allVideoBooks(), isEmpty);
+
+      await environment.database.customStatement(
+        'DROP TRIGGER reject_video_books',
+      );
+      for (final VideoDownloadJobFileRow row
+          in await environment.database.getVideoDownloadJobFiles(jobId)) {
+        final File file = File(
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+        );
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(<int>[1, 2, 3, 4]);
+      }
+      backend.snapshots[0] = _completeSnapshot();
+      final int renamesBefore = backend.renamedIndexes.length;
+      await environment.database.updateVideoDownloadJob(
+        jobId,
+        const VideoDownloadJobsCompanion(nextAttemptAt: Value<int?>(null)),
+      );
+      environment.service.wake();
+      final VideoDownloadJobRow done = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.lifecycle != VideoDownloadJobLifecycle.active,
+      );
+      expect(
+        done.lifecycle,
+        VideoDownloadJobLifecycle.completed,
+        reason: '${done.lastError}',
+      );
+      expect(backend.renamedIndexes.length, renamesBefore);
+      expect((await environment.database.allVideoBooks()).length, 2);
+    });
+
+    test('元数据还没解析出文件：请求报错，任务原样继续下载', () async {
+      final _FakeDetailTorrentBackend backend = _FakeDetailTorrentBackend(
+        snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0)],
+        files: <TorrentFileEntry>[],
+      );
+      final _PipelineEnvironment environment = await createEnvironment(backend);
+      addTearDown(environment.close);
+      const String jobId = 'early-no-metadata';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.download,
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+
+      await expectLater(
+        environment.service.importWhileDownloading(jobId),
+        throwsA(isA<VideoDownloadPipelineActionRequired>()),
+      );
+      final VideoDownloadJobRow after = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.claimedBy == null && row.nextAttemptAt != null,
+      );
+      expect(after.lifecycle, VideoDownloadJobLifecycle.active);
+      expect(after.stage, VideoDownloadJobStage.download);
+      expect(after.importedEarlyAt, isNull);
+      expect(
+        await environment.database.getVideoDownloadJobFiles(jobId),
+        isEmpty,
+      );
+    });
+
+    test('不在下载中的任务直接拒绝，不登记请求', () async {
+      final _FakeDetailTorrentBackend backend = _FakeDetailTorrentBackend(
+        snapshots: <TorrentSnapshot>[_completeSnapshot()],
+        files: episodeFiles(),
+      );
+      final _PipelineEnvironment environment = await createEnvironment(backend);
+      addTearDown(environment.close);
+      await environment.insertJob(
+        jobId: 'organizing',
+        stage: VideoDownloadJobStage.organize,
+      );
+      await expectLater(
+        environment.service.importWhileDownloading('organizing'),
+        throwsA(isA<VideoDownloadPipelineActionRequired>()),
+      );
+      await expectLater(
+        environment.service.importWhileDownloading('missing'),
+        throwsA(isA<VideoDownloadPipelineActionRequired>()),
+      );
+    });
+
+    test('提前入库过的任务丢了后端种子：报需处理，不退回入队重投', () async {
+      final _FakeDetailTorrentBackend backend = _FakeDetailTorrentBackend(
+        snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.5)],
+        files: episodeFiles(),
+      );
+      final _PipelineEnvironment environment = await createEnvironment(backend);
+      addTearDown(environment.close);
+      const String jobId = 'early-lost';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.download,
+        subtitlePolicy: VideoDownloadSubtitlePolicy.none,
+      );
+      expect(
+        await environment.service.importWhileDownloading(jobId),
+        VideoDownloadEarlyImport.imported,
+      );
+      await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.claimedBy == null && row.nextAttemptAt != null,
+      );
+
+      backend.snapshots.clear();
+      await environment.database.updateVideoDownloadJob(
+        jobId,
+        const VideoDownloadJobsCompanion(nextAttemptAt: Value<int?>(null)),
+      );
+      environment.service.wake();
+      final VideoDownloadJobRow lost = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.lifecycle != VideoDownloadJobLifecycle.active,
+      );
+      expect(lost.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+      expect(lost.stage, VideoDownloadJobStage.download);
+      expect(lost.lastError, contains('imported early'));
+      await expectLater(
+        environment.service.retryJob(jobId),
+        throwsA(isA<VideoDownloadPipelineActionRequired>()),
       );
     });
   });

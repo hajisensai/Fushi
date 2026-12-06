@@ -149,8 +149,15 @@ void main() {
       }
     });
 
-    test('改名 / 移动与发现页入队（app）', () {
-      for (final FushiOp op in buildDownloadJobRelocateOpsFor(() => null)) {
+    test('改名 / 移动、边下边播与发现页入队（app）', () {
+      final List<FushiOp> pipelineOps = buildDownloadJobPipelineOpsFor(
+        () => null,
+      );
+      expect(pipelineOps.map((FushiOp op) => op.id), <String>[
+        'downloads.job.relocate',
+        'downloads.job.import-early',
+      ]);
+      for (final FushiOp op in pipelineOps) {
         expect(mapsDownloadFailures(op.route), isTrue, reason: op.id);
       }
       final CtlRoute acquire =

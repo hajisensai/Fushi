@@ -50,7 +50,7 @@ final class _LegacyVideoStages extends _VideoDownloadFormStages {
         'The legacy torrent has no visible files',
       );
     }
-    await _pipeline._ensureDownloadedFileRows(job, backendFiles);
+    await _pipeline._recordBackendFileRows(job, backendFiles, downloaded: true);
     final Map<int, TorrentFileEntry> byIndex = <int, TorrentFileEntry>{
       for (final TorrentFileEntry file in backendFiles) file.index: file,
     };
