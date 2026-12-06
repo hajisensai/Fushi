@@ -171,6 +171,12 @@ final class _HostFeatures {
         () => _m?.mediaLinks.valueOrNull,
       );
 
+  late final InterconnectFeature<BookFinishMarkSyncHost> bookFinishMarks =
+      InterconnectFeature<BookFinishMarkSyncHost>(
+        'bookFinishMarks',
+        () => _m?.bookFinishMarks.valueOrNull,
+      );
+
   late final InterconnectFeature<OnlineLibrarySyncHost> onlineItems =
       InterconnectFeature<OnlineLibrarySyncHost>(
         'onlineItems',
@@ -1028,6 +1034,30 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                   kMediaLinksManifestKind,
                   read: host.getMediaLinkManifest,
                   merge: host.mergeMediaLinkManifest,
+                ),
+          ),
+        ],
+      ),
+      // 书的读完标记清单（BUG-5878）。老 host 没有这条路由 → client 记「对端版本过旧」。
+      _HostModule(
+        'libraryBookFinishMarks',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(
+            _syncCapability(SyncKindId.bookFinishMarks),
+            f.bookFinishMarks,
+          ),
+        ],
+        routes: <InterconnectRoute<Object?>>[
+          _of(
+            _syncPath(SyncKindId.bookFinishMarks),
+            f.bookFinishMarks,
+            (InterconnectRequest r, BookFinishMarkSyncHost host) =>
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kBookFinishMarksManifestKind,
+                  read: host.getBookFinishMarkManifest,
+                  merge: host.mergeBookFinishMarkManifest,
                 ),
           ),
         ],
