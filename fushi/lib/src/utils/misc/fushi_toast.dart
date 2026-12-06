@@ -1,22 +1,22 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_apple_toast_hud.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_card.dart';
 import 'package:fushi/src/utils/components/fushi_mine_notice_stack.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/notice_dwell.dart';
 import 'package:fushi/src/utils/misc/notice_placement.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 export 'package:fluttertoast/fluttertoast.dart' show Toast, ToastGravity;
 // 语义与调色板住在 toast_severity.dart（视频页 OSD 也用，见该文件头注释），
@@ -39,7 +39,7 @@ abstract final class FushiToast {
       _toastNavigatorKey = key;
 
   /// 制卡结果通知的用户开关（[mineToastShown] 的接线点）。各 entry point 在拿到
-  /// `AppModel` 后装上读偏好的闭包（`AppModel.mineNoticeShown`）；没装时一律弹
+  /// `AppModel` 后装上读偏好的闭包（`AppModel.mineNoticeFilter`）；没装时一律弹
   /// （存量行为）。闭包每次现读偏好，设置页改完立即生效。
   ///
   /// 真值住在 [MineNotices.filter]——toast 之外还有弹窗就地提示与视频 OSD 两个出口，
@@ -65,6 +65,19 @@ abstract final class FushiToast {
     Color? textColor,
     ToastSeverity severity = ToastSeverity.neutral,
   }) {
+    // 前台宿主（视频页）接管时落它的 OSD（BUG-931）；调用点自带的配色随提示一起交过去。
+    final MineNoticeHost? host = MineNoticeHost.foreground;
+    if (host != null) {
+      host.show(
+        HostedNotice(
+          message: msg,
+          severity: severity,
+          backgroundColor: backgroundColor,
+          textColor: textColor,
+        ),
+      );
+      return;
+    }
     final ({Color background, Color foreground, IconData icon})? palette =
         toastSeverityPalette(severity);
     final int durationMs =
@@ -127,19 +140,23 @@ abstract final class FushiToast {
     String? detail,
   }) {
     if (!mineNoticeFilter(status)) return;
+    final MineNotice notice = MineNotice(
+      status: status,
+      message: msg,
+      term: term,
+      reading: reading,
+      detail: detail,
+      action: action,
+    );
+    // 前台宿主（视频页）接管时进它的制卡结果队列（左上角 OSD，BUG-931）。
+    final MineNoticeHost? host = MineNoticeHost.foreground;
+    if (host != null) {
+      host.showMine(notice);
+      return;
+    }
     final overlay = _toastNavigatorKey?.currentState?.overlay;
     if (overlay != null) {
-      _showMineOverlay(
-        overlay: overlay,
-        notice: MineNotice(
-          status: status,
-          message: msg,
-          term: term,
-          reading: reading,
-          detail: detail,
-          action: action,
-        ),
-      );
+      _showMineOverlay(overlay: overlay, notice: notice);
       return;
     }
     // pending 是过渡态（只有能被结果原地替换时才有意义）。无 overlay 的降级路径
@@ -422,26 +439,6 @@ Color? _md3SeverityColor(
   }
 }
 
-/// Apple 下语义图标的颜色：iOS 系统色（单色强调色主题下 info 就是黑 / 白）。
-Color? _appleSeverityColor(FushiAppleColors apple, ToastSeverity severity) {
-  switch (severity) {
-    case ToastSeverity.neutral:
-      return null;
-    case ToastSeverity.info:
-      return apple.accent;
-    case ToastSeverity.success:
-      return apple.success;
-    case ToastSeverity.warning:
-      return apple.warning;
-    case ToastSeverity.error:
-      return apple.destructive;
-  }
-}
-
-/// Apple toast 胶囊的圆角：单行高 48 时正好是全胶囊，多行退成圆角块（与
-/// Apple 版 SnackBar 同一形态）。
-const Radius _kAppleToastCorner = Radius.circular(24);
-
 /// M3E toast 浮条的圆角：单行 48 高时 24 = 全胶囊，与提示条（snackBarTheme）
 /// 同一副反色浮层（见 fushi_m3e_misc_themes.dart）。
 const Radius _kMd3ToastCorner = Radius.circular(24);
@@ -679,9 +676,25 @@ class _FushiToastViewState extends State<_FushiToastView>
     final Widget Function(bool compact)? bodyBuilder = widget.bodyBuilder;
     final Widget body = bodyBuilder != null
         ? bodyBuilder(region != null)
-        : isGlassDesign(context)
-        ? _buildApple(context)
-        : _buildMaterial(context);
+        : FushiSkinSwitch(
+            material: (BuildContext context) {
+              final ColorScheme cs = Theme.of(context).colorScheme;
+              return FushiToastCapsule(
+                message: widget.msg,
+                icon: widget.icon,
+                severity: widget.severity,
+                surfaceColor: widget.backgroundColor ?? cs.inverseSurface,
+                foregroundColor: widget.textColor ?? cs.onInverseSurface,
+              );
+            },
+            apple: (_) => FushiAppleToastHud(
+              message: widget.msg,
+              icon: widget.icon,
+              severity: widget.severity,
+              backgroundColor: widget.backgroundColor,
+              textColor: widget.textColor,
+            ),
+          );
     final Widget animated = FadeTransition(
       opacity: _opacity,
       child: SlideTransition(
@@ -766,101 +779,6 @@ class _FushiToastViewState extends State<_FushiToastView>
     )?.context.findRenderObject();
     if (overlayBox is! RenderBox || !overlayBox.hasSize) return null;
     return overlayBox.globalToLocal(global.topLeft) & global.size;
-  }
-
-  Widget _content({
-    required Color foreground,
-    required Color? iconColor,
-    required TextStyle textStyle,
-    required double iconSize,
-    required double gap,
-  }) {
-    final IconData? icon = widget.icon;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (icon != null) ...<Widget>[
-          FushiIcon(icon, color: iconColor ?? foreground, size: iconSize),
-          SizedBox(width: gap),
-        ],
-        Flexible(
-          child: Text(
-            widget.msg,
-            textAlign: icon == null ? TextAlign.center : TextAlign.start,
-            style: textStyle.copyWith(color: foreground),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMaterial(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return FushiToastCapsule(
-      message: widget.msg,
-      icon: widget.icon,
-      severity: widget.severity,
-      surfaceColor: widget.backgroundColor ?? cs.inverseSurface,
-      foregroundColor: widget.textColor ?? cs.onInverseSurface,
-    );
-  }
-
-  Widget _buildApple(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final bool dark = theme.colorScheme.brightness == Brightness.dark;
-    // 系统「降低透明度」/ 增强对比度下（材质 off）不模糊、实色铺满。
-    final bool translucent = glassMaterialOf(context) != FushiGlassMaterial.off;
-    final Color fill =
-        widget.backgroundColor ??
-        (dark ? const Color(0xFF2C2C2E) : Colors.white).withValues(
-          alpha: translucent ? 0.92 : 1,
-        );
-    final Color foreground = widget.textColor ?? apple.label;
-    final Widget content = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48, maxWidth: 480),
-      child: Padding(
-        padding: EdgeInsetsDirectional.only(
-          start: widget.icon != null ? 16 : 20,
-          end: 20,
-          top: 12,
-          bottom: 12,
-        ),
-        child: _content(
-          foreground: foreground,
-          iconColor: _appleSeverityColor(apple, widget.severity),
-          textStyle: (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
-            fontSize: 15,
-            fontWeight: FontWeight.w500,
-            height: 1.25,
-          ),
-          iconSize: 18,
-          gap: 10,
-        ),
-      ),
-    );
-    return DecoratedBox(
-      // 柔和大半径投影只画在胶囊外圈，把 HUD 从内容上托起来。
-      decoration: BoxDecoration(
-        borderRadius: const BorderRadius.all(_kAppleToastCorner),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.40 : 0.14),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.all(_kAppleToastCorner),
-        child: translucent
-            ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: ColoredBox(color: fill, child: content),
-              )
-            : ColoredBox(color: fill, child: content),
-      ),
-    );
   }
 }
 

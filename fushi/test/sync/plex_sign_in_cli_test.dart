@@ -106,12 +106,12 @@ void main() {
     registry = SettingsCliTaskRegistry();
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, Widget? _) {
               settings = SettingsContext(
                 context: context,
-                appModel: app,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

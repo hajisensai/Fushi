@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // 守卫：Windows 文件名黑名单字符集只允许一处真相源（命名统一 G1，BUG-1125）。
 //
 // 背景：全仓曾有 10+ 份手写 `[\\/:*?"<>|]` 及排列变体，其中 home_video_page 的

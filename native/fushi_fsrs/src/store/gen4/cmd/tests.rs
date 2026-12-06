@@ -506,7 +506,8 @@ fn logs_stats_and_server_times_match_protocol_3() {
     let (c1, c2) = (card(N1, "t1"), card(N1, "t2"));
     p.same(
         json!({"q": "logs", "cards": [c1, c2, card(N3, "t1"), card(N2, "t1")]}),
-        &[("t", &[Id, Id, Log, Skip])],
+        // oid：新代的别名归一前排序 ID（BUG-5476），协议 3 没有别名、恒为空。
+        &[("t", &[Id, Id, Log, Skip, Skip])],
     );
     p.same(
         json!({"q": "anki_logs_at", "at": [ANKI_AT, 5]}),
@@ -1200,7 +1201,7 @@ fn stats_match_protocol_3() {
             "r": [0.95, 0.93],
             "ahead": [[0.9, 0.85], [0.8, 0.7], [0.6, 0.5]],
         }})),
-        json!({"now": T0 + DAY, "utcOff": 540, "rollover": 0}),
+        json!({"now": T0 + DAY, "utcOff": 540, "rollover": 0, "models": []}),
     ];
     let sorted = |v: &Value, k: &str| -> Value {
         let mut xs = v[k].as_array().unwrap().clone();
@@ -1242,7 +1243,7 @@ fn stats_match_protocol_3() {
                 &format!("rows.{k} {req}"),
             );
         }
-        for k in ["today", "sources", "retrievabilityAvailable"] {
+        for k in ["today", "sources"] {
             close(&p, &old[k], &new[k], &format!("rows.{k} {req}"));
         }
         assert!(p.g4.is_autocommit());

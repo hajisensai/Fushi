@@ -202,6 +202,7 @@ function loadContent(lookupExtras, respondOverride) {
     __fushiPlayWordAudioUrl(url) { played.push(url); return Promise.resolve(true); },
   };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(AUTO_READ, sandbox, { filename: 'auto-read.js' });
@@ -523,6 +524,7 @@ function loadSidePanel(storedSettings, tabReply, lookupReply) {
   };
   sandbox.window.window = sandbox.window;
   sandbox.self = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(POPUP_SIZE, sandbox, { filename: 'popup-size.js' });
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });

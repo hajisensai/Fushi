@@ -137,6 +137,33 @@ void main() {
     expect(await rawRows(defaultId), before);
   });
 
+  test('辅助进程的仓储（normalizesCombos: false）只读：存量快照原样、不写备份不出报告', () async {
+    final int b = await legacyProfile('B', <String, String>{
+      theme: PrefCodec.encode('glass'),
+    });
+    final Map<SettingKey, String> beforeDefault = await rawRows(defaultId);
+    final Map<SettingKey, String> beforeB = await rawRows(b);
+    final ProfileRepository auxiliary = ProfileRepository(
+      db,
+      anki,
+      srsUserData: (List<String> uids) async => srsData,
+      comboMigrationBackupDirectory: () async => backupDir,
+      normalizesCombos: false,
+    );
+
+    await auxiliary.ensureDefaultProfile();
+
+    expect(await rawRows(defaultId), beforeDefault);
+    expect(await rawRows(b), beforeB);
+    expect(await auxiliary.combos.defaultComboId(), isNull);
+    expect(await auxiliary.takePendingComboMigrationReport(), isNull);
+    expect(backupDir.listSync(), isEmpty);
+
+    // 同一个库换主进程的仓储：照常归一。
+    await repo.ensureDefaultProfile();
+    expect(await repo.combos.defaultComboId(), defaultId);
+  });
+
   test('多 Profile：其余只留不同的叶子；单层解析与迁移前整包生效值逐键一致；备份原样落盘', () async {
     final int b = await legacyProfile('B', <String, String>{
       theme: PrefCodec.encode('glass'),

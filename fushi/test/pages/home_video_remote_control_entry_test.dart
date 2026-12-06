@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -20,12 +21,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 视频模块页头的手机遥控按钮：只在探到可遥控的已配对电脑时出现；本机做互联
 /// host 时不出现；配对清单变化时重探（不在 build 里探）。harness 与
 /// `home_video_filter_empty_test.dart` 同形。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -110,18 +114,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  // 设计稿 #video V2：遥控入口收进页头「⋯」菜单（独立使用的本页「⋯」里
-  // 恒有「管理来源」，所以「⋯」总在）。
+  // 设计稿 #video V2：遥控入口是页头「⋯」的一项；页头统一收纳——宽度够时「⋯」的项
+  // 平铺成独立图标钮（同一个 key），放不下才收回「⋯」菜单。
   final Finder remoteButton = find.byKey(
     const ValueKey<String>('video-library-remote-control'),
   );
+  final Finder moreButton = find.byKey(
+    const ValueKey<String>('video-library-more'),
+  );
 
+  /// 「⋯」在（有项收不下）就打开它；全部平铺时没有「⋯」，遥控钮直接在页头上。
   Future<void> openMore(WidgetTester tester) async {
-    await tester.tap(find.byKey(const ValueKey<String>('video-library-more')));
+    if (moreButton.evaluate().isEmpty) return;
+    await tester.tap(moreButton);
     await tester.pumpAndSettle();
   }
 
   Future<void> closeMenu(WidgetTester tester) async {
+    if (moreButton.evaluate().isEmpty) return;
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
   }

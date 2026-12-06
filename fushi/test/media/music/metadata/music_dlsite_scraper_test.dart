@@ -60,7 +60,7 @@ MusicTracksCompanion _track(
   bool embeddedCover = false,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: path,
+  path: rootRegistry.toStored(path),
   title: uid,
   albumUid: Value<String?>(album),
   hasEmbeddedCover: Value<bool>(embeddedCover),
@@ -203,8 +203,11 @@ void main() {
     expect(row, isNotNull, reason: '快照按作品编号落 music_metadata_raw_snapshots');
 
     final MusicAlbumRow? album = await db.getMusicAlbum('asmr');
-    expect(album!.coverPath, endsWith('dlsite_$_rj.jpg'));
-    expect(File(album.coverPath!).existsSync(), isTrue);
+    expect(
+      rootRegistry.resolveNullable(album!.coverPath),
+      endsWith('dlsite_$_rj.jpg'),
+    );
+    expect(File(rootRegistry.resolve(album.coverPath!)).existsSync(), isTrue);
 
     // 再读缓存不发请求。
     requests.clear();
@@ -222,7 +225,7 @@ void main() {
     coverFails = false;
     await scraper().scrapeAlbum('asmr');
     expect(
-      (await db.getMusicAlbum('asmr'))!.coverPath,
+      rootRegistry.resolveNullable((await db.getMusicAlbum('asmr'))!.coverPath),
       endsWith('dlsite_$_rj.jpg'),
     );
   });
@@ -256,7 +259,9 @@ void main() {
       await scraper().scrapeAlbum('asmr');
       expect(await nsfw('asmr'), isTrue);
       expect(
-        (await db.getMusicAlbum('asmr'))!.coverPath,
+        rootRegistry.resolveNullable(
+          (await db.getMusicAlbum('asmr'))!.coverPath,
+        ),
         endsWith('dlsite_$_rj.jpg'),
         reason: '封面照补，交给「模糊 NSFW 封面」管',
       );
@@ -393,7 +398,7 @@ void main() {
     expect(productHits.where((String w) => w == _rj).length, 1);
     for (final String uid in <String>['asmr', 'asmr-bonus']) {
       expect(
-        (await db.getMusicAlbum(uid))!.coverPath,
+        rootRegistry.resolveNullable((await db.getMusicAlbum(uid))!.coverPath),
         endsWith('dlsite_$_rj.jpg'),
         reason: '$uid 没有自己的封面，补 DLsite 主图',
       );

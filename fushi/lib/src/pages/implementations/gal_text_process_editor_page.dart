@@ -28,7 +28,6 @@ import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/ai/ai_text_process_assistant.dart';
 import 'package:fushi/src/mining/galgame_text_process.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -43,6 +42,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 取「当前所选线程最近抓到的一行」。返回空串 = 拿不到（未选线程 / 该线程还没出过文本），
 /// 页面据此把「使用最近抓到的一行」按钮置灰。
@@ -456,21 +456,17 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
     GalTextProcessStepTrace trace,
     int count,
   ) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool skipped = !trace.step.enabled;
     final _TextAffixes affixes = _commonAffixes(trace.input, trace.output);
-    final bool glass = isGlassDesign(context);
+    final FushiCardGroupLayout group = FushiCardGroupLayout.of(
+      context,
+      separateGap: tokens.spacing.gap,
+    );
     final Widget card = FushiCard(
       key: ValueKey<String>('gtp-trace-${trace.step.id}'),
-      grouped: !glass,
-      borderRadius: glass
-          ? null
-          : fushiGroupedItemRadius(context, index, count),
-      margin: EdgeInsets.only(
-        bottom: index >= count - 1
-            ? 0
-            : (glass ? tokens.spacing.gap : fushiGroupedListGap(context)),
-      ),
+      grouped: group.grouped,
+      borderRadius: group.radiusOf(context, index, count),
+      margin: EdgeInsets.only(bottom: index >= count - 1 ? 0 : group.spacing),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -500,7 +496,7 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
             _buildAffixText(
               text: trace.input,
               affixes: affixes,
-              highlight: scheme.error,
+              highlight: fushiStatusColor(context, FushiStatusTone.error),
               base: tokens.type.listSubtitle,
               strikeMiddle: true,
             ),
@@ -508,7 +504,7 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
             _buildAffixText(
               text: trace.output,
               affixes: affixes,
-              highlight: scheme.primary,
+              highlight: FushiRoleColors.of(context).accent,
               base: tokens.type.listTitle,
             ),
           ],
@@ -642,9 +638,10 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
             // 大圆角），拖起时浮层按共享口径放大 + 投影。
             FushiReorderableColumn(
               itemCount: _steps.length,
-              spacing: isGlassDesign(context)
-                  ? tokens.spacing.gap
-                  : fushiGroupedListGap(context),
+              spacing: FushiCardGroupLayout.of(
+                context,
+                separateGap: tokens.spacing.gap,
+              ).spacing,
               feedbackBorderRadius: fushiCardBorderRadius(context),
               keyForIndex: (int index) =>
                   ValueKey<String>('gtp-step-row-${_steps[index].id}'),
@@ -710,13 +707,14 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
     int index,
     int count,
   ) {
-    final bool glass = isGlassDesign(context);
+    final FushiCardGroupLayout group = FushiCardGroupLayout.of(
+      context,
+      separateGap: tokens.spacing.gap,
+    );
     return FushiCard(
       key: ValueKey<String>('gtp-step-${step.id}'),
-      grouped: !glass,
-      borderRadius: glass
-          ? null
-          : fushiGroupedItemRadius(context, index, count),
+      grouped: group.grouped,
+      borderRadius: group.radiusOf(context, index, count),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -865,14 +863,15 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
         step.isRegex &&
         step.pattern.isNotEmpty &&
         tryCompileGalTextPattern(step.pattern) == null;
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     return <Widget>[
       FushiTextField(
         key: ValueKey<String>('gtp-step-pattern-${step.id}'),
         initialValue: step.pattern,
         labelText: t.game_text_process_param_pattern,
         style: invalidPattern
-            ? tokens.type.listTitle.copyWith(color: scheme.error)
+            ? tokens.type.listTitle.copyWith(
+                color: fushiStatusColor(context, FushiStatusTone.error),
+              )
             : null,
         onChanged: (String value) => _updateStep(
           step.id,
@@ -884,7 +883,9 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
         Text(
           t.game_text_process_param_pattern_invalid,
           key: ValueKey<String>('gtp-step-pattern-invalid-${step.id}'),
-          style: tokens.type.listSubtitle.copyWith(color: scheme.error),
+          style: tokens.type.listSubtitle.copyWith(
+            color: fushiStatusColor(context, FushiStatusTone.error),
+          ),
         ),
       ],
       SizedBox(height: tokens.spacing.gap),

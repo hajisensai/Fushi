@@ -36,7 +36,7 @@ void main() {
     final String original = appModel.themeNotifier.brightnessMode;
     try {
       for (final String mode in <String>['light', 'dark']) {
-        await appModel.setBrightnessMode(mode);
+        await appModel.themeNotifier.setBrightnessMode(mode);
         await tester.pump(const Duration(seconds: 2));
         for (final (HomeTab tab, String name) in pages) {
           HomePage.debugSelectTab?.call(tab);
@@ -56,7 +56,7 @@ void main() {
         );
       }
     } finally {
-      await appModel.setBrightnessMode(original);
+      await appModel.themeNotifier.setBrightnessMode(original);
       await tester.pump(const Duration(seconds: 1));
     }
   });

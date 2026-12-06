@@ -67,7 +67,7 @@ Future<void> _pumpView(
           data: const MediaQueryData(size: Size(900, 900)),
           child: Scaffold(
             body: MediaSourcesView(
-              mediaKind: mediaKind,
+              kind: SourceLibraryKind.tryParse(mediaKind)!,
               onScrapeSource: onScrapeSource,
               onVideoScanCompleted: onVideoScanCompleted,
               scrapeTaskController: scrapeTaskController,
@@ -379,7 +379,9 @@ Future<VideoPendingScrapeWork> _seedPendingWork(FushiDatabase db) async {
     VideoBooksCompanion(
       bookUid: const Value<String>('movie-a'),
       title: const Value<String>('Unscraped Movie'),
-      videoPath: const Value<String>('/nonexistent/video/Unscraped Movie.mkv'),
+      videoPath: Value<StoredPath?>(
+        rootRegistry.toStored('/nonexistent/video/Unscraped Movie.mkv'),
+      ),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -557,7 +559,7 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.widgetWithText(TextButton, 'CLOSE'));
+    await tester.tap(find.widgetWithText(TextButton, 'Close'));
     await tester.pumpAndSettle();
     expect(find.text('Background tasks'), findsNothing);
     expect(controller.isRunning, isTrue);
@@ -741,7 +743,9 @@ void main() {
       );
       expect(find.byTooltip('Scrape this source'), findsNothing);
       expect(find.byTooltip('Source scrape settings'), findsNothing);
-      await db.close();
+      // 关库要真异步：第 3 批起测试库关库先解除库定义根的绑定（取消表更新订阅），
+      // 在 testWidgets 的假时钟区里直接 await 不会完成。
+      await tester.runAsync(db.close);
     }
   });
 
@@ -776,7 +780,7 @@ void main() {
       await tester.tap(find.text('Scrape after scanning'));
       await tester.ensureVisible(find.text('Write image files'));
       await tester.tap(find.text('Write image files'));
-      await tester.tap(find.text('SAVE'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
 
       final VideoSourceScrapeSettingRow settings = (await db
@@ -817,7 +821,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(localeField());
     await tester.enterText(localeField(), '  ja  ');
-    await tester.tap(find.text('SAVE'));
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
     expect(
@@ -837,7 +841,7 @@ void main() {
       'ja',
     );
     await tester.enterText(localeField(), '   ');
-    await tester.tap(find.text('SAVE'));
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(
       (await db.getVideoSourceScrapeSettings(sourceId))!.metadataLocale,

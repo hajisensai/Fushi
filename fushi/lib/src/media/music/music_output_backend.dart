@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
 
 import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 
 /// 一首要播的曲目（CUE 虚拟曲目带起止）。
 @immutable
@@ -28,6 +29,7 @@ class MusicPlayItem {
     this.trackNo,
     this.durationMs,
     this.coverPath,
+    this.embeddedCoverPath,
     this.codec,
     this.sampleRate,
     this.bitDepth,
@@ -80,6 +82,11 @@ class MusicPlayItem {
   /// 不是整首，播放进度用 [playbackDuration]。
   final int? durationMs;
   final String? coverPath;
+
+  /// 内嵌封面从哪个音频文件读（[coverPath] 为空时用；与曲目行同一条来源规则
+  /// `musicCoverSourceOf`）：只有内嵌封面、没有目录封面的本地曲目，播放页 / 播放条 / 队列
+  /// 照样有图（BUG 反馈 qGNRXaXNEv / EMjx7gJftH）。远程 / 插件 / 服务器曲目为 null。
+  final String? embeddedCoverPath;
 
   /// 这一项只是曲目的试听片段（Apple Music 未登录 / 无订阅时约 30 秒的预览）：界面打
   /// 「试听」标记，播放时长以媒体实际长度为准（反馈 okvRZINcQU）。
@@ -423,10 +430,11 @@ abstract interface class MusicOutputBackend {
   /// [startAt]：[current] 从曲内哪儿开始放（相对曲目起点；断点续播，见 `music_resume.dart`）。
   /// 只作用于 [current]，预排的 [next] 一律从头。由后端自管队列的实现（Apple Music）不支持，
   /// 忽略它——引擎也不会对这类曲目传非零值。
+  @startsPlayback
   Future<void> openPair(
     MusicPlayItem current,
     MusicPlayItem? next, {
-    required bool play,
+    @playbackGate required bool play,
     bool crossfadeNext = false,
     Duration startAt = Duration.zero,
   });
@@ -434,6 +442,8 @@ abstract interface class MusicOutputBackend {
   /// 只换「下一首」（当前曲目不中断）。
   Future<void> replaceNext(MusicPlayItem? next, {bool crossfadeNext = false});
 
+  /// 出声。引擎之外经这个接口调它就是一处出声调用点（`fushi_playback_play_sites`）。
+  @startsPlayback
   Future<void> play();
   Future<void> pause();
 

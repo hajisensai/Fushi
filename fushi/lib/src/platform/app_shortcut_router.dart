@@ -1,51 +1,13 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
+import 'package:fushi/src/platform/deferred_link_queue.dart';
 
-/// 快捷方式 URL 的冷启动排队。
-///
-/// 冷启动时 URL 比 `initialise()` 先到，而 HomePage.initState 会把首页 tab 重置
-/// 成启动 tab，所以先存着，等 home 挂载后的首帧再落地；连点多次只落最后一条。
-class AppShortcutQueue {
-  AppShortcutQueue({required this.isActive, required this.run});
-
-  /// 宿主（根 widget）是否还挂着；帧回调跑到时已卸载就丢弃。
-  final bool Function() isActive;
-
-  /// 真正的落地动作（见 [runAppShortcut]）。
-  final Future<void> Function(AppShortcut shortcut) run;
-
-  AppShortcut? _pending;
-  bool _scheduled = false;
-
-  @visibleForTesting
-  AppShortcut? get pending => _pending;
-
-  /// URL 到达：先存下；[ready]（app 已初始化、首页即将渲染）时立刻排到下一帧。
-  /// 未就绪时由宿主在就绪后的 build 里调 [schedule]。
-  void enqueue(AppShortcut shortcut, {required bool ready}) {
-    _pending = shortcut;
-    if (ready) schedule();
-  }
-
-  /// 有排队的快捷方式就在下一帧落地。根 build 每次都会调，重复调用是 no-op。
-  void schedule() {
-    if (_scheduled || _pending == null) return;
-    _scheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scheduled = false;
-      final AppShortcut? shortcut = _pending;
-      _pending = null;
-      if (shortcut != null && isActive()) unawaited(run(shortcut));
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-}
+/// 长按图标快捷方式的冷启动排队（见 [DeferredLinkQueue]）。
+typedef AppShortcutQueue = DeferredLinkQueue<AppShortcut>;
 
 /// 落地一条长按图标快捷方式。
 ///
@@ -77,13 +39,32 @@ Future<void> runAppShortcut(
     openLookup();
     return;
   }
+  await landOnHomeTab(
+    shortcut.homeTab,
+    navigator: navigator,
+    selectHomeTab: selectHomeTab,
+    media: media,
+  );
+}
+
+/// 外部入口（长按图标快捷方式、桌面托盘菜单）落到某个首页 tab：切 tab 后逐层
+/// 退回首页根路由，否则 tab 切了也被上层页面挡住。
+///
+/// 与卡片来源回跳（card_source_router）同一条 [ExternalMediaNavigation] 队列：
+/// 两个外部入口不会同时去收同一个媒体页。切 tab 也排在队列里：前一个外部导航还
+/// 没收完时先切 tab，页面却迟迟不退，用户看到的是 tab 变了、画面没变。
+///
+/// 模块门与新手引导由调用方判（各入口的口径不同）。
+Future<void> landOnHomeTab(
+  HomeTab tab, {
+  required NavigatorState? navigator,
+  required void Function(HomeTab tab) selectHomeTab,
+  ExternalMediaNavigation? media,
+}) async {
   final ExternalMediaNavigation mediaNavigation =
       media ?? ExternalMediaNavigation.instance;
-  // 与卡片来源回跳（card_source_router）同一条队列：两个外部入口不会同时去收
-  // 同一个媒体页。切 tab 也排在队列里：前一个外部导航还没收完时先切 tab，页面
-  // 却迟迟不退，用户看到的是 tab 变了、画面没变。
   await mediaNavigation.navigate(() async {
-    selectHomeTab(shortcut.homeTab);
+    selectHomeTab(tab);
     if (navigator == null) return;
     await unwindToHomeRoute(navigator, media: mediaNavigation);
   });

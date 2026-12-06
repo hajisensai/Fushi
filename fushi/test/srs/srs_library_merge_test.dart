@@ -27,6 +27,7 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart'
     show srsRunLibraryCommand;
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
@@ -229,8 +230,7 @@ void main() {
     expect(await srsPendingCollectionMerges(storage.core), hasLength(1));
     // 收尾之前：组合仍指向独立库，经它的 uid 打开被内核拒绝，不会悄悄另建一个空集合。
     await expectLater(
-      srsRunLibraryCommand(storage.core, <String, Object?>{
-        'op': 'identity',
+      srsRunLibraryCommand(storage.core, SrsKernelOp.identity, <String, Object?>{
         'profile': ownUid,
         'now': DateTime.now().millisecondsSinceEpoch,
       }),

@@ -48,7 +48,7 @@ void main() {
     final ServerConfig config = ServerConfig.defaults(
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(port: 0, bind: '127.0.0.1', tls: false);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -59,11 +59,9 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
       dictionaryHost: ServerDictionaryHost(
         db: db,
         dictionaryResourceRoot: paths.dictionaryResources,
-        libraryPath: p.join(tmp.path, 'missing', 'libfushidicts_ffi.so'),
         transformsDir: Directory(
           p.join('..', '..', 'fushi', 'assets', 'transforms'),
         ),

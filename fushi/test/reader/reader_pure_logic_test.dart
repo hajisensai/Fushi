@@ -5,9 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show
         ChapterProgressTarget,
-        isValidFontData,
         readerColorToCssRgba,
         resolveChapterProgressForGlobalOffset;
+import 'package:fushi/src/reader/reader_settings.dart' show isValidFontData;
 
 /// TODO-575 批1: 阅读器 god 文件凿出的三个纯函数的真行为测（替换脆弱源码扫描）。
 /// 三个不变量：

@@ -51,6 +51,7 @@ import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
     show legacyMokuroHtmlPathsIn;
 import 'package:fushi_engine/media/system_junk_entries.dart'
     show isAppleDoubleFileName, isSystemJunkDirectoryName;
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 /// `.mokuro` 卷 manifest 的扩展名（含点、小写）。
@@ -178,6 +179,7 @@ MangaFolderPlan planMangaFolders({
 }) {
   final p.Context ctx = context ?? p.context;
   final String root = ctx.normalize(rootPath);
+  final PathContainment underRoot = PathContainment.lexical(root, context: ctx);
   bool rootHasImages = false;
   final Set<String> childFolders = <String>{};
   final List<String> allMokuroPaths = <String>[];
@@ -194,11 +196,8 @@ MangaFolderPlan planMangaFolders({
   _DirUnderRoot? dirOf(String path) =>
       dirUnderRoot.putIfAbsent(ctx.dirname(path), () {
         final String dir = ctx.normalize(ctx.dirname(path));
-        final String relative = ctx.relative(dir, from: root);
-        if (relative == '.') return _DirUnderRoot(dir, const <String>[]);
-        final List<String> segments = ctx.split(relative);
-        if (segments.first == '..') return null;
-        return _DirUnderRoot(dir, segments);
+        final List<String>? segments = underRoot.segmentsOf(dir);
+        return segments == null ? null : _DirUnderRoot(dir, segments);
       });
   for (final String path in filePaths) {
     final String ext = ctx.extension(path).toLowerCase();
@@ -234,10 +233,10 @@ MangaFolderPlan planMangaFolders({
   // 不认它，同名页图目录就会被当成一卷没字的纯页图导入，文字层白白丢掉、读的时候
   // 再在设备上跑一遍 OCR。导入器（`importFromMokuroPath`）认得 `.html` 路径。
   allMokuroPaths.addAll(
-    legacyMokuroHtmlPathsIn(filePaths, context: ctx).where((String path) {
-      final String relative = ctx.relative(ctx.normalize(path), from: root);
-      return ctx.split(relative).first != '..';
-    }),
+    legacyMokuroHtmlPathsIn(
+      filePaths,
+      context: ctx,
+    ).where(underRoot.containsOrIs),
   );
 
   // 包旁 sidecar 划给 ZIP 容器卷。候选路径与导入器找 sidecar 用同一个函数，

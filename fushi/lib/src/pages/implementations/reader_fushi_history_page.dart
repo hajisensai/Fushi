@@ -1,3 +1,9 @@
+import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:convert' show jsonEncode;
+import 'dart:io';
+
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
@@ -9,16 +15,12 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async' show StreamSubscription, Timer, unawaited;
-import 'dart:convert' show jsonEncode;
-import 'dart:io';
-
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
+    show FushiRefreshIndicator;
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:transparent_image/transparent_image.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -87,11 +89,11 @@ import 'package:fushi/src/pages/implementations/book_drag_target.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/src/pages/implementations/collection_name_dialog.dart';
 import 'package:fushi/src/pages/implementations/name_input_dialog.dart';
-import 'package:fushi/src/pages/implementations/library_filter_dropdown.dart';
 import 'package:fushi/src/pages/implementations/tag_filter_bar.dart';
 import 'package:fushi/src/pages/implementations/library_view_options.dart';
+import 'package:fushi/src/pages/implementations/library_layout/library_grid_zoom.dart';
 import 'package:fushi/src/models/library_grid_columns.dart'
-    show LibraryGridDomain;
+    show LibraryGridDomain, libraryGridColumnChoices;
 import 'package:fushi/src/utils/components/fushi_header_search.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show
@@ -100,10 +102,11 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiFloatingChromeOverlay,
         FushiSpringReveal;
 import 'package:fushi_core/fushi_core.dart';
-// BUG-813：构造 ReaderPositionsCompanion 回填下载书的阅读进度需要 drift 的 Value（
-// fushi_core 未再导出它）。
+// 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart'
+    show BackgroundListenResult;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/shelf_collection_open_request.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -118,7 +121,6 @@ import 'package:fushi/src/media/collections/add_to_collection_dialog.dart';
 import 'package:fushi/src/media/collections/book_continue.dart'
     show BookContinueCandidate, selectMediaItemContinueCandidates;
 import 'package:fushi/src/media/collections/batch_combine.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi/src/media/collections/library_organize_runner.dart';
 import 'package:fushi/src/media/identity/app_pending_identity.dart';
 import 'package:fushi/src/media/identity/pending_identity_widgets.dart';
@@ -141,6 +143,7 @@ import 'package:fushi/src/media/collections/collection_one_key_sort.dart'
     show sortNewCollectionMembersNaturally;
 import 'package:fushi_engine/media/collections/shelf_sort.dart';
 import 'package:fushi/src/media/collections/book_read_progress.dart';
+import 'package:fushi/src/media/collections/remote_collection_member_info.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/collections/collection_drag.dart';
 import 'package:fushi/src/media/collections/collection_shelf_row.dart'
@@ -165,6 +168,7 @@ import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadLongPressActions;
 import 'package:fushi/src/sync/cloud_remote_book_client.dart';
+import 'package:fushi/src/sync/delete_sync_everywhere_confirm.dart';
 import 'package:fushi/src/sync/deletion_disclosure.dart';
 import 'package:fushi/src/sync/local_file_delete_feedback.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
@@ -175,8 +179,10 @@ import 'package:fushi/src/sync/interconnect_download_background_tasks.dart'
     show interconnectDownloadStageLabel, interconnectDownloadStageStatus;
 import 'package:fushi/src/sync/hidden_remote_books.dart';
 import 'package:fushi/src/sync/remote_book_source_host.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/hidden_remote_book.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
@@ -201,7 +207,6 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/utils/components/section_deferred_build.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
@@ -212,7 +217,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -232,13 +236,14 @@ import 'package:fushi/src/media/links/media_link_entries.dart'
 import 'package:fushi/src/media/links/media_link_inference_host.dart'
     show mediaLinkInferCallback;
 import 'package:fushi/src/media/links/media_link_opener.dart'
-    show mediaLinkSearchAction, openMediaLinkEntry;
+    show mediaLinkRemoteVideoSources, mediaLinkSearchAction, openMediaLinkEntry;
 import 'package:fushi/src/media/links/media_links_section.dart'
     show showMediaLinksDialog;
 import 'package:fushi/src/media/links/work_kinds_badge.dart';
 import 'package:fushi/src/media/tracking/book_tracking_dialog.dart';
 import 'package:fushi/src/media/tracking/series_card_tracking_section.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 part 'reader_history/card_widgets.part.dart';
 part 'reader_history/remote.part.dart';
@@ -404,14 +409,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final repo = AudiobookRepository(appModel.database);
     final allAudiobooks = await repo.buildBookKeyMap();
     final result = <String, _AudiobookInfo>{};
-    // 一次前缀查询取完全部健康度覆盖，替代每本一条 getPref 的 N+1。
-    final Map<String, AudiobookHealth> healths = await repo.resolveAllHealth(
-      allAudiobooks,
-    );
+    // 健康度就在已读出的 audiobooks 行上（唯一真相），不再逐本另查。
     for (final entry in allAudiobooks.entries) {
       result[entry.key] = _AudiobookInfo(
         hasAudiobook: true,
-        healthKind: healths[entry.key]?.kind ?? HealthKind.notApplicable,
+        healthKind: AudiobookHealth.fromAudiobook(entry.value).kind,
       );
     }
     _batchAudiobookInfoResult = result;
@@ -864,11 +866,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       _onCollectionTablesChanged,
     );
     // 阅读进度同理：本机作为互联 host 时，对端推来的进度经 putBookProgress 直接
-    // 落 reader_positions，不经本机同步收尾的 refreshTab，书架进度条与「继续阅读」
+    // 落书级进度（reader_positions / 漫画章状态），不经本机同步收尾的 refreshTab，书架进度条与「继续阅读」
     // 会一直停在旧值（手机读到 2%，电脑书架仍显示 17%）。订阅表信号，任何写入者
     // 天然覆盖。
     _readerPositionsSub = appModelNoUpdate.database
-        .watchReaderPositionsChanged()
+        .watchBookPositionsChanged()
         .listen(_onReaderPositionsChanged);
     // 统一下载中心：mokuro.moe 卷经漫画下载服务后台落库（可能在「在线目录」
     // 页关闭后才完成）。监听 mokuroImportedCount 增量失效书架 provider，取代旧的
@@ -1010,7 +1012,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// tabRefreshNotifier 回调：重载书架合集折叠映射。后台合集同步（仅
-  /// collectionsUpdated>0）现也触发 refreshTab（[AppModel.refreshAfterSyncRun]），
+  /// collectionsUpdated>0）现也触发 refreshTab（`SyncHostAssembly.refreshAfterSyncRun`），
   /// 落到这里重载 _shelfMapsFuture，让新同步进来的合集成员立即成组。
   void _reloadShelfMapsOnTabRefresh() {
     if (!mounted) return;
@@ -1220,12 +1222,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
                       children: <Widget>[
                         // 单行页头（2026-10-14）：页签 + 右侧 🔍 / 多选 / 排序 /
                         // 管理标签，搜索点开整行换成搜索栏；标签 chip 只在有
-                        // 标签时在下面占一行。Cupertino 旧版面保留常驻搜索行。
-                        if (!isCupertinoPlatform(context)) ...<Widget>[
-                          _buildPageHeader(allTags.valueOrNull ?? const []),
-                          _buildTagBar(allTags.valueOrNull ?? const []),
-                        ] else
-                          _buildSearchBar(allTags.valueOrNull ?? const []),
+                        // 标签时在下面占一行。
+                        _buildPageHeader(allTags.valueOrNull ?? const []),
+                        _buildTagBar(allTags.valueOrNull ?? const []),
                         // 书 / 漫画没认出来时的常驻提醒（BUG-5283）：与视频库同一个
                         // 提醒条组件，只数本书架的媒体。
                         PendingIdentityBannerHost(
@@ -1595,23 +1594,26 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   LibraryGridDomain get _gridDomain =>
       _mangaOnly ? LibraryGridDomain.manga : LibraryGridDomain.books;
 
+  /// 写本页当前尺寸档的「每行数量」（null = 自动）并重建网格。
+  void _setGridColumns(int? columns) {
+    // 偏好内存缓存在第一个 await 前已更新，这里 setState 读到的就是新值。
+    unawaited(
+      appModel.prefsRepo.setLibraryGridColumns(
+        _gridDomain,
+        libraryGridSizeClassOf(context),
+        columns,
+      ),
+    );
+    setState(() {});
+  }
+
   /// 「每行数量」一组（菜单与窄窗抽屉共用）。
   LibraryViewSection _gridColumnsSection() {
     final WindowSizeClass sizeClass = libraryGridSizeClassOf(context);
     return libraryGridColumnsSection(
       sizeClass: sizeClass,
       selected: appModel.prefsRepo.libraryGridColumns(_gridDomain, sizeClass),
-      onSelected: (int? columns) {
-        // 偏好内存缓存在第一个 await 前已更新，这里 setState 读到的就是新值。
-        unawaited(
-          appModel.prefsRepo.setLibraryGridColumns(
-            _gridDomain,
-            sizeClass,
-            columns,
-          ),
-        );
-        setState(() {});
-      },
+      onSelected: _setGridColumns,
     );
   }
 
@@ -1771,8 +1773,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Future<void> _openManageSources() async {
     await showAppDialog<void>(
       context: context,
-      builder: (_) =>
-          MediaSourcesDialog(mediaKind: _mangaOnly ? 'manga' : 'book'),
+      builder: (_) => MediaSourcesDialog(
+        kind: _mangaOnly ? SourceLibraryKind.manga : SourceLibraryKind.book,
+      ),
     );
     if (!mounted) return;
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
@@ -1807,8 +1810,14 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
     final List<MediaCollectionRow> collections = await appModel.database
         .getAllMediaCollections();
+    // 书架只按书 / 字幕书键问归属：只取这两种成员，不读视频等别的成员（媒体服务器
+    // 镜像的播放列表成员可达数万行，从前首次进书架整表读两遍）。
+    const Set<MediaKind> shelfKinds = <MediaKind>{
+      MediaKind.epub,
+      MediaKind.srt,
+    };
     final Map<String, int> primaryMap = await appModel.database
-        .getPrimaryCollectionIdByEntry();
+        .getPrimaryCollectionIdByEntry(kinds: shelfKinds);
     // 层次 C：条目在其主折叠合集里的 sortIndex（只记归属合集的行，与 primaryMap
     // 同口径；详情页拖完 onChanged 重载本映射，库页行立即同序）。
     // BUG-959: 一次 getAllCollectionItems 查全部成员内存分组，替代逐合集
@@ -1818,7 +1827,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     // 有书 / 字幕书成员的合集：只给它们探系列色块的背景图 / 艺术字文件。
     final Set<int> shelfCollectionIds = <int>{};
     for (final MediaCollectionItemRow m
-        in await appModel.database.getAllCollectionItems()) {
+        in await appModel.database.getCollectionItemsOfKinds(shelfKinds)) {
       final String key = '${m.mediaType}|${m.entryKey}';
       if (primaryMap[key] == m.collectionId) memberSortIndex[key] = m.sortIndex;
       if (m.mediaType == MediaKind.epub.dbValue ||
@@ -1889,7 +1898,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         (await appModel.database.getMediaImagesOfKind(kind))
             .where(
               (MediaImageRow r) =>
-                  collectionIds.contains(r.collectionId) && r.path.isNotEmpty,
+                  collectionIds.contains(r.collectionId) &&
+                  rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
             )
             .toList()
           ..sort(
@@ -1900,7 +1910,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     for (final MediaImageRow row in rows) {
       final int cid = row.collectionId!;
       if (out.containsKey(cid)) continue;
-      if (await File(row.path).exists()) out[cid] = row.path;
+      if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+        out[cid] = rootRegistry.localPathOrEmpty(row.path);
+      }
     }
     return out;
   }
@@ -1919,7 +1931,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         (await appModel.database.getItemImagesOfKind(kind))
             .where(
               (ItemImageRow r) =>
-                  _isShelfItemKind(r.mediaType) && r.path.isNotEmpty,
+                  _isShelfItemKind(r.mediaType) &&
+                  rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
             )
             .toList()
           ..sort(
@@ -1930,7 +1943,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     for (final ItemImageRow row in rows) {
       final String key = '${row.mediaType}|${row.entryKey}';
       if (out.containsKey(key)) continue;
-      if (await File(row.path).exists()) out[key] = row.path;
+      if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+        out[key] = rootRegistry.localPathOrEmpty(row.path);
+      }
     }
     return out;
   }
@@ -1980,48 +1995,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     if (mode == _sortMode) return;
     setState(() => _sortMode = mode);
     unawaited(appModel.prefsRepo.setShelfSortModeName(mode.name));
-  }
-
-  /// P5-A 书架工具行：搜索框 + 行尾「管理标签 / 批量选择 / 排序」，与视频库 /
-  /// 游戏库同一个 [LibraryToolbar]。搜索词只影响本次会话、不落库。
-  ///
-  /// 2026-10-10「库页顶部只留两行」：阅读状态并进排序菜单；标签 chip 宽屏嵌在
-  /// 搜索框与行尾工具之间（[LibraryToolbar.wideMiddle]），窄屏放不下就收进
-  /// 排序菜单（多选组）。两种布局下工具条都只有一行。宽窄判据与
-  /// [LibraryToolbar] 自己的同一个（同一宽度、同一断点）。
-  Widget _buildSearchBar(List<BookTagRow> allTags) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final bool wide = constraints.maxWidth >= LibraryToolbar.wideBreakpoint;
-        return _buildToolbar(allTags, wide: wide);
-      },
-    );
-  }
-
-  Widget _buildToolbar(List<BookTagRow> allTags, {required bool wide}) {
-    final Widget actions = _buildTagBar(
-      allTags,
-      part: FushiTagFilterBarPart.actions,
-      tagsInMenu: !wide,
-    );
-    return LibraryToolbar(
-      wideMiddle: wide && allTags.isNotEmpty
-          ? _buildTagBar(allTags, inlineTags: true)
-          : null,
-      search: LibrarySearchField(
-        fieldKey: const ValueKey<String>('shelf_search_field'),
-        controller: _searchController,
-        hintText: t.library_search,
-        onChanged: (String value) => setState(() => _searchQuery = value),
-        onClear: () {
-          _searchController.clear();
-          setState(() => _searchQuery = '');
-        },
-      ),
-      // 行尾：管理标签（常驻，key `library_tag_settings`）+ 批量选择 + 排序
-      // （含阅读状态 / 窄屏标签筛选）。
-      trailing: actions,
-    );
   }
 
   String _sortModeLabel(ShelfSortMode mode) => switch (mode) {
@@ -2942,80 +2915,87 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         controller: _shelfScrollController,
         child: LayoutBuilder(
           // 下拉刷新：保活后切回书架不再隐式重拉远端，给用户显式强制刷新入口。
-          builder: (context, constraints) => RefreshIndicator(
-            onRefresh: _pullToRefreshBooks,
-            // 叠放工具区的高度（恒定，不随显隐变）：转圈从工具区下沿出来。
-            edgeOffset: FushiFloatingChromeInset.of(context),
-            child: CustomScrollView(
-              controller: _shelfScrollController,
-              physics: const AlwaysScrollableScrollPhysics(
-                parent: BouncingScrollPhysics(),
-              ),
-              slivers: [
-                // 叠放工具区让出的顶部高度（不在外壳里时为 0）+ 原有的 gap：内容
-                // 从工具区下方开始、滚动时滚到工具区底下。
-                SliverToBoxAdapter(
-                  child: SizedBox(
-                    height:
-                        FushiFloatingChromeInset.of(context) +
-                        tokens.spacing.gap,
-                  ),
+          builder: (context, constraints) => LibraryGridZoom(
+            // Apple 库页：双指 / 触控板捏合、⌘+ ⌘− 改每行个数（写回「每行数量」
+            // 偏好，与「显示」菜单同一份值）；M3E 原样返回子树。
+            columns: _shelfCardLayout(constraints).columns,
+            choices: libraryGridColumnChoices(libraryGridSizeClassOf(context)),
+            onColumnsChanged: _setGridColumns,
+            child: FushiRefreshIndicator(
+              onRefresh: _pullToRefreshBooks,
+              // 叠放工具区的高度（恒定，不随显隐变）：转圈从工具区下沿出来。
+              edgeOffset: FushiFloatingChromeInset.of(context),
+              child: CustomScrollView(
+                controller: _shelfScrollController,
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
                 ),
-                // 书架顶部「继续阅读 hero」条。原并排的「统计」三格（总数/在读/
-                // 已完成）按用户反馈移除——右上角「阅读统计」已有完整入口，此处
-                // 属重复信息。无在读候选时整条隐藏。
-                // BUG-804：hero 喂**未过滤的全量 EPUB-backed `books`**（含有声书），
-                // 不是 srt 过滤后的 `epubBooks`——否则读了有声书「继续阅读」永不更新。
-                // 库墙首块已是同一本且带「继续」标识时整段不画（去重，见
-                // [_wallLeadsWithContinue]）。
-                if (continuePick != null && continueShown)
+                slivers: [
+                  // 叠放工具区让出的顶部高度（不在外壳里时为 0）+ 原有的 gap：内容
+                  // 从工具区下方开始、滚动时滚到工具区底下。
                   SliverToBoxAdapter(
-                    child: _buildShelfOverviewSection(
-                      continuePick,
-                      constraints,
+                    child: SizedBox(
+                      height:
+                          FushiFloatingChromeInset.of(context) +
+                          tokens.spacing.gap,
                     ),
                   ),
-                // 封面色块版式：「继续阅读」色块与库墙色块之间隔一个分区标题，
-                // 两组色块不连成一片。
-                if (continueShown && FushiContinueBlocks.active(context))
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                      tokens.spacing.page,
-                      tokens.spacing.card * 2,
-                      tokens.spacing.page,
-                      tokens.spacing.card,
-                    ),
-                    sliver: SliverToBoxAdapter(
-                      child: FushiBlockSectionTitle(
-                        _mangaOnly
-                            ? t.library_organize_domain_manga
-                            : t.library_organize_domain_books,
+                  // 书架顶部「继续阅读 hero」条。原并排的「统计」三格（总数/在读/
+                  // 已完成）按用户反馈移除——右上角「阅读统计」已有完整入口，此处
+                  // 属重复信息。无在读候选时整条隐藏。
+                  // BUG-804：hero 喂**未过滤的全量 EPUB-backed `books`**（含有声书），
+                  // 不是 srt 过滤后的 `epubBooks`——否则读了有声书「继续阅读」永不更新。
+                  // 库墙首块已是同一本且带「继续」标识时整段不画（去重，见
+                  // [_wallLeadsWithContinue]）。
+                  if (continuePick != null && continueShown)
+                    SliverToBoxAdapter(
+                      child: _buildShelfOverviewSection(
+                        continuePick,
+                        constraints,
                       ),
                     ),
-                  ),
-                // TODO-902: 书架不再按类型分区（删 srt_books_section / section_epub
-                // 两个分区头），SRT 有声书卡与 EPUB 卡混排进同一网格（SRT 在前、EPUB
-                // 在后，沿用各自现有顺序，卡片本身的类型标识保留）。视频不再进书架
-                // （归「视频」tab 独占）。
-                // 合集折成网格里的一个格子，与散书同一个 SliverGrid。多端库联合
-                // 视图（spec §2.1）：远端占位书已作为散卡混入 shelfGroups（撤独立远端分区），
-                // shelfGroups 非空即渲染（含仅远端占位、无任何本地书的情形）。
-                if (shelfGroups.isNotEmpty)
-                  ..._buildShelfGroupSlivers(
-                    shelfGroups,
-                    epubCoverUrisByBookKey,
-                    constraints,
-                    unitKeys: <String>[
-                      for (final CollectionGroup<_ShelfBookSlot> g
-                          in shelfGroups)
-                        sortKeys[g]!.tieKey,
-                    ],
-                    // 与合集详情页 `canReorder` 同一口径：多选 / 搜索 / 筛选下不直拖
-                    // 重排（只剩拖进合集），排序模式另走拖排网格。
-                    dragReorderable:
-                        !_selectionMode && !hasActiveFilter && !searching,
-                  ),
-              ],
+                  // 封面色块版式：「继续阅读」色块与库墙色块之间隔一个分区标题，
+                  // 两组色块不连成一片。
+                  if (continueShown && FushiContinueBlocks.active(context))
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        tokens.spacing.page,
+                        tokens.spacing.card * 2,
+                        tokens.spacing.page,
+                        tokens.spacing.card,
+                      ),
+                      sliver: SliverToBoxAdapter(
+                        child: FushiBlockSectionTitle(
+                          _mangaOnly
+                              ? t.library_organize_domain_manga
+                              : t.library_organize_domain_books,
+                        ),
+                      ),
+                    ),
+                  // TODO-902: 书架不再按类型分区（删 srt_books_section / section_epub
+                  // 两个分区头），SRT 有声书卡与 EPUB 卡混排进同一网格（SRT 在前、EPUB
+                  // 在后，沿用各自现有顺序，卡片本身的类型标识保留）。视频不再进书架
+                  // （归「视频」tab 独占）。
+                  // 合集折成网格里的一个格子，与散书同一个 SliverGrid。多端库联合
+                  // 视图（spec §2.1）：远端占位书已作为散卡混入 shelfGroups（撤独立远端分区），
+                  // shelfGroups 非空即渲染（含仅远端占位、无任何本地书的情形）。
+                  if (shelfGroups.isNotEmpty)
+                    ..._buildShelfGroupSlivers(
+                      shelfGroups,
+                      epubCoverUrisByBookKey,
+                      constraints,
+                      unitKeys: <String>[
+                        for (final CollectionGroup<_ShelfBookSlot> g
+                            in shelfGroups)
+                          sortKeys[g]!.tieKey,
+                      ],
+                      // 与合集详情页 `canReorder` 同一口径：多选 / 搜索 / 筛选下不直拖
+                      // 重排（只剩拖进合集），排序模式另走拖排网格。
+                      dragReorderable:
+                          !_selectionMode && !hasActiveFilter && !searching,
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -3323,6 +3303,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   void _showWorkLinks(MediaLinkEndpoint self) {
     unawaited(
       showMediaLinksDialog(
+        remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
         context: context,
         database: ref.read(appProvider).database,
         self: self,
@@ -3640,7 +3621,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final int? frontIndex;
     final Widget front;
     final MediaCollectionRow? collection = group.collection;
-    final String? own = collection?.coverPath;
+    final String? own = rootRegistry.tryResolveNullable(collection?.coverPath);
     if (own != null && own.isNotEmpty && File(own).existsSync()) {
       frontIndex = null;
       front = MediaNsfwCover(
@@ -3721,8 +3702,13 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 书架合集卡挑封面用的成员进度（不建封面 / 标题，口径同
-  /// [_collectionMemberInfo]）。远端占位没有本地进度，返回 null。
+  /// [_collectionMemberInfo]）。远端占位没有本地进度，用 host 清单带来的进度
+  /// （[remoteBookMemberInfo]，反馈 vHa0VKme1R：没下载的那卷读过也要算）。
   CollectionMemberInfo? _slotContinueInfo(_ShelfBookSlot slot) {
+    final RemoteBookInfo? remote = slot.remote;
+    if (remote != null) return remoteBookMemberInfo(remote);
+    final RemoteAudiobookInfo? remoteSrt = slot.remoteSrt;
+    if (remoteSrt != null) return remoteAudiobookMemberInfo(remoteSrt);
     final MediaItem? epub = slot.epub;
     final SrtBook? srt = slot.srt;
     final String? bookKey =
@@ -3746,12 +3732,19 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 合集阅读进度（格子封面底边进度条）：成员进度的平均值，标了读完的成员按满格
-  /// 算；远端占位与纯字幕书（没有进度真值）不计入分母。没有可计的成员返回 null。
+  /// 算；远端书占位按 host 清单的进度计（[remoteBookProgressFraction]）；纯字幕书
+  /// （本地 / 远端，没有进度真值）不计入分母。没有可计的成员返回 null。
   double? _collectionReadFraction(CollectionGroup<_ShelfBookSlot> group) {
     double sum = 0;
     int counted = 0;
     for (final CollectionOrderingItem<_ShelfBookSlot> it in group.items) {
       final _ShelfBookSlot slot = it.payload;
+      final RemoteBookInfo? remote = slot.remote;
+      if (remote != null) {
+        counted++;
+        sum += remoteBookProgressFraction(remote) ?? 0;
+        continue;
+      }
       final MediaItem? epub = slot.epub;
       final String? bookKey =
           slot.srt?.bookKey ??
@@ -3811,7 +3804,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Future<ImageProvider?> _collectionMenuCoverImage(
     MediaCollectionRow collection,
   ) async {
-    final String? own = collection.coverPath;
+    final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
     if (own != null && own.isNotEmpty && File(own).existsSync()) {
       return resizedFileImage(File(own));
     }
@@ -3961,7 +3954,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             thumbnailsDirectory: appModel.thumbnailsDirectory,
             servicesEnabled: () =>
                 appModel.moduleVisibility.isEnabled(ModuleId.services),
-            migrationReadonly: () => appModel.isMigrationReadonly,
           ),
           // 系列关联（一个关联计入每一卷）在系列卡的「追踪」区管理。
           trackingSection: isMediaTrackingEnabled(appModel.moduleVisibility)
@@ -4004,7 +3996,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           completed: bookKey.isNotEmpty && _completedBookKeys.contains(bookKey),
         );
       }
-      return null;
     }
     if (kind == MediaKind.epub) {
       // v83：uid / bookKey 双判据匹配（与 [_buildCollectionMemberCard] 同口径）。
@@ -4025,6 +4016,25 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           completed: _completedBookKeys.contains(bookKey),
         );
       }
+    }
+    // 远端占位成员（本地还没下载）：标题 / 进度取 host 清单。此前返回 null，详情页
+    // 拿不到标题只能按成员行 entryKey（对端 bookKey）排卷号，卷序乱成 2、1、3
+    // （反馈 ky0eLY4LHa），读过的远端卷也不算进度（反馈 vHa0VKme1R）。判据与
+    // [_resolveCollectionMember] 同源：本地有就走上面，本地没有才认远端。
+    final _ShelfBookSlot? slot = _resolveCollectionMember(mediaType, entryKey);
+    final RemoteBookInfo? remote = slot?.remote;
+    if (remote != null) {
+      return remoteBookMemberInfo(
+        remote,
+        cover: _slotCover(slot!, _epubCoverUrisByBookKey),
+      );
+    }
+    final RemoteAudiobookInfo? remoteSrt = slot?.remoteSrt;
+    if (remoteSrt != null) {
+      return remoteAudiobookMemberInfo(
+        remoteSrt,
+        cover: _slotCover(slot!, _epubCoverUrisByBookKey),
+      );
     }
     return null;
   }
@@ -4126,7 +4136,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
               .deleteBook(
                 db: appModel.database,
                 bookKey: epubBookKey,
-                appModel: appModel,
+                thumbnailsDirectory: appModel.thumbnailsDirectory,
                 deleteStatistics: deleteStatistics,
                 compactDatabase: false,
               );
@@ -4140,7 +4150,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
                   .deleteBook(
                     db: appModel.database,
                     bookKey: book.bookKey,
-                    appModel: appModel,
+                    thumbnailsDirectory: appModel.thumbnailsDirectory,
                     deleteStatistics: deleteStatistics,
                     compactDatabase: false,
                   );
@@ -4408,45 +4418,55 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       context,
     );
 
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FushiPlaceholderMessage(
-            icon: mediaSource.icon,
-            message: t.reader_no_books_added,
-          ),
-          SizedBox(height: tokens.spacing.gap + tokens.spacing.gap / 2),
-          if (shell != null)
-            FushiFilledButton.icon(
-              icon: const FushiIcon(Icons.library_add_outlined, size: 18),
-              label: Text(t.library_empty_go_import),
-              onPressed: () => shell.select(MediaLibraryViewKind.sources),
-            )
-          else
-            FushiFilledButton.icon(
-              icon: const FushiIcon(Icons.library_add_outlined, size: 18),
-              label: Text(_mangaOnly ? t.manga_import_action : t.srt_import),
-              onPressed: () async {
-                // 空态兜底与页头兜底指向同一个对话框：漫画库开漫画框，书架开书籍框。
-                final bool? imported = await showAppDialog<bool>(
-                  context: context,
-                  builder: (_) => _mangaOnly
-                      ? MangaImportDialog(db: appModel.database)
-                      : BookImportDialog(
-                          prefs: appModel.prefsRepo,
-                          repo: SrtBookRepository(appModel.database),
-                          audiobookRepo: AudiobookRepository(appModel.database),
-                          db: appModel.database,
-                        ),
-                );
-                if (imported == true) {
-                  ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
-                  ref.invalidate(srtBooksProvider);
-                }
-              },
+    final Widget button = shell != null
+        ? FushiFilledButton.icon(
+            icon: const FushiIcon(Icons.library_add_outlined, size: 18),
+            label: Text(t.library_empty_go_import),
+            onPressed: () => shell.select(MediaLibraryViewKind.sources),
+          )
+        : FushiFilledButton.icon(
+            icon: const FushiIcon(Icons.library_add_outlined, size: 18),
+            label: Text(_mangaOnly ? t.manga_import_action : t.srt_import),
+            onPressed: () async {
+              // 空态兜底与页头兜底指向同一个对话框：漫画库开漫画框，书架开书籍框。
+              final bool? imported = await showAppDialog<bool>(
+                context: context,
+                builder: (_) => _mangaOnly
+                    ? MangaImportDialog(db: appModel.database)
+                    : BookImportDialog(
+                        prefs: appModel.prefsRepo,
+                        repo: SrtBookRepository(appModel.database),
+                        audiobookRepo: AudiobookRepository(appModel.database),
+                        db: appModel.database,
+                      ),
+              );
+              if (imported == true) {
+                ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+                ref.invalidate(srtBooksProvider);
+              }
+            },
+          );
+    // Apple：ContentUnavailableView 式——大图标 + 标题 + 说明（可直接拖放）+
+    // 主按钮同一块居中（方案 A 第 24 项）；M3E 版面不变。
+    return FushiSkinSwitch(
+      apple: (_) => FushiPlaceholderMessage(
+        icon: mediaSource.icon,
+        message: t.reader_no_books_added,
+        detail: t.book_import_drop_hint,
+        action: button,
+      ),
+      material: (_) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FushiPlaceholderMessage(
+              icon: mediaSource.icon,
+              message: t.reader_no_books_added,
             ),
-        ],
+            SizedBox(height: tokens.spacing.gap + tokens.spacing.gap / 2),
+            button,
+          ],
+        ),
       ),
     );
   }
@@ -5437,6 +5457,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         row: row,
         target: target,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderHistory.convertBookFormat', e, stack);
       if (mounted) {
@@ -5521,7 +5543,7 @@ String _slotDisplayTitle(_ShelfBookSlot s) {
   if (epub != null) {
     return displayTitleForBook(item: epub, rawTitle: epub.title);
   }
-  return s.remote?.title ?? s.remoteSrt?.title ?? '';
+  return s.remote?.displayName ?? s.remoteSrt?.title ?? '';
 }
 
 class _ShelfBookSlot {

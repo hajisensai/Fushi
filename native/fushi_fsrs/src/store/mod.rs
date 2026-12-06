@@ -65,7 +65,7 @@ use rusqlite::types::Value;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 
-#[cfg(test)]
+/// 协议 3 库里「协议 1 主库表已搬进来」的标记（`srs_meta`）。
 const LEGACY_KEY: &str = "legacy_import";
 
 /// 已关闭的库上任何命令的错误文本（Dart 侧按它认「已关闭」）。
@@ -805,7 +805,6 @@ impl SrsCore {
         drop(writer);
     }
 
-    #[cfg(test)]
     fn meta(conn: &Connection, key: &str) -> Result<Option<String>, String> {
         match conn.query_row("SELECT value FROM srs_meta WHERE key = ?1", [key], |r| {
             r.get(0)
@@ -816,7 +815,6 @@ impl SrsCore {
         }
     }
 
-    #[cfg(test)]
     fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
         conn.execute(
             "INSERT INTO srs_meta (key, value) VALUES (?1, ?2) \
@@ -829,8 +827,11 @@ impl SrsCore {
 
     // ------------------------------------------------------------ 旧库搬迁（§3）
     //
-    // 协议 1 主库的一次性搬迁（Dart 读旧表、这里写）。新代没有这条路（G7-6 删了 C 入口与 Dart 调用方，主库残留协议 1
-    // 表时 Dart 拒绝打开），这几个方法只编进测试构建：写连接 panic 恢复（BUG-4297 `legacy_open`）与旧库形态的用例还用它们。
+    // 协议 1 主库表的一次性搬迁：新代内核的导入命令（`store/gen4/proto1.rs`，全局命令 `gen4_proto1_import`）从 Dart 交来的
+    // 导出文件里分页读出旧行，经这里写进一份新建的协议 3 库、逐行对拍后提交，之后由换代迁移（`gen4/migrate.rs`）连同它的
+    // 对拍迁成新代。生产构建只编进那条命令要的 [legacy_begin] / [legacy_rows] / [legacy_readback] / [legacy_commit] /
+    // [legacy_abort]；按编码页写（[legacy_page]）、查标记与「没有要搬的」标记只有测试用（旧库形态的用例、写连接 panic
+    // 恢复 BUG-4297）。
 
     #[cfg(test)]
     /// 旧主库里的 SRS 数据是否已搬进来（或确认没有要搬的）。
@@ -839,7 +840,6 @@ impl SrsCore {
         Ok(Self::meta(&w, LEGACY_KEY)?.is_some())
     }
 
-    #[cfg(test)]
     /// 开搬迁事务：清空 9 张表（未写标记的库里不该有东西；上一次搬到一半崩溃时 SQLite 已回滚）。
     pub fn legacy_begin(&self) -> Result<(), String> {
         let w = self.writer()?;
@@ -862,18 +862,33 @@ impl SrsCore {
     }
 
     #[cfg(test)]
-    /// 写一页旧表行（列序 = [schema::TABLES] 里该表的列序）。
+    /// 写一页编码过的旧表行（rows.rs 编码，列序 = [schema::TABLES] 里该表的列序）：解码后交 [legacy_rows]。
     pub fn legacy_page(&self, table: &str, page: &[u8]) -> Result<usize, String> {
+        let (n_cols, rows) = rows::decode(page)?;
+        if !rows.is_empty() {
+            let t = schema::table(table).ok_or_else(|| format!("unknown srs table {table}"))?;
+            if n_cols != t.columns.len() {
+                return Err(format!(
+                    "{table}: page has {n_cols} columns, expected {}",
+                    t.columns.len()
+                ));
+            }
+        }
+        self.legacy_rows(table, &rows)
+    }
+
+    /// 在开着的搬迁事务里写一批旧表行（每行的列序 = [schema::TABLES] 里该表的列序）。
+    pub fn legacy_rows(&self, table: &str, rows: &[Vec<Value>]) -> Result<usize, String> {
         // 先取写锁再看 `legacy_open`：panic 后的恢复（[SrsCore::recover_writer]）在取锁时才跑，先看标志读到的是旧值。
         let w = self.writer()?;
         if !self.legacy_open.load(Ordering::SeqCst) {
             return Err("legacy import not started".into());
         }
         let t = schema::table(table).ok_or_else(|| format!("unknown srs table {table}"))?;
-        let (n_cols, rows) = rows::decode(page)?;
-        if n_cols != t.columns.len() && !rows.is_empty() {
+        if let Some(bad) = rows.iter().find(|r| r.len() != t.columns.len()) {
             return Err(format!(
-                "{table}: page has {n_cols} columns, expected {}",
+                "{table}: row has {} columns, expected {}",
+                bad.len(),
                 t.columns.len()
             ));
         }
@@ -903,14 +918,50 @@ impl SrsCore {
             marks.join(", ")
         );
         let mut stmt = w.prepare_cached(&sql).map_err(|e| e.to_string())?;
-        for row in &rows {
+        for row in rows {
             stmt.execute(rusqlite::params_from_iter(row.iter()))
                 .map_err(|e| format!("{table}: {e}"))?;
         }
         Ok(rows.len())
     }
 
-    #[cfg(test)]
+    /// 在开着的搬迁事务里按写入前的形态逐行读回 [table]（看得见这笔事务里还没提交的行）：列序同 [schema::TABLES]，
+    /// ID 列解码回文本（`srs_idt`），瘦存的 `json` 读生成列（逐字节还原，store/slim.rs）。导入命令拿它与来源对拍。
+    pub fn legacy_readback(
+        &self,
+        table: &str,
+        f: &mut dyn FnMut(&rusqlite::Row<'_>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let w = self.writer()?;
+        if !self.legacy_open.load(Ordering::SeqCst) {
+            return Err("legacy import not started".into());
+        }
+        let t = schema::table(table).ok_or_else(|| format!("unknown srs table {table}"))?;
+        let id_cols = ids::COLUMNS
+            .iter()
+            .find(|(n, _)| *n == t.name)
+            .map_or(&[][..], |(_, c)| *c);
+        let cols: Vec<String> = t
+            .columns
+            .iter()
+            .map(|c| {
+                if id_cols.contains(c) {
+                    format!("srs_idt({c})")
+                } else {
+                    (*c).to_owned()
+                }
+            })
+            .collect();
+        let mut stmt = w
+            .prepare(&format!("SELECT {} FROM {}", cols.join(", "), t.name))
+            .map_err(|e| e.to_string())?;
+        let mut q = stmt.query([]).map_err(|e| e.to_string())?;
+        while let Some(row) = q.next().map_err(|e| format!("{table}: {e}"))? {
+            f(row)?;
+        }
+        Ok(())
+    }
+
     /// 写标记并提交。
     pub fn legacy_commit(&self) -> Result<(), String> {
         // 先取写锁再看标志（同 [SrsCore::legacy_page]）。
@@ -925,14 +976,16 @@ impl SrsCore {
         if result.is_err() {
             let _ = w.execute_batch("ROLLBACK");
         } else {
-            // 搬进来的是整库的数据，分不出 profile：每个 profile 的刷新键都变。
+            // 搬进来的是整库的数据，分不出 profile：每个 profile 的刷新键都变。协议 3 的刷新键只编进测试构建；生产里
+            // 搬完的库当场关掉、交给换代迁移，没有读者。
+            #[cfg(test)]
             self.refresh_all();
         }
         self.legacy_open.store(false, Ordering::SeqCst);
         result
     }
 
-    #[cfg(test)]
+    /// 结束搬迁事务、整笔回滚（没开着时什么都不做）。
     pub fn legacy_abort(&self) -> Result<(), String> {
         // 先取写锁再看标志（同 [SrsCore::legacy_page]）：panic 恢复已回滚并结束搬迁时这里照常成功。
         let w = self.writer()?;
@@ -1218,8 +1271,8 @@ pub(crate) fn history_states_of(
     for g in groups {
         let mut stored: Vec<crate::history::StoredLog<'_>> = Vec::new();
         for c in g {
-            for (j, s, cols) in logs.get(c).unwrap_or(&empty) {
-                stored.push((j, *s, cols.as_ref()));
+            for (j, s, cols, order_id) in logs.get(c).unwrap_or(&empty) {
+                stored.push((j, *s, cols.as_ref(), order_id.as_deref()));
             }
         }
         states.push(crate::history::state_from_stored(&stored)?);
@@ -1241,8 +1294,8 @@ pub(crate) fn stat_projection_of(
     for (gi, g) in groups.iter().enumerate() {
         let mut stored: Vec<crate::history::StoredLog<'_>> = Vec::new();
         for c in g {
-            for (j, s, cols) in logs.get(c).unwrap_or(&empty) {
-                stored.push((j, *s, cols.as_ref()));
+            for (j, s, cols, order_id) in logs.get(c).unwrap_or(&empty) {
+                stored.push((j, *s, cols.as_ref(), order_id.as_deref()));
             }
         }
         for r in crate::history::stats_from_stored(&stored)? {
@@ -1327,9 +1380,14 @@ impl SrsCore {
 }
 
 /// 这些组里全部卡的日志原文 + 服务器时刻（[conn] 上一条 JOIN 按块取）。
-/// [logs_of] 的一条：(存储值, 服务器时刻, 瘦存时的列)。读 `jslim` + 列（store/slim.rs `LOG_READ`），不经逐行
+/// [logs_of] 的一条：(存储值, 服务器时刻, 瘦存时的列, 别名归一前的排序 ID)。读 `jslim` + 列（store/slim.rs `LOG_READ`），不经逐行
 /// 拼回的 `json`。
-pub(crate) type LogRow = (String, Option<i64>, Option<crate::history::LogCols>);
+pub(crate) type LogRow = (
+    String,
+    Option<i64>,
+    Option<crate::history::LogCols>,
+    Option<String>,
+);
 
 pub(crate) fn logs_of(
     conn: &rusqlite::Connection,
@@ -1360,7 +1418,7 @@ pub(crate) fn logs_of(
             let card: String = row.get(0).map_err(|e| e.to_string())?;
             let st: Option<i64> = row.get(1).map_err(|e| e.to_string())?;
             let (json, cols) = slim::log_row(row, 2).map_err(|e| e.to_string())?;
-            logs.entry(card).or_default().push((json, st, cols));
+            logs.entry(card).or_default().push((json, st, cols, None));
         }
     }
     Ok(logs)

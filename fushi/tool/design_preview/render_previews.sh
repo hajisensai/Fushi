@@ -20,8 +20,10 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
 echo "==> 渲染效果图到 $OUT"
+# flutter test loads the prebuilt native libraries: ensure_native_libs makes them match the source and
+# runs the test under the same worktree lock (exit 69: they could not be prepared).
 (cd "$APP_DIR" && FUSHI_DESIGN_PREVIEW_OUT="$OUT" \
-  flutter test --no-pub test/design_preview/redesign_preview_test.dart)
+  dart tool/ensure_native_libs.dart -- flutter test --no-pub test/design_preview/redesign_preview_test.dart)
 
 FRAMES="$OUT/frames"
 if [ -d "$FRAMES" ]; then

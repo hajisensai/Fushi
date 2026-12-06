@@ -11,10 +11,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show FushiDialogHeroIcon, FushiHeroTone;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -325,22 +325,9 @@ class _StatusBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    final (Color bg, Color fg) = glass
-        ? (Colors.transparent, cs.onSurface)
-        : switch (tone) {
-            _StatusTone.neutral => (
-              cs.secondaryContainer,
-              cs.onSecondaryContainer,
-            ),
-            _StatusTone.attention => (
-              cs.tertiaryContainer,
-              cs.onTertiaryContainer,
-            ),
-            _StatusTone.success => (cs.primaryContainer, cs.onPrimaryContainer),
-            _StatusTone.error => (cs.errorContainer, cs.onErrorContainer),
-          };
+    final _StatusBlockStyle style = _StatusBlockStyle.of(context, tone);
+    final Color bg = style.background;
+    final Color fg = style.foreground;
     final IconData icon = switch (tone) {
       _StatusTone.success => FushiIcons.success,
       _StatusTone.error => FushiIcons.error,
@@ -351,7 +338,7 @@ class _StatusBlock extends StatelessWidget {
     final Widget block = AnimatedContainer(
       duration: motion.effectsDefault.duration,
       curve: motion.effectsDefault.curve,
-      padding: glass ? EdgeInsets.zero : const EdgeInsets.all(16),
+      padding: style.padding,
       decoration: BoxDecoration(
         color: bg,
         borderRadius: FushiM3eShape.cardRadius,
@@ -387,4 +374,50 @@ class _StatusBlock extends StatelessWidget {
       child: block,
     );
   }
+}
+
+/// 状态块的样式契约：MD3 按色调铺色调容器 + 16 内边距；Apple 不铺底（透明、正文
+/// 前景、无内边距），状态只靠图标与文字。
+@immutable
+class _StatusBlockStyle implements FushiSkinStyle {
+  const _StatusBlockStyle({
+    required this.background,
+    required this.foreground,
+    required this.padding,
+  });
+
+  factory _StatusBlockStyle.of(BuildContext context, _StatusTone tone) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return fushiStyleBySkin<_StatusBlockStyle>(
+      context,
+      material: () {
+        final (Color bg, Color fg) = switch (tone) {
+          _StatusTone.neutral => (
+            cs.secondaryContainer,
+            cs.onSecondaryContainer,
+          ),
+          _StatusTone.attention => (
+            cs.tertiaryContainer,
+            cs.onTertiaryContainer,
+          ),
+          _StatusTone.success => (cs.primaryContainer, cs.onPrimaryContainer),
+          _StatusTone.error => (cs.errorContainer, cs.onErrorContainer),
+        };
+        return _StatusBlockStyle(
+          background: bg,
+          foreground: fg,
+          padding: const EdgeInsets.all(16),
+        );
+      },
+      apple: () => _StatusBlockStyle(
+        background: Colors.transparent,
+        foreground: cs.onSurface,
+        padding: EdgeInsets.zero,
+      ),
+    );
+  }
+
+  final Color background;
+  final Color foreground;
+  final EdgeInsets padding;
 }

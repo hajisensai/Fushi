@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/fake_seek_backend.dart';
+
 AudioCue _cue(int i, int s, int e) => AudioCue()
   ..bookKey = 'video/1'
   ..chapterHref = 'video://default'
@@ -23,7 +25,7 @@ List<String> _texts(VideoPlayerController c) =>
 void main() {
   group('BUG-3285 skipToCue 在途渲染集', () {
     test('上一句：滞后旧位置 tick 只渲染目标句，不与旧句并排', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[
         _cue(0, 0, 2000),
@@ -40,12 +42,13 @@ void main() {
       expect(_texts(c), <String>['line0'], reason: '旧句 line1 不得残留在渲染集里把目标句顶高');
 
       // 落地后正常跟随。
+      landSeek(c);
       c.debugUpdateCueForPosition(100);
       expect(_texts(c), <String>['line0']);
     });
 
     test('下一句：旧位置与 preRoll 引导窗口都只渲染目标句', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[
         _cue(0, 0, 2000),
@@ -67,6 +70,7 @@ void main() {
         'line2',
       ], reason: 'preRoll 窗口里 line1 尾巴不得与目标句并排');
 
+      landSeek(c);
       c.debugUpdateCueForPosition(4200);
       expect(_texts(c), <String>['line2']);
       // 自然播放越过句尾进下一句后恢复纯位置推导。
@@ -75,7 +79,7 @@ void main() {
     });
 
     test('在途期间真正与目标句重叠的 cue 仍一起渲染（TODO-1312 不回归）', () async {
-      final VideoPlayerController c = VideoPlayerController();
+      final VideoPlayerController c = trackedVideoController();
       addTearDown(c.dispose);
       c.setCues(<AudioCue>[
         _cue(0, 0, 2000),

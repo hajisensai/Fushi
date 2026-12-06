@@ -6,7 +6,7 @@
 /// 冲突、按调用方的选择写回（默认保留共享库）。这里只是后台 isolate 里的薄封装与回包的类型。
 library;
 
-import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
+import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
 
 import 'package:fushi_engine/srs/srs_profile_data.dart'
     show srsRunLibraryCommand;
@@ -220,23 +220,24 @@ Future<SrsMergePreview> srsCollectionMergePreview(
   required String from,
   required String into,
 }) async => SrsMergePreview.fromJson(
-  await srsRunLibraryCommand(core, <String, Object?>{
-    'op': 'collection_merge_preview',
+  await srsRunLibraryCommand(core, SrsKernelOp.collectionMergePreview, <
+    String,
+    Object?
+  >{
     'profile': into,
     'from': from,
     'into': into,
   }),
 );
 
-/// `collection_merge` 的请求（[srsCollectionMerge] 经核心句柄直发；共享库的副本开着时 app 经它的 `sync2Command` 发同一份，
-/// 回包里的 `bindingChanged` 让那份副本的缓存整份作废、重取身份）。
-Map<String, Object?> srsCollectionMergeRequest({
+/// `collection_merge`（[SrsKernelOp.collectionMerge]）的参数（[srsCollectionMerge] 经核心句柄直发；共享库的副本开着时
+/// app 经它的 `sync2Command` 发同一份，回包里的 `bindingChanged` 让那份副本的缓存整份作废、重取身份）。
+Map<String, Object?> srsCollectionMergeArgs({
   required String from,
   required String into,
   required int nowMs,
   Map<String, SrsMergeChoice> resolutions = const <String, SrsMergeChoice>{},
 }) => <String, Object?>{
-  'op': 'collection_merge',
   'profile': into,
   'from': from,
   'into': into,
@@ -259,7 +260,8 @@ Future<SrsMergeResult> srsCollectionMerge(
 }) async => SrsMergeResult.fromJson(
   await srsRunLibraryCommand(
     core,
-    srsCollectionMergeRequest(
+    SrsKernelOp.collectionMerge,
+    srsCollectionMergeArgs(
       from: from,
       into: into,
       nowMs: nowMs,
@@ -274,7 +276,7 @@ Future<List<SrsPendingCollectionMerge>> srsPendingCollectionMerges(
 ) async {
   final Map<String, Object?> r = await srsRunLibraryCommand(
     core,
-    const <String, Object?>{'op': 'collection_merges'},
+    SrsKernelOp.collectionMerges,
   );
   return <SrsPendingCollectionMerge>[
     for (final Object? m in (r['merges'] as List<Object?>?) ?? const [])
@@ -289,7 +291,8 @@ Future<List<SrsPendingCollectionMerge>> srsPendingCollectionMerges(
 
 /// 删掉 [from] 的墓碑（组合已恢复继承）。没有也不报错。
 Future<void> srsFinishCollectionMerge(SrsCore core, String from) =>
-    srsRunLibraryCommand(core, <String, Object?>{
-      'op': 'collection_merge_done',
-      'from': from,
-    });
+    srsRunLibraryCommand(
+      core,
+      SrsKernelOp.collectionMergeDone,
+      <String, Object?>{'from': from},
+    );

@@ -13,6 +13,8 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../helpers/video_progress_seed.dart';
+
 void main() {
   late FushiDatabase db;
   late VideoBookRepository repository;
@@ -45,17 +47,21 @@ void main() {
     int position = 0,
     String? coverPath,
     String? subtitlePath,
-  }) => repository.saveVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(path.split('/').last.split('.').first),
-      videoPath: Value<String>(path),
-      lastPositionMs: Value<int>(position),
-      coverPath: Value<String?>(coverPath),
-      subtitleSource: Value<String?>(subtitlePath),
-    ),
-    sourceId: sourceId,
-  );
+  }) async {
+    await repository.database.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        sourceId: Value<int?>(sourceId),
+        title: Value<String>(path.split('/').last.split('.').first),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
+        subtitleSource: Value<StoredSubtitleSource?>(
+          storedSubtitleSourceOrNull(subtitlePath),
+        ),
+      ),
+    );
+    await seedVideoProgress(db, uid, positionMs: position);
+  }
 
   test('一级难度目录的 1500 个不相关文件保持三个合集，重扫幂等且不生成刮削计划', () async {
     final int sourceId = await db.insertMediaSource(
@@ -169,9 +175,10 @@ void main() {
     );
     final int collectionId = first.createdCollectionIds.single;
     expect((await db.getMediaCollectionById(collectionId))!.name, 'Easy');
+    // 合集身份是目录键的逻辑路径：按 StoredPath 比，不解析成本机文本再比。
     expect(
       (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
-      'd:/lessons/easy',
+      rootRegistry.toStored('d:/lessons/easy'),
     );
     await db.removeFromCollection(collectionId, MediaKind.video, 'one');
     final VideoFolderGroupSummary second = await coordinator.groupPaths(
@@ -270,8 +277,11 @@ void main() {
     final VideoBookRow second = (await repository.getByBookUid('show-02'))!;
     expect(first.sourceId, sourceId);
     expect(first.lastPositionMs, 111);
-    expect(first.coverPath, '/covers/e01.jpg');
-    expect(first.subtitleSource, '/library/Show S01E01.srt');
+    expect(first.coverPath, rootRegistry.toStored('/covers/e01.jpg'));
+    expect(
+      localSubtitleSourceText(first.subtitleSource),
+      '/library/Show S01E01.srt',
+    );
     expect(second.sourceId, otherSourceId, reason: '不得抢占其它来源的既有归属');
     expect(second.lastPositionMs, 222);
     expect(
@@ -648,7 +658,7 @@ void main() {
       for (final MediaCollectionRow c in await db.getAllMediaCollections()) {
         if (c.name == '聖域') {
           expect(c.collectionType, 'collection');
-          expect(c.sourceFolderPath, albumB);
+          expect(c.sourceFolderPath, rootRegistry.toStored(albumB));
         }
       }
       final VideoFolderGroupSummary rescan = await coordinator.groupPaths(
@@ -707,8 +717,10 @@ void main() {
       await (db.update(
         db.mediaCollections,
       )..where((tbl) => tbl.id.equals(legacy))).write(
-        const MediaCollectionsCompanion(
-          sourceFolderPath: Value<String?>('$root/CDs'),
+        MediaCollectionsCompanion(
+          sourceFolderPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable('$root/CDs'),
+          ),
         ),
       );
       for (final String uid in <String>['v0', 'v1', 'v2', 'v3']) {
@@ -920,7 +932,7 @@ void main() {
       );
       final List<String> newPaths = <String>[
         for (final VideoBookRow row in await repository.listAll())
-          row.videoPath,
+          rootRegistry.localPathOrEmpty(row.videoPath),
       ];
       expect(newPaths, everyElement(contains('Season 01')));
 

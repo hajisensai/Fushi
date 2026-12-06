@@ -9,6 +9,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_proxy_policy_server.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 class AndroidMihonRuntime extends MihonBridgeRuntime
     implements
@@ -16,7 +17,7 @@ class AndroidMihonRuntime extends MihonBridgeRuntime
         ChallengeMihonRuntime,
         BrowserCookieMihonRuntime {
   AndroidMihonRuntime({MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel('app.fushi.reader/mihon');
+    : _channel = channel ?? FushiChannels.mihon;
 
   final MethodChannel _channel;
   int _imageRequestSequence = 0;

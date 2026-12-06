@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -18,6 +19,7 @@ import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
 import 'package:fushi/src/mining/galgame_hook_runtime_stage.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_line_voice_window.dart';
+import 'package:fushi/src/mining/gal_loopback_voice_detector.dart';
 import 'package:fushi/src/mining/galgame_play_tracker.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/gal_hook_tick_clock.dart';
@@ -44,7 +46,8 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 
 /// hook 台词到达后多久把字数写穿（去抖：连续几行只写一次）。
 ///
@@ -879,6 +882,9 @@ class GalHookSessionController extends ChangeNotifier {
     TexthookerService? textService,
     GalEngineSourceFactory? engineSourceFactory,
     GalLoopbackSourceFactory? loopbackSourceFactory,
+    // BUG-5550：loopback 切片的人声检测。null = 不检测，锁定的切片一律标「未核实」
+    // （单测默认走这条，不碰 ONNX / 模型下载）；会话单例接 silero-vad。
+    GalLoopbackVoiceDetector? loopbackVoiceDetector,
     GalOcrLineSourceFactory? ocrSourceFactory,
     GalTargetWow64Probe? targetWow64Probe,
     GalTargetImagePathProbe? targetImagePathProbe,
@@ -969,6 +975,7 @@ class GalHookSessionController extends ChangeNotifier {
        _engineSourceFactory = engineSourceFactory ?? _defaultEngineFactory,
        _loopbackSourceFactory =
            loopbackSourceFactory ?? LoopbackGalAudioSource.new,
+       _loopbackVoiceDetector = loopbackVoiceDetector,
        _ocrSourceFactory = ocrSourceFactory ?? _defaultOcrSourceFactory,
        _targetWow64Probe =
            targetWow64Probe ?? EngineHookGalAudioSource.targetIsWow64,
@@ -1013,7 +1020,9 @@ class GalHookSessionController extends ChangeNotifier {
     _endpointListenable.addListener(_onEndpointStatusChanged);
   }
 
-  static final GalHookSessionController instance = GalHookSessionController();
+  static final GalHookSessionController instance = GalHookSessionController(
+    loopbackVoiceDetector: kSileroGalLoopbackVoiceDetector,
+  );
   static const int _voiceCacheMax = 200;
 
   /// Loopback 环形缓冲的**真实**容量：native `kRingSeconds = 60`
@@ -1072,6 +1081,7 @@ class GalHookSessionController extends ChangeNotifier {
       LinkedHashSet<String>();
   Future<void> _tyranoDomVoiceQueue = Future<void>.value();
   final GalLoopbackSourceFactory _loopbackSourceFactory;
+  final GalLoopbackVoiceDetector? _loopbackVoiceDetector;
   final GalOcrLineSourceFactory _ocrSourceFactory;
 
   /// OCR 游戏模式的泵（[startOcrCapture]）；生命周期挂在会话上，[_stopSourcesInternal] 收。
@@ -1370,6 +1380,11 @@ class GalHookSessionController extends ChangeNotifier {
   /// 一次自动选择（记忆恢复或引擎精确接管）正在等 native 确认。两条自动路径共用：
   /// 恢复的 select 还没回来时引擎接管又发一次，晚回来的那次会把选择改回去。
   bool _textThreadAutoSelectInFlight = false;
+
+  /// 本会话 native 拒绝过的引擎精确线程，及被拒时它已出的行数。它再出新行之前不再
+  /// 重试接管：否则它每轮都抢在记忆恢复之前发起选择、每轮又被拒，记忆恢复永远轮
+  /// 不到，两条自动路径一起卡死。出了新行就再试一次（冷启动的一次性拒绝能自愈）。
+  ({String key, int lines})? _engineExactRejected;
 
   /// 记忆恢复文本线程所需的最小行数：native 线程 id 混了 processId，跨会话不稳定，
   /// 同一 hook 往往有多条并行线程共用同一指纹，只能靠「真的在出台词」来消歧。
@@ -3700,9 +3715,8 @@ class GalHookSessionController extends ChangeNotifier {
       return null;
     }
     try {
-      final Directory dir = Directory(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}'
-        'fushi_gal_track_preview',
+      final Directory dir = appScratchDirectory(
+        AppStorageArea.galTrackPreviewTemp,
       );
       await dir.create(recursive: true);
       final File out = File(
@@ -3770,9 +3784,8 @@ class GalHookSessionController extends ChangeNotifier {
     final GalAudioSlice? slice = _lineVoiceCache[lineId];
     if (slice != null && !slice.isEmpty) {
       try {
-        final Directory dir = Directory(
-          '${Directory.systemTemp.path}${Platform.pathSeparator}'
-          'fushi_gal_track_preview',
+        final Directory dir = appScratchDirectory(
+          AppStorageArea.galTrackPreviewTemp,
         );
         await dir.create(recursive: true);
         final File out = File(
@@ -4701,12 +4714,21 @@ class GalHookSessionController extends ChangeNotifier {
     if (best == null) return;
     _textThreadMemoryApplied = true;
     _textThreadAutoSelectInFlight = true;
+    final EngineHookGalAudioSource? engine = _engineSource;
     unawaited(
       selectTextThread(best.nativeThreadId, threadKey: best.key).then((
         bool selected,
       ) {
         _textThreadAutoSelectInFlight = false;
-        if (!selected) return;
+        if (!selected) {
+          // 引擎已换（停止 / 降级 / 重新附着）：这次失败属于旧引擎，不动恢复状态。
+          if (!identical(engine, _engineSource)) return;
+          // native 没接受这次选择（冷启动时 JIT hook 线程刚登记、helper 侧还没就绪
+          // 等）：恢复并没有发生，必须让下一次目录 / 行数变动重试，否则本会话再也
+          // 不恢复记忆（7vGmtj4A1t）。用户在飞期间亲选过就尊重用户。
+          if (!_textThreadUserSelected) _textThreadMemoryApplied = false;
+          return;
+        }
         _record(
           GalHookEventSeverity.info,
           'text',
@@ -4749,21 +4771,42 @@ class GalHookSessionController extends ChangeNotifier {
       if (thread.nativeThreadId == null || thread.nativeThreadId == 0) continue;
       if (thread.observedLineCount < _textThreadRestoreMinLines) continue;
       if (thread.isArtifactDominated) continue; // BUG-2112，同记忆恢复
+      final ({String key, int lines})? rejected = _engineExactRejected;
+      if (rejected != null &&
+          rejected.key == thread.key &&
+          thread.observedLineCount <= rejected.lines) {
+        continue;
+      }
       if (best == null || thread.observedLineCount > best.observedLineCount) {
         best = thread;
       }
     }
     if (best == null) return false;
     final TexthookerTextThread chosen = best;
+    final int chosenLines = chosen.observedLineCount;
     final String? replaced = current?.key ?? _selectedTextThreadKey;
+    // 接管前是否已有选择：接管失败时据此判断记忆恢复是否还没发生过。
+    final bool hadSelection = _selectedTextThreadKey != null;
+    final bool memoryAppliedBefore = _textThreadMemoryApplied;
     _textThreadMemoryApplied = true;
     _textThreadAutoSelectInFlight = true;
+    final EngineHookGalAudioSource? engine = _engineSource;
     unawaited(
       selectTextThread(chosen.nativeThreadId, threadKey: chosen.key).then((
         bool selected,
       ) {
         _textThreadAutoSelectInFlight = false;
-        if (!selected) return;
+        if (!selected) {
+          if (!identical(engine, _engineSource)) return;
+          // 接管没成：恢复到发起前的状态，别让一次失败的自动选择堵死记忆恢复；
+          // 该线程出新行前不再重试，并立即按当前目录重评一次，让记忆恢复接上。
+          _engineExactRejected = (key: chosen.key, lines: chosenLines);
+          if (_textThreadUserSelected) return;
+          if (!hadSelection) _textThreadMemoryApplied = memoryAppliedBefore;
+          _maybeRestoreTextThread();
+          return;
+        }
+        _engineExactRejected = null;
         _record(
           GalHookEventSeverity.info,
           'text',
@@ -4898,6 +4941,7 @@ class GalHookSessionController extends ChangeNotifier {
     _textThreadMemoryApplied = false;
     _textThreadUserSelected = false;
     _textThreadAutoSelectInFlight = false;
+    _engineExactRejected = null;
     _captureMemoryLoaded = false;
     _captureMemoryGameKey = null;
     _captureMemory = const GalCaptureMemory();
@@ -5338,7 +5382,7 @@ class GalHookSessionController extends ChangeNotifier {
         details: <String, Object?>{'lineId': lineId, 'durationMs': durationMs},
       );
     }
-    final Directory jobDirectory = await Directory.systemTemp.createTemp(
+    final Directory jobDirectory = await createScratchTemp(
       'fushi-gal-mining-job-',
     );
     try {
@@ -5836,7 +5880,7 @@ class GalHookSessionController extends ChangeNotifier {
   ///
   /// 时长与字符数是**互补的两条写入**（契约 §3.1）：hook 文本路径只写 `charsDelta`
   /// （durationMs 恒 null），这里只写 `durationMs`（charsDelta 刻意不传）——
-  /// `getActivityDailyTotals` 的 SUM 才不会把同一次游玩计两遍。
+  /// 统计事实面（`loadStatFacts`）的游戏日面才不会把同一次游玩计两遍。
   /// `galgame_sessions` 刻意无统计投影，读取端一律现算 GROUP BY（表注释）。
   GalgamePlaySessionSink _makePlaySessionSink({
     required String gameId,
@@ -5846,9 +5890,6 @@ class GalHookSessionController extends ChangeNotifier {
       final FushiDatabase? database = _activityDatabaseResolver?.call();
       if (database == null) return;
       try {
-        final String dateKey = FushiTimeFormat.dayKey(
-          DateTime.fromMillisecondsSinceEpoch(result.endMs),
-        );
         // 快进 / 跳过流的停留不算游玩（阅读）时长：字数已经撤回，时长也扣掉，阅读
         // 速度（字 / 时）才不被这两头一起扭曲（反馈 LUgHjyc8By）。
         final int skippedSeconds = _activitySkippedMs ~/ 1000;
@@ -5863,14 +5904,12 @@ class GalHookSessionController extends ChangeNotifier {
           );
         }
         if (durationSeconds <= 0) return;
+        // 日键由 DB 层按结束时刻派生（统计日，与 hook 字数段同一语义，BUG-5700）。
         await database.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: result.gameId,
-            startMs: result.startMs,
-            endMs: result.endMs,
-            durationSeconds: durationSeconds,
-            dateKey: dateKey,
-          ),
+          gameId: result.gameId,
+          startMs: result.startMs,
+          endMs: result.endMs,
+          durationSeconds: durationSeconds,
         );
         // v92：时长只落 galgame_sessions 这一张事实表；首页活动流 / 热力图从它
         // 派生，不再另写 activity 行（那是第二本账）。
@@ -8137,12 +8176,14 @@ class GalHookSessionController extends ChangeNotifier {
         }
       }
       if (!_cacheLineVoiceIfLonger(entry.id, slice)) return;
+      // BUG-5550：切片只证明「电脑在出声」，不证明「这句有配音」。先标检测中，人声
+      // 检测落定后再改成有 / 无人声（[_classifyLoopbackLineVoice]）。
       _textService.updateLineAudio(
         _liveLineId(entry.id),
         status: TexthookerLineAudioStatus.fallback,
         backend: 'system_loopback',
         durationMs: (slice.pcm.length * 1000) ~/ slice.format.byteRate,
-        fallbackReason: 'engine_utterance_unavailable',
+        fallbackReason: kGalLoopbackVoiceCheckingReason,
       );
       _record(
         GalHookEventSeverity.info,
@@ -8151,10 +8192,64 @@ class GalHookSessionController extends ChangeNotifier {
         'System loopback audio was locked to the captured line',
         details: <String, Object?>{'lineId': entry.id, 'backMs': backMs},
       );
+      // 检测放在串行音频队列之外：它要几百毫秒，排在队列里会堵住后面几句的回取。
+      unawaited(_classifyLoopbackLineVoice(entry.id, slice));
     } finally {
       _loopbackCacheInFlight.remove(entry.id);
       _loopbackFreezeStartedAt.remove(entry.id);
     }
+  }
+
+  /// 给刚锁定的 loopback 切片 [slice] 做人声检测，把结论写回该行（BUG-5550）。
+  ///
+  /// 只为「仍挂着这份切片、仍在检测中」的行落结论：检测期间被更长的切片（续张）、
+  /// 资源原件、用户补录 / 选轨换掉的，结论作废——新切片自有它自己的那次检测。
+  Future<void> _classifyLoopbackLineVoice(
+    String lineId,
+    GalAudioSlice slice,
+  ) async {
+    final GalLoopbackVoiceDetector? detector = _loopbackVoiceDetector;
+    bool? speech;
+    if (detector != null) {
+      try {
+        speech = await detector.hasSpeech(slice, leadInMs: _loopbackPreRollMs);
+      } on Object catch (error) {
+        _record(
+          GalHookEventSeverity.warning,
+          'match',
+          'audio.loopback_voice_detect_failed',
+          'Voice detection on the loopback slice failed',
+          details: <String, Object?>{'lineId': lineId, 'error': '$error'},
+        );
+      }
+    }
+    final String liveId = _liveLineId(lineId);
+    final TexthookerLineEntry? line = _textService.entryById(liveId);
+    if (line == null ||
+        !identical(_lineVoiceCache[liveId], slice) ||
+        line.audioStatus != TexthookerLineAudioStatus.fallback ||
+        line.fallbackReason != kGalLoopbackVoiceCheckingReason) {
+      return;
+    }
+    final String reason = switch (speech) {
+      true => kGalLoopbackVoiceDetectedReason,
+      false => kGalLineNoVoiceReason,
+      null => kGalLoopbackVoiceUnverifiedReason,
+    };
+    _textService.updateLineAudio(
+      liveId,
+      status: TexthookerLineAudioStatus.fallback,
+      backend: line.audioBackend,
+      durationMs: line.audioDurationMs,
+      fallbackReason: reason,
+    );
+    _record(
+      GalHookEventSeverity.info,
+      'match',
+      'audio.loopback_voice_classified',
+      'Voice detection classified the loopback slice',
+      details: <String, Object?>{'lineId': liveId, 'reason': reason},
+    );
   }
 
   void _markLineAudioMissing(String lineId, String reason) {
@@ -8211,6 +8306,11 @@ class GalHookSessionController extends ChangeNotifier {
     if (state.phase == GalHookSessionPhase.idle) return null;
     return window.hwnd;
   }
+
+  /// 测试接缝：直接把会话置成给定状态（布局测试要「捕获中」的版面，不必真起
+  /// helper / 注入链路）。生产代码不调用；测试 tearDown 置回 `GalHookSessionState()`。
+  @visibleForTesting
+  void debugSetStateForTesting(GalHookSessionState next) => _setState(next);
 
   void _setState(GalHookSessionState next) {
     _state = next;

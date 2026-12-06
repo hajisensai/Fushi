@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../language/language_base.dart';
+import '../language/learning_language.dart';
 import 'dictionary_buckets.dart';
 
 export 'dictionary_buckets.dart';
@@ -249,9 +250,12 @@ class Dictionary {
     );
   }
 
-  bool isHidden(Language language) {
-    return hiddenLanguages.contains(language.languageCode);
-  }
+  /// 这本词典的显示开关是否关着（词典管理里的那一个开关：术语 / 频率 / 音调 /
+  /// 纯汉字词典都是它；混合词典的汉字部分另有 [isKanjiPartHidden]）。
+  ///
+  /// 持久化上是 [hiddenLanguages] 里有没有日语语言码——存量格式，冻结。应用里词典
+  /// 可见性只有这一条轴，判据收在这里一处，调用方不各自拿一个 `Language` 实例去问。
+  bool get isTermHidden => hiddenLanguages.contains(kJapaneseLanguageCode);
 
   /// term 词典里还带着汉字条目（混合词典，见 [kDictHasKanjiKey]）。
   bool get hasEmbeddedKanji => hasEmbeddedKanjiIn(type, metadata);
@@ -260,7 +264,7 @@ class Dictionary {
   bool get isInKanjiSection => type == DictionaryType.kanji || hasEmbeddedKanji;
 
   /// 混合词典的汉字部分是否被关掉（见 [kDictKanjiHiddenKey]）。纯 kanji 词典的
-  /// 开关仍是 [isHidden]。
+  /// 开关仍是 [isTermHidden]。
   bool get isKanjiPartHidden => isKanjiPartHiddenIn(metadata);
 
   /// 在「汉字」分区里的排序键：混合词典取 [kDictKanjiOrderKey]（缺省退回 [order]），
@@ -269,7 +273,7 @@ class Dictionary {
 
   /// 这本词典在「汉字」分区里是否启用（决定它是否进引擎的汉字桶）。
   bool isKanjiSectionEnabled(Language language) =>
-      hasEmbeddedKanji ? !isKanjiPartHidden : !isHidden(language);
+      hasEmbeddedKanji ? !isKanjiPartHidden : !isTermHidden;
 
   /// 这本词典在 [language] 下的折叠三态（BUG-2158）。
   ///

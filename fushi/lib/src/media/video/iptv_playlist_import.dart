@@ -42,6 +42,7 @@ import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkStreamUrl;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -429,15 +430,23 @@ Future<IptvPlaylistImportResult> importIptvChannels({
         if (!desiredSet.add(uid)) continue;
         desired.add(uid);
         if (existingOwnUids.add(uid)) {
-          await repo.saveVideoBook(
-            VideoBooksCompanion(
-              bookUid: Value(uid),
-              title: Value(c.title),
-              videoPath: Value(c.url),
-              embeddedSubtitleTrack: const Value<int?>(0),
-              importedAt: Value(nowMs),
-            ),
-          );
+          (await VideoLibraryIntake(db).admitRemoteReferences(
+            <RemoteVideoReferenceAdmission>[
+              RemoteVideoReferenceAdmission(
+                path: c.url,
+                identity: VideoUidIdentity(uid),
+                prepare: videoRowDraft(
+                  VideoRowDraft(
+                    title: c.title,
+                    fields: VideoBooksCompanion(
+                      embeddedSubtitleTrack: const Value<int?>(0),
+                      importedAt: Value(nowMs),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          )).single.admittedOrThrow;
         }
       }
       desiredAll.addAll(desired);
@@ -605,6 +614,10 @@ bool isIptvLogoUrlAllowed(String? url, {required bool remoteSource}) {
 ///   落盘 + 写 DB 指针 + provenance 提交在 [VideoCoverMutationGate] 里，并且先过
 ///   [VideoScrapeOperationGate]（维护中不写自动封面）。台标记为「自动」封面：之后
 ///   刮削 / 手动换封面照常可以覆盖它。
+///
+/// 登记成库的后台工作（BUG-5387 审查遗留）：几百个台标逐个下载、逐行写封面，换库时
+/// 关库等它停稳；库开始关就停在下一张之前，在途下载被中止，抛
+/// [DatabaseWorkCancelledException]（已补上的封面保留）。
 Future<int> applyIptvChannelLogos({
   required VideoBookRepository repo,
   required IptvPlaylistSource source,
@@ -613,6 +626,29 @@ Future<int> applyIptvChannelLogos({
   http.Client? httpClient,
   Duration timeout = const Duration(seconds: 10),
   int maxDownloads = kIptvLogoMaxDownloads,
+}) => repo.database.runBackgroundWork<int>(
+  'iptv.channelLogos',
+  (DatabaseWorkToken work) => _applyIptvChannelLogosInWork(
+    work,
+    repo: repo,
+    source: source,
+    channels: channels,
+    cancelToken: cancelToken,
+    httpClient: httpClient,
+    timeout: timeout,
+    maxDownloads: maxDownloads,
+  ),
+);
+
+Future<int> _applyIptvChannelLogosInWork(
+  DatabaseWorkToken work, {
+  required VideoBookRepository repo,
+  required IptvPlaylistSource source,
+  required List<M3uChannel> channels,
+  required IptvLogoCancelToken? cancelToken,
+  required http.Client? httpClient,
+  required Duration timeout,
+  required int maxDownloads,
 }) async {
   final String sourceKey = source.sourceKey;
   // 台标地址 → 用它的频道行（保持首次出现顺序，同一行只记一次）。
@@ -637,11 +673,11 @@ Future<int> applyIptvChannelLogos({
   int downloads = 0;
   try {
     for (final MapEntry<String, List<String>> e in uidsByLogo.entries) {
+      work.throwIfCancelled();
       if (cancelToken?.isCancelled ?? false) break;
       final List<VideoBookRow> needing = <VideoBookRow>[
         for (final String uid in e.value)
-          if (byUid[uid] case final VideoBookRow row
-              when (row.coverPath ?? '').isEmpty)
+          if (byUid[uid] case final VideoBookRow row when row.coverPath == null)
             row,
       ];
       if (needing.isEmpty) continue;
@@ -663,12 +699,14 @@ Future<int> applyIptvChannelLogos({
                 videoCoverFileName(row.bookUid),
               );
               await writeCoverBytesAtomically(bytes: bytes, destPath: out);
-              await repo.updateCover(row.bookUid, out);
+              await repo.updateCover(row.bookUid, rootRegistry.toStored(out));
               await store.markAutoFrameAfterWrite(row.bookUid);
               return true;
             },
           );
           if (ok) applied++;
+        } on DatabaseWorkCancelledException {
+          rethrow;
         } on Object {
           // 单个台标坏图 / 写盘失败只丢这一张。
         } finally {

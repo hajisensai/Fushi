@@ -1,0 +1,12 @@
+## BUG-5718 · 老 host 学到 hostId 后「仅从本机移除」的远端书重新出现
+- **报告**：2026-12-01（批 3 B5 HostIdentity 收口时盘点出的残留，不是用户报的）
+- **真实性**：✅ 真 bug。从代码路径推出，没有在真机上复现。「仅从本机移除」清单按来源身份记账：
+  - 清单存在 `fushi/lib/src/models/preferences_repository.dart:982` 的 `hidden_remote_books`。
+  - 来源身份取自 `fushi/lib/src/sync/remote_book_source_host.dart:54`，也就是 `HostIdentity.key`。
+  - 学不到 hostId 的老 host 记的是地址伪 id；这台 host 第一次报出 hostId 后，身份变成 hostId。
+  - 领养事务（原 `host_identity_adoption.dart` 的 `_adopters`）不搬这条偏好。原因是它走 `PreferencesRepository` 的内存缓存，在库事务里改了库，也会被缓存整表写回盖掉。
+  - 升级当下也会换键：同一份凭据的多条老地址 / 被认领的 DDNS 老地址，旧版各按自己的地址记，新口径归到一个规范键。
+  - 结果：隐藏的书重新出现在书架上。
+- **[x] ① 已修复**（批 3 B5 复审）：按 host 记账的状态收成单一登记表 `kHostKeyedStates`（`fushi/lib/src/sync/host_keyed_state.dart`），这条偏好是其中的 `hiddenRemoteBooks`，搬键实现 `_mergeHiddenRemoteBooks`。启动时（`SyncRepository.settleHostKeys`，`AppModel` 装载仓库后调用）与配对列表每次写入时（`_updatePairing`）在同一库事务里按 `hostKeyMerges` 归并（升级当下的别名、学到 hostId 的前任键都并）。缓存一侧：批 3 F2 之后偏好只有一份缓存（`PrefsCore`），归并在配对事务里写的这一行经提交报告直接进缓存；读改写都在库事务内读当前行再写回，不与归并交错：新增只经 `PreferencesRepository.hideRemoteBook`（host 键经 `HostKeyedScope` 规范化，见 BUG-5747），删除经 `removeHiddenRemoteBooks` / `clearHiddenRemoteBooks`。
+- **[x] ② 已加自动化测试**：`fushi/test/sync/host_keyed_state_test.dart`（升级 (a)(b)、删规范地址、学到 hostId、偏好缓存即时可见）；登记守卫 `fushi/test/sync/host_keyed_state_registry_guard_test.dart`。
+- **备注**：与 BUG-5719、BUG-5720 是同一个机制：状态按 host 记账，但领养清单没覆盖到。

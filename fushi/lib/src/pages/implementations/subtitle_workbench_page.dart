@@ -158,17 +158,17 @@ class SubtitleCollectionSpec {
   String get seriesKey => collection.name.trim().toLowerCase();
 }
 
-/// 「为合集获取字幕」入口用：按 [subtitleCollectionDerivedSeasonKeyOf] 派生，叠上
+/// 「为合集获取字幕」入口用：按 [subtitleCollectionDerivedSeasonKeys] 整批派生，叠上
 /// 手动分栏 / 手动季集指定，得到喂给 [SubtitleCollectionPanel.sectionKeys] 的表。
 Future<Map<String, String>> loadCollectionSubtitleSectionKeys(
   FushiDatabase database,
   List<VideoBookRow> members,
 ) async {
   final Map<String, CollectionSectionResolution> resolved =
-      await loadCollectionSections(database, <String, String>{
-        for (final VideoBookRow member in members)
-          member.bookUid: subtitleCollectionDerivedSeasonKeyOf(member),
-      });
+      await loadCollectionSections(
+        database,
+        subtitleCollectionDerivedSeasonKeys(members),
+      );
   return <String, String>{
     for (final MapEntry<String, CollectionSectionResolution> entry
         in resolved.entries)
@@ -211,10 +211,10 @@ class AppSubtitleWorkbenchHost implements SubtitleWorkbenchHost {
 
   @override
   Future<VideoSubtitleRegistry?> subtitleRegistry() =>
-      appModel.subtitleSearchRegistry();
+      appModel.downloadCenter.subtitleSearchRegistry();
 
   @override
-  String get jimakuApiKey => appModel.jimakuApiKey;
+  String get jimakuApiKey => appModel.prefsRepo.jimakuApiKey;
 
   @override
   Future<void> setJimakuApiKey(String key) => appModel.setJimakuApiKey(key);
@@ -225,12 +225,12 @@ class AppSubtitleWorkbenchHost implements SubtitleWorkbenchHost {
   /// 该系列没有记忆时兜底设置页的默认字幕语言（`''` = 跟随视频语言 → null）。
   @override
   String? preferredLanguageFor(String seriesKey) =>
-      appModel.jimakuPreferredLanguages[seriesKey] ??
+      appModel.prefsRepo.jimakuPreferredLanguages[seriesKey] ??
       appModel.jimakuDefaultLanguageOrNull;
 
   @override
   Future<void> setPreferredLanguage(String seriesKey, String langCode) =>
-      appModel.setJimakuPreferredLanguage(seriesKey, langCode);
+      appModel.prefsRepo.setJimakuPreferredLanguage(seriesKey, langCode);
 
   @override
   String? get defaultContentLanguage {
@@ -244,7 +244,7 @@ class AppSubtitleWorkbenchHost implements SubtitleWorkbenchHost {
   /// 远端/流媒体集：episodeIndex 0 = 该 stream book 自身。
   @override
   Future<void> persistRemoteSubtitle(String bookUid, String path) =>
-      appModel.setRemoteSubtitleSource(bookUid, 0, path);
+      appModel.prefsRepo.setRemoteSubtitleSource(bookUid, 0, path);
 
   /// 开关在 [AppModel.alignDownloadedSubtitle] 里每次现读。
   @override

@@ -36,7 +36,7 @@ void main() {
     collectionId: Value<int?>(collectionId),
     kind: kind.dbValue,
     position: Value<int>(position),
-    path: path,
+    path: rootRegistry.toStored(path),
     sourceUrl: Value<String?>(sourceUrl),
   );
 
@@ -72,7 +72,7 @@ void main() {
     final List<MediaImageRow> rows = await db.getMediaImagesForCollection(id);
     expect(rows, hasLength(2), reason: '整组替换必须删干净旧行，不是逐条 upsert');
     expect(rows.first.kind, MediaImageKind.backdrop.dbValue);
-    expect(rows.first.path, '/b0v2.jpg');
+    expect(rootRegistry.resolveNullable(rows.first.path), '/b0v2.jpg');
     expect(rows.last.kind, MediaImageKind.titleCard.dbValue);
   });
 
@@ -80,10 +80,10 @@ void main() {
     final FushiDatabase db = await openDb();
     final int cid = await db.createMediaCollection('c1');
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/movie1'),
         title: Value<String>('Movie 1'),
-        videoPath: Value<String>('/abs/m1.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/m1.mkv')),
       ),
     );
 
@@ -94,16 +94,20 @@ void main() {
       MediaImagesCompanion.insert(
         bookUid: const Value<String?>('video/movie1'),
         kind: MediaImageKind.backdrop.dbValue,
-        path: '/v_b0.jpg',
+        path: rootRegistry.toStored('/v_b0.jpg'),
       ),
     ]);
 
     expect(
-      (await db.getMediaImagesForCollection(cid)).single.path,
+      rootRegistry.resolveNullable(
+        (await db.getMediaImagesForCollection(cid)).single.path,
+      ),
       '/c_b0.jpg',
     );
     expect(
-      (await db.getMediaImagesForBook('video/movie1')).single.path,
+      rootRegistry.resolveNullable(
+        (await db.getMediaImagesForBook('video/movie1')).single.path,
+      ),
       '/v_b0.jpg',
     );
     expect(await db.getAllMediaImages(), hasLength(2));
@@ -113,10 +117,10 @@ void main() {
     final FushiDatabase db = await openDb();
     final int cid = await db.createMediaCollection('c1');
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/movie1'),
         title: Value<String>('Movie 1'),
-        videoPath: Value<String>('/abs/m1.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/m1.mkv')),
       ),
     );
 
@@ -127,7 +131,7 @@ void main() {
           .insert(
             MediaImagesCompanion.insert(
               kind: MediaImageKind.logo.dbValue,
-              path: '/orphan.png',
+              path: rootRegistry.toStored('/orphan.png'),
             ),
           ),
       throwsA(anything),
@@ -142,7 +146,7 @@ void main() {
               collectionId: Value<int?>(cid),
               bookUid: const Value<String?>('video/movie1'),
               kind: MediaImageKind.logo.dbValue,
-              path: '/both.png',
+              path: rootRegistry.toStored('/both.png'),
             ),
           ),
       throwsA(anything),
@@ -153,17 +157,17 @@ void main() {
   test('删视频 → 视频归属行 FK cascade 清空', () async {
     final FushiDatabase db = await openDb();
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/movie1'),
         title: Value<String>('Movie 1'),
-        videoPath: Value<String>('/abs/m1.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/m1.mkv')),
       ),
     );
     await db.replaceMediaImagesForBook('video/movie1', <MediaImagesCompanion>[
       MediaImagesCompanion.insert(
         bookUid: const Value<String?>('video/movie1'),
         kind: MediaImageKind.titleCard.dbValue,
-        path: '/v_tc.jpg',
+        path: rootRegistry.toStored('/v_tc.jpg'),
       ),
     ]);
     expect(await db.getAllMediaImages(), hasLength(1));

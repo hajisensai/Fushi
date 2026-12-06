@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +8,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 
 import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// BUG-959：本地媒体封面统一解码上限（物理像素宽）。
 ///
@@ -94,7 +94,7 @@ class AvifFileImage extends ImageProvider<AvifFileImage> {
   Future<ui.Codec> _loadCodec(AvifFileImage key) async {
     final Uint8List bytes = await key.file.readAsBytes();
     final ({Uint8List rgba, int width, int height})? decoded =
-        await Isolate.run(() => decodeAvifToRgba(bytes));
+        await runIsolateWithRoots(() => decodeAvifToRgba(bytes));
     if (decoded == null) {
       // 与 FileImage 处理空文件同理：坏图不留在缓存里，换好文件后能重新加载。
       scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));

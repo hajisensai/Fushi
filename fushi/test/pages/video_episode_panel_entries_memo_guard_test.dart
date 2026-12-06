@@ -1,5 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -73,21 +75,52 @@ void main() {
   });
 
   test('memo 前提：集表与合集图组从不原地改，只整体替换', () {
-    final RegExp inPlace = RegExp(
-      r'_(episodes|playlistCollectionImages)\.(add|addAll|insert|insertAll|remove|removeAt|removeWhere|removeLast|clear|sort|shuffle|setAll|replaceRange|fillRange)\(',
-    );
+    // 按语法树认原地改：`_episodes.add(…)` 一类调用（含级联）与 `_episodes[i] = …`
+    // 下标赋值；注释掉的代码不是 AST 节点。
+    const Set<String> fields = <String>{
+      '_episodes',
+      '_playlistCollectionImages',
+    };
+    const Set<String> mutators = <String>{
+      'add',
+      'addAll',
+      'insert',
+      'insertAll',
+      'remove',
+      'removeAt',
+      'removeWhere',
+      'removeLast',
+      'clear',
+      'sort',
+      'shuffle',
+      'setAll',
+      'replaceRange',
+      'fillRange',
+    };
+    bool isField(Expression? e) =>
+        e != null && fields.contains(e.unParenthesized.toSource());
+    final List<CompilationUnit> units = DartSource.files(
+      videoFushiPageFiles(),
+    ).units.toList();
+    final List<String> inPlace = <String>[
+      for (final CompilationUnit u in units)
+        for (final MethodInvocation m in nodesOf<MethodInvocation>(u))
+          if (mutators.contains(m.methodName.name) && isField(m.realTarget))
+            m.toSource(),
+    ];
+    expect(inPlace, isEmpty, reason: '原地改会绕过身份 memo：${inPlace.join('; ')}');
+    final List<String> indexAssign = <String>[
+      for (final CompilationUnit u in units)
+        for (final AssignmentExpression a in nodesOf<AssignmentExpression>(u))
+          if (a.leftHandSide case IndexExpression(
+            :final Expression realTarget,
+          ) when isField(realTarget))
+            a.toSource(),
+    ];
     expect(
-      inPlace.hasMatch(src),
-      isFalse,
-      reason: '原地改会绕过身份 memo：${inPlace.firstMatch(src)?.group(0)}',
-    );
-    final RegExp indexAssign = RegExp(
-      r'_(episodes|playlistCollectionImages)\[[^\]]+\]\s*=[^=]',
-    );
-    expect(
-      indexAssign.hasMatch(src),
-      isFalse,
-      reason: '下标赋值同样是原地改：${indexAssign.firstMatch(src)?.group(0)}',
+      indexAssign,
+      isEmpty,
+      reason: '下标赋值同样是原地改：${indexAssign.join('; ')}',
     );
   });
 

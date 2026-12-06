@@ -6,12 +6,11 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show kSyncFutureStampToleranceMs;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:test/test.dart';
+import '../support/host_test_assembly.dart';
 
 const int _now = 1800000000000;
 
@@ -21,19 +20,22 @@ RemoteMangaChapterState _s({
   int? pages,
   int? readAt,
   required int at,
+  int? viewedAt,
 }) => RemoteMangaChapterState(
   lastPage: page,
   lastFraction: fraction,
   pageCount: pages,
   readAt: readAt,
   updatedAtMs: at,
+  viewedAt: viewedAt,
 );
 
 void main() {
-  group('mangaChapterStateReplaces', () {
+  group('MangaChapterRegister（registerLwwReplaces）', () {
     test('本端没有这一章 → 收下', () {
       expect(
-        mangaChapterStateReplaces(
+        registerLwwReplaces(
+          kMangaChapterRegister,
           current: null,
           incoming: _s(page: 3, at: 1),
           nowMs: _now,
@@ -46,18 +48,29 @@ void main() {
       final RemoteMangaChapterState older = _s(page: 9, at: _now - 2000);
       final RemoteMangaChapterState newer = _s(page: 2, at: _now - 1000);
       expect(
-        mangaChapterStateReplaces(current: older, incoming: newer, nowMs: _now),
+        registerLwwReplaces(
+          kMangaChapterRegister,
+          current: older,
+          incoming: newer,
+          nowMs: _now,
+        ),
         isTrue,
       );
       expect(
-        mangaChapterStateReplaces(current: newer, incoming: older, nowMs: _now),
+        registerLwwReplaces(
+          kMangaChapterRegister,
+          current: newer,
+          incoming: older,
+          nowMs: _now,
+        ),
         isFalse,
       );
     });
 
     test('标为未读（readAt 置空、戳更新）盖掉旧的已读', () {
       expect(
-        mangaChapterStateReplaces(
+        registerLwwReplaces(
+          kMangaChapterRegister,
           current: _s(
             page: 20,
             pages: 21,
@@ -74,12 +87,14 @@ void main() {
     test('同戳不同内容：两个方向结论互斥（不会来回推），完全相同则都不写', () {
       final RemoteMangaChapterState a = _s(page: 4, at: _now - 100);
       final RemoteMangaChapterState b = _s(page: 4, readAt: 1, at: _now - 100);
-      final bool ab = mangaChapterStateReplaces(
+      final bool ab = registerLwwReplaces(
+        kMangaChapterRegister,
         current: a,
         incoming: b,
         nowMs: _now,
       );
-      final bool ba = mangaChapterStateReplaces(
+      final bool ba = registerLwwReplaces(
+        kMangaChapterRegister,
         current: b,
         incoming: a,
         nowMs: _now,
@@ -87,7 +102,12 @@ void main() {
       expect(ab, isNot(ba));
       expect(ab, isTrue, reason: '同戳时已读者胜');
       expect(
-        mangaChapterStateReplaces(current: a, incoming: a, nowMs: _now),
+        registerLwwReplaces(
+          kMangaChapterRegister,
+          current: a,
+          incoming: a,
+          nowMs: _now,
+        ),
         isFalse,
       );
     });
@@ -99,7 +119,8 @@ void main() {
       );
       final RemoteMangaChapterState sane = _s(page: 5, at: _now - 1000);
       expect(
-        mangaChapterStateReplaces(
+        registerLwwReplaces(
+          kMangaChapterRegister,
           current: sane,
           incoming: poisoned,
           nowMs: _now,
@@ -107,7 +128,8 @@ void main() {
         isFalse,
       );
       expect(
-        mangaChapterStateReplaces(
+        registerLwwReplaces(
+          kMangaChapterRegister,
           current: poisoned,
           incoming: sane,
           nowMs: _now,
@@ -115,14 +137,27 @@ void main() {
         isTrue,
       );
       expect(
-        cappedMangaChapterState(poisoned, nowMs: _now).updatedAtMs,
+        registerWithCappedStamp(
+          kMangaChapterRegister,
+          poisoned,
+          nowMs: _now,
+        ).updatedAtMs,
         _now + kSyncFutureStampToleranceMs,
       );
+      // 阅读时刻同样截：毒戳不能把书永远钉在最近阅读最前面。
+      final RemoteMangaChapterState capped = cappedMangaChapterState(
+        _s(at: _now, viewedAt: _now + kSyncFutureStampToleranceMs + 86400000),
+        nowMs: _now,
+      );
+      expect(capped.updatedAtMs, _now);
+      expect(capped.viewedAt, _now + kSyncFutureStampToleranceMs);
+      expect(cappedMangaChapterState(_s(at: 5), nowMs: _now).viewedAt, isNull);
     });
   });
 
-  test('planMangaChapterStateSync：逐章分到 pull / push，相同的两边都不出现', () {
-    final MangaChapterSyncPlan plan = planMangaChapterStateSync(
+  test('planRegisterMapLww（章级）：逐章分到 pull / push，相同的两边都不出现', () {
+    final RegisterMapLwwPlan<RemoteMangaChapterState> plan = planRegisterMapLww(
+      kMangaChapterRegister,
       local: <String, RemoteMangaChapterState>{
         'c1': _s(page: 1, at: 100),
         'c2': _s(page: 7, at: 300),
@@ -145,9 +180,18 @@ void main() {
     final Map<String, RemoteMangaChapterState> states =
         <String, RemoteMangaChapterState>{
           'https://src/ch/1': _s(page: 3, fraction: 250, pages: 20, at: 9),
-          '第2話': _s(page: 19, pages: 20, readAt: 8, at: 10),
+          '第2話': _s(page: 19, pages: 20, readAt: 8, at: 10, viewedAt: 10),
         };
     expect(decodeMangaChapterStates(encodeMangaChapterStates(states)), states);
+    // 旧版对端不带 viewedAt：照收，阅读时刻为 null（落地时不抹掉本机的）。
+    expect(
+      decodeMangaChapterStates(<String, Object?>{
+        'states': <String, Object?>{
+          'c': <String, Object?>{'lastPage': 1, 'updatedAt': 3},
+        },
+      })['c']!.viewedAt,
+      isNull,
+    );
     expect(
       () => decodeMangaChapterStates(<String, Object?>{
         'states': <String, Object?>{
@@ -166,10 +210,9 @@ void main() {
     setUp(() async {
       root = Directory.systemTemp.createTempSync('host_manga_chapters');
       db = FushiDatabase.forTesting(NativeDatabase.memory());
-      svc = LocalLibraryHostService(
-        db: db,
+      svc = partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: root,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
       );
@@ -178,7 +221,7 @@ void main() {
           bookKey: 'mihon-series',
           title: 'Series',
           epubPath: '',
-          extractDir: '/tmp/mihon-series',
+          extractDir: rootRegistry.toStored('/tmp/mihon-series'),
           chapterCount: 0,
           chaptersJson: '[]',
           importedAt: 1,
@@ -190,7 +233,7 @@ void main() {
           bookKey: 'novel',
           title: 'Novel',
           epubPath: '/tmp/novel.epub',
-          extractDir: '/tmp/novel',
+          extractDir: rootRegistry.toStored('/tmp/novel'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 1,
@@ -204,10 +247,10 @@ void main() {
     });
 
     test('不在库 / 不是漫画 → null（端点 404，不写孤儿行）', () async {
-      expect(await svc.readMangaChapterProgress('missing'), isNull);
-      expect(await svc.readMangaChapterProgress('novel'), isNull);
+      expect(await svc.manga.readMangaChapterProgress('missing'), isNull);
+      expect(await svc.manga.readMangaChapterProgress('novel'), isNull);
       expect(
-        await svc.mergeMangaChapterProgress(
+        await svc.manga.mergeMangaChapterProgress(
           'missing',
           <String, RemoteMangaChapterState>{'c': _s(at: 1)},
         ),
@@ -217,15 +260,15 @@ void main() {
 
     test('按章 LWW 合并，updatedAt 逐字保留，回合并后的全部章', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      expect(await svc.readMangaChapterProgress('mihon-series'), isEmpty);
-      await svc.mergeMangaChapterProgress(
+      expect(await svc.manga.readMangaChapterProgress('mihon-series'), isEmpty);
+      await svc.manga.mergeMangaChapterProgress(
         'mihon-series',
         <String, RemoteMangaChapterState>{
           'c1': _s(page: 4, at: now - 3000),
           'c2': _s(page: 10, pages: 11, readAt: now - 2000, at: now - 2000),
         },
       );
-      final Map<String, RemoteMangaChapterState>? merged = await svc
+      final Map<String, RemoteMangaChapterState>? merged = await svc.manga
           .mergeMangaChapterProgress(
             'mihon-series',
             <String, RemoteMangaChapterState>{
@@ -245,6 +288,40 @@ void main() {
       ))!;
       expect(row.readAt, isNull);
       expect(row.updatedAt, now - 100);
+    });
+
+    test('对端阅读时刻与本端取大落地，不参与 LWW', () async {
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final String uid = (await db.getEpubBook('mihon-series'))!.uid;
+      await svc.manga.mergeMangaChapterProgress(
+        'mihon-series',
+        <String, RemoteMangaChapterState>{
+          'c1': _s(page: 4, at: now - 3000, viewedAt: now - 3000),
+        },
+      );
+      // 对端在 Kavita 对账里刷新了这一章（更新，但没有更晚的阅读）：阅读时刻留本端的。
+      await svc.manga.mergeMangaChapterProgress(
+        'mihon-series',
+        <String, RemoteMangaChapterState>{
+          'c1': _s(page: 6, at: now - 1000, viewedAt: now - 5000),
+        },
+      );
+      MangaChapterStateRow row = (await db.getMangaChapterState(
+        bookUid: uid,
+        chapterKey: 'c1',
+      ))!;
+      expect(row.lastPage, 6);
+      expect(row.viewedAt, now - 3000);
+      // 对端看过这一章：阅读时刻跟上。
+      await svc.manga.mergeMangaChapterProgress(
+        'mihon-series',
+        <String, RemoteMangaChapterState>{
+          'c1': _s(page: 7, at: now - 500, viewedAt: now - 500),
+        },
+      );
+      row = (await db.getMangaChapterState(bookUid: uid, chapterKey: 'c1'))!;
+      expect(row.viewedAt, now - 500);
+      expect((await db.getBookLastReadAt())[uid], now - 500);
     });
   });
 }

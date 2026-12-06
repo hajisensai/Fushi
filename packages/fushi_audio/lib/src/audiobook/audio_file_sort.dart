@@ -1,18 +1,22 @@
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
+
 /// Splits into number / non-number runs. `unicode: true` makes `\d` match any
 /// Unicode decimal digit (full-width `０-９` included), so full-width numbered
 /// Japanese audiobook chapters land in numeric runs instead of code-unit order.
 final RegExp _chunkPattern = RegExp(r'(\d+|\D+)', unicode: true);
 
 /// Maps full-width digits `０-９` (U+FF10..U+FF19) to ASCII `0-9` so
-/// `int.tryParse` can read them and zero-padding differences collapse.
+/// `int.tryParse` can read them and zero-padding differences collapse. Only
+/// the digit range is folded (the rest of the name keeps its width so
+/// non-numeric runs still compare as written); the code-point shift itself is
+/// the shared [fullwidthAsciiToHalfwidth].
 String _normalizeDigits(String value) {
   final StringBuffer buffer = StringBuffer();
   for (final int unit in value.runes) {
-    if (unit >= 0xFF10 && unit <= 0xFF19) {
-      buffer.writeCharCode(unit - 0xFF10 + 0x30);
-    } else {
-      buffer.writeCharCode(unit);
-    }
+    buffer.writeCharCode(
+      unit >= 0xFF10 && unit <= 0xFF19 ? fullwidthAsciiToHalfwidth(unit) : unit,
+    );
   }
   return buffer.toString();
 }

@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/identity/pending_identity_text.dart';
+import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -26,9 +27,11 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -99,22 +102,92 @@ class PendingIdentityBanner extends StatelessWidget {
   }
 
   Widget _buildCard(BuildContext context) {
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleCard(context),
+      material: (BuildContext context) {
+        final VoidCallback? open = onOpen;
+        return Padding(
+          key: ValueKey<String>(keyPrefix),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: FushiCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: <Widget>[
+                  const FushiIcon(FushiIcons.manageSearch, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(message(pendingKeys.length))),
+                  if (open != null) ...<Widget>[
+                    const SizedBox(width: 8),
+                    FushiPressScale(
+                      child: FushiFilledButton.tonal(
+                        key: ValueKey<String>('$keyPrefix-open'),
+                        onPressed: open,
+                        child: Text(
+                          actionLabel ??
+                              t.video_library_scrape_pending_banner_action,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 4),
+                  FushiIconButtonControl(
+                    key: ValueKey<String>('$keyPrefix-dismiss'),
+                    tooltip:
+                        dismissTooltip ?? t.identity_pending_banner_dismiss,
+                    onPressed: onDismiss,
+                    icon: const FushiIcon(FushiIcons.close),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Cupertino：iOS 27 提示卡（TipKit 式）——与分组列表同一枚
+  /// secondaryGroupedBackground 实色面、同心圆角，强调色单色图标 + 正文 +
+  /// plain 强调色文字动作 + 灰色 xmark 关闭；不是 M3E 的 tonal 卡 + tonal 按钮。
+  Widget _buildAppleCard(BuildContext context) {
     final VoidCallback? open = onOpen;
+    final FushiAppleColors apple = appleColorsOf(context);
+    final FushiAppleMetrics m = FushiAppleMetrics.of(context);
+    final TextStyle body = appleTextStyle(
+      context,
+      size: m.subtitleSize,
+      color: apple.label,
+    );
+    // xmark 关闭钮是正圆：半径 = 图标半宽 + 四周内边距（由度量推出，不另立圆角）。
+    const double dismissPadding = 8;
+    final BorderRadius dismissRadius = BorderRadius.all(
+      Radius.circular(m.chevronSize / 2 + dismissPadding),
+    );
     return Padding(
       key: ValueKey<String>(keyPrefix),
-      padding: const EdgeInsets.only(bottom: 8),
-      child: FushiCard(
+      padding: EdgeInsets.only(bottom: m.groupSpacing / 2),
+      child: FushiAppleGroupSurface(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: <Widget>[
-              const FushiIcon(FushiIcons.manageSearch, size: 20),
-              const SizedBox(width: 10),
-              Expanded(child: Text(message(pendingKeys.length))),
-              if (open != null) ...<Widget>[
-                const SizedBox(width: 8),
-                FushiPressScale(
-                  child: FushiFilledButton.tonal(
+          padding: EdgeInsets.symmetric(
+            horizontal: m.rowHorizontal,
+            vertical: m.rowVertical,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: m.rowMinHeight - 2 * m.rowVertical,
+            ),
+            child: Row(
+              children: <Widget>[
+                FushiIcon(
+                  FushiIcons.manageSearch,
+                  size: m.leadingIconSize,
+                  color: apple.accent,
+                ),
+                SizedBox(width: m.leadingGap),
+                Expanded(child: Text(message(pendingKeys.length), style: body)),
+                if (open != null)
+                  FushiTextButton(
                     key: ValueKey<String>('$keyPrefix-open'),
                     onPressed: open,
                     child: Text(
@@ -122,16 +195,23 @@ class PendingIdentityBanner extends StatelessWidget {
                           t.video_library_scrape_pending_banner_action,
                     ),
                   ),
+                FushiPlainButton(
+                  key: ValueKey<String>('$keyPrefix-dismiss'),
+                  onPressed: onDismiss,
+                  semanticLabel:
+                      dismissTooltip ?? t.identity_pending_banner_dismiss,
+                  borderRadius: dismissRadius,
+                  child: Padding(
+                    padding: const EdgeInsets.all(dismissPadding),
+                    child: FushiIcon(
+                      FushiIcons.close,
+                      size: m.chevronSize,
+                      color: apple.tertiaryLabel,
+                    ),
+                  ),
                 ),
               ],
-              const SizedBox(width: 4),
-              FushiIconButtonControl(
-                key: ValueKey<String>('$keyPrefix-dismiss'),
-                tooltip: dismissTooltip ?? t.identity_pending_banner_dismiss,
-                onPressed: onDismiss,
-                icon: const FushiIcon(FushiIcons.close),
-              ),
-            ],
+            ),
           ),
         ),
       ),

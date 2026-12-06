@@ -25,7 +25,7 @@ import 'package:fushi/src/models/home_dashboard_panel.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show homeShellTabNotifier, HomeTab;
@@ -47,11 +47,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';
@@ -234,14 +234,14 @@ void main() {
   /// 复习模块开 + 挖词目标（默认 Anki）。
   Future<void> useSrs({required SrsMiningTarget target}) async {
     await appModel.setModuleEnabled(ModuleId.srs, true);
-    await appModel.setSrsMiningTarget(target);
+    await appModel.prefsRepo.setSrsMiningTarget(target);
   }
 
   /// 往偏好 `home_widget_layout` 写一份布局（= 用户编辑过首页）。
   Future<void> storeLayout({
     List<HomeWidgetItem>? compact,
     List<HomeWidgetItem>? wide,
-  }) => appModel.setHomeWidgetLayout(
+  }) => appModel.prefsRepo.setHomeWidgetLayout(
     HomeWidgetLayout(compact: compact, wide: wide),
   );
 
@@ -260,9 +260,6 @@ void main() {
   ThemeData theme({required bool apple}) => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
-    designSystem: apple
-        ? FushiDesignSystem.cupertino
-        : FushiDesignSystem.material,
     glass: FushiGlassMaterial.off,
     glassDesign: apple,
   );
@@ -416,7 +413,7 @@ void main() {
       await settle(tester);
       expect(panel, findsNothing);
       expect(
-        appModel.homeWidgetLayout.compact!.single.kind,
+        appModel.prefsRepo.homeWidgetLayout.compact!.single.kind,
         HomeWidgetKind.srsReview,
         reason: '不可用不改布局',
       );
@@ -475,15 +472,28 @@ void main() {
         for (final SrsDeckSummary d in decks.where(
           (SrsDeckSummary d) => d.depth == 0,
         )) {
-          final SrsDeckCountChips row = tester.widget<SrsDeckCountChips>(
-            find.descendant(
-              of: find.byKey(ValueKey<String>('srs-deck-${d.deck.id}')),
-              matching: find.byType(SrsDeckCountChips),
+          // Apple 牌组行是 SF Rounded 三色计数（方案 A），M3E 是计数胶囊。
+          final Finder counts = find.descendant(
+            of: find.byKey(ValueKey<String>('srs-deck-${d.deck.id}')),
+            matching: find.byType(
+              apple ? SrsAppleCountTriple : SrsDeckCountChips,
             ),
           );
-          sumNew += row.newCount;
-          sumLearn += row.learnCount;
-          sumReview += row.reviewCount;
+          if (apple) {
+            final SrsAppleCountTriple row = tester.widget<SrsAppleCountTriple>(
+              counts,
+            );
+            sumNew += row.newCount;
+            sumLearn += row.learnCount;
+            sumReview += row.reviewCount;
+          } else {
+            final SrsDeckCountChips row = tester.widget<SrsDeckCountChips>(
+              counts,
+            );
+            sumNew += row.newCount;
+            sumLearn += row.learnCount;
+            sumReview += row.reviewCount;
+          }
         }
         expect(sumNew, 3, reason: '三张新卡（其中一张在子牌组）');
         expect(home.newCount, sumNew);
@@ -575,7 +585,7 @@ void main() {
       final ProviderContainer container = ProviderScope.containerOf(
         tester.element(panel),
       );
-      container.read(srsRevisionProvider.notifier).state++;
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await settle(tester);
       final SrsTodayReviewSummary summary = (await tester.runAsync(
         store.todayReviewSummary,
@@ -613,12 +623,12 @@ void main() {
         expect(tester.getSize(panel).height, loadingHeight);
         expect(find.text(t.home_srs_panel_done), findsOneWidget);
 
-        // 制卡写进复习 → 刷新信号（与 SrsMiningAnkiRepository.onCardsAdded 同一个）。
+        // 制卡写进复习 → 库发变更事件 → 刷新信号。
         await tester.runAsync(() => addNote('食べる'));
         final ProviderContainer container = ProviderScope.containerOf(
           tester.element(panel),
         );
-        container.read(srsRevisionProvider.notifier).state++;
+        container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
         await settle(tester);
         expect(start, findsOneWidget);
         expect(
@@ -726,7 +736,7 @@ void main() {
                 }
               }
               await useSrs(target: SrsMiningTarget.srs);
-              await appModel.setReadingGoalDailyChars(30000);
+              await appModel.prefsRepo.setReadingGoalDailyChars(30000);
               await db.setReadingStatistic(
                 ReadingStatisticsCompanion.insert(
                   title: '陰の実力者になりたくて！',

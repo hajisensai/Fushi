@@ -11,13 +11,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show InputBinding;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
@@ -47,7 +47,6 @@ final Provider<bool> homeAiAgentWidgetAvailableProvider = Provider<bool>((
   Ref ref,
 ) {
   final AppModel app = ref.watch(appProvider);
-  if (!app.isPreferencesReady) return false;
   return resolveHomeAiAgentWidgetAvailable(
     moduleEnabled: app.moduleVisibility.isEnabled(ModuleId.ai),
   );
@@ -64,7 +63,6 @@ bool resolveHomeAiAgentAutoDefault({
 /// [resolveHomeAiAgentAutoDefault] 的 Riverpod 装配。
 final Provider<bool> homeAiAgentAutoDefaultProvider = Provider<bool>((Ref ref) {
   final AppModel app = ref.watch(appProvider);
-  if (!app.isPreferencesReady) return false;
   return resolveHomeAiAgentAutoDefault(
     moduleEnabled: app.moduleVisibility.isEnabled(ModuleId.ai),
     hasProvider: resolveAiAgentProvider(app.prefsRepo) != null,
@@ -289,13 +287,10 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
       context,
       initialPrompt: text.isEmpty ? null : text,
     );
-    // 浮层没开（没指派提供商，只引导去了设置）：这句话没发出去，原样还回输入框，
-    // 配好 AI 回来还能直接发；用户这期间又打了新字就不覆盖。
-    if (!opened && text.isNotEmpty && mounted && _controller.text.isEmpty) {
-      _controller.value = TextEditingValue(
-        text: text,
-        selection: TextSelection.collapsed(offset: text.length),
-      );
+    // 浮层没开（没指派提供商，只引导去了设置）：这句话没发出去，还回输入框，配好
+    // AI 回来还能直接发；用户这期间又打了新字，两边都留（[returnAiAgentDraft]）。
+    if (!opened && text.isNotEmpty && mounted) {
+      returnAiAgentDraft(_controller, text);
     }
   }
 
@@ -330,7 +325,11 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
           onPressed: () => unawaited(_submit()),
           color: widget.textStyle.color,
           icon: FushiIcon(
-            isGlassDesign(context) ? FushiIcons.arrowUp : FushiIcons.forward,
+            fushiStyleBySkin<_AgentPanelSkin>(
+              context,
+              material: () => _AgentPanelSkin.material,
+              apple: () => _AgentPanelSkin.apple,
+            ).sendIcon,
             size: 18,
           ),
         ),
@@ -398,4 +397,16 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
       ],
     );
   }
+}
+
+/// 首页 AI 面板在两套设计系统下的取值（页面级皮肤契约）。
+enum _AgentPanelSkin implements FushiSkinStyle {
+  material,
+  apple;
+
+  /// 发送钮字形：iOS 信息 / 搜索框的 arrow.up；M3E 是 forward。
+  IconData get sendIcon => switch (this) {
+    _AgentPanelSkin.material => FushiIcons.forward,
+    _AgentPanelSkin.apple => FushiIcons.arrowUp,
+  };
 }

@@ -1,8 +1,6 @@
 import 'dart:convert';
 
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart'
-    show kInterconnectConnectTimeout;
 import 'package:fushi/src/sync/sync_backend.dart'
     show SyncAuthError, SyncAuthFailureKind;
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -18,9 +16,14 @@ export 'package:fushi/src/sync/interconnect_host_channel.dart'
 /// [statusCode] is null when no HTTP response arrived, i.e. the request may or
 /// may not have reached the host.
 class InterconnectHostError implements Exception {
-  const InterconnectHostError(this.message, {this.statusCode});
+  const InterconnectHostError(this.message, {this.statusCode, this.reason});
   final String message;
   final int? statusCode;
+
+  /// The host's optional refinement of [message] (the error body's `reason`,
+  /// see the engine's `VideoRemoteException.reason`); null when the host sent
+  /// none (older hosts, or a failure without one).
+  final String? reason;
 
   /// No candidate address of the selected host produced an HTTP response.
   static const String unreachableCode = 'unreachable';
@@ -59,8 +62,8 @@ class InterconnectHostClient {
   final FushiClientUrl peer;
   final SyncRepository _repository;
 
-  /// 注入的明文 client：通道借用、不关它。null → 通道自建并在
-  /// [cancelPending] 时关掉。
+  /// 测试缝：换掉通道的明文 client（通道不关它）。null（生产）→ 通道租用进程级共享的
+  /// 明文 client。
   final http.Client? _injected;
 
   /// 注入的钉扎工厂。null → 通道用默认钉扎 client（能识别真正的证书不符）。
@@ -72,7 +75,7 @@ class InterconnectHostClient {
     repo: _repository,
     host: InterconnectHostRef.ofRow(peer),
     binding: (token: peer.token, fingerprint: peer.fingerprintSha256),
-    plainClient: _injected,
+    plainClientFactory: interconnectTestPlainClientFactory(_injected),
     pinnedClientFactory: _injectedPinned,
   );
 
@@ -86,13 +89,6 @@ class InterconnectHostClient {
     final String? pin = peer.fingerprintSha256;
     return pin == null || pin.isEmpty ? null : pin;
   }
-
-  /// Wraps a plaintext client so it refuses non-tunnel requests to a pinned
-  /// host (companion clients bound to the same host, e.g. dictionary lookup).
-  http.Client guardPlaintext(http.Client inner) => _PinGuardClient(
-    inner,
-    (Uri uri) => interconnectPlaintextAllowed(uri, pin: _expectedPin),
-  );
 
   /// Pinned-client factory that only builds clients for the peer's own pin.
   http.Client Function(String expectedFingerprint) guardPinnedFactory(
@@ -164,6 +160,10 @@ class InterconnectHostClient {
           json?['message']?.toString() ??
           'HTTP $status',
       statusCode: status,
+      reason: switch (json?['reason']) {
+        final String reason when reason.isNotEmpty => reason,
+        _ => null,
+      },
     );
   }
 
@@ -180,16 +180,22 @@ class InterconnectHostClient {
   }
 
   /// The whole `GET /api/capabilities` object of the selected host. Null when
-  /// no address answered or the body is not valid JSON (unknown); a JSON body
-  /// that is not an object counts as declaring nothing.
+  /// no address answered, the host answered anything but 200, or the body is
+  /// not valid JSON (unknown); a JSON body that is not an object counts as
+  /// declaring nothing. Goes through the process-wide capability cache
+  /// ([InterconnectHostChannel.capabilities]): every call asks the host, but
+  /// with `If-None-Match`, so an unchanged table costs a body-less 304 and a
+  /// changed one is seen on the very next call.
   Future<Map<Object?, Object?>?> capabilities({
     Duration timeout = const Duration(seconds: 5),
   }) async {
-    final http.Response? response = await getFromHost(
-      '/api/capabilities',
-      timeout: timeout,
-    );
-    if (response == null) return null;
+    final InterconnectChannelResponse response;
+    try {
+      response = await _channel.capabilities(timeout: timeout);
+    } on InterconnectChannelException {
+      return null;
+    }
+    if (response.statusCode != 200) return null;
     try {
       final Object? decoded = jsonDecode(utf8.decode(response.bodyBytes));
       return decoded is Map ? decoded : const <Object?, Object?>{};

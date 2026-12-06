@@ -48,6 +48,7 @@ void main() {
       final VideoRemoteClient client = VideoRemoteClient(
         repository: repository,
         peer: selected,
+        hostKey: selected.hostId ?? '',
         httpClient: MockClient((http.Request request) async {
           reached.add(request.url.host);
           return http.Response(
@@ -72,12 +73,54 @@ void main() {
       client.cancelPending();
     },
   );
+  test('host error reason is read next to its code (absent = null)', () async {
+    final List<Map<String, dynamic>> bodies = <Map<String, dynamic>>[
+      <String, dynamic>{
+        'error': 'favorite_source_unavailable',
+        'reason': 'peer_offline',
+      },
+      <String, dynamic>{'error': 'favorite_source_unavailable'},
+    ];
+    final VideoRemoteClient client = VideoRemoteClient(
+      repository: repository,
+      peer: selected,
+      hostKey: selected.hostId ?? '',
+      httpClient: MockClient(
+        (http.Request request) async =>
+            http.Response(jsonEncode(bodies.removeAt(0)), 404),
+      ),
+    );
+    await expectLater(
+      client.call('openFavorite', <String, dynamic>{'id': 'f1'}),
+      throwsA(
+        isA<VideoRemoteError>()
+            .having(
+              (VideoRemoteError e) => e.message,
+              'message',
+              'favorite_source_unavailable',
+            )
+            .having((VideoRemoteError e) => e.reason, 'reason', 'peer_offline'),
+      ),
+    );
+    await expectLater(
+      client.call('openFavorite', <String, dynamic>{'id': 'f1'}),
+      throwsA(
+        isA<VideoRemoteError>().having(
+          (VideoRemoteError e) => e.reason,
+          'reason',
+          isNull,
+        ),
+      ),
+    );
+    client.cancelPending();
+  });
   test(
     'poll sends revision and bounded wait with paired credentials',
     () async {
       final VideoRemoteClient client = VideoRemoteClient(
         repository: repository,
         peer: selected,
+        hostKey: selected.hostId ?? '',
         httpClient: MockClient((http.Request request) async {
           expect(request.url.path, '/api/video-remote/events');
           expect(jsonDecode(request.body), <String, dynamic>{
@@ -122,6 +165,7 @@ void main() {
         final VideoRemoteClient client = VideoRemoteClient(
           repository: repository,
           peer: pinnedPeer,
+          hostKey: pinnedPeer.hostId ?? '',
           httpClient: MockClient((http.Request request) async {
             reached.add(request.url);
             return http.Response('{}', 200);
@@ -164,6 +208,7 @@ void main() {
       final VideoRemoteClient client = VideoRemoteClient(
         repository: repository,
         peer: pinnedPeer,
+        hostKey: pinnedPeer.hostId ?? '',
         httpClient: MockClient((http.Request request) async {
           reached.add(request.url);
           return http.Response('{}', 200);
@@ -197,6 +242,7 @@ void main() {
       final VideoRemoteClient client = VideoRemoteClient(
         repository: repository,
         peer: pinnedPeer,
+        hostKey: pinnedPeer.hostId ?? '',
         pinnedClientFactory: (String pin) {
           pins.add(pin);
           return MockClient((http.Request request) async {
@@ -218,6 +264,7 @@ void main() {
     final VideoRemoteClient client = VideoRemoteClient(
       repository: repository,
       peer: selected,
+      hostKey: selected.hostId ?? '',
       httpClient: MockClient((http.Request request) async {
         expect(request.url.host, 'selected');
         expect(request.method, 'GET');
@@ -233,6 +280,7 @@ void main() {
     final VideoRemoteClient client = VideoRemoteClient(
       repository: repository,
       peer: selected,
+      hostKey: selected.hostId ?? '',
       httpClient: MockClient((http.Request request) async {
         reached.add(request.url);
         expect(request.method, 'GET');
@@ -266,6 +314,7 @@ void main() {
     String namespace(FushiClientUrl peer) => VideoRemoteClient(
       repository: repository,
       peer: peer,
+      hostKey: peer.hostId ?? '',
     ).coverCacheNamespace;
     final String base = namespace(selected);
     // 内容摘要，跨进程不变（磁盘缓存要在重启后还读得中）。
@@ -308,6 +357,7 @@ void main() {
     final VideoRemoteClient client = VideoRemoteClient(
       repository: repository,
       peer: selected,
+      hostKey: selected.hostId ?? '',
       httpClient: MockClient((http.Request request) async {
         final Map<String, dynamic> body =
             jsonDecode(request.body) as Map<String, dynamic>;

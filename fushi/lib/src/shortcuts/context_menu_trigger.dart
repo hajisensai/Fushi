@@ -15,47 +15,33 @@
 ///     **自动让位**，用户不必先去解绑菜单（"快捷键可以共用，不强制取消另一个"）；
 ///   · 用户把菜单改绑到中键 / 侧键 → 那个键解析到 globalContextMenu → 菜单跟着走。
 ///
-/// 让位由**解析阶梯的先后**决定，不是新引入的第二套优先级规则：阶梯就是键盘那条
-/// 「页面专属优先、页面没接才轮到全局」在指针侧的既有同构（见 mouse_binding_dispatch）。
+/// 让位由**分派计划的层序**决定（`ShortcutSurface`），不是新引入的第二套优先级规则：
+/// 与键盘同一张表「页面专属优先、页面没接才轮到全局」。
+///
+/// 非媒体表面（书架 / 媒体库 / 设置 / 统计页…）默认按 [ShortcutSurface.home] 解析：
+/// 那些页面不派发 home 动作，带上 home 属于**保守让位**——用户把右键绑给某个 home
+/// 动作后，这些页面会跟着不弹菜单。两类错误不对称：少弹一次菜单只是不便，而漏判让位
+/// 就是一次按下做两件事。home scope 默认没有任何鼠标绑定。媒体页传自己的界面。
 library;
 
 import 'package:flutter/widgets.dart';
+import 'package:fushi_core/fushi_core.dart' show loadState;
 
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show domMouseButtonFromPointerButtons;
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
-
-/// 拿不到绑定表时的回退按钮 = 右键（DOM `MouseEvent.button` 2）。
-///
-/// 「拿不到」只发生在没有 [ShortcutBindingScope] 的子树里：widget 测试直接挂卡片、
-/// 或某个还没接线的宿主。此时行为退回改造前的硬绑右键——**默认行为免费**，不需要每个
-/// 测试都去搭一份注册表，也不会出现「忘了挂 scope 就整片右键菜单失灵」。
-const int kContextMenuFallbackButton = 2;
-
-/// 非媒体表面（首页 / 书架 / 媒体库 / 设置 / 统计页…）的默认解析阶梯。
-///
-/// 与 `home_page` 的鼠标阶梯同源：页面 scope 在前、[ShortcutScope.global] 兜底
-/// （[ShortcutAction.globalContextMenu] 就住在 global）。媒体页请显式传自己那条
-/// （`kVideoMouseLadder` / `kReaderMouseLadder` / manga 的那条），否则「页面动作
-/// 优先」这一半就丢了。
-///
-/// 为什么独立路由页（统计 / 标签 / 合集…）也带 [ShortcutScope.home]：那些页面确实
-/// 不派发 home 动作，带上它属于**保守让位**——用户把右键绑给某个 home 动作后，这些
-/// 页面会跟着不弹菜单。选这一侧是因为两类错误不对称：少弹一次菜单只是不便，而漏判
-/// 让位就是本 bug 的原样复发（一次按下做两件事）。home scope 默认没有任何鼠标绑定，
-/// 所以这条保守分支只在用户主动绑过之后才可能生效。
-const List<ShortcutScope> kDefaultContextMenuLadder = <ShortcutScope>[
-  ShortcutScope.home,
-  ShortcutScope.global,
-];
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 把当前的快捷键注册表递给子树里的 [ContextMenuTrigger]。
 ///
-/// 用 `getInheritedWidgetOfExactType` 读取（见 [maybeOf]）：**不建立依赖**，注册表
+/// 用 `getInheritedWidgetOfExactType` 读取（见 [of]）：**不建立依赖**，注册表
 /// 变化不会让二十余处卡片跟着重建。判据只在指针按下的那一瞬间读一次，读的永远是当时
 /// 的最新值，这与键盘 / 手柄两条通道的 press-time 解析（不冻结绑定表）完全同构。
+/// 带 `@loadState`：它把已装载的快捷键注册表递给子树，「探它在不在、不在就给默认键」
+/// 是宿主缺席的问法（`fushi_preferences_via_prefs_core` ready-check 计数），只用 [of]。
+@loadState
 class ShortcutBindingScope extends InheritedWidget {
   const ShortcutBindingScope({
     super.key,
@@ -65,9 +51,20 @@ class ShortcutBindingScope extends InheritedWidget {
 
   final FushiShortcutRegistry registry;
 
-  /// 子树里最近的一份注册表；没有就是 null（回退到 [kContextMenuFallbackButton]）。
-  static FushiShortcutRegistry? maybeOf(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<ShortcutBindingScope>()?.registry;
+  /// 子树里最近的一份注册表。宿主缺席就抛（BUG-5644）：app 根部
+  /// `wrapWithGlobalNavigation` 恒挂这个 scope，组件测试也挂；以前缺席时回落硬绑右键 /
+  /// 平台默认键，「宿主不在」被读成「用户没改过键」。只在事件到达时读一次
+  /// （`getInheritedWidgetOfExactType`，不建立依赖），改键不引发重建。
+  static FushiShortcutRegistry of(BuildContext context) =>
+      (context.getInheritedWidgetOfExactType<ShortcutBindingScope>() ??
+              (throw FlutterError(
+                'ShortcutBindingScope.of() called with a context that has no '
+                'ShortcutBindingScope ancestor. The app root '
+                '(wrapWithGlobalNavigation) always mounts one; widget tests '
+                'must mount ShortcutBindingScope(registry: '
+                'FushiShortcutRegistry()..loadDefaults(platform)) too.',
+              )))
+          .registry;
 
   @override
   bool updateShouldNotify(ShortcutBindingScope oldWidget) =>
@@ -76,21 +73,20 @@ class ShortcutBindingScope extends InheritedWidget {
 
 /// 这次按下是不是「唤出上下文菜单」。
 ///
-/// [registry] 为 null 时回退成硬绑右键（见 [kContextMenuFallbackButton]）。按钮号折叠
-/// 恒用 [domMouseButtonFromPointerButtons]——与设置页的按键录制、与其余鼠标绑定入口
+/// 按钮号折叠恒用 [domMouseButtonFromPointerButtons]——与设置页的按键录制、与其余鼠标绑定入口
 /// **同一个函数**，否则会出现「设置里录到侧键、运行时按另一个号解析」的错位。左键在那里
 /// 恒折不出按钮号，故菜单永远不可能被绑到左键，正常点击 / 划词 / 拖拽零影响。
 bool contextMenuButtonMatches({
-  required FushiShortcutRegistry? registry,
+  required FushiShortcutRegistry registry,
   required int buttons,
-  required List<ShortcutScope> ladder,
+  required ShortcutSurface surface,
 }) {
   final int? button = domMouseButtonFromPointerButtons(buttons);
   if (button == null) return false;
   return contextMenuButtonNumberMatches(
     registry: registry,
     button: button,
-    ladder: ladder,
+    surface: surface,
   );
 }
 
@@ -101,16 +97,15 @@ bool contextMenuButtonMatches({
 /// Flutter 的 `buttons` 位掩码，再折一次会把 1 当成 `kPrimaryMouseButton` 折错——与
 /// `mouse_binding_dispatch.dart` 里那对函数完全同因、同形。
 bool contextMenuButtonNumberMatches({
-  required FushiShortcutRegistry? registry,
+  required FushiShortcutRegistry registry,
   required int button,
-  required List<ShortcutScope> ladder,
+  required ShortcutSurface surface,
 }) {
   if (button <= 0) return false;
-  if (registry == null) return button == kContextMenuFallbackButton;
   return resolveMouseBindingActionForButton(
         registry: registry,
         button: button,
-        ladder: ladder,
+        surface: surface,
       ) ==
       ShortcutAction.globalContextMenu;
 }
@@ -166,7 +161,7 @@ class ContextMenuTrigger extends StatelessWidget {
     super.key,
     required this.onInvoke,
     required this.child,
-    this.ladder = kDefaultContextMenuLadder,
+    this.surface = ShortcutSurface.home,
     this.behavior = HitTestBehavior.translucent,
   });
 
@@ -174,8 +169,8 @@ class ContextMenuTrigger extends StatelessWidget {
   /// 调用方忽略它即可。null = 此刻不提供菜单。
   final void Function(Offset globalPosition)? onInvoke;
 
-  /// 本表面的鼠标解析阶梯。页面 scope 在前、global 兜底。
-  final List<ShortcutScope> ladder;
+  /// 本表面的分派计划（页面 scope 在前、global 兜底）。
+  final ShortcutSurface surface;
 
   final HitTestBehavior behavior;
 
@@ -189,9 +184,9 @@ class ContextMenuTrigger extends StatelessWidget {
       behavior: behavior,
       onPointerDown: (PointerDownEvent event) {
         if (!contextMenuButtonMatches(
-          registry: ShortcutBindingScope.maybeOf(context),
+          registry: ShortcutBindingScope.of(context),
           buttons: event.buttons,
-          ladder: ladder,
+          surface: surface,
         )) {
           return;
         }

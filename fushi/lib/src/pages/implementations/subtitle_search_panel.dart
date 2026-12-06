@@ -55,6 +55,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 /// 一条可下载的在线字幕候选：来源条目/发布名 + 文件名 + 回给来源 provider 的句柄。
 ///
@@ -854,6 +856,8 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
         queryFallback: query,
         episode: episode,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       // provider / AniList 的失败都已归一成返回值，走到这里的是保存 key、建 HTTP
       // client 这类本地故障：说给用户听 + 进错误日志，而不是只留一个转圈。

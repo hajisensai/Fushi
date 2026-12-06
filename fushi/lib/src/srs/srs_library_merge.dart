@@ -18,12 +18,16 @@
 /// （`identity` 报错），经它的打开 / 制卡明确失败，不会把新卡写进收尾后看不见的孤儿集合。4 之后、5 之前被杀同理
 /// （恢复继承是幂等的）。只读的辅助进程（查词弹窗等）不补做。复习页正看着共享库时合并经那份副本发（`sync2Command`）：回包的
 /// `bindingChanged` 让它的缓存整份作废、重取身份；浏览器扩展为两边开着的副本一律作废，下次用时按新库重开。
+///
+/// 本文件只收注入的依赖（[SrsLibraryMergeDeps]），不 import AppModel / Riverpod provider：读 AppModel 的装配
+/// （[SrsLibraryMergeDeps] 怎么从 provider 取）在 `profile_view_model.dart` 的 `profileViewModelProvider` 里。
+/// 冲突确认框只依赖这里的数据类型——这里再接回 AppModel 就把本文件和确认框一起拖进 lib/ 最大 import 环
+/// （BUG-5423，`import_cycle_guard_test.dart`）。
 library;
 
 import 'dart:io';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase, ProfileRow;
+import 'package:fushi_core/fushi_core.dart' show ProfileRow;
 import 'package:fushi_engine/profile/combo/combo_srs_library.dart';
 import 'package:fushi_engine/srs/srs_collection_merge.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -31,13 +35,10 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart'
     show srsDeleteRwkvSnapshots;
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
-import 'package:fushi/src/srs/srs_gen4_migration_controller.dart'
-    show srsGen4IsMainProcessProvider;
-import 'package:fushi/src/srs/srs_providers.dart';
 
 export 'package:fushi_engine/srs/srs_collection_merge.dart'
     show
@@ -226,7 +227,8 @@ class SrsLibraryMerger {
       await _deps.releaseForeign(plan.fromUid);
       result = SrsMergeResult.fromJson(
         (await active.sync2Command(
-          srsCollectionMergeRequest(
+          SrsKernelOp.collectionMerge,
+          srsCollectionMergeArgs(
             from: plan.fromUid,
             into: plan.intoUid,
             nowMs: now,
@@ -296,21 +298,3 @@ class SrsLibraryMerger {
     }
   }
 }
-
-/// App 装配：srs.db 只在复习模块开着、或文件已经存在时打开（同删配置的级联清理）。
-SrsLibraryMerger srsLibraryMergerFor(Ref ref) => SrsLibraryMerger(
-  SrsLibraryMergeDeps(
-    storage: () => ref.read(appProvider).srsStorageForBackup(),
-    activeStore: () async => ref.read(srsModuleEnabledProvider)
-        ? ref.read(srsStoreProvider.future)
-        : null,
-    releaseForeign: (String uid) =>
-        ref.read(srsProfileStoresProvider).release(uid),
-    supportRoot: () => ref.read(srsSupportRootProvider)(),
-    libraries: () => loadComboSrsLibraries(_database(ref)),
-    profiles: () => _database(ref).getAllProfiles(),
-    isMainProcess: () => ref.read(srsGen4IsMainProcessProvider),
-  ),
-);
-
-FushiDatabase _database(Ref ref) => ref.read(appProvider).database;

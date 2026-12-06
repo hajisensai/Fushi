@@ -121,16 +121,22 @@ class MediaNsfwSnapshot {
                 ..addColumns(<Expression<Object>>[db.musicAlbums.coverPath])
                 ..where(db.musicAlbums.albumUid.isIn(albumUids)))
               .get())
-        if (r.read(db.musicAlbums.coverPath) case final String path
-            when path.isNotEmpty)
+        if (rootRegistry.tryResolveNullable(
+              r.readWithConverter<StoredPath?, String>(
+                db.musicAlbums.coverPath,
+              ),
+            )
+            case final String path when path.isNotEmpty)
           path,
       for (final TypedResult r
           in await (db.selectOnly(db.musicTracks)
                 ..addColumns(<Expression<Object>>[db.musicTracks.path])
                 ..where(db.musicTracks.albumUid.isIn(albumUids)))
               .get())
-        if (r.read(db.musicTracks.path) case final String path
-            when path.isNotEmpty)
+        if (rootRegistry.tryResolveNullable(
+              r.readWithConverter<StoredPath, String>(db.musicTracks.path),
+            )
+            case final String path when path.isNotEmpty)
           path,
     };
   }
@@ -183,6 +189,21 @@ class MediaNsfwSnapshot {
       ((coverPath != null && _musicCoverSources.contains(coverPath)) ||
           (embeddedFromPath != null &&
               _musicCoverSources.contains(embeddedFromPath)));
+
+  /// 一首曲目 / 一张专辑的封面要不要按 NSFW 处理：所在专辑（[albumUid]）被标
+  /// NSFW，或封面图源（[coverPath] / [embeddedFromPath]）属于 NSFW 专辑。服务器 /
+  /// 插件曲目的专辑 uid 不在曲库表里，只能靠图源认。音乐的所有 NSFW 消费端（系统
+  /// 媒体卡、侧栏速览）都问这一处，口径不分叉。
+  bool isMusicItemNsfw({
+    String? albumUid,
+    String? coverPath,
+    String? embeddedFromPath,
+  }) =>
+      (albumUid != null && isMusicAlbumNsfw(albumUid)) ||
+      isMusicCoverNsfw(
+        coverPath: coverPath,
+        embeddedFromPath: embeddedFromPath,
+      );
 
   static const DeepCollectionEquality _deep = DeepCollectionEquality();
 
