@@ -766,4 +766,30 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '只显示前 {0} 项': 'Showing the first {0} entries',
   '这里是空的': 'This folder is empty',
   '这里没有子文件夹': 'No subfolders here',
+  // 「库 → 内容」页签（设备推送的内容、扫描根扫进来的、代下载的，一并列出）。
+  '库视图': 'Library view',
+  '内容': 'Contents',
+  '已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其它已配对设备下次同步也会删除它。':
+      'Books, manga and videos that paired devices send are stored on the server directly. They do not need a library root and are marked "Sent from a device" here. Deleting one also deletes it on your other paired devices when they next sync.',
+  '来源': 'Source',
+  '搜索标题': 'Search titles',
+  '全部来源': 'Any source',
+  '设备推送': 'Sent from a device',
+  '扫描根与下载': 'Library roots and downloads',
+  '字幕书': 'Subtitle book',
+  '影片': 'Video',
+  '扫描根：{0}': 'Library root: {0}',
+  '服务端下载': 'Server download',
+  '已移除的扫描根：{0}': 'Removed library root: {0}',
+  '已移除的扫描根': 'Removed library root',
+  '进度 {0}%': '{0}% read',
+  '未开始': 'Not started',
+  '入库于 {0}': 'Added {0}',
+  '从服务端删除…': 'Delete from server…',
+  '含有声书': 'With audiobook',
+  '没有符合筛选的条目': 'Nothing matches these filters',
+  '服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描':
+      'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
+  '从服务端删除「{0}」？\n其它已配对设备下次同步时也会删除它（同 app 里的「从所有设备删除」），无法撤销。':
+      'Delete "{0}" from the server?\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',
 };

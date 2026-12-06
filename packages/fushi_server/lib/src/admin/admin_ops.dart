@@ -236,6 +236,7 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(ServerOps.status);
   expose(ServerOps.storageUsage);
   expose(ServerOps.libraryList);
+  expose(ServerOps.libraryContents);
   expose(ServerOps.scrapePending);
   expose(ServerOps.settingsGet);
   expose(ServerOps.modelList);

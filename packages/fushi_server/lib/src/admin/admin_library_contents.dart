@@ -1,0 +1,283 @@
+/// admin API 的「库内容」端点（WebUI「库 → 内容」页签）。
+///
+/// 「库」页原来只列**库根**（扫描目录）。已配对设备经互联推上来的书 / 漫画 / PDF / 视频
+/// 直接进服务端自己的库（书落 `<data>/documents/fushi_books/<bookKey>/`，入 DB），不属于
+/// 任何库根，于是在 WebUI 里哪儿都看不到——用户推完书在 WebUI 里找不到，以为同步失败。
+/// 这里列出服务端对配对设备提供的**全部**条目，并标出每条从哪来：
+///
+/// - `GET    /api/admin/library/contents`              清单（每行见 [AdminLibraryContents.itemJson]）；
+/// - `DELETE /api/admin/library/contents/books/<id>`、`…/videos/<id>`  删除一条设备推送的条目。
+///
+/// 清单与配对设备看到的是同一份：书走 host 的 `listBooks`、视频走 `listVideos`（同一个
+/// [LocalLibraryHostService]），来源另按 DB 行的 `sourceId` 归属——
+///
+/// - `root`：落在某个仍在配置里的库根下（`libraryId` = 库根 id）；
+/// - `downloads`：服务端代下载的落地来源；
+/// - `removedRoot`：来源是一个已从配置移除的库根（`libraryId` = 来源标签）；
+/// - `device`：没有来源行 = 设备推送或 `import` 命令导入。
+///
+/// 删除只放行 `device`：库根 / 代下载的条目删了，下次扫描又会按源文件建回来，管理员要删
+/// 的是源文件（或用「移除并清理」）。删除与配对设备在 app 里点「同时从 host 删除」走同一个
+/// host 实现（[BookLibraryHost.deleteBook] / [VideoDeletionHost.deleteVideo]）：删行、回收
+/// 服务端自己的副本、并写同步删除墓碑——**其它已配对设备下次同步也会删掉它**，WebUI 的
+/// 确认框照实说。
+library;
+
+import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show RemoteBookInfo, RemoteVideoInfo;
+import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_wire.dart';
+import 'package:fushi_server/src/config/server_config.dart';
+import 'package:path/path.dart' as p;
+
+/// 一条内容的来源类别（wire 值 = [name]）。
+enum LibraryContentSource {
+  /// 落在仍在配置里的库根下。
+  root,
+
+  /// 服务端代下载的落地来源。
+  downloads,
+
+  /// 来源是已从配置移除的库根。
+  removedRoot,
+
+  /// 没有来源行：设备推送或 `import` 命令导入。
+  device,
+}
+
+/// 内容条目的种类（wire 值 = [name]；删除路径是 `contents/books/<id>` / `contents/videos/<id>`）。
+enum LibraryContentKind {
+  /// 书库条目：EPUB / 漫画 / PDF / 字幕书（含配对的有声书）。
+  book,
+
+  /// 视频。
+  video,
+}
+
+/// 某条内容的来源归属。
+typedef LibraryContentOrigin = ({
+  LibraryContentSource source,
+  String? libraryId,
+});
+
+class AdminLibraryContents {
+  AdminLibraryContents(this.ctx);
+
+  final AdminContext ctx;
+
+  void register(AdminRouteTable t) {
+    t
+      ..json(
+        ServerOps.libraryContents,
+        AdminBody.none,
+        (CtlCall c) async => _json(await contents()),
+      )
+      ..json(
+        AdminEndpoints.libraryContentBookDelete,
+        AdminBody.none,
+        (CtlCall c) => _delete(LibraryContentKind.book, c.params['id']!),
+      )
+      ..json(
+        AdminEndpoints.libraryContentVideoDelete,
+        AdminBody.none,
+        (CtlCall c) => _delete(LibraryContentKind.video, c.params['id']!),
+      );
+  }
+
+  /// `GET /api/admin/library/contents` 的回包：`{"items": [...]}`，书在前、视频在后，
+  /// 各自按入库时间新到旧。
+  Future<Map<String, Object?>> contents() async {
+    final _OriginResolver origins = await _OriginResolver.load(ctx);
+    final Map<String, int?> bookSources = <String, int?>{
+      for (final EpubBookRow row in await ctx.db.getAllEpubBooks())
+        row.bookKey: row.sourceId,
+    };
+    final Map<String, int?> videoSources = <String, int?>{
+      for (final VideoBookRow row in await ctx.db.allVideoBooks())
+        row.bookUid: row.sourceId,
+    };
+    final List<RemoteBookInfo> books = await ctx.host.libraryService
+        .listBooks();
+    final List<RemoteVideoInfo> videos = await ctx.host.libraryService
+        .listVideos();
+    final List<Map<String, Object?>> bookItems = <Map<String, Object?>>[
+      for (final RemoteBookInfo b in books)
+        bookJson(b, origins.of(bookSources[b.bookKey ?? b.title])),
+    ]..sort(_newestFirst);
+    final List<Map<String, Object?>> videoItems = <Map<String, Object?>>[
+      for (final RemoteVideoInfo v in videos)
+        videoJson(v, origins.of(videoSources[v.id])),
+    ]..sort(_newestFirst);
+    return <String, Object?>{
+      'items': <Object?>[...bookItems, ...videoItems],
+    };
+  }
+
+  static int _newestFirst(Map<String, Object?> a, Map<String, Object?> b) =>
+      ((b['addedAt'] as int?) ?? 0).compareTo((a['addedAt'] as int?) ?? 0);
+
+  /// 一本书（含漫画 / PDF / 字幕书）的清单行。
+  static Map<String, Object?> bookJson(
+    RemoteBookInfo b,
+    LibraryContentOrigin origin,
+  ) {
+    final String id = b.bookKey ?? b.title;
+    final String format = b.kind == MediaKind.srt ? 'srt' : b.format;
+    return itemJson(
+      kind: LibraryContentKind.book,
+      id: id,
+      title: b.displayTitle ?? b.title,
+      format: format,
+      origin: origin,
+      addedAt: b.importedAt,
+      progressPercent: b.progressPercent,
+      audiobook: b.hasAudiobook,
+      cover: b.hasEmbeddedCover || b.coverPath != null
+          ? 'host/library/books/${Uri.encodeComponent(id)}/cover'
+          : null,
+    );
+  }
+
+  /// 一部视频的清单行。
+  static Map<String, Object?> videoJson(
+    RemoteVideoInfo v,
+    LibraryContentOrigin origin,
+  ) {
+    final int? duration = v.durationMs;
+    final int percent = v.completedAt != null
+        ? 100
+        : (duration != null && duration > 0)
+        ? (v.positionMs * 100 ~/ duration).clamp(0, 100)
+        : 0;
+    return itemJson(
+      kind: LibraryContentKind.video,
+      id: v.id,
+      title: v.title,
+      format: 'video',
+      origin: origin,
+      addedAt: v.importedAt,
+      progressPercent: percent,
+      sizeBytes: v.sizeBytes,
+      cover: v.hasCover
+          ? 'host/library/videos/${v.id.split('/').map(Uri.encodeComponent).join('/')}/cover'
+          : null,
+    );
+  }
+
+  /// 清单行的 wire 形状（WebUI 与 `ctl libraries contents` 共用）：
+  ///
+  /// - `kind`：`book` | `video`；`id`：删除路径（`contents/books|videos/<id>`）的 `<id>` 段；
+  /// - `format`：`epub` | `manga` | `pdf` | `srt` | `video`；`audiobook`：书带配对有声书；
+  /// - `source` / `libraryId`：见库文档；`deletable`：只有 `device` 来源可删；
+  /// - `addedAt`（毫秒，可缺）、`progressPercent`（0..100）、`sizeBytes`（只有视频有）、
+  ///   `cover`（admin 相对路径，经互联代调取封面；没有封面则缺）。
+  static Map<String, Object?> itemJson({
+    required LibraryContentKind kind,
+    required String id,
+    required String title,
+    required String format,
+    required LibraryContentOrigin origin,
+    required int? addedAt,
+    required int progressPercent,
+    bool audiobook = false,
+    int? sizeBytes,
+    String? cover,
+  }) => <String, Object?>{
+    'kind': kind.name,
+    'id': id,
+    'title': title,
+    'format': format,
+    if (audiobook) 'audiobook': true,
+    'source': origin.source.name,
+    if (origin.libraryId != null) 'libraryId': origin.libraryId,
+    'deletable': origin.source == LibraryContentSource.device,
+    if (addedAt != null) 'addedAt': addedAt,
+    'progressPercent': progressPercent,
+    if (sizeBytes != null) 'sizeBytes': sizeBytes,
+    if (cover != null) 'cover': cover,
+  };
+
+  Future<CtlReply> _delete(LibraryContentKind kind, String id) async {
+    final int? sourceId;
+    switch (kind) {
+      case LibraryContentKind.book:
+        final EpubBookRow? row = await ctx.db.getEpubBook(id);
+        if (row == null) return _err(404, tr('没有这本书', 'No such book'));
+        sourceId = row.sourceId;
+      case LibraryContentKind.video:
+        final VideoBookRow? row = await ctx.db.getVideoBookByBookUid(id);
+        if (row == null) return _err(404, tr('没有这个视频', 'No such video'));
+        sourceId = row.sourceId;
+    }
+    final LibraryContentOrigin origin = (await _OriginResolver.load(
+      ctx,
+    )).of(sourceId);
+    if (origin.source != LibraryContentSource.device) {
+      return _json(<String, Object?>{
+        'error': tr(
+          '这一条来自库根或代下载，删了下次扫描会按源文件建回来；请删源文件，或在库根上用「移除并清理」',
+          'This item comes from a library root or a download, so the next scan would add it back from its source file. Delete the source file instead, or use "Remove and clean up" on the root',
+        ),
+        'reason': 'not_device_content',
+        'source': origin.source.name,
+      }, status: 409);
+    }
+    switch (kind) {
+      case LibraryContentKind.book:
+        await ctx.host.libraryService.deleteBook(id);
+      case LibraryContentKind.video:
+        await ctx.host.libraryService.videos.deleteVideo(id);
+    }
+    return const CtlReply(204);
+  }
+}
+
+/// `sourceId` → 来源归属。一次读齐来源行、库根配置与代下载来源，逐行查表不再碰 DB。
+final class _OriginResolver {
+  _OriginResolver(this._sources, this._roots, this._downloadSourceId);
+
+  static Future<_OriginResolver> load(AdminContext ctx) async =>
+      _OriginResolver(
+        <int, MediaSourceRow>{
+          for (final MediaSourceRow row in await ctx.db.getAllMediaSources())
+            row.id: row,
+        },
+        ctx.config.libraries,
+        (await ctx.host.downloads?.downloadSource())?.id,
+      );
+
+  final Map<int, MediaSourceRow> _sources;
+  final List<LibraryRootConfig> _roots;
+  final int? _downloadSourceId;
+
+  LibraryContentOrigin of(int? sourceId) {
+    if (sourceId == null) {
+      return (source: LibraryContentSource.device, libraryId: null);
+    }
+    if (sourceId == _downloadSourceId) {
+      return (source: LibraryContentSource.downloads, libraryId: null);
+    }
+    final MediaSourceRow? row = _sources[sourceId];
+    if (row == null) {
+      // 来源行已删（外键 set null 之外的历史残留）：按「已移除的库根」报，不冒充设备推送。
+      return (source: LibraryContentSource.removedRoot, libraryId: null);
+    }
+    for (final LibraryRootConfig root in _roots) {
+      if (row.transport == 'local' &&
+          row.mediaKind == root.kind.dbValue &&
+          p.equals(p.normalize(row.rootPath), p.normalize(root.path))) {
+        return (source: LibraryContentSource.root, libraryId: root.id);
+      }
+    }
+    return (source: LibraryContentSource.removedRoot, libraryId: row.label);
+  }
+}
+
+CtlReply _json(Object body, {int status = 200}) => CtlReply(status, body);
+
+CtlReply _err(int status, String message) =>
+    _json(<String, Object?>{'error': message}, status: status);
