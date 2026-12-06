@@ -35,6 +35,8 @@ class _FakeAppModel extends ChangeNotifier implements AppModel {
   @override
   bool isDictionaryInstalledOnDisk(String name) => true;
   @override
+  bool get isAuxiliaryProcess => false;
+  @override
   final PreferencesRepository prefsRepo = _NoopReloadPrefs();
   @override
   Future<void> reloadDictionariesFromDb() => gate.future;
