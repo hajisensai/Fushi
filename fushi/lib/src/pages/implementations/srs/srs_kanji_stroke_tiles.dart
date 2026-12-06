@@ -23,6 +23,7 @@ import 'package:fushi/src/srs/kanji_strokes.dart';
 import 'package:fushi/src/srs/svg_path_data.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 固定显示的署名（许可要求注明 KanjiVG 并链接其网站；许可名不翻译）。
 const String kKanjiVgAttribution = 'KanjiVG · CC BY-SA 3.0';
@@ -92,7 +93,7 @@ class _Tile {
 }
 
 class _SrsKanjiStrokeTilesState extends ConsumerState<SrsKanjiStrokeTiles>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, StateResourceScope<SrsKanjiStrokeTiles> {
   late KanjiStrokeLibrary _library;
   List<_Tile> _tiles = const <_Tile>[];
   List<AnimationController> _controllers = const <AnimationController>[];
@@ -104,7 +105,7 @@ class _SrsKanjiStrokeTilesState extends ConsumerState<SrsKanjiStrokeTiles>
   void initState() {
     super.initState();
     _library = ref.read(kanjiStrokeLibraryProvider);
-    _library.addListener(_onLibrary);
+    listenTo(_library, _onLibrary);
     unawaited(_load());
   }
 
@@ -117,7 +118,7 @@ class _SrsKanjiStrokeTilesState extends ConsumerState<SrsKanjiStrokeTiles>
   @override
   void dispose() {
     _generation++;
-    _library.removeListener(_onLibrary);
+    releaseResources();
     for (final AnimationController c in _controllers) {
       c.dispose();
     }

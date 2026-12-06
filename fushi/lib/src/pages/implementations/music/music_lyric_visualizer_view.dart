@@ -39,6 +39,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiExpansionTile;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 随机模式下本首的样式：按曲目种子稳定地挑一个（同一首重进不换）。
 LyricVisualizerMode lyricVisualizerRandomModeFor(String trackUid) {
@@ -121,7 +122,8 @@ class MusicLyricVisualizerView extends StatefulWidget {
       _MusicLyricVisualizerViewState();
 }
 
-class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
+class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
+    with StateResourceScope<MusicLyricVisualizerView> {
   late final _PlaybackClockAdapter _clock = _PlaybackClockAdapter(
     () => widget.clock,
   );
@@ -205,6 +207,16 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
     });
   }
 
+  /// 挂 / 换 AI 主题控制器的监听；没有时用空撤销顶掉旧槽位。
+  void _listenAiTheme() {
+    final LyricVisualizerAiThemeController? theme = widget.aiTheme;
+    if (theme != null) {
+      listenTo(theme, _onAiTheme, slot: #aiTheme);
+    } else {
+      onTeardown(() {}, slot: #aiTheme);
+    }
+  }
+
   void _onAiTheme() {
     if (mounted) setState(() {});
   }
@@ -228,8 +240,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
       _frameProbe = _startFrameProbe(widget.mode);
     }
     if (!identical(oldWidget.aiTheme, widget.aiTheme)) {
-      oldWidget.aiTheme?.removeListener(_onAiTheme);
-      widget.aiTheme?.addListener(_onAiTheme);
+      _listenAiTheme();
     }
     if (!identical(oldWidget.aiTheme, widget.aiTheme) ||
         oldWidget.trackUid != widget.trackUid ||
@@ -242,9 +253,9 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   void initState() {
     super.initState();
     _frameProbe = _startFrameProbe(widget.mode);
-    widget.aiTheme?.addListener(_onAiTheme);
+    _listenAiTheme();
     _attachAiTheme();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _focus.requestFocus();
     });
   }
@@ -254,7 +265,6 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
     _frameProbe.stop();
     _prewarmKey = null;
     _releasePrewarmed();
-    widget.aiTheme?.removeListener(_onAiTheme);
     _hoverHide?.cancel();
     _focus.dispose();
     super.dispose();

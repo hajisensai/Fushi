@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart'
     show kMediaDetailCompletedOpacity;
@@ -117,7 +118,8 @@ class VideoEpisodeRail extends StatefulWidget {
   State<VideoEpisodeRail> createState() => VideoEpisodeRailState();
 }
 
-class VideoEpisodeRailState extends State<VideoEpisodeRail> {
+class VideoEpisodeRailState extends State<VideoEpisodeRail>
+    with StateResourceScope<VideoEpisodeRail> {
   static const double _gap = 12;
   final ScrollController _controller = ScrollController();
 
@@ -133,17 +135,15 @@ class VideoEpisodeRailState extends State<VideoEpisodeRail> {
       _claimCurrent();
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _revealCurrent(animate: false),
-    );
+    schedulePostFrame((_) => _revealCurrent(animate: false));
   }
 
   /// 无动画定位到当前集（面板本身在 spring 进场），下一帧再把焦点交给当前集
   /// 卡——卡片可能本来在懒加载范围外，要等定位后的那一帧建出来。
   void _claimCurrent() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       _revealCurrent(animate: false);
-      WidgetsBinding.instance.addPostFrameCallback((_) => _focusCurrent());
+      schedulePostFrame((_) => _focusCurrent());
       WidgetsBinding.instance.scheduleFrame();
     });
     WidgetsBinding.instance.scheduleFrame();
@@ -159,7 +159,7 @@ class VideoEpisodeRailState extends State<VideoEpisodeRail> {
     }
     if (oldWidget.currentIndex != widget.currentIndex ||
         oldWidget.episodes.length != widget.episodes.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _revealCurrent());
+      schedulePostFrame((_) => _revealCurrent());
     }
   }
 

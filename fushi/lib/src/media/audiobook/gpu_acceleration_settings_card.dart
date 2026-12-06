@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 设置区「语音识别模型」组里的「GPU 加速环境」一行（只在 Windows 出现）。
 ///
@@ -34,7 +35,8 @@ class GpuAccelerationSettingsCard extends StatefulWidget {
 }
 
 class _GpuAccelerationSettingsCardState
-    extends State<GpuAccelerationSettingsCard> {
+    extends State<GpuAccelerationSettingsCard>
+    with StateResourceScope<GpuAccelerationSettingsCard> {
   GpuAccelerationStatus? _status;
   String? _error;
   bool _removing = false;
@@ -47,14 +49,10 @@ class _GpuAccelerationSettingsCardState
   void initState() {
     super.initState();
     _wasInstalling = _installingKind();
+    // modelAssets 是 EngineChangeNotifier，不是 Listenable，不能走 listenTo。
     modelAssets.addListener(_onAssetsChanged);
+    onTeardown(() => modelAssets.removeListener(_onAssetsChanged));
     unawaited(_refresh());
-  }
-
-  @override
-  void dispose() {
-    modelAssets.removeListener(_onAssetsChanged);
-    super.dispose();
   }
 
   /// 正在装的那种环境（同一时刻最多一种在写：一种环境一个单飞键）。

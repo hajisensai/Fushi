@@ -17,6 +17,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_uninstall.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/online/host/online_extensions_section.dart';
@@ -103,7 +104,8 @@ class MihonExtensionsPage extends ConsumerStatefulWidget {
       _MihonExtensionsPageState();
 }
 
-class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
+class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
+    with StateResourceScope<MihonExtensionsPage> {
   MihonManager? _manager;
 
   @override
@@ -112,14 +114,8 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
     final MihonManager manager =
         widget.manager ?? ref.read(onlineSourcesHostProvider).mihonManager;
     if (identical(_manager, manager)) return;
-    _manager?.removeListener(_onChanged);
-    _manager = manager..addListener(_onChanged);
-  }
-
-  @override
-  void dispose() {
-    _manager?.removeListener(_onChanged);
-    super.dispose();
+    _manager = manager;
+    listenTo(manager, _onChanged, slot: #manager);
   }
 
   void _onChanged() {

@@ -11,6 +11,7 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart'
     show kReaderStatusFooterFontSize, readerProgressLabel;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 页眉行高（页脚沿用读数胶囊的 [kReaderStatusFooterHeight]，两条栏视觉上一样高）。
 /// 视觉高度 == 喂给 WebView 的顶部预留高度（chrome 铁律，见
@@ -192,14 +193,13 @@ class ReaderStatusBarClock extends StatefulWidget {
   State<ReaderStatusBarClock> createState() => _ReaderStatusBarClockState();
 }
 
-class _ReaderStatusBarClockState extends State<ReaderStatusBarClock> {
-  Timer? _timer;
-
+class _ReaderStatusBarClockState extends State<ReaderStatusBarClock>
+    with StateResourceScope<ReaderStatusBarClock> {
   @override
   void initState() {
     super.initState();
     _sync();
-    ReaderBatteryMonitor.instance.level.addListener(_onBattery);
+    listenTo(ReaderBatteryMonitor.instance.level, _onBattery);
   }
 
   @override
@@ -216,8 +216,7 @@ class _ReaderStatusBarClockState extends State<ReaderStatusBarClock> {
   }
 
   void _sync() {
-    _timer?.cancel();
-    _timer = null;
+    releaseSlot(#minuteTick);
     if (widget.watchBattery) {
       unawaited(ReaderBatteryMonitor.instance.refresh());
     }
@@ -231,21 +230,17 @@ class _ReaderStatusBarClockState extends State<ReaderStatusBarClock> {
       seconds: 60 - now.second,
       milliseconds: -now.millisecond,
     );
-    _timer = Timer(untilNext, () {
-      if (!mounted) return;
-      if (widget.watchBattery) {
-        unawaited(ReaderBatteryMonitor.instance.refresh());
-      }
-      setState(() {});
-      _scheduleNextMinute();
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    ReaderBatteryMonitor.instance.level.removeListener(_onBattery);
-    super.dispose();
+    ownTimer(
+      Timer(untilNext, () {
+        if (!mounted) return;
+        if (widget.watchBattery) {
+          unawaited(ReaderBatteryMonitor.instance.refresh());
+        }
+        setState(() {});
+        _scheduleNextMinute();
+      }),
+      slot: #minuteTick,
+    );
   }
 
   @override

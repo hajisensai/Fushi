@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -388,7 +389,7 @@ class FushiDesktopTitleBar extends StatefulWidget {
 }
 
 class _FushiDesktopTitleBarState extends State<FushiDesktopTitleBar>
-    with WindowListener {
+    with WindowListener, StateResourceScope<FushiDesktopTitleBar> {
   bool _isMaximized = false;
 
   /// 窗口是否在前台。失焦时窗口按钮组整体降低强调（与系统标题栏失焦变灰
@@ -402,12 +403,14 @@ class _FushiDesktopTitleBarState extends State<FushiDesktopTitleBar>
   void initState() {
     super.initState();
     windowManager.addListener(this);
+    onTeardown(() => windowManager.removeListener(this));
     if (FushiDesktopTitleBar._hostIsMacOS) {
       // macOS 上 window_manager 的 [WindowListener] 收不到全屏通知：
       // macos_window_utils 持有 NSWindow.delegate 并把它的 delegate 覆盖掉。
       // [MacosFullscreenState] 挂的是 NSWindowDelegate，AppKit 在**所有**入口
       // （快捷键 / 「显示」菜单 / 系统全屏手势）上都发，是唯一能覆盖全部路径的信号。
-      MacosFullscreenState.instance.isFullscreen.addListener(
+      listenTo(
+        MacosFullscreenState.instance.isFullscreen,
         _onMacosFullscreenChanged,
       );
       unawaited(MacosFullscreenState.instance.ensureRegistered());
@@ -416,6 +419,11 @@ class _FushiDesktopTitleBarState extends State<FushiDesktopTitleBar>
     // Windows 11 贴靠布局：最大化按钮的点击可能由原生命中区回传
     // （caption_snap_button.h），与 Flutter 侧点击走同一个处理。
     WindowCaptionChannel.onCaptionMaxButtonClick = _toggleMaximize;
+    onTeardown(() {
+      if (WindowCaptionChannel.onCaptionMaxButtonClick == _toggleMaximize) {
+        WindowCaptionChannel.onCaptionMaxButtonClick = null;
+      }
+    }, slot: #captionMaxClick);
     unawaited(_readInitialWindowState());
   }
 
@@ -456,14 +464,8 @@ class _FushiDesktopTitleBarState extends State<FushiDesktopTitleBar>
 
   @override
   void dispose() {
-    windowManager.removeListener(this);
-    if (WindowCaptionChannel.onCaptionMaxButtonClick == _toggleMaximize) {
-      WindowCaptionChannel.onCaptionMaxButtonClick = null;
-    }
+    releaseResources();
     if (FushiDesktopTitleBar._hostIsMacOS) {
-      MacosFullscreenState.instance.isFullscreen.removeListener(
-        _onMacosFullscreenChanged,
-      );
       FushiDesktopTitleBar.setContentFullscreen(
         owner: _macosNativeFullscreenOwner,
         enabled: false,
@@ -914,7 +916,8 @@ class _ImmersiveCaptionReveal extends StatefulWidget {
       _ImmersiveCaptionRevealState();
 }
 
-class _ImmersiveCaptionRevealState extends State<_ImmersiveCaptionReveal> {
+class _ImmersiveCaptionRevealState extends State<_ImmersiveCaptionReveal>
+    with StateResourceScope<_ImmersiveCaptionReveal> {
   bool _hovered = false;
   bool _focused = false;
   bool _touchRevealed = false;
@@ -1051,16 +1054,18 @@ class _ImmersiveCaptionRevealState extends State<_ImmersiveCaptionReveal> {
     // Windows 的最大化按钮命中区交给 runner（HTMAXBUTTON，贴靠布局）：指针停在
     // 它上面时 Flutter 只收到「离开」，悬停真值改由原生回传——不并进来，指针
     // 一移到最大化键整条就隐去（用户 2026-10-30 截图）。
-    WindowCaptionChannel.captionMaxButtonHovered.addListener(
-      _onNativeMaxButton,
-    );
-    WindowCaptionChannel.captionMaxButtonPressed.addListener(
-      _onNativeMaxButton,
-    );
-    FushiDesktopTitleBar._captionRevealRequested.addListener(
+    listenTo(WindowCaptionChannel.captionMaxButtonHovered, _onNativeMaxButton);
+    listenTo(WindowCaptionChannel.captionMaxButtonPressed, _onNativeMaxButton);
+    listenTo(
+      FushiDesktopTitleBar._captionRevealRequested,
       _onPageRevealRequest,
     );
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onGlobalPointer);
+    onTeardown(
+      () => GestureBinding.instance.pointerRouter.removeGlobalRoute(
+        _onGlobalPointer,
+      ),
+    );
     // 挂上即把初始显隐推给红绿灯（沉浸页从隐藏态开始）。
     _syncConcealed();
   }
@@ -1069,16 +1074,7 @@ class _ImmersiveCaptionRevealState extends State<_ImmersiveCaptionReveal> {
   void dispose() {
     _cancelRevealDwell();
     FushiDesktopTitleBar._setImmersiveCaptionConcealed(false);
-    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onGlobalPointer);
-    FushiDesktopTitleBar._captionRevealRequested.removeListener(
-      _onPageRevealRequest,
-    );
-    WindowCaptionChannel.captionMaxButtonHovered.removeListener(
-      _onNativeMaxButton,
-    );
-    WindowCaptionChannel.captionMaxButtonPressed.removeListener(
-      _onNativeMaxButton,
-    );
+    releaseResources();
     super.dispose();
   }
 
@@ -1297,7 +1293,8 @@ class _FushiCaptionButton extends StatefulWidget {
   State<_FushiCaptionButton> createState() => _FushiCaptionButtonState();
 }
 
-class _FushiCaptionButtonState extends State<_FushiCaptionButton> {
+class _FushiCaptionButtonState extends State<_FushiCaptionButton>
+    with StateResourceScope<_FushiCaptionButton> {
   bool _hovered = false;
   bool _pressed = false;
   bool _focusHighlight = false;
@@ -1319,20 +1316,23 @@ class _FushiCaptionButtonState extends State<_FushiCaptionButton> {
     }
   }
 
-  @override
-  void dispose() {
-    if (widget.snapLayouts) _unlistenNative();
-    super.dispose();
-  }
-
   void _listenNative() {
-    WindowCaptionChannel.captionMaxButtonHovered.addListener(_onNativeState);
-    WindowCaptionChannel.captionMaxButtonPressed.addListener(_onNativeState);
+    listenTo(
+      WindowCaptionChannel.captionMaxButtonHovered,
+      _onNativeState,
+      slot: #nativeHovered,
+    );
+    listenTo(
+      WindowCaptionChannel.captionMaxButtonPressed,
+      _onNativeState,
+      slot: #nativePressed,
+    );
   }
 
   void _unlistenNative() {
-    WindowCaptionChannel.captionMaxButtonHovered.removeListener(_onNativeState);
-    WindowCaptionChannel.captionMaxButtonPressed.removeListener(_onNativeState);
+    // 同槽位再登记会先撤上一条（摘掉 listenTo 挂的监听）。
+    onTeardown(() {}, slot: #nativeHovered);
+    onTeardown(() {}, slot: #nativePressed);
   }
 
   void _onNativeState() {
@@ -1803,7 +1803,8 @@ class FushiTitleBarColorScope extends StatefulWidget {
       _FushiTitleBarColorScopeState();
 }
 
-class _FushiTitleBarColorScopeState extends State<FushiTitleBarColorScope> {
+class _FushiTitleBarColorScopeState extends State<FushiTitleBarColorScope>
+    with StateResourceScope<FushiTitleBarColorScope> {
   Animation<double>? _coverAnimation;
 
   @override
@@ -1811,9 +1812,16 @@ class _FushiTitleBarColorScopeState extends State<FushiTitleBarColorScope> {
     super.didChangeDependencies();
     final Animation<double>? next = ModalRoute.of(context)?.secondaryAnimation;
     if (identical(next, _coverAnimation)) return;
-    _coverAnimation?.removeStatusListener(_onCoverStatus);
     _coverAnimation = next;
-    _coverAnimation?.addStatusListener(_onCoverStatus);
+    if (next != null) {
+      next.addStatusListener(_onCoverStatus);
+      onTeardown(
+        () => next.removeStatusListener(_onCoverStatus),
+        slot: #coverStatus,
+      );
+    } else {
+      onTeardown(() {}, slot: #coverStatus);
+    }
   }
 
   void _onCoverStatus(AnimationStatus _) => _publish();
@@ -1831,7 +1839,6 @@ class _FushiTitleBarColorScopeState extends State<FushiTitleBarColorScope> {
 
   @override
   void dispose() {
-    _coverAnimation?.removeStatusListener(_onCoverStatus);
     FushiDesktopTitleBar.setPageColors(owner: this, colors: null);
     super.dispose();
   }
@@ -1862,7 +1869,8 @@ class FushiTitleBarPassthroughScope extends StatefulWidget {
 }
 
 class _FushiTitleBarPassthroughScopeState
-    extends State<FushiTitleBarPassthroughScope> {
+    extends State<FushiTitleBarPassthroughScope>
+    with StateResourceScope<FushiTitleBarPassthroughScope> {
   Animation<double>? _coverAnimation;
 
   @override
@@ -1870,9 +1878,16 @@ class _FushiTitleBarPassthroughScopeState
     super.didChangeDependencies();
     final Animation<double>? next = ModalRoute.of(context)?.secondaryAnimation;
     if (identical(next, _coverAnimation)) return;
-    _coverAnimation?.removeStatusListener(_onCoverStatus);
     _coverAnimation = next;
-    _coverAnimation?.addStatusListener(_onCoverStatus);
+    if (next != null) {
+      next.addStatusListener(_onCoverStatus);
+      onTeardown(
+        () => next.removeStatusListener(_onCoverStatus),
+        slot: #coverStatus,
+      );
+    } else {
+      onTeardown(() {}, slot: #coverStatus);
+    }
   }
 
   void _onCoverStatus(AnimationStatus _) => _publish();
@@ -1889,7 +1904,6 @@ class _FushiTitleBarPassthroughScopeState
 
   @override
   void dispose() {
-    _coverAnimation?.removeStatusListener(_onCoverStatus);
     FushiDesktopTitleBar.setCaptionPassthrough(owner: this, enabled: false);
     super.dispose();
   }
@@ -2002,7 +2016,8 @@ class _FushiTitleBarContentFullscreenScopeState
 /// `secondaryAnimation`（PopupRoute 不推动它，弹窗不撤回），build 里上报，
 /// dispose 撤回（[publish] 传 `covered: true`）。
 abstract class _CoverAwareTitleBarScopeState<T extends StatefulWidget>
-    extends State<T> {
+    extends State<T>
+    with StateResourceScope<T> {
   Animation<double>? _coverAnimation;
 
   /// 把本页此刻的表态推给 [FushiDesktopTitleBar]（值不变时那边直接返回）。
@@ -2019,16 +2034,22 @@ abstract class _CoverAwareTitleBarScopeState<T extends StatefulWidget>
     super.didChangeDependencies();
     final Animation<double>? next = ModalRoute.of(context)?.secondaryAnimation;
     if (identical(next, _coverAnimation)) return;
-    _coverAnimation?.removeStatusListener(_onCoverStatus);
     _coverAnimation = next;
-    _coverAnimation?.addStatusListener(_onCoverStatus);
+    if (next != null) {
+      next.addStatusListener(_onCoverStatus);
+      onTeardown(
+        () => next.removeStatusListener(_onCoverStatus),
+        slot: #coverStatus,
+      );
+    } else {
+      onTeardown(() {}, slot: #coverStatus);
+    }
   }
 
   void _onCoverStatus(AnimationStatus _) => publish(covered: _covered);
 
   @override
   void dispose() {
-    _coverAnimation?.removeStatusListener(_onCoverStatus);
     publish(covered: true);
     super.dispose();
   }

@@ -211,7 +211,8 @@ class ShortcutBindingsBrowser extends StatefulWidget {
       _ShortcutBindingsBrowserState();
 }
 
-class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser> {
+class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser>
+    with StateResourceScope<ShortcutBindingsBrowser> {
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _queryFocus = FocusNode(debugLabel: 'shortcut-search');
   final FocusNode _keySearchFocus = FocusNode(
@@ -242,15 +243,14 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser> {
   @override
   void initState() {
     super.initState();
-    widget.registry.addListener(_onRegistryChanged);
+    listenTo(widget.registry, _onRegistryChanged, slot: #registry);
   }
 
   @override
   void didUpdateWidget(ShortcutBindingsBrowser oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.registry, widget.registry)) {
-      oldWidget.registry.removeListener(_onRegistryChanged);
-      widget.registry.addListener(_onRegistryChanged);
+      listenTo(widget.registry, _onRegistryChanged, slot: #registry);
     }
     if (oldWidget.platform != widget.platform) {
       _defaults = ShortcutDefaults.forPlatform(widget.platform);
@@ -259,7 +259,6 @@ class _ShortcutBindingsBrowserState extends State<ShortcutBindingsBrowser> {
 
   @override
   void dispose() {
-    widget.registry.removeListener(_onRegistryChanged);
     _queryController.dispose();
     _queryFocus.dispose();
     _keySearchFocus.dispose();
@@ -1604,7 +1603,8 @@ class _InlineRecorder extends StatefulWidget {
   State<_InlineRecorder> createState() => _InlineRecorderState();
 }
 
-class _InlineRecorderState extends State<_InlineRecorder> {
+class _InlineRecorderState extends State<_InlineRecorder>
+    with StateResourceScope<_InlineRecorder> {
   final FocusNode _focusNode = FocusNode(debugLabel: 'shortcut-record');
 
   @override
@@ -1612,7 +1612,7 @@ class _InlineRecorderState extends State<_InlineRecorder> {
     super.initState();
     // TODO-838 同一个坑：autofocus 要和对话框 / 路由里其它可聚焦物抢主焦点，
     // 输了就会让裸字母键冒泡到全局 Shortcuts 被吞掉。挂载后的这一帧显式要焦点。
-    WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+    schedulePostFrame((Duration _) {
       if (mounted) _focusNode.requestFocus();
     });
   }

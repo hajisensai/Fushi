@@ -49,6 +49,7 @@ import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart'
 import 'package:fushi_engine/srs/srs_rwkv_service.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/anki/card_source_origin.dart'
     show cardSourceKindIcon, cardSourceLinkOfFields;
 import 'package:fushi/src/anki/card_source_router.dart'
@@ -226,7 +227,7 @@ const double _kZoomMin = 0.6;
 const double _kZoomMax = 2.0;
 
 class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<SrsReviewPage> {
   /// 卡面缩放（Ctrl / ⌘ + 滚轮、Ctrl + 加减号 / 0）：原生区按倍率放大文字，WebView
   /// 走页面 `zoom`（随主题样式原地更新，不重放卡片）。持久化为偏好，下次打开沿用。
   void _setZoom(double value) {
@@ -431,6 +432,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     super.initState();
     _audio = SrsCardAudioSequencer(ref.read(srsCardAudioOutputProvider));
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     _answerClockGate.setLifecycleStopped(
       _lifecycleStopsAnswerClock(WidgetsBinding.instance.lifecycleState),
     );
@@ -489,7 +491,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final SrsStoreChangeFeed feed = _changeFeed;
     scheduleMicrotask(() => feed.settle(resurfaced: true));
     _activeSessions.value--;
-    WidgetsBinding.instance.removeObserver(this);
     _answerClockGate.dispose();
     _focusNode.removeListener(_onPageFocusChanged);
     _lookup.dispose();
@@ -553,7 +554,12 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     if (!mounted) return;
     _rwkv = rwkv;
     _rwkvStatus = rwkv?.status;
-    _rwkvSubscription = rwkv?.statusChanges.listen(_onRwkvStatus);
+    final StreamSubscription<SrsRwkvStatus>? rwkvSubscription = rwkv
+        ?.statusChanges
+        .listen(_onRwkvStatus);
+    _rwkvSubscription = rwkvSubscription == null
+        ? null
+        : ownSubscription(rwkvSubscription, slot: #rwkv);
     SrsReviewPage.debugPhase?.call('store');
     await _loadNext();
   }
@@ -1725,10 +1731,13 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     _wakeTimer?.cancel();
     _wakeTimer = null;
     if (wakeIn == null || !_finished || _rwkvPending) return;
-    _wakeTimer = Timer(wakeIn, () {
-      _wakeTimer = null;
-      if (mounted && _finished) unawaited(_syncWithStore());
-    });
+    _wakeTimer = ownTimer(
+      Timer(wakeIn, () {
+        _wakeTimer = null;
+        if (mounted && _finished) unawaited(_syncWithStore());
+      }),
+      slot: #wake,
+    );
   }
 
   /// 「复习完」页的入口：重新排队出卡（与加载同一条路径 [_loadNext]）。
@@ -3626,7 +3635,8 @@ class SrsRatedFeedbackChip extends StatefulWidget {
   State<SrsRatedFeedbackChip> createState() => _SrsRatedFeedbackChipState();
 }
 
-class _SrsRatedFeedbackChipState extends State<SrsRatedFeedbackChip> {
+class _SrsRatedFeedbackChipState extends State<SrsRatedFeedbackChip>
+    with StateResourceScope<SrsRatedFeedbackChip> {
   /// 正在计时的那次评分；null = 当前没有提示在计时。
   int? _armedSerial;
 
@@ -3661,14 +3671,17 @@ class _SrsRatedFeedbackChipState extends State<SrsRatedFeedbackChip> {
     _dwell?.cancel();
     _armedSerial = f.serial;
     final int serial = f.serial;
-    _dwell = Timer(FushiNoticeDwell.flash, () {
-      if (!mounted) return;
-      setState(() {
-        _expiredSerial = serial;
-        _armedSerial = null;
-        _dwell = null;
-      });
-    });
+    _dwell = ownTimer(
+      Timer(FushiNoticeDwell.flash, () {
+        if (!mounted) return;
+        setState(() {
+          _expiredSerial = serial;
+          _armedSerial = null;
+          _dwell = null;
+        });
+      }),
+      slot: #dwell,
+    );
   }
 
   @override

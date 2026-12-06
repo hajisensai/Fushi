@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaTrackingMappingRow;
 import 'package:fushi_engine/media/tracking/book_series_link.dart';
 import 'package:fushi_engine/media/tracking/book_tracking_link.dart';
@@ -52,7 +53,8 @@ class SeriesCardTrackingSection extends StatefulWidget {
       _SeriesCardTrackingSectionState();
 }
 
-class _SeriesCardTrackingSectionState extends State<SeriesCardTrackingSection> {
+class _SeriesCardTrackingSectionState extends State<SeriesCardTrackingSection>
+    with StateResourceScope<SeriesCardTrackingSection> {
   SeriesCardTracking? _data;
 
   /// Provider ids with an action running (their buttons off meanwhile).
@@ -63,7 +65,7 @@ class _SeriesCardTrackingSectionState extends State<SeriesCardTrackingSection> {
   @override
   void initState() {
     super.initState();
-    _service.statusRevision.addListener(_reload);
+    _listenRevision();
     unawaited(_reload());
   }
 
@@ -71,8 +73,7 @@ class _SeriesCardTrackingSectionState extends State<SeriesCardTrackingSection> {
   void didUpdateWidget(SeriesCardTrackingSection oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.service != widget.service) {
-      oldWidget.service.statusRevision.removeListener(_reload);
-      widget.service.statusRevision.addListener(_reload);
+      _listenRevision();
     }
     if (oldWidget.collectionId != widget.collectionId ||
         oldWidget.service != widget.service) {
@@ -80,10 +81,10 @@ class _SeriesCardTrackingSectionState extends State<SeriesCardTrackingSection> {
     }
   }
 
-  @override
-  void dispose() {
-    _service.statusRevision.removeListener(_reload);
-    super.dispose();
+  void _listenRevision() {
+    final revision = widget.service.statusRevision;
+    revision.addListener(_reload);
+    onTeardown(() => revision.removeListener(_reload), slot: #statusRevision);
   }
 
   Future<void> _reload() async {

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show fushiPlayKeyStyle;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -543,7 +544,8 @@ class AudiobookMiniPlayer extends StatefulWidget {
   State<AudiobookMiniPlayer> createState() => _AudiobookMiniPlayerState();
 }
 
-class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
+class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
+    with StateResourceScope<AudiobookMiniPlayer> {
   Timer? _ticker;
 
   /// 所在子树的 [TickerMode]（被歌词覆盖层盖住 / 被别的路由盖住时为 false）。
@@ -552,7 +554,7 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onController);
+    listenTo(widget.controller, _onController, slot: #controller);
   }
 
   @override
@@ -568,15 +570,13 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   void didUpdateWidget(AudiobookMiniPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onController);
-      widget.controller.addListener(_onController);
+      listenTo(widget.controller, _onController, slot: #controller);
     }
     _syncTicker();
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onController);
     _ticker?.cancel();
     super.dispose();
   }
@@ -592,9 +592,12 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   void _syncTicker() {
     final bool run = widget.controller.isPlaying && _tickerModeEnabled;
     if (run && _ticker == null) {
-      _ticker = Timer.periodic(widget.tick, (_) {
-        if (mounted) setState(() {});
-      });
+      _ticker = ownTimer(
+        Timer.periodic(widget.tick, (_) {
+          if (mounted) setState(() {});
+        }),
+        slot: #ticker,
+      );
     } else if (!run) {
       _ticker?.cancel();
       _ticker = null;

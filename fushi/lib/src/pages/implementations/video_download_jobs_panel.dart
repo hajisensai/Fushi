@@ -3,6 +3,8 @@ export 'package:fushi_engine/sync/downloads/host_download_host.dart'
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
+
 import 'package:fushi/src/media/downloads/download_batch.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
@@ -1120,9 +1122,10 @@ class _VideoDownloadJobList extends StatefulWidget {
   State<_VideoDownloadJobList> createState() => _VideoDownloadJobListState();
 }
 
-class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
+class _VideoDownloadJobListState extends State<_VideoDownloadJobList>
+    with StateResourceScope<_VideoDownloadJobList> {
   /// 实时快照订阅（管线的快照总线）：有订阅时总线按节拍轮询，本列表不自建 Timer。
-  StreamSubscription<Map<String, TorrentSnapshot>>? _snapshotSubscription;
+  bool _snapshotsSubscribed = false;
   bool _tickerEnabled = true;
   Map<String, TorrentSnapshot> _snapshots = const <String, TorrentSnapshot>{};
   Map<String, int> _selectedSizes = const <String, int>{};
@@ -1133,7 +1136,11 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
   @override
   void initState() {
     super.initState();
-    widget.snapshotRefresh.addListener(_onSnapshotRefreshRequested);
+    listenTo(
+      widget.snapshotRefresh,
+      _onSnapshotRefreshRequested,
+      slot: #snapshotRefresh,
+    );
     _loadSelectedSizesOnce();
     _loadAdmittedOnce();
   }
@@ -1175,7 +1182,7 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
     super.didChangeDependencies();
     // 页面不可见（TickerMode 关）时退订：总线没有订阅者就不轮询。
     final bool enabled = TickerMode.of(context);
-    if (enabled != _tickerEnabled || _snapshotSubscription == null) {
+    if (enabled != _tickerEnabled || !_snapshotsSubscribed) {
       _tickerEnabled = enabled;
       _resubscribe();
     }
@@ -1185,8 +1192,11 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
   void didUpdateWidget(_VideoDownloadJobList oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.snapshotRefresh, widget.snapshotRefresh)) {
-      oldWidget.snapshotRefresh.removeListener(_onSnapshotRefreshRequested);
-      widget.snapshotRefresh.addListener(_onSnapshotRefreshRequested);
+      listenTo(
+        widget.snapshotRefresh,
+        _onSnapshotRefreshRequested,
+        slot: #snapshotRefresh,
+      );
     }
     final bool jobsChanged =
         _jobIdentity(oldWidget.jobs) != _jobIdentity(widget.jobs);
@@ -1211,20 +1221,24 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
       .join('|');
 
   void _resubscribe() {
-    unawaited(_snapshotSubscription?.cancel());
-    _snapshotSubscription = null;
+    releaseSlot(#snapshots);
+    _snapshotsSubscribed = false;
     final VideoDownloadTaskSnapshotSource? source = widget.snapshotSource;
     if (source == null) {
       _snapshots = const <String, TorrentSnapshot>{};
       return;
     }
     if (!_tickerEnabled) return;
-    _snapshotSubscription = source.watchTaskSnapshots(widget.jobs).listen(
-      (Map<String, TorrentSnapshot> next) {
-        if (mounted) setState(() => _snapshots = next);
-      },
-      // 实时指标失败不影响持久任务本身的展示；保留上一帧避免数据闪烁。
-      onError: (Object _) {},
+    _snapshotsSubscribed = true;
+    ownSubscription(
+      source.watchTaskSnapshots(widget.jobs).listen(
+        (Map<String, TorrentSnapshot> next) {
+          if (mounted) setState(() => _snapshots = next);
+        },
+        // 实时指标失败不影响持久任务本身的展示；保留上一帧避免数据闪烁。
+        onError: (Object _) {},
+      ),
+      slot: #snapshots,
     );
   }
 
@@ -1237,13 +1251,6 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
         if (mounted) setState(() => _selectedSizes = sizes);
       }),
     );
-  }
-
-  @override
-  void dispose() {
-    widget.snapshotRefresh.removeListener(_onSnapshotRefreshRequested);
-    unawaited(_snapshotSubscription?.cancel());
-    super.dispose();
   }
 
   @override

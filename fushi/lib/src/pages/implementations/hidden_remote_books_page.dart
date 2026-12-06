@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteBookInfo;
 import 'package:fushi_engine/sync/sync_backend_type.dart';
@@ -49,7 +50,8 @@ class HiddenRemoteBooksPage extends StatefulWidget {
   State<HiddenRemoteBooksPage> createState() => _HiddenRemoteBooksPageState();
 }
 
-class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
+class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage>
+    with StateResourceScope<HiddenRemoteBooksPage> {
   /// 当前各远端来源（按来源身份）的对端身份与书目里的身份键；没有某个来源的条目 =
   /// 那个来源未知（不是当前来源 / 拉取失败）。
   Map<String, ({String? host, Set<String> remoteIds})> _liveSources =
@@ -58,14 +60,8 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
   @override
   void initState() {
     super.initState();
-    widget.prefs.addListener(_onPrefs);
+    listenTo(widget.prefs, _onPrefs);
     _probeRemote();
-  }
-
-  @override
-  void dispose() {
-    widget.prefs.removeListener(_onPrefs);
-    super.dispose();
   }
 
   void _onPrefs() {

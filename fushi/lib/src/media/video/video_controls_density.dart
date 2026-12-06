@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 播放器 chrome 的「小窗表面」种类：视频当前被摆在什么形态的窗口里。
 ///
@@ -243,7 +244,8 @@ class VideoControlsDensityBuilder extends StatefulWidget {
 }
 
 class _VideoControlsDensityBuilderState
-    extends State<VideoControlsDensityBuilder> {
+    extends State<VideoControlsDensityBuilder>
+    with StateResourceScope<VideoControlsDensityBuilder> {
   Widget? _child;
   VideoControlsDensitySpec? _spec;
 
@@ -251,8 +253,7 @@ class _VideoControlsDensityBuilderState
   void didUpdateWidget(VideoControlsDensityBuilder oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.surface != widget.surface) {
-      oldWidget.surface.removeListener(_onSurfaceChanged);
-      widget.surface.addListener(_onSurfaceChanged);
+      listenTo(widget.surface, _onSurfaceChanged, slot: #surface);
     }
     _child = null;
   }
@@ -260,13 +261,7 @@ class _VideoControlsDensityBuilderState
   @override
   void initState() {
     super.initState();
-    widget.surface.addListener(_onSurfaceChanged);
-  }
-
-  @override
-  void dispose() {
-    widget.surface.removeListener(_onSurfaceChanged);
-    super.dispose();
+    listenTo(widget.surface, _onSurfaceChanged, slot: #surface);
   }
 
   // 小窗表面变了：让 LayoutBuilder 重跑一次解档（换档才会重建子树）。

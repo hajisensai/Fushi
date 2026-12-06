@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
@@ -79,7 +80,9 @@ class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
 
 class _TorrentTaskDetailDialogState
     extends ConsumerState<TorrentTaskDetailDialog>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        StateResourceScope<TorrentTaskDetailDialog> {
   static const Duration _pollInterval = Duration(seconds: 2);
 
   late final TabController _tabController;
@@ -90,7 +93,6 @@ class _TorrentTaskDetailDialogState
 
   /// 详情能力：任务所在那台后端的运行时能力位（见类 doc）。
   bool _detailCapable = false;
-  Timer? _timer;
   bool _snapshotRefreshing = false;
   bool _snapshotRefreshPending = false;
   final Set<int> _refreshingTabs = <int>{};
@@ -137,12 +139,11 @@ class _TorrentTaskDetailDialogState
       _detailCapable = override.capabilities.has(TorrentEngineFeature.detail);
     }
     unawaited(_refresh());
-    _timer = Timer.periodic(_pollInterval, (_) => unawaited(_refresh()));
+    ownTimer(Timer.periodic(_pollInterval, (_) => unawaited(_refresh())));
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _tabController.dispose();
     super.dispose();
   }

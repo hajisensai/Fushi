@@ -180,6 +180,7 @@ import 'package:fushi/src/media/links/media_link_opener.dart'
     show mediaLinkRemoteVideoSources, mediaLinkSearchAction, openMediaLinkEntry;
 import 'package:fushi/src/media/links/media_links_section.dart'
     show MediaLinksSection;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 统一合集 Phase 4：合集详情页（Jellyfin 式）。playlist 合集 = 有序剧集列表：点某集从
 /// 该集开始播放（带剧集面板 / 上下集 / 连播，调用方经 playlistCollectionId 打开播放器）；
@@ -292,7 +293,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     with
         CollectionDetailShared<MediaCollectionDetailPage>,
         LibraryReorderHost<MediaCollectionDetailPage>,
-        TickerProviderStateMixin {
+        TickerProviderStateMixin,
+        StateResourceScope<MediaCollectionDetailPage> {
   late String _name;
 
   /// 封面 / 海报 / 附加图缩略图的「文件在不在」异步记忆表（BUG-3756）：合集海报常落在
@@ -397,9 +399,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   String? _logoPath;
   String? _logoRemoteUrl;
 
-  /// 背景轮换下标与定时器（单张 / 禁用动效时不启）。
+  /// 背景轮换下标（定时器经 ownTimer 的 #backdropRotation 槽位登记）（单张 / 禁用动效时不启）。
   int _heroBackdropIndex = 0;
-  Timer? _backdropRotationTimer;
 
   /// 集级刮削资料（TODO-2491）：bookUid → `video_scrape_meta` 行，**只含
   /// `episodeNumber` 非空**（真·集级）的行。旧作品级行（v54~v64 把整部简介写进
@@ -547,7 +548,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   @override
   void dispose() {
     _coverExists.dispose();
-    _backdropRotationTimer?.cancel();
     _seasonTabs?.dispose();
     super.dispose();
   }
@@ -1069,18 +1069,19 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 同款 10 秒节奏）；单张 / 禁动效 / 页面销毁一律停表。setState 由定时器回调
   /// 自己发（只改下标），不重查任何数据。
   void _syncBackdropRotation() {
-    _backdropRotationTimer?.cancel();
-    _backdropRotationTimer = null;
+    releaseSlot(#backdropRotation);
     if (!mounted || _backdropSources.length < 2) return;
     if (!fushiMotionEnabled(context)) return;
-    _backdropRotationTimer = Timer.periodic(const Duration(seconds: 10), (
-      Timer _,
-    ) {
-      if (!mounted || _backdropSources.length < 2) return;
-      setState(() {
-        _heroBackdropIndex = (_heroBackdropIndex + 1) % _backdropSources.length;
-      });
-    });
+    ownTimer(
+      Timer.periodic(const Duration(seconds: 10), (Timer _) {
+        if (!mounted || _backdropSources.length < 2) return;
+        setState(() {
+          _heroBackdropIndex =
+              (_heroBackdropIndex + 1) % _backdropSources.length;
+        });
+      }),
+      slot: #backdropRotation,
+    );
   }
 
   /// 重建分节并让季 tab 控制器跟上节数。**必须在 setState 内调用**（会改

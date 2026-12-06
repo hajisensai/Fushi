@@ -75,6 +75,7 @@ import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
@@ -211,6 +212,7 @@ class TexthookerPage extends ConsumerStatefulWidget {
 
 class _TexthookerPageState extends ConsumerState<TexthookerPage>
     with
+        StateResourceScope<TexthookerPage>,
         DictionaryPageMixin,
         WidgetsBindingObserver,
         SharedLookupPopupOwnerState<TexthookerPage> {
@@ -652,23 +654,35 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     _popupHost =
         SharedLookupPopupScope.maybeOf(context) ??
         (_ownedPopupHost = SharedLookupPopupHost());
+    // 私有宿主随本页销毁：先于 detach 登记 = 逆序撤销时先 detach、后释放（摘根
+    // Overlay 浮层 entry 再释放 controller，见 dispose）。initState 半途抛错时同样
+    // 按这个顺序撤（BUG-5604）。
+    final SharedLookupPopupHost? ownedPopupHost = _ownedPopupHost;
+    if (ownedPopupHost != null) onTeardown(ownedPopupHost.dispose);
     // 登记为宿主页；成为渲染方时经 [onSharedLookupPopupClaimed] 接线查词计数。
     _popupHost.attach(this);
+    onTeardown(() => _popupHost.detach(this));
     final List<TexthookerLineEntry> initialLines =
         TexthookerService.instance.entries;
     _lastObservedLineId = initialLines.isEmpty ? null : initialLines.last.id;
     _autoLookupNewLines = _appModel.prefsRepo.texthookerAutoLookupNewLines;
-    TexthookerService.instance.addListener(_onLines);
-    _session.addListener(_onSessionChanged);
-    GalHookTextOverlayController.instance.attachedText.addListener(
+    listenTo(TexthookerService.instance, _onLines);
+    listenTo(_session, _onSessionChanged);
+    listenTo(
+      GalHookTextOverlayController.instance.attachedText,
       _onAttachedTextChanged,
     );
     // BUG-1799：监听前台/后台切换，用户去 Anki 删卡再切回来时复核「已制卡」徽章。
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     HardwareKeyboard.instance.addHandler(_handlePopupMineHardwareKey);
+    onTeardown(
+      () =>
+          HardwareKeyboard.instance.removeHandler(_handlePopupMineHardwareKey),
+    );
     // BUG-1028：开页 seed 常驻隐藏热槽，使查词弹窗 WebView 冷加载一次后全程复用，
     // 消除本页此前「每次点词 replaceStack 冷建 WebView」的高延迟（对齐 home_dictionary_page）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _seedWarmPopup();
       // 跟随实时开着且进页前已有台词时，首帧后定位到最新一行——列表视口高度
       // 有限（筛选 chips/线程下拉占位后更矮），不定位则最新台词可能在视口外。
@@ -724,7 +738,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   void didUpdateWidget(TexthookerPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.captureSetupEnabled && widget.captureSetupEnabled) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         _maybeScheduleCaptureSetupDialog();
       });
     }
@@ -741,17 +755,10 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   @override
   void dispose() {
     _linePreviewResetTimer?.cancel();
-    HardwareKeyboard.instance.removeHandler(_handlePopupMineHardwareKey);
-    WidgetsBinding.instance.removeObserver(this);
-    TexthookerService.instance.removeListener(_onLines);
-    _session.removeListener(_onSessionChanged);
-    GalHookTextOverlayController.instance.attachedText.removeListener(
-      _onAttachedTextChanged,
-    );
     // 共用宿主：注销即可（渲染方是本页时宿主把栈交给查词 tab 并收回热槽）；私有
-    // 宿主随本页销毁（摘浮层、释放 controller）。
-    _popupHost.detach(this);
-    _ownedPopupHost?.dispose();
+    // 宿主随本页销毁（摘浮层、释放 controller）。两步都登记在 initState（detach 先撤、
+    // 私有宿主后释放），在这里跑完整份撤销清单。
+    releaseResources();
     _scroll.dispose();
     super.dispose();
   }

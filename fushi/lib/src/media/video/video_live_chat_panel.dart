@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/media/video/youtube_live_chat_replay.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -128,7 +129,8 @@ class VideoLiveChatPanel extends StatefulWidget {
   State<VideoLiveChatPanel> createState() => _VideoLiveChatPanelState();
 }
 
-class _VideoLiveChatPanelState extends State<VideoLiveChatPanel> {
+class _VideoLiveChatPanelState extends State<VideoLiveChatPanel>
+    with StateResourceScope<VideoLiveChatPanel> {
   final ScrollController _scroll = ScrollController();
   final Map<String, GlobalKey> _textKeys = <String, GlobalKey>{};
   final Map<String, YoutubeChatMessage> _keyedMessages =
@@ -144,8 +146,8 @@ class _VideoLiveChatPanelState extends State<VideoLiveChatPanel> {
   @override
   void initState() {
     super.initState();
-    widget.chat.addListener(_onChatChanged);
-    widget.chat.position.addListener(_onPosition);
+    listenTo(widget.chat, _onChatChanged, slot: #chat);
+    listenTo(widget.chat.position, _onPosition, slot: #position);
     widget.chat.attachViewer();
     widget.hitTester?.bindHitTest(_hitTest);
   }
@@ -154,11 +156,9 @@ class _VideoLiveChatPanelState extends State<VideoLiveChatPanel> {
   void didUpdateWidget(VideoLiveChatPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.chat, widget.chat)) {
-      oldWidget.chat.removeListener(_onChatChanged);
-      oldWidget.chat.position.removeListener(_onPosition);
       oldWidget.chat.detachViewer();
-      widget.chat.addListener(_onChatChanged);
-      widget.chat.position.addListener(_onPosition);
+      listenTo(widget.chat, _onChatChanged, slot: #chat);
+      listenTo(widget.chat.position, _onPosition, slot: #position);
       widget.chat.attachViewer();
       _resetFollow();
     }
@@ -170,8 +170,7 @@ class _VideoLiveChatPanelState extends State<VideoLiveChatPanel> {
 
   @override
   void dispose() {
-    widget.chat.removeListener(_onChatChanged);
-    widget.chat.position.removeListener(_onPosition);
+    releaseResources();
     widget.chat.detachViewer();
     widget.hitTester?.unbind(_hitTest);
     _scroll.dispose();

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -24,7 +25,6 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsFieldDef, SrsNoteTypeView;
 import 'package:fushi_engine/srs/srs_miner.dart';
@@ -137,7 +137,8 @@ class AnkiSettingsBody extends ConsumerStatefulWidget {
   ConsumerState<AnkiSettingsBody> createState() => _AnkiSettingsBodyState();
 }
 
-class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
+class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
+    with StateResourceScope<AnkiSettingsBody> {
   AppModel get appModel => ref.watch(appProvider);
   ThemeData get theme => Theme.of(context);
   TextTheme get textTheme => theme.textTheme;
@@ -223,7 +224,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     if (widget.row == null ||
         widget.row == AnkiSectionRow.reposition ||
         widget.row == AnkiSectionRow.autoReposition) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (!mounted) return;
         ref.read(ankiViewModelProvider.notifier).probeDeckReposition();
       });
@@ -235,7 +236,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     // 媒体去重区的门控要的是「此刻真能不能用」，不是后端类型（手机连局域网
     // 桌面 Anki 时后端类型说支持、媒体目录本机却不存在）。探测要一次网络往返，
     // 只在真正需要这个结论的设置页发起，不塞进 vm 构造。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       ref.read(ankiViewModelProvider.notifier).probeMediaMaintenance();
     });
