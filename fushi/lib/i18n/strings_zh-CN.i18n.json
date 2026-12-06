@@ -13788,7 +13788,7 @@
   "video_disc_popup_menu": "弹出菜单",
   "video_disc_remote_buffering_dont_show_again": "不再提示",
   "video_disc_remote_buffering_download": "下载到本机",
-  "video_disc_remote_buffering_hint": "这张盘经网络播放反复缓冲，下载到本机可以流畅播放。",
+  "video_disc_remote_buffering_hint": "这张盘通过网络播放时总是卡住等数据，下载到本机后就能流畅播放。",
   "video_disc_remote_download_unsupported": "配对设备上的 Fushi 版本较旧，不支持下载整张盘",
   "video_disc_runtime_description": "这张盘使用 Java 菜单，需要为 Fushi 下载约 40 MB 组件。组件仅供 Fushi 使用，不修改系统 Java。",
   "video_disc_runtime_install": "安装原盘菜单组件",
