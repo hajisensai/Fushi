@@ -328,7 +328,10 @@ class WheelToHorizontalScroll extends StatelessWidget {
 
 enum WindowSizeClass { compact, medium, expanded }
 
-enum DesktopContentKind { readerShelf, dictionary, settings }
+/// [DesktopContentLayout] 的内容档位。设置不在这里：设置主页是自己的主从布局，
+/// 库页内嵌的设置分区（`ModuleSettingsView`）由渲染器的 `detailHorizontalInsets`
+/// 自持横向缩进（BUG-1658）。
+enum DesktopContentKind { readerShelf, dictionary }
 
 enum SupportingPaneSide { start, end }
 
@@ -383,27 +386,17 @@ double? desktopContentMaxWidth(
     DesktopContentKind.readerShelf => null,
     // TODO-1352: 取消查词页（nav「查词」）在宽屏上的强制内容宽度上限。此前 1040px 把
     // 查词结果区 WebView 居中锁死在窄栏，宽屏两侧大片留白、用户无法让词典正文占满。
-    // 返回 null 让 [DesktopContentLayout] 走 full-bleed 分支（词典正文是文字流，
-    // 仍保留 16/24px 侧向留白不贴边），词典正文随窗口放宽（可容纳更多
-    // --dict-columns 与更长释义）。嵌套查词弹窗渲染在根 Overlay、独立走
+    // 返回 null 让 [DesktopContentLayout] 走 full-bleed 分支，词典正文随窗口放宽
+    // （可容纳更多 --dict-columns 与更长释义）；侧向留白同样为零，见
+    // [desktopContentPadding]。嵌套查词弹窗渲染在根 Overlay、独立走
     // popupMaxWidth，不受此项影响。
     DesktopContentKind.dictionary => null,
-    // 取消设置页（含各库页内嵌的 [ModuleSettingsView] 设置标签页）在宽屏上的
-    // 960px 强制内容宽上限——这是书架（1280）/ 查词（1040）同款「莫名奇妙的宽度
-    // 限制」的最后一处残留：设置详情本身就是填满 pane 的列表流（设置主页的宽屏
-    // 主从布局早已按用户拍板不限宽，见 settings_home_page._buildWideLayout 注释），
-    // 唯独走 [DesktopContentLayout] 的这一支还把正文居中锁在 960，4K 窗口下两侧
-    // 各留 700+px 空白、且与同一 app 内不限宽的设置详情自相矛盾。
-    // 返回 null 走 full-bleed 分支，仍由 [desktopContentPadding] 保留 16/24px
-    // 侧向留白（正文不贴边）。
-    DesktopContentKind.settings => null,
   };
 }
 
 /// [DesktopContentLayout] 的侧向留白。媒体墙类页面（[DesktopContentKind.readerShelf]：
 /// 书架/视频/游戏/漫画目录/来源页）恒为零——卡片自带内边距，宽屏上再叠 16/24px
 /// 强制侧向留白只是在侧栏与内容间挤出一条空带（用户实报「首页左右强制的间距」）。
-/// 设置是文字流正文，贴边可读性差，宽屏保留 16/24px。
 ///
 /// 查词页（[DesktopContentKind.dictionary]）同样为零（2026-10-06 用户截图「查词
 /// 顶部这块左边还是没对齐」）：页内搜索框、结果卡、历史列表各自已按页边
@@ -413,14 +406,10 @@ EdgeInsets desktopContentPadding(
   WindowSizeClass sizeClass,
   DesktopContentKind kind,
 ) {
-  if (kind == DesktopContentKind.readerShelf ||
-      kind == DesktopContentKind.dictionary) {
-    return EdgeInsets.zero;
-  }
-  return switch (sizeClass) {
-    WindowSizeClass.compact => EdgeInsets.zero,
-    WindowSizeClass.medium => const EdgeInsets.symmetric(horizontal: 16),
-    WindowSizeClass.expanded => const EdgeInsets.symmetric(horizontal: 24),
+  // 穷尽 switch：以后新增档位时编译器逼着在这里表态，不会静默落进某个默认留白。
+  return switch (kind) {
+    DesktopContentKind.readerShelf => EdgeInsets.zero,
+    DesktopContentKind.dictionary => EdgeInsets.zero,
   };
 }
 
@@ -476,9 +465,7 @@ const double kFushiSettingsWideMinHeight = 440.0;
 ///
 /// 600 时右详情的下限按分支各不相同：MD3 与玻璃左栏定宽 240
 /// （`MaterialSettingsRenderer.navPaneWidth` / `GlassSettingsRenderer.sidebarWidth`），
-/// 右详情 ≥ 360dp；隐藏的 Cupertino 设计系统左栏走 [supportingPaneWidthForLayout]
-/// （`(width * 0.3).clamp(280, 360)`，与 iPad 横屏的系统设置侧栏同量级），600 时
-/// 右详情 320dp。手机竖屏（≤ 430dp）不受影响。
+/// 右详情 ≥ 360dp。手机竖屏（≤ 430dp）不受影响。
 const double kFushiSettingsHomeTwoPaneMinWidth = 600.0;
 
 /// 桌面宽窗下书籍 / 视频 / 阅读器快捷设置弹窗（[FushiDialogFrame]）的最大内容宽度。
@@ -516,7 +503,7 @@ class DesktopContentLayout extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         // BUG-401: classify on the real physical width so a desktop window
-        // dragged narrow collapses the shelf/dictionary/settings body into
+        // dragged narrow collapses the shelf/dictionary body into
         // the compact (full-bleed) layout instead of staying expanded.
         final WindowSizeClass sizeClass = windowSizeClassReal(
           constraints.maxWidth,

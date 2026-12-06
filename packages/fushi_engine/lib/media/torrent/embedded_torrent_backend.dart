@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
@@ -20,15 +21,7 @@ import 'package:fushi_torrent/fushi_torrent.dart';
 ///   记入 [_pendingFirstLast]，在每次 [listTorrents] 轮询时补应用 ——
 ///   上层服务本就以 20s tick 轮询，无需额外定时器。
 /// - close 只关本后端持有的 session；引擎（DLL）进程级共享不关。
-class EmbeddedTorrentBackend
-    implements
-        TorrentRemovalBackend,
-        TorrentPauseBackend,
-        TorrentDetailBackend,
-        TorrentMetainfoBackend,
-        TorrentPausedMetainfoBackend,
-        TorrentBulkFilePriorityBackend,
-        TorrentTrackerMutationBackend {
+class EmbeddedTorrentBackend implements TorrentBackend {
   EmbeddedTorrentBackend({
     required EmbeddedTorrentSession session,
     required TorrentSaveRoots saveRoots,
@@ -94,12 +87,16 @@ class EmbeddedTorrentBackend
   /// 已添加但 firstLastPiecePrio 尚未应用成功（等元数据）的种子。
   final Set<String> _pendingFirstLast = <String>{};
 
-  /// 就绪测试 = 引擎版本串（如 `libtorrent 2.0.11.0`）；session 已关返回 null。
+  /// 就绪测试 = 引擎版本串（如 `libtorrent 2.0.11.0`）；session 已关 = 失败。
   @override
-  Future<String?> probeConnection() async {
-    if (_session.isClosed) return null;
+  Future<TorrentProbeOutcome> probeConnection() async {
+    if (_session.isClosed) {
+      return const TorrentProbeOutcome.failed('the torrent session is closed');
+    }
     final String version = _session.engine.libtorrentVersion();
-    return version.isEmpty ? null : 'libtorrent $version';
+    return version.isEmpty
+        ? const TorrentProbeOutcome.failed()
+        : TorrentProbeOutcome.ok('libtorrent $version');
   }
 
   /// 分类目录建好即可用（永远建在**活动**根下）。
@@ -258,7 +255,8 @@ class EmbeddedTorrentBackend
   }) async {
     Directory? temporaryDirectory;
     try {
-      final Directory root = _metainfoTempDirectory ?? Directory.systemTemp;
+      final Directory root =
+          _metainfoTempDirectory ?? scratchSessionDirectory();
       await root.create(recursive: true);
       temporaryDirectory = await root.createTemp('fushi-metainfo-');
       final String fileName = _safeMetainfoFileName(payload.fileName);
@@ -306,11 +304,12 @@ class EmbeddedTorrentBackend
     required String category,
     String? savePath,
   }) async {
-    if (!pauseControlAvailable) return null;
+    if (!_pauseControlAvailable) return null;
     Directory? temporaryDirectory;
     String? addedTorrentId;
     try {
-      final Directory root = _metainfoTempDirectory ?? Directory.systemTemp;
+      final Directory root =
+          _metainfoTempDirectory ?? scratchSessionDirectory();
       await root.create(recursive: true);
       temporaryDirectory = await root.createTemp('fushi-metainfo-');
       final String fileName = _safeMetainfoFileName(payload.fileName);
@@ -355,15 +354,28 @@ class EmbeddedTorrentBackend
     }
   }
 
+  /// session 已关 / native 读取失败按 [TorrentBackend.listTorrents] 的契约抛
+  /// [TorrentBackendUnreachable]，不折叠成空列表（[EmbeddedTorrentSession.tryListTorrents]）。
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async {
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
+    final List<FtTorrentStatus>? listed = _session.tryListTorrents();
+    if (listed == null) {
+      throw TorrentBackendUnreachable(
+        _session.isClosed
+            ? 'the torrent session is closed'
+            : 'the torrent session could not list its torrents',
+      );
+    }
     _applyPendingFirstLast();
-    return _session
-        .listTorrents()
+    return listed
         .where(
           (FtTorrentStatus t) =>
-              category == null ||
-              _saveRoots.ownsCategoryPath(t.savePath, category),
+              torrentHashSelected(hashes, t.id) &&
+              (category == null ||
+                  _saveRoots.ownsCategoryPath(t.savePath, category)),
         )
         .map(_toSnapshot)
         .toList(growable: false);
@@ -397,9 +409,16 @@ class EmbeddedTorrentBackend
     }
   }
 
-  /// 暂停/恢复原语与上传策略同一组 DLL 符号；老随包 DLL 缺符号时 false。
+  /// 暂停/恢复原语与上传策略同一组 DLL 符号；详情批次是另一组。老随包 DLL
+  /// 缺哪组，对应能力就缺席（UI 显示「当前后端不支持」而不是按钮点了没反应）。
   @override
-  bool get pauseControlAvailable =>
+  TorrentBackendCapabilities get capabilities =>
+      TorrentBackendCapabilities.probed(
+        pauseControl: _pauseControlAvailable,
+        detail: _session.supportsDetailInfo,
+      );
+
+  bool get _pauseControlAvailable =>
       _pauseControl?.available() ?? _session.supportsUploadControl;
 
   @override
@@ -428,11 +447,6 @@ class EmbeddedTorrentBackend
       _localPaused.contains(infoHash.toLowerCase());
 
   // ── TODO-2482：TorrentDetailBackend（详情页数据面）──────────────────
-
-  /// 详情批次与随包 DLL 的符号组绑定；老 DLL 缺符号时 false（UI 显示
-  /// 「当前后端不支持」而不是空白）。
-  @override
-  bool get detailAvailable => _session.supportsDetailInfo;
 
   @override
   Future<List<TorrentPeerDetail>?> listPeers(String torrentId) async {
@@ -600,18 +614,17 @@ class EmbeddedTorrentBackend
   }
 
   TorrentSnapshot _toSnapshot(FtTorrentStatus t) {
-    // TODO-2481：native 的 state_label 不导出 paused（libtorrent 里 paused
-    // 是 flag 不是 state），已知暂停的种子把 state 覆写成 qb 词汇
-    // pausedDL/pausedUP —— UI 状态文本与 [TorrentSnapshot.isComplete]
-    // （pausedUP 属做种类）吃的都是这个词。
-    final String state = _isPausedForDisplay(t.id)
-        ? (t.isFinished ? 'pausedUP' : 'pausedDL')
-        : t.state;
+    final TorrentStateWord word = torrentStateFromWord(t.state);
     return TorrentSnapshot(
       hash: t.id,
       name: t.name,
       progress: t.progress,
-      state: state,
+      // native 的 state_label 不导出 paused（libtorrent 里 paused 是 flag 不是
+      // state）：已知暂停的种子在这里唯一一次归成 [TorrentPhase.paused]，原始
+      // label 留在 rawState 作诊断。
+      phase: _isPausedForDisplay(t.id) ? TorrentPhase.paused : word.phase,
+      downloadDone: word.downloadDone,
+      rawState: t.state,
       savePath: t.savePath,
       contentPath: t.contentPath,
       amountLeft: t.left,

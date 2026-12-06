@@ -49,6 +49,15 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// 对话框进场时长（弹簧在此时长内基本静止）。
 const Duration fushiDialogEnterDuration = Duration(milliseconds: 450);
 
+/// 浮层（对话框 / Apple 对话框）退场时长：快于进场，避免关窗拖泥带水。
+const Duration fushiOverlayExitDuration = Duration(milliseconds: 180);
+
+/// 底部弹层进场时长（M3E 与 Apple 两套弹簧都按它截断）。
+const Duration fushiSheetEnterDuration = Duration(milliseconds: 420);
+
+/// Apple 对话框进出场时长（临界阻尼弹簧约 0.21 秒落定）。
+const Duration fushiAppleDialogDuration = Duration(milliseconds: 220);
+
 const AnimationStyle fushiM3eDialogAnimationStyle = AnimationStyle(
   curve: FushiSpringCurve(
     stiffness: 380,
@@ -57,16 +66,16 @@ const AnimationStyle fushiM3eDialogAnimationStyle = AnimationStyle(
   ),
   duration: fushiDialogEnterDuration,
   reverseCurve: Easing.emphasizedAccelerate,
-  reverseDuration: Duration(milliseconds: 180),
+  reverseDuration: fushiOverlayExitDuration,
 );
 
 const AnimationStyle fushiM3eSheetAnimationStyle = AnimationStyle(
   curve: FushiSpringCurve(
     stiffness: 380,
     dampingRatio: 0.92,
-    duration: Duration(milliseconds: 420),
+    duration: fushiSheetEnterDuration,
   ),
-  duration: Duration(milliseconds: 420),
+  duration: fushiSheetEnterDuration,
   reverseCurve: Easing.emphasizedAccelerate,
   reverseDuration: Durations.medium1,
 );
@@ -75,9 +84,9 @@ const AnimationStyle fushiM3eMenuAnimationStyle = AnimationStyle(
   curve: FushiSpringCurve(
     stiffness: 800,
     dampingRatio: 0.9,
-    duration: Duration(milliseconds: 300),
+    duration: Durations.medium2,
   ),
-  duration: Duration(milliseconds: 300),
+  duration: Durations.medium2,
   reverseCurve: Easing.emphasizedAccelerate,
   reverseDuration: Durations.short2,
 );
@@ -90,15 +99,15 @@ const AnimationStyle fushiAppleDialogAnimationStyle = AnimationStyle(
   curve: FushiSpringCurve(
     stiffness: 986.96,
     dampingRatio: 1,
-    duration: Duration(milliseconds: 220),
+    duration: fushiAppleDialogDuration,
   ),
-  duration: Duration(milliseconds: 220),
+  duration: fushiAppleDialogDuration,
   reverseCurve: FushiSpringCurve(
     stiffness: 986.96,
     dampingRatio: 1,
-    duration: Duration(milliseconds: 220),
+    duration: fushiAppleDialogDuration,
   ),
-  reverseDuration: Duration(milliseconds: 180),
+  reverseDuration: fushiOverlayExitDuration,
 );
 
 /// Apple 设计系统的底部弹层进场：临界阻尼弹簧（SwiftUI 感知时长 0.4 秒、
@@ -107,9 +116,9 @@ const AnimationStyle fushiAppleSheetAnimationStyle = AnimationStyle(
   curve: FushiSpringCurve(
     stiffness: 246.74,
     dampingRatio: 1,
-    duration: Duration(milliseconds: 420),
+    duration: fushiSheetEnterDuration,
   ),
-  duration: Duration(milliseconds: 420),
+  duration: fushiSheetEnterDuration,
   reverseCurve: Easing.emphasizedAccelerate,
   reverseDuration: Durations.medium1,
 );
@@ -229,9 +238,16 @@ class FushiDialogRoute<T> extends DialogRoute<T> {
         : animationStyle;
   }
 
+  // 时长门控在消费处（与 fushiMotionEnabled 同一判据），不只靠调用方传 reduceMotion。
   @override
-  Duration get reverseTransitionDuration =>
-      _style.reverseDuration ?? transitionDuration;
+  Duration get transitionDuration =>
+      fushiRouteMotionDuration(this, super.transitionDuration);
+
+  @override
+  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
+    this,
+    _style.reverseDuration ?? super.transitionDuration,
+  );
 
   CurvedAnimation? _scale;
   CurvedAnimation? _fade;
@@ -648,6 +664,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
     this.shape = FushiExpressiveShape.cookie9,
     this.size = 64,
     this.color,
+    this.appleGlyphColor,
   }) : assert(icon != null || child != null);
 
   final IconData? icon;
@@ -661,6 +678,10 @@ class FushiDialogHeroIcon extends StatelessWidget {
   /// 调用方显式给的前景色（如 `iconColor: cs.error`）：底色取它的 16% 淡染，
   /// 优先于 [tone]。
   final Color? color;
+
+  /// 只给 Apple 外观的单色字形色（优先于 [color] 与 [tone] 推导）：iOS alert 的
+  /// 状态字形用系统色（完成 = 系统绿……），M3E 的装饰底仍按 [tone] 取色。
+  final Color? appleGlyphColor;
 
   (Color, Color) _colors(ColorScheme cs) {
     if (color != null) {
@@ -686,6 +707,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
         data: IconThemeData(
           size: 28,
           color:
+              appleGlyphColor ??
               color ??
               (tone == FushiHeroTone.destructive
                   ? appleColorsOf(context).destructive
@@ -730,7 +752,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
     return Center(
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(begin: 0, end: 1),
-        duration: FushiOverlayMotion.heroDuration,
+        duration: fushiMotionDuration(context, FushiOverlayMotion.heroDuration),
         curve: FushiOverlayMotion.heroSpring,
         child: body,
         builder: (BuildContext context, double v, Widget? child) =>

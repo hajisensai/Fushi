@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:path/path.dart' as p;
@@ -10,7 +9,6 @@ import 'package:fushi/src/mining/galgame_japanese_locale.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/magpie_upscaling.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 游戏库（Galgame Hook 工作台 + 游戏条目管理）的操作描述（spec
@@ -25,9 +23,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// * 刮削落库 = 快照（源行 + 两列 + 封面备份），见 [_scrapeApplyUndo]；
 /// * 启动 / 附着 / 结束会话 / 制卡 / 删除类 / 校准 = 不可逆，见各条说明。
 List<OpDescription> describeGameOps(OpDescribeKit kit) {
-  final OpAvailability Function() available = kit.all(
-    <OpAvailability Function()>[_windowsOnly, kit.whenModule(ModuleId.games)],
-  );
   OpDescription read(
     String id,
     String method,
@@ -40,7 +35,6 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
     pattern: pattern,
     summary: summary,
     params: params,
-    availability: available,
   );
   OpDescription write(
     String id,
@@ -57,7 +51,6 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
     params: params,
     risk: OpRisk.write,
     undo: undo,
-    availability: available,
   );
   OpDescription irreversible(
     String id,
@@ -72,7 +65,6 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
     summary: summary,
     params: params,
     risk: OpRisk.irreversible,
-    availability: available,
   );
 
   return <OpDescription>[
@@ -1062,18 +1054,6 @@ const OpParam _lineIdParam = OpParam.string(
   required: true,
   inPath: true,
 );
-
-/// 平台判据（与路由的 `_requireHook` 同一条：Galgame Hook 只做 Windows）。测试
-/// 在非 Windows 的 CI 上跑撤销往返时替换它。
-@visibleForTesting
-bool Function() gameOpsPlatformSupported = () => Platform.isWindows;
-
-OpAvailability _windowsOnly() => gameOpsPlatformSupported()
-    ? const OpAvailability.available()
-    : const OpAvailability.unavailable(
-        'platform_unsupported',
-        'Galgame Hook 只支持 Windows',
-      );
 
 /// OCR 识别区域四个参数（客户区归一化 0～1）。
 const List<OpParam> _ocrRegionParams = <OpParam>[

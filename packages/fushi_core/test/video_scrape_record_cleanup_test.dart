@@ -58,9 +58,11 @@ Future<void> _insertVideo(
   VideoBooksCompanion.insert(
     bookUid: bookUid,
     title: bookUid,
-    videoPath: 'D:/Videos/$bookUid.mkv',
+    videoPath: StoredPath.external('D:/Videos/$bookUid.mkv'),
     sourceId: Value<int?>(sourceId),
-    coverPath: Value<String?>(coverPath),
+    coverPath: Value<StoredPath?>(
+      coverPath == null ? null : StoredPath.external(coverPath),
+    ),
   ),
 );
 
@@ -233,7 +235,7 @@ void main() {
               await db.upsertVideoSidecarArtifact(
                 VideoSidecarArtifactsCompanion.insert(
                   artifactKind: 'nfo',
-                  path: 'D:/Videos/batched-$index.nfo',
+                  path: StoredPath.external('D:/Videos/batched-$index.nfo'),
                   sha256: 'hash-$index',
                   generatorVersion: '1',
                   writePolicy: 'missingOnly',
@@ -279,11 +281,11 @@ void main() {
       );
       await db.updateMediaCollectionCoverPath(
         clearCoverCollection,
-        r'D:\generated\series.jpg',
+        StoredPath.external(r'D:\generated\series.jpg'),
       );
       await db.updateMediaCollectionCoverPath(
         keepCoverCollection,
-        r'D:\manual\series.jpg',
+        StoredPath.external(r'D:\manual\series.jpg'),
       );
       await db.addToCollection(
         clearCoverCollection,
@@ -311,8 +313,8 @@ void main() {
           source: 'anidb',
           subjectId: '101',
           title: 'Generated cover series',
-          backdropPath: const Value<String?>(
-            r'D:\generated\legacy-migrated-backdrop.jpg',
+          backdropPath: Value<StoredPath?>(
+            StoredPath.external(r'D:\generated\legacy-migrated-backdrop.jpg'),
           ),
           scrapedAt: DateTime.utc(2026),
         ),
@@ -345,7 +347,7 @@ void main() {
           MediaImagesCompanion.insert(
             collectionId: Value<int?>(clearCoverCollection),
             kind: MediaImageKind.backdrop.dbValue,
-            path: r'D:\generated\backdrop.jpg',
+            path: StoredPath.external(r'D:\generated\backdrop.jpg'),
             sourceUrl: const Value<String?>(
               'https://images.example/backdrop.jpg',
             ),
@@ -356,7 +358,9 @@ void main() {
             collectionId: Value<int?>(clearCoverCollection),
             kind: MediaImageKind.backdrop.dbValue,
             position: const Value<int>(1),
-            path: r'D:\generated\legacy-migrated-backdrop.jpg',
+            path: StoredPath.external(
+              r'D:\generated\legacy-migrated-backdrop.jpg',
+            ),
           ),
         ],
       );
@@ -364,7 +368,7 @@ void main() {
         MediaImagesCompanion.insert(
           bookUid: const Value<String?>('clear-cover'),
           kind: MediaImageKind.logo.dbValue,
-          path: r'D:\generated\logo.png',
+          path: StoredPath.external(r'D:\generated\logo.png'),
           sourceUrl: const Value<String?>('https://images.example/logo.png'),
         ),
       ]);
@@ -374,7 +378,7 @@ void main() {
           MediaImagesCompanion.insert(
             collectionId: Value<int?>(keepCoverCollection),
             kind: MediaImageKind.backdrop.dbValue,
-            path: r'D:\manual\backdrop.jpg',
+            path: StoredPath.external(r'D:\manual\backdrop.jpg'),
           ),
         ],
       );
@@ -512,7 +516,9 @@ void main() {
           runId: Value<int?>(runId),
           workId: Value<int?>(workId),
           artifactKind: 'nfo',
-          path: r'D:\Videos\Generated cover series\tvshow.nfo',
+          path: StoredPath.external(
+            r'D:\Videos\Generated cover series\tvshow.nfo',
+          ),
           sha256: 'generated-hash',
           generatorVersion: '1',
           writePolicy: 'missingOnly',
@@ -532,7 +538,7 @@ void main() {
       await db.upsertVideoSidecarArtifact(
         VideoSidecarArtifactsCompanion.insert(
           artifactKind: 'nfo',
-          path: r'D:\Videos\orphan.nfo',
+          path: StoredPath.external(r'D:\Videos\orphan.nfo'),
           sha256: 'orphan-hash',
           generatorVersion: '1',
           writePolicy: 'missingOnly',
@@ -553,14 +559,16 @@ void main() {
       });
 
       await db.clearAllVideoScrapeRecords(
-        clearBookCoverPaths: const <String, String>{
-          'clear-cover': r'D:\generated\episode.jpg',
+        clearBookCoverPaths: <String, StoredPath>{
+          'clear-cover': StoredPath.external(r'D:\generated\episode.jpg'),
         },
-        clearCollectionCoverPaths: <int, String>{
-          clearCoverCollection: r'D:\generated\series.jpg',
+        clearCollectionCoverPaths: <int, StoredPath>{
+          clearCoverCollection: StoredPath.external(r'D:\generated\series.jpg'),
         },
-        clearLegacyScrapedMediaImagePaths: <int, String>{
-          clearCoverCollection: r'D:\generated\legacy-migrated-backdrop.jpg',
+        clearLegacyScrapedMediaImagePaths: <int, StoredPath>{
+          clearCoverCollection: StoredPath.external(
+            r'D:\generated\legacy-migrated-backdrop.jpg',
+          ),
         },
       );
 
@@ -590,7 +598,10 @@ void main() {
         final List<MediaImageRow> retainedImages = await db
             .getMediaImagesForCollection(keepCoverCollection);
         expect(retainedImages, hasLength(1));
-        expect(retainedImages.single.path, r'D:\manual\backdrop.jpg');
+        expect(
+          retainedImages.single.path,
+          StoredPath.external(r'D:\manual\backdrop.jpg'),
+        );
         expect(retainedImages.single.sourceUrl, isNull);
         expect(
           await db.getMediaImagesForCollection(clearCoverCollection),
@@ -605,7 +616,7 @@ void main() {
         );
         expect(
           (await db.getVideoBookByBookUid('keep-cover'))!.coverPath,
-          r'D:\manual\episode.jpg',
+          StoredPath.external(r'D:\manual\episode.jpg'),
         );
         expect(
           (await db.getMediaCollectionById(clearCoverCollection))!.coverPath,
@@ -613,7 +624,7 @@ void main() {
         );
         expect(
           (await db.getMediaCollectionById(keepCoverCollection))!.coverPath,
-          r'D:\manual\series.jpg',
+          StoredPath.external(r'D:\manual\series.jpg'),
         );
         expect(await db.allVideoBooks(), hasLength(2));
         expect(await db.getAllMediaCollections(), hasLength(2));
@@ -634,14 +645,16 @@ void main() {
       await expectCleanAndRetained();
 
       await db.clearAllVideoScrapeRecords(
-        clearBookCoverPaths: const <String, String>{
-          'clear-cover': r'D:\generated\episode.jpg',
+        clearBookCoverPaths: <String, StoredPath>{
+          'clear-cover': StoredPath.external(r'D:\generated\episode.jpg'),
         },
-        clearCollectionCoverPaths: <int, String>{
-          clearCoverCollection: r'D:\generated\series.jpg',
+        clearCollectionCoverPaths: <int, StoredPath>{
+          clearCoverCollection: StoredPath.external(r'D:\generated\series.jpg'),
         },
-        clearLegacyScrapedMediaImagePaths: <int, String>{
-          clearCoverCollection: r'D:\generated\legacy-migrated-backdrop.jpg',
+        clearLegacyScrapedMediaImagePaths: <int, StoredPath>{
+          clearCoverCollection: StoredPath.external(
+            r'D:\generated\legacy-migrated-backdrop.jpg',
+          ),
         },
       );
       await expectCleanAndRetained();
@@ -676,15 +689,15 @@ void main() {
 
       await expectLater(
         db.clearAllVideoScrapeRecords(
-          clearBookCoverPaths: const <String, String>{
-            'busy-cover': r'D:\generated\busy.jpg',
+          clearBookCoverPaths: <String, StoredPath>{
+            'busy-cover': StoredPath.external(r'D:\generated\busy.jpg'),
           },
         ),
         throwsA(isA<VideoScrapeRecordsBusyException>()),
       );
       expect(
         (await db.getVideoBookByBookUid('busy-cover'))!.coverPath,
-        r'D:\generated\busy.jpg',
+        StoredPath.external(r'D:\generated\busy.jpg'),
       );
       expect(await db.getAllVideoScrapeMeta(), hasLength(1));
       expect(await db.getVideoSourceScrapeRuns(), hasLength(1));
@@ -752,15 +765,17 @@ void main() {
 
         await expectLater(
           db.clearAllVideoScrapeRecords(
-            clearBookCoverPaths: const <String, String>{
-              'rollback-cover': r'D:\generated\rollback.jpg',
+            clearBookCoverPaths: <String, StoredPath>{
+              'rollback-cover': StoredPath.external(
+                r'D:\generated\rollback.jpg',
+              ),
             },
           ),
           throwsA(anything),
         );
         expect(
           (await db.getVideoBookByBookUid('rollback-cover'))!.coverPath,
-          r'D:\generated\rollback.jpg',
+          StoredPath.external(r'D:\generated\rollback.jpg'),
         );
         expect(await db.getAllVideoScrapeMeta(), hasLength(1));
         expect(await db.getVideoSourceScrapeRuns(), hasLength(1));

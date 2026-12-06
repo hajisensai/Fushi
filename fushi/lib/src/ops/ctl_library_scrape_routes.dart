@@ -28,6 +28,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// `game:`；视频有自己的刮削宿主，回 422）。
 List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
   AppModel app() => context.appModel;
+  final OpGates gates = context.gates;
 
   return <CtlRoute>[
     CtlRoute.get('$kLibraryScrapeCtlItems/:key/scrape-meta', (
@@ -42,7 +43,6 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
     CtlRoute.put('$kLibraryScrapeCtlItems/:key/scrape-meta', (
       CtlCall call,
     ) async {
-      _requireWritable(app());
       final String raw = call.params['key'] ?? '';
       final ItemScrapeKey key = await resolveLibraryItemScrapeKey(app(), raw);
       final ItemScrapeStore store = libraryItemScrapeStoreFactory(
@@ -71,23 +71,29 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
       );
       _refresh(context);
       return itemScrapeStateJson(app().database, raw, key);
-    }),
+    }, availabilityFor: gates.writes),
     CtlRoute.delete('$kLibraryScrapeCtlItems/:key/scrape-meta', (
       CtlCall call,
     ) async {
-      _requireWritable(app());
       final String raw = call.params['key'] ?? '';
       final ItemScrapeKey key = await resolveLibraryItemScrapeKey(app(), raw);
-      final ItemScrapeStore store = libraryItemScrapeStoreFactory(
-        app().database,
-      );
-      await app().database.deleteItemScrapeDataFor(key.mediaType, <String>[
-        key.entryKey,
-      ]);
-      final int removed = await store.reclaimUnreferencedFiles();
+      // 附加图文件随行删除进受管文件账本的回收（回收器在后台删），这里只删行。`files`
+      // 是这次删除交给回收器的文件数（同一事务里待删行数的差）：字段保留原名与「删掉的
+      // 图片文件数」语义（ctl / CLI 只增不改），新增 `filesReclaimedAsync` 说明是后台删。
+      final FushiDatabase db = app().database;
+      final int released = await db.transaction(() async {
+        final int before = await managedFilesPendingDeleteCount(db);
+        await db.deleteItemScrapeDataFor(key.mediaType, <String>[key.entryKey]);
+        return await managedFilesPendingDeleteCount(db) - before;
+      });
       _refresh(context);
-      return <String, Object?>{'key': raw, 'cleared': true, 'files': removed};
-    }),
+      return <String, Object?>{
+        'key': raw,
+        'cleared': true,
+        'files': released,
+        'filesReclaimedAsync': true,
+      };
+    }, availabilityFor: gates.writes),
   ];
 }
 
@@ -98,12 +104,6 @@ ItemScrapeStore Function(FushiDatabase db) libraryItemScrapeStoreFactory =
 
 /// 路由前缀（与 `library` 其它条目路由同一根，路由表测试要求 library 路由都在它下面）。
 const String kLibraryScrapeCtlItems = '/api/admin/library/items';
-
-void _requireWritable(AppModel app) {
-  if (app.isMigrationReadonly) {
-    throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-  }
-}
 
 void _refresh(OpContext context) {
   context.ref
@@ -171,7 +171,7 @@ Future<Map<String, Object?>> itemScrapeStateJson(
         <String, Object?>{
           'kind': row.kind,
           'position': row.position,
-          'path': row.path,
+          'path': rootRegistry.localPathOrEmpty(row.path),
           if (row.sourceUrl != null) 'sourceUrl': row.sourceUrl,
         },
     ],

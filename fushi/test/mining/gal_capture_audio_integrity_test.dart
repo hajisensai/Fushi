@@ -8,6 +8,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-1118 防混入 BGM 的完整性链：
 /// - `grabClipNear` 兜底与 `grabUtterance` 同一份选轨/排除契约（不再绕过排除集）；
@@ -39,9 +40,7 @@ void main() {
   );
 
   Future<void> waitUntil(bool Function() done, {int ticks = 400}) async {
-    for (int i = 0; i < ticks && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   group('grabClipNear 选轨/排除契约（BUG-1118 ①）', () {

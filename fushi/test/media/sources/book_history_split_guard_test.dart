@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 /// 守卫：三个书族媒体源必须保持 `implementsHistory: false`。
 ///
 /// ## 守什么，为什么这条不变量比一次修复值钱

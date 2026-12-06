@@ -5,7 +5,7 @@ import Flutter
 /// iOS 没有独占模式，只能把首选采样率设成源采样率并回报硬件实际值。
 /// 不改 category：category 由 Dart 侧 audio_session 配置负责。
 enum MusicOutputChannel {
-  static let channelName = "app.fushi.reader/music_output"
+  static let channelName = FushiChannelName.musicOutput
 
   static func register(binaryMessenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: channelName, binaryMessenger: binaryMessenger)

@@ -105,7 +105,7 @@ void main() {
       directory = Directory.systemTemp.createTempSync('mihon-cf-');
       jar = MihonCookieJar(File('${directory.path}/cookies.json'));
       runtime = DesktopMihonRuntime(
-        dataDirectory: directory,
+        runtimeDirectory: directory,
         resourceDirectory: directory,
         cookieJar: jar,
       );

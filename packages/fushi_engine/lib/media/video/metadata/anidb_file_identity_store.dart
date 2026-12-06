@@ -22,7 +22,10 @@ class AnidbFileIdentityRecord {
   final String ed2k;
   final int size;
   final AnidbFileIdentity? identity;
-  final String? filePath;
+
+  /// 最近一次见到这份内容的文件（逻辑路径，附属提示）。存取都是库里的原值：记录读出来再
+  /// 写回（补集信息）不经本机路径绕一圈，本机解析不了的路径不会被抹掉（BUG-5812）。
+  final StoredPath? filePath;
   final DateTime? fileModifiedAt;
   final DateTime resolvedAt;
 
@@ -142,7 +145,7 @@ class AnidbFileIdentityDatabaseStore implements AnidbFileIdentityStore {
     required DateTime modifiedAt,
   }) async {
     final AnidbFileIdentityRow? row = await _database.anidbFileIdentityByPath(
-      filePath: filePath,
+      filePath: rootRegistry.toStored(filePath),
       fileSize: size,
     );
     if (row == null ||

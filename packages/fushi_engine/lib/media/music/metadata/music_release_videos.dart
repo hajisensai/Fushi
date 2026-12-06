@@ -131,7 +131,7 @@ MusicRelease? musicReleaseOfDownloadJob(
     if (row.kind == 'extra' && isMusicVideoCandidateExtra(rel)) {
       videos.add((
         relativePath: rel,
-        recordedPath: row.finalAbsolutePath,
+        recordedPath: rootRegistry.tryResolveNullable(row.finalAbsolutePath),
         discStream: false,
       ));
     }
@@ -144,7 +144,7 @@ MusicRelease? musicReleaseOfDownloadJob(
     for (final VideoDownloadJobFileRow row in streams.take(discStreamLimit)) {
       videos.add((
         relativePath: _portable(row.currentRelativePath.trim()),
-        recordedPath: row.finalAbsolutePath,
+        recordedPath: rootRegistry.tryResolveNullable(row.finalAbsolutePath),
         discStream: true,
       ));
     }

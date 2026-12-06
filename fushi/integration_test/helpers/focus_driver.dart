@@ -32,7 +32,7 @@ Future<AppModel> enableFocusNavigation(WidgetTester tester) async {
   for (int i = 0; i < 120 && !appModel.isInitialised; i++) {
     await tester.pump(const Duration(milliseconds: 500));
   }
-  await appModel.setExperimentalFocusNavigationEnabled(true);
+  await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
   // 开关翻转后 shortcuts 层重建，等几帧再取焦点目标（有界 pump，禁 pumpAndSettle）。
   for (int i = 0; i < 8; i++) {
     await tester.pump(const Duration(milliseconds: 250));

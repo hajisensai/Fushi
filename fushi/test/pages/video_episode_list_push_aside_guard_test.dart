@@ -251,8 +251,10 @@ void main() {
       isTrue,
       reason: '_PlaylistEpisodeRef 应承载远端稳定缓存键',
     );
+    // 第 3 批起 coverPath 列是 StoredPath：面板条目拿的是它在本机的路径（解析不了的
+    // 封面是 null，面板走占位，不拿逻辑路径文本去读文件）。
     expect(
-      src.contains('coverPath: er.coverPath'),
+      src.contains('coverPath: rootRegistry.tryResolveNullable(er.coverPath)'),
       isTrue,
       reason: '本地合集成员应把 video_books.coverPath 带进面板',
     );

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -24,12 +25,15 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 视频库页的原盘规格（2026-10-24 原盘交接第 3、9 项）：卡片封面左上角的
 /// `BD` / `UHD` / `DVD` 角标（多盘合集 `BD ×3`），以及筛选面板「规格」组真的作用在
 /// 条目上。盘的规格由注入的解析器给（不读磁盘）：盘根名含 `UHD` 的判 UHD。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -118,7 +122,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(title),
-          videoPath: Value<String>(path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
           importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
         ),
       );

@@ -5,10 +5,14 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/manga/extension_catalog_controls.dart';
+import 'package:fushi/src/media/manga/extension_management_tile.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
+import 'package:fushi/src/media/online/host/online_extensions_section.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -49,41 +53,54 @@ MihonAvailableExtension _ext(
   );
 }
 
-MangaExtensionStoreRow _store(String indexUrl, String name, int sortOrder) {
-  return MangaExtensionStoreRow(
-    mediaKind: 'manga',
-    indexUrl: indexUrl,
-    name: name,
-    badgeLabel: null,
-    format: MihonStoreFormat.currentJson.name,
-    signingKey: null,
-    enabled: true,
-    sortOrder: sortOrder,
-    etag: null,
-    lastModified: null,
-    lastSyncAt: null,
-    lastError: null,
-  );
-}
+/// 仓库表行在宿主契约里的视图（顺序即仓库表顺序，sortOrder 由列表位置表达）。
+ExtensionStoreEntry _store(String indexUrl, String name) =>
+    ExtensionStoreEntry(indexUrl: indexUrl, name: name);
+
+/// Mihon 目录按共用的 [buildExtensionCatalogRows] 分组（页面走的就是这一份）。
+List<ExtensionCatalogListRow<MihonAvailableExtension>> buildMihonGroupedRows({
+  required List<ExtensionStoreEntry> stores,
+  required List<MihonAvailableExtension> extensions,
+  required bool Function(String indexUrl, int count) expanded,
+}) => buildExtensionCatalogRows<MihonAvailableExtension>(
+  stores: stores,
+  entries: <ExtensionCatalogEntry<MihonAvailableExtension>>[
+    for (final MihonAvailableExtension item in extensions)
+      mihonCatalogEntry(item),
+  ],
+  expanded: expanded,
+);
+
+List<MihonAvailableExtension> sortMihonExtensionsByDownloads(
+  List<MihonAvailableExtension> input,
+) => sortExtensionsByDownloads<MihonAvailableExtension>(
+  input,
+  downloads: (MihonAvailableExtension item) => item.downloadCount,
+  name: (MihonAvailableExtension item) => item.name,
+);
 
 void main() {
   group('按下载量排序', () {
     test('组内按公开下载量降序，没有数据的排在最后', () {
-      final List<MihonExtensionListRow> rows = buildMihonGroupedRows(
-        stores: <MangaExtensionStoreRow>[_store(kStoreA, 'Repo A', 0)],
-        extensions: <MihonAvailableExtension>[
-          _ext('Cold', storeUrl: kStoreA, downloadCount: 12),
-          _ext('Unknown', storeUrl: kStoreA),
-          _ext('Hot', storeUrl: kStoreA, downloadCount: 1172),
-          _ext('Warm', storeUrl: kStoreA, downloadCount: 599),
-        ],
-        expanded: (String indexUrl, int count) => true,
-      );
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
+          buildMihonGroupedRows(
+            stores: <ExtensionStoreEntry>[_store(kStoreA, 'Repo A')],
+            extensions: <MihonAvailableExtension>[
+              _ext('Cold', storeUrl: kStoreA, downloadCount: 12),
+              _ext('Unknown', storeUrl: kStoreA),
+              _ext('Hot', storeUrl: kStoreA, downloadCount: 1172),
+              _ext('Warm', storeUrl: kStoreA, downloadCount: 599),
+            ],
+            expanded: (String indexUrl, int count) => true,
+          );
 
       expect(
         rows
-            .whereType<MihonExtensionEntryRow>()
-            .map((MihonExtensionEntryRow row) => row.extension.name)
+            .whereType<ExtensionCatalogEntryRow<MihonAvailableExtension>>()
+            .map(
+              (ExtensionCatalogEntryRow<MihonAvailableExtension> row) =>
+                  row.entry.name,
+            )
             .toList(),
         <String>['Hot', 'Warm', 'Cold', 'Unknown'],
       );
@@ -121,91 +138,110 @@ void main() {
     });
 
     test('排序不动仓库分组顺序（sortOrder 仍然说了算）', () {
-      final List<MihonExtensionListRow> rows = buildMihonGroupedRows(
-        stores: <MangaExtensionStoreRow>[
-          _store(kStoreA, 'Repo A', 0),
-          _store(kStoreB, 'Repo B', 1),
-        ],
-        extensions: <MihonAvailableExtension>[
-          // B 仓库的扩展下载量远高于 A，但仓库顺序不受影响。
-          _ext('B hot', storeUrl: kStoreB, downloadCount: 9999),
-          _ext('A cold', storeUrl: kStoreA, downloadCount: 1),
-        ],
-        expanded: (String indexUrl, int count) => true,
-      );
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
+          buildMihonGroupedRows(
+            stores: <ExtensionStoreEntry>[
+              _store(kStoreA, 'Repo A'),
+              _store(kStoreB, 'Repo B'),
+            ],
+            extensions: <MihonAvailableExtension>[
+              // B 仓库的扩展下载量远高于 A，但仓库顺序不受影响。
+              _ext('B hot', storeUrl: kStoreB, downloadCount: 9999),
+              _ext('A cold', storeUrl: kStoreA, downloadCount: 1),
+            ],
+            expanded: (String indexUrl, int count) => true,
+          );
 
       expect(
         rows
-            .whereType<MihonStoreHeaderRow>()
-            .map((MihonStoreHeaderRow row) => row.label)
+            .whereType<ExtensionCatalogHeaderRow<MihonAvailableExtension>>()
+            .map(
+              (ExtensionCatalogHeaderRow<MihonAvailableExtension> row) =>
+                  row.label,
+            )
             .toList(),
         <String>['Repo A', 'Repo B'],
       );
     });
   });
 
-  group('buildMihonGroupedRows', () {
+  group('buildExtensionCatalogRows（Mihon 目录）', () {
     test('按仓库分组，顺序跟随仓库表（sortOrder 是用户排的）', () {
-      final List<MihonExtensionListRow> rows = buildMihonGroupedRows(
-        stores: <MangaExtensionStoreRow>[
-          _store(kStoreA, 'Repo A', 0),
-          _store(kStoreB, 'Repo B', 1),
-        ],
-        extensions: <MihonAvailableExtension>[
-          _ext('b1', storeUrl: kStoreB),
-          _ext('a1', storeUrl: kStoreA),
-          _ext('a2', storeUrl: kStoreA),
-        ],
-        expanded: (_, __) => true,
-      );
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
+          buildMihonGroupedRows(
+            stores: <ExtensionStoreEntry>[
+              _store(kStoreA, 'Repo A'),
+              _store(kStoreB, 'Repo B'),
+            ],
+            extensions: <MihonAvailableExtension>[
+              _ext('b1', storeUrl: kStoreB),
+              _ext('a1', storeUrl: kStoreA),
+              _ext('a2', storeUrl: kStoreA),
+            ],
+            expanded: (_, __) => true,
+          );
 
       expect(
-        rows.whereType<MihonStoreHeaderRow>().map((r) => r.label).toList(),
+        rows
+            .whereType<ExtensionCatalogHeaderRow<MihonAvailableExtension>>()
+            .map((r) => r.label)
+            .toList(),
         <String>['Repo A', 'Repo B'],
       );
-      final MihonStoreHeaderRow first = rows.first as MihonStoreHeaderRow;
+      final ExtensionCatalogHeaderRow<MihonAvailableExtension> first =
+          rows.first as ExtensionCatalogHeaderRow<MihonAvailableExtension>;
       expect(first.count, 2);
       expect(rows.length, 5, reason: '2 个表头 + 3 个扩展');
     });
 
     test('收起的仓库只贡献一行表头（列表才不会被 1900 条撑爆）', () {
-      final List<MihonExtensionListRow> rows = buildMihonGroupedRows(
-        stores: <MangaExtensionStoreRow>[_store(kStoreA, 'Repo A', 0)],
-        extensions: <MihonAvailableExtension>[
-          _ext('a1', storeUrl: kStoreA),
-          _ext('a2', storeUrl: kStoreA),
-        ],
-        expanded: (_, __) => false,
-      );
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
+          buildMihonGroupedRows(
+            stores: <ExtensionStoreEntry>[_store(kStoreA, 'Repo A')],
+            extensions: <MihonAvailableExtension>[
+              _ext('a1', storeUrl: kStoreA),
+              _ext('a2', storeUrl: kStoreA),
+            ],
+            expanded: (_, __) => false,
+          );
 
       expect(rows.length, 1);
-      final MihonStoreHeaderRow header = rows.single as MihonStoreHeaderRow;
+      final ExtensionCatalogHeaderRow<MihonAvailableExtension> header =
+          rows.single as ExtensionCatalogHeaderRow<MihonAvailableExtension>;
       expect(header.expanded, isFalse);
       expect(header.count, 2, reason: '收起态下条数是「这仓库有没有东西」的唯一线索。');
     });
 
     test('storeUrl 指向已删仓库的孤儿扩展不会凭空消失，排在最后', () {
-      final List<MihonExtensionListRow> rows = buildMihonGroupedRows(
-        stores: <MangaExtensionStoreRow>[_store(kStoreA, 'Repo A', 0)],
-        extensions: <MihonAvailableExtension>[
-          _ext('a1', storeUrl: kStoreA),
-          _ext('orphan', storeUrl: 'https://gone.example/index.json'),
-        ],
-        expanded: (_, __) => true,
-      );
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
+          buildMihonGroupedRows(
+            stores: <ExtensionStoreEntry>[_store(kStoreA, 'Repo A')],
+            extensions: <MihonAvailableExtension>[
+              _ext('a1', storeUrl: kStoreA),
+              _ext('orphan', storeUrl: 'https://gone.example/index.json'),
+            ],
+            expanded: (_, __) => true,
+          );
 
       final List<String> labels = rows
-          .whereType<MihonStoreHeaderRow>()
-          .map((MihonStoreHeaderRow r) => r.label)
+          .whereType<ExtensionCatalogHeaderRow<MihonAvailableExtension>>()
+          .map(
+            (ExtensionCatalogHeaderRow<MihonAvailableExtension> r) => r.label,
+          )
           .toList();
       expect(labels, <String>['Repo A', 'https://gone.example/index.json']);
-      expect(rows.whereType<MihonExtensionEntryRow>().length, 2);
+      expect(
+        rows
+            .whereType<ExtensionCatalogEntryRow<MihonAvailableExtension>>()
+            .length,
+        2,
+      );
     });
 
     test('展开判据拿得到条数（自适应阈值靠它）', () {
       final List<int> seen = <int>[];
       buildMihonGroupedRows(
-        stores: <MangaExtensionStoreRow>[_store(kStoreA, 'Repo A', 0)],
+        stores: <ExtensionStoreEntry>[_store(kStoreA, 'Repo A')],
         extensions: <MihonAvailableExtension>[
           _ext('a1', storeUrl: kStoreA),
           _ext('a2', storeUrl: kStoreA),
@@ -220,15 +256,23 @@ void main() {
     });
 
     test('空分组不产表头（筛掉整仓后不该剩一个空壳）', () {
-      final List<MihonExtensionListRow> rows = buildMihonGroupedRows(
-        stores: <MangaExtensionStoreRow>[
-          _store(kStoreA, 'Repo A', 0),
-          _store(kStoreB, 'Repo B', 1),
-        ],
-        extensions: <MihonAvailableExtension>[_ext('a1', storeUrl: kStoreA)],
-        expanded: (_, __) => true,
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
+          buildMihonGroupedRows(
+            stores: <ExtensionStoreEntry>[
+              _store(kStoreA, 'Repo A'),
+              _store(kStoreB, 'Repo B'),
+            ],
+            extensions: <MihonAvailableExtension>[
+              _ext('a1', storeUrl: kStoreA),
+            ],
+            expanded: (_, __) => true,
+          );
+      expect(
+        rows
+            .whereType<ExtensionCatalogHeaderRow<MihonAvailableExtension>>()
+            .length,
+        1,
       );
-      expect(rows.whereType<MihonStoreHeaderRow>().length, 1);
     });
   });
 
@@ -254,7 +298,7 @@ void main() {
         rootDirectory: root,
         runtime: _StubRuntime(),
       );
-      await manager.reload();
+      await manager.ensureLocalReady();
     });
 
     tearDown(() async {
@@ -279,7 +323,7 @@ void main() {
 
     testWidgets('大仓库默认收起，点表头才铺开', (WidgetTester tester) async {
       manager.available = <MihonAvailableExtension>[
-        for (int i = 0; i < kMihonStoreAutoCollapseThreshold + 1; i++)
+        for (int i = 0; i < kExtensionStoreAutoCollapseThreshold + 1; i++)
           _ext('ext$i', storeUrl: kStoreA),
       ];
       await pump(tester);

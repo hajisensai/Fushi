@@ -19,10 +19,13 @@ import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi/src/anki/anki_auto_reposition.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 包装 [inner]，制卡成功后触发自动重排。
 class AutoRepositionAnkiRepository extends DelegatingAnkiRepository {
   AutoRepositionAnkiRepository({
+    // 只能经 `buildMiningChain` 构造（[MiningChainLicense]）。
+    required MiningChainLicense license,
     required super.inner,
     required AnkiAutoRepositionScheduler scheduler,
   }) : _scheduler = scheduler;

@@ -21,8 +21,9 @@ import 'package:fushi/src/ops/ctl_tts_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
+import 'package:fushi/src/ops/ctl_download_job_routes.dart';
+import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
-import 'package:fushi/src/ops/ctl_anime_download_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
@@ -34,16 +35,22 @@ import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 全部按域注册的路由，外加操作目录的通用面（`/api/admin/ops*`，`fushi_cli op`）。
-/// 目录在第一次被访问时才组装（构造路由表本身不碰 AppModel）。
+///
+/// 目录**当场**组装：旧路径的描述在这里就挂到手写路由上，路由的可用性门随之接好
+/// （[CtlRoute.bindAvailability]）。不能等「第一次有人访问 /api/admin/ops*」——那样
+/// HTTP 直连一条带可用性的旧路由有没有门取决于调用顺序。描述与路由的构造都只收
+/// 闭包，不读 AppModel 的状态。
 List<CtlRoute> buildOpRoutes(OpContext context) {
   final List<CtlRoute> domain = buildDomainOpRoutes(context);
-  OpInvoker? invoker;
+  final OpInvoker invoker = OpInvoker(buildAppOpCatalog(context, domain));
   return <CtlRoute>[
     ...domain,
     ...buildOpCatalogRoutes(
-      () => invoker ??= OpInvoker(buildAppOpCatalog(context, domain)),
+      () => invoker,
       recordUndo: (FushiOp op, Map<String, Object?> args, OpUndoRecord undo) =>
           recordCliOpUndo(context.appModel.database, op, args, undo),
     ),
@@ -80,35 +87,72 @@ Future<int> recordCliOpUndo(
 OpInvoker buildInProcessOpInvoker(
   OpContext context, {
   Iterable<FushiOp> extra = const <FushiOp>[],
-}) => OpInvoker(
-  buildAppOpCatalog(context, buildDomainOpRoutes(context), extra: extra),
-  ready: () => context.appModel.isInitialised,
-);
+}) {
+  final List<FushiOp> inProcess = extra.toList(growable: false);
+  for (final FushiOp op in inProcess) {
+    op.route.bindFailureTranslator(translateStorageFailure);
+  }
+  return OpInvoker(
+    buildAppOpCatalog(context, buildDomainOpRoutes(context), extra: inProcess),
+    ready: () => context.appModel.isInitialised,
+  );
+}
 
 /// 全部按域注册的控制通道路由。每个域只改自己的 `ctl_<域>_routes.dart`。
-List<CtlRoute> buildDomainOpRoutes(OpContext context) => <CtlRoute>[
-  ...buildLibraryCtlRoutes(context),
-  ...buildDictionaryCtlRoutes(context),
-  ...buildSettingsCtlRoutes(context),
-  ...buildPageBackdropCtlRoutes(context),
-  ...buildDataCtlRoutes(context),
-  ...buildOnlineCtlRoutes(context),
-  ...buildVideoCtlRoutes(context),
-  ...buildGameCtlRoutes(context),
-  ...buildGameHookCodeCtlRoutes(context),
-  ...buildMusicCtlRoutes(context),
-  ...buildMusicImportCtlRoutes(context),
-  ...buildSrsCtlRoutes(context),
-  ...buildSrsMinedImportCtlRoutes(context),
-  ...buildTtsCtlRoutes(context),
-  ...buildBookMetadataCtlRoutes(context),
-  ...buildMediaLinksCtlRoutes(context),
-  ...buildDiscCtlRoutes(context),
-  ...buildUrlImportCtlRoutes(context),
-  ...buildWebCtlRoutes(context),
-  ...buildWebSearchCtlRoutes(context),
-  ...buildFeedbackCtlRoutes(context),
-  ...buildLeaderboardCtlRoutes(context),
-  ...buildAnimeDownloadCtlRoutes(context),
-  ...buildAiAgentCtlRoutes(context),
-];
+///
+/// 已迁到 [OpSpec] 的域给的是 [FushiOp]（声明 + 实现），路由由它派生（[FushiOp.route]），
+/// 目录组装时直接从路由上取操作；还在旧路径上的域给手写 [CtlRoute]。位置保持原顺序
+/// （路由按顺序匹配）。
+List<CtlRoute> buildDomainOpRoutes(OpContext context) {
+  final OpDescribeKit kit = OpDescribeKit(context);
+  final List<CtlRoute> routes = <CtlRoute>[
+    ...buildLibraryCtlRoutes(context),
+    ...buildDictionaryCtlRoutes(context),
+    ...buildSettingsCtlRoutes(context),
+    ...buildPageBackdropCtlRoutes(context),
+    ...buildDataCtlRoutes(context),
+    ..._routesOf(buildDownloadJobOps(context)),
+    ..._routesOf(buildDownloadSubscriptionOps(context)),
+    ...buildOnlineCtlRoutes(context),
+    ...buildVideoCtlRoutes(context),
+    ...buildGameCtlRoutes(context),
+    ...buildGameHookCodeCtlRoutes(context),
+    ...buildMusicCtlRoutes(context),
+    ...buildMusicImportCtlRoutes(context),
+    ...buildSrsCtlRoutes(context),
+    ...buildSrsMinedImportCtlRoutes(context),
+    ...buildTtsCtlRoutes(context),
+    ...buildBookMetadataCtlRoutes(context),
+    ...buildMediaLinksCtlRoutes(context),
+    ...buildDiscCtlRoutes(context),
+    ..._routesOf(buildUrlImportOps(kit)),
+    ...buildWebCtlRoutes(context),
+    ..._routesOf(buildWebSearchOps(kit)),
+    ...buildFeedbackCtlRoutes(context),
+    ..._routesOf(buildLeaderboardOps(kit)),
+    ...buildAiAgentCtlRoutes(context),
+  ];
+  kit.attach(routes);
+  for (final CtlRoute route in routes) {
+    route.bindFailureTranslator(translateStorageFailure);
+  }
+  return routes;
+}
+
+/// 存储层的类型化拒绝 → 控制通道的错误。接在每条路由的唯一入口上
+/// （[CtlRoute.bindFailureTranslator]）：HTTP 直连、AI 助手、撤销拿到的是同一条。
+///
+/// 只读的判定点在存储写入层（`StorageWriteGate`）：路由上声明的只读门
+/// （`OpGates.writes`）只是让要写库的操作在动手之前就被拒，没声明的写路径写到库那
+/// 一刻同样被拒——两处回同一条：422 `rejected` + 既有文案。
+///
+/// 包装层会把中途的错误包起来再抛（变更集执行器的 `LibraryChangesetFailure` 为了不
+/// 丢撤销载荷）：沿原因链认。认法只有 [isStorageReadonlyError] 一处（含为什么链上不会
+/// 出现 drift 的远端包装），这里不另拆包。
+CtlFailure? translateStorageFailure(Object error) =>
+    isStorageReadonlyError(error)
+    ? const CtlFailure.rejected(kReadonlyDirectMessage)
+    : null;
+
+Iterable<CtlRoute> _routesOf(List<FushiOp> ops) =>
+    ops.map((FushiOp op) => op.route);

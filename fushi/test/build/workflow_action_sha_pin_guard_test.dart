@@ -1,3 +1,5 @@
+// tests-for-changes: .github/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

@@ -1,7 +1,7 @@
 // 复习卡面的设计系统令牌（SrsCardTokens）与它生成的卡面注入变量：MD3 与 Apple 两套各自
 // 映射（表面色阶 / 圆角 / 字阶倍率 / 间距），切换设计系统时注入值跟着变。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -16,9 +16,6 @@ import 'package:material_ui/material_ui.dart';
 ThemeData _theme({required bool apple}) => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
   textTheme: FushiTypeScale.buildTextTheme(const TextStyle()),
-  designSystem: apple
-      ? FushiDesignSystem.cupertino
-      : FushiDesignSystem.material,
   glass: FushiGlassMaterial.off,
   glassDesign: apple,
 );
@@ -48,7 +45,7 @@ void main() {
   test('MD3：M3E 形状 / 字阶 / 表面色阶', () {
     final ThemeData theme = _theme(apple: false);
     final SrsCardTokens t = SrsCardTokens.fromTheme(theme);
-    expect(t.apple, isFalse);
+    expect(t.surfaceLadder, SrsCardSurfaceLadder.tonal);
     expect(t.radius, FushiM3eShape.card);
     expect(t.radiusSmall, FushiM3eShape.small);
     expect(t.radiusInner, FushiRadii.chipValue);
@@ -72,7 +69,7 @@ void main() {
   test('Apple：inset grouped 圆角 / HIG 字阶 / 分组背景', () {
     final ThemeData theme = _theme(apple: true);
     final SrsCardTokens t = SrsCardTokens.fromTheme(theme);
-    expect(t.apple, isTrue);
+    expect(t.surfaceLadder, SrsCardSurfaceLadder.grouped);
     expect(t.radius, FushiAppleMetrics.forPlatform(theme.platform).groupRadius);
     expect(t.radiusSmall, 10);
     expect(

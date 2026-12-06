@@ -31,6 +31,8 @@ import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   late Directory tmp;
@@ -52,7 +54,7 @@ void main() {
   Future<(FushiSyncServer, String)> startHost(
     VideoAcquisitionAssistantHost? host,
   ) async {
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: p.join(tmp.path, 'sync'),
       port: 0,
       token: 'tok',
@@ -64,7 +66,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: url, deviceName: 'PC'),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     return (server, url);
   }
 
@@ -77,16 +79,16 @@ void main() {
     VideoAcquisitionAssistantHost host,
   ) async {
     final Set<String> peerTokens = <String>{_peerToken};
-    final FushiSyncServer server =
-        FushiSyncServer(
-            syncDataDir: p.join(tmp.path, 'sync-grouped'),
-            port: 0,
-            token: 'shared-other',
-            assistant: host,
-            deviceName: 'PC',
-          )
-          ..hostId = _groupedHostId
-          ..pairedPeerTokensProvider = () async => Set<String>.of(peerTokens);
+    final FushiSyncServer server = partialSyncServer(
+      syncDataDir: p.join(tmp.path, 'sync-grouped'),
+      port: 0,
+      token: 'shared-other',
+      assistant: host,
+      deviceName: 'PC',
+
+      hostId: _groupedHostId,
+      pairedPeerTokensProvider: () async => Set<String>.of(peerTokens),
+    );
     await server.start();
     addTearDown(server.stop);
     return (server, peerTokens);
@@ -614,9 +616,7 @@ class _Forwarder {
 }
 
 Future<void> _eventually(bool Function() condition) async {
-  for (int i = 0; i < 100 && !condition(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-  }
+  await untilReal(condition, what: 'condition()');
 }
 
 /// 电脑这边的假外部端口：状态机是真的，搜作品 / 搜资源 / AI / 入队是假的。
