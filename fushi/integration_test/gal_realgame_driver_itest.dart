@@ -351,6 +351,7 @@ void main() {
             compression: MiningMediaCompression.resolve(
               imageTier: appModel.prefsRepo.miningImageQuality,
               audioTier: appModel.prefsRepo.miningAudioQuality,
+              audioFormat: appModel.prefsRepo.miningAudioFormat,
               format: appModel.prefsRepo.galMiningAnimatedFormat,
             ),
             repo: repo,

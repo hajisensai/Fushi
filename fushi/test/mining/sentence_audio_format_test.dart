@@ -1,9 +1,13 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, InterpolationString, SimpleStringLiteral;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 拍板 KVaud-OVEf：句子音频可选 MP3（AnkiWeb 不播 AAC / M4A）。
 ///
@@ -201,8 +205,10 @@ Encoders:
         File(path).readAsStringSync().replaceAll('\r\n', '\n');
 
     test('制卡路径不写字面量句子音频后缀（一律取 audioFormat.extension）', () {
-      final RegExp literal = RegExp(
-        r"""(sentence|immersion_audio|immersion_audio_gain|immersion_audio_final|web_video_audio|galgame_audio|_audio|clip)\.(aac|m4a|mp3)['"]""",
+      // 按语法树取字符串字面量（含插值串的文本段），只看字面量的值：注释里提到的
+      // 旧文件名不是 AST 节点，不算；不对 Dart 原文跑捕获正则（regex 账本守卫）。
+      final RegExp literalSuffix = RegExp(
+        r'(?:sentence|immersion_audio|immersion_audio_gain|immersion_audio_final|web_video_audio|galgame_audio|_audio|clip)\.(?:aac|m4a|mp3)$',
       );
       final List<String> offenders = <String>[];
       for (final String root in <String>[
@@ -221,9 +227,23 @@ Encoders:
                   .whereType<File>()
                   .where((File f) => f.path.endsWith('.dart'));
         for (final File f in files) {
-          final String src = read(f.path);
-          for (final RegExpMatch m in literal.allMatches(src)) {
-            offenders.add('${f.path}: ${m.group(0)}');
+          final CompilationUnit unit = DartSource.file(
+            f.path.replaceAll(r'\', '/'),
+          ).unit;
+          final List<String> values = <String>[
+            for (final SimpleStringLiteral s in nodesOf<SimpleStringLiteral>(
+              unit,
+            ))
+              s.value,
+            for (final InterpolationString s in nodesOf<InterpolationString>(
+              unit,
+            ))
+              s.value,
+          ];
+          for (final String value in values) {
+            if (literalSuffix.hasMatch(value)) {
+              offenders.add('${f.path}: $value');
+            }
           }
         }
       }
