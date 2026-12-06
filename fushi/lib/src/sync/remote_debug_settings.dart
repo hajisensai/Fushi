@@ -2,7 +2,7 @@
 ///
 /// - [RemoteDebugWindowTile]：设置 › 互联里的开关行。打开前选时长（1 / 2 / 4 / 8 小时），
 ///   开着时副标题报「几点自动关、还剩多久」与推送状态；时长行随开关展开 / 收起（带动效）。
-/// - [RemoteDebugViewerPage]：看别的设备的日志——所连主机（它自己开了窗口时）与推到本机
+/// - [RemoteDebugSourcesList]：看别的设备的日志——所连主机（它自己开了窗口时）与推到本机
 ///   的各设备，点进去是 [RemoteDebugLogViewPage]（错峰进场、每 2 秒拉新、可复制）。
 ///
 /// 两套设计系统：行、分组、分段、按钮全走公共组件（`AdaptiveSettings*` / `adaptiveSegmentedButton`
@@ -15,12 +15,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart'
     show RemoteDebugUnavailable;
+import 'package:fushi/src/sync/remote_debug_host_reader.dart';
 import 'package:fushi/src/sync/remote_debug_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -158,7 +159,7 @@ class _RemoteDebugWindowTileState extends State<RemoteDebugWindowTile>
           onChanged: _toggle,
         ),
         // 时长只在关着时可选（开着时改时长 = 关掉重开，避免误触延长暴露时间）。
-        AnimatedSize(
+        FushiAnimatedSize(
           duration: motion,
           curve: FushiMotion.standard,
           alignment: Alignment.topCenter,
@@ -228,9 +229,10 @@ final class _PeerSource implements RemoteDebugViewSource {
   }
 }
 
-/// 来源列表：所连主机一行 + 推到本机的各设备。
-class RemoteDebugViewerPage extends StatefulWidget {
-  const RemoteDebugViewerPage({
+/// 来源列表：所连主机一行 + 推到本机的各设备。作为设置子页（`interconnect.remote_debug_viewer`，
+/// 见 `sync_settings_schema.dart`）里的一个自定义条目渲染，页面骨架与分组卡片由 schema 提供。
+class RemoteDebugSourcesList extends StatefulWidget {
+  const RemoteDebugSourcesList({
     super.key,
     required this.repository,
     this.service,
@@ -240,11 +242,11 @@ class RemoteDebugViewerPage extends StatefulWidget {
   final AppRemoteDebugService? service;
 
   @override
-  State<RemoteDebugViewerPage> createState() => _RemoteDebugViewerPageState();
+  State<RemoteDebugSourcesList> createState() => _RemoteDebugSourcesListState();
 }
 
-class _RemoteDebugViewerPageState extends State<RemoteDebugViewerPage>
-    with StateResourceScope<RemoteDebugViewerPage> {
+class _RemoteDebugSourcesListState extends State<RemoteDebugSourcesList>
+    with StateResourceScope<RemoteDebugSourcesList> {
   AppRemoteDebugService get _service =>
       widget.service ?? AppRemoteDebugService.instance;
 
@@ -272,67 +274,42 @@ class _RemoteDebugViewerPageState extends State<RemoteDebugViewerPage>
   Widget build(BuildContext context) {
     final List<RemoteDebugPeerFeed> peers = _service.inbox.peers;
     final DateTime now = DateTime.now();
-    final List<Widget> peerRows = <Widget>[
-      for (final RemoteDebugPeerFeed f in peers)
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
         AdaptiveSettingsNavigationRow(
-          title: f.device,
-          subtitle: <String>[
-            t.interconnect_remote_debug_source_peer_summary(
-              count: f.recordCount,
-              time: _clock(context, f.lastPushAt),
-            ),
-            if (!(f.expiresAt?.isAfter(now) ?? false))
-              t.interconnect_remote_debug_peer_closed,
-          ].join(' · '),
-          icon: FushiIcons.devices,
+          title: t.interconnect_remote_debug_source_host,
+          icon: FushiIcons.server,
           showIcon: true,
-          onTap: () => _open(_PeerSource(_service, f.id, f.device)),
-        ),
-    ];
-    return FushiPageScaffold(
-      title: t.interconnect_remote_debug_viewer,
-      body: FushiEntranceScope(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            settingsDetailHorizontalInset(context),
-            MediaQuery.paddingOf(context).top + 16,
-            settingsDetailHorizontalInset(context),
-            24,
+          onTap: () => _open(
+            _HostSource(InterconnectRemoteDebugReader(widget.repository)),
           ),
-          children: <Widget>[
-            FushiStaggeredEntrance(
-              index: 0,
-              child: AdaptiveSettingsSection(
-                children: <Widget>[
-                  AdaptiveSettingsNavigationRow(
-                    title: t.interconnect_remote_debug_source_host,
-                    icon: FushiIcons.server,
-                    showIcon: true,
-                    onTap: () => _open(
-                      _HostSource(
-                        InterconnectRemoteDebugReader(widget.repository),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            FushiStaggeredEntrance(
-              index: 1,
-              child: peerRows.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Text(
-                        t.interconnect_remote_debug_no_peers,
-                        style: settingsHintTextStyle(context),
-                      ),
-                    )
-                  : AdaptiveSettingsSection(children: peerRows),
-            ),
-          ],
         ),
-      ),
+        for (final RemoteDebugPeerFeed f in peers)
+          AdaptiveSettingsNavigationRow(
+            title: f.device,
+            subtitle: <String>[
+              t.interconnect_remote_debug_source_peer_summary(
+                count: f.recordCount,
+                time: _clock(context, f.lastPushAt),
+              ),
+              if (!(f.expiresAt?.isAfter(now) ?? false))
+                t.interconnect_remote_debug_peer_closed,
+            ].join(' · '),
+            icon: FushiIcons.devices,
+            showIcon: true,
+            onTap: () => _open(_PeerSource(_service, f.id, f.device)),
+          ),
+        if (peers.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Text(
+              t.interconnect_remote_debug_no_peers,
+              style: settingsHintTextStyle(context),
+            ),
+          ),
+      ],
     );
   }
 }

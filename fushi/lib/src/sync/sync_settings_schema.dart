@@ -1219,20 +1219,12 @@ SettingsDestination buildInterconnectDestination() {
               repository: SyncRepository(ctx.appModel.database),
             ),
           ),
-          SettingsActionItem(
+          SettingsNavigationItem(
             id: 'interconnect.remote_debug_viewer',
             title: t.interconnect_remote_debug_viewer,
             subtitle: t.interconnect_remote_debug_viewer_hint,
             icon: FushiIcons.code,
-            cli: const SettingsCliAction.unsupported(
-              '看日志用 fushi_cli debug host-logs / peers / peer-logs（-f 跟随）',
-            ),
-            onTap: (SettingsContext ctx) => pushSettingsPage(
-              ctx,
-              (BuildContext context) => RemoteDebugViewerPage(
-                repository: SyncRepository(ctx.appModel.database),
-              ),
-            ),
+            child: _buildRemoteDebugViewerPage,
           ),
         ],
       ),
@@ -1341,6 +1333,31 @@ SettingsDestination _buildInterconnectDevicesPage() {
             icon: FushiIcons.wifi,
             builder: (SettingsContext ctx) =>
                 _LanDiscoveryWidget(settingsContext: ctx),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 「查看远程调试日志」子页：所连主机 + 推到本机的各设备，点进去看那一路日志。
+/// 看日志的 CLI 入口是 `fushi_cli debug host-logs / peers / peer-logs`（-f 跟随）。
+SettingsDestination _buildRemoteDebugViewerPage() {
+  return SettingsDestination(
+    id: SettingsDestinationId.interconnect,
+    title: t.interconnect_remote_debug_viewer,
+    icon: FushiIcons.code,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'interconnect.remote_debug_viewer.section',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'interconnect.remote_debug_viewer.sources',
+            icon: FushiIcons.code,
+            builder: (SettingsContext ctx) => RemoteDebugSourcesList(
+              repository: SyncRepository(ctx.appModel.database),
+            ),
           ),
         ],
       ),

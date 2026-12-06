@@ -16,11 +16,14 @@ mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
     await _reloadSessionFrom(repo);
     await _ensureResolved();
     final _HostReply res = await _send(
-      _request('GET', '$_apiBase${InterconnectRemoteDebugOps.status.pattern}'),
+      _request(
+        'GET',
+        '$_apiBase${InterconnectRemoteDebugOps.status.fillPath()}',
+      ),
     );
     _checkRemoteDebugReply(
       res,
-      'GET ${InterconnectRemoteDebugOps.status.pattern}',
+      'GET ${InterconnectRemoteDebugOps.status.fillPath()}',
     );
     // 状态是诊断用的开放键值：值一律按文本收（嵌套值摊平成文本；对端数据不可信）。
     return res.decodeObject(
@@ -42,7 +45,7 @@ mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
     await _ensureResolved();
     final Uri uri =
         Uri.parse(
-          '$_apiBase${InterconnectRemoteDebugOps.logs.pattern}',
+          '$_apiBase${InterconnectRemoteDebugOps.logs.fillPath()}',
         ).replace(
           queryParameters: <String, String>{
             RemoteDebugOps.after.name: '$after',
@@ -53,7 +56,7 @@ mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
     final _HostReply res = await _send(_request('GET', uri.toString()));
     _checkRemoteDebugReply(
       res,
-      'GET ${InterconnectRemoteDebugOps.logs.pattern}',
+      'GET ${InterconnectRemoteDebugOps.logs.fillPath()}',
     );
     return res.decode((Object? json) {
       final RemoteDebugLogPage? page = RemoteDebugLogPage.fromJson(json);
@@ -74,14 +77,14 @@ mixin _RemoteDebugEndpoints on _InterconnectSession, _HostServiceEndpoints {
     await _ensureResolved();
     final _HostRequest req = _request(
       'POST',
-      '$_apiBase${InterconnectRemoteDebugOps.inbox.pattern}',
+      '$_apiBase${InterconnectRemoteDebugOps.inbox.fillPath()}',
     );
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
     req.add(utf8.encode(jsonEncode(batch.toJson())));
     final _HostReply res = await _send(req);
     _checkRemoteDebugReply(
       res,
-      'POST ${InterconnectRemoteDebugOps.inbox.pattern}',
+      'POST ${InterconnectRemoteDebugOps.inbox.fillPath()}',
     );
   }
 

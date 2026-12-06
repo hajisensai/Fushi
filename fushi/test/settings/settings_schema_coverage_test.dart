@@ -25,6 +25,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
+import 'package:fushi/src/sync/remote_debug_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
@@ -2002,6 +2003,13 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // service-config 同步：开关是请求前的进场门（关 = 连请求都不发），且是设备本地键。
   'interconnect/Sync service configuration from host':
       'test/sync/interconnect_service_config_test.dart',
+  // 互联「限时远程调试」窗口开关（拍板台 Q-VhIhw-1v）：开关只开 / 关 **进程内**的
+  // AppRemoteDebugService 窗口（到点强制关，故意不落任何偏好 / DB——重启即关），
+  // harness 的「写后读回持久化」探不到；生效点在 /api/debug/* 端点的窗口门（关着回 404）
+  // 与本机日志往 host 推。窗口开 / 关 / 到点、门禁与推送状态机由 remote_debug_service_test
+  // 咬住，开关行与设置页入口的存在性由 sync_settings_visibility_test 咬住。
+  'interconnect/Remote debugging':
+      'test/sync/remote_debug_service_test.dart + test/sync/sync_settings_visibility_test.dart',
   // 互联「来源共享」（拍板台 wOMR4_Er7s）：client 开关关 = 一个请求都不发；host 开关在
   // HTTP 端点 /api/interconnect/source-share 里按请求现读（关着 403 disabled）。harness
   // 里没有起 TLS server 与已配对 peer，探不到；由专项测试咬住。
@@ -2518,6 +2526,10 @@ void main() {
       // Timer，同样只触发、不 await（后面的 prefs 写入是真异步）。
       unawaited(JankBlackBox.instance.setDeepAttribution(false));
       unawaited(JankBlackBox.instance.setEnabled(false));
+      // 互联「限时远程调试」开关被焦点遍历切到 ON 时，单例 AppRemoteDebugService 的窗口
+      // 到点定时器与往 host 推日志的周期 Timer 都挂着；窗口状态在进程内、不进 pref，全局
+      // 还原管不到。close() 同步取消两者（窗口状态流回调里 _stopPushing 同步执行）。
+      AppRemoteDebugService.instance.close();
 
       for (final ItemVerdict v in verdicts) {
         debugPrint('[schema-coverage] ${_describe(v)}');

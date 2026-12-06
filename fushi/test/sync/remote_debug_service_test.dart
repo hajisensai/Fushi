@@ -4,6 +4,7 @@ import 'package:fushi/src/feedback/feedback_log_redaction.dart';
 import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart'
     show RemoteDebugUnavailable;
+import 'package:fushi/src/sync/remote_debug_host_reader.dart';
 import 'package:fushi/src/sync/remote_debug_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart'
     show SyncAuthError, SyncAuthFailureKind;

@@ -3,7 +3,9 @@ import 'package:fushi_engine/sync/remote_debug/remote_debug_inbox.dart';
 import 'package:fushi_engine/sync/remote_debug/remote_debug_protocol.dart';
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/interconnect_sync_backend.dart'
+    show RemoteDebugUnavailable;
+import 'package:fushi/src/sync/remote_debug_host_reader.dart';
 import 'package:fushi/src/sync/remote_debug_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 
@@ -19,40 +21,6 @@ List<FushiOp> buildRemoteDebugOps(OpDescribeKit kit) => buildRemoteDebugOpsFor(
   ),
   repo: () => SyncRepository(kit.context.appModel.database),
 );
-
-/// 读所连 host 的两次调用（生产 = 互联会话；测试给假件）。
-abstract interface class RemoteDebugHostReader {
-  Future<Map<String, Object?>> status();
-
-  Future<RemoteDebugLogPage> logs({
-    required int after,
-    String? epoch,
-    int? limit,
-  });
-}
-
-/// 生产实现：打当前所连 host。
-final class InterconnectRemoteDebugReader implements RemoteDebugHostReader {
-  InterconnectRemoteDebugReader(this._repo);
-
-  final SyncRepository _repo;
-
-  @override
-  Future<Map<String, Object?>> status() =>
-      InterconnectSyncBackend.instance.getRemoteDebugHostStatus(repo: _repo);
-
-  @override
-  Future<RemoteDebugLogPage> logs({
-    required int after,
-    String? epoch,
-    int? limit,
-  }) => InterconnectSyncBackend.instance.getRemoteDebugHostLogs(
-    repo: _repo,
-    after: after,
-    epoch: epoch,
-    limit: limit,
-  );
-}
 
 /// 操作本体：服务与远端按回调注入（测试给假件）。
 List<FushiOp> buildRemoteDebugOpsFor({
