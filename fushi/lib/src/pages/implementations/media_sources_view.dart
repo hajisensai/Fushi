@@ -1386,7 +1386,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
               : 'media-source-add-local-${kind.dbValue}',
         ),
         value: _AddSourceChoice(kind, network: false),
-        icon: primary ? FushiIcons.folder : FushiIcons.audio,
+        icon: FushiIcons.folder,
         title: ui.addFolderTitle?.call() ?? t.media_source_add_local_folder,
         hint: hint,
       ),
